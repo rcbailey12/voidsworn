@@ -525,33 +525,46 @@ func _write_atomic(path: String, text: String) -> bool:
 static func _json_quiet(t: String) -> Variant:   # a damaged save is expected now and then: parse without an engine error
 	var j = JSON.new()
 	return j.data if j.parse(t) == OK else null
-# Issue 2217: the profile may come from the other copy only when both copies are the same save. A backup
-# is the same save when it holds no run (the profile-only save from before this run started) or when it
-# holds this same run. A run copied in from a different save keeps its own profile.
+# Issue 2217: single-slot save invariant. One profile owns one save path plus its .bak, and _persist_save
+# only ever writes .bak from that same path, so a backup with no run is this slot's profile from before the
+# run started (or the abandon snapshot) and belongs to the same save. Identity metadata in a backup run
+# (t0, fac, admiral) must agree with the primary run; a backup holding another save's run is rejected.
+static func _run_identity(r) -> String:
+	if not (r is Dictionary): return ""
+	var t0 = r.get("t0")
+	var fac = r.get("fac")
+	var admiral = r.get("admiral")
+	if t0 == null and fac == null and admiral == null: return ""
+	return str(t0) + "|" + str(fac) + "|" + str(admiral)
 static func _same_save(primary: Dictionary, backup) -> bool:
 	if not (backup is Dictionary): return false
-	var p_run = primary.get("run")
 	var b_run = backup.get("run")
-	if not _has_run(b_run): return true
-	return _has_run(p_run) and str(p_run.get("t0")) == str(b_run.get("t0")) \
-		and str(p_run.get("fac")) == str(b_run.get("fac")) and str(p_run.get("admiral")) == str(b_run.get("admiral"))
+	var b_id := _run_identity(b_run)
+	if not _has_run(b_run):
+		# Profile-only backup: the same slot's pre-run profile. Reject any identity metadata it still carries
+		# unless it matches the primary run.
+		return b_id == "" or b_id == _run_identity(primary.get("run"))
+	return _has_run(primary.get("run")) and b_id != "" and _run_identity(primary.get("run")) == b_id
 # A complete primary wins even if it is profile-only. A readable primary that kept its run but lost its
 # profile takes the profile from the backup of the same save (issue 2217), never from a different save.
-# If neither copy is sound, recover the profile from either copy.
+# A valid primary run is never replaced by another save's run: when the profile cannot be borrowed, the
+# malformed profile is dropped so the run loads with the default profile. If neither copy is sound,
+# recover the profile from a same-save copy.
 static func _resolve_save(primary, backup) -> Dictionary:
-	var borrow: bool = primary is Dictionary and _has_run(primary.get("run")) and saneRun(primary.get("run")) \
-		and not saneMeta(primary.get("meta")) and backup is Dictionary and saneMeta(backup.get("meta")) \
-		and _same_save(primary, backup)
-	if borrow:
-		var merged: Dictionary = primary.duplicate(true)
-		merged["meta"] = backup["meta"]
-		return merged
+	var primary_run_ok: bool = primary is Dictionary and _has_run(primary.get("run")) and saneRun(primary.get("run"))
+	if primary_run_ok and not saneMeta(primary.get("meta")):
+		var kept: Dictionary = primary.duplicate(true)
+		if backup is Dictionary and saneMeta(backup.get("meta")) and _same_save(primary, backup):
+			kept["meta"] = backup["meta"]
+		else:
+			kept.erase("meta")
+		return kept
 	if saneSave(primary): return primary
 	if saneSave(backup): return backup
 	var resolved: Dictionary = primary if primary is Dictionary else {}
 	if not saneMeta(resolved.get("meta")):
 		resolved.erase("meta")
-		if backup is Dictionary and saneMeta(backup.get("meta")):
+		if backup is Dictionary and saneMeta(backup.get("meta")) and _same_save(resolved, backup):
 			# Keep a usable primary run. Otherwise take the backup profile and its telemetry together.
 			var run = resolved.get("run")
 			if run == null or not saneRun(run):

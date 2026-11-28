@@ -1,6 +1,7 @@
 extends SceneTree
 # Issue 2217: a readable primary with a valid run but no profile must take the profile from the backup
-# of the same save, and must never borrow a profile from a different save.
+# of the same save, and must never borrow a profile from a different save. A valid primary run is never
+# overwritten by another save's run, even when the primary profile is malformed.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/profile_recovery_2217_test.gd
 const Campaign := preload("res://campaign/campaign.gd")
@@ -36,6 +37,22 @@ func drop_meta(path: String) -> void:
 	var entry := read_json(path)
 	entry.erase("meta")
 	write_json(path, entry)
+
+
+func run_save(path: String, battles: int) -> Dictionary:
+	var c = campaign(path)
+	c.META["renown"] = 42
+	c.newRun("vex", "voidsworn")
+	c.SAVED_RUN["stats"]["battles"] = battles
+	c.persist_save()
+	return read_json(path)
+
+
+func profile_only(path: String, renown: int) -> Dictionary:
+	var c = campaign(path)
+	c.META["renown"] = renown
+	c.persist_save(true)
+	return read_json(path)
 
 
 func _init() -> void:
@@ -92,6 +109,108 @@ func _init() -> void:
 	check(third.SAVED_RUN != null, "a primary run survives beside a backup from a different save")
 	check(int(third.META.get("renown", 0)) != 9999 and int(third.META["stats"].get("wins", 0)) != 99,
 		"a backup from a different save never lends its renown or stats")
+
+	# 4. Regression: malformed string profile plus a valid backup holding a DIFFERENT run. The readable
+	# primary run must be kept, and the other save's run must not replace it.
+	var bad_string_path := "user://profile_recovery_2217_badstring_%s.json" % tag
+	var d = campaign(bad_string_path)
+	d.META["renown"] = 12
+	d.newRun("vex", "voidsworn")
+	d.SAVED_RUN["stats"]["battles"] = 2
+	d.persist_save()
+	var good4 := read_json(bad_string_path)
+	var primary4 := good4.duplicate(true)
+	primary4["meta"] = "corrupt"
+	var backup4 := good4.duplicate(true)
+	backup4["meta"]["renown"] = 9999
+	backup4["meta"]["stats"]["wins"] = 99
+	backup4["run"]["t0"] = float(good4["run"]["t0"]) + 5000.0
+	backup4["run"]["stats"]["battles"] = 7
+	write_json(bad_string_path, primary4)
+	write_json(bad_string_path + ".bak", backup4)
+	var fourth = campaign(bad_string_path)
+	fourth.persist_load()
+	check(fourth.SAVED_RUN != null and int(fourth.SAVED_RUN["stats"]["battles"]) == 2,
+		"a malformed string profile never replaces the valid primary run with the backup run")
+	check(int(fourth.META.get("renown", 0)) == 0 and int(fourth.META["stats"].get("wins", 0)) == 0,
+		"a different save's profile is not borrowed onto a valid primary run")
+
+	# 5. Regression: malformed dict profile plus a valid backup holding a DIFFERENT run. Same outcome.
+	var bad_dict_path := "user://profile_recovery_2217_baddict_%s.json" % tag
+	var e = campaign(bad_dict_path)
+	e.META["renown"] = 21
+	e.newRun("vex", "voidsworn")
+	e.SAVED_RUN["stats"]["battles"] = 5
+	e.persist_save()
+	var good5 := read_json(bad_dict_path)
+	var primary5 := good5.duplicate(true)
+	primary5["meta"] = {"stats": "oops"}
+	var backup5 := good5.duplicate(true)
+	backup5["meta"]["renown"] = 9999
+	backup5["meta"]["stats"]["wins"] = 99
+	backup5["run"]["t0"] = float(good5["run"]["t0"]) + 5000.0
+	backup5["run"]["stats"]["battles"] = 8
+	write_json(bad_dict_path, primary5)
+	write_json(bad_dict_path + ".bak", backup5)
+	var fifth = campaign(bad_dict_path)
+	fifth.persist_load()
+	check(fifth.SAVED_RUN != null and int(fifth.SAVED_RUN["stats"]["battles"]) == 5,
+		"a malformed dict profile never replaces the valid primary run with the backup run")
+	check(int(fifth.META.get("renown", 0)) == 0 and int(fifth.META["stats"].get("wins", 0)) == 0,
+		"a different save's profile is not borrowed onto a valid primary run (dict case)")
+
+	# 6. Profile-only backup carrying a foreign identity: it is not proof of this save, so the profile
+	# must not be borrowed and the valid primary run must survive.
+	var foreign_path := "user://profile_recovery_2217_foreign_%s.json" % tag
+	var primary6 := run_save(foreign_path, 3)
+	primary6["meta"] = "corrupt"
+	var backup6 := profile_only("user://profile_recovery_2217_foreign_src_%s.json" % tag, 777)
+	backup6["run"]["t0"] = 12345.0
+	backup6["run"]["fac"] = "corsair"
+	backup6["run"]["admiral"] = "other"
+	write_json(foreign_path, primary6)
+	write_json(foreign_path + ".bak", backup6)
+	var sixth = campaign(foreign_path)
+	sixth.persist_load()
+	check(sixth.SAVED_RUN != null and int(sixth.SAVED_RUN["stats"]["battles"]) == 3,
+		"a profile-only backup with a foreign identity never replaces the valid primary run")
+	check(int(sixth.META.get("renown", 0)) == 0,
+		"a profile-only backup with a foreign identity lends no renown")
+
+	# 7. Corrupt profile-only backup: nothing sound to borrow, so keep the valid primary run with the
+	# default profile.
+	var corrupt_path := "user://profile_recovery_2217_corrupt_%s.json" % tag
+	var primary7 := run_save(corrupt_path, 4)
+	primary7["meta"] = {"stats": "oops"}
+	var backup7 := profile_only("user://profile_recovery_2217_corrupt_src_%s.json" % tag, 555)
+	backup7["meta"] = "bad"
+	write_json(corrupt_path, primary7)
+	write_json(corrupt_path + ".bak", backup7)
+	var seventh = campaign(corrupt_path)
+	seventh.persist_load()
+	check(seventh.SAVED_RUN != null and int(seventh.SAVED_RUN["stats"]["battles"]) == 4,
+		"a valid primary run survives a corrupt profile-only backup")
+	check(int(seventh.META.get("renown", 0)) == 0,
+		"a corrupt profile-only backup lends no profile")
+
+	# 8. A malformed (non-missing) profile still borrows from a same-run backup.
+	var same_bad_path := "user://profile_recovery_2217_samebad_%s.json" % tag
+	var h = campaign(same_bad_path)
+	h.META["renown"] = 88
+	h.META["stats"]["wins"] = 6
+	h.newRun("vex", "voidsworn")
+	h.SAVED_RUN["stats"]["battles"] = 6
+	h.persist_save()
+	var good8 := read_json(same_bad_path)
+	var primary8 := good8.duplicate(true)
+	primary8["meta"] = "corrupt"
+	write_json(same_bad_path, primary8)
+	var eighth = campaign(same_bad_path)
+	eighth.persist_load()
+	check(eighth.SAVED_RUN != null and int(eighth.SAVED_RUN["stats"]["battles"]) == 6,
+		"the same-run backup still keeps the valid primary run")
+	check(int(eighth.META.get("renown", 0)) == 88 and int(eighth.META["stats"].get("wins", 0)) == 6,
+		"the same-run backup still supplies the profile for a malformed profile")
 
 	print("profile recovery: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(0 if failures == 0 else 1)
