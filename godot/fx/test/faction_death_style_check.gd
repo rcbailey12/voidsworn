@@ -230,8 +230,9 @@ func _read_seam_clock(res: Dictionary, wreck: Dictionary, now: float) -> void:
 func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	# Issue 1991's dark-cap intent: the cold paint is independent of the heat palette and only the lip emits heat.
 	var slag: String = DEATH.SLAG
-	check(slag.contains("base = scorch_tint") and slag.contains("hot * seam * temperature * temperature")
-		and not slag.contains("grain(") and not slag.contains("face_glow"), "2022: dark hull pigment and a continuous lip-only seam, no hash glitter or hot face")
+	check(slag.contains("base = scorch_tint") and slag.contains("0.55 * temperature * temperature * temperature * seam * structure")
+		and slag.contains("deck_gap * frame_gap") and not slag.contains("grain(") and not slag.contains("face_glow"),
+		"R466: the metal seam dims fast and deck and bulkhead bands break up the glow without filling the face")
 	var paints := {}
 	for r in metal:
 		var fac: String = r["fac"]

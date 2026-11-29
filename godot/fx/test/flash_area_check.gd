@@ -60,12 +60,23 @@ func _advance(fx, seconds: float) -> void:
 
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
+	_hero_reserve()
 	var results := {}
 	for staging in ["together", "spread", "salvo"]:
 		for calm in [false, true]:
 			results[staging + ("_calm" if calm else "")] = await _stage(staging, calm)
 	print("FLASH_AREA failures=%d" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+func _hero_reserve() -> void:
+	var fx := FX.new()
+	_check(fx.flash_ok(0.6) and fx.flash_ok(0.2), "two routine flashes book out of order")
+	_check(not fx.flash_ok(0.4), "a backdated routine flash cannot spend the reserve in a future window")
+	_check(fx.flash_ok(0.4, Vector3.INF, 0.0, 0.0, FX.FLASH_WINDOW, true), "an intervening hero flash gets the reserve")
+	_check(not fx.flash_ok(0.8, Vector3.INF, 0.0, 0.0, FX.FLASH_WINDOW, true), "a fourth distinct event stays soft even if heroic")
+	_check(fx.flash_ok(1.25, Vector3.INF, 0.0, 0.0, FX.FLASH_WINDOW, true), "a rolling slot reopens a second after its booking")
+	fx.free()
 
 
 func _stage(staging: String, calm: bool) -> Dictionary:

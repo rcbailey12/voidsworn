@@ -119,7 +119,7 @@ func _run() -> void:
 	var prior: Dictionary = battle.VU["eclipse"]
 	var falling := prior.duplicate()
 	falling.merge({"dead": true, "rising": 2, "hp": 0.0}, true)
-	await battle._play_death({"unit": "scout", "cause": "dark"})
+	await _board_mark_death(battle, scout, anchor)
 	await battle._play_death({"unit": "anchor", "cause": "dark"})
 	await battle._play_death({"unit": "eclipse", "cause": "dark"}, {"units": [falling]})
 	var eclipse_fx = fx.ship("eclipse")
@@ -147,3 +147,35 @@ func _run() -> void:
 	await process_frame
 	print("%s F2 retired views, plates and Eclipse rise" % ("PASS" if failures == 0 else "FAIL"))
 	quit(1 if failures > 0 else 0)
+
+
+func _board_mark_death(battle: BattleFixture, scout: SV, anchor: SV) -> void:
+	scout.set_marker(true)
+	anchor.set_marker(false)
+	anchor.position.x = 40.0
+	scout.set_selected(true)
+	var mat := scout.ring.material_override as StandardMaterial3D
+	battle.cam.r = 170.0
+	battle._board_marks(true)
+	var full := mat.albedo_color.a
+	_check(scout.ring.visible and anchor.marker.visible and full > 0.0, "the board shows live marks at radius 170")
+	battle.cam.r = 65.0
+	battle._board_marks(true)
+	_check(scout.ring.visible and mat.albedo_color.a > 0.0 and mat.albedo_color.a < full, "rings fade below radius 75")
+	battle.cam.r = 52.0
+	battle._board_marks(true)
+	_check(not scout.ring.visible and not anchor.marker.visible, "both rings and footprints are gone at close review radius")
+	battle.cam.r = 170.0
+	battle._board_marks(true)
+	battle._play_death({"unit": "scout", "cause": "dark"})
+	anchor.position.x = 9.0
+	battle.game_t += 0.2
+	battle._board_marks(true)
+	_check(scout.ring.visible and mat.albedo_color.a > 0.0 and mat.albedo_color.a < full, "a dying ship fades its own ring")
+	battle.game_t += 0.25
+	battle._board_marks(true)
+	_check(not scout.ring.visible and not anchor.marker.visible, "a neighbour cannot cross a dying hull even after its ring is gone")
+	anchor.position.x = 40.0
+	battle._board_marks(true)
+	_check(anchor.marker.visible, "the neighbour's mark comes back outside the dying hull")
+	await create_timer(0.4).timeout

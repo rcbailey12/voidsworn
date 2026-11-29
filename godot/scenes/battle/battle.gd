@@ -4005,8 +4005,10 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 # Issue 521 (audit item 7; R193, Ryan's pick "Hold and slow", which replaces the Board's R123): the cut-in for a kill
 # holds until just after the actual core flash and the slow-motion beat plays
 # at the flash (fx.gd kill_slowmo, R73). A key or a click lets both go; under reduce motion the beat is off and the hold
-# ends just after the flash. Hurried (Enter or Space) or with no core flash, the old 1.6 s at the battle's pace stays.
+# keeps a short tail after a cruiser flash and a longer one for a capital or flagship. Hurried (Enter or Space) or
+# with no core flash, the old 1.6 s at the battle's pace stays.
 const KILL_AFTER := 0.35      # seconds the cut-in stays on the wreck after the flash (and after the beat, when it plays)
+const KILL_CAPITAL_AFTER := 2.5   # R466: let the capital or flagship wreck part and settle in frame
 var move_aim := {}            # issue 1581: unit id -> its next volley's target, slot, weapon id and shots (Burn and fire)
 var shot_at := {}             # issue 1581: unit id -> effect-clock time of its last volley's first muzzle (captures read it)
 var reduce_motion := false    # settings key reduce_motion (ui_spec.md 7.6; the switch sits in Settings and this menu)
@@ -4096,7 +4098,8 @@ func _kill_hold(core_id := "") -> void:
 			if gfx.ship(core_id) != dying_ship or gfx.death_core_at(core_id) < 0.0:
 				_kill_let_go()
 				return
-			hold = KILL_AFTER + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
+			var tail := KILL_CAPITAL_AFTER if dying_ship.death_tier == "capital" or dying_ship.flagship else KILL_AFTER
+			hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
 	kill_hold_until = game_t + hold
 	get_tree().create_timer(hold).timeout.connect(func() -> void:
 		if n == _kill_hold_n:
@@ -4202,10 +4205,8 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 			_kill_hold(str(id))
 		death_audio.fx = gfx
 		death_audio.watch(str(id), p)
+		sv.start_board_mark_death_fade(game_t)
 		sv.dead = true
-		if sv.marker != null:
-			sv.marker.visible = false
-		sv.ring.visible = false
 		_retire_dead_plate(str(id), sv)
 		if gfx.has_method("ship"):
 			var ship = gfx.ship(str(id))
@@ -8262,10 +8263,20 @@ func _breathe_ring(sv, is_up: bool) -> void:
 
 func _board_marks(show_up: bool) -> void:
 	var ordered: Array[Dictionary] = []
+	var shown: Array[Vector3] = []
+	var zoom_alpha := smoothstep(55.0, 75.0, float(cam.r))
 	for id in views:
 		var sv: ShipView = views[id]
+		sv.step_board_mark_alpha(game_t, zoom_alpha)
 		if sv.dead:
 			_retire_dead_plate(str(id), sv)
+			if zoom_alpha > 0.0 and sv.visible and gfx != null:
+				var dying = gfx.ship(str(id))
+				if dying != null and dying.has_meta("death_start") and not dying.has_meta("death_hidden"):
+					# Reserve the rendered hull, not its fading ring. Neighbours must clear it even after its own ring is gone.
+					var center: Vector3 = dying.to_world(dying.hull.c)
+					var half_span := 0.5 * Vector3(dying.hull.L, dying.hull.H, dying.hull.W).length()
+					shown.append(Vector3(center.x, center.z, half_span))
 			continue
 		_breathe_ring(sv, show_up and id == sel)
 		if showcase or warming or not sv.visible or sv.marker == null or sv.ring == null:
@@ -8274,7 +8285,6 @@ func _board_marks(show_up: bool) -> void:
 		ordered.append({"id": id, "view": sv, "rank": rank})
 	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a["rank"] > b["rank"] if a["rank"] != b["rank"] else str(a["id"]) < str(b["id"]))
-	var shown: Array[Vector3] = []
 	for item in ordered:
 		var sv: ShipView = item["view"]
 		var highlight := sv.has_highlight()

@@ -1368,7 +1368,7 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var sc: Color = fac["shield"]
 	var st: int = fac["shield_style"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 9.0 * k, 8.0, 0.2)
+	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 9.0 * k, 8.0, 0.2, true)
 	fx.light(wp + wn * 2.0, T, 0.6, 7.0, sc, 0)
 	fx.shake(T, 0.18, wp)
 	match st:
@@ -1513,8 +1513,8 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 
 
 # Match pop's comfort booking and soft fallback, without its free-standing disc.
-func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float) -> void:
-	if fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life):
+func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> void:
+	if fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero):
 		fx._emit_spr(p, T, life, col, intensity, size * 0.6, size, 0)
 	else:
 		fx.spr(p, T, maxf(life * 3.0, 0.4), col, minf(intensity, 3.0) * 0.4, size * 0.5, size * 1.2, 18)

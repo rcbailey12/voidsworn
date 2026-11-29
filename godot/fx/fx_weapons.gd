@@ -2751,7 +2751,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 		spx = float(LADDER_PX["torp_shield"]) * gt * (0.65 if lk == "rockets" else 1.0)
 		rpx = float(LADDER_PX["torp_ripple"]) * gt * (0.65 if lk == "rockets" else 1.0)
 	# The crackle uses the ladder width as its pixel floor for both drawing and booking.
-	_shield_crackle(fx, p, n, T, k, sc, spx, 3 if light else (8 if torp else 5), torp)
+	_shield_crackle(fx, p, n, T, k, sc, spx, 3 if light else (8 if torp else 5), torp, _hero_torpedo(lk))
 	_note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	# R303: hits[] draws the travelling ripple on the shield, without a flat disc.
 	_note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
@@ -2778,12 +2778,12 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 
 # Shields scatter energy, never the baked gas used by hull/muzzle flash atlases.
 # Keep the same flash-area booking and reduce-flashing fallback as _burst.
-static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col: Color, px: float, count: int, torp: bool) -> void:
+static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col: Color, px: float, count: int, torp: bool, hero := false) -> void:
 	var power := 4.2 if torp else 3.2
 	var life := 0.30
 	var centre := p + n * 0.15 * k
 	var size := 2.0 * k
-	if not fx.flash_at(centre, t, size, SH.flash_sprite_floor(13, px), life, not torp):
+	if not fx.flash_at(centre, t, size, SH.flash_sprite_floor(13, px), life, not torp, hero):
 		power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 		life = 0.4
 	fx._emit_spr(centre, t, life, col, power, size, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, px)
@@ -2999,7 +2999,7 @@ uniform vec3 impact_tint = vec3(1.0);""")
 # the "flower" of equal puffs Ryan called "too even and weird" on the deaths (issue 484), and they did the same here.
 static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0, n := Vector3.UP, rung := 0.0,
 		tint := Color(1, 0.55, 0.15), energy := false, flash_life := 0.0, flash_lift := 0.0,
-		use_contact_tint := false) -> void:
+		use_contact_tint := false, hero := false) -> void:
 	var response := _impact_response(src)
 	var contact := tint if use_contact_tint else _impact_color(response, src, tint)
 	var clean: bool = not response.get("hot_plate", false)
@@ -3030,7 +3030,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 		fx.later(at, func l_staged_hit() -> void:
 			if not body:
 				# The envelope includes the bloom beyond the quad. The body stays inside that footprint.
-				permit.soft = not fx.flash_at(centre, T, extent / fx.unit, flash_px, life, src != null and not torpedo)
+				permit.soft = not fx.flash_at(centre, T, extent / fx.unit, flash_px, life, src != null and not torpedo, hero)
 				permit.lift = permit.soft and fx.flash_lift
 			var soft: bool = permit.soft or fx.reduce_flashing
 			var lift: bool = permit.lift
@@ -3073,13 +3073,17 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 # matter: torn plates and slag thrown off the plate in a cone, sparks, compact soot that clears in a couple of
 # seconds, embers, a wound that glows and cools over about four seconds (the crater, fx_breach, stays), and a light that
 # reaches the hulls about two hexes round it for the length of the flash.
+static func _hero_torpedo(lk: String) -> bool:
+	return lk in ["rockets", "star"]   # htorp and startorp, not ordinary torpedoes or rams
+
+
 static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, star: bool, lk := "torp") -> void:
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var response := _impact_response(Tg)
 	var tint := _impact_color(response, Tg, col)
 	var gk: float = float(tg.get("gk", 1.0))
 	var rk: float = 0.65 if lk == "rockets" else 1.0
-	_staged_hit(fx, Tg, p, T, true, gk * rk, n, 0.0, tint, star)
+	_staged_hit(fx, Tg, p, T, true, gk * rk, n, 0.0, tint, star, 0.0, 0.0, false, _hero_torpedo(lk))
 	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.16, ladder_px(lk, 3, tg))
 	var m: float = gk * rk
 	if response.debris != "drop":

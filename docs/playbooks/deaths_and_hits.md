@@ -85,9 +85,24 @@ Once checks and review pass, run `tools/pc/jobs/look_bench_2022.bat` for the mat
 missing frames. The faction FX check guards against a hot cap face, and `faction_death_style_check.gd` checks the cold
 pigments and seam cooling on the actual wreck pieces.
 
-The kill camera holds through the core flash on cruiser, capital and flagship kills, with a short skippable slow beat
-(R193 (2)). Reduce flashing keeps every size and swaps each white flash for the
-softer rise and fall the staging table gives.
+### Flagship death staging (R466, issue 2337)
+
+- **Tell.** A capital heels about 10 degrees, dips its bow about 5 degrees and sags before it breaks. Each chain blast
+  can send a brief, damped lurch through the hull at 19 to 24 rad/s. There is no steady buzz. Reduce motion takes out
+  the capital's added movement. The wreck starts in the pose the hull actually reached and still settles where it broke.
+- **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and drops faster
+  within the same three-second cooling window. Dark deck and bulkhead bands stay readable as the heat cools to a scar.
+  Pearl glass, torn flesh and each faction's existing death and acid beats keep their own treatment.
+- **Reactor.** Capital and flagship core cards are 42 percent of their old size at intensity 1.8. The larger, faint
+  front and faction light still mark the break. Reduce flashing keeps the smaller footprint, dims the light and fades
+  the card's opacity instead of laying a dark card across the ship.
+- **Flash counter.** Routine flashes that would count yield once two rolling-second slots are spent. The third is for a
+  capital or flagship core, a shield break or a heavy torpedo impact. Small flashes still use the area test. If hero
+  events fill all three slots, later events use their soft version. Reduce flashing books none.
+- **Camera and board.** The kill camera waits for the actual break and core, keeps the skippable slow beat, then holds
+  2.5 seconds on capitals and flagships. Cruisers keep the short tail and small kills stay brisk. A dying footprint or
+  selection ring fades over 0.4 seconds. All ship rings fade below radius 75 and are gone at 55. Neighbouring marks
+  yield to the dying hull even after its own mark is gone.
 
 ## A death in three beats
 
@@ -109,12 +124,13 @@ Times are seconds from the killing blow. Sizes are at 1080 at the battle camera.
 ### Capital, carrier, barge (and the biggest flagships)
 
 The cruiser's death, longer and heavier:
-- The tell runs to about 2.0 s. Lights die deck by deck. Five chain blasts walk the break line. The hull shudders (a small
-  shake of the ship itself, not the camera).
-- The core flash is 423 px for 0.22 s and lights hulls within about three hexes. The body is 380 px for about 4.5 s.
+- The tell runs to about 2.0 s. Lights die deck by deck. Five chain blasts walk the break line as the hull lists, dips
+  and lurches. The camera does not shake with the hull.
+- The core flash stages for 0.22 s, with a card at 42 percent of the original 423 px target. It lights hulls within
+  about three hexes. The body is 380 px for about 4.5 s where the gas body is used.
 - It breaks into three pieces along its authored lines: two halves and one more (a spire line, a module, a shade band: the
   faction's sheet says which).
-- Ten secondaries. Coals cool for about 14 s. The pieces drift apart slowly and stay.
+- Ten secondaries. Coals cool for about 14 s. The pieces part and settle where they broke.
 - No scene dim for a capital in general: the dim straight after the core flash is Eclipse's own (R367, see "How each
   faction dies"); the general option was removed (R389, issue 1509). Off under reduce flashing.
 
