@@ -134,6 +134,15 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		check(c.RUN["flags"].get(c.TB.STORY_BEAT3[fac]["id"]) == o["k"], label + ": " + str(o["k"]) + " writes its choice")
 		check(c.modal_d != null and c.modal_d["kind"] == "event_result", label + ": " + str(o["k"]) + " shows its result")
 		check(c.beat3Card().is_empty(), label + ": " + str(o["k"]) + " the card does not replay")
+		# Artoo on PR 2355: a RUN_ENDING path reads the choice the card saved (the Sunward buyback undoes the sale ending)
+		var ending_row: Dictionary = c.TB["RUN_ENDING"][fac]
+		var expect: String = str(ending_row["win"])
+		for p in ending_row.get("paths", []):
+			if p.has("win") and c.beat3Cond(p.get("if"), c.RUN):
+				expect = str(p["win"]); break
+		check(c.runEnding(c.RUN, true) == expect, label + ": " + str(o["k"]) + " win ending follows the path")
+		if fac == "voidsworn" and str(o["k"]) == "vs_bought":
+			check(c.runEnding(c.RUN, true) == str(ending_row["win"]), label + ": buying back your standing restores the plain win ending")
 
 # Artoo audit on PR 2020: the beat 1 and 2 flags must come from cards the game plays, not from this test. route() plays one
 # run the normal way: the sector I intro, its arc card from godot/story/data/arcs/<fac>.json (drawn by the story layer and

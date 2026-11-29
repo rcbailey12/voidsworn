@@ -3656,7 +3656,7 @@ func beat3Text(t: String) -> String:
 	return t.replace("{rival}", nemFull() if nemFull() != "" else "the enemy commander")
 # Issue 1990: the outlines.md beat 3 choices read the beat 1 and 2 story flags (RUN.flags, written by the arc cards).
 # A condition uses the arc.gd syntax: terms joined by "&" must all hold, a term lists alternatives with "|", "!" negates;
-# the only atom is flag:<name>. An option whose "if" fails is not offered; a callback line whose "if" fails is not shown.
+# the only atom is flag:<name> (a story flag, or the key of the beat 3 choice taken). An option whose "if" fails is not offered; a callback line whose "if" fails is not shown.
 # With no story flag set (arcs_on false, or a host without arc cards), each card offers only its plain choices (the fallback).
 func beat3Cond(c, run = null) -> bool:
 	var src = run if run != null else RUN
@@ -3668,7 +3668,10 @@ func beat3Cond(c, run = null) -> bool:
 		for alt: String in term.split("|"):
 			var a: String = alt.strip_edges(); var neg: bool = a.begins_with("!")
 			if neg: a = a.substr(1).strip_edges()
-			var v: bool = a.begins_with("flag:") and flags.get(a.substr(5)) != null
+			# flag:<name> holds when that story flag is set, or when a beat 3 choice keyed <name> was taken (the card writes
+			# RUN.flags[<card id>] = <choice key>; Artoo on PR 2355: a RUN_ENDING path must see vs_bought, old saves too)
+			var name: String = a.substr(5)
+			var v: bool = a.begins_with("flag:") and (flags.get(name) != null or flags.values().has(name))
 			if v != neg:
 				any = true; break
 		if not any: return false
