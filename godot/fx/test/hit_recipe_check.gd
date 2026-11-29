@@ -398,9 +398,10 @@ func _yield_check() -> void:
 	var hit_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.3, 0.0, big, 0.16, true)
 	var hit2_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.5, 0.0, big, 0.16, true)
 	var core_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.62, 0.0, big, 0.16)
-	var core2_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.8, 0.0, big, 0.16)
+	var routine_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.8, 0.0, big, 0.16)
+	var hero_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.8, 0.0, big, 0.16, false, true)
 	_check(not hit_ok and not hit2_ok, "gun hit flashes that would need counting are drawn soft")
-	_check(core_ok and core2_ok, "the second's slots stay free for deaths' core flashes")
+	_check(core_ok and not routine_ok and hero_ok, "only a hero beat can spend the third slot in the second")
 	var small_ok: bool = fx.flash_at(Vector3(40, 0, 0), T + 0.9, 0.0, 40.0, 0.16, true)
 	_check(small_ok, "a gun hit under the limit stays bright")
 	var worst := 0

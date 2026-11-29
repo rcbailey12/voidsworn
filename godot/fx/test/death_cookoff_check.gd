@@ -79,6 +79,14 @@ func _compare(cls: String, tier: String, hit: Vector3, shot: Vector3) -> void:
 	if sid.is_empty(): return
 	var plain := await _kill(cls, sid, hit, shot, true)
 	var cooked := await _kill(cls, sid, hit, shot, false)
+	if tier == "capital":
+		var calm := await _kill(cls, sid, hit, shot, false, true)
+		_check(cooked["pose_matches"] and cooked["listed"] and cooked["flashes"].size() == 4,
+			"capital cook-off spawns all four blasts in the drawn listing pose, applied once")
+		_check(calm["pose_matches"] and not calm["listed"] and calm["flashes"].size() == 4 and calm["alpha_fade"],
+			"with comfort flags on, all four blasts follow the steady hull and fade opacity")
+		_check(calm["secondary_fades"] > 0 and not calm["secondary_opaque"],
+			"post-split secondary flashes also soften by fading opacity")
 	var flashes: Array = cooked["flashes"].values()
 	var times: Array = cooked["flashes"].keys()
 	var plain_flashes: Dictionary = plain["flashes"]
@@ -108,7 +116,7 @@ func _compare(cls: String, tier: String, hit: Vector3, shot: Vector3) -> void:
 	_check(cooked["core"] > cooked["split"] and is_equal_approx(cooked["core"], plain["core"]), "%s: the normal core flash follows the split at %.2f s" % [tier, cooked["core"]])
 
 
-func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool) -> Dictionary:
+func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, calm := false) -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
 	var holder := Node3D.new()
@@ -130,6 +138,8 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool) -
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "death_story": "strain", "shake": 0.0})
+	fx.reduce_motion = calm
+	fx.reduce_flashing = calm
 	fx.defer_initial_cuts = true
 	fx.add_ship(sid, holder, {"faction": "deathless", "cls": cls, "size": 1.0})
 	var s = fx.ship(sid)
@@ -152,8 +162,12 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool) -
 	_check(not fx.get_children().any(func(pic): return pic.get_meta("fx_picture_kind", "") == "flash"),
 		"%s: no flash spawned on the kill frame" % cls)
 	var result := {"pick": s.get_meta("death_breakup"), "flashes": {}, "split": -1.0, "pieces": [], "core": -1.0,
-		"fire": DEATH.dcol(s, "fire", Color.WHITE)}
-	for _i in int((float(s.get_meta("death_timeline").cut) + 0.6) / STEP):
+		"fire": DEATH.dcol(s, "fire", Color.WHITE), "pose_matches": true, "listed": false, "alpha_fade": true,
+		"secondary_fades": 0, "secondary_opaque": false}
+	var initial_basis: Basis = s.xf().basis
+	for _i in int((float(s.get_meta("death_timeline").cut) + (2.0 if calm else 0.6)) / STEP):
+		# Timed blasts run before the death step, so the on-screen mesh is still in this frame.
+		var drawn: Transform3D = s.xf()
 		fx.step(STEP)
 		for pic in fx.get_children():
 			if not pic is MeshInstance3D or not pic.visible or pic.get_meta("fx_picture_kind", "") != "flash": continue
@@ -162,8 +176,16 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool) -
 			var t := float(mat.get_shader_parameter("born")) - start
 			if s.has_meta("death_hidden"):
 				if key.begins_with("fbs|"): result["core"] = t
-			elif key.begins_with("pic|weapons/impact/flash_"):
+				elif calm and t > result["split"] and result["split"] >= 0.0 and key.begins_with("pic|weapons/impact/flash_"):
+					if bool(mat.get_shader_parameter("fade_soft_opacity")) and float(mat.get_shader_parameter("soft_flash")) == 1.0:
+						result["secondary_fades"] += 1
+					else:
+						result["secondary_opaque"] = true
+			elif key.begins_with("pic|weapons/impact/flash_") and not result["flashes"].has(t):
 				var frame: Transform3D = pic.get_meta("spawn_frame")
+				result["pose_matches"] = result["pose_matches"] and frame.is_equal_approx(drawn)
+				result["listed"] = result["listed"] or not drawn.basis.is_equal_approx(initial_basis)
+				result["alpha_fade"] = result["alpha_fade"] and bool(mat.get_shader_parameter("fade_soft_opacity")) and float(mat.get_shader_parameter("soft_flash")) == 1.0
 				result["flashes"][t] = [frame.affine_inverse() * pic.global_position, mat.get_shader_parameter("fac_fire")]
 		if result["split"] < 0.0 and not fx.dstate["wrecks"].is_empty():
 			var wreck: Dictionary = fx.dstate["wrecks"][0]
