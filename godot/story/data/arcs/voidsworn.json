@@ -14,13 +14,13 @@
         "skim": "",
         "text": [
           "Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted after the collapse and gave the Reach its first real plasma coils. Before the jump clocks hit zero, every captain chalks one name on the flagship's outer hull so nobody gets erased like Meridian erased the Reach. {best_captain} steps up first.",
-          "Then the belt wardens hail with worse news: {rival} hit their forge station six hours ago. {rival_deed} They left one warm shard of Seren's casing sitting untouched on the loading bay, like a dare. The wardens want it carried sunward; your quartermasters want it sold before it pulls {rival} straight onto your wake."
+          "Then the belt wardens hail with worse news: {rival} hit their forge station six hours ago. {rival_deed} {He} left one warm shard of Seren's casing sitting untouched on the loading bay, like a dare. The wardens want it carried sunward; your quartermasters want it sold before it pulls {rival} straight onto your wake."
         ],
         "options": [
           {
             "k": "carry",
             "l": "Carry the shard sunward",
-            "s": "Gain salvage: the ember shard. {rival} tracks its thermal ping: Nemesis clock moves on 1.",
+            "s": "Gain a piece of salvage: Seren's shard. {rival} tracks its thermal ping: Nemesis clock moves on 1.",
             "out": "The wardens seal the warm shard inside a lead quench-box and bolt it into your flagship's bay.",
             "r": {
               "relic": 1,
@@ -95,7 +95,7 @@
           {
             "k": "ring",
             "l": "Overcharge the beacon with Seren's shard",
-            "s": "Lose salvage; the shard cracks inside the dead reactor, yet the blast jams {his} grid: clock goes back 2 and every captain gains 15 XP.",
+            "s": "Spend a piece of salvage (the shard cracks): Nemesis clock back 2, and every captain gains 15 XP.",
             "out": "The surge blasts clean route tables across the whole sector and scrambles {his} pickets before the shard splits cold.",
             "r": {
               "payRelic": 1,
@@ -113,7 +113,7 @@
           {
             "k": "cutter",
             "l": "Hire a belt salvage cutter to pull the codes (40 credits)",
-            "s": "They cut the drive loose while you attack: every captain gains 15 XP.",
+            "s": "They pull the route drive quietly while you attack: every captain gains 15 XP, and {rival} hears nothing.",
             "out": "The belt cutters weld onto the frozen hulk under fire and copy every crew name off its flank before jumping out.",
             "r": {
               "cost": 40,

@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "ithar",
   "arc": "The Last Lens",
-  "charge": "Recover the Lattice's last primary lens from the Hollow Sun before Eclipse bolts it onto a stolen star.",
+  "charge": "Recover the Lattice's last primary lens from the Hollow Sun before Eclipse mounts it on a stolen star.",
   "prior_loss": "Nobody mentions the earlier voyage that never came home.",
   "prior_win": "",
   "beats": {
@@ -13,15 +13,15 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "The black hole ahead used to be Ardent, and your grandmothers polished the collectors that harvested its light before Eclipse killed the star. The Lens-keepers sent you to recover the last intact primary lens before your uploaded siblings seize it, and reminded you twice to bring its gimbal frame too.",
-          "On your first jump, an ancient optical buoy rotates toward your flagship and flashes a sharp warning code. {rival} came through first. {rival_deed} The buoy offers to drain its thousand-year core of stored starlight to expose {his} route, though doing so leaves it dark forever. Your cataloger already pulses eager amber."
+          "The black hole ahead used to be Ardent, and your ancestors polished the collectors that harvested its light before Eclipse killed the star. The Lens-keepers sent you to recover the last intact primary lens before your uploaded siblings seize it, and reminded you twice to bring its gimbal frame too.",
+          "On your first jump, an ancient optical buoy rotates toward your flagship and flashes a sharp warning code. {rival} came through first. {rival_deed} Its thousand-year core can burn itself out in one pulse to trace {his} route, leaving the buoy dark forever. Your cataloger's glass inlays already pulse eager amber."
         ],
         "options": [
           {
             "k": "song",
             "l": "Draw the buoy's stored light",
             "s": "Its logs reveal {his} lane: Nemesis clock goes back 1, and the buoy dims permanently.",
-            "out": "The buoy empties its core willingly, and your cataloger marks the entry irreplaceable in muted violet.",
+            "out": "The buoy drains its last stored starlight in one bright pulse, and your cataloger marks the entry irreplaceable in muted violet.",
             "r": {
               "nemClock": -1
             },
@@ -52,7 +52,7 @@
         "text": [
           "Sector II forces your formation across the Ringing Field, a drift of shattered Glasswright hulls from the collapse whose glass fragments still flash blindingly whenever coherent light strikes them. {rival} turned the graveyard into a trap, deliberately cracking wrecks to flood your interferometers with glare.",
           "{rival_line}",
-          "Your youngest captains, barely a century old, ripple pale grief across their inlays while the cataloger logs every destroyed hull number with shaking focus. Your eldest Mirror flew in this fleet when it was whole; she suggests pulsing one synchronized damping tone across all hulls to quiet the shards, though stopping gives {rival} time to maneuver.",
+          "Your youngest captains, barely a century old, ripple pale grief across their inlays while the cataloger logs every destroyed hull number with shaking focus. Your eldest Mirror's grandmother flew in this fleet when it was whole; she suggests pulsing one synchronized damping tone across all hulls to quiet the shards, though stopping gives {rival} time to maneuver.",
           {
             "t": "The buoy's resonance maps which shards {rival} intends to shatter next.",
             "if": "flag:it_song"

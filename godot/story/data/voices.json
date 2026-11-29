@@ -294,7 +294,7 @@
       ],
       "flag_hurt": [
         "{flagship} has taken hull damage, though primary optics remain aligned. Continue firing.",
-        "Structural alert on {flagship}. Keep the sensor mast clear and finish the volley.",
+        "Structural alert on {flagship}. Keep the sensor fin clear and finish the volley.",
         "{flagship} is bleeding power. Reroute auxiliary output to fire control immediately."
       ],
       "command": [
@@ -545,7 +545,7 @@
       "kill_flag": [
         "There goes their crown jewel! Hands off the dorsal cannons till I pick what I want!",
         "Big ship's cracked! Get the tow cables out before it tumbles into a rock!",
-        "Down goes the fancy flagship. Always falls apart quicker than the brochure claims."
+        "Down goes the fancy flagship. Always cracks faster than the shiny hulls boast."
       ],
       "lost": [
         "Welds finally gave on that one. Promote whoever drags the wreck back.",
@@ -554,7 +554,7 @@
       ],
       "flag_hurt": [
         "{flagship}'s held together with stolen rivets and bad temper, and she's not quitting yet!",
-        "Hey, watch the bridge glass on {flagship}! Just had that panel welded Tuesday!",
+        "Watch the bridge plate on {flagship}! My welders just bolted that seam!",
         "{flagship}'s taking hits! Dump chaff and push the fighters onto whoever's shooting!"
       ],
       "command": [
@@ -664,7 +664,7 @@
       "command": [
         "Open all chambers at once. Flood the cold with young!",
         "Every brood spawns now. Let the young eat through their defenses together!",
-        "Empty the warm nursery sacs. Swarm every hull we can see!"
+        "Empty the warm nursery sacs. Swarm every warm hull!"
       ],
       "win": [
         "Our sacs are heavy with hot alloy. The next brood hatches larger.",
@@ -861,13 +861,13 @@
       ],
       "lost": [
         "Three centuries of craft and memory, gone in a flash. Tighten the screen now.",
-        "We just lost a crystal hull. Starlings, cover the gap immediately.",
+        "We just lost a glass hull. Starlings, cover the gap immediately.",
         "Another family vessel shattered. Don't let grief slow your pivots."
       ],
       "flag_hurt": [
         "{flagship}'s prism wall just cracked! Starlings, collapse onto her flanks and break their lock!",
         "Direct hits on {flagship}'s apertures! Pull the screens tight around her now!",
-        "{flagship}'s crystal ribs are crazing! Keep moving and scatter their fire!"
+        "{flagship}'s pearl ribs are crazing! Keep moving and scatter their fire!"
       ],
       "command": [
         "Open every aperture across the fleet and flood their firing lanes with starlings.",
@@ -875,7 +875,7 @@
         "Release the reserve wings and press a second pass immediately."
       ],
       "win": [
-        "Bring wings back to cradles and inspect crystal seams. Another fight survived.",
+        "Bring wings back to cradles and inspect glass seams. Another fight survived.",
         "Clean flight paths, every carrier intact. Cool the apertures and plot the jump.",
         "Their guns couldn't track our speed. Recover the starlings and move on.",
         "Quiet scopes again. Log the flight telemetry for the Lens-keepers."
@@ -979,7 +979,7 @@
         "Refract every signature across the grid and hit them from new angles."
       ],
       "win": [
-        "Barely a scorch mark on the crystal. Let them guess which jump lane we took.",
+        "Barely a scorch mark on the pearl. Let them guess which jump lane we took.",
         "Still haven't figured out which reflection carried the lances. Move along.",
         "Clean escape, clean kills, intact mirrors. That's how you fight outnumbered.",
         "Field's clear and our hulls stayed almost untouched. Plot the next burn."
@@ -1259,7 +1259,7 @@
         "This is the Daybreak, flagship of the Crusade. We didn't drag these hulls out of Vesper to let you block the lane!",
         "Daybreak to every gun deck: forty worlds are freezing behind us. Clear that lane or burn with it!",
         "Every name chalked on the Daybreak's hull came sunward to stop you. Stand aside, or we add yours underneath!",
-        "The Daybreak carried Vesper's chalk across three sectors. Turn back now, or we chalk your hull code beside them."
+        "The Daybreak answers Vesper's oath, not your blockade. Who carries the dawn? We do. Clear the lane!"
       ],
       "boss_down_pool": [
         "Reactor's going... get our names back to Vesper...",
@@ -1302,8 +1302,8 @@
       "boss_down": "The main core burst. Pull the spores back into the cold.",
       "boss_hail_pool": [
         "The Ninefold Maw tastes your reactors in the cold. Memory knows your shapes. Hunger wants what's hot inside.",
-        "Warm metal in the Ninefold Maw. Open every brood-sac!",
-        "Nine mouths, one hunger. The Ninefold Maw has not fed since Ardent's rim. You will do.",
+        "The Ninefold Maw tastes warm metal. Open every brood-sac!",
+        "Nine mouths, one hunger. The Ninefold Maw wakes hungry. You will do.",
         "We are the Ninefold Maw. Your hulls ring hollow and warm. We will keep the warm parts."
       ],
       "boss_down_pool": [
@@ -1313,12 +1313,12 @@
       "boss_ship": "Ninefold Maw"
     },
     "ithar": {
-      "boss_hail": "This is the Unfinished. Turn your ships around while your hulls stay whole. We've buried enough crews in these lanes.",
+      "boss_hail": "This is the Unfinished. Turn your ships around while your hulls stay whole. We have returned enough crews to the light here.",
       "boss_down": "Primary mirror shattering... let the remaining vessels jump clear.",
       "boss_hail_pool": [
-        "This is the Unfinished. Turn your ships around while your hulls stay whole. We've buried enough crews in these lanes.",
+        "This is the Unfinished. Turn your ships around while your hulls stay whole. We have returned enough crews to the light here.",
         "The Unfinished has crossed this graveyard for three centuries. Stand down before we cut your drives.",
-        "Our grandmothers began the Unfinished and never saw it done. Do not make us finish it on you.",
+        "Our grandmothers began the Unfinished and never saw it done. Do not force us to scar it on your hulls.",
         "The Unfinished carries every family line still flying. Break off, and we let your escorts pass unburned."
       ],
       "boss_down_pool": [
@@ -1334,7 +1334,7 @@
         "The Unsetting addresses you. You are delaying the ignition of Ardent's successor. Clear the vector or be dismantled.",
         "The Unsetting waited ten centuries for this rim. A short-lived fleet won't halt the Homecoming.",
         "This is the Unsetting. Your crews are logged. The Archive will keep a record of how briefly you lasted.",
-        "The Unsetting does not set. Stand aside, or your chassis joins the stellar frame as raw metal."
+        "The Unsetting has held this rim for a thousand years. Stand aside, or your hulls join the stellar frame as raw alloy."
       ],
       "boss_down_pool": [
         "Frame integrity lost. Upload final combat stamp before cutoff...",

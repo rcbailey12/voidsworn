@@ -3711,11 +3711,17 @@ func showBeat3() -> bool:
 	for i in range(ev["o"].size()): A(acts, "eventChoice", i, eventOptOk(ev["o"][i]))
 	show_modal("event", {"ev": ev}, acts)
 	return true
-# Issue 1990: the two-sentence ending for the run's faction goal, shown on the end-of-run page beside WIN_TITLE ("" when abandoned).
+# Issue 1990: the short ending for the run's faction goal, shown on the end-of-run page beside WIN_TITLE ("" when abandoned).
+# A row may hold "paths": [{if, win?, loss?}]; the first whose "if" holds for the run's story flags (beat3Cond) replaces that
+# ending, so an arc choice can change how the run ends (PR 2020 review: the Chorus win when Hunger silenced Memory).
 func runEnding(run, won: bool, abandoned := false) -> String:
 	if abandoned or not (run is Dictionary): return ""
 	var row = TB.get("RUN_ENDING", {}).get(run.get("fac"), {})
-	return str(row.get("win" if won else "loss", "")) if row is Dictionary else ""
+	if not (row is Dictionary): return ""
+	var key := "win" if won else "loss"
+	for p in row.get("paths", []):
+		if p is Dictionary and p.has(key) and beat3Cond(p.get("if"), run): return str(p[key])
+	return str(row.get(key, ""))
 # R78 Q15 (issue 42): the Chorus run's one core-eating choice, offered before the first node of sector 3.
 func showCoreEatOffer() -> bool:
 	if not coreEatDue(): return false

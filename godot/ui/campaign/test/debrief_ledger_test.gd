@@ -257,6 +257,12 @@ func run() -> void:
 				var ending: String = C.runEnding({"fac": fac}, state == "win")
 				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
 				check(all_text(ui).contains(ending), fac + " " + state + " ending shows on the end-of-run page")
+			for p in C.TB["RUN_ENDING"][fac].get("paths", []):   # PR 2020 review: an arc path's own ending follows the same shape
+				for state in ["win", "loss"]:
+					if p.has(state):
+						var alt: String = str(p[state])
+						check(alt.count(". ") + 1 == 2 and alt.ends_with("."), fac + " " + state + " path ending (" + str(p.get("if")) + ") is two sentences")
+						check(C.runEnding({"fac": fac, "flags": {str(p.get("if")).trim_prefix("flag:"): true}}, state == "win") == alt, fac + " " + state + " path ending is chosen by its flag")
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

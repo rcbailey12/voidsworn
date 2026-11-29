@@ -20,7 +20,7 @@
           {
             "k": "offbook",
             "l": "Recover the black box off the record",
-            "s": "Gain a random refit from the station's locker. The detour trips local relays: clock moves on 1.",
+            "s": "Gain a random refit from the station's locker. The detour trips local relays: Nemesis clock moves on 1.",
             "out": "The black box arrives inside a crate labeled galley stock, taped beside a handwritten list of fourteen names.",
             "r": {
               "mod": 1,
@@ -52,7 +52,7 @@
           "{rival_line}",
           "Meridian's directive is unambiguous: the convoy's replacement cost falls within projected tolerances; stay on schedule. Then your flag captain hands over a raw unlinked hail from the picket's nineteen-year-old lieutenant promising to hold the shoal as long as her shields last.",
           {
-            "t": "M-14's logs contain {his} patrol timing, and {he} knows the drive is missing.",
+            "t": "M-14's logs contain {his} patrol timing, and {he} knows the black box is missing.",
             "if": "flag:hg_offbook"
           },
           {
@@ -94,7 +94,7 @@
           {
             "k": "gap",
             "l": "Slip through {his} patrol gap",
-            "s": "The convoy escapes and the picket joins cleanly with no clock advance; every ship takes 10% hull abrasion cutting the rocks.",
+            "s": "The convoy escapes and the veteran picket joins with no clock gain. Every ship takes 10% hull damage cutting the rocks.",
             "out": "You thread the gravity ridge at tolerances the Directorate manual prohibits, and the young lieutenant calls it the cleanest flying she's ever watched.",
             "r": {
               "ship": "h_picket",
