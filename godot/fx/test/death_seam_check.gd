@@ -93,6 +93,17 @@ func _fixture_fresh() -> void:
 	check(got == want, "the C19_51 fixture is stale: A16's sheet files changed since it was exported (regenerate it by the steps in tools/recipe/sheet_fixture_hash.py)")
 
 
+# The data.js id a written ship was exported for (export7 writes it in the asset extras), read from the GLB's JSON chunk.
+func _game_ship(path: String) -> String:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if path.ends_with(".gz"): bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	if bytes.size() < 20 or bytes.slice(0, 4).get_string_from_ascii() != "glTF": return ""
+	var doc = JSON.parse_string(bytes.slice(20, 20 + bytes.decode_u32(12)).get_string_from_utf8())
+	if not doc is Dictionary: return ""
+	var ex = doc.get("asset", {}).get("extras", {})
+	return str(ex.get("game_ship", "")) if ex is Dictionary else ""
+
+
 func _load_ship() -> Node3D:
 	var args := OS.get_cmdline_user_args()
 	var path: String = args[0] if not args.is_empty() else (INSTALLED if FileAccess.file_exists(INSTALLED) else FIXTURE)
@@ -126,7 +137,19 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
-	fx.add_ship("a16", holder, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	# Issue 1422 (Nov 29): a written ship dies as its own class and faction, as the game kills it: its data.js id from the
+	# export (asset extras game_ship) and that hull's fac and cls in the rules tables. Every glb used to die as a corsair
+	# Battle-barge, a capital three-piece breakup a frigate never gets in a battle (fx_ship.gd death_big, fx_death.gd
+	# _breakup_joints): with one authored joint in the breakup window the check added a plain joint of its own and failed
+	# E13 and S9O on a cut the game never makes. The A16 fixture, and a glb whose id the tables do not know, keep the
+	# Battle-barge.
+	var info := {"faction": "corsair", "cls": "Battle-barge", "size": 1.22}
+	var gs := _game_ship(args[0]) if not args.is_empty() else ""
+	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json")) as Dictionary).get("tables", {}).get("HULLS", {})
+	if hulls.has(gs):
+		info = {"faction": str(hulls[gs]["fac"]), "cls": str(hulls[gs]["cls"]), "size": 1.22}
+	print("DEATH_SEAM dies as %s %s (%s)" % [info["faction"], info["cls"], gs if gs != "" else "no data.js id"])
+	fx.add_ship("a16", holder, info)
 	var s = fx.ship("a16")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "A16's seams reach the hull reader")

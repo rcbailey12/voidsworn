@@ -281,7 +281,9 @@ the blend, and stage 7 refuses a blend for a different ship or a variant aimed a
 hangar values inherit from the data.js base when absent on the variant. The existing paint stack paints the selected parts.
 
 Install the separate variant folder with stage 7 as usual. ShipView selects the installed folder by the unit's `tpl` id from
-the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. The variant inherits
+the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. Shoot a variant
+at the battle camera with `a4_shots.tscn -- --sets cams --facs none --variants d_scythe_s,...` (VS_A4_RADII picks the
+distances; issue 1422): it draws the unit the same way, so a before picture shows the base hull it falls back to. The variant inherits
 the base hull's board clearance, so the Archive guard's upright E14 ring stays above the board.
 
 Worked cases: `deathless_E14_guard.json` adds the Archive guard's stern null spire; `deathless_E13_sentinel.json` adds the
@@ -535,6 +537,10 @@ hard points.
 - Stage 4: the audit lists nothing: no part floats or is sunk, no machine crosses a break line (R226; structure may), no gun
   aims backward or into the ship. audit_selftest.py proves the audit can fail. Transverse seams are required, the longitudinal seam is optional.
   A sheet ship first passes sheet_contract_selftest.py (the sheet's data reached the recipe unchanged but for units).
+- The death seam check (godot/fx/test/death_seam_check.gd, RULEBOOK 5.17) kills a written ship as its own data.js class and
+  faction, the way a battle kills it (issue 1422, Nov 29 2026). It used to kill every glb as a corsair Battle-barge, a
+  three-piece breakup that a frigate never gets, and failed E13 (104 triangles) and S9O (21) on a cut the game never makes.
+  The A16 fixture keeps the Battle-barge as the hard case.
 - Stage 7: check_export.py passes: every weapon slot in the ship's data.js list has a hard point, every hard point is on the
   mesh (an engine point at the centre of an open bell passes by its bell: rim, throat and clear exhaust), every turret rests
   inside its own arc, and the breach anchors meet their contract. An install refreshes the game's ship cache and reads the
