@@ -233,7 +233,10 @@ var plan_steps: Array = []
 var up_idx := -1              # fleet-list index of the last ship handed over (the next hand-over goes on from there)
 var handed_t := -9.0          # real time of the last hand-over: Space cannot end a ship in its first half second
 var ghost: Node3D             # the planned position: a see-through copy of the hull
+var ghost_hull: Node3D
 var ghost_for := ""
+var _preview_model: ShipView
+var _flight_previews := {}
 var ending := false           # the game is ending a ship that has nothing left to do
 var arrived := {}             # reinforcements: id -> round they arrived (NEW in the fleet list, a pulse on the board)
 var plog = PlayLog.new()
@@ -2673,7 +2676,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				_float(e["unit"], "Braced", Color("#9fd4ff"), -24)
 			await wait(200.0)
 		"ram":
-			await _play_move(e["unit"], e["path"], true)
+			await _play_move(e["unit"], e["path"], true, str(e["target"]))
 			if _stale(gen):
 				return
 			sfx.play("evt_ram_impact", {"pos": _pos(e["target"]), "gain": 0.8})
@@ -2913,7 +2916,7 @@ func _command(id: String) -> Dictionary:
 
 
 # a burn along a path (fx3d.js animPath timing, with the B2 PACE.move factor)
-func _play_move(id, path: Array, charge: bool) -> void:
+func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	var gen := _gen
 	var sv = views.get(id)
 	if sv == null or path.is_empty():
@@ -2941,7 +2944,7 @@ func _play_move(id, path: Array, charge: bool) -> void:
 	# to 1.4): speed, spin and ramps by size, so the biggest hulls are the slowest to start, turn and stop, while their
 	# moves grow by about a second rather than two (the first strips' full slope made a dreadnought's move 40% longer)
 	var has_ship_sound := size > 0.3
-	var plan_data := _glide_plan_data(sv, u, path, charge)
+	var plan_data := _glide_plan_data(sv, u, path, charge, ram_target)
 	var gopts: Dictionary = plan_data["opts"]
 	var jets_only := bool(gopts["thrusters"])
 	var per: float = plan_data["pace"]
@@ -3015,10 +3018,10 @@ func _play_move(id, path: Array, charge: bool) -> void:
 			await _snap("f")
 		else:
 			await get_tree().process_frame
+	if move_camera and is_instance_valid(cam) and is_instance_valid(sv):
+		cam.end_move_follow(sv)
 	if _stale(gen) or not is_instance_valid(sv):
 		return
-	if move_camera:
-		cam.end_move_follow(sv)
 	sfx.stop_tag("engine_%s" % str(id), false)
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
@@ -3141,14 +3144,14 @@ func _bank_limit(u: Dictionary) -> float:
 	return 1.5 if cls in ALT_BAND.PLANE or cls == "Carrier" else (5.5 if cls == "Cruiser" else 12.0)
 
 
-func _hull_obstacles(sv: ShipView) -> Array:
+func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
 	var boxes: Array = []
-	for view in views.values():
-		var other := view as ShipView
+	for id in views:
+		var other := views[id] as ShipView
 		if not is_instance_valid(other) or other == sv or other.dead or not other.visible or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
 			continue
 		boxes.append({"pos": other.visual_position() + Vector3.UP * other.elev, "yaw": other.cur_yaw,
-			"half": _flight_half(other, 0.0)})
+			"half": _flight_half(other, 0.0), "ram_target": id == ram_target})
 	return boxes
 
 
@@ -3180,7 +3183,7 @@ func _rock_box(q: int, r: int) -> Dictionary:
 	return {"pos": p + Vector3.UP * 1.8, "yaw": 0.0, "half": Vector3(8.7, 6.3, 8.7)}
 
 
-func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3) -> Array:
+func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := "") -> Array:
 	if half == Vector3.ZERO:
 		return []
 	var lo := sv.position
@@ -3191,7 +3194,7 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3) -> Array:
 			hi = hi.max(step["p"])
 	var radius := Vector2(half.x, half.z).length() + 1.0
 	var boxes: Array = []
-	for box in _hull_obstacles(sv):
+	for box in _hull_obstacles(sv, ram_target):
 		var ext: Vector3 = box["half"]
 		if _near_flight_box(box["pos"], lo, hi, radius + Vector2(ext.x, ext.z).length()):
 			boxes.append(box)
@@ -3217,12 +3220,12 @@ static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float
 
 
 # One adapter from the rules route to the rendered preview and the played glide.
-func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool) -> Dictionary:
+func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ram_target := "") -> Dictionary:
 	var sk := _move_mass(u)
 	var wing := bool(u.get("squadron", false))
 	var cls := str(u.get("cls", ""))
-	var capital := cls in ALT_BAND.PLANE or cls == "Carrier"
-	var corner := 0.28 if capital else (0.48 if cls == "Cruiser" else 0.65)
+	var capital := cls in ALT_BAND.PLANE
+	var corner := 0.28 if capital or cls == "Carrier" else (0.48 if cls == "Cruiser" else 0.65)
 	var bank_degrees := _bank_limit(u)
 	var half := _flight_half(sv, bank_degrees)
 	var steps := _glide_steps(sv, path, sk)
@@ -3233,7 +3236,7 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool) ->
 	if movement != "brisk":
 		pace *= _escort_k(sk, MOVE_ESCORT_PACE)
 	var unit_s := pace * MOVE_CRUISE * (_slide_pace(sk) if jets_only else 1.0) * (0.72 if charge else 1.0) / 1000.0
-	var obstacles := _flight_obstacles(sv, steps, half)
+	var obstacles := _flight_obstacles(sv, steps, half, ram_target)
 	var end_band := sv.band_y if charge else ALT_BAND.height(u)
 	if not charge and not obstacles.is_empty():
 		var end := sv.position
@@ -3286,12 +3289,14 @@ func _pass_height(sv: ShipView, ov: float, q: int, r: int) -> float:
 	if ov > 0.0:
 		var box := _rock_box(q, r)
 		return maxf(0.0, (box["pos"] as Vector3).y + (box["half"] as Vector3).y + pad - own)
+	var depth := 0.0
 	for uu in VU.values():
-		if int(uu.get("q", -99)) == q and int(uu.get("r", -99)) == r and not bool(uu.get("dead", false)):
-			var other: ShipView = views.get(uu["id"])
-			if other != null:
-				return minf(0.0, other.visual_position().y - _flight_half(other, 0.0).y - pad - own)
-	return 0.0
+		if int(uu.get("q", -99)) != q or int(uu.get("r", -99)) != r or bool(uu.get("dead", false)) or bool(uu.get("squadron", false)):
+			continue
+		var other: ShipView = views.get(uu["id"])
+		if is_instance_valid(other) and other != sv and not other.dead and other.squad_kind.is_empty():
+			depth = minf(depth, other.visual_position().y - _flight_half(other, 0.0).y - pad - own)
+	return depth
 
 
 # Issue 521 tuning values (judged by eye on the issue 521 strips; movement_spec.md section 1):
@@ -3357,7 +3362,12 @@ func _nose_first(rsteps: Array, p0: Vector3, yaw0: float, yaw_end: float, sk: fl
 				var on: Vector2 = (flat[i0] as Vector2) + ln * rel.dot(ln)
 				var pulled: Vector2 = (flat[i] as Vector2).lerp(on, LEG_PULL)
 				q = Vector3(pulled.x, q.y, pulled.y)
-			out.append({"kind": "move", "p": q, "w": 1.0, "slide": not powered})
+			var step := {"kind": "move", "p": q, "w": 1.0, "slide": not powered}
+			if i == i1 and li + 2 < idx.size():
+				# A true leg junction, not the small weave left inside a diagonal leg.
+				var next_leg: Vector2 = (flat[idx[li + 2]] as Vector2) - (flat[i1] as Vector2)
+				step["corner_angle"] = absf(d.angle_to(next_leg))
+			out.append(step)
 	if absf(angle_difference(h, yaw_end)) > 0.02:
 		out.append({"kind": "turn", "yaw": h + angle_difference(h, yaw_end), "w": _turn_w(h, yaw_end, sk)})
 	if not out.is_empty():
@@ -5048,8 +5058,8 @@ func _overlay() -> void:
 		var pk: String = board.key(pst.q, pst.r)
 		fills[pk] = REACH_HOT
 		styles[pk] = 2
-		_ghost_show(u, pst)
-		_path_dots(u, pst)
+		var preview := _path_dots(u, pst)
+		_ghost_show(u, pst, preview)
 		for e in V["units"]:
 			if e["side"] != "enemy" or e["dead"]:
 				continue
@@ -5069,7 +5079,7 @@ func _overlay() -> void:
 	if mode == "ram" and not u.is_empty() and views.has(sel):
 		var rm2 = _ui(sel).get("ram")
 		if rm2 is Dictionary:
-			_path_dots(u, {"path": rm2["path"]}, true)   # issue 1444: the ram's run as the shared path line
+			_path_dots(u, {"path": rm2["path"]}, true, str(rm2["target"]))   # issue 1444: the ram's run as the shared path line
 	# The active enemy target gets screen-space brackets. Other planned picks keep their tactical rings.
 	if target != "" and VU.has(target) and not VU[target]["dead"]:
 		var key: String = board.key(VU[target]["q"], VU[target]["r"])
@@ -5112,50 +5122,84 @@ func _overlay() -> void:
 
 
 const PATH_LINE_LIFT := 0.35
+const PREVIEW_CACHE_SIZE := 16
 
 
-func _preview_flight(u: Dictionary, path: Array, charge: bool) -> PackedVector3Array:
+func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "") -> Dictionary:
 	var sv: ShipView = views.get(u["id"])
 	if not is_instance_valid(sv) or path.is_empty():
-		return PackedVector3Array()
-	var model := ShipView.new()
-	model.position = sv.position
-	model.cur_yaw = sv.cur_yaw
-	model.L = sv.L
-	if movement == "segments" and not bool(u.get("squadron", false)):
+		return {}
+	var segments := movement == "segments" and not bool(u.get("squadron", false))
+	var data := {}
+	if segments:
 		var mass := clampf((float(u.get("size", 0.5)) - 0.3) / 0.6, 0.0, 1.0)
 		var flip: bool = args.has("flip-burn") and str(u.get("cls", "")) in FLIP_CLASSES
-		model.play_moves(_move_segments(sv, path, mass, flip), 1.0, {"mass": mass})
-		var debug_points := PackedVector3Array([model.position])
-		for segment in model.segs:
+		data = {"steps": _move_segments(sv, path, mass, flip), "mass": mass}
+	else:
+		data = _glide_plan_data(sv, u, path, charge, ram_target)
+	# The solver inputs include the actual nearby hull and rock boxes, not just a rules version.
+	# A pose, route, Reduce motion or obstacle change can't reuse a stale flight.
+	var key := [sv.get_instance_id(), sv.position, sv.cur_yaw, sv.band_y, sv.hull_lift, sv.L, sv.tp,
+		reduce_motion, segments, data]
+	var signature := hash(key)
+	var cached: Dictionary = _flight_previews.get(signature, {})
+	if cached.get("key") == key:
+		return cached
+	if not is_instance_valid(_preview_model):
+		_preview_model = ShipView.new()
+		_preview_model.process_mode = Node.PROCESS_MODE_DISABLED
+		add_child(_preview_model, false, Node.INTERNAL_MODE_BACK)
+	_preview_model.position = sv.position
+	_preview_model.cur_yaw = sv.cur_yaw
+	_preview_model.L = sv.L
+	_preview_model.band_y = sv.band_y
+	var points := PackedVector3Array()
+	var end_band := sv.band_y
+	if segments:
+		_preview_model.play_moves(data["steps"], 1.0, {"mass": data["mass"]})
+		points.append(_preview_model.position)
+		for segment in _preview_model.segs:
 			if segment["kind"] == "run":
 				for i in range(1, 65):
-					model._seg_pose(segment, i / 64.0)
-					debug_points.append(model.position)
-		model.free()
-		return debug_points
-	var data := _glide_plan_data(sv, u, path, charge)
-	model.band_y = sv.band_y
-	model.hull_lift = sv.hull_lift
-	model.tp = sv.tp
-	model.calm = reduce_motion
-	model.prepare_glide(data["steps"], data["unit_s"], data["opts"])
-	var points := model.glide_preview()
-	model.free()
-	return points
+					_preview_model._seg_pose(segment, i / 64.0)
+					points.append(_preview_model.position)
+	else:
+		_preview_model.hull_lift = sv.hull_lift
+		_preview_model.tp = sv.tp
+		_preview_model.calm = reduce_motion
+		_preview_model.prepare_glide(data["steps"], data["unit_s"], data["opts"])
+		points = _preview_model.glide_preview()
+		end_band = _preview_model.gl_end_band
+	for i in points.size():
+		points[i] += Vector3.UP * sv.band_y
+	if _flight_previews.size() >= PREVIEW_CACHE_SIZE:
+		_flight_previews.erase(_flight_previews.keys()[0])
+	var preview := {"key": key, "points": points, "end_band": end_band}
+	_flight_previews[signature] = preview
+	return preview
 
 
-func _path_dots(u: Dictionary, st, charge := false) -> void:
-	var samples := _preview_flight(u, st.path, charge)
+func _path_dots(u: Dictionary, st, charge := false, ram_target := "") -> Dictionary:
+	var preview := _preview_flight(u, st.path, charge, ram_target)
+	if not preview.is_empty():
+		if not preview.has("mesh"):
+			preview["mesh"] = _path_mesh(preview["points"])
+		if path_line.mesh != preview["mesh"]:
+			path_line.mesh = preview["mesh"]
+		path_line.visible = path_line.mesh != null
+	return preview
+
+
+func _path_mesh(samples: PackedVector3Array) -> ArrayMesh:
 	if samples.size() < 2:
-		return
+		return null
 	var side := Vector3.ZERO
 	for p in samples:
 		side = (p - samples[0]).cross(Vector3.UP).normalized()
 		if side != Vector3.ZERO:
 			break
 	if side == Vector3.ZERO:
-		return  # a pivot has no route line
+		return null  # a pivot has no route line
 	var line := SurfaceTool.new()
 	line.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in samples.size() - 1:
@@ -5169,8 +5213,7 @@ func _path_dots(u: Dictionary, st, charge := false) -> void:
 			side = width_axis
 		Board.LS.strip_into(line, a, b, side, side, "path", Color(0, 0, 0, -1), true)
 		Board.LS.strip_into(line, a, b, -side, -side, "path", Color(0, 0, 0, -1), true)
-	path_line.mesh = line.commit()
-	path_line.visible = path_line.mesh != null
+	return line.commit()
 
 # the planned position: a see-through blue copy of the ship's hull standing on the planned hex, facing the planned way.
 # Issue 1589 (Ryan's pick 3b): a bright outline around it, so the plan reads as the ship's stand-in from the battle camera.
@@ -5178,8 +5221,8 @@ const GHOST_COL := Color(0.45, 0.78, 1.0, 0.30)
 const GHOST_EDGE := Color(0.72, 0.92, 1.0, 0.95)
 
 
-func _ghost_show(u: Dictionary, st) -> void:
-	var sv = views.get(u["id"])
+func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
+	var sv: ShipView = views.get(u["id"])
 	if sv == null:
 		return
 	if ghost == null or ghost_for != str(u["id"]) or not is_instance_valid(ghost):
@@ -5206,6 +5249,7 @@ func _ghost_show(u: Dictionary, st) -> void:
 		if sv.hull != null:
 			var h: Node3D = sv.hull.duplicate(0)
 			ghost.add_child(h)
+			ghost_hull = h
 			for n in h.find_children("*", "", true, false):
 				if n is GeometryInstance3D and not (n is MeshInstance3D):
 					n.queue_free()
@@ -5235,12 +5279,16 @@ func _ghost_show(u: Dictionary, st) -> void:
 	ghost.visible = true
 	ghost.position = board.hex_world(st.q, st.r)
 	ghost.rotation.y = ShipView.yaw_of(st.f)
+	if is_instance_valid(ghost_hull):
+		var end_band := float(preview.get("end_band", sv.band_y))
+		ghost_hull.transform = Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
 
 
 func _ghost_clear() -> void:
 	if ghost != null and is_instance_valid(ghost):
 		ghost.queue_free()
 	ghost = null
+	ghost_hull = null
 	ghost_for = ""
 
 

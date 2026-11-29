@@ -123,6 +123,7 @@ static func far_for(radius: float, target: Vector3, board_bounds: Vector2) -> fl
 
 
 func reset_view(manual := false) -> void:
+	_move_subject = null
 	if manual:
 		_manual_camera()
 	a = -PI / 2.0

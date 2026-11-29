@@ -1107,7 +1107,14 @@ var fx_engines := false       # G4 draws the engines at the real nozzles: the ol
 var campaign_map := false     # the map moves the formation and feeds the drive; ships only drift at rest
 var half_w := 1.0             # half the hull's beam and height (from the fitted box), to aim the jets (issue 370)
 var half_h := 0.6
-var attach = null             # issue 370: the attach point service for this hull (fx/fx_hull.gd), set by fx_ship.setup
+var _attach_pose_inverse := Transform3D.IDENTITY
+var _attach_band_y := 0.0
+var attach = null:            # issue 370: the attach point service for this hull (fx/fx_hull.gd), set by fx_ship.setup
+	set(value):
+		attach = value
+		if value != null:
+			_attach_pose_inverse = _jet_hull_pose().affine_inverse()
+			_attach_band_y = band_y
 var _prev_pos := Vector3.ZERO
 var _vel := Vector3.ZERO
 var _acc := Vector3.ZERO
@@ -1181,17 +1188,36 @@ static func _run_point(g: Dictionary, i: int, t: float) -> Vector3:
 	var p3: Vector3 = pts[mini(i + 2, pts.size() - 1)]
 	if g.has("round"):
 		var rounds: Dictionary = g["round"]
+		var y := _run_height(pts, i, t)
 		var first := 0.42 if rounds.has(i) else 0.0
 		var last := 0.58 if rounds.has(i + 1) else 1.0
 		var a := p1.lerp(p2, first)
 		var b := p1.lerp(p2, last)
+		var q: Vector3
 		if t < first:
 			var e := 0.5 + t / 0.84
-			return p1.lerp(p0, 0.42).lerp(p1, e).lerp(p1.lerp(a, e), e)
-		if t > last:
+			q = p1.lerp(p0, 0.42).lerp(p1, e).lerp(p1.lerp(a, e), e)
+		elif t > last:
 			var e := (t - last) / 0.84
-			return b.lerp(p2, e).lerp(p2.lerp(p2.lerp(p3, 0.42), e), e)
-		return a.lerp(b, (t - first) / (last - first))
+			q = b.lerp(p2, e).lerp(p2.lerp(p2.lerp(p3, 0.42), e), e)
+		else:
+			var u := (t - first) / (last - first)
+			var weave: Dictionary = g.get("weave", {})
+			if weave.has(i) or weave.has(i + 1):
+				# Keep the residual LEG_PULL weave smooth without treating it as a turn.
+				var enter := (p2 - p0) * (0.5 * (last - first)) if weave.has(i) else b - a
+				var leave := (p3 - p1) * (0.5 * (last - first)) if weave.has(i + 1) else b - a
+				var ends: Dictionary = g["weave_ends"]
+				var chord := Vector2(b.x - a.x, b.z - a.z).length()
+				if ends.has(i):
+					enter = (ends[i] as Vector3) * chord
+				if ends.has(i + 1):
+					leave = (ends[i + 1] as Vector3) * chord
+				q = a.cubic_interpolate(b, b - 2.0 * enter, a + 2.0 * leave, u)
+			else:
+				q = a.lerp(b, u)
+		q.y = y
+		return q
 	# issue 1581: a knot where the hull comes to rest (a corner it turns at, a reversal, a hard bend) is a true corner:
 	# the curve runs in along the last chord and out along the next, so it never swings wide (and skids) round it
 	var sharp: Dictionary = g.get("sharp", {})
@@ -1204,6 +1230,27 @@ static func _run_point(g: Dictionary, i: int, t: float) -> Vector3:
 	if i == pts.size() - 2:
 		p3 -= g.get("drift", Vector3.ZERO) * 2.0
 	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
+
+
+static func _height_slope(pts: Array, k: int) -> float:
+	if k == 0 or k == pts.size() - 1:
+		return 0.0
+	var a: Vector3 = pts[k] - pts[k - 1]
+	var b: Vector3 = pts[k + 1] - pts[k]
+	if a.y * b.y <= 0.0:
+		return 0.0
+	# A shared slope at each knot, limited by the gentler of its two legs.
+	return 2.0 / (maxf(Vector2(a.x, a.z).length(), 0.001) / a.y + maxf(Vector2(b.x, b.z).length(), 0.001) / b.y)
+
+
+static func _run_height(pts: Array, i: int, t: float) -> float:
+	var a: Vector3 = pts[i]
+	var b: Vector3 = pts[i + 1]
+	if a.y == b.y:
+		return a.y
+	var chord := Vector2(b.x - a.x, b.z - a.z).length()
+	return cubic_interpolate(a.y, b.y, b.y - 2.0 * chord * _height_slope(pts, i),
+		a.y + 2.0 * chord * _height_slope(pts, i + 1), t)
 
 
 static func _curve_at(g: Dictionary, d: float) -> Vector3:
@@ -1550,6 +1597,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	# 1. the curve's points; the spins (consecutive turn steps) with the point they turn at
 	var pts: Array = [p0]
 	var powered := PackedByteArray()
+	var corners := {}
 	var groups: Array = []    # {"k": point index, "w": weight, "d": radians}
 	var la := cur_yaw
 	var last_turn := false
@@ -1568,6 +1616,8 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 			last_turn = true
 		else:
 			pts.append(st["p"])
+			if st.has("corner_angle"):
+				corners[pts.size() - 1] = st["corner_angle"]
 			powered.append(0 if bool(st.get("slide", false)) else 1)
 			last_turn = false
 	if pts.size() > 1:
@@ -1577,7 +1627,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	var n_pts := pts.size()
 	# 2. the curve and its speed limits: cruise everywhere, slower at a corner (by how far the course or the heading
 	#    swings there), zero at the ends, where the course reverses and where a big turn is flown at a corner
-	var run := {"pts": pts, "smooth": true, "round": {}, "powered": powered}
+	var run := {"pts": pts, "smooth": true, "round": {}, "weave": {}, "weave_ends": {}, "powered": powered, "bank_ranges": []}
 	_gl_run = run
 	var hexd := 0.0
 	for i in n_pts - 1:
@@ -1602,8 +1652,10 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		var r := 1.0
 		var bend := 0.0
 		var side_leg := powered[k - 1] != 1 or powered[k] != 1
-		if din.length() > 0.01 and dout.length() > 0.01:
-			bend = din.angle_to(dout)
+		if nf and not corners.has(k):
+			run["weave"][k] = true
+		if corners.has(k) or (not nf and din.length() > 0.01 and dout.length() > 0.01):
+			bend = float(corners[k]) if corners.has(k) else din.angle_to(dout)
 			if bend > PI / 3.0 + 0.002 or (side_leg and bend > 0.6):
 				r = 0.0
 		for g in groups:
@@ -1612,7 +1664,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 					r = 0.0
 				if r == 0.0:
 					dwell_at[k] = float(g["w"]) * GL_SPIN * (GL_DWELL_NF if nf else GL_DWELL)
-		if r > 0.0 and bend > 0.04 and not (opts.get("charge", false) and k == n_pts - 2):
+		if r > 0.0 and not side_leg and bend > 0.04 and not (opts.get("charge", false) and k == n_pts - 2):
 			run["round"][k] = true
 			var corner := float(opts.get("corner_pace", lerpf(0.65, 0.32, clampf(mass, 0.0, 1.0))))
 			r = lerpf(1.0, corner, clampf(bend / (PI / 3.0), 0.0, 1.0))
@@ -1626,8 +1678,25 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	for k in range(1, n_pts - 1):
 		if vl[k * 16] <= 0.0:
 			sharp[k] = true
+	# The end of a diagonal points along the leg, not the last off-centre chord.
+	var begin_leg := 1
+	while run["weave"].has(begin_leg):
+		begin_leg += 1
+	if begin_leg > 1:
+		var dir: Vector3 = pts[begin_leg] - pts[0]
+		dir.y = 0.0
+		run["weave_ends"][0] = dir.normalized()
+	var end_leg := n_pts - 2
+	while run["weave"].has(end_leg):
+		end_leg -= 1
+	if end_leg < n_pts - 2:
+		var dir: Vector3 = pts[-1] - pts[end_leg]
+		dir.y = 0.0
+		run["weave_ends"][n_pts - 1] = dir.normalized()
 	_prep_run(run)
 	var cum: Array = run["cum"]
+	for k in run["round"]:
+		run["bank_ranges"].append(Vector2(cum[int(k) * 16 - 7], cum[int(k) * 16 + 7]))
 	var sharp_d: Array = []
 	for k in sharp:
 		sharp_d.append(float(cum[int(k) * 16]))
@@ -1890,15 +1959,11 @@ func _gl_nose(yaw: float, dist: float, tm: float) -> float:
 	var len: float = _gl_run["len"]
 	var h := 2.0 * gl_dtg
 	var sp := (_gl_dist(tm + h) - _gl_dist(tm - h)) / (2.0 * h) / maxf(gl_hexd, 1e-4)
-	var w := smoothstep(0.025, 0.12, sp)
+	# Blend the final facing into the slow end of the brake, not just the last few frames.
+	var w := smoothstep(0.0, 0.30, sp)
 	if w <= 0.0:
 		return yaw
-	var cum: Array = _gl_run["cum"]
-	var powered: PackedByteArray = _gl_run["powered"]
-	var k := 0
-	while k + 1 < powered.size() and dist > float(cum[(k + 1) * 16]):
-		k += 1
-	if powered[k] != 1:
+	if not _gl_powered_at(dist):
 		return yaw
 	var lo := 0.0
 	var hi := len
@@ -1913,6 +1978,15 @@ func _gl_nose(yaw: float, dist: float, tm: float) -> float:
 		return yaw
 	var a := angle_difference(yaw, atan2(-tg.z, tg.x))
 	return yaw + (a - clampf(a, -deg_to_rad(2.0), deg_to_rad(2.0))) * w
+
+
+func _gl_powered_at(dist: float) -> bool:
+	var cum: Array = _gl_run["cum"]
+	var powered: PackedByteArray = _gl_run["powered"]
+	var k := 0
+	while k + 1 < powered.size() and dist > float(cum[(k + 1) * 16]):
+		k += 1
+	return k < powered.size() and powered[k] == 1
 
 
 # a spin over its window: the couple builds the spin over gl_ta of it (a heavier hull longer), it coasts, the
@@ -2034,7 +2108,6 @@ func _glide_step(dt: float) -> void:
 		rotation.y = cur_yaw
 		path_dur = 0.0
 		glide = false
-		bank = 0.0
 		_vel = Vector3.ZERO
 		_acc = Vector3.ZERO
 		_yaw_v = 0.0
@@ -2118,9 +2191,20 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
 	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
 	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
-	var bend := a.dot(Vector3(-v.z, 0.0, v.x).normalized())
-	var bank_target := gl_bank_limit * clampf(bend / maxf(gl_hexd * 0.3, 0.01), -1.0, 1.0)
-	bank = 0.0 if calm else lerpf(bank, bank_target * smoothstep(0.05, 0.25, absf(v_fwd)), e)
+	var bank_target := 0.0
+	var distance := _gl_dist(tm - gl_tm0)
+	var can_bank := not calm and not gl_thr_only and not backing and gl_bank_limit > 0.0 and _gl_powered_at(distance)
+	if can_bank and v_fwd > 0.05:
+		for span: Vector2 in _gl_run["bank_ranges"]:
+			# Only rounded junctions between two powered legs get a roll.
+			if distance >= span.x and distance <= span.y:
+				var bend := a.dot(Vector3(-v.z, 0.0, v.x).normalized())
+				bank_target = gl_bank_limit * clampf(bend / maxf(gl_hexd * 0.3, 0.01), -1.0, 1.0)
+				break
+	bank = lerpf(bank, bank_target * smoothstep(0.05, 0.25, v_fwd), e) if can_bank else 0.0
+
+
+func _emit_glide_jets() -> void:
 	if jet_retro > JET_ON:
 		_emit_jet("retro", _retro_puffs.bind(jet_retro))
 	if jet_aft > JET_ON:
@@ -2215,25 +2299,39 @@ static func jet_aims(kind: String, sgn: float, l: float, hw: float, hh: float) -
 # The attach point service for this hull: fx_ship.setup hands over its own; a ShipView with no effects system makes one.
 func _attach_hull():
 	if attach == null and not meshes.is_empty():
-		attach = ATTACH.new()
-		attach.code = code
-		attach.formation = not squad_kind.is_empty()
-		attach.analyse(self, meshes, hash(code))
+		var service := ATTACH.new()
+		service.code = code
+		service.formation = not squad_kind.is_empty()
+		service.analyse(self, meshes, hash(code))
+		attach = service
 	return attach
 
 
-# Where the jet named by `aim` (this node's frame) starts, on the hull as it sits now (ShipView bobs it), or INF for none.
-func jet_point(aim: Vector3, out: Vector3) -> Vector3:
+func _jet_hull_pose() -> Transform3D:
+	var pose := hull.transform if hull != null else Transform3D.IDENTITY
+	return hull_pivot.transform * pose if hull_pivot != null else pose
+
+
+func _jet_motion() -> Transform3D:
+	# From analysis space to the live hull, including band changes, bank, nod, bob and hit reactions.
+	return _jet_hull_pose() * _attach_pose_inverse
+
+
+func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
 	var a = _attach_hull()
 	if a == null:
 		return Vector3.INF
+	aim.y += _attach_band_y
 	var o := out.normalized()
 	var through := aim - o * (aim - (a.core as Vector3)).dot(o)
 	var h: Dictionary = a.jet(aim, through, o)
-	if h.is_empty():
-		return Vector3.INF
-	var p: Vector3 = (h["p"] as Vector3) + (hull.position - hull_base)
-	return hull_pivot.transform * p if hull_pivot != null else p
+	return Vector3.INF if h.is_empty() else h["p"]
+
+
+# Where the jet starts on the live hull, in this ShipView's frame, or INF for none.
+func jet_point(aim: Vector3, out: Vector3) -> Vector3:
+	var p := _jet_analysed_point(aim, out)
+	return p if p == Vector3.INF else _jet_motion() * p
 
 
 static var _rcs_mesh: ArrayMesh = null
@@ -2313,9 +2411,11 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	jet_count += 1
 	if dead or not visible or DisplayServer.get_name() == "headless":
 		return
-	var at := jet_point(aim, out if out != Vector3.ZERO else dir)
-	if at == Vector3.INF:
+	var nozzle := _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
+	if nozzle == Vector3.INF:
 		return
+	var motion := _jet_motion()
+	var at := motion * nozzle
 	# issue 1581: an escort's movement jets read at r 170: a floor on their strength, brighter and bigger at the nozzle
 	var esc := (1.0 - clampf(mass, 0.0, 1.0)) if glide else 0.0
 	k = maxf(k, lerpf(k, 0.6, esc))
@@ -2335,9 +2435,7 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		alpha = minf(0.68 * k + 0.22, 0.95)
 	elif style == "ripple":
 		alpha = minf(0.45 * k + 0.16, 0.65)
-	var jet_dir := dir.normalized()
-	if hull_pivot != null:
-		jet_dir = hull_pivot.basis * jet_dir
+	var jet_dir := (motion.basis * dir).normalized()
 	var vw: Vector3 = global_transform.basis.orthonormalized() * jet_dir
 	var seed_val := _jet_rng.randf()
 	var mi := build_rcs_jet(fac, vw, jet_len, w_root, w_tip, alpha, seed_val)
@@ -2350,7 +2448,7 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	if style == "glint":
 		life = 0.16 * float(tp.get("life", 1.0))
 	var entry := {"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
-		"local_at": at, "local_dir": jet_dir}
+		"nozzle": nozzle, "out": dir}
 	puffs.append(entry)
 	# the Hullbreakers' overburn throws a little bright grit with each rough blast (sparks owned by issue 2018)
 	var n_sp := 0 if calm else int(tp.get("sparks", 0))   # Reduce motion: no thrown grit
@@ -2426,18 +2524,20 @@ func clear_rcs_puffs() -> void:
 
 
 func _puffs_step(dt: float) -> void:
+	var motion := _jet_motion()
 	for i in range(puffs.size() - 1, -1, -1):
 		var pf: Dictionary = puffs[i]
 		pf.t += dt
 		var life: float = maxf(float(pf.get("life", 0.3)), 1e-4)
 		var u := clampf(float(pf.t) / life, 0.0, 1.0)
-		if pf.get("rcs", false) or pf.has("mat"):
+		if pf.get("rcs", false):
 			var mi := pf.n as GeometryInstance3D
 			if is_instance_valid(mi):
 				mi.set_instance_shader_parameter("age_u", u)
 				if is_inside_tree():
-					mi.global_position = to_global(pf["local_at"] as Vector3)
-					mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * (pf["local_dir"] as Vector3))
+					mi.global_position = to_global(motion * (pf["nozzle"] as Vector3))
+					var direction := (motion.basis * (pf["out"] as Vector3)).normalized()
+					mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * direction)
 			if float(pf.t) >= life:
 				if is_instance_valid(mi):
 					mi.queue_free()
@@ -2471,8 +2571,6 @@ func _process(dt: float) -> void:
 
 
 func _step_motion(dt: float) -> void:
-	if not puffs.is_empty():
-		_puffs_step(dt)
 	if dead:
 		path_dur = 0.0
 		glide = false
@@ -2482,7 +2580,7 @@ func _step_motion(dt: float) -> void:
 		hull.active = not dead and visible
 	if path_dur > 0.0 and glide:
 		_glide_step(dt)
-	elif thrust + jet_retro + jet_aft + absf(jet_side) + absf(jet_turn) + absf(jet_lift) + absf(nod) > 0.0 and path_dur <= 0.0:
+	elif thrust + jet_retro + jet_aft + absf(jet_side) + absf(jet_turn) + absf(jet_lift) + absf(nod) + absf(bank) > 0.0 and path_dur <= 0.0:
 		# after a flown move the drive and jet levels fade out (no puffs are fired; the last ones fade on their own)
 		var k := exp(-dt * JET_K)
 		thrust = thrust * k if thrust > 0.01 else 0.0
@@ -2492,6 +2590,7 @@ func _step_motion(dt: float) -> void:
 		jet_turn = jet_turn * k if absf(jet_turn) > 0.01 else 0.0
 		jet_lift = jet_lift * k if absf(jet_lift) > 0.01 else 0.0
 		nod = nod * exp(-dt * 2.5) if absf(nod) > 0.0005 else 0.0   # the hull settles back level
+		bank = bank * k if not calm and absf(bank) > 0.0005 else 0.0
 		drive_cold = false
 	elif path_dur > 0.0 and not segs.is_empty():
 		_seg_step(dt)
@@ -2519,6 +2618,8 @@ func _step_motion(dt: float) -> void:
 		position += Vector3(cos(-rotation.y), 0, sin(-rotation.y)) * dt * 60.0 * fleeing
 		if fleeing > 1.5:
 			visible = false
+		if not puffs.is_empty():
+			_puffs_step(dt)
 		return
 	var prior_bob_time := _bob_time
 	_bob_time = float(fx_clock.now) if is_instance_valid(fx_clock) else _bob_time + dt
@@ -2553,6 +2654,10 @@ func _step_motion(dt: float) -> void:
 			if hull.transform.basis != hull_basis and squad_kind.is_empty():
 				hull.transform.basis = hull_basis
 			hull.position = hull_base + bob + _guard_local_offset
+	if not puffs.is_empty():
+		_puffs_step(dt)
+	if glide and path_dur > 0.0 and squad_kind.is_empty():
+		_emit_glide_jets()
 	if not campaign_map:
 		set_fallback_drive(thrust)
 	if drop != null:

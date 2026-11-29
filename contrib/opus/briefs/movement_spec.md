@@ -34,8 +34,9 @@ change any of them for a better look, and says so with a strip.
 - **Slides.** A one-hex sidestep or back-off keeps the heading exactly and slides on side or retro jets, smooth in and
   out, slower than a burn. A dogleg (a run, then a one-hex sidestep) keeps the nose and drifts sideways at the bend.
   A longer move is flown nose first (section 1a).
-- **Bank only in a moving curve.** Frigates and destroyers bank 6 to 14 degrees, cruisers 4 to 6, capitals at most 1.5.
-  Apply it at the hull, with its trim nod, and omit it under Reduce motion (R466).
+- **Bank only in a powered forward turn between legs.** The small weave inside a straight diagonal leg, slides and
+  back-offs do not bank. Frigates and destroyers bank 6 to 14 degrees, cruisers 4 to 6, capitals at most 1.5.
+  The hull and its maneuvering jets follow the same roll, trim nod and height band. Omit bank and nod under Reduce motion (R466).
 
 ## 1a. The main engine does the travelling (issue 521, FINDINGS R195)
 
@@ -168,7 +169,7 @@ smooth speed profile along the path and the bend of the curve (`_gl_force`), and
 
 - One ship moves at a time (R64). Flip and burn stays off (R64, R55; R193: left alone on the Board's advice, to be looked at again once braking jets are on screen, which they now are). Momentum is never carried between turns (every
   move starts and ends at rest; a rules change, not planned).
-- Brisk (a player option) and strike craft keep the older eased motion; `--movement segments` keeps the old rest-to-rest
+- Brisk and strike craft fly the same glide with their own pace. For warships, `--movement segments` keeps the old rest-to-rest
   segments as a debug flag.
 - The dead star's pull (played as a normal move), routes and the suggested facing are outside this spec (issue 505 left
   them alone; see the movement audit findings 6, 7, 9, 10). Climb heights over rocks and under hulls scale with the hulls

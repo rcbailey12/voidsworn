@@ -126,7 +126,16 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 		slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead)
 		wanted = slices["wanted"]
 		bounds = _choose_lanes(slices["lanes"], wanted)
-		if bounds.is_empty() and is_inf(ram_at):
+		if bounds.is_empty() and not is_inf(ram_at):
+			# Keep the earlier sweep even when an obstacle borders the impact leg.
+			# Give the hull room to settle onto the original approach before contact.
+			for pin_at: float in [lerpf(ram_at, duration, 0.55), duration]:
+				slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, pin_at)
+				wanted = slices["wanted"]
+				bounds = _choose_lanes(slices["lanes"], wanted)
+				if not bounds.is_empty():
+					break
+		elif bounds.is_empty():
 			# In an unbroken crowd, the normally preferred resting lane may be
 			# on the far side of a blocker. Keep the hex and settle in a reachable lane.
 			bounds = _choose_lanes(slices["lanes"], wanted, true)
@@ -151,11 +160,12 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	return {"height": height, "lead": lead}
 
 
-static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float) -> Dictionary:
+static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF) -> Dictionary:
 	var poses: Array = []
 	var wanted := PackedFloat32Array()
 	var lanes: Array = []
 	var dt := (duration + 2.0 * lead) / count
+	var approach_obstacles := obstacles.filter(func(box: Dictionary) -> bool: return not box.get("ram_target", false)) if not is_inf(ram_at) else obstacles
 	for i in count + 1:
 		var at := clampf(i * dt - lead, 0.0, duration)
 		var pose: Array = pose_at.call(at)
@@ -164,10 +174,7 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 	var radius := Vector2(half.x, half.z).length()
 	for i in count:
 		var start := clampf(i * dt - lead, 0.0, duration)
-		if start >= ram_at - dt:
-			# Pin the final ram approach to its original altitude.
-			lanes.append([Vector2(minf(wanted[i], wanted[i + 1]), maxf(wanted[i], wanted[i + 1]))])
-			continue
+		var approach := start >= ram_at
 		var mid: Array = pose_at.call(clampf((i + 0.5) * dt - lead, 0.0, duration))
 		var p: Vector3 = mid[0]
 		var yaw: float = mid[1]
@@ -177,7 +184,17 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 			var travel := Vector2(step.x, step.z).length()
 			var turn := absf(angle_difference(yaw, float(edge[1])))
 			sweep = maxf(sweep, travel + turn * radius)
-		lanes.append(_free_ranges(p, yaw, half, centre_y, obstacles, sweep))
+		var free := _free_ranges(p, yaw, half, centre_y, approach_obstacles if approach else obstacles, sweep)
+		if approach and (is_inf(pin_at) or start >= pin_at):
+			# Only the target may be touched. Pin the altitude in the remaining free space.
+			var pinned: Array[Vector2] = []
+			for lane in free:
+				var low := maxf(lane.x, minf(wanted[i], wanted[i + 1]))
+				var high := minf(lane.y, maxf(wanted[i], wanted[i + 1]))
+				if low <= high:
+					pinned.append(Vector2(low, high))
+			free = pinned
+		lanes.append(free)
 	return {"lanes": lanes, "wanted": wanted}
 
 

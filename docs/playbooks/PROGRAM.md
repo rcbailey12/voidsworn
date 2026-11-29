@@ -210,8 +210,9 @@ Made (his words are in FINDINGS):
    for shield readouts only, 3D shields keep faction colours (R210).
 5. Sound scope (R171); the cinematic audit and its build order: flash counter, hits, movement, sound, kill moment (R193).
 6. Movement: smooth, never sudden, feels like space (R189); the main engine does the travelling (R195).
-   R466 (issue 2335) rounds turns of 60 degrees or less without stopping, banks by class on those curves only, and uses
-   one flight plan for the blue route and playback. Fitted hull boxes steer the visual height around all nearby ships
+   R466 (issue 2335) rounds powered turns of 60 degrees or less at real leg junctions without stopping, banks by class
+   on those curves only, and uses one flight plan for the blue route, the landing ghost and playback.
+   Fitted hull boxes steer the visual height around all nearby ships
    and rocks together, including a capital's stern sweep. The rules still own the route, cost, end hex and facing.
    The headless movement playback check measures stop frames, preview error, hull clearance, bank and slip. The Board
    checks the feel in the PC before and after clips.
