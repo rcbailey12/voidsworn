@@ -2550,7 +2550,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		fx.later(T, func l_hit_react() -> void:
 			Tg.hit_react(fx, imp, lhp, ldr, "shield" if absorbed and not breaking else "hull")
 			Tg.hit_power(fx, felt and (hull_damage or breaking or crit or ion), dip, duration))
-		if bio and not shield_only:
+		if bio and hull_damage and not shield_only:
 			# R398 (issue 1394): remember where acid ate into the hull so an acid kill glows only there.
 			var normal: Vector3 = tg.get("ln", Vector3.UP)
 			fx.later(T, func l_acid_spot() -> void:

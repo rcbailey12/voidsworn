@@ -313,6 +313,9 @@ func _check_shader_globals() -> void:
 		var setting: Dictionary = ProjectSettings.get_setting("shader_globals/" + name, {})
 		_check(setting.get("type") == "float" and setting.get("value") == defaults[name],
 			"FX shader global %s is declared before battle load" % name)
+	var source := FileAccess.get_file_as_string("res://fx/fx_shaders.gd")
+	_check(not source.is_empty() and not source.contains("global_shader_parameter_get_list"),
+		"FX shader setup does not call the editor-only shader globals getter")
 
 
 func _check_wreck_cap() -> void:

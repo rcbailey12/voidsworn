@@ -633,7 +633,7 @@ func persist_load() -> void:
 	var recovery := {}
 	var data := _read_save(save_path, recovery)
 	_apply_save(data)
-	if recovery.get("used_backup", false) and FileAccess.file_exists(save_path):
+	if recovery.get("used_backup", false):
 		_toast_backup_recovery(data, FileAccess.get_modified_time(save_path + ".bak"))
 
 func _toast_backup_recovery(data: Dictionary, fallback_time := 0) -> void:
@@ -641,7 +641,8 @@ func _toast_backup_recovery(data: Dictionary, fallback_time := 0) -> void:
 	var updated = meta.get("updated") if meta is Dictionary else null
 	var seconds := int(float(updated) / 1000.0) if (updated is int or updated is float) and updated > 0 else fallback_time
 	var when := " from " + Time.get_datetime_string_from_unix_time(seconds, true) + " UTC" if seconds > 0 else ""
-	toast("Your last save was damaged; loaded the backup%s." % when)
+	var recovered := "backup profile" if jt(data.get("brokenRun")) else "backup"
+	toast("Your last save could not be loaded. Loaded the %s%s." % [recovered, when])
 
 # ======================= core.js: run state =======================
 func capName(fac) -> String:

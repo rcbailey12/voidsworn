@@ -3411,8 +3411,10 @@ func _cine_frame(a_id, t_id, kind := "volley") -> void:
 	var victim = views.get(t_id)
 	var source_len: float = attacker.L if is_instance_valid(attacker) else 6.0
 	var target_len: float = victim.L if is_instance_valid(victim) else 6.0
-	var blockers := _cut_blockers(t_id) if kind in ["kill", "nova"] and not reduce_motion else []
-	_cine_enter(cam.shot_cut(kind, _pos(a_id), _pos(t_id), source_len, target_len, reduce_motion, blockers))
+	var source := _pos(a_id)
+	var target := _pos(t_id)
+	var blockers := _cut_blockers(t_id) if not reduce_motion and CamRig.shot_cut_uses_impact(kind, source, target) else []
+	_cine_enter(cam.shot_cut(kind, source, target, source_len, target_len, reduce_motion, blockers))
 
 
 func _cine_enter(pose: Dictionary, hold := false) -> void:

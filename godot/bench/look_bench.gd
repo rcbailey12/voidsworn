@@ -698,6 +698,8 @@ func _moment_cut(kind: String) -> void:
 		var pose: Dictionary
 		if is_kill:
 			pose = cam.impact_cut(pt, T.L, capital, [[pa, A.L]], false, T.cur_yaw)
+		elif cam.has_method("shot_cut_uses_impact"):
+			pose = cam.shot_cut(kind, pa, pt, A.L, T.L, false, [[pa, A.L]])
 		else:
 			pose = cam.shot_cut(kind, pa, pt, A.L, T.L, false)
 		cam.enter_cut(pose, is_kill)

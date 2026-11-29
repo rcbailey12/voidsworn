@@ -292,5 +292,15 @@ func _check_impact_fallbacks(battle) -> void:
 		battle._cine_release()
 		cam.enter_cut(board_pose)
 		cam.snap()
+	var attacker: SHIP = battle.views["att"]
+	var original := attacker.global_position
+	attacker.global_position += target - attacker.visual_position() + Vector3(0.005, 2.0, 0.0)
+	for source_id in ["tgt", "att"]:
+		battle._cine_frame(source_id, "tgt", "volley")
+		_check(not is_equal_approx(cam.a, a), "short volley from %s avoids a hull in its preferred quarter" % source_id)
+		battle._cine_release()
+		cam.enter_cut(board_pose)
+		cam.snap()
+	attacker.global_position = original
 	battle.views.erase("blocker")
 	blocker.free()

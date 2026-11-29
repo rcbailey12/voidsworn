@@ -141,13 +141,17 @@ func cut_pose() -> Dictionary:
 	return {"a": a, "b": b, "r": r, "t": t}
 
 
+static func shot_cut_uses_impact(kind: String, source: Vector3, target: Vector3) -> bool:
+	return kind in ["kill", "nova"] or Vector2(source.x, source.z).distance_to(Vector2(target.x, target.z)) < 0.01
+
+
 # Low shoulder for a battery volley. A chase looks nearly along the shot from behind the firing ship, but
 # keeps a shoulder offset so the attacker cannot hide the target. Only the target has to clear the frame on impact.
 func shot_cut(kind: String, source: Vector3, target: Vector3, source_len: float, target_len: float, calm: bool, blockers: Array = []) -> Dictionary:
+	if shot_cut_uses_impact(kind, source, target):
+		return impact_cut(target, target_len, target_len >= 20.0, blockers, calm)
 	var axis := target - source
 	var dist := Vector2(axis.x, axis.z).length()
-	if dist < 0.01 or kind in ["kill", "nova"]:
-		return impact_cut(target, target_len, target_len >= 20.0, blockers, calm)
 	var line := atan2(-axis.z, axis.x)
 	var chase := kind in ["lance", "torp"]
 	var shoulder := deg_to_rad(32.0 if chase else 62.0)
