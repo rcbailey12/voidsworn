@@ -1,0 +1,234 @@
+# Ship exteriors: the post-playtest build plan
+
+Plan only. No building starts until the playtest is done and its findings are folded into the one post-playtest plan (R465).
+Written Nov 29 2026 from main 0faca2b3. Thread: "Plan the ship exteriors overhaul". Refs #1778, #1681, #1684, #1943, #1908, #1362.
+
+Ryan's order (Nov 29 2026, project chat): Ship Exteriors V2 look (1778) first; then the Iron Mandate rebake (1681) and the
+Hullbreaker relief and diet (1684) in that look; then the torpedo and fighter bodies (1943); then the sharpness and VRAM pass
+for every faction (1908); then debris from the new ship parts (1362). This plan keeps that order.
+
+Outside reviews (Neon, Muse, Astra) are pinned to this file's commit and folded in at section 9. Where a reviewer disagrees
+with the plan, both views stay in the file.
+
+## 1. Plain summary for Ryan
+
+- **What changes on screen.** Every ship gets real metal where it should be metal, matte soot and paint where it should not,
+  and small faction-matched details (vents, stencils, seams, ridges) that make an 800 m hull read big instead of like a model
+  on a table. The Godot half of this (lighting, reflections, fine grain) is already on since PR 1786. This is the Blender half:
+  the paint itself.
+- **Why it is one job, not six.** The look lives in one paint file per faction (its "stack"). Changing a stack does nothing
+  until each ship is re-painted (rebaked) with it on the PC. So the five issues are really one fleet repaint with a few extras:
+  the Iron Mandate, a lighter Hullbreaker mesh, the missing torpedoes, a memory check and the debris.
+- **How it runs.** One pilot ship per faction first, shown to you before/after at the battle camera and close up. You pick
+  each faction's look once. Then the rest of that faction is repainted on the PC queue, faction by faction, the most-seen
+  ships first.
+- **Size.** About 32 ship repaints plus 3 torpedo bodies and the debris set. Roughly 6 stack runs (one per faction),
+  32 PC ship jobs, 6 pilot sheets for you, and 2 to 3 review rounds per faction. Ships already being replaced by new builds
+  (Chorus rebuild 1291, Navy escorts 1412, Sunward Hearth and Bastion) are not repainted; their new builds use the new stacks.
+- **Taste calls only you can make** (section 8): (1) scale cues: small lit window clusters or none, since the rulebook bans
+  porthole rows; (2) whether to build the three new torpedo bodies now, when no Directorate, Chorus or Eclipse ship fires a
+  torpedo yet (that is the parked issue 1988); (3) how far to push metal on the Sunward iron, which already reads darker than
+  its concepts. My picks are in section 8.
+
+## 2. What is true today (checked on main 0faca2b3)
+
+| Fact | Evidence |
+|---|---|
+| Ship Exteriors V2 Godot side (issue 1777) is merged and on by default: lower ambient, crisp contact shadows, reflection lobes, per-faction micro-detail maps, clearcoat on Chorus, Glasswrights, Eclipse | PR 1786 and 1861 merged (2fa55ac3, 7c542ab8); R426; `godot/render/look.gd` |
+| Left over from 1777: anisotropy is wired but set to 0 (the atlas tangents gave blotches; it needs a flow map from Blender); Glasswright refraction was dropped for good | contrib/opus/tools/issue1777/README.md; memory note on PR 1786 |
+| Issue 1778 has never run: no branch, no PR | `git ls-remote` shows no `*1778*` branch |
+| Stacks still sit in the "painted clay" middle: base `metal` 0.48 (Sunward, Directorate), 0.40 (Hullbreakers, Eclipse) | `tools/blender/kits/*/stack.py` line ~114 and 83 |
+| Only Chorus and Glasswright stacks set `AUTHORED_LOOK = True`; the other four still lean on look.gd READ lifts (Navy 0.4x, Eclipse 2.2x) | `grep AUTHORED_LOOK tools/blender/kits/*/stack.py`; RULEBOOK 5.18 item 3 |
+| The exporter already writes normal and ORM maps as lossless PNG | `tools/recipe/export7.py` around line 622 (`lossless = slot in ('normal', 'orm')`) |
+| 18 of 45 installed ships still carry JPG normal or ORM maps from before that fix; check_export does not fail them | manifest: all 5 Hullbreaker hulls and KB1CC, all 4 Eclipse, H4_11, H7 to H9, O1_37, S1, S2, HF1D, V17_37, V18_51, SF3, SB4, B23_51 |
+| Map bands by ship length (4096 / 2048 / 1024) are in the exporter (PR 1724), but most hulls were exported before it | issue 1908 body and its Nov 24 note (GV2, GW4 published at 2048) |
+| Hullbreaker escort glbs are 20 to 25 MB (C13s 20.0, C14s 23.6, C16s 24.8) against 4 to 12 MB for most others | manifest |
+| Strike craft for every carrier faction already exist as kit models (SF3, SB4, HF1D, KB1CC, KF1, HB1, GV2, GW4, CS1BA2); 1943 items 1 to 4 are done | contrib/opus/concepts/craft_1124/sheets/status_1943_items1to4_strike_craft.png |
+| 1943's remaining scope is three torpedo bodies Ryan picked Nov 24 (HT-C Directorate, CT-A Chorus, ET-A Eclipse); no hull of those factions fires a torpedo today (issue 1988, parked) | issue 1943 comments; tables.json HULLS |
+| Debris hex scraps are still the generic wreck kit (`tools/blender/wreck_kit.py`), flat grey trusses; the station debris (`kits/hegemony_station/debris.py`) is the only kit-made debris | issue 1362 and its Nov 22 note |
+| In flight before the playtest and touching the same files: Eclipse all-violet repaint (PR 2316, 1422, Eclipse stack), Picket H7 v2 (PR 1725, Navy kit), Sunward concepts (PR 1163) | open PRs |
+
+The manifest in git can lag the PC. Wave 0 reads the PC `build\godot` once (read only) so every count above is confirmed
+against what the game actually loads before any job is briefed.
+
+## 3. Rulings this plan must keep
+
+| Ruling | What it means here |
+|---|---|
+| R362 (ships.md 9) | Torpedoes, craft and debris are built from the faction part kits with the hull finish. |
+| R411 (RULEBOOK 5.18, ships.md 10) | Maps by length band; calibrated AO light; Godot import LODs; `authored_look = 1` per faction at its next bake, retiring its READ lift; destroyers and up carry `hp_rcs` and `hp_board`. |
+| R416 (RULEBOOK 5.4, 6.14) | Rebakes keep Interior Kit V2 insides and lift `INSIDE_TINT` toward 0.55 for Navy and Hullbreakers (1681 and 1684 comments). |
+| R426 | The 1786 Godot look and the darker Hullbreaker red are approved and stay. |
+| R431, R441 | Every Glasswright is a pearl shell with one deep glass colour per leaf only in seams and openings, as on I8_37. **This overrides 1778's Glasswright line** ("smoked seafoam and amber glass, dark internal depth"), which predates it. |
+| RULEBOOK 4.1, factions.md Never lists | No porthole rows (naval). Sunward never rust, never blue light. Chorus never round lit windows or glowing slits. Eclipse violet only, never orange or green. 1778's "micro-porthole rows" cannot ship as written. |
+| 1517 detail floors | A rebake must pass its faction floor; a fail is fixed in the stack, never by lowering the floor. Floors must still pass every ship Ryan accepted. |
+| Nov 19 cohesion rule, R333 | Fix the look in the shared stack or kit, never ship by ship. |
+| R407, RULEBOOK 3.12 | No GPU capture on a PR before green checks and a passed review. |
+| RULEBOOK 3.9 | Frame time judged by the scene gate (12.5 ms); triangles and memory are reported, not capped. |
+| R465 | Nothing here starts before the playtest and the one post-playtest plan. |
+
+## 4. The waves
+
+Each wave lists who does it, what it delivers, how we know it is done and what Ryan sees. Estimates are in agent runs, PC
+jobs and review rounds.
+
+### Wave 0. Groundwork (cloud only, no PC GPU)
+
+1. **PC inventory, read only.** One small queued PC job lists every glb and map in the shared `build\godot`, with sizes and
+   sha256, and diffs it against `godot/assets/ships/manifest.json`. Output: a table in this plan's folder. Owner: Board queue,
+   DeepSeek or a bat. 1 PC job, no GPU.
+2. **Lossless gate (1778 item 3).** `check_export.py` fails any `.jpg` normal or ORM map; one selftest case; the manifest
+   lint flags installed ships that still carry them (a report, not a block, until each is rebaked). Owner: sonnet arm.
+   1 run. Done when: selftest green and the 18 ships are listed.
+3. **Pilot sheet tool.** One comparison sheet per faction: before and after at camera 170 (true pixel size) and camera 26,
+   V2 Godot look on, label with code name, revision and stage (sheet built, paint proof, installed, accepted). Reuse
+   `tools/recipe/offer_sheet.py` and the look bench `--fleet-cams`; no new tool if those do it. Owner: sonnet arm. 1 run.
+4. **Flow map hook (optional, from 1777).** Stage 5 writes a tangent-space flow map for Sunward and Directorate plates so
+   Godot anisotropy can switch on. Only if the pilot shows the brushed highlight is worth it; otherwise it stays 0. Owner:
+   decided in Wave 1.
+
+### Wave 1. The V2 paint stacks (issue 1778)
+
+**Who.** One Opus helper thread per two factions (stacks are Blender work, R205), cloud Blender for stack edits and quick
+bakes, the PC ship_job for the pilot bake. The Board queues PC jobs.
+
+**Per faction, in this order:** Sunward (players see it first), Directorate, Hullbreakers, Glasswrights, Eclipse (after PR 2316
+merges), Chorus (stack only; its ships are rebuilt in 1291).
+
+For each faction:
+1. Rewrite the stack's material table into a two-sided PBR split: bare metal parts genuinely metallic, coated and sooty parts
+   genuinely not, instead of everything near 0.4 to 0.48. Starting targets from 1778 (Sunward forged iron 0.80 to 0.92 metal
+   with matte soot recesses; Directorate satin coat 0.10 to 0.20 with bare titanium edges 0.90; Hullbreakers oily salvage
+   iron with matte rust crusts; Eclipse satin violet composite 0.15 to 0.35 with dark metal bus channels; Chorus non-metal
+   with wet crevices against dry horn). Glasswrights follow R431 and R441, not 1778. These are starting points; the pilot
+   picture decides.
+2. Add faction scale cues inside each Never list: vent louvres and grilles, small stencils and hull numbers on the three
+   human factions under the existing decal caps (Sunward frost markings 6 percent), sharper seam relief, Chorus pores and
+   keratin ridges, Glasswright fine prism etching on the pearl shell, Eclipse hairline monolith seams. Lit window clusters
+   only if Ryan picks it (section 8).
+3. Set `AUTHORED_LOOK = True`, calibrate to the one battle light rig with the V2 Godot look on, and retire that faction's READ
+   lift in look.gd in the same PR (R411 item 3).
+4. Fold in standing notes: `INSIDE_TINT` toward 0.55 (Navy, Hullbreakers), Interior Kit V2 insides unchanged, R431 kit fix
+   unchanged.
+5. Pilot ship rebake on the PC (pilots: Sunward V16_37 Vigil, Directorate H10_23, Hullbreakers C14s_23, Glasswrights I15_11,
+   Eclipse D21_23, Chorus B20_11 as a stack proof only). Detail floor PASS (1517). check_export PASS, lossless maps.
+6. Pilot sheet to Ryan's Pick Sheet. Ryan picks per faction. That pick is the faction's look for every later ship.
+
+**Done when** (1778's done-when, kept): six stacks out of the 0.48 middle into distinct profiles, scale cues baked in,
+lossless gate live, six-faction camera 170 and camera 26 sheets accepted by Ryan.
+**Size.** About 6 to 9 Opus runs (1 to 1.5 per faction), 6 pilot PC jobs, 1 to 2 review rounds per faction.
+
+### Wave 2. Iron Mandate and Hullbreaker diet in the new look (1681, 1684)
+
+- **1681 H4_11 Iron Mandate.** Rebake on the accepted Directorate V2 stack, export at 4096, `authored_look = 1`, add `hp_rcs` and
+  `hp_board` if missing, Interior Kit V2 insides. Done when: Navy detail floor at or near H10_23, before/after sheet accepted.
+  1 Opus run, 1 PC job, 1 review round.
+- **1684 Hullbreakers.** Find where the triangles go per part kind and cut what camera 170 cannot see (hidden insides beyond
+  RULEBOOK 5.4, over-divided bevels, duplicate plates) in the shared kit; rebake C13s, C14s, C16s, C19_51 (and C15s, which
+  1684 did not list but carries JPG maps) on the accepted V2 stack. Done when: escort glbs well under 20 MB with no visible
+  loss, detail floor PASS, and a solo GPU frame-time run of the 1645 layout before and after. 1 to 2 Opus runs, 5 PC jobs,
+  1 solo GPU run, 1 to 2 review rounds.
+
+### Wave 3. Torpedo bodies (1943)
+
+Build the three picked bodies (HT-C, CT-A, ET-A) in `munitions.py` from the V2 kits, each with its `.glb.import` and a build
+sheet. No rules change: no faction gains a torpedo here. **Taste call (section 8):** build now, or wait until Ryan decides
+issue 1988 (destroyer torpedoes, parked) so the bodies are only built if something fires them. 1 sonnet or opus arm run,
+shared GPU slot for the sheets, 1 review round.
+
+### Wave 4. Sharpness and VRAM pass for every faction (1908, widened)
+
+1908 was "re-export only". Under this plan, every ship not already rebaked in Waves 1 and 2 is rebaked on its faction's
+accepted V2 stack and exported at its band, which covers 1908's re-export and also clears every JPG map. Then one VRAM proof.
+
+- **Repaint list (about 21 ships after the pilots and Wave 2).** Sunward V14_23, V15_37, V1b_r_23, SF3, SB4. Directorate O2_37, O3_11,
+  HB1, HF1D. Hullbreakers KF1, KB1CC. Glasswrights I8_37, I11_37, I14_23, I16_11, GV2, GW4. Eclipse D9_23, D20_23, D22_23.
+  Chorus CS1BA2 only. Strike craft at 1024.
+- **Not repainted, because a new build replaces them:** Chorus hulls (1291 rebuild uses the V2 Chorus stack), H7 to H9 (1412,
+  built on the V2 Directorate stack), V17_37 and V18_51 (Bastion and Hearth, 1145), O1_37 (retired by 1767), legacy craft S1_51,
+  S2_23, B23_51 (replaced by HF1D and HB1, 1373). Wave 0's inventory confirms which of these the game still loads.
+- **Order.** Most-seen first: the Sunward starters, then the first sector enemies (Directorate), then the rest by faction.
+- **Publish.** `publish_ship.bat` with readback per ship (a ship is not "in" until `build\godot` holds its glb).
+- **VRAM proof.** Scene gate at 1080p and 4K (`--modes res_2160`) on the #207 scene and the heaviest real mixed battle:
+  frame time, GPU ms and texture memory before and after, per faction, in `contrib/opus/reviews/r411_rollout.md`.
+- **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
+  Blender scale cues and the Godot grain do not double up into noise at camera 26.
+
+**Size.** About 21 PC ship jobs (GPU line, sized to the 5080, R293), 2 to 3 Board review batches, 1 scene gate run.
+Estimated texture memory if every capital loads at 4096: roughly 130 MB per capital (six 4096 BC7 maps with mips), about
+1 GB for the eight capitals at once; well inside 16 GB, measured, not assumed.
+
+### Wave 5. Debris from the new ship parts (1362)
+
+Rebuild the debris-hex scraps from the V2 faction kits: torn plates, ribs and machine pieces with the V2 finish, scorch and
+torn edges, R416 insides on the cut faces (Glasswright pearl glass, Chorus bone and tissue, never universal black soot), and
+matched to the factions in the fight (1767's `board.gd _hulk()` list). Follow the station debris route that already works
+(`kits/hegemony_station/debris.py`). Done when: c100 and c170 before/after pictures, Godot game checks green, triangle count
+reported. 1 to 2 Opus runs, 1 PC job, 1 review round.
+
+## 5. What runs where
+
+- **Cloud (Opus helper threads, sonnet arm):** stack edits, quick cloud Blender bakes for numbers, check_export and lint,
+  plan updates. No PC needed.
+- **PC, through the Board's queue only:** ship_job rebakes and publishes (GPU line), sheets on a shared GPU slot, one solo GPU
+  frame-time run (1684) and the scene gate (1908). Lanes C to F stay code only. Nothing deletes on the PC beyond the standing
+  janitor rules.
+- **Reviews:** each wave's PR gets Artoo (technical) plus Neon's review lane; Ryan sees pictures only.
+
+## 6. Risks and how the plan handles them
+
+1. **High metal can read black in space.** A metal surface only shows what it reflects. With dark space around it, 0.9 metal
+   iron can go darker and flatter, not richer. The pilot is judged with the 1777 reflection lobes on; if it reads black, the
+   stack moves the metal down or the plates take more coat, not the Godot light.
+2. **Sunward already reads darker than its concepts** (Nov 21 note on S11). Pushing "dark forged iron" further risks a black
+   blob at camera 170. Pilot V16_37 is shown beside the accepted S9 concept and the current game picture.
+3. **Glasswright drift.** 1778's Glasswright text contradicts R431 and R441. The plan follows Ryan's newer rulings.
+4. **Detail floors move.** New PBR values change measured colour contrast; floors are recalibrated only upward and must still
+   pass every accepted ship.
+5. **Double work with in-flight PRs.** Eclipse (2316) and Picket (1725) land before the playtest on today's stacks. Eclipse is
+   rebaked once more in Wave 4; that is one cheap PC job per hull and is accepted.
+6. **Chorus timing.** The Chorus V2 stack is written in Wave 1 but only proves itself on the rebuilt Chorus ships (1291), which
+   is its own post-playtest rebuild. If 1291 is not in the post-playtest plan, the old Chorus hulls go into Wave 4 instead.
+7. **PC time.** About 32 GPU ship jobs. The queue runs them one faction at a time so a bad stack is caught after one pilot,
+   not after the whole fleet.
+8. **Godot grain plus Blender cues = noise.** Checked at camera 26 on every pilot; if both read, the Godot detail strength for
+   that faction is lowered in look.gd's V2 table.
+
+## 7. Issue and branch housekeeping (for the Board, after the playtest)
+
+- 1778 body gets a run 2 brief from this plan (Wave 1), keeping Ryan's Nov 22 text as history, with the Glasswright and
+  porthole lines corrected to R431, R441 and RULEBOOK 4.1.
+- 1681 and 1684 briefs gain "on the accepted V2 stack" and "Base: opus/issue-1778" until 1778 merges.
+- 1943 waits on the section 8 pick. 1908's done-when widens to Wave 4. 1362 keeps its body plus the V2 note.
+- No new issues needed except the Wave 0 inventory and pilot sheet tool if the Board prefers them separate.
+
+## 8. Taste calls for Ryan (with my pick)
+
+1. **Scale cues: tiny lit windows or not?** 1778 asked for porthole rows; the rulebook bans them as naval.
+   - A. No windows at all; scale comes from vents, stencils, seams and running lights.
+   - B. A few small lit window clusters on human ships, grouped at the bridge and crew blocks, never a row along the side.
+   - **Pick: B.** Lit windows are the strongest "this is huge" cue in space art, and clusters avoid the naval row look. Not on
+     Chorus, Glasswrights or Eclipse.
+2. **Torpedo bodies (1943): now or after 1988?**
+   - A. Build the three now so they are ready.
+   - B. Wait until you decide whether those factions get torpedoes (1988, parked).
+   - **Pick: B.** Today nothing fires them, so you would never see them; spend the run on ships you do see.
+3. **How dark and metallic should Sunward iron go?**
+   - A. Follow 1778: dark raw forged iron, high metal.
+   - B. Keep today's brightness, add the metal only on edges, bolts and brass, so the hull still reads at camera 170.
+   - **Pick: B,** then judge on the pilot. Sunward already reads darker than its concepts.
+
+## 9. Outside reviews
+
+Pinned to this file's commit. Each reviewer gets the same brief: is the order right, is anything missing or wrong against
+the rulebook and live code, what would you change. Findings are folded in below with Accept, Partly or Reject and why.
+
+| Reviewer | Issue | Commit read | Verdict | Folded in |
+|---|---|---|---|---|
+| Neon (T3 on the PC, Board queue) | pending | pending | pending | pending |
+| Muse (Rey chairs, legs) | pending | pending | pending | pending |
+| Astra (Codex) | pending | pending | pending | pending |
+
+### Where reviewers disagree with the plan or each other
+
+(Filled in after the reviews land.)
