@@ -159,7 +159,8 @@ headless|fx/test/graphics_correctness_check.gd|-|-|issue 1955: missing damage an
 headless|fx/test/faction_fx_1991_check.gd|-|-|issue 1991: faction fire and light, Eclipse trails and implosion, Chorus wing spores, cold Directorate hits and crits, wreck cap cooling and blocker depth testing
 headless|fx/test/faction_fx_2248_check.gd|-|-|issue 2248: Glasswright split and bay glints without smoke, faction plume tints, FX API, matte C19_51 cold caps and unchanged Eclipse finish
 headless|fx/test/death_leap_check.gd|-|-|death sections, tiers, lifetime, cleanup and drift (issue 137)
-headless|fx/test/acid_thorn_check.gd|-|-|issue 1877: the Acid Thorn has its built body, a missed thorn flies on past, a stuck thorn rides the ship it hit when that ship moves and turns, and goes when it dies
+headless|fx/test/acid_thorn_check.gd|-|-|issues 1877 and 2142: the built Acid Thorn ends at hull contact and a miss flies past without a jump
+headless|tools/ci/test/projectile_contact_check.gd|-|-|issue 2142: every travelling shot ends at the shield or hull contact on the effect clock, with its own pop and no live body beyond it
 headless|fx/test/death_plane_check.gd|-|-|ShipView and effects together as battle.gd marks a ship dead; box ships
 headless|fx/test/death_retirement_check.gd|-|-|issue 2198: settled wrecks skip motion and lights while hulk smoke reaches its exact floor at 60s and still emits at 120s, death keeps existing fires until the split and drains trails, and deferred effects pop only what is due
 headless|fx/test/death_damage_2170_check.gd|-|-|issue 2170: a death skips stale pieces and cuts the final hull geometry after the pending and queued damage rebuilds

@@ -17,10 +17,10 @@ class RecordFX extends "res://fx/fx.gd":
 	var flashes: Array = []
 
 	func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
-			drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0) -> void:
+			drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0, contact_at := 0.0) -> void:
 		streaks.append(kind)
 		streak_cols.append({"kind": kind, "col": col})
-		super.flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx)
+		super.flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx, contact_at)
 
 	func spark(p: Vector3, t: float, life: float, faction: String, intensity: float, shutter: float, width: float,
 			vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
@@ -30,9 +30,9 @@ class RecordFX extends "res://fx/fx.gd":
 			spark_times.append(t)
 
 	func _emit_spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, kind: int, vel := Vector3.ZERO,
-			drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0) -> void:
+			drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0, contact_at := 0.0) -> void:
 		var before: int = pools["smk"].emitted
-		super._emit_spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px)
+		super._emit_spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px, contact_at)
 		sprites.append({"kind": kind, "life": life, "col": col, "smoke": pools["smk"].emitted > before})
 
 	func flash_at(p: Vector3, t: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false) -> bool:
