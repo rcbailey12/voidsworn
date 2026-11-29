@@ -14,6 +14,7 @@ const StoryScript := preload("res://story/story.gd")
 const Career := preload("res://story/career.gd")
 const JSM := preload("res://rules/jsm.gd")
 const PlayerPath := preload("res://main/player_path.gd")
+const ShipView := preload("res://render/ship_view.gd")
 # RULEBOOK 8.4 and the sound playbook: count cues by family, never by one exact table total. Each family below lists the
 # takes it has now and is a floor: adding a cue to a family passes, removing one fails. A new cue id with no family fails.
 const CUE_FAMILIES := {
@@ -268,6 +269,7 @@ func _run() -> void:
 	_ok(heard.count("board_grapple") == 2, "boarding dispatches for both sides")
 	_ok(heard.count("adapt_shift") == 1, "adaptation dispatches once per battle")
 	battle.free()
+	await _shield_recovery_2366(s)
 	var api := API.new()
 	_ok(api.load_rules() == "", "rules data loads")
 	for scenario in ["s7", "s29"]:
@@ -452,6 +454,35 @@ func _run() -> void:
 	await create_timer(0.15).timeout
 	print("AUDIO CHECK ", "PASS" if fails.is_empty() else "FAIL (%d)" % fails.size())
 	quit(0 if fails.is_empty() else 1)
+
+
+func _shield_recovery_2366(s: Node) -> void:
+	s.stop_all()
+	heard.clear()
+	var battle := QuietBattle.new()
+	battle.sfx = s
+	battle.bot = true
+	var ship := ShipView.new()
+	ship.position = Vector3(12, 0, 18)
+	battle.views["p"] = ship
+	var batch := {"events": [], "view": {"units": [{"id": "p", "shp": 6.0}]}}
+	# Loading a ship with shields present does not raise them audibly.
+	await battle._play_batch(batch)
+	battle.disp["p"] = {"shp": 3.0}
+	await battle._play_batch(batch)
+	battle.disp["p"]["shp"] = 0.0
+	batch["view"]["units"][0]["shieldOff"] = true
+	await battle._play_batch(batch)
+	_ok(not heard.has("shd_raise"), "2366 no shield raise on arrival, top-up or disabled generator")
+	batch["view"]["units"][0]["shieldOff"] = false
+	await battle._play_batch(batch)
+	var voices: Array = s.by_cue.get("shd_raise", [])
+	_ok(heard.count("shd_raise") == 1 and voices.size() == 1 and voices[0].pos == ship.visual_position()
+		and voices[0].players[0].stream in s.clips["shd_raise"], "2366 the recovered shield starts its recorded keeper at the ship")
+	ship.free()
+	battle.free()
+	s.stop_all()
+	heard.clear()
 
 
 # ---------------------------------------------------------------- issue 1448: wiring, no new sounds
