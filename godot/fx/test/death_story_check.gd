@@ -92,6 +92,8 @@ func _bands(cls: String, want: Vector3, story: bool) -> void:
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0, "death_story": "strain" if story else "off"})
 	fx.add_ship("b", holder, {"faction": "voidsworn", "cls": cls, "size": 1.0})
 	var s = fx.ship("b")
+	var probe_lean := story and cls == "Battle-barge"
+	if probe_lean: _lean_seeds(s)
 	fx.death("b", "big")
 	for i in 4:
 		fx.step(1.0 / 60.0)
@@ -104,8 +106,45 @@ func _bands(cls: String, want: Vector3, story: bool) -> void:
 	print("DEATH_STORY bands %s %s tier=%s ok=%d of %d" % ["on" if story else "off", cls, s.death_tier, good, mats.size()])
 	check(not mats.is_empty() and good == mats.size(), "%s %s: lights-out bands are the tier's own %s (%d of %d)" % [
 		"on" if story else "off", cls, str(want), good, mats.size()])
+	if probe_lean:
+		fx.now = float(s.get_meta("death_start")) + 1.5
+		DEATH._update_dying(fx, s)
+		var lean: Transform3D = s.get_meta("death_motion")
+		check(lean.basis.y.dot(Vector3(1, 0, 1)) < -0.03, "drawn capital pose tips away from the fatal contact")
+		fx.reduce_motion = true
+		DEATH._update_dying(fx, s)
+		check((s.get_meta("death_motion") as Transform3D).is_equal_approx(Transform3D.IDENTITY),
+			"Reduce Motion skips the extra capital list and sag")
 	world.queue_free()
 	await process_frame
+
+
+func _lean_seeds(s) -> void:
+	var c: Vector3 = s.hull.c
+	var hit := Vector3(s.hull.L * 0.27, 0, s.hull.W * 0.45)
+	s.set_meta("last_hit", [c - hit, Vector3.FORWARD, 0.0])
+	s.set_meta("death_kill", {"contact": c + hit})
+	var fatal := DEATH._capital_lean(s, 1.0)
+	check(fatal.x < 0.0 and fatal.z > 0.0, "fatal hull contact wins over an opposite last hit")
+	check(fatal == DEATH._capital_lean(s, 1.0) and fatal != DEATH._capital_lean(s, 2.0),
+		"the same death clock repeats and a later death changes the magnitude even with the same hit side")
+	s.set_meta("death_kill", {"contact": null})
+	var last := DEATH._capital_lean(s, 1.0)
+	check(last.is_equal_approx(-fatal), "no fatal contact: the opposite last hit reverses pitch and roll")
+	s.remove_meta("last_hit")
+	var id: String = s.id
+	var seen := {}
+	var quadrants := {}
+	var bounded := true
+	for i in 32:
+		s.id = "%s_%d" % [id, i]
+		var lean := DEATH._capital_lean(s, 1.0)
+		seen[lean] = true
+		quadrants[Vector2(signf(lean.x), signf(lean.z))] = true
+		bounded = bounded and absf(lean.x) <= deg_to_rad(10.0) and absf(lean.z) <= deg_to_rad(5.0) and lean.y == 0.0
+	check(bounded and seen.size() == 32 and quadrants.size() == 4, "no contact: ship IDs give bounded, varied leans in all four directions")
+	s.id = id
+	s.set_meta("death_kill", {"contact": c + hit})
 
 
 func _kill(story: bool, quality: String) -> Dictionary:
@@ -134,7 +173,10 @@ func _kill(story: bool, quality: String) -> Dictionary:
 	check(job.get("built", false), "the cut finished before the kill")
 	var L: float = s.hull.L
 	var plan: Dictionary = job.get("plan", {})
+	var probe_snap := story and quality == "low"
+	if probe_snap: s.set_meta("breakup_force", "late")
 	fx.death("a16", "big")
+	if probe_snap: check(s.get_meta("death_breakup") == "late", "A16 exercises a late snap as well as its first split")
 	var tag := ("on" if story else "off") + " " + quality
 	# the strain is on the hull's own break lines, before the split
 	check(s.has_meta("death_strain") == story, "%s: strain set at the kill" % tag)
@@ -162,6 +204,9 @@ func _kill(story: bool, quality: String) -> Dictionary:
 	var hidden_at := -1.0
 	var t0: float = fx.now
 	var starts := {}
+	var gas_starts := {}
+	var gas_checked := false
+	var snap_checked := not probe_snap
 	for i in 14 * 60:
 		fx.step(1.0 / 60.0)
 		await process_frame
@@ -181,7 +226,20 @@ func _kill(story: bool, quality: String) -> Dictionary:
 				if w["id"] != "a16": continue
 				for nd in w["nodes"] + w.get("frags", []):
 					if is_instance_valid(nd): starts[nd] = (nd as Node3D).global_position
+		if hidden_at >= 0.0 and not gas_checked and fx.now - t0 >= hidden_at + 0.55:
+			gas_starts = _split_gas_probe(fx, s, job, tag)
+			gas_checked = true
+		if not gas_starts.is_empty() and fx.now - t0 >= hidden_at + 0.9:
+			for plume: MeshInstance3D in gas_starts:
+				var parent := plume.get_parent() as Node3D
+				check(plume.global_position.is_equal_approx(parent.to_global(plume.position))
+					and plume.global_position.distance_to(gas_starts[plume]) > 0.005, "%s: the gas follows the moving section" % tag)
+			gas_starts.clear()
+		if hidden_at >= 0.0 and not snap_checked and fx.now - t0 >= hidden_at + DEATH.BREAKUP_SNAP_S + 0.2:
+			_split_gas_probe(fx, s, job, tag + " late snap", t0 + hidden_at + DEATH.BREAKUP_SNAP_S - 0.01)
+			snap_checked = true
 	check(hidden_at > 0.0, "%s: A16 broke up (at %.2f s)" % [tag, hidden_at])
+	check(gas_checked and gas_starts.is_empty() and snap_checked, "%s: passed through the split gas observation window" % tag)
 	# the strained wreck's torn insides are sooted (pass 3: they read as flat grey slabs up close); today's are unchanged
 	var sooted := 0
 	for w in fx.dstate["wrecks"]:
@@ -216,3 +274,37 @@ func _kill(story: bool, quality: String) -> Dictionary:
 	world.queue_free()
 	await process_frame
 	return {"main": main_max, "frag": frag_max, "frags": frags}
+
+
+func _split_gas_probe(fx, s, job: Dictionary, tag: String, snap_time := INF) -> Dictionary:
+	var positions := {}
+	var densities := {}
+	var pieces := {}
+	var plan: Dictionary = job["plan"]
+	var held := int(s.get_meta("death_glued_break", -1))
+	for w in fx.dstate["wrecks"]:
+		if w["id"] != s.id: continue
+		for node: Node3D in w["nodes"]:
+			var piece := int(node.get_meta("piece_i"))
+			for child in node.get_children():
+				if child.get_meta("fx_picture_kind", "") != "split_gas": continue
+				var plume := child as MeshInstance3D
+				var mat := plume.material_override as ShaderMaterial
+				if snap_time < INF and float(mat.get_shader_parameter("born")) < snap_time: continue
+				var axis: Vector3 = mat.get_shader_parameter("axis_local")
+				var dims: Vector2 = mat.get_shader_parameter("dimensions")
+				var p: Vector3 = plume.position + node.get_meta("piece_cen")
+				var near_open := false
+				for i in (plan["breaks"] as Array).size():
+					if (i == held) != (snap_time < INF) or piece not in [i, i + 1]: continue
+					var seam: Dictionary = plan["breaks"][i]
+					var n: Vector3 = seam["n"]
+					if absf(DEATH._break_f(seam, p)) <= s.hull.L * 0.07 and axis.dot(n) * (1.0 if i == piece else -1.0) > 0.25:
+						near_open = true
+				check(near_open and dims.y > dims.x * 2.0 and float(mat.get_shader_parameter("core_power")) == 0.0,
+					"%s: gas is narrow, cold and points into a real open crack" % tag)
+				densities[mat.get_shader_parameter("density")] = true
+				positions[plume] = plume.global_position
+				pieces[piece] = true
+	check(pieces.size() >= 2 and densities.size() >= 2, "%s: unequal gas wisps ride at least two torn sections" % tag)
+	return positions
