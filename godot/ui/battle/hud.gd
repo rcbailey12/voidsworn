@@ -16,7 +16,6 @@ const S_EMBER := GS.MAP_EMBER
 const S_TEXT := GS.TEXT
 const S_TEXT2 := GS.TEXT2
 const S_TEXT3 := GS.TEXT3
-const S_NEM := GS.NEM
 const S_GLACIER := GS.GLACIER
 const S_HAIR := GS.SHEET_HAIR
 
@@ -68,14 +67,22 @@ var log_text: RichTextLabel
 var log_open := false
 var log_enabled := true
 var log_collapsed := false
+var _log_follow_folded := false
 var banner_lbl: Label
 var tip: PanelContainer
 var tip_text: RichTextLabel
 var dtip: PanelContainer            # the "more on hover" layer of the ship that is up
 var dtip_text: RichTextLabel
 var aichip: Label
-var plates_root: Control
-var plates := {}                    # unit id -> Control
+const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
+var plates_root: PlateLayer
+var floats_root: Control
+var plates: Dictionary:
+	get:
+		return plates_root.plates
+var plates_hidden: int:
+	get:
+		return plates_root.hidden_count
 var tipcard: PanelContainer
 var endcard: PanelContainer
 var end_block: Control
@@ -89,6 +96,11 @@ var legend_open := false
 var _legend := {}                   # {title, desc, rows: [[name, colour, effect]]}
 
 var ledger                          # the orders sheet (ledger.gd): what the player sees
+const CommsBanner := preload("res://ui/battle/comms_banner.gd")
+var comms: CommsBanner
+var comms_still := false
+var _edge_layer: Control
+var _edge_guides: Array[Dictionary] = []
 var _log_lines: Array = []          # the log as plain lines, for the sheet's last three
 var ask_panel: Control              # issue 529: the sheet while a tree prompt is open in it, else null
 var ask_key := ""
@@ -124,17 +136,31 @@ func _build_all() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _theme()
 	add_child(root)
+	_edge_layer = Control.new()
+	_edge_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_edge_layer)
+	_edge_layer.draw.connect(_draw_edge_guides)
 	if plates_root == null:
-		plates_root = Control.new()
-		plates_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-		plates_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		plates_root = PlateLayer.new()
 	root.add_child(plates_root)
+	if floats_root == null:
+		floats_root = Control.new()
+		floats_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+		floats_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(floats_root)
 	_build_log()
 	_build_ledger()
 	_build_banner()
 	_build_chip()
 	_build_legend()
 	_build_tip()
+	if comms == null:
+		comms = CommsBanner.new()
+		comms.name = "TurnCorner"
+	else:
+		# Keep the active line and backlog when a scale change replaces the HUD root.
+		comms.get_parent().remove_child(comms)
+	root.add_child(comms)
 	# the full log (L) sits over the sheet's corner; the banner, toasts, tips and dialogs over everything
 	root.move_child(log_panel, ledger.get_index() + 1)
 
@@ -147,7 +173,8 @@ func _build_ledger() -> void:
 	root.add_child(ledger)
 	ledger.log_lines = _log_lines
 	ledger.log_enabled = log_enabled
-	ledger.log_collapsed = log_collapsed
+	ledger.log_collapsed = log_collapsed or _log_follow_folded
+	ledger.log_follow_folded = _log_follow_folded
 	ledger.act.connect(func(n: String, arg: Variant) -> void: action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
 	# the board's hover tip belongs to the board: it goes when the pointer comes onto the sheet (the board gets no motion there)
@@ -155,7 +182,7 @@ func _build_ledger() -> void:
 
 
 # The window changed size: build every part again at the new scale and put back what each part showed. The battle log's
-# text, the floating callouts and the dialogs move across as they are; nameplates are made again on the next frame.
+# text, floating callouts, plates and dialogs move across as they are.
 func _rebuild() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	_built_vs = vs
@@ -174,9 +201,7 @@ func _rebuild() -> void:
 		var mfo := get_viewport().gui_get_focus_owner()
 		if mfo != null and menu.is_ancestor_of(mfo): keep_row = maxi(0, mfo.get_index() - 1)
 	plates_root.get_parent().remove_child(plates_root)
-	for id in plates:
-		(plates[id] as Control).queue_free()
-	plates.clear()
+	floats_root.get_parent().remove_child(floats_root)
 	log_text.get_parent().remove_child(log_text)
 	remove_child(root)
 	root.queue_free()
@@ -321,18 +346,6 @@ func _halo(l: Label) -> void:
 	l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 
 
-# a ship's name over the board (issue 678): the plain halo plus a solid dark underlay. The halo alone left gaps where the
-# outline's coverage thins under a letter, and a bright hull or ring behind showed through (4.44 to 1 measured at 1440 with
-# 20 ships). The shadow is the same glyph and outline drawn first, centred, opaque, so no pixel under a letter is the board.
-func _halo_name(l: Label) -> void:
-	_halo(l)
-	l.add_theme_color_override("font_outline_color", Color(GS.HALO, 1.0))
-	l.add_theme_color_override("font_shadow_color", Color(GS.HALO, 1.0))
-	l.add_theme_constant_override("shadow_offset_x", 0)
-	l.add_theme_constant_override("shadow_offset_y", 0)
-	l.add_theme_constant_override("shadow_outline_size", maxi(3, s(6)))
-
-
 func _label(txt: String, size := 17, col := BONE, f: Font = null) -> Label:
 	var l := Label.new()
 	l.text = txt
@@ -450,6 +463,13 @@ func set_panel(info: Dictionary) -> void:
 	ledger.mark()
 
 
+func update_enemy_turn_hull(id: String, hp: float, shields: float) -> void:
+	if _phase_kind == "enemy" and _panel_info.get("id", "") == id:
+		_panel_info["hp"] = hp
+		_panel_info["shp"] = shields
+		ledger.mark()
+
+
 func _detail_bb(info: Dictionary) -> String:
 	var bb := "[b]%s[/b]  [color=#a7b09d]%s[/color]" % [str(info.get("name", "")), str(info.get("cls", ""))]
 	if str(info.get("captain", "")) != "":
@@ -460,6 +480,8 @@ func _detail_bb(info: Dictionary) -> String:
 		for sc in info["secs"]:
 			parts.append("%s %d/%d" % [str(sc[0]), int(sc[1]), int(sc[2])])
 		bb += "\n[color=#a7b09d]Sections:[/color] " + ", ".join(parts)
+	for loss in info.get("section_losses", PackedStringArray()):
+		bb += "\n" + loss
 	if str(info.get("note", "")) != "":
 		bb += "\n" + str(info["note"])
 	for ex in info.get("extra", []):
@@ -514,7 +536,7 @@ func _build_log() -> void:
 	log_panel.anchor_right = 1.0
 	log_panel.anchor_top = 1.0
 	log_panel.anchor_bottom = 1.0
-	log_panel.visible = log_open and not bool(_last.get("letterbox", false))
+	log_panel.visible = _full_log_visible()
 	root.add_child(log_panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", s(8))
@@ -559,8 +581,10 @@ func _log_bar() -> void:
 
 
 func toggle_log() -> void:
+	if _log_follow_folded:
+		return
 	log_open = not log_open
-	log_panel.visible = log_open and not bool(_last.get("letterbox", false))
+	log_panel.visible = _full_log_visible()
 	if log_open:
 		# issue 1559 item 10: the open log draws over the terrain key, and _layout puts the tip card beside it, so its Close
 		# button is never under either
@@ -580,8 +604,31 @@ func set_log_preferences(enabled: bool, collapsed: bool) -> void:
 	log_collapsed = collapsed
 	if ledger != null:
 		ledger.log_enabled = enabled
-		ledger.log_collapsed = collapsed
+		ledger.log_collapsed = collapsed or _log_follow_folded
 		ledger.mark()
+
+
+func _full_log_visible() -> bool:
+	return log_open and not _log_follow_folded and not bool(_last.get("letterbox", false))
+
+
+# Follow changes what is on screen, not the player's Log settings or open full history.
+func fold_log_for_follow(on: bool) -> void:
+	if _log_follow_folded == on:
+		return
+	_log_follow_folded = on
+	if ledger != null:
+		ledger.log_follow_folded = on
+		ledger.log_collapsed = log_collapsed or on
+		ledger.mark()
+	if log_panel != null:
+		log_panel.visible = _full_log_visible()
+		if log_panel.visible:
+			log_panel.move_to_front()
+			for c in [end_block, endcard, menu_block, menu]:
+				if is_instance_valid(c):
+					c.move_to_front()
+		_layout()
 
 
 func _layout_log() -> void:
@@ -798,8 +845,7 @@ func set_chip(txt: String) -> void:
 
 
 # ---------------------------------------------------------------- terrain legend (ui3d.js refreshLegend)
-# Only what is on this battlefield: the encounter, its zones and its terrain. Closed it is one line under the Nemesis, top
-# right: the encounter's name and a swatch per terrain; a click opens the names and what each does, another click closes.
+# The closed key shows named swatches for this battlefield under the Nemesis. A click opens the encounter and terrain effects.
 
 func _build_legend() -> void:
 	legend = PanelContainer.new()
@@ -845,15 +891,19 @@ func _draw_legend() -> void:
 		return
 	legend.visible = true
 	if not legend_open:
-		legend.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", s(8))
-		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.alignment = BoxContainer.ALIGNMENT_END
-		h.add_child(_label(title if title != "" else "Terrain", 19, S_TEXT2, font_semi))
+		legend.add_theme_stylebox_override("panel", _tipbox(10, 6))
+		var key := VBoxContainer.new()
+		key.add_theme_constant_override("separation", s(2))
+		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key.add_child(_label("Terrain key", 19, S_TEXT, font_name))
 		for r in rows:
+			var h := HBoxContainer.new()
+			h.add_theme_constant_override("separation", s(8))
+			h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			h.add_child(_swatch(str(r[1])))
-		legend.add_child(h)
+			h.add_child(_label(str(r[0]), 17, S_TEXT2))
+			key.add_child(h)
+		legend.add_child(key)
 		legend.size = Vector2.ZERO
 		legend.reset_size()
 		return
@@ -883,143 +933,7 @@ func _draw_legend() -> void:
 	legend.reset_size()
 
 
-# ---------------------------------------------------------------- nameplates
-# E1: words on the board only for the ship that is up (ember) and the target (the Nemesis in its red); the ship under the
-# pointer and the enemy acting now get theirs while they are; every other name waits for hover. Plain words with the
-# map's dark halo. A regen lock sits over a ship's name while shields cannot recharge.
-
-func plate(id: String) -> Control:
-	if plates.has(id):
-		return plates[id]
-	var c := VBoxContainer.new()
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.add_theme_constant_override("separation", 0)
-	var tags := HBoxContainer.new()
-	tags.name = "tags"
-	tags.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tags.alignment = BoxContainer.ALIGNMENT_CENTER
-	tags.visible = false
-	c.add_child(tags)
-	var lock := Control.new()
-	lock.custom_minimum_size = Vector2(s(16), s(18))
-	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lock.draw.connect(func() -> void: _draw_regen_lock(lock))
-	tags.add_child(lock)
-	var st := PanelContainer.new()
-	st.name = "st"
-	st.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	st.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	c.add_child(st)
-	var v := VBoxContainer.new()
-	v.name = "v"
-	v.add_theme_constant_override("separation", 0)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	st.add_child(v)
-	var nm := _label("", 19, S_TEXT, font_semi)
-	nm.name = "nm"
-	_halo_name(nm)
-	v.add_child(nm)
-	var bars_c := Control.new()
-	bars_c.name = "bars"
-	bars_c.visible = false
-	bars_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bars_c.set_meta("v", [1.0, 0.0, false, -1.0, -1.0])
-	bars_c.draw.connect(func() -> void: _draw_plate_bars(bars_c))
-	v.add_child(bars_c)
-	plates_root.add_child(c)
-	plates[id] = c
-	return c
-
-
-# hull: 8 segments over the strip's width; shield: one thin line under it. v = [hull f, shield f, has shields, ghost hull f, ghost shield f]
-func _draw_plate_bars(c: Control) -> void:
-	var v: Array = c.get_meta("v")
-	var w := c.size.x
-	var hh := float(s(4))
-	var gap := maxf(1.0, float(s(2)))
-	var n := 8
-	var cw := (w - gap * float(n - 1)) / float(n)
-	var f := float(v[0])
-	var col := HULL_LOW if f < 0.35 else HULL   # HD9: one hull-low line at 0.35 (Muse check of #269)
-	var fill := f * w
-	var gx := float(v[3]) * w if float(v[3]) >= 0.0 else fill
-	for i in n:
-		var x0 := float(i) * (cw + gap)
-		c.draw_rect(Rect2(x0, 0, cw, hh), GS.BAR_TRACK)
-		if fill > x0:
-			var xe := minf(x0 + cw, fill)
-			c.draw_rect(Rect2(x0, 0, xe - x0, hh), col)
-			if gx < xe:
-				var hs := maxf(x0, gx)
-				c.draw_rect(Rect2(hs, 0, xe - hs, hh), Color(GS.WELL, 0.7))
-				var xx := hs
-				while xx < xe:
-					c.draw_line(Vector2(xx, hh), Vector2(minf(xx + hh, xe), 0), col, 1.0)
-					xx += maxf(3.0, float(s(3)))
-	if bool(v[2]):
-		var y := hh + float(s(1))
-		var sh := clampf(float(v[1]), 0.0, 1.0)
-		c.draw_rect(Rect2(0, y, w, maxf(1.0, float(s(2)))), GS.SHIELD_TRACK)
-		c.draw_rect(Rect2(0, y, w * sh, maxf(1.0, float(s(2)))), SHIELD)
-
-
-func _draw_regen_lock(icon: Control) -> void:
-	var k := icon.size.x / 16.0
-	var shackle := Vector2(8, 7) * k
-	var body := Rect2(Vector2(2, 6) * k, Vector2(12, 9) * k)
-	icon.draw_arc(shackle, 4.0 * k, PI, TAU, 12, GS.WELL, 4.0 * k, true)
-	icon.draw_arc(shackle, 4.0 * k, PI, TAU, 12, SHIELD, 1.8 * k, true)
-	icon.draw_rect(body.grow(k), GS.WELL)
-	icon.draw_rect(body, SHIELD)
-	icon.draw_circle(Vector2(8, 10) * k, 1.4 * k, GS.WELL)
-
-
-# The odds and the ghost are on the sheet. The plate holds the name and active regen lock.
-func set_plate(id: String, screen: Vector2, on: bool, name_txt: String, friend: bool, flag: bool, hp: float, mx: float, sh: float, shmx: float, up := false, extra := {}) -> void:
-	if not on:
-		var existing: Control = plates.get(id)
-		if existing != null:
-			existing.hide()
-		return
-	var c := plate(id)
-	c.show()
-	# issue 1437 (item 9): the plate's three parts are looked up once, not by path for every ship every frame
-	var refs: Array = c.get_meta("parts") if c.has_meta("parts") else []
-	if refs.is_empty():
-		refs = [c.get_node("st/v/nm"), c.get_node("tags"), c.get_node("st/v/bars")]
-		c.set_meta("parts", refs)
-	var nm := refs[0] as Label
-	var tags := refs[1] as HBoxContainer
-	var locked := bool(extra.get("regenLock", false))
-	# issue 221: the plate is laid out again only when its words change or its size no longer fits them
-	var relayout := nm.text != name_txt
-	if relayout:
-		nm.text = name_txt
-	if tags.visible != locked:
-		tags.visible = locked
-		relayout = true
-	var target: bool = extra.get("target", false)
-	var col := S_EMBER if up else (S_NEM if bool(extra.get("nem", false)) else S_TEXT)
-	# issue 221: an override sends THEME_CHANGED, which reshapes the label's text and re-sorts the plate; set it only when
-	# the colour changes, not every frame for every ship
-	if not nm.has_theme_color_override("font_color") or nm.get_theme_color("font_color") != col:
-		nm.add_theme_color_override("font_color", col)
-	c.set_meta("keep", up or target or locked)
-	var bars_c := refs[2] as Control
-	var f := clampf(hp / maxf(mx, 1.0), 0.0, 1.0)
-	var g := float(extra.get("ghost", -1.0))
-	bars_c.set_meta("v", [f, clampf(sh / maxf(shmx, 1.0), 0.0, 1.0), shmx > 0.0, clampf(g / maxf(mx, 1.0), 0.0, 1.0) if g >= 0.0 else -1.0, -1.0])
-	if relayout or c.size != c.get_combined_minimum_size():
-		c.reset_size()
-	c.position = screen - Vector2(c.size.x * 0.5, c.size.y)
-
-
-# F1: nameplate declutter, once a frame after every plate is placed. prio: id -> 3 (up, targeted), 2 (hovered, acting),
-# 1 (flagship), 0. Highest first, then nearer the camera (lower on screen); a plate of rank under 2 that would overlap a
-# plate already shown is hidden. Any plate that would sit under a HUD panel is hidden whatever its rank (the up ship and
-# the target are named in the shell anyway).
-var plates_hidden := 0
-
+# ---------------------------------------------------------------- ship state plates
 
 # screen rects of the HUD panels a ship name must not sit under
 func hud_blockers() -> Array:
@@ -1027,92 +941,61 @@ func hud_blockers() -> Array:
 	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
 		ledger.ensure_layout()
 		out.append_array(ledger.blockers)
-	for p in [log_panel, tipcard, legend]:
+	for p in [log_panel, tipcard, legend] + bars:
 		if p != null and is_instance_valid(p) and (p as Control).is_visible_in_tree():
 			out.append((p as Control).get_global_rect())
+	# Ship labels can move out of the way, but the banner is never included in over_ui().
+	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
+		out.append(comms.get_global_rect())
 	return out
 
 
-func _plate_rect(c: Control) -> Rect2:
-	return Rect2(c.position, c.size)
+# A camera can use the space beside a Log or corner panel as well as the space above it. The shelf
+# spans the window, so its top is a hard bottom edge. Reserve it when framing for the player's next turn.
+func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
+	var pad := s(28) if padded else 0
+	var area := get_viewport().get_visible_rect().grow(-pad)
+	var covers: Array[Rect2] = []
+	var panels := hud_blockers()
+	if reserve_shelf:
+		panels.append(ledger.sheet_r)
+	for rect: Rect2 in panels:
+		if rect == ledger.sheet_r:
+			area.end.y = minf(area.end.y, rect.position.y - pad)
+		else:
+			covers.append(rect.grow(s(24)) if padded else rect)
+	return {"area": area, "covers": covers}
 
 
-func declutter_plates(prio: Dictionary) -> void:
-	var blockers := hud_blockers()
-	var items: Array = []
-	for id in plates:
-		var c: Control = plates[id]
-		if c.visible:
-			items.append([int(prio.get(id, 0)), c.position.y + c.size.y, id])
-	items.sort_custom(func(a, b): return a[0] > b[0] if a[0] != b[0] else a[1] > b[1])
-	var shown: Array = []
-	# issue 221: each plate's alpha is decided first and written once (1 then 0 every frame redrew every plate twice)
-	var hid := {}
-	plates_hidden = 0
-	for it in items:
-		var c: Control = plates[it[2]]
-		if not bool(c.get_meta("keep", false)) and int(it[0]) < 2:
-			# E1: a name that is neither the ship that is up, the target, the hovered ship nor the enemy acting waits for hover
-			hid[it[2]] = true
-			continue
-		var pr := _plate_rect(c).grow(s(1))
-		if _hits_any(pr, blockers):
-			hid[it[2]] = true
-			plates_hidden += 1
-			continue
-		if int(it[0]) >= 2:
-			# a plate that must stay: lift it above whatever it would cover (at most a few steps)
-			for kk in 4:
-				var hit := Rect2()
-				var any := false
-				for x in shown:
-					if pr.intersects(x):
-						hit = x
-						any = true
-						break
-				if not any:
-					break
-				var dy: float = pr.end.y - hit.position.y + s(2)
-				c.position.y -= dy
-				pr.position.y -= dy
-			if _hits_any(pr, blockers):
-				hid[it[2]] = true
-				plates_hidden += 1
-				continue
-			shown.append(pr)
-			continue
-		if _hits_any(pr, shown):
-			hid[it[2]] = true
-			plates_hidden += 1
-			continue
-		shown.append(pr)
-	for id in plates:
-		var c: Control = plates[id]
-		var a := 0.0 if hid.has(id) else 1.0
-		if c.modulate.a != a:
-			c.modulate.a = a
+func set_edge_guides(guides: Array[Dictionary]) -> void:
+	if guides == _edge_guides:
+		return
+	_edge_guides = guides
+	_edge_layer.queue_redraw()
 
 
-func _hits_any(r: Rect2, rs: Array) -> bool:
-	for x in rs:
-		if r.intersects(x):
-			return true
-	return false
-
-
-# for the trace: visible plates that overlap another visible plate (0 after the declutter)
-func plate_name_overlaps() -> int:
-	var rs: Array = []
-	for id in plates:
-		var c: Control = plates[id]
-		if c.visible and c.modulate.a > 0.5:
-			rs.append(_plate_rect(c))
-	var n := 0
-	for i in rs.size():
-		for j in range(i + 1, rs.size()):
-			if (rs[i] as Rect2).intersects(rs[j]):
-				n += 1
-	return n
+func _draw_edge_guides() -> void:
+	for guide in _edge_guides:
+		var at: Vector2 = guide.at
+		var dir: Vector2 = guide.dir
+		var objective: bool = guide.get("objective", false)
+		var count: int = guide.get("count", 1)
+		var side := dir.orthogonal()
+		var col := S_EMBER if objective else S_TEXT
+		_edge_layer.draw_circle(at, s(18), Color(GS.INK, 0.94), true, -1.0, true)
+		var arrow := PackedVector2Array([at - dir * s(1) - side * s(6), at + dir * s(7), at - dir * s(1) + side * s(6)])
+		_edge_layer.draw_polyline(arrow, col, s(2), true)
+		if objective:
+			var p := at - dir * s(6)
+			_edge_layer.draw_colored_polygon(PackedVector2Array([p + dir * s(3), p + side * s(4), p - dir * s(4), p - side * s(4)]), col)
+		if count > (0 if objective else 1):
+			var fs := s(17)
+			var label := str(count)
+			var p := at - dir * s(19)
+			p.x -= font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5
+			p.y += (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5
+			_edge_layer.draw_circle(at - dir * s(19), s(10), Color(GS.INK, 0.94))
+			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 # for the trace: visible ship plates that sit under a HUD panel
@@ -1121,7 +1004,7 @@ func plate_names_under_panels() -> int:
 	var n := 0
 	for id in plates:
 		var c: Control = plates[id]
-		if c.visible and c.modulate.a > 0.5 and _hits_any(_plate_rect(c), blockers):
+		if c.visible and blockers.any(func(r: Rect2) -> bool: return c.get_rect().intersects(r)):
 			n += 1
 	return n
 
@@ -1130,15 +1013,13 @@ func plate_names_under_panels() -> int:
 func make_float(text: String, col: Color) -> Label:
 	var l := _label(text, 19, col_of(col), font_semi)
 	_halo(l)
-	plates_root.add_child(l)
+	floats_root.add_child(l)
 	l.reset_size()
 	return l
 
 
 func remove_plate(id: String) -> void:
-	if plates.has(id):
-		(plates[id] as Control).queue_free()
-		plates.erase(id)
+	plates_root.remove_ship(id)
 
 
 # ---------------------------------------------------------------- onboarding tip card and end card
@@ -1321,6 +1202,8 @@ var bars: Array = []
 
 func letterbox(on: bool) -> void:
 	_last["letterbox"] = on
+	banner_lbl.visible = not on
+	toast_lbl.visible = not on
 	if bars.is_empty():
 		for top_bar in [true, false]:
 			var b := ColorRect.new()
@@ -1335,6 +1218,7 @@ func letterbox(on: bool) -> void:
 			bars.append(b)
 	for b in bars:
 		(b as ColorRect).visible = on
+	_edge_layer.visible = not on
 	# issue 1559 item 12: the faded sheet, log and legend let the mouse through to the cut-in (a click skips it, no hover
 	# tips pop over it, a hidden fleet slot cannot pick a ship); item 19: the teaching tip card steps out of the cut-in too
 	for c in [ledger, log_panel, legend]:
@@ -1344,11 +1228,13 @@ func letterbox(on: bool) -> void:
 	# the open full log's own Close and scroll bar would still take clicks under a transparent parent: it steps out of the
 	# cut-in whole and comes back open (Artoo on PR 1601)
 	if log_panel != null:
-		log_panel.visible = log_open and not on
+		log_panel.visible = _full_log_visible()
 	if on and tip != null:
 		tip.visible = false
 		dtip.visible = false
 	_sync_tipcard()
+	if not on:
+		_layout()
 
 
 # issue 1559 item 19: the teaching tip card is hidden (kept, not dismissed) under the end card and during a cut-in
@@ -1467,8 +1353,6 @@ func _process(dt: float) -> void:
 		if _resize_t <= 0.0 or Engine.get_process_frames() < 30:
 			_resize_t = -1.0
 			_rebuild()
-	if root != null:
-		_layout()
 	if _banner_dur > 0.0:
 		_banner_t += dt
 		var a := 1.0
@@ -1482,6 +1366,8 @@ func _process(dt: float) -> void:
 	if _toast_t > 0.0:
 		_toast_t -= dt
 		toast_lbl.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
+	if root != null:
+		_layout()
 
 
 # Every frame: keep each part in its region (see the top of this file). Cheap: a handful of rects.
@@ -1491,6 +1377,11 @@ func _layout() -> void:
 	var vs := root.get_viewport_rect().size
 	var col := _column()
 	_layout_log()
+	if not comms.current.is_empty() or not comms.pending.is_empty():
+		ledger.ensure_layout()
+		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open
+			and not is_instance_valid(menu) and not is_instance_valid(endcard)
+			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
 	# top right, under the Nemesis line: the terrain key, right aligned at the sheet's right margin
 	var right := vs.x - s(52)
 	var below := float(s(150))
@@ -1504,15 +1395,16 @@ func _layout() -> void:
 	# the onboarding tip card: right side of the clear part, under the corner's words
 	if tipcard != null and is_instance_valid(tipcard):
 		tipcard.position = Vector2(right - tipcard.size.x, below + s(6)).round()
-		if log_open and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
+		if _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
 			tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
 	# toasts: centred in the clear part, near the top, below the tip card if they would meet
 	# the big banner: centred in the clear part
-	if banner_lbl.modulate.a > 0.0:
+	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
+	if banner_up:
 		banner_lbl.reset_size()
 		var w := banner_lbl.size.x
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(72)).round()
-	if toast_lbl.modulate.a > 0.0:
+	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
 		# issue 1559 item 17: no wider than the band between the two corner clusters (a long reinforcement list wraps
 		# instead of running off the edge or over the corner words)
 		var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
@@ -1523,9 +1415,9 @@ func _layout() -> void:
 		toast_lbl.reset_size()
 		w = toast_lbl.size.x
 		var p := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(96))
-		# issue 1559 item 11: below the big banner when both show (REINFORCEMENTS and its sentence fire together)
-		if banner_lbl.modulate.a > 0.0 and banner_lbl.text != "" and Rect2(p, toast_lbl.size).intersects(banner_lbl.get_global_rect()):
-			p.y = banner_lbl.get_global_rect().end.y + s(8)
+		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
+		if banner_up:
+			p.y = maxf(p.y, banner_lbl.get_global_rect().end.y + s(12))
 		if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and Rect2(p, toast_lbl.size).intersects(tipcard.get_global_rect()):
 			p.x = maxf(col.x, tipcard.get_global_rect().position.x - w - s(16))
 		toast_lbl.position = p.round()
@@ -1553,8 +1445,15 @@ func over_ui(p: Vector2) -> bool:
 
 
 # kind: "player", "enemy" or "" (hidden); bb: the strip's text; progress 0..1 (enemy turn only, negative hides the bar)
-func set_phase(kind: String, bb: String, progress := -1.0) -> void:
-	_last["set_phase"] = [kind, bb, progress]
+func set_phase(kind: String, bb: String, progress := -1.0, actor := {}) -> void:
+	_last["set_phase"] = [kind, bb, progress, actor]
 	_phase_kind = kind
-	ledger.phase = {"kind": kind, "text": bb, "p": progress}
+	ledger.phase = {"kind": kind, "text": bb, "p": progress, "actor": actor}
 	ledger.mark()
+
+
+func set_enemy_fire(id: String, weapon: String) -> void:
+	var actor: Dictionary = ledger.phase.get("actor", {})
+	if actor.get("id", "") == id and actor.get("firing", "") != weapon:
+		actor["firing"] = weapon
+		ledger.mark()

@@ -1,7 +1,7 @@
 extends SceneTree
 # KEEL's readability checks at 1080, 1440, and in a narrow window.
-#   - nothing the player reads is smaller than 17 px at 1080; Big Shoulders only for names, never under 28 px;
-#   - three text strengths (TEXT, TEXT2, TEXT3), TEXT3 only for joining words; ember the accent, NEM the Nemesis only,
+#   - nothing the player reads is smaller than 17 px at 1080; Big Shoulders for names and headings, never under 28 px;
+#   - three text strengths (TEXT, TEXT2, TEXT3), TEXT3 for joining words and paused orders; ember the accent, NEM the Nemesis only,
 #     Glacier for shield readouts only (R210), nothing lime;
 #   - every word at 4.5 to 1 or better over the brightest and the darkest board: the brightest board is taken as pure
 #     white and the darkest as black, under the sheet's own veils at their weakest point beneath each word (ledger.gd
@@ -15,6 +15,7 @@ extends SceneTree
 
 const HUD := preload("res://ui/battle/hud.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const ShipPlate := preload("res://ui/battle/ship_plate.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Rig := preload("res://render/camera_rig.gd")
@@ -74,6 +75,7 @@ func orders(all := false) -> Array:
 func ship(name := "Unyielding Oath", cls := "Vigil-class cruiser", ws: Array = [], ords: Array = [], flags := "[color=#ff8a72]The enemy fleet is focusing its fire on this ship.[/color]") -> Dictionary:
 	return {"name": name, "cls": cls, "side": "player", "flag": true, "hp": 135, "maxHp": 135, "sh": [12, 15, 20, 11], "shMax": 80, "shp": 73, "code": "V15_37",
 		"stats": "Hull 135/135   Armor 20%   Evasion 10\nMovement 0 of 4   Turns 1", "captain": "Captain Ilsa Marr", "move": [0, 4], "arm": 20, "turns": 1,
+		"captain_data": {"full_name": "Ilsa Marr", "callsign": "Cinder", "trait_line": "Concentrated fire improves weapon damage this turn."},
 		"tag": "UP", "danger": 2, "flags": flags, "weapons": ws if not ws.is_empty() else weapons(), "orders": ords if not ords.is_empty() else orders()}
 
 
@@ -115,7 +117,7 @@ func feed(h, m: Dictionary) -> void:
 	h.set_panel(m.get("ship", ship()))
 	h.set_target(m.get("target", target()))
 	h.set_card(m.get("card", card_fire()))
-	h.set_phase(m.get("phase_kind", "player"), m.get("phase_text", ""), m.get("phase_p", -1.0))
+	h.set_phase(m.get("phase_kind", "player"), m.get("phase_text", ""), m.get("phase_p", -1.0), m.get("actor", {}))
 	if m.has("ask"):
 		h.show_ask(m["ask"])
 	else:
@@ -151,10 +153,10 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 		smallest = minf(smallest, float(it["size"]))
 		if str(it["face"]) == "BigShoulders":
 			bs_min = minf(bs_min, float(it["size"]))
-			if str(it["role"]) not in ["name", "action"]:
-				check(false, "%s: Big Shoulders only for names and the action ('%s')" % [label, it["t"]])
-		if nm == "TEXT3" and str(it["role"]) != "join":
-			check(false, "%s: TEXT3 only for joining words ('%s', role %s)" % [label, it["t"], it["role"]])
+			if str(it["role"]) not in ["name", "action", "enemy_actor_heading"]:
+				check(false, "%s: Big Shoulders only for names, the action and the enemy card title ('%s')" % [label, it["t"]])
+		if nm == "TEXT3" and str(it["role"]) not in ["join", "enemy_paused", "enemy_paused_gun", "enemy_paused_order"]:
+			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
 			check(false, "%s: Glacier only for shield readouts ('%s')" % [label, it["t"]])
 		if nm == "NEM" and not ("Nemesis" == str(it["t"]) or str(h.ledger.target.get("name", "")).to_upper().begins_with(str(it["t"]).trim_suffix("..."))):
@@ -187,7 +189,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 	check(under == 0, "%s: every word at 4.5 to 1 or better over white and black boards (lowest %.2f, %s)" % [label, worst, worst_t])
 	check(overl == 0, "%s: no words overlap (%d)" % [label, overl])
 	check(out == 0, "%s: no word leaves the screen (%d)" % [label, out])
-	var art: Array = L.marks.filter(func(m): return m.k in ["ship", "glyph"])
+	var art: Array = L.marks.filter(func(m): return m.k in ["ship", "glyph", "portrait"])
 	var art_errors := []
 	for a in art:
 		var ar: Rect2 = a.r
@@ -196,7 +198,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 		for it in items:
 			if ar.grow(-1).intersects(L.item_rect(it).grow(-1)):
 				art_errors.append("%s overlaps %s" % [a.id, it.t])
-	check(art_errors.is_empty(), "%s: silhouettes and glyphs fit; glyphs are at least 20 design px (%s)" % [label, ", ".join(art_errors)])
+	check(art_errors.is_empty(), "%s: silhouettes, glyphs and portraits fit; glyphs are at least 20 design px (%s)" % [label, ", ".join(art_errors)])
 	if need_strengths:
 		check(used.has("TEXT") and used.has("TEXT2") and used.has("TEXT3"), "%s: three text strengths in use" % label)
 	report.append(res)
@@ -244,21 +246,21 @@ func no_lime(h, label: String) -> void:
 	check(bad.is_empty(), "%s: nothing lime (or the old shield cyan) on the screen %s" % [label, ", ".join(bad)])
 
 
-# issue 678: a ship's name over the board (hud.gd plate) must hold 4.5 to 1 over any hull, ring or glow behind it. Measured
-# 4.44 to 1 at 1440 with 20 ships when the halo was an outline at 0.92 alpha alone. The name carries a solid HALO outline and
-# a solid centred shadow of the same glyph, so the pixel under a letter is the halo, never the board; each plate colour is then
-# held against the halo itself.
-func plate_halo(h, tag: String) -> void:
-	var nm := h.plate("probe").get_node("st/v/nm") as Label
-	var oc := nm.get_theme_color("font_outline_color")
-	var sc := nm.get_theme_color("font_shadow_color")
-	check(is_equal_approx(oc.a, 1.0) and oc.is_equal_approx(Color(GS.HALO, 1.0)), "%s: a ship name's outline is the opaque HALO (%s)" % [tag, oc.to_html(true)])
-	check(is_equal_approx(sc.a, 1.0) and sc.is_equal_approx(Color(GS.HALO, 1.0)), "%s: a ship name has a solid HALO shadow under its letters (%s)" % [tag, sc.to_html(true)])
-	check(nm.get_theme_constant("shadow_offset_x") == 0 and nm.get_theme_constant("shadow_offset_y") == 0 and nm.get_theme_constant("shadow_outline_size") >= nm.get_theme_constant("outline_size"), "%s: the shadow sits centred and as wide as the outline" % tag)
-	for cn in [["ember (the ship that is up)", GS.MAP_EMBER], ["text", GS.TEXT], ["Nemesis", GS.NEM]]:
-		var c := contrast(cn[1], Color(GS.HALO, 1.0))
-		check(c >= 4.5, "%s: a ship name in %s over its halo is %.2f to 1 (4.5 or more)" % [tag, cn[0], c])
-	h.plate("probe").queue_free()
+# Issue 678: plate text must hold 4.5 to 1 over any hull, ring or glow behind it.
+func plate_contrast(tag: String) -> void:
+	var dark := Color.BLACK.blend(ShipPlate.PANEL)
+	var bright := Color.WHITE.blend(ShipPlate.PANEL)
+	for entry in [
+		["active ship name (ember)", GS.MAP_EMBER],
+		["ship name (TEXT)", GS.TEXT],
+		["Nemesis name (NEM)", GS.NEM],
+		["intact section (TEXT2)", GS.TEXT2],
+		["damaged section (LOW)", ShipPlate.LOW],
+		["lost section (LOST)", ShipPlate.LOST],
+		["shield count (GLACIER)", GS.GLACIER],
+	]:
+		var c := minf(contrast(entry[1], dark), contrast(entry[1], bright))
+		check(c >= 4.5, "%s: plate %s over its panel is at least %.2f to 1 (4.5 or more)" % [tag, entry[0], c])
 
 
 func _run() -> void:
@@ -273,7 +275,7 @@ func _run() -> void:
 		await process_frame
 		var tag := "%dx%d" % [sz.x, sz.y]
 		check(absf(h.ledger.size.x - sz.x) < 1.0, "%s: the sheet covers the window (%s)" % [tag, str(h.ledger.size)])
-		plate_halo(h, tag)
+		plate_contrast(tag)
 		for i in 3:
 			h.add_log(["Fleet Marshal Petra Valk: \"Every move you can make has been planned for.\"", "Fleet Marshal Petra Valk: \"All reserve squadrons, jump in now. Encircle them.\"", "Contact: Meridian Directorate, 2 ships on the scanners."][i], "e")
 		# 1. your turn with a target (the step 1 moment)
@@ -285,6 +287,7 @@ func _run() -> void:
 		var a := acts(h)
 		for need in ["confirm", "arm", "brace", "ability", "rotl", "rotr", "next", "command", "end", "pick", "menu", "log_collapse"]:
 			check(a.has(need), "%s: '%s' is reachable on the sheet" % [tag, need])
+		_fixed_orders(h, tag)
 		check(int(a.get("arm", 0)) == 3 and int(a.get("pick", 0)) == 3, "%s: every gun and every fleet line can be clicked" % tag)
 		var words := PackedStringArray()
 		for x in h.ledger.items:
@@ -299,6 +302,7 @@ func _run() -> void:
 		if sz.y == 1080:
 			_log_settings(h)
 			_interaction_states(h)
+		_called_states(h, tag)
 		var bare := target()
 		bare.exp_shields = 0
 		bare.exp_hull = 16
@@ -331,7 +335,8 @@ func _run() -> void:
 		check(h.over_ui(h.ledger.sheet_r.get_center()) and not h.over_ui(Vector2(h.ledger.px(80), sz.y * 0.5)), "%s: shelf catches clicks and the old rail is open to the board" % tag)
 		await _camera_clear(h, tag)
 		# 2. the enemy's turn
-		feed(h, {"turn": "Enemy turn", "card": {}, "target": {}, "ship": {}, "cmd": false, "phase_kind": "enemy",
+		feed(h, {"turn": "Enemy turn", "card": {}, "target": {}, "cmd": false, "phase_kind": "enemy",
+			"actor": {"id": "e1", "name": "Iron Warden", "cls": "Cruiser", "weapons": PackedStringArray(["Plasma Battery", "Heavy Lance"]), "firing": "Heavy Lance"},
 			"phase_text": "[b][color=#c4a4ff]ENEMY TURN[/color][/b]  ·  Meridian Directorate: Iron Warden  ·  [color=#8d86a0]Enter hurries[/color]", "phase_p": 0.4})
 		await process_frame
 		measure(h, tag + " enemy turn")
@@ -339,6 +344,8 @@ func _run() -> void:
 		for x in h.ledger.items:
 			j2 += str(x["t"]) + " | "
 		check("Enemy turn" in j2 and "Meridian Directorate:" in j2 and not "FIRE" in j2, "%s: the enemy's turn says whose turn and who is moving, no action" % tag)
+		check("Enemy turn: Iron Warden is acting" in j2 and "Last fired: Heavy Lance" in j2 and not acts(h).has("arm"),
+			"%s: the enemy card names the actor and its fire and locks player guns" % tag)
 		# 3. a "you may" prompt (issue 529, PR 533's words) in the shot's place
 		feed(h, {"ask": {"kind": "may", "key": "debtDue", "n": "Debt Comes Due", "q": "Delay the whole volley to the start of next round? It fires then with +20% damage.",
 			"opts": [{"id": "yes", "n": "Delay the volley"}, {"id": "no", "n": "Fire it now"}]}})
@@ -426,6 +433,52 @@ func _log_states(h, tag: String) -> void:
 	check(h.log_panel.visible and h.log_text.get_parsed_text().contains("Contact:"), "%s: the manual history remains available with the ticker off" % tag)
 	h.toggle_log()
 	h.set_log_preferences(true, false)
+	var damage := "Fleet Marshal Petra Valk's Forward Heavy Lance hits the Unyielding Oath after burning from the other side: 18 to prow shields, 14 to hull."
+	h.add_log(damage, "")
+	L.ensure_layout()
+	var expanded: Array = L.items.filter(func(it): return it.role == "log")
+	var fits: bool = expanded.size() == 5 and str(expanded[-1].t).ends_with("18 to prow shields, 14 to hull.") \
+		and expanded[-1].y + expanded[-1].h <= L.log_r.end.y
+	check(fits, "%s: Council 8: newest log entry wraps without losing damage" % tag)
+
+
+func _fixed_orders(h, tag: String) -> void:
+	var L = h.ledger
+	var first := _order_cells(L)
+	var card := card_fire()
+	card["keys"] = "Enter plays · Backspace undoes · Esc clears"
+	var reload := {"text": "Reload torpedoes", "act": "ability", "ability": "reload", "on": true,
+		"tip": "Use after launching torpedoes."}
+	var ws := weapons()
+	ws[1].merge({"kind": "flak", "name": "Flak", "distance": 9, "range": 2, "hit": -1, "why": "out of range"}, true)
+	var burn := target()
+	burn.merge({"burn_line": "3-hex burn: 1 of 1 guns", "line": "In reach after a 3-hex burn: 1 of 1 guns."}, true)
+	feed(h, {"card": card, "target": burn, "ship": ship("Unyielding Oath", "Vigil", ws, orders(true).filter(func(o): return o.act != "ability") + [reload])})
+	var dense := _order_cells(L)
+	var reload_hit: Array = L.hits.filter(func(hit): return hit.act == "ability")
+	check(first == dense and first.size() == 2, "%s: Council 13: End ship and Next ship stay put with more orders and plan keys" % tag)
+	check(L.items.any(func(it): return it.t == "Reload") and reload_hit.size() == 1 and str(reload_hit[0].tip).contains("Use after launching"),
+		"%s: Council 13: Reload fits and explains when to use it" % tag)
+	check(L.items.any(func(it): return str(it.t).contains("3-hex burn: 1 of 1 guns")),
+		"%s: Council 1: target box puts the burn and gun count on the shelf, not just its hover" % tag)
+	check(L.items.any(func(it): return it.t == "Defense") and not L.hits.any(func(hit): return hit.act == "arm" and hit.arg == 1),
+		"%s: Council 7: flak shows Defense, even out of range, without an arm action" % tag)
+	card["buttons"] = card["buttons"].filter(func(button): return button.act not in ["confirm", "next"])
+	h.set_card(card)
+	var sparse := _order_cells(L)
+	check(sparse.has("end") and sparse["end"] == first.get("end") and not sparse.has("next"),
+		"%s: Council 13: unavailable Next ship leaves a blank without moving End ship" % tag)
+	feed(h, {})
+	L.ensure_layout()
+
+
+func _order_cells(ledger) -> Dictionary:
+	ledger.ensure_layout()
+	var cells := {}
+	for hit in ledger.hits:
+		if hit.act in ["end", "next"]:
+			cells[hit.act] = hit.r
+	return cells
 
 
 func _log_settings(h) -> void:
@@ -469,6 +522,45 @@ func _interaction_states(h) -> void:
 	button.free()
 	h.set_roster(rows())
 	h.set_retreat(false, false)
+
+
+func _called_states(h, tag: String) -> void:
+	var t := target()
+	var called := {"sec": "eng", "aim": 10, "crit": 15, "secs": [
+		{"id": "prow", "name": "Weapons", "ok": true},
+		{"id": "mid", "name": "Midship", "ok": false},
+		{"id": "eng", "name": "Engines", "ok": true}]}
+	t["called"] = called
+	t["hit"] = 82
+	t["exp_shields"] = 135
+	t["exp_hull"] = 104
+	h.set_target(t)
+	measure(h, tag + " called shot")
+	var ledger = h.ledger
+	var words := " ".join(ledger.items.map(func(it): return it.t))
+	check("82%" in words and "-10 to hit" in words and "+15 crit" in words,
+		"%s: called odds and their cost are readable without a hover" % tag)
+	var picks: Array = []
+	var on_action := func(act: String, arg: Variant) -> void:
+		if act == "called":
+			picks.append(arg)
+	h.action.connect(on_action)
+	for hit in ledger.hits.duplicate():
+		if hit.act == "called" or str(hit.tip).begins_with("Midship: already destroyed"):
+			ledger._gui_input(_click(Rect2(hit.r).get_center()))
+	h.action.disconnect(on_action)
+	check(picks == ["", "prow", "eng"], "%s: Any, Weapons, and Engines can be clicked, but destroyed Midship cannot" % tag)
+	check(ledger.items.any(func(it): return it.t == "Engines" and it.col == GS.MAP_EMBER), "%s: Engines is marked as selected" % tag)
+	if tag == "1152x1024":
+		var scale: float = ledger.k
+		ledger.k = 1.3
+		ledger.layout()
+		check(ledger.items.any(func(it): return it.t in ["-10 to hit, +15 crit", "-10 aim, +15 crit"]),
+			"%s: Larger keeps both parts of the aim cost visible" % tag)
+		ledger.k = scale
+	h.set_target(target())
+	ledger.ensure_layout()
+	check(not acts(h).has("called"), "%s: unaimed targets have no called-shot actions" % tag)
 
 
 func _check_hit_feedback(ledger, act: String) -> void:

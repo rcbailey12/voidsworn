@@ -652,8 +652,7 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	var id := str(row["id"])
 	var impacts: Array = res.get("impacts", [])
 	if impacts.is_empty():
-		failed = "%s at %d: no impact time to frame the shot" % [id, int(r)]
-		return false
+		return _fail_moment(id, r, "no impact time to frame the shot")
 	var fire: float = res["fires"][0]
 	var muzzle: Vector3 = res["muzzles"][0]["p"]
 	var t_ev: float = anchors["fire"]
@@ -664,13 +663,11 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
 		if rounds.is_empty():
-			failed = "%s at %d: no ordnance to frame" % [id, int(r)]
-			return false
+			return _fail_moment(id, r, "no ordnance to frame")
 		var round_: Dictionary = rounds[0]
 		if shot_focus == "intercept":
 			if not is_finite(float(round_["dead_at"])):
-				failed = "%s at %d: no scheduled intercept" % [id, int(r)]
-				return false
+				return _fail_moment(id, r, "no scheduled intercept")
 			anchors["intercept"] = float(round_["dead_at"])
 			focus = WEAP._down_point(round_)
 		else:
@@ -1180,9 +1177,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			if clip:
 				if keep:
 					var fp := clip_dir.path_join("f%03d.png" % ci)
-					if img == null:
+					if img == null and not headless:
 						clip_bad.append("f%03d.png (no frame grabbed)" % ci)
-					else:
+					elif img != null:
 						var se: Error = preload("res://tools/picture_provenance.gd").save_png(_crop(img, crop, cell), fp,
 							preload("res://tools/picture_provenance.gd").capture_stage(), true)
 						if se != OK:
@@ -1236,14 +1233,16 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				return _fail_moment(id, r, "wing drew %s, expected %s" % [craft_code, str(row.expect_craft)])
 	if clip:
 		# Every numbered frame must be on disk, and a stale frame cannot cover a failed read or save this run.
-		for fi in total:
-			var fn := "f%03d.png" % fi
-			if not FileAccess.file_exists(clip_dir.path_join(fn)) and not clip_bad.any(func(b): return str(b).begins_with(fn)):
-				clip_bad.append(fn + " (missing)")
+		if not headless:
+			for fi in total:
+				var fn := "f%03d.png" % fi
+				if not FileAccess.file_exists(clip_dir.path_join(fn)) and not clip_bad.any(func(b): return str(b).begins_with(fn)):
+					clip_bad.append(fn + " (missing)")
 		if ci != total or not clip_bad.is_empty():
 			return _fail_moment(id, r, "clip row failed: %d of %d frames taken; bad: %s" % [ci, total, ", ".join(clip_bad)])
-		report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "moments/%s__c%d/" % [id, int(r)],
-			"cells": cells, "impacts": impacts, "clip": true})
+		# Artoo on PR 2230: a headless row wrote no frames, so it is simulation-only and links no file.
+		report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/%s__c%d/" % [id, int(r)],
+			"cells": cells, "impacts": impacts, "clip": true, "sim_only": headless})
 		_log("%s at %d: %d clip frames" % [id, int(r), ci])
 		return true
 	var name := "%s__c%d.png" % [id, int(r)]
@@ -1254,8 +1253,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		var saved := preload("res://tools/picture_provenance.gd").save_png(strip, d.path_join(name), picture.capture_stage(), true)
 		if strict and (saved != OK or not FileAccess.file_exists(d.path_join(name))):
 			return _fail_moment(id, r, "strict row failed: %s (save error %d)" % [name, saved])
-	report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "moments/" + name, "cells": cells,
-		"impacts": impacts, "code": tcode, "attacker_code": acode})
+	report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/" + name, "cells": cells,
+		"impacts": impacts, "code": tcode, "attacker_code": acode, "sim_only": headless})
 	if not _wound.is_empty():
 		report["stills"][-1]["wound"] = _wound.duplicate()
 	_log("%s at %d: %d cells" % [id, int(r), ci])

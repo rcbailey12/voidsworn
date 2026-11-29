@@ -8,6 +8,7 @@ extends RefCounted
 #   a0 = CUSTOM0 (pos, tStart)   a1 = CUSTOM1 (vel, life)   a2 = CUSTOM2 (colour, intensity)
 #   a3 = CUSTOM3 (size0, size1, kind, seed)   a4 = (UV, UV2) = (period, accel, drag, spin)
 # period 0 = once; accel = acceleration along the velocity direction (u/s2, torpedo boost, rockets)
+# Shared kind IDs live in fx.gd. The headless registry check checks the selectors against them.
 # Brightness: every effect colour is multiplied by the global fx_gain (look.gd sets it per tonemapper; 0.5556 matches
 # the A3 proof under Godot's ACES, which applies an exposure bias of 1.8 that Babylon's curve does not).
 
@@ -347,15 +348,7 @@ void process() {
 }
 """
 
-# Sprites (camera-facing). kinds:
-#  0 flash   1 flame   2 fireball core   3 smoke   4 engine core   5 squib   7 vent gas   8 soot   11 sputtering core
-#  12 beam charge   13 beam impact flare   14 plasma bolt   15 bio glob   16 prism glint   17 star ball
-#  18 soft lift (reduce-flashing pop: a gentle glow, no peak)   19 ember   20 acid fume   21 heat glow (cooling metal)
-#  22 coil glow (gauss charge, stepped)   23 craft (a tiny strike craft silhouette with an engine dot)
-#  24 death core (counted, short plateau)   25 death fire (steady ribbon/edge flame)
-#  26 faction-coloured plasma fire (Eclipse damage, steady)   27 directional hit gas (no emission)
-#  40 directional hull-rupture vent jet (VENT_JET: tapered hot root + sheared gas cone)
-#  41 legacy Nova Cannon shell (SPR_NOVA_LEGACY)
+# Camera-facing sprites. See SpriteKind in fx.gd.
 const TICK_EMBER := 38
 const TICK_DROPLET := 39
 const VENT_JET := 40
@@ -381,6 +374,7 @@ varying vec4 vCol;
 varying vec4 vInfo;
 varying float vLife;
 varying float vDepth;
+varying float vPastContact;
 #ifdef SOFT
 """ + DEPTH + """
 #endif
@@ -389,8 +383,8 @@ void vertex() {
 	float a = scene_t - a0.w;
 	float age = pAge(a, a4.x);
 	float life = a1.w;
-	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vLife = life;
-	if (a < 0.0 || age >= life || gate <= 0.0 || a2.a <= 0.0) {
+	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vLife = life; vPastContact = 0.0;
+	if (a < 0.0 || age >= life || (a4.x < 0.0 && scene_t >= -a4.x) || gate <= 0.0 || a2.a <= 0.0) {
 		""" + HIDE + """
 	} else {
 		float t = age / life;
@@ -478,6 +472,12 @@ void vertex() {
 			q = vec2(cs * VERTEX.x - sn * VERTEX.y, sn * VERTEX.x + cs * VERTEX.y);
 		}
 		vp.xy += q * size;
+		if (a4.x < 0.0) {
+			// Clip the billboard as well as its centre: pixel floors can put its nose ahead of contact.
+			vec3 stop = (VIEW_MATRIX * MODEL_MATRIX * vec4(a0.xyz + a1.xyz * life, 1.0)).xyz;
+			vec3 axis = (VIEW_MATRIX * MODEL_MATRIX * vec4(a1.xyz, 0.0)).xyz;
+			vPastContact = dot(vp.xyz - stop, axis);
+		}
 		POSITION = PROJECTION_MATRIX * vp;
 		vUv = VERTEX.xy * 2.0;
 		float power = a2.a;
@@ -494,6 +494,7 @@ void fragment() {
 	vec2 p = vUv;
 	float r = length(p);
 	if (k != 40 && r > 1.0) { discard; }
+	if (vPastContact > 0.0) { discard; }
 	vec3 add = vec3(0.0); vec3 base = vec3(0.0); float alpha = 0.0;
 	float star = exp(-abs(p.x) * 40.0) * exp(-abs(p.y) * 3.0) + exp(-abs(p.y) * 40.0) * exp(-abs(p.x) * 3.0);
 	if (k == 0) {
@@ -825,10 +826,7 @@ void fragment() {
 """
 
 # Camera-facing textured heads and tails. a3 = (length or blur seconds, width, drag, kind).
-# kinds: 0 shell/tracer   3 flame tongue   4 textured las dart
-# Kind 5 now routes to NULL_SLUG; its old vertex branch below is unused there.
-#        6 droplet (bio, falls off a glob)   8 shared analytic spark (a4.y selects crystal)
-#        9 shell   10 energy dart   11 crystal dart   12 scrap
+# See StreakKind in fx.gd. NULL_SLUG uses its own shader, leaving its old branch here unused.
 const STREAK_VERTEX := """
 uniform float gate = 1.0;
 uniform sampler2D kit_tail : filter_linear, repeat_disable;
@@ -846,7 +844,7 @@ void vertex() {
 	float age = pAge(a, a4.x);
 	float life = a1.w;
 	vUv = vec2(0.0); vCol = vec3(0.0); vK = 0.0; vU = 0.0; vGlass = 0.0;
-	if (a < 0.0 || age >= life || gate <= 0.0) {
+	if (a < 0.0 || age >= life || (a4.x < 0.0 && scene_t >= -a4.x) || gate <= 0.0) {
 		""" + HIDE + """
 	} else {
 		vec3 v = a1.xyz;
@@ -883,6 +881,7 @@ void vertex() {
 			fade = 1.0;
 		} else {
 			float tr = sp * age + 0.5 * a4.y * age * age;
+			if (a4.x < 0.0) { tr = min(tr, sp * life); }
 			head = a0.xyz + dir * tr;
 			tail = head - dir * min(a3.x, tr);
 		}
@@ -973,10 +972,20 @@ void vertex() {
 		if (k >= 9 && k <= 12) {
 			vec3 h = (VIEW_MATRIX * vec4(head, 1.0)).xyz;
 			vec3 t = (VIEW_MATRIX * vec4(tail, 1.0)).xyz;
-			vec2 delta = h.xy - t.xy;
-			float screen_length = length(delta);
-			vec2 axis = screen_length > 1e-4 ? delta / screen_length : vec2(1.0, 0.0);
-			t.xy -= axis * max(lmin - screen_length, 0.0);
+			float pixel = frame_world(1.0, dv, PROJECTION_MATRIX, VIEWPORT_SIZE.y);
+			vec4 hc = PROJECTION_MATRIX * vec4(h, 1.0);
+			vec4 tc = PROJECTION_MATRIX * vec4(t, 1.0);
+			vec2 projected = (hc.xy / max(hc.w, 1e-4) - tc.xy / max(tc.w, 1e-4)) * VIEWPORT_SIZE * 0.5;
+			float screen_length = length(projected);
+			vec2 screen_motion = (VIEW_MATRIX * vec4(wdir, 0.0)).xy;
+			float motion_length = length(screen_motion);
+			vec2 axis = vec2(1.0, 0.0);
+			if (screen_length > 1e-3) {
+				axis = projected / screen_length;
+			} else if (motion_length > 1e-5) {
+				axis = screen_motion / motion_length;
+			}
+			t.xy -= axis * max(lmin - screen_length * pixel, 0.0);
 			vec3 view_pos = mix(t, h, VERTEX.x);
 			view_pos.xy += vec2(-axis.y, axis.x) * VERTEX.y * sw;
 			POSITION = PROJECTION_MATRIX * vec4(view_pos, 1.0);
@@ -1066,8 +1075,7 @@ void fragment() {
 """
 
 # Oriented rings. a1 = (normal, life); a3 = (size0, size1, kind, seed); a4 = (period, speed, drag, 0).
-# kinds: 0 smoke ring (alpha)   1 shockwave   2 soft pop ring (reduce-flashing replacement)   3 thin pale ring (gauss
-#        muzzle shock, sonic boom)   4 hex-cell ring (Hegemony shield shatter)   5 soft death front (camera-facing)
+# See RingKind in fx.gd.
 const RING_DEATH_FRONT := 5
 const RING_RIFT_ARCH := 11
 const RING_RIFT_SCAN := 12
@@ -1239,7 +1247,7 @@ const RING_HARMONIC := 6   # crystalline pulse (5 reserved for the death front)
 # Ribbons along a straight line: plumes, beams, arcs. VERTEX = (s along 0..1, side -0.5..0.5).
 # a0 = (origin, kind); a1 = (dir, length); a2 = (colour, intensity); a3 = (width0, width1, seed, 0);
 # a4 = (tStart, life, period, 0)
-# Kinds 0/1/3/6/9 are the legacy plume, trail, spark and lash. The weapon beams share a separate fragment recipe.
+# See RibbonKind in fx.gd. The weapon beams share a separate fragment recipe.
 const RIB_LANCE := 2
 const RIB_ION := 5
 const RIB_PULSAR := 7
@@ -1763,7 +1771,10 @@ static func kit_trail_code(points: int) -> String:
 	c = c.replace("w = max(w, trail_floor);", "w = i < n ? max(w, trail_floor) : 0.0;")
 	c = c.replace("float seed = CUSTOM1.z;", "float seed = widths.z;")
 	c = c.replace("vCol = CUSTOM0;", "vCol = eng;")
-	assert(c.contains("uniform vec4 pts[") and c.contains("vCol = eng;") and c.contains("float seed = widths.z;") and c.contains("i < n ? max(w") and not c.contains("CUSTOM1"))
+	c = c.replace("varying vec4 vInfo;", "varying vec4 vInfo;\nuniform vec4 contact_plane = vec4(0.0);")
+	c = c.replace("VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;",
+		"wp -= contact_plane.xyz * max(dot(wp, contact_plane.xyz) - contact_plane.w, 0.0);\n\tVERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;")
+	assert(c.contains("uniform vec4 pts[") and c.contains("vCol = eng;") and c.contains("float seed = widths.z;") and c.contains("i < n ? max(w") and not c.contains("CUSTOM1") and c.contains("uniform vec4 contact_plane") and c.contains("wp -= contact_plane.xyz"))
 	return c
 
 
@@ -1871,9 +1882,13 @@ void fragment() {
 	METALLIC = 0.5;
 	ROUGHNESS = 0.45;
 	EMISSION = vec3(1.0, 0.33, 0.06) * vHeat * 1.2 * fx_gain;
-	if ((vTint > 1.5 && vTint < 2.5) || vTint > 3.5) {
+	if ((vTint > 1.5 && vTint < 2.5) || (vTint > 3.5 && vTint < 4.5)) {
 		ALBEDO = vec3(0.3, 0.45, 0.6); METALLIC = 0.1; ROUGHNESS = 0.08;
 		EMISSION = mix(vec3(0.2, 0.8, 1.0), vec3(0.9, 0.3, 1.0), abs(dot(NORMAL, VIEW))) * (0.08 + vHeat * 0.3) * fx_gain;
+	} else if (vTint >= 4.5) {
+		// The Acid Thorn breaks into matte bone and dark horn, not hull plating.
+		ALBEDO = (vTint < 5.5 ? vec3(0.48, 0.34, 0.19) : vec3(0.14, 0.08, 0.04)) * (0.75 + 0.35 * vSeed);
+		METALLIC = 0.0; ROUGHNESS = 0.82; EMISSION = vec3(0.0);
 	}
 }
 """
@@ -2388,6 +2403,7 @@ void fragment() {
 # or deck, 0.75 conduit, 0.85 bone, 1 cut edge), COLOR.g a shade. Lit by the scene (the hull shadows it) plus a fire
 # point inside that the scene's lights cannot give; deeper is darker. Fires settle to a smoulder; a lance cut glows
 # white, then red, then goes black; acid keeps a faint green working glow.
+# HOLE and MARK share BreachStyle in fx.gd.
 const HOLE := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
@@ -3555,7 +3571,7 @@ static func tear_strain_code() -> String:
 
 
 # Screen-space distortion: shockwave rings and heat haze bend the picture behind them (max only).
-# Per quad: a0 = (pos, tStart), a1 = (normal, life), a3 = (size0, size1, kind, strength): 0 ring, 1 haze, 2 beam lens.
+# Per quad: a0 = (pos, tStart), a1 = (normal, life), a3 = (size0, size1, kind, strength). See DistortKind in fx.gd.
 const DISTORT_BEAM := 2
 const DISTORT := """
 shader_type spatial;
@@ -3719,7 +3735,7 @@ void vertex() {
 	if (age < 0.0 || age >= a1.w || gate <= 0.0) {
 		""" + HIDE + """
 	} else {
-		float flight = max(a3.z, 0.016667);
+		float flight = max(a3.z, a4.x < 0.0 ? 0.0001 : 0.016667);
 		float head_s = clamp(age / flight, 0.0, 1.0);
 		vec3 dir = snorm(a1.xyz);
 		vec3 tail = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
@@ -3735,12 +3751,13 @@ void vertex() {
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
 		float along = mix(-du * 12.0, a3.x * head_s + du * 12.0, VERTEX.x) / max(a3.x, 0.001);
 		vTrace = vec4(along, VERTEX.y * width / du, age, flight);
-		vShape = vec3(head_s, a3.x / du, a1.w);
+		vShape = vec3(head_s, a3.x / du, -a4.x);
 		vTint = vec4(a2.rgb, a2.a * gate);
 	}
 }
 void fragment() {
 	float s = vTrace.x; float y = vTrace.y; float age = vTrace.z; float flight = vTrace.w;
+	if (vShape.z > 0.0 && s > 1.0) { discard; }
 	float lag = max(age - s * flight, 0.0);
 	float end_age = max(age - flight, 0.0);
 	float rear = smoothstep(0.0, 0.14, s);
@@ -3754,7 +3771,7 @@ void fragment() {
 	float hx = head_x / 5.0;
 	float hy = y / 3.5;
 	float head = exp(-(hx * hx) - (hy * hy));
-	head *= 1.0 - smoothstep(flight, flight + 0.018, age);
+	head *= vShape.z > 0.0 ? (scene_t < vShape.z ? 1.0 : 0.0) : 1.0 - smoothstep(flight, flight + 0.018, age);
 	float yw = y / 4.6;
 	float wake = exp(-(yw * yw)) * rear * exp(-lag * 3.0) * passed;
 	wake *= 1.0 - smoothstep(0.45, 0.70, end_age);
