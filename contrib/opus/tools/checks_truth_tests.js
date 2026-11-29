@@ -6,7 +6,6 @@
 const {
   classifyFindings,
   classifyPack,
-  classifyDrift,
   classifyGeneric,
   verdictLine,
   exitCodeFor,
@@ -15,7 +14,6 @@ const {
 const baseline = {
   knownFindingsFailures: ['BF-1', 'NEM-3'],
   checksCeiling: 14,
-  driftDifferedCeiling: 12,
 };
 
 let pass = 0, fail = 0;
@@ -70,16 +68,6 @@ function findsOutput(passIds, failIds) {
   check('a pack that prints FAIL and exits 0 is FAIL', hidden.result === 'FAIL', hidden.result + ' / ' + hidden.detail);
   const noSummary = classifyPack({ code: 0, output: 'nothing useful\n' }, baseline);
   check('a pack with no summary is FAIL', noSummary.result === 'FAIL', noSummary.result + ' / ' + noSummary.detail);
-}
-
-// Drift: 12 at the pin is KNOWN, zero is PASS, above the ceiling is FAIL.
-{
-  const known = classifyDrift({ code: 0, output: 'DRIFT SUMMARY: constants 107 compared, 95 matched, 12 differed, 38 browser-only, 0 godot-only\n' }, baseline);
-  check('drift at the pin is KNOWN, not PASS', known.result === 'KNOWN' && /12/.test(known.detail), known.result + ' / ' + known.detail);
-  const clean = classifyDrift({ code: 0, output: 'DRIFT SUMMARY: constants 107 compared, 107 matched, 0 differed, 38 browser-only, 0 godot-only\n' }, baseline);
-  check('zero drift is PASS', clean.result === 'PASS', clean.result + ' / ' + clean.detail);
-  const worse = classifyDrift({ code: 0, output: 'DRIFT SUMMARY: constants 107 compared, 94 matched, 13 differed, 38 browser-only, 0 godot-only\n' }, baseline);
-  check('drift above the ceiling is FAIL', worse.result === 'FAIL', worse.result + ' / ' + worse.detail);
 }
 
 // A PASS detail comes from the check's own verdict line, never a data line.

@@ -20,6 +20,9 @@ on:
       - 'godot/**/*.ttf'
       - 'godot/**/*.otf'
       - 'godot/**/*.glb'
+      - 'godot/**/*.wav'
+      - 'godot/**/*.ogg'
+      - 'godot/**/*.mp3'
       - 'godot/**/*.import'
   schedule:
     - cron: '23 8 * * 1,4'

@@ -66,20 +66,35 @@ func _run() -> void:
 		return
 	# 0. issue 1518: sfx.gd keeps its own copy of the critical-hit beat (it no longer preloads the effects script)
 	check(is_equal_approx(Sfx.CRIT_BEAT, load("res://fx/fx_weapons.gd").CRIT_BEAT), "the sound's critical beat equals the effects' (%.2f s)" % Sfx.CRIT_BEAT)
-	# 1. sound made while its clips are being read
+	# 1. Hold one actual imported request as pending. A fast loader can finish every clip before _ready otherwise.
 	Sfx.prefetch()
 	var pending_at_start := Sfx._pending.size()
+	var held := ""
+	for path in Sfx._pending:
+		if str(path).begins_with("res://audio/clips/"):
+			held = str(path)
+			break
+	check(held != "", "the audio import supplied a real clip to prefetch")
+	Sfx.hold_clip_read = held
 	var s = Sfx.new()
 	var t0 := Time.get_ticks_usec()
 	root.add_child(s)
 	var ready_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	var late_at_start: int = s._late.size()
 	print("  sound: %d reads asked, %d still running when the sound was made, made in %.1f ms" % [pending_at_start, late_at_start, ready_ms])
-	check(pending_at_start == 0 or late_at_start > 0, "some clip reads were still running when the sound was made (the case under test)")
+	var deferred: Array = s._late.filter(func(e): return e[0] == held)
+	check(not deferred.is_empty(), "the held clip was deferred when the sound node became ready")
+	await process_frame
+	check(s._late.any(func(e): return e[0] == held), "the clip stays deferred across frames while its read is pending")
+	Sfx.hold_clip_read = ""
 	var tw := Time.get_ticks_msec()
 	while not s._late.is_empty() and Time.get_ticks_msec() - tw < 20000:
 		await process_frame
 	check(s._late.is_empty(), "the late clips joined their sets")
+	if not deferred.is_empty():
+		var cue: String = deferred[0][2]
+		var stream = Sfx._streams.get(held)
+		check(stream is AudioStream and stream in s.clips.get(cue, []), "the formerly held clip joined its real cue")
 	var takes := 0
 	for k in s.clips:
 		takes += (s.clips[k] as Array).size()

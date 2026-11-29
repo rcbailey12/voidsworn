@@ -6,10 +6,9 @@
 //   KNOWN only failures that sit on the baseline list, with the count
 //   FAIL  anything else
 //   SKIP  the check could not run on this machine (optional dependency)
-// A PASS row never carries a failure count, a CHECK count or a differed count.
+// A PASS row never carries a failure count or a CHECK count.
 // A listed id that passes (or no longer runs) is an error until it is taken
-// off the list. The pack CHECK count and the drift differed count are held
-// against ceilings in checks_baseline.json that can only go down.
+// off the list. The pack CHECK count has a ceiling in checks_baseline.json.
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
@@ -83,18 +82,6 @@ function classifyPack(run, baseline) {
     return { result: 'FAIL', detail: 'FAIL: ' + checks + ' CHECK is above the baseline ceiling of ' + ceiling };
   }
   return { result: 'PASS', detail: 'PASS: within the pack baseline' };
-}
-
-function classifyDrift(run, baseline) {
-  const out = String(run.output || '');
-  let m = /DRIFT SUMMARY:[^\n]*?(\d+)\s+differed/.exec(out);
-  if (!m) m = /constants:\s*\d+\s+entries compared,\s*\d+\s+matched,\s*(\d+)\s+differed/.exec(out);
-  if (!m) return { result: 'FAIL', detail: 'FAIL: missing drift summary' };
-  const differed = +m[1];
-  const ceiling = Number.isFinite(baseline.driftDifferedCeiling) ? baseline.driftDifferedCeiling : 0;
-  if (differed > ceiling) return { result: 'FAIL', detail: 'FAIL: ' + differed + ' differed is above the baseline ceiling of ' + ceiling };
-  if (differed > 0) return { result: 'KNOWN', detail: 'KNOWN: ' + differed + ' constant difference(s) within the baseline' };
-  return { result: 'PASS', detail: 'PASS: no constant drift' };
 }
 
 function classifyNaming(run, baseline) {
@@ -206,7 +193,6 @@ function buildChecks() {
   add('tools/pc/pause_all_selftest.js'); // #944: pause waits for runners and verifies each saved commit on GitHub
   add('tools/pc/lane_tools_refresh_selftest.js'); // #1018: lane tools refresh safety checks
   add('tools/recipe/stage5_fail_selftest.js', [], 'normal', 600); // #873: stage 5 and bench 207 stop on a failed step; fake executables, static contract on other hosts
-  add('godot/campaign/test/node/nem_assign_enum.js', [], 'normal', 300, true, true); // #120 R-Q1: the exact assignment constraints (quick mode) gate every PR; a gating row never SKIPs under --fast (issue 248 NOTE 4)
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
   add(OPUS + 'naming_lint_game.js', [], 'naming');
@@ -217,9 +203,9 @@ function buildChecks() {
   add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
-  for (const file of ['fleet_invariants.js', 'save_fuzz.js', 'softlock_sweep.js', 'validators/table_xref.js']) add(MUSE + 'harness/' + file, [ROOT], 'normal', 300, false, file !== 'softlock_sweep.js');
+  // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
+  // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
   add(MUSE + 'findings_tests/findings_tests.js', ['--repo', ROOT], 'findings', 300, false, true);
-  add(MUSE + 'oracle_drift/oracle_drift_guard.js', [ROOT], 'drift', 300, false, true);
   add(MUSE + 'cutover_gate/fixture_check.js', [ROOT, path.join(ROOT, MUSE, 'importer_fixtures'), path.join(ROOT, MUSE, 'harness/game_loader.js')], 'optional', 300, false, true);
   return checks;
 }
@@ -306,7 +292,6 @@ async function execute(c, baseline) {
     else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
     else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
     else if (c.kind === 'findings') verdict = classifyFindings(run, baseline);
-    else if (c.kind === 'drift') verdict = classifyDrift(run, baseline);
     else verdict = classifyGeneric(run);
     // Issue 1530: the auto-discovered job head test can pass its static checks while skipping PowerShell.
     // GitHub's Ubuntu runner includes pwsh. Require the live suite's final verdict in CI.
@@ -390,4 +375,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { rowEnv, classifyFindings, classifyPack, classifyDrift, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
+module.exports = { rowEnv, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };

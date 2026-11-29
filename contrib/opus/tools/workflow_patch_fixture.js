@@ -5,11 +5,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const root = path.resolve(__dirname, '../../..');
+const read = (from, name) => fs.readFileSync(path.join(from, name), 'utf8').replace(/\r\n/g, '\n');
 
 function workflowTexts() {
-  const root = path.resolve(__dirname, '../../..');
   const dir = path.join(root, '.github/workflows');
-  const read = (from, name) => fs.readFileSync(path.join(from, name), 'utf8').replace(/\r\n/g, '\n');
   const texts = new Map(fs.readdirSync(dir).filter(name => /\.ya?ml$/.test(name)).map(name => [name, read(dir, name)]));
   const patch = path.join(root, 'contrib/codex/issue-2179/workflows.patch');
   if (texts.has('main_checks.yml') || !fs.existsSync(patch)) return texts;
@@ -30,4 +30,42 @@ function workflowTexts() {
   return texts;
 }
 
-module.exports = { workflowTexts };
+function trustTexts() {
+  const texts = workflowTexts();
+  const action = 'merge-main/action.yml';
+  texts.set(action, read(path.join(root, '.github/actions'), action));
+  if (texts.get('checks.yml').includes('outputs.pr_head_sha')) return texts;
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-2341-workflow-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'merge-main'));
+    const files = ['checks.yml', 'main_checks.yml', 'cache_warm.yml', action];
+    for (const name of files) fs.writeFileSync(path.join(tmp, name), texts.get(name));
+    const result = spawnSync('git', ['apply', '-p3', '--whitespace=error', path.join(root, 'docs/ci/checks_trust_2341.patch')], {
+      cwd: tmp, encoding: 'utf8', windowsHide: true, timeout: 20000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    for (const name of files) texts.set(name, read(tmp, name));
+    return texts;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function runBlock(yaml, stepName, indent) {
+  const start = yaml.indexOf(stepName);
+  assert.ok(start >= 0, stepName);
+  const lines = yaml.slice(start).split('\n');
+  const script = lines.findIndex(l => l.trim() === 'run: |') + 1;
+  assert.ok(script > 0, stepName + ' has no script');
+  const body = [];
+  for (const line of lines.slice(script)) {
+    if (line && !line.startsWith(' '.repeat(indent))) break;
+    body.push(line.slice(indent));
+  }
+  assert.ok(body.length > 1, stepName + ' has an empty script');
+  return body.join('\n') + '\n';
+}
+
+module.exports = { workflowTexts, trustTexts, runBlock };
