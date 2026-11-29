@@ -258,7 +258,8 @@ the options side by side in pictures first (cloud paint proof of the Sunward Vig
    - A. Follow 1778: dark raw forged iron, high metal.
    - B. Keep today's brightness, add the metal only on edges, bolts and brass, so the hull still reads at camera 170.
    - **Pick: B,** then judge on the pilot. Sunward already reads darker than its concepts.
-4. **Pre-cut break pieces from Blender instead of the runtime cut?** (Wave 0 item 5, from the review package.)
+4. **Pre-cut break pieces from Blender instead of the runtime cut?** Decided: yes, as the joint set of section 11 (Ryan approved
+   the whole design, Nov 29 2026 15:11 UTC). (Wave 0 item 5, from the review package.)
    - A. Yes: every ship's break pieces are cut once in Blender with built inside faces, in the same rebake. Deaths stop
      costing 3 to 5 s of CPU and lose the white slag cap. The breaks then repeat per ship unless we cut a few variants.
    - B. No: keep today's runtime cut (more variety per death, slower, the white cap stays until fixed in code).
