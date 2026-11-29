@@ -288,7 +288,7 @@ exteriors_for_2328.md. Folded in: shadow proxy and pre-cut pieces (Wave 0 item 5
 (Wave 0 item 6), Vigil turrets, greeble carpets, Hullbreaker lilac and smoke, bow and scale anchors (Wave 1), IM5 notes
 (Wave 2), strike craft triangles (Wave 4), debris cap (Wave 5). Already covered: JPG maps (the package counts 23 of 46
 ships, the git manifest 18 of 45; Wave 0's PC inventory settles it), H4_11 at 2048, escort glb size, Eclipse near-black
-(1422, PR 2316). Left to a separate battle-effects job the Board proposes: hit readability (glance tier, soot blotch,
+(1422, PR 2316). Left to the Board's battle-effects jobs 2337 and 2338, which run before the playtest exe (Ryan, "1-4 now", R466): hit readability (glance tier, soot blotch,
 Hullbreaker shield contrast, casemate glint, vent afterbeat) and flagship death staging (heel and cant, slag clamp, hero
 flash reserve, the reactor flash at fx_death.gd:4544 whiting out 26 to 50 percent of the frame).
 
