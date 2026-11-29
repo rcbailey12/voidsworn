@@ -20,24 +20,49 @@ var disabled := false
 var covered := false        # a slide-over is open over the page: the card waits out of sight
 var shipyard_dock: Control
 
+static var _opts: Dictionary = {}   # not GPU: plain JSON option values and flags
+static var _opts_loaded := false
+static var _opts_migrate := false
+
+static func _read_opts() -> Dictionary:
+	if not _opts_loaded:
+		var json := JSON.new()
+		if FileAccess.file_exists(OPTS) and json.parse(FileAccess.get_file_as_string(OPTS)) == OK and json.data is Dictionary:
+			_opts = json.data
+		if not (_opts.get("tips") is Dictionary): _opts["tips"] = {}
+		var tips: Dictionary = _opts["tips"]
+		_opts_migrate = tips.get("start") != true or tips.get("turns") != true
+		tips["start"] = true
+		tips["turns"] = true
+		_opts_loaded = true
+	return _opts
+
 static func load_opts() -> Dictionary:
-	var o = JSON.parse_string(FileAccess.get_file_as_string(OPTS)) if FileAccess.file_exists(OPTS) else {}
-	if not (o is Dictionary): o = {}
-	if not (o.get("tips") is Dictionary): o["tips"] = {}
-	o["tips"]["start"] = true
-	o["tips"]["turns"] = true
-	return o
+	return _read_opts().duplicate(true)
 
 static func save_opts(patch: Dictionary) -> void:
 	var o := load_opts()
 	for key in patch:
 		if key == "tips": o["tips"].merge(patch[key], true)
 		else: o[key] = patch[key]
-	var f := FileAccess.open(OPTS, FileAccess.WRITE)
-	if f != null: f.store_string(JSON.stringify(o))
+	if not _opts_migrate and o == _opts:
+		return
+	var tmp := "%s.%d.%d.tmp" % [OPTS, OS.get_process_id(), Time.get_ticks_usec()]
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return
+	var written := f.store_string(JSON.stringify(o))
+	f.flush()
+	f.close()
+	# Never remove the live profile first. A failed replace leaves the old file and cache in place.
+	if written and DirAccess.rename_absolute(tmp, OPTS) == OK:
+		_opts = o.duplicate(true)
+		_opts_migrate = false
+	else:
+		DirAccess.remove_absolute(tmp)
 
 static func is_off() -> bool:
-	return bool(load_opts().get("tipsOff", false))
+	return bool(_read_opts().get("tipsOff", false))
 
 static func set_off(off: bool) -> void:
 	save_opts({"tipsOff": off})
@@ -60,7 +85,7 @@ func open_screen(key: String, ids: Array) -> void:
 
 func try_show(id: String, clock_pair := false) -> bool:
 	if disabled or is_off() or current != "" or (shown_on_screen and not clock_pair): return false
-	if load_opts()["tips"].has(id): return false
+	if _read_opts()["tips"].has(id): return false
 	for t in CARDS:
 		if t[0] != id: continue
 		if hud == null:

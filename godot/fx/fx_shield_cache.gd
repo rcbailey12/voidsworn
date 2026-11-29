@@ -6,6 +6,7 @@ const DIRECTORY := "user://shield_skins"
 # Bump when the bake or the file layout changes. Old entries are never selected.
 const VERSION := "2"
 const MAX_BYTES := 32 * 1024 * 1024
+const MAX_CACHE_BYTES := 128 * 1024 * 1024
 
 
 static func key_for(box: AABB, faces: PackedVector3Array) -> String:
@@ -53,6 +54,36 @@ static func write_skin(key: String, arrays: Array) -> void:
 	file.close()
 	if not written or DirAccess.rename_absolute(temp, path) != OK:
 		DirAccess.remove_absolute(temp)
+		return
+	_prune_dir(DIRECTORY, path, MAX_CACHE_BYTES)
+
+
+static func _prune_dir(directory: String, keep: String, limit: int) -> void:
+	var dir := DirAccess.open(directory)
+	if dir == null:
+		return
+	var entries: Array[Array] = []
+	var total := 0
+	for name in dir.get_files():
+		# Only completed entries named by key_for belong to this cache.
+		if name.length() != 68 or not name.ends_with(".bin") or not name.get_basename().is_valid_hex_number():
+			continue
+		var path := directory.path_join(name)
+		var size := FileAccess.get_size(path)
+		if size <= 0:
+			continue
+		total += size
+		if path != keep:
+			entries.append([FileAccess.get_modified_time(path), path, size])
+	if total <= limit:
+		return
+	entries.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
+	for entry in entries:
+		if total <= limit:
+			break
+		if DirAccess.remove_absolute(entry[1]) == OK:
+			total -= int(entry[2])
 
 
 static func _path(key: String) -> String:

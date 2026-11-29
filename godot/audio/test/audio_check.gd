@@ -41,7 +41,7 @@ var heard: Array = []
 
 class QuietBattle extends "res://scenes/battle/battle.gd":
 	func _ready() -> void:
-		pass
+		set_process(false)
 	func wait(_ms: float, _skippable_cut := false) -> void:
 		pass
 	func _flash(_p: Vector3, _size: float, _col: Color, _dur := 0.35, _delay := 0.0, _light := true) -> void:
@@ -531,6 +531,7 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	hostc.free()
 	# 5. one end sound: the music fanfare, or the synth sting only when the music cannot play
 	var b := QuietBattle.new()
+	root.add_child(b) # Playback rejects stale work after a battle leaves the tree.
 	b.sfx = sfx_node
 	var hud_ear := HudEar.new()
 	root.add_child(hud_ear)
