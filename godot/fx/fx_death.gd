@@ -3268,8 +3268,8 @@ static func _grow_dir(fx, s, axis: Vector3) -> Vector3:
 
 
 # Beat 1. A glowing tear on the hull's break line(s), growing from the hit side, white-hot at its tip and ember behind;
-# chain blasts walk along it behind the tip; a capital shudders. Older hulls have no authored break lines, so the line
-# is the game's own cut plane (the bisector of the prepared pieces, issue 167's fallback).
+# chain blasts walk along it behind the tip, or a cook-off walks the length of the hull. A capital shudders.
+# With no authored break line, the game uses its own cut plane (the bisector of the pieces, issue 167's fallback).
 static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: PackedVector3Array, lines: Array = []) -> void:
 	var h = s.hull
 	var at: Vector3 = (seeds[0] + seeds[1]) * 0.5 if seeds.size() >= 2 else h.core   # opus_check_570 condition 1: the core, never the box centre
@@ -3319,8 +3319,10 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
 	_set_death_overlays(s, m)
-	for i in tl.chain.size():
-		fx.later(T + float(tl.chain[i]), _chain_blast.bind(fx, s, i, tl, cause, T))
+	if s.get_meta("death_breakup", "") == "cookoff":
+		fx.later(T + COOKOFF_START, _cookoff_begin.bind(fx, s, T, tl, cause))
+	else:
+		_queue_chain_blasts(fx, s, T, tl, cause)
 	if not strain.is_empty():
 		var groans: Array = strain["groans"]
 		for i in groans.size():
@@ -3498,6 +3500,57 @@ static func _tear_point(s, s_frac: float, line_b: bool) -> Dictionary:
 	# keep it on the line even where the ray met a tower to one side of it
 	if absf(((hit["p"] as Vector3) - at).dot(axis)) > L * 0.08: return {}
 	return hit
+
+
+static func _queue_chain_blasts(fx, s, T: float, tl: DeathTimeline, cause: String) -> void:
+	for i in tl.chain.size():
+		fx.later(T + float(tl.chain[i]), _chain_blast.bind(fx, s, i, tl, cause, T))
+
+
+# Issue 1875: instead of walking the tear, the explosions start at the killing hit and run lengthwise over the
+# plating. Pick the surface points after the kill frame, then use the same flash, smoke, light and spark pools.
+const COOKOFF_START := 0.28
+
+
+static func _cookoff_begin(fx, s, T: float, tl: DeathTimeline, cause: String) -> void:
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
+	var h = s.hull
+	var last: Array = s.get_meta("last_hit")
+	var lp: Vector3 = last[0]
+	var shot: Vector3 = (last[1] as Vector3).normalized()
+	var L: float = h.L
+	var first: Dictionary = h.ray(lp - shot * L * 0.08, shot)
+	if first.is_empty() or (first["p"] as Vector3).distance_to(lp) > L * 0.12:
+		_queue_chain_blasts(fx, s, T, tl, cause)
+		return
+	var hit: Vector3 = first["p"]
+	var box: AABB = h.box
+	var end_x: float = box.end.x - L * 0.12 if hit.x < box.get_center().x else box.position.x + L * 0.12
+	var out := Vector3(0.0, 0.65, signf(hit.z - h.c.z)).normalized()
+	var sites: Array[Dictionary] = [first]
+	var count := 4 if tl.tier == "capital" else 3
+	for i in range(1, count):
+		var q := Vector3(lerpf(hit.x, end_x, float(i) / float(count - 1)), h.c.y, h.c.z)
+		var site: Dictionary = h.ray(q + out * L, -out)
+		if site.is_empty(): site = h.ray(q + Vector3.UP * L, Vector3.DOWN)
+		if not site.is_empty(): sites.append(site)
+	if sites.size() < 2:
+		_queue_chain_blasts(fx, s, T, tl, cause)
+		return
+	var spacing := (tl.cut - COOKOFF_START - 0.28) / float(maxi(sites.size() - 1, 2))
+	for i in sites.size():
+		var px := lerpf(94.0, 128.0, float(i) / float(sites.size() - 1))
+		fx.later(T + COOKOFF_START + spacing * float(i), _cookoff_blast.bind(fx, s, sites[i], px))
+
+
+static func _cookoff_blast(fx, s, site: Dictionary, px: float) -> void:
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
+	var pose: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY)
+	var p: Vector3 = pose * (site["p"] as Vector3)
+	var n: Vector3 = (pose.basis * (site["n"] as Vector3)).normalized()
+	_blast(fx, s, p, n, px, dcol(s, "light", s.fac.damage_glow), pose)
+	if s.death_tier == "capital":
+		s.set_meta("death_jolt", fx.now)
 
 
 static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: float) -> void:
@@ -4540,6 +4593,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 #   two:   one crack; the piece across the other joint stays glued on, a clean break in two
 #   three: both joints part at the death
 #   late:  one crack at the death, then the glued pair snaps BREAKUP_SNAP_S later with sparks at the joint
+#   cookoff: a hit-rooted run of blasts before the normal split, without a glued joint
 # Each released piece is sent so that the brakes (story damping plus MAIN_BRAKE) stop it on a planned rest spot: the end
 # pieces out along the hull's line and to one side, the middle one sideways, each turned to its own angle, so the wreck
 # fills the hex instead of sitting in one line, and the gaps open before the turns can swing a corner into a neighbour.
@@ -4551,28 +4605,37 @@ const BREAKUP_SNAP_S := 0.95    # seconds after the split: a late snap
 const BREAKUP_K_LIN := STORY_DAMP + MAIN_BRAKE          # per second, how fast a planned piece's drift dies away
 const BREAKUP_K_ANG := (STORY_DAMP + MAIN_BRAKE) * 0.5  # ... and its turn
 const BREAKUP_WEIGHTS := {"cruiser": [0.35, 0.30, 0.35], "capital": [0.20, 0.40, 0.40]}   # two, three, late
+const COOKOFF_CHANCE := 0.25
 
 
 static func _pick_breakup(fx, s, cause: String, job: Dictionary) -> String:
 	var plan: Dictionary = job.get("plan", {})
-	if not (fx.death_story and s.death_big and s.faction != "chorus") or plan.is_empty(): return ""
-	if int(plan.get("n_main", 0)) != 3 or not bool(plan.get("breakup", false)): return ""
+	if not (fx.death_story and s.death_big and s.faction != "chorus"): return ""
+	var has_layout := int(plan.get("n_main", 0)) == 3 and bool(plan.get("breakup", false))
 	# Artoo on PR 1737: the cut is made ahead (on load, then at most every CUT_REFRESH seconds as the hull takes damage),
 	# so its bite follows an earlier hit. When the killing hit is nearer the other cut joint, that joint cracks first
 	# (death_crack) and the bite's joint is the one that holds; no death-frame cut is ever added for it. The Board on
 	# e26dab6c: forcing three there would have made three the most common breakup in a real fight.
 	var last = s.get_meta("last_hit", [])
-	if last is Array and last.size() >= 1 and last[0] is Vector3:
+	if has_layout and last is Array and last.size() >= 1 and last[0] is Vector3:
 		var brs: Array = plan["breaks"]
 		var nb := 0
 		for bi in brs.size():
 			if _joint_gap(brs[bi], last[0]) < _joint_gap(brs[nb], last[0]): nb = bi
 		if nb != int(plan["bite_break"]): s.set_meta("death_crack", nb)
-	if s.has_meta("breakup_force"): return str(s.get_meta("breakup_force"))   # breakup_check and the look bench only
+	var can_cookoff: bool = s.faction != "ithar" and cause in ["blast", "big"] and last is Array and last.size() >= 3 \
+		and last[0] is Vector3 and last[0].is_finite() and last[1] is Vector3 and last[1].is_finite() \
+		and not last[1].is_zero_approx() and fx.now - float(last[2]) < 2.0
+	# breakup_check and the look bench only. A forced cook-off still needs a metal hull and a recent blast hit.
+	if s.has_meta("breakup_force"):
+		var forced := str(s.get_meta("breakup_force"))
+		if (can_cookoff if forced == "cookoff" else has_layout): return forced
+	if not has_layout and not can_cookoff: return ""
 	# a ram's spin and the dead star's pull part all three at once (Fable on 33561155: the layout bails for both, so a
 	# rolled two would strain one joint and part at both); a lance recut and a burnt-out hulk never get here
 	if cause == "ram" or cause == "tidal": return "three"
-	var kind := _pick_breakup_for(str(s.id), str(s.death_tier), s.get_meta("last_hit", []), cause)
+	var kind := _pick_breakup_for(str(s.id), str(s.death_tier), last, cause, can_cookoff)
+	if not has_layout: return kind if kind == "cookoff" else ""
 	# Fable on 33561155: when the crack moved off the bite, the bite (its core flash, thrown fragments and plates) is on
 	# the joint that holds, so that joint must give way too: a moved crack breaks late or in three, never in two
 	if kind == "two" and s.has_meta("death_crack"): kind = "late"
@@ -4588,7 +4651,7 @@ static func _first_crack(s, plan: Dictionary) -> int:
 
 
 # the seeded pick itself: the ship, the cause and where it was last hit (a quarter-unit grid), so a replay matches
-static func _pick_breakup_for(id: String, tier: String, last, cause: String) -> String:
+static func _pick_breakup_for(id: String, tier: String, last, cause: String, can_cookoff := false) -> String:
 	var r := RandomNumberGenerator.new()
 	var hx := 0
 	if last is Array and last.size() >= 1 and last[0] is Vector3:
@@ -4596,6 +4659,8 @@ static func _pick_breakup_for(id: String, tier: String, last, cause: String) -> 
 	r.seed = hash(id + "|" + cause + "|" + str(hx))
 	var w: Array = BREAKUP_WEIGHTS["capital" if tier == "capital" else "cruiser"]
 	var u := r.randf()
+	# Use the same picker without changing the earlier rolls of hulls that keep their ordinary breakup.
+	if can_cookoff and r.randf() < COOKOFF_CHANCE: return "cookoff"
 	return "two" if u < float(w[0]) else ("three" if u < float(w[0]) + float(w[1]) else "late")
 
 
@@ -4607,7 +4672,7 @@ static func _breakup_layout(fx, s, plan: Dictionary, pieces: Array, n_main: int,
 	if s.has_meta("death_spin") or cause == "tidal": return {}
 	var kind := str(s.get_meta("death_breakup", ""))
 	# a late lance recut breaks on the cut it already had (cut_prev), which may hold three pieces: they part at once
-	if kind == "": kind = "three"
+	if kind == "" or kind == "cookoff": kind = "three"
 	var L: float = s.hull.L
 	var ax: Vector3 = xf.basis.x
 	ax.y = 0.0

@@ -1,0 +1,154 @@
+extends SceneTree
+# Issue 1875: compare the real pooled flashes and wrecks on the same hull, hit and seed.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const STEP := 1.0 / 60.0
+var failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "death_cookoff_check")
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, detail: String) -> void:
+	print(("  ok   " if ok else "  FAIL ") + detail)
+	if not ok: failures += 1
+
+
+func _run() -> void:
+	await _compare("Cruiser", "cruiser", Vector3(-7, 0, 2.5), Vector3.FORWARD)
+	await _compare("Battleship", "capital", Vector3(7, 0, -2.5), Vector3.BACK)
+	print("DEATH_COOKOFF failures=%d" % failures)
+	quit(0 if failures == 0 else 1)
+
+
+func _compare(cls: String, tier: String, hit: Vector3, shot: Vector3) -> void:
+	var last := [hit, shot, 0.0]
+	var seen := {}
+	var sid := ""
+	var repeatable := true
+	for i in 96:
+		var id := "cookoff_%d" % i
+		var pick := DEATH._pick_breakup_for(id, tier, last, "blast", true)
+		repeatable = repeatable and pick == DEATH._pick_breakup_for(id, tier, last.duplicate(), "blast", true)
+		seen[pick] = int(seen.get(pick, 0)) + 1
+		if pick == "cookoff" and sid.is_empty(): sid = id
+	_check(repeatable and seen.size() == 4 and not sid.is_empty(), "%s: seeded fleet mix %s" % [tier, str(seen)])
+	if sid.is_empty(): return
+	var plain := await _kill(cls, sid, hit, shot, true)
+	var cooked := await _kill(cls, sid, hit, shot, false)
+	var flashes: Array = cooked["flashes"].values()
+	var times: Array = cooked["flashes"].keys()
+	var plain_flashes: Dictionary = plain["flashes"]
+	var plain_min := INF
+	var plain_max := -INF
+	for flash in plain_flashes.values():
+		plain_min = minf(plain_min, flash[0].x)
+		plain_max = maxf(plain_max, flash[0].x)
+	var direction := -signf(hit.x)
+	var walks := flashes.size() >= 2 and flashes.size() <= 4
+	var violet := walks
+	if walks:
+		walks = (flashes[0][0] as Vector3).distance_to(hit) < 0.02 and float(times[0]) >= 0.25
+		for i in flashes.size():
+			var fire: Color = flashes[i][1]
+			violet = violet and fire.is_equal_approx(cooked["fire"]) and fire.b > fire.g and fire.b > fire.r
+			if i > 0:
+				walks = walks and direction * (flashes[i][0].x - flashes[i - 1][0].x) > 1.0
+				walks = walks and float(times[i]) - float(times[i - 1]) > 0.2
+		var travel: float = direction * (flashes.back()[0].x - hit.x)
+		walks = walks and travel > 10.0 and travel > plain_max - plain_min + 2.0
+		walks = walks and float(times.back()) < float(cooked["split"]) - 0.2
+	_check(cooked["pick"] == "cookoff" and walks and violet, "%s %s: %d violet flashes from the hit along the hull at %s" % [tier, sid, flashes.size(), str(times)])
+	_check(plain["pick"] == "three" and plain_flashes.size() >= 2 and float(plain_flashes.keys().front()) >= 0.48, "%s: plain kill starts with seam blasts at %s" % [tier, str(plain_flashes.keys())])
+	_check(plain["split"] > 0.0 and is_equal_approx(cooked["split"], plain["split"]) and cooked["pieces"] == plain["pieces"] and cooked["pieces"].size() == 3,
+		"%s: both deaths split into the same three unglued pieces at %.2f s" % [tier, cooked["split"]])
+	_check(cooked["core"] > cooked["split"] and is_equal_approx(cooked["core"], plain["core"]), "%s: the normal core flash follows the split at %.2f s" % [tier, cooked["core"]])
+
+
+func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool) -> Dictionary:
+	var world := Node3D.new()
+	root.add_child(world)
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(20, 3, 5)
+	box.subdivide_width = 39
+	box.subdivide_height = 3
+	box.subdivide_depth = 7
+	mi.mesh = box
+	mi.material_override = StandardMaterial3D.new()
+	holder.add_child(mi)
+	var core := Node3D.new()
+	core.name = "hp_core"
+	holder.add_child(core)
+	holder.set_meta("voidsworn_destruct", {"version": 1, "seams": [{"p": [-4, 0, 0], "n": [1, 0, 0]}, {"p": [4, 0, 0], "n": [1, 0, 0]}], "interior_materials": []})
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "low", "death_story": "strain", "shake": 0.0})
+	fx.defer_initial_cuts = true
+	fx.add_ship(sid, holder, {"faction": "deathless", "cls": cls, "size": 1.0})
+	var s = fx.ship(sid)
+	DEATH.precompute(fx, s, "blast", true)
+	var job: Dictionary = s.get_meta("cut_job", {})
+	var wall_start := Time.get_ticks_msec()
+	while not bool(job.get("built", false)) and Time.get_ticks_msec() - wall_start < 10000:
+		DEATH.finish_precompute(fx, s)
+		fx.step(0.0)
+		await process_frame
+	_check(bool(job.get("built", false)), "%s: cut ready before the kill" % cls)
+	var start: float = fx.now
+	s.set_meta("last_hit", [hit, shot, start])
+	fx.rng.seed = 1875
+	if plain:
+		s.set_meta("breakup_force", "three")
+	else:
+		_check_exclusions(fx, s, job)
+	fx.death(sid, "blast")
+	_check(not fx.get_children().any(func(pic): return pic.get_meta("fx_picture_kind", "") == "flash"),
+		"%s: no flash spawned on the kill frame" % cls)
+	var result := {"pick": s.get_meta("death_breakup"), "flashes": {}, "split": -1.0, "pieces": [], "core": -1.0,
+		"fire": DEATH.dcol(s, "fire", Color.WHITE)}
+	for _i in int((float(s.get_meta("death_timeline").cut) + 0.6) / STEP):
+		fx.step(STEP)
+		for pic in fx.get_children():
+			if not pic is MeshInstance3D or not pic.visible or pic.get_meta("fx_picture_kind", "") != "flash": continue
+			var key := str(pic.get_meta("pic_key", ""))
+			var mat: ShaderMaterial = pic.material_override
+			var t := float(mat.get_shader_parameter("born")) - start
+			if s.has_meta("death_hidden"):
+				if key.begins_with("fbs|"): result["core"] = t
+			elif key.begins_with("pic|weapons/impact/flash_"):
+				var frame: Transform3D = pic.get_meta("spawn_frame")
+				result["flashes"][t] = [frame.affine_inverse() * pic.global_position, mat.get_shader_parameter("fac_fire")]
+		if result["split"] < 0.0 and not fx.dstate["wrecks"].is_empty():
+			var wreck: Dictionary = fx.dstate["wrecks"][0]
+			result["split"] = float(wreck["t0"]) - start
+			for nd in wreck["nodes"]:
+				if not nd.has_meta("glued"): result["pieces"].append(nd.get_meta("piece_cen"))
+		await process_frame
+	fx.release()
+	world.queue_free()
+	await process_frame
+	return result
+
+
+func _check_exclusions(fx, s, job: Dictionary) -> void:
+	# Force the roll so these cases exercise the gates rather than getting lucky on their seed.
+	s.set_meta("breakup_force", "cookoff")
+	for cause in ["melt", "ram", "board", "ion", "cut", "flay", "tidal", "dark"]:
+		_check(DEATH._pick_breakup(fx, s, cause, job) != "cookoff", "%s keeps its own death" % cause)
+	var faction: String = s.faction
+	for other in ["chorus", "ithar"]:
+		s.faction = other
+		_check(DEATH._pick_breakup(fx, s, "blast", job) != "cookoff", "%s gets no metal cook-off" % other)
+	s.faction = faction
+	var last: Array = s.get_meta("last_hit")
+	s.set_meta("last_hit", [last[0], last[1], fx.now - 2.1])
+	_check(DEATH._pick_breakup(fx, s, "blast", job) != "cookoff", "a stale hit does not start a cook-off")
+	s.set_meta("last_hit", last)
+	s.remove_meta("breakup_force")
