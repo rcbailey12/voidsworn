@@ -627,16 +627,6 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var cue: Dictionary = cues[name]
 	var now := _now()
 	var t := now
-	var gain := float(cue["g"]) * float(o.get("gain", 1.0))
-	if cue["salvo"] != null:
-		var sv: Dictionary = salvo.get(cue["salvo"], {"t": 0.0, "n": 0})
-		sv.n = sv.n + 1 if now - sv.t < 0.45 else 1
-		sv.t = now
-		salvo[cue["salvo"]] = sv
-		gain *= maxf(0.42, 1.0 / sqrt(1.0 + 0.3 * (sv.n - 1)))
-		if sv.n == 4 and now - tail_t > 1.1:
-			tail_t = now
-			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": o.get("pos")})
 	var pos = o.get("pos")
 	# issue 2034: the distance factor is kept apart from the gain so a sustained voice can follow the camera while it plays
 	var dk := _near_factor(pos) if pos is Vector3 else 1.0
@@ -644,11 +634,6 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	# issue 2034: when a cue or the whole mix is out of voices, the weakest one goes (quiet and far, nearly finished), not
 	# the oldest, and a voice near the selected ship is kept. An incoming positional sound in a worse place than that one is dropped.
 	var focus = _focus_pos()
-	var in_gl := gain
-	var top_layer := 0.0
-	for L in lay:
-		top_layer = maxf(top_layer, float(L.g))
-	in_gl *= top_layer
 	var in_place := _place_of(pos, focus)
 	var list: Array = by_cue.get(name, [])
 	while list.size() >= int(cue["max"]):
@@ -672,6 +657,21 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		if pos is Vector3 and int(active[vi].pri) == pri and in_place < _place_of(active[vi].pos, focus):
 			return false
 		_steal(active[vi])
+	# Only shots that pass the voice caps count toward the salvo or schedule its tail.
+	var gain := float(cue["g"]) * float(o.get("gain", 1.0))
+	if cue["salvo"] != null:
+		var sv: Dictionary = salvo.get(cue["salvo"], {"t": 0.0, "n": 0})
+		sv.n = sv.n + 1 if now - sv.t < 0.45 else 1
+		sv.t = now
+		salvo[cue["salvo"]] = sv
+		gain *= maxf(0.42, 1.0 / sqrt(1.0 + 0.3 * (sv.n - 1)))
+		if sv.n == 4 and now - tail_t > 1.1:
+			tail_t = now
+			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": pos})
+	var top_layer := 0.0
+	for L in lay:
+		top_layer = maxf(top_layer, float(L.g))
+	var in_gl := gain * top_layer
 	var u := randf() * 2.0 - 1.0
 	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "follow": false, "fade_at": INF}
