@@ -1031,6 +1031,11 @@ func deploy(units: Array, side, zoneFn = null) -> void:
 			facing = 0
 		else:
 			zone = func(h): return h.c >= R0 - 14 - CX and h.c <= R0 - 6 and (h.r <= T0 + 2 or h.r >= T1 - 3)
+	elif mode == "close_line":
+		# Keep both lines near midfield, with about seven hexes between the closest ships.
+		var centre_col := floori(BW / 2.0) + (-4 if side == "player" else 3)
+		zone = func(h): return absf(h.c - centre_col) <= 1 and absf(h.r - midR) <= 5
+		facing = 0 if side == "player" else 3
 	else:
 		if side == "player":
 			zone = func(h): return h.c >= L0 + 4 and h.c <= L0 + 6 and absf(h.r - midR) <= 5
