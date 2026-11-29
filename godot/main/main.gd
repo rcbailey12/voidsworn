@@ -913,14 +913,10 @@ func _retire_battle(b: Node, parts: Dictionary) -> void:
 
 # Do not join a slow rules worker on the title's main thread. The retired battle cannot publish more results.
 func _park_recovery_battle(b) -> void:
-	b.stop_build()
-	b.quitting = true
-	b.process_mode = Node.PROCESS_MODE_DISABLED
-	b.hide()
-	b.hud.hide()
-	while is_instance_valid(b) and b.recovery_worker_active():
+	b.park_for_recovery()
+	while is_inside_tree() and not quitting and is_instance_valid(b) and b.recovery_worker_active():
 		await get_tree().process_frame
-	if is_instance_valid(b): b.queue_free()
+	if is_inside_tree() and not quitting and is_instance_valid(b): b.queue_free()
 
 
 # issue 1519: an older battle still parked (its title was left before it drew) is freed whole now, and the 3D setting

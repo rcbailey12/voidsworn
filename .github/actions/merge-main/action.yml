@@ -26,6 +26,7 @@ runs:
           if [ "$(git rev-parse HEAD)" != "$PINNED_MAIN" ]; then
             echo '::error::The main checkout does not match the pinned main commit.'; exit 1
           fi
+          git update-ref refs/remotes/origin/main "$PINNED_MAIN" || exit 1
           echo "Running on pinned main $PINNED_MAIN." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
@@ -48,8 +49,12 @@ runs:
         if [ -n "$PINNED_MAIN" ] && [ "$main_sha" != "$PINNED_MAIN" ]; then fetch_failed "verifying pinned main"; fi
         fetch_target="$main_sha"
         if [ "$GITHUB_REF" = refs/heads/main ]; then
-          echo "Running on main $(git rev-parse HEAD): nothing to merge." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          main_sha=$(git rev-parse HEAD) || exit 1
+          git update-ref refs/remotes/origin/main "$main_sha" || exit 1
+          echo "Running on main $main_sha: nothing to merge." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
         fi
+        # big_files.js compares with origin/main. Keep that local ref at the same SHA as the merge, not live main.
+        git update-ref refs/remotes/origin/main "$main_sha" || exit 1
         for attempt in 1 2; do
           if git merge -q --no-edit "$main_sha"; then
             echo "Testing $GITHUB_SHA merged with main $main_sha." | tee -a "$GITHUB_STEP_SUMMARY"

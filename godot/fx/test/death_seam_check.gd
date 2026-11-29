@@ -26,6 +26,7 @@ const ROOT := preload("res://tools/ci/world_root.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 const INSTALLED := "res://assets/ships/C19_51/C19_51.glb"
+const RULE_TABLES := "res://rules/data/tables.json"
 const TOL_FRAC := 0.012   # of the length: one split step of the cut (fx_death.gd REFINE_EPS); a torn inside edge beside its plating
 var failures := 0
 
@@ -68,8 +69,23 @@ func _enclosed(tm: TriangleMesh, c: Vector3, tol: float) -> bool:
 	return false
 
 
-# The fixture was exported from the A16 sheet as it stood: hash the files its record lists (repository paths, line endings
-# as LF) and compare with the recorded sha256 (tools/recipe/sheet_fixture_hash.py writes both).
+# The same c_boss fields read by tools/recipe/sheet_fixture_hash.py. Read the live tables, not the record being verified.
+func _live_a16_extract() -> Dictionary:
+	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(RULE_TABLES))
+	var tables: Variant = doc.get("tables") if doc is Dictionary else null
+	var hulls: Variant = tables.get("HULLS") if tables is Dictionary else null
+	var ship: Variant = hulls.get("c_boss") if hulls is Dictionary else null
+	if not ship is Dictionary: return {}
+	var cls: Variant = ship.get("cls")
+	var fac: Variant = ship.get("fac")
+	var hangar: Variant = ship.get("hangar", 0)
+	var weapons: Variant = ship.get("w")
+	if not (cls is String and fac is String and (hangar is int or hangar is float) and weapons is Array): return {}
+	return {"cls": cls, "fac": fac, "hangar": hangar, "weapons": weapons}
+
+
+# The fixture was exported from the A16 sheet as it stood. Check the live hull extract, the recorded input hash
+# (repository paths, line endings as LF) and the compressed bytes as separate proofs.
 func _fixture_fresh(path: String) -> bool:
 	var before := failures
 	var record := path.trim_suffix(".glb.gz") + ".sheet.txt"
@@ -87,14 +103,19 @@ func _fixture_fresh(path: String) -> bool:
 		check(FileAccess.file_exists(f), "the fixture record names a file that is not there: " + rec[i])
 		ctx.update(FileAccess.get_file_as_string(f).replace("\r\n", "\n").to_utf8_buffer())
 		i += 1
-	# the canonical extract of A16's own data.js entry (c_boss): the line after the marker, written by sheet_fixture_hash.py
-	check(i + 1 < rec.size(), "the fixture record has no data.js extract line after its file list")
-	if i + 1 < rec.size():
-		ctx.update((rec[i + 1].strip_edges() + "\n").to_utf8_buffer())
+	# The canonical JSON line is part of the byte hash. Also compare its decoded values to the live hull, including slot order.
+	if i != rec.size() - 3 or not rec[i].begins_with("# data.js entry c_boss:"):
+		check(false, "the fixture record has no c_boss extract after its file list")
+		return false
+	var extract := rec[i + 1].strip_edges()
+	var live_extract := _live_a16_extract()
+	check(not live_extract.is_empty() and JSON.parse_string(extract) == live_extract,
+		"the fixture's c_boss extract does not match the live rules tables (regenerate it with tools/recipe/sheet_fixture_hash.py)")
+	ctx.update((extract + "\n").to_utf8_buffer())
 	var got := ctx.finish().hex_encode()
 	var want := rec[0].substr(7).strip_edges()
-	print("DEATH_SEAM fixture record ", "fresh" if got == want else "STALE")
 	check(got == want, "the C19_51 fixture is stale: A16's sheet files changed since it was exported (regenerate it by the steps in tools/recipe/sheet_fixture_hash.py)")
+	print("DEATH_SEAM fixture record ", "fresh" if failures == before else "STALE")
 	return failures == before
 
 
@@ -160,7 +181,7 @@ func _run() -> void:
 	# E13 and S9O on a cut the game never makes. The A16 fixture, and a glb whose id the tables do not know, keep the
 	# Battle-barge.
 	var info := {"faction": "corsair", "cls": "Battle-barge", "size": 1.22}
-	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json")) as Dictionary).get("tables", {}).get("HULLS", {})
+	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string(RULE_TABLES)) as Dictionary).get("tables", {}).get("HULLS", {})
 	if hulls.has(gs):
 		info = {"faction": str(hulls[gs]["fac"]), "cls": str(hulls[gs]["cls"]), "size": 1.22}
 	print("DEATH_SEAM dies as %s %s (%s)" % [info["faction"], info["cls"], gs if gs != "" else "no data.js id"])

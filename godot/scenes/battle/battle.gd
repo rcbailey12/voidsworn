@@ -120,6 +120,7 @@ var sfx: Node
 var death_audio: Node
 var adaptation_heard := false
 var env: Environment
+var _world_environment: WorldEnvironment
 var batches: Array = []
 var busy := false
 var think_task := -1
@@ -479,8 +480,8 @@ func _build_world() -> void:
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	for lv in 7:
 		env.set_glow_level(lv, [0.0, 0.6, 1.0, 0.5, 0.0, 0.0, 0.0][lv])
-	var we := WorldEnvironment.new()
-	we.environment = env
+	_world_environment = WorldEnvironment.new()
+	_world_environment.environment = env
 	_death_dof = LOOK.post_fx_enabled("DOF")
 	_lens_well = LOOK.post_fx_enabled("LENSING")
 	_lens_shock = LOOK.post_fx_enabled("SHOCKWAVE")
@@ -489,8 +490,8 @@ func _build_world() -> void:
 		_battle_lens.warm()
 		var compositor := Compositor.new()
 		compositor.compositor_effects = [_battle_lens]
-		we.compositor = compositor
-	add_child(we)
+		_world_environment.compositor = compositor
+	add_child(_world_environment)
 	_bw_us["environment"] = Time.get_ticks_usec() - tw
 	tw = Time.get_ticks_usec()
 	var key := DirectionalLight3D.new()
@@ -2176,6 +2177,19 @@ func _watch_progress(now: float) -> bool:
 
 func recovery_worker_active() -> bool:
 	return (_think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid)) or (_threat_tid >= 0 and not WorkerThreadPool.is_task_completed(_threat_tid))
+
+
+# Keep the battle alive for its worker, but remove its rendering from the shared title viewport immediately.
+func park_for_recovery() -> void:
+	stop_build()
+	quitting = true
+	process_mode = Node.PROCESS_MODE_DISABLED
+	hide()
+	if is_instance_valid(hud): hud.hide()
+	if is_instance_valid(cam) and cam.is_current(): cam.clear_current(false)
+	if is_instance_valid(_world_environment):
+		_world_environment.environment = null
+		_world_environment.compositor = null
 
 
 func wait(ms: float, skippable_cut := false) -> void:

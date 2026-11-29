@@ -30,7 +30,7 @@ function assess(pulls, repo, branch, sha, paths) {
     'Saved results changed, but this commit is not yet the head of an open PR. Open the PR and rerun checks.' :
     !hasRulesChange(pr.body) ?
       `Saved results changed in PR #${pr.number}. Add a nonempty "Rules change:" line to its body and rerun checks.` : '';
-  return { prHead: Boolean(pr), error };
+  return { prHeadSha: pr?.head.sha || '', error };
 }
 
 if (require.main === module) {
@@ -39,8 +39,8 @@ if (require.main === module) {
     if (!repo || !branch || !/^[0-9a-f]{40}$/.test(sha) || !pullsFile || !pathsFile) throw new Error('Expected repo, branch, full head SHA, PR JSON and NUL-delimited changed paths');
     const pulls = JSON.parse(fs.readFileSync(pullsFile, 'utf8'));
     const paths = fs.readFileSync(pathsFile, 'utf8').split('\0').filter(Boolean);
-    const { prHead, error } = assess(pulls, repo, branch, sha, paths);
-    console.log('pr_head=' + prHead);
+    const { prHeadSha, error } = assess(pulls, repo, branch, sha, paths);
+    console.log('pr_head_sha=' + prHeadSha);
     if (error) throw new Error(error);
   } catch (error) {
     console.error('FAIL: ' + error.message);

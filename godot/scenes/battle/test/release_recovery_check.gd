@@ -1,6 +1,8 @@
 extends SceneTree
 # R466: use real host and HUD entry points, a missing file, and a controllable watchdog clock.
 const BATTLE := preload("res://scenes/battle/battle.tscn")
+const BATTLE_SCRIPT := preload("res://scenes/battle/battle.gd")
+const MAIN := preload("res://main/main.gd")
 const HOST := preload("res://main/campaign_host.gd")
 const CAMPAIGN := preload("res://campaign/campaign.gd")
 const API := preload("res://rules/battle_api.gd")
@@ -26,6 +28,15 @@ class SaveProbe extends CAMPAIGN:
 class RecoveryPlayer extends Node:
 	func play_api(_api, _opts: Dictionary) -> Dictionary:
 		return {"result": "recovery_quit"}
+
+
+class ParkMain extends MAIN:
+	func _ready() -> void: set_process(false)
+
+
+class ParkBattle extends BATTLE_SCRIPT:
+	var worker_active := true
+	func recovery_worker_active() -> bool: return worker_active
 
 
 func check(ok: bool, why: String) -> void:
@@ -91,4 +102,33 @@ func _run() -> void:
 		"the campaign host returns to title and never writes or settles a recovered battle")
 	host.free()
 	player.free()
+	await _check_park()
 	quit(1 if failures else 0)
+
+
+func _check_park() -> void:
+	var main := ParkMain.new()
+	root.add_child(main)
+	var b := ParkBattle.new()
+	b.external = true
+	b.args["quality"] = "low"
+	main.add_child(b)
+	check(b.cam.is_current() and b._world_environment.environment != null, "the battle owns the camera and world before recovery")
+	main._park_recovery_battle(b)
+	check(is_instance_valid(b) and not b.visible and not b.hud.visible and not b.cam.is_current() and b._world_environment.environment == null,
+		"parking leaves the worker alive but removes the battle camera, sky and HUD from the title")
+	b.worker_active = false
+	await process_frame
+	await process_frame
+	check(not is_instance_valid(b), "the parked battle is freed after its worker finishes")
+	var closing := ParkBattle.new()
+	closing.external = true
+	closing.args["quality"] = "low"
+	main.add_child(closing)
+	closing.hud.free()
+	main._park_recovery_battle(closing)
+	root.remove_child(main)
+	await process_frame
+	await process_frame
+	check(is_instance_valid(closing) and not closing.is_queued_for_deletion(), "leaving the tree hands off parked battle disposal to shutdown, even without a HUD")
+	main.free()

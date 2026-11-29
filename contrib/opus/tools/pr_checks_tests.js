@@ -10,12 +10,12 @@ assert.equal(savedResultsChanged(['godot/campaign/test/saved/results.json']), tr
 assert.equal(savedResultsChanged(['godot/rules/test/saved/diff_vs_main.js', 'godot/campaign/test/saved/changes_2205.txt']), false);
 assert.equal(hasRulesChange('````text\n```\nRules change: copied example\n````\n<!-- Rules change: hidden -->\nRules change: \t'), false);
 assert.equal(hasRulesChange('## Results\r\nRules change: ship fit changes the saved battle\r\n'), true);
-assert.deepEqual(assess([], repo, branch, sha, []), { prHead: false, error: '' });
+assert.deepEqual(assess([], repo, branch, sha, []), { prHeadSha: '', error: '' });
 assert.match(assess([], repo, branch, sha, paths).error, /not yet the head/);
 assert.match(assess([pull], repo, branch, sha, paths).error, /Add a nonempty/);
-assert.deepEqual(assess([{ ...pull, body: 'Rules change: explain the new results' }], repo, branch, sha, paths), { prHead: true, error: '' });
+assert.deepEqual(assess([{ ...pull, body: 'Rules change: explain the new results' }], repo, branch, sha, paths), { prHeadSha: sha, error: '' });
 for (const p of [{ ...pull, state: 'closed' }, { ...pull, head: { ...pull.head, sha: '2'.repeat(40) } }, { ...pull, head: { ...pull.head, repo: { full_name: 'other/fork' } } }]) {
-  assert.equal(assess([p], repo, branch, sha, []).prHead, false);
+  assert.equal(assess([p], repo, branch, sha, []).prHeadSha, '');
 }
 assert.throws(() => assess({ message: 'API unavailable' }, repo, branch, sha, []), /did not return/);
 console.log('PASS: exact open PR heads and required rules notes for saved result changes');
