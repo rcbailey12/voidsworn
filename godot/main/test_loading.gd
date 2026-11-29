@@ -34,7 +34,6 @@ func _run() -> void:
 		quit(2)
 		return
 	DirAccess.make_dir_recursive_absolute(folder)
-	RenderingServer.global_shader_parameter_add("scene_t", RenderingServer.GLOBAL_VAR_TYPE_FLOAT, 0.0)
 	OS.set_environment("VS_WORLD_PREVIEW", "1")
 	var baker := Baker.service(self)
 	var size := Vector2i(65, 35)

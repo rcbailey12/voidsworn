@@ -3548,7 +3548,10 @@ func _cine_frame(a_id, t_id, kind := "volley") -> void:
 	var victim = views.get(t_id)
 	var source_len: float = attacker.L if is_instance_valid(attacker) else 6.0
 	var target_len: float = victim.L if is_instance_valid(victim) else 6.0
-	_cine_enter(cam.shot_cut(kind, _pos(a_id), _pos(t_id), source_len, target_len, reduce_motion))
+	var source := _pos(a_id)
+	var target := _pos(t_id)
+	var blockers := _cut_blockers(t_id) if not reduce_motion and CamRig.shot_cut_uses_impact(kind, source, target) else []
+	_cine_enter(cam.shot_cut(kind, source, target, source_len, target_len, reduce_motion, blockers))
 
 
 func _cine_enter(pose: Dictionary, hold := false) -> void:
@@ -4219,18 +4222,22 @@ func _step_battle_lens() -> void:
 	_battle_lens.set_lenses(well, well_depth, shock)
 
 
+func _cut_blockers(target_id) -> Array:
+	var blockers := []
+	for other in views:
+		var ov = views[other]
+		if other != target_id and is_instance_valid(ov) and not ov.dead and ov.visible:
+			blockers.append([ov.visual_position(), ov.L])
+	return blockers
+
+
 # Keep the kill hold and slow beat. Frame only the dying hull and avoid a quarter blocked by another ship.
 func _kill_frame(id, by = null) -> void:
 	var sv = views.get(id)
 	if sv == null:
 		return
 	var cap: bool = float(VU.get(id, {}).get("size", 0.6)) > 0.8 or bool(VU.get(id, {}).get("flagship", false))
-	var blockers := []
-	for other in views:
-		var ov = views[other]
-		if other != id and is_instance_valid(ov) and not ov.dead and ov.visible:
-			blockers.append([ov.visual_position(), ov.L])
-	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, cap, blockers, reduce_motion, sv.cur_yaw)
+	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, cap, _cut_blockers(id), reduce_motion, sv.cur_yaw)
 	_cut_plate_attacker = str(by) if by != null else ""
 	_cut_plate_target = str(id)
 	_cine_enter(pose, true)
