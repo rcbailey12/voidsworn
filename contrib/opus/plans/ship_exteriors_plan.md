@@ -384,3 +384,22 @@ V2 finish with the faction's joint look. One look from hit to wreck to the old w
   faction).
 - **Total added** about 15 to 20 runs and one solo GPU frame-time run. The runtime cut's 2.8 to 5.4 s of CPU per death goes
   away, so this should be faster than today, measured by the scene gate.
+
+### 11.7 Merged with the Board's break-up list and the near-term flagship fix (2337)
+
+The Board posted its own break-up ideas the same morning. One design, merged here:
+
+| Board idea | How it lands |
+|---|---|
+| Breaks follow where damage piled up | Kept and widened: the joint picker weights each joint by the damage its sections took over the fight, breached sections first (11.3). |
+| Slow heavy 2 to 3 s capital death with chain blasts down the spine | Kept for cruisers and up: before the break, blasts walk along the spine through the pieces whose contents tags say magazine or reactor, then the chosen joints open. It runs inside 2337's pre-break heel, cant and groan, and the hero flash reserve. |
+| Glowing torn edges cooling over turns | Kept: joint faces cool from 2337's clamped peak (about 0.55) to charred decks within the death, then keep a faint ember on the cut for a few turns before the dark scar. Never a cream slab. |
+| Escape pods | Kept as a small extra on human factions only: a few pods leave from crew sections during the pre-break, built from the faction kit (R362). Chorus, Glasswrights and Eclipse get none unless Ryan wants a faction version. |
+| Big hulks as cover or salvage | Held with idea 8: it changes rules (R405) and waits for Ryan after the playtest. |
+| Momentum drift | Not taken: Ryan cut wreck drift on Nov 26. Pieces get a short mass-scaled push and spin, then settle in their hex (11.4). |
+
+**Near-term vs this plan.** Issue 2337 (R466, Codex, before the playtest) fixes today's runtime death: pre-break heel and
+groan, a clamped and charred cut face, the reactor flash size, a hero slot in the flash budget and the kill camera hold.
+Section 11 keeps all of that and replaces only the runtime cut with authored joints after the playtest. Whatever 2337 lands
+for the cut-face shader becomes the "torn" and "molten" masks' starting values, so the look carries over rather than
+changing twice.
