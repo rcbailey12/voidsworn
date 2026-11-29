@@ -565,6 +565,8 @@ func _fit() -> void:
 	var side := box.size.z if is_zero_approx(yaw_fix) else box.size.x
 	half_w = clampf(side * k * 0.5, L * 0.05, L * 0.3)
 	half_h = clampf(box.size.y * k * 0.5, 0.3, L * 0.2)
+	# Clearance uses the full fitted box, not the clamped jet aims.
+	flight_half = (Transform3D(hull_basis, Vector3.ZERO) * AABB(-box.size * 0.5, box.size)).size * 0.5
 
 
 # The ship's visual centre in the board's frame, for camera targets, labels and fallback effects.
@@ -1177,6 +1179,19 @@ static func _run_point(g: Dictionary, i: int, t: float) -> Vector3:
 	var p1: Vector3 = pts[i]
 	var p2: Vector3 = pts[i + 1]
 	var p3: Vector3 = pts[mini(i + 2, pts.size() - 1)]
+	if g.has("round"):
+		var rounds: Dictionary = g["round"]
+		var first := 0.42 if rounds.has(i) else 0.0
+		var last := 0.58 if rounds.has(i + 1) else 1.0
+		var a := p1.lerp(p2, first)
+		var b := p1.lerp(p2, last)
+		if t < first:
+			var e := 0.5 + t / 0.84
+			return p1.lerp(p0, 0.42).lerp(p1, e).lerp(p1.lerp(a, e), e)
+		if t > last:
+			var e := (t - last) / 0.84
+			return b.lerp(p2, e).lerp(p2.lerp(p2.lerp(p3, 0.42), e), e)
+		return a.lerp(b, (t - first) / (last - first))
 	# issue 1581: a knot where the hull comes to rest (a corner it turns at, a reversal, a hard bend) is a true corner:
 	# the curve runs in along the last chord and out along the next, so it never swings wide (and skids) round it
 	var sharp: Dictionary = g.get("sharp", {})
@@ -1417,7 +1432,7 @@ func _emit(kind: String, f: Callable) -> void:
 #     started by one pair of turning jets and stopped by the opposite pair. A turn before the run is flown first and the
 #     hull sets off as the nose comes round (point, then burn); a turn at a corner is centred on the hull's passage there
 #     (a big one brings the hull to rest while it swings); the final facing starts while the hull brakes and finishes
-#     after. Sidesteps and back-offs keep the heading: the hull slides on side or retro jets. No roll into turns;
+#     after. Sidesteps and back-offs keep the heading: the hull slides on side or retro jets. Soft corners bank;
 #   - every light has a cause (_glide_thrusters): the main drive from forward acceleration (a hard burn to gain speed, a
 #     low hot glow while coasting), retro jets at the bow while it slows, side jets while it is pushed sideways, aft jets
 #     to stop a back-off. Every jet level ramps; nothing switches on or off in one frame.
@@ -1450,9 +1465,15 @@ var jet_lift := 0.0           # issue 1581: dorsal or ventral jets lifting the h
 var drive_cold := false       # issue 1581: the main drive is off (a slide, a back-off, braking): the battle feeds it cold
 var gl_ign_u := 0.0           # the ignition beat on the timeline (units) before gl_tm0; 0 for a move on thrusters
 var gl_thr_only := false
-var gl_crab := false          # issue 1581: under way on a nose-first leg the nose follows the flown line's small bends      # the whole move is flown on thrusters (a one-hex slide, a straight back-off)
+var gl_nose_first := false
 var gl_vypk := 0.0            # this move's hardest vertical push (for the lift jets)
 var nod := 0.0                # the trim nod now (radians, about the beam; laid on the hull node, never the root)
+var bank := 0.0
+var flight_half := Vector3.ZERO
+var gl_bank_limit := 0.0
+var gl_clearance := PackedFloat32Array()
+var gl_clear_lead := 0.0
+var gl_end_band := 0.0
 var elev := 0.0               # issue 1581: a boarding ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
 var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
@@ -1467,12 +1488,11 @@ const GL_SPIN := 2.4          # a turn step's weight to units of the move's time
 # Issue 1581 (Ryan Nov 21, "faster and like sliding on ice"): turn, then burn, then turn. The heading and the travel no
 # longer overlap enough to skid the hull sideways (Nov 21 clips: 8 to 24 degrees off the nose at move start and end).
 const GL_LEAD := 0.95         # a turn before the run: this share of the spin is flown before the drive lights
-const GL_REST := 0.06         # a turn after the run starts once the hull is under this share of cruise speed
 const GL_DWELL := 0.4         # a big turn at a corner (two steps or more): the hull rests this share of the spin there
-const GL_DWELL_NF := 0.9      # issue 1581: a nose-first move rests at every corner for this share of its spin
+const GL_DWELL_NF := 0.9      # share of a sharp nose-first spin flown at rest
 const GL_IGNITE := [0.10, 0.28]   # issue 1581: the drive flares this many seconds before the hull breaks inertia
 const GL_COAST := 0.15        # the drive while coasting under way (battle level about 0.6 of 2): hot, never dark
-const GL_NOD := [1.0, 2.0]    # issue 1581: degrees of axial trim nod on a hard ignition or stop (no roll, ever)
+const GL_NOD := [1.0, 2.0]    # degrees of axial trim nod on a hard ignition or stop
 const JET_ON := 0.18          # a jet fires above this level; its puffs carry the level, so they fade in and out
 const PUFF_MIN := 2.4         # issue 521: the smallest jet in a flown move, in world units (a frigate's jets read at r 170)
 const PUFF_MIN_ESCORT := 3.4  # issue 1581: an escort's jets start bigger and brighter (Nov 21 audit: faint at r 170)
@@ -1480,17 +1500,56 @@ const JET_K := 10.0           # how fast a jet level follows its push (1/s): sho
 
 
 func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
-	mass = clampf(float(opts.get("mass", 0.5)), 0.0, MASS_MAX)
 	cinematic = true
 	glide = true
-	gl_thr_only = bool(opts.get("thrusters", false))
-	var nf := bool(opts.get("nose_first", false))
-	gl_crab = false
 	segs = []
 	path_yaws = []
+	prepare_glide(steps, unit_s, opts)
+	gl_p = 0.0
+	bank = 0.0
+	path_dur = float(opts.get("duration", clampf((gl_T + 2.0 * gl_clear_lead) * unit_s, 0.05, float(opts.get("cap", 7.0)))))
+	path_dur *= float(opts.get("time_scale", 1.0))
+	_prev_pos = position
+	_vel = Vector3.ZERO
+	_acc = Vector3.ZERO
+	_prev_yaw = cur_yaw
+	_yaw_v = 0.0
+	_yaw_a = 0.0
+	thrust = 0.0
+	jet_retro = 0.0
+	jet_side = 0.0
+	jet_aft = 0.0
+	jet_turn = 0.0
+	jet_lift = 0.0
+	drive_cold = false
+	_ign_t = -1.0
+	# Only playback needs the peaks for drive and jet intensity.
+	gl_vpk = 0.0
+	gl_apk = 0.0
+	gl_yapk = 0.0
+	gl_vypk = 0.0
+	for k in range(0, 241):
+		var fo := _gl_force(k / 240.0)
+		gl_vpk = maxf(gl_vpk, (fo[0] as Vector3).length())
+		gl_apk = maxf(gl_apk, (fo[1] as Vector3).length())
+		gl_yapk = maxf(gl_yapk, absf(_gl_yaw_acc(k / 240.0)))
+		gl_vypk = maxf(gl_vypk, absf(_gl_vacc(k / 240.0)))
+
+
+# Build the same timed geometry on a detached view for preview and on the live view for playback.
+func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
+	mass = clampf(float(opts.get("mass", 0.5)), 0.0, MASS_MAX)
+	gl_thr_only = bool(opts.get("thrusters", false))
+	var nf := bool(opts.get("nose_first", false))
+	gl_nose_first = nf and not gl_thr_only
+	gl_bank_limit = deg_to_rad(float(opts.get("bank_degrees", 0.0)))
+	gl_clearance = PackedFloat32Array()
+	gl_clear_lead = 0.0
+	gl_end_band = float(opts.get("end_band", band_y))
 	var p0 := Vector3(position.x, 0.0, position.z)
 	# 1. the curve's points; the spins (consecutive turn steps) with the point they turn at
 	var pts: Array = [p0]
+	var powered := PackedByteArray()
 	var groups: Array = []    # {"k": point index, "w": weight, "d": radians}
 	var la := cur_yaw
 	var last_turn := false
@@ -1509,17 +1568,17 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 			last_turn = true
 		else:
 			pts.append(st["p"])
+			powered.append(0 if bool(st.get("slide", false)) else 1)
 			last_turn = false
-	if pts.size() > 1 and absf((pts[-1] as Vector3).y) > 0.01:   # a move that ends over an obstacle comes back down
-		var lp: Vector3 = pts[-1]
-		pts.append(Vector3(lp.x, 0.0, lp.z))
+	if pts.size() > 1:
+		var last: Vector3 = pts[-1]
+		last.y = gl_end_band - band_y
+		pts[-1] = last
 	var n_pts := pts.size()
 	# 2. the curve and its speed limits: cruise everywhere, slower at a corner (by how far the course or the heading
 	#    swings there), zero at the ends, where the course reverses and where a big turn is flown at a corner
-	var run := {"pts": pts}
-	_prep_run(run)
+	var run := {"pts": pts, "smooth": true, "round": {}, "powered": powered}
 	_gl_run = run
-	var cum: Array = run["cum"]
 	var hexd := 0.0
 	for i in n_pts - 1:
 		hexd += Vector2((pts[i + 1] as Vector3).x - (pts[i] as Vector3).x, (pts[i + 1] as Vector3).z - (pts[i] as Vector3).z).length()
@@ -1527,7 +1586,7 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	gl_hexd = hexd
 	var tr := lerpf(GL_TR[0], GL_TR[1], mass)   # units to build cruise speed from rest
 	var amax := hexd / tr
-	var ns := cum.size()
+	var ns := (n_pts - 1) * 16 + 1
 	var vl := PackedFloat32Array()
 	vl.resize(ns)
 	for i in ns:
@@ -1541,24 +1600,24 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 		din.y = 0.0
 		dout.y = 0.0
 		var r := 1.0
+		var bend := 0.0
+		var side_leg := powered[k - 1] != 1 or powered[k] != 1
 		if din.length() > 0.01 and dout.length() > 0.01:
-			var cth := clampf(din.normalized().dot(dout.normalized()), -1.0, 1.0)
-			r = 0.0 if cth < -0.7 else clampf((cth + 0.2) / 1.2, 0.15, 1.0)
-			# issue 1581: a nose-first move whose course bends hard here with its heading held (the dogleg's last hex
-			# drifted sideways) brakes to rest first, then slides on its side jets
-			if nf and cth < cos(0.6):
+			bend = din.angle_to(dout)
+			if bend > PI / 3.0 + 0.002 or (side_leg and bend > 0.6):
 				r = 0.0
 		for g in groups:
 			if int(g["k"]) == k:
-				r = minf(r, lerpf(1.0, 0.3, clampf(absf(float(g["d"])) / (TAU / 3.0), 0.0, 1.0)))
-				if absf(float(g["d"])) > PI / 3.0 + 0.1:
+				if absf(float(g["d"])) > PI / 3.0 + 0.002 or (side_leg and absf(float(g["d"])) > 0.15):
 					r = 0.0
-					dwell_at[k] = float(g["w"]) * GL_SPIN * GL_DWELL
-				elif nf and absf(float(g["d"])) > 0.15:
-					# issue 1581: a nose-first move brakes into a corner, swings its nose round at rest and burns out on the
-					# new leg (a spin flown at speed skidded the hull sideways)
-					r = 0.0
-					dwell_at[k] = float(g["w"]) * GL_SPIN * GL_DWELL_NF
+				if r == 0.0:
+					dwell_at[k] = float(g["w"]) * GL_SPIN * (GL_DWELL_NF if nf else GL_DWELL)
+		if r > 0.0 and bend > 0.04 and not (opts.get("charge", false) and k == n_pts - 2):
+			run["round"][k] = true
+			var corner := float(opts.get("corner_pace", lerpf(0.65, 0.32, clampf(mass, 0.0, 1.0))))
+			r = lerpf(1.0, corner, clampf(bend / (PI / 3.0), 0.0, 1.0))
+			for j in range(k * 16 - 6, k * 16 + 7):
+				vl[j] = minf(vl[j], hexd * r)
 		# issue 1581: a heavy hull heaves over or under an obstacle slower than it cruises (a frigate swoops at speed)
 		if absf((pts[k] as Vector3).y) > 0.01:
 			r = minf(r, lerpf(1.0, 0.7, clampf(mass / 1.25, 0.0, 1.0)))
@@ -1567,10 +1626,12 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	for k in range(1, n_pts - 1):
 		if vl[k * 16] <= 0.0:
 			sharp[k] = true
-	if not sharp.is_empty():
-		run["sharp"] = sharp
-		_prep_run(run)
-		cum = run["cum"]
+	_prep_run(run)
+	var cum: Array = run["cum"]
+	var sharp_d: Array = []
+	for k in sharp:
+		sharp_d.append(float(cum[int(k) * 16]))
+	run["sharp_d"] = sharp_d
 	# 3. the speed profile, leg by leg (a reversal of course or a big turn splits the move: the hull comes to rest there)
 	gl_ds = PackedFloat32Array()
 	var cuts: Array = [0]
@@ -1608,7 +1669,7 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	if lead_u > 0.0:
 		# issue 1581: turn, then burn. The drive lights once GL_LEAD of the opening spin is flown (a nose within about 3
 		# degrees of a 60 degree turn's heading), so the hull never sets off sideways off its nose
-		var want := float(opts.get("lead", GL_LEAD))
+		var want := maxf(float(opts.get("lead", GL_LEAD)), 1.0 - deg_to_rad(3.0) / maxf(lead_d, 0.001))
 		var lo := 0.0
 		var hi := 1.0
 		for _i in 24:
@@ -1629,19 +1690,22 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	var d01: Vector3 = (pts[1] as Vector3) - (pts[0] as Vector3) if n_pts > 1 else Vector3.ZERO
 	d01.y = 0.0
 	var along := d01.normalized().dot(Vector3(cos(h0), 0, -sin(h0))) if d01.length() > 1e-4 else 0.0
-	if n_pts > 1 and not gl_thr_only and t_motion > 0.0 and along > 0.9:
+	if n_pts > 1 and not opts.get("wing", false) and not gl_thr_only and t_motion > 0.0 and along > 0.9:
 		# issue 1582: each faction spools its drive its own way (Sunward lags, Hullbreakers kick, Eclipse is all but instant)
 		gl_ign_u = lerpf(GL_IGNITE[0], GL_IGNITE[1], clampf(mass / 1.25, 0.0, 1.0)) * float(tp.get("ign", 1.0)) * (0.5 if calm else 1.0) / maxf(unit_s, 1e-3)
 		gl_tm0 += gl_ign_u
 	var t_end := gl_tm0 + t_motion
-	# issue 1581: the turn to the final facing starts once the hull has braked nearly to rest (under GL_REST of cruise),
-	# so the stern never swings out while the hull still carries way
-	var t_rest := t_motion
+	# Start aiming during the last quarter of the final brake. _gl_pose limits how far
+	# the nose can leave the tangent while the hull still carries way.
+	var brake := gl_ds.size() - 2
+	var last_speed := 0.0
 	for i in range(gl_ds.size() - 2, -1, -1):
-		if (gl_ds[i + 1] - gl_ds[i]) / gl_dtg > GL_REST * hexd:
-			t_rest = float(i + 1) * gl_dtg
+		var v := gl_ds[i + 1] - gl_ds[i]
+		if v + 0.0001 < last_speed:
 			break
-	var t_trail0 := maxf(gl_tm0 + minf(t_rest, t_motion), gl_tm0)
+		brake = i
+		last_speed = v
+	var t_trail0 := gl_tm0 + lerpf(t_motion, maxf(brake, 0) * gl_dtg, 0.25)
 	var t_cursor := 0.0   # (rotation only: spins one after another)
 	for g in groups:
 		var k := int(g["k"])
@@ -1662,54 +1726,16 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	gl_yaw0 = cur_yaw
 	gl_final_yaw = la
 	gl_motion_time = t_motion
-	gl_crab = nf and not gl_thr_only
-	if n_pts > 1:
-		var old_length: float = run["len"]
-		var sharp_k: Dictionary = run.get("sharp", {})
-		if n_pts > 2 and Vector2((pts[-1] as Vector3).x - (pts[-2] as Vector3).x, (pts[-1] as Vector3).z - (pts[-2] as Vector3).z).length() < 0.01:
-			# The old vertical landing knot made Catmull-Rom overshoot horizontally and reverse.
-			# Keep its timing, but bleed altitude during the final approach instead.
-			run["pts"] = pts.duplicate()
-			run["pts"].pop_back()
-			run["land"] = true
-		run["smooth"] = true
-		_prep_run(run)
-		var sharp_d: Array = []
-		for k in sharp_k:
-			if int(k) * 16 < (run["cum"] as Array).size():
-				sharp_d.append(float(run["cum"][int(k) * 16]))
-		run["sharp_d"] = sharp_d
-		for i in gl_ds.size():
-			gl_ds[i] *= float(run["len"]) / old_length
-	gl_p = 0.0
-	# the move takes as long as its own physics needs at the battle's pace (one unit = unit_s seconds), so a spin or a
-	# ramp lasts the same whatever else is in the move; only a move past the cap is played faster as a whole
-	path_dur = clampf(gl_T * unit_s, 0.05, float(opts.get("cap", 7.0)))
-	_prev_pos = position
-	_vel = Vector3.ZERO
-	_acc = Vector3.ZERO
-	_prev_yaw = cur_yaw
-	_yaw_v = 0.0
-	_yaw_a = 0.0
-	thrust = 0.0
-	jet_retro = 0.0
-	jet_side = 0.0
-	jet_aft = 0.0
-	jet_turn = 0.0
-	jet_lift = 0.0
-	drive_cold = false
-	_ign_t = -1.0
-	# this flight's peaks, so the drive and the jets read the push as a share of the hardest push in the move
-	gl_vpk = 0.0
-	gl_apk = 0.0
-	gl_yapk = 0.0
-	gl_vypk = 0.0
-	for k in range(0, 241):
-		var fo := _gl_force(k / 240.0)
-		gl_vpk = maxf(gl_vpk, (fo[0] as Vector3).length())
-		gl_apk = maxf(gl_apk, (fo[1] as Vector3).length())
-		gl_yapk = maxf(gl_yapk, absf(_gl_yaw_acc(k / 240.0)))
-		gl_vypk = maxf(gl_vypk, absf(_gl_vacc(k / 240.0)))
+	var obstacles: Array = opts.get("obstacles", [])
+	if not obstacles.is_empty():
+		var ram_at := gl_tm0 + _gl_time_at(float(cum[maxi(0, ns - 17)])) if opts.get("charge", false) else INF
+		var half: Vector3 = opts.get("clear_half", Vector3.ZERO)
+		var centre := band_y + hull_lift
+		var clearance := ALT_BAND.clearance_profile(_gl_base_pose, gl_T, half, centre, obstacles, ram_at)
+		gl_clearance = clearance["height"]
+		gl_clear_lead = float(clearance["lead"])
+		if not gl_clearance.is_empty():
+			gl_end_band = band_y + gl_clearance[-1]
 
 
 # one leg's distance along the curve on the time grid (from rest to rest between samples i0 and i1): cruise one hex a
@@ -1817,36 +1843,63 @@ func _gl_dist(t: float) -> float:
 	var b: float = gl_ds[i]
 	var c: float = gl_ds[mini(i + 1, n - 1)]
 	var e: float = gl_ds[mini(i + 2, n - 1)]
-	return 0.5 * ((2.0 * b) + (-a + c) * f + (2.0 * a - 5.0 * b + 4.0 * c - e) * f * f + (-a + 3.0 * b - 3.0 * c + e) * f * f * f)
+	var d := 0.5 * ((2.0 * b) + (-a + c) * f + (2.0 * a - 5.0 * b + 4.0 * c - e) * f * f + (-a + 3.0 * b - 3.0 * c + e) * f * f * f)
+	return clampf(d, b, c)
+
+
+func _gl_base_time(p: float) -> float:
+	return clampf(p * (gl_T + 2.0 * gl_clear_lead) - gl_clear_lead, 0.0, gl_T)
 
 
 func _gl_pose(p: float) -> Array:
-	var t := p * gl_T
+	var pose := _gl_base_pose(_gl_base_time(p))
+	if not gl_clearance.is_empty():
+		var x := clampf(p, 0.0, 1.0) * float(gl_clearance.size() - 1)
+		var i := mini(int(x), gl_clearance.size() - 2)
+		var pos: Vector3 = pose[0]
+		pos.y = lerpf(gl_clearance[i], gl_clearance[i + 1], x - i)
+		pose[0] = pos
+	return pose
+
+
+func glide_preview() -> PackedVector3Array:
+	var points := PackedVector3Array()
+	var count := maxi(ceili((gl_T + 2.0 * gl_clear_lead) * 60.0), 2)
+	for i in count + 1:
+		points.append(_gl_pose(float(i) / count)[0])
+	return points
+
+
+func _gl_base_pose(t: float) -> Array:
 	# the travel runs on its own clock from gl_tm0 (it is not stretched over the spins: a turn first, then the burn)
 	var distance := _gl_dist(t - gl_tm0)
 	var pos: Vector3 = _curve_at(_gl_run, distance) if gl_ds.size() > 0 else (_gl_run["pts"][0] as Vector3)
-	if _gl_run.get("land", false):
-		pos.y *= 1.0 - smoothstep(0.7, 1.0, clampf((t - gl_tm0) / maxf(gl_motion_time, 1e-4), 0.0, 1.0))
+	if gl_ds.is_empty():
+		pos.y = lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
 	var yaw := gl_yaw0
 	for tn in gl_turns:
 		yaw += float(tn["d"]) * _spin((t - float(tn["t0"])) / maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4))
-	if gl_crab and gl_ds.size() > 1:
-		yaw += _gl_crab(distance, t - gl_tm0)
+	if gl_nose_first and gl_ds.size() > 1:
+		yaw = _gl_nose(yaw, distance, t - gl_tm0)
 	return [pos, yaw]
 
 
-# Issue 1581: on a nose-first leg the flown line still bends a little through the ruled hex centres (a zigzag of two hex
-# directions, LEG_PULL). Under way the nose follows that small bend instead of holding the leg's heading, so the hull is
-# never pushed sideways off its nose (the Nov 21 skid). It fades out as the hull slows, so every rest pose, and so the
-# turns and the final facing, are untouched. Capped at about 17 degrees.
-func _gl_crab(dist: float, tm: float) -> float:
+# Keep the nose on the flown tangent at speed. Near rest the authored turn takes over.
+# Side and retro legs keep their authored heading all the way through.
+func _gl_nose(yaw: float, dist: float, tm: float) -> float:
 	var len: float = _gl_run["len"]
 	var h := 2.0 * gl_dtg
 	var sp := (_gl_dist(tm + h) - _gl_dist(tm - h)) / (2.0 * h) / maxf(gl_hexd, 1e-4)
-	var w := smoothstep(0.12, 0.4, sp)
+	var w := smoothstep(0.025, 0.12, sp)
 	if w <= 0.0:
-		return 0.0
-	# the chord stays inside this leg (between the rests at its corners), so it never looks round a corner
+		return yaw
+	var cum: Array = _gl_run["cum"]
+	var powered: PackedByteArray = _gl_run["powered"]
+	var k := 0
+	while k + 1 < powered.size() and dist > float(cum[(k + 1) * 16]):
+		k += 1
+	if powered[k] != 1:
+		return yaw
 	var lo := 0.0
 	var hi := len
 	for sd in _gl_run.get("sharp_d", []):
@@ -1854,13 +1907,12 @@ func _gl_crab(dist: float, tm: float) -> float:
 			lo = maxf(lo, float(sd))
 		else:
 			hi = minf(hi, float(sd))
-	var tg := _gl_tan(clampf(dist, 0.0, len))
-	var ch := _curve_at(_gl_run, minf(dist + gl_hexd, hi)) - _curve_at(_gl_run, maxf(dist - gl_hexd, lo))
-	ch.y = 0.0
-	if tg.length() < 1e-5 or ch.length() < 1e-5:
-		return 0.0
-	var a := angle_difference(atan2(-ch.z, ch.x), atan2(-tg.z, tg.x))
-	return clampf(a, -0.3, 0.3) * w
+	var e := gl_hexd * 0.012
+	var tg := _curve_at(_gl_run, minf(dist + e, hi)) - _curve_at(_gl_run, maxf(dist - e, lo))
+	if Vector2(tg.x, tg.z).length_squared() < 1e-8:
+		return yaw
+	var a := angle_difference(yaw, atan2(-tg.z, tg.x))
+	return yaw + (a - clampf(a, -deg_to_rad(2.0), deg_to_rad(2.0))) * w
 
 
 # a spin over its window: the couple builds the spin over gl_ta of it (a heavier hull longer), it coasts, the
@@ -1900,7 +1952,7 @@ func _gl_deriv(p: float) -> Array:
 func _gl_force(p: float) -> Array:
 	if gl_ds.size() < 2:
 		return [Vector3.ZERO, Vector3.ZERO]
-	var tm := p * gl_T - gl_tm0
+	var tm := _gl_base_time(p) - gl_tm0
 	var h := 3.0 * gl_dtg
 	var s0 := _gl_dist(tm - h)
 	var s1 := _gl_dist(tm)
@@ -1925,7 +1977,7 @@ func _gl_tan(d: float) -> Vector3:
 
 
 func _gl_yaw_acc(p: float) -> float:
-	var t := p * gl_T
+	var t := _gl_base_time(p)
 	var a := 0.0
 	for tn in gl_turns:
 		var w := maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4)
@@ -1954,7 +2006,7 @@ func _gl_vacc(p: float) -> float:
 # of a move still opens with one crisp pair and is killed by the opposite pair (Nov 21 audit: faint puffs at r 170).
 # A spin under about 10 degrees fires softer.
 func _gl_turn_level(p: float) -> float:
-	var t := p * gl_T
+	var t := _gl_base_time(p)
 	var lv := 0.0
 	for tn in gl_turns:
 		var w := maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4)
@@ -1975,12 +2027,14 @@ func _glide_step(dt: float) -> void:
 	var dts := dt / maxf(speed_k, 0.05)   # Enter or Space hurries a move already under way
 	gl_p = minf(gl_p + dts / path_dur, 1.0)
 	if gl_p >= 1.0:
-		var fin: Array = _gl_pose(1.0)
-		position = fin[0]
-		cur_yaw = float(fin[1])
+		position = _gl_run["pts"][-1]
+		position.y = 0.0
+		set_band(gl_end_band)
+		cur_yaw = gl_final_yaw
 		rotation.y = cur_yaw
 		path_dur = 0.0
 		glide = false
+		bank = 0.0
 		_vel = Vector3.ZERO
 		_acc = Vector3.ZERO
 		_yaw_v = 0.0
@@ -1996,7 +2050,8 @@ func _glide_step(dt: float) -> void:
 	_yaw_a = float(d[4]) / (path_dur * path_dur)
 	_prev_pos = position
 	_prev_yaw = cur_yaw
-	_glide_thrusters(d, dts)
+	if squad_kind.is_empty():
+		_glide_thrusters(d, dts)
 
 
 # The drive and the jets, from the forces on the hull (+x is the bow). All in the ship's own frame, each as a share of
@@ -2028,11 +2083,11 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	var align := a.dot(bow) / maxf(a.length(), 1e-5)
 	var on_nose := 0.0 if (backing or gl_thr_only) else smoothstep(0.86, 0.96, align)
 	var burn := clampf(fwd, 0.0, 1.0) * on_nose
-	var tm := gl_p * gl_T
+	var tm := _gl_base_time(gl_p)
 	# the ignition beat: the nozzles flare before the hull moves (the motion starts at gl_tm0). A timed flash, started on
 	# the first frame that reaches its window and played for its own length, so no frame rate or hurry can step over it
 	# (OpenAI review F5)
-	var ign_s := gl_ign_u / maxf(gl_T, 1e-4) * path_dur
+	var ign_s := gl_ign_u / maxf(gl_T + 2.0 * gl_clear_lead, 1e-4) * path_dur
 	if gl_ign_u > 0.0 and _ign_t < 0.0 and tm > gl_tm0 - gl_ign_u:
 		_ign_t = 0.0
 	elif _ign_t >= 0.0:
@@ -2059,10 +2114,13 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	# issue 1581: dorsal and ventral jets lift the hull over a rock or ease it under a ship, and catch it again
 	var vy := _gl_vacc(gl_p) / gl_vypk if gl_vypk > 1e-4 else 0.0
 	jet_lift = lerpf(jet_lift, clampf(vy, -1.0, 1.0), e)
-	# the trim nod (issue 1581 item 2): about 1 to 2 degrees about the beam on a hard ignition or stop, never a roll
+	# The trim nod is independent of the roll into a moving bend.
 	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
 	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
 	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
+	var bend := a.dot(Vector3(-v.z, 0.0, v.x).normalized())
+	var bank_target := gl_bank_limit * clampf(bend / maxf(gl_hexd * 0.3, 0.01), -1.0, 1.0)
+	bank = 0.0 if calm else lerpf(bank, bank_target * smoothstep(0.05, 0.25, absf(v_fwd)), e)
 	if jet_retro > JET_ON:
 		_emit_jet("retro", _retro_puffs.bind(jet_retro))
 	if jet_aft > JET_ON:
@@ -2089,6 +2147,7 @@ func _emit_jet(kind: String, f: Callable) -> void:
 func snap_to(p: Vector3, yaw: float) -> void:
 	path_dur = 0.0
 	glide = false
+	bank = 0.0
 	segs = []
 	path_yaws = []
 	_yaw_v = 0.0
@@ -2418,6 +2477,7 @@ func _step_motion(dt: float) -> void:
 		path_dur = 0.0
 		glide = false
 		thrust = 0.0
+		bank = 0.0
 	if not squad_kind.is_empty():
 		hull.active = not dead and visible
 	if path_dur > 0.0 and glide:
@@ -2452,7 +2512,8 @@ func _step_motion(dt: float) -> void:
 			thrust = 0.0
 	if not squad_kind.is_empty() and hull.patrol_limit > 0.0:
 		# Tuck the wing back into its hex before the travel pose stops.
-		hull.patrol_target = 0.0 if fleeing > 0.0 else (smoothstep(0.72, 1.0, path_t) if path_dur > 0.0 else 1.0)
+		var progress := gl_p if glide else path_t
+		hull.patrol_target = 0.0 if fleeing > 0.0 else (smoothstep(0.72, 1.0, progress) if path_dur > 0.0 else 1.0)
 	if fleeing > 0.0:
 		fleeing += dt
 		position += Vector3(cos(-rotation.y), 0, sin(-rotation.y)) * dt * 60.0 * fleeing
@@ -2483,10 +2544,11 @@ func _step_motion(dt: float) -> void:
 	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
 	bob.y += elev
 	if not dead:
-		if squad_kind.is_empty() and absf(nod) > 0.0:
+		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0):
 			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
-			var nb := Basis(Vector3(0, 0, 1), nod)
-			hull.transform = Transform3D(nb * hull_basis, nb * hull_base + bob)
+			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
+			var centre := Vector3.UP * (hull_lift + band_y)
+			hull.transform = Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
 		else:
 			if hull.transform.basis != hull_basis and squad_kind.is_empty():
 				hull.transform.basis = hull_basis

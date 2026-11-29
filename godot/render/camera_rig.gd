@@ -27,6 +27,8 @@ var input_enabled := true
 var keyboard_enabled := true
 var slow_until := 0.0
 var _clock := 0.0
+var _move_subject: Node3D
+var _manual_until := 0.0
 var shake := Vector3.ZERO
 # issue 1460: the trauma shake from fx.gd, as the camera's own h and v offsets in world units. fx writes it here and
 # _apply adds it on top of screen_shift, so the sideways part is no longer wiped when the rig runs after fx.
@@ -120,7 +122,9 @@ static func far_for(radius: float, target: Vector3, board_bounds: Vector2) -> fl
 	return BACKDROP_REACH + radius + target.length() + board_bounds.length() + FAR_MARGIN
 
 
-func reset_view() -> void:
+func reset_view(manual := false) -> void:
+	if manual:
+		_manual_camera()
 	a = -PI / 2.0
 	b = home_b
 	r = home_r
@@ -196,6 +200,7 @@ func impact_cut(target: Vector3, length: float, capital: bool, blockers: Array, 
 
 
 func enter_cut(pose: Dictionary, hold := false) -> void:
+	_move_subject = null
 	_cut_return_elapsed = CUT_RETURN_S
 	_set_cut_pose(pose)
 	slow_until = _clock + 1.2 if hold else _clock
@@ -217,6 +222,7 @@ func _set_cut_pose(pose: Dictionary) -> void:
 
 
 func focus(p: Vector3, rr := -1.0) -> void:
+	_move_subject = null
 	t = p
 	if rr > 0.0:
 		r = rr
@@ -225,10 +231,38 @@ func focus(p: Vector3, rr := -1.0) -> void:
 # F1: a slow glide to a point or ship above the board (the next ship handed over, a reinforcement arriving): the target moves
 # there with the camera's slow easing for dur seconds; the zoom is kept unless rr is given (then only pulled in, never out)
 func glide(p: Vector3, dur := 1.1, rr := -1.0) -> void:
+	_move_subject = null
 	t = Vector3(clampf(p.x, -bounds.x, bounds.x), p.y, clampf(p.z, -bounds.y, bounds.y))
 	if rr > 0.0 and rr < r:
 		r = rr
 	slow_until = _clock + dur
+
+
+func begin_move_follow(ship: Node3D) -> void:
+	if input_enabled and not topdown and not manual_camera_active():
+		_move_subject = ship
+
+
+func end_move_follow(ship: Node3D) -> void:
+	if _move_subject == ship:
+		_move_subject = null
+
+
+func _manual_camera() -> void:
+	_move_subject = null
+	_manual_until = _clock + 2.5
+
+
+func manual_camera_active() -> bool:
+	return _drag != 0 or _clock < _manual_until
+
+
+func _step_move_follow(dt: float) -> void:
+	if not is_instance_valid(_move_subject):
+		return
+	var p := _move_subject.global_position
+	p = Vector3(clampf(p.x, -bounds.x, bounds.x), t.y, clampf(p.z, -bounds.y, bounds.y))
+	t = t.lerp(p, 1.0 - exp(-dt * 3.0))
 
 
 # Split the play rectangle around the HUD panels so framing can use every clear part of the screen.
@@ -352,6 +386,7 @@ func sees(p: Vector3, margin := 0.22) -> bool:
 
 
 func toggle_top() -> void:
+	_manual_camera()
 	if topdown:
 		b = prev_b
 		topdown = false
@@ -370,6 +405,7 @@ func _cancel_cut_return() -> void:
 
 
 func pan_by(dx: float, dz: float) -> void:
+	_manual_camera()
 	_cancel_cut_return()
 	var s := r / 340.0
 	# screen-up on the board, given the camera's azimuth (mirrored z)
@@ -381,6 +417,7 @@ func pan_by(dx: float, dz: float) -> void:
 
 
 func orbit(dx: float, dy: float) -> void:
+	_manual_camera()
 	_cancel_cut_return()
 	a -= dx * 0.0055
 	b = clampf(b - dy * 0.0045, 0.05, 1.36)
@@ -392,6 +429,7 @@ func orbit(dx: float, dy: float) -> void:
 # under the pointer (on the plane through the target) back under it at the new distance. Over empty sky, where the pointer
 # ray never reaches that plane, it is the plain zoom about the target.
 func zoom_at(screen_pos: Vector2, factor: float) -> void:
+	_manual_camera()
 	_cancel_cut_return()
 	var new_r := clampf(r * factor, min_r, 900.0)
 	if is_equal_approx(new_r, r):
@@ -505,6 +543,7 @@ func _process(dt: float) -> void:
 		var p := keyboard_pan(get_viewport())
 		if p != Vector2.ZERO:
 			pan_by(p.x * dt * 300.0, p.y * dt * 300.0)
+	_step_move_follow(dt)
 	r = maxf(r, min_r)
 	if _cut_return_elapsed < CUT_RETURN_S:
 		_cut_return_elapsed = minf(_cut_return_elapsed + dt, CUT_RETURN_S)
