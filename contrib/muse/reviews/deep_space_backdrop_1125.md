@@ -2,7 +2,7 @@
 
 Issue 2156. Advice only, the Board decides. Read-only review, no code was changed, no GPU capture was run.
 Evidence: godot/world/world_sky.gd (547 lines), world.gd, world_bake.gd, world_shaders.gd and godot/fx/faction_looks.json on main at 96149fbb, read directly; issue 1766's briefs; contrib/opus/plans/world_consistency_v2.md section 3; contrib/opus/plans/global_cohesion_standard.md Law 1; docs/RULEBOOK.md 10.9 and 10.11.
-Council: Rey blind leg first (written without reading Neon's backdrop review), then DeepSeek (DeepThink on, Search off), Qwen (Qwen4-Max), Gemini on Hydrogen (the Flash seat). Grok's seat is empty (bot wall on grok.com, Nov 25, 2026, about 12:01 PM CT; nothing was submitted). Legs verbatim in legs/ beside this file.
+Council: Rey blind leg first (written without reading Neon's backdrop review), then DeepSeek (DeepThink on, Search off), Qwen (Qwen4-Max), Gemini on Hydrogen (the Flash seat). Grok's seat is empty (bot wall on grok.com, Nov 25, 2026, about 12:01 PM CT; nothing was submitted). Legs verbatim in legs/issue-2156/ beside this file.
 
 ## Verdict for Ryan
 
@@ -57,11 +57,11 @@ Yes, unanimously, and the foreground V2 work strengthens it. Planets, asteroids,
 
 ## Council record
 
-- Rey blind leg: legs/leg_rey.md (written before the external legs, without reading Neon's backdrop review).
-- DeepSeek: legs/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/6d87ebb8-dd67-41af-a0fa-dde72e0fc33f
-- Qwen (Qwen4-Max): legs/leg_qwen.md. Chat: https://chat.qwen.ai/c/36153a09-6018-464c-86aa-90b200e212b3
-- Gemini on Hydrogen (Flash seat): legs/leg_gemini.md. Chat: https://gemini.google.com/app/ac6dc7e537ff5d84
-- Grok: legs/leg_grok.md (seat empty, bot wall).
+- Rey blind leg: legs/issue-2156/leg_rey.md (written before the external legs, without reading Neon's backdrop review).
+- DeepSeek: legs/issue-2156/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/6d87ebb8-dd67-41af-a0fa-dde72e0fc33f
+- Qwen (Qwen4-Max): legs/issue-2156/leg_qwen.md. Chat: https://chat.qwen.ai/c/36153a09-6018-464c-86aa-90b200e212b3
+- Gemini on Hydrogen (Flash seat): legs/issue-2156/leg_gemini.md. Chat: https://gemini.google.com/app/ac6dc7e537ff5d84
+- Grok: legs/issue-2156/leg_grok.md (seat empty, bot wall).
 
 Not checked:
 - Any rendered frame, capture or luminance histogram (none run, per the brief); all brightness claims rest on the code's constants and the cohesion bands, not measured pixels.
