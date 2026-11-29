@@ -54,6 +54,16 @@ func _run() -> void:
 			and profile.get_file() == "profile" and data.begins_with(profile + "/")
 	if not safe:
 		printerr("Refusing to test outside an isolated onboarding profile: " + data); quit(2); return
+	var opts_fixture := '{ "tips": { "start": true, "turns": true }, "speed": 0.45 }'
+	var fixture := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string(opts_fixture)
+	fixture.close()
+	Teaching.save_opts({})
+	check(FileAccess.get_file_as_string(Teaching.OPTS) == opts_fixture, "an unchanged options save leaves the original bytes alone")
+	fixture = FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string('{"tipsOff":true}')
+	fixture.close()
+	check(not Teaching.is_off() and Teaching.load_opts().get("speed") == 0.45, "options reads use the in-process snapshot")
 	Teaching.save_opts({"speed": 0.45, "tipsOff": false, "extra": "preserved", "tips": {"threat": true}})
 	Teaching.set_off(true)
 	var o := Teaching.load_opts()
@@ -97,12 +107,18 @@ func _run() -> void:
 	check(b.tips.has("select"), "completed movement retires select after dismissal")
 	b._tip_completed({"t": "fire", "unit": "p1"})
 	check(b.tips.has("target") and b.tip_shot, "resolved shot retires target and earns Taking turns")
+	# Council item 18 (issue 1403): End ship, Tab and a ship ending itself before the card shows leave it to show
+	for why in ["end_ship", "next_ship", "activation_complete"]: b._tip_retire_seen("fired", why)
+	check(not b.tips.has("fired"), "C18 End ship before Taking turns has shown does not retire it")
 	b._tip_dismiss("got_it")
 	b.tip_slot = "1:player:p1"; b._tutorial()
 	check(b.hud.tipcard == null, "returning to an earlier activation cannot show another card")
 	b.tip_slot = "1:player:p3"; b._tutorial()
 	check(b.hud.last == "fired", "Taking turns follows the resolved shot")
-	b._tip_dismiss("got_it"); b._tip_retire("fired", "end_ship")
+	b._tip_dismiss("got_it")
+	check(not b.tips.has("fired"), "C18 dismissing Taking turns alone does not retire it")
+	b._tip_retire_seen("fired", "end_ship")
+	check(b.tips.has("fired"), "C18 End ship after Taking turns has shown retires it")
 	b.tip_enemy_done = true; b.tip_slot = "1:player:p4"; b._tutorial()
 	check(b.hud.last == "move", "Shields and hull follows completed enemy activation")
 	b._tip_dismiss("got_it")
@@ -123,6 +139,15 @@ func _run() -> void:
 	b._tip_dismiss("got_it"); b.api.n = 3; b.tip_slot = "2:player:p5"; b._tutorial()
 	check(b.hud.last == "resolve", "battle three permits ready Command")
 	b._tip_dismiss("got_it")
+	# Council item 23 (issue 1403): the relay hex and its ring carry the Hold rule in one sentence with both scores
+	b.V.obj = {"type": "hold", "hex": {"q": 2, "r": -1}, "score": 1, "escore": 2}
+	var on_relay: String = b._relay_line(2, -1)
+	var by_relay: String = b._relay_line(3, -1)
+	check(on_relay.contains("Relay") and on_relay.contains("you 1/3, them 2/3") and on_relay.contains(Battle.RELAY_RULE), "C23 the relay hex hover names it, both scores and the rule")
+	check(by_relay.contains("Next to the relay") and by_relay.contains(Battle.RELAY_RULE), "C23 a hex next to the relay says it counts")
+	check(b._relay_line(4, -1) == "" and Battle.RELAY_RULE.count(".") == 1, "C23 two hexes off says nothing, and the rule is one sentence")
+	b.V.obj = {"type": "rout"}
+	check(b._relay_hex() == null and b._relay_line(2, -1) == "", "C23 no relay hover outside a Hold battle")
 	var log = b.plog.summary("win", 2, {})
 	check(log.tips.any(func(e): return e.k == "show") and log.tips.any(func(e): return e.k == "dismiss") and log.tips.any(func(e): return e.k == "retire"), "F1 play log contains shows, dismissals and retirements")
 	b.hud.free(); b.free()
@@ -173,8 +198,6 @@ func _run() -> void:
 	c.saveTeachingHistory()
 	check(c.SAVED_RUN.pos == "before" and c.SAVED_RUN.curNode == null and c.SAVED_RUN.teachingBattles.size() == 5, "saving teaching history preserves the pre-battle reload checkpoint")
 	var t = Teaching.new(); root.add_child(t); t.bind(c)
-	# Start with clean teaching history, retaining the same isolated profile.
-	var f := FileAccess.open(Teaching.OPTS, FileAccess.WRITE); f.store_string('{"speed":0.45,"tipsOff":false,"tips":{}}'); f.close()
 	t.open_screen("map|1", ["c_map", "c_clock"])
 	check(t.current == "c_map", "first map opens one card")
 	t._action("tip_ok", "c_map")
@@ -189,11 +212,10 @@ func _run() -> void:
 	check(t.current == "", "shared off flag suppresses campaign cards")
 	t.toggle(); t.open_screen("shipyard|2", ["c_shipyard"])
 	check(t.current == "c_shipyard", "campaign map switch re-enables cards")
-	t._action("tip_ok", "c_shipyard")
+	t._dismiss("screen_left", false) # Leave this card eligible for the real shipyard fixture below.
 	check(c.tel_log.any(func(e): return e.ev == "teaching_tip" and e.k == "dismiss"), "campaign card events reach existing telemetry")
 	t.queue_free(); await process_frame
-	var f2 := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
-	f2.store_string('{"tipsOff":false,"tips":{"c_map":true,"c_clock":true,"c_tree":true}}'); f2.close()
+	Teaching.save_opts({"tipsOff": false, "tips": {"c_tree": true}})
 	c.META = c.defaultMeta(); c.newRun("vex", "voidsworn")
 	root.size = Vector2i(1920, 1080)
 	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false); ui.use_3d_map = false

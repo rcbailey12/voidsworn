@@ -13,6 +13,7 @@ var teaching: Node
 const Map3D = preload("res://ui/campaign/map3d.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
+const CaptainFace := preload("res://ui/captain_face.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 
@@ -1970,9 +1971,54 @@ func _legacy() -> Control:
 			else:
 				var fc2 = flow()
 				for f in fallen:
-					var cv = card(false, 260); cv[1].add_child(lbl(f["cap"]["full_name"], 18, BONE, font_semi)); cv[1].add_child(lbl(C.rankName(f["cap"]) + ", " + str(f.get("ship", "")), 17, BONE2)); cv[1].add_child(lbl("Lost in sector " + C.roman(f.get("sector", 1)), 17, BONE3)); fc2.add_child(cv[0])
+					fc2.add_child(_fallen_card(f))
 				v.add_child(fc2)
 	return v   # Back sits in the page's fixed bar (_kit_page)
+
+
+func _fallen_card(entry: Dictionary) -> Control:
+	var cap: Dictionary = entry["cap"]
+	var cv := card(false, 320)
+	var row := hbox(12)
+	cv[1].add_child(row)
+	var portrait := TextureRect.new()
+	portrait.texture = CaptainFace.memorial(cap)
+	portrait.custom_minimum_size = Vector2.ONE * px(60)
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	portrait.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(portrait)
+	var identity := vbox(2)
+	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(identity)
+	identity.add_child(lbl(str(cap["full_name"]), 19, BONE, font_semi))
+	var call := str(cap.get("callsign", ""))
+	if call != "":
+		identity.add_child(lbl(call, 17, BONE2))
+	var trait_line := str(cap.get("trait_line", ""))
+	if trait_line != "":
+		cv[1].add_child(lbl(trait_line, 17, BONE2))
+	cv[1].add_child(lbl(C.rankName(cap) + ", " + str(entry.get("ship", "")), 17, BONE))
+	cv[1].add_child(lbl(_fallen_loss_line(entry), 17, BONE2))
+	return cv[0]
+
+
+func _fallen_loss_line(entry: Dictionary) -> String:
+	var record = entry.get("loss")
+	if not record is Dictionary or not record.has("battle") or not record.has("round"):
+		return "Lost in sector " + C.roman(entry.get("sector", 1))
+	var line := "Battle %d, round %d" % [int(record["battle"]), int(record["round"])]
+	var killer := str(record.get("killer_ship_name", ""))
+	var weapon := str(record.get("weapon_name", ""))
+	var hazard := str(record.get("hazard_name", ""))
+	if killer != "":
+		line += " | " + killer + (" with " + weapon if weapon != "" else "")
+	elif hazard != "":
+		line += " | " + hazard
+	return line
+
+
 const HELP := [
 	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. Any hull or captain lost in battle stays lost for the rest of the run."],
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
@@ -2459,7 +2505,7 @@ func _modal(md: Dictionary) -> void:
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
 				if victory:
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
-					tally += " " + c("+", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
+					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
 				v.add_child(rich(tally, 17))
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
@@ -2617,35 +2663,13 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 	else:
 		v.add_child(ships)
 
-func _salvage_choices(v: VBoxContainer, wrecks: Array, acts: Array, width: float) -> void:
-	v.add_child(lbl("Choose one wreck", 20, BONE))
-	for i in range(wrecks.size()):
-		var w = wrecks[i]; var y = w["yield"]; var F = C.FACTIONS.get(w.get("fac"))
-		var pp = panel(IRON3, IRON2, 10); var pv = vbox(6); pp.add_child(pv)
-		pv.add_child(rich("[b]" + esc(w["name"]) + "[/b] " + c(esc(C.clsName(C.or_(w.get("cls"), ""))) + ((", " + esc(F["n"])) if F != null else ""), BONE3), 18))
-		var cause := str(w.get("impact", C.CAUSE_WORD.get(w.get("cause"), "destroyed")))
-		if w.get("cause") == "tidal":
-			cause = cause.replace("Hollow Sun", Rules.dead_star_name(C.RUN, true))
-		cause = cause.substr(0, 1).to_upper() + cause.substr(1)
-		var bonus: int = C.wreck_credit_bonus(w.get("cause"))
-		if bonus > 0:
-			pv.add_child(lbl("%s: no module or hull recovered, +%d%% credits." % [cause, bonus], 17, BONE2))
-		else:
-			var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
-			var module_note := " No refit recoverable." if y.get("mod") == null else ""
-			pv.add_child(lbl(cause + by + "." + module_note, 17, BONE2))
-		var g = GridContainer.new(); g.columns = clampi(floori(width / 285.0), 1, 3); g.add_theme_constant_override("h_separation", px(6))
-		if C.jt(y.get("mod")): add(g, choice("Strip wreck for refit", C.modName(y["mod"]) + " to the hold\n" + C.MODULES[y["mod"]]["d"], "takeSalvage", str(i) + ":mod", acts))
-		add(g, choice("Strip wreck for credits", "+" + C.numstr(y["cred"]) + " credits", "takeSalvage", str(i) + ":cred", acts))
-		if C.jt(y.get("tow")):
-			if C.wreck_tow_over_cap(w):
-				pv.add_child(lbl("No command points left to tow this wreck.", 17, BONE3))
-			else:
-				add(g, choice("Tow it home", "Joins your fleet at 35% hull", "takeSalvage", str(i) + ":tow", acts))
-		pv.add_child(g)
-		if C.jt(y.get("mod")):
-			_refit_fit_choices(pv, y["mod"], "fitWreckRefit", str(i) + ":", acts)
-		v.add_child(pp)
+# Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
+const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")
+var _wreck_ledger: Control = null
+func _salvage_choices(v: VBoxContainer, wrecks: Array, acts: Array, _width: float) -> void:
+	_wreck_ledger = WreckLedger.new()
+	v.add_child(_wreck_ledger)
+	_wreck_ledger.build(self, wrecks, acts)
 
 # Every line of a dialog sits on a backing (ui_style.md 3): runs of plain words (labels, rich text, the title) are gathered
 # into one well each, in place; choices, rows of buttons and blocks that already are wells stay as they are.
@@ -2725,6 +2749,12 @@ func _unhandled_input(e: InputEvent) -> void:
 			_confirm_map_jump(); get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "end" and is_instance_valid(debrief):
 		if debrief.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
+	if C.modal_d != null and is_instance_valid(_wreck_ledger) and _wreck_ledger.is_visible_in_tree():
+		if _wreck_ledger.handle_key(e):
+			# Enter takes the salvage, so it chimes like the reward it takes (issue 1448); picking keys only click.
+			if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: Kit.play(Kit.press_cue(cue_role("takeSalvage", "quiet")))
+			else: _key_cue(e)
+			get_viewport().set_input_as_handled(); return
 	if C.modal_d != null:
 		var acts = _modal_acts
 		if e.keycode == KEY_ESCAPE:
