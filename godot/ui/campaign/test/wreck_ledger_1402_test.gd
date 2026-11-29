@@ -154,6 +154,8 @@ func run() -> void:
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
 	check(ledger() == null, "the ledger closes after the salvage is taken")
+	await real_input_check()
+	await blocked_tow_check()
 	print("Wreck ledger 1402: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
 
@@ -169,3 +171,60 @@ func capture() -> void:
 		img.resize(1280, 720, Image.INTERPOLATE_LANCZOS)
 		var file := "RC1402_A_%d_wrecks.png" % count
 		check(Picture.save_png(img, shots.path_join(file), Picture.capture_stage()) == OK, "saved " + file)
+
+
+func click(c: Control) -> void:
+	# Through the control's own GUI handler, as a mouse press and release inside it.
+	for down in [true, false]:
+		var m := InputEventMouseButton.new()
+		m.button_index = MOUSE_BUTTON_LEFT; m.pressed = down; m.position = c.size * 0.5
+		c._gui_input(m)
+	await frames()
+
+func push_key(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code; e.physical_keycode = code; e.pressed = true
+	root.push_input(e)
+	await frames()
+	var up := e.duplicate(); up.pressed = false
+	root.push_input(up)
+	await frames()
+
+func real_input_check() -> void:
+	# Artoo on e78dc68c: rows are previews (pickable again), and Enter after a click still confirms.
+	if not setup(): failures += 1; return
+	victory(4)
+	await frames()
+	var list: Node = ledger().find_child("WreckList", true, false)
+	await click(list.get_child(0))
+	await click(list.get_child(1))
+	await click(list.get_child(0))
+	check(ledger().selected == 0, "click A, B, then A again picks A (rows stay pickable)")
+	await click(ledger().find_child("Pick_cred", true, false))
+	check(ledger().pick == "cred", "clicking Strip for credits picks it")
+	var credits: float = C.RUN["credits"]
+	var paid: float = C.W["wrecks"][0]["yield"]["cred"]
+	await push_key(KEY_ENTER)
+	check(C.RUN["credits"] == credits + paid and ledger() == null, "Enter after clicks confirms the shown pick through the real input path")
+
+func blocked_tow_check() -> void:
+	if not setup(): failures += 1; return
+	C.RUN["fac"] = "corsair"
+	var towable: Array = C.HULLS.keys().filter(func(id):
+		return C.HULLS[id].get("fac") == "corsair" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("corsair", id) == null)
+	check(not towable.is_empty(), "the fixture has a towable Hullbreaker hull")
+	if towable.is_empty(): return
+	var hull: String = towable[0]
+	C.RUN["cpCap"] = C.fleetCP() + float(C.HULLS[hull]["cp"])
+	var node = C.RUN["map"]["cols"][0][0]
+	node["rw"] = {"k": "cred"}
+	C.RUN["pos"] = node["id"]; C.RUN["curNode"] = node["id"]
+	C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": [{"name": "Broken Crown", "tpl": hull, "cp": C.HULLS[hull]["cp"], "cause": "blast"}]})
+	await frames()
+	check("tow" in ledger().options(0), "a wreck can be towed while there is room")
+	C.RUN["cpCap"] = C.fleetCP()
+	C.victoryCard()
+	await frames()
+	var l := ledger()
+	check(not "tow" in l.options(0) and not l.choose("tow"), "a tow over the command-point cap cannot be picked")
+	check(texts(l).contains("No command points left to tow this wreck."), "the ledger still says why the tow is blocked")

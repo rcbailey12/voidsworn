@@ -50,6 +50,9 @@ func options(i: int) -> Array:
 	for kind in ["mod", "cred", "tow"]:
 		var found: Array = ui._find(acts, "takeSalvage", str(i) + ":" + kind)
 		if not found.is_empty() and int(found[2]) == 1: out.append(kind)
+	# The offer was recorded before a prize may have used the last command points: a blocked tow is never offered
+	# (Confirm would scrap the wreck, not crew it). The detail says why.
+	if "tow" in out and C.wreck_tow_over_cap(wrecks[i]): out.erase("tow")
 	return out
 
 
@@ -159,6 +162,8 @@ func _style_row(b, on: bool) -> void:
 	if on: n.bg_color = h.bg_color
 	if b.sb_normal == null: b.setup(n, h, GS.pressed_box(h), false)
 	else:
+		# A row is a preview control, never a one-shot action: undo the press lock so it can be picked again.
+		b.disabled = false; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = GS.pressed_box(h); b._style()
 	b.set_meta("selected", on)
 	var mark: Label = b.find_child("Mark", true, false)
@@ -225,6 +230,8 @@ func _draw_detail() -> void:
 	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	foot.add_child(enter)
 	detail.add_child(foot)
+	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
+	if not confirm.disabled: confirm.call_deferred("grab_focus")
 
 
 func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
