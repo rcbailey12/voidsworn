@@ -11,7 +11,10 @@ rem Artoo (Nov 28, 0d05c1d8): no default pin. The Board passes the reviewed PR h
 rem revision and its helper had no --check-gate. PIN_OLD is main at the opus/issue-2035 integration (Nov 29).
 set "PIN_NEW=%~1"
 if not defined PIN_NEW (echo Usage: neon_2035_gas_bench_r4.bat REVIEWED_40_CHARACTER_SHA & exit /b 2)
-echo %PIN_NEW%| findstr /r /x "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]" > nul || (echo FAILED: PIN_NEW must be a full 40-character commit & exit /b 2)
+rem A 40-class findstr pattern runs out of memory on Windows; check the length by substring, then the hex by one class.
+if not "%PIN_NEW:~40%"=="" (echo FAILED: PIN_NEW must be a full 40-character commit & exit /b 2)
+if "%PIN_NEW:~39,1%"=="" (echo FAILED: PIN_NEW must be a full 40-character commit & exit /b 2)
+echo %PIN_NEW%| findstr /r /x "[0-9a-f]*" > nul || (echo FAILED: PIN_NEW must be a full 40-character commit & exit /b 2)
 set "PIN_OLD=63feb8fb6149ca3dc85c6535f78ac5348e673df0"
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
