@@ -61,6 +61,9 @@ What that means for every sound:
   `wire_gate2.py` again after it. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
   Check: audio_check.gd (every wired variant sits on the cue its weapon really plays).
 
+- Acid Thorns (issues 1877 and 2327, Nov 29 2026): wave T take 3 for all three beats. `chorus.tendril` fires on
+  `gun_spine` at Bioplasma's level, bites on `hit_acid`, and plays `hit_thorn_crumble` 1.15 effect seconds after contact.
+
 ## 2a. The first two jobs (as first planned)
 
 1. Muse: a sourcing and palette study. Where each family of sound can come from at no cost and with a licence that allows

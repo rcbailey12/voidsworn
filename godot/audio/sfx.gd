@@ -966,8 +966,19 @@ func impact_cue(fam: String, target_fac: String, heavy := false, shooter := "") 
 	return str(HIT_BY_WEAPON.get(fam, "hit"))
 
 
-func impact(fam: String, target_fac: String, pos, heavy: bool, sched: Callable, shooter := "") -> void:
-	play(impact_cue(fam, target_fac, heavy, shooter), {"pos": pos})
+func impact(fam: String, target_fac: String, pos, heavy: bool, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
+	var name := "shield" if shield_only else impact_cue(fam, target_fac, heavy, shooter)
+	var bite := weapon_variant("hit_acid", shooter, wid)
+	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
+	# and tuck the thorn bite underneath it.
+	if shield_only:
+		shield(pos, false, target_fac)
+	elif name != "hit_acid" or bite.is_empty():
+		play(name, {"pos": pos})
+	if not bite.is_empty():
+		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5})
+	if shield_only:
+		return
 	if heavy and HIT_BY_TARGET.has(target_fac):
 		# Issue 1238 (F5.4): the heavy tail under a Chorus or Glasswright hit keeps the target's material (its variant)
 		sched.call(CRIT_BEAT, func() -> void: play("hit_heavy", {"pos": pos, "gain": 0.55, "variant": target_fac}))
