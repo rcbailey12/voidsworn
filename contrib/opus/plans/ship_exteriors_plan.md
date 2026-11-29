@@ -260,7 +260,7 @@ the options side by side in pictures first (cloud paint proof of the Sunward Vig
    - A. Yes: every ship's break pieces are cut once in Blender with built inside faces, in the same rebake. Deaths stop
      costing 3 to 5 s of CPU and lose the white slag cap. The breaks then repeat per ship unless we cut a few variants.
    - B. No: keep today's runtime cut (more variety per death, slower, the white cap stays until fixed in code).
-   - **Pick: A with 3 cut variants per ship.** Doing it inside the rebake means each ship goes through the PC once, and it
+   - **Pick: A, as a joint set per ship rather than 3 fixed variants (section 11).** Doing it inside the rebake means each ship goes through the PC once, and it
      matches your "blown apart, never sliced" rule better than a runtime slice.
 
 ## 9. Outside reviews
@@ -303,3 +303,84 @@ main 0faca2b3, rendered in Cycles with one fixed light (not the game rig): A tod
 recesses metal 0 rough .88, worked iron .92). Sheet: /mnt/project-files/board/ship_exteriors_1129/SUN_V16_37_metal_options_cloudproof.jpg.
 Reading: B brightens the bands and rails a little; C goes duller and darker, as risk 1 predicted. The differences are small at
 camera 170, so the real call is made on the Wave 1 pilot in the game light.
+
+## 11. One damage language: builds, hits, deaths and debris (Nov 29 2026)
+
+Ryan, Nov 29 2026 15:04 and 15:08 UTC: "are there any other ways to improve the ship's break up pieces? be ambitious" and "i
+like all of those ideas ... how do we wrap that into the pre-cut versions? and how do we think about it for different death
+types like lance, missile/torpedo, etc? i want it to be comprehensive and consistent across ship builds, damage effects, ship
+deaths, etc." Ideas 1 to 7 of the list sent him are in scope (8, wrecks chipped apart as terrain, waits: it changes rules,
+R405). This section is the single design; the Board's battle-effects job (hit readability, flagship death staging) builds
+on it rather than a second design.
+
+### 11.1 The idea in one line
+
+Every ship is built once in three layers (skin, structure, contents) with a set of authored break joints; every hit, breach,
+death and piece of debris shows those same layers; the killing weapon only decides which joints open and how they look.
+
+### 11.2 What the ship build carries (rides the Wave 1 to 4 rebakes)
+
+1. **Three layers from the kit.** Skin (the painted plates), structure (decks, ribs, frames, bulkheads) and contents (machines,
+   rooms, tanks, magazines, reactor or core). Interior Kit V2 already builds structure and contents; the export tags each
+   machine with what it is (magazine, reactor, engine, gun), so a death knows what is inside each piece.
+2. **A joint set, not fixed pieces.** Instead of "3 pre-cut variants", each hull exports candidate break joints by class:
+   frigate 2, destroyer 3, cruiser 4, carrier and battleship 5, flagship 6 to 7. Each joint follows RULEBOOK 5.17 (machines
+   ride whole, the joint kinks round them). The pieces are the segments between joints. A death opens one to three joints,
+   so a cruiser alone has 10 or more different breakups from one export, with no runtime mesh cut.
+3. **Each joint face is authored, not capped.** Plates peel back in bent flaps (idea 1), deck and rib ends stick out ragged,
+   the inside face is the Interior Kit V2 room or tissue cut, anchor points for spars, pipes and cables that stretch across
+   the gap (idea 3). Every joint face carries a mask the game can drive: torn (default), molten (beams), corroded (acid),
+   frozen (venting). One build, four looks.
+4. **Bite pieces.** Each segment also exports one or two "bite" holes (a crater with ragged plates and exposed decks) for
+   blasts that take a chunk out rather than splitting the ship.
+5. **Same materials as the hull.** The pieces use the hull's own maps, so every scorch, hole and Wounds V2 mark the ship took
+   during the fight stays on its wreck (idea 2) at no extra cost.
+
+### 11.3 What the killing weapon decides
+
+The game reads the killing hit (weapon kind from the rules tables, where it struck, the ship's damaged sections) and picks:
+
+| Killing weapon (rules kinds) | Where it breaks | Joint look | How pieces move | What it adds |
+|---|---|---|---|---|
+| Guns and shells (battery: autocannon, battery, turret, laser, turbo, scatter, shard) | the joint nearest the damage the ship took most, usually one | torn flaps, ragged decks | pushed along the shot line, slow turn | sparks, shrapnel, venting from the torn face |
+| Gauss and needle (gauss, nlance) | a punch-through: a bite on both sides, then the nearest joint | torn, the exit side worse | knocked hard along the line, fast tumble on small pieces | exit spray of shrapnel |
+| Lance and beams (lance, ion, pulsar, doom) | the joint nearest the beam's line (today's lance re-cut, now on an authored joint) | molten: glowing cut faces about 3 s, then a dark scar; flaps melted back | parts slowly, little spin | ion: blue-white arcs across the gap, lights die first, no molten metal (deaths_and_hits.md) |
+| Torpedoes and rockets (torp, htorp, startorp, rockets) | a bite at the impact plus one or two joints | torn and scorched | strongest outward push and spin, mass-scaled (idea 7) | secondary blasts most likely here (idea 5) |
+| Acid and bio (tendril, bioplasma, Acid Thorns) | a sag first, then the weakened joint snaps late (the existing "late" breakup) | corroded: the etched acid patch Ryan picked, spreading into the joint | drifts apart slowly | dripping, eaten edges; faction colours only |
+| Flak, bombs and strike craft (flak, bombs, guns, sporeb) | the most-holed joint, late snap | torn, peppered | small pieces, many | a cloud of small debris |
+| Core or reactor kill (any weapon that ends on the core) | a core bite plus most joints | torn and scorched, hottest at the core | the hardest burst | the big flash (kept inside the hero flash reserve the effects job sets) |
+| Boarding capture or scuttle (if the rules ever end a ship that way) | none at first: sections go dark one by one, then a scuttle blast opens one joint | torn from inside | barely moves | interior lights die room by room |
+
+The breach rule ties hits to deaths: a section that was breached open during the fight (Wounds V2 cutout) is the first
+choice for a joint, so the wreck breaks where the player watched it get hurt.
+
+### 11.4 What every death adds on top (ideas 4 to 7)
+
+- **Pieces still dying (4).** Inside lights flicker out over seconds, air vents in frosty puffs from open rooms, cut conduits
+  spark, then everything cools to dark scars. Driven by the contents tags, so only pieces with rooms vent.
+- **Secondary blasts from real systems (5).** A piece holding a magazine or reactor may cook off a beat later; torpedoes and
+  core kills raise the odds. Builds on the open cook-off PR 2326, and stays inside the three-flashes-a-second comfort rule
+  (RULEBOOK 6.2).
+- **Faction break style (6).** Same joints, faction matter: Glasswrights shatter the joint faces into real pearl panes with
+  colour only at the seams (R431), no fire; Chorus tears flesh with stretching tissue strands and snapping bone, no metal;
+  Hullbreakers pop patch plates off rivet by rivet and snap chains; Eclipse peels in violet bands; Sunward spires snap with
+  ember; Directorate arcs blue-white across the gap. Matches the faction deaths Ryan picked (R367).
+- **Weight (7).** Spin and push come from each piece's mass and the blast point: heavy pieces barely turn, light ones tumble;
+  every piece still settles in its hex (Ryan cut wreck drift Nov 26; big pieces never shrink or slide, issue 1236).
+
+### 11.5 Debris (1362) from the same pieces
+
+The debris-hex scraps are cut from the same kit joints and bites: torn flaps, rib and deck ends, machine fragments, in the
+V2 finish with the faction's joint look. One look from hit to wreck to the old wreckage on the board.
+
+### 11.6 Where it lands in the waves, and cost
+
+- **Wave 0 item 5 grows** into the damage language foundation: export layers, contents tags, joint set, joint face masks
+  and bites (opus arm, 3 to 4 runs), and the game side that loads them and picks joints by weapon (Codex, 3 to 4 runs),
+  with the shadow proxy. Proved on one cloud ship before any pilot, then the pilots carry it.
+- **Waves 1 to 4** export it on every rebake at no extra PC cost per ship.
+- **Wave 5 grows** into the death and debris pass: weapon table above, ideas 4 to 7, faction break styles, debris from the
+  same pieces (Opus and Codex, about 8 to 12 runs, 2 to 3 review rounds, clips at camera 170 and close for each weapon and
+  faction).
+- **Total added** about 15 to 20 runs and one solo GPU frame-time run. The runtime cut's 2.8 to 5.4 s of CPU per death goes
+  away, so this should be faster than today, measured by the scene gate.
