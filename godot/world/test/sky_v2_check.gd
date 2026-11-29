@@ -154,7 +154,7 @@ func _half_cache(s: Dictionary) -> void:
 	var size := Vector2i(16, 8)
 	var folder := OS.get_temp_dir().path_join("sky-v2-check-%d" % OS.get_process_id())
 	var params := SKY.bake_params(s, 32)
-	var source := BAKER._compute_source(SKY.bake_code(), params, size, true)
+	var source := BAKER._compute_source(SKY.bake_code(), params, size, false, true)
 	_check(SKY.BAKE_SIZE == Vector2i(2048, 1024), "live half-float sky is 2048x1024")
 	_check(str(source.get("code", "")).contains("binding=0,rgba16f"), "sky compute writes half-float pixels")
 	_check(SKY.SKY.contains("neb_tex : filter_linear, repeat_enable"), "longitude wraps with linear, mipless sampling")
@@ -163,8 +163,12 @@ func _half_cache(s: Dictionary) -> void:
 	image.fill(Color(0.0004, 0.0006, 0.0007, 0.0))
 	image.set_pixel(15, 7, Color(0.008, 0.007, 0.005, 0.4375))
 	_check(BAKER._save(key, image, {}, {}, folder), "write a half-float sky through the live cache")
-	var round_trip := BAKER._work(key, {"size": size, "folder": folder, "compute": false, "sky": true, "sky_half": true})
-	var loaded: Image = round_trip.image
+	# Issue 2103: the read runs through the persistent worker's _work, as the live service does.
+	var reader: Node = BAKER.new()
+	var round_trip: Dictionary = reader._work({"key": key, "size": size, "folder": folder, "board": false, "compute": false,
+		"canvas": false, "sky": true, "sky_half": true})
+	reader.free()
+	var loaded: Image = round_trip.get("maps") as Image
 	_check(loaded != null and loaded.get_format() == Image.FORMAT_RGBAH and not loaded.has_mipmaps(), "cache returns half-floats without mips")
 	if loaded != null:
 		_check(loaded.get_data() == image.get_data(), "dark colours and transmittance survive the disk cache bit for bit")

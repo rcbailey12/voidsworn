@@ -97,6 +97,30 @@ func _run() -> void:
 		back.free()
 	print(("PASS" if drag_ok else "FAIL") + ": a volume drag saves once when it ends, a key step saves at once (issue 1559 item 23)")
 	ok = ok and drag_ok
+	# Issue 2161 follow-up: a settings write that cannot reach the disk keeps the old file, says so on screen, and a
+	# damaged file falls back to the last good copy
+	var before_fail := FileAccess.get_file_as_string(Main.SETTINGS_PATH)
+	DirAccess.make_dir_absolute(ProjectSettings.globalize_path(Main.SETTINGS_PATH + ".tmp"))   # the temp file cannot open
+	main.settings["reduce_flashing"] = not bool(main.settings.get("reduce_flashing", false))
+	main.save_settings()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Main.SETTINGS_PATH + ".tmp"))
+	var fail_ok: bool = not main.last_settings_ok and FileAccess.get_file_as_string(Main.SETTINGS_PATH) == before_fail
+	fail_ok = fail_ok and main.title.toast_lbl.text == Main.SETTINGS_FAIL_TOAST
+	main.save_settings()
+	fail_ok = fail_ok and main.last_settings_ok and FileAccess.file_exists(Main.SETTINGS_PATH + ".bak")
+	var good := FileAccess.get_file_as_string(Main.SETTINGS_PATH)
+	var broken := FileAccess.open(Main.SETTINGS_PATH, FileAccess.WRITE)
+	broken.store_string("{\"sound\": tr")
+	broken.close()
+	var fallback := Main.new()
+	fallback._load_settings()
+	fail_ok = fail_ok and fallback.settings.has("volume") and is_equal_approx(float(fallback.settings["volume"]), 0.7)
+	fallback.free()
+	var restore := FileAccess.open(Main.SETTINGS_PATH, FileAccess.WRITE)
+	restore.store_string(good)
+	restore.close()
+	print(("PASS" if fail_ok else "FAIL") + ": a failed settings write keeps the old file and shows a toast; a damaged file loads the last good copy")
+	ok = ok and fail_ok
 	for i in 3: await process_frame  # Let the title and its rebuild finish their layout reports.
 	main.free()
 	if ok: print("PASS: title settings update their labels, save each press, and apply UI scale live; an old nebula_wake false no longer keeps the wake off; the Nebula wakes toggle starts on and its Off survives a restart")
