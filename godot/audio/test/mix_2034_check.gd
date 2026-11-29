@@ -44,6 +44,7 @@ func _run() -> void:
 	await process_frame
 	await _settings()
 	await _stealing()
+	await _refused_salvo()
 	await _follow()
 	await _soak()
 	_music()
@@ -233,6 +234,43 @@ func _stealing() -> void:
 	_ok(s.active.size() <= 6, "2: the global cap holds (%d)" % s.active.size())
 	_ok(not _voice_at("gun_shell", keep).is_empty(), "2: the nearest voice survives the global steal (the oldest, equal priority)")
 	s.max_voices = 34
+	_fresh()
+
+func _refused_salvo() -> void:
+	_fresh()
+	s.tail_t = -INF
+	var rail: Dictionary = s.cues["gun_rail"]
+	var rail_cap: int = rail["max"]
+	rail["max"] = 1
+	var held := Vector3(40, 0, 0)
+	var near := Vector3.ZERO
+	var far := Vector3(900, 0, 900)
+	s.play("gun_rail", {"pos": held, "duration": 1.0})
+	await create_timer(float(rail["gap"]) + 0.03).timeout
+	s.play("gun_shell", {"pos": held})
+	s.play("gun_las", {"pos": held})
+	var before: Dictionary = s.salvo.get("gun", {}).duplicate()
+	var tail_before: float = s.tail_t
+	_ok(not _voice_at("gun_rail", held).is_empty() and int(before.get("n", 0)) == 3, "2: a held rail shot fills the cue and three nearby shots prime a salvo tail")
+
+	var tails: Array[Vector3] = []
+	var record_tail := func(cue: String, options: Dictionary) -> void:
+		if cue == "salvo_tail":
+			tails.append(options["pos"])
+	s.cue_started.connect(record_tail)
+	s.play("gun_rail", {"pos": far})
+	_ok(_voice_at("gun_rail", far).is_empty(), "2: the fourth shot is refused because it is farther than the held voices")
+	_ok(s.salvo.get("gun", {}) == before, "2: a refused shot leaves the salvo count and timestamp unchanged")
+	_ok(not s._pend.has("salvo_tail") and s.tail_t == tail_before, "2: a refused shot neither schedules a tail nor spends its cooldown")
+	s.play("gun_rail", {"pos": near})
+	_ok(not _voice_at("gun_rail", near).is_empty(), "2: the same cue plays nearby immediately after the refusal")
+	_ok(int(s.salvo.get("gun", {}).get("n", 0)) == 4, "2: only the accepted shot counts as the fourth shot")
+
+	rail["max"] = rail_cap
+	await create_timer(0.15).timeout
+	s.cue_started.disconnect(record_tail)
+	_ok(not tails.has(far), "2: no tail fires at the refused shot's position")
+	_ok(tails == [near], "2: the accepted fourth shot still plays its own tail")
 	_fresh()
 
 # ---- item 3: sustained sounds follow the camera ----

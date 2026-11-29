@@ -1,0 +1,10 @@
+{
+ "note": "Issue 1877 Acid Thorns, wave T (job opus1877thornt, Nov 29 2026, 12 takes, 132 credits). Ryan picked take 3 for all three cues on Nov 29 14:09 UTC from the listening page. Mastered by contrib/opus/tools/sound/master_keepers.py with the Gate 2 targets.",
+ "waves": {"T": "PC voidsworn_test\\opus1877thornt\\out_20261129_063548_19172\\out_new\\elevenlabs"},
+ "targets_db": {"weapon": -12, "impact": -14, "shield": -14, "damage": -14, "death": -11, "event": -14, "ui": -16, "amb": -26},
+ "keepers": [
+  {"id": "wep_chorus_thorn", "cat": "weapon", "wave": "T", "take": "t3"},
+  {"id": "imp_chorus_thorn", "cat": "impact", "wave": "T", "take": "t3"},
+  {"id": "imp_chorus_thorn_crumble", "cat": "impact", "wave": "T", "take": "t3"}
+ ]
+}
