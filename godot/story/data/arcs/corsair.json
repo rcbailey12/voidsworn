@@ -51,7 +51,7 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-den in sector II, and the den-alpha holding it will hand it over to whoever pays top scrap or breaks his champion. Every pack with two guns and a grudge packed the docks. {rival} didn't bother coming inside; {his} fleet hangs cold off the outer rocks waiting to jump whoever walks out with the chart.",
+          "The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-den in sector II, and the broker holding it will hand it over to whoever pays top scrap or breaks his champion. Every pack with two guns and a grudge packed the docks. {rival} didn't bother coming inside; {his} fleet hangs cold off the outer rocks waiting to jump whoever walks out with the chart.",
           "{rival_line}",
           "Smashing the docking bays would let you run dark under the chaos. Paying the scrap price avoids a three-way war, and your quartermaster has already counted it out.",
           {
@@ -110,7 +110,7 @@
           {
             "k": "fear",
             "l": "Remind the hall about {rival}'s rigged crate (20 credits)",
-            "s": "Nobody bids against you and you get the log, though word reaches {rival}: clock moves on 1.",
+            "s": "Nobody bids against you and you get the log, though word reaches {rival}: Nemesis clock moves on 1.",
             "out": "You drop one scorched rivet on the table, and every rival captain suddenly remembers an urgent hull repair.",
             "r": {
               "cost": 20,
