@@ -131,7 +131,25 @@ vec3 combat_scatter(vec3 wp, float density_n) {
 	acc = acc / (vec3(1.0) + acc * 0.65);
 	return acc * (0.45 + 0.85 * density_n);
 }
-""" % [COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS]
+// Issue 2035 (Board, Nov 29 GAS5 storm close-up): storm gas takes flash light only near the blast, and leans it toward
+// the storm's own cyan, so a warm blast never washes the blue weather grey. tight scales the falloff (4.0 = half the
+// radius); the core keeps some of the flash colour.
+vec3 combat_scatter_storm(vec3 wp, float density_n) {
+	if (combat_light_count <= 0) { return vec3(0.0); }
+	vec3 acc = vec3(0.0);
+	for (int i = 0; i < %d; i++) {
+		if (i >= combat_light_count) { break; }
+		vec3 ld = wp - combat_pos[i].xyz;
+		ld.y *= 0.72;
+		float att = exp(-dot(ld, ld) * combat_pos[i].w * 4.0);
+		acc += combat_col[i].rgb * (combat_col[i].a * att);
+	}
+	acc = acc / (vec3(1.0) + acc * 0.65);
+	float lum = dot(acc, vec3(0.3, 0.5, 0.2));
+	acc = mix(vec3(0.30, 0.72, 1.05) * lum, acc, 0.4);
+	return acc * (0.20 + 0.85 * density_n);
+}
+""" % [COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS]
 
 const FOG_SHADER := """
 shader_type fog;

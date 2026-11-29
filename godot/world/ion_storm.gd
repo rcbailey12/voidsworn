@@ -55,7 +55,8 @@ void fragment() {
 	vec2 mask0 = storm_foot(world.xz);
 	if (mask0.g <= 0.001 && mask0.r <= 0.003) { discard; }
 	float cam_d = length(CAMERA_POSITION_WORLD - world);
-	float near_cam = smoothstep(10.0, 32.0, cam_d);
+	// Board, Nov 29 (GAS5 STORM_C26): fade only cards right at the lens, so the storm keeps its blue at camera 26.
+	float near_cam = smoothstep(3.0, 10.0, cam_d);
 	if (near_cam <= 0.001) { discard; }
 	float band = floor(cloud.w);
 	float layer = gas_layer(band, world.y / height_scale);
@@ -113,7 +114,7 @@ void fragment() {
 		flash += exp(-dot(delta, delta) / 240.0) * flashes[i].w;
 	}
 	col += vec3(0.14, 0.55, 1.05) * flash * field * 1.2;
-	col += combat_scatter(world, field) * (0.42 * field);
+	col += combat_scatter_storm(world, field) * (0.42 * field);
 	float weight = band < 0.5 ? 0.52 : (band < 1.5 ? 0.92 : (band < 2.5 ? 0.46 : 0.14));
 	ALBEDO = col;
 	ALPHA = min(0.54, (1.0 - exp(-density * weight * 2.4)) * gain_a);
@@ -164,7 +165,7 @@ void fog() {
 		EMISSION = mix(vec3(0.006, 0.014, 0.022), vec3(0.015, 0.05, 0.085), field) * mix(0.70, 1.0, alt);
 		EMISSION += vec3(0.04, 0.20, 0.27) * charge * mix(0.70, 1.0, alt);
 		EMISSION += vec3(0.12, 0.50, 1.0) * flash * field * 2.5;
-		EMISSION += combat_scatter(WORLD_POSITION, field) * field * 0.48;
+		EMISSION += combat_scatter_storm(WORLD_POSITION, field) * field * 0.48;
 	}
 }
 """

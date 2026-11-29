@@ -22,10 +22,10 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 SHEET_W = 1280
-SHEET_H = 680  # <= 720 px (RULEBOOK 1.2)
+SHEET_H = 714  # <= 720 px (RULEBOOK 1.2)
 HEADER_H = 44
 COL_LABEL_H = 22
-FOOTER_H = 74  # room for timing line + provenance strip
+FOOTER_H = 108  # caption strip: timing lines right, the 98 px provenance stamp left, clear of every panel (Board, Nov 29)
 GUTTER = 12
 PAD_X = 16
 CELL_W = (SHEET_W - PAD_X * 2 - GUTTER) // 2
