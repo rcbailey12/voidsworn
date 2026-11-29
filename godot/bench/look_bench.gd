@@ -946,6 +946,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var t_ev: float = fx.now
 	var impacts: Array = []
 	var res := {}
+	var death_breakup := ""
+	var death_hit: Array = []
 	var what := str(row.get("do", "volley"))
 	if what == "volley":
 		res = _moment_volley(row, str(att[0]))
@@ -971,8 +973,21 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		if row.has("well"):
 			var wv: Array = row["well"]
 			fx.well = T.global_position + Vector3(float(wv[0]), float(wv[1]), float(wv[2]))
+		# Issue 1875: pin the existing death override for matched clips, without touching the game's seeded pick.
+		var target = fx.ship("T")
+		if row.has("breakup_force"):
+			var last: Array = target.get_meta("last_hit", [])
+			if last.is_empty():
+				return _fail_moment(id, r, "forced death has no hit")
+			var hit: Vector3 = last[0]
+			death_hit = [hit.x, hit.y, hit.z]
+			target.set_meta("breakup_force", str(row["breakup_force"]))
 		_log("%s: death call at %.2f (step %d)" % [id, fx.now, steps])   # issue 1236: one line a death row
 		fx.death("T", str(row.get("cause", "blast")))
+		if row.has("breakup_force"):
+			death_breakup = str(target.get_meta("death_breakup", ""))
+			if death_breakup != str(row["breakup_force"]):
+				return _fail_moment(id, r, "death picked '%s', expected '%s'" % [death_breakup, row["breakup_force"]])
 		if row.has("well"):
 			fx.later(fx.now + 8.0, func l_well_off() -> void: fx.well = Vector3.INF)
 		if death_audio != null:
@@ -1243,6 +1258,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		# Artoo on PR 2230: a headless row wrote no frames, so it is simulation-only and links no file.
 		report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/%s__c%d/" % [id, int(r)],
 			"cells": cells, "impacts": impacts, "clip": true, "sim_only": headless})
+		if row.has("breakup_force"):
+			report["stills"][-1]["death_breakup"] = death_breakup
+			report["stills"][-1]["death_hit"] = death_hit
 		_log("%s at %d: %d clip frames" % [id, int(r), ci])
 		return true
 	var name := "%s__c%d.png" % [id, int(r)]
