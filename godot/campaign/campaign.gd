@@ -457,6 +457,9 @@ static func saneRun(r) -> bool:
 static func saneSave(o) -> bool:
 	return o is Dictionary and (o.has("run") or o.get("meta") != null) and (o.get("meta") == null or saneMeta(o["meta"])) and saneRun(o.get("run"))
 
+static func _complete_save(o) -> bool:
+	return saneSave(o) and saneMeta(o.get("meta"))
+
 static func _has_run(r) -> bool:
 	return r is Dictionary and not jt(r.get("none")) and not jt(r.get("over"))
 
@@ -508,7 +511,9 @@ func _persist_save(meta_only: bool, cleared_run: bool) -> void:
 		return
 	if FileAccess.file_exists(save_path):
 		var prev = FileAccess.get_file_as_string(save_path)
-		if prev != data and saneSave(_dec(_json_quiet(prev))):
+		# Issue 2217: only a complete copy (sound run and a sound profile) may replace the backup. A primary that lost its
+		# profile was recovered from the backup, so the backup stays the last complete copy until a new save is durable.
+		if prev != data and _complete_save(_dec(_json_quiet(prev))):
 			if not _write_atomic(save_path + ".bak", prev): push_warning("campaign: could not refresh the backup save")
 	if not _write_atomic(save_path, data):
 		last_save_ok = false; toast("This computer could not save the game (is the disk full?).")
@@ -564,9 +569,12 @@ static func _resolve_save(primary, backup) -> Dictionary:
 	var resolved: Dictionary = primary if primary is Dictionary else {}
 	if not saneMeta(resolved.get("meta")):
 		resolved.erase("meta")
-		if backup is Dictionary and saneMeta(backup.get("meta")) and _same_save(resolved, backup):
+		# Here the primary has no usable run (a usable run returned above), so the slot's own backup is the only
+		# profile left and is recovered even when its run is broken. The identity check guards only a usable run.
+		var run = resolved.get("run")
+		var run_usable: bool = _has_run(run) and saneRun(run)
+		if backup is Dictionary and saneMeta(backup.get("meta")) and (not run_usable or _same_save(resolved, backup)):
 			# Keep a usable primary run. Otherwise take the backup profile and its telemetry together.
-			var run = resolved.get("run")
 			if run == null or not saneRun(run):
 				resolved = backup
 			else:

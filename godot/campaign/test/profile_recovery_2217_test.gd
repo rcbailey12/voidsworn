@@ -212,5 +212,69 @@ func _init() -> void:
 	check(int(eighth.META.get("renown", 0)) == 88 and int(eighth.META["stats"].get("wins", 0)) == 6,
 		"the same-run backup still supplies the profile for a malformed profile")
 
+	# 9. Artoo (Nov 28 17:27 UTC): no readable primary, and the backup's run is a broken dictionary that still
+	# carries identity fields. The backup is this slot's only profile, so recovery keeps it and Discard writes it
+	# to both copies.
+	var broken_path := "user://profile_recovery_2217_brokenbak_%s.json" % tag
+	var k = campaign(broken_path)
+	k.newRun("vex", "voidsworn")
+	var entry9: Dictionary = JSON.parse_string(k.save_text())
+	entry9["meta"]["renown"] = 53
+	entry9["meta"]["stats"]["wins"] = 8
+	entry9["run"] = {"t0": entry9["run"]["t0"], "fac": entry9["run"]["fac"], "admiral": entry9["run"]["admiral"], "fleet": []}
+	var p9 := FileAccess.open(broken_path, FileAccess.WRITE)
+	p9.store_string("{")
+	p9.close()
+	write_json(broken_path + ".bak", entry9)
+	var ninth = campaign(broken_path)
+	ninth.persist_load()
+	ninth.titleScreen()
+	check(Campaign.has_saved_run(broken_path), "an unreadable primary beside a broken backup run offers Continue")
+	ninth.act("continueRun")
+	check(ninth.modal_d is Dictionary and ninth.modal_d.get("kind") == "brokenRun",
+		"a broken backup run dictionary with identity fields offers Discard")
+	check(int(ninth.META.get("renown", 0)) == 53 and int(ninth.META["stats"].get("wins", 0)) == 8,
+		"the backup profile is recovered even though its broken run carries identity fields")
+	ninth.act("discardBrokenRun")
+	for suffix in ["", ".bak"]:
+		var copy: String = broken_path + suffix
+		var reloaded = campaign(copy)
+		reloaded.load_save_text(FileAccess.get_file_as_string(copy))
+		check(reloaded.SAVED_RUN == null and int(reloaded.META.get("renown", 0)) == 53
+			and int(reloaded.META["stats"].get("wins", 0)) == 8,
+			"Discard keeps the recovered profile in the " + ("primary" if suffix.is_empty() else "backup"))
+
+	# 10. Artoo (Nov 28 17:57 UTC): the primary kept its run but lost its profile, and the same-run backup
+	# restored it. The next save must not copy the profile-less primary over the good backup before the
+	# replacement is on disk: force the primary write to fail, then reload and the 271 renown must survive.
+	var fail_path := "user://profile_recovery_2217_writefail_%s.json" % tag
+	var m = campaign(fail_path)
+	m.META["renown"] = 271
+	m.newRun("vex", "voidsworn")
+	m.SAVED_RUN["stats"]["battles"] = 1
+	m.persist_save()
+	m.SAVED_RUN["stats"]["battles"] = 2
+	m.persist_save()
+	var run10: String = str(read_json(fail_path)["run"]["t0"])
+	drop_meta(fail_path)
+	var tenth = campaign(fail_path)
+	tenth.persist_load()
+	check(int(tenth.META.get("renown", 0)) == 271, "the same-run backup restores 271 renown before the failed save")
+	DirAccess.make_dir_absolute(ProjectSettings.globalize_path(fail_path + ".tmp"))   # the primary's temp file cannot open
+	tenth.SAVED_RUN["stats"]["battles"] = 3
+	tenth.persist_save()
+	check(not tenth.last_save_ok, "the forced primary write failure is reported")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(fail_path + ".tmp"))
+	var bak10 := read_json(fail_path + ".bak")
+	check(bak10.get("meta") is Dictionary and int(bak10["meta"].get("renown", 0)) == 271,
+		"the profile-less primary never replaced the complete backup")
+	var after = campaign(fail_path)
+	after.persist_load()
+	check(int(after.META.get("renown", 0)) == 271 and after.SAVED_RUN != null and str(after.SAVED_RUN["t0"]) == run10,
+		"after the failed save a reload keeps 271 renown and the same run")
+	after.persist_save()
+	check(after.last_save_ok and int(read_json(fail_path)["meta"].get("renown", 0)) == 271,
+		"the next good save writes the recovered profile back to the primary")
+
 	print("profile recovery: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(0 if failures == 0 else 1)
