@@ -267,13 +267,19 @@ if (process.argv.includes('--onboarding')) {
   const probe = probeRun.stdout;
   const actual = /^GODOT_TEMP_DIR=(.+)\r?$/m.exec(probe);
   assert.ok(actual, probe);
-  assert.equal(path.normalize(actual[1].trimEnd()), path.normalize(customTemp));
+  // Godot on Windows follows TEMP; Godot 4.7 on Linux ignores TMPDIR and reports /tmp. Either way the runner must put the
+  // onboarding alias under the root Godot itself reports, so check that root, not the one this fixture asked for.
+  const godotTemp = path.normalize(actual[1].trimEnd());
+  assert.ok(path.isAbsolute(godotTemp), probe);
+  if (windows) assert.equal(godotTemp.toLowerCase(), path.normalize(customTemp).toLowerCase());
+  const aliasesBefore = fs.readdirSync(godotTemp).filter(entry => entry.startsWith('voidsworn-onboarding-ci-'));
   const before = fs.readdirSync(tmp);
   const r = shell([SCRIPT, 'onboarding_test', ...guarded], env);
   assert.equal(r.status, 0, r.out);
   for (const check of ['onboarding_test', ...guarded]) assert.match(r.out, new RegExp('^  ' + check + ': PASS', 'm'));
   assert.deepEqual(fs.readdirSync(tmp), before, 'successful runs must clean up their own scratch');
-  assert.ok(!fs.readdirSync(customTemp).some(entry => entry.startsWith('voidsworn-onboarding-ci-')), 'profile alias was left behind');
+  const aliasesAfter = fs.readdirSync(godotTemp).filter(entry => entry.startsWith('voidsworn-onboarding-ci-'));
+  assert.deepEqual(aliasesAfter, aliasesBefore, 'profile alias was left behind');
   console.log('PASS godot_shard_tests: real onboarding, title settings and Continue checks with a non-default TMPDIR');
 }
 
