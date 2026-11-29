@@ -6329,10 +6329,13 @@ func _tip() -> String:
 		return _ram_forecast(sel)
 	if mode == "board" and _usable(s) and not u.is_empty() and u["side"] == "enemy":
 		return _board_tip(sel, str(u["id"]))
+	# Artoo on 3efe48c3: a ship on or beside the relay still shows the relay rule and score under its own tip
+	var on_relay := _relay_line(hover.x, hover.y)
+	var relay_tail := ("\n" + on_relay) if on_relay != "" else ""
 	if not u.is_empty() and u["side"] == "enemy" and _usable(s):
-		return _attack_tip(u["id"])
+		return _attack_tip(u["id"]) + relay_tail
 	if not u.is_empty():
-		return _ship_tip(u) + ("\n" + api.entry_reason(sel, hover.x, hover.y) if not s.is_empty() and u.id != s.id else "")
+		return _ship_tip(u) + ("\n" + api.entry_reason(sel, hover.x, hover.y) if not s.is_empty() and u.id != s.id else "") + relay_tail
 	var hk: String = board.key(hover.x, hover.y)
 	if reach_map.has(hk):
 		var st = plan if (plan != null and hk == plan_k) else _hover_state(hk)
