@@ -9,6 +9,7 @@ on:
       - 'contrib/opus/FINDINGS.md'
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: main-checks
   cancel-in-progress: true
