@@ -1604,7 +1604,7 @@
    "preview": "previews/S2_23.jpg"
   },
   "V14_23": {
-   "name": "Warden-class frigate, the Sunward knife (Sunward Crusade)",
+   "name": "Warden-class frigate (Sunward Crusade), Opus blind rebuild",
    "faction": "voidsworn",
    "cls": "Frigate",
    "band": "S",
@@ -1615,46 +1615,62 @@
     "engine": 2,
     "breach": 2,
     "core": 1,
-    "rcs": 4,
+    "rcs": 2,
     "board": 2
    },
    "breaches": 2,
    "turrets": 2,
    "files": {
     "V14_23.glb": {
-     "bytes": 6003024,
-     "sha256": "6fcf53844e1076d4038876f4b8f94e7c9853489fa7a3a7dd7ed57bdf1dd03da4"
+     "bytes": 4929344,
+     "sha256": "0ceef908a6b953291cf5828416dac38f751b83062a12d5047972198be46c0aa3"
     },
     "V14_23_base.jpg": {
-     "bytes": 1230098,
-     "sha256": "ee277ec88da57dafeef01b010a9077c64a390ce150395d50cd7998e87ce51233"
+     "bytes": 1114198,
+     "sha256": "e2f65da69fd48df1a31205a841ff25734cf7ae51345040e3aa785017143b7636"
     },
     "V14_23_glow_emission.jpg": {
-     "bytes": 448498,
-     "sha256": "b6e06404003b53bcc3284778eef41b249970e028246affabe6d3f2055b990414"
+     "bytes": 435399,
+     "sha256": "c671c0b1cf65539873c2757907bf7c840c9852d2897e8fdc0843a34f5ef60534"
+    },
+    "V14_23_inside_panels_8365db2c_base.jpg": {
+     "bytes": 92358,
+     "sha256": "dedba7674f070a5c0f24121b9f16fed53386c622e48b4c140e06fd48e62b6d35"
+    },
+    "V14_23_inside_panels_8365db2c_emission.jpg": {
+     "bytes": 30285,
+     "sha256": "d09d2d96f9338e0c7298afa0ca40b72e679735bd29c6cf06152e86a48ef89011"
+    },
+    "V14_23_inside_panels_8365db2c_normal.png": {
+     "bytes": 57403,
+     "sha256": "45cd8603a7c1b8b98bedaad0878a7dc1c5bb2916f794bc56aad802acd827a0fc"
+    },
+    "V14_23_inside_panels_8365db2c_orm.png": {
+     "bytes": 324046,
+     "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
     },
     "V14_23_normal.png": {
-     "bytes": 4581595,
-     "sha256": "a2d118e37179f18f25a978fa19009fbae3ce14f7a9e4cd0cb59608ff7d0651a4"
+     "bytes": 4591845,
+     "sha256": "85e8d24bccfa0203ea69c163ca916604f82a214452cb62f6a3b9f9e3ab54bb05"
     },
     "V14_23_orm.png": {
-     "bytes": 6649208,
-     "sha256": "16c32f8abff86bce3f880b0b4cff4d6024dde19d7a950a8854f4ff1889bc745e"
+     "bytes": 6376794,
+     "sha256": "6794924523e68fbc227317878d8ee5ef4ed0df65c2aab0853ff463f4301966ed"
     },
     "V14_23_parts_base.jpg": {
-     "bytes": 1066747,
-     "sha256": "f1b781043d0a7a12d23c688a0a91978976328e3fa0e23d261f3646ddc0660139"
+     "bytes": 992459,
+     "sha256": "1e1dcffe0de92aa2fcb8f698e643312a7050cc54289de335c1b5c55600f3d78e"
     },
     "V14_23_parts_normal.png": {
-     "bytes": 3282893,
-     "sha256": "b6a77f644b261e01e3849f087e5581022bacabb5f5132f61a12c5f30a1406766"
+     "bytes": 3061458,
+     "sha256": "be7b6164315bc0755d6d9b3d6a35fed2d0510530a71d53b8b5de1c57189fb0fc"
     },
     "V14_23_parts_orm.png": {
-     "bytes": 6292066,
-     "sha256": "ed142c9e7c5aa7fd779b0ea17e128b91936ad1a2b4f9b24a62374f04ee49dc26"
+     "bytes": 5978184,
+     "sha256": "017c72a49e76f8b4da2271d526e0fe71a1b72f1ef2541556ae4de4b68f8addef"
     }
    },
-   "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\V14_23\\"
+   "pc_path": "godot/assets/ships/V14_23/"
   },
   "V15_37": {
    "name": "Harrow-class destroyer (Sunward Crusade)",
