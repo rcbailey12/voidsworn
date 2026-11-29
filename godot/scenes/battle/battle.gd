@@ -4202,7 +4202,9 @@ func _retire_death_view(id: String, effects, ship, keep_fx: bool) -> void:
 	if gfx != effects or not is_instance_valid(sv) or not sv.dead or effects.ship(id) != ship:
 		return
 	# The nominal death time can come before a cold cut, a late core or the last visible or audible tail.
-	if not ship.death_fx_done or ship.death_core_pending or _death_view_has_tail(sv) or (not keep_fx and _death_audio_pending(ship)):
+	# Removing the ship waits for its hull damage worker on the main thread; the round 2 proof (issue 1843) froze 2 to
+	# 4.5 s there, so a pending rebuild defers the retire like the other tails.
+	if not ship.death_fx_done or ship.death_core_pending or _death_view_has_tail(sv) or (not keep_fx and (_death_audio_pending(ship) or ship.damage_pending())):
 		effects.later(float(effects.now) + 0.1, _retire_death_view.bind(id, effects, ship, keep_fx))
 		return
 	if not keep_fx:
