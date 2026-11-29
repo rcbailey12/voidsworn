@@ -212,7 +212,8 @@ reported. 1 to 2 Opus runs, 1 PC job, 1 review round.
 
 **Decided Nov 29 2026:** item 1, Ryan took cues 1 to 6 plus the alien versions, "well detailed and not just lego pieces"
 (acceptance bar in Wave 1 step 2). Item 2, Ryan agreed: torpedo bodies wait for the 1988 decision. Item 3, Ryan asked to see
-the options side by side in pictures first (cloud paint proof of the Sunward Vigil, section 10).
+the options side by side in pictures first (cloud paint proof of the Sunward Vigil, section 10), then picked B (Nov 29 2026
+8:52 AM CT: "yeah i agree with b for now"); the Wave 1 pilot in the game light confirms it.
 
 1. **Scale cues: tiny lit windows or not?** 1778 asked for porthole rows; the rulebook bans them as naval.
    - A. No windows at all; scale comes from vents, stencils, seams and running lights.
