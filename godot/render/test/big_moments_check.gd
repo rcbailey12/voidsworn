@@ -113,10 +113,11 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	var rings = fx.pools["rng"]
 	var p := Vector3.ZERO
 	var tint := Color(0.9, 0.7, 0.6)
-	for i in 4:
+	var bands := ["small", "small", "capital", "capital"]
+	for i in bands.size():
 		fx.now = 0.20 * i
-		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, "small")
-	_check(fx.flash_log.size() == 3, "three bright cores per second, not four")
+		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, bands[i])
+	_check(fx.flash_log.size() == 3, "two routine cores plus one hero core, never a fourth bright core")
 	_check(rings.emitted == 4, "one soft front per core even if the bright request is refused")
 	var cards := _core_cards(fx)
 	_check(cards.size() == 4, "the fourth core has a soft picture")
@@ -125,7 +126,8 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 		var floor_px := float(mat.get_shader_parameter("read_pixels"))
 		var life := float(mat.get_shader_parameter("lifetime"))
 		var bright := float(mat.get_shader_parameter("soft_flash")) == 0.0
-		_check(floor_px >= float(DEATH.CORE_READ_PX["small"]) - 0.01 and life <= 0.70, "post-calibration core floor and flame cap")
+		var expected_floor := float(DEATH.CORE_READ_PX[bands[i]]) * (DEATH.REACTOR_FLASH_SCALE if bands[i] == "capital" else 1.0)
+		_check(is_equal_approx(floor_px, expected_floor) and life <= 0.70, "post-calibration core floor and flame cap")
 		_check(bright == (i < 3) and (not bright or life <= 0.25), "refusal softens the core, bright phase stays short")
 	for band in DEATH.CORE_READ_PX:
 		fx.now += 1.0

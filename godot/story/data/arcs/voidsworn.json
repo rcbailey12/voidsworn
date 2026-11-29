@@ -13,7 +13,7 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted after the collapse and gave the Reach its first real plasma coils. Before the jump clocks hit zero, every captain chalks one name on the flagship's outer hull so nobody gets erased like Meridian erased the Reach. {best_captain} steps up first.",
+          "Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted after the collapse and gave the Reach its first real plasma coils. Before the jump clocks hit zero, every captain chalks one name on the flagship's outer hull so no name gets struck the way Meridian struck the Reach. {best_captain} steps up first.",
           "Then the belt wardens hail with worse news: {rival} hit their forge station six hours ago. {rival_deed} {He} left one warm shard of Seren's casing sitting untouched on the loading bay, like a dare. The wardens want it carried sunward; your quartermasters want it sold before it pulls {rival} straight onto your wake."
         ],
         "options": [
@@ -68,7 +68,7 @@
           {
             "k": "codes",
             "l": "Pull the route codes",
-            "s": "Clean jump paths save fuel: +50 credits. {He} tightens {his} screen while you wait: clock moves on 1.",
+            "s": "Clean jump paths save fuel: +50 credits. {He} tightens {his} screen while you wait: Nemesis clock moves on 1.",
             "out": "The coordinates finish downloading right as the bastion's dying battery finally cuts out.",
             "r": {
               "cred": 50,

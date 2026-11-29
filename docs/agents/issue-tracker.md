@@ -5,7 +5,7 @@ lives (issue 1658). The job board rules win: AGENTS.md "The job board" and RULEB
 
 - Every job is an open issue on rcbailey12/voidsworn that opens with the fixed block (Owner, Brief, Deliver to, Branch,
   Base, Effort or Models, Done when). A skill that "publishes to the tracker" writes that block first.
-- The label says which seat owns it: `opus`, `codex` (plus `blocked`), `muse`, `neon`, `ryan`, plus `running` while a seat
+- The label says which seat owns it: `opus`, `codex`, `muse`, `neon`, `ryan`, plus `running` while a seat
   works it. There is no `ready-for-agent`, `needs-triage` or other triage label here; never create one.
 - Use `gh api` REST, never GraphQL (RULEBOOK 2.5):
   - create: `gh api repos/rcbailey12/voidsworn/issues -f title=... -F body=@body.md -f "labels[]=opus"`

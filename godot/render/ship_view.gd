@@ -822,6 +822,8 @@ func _ring() -> void:
 var marker: MeshInstance3D
 var marker_friend := -1
 var _cut_overlay_alpha := 1.0
+var _board_mark_alpha := 1.0
+var _board_mark_death_at := -1.0
 var _ring_col := EMBER
 
 
@@ -870,13 +872,13 @@ func set_marker(friend: bool) -> void:
 
 func _color_marker(mat: StandardMaterial3D) -> void:
 	var col := Color(0.32, 0.94, 0.77, 0.85) if marker_friend == 1 else Color(0.62, 0.22, 1.0, 0.9)
-	col.a *= _cut_overlay_alpha
+	col.a *= _cut_overlay_alpha * _board_mark_alpha
 	mat.albedo_color = col
 
 
 func _color_ring(mat: StandardMaterial3D) -> void:
 	var col := _ring_col
-	col.a *= _cut_overlay_alpha
+	col.a *= _cut_overlay_alpha * _board_mark_alpha
 	mat.albedo_color = col
 
 
@@ -889,6 +891,28 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 	if marker != null:
 		_color_marker(marker.material_override)
 	_draw_drop()
+
+
+func start_board_mark_death_fade(now: float) -> void:
+	_board_mark_death_at = now
+
+
+func step_board_mark_alpha(now: float, zoom_alpha: float) -> void:
+	var death_alpha := 1.0
+	if dead:
+		death_alpha = 0.0 if _board_mark_death_at < 0.0 else 1.0 - smoothstep(0.0, 0.40, now - _board_mark_death_at)
+	var alpha := zoom_alpha * death_alpha
+	if alpha != _board_mark_alpha:
+		_board_mark_alpha = alpha
+		if ring != null and ring.material_override is StandardMaterial3D:
+			_color_ring(ring.material_override)
+		if marker != null:
+			_color_marker(marker.material_override)
+	if alpha <= 0.0:
+		if ring != null:
+			ring.visible = false
+		if marker != null:
+			marker.visible = false
 
 
 var wreck := false
@@ -941,6 +965,7 @@ func die(as_wreck: bool) -> void:
 # a Deathless wreck standing up again: back to its own materials, lights and markers
 func revive() -> void:
 	dead = false
+	_board_mark_death_at = -1.0
 	wreck = false
 	visible = true
 	if hull_pivot != null:
@@ -983,7 +1008,7 @@ func flee() -> void:
 func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: ember (issue 271; lime retired, R191)
 	_drop_sel = on
 	drop_hot_target = 1.0 if (_drop_hover or _drop_sel) else 0.0
-	ring.visible = on
+	ring.visible = on and not dead and _board_mark_alpha > 0.0
 	_ring_col = col
 	_color_ring(ring.material_override)
 	ring.rotation.y = -rotation.y
@@ -996,8 +1021,8 @@ func has_highlight() -> bool:
 # Battle owns arbitration between neighbours. Keep the requested highlight so
 # a suppressed mark comes back as soon as the ships move clear of one another.
 func set_mark_visibility(footprint: bool, highlight: bool) -> void:
-	marker.visible = footprint
-	ring.visible = highlight
+	marker.visible = footprint and _board_mark_alpha > 0.0
+	ring.visible = highlight and _board_mark_alpha > 0.0
 
 
 func mark_radius(highlight: bool) -> float:

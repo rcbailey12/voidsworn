@@ -29,12 +29,19 @@ func _run() -> void:
 	_measure(fx, camera, "edge, no floor", edge, 9.25, 0.0, 0.0)
 	_measure(fx, camera, "edge, world size wins", edge, 9.25, 110.0, 1.0)
 	_measure(fx, camera, "edge, floor wins", edge, 2.0, 151.0, 1.0)
-	for t in [0.0, 0.2, 0.4, 0.6]:
-		fx.flash_at(edge, t, 9.25, 0.0, 0.12)
-	var bright := 0
-	for row in fx.flash_area_log:
-		bright += int(row[6])
-	_result(bright == 3, "edge flash cap: %d bright in one second (expected 3)" % bright)
+	for mode in ["routine", "hero reserve"]:
+		var use_reserve: bool = mode == "hero reserve"
+		var start := 2.0 if use_reserve else 0.0
+		var booked_before := fx.flash_log.size()
+		var first := fx.flash_area_log.size()
+		for i in range(4):
+			fx.flash_at(edge, start + 0.2 * i, 9.25, 0.0, 0.12, false, use_reserve and i >= 2)
+		var allowed := []
+		for row in fx.flash_area_log.slice(first):
+			allowed.append(int(row[6]))
+		var expected := [1, 1, int(use_reserve), 0]
+		_result(allowed == expected and fx.flash_log.size() - booked_before == 2 + int(use_reserve),
+			"edge flash cap (%s): %s, expected %s" % [mode, allowed, expected])
 
 	# Check the projection matrix, not just the default vertical perspective FOV.
 	camera.keep_aspect = Camera3D.KEEP_WIDTH

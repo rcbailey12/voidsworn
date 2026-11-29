@@ -14,14 +14,14 @@
         "skim": "",
         "text": [
           "The black hole ahead used to be Ardent, and your ancestors polished the collectors that harvested its light before Eclipse killed the star. The Lens-keepers sent you to recover the last intact primary lens before your uploaded siblings seize it, and reminded you twice to bring its gimbal frame too.",
-          "On your first jump, an ancient optical buoy rotates toward your flagship and flashes a sharp warning code. {rival} came through first. {rival_deed} Its thousand-year core can burn itself out in one pulse to trace {his} route, leaving the buoy dark forever. Your cataloger's glass inlays already pulse eager amber."
+          "On your first jump, an ancient optical buoy rotates toward your flagship and flashes a sharp warning code. {rival} came through first. {rival_deed} You can siphon its thousand-year core into your capacitors to trace {his} route, leaving the buoy dark forever. Your cataloger's glass inlays already pulse eager amber."
         ],
         "options": [
           {
             "k": "song",
             "l": "Draw the buoy's stored light",
             "s": "Its logs reveal {his} lane: Nemesis clock goes back 1, and the buoy dims permanently.",
-            "out": "The buoy drains its last stored starlight in one bright pulse, and your cataloger marks the entry irreplaceable in muted violet.",
+            "out": "Your flagship draws the buoy's last stored starlight into reserve banks, and your cataloger marks the entry irreplaceable in muted violet.",
             "r": {
               "nemClock": -1
             },
@@ -58,7 +58,7 @@
             "if": "flag:it_song"
           },
           {
-            "t": "The spared buoy's early warning marked an unmined corridor around the worst debris.",
+            "t": "The spared buoy's early warning marked a clear corridor around the worst debris.",
             "if": "flag:it_mercy"
           }
         ],
@@ -66,7 +66,7 @@
           {
             "k": "lament",
             "l": "Pulse the damping tone",
-            "s": "Your crews steady their focus: every captain gains 20 XP. {He} reads your position clearly: clock moves on 1.",
+            "s": "Your crews steady their focus: every captain gains 20 XP. {He} reads your position clearly: Nemesis clock moves on 1.",
             "out": "The fractured hulls absorb the matched frequency and dim one by one as the cataloger records each hull code.",
             "r": {
               "xp": 20,
@@ -107,7 +107,7 @@
             "k": "path",
             "l": "Thread the warned corridor",
             "s": "Clean transit with no damage and no clock gain: every captain gains 10 XP.",
-            "out": "The unmined lane holds true to the exact arc, and your cataloger adds a rare note of praise.",
+            "out": "The clear lane holds true to the exact arc, and your cataloger adds a rare note of praise.",
             "r": {
               "xp": 10
             },

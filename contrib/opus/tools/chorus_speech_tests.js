@@ -84,6 +84,9 @@ const beat = t.STORY_BEAT3.chorus;
 for (const [i, line] of beat.lines.entries()) {
   add('STORY_BEAT3.chorus.lines.' + i, line.replace(/^(Memory|Hunger|The Swarm):\s*/, ''));
 }
+for (const [i, line] of (beat.lines_if?.lines || []).entries()) {
+  add('STORY_BEAT3.chorus.lines_if.' + i, line.replace(/^(Memory|Hunger|The Swarm):\s*/, ''));
+}
 for (const [i, option] of beat.o.entries()) {
   add('STORY_BEAT3.chorus.o.' + i + '.t', option.t);
   add('STORY_BEAT3.chorus.o.' + i + '.tx', option.tx);
