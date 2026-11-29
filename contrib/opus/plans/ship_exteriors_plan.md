@@ -111,7 +111,7 @@ jobs and review rounds.
 **Who.** One Opus helper thread per two factions (stacks are Blender work, R205), cloud Blender for stack edits and quick
 bakes, the PC ship_job for the pilot bake. The Board queues PC jobs.
 
-**Per faction, in this order (Ryan's call E, section 12.3; recommended, pending his answer):** the standing R411 order
+**Per faction, in this order (Ryan, Nov 29 2026 19:42 UTC, call E, R472):** the standing R411 order
 (ships.md section 10 item 3) with Sunward last: Eclipse (PR 2316 has merged, its stack is furthest along), Directorate,
 Glasswrights, Hullbreakers, Chorus (stack only; its ships are rebuilt in 1291), then Sunward once the Vigil turret job is done.
 The first draft's Sunward-first order replaced R411 without a call (Muse).
@@ -130,8 +130,8 @@ For each faction:
    keratin ridges, Glasswright fine prism etching on the pearl shell, Eclipse hairline monolith seams. Ryan picked cues 1 to
    6 of section 8 item 1 plus the alien versions (Nov 29 2026); vents and radiator fins (cue 7) were not picked and are out.
    Lit window clusters go on Sunward and Directorate. Hullbreakers are alien and their Never list bans bright light, so they
-   get dim, mismatched salvaged slits with a brightness cap in the kit, never a clean cluster (Ryan's call F, section 12.3;
-   recommended, pending his answer; Muse).
+   get dim, mismatched salvaged slits with a brightness cap in the kit, never a clean cluster (Ryan, Nov 29 2026 19:42 UTC,
+   call F, R472; Muse).
    **Acceptance bar (Ryan, Nov 29 2026 14:39 UTC: "let's make sure they're well detailed and not just lego pieces").** Every
    cue is modelled or baked at the hull's own detail level (RULEBOOK 5.6, 5.16): windows have frames and recess depth, lights
    sit in housings, domes and antennas have bases, collars and fine parts, stencils follow the plate they are painted on,
@@ -188,10 +188,11 @@ for the parked issue 1988; nothing in the fleet fires them. The picks and the ki
 512 atlas, docs/playbooks/ships.md) are kept for later. When 1988 is decided: 1 sonnet or opus arm run, a shared GPU slot for
 the sheets, 1 review round. No other wave depends on it.
 
-### Wave 4. Sharpness and VRAM pass for every faction (1908, widened)
+### Wave 4. Repaint, sharpness and VRAM pass for every faction (1778; 1908 split out)
 
-1908 was "re-export only". Under this plan, every ship not already rebaked in Waves 1 and 2 is rebaked on its faction's
-accepted V2 stack and exported at its band, which covers 1908's re-export and also clears every JPG map. Then one VRAM proof.
+**1908 stays re-export only (Ryan, Nov 29 2026 19:42 UTC, call D, R472).** A small separate job re-exports the 19 JPG ships'
+maps as lossless PNG at their bands, with no look change, and 1908 closes on it; the Board times it. Wave 4 is 1778's repaint:
+every ship not already rebaked in Waves 1 and 2 is rebaked on its faction's accepted V2 stack, then the VRAM proof.
 
 - **One roster, keyed by installed hull and revision.** Wave 0's PC inventory and `godot/render/hull_table.gd` decide what the
   game actually loads; the list below is a starting point, not the record.
@@ -272,13 +273,14 @@ belongs to the effects work, not this wave (Neon). 1 to 2 Opus runs, 1 PC job, 1
 - 1778 body gets a run 2 brief from this plan (Wave 1), keeping Ryan's Nov 22 text as history, with the Glasswright and
   porthole lines corrected to R431, R441 and RULEBOOK 4.1.
 - 1681 and 1684 briefs gain "on the accepted V2 stack" and "Base: opus/issue-1778" until 1778 merges.
-- 1943 waits on the section 8 pick. 1908's done-when widens to Wave 4. 1362 keeps its body plus the V2 note.
+- 1943 waits on the section 8 pick. 1908 stays re-export only (call D, R472) and closes on its own small job. 1362 keeps its body plus the V2 note.
 - No new issues needed except the Wave 0 inventory and pilot sheet tool if the Board prefers them separate.
 
 ## 8. Taste calls for Ryan (with my pick)
 
 **Decided Nov 29 2026:** item 1, Ryan took cues 1 to 6 plus the alien versions, "well detailed and not just lego pieces"
-(acceptance bar in Wave 1 step 2). Item 2, Ryan agreed: torpedo bodies wait for the 1988 decision. Item 3, Ryan asked to see
+(acceptance bar in Wave 1 step 2); then, after Muse's review (call F, R472), lit window clusters on Sunward and Directorate
+only, Hullbreakers get dim mismatched salvaged slits with a kit brightness cap, and cue 7 (vents) is out. Item 2, Ryan agreed: torpedo bodies wait for the 1988 decision. Item 3, Ryan asked to see
 the options side by side in pictures first (cloud paint proof of the Sunward Vigil, section 10), then picked B (Nov 29 2026
 8:52 AM CT: "yeah i agree with b for now"); the Wave 1 pilot in the game light confirms it.
 
@@ -493,8 +495,8 @@ the V2 finish with the faction's joint look. One look from hit to wreck to the o
 
 ### 11.6 Where it lands, proof first, and cost
 
-1. **Proof on one real, already-wounded cruiser on Ryan's PC, riding the first pilot** (Eclipse D21_23 if Ryan takes call E;
-   the Sunward V16_37 otherwise) (RULEBOOK 0.9(a); Artoo, Duet and
+1. **Proof on one real, already-wounded cruiser on Ryan's PC, riding the first pilot** (Eclipse D21_23, since Sunward goes
+   last under call E) (RULEBOOK 0.9(a); Artoo, Duet and
    Neon all asked; keeps Ryan's 1778-first order). Neon's slice: a cruiser (V16_37 Vigil or D21_23 Zenith, so 2 break lines by the table),
    torn and molten looks only, no bites, measured. On the installed hull, a clean kill and a wounded kill: the wound stays
    open, the right interior shows, the wreck settles in its hex; causes blast, cut and big. Every legal joint combination
@@ -630,7 +632,7 @@ a7b38011. Rey's blind leg plus DeepSeek, Qwen, Gemini (Hydrogen for the Flash se
 | 67 | 2338: Eclipse shield core stays violet-white, never amber; vent and soot faction-gated | **True** (Board's lane) | Passed to the Board |
 | 68 | Already fixed after the pin: doom is flay, R469 route, DeepSeek row, Wave 3 hold, INSIDE_TINT lift gone (so Law 2 decoupling is moot), stale branch line, wound-label inheritance, reactor row and piece cap, proof as a hard gate, 1725 by revision, 1359 placement | **Covered** | rows 32 to 51 |
 
-**Calls D, E and F (waiting for Ryan; my picks, Board agrees):**
+**Calls D, E and F (decided by Ryan, Nov 29 2026 19:42 UTC: "Plan picks okay"; recorded as R472):**
 
 - **D. 1908: re-export only, or full rebakes?** Re-export the 19 JPG ships' maps as PNG now (a minute of PC export each, no
   look change), and let the V2 look reach them through the normal waves. **Pick: re-export only.** It closes 1908 fast and
