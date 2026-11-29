@@ -82,7 +82,7 @@ work (issue 1454). Set: Ryan (R380).
 
 9.17 **A ship's move and turn can be undone until it does something that cannot be taken back** (fires, rams, boards, uses
 an ability, leaves by an exit edge, or ends its activation). Why: a misclick in a permadeath game should not cost a ship
-(Neon player audit, Nov 21). Both rules copies (3.1). Set: Ryan (R376, issue 1450).
+(Neon player audit, Nov 21). This is a Godot rule (3.1). Set: Ryan (R376, issue 1450).
 
 9.17a **A player ship's turn is planned on its ghost, then committed, and plays out as one event.** Clicking a blue hex moves
 the ghost there, Q and E turn it, and clicking an enemy aims every free gun that bears from the ghost (a second enemy takes

@@ -2,7 +2,7 @@
 
 The index and shared rules for the whole project (issue 492, FINDINGS R190). Each rule says what to do, why (the problem
 Ryan was reacting to, in his words where they exist), who set it and when, and its old ids. Rules of play and balance numbers
-are not here (R190's scope): they live in the browser oracle, godot/rules and their FINDINGS rows (for example battles growing
+are not here (R190's scope): they live in `godot/rules/` and `godot/campaign/`, with their reasons in FINDINGS (for example battles growing
 over a run toward about 20 ships, a guide and not a cap, R1; capture as add, strip or ransom, R4).
 
 Ryan, Nov 11 2026: "Those old hard coded rules with no context or detail artifically restricing us are exactly what I'm worried
@@ -61,7 +61,8 @@ the screens half of R218 written nowhere (issue 558). Set: Board, Nov 12 (R211, 
 0.9 **How a route is set up (any multi-step pipeline: ships, effects, captures, installs).** (a) A method change is done
 only when one real item has gone end to end through it into the game on Ryan's PC; each stage passing alone is not a pass.
 (b) Each fact has one home: the first step that decides it writes it, and every later step reads it from there instead of
-keeping its own copy; a mirror refreshed from that home under a check (the oracle copies, 12.4) is not a second home. (c) A check tests what its rule says and reads the item's own numbers (length, seams, part shapes),
+keeping its own copy. A mirror refreshed from that home under a check is not a second home. (c) A check tests what its
+rule says and reads the item's own numbers (length, seams, part shapes),
 never the shape of the first item it was written for. (d) Anything Ryan's PC runs (.bat launchers, installs, caches) gets
 one real run there before it counts as done, within 3.3 (nothing deleted on the PC without Ryan's yes). No new test or gate is added for this rule; it shapes how routes are built
 and briefed. Why: Codex's A16 dry run (issue 587) found eight gaps from these four habits: the build sheet and the recipe
@@ -83,6 +84,8 @@ every ship before Ryan ratified it (R244), and a summary line inverted Ryan's ca
 0.11 **Claude Code runs the no-exception checks as hooks.** The [hook setup](../.claude/hooks/README.md) covers seat
 assignment, credential protection, direct pushes, punctuation and the Godot parse check. Tool calls and turn endings give
 workers feedback before review (issue 1660).
+GitHub has no branch protection configured on main. Its ruleset blocks force-pushes and deletion, but not ordinary
+fast-forward pushes (R385). The hook and the Board's direct-push rule still apply (2.4).
 
 ## 1. Working with Ryan
 
@@ -180,7 +183,8 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Work | Seat | Why |
 |---|---|---|
 | Board: reviews, merges, specs, visual calls, picks put to Ryan | One Claude thread, Opus 5.5 | judgement is the bottleneck (R128, R194) |
-| Every ship model in Blender (blockouts, build sheets, hulls, kits, the station); hard or open-ended builds; read-only code audits | Opus 5.5 workers; not capped while Ryan's ultra plan clears the backlog (Ryan, Nov 19), back to two or three at once when it ends | Ryan: "I think builds in blender should come from Opus" (R205); the earlier "keep it to 2 or 3 threads at once, and propose big threads before starting them" (project instructions) is lifted for the backlog push (Ryan, Nov 19) |
+| Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. | Ryan picked Opus for Blender (R205), moved builds to the API arm to save plan usage (R449), then brought some helpers back for closeout (R463) |
+| Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers, using the API arm or helpers as assigned | Reserve Opus for the work that needs its judgement (R206, R242, R449, R463) |
 | Well-specified code: rules, tests, scripts, screens to a spec | DeepSeek V4.1 Flash workhorse on the PC | merged on one review pass for nine cents (R127, R134) |
 | Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to six local lanes, one job per lane (lanes C to F code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
@@ -190,22 +194,21 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
-- Seat order (R242): "DeepSeek for cheap, sonnet for mid size, opus via api or helpers for blender or other large work. Codex
-  for others that only it can do and then Kimi depending on results."
-- Blender ship builds are Opus's (R205: "I think builds in blender should come from Opus"), back on from Nov 14 evening (R253).
+- Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
+  in LOOP.md (R242, R449, R463).
 - Codex only for what no other seat can do (R234: "use it when it can only do something others can't"); GPT 6.2 Sol (2.7).
-- Kimi is no longer a seat (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth
-  continuing given the usage issues"). Its jobs go to DeepSeek (mid-size code) or an Opus worker; nothing is sent to Kimi.
+- Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
   ended by R264 the same day).
 - The API arms (opus, sonnet) run on the Max plan's monthly API credit (Ryan, Nov 12); same model family as the Board, so never
   the different-model check of Opus work (R219).
 - The Board thread may use the Fable advisor (R252: "this chat stands"; none is visible in the Project Board thread on Nov 16, so no document claims it is on); no Fable helpers (R180); not taken: Gemini 4 Hydrogen
   (R250).
-Superseded, kept so nobody follows them: "Kimi on its own subscription only, no API route (R238), through the Kimi Code CLI
-arm; it stays (R250 item 4)" (SUPERSEDED by R257); "the Kimi Code plan holds about 30 minutes of agent work per 5-hour window, so it takes
-short reviews only, never builds" (Nov 12, the OpenCode route; SUPERSEDED by R250) and "Codex is the main builder, Blender builds
-included" (Nov 14; SUPERSEDED by R253). Ids: R128, R180e, R205, R206, R219, R234, R238, R242, R250, R252, R253, R257, agents-12.
+
+Superseded, kept so nobody follows them: the Kimi Code CLI subscription route (R238, R250 item 4, superseded by R257),
+the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and Codex as main builder including Blender
+(Nov 14, superseded by R253).
+Ids: R128, R180e, R205, R206, R219, R234, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
 model by accident (Luna) and never switched to another one (Astra) without his yes; no Codex cloud tasks or cloud reviews,
@@ -298,6 +301,10 @@ review of the Gate 2 sound plan (issue 1752) hit a 64,000-token cap entirely in 
 returned an empty review. "yes, stop randomly capping and make sure thatr work gets saved" (Ryan, Nov 22 2026, 20:53 UTC).
 Set: Ryan, Nov 22 (R418).
 
+2.20 **Never combine branches with `-X ours`.** The Board resolves conflicts by hand, keeping the intended changes from
+both branches, or reruns the job from the current base. Why: automatic conflict picks can silently drop main's changes
+even when the combine succeeds. Set: Board, issue 2339 (R466 closeout).
+
 ## 3. PC and tools
 
 3.1 **The product is the Godot 4 game on Ryan's Windows PC only, and Godot (`godot/`) is the only rules source.** The browser
@@ -313,7 +320,7 @@ The balance simulator (`node sim3d.js`) plays the frozen browser rules, so it me
 nothing new until its Godot port (issue 1656) lands. Why: "RETIRE THE BROWSER JS TWIN (RULEBOOK 3.1): Approved. Land a clean
 retirement PR BEFORE coding starts on #1453 Build Variety parts (including #1652). Godot (`godot/`) is now the sole rules source
 of truth, backed by headless Godot tests." (Ryan, Nov 22 2026, 12:09 UTC, R405). It replaces Path D's keep-both rule (R312),
-under which every rules change went into both copies; at retirement both copies matched on all 289 battles and 30 campaign
+which required matching browser and Godot changes. At retirement the implementations matched on all 289 battles and 30 campaign
 runs (issue 1654). "Godot seems way better. It's very noticeable now." (R32); PC-only (Oct 24). Set: Ryan. Ids: R32, R33a,
 agents-02, R312, R405.
 
@@ -546,7 +553,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek; Kimi when its quota returns); later pull requests of the same kind get Neon and Artoo only. Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
+Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Neon and Artoo only. Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
@@ -600,11 +607,11 @@ See the [ship rules](../.claude/rules/ships.md) for build sheets, hulls, kits an
 
 ## 6. Battle look
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera, effects, damage and shields (6.1 to 6.17).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera, effects, damage and shields (6.1 to 6.18).
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.9).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10).
 
 ## 8. Battle sound
 
@@ -696,7 +703,7 @@ Battle 1's open strip", Board thread card). Id: R366. Job: issue 1393.
 
 11.8 **Retreat returns the fleet to the stop it came from; the fight stays on the map, and the 10% hull cost stays.** A
 retreat never completes the node or clears a Nemesis meeting. Why: an independent audit (Nov 21, F-05) found a round-1
-retreat skipped any non-boss fight for 10% hull and could lock out Nemesis-held service stops. Both rules copies (3.1).
+retreat skipped any non-boss fight for 10% hull and could lock out Nemesis-held service stops. This is a Godot rule (3.1).
 Set: Ryan (R381, issue 1480).
 
 11.9 **Chorus biomass pays for refits, upgrade tracks, rerolls and the late market, as credits do for other fleets.** Why:

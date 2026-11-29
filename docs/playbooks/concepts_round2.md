@@ -73,7 +73,7 @@ variations for each based on my feedback here and prior."
 A picture that breaks any line goes back to be redrawn with the broken line quoted. This list is also the reviewer's
 checklist for any model that takes the Board's seat.
 
-1. **Weapons are the game's own, counted.** Each ship shows exactly its mounts from data.js and nothing else that looks like a
+1. **Weapons are the game's own, counted.** Each ship shows exactly its weapon slots from `godot/rules/data/tables.json` and nothing else that looks like a
    gun. The arcs decide the place: F fires forward on the centre line at the bow; P and S are one battery on each flank,
    amidships, firing outward; T is a turret on the upper centre line with a clear field. Flak is one small cluster on top.
    Each mount is one large, deliberate installation with a visible base, not a row of scattered barrels.

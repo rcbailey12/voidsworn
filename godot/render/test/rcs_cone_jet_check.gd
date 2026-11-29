@@ -35,7 +35,7 @@ func _live_jet(view: SV) -> MeshInstance3D:
 	jet.top_level = true
 	view.add_child(jet)
 	view.puffs.append({"n": jet, "rcs": true, "t": 0.0, "life": 0.35,
-		"local_at": Vector3.ZERO, "local_dir": Vector3.RIGHT})
+		"nozzle": Vector3.ZERO, "out": Vector3.RIGHT})
 	return jet
 
 
@@ -157,6 +157,8 @@ func _run() -> void:
 	sv.set_process(false)
 	sv.fac = "hegemony"
 	sv.tp = TP.of("hegemony")
+	sv.hull = Node3D.new()
+	sv.add_child(sv.hull)
 	var local_at := Vector3(4.0, 0.2, 1.5)
 	var local_dir := Vector3(0.0, 0.0, 1.0)
 	var jet := SV.build_rcs_jet("hegemony", local_dir, 2.5, 0.5, 1.4, 0.9, 0.1)
@@ -170,18 +172,20 @@ func _run() -> void:
 	jet.global_position = sv.to_global(local_at)
 	jet_b.global_position = sv.to_global(Vector3(-4.0, 0.2, -1.5))
 	sv.puffs.append({"n": jet, "rcs": true, "t": 0.0, "life": 0.25, "style": "gas",
-		"local_at": local_at, "local_dir": local_dir})
+		"nozzle": local_at, "out": local_dir})
 	sv.puffs.append({"n": jet_b, "rcs": true, "t": 0.1, "life": 0.4, "style": "gas",
-		"local_at": Vector3(-4.0, 0.2, -1.5), "local_dir": Vector3(1.0, 0.0, 0.0)})
+		"nozzle": Vector3(-4.0, 0.2, -1.5), "out": Vector3.RIGHT})
 	sv.position = Vector3(10.0, 0.0, -3.0)
 	sv.rotation.y = PI * 0.5
+	sv.set_band(4.5)
+	sv.hull.basis = Basis(Vector3.RIGHT, 0.12)
 	sv._puffs_step(0.1)
 	_check(is_equal_approx(float(jet.get_instance_shader_parameter("age_u")), 0.4)
 		and is_equal_approx(float(jet_b.get_instance_shader_parameter("age_u")), 0.5),
 		"stepping advances per-puff age_u independently via instance uniforms")
-	_check(jet.global_position.is_equal_approx(sv.to_global(local_at)),
-		"cone jet stays anchored to the moving and turning hull nozzle")
-	var expected_dir := sv.global_transform.basis.orthonormalized() * local_dir
+	_check(jet.global_position.is_equal_approx(sv.hull.to_global(local_at)),
+		"cone jet stays anchored as the hull moves, turns, banks and changes bands")
+	var expected_dir := sv.hull.global_transform.basis.orthonormalized() * local_dir
 	_check((jet.get_instance_shader_parameter("jet_dir") as Vector3).is_equal_approx(expected_dir),
 		"cone jet direction rotates with the hull via instance uniform")
 	sv._puffs_step(0.35)

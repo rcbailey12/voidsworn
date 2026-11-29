@@ -323,7 +323,7 @@ from the current lore, direction first ("Direction first, then fleets"), and onl
 - **Ryan has accepted that picture.** No concept is a build reference until he does (R199 (2)).
 - **It still needs a build sheet before anything is built (R203).** Ryan: "I want to make sure that they are good enough to
   actually hand build from in blender." The sheet passes contrib/muse/design/concept_standard_2026_11/standard.md and is made by
-  an Opus worker (R205). docs/playbooks/ships.md says how.
+  the Board-assigned Blender builder (RULEBOOK 2.6). docs/playbooks/ships.md says how.
 
 | Faction | Ship | State | Reference picture | Ryan's words, and what is left |
 |---|---|---|---|---|
@@ -340,7 +340,7 @@ G16 to G18, C8, C9). A10 to A15 were drawn against the wrong reference (R196: th
 docs/ship_pipeline/concepts/C19_51.webp; Ryan meant round 1 Scrap Brick).
 
 **The method that works (use it for every later ship; each line names the ruling it comes from).**
-1. Write the ship before drawing it: its exact weapons from data.js and where each sits, its engines, its proportions, and the
+1. Write the ship before drawing it: its exact weapons from `godot/rules/data/tables.json` and where each sits, its engines, its proportions, and the
    thirteen-line gate (docs/playbooks/concepts_round2.md). Round 1 failed because no picture was told how many guns the ship has.
 2. Draw in the one concept style (R197). A picture that reads as an illustration, a toy or a cartoon fails, whatever its shape.
    Each faction keeps its own palette and character ("realistic" does not mean rusty).
@@ -352,11 +352,11 @@ docs/ship_pipeline/concepts/C19_51.webp; Ryan meant round 1 Scrap Brick).
    words.
 5. **Colour alone never sends a picture back (R204).** Colour is fixed in the build.
 6. **When image rounds cannot reach the style without breaking the shape, stop the image rounds** and send the shape through
-   the Opus build-sheet route (R204 (3), R206 (2)): a blockout locked to the liked shape, dressed in the style.
+   the Blender build-sheet route (R204 (3), R206 (2)): a blockout locked to the liked shape, dressed in the style.
 7. **The accepted picture guides the build; it is not traced (R207, R213).** Ryan: "Use it to guide, not the very final exact
-   design." And: "The concept should inform and guide but it's not a final play by play guide." The Opus builder is the
+   design." And: "The concept should inform and guide but it's not a final play by play guide." The Blender builder is the
    designer of record: it keeps the picture's identity (mass, outline from above, character, palette, where the big features
-   sit), fixes what would not work as a built object, takes guns from data.js slots as batteries that make sense, and lists
+   sit), fixes what would not work as a built object, takes guns from the Godot rules table slots as batteries that make sense, and lists
    every change with its reason on the build sheet.
 8. **Start from what was already liked (R180), and find it first (R196).** When Ryan points at a picture from memory, find it,
    show it with its name on it, and get a yes before building on it.
@@ -366,11 +366,11 @@ docs/ship_pipeline/concepts/C19_51.webp; Ryan meant round 1 Scrap Brick).
 10. Put the code name on every picture sent to Ryan (R185: "I can't tell which one is a11").
 11. The Board reviews every sheet against the gate before Ryan sees it, and says plainly which fail.
 
-Retired from this list: "Codex's built-in image tool is the tool for finals" (the Codex-drawn picks were the ones off the
-style, R197 (3); concept rounds now run through Muse's image to image, and every Blender step is Opus's, R205).
+Codex image generation makes the concept rounds, including edits to accepted references. Muse supplies written design,
+research and recommendations (R451). For Blender assignments, follow RULEBOOK 2.6.
 
 **Next.** The finished battle is Sunward against Eclipse (R180). Eclipse's flagship and cruiser are accepted; Sunward's
-flagship sheet is accepted (R254) and painted (R258). Then a fleet brief per faction (every class in data.js, each derived from the flagship's
+flagship sheet is accepted (R254) and painted (R258). Then a fleet brief per faction (every hull class in the Godot rules table, each derived from the flagship's
 grammar: what it keeps, what it drops, its weapons), pictures in the style, Ryan's yes, build sheets, then builds through
 tools/recipe (docs/playbooks/ships.md).
 
