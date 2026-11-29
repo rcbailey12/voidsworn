@@ -48,7 +48,8 @@ build and publish bats in /mnt/project-files/board/closeout_1129/pc/ have run (W
 - Three spires at 68 / 76 / 84 percent (the beauty draws four), tallest 0.64, about 70 percent of the table's 0.9 (R331).
 - Beam 1.5 at 72 percent (the concept reads nearer 1.1 wide).
 - Command slits: two, either side of the feed trunk, in the spine block's face at 58 percent.
-- Breaks: spearhead root (B-1), drive section (B-2), lengthwise along the lower band facet (B-3), the spire line as one piece (B-4).
+- Breaks: spearhead root (B-1), midships (B-5, added Nov 29), drive section (B-2), lengthwise along the lower band facet
+  from B-1 back to B-5 (B-3), the spire line as one piece (B-4).
 
 ## Evidence (cloud, Nov 24 2026, rev 2)
 
@@ -73,3 +74,14 @@ Stage labels: the pictures above are rev 2 "paint proof". "Installed in game" ne
 4. `CAP4_AFTER.bat`: the same shots after the publish and a before and after sheet per hull.
 
 Spires: tallest 0.64, under Ryan's 0.65 Warden spire rule (R331 scale).
+
+### Nov 29 fix: the death seam (PC run 1, W2 at fab0737e)
+
+The first PC build passed all seven stages and failed the death seam check: 21 of 9063 inside triangles outside their
+piece's hull. The cloud check at fab0737e gives the same 21. Cause: the game breaks a big kill into three pieces on two
+authored joints inside 15 to 85 percent of the length (fx_death.gd `_breakup_joints`). S9O had only B-1 there (B-2 sits
+at 88 percent from the bow), so the game added a plain joint of its own at about 69 percent, with no seam path. That joint cut the
+new Interior Kit V2 deck frame under the main deck (in_v2_deck_main_frame, from the main merge) so that the frame stayed
+on the aft piece while the plating over it went forward. Fix in the sheet: an authored midships break B-5 at x -0.2
+(53 percent), clear of every machine. B-3 now runs from B-1 back to B-5, because the contract keeps a long seam inside
+one compartment. Cloud check at the new head: every step passes, death seam inside_outside_hull=0 of 8943.

@@ -40,6 +40,8 @@ WIDTHS = (0.62, 0.84, 0.6)   # deck, chine and sole half-widths as shares of the
 PZ = -0.02             # the spearhead's point: mid height, a blade, never a stem
 SHELL = 0.06           # hull thickness (the modules' inward shell)
 B1, B2 = 1.3, -2.5     # the transverse breaks: the spearhead root (30 percent) and the drive section
+B5 = -0.2             # midships (Nov 29, PC run 1): the crew section from the reactor section, inside the game's breakup
+                      # window (15 to 85 percent of the length), so a three-piece death breaks on two authored joints
 PEEL = -0.14           # B-3: the lengthwise break along the lower band facet
 # The loft's stations aft to bow: (x, half beam, deck z). Widest 1.5 at 72 percent (x -1.43), as designs.md asks; the flanks
 # run nearly parallel from the shoulders aft, as the concept's top view draws them.
@@ -503,8 +505,10 @@ def _insides(K):
                  path=[(B1, reach), (B1, 0.4), (1.34, 0.15), (1.26, -0.1), (1.33, -0.35), (B1, -reach)])
     K.break_line('B-2', B2, 'the drive section tears from the reactor section, behind the spire line',
                  path=[(B2, reach), (-2.47, 0.4), (-2.53, 0.12), (-2.48, -0.15), (-2.54, -0.4), (B2, -reach)])
-    K.break_line('B-3', 0.0, 'lengthwise along the band: the belly tears away below the galleries',
-                 path=[(1.15, PEEL), (0.4, PEEL + 0.01), (-0.5, PEEL - 0.01), (-1.4, PEEL + 0.008), (-2.3, PEEL)], kind='long')
+    K.break_line('B-5', B5, 'the reactor section tears from the crew section midships, behind the galleries and ahead of the flak tubs and the spine block',
+                 path=[(B5, reach), (B5, 0.45), (-0.16, 0.18), (-0.24, -0.08), (-0.17, -0.38), (B5, -reach)])
+    K.break_line('B-3', 0.0, 'lengthwise along the band: the belly tears away below the galleries, from the spearhead root back to the midships break',
+                 path=[(1.15, PEEL), (0.7, PEEL + 0.01), (0.3, PEEL - 0.01), (-0.15, PEEL)], kind='long')
     K.break_line('B-4', -1.6, 'the spire line snaps off as one piece, the spine block tearing along its root',
                  path=[(SPINE_X[0] - 0.02, SPINE_TOP - 0.1), (-1.1, SPINE_TOP - 0.11), (-1.8, SPINE_TOP - 0.1), (SPINE_X[1] + 0.02, SPINE_TOP - 0.11)], kind='long')
     K.inside.append(dict(kind='note', name='insides', note='Full interiors (R215), hidden until a piece breaks: iron decks, ember-lit galleries, frames, the repeater magazine, the reactor. Sunward breaks lengthwise along the band and the spire line snaps off as one piece (factions.md).'))
@@ -536,7 +540,7 @@ def _changes(K):
              'the concept\'s grilles round the spire base and the brief\'s 1888 methods; the concept shows no underside, so the belly trunk is designed here')
     K.change('Two bells 0.55 across at offsets 0.4 on riveted drums, glowing ember, no flame plume',
              'designs.md table; in game the bells glow ember and the game draws the plume (ships.md 0.2 (5))')
-    K.change('The breaks: the spearhead root (B-1, 30 percent), the drive section (B-2), a lengthwise tear along the lower band facet (B-3) and the spire line as one piece (B-4)',
+    K.change('The breaks: the spearhead root (B-1, 30 percent), midships (B-5, 53 percent), the drive section (B-2), a lengthwise tear along the lower band facet (B-3) and the spire line as one piece (B-4)',
              'designs.md "Breaks: lengthwise along the band; spire line snaps as one piece"; the transverse breaks keep each long seam inside one compartment')
     K.change('Attitude thrusters, deck hatches, a hoist head, boarding doors, ember gallery slits, aft louvres and frost running points added',
              'a ship in space needs thrusters, access and boarding points; every part has a job (R221)')
