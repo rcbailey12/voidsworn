@@ -84,12 +84,37 @@ const beat = t.STORY_BEAT3.chorus;
 for (const [i, line] of beat.lines.entries()) {
   add('STORY_BEAT3.chorus.lines.' + i, line.replace(/^(Memory|Hunger|The Swarm):\s*/, ''));
 }
+for (const [i, line] of (beat.lines_if?.lines || []).entries()) {
+  add('STORY_BEAT3.chorus.lines_if.' + i, line.replace(/^(Memory|Hunger|The Swarm):\s*/, ''));
+}
 for (const [i, option] of beat.o.entries()) {
   add('STORY_BEAT3.chorus.o.' + i + '.t', option.t);
   add('STORY_BEAT3.chorus.o.' + i + '.tx', option.tx);
 }
 for (const key of ['t', 'debrief', 'learning', 'spotlights']) pool('STORY_BEAT3.chorus.' + key, beat[key]);
 add('WIN_TITLE.chorus', t.WIN_TITLE.chorus);
+// PR 2020 review (Neon, Nov 29 2026): the run ending and the beat 1 and 2 arc cards are Chorus copy too.
+for (const [key, value] of Object.entries(t.RUN_ENDING.chorus)) {
+  if (key !== 'paths') add('RUN_ENDING.chorus.' + key, value);
+}
+for (const [i, row] of (t.RUN_ENDING.chorus.paths || []).entries()) {
+  for (const key of ['win', 'loss']) if (row[key] !== undefined) add('RUN_ENDING.chorus.paths.' + i + '.' + key, row[key]);
+}
+const arc = story('arcs/chorus');
+for (const key of ['charge', 'prior_loss', 'prior_win']) if (arc[key]) add('arcs.chorus.' + key, arc[key]);
+for (const [n, beat] of Object.entries(arc.beats)) {
+  for (const [v, card] of Object.entries(beat)) {
+    const id = 'arcs.chorus.beats.' + n + '.' + v;
+    for (const [i, part] of card.text.entries()) {
+      const text = typeof part === 'string' ? part : part.t;
+      if (text !== '{rival_line}') add(id + '.text.' + i, text);
+    }
+    if (card.skim) add(id + '.skim', card.skim);
+    for (const option of card.options) {
+      for (const key of ['l', 's', 'out']) add(id + '.' + option.k + '.' + key, option[key]);
+    }
+  }
+}
 
 // These lines live beside the UI or campaign action that displays them. Read the
 // literals there and count each interpolated name as one author-written word.

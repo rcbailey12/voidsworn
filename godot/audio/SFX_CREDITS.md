@@ -109,3 +109,11 @@ Prompts: `contrib/opus/sound/elevenlabs_pilot_v2.json`; picks: `contrib/opus/pla
 
 Gate 3 (Nov 24 to 25 2026 UTC) uses the same paid-account commercial SFX terms. The Wave F, F2 and F3 takes and two Wave A extras are listed
 in `contrib/opus/sound/keepers_gate3.json`. The routing and any moments held for review are in `wiring_gate3.json` there.
+
+Acid Thorns (issue 1877, picks Nov 29 2026):
+
+| Clip set | Source | Beat |
+| --- | --- | --- |
+| wep_chorus_thorn | ElevenLabs wave T, take 3 | Fire |
+| imp_chorus_thorn | ElevenLabs wave T, take 3 | Bite |
+| imp_chorus_thorn_crumble | ElevenLabs wave T, take 3 | Crumble |
