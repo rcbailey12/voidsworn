@@ -796,6 +796,7 @@ static func _has_station(v: Dictionary) -> bool:
 
 
 func _begin(a) -> void:
+	var replacing := api != null
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
 	_clear_comms()
 	_threat_inputs.clear()
@@ -869,6 +870,11 @@ func _begin(a) -> void:
 	boss_fight = _api_battle_kind() == "boss"
 	finale_fight = _api_battle_finale()
 	ended = false
+	if replacing:
+		busy = false   # The old runner no longer owns this flag once its generation changes.
+		skip = false
+		burns_live = 0
+		move_aim.clear()
 	_rules_halt_shown = false
 	board.set_process_unhandled_input(true)
 	result = {}
@@ -1771,7 +1777,7 @@ func _runner() -> void:
 		if _show_rules_halt():
 			busy = false
 			return
-		while hold and not _rules_halt_shown and is_inside_tree():
+		while hold and not _rules_halt_shown and not _stale(g):
 			await get_tree().process_frame
 		if _stale(g):
 			return
@@ -2179,6 +2185,7 @@ var _deaths_left := 0         # issue 1238: death events still to play in this b
 
 
 func _play_batch(bt: Dictionary) -> void:
+	var gen := _gen
 	var evs: Array = bt["events"]
 	_view_cause = view_causes(evs)
 	var enemy := false
@@ -2218,6 +2225,8 @@ func _play_batch(bt: Dictionary) -> void:
 			continue
 		if e["t"] == "activation" and str(e.get("side", "")) == "player" and _is_wing(e["unit"]) and not args.has("wings-apart"):
 			await _wings_together(evs, i, pre)
+			if _stale(gen):
+				return
 		if e["t"] == "fire":
 			var j := volley_end(evs, i)
 			var grp: Array = evs.slice(i + 1, j)
@@ -2231,6 +2240,8 @@ func _play_batch(bt: Dictionary) -> void:
 			for g in grp:
 				_voice_event(g)
 			await _play_fire(e, grp)
+			if _stale(gen):
+				return
 			_tip_completed(e)
 			if enemy:
 				pace_kind["fire"] = float(pace_kind.get("fire", 0.0)) + game_t - tf
@@ -2253,9 +2264,13 @@ func _play_batch(bt: Dictionary) -> void:
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
 		await _play_event(e, bt["view"], breaking_hit)
+		if _stale(gen):
+			return
 		_tip_completed(e)
 		if e["t"] == "round" and not arrivals.is_empty():
 			await _arrive(arrivals)
+			if _stale(gen):
+				return
 			arrivals = []
 		if enemy:
 			pace_kind[str(e["t"])] = float(pace_kind.get(str(e["t"]), 0.0)) + game_t - te
@@ -2265,12 +2280,16 @@ func _play_batch(bt: Dictionary) -> void:
 		i += 1
 	if not arrivals.is_empty():
 		await _arrive(arrivals)
+		if _stale(gen):
+			return
 	if not bot and not showcase and not _flag_hull_warned:
 		_flag_hull_warned = _flagship_hull_alarm(bt["view"])
 	if enemy:
 		tip_enemy_done = true
 		var ta := game_t
 		await wait(float(PACE["aiEnd"]))
+		if _stale(gen):
+			return
 		pace_kind["aiEnd"] = float(pace_kind.get("aiEnd", 0.0)) + game_t - ta
 		_end_enemy_follow()
 		hud.set_chip("")
@@ -2465,6 +2484,7 @@ func _merge_nemesis_opening(lines: Array) -> bool:
 
 
 func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void:
+	var gen := _gen
 	_voice_event(e)
 	match e["t"]:
 		"adaptation":
@@ -2522,13 +2542,18 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if sv != null:
 				var dst: Vector3 = board.hex_world(int(e["to"]["q"]), int(e["to"]["r"]))
 				sfx.play("phase", {"pos": sv.visual_position()})
-				var at: float = gfx.fold(id, speed, func blink_snap() -> void: sv.position = dst) if gfx != null else -1.0
+				var transfer := func blink_snap() -> void:
+					if not _stale(gen) and is_instance_valid(sv):
+						sv.position = dst
+				var at: float = gfx.fold(id, speed, transfer) if gfx != null else -1.0
 				if at >= 0.0:
 					await _await_fx(at)
 				else:
 					var c := FLOOK.engine(str(VU.get(id, {}).get("fac", "ithar")))
 					_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
 					await wait(250.0)
+					if _stale(gen):
+						return
 					if is_instance_valid(sv):
 						sv.position = dst
 						_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
@@ -2560,6 +2585,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			reach_map.clear()
 		"pulled":
 			await _play_move(e["unit"], [{"q": e["to"]["q"], "r": e["to"]["r"], "f": VU[e["unit"]]["facing"] if VU.has(e["unit"]) else 0}], false)
+			if _stale(gen):
+				return
 			_float(e["unit"], "Pulled in", Color("#c79bff"))
 		"hit":
 			_apply_hit(e)
@@ -2622,6 +2649,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				else:
 					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, Color(1, 0.8, 0.5), 0.5)
 					await wait(850.0)
+					if _stale(gen):
+						return
 					_flash(p, 60.0, Color(1, 0.7, 0.4), 0.8)
 				sfx.boom(1.0, p)
 			elif gfx != null:
@@ -2638,6 +2667,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			await wait(200.0)
 		"ram":
 			await _play_move(e["unit"], e["path"], true)
+			if _stale(gen):
+				return
 			sfx.play("evt_ram_impact", {"pos": _pos(e["target"]), "gain": 0.8})
 			# issue 1524 (fx/API.md 11): the approved ram look: the crumple on the target's struck section, a smaller one on
 			# the rammer's bow, the biggest shove and the zoom punch. The generic pop stays only when the fx layer drew nothing.
@@ -2681,6 +2712,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				bsv.elev_target = clampf(float(btv.hull_lift) + float(btv.band_y) - float(bsv.hull_lift) - float(bsv.band_y), -9.0, 9.0)
 				if absf(float(bsv.elev_target)) > 0.2:
 					await wait(450.0)
+					if _stale(gen):
+						return
 			# the grapple sounds on the breach's frame, after any height trim (issue 1582: hulls now sit at their bands)
 			sfx.play("board_grapple", {"pos": _pos(e["target"]), "variant": str(VU.get(e["unit"], {}).get("fac", ""))})
 			if gfx != null and gfx.has_method("board"):
@@ -2689,6 +2722,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				_flash(_pos(e["target"]) + Vector3(0, 2, 0), 14.0, Color(1, 0.8, 0.5), 0.5)
 			# issue 1547: hold on the breach long enough to read it before the next event (the enemy turn)
 			await wait(float(gfx.board_hold_ms()) if boarded > 0.0 and gfx.has_method("board_hold_ms") else 600.0)
+			if _stale(gen):
+				return
 			if bsv != null and is_instance_valid(bsv):
 				bsv.elev_target = 0.0
 		"command_warning":
@@ -2723,6 +2758,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"death":
 			_comms_kill(e, batch_view)
 			await _play_death(e, batch_view)
+			if _stale(gen):
+				return
 			if wrecked.has(e["unit"]):
 				_lay_wreck(e["unit"])
 		"fled":
@@ -2859,6 +2896,7 @@ func _command(id: String) -> Dictionary:
 
 # a burn along a path (fx3d.js animPath timing, with the B2 PACE.move factor)
 func _play_move(id, path: Array, charge: bool) -> void:
+	var gen := _gen
 	var sv = views.get(id)
 	if sv == null or path.is_empty():
 		return
@@ -2964,7 +3002,7 @@ func _play_move(id, path: Array, charge: bool) -> void:
 			xf_end = par.global_transform * xf_end
 		aim_need = float(gfx.pre_aim(str(id), str(pa["target"]), xf_end, int(pa["slot"]), str(pa["wid"]), int(pa["n"]), false))
 		aim_at = _pre_aim_at(sv)
-	while is_instance_valid(sv) and sv.burning() and not sv.dead:   # issue 1559 item 8: Fight again frees the old ships mid-move
+	while not _stale(gen) and is_instance_valid(sv) and sv.burning() and not sv.dead:
 		# seconds left in the move as it plays now (a hurried move runs faster)
 		var left := (1.0 - float(sv.gl_p)) * float(sv.path_dur) * float(sv.speed_k)
 		if not aimed and (float(sv.gl_p) >= aim_at or left <= aim_need + 0.25):
@@ -2984,8 +3022,8 @@ func _play_move(id, path: Array, charge: bool) -> void:
 			await _snap("f")
 		else:
 			await get_tree().process_frame
-	if not is_instance_valid(sv):
-		return   # a new battle owns the board and the counters now
+	if _stale(gen) or not is_instance_valid(sv):
+		return
 	sfx.stop_tag("engine_%s" % str(id), false)
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
@@ -4122,6 +4160,7 @@ func view_cause(cause: String, id: String) -> String:
 
 
 func _play_death(e: Dictionary, batch_view := {}) -> void:
+	var gen := _gen
 	var id = e["unit"]
 	var sv = views.get(id)
 	_deaths_left = maxi(_deaths_left - 1, 0)
@@ -4178,7 +4217,7 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 			hold = maxf(hold, t * 0.6 * minf(pk, floor_k))
 		await get_tree().create_timer(hold).timeout
 		# issue 521: the next event waits while a kill cut-in still holds (a key or a click lets it go)
-		while kill_hold_until > 0.0 and game_t < kill_hold_until and not ended:
+		while not _stale(gen) and kill_hold_until > 0.0 and game_t < kill_hold_until and not ended:
 			await get_tree().process_frame
 		return
 	if cined:
@@ -4195,7 +4234,7 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 	_retire_dead_plate(str(id), sv)
 	var dk := _enemy_pace_k() if not friend else 1.0
 	await wait((0.68 if not sq else 0.25) * 1000.0 * maxf(0.4, dk))
-	if is_instance_valid(sv) and sv.dead and not wrecked.has(id):
+	if not _stale(gen) and is_instance_valid(sv) and sv.dead and not wrecked.has(id):
 		_park_dead_view(sv)
 
 
@@ -6470,6 +6509,7 @@ func _is_wing(id) -> bool:
 
 
 func _wings_together(evs: Array, i: int, pre: Dictionary) -> void:
+	var gen := _gen
 	var picks: Array = []
 	var seen := {}
 	var j := i
@@ -6494,6 +6534,8 @@ func _wings_together(evs: Array, i: int, pre: Dictionary) -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 12000:
 		await get_tree().process_frame
+		if _stale(gen):
+			return
 		var any := false
 		for id in ids:
 			var sv = views.get(id)
@@ -6545,6 +6587,7 @@ func _enemy_actor_info(id: String) -> Dictionary:
 
 # F1: reinforcements arrive through a rift, with a banner, names and a camera nudge.
 func _arrive(list: Array) -> void:
+	var gen := _gen
 	for u in list:
 		_make_view(u)
 		arrived[str(u["id"])] = int(V.get("round", 0))
@@ -6573,6 +6616,8 @@ func _arrive(list: Array) -> void:
 	var keep := {"t": cam.t}
 	cam.glide(c, 1.0)
 	await get_tree().create_timer(1.6).timeout
+	if _stale(gen):
+		return
 	if follow or mine.is_empty():
 		cam.glide(keep["t"], 0.9)
 
@@ -6980,7 +7025,8 @@ func _on_action(name: String, arg) -> void:
 			_play_log_out("quit")
 			_finish(result)
 		"save_quit", "save_quit_older":
-			if ended or not round_save_cb.is_valid():
+			# The victory beat sets ended before its card, but the battle can still leave from the menu.
+			if retiring or not round_save_cb.is_valid():
 				return
 			# Save and quit is offered only while this round's save is on disk (a failed write offers the older start instead,
 			# by name), so leaving never promises more than Continue will load; the host still tries to write a newer round

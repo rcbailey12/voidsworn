@@ -54,6 +54,16 @@ func _run() -> void:
 			and profile.get_file() == "profile" and data.begins_with(profile + "/")
 	if not safe:
 		printerr("Refusing to test outside an isolated onboarding profile: " + data); quit(2); return
+	var opts_fixture := '{ "tips": { "start": true, "turns": true }, "speed": 0.45 }'
+	var fixture := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string(opts_fixture)
+	fixture.close()
+	Teaching.save_opts({})
+	check(FileAccess.get_file_as_string(Teaching.OPTS) == opts_fixture, "an unchanged options save leaves the original bytes alone")
+	fixture = FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string('{"tipsOff":true}')
+	fixture.close()
+	check(not Teaching.is_off() and Teaching.load_opts().get("speed") == 0.45, "options reads use the in-process snapshot")
 	Teaching.save_opts({"speed": 0.45, "tipsOff": false, "extra": "preserved", "tips": {"threat": true}})
 	Teaching.set_off(true)
 	var o := Teaching.load_opts()
@@ -188,8 +198,6 @@ func _run() -> void:
 	c.saveTeachingHistory()
 	check(c.SAVED_RUN.pos == "before" and c.SAVED_RUN.curNode == null and c.SAVED_RUN.teachingBattles.size() == 5, "saving teaching history preserves the pre-battle reload checkpoint")
 	var t = Teaching.new(); root.add_child(t); t.bind(c)
-	# Start with clean teaching history, retaining the same isolated profile.
-	var f := FileAccess.open(Teaching.OPTS, FileAccess.WRITE); f.store_string('{"speed":0.45,"tipsOff":false,"tips":{}}'); f.close()
 	t.open_screen("map|1", ["c_map", "c_clock"])
 	check(t.current == "c_map", "first map opens one card")
 	t._action("tip_ok", "c_map")
@@ -204,11 +212,10 @@ func _run() -> void:
 	check(t.current == "", "shared off flag suppresses campaign cards")
 	t.toggle(); t.open_screen("shipyard|2", ["c_shipyard"])
 	check(t.current == "c_shipyard", "campaign map switch re-enables cards")
-	t._action("tip_ok", "c_shipyard")
+	t._dismiss("screen_left", false) # Leave this card eligible for the real shipyard fixture below.
 	check(c.tel_log.any(func(e): return e.ev == "teaching_tip" and e.k == "dismiss"), "campaign card events reach existing telemetry")
 	t.queue_free(); await process_frame
-	var f2 := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
-	f2.store_string('{"tipsOff":false,"tips":{"c_map":true,"c_clock":true,"c_tree":true}}'); f2.close()
+	Teaching.save_opts({"tipsOff": false, "tips": {"c_tree": true}})
 	c.META = c.defaultMeta(); c.newRun("vex", "voidsworn")
 	root.size = Vector2i(1920, 1080)
 	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false); ui.use_3d_map = false
