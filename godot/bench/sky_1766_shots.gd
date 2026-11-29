@@ -60,7 +60,7 @@ func _case(name: String) -> bool:
 		still.convert(Image.FORMAT_RGBA8)
 		still.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_LANCZOS)
 		var path := out.path_join("sky1766_%s_c%d.png" % [name, int(cam)])
-		if Stamp.save_png(still, path, Stamp.capture_stage(), true) != OK:
+		if preload("res://tools/picture_provenance.gd").save_png(still, path, Stamp.capture_stage(), true) != OK:
 			return _fail("could not save " + path)
 		print("[sky1766] saved ", path)
 	await _drop_battle()
@@ -90,7 +90,7 @@ func _pair_dirs(old_dir: String, new_dir: String) -> bool:
 			for i in 2:
 				sheet.blit_rect(halves[i], Rect2i(Vector2i.ZERO, halves[i].get_size()), Vector2i(i * 640, 0))
 			var path := out.path_join("sky1766_pair_%s_c%d.png" % [name, int(cam)])
-			if sheet.save_png(path) != OK:
+			if preload("res://tools/picture_provenance.gd").save_png(sheet, path, Stamp.capture_stage(), true) != OK:
 				ok = _fail("could not save " + path)
 			else:
 				print("[sky1766] pair ", path)
