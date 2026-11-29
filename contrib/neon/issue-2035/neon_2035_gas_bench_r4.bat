@@ -7,9 +7,12 @@ setlocal EnableExtensions
 set "JOB=neon2035gas5"
 set "LABEL=2035"
 set "TOOLS=godot pil"
+rem Artoo (Nov 28, 0d05c1d8): no default pin. The Board passes the reviewed PR head; an old default measured the wrong
+rem revision and its helper had no --check-gate. PIN_OLD is main at the opus/issue-2035 integration (Nov 29).
 set "PIN_NEW=%~1"
-if not defined PIN_NEW set "PIN_NEW=52973ee1bf8a6c6ef10af142b301eedb9856ac1d"
-set "PIN_OLD=4a6c1c18b2b1a84991ac48bf9cceb97220179faa"
+if not defined PIN_NEW (echo Usage: neon_2035_gas_bench_r4.bat REVIEWED_40_CHARACTER_SHA & exit /b 2)
+echo %PIN_NEW%| findstr /r /x "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]" > nul || (echo FAILED: PIN_NEW must be a full 40-character commit & exit /b 2)
+set "PIN_OLD=63feb8fb6149ca3dc85c6535f78ac5348e673df0"
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 
@@ -58,6 +61,7 @@ if /i "%ARM%"=="new" (
   copy /y "%OJ_REPO%\godot\world\nebula_bench.gd" "%T2035%\" > nul
   copy /y "%OJ_REPO%\godot\world\nebula_bench_2035.tscn" "%T2035%\" > nul
   copy /y "%OJ_REPO%\contrib\neon\issue-2035\make_sheets_2035.py" "%T2035%\" > nul
+  findstr /c:"--check-gate" "%T2035%\make_sheets_2035.py" > nul || (call "%JW%" fail "the pinned helper has no --check-gate: pin the reviewed head" & exit /b 1)
 ) else (
   copy /y "%T2035%\gas_2035_capture.gd" "%OJ_REPO%\godot\world\" > nul
   copy /y "%T2035%\gas_2035_capture.tscn" "%OJ_REPO%\godot\world\" > nul
