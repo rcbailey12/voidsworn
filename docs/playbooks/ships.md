@@ -537,6 +537,10 @@ hard points.
 - Stage 4: the audit lists nothing: no part floats or is sunk, no machine crosses a break line (R226; structure may), no gun
   aims backward or into the ship. audit_selftest.py proves the audit can fail. Transverse seams are required, the longitudinal seam is optional.
   A sheet ship first passes sheet_contract_selftest.py (the sheet's data reached the recipe unchanged but for units).
+- The death seam check (godot/fx/test/death_seam_check.gd, RULEBOOK 5.17) kills a written ship as its own data.js class and
+  faction, the way a battle kills it (issue 1422, Nov 29 2026). It used to kill every glb as a corsair Battle-barge, a
+  three-piece breakup that a frigate never gets, and failed E13 (104 triangles) and S9O (21) on a cut the game never makes.
+  The A16 fixture keeps the Battle-barge as the hard case.
 - Stage 7: check_export.py passes: every weapon slot in the ship's data.js list has a hard point, every hard point is on the
   mesh (an engine point at the centre of an open bell passes by its bell: rim, throat and clear exhaust), every turret rests
   inside its own arc, and the breach anchors meet their contract. An install refreshes the game's ship cache and reads the
