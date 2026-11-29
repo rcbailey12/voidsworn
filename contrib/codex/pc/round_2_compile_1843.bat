@@ -5,8 +5,8 @@ setlocal EnableExtensions
 set "PIN_NEW=%~1"
 if not defined PIN_NEW (echo Usage: round_2_compile_1843.bat REVIEWED_SHA & exit /b 2)
 if not "%~2"=="" (echo FAILED: the main control pin is fixed in this job & exit /b 2)
-rem Main parent of the run 5 integration, with the same load path and no warm outline.
-set "PIN_CONTROL=4a6c1c18b2b1a84991ac48bf9cceb97220179faa"
+rem Main at the opus/issue-1843 integration (Nov 29), with the same load path and no warm outline.
+set "PIN_CONTROL=63feb8fb6149ca3dc85c6535f78ac5348e673df0"
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "OJ_NEED_HULLS=V14_23 V15_37 V16_37 C13s_23 C14s_23 C15s_23 I14_23"
