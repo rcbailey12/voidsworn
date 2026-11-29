@@ -445,7 +445,11 @@ open during the fight is the first choice for the line that opens.
 - **Pieces still dying (4).** Inside lights flicker out, air vents from open rooms, cut conduits spark, then everything cools
   to dark scars. Driven by the exported room boxes, so only pieces with rooms vent. Not on melt deaths (R398: no vapour).
 - **Secondary blasts from real systems (5).** A piece holding a magazine or reactor room may cook off a beat later; big and
-  core kills raise the odds. PR 2326's seeded cook-off is the stopgap; later its sites come from room boxes, not hit rays.
+  core kills raise the odds. **The cook-off redo lives here now** (Ryan, Nov 29 2026 17:54 UTC: "Drop since cook offs are
+  being redone, just wrap it into that"). The standalone cook-off tuning is dropped; 2337 run 2 keeps only a small pose fix so
+  today's blasts stay on a tilting ship. Cook-off sites come from the exported room boxes, not hit rays, one cook-off per
+  tagged source, on the same staged schedule as the pre-break chain so no magazine blows twice (Astra), proved in the
+  11.6 three-kill overlap.
   Every blast stays inside RULEBOOK 6.2's three big flashes a second, counted across simultaneous deaths.
 - **Faction break style (6).** Where it breaks follows the faction rule (11.2 item 3); the faction matter follows R367:
   Glasswright pearl panes with colour only at the seams (R431), no fire; Chorus flesh strands and snapping bone, no metal;
