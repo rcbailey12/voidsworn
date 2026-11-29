@@ -116,6 +116,10 @@ func walk(c, fac: String, a: String, b: String) -> void:
 	for f in flags:
 		for phrase in NEVER.get(f, []):
 			check(not body.contains(phrase), label + ": no line about a choice not made (" + phrase + ")")
+	if fac == "chorus":   # Neon story pass, Nov 29 2026: no Memory voice and no two-throat choice once Hunger silenced Memory
+		var silenced: bool = flags.has("ch_hunger")
+		check(body.contains("Memory: \"") != silenced, label + ": Memory speaks only while it lives")
+		check(body.contains("Two throats") != silenced, label + ": the two-throat choice only while Memory lives")
 	if fac == "hegemony":
 		var names: Dictionary = card["o"][0]
 		check(str(names["s"]).contains("M-14") == (a == "hg_offbook"), label + ": the M-14 list is read only with the black box")

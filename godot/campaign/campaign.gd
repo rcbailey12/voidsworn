@@ -3479,7 +3479,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			RUN["credits"] = float(RUN["credits"]) + float(z0(r.get("cost"))); out.append("You don’t have the command points to add this ship. Your credits are returned.")
+			RUN["credits"] = float(RUN["credits"]) + float(z0(r.get("cost"))); out.append("You don’t have the command points to add this ship." + (" Your credits are returned." if float(z0(r.get("cost"))) > 0 else ""))
 	var upgraded_uid = null   # R1 (TXT-2, Codex PR #1): the shipwright's repair goes to the next most damaged ship, not back to the one he upgraded
 	if jt(r.get("upgradeOne")):
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
@@ -3679,12 +3679,16 @@ func beat3Card() -> Dictionary:
 	var row: Dictionary = TB.STORY_BEAT3[RUN["fac"]]
 	if RUN.get("flags", {}).has(row["id"]): return {}
 	var ev = row.duplicate(true)
-	ev.erase("legacy_o"); ev.erase("callbacks")
+	ev.erase("legacy_o"); ev.erase("callbacks"); ev.erase("lines_if")
 	ev["arc"] = true; ev["beat"] = 3
 	var text = []
 	for cb in row.get("callbacks", []):
 		if text.size() < BEAT3_CALLBACKS and beat3Cond(cb.get("if")): text.append(cb["t"])
-	text.append_array(row["lines"])
+	# Neon story pass, Nov 29 2026: a row may hold lines_if {if, lines}; when its condition holds, those spoken lines replace
+	# the row's lines (the Chorus card when Hunger silenced Memory has no Memory voice and no two-throat choice).
+	var spoken = row["lines"]
+	if row.get("lines_if") is Dictionary and beat3Cond(row["lines_if"].get("if")): spoken = row["lines_if"]["lines"]
+	text.append_array(spoken)
 	text.append(row["spotlights"].get(RUN["admiral"], ""))
 	ev["b"] = "\n\n".join(PackedStringArray(text.filter(func(t): return str(t) != "").map(func(t): return beat3Text(t))))
 	ev["o"] = []; ev["outs"] = {}; ev["labels"] = {}
