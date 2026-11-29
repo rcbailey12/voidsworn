@@ -64,7 +64,12 @@ func _init() -> void:
 		["R466: a raider spreads two slips along a six-hex course", c_r466_raider],
 		["R466: a frigate takes the equal-cost route around an allied dreadnought", c_r466_ally],
 		["R466: an allied hex still counts if another route reaches it with a pivot", c_r466_ally_pivot],
+		["R466: two 60-degree bends beat one 120-degree bend at equal cost", c_r466_bend_angle],
+		["R466: a longer flight around an ally still counts as the shortest move", c_r466_move_count],
 		["R466: All Scars still distinguishes routes that pass different enemies", c_r466_scars],
+		["R466: the flight preserves Standard Forward eligibility", c_r466_standard_forward],
+		["R466: Mirror Aside keeps the used and unused dive states distinct", c_r466_mirror_aside],
+		["R466: squadron routes straighten and avoid allied ships", c_r466_squadron],
 		["18 (Godot): the volley preview never reads a miss as a routed hit", c_18_preview_route],
 		["18 (Godot): the torpedo preview adds a Nemesis torpedo weakness", c_18_preview_nem],
 	]
@@ -231,7 +236,7 @@ func c_18_stale_cost() -> Array:
 	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
 	api.phase = "player"; u["mp"] = 4; u["activated"] = false
 	var real = null
-	for s in R.computeReach(u, true).states:
+	for s in api.reach(u.id):
 		if float(s.cost) == 1.0 and int(s.t) == 0 and not (int(s.q) == int(u["q"]) and int(s.r) == int(u["r"])): real = s; break
 	if real == null: return [false, "no one-step state"]
 	var st = real.duplicate(true); st["cost"] = 3
@@ -288,6 +293,49 @@ func c_r466_ally_pivot() -> Array:
 	for step in st.path:
 		if not step.get("rot", false) and step.q == ally.q and step.r == ally.r: entered = true
 	return [st.cost == 6 and not entered, "cost " + str(st.cost) + ", entered the allied hex " + str(entered)]
+func _r466_travel(path: Array) -> Array[Vector2i]:
+	var travel: Array[Vector2i] = []
+	for p in path:
+		if not p.get("rot", false): travel.append(Vector2i(int(p.q), int(p.r)))
+	return travel
+func _r466_picket_state(u: Dictionary) -> Dictionary:
+	for st in api.reach(u.id):
+		if st.q == 10 and st.r == 8 and st.f == 3 and st.t == 1: return st
+	return {}
+func _r466_picket() -> Dictionary:
+	var u: Dictionary = P[0]
+	u.q = 8; u.r = 10; u.facing = 4; u.mp = 5; u.turnsLeft = 1; u.activated = false
+	api.phase = "player"
+	return u
+func c_r466_bend_angle() -> Array:
+	# Vorn: both detours cross the ally (9,8). The other cost-5 route
+	# travels (8,9), (8,8), pivots, then reverses through (9,8), (10,8).
+	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	var u := _r466_picket()
+	P[1].q = 9; P[1].r = 8
+	E[0].q = 9; E[0].r = 9
+	var st := _r466_picket_state(u)
+	if st.is_empty(): return [false, "cost-5 detour missing"]
+	var travel := _r466_travel(st.path)
+	return [st.cost == 5 and travel == [Vector2i(8, 9), Vector2i(9, 8), Vector2i(10, 8)], str(travel)]
+func c_r466_move_count() -> Array:
+	# Sable: the straight two-hex slip crosses an ally. Flying the cost-5
+	# three-hex curve must not grant the third hex of evasion.
+	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	var u := _r466_picket()
+	P[1].q = 9; P[1].r = 9
+	var st := _r466_picket_state(u)
+	if st.is_empty(): return [false, "cost-5 detour missing"]
+	var travel := _r466_travel(st.path)
+	var viewed = R.stateView(u, st).hexMoved
+	R.events.clear()
+	var moved: bool = api.move(u.id, st)
+	var flew := false
+	for ev in R.events:
+		if ev.t == "move" and ev.unit == u.id: flew = ev.path == st.path
+	var ok: bool = st.cost == 5 and travel == [Vector2i(8, 9), Vector2i(9, 8), Vector2i(10, 8)]
+	ok = ok and moved and flew and viewed == 2 and u.hexMoved == 2 and u.mp == 0 and u.facing == 3
+	return [ok, "flown %s, counted %s in preview and %s on commit" % [travel, viewed, u.hexMoved]]
 func c_r466_scars() -> Array:
 	fresh(["c_raider"], "hegemony", ["h_picket"], "corsair")
 	var u: Dictionary = P[0]; u["mp"] = 2
@@ -301,6 +349,76 @@ func c_r466_scars() -> Array:
 	var bonus := _r466_state(u, int(u.q) + 3, int(u.r))
 	var ok: bool = passed.has([]) and passed.has([E[0].id]) and not bonus.is_empty() and bonus.cost == 3
 	return [ok, "passed-enemy sets " + str(passed) + ", the bonus reaches three hexes " + str(not bonus.is_empty())]
+func c_r466_standard_forward() -> Array:
+	fresh(["h_picket", "h_dominion", "h_picket"], "hegemony", ["h_picket"], "hegemony")
+	var u := _r466_picket()
+	var flag: Dictionary = P[1]; u.pflag = false; flag.pflag = true
+	flag.q = 10; flag.r = 10
+	P[2].q = 9; P[2].r = 9
+	u.mp = 4
+	if not _r466_picket_state(u).is_empty(): return [false, "control could afford the move without Standard Forward"]
+	B["tree"] = [{"k": "standardForward", "key": "t2334:standardForward"}]
+	var st := _r466_picket_state(u)
+	if st.is_empty(): return [false, "Standard Forward did not grant the fifth MP"]
+	var travel := _r466_travel(st.path)
+	var ok: bool = st.cost == 5 and R.treePathTowardFlag(u, st) and travel == [Vector2i(9, 9), Vector2i(10, 8)]
+	var moved: bool = api.move(u.id, st)
+	if not (ok and moved and R.jt(B.tr.logged.get("t2334:standardForward"))): return [false, "bonus route " + str(travel)]
+
+	# The original equal-cost route leaves the radius. A route that stays
+	# within and skips the ally must not switch on the lineage effect.
+	fresh(["h_picket", "h_dominion", "h_picket"], "hegemony", ["h_picket"], "hegemony")
+	u = P[0]; u.q = 10; u.r = 8; u.mp = 5; u.turnsLeft = 0; u.pflag = false; u.activated = false
+	flag = P[1]; flag.q = 6; flag.r = 9; flag.pflag = true
+	P[2].q = 10; P[2].r = 10
+	var open := _r466_state(u, 9, 10)
+	if open.is_empty() or not R.treePathTowardFlag(u, open): return [false, "control missed the smoother route inside the radius"]
+	B["tree"] = [{"k": "standardForward", "key": "t2334:standardForward"}]
+	var outside := _r466_state(u, 9, 10)
+	if outside.is_empty(): return [false, "the original outside route is missing"]
+	api.phase = "player"
+	ok = outside.cost == open.cost and not R.treePathTowardFlag(u, outside) and api.move(u.id, outside)
+	return [ok and not R.jt(B.tr.logged.get("t2334:standardForward")), "inside %s, outside %s" % [open.path, outside.path]]
+func c_r466_mirror_aside() -> Array:
+	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	var u: Dictionary = P[0]; u.mp = 3; u.turnsLeft = 0
+	P[1].q = u.q; P[1].r = u.r + 1
+	E[0].q = u.q + 1; E[0].r = u.r
+	B["tree"] = [{"k": "mirrorAside", "key": "t2334:mirrorAside"}]
+	B["cmd"] = {"id": "surge", "side": "player", "round": B["round"], "tier": 0}
+	var used := {}; var unused := {}
+	for st in api.reach(u.id):
+		if st.q != u.q + 1 or st.r != u.r + 1 or st.f != u.facing or st.cost != 3: continue
+		if st.dived == 1: used = st
+		else: unused = st
+	if used.is_empty() or unused.is_empty(): return [false, "a dive state is missing"]
+	var ok: bool = used.path[0].get("dived", 0) == 1 and not unused.path[0].has("dived")
+	ok = ok and _r466_travel(used.path)[0] == Vector2i(E[0].q, E[0].r)
+	ok = ok and _r466_travel(unused.path)[0] == Vector2i(P[1].q, P[1].r)
+	api.phase = "player"; u.activated = false
+	return [ok and api.move(u.id, used) and R.jt(u.get("treeDiveUsed")), "used %s, unused %s" % [used.path, unused.path]]
+func c_r466_squadron() -> Array:
+	fresh(["h_vanguard", "h_picket"], "hegemony", ["h_picket"], "hegemony")
+	P[0].r = 11; P[1].r = 12
+	var wing: Dictionary = R.makeWing(P[0], {"q": 8, "r": 6}, R.wingKind(P[0]))
+	wing.mp = 6; wing.facing = 0
+	var st := _r466_state(wing, 12, 8)
+	if st.is_empty(): return [false, "six-hex squadron route missing"]
+	var travel := _r466_travel(st.path)
+	if travel.size() != 6: return [false, str(travel)]
+	var smooth := travel[1].y == 7 and travel[4].y == 8
+	P[1].q = travel[1].x; P[1].r = travel[1].y
+	var around := _r466_state(wing, 12, 8)
+	if around.is_empty(): return [false, "ally blocked the squadron end state"]
+	var reach: Dictionary = R.computeReach(wing, true, true)
+	for s in reach.states:
+		if s.q != 12 or s.r != 8 or s.f != 0: continue
+		var deferred: bool = not s.has("path")
+		var resolved: Dictionary = R.resolveReachRoute(reach, s)
+		var detour := _r466_travel(around.path)
+		return [smooth and around.cost == 6 and not detour.has(travel[1]) and deferred and resolved.path == around.path,
+			"open %s, around ally %s" % [travel, detour]]
+	return [false, "states-only search missed the squadron destination"]
 func _preview_shield(t, pool: float) -> float:
 	var u = P[0]
 	t["shp"] = pool; t["route"] = [0, 0, 0, 0]; R.syncShields(t)

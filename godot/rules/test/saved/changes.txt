@@ -1,30 +1,10 @@
-Saved manifest before: 7b78af41e12547b027034d0455e9a032a076feb620bca108d6160f0b939ae9c6
-Saved manifest after: bf73cee67ae3337c7e10cc8d2afcf13cfdec01faea58502c07fc87067fbf1088
+Saved manifest before: 5492bcd54a0b392723cc12dd524f1ff917263e9d634c68c7e7e95ee3e86e564d
+Saved manifest after: 7b78af41e12547b027034d0455e9a032a076feb620bca108d6160f0b939ae9c6
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s12
-  turn 167, round 5, after fire x011; unit x011 (enemy c_reaver)
-  state.units[6].hexMoved: 3 -> 4
-  later changed records: 4; total records: 172 -> 172
-FAIL battle s41
-  turn 219, round 6, after fire x09; unit x09 (enemy h_picket)
-  state.units[4].hexMoved: 3 -> 4
-  later changed records: 10; total records: 348 -> 348
-FAIL battle t_hb_rushrail
-  turn 35, round 2, after fire x05; unit x05 (player c_raider)
-  state.units[1].hexMoved: 5 -> 6
-  later changed records: 5; total records: 86 -> 86
-FAIL battle t7b_ch_nine_m3
-  turn 55, round 3, after fire x05; unit x05 (enemy h_interdictor)
-  state.units[2].facing: 3 -> 2
-  later changed records: 41; total records: 88 -> 97
-FAIL battle r1651_vorn
-  turn 52, round 2, after fire x07; unit x07 (player h_picket)
-  state.units[2].hexMoved: 3 -> 4
-  later changed records: 5; total records: 104 -> 104
-FAIL battle r1651_sable
-  turn 43, round 2, after fire x010; unit x010 (enemy h_picket)
-  state.units[5].facing: 2 -> 3
-  later changed records: 101; total records: 145 -> 97
-FAIL: saved Godot results; 379 battles checked, 6 changed, 0 other files changed, 6 failures; 50.634 s
+FAIL battle s49
+  turn 0, round 1, after tick player; unit x03 (player harrow)
+  state.units[0].q: 1 -> 6
+  later changed records: 196; total records: 197 -> 100
+FAIL: saved Godot results; 379 battles checked, 1 changed, 0 other files changed, 1 failures; 27.511 s
