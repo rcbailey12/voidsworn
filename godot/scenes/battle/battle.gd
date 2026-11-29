@@ -1310,6 +1310,9 @@ func _warmup(gen: int) -> void:
 			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 		if arrival_warm != null:
 			arrival_warm.park()
+		load_phase = "wreck_hulk_warm"
+		await board.warm_wreck_hulks(cam, func() -> bool: return not _left(gen))
+		if _left(gen): return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
 	if not title_backdrop:
@@ -2826,7 +2829,10 @@ func _lay_wreck(unit) -> void:
 	if not is_instance_valid(board) or board.built != built or not wrecked.has(unit) or wrecked[unit] != at:
 		return
 	if board.wrecks.get(id, "") == board.key(at.x, at.y) and effects.ship(id) == ship and int(effects.wreck_pieces(id)) == 0:
+		var started := Time.get_ticks_usec()
 		board.add_wreck(id, at.x, at.y, true, fac)
+		if effects.has_method("pend"):
+			effects.pend("split:board_hulk", started)
 
 
 func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:

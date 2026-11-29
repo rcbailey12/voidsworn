@@ -59,6 +59,7 @@ var _station_warm := STAGE_IN.new()
 var rock_meshes: Array = []
 var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
+var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
 var built := 0               # how many times build() ran (a late wreck check knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
 var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
@@ -272,6 +273,7 @@ func build(rules, slice := false) -> void:
 	VW = api.view()
 	wrecks.clear()
 	wreck_hulls.clear()
+	_warm_hulks.clear()
 	built += 1
 	planet_pending = false   # issue 1765: a rebuild never inherits the last build's planet wait
 	WI = api.world_info() if api.has_method("world_info") else {}
@@ -1159,17 +1161,31 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	# issue 1767 (R419): all six factions' derelicts, mostly the factions in this battle, so a Chorus or Glasswright
 	# graveyard shows their own dead. One draw, as before, so the rest of the board's props do not shift.
 	var code := A4P.pick_hulk(rng.randi(), _battle_factions(), own)
-	# A4's painted hull, burnt (same random draws as the old path, so the rest of the board does not shift)
-	var a4 := A4P.hulk(code)
-	if a4 != null:
-		a4.transform = Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6))).scaled(Vector3.ONE * HULK_SCALE), c)
-		props.add_child(a4)
-		BV.fit_hulk(a4, c)
-		return
-	var p := "res://gen/hulls/%s.res" % code
-	if not ResourceLoader.exists(p):
+	var node: Node3D = _warm_hulks.get(code)
+	_warm_hulks.erase(code)
+	var warmed := is_instance_valid(node)
+	if not warmed:
+		node = _make_hulk(code)
+	if node == null:
 		BV.hulk_fallback(props, c, rng)
 		return
+	# Same rotation draws and scale as the cold path. Move the parked hulk before making it visible.
+	var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
+	node.transform = Transform3D(turn.scaled(_hulk_scale(node)), c)
+	if node.get_parent() == null:
+		props.add_child(node)
+	BV.fit_hulk(node, c)
+	if warmed:
+		node.show()
+
+
+func _make_hulk(code: String) -> Node3D:
+	var a4 := A4P.hulk(code)
+	if a4 != null:
+		return a4
+	var p := "res://gen/hulls/%s.res" % code
+	if not ResourceLoader.exists(p):
+		return null
 	var mi := MeshInstance3D.new()
 	mi.mesh = load(p)
 	var m := StandardMaterial3D.new()
@@ -1177,9 +1193,49 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	m.roughness = 0.85
 	m.metallic = 0.3
 	mi.material_override = m
-	mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6))).scaled(Vector3(HULK_SCALE, HULK_SCALE, -HULK_SCALE)), c)
-	props.add_child(mi)
-	BV.fit_hulk(mi, c)
+	return mi
+
+
+func _hulk_scale(node: Node3D) -> Vector3:
+	return Vector3.ONE * HULK_SCALE if node.has_meta("hulk_faction") else Vector3(HULK_SCALE, HULK_SCALE, -HULK_SCALE)
+
+
+func _wreck_hulk_codes() -> Array:
+	if A4P.old_path():
+		return A4P.OLD_HULKS
+	var codes := []
+	for fac in _battle_factions():
+		codes.append_array(A4P.HULKS.get(fac, []))
+	return codes
+
+
+# Issue 2319: a split with no cut pieces lays this burnt board hulk on the following process frame.
+# Build its real paint (including the source texture readback) and draw its real mesh and material passes under
+# the cover. Keep that hulk parked on the board and reuse it without a load, repaint or reparent on the kill frame.
+func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
+	var build_id := built
+	var headless := DisplayServer.get_name() == "headless"
+	for code: String in _wreck_hulk_codes():
+		if _warm_hulks.has(code):
+			continue
+		var node := _make_hulk(code)
+		if node == null:
+			continue
+		var at := cam.global_transform * Vector3(0, 0, -30)
+		node.transform = Transform3D(Basis.from_scale(_hulk_scale(node)), props.to_local(at))
+		_warm_hulks[code] = node
+		props.add_child(node)
+		BV.fit_hulk(node, at - Vector3.UP * 2.0)
+		for i in 2:
+			if headless:
+				await get_tree().process_frame
+			else:
+				await RenderingServer.frame_post_draw
+			if _parked() or build_id != built or not keep_going.call():
+				if is_instance_valid(node):
+					node.hide()
+				return
+		node.hide()
 
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk
