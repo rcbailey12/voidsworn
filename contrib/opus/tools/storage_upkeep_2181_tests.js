@@ -122,7 +122,18 @@ Clear-ScratchFolder $dir '' 'helper folder with its results relayed' 24 $env:TEM
   assert.match(swapped, /kept .*opus2181 \(.*results changed during relay proof\)/);
   assert.equal(fs.readFileSync(path.join(out, 'proof.png'), 'utf8'), 'RELAYED PICTURE');
 
-  console.log('PASS: storage previews keep refs and protected logs, a late file and a same-metadata replacement keep a finished helper folder');
+  // A clean finished helper is removed: the snapshot must not try to hash the lease the janitor holds open with no
+  // sharing (Artoo on PR 2294, 665b46a9).
+  fs.writeFileSync(path.join(out, 'proof.png'), 'relayed picture');
+  const clean = path.join(temp, 'helper-clean.ps1');
+  fs.writeFileSync(clean, fs.readFileSync(harness, 'utf8').replace(
+    /  \$out = Get-Item[^\n]*\n  \$stamp = [^\n]*\n  \$added = [^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n/, ''));
+  assert.doesNotMatch(fs.readFileSync(clean, 'utf8'), /late\.png/, 'clean harness still adds a late file');
+  const removed = run(shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clean);
+  assert.match(removed, /removed .*opus2181/);
+  assert(!fs.existsSync(helper), removed);
+
+  console.log('PASS: storage previews keep refs and protected logs, a late file and a same-metadata replacement keep a finished helper folder, and a clean one is removed');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
 }

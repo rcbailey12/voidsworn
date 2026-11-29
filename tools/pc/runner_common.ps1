@@ -800,7 +800,10 @@ function Measure-CleanupDirectory($directory, [switch]$checkout, [switch]$allowL
         $rel = $item.FullName.Substring($directory.FullName.Length + 1)
         # Issue 2144 (Artoo on PR 2167): size and time alone pass a same-metadata replacement, so a file entry also
         # carries its SHA-256. The final snapshot under the held lease then proves the bytes the relay checked.
-        $entry = if ($item -is [IO.DirectoryInfo]) { "-1 $($item.LastWriteTimeUtc.Ticks)" } else {
+        # The folder's own lease (.voidsworn-run-active) is held open with no sharing while the snapshot runs, so it
+        # is never opened for hashing; its size and time still count (Artoo on PR 2294, 665b46a9).
+        $entry = if ($item -is [IO.DirectoryInfo]) { "-1 $($item.LastWriteTimeUtc.Ticks)" }
+        elseif ($rel -ceq '.voidsworn-run-active') { "$($item.Length) $($item.LastWriteTimeUtc.Ticks) lease" } else {
           $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
           "$($item.Length) $($item.LastWriteTimeUtc.Ticks) $hash"
         }
