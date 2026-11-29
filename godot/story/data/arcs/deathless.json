@@ -20,7 +20,7 @@
           {
             "k": "writ",
             "l": "Pursue immediately",
-            "s": "Combat routines sharpen: every frame gains 20 XP. {He} reads your high-burn intercept: Nemesis clock moves on 1.",
+            "s": "Combat routines sharpen: every captain gains 20 XP. {He} reads your high-burn intercept: Nemesis clock moves on 1.",
             "out": "Your pursuit order streams to every hull. Behind you, the restored keeper wakes eight years short and asks why the fleet is armed.",
             "r": {
               "xp": 20,
@@ -87,7 +87,7 @@
           {
             "k": "flaw",
             "l": "Trigger the checksum flaw (costs one spare refit)",
-            "s": "Every stolen relay slams shut in front of {his} fleet: Nemesis weakness revealed and clock back 1.",
+            "s": "Every stolen relay slams shut in front of {his} fleet: Nemesis weakness revealed and Nemesis clock back 1.",
             "out": "Half a dozen hijacked arrays lock {his} fleet out at once, scattering {his} pickets. You leave the uncrewed yard dark behind you.",
             "r": {
               "payMod": 1,

@@ -711,7 +711,7 @@
       "flag_hurt": [
         "{flagship} bleeds into the cold. The burn quickens our pulse!",
         "{flagship}'s spine is gashed. Burn straight into their guns!",
-        "{flagship}'s chitin cracks. Close on the heat. Seal the gap with tendrils!"
+        "{flagship}'s chitin cracks. Close on the heat. Seal the gap with acid thorns!"
       ],
       "command": [
         "Every thruster sac at full burn. Close and tear!",
@@ -751,7 +751,7 @@
         "The same sharp metal, {rival}? Our scars know its heat. They'll seal."
       ],
       "kill_flag": [
-        "Their flagship splits at the seams. Send in tendrils. Graft the warm pieces that hold.",
+        "Their flagship splits at the seams. Send in acid thorns. Graft the warm pieces that hold.",
         "Their command shell can't heal. Feed its alloy to our ribs.",
         "Their big hull broke for good. Now strip the wounded escorts while they're warm."
       ],

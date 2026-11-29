@@ -58,7 +58,7 @@
             "if": "flag:it_song"
           },
           {
-            "t": "The spared buoy's early warning marked an unmined corridor around the worst debris.",
+            "t": "The spared buoy's early warning marked a clear corridor around the worst debris.",
             "if": "flag:it_mercy"
           }
         ],
@@ -66,7 +66,7 @@
           {
             "k": "lament",
             "l": "Pulse the damping tone",
-            "s": "Your crews steady their focus: every captain gains 20 XP. {He} reads your position clearly: clock moves on 1.",
+            "s": "Your crews steady their focus: every captain gains 20 XP. {He} reads your position clearly: Nemesis clock moves on 1.",
             "out": "The fractured hulls absorb the matched frequency and dim one by one as the cataloger records each hull code.",
             "r": {
               "xp": 20,
@@ -107,7 +107,7 @@
             "k": "path",
             "l": "Thread the warned corridor",
             "s": "Clean transit with no damage and no clock gain: every captain gains 10 XP.",
-            "out": "The unmined lane holds true to the exact arc, and your cataloger adds a rare note of praise.",
+            "out": "The clear lane holds true to the exact arc, and your cataloger adds a rare note of praise.",
             "r": {
               "xp": 10
             },
