@@ -742,11 +742,30 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 	if not _render_partitions.has(src):
 		var skin := src.duplicate() as ArrayMesh
 		var rooms := src.duplicate() as ArrayMesh
+		# An imported shadow mesh can still include the room triangles. Its
+		# vertex layout must match the visible surfaces, so only split a
+		# paired shadow mesh. Otherwise cast from the remaining skin itself.
+		var shadow := src.shadow_mesh as ArrayMesh
+		var skin_shadow: ArrayMesh
+		if shadow != null and shadow.get_surface_count() == src.get_surface_count():
+			var paired := true
+			for si in src.get_surface_count():
+				if shadow.surface_get_primitive_type(si) != src.surface_get_primitive_type(si) \
+						or shadow.surface_get_array_len(si) != src.surface_get_array_len(si):
+					paired = false
+					break
+			if paired:
+				skin_shadow = shadow.duplicate() as ArrayMesh
+		skin.shadow_mesh = null
+		rooms.shadow_mesh = null
 		# Remove in reverse to keep the surviving surface IDs in order.
 		for j in range(inside.size() - 1, -1, -1):
 			skin.surface_remove(inside[j])
+			if skin_shadow != null:
+				skin_shadow.surface_remove(inside[j])
 		for j in range(outside.size() - 1, -1, -1):
 			rooms.surface_remove(outside[j])
+		skin.shadow_mesh = skin_shadow
 		if _render_partitions.size() >= GEO_LIMIT:
 			_render_partitions.erase(_render_partitions.keys()[0])
 		_render_partitions[src] = [skin, rooms]
@@ -917,7 +936,7 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	_sample_dirs = geo["sample_dirs"]
 	_section_samples = geo["section_samples"]
 	bow = geo["bow"]
-	mounts = geo["mounts"]
+	mounts = (geo["mounts"] as Dictionary).duplicate(true)
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
 	_find_core(geo["faces"], geo)
@@ -1422,12 +1441,18 @@ func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, 
 		var i := j if section.is_empty() else section[j]
 		var p: Vector3 = sp[i]
 		var n: Vector3 = sn[i]
+		var approach := (from - p).normalized()
 		var s := n.dot(want) + n.dot(incoming) * 0.65 + maxf(n.dot(view), -0.2) * 0.6
 		s += (p - c).dot(incoming) / reach + _rng.randf() * 0.5
-		if i < _sample_dirs.size():
-			s += _sample_dirs[i].dot(incoming) * 0.8
+		var entry: Vector3 = _sample_dirs[i] if i < _sample_dirs.size() else n
+		s += entry.dot(approach) * 0.8
 		if clustered:
 			s -= minf(p.distance_squared_to(near) / maxf(L * L * 0.01, 0.001), 4.0)
+		# A sample shot from the other side of a hollow hull can be hidden by
+		# its near rim. Prefer first-entry samples from this approach before
+		# taking view, clumping or the rolled facing into account.
+		if n.dot(approach) <= 0.0 or entry.dot(approach) <= 0.0:
+			s -= 16.0
 		if s > score:
 			score = s
 			best = i

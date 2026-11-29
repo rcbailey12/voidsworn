@@ -17,6 +17,7 @@ const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 
 const TRAIL_PTS := 96
+const SHIELD_CONTACT_GRID := 9
 const TRAIL_LIFE := 2.6
 const TRAIL_COLD_AGE := 3.5   # issue 1581: a moving ship with its drive cold (braking, a slide) ages its trail this much faster
 const IDLE_GLOW := 0.3                    # engine glow of a parked ship, as a share of cruise (r12)
@@ -643,7 +644,8 @@ func _build_trails(fx) -> void:
 		mat.set_shader_parameter("widths", Vector3(r * 1.25, r * 0.18 * clampf(scale_k(), 0.7, 1.3), fx.rng.randf()))
 		fx.add_child(mi)
 		mi.global_transform = Transform3D.IDENTITY
-		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1})
+		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1,
+			"uniforms": TrailUniforms.new()})
 
 
 # The main warm-up also draws this exact mesh and shader format under its cover.
@@ -834,7 +836,7 @@ func _update_trails(fx, _moved: bool) -> bool:
 		visible_tail = true
 		var mat := mi.material_override as ShaderMaterial
 		if changed:
-			_trail_upload(mat, hist)
+			_trail_upload(mat, hist, t["uniforms"])
 		mat.set_shader_parameter("trail_clock", _tclock)
 		mat.set_shader_parameter("anchor_head", 1.0 if (active_burn and not dead_nozzles.has(ti)) else 0.0)
 		mat.set_shader_parameter("head_world", start)
@@ -845,19 +847,27 @@ func _update_trails(fx, _moved: bool) -> bool:
 	return visible_tail
 
 
-static func _trail_upload(mat: ShaderMaterial, hist: Array) -> void:
+class TrailUniforms:
 	var pts := PackedVector4Array()
 	var levels := PackedFloat32Array()
-	pts.resize(TRAIL_PTS)
-	levels.resize(TRAIL_PTS)
-	for i in hist.size():
+
+	func _init() -> void:
+		pts.resize(TRAIL_PTS)
+		levels.resize(TRAIL_PTS)
+
+
+static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms = null) -> void:
+	if data == null:
+		data = TrailUniforms.new()
+	var count := mini(hist.size(), TRAIL_PTS)
+	for i in count:
 		var sample: Array = hist[i]
 		var p: Vector3 = sample[0]
-		pts[i] = Vector4(p.x, p.y, p.z, float(sample[1]))
-		levels[i] = 0.34 * clampf(float(sample[2]), 0.0, 1.5)
-	mat.set_shader_parameter("pts", pts)
-	mat.set_shader_parameter("levels", levels)
-	mat.set_shader_parameter("count", hist.size())
+		data.pts[i] = Vector4(p.x, p.y, p.z, float(sample[1]))
+		data.levels[i] = 0.34 * clampf(float(sample[2]), 0.0, 1.5)
+	mat.set_shader_parameter("pts", data.pts)
+	mat.set_shader_parameter("levels", data.levels)
+	mat.set_shader_parameter("count", count)
 
 
 # ---------------------------------------------------------------- shields
@@ -1032,7 +1042,7 @@ func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
 	_shield_tm = TriangleMesh.new()
 	_shield_tm.create_from_faces(skin.get_faces())
-	_cache_shield_contacts()
+	_cache_shield_contacts(skin.get_aabb(), posed[Mesh.ARRAY_VERTEX], posed[Mesh.ARRAY_NORMAL])
 	return skin
 
 
@@ -1227,50 +1237,108 @@ static func _shield_sample(field: PackedFloat32Array, size: Vector3i, stride: Ve
 				field[i] = minf(field[i], Vector3(x,y,z).distance_squared_to(p))
 
 
-# The fitted skin is not an ellipsoid and may have a hole (R303). At pose
-# build time, pair each cached hull sample with its entry point on this skin.
-func _cache_shield_contacts() -> void:
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	points.resize(hull.sp.size())
-	normals.resize(hull.sp.size())
-	var centre: Vector3 = hull.shield_centre()
-	var span: float = hull.box.size.length() + 2.0
-	for i in points.size():
-		var p: Vector3 = hull.sp[i] - centre
-		var outward: Vector3 = hull._sample_dirs[i] if i < hull._sample_dirs.size() else hull.sn[i]
-		var h := _shield_tm.intersect_ray(p + outward * span, -outward)
-		if h.is_empty():
-			outward = hull.sn[i]
-			h = _shield_tm.intersect_ray(p + outward * span, -outward)
-		points[i] = h.get("position", Vector3.INF)
-		var n: Vector3 = h.get("normal", outward)
-		normals[i] = n if n.dot(outward) >= 0.0 else -n
-	_shield_contacts = [points, normals]
+# Six small entry maps for the actual fitted skin, holes included (R303).
+# Only the first surface from each direction is kept. Rays are bounded per
+# shared pose, not per hull sample or shot, and holes leave empty cells.
+func _cache_shield_contacts(bounds: AABB, vertices: PackedVector3Array, vertex_normals: PackedVector3Array) -> void:
+	_shield_contacts = []
+	var spacing := bounds.size[bounds.get_longest_axis_index()] / float(SHIELD_CONTACT_GRID)
+	if spacing <= 0.0:
+		return
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		var nu := clampi(ceili(bounds.size[u] / spacing), 5, SHIELD_CONTACT_GRID)
+		var nv := clampi(ceili(bounds.size[v] / spacing), 5, SHIELD_CONTACT_GRID)
+		var cell := Vector2(bounds.size[u] / nu, bounds.size[v] / nv)
+		for side in 2:
+			var outward := Vector3.ZERO
+			outward[axis] = 1.0 if side == 0 else -1.0
+			var origin := bounds.get_center()
+			origin[axis] = bounds.end[axis] + spacing if side == 0 else bounds.position[axis] - spacing
+			var points := PackedVector3Array()
+			var normals := PackedVector3Array()
+			for i in nu:
+				origin[u] = bounds.position[u] + (float(i) + 0.5) * bounds.size[u] / nu
+				for j in nv:
+					origin[v] = bounds.position[v] + (float(j) + 0.5) * bounds.size[v] / nv
+					var h := _shield_tm.intersect_ray(origin, -outward)
+					if not h.is_empty():
+						points.append(h["position"])
+						var n: Vector3 = h["normal"]
+						normals.append(n if n.dot(outward) >= 0.0 else -n)
+			if points.is_empty() and not vertices.is_empty():
+				# Very thin skins can fall between the grid cells. Keep a
+				# point on the actual mesh rather than inventing an egg hit.
+				var tip := 0
+				for i in range(1, vertices.size()):
+					if vertices[i].dot(outward) > vertices[tip].dot(outward):
+						tip = i
+				points.append(vertices[tip])
+				normals.append(vertex_normals[tip] if tip < vertex_normals.size() else outward)
+			_shield_contacts.append([points, normals, 0.35 * cell.length_squared()])
 
 
-# Routine shots use a sampled point on the fitted skin. An egg still uses its
-# analytic intersection. The last-resort fitted contact is another real sample.
+# Keep the entry on the shooter's side, close to the incoming line. In a hole
+# or at grazing incidence, fall back to the closest rim in the entry map.
 func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
 	if _shield_contacts.is_empty():
 		return shield_point(from_world, hp["p"], false)
-	var points: PackedVector3Array = _shield_contacts[0]
-	var i := int(hp.get("sample", -1))
-	var centre: Vector3 = hull.shield_centre()
-	if i < 0 or i >= points.size() or not points[i].is_finite():
-		var aim: Vector3 = hp["p"] - centre
-		var best := INF
-		i = -1
-		for j in points.size():
-			var d := points[j].distance_squared_to(aim)
-			if d < best:
-				best = d
-				i = j
-	if i < 0:
-		return shield_point(from_world, hp["p"], false)
 	var frame := xf()
-	var lp := points[i]
-	var n: Vector3 = _shield_contacts[1][i]
+	var centre: Vector3 = hull.shield_centre()
+	var source := frame.affine_inverse() * from_world - centre
+	var aim: Vector3 = hp["p"] - centre
+	var toward := (source - aim).normalized()
+	if toward.is_zero_approx():
+		toward = source.normalized() if not source.is_zero_approx() else Vector3.UP
+	var abs_toward := toward.abs()
+	var primary := abs_toward.max_axis_index()
+	var strong := abs_toward[primary]
+	var lp := Vector3.INF
+	var n := Vector3.ZERO
+	var best := INF
+	var line_dist := INF
+	var rim := Vector3.INF
+	var rim_n := Vector3.ZERO
+	var rim_dist := INF
+	var rim_faces_shot := false
+	for j in 3:
+		var axis := (primary + j) % 3
+		if absf(toward[axis]) < strong * 0.55:
+			continue
+		var entry: Array = _shield_contacts[axis * 2 + (0 if toward[axis] >= 0.0 else 1)]
+		var points: PackedVector3Array = entry[0]
+		var normals: PackedVector3Array = entry[1]
+		for i in points.size():
+			var p := points[i]
+			var pn := normals[i]
+			var delta := p - aim
+			var depth := delta.dot(toward)
+			var from_p := source - p
+			var faces_shot := pn.dot(from_p) > 0.0
+			if depth < 0.0 or not faces_shot or from_p.dot(toward) <= 0.0:
+				if not lp.is_finite():
+					var d2 := from_p.length_squared()
+					if (faces_shot and not rim_faces_shot) or (faces_shot == rim_faces_shot and d2 < rim_dist):
+						rim_dist = d2
+						rim = p
+						rim_n = pn
+						rim_faces_shot = faces_shot
+				continue
+			var d2 := (delta - toward * depth).length_squared()
+			var score := d2 - depth * 0.12
+			if score < best:
+				best = score
+				line_dist = d2
+				lp = p
+				n = pn
+		if j == 0 and line_dist <= float(entry[2]):
+			break   # inside one primary grid cell, so no need to scan an oblique map
+	if not lp.is_finite():
+		lp = rim
+		n = rim_n
+	if not lp.is_finite():
+		return shield_point(from_world, hp["p"], false)
 	return {"p": frame * (lp + centre), "n": (frame.basis * n).normalized(), "local": lp}
 
 

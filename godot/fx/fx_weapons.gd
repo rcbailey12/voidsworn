@@ -334,7 +334,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				str(hd.get("section", ""))])
 		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit)
 		if hit and guided:
-			last_guided_hit = float(r[0])
+			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
 		var fire_at := float(r[2])
 		if A != null and SHOOTER_RECOIL.has(lk):
@@ -409,6 +409,19 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 				# its entire path outside the nearest supporting face instead.
 				var edge := local_from.clamp(bounds.position, bounds.end)
 				var away := (local_from - edge).normalized()
+				if away.is_zero_approx():
+					# At point blank the start can already be inside the box.
+					# Take the closest escape face and keep the exit beyond it.
+					var low := local_from - bounds.position
+					var high := bounds.end - local_from
+					var low_axis := low.min_axis_index()
+					var high_axis := high.min_axis_index()
+					if low[low_axis] <= high[high_axis]:
+						edge[low_axis] = bounds.position[low_axis]
+						away[low_axis] = -1.0
+					else:
+						edge[high_axis] = bounds.end[high_axis]
+						away[high_axis] = 1.0
 				var clearance := maxf(0.5, away.dot(local_from - edge))
 				through += away * maxf(clearance - away.dot(through - edge), 0.0)
 				pass_point = frame * through
@@ -451,7 +464,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 	return out
 
 
-# One shot: fire, travel, impact. Returns [impact time, end time, fire time] on the effect clock.
+# One shot: fire, travel, impact. Returns [first impact, end, fire, body arrival] on the effect clock.
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
 		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "voidsworn",
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF) -> Array:
@@ -697,7 +710,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp)
 		else:
 			tend = maxf(tend, _miss_fade(fx, lk, Tg, tg, from, tf, ti, col, dir, kt))
-	return [ti - hull_delay, tend + 0.3, tf]
+	return [ti - hull_delay, tend + 0.3, tf, ti]
 
 
 # Preserve the burst cadence and muzzle spread, but aim every layer of a hit at the same contact.
@@ -1521,6 +1534,27 @@ static func _warm_projectile_stock(fx, lk: String, faction: String, count: int) 
 		stock.append(_make_projectile_body(fx, lk, faction, key))
 
 
+# Warm stock after the cover's parked meshes have been restored, one kind per
+# draw when sliced warmup is on. Star has its own body/corona even without a kit.
+static func warm_projectile_stock(fx) -> void:
+	var factions := {}
+	for ship in fx.ships.values():
+		factions[String(ship.faction)] = true
+	var looks := munition_kits()
+	for faction: String in factions:
+		var kinds: Array = looks.get(faction, []).duplicate() if not _old_casing else []
+		if faction == "ithar" and not kinds.has("star"):
+			kinds.append("star")
+		for lk: String in kinds:
+			if lk != "star" and (fx.dstate.get("munition_%s_%s" % [faction, lk], []) as Array).is_empty():
+				continue
+			_warm_projectile_stock(fx, lk, faction, 4 if lk == "rockets" else 1)
+			if fx.warmup_batch > 0:
+				await RenderingServer.frame_post_draw
+				if fx._parked():
+					return
+
+
 # Issue 1558 item 10: every non-kit round made its own QuadMesh, and its drive and exhaust materials through fx.mat
 # (hashing the whole shader text) and flipbook_material each shot. One shared quad, and each round's materials are
 # copies of one cached template (a copy keeps the shader and the atlas maps; the round then sets its own values).
@@ -1934,6 +1968,8 @@ static func recycle_projectile(fx, body) -> void:
 		body.hide()
 		var pool: Dictionary = fx.dstate.get_or_add("projectile_pool", {})
 		var stock: Array = pool.get_or_add(body.get_meta("projectile_key"), [])
+		if stock.has(body):
+			return
 		if stock.size() < PROJECTILE_IDLE_CAP:
 			stock.append(body)
 		else:
@@ -1951,6 +1987,16 @@ static func release_projectiles(fx) -> void:
 		if is_instance_valid(body):
 			body.hide()
 			body.queue_free()
+		_release_projectile_trail(shot.get("trail", {}))
+	for trail in fx.dstate.get("ptrails", []):
+		_release_projectile_trail(trail)
+
+
+static func _release_projectile_trail(trail: Dictionary) -> void:
+	var mi = trail.get("mi")
+	if is_instance_valid(mi):
+		mi.hide()
+		mi.queue_free()
 
 
 static func _ease(u: float) -> float:
@@ -2256,8 +2302,6 @@ static func warm_munitions(fx, parent: Node3D) -> int:
 	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
 	var looks := munition_kits()
 	for faction in factions:
-		if faction == "ithar":
-			_warm_projectile_stock(fx, "star", faction, 1)
 		for lk in looks.get(faction, []):
 			var path: String = MUNITIONS_DIR + "%s_%s.glb" % [faction, lk]
 			var key := "munition_%s_%s" % [faction, lk]
@@ -2266,8 +2310,6 @@ static func warm_munitions(fx, parent: Node3D) -> int:
 			var parts: Array = fx.dstate[key]
 			if parts.is_empty():
 				continue
-			if not _old_casing:
-				_warm_projectile_stock(fx, lk, faction, 4 if lk == "rockets" else 1)
 			warmed += 1
 			for dark in [false, true]:
 				var body := _build_munition(parts)

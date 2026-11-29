@@ -1835,6 +1835,15 @@ func _apply_one_ready_damage() -> void:
 
 
 func _step_mesh_work(deadline: int) -> void:
+	# The ship may have died after its completed wound was queued. Its death
+	# cut needs the new geometry now, even if the live queue is out of budget.
+	for i in range(_damage_ready.size() - 1, -1, -1):
+		var entry: Array = _damage_ready[i]
+		var ship: SHIP = entry[0]
+		if ship.dead:
+			_damage_ready.remove_at(i)
+			if not ship.gone and ship._dmg_task == int(entry[1]):
+				ship.flush_damage(self)
 	if defer_initial_cuts:
 		_apply_one_ready_damage()
 		_build_death_pieces()
@@ -2726,6 +2735,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 						tmp.queue_free()
 					return
 		_free_warm_parked()   # a parent gone meanwhile left its mesh out of the tree: free it here
+	await WEAP.warm_projectile_stock(self)
+	if _parked():
+		if is_instance_valid(tmp):
+			tmp.queue_free()
+		return
 	for i in frames:
 		await RenderingServer.frame_post_draw
 		if _parked():

@@ -1722,6 +1722,7 @@ class CutWork extends RefCounted:
 	var geo: Array
 	var cut_usec := 0
 	var hulls_usec := 0
+	var mesh_usec := 0
 
 
 class CutAbort extends RefCounted:
@@ -1760,10 +1761,12 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, job["plan"], i)
 	# Issue 220: upload geometry on the worker; the piece's materials are set on the main thread.
 	if bool(job["mesh_on_worker"]):
+		var tm := Time.get_ticks_usec()
 		for pc in pieces:
 			if abort.cancelled():
 				return
 			work.geo.append(_piece_geometry(pc, true))
+		work.mesh_usec = Time.get_ticks_usec() - tm
 	work.pieces = pieces
 
 
@@ -1794,6 +1797,7 @@ static func finish_precompute(fx, s) -> bool:
 		job["out"] = pieces
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
+		job["mesh_usec"] = cut.mesh_usec
 		job["geo"] = cut.geo
 		cut.geo = []  # ArrayMesh receives this ship's materials, so only one ship takes the worker's upload.
 	if not job.has("meshes"):
@@ -1854,7 +1858,7 @@ static func _piece_geometry(pc: Dictionary, lods := false) -> ArrayMesh:
 	for sd in pc["surfs"]:
 		var arrays: Array = sd["arrays"]
 		var flags := int(sd.get("fmt", 0)) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
-		var levels := _wreck_lods(arrays) if lods else {}
+		var levels := _wreck_lods(arrays, pc.has("cap")) if lods else {}
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], levels, flags)
 	if pc.has("cap"):
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, pc["cap"])
@@ -1864,7 +1868,7 @@ static func _piece_geometry(pc: Dictionary, lods := false) -> ArrayMesh:
 # Use native screen-error LODs for dense wreck surfaces. Keep their full base
 # arrays (used by contact and close shots), their torn caps and their shadows.
 # Only the cut worker does the optional simplification, never the split frame.
-static func _wreck_lods(arrays: Array) -> Dictionary:
+static func _wreck_lods(arrays: Array, keep_rim := false) -> Dictionary:
 	var indices = arrays[Mesh.ARRAY_INDEX]
 	if not indices is PackedInt32Array or indices.size() < 768:
 		return {}
@@ -1876,9 +1880,29 @@ static func _wreck_lods(arrays: Array) -> Dictionary:
 	if importer.get_surface_arrays(0)[Mesh.ARRAY_VERTEX] != arrays[Mesh.ARRAY_VERTEX]:
 		return {}
 	var levels := {}
+	var rim := _open_edges(indices) if keep_rim else {}
 	for i in importer.get_surface_lod_count(0):
-		levels[importer.get_surface_lod_size(0, i)] = importer.get_surface_lod_indices(0, i)
+		var level := importer.get_surface_lod_indices(0, i)
+		# The cap stays at full detail. An LOD must keep the same open edges
+		# against it, or simplification can leave a crack at the torn rim.
+		if not keep_rim or _open_edges(level) == rim:
+			levels[importer.get_surface_lod_size(0, i)] = level
 	return levels
+
+
+static func _open_edges(indices: PackedInt32Array) -> Dictionary:
+	var seen := {}
+	for i in range(0, indices.size(), 3):
+		for j in 3:
+			var a := indices[i + j]
+			var b := indices[i + (j + 1) % 3]
+			var edge := Vector2i(mini(a, b), maxi(a, b))
+			seen[edge] = int(seen.get(edge, 0)) + 1
+	var rim := {}
+	for edge in seen:
+		if seen[edge] == 1:
+			rim[edge] = true
+	return rim
 
 
 # Neon's work audit (PR 1902, Fable M2): a piece mesh built ahead of the death carries a wreck interior stamped with the
