@@ -215,6 +215,10 @@ every ship not already rebaked in Waves 1 and 2 is rebaked on its faction's acce
 - **4K memory and first launch.** Fold the package's fresh 4K memory and first-launch measurement (issue 1439) into the same
   scene gate run, so the before/after table shows load time and memory at 4K too; that needs its own fresh-cache, native 4K
   first launch, since `res_2160` is scaled 3D (Astra).
+- **Idle motion redo (R474).** Ryan, Nov 29 2026 22:56 UTC, on the six idle clips (board/review_1129/idle): "It's honestly hard
+  to tell what I'm looking at. A couple of lights?" `fx_idle.gd` (VS_IDLE_MOTION) stays off for the playtest. Redo it on the V2
+  hulls in this wave so each faction's motion reads at camera 170 (larger, hull-shaped motion, not small point lights), then
+  show Ryan clips again and run the off/on fleet frame-time check before turning it on.
 - **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
   Blender scale cues and the Godot grain do not double up into noise at camera 26.
 
