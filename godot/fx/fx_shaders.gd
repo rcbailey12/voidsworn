@@ -348,7 +348,8 @@ void process() {
 }
 """
 
-# Camera-facing sprites. See SpriteKind in fx.gd.
+# Camera-facing sprites. See SpriteKind in fx.gd (the kind registry, issue 2176): 29 is the wet, non-emissive bio contact
+# glob (fx.SpriteKind.BIO_CONTACT_GLOB, issue 1693), tinted to match the struck hull.
 const TICK_EMBER := 38
 const TICK_DROPLET := 39
 const VENT_JET := 40
@@ -389,6 +390,8 @@ void vertex() {
 	} else {
 		float t = age / life;
 		int k = int(a3.z + 0.5);
+		bool wet_drop = k == 29;
+		if (wet_drop) { k = 15; } // share the flight glob's motion, not its bright pixel floor
 		float g = t;
 		if (k == 1 || k == 20 || k == 25 || k == 26) { g = 1.0 - spow(1.0 - t, 2.2); }
 		else if (k == 2 || k == 5 || k == 18) { g = sqrt(t); }
@@ -429,6 +432,7 @@ void vertex() {
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
 		else if (k == 4 || k == 11) { flo = 3.0; }
+		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
 		flo = max(flo, fpx);
@@ -443,6 +447,7 @@ void vertex() {
 				float dimx = (k == 0 || k == 2 || k == 5 || k == 13 || k == 14 || k == 16 || k == 17) ? -1.0 : -1.2;
 				if (own) { dimx = -0.5; }
 				boost = (glob || k == 23) ? 1.0 : clamp(spow(gf, dimx), 0.03, 1.0);
+				if (wet_drop) { boost = clamp(spow(gf, dimx), 0.03, 1.0); } // the contact glob dims like a plain sprite
 				size = mn;
 			}
 		}
@@ -582,15 +587,20 @@ void fragment() {
 		float corona = exp(-r * r * 2.2) * (0.55 + 0.6 * n2) * smoothstep(1.0, 0.6, r + (n2 - 0.5) * 0.4);
 		vec3 hot = mix(vCol.rgb, vec3(0.88, 0.96, 1.0), core * core * 0.6);
 		add = (hot * core * 1.8 + vCol.rgb * corona * 1.1) * I;
-	} else if (k == 15 || k == 39) {
-		// bio glob: a wet, dark-skinned body with a bioluminescent heart and a wobbling rim
+	} else if (k == 15 || k == 29 || k == 39) {
+		// Bio globs and acid droplets wobble; the wet contact glob (29) has no bioluminescent heart.
 		float n = fbm(p * 2.0 + vec2(seed * 5.0, age * 2.0));
 		float body = smoothstep(0.85, 0.55, r + (n - 0.5) * 0.45);
 		float heart = exp(-r * r * 6.0) * (0.6 + 0.4 * sin(age * 11.0 + seed * 9.0));
 		float rim = smoothstep(0.45, 0.8, r + (n - 0.5) * 0.3) * body;
-		alpha = body * I * 0.9;
-		base = (k == 39 ? vCol.rgb * 0.075 : vec3(0.05, 0.06, 0.03)) * (0.6 + n);
-		add = vCol.rgb * (heart * 1.8 + rim * 0.6) * I;
+		if (k == 29) {
+			alpha = body * I * (1.0 - smoothstep(0.15, 1.0, t));
+			base = vCol.rgb * (0.65 + n * 0.35 + rim * 0.22);
+		} else {
+			alpha = body * I * 0.9;
+			base = (k == 39 ? vCol.rgb * 0.075 : vec3(0.05, 0.06, 0.03)) * (0.6 + n);
+			add = vCol.rgb * (heart * 1.8 + rim * 0.6) * I;
+		}
 	} else if (k == 16) {
 		// A filled tumbling chip, with broad facets rather than thin cross arms.
 		vec3 facet = texture(kit_flake, p * 0.5 + 0.5).rgb;
@@ -2614,6 +2624,7 @@ vec2 ionTree(vec2 q, float seed) {
 uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform vec3 weapon = vec3(1.0, 0.6, 0.3);
+uniform vec3 acid_tint = vec3(0.09, 0.08, 0.06);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
 uniform vec3 v2_scorch_col = vec3(0.1);
 uniform vec3 v2_rim_metal = vec3(0.6);
@@ -2732,14 +2743,15 @@ void fragment() {
 		float fall = 1.0 - smoothstep(0.55, 1.3, ue + (n1 - 0.5) * 0.4);
 		float wet = exp(-age / 9.0);
 		// issue 1877 (Ryan, Nov 24: the flat lime slab "looks a bit cheesy"): an etched burn, not a glowing patch. Dark
-		// eaten pits in a crazed, ochre-brown corroded skin; only the wet rims of fresh pits keep a faint bile glow, and
-		// that is gone in a few seconds
+		// eaten pits in a crazed, corroded skin; only the wet rims of fresh pits keep a faint glow, and that is gone in a
+		// few seconds. Issue 1693: the colours come from the struck hull's acid_tint (Eclipse violet, Chorus bile,
+		// otherwise a neutral umber); the shape and the short decay are 1877's.
 		float craze = 1.0 - smoothstep(0.0, 0.06, abs(fbm(q / R * 9.0 + seed * 1.3) - 0.5));
 		float rimp = smoothstep(0.5, 0.6, etch) * (1.0 - pits);
 		a = fall * (0.55 + 0.45 * max(pits, craze * 0.8));
-		alb = mix(vec3(0.034, 0.027, 0.012), vec3(0.004, 0.0035, 0.002), max(pits, craze * 0.7));
+		alb = acid_tint * mix(0.38, 0.045, max(pits, craze * 0.7));
 		rough = mix(0.85, 0.35, wet * smoothstep(1.0, 0.4, ue) * pits);
-		em = vec3(0.42, 0.46, 0.08) * (rimp * 0.35 + bub * 0.3) * fall * exp(-age / 2.5);
+		em = acid_tint * 4.0 * (rimp * 0.35 + bub * 0.3) * fall * exp(-age / 2.5);
 	} else if (style == 9) {
 		// ion: a branching electrical burn; fresh, arcs crawl it blue-white, then it sets as a dark etched fern
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
@@ -2865,7 +2877,7 @@ void fragment() {
 	}
 	// The halo (r4 review): every mark carries a wide, broken field in its own signature so it reads from the battle
 	// camera, 170 units away, where the mark's own detail is a few pixels: soot round shells, torpedo holes and lance
-	// cuts; dark blue glass freckles round plasma; a grey rash round flak; green-black etch round acid; a blue-black
+	// cuts; dark blue glass freckles round plasma; a grey rash round flak; dark etch round acid; a blue-black
 	// scorched fern field round ion burns; bright scraped metal round a ram; a pale spalled field round a gauss exit.
 	float H = vH;
 	float hs = 0.0;   // the halo's share of this pixel (soot is matte: no metal, little specular; r13)
@@ -2920,10 +2932,10 @@ void fragment() {
 			hem += vec3(1.0, 0.42, 0.1) * cdot * step(0.78, cv) * (0.3 * exp(-age / 300.0) + 0.9 * live);
 		} else if (style == 8) {
 			float pit = smoothstep(0.58, 0.72, hn);
-			hc = mix(vec3(0.026, 0.021, 0.01), vec3(0.005, 0.004, 0.002), pit);
+			hc = acid_tint * mix(0.29, 0.055, pit);
 			hr = mix(0.9, 0.4, exp(-age / 9.0) * pit);
-			hem = vec3(0.42, 0.46, 0.08) * pit * 0.12 * exp(-age / 2.5);
-			// r18 (Muse audit B4.3): the signature is a green stain with drips running off it, down the hull side (or
+			hem = acid_tint * 4.0 * pit * 0.12 * exp(-age / 2.5);
+			// r18 (Muse audit B4.3): the signature is a stain with drips running off it, down the hull side (or
 			// aft along a deck), long enough to read as streaks from the battle camera
 			vec3 dn = vec3(0.0, -1.0, 0.0);
 			vec2 gd = vec2(dot(dn, t1), dot(dn, t2));
@@ -2935,10 +2947,10 @@ void fragment() {
 			float drip = smoothstep(0.55, 0.75, lane) * smoothstep(-0.05, 0.1, along) * (1.0 - smoothstep(0.35 + 0.6 * lane, 1.1, along)) * (1.0 - smoothstep(0.3, 0.55, abs(acr)));
 			float stain = 1.0 - smoothstep(0.12, 0.42, length(hq) + (hn - 0.5) * 0.25);
 			float ac2 = max(drip, stain);
-			// issue 1877: the stain and drips are dark corroded runs, not a lasting lime glow
-			hc = mix(hc, vec3(0.012, 0.009, 0.004), ac2 * 0.85);
+			// issue 1877: the stain and drips are dark corroded runs, not a lasting glow
+			hc = mix(hc, acid_tint * 0.13, ac2 * 0.85);
 			ha = max(ha, max(drip * 0.9, stain));
-			hem += vec3(0.42, 0.46, 0.08) * drip * 0.15 * exp(-age / 2.5);
+			hem += acid_tint * 4.0 * drip * 0.15 * exp(-age / 2.5);
 		} else if (style == 9) {
 			hc = vec3(0.012, 0.015, 0.03);
 			hem = vec3(0.3, 0.5, 1.0) * smoothstep(0.62, 0.8, hn) * (0.03 + 0.5 * live);
@@ -2990,7 +3002,7 @@ void fragment() {
 		float sk = 1.0;
 		if (style == 1) { sc = vec3(1.0, 0.48, 0.14); scl = 5.0; }
 		else if (style == 3) { sc = vec3(0.35, 0.65, 1.0); scl = 6.0; }
-		else if (style == 8) { sc = vec3(0.42, 0.46, 0.08); scl = 2.5; sk = 0.45; }
+		else if (style == 8) { sc = acid_tint * 4.0; scl = 2.5; sk = 0.45; }
 		else if (style == 9) { sc = vec3(0.45, 0.65, 1.0); scl = 6.0; sk = 1.3; }
 		else if (style == 7) { sk = 1.0; scl = 6.0; }
 		else if (style == 6 || style == 11) { scl = 9.0; sk = 1.2; }
