@@ -24,16 +24,26 @@ on:
       - '!neon/issue-*-partial'
       - '!muse/wip-*'
       # Keep these '!' lines in step with checks.yml (issue 1488); contrib/opus/tools/workflow_config_tests.js checks both.
+  # stale_work.yml starts this for a job branch whose push opened no PR (a GitHub outage, Nov 25: 2148 and 2149).
+  # Dispatch on main so older orphan branches need not contain this workflow.
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Job branch to recover
+        required: true
+        type: string
 # One run at a time per branch, in order (never cancelled): Muse pushes a new branch and its first commit a second apart,
 # and two runs racing each other both saw no pull request, so the slower one failed on 'already exists' (Nov 10, PR 409).
 concurrency:
-  group: auto-pr-${{ github.ref }}
+  group: auto-pr-${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
   cancel-in-progress: false
 permissions:
   contents: read
   pull-requests: write
 jobs:
   open-pr:
+    # A merged PR's branch is deleted (delete_branch_on_merge), and a deletion is a push with no head commit.
+    if: ${{ !cancelled() && !github.event.deleted }}
     runs-on: ubuntu-latest
     # A hung gh call used to hold a runner for the default 360 minutes (issue 1488, audit GH-06).
     timeout-minutes: 5
@@ -41,7 +51,7 @@ jobs:
       - name: Open the PR if there isn't one (the push itself starts the checks)
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.ref_name }}
+          BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
           REPO: ${{ github.repository }}
           # Standing issues never close on a merge (256 is the outside-check issue, 906 Artoo's standing technical sweep, issue
           # 1488). One list for both paths below (opus_check_594) and for main_commit_lint.yml.
@@ -100,7 +110,7 @@ jobs:
               }' body.md > body-short.md
           }
           limit_body() {
-            local limit=64999
+            local limit="${1:-64999}"
             if [ "$(wc -c < body.md)" -le "$limit" ]; then return; fi
             shorten_checks 40
             if [ "$(wc -c < body-short.md)" -gt "$limit" ]; then
@@ -144,8 +154,17 @@ jobs:
             cat body-end.md >> body-short.md
             mv body-short.md body.md
           }
-          # Read large messages from the payload rather than passing them in the process environment.
-          TITLE=$(jq -r '.head_commit.message' "$GITHUB_EVENT_PATH")
+          # A dispatch can name any branch. Use the push allowlist before any lookup.
+          HEAD_SHA="$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            case "$BRANCH" in codex/issue-*|work/issue-*|opus/issue-*|neon/issue-*|muse/*) ;; *) echo "not a job branch: $BRANCH"; exit 0 ;; esac
+            case "$BRANCH" in muse/wip-*|*/*/*) echo "not a job branch: $BRANCH"; exit 0 ;; esac
+            HEAD_SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
+            TITLE=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq .commit.message)
+          else
+            # Do not pass a large push message through the environment.
+            TITLE=$(jq -r '.head_commit.message' "$GITHUB_EVENT_PATH")
+          fi
           # A Muse branch without issue-<n> in its name (Nov 17 audit fix D) gets a PR titled from its commit and no closing word.
           n=""; arm=""
           if printf '%s' "$BRANCH" | grep -qE 'issue-[0-9]+'; then
@@ -156,6 +175,10 @@ jobs:
           open_prs() { gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$BRANCH" --jq "$1"; }
           open=$(open_prs 'length')
           if [ "$open" = "0" ]; then
+            if [ "$(gh api "repos/$REPO/compare/main...$BRANCH" --jq .ahead_by)" = 0 ]; then
+              echo "branch $BRANCH has no commits ahead of main yet: no pull request"
+              exit 0
+            fi
             ititle=""
             [ -n "$n" ] && ititle=$(gh api "repos/$REPO/issues/$n" --jq .title 2>/dev/null || true)
             if [ -n "$ititle" ]; then title="Issue $n: $ititle"; else title=$(printf '%s\n' "$TITLE" | head -1); fi
@@ -192,12 +215,35 @@ jobs:
               opus/*) echo "PR already open for $BRANCH" ;;
               *)
                 pr=$(open_prs '.[0].number')
+                # A merge-main commit carries no run report: keep the text the run wrote (PRs 2105, 2086 and 9 more
+                # merged with a merge commit's message as their whole body, Nov 22 to 25).
+                parents=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.parents | length')
+                case "$parents" in ''|*[!0-9]*) echo "Could not verify parents for $HEAD_SHA; PR $pr text kept"; exit 1 ;; esac
+                if [ "$parents" -gt 1 ]; then echo "head $HEAD_SHA is a merge commit: PR $pr text kept"; exit 0; fi
                 # Issue 1135 kept the Board's "Refs #N" on refresh; since Nov 23 every refresh says Refs (refs_only).
                 body=$(printf '%s\n' "$TITLE" | tail -n +2)
                 printf '%s\n\nRefreshed from the latest push to branch %s. The Board reviews and merges.\n' "$body" "$BRANCH" > body.md
                 refs_only
                 guard_standing
-                limit_body
+                # Reserve room for everything under the marker before limiting the generated text.
+                keep='<!-- kept on refresh: notes and evidence below -->'
+                gh api "repos/$REPO/pulls/$pr" --jq '.body // ""' > current-body.md
+                # gh api --jq adds a final newline. Do not grow the kept notes on each refresh.
+                awk -v marker="$keep" '
+                  { line=$0; sub(/\r$/, "", line); if (line == marker) keep=1
+                    if (keep) { if (seen) print previous; previous=$0; seen=1 } }
+                  END { if (seen && previous != "") print previous }
+                ' current-body.md > kept.md
+
+                if [ -s kept.md ]; then
+                  kept_bytes=$(wc -c < kept.md)
+                  if [ "$kept_bytes" -gt 64000 ]; then echo "kept notes are too large to refresh safely: PR $pr text kept"; exit 0; fi
+                  limit_body "$((64998 - kept_bytes))"
+                  { printf '\n'; cat kept.md; } >> body.md
+                  if [ "$(wc -c < body.md)" -gt 64999 ]; then echo "combined body would exceed the limit: PR $pr text kept"; exit 0; fi
+                else
+                  limit_body
+                fi
                 gh api -X PATCH "repos/$REPO/pulls/$pr" -F body=@body.md --silent && echo "PR $pr text refreshed"
                 ;;
             esac

@@ -10,7 +10,8 @@ extends SceneTree
 #   4. a second leave while an older battle is still parked frees the older one, and gives back the first 3D setting;
 #   5. the awaiting load steps of a parked battle stop at their next step in the tree too (the _parked guards in
 #      world.gd, board.gd and fx.gd), where before they stopped only once the battle was out of the tree.
-# The window's draw wait before the slices (_free_after_title_draws) needs a window, so the PC CLOSE5 run covers it.
+# The window's draw wait before the slices (_free_after_title_draws) needs a window, so the PC CLOSE5 run covers it; case 6
+# stands a frame in for a draw to check the leave before the first draw (issue 2161).
 
 const MAIN := preload("res://main/main.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -28,6 +29,9 @@ class TestMain extends MAIN:
 
 	func _ready() -> void:
 		pass
+
+	func _title_drawn() -> Signal:
+		return get_tree().process_frame   # headless never emits frame_post_draw
 
 	func _showcase_wanted() -> bool:
 		return backdrop_wanted
@@ -245,6 +249,25 @@ func _run() -> void:
 	parked.queue_free()
 	for i in 3:
 		await process_frame
+	# 6. Issue 2161 (Artoo, PR 2154): leaving the title before its first draw (draws == 0) still frees the parked battle and
+	# gives the viewport its 3D back, instead of waiting for ever with 3D off.
+	if is_instance_valid(m.title):
+		m.title.free()
+	m.title = null
+	Rec.log.clear()
+	var b6 := _old_battle(m, "F")
+	var vp6 := m.get_viewport()
+	var was_3d := vp6.disable_3d
+	vp6.disable_3d = true   # as _retire_battle parks it
+	m._retired = b6
+	m._free_after_title_draws(b6, {}, vp6, false)
+	var waited := 0
+	while is_instance_valid(b6) and waited < 300:
+		await process_frame
+		waited += 1
+	_check(not is_instance_valid(b6) and m._retired == null, "a leave before the title's first draw still frees the parked battle")
+	_check(not vp6.disable_3d, "a leave before the title's first draw gives the next screen its 3D back")
+	vp6.disable_3d = was_3d
 	m.free()
 	print("%s: retire_scene_check" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
