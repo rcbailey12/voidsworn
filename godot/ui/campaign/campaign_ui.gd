@@ -2750,7 +2750,11 @@ func _unhandled_input(e: InputEvent) -> void:
 	if C.modal_d == null and C.page.get("kind") == "end" and is_instance_valid(debrief):
 		if debrief.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
 	if C.modal_d != null and is_instance_valid(_wreck_ledger) and _wreck_ledger.is_visible_in_tree():
-		if _wreck_ledger.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
+		if _wreck_ledger.handle_key(e):
+			# Enter takes the salvage, so it chimes like the reward it takes (issue 1448); picking keys only click.
+			if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: Kit.play(Kit.press_cue(cue_role("takeSalvage", "quiet")))
+			else: _key_cue(e)
+			get_viewport().set_input_as_handled(); return
 	if C.modal_d != null:
 		var acts = _modal_acts
 		if e.keycode == KEY_ESCAPE:
