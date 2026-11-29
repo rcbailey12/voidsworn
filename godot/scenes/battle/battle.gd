@@ -2312,6 +2312,14 @@ func _play_batch(bt: Dictionary) -> void:
 				kinds_b[str(e2["t"])] = int(kinds_b.get(str(e2["t"]), 0)) + 1
 			print("[pace] round %d batch %.2f s speed %.2f events %s" % [rk, game_t - t_batch, speed, JSON.stringify(kinds_b)])
 	speed = user_speed
+	# Issue 2366: the batch view brings recovered shields back online. Read the displayed pool before _sync replaces it.
+	if sfx != null:
+		for u in bt["view"].get("units", []):
+			var id: String = u["id"]
+			if not disp.has(id) or not is_instance_valid(views.get(id)) \
+				or u.get("dead", false) or u.get("fled", false) or u.get("shieldOff", false):
+				continue
+			sfx.shield_recovery(_pos(id), float(disp[id]["shp"]), float(_z0(u.get("shp"))))
 
 
 func _pos(id) -> Vector3:
