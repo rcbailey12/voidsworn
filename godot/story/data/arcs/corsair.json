@@ -109,11 +109,10 @@
           },
           {
             "k": "fear",
-            "l": "Remind the hall about {rival}'s rigged crate (20 credits)",
+            "l": "Remind the hall about {rival}'s rigged crate",
             "s": "Nobody bids against you and you get the log, though word reaches {rival}: Nemesis clock moves on 1.",
             "out": "You drop one scorched rivet on the table, and every rival captain suddenly remembers an urgent hull repair.",
             "r": {
-              "cost": 20,
               "nemClock": 1
             },
             "flag": "cs_feared",
