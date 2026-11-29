@@ -118,12 +118,10 @@ jobs:
             say "Started by hand with no base: every eligible check runs."; godot true; exit 0
           fi
           base=$pin
+          # Artoo on PR 2373: a skip decision from any base other than main would not describe the merged tree the
+          # verdict tests, so a non-main base never waives the Godot jobs.
           if [ -n "$BASE" ] && [ "$BASE" != main ]; then
-            if git fetch -q --no-tags --filter=blob:none origin "$BASE"; then
-              base=FETCH_HEAD
-            else
-              say "Could not fetch the requested base: every check runs."; godot true; exit 0
-            fi
+            say "Base $BASE is not main: every check runs."; godot true; exit 0
           fi
           if [ -z "$(git rev-list -1 "$base"..HEAD)" ]; then
             say "Nothing ahead of the comparison base: the Godot jobs are skipped."; godot false; exit 0
