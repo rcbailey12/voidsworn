@@ -109,10 +109,13 @@ func quit_clean(code := 0, route := "menu") -> void:
 		loading.append("battle launch prefetch")
 	if showcase != null and is_instance_valid(showcase) and showcase.get("showcase_ready") == false:
 		loading.append("backdrop %s" % str(showcase.get("load_phase")))
-	var svc := get_tree().root.get_node_or_null("WorldBakes")
-	# a world bake still to run belongs to a load; the deferred PNG write ("#save") runs once loads are over, so it is not
-	if svc != null and ((str(svc.get("_active")) != "" and str(svc.get("_active")) != "#save") or not (svc.get("_queue") as Array).is_empty()):
-		loading.append("world bake %s" % str(svc.get("_active")).left(12))
+	var svc := WORLD_BAKE._find_service(get_tree())
+	# a world bake still to run belongs to a load; the deferred write ("#save") runs once loads are over, so it is not
+	if svc != null:
+		var bs: Dictionary = svc.busy_status()
+		var active: String = str(bs.get("active", ""))
+		if (active != "" and active != WORLD_BAKE.SAVE_JOB) or int(bs.get("queued", 0)) > 0:
+			loading.append("world bake %s" % active.left(12))
 	print("[main] loading at the close: %s" % (", ".join(loading) if not loading.is_empty() else "nothing"))
 	WORLD_BAKE.begin_shutdown(get_tree())
 	for n in [battle, showcase]:
@@ -353,25 +356,72 @@ func _args() -> void:
 # ---------------------------------------------------------------- settings
 
 func _load_settings() -> void:
-	if FileAccess.file_exists(SETTINGS_PATH):
-		var o = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
-		if o is Dictionary:
-			for k in o:
-				settings[k] = o[k]
+	# Issue 2161 follow-up: a damaged settings file falls back to the last good copy instead of the defaults
+	var o = _read_settings_file(SETTINGS_PATH)
+	if not (o is Dictionary):
+		o = _read_settings_file(SETTINGS_PATH + ".bak")
+	if o is Dictionary:
+		for k in o:
+			settings[k] = o[k]
 	# Issue 1079: the nebula wake went on by default (Ryan, Nov 20) under a new key, so the "nebula_wake": false that the
 	# off-by-default build saved with every settings file never keeps it off.
 	settings.erase("nebula_wake")
 
 
+static func _read_settings_file(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var j := JSON.new()   # a damaged file is expected now and then: parse without an engine error
+	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary else null
+
+
+var last_settings_ok := true   # did the newest save_settings reach the disk
+const SETTINGS_FAIL_TOAST := "This computer could not save your settings (is the disk full?). They apply until you quit."
+
+
 func save_settings() -> void:
-	# written whole to a temp file, then renamed over the old one, so a crash mid-write never leaves half a file
-	var tmp := SETTINGS_PATH + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(settings, "  "))
-		f.close()
-		DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(SETTINGS_PATH))
+	last_settings_ok = _write_settings(JSON.stringify(settings, "  "), SETTINGS_PATH)
+	if not last_settings_ok:
+		push_warning("main: could not save the settings")
+		_settings_toast(SETTINGS_FAIL_TOAST)
 	_apply_settings()
+
+
+# Written whole to a temp file, checked, then renamed over the old one, so a crash or a full disk mid-write never leaves
+# half a file and the old settings stay until the new ones are on disk. The last good file is kept as .bak.
+# Returns false when the new settings did not reach the disk (issue 2161 follow-up: a failed write used to be silent,
+# so the next start quietly loaded the old options, Reduce flashing among them).
+static func _write_settings(text: String, path: String) -> bool:
+	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == text:
+		return true
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(text)
+	f.flush()
+	var ok := f.get_error() == OK and f.get_length() == text.to_utf8_buffer().size()
+	f.close()
+	if not ok:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	var prev = _read_settings_file(path)
+	if prev is Dictionary:
+		var b := FileAccess.open(path + ".bak", FileAccess.WRITE)
+		if b != null:
+			b.store_string(FileAccess.get_file_as_string(path))
+			b.close()
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	return true
+
+
+func _settings_toast(msg: String) -> void:
+	if is_instance_valid(title) and title.has_method("toast"):
+		title.toast(msg)
+	elif is_instance_valid(battle) and "hud" in battle and is_instance_valid(battle.hud) and battle.hud.has_method("toast"):
+		battle.hud.toast(msg)
 
 
 func _capture_window(spec: String) -> void:
