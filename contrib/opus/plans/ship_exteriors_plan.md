@@ -104,8 +104,14 @@ For each faction:
    picture decides.
 2. Add faction scale cues inside each Never list: vent louvres and grilles, small stencils and hull numbers on the three
    human factions under the existing decal caps (Sunward frost markings 6 percent), sharper seam relief, Chorus pores and
-   keratin ridges, Glasswright fine prism etching on the pearl shell, Eclipse hairline monolith seams. Lit window clusters
-   only if Ryan picks it (section 8).
+   keratin ridges, Glasswright fine prism etching on the pearl shell, Eclipse hairline monolith seams. Ryan picked cues 1 to
+   6 of section 8 item 1 plus the alien versions (Nov 29 2026).
+   **Acceptance bar (Ryan, Nov 29 2026 14:39 UTC: "let's make sure they're well detailed and not just lego pieces").** Every
+   cue is modelled or baked at the hull's own detail level (RULEBOOK 5.6, 5.16): windows have frames and recess depth, lights
+   sit in housings, domes and antennas have bases, collars and fine parts, stencils follow the plate they are painted on,
+   panels have bevels and seam relief. No plain boxes, cylinders or flat colour squares stuck on. Checked on every pilot at
+   camera 26 (close, does it look built?) and camera 170 (does the hull read huge, with no noise or sparkle?); a cue that
+   reads as a toy block at either camera is reworked in the kit before the faction rolls out.
 3. Set `AUTHORED_LOOK = True`, calibrate to the one battle light rig with the V2 Godot look on, and retire that faction's READ
    lift in look.gd in the same PR (R411 item 3).
 4. Fold in standing notes: `INSIDE_TINT` toward 0.55 (Navy, Hullbreakers), Interior Kit V2 insides unchanged, R431 kit fix
@@ -204,11 +210,20 @@ reported. 1 to 2 Opus runs, 1 PC job, 1 review round.
 
 ## 8. Taste calls for Ryan (with my pick)
 
+**Decided Nov 29 2026:** item 1, Ryan took cues 1 to 6 plus the alien versions, "well detailed and not just lego pieces"
+(acceptance bar in Wave 1 step 2). Item 2, Ryan agreed: torpedo bodies wait for the 1988 decision. Item 3, Ryan asked to see
+the options side by side in pictures first (cloud paint proof of the Sunward Vigil, section 10).
+
 1. **Scale cues: tiny lit windows or not?** 1778 asked for porthole rows; the rulebook bans them as naval.
    - A. No windows at all; scale comes from vents, stencils, seams and running lights.
    - B. A few small lit window clusters on human ships, grouped at the bridge and crew blocks, never a row along the side.
    - **Pick: B.** Lit windows are the strongest "this is huge" cue in space art, and clusters avoid the naval row look. Not on
      Chorus, Glasswrights or Eclipse.
+   - The full cue list offered to Ryan: (1) lit window clusters, (2) running lights at bow, stern and tips in faction colour,
+     (3) hull numbers and stencils, (4) bay, airlock and dock lights, (5) a smaller panel size tier between the big plates,
+     (6) small working parts (sensor domes, antennas, hatches, RCS blocks), (7) vents and radiator fins (hot ships only),
+     (8) shuttles or drones near capitals (new game work, parked). Alien versions: Chorus pores and scale ridges,
+     Glasswright etched rings, Eclipse hairline seams.
 2. **Torpedo bodies (1943): now or after 1988?**
    - A. Build the three now so they are ready.
    - B. Wait until you decide whether those factions get torpedoes (1988, parked).
@@ -232,3 +247,6 @@ the rulebook and live code, what would you change. Findings are folded in below 
 ### Where reviewers disagree with the plan or each other
 
 (Filled in after the reviews land.)
+
+Changes after the pinned commit 76a52a6a: Ryan's Nov 29 answers on section 8 and the scale cue acceptance bar. Reviewers who
+read 76a52a6a saw the open questions, not the answers.
