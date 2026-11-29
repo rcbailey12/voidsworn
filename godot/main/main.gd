@@ -855,18 +855,23 @@ func _take_parked(now_3d: bool) -> bool:
 	return restore
 
 
+# One painted frame of the title. A headless test stands in its own frame signal (headless never draws, issue 2161).
+func _title_drawn() -> Signal:
+	return RenderingServer.frame_post_draw
+
+
 func _free_after_title_draws(b: Node, parts: Dictionary, vp: Viewport, restore_3d: bool) -> void:
 	var draws := 0
 	while draws < 2:
-		await RenderingServer.frame_post_draw
+		await _title_drawn()
 		if quitting or not is_instance_valid(b) or _retired != b:
 			return   # quit_clean owns the parked battle now
 		if is_instance_valid(title) and title.is_inside_tree() and not title.is_queued_for_deletion():
 			draws += 1
 		else:
-			# The player left the title after its first draw. Do not keep the next screen's 3D off.
-			if draws > 0:
-				break
+			# The player left the title, before or after its first draw. Do not keep the next screen's 3D off
+			# (issue 2161: a leave before the first draw used to wait here for ever with 3D still off).
+			break
 	if not await _free_in_slices(b, parts):
 		return   # quit_clean owns the rest of the parked battle now
 	_retired = null
