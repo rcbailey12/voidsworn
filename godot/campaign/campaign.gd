@@ -457,6 +457,9 @@ static func saneRun(r) -> bool:
 static func saneSave(o) -> bool:
 	return o is Dictionary and (o.has("run") or o.get("meta") != null) and (o.get("meta") == null or saneMeta(o["meta"])) and saneRun(o.get("run"))
 
+static func _complete_save(o) -> bool:
+	return saneSave(o) and saneMeta(o.get("meta"))
+
 static func _has_run(r) -> bool:
 	return r is Dictionary and not jt(r.get("none")) and not jt(r.get("over"))
 
@@ -508,7 +511,9 @@ func _persist_save(meta_only: bool, cleared_run: bool) -> void:
 		return
 	if FileAccess.file_exists(save_path):
 		var prev = FileAccess.get_file_as_string(save_path)
-		if prev != data and saneSave(_dec(_json_quiet(prev))):
+		# Issue 2217: only a complete copy (sound run and a sound profile) may replace the backup. A primary that lost its
+		# profile was recovered from the backup, so the backup stays the last complete copy until a new save is durable.
+		if prev != data and _complete_save(_dec(_json_quiet(prev))):
 			if not _write_atomic(save_path + ".bak", prev): push_warning("campaign: could not refresh the backup save")
 	if not _write_atomic(save_path, data):
 		last_save_ok = false; toast("This computer could not save the game (is the disk full?).")
@@ -525,16 +530,51 @@ func _write_atomic(path: String, text: String) -> bool:
 static func _json_quiet(t: String) -> Variant:   # a damaged save is expected now and then: parse without an engine error
 	var j = JSON.new()
 	return j.data if j.parse(t) == OK else null
-# A valid primary wins even if it is profile-only. If neither copy is sound, recover the profile from either copy.
+# Issue 2217: single-slot save invariant. One profile owns one save path plus its .bak, and _persist_save
+# only ever writes .bak from that same path, so a backup with no run is this slot's profile from before the
+# run started (or the abandon snapshot) and belongs to the same save. Identity metadata in a backup run
+# (t0, fac, admiral) must agree with the primary run; a backup holding another save's run is rejected.
+static func _run_identity(r) -> String:
+	if not (r is Dictionary): return ""
+	var t0 = r.get("t0")
+	var fac = r.get("fac")
+	var admiral = r.get("admiral")
+	if t0 == null and fac == null and admiral == null: return ""
+	return str(t0) + "|" + str(fac) + "|" + str(admiral)
+static func _same_save(primary: Dictionary, backup) -> bool:
+	if not (backup is Dictionary): return false
+	var b_run = backup.get("run")
+	var b_id := _run_identity(b_run)
+	if not _has_run(b_run):
+		# Profile-only backup: the same slot's pre-run profile. Reject any identity metadata it still carries
+		# unless it matches the primary run.
+		return b_id == "" or b_id == _run_identity(primary.get("run"))
+	return _has_run(primary.get("run")) and b_id != "" and _run_identity(primary.get("run")) == b_id
+# A complete primary wins even if it is profile-only. A readable primary that kept its run but lost its
+# profile takes the profile from the backup of the same save (issue 2217), never from a different save.
+# A valid primary run is never replaced by another save's run: when the profile cannot be borrowed, the
+# malformed profile is dropped so the run loads with the default profile. If neither copy is sound,
+# recover the profile from a same-save copy.
 static func _resolve_save(primary, backup) -> Dictionary:
+	var primary_run_ok: bool = primary is Dictionary and _has_run(primary.get("run")) and saneRun(primary.get("run"))
+	if primary_run_ok and not saneMeta(primary.get("meta")):
+		var kept: Dictionary = primary.duplicate(true)
+		if backup is Dictionary and saneMeta(backup.get("meta")) and _same_save(primary, backup):
+			kept["meta"] = backup["meta"]
+		else:
+			kept.erase("meta")
+		return kept
 	if saneSave(primary): return primary
 	if saneSave(backup): return backup
 	var resolved: Dictionary = primary if primary is Dictionary else {}
 	if not saneMeta(resolved.get("meta")):
 		resolved.erase("meta")
-		if backup is Dictionary and saneMeta(backup.get("meta")):
+		# Here the primary has no usable run (a usable run returned above), so the slot's own backup is the only
+		# profile left and is recovered even when its run is broken. The identity check guards only a usable run.
+		var run = resolved.get("run")
+		var run_usable: bool = _has_run(run) and saneRun(run)
+		if backup is Dictionary and saneMeta(backup.get("meta")) and (not run_usable or _same_save(resolved, backup)):
 			# Keep a usable primary run. Otherwise take the backup profile and its telemetry together.
-			var run = resolved.get("run")
 			if run == null or not saneRun(run):
 				resolved = backup
 			else:
@@ -546,7 +586,6 @@ static func _resolve_save(primary, backup) -> Dictionary:
 
 static func _read_save(path: String) -> Dictionary:
 	var primary = _dec(_json_quiet(FileAccess.get_file_as_string(path)))
-	if saneSave(primary): return primary
 	var resolved := _resolve_save(primary, _dec(_json_quiet(FileAccess.get_file_as_string(path + ".bak"))))
 	if resolved.is_empty() and (FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")):
 		resolved["brokenRun"] = true
