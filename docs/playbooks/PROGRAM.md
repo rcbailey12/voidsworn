@@ -72,6 +72,7 @@ follow the Board's current seat assignments (RULEBOOK 2.6).
 |---|---|
 | Options sheets, art direction, faction sheets, picture reviews, the playbooks, picks put to Ryan, merges | The Board (one Claude thread, Opus 5.5 since Nov 11, R194) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. See RULEBOOK 2.6. |
+| Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse on the PC |
 | Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to six local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to F code only, no GPU (RULEBOOK 2.7, issue 2057) |
 | Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
@@ -86,7 +87,8 @@ Downloads\voidsworn_test, clone from disk, retry failed clone/fetch steps three 
 a tiny call to the selected model before agent work. They merge the issue and arm's -partial branch by default and name it
 in the task. Chain jobs through tools/pc/chain_issue.bat and the exact predecessor run's status.json. A confirmed real,
 non-partial push releases the next job even if local checks failed. Failed, partial, unchanged, dry/test and unconfirmed
-runs stop the chain. GitHub's "All checks" still gates merges (RULEBOOK 3.5 to 3.7 and 12.3; issue 2098).
+runs stop the chain (issue 2098, PR 2113, `tools/pc/runner_common.ps1`). GitHub's "All checks" still gates merges
+(RULEBOOK 12.3).
 The one-page Board note, deployment files and free Windows proof are in tools/pc/work/README.md, "Reliable starts and restarts".
 
 ## The tracks, in order

@@ -184,6 +184,7 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 |---|---|---|
 | Board: reviews, merges, specs, visual calls, picks put to Ryan | One Claude thread, Opus 5.5 | judgement is the bottleneck (R128, R194) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. | Ryan picked Opus for Blender (R205), moved builds to the API arm to save plan usage (R449), then brought some helpers back for closeout (R463) |
+| Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers, using the API arm or helpers as assigned | Reserve Opus for the work that needs its judgement (R206, R242, R449, R463) |
 | Well-specified code: rules, tests, scripts, screens to a spec | DeepSeek V4.1 Flash workhorse on the PC | merged on one review pass for nine cents (R127, R134) |
 | Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to six local lanes, one job per lane (lanes C to F code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
@@ -196,13 +197,18 @@ credit is live, is status and lives in LOOP.md "The seats"):
 - Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
   in LOOP.md (R242, R449, R463).
 - Codex only for what no other seat can do (R234: "use it when it can only do something others can't"); GPT 6.2 Sol (2.7).
-- Kimi is not a standing seat (R257). Route its former jobs through the current seat list in LOOP.md.
+- Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
   ended by R264 the same day).
 - The API arms (opus, sonnet) run on the Max plan's monthly API credit (Ryan, Nov 12); same model family as the Board, so never
   the different-model check of Opus work (R219).
 - The Board thread may use the Fable advisor (R252: "this chat stands"; none is visible in the Project Board thread on Nov 16, so no document claims it is on); no Fable helpers (R180); not taken: Gemini 4 Hydrogen
   (R250).
+
+Superseded, kept so nobody follows them: the Kimi Code CLI subscription route (R238, R250 item 4, superseded by R257),
+the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and Codex as main builder including Blender
+(Nov 14, superseded by R253).
+Ids: R128, R180e, R205, R206, R219, R234, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
 model by accident (Luna) and never switched to another one (Astra) without his yes; no Codex cloud tasks or cloud reviews,

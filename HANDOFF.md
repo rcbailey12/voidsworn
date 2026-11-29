@@ -15,8 +15,9 @@ plan (R264), local only, six lanes on the PC (R268, R301, issue 2057): main (too
 board\repo, mirror repo-mirror.git; GPU jobs), lane B (build_c, board_b\repo, repo-mirror-b.git; Godot UI), lane C (build_d,
 board_c\repo, repo-mirror-c.git; code-only), lane D (build_e, board_d\repo; code-only, R301), lanes E and F (build_f and build_g,
 board_e and board_f, repo-mirror-e.git and repo-mirror-f.git; code-only, issue 2057, live Nov 25). No Codex cloud: its model cannot be pinned (R268). DeepSeek takes code, mid-size
-included. Kimi is not a standing seat (R257). Muse does written design, research and outside review. Codex makes concept
-and mock pictures (R451). Sound and anything important goes to Neon (Ryan, Nov 19; Neon's own accounts R363, started by
+included. Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan cancelled it Nov 15). Muse does written design,
+research and outside review. Codex makes concept and mock pictures (R451). Sound and anything important goes to Neon
+(Ryan, Nov 19; Neon's own accounts R363, started by
 the Board through T3 Code on the PC, R428). GPU work is sized to the job and the 5080 (R293). Every PC write is read back
 before it is relied on (LOOP Known traps).
 

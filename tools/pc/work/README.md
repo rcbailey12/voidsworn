@@ -170,7 +170,8 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
 - **Safe chains.** Use `chain_issue.bat "<first run out>\status.json" work_issue.bat 642 opus` (or `codex_issue.bat 687`).
   The child writes its own result, then waits before checkout or model use. A real, non-partial push confirmed by the diff
   check releases it. This includes `checked_push` with a commit id and `unverified` when `confirmed_commit` matches the
-  commit id. Local standing-check or parity failures do not hold the chain after a confirmed push (RULEBOOK 3.5 to 3.7).
+  commit id. Local standing-check or parity failures do not hold the chain after a confirmed push (issue 2098,
+  PR 2113, `tools/pc/runner_common.ps1`).
   Partial, no changes, failed, dry/test, missing status and a changed predecessor run all stop it. Waiting is capped at
   12 hours (PC_WAIT_SECONDS overrides it).
   PC_WAIT_RUN can pin the predecessor's run id. Point to the exact run, not a moving latest.txt. Replace older external
