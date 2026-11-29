@@ -1,7 +1,8 @@
 'use strict';
 // Keep LOOP.md short (ways-of-working audit, Nov 25 2026): move every LATEST line past the newest KEEP into LOOP_LOG.md,
 // newest first. LOOP.md is in every Board turn's context, so its size is paid again on every turn of every thread.
-// The Board runs this at the end of each hourly lane check; memory_lint FAILs past 25 LATEST lines.
+// The Board runs it when LOOP passes about 15 LATEST lines; memory_lint FAILs past 25. It writes LOOP.md and LOOP_LOG.md,
+// so the roll lands through one branch pull request with both files, never the direct LOOP.md push (RULEBOOK 0.10).
 //   node contrib/opus/tools/loop_roll.js [--keep 15] [--dry]
 const fs = require('node:fs');
 const path = require('node:path');
