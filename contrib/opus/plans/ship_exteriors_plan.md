@@ -219,8 +219,8 @@ belongs to the effects work, not this wave (Neon). 1 to 2 Opus runs, 1 PC job, 1
 - **PC, through the Board's queue only:** ship_job rebakes and publishes (GPU line), sheets on a shared GPU slot, one solo GPU
   frame-time run (1684) and the scene gate (1908). Lanes C to F stay code only. Nothing deletes on the PC beyond the standing
   janitor rules.
-- **Reviews:** R467 route: Astra, Neon, Muse (with its free-model legs) and DeepSeek on this plan and the effects and exterior
-  PRs, plus Artoo's own technical comments; Ryan sees pictures only.
+- **Reviews:** Astra, Neon, Muse (with its free-model legs) and DeepSeek on this plan and on the first PR of each kind; Neon
+  plus Artoo on the rest (R467 as narrowed by Ryan, Nov 29 15:57 UTC). Ryan sees pictures only.
 
 ## 6. Risks and how the plan handles them
 
@@ -508,7 +508,11 @@ are taken as the reviewer's evidence. Evidence, not rulings.
 | 30 | Several of Ryan's calls were presented as settled | Neon | **Partly true** | his explicit picks are quoted in section 8; joint counts, escape pods and reactor-room cook-offs were plan defaults | Yes: open calls listed below |
 | 31 | Four reviewers on every effects and exterior PR is a real cost before the playtest | Duet | **True** (a cost, not a fault) | R467 route | Ryan's call B below |
 
-### Open calls for Ryan (with the plan's pick)
+### Calls for Ryan (decided Nov 29 2026 15:57 UTC: "Agree on picks")
+
+All three picks below are Ryan's decisions now: A, the cold-hulk rule waits for the playtest, leaning to the readable overkill
+rule; B, all four reviewers on this plan and on the first PR of each kind, then Neon plus Artoo on the rest (this narrows
+R467's review route); C, at most three main pieces, today's break line table.
 
 - **A. Cold hulks (the "kill lottery").** Today 3 in 10 battery kills end as a cold, dark hulk by a hidden roll, and that also
   changes salvage and the Hullbreaker tow. Options: keep it; or a readable rule after the playtest (a small last hit leaves a
