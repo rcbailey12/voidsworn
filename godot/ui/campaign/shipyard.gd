@@ -124,6 +124,8 @@ func _build_head(page: VBoxContainer) -> void:
 	var all := _with_reason(offers, repair_all, str(repairs[0]["disabled_reason"]))
 	if hurt: _wire_preview(repair_all, "repairAll", "", -1, "Repair fleet", all)
 	var hold := _campaign_button("Manage refits", "yardFleet")
+	# clip_text gives the button no width of its own; without this the full-width repair button squeezes it to a blank square.
+	hold.custom_minimum_size.x = Kit.medium_font().get_string_size(hold.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44)
 	offers.add_child(hold)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
