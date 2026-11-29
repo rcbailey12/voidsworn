@@ -29,6 +29,8 @@ var c = Vector3.ZERO
 var sp = PackedVector3Array()      # sample points
 var sn = PackedVector3Array()      # sample normals
 var ssec = PackedInt32Array()      # sample sections
+var _sample_dirs := PackedVector3Array()  # direction from which each point was first visible
+var _section_samples: Array = []
 var nozzles: Array = []             # {p, r, d}: exit point, bell radius, plume direction (all in the root frame)
 var nozzles_from_kit = false        # true when the nozzles came from A4's hp_eng_* hard points
 var bow = Vector3.ZERO
@@ -55,6 +57,7 @@ var _gun_turn := {}                # per slot: the rotating first point (HARDPOI
 # keep the key's resource identities alive. Bound the cache so old installed kits can age out.
 const GEO_LIMIT := 32
 static var _hull_geometry := {}
+static var _render_partitions := {}
 
 
 # The worker owns its snapshot. Leave only sets this flag and hands the task to ShipView to join.
@@ -77,6 +80,7 @@ class GeometryCancel:
 
 static func clear_static() -> void:
 	_hull_geometry.clear()
+	_render_partitions.clear()
 
 
 # Shared by live hulls, wreck backs and slag. Stable embers, never lit compartments.
@@ -693,6 +697,80 @@ static func set_interior_pose(m: ShaderMaterial, frame: Transform3D, mouths: Dic
 			m.set_shader_parameter("fx_" + key, mouths[key])
 
 
+static func _mark_interior(part: MeshInstance3D, contract: Dictionary) -> void:
+	for si in part.mesh.get_surface_count():
+		var mat: Material = part.mesh.surface_get_material(si)
+		if mat == null or mat.resource_name not in contract.get("interior_materials", []):
+			continue
+		mat.set_meta("fx_authored_interior", true)
+		# Godot drops glTF material extras. Roles ride in the hull contract.
+		var roles = contract.get("interior_roles", {})
+		if roles is Dictionary and roles.has(mat.resource_name):
+			mat.set_meta("interior_role", str(roles[mat.resource_name]))
+
+
+# Built hulls can pack armor and rooms into one draw instance. Separate the
+# actual render surfaces before the view takes its poses or FX reads surface IDs.
+static func separate_imported_rooms(root: Node3D) -> void:
+	var nodes: Array = [root]
+	nodes.append_array(root.find_children("*", "Node3D", true, false))
+	for nd in nodes:
+		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
+		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
+			continue
+		var parts: Array = [nd]
+		parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
+		for part in parts:
+			if part is MeshInstance3D and part.mesh != null:
+				_mark_interior(part, contract)
+				_partition_rooms(part)
+
+
+static func _partition_rooms(mi: MeshInstance3D) -> void:
+	var src := mi.mesh as ArrayMesh
+	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
+		return
+	var inside := PackedInt32Array()
+	var outside := PackedInt32Array()
+	for si in src.get_surface_count():
+		if interior_material(src.surface_get_material(si)):
+			inside.append(si)
+		else:
+			outside.append(si)
+	if inside.is_empty() or outside.is_empty():
+		return
+	if not _render_partitions.has(src):
+		var skin := src.duplicate() as ArrayMesh
+		var rooms := src.duplicate() as ArrayMesh
+		# Remove in reverse to keep the surviving surface IDs in order.
+		for j in range(inside.size() - 1, -1, -1):
+			skin.surface_remove(inside[j])
+		for j in range(outside.size() - 1, -1, -1):
+			rooms.surface_remove(outside[j])
+		if _render_partitions.size() >= GEO_LIMIT:
+			_render_partitions.erase(_render_partitions.keys()[0])
+		_render_partitions[src] = [skin, rooms]
+	var room := MeshInstance3D.new()
+	room.name = "interior_rooms"
+	room.set_meta("interior_partition", true)
+	room.mesh = _render_partitions[src][1]
+	room.layers = mi.layers
+	room.lod_bias = mi.lod_bias
+	room.gi_mode = mi.gi_mode
+	room.material_override = mi.material_override
+	room.material_overlay = mi.material_overlay
+	room.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var overrides := []
+	for si in src.get_surface_count():
+		overrides.append(mi.get_surface_override_material(si))
+	mi.mesh = _render_partitions[src][0]
+	for j in outside.size():
+		mi.set_surface_override_material(j, overrides[outside[j]])
+	for j in inside.size():
+		room.set_surface_override_material(j, overrides[inside[j]])
+	mi.add_child(room)
+
+
 func _authored(root: Node3D) -> void:
 	authored = false
 	seams.clear()
@@ -707,14 +785,7 @@ func _authored(root: Node3D) -> void:
 		parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
 		for part in parts:
 			if not part is MeshInstance3D or part.mesh == null: continue
-			for si in part.mesh.get_surface_count():
-				var mat: Material = part.mesh.surface_get_material(si)
-				if mat != null and mat.resource_name in contract.get("interior_materials", []):
-					mat.set_meta("fx_authored_interior", true)
-					# Interior Kit V2 (PR 1763): Godot drops glTF material extras, so each inside material's role
-					# (wall, deck, frame, machinery, bone, core, glass, organ, gland) rides in the hull contract
-					var roles = contract.get("interior_roles", {})
-					if roles is Dictionary and roles.has(mat.resource_name): mat.set_meta("interior_role", str(roles[mat.resource_name]))
+			_mark_interior(part, contract)
 		var xf: Transform3D = root.global_transform.affine_inverse() * nd.global_transform
 		for seam in contract.get("seams", []):
 			var p: Array = seam["p"]
@@ -840,12 +911,15 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 		var paint := mi.get_active_material(si) as BaseMaterial3D
 		e["paint"] = paint if paint != null else mi.mesh.surface_get_material(si) as BaseMaterial3D
 		bvh_ranges.append(e)
-	_samples(900)
-	_find_bow()
+	sp = geo["sample_points"]
+	sn = geo["sample_normals"]
+	ssec = geo["sample_sections"]
+	_sample_dirs = geo["sample_dirs"]
+	_section_samples = geo["section_samples"]
+	bow = geo["bow"]
+	mounts = geo["mounts"]
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
-	for side in ["port", "stb", "top"]:
-		mounts[side] = _mount_row(side)
 	_find_core(geo["faces"], geo)
 	for k in turrets.size():
 		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)
@@ -1031,6 +1105,13 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 	scratch.tm = _make_bvh(faces)
 	if cancel != null and cancel.stopped():
 		return {}
+	scratch._rng.seed = hash(scratch.code)
+	scratch._samples(900, cancel)
+	if cancel != null and cancel.stopped():
+		return {}
+	scratch._find_bow()
+	for side in ["port", "stb", "top"]:
+		scratch.mounts[side] = scratch._mount_row(side)
 	scratch._find_nozzles()
 	scratch.turrets = input["turrets"]
 	scratch.points = {"gun": input["muzzles"]}
@@ -1042,6 +1123,9 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 	if cancel != null and cancel.stopped():
 		return {}
 	var geo := {"faces": faces, "tm": scratch.tm, "ranges": ranges, "nozzles": scratch.nozzles, "turrets": reach}
+	geo.merge({"sample_points": scratch.sp, "sample_normals": scratch.sn, "sample_sections": scratch.ssec,
+		"sample_dirs": scratch._sample_dirs, "section_samples": scratch._section_samples,
+		"bow": scratch.bow, "mounts": scratch.mounts})
 	if input["need_core"] and faces.size() >= 3:
 		geo["fallback_core"] = scratch._volume_center(faces)
 	return geo
@@ -1101,10 +1185,12 @@ func ray(from: Vector3, dir: Vector3) -> Dictionary:
 	return {"p": h["position"], "n": n.normalized()}
 
 
-func _samples(n: int) -> void:
+func _samples(n: int, cancel: GeometryCancel = null) -> void:
 	var diag = box.size.length() * 1.5 + 2.0
 	var tries = 0
-	while sp.size() < n and tries < n * 3:
+	while tm != null and sp.size() < n and tries < n * 3:
+		if (tries & 63) == 0 and cancel != null and cancel.stopped():
+			return
 		tries += 1
 		var tgt = c + Vector3((_rng.randf() - 0.5) * box.size.x * 0.9, (_rng.randf() - 0.5) * box.size.y * 0.8, (_rng.randf() - 0.5) * box.size.z * 0.8)
 		var d = _rdir()
@@ -1114,6 +1200,7 @@ func _samples(n: int) -> void:
 		sp.append(h["p"])
 		sn.append(h["n"])
 		ssec.append(section_of((h["p"] as Vector3).x))
+		_sample_dirs.append(-d)
 	if sp.is_empty():
 		# no triangles: a box's faces
 		for k in 60:
@@ -1122,6 +1209,11 @@ func _samples(n: int) -> void:
 			sp.append(p)
 			sn.append(d)
 			ssec.append(section_of(p.x))
+			_sample_dirs.append(d)
+	var sections := [[], [], []]
+	for i in ssec.size():
+		sections[ssec[i]].append(i)
+	_section_samples = [PackedInt32Array(sections[0]), PackedInt32Array(sections[1]), PackedInt32Array(sections[2])]
 
 
 func _find_bow() -> void:
@@ -1308,6 +1400,38 @@ func hit_point(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO) ->
 	if not h.is_empty():
 		return h
 	return {"p": p, "n": sn[best]}
+
+
+# Routine fire chooses real plating from the cached section. Prefer points first seen
+# from the approach side and keep close shots in the same patch of plating.
+func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF) -> Dictionary:
+	if sp.is_empty():
+		return {"p": c, "n": (from - c).normalized()}
+	var section := PackedInt32Array()
+	if sec >= 0 and sec < _section_samples.size():
+		section = _section_samples[sec]
+	var count: int = sp.size() if section.is_empty() else section.size()
+	var incoming: Vector3 = (from - c).normalized()
+	var want := quad_dir(quad) if quad >= 0 else incoming
+	var best := 0
+	var score := -INF
+	var reach := maxf(box.size.dot(incoming.abs()) * 0.5, 0.001)
+	var clustered := near.is_finite()
+	for k in 24:
+		var j := int(_rng.randi() % count)
+		var i := j if section.is_empty() else section[j]
+		var p: Vector3 = sp[i]
+		var n: Vector3 = sn[i]
+		var s := n.dot(want) + n.dot(incoming) * 0.65 + maxf(n.dot(view), -0.2) * 0.6
+		s += (p - c).dot(incoming) / reach + _rng.randf() * 0.5
+		if i < _sample_dirs.size():
+			s += _sample_dirs[i].dot(incoming) * 0.8
+		if clustered:
+			s -= minf(p.distance_squared_to(near) / maxf(L * L * 0.01, 0.001), 4.0)
+		if s > score:
+			score = s
+			best = i
+	return {"p": sp[best], "n": sn[best], "sample": best}
 
 
 # The facing quad's outward direction in the ship frame: 0 prow, 1 starboard, 2 rear, 3 port.
@@ -1521,7 +1645,7 @@ func _hp(pt: Dictionary) -> Dictionary:
 # index in the ship's data.js list (the rules' fire event "weapon"; -1 when unknown), weapon its id. bow_first: a heavy
 # forward weapon (lance, torpedo) with a target ahead, which on a hull with no authored point fires from the bow.
 # With neither a point nor plating that bears the effects are skipped, except a known jammed battery uses the hull.
-func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first := false) -> Array:
+func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first := false, exact := false) -> Array:
 	n = maxi(n, 1)
 	var d := target_local - core
 	d = d.normalized() if d.length() > 1e-4 else Vector3(1, 0, 0)
@@ -1556,7 +1680,7 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 	# those barrels, even if the model has no station facing the target.
 	if had_mounts and row.is_empty():
 		if tm != null:
-			var plate := surface(core, d)
+			var plate := surface(core, d) if exact else sampled_hit(target_local, -1)
 			row = [plate if not plate.is_empty() else hit_point(target_local, -1)]
 			src = "ray"
 		else:

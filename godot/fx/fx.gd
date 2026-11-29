@@ -422,12 +422,14 @@ func release(wait := true) -> void:
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
 	_piece_builds.clear()
+	_damage_ready.clear()
 	_later.clear()
 	event_paths.clear()
 	_core_at.clear()
 	_lev.clear()
 	_lsrc.clear()
 	_shaders.clear()
+	WEAP.release_projectiles(self)
 	dstate.clear()
 	pools.clear()
 	_live_ids.erase(get_instance_id())
@@ -651,6 +653,7 @@ static func _eased(a: float, b: float, t: float) -> float:
 
 
 func step(delta: float) -> void:
+	var frame_start := Time.get_ticks_usec()
 	step_count += 1
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
 	var base := 1.0
@@ -679,7 +682,7 @@ func step(delta: float) -> void:
 	RenderingServer.global_shader_parameter_set(&"scene_t", now)
 	var t0 := Time.get_ticks_usec()
 	_run_later()
-	_build_death_pieces()
+	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
 	_gate_physics()
 	t0 = pend("later", t0)
 	_update_feel()
@@ -698,6 +701,7 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	pend("frame_cpu", frame_start)
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
@@ -1805,10 +1809,53 @@ func _finish_shield_skins() -> void:
 			return
 
 
-func _build_death_pieces() -> void:
+# Live mesh work shares the tail of the timer budget. An indivisible install may
+# run over, so alternate first pick when both queues need frames. Timed hits,
+# shield breaks and death cues still run on their due step.
+const LIVE_MESH_BUDGET := 1500   # microseconds, soft budget on the main thread
+var _damage_ready: Array = []
+var _pieces_first := false
+
+
+func queue_damage_apply(ship: SHIP, task: int) -> void:
+	_damage_ready.append([ship, task])
+
+
+func _apply_one_ready_damage() -> void:
+	while not _damage_ready.is_empty():
+		var entry: Array = _damage_ready.pop_front()
+		var ship: SHIP = entry[0]
+		# A capture or a death may already have flushed this worker result.
+		if not ship.gone and ship._dmg_task == int(entry[1]):
+			ship.flush_damage(self)
+			return
+
+
+func _step_mesh_work(deadline: int) -> void:
+	if defer_initial_cuts:
+		_apply_one_ready_damage()
+		_build_death_pieces()
+		return
+	var both := not _damage_ready.is_empty() and not _piece_builds.is_empty()
+	if both and _pieces_first:
+		_pieces_first = false
+		_build_death_pieces(deadline)
+		if Time.get_ticks_usec() < deadline:
+			_apply_one_ready_damage()
+	else:
+		if both:
+			_pieces_first = true
+		var had_damage := not _damage_ready.is_empty()
+		_apply_one_ready_damage()
+		if not had_damage or Time.get_ticks_usec() < deadline:
+			_build_death_pieces(deadline)
+
+
+func _build_death_pieces(deadline := -1) -> void:
 	if _piece_builds.is_empty():
 		return
-	var deadline := Time.get_ticks_usec() + (LOAD_PIECE_BUDGET if defer_initial_cuts else DEATH.PREBUILD_BUDGET)
+	if deadline < 0:
+		deadline = Time.get_ticks_usec() + (LOAD_PIECE_BUDGET if defer_initial_cuts else LIVE_MESH_BUDGET)
 	# issue 1434 (LOAD22 cold s25: 83 pipelines in one 6.9 s draw): each piece's new materials make its pipelines, so under
 	# the load cover a frame builds a few pieces (a call past its deadline builds one), not a time budget's worth
 	var calls := warmup_batch * 2 if defer_initial_cuts and warmup_batch > 0 else -1
@@ -2463,7 +2510,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	box.size = Vector3.ONE * 2.0
 	var mats: Array = [mat(SH.SHIELD, 2), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
 		mat(SH.RIBBON, 1), mat(SH.ECLIPSE_ARC, 0), pools["nlance"].mi.material_override,
-		mat(SH.NULL_SLUG, 1), mat(SH.TRAIL, 1), mat(DEATH.SLAG, 0)]
+		mat(SH.NULL_SLUG, 1), mat(DEATH.SLAG, 0)]
+	var ship_trail := SHIP.trail_instance(self)
+	ship_trail.top_level = true
+	SHIP._trail_upload(ship_trail.material_override, [[at, now, 0.0], [at + Vector3.RIGHT, now, 0.0]])
+	(ship_trail.material_override as ShaderMaterial).set_shader_parameter("trail_clock", now)
+	tmp.add_child(ship_trail)
 	mats.append(mat(SPECIAL.GHOST, -2))
 	mats.append(DAMAGE_PLUME.material(self))
 	# Warm the PBR fallbacks for late arrivals and generated pieces as well as the

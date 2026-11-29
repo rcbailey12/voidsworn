@@ -1755,7 +1755,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		for pc in pieces:
 			if abort.cancelled():
 				return
-			work.geo.append(_piece_geometry(pc))
+			work.geo.append(_piece_geometry(pc, true))
 	work.pieces = pieces
 
 
@@ -1794,11 +1794,9 @@ static func finish_precompute(fx, s) -> bool:
 	return true
 
 
-# Issue 600 (R118): the pieces' materials and colliders are built a few at a time, PREBUILD_BUDGET of main-thread time a
+# Issue 600 (R118): the pieces' materials and colliders are built a few at a time within a main-thread budget each
 # frame, never all in one frame (on A16, 16 pieces cost 40 to 60 ms together). A cut is ready for the split only
 # once its meshes, materials and shapes are built.
-const PREBUILD_BUDGET := 4000   # microseconds a frame; a tuning value
-
 static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	if s.has_meta("death_hidden") or fx.ships.get(s.id) != s:
 		return true
@@ -1843,13 +1841,36 @@ static func _piece_mesh(pc: Dictionary, weathered := false, fx = null) -> ArrayM
 
 
 # The piece's surfaces, no materials (safe on a worker thread: no shaders or static caches are touched).
-static func _piece_geometry(pc: Dictionary) -> ArrayMesh:
+static func _piece_geometry(pc: Dictionary, lods := false) -> ArrayMesh:
 	var am = ArrayMesh.new()
 	for sd in pc["surfs"]:
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sd["arrays"], [], {}, int(sd.get("fmt", 0)) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		var arrays: Array = sd["arrays"]
+		var flags := int(sd.get("fmt", 0)) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+		var levels := _wreck_lods(arrays) if lods else {}
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], levels, flags)
 	if pc.has("cap"):
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, pc["cap"])
 	return am
+
+
+# Use native screen-error LODs for dense wreck surfaces. Keep their full base
+# arrays (used by contact and close shots), their torn caps and their shadows.
+# Only the cut worker does the optional simplification, never the split frame.
+static func _wreck_lods(arrays: Array) -> Dictionary:
+	var indices = arrays[Mesh.ARRAY_INDEX]
+	if not indices is PackedInt32Array or indices.size() < 768:
+		return {}
+	var importer := ImporterMesh.new()
+	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	importer.generate_lods(60.0, 25.0, [])
+	# generate_lods can split hard edges. Only borrow its indices when they
+	# still refer to this piece's original vertex order.
+	if importer.get_surface_arrays(0)[Mesh.ARRAY_VERTEX] != arrays[Mesh.ARRAY_VERTEX]:
+		return {}
+	var levels := {}
+	for i in importer.get_surface_lod_count(0):
+		levels[importer.get_surface_lod_size(0, i)] = importer.get_surface_lod_indices(0, i)
+	return levels
 
 
 # Neon's work audit (PR 1902, Fable M2): a piece mesh built ahead of the death carries a wreck interior stamped with the
@@ -3005,7 +3026,7 @@ static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMateri
 # 600). The poses (the shudder and the spin) are all taken on the kill frame. A surface still waiting keeps its live
 # material for a frame or two, while the first band's 0.15 s fade has barely begun; _update_dying sets death_age on each
 # new material before it is drawn, so it starts at the same point of the fade it would have reached.
-const POWER_BUDGET := 4000   # microseconds a frame; a tuning value, the same as PREBUILD_BUDGET
+const POWER_BUDGET := 4000   # microseconds a frame; a tuning value
 # Issue 1237 (Neon F7.3): POWER_BUDGET is one budget for the frame, shared by every dying ship (three capitals killed
 # together spent 4 ms each, 12 ms in one frame). A ship whose turn finds the frame's budget spent waits for the next step;
 # its live materials stay a frame longer, the same carry-on as before. Unchanged for a single death.
@@ -4103,6 +4124,7 @@ static func _hulk(fx, s) -> void:
 		if not is_instance_valid(original) or original.mesh == null: continue
 		var copy := MeshInstance3D.new()
 		copy.mesh = original.mesh
+		copy.cast_shadow = original.cast_shadow
 		node.add_child(copy)
 		copy.global_transform = original.global_transform
 		for i in original.mesh.get_surface_count():

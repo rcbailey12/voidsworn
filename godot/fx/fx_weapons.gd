@@ -203,13 +203,6 @@ static func _volley_pattern(rng: RandomNumberGenerator, count: int) -> Array:
 
 
 static func volley(fx, aid: String, kind: String, tid: String, opts: Dictionary) -> Dictionary:
-	var t0 := Time.get_ticks_usec()
-	var r = _volley_entry(fx, aid, kind, tid, opts)
-	fx.pend("volley", t0)
-	return r
-
-
-static func _volley_entry(fx, aid: String, kind: String, tid: String, opts: Dictionary) -> Dictionary:
 	var A = fx.ship(aid)
 	var Tg = fx.ship(tid)
 	if A == null or Tg == null:
@@ -237,6 +230,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var faction: String = A.faction if A != null else String(opts.get("faction", "voidsworn"))
 	var fac: Dictionary = fx.faction_info(faction)
 	var lk = look_of(kind, wid, faction)
+	# Needle turrets use the lance impact look, but are routine light guns.
+	var exact: bool = lk == "gauss" or (lk != "needle" and family_of(lk) == "lance")
 	var w: int = WEIGHT_BY_ID.get(wid, 3 if lk in ["lance", "doom", "torp", "star"] else 2)
 	var shots: Array = opts.get("shots", [])
 	if shots.is_empty():
@@ -265,7 +260,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		var tl: Vector3 = A.xf().affine_inverse() * to_c
 		var heavy: bool = lk in ["lance", "ion", "pulsar", "doom", "nlance", "torp", "star", "gauss"]
 		A.hull.turret_clock = T0
-		for m in A.hull.guns(int(opts.get("slot", -1)), wid, tl, maxi(shots.size(), 1), heavy):
+		for m in A.hull.guns(int(opts.get("slot", -1)), wid, tl, maxi(shots.size(), 1), heavy, exact):
 			if m.is_empty():
 				continue
 			var mp: Vector3 = m["p"]
@@ -301,6 +296,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var hit_pts: Array = []
 	var shot_pts: Array = []   # each shot's aim point (world), so the checks can follow every projectile to its own shot
 	var break_k := int(opts.get("break_k", -1))
+	var last_guided_hit := -INF
+	var guided: bool = lk in ["torp", "rockets", "star"]
 	for i in total:
 		var hit: bool = bool(shots[i])
 		var hd: Dictionary = {}
@@ -320,7 +317,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				pd_left -= 1
 		var m: Dictionary = mounts[i % mounts.size()]
 		var from: Vector3 = m["p"]
-		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters)
+		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact)
 		tgt["gk"] = gk
 		tgt["tk"] = tk
 		shot_pts.append(tgt["p"])
@@ -334,7 +331,9 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			print("[fx] shot %d %s from %s hit %s (rel %s) n %s shield %s miss %s sec %s" % [i, lk, str(from), str(tgt["p"]),
 				str((tgt["p"] as Vector3) - tp), str(tgt["n"]), str(tgt.get("shield", false)), str(tgt.get("miss", false)),
 				str(hd.get("section", ""))])
-		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm)
+		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, last_guided_hit)
+		if hit and guided:
+			last_guided_hit = float(r[0])
 		var gun := int(m.get("tur", -1))
 		var fire_at := float(r[2])
 		if A != null and SHOOTER_RECOIL.has(lk):
@@ -374,7 +373,7 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 # Where a shot ends: the shield bubble, the hull (section, facing), or past the target for a miss.
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
-		force_shield := false) -> Dictionary:
+		force_shield := false, exact := false) -> Dictionary:
 	if Tg == null:
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}
@@ -392,12 +391,26 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 		offset.y += fx.rng.randf_range(-0.55, 0.85) * half.y
 		var pass_point := to_c + offset
 		var local_from := inv * from
-		# A rotated or deep hull can cross the line before the target plane. Keep it a clear miss.
-		if not Tg.hull.ray(local_from, inv * pass_point - local_from).is_empty():
+		# Test the swept line against the hull bounds instead of the triangles.
+		var through := inv * pass_point
+		var limit: float = Tg.hull.box.size.length()
+		var local_end := through + (through - local_from).normalized() * limit
+		var bounds: AABB = Tg.hull.box
+		if bounds.intersects_segment(local_from, local_end) != null:
 			var range_to_plane := maxf(from.distance_to(to_c), 0.001)
 			var depth := (inv.basis * forward).abs().dot(half)
 			var near_scale := maxf(0.25, 1.0 - depth / range_to_plane)
 			pass_point = to_c + across * (support + 0.5) / near_scale + Vector3.UP * offset.y
+			through = inv * pass_point
+			local_end = through + (through - local_from).normalized() * limit
+			if bounds.intersects_segment(local_from, local_end) != null:
+				# A very close muzzle can sit inside the projected depth. Keep
+				# its entire path outside the nearest supporting face instead.
+				var edge := local_from.clamp(bounds.position, bounds.end)
+				var away := (local_from - edge).normalized()
+				var clearance := maxf(0.5, away.dot(local_from - edge))
+				through += away * maxf(clearance - away.dot(through - edge), 0.0)
+				pass_point = frame * through
 		var path := (pass_point - from).normalized()
 		var exit: Vector3 = pass_point + path * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
 		return {"p": exit, "n": -path, "shield": false, "miss": true, "pass": pass_point}
@@ -408,26 +421,31 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 	var view := Vector3.ZERO
 	if fx.camera != null and is_instance_valid(fx.camera):
 		view = (inv.basis * (fx.camera.global_position - to_c)).normalized()
-	var hp: Dictionary = Tg.hull.hit_point(inv * from, sec, quad, view)
+	var local_from := inv * from
+	var clumped := bool(variation.get("clump", false)) and clusters.has(sec)
+	var hp: Dictionary = Tg.hull.hit_point(local_from, sec, quad, view) if exact else (clusters[sec] if clumped else Tg.hull.sampled_hit(local_from, sec, quad, view))
 	if rhythm != null:
-		# Scatter on real plating, clustered by the rolled section. A ray that
-		# misses or crosses a section boundary keeps the original valid point.
-		var anchor: Dictionary = clusters.get(sec, hp) if bool(variation.get("clump", false)) else hp
+		# Scatter stays on real plating. Hero beams keep the original first-surface ray.
+		var anchor: Dictionary = clusters[sec] if clumped else hp
 		var offset := Vector3(rhythm.randf_range(-0.06, 0.06) * Tg.hull.L,
 			rhythm.randf_range(-0.16, 0.16) * Tg.hull.H, rhythm.randf_range(-0.06, 0.06) * Tg.hull.W)
 		var normal: Vector3 = anchor["n"]
 		offset = (offset - normal * offset.dot(normal)) * float(variation.get("spread", 1.0))
-		var aimed: Dictionary = Tg.hull.ray(inv * from, (anchor["p"] as Vector3) + offset - inv * from)
-		if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
-			hp = aimed
+		var near: Vector3 = (anchor["p"] as Vector3) + offset
+		if exact:
+			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
+			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
+				hp = aimed
+		elif clumped:
+			hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near)
 		clusters[sec] = hp
 	if on_shield:
-		var sp: Dictionary = Tg.shield_point(from, hp["p"])
+		var sp: Dictionary = Tg.shield_point(from, hp["p"]) if exact else Tg.sampled_shield_point(from, hp)
 		return {"p": sp["p"], "n": sp["n"], "shield": true, "local": sp["local"], "miss": false}
 	# shots that went through a shield and still hurt the hull also light the bubble on the way in
 	var out = {"p": Tg.to_world(hp["p"]), "n": Tg.dir_world(hp["n"]), "lp": hp["p"], "ln": hp["n"], "shield": false, "miss": false}
 	if Tg.shielded and Tg._shield_mat != null and float(hd.get("shield", 0)) > 0.0:
-		var sp2: Dictionary = Tg.shield_point(from, hp["p"])
+		var sp2: Dictionary = Tg.shield_point(from, hp["p"]) if exact else Tg.sampled_shield_point(from, hp)
 		out["through"] = sp2
 	return out
 
@@ -435,7 +453,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 # One shot: fire, travel, impact. Returns [impact time, end time, fire time] on the effect clock.
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
 		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "voidsworn",
-		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null) -> Array:
+		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, last_guided_hit := -INF) -> Array:
 	if rhythm == null:
 		rhythm = _volley_rng(fx)
 	var beat: float = float(variation.get("phase", i))
@@ -608,7 +626,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				tf = T0 + vent
 				var spd = (62.0 if lk == "torp" else (85.0 if lk == "rockets" else 55.0)) * fx.unit
 				var tt = dist / spd + 0.25
-				ti = tf + tt
+				# A hit on nearer plating must not overtake an earlier hit in
+				# this salvo. Keep the launch beat and lengthen only that flight.
+				ti = maxf(tf + tt, last_guided_hit + 0.02) if contact else tf + tt
 				ti = _launch(fx, lk, from, mn, to, tf, ti + hull_delay, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction, str(hd.get("pd_ship", "")), bool(hd.get("pd_cue", false)), contact)
 				tend = ti
 		"flak", "pflak", "spores", "mflak", "gflak", "gsentry":
@@ -1247,9 +1267,7 @@ static func _kit_body(fx, lk: String, faction: String) -> Node3D:
 	return _build_munition(fx.dstate[key])
 
 
-# The cache holds only refcounted data (meshes, finished materials, transforms), never a Node: fx.release() clears dstate and
-# that frees it all (Artoo on PR 1416: an unattached template node would outlive every battle). Each shot builds its own nodes,
-# which its projectile owns and frees.
+# Kits share meshes and finishes. Their nodes belong to the battle FX, never to a static or unattached template.
 static func _build_munition(parts) -> Node3D:
 	if not parts is Array or (parts as Array).is_empty():
 		return null
@@ -1333,7 +1351,10 @@ static func _kit_nozzle_dark(node, dark: bool) -> void:
 		return
 	for row in kit.get_meta("nozzles"):
 		var mi := row[0] as MeshInstance3D
-		mi.set_surface_override_material(int(row[1]), row[3] if dark else row[2])
+		var surface := int(row[1])
+		var wanted: Material = row[3] if dark else row[2]
+		if mi.get_surface_override_material(surface) != wanted:
+			mi.set_surface_override_material(surface, wanted)
 
 
 static func _to_root(root: Node, n: Node3D) -> Transform3D:
@@ -1347,25 +1368,78 @@ static func _to_root(root: Node, n: Node3D) -> Transform3D:
 
 
 static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := "") -> Node3D:
+	var key := _projectile_key(lk, faction)
+	var pool: Dictionary = fx.dstate.get_or_add("projectile_pool", {})
+	var stock: Array = pool.get(key, [])
+	var node: Node3D
+	while not stock.is_empty() and node == null:
+		var idle = stock.pop_back()
+		if is_instance_valid(idle) and not idle.is_queued_for_deletion():
+			node = idle
+	if node == null:
+		node = _make_projectile_body(fx, lk, faction, key)
+	node.transform = Transform3D(Basis.from_scale(Vector3.ONE * k * fx.unit * (0.55 if lk == "rockets" else 1.0)), Vector3.ZERO)
+	if lk == "bolt":   # the Acid Thorn is an unpowered kit body
+		return node
+	var tint := Vector3(eng.r, eng.g, eng.b)
+	var motor: ShaderMaterial = node.get_meta("motor")
+	var seed: float = fx.rng.randf() * TAU
+	motor.set_shader_parameter("tint", tint)
+	motor.set_shader_parameter("seed", seed)
+	motor.set_shader_parameter("throttle", 1.0)
+	if node.has_meta("star_body"):
+		(node.get_meta("star_body") as ShaderMaterial).set_shader_parameter("tint", tint)
+		(node.get_meta("corona_mat") as ShaderMaterial).set_shader_parameter("seed", seed)
+	if node.has_meta("exhaust"):
+		var exhaust: ShaderMaterial = node.get_meta("exhaust")
+		exhaust.set_shader_parameter("born", fx.now)
+		exhaust.set_shader_parameter("extent", 2.4 * k * fx.unit * (0.55 if lk == "rockets" else 1.0))
+		exhaust.set_shader_parameter("spin", fx.rng.randf() * TAU)
+		exhaust.set_shader_parameter("weapon_tint", tint)
+		exhaust.set_shader_parameter("tear_normal", Vector3.UP)
+	_ordnance_layers(node, true)
+	_kit_nozzle_dark(node, false)
+	return node
+
+
+const PROJECTILE_IDLE_CAP := 16   # per body style, enough to keep a four-by-four rocket salvo
+
+
+static func _projectile_key(lk: String, faction: String) -> String:
+	return "%s|%s|%s" % [lk, faction, str(_old_casing)]
+
+
+static func _make_projectile_body(fx, lk: String, faction: String, key: String) -> Node3D:
 	var node := Node3D.new()
-	node.name = "fx_projectile_" + lk
-	var body := MeshInstance3D.new()
+	node.name = "fx_acid_thorn" if lk == "bolt" else "fx_projectile_" + lk
+	node.set_meta("projectile_key", key)
+	var body: MeshInstance3D
 	var kit := _kit_body(fx, lk, faction)
+	if lk == "bolt":
+		if kit != null:
+			node.add_child(kit)
+		node.hide()
+		fx.add_child(node)
+		return node
 	if kit != null:
 		node.add_child(kit)
-	elif lk == "star":
-		var sphere := SphereMesh.new()
-		sphere.radius = 0.65; sphere.height = 1.3; sphere.radial_segments = 16; sphere.rings = 8
-		body.mesh = sphere
-		body.material_override = fx.mat(STAR_BODY)
-		body.material_override.set_shader_parameter("tint", Vector3(eng.r, eng.g, eng.b))
 	else:
-		body.mesh = _casing(fx, lk == "rockets")
-	if kit == null:
+		body = MeshInstance3D.new()
+		if lk == "star":
+			if not fx.dstate.has("star_sphere"):
+				var sphere := SphereMesh.new()
+				sphere.radius = 0.65
+				sphere.height = 1.3
+				sphere.radial_segments = 16
+				sphere.rings = 8
+				fx.dstate["star_sphere"] = sphere
+			body.mesh = fx.dstate["star_sphere"]
+			body.material_override = fx.mat(STAR_BODY)
+			node.set_meta("star_body", body.material_override)
+		else:
+			body.mesh = _casing(fx, lk == "rockets")
 		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(body)
-	else:
-		body.free()
 	# Only the solid casing determines contact. Lights and exhaust are attached behind it.
 	var bounds: AABB
 	if kit == null:
@@ -1381,7 +1455,6 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 	drive.mesh = quad
 	drive.position.x = -1.14 if lk != "star" else -0.2
 	var mat: ShaderMaterial = _fresh(fx, "proj_drive_mat", func() -> ShaderMaterial: return fx.mat(DRIVE, 1))
-	mat.set_shader_parameter("tint", Vector3(eng.r, eng.g, eng.b))
 	mat.set_shader_parameter("extent", 2.5 if lk == "star" else 1.8)
 	if kit != null:
 		# Ryan, Nov 20 ("the trails/engine effects look super basic and weird"): a kit body drives like a ship. Its own
@@ -1390,16 +1463,14 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 		drive.position.x = -1.28
 		mat.set_shader_parameter("extent", KIT_CORE)
 		node.set_meta("kit", true)
-	mat.set_shader_parameter("seed", fx.rng.randf() * TAU)
 	drive.material_override = mat
 	node.set_meta("motor", mat)
 	node.set_meta("wake_nozzle", drive.position.x - 0.02)
 	drive.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	drive.extra_cull_margin = 3.0
 	node.add_child(drive)
+	node.hide()
 	if kit != null:
-		node.scale = Vector3.ONE * k * fx.unit * (0.55 if lk == "rockets" else 1.0)
-		node.visible = false
 		fx.add_child(node)
 		return node
 	if lk == "star":
@@ -1413,8 +1484,8 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 		var solar := _fresh(fx, "star_corona_mat", func() -> ShaderMaterial: return fx.mat(SH.ORDNANCE_CORONA, 1, "", "star corona"))
 		var palette := FLOOK.weapon(faction if not faction.is_empty() else "ithar")
 		solar.set_shader_parameter("tint", Vector3(palette.r, palette.g, palette.b))
-		solar.set_shader_parameter("seed", mat.get_shader_parameter("seed"))
 		corona.material_override = solar
+		node.set_meta("corona_mat", solar)
 		node.add_child(corona)
 	var plume := MeshInstance3D.new()
 	plume.name = "exhaust"
@@ -1424,27 +1495,29 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 		var m: ShaderMaterial = DEATH.flipbook_material(fx, "vent", "small")
 		m.shader = _weapon_shader(fx)
 		return m)
-	exhaust.set_shader_parameter("born",fx.now)
 	exhaust.set_shader_parameter("looping",1.0)
 	exhaust.set_shader_parameter("vent",1.0)
-	exhaust.set_shader_parameter("extent",2.4*k*fx.unit*(0.55 if lk=="rockets" else 1.0))
 	exhaust.set_shader_parameter("aspect",3.0)
 	exhaust.set_shader_parameter("directional",1.0)
 	exhaust.set_shader_parameter("min_pixels",0.0)
 	exhaust.set_shader_parameter("intensity",2.0)
 	exhaust.set_shader_parameter("plasma",0.8)
 	exhaust.set_shader_parameter("opacity",0.75)
-	exhaust.set_shader_parameter("spin",fx.rng.randf()*TAU)
-	exhaust.set_shader_parameter("weapon_tint",Vector3(eng.r,eng.g,eng.b))
 	plume.material_override = exhaust
 	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	plume.extra_cull_margin = 10.0
 	node.add_child(plume)
 	node.set_meta("exhaust",exhaust)
-	node.scale = Vector3.ONE * k * fx.unit * (0.55 if lk == "rockets" else 1.0)
-	node.visible = false
 	fx.add_child(node)
 	return node
+
+
+static func _warm_projectile_stock(fx, lk: String, faction: String, count: int) -> void:
+	var pool: Dictionary = fx.dstate.get_or_add("projectile_pool", {})
+	var key := _projectile_key(lk, faction)
+	var stock: Array = pool.get_or_add(key, [])
+	while stock.size() < count:
+		stock.append(_make_projectile_body(fx, lk, faction, key))
 
 
 # Issue 1558 item 10: every non-kit round made its own QuadMesh, and its drive and exhaust materials through fx.mat
@@ -1656,23 +1729,7 @@ static func kit_trail_shader_code() -> String:
 
 # One strip for every kit trail, built once: point i at VERTEX.x = i, its two sides at UV.y -0.5 and +0.5.
 static func kit_trail_strip(fx) -> ArrayMesh:
-	if fx.dstate.has("kit_trail_strip"):
-		return fx.dstate["kit_trail_strip"]
-	var verts := PackedVector3Array(); var uv := PackedVector2Array(); var idx := PackedInt32Array()
-	for i in KIT_TRAIL_PTS:
-		for sd in [-0.5, 0.5]:
-			verts.append(Vector3(float(i), 0.0, 0.0)); uv.append(Vector2(0.0, sd))
-	for i in KIT_TRAIL_PTS - 1:
-		var q := i * 2
-		idx.append_array(PackedInt32Array([q, q + 1, q + 3, q, q + 3, q + 2]))
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_TEX_UV] = uv; arr[Mesh.ARRAY_INDEX] = idx
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	mesh.custom_aabb = POOLS.BIG
-	fx.dstate["kit_trail_strip"] = mesh
-	return mesh
+	return POOLS.trail_strip(fx, KIT_TRAIL_PTS)
 
 
 static func _kit_trail_push(fx, p: Dictionary) -> void:
@@ -1756,12 +1813,9 @@ static func _pd_origin(defender, toward: Vector3) -> Vector3:
 	var inv: Transform3D = defender.xf().affine_inverse()
 	var center: Vector3 = defender.hull.c
 	var out := ((inv * toward - center).normalized() + Vector3.UP * 0.38).normalized()
-	var hit: Dictionary = defender.hull.ray(center + out * (defender.hull.box.size.length() + 1.0), -out)
-	if hit.is_empty():
-		var mounts: Array = defender.hull.mounts_for(inv * toward, 1)
-		if mounts.is_empty():
-			return Vector3.INF
-		hit = mounts[0]
+	if defender.hull.tm == null:
+		return Vector3.INF
+	var hit: Dictionary = defender.hull.sampled_hit(center + out * (defender.hull.box.size.length() + 1.0), -1, -1, Vector3.UP)
 	return defender.to_world(hit["p"])
 
 
@@ -1865,14 +1919,37 @@ static func _shot_down_step(fx, p: Dictionary, now: float, dt: float) -> bool:
 
 
 static func _projectile_free(fx, p: Dictionary) -> void:
-	if is_instance_valid(p["mesh"]):
-		(p["mesh"] as Node3D).hide()
-		(p["mesh"] as Node3D).queue_free()
+	recycle_projectile(fx, p.get("mesh"))
+	p.erase("mesh")
 	if p.has("trail"):
 		var fading: Array = fx.dstate.get("ptrails", [])
 		fading.append(p["trail"])
 		fx.dstate["ptrails"] = fading
 		p.erase("trail")
+
+
+static func recycle_projectile(fx, body) -> void:
+	if is_instance_valid(body) and not body.is_queued_for_deletion():
+		body.hide()
+		var pool: Dictionary = fx.dstate.get_or_add("projectile_pool", {})
+		var stock: Array = pool.get_or_add(body.get_meta("projectile_key"), [])
+		if stock.size() < PROJECTILE_IDLE_CAP:
+			stock.append(body)
+		else:
+			body.queue_free()
+
+
+static func release_projectiles(fx) -> void:
+	THORN.release_bodies(fx)
+	for stock in fx.dstate.get("projectile_pool", {}).values():
+		for body in stock:
+			if is_instance_valid(body):
+				body.queue_free()
+	for shot in fx.dstate.get("proj", []):
+		var body = shot.get("mesh")
+		if is_instance_valid(body):
+			body.hide()
+			body.queue_free()
 
 
 static func _ease(u: float) -> float:
@@ -2178,6 +2255,8 @@ static func warm_munitions(fx, parent: Node3D) -> int:
 	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
 	var looks := munition_kits()
 	for faction in factions:
+		if faction == "ithar":
+			_warm_projectile_stock(fx, "star", faction, 1)
 		for lk in looks.get(faction, []):
 			var path: String = MUNITIONS_DIR + "%s_%s.glb" % [faction, lk]
 			var key := "munition_%s_%s" % [faction, lk]
@@ -2186,6 +2265,8 @@ static func warm_munitions(fx, parent: Node3D) -> int:
 			var parts: Array = fx.dstate[key]
 			if parts.is_empty():
 				continue
+			if not _old_casing:
+				_warm_projectile_stock(fx, lk, faction, 4 if lk == "rockets" else 1)
 			warmed += 1
 			for dark in [false, true]:
 				var body := _build_munition(parts)
@@ -2503,7 +2584,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	var scale := maxf(target.scale_k(), VIS_K_HIT)
 	# The hit event has no weapon id. Use the light shell recipe or the ion recipe when it locked shield regen.
 	var look := "ion" if ion else "auto"
-	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact)
+	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact, true)
 	contact["breaking"] = breaking
 	contact["tk"] = TARGET_K.get(DEATH.atlas_band(float(target.hull.L)), 1.0)
 	if not hull_damage and not shield_contact:
@@ -2826,7 +2907,10 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 		if Tg != null:
 			var inv: Transform3D = Tg.xf().affine_inverse()
 			var ln: Vector3 = (inv.basis * n).normalized()
-			var hit: Dictionary = Tg.hull.ray(inv * pj + ln * Tg.hull.W, -ln)
+			var local := inv * pj
+			var outside: Vector3 = local + ln * Tg.hull.W
+			# A light needle's short crawl follows cached plating too.
+			var hit: Dictionary = Tg.hull.sampled_hit(outside, Tg.hull.section_of(local.x), -1, ln, local) if lk == "needle" else Tg.hull.ray(outside, -ln)
 			if not hit.is_empty() and Tg.to_world(hit["p"]).distance_to(pj) < reach:
 				pj = Tg.to_world(hit["p"])
 				nj = Tg.dir_world(hit["n"])

@@ -398,6 +398,8 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = am
 		hull.add_child(mi)
+	if made and hull_source != "hulls":
+		ATTACH.separate_imported_rooms(hull)
 	_collect(hull)
 	stage_us["inst"] = Time.get_ticks_usec() - t0
 	_end_pos = world_pos
