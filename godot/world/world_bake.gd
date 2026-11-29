@@ -40,6 +40,13 @@ var _held_keys := {}
 # The worker owns every GPU object, including destruction before it exits.
 var _rd: RenderingDevice
 var _pipelines := {}
+# Issue 1436: compute recovery. Main owns these two: a missing local device affects every later bake, a shader failure
+# only that shader variant; requests made after either go straight to raster. The worker keeps its own copies so jobs
+# already queued do not try the same device or variant again.
+var _device_unavailable := false
+var _failed_shaders := {}
+var _worker_no_device := false
+var _worker_failed_shaders := {}
 
 # Issue 1434: encoding and pruning must wait until the loading cover lifts.
 # work_stage (0 idle, 1 read, 2 compute, 3 save, 4 prune, 5 mips) is for the load bench.
@@ -295,7 +302,7 @@ func relief_result(key: String) -> RockyRelief:
 func board_maps(key: String, code: String, params: Dictionary, size: Vector2i) -> Array:
 	key = board_key(key, code, params, size)
 	var owner := _owner()
-	owner._request(key, _bake_job(code, params, size, true), true)
+	owner._request(key, owner._bake_job(code, params, size, true), true)
 	var maps: Variant = await owner._result(key)
 	return maps if maps is Array else []
 
@@ -388,17 +395,50 @@ func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips:
 
 func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false) -> String:
 	key = cache_key(key, code, params, size)
-	var work := _bake_job(code, params, size, false)
+	var owner := _owner()
+	var work: Dictionary = owner._bake_job(code, params, size, false)   # the owner holds the recovery state
 	work["half_mips"] = half_mips
-	_owner()._request(key, work, urgent)
+	owner._request(key, work, urgent)
 	return key
 
 
 func _bake_job(code: String, params: Dictionary, size: Vector2i, board: bool) -> Dictionary:
-	var visible := DisplayServer.get_name() != "headless"
-	var compute := visible and RenderingServer.get_current_rendering_method() != "gl_compatibility"
-	return {"code": code, "params": params.duplicate(true), "size": size, "board": board,
-		"folder": _folder(), "compute": compute, "canvas": visible and not compute}
+	var renderer := _display_renderer()
+	var visible := renderer != ""
+	var work := {"code": code, "params": params.duplicate(true), "size": size, "board": board,
+		"folder": _folder(), "canvas": visible}
+	work["compute"] = visible and renderer != "gl_compatibility" and not _device_unavailable \
+		and not _failed_shaders.has(_shader_variant(work))
+	return work
+
+
+func _display_renderer() -> String:
+	return "" if DisplayServer.get_name() == "headless" else RenderingServer.get_current_rendering_method()
+
+
+# The worker calls this to make its one local device (a test replaces it).
+func _create_local_device() -> RenderingDevice:
+	return RenderingServer.create_local_rendering_device()
+
+
+static func _shader_variant(work: Dictionary) -> String:
+	# Seed and parameters change the uniform data, not which shader is compiled.
+	return str(work.get("board", false)) + ":" + str(work.get("code", "")).sha256_text()
+
+
+# Main thread: remember a compute failure the worker reported, and warn once per device or shader variant.
+func _compute_failure(value: Dictionary, work: Dictionary) -> void:
+	match value.get("failure", ""):
+		"device":
+			if _device_unavailable: return
+			_device_unavailable = true
+		"shader":
+			var variant := _shader_variant(work)
+			if _failed_shaders.has(variant): return
+			_failed_shaders[variant] = true
+		_:
+			return
+	push_warning("World bake compute failed, trying raster: " + str(value.get("error", "")))
 
 # issue 1434 (LOAD17): the bakes handed back to the main thread since main.gd last read it (12-character keys)
 static var handed_back := ""
@@ -431,6 +471,7 @@ func _process(_dt: float) -> void:
 			print("[world] %s %s later (stages ms %s)" % ["saved" if value.ok else "could not save", work.save.key, value.stages])
 			continue
 		var job: Dictionary = _jobs[key]
+		_compute_failure(value, work)
 		if value.get("canvas", false):
 			_raster(work, job)
 			continue
@@ -575,12 +616,21 @@ func _work(work: Dictionary) -> Dictionary:
 	if loaded != null:
 		touch(work.folder, work.key)
 		return _mip_result(loaded, "loaded", {}, work.get("half_mips", false))
-	if work.compute:
+	# Issue 1436: a device or shader variant that already failed goes straight to raster.
+	var compute: bool = work.get("compute", false) and not _worker_no_device and not _worker_failed_shaders.has(_shader_variant(work))
+	if compute:
 		work_stage = 2
 		var output := _compute(work.code, work.params, work.size, work.board)
-		if not output.has("maps"): return output
-		return _mip_result(output.maps, "baked", output.stages, work.get("half_mips", false))
-	return {"canvas": work.canvas}
+		if output.has("maps"):
+			return _mip_result(output.maps, "baked", output.stages, work.get("half_mips", false))
+		match output.get("failure", ""):
+			"device": _worker_no_device = true
+			"shader": _worker_failed_shaders[_shader_variant(work)] = true
+			_: return output
+		# Raster once; main warns once per device or variant.
+		output["canvas"] = work.get("canvas", false)
+		return output
+	return {"canvas": work.get("canvas", false)}
 
 
 static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_mips: bool) -> Dictionary:
@@ -901,15 +951,15 @@ static func _compute_source(code: String, params: Dictionary, size: Vector2i, bo
 
 func _compute(code: String, params: Dictionary, size: Vector2i, board: bool) -> Dictionary:
 	var source := _compute_source(code, params, size, board)
-	if source.has("error"): return source
+	if source.has("error"): return {"error": source.error, "failure": "shader"}
 	var stages := {"began": Time.get_ticks_msec()}
 	var t := Time.get_ticks_usec()
 	if _rd == null:
-		_rd = RenderingServer.create_local_rendering_device()
+		_rd = _create_local_device()
 		stages["device"] = (Time.get_ticks_usec() - t) / 1000
-		if _rd == null: return {"error": "Local RenderingDevice is unavailable"}
+		if _rd == null: return {"error": "Local RenderingDevice is unavailable", "failure": "device"}
 	var compiled := _pipeline(source.code, stages)
-	if compiled.has("error"): return compiled
+	if compiled.has("error"): return {"error": compiled.error, "failure": "shader"}
 	if _should_stop(): return {}
 
 	var formats := [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM]
@@ -917,7 +967,7 @@ func _compute(code: String, params: Dictionary, size: Vector2i, board: bool) -> 
 	var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	for format in formats:
 		if not _rd.texture_is_format_supported_for_usage(format, usage):
-			return {"error": "Unsupported world bake texture format: %d" % format}
+			return {"error": "Unsupported world bake texture format: %d" % format, "failure": "shader"}
 	var outputs: Array[RID] = []
 	var bindings: Array[RDUniform] = []
 	for i in formats.size():
@@ -1039,8 +1089,8 @@ func _free_device() -> void:
 	_rd = null
 
 
-# Compatibility has no compute device. Keep its original raster bake under the
-# loading cover; mipmaps and PNG work still go through the worker.
+# Compatibility and failed compute bakes (issue 1436) use raster under the loading cover; mipmaps and PNG work still
+# go through the worker.
 func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary = {}) -> Image:
 	var strips := maxi(2, ceili(size.y / 32.0))
 	var sh := Shader.new()
