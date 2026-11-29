@@ -400,8 +400,8 @@ func move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var r = _i_move(id, state, opts); _leave(true); return r
 # issue 1560: a move is applied only if its end (hex and facing) is still reachable now at no more than its cost, so a stale
 # state (worked out before a turn, or before another ship moved) can never end on a taken hex or spend the wrong movement.
-# It returns the state to commit: today's state for the same path when the search still holds it, else today's cheapest legal
-# path to the same end (Artoo on PR 1564: a stale path to a still-reachable end must not be walked), or null.
+# Use the same canonical routes as reach(id), including the R466 tie-break. Keep an exact live preview when it still matches,
+# otherwise commit today's cheapest route to the same hex and facing, never the stale submitted steps (Artoo, PR 1564).
 func _same_path(a, b) -> bool:
 	if not (a is Array) or not (b is Array) or a.size() != b.size(): return false
 	for i in a.size():
@@ -411,11 +411,12 @@ func _same_path(a, b) -> bool:
 func _reachable(u, state: Dictionary):
 	if state.get("q") == null or state.get("r") == null or state.get("f") == null or state.get("cost") == null: return null
 	var best = null
-	for s in R.computeReach(u, true).states:
+	var reach: Dictionary = R.computeReach(u, true, true)
+	for s in reach.states:
 		if int(s.q) != int(state.q) or int(s.r) != int(state.r) or int(s.f) != int(state.f) or float(s.cost) > float(state.cost) + 1e-9: continue
-		if _same_path(s.get("path"), state.get("path")): return s # today's cost, turns and dive flags, not the cached ones (Artoo, PR 1566)
+		if state.get("path") is Array and _same_path(R.resolveReachRoute(reach, s).path, state.path): return s # today's cost, turns and dive flags, not the cached ones (Artoo, PR 1566)
 		if best == null or float(s.cost) < float(best.cost): best = s
-	return best
+	return R.resolveReachRoute(reach, best) if best != null else null
 func _i_move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var u = unit(id)
 	if not _guard(u): return false
@@ -452,18 +453,17 @@ func _i_attack_plan(id: String, target_id: String, weapons = null) -> Variant:
 	if idx.size() == 0: return null
 	var best = null
 	R.eval_begin()
-	for st in R.computeReach(s).states:
+	var reach: Dictionary = R.computeReach(s, true, true)
+	for st in reach.states:
 		if st.q == s["q"] and st.r == s["r"]: continue
 		var v = R.stateView(s, st); var n = 0
 		for i in idx:
 			if R.inReach(v, s["weapons"][i], t): n += 1
 		if n == 0: continue
-		var hx = 0
-		for p in st.get("path", []):
-			if not R.jt(p.get("rot")): hx += 1
-		var sc = n * 100 - st.cost * 3 - R.z0(st.get("t")) + (4 if hx >= 2 else 0)
+		var sc = n * 100 - st.cost * 3 - R.z0(st.get("t")) + (4 if st.move_hexes >= 2 else 0)
 		if best == null or sc > best.sc: best = {"state": st, "guns": n, "sc": sc, "of": idx.size()}
 	R.eval_end()
+	if best != null: R.resolveReachRoute(reach, best.state)
 	return best
 func attack_move(id: String, target_id: String, weapons = null) -> bool:
 	_enter()
@@ -760,7 +760,7 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 		if ws.size() == 0: continue
 		var seen := {}; var states = []
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
-		if not R.jt(e.get("isSq")): all += R.computeReach(e).states
+		if not R.jt(e.get("isSq")): all += R.computeReach(e, true).states
 		for st in all:
 			var k = str(int(st.q)) + "," + str(int(st.r)) + "," + str(int(st.f))
 			if seen.has(k): continue
@@ -934,7 +934,8 @@ func _ai_activate(u) -> void:
 	if gone.call(): return
 	var foes = R.alive("enemy")
 	if foes.size() == 0: return
-	var states = R.computeReach(u).states; var best: Variant = null; var bs = -1e9
+	var reach: Dictionary = R.computeReach(u, true, true)
+	var states = reach.states; var best: Variant = null; var bs = -1e9
 	R.eval_begin()
 	for s in states:
 		var v = R.stateView(u, s); var off2 = R.evalOffense(v, R.readyList(u), foes); var th = R.evalThreat(v, foes)
@@ -942,7 +943,7 @@ func _ai_activate(u) -> void:
 		if sc > bs:
 			bs = sc; best = s
 	R.eval_end()
-	if best != null and best.path.size() > 0: move(u["id"], best)
+	if best != null and (best.move_hexes > 0 or best.t > 0): move(u["id"], R.resolveReachRoute(reach, best))
 	if gone.call(): return
 	if late and cfA.get("cmdRound") == R.B["round"] and R.canCommand("player") and not R.jt(R.B.get("busy")) and R.z0(u.get("hexMoved")) > 0:
 		command()
