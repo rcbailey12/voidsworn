@@ -174,11 +174,20 @@ func _run() -> void:
 		skipped += int(report["hulls"][code]["skipped"])
 	report["failures"] = failures
 	report["skipped_total"] = skipped
+	var missing: Array = report["missing_real_hulls"]
+	var incomplete := n_real == 0 or not missing.is_empty()
+	var verdict := "FAIL" if failures > 0 else ("SKIPPED" if incomplete else "PASS")
+	report["real_hulls"] = n_real
+	report["verdict"] = verdict
 	if args.has("out"):
 		var f := FileAccess.open(str(args["out"]), FileAccess.WRITE)
 		f.store_string(JSON.stringify(report, " ", false))
 		f.close()
-	print("ATTACH_CHECK %s: %d hulls, %d failures, %d effects skipped by the walk" % ["PASS" if failures == 0 else "FAIL", report["hulls"].size(), failures, skipped])
+	print("ATTACH_CHECK %s: %d real hulls, %d stand-ins, %d failures, %d effects skipped by the walk" % [verdict, n_real, report["hulls"].size() - n_real, failures, skipped])
+	if verdict == "SKIPPED":
+		var why := "no real hull scenes or GLBs were loaded" if n_real == 0 else "some expected real hulls were missing"
+		if not missing.is_empty(): why += ": " + ", ".join(missing)
+		print("CI_CHECK_SKIPPED: " + why + " (stand-in assertions ran)")
 	fx.release()
 	world.queue_free()
 	quit(1 if failures > 0 else 0)
@@ -502,20 +511,31 @@ func _stand_ins() -> void:
 func _real_hulls(only: Array) -> int:
 	var base := "res://assets/ships"
 	var da := DirAccess.open(base)
-	if da == null:
-		return 0
 	var man: Dictionary = SV.manifest()
+	var installed: Dictionary = man.get("ships", {})
+	var codes := {}
+	if only.is_empty():
+		if da != null:
+			for code in da.get_directories(): codes[code] = true
+		for code in installed: codes[code] = true
+	else:
+		for code in only: codes[code] = true
+	var missing := []
+	report["missing_real_hulls"] = missing
 	var by_code := {}
 	for key in HT.AI_HULLS:
 		by_code[str(HT.AI_HULLS[key])] = str(key).split("|")
 	var n := 0
 	var x := 0.0
-	for code in da.get_directories():
-		if not only.is_empty() and not only.has(code):
-			continue
+	var sorted := codes.keys()
+	sorted.sort()
+	for code in sorted:
 		var glb := base.path_join(code).path_join(code + ".glb")
-		var built: bool = man.has("ships") and (man["ships"] as Dictionary).has(code)
+		var entry = installed.get(code, {})
+		var path := str(entry.get("res", "")) if entry is Dictionary else ""
+		var built := not path.is_empty() and ResourceLoader.exists(path, "PackedScene")
 		if not built and not FileAccess.file_exists(glb):
+			if installed.has(code) or not only.is_empty(): missing.append(code)
 			continue
 		var fc: Array = by_code.get(code, ["hegemony", "Cruiser"])
 		var fac := str(fc[0]) if FLOOK.has(str(fc[0])) else "hegemony"
@@ -528,6 +548,10 @@ func _real_hulls(only: Array) -> int:
 			world.add_child(sv)
 			sv.setup({"id": code, "fac": fac, "cls": cls, "facing": 0, "code": code}, Vector3(x, 0, 200), true)
 			sv.set_process(false)
+			if sv.hull_source != "ships":
+				check(false, "%s: %s did not load as the authored hull" % [code, path])
+				sv.queue_free()
+				continue
 			root3 = sv
 		else:
 			var doc := GLTFDocument.new()
@@ -536,6 +560,10 @@ func _real_hulls(only: Array) -> int:
 				check(false, "%s: its glb does not load" % code)
 				continue
 			var scene: Node = doc.generate_scene(st)
+			if not scene is Node3D:
+				if scene != null: scene.free()
+				check(false, "%s: its glb did not make a 3D scene" % code)
+				continue
 			var node := StandIn.new()
 			node.code = code
 			world.add_child(node)

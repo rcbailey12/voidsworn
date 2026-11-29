@@ -38,6 +38,8 @@ var streak := 0
 var in_battle := false
 var story = null            # story hook: res://story/story.gd (null when the story folder is missing)
 var t0 := 0.0
+var _launch_failed := false
+var _first_api: API
 
 
 func start(m: Node, o: Dictionary) -> void:
@@ -47,9 +49,16 @@ func start(m: Node, o: Dictionary) -> void:
 	policy = str(o.get("policy", "smart"))
 	t0 = Time.get_ticks_msec() / 1000.0
 	C = Campaign.new()
-	var err: String = C.load_tables()
+	var err := _load_campaign_tables()
 	if err != "":
-		errors.append("campaign tables: " + err)
+		_stop_launch("Campaign data could not load", err)
+		return
+	# Refuse a broken installation before Continue or the first screen can touch the profile.
+	_first_api = API.new()
+	var rules_error := _load_battle_rules(_first_api)
+	if rules_error != "":
+		_stop_launch("Battle rules could not load", rules_error)
+		return
 	C.battle_mode = "external"
 	C.battle_setup = _setup_battle
 	C.battle_restore = _restore_battle   # issue 1451: Continue into the saved round
@@ -104,6 +113,24 @@ func start(m: Node, o: Dictionary) -> void:
 	ui.bind(C)
 	C.changed.connect(_on_changed)
 	_on_changed()
+
+
+func _load_campaign_tables() -> String:
+	return C.load_tables()
+
+
+func _load_battle_rules(a: API) -> String:
+	return a.load_rules()
+
+
+func _stop_launch(message: String, detail: String) -> void:
+	if _launch_failed: return
+	_launch_failed = true
+	var reason := "%s. Verify or reinstall the game. Your last save was kept.\n%s" % [message, detail]
+	errors.append(reason)
+	printerr(reason)
+	# Bot callers start us before awaiting the signal. Campaign setup must also unwind before the host leaves.
+	run_over.emit.call_deferred({"result": "load_error", "errors": errors.duplicate(), "message": reason})
 
 
 func _seed_campaign(s: int) -> void:
@@ -169,14 +196,23 @@ func ai_level() -> String:
 
 # external battle mode: build the real battle (G1 rules through the API) and give the campaign its B
 func _setup_battle(run: Dictionary, cfg: Dictionary) -> Dictionary:
-	api_now = API.new()
-	var e: String = api_now.load_rules()
+	if _launch_failed: return {}
+	var loaded := _first_api != null
+	api_now = _first_api if loaded else API.new()
+	_first_api = null
+	var e := "" if loaded else _load_battle_rules(api_now)
 	if e != "":
-		errors.append("rules: " + e)
+		_stop_launch("Battle rules could not load", e)
+		api_now = null
+		return {}
 	api_now.set_ai_level(ai_level())   # issue 1336: before new_battle, which rolls the enemy fleet at the level
 	api_now.round_saves = round_saves_on()   # issue 1451: pack the rules state at each round start (round 1 included)
 	api_now.interactive_deployment = not bot
 	api_now.new_battle(run, cfg)
+	if api_now.phase == "halted":
+		_stop_launch("Battle setup stopped", str(api_now.halted))
+		api_now = null
+		return {}
 	cfg_now = cfg
 	if bot:
 		var fl: Array = run.get("fleet", [])
@@ -196,10 +232,13 @@ func round_saves_on() -> bool:
 
 # Issue 1451: the battle saved at a round start, rebuilt on a fresh rules API (the campaign's Continue)
 func _restore_battle(sb: Dictionary) -> Dictionary:
-	var a = API.new()
-	var e: String = a.load_rules()
+	var loaded := _first_api != null
+	var a = _first_api if loaded else API.new()
+	_first_api = null
+	var e := "" if loaded else _load_battle_rules(a)
 	if e != "":
-		return {"error": "rules: " + e}
+		_stop_launch("Battle rules could not load", e)
+		return {"launch_error": "rules: " + e}
 	var bytes := Marshalls.base64_to_raw(str(sb.get("data", "")))
 	var why: String = a.restore_round(bytes, int(sb.get("size", 0)), str(sb.get("fp", "")))
 	if why != "":
@@ -243,6 +282,11 @@ func _play_battle() -> void:
 	if a.round_saves:
 		po["on_round"] = _save_round
 	var r: Dictionary = await main.play_api(a, po)
+	if str(r.get("result", "")) == "recovery_quit":
+		# Do not settle the fight, save the live state or rewrite the last on-disk checkpoint.
+		in_battle = false
+		run_over.emit({"result": "title"})
+		return
 	if str(r.get("result", "")) == "closing":
 		# issue 1518 (Artoo on PR 1445): the game closed while the battle was still waiting to begin. No battle was
 		# played, so nothing is settled, counted or saved: the run stays at its checkpoint, as if the battle never opened
