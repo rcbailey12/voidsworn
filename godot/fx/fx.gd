@@ -17,6 +17,131 @@ const DEATH := preload("res://fx/fx_death.gd")
 const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
+const SHIP_VIEW := preload("res://render/ship_view.gd")
+
+# Shared effect kind registry (issue 2176). Numbers are unique within each family, not across families.
+# These IDs are packed into particle or mesh data. Keep shipped assignments stable and use named IDs in new emitters.
+# PR reservations do not add a shader branch or turn on an effect. The headless registry check reads the shader
+# selectors and legacy emitter constants against these assignments.
+enum SpriteKind {
+	FLASH = 0,
+	FLAME = 1,
+	FIREBALL_CORE = 2,
+	SMOKE = 3,
+	ENGINE_CORE = 4,
+	SQUIB = 5,
+	# No shipped sprite kind uses 6, 9 or 10.
+	VENT_GAS = 7,
+	SOOT = 8,
+	SPUTTER_CORE = 11,
+	BEAM_CHARGE = 12,
+	BEAM_IMPACT = 13,
+	PLASMA_BOLT = 14,
+	BIO_GLOB = 15,
+	PRISM_GLINT = 16,
+	STAR_BALL = 17,
+	SOFT_LIFT = 18,
+	EMBER = 19,
+	ACID_FUME = 20, # Also the existing organic mist mask.
+	HEAT_GLOW = 21,
+	COIL_GLOW = 22,
+	CRAFT = 23,
+	DEATH_CORE = 24,
+	DEATH_FIRE = 25,
+	PLASMA_FIRE = 26, # Existing faction-coloured fire, including Eclipse damage.
+	HIT_GAS = 27,
+	# 28 is unused on main. The old palette ember reservation did not ship.
+	BIO_CONTACT_GLOB = 29, # Reserved for PR 2021 (#1693).
+	BOLT_PLASMA = 30, # PR 2133
+	BOLT_BIO = 31,
+	BOLT_BOMB = 32,
+	MUZZLE_BALLISTIC = 33,
+	MUZZLE_ENERGY = 34,
+	MUZZLE_CRYSTAL = 35,
+	MUZZLE_BIO = 36,
+	ROCKET_SMOKE = 37,
+	TICK_EMBER = 38, # PR 2132
+	TICK_DROPLET = 39,
+	VENT_JET = 40, # Directional hull rupture (PR 2084).
+	NOVA_LEGACY = 41, # Legacy Nova Cannon shell (PR 2069).
+	# No shipped sprite kind or reservation uses 42 through 44.
+}
+
+enum StreakKind {
+	SHELL = 0,
+	SPARK = 1, # Legacy emitter ID, routed to SPARK_KIND.
+	# Keep legacy gap 2 free.
+	FLAME_TONGUE = 3,
+	LAS_DART = 4,
+	NULL_SLUG = 5, # Own pool and shader.
+	BIO_DROPLET = 6,
+	MOLTEN_DRIP = 7, # Legacy emitter ID, routed to SPARK_KIND.
+	SPARK_KIND = 8, # Shared spark pool (PR 2049), also used by hull hits.
+	BOLT_SHELL = 9, # PR 2133
+	BOLT_ENERGY = 10,
+	BOLT_CRYSTAL = 11,
+	BOLT_SCRAP = 12,
+}
+
+enum RingKind {
+	SMOKE = 0,
+	SHOCKWAVE = 1,
+	SOFT_POP = 2,
+	THIN_PALE = 3,
+	HEX_CELL = 4,
+	DEATH_FRONT = 5, # PR 2128
+	HARMONIC = 6, # PR 2136
+	RIFT_VENT = 7,
+	RIFT_BLOOM = 8,
+	RIFT_FACET = 9,
+	RIFT_FOLD = 10,
+	RIFT_ARCH = 11, # PR 2069
+	RIFT_SCAN = 12,
+}
+
+enum RibbonKind {
+	PLUME = 0,
+	TRAIL = 1,
+	LANCE = 2,
+	SPUTTER_PLUME = 3,
+	# Keep legacy gap 4 free.
+	ION = 5,
+	DOOM_LIGHTNING = 6,
+	PULSAR = 7,
+	NEEDLE = 8,
+	TENDRIL = 9,
+	ECLIPSE_ARC = 10, # Own pool and shader.
+	NULL_LANCE = 11, # Already shipped. PR 2136 extends it.
+}
+
+enum DistortKind {
+	RING = 0,
+	HAZE = 1,
+	BEAM = 2, # PR 2136
+}
+
+# Shared HOLE and MARK surface styles, not the mesh-cut kinds (K_*) or the faction wound modes.
+enum BreachStyle {
+	BREACH = 0,
+	BURN = 1,
+	SHELL = 2,
+	PLASMA = 3,
+	GAUSS_IN = 4,
+	GAUSS_OUT = 5,
+	BLAST = 6,
+	FLAK = 7,
+	ACID = 8,
+	ION = 9,
+	RAM = 10,
+	HATCH = 11,
+	DENT = 12,
+	SCORCH = 13,
+	PATCH = 14,
+	FISSURE = 15,
+	PRISM = 16,
+	STAR = 17,
+	NLANCE = 18, # PR 2136 also uses this style for its V2-off fallback.
+}
 
 signal torpedo_shot_down(pos: Vector3)
 
@@ -265,6 +390,7 @@ func release(wait := true) -> void:
 	_shield_jobs.clear()
 	for id in ships:
 		var s = ships[id]
+		_clear_thrust_spark_sink(s.root)
 		s.clear_rift_pose()
 		s.end_brownout()
 		if not wait and s._dmg_task >= 0 and not WorkerThreadPool.is_task_completed(s._dmg_task):
@@ -827,11 +953,77 @@ func sprx(px: float, p: Vector3, t: float, life: float, col: Color, i: float, s0
 
 
 # `wpx`, `lpx` (F3 round 2): this streak's own minimum width and length on screen (pixels at 1080 lines; 0: the kind's).
-func stk(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
+func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
 		drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0) -> void:
+	assert(kind not in [1, 7, SPARK_KIND], "Sparks must use fx.spark")
 	var pool: POOLS.Pool = pools["null"] if kind == 5 else pools["stk"]
 	pool.emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life),
 		Vector4(col.r, col.g, col.b, i), Vector4(length, w * unit, drag, kind), Vector4(0.0, acc, wpx, lpx)))
+
+
+# All thrown sparks use the analytic streak, including crystal glints. This enum selects the
+# colour source within the faction palette, not a different renderer.
+enum SparkRole { HULL, DEATH, SHIELD, ENGINE, WEAPON }
+
+const SPARK_KIND := 8
+# Reserved sprite for cooling coals and stationary glow, not thrown sparks.
+const HOT_FLECK_SPRITE := 19
+
+
+# Keep older callers working. Flight kinds keep their own path, but retired spark
+# kinds use the shared spark mask with the caller's original tint and blur time.
+func stk(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
+		drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0) -> void:
+	if kind in [1, 7, SPARK_KIND]:
+		spark(p, t, life, FLOOK.FALLBACK, i, length, w, vel, drag, wpx, lpx, SparkRole.HULL, col)
+	else:
+		flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx)
+
+
+static func spark_colour(faction: String, role := SparkRole.HULL) -> Color:
+	var look := FLOOK.of(faction)
+	match int(look.get("wound_kind", 0)):
+		1: return Color.TRANSPARENT # Living tissue throws droplets and spores, never sparks.
+		3:
+			return look.get("accent", look["damage_glow"]) if role == SparkRole.ENGINE else look["damage_glow"]
+		2: return FLOOK.death_spark(faction)
+	match role:
+		SparkRole.DEATH: return FLOOK.death_spark(faction)
+		SparkRole.SHIELD: return FLOOK.shield(faction)
+		SparkRole.ENGINE: return FLOOK.engine(faction)
+		SparkRole.WEAPON: return FLOOK.weapon(faction)
+	return look["damage_glow"]
+
+
+# Shutter is a length of motion history in effect seconds. Velocity is in world units/s.
+# Pixel floors describe the whole soft mask, not the hot core.
+func spark(p: Vector3, t: float, life: float, faction: String, intensity: float, shutter: float, width: float,
+		vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
+	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
+		return
+	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
+	if not data.is_empty():
+		(pools["stk"] as POOLS.Pool).emit(data)
+
+
+# The idle drive uses these same attributes in a looping hull-local batch.
+static func spark_particle(p: Vector3, t: float, life: float, faction: String, intensity: float, shutter: float,
+		width: float, vel: Vector3, drag: float, wpx: float, lpx: float, role: int, period := 0.0,
+		tint := Color.TRANSPARENT) -> PackedFloat32Array:
+	var col := spark_colour(faction, role)
+	if col.a <= 0.0:
+		return PackedFloat32Array()
+	if tint.a > 0.0:
+		col = tint
+	var glass := 1.0 if int(FLOOK.of(faction).get("wound_kind", 0)) == 2 else 0.0
+	return POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life),
+		Vector4(col.r, col.g, col.b, intensity), Vector4(clampf(shutter, 0.015, 0.20), width, maxf(drag, 0.0), SPARK_KIND),
+		Vector4(period, glass, wpx, lpx))
+
+
+# ShipView supplies the existing movement scatter, on this same battle clock and pool.
+func _thrust_spark(p: Vector3, life: float, faction: String, world_width: float, vel: Vector3) -> void:
+	spark(p, now, life, faction, 2.0, 0.045, world_width / maxf(unit, 1e-4), vel, 2.0, 0.0, 0.0, SparkRole.ENGINE)
 
 
 func shot_pass_by(at: float, p: Vector3) -> void:
@@ -1777,6 +1969,8 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 		remove_ship(id)
 	var s = SHIP.new()
 	s.setup(self, id, root, info)
+	if root.has_method("set_thrust_spark_sink"):
+		root.set_thrust_spark_sink(_thrust_spark)
 	s.set_meta("cut_class", String(info.get("cls", "")))
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
@@ -1863,12 +2057,24 @@ func attach_report(say := false, only := "") -> Dictionary:
 	return out
 
 
-func remove_ship(id: String) -> void:
+func remove_ship(id: String, wait_for_damage := true) -> void:
 	if not ships.has(id):
 		return
 	attach_report(true, id)
-	(ships[id] as SHIP).teardown(self)
+	var s: SHIP = ships[id]
+	_clear_thrust_spark_sink(s.root)
+	if not wait_for_damage and s._dmg_task >= 0:
+		# The reaper holds the inputs and result holder until the worker ends. The old damage poll becomes a no-op.
+		_retire([s._dmg_task], [s._dmg_job])
+		s._dmg_task = -1
+		s._dmg_job = {}
+	s.teardown(self, wait_for_damage)
 	ships.erase(id)
+
+
+func _clear_thrust_spark_sink(ship_root) -> void:
+	if is_instance_valid(ship_root) and ship_root.has_method("set_thrust_spark_sink"):
+		ship_root.set_thrust_spark_sink(Callable())
 
 
 func set_engine(id: String, level: float) -> void:
@@ -1961,8 +2167,23 @@ func volley(attacker_id: String, kind: String, target_id: String, opts := {}) ->
 
 
 # Fire at a point in space (gallery, misses, station guns with no attacker ship): from and to in world space.
+func pd_flak(ship_id: String, toward: Vector3) -> void:
+	var defender = ship(ship_id)
+	if defender == null or defender.dead or not is_instance_valid(defender.root):
+		return
+	var muzzle := WEAP._pd_origin(defender, toward)
+	if muzzle.is_finite():
+		WEAP.pd_flak(self, muzzle, toward, now, defender.faction)
+
+
 func volley_at(from: Vector3, kind: String, to: Vector3, opts := {}) -> Dictionary:
 	return WEAP.volley_points(self, from, kind, to, opts)
+
+
+func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> void:
+	var target: SHIP = ships.get(id)
+	if target != null and not target.dead and not target.gone:
+		WEAP.standalone_hit(self, target, hit, from, breaking)
 
 
 # hit_lp (issue 1239): the breaking hit's point on the shield, in the shield's frame (a volley's "hit_pts"); INF aims
@@ -2120,10 +2341,9 @@ func board(attacker_id: String, target_id: String, _result := "", pace := 1.0) -
 	var recipe := BOARDING.skin(a if a != null else s)
 	BOARDING.breach(self, s, h, T, recipe)
 	var bk: float = float(bl["burst"])
-	var spark_tint: Color = s.fac.damage_glow
 	var metal_sparks: bool = recipe.style == 0 and s.faction != "chorus"
 	for j in (int(18 * sqrt(bk)) if metal_sparks else 0):
-		stk(wp, T + 0.3 + rng.randf() * 2.6, 0.3 + rng.randf() * 0.3, spark_tint, 4.0, 0.05 * bk, 0.08 * k * bk, 1,
+		spark(wp, T + 0.3 + rng.randf() * 2.6, 0.3 + rng.randf() * 0.3, s.faction, 4.0, 0.05 * bk, 0.08 * k * bk,
 			(wn + rdir() * 0.6).normalized() * (5 + rng.randf() * 8) * k * bk, 2.0, 0.0, float(bl["spark_px"]))
 	shake(T, 0.06, wp)
 	board_lines_s = 0.0
@@ -2135,8 +2355,9 @@ func board(attacker_id: String, target_id: String, _result := "", pace := 1.0) -
 			var hi: Dictionary = s.hull.surface(s.hull.core + Vector3(s.hull.L * 0.05 + dx, 0, 0), side) if dx != 0.0 else h
 			ends.append(hi["p"] if not hi.is_empty() else lp)
 		BOARDING.crossing(self, a, launch, s, ends, hold, recipe)
-		var launch_col: Color = recipe.core
-		sprx(18.0, toward, now + hold * 0.12, minf(0.3, hold * 0.2), launch_col, 2.0, 0.3 * k, 0.8 * k, 18)
+		var organic: bool = a.faction == "chorus"
+		var launch_col: Color = a.fac.damage_glow if organic else recipe.core
+		sprx(18.0, toward, now + hold * 0.12, minf(0.3, hold * 0.2), launch_col, 2.0, 0.3 * k, 0.8 * k, 20 if organic else 18)
 		board_lines_s = hold
 	return maxf(3.2, hold)
 
@@ -2211,8 +2432,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var c = Color(1, 0.6, 0.3)
 	for k in [0, 1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]:
 		spr(at + rdir(), T, 0.5, c, 0.02, 0.5, 0.5, k)
-	for k in [0, 1, 3, 4, 5, 6, 7]:
-		stk(at, T, 0.5, c, 0.02, 1.0, 0.1, k, Vector3(1, 0, 0))
+	for k in [0, 3, 4, 5, 6, WEAP.BOLT_SHELL, WEAP.BOLT_ENERGY, WEAP.BOLT_CRYSTAL, WEAP.BOLT_SCRAP]:
+		flight_streak(at, T, 0.5, c, 0.02, 1.0, 0.1, k, Vector3(1, 0, 0))
+	spark(at, T, 0.5, "voidsworn", 0.02, 0.06, 0.1, Vector3.RIGHT)
+	spark(at, T, 0.5, "ithar", 0.02, 0.06, 0.1, Vector3.RIGHT)
 	for k in [0, 1, 2, 3, 4, SH.RING_HARMONIC]:
 		ring(at, Vector3.UP, T, 0.5, c, 0.02, 0.5, 1.0, k)
 	for k in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, SH.RIB_NULL_LANCE]:
@@ -2238,7 +2461,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	box.size = Vector3.ONE * 2.0
 	var mats: Array = [mat(SH.SHIELD, 2), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
 		mat(SH.RIBBON, 1), mat(SH.ECLIPSE_ARC, 0), pools["nlance"].mi.material_override,
-		mat(SH.NULL_SLUG, 1), mat(SH.TRAIL, 1), mat(SH.RCS_JET, 1), mat(DEATH.SLAG, 0)]
+		mat(SH.NULL_SLUG, 1), mat(SH.TRAIL, 1), mat(DEATH.SLAG, 0)]
 	mats.append(mat(SPECIAL.GHOST, -2))
 	mats.append(DAMAGE_PLUME.material(self))
 	# Warm the PBR fallbacks for late arrivals and generated pieces as well as the
@@ -2312,6 +2535,9 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		mi.material_override = mats[i]
 		mi.position = Vector3((i % 4 - 1.5) * 2.5, (i / 4 - 1.0) * 2.5, 0) * unit
 		tmp.add_child(mi)
+	# Use the same indexed strip and material setup as the live thrusters, not the box vertex format.
+	var jet := SHIP_VIEW.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
+	tmp.add_child(jet)
 	# Warm the boarding and tick current shader in its indexed tube format, not the primitive box format.
 	var conduit := EVENT_PATHS.TUBE.make(self, PackedVector3Array([Vector3.LEFT, Vector3.RIGHT]),
 		PackedFloat32Array([0.1, 0.1]), Color.WHITE, Color.WHITE, 0, 0.0)
