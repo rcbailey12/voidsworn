@@ -477,6 +477,9 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 		if ri < 0: break
 		ear.heard.clear()
 		var e := InputEventKey.new(); e.keycode = KEY_1 + ri; e.pressed = true
+		# Issue 1402 layout A: on the wreck ledger a number key only picks a wreck; Enter is the key that takes it.
+		var ledger = ui.get("_wreck_ledger")
+		if ledger != null and is_instance_valid(ledger) and ledger.is_visible_in_tree(): e.keycode = KEY_ENTER
 		ui._unhandled_input(e)
 		picked = ear.heard.has("ui_reward")
 		break

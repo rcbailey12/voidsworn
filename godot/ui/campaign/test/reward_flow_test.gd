@@ -82,6 +82,24 @@ func click(action: String, arg := "", scope: Node = null) -> bool:
 	button.emit_signal("pressed")
 	return true
 
+# Issue 1402 layout A: a wreck's choices are picked on the ledger, then taken by Confirm salvage.
+func ledger() -> Control:
+	return ui.modal_box.find_child("WreckLedger", true, false)
+
+func offers(i := 0) -> Array:
+	var l := ledger()
+	if l == null: return []
+	l.select(i)
+	return l.options(i)
+
+func take(kind: String, i := 0) -> bool:
+	var l := ledger()
+	check(l != null, "the wreck ledger is on the card")
+	if l == null: return false
+	l.select(i)
+	check(l.choose(kind), "the ledger offers " + kind)
+	return click("takeSalvage", str(i) + ":" + kind)
+
 func words() -> String:
 	var lines := PackedStringArray()
 	for node in ui.modal_box.find_children("*", "Label", true, false):
@@ -283,10 +301,10 @@ func wreck_checks() -> void:
 		await frames()
 		var card := words()
 		check(card.contains(row[2] + ": no module or hull recovered, +30% credits."), "wreck names cause and credits bonus for " + row[2])
-		check(card.contains("Strip wreck for credits") and card.contains("+36 credits"), "exact rounded credit payout is shown")
-		check(control("takeSalvage", "0:mod") == null and control("takeSalvage", "0:tow") == null, "only credits are offered for a scrapped wreck")
+		check(card.contains("Strip for credits") and card.contains("+36 credits"), "exact rounded credit payout is shown")
+		check(offers() == ["cred"], "only credits are offered for a scrapped wreck")
 		var credits: float = C.RUN["credits"]
-		click("takeSalvage", "0:cred")
+		take("cred")
 		check(C.RUN["credits"] == credits + 36 and C.RUN["inventory"].is_empty(), "claim pays the existing credit amount once")
 
 func blocked_tow_check() -> void:
@@ -301,13 +319,13 @@ func blocked_tow_check() -> void:
 	C.RUN["cpCap"] = C.fleetCP() + cp
 	victory({"name": "Broken Crown", "tpl": hull, "cp": cp, "cause": "blast"}, {"k": "cred"})
 	await frames()
-	check(control("takeSalvage", "0:tow") != null, "an intact Hullbreaker wreck can still be towed with room")
+	check("tow" in offers(), "an intact Hullbreaker wreck can still be towed with room")
 	# The wreck yield was recorded before a prize took the last command points.
 	C.RUN["cpCap"] = C.fleetCP()
 	C.victoryCard()
 	await frames()
-	check(control("takeSalvage", "0:tow") == null and words().contains("No command points left to tow this wreck."), "the card explains a tow blocked by the fleet's current capacity")
-	check(control("takeSalvage", "0:cred") != null, "the unchanged credits choice is still available")
+	check(not "tow" in offers() and words().contains("No command points left to tow this wreck."), "the card explains a tow blocked by the fleet's current capacity")
+	check("cred" in offers(), "the unchanged credits choice is still available")
 
 func won_checks() -> void:
 	fixture()
@@ -323,7 +341,7 @@ func won_checks() -> void:
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT, "hangar"]
 	await frames()
-	click("takeSalvage", "0:cred")
+	take("cred")
 	await frames()
 	check(kind() == "mod" and C.RUN["inventory"].is_empty(), "the won offer opens without a grant")
 	check(control("fitRewardRefit", "hangar:" + uid) == null, "incompatible hulls are excluded even with a free slot")
@@ -370,7 +388,7 @@ func wreck_refit_check() -> void:
 	var wreck := {"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast", "wk": ["gauss"]}
 	victory(wreck, {"k": "cred"})
 	await frames()
-	check(control("takeSalvage", "0:mod") != null, "an intact wreck still offers its refit")
+	check(offers() == ["mod", "cred"], "an intact wreck still offers its refit")
 	click("fitWreckRefit", "0:" + uid)
 	C.act("fitWreckRefit", "0:" + uid)
 	await reload()
