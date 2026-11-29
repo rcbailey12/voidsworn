@@ -5,11 +5,9 @@ echo  Saves your Kimi Code plan key on this PC as a user setting (never in a fil
 echo  Get it at https://www.kimi.com/code/console  (a key made there, not on platform.moonshot.ai).
 echo  To paste: right-click in this window, then press Enter.
 echo.
-set "K="
-set /p "K=  Kimi Code key: "
-if not defined K (echo  Nothing pasted, nothing saved. & pause & exit /b 1)
-setx KIMI_CODE_API_KEY "%K%" 1>NUL
-set "K="
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; try { $s = Read-Host -AsSecureString '  Kimi Code key (hidden)'; if ($s.Length -eq 0) { exit 1 }; $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b); [Environment]::SetEnvironmentVariable('KIMI_CODE_API_KEY', $key, 'User') } finally { $key = $null; [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) } } catch { exit 1 }; exit 0"
+if errorlevel 1 (echo  Nothing saved. Check your paste and try again. & pause & exit /b 1)
 echo.
 echo  Saved. You can close this window. Claude takes it from here.
 pause
+exit /b 0
