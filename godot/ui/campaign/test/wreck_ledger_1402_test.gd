@@ -94,6 +94,7 @@ func ledger() -> Control:
 func texts(node: Node) -> String:
 	var out := PackedStringArray()
 	for l in node.find_children("*", "Label", true, false): out.append(l.text)
+	for r in node.find_children("*", "RichTextLabel", true, false): out.append(r.get_parsed_text())
 	return "\n".join(out)
 
 func run() -> void:
@@ -130,6 +131,8 @@ func run() -> void:
 		var art: TextureRect = list.get_child(i).find_child("Hull", true, false)
 		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
 		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
+	var card := texts(ui.modal_box)
+	check(card.contains("Battle pay +") and card.contains("Spoils: +"), "battle pay and the node's spoils are labelled apart")
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
 	check(texts(l).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
 	var credits: float = C.RUN["credits"]
