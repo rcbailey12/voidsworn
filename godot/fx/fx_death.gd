@@ -146,6 +146,7 @@ uniform float heat = 0.0;
 uniform int cap_kind = 0; // 0: metal, 1: glass, 2: flesh
 uniform float section_scale = 1.0;
 uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
+uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
@@ -185,6 +186,14 @@ void fragment() {
 		ALBEDO = base * (0.58 + 0.42 * coarse);
 		ROUGHNESS = mix(0.95, 0.67, coarse);
 		METALLIC = lip ? 0.46 : 0.23;
+		if (cold_soot) {
+			// Bare metal still reflects the board lights when its pigment darkens. Cooled soot is matte.
+			float soot = 1.0 - temperature * temperature;
+			ALBEDO *= mix(1.0, 0.18, soot);
+			ROUGHNESS = mix(ROUGHNESS, 1.0, soot);
+			METALLIC *= 1.0 - soot;
+			SPECULAR = 0.5 * (1.0 - soot);
+		}
 		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
 		hot = mix(hot, heat_white, 0.30 * smoothstep(0.82, 1.0, temperature));
 		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
@@ -1615,7 +1624,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		for si in mi.mesh.get_surface_count():
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
-			var sd := {"arrays": s.current_arrays(mi, si), "xf": xf, "mat": mat, "interior": s.hull.authored and HULL.interior_material(src_mat), "fmt": (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0}
+			var sd := {"arrays": s.current_arrays(mi, si, true), "xf": xf, "mat": mat, "interior": s.hull.authored and HULL.interior_material(src_mat), "fmt": (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0}
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
 			# parts surfaces carry machines
 			if s.hull.authored and src_mat != null and String(src_mat.resource_name).ends_with("_hull"): sd["skin"] = true
@@ -1865,6 +1874,8 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 		var kind := int(pc.get("cap_kind", CAP_METAL))
 		mat.set_shader_parameter("cap_kind", kind)
 		mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
+		if pc.get("faction", "") == "corsair":
+			mat.set_shader_parameter("cold_soot", true)
 		if kind == CAP_GLASS:
 			mat.set_shader_parameter("cap_albedo", _cap_albedo("ithar", "glass", Vector3(0.32, 0.32, 0.32)))
 		elif kind == CAP_FLESH:
@@ -2937,6 +2948,8 @@ static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
 # capital deck by deck from the top), death_steps holds (bands, delay per band, fade).
 static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMaterial:
 	var code: String = mat.shader.code
+	# The power-down beat starts at full light, even when its mesh still holds a live flicker or hit brownout.
+	code = SH.patch(code, " * fx_flick;", ";")
 	code = SH.patch(code, "uniform float fx_power = 1.0;", "uniform float fx_power = 1.0;\nuniform float death_age = 0.0;\nuniform float death_start = 0.0;\nuniform vec2 death_span = vec2(0.0, 1.0);\nuniform vec3 death_axis = vec3(1.0, 0.0, 0.0);\nuniform vec3 death_steps = vec3(3.0, 0.055, 0.18);\nuniform float death_hold = 0.0;" + (SH.STRAIN_FN if strain else ""))
 	if strain:
 		# Issue 1077 (prototype): the plating along the break lines bulges as the hull strains (death_age is the shader's
@@ -3044,9 +3057,6 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	if source is ShaderMaterial and source.has_meta("fx_hull_source"):
 		mat = source.duplicate()
 		mat.shader = template.shader
-		# Fable audit Nov 22, finding 1: the live surface may hold a hit brownout or the wound flicker (fx_flick); the death
-		# copy starts at full light so the power-down beat, not a frozen dip, darkens the hull
-		mat.set_shader_parameter("fx_flick", 1.0)
 	else:
 		mat = template.duplicate()
 		HULL.set_damage_pose(mat, pose, {})
