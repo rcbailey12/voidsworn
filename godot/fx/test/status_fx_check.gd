@@ -222,6 +222,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 		var smoke: POOLS.Pool = fx.pools["smk"]
 		var streaks: POOLS.Pool = fx.pools["stk"]
 		smoke.flush()
+		fx.pools["spr"].flush()
 		streaks.flush()
 		fx.spr_kinds = {}
 		var volley := fx.volley("chorus", "bio", ship.id, {"weapon_id": "bioplasma", "shots": [true], "hits": [{"shield": 0, "hull": 2}]})
@@ -254,6 +255,12 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 				colours_ok = false
 			colours_ok = colours_ok and _same_hue(rgb, contact)
 			short_lived = short_lived and smoke.pending[offset + 7] + smoke.pending[offset + 11] <= impact_at + 2.0
+		# Main's Build B (PR 2133) draws the flight glob as the BOLT_BIO sprite in the bright pool.
+		var bright: POOLS.Pool = fx.pools["spr"]
+		for offset in range(0, bright.pending.size(), POOLS.STRIDE * bright.vpp):
+			if bright.pending[offset + 7] < impact_at - 0.0001 and int(bright.pending[offset + 18]) == FX.SpriteKind.BOLT_BIO:
+				var flight := Vector3(bright.pending[offset + 12], bright.pending[offset + 13], bright.pending[offset + 14])
+				glob_ok = glob_ok or _same_hue(flight, Vector3(green.r, green.g, green.b))
 		check(glob_ok, "Chorus retains its green flight glob toward " + ship.faction)
 		check(drops == 8 and fumes > 0 and colours_ok, "bioplasma droplets and fume use the contact palette on " + ship.faction)
 		check(dim and short_lived, "contact droplets and fume are dim and gone within two seconds on " + ship.faction)
@@ -275,7 +282,12 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 				mark_colour = mat.get_shader_parameter("acid_tint")
 		check(mark_colour is Vector3 and _same_hue(mark_colour, contact),
 			"the etched acid mark has the struck hull's palette on " + ship.faction)
-		var splash := fx.get_node_or_null("fx_weapon_flash") as MeshInstance3D
+		# The gland's muzzle flash (main's shared muzzle kit) is also an fx_weapon_flash: read the one born at contact.
+		var splash: MeshInstance3D = null
+		for node in fx.get_children():
+			if node is MeshInstance3D and str(node.name).begins_with("fx_weapon_flash") and node.material_override is ShaderMaterial \
+					and absf(float(node.material_override.get_shader_parameter("born")) - impact_at) < 0.001:
+				splash = node
 		check(splash != null and _same_hue(splash.material_override.get_shader_parameter("weapon_tint"), flash_rgb),
 			"bioplasma splash uses the hull's flash palette on " + ship.faction)
 		var vent := fx.get_node_or_null("fx_weapon_vent") as MeshInstance3D

@@ -445,7 +445,8 @@ void vertex() {
 				// must land) dims only as f^-0.5, so a far hit is a big bright flash, not a big faint one.
 				float dimx = (k == 0 || k == 2 || k == 5 || k == 13 || k == 14 || k == 16 || k == 17) ? -1.0 : -1.2;
 				if (own) { dimx = -0.5; }
-				boost = ((glob && !wet_drop) || k == 23) ? 1.0 : clamp(spow(gf, dimx), 0.03, 1.0);
+				boost = (glob || k == 23) ? 1.0 : clamp(spow(gf, dimx), 0.03, 1.0);
+				if (wet_drop) { boost = clamp(spow(gf, dimx), 0.03, 1.0); } // the contact glob dims like a plain sprite
 				size = mn;
 			}
 		}
