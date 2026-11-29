@@ -196,11 +196,9 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 	# surrounding debris field's torn plates, ribs, trusses and deck sections.
 	var wreck_meshes := LIVING._shard_meshes()
 	if _wreck_mat == null:
-		var sh := Shader.new()
 		# Solid blockers keep a fixed pose, including their shader geometry.
-		sh.code = LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE).replace("TIME *", "0.0 *")
 		_wreck_mat = ShaderMaterial.new()
-		_wreck_mat.shader = sh
+		_wreck_mat.shader = preload("res://render/shader_keep.gd").of(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE).replace("TIME *", "0.0 *"))
 	var n := Node3D.new()
 	n.name = "SolidDerelict"
 	parent.add_child(n)

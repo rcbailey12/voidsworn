@@ -69,8 +69,9 @@ static func selected_route() -> String:
 	return "today" if route == "today" else "fog"
 
 
-static func apply_fog(parent: Node, env: Environment, camera_radius: float, quality: String) -> void:
-	env.volumetric_fog_enabled = quality == "max" and selected_route() == "fog"
+# has_volumes (issue 1780): false on a board with no gas hexes, so the empty froxel pass is skipped.
+static func apply_fog(parent: Node, env: Environment, camera_radius: float, quality: String, has_volumes := true) -> void:
+	env.volumetric_fog_enabled = quality == "max" and selected_route() == "fog" and has_volumes
 	if not env.volumetric_fog_enabled:
 		return
 	RenderingServer.environment_set_volumetric_fog_volume_size(128, 128)

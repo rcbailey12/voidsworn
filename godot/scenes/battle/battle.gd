@@ -435,11 +435,9 @@ func _build_world() -> void:
 	var man := ShipView.manifest()
 	var sky_res := str(man.get("sky", ""))
 	if sky_res != "" and ResourceLoader.exists(sky_res):
-		var sh := Shader.new()
 		# the dead-star sky (A3), mipmapped so the 8K star field does not alias into speckle, and kept dim and subtle
-		sh.code = WORLD_SKY.PANORAMA_SKY
 		var pano := ShaderMaterial.new()
-		pano.shader = sh
+		pano.shader = SKEEP.of(WORLD_SKY.PANORAMA_SKY)   # issue 1780: kept for the session, not compiled per battle
 		_bw_us["sky shader"] = Time.get_ticks_usec() - tw
 		tw = Time.get_ticks_usec()
 		var sky_tex = _sky_texture_now(sky_res)
@@ -573,19 +571,38 @@ func _apply_quality(q: String) -> void:
 	if title_backdrop:
 		RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)   # the rest of apply_quality_to
 	else:
-		apply_quality_to(vp, q, _jt(args.get("taa", false)))
+		apply_quality_to(vp, q, _jt(args.get("taa", false)), -1, str(args.get("battle_aa", "default")))
 	if aa_was != [vp.msaa_3d, vp.screen_space_aa, vp.use_taa]:
 		SKEEP.event("viewport AA changed %s to %s" % [str(aa_was), str([vp.msaa_3d, vp.screen_space_aa, vp.use_taa])])
 
 
-static func apply_quality_to(vp: Viewport, q: String, taa: bool, msaa := -1) -> void:
-	vp.msaa_3d = LOOK.msaa_for_quality(q) if msaa < 0 else msaa as Viewport.MSAA
+# Issue 1780: the Battle AA setting. "default" is today's game (MSAA by Graphics, optional TAA). "fsr2_native" and
+# "fsr2_quality" draw the battle through Godot's FSR 2.2 (its own temporal AA) at scale 1.0 or 0.8, with MSAA, FXAA and
+# TAA off. Forward+ only; elsewhere they fall back to the default.
+const FSR2_AA := {"fsr2_native": 1.0, "fsr2_quality": 0.8}
+
+
+static func apply_quality_to(vp: Viewport, q: String, taa: bool, msaa := -1, aa := "default") -> void:
+	var fsr2 := FSR2_AA.has(aa) and RenderingServer.get_current_rendering_method() == "forward_plus"
+	vp.msaa_3d = Viewport.MSAA_DISABLED if fsr2 else (LOOK.msaa_for_quality(q) if msaa < 0 else msaa as Viewport.MSAA)
 	# issue 1437 (item 8): the whole AA state every time (the viewport is the game's own, shared by every later screen
 	# and battle), so Low then Max no longer leaves FXAA on
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == "low" else Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == "low" and not fsr2 else Viewport.SCREEN_SPACE_AA_DISABLED
 	RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)
 	# Temporal AA (settings, off by default as in the browser): Max and High only
-	vp.use_taa = taa and q != "low"
+	vp.use_taa = taa and q != "low" and not fsr2
+	if fsr2:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+		vp.scaling_3d_scale = float(FSR2_AA[aa])
+	elif vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+		restore_render_scale(vp)
+
+
+# An FSR 2.2 battle leaves the shared viewport at the player's Render scale again (main.gd apply_render_scale).
+static func restore_render_scale(vp: Viewport) -> void:
+	var rs := float(Engine.get_meta("render_scale", 1.0))
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if rs >= 1.0 else Viewport.SCALING_3D_MODE_FSR
+	vp.scaling_3d_scale = rs
 
 
 # Issue 1434: the title backdrop no longer sets its own anti-aliasing (item 10's 2X switch cost a whole title draw,
@@ -609,8 +626,18 @@ func stop_build() -> void:
 		_vp_saved.clear()
 
 
+# Issue 1780: volumetric fog only on a board with nebula or ion storm hexes, the only terrain that makes FogVolumes
+# (world_living.gd _fog_patch). A clear board skips the froxel pass. Known before the world builds, so the fog
+# setting (and its pipelines) never changes after the warm-up.
+func _board_has_gas() -> bool:
+	if api == null or not (api.R.B is Dictionary): return true
+	for t in (api.R.B.get("terrain", {}) as Dictionary).values():
+		if str(t) in ["neb", "storm"]: return true
+	return false
+
+
 func _post_quality(q: String) -> void:
-	LIVING.apply_fog(self, env, cam.r, q)
+	LIVING.apply_fog(self, env, cam.r, q, _board_has_gas())
 	if q == "low":
 		env.ssao_enabled = false
 		env.ssil_enabled = false
@@ -1978,6 +2005,8 @@ static var last_exit_id := 0   # which battle the two above belong to (the bench
 
 func _exit_tree() -> void:
 	var t_exit := Time.get_ticks_usec()
+	if not title_backdrop and get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()
 	_drop_warm_arc()
 	stage.stop()
