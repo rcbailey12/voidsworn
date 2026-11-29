@@ -3653,7 +3653,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		t["shp"] = JSM.jsround(t["shMax"] * float(ceH["n"])); syncShields(t); B["tr"]["columnUsed"] = 1; treeFx(t, "columnEndures", "the emptied shield refills")   # Maren T3a
 	var arm: float = hitArmor(att, w, t)
 	if t.get("m3SecArmor") is Dictionary: arm = min(0.8, arm + float(z0(t["m3SecArmor"].get(t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad]))))   # issue 1650 Double-Riveted Seam
-	var hull: float = (through + shieldable) * (1.0 - (arm * 0.5 if rear else arm))
+	var armor_share := arm * 0.5 if rear else arm
+	var hull: float = (through + shieldable) * (1.0 - armor_share)
 	hull *= braceMul(t)
 	hull *= cmdTaken(t) * guardMul(t)
 	if t.get("m3GuardR") != null and B != null and t["m3GuardR"] == B["round"]: hull *= 0.75   # issue 1650 Hardened Restoration
@@ -3740,6 +3741,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		B["mirrorQ"].append({"t": t, "att": att, "hull": hull})
 		if _volleyDepth == 0: settleMirror()
 	var hit_event := {"t": "hit", "unit": _uid(att), "target": t["id"], "quad": quad, "section": t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad], "shield": JSM.jsround(absorbed * ion), "hull": hull, "crit": crit}
+	# Presentation only: the share stopped by plate, after shields but before brace and other reductions.
+	hit_event["armorFraction"] = armor_share if through + shieldable > 0.0 else 0.0
 	if absorbed > 0 and t["shMax"] > 0:
 		# Presentation reads this shot's remaining pool, including routing losses and any immediate refill.
 		hit_event["shieldFraction"] = float(t["shp"]) / float(t["shMax"])

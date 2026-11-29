@@ -155,6 +155,7 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 		fx.add_ship(a[0], ship, {"faction": a[2], "cls": "Cruiser", "size": 1.0,
 			"meshes": [mesh], "shielded": a[0] == "T" and absorbed})
 	var target = fx.ship("T")
+	fx.dstate["hit_logging"] = true
 	var result := fx.volley("A", "lance", "T", {"weapon_id": "nlance", "shots": [true],
 		"hits": [{"shield": 5 if absorbed else 0, "hull": 0 if absorbed else 9, "section": "mid"}]})
 	_check((result.get("impacts", []) as Array).size() == 1, "real null lance volley reaches the target")
@@ -175,8 +176,10 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 	var count := 0 if absorbed else (3 if v2 else 1)
 	_check(target._marks.size() == count and parts.size() == count,
 		label + " leaves %d distinct cuts (got %d)" % [count, target._marks.size()])
-	if not absorbed:
-		_check(not fx.dstate.has("heat_spot_mat"), "null lance does not apply the orange heat overlay")
+	var hit_notes: Array = fx.dstate.get("hit_log", [])
+	_check(not hit_notes.any(func(note): return note.what == "heat"), "null lance does not apply the orange heat overlay")
+	_check(hit_notes.filter(func(note): return note.what == "vent").size() == (0 if absorbed else 1),
+		"only a penetrating null lance leaves one pressure vent in the shared impact pool")
 	await _release()
 	if old_v2.is_empty():
 		OS.unset_environment("VS_WOUNDS_V2")

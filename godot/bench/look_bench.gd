@@ -641,8 +641,12 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	var old_casing := WEAP._old_casing
 	if row.has("fallback_casing"):
 		WEAP._old_casing = bool(row["fallback_casing"])
+	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)))
+	if row.has("armor_fraction"):
+		for hit in hits:
+			hit["armorFraction"] = float(row["armor_fraction"])
 	var res: Dictionary = fx.volley("A", kind, "T", {"weapon_id": wid, "shots": shots, "slot": int(row.get("slot", -1)),
-		"hits": _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false))), "pd": pd})
+		"hits": hits, "pd": pd})
 	WEAP._old_casing = old_casing
 	return res
 

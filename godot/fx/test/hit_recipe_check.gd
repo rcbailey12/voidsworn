@@ -168,6 +168,7 @@ func _run() -> void:
 		world.queue_free()
 		await process_frame
 	_recipes(seen)
+	await _impact_tiers()
 	await _substance_hits()
 	await _midflight_calm_check()
 	await _yield_check()
@@ -179,6 +180,84 @@ func _run() -> void:
 	_check(BREACH.MARK_CAP >= 24 and BREACH.SEC_MARK_CAP >= 8, "wounds stay: %d marks a ship, %d a section" % [BREACH.MARK_CAP, BREACH.SEC_MARK_CAP])
 	print("HIT_RECIPE failures=%d" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+# R466: keep the input, hull and gun fixed while switching between shield, glance and penetration.
+func _impact_tiers() -> void:
+	var sh := Color(0.78, 0.92, 1.0)
+	var big_r := 0.0
+	var small_r := 0.0
+	for hit in [{"shield": 12, "hull": 0, "armorFraction": 0.0},
+			{"shield": 0, "hull": 12, "armorFraction": 0.5},
+			{"shield": 12, "hull": 0, "armorFraction": 0.5},
+			{"shield": 0, "hull": 12, "armorFraction": 0.499},
+			{"shield": 0, "hull": 2, "armorFraction": 0.499}]:
+		var blocked: bool = hit.shield > 0 and hit.armorFraction == 0.0
+		var wf := _world(false)
+		var world: Node3D = wf[0]
+		var fx: FX = wf[1]
+		_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "voidsworn")
+		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "corsair")
+		var target = fx.ship("T")
+		fx.dstate["hit_logging"] = true
+		fx.dstate["hit_log"] = []
+		var r := fx.volley("A", "battery", "T", {"weapon_id": "battery", "shots": [true], "hits": [hit]})
+		if r.impacts.size() != 1 or r.fires.size() != 1:
+			_check(false, "macro fixture has one casemate shot")
+			fx.release()
+			world.queue_free()
+			await process_frame
+			continue
+		if blocked:
+			var sprites: POOLS.Pool = fx.pools["spr"]
+			var glints := 0
+			var contrast := false
+			for j in range(0, sprites.pending.size(), POOLS.STRIDE * sprites.vpp):
+				if int(sprites.pending[j + 18]) == 18:
+					var from := Vector3(sprites.pending[j + 4], sprites.pending[j + 5], sprites.pending[j + 6])
+					if is_equal_approx(sprites.pending[j + 11], 0.11) and absf(sprites.pending[j + 7] - fx.now - r.fires[0] + 0.11) < 0.001 \
+							and from.is_equal_approx(r.muzzles[0].p):
+						glints += 1
+				if int(sprites.pending[j + 18]) == 13:
+					contrast = Vector3(sprites.pending[j + 12], sprites.pending[j + 13], sprites.pending[j + 14]).is_equal_approx(Vector3(sh.r, sh.g, sh.b))
+			var mat: ShaderMaterial = target._shield_mat
+			var rim: Vector3 = mat.get_shader_parameter("col")
+			_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
+			_check(contrast and rim.x > rim.z and mat.get_shader_parameter("contact_col").is_equal_approx(Vector3(sh.r, sh.g, sh.b) * 2.2),
+				"Hullbreaker shield keeps its red field with a cool-white contact and crackle")
+			var amber := SH.shield_contact_color(Color(0.38, 0.68, 1.0))
+			_check(amber.r > amber.g and amber.g > amber.b, "cool shields get amber-white contact instead")
+		await _advance(fx, float(r.impacts[0]) + 0.24)
+		var log: Array = fx.dstate["hit_log"]
+		var vents := log.filter(func(e): return e.what == "vent")
+		var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+		if blocked:
+			_check(log.any(func(e): return e.what == "ripple") and target._marks.is_empty() and vents.is_empty() and body == null,
+				"shield block leaves a ripple and no wound, fire body or vent")
+		elif hit.armorFraction >= 0.5:
+			var sparks := log.filter(func(e): return e.what == "spark")
+			_check(not sparks.is_empty() and sparks.all(func(e): return e.fam == "glance" and e.v.normalized().dot(e.n) > 0.0 and e.v.normalized().dot(e.n) < 0.4),
+				"exactly half armour mitigation throws a narrow outward skimming fan")
+			_check(target._marks.is_empty() and body == null and vents.is_empty() and not log.any(func(e): return e.what in ["heat", "gas", "ember", "debris"])
+				and not target._show_rcs and target._dip_peak == 0.0, "glance leaves no burn, soot, shudder correction or permanent wound")
+			if hit.shield > 0:
+				_check(r.hit_pts[0].is_finite() and target._hitw[target._hit_i].x > 0.0,
+					"partial shield contact keeps its ripple before the glance, even with zero hull HP loss")
+		else:
+			var pool: POOLS.Pool = fx.dstate.get("heat_pools", {}).get("T")
+			var mat := body.material_override as ShaderMaterial if body != null else null
+			_check(vents.size() == 1 and vents[0].life < WEAP.FLAME_CAP and pool != null and pool.mi.get_parent() == target._dmg_root,
+				"penetration gives one short, outward, hull-local afterbeat")
+			_check(mat != null and mat.shader.code.contains("smoothstep(0.12, 0.55, thick.b)") and mat.get_shader_parameter("smoke_tone") != 0.14,
+				"penetrating fire body rejects dark atlas lobes instead of painting an opaque soot cap")
+			_check(not target._marks.is_empty(), "penetration at 49.9 percent mitigation leaves a wound")
+			if not target._marks.is_empty():
+				if hit.hull > 2: big_r = target._marks[0].R
+				else: small_r = target._marks[0].R
+		fx.release()
+		world.queue_free()
+		await process_frame
+	_check(small_r > 0.0 and big_r > small_r * 1.4, "the same macro on the same hull makes a larger wound when more damage lands")
 
 
 # Run each contact recipe on the same box with four different hull materials.

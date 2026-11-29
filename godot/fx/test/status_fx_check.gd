@@ -185,9 +185,30 @@ func _run() -> void:
 	check(s._hitw[s._hit_i].w == 0.0, "an empty pool leaves the collapse unstrained")
 	_check_bio_palettes(fx.ship(attacker.id), s, world, box)
 	_check_contact_mist_window(_add_test_hull("mist_target", "chorus", Vector3(8, 4, -14), world, box))
+	_check_armor_share(api, attacker, target)
 	world.free()
 	print("status_fx_check: %d failures" % failures)
 	quit(1 if failures else 0)
+
+
+func _check_armor_share(api: API, attacker: Dictionary, target: Dictionary) -> void:
+	attacker.crit = -100.0
+	target.armor = 0.5
+	target.braced = true
+	target.shp = 0.0
+	api.R.syncShields(target)
+	for case in [[0, 0.0, 0.5, 6.0], [2, 0.0, 0.25, 9.0], [0, 0.5, 0.25, 9.0]]:
+		api.take_events()
+		var result: Dictionary = api.R.applyHit(attacker, {"armorPierce": case[1]}, target, 20.0, case[0])
+		var hits := api.take_events().filter(func(e): return e.t == "hit")
+		check(hits.size() == 1 and hits[0].get("armorFraction") == case[2] and result.hull == case[3],
+			"armour share matches plate mitigation apart from brace (quad %d, armour pierce %.1f)" % [case[0], case[1]])
+	target.shp = target.shMax
+	api.R.syncShields(target)
+	api.R.applyHit(attacker, {}, target, 2.0, 0)
+	var screened := api.take_events().filter(func(e): return e.t == "hit")
+	check(screened.size() == 1 and screened[0].get("armorFraction") == 0.0 and screened[0].hull == 0.0,
+		"a fully shielded shot reports no plate mitigation")
 
 
 func _add_test_hull(id: String, faction: String, at: Vector3, world: Node3D, box: Mesh) -> SHIP:
@@ -271,9 +292,14 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 		check(not fx.spr_kinds.has(19) and contact_streaks == 0, "bioplasma contact emits no warm vent sparks on " + ship.faction)
 		var light: Color = fx._lev.back()[4]
 		check(_same_hue(Vector3(light.r, light.g, light.b), flash_rgb), "bioplasma impact light uses the hull's flash palette on " + ship.faction)
-		fx.step(float(volley.impacts[0]) + 0.15)
 		var heat_pools: Dictionary = fx.dstate.get("heat_pools", {})
-		check(not heat_pools.has(ship.id) and not fx.spr_kinds.has(21), "bioplasma leaves no orange heat spot on " + ship.faction)
+		var pool: POOLS.Pool = heat_pools.get(ship.id)
+		var before: int = pool.emitted if pool != null else 0
+		fx.step(float(volley.impacts[0]) + 0.15)
+		# The delayed penetration vent shares the heat pool, but there must be no new heat spot on contact.
+		pool = fx.dstate.get("heat_pools", {}).get(ship.id)
+		check((pool.emitted if pool != null else 0) == before and not fx.spr_kinds.has(21),
+			"bioplasma leaves no orange heat spot on " + ship.faction)
 		ship.flush_damage(fx)
 		var mark_colour: Variant = null
 		for node in ship._hole_nodes:

@@ -369,6 +369,7 @@ shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + WEAPON_MASKS.SPRITE + ("\nconst int SPR_NOVA_LEGACY = %d;\n" % SPR_NOVA_LEGACY) + """
 uniform float gate = 1.0;
+uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
@@ -555,6 +556,12 @@ void fragment() {
 		vec3 hot_c = mix(vCol.rgb, vec3(1.0), 0.55 * core_ax);
 		float calm_k = mix(1.0, 0.15, fx_calm);
 		add = (hot_c * core_ax * 2.4 + vCol.rgb * body * (0.35 + 0.65 * n2) * exp(-u * 1.9) * 0.85) * I * heat_fade * calm_k;
+		if (hit_vent) {
+			// A hit vents pressure and the hull's own light, not another explosion or a dark smoke cap.
+			alpha *= 0.36;
+			base = vCol.rgb * 0.55;
+			add = vCol.rgb * body * (0.35 + 0.65 * n2) * exp(-u * 1.7) * gas_fade * I * calm_k;
+		}
 	} else if (k == 7 || k == 20) {
 		float n = fbm(p * 1.6 + vec2(seed * 9.1, seed * 4.3) + vec2(0.0, -age * 1.4));
 		float dens = (1.0 - r) * 1.1 + (n - 0.5) * 1.3;
@@ -2085,11 +2092,16 @@ static func hit_fragment_code(slots: int) -> String:
 # ripple rings out from the impact; a fresnel rim lights near the hit. style: 0 Voidsworn (gold veil, crackling),
 # 1 Hegemony (clean hex lattice), 2 Corsair (patchy, flickering), 3 Ithar (smooth prismatic veil).
 # Break (brk_t, brk_dir): that facing flares, then tears away.
+static func shield_contact_color(rim: Color) -> Color:
+	return Color(1.0, 0.90, 0.72) if rim.b > rim.r else Color(0.78, 0.92, 1.0)
+
+
 const SHIELD := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform vec3 col = vec3(1.0);
+uniform vec3 contact_col = vec3(1.0);
 uniform vec3 rad = vec3(1.0);
 uniform bool fitted_shape = false;
 uniform int style = 0;
@@ -2150,6 +2162,7 @@ vec2 vor3(vec3 x) {
 void fragment() {
 	vec3 lp = vL * rad;
 	float I = 0.0;
+	float contact = 0.0;
 	float maxR = length(rad);
 	float web = 0.0;
 	float strain = 0.0;
@@ -2186,7 +2199,8 @@ void fragment() {
 		float hemi = smoothstep(-0.35, 0.65, dot(snorm(vL), snorm(h.xyz / rad)));
 		float glow_all = (1.0 - ga) * (1.0 - ga) * smoothstep(0.0, 0.04, age) * (0.025 + 0.045 * far) * (0.35 + 0.65 * hemi) * mix(1.0, 0.5, fx_calm);
 		float ripple_fade = pow(1.0 - f, 1.3) * smoothstep(0.0, 0.025, age);
-		I += core * fade * s_cap + rg * mask * (0.65 + 0.35 * s_cap) * ripple_fade * s_cap + glow_all * min(S, 1.3);
+		contact += core * fade * s_cap * (1.0 - smoothstep(0.07, 0.18, age));
+		I += rg * mask * (0.65 + 0.35 * s_cap) * ripple_fade * s_cap + glow_all * min(S, 1.3);
 		if (hitw[i].w > 0.5) {
 			// Two uneven surges on the edge near this contact. A single soft lift under reduce flashing.
 			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 28.0), 2.0);
@@ -2341,6 +2355,7 @@ void fragment() {
 		// what is left of the field stays faintly visible until the failure reaches it
 		add += alive * 0.28 * pat * (0.3 + 0.7 * fres);
 		total = total * alive + add * life * (0.55 + 0.45 * fres);
+		contact *= alive;
 	} else if (breaking) {
 		vec3 un = normalize(vL);
 		float facing = dot(un, normalize(brk_dir));
@@ -2386,6 +2401,7 @@ void fragment() {
 		// what is left of the veil stays faintly visible, so the break reads as the bubble coming apart
 		if (style != 2) { add += alive * 0.3 * pat * (0.3 + 0.7 * fres); }
 		total = total * alive + add * life * (0.55 + 0.45 * fres);
+		contact *= alive;
 	}
 	float ion = 0.0;
 	float ia = scene_t - ion_arc.x;
@@ -2400,10 +2416,10 @@ void fragment() {
 		ion = (1.0 - smoothstep(0.0, width * 1.5, abs(line))) * smoothstep(0.50, 0.76, dot(un.xz, axis));
 		ion *= smoothstep(0.0, 0.07, ia) * (1.0 - smoothstep(0.23, 0.45, ia)) * 0.85;
 	}
-	if (total + ion < 0.002) { discard; }
+	if (total + contact + ion < 0.002) { discard; }
 	// the shear's running crack and the collapse's band burn toward white (zero in today's look)
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));
-	ALBEDO = clamp((C * total + vec3(0.52, 0.73, 1.0) * ion) * fx_gain, 0.0, 512.0);
+	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.52, 0.73, 1.0) * ion) * fx_gain, 0.0, 512.0);
 }
 """
 
@@ -3125,6 +3141,18 @@ void fragment() {
 			float reboot = smoothstep(panel * 0.3, panel * 0.3 + 0.5, age);
 			em += glow * ridge * reboot * 0.05;
 		}
+	}
+	// R466: the glow at a fresh weapon wound's edge fades after 2.5 s. It rides the scar on actual hull geometry.
+	// Section damage, boarding hatches and dents leave their own cues unchanged.
+	if (age < 2.5 && ((style >= 1 && style <= 9) || style >= 16)) {
+		vec2 along = vec2(dot(vE.xyz, t1), dot(vE.xyz, t2));
+		float cut = length(q - along * clamp(dot(q, along), -vE.w, vE.w)) / R;
+		float edge_at = (vE.w > 0.0 ? cut : u) + (n1 - 0.5) * 0.32;
+		float width = clamp(fwidth(edge_at) * 0.8, 0.11, 0.32);
+		float edge = 1.0 - smoothstep(width * 0.35, width, abs(edge_at - 0.85));
+		float cool = smoothstep(0.0, 0.24, age) * (1.0 - smoothstep(0.45, 2.5, age));
+		vec3 edge_glow = style == 18 ? vec3(0.62, 0.5, 1.0) : glow;
+		em += edge_glow * edge * cool * smoothstep(0.27, 0.59, n1) * 1.45;
 	}
 	ALBEDO = alb;
 	ALPHA = clamp(a, 0.0, 1.0);
