@@ -179,6 +179,8 @@ accepted V2 stack and exported at its band, which covers 1908's re-export and al
   frame time, GPU ms and texture memory before and after, per faction, in `contrib/opus/reviews/r411_rollout.md`.
 - **Strike craft triangles.** The package (Codex and Astra independent backlog review) found strike craft over their triangle
   target; the craft rebakes at 1024 cut them back, with the count reported.
+- **4K memory and first launch.** Fold the package's fresh 4K memory and first-launch measurement (issue 1439) into the same
+  scene gate run, so the before/after table shows load time and memory at 4K too.
 - **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
   Blender scale cues and the Godot grain do not double up into noise at camera 26.
 
@@ -312,6 +314,13 @@ types like lance, missile/torpedo, etc? i want it to be comprehensive and consis
 deaths, etc." Ideas 1 to 7 of the list sent him are in scope (8, wrecks chipped apart as terrain, waits: it changes rules,
 R405). This section is the single design; the Board's battle-effects job (hit readability, flagship death staging) builds
 on it rather than a second design.
+
+**Approved.** Ryan, Nov 29 2026 15:11 UTC: "yes, i agree with all of those unified design plan. let's ensure that and the new
+vfx/ship exterior work is all reviewed by astra, neon and muse + free LLMs." The Board records it in FINDINGS.
+
+**Also settles the package's "battery kill lottery"** (review package SUMMARY group 5: the same gun on the same class randomly
+breaks the ship up or leaves a cold hulk). Under 11.3 the killing weapon, the hit point and the damage history decide the
+breakup, so the same kill reads the same way, with variety coming from which joints open, not from a coin flip.
 
 ### 11.1 The idea in one line
 
