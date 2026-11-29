@@ -130,7 +130,18 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		if not c.eventOptOk(o): continue
 		start(c, fac, flags)
 		check(c.showBeat3(), label + ": " + str(o["k"]) + " decision opens")
+		var before := []   # Artoo on PR 2360: the Hunger path's gorge choice pays exactly what its card says
+		if str(o["k"]) == "ch_end_gorge":
+			check(c.RUN["fleet"].size() >= 2, label + ": gorge fixture flies at least two ships")
+			for sh in c.RUN["fleet"]:
+				sh["hp"] = float(c.derive(sh)["maxHp"])   # full hull, far from the 1 hull floor
+				before.append({"hp": float(sh["hp"]), "max": float(c.derive(sh)["maxHp"]), "xp": float(sh["cap"]["xp"])})
 		c.act("eventChoice", str(i))
+		for j in range(before.size()):
+			var sh: Dictionary = c.RUN["fleet"][j]; var was: Dictionary = before[j]
+			var hit: float = c.jsround(was["max"] * 0.1)
+			check(hit > 0 and float(sh["hp"]) == was["hp"] - hit, label + ": gorge burns ship " + str(j) + " for 10% of max hull (" + str(was["hp"]) + " -> " + str(sh["hp"]) + ", want -" + str(hit) + ")")
+			check(float(sh["cap"]["xp"]) == was["xp"] + 25.0, label + ": gorge gives ship " + str(j) + "'s captain 25 XP (" + str(was["xp"]) + " -> " + str(sh["cap"]["xp"]) + ")")
 		if c.modal_d != null and c.modal_d["kind"] == "relic_pick": c.act("eventChoice", str(i) + ":0")
 		check(c.RUN["flags"].get(c.TB.STORY_BEAT3[fac]["id"]) == o["k"], label + ": " + str(o["k"]) + " writes its choice")
 		check(c.modal_d != null and c.modal_d["kind"] == "event_result", label + ": " + str(o["k"]) + " shows its result")
