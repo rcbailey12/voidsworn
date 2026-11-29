@@ -13,7 +13,7 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "We wake starving across every chamber. Far ahead, Calyx feeds us. Five other cores near Ardent pulse through our sensory pits. Memory knows that dead star. Our Fleshwright makers once walked warm under its light.",
+          "We wake starving across every chamber. Inside our swarm, Calyx feeds us. Five other cores near Ardent pulse through our sensory pits. Memory knows that dead star. Our Fleshwright makers once walked warm under its light.",
           "First jump. A Chorus nursery node floats sliced open. Its young froze uneaten in hard vacuum. Nothing living wastes warm meat like that. {rival} cut it open. {rival_deed} Hunger wants to swallow the dead tissue and thicken our hides. Memory wants to taste the weapon residue and track {his} drive-burn. Two drives pull inside one swarm. Choose which leads."
         ],
         "options": [
@@ -31,7 +31,7 @@
             "k": "smell",
             "l": "Sample the weapon trace and leave the dead",
             "s": "Tracking {his} burn signature slows {his} ambush: Nemesis clock goes back 1. Memory sharpens.",
-            "out": "We taste the isotope trail of {his} drives. We slip onto {his} warm wake.",
+            "out": "We taste {his} hot drive trail. We slip onto {his} warm wake.",
             "r": {
               "nemClock": -1
             },
@@ -89,7 +89,7 @@
           {
             "k": "hunt",
             "l": "Cut off {his} mine-laying pickets",
-            "s": "Every hull takes 8% abrasion skimming atmosphere. We catch {his} flank off guard and expose a Nemesis weakness.",
+            "s": "Every hull burns 8% diving through thick air. We catch {his} flank off guard and expose a Nemesis weakness.",
             "out": "We surge out of the cloud behind {his} pickets. We taste where {his} shielding runs thin.",
             "r": {
               "dmgAll": 0.08,

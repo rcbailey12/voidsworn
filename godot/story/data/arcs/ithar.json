@@ -14,14 +14,14 @@
         "skim": "",
         "text": [
           "The black hole ahead used to be Ardent, and your ancestors polished the collectors that harvested its light before Eclipse killed the star. The Lens-keepers sent you to recover the last intact primary lens before your uploaded siblings seize it, and reminded you twice to bring its gimbal frame too.",
-          "On your first jump, an ancient optical buoy rotates toward your flagship and flashes a sharp warning code. {rival} came through first. {rival_deed} Its thousand-year core can burn itself out in one pulse to trace {his} route, leaving the buoy dark forever. Your cataloger's glass inlays already pulse eager amber."
+          "On your first jump, an ancient optical buoy rotates toward your flagship and flashes a sharp warning code. {rival} came through first. {rival_deed} You can siphon its thousand-year core into your capacitors to trace {his} route, leaving the buoy dark forever. Your cataloger's glass inlays already pulse eager amber."
         ],
         "options": [
           {
             "k": "song",
             "l": "Draw the buoy's stored light",
             "s": "Its logs reveal {his} lane: Nemesis clock goes back 1, and the buoy dims permanently.",
-            "out": "The buoy drains its last stored starlight in one bright pulse, and your cataloger marks the entry irreplaceable in muted violet.",
+            "out": "Your flagship draws the buoy's last stored starlight into reserve banks, and your cataloger marks the entry irreplaceable in muted violet.",
             "r": {
               "nemClock": -1
             },
