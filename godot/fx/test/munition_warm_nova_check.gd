@@ -78,36 +78,43 @@ func _warm() -> void:
 	root.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high"})
-	var ships: Array = []
-	for row in [["chorus_0", "chorus"], ["voidsworn_0", "voidsworn"], ["corsair_0", "corsair"]]:
-		ships.append(_ship(fx, str(row[0]), str(row[1])))
-	var parent := Node3D.new()
-	fx.add_child(parent)
-	var warmed: int = WEAP.warm_munitions(fx, parent)
-	var on_board := {"chorus": true, "voidsworn": true, "corsair": true}
-	var kits := 0
-	var missing: Array = []
+	# Issue 2200 (Artoo, Neon): the roster and the expected kits come from the .glb files in the folder, so a new kit for any
+	# faction must be warmed and a fourth valid kit never fails a fixed count.
+	var expected: Array = []
 	var dir := DirAccess.open(WEAP.MUNITIONS_DIR)
-	if dir == null:
-		_check(false, "F5: the munition body folder opens (%s)" % WEAP.MUNITIONS_DIR)
-	else:
+	_check(dir != null, "F5: the munition body folder opens (%s)" % WEAP.MUNITIONS_DIR)
+	var roster := {}
+	if dir != null:
 		for f in dir.get_files():
 			if not str(f).ends_with(".glb"):
 				continue
 			var base := str(f).get_basename()
 			var cut := base.find("_")
+			_check(cut > 0, "F5: every munition kit is named <faction>_<look>.glb (%s)" % f)
 			if cut <= 0:
 				continue
-			var faction := base.substr(0, cut)
-			var look := base.substr(cut + 1)
-			if not on_board.has(faction):
-				continue
-			kits += 1
-			if not fx.dstate.has("munition_%s_%s" % [faction, look]):
-				missing.append(str(f))
-	_check(kits == 3, "F5: fx/munition_bodies has one kit for each fleet on the board (%d)" % kits)
-	_check(missing.is_empty(), "F5: warm_munitions warms every kit on the board (missing: %s)" % ("none" if missing.is_empty() else ", ".join(missing)))
-	_check(warmed == kits, "F5: the warm count is every kit on the board (%d of %d)" % [warmed, kits])
+			roster[base.substr(0, cut)] = true
+			expected.append(base)
+	var listed := WEAP.munition_kits()
+	var listed_n := 0
+	for k in listed:
+		listed_n += (listed[k] as Array).size()
+	_check(listed_n == expected.size(), "F5: munition_kits lists every kit in the folder (%d of %d)" % [listed_n, expected.size()])
+	var ships: Array = []
+	var i := 0
+	for faction in roster:
+		ships.append(_ship(fx, "%s_%d" % [faction, i], str(faction)))
+		i += 1
+	var parent := Node3D.new()
+	fx.add_child(parent)
+	var warmed: int = WEAP.warm_munitions(fx, parent)
+	var missing: Array = []
+	for base in expected:
+		if not fx.dstate.has("munition_" + str(base)):
+			missing.append(str(base) + ".glb")
+	_check(expected.size() > 0, "F5: fx/munition_bodies holds kits (%d)" % expected.size())
+	_check(missing.is_empty(), "F5: warm_munitions warms every kit in the folder (missing: %s)" % ("none" if missing.is_empty() else ", ".join(missing)))
+	_check(warmed == expected.size(), "F5: the warm count is every kit in the folder (%d of %d)" % [warmed, expected.size()])
 	_check(fx.dstate.has("munition_chorus_bolt"), "F5: the Chorus Acid Thorn bolt is warmed before the fight")
 	var thorn: Node3D = THORN._body(fx, 1.0)
 	_check(thorn != null and thorn.get_node_or_null("kit_body") != null,

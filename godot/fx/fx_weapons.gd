@@ -2038,17 +2038,39 @@ static func _wing_trail_update(fx, wing) -> void:
 # Issue 2200 (Duet FX and battle perf audit F5): the Chorus Acid Thorn bolt is one of these kit bodies too (a built bone
 # thorn, fx_acid_thorn.gd), so it belongs in the warm list; without it the first Chorus volley read and built it in the
 # fight. Every look under fx/munition_bodies/ is named here, and the issue 2200 check proves the list covers the folder.
+# Issue 2200: the munition kits in fx/munition_bodies, read from the folder: {faction: [look, ...]} from "<faction>_<look>.glb".
+# An exported build lists the .glb.import files instead of the .glb, so both name shapes count once.
+static func munition_kits() -> Dictionary:
+	var out := {}
+	var dir := DirAccess.open(MUNITIONS_DIR)
+	if dir == null:
+		return out
+	for f in dir.get_files():
+		var name := str(f).trim_suffix(".import")
+		if not name.ends_with(".glb"):
+			continue
+		var base := name.get_basename()
+		var cut := base.find("_")
+		if cut <= 0:
+			continue
+		var faction := base.substr(0, cut)
+		var look := base.substr(cut + 1)
+		if not out.has(faction):
+			out[faction] = []
+		if not (out[faction] as Array).has(look):
+			out[faction].append(look)
+	return out
 static func warm_munitions(fx, parent: Node3D) -> int:
 	var factions := {}
 	for s in fx.ships.values():
 		factions[String(s.faction)] = true
 	var warmed := 0
 	var slot := 0
+	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
+	var looks := munition_kits()
 	for faction in factions:
-		for lk in ["torp", "rockets", "bolt"]:
+		for lk in looks.get(faction, []):
 			var path: String = MUNITIONS_DIR + "%s_%s.glb" % [faction, lk]
-			if not (ResourceLoader.exists(path) or FileAccess.file_exists(path)):
-				continue
 			var key := "munition_%s_%s" % [faction, lk]
 			if not fx.dstate.has(key):
 				fx.dstate[key] = _load_munition(path, faction)
