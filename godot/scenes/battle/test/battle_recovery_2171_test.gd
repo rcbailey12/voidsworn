@@ -74,7 +74,7 @@ func _run() -> void:
 	var load_err: String = bad.load_rules(bad_path)
 	check("checksum" in load_err, "a tampered tables file is refused (%s)" % load_err.left(60))
 	bad.new_battle_scenario("s1")
-	check(bad.phase == "halted" and "rules tables did not load" in bad.halted and "checksum" in bad.halted,
+	check(bad.phase == "halted" and "rules tables are broken" in bad.halted and "checksum" in bad.halted,
 		"a battle after a failed table load halts with the reason (%s)" % bad.halted.left(80))
 	bad.new_battle({}, {"fac": "voidsworn"})
 	check(bad.phase == "halted" and "checksum" in bad.halted, "a campaign battle after a failed table load halts too")

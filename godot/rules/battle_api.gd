@@ -122,7 +122,7 @@ func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> Stri
 func new_battle_scenario(sc, seed_override: int = -1) -> void:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
-	if load_error != "": _halt("rules tables did not load: " + load_error); _leave(true); return
+	if load_error != "": _halt("rules tables are broken: " + load_error); _leave(true); return
 	_i_new_battle_scenario(sc, seed_override); _leave(true)
 func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	var S = sc
@@ -209,7 +209,7 @@ func set_ai_level(level: String) -> void:
 func new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
-	if load_error != "": _halt("rules tables did not load: " + load_error); _leave(true); return
+	if load_error != "": _halt("rules tables are broken: " + load_error); _leave(true); return
 	_i_new_battle(run, cfg); _leave(true)
 func _i_new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	cfg = _clean_cfg(cfg)
@@ -1210,7 +1210,7 @@ static func snapshot_fingerprint() -> String:
 func restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	_enter(); halted = ""
 	if load_error != "":
-		_halt("rules tables did not load: " + load_error); _leave(true); return "rules tables did not load: " + load_error
+		_halt("rules tables are broken: " + load_error); _leave(true); return "rules tables are broken: " + load_error
 	var e := _i_restore_round(bytes, size, fp)
 	_leave(true)
 	return e
