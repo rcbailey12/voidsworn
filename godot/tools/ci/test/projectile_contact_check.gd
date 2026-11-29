@@ -9,16 +9,17 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const EPS := 0.002
 
-# kind, weapon id, faction, moving pool layers, solid bodies
+# kind, weapon id, faction, moving pool layers, solid bodies. Main (Build B, PR 2133) draws plasma, the plasma cannon and
+# each prism needle as one bolt sprite or streak, so those counts are one layer per round.
 const CASES := {
 	"macro": ["battery", "battery", "voidsworn", 1, 0],
 	"auto": ["battery", "autocannon", "corsair", 4, 0],
 	"junk": ["battery", "turret", "corsair", 1, 0],
 	"las": ["battery", "turret", "hegemony", 1, 0],
-	"plasma_cannon": ["battery", "laser", "hegemony", 2, 0],
-	"plasma": ["battery", "turbo", "voidsworn", 2, 0],
+	"plasma_cannon": ["battery", "laser", "hegemony", 1, 0],
+	"plasma": ["battery", "turbo", "voidsworn", 1, 0],
 	"scatter": ["battery", "scatter", "corsair", 6, 0],
-	"prism": ["battery", "shard", "ithar", 6, 0],
+	"prism": ["battery", "shard", "ithar", 3, 0],
 	"torp": ["torp", "torp", "voidsworn", 0, 1],
 	"rockets": ["torp", "htorp", "corsair", 0, 4],
 	"star": ["torp", "startorp", "ithar", 0, 1],
