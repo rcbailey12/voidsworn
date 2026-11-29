@@ -281,7 +281,9 @@ the blend, and stage 7 refuses a blend for a different ship or a variant aimed a
 hangar values inherit from the data.js base when absent on the variant. The existing paint stack paints the selected parts.
 
 Install the separate variant folder with stage 7 as usual. ShipView selects the installed folder by the unit's `tpl` id from
-the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. The variant inherits
+the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. Shoot a variant
+at the battle camera with `a4_shots.tscn -- --sets cams --facs none --variants d_scythe_s,...` (VS_A4_RADII picks the
+distances; issue 1422): it draws the unit the same way, so a before picture shows the base hull it falls back to. The variant inherits
 the base hull's board clearance, so the Archive guard's upright E14 ring stays above the board.
 
 Worked cases: `deathless_E14_guard.json` adds the Archive guard's stern null spire; `deathless_E13_sentinel.json` adds the
