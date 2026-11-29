@@ -86,6 +86,18 @@ jobs and review rounds.
 4. **Flow map hook (optional, from 1777).** Stage 5 writes a tangent-space flow map for Sunward and Directorate plates so
    Godot anisotropy can switch on. Only if the pilot shows the brushed highlight is worth it; otherwise it stays 0. Owner:
    decided in Wave 1.
+5. **Shadow proxy and pre-cut break pieces, exported once per ship (from the review package).** Neon's Nov 28 VFX, motion and
+   performance review (rank 6, section 5.5 items 3 and 4; Duet's copy agrees) measured the close-up shadow pass at 12 to 21
+   million triangles, about 8x what is visible, and the runtime mesh cut at 2.8 to 5.4 s of CPU with a blown-out white slag cap.
+   Codex and Astra's battle review asks for "hero hull authored break joints" too. Fix in the export, so the fleet rebake
+   carries it once: stage 7 writes a low-poly shadow-only mesh per ship (the game sets the hull to no shadow, the proxy to
+   shadow only), and, if Ryan says yes (section 8 item 4), the break pieces pre-cut along the existing seam paths (RULEBOOK
+   5.17) with authored inside caps from Interior Kit V2. The game side (load the proxy, use the pieces instead of the runtime
+   cut) is its own code job for Codex, landed before Wave 1's pilots so the pilots prove it. Owner: opus arm (export) and
+   Codex (game). 2 to 3 runs, 1 solo GPU frame-time run.
+6. **Chorus fallback colour.** `#57364c` (plum) in FACTIONS and hull_table FINISH clashes with factions.md "never red or
+   magenta flesh" (Muse faction lore audit; probably only used as a fallback, unverified). One DeepSeek fix or a note that it
+   is never drawn.
 
 ### Wave 1. The V2 paint stacks (issue 1778)
 
@@ -118,7 +130,13 @@ For each faction:
    unchanged.
 5. Pilot ship rebake on the PC (pilots: Sunward V16_37 Vigil, Directorate H10_23, Hullbreakers C14s_23, Glasswrights I15_11,
    Eclipse D21_23, Chorus B20_11 as a stack proof only). Detail floor PASS (1517). check_export PASS, lossless maps.
-6. Pilot sheet to Ryan's Pick Sheet. Ryan picks per faction. That pick is the faction's look for every later ship.
+   The Vigil pilot also gets its articulated turrets (manifest shows 0 turrets on V16_37; R411 item 4; Muse council digest).
+   Directorate and Hullbreaker pilots check the package's notes: no uniform greeble carpets (cues placed where the ship's
+   machines are), Hullbreaker pastel lilac patches and smoky engines (Neon audit council, Nov 18 rank 8).
+6. **Bow and scale read at camera 170.** On every pilot, the bow is obvious at camera 170 and something on the hull gives the
+   eye a size (the ship detail cinematic audit rank 3: IM5's blunt bow, S8's dark ports). Fixed in the kit or stack, not by
+   lighting.
+7. Pilot sheet to Ryan's Pick Sheet. Ryan picks per faction. That pick is the faction's look for every later ship.
 
 **Done when** (1778's done-when, kept): six stacks out of the 0.48 middle into distinct profiles, scale cues baked in,
 lossless gate live, six-faction camera 170 and camera 26 sheets accepted by Ryan.
@@ -127,7 +145,9 @@ lossless gate live, six-faction camera 170 and camera 26 sheets accepted by Ryan
 ### Wave 2. Iron Mandate and Hullbreaker diet in the new look (1681, 1684)
 
 - **1681 H4_11 Iron Mandate.** Rebake on the accepted Directorate V2 stack, export at 4096, `authored_look = 1`, add `hp_rcs` and
-  `hp_board` if missing, Interior Kit V2 insides. Done when: Navy detail floor at or near H10_23, before/after sheet accepted.
+  `hp_board` if missing, Interior Kit V2 insides. Fix the package's IM5 notes in the same rebake: turret albedo 0.69 (too
+  pale), 14 stray interior triangles, the blunt bow at camera 170 (ship detail cinematic audit ranks 2 and 3; chair handoff
+  F13). Done when: Navy detail floor at or near H10_23, before/after sheet accepted.
   1 Opus run, 1 PC job, 1 review round.
 - **1684 Hullbreakers.** Find where the triangles go per part kind and cut what camera 170 cannot see (hidden insides beyond
   RULEBOOK 5.4, over-divided bevels, duplicate plates) in the shared kit; rebake C13s, C14s, C16s, C19_51 (and C15s, which
@@ -157,6 +177,8 @@ accepted V2 stack and exported at its band, which covers 1908's re-export and al
 - **Publish.** `publish_ship.bat` with readback per ship (a ship is not "in" until `build\godot` holds its glb).
 - **VRAM proof.** Scene gate at 1080p and 4K (`--modes res_2160`) on the #207 scene and the heaviest real mixed battle:
   frame time, GPU ms and texture memory before and after, per faction, in `contrib/opus/reviews/r411_rollout.md`.
+- **Strike craft triangles.** The package (Codex and Astra independent backlog review) found strike craft over their triangle
+  target; the craft rebakes at 1024 cut them back, with the count reported.
 - **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
   Blender scale cues and the Godot grain do not double up into noise at camera 26.
 
@@ -170,7 +192,8 @@ Rebuild the debris-hex scraps from the V2 faction kits: torn plates, ribs and ma
 torn edges, R416 insides on the cut faces (Glasswright pearl glass, Chorus bone and tissue, never universal black soot), and
 matched to the factions in the fight (1767's `board.gd _hulk()` list). Follow the station debris route that already works
 (`kits/hegemony_station/debris.py`). Done when: c100 and c170 before/after pictures, Godot game checks green, triangle count
-reported. 1 to 2 Opus runs, 1 PC job, 1 review round.
+reported. Also check the debris plate cap: Muse's wider audit says it is one global 360, so a third death starves the first
+(unverified); size it per death or by distance if true. 1 to 2 Opus runs, 1 PC job, 1 review round.
 
 ## 5. What runs where
 
@@ -233,6 +256,12 @@ the options side by side in pictures first (cloud paint proof of the Sunward Vig
    - A. Follow 1778: dark raw forged iron, high metal.
    - B. Keep today's brightness, add the metal only on edges, bolts and brass, so the hull still reads at camera 170.
    - **Pick: B,** then judge on the pilot. Sunward already reads darker than its concepts.
+4. **Pre-cut break pieces from Blender instead of the runtime cut?** (Wave 0 item 5, from the review package.)
+   - A. Yes: every ship's break pieces are cut once in Blender with built inside faces, in the same rebake. Deaths stop
+     costing 3 to 5 s of CPU and lose the white slag cap. The breaks then repeat per ship unless we cut a few variants.
+   - B. No: keep today's runtime cut (more variety per death, slower, the white cap stays until fixed in code).
+   - **Pick: A with 3 cut variants per ship.** Doing it inside the rebake means each ship goes through the PC once, and it
+     matches your "blown apart, never sliced" rule better than a runtime slice.
 
 ## 9. Outside reviews
 
@@ -248,6 +277,20 @@ the rulebook and live code, what would you change. Findings are folded in below 
 ### Where reviewers disagree with the plan or each other
 
 (Filled in after the reviews land.)
+
+**Review package folded in (Nov 29 2026, before any review runs).** Ryan: "any reviews from astra/neon/muse should wait until
+everything from that folder is included ... so we dont repeat work". The Board checked the whole Nov 28 package (Drive folder
+1xIWoKLcDaBhY70Q9IiJ07itE6X0zliAM); its exterior findings are in /mnt/project-files/board/closeout_1129/package_check/
+exteriors_for_2328.md. Folded in: shadow proxy and pre-cut pieces (Wave 0 item 5, section 8 item 4), Chorus fallback colour
+(Wave 0 item 6), Vigil turrets, greeble carpets, Hullbreaker lilac and smoke, bow and scale anchors (Wave 1), IM5 notes
+(Wave 2), strike craft triangles (Wave 4), debris cap (Wave 5). Already covered: JPG maps (the package counts 23 of 46
+ships, the git manifest 18 of 45; Wave 0's PC inventory settles it), H4_11 at 2048, escort glb size, Eclipse near-black
+(1422, PR 2316). Left to a separate battle-effects job the Board proposes: hit readability (glance tier, soot blotch,
+Hullbreaker shield contrast, casemate glint, vent afterbeat) and flagship death staging (heel and cant, slag clamp, hero
+flash reserve, the reactor flash at fx_death.gd:4544 whiting out 26 to 50 percent of the frame).
+
+Astra 2331 started on lane E at 14:34 UTC on 76a52a6a before the hold and could not be stopped safely; its output is an early
+read only. The real reviews run on the re-pinned commit.
 
 Changes after the pinned commit 76a52a6a: Ryan's Nov 29 answers on section 8 and the scale cue acceptance bar. Reviewers who
 read 76a52a6a saw the open questions, not the answers.
