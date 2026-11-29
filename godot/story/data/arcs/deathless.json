@@ -53,7 +53,7 @@
         "text": [
           "The stolen siphon codes resurface across sector II as {rival}'s flagship broadcasts them openly, tripping Eclipse relay locks one by one.",
           "{rival_line}",
-          "Directly beneath your jump lane hangs a sealed pre-collapse hull yard full of uncrewed flare frames. You could upload fresh copies from the Archive to crew them immediately, yet every active mind in the Archive is already running somewhere; running two copies of a living mind simultaneously is the single prohibition the Upload never broke.",
+          "Directly beneath your jump lane hangs a sealed pre-collapse hull yard full of uncrewed mote frames. You could upload fresh copies from the Archive to crew them immediately, yet every active mind in the Archive is already running somewhere; running two copies of a living mind simultaneously is the single prohibition the Upload never broke.",
           {
             "t": "Your Umbras isolated a checksum flaw buried inside the stolen codes.",
             "if": "flag:dd_patient"
@@ -68,10 +68,10 @@
           {
             "k": "broke",
             "l": "Break the law and upload duplicate minds",
-            "s": "An Eclipse flare joins your fleet. Nemesis clock moves on 1, and the Sector III guard frames will refuse your hail.",
-            "out": "The newly awakened flare crews check the fleet roster, spot their own originals three hexes over, and cut open comms completely.",
+            "s": "An Eclipse mote joins your fleet. Nemesis clock moves on 1, and the Sector III guard frames will refuse your hail.",
+            "out": "The newly awakened mote crew checks the fleet roster, spots its own originals three hexes over, and cuts open comms completely.",
             "r": {
-              "ship": "d_jackal",
+              "ship": "d_scythe",
               "nemClock": 1
             },
             "flag": "dd_broke"
@@ -79,9 +79,11 @@
           {
             "k": "lawful",
             "l": "Keep the Upload's prohibition",
-            "s": "No hull gained; the Archive logs your restraint.",
+            "s": "The Archive logs your restraint: every frame rebuilds 20% hull.",
             "out": "The storage racks stay dark. Your Umbras seal the vault and log the hour.",
-            "r": {},
+            "r": {
+              "healAll": 0.2
+            },
             "flag": "dd_lawful"
           },
           {

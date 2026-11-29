@@ -45,8 +45,10 @@ neighbouring hulls stays faint until the counter measures lit area. Why: "a simp
 weighty, cinematic or accurate." (R50); "it's just an orange shape with weird smoke, the actual underlying ship looks the same"
 (R39); "Merge, then push harder" (R208). Set: Ryan (R39, R43, R50, R208). Ids: R39, R43, R50a, R208.
 
-6.9 **No flat lines for fire or hits**: weapon fire and hits are baked sims (flipbooks), sparks are small glowing points with
-curved, slowing trails. Why: "It looks so simple and like Microsoft paint." (R146). Set: Ryan, Nov 9. Ids: R146, R90a.
+6.9 **No flat lines for fire or hits**: weapon fire and hits are baked sims (flipbooks); every damage and explosion effect is
+held to a high-quality bar, never random straight-line sparks, judged on video. Why: "It looks so simple and like Microsoft
+paint." (R146); "I just want high quality effects around damage and explosions, not random straight line sparks." (R473,
+which replaces R146's spark shape). Set: Ryan, Nov 9; Nov 29. Ids: R146, R90a, R473.
 
 6.10 **A bigger ship dies longer, not just larger; each faction breaks its own way; the flash core stays near white so a death
 always reads as a death.** Why: every faction died the same faint puff (deaths_and_hits.md). Set: Board, Nov 11, from Muse's

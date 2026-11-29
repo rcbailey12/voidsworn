@@ -81,10 +81,11 @@
           {
             "k": "left",
             "l": "Stay on schedule",
-            "s": "Meridian efficiency allocation: +80 credits.",
+            "s": "Meridian efficiency allocation: +80 credits. {rival} logs the gap: Nemesis clock moves on 1.",
             "out": "The picket's transponder cuts out at 0340. Your flag captain signs the shift log without looking up.",
             "r": {
-              "cred": 80
+              "cred": 80,
+              "nemClock": 1
             },
             "flag": "hg_left",
             "fl": {

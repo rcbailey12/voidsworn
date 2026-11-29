@@ -9,6 +9,7 @@ extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const API = preload("res://rules/battle_api.gd")
 const Campaign = preload("res://campaign/campaign.gd")
+const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
 const DIR := "user://round_save_entry_test"
 var api = null
 var fails := 0
@@ -127,7 +128,102 @@ func _case(label: String, seed: int, fac: String, want: String, ambush := false)
 		_check(str(D.B["cfg"].get("kind")) == kind and str(D.RUN.get("curNode")) == node and str(api.view()["units"].map(func(u): return [u["id"], u["hp"], u["q"], u["r"]])) == units,
 			"%s: the same fight (%s at %s, every ship where it was)" % [label, kind, node])
 
+func _check_recovery_messages(path: String, saved_text: String) -> void:
+	var reasons := {
+		"no battle scene": "battle scene",
+		"the save belongs to another run": "another run",
+		"the run has already reached its reward": "already reached its reward",
+		"rules: bad table": "battle rules",
+		"rules tables are broken: bad table": "battle rules",
+		"rules not loaded": "battle rules",
+		"empty snapshot": "empty",
+		"snapshot does not unpack": "could not be read",
+		"snapshot has the wrong shape": "wrong format",
+		"the snapshot has the wrong shape": "wrong format",
+		"snapshot container 3 is damaged": "damaged",
+		"restore failed": "could not restore",
+	}
+	for reason: String in reasons:
+		var D = _fresh(path, false)
+		D.load_save_text(saved_text)
+		D.toasts.clear()
+		if reason == "no battle scene":
+			D.battle_restore = Callable()
+		elif reason == "the save belongs to another run":
+			D.saved_battle["t0"] = "other run"
+		elif reason == "the run has already reached its reward":
+			D.SAVED_RUN["reward"] = {}
+		elif reason == "restore failed":
+			D.battle_restore = func(_sb): return null
+		else:
+			D.battle_restore = func(_sb): return {"error": reason}
+		_check(not D._resume_saved_battle() and D.saved_battle == null and D.toasts.size() == 1
+			and D.toasts[0].to_lower().contains(reasons[reason]), "%s: rejected round save explains why" % reason)
+
+	var backup: Dictionary = JSON.parse_string(saved_text)
+	backup["meta"]["updated"] = 1700000000000
+	var f := FileAccess.open(path + ".bak", FileAccess.WRITE)
+	f.store_string(JSON.stringify(backup)); f.close()
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("damaged"); f.close()
+	var D = _fresh(path, false)
+	D.persist_load()
+	_check(D.saved_battle != null and D.toasts.size() == 1
+		and D.toasts[0] == "Your last save could not be loaded. Loaded the backup from 2023-11-14 22:13:20 UTC.",
+		"a damaged disk save loads the backup and reports its time once")
+	_check_recovery_toast_on_continue(D)
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(saved_text); f.close()
+	D = _fresh(path, false)
+	D.persist_load()
+	_check(D.saved_battle != null and D.toasts.is_empty(), "a healthy primary wins without a backup notice")
+
+	var backup_only_path := DIR.path_join("backup_only.json")
+	f = FileAccess.open(backup_only_path + ".bak", FileAccess.WRITE)
+	f.store_string(JSON.stringify(backup)); f.close()
+	D = _fresh(backup_only_path, false)
+	D.persist_load()
+	_check(D.saved_battle != null and D.toasts.size() == 1 and D.toasts[0].contains("backup from 2023-11-14 22:13:20 UTC"),
+		"a missing primary loads the backup and reports it once")
+
+	backup["run"].erase("map")
+	f = FileAccess.open(backup_only_path + ".bak", FileAccess.WRITE)
+	f.store_string(JSON.stringify(backup)); f.close()
+	f = FileAccess.open(backup_only_path, FileAccess.WRITE)
+	f.store_string("damaged"); f.close()
+	D = _fresh(backup_only_path, false)
+	D.persist_load()
+	_check(D.SAVED_RUN == null and D.toasts.size() == 1 and D.toasts[0].to_lower().contains("loaded the backup profile"),
+		"a backup with a broken run reports that only its profile was recovered")
+
+func _check_recovery_toast_on_continue(D) -> void:
+	var notice := str(D.toasts[0]) if not D.toasts.is_empty() else ""
+	D.titleScreen(); D.act("continueRun")
+	var ui := CampaignUI.new()
+	ui.hide_on_battle = true
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(D)
+	ui._process(0.0)
+	_check(D.page.get("kind") == "battle" and not ui.root.visible and not notice.is_empty()
+		and D.toasts == [notice] and ui.toast_box.get_child_count() == 0,
+		"Continue into a saved battle keeps the backup notice pending while the campaign page is hidden")
+	ui.hide()
+	D.mapScreen()
+	ui._process(0.0)
+	_check(ui.root.visible and D.toasts == [notice] and ui.toast_box.get_child_count() == 0,
+		"the backup notice waits while the campaign layer is hidden")
+	ui.show()
+	ui._process(0.0)
+	var toast_label := ui.toast_box.get_child(0).get_child(0) as Label if ui.toast_box.get_child_count() == 1 else null
+	_check(toast_label != null and toast_label.is_visible_in_tree() and toast_label.text == notice and D.toasts.is_empty(),
+		"the next visible campaign screen shows the backup notice once")
+	ui.free()
+
 func _init() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case("battle", 11, "voidsworn", "battle")
 	_case("elite", 14, "corsair", "elite")   # seed 12 until R414 (option C): the new enemy fleet changed the opening, so the fight no longer reached round 2
@@ -154,6 +250,7 @@ func _init() -> void:
 	var D = _cold(path)
 	_check(D.page.get("kind") == "map" and D.RUN != null and D.RUN.get("curNode") == null and D.saved_battle == null and _acts(D, "enterNode").size() > 0,
 		"other rules: Continue opens the map checkpoint, the stop can be entered again (page %s)" % str(D.page.get("kind")))
+	_check_recovery_messages(path, txt)
 	path = DIR.path_join("never_written.json")
 	target = _map_save(path, 15, "hegemony", "battle", false)
 	C = _cold(path); C.act("enterNode", target); _play_to(C, 2)

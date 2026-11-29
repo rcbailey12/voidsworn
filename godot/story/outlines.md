@@ -40,7 +40,7 @@ Flag ids (`vs_hand`, `hg_offbook`, `cs_party`, `it_song`, `dd_writ` and the rest
 Charge: *Push sunward, burn out whatever's draining Vesper's stars, and make sure the people who paid for the jump aren't forgotten.*
 
 ### Beat 1 (sector I): The Ember Shard
-Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted after the collapse and gave the Reach its first real plasma coils. Before the jump clocks hit zero, every captain chalks one name on the flagship's outer hull so nobody gets erased like Meridian erased the Reach. {best_captain} steps up first. [Prior loss: two captains chalk {fallen_name} from the last expedition lost.] Then the belt wardens hail with worse news: {rival} hit their forge station six hours ago. {rival_deed} {He} left one warm shard of Seren's casing sitting untouched on the loading bay, like a dare. The wardens want it carried sunward; your quartermasters want it sold before it pulls {rival} straight onto your wake.
+Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted after the collapse and gave the Reach its first real plasma coils. Before the jump clocks hit zero, every captain chalks one name on the flagship's outer hull so no name gets struck the way Meridian struck the Reach. {best_captain} steps up first. [Prior loss: two captains chalk {fallen_name} from the last expedition lost.] Then the belt wardens hail with worse news: {rival} hit their forge station six hours ago. {rival_deed} {He} left one warm shard of Seren's casing sitting untouched on the loading bay, like a dare. The wardens want it carried sunward; your quartermasters want it sold before it pulls {rival} straight onto your wake.
 
 - **Carry the shard sunward.** Gain a piece of salvage: Seren's shard. {rival} tracks its thermal ping: Nemesis clock moves on 1. (flag `vs_hand`)
   *The wardens seal the warm shard inside a lead quench-box and bolt it into your flagship's bay.*
@@ -50,19 +50,19 @@ Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted af
 ### Beat 2 (sector II): The Dawn Horn
 A shattered bastion from an older crusade tumbles out of the dark, its hull frozen solid while an automated dawn-watch beacon still broadcasts jump coordinates toward the Hollow Sun on an emergency battery. {rival} towed the wreck straight across your lane and waits behind the debris field. {rival_line} Your signals officer says pulling the full route table will buy clean lanes, though sitting still gives {him} time to form up. Your captains want to burn in hard right now and skip the codes. [If you carry the shard: Seren's casing is pulsing hot inside the bay, and {rival}'s scopes already have it tagged.] [If you sold it: the foundry money's spent, and {rival} just beamed a mocking receipt across open comms.] Every chalked name on that frozen bastion is still readable through the ice.
 
-- **Pull the route codes.** Clean jump paths save fuel: +50 credits. {He} tightens {his} screen while you wait: clock moves on 1. (flag `vs_code`, mercy)
+- **Pull the route codes.** Clean jump paths save fuel: +50 credits. {He} tightens {his} screen while you wait: Nemesis clock moves on 1. (flag `vs_code`, mercy)
   *The coordinates finish downloading right as the bastion's dying battery finally cuts out.*
 - **Burn in now.** Every captain gains 15 XP. (flag `vs_strike`, loud)
   *You hit {his} outer pickets mid-turn while the dead bastion keeps broadcasting into empty space behind you.*
 - Blue, needs the shard: **Overcharge the beacon with Seren's shard.** Spend a piece of salvage (the shard cracks): Nemesis clock back 2, and every captain gains 15 XP. (flag `vs_rang`)
   *The surge blasts clean route tables across the whole sector and scrambles {his} pickets before the shard splits cold.*
-- Blue, needs the sale: **Hire a belt salvage cutter to pull the codes (40 credits).** They pull the route drive quietly while you attack: every captain gains 15 XP, and {rival} hears nothing. (flag `vs_pilgrims`)
+- Blue, needs the sale: **Hire a belt salvage cutter to pull the codes (40 credits).** They pull the route drive quietly while you attack: every captain gains 15 XP, {rival} hears nothing, and Nemesis clock goes back 1. (flag `vs_pilgrims`)
   *The belt cutters weld onto the frozen hulk under fire and copy every crew name off its flank before jumping out.*
 
 ### Beat 3 (sector III): Break the Siphon
 The Hollow Sun fills your forward viewports, a black disc wrapped in slow orange plasma while a dozen shattered expeditions from earlier generations drift around its gravity rim. Anchored right against the inner edge hangs Eclipse's siphon relay, pulling a thin violet-white ribbon of stolen stellar energy straight out of Vesper's dying stars. {rival}'s fleet forms directly across the only clean approach vector. {rival_line} [If the shard jammed {his} grid: {his} escorts are still struggling to hold interval after that sector-wide surge.] [If you pulled the codes or burned in: {rival} loops the dead bastion's crew roll across your bridge speakers.] [If you carry the shard: {he} hails once, demanding the casing.] [If you sold it: {he} broadcasts your foundry sale receipt on open fleet comms.] [If the belt cutters pulled the codes: their copied roll sits chalked beside your helm; {he} missed it.] [If you lost ships: your crews already chalked {first_lost} onto the flagship flank.] Your gunners run final radiator checks while the bridge goes quiet. Either Seren's charge burns that relay straight down to slag, or your largest ship overdrives its own reactor past every safety limit.
 
-- **Crack the outer rings with Seren's shard** (needs shard intact). Spend a piece of salvage (Seren's shard clears the outer rings): every ship repairs 25%. (flag `vs_lit_saint`)
+- **Crack the outer rings with Seren's shard** (needs shard intact). Spend a piece of salvage (Seren's shard clears the outer rings): every ship repairs 50% and every captain gains 15 XP. (flag `vs_lit_saint`)
   *You lock the quench-box into the firing chamber yourself, letting Seren's fire do the work your crews can't.*
 - **Overdrive your heaviest reactor.** Largest ship takes 25% hull damage; every captain gains 25 XP. (flag `vs_lit_reactor`)
   *Engineering curses nonstop while bypassing the thermal safeties, then yells over comms when the surge holds.*
@@ -86,11 +86,11 @@ Your sealed dispatch arrives after the standard two-note chime: Registry Order 4
   *Meridian transfers the commendation within the hour and closes M-14's personnel ledger cleanly.*
 
 ### Beat 2 (sector II): Acceptable Limits
-A Directorate bulk supply column, eleven freighters and one battered picket, has been herded against a dense gravity shoal along the outer lane. {rival} seals the only safe jump exit and hasn't fired yet. {rival_line} Meridian's directive is unambiguous: the convoy's replacement cost falls within projected tolerances; stay on schedule. Then your flag captain hands over a raw unlinked hail from the picket's nineteen-year-old lieutenant promising to hold the shoal as long as her shields last. [If you recovered the black box: M-14's logs contain {his} patrol timing, and {he} knows the black box is missing.] [If you obeyed Order 41: {rival} bounced a copy of your compliance bonus straight onto your bridge display.] Breaking them out means overruling the Registry in front of every linked officer in your column.
+A Directorate bulk supply column, eleven freighters and one battered picket, has been driven against a dense gravity shoal along the outer lane. {rival} seals the only safe jump exit and hasn't fired yet. {rival_line} Meridian's directive is unambiguous: the convoy's replacement cost falls within projected tolerances; stay on schedule. Then your flag captain hands over a raw unlinked hail from the picket's nineteen-year-old lieutenant promising to hold the shoal as long as her shields last. [If you recovered the black box: M-14's logs contain {his} patrol timing, and {he} knows the black box is missing.] [If you obeyed Order 41: {rival} bounced a copy of your compliance bonus straight onto your bridge display.] Breaking them out means overruling the Registry in front of every linked officer in your column.
 
-- **Overrule the Registry and break them out.** A Directorate picket with a veteran lieutenant joins your fleet. No bonus, and clock moves on 1. (flag `hg_broke`, mercy, loud)
+- **Overrule the Registry and break them out.** A Directorate picket with a veteran lieutenant joins your fleet. No bonus, and Nemesis clock moves on 1. (flag `hg_broke`, mercy, loud)
   *All eleven freighters slip clear behind your guns while the Registry logs your breach of orders without a single word of comment.*
-- **Stay on schedule.** Meridian efficiency allocation: +80 credits. (flag `hg_left`, greed)
+- **Stay on schedule.** Meridian efficiency allocation: +80 credits. {rival} logs the gap: Nemesis clock moves on 1. (flag `hg_left`, greed)
   *The picket's transponder cuts out at 0340. Your flag captain signs the shift log without looking up.*
 - Blue, needs the black box: **Slip through {his} patrol gap.** The convoy escapes and the veteran picket joins with no clock gain. Every ship takes 10% hull damage cutting the rocks. (flag `hg_broke`, mercy)
   *You thread the gravity ridge at tolerances the Directorate manual prohibits, and the young lieutenant calls it the cleanest flying she's ever watched.*
@@ -124,7 +124,7 @@ Word across the Ashfall dens says the core R-5 Rook has started pinging from the
   *Two days of pit fights. Your howler brags about his eighth challenger and lets slip the name of an old Rattlehold broker.*
 
 ### Beat 2 (sector II): The Rattlehold Auction
-The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-den in sector II, and the den-alpha holding it will hand it over to whoever pays top scrap or breaks his champion. Every pack with two guns and a grudge packed the docks. {rival} didn't bother coming inside; {his} fleet hangs cold off the outer rocks waiting to jump whoever walks out with the chart. {rival_line} Smashing the docking bays would let you run dark under the chaos. Paying the scrap price avoids a three-way war, and your quartermaster has already counted it out. [If you feasted: your howler already knows the broker keeping the log and looks distinctly uncomfortable about it.] [If you sent the rigged crate: word of it kept {rival}'s escorts holding extra distance.]
+The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-den in sector II, and the broker holding it will hand it over to whoever pays top scrap or breaks his champion. Every pack with two guns and a grudge packed the docks. {rival} didn't bother coming inside; {his} fleet hangs cold off the outer rocks waiting to jump whoever walks out with the chart. {rival_line} Smashing the docking bays would let you run dark under the chaos. Paying the scrap price avoids a three-way war, and your quartermaster has already counted it out. [If you feasted: your howler already knows the broker keeping the log and looks distinctly uncomfortable about it.] [If you sent the rigged crate: word of it kept {rival}'s escorts holding extra distance.]
 
 - **Smash the docks and snatch the log.** Grab the chart plus loose hardware on the clamps: gain salvage. Your next fight starts as an ambush. (flag `cs_stole`, greed, loud)
   *Rattlehold's outer bays burn for four days, and three rival packs put bounties on your hull before the smoke clears.*
@@ -132,7 +132,7 @@ The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-
   *Your quartermaster dumps counted scrap straight onto the counter, and an impressed raider captain asks to fly on your flank.*
 - Blue, needs the feast: **Send your howler in to lean on the broker.** You get the log for 30 credits plus a Nemesis weakness; your flagship captain settles the broker's old blood-debt in the pit and loses 15 XP. (flag `cs_mott`)
   *Your howler and the broker ran the same belt twenty years back. The broker won't deal with your howler alone and drags your flag captain into the pit to clear the old pack blood-debt.*
-- Blue, needs the rigged crate: **Remind the hall about {his} rigged crate.** Nobody bids against you: get the log for 20 credits, though word reaches {rival}: clock moves on 1. (flag `cs_feared`, loud)
+- Blue, needs the rigged crate: **Remind the hall about {his} rigged crate.** Nobody bids against you and you get the log, though word reaches {rival}: Nemesis clock moves on 1. (flag `cs_feared`, loud)
   *You drop one scorched rivet on the table, and every rival captain suddenly remembers an urgent hull repair.*
 
 ### Beat 3 (sector III): Strongest Keeps It
@@ -176,10 +176,12 @@ Ardent's dead halo burns hot across every sensory pit as the five cores we came 
 
 - **Surge with every brood at once.** Every hull regrows 20%. (flag `ch_end_hunger`)
   *Every propulsion sac flares at once. The approach lane becomes a storm of acid and spores.*
-- **Read {his} firing pattern first** (locked if Hunger silenced Memory). Every brood-hull gains 25 XP. (flag `ch_end_memory`)
+- **Read {his} firing pattern first** (locked if Hunger silenced Memory). Every captain gains 25 XP. (flag `ch_end_memory`)
   *Memory matches {his} formation spacing against Fleshwright war-logs. It pinpoints every blind arc before we strike.*
-- Blue, needs the ocean spawn: **Release the young spawn-pods into {his} forward guns.** The spawn-pods screen our advance. Every hull regrows 10% and gains 15 XP. (flag `ch_end_spawn`)
+- Blue, needs the ocean spawn: **Release the young spawn-pods into {his} forward guns.** The spawn-pods screen our advance. Every hull regrows 10%. Every captain gains 15 XP. (flag `ch_end_spawn`)
   *Unhatched spawn-pods rush into {his} main batteries. They burst and tear a gap for our heavy broods.*
+- Blue, needs Hunger in control: **Let Hunger bite the nearest hot core.** Every hull burns 10% in the core heat. Every captain gains 25 XP. (flag `ch_end_gorge`)
+  *Hunger drives us straight into the nearest core. The heat scalds every hull. The broods learn fast.*
 
 ---
 
@@ -196,16 +198,16 @@ The black hole ahead used to be Ardent, and your ancestors polished the collecto
   *The buoy settles back onto its quiet orbit while your cataloger logs two stiff footnotes of protest.*
 
 ### Beat 2 (sector II): The Ringing Field
-Sector II forces your formation across the Ringing Field, a drift of shattered Glasswright hulls from the collapse whose glass fragments still flash blindingly whenever coherent light strikes them. {rival} turned the graveyard into a trap, deliberately cracking wrecks to flood your interferometers with glare. {rival_line} Your youngest captains, barely a century old, ripple pale grief across their inlays while the cataloger logs every destroyed hull number with shaking focus. Your eldest Mirror's grandmother flew in this fleet when it was whole; she suggests pulsing one synchronized damping tone across all hulls to quiet the shards, though stopping gives {rival} time to maneuver. [If you drew the buoy's light: its resonance maps which shards {rival} intends to shatter next.] [If you left the buoy lit: its early warning marked an unmined corridor around the worst debris.]
+Sector II forces your formation across the Ringing Field, a drift of shattered Glasswright hulls from the collapse whose glass fragments still flash blindingly whenever coherent light strikes them. {rival} turned the graveyard into a trap, deliberately cracking wrecks to flood your interferometers with glare. {rival_line} Your youngest captains, barely a century old, ripple pale grief across their inlays while the cataloger logs every destroyed hull number with shaking focus. Your eldest Mirror's grandmother flew in this fleet when it was whole; she suggests pulsing one synchronized damping tone across all hulls to quiet the shards, though stopping gives {rival} time to maneuver. [If you drew the buoy's light: its resonance maps which shards {rival} intends to shatter next.] [If you left the buoy lit: its early warning marked a clear corridor around the worst debris.]
 
-- **Pulse the damping tone.** Your crews steady their focus: every captain gains 20 XP. {He} reads your position clearly: clock moves on 1. (flag `it_lament`)
+- **Pulse the damping tone.** Your crews steady their focus: every captain gains 20 XP. {He} reads your position clearly: Nemesis clock moves on 1. (flag `it_lament`)
   *The fractured hulls absorb the matched frequency and dim one by one as the cataloger records each hull code.*
 - **Cut emissions and burn blind through the glare.** Every ship takes 5% debris damage, yet you catch {him} mid-turn and expose a Nemesis weakness. (flag `it_dark`, loud)
   *You fly purely on inertial drift through blinding shards, emerging close enough to read {his} shield seams.*
 - Blue, needs the buoy's light: **Vent the stored light across the field.** Every shard goes dark instantly: zero damage and Nemesis clock back 1, though the light is spent. (flag `it_spent`)
   *The glare dies in half a second, and your cataloger draws one neat line through the inventory entry.*
 - Blue, needs the buoy spared: **Thread the warned corridor.** Clean transit with zero damage, zero clock gain, and +10 XP per captain. (flag `it_path`)
-  *The unmined lane holds true to the exact arc, and your cataloger adds a rare note of praise.*
+  *The clear lane holds true to the exact arc, and your cataloger adds a rare note of praise.*
 
 ### Beat 3 (sector III): The Last Lens
 The Hollow Sun hangs dark inside a thin halo of dying plasma, and turning slowly along its rim sits the last great primary lens of the Lattice, wider than your entire cruiser line and still tracking a star that died a millennium ago. {rival} reached its gimbal mounting ahead of your formation and locked weapons on the rim. {rival_line} [If you ambushed {him} in the Ringing Field: {he} stopped smashing glass wrecks, and clearly resents being forced onto the defensive.] [If not: {rival} mounted a jagged shard from the Ringing Field right across {his} prow.] [If the buoy's light is still aboard: its reserve can unlock the mounting cleanly without a close brawl.] [If you left the buoy lit: a faint pulse from three sectors back still flashes its beacon code toward the lens.] [If you lost ships: {first_lost}'s empty slot in formation will require a painful written accounting.] Every cruiser you brought into this orbit is irreplaceable ancestral craft. Your cataloger asks quietly whether you'll risk a hull to free the lens first or keep the fleet whole.
@@ -228,27 +230,27 @@ Charge: *Recover the scattered Lattice cores, guard the siphon corridors, and ig
 ### Beat 1 (sector I): The Broken Frame
 Your fleet cycles awake on schedule, chassis by chassis, just as Eclipse has done every century since Ardent collapsed. The Archive tracks all six cores: Kovar is ours, Calyx feeds the Chorus, and four remain in contested hands. The stellar frame waits dark. [Prior loss: the Archive logs an earlier Homecoming attempt without listing your failure code, a rare gesture of restraint.] One urgent alert breaks the routine. An outer siphon relay was boarded before your jump, its keeper's chassis carefully stripped for its access ciphers. The keeper's last clean Archive stamp is eight years old. {rival} took the codes. {rival_deed} Pursue now, before the ciphers spread, or repair and dissect what {he} left behind. Your Shades and Umbras wait on the order.
 
-- **Pursue immediately.** Combat routines sharpen: every frame gains 20 XP. {He} reads your high-burn intercept: Nemesis clock moves on 1. (flag `dd_writ`, loud)
+- **Pursue immediately.** Combat routines sharpen: every captain gains 20 XP. {He} reads your high-burn intercept: Nemesis clock moves on 1. (flag `dd_writ`, loud)
   *Your pursuit order streams to every hull. Behind you, the restored keeper wakes eight years short and asks why the fleet is armed.*
 - **Repair and analyze the dismantled frame.** Repair swarms restore 15% hull across the fleet while your Umbras examine the tool marks. (flag `dd_patient`)
   *Your Umbras lay the stripped chassis across a quiet maintenance bay and trace every cut to find the cipher flaw.*
 
 ### Beat 2 (sector II): Stolen Ciphers
-The stolen siphon codes resurface across sector II as {rival}'s flagship broadcasts them openly, tripping Eclipse relay locks one by one. {rival_line} Directly beneath your jump lane hangs a sealed pre-collapse hull yard full of uncrewed flare frames. You could upload fresh copies from the Archive to crew them immediately, yet every active mind in the Archive is already running somewhere; running two copies of a living mind simultaneously is the single prohibition the Upload never broke. [If you analyzed the keeper's chassis: your Umbras isolated a checksum flaw buried inside the stolen codes.] [If you pursued immediately: {rival} anticipated your chase and already tagged your hull codes across {his} net.] Choose whether to keep the Upload's one law or break it for extra hulls.
+The stolen siphon codes resurface across sector II as {rival}'s flagship broadcasts them openly, tripping Eclipse relay locks one by one. {rival_line} Directly beneath your jump lane hangs a sealed pre-collapse hull yard full of uncrewed mote frames. You could upload fresh copies from the Archive to crew them immediately, yet every active mind in the Archive is already running somewhere; running two copies of a living mind simultaneously is the single prohibition the Upload never broke. [If you analyzed the keeper's chassis: your Umbras isolated a checksum flaw buried inside the stolen codes.] [If you pursued immediately: {rival} anticipated your chase and already tagged your hull codes across {his} net.] Choose whether to keep the Upload's one law or break it for extra hulls.
 
-- **Break the law and upload duplicate minds.** An Eclipse flare joins your fleet. Nemesis clock moves on 1, and the Sector III guard frames will refuse your hail. (flag `dd_broke`)
-  *The newly awakened flare crews check the fleet roster, spot their own originals three hexes over, and cut open comms completely.*
-- **Keep the Upload's prohibition.** No immediate hull gained; the Archive logs your restraint. (flag `dd_lawful`)
+- **Break the law and upload duplicate minds.** An Eclipse mote joins your fleet. Nemesis clock moves on 1, and the Sector III guard frames will refuse your hail. (flag `dd_broke`)
+  *The newly awakened mote crew checks the fleet roster, spots its own originals three hexes over, and cuts open comms completely.*
+- **Keep the Upload's prohibition.** The Archive logs your restraint: every frame rebuilds 20% hull. (flag `dd_lawful`)
   *The storage racks stay dark. Your Umbras seal the vault and log the hour.*
-- Blue, needs analysis: **Trigger the checksum flaw (costs one spare refit).** Every stolen relay slams shut in front of {his} fleet: Nemesis weakness revealed and clock back 1. (flag `dd_flaw`)
+- Blue, needs analysis: **Trigger the checksum flaw (costs one spare refit).** Every stolen relay slams shut in front of {his} fleet: Nemesis weakness revealed and Nemesis clock back 1. (flag `dd_flaw`)
   *Half a dozen hijacked arrays lock {his} fleet out at once, scattering {his} pickets. You leave the uncrewed yard dark behind you.*
 
 ### Beat 3 (sector III): The Homecoming
-Ardent's dead black hole turns massive above your hulls, cradling the dark skeletal ring of the new stellar frame waiting on the final cores to light. {rival} has formed {his} entire fleet straight across the ignition corridor, daring you to push through. {rival_line} [If you triggered the cipher flaw: every siphon array behind you has locked {him} out cleanly.] [If not: stolen Eclipse codes still flicker mockingly across {rival}'s flagship hull.] Before weapons unlock, every ship flashes the last optical capture of Ardent's afternoon light across its bridge; a thousand years of cold siphon engineering comes down to the next ten minutes, and every drone printer is already humming. [If you woke duplicate minds: the copied flare holds the far outer edge of formation, refusing to align beside its original.] [If you kept the law: lawful guard frames from the perimeter arrays request clearance to join your line.] The corona arcs finish charging across the line. Choose what record the Archive keeps of {him}.
+Ardent's dead black hole turns massive above your hulls, cradling the dark skeletal ring of the new stellar frame waiting on the final cores to light. {rival} has formed {his} entire fleet straight across the ignition corridor, daring you to push through. {rival_line} [If you triggered the cipher flaw: every siphon array behind you has locked {him} out cleanly.] [If not: stolen Eclipse codes still flicker mockingly across {rival}'s flagship hull.] Before weapons unlock, every ship flashes the last optical capture of Ardent's afternoon light across its bridge; a thousand years of cold siphon engineering comes down to the next ten minutes, and every drone printer is already humming. [If you woke duplicate minds: the copied mote holds the far outer edge of formation, refusing to align beside its original.] [If you kept the law: lawful guard frames from the perimeter arrays request clearance to join your line.] The corona arcs finish charging across the line. Choose what record the Archive keeps of {him}.
 
-- **Leave {him} unarchived.** Erase {his} telemetry completely after destruction: every frame gains 25 XP. (flag `dd_erase`)
+- **Leave {him} unarchived.** Erase {his} telemetry completely after destruction: every captain gains 25 XP. (flag `dd_erase`)
   *The Archive opens a deliberately blank record for this engagement and holds it empty.*
-- **Scan {his} bridge crew into cold Archive storage.** Every ship rebuilds 15% hull as the recovery swarms prepare. (flag `dd_summons`)
+- **Scan {his} bridge crew into cold Archive storage.** Every frame rebuilds 15% hull as the recovery drones prepare. (flag `dd_summons`)
   *You transmit a formal preservation notice across open comms before locking corona arcs.*
 - Blue, needs the law kept: **Accept a lawful guard frame.** An Eclipse mote joins your fleet at full hull. (flag `dd_guard`)
   *The perimeter guard vessel slides onto your flank, answering the Archive's authority if not yours.*

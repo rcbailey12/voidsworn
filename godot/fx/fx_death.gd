@@ -5071,12 +5071,14 @@ static func _cap_wrecks(fx) -> void:
 	var ws: Array = fx.dstate["wrecks"]
 	var anchors: Dictionary = fx.dstate.get("anchors", {})
 	while ws.size() > 24:
-		# issue 1236: the oldest wreck goes first, but a wreck that blocks its hex stays while any other can go
-		var at := 0
+		# Issue 1236: only evict non-blocking wrecks. Rules obstacles can exceed the visual cap.
+		var at := -1
 		for i in ws.size():
 			if not anchors.has(ws[i]["id"]):
 				at = i
 				break
+		if at == -1:
+			break
 		var w: Dictionary = ws.pop_at(at)
 		_free_wreck(w)
 

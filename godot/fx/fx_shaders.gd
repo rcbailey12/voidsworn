@@ -12,19 +12,6 @@ extends RefCounted
 # Brightness: every effect colour is multiplied by the global fx_gain (look.gd sets it per tonemapper; 0.5556 matches
 # the A3 proof under Godot's ACES, which applies an exposure bias of 1.8 that Babylon's curve does not).
 
-static var _globals_added := false
-
-
-static func ensure_globals() -> void:
-	if _globals_added:
-		return
-	_globals_added = true
-	var existing: PackedStringArray = RenderingServer.global_shader_parameter_get_list()
-	for g in [[&"scene_t", 0.0], [&"fx_gain", 0.5556], [&"fx_calm", 0.0], [&"fx_px", 1.0]]:
-		if not ProjectSettings.has_setting("shader_globals/" + String(g[0])) and not existing.has(String(g[0])):
-			RenderingServer.global_shader_parameter_add(g[0], RenderingServer.GLOBAL_VAR_TYPE_FLOAT, g[1])
-
-
 static func patch(code: String, target: String, replacement: String) -> String:
 	if not code.contains(target):
 		push_error("FX shader patch target missing: " + target)
@@ -32,6 +19,7 @@ static func patch(code: String, target: String, replacement: String) -> String:
 	return code.replace(target, replacement)
 
 
+# These globals are declared with their defaults in project.godot.
 const COMMON := """
 global uniform float scene_t;
 global uniform float fx_gain;

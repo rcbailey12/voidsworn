@@ -2601,11 +2601,8 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 	if glance:
 		_ricochet(fx, Tg, p, n, dir, T, k)
 		return
-	if not hull_damage:
-		return
-	# every weapon leaves its own mark in the hull itself (R43; fx_breach.marks_for): burn-throughs, craters, punctures,
-	# blast holes, pockmarks, acid pits, electrical burns
-	if Tg != null and tg.has("lp"):
+	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
+	if hull_damage and Tg != null and tg.has("lp"):
 		var ld: Vector3 = (Tg.xf().basis.inverse() * dir).normalized()
 		var lp0: Vector3 = tg["lp"]
 		var ln0: Vector3 = tg["ln"]

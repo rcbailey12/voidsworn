@@ -83,7 +83,7 @@ func _read_fx_scripts() -> Dictionary:
 func _named_kind_problems(scripts: Dictionary) -> Array[String]:
 	var errors: Array[String] = []
 	var claims := {}
-	var uses := _emitter_uses(scripts)
+	var uses := _emitter_uses(scripts, errors)
 	var enum_alias := RegEx.create_from_string(
 		"(?m)^\\s*const\\s+(\\w+)(?:\\s*:\\s*int)?\\s*:?=\\s*(?:\\w+\\.)?(\\w+)\\.(\\w+)\\s*(?:#.*)?$")
 	for file: String in scripts:
@@ -147,17 +147,27 @@ func _named_meaning(name: String, used_family: String) -> Array:
 	return [matching[0], name] if matching.size() == 1 else []
 
 
-func _emitter_uses(scripts: Dictionary) -> Dictionary:
-	# Also find a plain name like VENT_JET or NEW_GLOB passed in the kind slot.
+func _emitter_uses(scripts: Dictionary, errors: Array[String]) -> Dictionary:
+	# Read only the kind slot, not unrelated numbers or names elsewhere in the call.
 	var call := RegEx.create_from_string("\\b(?:(\\w+)\\.)?(" + "|".join(EMITTERS.keys())
 		+ "|" + "|".join(BREACH_EMITTERS.keys()) + ")\\s*\\(")
 	var symbol := RegEx.create_from_string("^\\s*(?:(\\w+)\\.)?([A-Z][A-Z0-9_]*)\\s*$")
-	var choice := RegEx.create_from_string("(?s)^(.+?)\\s+if\\s+.+\\s+else\\s+(.+)$")
+	var enum_ref := RegEx.create_from_string("^(?:(\\w+)\\s*\\.\\s*)?(\\w+)\\s*\\.\\s*([A-Z][A-Z0-9_]*)$")
+	var literal := RegEx.create_from_string("^([+-]?)(0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|[0-9][0-9_]*)$")
+	var choice_tokens := RegEx.create_from_string("\\b(?:if|else)\\b|[()\\[\\]{}]")
 	var ignored := RegEx.create_from_string("(?s:\"\"\".*?\"\"\")|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|#[^\\n]*")
 	var uses := {}
 	for file: String in scripts:
-		var code: String = scripts[file]["source"]
-		code = ignored.sub(code, "\"\"", true)
+		var source: String = scripts[file]["source"]
+		var parts := PackedStringArray()
+		var cursor := 0
+		for hit in ignored.search_all(source):
+			parts.append(source.substr(cursor, hit.get_start() - cursor))
+			var removed := hit.get_string()
+			parts.append((" " if removed.begins_with("#") else "\"\"") + "\n".repeat(removed.count("\n")))
+			cursor = hit.get_end()
+		parts.append(source.substr(cursor))
+		var code := "".join(parts)
 		for hit in call.search_all(code):
 			var method := hit.get_string(2)
 			var emitter: Array = EMITTERS.get(method, [])
@@ -165,9 +175,34 @@ func _emitter_uses(scripts: Dictionary) -> Dictionary:
 				if _constant_file(file, hit.get_string(1), scripts) != "fx_breach.gd":
 					continue
 				emitter = ["BREACH", BREACH_EMITTERS[method]]
-			var argument := _call_arg(code, hit.get_end(), emitter[1])
-			var branches := choice.search(argument)
-			for expression: String in [branches.get_string(1), branches.get_string(2)] if branches else [argument]:
+			var pending: Array[String] = [_call_arg(code, hit.get_end(), emitter[1])]
+			while not pending.is_empty():
+				var expression := _strip_kind_parens(pending.pop_back())
+				var branches := _kind_branches(expression, choice_tokens)
+				if not branches.is_empty():
+					pending.append(branches[1])
+					pending.append(branches[0])
+					continue
+				var family: String = emitter[0]
+				var member := enum_ref.search(expression)
+				if member and ENUM_NAMES.has(member.get_string(2)) and _constant_file(file, member.get_string(1), scripts) == "fx.gd":
+					var declared: String = ENUM_NAMES[member.get_string(2)]
+					var location := "%s:%d" % [file, code.count("\n", 0, hit.get_start()) + 1]
+					if not FAMILIES[declared].has(member.get_string(3)):
+						errors.append("%s %s uses unknown kind %s" % [location, method, expression])
+					elif declared != family:
+						errors.append("%s %s uses %s (%s) in a %s emitter" % [location, method, expression, declared, family])
+					continue
+				var number := literal.search(expression)
+				if number:
+					var digits := number.get_string(2).replace("_", "").to_lower()
+					var id := digits.hex_to_int() if digits.begins_with("0x") else digits.bin_to_int() if digits.begins_with("0b") else digits.to_int()
+					if number.get_string(1) == "-":
+						id = -id
+					if _kind_at(family, id).is_empty():
+						var location := "%s:%d" % [file, code.count("\n", 0, hit.get_start()) + 1]
+						errors.append("%s %s uses unregistered ID %d in a %s emitter" % [location, method, id, family])
+					continue
 				var name := symbol.search(expression)
 				if not name:
 					continue
@@ -178,6 +213,39 @@ func _emitter_uses(scripts: Dictionary) -> Dictionary:
 					if emitter[0] not in families:
 						families.append(emitter[0])
 	return uses
+
+
+func _kind_branches(expression: String, tokens: RegEx) -> Array[String]:
+	# Split at the first outer ternary. A nested condition can contain its own if/else pair.
+	var depth := 0
+	var open_choices := 0
+	var first_if := -1
+	for hit in tokens.search_all(expression):
+		var token := hit.get_string()
+		if token in ["(", "[", "{"]:
+			depth += 1
+		elif token in [")", "]", "}"]:
+			depth -= 1
+		elif depth == 0:
+			if token == "if":
+				if first_if < 0:
+					first_if = hit.get_start()
+				open_choices += 1
+			elif first_if >= 0:
+				open_choices -= 1
+				if open_choices == 0:
+					return [expression.left(first_if), expression.substr(hit.get_end())]
+	return []
+
+
+func _strip_kind_parens(expression: String) -> String:
+	var value := expression.strip_edges()
+	while value.begins_with("(") and value.ends_with(")"):
+		var inside := _call_arg(value, 1, 0)
+		if inside.length() != value.length() - 2:
+			break
+		value = inside.strip_edges()
+	return value
 
 
 func _constant_file(file: String, qualifier: String, scripts: Dictionary) -> String:
@@ -392,6 +460,33 @@ func _check_fixtures() -> void:
 	}
 	if not _named_kind_problems(named).is_empty():
 		problems.append("Fixture rejected a direct alias of the registered kind")
+	named["fx_fixture.gd"] = {
+		"source": "func emit(fx):\n\tfx.spr(p, t, life, col, i, s0, s1, FX.SpriteKind.VENT_JET if dry else 15)",
+		"constants": {"FX": FX},
+	}
+	if not _named_kind_problems(named).is_empty():
+		problems.append("Fixture rejected a registered enum member or registered raw ID")
+	named["fx_fixture.gd"]["source"] = ("func emit(fx):\n" +
+		"\tfx.spr(p, t, life, col, i, s0, s1, # comment before the kind\n" +
+		"\t\t(FX.RingKind.SHOCKWAVE if wet else 0xff))\n" +
+		"\tfx.spr(p, t, life, col, i, s0, s1, -99)")
+	errors = _named_kind_problems(named)
+	if not errors.any(func(error: String) -> bool: return error.contains("RingKind.SHOCKWAVE") and error.contains("SPRITE")):
+		problems.append("Fixture missed an FX.Kind.MEMBER from the wrong family")
+	for id in [255, -99]:
+		if not errors.any(func(error: String) -> bool: return error.contains("unregistered ID %d" % id)):
+			problems.append("Fixture missed an unregistered raw emitter ID %d" % id)
+	named["fx_fixture.gd"]["source"] = ("func emit(fx):\n" +
+		"\tfx.spr(p, t, life, col, i, s0, s1, (231 if warm else 15) if wet else (232 if dry else 15))\n" +
+		"\tfx.spr(p, t, life, col, i, s0, s1, 15 if wet else 233 if dry else 15)\n" +
+		"\tfx.spr(p, t, life, col, i, s0, s1, FX.SpriteKind.NO_SUCH)\n" +
+		"\tfx.spr(p, t, life, col, i, s0, s1, 0b1111_1010)")
+	errors = _named_kind_problems(named)
+	for id in [231, 232, 233, 250]:
+		if not errors.any(func(error: String) -> bool: return error.contains("unregistered ID %d" % id)):
+			problems.append("Fixture missed a nested ternary or binary emitter ID %d" % id)
+	if not errors.any(func(error: String) -> bool: return error.contains("unknown kind FX.SpriteKind.NO_SUCH")):
+		problems.append("Fixture missed an unknown enum member")
 
 	var k := "\\b(?:k|kind|profile)\\b"
 	var kind := FX.SpriteKind.BOLT_PLASMA
