@@ -22,16 +22,15 @@ with the plan, both views stay in the file.
 - **How it runs.** One pilot ship per faction first, shown to you before/after at the battle camera and close up. You pick
   each faction's look once. Then the rest of that faction is repainted on the PC queue, faction by faction, the most-seen
   ships first.
-- **Size.** About 32 ship repaints plus 3 torpedo bodies and the debris set. Roughly 6 stack runs (one per faction),
-  32 PC ship jobs, 6 pilot sheets for you, and 2 to 3 review rounds per faction. Ships already being replaced by new builds
+- **Size.** About 32 ships repainted in 33 rebakes (C14s_23 is the Hullbreaker pilot and again in the 1684 diet), plus the
+  debris job; the 3 torpedo bodies are held for issue 1988. Roughly 6 stack runs (one per faction), plus publish, capture
+  and proof runs counted separately, 6 pilot sheets for you, and 2 to 3 review rounds per faction. Ships already being replaced by new builds
   (Chorus rebuild 1291, Navy escorts 1412 and 2094, Sunward Hearth and Bastion) are repainted only if their replacement is not
   installed when their faction rolls out (section 12, rollout by installed hull).
-- **Taste calls only you can make** (section 8): (1) scale cues: small lit window clusters or none, since the rulebook bans
-  porthole rows; (2) whether to build the three new torpedo bodies now, when no Directorate, Chorus or Eclipse ship fires a
-  torpedo yet (that is the parked issue 1988); (3) how far to push metal on the Sunward iron, which already reads darker than
-  its concepts. My picks are in section 8.
+- **Your calls are all made** (section 8 and section 12): scale cues 1 to 6 plus alien versions, "not lego pieces";
+  torpedo bodies wait for 1988; Sunward look B; the damage design with picks A, B and C.
 
-## 2. What is true today (checked on main 0faca2b3)
+## 2. What is true today (checked on main 0faca2b3, refreshed to ff391a0f)
 
 | Fact | Evidence |
 |---|---|
@@ -63,7 +62,7 @@ against what the game actually loads before any job is briefed.
 |---|---|
 | R362 (ships.md 9) | Torpedoes, craft and debris are built from the faction part kits with the hull finish. |
 | R411 (RULEBOOK 5.18, ships.md 10) | Maps by length band; calibrated AO light; Godot import LODs; `authored_look = 1` per faction at its next bake, retiring its READ lift; destroyers and up carry `hp_rcs` and `hp_board`. |
-| R416 (RULEBOOK 5.4, 6.14) | Rebakes keep Interior Kit V2 insides and lift `INSIDE_TINT` toward 0.55 for Navy and Hullbreakers (1681 and 1684 comments). |
+| R416 (RULEBOOK 5.4, 6.14) | Rebakes keep Interior Kit V2 insides. V2 insides take their colours from the interior role table (R420, faction_looks.json); a legacy paint keeps its old `INSIDE_TINT`; the old 1681 and 1684 comments asking for 0.55 predate R420 and are not followed (DeepSeek). |
 | R426 | The 1786 Godot look and the darker Hullbreaker red are approved and stay. |
 | R431, R441 | Every Glasswright is a pearl shell with one deep glass colour per leaf only in seams and openings, as on I8_37. **This overrides 1778's Glasswright line** ("smoked seafoam and amber glass, dark internal depth"), which predates it. |
 | RULEBOOK 4.1, factions.md Never lists | No porthole rows (naval). Sunward never rust, never blue light. Chorus never round lit windows or glowing slits. Eclipse violet only, never orange or green. 1778's "micro-porthole rows" cannot ship as written. |
@@ -78,13 +77,17 @@ against what the game actually loads before any job is briefed.
 Each wave lists who does it, what it delivers, how we know it is done and what Ryan sees. Estimates are in agent runs, PC
 jobs and review rounds.
 
-### Wave 0. Groundwork (cloud only, no PC GPU)
+### Wave 0. Groundwork (code, cloud and read-only PC jobs; no GPU)
 
 1. **PC inventory, read only.** One small queued PC job lists every glb and map in the shared `build\godot`, with sizes and
-   sha256, and diffs it against `godot/assets/ships/manifest.json`. Output: a table in this plan's folder. Owner: Board queue,
-   DeepSeek or a bat. 1 PC job, no GPU.
+   sha256, and diffs it against `godot/assets/ships/manifest.json`. Output: the **active-asset ledger** (Astra): one row per
+   primary hull, variant, craft and fallback the game resolves (hull_table.gd, a4_props.gd), with source pin, glb and cache
+   hash, map roles, format and size, and its fate (repaint, re-export, replaced, or kept on purpose). It replaces the static
+   Wave 4 list and drives the lossless gate. Owner: Board queue, DeepSeek or a bat. 1 PC job, no GPU.
 2. **Lossless gate (1778 item 3).** `check_export.py` fails any `.jpg` normal or ORM map; one selftest case; the manifest
-   lint flags installed ships that still carry them (a report, not a block, until each is rebaked). Owner: sonnet arm.
+   lint flags installed ships that still carry them (a report, not a block, until each is rebaked). The check reads the
+   glTF's actual image roles and bytes (parts, interior and embedded maps too), not file names, and fails a lossy source
+   repacked as PNG; selftest with a real PNG and a renamed JPG (Astra). Owner: sonnet arm.
    1 run. Done when: selftest green and the ships still on JPG maps are listed (19 on main ff391a0f).
 3. **Pilot sheet tool.** One comparison sheet per faction: before and after at camera 170 (true pixel size) and camera 26,
    V2 Godot look on, label with code name, revision and stage (sheet built, paint proof, installed, accepted). Reuse
@@ -130,10 +133,13 @@ For each faction:
 3. Set `AUTHORED_LOOK = True` and calibrate to the one battle light rig with the V2 Godot look on. look.gd already skips the
    READ lift for authored materials, so the new hulls bypass it at once; the faction's READ row stays for every installed
    hull of that faction not yet rebaked, and is removed only when none is left (R411 item 3, rollout by installed hull).
-4. Fold in standing notes: `INSIDE_TINT` toward 0.55 (Navy, Hullbreakers), Interior Kit V2 insides unchanged, R431 kit fix
-   unchanged.
+4. Fold in standing notes: V2 insides from the R420 interior role table (no `INSIDE_TINT` 0.55 lift, DeepSeek), Interior Kit
+   V2 insides unchanged, R431 kit fix unchanged.
 5. Pilot ship rebake on the PC (pilots: Sunward V16_37 Vigil, Directorate H10_23, Hullbreakers C14s_23, Glasswrights I15_11,
-   Eclipse D21_23, Chorus B20_11 as a stack proof only). Detail floor PASS (1517). check_export PASS, lossless maps.
+   Eclipse D21_23, Chorus B20_11 as a stack proof only). Detail floor PASS (1517) at today's floors, never relaxed to pass.
+   check_export PASS, lossless maps. The floor scores the painted blend, so the pilot is also judged on the published asset:
+   camera 170 in motion and camera 26 still and cutaway, at the shipped map band and LOD (Astra). Directorate and Sunward
+   pilots also carry the package's E11/S8 uniform-detail notes.
    The Vigil's missing articulated turrets (manifest shows 0 on V16_37; R411 item 4) are a small build job of their own before
    its pilot bake, not part of the paint run (Neon).
    Directorate and Hullbreaker pilots check the package's notes: no uniform greeble carpets (cues placed where the ship's
@@ -163,12 +169,12 @@ lossless gate live, six-faction camera 170 and camera 26 sheets accepted by Ryan
 - **Glasswright mesh weight (Neon).** I15_11 is already 36.7 MB and I16_11 20.4 MB; the Glasswright rebakes in Wave 4 get the
   same triangle diet method as 1684 before they are exported, with sizes reported.
 
-### Wave 3. Torpedo bodies (1943)
+### Wave 3. Torpedo bodies (1943): on hold
 
-Build the three picked bodies (HT-C, CT-A, ET-A) in `munitions.py` from the V2 kits, each with its `.glb.import` and a build
-sheet. No rules change: no faction gains a torpedo here. **Taste call (section 8):** build now, or wait until Ryan decides
-issue 1988 (destroyer torpedoes, parked) so the bodies are only built if something fires them. 1 sonnet or opus arm run,
-shared GPU slot for the sheets, 1 review round.
+**Held, not ready work** (Ryan's pick, section 8 item 2; Astra and DeepSeek). The three picked bodies (HT-C, CT-A, ET-A) wait
+for the parked issue 1988; nothing in the fleet fires them. The picks and the kit route (`munitions.py` from the V2 kits,
+512 atlas, docs/playbooks/ships.md) are kept for later. When 1988 is decided: 1 sonnet or opus arm run, a shared GPU slot for
+the sheets, 1 review round. No other wave depends on it.
 
 ### Wave 4. Sharpness and VRAM pass for every faction (1908, widened)
 
@@ -187,12 +193,15 @@ accepted V2 stack and exported at its band, which covers 1908's re-export and al
   inventory confirms nothing loads them (replaced by HF1D and HB1, 1373).
 - **Order.** Most-seen first: the Sunward starters, then the first sector enemies (Directorate), then the rest by faction.
 - **Publish.** `publish_ship.bat` with readback per ship (a ship is not "in" until `build\godot` holds its glb).
-- **VRAM proof.** Scene gate at 1080p and 4K (`--modes res_2160`) on the #207 scene and the heaviest real mixed battle:
-  frame time, GPU ms and texture memory before and after, per faction, in `contrib/opus/reviews/r411_rollout.md`.
+- **VRAM proof.** Paired pinned #207 scene gate runs (base, 1440p and `res_2160`) once on the first installed pilot and again
+  after Wave 4: 1080p frame median, 4K GPU median against 12.5 ms, p99, and cold death and first-activation cost reported
+  apart; plus a named worst mixed battle with normal LOD and repeat deaths. Peak, not just sampled, memory. Results in
+  `contrib/opus/reviews/r411_rollout.md` (Astra).
 - **Strike craft triangles.** The package (Codex and Astra independent backlog review) found strike craft over their triangle
   target; the craft rebakes at 1024 cut them back, with the count reported.
 - **4K memory and first launch.** Fold the package's fresh 4K memory and first-launch measurement (issue 1439) into the same
-  scene gate run, so the before/after table shows load time and memory at 4K too.
+  scene gate run, so the before/after table shows load time and memory at 4K too; that needs its own fresh-cache, native 4K
+  first launch, since `res_2160` is scaled 3D (Astra).
 - **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
   Blender scale cues and the Godot grain do not double up into noise at camera 26.
 
@@ -209,7 +218,9 @@ Rebuild the debris-hex scraps from the V2 faction kits: torn plates, ribs and ma
 torn edges, R416 insides on the cut faces (Glasswright pearl glass, Chorus bone and tissue, never universal black soot), and
 matched to the factions in the fight (1767's `board.gd _hulk()` list). Follow the station debris route that already works
 (`kits/hegemony_station/debris.py`). Done when: c100 and c170 before/after pictures, Godot game checks green, triangle count
-reported. The 360 cap Muse's audit named (fx_death.gd DEBRIS_CAP) is the death debris plates, not the 1362 hex scraps; it
+reported. Two scenery paths exist and both are covered: world_living.gd's painted fleet chunks (about lines 1985 and 2036 to
+2043) and board.gd's generic shapes; keep 1359's placement and readability, add matching kit chips with a cheap fallback, and
+never change blockers or settling (Astra). The 360 cap Muse's audit named (fx_death.gd DEBRIS_CAP) is the death debris plates, not the 1362 hex scraps; it
 belongs to the effects work, not this wave (Neon). 1 to 2 Opus runs, 1 PC job, 1 review round.
 
 ## 5. What runs where
@@ -228,15 +239,18 @@ belongs to the effects work, not this wave (Neon). 1 to 2 Opus runs, 1 PC job, 1
    iron can go darker and flatter, not richer. The pilot is judged with the 1777 reflection lobes on; if it reads black, the
    stack moves the metal down or the plates take more coat, not the Godot light.
 2. **Sunward already reads darker than its concepts** (Nov 21 note on S11). Pushing "dark forged iron" further risks a black
-   blob at camera 170. Pilot V16_37 is shown beside the accepted S9 concept and the current game picture.
+   blob at camera 170. Pilot V16_37 is shown beside the accepted S10 Vigil concept and the current game picture (Astra, DeepSeek).
 3. **Glasswright drift.** 1778's Glasswright text contradicts R431 and R441. The plan follows Ryan's newer rulings.
 4. **Detail floors move.** New PBR values change measured colour contrast; floors are recalibrated only upward and must still
    pass every accepted ship.
 5. **Double work with in-flight PRs.** Eclipse (2316, merged) and Picket (1725) land on today's stacks. Eclipse is rebaked once
-   more in Wave 4; that is one PC job per hull and is accepted.
+   more in Wave 4; that is one PC job per hull and is accepted. PR 1725 (still open) changes the H7 and H8 sheets and H7's
+   recipe, not the shared Navy stack; if it lands after Wave 1, H7 is rebaked on the new stack in Wave 4.
 6. **Chorus timing.** The Chorus V2 stack is written in Wave 1 but only proves itself on the rebuilt Chorus ships (1291), which
-   is its own post-playtest rebuild. If 1291 is not in the post-playtest plan, the old Chorus hulls go into Wave 4 instead.
-7. **PC time.** About 32 GPU ship jobs. The queue runs them one faction at a time so a bad stack is caught after one pilot,
+   is its own post-playtest rebuild. The Chorus stack is written once: if 1291 runs, it owns `kits/chorus/` and this wave only
+   hands it the V2 material split, never a second stack (DeepSeek). If 1291 is not in the post-playtest plan, the old Chorus
+   hulls go into Wave 4 instead.
+7. **PC time.** 33 GPU ship rebakes over 32 ships, plus the debris job, publishes, captures and proof runs. The queue runs them one faction at a time so a bad stack is caught after one pilot,
    not after the whole fleet.
 8. **Godot grain plus Blender cues = noise.** Checked at camera 26 on every pilot; if both read, the Godot detail strength for
    that faction is lowered in look.gd's V2 table.
@@ -289,13 +303,21 @@ the rulebook and live code, what would you change. Findings are folded in below 
 
 | Reviewer | Issue | Commit read | Verdict | Folded in |
 |---|---|---|---|---|
-| Neon (T3 on the PC, Board queue) | pending | pending | pending | pending |
-| Muse (Rey chairs, legs) | pending | pending | pending | pending |
-| Astra (Codex) | pending | pending | pending | pending |
+| Neon (T3 on the PC, Board queue) | 2329 | 9af52847 | Revise (proof first, counts, colours) | Section 12 |
+| Astra (Codex) | 2331 | 9af52847 (review at c50b2742) | Revise before dispatch | Section 12.2; delta check of sections 11 and 12 asked |
+| DeepSeek | 2343 | 9af52847 (review at b77c74d4) | Order right; fix section 11 interface and numbers | Section 12.2; delta check asked |
+| Muse (Rey chairs, legs) | 2330 | pending | pending | pending |
+| Artoo, Claude Duet | Ryan's paste | 5e852e7d | Go with conditions | Section 12 |
 
 ### Where reviewers disagree with the plan or each other
 
-(Filled in after the reviews land.)
+- **Where the killing weapon comes from.** DeepSeek: add a weapon field to the rules' death event. Astra: view-only, from the
+  combat record's fatal attribution, rules untouched. Plan: Astra's way (no rules or parity change, RULEBOOK 7.4).
+- **The battery cold-hulk roll.** DeepSeek: remove it now. Plan: Ryan's call A, decided after the playtest.
+- **Joint counts.** DeepSeek read the breach-anchor column (2 to 8). Plan: the break-line column of the same table (1 to 4),
+  as the revised 11.2 already says.
+- **Bites in the first proof.** Astra: yes. Neon: no. Plan: Neon's slice first, bite as the second step.
+- **Cost of section 11.** Neon 30 to 50+ runs; mine 12 to 18; redone from the proof slice.
 
 **Review package folded in (Nov 29 2026, before any review runs).** Ryan: "any reviews from astra/neon/muse should wait until
 everything from that folder is included ... so we dont repeat work". The Board checked the whole Nov 28 package (Drive folder
@@ -359,7 +381,11 @@ how their faces look. This extends what is on main (section 2's table lists what
    geometric cut, no 6 s refresh, no lance re-cut, no wait for the cut, and the holes stay on the pieces. The hit-mark and
    cavity overlays split by the same labels, which also fixes today's loss of overlays on wrecks. The old A4 `_wreck.glb`
    route stored fixed copies (55 to 59 percent of the ship file) and was dropped for that reason; labels add about 1.3k
-   triangles per joint and no copy.
+   triangles per joint and no copy. The v2 record is versioned and hull-local: segment ids, which joint combinations are
+   legal (neither, one or both open), section and side ids, rough mass, and which segment owns each whole machine and live
+   turret, so a machine never crosses a seam (Astra). Joint counts are the table's starting points, not fixed requirements.
+   **Scars move with the pieces:** hit marks, vent lifetimes and open breach shapes are handed to the piece they sit on, a
+   wound straddling a joint is split with it, and the wreck never restamps fresh scorch over them (Astra).
 3. **Joints by faction rule and today's counts.** Count from the factions.md table that RULEBOOK 5.5 and check_export read
    (frigate 1, destroyer 2, cruiser 2, capital 3, flagship 3 or 4 break lines), placed by each faction's "how it breaks":
    Sunward lengthwise between the casemate runs with the spire snapping whole, Directorate at bulkhead rings between modules,
@@ -371,7 +397,10 @@ how their faces look. This extends what is on main (section 2's table lists what
 4. **Joint faces with no painting.** Drawn with the interior shader's existing triplanar mapping and the Interior Kit V2
    trims, in a hidden child object with shadows off until a joint opens (zero bare pixels on the intact ship). Torn plate
    flaps and ragged deck ends are geometry at the joint; torn, molten, corroded and frozen are one shader value set at death.
-   No extra bake time; one shader warm-up per faction so the first death does not stutter.
+   No extra bake time; one shader warm-up per faction so the first death does not stutter. The hidden child and any piece
+   not yet released stay **out of the live hull traversal** (fx_hull.gd walks every MeshInstance3D below the ship), so they
+   never become a hit or wound surface and never cast the whole-ship shadow after the break; mount and turret shadows stay
+   (Astra).
 5. **Bites.** The hit-side bite exists today; v2 adds an authored crater mask per segment for blasts that take a chunk out.
 6. **Fallback.** `voidsworn_destruct` v2 when present, today's runtime cut (`_cut`, which hull_debris.gd also calls) for everything else (hulls not yet rebaked, soon-
    replaced hulls, the campaign map's old `_wreck.glb` chunks, and any wound the label split cannot keep). check_export and
@@ -383,6 +412,12 @@ how their faces look. This extends what is on main (section 2's table lists what
 The battle view passes the killing weapon id and contact point with the death, the same way `view_cause` passes rams and
 scuttles today, plus the rules' own section state (prow, mid, eng), so saves and replays decide the same way (view-only damage history would
 not survive a save or replay). The rules' cause stays the outer key, so today's looks stay where they are set.
+The weapon comes from the combat record's existing fatal attribution (combat_records.gd `weapon_id`), not a new rules field,
+so rules, saves and parity do not change (Astra; DeepSeek asked for an additive rules field, not taken, section 12.2). The
+contact point is used only when it is a matching hull contact; a shield hit, status tick, splash, hazard, scuttle, script or
+legacy kill has none and uses the cause row alone. **Which line opens, in order:** a breach opened during the fight on a legal
+nearby joint, then weapon fit, then the most damaged rules section, then a stable joint-id tie-break, so a replay always picks
+the same line. Nothing overrides the three-piece limit (Ryan's call C).
 One small death picker reads this table, seeded only from replay data so a replay breaks the same way, with a test per row.
 
 | Rules cause (weapon ids) | Where it breaks | Joint face | How pieces part | Adds |
@@ -433,8 +468,11 @@ the V2 finish with the faction's joint look. One look from hit to wreck to the o
 1. **Proof on one real, already-wounded cruiser on Ryan's PC, riding the Sunward pilot** (RULEBOOK 0.9(a); Artoo, Duet and
    Neon all asked; keeps Ryan's 1778-first order). Neon's slice: V16_37 Vigil (a cruiser, so 2 break lines by the table),
    torn and molten looks only, no bites, measured. On the installed hull, a clean kill and a wounded kill: the wound stays
-   open, the right interior shows, the wreck settles in its hex; causes blast, cut and big. Time the real PC export. No other
-   pilot or rollout ship carries v2 until this passes.
+   open, the right interior shows, the wreck settles in its hex; causes blast, cut and big. Every legal joint combination
+   (neither, one, both open), death_seam_check on the v2 payload, one old hull dying unchanged through the fallback in the same
+   battle, and a three-kill overlap in normal and reduced-flash modes (Astra). Time the real PC export. A bite and an
+   asymmetric or organic hull are the second step, once the slice passes (Astra asked for a bite in the first; Neon's slice
+   leaves it out, section 12.2). No other pilot or rollout ship carries v2 until this passes.
 2. **Measure as separate bets, then together.** Breakup-only, then the shadow and wreck fixes (interiors in a no-shadow child,
    wreck LODs or merge, from the effects work), then combined: cold launch, first playable battle, worst kill frame, and peak
    dedicated and shared memory in a 4K multi-kill scene with 24 wrecks. The claim is "frees worker time and removes the
@@ -507,6 +545,33 @@ are taken as the reviewer's evidence. Evidence, not rulings.
 | 29 | Hullbreakers are alien, so "three human factions" is wrong | Neon | **Not checked** | factions.md not conclusive in a quick read | Wording now "Sunward, Directorate and Hullbreakers" where it matters; Ryan's window-cluster pick stands for those three |
 | 30 | Several of Ryan's calls were presented as settled | Neon | **Partly true** | his explicit picks are quoted in section 8; joint counts, escape pods and reactor-room cook-offs were plan defaults | Yes: open calls listed below |
 | 31 | Four reviewers on every effects and exterior PR is a real cost before the playtest | Duet | **True** (a cost, not a fault) | R467 route | Ryan's call B below |
+
+### 12.2 Astra and DeepSeek (both read 9af52847, before section 12's revisions)
+
+Astra (issue 2331, `contrib/codex/reviews/astra_ship_exteriors_plan.md` at c50b2742) and DeepSeek (issue 2343,
+`contrib/deepseek/reviews/ship_exteriors_plan.md` at b77c74d4). Many of their points were already fixed by the section 12
+revision; those are marked "covered". A delta check of sections 11 and 12 is asked of both.
+
+| # | Claim | Who | Verdict | Revised |
+|---|---|---|---|---|
+| 32 | `INSIDE_TINT` 0.55 is superseded by R420's role tables and caused the neon Chorus insides | DeepSeek | **True** (checked FINDINGS R420, ships.md) | Yes: section 3 row and Wave 1 step 4 |
+| 33 | Risk 2 names S9; the Vigil is S10 | Both | **True** | Yes |
+| 34 | 33 rebakes over 32 ships plus debris, not 32; publish, capture and proof runs count apart | Both | **True** | Yes: section 1 and risk 7 |
+| 35 | Wave 3 should be an explicit hold, not ready work | Both | **True** | Yes: Wave 3 and section 1 |
+| 36 | Wave 0 is called cloud only but has PC jobs | DeepSeek | **True** | Yes: heading; the GPU proof already moved to Wave 1 |
+| 37 | Death event lacks weapon and hit; battery "dark" roll unnamed; weapon table wrong; joint counts wrong; READ lift; JPG count; 2316 and 1163 merged; legacy cut fallback; flash budget for 2338 | Both | **Covered** by section 12 rows 3 to 5, 9, 11, 19, 23, 25, 26 | Weapon source chosen (section 9 disagreements) |
+| 38 | A versioned joint record with legal combinations and machine and turret ownership | Astra | **True** | Yes: 11.2 item 2 |
+| 39 | Scars, vents and breaches must move to the pieces; the wreck restamps scorch today | Astra | **True** (reviewer's evidence, fx_death.gd) | Yes: 11.2 item 2 |
+| 40 | Fatal context needs fallbacks (shield hit, no contact) and a fixed priority with a tie-break | Astra | **True** | Yes: 11.3 |
+| 41 | Hidden or unreleased pieces must stay out of the hull traversal, or they become hit surfaces | Astra | **True** (reviewer's evidence, fx_hull.gd) | Yes: 11.2 item 4 |
+| 42 | One active-asset ledger; the map check must read real image bytes, not names | Astra | **True** | Yes: Wave 0 items 1 and 2 |
+| 43 | Paired pinned #207 receipts at pilot and after Wave 4; cold activation and native 4K first launch apart | Astra | **True** | Yes: Wave 4 |
+| 44 | The detail floor scores the blend, not the shipped asset; never relax floors | Astra | **True** | Yes: Wave 1 step 5 |
+| 45 | Two scenery debris paths, not one | Astra | **True** (reviewer's evidence, world_living.gd) | Yes: Wave 5 |
+| 46 | The proof should cover every joint combination, the seam check, an unchanged old hull and a three-kill overlap | Astra | **True** | Yes: 11.6 item 1 |
+| 47 | 1725 only touches H7 and H8 sheets; the Chorus stack belongs to 1291 | Both | **True** | Yes: risks 5 and 6 |
+| 48 | 2338 should pass the real armour share through volley and standalone playback; a hit with hull damage is never a no-wound glance | Astra | **True** (Board's lane) | Passed to the Board for 2338 |
+| 49 | Glasswright glbs are the biggest, not Hullbreakers | DeepSeek | **True** | Covered: Glasswright diet (Wave 2) |
 
 ### Calls for Ryan (decided Nov 29 2026 15:57 UTC: "Agree on picks")
 
