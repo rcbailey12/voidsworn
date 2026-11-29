@@ -798,8 +798,13 @@ function Measure-CleanupDirectory($directory, [switch]$checkout, [switch]$allowL
       if ($item.LastWriteTimeUtc -gt $latest) { $latest = $item.LastWriteTimeUtc }
       if ($snapshot) {
         $rel = $item.FullName.Substring($directory.FullName.Length + 1)
-        $length = if ($item -is [IO.DirectoryInfo]) { -1 } else { $item.Length }
-        $entriesByPath.Add($rel, "$length $($item.LastWriteTimeUtc.Ticks)")
+        # Issue 2144 (Artoo on PR 2167): size and time alone pass a same-metadata replacement, so a file entry also
+        # carries its SHA-256. The final snapshot under the held lease then proves the bytes the relay checked.
+        $entry = if ($item -is [IO.DirectoryInfo]) { "-1 $($item.LastWriteTimeUtc.Ticks)" } else {
+          $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+          "$($item.Length) $($item.LastWriteTimeUtc.Ticks) $hash"
+        }
+        $entriesByPath.Add($rel, $entry)
       }
       if ($item -is [IO.DirectoryInfo]) {
         if ($tally) { $folders.Add($item) } else { $pending.Push($item) }

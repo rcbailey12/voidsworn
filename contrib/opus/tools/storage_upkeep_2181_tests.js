@@ -106,7 +106,23 @@ Clear-ScratchFolder $dir '' 'helper folder with its results relayed' 24 $env:TEM
   assert.equal(fs.readFileSync(path.join(out, 'late.png'), 'utf8'), 'unrelayed picture');
   assert.equal(fs.readFileSync(path.join(out, 'proof.png'), 'utf8'), 'relayed picture');
 
-  console.log('PASS: storage previews keep refs and protected logs, and a late file keeps a finished helper folder');
+  // Issue 2144 (Artoo on PR 2167): a replacement with the same size and times must still keep the folder, because the
+  // final snapshot compares the file bytes (SHA-256), not only length and modification time.
+  fs.rmSync(path.join(out, 'late.png'));
+  const sameMeta = path.join(temp, 'helper-same-metadata.ps1');
+  fs.writeFileSync(sameMeta, fs.readFileSync(harness, 'utf8').replace(
+    /  \$added = Join-Path \$out\.FullName 'late\.png'\n[^\n]*\n[^\n]*\n/,
+    `  $proof = Get-Item -LiteralPath (Join-Path $out.FullName 'proof.png')
+  $fileStamp = $proof.LastWriteTimeUtc
+  [IO.File]::WriteAllText($proof.FullName, 'RELAYED PICTURE')
+  [IO.File]::SetLastWriteTimeUtc($proof.FullName, $fileStamp)
+`));
+  assert.match(fs.readFileSync(sameMeta, 'utf8'), /RELAYED PICTURE/, 'same-metadata harness was not built');
+  const swapped = run(shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', sameMeta);
+  assert.match(swapped, /kept .*opus2181 \(.*results changed during relay proof\)/);
+  assert.equal(fs.readFileSync(path.join(out, 'proof.png'), 'utf8'), 'RELAYED PICTURE');
+
+  console.log('PASS: storage previews keep refs and protected logs, a late file and a same-metadata replacement keep a finished helper folder');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
 }
