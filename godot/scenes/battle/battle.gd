@@ -2687,9 +2687,22 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			# the rammer's bow, the biggest shove and the zoom punch. The generic pop stays only when the fx layer drew nothing.
 			var rammed := false
 			if gfx != null and gfx.has_method("volley"):
+				var target_id := str(e["target"])
+				var rammer_id := str(e["unit"])
+				var target_fx = gfx.ship(target_id) if dying.has(target_id) and gfx.has_method("ship") else null
+				var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 				var rr: Dictionary = gfx.volley(str(e["unit"]), "torp", str(e["target"]), {"weapon_id": "ram", "shots": [true],
 					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false}]})
 				rammed = not (rr.get("impacts", []) as Array).is_empty()
+				if rammed:
+					var points: Array = rr.get("points", [])
+					if target_fx != null and not points.is_empty():
+						_remember_death_hit({"unit": rammer_id, "target": target_id, "hull": e["dmg"],
+							"hit_stamp": e.get("hit_stamp")}, "", hull_inverse * points[0])
+					var rammer_fx = gfx.ship(rammer_id) if dying.has(rammer_id) and gfx.has_method("ship") else null
+					if rammer_fx != null:
+						_remember_death_hit({"unit": target_id, "target": rammer_id, "hull": e["recoil"],
+							"hit_stamp": e.get("recoil_stamp")}, "", rammer_fx.hull.bow)
 			if not rammed:
 				_flash(_pos(e["target"]) + Vector3(0, 2, 0), 30.0, Color(1, 0.7, 0.4), 0.6)
 			_log("%s rams %s at full speed: %d to its %s, %d back to the ram." % [_name(e["unit"]), _name(e["target"]), int(e["dmg"]), SEC_NAME.get(str(e["section"]), str(e["section"])), int(e["recoil"])], _who(e["unit"]))
@@ -4145,14 +4158,10 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 	var fac := str(VU.get(t_id, {}).get("fac", "hegemony"))
 	var hull_hit := float(h["hull"]) > 0.0
 	if gfx != null and gfx.has_method("standalone_hit"):
-		var target_fx = gfx.ship(str(t_id)) if hull_hit and dying.has(str(t_id)) and gfx.has_method("ship") else null
-		var prior = target_fx.get_meta("last_hit", []) if target_fx != null else []
 		var from := _pos(h.get("unit")) if is_instance_valid(views.get(h.get("unit"))) else Vector3.INF
-		gfx.standalone_hit(str(t_id), h, from, breaking)
-		if target_fx != null:
-			var landed: Array = target_fx.get_meta("last_hit", [])
-			# Standalone hull hits react immediately. Never reuse a point from a previous hit.
-			_remember_death_hit(h, str(h.get("weapon", "")), landed[0] if not landed.is_empty() and not is_same(landed, prior) else null)
+		var contact = gfx.standalone_hit(str(t_id), h, from, breaking)
+		if hull_hit and dying.has(str(t_id)):
+			_remember_death_hit(h, str(h.get("weapon", "")), contact)
 	elif hull_hit:
 		_flash(p + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, FLOOK.of(fac).damage_glow, 0.3)
 	if not hull_hit and float(h["shield"]) > 0.0:
@@ -4337,7 +4346,7 @@ func _remember_death_hit(hit: Dictionary, weapon: String, contact: Variant) -> v
 		return
 	var data := {"weapon": weapon, "by": hit.get("unit"), "contact": contact}
 	_death_hits[str(hit["target"])] = data
-	if hit.has("hit_stamp"):
+	if hit.get("hit_stamp") != null:
 		_death_hits[hit["hit_stamp"]] = data
 
 
@@ -4369,9 +4378,13 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 			gfx.pd_flak(str(e["by"]), sv.hull.global_position if is_instance_valid(sv.hull) else sv.global_position)
 		# A stamped death only takes its own contact. An unstamped no-weapon death cannot borrow the last hit.
 		var hit: Dictionary = {}
-		if e.has("hit_stamp") or e.get("weapon") != "":
-			hit = _death_hits.get(e.get("hit_stamp", str(id)), {})
-		var kill := {"weapon": e.get("weapon", hit.get("weapon", "")), "by": e.get("by", hit.get("by")),
+		var weapon = e.get("weapon")
+		var stamp = e.get("hit_stamp")
+		if stamp != null:
+			hit = _death_hits.get(stamp, {})
+		elif weapon != null and weapon != "" and e.get("by") != null:
+			hit = _death_hits.get(str(id), {})
+		var kill := {"weapon": weapon if weapon != null else hit.get("weapon", ""), "by": e.get("by", hit.get("by")),
 			"contact": e.get("contact", hit.get("contact"))}
 		var t: float = float(gfx.death(str(id), cause, kill))
 		var unit: Dictionary = VU.get(id, {})

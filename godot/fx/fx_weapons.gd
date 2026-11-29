@@ -2491,12 +2491,12 @@ static func _hit_impulse(lk: String, weight: int, critical: bool) -> float:
 	return float(REACT_IMPULSE.get(lk, 0.5)) * [0.7, 0.85, 1.0, 1.3, 1.6][clampi(weight, 0, 4)] * (1.6 if critical else 1.0)
 
 
-static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> void:
+static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
 	var hull_damage := float(hit["hull"]) > 0.0
 	var shield_contact := not hull_damage and (float(hit["shield"]) > 0.0 or breaking)
 	var ion := bool(hit.get("regenLock", false))
 	if not hull_damage and not shield_contact and not ion:
-		return
+		return null
 	var quad := int(hit.get("quad", 0))
 	var center: Vector3 = target.to_world(target.hull.c)
 	if from == Vector3.INF or from.is_equal_approx(center):
@@ -2516,9 +2516,10 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 		_impact_flash(fx, target, contact["p"], contact["n"], fx.now, size, 4.0 * size, 0.16,
 			tint, px * BURST_PX_K, response, 0.3 * size, 4.2)
 		_note(fx, "flash", family_of(look), Vector3.ZERO, contact["n"], 0.16, px)
-		return
+		return null
 	var dir := (Vector3(contact["p"]) - from).normalized()
 	_impact(fx, look, 1, target, contact, fx.now, target.fac.damage_glow, dir, hit, scale, 0.0)
+	return contact["lp"] if hull_damage else null
 
 
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false) -> void:

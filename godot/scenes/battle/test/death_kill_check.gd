@@ -10,6 +10,8 @@ var failures := 0
 
 class RecordingFX extends "res://fx/fx.gd":
 	var contacts: Array[Vector3] = []
+	var standalone_contacts := {}
+	var breaking_reaction_pending := false
 
 	func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
 		var inverse: Transform3D = ship(target_id).xf().affine_inverse()
@@ -18,6 +20,15 @@ class RecordingFX extends "res://fx/fx.gd":
 			if opts["shots"][i]:
 				contacts.append(inverse * result["points"][i])
 		return result
+
+	func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
+		var target = ship(id)
+		var prior: Array = target.get_meta("last_hit", [])
+		var contact = super.standalone_hit(id, hit, from, breaking)
+		standalone_contacts[id] = contact
+		if breaking:
+			breaking_reaction_pending = not target.has_meta("last_hit") or is_same(prior, target.get_meta("last_hit"))
+		return contact
 
 
 class BattleFixture extends "res://scenes/battle/battle.gd":
@@ -44,6 +55,10 @@ class BattleFixture extends "res://scenes/battle/battle.gd":
 	func _tip_completed(_event: Dictionary) -> void:
 		pass
 
+	# The fixture starts both views in contact range. This check does not drive ship movement.
+	func _play_move(_id, _path: Array, _charge: bool, _ram_target := "") -> void:
+		pass
+
 
 func _init() -> void:
 	GUARD.arm(self, "death_kill_check")
@@ -65,6 +80,9 @@ func _run() -> void:
 		return
 	for weapon in ["autocannon", "lance", "torp", ""]:
 		await _case(api, weapon)
+	await _case(api, "guns", true)
+	for kind in ["standalone", "shield break", "ram", "scuttle", "tidal"]:
+		await _special_case(api, kind)
 	print("death_kill_check: %d failures" % failures)
 	quit(1 if failures else 0)
 
@@ -90,17 +108,19 @@ func _ship(battle: BattleFixture, unit: Dictionary, at: Vector3) -> void:
 	battle._register_fx_ship(unit, sv)
 
 
-func _case(api: API, weapon: String) -> void:
+func _case(api: API, weapon: String, wing := false) -> void:
 	api.new_battle_scenario("s1")
 	var r = api.R
 	var burn_out := weapon.is_empty()
 	var shooter: Dictionary = r.alive("player")[1]
+	if wing:
+		shooter = r.makeWing(shooter, {"q": 2, "r": 6}, "fighter")
 	var victim: Dictionary = r.alive("enemy")[0]
 	shooter.merge({"q": 2, "r": 6, "facing": 0, "crit": -100}, true)
 	victim.merge({"q": 5, "r": 6, "facing": 3, "hp": 100 if burn_out else 1, "size": 0.55, "ev": 0, "armor": 0,
 		"shMax": 0, "shp": 0, "sh": [0, 0, 0, 0]}, true)
 	r.B["terrain"].clear()
-	var label := "burn-out" if burn_out else weapon
+	var label := "burn-out" if burn_out else ("squadron" if wing else weapon)
 	var gun: Dictionary = r.mkWeapon("autocannon" if burn_out else weapon, "F", {})
 	gun.merge({"r": 5, "opt": 3, "acc": 100, "dmg": 8 if burn_out else 24, "shots": 3,
 		"fired": false, "cdLeft": 0, "off": 0}, true)
@@ -115,6 +135,7 @@ func _case(api: API, weapon: String) -> void:
 		_check(not victim["dead"], "burn-out: earlier volley was not fatal")
 		victim["st"]["fire"] = 1
 		victim["st"]["fireDmg"] = 200
+		r._combat_status(victim, "fire", r._combat_source(shooter, gun))
 		r.turnStart(victim["side"])
 	var events: Array = []
 	var fatal: Dictionary = {}
@@ -131,27 +152,14 @@ func _case(api: API, weapon: String) -> void:
 		if event["t"] in ["fire", "hit", "death"]:
 			events.append(event)
 	_check(not fatal.is_empty() and victim["dead"], label + ": real rules resolution killed the target")
-	var battle := BattleFixture.new()
-	root.add_child(battle)
-	battle.PACE = r.TB.PACE
-	battle.V = before
-	battle._index_view()
-	var fx := RecordingFX.new()
-	fx.manual = true
-	battle.add_child(fx)
-	fx.setup({"quality": "low"})
-	fx.defer_initial_cuts = true
-	battle.gfx = fx
-	_ship(battle, battle.VU[sid], Vector3(-25, 0, 0))
-	_ship(battle, battle.VU[tid], Vector3(12, 0, 6))
+	var battle := _battle(api, before, [sid, tid])
+	var fx: RecordingFX = battle.gfx
 	var ship = fx.ship(tid)
 	await battle._play_batch({"events": events, "view": api.view()})
-	var data: Dictionary = ship.get_meta("death_kill", {})
-	_check(data.has_all(["weapon", "by", "contact"]) and data.get("weapon") == weapon, label + ": FX gets the rules weapon id")
-	_check(data.get("by") == (null if burn_out else sid), label + ": FX gets the killer unit id")
-	var cause: String = {"autocannon": "blast", "lance": "cut", "torp": "big", "": "dark"}[weapon]
-	_check(ship.get_meta("death_cause", "") == cause, label + ": keeps the old death cause")
+	var cause: String = {"autocannon": "blast", "lance": "cut", "torp": "big", "guns": "blast", "": "dark"}[weapon]
+	var data := _check_kill(ship, label, cause, weapon, null if burn_out else sid)
 	if burn_out:
+		_check(fatal.get("weapon_id") == gun["id"], "burn-out: the fatal combat record names the igniting weapon before the strip")
 		_check(not fx.contacts.is_empty(), "burn-out: an earlier contact exists in the same batch")
 		_check(data.get("contact") == null, label + ": no contact")
 		fx.death(sid, "dark")
@@ -162,5 +170,118 @@ func _case(api: API, weapon: String) -> void:
 			label + ": the first and last contacts are different")
 		_check(fatal_shot >= 0 and fatal_shot < fx.contacts.size() and data.get("contact") is Vector3
 			and (data["contact"] as Vector3).is_equal_approx(fx.contacts[fatal_shot]), label + ": FX gets the fatal shot's hull-local contact")
+	battle.queue_free()
+	await process_frame
+	if burn_out:
+		for event in events:
+			if event["t"] == "death":
+				event.erase("weapon")
+				event.erase("hit_stamp")
+		battle = _battle(api, before, [sid, tid])
+		fx = battle.gfx
+		ship = fx.ship(tid)
+		await battle._play_batch({"events": events, "view": api.view()})
+		var legacy := _check_kill(ship, "unstamped burn-out", "dark", "", null)
+		_check(not fx.contacts.is_empty() and legacy.get("contact") == null, "unstamped burn-out: no borrowed point")
+		battle.queue_free()
+		await process_frame
+
+
+func _battle(api: API, before: Dictionary, ids: Array) -> BattleFixture:
+	var battle := BattleFixture.new()
+	root.add_child(battle)
+	battle.PACE = api.R.TB.PACE
+	battle.V = before
+	battle._index_view()
+	var fx := RecordingFX.new()
+	fx.manual = true
+	battle.add_child(fx)
+	fx.setup({"quality": "low"})
+	fx.defer_initial_cuts = true
+	battle.gfx = fx
+	var positions := [Vector3(-25, 0, 0), Vector3(12, 0, 6), Vector3(12, 0, -8)]
+	for i in ids.size():
+		_ship(battle, battle.VU[ids[i]], positions[i])
+	return battle
+
+
+func _check_kill(ship, label: String, cause: String, weapon: String, by: Variant) -> Dictionary:
+	var data: Dictionary = ship.get_meta("death_kill", {})
+	_check(data.has_all(["weapon", "by", "contact"]) and data.get("weapon") == weapon, label + ": FX gets the rules weapon id")
+	_check(data.get("by") == by, label + ": FX gets the killer unit id")
+	_check(ship.get_meta("death_cause", "") == cause, label + ": keeps the old death cause")
+	return data
+
+
+func _check_point(data: Dictionary, expected: Variant, label: String) -> void:
+	var contact = data.get("contact")
+	_check(expected is Vector3 and contact is Vector3 and contact.is_equal_approx(expected), label + ": FX gets the exact hull-local contact")
+
+
+func _special_case(api: API, kind: String) -> void:
+	api.new_battle_scenario("s1")
+	var r = api.R
+	var attacker: Dictionary = r.alive("player")[1]
+	var victim: Dictionary = r.alive("enemy")[0]
+	var splash: Dictionary = r.alive("enemy")[1]
+	var sid: String = attacker["id"]
+	var tid: String = victim["id"]
+	var xid: String = splash["id"]
+	var ids := [sid, tid]
+	attacker.merge({"q": 2, "r": 6, "facing": 0, "crew": 100, "ab": "nova", "abCd": 0, "mp": 4}, true)
+	var shield := 4 if kind == "shield break" else 0
+	victim.merge({"q": 5, "r": 6, "facing": 3, "hp": 1, "size": 0.55, "armor": 0, "shMax": shield,
+		"shp": shield, "sh": [shield, 0, 0, 0]}, true)
+	r.B["terrain"].clear()
+	match kind:
+		"ram":
+			attacker.merge({"hp": 1, "size": 0.55, "armor": 0}, true)
+			attacker["fx"]["ramSplash"] = 1.0
+			splash.merge({"q": 5, "r": 7, "hp": 1, "size": 0.55}, true)
+			ids.append(xid)
+		"scuttle":
+			victim.merge({"q": 3, "crew": 1, "flagship": true, "boss": false}, true)
+		"tidal":
+			r.B["well"] = {"q": victim["q"], "r": victim["r"]}
+	var before := api.view()
+	api.take_events()
+	r.rng.rnd_seed(7919)
+	match kind:
+		"standalone", "shield break":
+			_check(r.useAbility(attacker, {"hex": {"q": victim["q"], "r": victim["r"]}}), kind + ": nova fired")
+		"ram":
+			_check(r.ramUnit(attacker), "ram: rules ram completed")
+			_check(attacker["dead"] and splash["dead"], "ram: recoil and quiet-hit splash both killed")
+		"scuttle":
+			_check(r.boardUnit(attacker, victim), "scuttle: boarding completed")
+		"tidal":
+			_check(r.wellTick(victim, []) == "dead", "tidal: well killed the target")
+			r.flush_deferred()
+	_check(victim["dead"], kind + ": real rules resolution killed the target")
+	var events: Array = []
+	for event in api.take_events():
+		if event["t"] in ["ram", "board", "tick", "hit", "death", "shield_down", "section_down"]:
+			if event.get("target", event.get("unit")) in ids:
+				events.append(event)
+	var battle := _battle(api, before, ids)
+	var fx: RecordingFX = battle.gfx
+	var ship = fx.ship(tid)
+	var rammer = fx.ship(sid)
+	var splash_ship = fx.ship(xid)
+	await battle._play_batch({"events": events, "view": api.view()})
+	match kind:
+		"standalone", "shield break":
+			var data := _check_kill(ship, kind, "blast", "", sid)
+			_check_point(data, fx.standalone_contacts.get(tid), kind)
+			if kind == "shield break":
+				_check(fx.breaking_reaction_pending, "shield break: contact is available before the delayed hull reaction")
+		"ram":
+			_check_point(_check_kill(ship, "ram target", "ram", "", sid), fx.contacts.front() if not fx.contacts.is_empty() else null, "ram target")
+			_check_point(_check_kill(rammer, "ram recoil", "ram", "", tid), rammer.hull.bow, "ram recoil")
+			_check_point(_check_kill(splash_ship, "quiet hit", "blast", "", sid), fx.standalone_contacts.get(xid), "quiet hit")
+		"scuttle":
+			_check(_check_kill(ship, kind, "board", "", sid).get("contact") == null, "scuttle: no weapon hit point")
+		"tidal":
+			_check(_check_kill(ship, kind, "tidal", "", null).get("contact") == null, "tidal: no weapon hit point")
 	battle.queue_free()
 	await process_frame
