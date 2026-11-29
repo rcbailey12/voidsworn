@@ -15,6 +15,7 @@ extends SceneTree
 
 const HUD := preload("res://ui/battle/hud.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const ShipPlate := preload("res://ui/battle/ship_plate.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Rig := preload("res://render/camera_rig.gd")
@@ -244,21 +245,21 @@ func no_lime(h, label: String) -> void:
 	check(bad.is_empty(), "%s: nothing lime (or the old shield cyan) on the screen %s" % [label, ", ".join(bad)])
 
 
-# issue 678: a ship's name over the board (hud.gd plate) must hold 4.5 to 1 over any hull, ring or glow behind it. Measured
-# 4.44 to 1 at 1440 with 20 ships when the halo was an outline at 0.92 alpha alone. The name carries a solid HALO outline and
-# a solid centred shadow of the same glyph, so the pixel under a letter is the halo, never the board; each plate colour is then
-# held against the halo itself.
-func plate_halo(h, tag: String) -> void:
-	var nm := h.plate("probe").get_node("st/v/nm") as Label
-	var oc := nm.get_theme_color("font_outline_color")
-	var sc := nm.get_theme_color("font_shadow_color")
-	check(is_equal_approx(oc.a, 1.0) and oc.is_equal_approx(Color(GS.HALO, 1.0)), "%s: a ship name's outline is the opaque HALO (%s)" % [tag, oc.to_html(true)])
-	check(is_equal_approx(sc.a, 1.0) and sc.is_equal_approx(Color(GS.HALO, 1.0)), "%s: a ship name has a solid HALO shadow under its letters (%s)" % [tag, sc.to_html(true)])
-	check(nm.get_theme_constant("shadow_offset_x") == 0 and nm.get_theme_constant("shadow_offset_y") == 0 and nm.get_theme_constant("shadow_outline_size") >= nm.get_theme_constant("outline_size"), "%s: the shadow sits centred and as wide as the outline" % tag)
-	for cn in [["ember (the ship that is up)", GS.MAP_EMBER], ["text", GS.TEXT], ["Nemesis", GS.NEM]]:
-		var c := contrast(cn[1], Color(GS.HALO, 1.0))
-		check(c >= 4.5, "%s: a ship name in %s over its halo is %.2f to 1 (4.5 or more)" % [tag, cn[0], c])
-	h.plate("probe").queue_free()
+# Issue 678: plate text must hold 4.5 to 1 over any hull, ring or glow behind it.
+func plate_contrast(tag: String) -> void:
+	var dark := Color.BLACK.blend(ShipPlate.PANEL)
+	var bright := Color.WHITE.blend(ShipPlate.PANEL)
+	for entry in [
+		["active ship name (ember)", GS.MAP_EMBER],
+		["ship name (TEXT)", GS.TEXT],
+		["Nemesis name (NEM)", GS.NEM],
+		["intact section (TEXT2)", GS.TEXT2],
+		["damaged section (LOW)", ShipPlate.LOW],
+		["lost section (LOST)", ShipPlate.LOST],
+		["shield count (GLACIER)", GS.GLACIER],
+	]:
+		var c := minf(contrast(entry[1], dark), contrast(entry[1], bright))
+		check(c >= 4.5, "%s: plate %s over its panel is at least %.2f to 1 (4.5 or more)" % [tag, entry[0], c])
 
 
 func _run() -> void:
@@ -273,7 +274,7 @@ func _run() -> void:
 		await process_frame
 		var tag := "%dx%d" % [sz.x, sz.y]
 		check(absf(h.ledger.size.x - sz.x) < 1.0, "%s: the sheet covers the window (%s)" % [tag, str(h.ledger.size)])
-		plate_halo(h, tag)
+		plate_contrast(tag)
 		for i in 3:
 			h.add_log(["Fleet Marshal Petra Valk: \"Every move you can make has been planned for.\"", "Fleet Marshal Petra Valk: \"All reserve squadrons, jump in now. Encircle them.\"", "Contact: Meridian Directorate, 2 ships on the scanners."][i], "e")
 		# 1. your turn with a target (the step 1 moment)
@@ -285,6 +286,7 @@ func _run() -> void:
 		var a := acts(h)
 		for need in ["confirm", "arm", "brace", "ability", "rotl", "rotr", "next", "command", "end", "pick", "menu", "log_collapse"]:
 			check(a.has(need), "%s: '%s' is reachable on the sheet" % [tag, need])
+		_fixed_orders(h, tag)
 		check(int(a.get("arm", 0)) == 3 and int(a.get("pick", 0)) == 3, "%s: every gun and every fleet line can be clicked" % tag)
 		var words := PackedStringArray()
 		for x in h.ledger.items:
@@ -426,6 +428,52 @@ func _log_states(h, tag: String) -> void:
 	check(h.log_panel.visible and h.log_text.get_parsed_text().contains("Contact:"), "%s: the manual history remains available with the ticker off" % tag)
 	h.toggle_log()
 	h.set_log_preferences(true, false)
+	var damage := "Fleet Marshal Petra Valk's Forward Heavy Lance hits the Unyielding Oath after burning from the other side: 18 to prow shields, 14 to hull."
+	h.add_log(damage, "")
+	L.ensure_layout()
+	var expanded: Array = L.items.filter(func(it): return it.role == "log")
+	var fits: bool = expanded.size() == 5 and str(expanded[-1].t).ends_with("18 to prow shields, 14 to hull.") \
+		and expanded[-1].y + expanded[-1].h <= L.log_r.end.y
+	check(fits, "%s: Council 8: newest log entry wraps without losing damage" % tag)
+
+
+func _fixed_orders(h, tag: String) -> void:
+	var L = h.ledger
+	var first := _order_cells(L)
+	var card := card_fire()
+	card["keys"] = "Enter plays · Backspace undoes · Esc clears"
+	var reload := {"text": "Reload torpedoes", "act": "ability", "ability": "reload", "on": true,
+		"tip": "Use after launching torpedoes."}
+	var ws := weapons()
+	ws[1].merge({"kind": "flak", "name": "Flak", "distance": 9, "range": 2, "hit": -1, "why": "out of range"}, true)
+	var burn := target()
+	burn.merge({"burn_line": "3-hex burn: 1 of 1 guns", "line": "In reach after a 3-hex burn: 1 of 1 guns."}, true)
+	feed(h, {"card": card, "target": burn, "ship": ship("Unyielding Oath", "Vigil", ws, orders(true).filter(func(o): return o.act != "ability") + [reload])})
+	var dense := _order_cells(L)
+	var reload_hit: Array = L.hits.filter(func(hit): return hit.act == "ability")
+	check(first == dense and first.size() == 2, "%s: Council 13: End ship and Next ship stay put with more orders and plan keys" % tag)
+	check(L.items.any(func(it): return it.t == "Reload") and reload_hit.size() == 1 and str(reload_hit[0].tip).contains("Use after launching"),
+		"%s: Council 13: Reload fits and explains when to use it" % tag)
+	check(L.items.any(func(it): return str(it.t).contains("3-hex burn: 1 of 1 guns")),
+		"%s: Council 1: target box puts the burn and gun count on the shelf, not just its hover" % tag)
+	check(L.items.any(func(it): return it.t == "Defense") and not L.hits.any(func(hit): return hit.act == "arm" and hit.arg == 1),
+		"%s: Council 7: flak shows Defense, even out of range, without an arm action" % tag)
+	card["buttons"] = card["buttons"].filter(func(button): return button.act not in ["confirm", "next"])
+	h.set_card(card)
+	var sparse := _order_cells(L)
+	check(sparse.has("end") and sparse["end"] == first.get("end") and not sparse.has("next"),
+		"%s: Council 13: unavailable Next ship leaves a blank without moving End ship" % tag)
+	feed(h, {})
+	L.ensure_layout()
+
+
+func _order_cells(ledger) -> Dictionary:
+	ledger.ensure_layout()
+	var cells := {}
+	for hit in ledger.hits:
+		if hit.act in ["end", "next"]:
+			cells[hit.act] = hit.r
+	return cells
 
 
 func _log_settings(h) -> void:
