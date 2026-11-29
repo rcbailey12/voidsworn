@@ -156,6 +156,14 @@ async function main() {
       assert.equal(read(retiredRoot), '@echo keep the root file');
       assert.equal(read(unrelated), '@echo keep unrelated entries');
     }
+    // Artoo (PR 2270, cacde82c): a failed write of the root entry leaves queue B's old entry in place.
+    fs.rmSync(mainEntry, { force: true });
+    fs.mkdirSync(mainEntry);   // a folder where the entry file goes: the write fails
+    bat(secondEntry, 'start "" /min "' + path.join(pcRoot, 'watcher_b.bat') + '"\n');
+    const failed = cmdRun(install, { env: { ...env, APPDATA: appdata, USERPROFILE: profile }, input: 'x\r\n' });
+    assert.notEqual(failed.status, 0, 'a failed Startup write must not report success');
+    assert(fs.existsSync(secondEntry), 'a failed install removed queue B\'s Startup entry before its replacement was written');
+    fs.rmSync(mainEntry, { recursive: true, force: true });
     assert.equal((source('watcher.bat').match(/^if exist watcher_b\.bat start "" \/min "%~dp0watcher_b\.bat"$/gim) || []).length, 1,
       'the root watcher must start its sibling queue B watcher once');
   });
