@@ -29,7 +29,8 @@ else ever reaches main.
   be a fast-forward, in a Bash call of its own, whose commits each change only `contrib/opus/LOOP.md` or
   `contrib/opus/FINDINGS.md`. The F9 tip lint switch is off until F6 and the LOOP.md roll land. Once enabled, the checked-out
   tracked files must match the tip, and both the memory and doc lints must pass. Arbitrary scripts are outside the hook's view.
-  GitHub's branch protection on main is the real lock (Fable's audit of PR 1706).
+  GitHub has no branch protection configured on main. Its ruleset blocks force-pushes and deletion, but does not block
+  ordinary fast-forward pushes. The Board's direct-push rule still applies (RULEBOOK 0.11 and 2.4, R385).
 - **Key file names in shell commands.** A bare word ending in `.key`, `.pem`, `.p12` or `.pfx` counts as a credential only
   when it is a path (slash, backslash or colon) or names a file that exists, so code such as `board.key(` can be searched.
 - **GitHub API writes (every seat).** `push_files`, `create_or_update_file` and similar MCP calls, and `gh api` writes to

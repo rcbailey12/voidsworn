@@ -189,7 +189,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    contrib/muse/design/concept_standard_2026_11/standard.md (R203), with the INSIDE section (R209).
 6. **The concept guides; the builder designs.** Section 2a (R207, R213): identity from the picture, every other decision the
    designer's own, each listed on the sheet.
-7. **Seats.** Every ship model made in Blender (blockouts, hulls, kits, the station) is an Opus worker's (R205).
+7. **Seats.** The Board assigns Blender builds using RULEBOOK 2.6 and LOOP.md "The seats".
 8. **Costs.** Triangles, draw calls and surfaces per ship are reported, never capped; the only binding law is the measured
    scene gate on the RTX 5080 (R111, R121). Challengers earn adoption by Ryan's judgement on comparison sheets with costs
    reported (R121).
@@ -201,20 +201,20 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    mounts, length) and the recipe reads it; recipe checks read the ship's own entry, never a prior ship's shape (C15s's was the case that bit).
 
 11. **Visible weapons are the game's weapons (R241, Ryan, Nov 13).** Every visible gun, turret, launcher and weapon organ
-   belongs to a `data.js` weapon slot: its kind and mount fit that weapon (data.js carries no mount size, so size is judged by eye
-   against the class, and checked only between mounts of one slot), its registered muzzle becomes that slot's
+   belongs to a slot in the Godot rules table (`godot/rules/data/tables.json`). Its kind and mount fit the weapon. The
+   table has no mount size, so use the class to judge size by eye and compare mounts only within a slot. Its registered muzzle becomes that slot's
    `hp_w<slot>` at the visible weapon, and it faces the data arc. Turning pieces stay under their turret pivot. No extra or
    decorative weapons. Ryan allows multiple mounts for one slot when they are consistent with its firing and turning:
    matching kind, mount, barrel count and size, with their own muzzles and every mount firing on each volley under the
-   game's rotating muzzle order. `tools/blender/build_sheets/weapon_match.py` checks the built ship against `data.js`,
+   game's rotating muzzle order. `tools/blender/build_sheets/weapon_match.py` checks the built ship against the Godot rules table,
    including its shot count. Every build mode and `contract.to_recipe` refuse a failure. The sheet carries the slot and
    mount table (`weapon_match.json`) and lists each design change. Run `weapon_match_selftest.py` to prove the check rejects
    broken inputs. Why: Ryan wants the visible weapons to line up with firing, effects and turns, including shared batteries. The SAME rule (one slot's mounts match in kind,
    mount, barrels and size within x1.3) and SPLIT rule (every mount fires on every volley) are the Board's reading of Ryan's
    "consistent and line up with the in game behavior" (Nov 15, ratified on PR 691), not his words: change them if he rules otherwise.
-   Squadron craft (issue 769, R253): a fighter's guns (data.js `guns`, arc T) turn on a traverse ring like any turret; a bomber's
+   Squadron craft (issue 769, R253): a fighter's guns (weapon id `guns`, arc T) turn on a traverse ring like any turret; a bomber's
    bomb tubes (`bombs`, arc T) may sit fixed forward in a launcher, because a craft turns onto its target on a strafing run
-   (weapon_match.py FITS rows `guns` and `bombs`, with self-test faults). The Chorus spore swarm (data.js `spore`, `sporeb` arc T,
+   (weapon_match.py FITS rows `guns` and `bombs`, with self-test faults). The Chorus spore swarm (hull id `spore`, `sporeb` arc T,
    a bomber-role craft) shows its two acid sacs fixed on its flanks the same way (FITS row `sporeb`: type acid_sac on a launcher,
    with self-test faults; issue 793). This is the Board's reading for craft, not Ryan's
    words: change it if he rules otherwise. A craft sheet is LENGTH 1.6 (CLS_LEN Squadron, drawn 3.84, scale.md) and carries a
@@ -265,9 +265,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
 
 ### Named variant parts (issue 812)
 
-A sheet can build a data.js variant without adding its weapons to the base hull. Its `VARIANTS` dictionary maps the exact
-data.js id to a callback, for example `{'d_jackal_h': build_guard}` in `ships/deathless_E14.py`. The common entry point is
-`tools/blender/build_sheets/variants.py`: it checks the variant's data.js base, sets `K.game_ship` and `K.variant`, calls the
+A sheet can build a Godot hull variant without adding its weapons to the base hull. Its `VARIANTS` dictionary maps the exact
+hull id to a callback, for example `{'d_jackal_h': build_guard}` in `ships/deathless_E14.py`. The common entry point is
+`tools/blender/build_sheets/variants.py`: it checks the variant's base in the Godot rules table, sets `K.game_ship` and `K.variant`, calls the
 base `build(K)`, calls that variant's callback, then finishes the deferred plates. A missing or wrong-family variant fails
 before any build. Callbacks use the normal kit helpers, so the parts, turret nodes, fit records and hard points have one home.
 For a replacement, the base builder reads `K.variant` to omit the replaced weapon before the callback adds its replacement;
@@ -275,10 +275,10 @@ never delete meshes after building and leave their muzzle or fit records behind.
 
 Preview a variant with `build.py deathless_E14 OUT fit --variant=d_jackal_h` inside Blender. Every build mode runs weapon
 matching against that selected id, and writes into `OUT/d_jackal_h/`, keeping the base sheet's output separate. `render` also
-renders it. A variant recipe JSON names the same `sheet`, its own `game_ship`, and a `game_code` equal to that data.js id.
+renders it. A variant recipe JSON names the same `sheet`, its own `game_ship`, and a `game_code` equal to that variant id.
 Use the normal seven recipe stages with that JSON: `sheet_hull` builds the selection, the contract writes its identity into
 the blend, and stage 7 refuses a blend for a different ship or a variant aimed at a base hull folder. Class, faction and
-hangar values inherit from the data.js base when absent on the variant. The existing paint stack paints the selected parts.
+hangar values inherit from the base hull in the Godot rules table when absent on the variant. The existing paint stack paints the selected parts.
 
 Install the separate variant folder with stage 7 as usual. ShipView selects the installed folder by the unit's `tpl` id from
 the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. Shoot a variant
@@ -329,14 +329,14 @@ the same pull request that records it.
    Every concept or build brief names the folder of that faction's earlier accepted picks (for the Glasswrights,
    contrib/muse/design/glasswright_family_2026_11/, Ryan's Nov 16 picks; search contrib/muse/design/ for the faction first),
    so a new run cannot skip them (issue 1415: the 1146 clay redo ignored Ryan's Nov 16 Glasswright picks, Nov 20 2026).
-2. A fleet brief for the faction: one written feature table per ship (class, length, beam, weapon slots from data.js, engines,
+2. A fleet brief for the faction: one written feature table per ship (class, length, beam, weapon slots from the Godot rules table, engines,
    break lines, the three or four features that make it that ship). The table outranks every picture.
 3. A three-view concept sheet for the ship, to contrib/muse/design/concept_standard_2026_11/standard.md: side, top, front, one
    light, plain background. A generated sheet is an identity and proportion reference: it never settles counts.
 4. The faction's parts kit and paint (tools/blender/kits/FACTION/kit.py and paint.py; for sheet ships, parts.py and the paint
    stack stack.py). A faction's first hull builds them.
 5. A build sheet that passes standard.md (R203, Ryan: "good enough to actually hand build from in blender"): true side, top,
-   underside and bow-on views of one design at one scale, rendered from one Blender blockout; the length from data.js; a
+   underside and bow-on views of one design at one scale, rendered from one Blender blockout; the length from the Godot rules table; a
    scale bar; the feature table; an INSIDE section (below); and a "Changed from the picture" list (R207).
 
 ## 2a. The concept guides; the builder designs (R207)
@@ -345,22 +345,22 @@ Ryan, Nov 11 2026: "use the concept pictures to guide the build. Where there are
 structural connections or if guns look oddly proportioned or something similar that, you should build differently. Use it
 to guide, not the very final exact design." And: "Opus should have final decision making as the designer. It should follow
 all of the other guidance we've discussed across the faction guides, lore, playbooks." The accepted picture sets identity
-(mass, silhouette from above, character, palette, where the big features sit). The Opus builder corrects what would not work
+(mass, silhouette from above, character, palette, where the big features sit). The Blender builder corrects what would not work
 as a real built object and lists each change, with its reason, on the build sheet before the build. Questions go to Ryan only
 when the picture, the faction guide and the lore conflict, or a change would alter the ship's identity.
-Ryan, Nov 12 2026 (R233): "You're the final designer and director. Muse is just concepting." The Board makes the design
+Ryan, Nov 12 2026 (R233): "You're the final designer and director." The Board makes the design
 calls between concept and build, family distinctness included, and shows Ryan the result rather than asking first. First
 case: the Eclipse flare (E14) carries one closed ring, so from above it never reads as a small zenith (E12, the split ring).
 Ryan, Nov 13 2026 (R236): "The muse concepts are inspiration. You are the final designer and builder. All ships should fit the
 design, lore bible and ship details from the game. We can revise or adjust the actual ships away from the concept, they're just
-a base." So what a ship must fit is, in order: the game's own ship entry (data.js: class, size, weapons and their arcs, hangar,
+a base." So what a ship must fit is, in order: the game's own ship entry (Godot rules table: class, size, weapons and their arcs, hangar,
 speed), the faction guide and the lore bible, the playbooks; the concept is the starting base. Where they disagree, the game
 data and the lore win and the build moves away from the picture, listed on the build sheet with its reason. A concept that
 needs a data change (C12's forward gun, issue 649) is a data job first, never a silent build change.
 
 ## 2c. Parts that read and fit together (R217)
 
-Ryan's words in this section are quoted. The mechanisms (gun slots from data.js, the blockout over the stage 2 reference,
+Ryan's words in this section are quoted. The mechanisms (gun slots from the Godot rules table, the blockout over the stage 2 reference,
 heights against a side view, the parts inventory, the fit check, ratios and structure counts) are the Board's method under
 R202, written to answer the failures he named in R213, R217 and R218.
 
@@ -409,7 +409,7 @@ global learning and shaping the approach". So the method, for every ship of ever
   gun whose barrel points at or sits in another weapon's lane or blast is a clash even when no mesh touches.
 - No gun behind or aiming through a sensor (R240, Ryan, Nov 13 2026 18:03 CST: "I still see some guns right behind or facing
   satellite dishes and antennae"). The fit check's SENSOR test (clash.py check 3c) sweeps each gun's whole firing volume
-  (every bearing of its data.js slot arc, every elevation it can reach, out to 60 percent of the ship's length) against the
+  (every bearing of its Godot weapon-slot arc, every elevation it can reach, out to 60 percent of the ship's length) against the
   box of every dish, antenna and mast piece, padded by the gun's calibre; any hit fails the sheet, even where the barrel
   would fire just over the dish. The fix is the designer's: lift the gun on a barbette, lower or move the sensor, or both,
   listed on the sheet's fix table.
@@ -423,7 +423,7 @@ global learning and shaping the approach". So the method, for every ship of ever
   density.json; a part type under 0.75 of the hull is flagged).
 - Weapons are designed per faction from the lore (R221: "their turrets look the same as hullbreakers. We should have those
   be more unique per factions and fit the actual weapons they use per lore Bible and faction rules"). Each faction kit's
-  guns, turrets and launchers are built from what that faction's weapons are (data.js weapon ids, the lore bible, the
+  guns, turrets and launchers are built from what that faction's weapons are (Godot weapon ids, the lore bible, the
   faction sheet in factions.md): their mount, housing, barrel and muzzle say how the weapon works. No turret silhouette is
   shared between factions; the sheet shows each weapon type beside its lore line.
 - Seams go round machines (R226, RULEBOOK 5.17): a gun, turret, casemate, launcher, engine, thruster, claw or sensor mast
@@ -513,12 +513,12 @@ we don't run into the issues of before with just empty looking husks". What he w
 
 | Step | What | Where | Seat |
 |---|---|---|---|
-| A | Direction pictures, three per faction | Muse issue from the factions.md directions | Muse's image models |
+| A | Direction pictures, three per faction | Concept job from the factions.md directions; Muse supplies written ideas and research | Codex image generation (R451) |
 | B | Ryan picks one direction per faction | one sheet per faction, the Board's pick stated | Ryan |
 | C | Fleet brief: feature table per ship | docs/ship_pipeline/fleets/FACTION.md | Board or an Opus helper (high effort) |
-| D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Opus worker builds, Board checks beside the concept, Ryan looks |
-| E | Recipe stages 1 to 7 on the PC, one ship at a time | tools/recipe/1_concept_in.bat to 7_export.bat; ship file tools/recipe/ships/SHIP.json from _template.json, naming the build sheet ("sheet", hull module sheet_hull; worked example corsair_A16.json) | Opus worker (R205: every Blender model is Opus's) |
-| F | Blob sweep: nine cells, bow, midship, stern from top, side and below, beside the concept views | docs/ship_pipeline/BLOB_SWEEP.md | Opus worker or Codex renders, Board looks, Ryan's eye decides |
+| D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Board-assigned Blender builder (RULEBOOK 2.6); Board checks beside the concept, Ryan looks |
+| E | Recipe stages 1 to 7 on the PC, one ship at a time | tools/recipe/1_concept_in.bat to 7_export.bat; ship file tools/recipe/ships/SHIP.json from _template.json, naming the build sheet ("sheet", hull module sheet_hull; worked example corsair_A16.json) | Board-assigned Blender builder (RULEBOOK 2.6) |
+| F | Blob sweep: nine cells, bow, midship, stern from top, side and below, beside the concept views | docs/ship_pipeline/BLOB_SWEEP.md | Assigned builder or Codex renders, Board looks, Ryan's eye decides |
 | G | The ship in the game on the look bench, battle camera first | tools/pc/jobs/look_bench.bat | Codex |
 | H | Ryan sees one image: the ship at the battle camera beside its concept | | Board |
 | I | Only after Ryan's yes: publish the checked build into build\godot (section 0, rule 15) | tools/pc/jobs/publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA | Board queues it |
@@ -537,11 +537,11 @@ hard points.
 - Stage 4: the audit lists nothing: no part floats or is sunk, no machine crosses a break line (R226; structure may), no gun
   aims backward or into the ship. audit_selftest.py proves the audit can fail. Transverse seams are required, the longitudinal seam is optional.
   A sheet ship first passes sheet_contract_selftest.py (the sheet's data reached the recipe unchanged but for units).
-- The death seam check (godot/fx/test/death_seam_check.gd, RULEBOOK 5.17) kills a written ship as its own data.js class and
+- The death seam check (godot/fx/test/death_seam_check.gd, RULEBOOK 5.17) kills a written ship as its own Godot hull class and
   faction, the way a battle kills it (issue 1422, Nov 29 2026). It used to kill every glb as a corsair Battle-barge, a
   three-piece breakup that a frigate never gets, and failed E13 (104 triangles) and S9O (21) on a cut the game never makes.
   The A16 fixture keeps the Battle-barge as the hard case.
-- Stage 7: check_export.py passes: every weapon slot in the ship's data.js list has a hard point, every hard point is on the
+- Stage 7: check_export.py passes: every weapon slot in the ship's Godot weapon list has a hard point, every hard point is on the
   mesh (an engine point at the centre of an open bell passes by its bell: rim, throat and clear exhaust), every turret rests
   inside its own arc, and the breach anchors meet their contract. An install refreshes the game's ship cache and reads the
   ship back through ShipView, or the stage fails. The contract's count comes from the hull's class and faction
@@ -571,7 +571,7 @@ hard points.
   harness brief, docs/archive/briefs/blender_build_harness.md).
 - Heavy work runs on the PC; GPU work is sized to the job (RULEBOOK 3.4, R293). Deleting on the PC follows RULEBOOK 3.3:
   jobs and the cleanup janitor may remove their own rebuildable leftovers under its safe rules; nothing else without Ryan.
-- A hull whose weapon list changes in data.js needs stage 7 again, or check_export.py fails on a missing hard point.
+- A hull whose weapon list changes in the Godot rules table needs stage 7 again, or check_export.py fails on a missing hard point.
 
 ## 6. Worked example
 
@@ -582,11 +582,11 @@ concept is one of the old ones: the redo replaces the concept, not the recipe.
 ## 7. Job template (one ship through the recipe)
 
 ```
-Owner: opus (an Opus worker builds every ship in Blender, R205)
+Owner: opus (Board assigns the API arm or a closeout helper; RULEBOOK 2.6)
 Brief: docs/playbooks/ships.md (section 0 binds); docs/ship_pipeline/RECIPE.md; docs/playbooks/factions.md (the FACTION sheet); the ship's build sheet docs/ship_pipeline/build_sheets/SHIP/
 Deliver to: tools/recipe/ships/SHIP.json, tools/blender/kits/FACTION/ (only what this hull adds), docs/shots/ships/SHIP/ (blob sweep, bench sheet), docs/ship_pipeline/build_sheets/SHIP/manifest.json
 Branch: opus/issue-<number>
-Effort: one Opus worker; GPU jobs through the PC queue
+Effort: one assigned builder; GPU jobs through the PC queue
 Done when: stages 1 to 7 end without FAILED; the outline overlap is reported, the audit and check_export.py pass and their output is pasted in the report; the manifest matches the build sheet (run_all_checks); a break render of every break line shows decks and frames, never a hollow; the nine-cell blob sweep and one battle camera bench image are committed. What Ryan will see: the ship at the battle camera beside its concept.
 Approved pick: <the line from `node contrib/opus/tools/fleet_list.js --pick "FACTION|Class"`: the concept Ryan approved, with its ruling>
 Build sheet: docs/ship_pipeline/build_sheets/SHIP/ (passed standard.md on <date>; Ryan's look on <date>)
@@ -604,10 +604,11 @@ results, and every change made to the sheet. A build pull request without it com
 
 ## 8. Seat
 
-An Opus worker builds every ship model and runs the recipe (R205, RULEBOOK 2.6); Codex runs captures and benches that
-shape no ship. Muse draws. DeepSeek does well-specified tool repairs (a check, a table, a file format). The Board
-writes the fleet briefs, accepts sheets, looks at every sweep and puts one image in front of Ryan. Hand a picture back to the
-Board whenever a gate passes but the ship looks wrong: a pass on the numbers is not a pass on the look.
+The Board assigns the Blender build and recipe run (RULEBOOK 2.6). Codex makes concept pictures and runs captures and
+benches that shape no ship. Muse supplies written design, research and reviews (R451). DeepSeek does well-specified tool
+repairs (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
+puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
+a pass on the numbers is not a pass on the look.
 
 ## 9. Solid objects near ships share the hull finish (Ryan, Nov 20 2026, R362)
 

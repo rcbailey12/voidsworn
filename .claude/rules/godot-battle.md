@@ -83,6 +83,11 @@ there; at rest no gun ever points backward (4.2). Set: Ryan, Nov 12 (R222: "yes 
 (docs/ship_pipeline/HARDPOINTS.md "Turrets"; the kit marks it, tools/blender/kits/README.md); the attach point service in
 godot/fx/fx_hull.gd turns it, checked by godot/render/test/turret_check.gd. Hulls exported before it keep fixed guns.
 
+6.18 **Show one shield pool and separate hull sections in battle ship state. Never show four shield facings.** Hull sections
+show where damage landed. Shield coverage may shape the effect in space (6.11), but it is not four shield pools or readouts.
+Why: Ryan wanted clearer ship state without bringing back shield facings. Set: Ryan, Nov 24 (R450), "specifically don't go
+back to the shield facing stuff".
+
 ## 7. Movement
 
 7.1 **Movement is never sudden, jerky or stop-start, and feels like space**: thrusters fire wherever a ship would need them
@@ -100,6 +105,7 @@ the default with a brisk option.** Why: "I don't want to sacrifice the feel of t
 
 7.4 **Movement playback never changes rules results.** A LOOK change keeps the route, end hex and facing; a RULE change (route
 or facing) needs Ryan's own ruling and touches the Godot rules (R405). Why: R188's frame for the audit. Set: Board, Nov 11 (R188).
+R466: When cost and turn count tie, prefer fewer allied ship hexes, then gentler course bends (60 degrees scores 1, 120 scores 4, 180 scores 9), then hex centres closer to the direct line. The chosen route sets the preview and flight only. Rules such as evasion still count the shortest equal-cost route to that end state.
 
 7.5 **No roll into turns.** Why: nothing in space leans a ship; the audit reversed the earlier bank (movement_audit_code.md).
 Set: Board, Nov 11. Id: movespec-04 (the 4 degree bank, retired).
@@ -118,7 +124,8 @@ Glasswright ships keep their post-fire move budget, and a turn after firing spen
 movement after firing (Fleet Elsewhere, The Wall Moves) add to that same budget. A free turn granted by an admiral tree skill
 (Cut and Turn, Fleet Elsewhere, Trophy Standard) still turns a ship after firing; that skill is the exception it grants (Set:
 Ryan, Nov 22, R397). Why:
-Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: canRotate and ramInfo in both rules twins.
+Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: `canRotate` and
+`ramInfo` in `godot/rules/rules.gd`.
 
 7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane; cruisers, destroyers, transports and
 carriers sit a little above or below it, frigates and escorts a little further off it, each at its own height for the

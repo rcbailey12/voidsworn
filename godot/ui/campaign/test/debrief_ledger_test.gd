@@ -262,7 +262,16 @@ func run() -> void:
 					if p.has(state):
 						var alt: String = str(p[state])
 						check(alt.count(". ") + 1 == 2 and alt.ends_with("."), fac + " " + state + " path ending (" + str(p.get("if")) + ") is two sentences")
-						check(C.runEnding({"fac": fac, "flags": {str(p.get("if")).trim_prefix("flag:"): true}}, state == "win") == alt, fac + " " + state + " path ending is chosen by its flag")
+						var set_flags := {}   # the first alternative of every positive term, so the path's own condition holds
+						for term in str(p.get("if")).split("&"):
+							var atom: String = term.split("|")[0].strip_edges()
+							if atom.begins_with("flag:"): set_flags[atom.trim_prefix("flag:")] = true
+						check(C.runEnding({"fac": fac, "flags": set_flags}, state == "win") == alt, fac + " " + state + " path ending is chosen by its flag")
+	# Artoo on PR 2355: the Sunward sale ending must give way once the beat 3 buyback (the choice key, as the card saves it) was taken.
+	var owed: String = str(C.TB.STORY_BEAT3["voidsworn"]["id"])
+	var base_win: String = str(C.TB["RUN_ENDING"]["voidsworn"]["win"])
+	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
+	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

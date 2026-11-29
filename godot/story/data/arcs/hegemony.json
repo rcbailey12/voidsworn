@@ -48,7 +48,7 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "A Directorate bulk supply column, eleven freighters and one battered picket, has been herded against a dense gravity shoal along the outer lane. {rival} seals the only safe jump exit and hasn't fired yet.",
+          "A Directorate bulk supply column, eleven freighters and one battered picket, has been driven against a dense gravity shoal along the outer lane. {rival} seals the only safe jump exit and hasn't fired yet.",
           "{rival_line}",
           "Meridian's directive is unambiguous: the convoy's replacement cost falls within projected tolerances; stay on schedule. Then your flag captain hands over a raw unlinked hail from the picket's nineteen-year-old lieutenant promising to hold the shoal as long as her shields last.",
           {
@@ -65,7 +65,7 @@
           {
             "k": "broke",
             "l": "Overrule the Registry and break them out",
-            "s": "A Directorate picket with a veteran lieutenant joins your fleet. No bonus, and clock moves on 1.",
+            "s": "A Directorate picket with a veteran lieutenant joins your fleet. No bonus, and Nemesis clock moves on 1.",
             "out": "All eleven freighters slip clear behind your guns while the Registry logs your breach of orders without a single word of comment.",
             "r": {
               "ship": "h_picket",

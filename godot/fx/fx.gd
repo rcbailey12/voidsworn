@@ -159,6 +159,7 @@ const LIGHT_ATTEN := 1.2
 const REACH_ATTEN := 0.6
 const FLASH_WINDOW := 0.12   # flashes this close are one event (a salvo landing together)
 const FLASH_CAP := 3         # counted flashes in any rolling second (WCAG 2.3.1 general flash threshold)
+const FLASH_ROUTINE_CAP := FLASH_CAP - 1   # R466: leave the last slot for a hero beat
 const FLASH_I := 4.0         # sprite intensity from which a short flash-like sprite counts (dimmer pops are free)
 const FLASH_LIGHT := 8.0     # light peak from which a decaying event light counts (it lights a big patch of hull)
 
@@ -271,7 +272,7 @@ var _shakes: Array = []     # [t, amount, pos]
 var _pauses: Array = []     # [t, frames]
 var _flashes: PackedFloat64Array = []
 var flash_log: PackedFloat64Array = []   # every counted flash (tests check the 3-a-second cap)
-var _refused: PackedFloat64Array = []    # flashes the budget turned down (their lights stay dark)
+var _refused: PackedFloat64Array = []    # flashes the budget turned down (matching lights soften)
 # opus_check_524b (issue 558): a yielded gun flash still draws a soft flash, which is one flash under WCAG 2.3.1. These are
 # remembered per field so the soft ones are bounded too: [T, screen x, screen y]. flash_lift is true after a flash_at call
 # that refused a flash in a field already holding FLASH_CAP flashes in the last second; the caller then draws no peak at all.
@@ -1123,10 +1124,10 @@ func rcone(axis: Vector3, spread: float) -> Vector3:
 # Issue 504: flash_ok(T) still counts unconditionally (a flash whose area is unknown always counts: the vent ignition,
 # the death core, a big light). Given where it is (p, its world size, its pixel floor, its life) a counted flash is also
 # remembered for the area sums of flash_at, so a small flash beside it adds up with it.
-func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW) -> bool:
+func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false) -> bool:
 	if reduce_flashing:
 		return false
-	var ok := _flash_count(T)
+	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
 		var cd := _flash_disc(p, size, px)
@@ -1138,7 +1139,8 @@ func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_
 	return ok
 
 
-func _flash_count(T: float) -> bool:
+func _flash_count(T: float, hero: bool) -> bool:
+	var cap := FLASH_CAP if hero else FLASH_ROUTINE_CAP
 	var near := PackedFloat64Array()
 	for f in _flashes:
 		if absf(f - T) < FLASH_WINDOW:
@@ -1150,7 +1152,7 @@ func _flash_count(T: float) -> bool:
 	for f in near:
 		if f <= T:
 			c += 1
-	var ok := c <= FLASH_CAP
+	var ok := c <= cap
 	# flashes booked after T: their trailing seconds (f - 1, f] now hold T too
 	if ok:
 		for f2 in near:
@@ -1159,7 +1161,7 @@ func _flash_count(T: float) -> bool:
 				for f in near:
 					if f > f2 - 1.0 and f <= f2:
 						c2 += 1
-				if c2 > FLASH_CAP:
+				if c2 > cap:
 					ok = false
 					break
 	if not ok:
@@ -1194,14 +1196,14 @@ func _flash_count(T: float) -> bool:
 # Issue 461: `yield_last` (gun hits and muzzles, not torpedoes): a flash that would have to be counted is drawn soft
 # instead, so gun fire never spends the three flashes a second that deaths' core flashes need. In the 20-ship storm gate
 # salvos of shell hits stacked past the limit, were counted (often booked ahead, at the volley's fire time) and a frigate's
-# and a cruiser's core flash were then turned soft. The limit, the window and the cap are unchanged; a hit only ever asks
-# for less. Its log row is marked as yielded (flash_area_log column 9).
-func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false) -> bool:
+# and a cruiser's core flash were then turned soft. Its log row is marked as yielded (flash_area_log column 9).
+# Hero beats can book the reserved third slot, never a fourth. Small, uncounted flashes keep their area test.
+func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
 	flash_lift = false
 	if reduce_flashing:
 		return false
 	if camera == null or not is_instance_valid(camera):
-		return flash_ok(T)   # no camera: every bright flash counts, as on main
+		return flash_ok(T, Vector3.INF, 0.0, 0.0, life, hero)   # no camera: every bright flash counts
 	var t0 := Time.get_ticks_usec()
 	var c := _flash_disc(p, size, px)
 	if c.is_empty():
@@ -1230,7 +1232,7 @@ func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW
 			pend("flash", t0)
 			return false
 		else:
-			bright = _flash_count(T)
+			bright = _flash_count(T, hero)
 			counted = 1 if bright else 0
 	if bright:
 		_flash_remember(T, life, c)
@@ -1400,8 +1402,9 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # Issue 461 (audit item 11): `reach` is how far the light carries, in world units (0: the pool's standing 30, about 1.7
 # hexes). A torpedo hit and a death's core flash pass two to three hexes, so the hulls round them are lit for the length
 # of the flash. Reach changes only how far the light falls off, never its peak, so the flash counter's rules are the same.
-func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0) -> void:
-	if shape == 0 and not reduce_flashing:
+# A light whose flash already got a permit does not inherit a different event's refusal.
+func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false) -> void:
+	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
 			if absf(f - t) < FLASH_WINDOW:
@@ -1417,7 +1420,7 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		peak *= 0.45
 		life *= 1.8
 		shape = 3
-	_lev.append([p, t, life, peak, col, shape, reach, false])
+	_lev.append([p, t, life, peak, col, shape, reach, booked])
 
 
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.

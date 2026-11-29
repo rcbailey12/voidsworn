@@ -14,7 +14,7 @@
         "skim": "",
         "text": [
           "Word across the Ashfall dens says the core R-5 Rook has started pinging from the wreck belt around the Hollow Sun, throwing a steady thermal tick where no live reactor should sit. Your lead howler swears whoever bolts Rook into their flagship won't ever lose a fight again, a boast every den repeats before a hunt. Either way, half the belt's spinning up drives, so you jump first or pick through someone else's scraps.",
-          "Before you clear orbit, word hits that {rival} raided your forward fuel depot. {rival_deed} Half your captains want to send back a booby-trapped trophy crate; the rest want a loud pre-hunt brawl and feast first."
+          "Before you clear orbit, word hits that {rival} raided your forward fuel depot. {rival_deed} A booby-trapped trophy crate would answer {him} tonight. A loud pre-hunt brawl and feast would sharpen every crew first."
         ],
         "options": [
           {
@@ -51,11 +51,11 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-den in sector II, and the den-alpha holding it will hand it over to whoever pays top scrap or breaks his champion. Every pack with two guns and a grudge packed the docks. {rival} didn't bother coming inside; {his} fleet hangs cold off the outer rocks waiting to jump whoever walks out with the chart.",
+          "The full wake-log mapping Rook's drift sits inside Rattlehold, the meanest rock-den in sector II, and the broker holding it will hand it over to whoever pays top scrap or breaks his champion. Every pack with two guns and a grudge packed the docks. {rival} didn't bother coming inside; {his} fleet hangs cold off the outer rocks waiting to jump whoever walks out with the chart.",
           "{rival_line}",
-          "Your breach gangs want to smash the docking bays and run dark under the chaos. Your quartermaster says pay the scrap price clean and avoid starting a three-way war.",
+          "Smashing the docking bays would let you run dark under the chaos. Paying the scrap price avoids a three-way war, and your quartermaster has already counted it out.",
           {
-            "t": "Your howler already knows the broker keeping the log and looks distinctly uncomfortable about it.",
+            "t": "Your howler knows the broker holding the log and goes tight-jawed at the name.",
             "if": "flag:cs_party"
           },
           {
@@ -94,7 +94,7 @@
             "k": "howler",
             "l": "Send your howler in to lean on the broker (30 credits)",
             "s": "You get the log plus a Nemesis weakness; your flagship captain settles the broker's old blood-debt in the pit and loses 15 XP.",
-            "out": "Your howler and the broker ran the same belt twenty years back. The old debt is settled in the pit, and your flag captain takes the beating.",
+            "out": "Your howler and the broker ran the same belt twenty years back. The broker won't deal with your howler alone and drags your flag captain into the pit to clear the old pack blood-debt.",
             "r": {
               "cost": 30,
               "nemIntel": 1,
@@ -110,7 +110,7 @@
           {
             "k": "fear",
             "l": "Remind the hall about {rival}'s rigged crate (20 credits)",
-            "s": "Nobody bids against you and you get the log, though word reaches {rival}: clock moves on 1.",
+            "s": "Nobody bids against you and you get the log, though word reaches {rival}: Nemesis clock moves on 1.",
             "out": "You drop one scorched rivet on the table, and every rival captain suddenly remembers an urgent hull repair.",
             "r": {
               "cost": 20,

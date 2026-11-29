@@ -33,15 +33,15 @@ His scope answers:
   first plan of the Hullbreakers plus one other). Both have a settled flagship (docs/playbooks/factions.md) and look nothing
   alike. Each fleet needs one capital, one cruiser or destroyer and one escort through the ship recipe.
 - **Ships**: built by tools/recipe with real thickness and comprehensive insides (R98, R209, R215), hard points by hull class
-  and faction theme (R164 item 4, issue 363), from an accepted concept in the one style (R197) and an Opus build sheet that
+  and faction theme (R164 item 4, issue 363), from an accepted concept in the one style (R197) and a Blender build sheet that
   passes the concept standard (R203, R205, R207; docs/playbooks/ships.md).
 - **Effects**: every big moment staged to Muse's table (contrib/muse/design/hit_staging_2026_11/synthesis.md): explosions by
   the picked route (issues 353, 365), deaths in three beats (366), one kit of trails, beams and flares (367), effects that
   start on the ship (370), shields that hug the hull with one shield pool, per-side coverage and lossy power routing, resting as Rim and Gap (R246 replaces R163 item 2's four strengths and invisible rest; 371 rules first, then 372 the look; design in contrib/muse/design/shields_2026_11/).
 - **Space**: nebula and ion storm hexes with depth (368), a board planet and rocks from real data, remixed past recognition
   (R163 item 3; 369), the black hole and sky calm enough that ships and effects win.
-- **Screen**: the battle screen in the ember orders-sheet look, layout E1 Ledger, shield readouts in Glacier #92b8e8 (Ryan,
-  Nov 11: "Retire lime", R191; "E1 Ledger" and "Glacier pale blue", R210). Being built: issue 271 step 2.
+- **Screen**: the ember orders-sheet look (R191) in the KEEL battle layout (issue 1021, RULEBOOK 9.5). Shield readouts
+  use Glacier #92b8e8 (R210).
 - **Sound**: scoped (R171: weapons, hits and deaths, buttons and menus, ambience, music; "Clean and tactical"). Routing is in
   (issue 506); sound weight is next (R193 (4)); the redo follows the listening page.
 - **Done**: a capture of the whole fight and its look bench sheet, and Ryan says yes.
@@ -63,21 +63,20 @@ Standing rules for every flow (Nov 16 2026, issue 880): the run brief lives in t
 (R288); every picture carries its revision and stage; and visual work is compared with its concept and ruling, with the
 misses stated plainly, before it merges (RULEBOOK 2.3 and 2.4).
 
-## Who does what (rewritten Nov 11 2026 evening; the live list is contrib/opus/LOOP.md "The seats")
+## Who does what (the live list is contrib/opus/LOOP.md "The seats")
 
-Ryan, Nov 11, 06:43 CST: "I just used the final fable reset, so let's cool it on fable usage outside of this chat. Opus worker
-threads only going forward" (R180). And 15:07 CST: "you own the codebase and github. you are my orchestrator and control the
-building" (R202). And 17:45 and 17:48 CST: "I think builds in blender should come from Opus... Codex and deepseek should do
-other work to free you up on these crucial items" (R205, R206). So "Fable" in the track tables below reads as the Board
-(options sheets, reviews, picks) or an Opus worker (builds).
+"Fable" in the original track tables below means the Board for direction, reviews and picks (R180, R202). For builds,
+follow the Board's current seat assignments (RULEBOOK 2.6).
 
 | Work | Seat |
 |---|---|
 | Options sheets, art direction, faction sheets, picture reviews, the playbooks, picks put to Ryan, merges | The Board (one Claude thread, Opus 5.5 since Nov 11, R194) |
-| Every ship model in Blender (blockouts, build sheets, hulls, kits, the station), hard or visual builds, read-only code audits | Opus 5.5 worker threads, not capped while Ryan's plan clears the backlog (Ryan, Nov 19; R205; RULEBOOK 2.6, LOOP.md duties item 9) |
+| Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. See RULEBOOK 2.6. |
+| Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse on the PC |
 | Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to six local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to F code only, no GPU (RULEBOOK 2.7, issue 2057) |
-| Concept pictures by image to image, research, design text, outside checks of Opus-built changes | Muse (Ryan starts every run) |
+| Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
+| Research, design ideas and recommendations, design text, outside checks | Muse (R451) |
 | Picks, looks, money | Ryan |
 
 No Fable helpers (R180). The Board starts agreed work on its own and asks Ryan only for design, key decisions, reviews of what
@@ -86,8 +85,10 @@ he will see, and conflicts (R202).
 PC runner starts and restarts (issue 687, Ryan's Nov 14 approval): both runners fetch one shared local bare mirror under
 Downloads\voidsworn_test, clone from disk, retry failed clone/fetch steps three times total with two-minute gaps, and make
 a tiny call to the selected model before agent work. They merge the issue and arm's -partial branch by default and name it
-in the task. Chain jobs through tools/pc/chain_issue.bat and the predecessor run's status.json; only a confirmed non-partial
-real push with passing runner checks releases the next job. A failed, partial, unchanged or dry run stops the chain.
+in the task. Chain jobs through tools/pc/chain_issue.bat and the exact predecessor run's status.json. A confirmed real,
+non-partial push releases the next job even if local checks failed. Failed, partial, unchanged, dry/test and unconfirmed
+runs stop the chain (issue 2098, PR 2113, `tools/pc/runner_common.ps1`). GitHub's "All checks" still gates merges
+(RULEBOOK 12.3).
 The one-page Board note, deployment files and free Windows proof are in tools/pc/work/README.md, "Reliable starts and restarts".
 
 ## The tracks, in order
@@ -117,14 +118,14 @@ bake route, the bench rows for each moment, and the job template for "one more w
 | Hard point contract: counts by hull class, break lines by faction theme | 363 | DeepSeek, to a Fable spec | nothing |
 | Faction theme sheets: one page per faction (shape language, where guns sit, where it breaks, what it never has) | new | Fable (Board) | nothing |
 | Ryan's pick of the second fleet for the finished battle | decision 2 | Ryan | the theme sheets |
-| Concepts in three views for the finished battle's hulls | 276 | Muse's image models, Fable art direction | 398, decision 2 |
-| Build sheets, then hulls through the recipe | tools/recipe, docs/playbooks/ships.md | Opus workers (R205); Codex for captures | an accepted concept (R203) |
+| Concepts in three views for the finished battle's hulls | 276 | Codex image generation (R451); Board art direction | 398, decision 2 |
+| Build sheets, then hulls through the recipe | tools/recipe, docs/playbooks/ships.md | Board-assigned Blender builder (RULEBOOK 2.6); Codex for captures | an accepted concept (R203) |
 | Blob sweep of each hull, as pictures | docs/ship_pipeline/BLOB_SWEEP.md | Fable reviews, Ryan's eye | each hull |
-| The station as a built set piece | 373 | Opus worker (R205) | its build sheet from concept T2 (R206) |
+| The station as a built set piece | 373 | Board-assigned Blender builder (RULEBOOK 2.6) | its build sheet from concept T2 (R206) |
 
 Playbook: docs/playbooks/ships.md. It starts from tools/recipe and PR 401, adds the concept standard, the hard point
 contract and the theme sheets, and ends with the job template for "the next hull". The ship queue (36 hulls) is rolled out
-from it by Opus workers (every Blender step, R205), with Codex on captures and the Board reviewing sweeps.
+from it by the assigned Blender builders, with Codex on captures and the Board reviewing sweeps.
 
 ### 3. Space and the board
 
@@ -141,8 +142,8 @@ frame gate numbers, the data sources and the remix rules ("Shouldn't be obvious 
 ### 4. Screens (lighter)
 
 The campaign map and its rail are built (R165, R176, R177); docs/playbooks/screens.md is written from them. Lime is retired
-(R191): every screen takes the ember orders-sheet look as it is next built. The battle HUD question is settled: E1 Ledger
-(R210), built in issue 271 step 2. Then debrief and the other screens, from screens.md's template.
+(R191): every screen takes the ember orders-sheet look as it is next built. The battle HUD uses KEEL (issue 1021,
+RULEBOOK 9.5). Build the debrief and the other screens from screens.md's template.
 
 ### 5. Sound (lighter)
 
@@ -189,11 +190,10 @@ Evening Pick Sheet, Nov 22 (3 picks)
 Answer like: 1=B, 2=Yes
 ```
 
-## Budget and pacing (rewritten Nov 11 2026 evening)
+## Budget and pacing
 
-- Ryan's Fable resets are all used (R180). The Board and Opus workers draw the Claude plan: Opus workers are not capped while
-  Ryan's plan clears the backlog (Ryan, Nov 19; LOOP.md duties item 9); the earlier cap of two followed the five-hour limit
-  hit on Nov 11 with three.
+- No Fable helpers (R180). R449 shifted new builds away from Opus Project helpers to save plan usage. Ryan brought some
+  helpers back for closeout (R463). Read LOOP.md "The seats" for the live assignments and limits.
 - Codex gives about 100 minutes of work per five-hour window; one Codex job per lane; GPU work sized to the job (RULEBOOK 3.4, R293).
 - If a limit is hit, nothing stops: DeepSeek, Muse and Codex keep running the rows that are theirs, and the Board's picks wait
   in LOOP.md.
@@ -206,22 +206,21 @@ Made (his words are in FINDINGS):
 3. The campaign map: the Briefing layout over the real 3D scene, the approach to the star, routes only, fight stops show the
    enemy, regions as scenery (R165, R170, R174, R181). Rocks turn slowly by default (R212: "Nah, I like the rotation of
    asteroids").
-4. The interface look: the ember orders sheet everywhere, lime retired (R176, R177, R191). Battle screen E1 Ledger, Glacier
-   for shield readouts only, 3D shields keep faction colours (R210).
+4. The interface look: the ember orders sheet everywhere, lime retired (R176, R177, R191). The battle screen uses KEEL
+   (issue 1021). Glacier is for shield readouts only, and 3D shields keep faction colours (R210).
 5. Sound scope (R171); the cinematic audit and its build order: flash counter, hits, movement, sound, kill moment (R193).
 6. Movement: smooth, never sudden, feels like space (R189); the main engine does the travelling (R195).
 7. Deaths: blown apart, never sliced (R186); flame only for the 0.70 s cap; kill moment held and slowed (R193); hits pushed
    harder, torpedo 140 px (R208).
 8. Concepts: one style (R197); accepted build references A16, A17, C10, C11, E11, E12 and the station T2 (R201, R204, R206);
-   Sunward (S8 shape), Hegemony (H10 shape) and Glasswrights (G15 shape) go through the Opus build-sheet route (R204, R206).
-9. Builds: build sheet first (R203), the concept guides (R207, R213), Opus builds in Blender (R205), insides comprehensive
+   Sunward (S8 shape), Hegemony (H10 shape) and Glasswrights (G15 shape) use the Blender build-sheet route (R204, R206).
+9. Builds: build sheet first (R203), the concept guides (R207, R213), Blender seats follow RULEBOOK 2.6, insides comprehensive
    (R209, R215), the method binding in the working documents (R214).
 
 Owed, in the order they will arrive:
 1. Hullbreaker build sheets round 2 (A16, A17; issue 532), then the other accepted ships' sheets and Sunward, Hegemony and
    Glasswright sheets by the shape-locked route.
-2. The battle screen built in E1 Ledger (issue 271 step 2), shown before it merges.
-3. Hits pass 2 (issue 538); small-ship deaths (463); sound weight (507).
-4. The rulebook's batches of Ryan's own old calls (issue 492).
-5. Shield look (from a shield options sheet). 6. Backdrop strength for battles (sky sheet). 7. Planet. 8. Trails, beams and
-   flares. 9. The sound listening page. 10. The Sunward and Eclipse fleet sheets.
+2. Hits pass 2 (issue 538); small-ship deaths (463); sound weight (507).
+3. The rulebook's batches of Ryan's own old calls (issue 492).
+4. Shield look (from a shield options sheet). 5. Backdrop strength for battles (sky sheet). 6. Planet. 7. Trails, beams and
+   flares. 8. The sound listening page. 9. The Sunward and Eclipse fleet sheets.
