@@ -2617,35 +2617,13 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 	else:
 		v.add_child(ships)
 
-func _salvage_choices(v: VBoxContainer, wrecks: Array, acts: Array, width: float) -> void:
-	v.add_child(lbl("Choose one wreck", 20, BONE))
-	for i in range(wrecks.size()):
-		var w = wrecks[i]; var y = w["yield"]; var F = C.FACTIONS.get(w.get("fac"))
-		var pp = panel(IRON3, IRON2, 10); var pv = vbox(6); pp.add_child(pv)
-		pv.add_child(rich("[b]" + esc(w["name"]) + "[/b] " + c(esc(C.clsName(C.or_(w.get("cls"), ""))) + ((", " + esc(F["n"])) if F != null else ""), BONE3), 18))
-		var cause := str(w.get("impact", C.CAUSE_WORD.get(w.get("cause"), "destroyed")))
-		if w.get("cause") == "tidal":
-			cause = cause.replace("Hollow Sun", Rules.dead_star_name(C.RUN, true))
-		cause = cause.substr(0, 1).to_upper() + cause.substr(1)
-		var bonus: int = C.wreck_credit_bonus(w.get("cause"))
-		if bonus > 0:
-			pv.add_child(lbl("%s: no module or hull recovered, +%d%% credits." % [cause, bonus], 17, BONE2))
-		else:
-			var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
-			var module_note := " No refit recoverable." if y.get("mod") == null else ""
-			pv.add_child(lbl(cause + by + "." + module_note, 17, BONE2))
-		var g = GridContainer.new(); g.columns = clampi(floori(width / 285.0), 1, 3); g.add_theme_constant_override("h_separation", px(6))
-		if C.jt(y.get("mod")): add(g, choice("Strip wreck for refit", C.modName(y["mod"]) + " to the hold\n" + C.MODULES[y["mod"]]["d"], "takeSalvage", str(i) + ":mod", acts))
-		add(g, choice("Strip wreck for credits", "+" + C.numstr(y["cred"]) + " credits", "takeSalvage", str(i) + ":cred", acts))
-		if C.jt(y.get("tow")):
-			if C.wreck_tow_over_cap(w):
-				pv.add_child(lbl("No command points left to tow this wreck.", 17, BONE3))
-			else:
-				add(g, choice("Tow it home", "Joins your fleet at 35% hull", "takeSalvage", str(i) + ":tow", acts))
-		pv.add_child(g)
-		if C.jt(y.get("mod")):
-			_refit_fit_choices(pv, y["mod"], "fitWreckRefit", str(i) + ":", acts)
-		v.add_child(pp)
+# Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
+const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")
+var _wreck_ledger: Control = null
+func _salvage_choices(v: VBoxContainer, wrecks: Array, acts: Array, _width: float) -> void:
+	_wreck_ledger = WreckLedger.new()
+	v.add_child(_wreck_ledger)
+	_wreck_ledger.build(self, wrecks, acts)
 
 # Every line of a dialog sits on a backing (ui_style.md 3): runs of plain words (labels, rich text, the title) are gathered
 # into one well each, in place; choices, rows of buttons and blocks that already are wells stay as they are.
@@ -2725,6 +2703,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			_confirm_map_jump(); get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "end" and is_instance_valid(debrief):
 		if debrief.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
+	if C.modal_d != null and is_instance_valid(_wreck_ledger) and _wreck_ledger.is_visible_in_tree():
+		if _wreck_ledger.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
 	if C.modal_d != null:
 		var acts = _modal_acts
 		if e.keycode == KEY_ESCAPE:
