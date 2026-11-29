@@ -27,6 +27,16 @@ const MAIN_FAR_MAX := 1.5  # hex radii: the farthest a main piece's middle may r
 class Playback extends "res://scenes/battle/battle.gd":
 	pass
 
+class WarmBoard extends "res://render/board.gd":
+	var made: Array[String] = []
+
+	func _make_hulk(code: String) -> Node3D:
+		made.append(code)
+		var mi := MeshInstance3D.new()
+		mi.mesh = BoxMesh.new()
+		mi.set_meta("hulk_faction", "voidsworn")
+		return mi
+
 var failures := 0
 var shot := ""
 
@@ -250,8 +260,44 @@ func _first_step() -> void:
 	await process_frame
 
 
+func _check_warm_hulk() -> void:
+	var board := WarmBoard.new()
+	root.add_child(board)
+	board.VW = {"units": [{"fac": "voidsworn"}]}
+	board.props = Node3D.new()
+	board.add_child(board.props)
+	var cam := Camera3D.new()
+	board.add_child(cam)
+	await board.warm_wreck_hulks(cam, func() -> bool: return true)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2319
+	var code := board.A4P.pick_hulk(rng.randi(), ["voidsworn"], "voidsworn")
+	if not board._warm_hulks.has(code):
+		_check(false, "load cover parked the Sunward fallback")
+		board.free()
+		return
+	var parked: MeshInstance3D = board._warm_hulks[code]
+	var mesh := parked.mesh
+	_check(not parked.is_visible_in_tree(), "the warmed fallback stays hidden until a death uses it")
+	var c := Vector3(13, 0, -7)
+	var warm_count := board.props.get_child_count()
+	rng.seed = 2319
+	board._hulk(c, rng, "voidsworn")
+	_check(board.made.size() == warm_count and parked.is_visible_in_tree() and parked.mesh == mesh
+			and board.props.get_child_count() == warm_count,
+		"the fallback uses the same node and mesh the cover warmed")
+	var after_draws := rng.state
+	rng.seed = 2319
+	board._hulk(c, rng, "voidsworn")
+	var cold := board.props.get_child(warm_count) as Node3D
+	_check(cold != null and parked.transform.is_equal_approx(cold.transform) and rng.state == after_draws,
+		"warming preserves the cold hulk's pose, scale and random sequence")
+	board.free()
+
+
 func _run() -> void:
 	LOOK.set_look("cine", false)
+	await _check_warm_hulk()
 	await _first_step()
 	for quality in ["low", "max"]:
 		await _play(quality)

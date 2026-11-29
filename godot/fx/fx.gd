@@ -2483,12 +2483,14 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	if not compat:
 		mats.append(mat(SH.SPRITE, 1, "#define SOFT\n"))
+	var death_cards := {}
 	for band in ["small", "cruiser", "capital"]:
 		for kind in ["flash", "vent", "cool"]:
 			var baked := DEATH.flipbook_material(self, kind, band)
 			baked.set_shader_parameter("born", now)
 			baked.set_shader_parameter("intensity", 0.01)
 			mats.append(baked)
+			death_cards[baked] = true
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2522,6 +2524,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			production.set_shader_parameter("born", now)
 			production.set_shader_parameter("intensity", 0.01)
 			mats.append(production)
+			if rel.begins_with("death/"):
+				death_cards[production] = true
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2534,6 +2538,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_shaders["warm:" + str(mats[i].shader.code.hash())] = mats[i].shader
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
+		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
+		if death_cards.has(mats[i]):
+			mi.mesh = pictures().quad
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
 		mi.position = Vector3((i % 4 - 1.5) * 2.5, (i / 4 - 1.0) * 2.5, 0) * unit
 		tmp.add_child(mi)
@@ -2587,7 +2595,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	for sid in ships.keys():
 		if not ships.has(sid):
 			continue
-		hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+		var ship: SHIP = ships[sid]
+		hk = _warm_hull_meshes(tmp, ship, seen, hk)
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)

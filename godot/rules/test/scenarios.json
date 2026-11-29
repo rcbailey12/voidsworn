@@ -1657,7 +1657,7 @@
   "encounterCurve": 1,
   "note": "First teaching fight: generated Hegemony fleet, open edge feature even with two ships, no arrival even at war.",
   "shape": "open",
-  "dep": "line",
+  "dep": "close_line",
   "kind": "battle",
   "rounds": 12,
   "bot": "full",

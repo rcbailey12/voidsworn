@@ -39,6 +39,33 @@ func check(ok: bool, label: String) -> void:
 func _init() -> void:
 	_run.call_deferred()
 
+func _check_first_battle_gap() -> void:
+	var c := Campaign.new()
+	var api := API.new()
+	var tables_ok := c.load_tables() == "" and api.load_rules() == ""
+	check(tables_ok, "C16 campaign and rules tables load")
+	if not tables_ok: return
+	c.battle_mode = "external"
+	c.battle_setup = func(run, cfg):
+		api.new_battle(run, cfg)
+		return api.R.B
+	for seed in [7, 121, 47047]:
+		c.RUN = null
+		c.SAVED_RUN = null
+		c.META = c.defaultMeta()
+		c.rng.rnd_seed(seed)
+		c.set_teaching_tips(true)
+		c.newRun("vex", "voidsworn")
+		c.ACT_enterNode(c.RUN.map.cols[0][0].id)
+		var started: bool = c.B != null and api.halted == "" and c.B.cfg.get("teachingBattle") == 1
+		check(started, "C16 seed %d starts the first teaching battle" % seed)
+		if not started: continue
+		var gap := INF
+		for player in api.R.caps("player"):
+			for enemy in api.R.caps("enemy"):
+				gap = minf(gap, api.R.hdist(player, enemy))
+		check(gap >= 6.0 and gap <= 8.0, "C16 seed %d starts the fleets about 7 hexes apart (got %s)" % [seed, gap])
+
 func _run() -> void:
 	# This test must never touch the player's profile.
 	var data := ProjectSettings.globalize_path("user://").replace("\\", "/")
@@ -54,6 +81,7 @@ func _run() -> void:
 			and profile.get_file() == "profile" and data.begins_with(profile + "/")
 	if not safe:
 		printerr("Refusing to test outside an isolated onboarding profile: " + data); quit(2); return
+	_check_first_battle_gap()
 	var opts_fixture := '{ "tips": { "start": true, "turns": true }, "speed": 0.45 }'
 	var fixture := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
 	fixture.store_string(opts_fixture)
