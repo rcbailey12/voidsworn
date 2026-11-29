@@ -3740,6 +3740,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		B["mirrorQ"].append({"t": t, "att": att, "hull": hull})
 		if _volleyDepth == 0: settleMirror()
 	var hit_event := {"t": "hit", "unit": _uid(att), "target": t["id"], "quad": quad, "section": t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad], "shield": JSM.jsround(absorbed * ion), "hull": hull, "crit": crit}
+	if not combat_hit.is_empty():
+		hit_event["hit_stamp"] = combat_hit["timestamp"]   # presentation joins the fatal record to this exact shot
 	if absorbed > 0 and t["shMax"] > 0:
 		# Presentation reads this shot's remaining pool, including routing losses and any immediate refill.
 		hit_event["shieldFraction"] = float(t["shp"]) / float(t["shMax"])
@@ -4723,6 +4725,11 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		if p != null and jt(p.get("fx")) and jt(p["fx"].get("feast")):
 			p["spare"] = z0(p.get("spare")) + 1; var h = JSM.jsround(p["maxHp"] * p["fx"]["feast"]); p["hp"] = min(p["maxHp"], p["hp"] + h); boonFx(p, "h_feast", "+" + ns(h) + " hull, +1 wing", -30)
 	var death_event := {"t": "death", "unit": t["id"], "cause": t.get("killCause") if t.get("killCause") != null else "blast", "by": _uid(by)}
+	# Presentation only. Ticks and things like rams have no killing weapon from the weapon table.
+	var weapon: String = fatal.get("weapon_id", "")
+	death_event["weapon"] = weapon if by != null and WPN.has(weapon) else ""
+	if not fatal.is_empty():
+		death_event["hit_stamp"] = fatal["timestamp"]
 	if pd_craft: death_event["pd_craft"] = true   # visual cue only, after Last Stand and other death guards
 	emit(death_event); hook("death", t)
 	var tail = func():
