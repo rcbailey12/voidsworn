@@ -3308,7 +3308,7 @@ func _wfam(u: Dictionary, w: Dictionary) -> String:
 	if k == "gauss":
 		return "rail"
 	if k == "bio":
-		return "spine" if wid == "bioplasma" else "glob"
+		return "spine" if wid == "bioplasma" or (faction == "chorus" and wid == "tendril") else "glob"
 	return {"voidsworn": "las", "hegemony": "plasma", "corsair": "tracer", "chorus": "spine", "ithar": "needle", "deathless": "rail"}.get(faction, "shell")
 
 
@@ -3574,7 +3574,10 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			if wid == "gauss" and fire0 >= 0.0:
 				sfx.gauss_charge(from, fire0, _at_fx)   # issue 1752: once per volley, ending on the first shot
 			for i in mini(fires.size(), n):
-				sfx.gun(str(e["kind"]), fam == "sq", style, from, float(fires[i]), fac, wid)
+				if fac == "chorus" and wid == "tendril":
+					_at_fx(float(fires[i]), func() -> void: sfx.gun("bio", false, style, from, 0.0, fac, wid))
+				else:
+					sfx.gun(str(e["kind"]), fam == "sq", style, from, float(fires[i]), fac, wid)
 		var imp: Array = r.get("impacts", [])
 		var tfac := str(VU.get(t_id, {}).get("fac", ""))
 		# issue 1211: the fx gives one arrival per SHOT (misses too); each hit lands on its own shot's arrival, on the
@@ -3586,10 +3589,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var kk := k
 			_at_fx(at, func() -> void:
 				_land_hit(t_id, h, kk, land)
-				if float(h["shield"]) > 0 and float(h["hull"]) <= 0:
-					sfx.shield(_pos(t_id), false, tfac)
-				else:
-					sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx, fac))
+				var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0
+				sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx, fac, wid, shield_only))
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
 		sfx.lance(fam == "ion", fac, from, -1.0, Callable(), [], wid)
@@ -3620,7 +3621,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			fx.bolt(from + off, to, col, 0.24 * sp, dl, 1.1 if fam != "rail" else 1.5, not shots[i])
 			sfx.gun(str(e["kind"]), fam == "sq", style, from, dl, fac, wid)
 			if shots[i] and hi < hits.size():
-				_schedule_impact(t_id, hits[hi], dl + 0.24 * sp, L, shield_col, fam, hi, land, fac)
+				_schedule_impact(t_id, hits[hi], dl + 0.24 * sp, L, shield_col, fam, hi, land, fac, wid)
 				hi += 1
 	var hold := total * sp
 	var capture_at := 0.0
@@ -3888,7 +3889,7 @@ func _aim_off(land: Dictionary) -> void:
 
 
 
-func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}, afac := "") -> void:
+func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}, afac := "", wid := "") -> void:
 	var tfac := str(VU.get(t_id, {}).get("fac", ""))
 	get_tree().create_timer(maxf(delay, 0.001)).timeout.connect(func() -> void:
 		if land.is_empty():
@@ -3902,13 +3903,13 @@ func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: C
 		if float(h["shield"]) > 0 and float(h["hull"]) <= 0:
 			fx.shield(sv, L, int(h["quad"]), shield_col)
 			_flash(p, 4.0 + L * 0.25, shield_col, 0.25, 0.0, false)
-			sfx.shield(p, false, tfac)
+			sfx.impact(fam, tfac, p, false, _at_fx, afac, wid, true)
 		else:
 			_flash(p, 5.0 + L * 0.3 + (8.0 if fam == "torp" else 0.0), Color(1.0, 0.62, 0.3), 0.3)
 			if fam == "torp":
 				sfx.boom(0.8, p)
 			else:
-				sfx.impact(fam, tfac, p, bool(h["crit"]), _at_fx, afac))
+				sfx.impact(fam, tfac, p, bool(h["crit"]), _at_fx, afac, wid))
 
 
 func _apply_hit(h: Dictionary, show_regen_lock := true) -> void:

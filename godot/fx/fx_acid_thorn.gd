@@ -29,6 +29,7 @@ const SCALE := 0.75      # the body against the munition frame (2.3 long). Ryan,
 #                          torpedoes. It looks gigantic": a thorn is smaller than a torpedo (torpedoes draw at 1.0 of the frame)
 const TIP := 1.15        # the point's distance from the body's origin, in the munition frame
 const MISS_FADE := 0.6
+const CRUMBLE_DELAY := 1.15  # after contact, on the effect clock
 
 
 static func _body(fx, k: float) -> Node3D:
@@ -94,6 +95,11 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var shield := bool(tg.get("shield", false))
+	# The body breaks at contact. The loose bone's crumble is a later sound, once per landed thorn.
+	fx.later(T + CRUMBLE_DELAY, func play_crumble() -> void:
+		var sx = fx.sound()
+		if sx != null:
+			sx.play("hit_thorn_crumble", {"pos": p}))
 	var FXW = _fxw()
 	# Keep the hull's strike palette from PR 1904. The shield gets a smaller bone-coloured pop.
 	var tint: Color = BONE.lerp(col, 0.3) if shield else FXW._impact_color(
