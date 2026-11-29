@@ -638,6 +638,7 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 	for i in count:
 		var b: RigidBody3D
 		if pool.size() < DEBRIS_CAP:
+			var body_start := Time.get_ticks_usec()
 			b = RigidBody3D.new()
 			b.gravity_scale = 0.0
 			b.axis_lock_linear_y = true
@@ -656,13 +657,18 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 			cs.name = "shape"
 			cs.shape = st["debris_shapes"][sc][vi]
 			b.add_child(cs)
+			fx.pend("debris:body_create", body_start)
+			var mesh_start := Time.get_ticks_usec()
 			var mi = MeshInstance3D.new()
 			mi.name = "mesh"
 			mi.mesh = st["debris_meshes"][sc][vi]
 			mi.material_override = st["debris_mat"]
 			b.add_child(mi)
+			fx.pend("debris:mesh_bind", mesh_start)
 			b.set_meta("debris_sc", sc)
+			var install_start := Time.get_ticks_usec()
 			fx.phys_root.add_child(b)
+			fx.pend("debris:tree_install", install_start)
 			b.sleeping_state_changed.connect(_remember_woken_plate.bind(fx, b))
 			pool.append(b)
 		else:
@@ -1809,8 +1815,20 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 		if s.faction in ["deathless", "corsair"]:
 			paint = BREACH.wound_col(s.fac.get("wound", {}), "scorch_col", paint)
 		pc["scorch_tint"] = paint
-		meshes.append(_piece_materials(geo[i], pc, false, fx) if i < geo.size() else _piece_mesh(pc, false, fx))
-		if pc.has("hull"): pc["shape"] = safe_convex(pc["hull"])
+		var mesh: ArrayMesh
+		if i < geo.size():
+			mesh = geo[i]
+		else:
+			var upload_start := Time.get_ticks_usec()
+			mesh = _piece_geometry(pc)
+			fx.pend("piece_mesh_upload", upload_start)
+		var material_start := Time.get_ticks_usec()
+		meshes.append(_piece_materials(mesh, pc, false, fx))
+		fx.pend("piece_materials", material_start)
+		if pc.has("hull"):
+			var shape_start := Time.get_ticks_usec()
+			pc["shape"] = safe_convex(pc["hull"])
+			fx.pend("piece_shape", shape_start)
 		if Time.get_ticks_usec() >= deadline: break
 	job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
 	fx.pend("piece_meshes", t0)
@@ -3222,6 +3240,7 @@ static func _update_dying(fx, s) -> void:
 static var cold_cut_wall := 5.0   # a tuning value; fx/test/kill_slowmo_check.gd lowers it to test the pop
 
 static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: float) -> void:
+	var t0 := Time.get_ticks_usec()
 	if not is_instance_valid(s.root) or fx.ships.get(s.id) != s:
 		fx.resolve_death_core(s, false)
 		return
@@ -3232,10 +3251,12 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	var prev: Dictionary = s.get_meta("cut_prev", {})
 	var prev_ready: bool = s.cut_matches_damage(prev) and prev.get("built", false)
 	if worker_done and s.cut_matches_damage(job) and job.get("built", false):
+		fx.pend("split:collect_cut", t0)
 		_break_up(fx, s, cause, tint, job)
 		return
 	if not worker_done and prev_ready:
 		fx.discard_ship_cut(s)
+		fx.pend("split:collect_cut", t0)
 		_break_up(fx, s, cause, tint, prev)
 		return
 	if not job.is_empty() or s.damage_pending():
@@ -3248,6 +3269,7 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			fx.later(minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step, func l_break_up() -> void: _break_up_when_ready(fx, s, cause, tint, deadline))
 			return
 	fx.discard_ship_cut(s)
+	fx.pend("split:collect_cut", t0)
 	_break_up(fx, s, cause, tint, prev if prev_ready else {})
 
 
@@ -4097,7 +4119,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	n_main = mini(n_main, pieces.size())
 	var xf: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY) if s.death_big else _small_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	center = xf * h.c
+	var hide_start := Time.get_ticks_usec()
 	_hide_ship(s)
+	fx.pend("split:hide_hull", hide_start)
 	var R: float = h.L * 0.16
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	if int(s.get_meta("death_arch", -1)) == BEATS.ARCH_TORCH and s.has_meta("death_start"):
@@ -4146,7 +4170,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if (pc["surfs"] as Array).is_empty():
 			continue
 		var am: ArrayMesh = meshes[i]
+		var stamp_start := Time.get_ticks_usec()
 		_restamp_interiors(fx, am, pc)   # built ahead: the wreck look starts at the death (PR 1902)
+		fx.pend("split:restamp_interiors", stamp_start)
 		var cen: Vector3 = pc["cen"] if pc.has("cen") else Vector3.ZERO
 		if not pc.has("cen"):
 			for p in (pc["pts"] as PackedVector3Array):
@@ -4154,6 +4180,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			cen /= maxf((pc["pts"] as PackedVector3Array).size(), 1)
 		var node: Node3D
 		var is_main = i == main_i
+		var node_start := Time.get_ticks_usec()
 		if phys:
 			fx.wake_physics()
 			var rb = RigidBody3D.new()
@@ -4187,6 +4214,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		node.name = "fx_wreck_%s_%d" % [s.id, i]
 		fx.phys_root.add_child(node)
 		node.global_transform = Transform3D(xf.basis, xf * cen)
+		fx.pend("split:body_install" if phys else "split:node_install", node_start)
 		node.set_meta("piece_cen", cen)
 		node.set_meta("piece_i", i)   # issue 1236 round 4: the plan's piece, whatever pieces were skipped (audit)
 		if float(pc.get("reach", -1.0)) >= 0.0: node.set_meta("reach_pre", float(pc["reach"]))   # issue 1395, _measure_reach
@@ -4206,10 +4234,12 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			pc["split_at"] = (seeds[seam] + seeds[seam + 1]) * 0.5
 			pc["split_axis"] = (seeds[seam + 1] - seeds[seam]).normalized()
 			pc["split_width"] = h.L * 0.04
+		var mesh_start := Time.get_ticks_usec()
 		var mi = MeshInstance3D.new()
 		mi.mesh = am
 		mi.position = -cen
 		node.add_child(mi)
+		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
 		var piece_mats: Array = []
 		if pc.has("cap_mat"):
@@ -4339,9 +4369,11 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if pieces.is_empty():
 			_spawn_ship_debris(fx, s, center, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0)
 		return
+	var flash_start := Time.get_ticks_usec()
 	_core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, xf)
 	if boom_style(s) == "shatter": _glitter(fx, s, flash_site, h.L * 0.6)
 	if not dstyle(s).is_empty(): _fac_pop(fx, s, flash_site, h.L)
+	fx.pend("split:pop", flash_start)
 	fx.resolve_death_core(s, true)
 	# The pop is light first, then a short body. The 384 px cells cover both small rows without a rebake.
 	var body_px := 218.0 if s.death_tier == "destroyer" else 180.0
@@ -4364,22 +4396,28 @@ static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array
 		var pc: Dictionary = pieces[i]
 		if (pc["surfs"] as Array).is_empty(): continue
 		var am: ArrayMesh = meshes[i]
+		var stamp_start := Time.get_ticks_usec()
 		_restamp_interiors(fx, am, pc)   # built ahead: the wreck look starts at the death (PR 1902)
+		fx.pend("split:restamp_interiors", stamp_start)
 		var cen: Vector3 = pc["cen"] if pc.has("cen") else Vector3.ZERO
+		var node_start := Time.get_ticks_usec()
 		var node := Node3D.new()
 		node.name = "fx_wreck_frag_%s_%d" % [s.id, i]
 		fx.phys_root.add_child(node)
 		node.global_transform = Transform3D(xf.basis, xf * cen)
+		fx.pend("split:node_install", node_start)
 		node.set_meta("piece_cen", cen)
 		node.set_meta("chip", i >= n_main + int(job.get("plan", {}).get("bite", {}).get("subs", PackedVector3Array()).size()))
 		var chips_d: Dictionary = job.get("plan", {}).get("chips", {})
 		if bool(node.get_meta("chip")) and not chips_d.is_empty():
 			node.set_meta("chip_break", (i - int(chips_d["first"])) / maxi(int(chips_d["per"]), 1))
+		var mesh_start := Time.get_ticks_usec()
 		var mi := MeshInstance3D.new()
 		mi.mesh = am
 		mi.position = -cen
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
+		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
 		if pc.has("cap_mat"):
 			var cm := pc["cap_mat"] as ShaderMaterial
