@@ -136,9 +136,17 @@ func _power() -> void:
 	var shell_before: Material = hull.meshes[0].get_active_material(0)
 	var pauses := fx._pauses.size()
 	_impact(shield, "torp", 3, 20, 0)
+	_check(shield._marks.is_empty(), "a shield-absorbed hit leaves no permanent mark")
 	_check(fx._pauses.size() == pauses and not shield._show_rcs and shield._stutter_until < fx.now
 		and shield._power_dip == 0.0, "absorbed torpedo has no hit pause, jets, stutter or brownout")
 	_impact(hull, "torp", 3, 0, 20)
+	_check(not hull._marks.is_empty(), "a damaging hit still leaves a permanent mark")
+	var zero := _ship("zero_damage", "hegemony")
+	_impact(zero, "torp", 3, 0, 0)
+	_check(zero._marks.is_empty(), "a zero-damage hull contact leaves no permanent mark")
+	var no_mesh := _ship("shield_without_mesh", "hegemony")
+	_impact(no_mesh, "torp", 3, 20, 0)
+	_check(no_mesh._marks.is_empty(), "a shield-only damage event leaves no mark even without a shield mesh")
 	_check(is_equal_approx(shield._kick_p.length(), hull._kick_p.length() * 0.12), "the shield absorbs 88% of torpedo impulse")
 	_check(hull._stutter_until > fx.now and hull._power_dip >= 0.40, "torpedo hull damage stutters the engine and dims deck lights")
 	# R412 rule 4 (Neon on PR 1699): a shield block is quiet: an absorbed ion, lance or crit neither stutters the engine

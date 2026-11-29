@@ -32,6 +32,9 @@ func _run() -> void:
 		_check(t["W"]["tendril"]["n"] == "Acid Thorns", "%s: W.tendril is named Acid Thorns (got '%s')" % [path, t["W"]["tendril"]["n"]])
 		_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Acid Thorns", "%s: the Chorus name for tendril is Acid Thorns (got '%s')" % [path, t["FAC_WNAMES"]["chorus"]["tendril"]])
 		_check(not FileAccess.get_file_as_string(path).contains("\"Boarding tendrils\""), "%s has no weapon named Boarding tendrils left" % path)
+		var stinger: String = t["HULL_VARIANTS"]["b_spitter_s"]["d"]
+		_check(stinger.contains("Acid Thorns") and not stinger.contains("boarding tendrils"),
+			"%s: the Spitter stinger description names Acid Thorns" % path)
 	# the numbers did not move
 	var w: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))["tables"]["W"]["tendril"]
 	_check(w["shots"] == 2 and w["dmg"] == 11 and w["r"] == 1 and w["opt"] == 1 and w["acc"] == 85 and w["crit"] == 12 and w["k"] == "bio",

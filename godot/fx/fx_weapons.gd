@@ -2575,9 +2575,8 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 			_shield_impact(fx, lk, w, Tg, th, T - 0.02, dir, k, sustain, false, true, false, false, col, fraction)
 		else:
 			Tg.shield_hit(fx, th["local"], T - 0.02, 0.5, 8.0 * k, 0.4, fraction)
-	# every weapon leaves its own mark in the hull itself (R43; fx_breach.marks_for): burn-throughs, craters, punctures,
-	# blast holes, pockmarks, acid pits, electrical burns
-	if Tg != null and tg.has("lp"):
+	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
+	if hull_damage and Tg != null and tg.has("lp"):
 		var ld: Vector3 = (Tg.xf().basis.inverse() * dir).normalized()
 		var lp0: Vector3 = tg["lp"]
 		var ln0: Vector3 = tg["ln"]

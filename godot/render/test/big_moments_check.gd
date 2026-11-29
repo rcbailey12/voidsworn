@@ -221,6 +221,7 @@ func _cut_in_checks() -> void:
 		ship.set_process(false)
 		battle.views[id] = ship
 	battle.cam.snap()
+	_check_impact_fallbacks(battle)
 	for kind in ["lance", "torp"]:
 		battle._cine_frame("att", "tgt", kind)
 		battle.cam.snap()
@@ -269,3 +270,27 @@ func _cut_in_checks() -> void:
 		battle._board_release = false
 	battle.queue_free()
 	await process_frame
+
+
+func _check_impact_fallbacks(battle) -> void:
+	var cam: Camera3D = battle.cam
+	var victim: SHIP = battle.views["tgt"]
+	var target := victim.visual_position()
+	var board_pose: Dictionary = cam.cut_pose()
+	var preferred: Dictionary = cam.impact_cut(target, victim.L, victim.L >= 20.0, [], false)
+	var a: float = preferred["a"]
+	var b: float = preferred["b"]
+	var eye := target + Vector3(cos(a) * sin(b), cos(b), -sin(a) * sin(b)) * float(preferred["r"])
+	var blocker := SHIP.new()
+	blocker.position = eye.lerp(target, 0.45)
+	blocker.L = 10.0
+	battle.add_child(blocker)
+	battle.views["blocker"] = blocker
+	for kind in ["kill", "nova"]:
+		battle._cine_frame("att", "tgt", kind)
+		_check(not is_equal_approx(cam.a, a), "%s shot cut avoids a hull in its preferred quarter" % kind)
+		battle._cine_release()
+		cam.enter_cut(board_pose)
+		cam.snap()
+	battle.views.erase("blocker")
+	blocker.free()

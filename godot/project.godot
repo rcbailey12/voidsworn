@@ -67,6 +67,22 @@ cam_fwd={
 "type": "vec3",
 "value": Vector3(0, 0, -1)
 }
+scene_t={
+"type": "float",
+"value": 0.0
+}
+fx_gain={
+"type": "float",
+"value": 0.5556
+}
+fx_calm={
+"type": "float",
+"value": 0.0
+}
+fx_px={
+"type": "float",
+"value": 1.0
+}
 
 [importer_defaults]
 

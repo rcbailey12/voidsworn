@@ -127,6 +127,55 @@ func _case(label: String, seed: int, fac: String, want: String, ambush := false)
 		_check(str(D.B["cfg"].get("kind")) == kind and str(D.RUN.get("curNode")) == node and str(api.view()["units"].map(func(u): return [u["id"], u["hp"], u["q"], u["r"]])) == units,
 			"%s: the same fight (%s at %s, every ship where it was)" % [label, kind, node])
 
+func _check_recovery_messages(path: String, saved_text: String) -> void:
+	var reasons := {
+		"no battle scene": "battle scene",
+		"the save belongs to another run": "another run",
+		"the run has already reached its reward": "already reached its reward",
+		"rules: bad table": "battle rules",
+		"rules tables are broken: bad table": "battle rules",
+		"rules not loaded": "battle rules",
+		"empty snapshot": "empty",
+		"snapshot does not unpack": "could not be read",
+		"snapshot has the wrong shape": "wrong format",
+		"the snapshot has the wrong shape": "wrong format",
+		"snapshot container 3 is damaged": "damaged",
+		"restore failed": "could not restore",
+	}
+	for reason: String in reasons:
+		var D = _fresh(path, false)
+		D.load_save_text(saved_text)
+		D.toasts.clear()
+		if reason == "no battle scene":
+			D.battle_restore = Callable()
+		elif reason == "the save belongs to another run":
+			D.saved_battle["t0"] = "other run"
+		elif reason == "the run has already reached its reward":
+			D.SAVED_RUN["reward"] = {}
+		elif reason == "restore failed":
+			D.battle_restore = func(_sb): return null
+		else:
+			D.battle_restore = func(_sb): return {"error": reason}
+		_check(not D._resume_saved_battle() and D.saved_battle == null and D.toasts.size() == 1
+			and D.toasts[0].to_lower().contains(reasons[reason]), "%s: rejected round save explains why" % reason)
+
+	var backup: Dictionary = JSON.parse_string(saved_text)
+	backup["meta"]["updated"] = 1700000000000
+	var f := FileAccess.open(path + ".bak", FileAccess.WRITE)
+	f.store_string(JSON.stringify(backup)); f.close()
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("damaged"); f.close()
+	var D = _fresh(path, false)
+	D.persist_load()
+	_check(D.saved_battle != null and D.toasts.size() == 1
+		and D.toasts[0] == "Your last save was damaged; loaded the backup from 2023-11-14 22:13:20 UTC.",
+		"a damaged disk save loads the backup and reports its time once")
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(saved_text); f.close()
+	D = _fresh(path, false)
+	D.persist_load()
+	_check(D.saved_battle != null and D.toasts.is_empty(), "a healthy primary wins without a backup notice")
+
 func _init() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case("battle", 11, "voidsworn", "battle")
@@ -154,6 +203,7 @@ func _init() -> void:
 	var D = _cold(path)
 	_check(D.page.get("kind") == "map" and D.RUN != null and D.RUN.get("curNode") == null and D.saved_battle == null and _acts(D, "enterNode").size() > 0,
 		"other rules: Continue opens the map checkpoint, the stop can be entered again (page %s)" % str(D.page.get("kind")))
+	_check_recovery_messages(path, txt)
 	path = DIR.path_join("never_written.json")
 	target = _map_save(path, 15, "hegemony", "battle", false)
 	C = _cold(path); C.act("enterNode", target); _play_to(C, 2)

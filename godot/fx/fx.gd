@@ -315,7 +315,6 @@ const LOAD_CUT_LIMIT := 8
 
 static func register_globals() -> void:
 	_globals_added = true
-	SH.ensure_globals()
 
 
 func _ready() -> void:

@@ -2220,7 +2220,6 @@ static func _rcs_jet_mat(kind: int) -> ShaderMaterial:
 
 # Issue 2042: shared directional RCS cone-jet builder (hot core, soft wash, quick fade) tinted from faction_looks.json.
 static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
-	SH.ensure_globals()
 	var pal: Dictionary = THRUST.palette(fac_id)
 	var core: Color = pal["core"]
 	var wash: Color = pal["wash"]

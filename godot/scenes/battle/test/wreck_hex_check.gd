@@ -297,9 +297,50 @@ func _check_warm_hulk() -> void:
 
 func _run() -> void:
 	LOOK.set_look("cine", false)
+	_check_shader_globals()
+	_check_wreck_cap()
 	await _check_warm_hulk()
 	await _first_step()
 	for quality in ["low", "max"]:
 		await _play(quality)
 	print("WRECK_HEX failures=%d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _check_shader_globals() -> void:
+	var defaults := {"scene_t": 0.0, "fx_gain": 0.5556, "fx_calm": 0.0, "fx_px": 1.0}
+	for name: String in defaults:
+		var setting: Dictionary = ProjectSettings.get_setting("shader_globals/" + name, {})
+		_check(setting.get("type") == "float" and setting.get("value") == defaults[name],
+			"FX shader global %s is declared before battle load" % name)
+
+
+func _check_wreck_cap() -> void:
+	var fx := preload("res://fx/fx.gd").new()
+	var wrecks := []
+	var anchors := {}
+	var blockers: Array[Node3D] = []
+	for i in 25:
+		var id := "blocking_%d" % i
+		var piece := Node3D.new()
+		root.add_child(piece)
+		blockers.append(piece)
+		wrecks.append({"id": id, "nodes": [piece], "lights": []})
+		anchors[id] = {}
+	fx.dstate = {"wrecks": wrecks, "anchors": anchors}
+	DEATH._cap_wrecks(fx)
+	_check(wrecks.size() == 25 and not blockers[0].is_queued_for_deletion(),
+		"the cap keeps all 25 blocking wrecks")
+	for id in ["old_debris", "new_debris"]:
+		wrecks.append({"id": id, "nodes": [], "lights": []})
+	anchors.erase("blocking_6")
+	anchors.erase("blocking_10")
+	anchors.erase("blocking_12")
+	DEATH._cap_wrecks(fx)
+	var ids: Array = wrecks.map(func(w: Dictionary) -> String: return w["id"])
+	_check(ids.size() == 24 and not "blocking_6" in ids and not "blocking_10" in ids
+		and not "blocking_12" in ids and "old_debris" in ids and "new_debris" in ids,
+		"the cap evicts the oldest non-blockers first")
+	for piece in blockers:
+		piece.free()
+	fx.free()
