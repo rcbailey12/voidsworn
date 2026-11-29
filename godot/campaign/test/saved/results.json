@@ -153,8 +153,8 @@
    "archive": "c30.jsonl.br"
   },
   "nem.txt": {
-   "sha256": "36efd2308bfa6be099ad5f03acdac08e342e86fc0463ee693cc1b969acf0c0cd",
-   "bytes": 102553,
+   "sha256": "60a7306defa52e8e186c52aec40fc24477d95eae9f8f6cab70b2b80b2afdefb8",
+   "bytes": 102518,
    "archive": "nem.txt.br"
   }
  }

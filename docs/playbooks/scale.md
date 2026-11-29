@@ -93,7 +93,7 @@ How today's values are read (the check reads the same constants):
 - Asteroid: `BLOCKER_SCALE_MAX * rock long axis`; the rock library's longest axis is 2.0 (godot/world/world.gd,
   godot/world/rocks/rocks.json).
 - Debris: `DEBRIS_ROCK_MAX * rock long axis` (godot/world/world_living.gd).
-- Planet: `2 * (PLANET_R_DEFAULT * PLANET_EDGE_K * HEX_S + HEX_S / 2)`, the battle.js planetEdge rule
+- Planet: `2 * (PLANET_R_DEFAULT * PLANET_EDGE_K * HEX_S + HEX_S / 2)`, the planet-edge formula in `godot/render/board.gd`
   (godot/render/board.gd).
 - Wreck: `HULK_SCALE` (godot/render/board.gd).
 - Death flash: `CORE_FLASH_PX[band] * STAGING_UNITS_PER_PIXEL`; the band is the class's death tier

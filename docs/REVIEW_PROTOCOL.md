@@ -1,4 +1,4 @@
-# Review protocol for outside AI agents (Argon, Gemini, ChatGPT, others)
+# Review protocol for outside AI agents
 
 Outside reviews keep coming back half-read or made up. These rules are mandatory. A review that skips them gets thrown out.
 
@@ -11,7 +11,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 
 ## 2. Stay in scope
 - Answer only the question you were given, on only the files named. No general advice ("consider adding tests").
-- Max 10 findings, most important first. Fewer good findings beat many weak ones.
+- Put the most important verified findings first. Leave out weak or out-of-scope findings.
 
 ## 3. Evidence for every claim
 - Each finding: file, line number, and an exact quote (under 20 words) copied from the file.

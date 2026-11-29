@@ -464,11 +464,12 @@ func _clear() -> void:
 
 # One ship as the battle draws it (G2's ShipView, added to G4's effects as the battle does), or null when it is a block.
 func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code := "", cut_on_arrival := false,
-		squad_tpl := ""):
+		squad_tpl := "", flagship := false):
 	var sv = SV.new()
 	sv.name = "ship_" + id
+	sv.calm = fx.reduce_motion
 	world.add_child(sv)
-	var u := {"id": id, "fac": fac, "cls": cls, "facing": facing, "hp": 100, "maxHp": 100, "size": 1.0}
+	var u := {"id": id, "fac": fac, "cls": cls, "facing": facing, "hp": 100, "maxHp": 100, "size": 1.0, "flagship": flagship}
 	if cls == "Squadron":
 		u["tpl"] = squad_tpl if squad_tpl != "" else ("spore" if fac == "chorus" else "fighter")
 	if code != "":
@@ -483,7 +484,7 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 	if sv.squad_kind.is_empty() and _is_block(sv) and not args.has("allow-blocks"):
 		_placeholder("%s %s drew a block (code %s)" % [fac, cls, str(sv.code)])
 		return null
-	var info := {"faction": fac, "cls": cls, "size": 1.0, "squadron": cls == "Squadron", "flagship": false, "code": sv.code,
+	var info := {"faction": fac, "cls": cls, "size": 1.0, "squadron": cls == "Squadron", "flagship": flagship, "code": sv.code,
 		"cut_on_arrival": cut_on_arrival}
 	if not sv.a4:
 		info["meshes"] = sv.meshes
@@ -817,6 +818,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	if opts is Dictionary:
 		for k in opts:
 			fx.set(str(k), opts[k])
+	fx.reduce_flashing = bool(row.get("reduce_flashing", fx.reduce_flashing))
+	fx.reduce_motion = bool(row.get("reduce_motion", fx.reduce_motion))
 	_cam(Vector3.ZERO, r)
 	if not headless:
 		await fx.warmup(cam)
@@ -834,9 +837,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	# Only the target of a death row can die. Hull and shader warm-up still runs for every ship.
 	var fatal := str(row.get("fatal", ""))
 	T = _ship("T", str(tgt[0]), str(tgt[1]), Vector3(float(tat[0]), 0, float(tat[1])), int(row.get("tgt_facing", 2)), "",
-		row.get("do") == "death" or fatal != "", str(row.get("tgt_tpl", "")))
+		row.get("do") == "death" or fatal != "", str(row.get("tgt_tpl", "")), bool(row.get("tgt_flagship", false)))
 	if T == null:
 		return false
+	var settings := {"tgt_flagship": fx.ship("T").flagship, "reduce_flashing": fx.reduce_flashing, "reduce_motion": fx.reduce_motion}
 	if row.has("shield_left"):
 		var sh := int(row["shield_left"])
 		var unit := _unit(1.0, sh)
@@ -1259,7 +1263,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			return _fail_moment(id, r, "clip row failed: %d of %d frames taken; bad: %s" % [ci, total, ", ".join(clip_bad)])
 		# Artoo on PR 2230: a headless row wrote no frames, so it is simulation-only and links no file.
 		report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/%s__c%d/" % [id, int(r)],
-			"cells": cells, "impacts": impacts, "clip": true, "sim_only": headless})
+			"cells": cells, "impacts": impacts, "clip": true, "sim_only": headless, "settings": settings})
 		if row.has("breakup_force"):
 			report["stills"][-1]["death_breakup"] = death_breakup
 			report["stills"][-1]["death_hit"] = death_hit
@@ -1274,7 +1278,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		if strict and (saved != OK or not FileAccess.file_exists(d.path_join(name))):
 			return _fail_moment(id, r, "strict row failed: %s (save error %d)" % [name, saved])
 	report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/" + name, "cells": cells,
-		"impacts": impacts, "code": tcode, "attacker_code": acode, "sim_only": headless})
+		"impacts": impacts, "code": tcode, "attacker_code": acode, "sim_only": headless, "settings": settings})
 	if not _wound.is_empty():
 		report["stills"][-1]["wound"] = _wound.duplicate()
 	_log("%s at %d: %d cells" % [id, int(r), ci])

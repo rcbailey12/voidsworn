@@ -126,6 +126,7 @@ const CORE_FLASH_PX := {"small": 216.0, "destroyer": 255.0, "cruiser": 302.0, "c
 # Minimum core card and final shock-front diameter on a 1080-line view. The card floor is after the
 # atlas calibration, so that divisor cannot shrink the far shot below the intended read.
 const CORE_READ_PX := {"small": 112.0, "destroyer": 135.0, "cruiser": 178.0, "capital": 330.0}
+const REACTOR_FLASH_SCALE := 0.42   # R466: shrink the hot card, not the soft front around it
 const CORE_RING_S := 0.64
 
 # Issue 354: where the visible gas starts inside the baked vent picture. Measured on today's pictures
@@ -152,6 +153,8 @@ uniform vec3 cap_albedo = vec3(0.32);
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
 uniform vec3 heat_white = vec3(0.94, 0.84, 0.64);
+uniform float heat_peak = 0.55;
+uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec2 slag_band;
 void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
@@ -181,9 +184,13 @@ void fragment() {
 		CLEARCOAT_ROUGHNESS = 0.28;
 		EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
 	} else {
+		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
+		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
+		float frame_gap = smoothstep(0.16, 0.48, abs(sin(p.z * 30.0 + coarse * 0.45)));
+		float structure = mix(0.20, 1.0, deck_gap * frame_gap);
 		// Cold metal takes the hull pigment, never the hot rim colour. Recessed walls stay darker than the bent lip.
 		vec3 base = scorch_tint * (lip ? 0.17 : (rib ? 0.14 : (deck ? 0.11 : 0.065)));
-		ALBEDO = base * (0.58 + 0.42 * coarse);
+		ALBEDO = base * (0.58 + 0.42 * coarse) * mix(0.28, 1.0, structure);
 		ROUGHNESS = mix(0.95, 0.67, coarse);
 		METALLIC = lip ? 0.46 : 0.23;
 		if (cold_soot) {
@@ -195,9 +202,10 @@ void fragment() {
 			SPECULAR = 0.5 * (1.0 - soot);
 		}
 		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
-		hot = mix(hot, heat_white, 0.30 * smoothstep(0.82, 1.0, temperature));
+		hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
 		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
-		EMISSION = hot * seam * temperature * temperature * 0.90 * fx_gain;
+		float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
+		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
 	EMISSION += ALBEDO * 0.08;
@@ -2959,8 +2967,8 @@ static func _wing_flash(fx, s, p: Vector3, frame: Transform3D) -> void:
 
 # Samples leave the spinning hit point in world space. Each new normal turns with the hull, curling the trail.
 # Flame ends before 0.70 s from the hit; the final samples are dark gas. No trail pulse bypasses the flash counter.
-static func _small_pose(s, motion: Transform3D) -> Transform3D:
-	# The meshes already carry the spin. Apply it once to the analysis frame, never again through s.xf().
+static func _death_pose(s, motion: Transform3D) -> Transform3D:
+	# The meshes already carry the death motion. Apply it once to the saved analysis frame, not through s.xf().
 	return s.root.global_transform * motion * s.get_meta("death_hull_motion", Transform3D.IDENTITY)
 
 
@@ -2969,7 +2977,7 @@ static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
 	s.set_meta("death_trail_next", age + 0.10)
 	var site: Array = s.get_meta("death_tear", [])
 	if site.size() != 2: return
-	var pose := _small_pose(s, motion)
+	var pose := _death_pose(s, motion)
 	var p: Vector3 = pose * (site[0] as Vector3)
 	var n: Vector3 = (pose.basis * (site[1] as Vector3)).normalized()
 	var vel: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) + n * s.hull.L * 0.35
@@ -3129,10 +3137,10 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	if s.death_big:
 		# issue 484: no pale vent puff beside a big hull (the issue 462 report); its first chain blast follows at once
 		# and the tear's sparks stay.
-		var pose_b: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY)
+		var pose_b := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 		tear_particles(fx, pose_b * (hit["p"] as Vector3), (pose_b.basis * (hit["n"] as Vector3)).normalized(), s.hull.L, s.get_meta("death_velocity", Vector3.ZERO), true, s)
 		return
-	var pose: Transform3D = _small_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
@@ -3209,7 +3217,8 @@ static func _update_dying(fx, s) -> void:
 	var velocity: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	var rot := Basis.IDENTITY if s.death_big else Basis.from_euler(Vector3(age * 0.65, age * 0.38, age * 0.54))
 	var push := Vector3.ZERO
-	match int(s.get_meta("death_arch", -1)):
+	var capital_calm: bool = s.death_tier == "capital" and fx.reduce_motion
+	match -1 if capital_calm else int(s.get_meta("death_arch", -1)):
 		BEATS.ARCH_TORCH:
 			# issue 1586: the over-flaring drive shoves the hull forward into an arcing spiral
 			rot = Basis.from_euler(Vector3(age * 0.4, age * 2.4, age * 0.3))
@@ -3217,14 +3226,20 @@ static func _update_dying(fx, s) -> void:
 		BEATS.ARCH_ROLL:
 			# a hard roll about the long axis, then a dead tumble
 			rot = Basis.from_euler(Vector3(age * 3.4, age * 0.15, age * 0.12))
-	var motion := Transform3D(rot, s.root.global_basis.inverse() * velocity * age + s.hull.c - rot * s.hull.c + push)
-	if s.death_tier == "capital":
-		# The capital's hull shudders through its tell (the ship itself, never the camera), harder after each blast.
+	if s.death_tier == "capital" and not capital_calm:
 		var tl: DeathTimeline = s.get_meta("death_timeline", null)
-		if tl != null and age < tl.cut:
-			var jolt: float = exp(-maxf(fx.now - float(s.get_meta("death_jolt", -10.0)), 0.0) / 0.12)
-			var amp: float = s.hull.L * (0.0016 * smoothstep(0.2, 1.8, age) + 0.0035 * jolt)
-			motion.origin += Vector3(sin(age * 57.0), sin(age * 71.0 + 1.3) * 0.5, sin(age * 63.0 + 2.1)) * amp
+		if tl != null:
+			# The keel lists and the bow drops under load. Keep the pose if a cold cut delays the split.
+			var progress := clampf(age / maxf(tl.cut, 0.001), 0.0, 1.0)
+			var strain := smoothstep(0.05, 1.0, progress)
+			rot *= Basis.from_euler(Vector3(deg_to_rad(10.0), 0.0, deg_to_rad(-5.0)) * strain)
+			push.y -= s.hull.L * 0.018 * strain
+			# Each chain blast sends a damped lurch through the hull, with no steady vibration between blasts.
+			var since: float = fx.now - float(s.get_meta("death_jolt", -10.0))
+			if since >= 0.0 and progress < 1.0:
+				var amp: float = s.hull.L * 0.006 * strain * exp(-since / 0.18) * (1.0 - smoothstep(0.82, 1.0, progress))
+				push += Vector3(sin(since * 19.0), sin(since * 24.0) * 0.5, sin(since * 21.0)) * amp
+	var motion := Transform3D(rot, s.root.global_basis.inverse() * velocity * age + s.hull.c - rot * s.hull.c + push)
 	s.set_meta("death_motion", motion)
 	if not s.death_big: _small_trail(fx, s, age, motion)
 	for pose in s.get_meta("death_poses", []):
@@ -3487,7 +3502,7 @@ static func _groan(fx, s, i: int) -> void:
 		if not hit.is_empty() and absf(((hit["p"] as Vector3) - at).dot(n)) <= L * STRAIN_BAND: break
 		hit = {}
 	if hit.is_empty(): return
-	var pose: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY)
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var nw: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
@@ -3567,7 +3582,7 @@ static func _cookoff_begin(fx, s, T: float, tl: DeathTimeline, cause: String) ->
 
 static func _cookoff_blast(fx, s, site: Dictionary, px: float) -> void:
 	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
-	var pose: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY)
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (site["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (site["n"] as Vector3)).normalized()
 	_blast(fx, s, p, n, px, dcol(s, "light", s.fac.damage_glow), pose)
@@ -3589,7 +3604,7 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	if hit.is_empty():
 		hit = _tear_point(s, frac * 0.5, line_b)
 	if hit.is_empty(): return
-	var pose: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY)
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
 	# issue 484: the cruiser's chain blasts measured 24 to 57 px on the strip against a 75 px floor; drawn at 100 now
@@ -3627,6 +3642,7 @@ static func _pic(fx, src, p: Vector3, rel: String, px: float, life: float, divis
 	mat.set_shader_parameter("size_divisor", divisor)
 	mat.set_shader_parameter("intensity", intensity)
 	mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
+	mat.set_shader_parameter("fade_soft_opacity", kind == "flash")
 	mat.set_shader_parameter("velocity", velocity)
 	mi.global_position = p
 	fx.record_spawn(src, p, false, frame)
@@ -4170,7 +4186,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var plan: Dictionary = job.get("plan", {})
 	var n_main: int = int(plan["n_main"]) if not plan.is_empty() else pieces.size()
 	n_main = mini(n_main, pieces.size())
-	var xf: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY) if s.death_big else _small_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
+	var xf := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	center = xf * h.c
 	var hide_start := Time.get_ticks_usec()
 	_hide_ship(s)
@@ -4581,36 +4597,46 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	var band := atlas_band(float(src.hull.L) if src != null else R / 0.16)
 	if src != null and not src.squadron: band = src.death_tier
 	if band_override != "": band = band_override
+	var hero: bool = staged and (band == "capital" or (src != null and src.flagship))
+	var shrink := staged and band == "capital"
+	var scale := REACTOR_FLASH_SCALE if shrink else 1.0
 	# Pixel targets, normal/soft life, then normal/soft size calibration including the battle look's bloom.
 	var row: Array = {"small": [CORE_FLASH_PX["small"], 0.18, 0.55, 2.45, 0.884], "destroyer": [CORE_FLASH_PX["destroyer"], 0.19, 0.575, 2.31, 0.9175], "cruiser": [CORE_FLASH_PX["cruiser"], 0.20, 0.60, 1.97, 0.96], "capital": [CORE_FLASH_PX["capital"], 0.22, 0.65, 1.37, 0.96]}[band]
-	if staged: px = float(row[0])
+	if staged: px = float(row[0]) * scale
 	var bright_divisor := float(row[3])
 	var read_px := float(CORE_READ_PX[band])
 	# The shader applies the readability floor to the pre-bloom card after dividing by bright_divisor.
 	# Book the floor with that bloom margin, without changing the card's size or the soft variant.
-	var booked_px := maxf(px, read_px * bright_divisor) if staged else px
-	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]))
+	var booked_px := maxf(px, read_px * scale * bright_divisor) if staged else px
+	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
 	if staged:
 		var soft: bool = fx.reduce_flashing or not allowed
 		var life: float = float(row[2] if soft else row[1])
-		var divisor: float = float(row[4]) if soft else bright_divisor
-		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, 1.25 if soft else 6.0, band, src, false, true, frame)
+		var divisor: float = float(row[4]) if soft and not shrink else bright_divisor
+		var soft_power := 0.9 if shrink else 1.25
+		var power := soft_power if soft else (1.8 if shrink else 6.0)
+		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame)
 		var mat := flash.material_override as ShaderMaterial
 		mat.set_shader_parameter("min_pixels", px)
-		mat.set_shader_parameter("read_pixels", read_px)
+		mat.set_shader_parameter("read_pixels", read_px * scale)
 		mat.set_shader_parameter("extent", px * STAGING_UNITS_PER_PIXEL)
 		mat.set_shader_parameter("size_divisor", divisor)
 		mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
-		# This soft front mints no flash token, adds no light and does not touch the faction's fire or break.
+		mat.set_shader_parameter("calm_intensity", soft_power)
+		mat.set_shader_parameter("fade_soft_opacity", true)
+		# The broad, dim front keeps the break readable without covering the target with a white card.
 		var ring_px: float = read_px * 1.45
 		var ring_col := dcol(src, "light", tint)
 		var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
 		var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
 		fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
 			SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
-		# Issue 461 (audit item 11): the core flash lights the hulls round it, about two hexes for a cruiser and three for
-		# a capital, for the length of the flash (deaths_and_hits.md, beat 2)
-		if not fx.reduce_flashing: fx.light(p, fx.now, float(row[1]), 9.0, dcol(src, "light", Color(0.65, 0.75, 0.91)), 0, CORE_LIGHT_REACH[band])
+		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
+		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
+		if soft:
+			fx.light(p, fx.now, life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
+		else:
+			fx.light(p, fx.now, life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
 		return
 	# Only this booking can produce a bright baked flash or its event light.
 	if allowed:

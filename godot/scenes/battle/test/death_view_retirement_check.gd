@@ -119,13 +119,13 @@ func _run() -> void:
 	var prior: Dictionary = battle.VU["eclipse"]
 	var falling := prior.duplicate()
 	falling.merge({"dead": true, "rising": 2, "hp": 0.0}, true)
-	await battle._play_death({"unit": "scout", "cause": "dark"})
+	await _board_mark_death(battle, scout, anchor)
 	await battle._play_death({"unit": "anchor", "cause": "dark"})
 	await battle._play_death({"unit": "eclipse", "cause": "dark"}, {"units": [falling]})
 	var eclipse_fx = fx.ship("eclipse")
 	for i in 6: battle._process(0.016)
 	_check(battle.hud.plates.is_empty() and eclipse.has_meta("plate_off"), "F2: frames after death do not recreate deleted nameplates")
-	fx.step(0.80)
+	fx.step(0.08)
 	_check(fx.ship("scout") != null and scout.is_processing(), "F2: non-wreck stays registered until death's returned duration passes")
 	for i in 20: fx.step(0.08)
 	_check(fx.ship("scout") == null and not scout.is_processing(), "F2: non-wreck ship retires from FX and ShipView after its tell")
@@ -147,3 +147,63 @@ func _run() -> void:
 	await process_frame
 	print("%s F2 retired views, plates and Eclipse rise" % ("PASS" if failures == 0 else "FAIL"))
 	quit(1 if failures > 0 else 0)
+
+
+func _board_mark_death(battle: BattleFixture, scout: SV, anchor: SV) -> void:
+	scout.set_marker(true)
+	anchor.set_marker(false)
+	anchor.position.x = 40.0
+	scout.set_selected(true)
+	var mat := scout.ring.material_override as StandardMaterial3D
+	battle.cam.r = 170.0
+	battle.cam.snap()
+	battle._board_marks(true)
+	var full := mat.albedo_color.a
+	_check(scout.ring.visible and anchor.marker.visible and full > 0.0, "the board shows live marks at radius 170")
+	battle.cam.r = 65.0
+	battle.cam.snap()
+	battle._board_marks(true)
+	_check(scout.ring.visible and mat.albedo_color.a > 0.0 and mat.albedo_color.a < full, "rings fade below radius 75")
+	battle.cam.r = 52.0
+	battle.cam.snap()
+	battle._board_marks(true)
+	_check(not scout.ring.visible and not anchor.marker.visible, "both rings and footprints are gone at close review radius")
+	battle.cam.r = 170.0
+	battle._board_marks(true)
+	_check(not scout.ring.visible and not anchor.marker.visible, "a zoom out keeps rings faded until the drawn camera moves")
+	battle.cam.snap()
+	battle._board_marks(true)
+	battle._play_death({"unit": "scout", "cause": "dark"})
+	anchor.position.x = 9.0
+	battle.game_t += 0.2
+	battle._board_marks(true)
+	_check(scout.ring.visible and mat.albedo_color.a > 0.0 and mat.albedo_color.a < full, "a dying ship fades its own ring")
+	battle.game_t += 0.25
+	battle._board_marks(true)
+	_check(not scout.ring.visible and not anchor.marker.visible, "a neighbour cannot cross a dying hull even after its ring is gone")
+	anchor.position.x = 40.0
+	battle._board_marks(true)
+	_check(anchor.marker.visible, "the neighbour's mark comes back outside the dying hull")
+	var dying = battle.gfx.ship("scout")
+	var hidden_at: float = float(dying.get_meta("death_split"))
+	while not dying.has_meta("death_hidden") and battle.gfx.now < hidden_at + 0.5:
+		battle.gfx.step(0.02)
+	_check(dying.has_meta("death_hidden"), "the fixture has reached its hidden death frame")
+	anchor.position.x = 9.0
+	# Let each completion signal finish in turn so the draw path cannot rely on either signal alone.
+	var drained: bool = dying.death_fx_done
+	var pending: bool = dying.death_core_pending
+	dying.death_fx_done = false
+	battle._board_marks(true)
+	_check(not anchor.marker.visible, "neighbour stays clear after the live hull is hidden")
+	dying.death_fx_done = true
+	dying.death_core_pending = true
+	battle._board_marks(true)
+	_check(not anchor.marker.visible, "neighbour stays clear while the core is pending")
+	dying.death_core_pending = false
+	battle._board_marks(true)
+	_check(anchor.marker.visible, "neighbour returns once the death tail and core are done")
+	dying.death_fx_done = drained
+	dying.death_core_pending = pending
+	anchor.position.x = 40.0
+	await create_timer(0.4).timeout

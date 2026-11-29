@@ -536,6 +536,21 @@ Section 11 keeps all of that and, after the playtest, adds labelled joints with 
 for the cut-face shader becomes the "torn" and "molten" masks' starting values, so the look carries over rather than
 changing twice.
 
+### 11.8 High-quality damage and explosion effects, no straight-line sparks (required, after the playtest)
+
+Ryan, Nov 29 2026, on the PR 2346 death sheets: "I don't love the sparks, they look cheesy and we've brought that up before"
+(20:51 UTC), then "Not sure about that earlier call, don't focus on that. I just want high quality effects around damage and
+explosions, not random straight line sparks." (20:56 UTC). Today's death and pre-break sparks read as white streak lines
+(board/review_1129/2346/moments_overview_prebreak.jpg, Directorate row). Recorded as R473.
+
+- **The goal is Ryan's, not a shape.** Every effect around damage and explosions (hits, armour glances from 2338, pre-break and
+  chain blasts, cut conduits in 11.4, debris in the blast row) is judged on one bar: does it read as a high-quality effect?
+  Random straight-line sparks are out. How it gets there (sims, flipbooks, particles, glints) is a build choice, shown to Ryan.
+- **Faction fit.** Effects follow the 11.3 colour rule and each faction's Never list (no fire or vapour on melt deaths, R398).
+- **Proof on video.** In the 11.6 proof slice and the Wave 5 clips, at camera 170 and close, beside today's effects. Ryan
+  asked to see it moving, so a still sheet is not the sign-off.
+- **When.** After the playtest, with section 11. Not a fix before the playtest exe.
+
 ## 12. Artoo, Duet and Neon reviews: what is true, what is not, what changed (Nov 29 2026)
 
 Artoo (Ryan's message, "GO WITH CONDITIONS", read 5e852e7d against main ff391a0f), Claude Duet (PR2328_PLAN_REVIEW.md, same

@@ -5,8 +5,8 @@ description: Use after any Voidsworn rules, balance, pacing or content change (g
 
 # Playtest and balance
 
-Godot is the only rules source (R405, RULEBOOK 3.1). The root browser files (data.js, core.js, battle.js, campaign files)
-are frozen history: never change them, except a ship's weapon list or hull entry until issue 1667 lands.
+Godot is the only rules source (R405, RULEBOOK 3.1), including ship weapon lists and hull entries (R422, issue 1667).
+The root browser rules are frozen history.
 
 ## Fast checks (cloud, every change)
 1. `node contrib/opus/tools/run_all_checks.js --jobs 4`: no new FAIL (rows that need pwsh SKIP or fail in a container

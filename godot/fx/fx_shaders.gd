@@ -112,8 +112,9 @@ uniform float min_pixels = 0.0;
 uniform float size_divisor = 1.0;
 uniform float read_pixels = 0.0;
 uniform float soft_flash = 0.0;
-// Opt-in for a weapon flash or its body. A setting change can dim an existing picture without restarting its clock.
+// Opt-in for a flash or its body. A setting change can dim an existing picture without restarting its clock.
 uniform float calm_intensity = 0.0;
+uniform bool fade_soft_opacity = false;
 // Issue 484 (owner: the secondaries' smoke "looks a little too even and weird"): a picture can be turned, stretched and
 // toned so a cluster of them never repeats one round shape. Defaults leave every other caller as it was.
 uniform float pic_spin = 0.0;
@@ -210,7 +211,10 @@ void fragment() {
 		ALBEDO = mix(ALBEDO, mix(soot, ramp, keep), fac_fire.a);
 	}
 #endif
-	ALBEDO *= mix(1.0, sin(age * 3.14159265), softened);
+	float soft_envelope = mix(1.0, sin(age * 3.14159265), softened);
+	if (!fade_soft_opacity) {
+		ALBEDO *= soft_envelope;
+	}
 	float fade = 1.0 - smoothstep(0.70, 1.0, age);
 	float soft = 1.0;
 #ifndef COMPAT
@@ -219,6 +223,10 @@ void fragment() {
 	soft = clamp((-hit.z / hit.w - particle_depth) / max(extent * 0.1, 0.05), 0.0, 1.0);
 #endif
 	ALPHA = gas.a * fade * soft * (elapsed < lifetime ? 1.0 : 0.0);
+	if (fade_soft_opacity) {
+		// Fade coverage, not RGB under full alpha: the first cell must not turn into a black card.
+		ALPHA *= soft_envelope * mix(1.0, 0.45, softened);
+	}
 	ALPHA *= mix(fac_smoke, 1.0, keep);
 }
 """

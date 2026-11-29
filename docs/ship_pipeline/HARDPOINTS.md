@@ -30,7 +30,7 @@ not a cosmetic one: a gun fires backward or a plume leaves sideways.
 
 | Type | Name | What it is | Axes | `extras` |
 |---|---|---|---|---|
-| weapon | `hp_w<slot>_<weapon>_<arc>_<n>` | one weapon muzzle (barrel tip) for slot `<slot>` of the ship's `data.js` weapon list (0-based). The slot, weapon and arc are read from `data.js`, never typed | -Z along the barrel at rest; +Y away from the hull | `kind=gun`, `size`, `arc`, `arc_deg`, `slot`, `weapon`, `radius`, `socket` |
+| weapon | `hp_w<slot>_<weapon>_<arc>_<n>` | one weapon muzzle (barrel tip) for slot `<slot>` of the ship's Godot weapon list (0-based). The slot, weapon and arc are read from `godot/rules/data/tables.json`, never typed | -Z along the barrel at rest; +Y away from the hull | `kind=gun`, `size`, `arc`, `arc_deg`, `slot`, `weapon`, `radius`, `socket` |
 | engine | `hp_eng_<n>` | one engine exit | -Z out of the bell along the plume (aft); +Y ship up | `kind=engine`, `radius`, `engine`. The kit supplies optional `aperture` as the width and height of a rectangular craft exhaust in ship-length units. |
 | bay | `hp_bay_<n>` | a hangar mouth and launch point | -Z out of the mouth along the launch direction; +Y ship up | `kind=bay`, `hangar` |
 | breach | `hp_breach_<n>` | a breach anchor: where the hull opens when it dies | +Y the outward surface normal; -Z a tangent along the hull | `kind=breach`, `section` (`prow`, `mid`, `eng`), `side` (`P` or `S`), `clear` |
@@ -43,7 +43,7 @@ patterns is refused by the check.
 
 The braking and boarding origins are new in this job. The K1 decision 7 list had no type for them and the hole check (Muse,
 F6) found that the effects were using box corners and their own ray for both. `hp_bay` covers both a hangar mouth and a
-launch point; there is no separate launch type. A carrier registers one mouth per hangar it actually has; `data.js` gives the
+launch point; there is no separate launch type. A carrier registers one mouth per hangar it actually has; the Godot rules table gives the
 hangar count, the model decides how many mouths that is.
 
 ## Breach anchors: one table, by class and faction
@@ -51,7 +51,7 @@ hangar count, the model decides how many mouths that is.
 The base count comes from the class table in `docs/playbooks/factions.md` ("Breach anchors by class"). A faction adds or
 removes one where its sheet says so. The exact rules in `hardpoints.py`:
 
-| Class (`data.js` `cls`) | Base anchors |
+| Class (Godot `HULLS` field `cls`) | Base anchors |
 |---|---|
 | Squadron, beacon | 0 |
 | Frigate | 2 |
@@ -112,8 +112,8 @@ slot gets more weapon points.
 | Station | 0 | 0 | 0 | table | 1 | 0 | 0 |
 | Beacon | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 
-The weapon slots are the `data.js` `w` list for the ship's `game_ship` id, in order. One point per slot is the floor; the
-Hullbreaker cruiser has 18 muzzles for its 4 slots, which is legal. A ship with a hangar in `data.js` must register at least
+The weapon slots are the Godot `HULLS` entry's `w` list for the ship's `game_ship` id, in order. One point per slot is the floor; the
+Hullbreaker cruiser has 18 muzzles for its 4 slots, which is legal. A ship with a hangar in the Godot rules table must register at least
 one `hp_bay` or the export fails.
 
 ## When shots outnumber points
@@ -161,7 +161,7 @@ fire; fixed side guns (casemates, broadside batteries) stay fixed. A turret reac
 | `turret_<n>_turn` | a child of `turret_<n>`, in its frame | | (a mesh: housing, mantlet, breeches, barrels) |
 | `hp_w<slot>_<weapon>_<arc>_<k>` | a child of `turret_<n>`, one per barrel of that turret | as every weapon point | the weapon extras plus `turret=<n>` |
 
-`arc_lo` and `arc_hi` are bearings from the bow in degrees, + to port (the frame of core.js `inArc`): the arc the turret may
+`arc_lo` and `arc_hi` are bearings from the bow in degrees, + to port (the frame of `inArc` in `godot/rules/rules.gd`): the arc the turret may
 train through. A kit that gives no arc of its own gets its slot's rules arc (`hardpoints.RULES_ARC`: F -60 to 60, P 30 to 150,
 S -150 to -30, T all round). The ring and its bolts stay in the ship mesh. `<n>` counts the ship's turrets from 0.
 

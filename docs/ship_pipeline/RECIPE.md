@@ -84,22 +84,22 @@ reads, one authority per datum:
 | hull and parts | role `hull` (masses, plates); any other role is a part; one object per part and material, sharing `grp` | export7 joins role `hull` as the hull surface; the audit holds a part by its `grp` |
 | seams | `K.break_line`: kind `trans` at x with its plan path of (x, y); kind `long` along a path of (x, z), as many as the sheet needs, each inside one compartment (issue 618: E11 peels its dorsal tiers and its crescent layers) | `r209_t_lines` (x), `r209_t_paths` (the plan paths, read by the audit and written into the GLB seams); `r209_l_lines` = one [mean z, min x, max x] per longitudinal seam (the audit tests every one, the export writes every one), and `r209_l_line` = the first, or [], for the older one-seam readers; a longitudinal seam whose span runs across a transverse seam is refused by name |
 | part kinds | each part's objects: `part_kind` and `machine`, from the faction kit's `MACHINES` | unchanged: the stage 4 audit (R226) |
-| guns and launchers | the kit's fit records: muzzles, barrel aim, bore, mount normal, the slot letter and weapon (a fixed spinal weapon too: its aim and bore, issue 618) | `r209_hp` muzzles, slot = the data.js index of that weapon and arc; a weapon and arc data.js lists more than once (Eclipse `gauss T` twice) deals the sheet's mounts of it over those slots in build order (the first mounts to the first slot), refused by name when there are fewer mounts than slots or no slot (`contract.slot_map`); `r209_guns` |
-| turrets | pivots `<id>_turret` with their turning meshes as children (R219) | the same hierarchy; the pivot's slot becomes the data.js index |
+| guns and launchers | the kit's fit records: muzzles, barrel aim, bore, mount normal, the slot letter and weapon (a fixed spinal weapon too: its aim and bore, issue 618) | `r209_hp` muzzles, slot = the Godot slot index of that weapon and arc; a weapon and arc the Godot rules table lists more than once (Eclipse `gauss T` twice) deals the sheet's mounts of it over those slots in build order (the first mounts to the first slot), refused by name when there are fewer mounts than slots or no slot (`contract.slot_map`); `r209_guns` |
+| turrets | pivots `<id>_turret` with their turning meshes as children (R219) | the same hierarchy; the pivot's slot becomes the Godot slot index |
 | engines | `K.engine`: the bell exit centre and its radius | `r209_hp` engines: aft, at the open bell's centre (stage 7's bell check) |
 | core, breach, rcs, board, bay | `K.point` rows (a bay with its launch `dir`) | `r209_points` and `r209_hp` bays. Export7 uses the build's points instead of placing its own: each side point goes onto the hull side within 0.04 of where the sheet put it (a breach anchor also 0.03 clear of every part), and how far each moved is in the export json; the breach count must still be the class and faction count |
 
 `tools/recipe/sheet_contract_selftest.py` (stage 4, every sheet ship) rebuilds the sheet and proves each row: the outside is one
 length long, the length, seams, muzzles and slots, turret pivots, engines, insides and hull thickness are the sheet's, and a
 ship whose weapon list lacks a sheet weapon, or a longitudinal seam across a transverse seam, is refused by name; every
-longitudinal seam reaches `r209_l_lines` at its own height and span, and every data.js slot has muzzles of its own. A sheet ship
+longitudinal seam reaches `r209_l_lines` at its own height and span, and every Godot weapon slot has muzzles of its own. A sheet ship
 is painted by its faction kit's paint stack (`"bake": "stack"`, below), or carries `"bake": "none"` until its kit has one;
 `bakeAb6.py` refuses a sheet hull rather than add C15s's break structure to it.
 
 ### Visible weapons match the rules (issue 676, R241)
 
 `tools/blender/build_sheets/weapon_match.py` runs before any sheet render or recipe conversion. It reads the ship's slots
-and each weapon's kind and shots from `data.js`. It rejects missing or extra weapon parts, incompatible weapon kinds,
+and each weapon's kind and shots from `godot/rules/data/tables.json`. It rejects missing or extra weapon parts, incompatible weapon kinds,
 muzzles away from their own weapon mesh, wrong facing or turret arcs, and turning parts outside their turret node.
 Multiple mounts may share a slot when their kind, mount, barrels and size match and every mount fires on every volley
 with the game's rotating muzzle order. This implements Ryan's R241 refinement allowing cohesive shared batteries.
@@ -463,7 +463,7 @@ top deck, at native 1080p close pixels and no more than 720 pixels high. All cap
   (`bakeAb6.py`, the traced hulls);
 - `lights`: the window and trim lights the bake writes, each in pixels across on a 70 px ship (for example
   `{"windows": 2.5, "trim": 2.0}`); empty while the paint has no light map. `light_min_px`: 2.0, the smallest a light may be;
-- `game_ship` and `game_code`: the ship's id in `data.js` and the folder name in `godot/assets/ships` (stage 7); `length_world`:
+- `game_ship` and `game_code`: the ship's id in the Godot rules table and the folder name in `godot/assets/ships` (stage 7); `length_world`:
   its class length;
 - `parts`: the sockets, one per weapon or marking: `part` (a kit part), `seat` (`flank`: find the hull side at x and z; `top`:
   find the deck at x and y), `pos`, `aim`, `size`, `pair` (adds the exact starboard mirror), `variant` and `variant_s` (each
@@ -517,7 +517,7 @@ finding 6: today the effects guess gun positions from the hull's box and read on
 every point type, its axes and the smallest required set per class, is `docs/ship_pipeline/HARDPOINTS.md`; the one count
 table is `tools/blender/kits/shared/hardpoints.py` and both the writer and the checker read it.
 
-What the ship json adds for it: `game_ship` (the ship's id in `data.js`; its weapon list is the slot order), `game_code` (the
+What the ship json adds for it: `game_ship` (the ship's id in the Godot rules table; its weapon list is the slot order), `game_code` (the
 folder name in `godot/assets/ships`), `length_world`, and on each weapon socket a `slot` (and `slot_s` for the starboard mirror):
 the 0-based weapon slot its muzzles fire for. A socket with no slot gets no hard point.
 
@@ -526,7 +526,7 @@ What it writes (`tools/recipe/export7.py`), in the game's frame (+X bow, +Y up, 
 | Output | What |
 |---|---|
 | `<code>.glb` | one ship node, one mesh with exterior surfaces (`<code>_hull`, `<code>_parts`, `<code>_glow`) plus authored interior surfaces, and an empty child node per hard point. The maps are outside the glb, by relative URI, as the A4 ships have them |
-| `hp_w<slot>_<weapon>_<arc>_<n>` | one per weapon muzzle: the barrel tips the kit registers while it builds (`plumbing.register_gun`), so a hard point is always on a real barrel. Node -Z along the barrel, +Y away from the hull. The weapon and arc are read from `data.js`, never typed. Extras: kind, size, arc, arc_deg, slot, weapon, radius, socket |
+| `hp_w<slot>_<weapon>_<arc>_<n>` | one per weapon muzzle: the barrel tips the kit registers while it builds (`plumbing.register_gun`), so a hard point is always on a real barrel. Node -Z along the barrel, +Y away from the hull. The weapon and arc are read from the Godot rules table, never typed. Extras: kind, size, arc, arc_deg, slot, weapon, radius, socket |
 | `hp_eng_<n>` | one per engine exit (the hull module registers them): -Z out of the bell, `extras.radius` |
 | `hp_bay_<n>` | one per hangar mouth the hull module registers (`plumbing.register_bay`): -Z the launch direction, `extras.hangar` |
 | `hp_breach_<n>` | the breach anchors for the hull's class and faction (one table, never a constant): spread over prow, mid and eng, sides balanced, each at least 0.03 from every part; +Y the outward normal. Placement follows the faction sheet (for example the Hullbreakers uneven, the Sunward broadside deck line) |
@@ -540,8 +540,8 @@ What it writes (`tools/recipe/export7.py`), in the game's frame (+X bow, +Y up, 
 | `<code>_export.json`, `<code>_check.json` | every hard point, the weapon slots, triangles, every file with size and sha256; the check's result |
 
 The check (`tools/recipe/check_export.py`, plain Python) reads the written glb the way the game will. It fails the export when: a
-weapon slot has no hard point, or a weapon hard point names a slot, weapon or arc `data.js` does not have; a required point is
-missing (a weapon point for every slot, `hp_core`, `hp_eng`, one `hp_rcs` and one `hp_board` on each side, and `hp_bay` when `data.js` gives the
+weapon slot has no hard point, or a weapon hard point names a slot, weapon or arc the Godot rules table does not have; a required point is
+missing (a weapon point for every slot, `hp_core`, `hp_eng`, one `hp_rcs` and one `hp_board` on each side, and `hp_bay` when the Godot rules table gives the
 ship a hangar); the breach count is not the class and faction count, the anchors do not cover the sections the count needs, or the
 sides are more than one apart; a hard point is more than 0.012 of the ship's length off the mesh (the length is the x extent of the
 glb's mesh box, so the limit scales with the ship; `hp_core` must be inside the hull's box). An engine point is the centre of
@@ -562,7 +562,7 @@ export (a slot's points removed, a point moved 0.05 of the ship's length off the
 starboard (a port weapon point, or on a ship with no port arc its port boarding origin, issue 618), `hp_core` removed, a weapon's `extras.socket` removed, an engine, rcs and board origin removed, a breach anchor removed,
 a breach anchor moved onto a muzzle, a breach anchor turned to face in; on an export with turrets, the turrets folded back into
 the ship mesh and the turning meshes taken away; for each open bell identified by a fresh check, that engine's radius doubled and its point
-moved half a radius down its exhaust) and the check must refuse every copy, each for its own reason. `contract_selftest.py` proves the same check on the round 7 ship (C15s_23) in the sandbox, with its real `data.js` weapon
+moved half a radius down its exhaust) and the check must refuse every copy, each for its own reason. `contract_selftest.py` proves the same check on the round 7 ship (C15s_23) in the sandbox, with its real Godot weapon
 list and the 5 anchors the cruiser of the Hullbreakers gets from the table. An `unbaked=1` test export names its surfaces
 `<code>_hull` and `<code>_parts` too, so the clearance is measured in the sandbox as on a baked ship.
 
