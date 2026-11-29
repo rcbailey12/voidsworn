@@ -143,11 +143,18 @@ func _called_volley() -> void:
 	b.hud.action.emit("called", "eng")
 	_check(b._aim_sec(tid) == "eng" and b._target_info().hit == plain - 10 and _rules() == before,
 		"Engines changes the preview without changing the battle")
-	var here: Dictionary = b._fire_preview(b.sel, wi, tid)
+	# Artoo on 36d02219: read the weapon list the player sees (the panel's own rows), not a helper the test feeds a section,
+	# so this fails if the list path stops forwarding the called section again.
+	var row := {}
+	for r in b._panel_info().get("weapons", []):
+		if int(r["i"]) == wi:
+			row = r
 	var hovered: Dictionary = b._fire_preview_at(b.sel, wi, tid, still)
-	_check(plain_gun > 15.0 and is_equal_approx(here.hit, plain_gun - b.api.R.calledAim())
-		and is_equal_approx(here.hit, hovered.get("hit", -1.0)),
-		"the weapon list and hovered hex agree on the called-shot odds without moving")
+	var called_hit := int(plain_gun - b.api.R.calledAim())
+	_check(plain_gun > 15.0 and not row.is_empty() and int(row.get("hit", -1)) == called_hit
+		and int(row.get("hit", -1)) == int(hovered.get("hit", -1.0)),
+		"with Engines selected the weapon list and the hovered current hex show the same called-shot odds (%s, %s, want %d)"
+		% [str(row.get("hit", "none")), str(hovered.get("hit", "none")), called_hit])
 	b._on_key(KEY_BACKSPACE)
 	_check(b._aim_sec(tid) == "" and b._target_info().hit == plain, "Backspace restores the plain volley")
 	b.hud.action.emit("called", "eng")
@@ -259,7 +266,16 @@ func _run() -> void:
 		quit(1)
 		return
 	b.select(ship, "roster")
-	await _wait_idle(5000)
+	# Let the selected ship's deferred threat refresh start before waiting for Q/E to be available.
+	for k in 10:
+		await process_frame
+	var ready_at := Time.get_ticks_msec() + 30000
+	while not _idle() and Time.get_ticks_msec() < ready_at:
+		await process_frame
+	if not _idle():
+		_check(false, "the selected ship is ready to plan a turn")
+		quit(1)
+		return
 	# a turn in place is planned too, a skill's free turn included (Codex on PR 1643): E turns the ghost and nothing reaches
 	# the rules; Backspace takes it back; a click on the ghost on the ship's own hex commits it through the rules' rotate,
 	# which spends the free turn and no movement and leaves the move counter alone
