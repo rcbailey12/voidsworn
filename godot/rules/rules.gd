@@ -109,18 +109,24 @@ func hook(kind: String, u = null) -> void:
 
 # ======================= loading =======================
 func load_tables(path: String) -> String:
-	var txt = FileAccess.get_file_as_string(path)
-	var j = JSON.parse_string(txt)
-	if j == null: return "cannot read " + path
-	TB = _dec(j["tables"])
-	var sum = JSM.sha256(JSM.canon(TB, "t", {}, true))
-	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return "cannot read " + path
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	var j = json.data
+	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
+		return "invalid rules table envelope in " + path
 	# fail hard on a missing table (the exporter lists every table this port reads; it refuses to write the file if one is missing)
-	if not (j.get("required") is Array): return "tables.json has no required-table list: re-export it with rules/test/node/export_data.js"
+	if not j.get("required") is Array or j["required"].is_empty(): return "tables.json has no required-table list: re-export it with rules/test/node/export_data.js"
 	var missing: Array = []
 	for n in j["required"]:
-		if not TB.has(n): missing.append(n)
+		if not n is String: return "invalid required-table list in " + path
+		if not j["tables"].has(n): missing.append(n)
 	if not missing.is_empty(): return "tables missing from " + path + ": " + " ".join(missing)
+	var tables: Dictionary = _dec(j["tables"])
+	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
+	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
+	TB = tables
 	WPN = TB.W; ARC_NAME = TB.ARC_NAME; FAC_WNAMES = TB.FAC_WNAMES; FAC_WTRAIT = TB.FAC_WTRAIT; HULLS = TB.HULLS; MOVE_RULES = TB.MOVE_RULES
 	FACTIONS = TB.FACTIONS; ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
 	ADMIRALS = TB.ADMIRALS; SHIP_NAMES = TB.SHIP_NAMES; CAPTAINS = TB.CAPTAINS; MORE_SHIP_NAMES = TB.MORE_SHIP_NAMES; SECTOR_CONDS = TB.SECTOR_CONDS

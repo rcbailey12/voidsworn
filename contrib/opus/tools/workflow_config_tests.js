@@ -76,7 +76,8 @@ for (const [branch, wantPr, wantChecks] of cases) {
 for (const [branch] of cases) if (triggers(pr, branch)) assert.ok(triggers(ck, branch), `PR without checks: ${branch}`);
 
 // checks.yml runs with a read-only token.
-assert.match(checks, /^permissions:\n  contents: read\n(?!  \S)/m, 'checks.yml needs a top-level permissions: contents: read');
+assert.match(checks, /^permissions:\n  contents: read\n(?:  pull-requests: read\n)?(?!  \S)/m,
+  'checks.yml needs a read-only token, with PR read allowed for exact-head lookup');
 // auto_pr.yml has a short job timeout and uses REST only (RULEBOOK 2.5).
 assert.match(autoPr, /^    timeout-minutes: 5$/m, 'auto_pr.yml needs timeout-minutes: 5 on its job');
 for (const name of workflows.keys()) {
@@ -106,7 +107,7 @@ if (duet) {
   assert.match(checks, /shard: \[1, 2, 3, 4, 5\]/);
   assert.match(checks, /SHARD: \$\{\{ matrix\.shard \}\}\/5/);
   assert.match(checks, /name: All checks\n(?:    #[^\n]+\n)+    if: \$\{\{ !cancelled\(\) && !github\.event\.deleted \}\}/);
-  assert.match(checks, /git merge-tree --write-tree HEAD origin\/main/);
+  assert.match(checks, /git merge-tree --write-tree HEAD (?:origin\/main|"\$pin")/);
   assert.match(checks, /git rev-list -1 "\$base"\.\.HEAD/);
   assert.match(checks, /^ +seed=(359|360|361)$/m);
   assert.doesNotMatch(checks, /date -u/);
