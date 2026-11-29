@@ -130,6 +130,10 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		if not c.eventOptOk(o): continue
 		start(c, fac, flags)
 		check(c.showBeat3(), label + ": " + str(o["k"]) + " decision opens")
+		var saint := {}   # issue 2351: Seren's shard spends one piece of salvage, repairs 50% and gives 15 XP
+		if str(o["k"]) == "vs_lit_saint":
+			for sh in c.RUN["fleet"]: sh["hp"] = float(c.jsround(float(c.derive(sh)["maxHp"]) * 0.4))
+			saint = {"relics": c.RUN["relics"].size(), "hp": c.RUN["fleet"].map(func(sh): return float(sh["hp"])), "xp": c.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))}
 		var before := []   # Artoo on PR 2360: the Hunger path's gorge choice pays exactly what its card says
 		if str(o["k"]) == "ch_end_gorge":
 			check(c.RUN["fleet"].size() >= 2, label + ": gorge fixture flies at least two ships")
@@ -137,6 +141,12 @@ func walk(c, fac: String, a: String, b: String) -> void:
 				sh["hp"] = float(c.derive(sh)["maxHp"])   # full hull, far from the 1 hull floor
 				before.append({"hp": float(sh["hp"]), "max": float(c.derive(sh)["maxHp"]), "xp": float(sh["cap"]["xp"])})
 		c.act("eventChoice", str(i))
+		if not saint.is_empty():
+			check(c.RUN["relics"].size() == int(saint["relics"]) - 1, label + ": the shard spends one piece of salvage")
+			for j in range(c.RUN["fleet"].size()):
+				var sh: Dictionary = c.RUN["fleet"][j]; var mx: float = float(c.derive(sh)["maxHp"])
+				check(float(sh["hp"]) == min(mx, float(saint["hp"][j]) + c.jsround(mx * 0.5)), label + ": the shard repairs ship " + str(j) + " by 50%")
+				check(float(sh["cap"]["xp"]) == float(saint["xp"][j]) + 15.0, label + ": the shard gives captain " + str(j) + " 15 XP")
 		for j in range(before.size()):
 			var sh: Dictionary = c.RUN["fleet"][j]; var was: Dictionary = before[j]
 			var hit: float = c.jsround(was["max"] * 0.1)
@@ -178,6 +188,30 @@ func choose(c, label: String, i: int) -> void:
 	c.act("closeModal")
 	check(c.modal_d == null, label + ": the result closes to the map")
 
+# issue 2351: the changed beat 2 payouts, checked against the run before the choice (clock 1, every ship at half hull)
+func payout_b2(c, label: String, b: String, was: Dictionary) -> void:
+	var up: float = float(c.or_(c.nemBeh().get("clock"), 1))   # a Nemesis persona can speed the clock up, never down
+	var clock_up: float = c.jsround((1.0 + up) * 2) / 2.0
+	var cred: float = float(c.RUN["credits"]) - float(was["cred"])
+	var clock: float = float(c.RUN["nemClock"])
+	match b:
+		"dd_broke":
+			check(c.RUN["fleet"].size() == int(was["n"]) + 1 and str(c.HULLS[c.RUN["fleet"][-1]["tpl"]]["n"]) == "Eclipse mote", label + ": broke adds one Eclipse mote")
+			check(clock == clock_up, label + ": broke moves the clock on 1 (" + str(clock) + ")")
+		"dd_lawful":
+			for i in range(int(was["n"])):
+				var sh: Dictionary = c.RUN["fleet"][i]; var mx: float = float(c.derive(sh)["maxHp"])
+				check(float(sh["hp"]) == min(mx, float(was["hp"][i]) + c.jsround(mx * 0.2)), label + ": lawful repairs ship " + str(i) + " by 20%")
+			check(c.RUN["fleet"].size() == int(was["n"]) and clock == 1.0, label + ": lawful adds no ship and leaves the clock")
+		"hg_left":
+			check(cred == 80.0 and clock == clock_up, label + ": stay on schedule pays 80 credits and moves the clock on 1 (" + str(cred) + ", " + str(clock) + ")")
+		"cs_feared":
+			check(cred == 0.0 and clock == clock_up, label + ": the rigged crate reminder is free and moves the clock on 1 (" + str(cred) + ", " + str(clock) + ")")
+		"vs_pilgrims":
+			check(cred == -40.0 and clock == 0.0, label + ": the cutter costs 40 credits and turns the clock back 1 (" + str(cred) + ", " + str(clock) + ")")
+			for i in range(int(was["n"])):
+				check(float(c.RUN["fleet"][i]["cap"]["xp"]) == float(was["xp"][i]) + 15.0, label + ": the cutter gives captain " + str(i) + " 15 XP")
+
 func route(fac: String, a: String, b: String, needs_b: String) -> void:
 	var label := "route " + fac + " [" + a + ", " + b + "]"
 	var c = Campaign.new()
@@ -211,7 +245,13 @@ func route(fac: String, a: String, b: String, needs_b: String) -> void:
 	var j := pick_opt(c, label + " beat 2", b, needs_b)
 	if j < 0: st.free(); return
 	check(c.eventOptOk(c.cur_event["o"][j]), label + ": " + b + " can be taken")
+	# issue 2351 (Neon on PR 2360): each rebalanced beat 2 choice pays exactly what Ryan picked
+	c.RUN["nemClock"] = 1.0   # room for a step either way
+	for sh in c.RUN["fleet"]: sh["hp"] = float(c.jsround(float(c.derive(sh)["maxHp"]) * 0.5))
+	var was := {"cred": float(c.RUN["credits"]), "clock": 1.0, "n": c.RUN["fleet"].size(),
+		"hp": c.RUN["fleet"].map(func(sh): return float(sh["hp"])), "xp": c.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))}
 	choose(c, label + " beat 2", j)
+	payout_b2(c, label, b, was)
 	check(c.RUN["flags"].get(b) != null, label + ": beat 2 writes " + b)
 	c._advance_sector()
 	check(c.modal_d != null and c.modal_d["kind"] == "sector" and int(c.RUN["sector"]) == 3, label + ": sector III opens")

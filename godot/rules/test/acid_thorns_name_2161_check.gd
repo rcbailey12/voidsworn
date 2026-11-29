@@ -29,8 +29,8 @@ func _run() -> void:
 		var j = JSON.parse_string(FileAccess.get_file_as_string(path))
 		var t: Dictionary = j["tables"]
 		_check(t["W"].has("tendril"), "%s keeps the weapon id tendril" % path)
-		_check(t["W"]["tendril"]["n"] == "Acid thorns", "%s: W.tendril is named Acid Thorns (got '%s')" % [path, t["W"]["tendril"]["n"]])
-		_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Acid thorns", "%s: the Chorus name for tendril is Acid Thorns (got '%s')" % [path, t["FAC_WNAMES"]["chorus"]["tendril"]])
+		_check(t["W"]["tendril"]["n"] == "Acid thorns", "%s: W.tendril is named Acid thorns (got '%s')" % [path, t["W"]["tendril"]["n"]])
+		_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Acid thorns", "%s: the Chorus name for tendril is Acid thorns (got '%s')" % [path, t["FAC_WNAMES"]["chorus"]["tendril"]])
 		_check(not FileAccess.get_file_as_string(path).contains("\"Boarding tendrils\""), "%s has no weapon named Boarding tendrils left" % path)
 		var stinger: String = t["HULL_VARIANTS"]["b_spitter_s"]["d"]
 		_check(stinger.contains("Acid thorns") and not stinger.contains("boarding tendrils"),
@@ -38,22 +38,22 @@ func _run() -> void:
 	# the numbers did not move
 	var w: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))["tables"]["W"]["tendril"]
 	_check(w["shots"] == 2 and w["dmg"] == 11 and w["r"] == 1 and w["opt"] == 1 and w["acc"] == 85 and w["crit"] == 12 and w["k"] == "bio",
-		"the Acid Thorns numbers are the tendril numbers (shots 2, dmg 11, range 1, acc 85, crit 12)")
+		"the Acid thorns numbers are the tendril numbers (shots 2, dmg 11, range 1, acc 85, crit 12)")
 	# the readers
 	var api := API.new()
 	var error: String = api.load_rules()
 	_check(error == "", "the rules load with the resealed table (%s)" % error)
 	if error == "":
 		_check(str(api.R.WPN["tendril"]["n"]) == "Acid thorns" and str(api.R.FAC_WNAMES["chorus"]["tendril"]) == "Acid thorns",
-			"the battle rules read Acid Thorns")
+			"the battle rules read Acid thorns")
 	var C = CampaignScript.new()
 	error = C.load_tables()
 	_check(error == "", "the campaign tables load with the resealed table (%s)" % error)
 	if error == "":
-		_check(str(C.wName("chorus", "tendril")) == "Acid thorns", "the campaign screens (wName) read Acid Thorns for the Chorus (got '%s')" % str(C.wName("chorus", "tendril")))
-		_check(str(C.wName(null, "tendril")) == "Acid thorns", "the campaign's plain weapon name is Acid Thorns too (got '%s')" % str(C.wName(null, "tendril")))
+		_check(str(C.wName("chorus", "tendril")) == "Acid thorns", "the campaign screens (wName) read Acid thorns for the Chorus (got '%s')" % str(C.wName("chorus", "tendril")))
+		_check(str(C.wName(null, "tendril")) == "Acid thorns", "the campaign's plain weapon name is Acid thorns too (got '%s')" % str(C.wName(null, "tendril")))
 	if failures == 0:
-		print("PASS: acid_thorns_name_2161_check (Acid Thorns in both table files, id tendril, numbers unchanged)")
+		print("PASS: acid_thorns_name_2161_check (Acid thorns in both table files, id tendril, numbers unchanged)")
 	else:
 		printerr("FAIL: acid_thorns_name_2161_check: %d failed" % failures)
 	quit(0 if failures == 0 else 1)

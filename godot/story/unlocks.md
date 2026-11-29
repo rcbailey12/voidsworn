@@ -18,7 +18,7 @@ Names follow lore round 8 (R59, `contrib/opus/compute/rename_map_final.md` secti
 | Sunward Crusade | **Vigil lancer** (`vs_penitent_l`) | Vigil-class cruiser | Two prow lances and a dorsal battery turret instead of the broadsides: its heavy punch points one way. | The siphon burned out: two beams of fire from the prow. |
 | Hegemony | **Cordon escort column** (`h_interdictor_e`) | Cordon destroyer | Adds a flak turret, paid for with a lighter hull and one hex of speed. | The nineteen-year-old lieutenant who held the column: built to stand beside the line, not to chase. |
 | Hullbreakers | **Trophy breaker** (`c_marauder_g`) | Hullbreaker wrecker | A second prow torpedo instead of flak, and one hex slower. | Plated with trophies from the hunt for Rook, and far too many rockets. |
-| Chorus | **Sun-eater bladeback** (`b_razor_e`) | Chorus bladeback | Its tendril cluster becomes a second spine volley on a turret; regrows more, one hex slower. | Fed on the warm keys: heavier, hotter, slower. |
+| Chorus | **Star-gorged blade brood** (`b_razor_e`) | Chorus bladeback | Its acid thorns become a second spine volley on a turret; regrows more, one hex slower. | Fed on the warm keys: heavier, hotter, slower. |
 | Glasswrights | **Ringing aperture** (`i_carrier_a`) | Glasswright aperture | A third wing, paid for with lighter shields and one hex of speed. | Built from Ringing Field glass on the voyage home with the last lens. |
 | Eclipse | **Archive guard frame** (`d_jackal_h`) | Eclipse flare | Keeps the forward null lance and adds a null spire turret that shoots down squadrons on every side, paid for with 15 less hull (85). | The array's guard frames, standing watch on every side. |
 
