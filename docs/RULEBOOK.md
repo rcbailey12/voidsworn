@@ -261,7 +261,7 @@ work (0.10, issue 890). Set: Ryan (R291).
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
 quote per finding, OBSERVED or INFERRED. Findings come ranked, most important first; the job may set the count (reworded from
 "at most 10"). Why: outside reviews came back half-read or made up. Set: Ryan (R154); Board (REVIEW_PROTOCOL). Ids: R154a,
-review-01, review-02, review-03.
+review-01, review-02, review-03. PR reviews open with one verdict line naming the commit, then blockers only, nits folded into one line, and a re-review covers only the diff since the pinned commit (R479). Why: Nov 29 reviews ran 30 to 55 KB each, 3 to 5 per PR, and were read four times over (workflow audit round 2). Set: Board, Nov 29 2026.
 
 2.12 **Outside agents work in contrib/<agent>/; Muse may deliver low-code fixes (text, data, tests, tools, docs) as pull
 requests; a rules or data change is made in Godot only (3.1).** Why: "keep muse cooking" (R81); Godot is the only rules
