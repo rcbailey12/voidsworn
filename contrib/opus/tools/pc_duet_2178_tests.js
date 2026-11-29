@@ -158,6 +158,29 @@ async function main() {
       assert.match(read(log),/moved running\/held\.bat to failed\/held\.interrupted-[a-f0-9]+\.bat/);
     });
   });
+  if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
+    await withWatchers('stale recovery tools',false,async (dir,queue,launch) => {
+      const live=path.join(dir,'tools_live');
+      copy(path.join(live,'old/pc'),'runner_common.ps1','throw "old helper cannot recover"\n');
+      copy(path.join(live,'new/pc'),'runner_common.ps1');
+      copy(dir,'runner_common.ps1','throw "old build cannot recover"\n');
+      write(path.join(live,'current.txt'),'old\r\n');
+      copy(path.join(live,'old/pc'),'lane_tools_refresh.ps1',String.raw`
+param($Build, [switch]$NoRotate)
+if ($Build -ne 'tools_live' -or -not $NoRotate) { exit 14 }
+$live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+[IO.File]::WriteAllText((Join-Path $live 'current.txt'), "new" + [Environment]::NewLine)
+`);
+      fs.mkdirSync(path.join(queue,'running'));
+      bat(path.join(queue,'running/dead.bat'),'@exit /b 2\n');
+      bat(path.join(queue,'next.bat'),'@exit /b 0\n');
+      launch();
+      await until(()=>fs.existsSync(path.join(queue,'done/next.bat')),'stale helper wedged the watcher',40000);
+      assert.equal(read(path.join(live,'current.txt')),'new');
+      assert(fs.existsSync(path.join(queue,'failed/dead.bat')));
+      assert.match(read(path.join(queue,'logs/dead.bat.log')), /interrupted: no live job process/);
+    });
+  });
   await test('F5 Startup uses the root watchers once and retires only old Startup entries', () => {
     const dir = dirs('autostart'), appdata = path.join(dir, 'appdata');
     const startup = path.join(appdata, 'Microsoft/Windows/Start Menu/Programs/Startup');

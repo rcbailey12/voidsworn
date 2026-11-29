@@ -12,7 +12,7 @@ const { isIP } = require('net');
 const tailscale = require('./tailscale');
 
 const REPO = 'https://github.com/rcbailey12/voidsworn';
-// Artoo posts through Ryan's account. Require its hidden marker as well as the GitHub author.
+// Artoo posts through Ryan's account. New comments carry a marker; keep the exact legacy pinned header readable.
 const ARTOO_AUTHOR = 'rcbailey12';
 const ARTOO_MARKER = '<!-- voidsworn-artoo-review -->';
 const SEATS = [
@@ -325,7 +325,7 @@ function githubData(issues, pulls, comments, previous, now) {
     if (!issueNumber(pr.number) || pr.base?.repo?.full_name !== 'rcbailey12/voidsworn') continue;
     const own = pr.head?.repo?.full_name === 'rcbailey12/voidsworn', branch = own && pr.head?.ref;
     const state = pr.merged_at ? 'merged' : ['open','closed'].includes(pr.state) ? pr.state : null;
-    if (publicText(branch) === branch && branchPattern.test(branch)) put(data.pulls,{number:pr.number,branch,state,head:sha(pr.head.sha),updatedAt:iso(time(pr.updated_at)),
+    if (publicText(branch) === branch && branchPattern.test(branch) && !/^codex\/issue-\d+-partial$/i.test(branch)) put(data.pulls,{number:pr.number,branch,state,head:sha(pr.head.sha),updatedAt:iso(time(pr.updated_at)),
       mergedAt:iso(time(pr.merged_at)),url:`${REPO}/pull/${pr.number}`},'number');
     if (own && /^opus\//i.test(branch)) record('claude',pr.updated_at,'PR activity recorded',pr.number);
     if (own && /^muse\//i.test(branch)) record('muse',pr.updated_at,'PR activity recorded',pr.number);
@@ -336,11 +336,17 @@ function githubData(issues, pulls, comments, previous, now) {
     const body = String(comment.body || '');
     if (!m || !issueNumber(comment.id)) continue;
     data.reviews = data.reviews.filter(r=>r.id!==comment.id);
-    const lines = body.split(/\r?\n/);
-    if (String(comment.user?.login || '').toLowerCase() !== ARTOO_AUTHOR ||
-        !lines[0].startsWith('Artoo (technical review):') || !lines.includes(ARTOO_MARKER)) continue;
-    const revision = /\b(?:commit|head|sha)\s*(?:[:=]|is)?\s*`?([a-f0-9]{7,40})\b/i.exec(body)?.[1]?.toLowerCase();
-    if (revision && time(comment.updated_at)) data.reviews.push({id:comment.id,number:+m[1],revision,at:iso(time(comment.updated_at))});
+    const lines = body.trim().split(/\r?\n/).map(line=>line.trim());
+    const prefix = 'Artoo (technical review):';
+    if (String(comment.user?.login || '').toLowerCase() !== ARTOO_AUTHOR || !lines[0].startsWith(prefix)) continue;
+    const header = lines[0].slice(prefix.length).trim();
+    const pinned = /^(`?)([^`\s]+\/[^`\s]+)\1\s+@\s+(`?)([a-f0-9]{7,40})\3(?=$|[.\s])/i.exec(header);
+    const marked = lines.includes(ARTOO_MARKER);
+    // Save pinned comments even when the pull scan lags. Check their branch when displaying them.
+    // For marked comments, read only the header's commit, never an incidental SHA in the review text.
+    const branch = pinned && branchPattern.test(pinned[2]) ? pinned[2] : null;
+    const revision = (branch ? pinned[4] : marked ? /\b(?:commit|head|sha)\s*(?:[:=]|is)?\s*`?([a-f0-9]{7,40})\b/i.exec(header)?.[1] : null)?.toLowerCase();
+    if (revision && time(comment.updated_at)) data.reviews.push({id:comment.id,number:+m[1],revision,branch,marked,at:iso(time(comment.updated_at))});
   }
   data.issues.sort((a,b)=>time(b.updatedAt)-time(a.updatedAt)); data.pulls.sort((a,b)=>time(b.updatedAt)-time(a.updatedAt));
   // Retain marked questions even when they fall outside the latest update window.
@@ -348,12 +354,13 @@ function githubData(issues, pulls, comments, previous, now) {
   data.reviews.sort((a,b)=>time(b.at)-time(a.at));
   data.reviews = data.reviews.slice(0,500);
   delete data.crew.artoo;
-  if (data.reviews.length) record('artoo',data.reviews[0].at,'Technical review recorded',data.reviews[0].number);
+  const latest = data.reviews.find(r=>r.marked || data.pulls.some(pr=>pr.number===r.number && pr.branch===r.branch));
+  if (latest) record('artoo',latest.at,'Technical review recorded',latest.number);
   data.needsRyan = data.issues.filter(x=>x.ask).map(x=>({issue:x.number,title:x.title,url:`${REPO}/issues/${x.number}`,updatedAt:x.updatedAt,...x.ask}));
   return data;
 }
 function pullReview(pr, github) {
-  const review = pr.head && github.reviews?.find(r=>r.number===pr.number && pr.head.startsWith(r.revision));
+  const review = pr.head && github.reviews?.find(r=>r.number===pr.number && (!r.branch || r.branch===pr.branch) && pr.head.startsWith(r.revision));
   return review ? {prReviewAt:review.at, reviewedCommit:pr.head} : {};
 }
 function enrichJob(job, github) {

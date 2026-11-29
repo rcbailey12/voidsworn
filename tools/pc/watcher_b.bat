@@ -53,6 +53,10 @@ set "RC_HELPER=%~dp0build_b\tools\pc\runner_common.ps1"
 if exist "%~dp0runner_common.ps1" set "RC_HELPER=%~dp0runner_common.ps1"
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV if exist "tools_live\%TLV%\pc\runner_common.ps1" set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
+rem The main watcher refreshes tools_live before launching B if either queue has interrupted work.
+if defined TLV (
+  findstr /l /c:"function Recover-Queue(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
+)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue_b"
 exit /b %ERRORLEVEL%

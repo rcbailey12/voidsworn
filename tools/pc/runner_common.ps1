@@ -6,6 +6,8 @@
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
+# queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
+# usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
 # space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
 #   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
@@ -95,13 +97,17 @@ function Log($line) {
   try { Add-Content -LiteralPath (Join-Path $script:out 'result.txt') -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
   Write-Host $line
 }
-function State($status, $reason, $confirmed = '') {
+function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null) {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
   $s.status = $status; $s.reason = $reason
   $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
   $s.commit = Read (Join-Path $script:out 'run_commit.txt')
   $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
+  if ($checkpoint) {
+    $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue $checkpoint -Force
+    $s | Add-Member -NotePropertyName draft_pr -NotePropertyValue $draftPr -Force
+  }
   Save-State $s
 }
 function Save-State($s) {
@@ -1367,8 +1373,16 @@ function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Status-Body($s, $label, $code) {
   $g = $s.github
   $branch = $s.branch
+  $checkpoint = ''
   if ($label -eq 'partial') {
-    if ($s.reason -eq 'usage limit') { $label = 'partial: usage limit' }
+    if ($s.reason -eq 'usage limit') {
+      $label = 'partial: usage limit'
+      if ($s.checkpoint_branch) {
+        $branch = $s.checkpoint_branch
+        $checkpoint = if ($s.draft_pr) { "`n- Checkpoint: unfinished draft PR #$($s.draft_pr); not a delivery" }
+          else { "`n- Checkpoint: branch saved, draft PR not verified; not a delivery" }
+      } else { $checkpoint = "`n- Checkpoint: no new push confirmed; not a delivery" }
+    }
     else { $branch += '-partial' }
   }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
@@ -1386,7 +1400,7 @@ Runner status: $label
 - Last commit: $commit
 - How to resume: $($g.resume)
 - Finished (UTC): $($s.finished)
-- Result: $reason
+- Result: $reason$checkpoint
 "@
 }
 function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
@@ -1398,6 +1412,31 @@ function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Gh-Pages($endpoint) {
   $pages = Require-Gh 'GET' $endpoint $null $true
   foreach ($page in $pages) { foreach ($item in $page) { $item } }
+}
+function Usage-Draft($branch, $commit = '') {
+  if ($branch -cnotmatch '\Acodex/issue-([1-9][0-9]*)-partial\z') { throw 'invalid Codex checkpoint branch' }
+  $issue = $Matches[1]
+  $title = "[UNFINISHED] Issue $issue (Codex checkpoint)"
+  $repo = 'rcbailey12/voidsworn'
+  $head = [uri]::EscapeDataString("rcbailey12:$branch")
+  $pulls = @(Gh-Pages "pulls?state=open&head=$head&per_page=100")
+  if ($pulls.Count -gt 1) { throw 'multiple open checkpoint pull requests; Board review needed' }
+  $pr = $pulls | Select-Object -First 1
+  $isCheckpoint = {
+    param($p)
+    $p.number -gt 0 -and $p.state -ceq 'open' -and $p.draft -eq $true -and $p.title -ceq $title -and
+      $p.head.ref -ceq $branch -and $p.head.repo.full_name -ceq $repo -and $p.base.ref -ceq 'main' -and $p.base.repo.full_name -ceq $repo
+  }
+  if ($pr -and -not (& $isCheckpoint $pr)) { throw 'checkpoint branch has an open PR that is not the runner unfinished draft; Board review needed' }
+  if (-not $commit) { return } # Pre-push: a normal PR must never get this checkpoint as its head.
+  if (-not $pr) {
+    $pr = Require-Gh 'POST' 'pulls' @{
+      base = 'main'; head = $branch; title = $title; draft = $true
+      body = "Unfinished Codex checkpoint after a usage limit. Runner checks were skipped. Do not mark ready or merge. The next job resumes this branch and delivers separately.`n`nRefs #$issue"
+    }
+  }
+  if (-not (& $isCheckpoint $pr) -or $pr.head.sha -cne $commit) { throw 'unfinished draft PR could not be verified at the saved commit' }
+  return $pr.number
 }
 function Current-Body($body, $prefix, [ref]$assignment) {
   # A marker is a line, not a heading or an occurrence: bold and plain run lines work too.
@@ -1471,6 +1510,11 @@ function Find-BaseLines($body) {
 }
 function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$seat/issue-$issue") {
   if ($i.state -ne 'open' -or $i.pull_request) { throw "job refused: issue #$issue is not an open job (state: $($i.state)); no agent started" }
+  # R468: the issue opener must be Ryan or the Board. REST does not identify the last body editor.
+  # Labels, author association, and comments do not establish who opened the issue.
+  if ($i.user.login -notin @('rcbailey12','rcbailey12fortnite-stack')) {
+    throw "job refused: issue #$issue was not opened by the owner or Board; no agent started"
+  }
   if (@($i.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count) { throw "job refused: issue #$issue already carries running; another run owns the claim; no agent started" }
   $prefix = $seat
   $owners = @($seat)
@@ -1661,6 +1705,11 @@ try {
   if ($mode -eq 'queue-recover') {
     if (Recover-Queue $args[1]) { exit 0 }
     exit 14
+  }
+  elseif ($mode -eq 'usage-draft-check') {
+    $script:out = $args[1]
+    try { Usage-Draft $args[2]; exit 0 }
+    catch { Log "checkpoint push stopped, local work kept: $($_.Exception.Message)"; exit 14 }
   }
   elseif ($mode -eq 'init') {
     $script:out = $args[1]
@@ -2485,6 +2534,7 @@ try {
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
+    $checkpoint = ''; $draftPr = $null
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
     if ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
@@ -2501,12 +2551,17 @@ try {
       if ($code -eq '9' -and $partial -eq 'usage limit' -and $push -eq 'real') {
         $commit = Read (Join-Path $out 'run_commit.txt')
         $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
-        if ($commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) { $confirmedPush = $confirmed }
+        if ($old.branch -cmatch '\Acodex/issue-[1-9][0-9]*\z' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
+          $confirmedPush = $confirmed
+          $checkpoint = "$($old.branch)-partial"
+          try { $draftPr = Usage-Draft $checkpoint $confirmed; Log "unfinished checkpoint saved in draft PR #$draftPr" }
+          catch { Log "WARNING: checkpoint push confirmed, draft PR not verified: $($_.Exception.Message)" }
+        }
       }
     }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
     Log "runner status: $status ($reason)"
-    State $status $reason $confirmedPush
+    State $status $reason $confirmedPush $checkpoint $draftPr
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     End-Announcement $s

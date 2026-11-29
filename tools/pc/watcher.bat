@@ -16,6 +16,8 @@ rem Only one watcher can open this queue lock for writing. The handle stays open
 (call :watch) 9>"%~dp0queue\watcher.lock" || echo WARNING: could not lock queue\watcher.lock. Another watcher may be running.
 exit /b
 :watch
+rem On a mixed-version restart, refresh the common helper before either watcher tries startup recovery.
+if exist "queue\running\*.bat" (call :recovery_tools) else if exist "queue_b\running\*.bat" call :recovery_tools
 rem Lane B still serves queue_b from build_b. Startup opens only this watcher, so it must start its CPU sibling.
 if exist watcher_b.bat start "" /min "%~dp0watcher_b.bat"
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
@@ -78,12 +80,26 @@ if defined TLV if exist "tools_live\%TLV%\pc\overnight_export.ps1" powershell -N
 :idle_wait
 timeout /t 5 /nobreak >nul
 goto loop
+:recovery_tools
+set "RF=%~dp0lane_tools_refresh.ps1"
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+if defined TLV (
+  findstr /l /c:"function Recover-Queue(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  if not errorlevel 1 exit /b 0
+)
+if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live -NoRotate >> "queue\logs\tools_refresh.txt" 2>&1
+exit /b 0
 :recover
 if not exist "queue\running\*.bat" exit /b 0
 set "RC_HELPER=%~dp0build\tools\pc\runner_common.ps1"
 if exist "%~dp0runner_common.ps1" set "RC_HELPER=%~dp0runner_common.ps1"
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV if exist "tools_live\%TLV%\pc\runner_common.ps1" set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
+if defined TLV (
+  findstr /l /c:"function Recover-Queue(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
+)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue"
 exit /b %ERRORLEVEL%

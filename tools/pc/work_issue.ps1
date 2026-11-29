@@ -13,7 +13,7 @@
 # Runner 2 (issue 377, Opus, Nov 12 2026); codex_issue.bat uses these three too:
 #   work_issue.ps1 guard   <n> <tag> <repo> <out>                 the refuse list and the Deliver to warning, on the staged change;
 #                                                                 its files go to <out>\runs\<date_time>\ (one folder per run)
-#   work_issue.ps1 head-changed <repo> <out>                    0 when HEAD moved since checkout, 7 when unchanged
+#   work_issue.ps1 head-changed <repo> <out> [pre-agent]        0 when HEAD moved since checkout or agent start, 7 when unchanged
 #   work_issue.ps1 commit  <repo> <out> <branch> <real|dry|test>  one commit that keeps the branch's earlier tip, checked before push
 #   work_issue.ps1 confirm <repo> <out> <branch> <real|dry|test>  after the push: GitHub's branch must carry exactly out\diffstat.txt
 #   work_issue.ps1 disk    <run folder> <repo>                 separately reports the run and reusable checkout sizes
@@ -431,9 +431,11 @@ function Refs-Only([string]$text) { return [regex]::Replace($text, '(?i)\b(close
 # git's output as an array of lines; $script:gx holds its exit code. stderr is dropped (PowerShell 5.1 turns it into errors).
 function Git-Lines { $o = & git @args 2>$null; $script:gx = $LASTEXITCODE; if ($null -eq $o) { return @() }; return @($o | ForEach-Object { [string]$_ }) }
 function Git-One { $o = @(Git-Lines @args); if ($o.Count) { return $o[0].Trim() } else { return '' } }
-function Test-HeadChanged($out, $head) {
-  $tip = Read-Txt (Join-Path $out 'branch_tip.txt')
-  if (-not $tip) { $tip = Read-Txt (Join-Path $out 'base_commit.txt') }
+function Test-HeadChanged($out, $head, $baseline) {
+  $tip = if ($baseline -eq 'pre-agent') { Read-Txt (Join-Path $out 'pre_agent_head.txt') } else {
+    $checkout = Read-Txt (Join-Path $out 'branch_tip.txt')
+    if ($checkout) { $checkout } else { Read-Txt (Join-Path $out 'base_commit.txt') }
+  }
   if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z' -or $head -cnotmatch '\A[0-9a-f]{40,64}\z') {
     throw 'could not read HEAD or the recorded checkout tip'
   }
@@ -762,7 +764,7 @@ elseif ($mode -eq 'check-brief') {
 }
 elseif ($mode -eq 'head-changed') {
   try {
-    if (Test-HeadChanged $args[2] (Git-One -C $args[1] rev-parse HEAD)) { exit 0 }
+    if (Test-HeadChanged $args[2] (Git-One -C $args[1] rev-parse HEAD) $args[3]) { exit 0 }
     exit 7
   } catch { Write-Host "push stopped: $($_.Exception.Message)"; exit 14 }
 }
@@ -780,7 +782,7 @@ elseif ($mode -eq 'commit') {
   Push-Location $repo
   $pre = Git-One rev-parse HEAD
   # Issue 889: check the exact PR body and the full report before truncation can hide a bad link.
-  # Partial branches preserve interrupted work and never open a PR.
+  # Partial branches preserve interrupted work. A usage-limit draft uses fixed runner text, not this report.
   if (-not (Read-Txt (Join-Path $out 'partial.txt'))) {
     foreach ($bodyName in @('last.md', 'commit.txt')) {
       & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out $bodyName)
@@ -856,7 +858,11 @@ elseif ($mode -eq 'commit') {
   if ($partial) {
     $reason = Public-RunnerText 'partial' $partial
     $msg = "PARTIAL RUN, not a finished job ($reason): " + $msg
-    $block += "PARTIAL RUN: $reason. This branch ends in -partial and opens no pull request. The Board reruns the job or takes the work by hand.`n`n"
+    if ($partial -eq 'usage limit' -and $br -cmatch '^codex/issue-[0-9]+-partial$') {
+      $block += "PARTIAL RUN: usage limit. Unfinished checkpoint on $br. The runner requests a draft pull request, not a delivery. The Board reruns the job.`n`n"
+    } else {
+      $block += "PARTIAL RUN: $reason. This branch ends in -partial and does not auto-open a pull request. The Board reruns the job or takes the work by hand.`n`n"
+    }
   }
   if ($base -and $base -ne $pre) {
     $ac = @(Git-Lines log --format='%H' "$base..$pre" | Where-Object { $_ -cmatch '\A[0-9a-f]{40,64}\z' })

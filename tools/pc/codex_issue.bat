@@ -173,33 +173,31 @@ set "TMO_COMPLETE_FILE="
 echo codex exit %CX% >> "%O%\result.txt"
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
-rem Save usage-limit work to the assigned branch so the next run picks it up.
+rem Save usage-limit work to the resumable -partial branch without updating the delivery PR.
 rem Nov 3 fix: look only at the last 40 lines. Codex often prints this script while it works, so a whole-log
 rem search matched its own text and threw away three finished jobs (66, 75, 78).
 rem A watchdog stop always saves its resume note on -partial, even if the last output mentions a usage limit.
 set "USAGE_LIMIT="
 if "%CX%"=="124" goto :publishwork
-if not "%CX%"=="0" (
-  powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 'log.txt') -Tail 40 -ErrorAction Stop) -match ('hit your usage'+' limit')) { exit 9 }; exit 0"
-  if errorlevel 9 if not errorlevel 10 goto :limit
-)
+powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 'log.txt') -Tail 40 -ErrorAction Stop) -match '^\s*(?:ERROR:\s*)?(?:You have|You''ve|You) hit your usage limit\b') { exit 9 }; exit 0"
+if errorlevel 9 if not errorlevel 10 goto :limit
 :publishwork
 move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
-rem A run that did not end cleanly is PARTIAL: its own branch, no pull request (issue 377).
+rem A run that did not end cleanly is PARTIAL. Only a clean usage-limit checkpoint gets a draft.
 set "PB=%BR%"
 set "PARTIAL="
 if not "%CX%"=="0" set "PARTIAL=codex exit %CX%"
 if "%CX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
 git rev-parse -q --verify MERGE_HEAD > nul 2>&1
-if not errorlevel 1 set "PARTIAL=Codex left a merge unfinished"
-if defined PARTIAL set "PB=%BR%-partial"
-if defined USAGE_LIMIT (
-  set "PARTIAL=usage limit"
-  set "PB=%BR%"
+if not errorlevel 1 (
+  set "PARTIAL=Codex left a merge unfinished"
+  set "USAGE_LIMIT="
 )
+if defined USAGE_LIMIT set "PARTIAL=usage limit"
+if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
-if defined USAGE_LIMIT (echo partial: usage limit, saving work to %PB% >> "%O%\result.txt") else if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
+if defined USAGE_LIMIT (echo partial: usage limit, any new work goes to %PB% as an unfinished checkpoint >> "%O%\result.txt") else if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
 rem Issue 889: copy stamped, linked review pictures and use repo paths in the report.
 if not defined PARTIAL (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%review_evidence.ps1" prepare "%R%" "%O%" "docs/shots/issue-%N%-codex" >> "%O%\result.txt" 2>&1
@@ -230,6 +228,10 @@ if errorlevel 1 goto :guardfail
 set "SX=%ERRORLEVEL%"
 if "%SX%"=="7" goto :nochange
 if not "%SX%"=="0" goto :stopped
+if defined USAGE_LIMIT if "%PUSHMODE%"=="real" (
+  %COMMON% usage-draft-check "%O%" "%PB%"
+  if errorlevel 1 goto :limitfinish
+)
 %COMMON% push "%R%" "%PB%" "%PUSHMODE%" > "%O%\push.txt" 2>&1
 if errorlevel 1 goto :pushfail
 %PSW% confirm "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
@@ -290,7 +292,7 @@ exit /b 14
 set "USAGE_LIMIT=1"
 goto :publishwork
 :limitunchanged
-%PSW% head-changed "%R%" "%O%" >> "%O%\result.txt" 2>&1
+%PSW% head-changed "%R%" "%O%" pre-agent >> "%O%\result.txt" 2>&1
 if "%ERRORLEVEL%"=="7" (
   echo usage limit hit before any changes, nothing to push >> "%O%\result.txt"
   goto :limitfinish
