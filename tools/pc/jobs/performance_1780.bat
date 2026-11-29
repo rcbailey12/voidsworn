@@ -23,8 +23,8 @@ if exist "%OUT%" (
 set /p GODOT=<"%VT%\godot_path.txt"
 if not exist "%GODOT%" exit /b 2
 if not exist "%VT%\gpu_go.txt" exit /b 2
-set /p GPU_GO=<"%VT%\gpu_go.txt"
-if not "%GPU_GO%"=="GPU cleared" exit /b 2
+rem gpu_go.txt reads "GPU cleared: <who and when>", so test the prefix like watcher.bat does.
+findstr /b /c:"GPU cleared" "%VT%\gpu_go.txt" > nul || exit /b 2
 mkdir "%OUT%" || exit /b 1
 git -C "%BEFORE%" rev-parse HEAD > "%OUT%\before-revision.txt" || exit /b 1
 git -C "%AFTER%" rev-parse HEAD > "%OUT%\after-revision.txt" || exit /b 1
