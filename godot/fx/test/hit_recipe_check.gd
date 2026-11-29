@@ -258,6 +258,10 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 		return false
 	for pool in [streaks, sprites]:
 		for i in range(0, pool.pending.size(), POOLS.STRIDE * pool.vpp):
+			# Issue 2161 (R372): the warm yellow-white hot fleck (kind 19) never lands on an Eclipse hit; its embers are
+			# the violet-white faction tick embers only.
+			if pool == sprites and int(pool.pending[i + 18]) == fx.HOT_FLECK_SPRITE:
+				return false
 			if pool == sprites and int(pool.pending[i + 18]) != SH.TICK_EMBER:
 				continue
 			var tint := Vector3(pool.pending[i + 12], pool.pending[i + 13], pool.pending[i + 14])
