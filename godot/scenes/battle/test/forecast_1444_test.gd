@@ -382,14 +382,46 @@ func _wing() -> void:
 	_done(b)
 
 
+# Issue 1403 Council item 23 (Artoo and Neon on 3efe48c3): a ship standing on the relay, or next to it, still shows the
+# relay rule and both scores under its own hover tip, through the real _tip() path, for an enemy (the attack tip) and for
+# a friendly ship (the ship tip). The ram, board and nova forecasts keep their own tips.
+func _relay() -> void:
+	var api := API.new()
+	api.load_rules()
+	api.new_battle_scenario("s1")
+	var me: Dictionary = api.R.alive("player")[0]
+	var mate: Dictionary = api.R.alive("player")[1]
+	var foe: Dictionary = api.R.alive("enemy")[0]
+	me.merge({"q": 3, "r": 6, "facing": 0}, true)
+	foe.merge({"q": 5, "r": 6}, true)
+	mate.merge({"q": 6, "r": 6}, true)
+	var b := _battle(api)
+	_sync(b)
+	b.sel = me["id"]
+	b.V["obj"] = {"type": "hold", "hex": {"q": 5, "r": 6}, "score": 1, "escore": 2}
+	b.hover = Vector2i(5, 6)
+	var on_tip := b._tip()
+	_check(on_tip.contains(str(foe["name"])) and on_tip.contains("Relay") and on_tip.contains("you 1/3, them 2/3")
+		and on_tip.contains(Battle.RELAY_RULE), "RELAY-1 an enemy on the relay keeps its tip and adds the relay rule and score")
+	b.hover = Vector2i(6, 6)
+	var by_tip := b._tip()
+	_check(by_tip.contains(str(mate["name"])) and by_tip.contains("Next to the relay") and by_tip.contains(Battle.RELAY_RULE),
+		"RELAY-1 a friendly ship next to the relay keeps its tip and adds the relay rule")
+	b.V["obj"] = {"type": "rout"}
+	b.hover = Vector2i(5, 6)
+	_check(not b._tip().contains(Battle.RELAY_RULE), "RELAY-1 no relay text on a ship outside a Hold battle")
+	_done(b)
+
+
 func _run() -> void:
 	_ram()
 	_board()
 	_nova()
 	_well()
 	_wing()
+	_relay()
 	if failures == 0:
-		print("PASS: forecast_1444_test: Ram, Board, Nova and Hollow Sun forecasts, Brood wing stances")
+		print("PASS: forecast_1444_test: Ram, Board, Nova and Hollow Sun forecasts, Brood wing stances, relay hover on ships")
 	else:
 		printerr("FAIL: forecast_1444_test: %d failed" % failures)
 	quit(0 if failures == 0 else 1)
