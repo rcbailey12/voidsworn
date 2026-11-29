@@ -210,7 +210,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 	var violet: Color = eclipse.fac.damage_glow
 	var green: Color = fx.faction_info("chorus").weapon
 	check(eclipse.acid_colour() == violet and violet.b > maxf(violet.r, violet.g), "Eclipse idle and tick acid use its violet damage glow")
-	check(SH.BIO_CONTACT_GLOB == 29, "the bio contact glob uses kind 29, clear of the thrust sprite")
+	check(FX.SpriteKind.BIO_CONTACT_GLOB == 29 and FX.SMOKY.has(FX.SpriteKind.BIO_CONTACT_GLOB), "the bio contact glob is registry kind 29 (fx.SpriteKind) in the smoke pool")
 	for ship in targets:
 		var expected := ship.acid_colour()
 		var flash: Color = eclipse.fac.accent if ship == eclipse else expected
@@ -247,7 +247,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 			if kind == 20:
 				fumes += 1
 				dim = dim and smoke.pending[offset + 15] < 0.25
-			elif kind == SH.BIO_CONTACT_GLOB:
+			elif kind == FX.SpriteKind.BIO_CONTACT_GLOB:
 				drops += 1
 				dim = dim and smoke.pending[offset + 15] < 1.0 and maxf(maxf(rgb.x, rgb.y), rgb.z) <= 0.25
 			else:

@@ -120,7 +120,7 @@ func kit_checks(snd: FakeSound) -> void:
 	snd.heard.clear()
 	var l := Kit.link("Credits", 1.0)
 	l.mouse_entered.emit(); l.pressed.emit()
-	check(snd.heard == ["ui_select", "ui_click"], "a kit link plays the hover cue, then the press cue")
+	check(snd.heard == ["ui_hover", "ui_click"], "a kit link plays the hover cue, then the press cue")
 	l.free()
 
 
@@ -197,7 +197,7 @@ func title_checks(snd: FakeSound) -> void:
 			rows += 1
 			var lb: Label = r.get_child(0)
 			if lb.autowrap_mode == TextServer.AUTOWRAP_OFF or lb.get_global_rect().end.x > r.get_child(1).get_global_rect().position.x: unwrapped += 1
-	check(rows == 22 and unwrapped == 0, "all 22 settings names wrap and stay clear of their control (%d rows, %d bad)" % [rows, unwrapped])
+	check(rows == 24 and unwrapped == 0, "all 24 settings names wrap and stay clear of their control (%d rows, %d bad)" % [rows, unwrapped])
 	var xs := {}
 	for c in t.settings_panel.find_children("*", "Control", true, false):
 		if c.has_meta("setting_key"): xs[int(round(c.size.x))] = true
