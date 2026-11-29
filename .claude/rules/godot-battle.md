@@ -83,6 +83,11 @@ there; at rest no gun ever points backward (4.2). Set: Ryan, Nov 12 (R222: "yes 
 (docs/ship_pipeline/HARDPOINTS.md "Turrets"; the kit marks it, tools/blender/kits/README.md); the attach point service in
 godot/fx/fx_hull.gd turns it, checked by godot/render/test/turret_check.gd. Hulls exported before it keep fixed guns.
 
+6.18 **Show one shield pool and separate hull sections in battle ship state. Never show four shield facings.** Hull sections
+show where damage landed. Shield coverage may shape the effect in space (6.11), but it is not four shield pools or readouts.
+Why: Ryan wanted clearer ship state without bringing back shield facings. Set: Ryan, Nov 24 (R450), "specifically don't go
+back to the shield facing stuff".
+
 ## 7. Movement
 
 7.1 **Movement is never sudden, jerky or stop-start, and feels like space**: thrusters fire wherever a ship would need them
@@ -118,7 +123,8 @@ Glasswright ships keep their post-fire move budget, and a turn after firing spen
 movement after firing (Fleet Elsewhere, The Wall Moves) add to that same budget. A free turn granted by an admiral tree skill
 (Cut and Turn, Fleet Elsewhere, Trophy Standard) still turns a ship after firing; that skill is the exception it grants (Set:
 Ryan, Nov 22, R397). Why:
-Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: canRotate and ramInfo in both rules twins.
+Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: `canRotate` and
+`ramInfo` in `godot/rules/rules.gd`.
 
 7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane; cruisers, destroyers, transports and
 carriers sit a little above or below it, frigates and escorts a little further off it, each at its own height for the
