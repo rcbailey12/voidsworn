@@ -1281,9 +1281,7 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	var m := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = TAIL_SHADER
-	m.shader = sh
+	m.shader = SKEEP.of(TAIL_SHADER)   # issue 1780: kept for the session
 	m.set_shader_parameter("noise", _wisp_noise())
 	m.render_priority = -24
 	mi.material_override = m

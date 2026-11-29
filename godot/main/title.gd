@@ -303,7 +303,7 @@ func _dialog_box() -> StyleBoxFlat:
 const SETTINGS_LAYOUT := [   # [section, column, rows]
 	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
 	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
-	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["toggle", "Temporal AA (smoother edges, softer motion)", "taa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
+	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
 	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"]]],
 ]
 const SETTINGS_CHOICES := {
@@ -316,6 +316,8 @@ const SETTINGS_CHOICES := {
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
 	# issue 1437: performance options, today's game first (full scale, no cap)
 	"render_scale": [[1.0, "100%"], [0.85, "85%"], [0.7, "70%"]],
+	# issue 1780: today's default first; TAA was its own toggle; FSR 2.2 draws the battle with its own temporal AA
+	"battle_aa": [["default", "Default"], ["taa", "Temporal AA"], ["fsr2_native", "FSR 2.2 Native AA"], ["fsr2_quality", "FSR 2.2 Quality"]],
 	"fps_cap": [[0.0, "Off"], [60.0, "60"], [120.0, "120"], [144.0, "144"]],
 }
 const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
@@ -574,6 +576,8 @@ func _choice(t: String, key: String, opts: Array) -> Control:
 			if str(opts[j][0]) == str(main.settings[key]):
 				i = j
 		main.settings[key] = opts[(i + 1) % opts.size()][0]
+		if key == "battle_aa":
+			main.settings["taa"] = main.settings[key] == "taa"   # the old key stays readable by older builds and the showcase
 		b.text = label_of.call()
 		main.save_settings()
 		if key == "quality" and main.has_method("restart_showcase"):
