@@ -546,6 +546,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
+New VFX, death, hit and ship exterior pull requests (from Nov 29 2026, starting with 2337 and 2338) also get four outside reviews before the Board merges: Astra, Neon, Muse (with its Qwen, Grok and Flash legs) and DeepSeek; Kimi joins when its quota returns. Why: Ryan wants the unified damage design and the work built on it checked by every outside seat. Set: Ryan, Nov 29 2026 15:11 UTC (R467).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
