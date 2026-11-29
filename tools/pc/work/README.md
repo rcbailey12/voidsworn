@@ -87,7 +87,8 @@ One run (tools/pc/work_issue.bat `<issue> <deepseek|kimi> [dryrun]`):
 1. Refresh the shared bare repo, then clone main from disk into work217\issue-N-arm\<date_time>\repo on branch work/issue-N-arm.
    Merge that arm's partial branch if present (no deletes; latest.txt names the newest).
 2. WORK_TASK.md: runner notes (Git Bash, checks, parity command, Godot path, shot folder) plus the issue body, read live from GitHub.
-3. Balance read, then `opencode run --auto --format json -m <model>` under tmo.bat (one hour cap). Events in out\events.jsonl.
+3. Balance read, then `opencode run --auto --format json -m <model>` under tmo.bat. `WORK_CAP` sets the hard ceiling in
+   seconds (default 21600); the stall watchdog is separate. Events in out\events.jsonl.
 4. Balance read again a minute later; out\stats.txt holds steps, tool calls, tokens, OpenCode's own cost estimate, and the real charge
    (balance before minus after).
 5. Shots from out\shots are copied to docs/shots/issue-N-arm/, then commit (Ryan's git identity) and push; auto_pr opens the PR with
@@ -167,10 +168,12 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
   login (no API key required); Codex uses the pinned gpt-6.2-sol (CODEX_MODEL in codex_issue.bat). Error events fail even with exit 0. result.txt gets a one-line
   reason and preflight_log.txt holds the details. No automatic model fallback or login is attempted.
 - **Safe chains.** Use `chain_issue.bat "<first run out>\status.json" work_issue.bat 642 opus` (or `codex_issue.bat 687`).
-  The child writes its own result, then waits before checkout or model use. Only status checked_push with a commit id releases
-  it: a non-partial real push confirmed by the diff check, with passing runner standing checks and parity. Both runners run
-  those checks; failed checks can still push work for review but cannot release a chain. Partial, no changes, failed, dry/test,
-  missing status and a changed predecessor run all stop it. Waiting is capped at 12 hours (PC_WAIT_SECONDS overrides it).
+  The child writes its own result, then waits before checkout or model use. A real, non-partial push confirmed by the diff
+  check releases it. This includes `checked_push` with a commit id and `unverified` when `confirmed_commit` matches the
+  commit id. Local standing-check or parity failures do not hold the chain after a confirmed push (issue 2098,
+  PR 2113, `tools/pc/runner_common.ps1`).
+  Partial, no changes, failed, dry/test, missing status and a changed predecessor run all stop it. Waiting is capped at
+  12 hours (PC_WAIT_SECONDS overrides it).
   PC_WAIT_RUN can pin the predecessor's run id. Point to the exact run, not a moving latest.txt. Replace older external
   waiters that search result.txt with this launcher; those unversioned PC files are not changed by this patch.
 - **Resume by default.** The fresh branch starts at current main (or at the branch's earlier tip with main merged in) and merges `<branch>-partial` before task generation.

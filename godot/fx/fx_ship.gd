@@ -1368,8 +1368,8 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var sc: Color = fac["shield"]
 	var st: int = fac["shield_style"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 9.0 * k, 8.0, 0.2)
-	fx.light(wp + wn * 2.0, T, 0.6, 7.0, sc, 0)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 9.0 * k, 8.0, 0.2, true)
+	fx.light(wp + wn * 2.0, T, 0.6, 7.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.18, wp)
 	match st:
 		0:
@@ -1427,8 +1427,8 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var sc: Color = fac["shield"]
 	var st: int = fac["shield_style"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 8.0 * k, 8.0, 0.18)
-	fx.light(wp + wn * 2.0, T, 0.7, 6.0, sc, 0)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 8.0 * k, 8.0, 0.18, true)
+	fx.light(wp + wn * 2.0, T, 0.7, 6.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.16, wp)
 	# the front: points spread from the contact to the far side, each lit when the front reaches it
 	var n := 16 if st != 1 else 12
@@ -1495,8 +1495,8 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15)
-	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15, true)
+	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.12, wp)
 	# the knot where the field closes, and its ring of sparks flat along the hull
 	var Tk: float = T + close
@@ -1513,11 +1513,13 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 
 
 # Match pop's comfort booking and soft fallback, without its free-standing disc.
-func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float) -> void:
-	if fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life):
+func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> bool:
+	var booked: bool = fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero)
+	if booked:
 		fx._emit_spr(p, T, life, col, intensity, size * 0.6, size, 0)
 	else:
 		fx.spr(p, T, maxf(life * 3.0, 0.4), col, minf(intensity, 3.0) * 0.4, size * 0.5, size * 1.2, 18)
+	return booked
 
 
 func _regen(fx) -> void:

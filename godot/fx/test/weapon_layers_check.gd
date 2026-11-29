@@ -35,8 +35,8 @@ class RecordFX extends "res://fx/fx.gd":
 		super._emit_spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px, contact_at)
 		sprites.append({"kind": kind, "life": life, "col": col, "smoke": pools["smk"].emitted > before})
 
-	func flash_at(p: Vector3, t: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false) -> bool:
-		var allowed := super.flash_at(p, t, size, px, life, yield_last)
+	func flash_at(p: Vector3, t: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
+		var allowed := super.flash_at(p, t, size, px, life, yield_last, hero)
 		flashes.append([p, allowed, life])
 		return allowed
 

@@ -61,7 +61,8 @@ func _bench_child() -> void:
 	var row := {"group": "2191", "att": ["voidsworn", "Cruiser"], "tgt": ["deathless", "Cruiser"], "focus": "target",
 		"do": "volley", "kind": "battery", "weapon": "hbattery", "on": "hull", "key": 0}
 	var clip := row.duplicate(true)
-	clip.merge({"id": "headless_clip", "label": "clip row", "clip": true, "windows": [["impact", -0.05, 6]]})
+	clip.merge({"id": "headless_clip", "label": "clip row", "clip": true, "windows": [["impact", -0.05, 6]],
+		"tgt_flagship": true, "reduce_motion": true, "reduce_flashing": true})
 	var strip := row.duplicate(true)
 	strip.merge({"id": "headless_strict", "label": "strict strip row", "strict": true, "windows": [["impact", -0.05, 4]]})
 	var moments := {"about": "issue 2191 check fixture", "cameras": [170], "cell": [320, 180], "crop": {"170": [320, 180]},
@@ -87,6 +88,10 @@ func _bench_child() -> void:
 		if str(s.get("part", "")) == "moments":
 			ids[str(s["id"])] = s
 	check(ids.has("headless_clip") and ids.has("headless_strict"), "4: both rows are in the report")
+	check(ids.get("headless_clip", {}).get("settings") == {"tgt_flagship": true, "reduce_motion": true, "reduce_flashing": true},
+		"2337: the actual target and FX use the moment's flagship and comfort flags")
+	check(ids.get("headless_strict", {}).get("settings") == {"tgt_flagship": false, "reduce_motion": false, "reduce_flashing": false},
+		"2337: the next moment with omitted flags returns to its defaults")
 	for id in ids:
 		var s: Dictionary = ids[id]
 		check(bool(s.get("sim_only", false)) and str(s.get("file", "x")) == "", "A: %s is simulation only and links no file" % id)
