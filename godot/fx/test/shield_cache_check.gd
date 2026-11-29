@@ -50,6 +50,32 @@ func _register(mesh: Mesh, facing: float, bob: float) -> Dictionary:
 	return result
 
 
+func _check_prune() -> void:
+	var dir := "user://shield_prune_%d" % OS.get_process_id()
+	DirAccess.make_dir_recursive_absolute(dir)
+	var paths: Array[String] = []
+	var oldest := "old".sha256_text() + ".bin"
+	for name in [oldest, "mid".sha256_text() + ".bin", "keep".sha256_text() + ".bin", "unrelated.bin", "pending.tmp"]:
+		var path := dir.path_join(name)
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			_check(false, "could not write the pruning fixture")
+			return
+		f.store_string("x".repeat(100))
+		f.close()
+		paths.append(path)
+		if name == oldest:
+			OS.delay_msec(1100) # File times have whole-second resolution.
+	SHIELD_CACHE._prune_dir(dir, paths[2], 200)
+	_check(not FileAccess.file_exists(paths[0]) and FileAccess.file_exists(paths[1])
+		and FileAccess.file_exists(paths[2]) and FileAccess.file_exists(paths[3]) and FileAccess.file_exists(paths[4]),
+		"disk cache evicts the oldest skin and leaves the new skin and unrelated files alone")
+	for path in paths:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(dir)
+
+
 func _run() -> void:
 	var box := BoxMesh.new()
 	box.size = Vector3(12, 3, 4)
@@ -94,5 +120,6 @@ func _run() -> void:
 	_check(puff.get_ref() == null and texture.get_ref() == null, "shutdown releases the cached puff material and texture")
 	_check(SV._puff_mat().albedo_texture != null, "the puff material can be built again after cleanup")
 	SV.clear_static()
+	_check_prune()
 	print("Shield cache and puff cleanup failures=%d" % failures)
 	quit(0 if failures == 0 else 1)

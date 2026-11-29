@@ -6,11 +6,9 @@ echo  on this PC as a user setting named VOIDSWORN_CLAUDE_API_KEY (never in a fi
 echo  It is NOT saved as ANTHROPIC_API_KEY on purpose: that name would switch your own Claude Code to API billing.
 echo  To paste: right-click in this window, then press Enter.
 echo.
-set "K="
-set /p "K=  Claude API key: "
-if not defined K (echo  Nothing pasted, nothing saved. & pause & exit /b 1)
-setx VOIDSWORN_CLAUDE_API_KEY "%K%" 1>NUL
-set "K="
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; try { $s = Read-Host -AsSecureString '  Claude API key (hidden)'; if ($s.Length -eq 0) { exit 1 }; $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b); [Environment]::SetEnvironmentVariable('VOIDSWORN_CLAUDE_API_KEY', $key, 'User') } finally { $key = $null; [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) } } catch { exit 1 }; exit 0"
+if errorlevel 1 (echo  Nothing saved. Check your paste and try again. & pause & exit /b 1)
 echo.
 echo  Saved. You can close this window. Claude takes it from here.
 pause
+exit /b 0

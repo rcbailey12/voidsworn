@@ -12,9 +12,9 @@ var B: Dictionary
 var P: Array
 var E: Array
 
-func fresh(adm: String, pfac: String, fleet: Array, fac: String, enemies: Array) -> void:
+func fresh(adm: String, pfac: String, fleet: Array, fac: String, enemies: Array, lineage: Variant = null) -> void:
 	api.new_battle_scenario({"seed": 7, "admiral": adm, "fac_player": pfac, "fleet": fleet, "fac": fac, "enemies": enemies,
-		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1, "lineage": lineage})
 	B = R.B; B["terrain"] = {}; B["log"] = []
 	P = []; E = []
 	for u in B["units"]:
@@ -68,6 +68,7 @@ func _init() -> void:
 		["grax: ram recoil is cut in half", c_grax],
 		["razormaw: a ship next to a wounded enemy gains +1 movement", c_razormaw],
 		["thorne: turning in place costs no movement or turns this round", c_thorne],
+		["thorne: the active rider preserves a tree free turn", c_thorne_keeps_tree],
 		["enemy side: a boss Command never carries a rider", c_enemy],
 	]
 	var fails := 0
@@ -382,6 +383,20 @@ func c_thorne() -> Array:
 	R.UNDO_ON = false
 	if not ok or int(u["facing"]) != 4: return [false, "a free turn could not be undone (facing %s)" % str(u["facing"])]
 	return [true, ""]
+
+func c_thorne_keeps_tree() -> Array:
+	fresh("thorne", "ithar", ["i_carrier"], "voidsworn", ["penitent"], {"id": "thorne", "picks": [], "capstone": 0})
+	var u = P[0]
+	R.useCommand("player")
+	# The first enemy shot triggers the Fleet Is Elsewhere capstone.
+	if not R.fireWeapon(E[0], 2, u) or not R.riderFace(u) or R.z0(u.get("treeFreeTurn")) != 1:
+		return [false, "the shot did not leave both free turn sources active"]
+	var mp0 = u["mp"]; var t0 = u["turnsLeft"]
+	var facing0 = u["facing"]
+	R.rotateUnit(u, 1)
+	var kept: bool = u["treeFreeTurn"] == 1 and u["mp"] == mp0 and u["turnsLeft"] == t0 and u["facing"] != facing0
+	return [kept, "the turn did not preserve the tree turn, movement and turns left"]
+
 
 func c_enemy() -> Array:
 	fresh("vex", "voidsworn", ["penitent"], "hegemony", ["h_picket"])
