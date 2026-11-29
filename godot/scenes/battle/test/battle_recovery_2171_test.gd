@@ -61,6 +61,25 @@ func _run() -> void:
 		"the halt has a blocking message with the reason")
 	check(b.errors.size() == 1 and "2171 check reason" in b.errors[0] and not b.busy,
 		"the halt is reported once and the runner stops")
+	# Issue 2161 follow-up: release builds halt too, and a table checksum error halts the next battle with its reason
+	# instead of playing on half-loaded tables.
+	check(API.new().hard_stop, "the hard stop is on by default, release builds included")
+	var tj: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	tj["sha256"] = "0".repeat(64)
+	var bad_path := "user://tables_bad_checksum_%d.json" % OS.get_process_id()
+	var bf := FileAccess.open(bad_path, FileAccess.WRITE)
+	bf.store_string(JSON.stringify(tj))
+	bf.close()
+	var bad := API.new()
+	var load_err: String = bad.load_rules(bad_path)
+	check("checksum" in load_err, "a tampered tables file is refused (%s)" % load_err.left(60))
+	bad.new_battle_scenario("s1")
+	check(bad.phase == "halted" and "rules tables did not load" in bad.halted and "checksum" in bad.halted,
+		"a battle after a failed table load halts with the reason (%s)" % bad.halted.left(80))
+	bad.new_battle({}, {"fac": "voidsworn"})
+	check(bad.phase == "halted" and "checksum" in bad.halted, "a campaign battle after a failed table load halts too")
+	check(bad.restore_round(PackedByteArray(), 0, "") != "" and bad.phase == "halted", "a round restore after a failed table load halts too")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_path))
 	b.free()
 	main.free()
 	quit(0 if failures == 0 else 1)
