@@ -83,17 +83,21 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
 const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CLASS_TRACK_MAX", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "MASTERY_XP", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_XP", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
-	var txt = FileAccess.get_file_as_string(path)
-	var j = JSON.parse_string(txt)
-	if j == null: return "cannot read " + path
-	if not (j is Dictionary) or not (j.get("tables") is Dictionary): return "campaign tables: " + path + " has no tables"
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return "cannot read " + path
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	var j = json.data
+	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
+		return "invalid campaign table envelope in " + path
 	var missing := []
 	for n in REQUIRED_TABLES:
 		if not j["tables"].has(n): missing.append(n)
 	if not missing.is_empty(): return "campaign tables missing (re-run godot/campaign/test/node/export_campaign.js): " + ", ".join(missing)
-	TB = _dec(j["tables"])
-	var sum = JSM.sha256(JSM.canon(TB, "t", {}, true))
+	var tables: Dictionary = _dec(j["tables"])
+	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
 	if sum != j["sha256"]: return "campaign table checksum differs: " + sum + " vs " + str(j["sha256"])
+	TB = tables
 	W_ = TB.W; HULLS = TB.HULLS; FACTIONS = TB.FACTIONS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
 	RANKS = TB.RANKS; RANK_XP = TB.RANK_XP; PATRONS = TB.PATRONS; BOONS = TB.BOONS; BOON_FX = TB.BOON_FX; BOON_D = TB.BOON_D; BOON_NEED = TB.BOON_NEED
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; HEAT = TB.HEAT; HULL_VARIANTS = TB.HULL_VARIANTS; MASTERY_XP = TB.MASTERY_XP; MASTERY_PERKS = TB.MASTERY_PERKS; LINEAGE_XP = TB.LINEAGE_XP; LINEAGE_TREES = TB.LINEAGE_TREES; TREE_FX = TB.TREE_FX
@@ -557,7 +561,7 @@ static func _same_save(primary: Dictionary, backup) -> bool:
 # A valid primary run is never replaced by another save's run: when the profile cannot be borrowed, the
 # malformed profile is dropped so the run loads with the default profile. If neither copy is sound,
 # recover the profile from a same-save copy.
-static func _resolve_save(primary, backup) -> Dictionary:
+static func _resolve_save(primary, backup, recovery: Dictionary = {}) -> Dictionary:
 	var primary_run_ok: bool = primary is Dictionary and _has_run(primary.get("run")) and saneRun(primary.get("run"))
 	if primary_run_ok and not saneMeta(primary.get("meta")):
 		var kept: Dictionary = primary.duplicate(true)
@@ -567,7 +571,9 @@ static func _resolve_save(primary, backup) -> Dictionary:
 			kept.erase("meta")
 		return kept
 	if saneSave(primary): return primary
-	if saneSave(backup): return backup
+	if saneSave(backup):
+		recovery["used_backup"] = true
+		return backup
 	var resolved: Dictionary = primary if primary is Dictionary else {}
 	if not saneMeta(resolved.get("meta")):
 		resolved.erase("meta")
@@ -579,6 +585,7 @@ static func _resolve_save(primary, backup) -> Dictionary:
 			# Keep a usable primary run. Otherwise take the backup profile and its telemetry together.
 			if run == null or not saneRun(run):
 				resolved = backup
+				recovery["used_backup"] = true
 			else:
 				resolved["meta"] = backup["meta"]
 	if not saneRun(resolved.get("run")):
@@ -586,9 +593,9 @@ static func _resolve_save(primary, backup) -> Dictionary:
 		resolved["brokenRun"] = true
 	return resolved
 
-static func _read_save(path: String) -> Dictionary:
+static func _read_save(path: String, recovery: Dictionary = {}) -> Dictionary:
 	var primary = _dec(_json_quiet(FileAccess.get_file_as_string(path)))
-	var resolved := _resolve_save(primary, _dec(_json_quiet(FileAccess.get_file_as_string(path + ".bak"))))
+	var resolved := _resolve_save(primary, _dec(_json_quiet(FileAccess.get_file_as_string(path + ".bak"))), recovery)
 	if resolved.is_empty() and (FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")):
 		resolved["brokenRun"] = true
 	return resolved
@@ -621,9 +628,25 @@ func _apply_save(o: Dictionary) -> void:
 	if o.get("uid") is float or o.get("uid") is int: UID = max(UID, int(o["uid"]))
 
 func load_save_text(s: String, bak: String = "") -> void:
-	_apply_save(_resolve_save(_dec(_json_quiet(s)), _dec(_json_quiet(bak))))
+	var recovery := {}
+	var data := _resolve_save(_dec(_json_quiet(s)), _dec(_json_quiet(bak)), recovery)
+	_apply_save(data)
+	if recovery.get("used_backup", false) and not s.is_empty():
+		_toast_backup_recovery(data)
 func persist_load() -> void:
-	_apply_save(_read_save(save_path))
+	var recovery := {}
+	var data := _read_save(save_path, recovery)
+	_apply_save(data)
+	if recovery.get("used_backup", false):
+		_toast_backup_recovery(data, FileAccess.get_modified_time(save_path + ".bak"))
+
+func _toast_backup_recovery(data: Dictionary, fallback_time := 0) -> void:
+	var meta = data.get("meta")
+	var updated = meta.get("updated") if meta is Dictionary else null
+	var seconds := int(float(updated) / 1000.0) if (updated is int or updated is float) and updated > 0 else fallback_time
+	var when := " from " + Time.get_datetime_string_from_unix_time(seconds, true) + " UTC" if seconds > 0 else ""
+	var recovered := "backup profile" if jt(data.get("brokenRun")) else "backup"
+	toast("Your last save could not be loaded. Loaded the %s%s." % [recovered, when])
 
 # ======================= core.js: run state =======================
 func capName(fac) -> String:
@@ -2167,15 +2190,17 @@ func _resume_saved_battle() -> bool:
 	# The snapshot carries its own run (taken at the round start), so it does not need the checkpoint to point at the fight: the
 	# checkpoint is usually the map before the stop was entered (Artoo on PR 1486). It must belong to the same run, and any newer
 	# checkpoint outside a battle has already dropped it (saveRun).
-	elif str(SAVED_RUN.get("t0")) != str(sb.get("t0")) or SAVED_RUN.get("reward") != null: why = "the save belongs to another run"
+	elif str(SAVED_RUN.get("t0")) != str(sb.get("t0")): why = "the save belongs to another run"
+	elif SAVED_RUN.get("reward") != null: why = "the run has already reached its reward"
 	var res = {}
 	if why == "":
 		res = battle_restore.call(sb)
+		if res is Dictionary and res.has("launch_error"): return true   # the host is returning to title, keep the checkpoint untouched
 		if not (res is Dictionary) or res.has("error") or not (res.get("B") is Dictionary) or not (res.get("run") is Dictionary): why = str(res.get("error", "restore failed")) if res is Dictionary else "restore failed"
 	if why != "":
 		saved_battle = null
 		push_warning("campaign: the round save was not used (%s); back to the last checkpoint" % why)
-		if why == "the snapshot is from other rules": toast("The game was updated since this save, so the run goes back to its last checkpoint before this fight.")
+		toast(_round_restore_message(why))
 		return false
 	RUN = res["run"]; B = res["B"]
 	if sb.get("campaignRng") is int or sb.get("campaignRng") is float:
@@ -2188,6 +2213,28 @@ func _resume_saved_battle() -> bool:
 	show_page("battle", {"cfg": c}, acts)
 	pending_battle = c; battle_requested.emit()
 	return true
+
+static func _round_restore_message(why: String) -> String:
+	match why:
+		"the snapshot is from other rules":
+			return "The game was updated since this save, so the run goes back to its last checkpoint before this fight."
+		"no battle scene":
+			return "The battle scene is unavailable. Loaded the last checkpoint."
+		"the save belongs to another run":
+			return "The round save is from another run. Loaded the last checkpoint."
+		"the run has already reached its reward":
+			return "This run already reached its reward. Loaded the last checkpoint."
+		"empty snapshot":
+			return "The round save is empty. Loaded the last checkpoint."
+		"snapshot does not unpack":
+			return "The round save could not be read. Loaded the last checkpoint."
+		"snapshot has the wrong shape", "the snapshot has the wrong shape":
+			return "The round save has the wrong format. Loaded the last checkpoint."
+	if why == "rules not loaded" or why.begins_with("rules: ") or why.begins_with("rules tables are broken: "):
+		return "The battle rules could not be loaded. Loaded the last checkpoint."
+	if why.begins_with("snapshot container "):
+		return "The round save is damaged. Loaded the last checkpoint."
+	return "Could not restore the saved round. Loaded the last checkpoint."
 # Issue 1451: the battle scene's round start has settled; write the round's snapshot beside the last checkpoint.
 # snap: battle_api take_round_snapshot(). True when it is on disk (or saves are off).
 func save_battle_round(snap: Dictionary) -> bool:
@@ -4316,6 +4363,9 @@ func battleScreen(cfg: Dictionary) -> void:
 	# the battle is set up (the rules never read it), so the round 1 save (issue 1451) already has it spent.
 	if jt(RUN.get("storyNext")): RUN["storyNext"] = null
 	start_battle(c)
+	if ext and (not B is Dictionary or B.is_empty()):
+		B = null   # the host reports setup failure. Never publish a battle page or settle a result.
+		return
 	B["campaign"] = true
 	if not ext:   # external battles: the rules roll the mid-battle event themselves (rules/API.md, cfg.campaign), in the game's order
 		var sc = sectorCond()

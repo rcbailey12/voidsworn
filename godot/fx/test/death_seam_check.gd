@@ -14,18 +14,19 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # It also prints the cut's worker time and the main-thread time to build the pieces (R118), and (issue 616) the kill
 # frame's time in fx.death and each later frame's share of the power-down it hands on; the power-down must finish within
 # 30 frames with every hull surface given its material. The times are printed, not checked: CI machines vary.
-# The ship: the GLB path after "--", else the installed res://assets/ships/C19_51/C19_51.glb, else the unpainted export
+# CI passes "-- --a16-fixture [path]" to require the A16 fixture and its sibling record. A PC ship check can still pass
+# a GLB path after "--", else use the installed res://assets/ships/C19_51/C19_51.glb, else the unpainted export
 # kept as a fixture (fx/test/fixtures/C19_51_unbaked.glb.gz: tools/recipe/export7.py unbaked=1 on the A16 build, gzipped;
 # regenerate it when A16's sheet changes, by the steps in tools/recipe/sheet_fixture_hash.py). Staleness guard (opus_check_608
 # note 3, issue 532): the fixture's record C19_51_unbaked.sheet.txt holds the sha256 of the files that make A16's geometry,
-# their list and a canonical extract of A16's own data.js entry (c_boss); when the check runs on the fixture it hashes the
-# same files and the extract and fails when they differ.
+# their list, a canonical extract of the c_boss data and the exact gzip hash. Both fresh-bake and committed paths check
+# these before testing the current game's seams. A different hull cannot stand in for A16.
 const FX := preload("res://fx/fx.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
-const FIXTURE_RECORD := "res://fx/test/fixtures/C19_51_unbaked.sheet.txt"
 const INSTALLED := "res://assets/ships/C19_51/C19_51.glb"
+const RULE_TABLES := "res://rules/data/tables.json"
 const TOL_FRAC := 0.012   # of the length: one split step of the cut (fx_death.gd REFINE_EPS); a torn inside edge beside its plating
 var failures := 0
 
@@ -68,12 +69,31 @@ func _enclosed(tm: TriangleMesh, c: Vector3, tol: float) -> bool:
 	return false
 
 
-# The fixture was exported from the A16 sheet as it stood: hash the files its record lists (repository paths, line endings
-# as LF) and compare with the recorded sha256 (tools/recipe/sheet_fixture_hash.py writes both).
-func _fixture_fresh() -> void:
-	var rec := FileAccess.get_file_as_string(FIXTURE_RECORD).split("\n", false)
-	check(rec.size() > 1 and rec[0].begins_with("sha256 "), "the fixture record %s is missing or unreadable" % FIXTURE_RECORD)
-	if rec.size() < 2: return
+# The same c_boss fields read by tools/recipe/sheet_fixture_hash.py. Read the live tables, not the record being verified.
+func _live_a16_extract() -> Dictionary:
+	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(RULE_TABLES))
+	var tables: Variant = doc.get("tables") if doc is Dictionary else null
+	var hulls: Variant = tables.get("HULLS") if tables is Dictionary else null
+	var ship: Variant = hulls.get("c_boss") if hulls is Dictionary else null
+	if not ship is Dictionary: return {}
+	var cls: Variant = ship.get("cls")
+	var fac: Variant = ship.get("fac")
+	var hangar: Variant = ship.get("hangar", 0)
+	var weapons: Variant = ship.get("w")
+	if not (cls is String and fac is String and (hangar is int or hangar is float) and weapons is Array): return {}
+	return {"cls": cls, "fac": fac, "hangar": hangar, "weapons": weapons}
+
+
+# The fixture was exported from the A16 sheet as it stood. Check the live hull extract, the recorded input hash
+# (repository paths, line endings as LF) and the compressed bytes as separate proofs.
+func _fixture_fresh(path: String) -> bool:
+	var before := failures
+	var record := path.trim_suffix(".glb.gz") + ".sheet.txt"
+	var rec := FileAccess.get_file_as_string(record).split("\n", false)
+	if rec.size() < 4 or not rec[0].begins_with("sha256 ") or not rec[-1].begins_with("# fixture sha256 "):
+		check(false, "the fixture record %s is missing or unreadable" % record)
+		return false
+	check(FileAccess.get_sha256(path) == rec[-1].strip_edges().trim_prefix("# fixture sha256 "), "the compressed A16 must match its fixture record: " + path)
 	var repo := ProjectSettings.globalize_path("res://").path_join("..")
 	var ctx := HashingContext.new()
 	ctx.start(HashingContext.HASH_SHA256)
@@ -83,14 +103,20 @@ func _fixture_fresh() -> void:
 		check(FileAccess.file_exists(f), "the fixture record names a file that is not there: " + rec[i])
 		ctx.update(FileAccess.get_file_as_string(f).replace("\r\n", "\n").to_utf8_buffer())
 		i += 1
-	# the canonical extract of A16's own data.js entry (c_boss): the line after the marker, written by sheet_fixture_hash.py
-	check(i + 1 < rec.size(), "the fixture record has no data.js extract line after its file list")
-	if i + 1 < rec.size():
-		ctx.update((rec[i + 1].strip_edges() + "\n").to_utf8_buffer())
+	# The canonical JSON line is part of the byte hash. Also compare its decoded values to the live hull, including slot order.
+	if i != rec.size() - 3 or not rec[i].begins_with("# data.js entry c_boss:"):
+		check(false, "the fixture record has no c_boss extract after its file list")
+		return false
+	var extract := rec[i + 1].strip_edges()
+	var live_extract := _live_a16_extract()
+	check(not live_extract.is_empty() and JSON.parse_string(extract) == live_extract,
+		"the fixture's c_boss extract does not match the live rules tables (regenerate it with tools/recipe/sheet_fixture_hash.py)")
+	ctx.update((extract + "\n").to_utf8_buffer())
 	var got := ctx.finish().hex_encode()
 	var want := rec[0].substr(7).strip_edges()
-	print("DEATH_SEAM fixture record ", "fresh" if got == want else "STALE")
 	check(got == want, "the C19_51 fixture is stale: A16's sheet files changed since it was exported (regenerate it by the steps in tools/recipe/sheet_fixture_hash.py)")
+	print("DEATH_SEAM fixture record ", "fresh" if failures == before else "STALE")
+	return failures == before
 
 
 # The data.js id a written ship was exported for (export7 writes it in the asset extras), read from the GLB's JSON chunk.
@@ -104,10 +130,7 @@ func _game_ship(path: String) -> String:
 	return str(ex.get("game_ship", "")) if ex is Dictionary else ""
 
 
-func _load_ship() -> Node3D:
-	var args := OS.get_cmdline_user_args()
-	var path: String = args[0] if not args.is_empty() else (INSTALLED if FileAccess.file_exists(INSTALLED) else FIXTURE)
-	if path == FIXTURE: _fixture_fresh()
+func _load_ship(path: String) -> Node3D:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if path.ends_with(".gz"): bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
 	var doc := GLTFDocument.new()
@@ -119,14 +142,28 @@ func _load_ship() -> Node3D:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if not args.is_empty() and CRAFT_GLB.is_craft(args[0]):
+	var explicit_fixture := not args.is_empty() and args[0] == "--a16-fixture"
+	if explicit_fixture: args.remove_at(0)
+	var path: String = args[0] if not args.is_empty() else (FIXTURE if explicit_fixture or not FileAccess.file_exists(INSTALLED) else INSTALLED)
+	path = path.replace("\\", "/")
+	var is_fixture := explicit_fixture or path.get_file() == FIXTURE.get_file()
+	if is_fixture and (not path.ends_with(".glb.gz") or not _fixture_fresh(path)):
+		printerr("DEATH_SEAM stale, invalid or unverified A16 fixture: ", path)
+		quit(1)
+		return
+	if not is_fixture and not args.is_empty() and CRAFT_GLB.is_craft(path):
 		print("DEATH_SEAM skipped: %s is a strike craft (cls Squadron): no seams, its death is a hidden spark (fx_death.gd _wing_death)" % args[0])
 		print("DEATH_SEAM failures=0")
 		quit(0)
 		return
 	var world := Node3D.new()
 	root.add_child(world)
-	var ship := _load_ship()
+	var gs := _game_ship(path)
+	if is_fixture and gs != "c_boss":
+		printerr("DEATH_SEAM fixture is not A16 (expected c_boss, found '%s')" % gs)
+		quit(1)
+		return
+	var ship := _load_ship(path)
 	check(ship != null, "A16 loads")
 	if ship == null:
 		quit(1)
@@ -144,8 +181,7 @@ func _run() -> void:
 	# E13 and S9O on a cut the game never makes. The A16 fixture, and a glb whose id the tables do not know, keep the
 	# Battle-barge.
 	var info := {"faction": "corsair", "cls": "Battle-barge", "size": 1.22}
-	var gs := _game_ship(args[0]) if not args.is_empty() else ""
-	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json")) as Dictionary).get("tables", {}).get("HULLS", {})
+	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string(RULE_TABLES)) as Dictionary).get("tables", {}).get("HULLS", {})
 	if hulls.has(gs):
 		info = {"faction": str(hulls[gs]["fac"]), "cls": str(hulls[gs]["cls"]), "size": 1.22}
 	print("DEATH_SEAM dies as %s %s (%s)" % [info["faction"], info["cls"], gs if gs != "" else "no data.js id"])

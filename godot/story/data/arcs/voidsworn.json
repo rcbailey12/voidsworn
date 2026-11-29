@@ -113,11 +113,12 @@
           {
             "k": "cutter",
             "l": "Hire a belt salvage cutter to pull the codes (40 credits)",
-            "s": "They pull the route drive quietly while you attack: every captain gains 15 XP, and {rival} hears nothing.",
+            "s": "They pull the route drive quietly while you attack: every captain gains 15 XP, {rival} hears nothing, and Nemesis clock goes back 1.",
             "out": "The belt cutters weld onto the frozen hulk under fire and copy every crew name off its flank before jumping out.",
             "r": {
               "cost": 40,
-              "xp": 15
+              "xp": 15,
+              "nemClock": -1
             },
             "flag": "vs_pilgrims",
             "if": "flag:vs_sold",

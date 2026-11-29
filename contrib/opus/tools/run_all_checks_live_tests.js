@@ -18,7 +18,7 @@ const write = (file, text) => {
 };
 write(runner, fs.readFileSync(path.join(__dirname, 'run_all_checks.js')));
 write(path.join(path.dirname(runner), 'checks_baseline.json'), JSON.stringify({
-  knownFindingsFailures: [], checksCeiling: 0, namingHardHits: 0, driftDifferedCeiling: 1,
+  knownFindingsFailures: ['DEMO-1'], checksCeiling: 0, namingHardHits: 0,
 }));
 const failName = 'a_fixture_fail_tests';
 const failFile = path.join(path.dirname(runner), failName + '.js');
@@ -38,14 +38,18 @@ if (process.env.CHECKS962_VERIFY_LIVE === '1') {
 }
 console.log('PASS: next fixture saw the live failure');
 `);
-// Supply tiny successful rows for the CLI's explicitly registered checks too.
+// Supply tiny successful rows and a known finding for the CLI's explicitly registered checks too.
 // Discovery comes from the copied runner, so no real suite or Windows matrix runs here.
 for (const c of require(runner).buildChecks()) {
   const file = path.join(root, c.file);
   if (fs.existsSync(file)) continue;
+  if (c.kind === 'findings') {
+    write(file, "console.log('FAIL DEMO-1 planted finding\\n1 tests, 0 pass, 1 fail');\n");
+    continue;
+  }
   write(file, 'console.log(' + JSON.stringify([
     'SUMMARY: 0 FAIL, 0 CHECK', 'naming_lint_game: 0 hard, 0 word',
-    '0 tests, 0 pass, 0 fail', 'DRIFT SUMMARY: constants 1 differed', 'PASS: fixture row',
+    'PASS: fixture row',
   ].join('\n')) + ');\n');
 }
 let runs = 0;
@@ -90,7 +94,8 @@ assert.equal(fast.status, 0, fast.output);
 const fastReport = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
 for (const row of fastReport) assert(fast.output.includes(row.result + ': ' + row.check + ' (' + row.seconds.toFixed(2) + ' s) | ' + row.detail));
 assert(fastReport.some(r => r.check === failName && r.result === 'SKIP' && r.detail === 'SKIP: fast'));
-assert(fastReport.some(r => r.check === 'nem_assign_enum' && r.result === 'PASS'));
+assert(fastReport.some(r => r.check === 'tree_handoff_test' && r.result === 'PASS'));
+assert(!fastReport.some(r => r.check === 'nem_assign_enum'));
 assert.equal(run(['--only', 'missing_fixture']).status, 1);
 assert(require(runner).buildChecks().some(c => c.file === '.claude/hooks/guard.test.cjs'));
 
@@ -121,7 +126,7 @@ if (process.platform === 'win32') {
 const accepted = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
 assert(accepted.every(row => ['PASS', 'KNOWN'].includes(row.result)));
 assert(accepted.some(row => row.result === 'PASS'));
-assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('within the baseline')));
+assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('DEMO-1')));
 
 const optional = require(runner).buildChecks().find(c => c.kind === 'optional');
 write(path.join(root, optional.file), "console.error('Cannot find module: planted dependency'); process.exitCode = 1;\n");

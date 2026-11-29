@@ -36,6 +36,9 @@ headless|campaign/test/capstone_mastery_iii_test.gd|-|-|issue 1650: every capsto
 headless|campaign/test/truth_pass_test.gd|-|-|issues 1144 and 1147: starters, capstones, Nemesis, selection, repair prices, join messages and battle tooltips
 headless|campaign/test/run_recovery_2171_test.gd|-|-|issue 2171: aspect resume, safe abandon and broken-run discard
 headless|campaign/test/profile_recovery_2217_test.gd|-|-|issue 2217: a readable primary with a valid run but no profile takes the profile from the backup of the same save, never from a different save
+headless|campaign/test/nem_assign_enum_check.gd|-|-|issues 120 and 2341: exact hunter assignment constraints across 3000 real Godot run starts
+headless|scenes/battle/test/release_recovery_check.gd|-|-|issue 2341: corrupt game data stops the host before Continue, player idling is safe, and automatic stalls offer a non-settling exit
+headless|tools/ci/test/runtime_imports_check.gd|-|-|issue 2341: shipped sound, music and painted portrait load as imported Godot resources
 headless|rules/test/tree_gun_limits_2171_test.gd|-|-|issue 2171: Throat Spits and Second Volley respect disabled guns and bow bearing
 headless|scenes/battle/test/battle_recovery_2171_test.gd|-|-|issue 2171: shared teaching preference and visible rules hard stop
 headless|campaign/test/cinder_prizes_test.gd|-|-|issue 41 (R78 Q9): captured Hegemony and Eclipse hulls at the Crusade yards from run 3, links ripped out, Crusade prices; gate, stock, price, ripped buy, ripped battle rules
@@ -108,7 +111,7 @@ headless|rules/test/rules_2204_test.gd|-|-|issue 2204: first rear hits, one-roun
 headless|rules/test/rules_2206_test.gd|-|-|issue 2206: struck shields, fade, cap-funded elites, retired boon, deployment choices and Glasswright hull CP
 headless|rules/test/rules_1481_test.gd|-|-|issue 1481: every shield drop sends the break (storm, flare, mid section, ram, ion pulse, nova), rams use the shared spend, counter-fire, ram shockwave and reactor hits send a hit, a bad blink or nova hex is refused before it counts; twin of contrib/opus/tools/rules_1481_tests.js
 headless|rules/test/rules_2033_test.gd|-|-|issue 2033: called shots; the aim cost and crit bonus come from TB.CALLED_SHOT, the preview shows the cost, a called volley lands on its section, only the Veteran AI calls (Engines on a runner, Weapons on the top threat, never on a kill)
-headless|rules/test/acid_thorns_name_2161_check.gd|-|-|issue 2161: the Chorus close weapon is named Acid Thorns in both table files (W.tendril and the Chorus faction name), id tendril and numbers unchanged
+headless|rules/test/acid_thorns_name_2161_check.gd|-|-|issue 2161: the Chorus close weapon is named Acid thorns in both table files (W.tendril and the Chorus faction name), id tendril and numbers unchanged
 headless|scenes/battle/test/boss_objective_2161_check.gd|-|-|issue 2161: a boss fight tells the player to destroy the boss, not to break their fleet
 headless|rules/test/rules_1479_test.gd|-|-|issue 1479: overrunning the Nemesis flagship, a hunt target or a convoy transport destroys it (R383), a captured carrier's wings lose their carrier, and an Eclipse wreck rising next round keeps the fight open (browser twin contrib/opus/tools/rules_1479_tests.js)
 headless|rules/test/rules_1653_test.gd|-|-|issue 1653: the twelve salvage relics and four refits each do what their card says, checked on rules.gd directly

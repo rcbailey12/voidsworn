@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { workflowTexts } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock } = require('./workflow_patch_fixture');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCRIPT = path.join(ROOT, 'godot/tools/ci/run_checks.sh');
@@ -33,7 +33,7 @@ const stepLines = headless.filter(l => l.split('|')[2].startsWith('step:')).map(
 assert.ok(headless.length > 50, 'godot_checks.txt has fewer headless lines than expected');
 
 // The workflow's shard count, read from its matrix, so a change there is exercised here.
-const wf = workflowTexts().get('checks.yml');
+const wf = trustTexts().get('checks.yml');
 const m = /shard: \[([0-9, ]+)\]/.exec(wf);
 assert.ok(m, 'checks.yml godot-game has no shard matrix');
 const shards = m[1].split(',').map(s => Number(s.trim()));
@@ -110,41 +110,49 @@ for (const file of unionFiles) {
 const conflictLeft = treeCommit(['ordinary.txt'], 'left', base);
 const conflictRight = treeCommit(['ordinary.txt'], 'right', base);
 assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictRight), /CONFLICT.*ordinary\.txt/);
-if (wf.includes('git merge-tree --write-tree HEAD origin/main')) {
+{
   // Execute the proposed changes job against real refs, including one that is
   // behind main rather than exactly at its tip.
-  const step = /        id: classify\n[\s\S]*?        run: \|\n((?: {10}[^\n]*\n)+)/.exec(wf);
-  assert.ok(step, 'changes job is missing its Bash step');
+  const step = runBlock(wf, '- name: Docs only, or code too?', 10);
   fixtureGit(0, 'read-tree', '--reset', '-u', base);
   const docs = treeCommit(['Docs.md'], 'docs only', base);
   fixtureGit(0, 'remote', 'add', 'origin', '.');
   fixtureGit(0, 'update-ref', 'refs/heads/main', conflictRight);
   fs.mkdirSync(path.join(mergeFixture, 'tools/ci'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'tools/ci/docs_only.js'), path.join(mergeFixture, 'tools/ci/docs_only.js'));
-  function classify(commit, ref, status, output, detail) {
+  fs.mkdirSync(path.join(mergeFixture, '.github/workflows'), { recursive: true });
+  fs.writeFileSync(path.join(mergeFixture, '.github/workflows/checks.yml'), wf);
+  for (const name of ['docs_only.js', 'pr_checks.js']) {
+    fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
+  }
+  const repo = 'fixture/game', branch = 'codex/issue-2179';
+  const prFile = path.join(tmp, 'pulls-fixture.json');
+  function classify(commit, ref, status, prHeadSha, godot, detail) {
     fixtureGit(0, 'checkout', '-q', '--detach', '-f', commit);
     const outputFile = path.join(tmp, 'changes-output.txt');
     fs.writeFileSync(outputFile, '');
-    const r = spawnSync(sh, ['-e', '-s'], {
+    fs.writeFileSync(prFile, JSON.stringify([{ number: 1, state: 'open', base: { ref: 'main', repo: { full_name: repo } },
+      head: { ref: branch, sha: commit, repo: { full_name: repo } } }]));
+    const r = spawnSync(windows ? sh : 'bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-s'], {
       cwd: mergeFixture, encoding: 'utf8', windowsHide: true, timeout: 20000,
-      // The docs_only self-test checks live YAML wiring separately in its real
-      // checkout. The fixture uses the real classifier for changed paths.
-      input: 'node() { if [ "$2" = --self-test ]; then return 0; fi; command node "$@"; }\n' +
-        step[1].replace(/^ {10}/gm, ''),
+      input: 'gh() { cat "$FIXTURE_PRS"; }\n' + step,
       env: { ...process.env, EVENT: 'push', BASE: '', GITHUB_REF: ref, RUNNER_TEMP: shellPath(tmp),
+        GITHUB_REF_NAME: ref.slice('refs/heads/'.length), GITHUB_SHA: commit, GITHUB_REPOSITORY: repo,
+        GITHUB_REPOSITORY_OWNER: 'fixture', FIXTURE_PRS: shellPath(prFile),
         GITHUB_STEP_SUMMARY: shellPath(path.join(tmp, 'changes-summary.txt')), GITHUB_OUTPUT: shellPath(outputFile) },
     });
     assert.ifError(r.error);
     assert.equal(r.status, status, r.stdout + r.stderr);
     assert.match(r.stdout, detail);
-    assert.equal(fs.readFileSync(outputFile, 'utf8').trim(), output);
+    const output = ['main_sha=' + conflictRight];
+    if (status === 0) output.push('pr_head_sha=' + prHeadSha, 'godot=' + godot);
+    assert.equal(fs.readFileSync(outputFile, 'utf8').trim(), output.join('\n'));
   }
-  const branch = 'refs/heads/codex/issue-2179';
-  classify(conflictRight, 'refs/heads/main', 0, 'godot=true', /Running on main/);
-  classify(base, branch, 0, 'godot=false', /Nothing ahead/);
-  classify(docs, branch, 0, 'godot=false', /Docs-only change/);
-  classify(left, branch, 0, 'godot=true', /Code changed/);
-  classify(conflictLeft, branch, 1, '', /CONFLICT.*ordinary\.txt/);
+  const branchRef = 'refs/heads/' + branch;
+  classify(conflictRight, 'refs/heads/main', 0, '', 'true', /Running on main/);
+  classify(base, branchRef, 0, base, 'false', /Nothing ahead/);
+  classify(docs, branchRef, 0, docs, 'false', /Docs-only change/);
+  classify(left, branchRef, 0, left, 'true', /Code changed/);
+  classify(conflictLeft, branchRef, 1, '', '', /CONFLICT.*ordinary\.txt/);
 }
 // No recorded times at all (a fresh check, or the file gone): still every check exactly once.
 cover(wfCount, { GODOT_CHECKS_TIMES: shellPath(path.join(tmp, 'missing_times.txt')) });
@@ -160,7 +168,8 @@ const repeat = plan('1/' + wfCount, { GODOT_CHECKS_BUDGET: '1' });
 assert.equal(repeat.status, 0, repeat.out);
 assert.match(repeat.out, new RegExp('budget raised to ' + Math.min(1080, Math.ceil(est[0] * 1.15)) + ' s'));
 assert.deepEqual(planRows(repeat.stdout), planRows(first.stdout));
-const rolled = plan('1/1', { GODOT_CHECKS_BUDGET: '600' });
+const rolledBudget = String(Math.max(1, Math.min(600, total - 1)));
+const rolled = plan('1/1', { GODOT_CHECKS_BUDGET: rolledBudget });
 assert.equal(rolled.status, 0, rolled.out);
 assert.match(rolled.out, new RegExp('budget raised to ' + Math.min(1080, Math.ceil(total * 1.15)) + ' s'));
 
@@ -358,6 +367,7 @@ esac
 case "$APPDATA" in "$PROOF_ENGINE_TEMP"/voidsworn-onboarding-*/profile) ;; *) exit 2 ;; esac
 printf 'profile proof\\n' > "$APPDATA/proof.txt" || exit 2
 ${gateScript}
+echo 'CI_CHECK_SKIPPED: no real fixture was available'
 if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
 `, { mode: 0o755 });
   const sentinel = path.join(shared, 'unrelated.txt');
@@ -367,7 +377,8 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
     GODOT_CHECKS_TIMES: '', GODOT_CHECKS_BUDGET: '60', GODOT: shellPath(stub), PROOF_ENGINE_TEMP: shellPath(engineTemp),
   });
   assert.equal(pass.status, 0, pass.out);
-  assert.match(pass.out, /^PASS: every listed headless Godot check passed\./m);
+  assert.match(pass.out, /: SKIPPED \(\d+ s\): no real fixture was available/);
+  assert.match(pass.out, /^PASS: 0 headless Godot checks passed; 1 skipped\./m);
   assert.equal(fail.status, 1, fail.out);
   assert.match(fail.out, /^FAIL: 1 Godot check\(s\) failed\./m);
   const kept = scratchRoot(fail, 'scratch kept');

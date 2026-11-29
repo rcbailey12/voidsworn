@@ -122,7 +122,12 @@ run_check() {
   se=$(grep -c 'SCRIPT ERROR' "$log")
   s=$(( $(date +%s) - t0 ))
   if [ "$code" -eq 0 ] && [ "$se" -eq 0 ]; then
-    echo "  $name: PASS (${s} s)"
+    skip_reason=$(tr -d '\r' < "$log" | sed -n 's/^CI_CHECK_SKIPPED: //p' | head -1)
+    if [ -n "$skip_reason" ]; then
+      echo "  $name: SKIPPED (${s} s): $skip_reason"
+    else
+      echo "  $name: PASS (${s} s)"
+    fi
   else
     why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"
     echo "  $name: FAIL ($why)"
@@ -233,7 +238,7 @@ fi
 fi
 
 # 2. the headless checks. Both workers use the same deadline, including time spent in setup.
-ran=0; t_all=$(date +%s); deadline=$(( t_all + BUDGET ))
+ran=0; skipped=0; t_all=$(date +%s); deadline=$(( t_all + BUDGET ))
 awk -F'|' -v i="$si" '$1 == i' "$T/plan.txt" | cut -d'|' -f2- > "$T/headless.txt" || exit 1
 while IFS='|' read -r cls script setup args reason; do
   name=${script##*/}; name=${name%.gd}
@@ -252,10 +257,11 @@ while IFS='|' read -r name script setup args; do
   [ ! -f "$T/logs/$name.log" ] || ran=$((ran+1))
   if [ -s "$T/logs/$name.status" ] && cat "$T/logs/$name.report"; then
     [ "$(cat "$T/logs/$name.status")" = 0 ] || F=$((F+1))
+    if grep -q "^  $name: SKIPPED " "$T/logs/$name.report"; then skipped=$((skipped+1)); fi
   else
     echo "  $name: FAIL (worker did not record a complete result)"
     F=$((F+1))
   fi
 done < "$T/selected.txt" || exit 1
 echo "Ran $ran headless Godot checks (shard $si of $sn) in $(( $(date +%s) - t_all )) s."
-if [ $F -eq 0 ]; then echo "PASS: every listed headless Godot check passed."; else echo "FAIL: $F Godot check(s) failed."; exit 1; fi
+if [ $F -eq 0 ]; then echo "PASS: $((ran - skipped)) headless Godot checks passed; $skipped skipped."; else echo "FAIL: $F Godot check(s) failed."; exit 1; fi
