@@ -2,7 +2,10 @@ extends Node3D
 # A4 in-game ship check (feel pass, Nov 1): every faction's ships drawn exactly as the battle draws them (ShipView.setup,
 # the battle's sky, lights and G4 look at quality max, MSAA 4x), so the paint is judged in the game, not in the Blender studio.
 #   godot --path godot --resolution 1920x1080 res://assets/ships/test/a4_shots.tscn -- --out <folder> [--facs hegemony,corsair]
-#       [--sets diag,battle,close,bare,cams] [--codes H4_11,V1b_r_23] [--tag before]
+#       [--sets diag,battle,close,bare,cams] [--codes H4_11,V1b_r_23] [--tag before] [--variants d_scythe_s,d_jackal_h]
+#   --variants (issue 1422): named data.js variants, shot with set cams only, as the battle draws that unit: its own
+#              installed folder when there is one, else its faction and class hull (ShipView's tpl choice). Writes
+#              <variant>_cam170.jpg and the other distances, so a before and after pair names the variant either way.
 # Writes JPGs into <folder>:
 #   <fac>_battle.jpg       the faction's line at the default battle camera (the camera rig at its home angle and distance)
 #   <fac>_battle_near.jpg  the same line zoomed in the way a player zooms to look at a ship
@@ -34,6 +37,7 @@ var out := ""
 var facs: Array = []
 var sets: Array = ["diag", "battle", "close", "bare"]
 var codes_only: Array = []
+var variants: Array = []
 var tag := ""
 var rig: Camera3D
 var cam: Camera3D
@@ -50,6 +54,7 @@ func _ready() -> void:
 			"--sets": sets = Array(a[i + 1].split(",")); i += 1
 			"--codes": codes_only = Array(a[i + 1].split(",")); i += 1
 			"--tag": tag = a[i + 1]; i += 1
+			"--variants": variants = Array(a[i + 1].split(",")); i += 1
 		i += 1
 	if facs.is_empty():
 		facs = ORDER.duplicate()
@@ -148,12 +153,15 @@ func _len_of(fac: String, cls: String) -> float:
 	return HT.CLS_LEN.get(cls, 10.0) * HT.SHIP_K
 
 
-func _spawn(code: String, fac: String, cls: String, pos: Vector3, facing := 0) -> Node3D:
+func _spawn(code: String, fac: String, cls: String, pos: Vector3, facing := 0, tpl := "") -> Node3D:
 	var f2 := fac if FLOOK.has(fac) else "hegemony"
 	var L := _len_of(fac, cls)
 	var sv = ShipView.new()
 	add_child(sv)
-	sv.setup({"id": code, "fac": f2, "cls": cls, "facing": facing, "code": code, "L": L}, pos, true)
+	var u := {"id": code, "fac": f2, "cls": cls, "facing": facing, "code": code, "L": L}
+	if tpl != "":
+		u["tpl"] = tpl
+	sv.setup(u, pos, true)
 	sv.set_process(false)
 	if "fx_engines" in sv:
 		sv.fx_engines = true
@@ -162,7 +170,23 @@ func _spawn(code: String, fac: String, cls: String, pos: Vector3, facing := 0) -
 	return sv
 
 
+# issue 1422: the named variants' fac and cls come from the rules tables, the hull code from the faction and class
+func _variants() -> void:
+	var t: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	var hulls: Dictionary = t.get("tables", {}).get("HULLS", {})
+	for v in variants:
+		if not hulls.has(v):
+			push_error("[a4shots] variant %s is not in the rules tables" % v)
+			continue
+		var h: Dictionary = hulls[v]
+		var fac := str(h.get("fac", ""))
+		var cls := str(h.get("cls", ""))
+		await _cams(HT.code_for(fac, cls), fac, cls, v)
+
+
 func _run() -> void:
+	if not variants.is_empty():
+		await _variants()
 	if sets.has("props"):
 		await _props(false)
 		await _props(true)
@@ -231,8 +255,9 @@ func _battle_line(fac: String, ships: Array) -> void:
 # issue 601: one ship alone at the battle camera's home angle, at camera 170 (the battle camera's distance) and camera 60 (the
 # look bench's middle distance), true game pixels, never scaled: the paint as the player sees it. Writes <code>_cam170.jpg and
 # <code>_cam60.jpg (set cams; VS_A4_RADII picks other distances)
-func _cams(code: String, fac: String, cls: String) -> void:
-	var sv := _spawn(code, fac, cls, Vector3.ZERO, 0)
+func _cams(code: String, fac: String, cls: String, tpl := "") -> void:
+	var sv := _spawn(code, fac, cls, Vector3.ZERO, 0, tpl)
+	var shot := tpl if tpl != "" else code
 	rig.current = true
 	rig.a = -PI / 2.0
 	rig.b = 0.98
@@ -252,7 +277,7 @@ func _cams(code: String, fac: String, cls: String) -> void:
 		rig.r = r
 		rig.snap()
 		await _settle()
-		await _snap("%s_cam%d" % [code, int(r)])
+		await _snap("%s_cam%d" % [shot, int(r)])
 	sv.free()
 	cam.current = true
 	await get_tree().process_frame
