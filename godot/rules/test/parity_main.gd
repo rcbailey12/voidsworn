@@ -71,7 +71,8 @@ func pBot(u) -> void:
 	if R.jt(B.get("over")) or R.jt(u.get("dead")): return
 	var foes = R.alive("enemy")
 	if foes.size() == 0: return
-	var states = R.computeReach(u).states; var best: Variant = null; var bs = -1e9
+	var reach: Dictionary = R.computeReach(u, true, true)
+	var states = reach.states; var best: Variant = null; var bs = -1e9
 	R.eval_begin()
 	for s in states:
 		var v = R.stateView(u, s); var off = R.evalOffense(v, R.readyList(u), foes); var th = R.evalThreat(v, foes)
@@ -81,9 +82,10 @@ func pBot(u) -> void:
 		if sc > bs:
 			bs = sc; best = s
 	R.eval_end()
-	if best != null and best.path.size() > 0: api.move(u["id"], best)
+	var moved: bool = best != null and (best.move_hexes > 0 or best.t > 0)
+	if moved: api.move(u["id"], R.resolveReachRoute(reach, best))
 	run_enemy()
-	if UNDO_FIX: undo_fix(u, best if best != null and best.path.size() > 0 else null)
+	if UNDO_FIX: undo_fix(u, best if moved else null)
 	for i in range(u["weapons"].size()):
 		if R.jt(R.B.get("over")) or R.B["side"] != "player" or R.jt(u.get("activated")): break
 		var bt = null; var bv = 0.0

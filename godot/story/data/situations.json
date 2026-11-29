@@ -23,7 +23,7 @@
         "The Glasswrights would rather watch Vesper freeze than share one core. Push inside their range!"
       ],
       "deathless": [
-        "Eclipse husks ahead, the bastards draining our sky! Break their frames and leave nothing to rebuild!",
+        "Eclipse frames ahead, the bastards draining our sky! Break their frames and leave nothing to rebuild!",
         "Cold alloy and dead voices on the scopes. Keep hammering their wrecks so they don't get back up!"
       ]
     },
@@ -275,7 +275,7 @@
         "Take the central spire. Keep strange heat away for three clean cycles."
       ],
       "flagship": [
-        "Pour every tendril onto their flagship. Eat the lead mind. The little hulls will scatter.",
+        "Pour every acid thorn onto their flagship. Eat the lead mind. The little hulls will scatter.",
         "One hot core holds their line. Crack the flagship. Watch the rest flee."
       ]
     },
@@ -652,7 +652,7 @@
       ],
       "enemy_risen": [
         "A rival frame just completed emergency restoration. Sever its carrier link before it stabilizes.",
-        "That husk restored cleanly. Focus sustained arcs on it before its shields recharge."
+        "That frame restored cleanly. Focus sustained arcs on it before it rebuilds again."
       ],
       "enemy_cmd_warn": [
         "Power spike confirmed on the hostile flagship. Angle sunshade plates ahead of their command burst.",
@@ -710,7 +710,7 @@
       "scarce": "Few depots in these dry lanes. Feed our regrowth with every fight."
     },
     "ithar": {
-      "ion": "Heavy ion drift across the sector. Calibrate every prism for atmospheric static before we engage.",
+      "ion": "Heavy ion drift across the sector. Calibrate every prism for ion static before we engage.",
       "dark": "Few beacons still burn along these lanes. Keep our inlays dimmed until we choose the firing angle.",
       "wreck": "Old war debris crowds these orbits. Read the reflections carefully before committing our ships.",
       "war": "Contested space ahead. Expect reinforcements to drop into ongoing clashes with little warning.",

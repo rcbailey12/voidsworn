@@ -252,7 +252,26 @@ func run() -> void:
 			var adm = ""
 			for id in C.ADMIRALS:
 				if C.ADMIRALS[id].get("fac", "voidsworn") == fac and (adm == "" or str(C.ADMIRALS[id]["n"]).length() > str(C.ADMIRALS[adm]["n"]).length()): adm = id
-			fixture("win", fac, adm); await frames(); readability(str(sz) + " " + fac)
+			for state in ["win", "loss"]:   # issue 1990: each faction's two-sentence ending shows under the title, and fits
+				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
+				var ending: String = C.runEnding({"fac": fac}, state == "win")
+				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
+				check(all_text(ui).contains(ending), fac + " " + state + " ending shows on the end-of-run page")
+			for p in C.TB["RUN_ENDING"][fac].get("paths", []):   # PR 2020 review: an arc path's own ending follows the same shape
+				for state in ["win", "loss"]:
+					if p.has(state):
+						var alt: String = str(p[state])
+						check(alt.count(". ") + 1 == 2 and alt.ends_with("."), fac + " " + state + " path ending (" + str(p.get("if")) + ") is two sentences")
+						var set_flags := {}   # the first alternative of every positive term, so the path's own condition holds
+						for term in str(p.get("if")).split("&"):
+							var atom: String = term.split("|")[0].strip_edges()
+							if atom.begins_with("flag:"): set_flags[atom.trim_prefix("flag:")] = true
+						check(C.runEnding({"fac": fac, "flags": set_flags}, state == "win") == alt, fac + " " + state + " path ending is chosen by its flag")
+	# Artoo on PR 2355: the Sunward sale ending must give way once the beat 3 buyback (the choice key, as the card saves it) was taken.
+	var owed: String = str(C.TB.STORY_BEAT3["voidsworn"]["id"])
+	var base_win: String = str(C.TB["RUN_ENDING"]["voidsworn"]["win"])
+	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
+	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)
