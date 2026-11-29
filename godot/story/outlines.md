@@ -173,11 +173,11 @@ An oceanic moon turns warm beneath a low cloud deck, its shallow seas crowded wi
 Ardent's dead halo burns hot across every sensory pit as the five cores we came for circle the black hole's gravity rim, pouring radiation straight through the cold dust. Memory whispers the star's old name one last time from deep inside our neural tissue while Hunger swells against our outer ribs. {rival} walls off the final orbit between our swarm and the cores, weapons fully charged. {rival_line} [If we ambushed {his} pickets: {his} command hull still carries fresh acid scars from the ocean moon.] [If not: {he} stripped our unguarded spawn-fields clean before jumping here.] We answer {his} comms hail only with rising thermal static and shifting spore clouds. [If Hunger silenced Memory: only raw predation guides the swarm now.] [If we raised the ocean spawn: the new brood-hulls dart eagerly along our flanks.] Hunger demands an immediate all-out surge; Memory urges one measured pass to read {his} weak seams first.
 
 - **Surge with every brood at once.** Every hull regrows 20%. (flag `ch_end_hunger`)
-  *Every propulsion sac flares simultaneously, turning the approach lane into a storm of acid and spores.*
+  *Every propulsion sac flares at once. The approach lane becomes a storm of acid and spores.*
 - **Read {his} firing pattern first** (locked if Hunger silenced Memory). Every captain gains 25 XP. (flag `ch_end_memory`)
-  *Memory matches {his} formation spacing against Fleshwright war-logs, pinpointing every blind arc before we strike.*
+  *Memory matches {his} formation spacing against Fleshwright war-logs. It pinpoints every blind arc before we strike.*
 - Blue, needs the ocean spawn: **Send the young brood-hulls straight into {his} forward guns.** Every hull regrows 10% and every captain gains 15 XP. The young won't survive. (flag `ch_end_spawn`)
-  *The newly hatched hulls rush straight into {his} main batteries, tearing a clean gap for our heavy broods to follow.*
+  *The newly hatched hulls rush straight into {his} main batteries. They tear a clean gap for our heavy broods to follow.*
 
 ---
 
