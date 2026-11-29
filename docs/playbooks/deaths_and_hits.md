@@ -89,20 +89,26 @@ pigments and seam cooling on the actual wreck pieces.
 
 - **Tell.** A capital heels about 10 degrees, dips its bow about 5 degrees and sags before it breaks. Each chain blast
   can send a brief, damped lurch through the hull at 19 to 24 rad/s. There is no steady buzz. Reduce motion takes out
-  the capital's added movement. The wreck starts in the pose the hull actually reached and still settles where it broke.
+  the capital's added movement. Cook-off blasts follow the drawn hull. The wreck starts in that same pose and still
+  settles where it broke.
 - **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and drops faster
-  within the same three-second cooling window. Dark deck and bulkhead bands stay readable as the heat cools to a scar.
+  within the same three-second cooling window. Wider, more widely spaced deck and bulkhead bands target four to six deck
+  levels at camera 170. The shader exposes peak heat and cooling power so future face masks can tune them separately.
   Pearl glass, torn flesh and each faction's existing death and acid beats keep their own treatment.
-- **Reactor.** Capital and flagship core cards are 42 percent of their old size at intensity 1.8. The larger, faint
-  front and faction light still mark the break. Reduce flashing keeps the smaller footprint, dims the light and fades
-  the card's opacity instead of laying a dark card across the ship.
+- **Reactor.** Capital core cards are 42 percent of their old size at intensity 1.8. A cruiser flagship keeps its cruiser
+  card size and gets flash priority. The larger, faint front and faction light still mark the break. Soft core cards,
+  chain blasts and secondaries fade their opacity instead of laying a dark card across the ship.
 - **Flash counter.** Routine flashes that would count yield once two rolling-second slots are spent. The third is for a
-  capital or flagship core, a shield break or a heavy torpedo impact. Small flashes still use the area test. If hero
-  events fill all three slots, later events use their soft version. Reduce flashing books none.
+  capital or flagship core, a shield break or a heavy torpedo (`htorp` or `startorp`). Ordinary Hullbreaker rockets
+  stay routine. A permitted hero flash keeps its event light even if a nearby routine flash just yielded. Small
+  flashes still use the area test. If hero events fill all three slots, later events use their soft version. Reduce
+  flashing books none.
 - **Camera and board.** The kill camera waits for the actual break and core, keeps the skippable slow beat, then holds
   2.5 seconds on capitals and flagships. Cruisers keep the short tail and small kills stay brisk. A dying footprint or
-  selection ring fades over 0.4 seconds. All ship rings fade below radius 75 and are gone at 55. Neighbouring marks
-  yield to the dying hull even after its own mark is gone.
+  selection ring fades over 0.4 seconds. All ship rings fade as the drawn camera radius moves from 75 to 55.
+  Neighbouring marks yield through the split until the death effect finishes and the core is no longer pending.
+- **Look bench.** Moment rows can set `tgt_flagship`, `reduce_flashing` and `reduce_motion` independently. Omitted
+  fields keep the existing defaults or the row's `fx` settings. The bench report records the settings the scene used.
 
 ## A death in three beats
 

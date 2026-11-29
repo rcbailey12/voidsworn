@@ -54,7 +54,7 @@ func _ship(world: Node3D, fx, id: String, cls: String, size: float, r: Node3D = 
 
 
 # Plays a death with the beat on or off; returns [planned core, first slow frame, last slow frame].
-func _play(cls: String, size: float, on: bool, skip_at := -1.0) -> Array:
+func _play(cls: String, size: float, on: bool, skip_at := -1.0, flagship := false) -> Array:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx = FX.new()
@@ -64,7 +64,7 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0) -> Array:
 	fx.kill_slowmo = on
 	fx.reduce_motion = not on
 	fx.reduce_flashing = not on
-	_ship(world, fx, "T", cls, size)
+	_ship(world, fx, "T", cls, size, null, flagship)
 	var s = fx.ship("T")
 	DEATH.precompute(fx, s)
 	while not DEATH.finish_precompute(fx, s):
@@ -76,11 +76,15 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0) -> Array:
 	var last := -1.0
 	var real_t := 0.0
 	var capital: bool = s.death_tier == "capital"
+	var checked_jolt := false
 	var checked_tell := false
 	var checked_core := false
 	while real_t < 5.0:
 		fx.step(1.0 / 60.0)
 		real_t += 1.0 / 60.0
+		if capital and not checked_jolt and real_t >= 0.9:
+			checked_jolt = true
+			_check_jolt(fx, s, not on)
 		if capital and not checked_tell and real_t >= 1.9:
 			checked_tell = true
 			var motion: Transform3D = s.get_meta("death_motion", Transform3D.IDENTITY)
@@ -88,14 +92,20 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0) -> Array:
 			_check((angles.x > 8.0 and angles.z < -4.0) if on else motion.is_equal_approx(Transform3D.IDENTITY),
 				"capital at 1.9 s lists and dips its bow, or stays still under reduce motion")
 			_check(DEATH._death_pose(s, motion).is_equal_approx(s.xf()), "the split frame uses the drawn hull pose, without applying the list twice")
-		if capital and not checked_core:
+		if (capital or flagship) and not checked_core:
 			var mat := _core_material(fx)
 			if mat != null:
 				checked_core = true
-				_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), 423.0 * 0.42)
-					and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), 330.0 * 0.42), "reactor card and its pixel floor both shrink")
-				_check(is_equal_approx(float(mat.get_shader_parameter("intensity")), 1.8 if on else 0.9)
-					and bool(mat.get_shader_parameter("fade_soft_opacity")), "capital reactor peaks at 1.8, with a dim transparent soft path")
+				if capital:
+					_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), 423.0 * 0.42)
+						and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), 330.0 * 0.42), "reactor card and its pixel floor both shrink")
+					_check(is_equal_approx(float(mat.get_shader_parameter("intensity")), 1.8 if on else 0.9)
+						and bool(mat.get_shader_parameter("fade_soft_opacity")), "capital reactor peaks at 1.8, with a dim transparent soft path")
+				else:
+					_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), 302.0)
+						and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), 178.0)
+						and is_equal_approx(float(mat.get_shader_parameter("intensity")), 6.0),
+						"a cruiser-class flagship still uses its full cruiser core card")
 		if skip_at >= 0.0 and absf(real_t - skip_at) < 0.5 / 60.0:
 			fx.skip_death_slowmo()
 		if fx._death_slow_left > 0.0:
@@ -103,19 +113,38 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0) -> Array:
 				first = fx.now - t0
 				_check(is_equal_approx(_core_picture(fx), fx.now), "on-time slow beat starts on the core picture's birth frame")
 			last = fx.now - t0
-	_check(not capital or (checked_tell and checked_core), "capital plays both the tell and its reactor card")
+	_check(not capital or (checked_jolt and checked_tell and checked_core), "capital plays both the tell and its reactor card")
+	_check(not flagship or checked_core, "flagship plays its core card")
 	fx.release()
 	world.queue_free()
 	await process_frame
 	return [core - t0 if core >= 0.0 else -1.0, first, last]
 
 
+func _check_jolt(fx, s, calm: bool) -> void:
+	var saved: float = s.get_meta("death_jolt", -10.0)
+	s.set_meta("death_jolt", -10.0)
+	DEATH._update_dying(fx, s)
+	var steady: Transform3D = s.get_meta("death_motion")
+	var tl: DEATH.DeathTimeline = s.get_meta("death_timeline")
+	var age: float = fx.now - float(s.get_meta("death_start"))
+	var strain := smoothstep(0.05, 1.0, age / tl.cut)
+	for elapsed in [0.04, 0.21, 3.0]:
+		s.set_meta("death_jolt", fx.now - elapsed)
+		DEATH._update_dying(fx, s)
+		var motion: Transform3D = s.get_meta("death_motion")
+		var amp: float = 0.0 if calm else float(s.hull.L) * 0.006 * strain * exp(-elapsed / 0.18)
+		var want := Vector3(sin(elapsed * 19.0), sin(elapsed * 24.0) * 0.5, sin(elapsed * 21.0)) * amp
+		_check(motion.basis.is_equal_approx(steady.basis) and (motion.origin - steady.origin).distance_to(want) < 0.0001,
+			"capital jolt follows 19 to 24 rad/s and damps out (%.2f s, reduced motion %s)" % [elapsed, calm])
+	s.set_meta("death_jolt", saved)
+	DEATH._update_dying(fx, s)
+
+
 func _core_material(fx) -> ShaderMaterial:
 	for node in fx.get_children():
-		if node.get_meta("fx_picture_kind", "") == "flash":
-			var mat := (node as MeshInstance3D).material_override as ShaderMaterial
-			if mat.get_shader_parameter("fade_soft_opacity") == true:
-				return mat
+		if node.get_meta("fx_picture_kind", "") == "flash" and str(node.get_meta("pic_key", "")).begins_with("fbs|"):
+			return (node as MeshInstance3D).material_override as ShaderMaterial
 	return null
 
 
@@ -124,12 +153,13 @@ func _core_picture(fx) -> float:
 	return float(mat.get_shader_parameter("born")) if mat != null else -1.0
 
 
-func _late_cut(stall_through_deadline: bool, release_past_deadline := false, flagship := false) -> void:
+func _late_cut(stall_through_deadline: bool, release_past_deadline := false, flagship := false, capital := false, calm := false) -> void:
 	var before := failures
 	# The past-deadline case tests the effect clock. Give its fake worker ample wall time on a loaded PC.
 	DEATH.cold_cut_wall = 1.0 if stall_through_deadline else (60.0 if release_past_deadline else 5.0)
 	var battle := BattleFixture.new()
 	root.add_child(battle)
+	battle.reduce_motion = calm
 	battle.cam = battle.CamRig.new()
 	battle.add_child(battle.cam)
 	battle.hud = TestHud.new()
@@ -141,14 +171,16 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 	battle.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low"})
+	fx.reduce_motion = calm
 	var sv := SV.new()
 	battle.add_child(sv)
 	sv.set_process(false)
 	sv.ring = MeshInstance3D.new()
 	sv.add_child(sv.ring)
-	_ship(battle, fx, "late", "Cruiser", 0.76, sv, flagship)
+	var size := 1.18 if capital else 0.76
+	_ship(battle, fx, "late", "Dreadnought" if capital else "Cruiser", size, sv, flagship)
 	battle.views["late"] = sv
-	battle.VU["late"] = {"name": "Late", "side": "enemy", "size": 0.76, "flagship": flagship}
+	battle.VU["late"] = {"name": "Late", "side": "enemy", "size": size, "flagship": flagship}
 	var s = fx.ship("late")
 	DEATH.precompute(fx, s)
 	while not DEATH.finish_precompute(fx, s):
@@ -197,12 +229,13 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 		_check(born >= deadline and born <= deadline + 1.0 / 60.0 and not fx.dstate.wrecks.is_empty() and fx.dstate.wrecks[0].nodes.is_empty(),
 			"a stuck worker past the deadline and the real-time wait uses the no-pieces fallback")
 		gate.post()
-	_check(born > nominal + 0.15 and fx._death_slow_left == FX.DEATH_SLOW_S, "slow motion starts on the real core birth")
+	var beat := 0.0 if calm else FX.DEATH_SLOW_S
+	_check(born > nominal + 0.15 and fx._death_slow_left == beat, "the real core plays the slow beat only when motion is on")
 	_check(not battle.cine_saved.is_empty(), "camera holds on the real core birth")
 	await create_timer(1.0).timeout
-	if flagship:
-		_check(not battle.cine_saved.is_empty() and is_equal_approx(battle.kill_hold_until - battle.game_t, 2.5 + FX.DEATH_SLOW_S),
-			"flagship camera holds for the slow beat plus a 2.5 s tail")
+	if flagship or capital:
+		_check(not battle.cine_saved.is_empty() and is_equal_approx(battle.kill_hold_until - battle.game_t, 2.5 + beat),
+			"capital or flagship camera holds for a 2.5 s tail, plus the beat only when motion is on")
 		battle.api = RefCounted.new()
 		var key := InputEventKey.new()
 		key.keycode = KEY_K
@@ -222,6 +255,7 @@ func _run() -> void:
 	_check(float(cr[1]) >= float(cr[0]) - 0.02 and float(cr[1]) <= float(cr[0]) + 0.05, "a cruiser kill's beat starts at the core flash (%.2f, flash %.2f)" % [cr[1], cr[0]])
 	var cap: Array = await _play("Dreadnought", 1.18, true)
 	await _play("Dreadnought", 1.18, false)
+	await _play("Cruiser", 0.76, true, -1.0, true)
 	_check(absf(float(cap[0]) - 2.28) < 0.02, "a capital's core flash is at 2.28 s (got %.2f)" % cap[0])
 	_check(float(cap[1]) >= float(cap[0]) - 0.02 and float(cap[1]) <= float(cap[0]) + 0.05, "a capital kill's beat starts at the core flash (%.2f, flash %.2f)" % [cap[1], cap[0]])
 	var small: Array = await _play("Frigate", 0.46, true)
@@ -236,5 +270,7 @@ func _run() -> void:
 	await _late_cut(false, true)
 	await _late_cut(true)
 	await _late_cut(false, false, true)
+	await _late_cut(false, false, false, true)
+	await _late_cut(false, false, false, true, true)
 	print("KILL_SLOWMO cruiser core %.2f beat %.2f-%.2f | capital core %.2f beat %.2f-%.2f | failures=%d" % [cr[0], cr[1], cr[2], cap[0], cap[1], cap[2], failures])
 	quit(1 if failures > 0 else 0)

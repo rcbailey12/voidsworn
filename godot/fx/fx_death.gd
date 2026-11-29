@@ -153,6 +153,8 @@ uniform vec3 cap_albedo = vec3(0.32);
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
 uniform vec3 heat_white = vec3(0.94, 0.84, 0.64);
+uniform float heat_peak = 0.55;
+uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec2 slag_band;
 void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
@@ -183,12 +185,12 @@ void fragment() {
 		EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
 	} else {
 		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
-		float deck_gap = smoothstep(0.05, 0.23, abs(sin(p.y * 95.0 + coarse * 0.6)));
-		float frame_gap = smoothstep(0.06, 0.30, abs(sin(dot(p.xz, vec2(46.0, 71.0)) + coarse)));
+		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
+		float frame_gap = smoothstep(0.16, 0.48, abs(sin(p.z * 30.0 + coarse * 0.45)));
 		float structure = mix(0.20, 1.0, deck_gap * frame_gap);
 		// Cold metal takes the hull pigment, never the hot rim colour. Recessed walls stay darker than the bent lip.
 		vec3 base = scorch_tint * (lip ? 0.17 : (rib ? 0.14 : (deck ? 0.11 : 0.065)));
-		ALBEDO = base * (0.58 + 0.42 * coarse) * mix(0.52, 1.0, structure);
+		ALBEDO = base * (0.58 + 0.42 * coarse) * mix(0.28, 1.0, structure);
 		ROUGHNESS = mix(0.95, 0.67, coarse);
 		METALLIC = lip ? 0.46 : 0.23;
 		if (cold_soot) {
@@ -202,8 +204,8 @@ void fragment() {
 		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
 		hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
 		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
-		float glow = 0.55 * temperature * temperature * temperature * seam * structure;
-		EMISSION = min(hot * glow, vec3(0.55)) * fx_gain;
+		float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
+		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
 	EMISSION += ALBEDO * 0.08;
@@ -3228,7 +3230,7 @@ static func _update_dying(fx, s) -> void:
 		var tl: DeathTimeline = s.get_meta("death_timeline", null)
 		if tl != null:
 			# The keel lists and the bow drops under load. Keep the pose if a cold cut delays the split.
-			var progress := clampf(age / tl.cut, 0.0, 1.0)
+			var progress := clampf(age / maxf(tl.cut, 0.001), 0.0, 1.0)
 			var strain := smoothstep(0.05, 1.0, progress)
 			rot *= Basis.from_euler(Vector3(deg_to_rad(10.0), 0.0, deg_to_rad(-5.0)) * strain)
 			push.y -= s.hull.L * 0.018 * strain
@@ -3580,7 +3582,7 @@ static func _cookoff_begin(fx, s, T: float, tl: DeathTimeline, cause: String) ->
 
 static func _cookoff_blast(fx, s, site: Dictionary, px: float) -> void:
 	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
-	var pose: Transform3D = s.xf() * s.get_meta("death_motion", Transform3D.IDENTITY)
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (site["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (site["n"] as Vector3)).normalized()
 	_blast(fx, s, p, n, px, dcol(s, "light", s.fac.damage_glow), pose)
@@ -3640,6 +3642,7 @@ static func _pic(fx, src, p: Vector3, rel: String, px: float, life: float, divis
 	mat.set_shader_parameter("size_divisor", divisor)
 	mat.set_shader_parameter("intensity", intensity)
 	mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
+	mat.set_shader_parameter("fade_soft_opacity", kind == "flash")
 	mat.set_shader_parameter("velocity", velocity)
 	mi.global_position = p
 	fx.record_spawn(src, p, false, frame)
@@ -4595,7 +4598,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	if src != null and not src.squadron: band = src.death_tier
 	if band_override != "": band = band_override
 	var hero: bool = staged and (band == "capital" or (src != null and src.flagship))
-	var scale := REACTOR_FLASH_SCALE if hero else 1.0
+	var shrink := staged and band == "capital"
+	var scale := REACTOR_FLASH_SCALE if shrink else 1.0
 	# Pixel targets, normal/soft life, then normal/soft size calibration including the battle look's bloom.
 	var row: Array = {"small": [CORE_FLASH_PX["small"], 0.18, 0.55, 2.45, 0.884], "destroyer": [CORE_FLASH_PX["destroyer"], 0.19, 0.575, 2.31, 0.9175], "cruiser": [CORE_FLASH_PX["cruiser"], 0.20, 0.60, 1.97, 0.96], "capital": [CORE_FLASH_PX["capital"], 0.22, 0.65, 1.37, 0.96]}[band]
 	if staged: px = float(row[0]) * scale
@@ -4608,9 +4612,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	if staged:
 		var soft: bool = fx.reduce_flashing or not allowed
 		var life: float = float(row[2] if soft else row[1])
-		var divisor: float = float(row[4]) if soft and not hero else bright_divisor
-		var soft_power := 0.9 if hero else 1.25
-		var power := soft_power if soft else (1.8 if hero else 6.0)
+		var divisor: float = float(row[4]) if soft and not shrink else bright_divisor
+		var soft_power := 0.9 if shrink else 1.25
+		var power := soft_power if soft else (1.8 if shrink else 6.0)
 		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame)
 		var mat := flash.material_override as ShaderMaterial
 		mat.set_shader_parameter("min_pixels", px)
@@ -4632,7 +4636,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		if soft:
 			fx.light(p, fx.now, life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
 		else:
-			fx.light(p, fx.now, life, 5.4 if hero else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
+			fx.light(p, fx.now, life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
 		return
 	# Only this booking can produce a bright baked flash or its event light.
 	if allowed:

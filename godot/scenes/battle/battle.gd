@@ -8264,7 +8264,7 @@ func _breathe_ring(sv, is_up: bool) -> void:
 func _board_marks(show_up: bool) -> void:
 	var ordered: Array[Dictionary] = []
 	var shown: Array[Vector3] = []
-	var zoom_alpha := smoothstep(55.0, 75.0, float(cam.r))
+	var zoom_alpha := smoothstep(55.0, 75.0, cam._cr)
 	for id in views:
 		var sv: ShipView = views[id]
 		sv.step_board_mark_alpha(game_t, zoom_alpha)
@@ -8272,8 +8272,8 @@ func _board_marks(show_up: bool) -> void:
 			_retire_dead_plate(str(id), sv)
 			if zoom_alpha > 0.0 and sv.visible and gfx != null:
 				var dying = gfx.ship(str(id))
-				if dying != null and dying.has_meta("death_start") and not dying.has_meta("death_hidden"):
-					# Reserve the rendered hull, not its fading ring. Neighbours must clear it even after its own ring is gone.
+				if dying != null and dying.has_meta("death_start") and (not dying.death_fx_done or dying.death_core_pending):
+					# Keep the footprint clear through the split and pending core, even when the live mesh is hidden.
 					var center: Vector3 = dying.to_world(dying.hull.c)
 					var half_span := 0.5 * Vector3(dying.hull.L, dying.hull.H, dying.hull.W).length()
 					shown.append(Vector3(center.x, center.z, half_span))

@@ -14,6 +14,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 var failures := 0
 
@@ -230,9 +231,22 @@ func _read_seam_clock(res: Dictionary, wreck: Dictionary, now: float) -> void:
 func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	# Issue 1991's dark-cap intent: the cold paint is independent of the heat palette and only the lip emits heat.
 	var slag: String = DEATH.SLAG
-	check(slag.contains("base = scorch_tint") and slag.contains("0.55 * temperature * temperature * temperature * seam * structure")
+	check(slag.contains("base = scorch_tint") and slag.contains("heat_peak * pow(temperature, cool_pow) * seam * structure")
 		and slag.contains("deck_gap * frame_gap") and not slag.contains("grain(") and not slag.contains("face_glow"),
 		"R466: the metal seam dims fast and deck and bulkhead bands break up the glow without filling the face")
+	# Headless can check the emission bound, not the rendered deck contrast. Read the shader's actual tuning defaults.
+	var settings := {}
+	var uniforms := RegEx.create_from_string("uniform float (heat_peak|cool_pow) = ([0-9.]+);")
+	for knob in uniforms.search_all(slag):
+		settings[knob.get_string(1)] = float(knob.get_string(2))
+	var peak := float(settings.get("heat_peak", INF))
+	var cooling := float(settings.get("cool_pow", 0.0))
+	var env := Environment.new()
+	RENDER_LOOK.apply(env, null, null)
+	check(is_equal_approx(peak, 0.55) and is_equal_approx(cooling, 3.0)
+		and peak * float(RENDER_LOOK.FX_GAIN.values().max()) < env.glow_hdr_threshold
+		and slag.contains("min(hot * glow, vec3(heat_peak)) * fx_gain"),
+		"R466: metal seam emission stays below the battle glow threshold and falls to one eighth at half heat")
 	var paints := {}
 	for r in metal:
 		var fac: String = r["fac"]
