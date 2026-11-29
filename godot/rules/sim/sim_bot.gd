@@ -99,7 +99,8 @@ func _move(ship: Dictionary, classic: bool) -> bool:
 		return false
 	var ready: Array = ship.weapons.filter(rules.weaponReady)
 	var field := rules.pathField(foes.filter(func(foe): return not foe.isSq)) if classic else {}
-	var states: Array = rules.computeReach(ship, true).states
+	var reach: Dictionary = rules.computeReach(ship, true, true)
+	var states: Array = reach.states
 	var best: Dictionary = {}
 	var best_score := -INF
 	rules.eval_begin()
@@ -116,8 +117,8 @@ func _move(ship: Dictionary, classic: bool) -> bool:
 			best_score = score
 			best = state
 	rules.eval_end()
-	if not best.is_empty() and not best.path.is_empty():
-		rules.moveUnit(ship, best)
+	if not best.is_empty() and (best.move_hexes > 0 or best.t > 0):
+		rules.moveUnit(ship, rules.resolveReachRoute(reach, best))
 	return true
 
 

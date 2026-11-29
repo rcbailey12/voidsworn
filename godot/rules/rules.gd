@@ -2010,26 +2010,157 @@ func _friendlyNear2(u, q, r) -> bool:
 	for x in alive("player"):
 		if x["id"] != u["id"] and not jt(x.get("isSq")) and hdist({"q": q, "r": r}, x) <= 2: return true
 	return false
-func _reachAllowed(s, u, baseMP, mb, scar, loose, fwd) -> bool:
+func _reachAllowed(s, u, baseMP, mb, scar, loose, toward_flag) -> bool:
 	var lim = baseMP + mb
 	if scar: lim += min(2, (s.get("passed") if s.get("passed") != null else []).size())
 	if loose and not _friendlyNear2(u, s.q, s.r): lim += 1.0
-	if fwd and treePathTowardFlag(u, s): lim += 1.0
+	if toward_flag: lim += 1.0
 	return s.cost <= lim
-func computeReach(u, states_only: bool = false) -> Dictionary:
+
+# Keep the original reach search and state order. A route node only adds the other
+# equal-cost parents, so route preferences cannot add moves or change their price.
+class ReachRoutes:
+	# Each edge is [parent queue index, step, travel direction (-1 for a pivot), allied ship hex entered].
+	var first: Array[Array] = [[]]
+	var ties := {}
+	var flag_limits := {} # queue index -> WITHIN if the bonus is required, OUTSIDE if outside the radius
+	var choices := {}
+	var courses := {}
+	var memo := {}
+	var start: Vector2i
+
+	func add(slot: int, parent: int, step: Dictionary, heading: int, ally: bool) -> void:
+		var edge := [parent, step, heading, int(ally)]
+		if slot < 0: first.append(edge)
+		elif ties.has(slot): ties[slot].append(edge)
+		else: ties[slot] = [first[slot], edge]
+
+func _reach_route_slot(seen: Dictionary, queue: Array[Dictionary], key, cost) -> int:
+	var i: int = seen.get(key, -1)
+	if i < 0 or cost < queue[i].cost: return -1 # new best
+	return i if cost == queue[i].cost else -2 # tie or worse
+
+func _reach_route_has_choice(routes: ReachRoutes, i: int) -> bool:
+	if i == 0: return false
+	if not routes.choices.has(i):
+		routes.choices[i] = routes.ties.has(i) or _reach_route_has_choice(routes, routes.first[i][0])
+	return routes.choices[i]
+
+func _reach_cross(a: Vector2i, b: Vector2i) -> int:
+	return a.x * b.y - a.y * b.x
+
+func _reach_course(delta: Vector2i) -> Array[int]:
+	var course: Array[int] = [0, 1, 2, 3, 4, 5]
+	# The two grid headings that straddle an off-axis course are one travel
+	# bearing. Alternating them tracks a straight line, not a series of bends.
+	for i in range(6):
+		var j := (i + 1) % 6
+		if _reach_cross(Vector2i(DIRS[i][0], DIRS[i][1]), delta) > 0 and _reach_cross(delta, Vector2i(DIRS[j][0], DIRS[j][1])) > 0:
+			course[j] = i
+			break
+	return course
+
+enum ReachFlag { ANY, WITHIN, OUTSIDE }
+
+func _rank_reach_route(routes: ReachRoutes, i: int, bearing: Vector2i, course: Array[int], next_heading: int, flag: int) -> Array:
+	var limit: int = routes.flag_limits.get(i, ReachFlag.ANY)
+	if limit == ReachFlag.WITHIN:
+		if flag == ReachFlag.OUTSIDE: return []
+		flag = ReachFlag.WITHIN
+	elif limit == ReachFlag.OUTSIDE:
+		if flag == ReachFlag.WITHIN: return []
+		flag = ReachFlag.ANY
+	if i == 0:
+		return [] if flag == ReachFlag.OUTSIDE else [Vector3i.ZERO, {}, []]
+	# Pack node, outgoing direction (-1 through 5), and flag mode beside the
+	# bearing. Collinear destinations share scores because line error scales uniformly.
+	var key := Vector3i(bearing.x, bearing.y, i * 21 + (next_heading + 1) * 3 + flag)
+	if routes.memo.has(key): return routes.memo[key]
+	var best: Array = []
+	var score := Vector3i.ZERO
+	for edge in routes.ties.get(i, [routes.first[i]]):
+		var heading: int = edge[2]
+		var moves := heading >= 0
+		var prefix := _rank_reach_route(routes, edge[0], bearing, course, heading if moves else next_heading, flag)
+		if prefix.is_empty(): continue
+		var candidate: Vector3i = prefix[0]
+		if moves:
+			var bend := 0
+			if next_heading >= 0 and course[heading] != course[next_heading]:
+				var angle := absi(heading - next_heading)
+				bend = mini(angle, 6 - angle)
+			var step: Dictionary = edge[1]
+			var area := _reach_cross(bearing, Vector2i(int(step.q), int(step.r)) - routes.start)
+			candidate += Vector3i(edge[3], bend * bend, area * area)
+		if best.is_empty() or candidate < score:
+			score = candidate
+			best = [score, edge[1], prefix]
+	routes.memo[key] = best
+	return best
+
+func _reach_bearing(delta: Vector2i) -> Vector2i:
+	var a := absi(delta.x)
+	var b := absi(delta.y)
+	while b != 0:
+		var rest := a % b
+		a = b
+		b = rest
+	return delta / a if a > 1 else delta
+
+# States-only planners inspect end states, then resolve just the route they use.
+func resolveReachRoute(reach: Dictionary, s: Dictionary) -> Dictionary:
+	if s.has("path"): return s
+	var routes: ReachRoutes = reach.routes
+	var i: int = s.route_index
+	var path: Array = []
+	if _reach_route_has_choice(routes, i):
+		var bearing := _reach_bearing(Vector2i(int(s.q), int(s.r)) - routes.start)
+		if not routes.courses.has(bearing): routes.courses[bearing] = _reach_course(bearing)
+		var flag_mode := ReachFlag.ANY
+		if s.has("toward_flag"): flag_mode = ReachFlag.WITHIN if s.toward_flag else ReachFlag.OUTSIDE
+		var route := _rank_reach_route(routes, i, bearing, routes.courses[bearing], -1, flag_mode)
+		while not route.is_empty() and not route[2].is_empty():
+			path.append(route[1])
+			route = route[2]
+	if path.is_empty():
+		while i > 0:
+			var edge := routes.first[i]
+			path.append(edge[1])
+			i = edge[0]
+	path.reverse()
+	s.path = path
+	s.erase("route_index")
+	s.erase("toward_flag")
+	# These describe the flown route. move_hexes remains the shortest rules count.
+	if s.has("slips"):
+		var slips := 0; var revs := 0; var overs := 0; var dived := 0
+		for step in path:
+			slips += int(step.has("slip"))
+			revs += int(step.has("rev"))
+			overs += int(step.has("over"))
+			dived += int(step.has("dived"))
+		s.slips = slips; s.revs = revs; s.overs = overs; s.dived = dived
+	return s
+
+func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> Dictionary:
 	var map = {}; var states = []
 	var baseMP = postFireMp(u); var mb = treeMoveBonus(u)   # Razormaw T2a: +1 movement only for a move that ends closer to the named prey
 	var scar = treeSkill("allScars") != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge")   # Grax T3a
 	var loose = treeSkill("loosePack") != null and u["side"] == "player" and not jt(u.get("isSq"))   # Hullbreakers shared B1b
-	var fwd = treeSkill("standardForward") != null and u["side"] == "player" and not jt(u.get("isSq")) and treeFlagUnit() != null   # Hegemony shared C1b
+	var flag = treeFlagUnit() if treeSkill("standardForward") != null and u["side"] == "player" and not jt(u.get("isSq")) else null   # Hegemony shared C1b
+	var fwd := flag != null
+	var flag_distance = hdist(u, flag) if fwd else 0
 	var dive = treeSkill("mirrorAside") != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge") and not jt(u.get("treeDiveUsed"))   # Vell T2a
 	var occ = occMap(); var R = moveRules(u); var MP = baseMP + mb + (2.0 if scar else 0.0) + (1.0 if loose else 0.0) + (1.0 if fwd else 0.0); var noOver = jt(u.get("postFire"))
-	var start = {"q": u["q"], "r": u["r"], "f": u["facing"], "t": 0, "cost": 0, "path": [], "passed": ([] if scar else null)}
+	var start = {"q": u["q"], "r": u["r"], "f": u["facing"], "t": 0, "cost": 0, "move_hexes": 0, "passed": ([] if scar else null)}
+	if fwd: start.toward_flag = true
 	var start_key = _sk(start) if scar else Vector4i(int(start.q), int(start.r), int(start.f), 0)
 	var seen = {start_key: 0}
 	var queue: Array[Dictionary] = [start]
 	var keys: Array = [start_key]
-	var qi = 0
+	var routes := ReachRoutes.new() if not states_only or defer_routes else null
+	if routes != null: routes.start = Vector2i(int(start.q), int(start.r))
+	var qi := 0
 	var pivotFree: bool = jt(R.get("pivot")) and not jt(u.get("pivotUsed"))
 	var sq := jt(u.get("isSq"))
 	var can_turn := not sq and not jt(u.get("noTurn"))
@@ -2040,23 +2171,33 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 	if not sq:
 		for f in range(6):
 			move_options.append([[f, 1, null], [(f + 1) % 6, R["slip"], "slip"], [(f + 5) % 6, R["slip"], "slip"], [(f + 3) % 6, R["rev"], "rev"]])
-	var state_keys: Array = []
 	while qi < queue.size():
+		var parent := qi
 		var s := queue[qi]; var key = keys[qi]; qi += 1
-		if seen[key] < s.cost: continue
-		if s.cost > MP or (limited and not _reachAllowed(s, u, baseMP, mb, scar, loose, fwd)): continue
-		states.append(s)
-		state_keys.append(key)
+		if seen[key] != parent: continue
+		if s.cost > MP: continue
+		if limited:
+			var within: bool = fwd and s.toward_flag
+			var allowed := _reachAllowed(s, u, baseMP, mb, scar, loose, false)
+			if not allowed and (not within or not _reachAllowed(s, u, baseMP, mb, scar, loose, true)): continue
+			if fwd and routes != null:
+				if not allowed: routes.flag_limits[parent] = ReachFlag.WITHIN
+				elif hdist(s, flag) > flag_distance: routes.flag_limits[parent] = ReachFlag.OUTSIDE
+		states.append(parent)
 		if s.cost >= MP and not (pivotFree and not noOver and int(s.t) == 0 and can_turn and s.t < turns): continue   # issue 1560: the free pivot is still offered with no movement left (not after firing, R396)
 		if sq:
 			for f in range(6):
 				var d = DIRS[f]; var nq = s.q + d[0]; var nr = s.r + d[1]
 				var k := Vector4i(int(nq), int(nr), f, int(s.t))
 				var cost = s.cost + 1
-				if seen.get(k, INF) <= cost or not passable(u, nq, nr, occ): continue
-				var pth: Array = s.path.duplicate(); pth.append({"q": nq, "r": nr, "f": f})
-				seen[k] = cost; keys.append(k)
-				queue.append({"q": nq, "r": nr, "f": f, "t": s.t, "cost": cost, "path": pth})
+				var slot := _reach_route_slot(seen, queue, k, cost)
+				if slot == -2 or (slot >= 0 and routes == null) or not passable(u, nq, nr, occ): continue
+				if routes != null:
+					var ally = occ.get(hkey(nq, nr))
+					routes.add(slot, parent, {"q": nq, "r": nr, "f": f}, f, ally != null and ally["side"] == side and not jt(ally.get("isSq")))
+				if slot >= 0: continue
+				seen[k] = queue.size(); keys.append(k)
+				queue.append({"q": nq, "r": nr, "f": f, "t": s.t, "cost": cost, "move_hexes": s.move_hexes + 1})
 		else:
 			var sf = int(s.f)
 			for o3 in move_options[sf]:
@@ -2080,15 +2221,22 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 				var passed = _passAdd(s, nq, nr) if scar else null
 				var dv := 1 if dive and (z0(s.get("dived")) > 0 or dived) else 0   # issue 1560: a state that has used its free dive is not the same as one that still has it
 				var k = _sk({"q": nq, "r": nr, "f": s.f, "t": s.t, "passed": passed, "dv": dv}) if scar else Vector4i(int(nq), int(nr), sf, int(s.t) + 64 * dv)
-				if seen.get(k, INF) <= cost: continue
-				var st = {"q": nq, "r": nr, "f": s.f}
-				if kind != null: st[kind] = 1
-				if kind == "slip": st["side"] = 1 if df == (sf + 1) % 6 else -1
-				if over != 0: st["over"] = over
-				if dived: st["dived"] = 1
-				var pth: Array = s.path.duplicate(); pth.append(st)
-				seen[k] = cost; keys.append(k)
-				queue.append({"q": nq, "r": nr, "f": s.f, "t": s.t, "cost": cost, "path": pth, "slips": z0(s.get("slips")) + (1 if kind == "slip" else 0), "revs": z0(s.get("revs")) + (1 if kind == "rev" else 0), "overs": z0(s.get("overs")) + (1 if over != 0 else 0), "dived": z0(s.get("dived")) + (1 if dived else 0), "passed": passed})
+				var slot := _reach_route_slot(seen, queue, k, cost)
+				if slot == -2: continue
+				if routes != null:
+					var st := {"q": nq, "r": nr, "f": s.f}
+					if kind != null: st[kind] = 1
+					if kind == "slip": st["side"] = 1 if df == (sf + 1) % 6 else -1
+					if over != 0: st["over"] = over
+					if dived: st["dived"] = 1
+					routes.add(slot, parent, st, df, o != null and o["side"] == side and not is_same(o, u) and not jt(o.get("isSq")))
+				if slot >= 0: continue
+				seen[k] = queue.size(); keys.append(k)
+				var next := {"q": nq, "r": nr, "f": s.f, "t": s.t, "cost": cost, "move_hexes": s.move_hexes + 1,
+					"slips": z0(s.get("slips")) + int(kind == "slip"), "revs": z0(s.get("revs")) + int(kind == "rev"),
+					"overs": z0(s.get("overs")) + int(over != 0), "dived": dv, "passed": passed}
+				if fwd: next.toward_flag = s.toward_flag and hdist(next, flag) <= flag_distance
+				queue.append(next)
 		if can_turn and s.t < turns:
 			var tc = 0 if (pivotFree and s.t == 0) else 1
 			if s.cost + tc <= MP or tc == 0:
@@ -2098,16 +2246,28 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 					var cost = s.cost + tc
 					var dv := 1 if dive and z0(s.get("dived")) > 0 else 0
 					var k = _sk({"q": s.q, "r": s.r, "f": f, "t": t, "passed": s.passed, "dv": dv}) if scar else Vector4i(int(s.q), int(s.r), f, int(t) + 64 * dv)
-					if seen.get(k, INF) <= cost: continue
-					var pth: Array = s.path.duplicate(); pth.append({"q": s.q, "r": s.r, "f": f, "rot": true})
-					seen[k] = cost; keys.append(k)
-					queue.append({"q": s.q, "r": s.r, "f": f, "t": t, "cost": cost, "path": pth, "slips": s.get("slips"), "revs": s.get("revs"), "overs": s.get("overs"), "dived": s.get("dived"), "passed": s.get("passed")})
+					var slot := _reach_route_slot(seen, queue, k, cost)
+					if slot == -2: continue
+					if routes != null: routes.add(slot, parent, {"q": s.q, "r": s.r, "f": f, "rot": true}, -1, false)
+					if slot >= 0: continue
+					seen[k] = queue.size(); keys.append(k)
+					var next := {"q": s.q, "r": s.r, "f": f, "t": t, "cost": cost, "move_hexes": s.move_hexes,
+						"slips": s.get("slips"), "revs": s.get("revs"), "overs": s.get("overs"), "dived": dv, "passed": s.get("passed")}
+					if fwd: next.toward_flag = s.toward_flag
+					queue.append(next)
 	var ok = []
 	var prey = treePrey() if mb > 0.0 else null
-	for i in range(states.size()):
-		var s = states[i]
-		if seen[state_keys[i]] == s.cost and canEnd(u, s.q, s.r, occ) and (prey == null or s.cost <= baseMP or hdist(s, prey) < hdist(u, prey)): ok.append(s)
-	if states_only: return {"states": ok}
+	var reach := {"states": ok}
+	if routes != null: reach.routes = routes
+	for i in states:
+		var s := queue[i]
+		if seen[keys[i]] != i or not canEnd(u, s.q, s.r, occ) or (prey != null and s.cost > baseMP and hdist(s, prey) >= hdist(u, prey)): continue
+		# The FIFO's first path at this cost and turn count has the fewest
+		# travel steps. Keep that count even if an equal-cost route flies farther.
+		if routes != null: s.route_index = i
+		if not states_only: resolveReachRoute(reach, s)
+		ok.append(s)
+	if states_only: return reach
 	for s in ok:
 		if s.q == u["q"] and s.r == u["r"]: continue
 		var k = hkey(s.q, s.r); var c = map.get(k)
@@ -2127,10 +2287,7 @@ func _commit(u, state, ctx: Dictionary) -> void:
 	u["turnsLeft"] = u["turnsLeft"] - state.t
 	if state.t > 0 and jt(moveRules(u).get("pivot")): u["pivotUsed"] = true
 	u["moved"] = true
-	var n = 0
-	for p in path:
-		if not jt(p.get("rot")): n += 1
-	u["hexMoved"] = z0(u.get("hexMoved")) + n
+	u["hexMoved"] = z0(u.get("hexMoved")) + moveHexCount(state)
 	if u["side"] == "player" and not jt(u.get("isSq")) and rfx("afterburn") > 0 and u["mp"] <= 0 and z0(u.get("hexMoved")) >= 1 and not jt(u.get("afterburnOn")):   # issue 1653 Overdriven Thruster Pins
 		u["afterburnOn"] = 1; u["evBuff"] = min(45, z0(u.get("evBuff")) + rfx("afterburn")); flt(u, "Afterburn", "#9fe3ff", -24)
 	if state.get("passed") != null and state["passed"].size() > 0: treeFx(u, "allScars", "the scars carry")   # Grax T3a
@@ -2821,14 +2978,15 @@ func fadeMove(u) -> bool:
 	if here < 1.0: return false
 	var best = null; var bv = here
 	eval_begin()
-	for st in computeReach(u).states:
+	var reach := computeReach(u, true, true)
+	for st in reach.states:
 		if st.q == u["q"] and st.r == u["r"]: continue
 		var v = stateView(u, st); var th = evalThreat(v, foes)
 		if th < bv:
 			bv = th; best = st
 	eval_end()
 	if best == null or bv > here * 0.95: return false
-	moveUnit(u, best); fstat(u["fac"], "fade"); return true
+	moveUnit(u, resolveReachRoute(reach, best)); fstat(u["fac"], "fade"); return true
 func rocketDefense(w, t, shots: Array, res, mult = null) -> void:
 	if not jt(w.get("rockets")) or jt(t.get("isSq")): return
 	var im = 1.0 if mult == null else float(mult)
@@ -7165,7 +7323,8 @@ func sqPlan(s):
 	for x in B["units"]:
 		if x["id"] == s.get("parent") and not jt(x.get("dead")) and x["side"] == s["side"]:
 			carrier = x; break
-	var ready = readyList(s); var states = computeReach(s, true).states; var here = {"q": s["q"], "r": s["r"], "f": s["facing"], "cost": 0, "stay": true}
+	var reach := computeReach(s, true, true)
+	var ready = readyList(s); var states = reach.states; var here = {"q": s["q"], "r": s["r"], "f": s["facing"], "cost": 0, "stay": true}
 	var stc = null if ord != null else wingStance(s)
 	var guard = ord.t if (ord != null and ord.kind == "guard") else (carrier if (stc == "screen" and carrier != null) else null)
 	var lim = int(TB.SQ_LEASH) + (2 if (ord != null and ord.kind == "strike") else 0) + (TB.WING_HUNT_LEASH if stc == "hunt" else 0)
@@ -7200,15 +7359,17 @@ func sqPlan(s):
 				if reyesOn and not jt(t.get("isSq")) and (bestR == null or t["hp"] < bestR.t["hp"] or (t["hp"] == bestR.t["hp"] and val > bestR.val)): bestR = {"st": st, "t": t, "val": val, "attack": true}
 	eval_end()
 	if bestR != null:
-		riderFxOnce(bestR.t, "Weakest marked"); return bestR
-	if best != null: return best
+		riderFxOnce(bestR.t, "Weakest marked"); best = bestR
+	if best != null:
+		if not best.st.get("stay", false): resolveReachRoute(reach, best.st)
+		return best
 	if guard != null:
 		var hm = null; var hd = hdist(s, guard)
 		for st in states:
 			var d = hdist(st, guard)
 			if d < hd or (d == hd and hm == null):
 				hd = d; hm = st
-		return {"st": hm, "t": null, "attack": false} if (hm != null and hd < hdist(s, guard)) else null
+		return {"st": resolveReachRoute(reach, hm), "t": null, "attack": false} if (hm != null and hd < hdist(s, guard)) else null
 	if ord != null and ord.kind == "strike":
 		var T = ord.t; var PFo = pathField([T]); var mv = null; var md = fieldDist(PFo, s, hdist(s, T))
 		for st in states:
@@ -7216,7 +7377,7 @@ func sqPlan(s):
 			var d = fieldDist(PFo, st, hdist(st, T))
 			if d < md:
 				md = d; mv = st
-		if mv != null: return {"st": mv, "t": T, "attack": false}
+		if mv != null: return {"st": resolveReachRoute(reach, mv), "t": T, "attack": false}
 	var T = foes[0]
 	for t in foes:
 		if hdist(s, t) < hdist(s, T): T = t
@@ -7226,14 +7387,14 @@ func sqPlan(s):
 		var d = fieldDist(PFs, st, hdist(st, T))
 		if d < md:
 			md = d; mv = st
-	if mv != null: return {"st": mv, "t": T, "attack": false}
+	if mv != null: return {"st": resolveReachRoute(reach, mv), "t": T, "attack": false}
 	if carrier != null:
 		var hm = null; var hd = hdist(s, carrier)
 		for st in states:
 			var d = hdist(st, carrier)
 			if d < hd:
 				hd = d; hm = st
-		if hm != null: return {"st": hm, "t": null, "attack": false}
+		if hm != null: return {"st": resolveReachRoute(reach, hm), "t": null, "attack": false}
 	return null
 func sqAct(s) -> void:
 	var live = liveFrom(s); var p = sqPlan(s)
@@ -7452,13 +7613,16 @@ func stateView(u, s) -> Dictionary:
 	var v = dup(u)
 	_update_state_view(v, s, u.get("hexMoved"), jt(u.get("isSq")))
 	return v
+func moveHexCount(s: Dictionary) -> int:
+	if s.has("move_hexes"): return s.move_hexes
+	var n := 0
+	for p in s.get("path", []):
+		if not jt(p.get("rot")): n += 1
+	return n
 func _update_state_view(v: Dictionary, s: Dictionary, moved: Variant, squadron: bool) -> void:
 	v["q"] = s.q; v["r"] = s.r; v["facing"] = s.f
-	if s.get("path") != null and not squadron:
-		var n = 0
-		for p in s.path:
-			if not jt(p.get("rot")): n += 1
-		v["hexMoved"] = z0(moved) + n
+	if not squadron and (s.has("move_hexes") or s.get("path") != null):
+		v["hexMoved"] = z0(moved) + moveHexCount(s)
 func evalOffense(a, ready: Array, targets: Array) -> float:
 	var tot = 0.0
 	for w in ready:
@@ -8051,7 +8215,8 @@ func aiUnit(u) -> void:
 	if not jt(u.get("isSq")) and not jt(runner): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return
 	var ready = readyList(u)
-	var states: Array = computeReach(u, true).states
+	var reach := computeReach(u, true, true)
+	var states: Array = reach.states
 	var minR = INF
 	for w in ready:
 		if w["k"] != "flak": minR = min(minR, w["opt"])
@@ -8135,7 +8300,7 @@ func aiUnit(u) -> void:
 			bestScore = score; best = s
 	eval_end()
 	var vctx = {"started": false, "result": null, "brace": false}
-	if best != null and best.path.size() > 0:
+	if best != null and (best.move_hexes > 0 or best.t > 0):
 		var midFire: bool = not jt(u.get("isSq")) and not jt(runner) and not (u.get("ab") == "nova" and canAbility(u))
 		var mopts: Variant = null
 		if midFire:
@@ -8148,7 +8313,7 @@ func aiUnit(u) -> void:
 					vctx.result = null; return
 				vctx.result = aiVolley(u, live)
 			mopts = {"onLate": on_late}
-		moveUnit(u, best, mopts)
+		moveUnit(u, resolveReachRoute(reach, best), mopts)
 		if not live.call(): return
 	if vctx.brace:
 		if not jt(u.get("dead")): giveOrder(u, "brace")
