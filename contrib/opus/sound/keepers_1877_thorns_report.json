@@ -1,0 +1,35 @@
+{
+ "wep_chorus_thorn": {
+  "corr": 0.37,
+  "src": "fold",
+  "gain_db": 4.3,
+  "limited": true,
+  "trim_ms": 2.9,
+  "seconds": 0.8,
+  "loud_db": -15.6,
+  "from": "T t3",
+  "cat": "weapon"
+ },
+ "imp_chorus_thorn": {
+  "corr": 0.81,
+  "src": "fold",
+  "gain_db": 0.5,
+  "limited": false,
+  "trim_ms": 9.7,
+  "seconds": 0.99,
+  "loud_db": -14.0,
+  "from": "T t3",
+  "cat": "impact"
+ },
+ "imp_chorus_thorn_crumble": {
+  "corr": 0.07,
+  "src": "L",
+  "gain_db": 3.8,
+  "limited": false,
+  "trim_ms": 0.0,
+  "seconds": 1.2,
+  "loud_db": -14.0,
+  "from": "T t3",
+  "cat": "impact"
+ }
+}
