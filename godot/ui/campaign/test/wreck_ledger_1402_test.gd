@@ -170,7 +170,7 @@ func capture() -> void:
 		var img := root.get_texture().get_image()
 		img.resize(1280, 720, Image.INTERPOLATE_LANCZOS)
 		var file := "RC1402_A_%d_wrecks.png" % count
-		check(Picture.save_png(img, shots.path_join(file), Picture.capture_stage()) == OK, "saved " + file)
+		check(preload("res://tools/picture_provenance.gd").save_png(img, shots.path_join(file), Picture.capture_stage()) == OK, "saved " + file)
 
 
 func click(c: Control) -> void:
