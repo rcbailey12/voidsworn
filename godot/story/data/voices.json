@@ -25,7 +25,7 @@
       "kill_flag": [
         "Their flagship's breaking up! Log the kill time and sweep the escorts before they jump.",
         "Command hull's down! Keep pressure on their remaining ships while they're blind.",
-        "Reactor's gone on their lead ship! Clean shooting, everybody, finish the lane."
+        "Reactor's gone on their lead ship! Good shooting, everybody, finish the lane."
       ],
       "lost": [
         "We just lost a hull. Close the gap right now; we'll chalk their names after!",
@@ -96,7 +96,7 @@
       ],
       "win": [
         "Last hostile's dark. Sweep the wrecks for flight logs and burn what we can't tow.",
-        "Clean intercept. Pull their transponder records before the batteries die.",
+        "Sharp intercept. Pull their transponder records before the batteries die.",
         "That's what happens when you leave your stern unguarded. Reload tubes and move on.",
         "Field's quiet. Check every debris cloud for stragglers running cold."
       ],
@@ -149,7 +149,7 @@
       "win": [
         "All wings, RTB and cycle down. Nice work; hangar crews have hot rations waiting.",
         "Clear flight lanes! Bring the birds home and check every wing for flak holes.",
-        "Couldn't ask for cleaner flying. Re-arm the bays and let the pilots catch their breath.",
+        "Couldn't ask for better flying. Re-arm the bays and let the pilots catch their breath.",
         "Hostiles cleared. Good tally today, everyone; get back in the cradles."
       ],
       "loss": [
@@ -233,7 +233,7 @@
       "kill_flag": [
         "Opposing command vessel neutralized. Note the volley count for the efficiency review.",
         "Enemy flagship offline. Maintain column geometry and clear the remaining escorts.",
-        "Primary target destroyed cleanly. Shift synchronized fire to the nearest cruiser."
+        "Primary target destroyed on mark. Shift synchronized fire to the nearest cruiser."
       ],
       "lost": [
         "One hull removed from the column. Close the interval and maintain firing discipline.",
@@ -252,7 +252,7 @@
       ],
       "win": [
         "Engagement concluded with casualties inside projected tolerances. Begin salvage assessment.",
-        "Lane secured cleanly. Transmit updated combat logs to Meridian.",
+        "Lane secured within margin. Transmit updated combat logs to Meridian.",
         "Hostile signatures removed. Verify ammunition stocks and resume transit.",
         "Firing discipline produced the expected result. Stand down to cruise watch."
       ],
@@ -285,7 +285,7 @@
       "kill_flag": [
         "Command hull destroyed. The intercept solution held within two percent.",
         "Flagship neutralized precisely where modeled. Reassign targeting locks to the escorts.",
-        "Clean reactor breach. Archive the firing telemetry before clearing the field."
+        "Reactor breach confirmed. Archive the firing telemetry before clearing the field."
       ],
       "lost": [
         "We have lost an escort. Recompute firing arcs and adjust the intercept grid.",
@@ -304,7 +304,7 @@
       ],
       "win": [
         "Sector lane cleared on schedule. Archive telemetry for Meridian.",
-        "Opposing fleet dismantled cleanly. Minimal ammunition waste.",
+        "Opposing fleet dismantled within margin. Minimal ammunition waste.",
         "The intercept grid performed within parameters. Prepare for the next jump.",
         "Zero active hostiles remaining. Download sensor captures and stand down."
       ],
@@ -335,9 +335,9 @@
         "{rival} is on the plot. Keep wings dispersed until we read their flak coverage."
       ],
       "kill_flag": [
-        "Enemy flagship confirmed destroyed. Clean run, strike group; return to screen.",
+        "Enemy flagship confirmed destroyed. Good run, strike group; return to screen.",
         "Command hull down. Recall the bombers and let fighters mop up their stragglers.",
-        "Primary target cracked cleanly. Commendation noted for the lead bomber wing."
+        "Primary target cracked on schedule. Commendation noted for the lead bomber wing."
       ],
       "lost": [
         "One ship down. Keep the wings in the air and finish the engagement.",
@@ -356,7 +356,7 @@
       ],
       "win": [
         "Objective achieved. Recover surviving wings and prepare the casualty ledger.",
-        "Clean sortie. Cycle the launch rails and check every frame for damage.",
+        "Sortie complete. Cycle the launch rails and check every frame for damage.",
         "Flight lanes clear. Good coordination between carriers and escorts today.",
         "Hostiles eliminated. Bring the squadrons home and log flight hours."
       ],
@@ -408,7 +408,7 @@
       ],
       "win": [
         "The field is ours and most of our crews remain alive. That is satisfactory.",
-        "Armor held cleanly. Dispatch repair teams across every damaged hull.",
+        "Armor held. Dispatch repair teams across every damaged hull.",
         "Opposing fleet broken. Slow, steady, and thoroughly executed.",
         "Lane secured with minimal losses. Prepare for the next jump."
       ],
@@ -426,7 +426,7 @@
       ],
       "start": [
         "Full burn, all hulls! First captain to clamp a cruiser keeps its bow plate!",
-        "Claws armed, rockets hot! Go straight for the biggest heat spike on the plot!",
+        "Claws armed, rockets hot! Go hard for the biggest heat spike on the plot!",
         "Quit poking from long range! Push the thrusters red and smash into their flank!",
         "Run straight into their firing arc and tear their screens apart up close!"
       ],
@@ -456,13 +456,13 @@
       "command": [
         "Push every thruster past the safeties! Burn in and hit them all at once!",
         "Full overburn across the whole pack! Close the gap and rip them open!",
-        "Redline the drives! Nobody holds back; slam straight into their formation!"
+        "Redline the drives! Nobody holds back; slam head-on into their formation!"
       ],
       "win": [
         "Strip the reactors, pry the emitters, and bolt the clean plates onto our bows!",
         "Now that's a proper haul! Haul the best hulls back before another pack shows!",
         "Nothing left moving! Cut the guns loose and weld what holds!",
-        "Clean fight, fat wrecks. Strongest always keeps the scrap!"
+        "Hard fight, fat wrecks. Strongest always keeps the scrap!"
       ],
       "loss": [
         "Ugh... cracked my own jaw on that one. Next pack brings heavier claws.",
@@ -484,7 +484,7 @@
       ],
       "boss": [
         "Proud heavy flagship pointing every big gun forward while its rear bulkheads sit bare.",
-        "All that armor on the prow, and barely tin foil over the engines. Lovely."
+        "All that armor on the prow, and bare plate over the engines. Hit the engines."
       ],
       "nemesis": [
         "Been riding your ion wake for three jumps, {rival}. Your reactors are running sloppy.",
@@ -492,7 +492,7 @@
       ],
       "kill_flag": [
         "Opened their flagship right up the spine from behind. Barely scratched the salvage.",
-        "Clean cut straight into the engine bay. That's how you drop a heavy hull.",
+        "One cut, head-on into the engine bay. That's how you drop a heavy hull.",
         "Command ship's dark before its gunners even turned around."
       ],
       "lost": [
@@ -513,12 +513,12 @@
       "win": [
         "Quick work, light repairs, and plenty of intact plating. That's how you hunt.",
         "Barely had to scratch our own paint. Strip the drive coils and jump dark.",
-        "Clean kill from behind, no mess. Let's collect our share.",
+        "Kill from behind, no mess. Let's collect our share.",
         "They never even got a decent lock on us. Pack up the good parts."
       ],
       "loss": [
         "Someone spotted our cold burn before we closed. Won't let a clumsy crew catch me twice.",
-        "Walked straight into a clean crossfire. Burn out before they seal the lane."
+        "Walked head-on into a crossfire. Burn out before they seal the lane."
       ]
     },
     "mott": {
@@ -569,7 +569,7 @@
         "Good haul, cheap ammo. Tell the welders they earned extra rations."
       ],
       "loss": [
-        "Well... guess somebody finally got my ship. Took the galaxy long enough.",
+        "Well... guess somebody finally got my ship. Took the Reach long enough.",
         "Hulk's breaking in half. Alright, pack, scatter before they strip my harness."
       ]
     },
@@ -588,16 +588,16 @@
       ],
       "boss": [
         "Look at the trim on that flagship! Don't core its reactor before I get those armor bands!",
-        "Oh, that's a gorgeous command hull. Disable it gently if you value your shares!"
+        "Prime armor on that command hull. Crack the bridge and keep the bow plates whole."
       ],
       "nemesis": [
-        "{rival}, that's a lovely bow plate you're flying. Cleared a weld bay for it already.",
+        "{rival}, that bow plate is mine. Cleared a weld bay for it already.",
         "So you're {rival}? Good, I can see two emitters on your hull I want."
       ],
       "kill_flag": [
-        "Flagship's dead! Bit scorched around the middle, honestly, you lot are clumsy, still usable.",
+        "Command hull's dead. Scorched amidships, sloppy shooting, still worth bolting.",
         "Command hull's down and the bow trim survived! Tractor teams, move immediately!",
-        "Oh, nice clean kill! Hardly blistered the dorsal plating at all!"
+        "Kill confirmed. Dorsal plating barely blistered. Worth bolting."
       ],
       "lost": [
         "Hey, that was one of my best-plated escorts! Drag the fragments back after!",
@@ -616,7 +616,7 @@
       ],
       "win": [
         "Tractor every wreck and sort the alloys by faction. Not one emitter gets left drifting!",
-        "Magnificent haul! Look how intact those shield housings stayed!",
+        "Good haul. The shield housings came off intact.",
         "Every bolt, every coil, every panel gets cataloged before we jump!",
         "Clean work, everyone. Wait till you see how this plating looks on our flagship."
       ],
@@ -682,7 +682,7 @@
       "sector": [
         "Hot drive trails ahead. Close before they form up.",
         "Prey moves faster here. Good. Slow meat has thin shells.",
-        "Dead-star heat drives our thruster sacs red. Tear through anything ahead."
+        "Dead-star heat swells our thruster sacs. Tear through anything ahead."
       ],
       "start": [
         "Burn for the slowest hull. Strip its armor to bare ribs.",
@@ -720,7 +720,7 @@
       ],
       "win": [
         "Nothing moves. Swallow the hot slag. Move on.",
-        "Fast hunt. Clean cuts. Hot metal. Ready to jump.",
+        "Fast hunt. Deep cuts. Hot metal. Ready to jump.",
         "We caught every runner. Drain the hot cores. Drift dark.",
         "They broke before round four. Rich fuel for the next chase."
       ],
@@ -773,7 +773,7 @@
       "win": [
         "Our hulls knit whole on hot alloy. Move on.",
         "Their hulls ran out. Our scars were still warm and knitting.",
-        "A clean meal. Every hull grows back stronger.",
+        "A warm meal. Every hull grows back stronger.",
         "The wreckage cools. Our membranes shine whole. Ready to jump."
       ],
       "loss": [
@@ -804,7 +804,7 @@
       ],
       "kill_flag": [
         "Their flagship softens and folds. Drink the warm slurry before it freezes.",
-        "The command bulkheads melted clean. Wash the remaining escorts off the plot.",
+        "The command bulkheads melted away. Wash the remaining escorts off the plot.",
         "Acid found the core. Drink the hot slurry. Quiet the static."
       ],
       "lost": [
@@ -825,8 +825,8 @@
       "win": [
         "The hulls melted. We took the heat. Memory quiets for another hour.",
         "Only cooling slurry in the jump lane. Not a sound.",
-        "We stripped every alloy clean. Memory dims. The swarm feeds full.",
-        "A clean melt. Gather the warm metals. Move toward Ardent."
+        "We stripped every alloy bare. Memory dims. The swarm feeds full.",
+        "A full melt. Gather the warm metals. Move toward Ardent."
       ],
       "loss": [
         "The sacs shut. Voices sink into the cold. We surface elsewhere.",
@@ -856,7 +856,7 @@
       ],
       "kill_flag": [
         "Their command vessel is gone, and its crew with it. Recall starlings before debris cools.",
-        "Flagship's shields folded and the wings finished the core. Bring them home cleanly.",
+        "Flagship's shields folded and the wings finished the core. Bring them home whole.",
         "Primary vessel dark. Sweep the remaining escorts without risking a hull."
       ],
       "lost": [
@@ -876,7 +876,7 @@
       ],
       "win": [
         "Bring wings back to cradles and inspect glass seams. Another fight survived.",
-        "Clean flight paths, every carrier intact. Cool the apertures and plot the jump.",
+        "True flight paths, every carrier intact. Cool the apertures and plot the jump.",
         "Their guns couldn't track our speed. Recover the starlings and move on.",
         "Quiet scopes again. Log the flight telemetry for the Lens-keepers."
       ],
@@ -886,7 +886,7 @@
       ]
     },
     "vaelen": {
-      "pick": "Hold one calibrated beam on a single seam long enough, and any battleship parts cleanly.",
+      "pick": "Hold one calibrated beam on a single seam long enough, and any battleship parts along it.",
       "sector": [
         "Check every primary mirror before advancing. One millimeter of thermal drift ruins a killing lance.",
         "Long firing lanes open across sector two. Keep lenses cool and alignment exact.",
@@ -895,7 +895,7 @@
       "start": [
         "Align primary lenses and walk the lances onto their weakest shield quadrant.",
         "Hold steady on the focal line; let the beam cut without rushing the shot.",
-        "Measure their speed first, then place every lance cleanly along the same seam.",
+        "Measure their speed first, then place every lance true along the same seam.",
         "Maintain optimal focal range. Force them to cross open space under our beams."
       ],
       "boss": [
@@ -907,9 +907,9 @@
         "{rival} enters focal range. Every mirror in this fleet is tuned for your hull."
       ],
       "kill_flag": [
-        "Clean cut straight through the flagship's reactor spine. Cool the mirrors and shift focus.",
+        "True cut through the flagship's reactor spine. Cool the mirrors and shift focus.",
         "Primary target sheared in two. Walk the remaining beams onto the escorts.",
-        "Exact focus, zero wasted charge. Clear the surviving vessels cleanly."
+        "Exact focus, zero wasted charge. Clear the surviving vessels."
       ],
       "lost": [
         "An irreplaceable hull shattered. Nobody alive has kilns to blow another lens like it.",
@@ -928,7 +928,7 @@
       ],
       "win": [
         "Alignment held from first shot to last. Vent heat sinks and inspect the mirrors.",
-        "Clean precision work. Barely a fracture along the forward lenses.",
+        "Precise work. Barely a fracture along the forward lenses.",
         "Every seam cut where calculated. Cool the optics and prepare for jump.",
         "Opposing hulls dark. Record the focal logs for the forge."
       ],
@@ -960,7 +960,7 @@
       ],
       "kill_flag": [
         "Their command ship went down without ever landing a clean lock on us.",
-        "Shot at ghosts right until their reactor blew. Clean work.",
+        "Shot at ghosts right until their reactor blew. Not a mark on us.",
         "Flagship's dark. Now let's rattle the escorts before they guess our vector."
       ],
       "lost": [
@@ -981,7 +981,7 @@
       "win": [
         "Barely a scorch mark on the pearl. Let them guess which jump lane we took.",
         "Still haven't figured out which reflection carried the lances. Move along.",
-        "Clean escape, clean kills, intact mirrors. That's how you fight outnumbered.",
+        "Clean escape, true kills, unmarred mirrors. That's how you fight outnumbered.",
         "Field's clear and our hulls stayed almost untouched. Plot the next burn."
       ],
       "loss": [
@@ -1032,7 +1032,7 @@
       ],
       "win": [
         "Every hull accounted for, every crew alive. That's all I ever wanted here.",
-        "The wards held cleanly. Cycle capacitors down and check for hairline cracks.",
+        "The wards held true. Cycle capacitors down and check for hairline cracks.",
         "Another battle finished with our people breathing. Let's move on carefully.",
         "Minimal damage across the line. Good discipline, every captain."
       ],
@@ -1086,7 +1086,7 @@
         "The lane is clear, and the new sun sits one step closer to ignition.",
         "Opposing signatures extinguished. Recover damaged frames and resume transit.",
         "Another contested orbit secured. Confirm every mind's backup stamp before jumping.",
-        "Clean engagement. One fewer obstacle between Eclipse and noon."
+        "Engagement closed. One fewer obstacle between Eclipse and noon."
       ],
       "loss": [
         "This frame goes dark here. The Archive will wake us, though I tire of restarting.",
@@ -1101,8 +1101,8 @@
         "Ardent's dead rim sits straight ahead. Charge every corona arc to full threshold."
       ],
       "start": [
-        "Corona arcs charged. Wait for clean sight lines and punch straight through their armor.",
-        "No wasted shots. Put every null volley straight into their heaviest bulkheads.",
+        "Corona arcs charged. Wait for clean sight lines and punch through their armor.",
+        "No wasted shots. Put every null volley into their heaviest bulkheads.",
         "Hold fire until armor angles flatten, then shear through with corona arcs.",
         "Target their toughest cruisers first; light hulls fold once their heavies break."
       ],
@@ -1115,8 +1115,8 @@
         "{rival} enters range. My third frame has studied every report of how you fight."
       ],
       "kill_flag": [
-        "Command hull severed cleanly. Let the capacitors cycle down.",
-        "Corona arc punched straight through their core. Clear the surviving escorts.",
+        "Command hull severed. Let the capacitors cycle down.",
+        "Corona arc punched through their core. Clear the surviving escorts.",
         "Primary target dismantled. Shift null batteries to the next heavy hull."
       ],
       "lost": [
@@ -1130,13 +1130,13 @@
         "Heavy fire on {flagship}. Answer double before they can cycle weapons."
       ],
       "command": [
-        "Discharge every corona arc simultaneously! Burn straight through their line!",
+        "Discharge every corona arc simultaneously! Burn through their line!",
         "Noon volley authorized! All frames, open maximum null fire right now!",
         "Full capacitor discharge across every hull! Shear their formation apart!"
       ],
       "win": [
         "Opposing signatures extinguished. Resume the siphon schedule.",
-        "Clean cuts across every hull. Cool the arcs and advance.",
+        "Even cuts across every hull. Cool the arcs and advance.",
         "Heavy armor proved inadequate against null fire. Plot the next jump.",
         "Field clear. Confirm zero drift on the corona emitters."
       ],
@@ -1167,8 +1167,8 @@
         "Still broadcasting active pings into the dark, {rival}? Thank you."
       ],
       "kill_flag": [
-        "Their flagship has gone quiet. Move cleanly to the next signature.",
-        "Rear bulkheads caved cleanly. Sweep the blind escorts before they turn.",
+        "Their flagship has gone quiet. Move to the next signature.",
+        "Rear bulkheads caved. Sweep the blind escorts before they turn.",
         "Command hull dark. Stay off their remaining scopes."
       ],
       "lost": [
@@ -1221,7 +1221,7 @@
       "kill_flag": [
         "Their flagship is slag, and our bows still hold. Advance.",
         "Command hull crumbled first. Sweep the remaining escorts calmly.",
-        "Heavy fire answered cleanly. Finish the rest of their line."
+        "Heavy fire answered. Finish the rest of their line."
       ],
       "lost": [
         "One hull down. The rest of the wall hasn't budged an inch.",
@@ -1240,7 +1240,7 @@
       ],
       "win": [
         "We're still here and they aren't. That's how every long war ends.",
-        "Sunshades held clean. Patch the scorch marks and resume steady burn.",
+        "Sunshades held. Patch the scorch marks and resume steady burn.",
         "Another impatient fleet broken against patient armor.",
         "Field cleared with minimal chassis loss. Ready for the next jump."
       ],
