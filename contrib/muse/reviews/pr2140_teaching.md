@@ -2,7 +2,7 @@
 
 Issue 2152. Advice only, the Board decides. Read-only review, no code was changed.
 PR 2140 at head 3efe48c31864 (branch work/issue-1403-opus, base main), read in full: the complete diff (5 files) and the full text of godot/scenes/battle/battle.gd at that head (8,199 lines).
-Council: Rey blind leg first, then DeepSeek (DeepThink on, Search off), Qwen (Qwen4-Max, the gate as of Nov 25, 2026; this was the first leg under the new gate), Gemini on Hydrogen (the Flash seat). Grok's seat is empty (bot wall on grok.com, Nov 25, 2026, about 11:27 AM CT; nothing was submitted). Legs verbatim in legs/ beside this file.
+Council: Rey blind leg first, then DeepSeek (DeepThink on, Search off), Qwen (Qwen4-Max, the gate as of Nov 25, 2026; this was the first leg under the new gate), Gemini on Hydrogen (the Flash seat). Grok's seat is empty (bot wall on grok.com, Nov 25, 2026, about 11:27 AM CT; nothing was submitted). Legs verbatim in legs/issue-2152/ beside this file.
 Protocol: docs/REVIEW_PROTOCOL.md (2,340 bytes, 28 lines, read at commit 3629e733 on main, Nov 25, 2026). Findings below are grouped Blocking, High/Medium and Ready as this issue's fixed block requires; each carries a file:line, an exact quote, OBSERVED or INFERRED, and a one-line fix.
 
 ## Artoo's open finding: CONFIRMED, and broader than filed
@@ -38,11 +38,11 @@ The relay: half. A new player can now find the relay (label, opening glide, key 
 
 ## Council record
 
-- Rey blind leg: legs/leg_rey.md (written before the external legs were run; its menu-label note is superseded by the chair's checked-and-cleared section above).
-- DeepSeek: legs/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/f17589ea-3000-4c18-8b18-29a8622eafea
-- Qwen (Qwen4-Max): legs/leg_qwen.md. Chat: https://chat.qwen.ai/c/08d571ec-cc69-4b3e-86f1-0f64c391da1b
-- Gemini on Hydrogen (Flash seat): legs/leg_gemini.md. Chat: https://gemini.google.com/app/f2754748708688ee
-- Grok: legs/leg_grok.md (seat empty, bot wall).
+- Rey blind leg: legs/issue-2152/leg_rey.md (written before the external legs were run; its menu-label note is superseded by the chair's checked-and-cleared section above).
+- DeepSeek: legs/issue-2152/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/f17589ea-3000-4c18-8b18-29a8622eafea
+- Qwen (Qwen4-Max): legs/issue-2152/leg_qwen.md. Chat: https://chat.qwen.ai/c/08d571ec-cc69-4b3e-86f1-0f64c391da1b
+- Gemini on Hydrogen (Flash seat): legs/issue-2152/leg_gemini.md. Chat: https://gemini.google.com/app/f2754748708688ee
+- Grok: legs/issue-2152/leg_grok.md (seat empty, bot wall).
 
 Not checked:
 - The full CI check list state on head 3efe48c31864; the PR body reports the runner's standing checks and parity as PASS, and the complete Godot suite state was not independently pulled.
