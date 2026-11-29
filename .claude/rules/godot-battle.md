@@ -107,8 +107,10 @@ the default with a brisk option.** Why: "I don't want to sacrifice the feel of t
 or facing) needs Ryan's own ruling and touches the Godot rules (R405). Why: R188's frame for the audit. Set: Board, Nov 11 (R188).
 R466: When cost and turn count tie, prefer fewer allied ship hexes, then gentler course bends (60 degrees scores 1, 120 scores 4, 180 scores 9), then hex centres closer to the direct line. The chosen route sets the preview and flight only. Rules such as evasion still count the shortest equal-cost route to that end state.
 
-7.5 **No roll into turns.** Why: nothing in space leans a ship; the audit reversed the earlier bank (movement_audit_code.md).
-Set: Board, Nov 11. Id: movespec-04 (the 4 degree bank, retired).
+7.5 **Bank only while flying a curved leg.** Frigates and destroyers bank 6 to 14 degrees, cruisers 4 to 6, and capitals
+at most 1.5. A pivot, slide or straight run does not bank. Reduce motion removes bank and nod. Why: Ryan called the old
+stop-and-turn movement "very jerky, like a tetris game of up 3, over 1." Set: Ryan and Board, Nov 29 (R466, issue 2335),
+replacing the Nov 11 no-roll rule (movespec-04).
 
 7.6 **Flip and burn stays off for now, to be looked at again now that braking jets are on screen.** Why: left alone on the
 Board's advice (R193). Set: Ryan (R64, R193). Ids: R64c, feel-02.
@@ -127,13 +129,14 @@ Ryan, Nov 22, R397). Why:
 Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: `canRotate` and
 `ramInfo` in `godot/rules/rules.gd`.
 
-7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane; cruisers, destroyers, transports and
+7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane unless their fitted hulls overlap at
+rest, when they take separate bands (issue 2335). Cruisers, destroyers, transports and
 carriers sit a little above or below it, frigates and escorts a little further off it, each at its own height for the
 whole battle, and strike craft patrol well above the ships (godot/render/altitude_band.gd). A faint drop-line in the
 footprint's colour (a line style role, render/line_style.gd) runs from every off-plane hull and wing to an anchor dot on
 its hex, brighter on hover and selection, and a pointer on a raised hull's or wing's middle picks its own hex. Wings dive
 steeply onto their target on an attack pass (a miss flies past beside the hull, never under the board) and climb back
-out; under Reduce motion the dive is gentle and the craft never bank; warships never bank (7.5). Loose rock chips hang
+out; under Reduce motion the dive is gentle and neither craft nor warships bank (7.5). Loose rock chips hang
 under the plane, below every ship band. Torpedoes stay flat between heights (ships.md section 9). Each faction moves
 with its own thrust personality (fx/thrust_profile.gd): Sunward lag and chunky white gas, Directorate crisp short
 blue-white, Hullbreaker amber overburn with grit, Glasswright prismatic glints, Chorus bioluminescent vent pulses,
