@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const { workflowTexts } = require('./workflow_patch_fixture');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -14,14 +15,17 @@ const LIST = path.join(ROOT, 'godot/tools/ci/godot_checks.txt');
 const windows = process.platform === 'win32';
 const sh = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'sh';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'godot-shard-1430-'));
-const shellPath = file => windows ? file.replace(/\\/g, '/') : file;
+const shellPath = p => windows ? p.replace(/\\/g, '/') : p;
+const planRows = stdout => stdout.split(/\r?\n/).filter(l => /^\d+\|headless\|/.test(l));
 
-function plan(shard, extra) {
-  const env = Object.assign({}, process.env, { SHARD: shard, GODOT_CHECKS_PLAN: '1', RUNNER_TEMP: shellPath(tmp) }, extra || {});
-  const r = spawnSync(sh, [SCRIPT], { cwd: ROOT, env, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+function shell(args, env) {
+  const r = spawnSync(sh, args, { cwd: ROOT, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
   assert.ifError(r.error);
-  return { status: r.status, out: (r.stdout || '') + (r.stderr || '') };
+  return { status: r.status, stdout: r.stdout, out: r.stdout + r.stderr };
 }
+
+const planEnv = (shard, extra) => ({ ...process.env, SHARD: shard, GODOT_CHECKS_PLAN: '1', RUNNER_TEMP: tmp, ...extra });
+const plan = (shard, extra) => shell([SCRIPT], planEnv(shard, extra));
 
 const headless = fs.readFileSync(LIST, 'utf8').split(/\r?\n/).filter(l => l.startsWith('headless|'));
 const scriptOf = l => l.split('|')[1];
@@ -46,7 +50,7 @@ function cover(n, extra) {
     const estimate = /about (\d+) s by the recorded times/.exec(r.out);
     assert.ok(estimate, r.out);
     loads.push(Number(estimate[1]));
-    const rows = r.out.split(/\r?\n/).filter(l => /^[0-9]+\|headless\|/.test(l));
+    const rows = planRows(r.stdout);
     assert.equal(rows.length, headless.length, 'shard ' + i + '/' + n + ' printed a plan that is not the whole list');
     rows.forEach(l => {
       const [s, , script] = l.split('|');
@@ -146,9 +150,19 @@ if (wf.includes('git merge-tree --write-tree HEAD origin/main')) {
 cover(wfCount, { GODOT_CHECKS_TIMES: shellPath(path.join(tmp, 'missing_times.txt')) });
 
 // Balance at the workflow's count by the recorded times: no shard more than 25% over the even share.
+const first = plan('1/' + wfCount);
+assert.equal(first.status, 0, first.out);
 const total = est.reduce((a, b) => a + b, 0);
 assert.ok(est.length === wfCount && total > 0, 'no load estimate was written');
 est.forEach((t, i) => assert.ok(t <= 1.25 * total / wfCount, 'shard ' + (i + 1) + ' is planned for ' + t + ' s of ' + total + ' s'));
+
+const repeat = plan('1/' + wfCount, { GODOT_CHECKS_BUDGET: '1' });
+assert.equal(repeat.status, 0, repeat.out);
+assert.match(repeat.out, new RegExp('budget raised to ' + Math.min(1080, Math.ceil(est[0] * 1.15)) + ' s'));
+assert.deepEqual(planRows(repeat.stdout), planRows(first.stdout));
+const rolled = plan('1/1', { GODOT_CHECKS_BUDGET: '600' });
+assert.equal(rolled.status, 0, rolled.out);
+assert.match(rolled.out, new RegExp('budget raised to ' + Math.min(1080, Math.ceil(total * 1.15)) + ' s'));
 
 // Bad SHARD values fail before anything runs.
 ['0/3', '4/3', 'x/3', '2', '1/', '/3'].forEach(v => {
@@ -156,6 +170,11 @@ est.forEach((t, i) => assert.ok(t <= 1.25 * total / wfCount, 'shard ' + (i + 1) 
   assert.notEqual(r.status, 0, 'SHARD=' + v + ' must fail');
   assert.match(r.out, /FAIL: SHARD/);
 });
+for (const budget of ['0', 'oops']) {
+  const r = plan('1/' + wfCount, { GODOT_CHECKS_BUDGET: budget });
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /FAIL: GODOT_CHECKS_BUDGET/);
+}
 
 // Artoo on PR 1615: a short, doubled or out-of-range plan stops the run before any check, and never reads as PASS.
 [['$d', 'a dropped line'], ['1d', 'a dropped first line'], ['1p', 'a doubled line'], ['1s/^[0-9]*|/9|/', 'shard 9 of ' + wfCount],
@@ -168,82 +187,206 @@ est.forEach((t, i) => assert.ok(t <= 1.25 * total / wfCount, 'shard ' + (i + 1) 
   }
 });
 
-// Issue 2174: make sure Git Bash uses the actual doubled-backslash sandbox path, not just a fallback.
-function assertPlanBase(base, extra) {
-  const r = plan('1/5', extra);
+function scratchRoot(r, label = 'scratch') {
+  const match = new RegExp('^  ' + label + ': (.+)$', 'm').exec(r.stdout);
+  assert.ok(match, r.out);
+  return path.normalize(match[1]);
+}
+
+function assertPlan(r, base) {
   assert.equal(r.status, 0, r.out);
-  const scratch = /^  scratch: (.+)$/m.exec(r.out);
-  assert.ok(scratch, r.out);
-  assert.equal(path.dirname(scratch[1]), fs.realpathSync(base), r.out);
-  assert.equal(r.out.split(/\r?\n/).filter(l => /^\d+\|headless\|/.test(l)).length, headless.length);
-  assert.deepEqual(fs.readdirSync(base), [], 'passing plan-only mode must also clean its scratch');
+  assert.equal(path.dirname(scratchRoot(r)), path.normalize(base), r.out);
+  assert.deepEqual(planRows(r.stdout), planRows(first.stdout), 'each invocation prints the complete plan on stdout');
 }
-if (windows) {
-  const base = fs.mkdtempSync(path.join(tmp, 'mangled path '));
-  const mangled = base.replace(/\\/g, () => '\\\\').replace(/\\\\/, '/');
-  assertPlanBase(base, { RUNNER_TEMP: mangled });
-}
-const notDirectory = path.join(tmp, 'not-a-directory');
-fs.writeFileSync(notDirectory, '');
+
+assert.ok(!fs.existsSync(scratchRoot(first)), 'plan-only calls must clean up their own scratch');
+
+const notDirectory = path.join(tmp, 'file-not-directory');
+fs.writeFileSync(notDirectory, 'sentinel');
 const fallback = fs.mkdtempSync(path.join(tmp, 'fallback-'));
-const unusable = { RUNNER_TEMP: shellPath(notDirectory), TEMP: shellPath(notDirectory) };
-assertPlanBase(fallback, { ...unusable, TMP: shellPath(fallback) });
+const unusablePrimary = { RUNNER_TEMP: notDirectory, TMPDIR: notDirectory, TEMP: notDirectory, TMP: fallback };
+assertPlan(plan('1/' + wfCount, unusablePrimary), fallback);
+assert.deepEqual(fs.readdirSync(fallback), [], 'a successful fallback plan must clean up');
+assert.equal(fs.readFileSync(notDirectory, 'utf8'), 'sentinel');
 if (windows) {
-  const noScratch = plan('1/5', { ...unusable, TMP: shellPath(notDirectory), USERPROFILE: shellPath(notDirectory) });
+  const noScratch = plan('1/' + wfCount, { ...unusablePrimary, TMP: notDirectory, USERPROFILE: notDirectory });
   assert.equal(noScratch.status, 1, noScratch.out);
   assert.match(noScratch.out, /^FAIL: could not prepare Godot check scratch space\./m);
   assert.doesNotMatch(noScratch.out, /^PASS/m);
 }
 
-// Share a scratch base and checkout between an overlapping pass and failure. An exit-zero Godot
-// with SCRIPT ERROR still fails and keeps its plan, logs and onboarding data. Only the pass is removed.
-const fixture = path.join(tmp, 'cleanup fixture');
-const shared = path.join(fixture, 'scratch');
-const profiles = path.join(fixture, '.onboarding_checks');
-const fixtureCi = path.join(fixture, 'godot/tools/ci');
-const fixtureRunner = path.join(fixtureCi, 'run_checks.sh');
-for (const dir of [shared, profiles, fixtureCi]) fs.mkdirSync(dir, { recursive: true });
-fs.copyFileSync(SCRIPT, fixtureRunner);
-const userdirLine = headless.find(l => l.split('|')[2] === 'userdir');
-assert.ok(userdirLine, 'need an onboarding check row');
-const onboardingScript = path.join(fixture, 'godot', scriptOf(userdirLine));
-fs.mkdirSync(path.dirname(onboardingScript), { recursive: true });
-fs.writeFileSync(onboardingScript, '');
-fs.writeFileSync(path.join(fixtureCi, 'godot_checks.txt'), userdirLine + '\n');
-const stub = path.join(fixture, 'fake-godot');
-fs.writeFileSync(stub, '#!/bin/sh\nprintf "profile proof\\n" > "$APPDATA/proof.txt" || exit 2\n' +
-  'sleep 1\nif [ "$PROOF_FAIL" = 1 ]; then echo "SCRIPT ERROR: fixture failed"; fi\n', { mode: 0o700 });
-for (const base of [shared, profiles]) {
-  fs.mkdirSync(path.join(base, 'other-run'));
-  fs.writeFileSync(path.join(base, 'other-run', 'keep.txt'), 'unrelated scratch');
-}
-const concurrent = spawnSync(sh, ['-c',
-  'PROOF_FAIL=0 "$1" "$2" & first=$!; PROOF_FAIL=1 "$1" "$2" & second=$!; wait "$first"; a=$?; wait "$second"; b=$?; [ "$a" -eq 0 ] && [ "$b" -eq 1 ]',
-  'sh', shellPath(sh), shellPath(fixtureRunner)], {
-  cwd: fixture, env: { ...process.env, GODOT_CHECKS_PLAN: '0', GODOT_CHECKS_PLAN_EDIT: '', GODOT_CHECKS_TIMES: '',
-    GODOT_CHECKS_BUDGET: '60', GODOT: shellPath(stub), SHARD: '1/1', RUNNER_TEMP: shellPath(shared) },
-  encoding: 'utf8', windowsHide: true, timeout: 60000,
-});
-assert.ifError(concurrent.error);
-const proof = concurrent.stdout + concurrent.stderr;
-assert.equal(concurrent.status, 0, proof);
-assert.match(proof, /^PASS: every listed headless Godot check passed\./m);
-assert.match(proof, /^FAIL: 1 Godot check\(s\) failed\./m);
-const made = [...proof.matchAll(/^  scratch: (.+)$/gm)].map(m => path.basename(m[1]));
-assert.equal(made.length, 2, proof);
-assert.notEqual(made[0], made[1], proof);
-const kept = /^  scratch kept: (.+)$/m.exec(proof);
-assert.ok(kept, proof);
-const failedId = path.basename(kept[1]);
-assert.ok(made.includes(failedId), proof);
-for (const base of [shared, profiles]) {
-  assert.deepEqual(fs.readdirSync(base).sort(), [failedId, 'other-run'], proof);
-  assert.equal(fs.readFileSync(path.join(base, 'other-run', 'keep.txt'), 'utf8'), 'unrelated scratch');
-}
-const failed = path.join(shared, failedId, 'godot_checks');
-assert.equal(fs.readFileSync(path.join(failed, 'plan.txt'), 'utf8').trim(), '1|' + userdirLine);
-assert.match(fs.readFileSync(path.join(failed, 'logs', path.basename(onboardingScript, '.gd') + '.log'), 'utf8'), /SCRIPT ERROR/);
-assert.match(fs.readFileSync(path.join(profiles, failedId, 'xdg', 'proof.txt'), 'utf8'), /profile proof/);
+// Two workers must overlap with distinct protected profile paths, then report a capped failure excerpt in list order.
+const fake = path.join(tmp, 'fake godot');
+fs.writeFileSync(fake, `#!/bin/sh
+case "$*" in
+  *res://main/test/title_settings_test.gd*) name=title_settings_test; peer=title_continue_test ;;
+  *res://main/test/title_continue_test.gd*) name=title_continue_test; peer=title_settings_test ;;
+  *) exit 2 ;;
+esac
+case "$APPDATA" in */godot_checks/xdg/"$name") ;; *) echo "FAIL: wrong profile for $name"; exit 1 ;; esac
+touch "$APPDATA/ready" || exit 1
+i=0
+while [ ! -f "$APPDATA/../$peer/ready" ]; do
+  if [ "$i" -ge 10 ]; then echo "FAIL: workers did not overlap"; exit 1; fi
+  i=$((i + 1)); sleep 1
+done
+if [ "$name" = title_continue_test ]; then exit 0; fi
+echo 'ERROR: placeholder hull: unwanted'
+for i in 1 2 3 4 5 6 7 8 9; do echo "ERROR: incidental $i"; done
+echo 'FAIL: late assertion detail'
+echo 'title settings: FAIL (1)'
+exit 1
+`);
+fs.chmodSync(fake, 0o755);
+const guarded = ['title_continue_test', 'title_settings_test'];
+const failure = shell([SCRIPT, ...guarded], { ...process.env, GODOT: shellPath(fake), SHARD: '1/1', GODOT_CHECKS_PLAN: '0', RUNNER_TEMP: tmp });
+assert.equal(failure.status, 1, failure.out);
+assert.match(failure.out, /^  title_continue_test: PASS/m);
+assert.match(failure.out, /^  title_settings_test: FAIL/m);
+assert.ok(failure.out.indexOf('  title_settings_test: FAIL') < failure.out.indexOf('  title_continue_test: PASS'), failure.out);
+assert.match(failure.out, /^    FAIL: late assertion detail/m);
+assert.doesNotMatch(failure.out, /placeholder hull:|^PASS:/m);
+assert.equal(failure.out.split(/\r?\n/).filter(l => l.startsWith('    ')).length, 8, failure.out);
+const failed = scratchRoot(failure, 'scratch kept');
+assert.equal(failed, scratchRoot(failure));
+const failedWork = path.join(failed, 'godot_checks');
+assert.match(fs.readFileSync(path.join(failedWork, 'logs/title_settings_test.log'), 'utf8'), /placeholder hull: unwanted/);
+assert.ok(fs.existsSync(path.join(failedWork, 'xdg/title_settings_test/ready')), 'the failed check profile must remain');
 
-fs.rmSync(tmp, { recursive: true, force: true });
-console.log('PASS godot_shard_tests: ' + headless.length + ' headless checks, 5-shard plan, old-branch budget, temp paths and pass-only cleanup; workflow uses ' + wfCount + ' shards at ' + est.join(', ') + ' s');
+// The standing checks do not install Godot. With GODOT set, --onboarding also runs the real engine against a custom temp.
+if (process.argv.includes('--onboarding')) {
+  assert.ok(process.env.GODOT, 'set GODOT to the Godot console executable for --onboarding');
+  const customTemp = fs.mkdtempSync(path.join(tmp, 'custom engine temp '));
+  const env = { ...process.env, SHARD: '1/1', GODOT_CHECKS_PLAN: '0', RUNNER_TEMP: tmp, TMPDIR: customTemp };
+  if (windows) Object.assign(env, { TEMP: customTemp, TMP: customTemp });
+  const probeRun = spawnSync(env.GODOT, ['--headless', '--path', 'godot', '--script', 'res://tools/ci/print_temp_dir.gd'], {
+    cwd: ROOT, env: { ...env, APPDATA: tmp, XDG_DATA_HOME: tmp }, encoding: 'utf8', windowsHide: true, timeout: 20000,
+  });
+  assert.ifError(probeRun.error);
+  assert.equal(probeRun.status, 0, probeRun.stderr);
+  const probe = probeRun.stdout;
+  const actual = /^GODOT_TEMP_DIR=(.+)\r?$/m.exec(probe);
+  assert.ok(actual, probe);
+  // Godot on Windows follows TEMP; Godot 4.7 on Linux ignores TMPDIR and reports /tmp. Either way the runner must put the
+  // onboarding alias under the root Godot itself reports, so check that root, not the one this fixture asked for.
+  const godotTemp = path.normalize(actual[1].trimEnd());
+  assert.ok(path.isAbsolute(godotTemp), probe);
+  if (windows) assert.equal(godotTemp.toLowerCase(), path.normalize(customTemp).toLowerCase());
+  const aliasesBefore = fs.readdirSync(godotTemp).filter(entry => entry.startsWith('voidsworn-onboarding-ci-'));
+  const before = fs.readdirSync(tmp);
+  const r = shell([SCRIPT, 'onboarding_test', ...guarded], env);
+  assert.equal(r.status, 0, r.out);
+  for (const check of ['onboarding_test', ...guarded]) assert.match(r.out, new RegExp('^  ' + check + ': PASS', 'm'));
+  assert.deepEqual(fs.readdirSync(tmp), before, 'successful runs must clean up their own scratch');
+  const aliasesAfter = fs.readdirSync(godotTemp).filter(entry => entry.startsWith('voidsworn-onboarding-ci-'));
+  assert.deepEqual(aliasesAfter, aliasesBefore, 'profile alias was left behind');
+  console.log('PASS godot_shard_tests: real onboarding, title settings and Continue checks with a non-default TMPDIR');
+}
+
+// Hold both invocations inside the runner until their scratch can be inspected live.
+const gateScript = `
+: > "$PROOF_GATE/$PROOF_ID" || exit 1
+i=0
+while [ ! -f "$PROOF_GATE/release" ]; do
+  [ "$i" -lt 20 ] || exit 1
+  i=$((i + 1)); sleep 1
+done
+`;
+
+async function overlap(shared, args, env) {
+  const gate = fs.mkdtempSync(path.join(tmp, 'gate-'));
+  const ids = ['first', 'second'];
+  const runs = ids.map(id => new Promise(resolve => {
+    const child = spawn(sh, args, { cwd: ROOT, windowsHide: true, env: { ...env, PROOF_GATE: shellPath(gate), PROOF_ID: id } });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', data => { stdout += data; });
+    child.stderr.setEncoding('utf8').on('data', data => { stderr += data; });
+    child.on('error', error => { stderr += String(error); });
+    child.on('close', status => resolve({ status, stdout, out: stdout + stderr }));
+  }));
+  const stop = Date.now() + 15000;
+  while (!ids.every(id => fs.existsSync(path.join(gate, id))) && Date.now() < stop) await delay(25);
+  const bothReady = ids.every(id => fs.existsSync(path.join(gate, id)));
+  const liveRoots = fs.readdirSync(shared).filter(name => /^godot_checks-[a-z0-9]{6}$/i.test(name));
+  fs.writeFileSync(path.join(gate, 'release'), '');
+  const results = await Promise.all(runs);
+  assert.ok(bothReady, 'both invocations must reach the barrier:\n' + results.map(r => r.out).join('\n'));
+  assert.deepEqual(results.map(r => path.basename(scratchRoot(r))).sort(), liveRoots.sort());
+  return results;
+}
+
+async function verifyConcurrentScratch() {
+  // Artoo on PR 2223: two plan-only calls with the same malformed Windows temp path (PR 2220).
+  if (windows) {
+    const shared = fs.mkdtempSync(path.join(tmp, 'mangled path '));
+    const mangled = shared.replace(/\\/g, () => '\\\\').replace(/\\\\/, '/');
+    assert.notEqual(mangled, shared);
+    const bin = fs.mkdtempSync(path.join(tmp, 'plan-bin-'));
+    fs.writeFileSync(path.join(bin, 'sed'), `#!/bin/sh
+if [ "$1" = -e ]; then
+${gateScript}
+fi
+PATH=\${PATH#*:} exec sed "$@"
+`, { mode: 0o755 });
+    const env = planEnv('1/' + wfCount, { RUNNER_TEMP: mangled, GODOT_CHECKS_PLAN_EDIT: 'p;d', PROOF_BIN: shellPath(bin) });
+    const runs = await overlap(shared, ['-c', 'PATH="$(cd "$PROOF_BIN" && pwd):$PATH" exec sh "$@"', 'sh', shellPath(SCRIPT)], env);
+    for (const r of runs) assertPlan(r, shared);
+    assert.deepEqual(fs.readdirSync(shared), [], 'both passing plan calls remove their own live scratch');
+    console.log('PASS godot_shard_tests: overlapping malformed Windows temp plans, distinct live scratch and no leftovers');
+  }
+
+  // Run one pass and one exit-zero SCRIPT ERROR together, both falling back from an unusable primary.
+  const shared = fs.mkdtempSync(path.join(tmp, 'shared-scratch-'));
+  const engineTemp = fs.mkdtempSync(path.join(tmp, 'stub engine temp '));
+  const fixture = fs.mkdtempSync(path.join(tmp, 'cleanup fixture '));
+  const ci = path.join(fixture, 'godot/tools/ci');
+  fs.mkdirSync(ci, { recursive: true });
+  for (const file of ['run_checks.sh', 'check_scratch.js', 'print_temp_dir.gd']) {
+    fs.copyFileSync(path.join(path.dirname(SCRIPT), file), path.join(ci, file));
+  }
+  const userdirLine = headless.find(l => l.split('|')[2] === 'userdir');
+  assert.ok(userdirLine, 'need an onboarding check row');
+  const script = path.join(fixture, 'godot', scriptOf(userdirLine));
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(script, '');
+  fs.writeFileSync(path.join(ci, 'godot_checks.txt'), userdirLine + '\n');
+  const stub = path.join(fixture, 'fake godot');
+  fs.writeFileSync(stub, `#!/bin/sh
+case "$*" in
+  *res://tools/ci/print_temp_dir.gd*) printf 'GODOT_TEMP_DIR=%s\\n' "$PROOF_ENGINE_TEMP"; exit 0 ;;
+esac
+case "$APPDATA" in "$PROOF_ENGINE_TEMP"/voidsworn-onboarding-*/profile) ;; *) exit 2 ;; esac
+printf 'profile proof\\n' > "$APPDATA/proof.txt" || exit 2
+${gateScript}
+if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
+`, { mode: 0o755 });
+  const sentinel = path.join(shared, 'unrelated.txt');
+  fs.writeFileSync(sentinel, 'keep');
+  const [pass, fail] = await overlap(shared, [shellPath(path.join(ci, 'run_checks.sh'))], {
+    ...process.env, ...unusablePrimary, TMPDIR: shared, SHARD: '1/1', GODOT_CHECKS_PLAN: '0', GODOT_CHECKS_PLAN_EDIT: '',
+    GODOT_CHECKS_TIMES: '', GODOT_CHECKS_BUDGET: '60', GODOT: shellPath(stub), PROOF_ENGINE_TEMP: shellPath(engineTemp),
+  });
+  assert.equal(pass.status, 0, pass.out);
+  assert.match(pass.out, /^PASS: every listed headless Godot check passed\./m);
+  assert.equal(fail.status, 1, fail.out);
+  assert.match(fail.out, /^FAIL: 1 Godot check\(s\) failed\./m);
+  const kept = scratchRoot(fail, 'scratch kept');
+  assert.equal(kept, scratchRoot(fail));
+  assert.equal(path.dirname(kept), shared);
+  assert.deepEqual(fs.readdirSync(shared).sort(), [path.basename(kept), 'unrelated.txt'].sort());
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
+  const work = path.join(kept, 'godot_checks');
+  const name = path.basename(script, '.gd');
+  assert.equal(fs.readFileSync(path.join(work, 'plan.txt'), 'utf8').trim(), '1|' + userdirLine);
+  assert.match(fs.readFileSync(path.join(work, 'logs', name + '.log'), 'utf8'), /SCRIPT ERROR: fixture failed/);
+  assert.equal(fs.readFileSync(path.join(work, 'xdg', name, 'proof.txt'), 'utf8').trim(), 'profile proof');
+  assert.deepEqual(fs.readdirSync(engineTemp), [], 'only the temporary onboarding aliases are removed on both exits');
+}
+
+verifyConcurrentScratch().then(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log('PASS godot_shard_tests: ' + headless.length + ' headless checks, 5-shard plan, old-branch budget, temp paths and pass-only cleanup; workflow uses ' + wfCount + ' shards at ' + est.join(', ') + ' s');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

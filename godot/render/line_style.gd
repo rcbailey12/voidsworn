@@ -173,9 +173,7 @@ void fragment() {
 
 static func quad_material() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = QUAD_SHADER
-	m.shader = sh
+	m.shader = SKEEP.of(QUAD_SHADER)   # issue 1780: one compiled quad shader per session
 	return m
 
 

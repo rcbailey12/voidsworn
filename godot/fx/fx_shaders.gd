@@ -348,7 +348,8 @@ void process() {
 }
 """
 
-# Camera-facing sprites. See SpriteKind in fx.gd.
+# Camera-facing sprites. See SpriteKind in fx.gd (the kind registry, issue 2176): 29 is the wet, non-emissive bio contact
+# glob (fx.SpriteKind.BIO_CONTACT_GLOB, issue 1693), tinted to match the struck hull.
 const TICK_EMBER := 38
 const TICK_DROPLET := 39
 const VENT_JET := 40
@@ -374,6 +375,7 @@ varying vec4 vCol;
 varying vec4 vInfo;
 varying float vLife;
 varying float vDepth;
+varying float vPastContact;
 #ifdef SOFT
 """ + DEPTH + """
 #endif
@@ -382,12 +384,14 @@ void vertex() {
 	float a = scene_t - a0.w;
 	float age = pAge(a, a4.x);
 	float life = a1.w;
-	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vLife = life;
-	if (a < 0.0 || age >= life || gate <= 0.0 || a2.a <= 0.0) {
+	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vLife = life; vPastContact = 0.0;
+	if (a < 0.0 || age >= life || (a4.x < 0.0 && scene_t >= -a4.x) || gate <= 0.0 || a2.a <= 0.0) {
 		""" + HIDE + """
 	} else {
 		float t = age / life;
 		int k = int(a3.z + 0.5);
+		bool wet_drop = k == 29;
+		if (wet_drop) { k = 15; } // share the flight glob's motion, not its bright pixel floor
 		float g = t;
 		if (k == 1 || k == 20 || k == 25 || k == 26) { g = 1.0 - spow(1.0 - t, 2.2); }
 		else if (k == 2 || k == 5 || k == 18) { g = sqrt(t); }
@@ -428,6 +432,7 @@ void vertex() {
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
 		else if (k == 4 || k == 11) { flo = 3.0; }
+		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
 		flo = max(flo, fpx);
@@ -442,6 +447,7 @@ void vertex() {
 				float dimx = (k == 0 || k == 2 || k == 5 || k == 13 || k == 14 || k == 16 || k == 17) ? -1.0 : -1.2;
 				if (own) { dimx = -0.5; }
 				boost = (glob || k == 23) ? 1.0 : clamp(spow(gf, dimx), 0.03, 1.0);
+				if (wet_drop) { boost = clamp(spow(gf, dimx), 0.03, 1.0); } // the contact glob dims like a plain sprite
 				size = mn;
 			}
 		}
@@ -471,6 +477,12 @@ void vertex() {
 			q = vec2(cs * VERTEX.x - sn * VERTEX.y, sn * VERTEX.x + cs * VERTEX.y);
 		}
 		vp.xy += q * size;
+		if (a4.x < 0.0) {
+			// Clip the billboard as well as its centre: pixel floors can put its nose ahead of contact.
+			vec3 stop = (VIEW_MATRIX * MODEL_MATRIX * vec4(a0.xyz + a1.xyz * life, 1.0)).xyz;
+			vec3 axis = (VIEW_MATRIX * MODEL_MATRIX * vec4(a1.xyz, 0.0)).xyz;
+			vPastContact = dot(vp.xyz - stop, axis);
+		}
 		POSITION = PROJECTION_MATRIX * vp;
 		vUv = VERTEX.xy * 2.0;
 		float power = a2.a;
@@ -487,6 +499,7 @@ void fragment() {
 	vec2 p = vUv;
 	float r = length(p);
 	if (k != 40 && r > 1.0) { discard; }
+	if (vPastContact > 0.0) { discard; }
 	vec3 add = vec3(0.0); vec3 base = vec3(0.0); float alpha = 0.0;
 	float star = exp(-abs(p.x) * 40.0) * exp(-abs(p.y) * 3.0) + exp(-abs(p.y) * 40.0) * exp(-abs(p.x) * 3.0);
 	if (k == 0) {
@@ -574,15 +587,20 @@ void fragment() {
 		float corona = exp(-r * r * 2.2) * (0.55 + 0.6 * n2) * smoothstep(1.0, 0.6, r + (n2 - 0.5) * 0.4);
 		vec3 hot = mix(vCol.rgb, vec3(0.88, 0.96, 1.0), core * core * 0.6);
 		add = (hot * core * 1.8 + vCol.rgb * corona * 1.1) * I;
-	} else if (k == 15 || k == 39) {
-		// bio glob: a wet, dark-skinned body with a bioluminescent heart and a wobbling rim
+	} else if (k == 15 || k == 29 || k == 39) {
+		// Bio globs and acid droplets wobble; the wet contact glob (29) has no bioluminescent heart.
 		float n = fbm(p * 2.0 + vec2(seed * 5.0, age * 2.0));
 		float body = smoothstep(0.85, 0.55, r + (n - 0.5) * 0.45);
 		float heart = exp(-r * r * 6.0) * (0.6 + 0.4 * sin(age * 11.0 + seed * 9.0));
 		float rim = smoothstep(0.45, 0.8, r + (n - 0.5) * 0.3) * body;
-		alpha = body * I * 0.9;
-		base = (k == 39 ? vCol.rgb * 0.075 : vec3(0.05, 0.06, 0.03)) * (0.6 + n);
-		add = vCol.rgb * (heart * 1.8 + rim * 0.6) * I;
+		if (k == 29) {
+			alpha = body * I * (1.0 - smoothstep(0.15, 1.0, t));
+			base = vCol.rgb * (0.65 + n * 0.35 + rim * 0.22);
+		} else {
+			alpha = body * I * 0.9;
+			base = (k == 39 ? vCol.rgb * 0.075 : vec3(0.05, 0.06, 0.03)) * (0.6 + n);
+			add = vCol.rgb * (heart * 1.8 + rim * 0.6) * I;
+		}
 	} else if (k == 16) {
 		// A filled tumbling chip, with broad facets rather than thin cross arms.
 		vec3 facet = texture(kit_flake, p * 0.5 + 0.5).rgb;
@@ -836,7 +854,7 @@ void vertex() {
 	float age = pAge(a, a4.x);
 	float life = a1.w;
 	vUv = vec2(0.0); vCol = vec3(0.0); vK = 0.0; vU = 0.0; vGlass = 0.0;
-	if (a < 0.0 || age >= life || gate <= 0.0) {
+	if (a < 0.0 || age >= life || (a4.x < 0.0 && scene_t >= -a4.x) || gate <= 0.0) {
 		""" + HIDE + """
 	} else {
 		vec3 v = a1.xyz;
@@ -873,6 +891,7 @@ void vertex() {
 			fade = 1.0;
 		} else {
 			float tr = sp * age + 0.5 * a4.y * age * age;
+			if (a4.x < 0.0) { tr = min(tr, sp * life); }
 			head = a0.xyz + dir * tr;
 			tail = head - dir * min(a3.x, tr);
 		}
@@ -963,10 +982,20 @@ void vertex() {
 		if (k >= 9 && k <= 12) {
 			vec3 h = (VIEW_MATRIX * vec4(head, 1.0)).xyz;
 			vec3 t = (VIEW_MATRIX * vec4(tail, 1.0)).xyz;
-			vec2 delta = h.xy - t.xy;
-			float screen_length = length(delta);
-			vec2 axis = screen_length > 1e-4 ? delta / screen_length : vec2(1.0, 0.0);
-			t.xy -= axis * max(lmin - screen_length, 0.0);
+			float pixel = frame_world(1.0, dv, PROJECTION_MATRIX, VIEWPORT_SIZE.y);
+			vec4 hc = PROJECTION_MATRIX * vec4(h, 1.0);
+			vec4 tc = PROJECTION_MATRIX * vec4(t, 1.0);
+			vec2 projected = (hc.xy / max(hc.w, 1e-4) - tc.xy / max(tc.w, 1e-4)) * VIEWPORT_SIZE * 0.5;
+			float screen_length = length(projected);
+			vec2 screen_motion = (VIEW_MATRIX * vec4(wdir, 0.0)).xy;
+			float motion_length = length(screen_motion);
+			vec2 axis = vec2(1.0, 0.0);
+			if (screen_length > 1e-3) {
+				axis = projected / screen_length;
+			} else if (motion_length > 1e-5) {
+				axis = screen_motion / motion_length;
+			}
+			t.xy -= axis * max(lmin - screen_length * pixel, 0.0);
 			vec3 view_pos = mix(t, h, VERTEX.x);
 			view_pos.xy += vec2(-axis.y, axis.x) * VERTEX.y * sw;
 			POSITION = PROJECTION_MATRIX * vec4(view_pos, 1.0);
@@ -1752,7 +1781,10 @@ static func kit_trail_code(points: int) -> String:
 	c = c.replace("w = max(w, trail_floor);", "w = i < n ? max(w, trail_floor) : 0.0;")
 	c = c.replace("float seed = CUSTOM1.z;", "float seed = widths.z;")
 	c = c.replace("vCol = CUSTOM0;", "vCol = eng;")
-	assert(c.contains("uniform vec4 pts[") and c.contains("vCol = eng;") and c.contains("float seed = widths.z;") and c.contains("i < n ? max(w") and not c.contains("CUSTOM1"))
+	c = c.replace("varying vec4 vInfo;", "varying vec4 vInfo;\nuniform vec4 contact_plane = vec4(0.0);")
+	c = c.replace("VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;",
+		"wp -= contact_plane.xyz * max(dot(wp, contact_plane.xyz) - contact_plane.w, 0.0);\n\tVERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;")
+	assert(c.contains("uniform vec4 pts[") and c.contains("vCol = eng;") and c.contains("float seed = widths.z;") and c.contains("i < n ? max(w") and not c.contains("CUSTOM1") and c.contains("uniform vec4 contact_plane") and c.contains("wp -= contact_plane.xyz"))
 	return c
 
 
@@ -1860,9 +1892,13 @@ void fragment() {
 	METALLIC = 0.5;
 	ROUGHNESS = 0.45;
 	EMISSION = vec3(1.0, 0.33, 0.06) * vHeat * 1.2 * fx_gain;
-	if ((vTint > 1.5 && vTint < 2.5) || vTint > 3.5) {
+	if ((vTint > 1.5 && vTint < 2.5) || (vTint > 3.5 && vTint < 4.5)) {
 		ALBEDO = vec3(0.3, 0.45, 0.6); METALLIC = 0.1; ROUGHNESS = 0.08;
 		EMISSION = mix(vec3(0.2, 0.8, 1.0), vec3(0.9, 0.3, 1.0), abs(dot(NORMAL, VIEW))) * (0.08 + vHeat * 0.3) * fx_gain;
+	} else if (vTint >= 4.5) {
+		// The Acid Thorn breaks into matte bone and dark horn, not hull plating.
+		ALBEDO = (vTint < 5.5 ? vec3(0.48, 0.34, 0.19) : vec3(0.14, 0.08, 0.04)) * (0.75 + 0.35 * vSeed);
+		METALLIC = 0.0; ROUGHNESS = 0.82; EMISSION = vec3(0.0);
 	}
 }
 """
@@ -2588,6 +2624,7 @@ vec2 ionTree(vec2 q, float seed) {
 uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform vec3 weapon = vec3(1.0, 0.6, 0.3);
+uniform vec3 acid_tint = vec3(0.09, 0.08, 0.06);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
 uniform vec3 v2_scorch_col = vec3(0.1);
 uniform vec3 v2_rim_metal = vec3(0.6);
@@ -2706,14 +2743,15 @@ void fragment() {
 		float fall = 1.0 - smoothstep(0.55, 1.3, ue + (n1 - 0.5) * 0.4);
 		float wet = exp(-age / 9.0);
 		// issue 1877 (Ryan, Nov 24: the flat lime slab "looks a bit cheesy"): an etched burn, not a glowing patch. Dark
-		// eaten pits in a crazed, ochre-brown corroded skin; only the wet rims of fresh pits keep a faint bile glow, and
-		// that is gone in a few seconds
+		// eaten pits in a crazed, corroded skin; only the wet rims of fresh pits keep a faint glow, and that is gone in a
+		// few seconds. Issue 1693: the colours come from the struck hull's acid_tint (Eclipse violet, Chorus bile,
+		// otherwise a neutral umber); the shape and the short decay are 1877's.
 		float craze = 1.0 - smoothstep(0.0, 0.06, abs(fbm(q / R * 9.0 + seed * 1.3) - 0.5));
 		float rimp = smoothstep(0.5, 0.6, etch) * (1.0 - pits);
 		a = fall * (0.55 + 0.45 * max(pits, craze * 0.8));
-		alb = mix(vec3(0.034, 0.027, 0.012), vec3(0.004, 0.0035, 0.002), max(pits, craze * 0.7));
+		alb = acid_tint * mix(0.38, 0.045, max(pits, craze * 0.7));
 		rough = mix(0.85, 0.35, wet * smoothstep(1.0, 0.4, ue) * pits);
-		em = vec3(0.42, 0.46, 0.08) * (rimp * 0.35 + bub * 0.3) * fall * exp(-age / 2.5);
+		em = acid_tint * 4.0 * (rimp * 0.35 + bub * 0.3) * fall * exp(-age / 2.5);
 	} else if (style == 9) {
 		// ion: a branching electrical burn; fresh, arcs crawl it blue-white, then it sets as a dark etched fern
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
@@ -2839,7 +2877,7 @@ void fragment() {
 	}
 	// The halo (r4 review): every mark carries a wide, broken field in its own signature so it reads from the battle
 	// camera, 170 units away, where the mark's own detail is a few pixels: soot round shells, torpedo holes and lance
-	// cuts; dark blue glass freckles round plasma; a grey rash round flak; green-black etch round acid; a blue-black
+	// cuts; dark blue glass freckles round plasma; a grey rash round flak; dark etch round acid; a blue-black
 	// scorched fern field round ion burns; bright scraped metal round a ram; a pale spalled field round a gauss exit.
 	float H = vH;
 	float hs = 0.0;   // the halo's share of this pixel (soot is matte: no metal, little specular; r13)
@@ -2894,10 +2932,10 @@ void fragment() {
 			hem += vec3(1.0, 0.42, 0.1) * cdot * step(0.78, cv) * (0.3 * exp(-age / 300.0) + 0.9 * live);
 		} else if (style == 8) {
 			float pit = smoothstep(0.58, 0.72, hn);
-			hc = mix(vec3(0.026, 0.021, 0.01), vec3(0.005, 0.004, 0.002), pit);
+			hc = acid_tint * mix(0.29, 0.055, pit);
 			hr = mix(0.9, 0.4, exp(-age / 9.0) * pit);
-			hem = vec3(0.42, 0.46, 0.08) * pit * 0.12 * exp(-age / 2.5);
-			// r18 (Muse audit B4.3): the signature is a green stain with drips running off it, down the hull side (or
+			hem = acid_tint * 4.0 * pit * 0.12 * exp(-age / 2.5);
+			// r18 (Muse audit B4.3): the signature is a stain with drips running off it, down the hull side (or
 			// aft along a deck), long enough to read as streaks from the battle camera
 			vec3 dn = vec3(0.0, -1.0, 0.0);
 			vec2 gd = vec2(dot(dn, t1), dot(dn, t2));
@@ -2909,10 +2947,10 @@ void fragment() {
 			float drip = smoothstep(0.55, 0.75, lane) * smoothstep(-0.05, 0.1, along) * (1.0 - smoothstep(0.35 + 0.6 * lane, 1.1, along)) * (1.0 - smoothstep(0.3, 0.55, abs(acr)));
 			float stain = 1.0 - smoothstep(0.12, 0.42, length(hq) + (hn - 0.5) * 0.25);
 			float ac2 = max(drip, stain);
-			// issue 1877: the stain and drips are dark corroded runs, not a lasting lime glow
-			hc = mix(hc, vec3(0.012, 0.009, 0.004), ac2 * 0.85);
+			// issue 1877: the stain and drips are dark corroded runs, not a lasting glow
+			hc = mix(hc, acid_tint * 0.13, ac2 * 0.85);
 			ha = max(ha, max(drip * 0.9, stain));
-			hem += vec3(0.42, 0.46, 0.08) * drip * 0.15 * exp(-age / 2.5);
+			hem += acid_tint * 4.0 * drip * 0.15 * exp(-age / 2.5);
 		} else if (style == 9) {
 			hc = vec3(0.012, 0.015, 0.03);
 			hem = vec3(0.3, 0.5, 1.0) * smoothstep(0.62, 0.8, hn) * (0.03 + 0.5 * live);
@@ -2964,7 +3002,7 @@ void fragment() {
 		float sk = 1.0;
 		if (style == 1) { sc = vec3(1.0, 0.48, 0.14); scl = 5.0; }
 		else if (style == 3) { sc = vec3(0.35, 0.65, 1.0); scl = 6.0; }
-		else if (style == 8) { sc = vec3(0.42, 0.46, 0.08); scl = 2.5; sk = 0.45; }
+		else if (style == 8) { sc = acid_tint * 4.0; scl = 2.5; sk = 0.45; }
 		else if (style == 9) { sc = vec3(0.45, 0.65, 1.0); scl = 6.0; sk = 1.3; }
 		else if (style == 7) { sk = 1.0; scl = 6.0; }
 		else if (style == 6 || style == 11) { scl = 9.0; sk = 1.2; }
@@ -3383,6 +3421,9 @@ void fragment() {
 # R398 (issue 1394, Ryan Nov 21: "The whole hull shouldn't glow green either. Just specific affected areas"): an acid
 # kill's tell. Up to six spots in the ship's frame (xyz, radius), each a sick green patch with a ragged, eaten edge that
 # spreads from a third of its radius to all of it between rise.x and rise.y (scene_t). No line, no white.
+# Wave 0 (Fable and Astra, Nov 23): the old patch faded out over two thirds of its radius and read as the banned soft
+# green bloom. Now it is etched into the plating: a hard eaten edge about a pixel wide at any camera, a thin bright
+# rim where the acid is still eating, and a dim pitted floor inside. Nothing glows past the edge.
 const MELT_GLOW := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
@@ -3399,18 +3440,30 @@ void vertex() {
 }
 void fragment() {
 	float u = clamp((scene_t - rise.x) / max(rise.y - rise.x, 0.0001), 0.0, 1.0);
-	float g = 0.0;
+	float rim = 0.0;
+	float floor_g = 0.0;
 	for (int i = 0; i < 6; i++) {
 		if (i >= n_spots) { break; }
 		float rad = max(spots[i].w, 0.001);
 		float r = rad * (0.35 + 0.65 * u);
 		vec3 q = (hp - spots[i].xyz) / rad;
-		float eaten = (vnoise(q.xy * 3.1 + q.z * 1.7 + float(i) * 4.3) - 0.5) * 0.55;
+		// two octaves: big bites and small teeth, so the edge is eaten, not a round blob
+		float eaten = (vnoise(q.xy * 3.1 + q.z * 1.7 + float(i) * 4.3) - 0.5) * 0.45
+			+ (vnoise(q.xy * 11.0 - q.z * 6.0 + float(i) * 9.1) - 0.5) * 0.18;
 		float d = distance(hp, spots[i].xyz) / r + eaten;
-		g = max(g, 1.0 - smoothstep(0.35, 1.0, d));
+		float aa = clamp(fwidth(d), 0.002, 0.15);   // capped: edge-on faces and silhouettes must not smear the edge (audit)
+		float inside = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
+		// the rim: a thin band just inside the edge, about two pixels or 6% of the radius, whichever is wider
+		float band = max(0.06, aa * 2.0);
+		rim = max(rim, inside * smoothstep(1.0 - band * 2.0, 1.0 - band * 0.5, d));
+		// the floor: pitted plating, dim, specks of live acid in the pits
+		float pit = smoothstep(0.58, 0.72, vnoise(hp.xy * 2.3 / rad * 4.0 + hp.z * 3.0 + float(i) * 2.0));
+		floor_g = max(floor_g, inside * (0.30 + 0.55 * pit));
 	}
-	float pulse = 0.88 + 0.12 * sin(scene_t * 4.5 + hp.x * 0.7);
-	ALBEDO = clamp(mix(deep, hot, g * g) * g * u * pulse * 1.5 * fx_gain, 0.0, 8.0);
+	float pulse = 0.90 + 0.10 * sin(scene_t * 4.5 + hp.x * 0.7);
+	// kept under the cine look's glow threshold (0.8, look.gd) even over lit plating, so the rim never blooms (audit)
+	vec3 col = max(deep * floor_g, hot * rim * 0.62);
+	ALBEDO = clamp(col * u * pulse * 1.5 * fx_gain, 0.0, 8.0);
 }
 """
 
@@ -3709,7 +3762,7 @@ void vertex() {
 	if (age < 0.0 || age >= a1.w || gate <= 0.0) {
 		""" + HIDE + """
 	} else {
-		float flight = max(a3.z, 0.016667);
+		float flight = max(a3.z, a4.x < 0.0 ? 0.0001 : 0.016667);
 		float head_s = clamp(age / flight, 0.0, 1.0);
 		vec3 dir = snorm(a1.xyz);
 		vec3 tail = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
@@ -3725,12 +3778,13 @@ void vertex() {
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
 		float along = mix(-du * 12.0, a3.x * head_s + du * 12.0, VERTEX.x) / max(a3.x, 0.001);
 		vTrace = vec4(along, VERTEX.y * width / du, age, flight);
-		vShape = vec3(head_s, a3.x / du, a1.w);
+		vShape = vec3(head_s, a3.x / du, -a4.x);
 		vTint = vec4(a2.rgb, a2.a * gate);
 	}
 }
 void fragment() {
 	float s = vTrace.x; float y = vTrace.y; float age = vTrace.z; float flight = vTrace.w;
+	if (vShape.z > 0.0 && s > 1.0) { discard; }
 	float lag = max(age - s * flight, 0.0);
 	float end_age = max(age - flight, 0.0);
 	float rear = smoothstep(0.0, 0.14, s);
@@ -3744,7 +3798,7 @@ void fragment() {
 	float hx = head_x / 5.0;
 	float hy = y / 3.5;
 	float head = exp(-(hx * hx) - (hy * hy));
-	head *= 1.0 - smoothstep(flight, flight + 0.018, age);
+	head *= vShape.z > 0.0 ? (scene_t < vShape.z ? 1.0 : 0.0) : 1.0 - smoothstep(flight, flight + 0.018, age);
 	float yw = y / 4.6;
 	float wake = exp(-(yw * yw)) * rear * exp(-lag * 3.0) * passed;
 	wake *= 1.0 - smoothstep(0.45, 0.70, end_age);
