@@ -1,7 +1,7 @@
 # Ship exteriors: the post-playtest build plan
 
 Plan only. No building starts until the playtest is done and its findings are folded into the one post-playtest plan (R465).
-Written Nov 29 2026 from main 0faca2b3. Thread: "Plan the ship exteriors overhaul". Refs #1778, #1681, #1684, #1943, #1908, #1362.
+Written Nov 29 2026 from main 0faca2b3; facts refreshed against main ff391a0f after the Artoo and Duet reviews (section 12). Thread: "Plan the ship exteriors overhaul". Refs #1778, #1681, #1684, #1943, #1908, #1362.
 
 Ryan's order (Nov 29 2026, project chat): Ship Exteriors V2 look (1778) first; then the Iron Mandate rebake (1681) and the
 Hullbreaker relief and diet (1684) in that look; then the torpedo and fighter bodies (1943); then the sharpness and VRAM pass
@@ -24,7 +24,8 @@ with the plan, both views stay in the file.
   ships first.
 - **Size.** About 32 ship repaints plus 3 torpedo bodies and the debris set. Roughly 6 stack runs (one per faction),
   32 PC ship jobs, 6 pilot sheets for you, and 2 to 3 review rounds per faction. Ships already being replaced by new builds
-  (Chorus rebuild 1291, Navy escorts 1412, Sunward Hearth and Bastion) are not repainted; their new builds use the new stacks.
+  (Chorus rebuild 1291, Navy escorts 1412 and 2094, Sunward Hearth and Bastion) are repainted only if their replacement is not
+  installed when their faction rolls out (section 12, rollout by installed hull).
 - **Taste calls only you can make** (section 8): (1) scale cues: small lit window clusters or none, since the rulebook bans
   porthole rows; (2) whether to build the three new torpedo bodies now, when no Directorate, Chorus or Eclipse ship fires a
   torpedo yet (that is the parked issue 1988); (3) how far to push metal on the Sunward iron, which already reads darker than
@@ -40,13 +41,18 @@ with the plan, both views stay in the file.
 | Stacks still sit in the "painted clay" middle: base `metal` 0.48 (Sunward, Directorate), 0.40 (Hullbreakers, Eclipse) | `tools/blender/kits/*/stack.py` line ~114 and 83 |
 | Only Chorus and Glasswright stacks set `AUTHORED_LOOK = True`; the other four still lean on look.gd READ lifts (Navy 0.4x, Eclipse 2.2x) | `grep AUTHORED_LOOK tools/blender/kits/*/stack.py`; RULEBOOK 5.18 item 3 |
 | The exporter already writes normal and ORM maps as lossless PNG | `tools/recipe/export7.py` around line 622 (`lossless = slot in ('normal', 'orm')`) |
-| 18 of 45 installed ships still carry JPG normal or ORM maps from before that fix; check_export does not fail them | manifest: all 5 Hullbreaker hulls and KB1CC, all 4 Eclipse, H4_11, H7 to H9, O1_37, S1, S2, HF1D, V17_37, V18_51, SF3, SB4, B23_51 |
+| 19 of 48 installed ships still carry JPG normal or ORM maps (main ff391a0f; it was 23 of 45 at 0faca2b3, and the first draft of this plan miscounted it as 18); check_export does not fail them | manifest: all 5 Hullbreaker hulls and KB1CC, H4_11, H7 to H9, O1_37, S1, S2, HF1D, V17_37, V18_51, SF3, SB4, B23_51; the 4 Eclipse hulls moved to PNG with PR 2316 |
 | Map bands by ship length (4096 / 2048 / 1024) are in the exporter (PR 1724), but most hulls were exported before it | issue 1908 body and its Nov 24 note (GV2, GW4 published at 2048) |
 | Hullbreaker escort glbs are 20 to 25 MB (C13s 20.0, C14s 23.6, C16s 24.8) against 4 to 12 MB for most others | manifest |
 | Strike craft for every carrier faction already exist as kit models (SF3, SB4, HF1D, KB1CC, KF1, HB1, GV2, GW4, CS1BA2); 1943 items 1 to 4 are done | contrib/opus/concepts/craft_1124/sheets/status_1943_items1to4_strike_craft.png |
 | 1943's remaining scope is three torpedo bodies Ryan picked Nov 24 (HT-C Directorate, CT-A Chorus, ET-A Eclipse); no hull of those factions fires a torpedo today (issue 1988, parked) | issue 1943 comments; tables.json HULLS |
 | Debris hex scraps are still the generic wreck kit (`tools/blender/wreck_kit.py`), flat grey trusses; the station debris (`kits/hegemony_station/debris.py`) is the only kit-made debris | issue 1362 and its Nov 22 note |
-| In flight before the playtest and touching the same files: Eclipse all-violet repaint (PR 2316, 1422, Eclipse stack), Picket H7 v2 (PR 1725, Navy kit), Sunward concepts (PR 1163) | open PRs |
+| Since 0faca2b3: Eclipse all-violet repaint (PR 2316) and Sunward concepts (PR 1163) merged; three Eclipse variants installed (d_scythe_s, d_jackal_h, d_harvester_t); Picket H7 v2 (PR 1725) still open; Warden V14_23 is the new S9O build (PR 1910), not yet seen by Ryan in game | git log, FLEET.md |
+| The game already has authored break seams on every sheet (`K.break_line`, kinking round machines, `voidsworn_destruct` v1), lance kills snapping to the nearest joint, the first crack nearest the last hit, a hit-side bite, decks and ribs on cut faces, faction death styles, strain and groans, and a replay that breaks the same way, each with its own check | deaths_and_hits.md; fx_death.gd; breakup_check, wreck_hex_check, wreck_contact_check, death_seam_check |
+| The runtime cut reads the wounded mesh (`current_arrays`) and runs on worker threads, mostly under the loading cover (1.8 to 2.2 s spread over workers since issue 1232); the old 2.8 to 5.4 s figure is pre-1232 | fx_death.gd about 1650 to 1684; contrib/opus/cold_kill_1232/EVIDENCE.md |
+| The rules decide "dark" (a cold hulk) for 3 in 10 battery kills, by a hash of round and target, and the campaign pays salvage and allows the Hullbreaker tow by that cause | rules.gd killCauseOf about 4462; campaign.gd about 3794 and 3843 |
+| The death effect gets only the ship and a broad cause (`death(id, cause)`), not the killing weapon | battle.gd _play_death and view_cause about 4150 to 4195 |
+| The export writes outside machine boxes only; rooms (magazine, reactor, crew) are built by Interior Kit V2 but not exported by kind; stage 7 writes no wreck or damage meshes | export7.py machine boxes and `not_written` |
 
 The manifest in git can lag the PC. Wave 0 reads the PC `build\godot` once (read only) so every count above is confirmed
 against what the game actually loads before any job is briefed.
@@ -79,22 +85,19 @@ jobs and review rounds.
    DeepSeek or a bat. 1 PC job, no GPU.
 2. **Lossless gate (1778 item 3).** `check_export.py` fails any `.jpg` normal or ORM map; one selftest case; the manifest
    lint flags installed ships that still carry them (a report, not a block, until each is rebaked). Owner: sonnet arm.
-   1 run. Done when: selftest green and the 18 ships are listed.
+   1 run. Done when: selftest green and the ships still on JPG maps are listed (19 on main ff391a0f).
 3. **Pilot sheet tool.** One comparison sheet per faction: before and after at camera 170 (true pixel size) and camera 26,
    V2 Godot look on, label with code name, revision and stage (sheet built, paint proof, installed, accepted). Reuse
    `tools/recipe/offer_sheet.py` and the look bench `--fleet-cams`; no new tool if those do it. Owner: sonnet arm. 1 run.
 4. **Flow map hook (optional, from 1777).** Stage 5 writes a tangent-space flow map for Sunward and Directorate plates so
    Godot anisotropy can switch on. Only if the pilot shows the brushed highlight is worth it; otherwise it stays 0. Owner:
    decided in Wave 1.
-5. **Shadow proxy and pre-cut break pieces, exported once per ship (from the review package).** Neon's Nov 28 VFX, motion and
-   performance review (rank 6, section 5.5 items 3 and 4; Duet's copy agrees) measured the close-up shadow pass at 12 to 21
-   million triangles, about 8x what is visible, and the runtime mesh cut at 2.8 to 5.4 s of CPU with a blown-out white slag cap.
-   Codex and Astra's battle review asks for "hero hull authored break joints" too. Fix in the export, so the fleet rebake
-   carries it once: stage 7 writes a low-poly shadow-only mesh per ship (the game sets the hull to no shadow, the proxy to
-   shadow only), and, if Ryan says yes (section 8 item 4), the break pieces pre-cut along the existing seam paths (RULEBOOK
-   5.17) with authored inside caps from Interior Kit V2. The game side (load the proxy, use the pieces instead of the runtime
-   cut) is its own code job for Codex, landed before Wave 1's pilots so the pilots prove it. Owner: opus arm (export) and
-   Codex (game). 2 to 3 runs, 1 solo GPU frame-time run.
+5. **Damage language foundation (section 11.6), proved on Ryan's PC before Wave 1.** Pre-labelled, not pre-cut: stage 7
+   writes segment labels, joint faces and room boxes into `voidsworn_destruct` v2; the game splits the wounded mesh by label
+   at death, keeps today's cut as the fallback, and learns the killing weapon from the battle view. Code and export changes
+   only here; the proof itself rides the Sunward pilot in Wave 1 (11.6), so 1778 still goes first. The shadow proxy from the
+   first draft is dropped (section 12 row 6): it would lose the R426 contact shadows; interiors in a no-shadow child and wreck
+   LODs or merging go to the effects work instead, then get measured.
 6. **Chorus fallback colour.** `#57364c` (plum) in FACTIONS and hull_table FINISH clashes with factions.md "never red or
    magenta flesh" (Muse faction lore audit; probably only used as a fallback, unverified). One DeepSeek fix or a note that it
    is never drawn.
@@ -104,8 +107,8 @@ jobs and review rounds.
 **Who.** One Opus helper thread per two factions (stacks are Blender work, R205), cloud Blender for stack edits and quick
 bakes, the PC ship_job for the pilot bake. The Board queues PC jobs.
 
-**Per faction, in this order:** Sunward (players see it first), Directorate, Hullbreakers, Glasswrights, Eclipse (after PR 2316
-merges), Chorus (stack only; its ships are rebuilt in 1291).
+**Per faction, in this order:** Sunward (players see it first), Directorate, Hullbreakers, Glasswrights, Eclipse (PR 2316 has
+merged), Chorus (stack only; its ships are rebuilt in 1291).
 
 For each faction:
 1. Rewrite the stack's material table into a two-sided PBR split: bare metal parts genuinely metallic, coated and sooty parts
@@ -124,13 +127,15 @@ For each faction:
    panels have bevels and seam relief. No plain boxes, cylinders or flat colour squares stuck on. Checked on every pilot at
    camera 26 (close, does it look built?) and camera 170 (does the hull read huge, with no noise or sparkle?); a cue that
    reads as a toy block at either camera is reworked in the kit before the faction rolls out.
-3. Set `AUTHORED_LOOK = True`, calibrate to the one battle light rig with the V2 Godot look on, and retire that faction's READ
-   lift in look.gd in the same PR (R411 item 3).
+3. Set `AUTHORED_LOOK = True` and calibrate to the one battle light rig with the V2 Godot look on. look.gd already skips the
+   READ lift for authored materials, so the new hulls bypass it at once; the faction's READ row stays for every installed
+   hull of that faction not yet rebaked, and is removed only when none is left (R411 item 3, rollout by installed hull).
 4. Fold in standing notes: `INSIDE_TINT` toward 0.55 (Navy, Hullbreakers), Interior Kit V2 insides unchanged, R431 kit fix
    unchanged.
 5. Pilot ship rebake on the PC (pilots: Sunward V16_37 Vigil, Directorate H10_23, Hullbreakers C14s_23, Glasswrights I15_11,
    Eclipse D21_23, Chorus B20_11 as a stack proof only). Detail floor PASS (1517). check_export PASS, lossless maps.
-   The Vigil pilot also gets its articulated turrets (manifest shows 0 turrets on V16_37; R411 item 4; Muse council digest).
+   The Vigil's missing articulated turrets (manifest shows 0 on V16_37; R411 item 4) are a small build job of their own before
+   its pilot bake, not part of the paint run (Neon).
    Directorate and Hullbreaker pilots check the package's notes: no uniform greeble carpets (cues placed where the ship's
    machines are), Hullbreaker pastel lilac patches and smoky engines (Neon audit council, Nov 18 rank 8).
 6. **Bow and scale read at camera 170.** On every pilot, the bow is obvious at camera 170 and something on the hull gives the
@@ -155,6 +160,9 @@ lossless gate live, six-faction camera 170 and camera 26 sheets accepted by Ryan
   loss, detail floor PASS, and a solo GPU frame-time run of the 1645 layout before and after. 1 to 2 Opus runs, 5 PC jobs,
   1 solo GPU run, 1 to 2 review rounds.
 
+- **Glasswright mesh weight (Neon).** I15_11 is already 36.7 MB and I16_11 20.4 MB; the Glasswright rebakes in Wave 4 get the
+  same triangle diet method as 1684 before they are exported, with sizes reported.
+
 ### Wave 3. Torpedo bodies (1943)
 
 Build the three picked bodies (HT-C, CT-A, ET-A) in `munitions.py` from the V2 kits, each with its `.glb.import` and a build
@@ -167,12 +175,16 @@ shared GPU slot for the sheets, 1 review round.
 1908 was "re-export only". Under this plan, every ship not already rebaked in Waves 1 and 2 is rebaked on its faction's
 accepted V2 stack and exported at its band, which covers 1908's re-export and also clears every JPG map. Then one VRAM proof.
 
-- **Repaint list (about 21 ships after the pilots and Wave 2).** Sunward V14_23, V15_37, V1b_r_23, SF3, SB4. Directorate O2_37, O3_11,
-  HB1, HF1D. Hullbreakers KF1, KB1CC. Glasswrights I8_37, I11_37, I14_23, I16_11, GV2, GW4. Eclipse D9_23, D20_23, D22_23.
-  Chorus CS1BA2 only. Strike craft at 1024.
-- **Not repainted, because a new build replaces them:** Chorus hulls (1291 rebuild uses the V2 Chorus stack), H7 to H9 (1412,
-  built on the V2 Directorate stack), V17_37 and V18_51 (Bastion and Hearth, 1145), O1_37 (retired by 1767), legacy craft S1_51,
-  S2_23, B23_51 (replaced by HF1D and HB1, 1373). Wave 0's inventory confirms which of these the game still loads.
+- **One roster, keyed by installed hull and revision.** Wave 0's PC inventory and `godot/render/hull_table.gd` decide what the
+  game actually loads; the list below is a starting point, not the record.
+- **Repaint list (about 23 ships after the pilots and Wave 2).** Sunward V15_37, V1b_r_23, SF3, SB4 (V14_23 waits until Ryan has
+  seen the S9O build in game). Directorate O2_37, O3_11, HB1, HF1D. Hullbreakers KF1, KB1CC. Glasswrights I8_37, I11_37, I14_23,
+  I16_11, GV2, GW4. Eclipse D9_23, D20_23, D22_23 and the three variants d_scythe_s, d_jackal_h, d_harvester_t. Chorus CS1BA2
+  only. Strike craft at 1024.
+- **Repainted only if the replacement is not installed by then:** Chorus hulls (1291), H7 and H8 (1412), H9 (2094, H9E),
+  V17_37 and V18_51 (Bastion and Hearth: PR 1163 delivered concepts, not builds). The game still selects all of these today.
+- **Not repainted:** O1_37 (kept as it is on purpose, FLEET.md: the teaching station); legacy craft S1_51, S2_23, B23_51 if the
+  inventory confirms nothing loads them (replaced by HF1D and HB1, 1373).
 - **Order.** Most-seen first: the Sunward starters, then the first sector enemies (Directorate), then the rest by faction.
 - **Publish.** `publish_ship.bat` with readback per ship (a ship is not "in" until `build\godot` holds its glb).
 - **VRAM proof.** Scene gate at 1080p and 4K (`--modes res_2160`) on the #207 scene and the heaviest real mixed battle:
@@ -184,9 +196,12 @@ accepted V2 stack and exported at its band, which covers 1908's re-export and al
 - **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
   Blender scale cues and the Godot grain do not double up into noise at camera 26.
 
-**Size.** About 21 PC ship jobs (GPU line, sized to the 5080, R293), 2 to 3 Board review batches, 1 scene gate run.
-Estimated texture memory if every capital loads at 4096: roughly 130 MB per capital (six 4096 BC7 maps with mips), about
-1 GB for the eight capitals at once; well inside 16 GB, measured, not assumed.
+**Size.** About 23 PC ship jobs plus any not-yet-replaced hulls (GPU line, sized to the 5080, R293), 2 to 3 Board review
+batches, 1 scene gate run. PC time per ship comes from one timed real export in Wave 0, not from RECIPE.md's old figures
+(bake 30 to 40 min, stage 7 about 1 min).
+Estimated texture memory if every capital loads at 4096: roughly 134 MB per capital (six 4096 BC7 maps with mips, about 22 MB
+each), about 1.1 GB for eight capitals at once. That is textures only; meshes, wreck pieces and the cut cache add to it, so the
+scene gate reports peak dedicated and shared memory in a 4K multi-kill scene, measured, not assumed.
 
 ### Wave 5. Debris from the new ship parts (1362)
 
@@ -194,8 +209,8 @@ Rebuild the debris-hex scraps from the V2 faction kits: torn plates, ribs and ma
 torn edges, R416 insides on the cut faces (Glasswright pearl glass, Chorus bone and tissue, never universal black soot), and
 matched to the factions in the fight (1767's `board.gd _hulk()` list). Follow the station debris route that already works
 (`kits/hegemony_station/debris.py`). Done when: c100 and c170 before/after pictures, Godot game checks green, triangle count
-reported. Also check the debris plate cap: Muse's wider audit says it is one global 360, so a third death starves the first
-(unverified); size it per death or by distance if true. 1 to 2 Opus runs, 1 PC job, 1 review round.
+reported. The 360 cap Muse's audit named (fx_death.gd DEBRIS_CAP) is the death debris plates, not the 1362 hex scraps; it
+belongs to the effects work, not this wave (Neon). 1 to 2 Opus runs, 1 PC job, 1 review round.
 
 ## 5. What runs where
 
@@ -204,7 +219,8 @@ reported. Also check the debris plate cap: Muse's wider audit says it is one glo
 - **PC, through the Board's queue only:** ship_job rebakes and publishes (GPU line), sheets on a shared GPU slot, one solo GPU
   frame-time run (1684) and the scene gate (1908). Lanes C to F stay code only. Nothing deletes on the PC beyond the standing
   janitor rules.
-- **Reviews:** each wave's PR gets Artoo (technical) plus Neon's review lane; Ryan sees pictures only.
+- **Reviews:** R467 route: Astra, Neon, Muse (with its free-model legs) and DeepSeek on this plan and the effects and exterior
+  PRs, plus Artoo's own technical comments; Ryan sees pictures only.
 
 ## 6. Risks and how the plan handles them
 
@@ -216,8 +232,8 @@ reported. Also check the debris plate cap: Muse's wider audit says it is one glo
 3. **Glasswright drift.** 1778's Glasswright text contradicts R431 and R441. The plan follows Ryan's newer rulings.
 4. **Detail floors move.** New PBR values change measured colour contrast; floors are recalibrated only upward and must still
    pass every accepted ship.
-5. **Double work with in-flight PRs.** Eclipse (2316) and Picket (1725) land before the playtest on today's stacks. Eclipse is
-   rebaked once more in Wave 4; that is one cheap PC job per hull and is accepted.
+5. **Double work with in-flight PRs.** Eclipse (2316, merged) and Picket (1725) land on today's stacks. Eclipse is rebaked once
+   more in Wave 4; that is one PC job per hull and is accepted.
 6. **Chorus timing.** The Chorus V2 stack is written in Wave 1 but only proves itself on the rebuilt Chorus ships (1291), which
    is its own post-playtest rebuild. If 1291 is not in the post-playtest plan, the old Chorus hulls go into Wave 4 instead.
 7. **PC time.** About 32 GPU ship jobs. The queue runs them one faction at a time so a bad stack is caught after one pilot,
@@ -260,11 +276,11 @@ the options side by side in pictures first (cloud paint proof of the Sunward Vig
    - **Pick: B,** then judge on the pilot. Sunward already reads darker than its concepts.
 4. **Pre-cut break pieces from Blender instead of the runtime cut?** Decided: yes, as the joint set of section 11 (Ryan approved
    the whole design, Nov 29 2026 15:11 UTC). (Wave 0 item 5, from the review package.)
-   - A. Yes: every ship's break pieces are cut once in Blender with built inside faces, in the same rebake. Deaths stop
-     costing 3 to 5 s of CPU and lose the white slag cap. The breaks then repeat per ship unless we cut a few variants.
+   - A. Yes: every ship's break pieces are decided once in Blender, in the same rebake. (The first draft claimed deaths stop
+     costing 3 to 5 s of CPU; that figure is old and mostly off the frame, section 12 row 2.)
    - B. No: keep today's runtime cut (more variety per death, slower, the white cap stays until fixed in code).
-   - **Pick: A, as a joint set per ship rather than 3 fixed variants (section 11).** Doing it inside the rebake means each ship goes through the PC once, and it
-     matches your "blown apart, never sliced" rule better than a runtime slice.
+   - **Pick: A, as revised after the reviews: pre-labelled, not pre-cut (section 11.2).** Each ship goes through the PC once,
+     the wounds stay on the wreck, and today's cut stays as the fallback.
 
 ## 9. Outside reviews
 
@@ -313,87 +329,124 @@ Ryan, Nov 29 2026 15:04 and 15:08 UTC: "are there any other ways to improve the 
 like all of those ideas ... how do we wrap that into the pre-cut versions? and how do we think about it for different death
 types like lance, missile/torpedo, etc? i want it to be comprehensive and consistent across ship builds, damage effects, ship
 deaths, etc." Ideas 1 to 7 of the list sent him are in scope (8, wrecks chipped apart as terrain, waits: it changes rules,
-R405). This section is the single design; the Board's battle-effects job (hit readability, flagship death staging) builds
+RULEBOOK 7.4). This section is the single design; the Board's battle-effects job (hit readability, flagship death staging) builds
 on it rather than a second design.
 
 **Approved.** Ryan, Nov 29 2026 15:11 UTC: "yes, i agree with all of those unified design plan. let's ensure that and the new
 vfx/ship exterior work is all reviewed by astra, neon and muse + free LLMs." The Board records it in FINDINGS.
 
-**Also settles the package's "battery kill lottery"** (review package SUMMARY group 5: the same gun on the same class randomly
-breaks the ship up or leaves a cold hulk). Under 11.3 the killing weapon, the hit point and the damage history decide the
-breakup, so the same kill reads the same way, with variety coming from which joints open, not from a coin flip.
+**The "battery kill lottery" is not settled by this section alone** (corrected after the Artoo and Duet reviews; the first draft
+and R467 said it was). Three rolls decide how a ship ends today: the rules pick "dark" (a cold hulk) for 3 in 10 battery kills
+by a hash of round and target, and the campaign pays salvage and allows the Hullbreaker tow by that cause (rules.gd
+killCauseOf, campaign.gd); the effects pick a two, three or late breakup by seed (fx_death.gd _pick_breakup); PR 2326 adds a
+seeded cook-off. Section 11 makes the effects side deterministic from what the player saw (weapon, hit point, wounds). Whether
+a battery kill is a hulk or a breakup is a rules and salvage change (RULEBOOK 7.4: a rule change needs Ryan's own ruling): Ryan's call after the playtest (section 12, call A).
 
 ### 11.1 The idea in one line
 
-Every ship is built once in three layers (skin, structure, contents) with a set of authored break joints; every hit, breach,
-death and piece of debris shows those same layers; the killing weapon only decides which joints open and how they look.
+Every ship is built once in three layers (skin, structure, contents) with labelled break joints placed by its faction's rule;
+every hit, breach, death and piece of debris shows those same layers; the killing weapon only decides which joints open and
+how their faces look. This extends what is on main (section 2's table lists what is already built), it does not replace it.
 
-### 11.2 What the ship build carries (rides the Wave 1 to 4 rebakes)
+### 11.2 What the ship build carries (stage 7 data, so a change is a re-export, not a rebake)
 
-1. **Three layers from the kit.** Skin (the painted plates), structure (decks, ribs, frames, bulkheads) and contents (machines,
-   rooms, tanks, magazines, reactor or core). Interior Kit V2 already builds structure and contents; the export tags each
-   machine with what it is (magazine, reactor, engine, gun), so a death knows what is inside each piece.
-2. **A joint set, not fixed pieces.** Instead of "3 pre-cut variants", each hull exports candidate break joints by class:
-   frigate 2, destroyer 3, cruiser 4, carrier and battleship 5, flagship 6 to 7. Each joint follows RULEBOOK 5.17 (machines
-   ride whole, the joint kinks round them). The pieces are the segments between joints. A death opens one to three joints,
-   so a cruiser alone has 10 or more different breakups from one export, with no runtime mesh cut.
-3. **Each joint face is authored, not capped.** Plates peel back in bent flaps (idea 1), deck and rib ends stick out ragged,
-   the inside face is the Interior Kit V2 room or tissue cut, anchor points for spars, pipes and cables that stretch across
-   the gap (idea 3). Every joint face carries a mask the game can drive: torn (default), molten (beams), corroded (acid),
-   frozen (venting). One build, four looks.
-4. **Bite pieces.** Each segment also exports one or two "bite" holes (a crater with ragged plates and exposed decks) for
-   blasts that take a chunk out rather than splitting the ship.
-5. **Same materials as the hull.** The pieces use the hull's own maps, so every scorch, hole and Wounds V2 mark the ship took
-   during the fight stays on its wreck (idea 2) at no extra cost.
+1. **Three layers from the kit.** Skin (the painted plates), structure (decks, ribs, frames, bulkheads) and contents (rooms
+   and machines). Interior Kit V2 already builds rooms by kind; stage 7 now exports **room boxes with their kind** (magazine,
+   reactor or core, engine room, crew, hangar) beside today's outside machine boxes, so a death knows what is inside each piece.
+2. **Pre-labelled, not pre-cut.** The ship stays one mesh. Stage 7 splits the triangles cleanly at the joints in Blender and
+   stores each triangle's segment as a vertex attribute plus index ranges in `voidsworn_destruct` **v2**. Nothing is stored
+   twice and draws do not multiply. At death the game splits the **wounded** mesh (Wounds V2 holes included) by label: no
+   geometric cut, no 6 s refresh, no lance re-cut, no wait for the cut, and the holes stay on the pieces. The hit-mark and
+   cavity overlays split by the same labels, which also fixes today's loss of overlays on wrecks. The old A4 `_wreck.glb`
+   route stored fixed copies (55 to 59 percent of the ship file) and was dropped for that reason; labels add about 1.3k
+   triangles per joint and no copy.
+3. **Joints by faction rule and today's counts.** Count from the factions.md table that RULEBOOK 5.5 and check_export read
+   (frigate 1, destroyer 2, cruiser 2, capital 3, flagship 3 or 4 break lines), placed by each faction's "how it breaks":
+   Sunward lengthwise between the casemate runs with the spire snapping whole, Directorate at bulkhead rings between modules,
+   Hullbreakers at welded seams after patch plates tear, Glasswrights shed panes or rings then snap at a lens bay, Eclipse
+   band by band, Chorus sacs burst then tear. At most three main pieces stays (Ryan's "break up a bit more into 3 pieces").
+   Variety comes from which line opens, the bites, the wounds and the faction style; every piece stays above BREAKUP_MIN
+   (0.15 of the length, fx_death.gd). The first draft's 2 to 7 joints by
+   class matched the breach anchor column by mistake.
+4. **Joint faces with no painting.** Drawn with the interior shader's existing triplanar mapping and the Interior Kit V2
+   trims, in a hidden child object with shadows off until a joint opens (zero bare pixels on the intact ship). Torn plate
+   flaps and ragged deck ends are geometry at the joint; torn, molten, corroded and frozen are one shader value set at death.
+   No extra bake time; one shader warm-up per faction so the first death does not stutter.
+5. **Bites.** The hit-side bite exists today; v2 adds an authored crater mask per segment for blasts that take a chunk out.
+6. **Fallback.** `voidsworn_destruct` v2 when present, today's runtime cut (`_cut`, which hull_debris.gd also calls) for everything else (hulls not yet rebaked, soon-
+   replaced hulls, the campaign map's old `_wreck.glb` chunks, and any wound the label split cannot keep). check_export and
+   the surface check learn v2; death_seam_check keeps its v1 fixture and gains a v2 one. The joint and room data also go in a
+   committed sidecar per ship, so they do not live only in glbs on one PC.
 
-### 11.3 What the killing weapon decides
+### 11.3 What the killing hit decides (presentation only; combat results never change, RULEBOOK 7.4)
 
-The game reads the killing hit (weapon kind from the rules tables, where it struck, the ship's damaged sections) and picks:
+The battle view passes the killing weapon id and contact point with the death, the same way `view_cause` passes rams and
+scuttles today, plus the rules' own section state (prow, mid, eng), so saves and replays decide the same way (view-only damage history would
+not survive a save or replay). The rules' cause stays the outer key, so today's looks stay where they are set.
+One small death picker reads this table, seeded only from replay data so a replay breaks the same way, with a test per row.
 
-| Killing weapon (rules kinds) | Where it breaks | Joint look | How pieces move | What it adds |
+| Rules cause (weapon ids) | Where it breaks | Joint face | How pieces part | Adds |
 |---|---|---|---|---|
-| Guns and shells (battery: autocannon, battery, turret, laser, turbo, scatter, shard) | the joint nearest the damage the ship took most, usually one | torn flaps, ragged decks | part along the shot line with a slow turn, then settle where the ship broke | sparks, shrapnel, venting from the torn face |
-| Gauss and needle (gauss, nlance) | a punch-through: a bite on both sides, then the nearest joint | torn, the exit side worse | a hard parting kick along the line, small pieces tumble, all settle where the ship broke | exit spray of shrapnel |
-| Lance and beams (lance, ion, pulsar, doom) | the joint nearest the beam's line (today's lance re-cut, now on an authored joint) | molten: glowing cut faces about 3 s, then a dark scar; flaps melted back | parts slowly, little spin | ion: blue-white arcs across the gap, lights die first, no molten metal (deaths_and_hits.md) |
-| Torpedoes and rockets (torp, htorp, startorp, rockets) | a bite at the impact plus one or two joints | torn and scorched | strongest parting push and spin, mass-scaled (idea 7), then settle where the ship broke | secondary blasts most likely here (idea 5) |
-| Acid and bio (tendril, bioplasma, Acid Thorns) | a sag first, then the weakened joint snaps late (the existing "late" breakup) | corroded: the etched acid patch Ryan picked, spreading into the joint | parts slowly, then settles where the ship broke | dripping, eaten edges; faction colours only |
-| Flak, bombs and strike craft (flak, bombs, guns, sporeb) | the most-holed joint, late snap | torn, peppered | small pieces, many | a cloud of small debris |
-| Core or reactor kill (any weapon that ends on the core) | a core bite plus most joints | torn and scorched, hottest at the core | the hardest burst | the big flash (kept inside the hero flash reserve the effects job sets) |
-| Boarding capture or scuttle (if the rules ever end a ship that way) | none at first: sections go dark one by one, then a scuttle blast opens one joint | torn from inside | barely moves | interior lights die room by room |
+| blast (autocannon, battery, hbattery, turret, laser, scatter, shard; flak, spores, gsentry; guns) | the joint line nearest the most damaged rules section | torn | part along the shot line, slow turn, settle within R393's limits | sparks, shrapnel; flak and guns add peppered small debris |
+| dark (3 in 10 battery kills by today's rules; fire burn-out; scuttle via view_cause "board") | no break: a cold hulk | none | barely moves (deaths_and_hits.md: lights and engines die, one vent of gas, no fire) | room lights die room by room |
+| cut (lance, ion, pulsar, doom; turbo and hturbo by id) | the joint line nearest the beam (today's lance snap) | metal factions: molten about 3 s in the victim's own death colours, then dark scar; ion: lights die first, no molten metal | part slowly, little spin | flaps melted back on metal hulls only |
+| flay (gauss, nlance) | bites both sides, then the nearest line | torn, exit side worse | more, smaller pieces, no single big half (today's flay row) | exit spray, thin gas jets |
+| big (torp, htorp, startorp, bombs; ram via view_cause) | impact bite plus one line | torn and scorched | strongest parting push, mass-scaled, inside R393 | chain blasts walk away from the impact; magazine rooms may cook off; ram crush at the prow |
+| melt (acid, spines traits; tendril, bioplasma, sporeb by today's tables) | **R398 overrides:** no tear, no strain crack, no faction break; the acid patch spreads until the hull parts | corroded, green only where the acid hit | part slowly | no fire, no smoke, no vapour; faction-coloured cook-off bursts allowed; Chorus keeps its own rupture |
+| tidal (the dead star) | the line nearest the well | torn, stretched | pieces stream toward the star in a curve (today's row) | none |
+| reactor room in the piece that opens (any cause; presentation only, there is no core-kill rule) | every authored line (still at most three main pieces) | torn, hottest at the reactor room | the hardest burst, inside R393 and the hex leash | the big flash, with priority inside the existing three-a-second limit and a softer fallback when it is full (not an exemption) |
 
-The breach rule ties hits to deaths: a section that was breached open during the fight (Wounds V2 cutout) is the first
-choice for a joint, so the wreck breaks where the player watched it get hurt.
+**Colour rule for every row:** joint faces, glows and arcs take the victim faction's own death colours (faction_looks.json);
+the weapon changes shape and timing, never paints a faction's Never colour. So no blue on Sunward or Eclipse, no ember or
+molten metal on Chorus (seared tissue) or Glasswrights (fused pearl glass, colour only at the seams), and an ion kill never
+copies the Directorate's own arc death on another faction.
+
+Small hulls (frigates, destroyers) keep today's four seeded archetypes (torch, magazine snap, rolling burnout, pop), now picked
+from the cause and rooms instead of a seed where the table says so. The breach rule ties hits to deaths: a section breached
+open during the fight is the first choice for the line that opens.
 
 ### 11.4 What every death adds on top (ideas 4 to 7)
 
-- **Pieces still dying (4).** Inside lights flicker out over seconds, air vents in frosty puffs from open rooms, cut conduits
-  spark, then everything cools to dark scars. Driven by the contents tags, so only pieces with rooms vent.
-- **Secondary blasts from real systems (5).** A piece holding a magazine or reactor may cook off a beat later; torpedoes and
-  core kills raise the odds. Builds on the open cook-off PR 2326, and stays inside the three-flashes-a-second comfort rule
-  (RULEBOOK 6.2).
-- **Faction break style (6).** Same joints, faction matter: Glasswrights shatter the joint faces into real pearl panes with
-  colour only at the seams (R431), no fire; Chorus tears flesh with stretching tissue strands and snapping bone, no metal;
-  Hullbreakers pop patch plates off rivet by rivet and snap chains; Eclipse peels in violet bands; Sunward spires snap with
-  ember; Directorate arcs blue-white across the gap. Matches the faction deaths Ryan picked (R367).
-- **Weight (7).** Spin and push come from each piece's mass and the blast point: heavy pieces barely turn, light ones tumble;
-  every piece still settles in its hex (Ryan cut wreck drift Nov 26; big pieces never shrink or slide, issue 1236).
+- **Pieces still dying (4).** Inside lights flicker out, air vents from open rooms, cut conduits spark, then everything cools
+  to dark scars. Driven by the exported room boxes, so only pieces with rooms vent. Not on melt deaths (R398: no vapour).
+- **Secondary blasts from real systems (5).** A piece holding a magazine or reactor room may cook off a beat later; big and
+  core kills raise the odds. PR 2326's seeded cook-off is the stopgap; later its sites come from room boxes, not hit rays.
+  Every blast stays inside RULEBOOK 6.2's three big flashes a second, counted across simultaneous deaths.
+- **Faction break style (6).** Where it breaks follows the faction rule (11.2 item 3); the faction matter follows R367:
+  Glasswright pearl panes with colour only at the seams (R431), no fire; Chorus flesh strands and snapping bone, no metal;
+  Hullbreaker patch plates popping off along welded seams (no chains, R221); Eclipse violet bands; Sunward spire snapping with ember; Directorate
+  blue-white arcs across the gap.
+- **Weight (7).** Spin and push come from each piece's mass and the blast point, inside the 1236 hex leash and R393 (pieces settle about 0.5 L apart
+  and stop spinning within about 5 s) and 1236 (big pieces never shrink or slide). No drift (Ryan, Nov 26; the Board records
+  it as a ruling and fixes the drift wording in deaths_and_hits.md in 2339).
+- **Sound.** Each joint look and cook-off gets its matching sound through the cohesive audio plan (cohesive_audio_v2.md).
+- **Settle into one.** Once a wreck is cold and still, its pieces merge into one mesh with LODs, so 24 wrecks cost about 24
+  meshes; blocking wrecks keep blocking (2333).
 
 ### 11.5 Debris (1362) from the same pieces
 
-The debris-hex scraps are cut from the same kit joints and bites: torn flaps, rib and deck ends, machine fragments, in the
-V2 finish with the faction's joint look. One look from hit to wreck to the old wreckage on the board.
+The debris-hex scraps are cut from the same kit joint faces and bites: torn flaps, rib and deck ends, machine fragments, in
+the V2 finish with the faction's joint look. One look from hit to wreck to the old wreckage on the board.
 
-### 11.6 Where it lands in the waves, and cost
+### 11.6 Where it lands, proof first, and cost
 
-- **Wave 0 item 5 grows** into the damage language foundation: export layers, contents tags, joint set, joint face masks
-  and bites (opus arm, 3 to 4 runs), and the game side that loads them and picks joints by weapon (Codex, 3 to 4 runs),
-  with the shadow proxy. Proved on one cloud ship before any pilot, then the pilots carry it.
-- **Waves 1 to 4** export it on every rebake at no extra PC cost per ship.
-- **Wave 5 grows** into the death and debris pass: weapon table above, ideas 4 to 7, faction break styles, debris from the
-  same pieces (Opus and Codex, about 8 to 12 runs, 2 to 3 review rounds, clips at camera 170 and close for each weapon and
-  faction).
-- **Total added** about 15 to 20 runs and one solo GPU frame-time run. The runtime cut's 2.8 to 5.4 s of CPU per death goes
-  away, so this should be faster than today, measured by the scene gate.
+1. **Proof on one real, already-wounded cruiser on Ryan's PC, riding the Sunward pilot** (RULEBOOK 0.9(a); Artoo, Duet and
+   Neon all asked; keeps Ryan's 1778-first order). Neon's slice: V16_37 Vigil (a cruiser, so 2 break lines by the table),
+   torn and molten looks only, no bites, measured. On the installed hull, a clean kill and a wounded kill: the wound stays
+   open, the right interior shows, the wreck settles in its hex; causes blast, cut and big. Time the real PC export. No other
+   pilot or rollout ship carries v2 until this passes.
+2. **Measure as separate bets, then together.** Breakup-only, then the shadow and wreck fixes (interiors in a no-shadow child,
+   wreck LODs or merge, from the effects work), then combined: cold launch, first playable battle, worst kill frame, and peak
+   dedicated and shared memory in a 4K multi-kill scene with 24 wrecks. The claim is "frees worker time and removes the
+   arrival-kill and no-pieces hitches", not "faster than today", until the numbers say otherwise.
+3. **Wave 0 item 5 (code only, no rebake):** the weapon id through the battle view and the death picker table (Codex, 1 to 2 runs; useful to 2337
+   and 2338 now), destruct v2 export with labels, joint faces and room boxes, plus check_export v2 (opus arm, 2 to 3 runs), and
+   the game-side label split with the fallback (Codex, 2 to 3 runs).
+4. **Waves 1 to 4** carry v2 in every rebake; it is stage 7 data, so a later joint change is a re-export per ship, not a rebake.
+5. **Wave 5** grows into the death and debris pass: the table above, ideas 4 to 7, faction styles, debris from the same pieces
+   (Opus and Codex, about 6 to 10 runs, 2 to 3 review rounds, clips at camera 170 and close for each cause and faction).
+6. **Total added:** my estimate about 12 to 18 runs, one PC proof job and one solo GPU measurement run. Neon estimates 30 to
+   50 or more runs (section 12). The proof slice is sized first and the estimate is redone from it before Wave 5 is briefed.
 
 ### 11.7 Merged with the Board's break-up list and the near-term flagship fix (2337)
 
@@ -402,14 +455,66 @@ The Board posted its own break-up ideas the same morning. One design, merged her
 | Board idea | How it lands |
 |---|---|
 | Breaks follow where damage piled up | Kept and widened: the joint picker weights each joint by the damage its sections took over the fight, breached sections first (11.3). |
-| Slow heavy 2 to 3 s capital death with chain blasts down the spine | Kept for cruisers and up: before the break, blasts walk along the spine through the pieces whose contents tags say magazine or reactor, then the chosen joints open. It runs inside 2337's pre-break heel, cant and groan, and the hero flash reserve. |
-| Glowing torn edges cooling over turns | Kept: joint faces cool from 2337's clamped peak (about 0.55) to charred decks within the death, then keep a faint ember on the cut for a few turns before the dark scar. Never a cream slab. |
+| Slow heavy 2 to 3 s capital death with chain blasts down the spine | Kept for cruisers and up: before the break, blasts walk along the spine through the pieces whose contents tags say magazine or reactor, then the chosen line opens. Today's strain and chain blasts are the base (deaths_and_hits.md). It runs inside 2337's pre-break heel, cant and groan, and gets hero priority inside the flash limit, never an exemption. |
+| Glowing torn edges cooling over turns | Kept (not on melt deaths, R398): joint faces cool from 2337's clamped peak (about 0.55) to charred decks within the death, then keep a faint ember on the cut for a few turns before the dark scar. Never a cream slab. |
 | Escape pods | Kept as a small extra on human factions only: a few pods leave from crew sections during the pre-break, built from the faction kit (R362). Chorus, Glasswrights and Eclipse get none unless Ryan wants a faction version. |
-| Big hulks as cover or salvage | Held with idea 8: it changes rules (R405) and waits for Ryan after the playtest. |
+| Big hulks as cover or salvage | Held with idea 8: it changes rules (RULEBOOK 7.4) and waits for Ryan after the playtest. |
 | Momentum drift | Not taken: Ryan cut wreck drift on Nov 26. Pieces get a short mass-scaled push and spin, then settle in their hex (11.4). |
 
 **Near-term vs this plan.** Issue 2337 (R466, Codex, before the playtest) fixes today's runtime death: pre-break heel and
 groan, a clamped and charred cut face, the reactor flash size, a hero slot in the flash budget and the kill camera hold.
-Section 11 keeps all of that and replaces only the runtime cut with authored joints after the playtest. Whatever 2337 lands
+Section 11 keeps all of that and, after the playtest, adds labelled joints with today's cut as the fallback. Whatever 2337 lands
 for the cut-face shader becomes the "torn" and "molten" masks' starting values, so the look carries over rather than
 changing twice.
+
+## 12. Artoo, Duet and Neon reviews: what is true, what is not, what changed (Nov 29 2026)
+
+Artoo (Ryan's message, "GO WITH CONDITIONS", read 5e852e7d against main ff391a0f), Claude Duet (PR2328_PLAN_REVIEW.md, same
+commits) and Neon (issue 2329, read 9af52847; full file on the PC at Downloads\voidsworn_test\neon_reviews\2329_9af52847.md,
+summarised by the Board). Each claim was checked against main ff391a0f by the plan thread where marked "checked"; the rest
+are taken as the reviewer's evidence. Evidence, not rulings.
+
+| # | Claim | Who | Verdict | Evidence | Revised |
+|---|---|---|---|---|---|
+| 1 | Pre-cut pieces would lose the Wounds V2 holes; "at no extra cost" is wrong | Artoo, Duet | **True** (checked) | the cut reads the wounded `current_arrays` (fx_death.gd about 1650); holes are geometry and overlays | Yes: pre-labelled, wounded mesh split by label, today's cut as fallback (11.2) |
+| 2 | "Faster than today" and the 2.8 to 5.4 s figure do not hold | Artoo, Duet | **True** (checked) | the cut runs on worker threads (about 1666 to 1684); the figure is pre-1232 | Yes: claim narrowed; measured as separate bets (11.6) |
+| 3 | The kill lottery lives in the rules and salvage, so section 11 cannot settle it | Artoo, Duet | **True** (checked) | rules.gd killCauseOf about 4462 (3 in 10 battery kills "dark"); campaign salvage and tow | Yes: section 11 intro; Ryan's call A below |
+| 4 | The effects never learn the killing weapon | Artoo, Duet | **True** (checked) | battle.gd passes `death(id, cause)`; view_cause covers only ram and scuttle | Yes: weapon id through the view (11.3, Wave 0) |
+| 5 | Joint counts and one joint set for every faction contradict factions.md and RULEBOOK 5.5 | Duet, Neon | **True** (checked) | factions.md table 1, 2, 2, 3, 3 or 4 break lines; per-faction "how it breaks"; the 3-piece cap | Yes: table counts, faction placement, at most 3 main pieces (11.2 item 3) |
+| 6 | The shadow proxy would lose the R426 contact shadows | Duet | **True** (inferred from look.gd and 1777's brief) | V2 tightened the key light for contact shadows; Godot shadows are per object | Yes: proxy dropped; interiors in a no-shadow child and wreck LODs go to the effects work, then measured |
+| 7 | Prove on one real, already-wounded ship on the PC first; a cloud proof is not a pass | Artoo, Duet, Neon | **True** | RULEBOOK 0.9(a) | Yes: proof rides the Sunward pilot V16_37 (11.6) |
+| 8 | Putting the foundation in Wave 0 flips Ryan's 1778-first order | Neon | **True** | Ryan's order, Nov 29 | Yes: Wave 0 keeps only code and export work; the proof rides Wave 1's first pilot |
+| 9 | Retiring the READ lift with the first pilot would hit old hulls; roll out by installed hull and revision | Artoo | **Partly true** (checked) | look.gd already skips the lift for authored materials, so new hulls bypass it; the plan's "retire in the same PR" would have broken old ones | Yes: lift stays until no unrebaked hull of that faction is installed (Wave 1 step 3); one roster by installed hull (Wave 4) |
+| 10 | Hearth, Bastion and H7 to H9 are still loaded; 1163 delivered concepts, not builds | Artoo | **True** | hull_table.gd; PR 1163 | Yes: repainted if their replacement is not installed by then (Wave 4) |
+| 11 | The weapon table used ids as "kinds", listed Acid Thorns twice, called nlance a needle, invented a core-kill and missed ram, tidal, burn-out and small hulls | Duet, Neon | **True** (checked against tables.json and deaths_and_hits.md) | W kinds: battery, flak, lance, torp, bio, gauss, sq; causes blast, dark, cut, flay, big, melt, tidal | Yes: table keyed by rules cause with weapon ids inside; no core-kill rule, a reactor room instead (11.3) |
+| 12 | The acid row was the opposite of R398 | Artoo, Neon | **True** | R398: no tear, crack, faction break, fire, smoke or vapour | Yes: R398 overrides the melt row; no venting on melt |
+| 13 | Molten, ember and blue ion arcs break Never lists; Hullbreaker chains break R221 | Neon | **True** | factions.md Never lists; R221 | Yes: colour rule (victim's death colours only), chains removed |
+| 14 | Weapon push clashes with the 1236 hex leash | Neon | **True** | 1236, R393 | Yes: every push inside the hex leash and R393 |
+| 15 | Damage history is view-only and breaks save and replay determinism | Neon | **True** (inferred) | rules keep section state prow, mid, eng | Yes: picker reads the rules' sections (11.3) |
+| 16 | Contents tags do not exist; rooms are not exported | Duet | **True** (checked) | export7.py exports outside machine boxes only | Yes: room boxes in destruct v2 (11.2 item 1) |
+| 17 | Most of 11.3 is already built: say extend, not replace | Duet | **True** | deaths_and_hits.md; breakup, wreck and seam checks | Yes: section 2 row and 11.1 |
+| 18 | Joint faces do not fit the three shader paths (hull, interior_material_v2, textureless SLAG on COLOR.rg) | Neon | **Partly true** | the first draft painted joint faces in the hull maps | Yes: joint faces use the interior shader path in a hidden child (11.2 item 4); the SLAG path stays for the fallback cut. Proof slice checks it |
+| 19 | BREAKUP_MIN 0.15 and glb budgets (I15_11 about 36 MB) clash with many joints | Neon | **True** (checked BREAKUP_MIN) | fx_death.gd `BREAKUP_MIN := 0.15` | Yes: table counts; Glasswright mesh diet added (Wave 2) |
+| 20 | Realistic cost is 30 to 50 or more runs, not 15 to 20 | Neon | **Open** | my revised estimate is 12 to 18 for the narrower pre-labelled design | Both shown (11.6); re-estimated from the proof slice |
+| 21 | R467 says "landed" in a file only on this PR, so main's memory lint fails | Artoo, Duet | **True** | the lint fails on FINDINGS R467 | Board is fixing it (row text and RULEBOOK 3.13) |
+| 22 | R405 was mis-cited for "rules changes need Ryan" | Neon | **True** (checked) | R405 is the Godot-only rules source | Yes: now RULEBOOK 7.4 |
+| 23 | Stale facts: JPG count, O1_37 "retired", H9's job, Eclipse variants missing, V14_23 too early | Duet | **True** (checked) | 19 of 48 on main; FLEET.md keeps O1_37; H9 is 2094 | Yes: section 2 and Wave 4 |
+| 24 | Vigil turrets belong in their own job, not the paint run | Neon | **True** | turrets are build work, not paint | Yes: own small job before the Sunward pilot |
+| 25 | The 360 debris cap is death plates, not the 1362 scraps; hull_debris.gd also calls `_cut` | Neon | **True** (checked DEBRIS_CAP) | fx_death.gd `DEBRIS_CAP := 360` | Yes: Wave 5 note moved; the fallback keeps `_cut` |
+| 26 | Hero flash should get priority inside the limit with a softer fallback, not an exemption | Artoo | **True** | RULEBOOK 6.2 | Yes in 11.3 and 11.7; passed to the Board for 2337's brief |
+| 27 | Test 2333 to 2338 together on final main, plus the runner and exact commit before the Windows package | Artoo | **True** (Board's lane) | overlapping files and timelines | Passed to the Board |
+| 28 | The no-drift ruling is not recorded where workers read | Duet | **True** | no FINDINGS row; deaths_and_hits.md still says drift | Passed to the Board (2339) |
+| 29 | Hullbreakers are alien, so "three human factions" is wrong | Neon | **Not checked** | factions.md not conclusive in a quick read | Wording now "Sunward, Directorate and Hullbreakers" where it matters; Ryan's window-cluster pick stands for those three |
+| 30 | Several of Ryan's calls were presented as settled | Neon | **Partly true** | his explicit picks are quoted in section 8; joint counts, escape pods and reactor-room cook-offs were plan defaults | Yes: open calls listed below |
+| 31 | Four reviewers on every effects and exterior PR is a real cost before the playtest | Duet | **True** (a cost, not a fault) | R467 route | Ryan's call B below |
+
+### Open calls for Ryan (with the plan's pick)
+
+- **A. Cold hulks (the "kill lottery").** Today 3 in 10 battery kills end as a cold, dark hulk by a hidden roll, and that also
+  changes salvage and the Hullbreaker tow. Options: keep it; or a readable rule after the playtest (a small last hit leaves a
+  cold hulk, a big overkill blows it apart). **Pick: decide after the playtest; my lean is the readable overkill rule.**
+- **B. Review load.** Four outside reviewers on every effects and exterior PR adds a round to each before the playtest. Options:
+  keep all four on everything; or all four on the plan and the first PR of each kind, then Neon plus Artoo on the rest.
+  **Pick: the second.**
+- **C. More than three main pieces.** The plan now keeps today's table (at most three main pieces, 1 to 4 break lines by class).
+  **Pick: keep it;** variety comes from which line opens, wounds, bites and faction style.
