@@ -30,7 +30,7 @@ check(has(liv, 'float rate = band < 0.5 ? 0.6 : (band < 1.5 ? 1.0 : (band < 2.5 
 check(has(liv, 'sin(gas_time * 0.785398 + phase) * 0.025'), 'body breathing: period 8 s, amplitude 0.025 (section 3)');
 check(has(liv, 'uniform float flat_rates = 0.0;'), 'the flattened-rate capture variant defaults off (section 2)');
 // 2. NB11: the storm flash radius, in hexes (section 4)
-check(has(liv, 'rng.randf_range(2.2, 6.5)') && has(liv, 'dt / 0.45'), 'bolt cadence 2.2 to 6.5 s and tick flare 0.45 s (section 4)');
+check(has(liv, 'rng.randf_range(2.2, 6.5)') && /const STORM_TICK_LIFE := 0\.45\b/.test(liv) && has(liv, 'clock - float(flares.front().start) >= STORM_TICK_LIFE'), 'bolt cadence 2.2 to 6.5 s and tick flare 0.45 s (section 4)');
 // R289 / RULEBOOK 12.1: check active shaders and the new ruling, never dead storm code in calm gas.
 const calm = liv.split('const GAS_SHADER :=')[1].split('const BOLT_SHADER :=')[0];
 check(has(liv, 'ION.CARDS if storm else GAS_SHADER') && has(liv, 'ION.FOG if storm else FOG_SHADER'), 'both storm tiers use the separate ion module');
@@ -60,7 +60,7 @@ check(/const TUMBLE_K := 0\.10\b/.test(liv) && has(liv, 'return TUMBLE_K / maxf(
 check(has(liv, 'uniform float tumble_k = 0.10;') && has(liv, 'min(rate, tumble_k / max(1.0, scale_v))'), 'the wreck shader caps tumble with the same figure');
 check(!/0\.10 \/ max\(1\.0, scale_v\)/.test(liv), 'no second hard-coded 0.10 tumble cap in world_living.gd');
 check(has(liv, 'OS.get_environment("VS_TUMBLE") == "periods" else "cap"'), 'the terrain-periods tumble is a capture variant, off by default');
-check((rocks.match(/uniform float tumble_k = 0\.0;/g) || []).length === 2 && has(rocks, 'static var rock_tumble_k: float = 0.0 if OS.get_environment("VS_ROCK_TUMBLE") == "0" else 1.0'), 'rocks turn at the slow law by default (rock and crystal shaders; VS_ROCK_TUMBLE=0 holds the pose)');
+check((rocks.match(/uniform float tumble_k = 0\.0;/g) || []).length === 1 && has(rocks, 'static var rock_tumble_k: float = 0.0 if OS.get_environment("VS_ROCK_TUMBLE") == "0" else 1.0'), 'rocks turn at the slow law by default (the rock shader; the crystal shader went with the clusters, issue 1361; VS_ROCK_TUMBLE=0 holds the pose)');
 check(has(rec, '0.10 / max(1, scale)'), 'environment_reconciliation.md states the figure of record');
 // 3b. The documents of record state the values the code side pins (contrib/muse/reviews/opus_check_286.md conditions 1 and 3)
 for (const row of [
@@ -72,7 +72,7 @@ for (const row of [
 check(has(spec, 'sampled at 0.075 cycles per unit'), 'nebula_motion_spec.md section 0 states the 0.075 sample rate');
 check(has(spec, 'plus or minus 0.025') && has(spec, '`sin(gas_time * 0.785398 + phase)`'), 'nebula_motion_spec.md section 3 states the body breathing');
 check(has(spec, 'Shipped play never sets it.'), 'nebula_motion_spec.md section 2 states the flat-rate variant is off in play');
-check(has(spec, 'a patch burst waits 2.2 to 6.5 s') && has(liv, 'burst.next = clock + rng.randf_range(2.2, 6.5)'), 'nebula_motion_spec.md section 4 states the patch burst cadence');
+check(has(spec, 'a patch burst waits 2.2 to 6.5 s') && has(liv, 'burst.next = now + rng.randf_range(2.2, 6.5)'), 'nebula_motion_spec.md section 4 states the patch burst cadence');
 check(has(spec, 'fades linearly over 0.45 s (`tick` decays by dt / 0.45)'), 'nebula_motion_spec.md section 4 states the shield-tick flare');
 check(has(rec, 'rocks 5.6, wrecks 7.6, plain path 3.9'), 'environment_reconciliation.md section 2 states the AS18 piece sizes');
 check(has(rec, 'VS_TUMBLE=periods'), 'environment_reconciliation.md states the periods capture variant');
@@ -96,7 +96,7 @@ check(ext === 2.0, `library rocks are 2.0 units long at scale 1 (got ${ext}); th
 for (const [name, v] of [['living debris rock', living], ['plain debris rock', plain], ['hero wreck piece', hero]])
   check(v <= CAP, `${name} largest length ${v} is within the AS18 cap ${CAP} (reconciliation section 3; if the formula changed, update this check and section 2)`);
 // 5. BD16: zone tints of record (section 4)
-const zt = /const ZONE_TINT := \{"neb": Color\(0\.69, 0\.49, 1\.0, ([\d.]+)\), "debris": Color\(0\.83, 0\.75, 0\.53, ([\d.]+)\), "storm": Color\(1\.0, 0\.91, 0\.4, ([\d.]+)\)\}/.exec(board);
+const zt = /const ZONE_TINT := \{"neb": Color\(LS\.ROLE\["edge_neb"\], ([\d.]+)\), "debris": Color\(0\.83, 0\.75, 0\.53, ([\d.]+)\), "storm": Color\(1\.0, 0\.91, 0\.4, ([\d.]+)\)\}/.exec(board);
 check(zt && zt[1] === '0.075' && zt[2] === '0.065' && zt[3] === '0.065', 'ZONE_TINT alphas are 0.075, 0.065, 0.065; change reconciliation section 4 with them');
 // 6. R191 (4): visual tuning reports must never stop a map build (section 7).
 check(!/assert\([^\n]*(?:BACKDROP_ROCK_ANGLE|_planet_ang)/.test(world) && has(world, 'AS1 largest backdrop rock') && has(world, 'PL8 planet/rock diameter'), 'AS1 and PL8 report measured values and targets instead of asserting (R191)');

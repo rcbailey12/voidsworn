@@ -1,4 +1,4 @@
-# Workhorse runner helpers (#217, Opus, Nov 7 2026). PowerShell 5.1. Called by work_issue.bat and work_setup.bat.
+﻿# Workhorse runner helpers (#217, Opus, Nov 7 2026). PowerShell 5.1. Called by work_issue.bat and work_setup.bat.
 # Usage:
 #   work_issue.ps1 prep    <n> <arm> <repo> <out> <godot exe>   writes <repo>\WORK_TASK.md and <out>\title.txt
 #   work_issue.ps1 balance <arm> <out file>                      writes the account balance (number and currency) or "unknown"
@@ -13,15 +13,73 @@
 # Runner 2 (issue 377, Opus, Nov 12 2026); codex_issue.bat uses these three too:
 #   work_issue.ps1 guard   <n> <tag> <repo> <out>                 the refuse list and the Deliver to warning, on the staged change;
 #                                                                 its files go to <out>\runs\<date_time>\ (one folder per run)
+#   work_issue.ps1 head-changed <repo> <out>                    0 when HEAD moved since checkout, 7 when unchanged
 #   work_issue.ps1 commit  <repo> <out> <branch> <real|dry|test>  one commit that keeps the branch's earlier tip, checked before push
 #   work_issue.ps1 confirm <repo> <out> <branch> <real|dry|test>  after the push: GitHub's branch must carry exactly out\diffstat.txt
-#   work_issue.ps1 tidy    <run folder> <root> <settings> <dry>       run folder size; checks status.json and the repo before cleanup
+#   work_issue.ps1 disk    <run folder> <repo>                 separately reports the run and reusable checkout sizes
 # Keys come from the environment (DEEPSEEK_API_KEY, MOONSHOT_API_KEY, KIMI_CODE_API_KEY) and are never written to any file.
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $mode = $args[0]
+if ($mode -eq 'run') {
+  # run <issue> <arm> <dryrun or blank> <slot repo>: hold the slot and issue locks around the whole batch run.
+  $issue = $args[1]; $arm = $args[2]; $runMode = $args[3]
+  if ($issue -notmatch '^[1-9][0-9]*$' -or $arm -notin @('deepseek','deepseekpro','kimi','kimicode','sonnet','opus','openai')) { exit 14 }
+  if ($runMode -ne 'dryrun') { $runMode = '' }
+  $runner = Join-Path $PSScriptRoot 'work_issue.bat'
+  $start = New-Object Diagnostics.ProcessStartInfo
+  $start.FileName = $env:COMSPEC
+  $start.Arguments = '/d /s /c ""' + $runner + '" ' + $issue + ' ' + $arm + ' "' + $runMode + '" locked"'
+  $start.UseShellExecute = $false
+  # Issue 1186: the arm's one reused checkout. Its lock sits beside it, like the Codex lane lock, and is taken before
+  # the issue lock; the batch's process tree inherits both (Artoo on issue 1186 and PR 1250).
+  $slotRepo = $args[4]
+  if (-not $slotRepo -or [IO.Path]::GetFileName([IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')) -ne 'repo' -or
+      (Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($slotRepo)))) -cne "slot_$arm") {
+    Write-Host 'job refused: workhorse slot path not verified; no agent started'; exit 14
+  }
+  $start.EnvironmentVariables['WORK_LOCKED_REPO'] = $slotRepo
+  $slotLock = $null
+  try {
+    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $full = [IO.Path]::GetFullPath($slotRepo)
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
+    try { $slotLock = Open-HeldLock "$full.checkout.lock" }
+    catch [IO.IOException] { Write-Host 'job refused: workhorse slot busy or slot lock unavailable; no agent started'; exit 14 }
+    exit (Invoke-LockedRunner $start $issue)
+  } catch { Write-Host "job refused: could not hold the issue lock and run work_issue.bat ($($_.Exception.Message))"; exit 14 }
+  finally { if ($slotLock) { $slotLock.Dispose() } }
+}
 
+function Start-Utf8InputProcess($start) {
+  # Issue 1335: PowerShell 5.1 (.NET Framework) writes redirected stdin in [Console]::InputEncoding and emits its
+  # preamble when the process starts. Under code page 65001 that is a UTF-8 BOM, so git read '<BOM>create ...' and
+  # every salvage on Nov 20 was kept; under a legacy page such as 437, non-ASCII text leaves in that page. Newer .NET
+  # takes StandardInputEncoding. On 5.1 the console input encoding becomes BOM-free UTF-8 around the start and is put
+  # back after. A preamble that would still be written stops the call before anything starts. Send the text itself
+  # with Write-Utf8Input, which writes UTF-8 bytes whatever the console page is (Artoo on PR 1345).
+  $noBom = New-Object Text.UTF8Encoding($false)
+  if ($start.PSObject.Properties['StandardInputEncoding']) { $start.StandardInputEncoding = $noBom; return [Diagnostics.Process]::Start($start) }
+  $saved = $null
+  try { $saved = [Console]::InputEncoding } catch { }
+  $isUtf8 = { param($e) $e -and $e.CodePage -eq 65001 -and -not $e.GetPreamble().Length }
+  try {
+    if (-not (& $isUtf8 $saved)) { try { [Console]::InputEncoding = $noBom } catch { } }
+    $now = $null; try { $now = [Console]::InputEncoding } catch { }
+    if ($now -and $now.GetPreamble().Length) { throw 'stdin encoding still writes a byte order mark; nothing started' }
+    return [Diagnostics.Process]::Start($start)
+  } finally {
+    if ($saved) { try { if (-not $saved.Equals([Console]::InputEncoding)) { [Console]::InputEncoding = $saved } } catch { } }
+  }
+}
+function Write-Utf8Input($process, [string]$text) {
+  # UTF-8 bytes straight to the pipe, so the console code page cannot change the text (issue 1335).
+  $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($text)
+  $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+  $process.StandardInput.BaseStream.Flush()
+  $process.StandardInput.Close()
+}
 # Issue 953: the report and the runner check logs carry PC paths. A path to a file inside this job's checkout becomes a
 # GitHub link on the delivery branch, so it opens on a phone; every other path under the user's home folder becomes
 # %USERPROFILE%\..., so no PC folder name reaches a public pull request. Everything else is left exactly as written.
@@ -39,6 +97,21 @@ function Profile-Root {
   if ($env:USERPROFILE) { return $env:USERPROFILE }
   if ($env:HOME) { return $env:HOME }
   return ''
+}
+# Issue 1490: a runner receipt must not print a full Windows user path. A path below the voidsworn_test folder is
+# shown from that folder down (for example work217\issue-1-deepseek\20261122_120000); anything else is left as is.
+function Relative-ToVoidswornTest([string]$path) {
+  if (-not $path) { return $path }
+  $parts = @(($path -replace '/', '\') -split '\\+')
+  for ($i = $parts.Count - 1; $i -ge 0; $i--) {
+    if ($parts[$i] -ieq 'voidsworn_test') {
+      $rest = @()
+      if ($i -lt $parts.Count - 1) { $rest = @($parts[($i + 1)..($parts.Count - 1)] | Where-Object { $_ -ne '' }) }
+      if ($rest.Count) { return ($rest -join '\') }
+      return '.'
+    }
+  }
+  return $path
 }
 function Rewrite-ReportPaths([string]$text, [string]$repo, [string]$branch, [string]$profileRoot) {
   if (-not $text) { return $text }
@@ -127,10 +200,11 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
       $start.RedirectStandardInput = $true
       $start.RedirectStandardOutput = $true
       $start.StandardOutputEncoding = $utf8
-      $process = [Diagnostics.Process]::Start($start)
+      # OpenCode reads the prompt as UTF-8; no byte order mark in front of it (issue 1335).
+      $process = Start-Utf8InputProcess $start
       try {
         # OpenCode reads the message from stdin. The watchdog can record its command line on a timeout.
-        try { $process.StandardInput.Write($prompt); $process.StandardInput.Close() } catch [IO.IOException] { }
+        try { Write-Utf8Input $process $prompt } catch [IO.IOException] { }
         if ($resumes) {
           Add-Content -LiteralPath (Join-Path $out 'result.txt') -Value ('rate limited, resumed {0} of {1}' -f $resumes, $waits.Count) -Encoding UTF8
         }
@@ -203,6 +277,7 @@ $openaiPrices = @{
   'openai/gpt-6.2-sol' = @{ input = [decimal]2; cached = [decimal]0.10; output = [decimal]10 }
   'openai/gpt-6.1-sol' = @{ input = [decimal]2; cached = [decimal]0.10; output = [decimal]10 }
   'openai/gpt-6.1-terra' = @{ input = [decimal]1; cached = [decimal]0.05; output = [decimal]5 }
+  'openai/gpt-6.2-astra' = @{ input = [decimal]8; cached = [decimal]0.80; output = [decimal]40 }
 }
 function OpenAI-Budget($settings) {
   $budget = [decimal]94
@@ -350,9 +425,40 @@ if ($mode -in @('openai-key','openai-budget','openai-spend')) {
 }
 
 # ---- Runner 2 helpers (issue 377) ----
+# Board, Nov 23 (RULEBOOK 2.5): a runner commit never carries a GitHub closing word. Agents' reports said "Closes #N"
+# (Codex PRs 1758, 1759, 1784); every closing word before an issue reference (#N, owner/repo#N or an issue link) becomes "Refs", any case, colon or not.
+function Refs-Only([string]$text) { return [regex]::Replace($text, '(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[ \t]+(https://github\.com/[^/\s]+/[^/\s]+/issues/[0-9]+|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)\b', 'Refs $3') }
 # git's output as an array of lines; $script:gx holds its exit code. stderr is dropped (PowerShell 5.1 turns it into errors).
 function Git-Lines { $o = & git @args 2>$null; $script:gx = $LASTEXITCODE; if ($null -eq $o) { return @() }; return @($o | ForEach-Object { [string]$_ }) }
 function Git-One { $o = @(Git-Lines @args); if ($o.Count) { return $o[0].Trim() } else { return '' } }
+function Test-HeadChanged($out, $head) {
+  $tip = Read-Txt (Join-Path $out 'branch_tip.txt')
+  if (-not $tip) { $tip = Read-Txt (Join-Path $out 'base_commit.txt') }
+  if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z' -or $head -cnotmatch '\A[0-9a-f]{40,64}\z') {
+    throw 'could not read HEAD or the recorded checkout tip'
+  }
+  return $head -cne $tip
+}
+function Get-BriefRefusalReason($repo, $out, $head) {
+  # Guard against an agent that never read the task brief (e.g. sandbox setup error 1223) exiting 0 with zero edits
+  # on top of a runner-created main merge commit. Only checks when staged diff is empty and agent made no commits.
+  $preAgent = Read-Txt (Join-Path $out 'pre_agent_head.txt')
+  if ($preAgent -and $preAgent -cmatch '\A[0-9a-f]{40,64}\z' -and $head -cne $preAgent) { return '' }
+  $last = Read-Txt (Join-Path $out 'last.md')
+  $logText = Read-Txt (Join-Path $out 'log.txt')
+  $unreadableRx = '(?i)(?:couldn.?t|could not|cannot|can.?t|unable to|failed to)\s+(?:open|read|access)\s+[^\r\n]*(?:CODEX_TASK|WORK_TASK)\.md'
+  if ($last -match $unreadableRx -or $logText -match $unreadableRx) {
+    return 'agent reported it could not read the task brief with zero file changes; refusing empty/merge-only delivery'
+  }
+  $hasExecSuccess = $logText -match '(?m)^\s*succeeded in \d+'
+  if ($logText -match 'ShellExecuteExW failed' -and -not $hasExecSuccess) {
+    return 'sandbox launch failed (ShellExecuteExW) with zero successful commands and zero file changes; refusing empty/merge-only delivery'
+  }
+  if ($logText -match '(?m)^OpenAI Codex v' -and -not $hasExecSuccess) {
+    return 'Codex executed zero successful commands and made zero file changes; refusing empty/merge-only delivery'
+  }
+  return ''
+}
 function Write-Lines($path, $lines) { [IO.File]::WriteAllText($path, ((@($lines) -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false))) }
 function Read-Lines($path) { if (-not (Test-Path -LiteralPath $path)) { return @() }; return @([IO.File]::ReadAllLines($path) | Where-Object { $_ -ne '' }) }
 # Folders and files named on the issue's "Deliver to" line (anything with a slash, or a file name with an extension).
@@ -377,10 +483,19 @@ function Refuse-Reason($st, $p, $repo, $maxMb) {
   $lp = $p.ToLower()
   if ($lp.StartsWith('godot/gen/')) { return 'under godot/gen (built on the PC, never committed)' }
   if ($lp.StartsWith('godot/.godot/')) { return "under godot/.godot (Godot's import cache)" }
+  # Issue 2025: the API arms twice committed a stray Microsoft/Windows/PowerShell/ModuleAnalysisCache (PR 2020).
+  if ($lp.StartsWith('microsoft/')) { return 'under Microsoft/ (a PowerShell cache written into the checkout, never committed)' }
   if ($p -match '^godot/assets/ships/([^/]+)/' -and $Matches[1] -notin @('previews', 'test')) { return "ship files under godot/assets/ships/$($Matches[1])/ (PC-built, never committed)" }
   if ($lp.EndsWith('.uid') -and $st -eq 'A') { return 'a new .uid file (Godot makes these)' }
-  if ($lp.EndsWith('.import') -and $st -eq 'M') { return 'a re-saved .import file (Godot rewrites these on import)' }
-  if ($lp.EndsWith('.import') -and $st -eq 'A') { return 'a new .import file (Godot makes these)' }
+  if ($lp.EndsWith('.import') -and ($st -eq 'A' -or $st -eq 'M')) {
+    # A .gitignore "!" line that un-ignores this file means its import settings are tracked on purpose (LUTs, linear fx atlases):
+    # keep it. Ship folders stay refused above. Exit code 1 from check-ignore means not ignored (Neon audit 1994 item 3; PRs 1961 and 1986).
+    & git -C $repo check-ignore -q --no-index -- $p 2>$null
+    if ($LASTEXITCODE -ne 1) {
+      if ($st -eq 'M') { return 'a re-saved .import file (Godot rewrites these on import)' }
+      return 'a new .import file (Godot makes these)'
+    }
+  }
   if ($st -eq 'A' -or $st -eq 'M') {
     $f = Join-Path $repo ($p -replace '/', '\')
     if (Test-Path -LiteralPath $f) {
@@ -409,7 +524,7 @@ if ($mode -eq 'prep') {
 # Workhorse job: issue #$n, "$($i.title)"
 
 You are the coding seat on the Voidsworn job board (github.com/rcbailey12/voidsworn/issues/$n), doing the job Codex used to do.
-This folder is a fresh checkout of main on the branch work/issue-$n-$arm. Follow AGENTS.md and CLAUDE.md, except the
+This folder is a fresh checkout on the branch work/issue-$n-$arm (main, or its earlier tip with main merged in; see below). Follow AGENTS.md and CLAUDE.md, except the
 "work in your own folder" rule: you are the main coding seat for this job, so edit the game files the job names.
 Nobody is watching this run and nobody can answer questions. Make the sensible call, say what you chose in your report, and keep going.
 $resume
@@ -422,7 +537,7 @@ Rules:
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lane C is code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Codex lanes C to F are code only. Never launch GPU executables directly.
 - Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
 - Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
   runner can copy them into docs/shots/issue-$n-$arm and rewrite the links before publishing.
@@ -434,7 +549,7 @@ Rules:
 Before you finish, check how your change reaches the rest of the game (the reviewer checks all five, so do it first):
 - Callers: search the whole repo for every function, constant and save field you changed or added, and check or fix each use.
 - Saves: a player profile or run save written before your change must still load and behave; say how you checked.
-- Twins: rules that live in both the JS root files (battle.js, data.js and core.js) and the Godot port must change on both sides. The root files are the only copy (the oracle folders were deleted in PR 381). If you change one of them, re-export both tables (godot/rules/data/tables.json and godot/campaign/data/campaign_tables.json) and run contrib/opus/tools/oracle_copy_test.js last; rules parity and campaign parity prove the two sides match.
+- Rules (R405): change Godot and its tables. Reseal edited tables with res://rules/tools/reseal_tables.gd and check the saved Godot results. Keep the browser rules frozen. Follow RULEBOOK 3.1 for the current ship-data exception.
 - UI: every screen that shows what you changed (campaign map, intel, panels, HUD) must read the new value the same way.
 - CI: a new test file must be added to contrib/opus/tools/run_all_checks.js, or GitHub never runs it; say which checks GitHub runs.
 Put one line per item in your report with what you found.
@@ -556,6 +671,12 @@ elseif ($mode -eq 'guard') {
   $n = $args[1]; $tag = $args[2]; $repo = $args[3]; $out = $args[4]
   $maxMb = 8; if ($env:WORK_MAX_FILE_MB) { $maxMb = [double]$env:WORK_MAX_FILE_MB }
   Push-Location $repo
+  # prepare copies report pictures after checkout, even when the brief did not need the old pictures.
+  $evidence = "docs/shots/issue-$n-$tag"
+  if ((Test-Path -LiteralPath $evidence -PathType Container) -and (Git-One config --bool core.sparseCheckout) -eq 'true') {
+    & git add --sparse --ignore-removal -- $evidence
+    if ($LASTEXITCODE -ne 0) { Write-Host 'guard failed: could not stage review evidence'; Pop-Location; exit 1 }
+  }
   $staged = @(Git-Lines -c core.quotepath=off diff --cached --name-status --no-renames)
   if ($gx -ne 0) { Write-Host 'guard failed: git could not list the staged change'; Pop-Location; exit 1 }
   $dlFile = Join-Path $out 'deliver_to.txt'
@@ -581,7 +702,7 @@ elseif ($mode -eq 'guard') {
     $st = $parts[0].Substring(0, 1); $p = $parts[1]
     $why = Refuse-Reason $st $p $repo $maxMb
     if ($why) { $refused += [pscustomobject]@{ S = $st; P = $p; Why = $why }; continue }
-    if ($p -like "docs/shots/issue-$n-$tag/*") { continue }
+    if ($p -like "$evidence/*") { continue }
     if ($scope.Count -and -not (In-Scope $p $scope)) { $warn += "$st $p" }
   }
   $keep = Join-Path $gdir 'refused'
@@ -591,7 +712,7 @@ elseif ($mode -eq 'guard') {
       $src = Join-Path $repo ($r.P -replace '/', '\'); $dst = Join-Path $keep ($r.P -replace '/', '\')
       try { New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop } catch { $bad += "copy failed: $($r.P)" }
     }
-    & git reset -q -- ":(literal)$($r.P)" 2>$null
+    & git restore --staged --ignore-skip-worktree-bits -- ":(literal)$($r.P)" 2>$null
   }
   # The refused files must be out of the commit now (they stay in the working folder and in out\refused).
   $after = @(Git-Lines -c core.quotepath=off diff --cached --name-only --no-renames)
@@ -601,7 +722,7 @@ elseif ($mode -eq 'guard') {
   Write-Lines (Join-Path $gdir 'scope_warnings.txt') $warn
   $md = @()
   if ($refused.Count) {
-    Write-Host "REFUSED $($refused.Count) file(s): not committed, copies kept in $gdir\refused (never deleted):"
+    Write-Host "REFUSED $($refused.Count) file(s): not committed, copies kept in $(Relative-ToVoidswornTest ($gdir + '\refused')) (never deleted):"
     $rl | ForEach-Object { Write-Host "  $_" }
     $md += "Refused by the runner, not committed ($($refused.Count); copies kept on the PC in the run's out folder, $grel\refused):"
     $md += @($rl | Select-Object -First 30 | ForEach-Object { "- $_" })
@@ -623,6 +744,28 @@ elseif ($mode -eq 'guard') {
   if ($bad.Count) { Write-Host 'guard failed:'; $bad | ForEach-Object { Write-Host "  $_" }; exit 1 }
   exit 0
 }
+elseif ($mode -eq 'mark-pre-agent') {
+  try {
+    $head = Git-One -C $args[1] rev-parse HEAD
+    if ($head -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'could not read pre-agent HEAD' }
+    [IO.File]::WriteAllText((Join-Path $args[2] 'pre_agent_head.txt'), $head, [Text.Encoding]::ASCII)
+    exit 0
+  } catch { Write-Host "pre-agent mark failed: $($_.Exception.Message)"; exit 14 }
+}
+elseif ($mode -eq 'check-brief') {
+  try {
+    $head = Git-One -C $args[1] rev-parse HEAD
+    $why = Get-BriefRefusalReason $args[1] $args[2] $head
+    if ($why) { Write-Host "delivery refused: $why"; exit 15 }
+    exit 0
+  } catch { Write-Host "delivery refused: $($_.Exception.Message)"; exit 15 }
+}
+elseif ($mode -eq 'head-changed') {
+  try {
+    if (Test-HeadChanged $args[2] (Git-One -C $args[1] rev-parse HEAD)) { exit 0 }
+    exit 7
+  } catch { Write-Host "push stopped: $($_.Exception.Message)"; exit 14 }
+}
 elseif ($mode -eq 'commit') {
   . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
   # One commit for the run, made with git's plumbing (no hooks, no editor, its exit code checked). Its parents are the
@@ -630,7 +773,7 @@ elseif ($mode -eq 'commit') {
   # fast-forward with no force and the earlier run stays reachable. Then the check the issue 541 trap needs: the commit
   # must carry exactly the staged change (out\diffstat.txt). The author is git's own identity, or GIT_AUTHOR_* and
   # GIT_COMMITTER_* when the calling .bat sets them. Exit 0 ready to push, 7 nothing to commit, 10 diff mismatch,
-  # 11 commit failed, 12 the branch's earlier tip could not be read.
+  # 11 commit failed, 12 the branch's earlier tip could not be read, 15 the run does not descend from that tip (issue 1739).
   $ErrorActionPreference = 'Continue'
   $repo = $args[1]; $out = $args[2]; $br = $args[3]; $push = $args[4]
   $fault = ''; if ($push -ne 'real' -and $env:WORK_TEST_FAULT) { $fault = $env:WORK_TEST_FAULT }
@@ -647,19 +790,26 @@ elseif ($mode -eq 'commit') {
   [IO.File]::WriteAllText((Join-Path $out 'pre_commit.txt'), $pre, [Text.Encoding]::ASCII)
   & git diff --cached --quiet 2>$null
   if ($LASTEXITCODE -eq 0) {
-    $base = Read-Txt (Join-Path $out 'base_commit.txt')
-    $resumed = Read-Txt (Join-Path $out 'resume.txt')
-    & git diff --quiet $base HEAD 2>$null
     $partial = Read-Txt (Join-Path $out 'partial.txt')
-    if (-not $partial -and (-not $resumed -or $LASTEXITCODE -eq 0)) { Write-Host 'nothing left to commit after the refuse list'; Pop-Location; exit 7 }
-    Write-Host 'resumed work is already committed; carry it through the checked push'
+    try {
+      if (-not $partial) {
+        $briefWhy = Get-BriefRefusalReason $repo $out $pre
+        if ($briefWhy) { Write-Host "delivery refused: $briefWhy"; Pop-Location; exit 15 }
+      }
+      if (-not $partial -and -not (Test-HeadChanged $out $pre)) {
+        Write-Host 'nothing left to commit after the refuse list'; Pop-Location; exit 7
+      }
+    } catch { Write-Host "push stopped: $($_.Exception.Message)"; Pop-Location; exit 14 }
+    if (-not $partial) { Write-Host 'HEAD has new commits; carry them through the checked push' }
   }
   $num = @(Git-Lines -c core.quotepath=off diff --cached --numstat --no-renames)
   Write-Lines (Join-Path $out 'diff_numstat.txt') $num
   Write-Lines (Join-Path $out 'diffstat.txt') @(Git-Lines -c core.quotepath=off diff --cached --stat --no-renames)
   # The branch's earlier tip (an earlier run, or the Board's own fix-ups): kept, never overwritten.
   $old = ''
-  $ls = @(Git-Lines ls-remote origin "refs/heads/$br")
+  Set-PCGitNonInteractive
+  $net = @(PCGitNetworkOptions)
+  $ls = @(Git-Lines @net ls-remote origin "refs/heads/$br")
   if ($gx -ne 0) { Write-Host "push stopped: could not read branch $br on GitHub, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   if ($ls.Count) {
     $want = ($ls[0] -split '\s+')[0]
@@ -669,6 +819,24 @@ elseif ($mode -eq 'commit') {
     if (-not $old) { Write-Host "push stopped: could not fetch the earlier tip $want of $br, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'prev_tip.txt'), $old, [Text.Encoding]::ASCII)
+  # Issue 1739 (1747 run 2): a run that did not start from the branch's earlier tip would push a commit whose files are
+  # that run's alone, dropping the earlier runs' work. The checkout now starts from the tip; this stops any run that
+  # still does not descend from it (or a tip that moved during the run), naming the files it would drop.
+  if ($old) {
+    & git merge-base --is-ancestor $old $pre 2>$null
+    $ancestor = $LASTEXITCODE
+    if ($ancestor -ne 0) {
+      $oldFiles = @(Git-Lines -c core.quotepath=off ls-tree -r --name-only $old)
+      $nowFiles = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+      foreach ($f in @(Git-Lines -c core.quotepath=off ls-files)) { $null = $nowFiles.Add($f) }
+      $dropped = @($oldFiles | Where-Object { -not $nowFiles.Contains($_) })
+      $why = if ($ancestor -eq 1) { "this run did not start from the earlier tip $old of $br" } else { "could not check that this run descends from the earlier tip $old of $br" }
+      $v = @("EARLIER TIP CHECK FAILED (issue 1739): $why.", "agent HEAD $pre", "files the earlier tip has that this commit would drop: $($dropped.Count)") + @($dropped | Select-Object -First 200)
+      Write-Lines (Join-Path $out 'EARLIER_TIP.txt') $v
+      Write-Host "!!! push stopped: $why; the earlier runs' work would be lost ($($dropped.Count) of its files dropped, listed in out\EARLIER_TIP.txt). Nothing pushed; the change is kept as out\change.patch"
+      Save-Patch $out $pre; Pop-Location; exit 15
+    }
+  }
   $runNo = 1
   if ($old) {
     $runNo = 2
@@ -694,9 +862,9 @@ elseif ($mode -eq 'commit') {
     $ac = @(Git-Lines log --format='%H' "$base..$pre" | Where-Object { $_ -cmatch '\A[0-9a-f]{40,64}\z' })
     if ($ac.Count) { $block += "Earlier commits (runner Base and resume merges included), under this one:`n" + (($ac | ForEach-Object { "- $_" }) -join "`n") + "`n`n" }
   }
-  if ($old) { $block += "Earlier tip of $br kept: $old is this commit's second parent, so the earlier run stays reachable. This commit's files are this run's alone.`n" }
+  if ($old) { $block += "Earlier tip of $br kept: this run started from $old, so its files are the earlier runs' work plus this run's change.`n" }
   $block += "Run-Number: $runNo`n"
-  $final = $msg.TrimEnd() + "`n`n" + $block
+  $final = Refs-Only ($msg.TrimEnd() + "`n`n" + $block)
   [IO.File]::WriteAllText($cp, $final, $utf8)
   $new = $pre
   if ($fault -eq 'skipcommit') {
@@ -707,7 +875,6 @@ elseif ($mode -eq 'commit') {
     $pargs = @('-p', $pre)
     $mh = Git-One rev-parse -q --verify MERGE_HEAD
     if ($mh) { $pargs += @('-p', $mh) }
-    if ($old -and $old -ne $pre) { $pargs += @('-p', $old) }
     $new = Git-One commit-tree $tree @pargs -F $cp
     if ($gx -ne 0 -or -not $new) { Write-Host 'COMMIT FAILED: git commit-tree failed; nothing pushed, change kept as out\change.patch'; Save-Patch $out $pre; Pop-Location; exit 11 }
     & git update-ref -m 'runner commit (issue 377)' HEAD $new $pre 2>$null
@@ -726,7 +893,7 @@ elseif ($mode -eq 'commit') {
     Save-Patch $out $pre; Pop-Location; exit 10
   }
   $sh = $new.Substring(0, [Math]::Min(9, $new.Length))
-  if ($old) { Write-Host "commit $sh (run $runNo of $br) carries the staged change ($($num.Count) files); earlier tip $($old.Substring(0, 9)) kept as its parent, so the push needs no force" }
+  if ($old) { Write-Host "commit $sh (run $runNo of $br) carries the staged change ($($num.Count) files) on top of the earlier tip $($old.Substring(0, 9)), so the push needs no force" }
   else { Write-Host "commit $sh (run 1 of $br) carries the staged change ($($num.Count) files)" }
   Pop-Location; exit 0
 }
@@ -739,7 +906,10 @@ elseif ($mode -eq 'confirm') {
   $pre = Read-Txt (Join-Path $out 'pre_commit.txt'); $new = Read-Txt (Join-Path $out 'run_commit.txt')
   $num = @(Read-Lines (Join-Path $out 'diff_numstat.txt'))
   if ($push -eq 'dry') { Write-Host 'dry run: nothing pushed; the commit that would be pushed carries exactly out\diffstat.txt (checked before the push)'; Pop-Location; exit 0 }
-  $ls = @(Git-Lines ls-remote origin "refs/heads/$br")
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
+  Set-PCGitNonInteractive
+  $net = @(PCGitNetworkOptions)
+  $ls = @(Git-Lines @net ls-remote origin "refs/heads/$br")
   $remote = ''; if ($ls.Count) { $remote = ($ls[0] -split '\s+')[0] }
   if ($remote -ne $new) {
     Write-Lines (Join-Path $out 'DIFF_MISMATCH.txt') @('PUSH CHECK FAILED (issue 377)', "GitHub's $br is '$remote'", "the runner's commit is $new")
@@ -757,67 +927,17 @@ elseif ($mode -eq 'confirm') {
   [IO.File]::WriteAllText((Join-Path $out 'confirmed_commit.txt'), $remote, [Text.Encoding]::ASCII)
   Pop-Location; exit 0
 }
-elseif ($mode -eq 'tidy') {
-  # Every run: report the run folder's size. Only when Ryan's setting says yes (off by default) and the run ended in a
-  # checked push with no local-only work, remove the run's own repo\ copy and keep out\.
-  $run = $args[1]; $root = $args[2]; $setf = $args[3]; $dry = $args[4]
-  function SizeOf($p) { if (-not (Test-Path -LiteralPath $p)) { return [double]0 }; $s = (Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum; if ($s) { return [double]$s } else { return [double]0 } }
-  $repo = Join-Path $run 'repo'; $outd = Join-Path $run 'out'
-  $rs = SizeOf $repo; $os = SizeOf $outd
-  Write-Host ('run folder size: {0:N2} GB (repo copy {1:N2} GB, out {2:N1} MB) in {3}' -f (($rs + $os) / 1GB), ($rs / 1GB), ($os / 1MB), $run)
-  $on = $false
-  if (Test-Path -LiteralPath $setf) { foreach ($l in [IO.File]::ReadAllLines($setf)) { if ($l.Trim() -ieq 'remove_repo_copy_after_push=yes') { $on = $true } } }
-  if (-not (Test-Path -LiteralPath $repo)) { exit 0 }
-  if (-not $on) { Write-Host "repo copy kept: remove_repo_copy_after_push is not yes in $setf"; exit 0 }
-  try {
-    $state = Get-Content -LiteralPath (Join-Path $outd 'status.json') -Raw | ConvertFrom-Json
-    if ($dry -eq '1' -or $state.status -ne 'checked_push' -or $state.commit -notmatch '^[0-9a-f]{40,64}$') {
-      throw 'this run did not end in a checked push'
-    }
-    $repo = [IO.Path]::GetFullPath($repo)
-    $rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
-    if (-not $repo.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase) -or
-        -not (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container) -or
-        -not (Test-Path -LiteralPath (Join-Path $outd 'result.txt') -PathType Leaf)) {
-      throw 'the repo and result could not be verified under the workhorse root'
-    }
-    for ($dir = Get-Item -LiteralPath $repo -Force; $dir; $dir = $dir.Parent) {
-      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'checkout path contains a link' }
-    }
-    if (@(Get-ChildItem -LiteralPath $repo -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1).Count) {
-      throw 'checkout contains a link'
-    }
-    $top = Git-One -C $repo rev-parse --show-toplevel
-    if ($gx -ne 0 -or [IO.Path]::GetFullPath($top) -ne $repo) { throw 'checkout root could not be verified' }
-    $worktrees = @(Git-Lines -C $repo worktree list --porcelain | Where-Object { $_ -like 'worktree *' })
-    if ($gx -ne 0 -or $worktrees.Count -ne 1) { throw 'checkout may be shared with another worktree' }
-    # Check refs on the remote itself. Local tracking refs can be stale, and reflogs can hold work without a branch.
-    $refs = @(Git-Lines -C $repo ls-remote --refs origin)
-    if ($gx -ne 0 -or $refs -cnotcontains "$($state.commit)`trefs/heads/$($state.branch)") {
-      throw 'delivery branch could not be verified at the pushed commit'
-    }
-    $exclude = @($refs | ForEach-Object { if ($_ -match '^([0-9a-f]{40,64})\trefs/') { '^' + $Matches[1] } })
-    $local = @($exclude | & git -C $repo rev-list --all --reflog HEAD --max-count=1 --ignore-missing --stdin 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $local.Count) { throw 'checkout may contain local-only history' }
-    $head = Git-One -C $repo rev-parse HEAD
-    if ($gx -ne 0 -or $head -cne $state.commit) { throw 'checkout HEAD differs from the checked push' }
-    $flags = @(Git-Lines -C $repo ls-files -v)
-    if ($gx -ne 0 -or @($flags | Where-Object { $_ -cmatch '^[a-zS] ' }).Count) { throw 'index may hide tracked edits' }
-    $status = @(Git-Lines -C $repo status --porcelain=v1 --untracked-files=all --ignored --ignore-submodules=none)
-    if ($gx -ne 0 -or $status.Count) { throw 'checkout may contain tracked edits, untracked files or ignored files' }
-  } catch {
-    Write-Host "repo copy kept: $($_.Exception.Message)"
-    exit 0
+elseif ($mode -eq 'disk') {
+  $run = $args[1]; $repo = $args[2]
+  foreach ($entry in @(@{ label = 'run folder'; path = $run }, @{ label = 'shared checkout'; path = $repo })) {
+    try {
+      $bytes = 0L
+      if (Test-Path -LiteralPath $entry.path) {
+        $bytes = (Get-ChildItem -LiteralPath $entry.path -Recurse -Force -File | Measure-Object -Property Length -Sum).Sum
+      }
+      Write-Host ('disk: {0} {1} logical bytes ({2:N2} GiB) at {3}' -f $entry.label, [long]$bytes, ($bytes / 1GB), (Relative-ToVoidswornTest $entry.path))
+    } catch { Write-Host "disk: could not measure $($entry.label) at $(Relative-ToVoidswornTest $entry.path): $($_.Exception.Message)" }
   }
-  $pauseFlag = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\gpu_go.txt'
-  if (Test-Path -LiteralPath $pauseFlag) {
-    try { $paused = (Get-Content -LiteralPath $pauseFlag -TotalCount 1 -ErrorAction Stop) -match '^GPU not cleared: paused by the Board\b' }
-    catch { Write-Host 'repo copy kept: could not read the PC pause flag'; exit 0 }
-    if ($paused) { Write-Host 'repo copy kept during the PC pause'; exit 0 }
-  }
-  Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
-  if (Test-Path -LiteralPath $repo) { Write-Host ('repo copy only partly removed: {0:N2} GB left in {1}' -f ((SizeOf $repo) / 1GB), $repo) }
-  else { Write-Host ('repo copy removed after the checked push (Ryan''s setting): {0}, {1:N2} GB freed; out\ kept' -f $repo, ($rs / 1GB)) }
   exit 0
 }
-else { Write-Host 'usage: work_issue.ps1 prep|balance|keycheck|lasttext|stats|msg|guard|commit|confirm|tidy ...'; exit 2 }
+else { Write-Host 'usage: work_issue.ps1 prep|balance|keycheck|lasttext|stats|msg|guard|commit|confirm|disk ...'; exit 2 }

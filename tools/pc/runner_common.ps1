@@ -1,14 +1,19 @@
 # Shared PC runner steps (issue 687; issue 722 adds space, hashwrite, hashcheck and model). PowerShell 5.1.
 # No model calls except preflight.
 # init <out> <branch>; wait <out>; checkout <repo> <out> <branch> <sparse>;
+# look-bench-checkout <pins file>: prepare LB_HOME's tool and write the two exact game pins.
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
-# scratch <out>: create and record the run's private TEMP directory.
+# scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo].
+# push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
 #   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
-# hashcheck <out> <tools dir> <hash file>: warn in result.txt when the running copies differ (warn, never stop).
-#   Test knob: PC_TEST_HASHES.
+# hashcheck <out> <tools dir> <hash file> [strict|strict-runner]: warn in result.txt when the running copies differ. With strict
+#   (issue 1194), a differing or missing watchdog, slot or step helper file (tmo.bat, run_timeout.ps1, gpu_slots.js,
+#   job_wrap.bat) stops the job with exit 14. Test knob: PC_TEST_HASHES.
+# preflight-tools <out> <list> (issue 1194): find each named tool (godot, blender, ffmpeg, node, pil) before a job clones
+#   or claims the GPU. Writes <out>\preflight.txt and <out>\tools.cmd (set JW_GODOT=... lines); exit 2 on a missing tool.
 # model <out> <resolved> <default>: stamp the resolved model into status.json and result.txt, and warn when it
 #   differs from the arm default, whatever the provider.
 # base <repo> <out> <issue body file>: parse the optional Base line, fetch and commit its merge before the agent.
@@ -21,7 +26,10 @@ function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
     'checked_push' { return 'non-partial push confirmed and runner checks passed' }
-    'unverified' { return 'dry/test push or checks did not pass; chain stays stopped' }
+    'unverified' {
+      if ($reason -eq 'non-partial push confirmed but local checks did not pass') { return 'non-partial push confirmed but local checks did not pass' }
+      return 'dry/test push or checks did not pass; chain stays stopped'
+    }
     'no_changes' { return 'no changes pushed' }
     'partial' {
       switch -Exact ($reason) {
@@ -55,12 +63,28 @@ function Public-RunnerText($status, $reason, $code, $folder) {
     }
   }
 }
+# Issue 1739: what a removal would really free (hard links, other accounts' folders). Optional, so a lone copy of this
+# file (a test fixture, hashwrite) still runs; without it sizes count every listed byte, as before.
+$diskSpaceHelpers = Join-Path $PSScriptRoot 'disk_space.ps1'
+if (Test-Path -LiteralPath $diskSpaceHelpers) { . $diskSpaceHelpers }
+function Set-PCGitNonInteractive {
+  $env:GIT_TERMINAL_PROMPT = '0'
+  $env:GCM_INTERACTIVE = 'never'
+  $env:GIT_ASKPASS = ''
+  $env:SSH_ASKPASS = ''
+  $env:SSH_ASKPASS_REQUIRE = 'never'
+}
+function PCGitNetworkOptions {
+  '-c','credential.interactive=false','-c','core.askPass=','-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60'
+}
 if ($args[0] -eq 'publication-library') { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
 $utf8 = New-Object Text.UTF8Encoding($false)
 $test = $env:PC_RUNNER_TEST -eq '1'
 $scratchOwnerFile = '.voidsworn-run-owner'
+$scratchFailedFile = '.voidsworn-run-failed'
+$fixedBlockPattern = '(?im)^[ \t]*Owner:[^\r\n]*(?:\r?\n(?![ \t]*(?:\r?$|`{3,}|~{3,}))[^\r\n]+)*'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 function Put($path, $value) { [IO.File]::WriteAllText($path, [string]$value, $utf8) }
 function Read($path) { if (Test-Path -LiteralPath $path) { return [IO.File]::ReadAllText($path).Trim() }; return '' }
@@ -71,12 +95,13 @@ function Log($line) {
   try { Add-Content -LiteralPath (Join-Path $script:out 'result.txt') -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
   Write-Host $line
 }
-function State($status, $reason) {
+function State($status, $reason, $confirmed = '') {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
   $s.status = $status; $s.reason = $reason
   $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
   $s.commit = Read (Join-Path $script:out 'run_commit.txt')
+  $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
   Save-State $s
 }
 function Save-State($s) {
@@ -94,15 +119,29 @@ function Git([string[]]$words) {
   if ($test -and $env:PC_TEST_GIT) { $exe = $env:PC_TEST_GIT }
   $lines = @(& $exe @words 2>&1); $script:gitExit = $LASTEXITCODE
   $ErrorActionPreference = $ea
-  # Writing the log must never fail the job (Nov 16: four starts died when another process briefly held git_log.txt,
-  # 'The process cannot access the file because it is being used by another process'). One append, retried, never thrown.
-  $gl = Join-Path $script:out 'git_log.txt'; $text = (@($lines | ForEach-Object { [string]$_ }) -join "`r`n")
-  if ($text) { for ($t = 0; $t -lt 40; $t++) { try { [IO.File]::AppendAllText($gl, $text + "`r`n", (New-Object Text.UTF8Encoding($false))); break } catch { Start-Sleep -Milliseconds 500 } } }
+  Write-GitLog $lines
   return @($lines | ForEach-Object { [string]$_ })
 }
+function Write-GitLog($lines) {
+  # Writing the log must never fail the job (Nov 16: four starts died when another process briefly held git_log.txt,
+  # 'The process cannot access the file because it is being used by another process'). One append, retried, never thrown.
+  $text = (@($lines | ForEach-Object { [string]$_ }) -join "`r`n")
+  if ($script:out -and $text) {
+    $gl = Join-Path $script:out 'git_log.txt'
+    for ($t = 0; $t -lt 40; $t++) { try { [IO.File]::AppendAllText($gl, $text + "`r`n", $utf8); break } catch { Start-Sleep -Milliseconds 500 } }
+  }
+}
+function Read-CleanupGit([string[]]$words) {
+  # Status must neither refresh the index nor start a filesystem monitor in the checkout.
+  Git (@('--no-optional-locks','-c','core.fsmonitor=false') + $words)
+}
 function Must-Git([string[]]$words) {
-  $null = Git $words
-  if ($script:gitExit -ne 0) { throw "git $($words[0]) failed (exit $script:gitExit); see git_log.txt" }
+  $lines = @(Git $words)
+  if ($script:gitExit -ne 0) {
+    if ($script:out) { throw "git $($words[0]) failed (exit $script:gitExit); see git_log.txt" }
+    $lines | ForEach-Object { Write-Host $_ }
+    throw "git $($words[0]) failed (exit $script:gitExit)"
+  }
 }
 function Retry-Git($label, [string[]]$words) {
   $delay = 120
@@ -228,75 +267,308 @@ function Warn-KeptRepos($repo) {
     } catch { Log "WARNING: kept checkout $($copy.FullName): size unavailable ($($_.Exception.Message))" }
   }
 }
-function Test-SharedShipCopy($repo, $path) {
+function Get-BuildShipLatest($build, $code) {
+  # Newest file time in the shared build's folder for one ship code, or $null when the build has no such ship.
+  if (-not $script:buildShipLatest) { $script:buildShipLatest = @{} }
+  if ($script:buildShipLatest.ContainsKey($code)) { return $script:buildShipLatest[$code] }
+  $latest = $null
+  $dir = Get-Item -LiteralPath (Join-Path $build "godot/assets/ships/$code") -Force -ErrorAction SilentlyContinue
+  if ($dir -is [IO.DirectoryInfo] -and -not ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    try {
+      foreach ($file in $dir.EnumerateFiles('*', [IO.SearchOption]::AllDirectories)) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { $latest = $null; break }
+        if (-not $latest -or $file.LastWriteTimeUtc -gt $latest) { $latest = $file.LastWriteTimeUtc }
+      }
+    } catch { $latest = $null }
+  }
+  $script:buildShipLatest[$code] = $latest
+  return $latest
+}
+function Test-SharedBuildCopy($repo, $path, $allowSuperseded = $false) {
   # Use the same default shared build as get_ship_files.bat.
   $build = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test/build'
   $local = Get-Item -LiteralPath (Join-Path $repo $path) -Force -ErrorAction SilentlyContinue
   $shared = Get-Item -LiteralPath (Join-Path $build $path) -Force -ErrorAction SilentlyContinue
+  if (-not $shared -and $allowSuperseded -and $path -match '\Agodot/assets/ships/([A-Za-z0-9_][A-Za-z0-9_-]*)/' -and
+      $local -is [IO.FileInfo] -and -not ($local.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    # Issue 1180 run 8 (Board, Nov 20): a ship file with no build twin (an old damage glb) is a candidate when the build
+    # holds the same ship code installed later. Like any superseded file it is archived and read back before removal.
+    $code = $Matches[1]
+    $root = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
+    for ($dir = $local.Directory; $dir -and $dir.FullName -ne $root; $dir = $dir.Parent) {
+      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $installed = Get-BuildShipLatest $build $code
+    $floor = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc); $ceiling = [DateTime]::UtcNow.AddMinutes(5)
+    $copyTime = $local.LastWriteTimeUtc
+    $detail = "copy $($copyTime.ToString('o')), $($local.Length) bytes; no build twin; ship $code installed $(if ($installed) { $installed.ToString('o') } else { 'never' })"
+    if (-not $installed) { return $false }
+    if ($copyTime -lt $floor -or $copyTime -gt $ceiling -or $installed -gt $ceiling) { Log "shared copy time not trusted, kept: $path ($detail)"; return $false }
+    if ($copyTime -ge $installed) { Log "copy is not older than the shared build, kept: $path ($detail)"; return $false }
+    Log "superseded by the shared build: $path ($detail)"
+    $script:cleanupSuperseded += ,$path
+    return $true
+  }
+  if (-not $shared -and $allowSuperseded -and $path -match '\Agodot/gen/' -and
+      $local -is [IO.FileInfo] -and -not ($local.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    # Issue 1180 (Board, Nov 20, R8 dry run 2): a generated file with no build twin (an old gen/damage scene) is a
+    # candidate when the build's gen was regenerated later: gen/manifest.json is written on every regeneration, so a
+    # file the newer gen no longer has is superseded. Archived and read back before removal, like every superseded file.
+    $root = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
+    for ($dir = $local.Directory; $dir -and $dir.FullName -ne $root; $dir = $dir.Parent) {
+      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $manifest = Get-Item -LiteralPath (Join-Path $build 'godot/gen/manifest.json') -Force -ErrorAction SilentlyContinue
+    if ($manifest -isnot [IO.FileInfo] -or ($manifest.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $floor = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc); $ceiling = [DateTime]::UtcNow.AddMinutes(5)
+    $copyTime = $local.LastWriteTimeUtc; $genTime = $manifest.LastWriteTimeUtc
+    $detail = "copy $($copyTime.ToString('o')), $($local.Length) bytes; no build twin; build gen regenerated $($genTime.ToString('o'))"
+    if ($copyTime -lt $floor -or $copyTime -gt $ceiling -or $genTime -lt $floor -or $genTime -gt $ceiling) { Log "shared copy time not trusted, kept: $path ($detail)"; return $false }
+    if ($copyTime -ge $genTime) { Log "copy is not older than the shared build, kept: $path ($detail)"; return $false }
+    Log "superseded by the shared build: $path ($detail)"
+    $script:cleanupSuperseded += ,$path
+    return $true
+  }
   foreach ($file in @($local, $shared)) {
     if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
   }
-  if ($local.Length -ne $shared.Length) { return $false }
   # Git can list the contents of a junction as ignored files. Keep checkouts that contain a linked ship directory.
   $root = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
   for ($dir = $local.Directory; $dir -and $dir.FullName -ne $root; $dir = $dir.Parent) {
     if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
   }
-  return (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash -eq
-         (Get-FileHash -LiteralPath $shared.FullName -Algorithm SHA256).Hash
+  if ($local.Length -eq $shared.Length -and (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash -eq
+      (Get-FileHash -LiteralPath $shared.FullName -Algorithm SHA256).Hash) { return $true }
+  if (-not $allowSuperseded) { return $false }
+  # Removal only, never reuse (issue 1180 run 7, Board Nov 20): a differing copy is superseded when the shared build holds
+  # the same file written strictly later. Robocopy and checkout can reset times, so a missing (before 2000) or future time
+  # keeps the copy, and every call logs both times and sizes.
+  $copyTime = $local.LastWriteTimeUtc; $buildTime = $shared.LastWriteTimeUtc
+  $floor = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc); $ceiling = [DateTime]::UtcNow.AddMinutes(5)
+  $detail = "copy $($copyTime.ToString('o')), $($local.Length) bytes; build $($buildTime.ToString('o')), $($shared.Length) bytes"
+  if ($copyTime -lt $floor -or $copyTime -gt $ceiling -or $buildTime -lt $floor -or $buildTime -gt $ceiling) {
+    Log "shared copy time not trusted, kept: $path ($detail)"; return $false
+  }
+  if ($copyTime -ge $buildTime) { Log "copy is not older than the shared build, kept: $path ($detail)"; return $false }
+  Log "superseded by the shared build: $path ($detail)"
+  # Times only nominate a candidate (Artoo, PR 1260): the caller archives these bytes and reads them back before removal.
+  $script:cleanupSuperseded += ,$path
+  return $true
 }
-function Reuse-Caches($repo) {
-  $status = @(Git @('-C',$repo,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
-  if ($gitExit -ne 0) { throw 'working tree status not verified' }
+function Get-RepoCleanupStatus($repo) {
+  $status = @(Read-CleanupGit @('-C',$repo,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
+  if ($gitExit -ne 0) {
+    $detail = $status | Select-Object -First 1
+    throw "working tree status not verified (Git exit ${gitExit}: $detail)"
+  }
+  return $status
+}
+function Reuse-Caches($repo, $status = @(Get-RepoCleanupStatus $repo), $allowWork = $false, $forRemoval = $false) {
   foreach ($line in $status) {
-    if ($line -match '^!! (godot/\.godot/.*|godot/[^"\r\n]+\.import|([^"\r\n]*/)?__pycache__/[^"\r\n]+|[^"\r\n]+\.pyc)$') {
-      $line.Substring(3)
-      continue
-    }
-    # Ignored parity outputs and UIDs are rebuildable files. Git can also list a nested repo with a trailing slash.
-    if ($line -match '^!! ("?)(godot/(?:(?:campaign|rules)/test/(?:golden|out)/[^"\\:\r\n]+|campaign/test/parity_campaign_log\.txt|rules/test/parity_log\.txt|[^"\\:\r\n]+\.uid))(?<!/)\1$') {
+    # These installer leftovers can be untracked or ignored, depending on the checkout's ignore rules.
+    # PR 2077 ignores flat ships manifest backups (manifest.json.bak_<stamp>) beside the older manifest.bak_* folders.
+    if ($line -match '^(?:!!|\?\?) ("?)(godot/(?:\.stage7-replaced-[^/"\\:\r\n]+|assets/ships/manifest\.bak_[^/"\\:\r\n]+)/[^"\\:\r\n]+)(?<!/)\1$' -and
+        (Test-Path -LiteralPath (Join-Path $repo $Matches[2]) -PathType Leaf)) {
       $Matches[2]
       continue
     }
-    # Git can quote paths with spaces. Leave paths with escapes or unknown status alone.
-    if ($line -match '^!! ("?)(godot/assets/ships/[^"\\:\r\n]+)\1$') {
+    # Issue 2091: a flat manifest backup is unique, so reuse may leave it in place but the janitor must keep its checkout.
+    if (-not $forRemoval -and
+        $line -match '^(?:!!|\?\?) ("?)(godot/assets/ships/manifest\.json\.bak_[^/"\\:\r\n]+)(?<!/)\1$' -and
+        (Test-Path -LiteralPath (Join-Path $repo $Matches[2]) -PathType Leaf)) {
+      $Matches[2]
+      continue
+    }
+    # All of gen must match the build, even files with a generally rebuildable extension.
+    $inGen = $line -match '^!! "?godot/gen/'
+    # Match ignored files only. A nested repository can show up as an ignored directory with a trailing slash.
+    if (-not $inGen -and $line -match '^!! (godot/(?:\.godot/[^"\\:\r\n]+|[^"\\:\r\n]+\.import)|(?:[^"\\:\r\n]*/)?__pycache__/[^"\\:\r\n]+|[^"\\:\r\n]+\.pyc)(?<!/)$') {
+      $Matches[1]
+      continue
+    }
+    # parity_campaign.bat writes the campaign golden JSONL files and the parity log.
+    if (-not $inGen -and $line -match '^!! ("?)(godot/(?:[^"\\:\r\n]+\.uid|(?:campaign|rules)/test/out/[^"\\:\r\n]+|campaign/test/(?:golden/[^/"\\:\r\n]+\.jsonl|parity_campaign_log\.txt)|rules/test/(?:golden/[^"\\:\r\n]+|parity_log\.txt))|\.onboarding_checks/[^"\\:\r\n]+)(?<!/)\1$') {
+      $Matches[2]
+      continue
+    }
+    if ($line -match '^!! ("?)(godot/(?:gen|assets/ships)/[^"\\:\r\n]+)(?<!/)\1$') {
       $path = $Matches[2]
-      if (-not (Test-SharedShipCopy $repo $path)) { throw "working tree needs keeping: $line (shared ship copy could not be verified)" }
+      if (-not (Test-SharedBuildCopy $repo $path $forRemoval)) {
+        $kind = if ($inGen) { 'generated' } else { 'ship' }
+        throw "working tree needs keeping: $line (shared $kind copy could not be verified)"
+      }
       $path
       continue
     }
+    if ($allowWork -and -not $line.StartsWith('!! ')) { continue }
     throw "working tree needs keeping: $line"
   }
 }
-function Get-RebuildableRepoFiles($repo, $mirror, $sparse) {
-  if ((Get-Item -LiteralPath $repo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'checkout is a linked path' }
-  if (-not (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container)) { throw 'not a standalone checkout' }
-  $top = @(Git @('-C',$repo,'rev-parse','--show-toplevel'))
-  if ($gitExit -ne 0 -or [IO.Path]::GetFullPath($top[0]) -ne [IO.Path]::GetFullPath($repo)) { throw 'checkout root not verified' }
-  # Changing sparse patterns can discard ignored files. Preserve these checkouts instead.
-  $oldSparse = @(Git @('-C',$repo,'config','--bool','core.sparseCheckout'))
-  if ($gitExit -notin @(0,1)) { throw 'sparse checkout setting not verified' }
-  if ($sparse -or ($oldSparse.Count -and $oldSparse[0] -eq 'true')) { throw 'sparse checkout needs keeping' }
-  $shallow = @(Git @('-C',$repo,'rev-parse','--is-shallow-repository'))
-  if ($gitExit -ne 0 -or $shallow[0] -ne 'false') { throw 'complete local history not verified' }
-  $flags = @(Git @('-C',$repo,'ls-files','-v'))
-  if ($gitExit -ne 0 -or @($flags | Where-Object { $_ -cmatch '^[a-zS] ' }).Count) { throw 'index may hide tracked edits' }
-  $caches = @(Reuse-Caches $repo)
-  $local = @(Git @('-C',$repo,'rev-list','--all','--reflog','HEAD'))
-  if ($gitExit -ne 0 -or -not $local.Count) { throw 'local history not verified' }
-  $remote = @(Git @('--git-dir',$mirror,'rev-list','--all'))
-  if ($gitExit -ne 0 -or -not $remote.Count) { throw 'fetched history not verified' }
-  $pushed = New-Object 'Collections.Generic.HashSet[string]'
-  foreach ($id in $remote) { $null = $pushed.Add($id) }
-  foreach ($id in $local) { if (-not $pushed.Contains($id)) { throw "local history not in fetched mirror: $id" } }
-  return $caches
+# Issue 1186: code-only lanes leave out the big picture folders unless the issue's Brief or Deliver to line names a path
+# inside one. The profile is '/*' then '!/<dir>/' for each left-out folder, in this order, so the runner can recognise it.
+$codeCheckoutDirs = @('docs/shots','docs/ship_pipeline/build_sheets','contrib/muse/design','hulls_hi','rocks_hi')
+function Code-CheckoutExclusions($body) {
+  $fields = [regex]::Matches($body, '(?im)^[ \t]*(?:Brief|Deliver to):([^\r\n]*)') |
+    ForEach-Object { $_.Groups[1].Value.Replace('\', '/') }
+  foreach ($dir in $codeCheckoutDirs) {
+    $path = [regex]::Escape($dir)
+    if (-not ($fields -match "(?i)(?<![\w./-])(?:\./)?$path(?=/|[^\w.-]|$)")) { $dir }
+  }
 }
-function Can-ReuseRepo($repo, $mirror, $sparse) {
+function Code-CheckoutPatterns($excluded) {
+  if (-not @($excluded).Count) { return @() }
+  return @('/*') + @($excluded | ForEach-Object { "!/$_/" })
+}
+function Get-ManagedSparseExclusions($repo) {
+  # Returns the left-out folders of a runner-managed sparse profile, nothing for a full checkout, and throws otherwise.
+  $oldSparse = @(Read-CleanupGit @('-C',$repo,'config','--bool','core.sparseCheckout'))
+  if ($gitExit -notin @(0,1)) { throw 'sparse checkout setting not verified' }
+  if (-not ($oldSparse -contains 'true')) { return @() }
+  $cone = @(Read-CleanupGit @('-C',$repo,'config','--bool','core.sparseCheckoutCone'))
+  if ($gitExit -ne 0 -or $cone.Count -ne 1 -or $cone[0] -ne 'false') { throw 'sparse checkout profile is not runner-managed' }
+  $patternFile = Get-Item -LiteralPath (Join-Path $repo '.git/info/sparse-checkout') -Force -ErrorAction SilentlyContinue
+  if (-not $patternFile -or $patternFile -isnot [IO.FileInfo] -or ($patternFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'sparse checkout patterns are missing or linked'
+  }
+  $lines = @([IO.File]::ReadAllLines($patternFile.FullName) | Where-Object { $_ -ne '' })
+  $excluded = @($codeCheckoutDirs | Where-Object { $lines -ccontains "!/$_/" })
+  if (-not $excluded.Count -or (($lines -join "`n") -cne ((Code-CheckoutPatterns $excluded) -join "`n"))) {
+    throw 'sparse checkout profile is not runner-managed'
+  }
+  return $excluded
+}
+function Assert-NoHiddenSparseEdits($repo, $excluded, $flags) {
+  # Skip-worktree entries hide edits from git status. Allow them only inside the left-out folders, and only while no
+  # such file is on disk: a file that is there could hold an edit that status cannot see.
+  $skipped = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($line in $flags) {
+    if ($line -cmatch '^[a-z] ') { throw 'index may hide tracked edits' }
+    if ($line -cnotmatch '^S ') { continue }
+    $path = $line.Substring(2)
+    if (-not @($excluded | Where-Object { $path.StartsWith("$_/", [StringComparison]::Ordinal) }).Count) { throw 'index may hide tracked edits' }
+    $null = $skipped.Add($path)
+  }
+  foreach ($dir in $excluded) {
+    $full = Join-Path $repo $dir
+    if (-not (Test-Path -LiteralPath $full)) { continue }
+    foreach ($file in [IO.Directory]::EnumerateFiles($full, '*', [IO.SearchOption]::AllDirectories)) {
+      $relative = $file.Substring($repo.TrimEnd('\','/').Length + 1).Replace('\', '/')
+      if ($skipped.Contains($relative)) { throw "index may hide tracked edits: $relative is on disk in a left-out folder" }
+    }
+  }
+}
+function Assert-SparseProfileChangeSafe($repo, $excluded, $patterns) {
+  # The new profile must be one the runner writes: none, or '/*' then the left-out folders in the fixed order.
+  $wanted = @($codeCheckoutDirs | Where-Object { @($patterns) -ccontains "!/$_/" })
+  if ((@($patterns) -join "`n") -cne ((Code-CheckoutPatterns $wanted) -join "`n")) { throw 'sparse checkout profile differs and the new one is not runner-managed' }
+  foreach ($dir in @($wanted | Where-Object { @($excluded) -notcontains $_ })) {
+    $full = Join-Path $repo $dir
+    if (-not (Test-Path -LiteralPath $full)) { continue }
+    $item = Get-Item -LiteralPath $full -Force
+    if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "sparse checkout profile differs and $dir is not a plain folder" }
+    $tracked = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($path in @(Read-CleanupGit @('-C',$repo,'-c','core.quotePath=false','ls-files','--',"$dir/"))) { $null = $tracked.Add($path) }
+    if ($gitExit -ne 0) { throw "sparse checkout profile differs and the tracked files in $dir were not verified" }
+    foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($full, '*', [IO.SearchOption]::AllDirectories)) {
+      $relative = $entry.Substring($repo.TrimEnd('\','/').Length + 1).Replace('\', '/')
+      $info = Get-Item -LiteralPath $entry -Force
+      if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "sparse checkout profile differs and $relative is a link" }
+      if ($info -is [IO.DirectoryInfo]) { continue }
+      if (-not $tracked.Contains($relative)) { throw "sparse checkout profile differs and $relative is not tracked, so leaving $dir out could lose it" }
+    }
+  }
+}
+function Set-RunnerSparseProfile($repo, $patterns) {
+  # Applies a profile Assert-SparseProfileChangeSafe accepted, then proves the checkout carries it.
+  if (-not @($patterns).Count) {
+    Must-Git @('-C',$repo,'sparse-checkout','disable')
+  } else {
+    # --worktree: git sparse-checkout disable (an agent can run it) writes these to config.worktree, which wins over
+    # .git/config; without that extension --worktree is plain --local.
+    Must-Git @('-C',$repo,'config','--worktree','core.sparseCheckout','true')
+    Must-Git @('-C',$repo,'config','--worktree','core.sparseCheckoutCone','false')
+    $null = [IO.Directory]::CreateDirectory((Join-Path $repo '.git/info'))
+    Put (Join-Path $repo '.git/info/sparse-checkout') ((@($patterns) -join "`n") + "`n")
+    Must-Git @('-C',$repo,'sparse-checkout','reapply')
+  }
+  $now = @(Get-ManagedSparseExclusions $repo)
+  if (((Code-CheckoutPatterns $now) -join "`n") -cne (@($patterns) -join "`n")) { throw 'sparse checkout profile change did not apply; checkout kept as is' }
+}
+function Get-RepoCleanupState($repo, $mirror, $patterns = @(), $allowWork = $false, $forRemoval = $false) {
+  if ((Get-Item -LiteralPath $repo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'checkout is a linked path' }
+  $gitDir = Join-Path $repo '.git'
+  if (-not (Test-Path -LiteralPath $gitDir -PathType Container)) { throw 'not a standalone checkout' }
+  Assert-PlainDirectory (Get-Item -LiteralPath $gitDir -Force)
+  Assert-NoGitLocalState $repo
+  Assert-NoLiveWorktree $repo
+  $top = @(Read-CleanupGit @('-C',$repo,'rev-parse','--show-toplevel'))
+  if ($gitExit -ne 0) { throw "checkout root not verified (Git exit ${gitExit}: $($top[0]))" }
+  if ([IO.Path]::GetFullPath($top[0]) -ne [IO.Path]::GetFullPath($repo)) { throw 'checkout root not verified' }
+  # Removal accepts any runner-managed profile (issue 1186); any other sparse checkout is kept.
+  # Issue 1739: the profile is per issue (a Brief or Deliver to line can opt a folder back in), and an agent can turn
+  # sparse off, so refusing every change kept a ~28 GB copy per run on lane D. A runner-managed (or full) checkout now
+  # takes the new profile in place when that cannot lose a byte: a folder it newly leaves out must hold only tracked
+  # files (clean, checked by the status below), never an untracked or ignored one. Anything else is still kept.
+  $excluded = @(Get-ManagedSparseExclusions $repo)
+  $profileChange = $false
+  if (-not $forRemoval -and ((@($patterns) -join "`n") -cne ((Code-CheckoutPatterns $excluded) -join "`n"))) {
+    Assert-SparseProfileChangeSafe $repo $excluded $patterns
+    $profileChange = $true
+  }
+  $shallow = @(Read-CleanupGit @('-C',$repo,'rev-parse','--is-shallow-repository'))
+  # Reuse needs full history. Removal only needs every local commit in the mirror, checked below, so a shallow helper
+  # clone qualifies (issue 1180 run 8).
+  if ($gitExit -ne 0 -or ($shallow[0] -ne 'false' -and -not ($forRemoval -and $shallow[0] -eq 'true'))) { throw 'complete local history not verified' }
+  $flags = @(Read-CleanupGit @('-C',$repo,'-c','core.quotePath=false','ls-files','-v'))
+  if ($gitExit -ne 0) { throw 'index flags not verified' }
+  Assert-NoHiddenSparseEdits $repo $excluded $flags
+  $status = @(Get-RepoCleanupStatus $repo)
+  $script:cleanupSuperseded = @()
+  $caches = @(Reuse-Caches $repo $status $allowWork $forRemoval)
+  $superseded = @($script:cleanupSuperseded)
+  $local = @(Read-CleanupGit @('-C',$repo,'rev-list','--parents','--all','--reflog','HEAD'))
+  if ($gitExit -ne 0 -or -not $local.Count) { throw 'local history not verified' }
+  # A janitor dry run reuses the mirror's commit list within the run (issue 1396: a dry run over every job checkout took hours),
+  # but only while the mirror's refs are exactly as they were when it was read: a fetch or prune in between (the relay
+  # sweep's child, another runner) moves or drops refs, and then the list is read again (Artoo on PR 1592).
+  $refSnapshot = $null
+  if ($script:cacheMirrorCommits) {
+    $refLines = @(Read-CleanupGit @('--git-dir',$mirror,'for-each-ref','--format=%(objectname) %(refname)'))
+    if ($gitExit -ne 0) { throw 'mirror refs not verified' }
+    # HEAD too: rev-list --all walks it, and a detached mirror HEAD can be the only thing holding a commit.
+    $mirrorHead = @(Read-CleanupGit @('--git-dir',$mirror,'rev-parse','--verify','-q','HEAD'))
+    $refSnapshot = ($refLines -join "`n") + "`nHEAD " + ($mirrorHead -join ' ')
+  }
+  if ($refSnapshot -and $script:mirrorCommitCache -and $script:mirrorCommitCache.Mirror -eq $mirror -and
+      $script:mirrorCommitCache.Refs -ceq $refSnapshot) {
+    $pushed = $script:mirrorCommitCache.Set
+  } else {
+    $remote = @(Read-CleanupGit @('--git-dir',$mirror,'rev-list','--all'))
+    if ($gitExit -ne 0 -or -not $remote.Count) { throw 'fetched history not verified' }
+    $pushed = New-Object 'Collections.Generic.HashSet[string]'
+    foreach ($id in $remote) { $null = $pushed.Add($id) }
+    if ($refSnapshot) { $script:mirrorCommitCache = @{ Mirror = $mirror; Refs = $refSnapshot; Set = $pushed } }
+  }
+  $onlyLocal = foreach ($line in $local) {
+    $id = ($line -split ' ', 2)[0]
+    if ($pushed.Contains($id)) { continue }
+    if (-not $allowWork) { throw "local history not in fetched mirror: $id" }
+    $line
+  }
+  return [pscustomobject]@{ Caches = $caches; Status = $status; Local = @($onlyLocal); MirrorCommits = $pushed; Superseded = $superseded; ProfileChange = $profileChange }
+}
+function Get-RebuildableRepoFiles($repo, $mirror, $patterns = @()) {
+  $state = Get-RepoCleanupState $repo $mirror $patterns
+  $script:reuseProfileChange = [bool]$state.ProfileChange
+  return $state.Caches
+}
+function Can-ReuseRepo($repo, $mirror, $patterns) {
+  $script:reuseProfileChange = $false
   if (-not (Test-Path -LiteralPath $repo)) { return $false }
   try {
-    $caches = @(Get-RebuildableRepoFiles $repo $mirror $sparse)
+    $caches = @(Get-RebuildableRepoFiles $repo $mirror $patterns)
     # Keep the whole checkout when an ignored file obstructs the incoming tree.
-    $paths = @(Git @('--git-dir',$mirror,'-c','core.quotePath=false','ls-tree','-r','--name-only','refs/heads/main'))
+    $paths = @(Read-CleanupGit @('--git-dir',$mirror,'-c','core.quotePath=false','ls-tree','-r','--name-only','refs/heads/main'))
     if ($gitExit -ne 0) { throw 'incoming paths not verified' }
     $files = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $dirs = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -315,13 +587,21 @@ function Can-ReuseRepo($repo, $mirror, $sparse) {
     return $true
   } catch { Log "checkout needs keeping: $($_.Exception.Message)"; return $false }
 }
-function Repo-Mirror {
+function Repo-Mirror($lane = '') {
   if ($test) { return $env:PC_TEST_MIRROR }
-  Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\repo-mirror.git'
+  $name = switch ($lane) {
+    'board_e' { 'repo-mirror-e.git' }
+    'board_f' { 'repo-mirror-f.git' }
+    default { 'repo-mirror.git' }
+  }
+  Join-Path (Join-Path $env:USERPROFILE 'Downloads\voidsworn_test') $name
 }
-function Cleanup-Paused {
-  if (-not $env:USERPROFILE) { return $false }
-  $flag = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\gpu_go.txt'
+function Cleanup-Paused($pcRoot = '') {
+  if (-not $pcRoot) {
+    if (-not $env:USERPROFILE) { return $false }
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+  }
+  $flag = Join-Path $pcRoot 'gpu_go.txt'
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
 }
@@ -331,6 +611,70 @@ function Assert-PlainDirectory($directory) {
       throw "directory is missing or linked: $($dir.FullName)"
     }
   }
+}
+function Get-PcStorageMirrors($root) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
+  foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
+      'repo-mirror-e.git','repo-mirror-f.git','relay-mirror.git')) {
+    $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
+    if (-not $dir) { continue }
+    try {
+      Assert-PlainDirectory $dir
+      $head = Get-Item -LiteralPath (Join-Path $dir.FullName 'HEAD') -Force -ErrorAction SilentlyContinue
+      if ($head -is [IO.FileInfo] -and -not ($head.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $dir.FullName }
+    } catch { Write-Warning "mirror upkeep skipped $name : $($_.Exception.Message)" }
+  }
+}
+function Get-MirrorGcArgs($gitDir) {
+  @('--git-dir',$gitDir,'-c','gc.autoDetach=false','-c','gc.reflogExpire=never','-c','gc.reflogExpireUnreachable=never',
+    'gc','--prune=2.weeks.ago')
+}
+function Test-PathInsideRepo($path, $repo) {
+  $separator = [IO.Path]::DirectorySeparatorChar
+  $comparison = if ($separator -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  $path = [IO.Path]::GetFullPath($path).TrimEnd($separator)
+  $root = [IO.Path]::GetFullPath($repo).TrimEnd($separator)
+  return $path.Equals($root, $comparison) -or $path.StartsWith($root + $separator, $comparison)
+}
+function Write-RunProfileRedirects($repo, $scratch) {
+  # Resolve relative settings from the agent's starting directory, even if the cache does not exist yet.
+  Push-Location -LiteralPath $repo
+  try {
+    $redirects = foreach ($name in @('LOCALAPPDATA', 'PSModuleAnalysisCachePath')) {
+      $value = [Environment]::GetEnvironmentVariable($name)
+      if (-not [string]::IsNullOrWhiteSpace($value)) {
+        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
+        if (-not (Test-PathInsideRepo $path $repo)) { continue }
+      }
+      if ($name -eq 'LOCALAPPDATA') {
+        $path = [IO.Directory]::CreateDirectory((Join-Path $scratch 'LocalAppData')).FullName
+      } else {
+        $path = Join-Path $scratch 'ModuleAnalysisCache'
+      }
+      "$name=$path"
+    }
+  } finally { Pop-Location }
+  Put (Join-Path $out 'profile_env.txt') ((@($redirects) + '') -join "`r`n")
+  if ($redirects) { Log "run profile cache: $($redirects -join ', ')" }
+  else { Log 'run profile cache: kept inherited paths' }
+}
+function Add-ProfileCacheExclude($repo) {
+  Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $repo '.git') -Force)
+  $info = [IO.Directory]::CreateDirectory((Join-Path $repo '.git/info'))
+  Assert-PlainDirectory $info
+  $path = Join-Path $info.FullName 'exclude'
+  $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  $content = ''
+  if ($file) {
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Git exclude is not a plain file: $path"
+    }
+    $content = [IO.File]::ReadAllText($path)
+    if ($content -cmatch '(?m)^/Microsoft/\r?$') { return }
+  }
+  $newline = if ($content.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $prefix = if ($content -and -not $content.EndsWith("`n")) { $newline } else { '' }
+  [IO.File]::AppendAllText($path, "$prefix/Microsoft/$newline", $utf8)
 }
 function Assert-NoLinkedChildren($directory) {
   $pending = New-Object 'Collections.Generic.Stack[string]'
@@ -342,64 +686,576 @@ function Assert-NoLinkedChildren($directory) {
     }
   }
 }
-function Remove-OwnedScratch($record) {
+function Read-ScratchOwner($directory) {
+  $owner = Get-Item -LiteralPath (Join-Path $directory $scratchOwnerFile) -Force -ErrorAction SilentlyContinue
+  if (-not $owner) { throw 'ownership token file is missing' }
+  if ($owner -isnot [IO.FileInfo] -or ($owner.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $owner.Length -ne 32) {
+    throw 'ownership token file changed'
+  }
+  $token = [IO.File]::ReadAllText($owner.FullName)
+  if ($token -cnotmatch '\A[0-9a-f]{32}\z') { throw 'ownership token file changed' }
+  return $token
+}
+function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
+  $temp = [IO.Path]::GetFullPath($scratchRoot).TrimEnd('\','/')
+  $full = [IO.Path]::GetFullPath($record.path)
+  if ($full -ne $record.path -or $full -ne $expected -or (Split-Path -Parent $full) -ne $temp -or
+      (Split-Path -Leaf $full) -notmatch '^voidsworn-run-(?:[1-9][0-9]*-)?[0-9a-f]{32}$') {
+    throw 'recorded path does not match this run and its TEMP directory'
+  }
+  if (-not (Test-Path -LiteralPath $full)) { return }
+  $dir = Get-Item -LiteralPath $full -Force
+  Assert-PlainDirectory $dir
+  if ((Read-ScratchOwner $full) -cne $record.token) { throw 'ownership token file changed' }
+  # Linux filesystems do not always expose a stable directory birth time.
+  if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
+      [string]$dir.CreationTimeUtc.Ticks -ne $record.created) { throw 'recorded directory was replaced' }
+  return $dir
+}
+function Remove-CleanupDirectory($dir, $pcRoot = '') {
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
+  if (Cleanup-Paused $pcRoot) { throw 'PC pause is active' }
+  Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction Stop
+  if (Test-Path -LiteralPath $dir.FullName) { throw 'directory could not be fully removed' }
+}
+function Complete-RunScratch($record, $keepFailed) {
   if (-not $record) { return }
   try {
-    $temp = [IO.Path]::GetFullPath($env:PC_RUN_TEMP).TrimEnd('\','/')
-    $full = [IO.Path]::GetFullPath($record.path)
-    if ($full -ne $record.path -or $full -ne $env:PC_RUN_SCRATCH -or (Split-Path -Parent $full) -ne $temp) {
-      throw 'recorded path does not match this run and its TEMP directory'
+    $dir = Get-OwnedScratch $record $env:PC_RUN_SCRATCH
+    if (-not $dir) { return }
+    if (Get-BoardKeepReason $dir.FullName) { throw 'on the Board keep list' }
+    if (-not $keepFailed) {
+      $stats = Measure-CleanupDirectory $dir -AllowLinks
+      Remove-CleanupLinks $stats.Links
+      Assert-NoLinkedChildren $dir.FullName
+      Remove-CleanupDirectory $dir
+      Log "run scratch removed: $($dir.FullName)"
+      return
     }
-    if (-not (Test-Path -LiteralPath $full)) { return }
-    $dir = Get-Item -LiteralPath $full -Force
-    Assert-PlainDirectory $dir
-    $ownerPath = Join-Path $full $scratchOwnerFile
-    if ($record.token -cnotmatch '\A[0-9a-f]{32}\z') { throw 'ownership token was not recorded' }
-    $owner = Get-Item -LiteralPath $ownerPath -Force -ErrorAction SilentlyContinue
-    if (-not $owner) { throw 'ownership token file is missing' }
-    if ($owner -isnot [IO.FileInfo] -or ($owner.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        $owner.Length -ne 32 -or [IO.File]::ReadAllText($ownerPath) -cne $record.token) {
-      throw 'ownership token file changed'
-    }
-    # Linux filesystems do not always expose a stable directory birth time.
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
-        [string]$dir.CreationTimeUtc.Ticks -ne $record.created) { throw 'recorded directory was replaced' }
-    Assert-NoLinkedChildren $full
+    if ($dir.Name -notmatch '^voidsworn-run-([1-9][0-9]*)-[0-9a-f]{32}$') { return }
+    $issue = $Matches[1]
+    # Only the runner holding the issue across this run can replace its retry scratch.
+    if ($env:PC_RUNNER_LOCKED_ISSUE -ne $issue) { throw 'run does not hold the issue lock' }
+    $marker = Join-Path $dir.FullName $scratchFailedFile
+    if (Test-Path -LiteralPath $marker) { return }
     if (Cleanup-Paused) { throw 'PC pause is active' }
-    Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop
-    Log "run scratch removed: $full"
+    $file = [IO.File]::Open($marker, 'CreateNew', 'Write', 'None')
+    $file.Dispose()
+    Log "run scratch kept for a retry for one day: $($dir.FullName)"
+    foreach ($old in $dir.Parent.GetDirectories("voidsworn-run-$issue-*")) {
+      if ($old.FullName -eq $dir.FullName -or $old.Name -notmatch "^voidsworn-run-$issue-[0-9a-f]{32}$") { continue }
+      try {
+        Assert-PlainDirectory $old
+        if (Get-BoardKeepReason $old.FullName) { continue }
+        if (-not (Get-FailedScratchMarker $old)) { continue }
+        $null = Read-ScratchOwner $old.FullName
+        Assert-NoLinkedChildren $old.FullName
+        Remove-CleanupDirectory $old
+        Log "older failed run scratch removed: $($old.FullName)"
+      } catch { Log "older failed run scratch kept: $($old.FullName) ($($_.Exception.Message))" }
+    }
   } catch { Log "run scratch kept: $($record.path) ($($_.Exception.Message))" }
 }
-function Remove-OlderKeptRepos($repo) {
-  if (-not $repo) { return }
-  $full = [IO.Path]::GetFullPath($repo)
-  if ([IO.Path]::GetFileName($full) -ne 'repo') { throw "unexpected checkout path $full" }
-  $board = Split-Path -Parent $full
-  Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
-  $copies = @(Get-ChildItem -LiteralPath $board -Directory -Force |
-    Where-Object { $_.Name -like 'repo-kept-*' } | Sort-Object LastWriteTimeUtc, CreationTimeUtc, Name -Descending)
-  if ($copies.Count -le 1) { return }
-  $mirror = Repo-Mirror
-  Log "kept checkout retained (newest): $($copies[0].FullName)"
-  foreach ($copy in ($copies | Select-Object -Skip 1)) {
-    try {
-      $candidate = [IO.Path]::GetFullPath($copy.FullName)
-      if ((Split-Path -Parent $candidate) -ne $board) { throw 'outside the board directory' }
-      Assert-PlainDirectory (Get-Item -LiteralPath $candidate -Force)
-      Assert-NoLinkedChildren $candidate
-      $gitDir = Join-Path $candidate '.git'
-      foreach ($state in @('index.lock','MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','BISECT_START','rebase-apply','rebase-merge','sequencer','modules','worktrees')) {
-        if (Test-Path -LiteralPath (Join-Path $gitDir $state)) { throw "Git holds local state: $state" }
-      }
-      $null = Get-RebuildableRepoFiles $candidate $mirror ''
-      if (Cleanup-Paused) { throw 'PC pause is active' }
-      Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction Stop
-      Log "kept checkout removed (rebuildable): $candidate"
-    } catch { Log "kept checkout retained: $($copy.FullName) ($($_.Exception.Message))" }
+function Get-FailedScratchMarker($dir) {
+  $marker = Get-Item -LiteralPath (Join-Path $dir.FullName $scratchFailedFile) -Force -ErrorAction SilentlyContinue
+  if ($marker -and ($marker -isnot [IO.FileInfo] -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw 'retry marker is not a plain file'
   }
+  return $marker
+}
+function Measure-CleanupDirectory($directory, [switch]$checkout, [switch]$allowLinks, [switch]$allowUnreadable, [switch]$snapshot) {
+  Assert-PlainDirectory $directory
+  $bytes = 0L; $latest = $directory.LastWriteTimeUtc; $links = @(); $unreadable = @()
+  $fileLatest = [DateTime]::MinValue; $worktreeLatest = [DateTime]::MinValue
+  $entriesByPath = if ($snapshot) { ,([Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)) }
+  # Issue 1739: FreeBytes is what removing the folder would give back. A hard link shared with a file outside it frees
+  # nothing, and a folder another account owns cannot be removed by this one, so neither counts.
+  $tally = $null
+  if (Get-Command New-FreeTally -ErrorAction SilentlyContinue) {
+    $tally = New-FreeTally
+    if (Test-OtherAccountFolder $directory) { throw "owned by another account: $($directory.FullName)" }
+  }
+  $gitPrefix = (Join-Path $directory.FullName '.git') + [IO.Path]::DirectorySeparatorChar
+  $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+  $pending.Push($directory)
+  while ($pending.Count) {
+    $next = $pending.Pop()
+    # A folder another account owns (Codex sandbox scratch) cannot be listed. With -AllowUnreadable it is noted and
+    # skipped, so the rest is still sized (Board, R8 dry run: 68 TEMP rows had no size at all).
+    try { $entries = @($next.EnumerateFileSystemInfos()) }
+    catch {
+      if (-not $allowUnreadable -or $next.FullName -eq $directory.FullName) { throw }
+      $unreadable += ,$next; continue
+    }
+    $batch = New-Object 'Collections.Generic.List[object]'; $folders = New-Object 'Collections.Generic.List[object]'
+    foreach ($item in $entries) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        # Links are listed, never followed or counted (legacy selftest fixtures hold junctions to shared ships).
+        if (-not $allowLinks) { throw "linked path: $($item.FullName)" }
+        $links += ,$item
+        continue
+      }
+      if ($item.LastWriteTimeUtc -gt $latest) { $latest = $item.LastWriteTimeUtc }
+      if ($snapshot) {
+        $rel = $item.FullName.Substring($directory.FullName.Length + 1)
+        # Issue 2144 (Artoo on PR 2167): size and time alone pass a same-metadata replacement, so a file entry also
+        # carries its SHA-256. The final snapshot under the held lease then proves the bytes the relay checked.
+        # The folder's own lease (.voidsworn-run-active) is held open with no sharing while the snapshot runs, so it
+        # is never opened for hashing; its size and time still count (Artoo on PR 2294, 665b46a9).
+        $entry = if ($item -is [IO.DirectoryInfo]) { "-1 $($item.LastWriteTimeUtc.Ticks)" }
+        elseif ($rel -ceq '.voidsworn-run-active') { "$($item.Length) $($item.LastWriteTimeUtc.Ticks) lease" } else {
+          $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+          "$($item.Length) $($item.LastWriteTimeUtc.Ticks) $hash"
+        }
+        $entriesByPath.Add($rel, $entry)
+      }
+      if ($item -is [IO.DirectoryInfo]) {
+        if ($tally) { $folders.Add($item) } else { $pending.Push($item) }
+        continue
+      }
+      $bytes += $item.Length
+      if ($tally) { $batch.Add($item) }
+      if ($item.LastWriteTimeUtc -gt $fileLatest) { $fileLatest = $item.LastWriteTimeUtc }
+      if ($checkout -and $item.LastWriteTimeUtc -gt $worktreeLatest -and
+          -not $item.FullName.StartsWith($gitPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $worktreeLatest = $item.LastWriteTimeUtc
+      }
+    }
+    if ($tally -and $batch.Count) { Add-FreeTallyBatch $tally $batch.ToArray() }
+    if ($folders.Count) {
+      $foreign = @(Select-OtherAccountFolders $folders.ToArray())
+      foreach ($folder in $folders) {
+        if ($foreign -contains $folder) {
+          # Listed with the unreadable folders: left in place by a removal and never counted.
+          if (-not $allowUnreadable) { throw "folder another account owns: $($folder.FullName)" }
+          $unreadable += ,$folder; continue
+        }
+        $pending.Push($folder)
+      }
+    }
+  }
+  $free = $bytes; $shared = 0L; $unchecked = 0L
+  if ($tally) { $sum = Complete-FreeTally $tally; $free = $sum.Free; $shared = $sum.SharedOutside; $unchecked = $sum.Unchecked }
+  return [pscustomobject]@{ Bytes = $bytes; Latest = $latest; FileLatest = $fileLatest; WorktreeLatest = $worktreeLatest
+    Links = $links; Unreadable = $unreadable; FreeBytes = $free; SharedBytes = $shared; UncheckedBytes = $unchecked; FreeTally = $tally
+    EntriesByPath = $entriesByPath }
+}
+function Format-CleanupSize($stats) {
+  if (Get-Command Format-FreeBytes -ErrorAction SilentlyContinue) { return (Format-FreeBytes $stats) }
+  return "$($stats.Bytes) bytes"
+}
+function Add-WouldFree($stats) {
+  # Only approved folders reach here. In a dry run, combine their links before deciding what would be freed.
+  if ($script:plannedFreeTally -and $stats.FreeTally) { Merge-FreeTally $script:plannedFreeTally $stats.FreeTally }
+  else { $script:wouldFreeBytes += [long]$stats.FreeBytes }
+  $script:wouldFreeCount++
+  if ($script:freedByKind -and $script:cleanupKind) {
+    $script:freedByKind[$script:cleanupKind] += [long]$stats.FreeBytes
+  }
+}
+function Get-LinkTarget($link) {
+  # Where a link points, for the log only: it is never followed.
+  try { $t = @((Get-Item -LiteralPath $link.FullName -Force -ErrorAction Stop).Target) | Where-Object { $_ } | Select-Object -First 1 }
+  catch { $t = $null }
+  if ($t) { return [string]$t }; return 'target unknown'
+}
+function Remove-CleanupReadable($dir, $unreadable) {
+  # Remove everything except folders another account owns and the folders that lead to them. Run only after links are
+  # gone and the ownership checks passed; an unreadable folder cannot be listed, so nothing in it is followed or removed.
+  $keep = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($u in $unreadable) {
+    for ($d = $u; $d -and $d.FullName.Length -ge $dir.FullName.Length; $d = $d.Parent) { $null = $keep.Add($d.FullName) }
+  }
+  $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+  $pending.Push($dir)
+  while ($pending.Count) {
+    $next = $pending.Pop()
+    if ($unreadable | Where-Object { $_.FullName -eq $next.FullName }) { continue }
+    foreach ($item in @($next.EnumerateFileSystemInfos())) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a link appeared: $($item.FullName)" }
+      if ($keep.Contains($item.FullName)) { $pending.Push($item); continue }
+      if (Cleanup-Paused) { throw 'PC pause is active' }
+      if ($item -is [IO.DirectoryInfo]) {
+        Assert-NoLinkedChildren $item.FullName
+        Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+      } else { Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop }
+    }
+  }
+}
+function Remove-CleanupLinks($links) {
+  # Remove each link itself, never its target. PowerShell 5.1's Remove-Item -Recurse can follow a junction.
+  foreach ($link in $links) {
+    $item = Get-Item -LiteralPath $link.FullName -Force -ErrorAction SilentlyContinue
+    if (-not $item) { continue }
+    if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "link was replaced: $($link.FullName)" }
+    if (Cleanup-Paused) { throw 'PC pause is active' }
+    if ($item -is [IO.DirectoryInfo]) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) }
+    if (Test-Path -LiteralPath $item.FullName) { throw "link could not be removed: $($item.FullName)" }
+  }
+}
+function Open-CleanupLock($path, $existingOnly = $false) {
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($item -and ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw "lock is not a plain file: $path"
+  }
+  if ($existingOnly -and -not $item) { return }
+  if ($existingOnly) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
+  return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+}
+function Get-MirrorProcessStart([int]$processId) {
+  if ($IsLinux) {
+    # .NET converts Linux start ticks to wall time using a boot-time estimate that can differ by reader.
+    $stat = [IO.File]::ReadAllText("/proc/$processId/stat")
+    $fields = $stat.Substring($stat.LastIndexOf(')') + 2) -split ' '
+    # Fields after the parenthesized process name start at field 3. Field 22 is the start tick.
+    if ($fields[0] -in @('Z', 'X') -or $fields[19] -notmatch '\A[0-9]+\z') { throw 'no live process start tick' }
+    $boot = [IO.File]::ReadAllText('/proc/sys/kernel/random/boot_id').Trim()
+    return "$boot/$($fields[19])"
+  }
+  return [string](Get-Process -Id $processId -ErrorAction Stop).StartTime.ToUniversalTime().Ticks
+}
+function Read-MirrorLockOwner($mirror) {
+  try {
+    $owner = Get-Content -LiteralPath "$mirror.lock.owner" -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($owner.pid -gt 0 -and (Get-MirrorProcessStart $owner.pid) -ceq $owner.processStart) {
+      $since = $owner.since
+      if ($since -is [DateTime]) { $since = $since.ToUniversalTime().ToString('o') }
+      return "PID $($owner.pid), job $($owner.job), command $($owner.command), since $since"
+    }
+  } catch { }
+  return 'holder PID, job, command and start unavailable (no live owner record)'
+}
+function Open-MirrorWriterLock($mirror, $job = 'cleanup', $command = 'verify and remove kept checkout', $wait = 600, [switch]$ReportWait) {
+  # Live removal still holds the same file lock from proof through removal (issue 1396). Ordinary fetches FROM
+  # the mirror do not write to it. Local hardlink clones still serialize with writers.
+  if ("$env:PC_MIRROR_LOCK_WAIT_SECONDS" -match '\A[0-9]{1,5}\z') { $wait = [int]$env:PC_MIRROR_LOCK_WAIT_SECONDS }
+  if (-not (Test-Path -LiteralPath (Split-Path -Parent $mirror) -PathType Container)) { throw "no folder for the shared repo copy lock: $mirror" }
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None'); break }
+    catch [IO.IOException] {
+      if ($clock.Elapsed.TotalSeconds -ge $wait) { throw "shared repo copy stayed locked for $wait s; $(Read-MirrorLockOwner $mirror)" }
+      if ($ReportWait) { Log 'waiting for the shared repo copy'; $ReportWait = $false }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  try {
+    $owner = @{
+      pid = $PID
+      processStart = Get-MirrorProcessStart $PID
+      job = $job -replace '[\r\n]', ' '
+      command = $command -replace '[\r\n]', ' '
+      since = [DateTime]::UtcNow.ToString('o')
+    }
+    Put "$mirror.lock.owner" ($owner | ConvertTo-Json -Compress)
+    # Clear while still holding the mutex, not after release. Old installed tools still contend on the same file.
+    $lease = [pscustomobject]@{ Stream = $lock; OwnerPath = "$mirror.lock.owner" }
+    $lease | Add-Member -MemberType ScriptMethod -Name Dispose -Value {
+      try { [IO.File]::WriteAllText($this.OwnerPath, '') } finally { $this.Stream.Dispose() }
+    }
+    return $lease
+  } catch { $lock.Dispose(); throw }
+}
+function Assert-NoGitLocalState($candidate) {
+  $gitDir = Join-Path $candidate '.git'
+  foreach ($state in @('index.lock','HEAD.lock','packed-refs.lock','MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','BISECT_START','rebase-apply','rebase-merge','sequencer','modules')) {
+    if (Test-Path -LiteralPath (Join-Path $gitDir $state)) { throw "Git holds local state: $state" }
+  }
+}
+function Assert-NoLiveWorktree($candidate) {
+  # Another live worktree can hold staged-only work under this .git; a prunable one (folder gone) shares nothing.
+  if (Test-Path -LiteralPath (Join-Path $candidate '.git/worktrees')) {
+    $lines = @(Read-CleanupGit @('-C',$candidate,'worktree','list','--porcelain'))
+    if ($gitExit -ne 0) { throw 'checkout may be shared with another worktree' }
+    # A worktree whose folder is gone is listed as prunable; it shares nothing (issue 1180 run 8). Count the live ones.
+    $live = @(); $current = $null
+    foreach ($line in ($lines + '')) {
+      if ($line -like 'worktree *') { $current = @{ Path = $line.Substring(9); Prunable = $false } }
+      elseif ($line -like 'prunable*' -and $current) { $current.Prunable = $true }
+      elseif (-not $line -and $current) { if (-not $current.Prunable) { $live += $current.Path }; $current = $null }
+    }
+    if ($live.Count -ne 1) { throw "checkout may be shared with another worktree: $(($live | Select-Object -Skip 1) -join ', ')" }
+  }
+}
+function Read-BoardKeepList($file) {
+  # The Board's keep list (issue 1180, Nov 20): voidsworn_test\janitor_keep.txt, one exact folder path per line, # for
+  # notes. A missing file is an empty list; a file that cannot be read stops the janitor rather than ignoring it.
+  $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return ,@() }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Board keep list is not a plain file: $file" }
+  $paths = @()
+  foreach ($line in [IO.File]::ReadAllLines($file)) {
+    $p = $line.Trim().TrimStart([char]0xFEFF)
+    if (-not $p -or $p.StartsWith('#')) { continue }
+    $paths += [IO.Path]::GetFullPath($p).TrimEnd('\', '/')
+  }
+  return ,$paths
+}
+function Get-BoardKeepReason($path) {
+  # Whole-path match: the candidate is a listed path, holds one, or sits inside one. Never a partial name match.
+  # Every removal path loads the list itself (the janitor and the runner's end-of-job cleanup alike; Artoo on PR 1277).
+  # A list that cannot be read throws, and the caller keeps the candidate.
+  if ($null -eq $script:boardKeep) {
+    $script:boardKeep = Read-BoardKeepList (Join-Path $env:USERPROFILE 'Downloads/voidsworn_test/janitor_keep.txt')
+  }
+  if (-not $script:boardKeep.Count) { return '' }
+  $full = [IO.Path]::GetFullPath($path).TrimEnd('\', '/')
+  foreach ($keep in $script:boardKeep) {
+    if ($full -eq $keep -or $keep.StartsWith($full + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        $full.StartsWith($keep + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        [string]::Equals($full, $keep, [StringComparison]::OrdinalIgnoreCase)) { return 'kept: on the Board keep list' }
+  }
+  return ''
+}
+function Clear-KeptCheckout($copy, $mirror, $dryRun, $now, $salvageRoot, $salvageName, $keepReason = '') {
+  $candidate = $copy.FullName
+  $size = 'size unavailable'; $mirrorLock = $null
+  try {
+    $stats = Measure-CleanupDirectory $copy -Checkout
+    $size = Format-CleanupSize $stats
+    $listed = Get-BoardKeepReason $candidate
+    if ($listed) { throw $listed }
+    if ($keepReason) { throw $keepReason }
+    if ($salvageRoot -and $stats.WorktreeLatest -gt $now.AddHours(-3)) { throw 'touched in the last 3 hours' }
+    Assert-NoGitLocalState $candidate
+    # A live removal holds the mirror writers' lock from this history proof through the delete (Open-MirrorWriterLock).
+    if (-not $dryRun) { $mirrorLock = Open-MirrorWriterLock $mirror }
+    # Removal may accept ship and gen files the shared build has superseded; reuse never does.
+    $state = Get-RepoCleanupState $candidate $mirror '' ([bool]$salvageRoot) $true
+    Assert-NoLiveWorktree $candidate
+    if (Cleanup-Paused) { throw 'PC pause is active' }
+    $reason = 'rebuildable'
+    if ($salvageRoot -and ($state.Local.Count -or $state.Status.Count -ne $state.Caches.Count)) {
+      if ($stats.WorktreeLatest -gt $now.AddDays(-1)) { throw 'holds local work and was touched in the last day' }
+      $backup = Join-Path $salvageRoot $salvageName
+      if (Test-Path -LiteralPath $backup) { throw "salvage destination already exists: $backup" }
+      $reason = 'after checked salvage of local work'
+      if (-not $dryRun) { Save-CheckoutSalvage $candidate $mirror $state $backup }
+    }
+    if ($state.Superseded.Count) {
+      # A same-name newer build file does not prove these bytes were replaced: archive them and read them back first.
+      if (-not $salvageRoot) { throw 'superseded ship or gen files need a checked archive' }
+      $archive = Join-Path $salvageRoot "$salvageName`_superseded"
+      if (Test-Path -LiteralPath $archive) { throw "archive destination already exists: $archive" }
+      $archiveBytes = 0L
+      foreach ($path in $state.Superseded) { $archiveBytes += (Get-Item -LiteralPath (Join-Path $candidate $path) -Force).Length }
+      $archived = "after checked archive of $($state.Superseded.Count) superseded ship or gen files, $archiveBytes bytes before dedupe"
+      $reason = if ($reason -eq 'rebuildable') { $archived } else { "$reason; $archived" }
+      if (-not $dryRun) { Save-SupersededArchive $candidate $state.Superseded $archive }
+    }
+    if ($dryRun) { Add-WouldFree $stats; Log "kept checkout would remove ($reason): $candidate ($size)"; return }
+    $current = Measure-CleanupDirectory (Get-Item -LiteralPath $candidate -Force) -Checkout
+    # Include Git metadata in the final check for changes made by another process.
+    if ($current.Latest -ne $stats.Latest -or $current.WorktreeLatest -ne $stats.WorktreeLatest -or
+        $current.Bytes -ne $stats.Bytes) { throw 'checkout changed during the scan' }
+    Remove-CleanupDirectory $copy
+    Add-WouldFree $stats
+    Log "kept checkout removed ($reason): $candidate ($size)"
+  } catch { Log "kept checkout retained: $candidate ($size; $($_.Exception.Message))" }
+  finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
+}
+function Remove-OlderKeptRepos($board, $mirror, $dryRun = $false, $now = [DateTime]::UtcNow, $salvageRoot = '', [switch]$ownLane) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
+  $lock = $null; $laneLock = $null
+  try {
+    if (-not $ownLane) { $laneLock = Open-CleanupLock (Join-Path $board 'repo.checkout.lock') $dryRun }
+    $lock = Open-CleanupLock (Join-Path $board 'repo.cleanup.lock') $dryRun
+  } catch {
+    if ($laneLock) { $laneLock.Dispose() }
+    Log "kept checkout scan kept: $board ($($_.Exception.Message))"
+    return
+  }
+  try {
+    $copies = @(Get-ChildItem -LiteralPath $board -Directory -Force |
+      Where-Object { $_.Name -like 'repo-kept-*' } | Sort-Object LastWriteTimeUtc, CreationTimeUtc, Name -Descending)
+    foreach ($copy in $copies) {
+      if ($copy.Parent.FullName -ne $board) { Log "kept checkout retained: $($copy.FullName) (size unavailable; outside the board directory)"; continue }
+      if ($copy -eq $copies[0]) {
+        try { $stats = Measure-CleanupDirectory $copy; Log "kept checkout retained (newest): $($copy.FullName) ($(Format-CleanupSize $stats))" }
+        catch { Log "kept checkout retained (newest): $($copy.FullName) (size unavailable; $($_.Exception.Message))" }
+        continue
+      }
+      Clear-KeptCheckout $copy $mirror $dryRun $now $salvageRoot "$(Split-Path -Leaf $board)_$($copy.Name)"
+    }
+  } finally { if ($lock) { $lock.Dispose() }; if ($laneLock) { $laneLock.Dispose() } }
 }
 # Windows command line quoting, including trailing backslashes. Inputs are argument values, never shell snippets.
 function Quote($value) { return '"' + ([regex]::Replace(([string]$value), '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
+function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fetch', [switch]$NativeGit) {
+  $exe = 'git.exe'
+  $windows = [Environment]::OSVersion.Platform -eq 'Win32NT'
+  if (-not $windows) { $exe = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source }
+  if ($test -and $env:PC_TEST_GIT -and -not $NativeGit) { $exe = $env:PC_TEST_GIT }
+  $argLine = ($words | ForEach-Object { Quote $_ }) -join ' '
+  if ($windows) {
+    # The existing watchdog's Job Object stops Git and its children before unlocking.
+    . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+    Initialize-RunTree
+    $target = (Get-Command -Name $exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $command = (Quote $target) + ' ' + $argLine
+    if ($target -match '\.(bat|cmd)$') { $command = (Quote $env:ComSpec) + ' /d /s /c "' + $command + '"' }
+    $spool = Join-Path (Get-ScratchParent) ('mirror-git-' + [guid]::NewGuid().ToString('N'))
+    $stdout = "$spool.stdout"
+    $stderr = "$spool.stderr"
+    $tree = [RunnerStep]::new($command, (Get-Location).Path, $stdout, $stderr)
+    $proc = $null
+    try {
+      $proc = [Diagnostics.Process]::GetProcessById($tree.Pid)
+      $null = $proc.Handle
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      $tree.Resume()
+      while ($tree.ReadUsage().Active -and $clock.Elapsed.TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds 50 }
+    } finally {
+      try {
+        $stopped = [bool]$tree.ReadUsage().Active
+        if ($stopped) { Stop-StepTree $tree "$spool.kill" $step | ForEach-Object { Write-Host $_ } }
+        $code = if ($stopped) { 124 } else { $proc.ExitCode }
+      } finally {
+        $tree.Dispose()
+        if ($proc) { $proc.Dispose() }
+      }
+    }
+    return @{ Code = $code; Lines = @(Get-Content -LiteralPath $stdout, $stderr) }
+  }
+  $start = New-Object Diagnostics.ProcessStartInfo
+  $start.FileName = $exe; $start.Arguments = $argLine; $start.UseShellExecute = $false
+  $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+  $proc = [Diagnostics.Process]::Start($start)
+  try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $stdout = $proc.StandardOutput.ReadToEndAsync()
+    $stderr = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit($seconds * 1000)) {
+      $proc.Kill($true)
+      if (-not $proc.WaitForExit(5000)) { throw "could not stop timed-out $step" }
+      return @{ Code = 124; Lines = @() }
+    }
+    $left = [int][Math]::Max(0, $seconds * 1000 - $clock.ElapsedMilliseconds)
+    if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), $left)) {
+      return @{ Code = 124; Lines = @() }
+    }
+    return @{ Code = $proc.ExitCode; Lines = @($stdout.Result, $stderr.Result) }
+  } finally { $proc.Dispose() }
+}
+function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait) {
+  $seconds = 180; $delay = 120
+  if ($test -and $env:PC_TEST_MIRROR_FETCH_SECONDS) { $seconds = [int]$env:PC_TEST_MIRROR_FETCH_SECONDS }
+  if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
+  for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+    $lock = Open-MirrorWriterLock $mirror $job 'git fetch --prune origin' $wait -ReportWait:$ReportWait
+    try {
+      if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) {
+        Must-Git @('init','-q','--bare',$mirror)
+        Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source)
+      }
+      $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
+      if ($gitExit -ne 0 -or $url[0] -ne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }
+      $fetch = Invoke-BoundedMirrorGit @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
+        '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--prune','--no-tags','--refmap=','origin',
+        '+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds
+      if ($fetch.Code -eq 0) { Must-Git @('--git-dir',$mirror,'symbolic-ref','HEAD','refs/heads/main') }
+    } finally { $lock.Dispose() }
+    Write-GitLog $fetch.Lines
+    if ($fetch.Code -eq 0) { return }
+    $reason = if ($fetch.Code -eq 124) { "timed out after $seconds s" } else { "exit $($fetch.Code)" }
+    if ($attempt -lt $attempts) {
+      Log "mirror fetch attempt $attempt/$attempts failed ($reason); lock released, retry in $delay seconds"
+      Start-Sleep -Seconds $delay
+    } else {
+      if (-not $script:out) { $fetch.Lines | ForEach-Object { Write-Host $_ } }
+      if ($attempts -eq 1) { throw "mirror fetch failed ($reason)" }
+      throw "mirror fetch failed after $attempts attempts ($reason); see git_log.txt"
+    }
+  }
+}
+function Initialize-LookBenchCheckout($checkout, $mirror, $source) {
+  $gitDir = Join-Path $checkout '.git'
+  $alternate = Join-Path $gitDir 'objects/info/alternates'
+  if ((Test-Path -LiteralPath $gitDir) -and -not (Test-Path -LiteralPath $alternate)) { return }
+
+  # Stage beside the checkout so a failed or interrupted clone never becomes the active repo.
+  $checkout = [IO.Path]::GetFullPath($checkout)
+  $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $checkout))
+  $stage = "$checkout-seed-$([guid]::NewGuid().ToString('N'))"
+  $hasMirror = Test-Path -LiteralPath (Join-Path $mirror 'HEAD')
+  if ($hasMirror) {
+    $step = 'look bench local clone'
+    $lock = Open-MirrorWriterLock $mirror 'look bench' $step
+    try {
+      $hasMirror = Test-Path -LiteralPath (Join-Path $mirror 'HEAD')
+      if ($hasMirror) {
+        # Explicit --local hardlinks the immutable objects. Bound the locked step even if disk I/O hangs.
+        $clone = Invoke-BoundedMirrorGit @('-c','core.autocrlf=false','clone','-q','--local','--no-checkout',
+          '--no-tags','--single-branch','--origin','origin',$mirror,$stage) 180 $step -NativeGit
+      }
+    } finally { $lock.Dispose() }
+  }
+  if ($hasMirror) {
+    $clone.Lines | ForEach-Object { Write-Host $_ }
+    if ($clone.Code -eq 124) { throw "$step timed out after 180 s" }
+    if ($clone.Code -ne 0) { throw "$step failed (git exit $($clone.Code))" }
+    if (Test-Path -LiteralPath (Join-Path $stage '.git/objects/info/alternates')) {
+      throw 'the shared mirror has alternates; the staged bench checkout was not installed'
+    }
+    # Keep the objects, not the mirror's branch refs. Only the requested bench pins will be stored.
+    Must-Git @('-C',$stage,'remote','remove','origin')
+    Must-Git @('-C',$stage,'update-ref','-d','HEAD')
+  } else {
+    # The bench can still run before any lane has built the mirror.
+    Must-Git @('init','-q',$stage)
+  }
+  Must-Git @('-C',$stage,'config','core.autocrlf','false')
+  Must-Git @('-C',$stage,'config','remote.origin.url',$source)
+  if (Test-Path -LiteralPath $checkout) {
+    # Keep the old alternate-based checkout and its worktree intact. Never use it for new pins.
+    $kept = "$checkout-kept-$([guid]::NewGuid().ToString('N'))"
+    [IO.Directory]::Move($checkout, $kept)
+    Write-Host "kept previous look bench checkout at $kept"
+  }
+  [IO.Directory]::Move($stage, $checkout)
+}
+function Get-LookBenchPin($ref, $checkout, $source) {
+  if ($ref -match '\A[0-9a-fA-F]{4,40}\z') {
+    $sha = @(Git @('-C',$checkout,'rev-parse','--verify','--quiet',"${ref}^{commit}"))
+    if ($gitExit -eq 0) { return $sha[0] }
+    if ($ref.Length -eq 40) { return $ref.ToLowerInvariant() }
+  }
+  # Refresh just the requested names against origin. The bench deliberately never updates the shared mirror.
+  $refs = if ($ref -match '\A(?:refs/remotes/)?origin/(.+)\z') { @("refs/heads/$($Matches[1])") }
+          elseif ($ref -match '\Arefs/(?:heads|tags)/') { @($ref) }
+          else { @("refs/heads/$ref","refs/tags/$ref") }
+  foreach ($name in $refs) { Must-Git @('check-ref-format',$name) }
+  $names = @($refs) + @($refs | Where-Object { $_.StartsWith('refs/tags/') } | ForEach-Object { "${_}^{}" })
+  $rows = @(Git (@('-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60','ls-remote','--exit-code',$source) + $names))
+  if ($gitExit -ne 0) { throw "cannot resolve look bench ref $ref at origin (git exit $gitExit)" }
+  foreach ($name in $refs) {
+    foreach ($wanted in @("${name}^{}", $name)) {
+      foreach ($row in $rows) {
+        $sha, $advertised = $row -split "`t", 2
+        if ($advertised -ceq $wanted -and $sha -match '\A[0-9a-f]{40}\z') { return $sha }
+      }
+    }
+  }
+  throw "origin did not report an exact match for look bench ref $ref"
+}
+function Fetch-LookBenchPin($checkout, $mirror, $source, $pin, $slot) {
+  $destination = "refs/look-bench/$slot"
+  $null = Git @('--git-dir',$mirror,'cat-file','-e',"${pin}^{commit}")
+  if ($gitExit -eq 0) { $from = $mirror }
+  else {
+    $null = Git @('-C',$checkout,'cat-file','-e',"${pin}^{commit}")
+    if ($gitExit -eq 0) {
+      Must-Git @('-C',$checkout,'update-ref',$destination,$pin)
+      return
+    }
+    $from = $source
+  }
+  # A mirror miss fetches only this pin into the bench checkout. It never becomes a shared writer.
+  Write-Host "look bench $slot $pin from $from"
+  Must-Git @('-C',$checkout,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60','fetch',
+    '--no-tags','--no-prune','--no-prune-tags','--no-auto-maintenance','--no-write-fetch-head',$from,"+${pin}:${destination}")
+  Must-Git @('-C',$checkout,'cat-file','-e',"${pin}^{commit}")
+}
 # Final reporting is best effort. Start validation and claiming must fail closed.
 function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
   $script:ghOK = $false
@@ -518,7 +1374,7 @@ function Current-Body($body, $prefix, [ref]$assignment) {
   }
   if ($current.Count -gt 1) { throw "current instruction refused: expected one line containing THIS IS THE JOB NOW outside code fences, found $($current.Count); no agent started" }
   # Take only the opening fixed block, whether it is plain text or fenced for display.
-  $blocks = [regex]::Matches($body, '(?im)^[ \t]*Owner:[^\r\n]*(?:\r?\n(?![ \t]*(?:\r?$|`{3,}|~{3,}))[^\r\n]+)*')
+  $blocks = [regex]::Matches($body, $fixedBlockPattern)
   $fixed = ''; if ($blocks.Count) { $fixed = $blocks[0].Value }
   foreach ($field in @('Owner','Brief','Deliver to','Branch','Done when')) {
     $pattern = [regex]::Escape($field)
@@ -612,19 +1468,118 @@ function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$se
   }
   return $body
 }
+function Runner-Temp {
+  if ($env:PC_RUN_TEMP) { return $env:PC_RUN_TEMP }
+  return [IO.Path]::GetTempPath()
+}
+function Issue-LockPath($issue, $temp = (Runner-Temp)) {
+  if ($issue -notmatch '\A[1-9][0-9]*\z') { throw 'invalid job issue number; no agent started' }
+  if ($test -and $env:PC_TEST_GH_DB) { return Join-Path (Split-Path -Parent $env:PC_TEST_GH_DB) "issue-$issue.lock" }
+  return Join-Path $temp "voidsworn-runner-issue-$issue.lock"
+}
 function Issue-Lock($issue) {
-  # All PC lanes and seats use the same OS temp folder. Hold this only through validation and the claim, not agent work.
-  $path = Join-Path ([IO.Path]::GetTempPath()) "voidsworn-runner-issue-$issue.lock"
-  if ($test) { $path = Join-Path (Split-Path -Parent $env:PC_TEST_GH_DB) "issue-$issue.lock" }
+  $path = Issue-LockPath $issue
   $deadline = [DateTime]::UtcNow.AddSeconds(30)
   while ($true) {
-    try { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
+    try { return Open-CleanupLock $path }
     catch [IO.IOException] {
       if ([DateTime]::UtcNow -ge $deadline) { throw 'job claim stayed locked for 30 seconds; no agent started' }
       Start-Sleep -Milliseconds 100
     }
   }
 }
+function Read-ClaimReceipt($issue) {
+  $path = "$(Issue-LockPath $issue).claim.json"
+  if (-not (Test-Path -LiteralPath $path)) { return $null }
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'claim receipt is not a plain file' }
+  return (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json)
+}
+function Save-ClaimReceipt($issue, $receipt) {
+  # Only the issue lock holder writes this receipt. Replace it atomically so a dead writer cannot leave partial proof.
+  $path = "$(Issue-LockPath $issue).claim.json"
+  $tmp = "$path.$([guid]::NewGuid().ToString('N')).tmp"
+  Put $tmp ($receipt | ConvertTo-Json -Compress)
+  if (Test-Path -LiteralPath $path) { [IO.File]::Replace($tmp, $path, [NullString]::Value) }
+  else { [IO.File]::Move($tmp, $path) }
+}
+function Test-ClaimComment($comment, $receipt) {
+  $lines = [string]$comment.body -split '\r?\n'
+  return ($comment.id -eq $receipt.comment -and $lines[0] -ceq "<!-- voidsworn-runner-status branch=$($receipt.branch) -->" -and
+    $lines -ccontains "- Run: $($receipt.run)")
+}
+function Find-DeadClaim($issue, $state, $comments) {
+  # The caller holds the same exclusive issue lock the runner and its child processes hold for the whole run.
+  # A public comment alone is not ownership proof: it must also match this PC's receipt for the same issue and branch.
+  $receipt = Read-ClaimReceipt $issue
+  # Before receipts were added, the old run's local status.json was the only ownership record.
+  if ($null -eq $receipt -and $state.prior_claim.issue -eq $issue) { $receipt = $state.prior_claim }
+  if ($null -eq $receipt -or $receipt.branch -cne $state.branch -or $receipt.run -cnotmatch '\A[0-9a-f]{32}\z' -or
+      $receipt.comment -notmatch '\A[1-9][0-9]*\z') { return $null }
+  $mine = @($comments | Where-Object { Test-ClaimComment $_ $receipt })
+  if ($mine.Count -ne 1 -or @($comments | Where-Object {
+    $_.id -ne $receipt.comment -and $_.body -cmatch '(?m)^Runner status: running\r?$'
+  }).Count) { return $null }
+  $current = Require-Gh 'GET' "issues/comments/$($receipt.comment)"
+  if (-not (Test-ClaimComment $current $receipt)) { return $null }
+  return $receipt
+}
+function Archive-CodexRecord($folder) {
+  # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
+  Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
+  $names = @('last.md','result.txt','log.txt','status.json','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
+    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt')
+  $files = @(foreach ($name in $names) {
+    $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
+    if ($file) {
+      if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "run record is not a plain file: $name" }
+      $file
+    }
+  })
+  if (-not $files.Count) { return }
+  $runs = [IO.Directory]::CreateDirectory((Join-Path $folder 'runs'))
+  Assert-PlainDirectory $runs
+  $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+  $previous = $runs.CreateSubdirectory("previous-$stamp-$([guid]::NewGuid().ToString('N'))")
+  foreach ($file in $files) { $null = $file.CopyTo((Join-Path $previous.FullName $file.Name)) }
+  foreach ($file in $files) {
+    if ($file.Name -in @('last.md','log.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch')) { $file.Delete() }
+  }
+}
+function Open-HeldLock($path) {
+  # An exclusive lock that child processes inherit. Windows releases it only when every process holding the handle has
+  # exited, so a run whose waiting PowerShell dies keeps its lock while the batch and its tools still work (Artoo, PR 1250).
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($item -and ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw "lock is not a plain file: $path"
+  }
+  return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+}
+function Invoke-LockedRunner($start, $issue) {
+  # Keep the lock until the child finishes recording its result and cleaning its scratch.
+  $lock = Open-HeldLock (Issue-LockPath $issue)
+  try {
+    $start.EnvironmentVariables['PC_RUNNER_LOCKED_ISSUE'] = $issue
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+      $stderr = $child.StandardError.ReadToEndAsync()
+      while ($null -ne ($line = $child.StandardOutput.ReadLine())) { Write-Host $line }
+      $child.WaitForExit()
+      $errors = $stderr.GetAwaiter().GetResult()
+      if ($errors) { [Console]::Error.Write($errors) }
+      return $child.ExitCode
+    }
+    finally { $child.Dispose() }
+  } finally { $lock.Dispose() }
+}
+function Runner-HashFiles {
+  @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
+    'run_timeout.ps1','tmo.bat','gpu_slots.js','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
+    'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
+}
+if ($mode -eq 'cleanup-library') { return }
 function End-Announcement($s) {
   if (-not $s.github -or -not $s.github.claimed) { return }
   try {
@@ -641,13 +1596,29 @@ function End-Announcement($s) {
     if ($g.comment) { $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = (Status-Body $s $label $code) } }
     # Clearing the owned label must still be attempted when editing the comment fails.
     $null = Invoke-Gh 'DELETE' "issues/$($g.issue)/labels/running"
-    if ($ghOK) { $g.claimed = $false; Save-State $s }
+    if ($ghOK) {
+      $g.claimed = $false; Save-State $s
+      $receipt = Read-ClaimReceipt $g.issue
+      if ($receipt.run -ceq $s.run) { Save-ClaimReceipt $g.issue @{} }
+    }
   } catch { Log "WARNING: GitHub final status failed: $($_.Exception.Message)" }
 }
 try {
   if ($mode -eq 'init') {
     $script:out = $args[1]
+    if ($args[3] -eq 'archive-codex') { Archive-CodexRecord $out }
     $s = @{ run = [guid]::NewGuid().ToString('N'); branch = $args[2]; status = 'running'; reason = ''; commit = ''; started = [DateTime]::UtcNow.ToString('o'); finished = '' }
+    $oldState = Join-Path $out 'status.json'
+    if (Test-Path -LiteralPath $oldState -PathType Leaf) {
+      try {
+        $old = Get-Content -LiteralPath $oldState -Raw | ConvertFrom-Json
+        if ($old.branch -ceq $s.branch) {
+          if ($old.github.claimed) {
+            $s.prior_claim = @{ issue = $old.github.issue; run = $old.run; branch = $old.branch; comment = $old.github.comment }
+          } elseif ($old.prior_claim) { $s.prior_claim = $old.prior_claim }
+        }
+      } catch { Log 'prior run status unreadable; no local claim recovered from it' }
+    }
     Put (Join-Path $out 'status.json') ($s | ConvertTo-Json)
     # Keep any earlier resume note aside. The current run writes a note only when it has resume context.
     $resumePath = Join-Path $out 'resume.txt'
@@ -661,7 +1632,11 @@ try {
     if ($s.status -ne 'running' -or $s.scratch) { throw 'scratch directory can only be created once for a running job' }
     $temp = Get-Item -LiteralPath $env:PC_RUN_TEMP -Force
     Assert-PlainDirectory $temp
-    $dir = New-Item -ItemType Directory -Path (Join-Path $temp.FullName "voidsworn-run-$([guid]::NewGuid().ToString('N'))")
+    $repo = $args[2]
+    if ($repo -and (Test-PathInsideRepo $temp.FullName $repo)) { throw 'run scratch root is inside the checkout' }
+    $issue = $env:PC_RUNNER_LOCKED_ISSUE
+    $prefix = if ($issue -match '\A[1-9][0-9]*\z') { "voidsworn-run-$issue-" } else { 'voidsworn-run-' }
+    $dir = New-Item -ItemType Directory -Path (Join-Path $temp.FullName ($prefix + [guid]::NewGuid().ToString('N')))
     $token = [guid]::NewGuid().ToString('N')
     Put (Join-Path $dir.FullName $scratchOwnerFile) $token
     $s | Add-Member -NotePropertyName scratch -NotePropertyValue @{
@@ -670,6 +1645,7 @@ try {
     Save-State $s
     Put (Join-Path $out 'scratch_path.txt') ($dir.FullName + [Environment]::NewLine)
     Log "run scratch created: $($dir.FullName)"
+    if ($repo) { Write-RunProfileRedirects $repo $dir.FullName }
   }
   elseif ($mode -eq 'wait') {
     $script:out = $args[1]
@@ -682,52 +1658,75 @@ try {
     Log "chain waiting for $p"
     $run = ''
     while ($true) {
-      if (-not (Test-Path -LiteralPath $p)) { throw 'chain stopped: predecessor status.json is missing; text results cannot prove a checked push' }
+      if (-not (Test-Path -LiteralPath $p)) { throw 'chain stopped: predecessor status.json is missing; text results cannot prove a confirmed push' }
       $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
       if (-not $run) { $run = $s.run }
       if (-not $run -or $run -ne $s.run) { throw 'chain stopped: predecessor run changed while waiting' }
       if ($env:PC_WAIT_RUN -and $s.run -ne $env:PC_WAIT_RUN) { throw 'chain stopped: predecessor run id does not match PC_WAIT_RUN' }
       if ($s.status -eq 'checked_push' -and $s.commit -match '^[0-9a-f]{40,64}$') { Log "chain released: checked push $($s.branch) $($s.commit)"; exit 0 }
+      if ($s.status -eq 'unverified' -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
+        Log "chain released: confirmed push with unverified local checks $($s.branch) $($s.commit)"
+        exit 0
+      }
       if ($s.status -ne 'running') { throw "chain stopped: predecessor ended $($s.status): $($s.reason)" }
       if ([DateTime]::UtcNow -ge $end) { throw 'chain stopped: predecessor did not finish before the wait limit' }
       Start-Sleep -Milliseconds 500
     }
   }
-  elseif ($mode -eq 'checkout') {
-    $repo = $args[1]; $script:out = $args[2]; $br = $args[3]; $sparse = $args[4]
-    if ([IO.Path]::GetFileName([IO.Path]::GetFullPath($repo).TrimEnd('\','/')) -ne 'repo') { throw "unexpected checkout path $repo" }
-    $source = 'https://github.com/rcbailey12/voidsworn'
+  elseif ($mode -eq 'look-bench-checkout') {
     $mirror = Repo-Mirror
+    $source = 'https://github.com/rcbailey12/voidsworn'
+    if ($test) {
+      if (-not $env:PC_TEST_SOURCE -or -not $mirror) { throw 'test checkout requires PC_TEST_SOURCE and PC_TEST_MIRROR (no live network)' }
+      $source = $env:PC_TEST_SOURCE
+    }
+    $tool = Join-Path $env:LB_HOME 'tool'
+    $repo = Join-Path $env:LB_HOME 'repo'
+    Initialize-LookBenchCheckout $tool $mirror $source
+    $toolPin = Get-LookBenchPin $env:LB_TOOL_REF $tool $source
+    Fetch-LookBenchPin $tool $mirror $source $toolPin 'tool'
+    Must-Git @('-C',$tool,'checkout','-f','--detach',$toolPin)
+    $before = $env:BEFORE
+    if (-not $before) {
+      $baseline = @(Git @('-C',$tool,'show','HEAD:docs/shots/look_bench/BASELINE.txt'))
+      if ($gitExit -ne 0 -or -not $baseline.Count -or -not $baseline[0].Trim()) { throw 'the selected bench tool has no baseline pin' }
+      $before = $baseline[0].Trim()
+    }
+    Initialize-LookBenchCheckout $repo $mirror $source
+    $afterPin = if ($env:AFTER -ceq $env:LB_TOOL_REF) { $toolPin } else { Get-LookBenchPin $env:AFTER $repo $source }
+    Fetch-LookBenchPin $repo $mirror $source $afterPin 'after'
+    $beforePin = 'none'
+    if ($before -ne 'none') {
+      $beforePin = if ($before -ceq $env:AFTER) { $afterPin } elseif ($before -ceq $env:LB_TOOL_REF) { $toolPin }
+                   else { Get-LookBenchPin $before $repo $source }
+      if ($beforePin -ne $afterPin) { Fetch-LookBenchPin $repo $mirror $source $beforePin 'before' }
+    }
+    Put $args[1] "$afterPin $beforePin`r`n"
+  }
+  elseif ($mode -eq 'checkout') {
+    $repo = $args[1]; $script:out = $args[2]; $br = $args[3]
+    if ([IO.Path]::GetFileName([IO.Path]::GetFullPath($repo).TrimEnd('\','/')) -ne 'repo') { throw "unexpected checkout path $repo" }
+    $patterns = @()
+    $slot = Split-Path -Leaf (Split-Path -Parent $repo)
+    if ($args[4]) { $patterns = @($args[4] -split '\s+') }
+    elseif ($slot -match '\A(board_[c-f]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
+      # Only the opening fixed block can opt a folder back in. Later prose and older runs never change the profile.
+      $snapshot = Read (Join-Path $out 'validated_issue.json')
+      $fixed = [regex]::Match(($snapshot | ConvertFrom-Json).body, $fixedBlockPattern).Value
+      $excluded = @(Code-CheckoutExclusions $fixed)
+      $patterns = @(Code-CheckoutPatterns $excluded)
+      if ($excluded.Count) { Log "code checkout excludes: $($excluded -join ', ')" }
+    }
+    $source = 'https://github.com/rcbailey12/voidsworn'
+    $mirror = Repo-Mirror $slot
     if ($test) {
       if (-not $env:PC_TEST_SOURCE -or -not $env:PC_TEST_MIRROR) { throw 'test checkout requires PC_TEST_SOURCE and PC_TEST_MIRROR (no live network)' }
       $source = $env:PC_TEST_SOURCE
     }
     $parent = Split-Path -Parent $mirror
     $null = New-Item -ItemType Directory -Force -Path $parent
-    $lock = $null; $deadline = [DateTime]::UtcNow.AddMinutes(30); $said = $false
-    while (-not $lock) {
-      try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
-      catch [IO.IOException] {
-        if (-not $said) { Log 'waiting for the shared repo copy'; $said = $true }
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'shared repo copy stayed locked for 30 minutes' }
-        Start-Sleep -Milliseconds 500
-      }
-    }
-    try {
-      if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) {
-        Must-Git @('init','--bare',$mirror)
-        Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source)
-      }
-      $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
-      if ($gitExit -ne 0 -or $url[0] -ne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }
-      Retry-Git 'mirror fetch' @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60','fetch','--prune','origin')
-      # The remote default branch may not yet be set by init --bare.
-      Must-Git @('--git-dir',$mirror,'symbolic-ref','HEAD','refs/heads/main')
-      $reuse = Can-ReuseRepo $repo $mirror $sparse
-      if ($reuse) {
-        Retry-Git 'checkout fetch' @('-C',$repo,'fetch','--no-tags',$mirror,'+refs/heads/*:refs/remotes/origin/*')
-      }
-    } finally { $lock.Dispose() }
+    Update-SharedMirror $mirror $source $br 3 -ReportWait
+    $reuse = Can-ReuseRepo $repo $mirror $patterns
     # A pinned lane must not hold the shared mirror lock for the ten-minute preservation wait.
     if (-not $reuse) { Keep-Repo $repo 'kept' }
     Warn-KeptRepos $repo
@@ -735,25 +1734,46 @@ try {
     for ($attempt = 1; -not $reuse -and $attempt -le 3; $attempt++) {
         Log "local clone attempt $attempt/3"
         # Reacquire around each local clone: mirror fetch and hardlink cloning must still serialize.
-        $lock = $null
-        while (-not $lock) {
-          try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
-          catch [IO.IOException] {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'shared repo copy stayed locked for 30 minutes' }
-            Start-Sleep -Milliseconds 500
-          }
-        }
-        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout',$mirror,$repo) }
+        $lock = Open-MirrorWriterLock $mirror $br 'git clone --local --no-checkout' 1800 -ReportWait
+        # Clone just main's ref, then fetch the filtered set below. --local still hardlinks the immutable objects.
+        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main',$mirror,$repo) }
         finally { $lock.Dispose() }
         if ($gitExit -eq 0) { break }
         Keep-Repo $repo 'clone-failed'
         if ($attempt -eq 3) { throw 'local clone failed after 3 attempts; see git_log.txt' }
         Log "local clone failed; retry in $delay seconds"; Start-Sleep -Seconds $delay
     }
+    Add-ProfileCacheExclude $repo
     # Local hardlinks share immutable objects without alternates. All pushes go to GitHub, never to the mirror.
     Must-Git @('-C',$repo,'remote','set-url','origin',$source)
-    if ($sparse) { Must-Git (@('-C',$repo,'sparse-checkout','set','--no-cone') + @($sparse -split '\s+')) }
-    $null = Git @('-C',$repo,'checkout','--no-overwrite-ignore','-q','-B',$br,'refs/remotes/origin/main')
+    $laneHeads = '+refs/heads/*:refs/remotes/origin/*'
+    $excludeRelay = '^refs/heads/board/pc-out-*'
+    # Git 2.29+ negative refspec. Old copied relay refs stay for the Board's compaction pass.
+    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$laneHeads)
+    Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$excludeRelay)
+    # --prune drops deleted job branches so a rerun cannot start from a stale tip (PR 1804).
+    $refs = @($laneHeads,$excludeRelay)
+    if (-not $reuse) { $refs += '+refs/tags/*:refs/tags/*' } # Keep the prior clone's tag inventory.
+    $lock = Open-MirrorWriterLock $mirror $br 'git fetch into lane' 1800 -ReportWait
+    try {
+      Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--prune',$mirror) + $refs)
+    } finally { $lock.Dispose() }
+    if (-not $reuse -and $patterns.Count) {
+      # Write the patterns file and settings directly; the checkout below applies them. Passing '/*' as an argument let
+      # PowerShell on Linux expand it into root folders, which left out every file (issue 1186, CI).
+      Must-Git @('-C',$repo,'config','core.sparseCheckout','true')
+      Must-Git @('-C',$repo,'config','core.sparseCheckoutCone','false')
+      $null = [IO.Directory]::CreateDirectory((Join-Path $repo '.git/info'))
+      Put (Join-Path $repo '.git/info/sparse-checkout') (($patterns -join "`n") + "`n")
+    }
+    # Issue 1739 (1747 run 2): a rerun started from main alone and its commit kept the earlier tip only as a second
+    # parent, so the branch lost run 1's fixes. When the delivery branch already exists, the run starts from its tip
+    # and main is merged on top; Base and -partial merges follow as before.
+    $start = 'refs/remotes/origin/main'
+    $earlier = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/remotes/origin/$br^{commit}"))
+    $continuing = $gitExit -eq 0 -and $earlier.Count -and $earlier[0] -match '^[0-9a-f]{40,64}$'
+    if ($continuing) { $start = "refs/remotes/origin/$br" }
+    $null = Git @('-C',$repo,'checkout','--no-overwrite-ignore','-q','-B',$br,$start)
     $switchExit = $gitExit
     if ($reuse) {
       # A writer may have changed the checkout after eligibility. Stop without discarding its bytes.
@@ -761,9 +1781,30 @@ try {
       catch { throw "checkout changed while starting; kept as is: $($_.Exception.Message)" }
     }
     if ($switchExit -ne 0) { throw "git checkout failed (exit $switchExit); see git_log.txt" }
+    if ($reuse -and $script:reuseProfileChange) {
+      try { Set-RunnerSparseProfile $repo $patterns }
+      catch { throw "checkout profile change failed; kept as is: $($_.Exception.Message)" }
+      $shown = if (@($patterns).Count) { "leaves out $((@($codeCheckoutDirs | Where-Object { @($patterns) -ccontains "!/$_/" })) -join ', ')" } else { 'full checkout' }
+      Log "sparse checkout profile changed in place ($shown); no tracked edit or untracked file was in a folder it leaves out"
+    }
     if ($reuse) { Log 'earlier checkout reused in place; ignored files left in place' }
     $base = @(Git @('-C',$repo,'rev-parse','HEAD'))[0]
     Put (Join-Path $out 'base_commit.txt') $base
+    Put (Join-Path $out 'branch_tip.txt') $(if ($continuing) { $earlier[0] })
+    if ($continuing) {
+      if ($base -ne $earlier[0]) { throw "checkout of the earlier tip of $br did not land on $($earlier[0]); no agent started" }
+      Log "continuing $br from its earlier tip $($earlier[0]), not from main alone (issue 1739)"
+      $note = "Continued from the earlier tip of $br ($($earlier[0])): the earlier runs' work is already in this checkout. Keep it; do not restart from main."
+      $null = Git @('-C',$repo,'merge-base','--is-ancestor','refs/remotes/origin/main','HEAD')
+      if ($gitExit -eq 1) {
+        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",'refs/remotes/origin/main')
+        if ($gitExit -ne 0) { throw "main merge into the earlier tip of $br failed; checkout and conflict kept; no agent started (see git_log.txt)" }
+        $note += ' The runner merged origin/main on top and committed the merge.'
+      } elseif ($gitExit -ne 0) { throw "could not tell whether main is in the earlier tip of $br; no agent started" }
+      $resume = Read (Join-Path $out 'resume.txt')
+      Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
+      Log $note
+    }
     $partial = "refs/remotes/origin/$br-partial"
     $tip = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',$partial))
     if ($gitExit -eq 0) {
@@ -780,7 +1821,9 @@ try {
       $message = (Git @('-C',$repo,'log','-1','--format=%B',$partial)) -join "`n"
       $note = [regex]::Match($message, '(?ms)^## Runner resume note \(issue 818\)\r?\n.*?^## End runner resume note')
       if ($note.Success) { $resume += "`n`n" + $note.Value }
-      Put (Join-Path $out 'resume.txt') $resume
+      # Keep the continuation note written above (issue 1739).
+      $earlierNote = Read (Join-Path $out 'resume.txt')
+      Put (Join-Path $out 'resume.txt') ("$earlierNote`n$resume".Trim())
     }
   }
   elseif ($mode -eq 'base') {
@@ -831,19 +1874,33 @@ try {
     $issue = $args[2]
     if ($issue -notmatch '^[1-9][0-9]*$') { throw 'invalid job issue number; no agent started' }
     if ($test -and (-not $env:PC_TEST_GH -or -not $env:PC_TEST_GH_DB)) { throw 'test claim requires fake gh and PC_TEST_GH_DB (no live GitHub); no agent started' }
-    $lock = Issue-Lock $issue
+    $lock = $null
+    $canClaim = $args[7] -eq 'real' -or $test
+    $holdsRunLock = $env:PC_RUNNER_LOCKED_ISSUE -eq $issue
+    if ($canClaim -and -not $holdsRunLock) { $lock = Issue-Lock $issue }
     try {
       $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
       $repo = $args[4]
       $i = Require-Gh 'GET' "issues/$issue"
       if ($i.state -ne 'open' -or $i.pull_request) { throw "job refused: issue #$issue is not an open job (state: $($i.state)); no agent started" }
-      if (@($i.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count) { throw "job refused: issue #$issue already carries running; another run owns the claim; no agent started" }
       $launchBranch = $args[8]
       if (-not $launchBranch) { $launchBranch = $s.branch }
+      $comments = $null
+      $stale = $null
+      if (@($i.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count) {
+        # A lock held only for this announce step does not prove the old agent has stopped.
+        if ($canClaim -and $holdsRunLock) {
+          $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
+          $stale = Find-DeadClaim $issue $s $comments
+        }
+        if (-not $stale) { throw "job refused: issue #$issue already carries running; another run owns the claim; no agent started" }
+        # Validate the new assignment before changing the stale claim. Keep every other label intact.
+        $i.labels = @($i.labels | Where-Object { $_.name -ne 'running' -and $_ -ne 'running' })
+      }
       $pulls = @(Gh-Pages 'pulls?state=open&per_page=100')
       $branches = @(Gh-Pages 'branches?per_page=100')
       $body = Validate-Job $i $issue $args[3] $pulls $branches $launchBranch
-      $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
+      if ($null -eq $comments) { $comments = @(Gh-Pages "issues/$issue/comments?per_page=100") }
       # Snapshot exactly what was validated. Prep must never re-fetch a possibly changed or older brief.
       Put (Join-Path $out 'validated_issue.json') (@{ number = $issue; title = $i.title; body = $body; run = $s.run } | ConvertTo-Json)
       $s | Add-Member -NotePropertyName instruction_run -NotePropertyValue $s.run -Force
@@ -852,12 +1909,29 @@ try {
       if ($args[7] -ne 'real' -and -not $test) { Log "job validated: issue #$issue (dry run, no claim written)"; exit 0 }
       $head = @($branches | Where-Object { $_.name -eq 'main' } | ForEach-Object { $_.commit.sha }) -join ''
       # Issue 947: the public status comment names the lane, never the machine or a PC path (folder stays in local state only).
-      $lane = switch ((Split-Path -Leaf (Split-Path -Parent $repo)).ToLowerInvariant()) { 'board' { 'main' } 'board_b' { 'B' } 'board_c' { 'C' } 'board_d' { 'D' } default { 'other' } }
+      $board = Split-Path -Leaf (Split-Path -Parent $repo)
+      $lane = switch -Regex ($board) {
+        '^board$' { 'main' }
+        '^board_[b-f]$' { $board.Substring(6).ToUpperInvariant() }
+        default { 'other' }
+      }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
         started = [DateTime]::UtcNow.ToString('o'); ceiling = $args[5]; resume = $args[6]; comment = 0;
         start_commit = $head; claimed = $false; marker = "<!-- voidsworn-runner-status branch=$($s.branch) -->" }
       $s | Add-Member -NotePropertyName github -NotePropertyValue $g -Force
       Save-State $s
+      if ($stale) {
+        # Re-read under the lock after validation. A comment replaced by another run is not ours to clear.
+        $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
+        $checked = Find-DeadClaim $issue $s $comments
+        if (-not $checked -or $checked.run -cne $stale.run -or $checked.comment -ne $stale.comment) {
+          throw 'job refused: stale claim changed during validation; no agent started'
+        }
+        $null = Invoke-Gh 'DELETE' "issues/$issue/labels/running"
+        if (-not $ghOK) { throw 'could not clear this PC''s dead claim; no agent started' }
+        Save-ClaimReceipt $issue @{}
+        Log "cleared this PC's dead claim for issue #$issue, run $($stale.run)"
+      }
       $null = Invoke-Gh 'GET' 'labels/running'
       if (-not $ghOK) { $null = Require-Gh 'POST' 'labels' @{ name = 'running'; color = '1D76DB'; description = 'An agent is working this issue' } }
       $null = Require-Gh 'POST' "issues/$issue/labels" @{ labels = @('running') }
@@ -869,6 +1943,7 @@ try {
         if ($g.comment) { $null = Require-Gh 'PATCH' "issues/comments/$($g.comment)" $payload }
         else { $reply = Require-Gh 'POST' "issues/$issue/comments" $payload; $g.comment = $reply.id }
         if (-not $g.comment) { throw 'claim comment has no id; no agent started' }
+        if ($holdsRunLock) { Save-ClaimReceipt $issue @{ run = $s.run; branch = $s.branch; comment = $g.comment } }
         $claimedIssue = Require-Gh 'GET' "issues/$issue"
         $claimedComment = Require-Gh 'GET' "issues/comments/$($g.comment)"
         if (-not @($claimedIssue.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count -or
@@ -879,16 +1954,30 @@ try {
       } catch {
         # Still under the issue lock: no other local seat can have acquired this label in between.
         $null = Invoke-Gh 'DELETE' "issues/$issue/labels/running"
+        if ($ghOK -and $holdsRunLock) { Save-ClaimReceipt $issue @{} }
         $g.claimed = $false; Save-State $s
         throw
       }
       Log "job claimed: issue #$issue by $($g.seat), run $($s.run); current instruction validated"
-    } finally { $lock.Dispose() }
+    } finally { if ($lock) { $lock.Dispose() } }
     exit 0
   }
   elseif ($mode -eq 'fetch') {
     $repo = $args[1]; $script:out = $args[2]
-    Retry-Git 'branch fetch' @('-C',$repo,'fetch','-q','origin',$args[3])
+    Set-PCGitNonInteractive
+    Retry-Git 'branch fetch' (@(PCGitNetworkOptions) + @('-C',$repo,'fetch','-q','origin',$args[3]))
+  }
+  elseif ($mode -eq 'push') {
+    $repo = $args[1]; $branch = $args[2]; $pushMode = $args[3]
+    if ($pushMode -notin @('real','dry','test')) { throw 'invalid push mode' }
+    Set-PCGitNonInteractive
+    $words = @(PCGitNetworkOptions) + @('-C',$repo,'push')
+    if ($pushMode -eq 'dry') { $words += '--dry-run' }
+    $words += @('origin',"HEAD:refs/heads/$branch")
+    $result = Invoke-BoundedMirrorGit $words 900 'branch push'
+    $result.Lines | Write-Output
+    if ($result.Code -eq 124) { Write-Output 'push timed out after 900 seconds' }
+    exit $result.Code
   }
   elseif ($mode -eq 'preflight') {
     $script:out = $args[1]; $repo = $args[2]; $kind = $args[3]; $exe = $args[4]; $model = $args[5]; $variant = $args[6]
@@ -897,7 +1986,7 @@ try {
     switch ($kind) {
       'opencode' { $words = @('run','--auto','--format','json','-m',$model,'--dir',$probe); if ($variant) { $words += @('--variant',($variant -replace '^--variant\s+','')) }; $words += $prompt }
       'kimi' { $words = @('-m',$model,'--output-format','text','-p',$prompt) }
-      'codex' { $words = @('exec','-m',$model,'-c','model_reasoning_effort=low','--ephemeral','--skip-git-repo-check','--color','never','-C',$probe,'-o',(Join-Path $probe 'reply.txt'),$prompt) }
+      'codex' { $words = @('exec','--ignore-user-config','-c','windows.sandbox=unelevated','-m',$model,'-c','model_reasoning_effort=low','--ephemeral','--skip-git-repo-check','--color','never','-C',$probe,'-o',(Join-Path $probe 'reply.txt'),$prompt) }
       default { throw "unknown preflight harness $kind" }
     }
     if ($test -and $env:PC_TEST_PREFLIGHT) { $exe = $env:PC_TEST_PREFLIGHT }
@@ -906,12 +1995,14 @@ try {
     $psi.FileName = $exe; $psi.Arguments = ($words | ForEach-Object { Quote $_ }) -join ' '
     if ($exe -match '\.(cmd|bat)$') { $psi.FileName = $env:COMSPEC; $psi.Arguments = '/d /s /c ""' + $exe + '" ' + $psi.Arguments + '"' }
     $psi.WorkingDirectory = $probe; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     # The probe must use the same verified kill as an agent, including when taskkill cannot enumerate its tree.
     . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
     Initialize-RunTree
     $p = New-Object Diagnostics.Process; $p.StartInfo = $psi
-    $null = $p.Start(); $stdout = $p.StandardOutput.ReadToEndAsync(); $stderr = $p.StandardError.ReadToEndAsync()
+    $null = $p.Start(); try { $p.StandardInput.Close() } catch { }
+    $stdout = $p.StandardOutput.ReadToEndAsync(); $stderr = $p.StandardError.ReadToEndAsync()
     $null = $p.Handle
     $tree = @{}; $tree[$p.Id] = $p
     try {
@@ -955,16 +2046,24 @@ try {
     # low disk also fails a chained child closed instead of burning a wait.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
     if ($test -and $env:PC_TEST_SETTINGS) { $setf = $env:PC_TEST_SETTINGS }
-    $floor = 60
+    $floor = 60; $janitorFloor = 150
     if (Test-Path -LiteralPath $setf) {
       foreach ($l in [IO.File]::ReadAllLines($setf)) {
         $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
         if ($m.Success) { $floor = [int]$m.Groups[1].Value }
+        $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
+        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value }
       }
     }
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
     $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
     if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
+    if (-not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
+      Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
+      try { & (Join-Path $PSScriptRoot 'janitor.ps1') --low-space }
+      catch { Log "janitor could not start: $($_.Exception.Message)" }
+      $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+    }
     $freeGB = [math]::Round($free / 1GB, 1)
     if ($free -lt ($floor * 1GB)) {
       $why = "refusing to start: drive $root has $freeGB GB free, below the min_free_gb=$floor floor"
@@ -977,7 +2076,7 @@ try {
   elseif ($mode -eq 'hashwrite') {
     # The Board runs this right after copying the runner files to a PC tools folder; hashcheck then guards the copies.
     $tools = $args[1]; $hashf = $args[2]
-    $names = @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1','run_timeout.ps1','tmo.bat','gpu_slots.js')
+    $names = Runner-HashFiles
     $lines = @()
     foreach ($n in $names) {
       $p = Join-Path $tools $n
@@ -988,10 +2087,19 @@ try {
     Write-Host "hashes written to $hashf ($($names.Count) files)"
   }
   elseif ($mode -eq 'hashcheck') {
-    # Issue 722 (audit 706 finding 6): the running copies must be what the Board copied. A drift or a missing
-    # hashes file is a warning only: a run must never stop because the Board has not written hashes yet.
+    # Without strict, older Workhorse launches still warn. Codex requires the complete lane manifest.
     $script:out = $args[1]; $tools = $args[2]; $hashf = $args[3]
     if ($test -and $env:PC_TEST_HASHES) { $hashf = $env:PC_TEST_HASHES }
+    # Issue 1194 (Artoo on PR 1254): strict fails closed. A missing or empty manifest, or one that leaves out a guarded
+    # file, stops the job as surely as a changed file.
+    $strictRunner = $args[4] -eq 'strict-runner'
+    $strict = $strictRunner -or $args[4] -eq 'strict'
+    function Stop-Strict($why) {
+      Log "STOPPED: $why"
+      if (Test-Path -LiteralPath (Join-Path $script:out 'status.json')) { State 'failed' "STOPPED: $why" }
+      exit 14
+    }
+    if ($strict -and -not (Test-Path -LiteralPath $hashf)) { Stop-Strict "no hashes file at $hashf" }
     if (-not (Test-Path -LiteralPath $hashf)) {
       Log "WARNING: no Board hashes file at $hashf; the running runner copies are not checked"
       exit 0
@@ -999,7 +2107,16 @@ try {
     $want = @{}
     foreach ($l in [IO.File]::ReadAllLines($hashf)) {
       $m = [regex]::Match($l, '^([0-9a-fA-F]{64})\s+(\S+)\s*$')
+      if ($strictRunner -and (-not $m.Success -or $m.Groups[2].Value -notmatch '\A[A-Za-z0-9_.-]+\z' -or
+          $want.ContainsKey($m.Groups[2].Value))) { Stop-Strict "invalid or duplicate entry in $hashf" }
       if ($m.Success) { $want[$m.Groups[2].Value] = $m.Groups[1].Value.ToLower() }
+    }
+    if ($strict) {
+      $required = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')
+      if ($strictRunner) { $required = Runner-HashFiles }
+      elseif (Test-Path -LiteralPath (Join-Path $tools 'job_wrap.bat')) { $required += 'job_wrap.bat' }
+      $absent = @($required | Where-Object { -not $want.ContainsKey($_) })
+      if ($absent.Count) { Stop-Strict "the hashes file $hashf leaves out: $($absent -join ', ')" }
     }
     if ($want.Count -eq 0) { Log "WARNING: the Board hashes file $hashf has no entries; the running runner copies are not checked"; exit 0 }
     $bad = @()
@@ -1010,6 +2127,270 @@ try {
     }
     if ($bad.Count) { Log "WARNING: these runner files differ from the Board-copied hashes: $($bad -join ', ')" }
     else { Log "runner files match the Board hashes ($($want.Count) checked)" }
+    if ($strictRunner -and $bad.Count) { Stop-Strict "lane runner files differ from $($hashf): $($bad -join ', ')" }
+    # Issue 1194: a job must not run a watchdog or slot reader other than the one the hashes name.
+    $guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat')
+    $stop = @($bad | Where-Object { $guarded -contains ($_ -replace ' \(missing\)$', '') })
+    if ($args[4] -eq 'strict' -and $stop.Count) {
+      $why = "STOPPED: the watchdog or slot files differ from $($hashf): $($stop -join ', ')"
+      Log $why
+      if (Test-Path -LiteralPath (Join-Path $script:out 'status.json')) { State 'failed' $why }
+      exit 14
+    }
+  }
+  elseif ($mode -eq 'preflight-tools') {
+    # Issue 1194: jobs found a missing ffmpeg or Pillow only after an hour on the GPU. Each tool: an explicit setting
+    # first, then the PC's usual place. Nothing is installed or changed.
+    $script:out = $args[1]
+    $vt = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    $null = [IO.Directory]::CreateDirectory($script:out)
+    $report = Join-Path $script:out 'preflight.txt'
+    $lines = @("tool preflight $([DateTime]::UtcNow.ToString('s'))Z")
+    $sets = @()
+    $missing = @()
+    function Find-Exe($candidates, $command) {
+      foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return (Get-Item -LiteralPath $c).FullName } }
+      if ($command) {
+        $found = Get-Command -Name $command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { return $found.Source }
+      }
+      return ''
+    }
+    # Issue 1352: stop a probe that missed its deadline, and every process it started. A wrapper that exits but leaves a
+    # child holding stdout open has no live parent to follow, so the children are found by their parent PID and start
+    # time (a child is never older than its parent). Cleanup is bounded: 5 s at most, then the probe is given up on.
+    function Stop-ProbeTree($proc, $rootStart) {
+      $kill = @{}
+      $windows = [Environment]::OSVersion.Platform -eq 'Win32NT'
+      $swept = $false
+      if ($windows -and $rootStart) {
+        try {
+          $table = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ForEach-Object {
+            New-Object PSObject -Property @{ id = [int]$_.ProcessId; parent = [int]$_.ParentProcessId; born = $_.CreationDate } })
+          $swept = $true
+          $born = @{}
+          $born[$proc.Id] = $rootStart
+          $queue = New-Object 'System.Collections.Generic.Queue[int]'
+          $queue.Enqueue($proc.Id)
+          while ($queue.Count) {
+            $parentId = $queue.Dequeue()
+            foreach ($row in $table) {
+              if ($row.parent -ne $parentId -or $born.ContainsKey($row.id) -or -not $row.born) { continue }
+              if ($row.born -lt $born[$parentId].AddSeconds(-1)) { continue }
+              $born[$row.id] = $row.born
+              $queue.Enqueue($row.id)
+            }
+          }
+          foreach ($id in $born.Keys) { $kill[[int]$id] = $true }
+        } catch { }
+      }
+      $kill[[int]$proc.Id] = $true
+      $victims = @()
+      foreach ($id in $kill.Keys) {
+        try { $v = [System.Diagnostics.Process]::GetProcessById($id); $null = $v.Handle; $victims += $v } catch { }
+      }
+      if ($windows -and -not $swept) {
+        # No process table: taskkill can still walk the tree while the wrapper is alive.
+        try { $null = & taskkill.exe /PID $proc.Id /T /F 2>&1 } catch { }
+      }
+      foreach ($v in $victims) { try { $v.Kill() } catch { } }
+      $stop = [DateTime]::UtcNow.AddSeconds(5)
+      foreach ($v in $victims) {
+        $left = [int][Math]::Max(0, ($stop - [DateTime]::UtcNow).TotalMilliseconds)
+        try { $null = $v.WaitForExit($left) } catch { }
+        try { $v.Dispose() } catch { }
+      }
+    }
+    # Issue 1352: run one probe under ONE 20 s deadline that covers the process exit and both pipe reads. ok = it exited 0
+    # inside the deadline with its pipes closed. A probe that misses the deadline (a hung tool, or a wrapper that exits
+    # but leaves a child holding stdout) has its process tree stopped and counts as not ok (timedOut), so the caller
+    # moves to the next candidate. utf8Out: a Python probe, asked for UTF-8 so a path with accents arrives intact.
+    function Invoke-Probe($exe, $argText, $utf8Out) {
+      $r = New-Object PSObject -Property @{ ok = $false; out = ''; timedOut = $false }
+      $capMs = 20000
+      if ($test -and $env:PC_TEST_PROBE_MS -match '^[0-9]+$') { $capMs = [int]$env:PC_TEST_PROBE_MS }
+      $clock = [System.Diagnostics.Stopwatch]::StartNew()
+      $ea = $ErrorActionPreference
+      $proc = $null
+      $rootStart = $null
+      $finished = $false
+      try {
+        $ErrorActionPreference = 'Continue'
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = $argText
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        if ($utf8Out) {
+          $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+          $psi.EnvironmentVariables['PYTHONUTF8'] = '1'
+          $psi.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+        }
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        try { $rootStart = $proc.StartTime } catch { }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $left = [int][Math]::Max(0, $capMs - $clock.ElapsedMilliseconds)
+        $finished = $proc.WaitForExit($left)
+        if ($finished) {
+          $left = [int][Math]::Max(0, $capMs - $clock.ElapsedMilliseconds)
+          $finished = [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($outTask, $errTask), $left)
+        }
+        if ($finished) {
+          $r.out = [string]$outTask.Result
+          $r.ok = ($proc.ExitCode -eq 0)
+        } else {
+          $r.timedOut = $true
+          Stop-ProbeTree $proc $rootStart
+        }
+      } catch { } finally {
+        $ErrorActionPreference = $ea
+        if ($proc) { try { $proc.Dispose() } catch { } }
+      }
+      return $r
+    }
+    # Issue 1352: the Pythons a tool may live in, first hit first: PIL_PYTHON, ComfyUI's portable Python, the Python
+    # Launcher's list (py -0p, newest first), then python on PATH. The Windows Store stub under WindowsApps is skipped.
+    $script:pyList = $null
+    function Get-PythonCandidates {
+      if ($null -ne $script:pyList) { return $script:pyList }
+      $list = @()
+      $seen = @{}
+      $raw = @()
+      $raw += , @($env:PIL_PYTHON, 'PIL_PYTHON')
+      $raw += , @((Join-Path $env:USERPROFILE 'Downloads\ComfyUI_windows_portable\python_embeded\python.exe'), 'ComfyUI portable Python')
+      $launcher = Get-Command -Name 'py' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($launcher) {
+        $listing = Invoke-Probe $launcher.Source '-0p'
+        $found = @()
+        foreach ($line in @(([string]$listing.out) -split "[\r\n]+")) {
+          $m = [regex]::Match($line, '^\s*-(?:V:|)(\S+)\s+\*?\s*(\S.*?)\s*$')
+          if (-not $m.Success) { continue }
+          $ver = [version]'0.0'
+          $vm = [regex]::Match($m.Groups[1].Value, '(\d+\.\d+)')
+          if ($vm.Success) { $ver = [version]$vm.Groups[1].Value }
+          $found += New-Object PSObject -Property @{ ver = $ver; path = $m.Groups[2].Value; order = $found.Count }
+        }
+        foreach ($f in @($found | Sort-Object -Property @{ Expression = { $_.ver }; Descending = $true }, @{ Expression = { $_.order }; Descending = $false })) {
+          $raw += , @($f.path, 'py launcher')
+        }
+      }
+      foreach ($cmd in @(Get-Command -Name 'python' -All -CommandType Application -ErrorAction SilentlyContinue)) {
+        $raw += , @($cmd.Source, 'python on PATH')
+      }
+      foreach ($pair in $raw) {
+        $py = $pair[0]
+        if (-not $py -or -not (Test-Path -LiteralPath $py -PathType Leaf)) { continue }
+        $full = (Get-Item -LiteralPath $py).FullName
+        if ($full -match '[\\/]Microsoft[\\/]WindowsApps[\\/]') { continue }
+        if ($seen.ContainsKey($full.ToLowerInvariant())) { continue }
+        $seen[$full.ToLowerInvariant()] = $true
+        $list += New-Object PSObject -Property @{ path = $full; source = $pair[1] }
+      }
+      $script:pyList = $list
+      return $script:pyList
+    }
+    foreach ($tool in @(([string]$args[2]) -split '[\s,;]+' | Where-Object { $_ })) {
+      $name = $tool.ToLowerInvariant()
+      $path = ''
+      $source = ''
+      switch ($name) {
+        'godot' {
+          $listed = ''
+          $pathFile = Join-Path $vt 'godot_path.txt'
+          if (Test-Path -LiteralPath $pathFile) { $listed = ([IO.File]::ReadAllLines($pathFile) | Select-Object -First 1).Trim() }
+          $path = Find-Exe @($env:GODOT_EXE, $listed, (Join-Path $vt 'godot\Godot_v4.7.2-stable_win64_console.exe')) ''
+        }
+        'blender' { $path = Find-Exe @($env:BLENDER_EXE, (Join-Path $vt 'blender\blender-4.5.14-windows-x64\blender.exe')) '' }
+        'ffmpeg' {
+          # Issue 1352: first hit wins; a candidate counts only if "<exe> -version" exits 0. Settings and the PC's usual
+          # place first, then PATH, then imageio_ffmpeg's own answer from each candidate Python, then its binaries folder.
+          $tries = @()
+          $tries += , @($env:FFMPEG_EXE, 'FFMPEG_EXE')
+          $tries += , @((Join-Path $vt 'ffmpeg\bin\ffmpeg.exe'), 'voidsworn_test\ffmpeg\bin')
+          foreach ($cmd in @(Get-Command -Name 'ffmpeg' -All -CommandType Application -ErrorAction SilentlyContinue)) { $tries += , @($cmd.Source, 'PATH') }
+          foreach ($pair in $tries) {
+            if (-not $pair[0] -or -not (Test-Path -LiteralPath $pair[0] -PathType Leaf)) { continue }
+            $full = (Get-Item -LiteralPath $pair[0]).FullName
+            $try = Invoke-Probe $full '-version'
+            if ($try.ok) { $path = $full; $source = $pair[1]; break }
+            if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not exit 0)" }
+          }
+          if (-not $path) {
+            foreach ($py in @(Get-PythonCandidates)) {
+              $ask = Invoke-Probe $py.path '-c "import imageio_ffmpeg,sys; print(imageio_ffmpeg.get_ffmpeg_exe())"' $true
+              if ($ask.timedOut) { $lines += "skipped imageio_ffmpeg question: $($py.path) (timed out)" }
+              if (-not $ask.ok) { continue }
+              $answer = ''
+              foreach ($l in @(([string]$ask.out) -split "[\r\n]+")) { if ($l.Trim()) { $answer = $l.Trim() } }
+              if (-not $answer -or -not (Test-Path -LiteralPath $answer -PathType Leaf)) { continue }
+              $full = (Get-Item -LiteralPath $answer).FullName
+              $try = Invoke-Probe $full '-version'
+              if ($try.ok) { $path = $full; $source = "imageio_ffmpeg via $($py.path)"; break }
+              if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not exit 0)" }
+            }
+          }
+          if (-not $path) {
+            $seenBins = @{}
+            foreach ($py in @(Get-PythonCandidates)) {
+              $dir = Split-Path -Parent $py.path
+              foreach ($root in @((Join-Path $dir 'Lib\site-packages'), (Join-Path (Split-Path -Parent $dir) 'Lib\site-packages'))) {
+                $binDir = Join-Path $root 'imageio_ffmpeg\binaries'
+                if ($seenBins.ContainsKey($binDir.ToLowerInvariant()) -or -not (Test-Path -LiteralPath $binDir -PathType Container)) { continue }
+                $seenBins[$binDir.ToLowerInvariant()] = $true
+                foreach ($file in @(Get-ChildItem -LiteralPath $binDir -Filter 'ffmpeg*.exe' -File -ErrorAction SilentlyContinue | Sort-Object -Property Name -Descending)) {
+                  $try = Invoke-Probe $file.FullName '-version'
+                  if ($try.ok) { $path = $file.FullName; $source = "imageio_ffmpeg binaries via $($py.path)"; break }
+                  if ($try.timedOut) { $lines += "skipped ffmpeg: $($file.FullName) (-version timed out)" } else { $lines += "skipped ffmpeg: $($file.FullName) (-version did not exit 0)" }
+                }
+                if ($path) { break }
+              }
+              if ($path) { break }
+            }
+          }
+        }
+        'node' { $path = Find-Exe @($env:NODE_EXE, (Join-Path $vt 'node\node.exe')) 'node' }
+        'pil' {
+          # Python with Pillow. Issue 1352: PIL_PYTHON, ComfyUI's portable Python, the Python Launcher's list, python on
+          # PATH. A candidate counts only if "-c import PIL" exits 0 (each probe capped at 20 s).
+          foreach ($py in @(Get-PythonCandidates)) {
+            $try = Invoke-Probe $py.path '-c "import PIL"'
+            if ($try.ok) { $path = $py.path; $source = $py.source; break }
+            if ($try.timedOut) { $lines += "skipped pil: $($py.path) (import PIL timed out)" }
+          }
+        }
+        default { $lines += "MISSING ${name}: unknown tool name (known: godot, blender, ffmpeg, node, pil)"; $missing += $name; continue }
+      }
+      if ($path) {
+        if ($source) { $lines += "found ${name}: $path ($source)" } else { $lines += "found ${name}: $path" }
+        $sets += ('set "JW_' + $name.ToUpperInvariant() + '=' + $path + '"')
+      } elseif ($name -ne $null -and $missing -notcontains $name) {
+        $lines += "MISSING ${name}: set " + @{ godot = 'GODOT_EXE'; blender = 'BLENDER_EXE'; ffmpeg = 'FFMPEG_EXE'; node = 'NODE_EXE'; pil = 'PIL_PYTHON' }[$name] + ' or install it'
+        $missing += $name
+      }
+    }
+    if ($missing.Count) { $lines += "STOPPED: missing tools: $($missing -join ', ')" } else { $lines += 'all tools found' }
+    [IO.File]::WriteAllText($report, (($lines -join "`r`n") + "`r`n"), $utf8)
+    # Issue 1352 (Astra, PR 1806): the paths reach the job unchanged. A path with accents or other non-ASCII characters
+    # is written as UTF-8 (no BOM) between two chcp lines, so cmd reads the set lines as UTF-8 and the console code page
+    # is put back after; a plain ASCII path file is exactly what it was. A percent sign is doubled so cmd keeps it.
+    $cmdLines = @('@echo off')
+    $wide = @($sets | Where-Object { $_ -match '[^ -~]' }).Count -gt 0
+    if ($wide) {
+      $cmdLines += 'for /f "tokens=2 delims=:" %%a in (''chcp'') do set "JW_CP=%%a"'
+      $cmdLines += 'chcp 65001 >nul'
+    }
+    foreach ($set in $sets) { $cmdLines += $set.Replace('%', '%%') }
+    if ($wide) {
+      $cmdLines += 'if defined JW_CP chcp %JW_CP% >nul'
+      $cmdLines += 'set "JW_CP="'
+    }
+    [IO.File]::WriteAllText((Join-Path $script:out 'tools.cmd'), (($cmdLines -join "`r`n") + "`r`n"), $utf8)
+    foreach ($l in $lines) { Write-Host $l }
+    if ($missing.Count) { exit 2 }
+    exit 0
   }
   elseif ($mode -eq 'model') {
     # Issue 722 (audit 706 finding 6): stamp what will actually run. The bat passes the resolved id and the arm's
@@ -1039,29 +2420,42 @@ try {
     $script:out = $args[1]; $code = $args[2]; $partial = $args[3]; $push = $args[4]; $checks = $args[5]
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     $status = 'failed'; $reason = "runner exit $code"
+    $confirmedPush = ''
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
     if ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
       $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
-      if ($push -eq 'real' -and $checks -eq '1' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) { $status = 'checked_push'; $reason = 'non-partial push confirmed and runner checks passed' }
+      if ($push -eq 'real' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
+        $confirmedPush = $confirmed
+        if ($checks -eq '1') { $status = 'checked_push'; $reason = 'non-partial push confirmed and runner checks passed' }
+        else { $status = 'unverified'; $reason = 'non-partial push confirmed but local checks did not pass' }
+      }
       else { $status = 'unverified'; $reason = 'dry/test push or checks did not pass; chain stays stopped' }
     }
     elseif ($partial) { $status = 'partial'; $reason = $partial }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
-    if ($status -eq 'checked_push') {
+    Log "runner status: $status ($reason)"
+    State $status $reason $confirmedPush
+    # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
+    $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+    End-Announcement $s
+    if ($push -eq 'real') {
       try {
         if (Cleanup-Paused) { Log 'run cleanup skipped during the PC pause' }
         else {
-          Remove-OwnedScratch $old.scratch
-          Remove-OlderKeptRepos $args[6]
+          Complete-RunScratch $old.scratch ($status -notin @('checked_push','no_changes'))
+          if ($args[6]) {
+            $repo = [IO.Path]::GetFullPath($args[6])
+            $board = Split-Path -Parent $repo
+            $lane = Split-Path -Leaf $board
+            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-f])?\z' -and
+                (Split-Path -Parent $board) -eq (Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'))) {
+              Remove-OlderKeptRepos $board (Repo-Mirror $lane) -ownLane
+            }
+          }
         }
       } catch { Log "run cleanup stopped: $($_.Exception.Message)" }
     }
-    State $status $reason
-    Log "runner status: $status ($reason)"
-    # State is authoritative; reporting errors never change it or the runner exit code.
-    $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
-    End-Announcement $s
     exit 0
   }
   else { throw "unknown runner step $mode" }

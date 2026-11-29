@@ -24,8 +24,10 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Distance: the closest point on the hull's triangles, in the fitted ship frame used by the effects.
 
 const FX := preload("res://fx/fx.gd")
+const ROOT := preload("res://tools/ci/world_root.gd")
 const SV := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
 const TOL_FRAC := 0.012
 const DIRS := 16
 
@@ -163,6 +165,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
 	_stand_ins()
+	_scaled_radius()
 	var only: Array = str(args.get("only", "")).split(",", false) if args.has("only") else []
 	var n_real := _real_hulls(only)
 	print("[attach] real hulls walked: %d%s" % [n_real, "" if n_real > 0 else " (no ship files in this checkout: stand-ins only)"])
@@ -218,7 +221,8 @@ func _walk(id: String, s, real: bool) -> Dictionary:
 					var bx: AABB = h.box.grow(tol)
 					check(bx.has_point(pt["p"]), "%s hp_core %s is outside the hull's box" % [h.code, str(pt["p"])])
 					continue
-				var r: float = float((pt["ex"] as Dictionary).get("radius", 0.0)) if k in ["gun", "engine"] else 0.0
+				# issue 2292: the radius in the fitted ship frame ("r"), not the glb's own units in extras
+				var r: float = float(pt.get("r", (pt["ex"] as Dictionary).get("radius", 0.0))) if k in ["gun", "engine"] else 0.0
 				if k == "engine" and r > 0.0:
 					r = _fitted_nozzle_radius(h, pt)
 				put.call("hp " + str(pt["name"]), _with(pt, "hp"), r)
@@ -276,7 +280,7 @@ func _walk(id: String, s, real: bool) -> Dictionary:
 	var L: float = float(sv.get("L")) if sv.get("L") != null and sv is SV else h.L
 	var hw: float = float(sv.get("half_w")) if sv is SV else h.W * 0.5
 	var hh: float = float(sv.get("half_h")) if sv is SV else h.H * 0.5
-	for kind in ["couple", "retro", "aft", "side"]:
+	for kind in ["couple", "retro", "aft", "side", "lift"]:
 		for sgn in [1.0, -1.0]:
 			for j in SV.jet_aims(kind, sgn, L, hw, hh):
 				var o: Vector3 = (j[2] as Vector3).normalized()
@@ -290,6 +294,28 @@ func _walk(id: String, s, real: bool) -> Dictionary:
 				var rp: Vector3 = h.c + Vector3(sx * h.L, sy * h.H, sz * h.W)
 				put.call("rcs corner", h.jet(rp, h.c, rp - h.c))
 	return _close(id, h, rows, bad, worst[0], tol)
+
+
+# Issue 2292: a muzzle's extras.radius is in the glb's own units. Under a ship scaled to its game length the walk must
+# allow the radius in the ship frame: KB1CC's and SB4's bomb mouths (a bore radius 0.064 of the glb, drawn 23 long) failed
+# at 1.456 and 0.759 while the allowance stayed 0.064.
+func _scaled_radius() -> void:
+	var root3 := Node3D.new()
+	var scene := Node3D.new()
+	scene.scale = Vector3.ONE * 15.0
+	root3.add_child(scene)
+	var hp := Marker3D.new()
+	hp.name = "hp_w0_bombs_T_0"
+	hp.position = Vector3(0.4, 0.0, 0.0)
+	hp.set_meta("extras", {"kind": "gun", "radius": 0.064, "slot": 0, "weapon": "bombs", "arc": "T"})
+	scene.add_child(hp)
+	world.add_child(root3)
+	var h = preload("res://fx/fx_hull.gd").new()
+	h._read_points(root3)
+	var pts: Array = h.points.get("gun", [])
+	check(pts.size() == 1 and is_equal_approx(float(pts[0].get("r", 0.0)), 0.96),
+		"a muzzle radius is carried in the ship frame (0.064 under a 15x scale is 0.96, got %s)" % [pts[0].get("r") if pts.size() == 1 else "no point"])
+	root3.queue_free()
 
 
 func _fitted_nozzle_radius(h, pt: Dictionary) -> float:
@@ -307,7 +333,7 @@ func _radius_at(h, m: Dictionary) -> float:
 		return 0.0
 	for pt in h.points.get("gun", []):
 		if (pt["p"] as Vector3).is_equal_approx(m["p"]):
-			return float((pt["ex"] as Dictionary).get("radius", 0.0))
+			return float(pt.get("r", (pt["ex"] as Dictionary).get("radius", 0.0)))
 	return 0.0
 
 
@@ -418,7 +444,9 @@ func _stand_ins() -> void:
 
 	# behaviour proofs, before the walk adds its own counts
 	# 1. an authored muzzle wins, and more shots than points cycle them (contract: "When shots outnumber points" 3)
-	var g: Array = S.hull.guns(0, "hbattery", Vector3(0, 0, 40), 5)
+	# The two fixed barrels face the bow, so test cycling against a target both can bear on.
+	var ahead := Vector3(40, 0, 0)
+	var g: Array = S.hull.guns(0, "hbattery", ahead, 5)
 	var srcs := {}
 	var at := {}
 	for m in g:
@@ -426,7 +454,7 @@ func _stand_ins() -> void:
 		at["%.2f" % (m["p"] as Vector3).z] = int(at.get("%.2f" % (m["p"] as Vector3).z, 0)) + 1
 	check(srcs.keys() == ["hp"], "slab slot 0 fires from its authored muzzles (got %s)" % str(srcs.keys()))
 	check(at.size() == 2 and absi(int(at.values()[0]) - int(at.values()[1])) == 1, "five shots over two muzzles cycle them 3 and 2 (got %s)" % str(at))
-	var g2: Array = S.hull.guns(0, "hbattery", Vector3(0, 0, 40), 5)
+	var g2: Array = S.hull.guns(0, "hbattery", ahead, 5)
 	check((g2[0]["p"] as Vector3) != (g[0]["p"] as Vector3), "the next volley starts at the other muzzle (the rotating offset)")
 	# 2. a weapon with no authored point falls back to the surface ray, never a box point
 	var gr: Array = T.hull.guns(0, "hbattery", Vector3(0, 0, 40), 3)
@@ -490,14 +518,15 @@ func _real_hulls(only: Array) -> int:
 		if not built and not FileAccess.file_exists(glb):
 			continue
 		var fc: Array = by_code.get(code, ["hegemony", "Cruiser"])
-		var fac := str(fc[0]) if HT.FAC3D.has(str(fc[0])) else "hegemony"
-		var cls := str(fc[1]) if fc[0] in HT.FAC3D else "Cruiser"
+		var fac := str(fc[0]) if FLOOK.has(str(fc[0])) else "hegemony"
+		var cls := str(fc[1]) if FLOOK.has(str(fc[0])) else "Cruiser"
 		var root3: Node3D
+		var want: float = ROOT.game_length(code, cls)   # ShipView's own length for this hull (HULL_LEN, else its class)
 		x += 80.0
 		if built:
 			var sv = SV.new()
 			world.add_child(sv)
-			sv.setup({"id": code, "fac": fac, "cls": cls, "facing": 0, "code": code, "L": float(HT.CLS_LEN.get(cls, 10.0)) * HT.SHIP_K}, Vector3(x, 0, 200), true)
+			sv.setup({"id": code, "fac": fac, "cls": cls, "facing": 0, "code": code}, Vector3(x, 0, 200), true)
 			sv.set_process(false)
 			root3 = sv
 		else:
@@ -511,11 +540,14 @@ func _real_hulls(only: Array) -> int:
 			node.code = code
 			world.add_child(node)
 			node.position = Vector3(x, 0, 200)
-			node.add_child(scene)
+			# Issues 1309 and 1355: the hull scaled to its class length under the unscaled stand-in, as ShipView draws it
+			# (tools/ci/world_root.gd); left at the glb's own size, about one unit long, the hit test misses small parts
+			ROOT.hold(world, scene as Node3D, want, -1.0, node)
 			root3 = node
 		# The attach walk uses the hull analysis. Building each fitted shield does not affect its points or triangles.
 		fx.add_ship("real_" + code, root3, {"faction": fac, "cls": cls, "size": 1.0, "code": code, "shielded": false})
 		var s = fx.ship("real_" + code)
+		check(ROOT.at_game_size(s, want), "%s: %s" % [code, ROOT.size_note(s, want)])
 		_walk("real_" + code, s, true)
 		fx.remove_ship("real_" + code)
 		root3.queue_free()

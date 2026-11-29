@@ -3,6 +3,7 @@ const Teaching = preload("res://ui/campaign/campaign_tips.gd")
 const Battle = preload("res://scenes/battle/battle.gd")
 const Campaign = preload("res://campaign/campaign.gd")
 const API = preload("res://rules/battle_api.gd")
+const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
 var fails := 0
 
 class FakeHUD extends CanvasLayer:
@@ -26,6 +27,8 @@ class FakeAPI extends RefCounted:
 	var event = null
 	func teaching_info() -> Dictionary: return {"battle": n, "event": event, "arrived": arrived}
 	func can_command() -> bool: return command
+	func unit(id: String) -> Dictionary: return {"id": id, "weapons": [{}] if id == "p1" else []}
+	func can_fire(_id: String, _wi: int, _target: String) -> bool: return target
 	func ui_info(_id: String) -> Dictionary:
 		return {"weapons": [{"targets": [{"can": target}]}], "board": [1] if close else [], "ram": null}
 
@@ -39,8 +42,28 @@ func _init() -> void:
 func _run() -> void:
 	# This test must never touch the player's profile.
 	var data := ProjectSettings.globalize_path("user://").replace("\\", "/")
-	if not data.begins_with(ProjectSettings.globalize_path("res://..").simplify_path().replace("\\", "/").trim_suffix("/") + "/.onboarding_checks/"):
-		printerr("Refusing to test outside the workspace: " + data); quit(2); return
+	var workspace := ProjectSettings.globalize_path("res://..").simplify_path().replace("\\", "/").trim_suffix("/")
+	var safe := data.begins_with(workspace + "/.onboarding_checks/")
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 1:
+		# The Node runner makes <temp>/voidsworn-onboarding-<id>/profile for each run.
+		var profile := args[0].replace("\\", "/").simplify_path().trim_suffix("/")
+		var run_dir := profile.get_base_dir()
+		var temp := OS.get_temp_dir().replace("\\", "/").simplify_path().trim_suffix("/")
+		safe = run_dir.get_base_dir() == temp and run_dir.get_file().begins_with("voidsworn-onboarding-") \
+			and profile.get_file() == "profile" and data.begins_with(profile + "/")
+	if not safe:
+		printerr("Refusing to test outside an isolated onboarding profile: " + data); quit(2); return
+	var opts_fixture := '{ "tips": { "start": true, "turns": true }, "speed": 0.45 }'
+	var fixture := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string(opts_fixture)
+	fixture.close()
+	Teaching.save_opts({})
+	check(FileAccess.get_file_as_string(Teaching.OPTS) == opts_fixture, "an unchanged options save leaves the original bytes alone")
+	fixture = FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string('{"tipsOff":true}')
+	fixture.close()
+	check(not Teaching.is_off() and Teaching.load_opts().get("speed") == 0.45, "options reads use the in-process snapshot")
 	Teaching.save_opts({"speed": 0.45, "tipsOff": false, "extra": "preserved", "tips": {"threat": true}})
 	Teaching.set_off(true)
 	var o := Teaching.load_opts()
@@ -55,8 +78,10 @@ func _run() -> void:
 	b.args["no-tips"] = true; b._sync_teaching_switch()
 	check(b.tips_off, "capture and test no-tips override still wins")
 	b.args.erase("no-tips"); b._sync_teaching_switch()
-	b.V = {"round": 1, "obj": {"type": "rout"}, "units": [{"id": "p1", "side": "player", "dead": false, "squadron": false, "activated": false, "active": false}]}
-	b.VU = {"p1": b.V.units[0]}
+	b.V = {"round": 1, "obj": {"type": "rout"}, "units": [
+		{"id": "p1", "side": "player", "dead": false, "squadron": false, "activated": false, "active": false},
+		{"id": "e1", "side": "enemy", "dead": false, "active": false}]}
+	b.VU = {"p1": b.V.units[0], "e1": b.V.units[1]}
 	b.sel = "p1"
 	b.tips = {"start": true, "turns": true}
 	b.api.target = true; b._tutorial()
@@ -71,6 +96,10 @@ func _run() -> void:
 	b.api.target = true; b.api.version += 1
 	b._tutorial()
 	check(b.hud.tipcard == null and b.tip_pending == "target", "same activation holds just one pending card")
+	b.api.target = false
+	b._tutorial()
+	check(b.hud.tipcard == null and b.tip_pending == "", "queued firing lesson waits again if no red-ring target remains")
+	b.api.target = true
 	b.tip_slot = "1:player:p2"
 	b._tutorial()
 	check(b.hud.last == "target", "pending target card shows on next activation")
@@ -78,12 +107,18 @@ func _run() -> void:
 	check(b.tips.has("select"), "completed movement retires select after dismissal")
 	b._tip_completed({"t": "fire", "unit": "p1"})
 	check(b.tips.has("target") and b.tip_shot, "resolved shot retires target and earns Taking turns")
+	# Council item 18 (issue 1403): End ship, Tab and a ship ending itself before the card shows leave it to show
+	for why in ["end_ship", "next_ship", "activation_complete"]: b._tip_retire_seen("fired", why)
+	check(not b.tips.has("fired"), "C18 End ship before Taking turns has shown does not retire it")
 	b._tip_dismiss("got_it")
 	b.tip_slot = "1:player:p1"; b._tutorial()
 	check(b.hud.tipcard == null, "returning to an earlier activation cannot show another card")
 	b.tip_slot = "1:player:p3"; b._tutorial()
 	check(b.hud.last == "fired", "Taking turns follows the resolved shot")
-	b._tip_dismiss("got_it"); b._tip_retire("fired", "end_ship")
+	b._tip_dismiss("got_it")
+	check(not b.tips.has("fired"), "C18 dismissing Taking turns alone does not retire it")
+	b._tip_retire_seen("fired", "end_ship")
+	check(b.tips.has("fired"), "C18 End ship after Taking turns has shown retires it")
 	b.tip_enemy_done = true; b.tip_slot = "1:player:p4"; b._tutorial()
 	check(b.hud.last == "move", "Shields and hull follows completed enemy activation")
 	b._tip_dismiss("got_it")
@@ -93,17 +128,26 @@ func _run() -> void:
 	b.api.close = true; b.api.command = true; b.api.version += 1
 	b.tip_slot = "2:player:p2"; b._tutorial()
 	check(b.hud.tipcard == null, "battle one suppresses close and Command")
-	b.api.n = 2; b.api.event = {"k": "reinf_enemy", "r": 3}; b._tutorial()
-	check(b.hud.last == "reinforce_warn", "warning appears one round before scheduled arrival")
+	b.api.n = 2; b.api.event = {"k": "reinf_enemy", "warnR": 2, "r": 4}; b._tutorial()
+	check(b.hud.last == "reinforce_warn", "warning appears on the rules' warning round even with two rounds to arrival")
 	b._tip_dismiss("got_it"); b.tip_slot = "2:player:p3"; b._tutorial()
 	check(b.hud.last == "close", "battle two teaches available close action")
 	b._tip_dismiss("got_it"); b._tip_completed({"t": "board", "unit": "p1"})
 	check(b.tips.has("close"), "resolved boarding retires Close action")
-	b.api.n = 3; b.tip_slot = "2:player:p4"; b._tutorial()
+	b.V.obj.type = "hold"; b.tip_slot = "2:player:p4"; b._tutorial()
+	check(b.hud.last == "objective", "Battle 2 teaches its objective before the Command card is eligible")
+	b._tip_dismiss("got_it"); b.api.n = 3; b.tip_slot = "2:player:p5"; b._tutorial()
 	check(b.hud.last == "resolve", "battle three permits ready Command")
-	b._tip_dismiss("got_it"); b.V.obj.type = "hold"; b.tip_slot = "2:player:p5"; b._tutorial()
-	check(b.hud.last == "objective", "non-rout battle teaches Objectives")
 	b._tip_dismiss("got_it")
+	# Council item 23 (issue 1403): the relay hex and its ring carry the Hold rule in one sentence with both scores
+	b.V.obj = {"type": "hold", "hex": {"q": 2, "r": -1}, "score": 1, "escore": 2}
+	var on_relay: String = b._relay_line(2, -1)
+	var by_relay: String = b._relay_line(3, -1)
+	check(on_relay.contains("Relay") and on_relay.contains("you 1/3, them 2/3") and on_relay.contains(Battle.RELAY_RULE), "C23 the relay hex hover names it, both scores and the rule")
+	check(by_relay.contains("Next to the relay") and by_relay.contains(Battle.RELAY_RULE), "C23 a hex next to the relay says it counts")
+	check(b._relay_line(4, -1) == "" and Battle.RELAY_RULE.count(".") == 1, "C23 two hexes off says nothing, and the rule is one sentence")
+	b.V.obj = {"type": "rout"}
+	check(b._relay_hex() == null and b._relay_line(2, -1) == "", "C23 no relay hover outside a Hold battle")
 	var log = b.plog.summary("win", 2, {})
 	check(log.tips.any(func(e): return e.k == "show") and log.tips.any(func(e): return e.k == "dismiss") and log.tips.any(func(e): return e.k == "retire"), "F1 play log contains shows, dismissals and retirements")
 	b.hud.free(); b.free()
@@ -140,8 +184,10 @@ func _run() -> void:
 	var retry = c.teachingBattle({"node": "a", "kind": "battle", "fac": "chorus"})
 	var second = c.teachingBattle({"node": "b", "kind": "battle", "fac": "chorus"})
 	check(c.nodeFaction({"id": "b", "type": "battle"}) == "corsair", "map preview names the second teaching enemy")
+	check(second.get("shape") == "open" and second.get("arena") == "strip" and second.get("dep") == "line" and second.get("edgeFeature") == true, "R366: Battle 2 opens on Battle 1's open strip")
 	check(first.fac == "hegemony" and first.edgeFeature and retry.teachingBattle == 1 and second.fac == "corsair", "campaign pins first two unique fights and preserves reload identity")
-	check(c.rollBattleEvent(first, "reinf_ally") == null and c.rollBattleEvent(second, "flare").k == "reinf_enemy", "first fight suppresses arrivals, second forces enemy arrival")
+	var event = c.rollBattleEvent(second, "flare")
+	check(c.rollBattleEvent(first, "reinf_ally") == null and event.k == "reinf_enemy" and event.warnR == 2, "first fight suppresses arrivals, second schedules an enemy arrival with a Round 2 warning")
 	check(not c.teachingBattle({"node": "c", "kind": "elite", "fac": "chorus"}).has("teachingBattle"), "later fights keep their generated faction")
 	var boss = c.teachingBattle({"node": "boss", "kind": "boss", "fac": "chorus"})
 	c.RUN["sector"] = 2
@@ -152,8 +198,6 @@ func _run() -> void:
 	c.saveTeachingHistory()
 	check(c.SAVED_RUN.pos == "before" and c.SAVED_RUN.curNode == null and c.SAVED_RUN.teachingBattles.size() == 5, "saving teaching history preserves the pre-battle reload checkpoint")
 	var t = Teaching.new(); root.add_child(t); t.bind(c)
-	# Start with clean teaching history, retaining the same isolated profile.
-	var f := FileAccess.open(Teaching.OPTS, FileAccess.WRITE); f.store_string('{"speed":0.45,"tipsOff":false,"tips":{}}'); f.close()
 	t.open_screen("map|1", ["c_map", "c_clock"])
 	check(t.current == "c_map", "first map opens one card")
 	t._action("tip_ok", "c_map")
@@ -168,8 +212,46 @@ func _run() -> void:
 	check(t.current == "", "shared off flag suppresses campaign cards")
 	t.toggle(); t.open_screen("shipyard|2", ["c_shipyard"])
 	check(t.current == "c_shipyard", "campaign map switch re-enables cards")
-	t._action("tip_ok", "c_shipyard")
+	t._dismiss("screen_left", false) # Leave this card eligible for the real shipyard fixture below.
 	check(c.tel_log.any(func(e): return e.ev == "teaching_tip" and e.k == "dismiss"), "campaign card events reach existing telemetry")
 	t.queue_free(); await process_frame
+	Teaching.save_opts({"tipsOff": false, "tips": {"c_tree": true}})
+	c.META = c.defaultMeta(); c.newRun("vex", "voidsworn")
+	root.size = Vector2i(1920, 1080)
+	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false); ui.use_3d_map = false
+	var node: Dictionary = c.RUN.map.cols[0][0]
+	c.RUN.pos = node.id; node.type = "drydock"
+	c.repairStopScreen(node); ui._teaching_screen()
+	check(ui.teaching.current == "", "the Drydock modal does not show the shipyard card")
+	node.type = "field"
+	c.repairStopScreen(node); ui._teaching_screen()
+	check(ui.teaching.current == "", "a Field Repair stop does not show the shipyard card")
+	node.type = "shipyard"
+	c.shipyardScreen(node); ui._teaching_screen()
+	check(ui.teaching.current == "c_shipyard" and Teaching.load_opts().tips.has("c_tree"),
+		"a real shipyard shows its card and an old retired card entry is safe to keep")
+	var ship_names := ["Long Watch", "Cold Fury", "Bright Censure", "Iron Dusk", "Edge of Winter"]
+	c.RUN["fleet"] = []
+	for ship_name in ship_names:
+		var ship: Dictionary = c.newShip("penitent")
+		ship["name"] = ship_name
+		c.RUN["fleet"].append(ship)
+	c.ensureFlagship()
+	ui.render()
+	for i in 5: await process_frame
+	var tip := ui.teaching.hud.tipcard as Control
+	var tip_rect := tip.get_global_rect()
+	var card_names := 0
+	var overlaps := []
+	for node_label in ui.page_box.find_children("*", "Label", true, false):
+		var card_name := node_label as Label
+		if card_name.text not in ship_names: continue
+		card_names += 1
+		if tip_rect.intersects(card_name.get_global_rect()): overlaps.append(card_name.text)
+	check(tip.is_visible_in_tree() and card_names == ship_names.size() and overlaps.is_empty(),
+		"Y1 the visible repair tip clears all %d ship names (overlap %s)" % [card_names, str(overlaps)])
+	var card_grid := ui.page_box.find_children("*", "HFlowContainer", true, false)[0] as Control
+	check(not tip_rect.intersects(card_grid.get_global_rect()), "Y1 the repair tip docks outside the card grid")
+	ui.queue_free(); await process_frame
 	print("ONBOARDING " + ("PASS" if fails == 0 else "FAIL: %d" % fails))
 	quit(0 if fails == 0 else 1)

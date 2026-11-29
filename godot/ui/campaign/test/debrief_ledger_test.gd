@@ -4,6 +4,7 @@ const Campaign = preload("res://campaign/campaign.gd")
 const UI = preload("res://ui/campaign/campaign_ui.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const JSM = preload("res://rules/jsm.gd")
+const UiScale = preload("res://ui/ui_scale.gd")
 var failures := 0
 var C
 var ui
@@ -18,7 +19,7 @@ func frames(n := 4) -> void:
 	for i in n: await process_frame
 
 func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
-	JSM.rnd_seed(805)
+	C.rng.rnd_seed(805)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 0 if state == "first_loss" else 2
 	C.META["stats"]["wins"] = 1
@@ -39,7 +40,7 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 		ui._end_live_run = R; ui._end_last_flagship = flag.duplicate(true)
 		R["fleet"] = []
 	if state == "empty": R["fleet"] = []; ui._end_last_flagship = {}
-	R["fallen"] = [{"name": "Ilse Marrow", "ship": "Last Light", "fac": fac, "rank": 1, "sector": 2}]
+	R["fallen"] = C._migrate_fallen([{"name": "Ilse Marrow", "ship": "Last Light", "fac": fac, "rank": 1, "sector": 2}], fac, "test")
 	for i in 6:
 		R["sector"] = 1 + i / 2 if state == "win" else 1 + i / 3
 		C.tel("battle_end", {"kind": "boss" if i == 3 else "battle", "result": "win", "lost": 1 if i in [2, 4] else 0})
@@ -123,7 +124,7 @@ func capture(name: String) -> void:
 	if shots == "": return
 	await frames(12); await RenderingServer.frame_post_draw
 	if preload("res://render/placeholder_guard.gd").stop_if_any(): return
-	check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), shots.path_join("DB1_" + name + ".png")) == OK, "capture " + name)
+	check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), shots.path_join("DB1_" + name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage()) == OK, "capture " + name)
 	print("shot DB1_" + name)
 
 func run() -> void:
@@ -156,6 +157,17 @@ func run() -> void:
 				key(entry[0]); await frames(); await capture(entry[1]); key(KEY_ESCAPE); await frames()
 		if shots != "":
 			check(ui.debrief.ship_portrait == null or ui.debrief.ship_portrait.installed, state + ": capture uses installed model")
+	# Issue 1559 item 3: at the player's Large and Larger UI scale, and in a 4:3 window, every line and action of the page
+	# stays on screen and nothing overlaps (it ran off the bottom at Larger and lost width in 4:3)
+	for case in [[1.15, Vector2i(1920, 1080), "large"], [1.3, Vector2i(1920, 1080), "larger"], [1.0, Vector2i(1440, 1080), "four_three"], [1.3, Vector2i(1440, 1080), "four_three_larger"]]:
+		UiScale.set_player(case[0]); root.size = case[1]
+		if shots != "": DisplayServer.window_set_size(case[1])
+		await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
+		readability("loss_" + str(case[2]))
+		await capture("loss_" + str(case[2]))
+	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080)
+	if shots != "": DisplayServer.window_set_size(Vector2i(1920, 1080))
+	await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
 	# Exercise every moved item through the actual keys and buttons.
 	for code in [KEY_S, KEY_L, KEY_R, KEY_B, KEY_A, KEY_F]:
 		var before_open = C.save_text(); key(code); await frames()
@@ -174,11 +186,11 @@ func run() -> void:
 		if code == KEY_S:
 			for row in paid["cores"]: check(text.contains(str(C.PATRONS[row["id"]]["n"])) and text.contains(C.numstr(row["total"])), "sync keeps count for " + str(row["id"]))
 		if code == KEY_R:
-			check(text.contains(str(C.TB.STORY_BEAT3[run_data["fac"]]["learning"])), "record keeps story payoff")
+			check(not text.contains(str(C.TB.STORY_BEAT3[run_data["fac"]]["learning"])), "record does not invent a story payoff for this Sector II run")
 			for card in UI.CampaignTips.CARDS:
 				if card[0] == "c_loss": check(text.contains(str(card[2])), "record keeps original next-run teaching card")
 		if code == KEY_F:
-			for fallen in run_data["fallen"]: check(text.contains(str(fallen["name"])), "fleet keeps each lost captain")
+			for fallen in run_data["fallen"]: check(text.contains(str(fallen["cap"]["full_name"])), "fleet keeps each lost captain")
 		key(KEY_ESCAPE); await frames()
 	key(KEY_P); await frames(); check(C.page["kind"] == "legacy" and C.prog_tab == "legacy", "P opens actual renown spending")
 	ui._campaign_action("title"); await frames()
@@ -187,10 +199,32 @@ func run() -> void:
 	for action in ["title", "newRunScreen", "nextFac"]:
 		ui._campaign_action(action, "corsair"); check(C.page["kind"] == "end", "unconfirmed exit blocked: " + action)
 	check(ui.debrief.exits.all(func(b): return b.disabled), "both exit words inert")
+	var dim_exits: bool = ui.debrief.exits.all(func(b):
+		return b.get_theme_color("font_disabled_color") == GS.TEXT3 and b.mouse_default_cursor_shape == Control.CURSOR_ARROW)
+	check(dim_exits, "disabled exits show dim ink and an arrow")
 	var original = C.META["heirs"]["voidsworn"]
 	var ids = C.shadowAdmirals("voidsworn", "vex"); var chosen = str(ids[-1])
-	ui.debrief.choose_heir(chosen); check(C.META["heirs"]["voidsworn"] == original, "selection alone does not name heir")
-	key(KEY_ENTER); await frames()
+	var last_card: Button = ui.debrief.cards[-1]
+	var xp_point := last_card.get_global_rect().position + Vector2(last_card.size.x * 0.5, 235 * ui.k)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.position = xp_point; click.pressed = down
+		root.push_input(click)
+	check(ui._end_heir_pick == chosen and C.META["heirs"]["voidsworn"] == original, "clicking the Heir XP strip selects without confirming")
+	check(last_card.get_theme_stylebox("hover").bg_color != last_card.get_theme_stylebox("normal").bg_color
+		and last_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "heir card highlights on hover")
+	ui.debrief.choose_heir(chosen)
+	ui.debrief.open_detail("record"); await frames()
+	var ignored := InputEventKey.new(); ignored.keycode = KEY_X; ignored.pressed = true
+	check(not ui.debrief.handle_key(ignored) and is_instance_valid(ui.debrief.overlay), "detail ignores unrelated keys")
+	ui.debrief.close_detail(); await frames()
+	var enter := InputEventAction.new(); enter.action = "ui_accept"; enter.pressed = true
+	ui.debrief.primary.grab_focus()
+	root.push_input(enter); await frames()
+	var action_words: Label = ui.debrief.primary.find_children("*", "Label", true, false)[0]
+	check(action_words.get_theme_color("font_color") == GS.ON_EMBER, "debrief action uses dark text while pressed by keyboard (mode %s, colour %s)" % [
+		ui.debrief.primary.get_draw_mode(), action_words.get_theme_color("font_color")])
+	enter.pressed = false
+	root.push_input(enter); await frames()
 	check(ui._end_confirmed and C.META["heirs"]["voidsworn"] == chosen, "Enter confirms selected heir")
 	check(ui.debrief.exits.all(func(b): return not b.disabled), "exits enabled after confirmation")
 	await capture("confirmed")
@@ -203,7 +237,7 @@ func run() -> void:
 	var long_run = C.page["data"]["run"]
 	for ship in long_run["fleet"]:
 		if ship["uid"] == long_run["flagUid"]: ship["name"] = "Sunward Martyr of the Ninth Pyre"
-	for i in 20: long_run["fallen"].append({"name": "Fallen captain " + str(i)})
+	for i in 20: long_run["fallen"].append({"cap": {"full_name": "Fallen captain " + str(i)}})
 	for i in range(20 - long_run["fleet"].size()):
 		var ship = C.newShip(long_run["fleet"][0]["tpl"]); ship["name"] = "Ledger escort " + str(i); long_run["fleet"].append(ship)
 	ui.render(); await frames(); readability("long flagship, 20 ships")

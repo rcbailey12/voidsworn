@@ -1,4 +1,6 @@
 extends RefCounted
+const SHD := preload("res://fx/fx_shaders.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -10,6 +12,8 @@ extends RefCounted
 #   - impact points: a ray from the attacker toward a sample in the struck section lands on the real surface;
 #   - the attach point service (issue 370, at the end of this file): where an effect starts on the ship, from the
 #     authored hard points first (docs/ship_pipeline/HARDPOINTS.md), else a surface ray, else nowhere (skipped, counted).
+
+const SH := preload("res://fx/fx_shaders.gd")
 
 const SEC_ENG := 0
 const SEC_MID := 1
@@ -39,12 +43,41 @@ var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is po
 # the attach point service (issue 370)
 var code := ""                     # the hull's code (ShipView.code), for the log lines
 var formation := false             # a squadron's wing of craft: no hull of its own, so no core to miss
+var cache_geometry := false         # FxShip opts in. Standalone analysers do not keep installed meshes alive.
 var points := {}                   # point type -> Array of {name, p, n (+Y), f (-Z), i, and for guns slot, weapon, arc}
 var core := Vector3.ZERO           # hp_core; else the triangles' centre of volume (a load error, logged); see _find_core
 var core_authored := false
 var attach_counts := {}            # point type -> {"hp", "ray", "centre", "skip"}: what every request was answered with
 var _attach_logged := {}
 var _gun_turn := {}                # per slot: the rotating first point (HARDPOINTS.md "When shots outnumber points" 2)
+
+# LOAD38: keep only seed-free geometry across battles and title backdrops. Mesh references
+# keep the key's resource identities alive. Bound the cache so old installed kits can age out.
+const GEO_LIMIT := 32
+static var _hull_geometry := {}
+
+
+# The worker owns its snapshot. Leave only sets this flag and hands the task to ShipView to join.
+class GeometryCancel:
+	extends RefCounted
+	var _mutex := Mutex.new()
+	var _cancelled := false
+
+	func stop() -> void:
+		_mutex.lock()
+		_cancelled = true
+		_mutex.unlock()
+
+	func stopped() -> bool:
+		_mutex.lock()
+		var answer := _cancelled
+		_mutex.unlock()
+		return answer
+
+
+static func clear_static() -> void:
+	_hull_geometry.clear()
+
 
 # Shared by live hulls, wreck backs and slag. Stable embers, never lit compartments.
 const BURNT := """
@@ -89,8 +122,30 @@ uniform bool hull_has_normal = false;
 uniform bool hull_has_orm = false;
 uniform bool hull_vertex_color = false;
 uniform bool hull_emission_multiply = false;
+// Issue 1777 (Ship Look V2): the faction micro-detail layer, the same object-space triplanar sum, multiply grain and
+// normal mix as Godot's own detail layer on the undamaged hull (render/look.gd _detail_layer), so a first hit never pops it off
+uniform bool hull_detail = false;
+uniform sampler2D hull_detail_albedo : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D hull_detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 hull_detail_scale = vec3(1.0);
+uniform float hull_detail_sharpness = 4.0;
+// Issue 1777: the V2 faction material channels (render/look.gd V2 "pbr"), zero when the hull has none (zero adds nothing)
+uniform float hull_aniso = 0.0;
+uniform float hull_coat = 0.0;
+uniform float hull_coat_rough = 0.3;
+uniform vec4 hull_back : source_color = vec4(0.0);
 varying vec4 hull_color_v;
-void vertex() { UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR; }
+varying vec3 hull_tp_pos;
+varying vec3 hull_tp_w;
+vec4 hull_triplanar(sampler2D s, vec3 w, vec3 p) {
+	return texture(s, p.xy) * w.z + texture(s, p.xz) * w.y + texture(s, p.zy * vec2(-1.0, 1.0)) * w.x;
+}
+void vertex() {
+	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
+	hull_tp_w = pow(abs(NORMAL), vec3(hull_detail_sharpness));
+	hull_tp_w /= max(dot(hull_tp_w, vec3(1.0)), 0.0001);
+	hull_tp_pos = VERTEX * hull_detail_scale * vec3(1.0, -1.0, 1.0);
+}
 void fragment() {
 	ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;
 	if (hull_vertex_color) { ALBEDO *= hull_color_v.rgb; }
@@ -102,6 +157,16 @@ void fragment() {
 	AO_LIGHT_AFFECT = hull_ao_light;
 	RIM = hull_rim; RIM_TINT = hull_rim_tint;
 	if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }
+	if (hull_detail) {
+		vec4 dt = hull_triplanar(hull_detail_albedo, hull_tp_w, hull_tp_pos);
+		vec3 dn = hull_triplanar(hull_detail_normal, hull_tp_w, hull_tp_pos).rgb;
+		ALBEDO = mix(ALBEDO, ALBEDO * dt.rgb, dt.a);
+		NORMAL_MAP = mix(hull_has_normal ? NORMAL_MAP : vec3(0.5, 0.5, 1.0), dn, dt.a);
+		NORMAL_MAP_DEPTH = hull_normal_scale;
+	}
+	if (hull_aniso > 0.0) { ANISOTROPY = hull_aniso; ANISOTROPY_FLOW = vec2(1.0, 0.0); }
+	if (hull_coat > 0.0) { CLEARCOAT = hull_coat; CLEARCOAT_ROUGHNESS = hull_coat_rough; }
+	BACKLIGHT = hull_back.rgb;
 	vec3 em = texture(hull_emission, UV).rgb;
 	EMISSION = (hull_emission_multiply ? hull_emission_color.rgb * em : hull_emission_color.rgb + em) * hull_emission_energy;
 }
@@ -122,25 +187,36 @@ uniform bool fx_organic = false;
 uniform int fx_scorch_count = 0;
 uniform vec4 fx_scorch[8]; // issue 484: a death's wound (centre, reach) on a wreck piece
 uniform float fx_scorch_heat = 0.0;
+uniform vec3 fx_scorch_col = vec3(1.0, 0.30, 0.05);   // R367: the scorch heat in the faction's death colour
+uniform int fx_v2 = -1;   // R416 Wounds V2: the faction's wound kind (0 Sunward .. 5 Eclipse); -1 off
+uniform float fx_v2_soot = 1.0;
+uniform vec3 fx_v2_lift = vec3(0.3);
+uniform vec3 fx_v2_accent = vec3(1.0, 0.5, 0.15);
 varying vec3 fx_hull_p;
+varying vec3 fx_hull_n;
 float fx_scorch_at(vec3 p) {
 	float s = 0.0;
 	for (int i = 0; i < 8; i++) {
 		if (i >= fx_scorch_count) { break; }
 		float R = max(fx_scorch[i].w, 0.0001);
-		vec3 q = (p - fx_scorch[i].xyz) / R;
+		vec3 d = p - fx_scorch[i].xyz;
+		// The three wobble terms can move the stain out by at most 0.37 R.
+		if (dot(d, d) >= (1.38 * R) * (1.38 * R)) { continue; }
+		vec3 q = d / R;
 		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.10 * (burnt_hash(floor(q * 14.0)) - 0.5);
 		s = max(s, 1.0 - smoothstep(0.2, 1.0, length(q) + wob));
 	}
 	return s;
 }
-float fx_mouth_edge(int i, vec3 p) {
-	vec3 d = p - fx_mouths[i].xyz;
-	vec3 n = fx_axes[i].xyz;
-	float R = max(fx_mouths[i].w, 0.0001);
-	float x = dot(d, fx_tangents[i].xyz);
-	float y = dot(d, cross(n, fx_tangents[i].xyz));
+float fx_mouth_edge(int i, float x, float y, float R) {
 	vec4 s = fx_shapes[i];
+	if (s.x > 3.5) {
+		// R416: a straight-edged glass pane (fx_tears.w sides, turned by fx_tears.x), as fx_breach Ent.edge
+		float seg = 6.2831853 / max(fx_tears[i].w, 3.0);
+		float a = length(vec2(x, y)) > 0.00001 ? atan(y, x) : 0.0;
+		float a2 = mod(a - fx_tears[i].x, seg) - seg * 0.5;
+		return length(vec2(x, y)) * cos(a2) - R * cos(seg * 0.5);
+	}
 	if (s.x > 2.5) {
 		float a = length(vec2(x, y)) > 0.00001 ? atan(y, x) : 0.0;
 		return length(vec2(x, y)) - R * (1.0 + 0.2 * sin(a * 5.0 + s.w));
@@ -166,7 +242,7 @@ float fx_mouth_edge(int i, vec3 p) {
 # A surface overlay cannot discard the opaque skin underneath it.
 # Weak cache: identical generated PBR shaders reuse the pipelines warmed by fx.
 # Materials keep their own textures/uniforms. No static GPU resource survives shutdown.
-static var _shader_refs := {}
+static var _shader_refs := {}   # not GPU: weak refs only, nothing is kept alive
 
 # Issue 569: a see-through hull surface (the Glasswright sail membranes, GLB alpha blend, which
 # Godot imports as TRANSPARENCY_ALPHA_DEPTH_PRE_PASS) carries its alpha through the damage path
@@ -175,7 +251,7 @@ static var _shader_refs := {}
 # derived from this code, so it keeps the alpha.
 static func exterior_alpha_code() -> String:
 	if not _ext_codes.has("exterior_alpha"):
-		_ext_codes["exterior_alpha"] = EXTERIOR.replace("ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;",
+		_ext_codes["exterior_alpha"] = SH.patch(EXTERIOR, "ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;",
 			"ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;\n\tALPHA = hull_albedo.a * texture(hull_color, UV).a;")
 	return _ext_codes["exterior_alpha"]
 
@@ -183,8 +259,9 @@ static func exterior_alpha_code() -> String:
 # per name, with the frame and the time. A name in this list is a miss in the warm-up list. The flag is off during a
 # warm-up (a bench may warm more than once), and logging is once per name so a hot path cannot flood the log.
 static var late_watch := false
-static var _late := {}
-static var _late_lines: Array = []
+static var late_stacks := false   # issue 1434: bench/load_1434.gd turns it on, so each late shader names its caller
+static var _late := {}   # not GPU: shader names -> frame and time
+static var _late_lines: Array = []   # not GPU: log lines
 
 
 static func start_late_watch() -> void:
@@ -216,16 +293,28 @@ static func note_late(name: String) -> void:
 	var ms := Time.get_ticks_usec() / 1000.0
 	_late[name] = [frame, ms]
 	var line := "%s frame %d %.1f ms" % [name, frame, ms]
+	if late_stacks:
+		# issue 1434: name the caller (a debug build has the stack; an export prints nothing more)
+		var at := PackedStringArray()
+		for fr in get_stack().slice(1, 7):
+			at.append("%s:%d %s" % [str(fr["source"]).get_file(), int(fr["line"]), str(fr["function"])])
+		if not at.is_empty():
+			line += " from " + " < ".join(at)
 	_late_lines.append(line)
 	print("[fx] late shader: " + line)
 
 
 static func shared_shader(code: String, label := "") -> Shader:
 	var shader: Shader = _shader_refs[code].get_ref() if _shader_refs.has(code) else null
+	if shader == null and SKEEP.has(code):
+		# issue 1434: kept for the session (render/shader_keep.gd), so a later battle or the title does not compile it again
+		shader = SKEEP.get_kept(code)
+		_shader_refs[code] = weakref(shader)
 	if shader == null:
 		shader = Shader.new()
 		shader.code = code
 		_shader_refs[code] = weakref(shader)
+		SKEEP.keep(code, shader)
 		note_late(label if label != "" else "hull shader " + str(code.hash()))
 	return shader
 
@@ -237,14 +326,16 @@ static func clear_shader_cache() -> void:
 	_ext_codes.clear()
 
 
-static func damage_material(src: Material, frame: Transform3D, mouths: Dictionary, L: float, organic := false) -> ShaderMaterial:
+static func damage_material(src: Material, frame: Transform3D, mouths: Dictionary, L: float, organic := false, fixed_wreck := false) -> ShaderMaterial:
 	if src != null and src.has_meta("fx_hull_source"):
 		src = src.get_meta("fx_hull_source")
 	if src == null:
 		src = StandardMaterial3D.new()
 	var base: ShaderMaterial = src if src is ShaderMaterial else _exterior(src)
 	var mat := ShaderMaterial.new()
-	var dmg := _damage_code(base.shader.code)
+	# The fog policy has already marked the painted source by the time this
+	# adapter is drawn. Compile with that mode on the first assignment.
+	var dmg := _damage_code(base.shader.code, src is BaseMaterial3D and src.disable_fog, fixed_wreck)
 	mat.shader = shared_shader(dmg, "damage " + str(dmg.hash()))
 	for param in _uniforms_of(base.shader):
 		var value = base.get_shader_parameter(param)
@@ -253,8 +344,53 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 	mat.set_meta("fx_hull_source", src)
 	mat.set_shader_parameter("fx_organic", organic)
 	mat.set_shader_parameter("fx_burnt_cell", Vector3.ONE * maxf(L * 0.05, 0.001))
-	set_damage_pose(mat, frame, mouths)
+	if not fixed_wreck:
+		set_damage_pose(mat, frame, mouths)
 	return mat
+
+
+# The same hull substance drives contact effects and live wear (R402).
+static func target_substance(faction: String) -> String:
+	match faction:
+		"ithar": return "glass"
+		"chorus": return "bio"
+		"deathless": return "obsidian"
+	return "metal"
+
+
+# Every hull's lights dim as it wears. Metal surfaces also darken and collect soot at their hits.
+const WEAR_WEATHER := 0.45   # fx_weather at full wear
+const WEAR_POWER := 0.65     # the share of the hull's light lost at full wear
+# fx_power is the wear's steady value (and the death fade's); a hit's brownout rides on fx_flick (fx_ship hit_power).
+static func set_power(mat: ShaderMaterial, wear: float) -> void:
+	mat.set_shader_parameter("fx_power", 1.0 - WEAR_POWER * wear)
+
+
+static func set_wear(mat: ShaderMaterial, wear: float, patches: Array) -> void:
+	mat.set_shader_parameter("fx_weather", wear * WEAR_WEATHER if mat.get_meta("fx_metal_wear", true) else 0.0)
+	set_power(mat, wear)
+	var n := mini(patches.size(), 8)
+	mat.set_shader_parameter("fx_scorch_count", n)
+	if n > 0:
+		var arr: Array = patches.slice(0, 8)
+		while arr.size() < 8:
+			arr.append(Vector4.ZERO)
+		mat.set_shader_parameter("fx_scorch", arr)
+	mat.set_shader_parameter("fx_scorch_heat", 0.0)
+
+
+# R416 (issue 1741): the faction's Wounds V2 profile on a hull damage surface; an empty profile turns it off.
+static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
+	if wv.is_empty():
+		mat.set_shader_parameter("fx_v2", -1)
+		mat.set_shader_parameter("fx_v2_soot", 1.0)
+		return
+	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
+	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
+	for k in [["interior_lift", "fx_v2_lift"], ["interior_accent", "fx_v2_accent"]]:
+		var v = wv.get(k[0])
+		if v is Array and (v as Array).size() >= 3:
+			mat.set_shader_parameter(k[1], Vector3(float(v[0]), float(v[1]), float(v[2])))
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -268,9 +404,9 @@ static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dic
 # Issue 220: the damage shader's source is a pure function of the hull shader's source, so it is worked out once per
 # hull shader and kept (the regex and the character walk in _inject cost about a millisecond per surface, and every
 # hull rebuild, death and death piece made one per surface on the main thread). Same code out, same shader.
-static var _dmg_code := {}
-static var _uniform_names := {}
-static var _ext_codes := {}
+static var _dmg_code := {}   # not GPU: shader source text
+static var _uniform_names := {}   # not GPU: uniform name lists
+static var _ext_codes := {}   # not GPU: shader source text
 
 
 static func _uniforms_of(shader: Shader) -> Array:
@@ -283,60 +419,121 @@ static func _uniforms_of(shader: Shader) -> Array:
 	return _uniform_names[key]
 
 
-static func _damage_code(source: String) -> String:
-	if _dmg_code.has(source):
-		return _dmg_code[source]
+static func _damage_code(source: String, disable_fog := false, fixed_wreck := false) -> String:
+	var key := [source, disable_fog, fixed_wreck]
+	if _dmg_code.has(key):
+		return _dmg_code[key]
 	var code: String = source
 	var cull := RegEx.new()
 	cull.compile("cull_(back|front|disabled)")
 	code = cull.sub(code, "cull_disabled", true)
 	if not code.contains("cull_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + BURNT + DAMAGE_UNIFORMS)
-	code = _inject(code, "vertex", "", "\nfx_hull_p = (fx_hull_frame * vec4(VERTEX, 1.0)).xyz;\n")
-	code = _inject(code, "fragment", """
+	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
+	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + BURNT + DAMAGE_UNIFORMS + flick)
+	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
+	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
+	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
+	code = _inject(code, "vertex", "", "\nfx_hull_p = %s;\nfx_hull_n = mat3(fx_hull_frame) * NORMAL;\n" % hull_pos)
+	var soot := """
 float fx_soot = 0.0;
+float fx_near = 0.0;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
-if (determinant(mat3(MODEL_MATRIX)) < 0.0) { NORMAL = -NORMAL; }
-for (int i = 0; i < 64; i++) {
+bool fx_mirrored = determinant(mat3(MODEL_MATRIX)) < 0.0;
+bool fx_back_face = FRONT_FACING == fx_mirrored;
+if (fx_mirrored) { NORMAL = -NORMAL; }
+"""
+	if not fixed_wreck:
+		soot += """for (int i = 0; i < 64; i++) {
 	if (i >= fx_mouth_count) { break; }
-	float h = dot(fx_hull_p - fx_mouths[i].xyz, fx_axes[i].xyz);
+	vec3 d = fx_hull_p - fx_mouths[i].xyz;
 	float R = max(fx_mouths[i].w, 0.0001);
+	float d2 = dot(d, d);
+	if (fx_v2 >= 0 && fx_back_face && d2 < (3.0 * R) * (3.0 * R)) {
+		fx_near = max(fx_near, 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2)));
+	}
+	float h = dot(d, fx_axes[i].xyz);
 	if (h < -fx_axes[i].w || h > R * 0.8) { continue; }
-	float edge = fx_mouth_edge(i, fx_hull_p);
+	float x = dot(d, fx_tangents[i].xyz);
+	float y = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
+	float plane2 = x * x + y * y;
+	// Even the square corners are within sqrt(2) * (1.10 + 0.65) R, including the soot rim.
+	// A slot can extend its half-length beyond that. Far plating needs none of the cut's trig.
+	float reach = 2.5 * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
+	if (plane2 >= reach * reach) { continue; }
+	// R416 4.2: only plating facing along the cut (or straight against it: the inner liner) is cut, never a wall at
+	// right angles or a face standing above the hole. The facing test holds only out past 0.6 R from the centre, so the
+	// side faces of raised plates inside the mouth are cut with it, not left as strips across it (Fable review M3)
+	vec3 plane_d = d - fx_axes[i].xyz * h;
+	if (fx_v2 >= 0 && (h > R * 0.45 || (dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	float edge = fx_mouth_edge(i, x, y, R);
 	if (edge < -R * 0.035) { discard; }
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
 }
-""", """
-ALBEDO *= (1.0 - fx_soot * 0.94) * (1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)));
-EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0);
+"""
+	var inside := """
+float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
+if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
+ALBEDO *= fx_surface_tone;
+EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
+if (fx_v2 == 4 || fx_v2 == 5) {
+	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
+	EMISSION += fx_v2_accent * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+}
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
 	float fx_sc = fx_scorch_at(fx_hull_p);
 	// bench round 1: a strong bronze ring read as brown cardboard on a white hull; keep the stain faint and the soot dark
-	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc)) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc));
-	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc);
+	// R416 / R420 (Wounds V2): the stain and soot follow the faction's soot weight (none on Chorus, Glasswrights, Eclipse)
+	float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);
+	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc) * fx_sw) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc) * fx_sw);
+	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc * fx_sw);
 	float fx_em = smoothstep(0.65, 1.0, fx_sc) * step(0.72, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 5.0)));
-	EMISSION += vec3(1.0, 0.30, 0.05) * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
+	// issue 1741 (JOINT_B): a quarter of tiny cells lit read as glitter at camera 26 and 170; with V2, embers stay only
+	// on steel (Sunward, Hullbreakers), one cell in twenty, each cell two and a half times bigger
+	if (fx_v2 >= 0) { fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.65, 1.0, fx_sc) * step(0.95, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 2.0))) * 0.6 : 0.0; }
+	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
 }
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
-if (FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0)) {
+if (fx_back_face) {
 	ALBEDO = vec3(0.0); METALLIC = 0.0; SPECULAR = 0.0; ROUGHNESS = 1.0;
 	RIM = 0.0; CLEARCOAT = 0.0; SSS_STRENGTH = 0.0; BACKLIGHT = vec3(0.0);
-	EMISSION = hull_inside(fx_hull_p, vec3(0.0), 0.0, fx_burnt_cell, 0.35, vec3(1.0), 0.0);
+	// R416 (Nov 24, Ryan's yes): the orange ember speckle on the back of the plating stays on steel only (Sunward,
+	// Hullbreakers); every other faction's backface is its own matter, never orange
+	EMISSION = hull_inside(fx_hull_p, vec3(0.0), 0.0, fx_burnt_cell, (fx_v2 == 0 || fx_v2 == 2) ? 0.35 : 0.0, vec3(1.0), 0.0);
 	vec3 section = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
 	float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
 	float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
 	vec3 structure = mix(vec3(0.008, 0.006, 0.007), vec3(0.032, 0.025, 0.021), max(rib, beam));
 	if (fx_organic) {
+		// R416: umber, never magenta (the old magenta flesh is retired, Nov 24)
 		float fibre = pow(abs(sin(section.x * 6.0 + sin(section.y * 3.0))), 8.0);
-		structure = mix(vec3(0.018, 0.003, 0.009), vec3(0.042, 0.009, 0.017), fibre);
+		structure = mix(vec3(0.016, 0.008, 0.004), vec3(0.036, 0.016, 0.008), fibre);
 		structure = mix(structure, vec3(0.085, 0.062, 0.033), rib * 0.7);
 	}
 	EMISSION = max(EMISSION, structure);
+	if (fx_v2 >= 0 && fx_near > 0.0) {
+		// R416: the back of the plating seen through a cut is the faction's own lit matter, never a flat black (only
+		// round the wounds: a single-sided fin or sail seen from behind keeps its old look)
+		ALBEDO = mix(ALBEDO, fx_v2_lift * (0.45 + 0.55 * max(rib, beam)), fx_near);
+		ROUGHNESS = mix(ROUGHNESS, fx_v2 == 4 ? 0.1 : (fx_v2 == 3 ? 0.25 : 0.6), fx_near);
+		METALLIC = mix(METALLIC, (fx_v2 <= 2 || fx_v2 == 5) ? 0.4 : 0.0, fx_near);   // mixed, so no ring at 3 R (M3)
+		SPECULAR = 0.4 * fx_near;
+		EMISSION = mix(EMISSION, fx_v2_lift * 0.03 + fx_v2_accent * (fx_v2 == 4 ? 0.05 : 0.01), fx_near);
+	}
 }
-""")
-	_dmg_code[source] = code
+"""
+	# A write of zero still flags SSS in the renderer, multiplying the PSOs for every
+	# already-instanced mesh. Only zero the back face when the source actually writes SSS.
+	if not source.contains("SSS_STRENGTH"):
+		inside = inside.replace(" SSS_STRENGTH = 0.0;", "")
+	if fixed_wreck:
+		inside = inside.replace(" * fx_flick", "")
+	code = _inject(code, "fragment", soot, inside)
+	if disable_fog and not code.contains("fog_disabled"):
+		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")
+	_dmg_code[key] = code
 	return code
 
 
@@ -355,6 +552,19 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		["ao_light", m.ao_light_affect], ["emission_multiply", m.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY]]:
 		mat.set_shader_parameter("hull_" + pair[0], pair[1])
 	mat.set_shader_parameter("hull_emission_color", m.emission if m.emission_enabled else Color.BLACK)
+	if m.detail_enabled and m.uv2_triplanar and m.detail_albedo != null and m.detail_normal != null:   # issue 1777
+		mat.set_shader_parameter("hull_detail", true)
+		mat.set_shader_parameter("hull_detail_albedo", m.detail_albedo)
+		mat.set_shader_parameter("hull_detail_normal", m.detail_normal)
+		mat.set_shader_parameter("hull_detail_scale", m.uv2_scale)
+		mat.set_shader_parameter("hull_detail_sharpness", m.uv2_triplanar_sharpness)
+	if m.anisotropy_enabled: mat.set_shader_parameter("hull_aniso", m.anisotropy)
+	if m.clearcoat_enabled:
+		mat.set_shader_parameter("hull_coat", m.clearcoat)
+		mat.set_shader_parameter("hull_coat_rough", m.clearcoat_roughness)
+	# subsurface scattering is not mirrored (small at 0.25, and the burnt pass sets its own); a wounded Chorus keeps its
+	# backlight and coat
+	if m.backlight_enabled: mat.set_shader_parameter("hull_back", m.backlight)
 	mat.set_shader_parameter("hull_emission_energy", m.emission_energy_multiplier)
 	var textures := {"color": BaseMaterial3D.TEXTURE_ALBEDO, "normal": BaseMaterial3D.TEXTURE_NORMAL,
 		"orm": BaseMaterial3D.TEXTURE_ORM, "rough": BaseMaterial3D.TEXTURE_ROUGHNESS,
@@ -393,6 +603,96 @@ static func interior_material(mat: Material) -> bool:
 	return mat != null and bool(mat.get_meta("fx_authored_interior", false))
 
 
+# R416 5.3 (issue 1741, Wounds V2): the shared interior shader (fx_shaders INTERIOR) for one authored inside surface,
+# with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
+# still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
+static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dictionary, wv: Dictionary, L: float, wreck := 0.0) -> ShaderMaterial:
+	if src != null and src.has_meta("fx_hull_source"):
+		src = src.get_meta("fx_hull_source")
+	var m := ShaderMaterial.new()
+	m.shader = shared_shader(SHD.INTERIOR, "interior v2")
+	var rl := interior_role(src)
+	m.set_shader_parameter("role", int(rl[0]))
+	m.set_shader_parameter("trusted", bool(rl[1]))
+	if src is BaseMaterial3D:
+		var b := src as BaseMaterial3D
+		m.set_shader_parameter("base_albedo", b.albedo_color)
+		if b.albedo_texture != null:
+			m.set_shader_parameter("base_tex", b.albedo_texture)
+		m.set_shader_parameter("base_rough", b.roughness)
+		m.set_shader_parameter("base_metal", b.metallic)
+		# Fable review B3: the trim's own maps are read, not dropped (glTF packs occlusion, roughness, metal in one map)
+		if b.normal_enabled and b.normal_texture != null:
+			m.set_shader_parameter("base_normal", b.normal_texture)
+			m.set_shader_parameter("has_normal", true)
+		var orm: Texture2D = b.roughness_texture if b.roughness_texture != null else b.metallic_texture
+		if orm != null:
+			m.set_shader_parameter("base_orm", orm)
+			m.set_shader_parameter("has_orm", true)
+		if b.emission_enabled:
+			m.set_shader_parameter("base_emission", b.emission)
+			m.set_shader_parameter("base_emission_energy", b.emission_energy_multiplier)
+			if b.emission_texture != null:
+				m.set_shader_parameter("base_em_tex", b.emission_texture)
+	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
+	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
+	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
+		var v = wv.get(key)
+		if v is Array and (v as Array).size() >= 3:
+			m.set_shader_parameter("v2_" + key, Vector3(float(v[0]), float(v[1]), float(v[2])))
+	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
+	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
+	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
+	m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
+	m.set_shader_parameter("fx_wreck", wreck)
+	if wreck > 0.0:
+		mouths = {"count": -1}
+	set_interior_pose(m, frame, mouths)
+	if src != null:
+		m.set_meta("fx_hull_source", src)
+	return m
+
+
+# Fable review B3: an inside surface's role for the interior shader, [role, trusted]: 0 wall (deck, frame, machinery),
+# 1 bone, 2 core, 3 glass, 4 organ or gland. A surface from the Interior Kit V2 (PR 1763) names its role in the glTF
+# material extras (interior_role), and its colour came from the faction role table, so it is trusted and kept; an older
+# surface is read from its name and light, and only its texture's light and dark are kept. Godot does not import glTF
+# material extras, so _authored copies the role from the hull contract's interior_roles {material name: role} as meta.
+const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
+
+
+static func interior_role(src: Material) -> Array:
+	if src == null:
+		return [0, false]
+	var ex = src.get_meta("extras", {})
+	var named := str(src.get_meta("interior_role", ex.get("interior_role", "") if ex is Dictionary else ""))
+	if named != "":
+		return [int(INTERIOR_ROLES.get(named, 0)), true]
+	var nm := src.resource_name.to_lower()
+	if nm.contains("bone") or nm.contains("rib"):
+		return [1, false]
+	if nm.contains("core") or nm.contains("reactor"):
+		return [2, false]
+	if src is BaseMaterial3D:
+		var b := src as BaseMaterial3D
+		var e := b.emission * b.emission_energy_multiplier
+		if b.emission_enabled and maxf(e.r, maxf(e.g, e.b)) >= 1.0:
+			return [2, false]
+	if nm.contains("vat") or nm.contains("organ") or nm.contains("gland"):
+		return [4, false]
+	if nm.contains("glass") or nm.contains("gw_in"):
+		return [3, false]
+	return [0, false]
+
+
+static func set_interior_pose(m: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
+	m.set_shader_parameter("fx_hull_frame", frame)
+	m.set_shader_parameter("fx_mouth_count", int(mouths.get("count", 0)))
+	for key in ["mouths", "axes"]:
+		if mouths.has(key):
+			m.set_shader_parameter("fx_" + key, mouths[key])
+
+
 func _authored(root: Node3D) -> void:
 	authored = false
 	seams.clear()
@@ -409,7 +709,12 @@ func _authored(root: Node3D) -> void:
 			if not part is MeshInstance3D or part.mesh == null: continue
 			for si in part.mesh.get_surface_count():
 				var mat: Material = part.mesh.surface_get_material(si)
-				if mat != null and mat.resource_name in contract.get("interior_materials", []): mat.set_meta("fx_authored_interior", true)
+				if mat != null and mat.resource_name in contract.get("interior_materials", []):
+					mat.set_meta("fx_authored_interior", true)
+					# Interior Kit V2 (PR 1763): Godot drops glTF material extras, so each inside material's role
+					# (wall, deck, frame, machinery, bone, core, glass, organ, gland) rides in the hull contract
+					var roles = contract.get("interior_roles", {})
+					if roles is Dictionary and roles.has(mat.resource_name): mat.set_meta("interior_role", str(roles[mat.resource_name]))
 		var xf: Transform3D = root.global_transform.affine_inverse() * nd.global_transform
 		for seam in contract.get("seams", []):
 			var p: Array = seam["p"]
@@ -447,6 +752,7 @@ static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames
 	var faces = PackedVector3Array()
 	var inv = root.global_transform.affine_inverse()
 	for m in meshes:
+		if not is_instance_valid(m): continue
 		var mi = m as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
@@ -517,12 +823,44 @@ static func face_corners(triangle: int, strip: bool) -> Vector3i:
 	return Vector3i(first, first + 1, first + 2)
 
 
-func analyse(root: Node3D, meshes: Array, seed_v: int) -> void:
+func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
+	var pending := begin_geometry(root, meshes, false) if build.is_empty() else build
+	var geo := _join_geometry(pending)
 	_rng.seed = seed_v
-	_authored(root)
+	tm = geo["tm"]
+	tri_count = (geo["faces"] as PackedVector3Array).size() / 3
+	bvh_ranges.clear()
+	for r in geo["ranges"]:
+		var mi := meshes[int(r["mi_index"])] as MeshInstance3D
+		var si := int(r["surface"])
+		var e: Dictionary = r.duplicate()
+		e.erase("mi_index")
+		e["mi"] = mi
+		e["mesh"] = mi.mesh
+		var paint := mi.get_active_material(si) as BaseMaterial3D
+		e["paint"] = paint if paint != null else mi.mesh.surface_get_material(si) as BaseMaterial3D
+		bvh_ranges.append(e)
+	_samples(900)
+	_find_bow()
+	nozzles = (geo["nozzles"] as Array).duplicate(true)
+	_kit_nozzles(root)
+	for side in ["port", "stb", "top"]:
+		mounts[side] = _mount_row(side)
+	_find_core(geo["faces"], geo)
+	for k in turrets.size():
+		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)
+
+
+# LOAD39: only the main thread sees the ship or its resources. On a miss it snapshots
+# the packed arrays and mount pose. Direct callers use the same geometry pass inline.
+func begin_geometry(root: Node3D, meshes: Array, threaded := true) -> Dictionary:
+	if code == "" and root.get("code") != null:
+		code = str(root.get("code"))
+	_authored(root)   # mark interior materials before taking the outside geometry
 	var inv = root.global_transform.affine_inverse()
 	var first = true
 	for m in meshes:
+		if not is_instance_valid(m): continue
 		var mi = m as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
@@ -535,26 +873,215 @@ func analyse(root: Node3D, meshes: Array, seed_v: int) -> void:
 	W = maxf(box.size.z, 0.05)
 	H = maxf(box.size.y, 0.05)
 	c = box.get_center()
-	bvh_ranges.clear()
-	var faces = faces_of(root, meshes, bvh_ranges)
-	tri_count = faces.size() / 3
-	tm = TriangleMesh.new()
-	if faces.size() >= 3:
-		tm.create_from_faces(faces)
-	else:
-		tm = null
-	_samples(900)
-	_find_bow()
-	_find_nozzles()
-	_kit_nozzles(root)
-	for side in ["port", "stb", "top"]:
-		mounts[side] = _mount_row(side)
-	if code == "" and root.get("code") != null:
-		code = str(root.get("code"))
 	_read_turrets(root)
+	_read_doors(root)
 	_read_points(root)
-	_find_core(faces)
-	_turret_clearance(root, meshes)
+	var key := _geo_key(root, meshes)
+	if _hull_geometry.has(key):
+		var cached: Dictionary = _hull_geometry[key]
+		var core_ready: bool = not points["core"].is_empty() or cached.has("fallback_core") or (cached["faces"] as PackedVector3Array).is_empty()
+		if (cached["turrets"] as Array).size() == turrets.size() and core_ready:
+			_hull_geometry.erase(key)
+			_hull_geometry[key] = cached
+			return {"geo": cached, "tid": -1}
+	var resources: Array[Mesh] = []
+	var input := _geometry_input(root, meshes, inv, resources)
+	var build := {"key": key, "resources": resources, "tid": -1}
+	if threaded:
+		var cancel := GeometryCancel.new()
+		var out := [{}]
+		build["cancel"] = cancel
+		build["result"] = out
+		build["tid"] = _queue_geometry(input, out, cancel)
+	else:
+		build["geo"] = _build_geometry(input)
+	return build
+
+
+func _join_geometry(build: Dictionary) -> Dictionary:
+	var tid := int(build["tid"])
+	if tid >= 0:
+		WorkerThreadPool.wait_for_task_completion(tid)   # the sliced caller has already polled for completion
+	var geo: Dictionary = build["result"][0] if tid >= 0 else build["geo"]
+	var key: Array = build.get("key", [])
+	if key.is_empty():
+		return geo
+	_hull_geometry.erase(key)
+	if _hull_geometry.size() >= GEO_LIMIT:
+		_hull_geometry.erase(_hull_geometry.keys()[0])
+	geo["resources"] = build["resources"]   # keep the mesh identities used by the key alive
+	_hull_geometry[key] = geo
+	return geo
+
+
+func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: Array[Mesh]) -> Dictionary:
+	var parts: Array = []
+	var has_turning_mesh := false
+	for i in meshes.size():
+		if not is_instance_valid(meshes[i]):
+			continue
+		var mi := meshes[i] as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var mesh := mi.mesh
+		var xf := inv * mi.global_transform
+		var turning := not turrets.is_empty() and _turret_above(mi, root) >= 0
+		has_turning_mesh = has_turning_mesh or turning
+		parts.append([i, xf, _geometry_surfaces(mesh), turning])
+		resources.append(mesh)
+	var mounts_at_rest: Array = []
+	for t in turrets:
+		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"], "blocked": []})
+	var muzzles: Array = []
+	for p in points["gun"]:
+		if p.has("tur"):
+			muzzles.append({"tur": p["tur"], "lp": p["lp"], "lf": p["lf"], "ex": {"radius": (p["ex"] as Dictionary).get("radius", 0.0)}})
+	return {"parts": parts, "box": box, "turrets": mounts_at_rest, "muzzles": muzzles,
+		"need_fixed_bvh": has_turning_mesh, "need_core": points["core"].is_empty(), "code": code, "stb_z": stb_z}
+
+
+static func _geometry_surfaces(mesh: Mesh) -> Array:
+	var array_mesh := mesh as ArrayMesh
+	var inside := {}
+	for si in mesh.get_surface_count():
+		if interior_material(mesh.surface_get_material(si)):
+			inside[si] = true
+	if array_mesh == null and not mesh is PrimitiveMesh and inside.is_empty():
+		# For other Mesh subclasses only the native call knows the primitive types.
+		return [[-1, mesh.get_faces(), PackedInt32Array(), false, false]]
+	var surfaces: Array = []
+	for si in mesh.get_surface_count():
+		var primitive := array_mesh.surface_get_primitive_type(si) if array_mesh != null else Mesh.PRIMITIVE_TRIANGLES
+		if inside.has(si) or (primitive != Mesh.PRIMITIVE_TRIANGLES and primitive != Mesh.PRIMITIVE_TRIANGLE_STRIP):
+			continue
+		var arrays := mesh.surface_get_arrays(si)
+		if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			surfaces.append([si if array_mesh != null else -1, arrays[Mesh.ARRAY_VERTEX], indices,
+				primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty()])
+	return surfaces
+
+
+static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
+	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), false, "hull geometry")
+
+
+static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) -> Dictionary:
+	var faces := PackedVector3Array()
+	var fixed_faces := PackedVector3Array()
+	var ranges: Array = []
+	var need_fixed_bvh: bool = input["need_fixed_bvh"]
+	for part in input["parts"]:
+		if cancel != null and cancel.stopped():
+			return {}
+		var xf: Transform3D = part[1]
+		var identity := xf.is_equal_approx(Transform3D.IDENTITY)
+		var to_part := Transform3D.IDENTITY if identity else xf.affine_inverse()
+		var part_faces := PackedVector3Array()
+		for surf in part[2]:
+			if cancel != null and cancel.stopped():
+				return {}
+			var start: int = (faces.size() + part_faces.size()) / 3
+			var v: PackedVector3Array = surf[1]
+			var idx: PackedInt32Array = surf[2]
+			var strip: bool = surf[3]
+			# Mesh.get_faces() goes through a native TriangleMesh, which snaps in
+			# mesh space first. The authored-interior path used raw outside arrays.
+			if surf[4]:
+				for j in v.size():
+					v[j] = v[j].snappedf(0.0001)
+			var indexed := not idx.is_empty()
+			var corners := idx.size() if indexed else v.size()
+			var count: int = maxi(corners - 2, 0) if strip else corners / 3
+			if count == 0 or (not strip and corners % 3 != 0):
+				continue
+			if not indexed and not strip:
+				part_faces.append_array(v)
+			else:
+				var offset := part_faces.size()
+				part_faces.resize(offset + count * 3)
+				if strip:
+					for tri in count:
+						var ids := face_corners(tri, true)
+						part_faces[offset] = v[idx[ids.x] if indexed else ids.x]
+						part_faces[offset + 1] = v[idx[ids.y] if indexed else ids.y]
+						part_faces[offset + 2] = v[idx[ids.z] if indexed else ids.z]
+						offset += 3
+				else:
+					for j in corners:
+						part_faces[offset + j] = v[idx[j]]
+			if surf[0] >= 0:
+				ranges.append({"mi_index": part[0], "surface": surf[0], "start": start, "count": count, "to_part": to_part, "strip": strip})
+		if not identity:
+			part_faces = xf * part_faces
+		faces.append_array(part_faces)
+		if need_fixed_bvh and not part[3]:
+			fixed_faces.append_array(part_faces)
+	if cancel != null and cancel.stopped():
+		return {}
+	# A scratch analyser never owns live nodes or per-ship state.
+	var scratch = new()
+	scratch.code = input["code"]
+	scratch.stb_z = input["stb_z"]
+	scratch.box = input["box"]
+	scratch.c = scratch.box.get_center()
+	scratch.L = maxf(scratch.box.size.x, 0.1)
+	scratch.W = maxf(scratch.box.size.z, 0.05)
+	scratch.H = maxf(scratch.box.size.y, 0.05)
+	scratch.tm = _make_bvh(faces)
+	if cancel != null and cancel.stopped():
+		return {}
+	scratch._find_nozzles()
+	scratch.turrets = input["turrets"]
+	scratch.points = {"gun": input["muzzles"]}
+	var reach: Array = []
+	if not scratch.turrets.is_empty():
+		scratch._turret_clearance(_make_bvh(fixed_faces) if need_fixed_bvh else scratch.tm, cancel)
+		for t in scratch.turrets:
+			reach.append({"full": t.get("full"), "ymin": t.get("ymin"), "ymax": t.get("ymax"), "blocked": t["blocked"]})
+	if cancel != null and cancel.stopped():
+		return {}
+	var geo := {"faces": faces, "tm": scratch.tm, "ranges": ranges, "nozzles": scratch.nozzles, "turrets": reach}
+	if input["need_core"] and faces.size() >= 3:
+		geo["fallback_core"] = scratch._volume_center(faces)
+	return geo
+
+
+static func _make_bvh(faces: PackedVector3Array) -> TriangleMesh:
+	if faces.size() < 3:
+		return null
+	var bvh := TriangleMesh.new()
+	bvh.create_from_faces(faces)
+	return bvh
+
+
+# Only installed hulls have a stable kit contract. The local frames keep world
+# position and facing out of the key, but a different mesh set or pose misses.
+func _geo_key(root: Node3D, meshes: Array) -> Array:
+	var path = root.get("hull_res")
+	if not cache_geometry or code.is_empty() or formation or not path is String or path.is_empty():
+		return []
+	var parts: Array = [code, path, stb_z]
+	for m in meshes:
+		if not is_instance_valid(m):
+			parts.append(null)
+			continue
+		var mi := m as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			parts.append(null)
+			continue
+		var frame := Transform3D.IDENTITY
+		var part: Node3D = mi
+		while part != null and part != root:
+			if part.top_level:
+				return []   # placed in the world, not under the ship: no sharing
+			frame = part.transform * frame
+			part = part.get_parent_node_3d()
+		if part != root:
+			return []
+		parts.append(mi.mesh.get_instance_id())
+		parts.append(frame)
+	return parts
 
 
 func section_of(x: float) -> int:
@@ -868,6 +1395,9 @@ func _read_points(root: Node3D) -> void:
 			if not ex is Dictionary:
 				ex = {}
 			var row := {"name": nm, "p": xf.origin, "n": u.normalized(), "f": f.normalized(), "ex": ex, "i": 0}
+			# Issue 2292: extras.radius is in the glb's own units; "r" is it in this frame, like "p" (the ship is scaled
+			# to its game length under the root, so a 1.6-long craft drawn 23 long has a bore radius 15 times its extras)
+			row["r"] = float(ex.get("radius", 0.0)) * xf.basis.get_scale().x
 			if k == "gun":
 				row["slot"] = int(ex.get("slot", m.get_string(1)))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
@@ -894,7 +1424,7 @@ func _read_points(root: Node3D) -> void:
 # The core: hp_core when the hull has one. The contract gives the core no ray fallback (the death explosion has to start
 # inside the hull) and calls a missing core a load error; an old hull without one still plays, from the centre of volume
 # of its own triangles (never the box centre), and says so once.
-func _find_core(faces: PackedVector3Array) -> void:
+func _find_core(faces: PackedVector3Array, geo: Dictionary) -> void:
 	var pts: Array = points.get("core", [])
 	core_authored = not pts.is_empty()
 	if core_authored:
@@ -903,6 +1433,17 @@ func _find_core(faces: PackedVector3Array) -> void:
 	core = c
 	if faces.size() < 3:
 		return
+	if geo.has("fallback_core"):
+		core = geo["fallback_core"]
+	else:
+		core = _volume_center(faces)
+		if not geo.is_empty():
+			geo["fallback_core"] = core
+	if not formation:
+		_attach_note("core", "load", "hp_core missing on %s (a load error, HARDPOINTS.md); the effects use the centre of volume of its triangles" % _who())
+
+
+func _volume_center(faces: PackedVector3Array) -> Vector3:
 	var vol := 0.0
 	var acc := Vector3.ZERO
 	var area := 0.0
@@ -920,11 +1461,8 @@ func _find_core(faces: PackedVector3Array) -> void:
 		aacc += (a + b + d) * (ar / 3.0)
 		i += 3
 	if absf(vol) > 1e-6 * maxf(L * W * H, 1e-6):
-		core = c + acc / vol
-	elif area > 0.0:
-		core = c + aacc / area
-	if not formation:
-		_attach_note("core", "load", "hp_core missing on %s (a load error, HARDPOINTS.md); the effects use the centre of volume of its triangles" % _who())
+		return c + acc / vol
+	return c + aacc / area if area > 0.0 else c
 
 
 func _who() -> String:
@@ -982,13 +1520,15 @@ func _hp(pt: Dictionary) -> Dictionary:
 # Gun muzzles for one volley: n entries, one per shot (HARDPOINTS.md "When shots outnumber points"). slot is the weapon's
 # index in the ship's data.js list (the rules' fire event "weapon"; -1 when unknown), weapon its id. bow_first: a heavy
 # forward weapon (lance, torpedo) with a target ahead, which on a hull with no authored point fires from the bow.
-# Every entry is {} when the hull has neither a point nor plating that bears: the volley's effects are skipped.
+# With neither a point nor plating that bears the effects are skipped, except a known jammed battery uses the hull.
 func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first := false) -> Array:
 	n = maxi(n, 1)
 	var d := target_local - core
 	d = d.normalized() if d.length() > 1e-4 else Vector3(1, 0, 0)
 	var pts := _gun_points(slot, weapon, target_local, d)
 	var out: Array = []
+	var had_mounts := not pts.is_empty()
+	pts = _unjammed_points(pts)
 	if not pts.is_empty():
 		var key := "%d|%s" % [slot, weapon]
 		var off: int = int(_gun_turn.get(key, posmod(hash(code + key), pts.size())))
@@ -1008,16 +1548,33 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 	# no usable authored point: the plating found by the station rays (cast once at analyse, the same each shot)
 	# (the bow is a ray hit too: _find_bow's ray from ahead, or the foremost surface sample when that ray finds a hole)
 	var from_bow := bow_first and d.x > 0.5
-	var row: Array = [{"p": bow, "n": Vector3(1, 0, 0)}] if from_bow else mounts_for(target_local, n)
+	var src := "bow" if from_bow else "ray"
+	var row: Array = []
+	if tm != null:
+		row = [{"p": bow, "n": Vector3(1, 0, 0)}] if from_bow else mounts_for(target_local, n)
+	# A visual jam can freeze every barrel for a rules-approved volley. Keep the shot on the hull without moving
+	# those barrels, even if the model has no station facing the target.
+	if had_mounts and row.is_empty():
+		if tm != null:
+			var plate := surface(core, d)
+			row = [plate if not plate.is_empty() else hit_point(target_local, -1)]
+			src = "ray"
+		else:
+			row = [{"p": core, "n": d}]
+			src = "centre"
 	for i in n:
-		if row.is_empty() or tm == null:
+		if row.is_empty():
 			out.append({})
 			_took("gun", "skip")
 		else:
 			var m: Dictionary = row[i % row.size()]
-			out.append({"p": m["p"], "n": m["n"], "f": d, "src": "bow" if from_bow else "ray"})
-			_took("gun", "ray")
+			out.append({"p": m["p"], "n": m["n"], "f": d, "src": src})
+			_took("gun", "centre" if src == "centre" else "ray")
 	return out
+
+
+func _unjammed_points(pts: Array) -> Array:
+	return pts.filter(func(pt: Dictionary) -> bool: return not (pt.has("tur") and turret_jammed(int(pt["tur"]))))
 
 
 # Every tier checks bearing and reach. The exact slot and weapon win among usable muzzles, followed by the weapon on
@@ -1047,7 +1604,7 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 	if pt.has("tur"):
 		return turret_reaches(int(pt["tur"]), target_local)
-	return str(pt.get("arc", "")) == "T" or maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
+	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
 
 # A wing launch: the i-th hangar mouth; else the plating facing up and toward the target, on the line through the core.
@@ -1055,7 +1612,10 @@ func bay(i: int, toward_local: Vector3) -> Dictionary:
 	var pts: Array = points.get("bay", [])
 	if not pts.is_empty():
 		_took("bay", "hp")
-		return _hp(pts[posmod(i, pts.size())])
+		var pt: Dictionary = pts[posmod(i, pts.size())]
+		var r := _hp(pt)
+		r["bay"] = int(pt["i"])   # issue 1543: which hp_bay_<n>, so launch() opens that mouth's door
+		return r
 	var d := toward_local - core
 	d.y = 0.0
 	var out := (d.normalized() + Vector3.UP).normalized() if d.length() > 1e-4 else Vector3.UP
@@ -1196,6 +1756,7 @@ const TURN_RATE := 150.0     # degrees a second: a traverse's average rate (ease
 const TURN_MIN := 0.3        # seconds: the shortest traverse, so even a small correction eases in and out
 const TURN_MAX := 2.4        # seconds: the longest (the far way round a blocked sector), so TURN_RATE holds; a tuning value
 const TURN_ACC := 900.0      # degrees a second squared: the most a traverse speeds up or slows down (no lurch); a tuning value
+const BARREL_KICK_T := 0.19  # seconds from shot to the barrel returning to battery
 const TURN_HOLD := 0.9       # seconds a turret holds its aim after its last shot before it trains back to rest
 const CLEAR_STEP := 2.0      # degrees between the barrel clearance samples at analyse
 var turrets: Array = []      # {node, name, id, rest (its local transform), xf (root frame at rest), lo, hi, ymin, ymax, full, segs, ...}
@@ -1289,20 +1850,10 @@ func _first_muzzle(k: int) -> Dictionary:
 # Once per hull: the yaws each turret may reach from rest, walking both ways until its arc ends or a barrel would run into the
 # ship (the hull and every part that does not turn; another turret is taken at rest). A turret's reach is one unbroken run of
 # yaws through 0 (rest), [ymin, ymax], or the whole circle (full). Its edges are found to a tenth of a degree.
-func _turret_clearance(root: Node3D, meshes: Array) -> void:
-	if turrets.is_empty():
-		return
-	var fixed: Array = []
-	for m in meshes:
-		var mi := m as MeshInstance3D
-		if mi != null and _turret_above(mi, root) < 0:
-			fixed.append(mi)
-	var faces := faces_of(root, fixed)
-	var tmf: TriangleMesh = null
-	if faces.size() >= 3:
-		tmf = TriangleMesh.new()
-		tmf.create_from_faces(faces)
+func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 	for k in turrets.size():
+		if cancel != null and cancel.stopped():
+			return
 		var t: Dictionary = turrets[k]
 		var ok_at := func(yaw: float) -> bool: return _turret_ok(k, yaw, tmf)
 		if not ok_at.call(0.0):
@@ -1415,8 +1966,40 @@ func _want_yaw(k: int, target_local: Vector3) -> float:
 
 # Turn turret k toward a point (root frame), starting at time now on the effect clock. Returns {"yaw", "arrive", "clamped"}:
 # the yaw it will hold, when it gets there and whether the target lay outside its reach (it then holds the nearest edge).
+# Issue 1581 (OpenAI review F3): the turrets a volley of n shots from this slot and weapon would use, without aiming or
+# counting anything (the same pick as guns(): the same points, the same rotation offset). [] for fixed guns.
+func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Array:
+	var d := target_local - core
+	d = d.normalized() if d.length() > 1e-4 else Vector3(1, 0, 0)
+	var pts := _unjammed_points(_gun_points(slot, weapon, target_local, d))
+	var out: Array = []
+	if pts.is_empty():
+		return out
+	var key := "%d|%s" % [slot, weapon]
+	var off: int = int(_gun_turn.get(key, posmod(hash(code + key), pts.size())))
+	for i in maxi(n, 1):
+		var pt: Dictionary = pts[posmod(off + i, pts.size())]
+		if pt.has("tur") and not out.has(int(pt["tur"])):
+			out.append(int(pt["tur"]))
+	return out
+
+
+# Issue 1581: seconds turret k needs from its pose at `now` to bear on target_local (0 when it already does).
+func turret_need(k: int, target_local: Vector3, now: float) -> float:
+	var t: Dictionary = turrets[k]
+	var want := _want_yaw(k, target_local)
+	var y0 := turret_yaw(k, now)
+	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want
+	if absf(goal - y0) <= 0.25:
+		return 0.0
+	return _traverse_time(goal - y0, _turret_speed(k, now))
+
+
 func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var t: Dictionary = turrets[k]
+	if t.has("jam"):
+		# issue 1587: a jammed turret stays where it froze and never tracks
+		return {"yaw": float(t["jam"]["yaw"]), "arrive": now, "clamped": true}
 	var want := _want_yaw(k, target_local)
 	now = maxf(now, float(t.get("busy", -INF)))    # never swing away under shots an earlier volley still has to fire
 	var y0 := turret_yaw(k, now)
@@ -1460,6 +2043,8 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 # (the nearest whole turn).
 func turret_release(k: int, last: float) -> void:
 	var t: Dictionary = turrets[k]
+	if t.has("jam"):
+		return
 	t["busy"] = maxf(float(t.get("busy", -INF)), last)
 	var at := last + TURN_HOLD
 	var segs: Array = t["segs"]
@@ -1508,6 +2093,67 @@ func _seg_at(k: int, t: float) -> Dictionary:
 	return {}
 
 
+# Move the authored barrel assembly and its muzzle sockets under the fixed turning ring.
+# sockets false (the light kick of a gun without its own recoil) leaves the muzzle sockets still, so the next shot still
+# leaves from the turned muzzle; the heavy kick moves them with the barrels.
+func turret_fire(k: int, t: float, travel: float, sockets := true) -> void:
+	var tt: Dictionary = turrets[k]
+	if not tt.has("kick_parts"):
+		var muzzle := _first_muzzle(k)
+		var axis: Vector3 = muzzle.get("lf", Vector3.FORWARD)
+		var world_scale := ((tt["xf"] as Transform3D).basis * axis).length()
+		tt["kick_axis"] = -axis / maxf(world_scale, 0.001)
+		tt["kicks"] = []
+		var parts := []
+		var n: Node3D = tt["node"]
+		for child in n.get_children():
+			if child is Node3D and (child.name == String(n.name) + "_turn" or String(child.name).begins_with("hp_w")):
+				parts.append([child, child.position])
+		if not parts.any(func(pt: Array) -> bool: return not String((pt[0] as Node).name).begins_with("hp_w")):
+			# Neon on PR 1699: a turret whose barrel mesh has another name (no "<turret>_turn" child) still kicks: its
+			# visible mesh children with its muzzle sockets, or the turret node itself when it is the mesh (from its rest
+			# position, so the per-frame yaw pose is untouched)
+			var meshes_n := 0
+			for child in n.get_children():
+				if child is MeshInstance3D and (child as MeshInstance3D).visible:
+					parts.append([child, child.position])
+					meshes_n += 1
+			if meshes_n == 0 and n is MeshInstance3D:
+				parts = [[n, (tt["rest"] as Transform3D).origin, true]]   # its sockets ride along as its children
+		tt["kick_parts"] = parts
+	(tt["kicks"] as Array).append(Vector3(t, travel, 1.0 if sockets else 0.0))
+
+
+func _turret_kick(tt: Dictionary, t: float) -> void:
+	var kicks: Array = tt["kicks"]
+	var travel := 0.0
+	var sock_travel := 0.0
+	for i in range(kicks.size() - 1, -1, -1):
+		var pulse: Vector3 = kicks[i]
+		var age := t - pulse.x
+		if age >= BARREL_KICK_T:
+			kicks.remove_at(i)
+		elif age >= 0.0:
+			var stroke := smoothstep(0.0, 0.035, age) * (1.0 - smoothstep(0.035, BARREL_KICK_T, age))
+			travel = maxf(travel, pulse.y * stroke)
+			if pulse.z > 0.0:
+				sock_travel = maxf(sock_travel, pulse.y * stroke)
+	if travel == 0.0 and not bool(tt.get("kicking", false)):
+		return
+	tt["kicking"] = travel > 0.0
+	var offset: Vector3 = (tt["kick_axis"] as Vector3) * travel
+	var sock_offset: Vector3 = (tt["kick_axis"] as Vector3) * sock_travel
+	for part: Array in tt["kick_parts"]:
+		if is_instance_valid(part[0]):
+			var nd := part[0] as Node3D
+			if String(nd.name).begins_with("hp_w"):
+				nd.position = (part[1] as Vector3) + sock_offset
+			elif part.size() > 2:   # the turret node itself: its stroke along its own (turned) axis, from its rest point
+				nd.position = (part[1] as Vector3) + nd.basis * offset
+			else:
+				nd.position = (part[1] as Vector3) + offset
+
+
 # Every frame (fx_ship.update): put each turret's node at its pose for the effect clock and drop finished segments.
 func turret_step(t: float) -> void:
 	turret_clock = t
@@ -1520,5 +2166,188 @@ func turret_step(t: float) -> void:
 		while segs.size() > 1 and float(segs[1]["t0"]) <= t:
 			segs.pop_front()
 		var y := turret_yaw(k, t)
+		var droop := 0.0
+		if tt.has("jam"):
+			# issue 1587: frozen off its aim and sagging on its mount, eased in over a third of a second
+			var jm: Dictionary = tt["jam"]
+			var u := smoothstep(float(jm["t0"]), float(jm["t0"]) + 0.35, t)
+			y = lerpf(float(jm["from"]), float(jm["yaw"]), u)
+			droop = float(jm["droop"]) * u
 		tt["yaw"] = y
-		(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(Basis(Vector3.UP, deg_to_rad(y)), Vector3.ZERO)
+		var bs := Basis(Vector3.UP, deg_to_rad(y))
+		if droop != 0.0:
+			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
+		(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
+		if tt.has("kicks"):
+			_turret_kick(tt, t)   # issue 1690 (Wave 1A): the barrel kick, on top of 1587's jam sag
+
+
+# Issue 1587: a wounded section's turret freezes a little off its aim and sags (view only; the rules never see it). jam_turret
+# holds it at yaw (degrees from rest) dipped by droop degrees from time now; unjam_turret frees it to track and return to rest.
+func jam_turret(k: int, yaw: float, droop: float, now: float) -> void:
+	if k < 0 or k >= turrets.size():
+		return
+	var t: Dictionary = turrets[k]
+	var from := turret_yaw(k, now)
+	if not bool(t["full"]):
+		yaw = clampf(yaw, float(t["ymin"]), float(t["ymax"]))
+	t["segs"] = []
+	t["jam"] = {"yaw": yaw, "droop": droop, "t0": now, "from": from}
+
+
+func unjam_turret(k: int, now: float) -> void:
+	if k < 0 or k >= turrets.size() or not turrets[k].has("jam"):
+		return
+	var t: Dictionary = turrets[k]
+	var y := float(t["jam"]["yaw"])
+	t.erase("jam")
+	t["segs"] = [{"t0": now, "t1": now + _traverse_time(-y, 0.0), "y0": y, "y1": 0.0, "v0": 0.0}]
+
+
+func turret_jammed(k: int) -> bool:
+	return k >= 0 and k < turrets.size() and turrets[k].has("jam")
+
+
+# Which section a turret sits in (SEC_ENG, SEC_MID or SEC_PROW), from its pivot.
+func turret_section(k: int) -> int:
+	return section_of((turrets[k]["xf"] as Transform3D).origin.x)
+
+
+# Issue 1741 (R416): the turrets one weapon slot owns (its hp_w<slot>_* muzzles hang under them), in turret order. The slot
+# is the rules' weapon index (HARDPOINTS.md), so a knocked-out weapon jams its own guns, never a random one.
+func turrets_for_slot(slot: int) -> Array:
+	var out: Array = []
+	for pt in points.get("gun", []):
+		if int(pt.get("slot", -1)) == slot and pt.has("tur") and not out.has(int(pt["tur"])):
+			out.append(int(pt["tur"]))
+	out.sort()
+	return out
+
+
+# Issue 1741 (Artoo on PR 1749): true when some weapon slot's muzzle hangs under turret k.
+func turret_owned(k: int) -> bool:
+	for pt in points.get("gun", []):
+		if pt.has("tur") and int(pt["tur"]) == k:
+			return true
+	return false
+
+
+# Issue 1741: the fixed mounts (casemates, launchers, spinal muzzles: gun points under no turret) of one weapon slot.
+func mounts_for_slot(slot: int) -> Array:
+	var out: Array = []
+	for pt in points.get("gun", []):
+		if int(pt.get("slot", -1)) == slot and not pt.has("tur"):
+			out.append(pt)
+	return out
+
+
+# ---------------------------------------------------------------- doors (issue 1543)
+# Ryan (Nov 21 2026): a launch mouth has a flesh door "in sections with the opening spreading from the middle", closed between
+# launches, plain flesh. A door reaches the game as a node door_<n> (docs/ship_pipeline/HARDPOINTS.md "Doors"; extras: the bay
+# it opens for and open_deg) with one node door_<n>_lobe_<k> per lobe at its hinge: local +X the hinge line, -Z toward the
+# door's centre, +Y out of the mouth; a turn of open_deg (negative: the tip folds down into the bore) about +X opens it.
+# launch() opens the door of the bay a squadron leaves from (door_cycle): the lobes ease open before the first craft leaves,
+# hold while the squadron is out, then ease shut. Like a turret's, a door's pose is a pure function of the effect clock (fx.now);
+# fx_ship.update writes it onto the lobe nodes every frame. The rules never see a door (RULEBOOK 7.4).
+const DOOR_RE := "^door_(\\d+)$"
+const DOOR_OPEN := 0.28      # seconds to open (the first craft leaves 0.3 after the launch call: fx_weapons.launch)
+const DOOR_CLOSE := 0.5      # seconds to shut, after the hold
+var doors: Array = []        # {node, name, id, bay, deg, lobes: [{node, rest}], wins: [[t_open, t_shut]], f}
+var _door_of := {}           # door node instance id -> index
+
+
+func _read_doors(root: Node3D) -> void:
+	doors = []
+	_door_of = {}
+	var re := RegEx.new()
+	re.compile(DOOR_RE)
+	var found: Array = []
+	for nd in root.find_children("door_*", "Node3D", true, false):
+		var m := re.search(String(nd.name))
+		if m == null:
+			continue
+		var ex = (nd as Node3D).get_meta("extras", {})
+		if not ex is Dictionary:
+			ex = {}
+		found.append([int(m.get_string(1)), nd, ex])
+	found.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]))
+	for row in found:
+		var d3: Node3D = row[1]
+		var ex: Dictionary = row[2]
+		var lobes: Array = []
+		var lre := RegEx.create_from_string("^%s_lobe_(\\d+)$" % String(d3.name))
+		for c in d3.get_children():
+			if c is Node3D and lre.search(String(c.name)) != null:
+				lobes.append({"node": c, "rest": (c as Node3D).transform})
+		_door_of[d3.get_instance_id()] = doors.size()
+		doors.append({"node": d3, "name": String(d3.name), "id": str(ex.get("id", d3.name)), "bay": int(ex.get("bay", row[0])),
+			"deg": float(ex.get("open_deg", -100.0)), "lobes": lobes, "wins": [], "f": 0.0})
+
+
+# The door a node belongs to (itself or its nearest door ancestor below the root), or -1.
+func _door_above(n: Node, root: Node) -> int:
+	var p := n
+	while p != null and p != root:
+		if _door_of.has(p.get_instance_id()):
+			return int(_door_of[p.get_instance_id()])
+		p = p.get_parent()
+	return -1
+
+
+# The door that opens for bay i (hp_bay_<i>), or -1.
+func door_for_bay(i: int) -> int:
+	for k in doors.size():
+		if int(doors[k]["bay"]) == i:
+			return k
+	return -1
+
+
+# Open bay i's door from t_open, hold it open until t_hold (the last craft clear), then shut it. A second launch from the same
+# bay while the door is still held open extends that hold, so it never shuts between squadrons. One that comes while the door is
+# closing gets its own window: the door's pose is the most open of its windows, so it reopens from where it is (it keeps
+# closing until the new opening passes it, then opens), never jumping back to fully open (Artoo on PR 1544).
+func door_cycle(i: int, t_open: float, t_hold: float) -> void:
+	var k := door_for_bay(i)
+	if k < 0:
+		return
+	var wins: Array = doors[k]["wins"]
+	for w in wins:
+		if t_open >= float(w[0]) and t_open <= float(w[1]):
+			w[1] = maxf(float(w[1]), t_hold)
+			return
+	wins.append([t_open, t_hold])
+
+
+# How far door k is open at time t: 0 shut, 1 open; eased in and out (smoothstep), never a snap (RULEBOOK 7.1).
+func door_open_at(k: int, t: float) -> float:
+	var f := 0.0
+	for w in doors[k]["wins"]:
+		var a := float(w[0])
+		var b := float(w[1])
+		var g := 0.0
+		if t < a or t > b + DOOR_CLOSE:
+			g = 0.0
+		elif t < a + DOOR_OPEN:
+			g = smoothstep(0.0, 1.0, (t - a) / DOOR_OPEN)
+		elif t <= b:
+			g = 1.0
+		else:
+			g = 1.0 - smoothstep(0.0, 1.0, (t - b) / DOOR_CLOSE)
+		f = maxf(f, g)
+	return f
+
+
+func door_step(t: float) -> void:
+	for k in doors.size():
+		var d: Dictionary = doors[k]
+		var wins: Array = d["wins"]
+		while not wins.is_empty() and float(wins[0][1]) + DOOR_CLOSE < t - 1.0:
+			wins.pop_front()
+		var f := door_open_at(k, t)
+		if f == float(d["f"]) and f == 0.0:
+			continue
+		d["f"] = f
+		var b := Basis(Vector3.RIGHT, deg_to_rad(float(d["deg"]) * f))
+		for lb in d["lobes"]:
+			if is_instance_valid(lb["node"]):
+				(lb["node"] as Node3D).transform = (lb["rest"] as Transform3D) * Transform3D(b, Vector3.ZERO)

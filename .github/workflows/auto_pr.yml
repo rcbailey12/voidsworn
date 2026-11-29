@@ -3,6 +3,7 @@
 # used to copy main's last commit as the title, which mislabelled PRs #203 and #204). work/issue-<n>[-arm]
 # is the workhorse branch pattern (#217).
 # Codex on Ryan's PC (codex/issue-<n>), Muse (muse/issue-<n>) and Claude worker threads (opus/issue-<n>, issue 359) only need to push; this opens the PR into main.
+# Neon (neon/issue-<n>, R363) the same.
 # The same push starts checks.yml by itself, once (issue 359). This file no longer starts the checks: doing both ran them
 # twice on every push. The Board reviews and merges.
 name: auto-pr
@@ -14,30 +15,47 @@ on:
                          # muse/glasswright-family sat with no PR); a scratch branch named muse/wip-<anything> opts out
       - 'work/issue-*'
       - 'opus/issue-*'   # Claude worker branches (issue 359); '*' also matches the arm shape opus/issue-<n>-<arm>
+      - 'neon/issue-*'   # Neon (Google AI Pro, GitHub account rcbailey12fortnite-stack, Nov 20 2026, R363): outside reviews into contrib/neon/
       # A run the PC runner marks partial (the agent stopped at the time cap or exited with an error, issue 377) pushes to
       # <branch>-partial and must open no pull request. A '!' pattern after the patterns above takes those branches back out.
       - '!codex/issue-*-partial'
       - '!work/issue-*-partial'
+      - '!opus/issue-*-partial'
+      - '!neon/issue-*-partial'
       - '!muse/wip-*'
+      # Keep these '!' lines in step with checks.yml (issue 1488); contrib/opus/tools/workflow_config_tests.js checks both.
+  # stale_work.yml starts this for a job branch whose push opened no PR (a GitHub outage, Nov 25: 2148 and 2149).
+  # Dispatch on main so older orphan branches need not contain this workflow.
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Job branch to recover
+        required: true
+        type: string
 # One run at a time per branch, in order (never cancelled): Muse pushes a new branch and its first commit a second apart,
 # and two runs racing each other both saw no pull request, so the slower one failed on 'already exists' (Nov 10, PR 409).
 concurrency:
-  group: auto-pr-${{ github.ref }}
+  group: auto-pr-${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
   cancel-in-progress: false
 permissions:
   contents: read
   pull-requests: write
 jobs:
   open-pr:
+    # A merged PR's branch is deleted (delete_branch_on_merge), and a deletion is a push with no head commit.
+    if: ${{ !cancelled() && !github.event.deleted }}
     runs-on: ubuntu-latest
+    # A hung gh call used to hold a runner for the default 360 minutes (issue 1488, audit GH-06).
+    timeout-minutes: 5
     steps:
       - name: Open the PR if there isn't one (the push itself starts the checks)
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.ref_name }}
+          BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
           REPO: ${{ github.repository }}
-          # Standing issues never close on a merge (256 is the outside-check issue). One list for both paths below (opus_check_594).
-          STANDING: '256'
+          # Standing issues never close on a merge (256 is the outside-check issue, 906 Artoo's standing technical sweep, issue
+          # 1488). One list for both paths below (opus_check_594) and for main_commit_lint.yml.
+          STANDING: '256 906'
         run: |
           # Second line of defence for partial runs (issue 377): never open a pull request for a -partial branch.
           case "$BRANCH" in *-partial) echo "partial run branch $BRANCH: no pull request (issue 377)"; exit 0 ;; esac
@@ -47,6 +65,15 @@ jobs:
             for s in $STANDING; do
               sed -i -E "s/\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+#$s\b/Refs #$s/Ig" body.md
             done
+          }
+          # Board, Nov 23 (RULEBOOK 2.5, R288): no PR body carries a closing word. Codex PRs 1758, 1759 and 1784 said
+          # "Closes #N" and the Board edited each by hand; the Board closes an issue itself in the same step as the merge
+          # once its scope is done. Every closing word before any issue number becomes "Refs", any case, with or without
+          # a colon, and the branch's own issue gets one "Refs #N" line.
+          refs_only() {
+            # bare #N, owner/repo#N and full issue links: GitHub reads all three as closing references (Artoo on PR 1800)
+            sed -i -E 's~\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+(https://github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)\b~Refs \3~Ig' body.md
+            if [ -n "$n" ]; then grep -q "Refs #$n\b" body.md || printf '\nRefs #%s\n' "$n" >> body.md; fi
           }
           shorten_checks() {
             LC_ALL=C awk -v issue="$n" -v keep="$1" '
@@ -83,7 +110,7 @@ jobs:
               }' body.md > body-short.md
           }
           limit_body() {
-            local limit=64999
+            local limit="${1:-64999}"
             if [ "$(wc -c < body.md)" -le "$limit" ]; then return; fi
             shorten_checks 40
             if [ "$(wc -c < body-short.md)" -gt "$limit" ]; then
@@ -127,44 +154,50 @@ jobs:
             cat body-end.md >> body-short.md
             mv body-short.md body.md
           }
-          # Read large messages from the payload rather than passing them in the process environment.
-          TITLE=$(jq -r '.head_commit.message' "$GITHUB_EVENT_PATH")
+          # A dispatch can name any branch. Use the push allowlist before any lookup.
+          HEAD_SHA="$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            case "$BRANCH" in codex/issue-*|work/issue-*|opus/issue-*|neon/issue-*|muse/*) ;; *) echo "not a job branch: $BRANCH"; exit 0 ;; esac
+            case "$BRANCH" in muse/wip-*|*/*/*) echo "not a job branch: $BRANCH"; exit 0 ;; esac
+            HEAD_SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
+            TITLE=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq .commit.message)
+          else
+            # Do not pass a large push message through the environment.
+            TITLE=$(jq -r '.head_commit.message' "$GITHUB_EVENT_PATH")
+          fi
           # A Muse branch without issue-<n> in its name (Nov 17 audit fix D) gets a PR titled from its commit and no closing word.
           n=""; arm=""
           if printf '%s' "$BRANCH" | grep -qE 'issue-[0-9]+'; then
             n=$(printf '%s' "$BRANCH" | sed -E 's/.*issue-([0-9]+).*/\1/')
             arm=$(printf '%s' "$BRANCH" | sed -E 's/.*issue-[0-9]+-?//')
           fi
-          open=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq 'length')
+          # REST calls only, never the GraphQL-backed gh pr commands (RULEBOOK 2.5, issue 1488).
+          open_prs() { gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$BRANCH" --jq "$1"; }
+          open=$(open_prs 'length')
           if [ "$open" = "0" ]; then
+            if [ "$(gh api "repos/$REPO/compare/main...$BRANCH" --jq .ahead_by)" = 0 ]; then
+              echo "branch $BRANCH has no commits ahead of main yet: no pull request"
+              exit 0
+            fi
             ititle=""
             [ -n "$n" ] && ititle=$(gh api "repos/$REPO/issues/$n" --jq .title 2>/dev/null || true)
             if [ -n "$ititle" ]; then title="Issue $n: $ititle"; else title=$(printf '%s\n' "$TITLE" | head -1); fi
             if [ -n "$arm" ]; then title="$title [$arm arm]"; fi
             body=$(printf '%s\n' "$TITLE" | tail -n +2)
             printf '%s\n\nOpened automatically from branch %s. The Board reviews and merges.\n' "$body" "$BRANCH" > body.md
-            # Claude-built work (opus/) gets an outside check before its issue may close, and standing issues stay open
-            # through every merge (256 is the outside-check issue; it was closed by merges twice on Nov 10): those PRs say
-            # "Refs #N", never a closing word. Add a standing issue to STANDING (the step env above), space separated.
-            word="Closes"
-            case "$BRANCH" in opus/*) word="Refs" ;; esac
-            [ -z "$n" ] && word="none"
-            case " $STANDING " in *" $n "*) word="Refs" ;; esac
-            if [ "$word" = "none" ]; then
-              : # no issue number in the branch name: the commit text says what it refers to
-            elif [ "$word" = "Refs" ]; then
-              # any case, with or without a colon: GitHub reads "CLOSES #N" and "Closes: #N" as closing words too
-              sed -i -E "s/\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+#$n\b/Refs #$n/Ig" body.md
-              grep -q "Refs #$n" body.md || printf '\nRefs #%s\n' "$n" >> body.md
-            else
-              grep -q "Closes #$n" body.md || printf '\nCloses #%s\n' "$n" >> body.md
-            fi
+            # Every PR says "Refs #N", never a closing word (refs_only above); a branch with no issue number keeps the
+            # commit text's own references, turned to Refs. Standing issues (STANDING) were the first case of this rule.
+            refs_only
             guard_standing
             limit_body
             # If another run opened it in the meantime, that is a pass, not a failure.
-            gh pr create -R "$REPO" --base main --head "$BRANCH" --title "$title" --body-file body.md || {
+            gh api "repos/$REPO/pulls" -f base=main -f head="$BRANCH" -f title="$title" -F body=@body.md --silent || {
               sleep 3
-              if [ "$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq 'length')" != "0" ]; then
+              # Only a successful lookup with a positive count is a race another run won (Artoo on PR 1492): a failed
+              # lookup prints nothing, and an empty answer must not pass as "opened elsewhere".
+              raced=$(open_prs 'length' 2>/dev/null) || raced=""
+              case "$raced" in ''|*[!0-9]*) raced=0 ;; esac
+              if [ "$raced" -gt 0 ]; then
                 echo "PR for $BRANCH was opened by another run"
               elif [ "$(gh api "repos/$REPO/compare/main...$BRANCH" --jq .ahead_by 2>/dev/null)" = "0" ]; then
                 # Muse creates its branch from main a second before its first commit: nothing to open yet, the next push opens
@@ -181,18 +214,37 @@ jobs:
             case "$BRANCH" in
               opus/*) echo "PR already open for $BRANCH" ;;
               *)
-                pr=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number')
+                pr=$(open_prs '.[0].number')
+                # A merge-main commit carries no run report: keep the text the run wrote (PRs 2105, 2086 and 9 more
+                # merged with a merge commit's message as their whole body, Nov 22 to 25).
+                parents=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.parents | length')
+                case "$parents" in ''|*[!0-9]*) echo "Could not verify parents for $HEAD_SHA; PR $pr text kept"; exit 1 ;; esac
+                if [ "$parents" -gt 1 ]; then echo "head $HEAD_SHA is a merge commit: PR $pr text kept"; exit 0; fi
+                # Issue 1135 kept the Board's "Refs #N" on refresh; since Nov 23 every refresh says Refs (refs_only).
                 body=$(printf '%s\n' "$TITLE" | tail -n +2)
                 printf '%s\n\nRefreshed from the latest push to branch %s. The Board reviews and merges.\n' "$body" "$BRANCH" > body.md
-                # standing issues are never closed by a merge, same as above
-                case " $STANDING " in *" $n "*)
-                  sed -i -E "s/\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+#$n\b/Refs #$n/Ig" body.md
-                  grep -q "Refs #$n" body.md || printf '\nRefs #%s\n' "$n" >> body.md ;;
-                *) [ -z "$n" ] || grep -qiE "(close[sd]?|fix(e[sd])?|resolve[sd]?|refs):?[[:space:]]+#$n\b" body.md || printf '\nCloses #%s\n' "$n" >> body.md ;;
-                esac
+                refs_only
                 guard_standing
-                limit_body
-                gh pr edit "$pr" -R "$REPO" --body-file body.md && echo "PR $pr text refreshed"
+                # Reserve room for everything under the marker before limiting the generated text.
+                keep='<!-- kept on refresh: notes and evidence below -->'
+                gh api "repos/$REPO/pulls/$pr" --jq '.body // ""' > current-body.md
+                # gh api --jq adds a final newline. Do not grow the kept notes on each refresh.
+                awk -v marker="$keep" '
+                  { line=$0; sub(/\r$/, "", line); if (line == marker) keep=1
+                    if (keep) { if (seen) print previous; previous=$0; seen=1 } }
+                  END { if (seen && previous != "") print previous }
+                ' current-body.md > kept.md
+
+                if [ -s kept.md ]; then
+                  kept_bytes=$(wc -c < kept.md)
+                  if [ "$kept_bytes" -gt 64000 ]; then echo "kept notes are too large to refresh safely: PR $pr text kept"; exit 0; fi
+                  limit_body "$((64998 - kept_bytes))"
+                  { printf '\n'; cat kept.md; } >> body.md
+                  if [ "$(wc -c < body.md)" -gt 64999 ]; then echo "combined body would exceed the limit: PR $pr text kept"; exit 0; fi
+                else
+                  limit_body
+                fi
+                gh api -X PATCH "repos/$REPO/pulls/$pr" -F body=@body.md --silent && echo "PR $pr text refreshed"
                 ;;
             esac
           fi

@@ -6,14 +6,39 @@ extends Node3D
 # MAP_EMBER; issue 271 step 2, lime retired by R191)
 const EMBER := Color(1.0, 0.541, 0.227)
 const HT := preload("res://render/hull_table.gd")
+const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: the one source for faction colours
 const ATTACH := preload("res://fx/fx_hull.gd")
 const CRAFT := preload("res://render/squadron_craft.gd")
 const WING := preload("res://render/squadron_wing.gd")
+const ALT_BAND := preload("res://render/altitude_band.gd")
 const PG := preload("res://render/placeholder_guard.gd")
+const THRUST := preload("res://fx/thrust_profile.gd")   # issue 1582: the six faction movement personalities
+const LINE_STYLE := preload("res://render/line_style.gd")   # issue 1582: the drop-line takes the one line style (R362)
+const STAGE_IN := preload("res://render/stage_in.gd")
+const SH := preload("res://fx/fx_shaders.gd")
+const SHADER_CACHE := preload("res://render/shader_cache.gd")
 var squad_kind := ""
 
 var u: Dictionary
 var hull: Node3D
+var hull_pivot: Node3D
+var fx_clock: Node:
+	set(value):
+		fx_clock = value
+		_motion_fx_step = -1
+		if not squad_kind.is_empty() and is_instance_valid(hull):
+			hull.set_process(value == null)
+var _motion_fx_step := -1
+# Issue 2249: only the visual wing anchor leaves its rules hex.
+const GUARD_ORBIT_PERIOD := 16.0
+const GUARD_ORBIT_CLEARANCE := 6.0
+var guard_carrier: Node3D
+var guard_has_target := false
+var _guard_phase := 0.0
+var _guard_attack_until := 0.0
+var _guard_mix := 0.0
+var _guard_world_offset := Vector3.ZERO
+var _guard_local_offset := Vector3.ZERO
 var L := 10.0
 var fac := "hegemony"
 var code := ""
@@ -21,7 +46,11 @@ var ring: MeshInstance3D
 var engines: Array = []
 var speed_k := 1.0          # the battle's SPEED (Enter or Space hurries a burn already under way)
 var cur_yaw := 0.0
-var dead := false
+var dead := false:
+	set(value):
+		dead = value
+		if dead:
+			clear_rcs_puffs()
 var bob_seed := 0.0
 var meshes: Array = []
 var fade := 1.0
@@ -29,6 +58,10 @@ var hull_base := Vector3.ZERO
 var hull_lift := 0.0         # fitted hull's height above its rules hex; movement still owns the root
 var hull_basis := Basis.IDENTITY # the hull's fitted basis (scale, mirror, yaw fix); bank and pitch are laid over it
 var a4 := false              # an A4 kit ship (not mirrored)
+var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thrust_profile.gd), set in setup
+var _jet_rng := RandomNumberGenerator.new()  # issue 1582: jet roughness and spark scatter, seeded per unit so frames repeat
+var hull_source := ""        # issue 1410: which manifest section the drawn hull loaded from ("ships", "hi", "hulls"), "" before setup
+var hull_res := ""           # issue 1410: the resource path that loaded (read by render/hull_age.gd; "" for the placeholder block)
 
 static var _manifest = null
 # the cache manifest ShipView reads; a test points it at its own cache (render/test/install_refresh_check.gd, issue 592)
@@ -46,10 +79,143 @@ static func manifest() -> Dictionary:
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
+	drain_build()   # issue 1434: retired hull loads and worker instances end before the rendering server goes
+	_retired_loads.clear()
+	_retired_insts.clear()
 	_manifest = null
 	_look_cache.clear()
+	_shader_keep.clear()
+	_keep_tex = null
 	_pm = null
 	_gt = null
+	_rt = null
+	_rm = null
+	_rcs_mesh = null
+	_rcs_mats.clear()
+
+
+# Issue 1434 (Artoo on PR 1445): a battle that leaves mid-build (the title backdrop when the player clicks) must not wait
+# on the main thread for its hull loads and worker instances still running. It hands them here: each frame the finished
+# ones are collected (a threaded load is got, a worker task is waited for, which is instant once it is complete, and its
+# instance is freed), and a quit drains the rest before the rendering server goes (clear_static, and the root's exit).
+static var _retired_loads: Array = []   # resource paths whose threaded load still runs
+static var _retired_insts: Array = []   # {"tid", "out": [instance]}
+static var _reaping := false
+static var _exit_hooked := false
+
+
+static func retire_build(paths: Array, insts: Array) -> void:
+	_retired_loads.append_array(paths)
+	_retired_insts.append_array(insts)
+	if _retired_loads.is_empty() and _retired_insts.is_empty():
+		return
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		drain_build()
+		return
+	if not _reaping:
+		_reaping = true
+		tree.process_frame.connect(reap_build)
+	if not _exit_hooked and tree.root != null:
+		_exit_hooked = true
+		tree.root.tree_exiting.connect(drain_build)
+
+
+static func _free_inst(e: Dictionary) -> void:
+	var n = e["out"][0] if e.has("out") else null   # a retired debris cut holds data, not a node
+	if n != null and is_instance_valid(n) and (n as Node).get_parent() == null:
+		(n as Node).free()
+
+
+static func reap_build() -> void:
+	for p in _retired_loads.duplicate():
+		if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			ResourceLoader.load_threaded_get(p)
+			_retired_loads.erase(p)
+	for e in _retired_insts.duplicate():
+		if WorkerThreadPool.is_task_completed(int(e["tid"])):
+			WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
+			_free_inst(e)
+			_retired_insts.erase(e)
+	if _retired_loads.is_empty() and _retired_insts.is_empty() and _reaping:
+		_reaping = false
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.process_frame.is_connected(reap_build):
+			tree.process_frame.disconnect(reap_build)
+
+
+# everything retired, now (quit)
+static func drain_build() -> void:
+	var t0 := Time.get_ticks_usec()
+	var loads := _retired_loads.size()
+	var jobs := _retired_insts.size()
+	for p in _retired_loads:
+		ResourceLoader.load_threaded_get(p)
+	_retired_loads.clear()
+	var t1 := Time.get_ticks_usec()
+	for e in _retired_insts:
+		WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
+		_free_inst(e)
+	_retired_insts.clear()
+	if loads + jobs > 0:
+		print("[load] quit joined %d reads in %.1f ms and %d build tasks in %.1f ms" % [
+			loads, (t1 - t0) / 1000.0, jobs, (Time.get_ticks_usec() - t1) / 1000.0])
+	if _reaping:
+		_reaping = false
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.process_frame.is_connected(reap_build):
+			tree.process_frame.disconnect(reap_build)
+
+
+static func retired_build_count() -> int:
+	return _retired_loads.size() + _retired_insts.size()
+
+
+# issue 1204: battle.gd drops the per-hull look copies when a battle leaves the tree (keys are that battle's materials)
+static func clear_look_cache() -> void:
+	_keep_shaders()
+	_look_cache.clear()
+	if ResourceLoader.exists("res://render/look.gd"):
+		load("res://render/look.gd").clear_fit_cache()   # issue 1777: the per-fit-scale copies of those materials
+
+
+# Issue 1434 (LOAD5 on the PC: the first Sunward hull of each battle spent 460 to 500 ms in _look). A hull material's
+# shader lives only while a material uses it, so clearing the look cache at a battle's end freed every hull shader and
+# the next battle compiled them again. One stand-in per shader stays: a copy of the looked material with its textures
+# swapped for a 1 pixel one (no hull textures held), kept only when it still maps to the same shader. Cleared at quit.
+static var _shader_keep := {}   # shader signature -> stand-in material
+static var _keep_tex: Texture2D = null
+const SHADER_KEEP_MAX := 96
+
+
+# Which shader a BaseMaterial3D compiles to is set by its modes, features, flags and which textures it has; the
+# colours and numbers are uniforms. Godot gives no shader RID for a BaseMaterial3D (LOAD12: get_shader_rid() is a
+# script error), so two materials with the same signature share one shader, and one stand-in keeps it.
+static func shader_sig(bm: BaseMaterial3D) -> String:
+	return STAGE_IN.shader_sig(bm)
+
+
+static func _keep_shaders() -> void:
+	for m in _look_cache.values():
+		var bm := m as BaseMaterial3D
+		if bm == null or _shader_keep.size() >= SHADER_KEEP_MAX:
+			continue
+		var sig := shader_sig(bm)
+		if _shader_keep.has(sig):
+			continue
+		if _keep_tex == null:
+			var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+			img.fill(Color.WHITE)
+			_keep_tex = ImageTexture.create_from_image(img)
+		var k := bm.duplicate() as BaseMaterial3D
+		for t in BaseMaterial3D.TEXTURE_MAX:
+			if k.get_texture(t) != null:
+				k.set_texture(t, _keep_tex)   # still a texture, so the same shader; no hull texture held
+		_shader_keep[sig] = k
+
+
+static func kept_shader_count() -> int:
+	return _shader_keep.size()
 
 
 func _exit_tree() -> void:
@@ -67,12 +233,74 @@ static func yaw_of(f) -> float:
 	return -deg_to_rad(60.0 * float(f))
 
 
+# Issue 1434: the hull resource setup() will load for this unit (the same choice: named variant, the unit's own code, then
+# the A4 kit ship, the hi model, the plain hull), or "" for a strike wing or a unit with no built hull. The battle asks the
+# loader for these on a worker thread as soon as the roster is known, so setup() finds them in the cache.
+# issue 1434: true when this resource is an A4 kit ship (setup takes a worker-made instance of it as pre_inst)
+static func is_kit_res(path: String) -> bool:
+	for k in manifest().get("ships", {}):
+		var e = manifest()["ships"][k]
+		if e is Dictionary and str(e.get("res", "")) == path:
+			return true
+	return false
+
+
+static func hull_path(unit: Dictionary, use_hi := true) -> String:
+	var fac := str(unit.get("fac", "hegemony"))
+	if not FLOOK.has(fac):
+		fac = "hegemony"
+	var cls := str(unit.get("cls", "Frigate")) if unit.get("cls") != null else "Frigate"
+	if cls == "Squadron" or bool(unit.get("squadron", false)):
+		return ""
+	var man := manifest()
+	var code := HT.code_for(fac, cls)
+	if man.get("ships", {}).has(str(unit.get("tpl", ""))):
+		code = str(unit.get("tpl", ""))
+	if unit.has("code"):
+		code = str(unit["code"])
+	for k in (["ships", "hi", "hulls"] if use_hi else ["ships", "hulls"]):
+		if man.get(k) is Dictionary and man[k].has(code) and man[k][code] is Dictionary:
+			return str(man[k][code].get("res", ""))
+	return ""
+
+
+# Issue 1434 (LOAD15: a Navy fighter wing's setup 0.7 s, its model scene loaded on the main thread): the installed strike
+# craft model a squadron unit draws, for the battle's threaded preload; "" for a ship or a procedural craft
+static func wing_res(unit: Dictionary) -> String:
+	var cls := str(unit.get("cls", "Frigate")) if unit.get("cls") != null else "Frigate"
+	if not (cls == "Squadron" or bool(unit.get("squadron", false))):
+		return ""
+	var fac := str(unit.get("fac", "hegemony"))
+	if not FLOOK.has(fac):
+		fac = "hegemony"
+	return WING.model_res(fac, CRAFT.kind_for(unit))
+
+
+# Issue 1434: the battle's sliced build may hand over the A4 hull already instantiated on a worker thread (pre_inst, a
+# node not in the tree), and calls setup_begin and setup_end in separate frames when a stretch runs long. setup() runs
+# both at once as before. stage_us holds the last setup's time per stage in microseconds (inst, look, fit, rest).
+var pre_inst: Node3D = null
+var stage_us := {}
+var _end_pending := false
+var _end_pos := Vector3.ZERO
+var _proc_was := true
+
+
 # unit: a ship from the rules API's view() (id, fac, cls, facing ...)
 func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
+	setup_begin(unit, world_pos, use_hi)
+	setup_end()
+
+
+func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
+	var t0 := Time.get_ticks_usec()
+	stage_us = {}
 	u = unit
 	fac = str(u.get("fac", "hegemony"))
-	if not HT.FAC3D.has(fac):
+	if not FLOOK.has(fac):
 		fac = "hegemony"
+	tp = THRUST.of(fac)
+	_jet_rng.seed = hash("jet|" + str(u.get("id", fac)))
 	var cls := str(u.get("cls", "Frigate")) if u.get("cls") != null else "Frigate"
 	L = HT.CLS_LEN.get(cls, 10.0) * HT.SHIP_K
 	code = HT.code_for(fac, cls)
@@ -81,21 +309,27 @@ func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	var variant_code := str(u.get("tpl", ""))
 	if manifest().get("ships", {}).has(variant_code):
 		code = variant_code
+	hull_pivot = Node3D.new()
+	hull_pivot.name = "hull_pivot"
+	add_child(hull_pivot)
 	var battle_wing := bool(u.get("squadron", false))
 	var squad := cls == "Squadron" or battle_wing
 	if squad:
 		squad_kind = CRAFT.kind_for(u)
 		code = fac + "|" + squad_kind
 		L = HT.CLS_LEN["Squadron"] * HT.SHIP_K * HT.SQUADRON_K
-		bob_seed = float(posmod(hash(str(u.get("id", "wing"))), 10000)) / 1000.0
+		var wing_id := str(u.get("id", "wing"))
+		bob_seed = float(posmod(hash(wing_id), 10000)) / 1000.0
 		hull = WING.new()
 		hull.name = "hull"
-		add_child(hull)
+		hull_pivot.add_child(hull)
 		# Battle units carry the squadron flag; class-only portraits have no hex to patrol.
 		if battle_wing:
+			_guard_phase = ALT_BAND.seed_of(wing_id) * TAU
 			hull.patrol_limit = HT.HEX_S * sqrt(3.0) * 0.5
 			hull.patrol_target = 1.0
 		hull.setup(fac, squad_kind, L, 6 if fac == "chorus" else 3, bob_seed)
+		stage_us = (hull.stage_us as Dictionary).duplicate()   # issue 1434: the wing's load, instance and finish times
 		_collect(hull)
 		_ring()
 		position = world_pos
@@ -110,23 +344,38 @@ func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	bob_seed = randf() * 10.0
 	hull = Node3D.new()
 	hull.name = "hull"
-	add_child(hull)
+	hull_pivot.add_child(hull)
+	hull_source = ""
+	hull_res = ""
 	var man := manifest()
 	var made := false
 	# A4's kit ship when it is built (true chirality: no mirror; keeps skin_<n> patches and hp_* hard points for fx)
 	if man.has("ships") and man["ships"].has(code):
-		var ps0 = load(man["ships"][code]["res"])
-		if ps0 is PackedScene:
-			var inst0: Node3D = (ps0 as PackedScene).instantiate()
-			hull.add_child(inst0)
+		if pre_inst != null and is_instance_valid(pre_inst):
+			hull.add_child(pre_inst)   # issue 1434: instantiated on a worker from this same resource
 			made = true
 			a4 = true
+		else:
+			var ps0 = load(man["ships"][code]["res"])
+			if ps0 is PackedScene:
+				var inst0: Node3D = (ps0 as PackedScene).instantiate()
+				hull.add_child(inst0)
+				made = true
+				a4 = true
+		if made:
+			hull_source = "ships"
+			hull_res = str(man["ships"][code]["res"])
+	elif pre_inst != null and is_instance_valid(pre_inst):
+		pre_inst.free()   # not this unit's kit ship after all
+	pre_inst = null
 	if not made and use_hi and man.has("hi") and man["hi"].has(code):
 		var ps = load(man["hi"][code]["res"])
 		if ps is PackedScene:
 			var inst: Node3D = (ps as PackedScene).instantiate()
 			hull.add_child(inst)
 			made = true
+			hull_source = "hi"
+			hull_res = str(man["hi"][code]["res"])
 	if not made and man.has("hulls") and man["hulls"].has(code):
 		var mesh = load(man["hulls"][code]["res"])
 		if mesh is Mesh:
@@ -134,6 +383,8 @@ func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 			mi.mesh = mesh
 			hull.add_child(mi)
 			made = true
+			hull_source = "hulls"
+			hull_res = str(man["hulls"][code]["res"])
 	if not made:
 		# no built hull (a copy of the project without gen/): a plain block, as an ArrayMesh like every real hull, since
 		# G4's fx reads surface formats and arrays from the ship's meshes (primitive meshes have no surface_get_format)
@@ -148,13 +399,51 @@ func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		mi.mesh = am
 		hull.add_child(mi)
 	_collect(hull)
-	_look()
+	stage_us["inst"] = Time.get_ticks_usec() - t0
+	_end_pos = world_pos
+	_end_pending = true
+	_proc_was = is_processing()
+	set_process(false)   # no ring, engines or fit yet: _process waits for setup_end
+
+
+# the rest of setup: the faction look on every surface, the fit to the hex, the engines and the ring
+# Issue 1434 (LOAD5: a first hull's look took up to 500 ms): the sliced load gives the look its own frame. Optional;
+# setup_end runs it when this was not called.
+var _looked := false
+
+
+func setup_look(budget_us := -1) -> bool:
+	if not _end_pending or _looked:
+		return true
+	var t0 := Time.get_ticks_usec()
+	var done := _look_some(budget_us)
+	stage_us["look"] = int(stage_us.get("look", 0)) + Time.get_ticks_usec() - t0
+	_looked = done
+	return done
+
+
+func setup_end() -> void:
+	if not _end_pending:
+		return
+	_end_pending = false
+	set_process(_proc_was)
+	var t0 := Time.get_ticks_usec()
+	if not _looked:
+		_look()
+		stage_us["look"] = Time.get_ticks_usec() - t0
+	_looked = false
+	var t1 := Time.get_ticks_usec()
 	_fit()
+	var t2 := Time.get_ticks_usec()
+	stage_us["fit"] = t2 - t1
+	if fac == "deathless":
+		_remember_live_hull()
 	_engines()
 	_ring()
-	position = world_pos
+	position = _end_pos
 	cur_yaw = yaw_of(u["facing"])
 	rotation.y = cur_yaw
+	stage_us["rest"] = Time.get_ticks_usec() - t2
 
 
 # G4's per-faction hull fix (render/look.gd: rim light and albedo lift for the dark hulls), one material copy per hull
@@ -162,21 +451,80 @@ static var _look_cache := {}
 
 
 func _look() -> void:
+	_look_some(-1)
+
+
+# Issue 1434 (LOAD9: V16_37's 17 surfaces took 450 to 840 ms, all of it assigning the override materials, about 30 to
+# 50 ms each on the PC). The sliced load assigns surfaces until budget_us is spent and comes back next frame; -1 does
+# them all. True when every surface is done. Timings and counts add up over the calls.
+var _look_at := 0   # surfaces done so far, in the order meshes and surfaces are walked
+
+
+func _look_some(budget_us: int) -> bool:
 	if not ResourceLoader.exists("res://render/look.gd"):
-		return
+		return true
 	var LOOK = load("res://render/look.gd")
+	var start := Time.get_ticks_usec()
+	var idx := 0
+	var did := 0
 	for m in meshes:
 		var mi := m as MeshInstance3D
 		if mi.mesh == null:
 			continue
 		for i in mi.mesh.get_surface_count():
+			if idx < _look_at:
+				idx += 1
+				continue
+			if budget_us >= 0 and did > 0 and Time.get_ticks_usec() - start >= budget_us:
+				return false
+			did += 1
+			idx += 1
+			_look_at = idx
 			var src: Material = mi.get_active_material(i)
 			if src == null:
 				continue
 			var k := "%d|%s" % [src.get_instance_id(), fac]
+			var t0 := Time.get_ticks_usec()
+			var made := false
 			if not _look_cache.has(k):
 				_look_cache[k] = LOOK.hull(src, fac, true)
+				made = true
+			var t1 := Time.get_ticks_usec()
 			mi.set_surface_override_material(i, _look_cache[k])
+			var t2 := Time.get_ticks_usec()
+			stage_us["look_new_mats"] = int(stage_us.get("look_new_mats", 0)) + t1 - t0
+			stage_us["look_assign"] = int(stage_us.get("look_assign", 0)) + t2 - t1
+			stage_us["look_worst_assign"] = maxi(int(stage_us.get("look_worst_assign", 0)), t2 - t1)
+			# issue 1434 (LOAD32): a repeat build of C16s_23 spent 864 ms assigning, its first build 111 ms; split the
+			# assign time by a material made now or reused from an earlier hull, and by the hull being in the tree or not
+			if not made: stage_us["look_assign_reused"] = int(stage_us.get("look_assign_reused", 0)) + t2 - t1
+			if mi.is_inside_tree(): stage_us["look_assign_in_tree"] = int(stage_us.get("look_assign_in_tree", 0)) + t2 - t1
+			stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + (1001 if made else 1)   # new * 1000 + surfaces
+	# issue 1204: a hull already in the scene gets its rim and fog guard from the shared watcher this frame (a mesh
+	# just added is queued once already; touch does not queue it twice)
+	var t3 := Time.get_ticks_usec()
+	if is_inside_tree():
+		load("res://render/mesh_watch.gd").touch(self)
+	stage_us["look_touch"] = Time.get_ticks_usec() - t3
+	_look_at = 0
+	return true
+
+
+# Issue 1777: the V2 micro-detail grain keeps one size in game units on every hull (look.gd detail_fit). Off: nothing to do.
+func _detail_fit(k: float) -> void:
+	if not ResourceLoader.exists("res://render/look.gd"):
+		return
+	var LOOK = load("res://render/look.gd")
+	if not LOOK.ship_look_v2_enabled():
+		return
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.get_surface_override_material_count():
+			var mat := mi.get_surface_override_material(i)
+			if mat != null:
+				mi.set_surface_override_material(i, LOOK.fitted(mat, k))   # its own copy per fitted scale (Board audit, PR 1786)
 
 
 func _collect(n: Node) -> void:
@@ -205,6 +553,7 @@ func _fit() -> void:
 	var c := box.get_center()
 	hull.transform = Transform3D(Basis(Vector3.UP, yaw_fix).scaled(Vector3(k, k, k if a4 else -k)), Vector3.ZERO)
 	hull.position = -(hull.transform.basis * c)
+	_detail_fit(k)
 	var variant_lift := 0.0
 	if code == str(u.get("tpl", "")):
 		variant_lift = float(HT.HULL_LIFT.get(HT.code_for(fac, str(u.get("cls", ""))), 0.0))
@@ -221,7 +570,165 @@ func _fit() -> void:
 # The ship's visual centre in the board's frame, for camera targets, labels and fallback effects.
 # Keep the rules root on its hex so a flown path, revive or hit reaction cannot reset the lift.
 func visual_position() -> Vector3:
-	return position + Vector3.UP * hull_lift
+	return position + Vector3.UP * (hull_lift + band_y) + basis * _guard_local_offset
+
+
+func hold_wing_orbit(until: float) -> void:
+	_guard_attack_until = maxf(_guard_attack_until, until)
+
+
+func _step_guard_orbit(dt: float) -> void:
+	var has_carrier := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible
+	var flying := busy() or fleeing > 0.0
+	if calm or dead or not is_instance_valid(fx_clock):
+		_guard_mix = 0.0
+		_guard_world_offset = Vector3.ZERO
+	elif has_carrier and not flying and float(fx_clock.now) < _guard_attack_until:
+		pass   # let the dive leave the last drawn pose without also circling the carrier
+	elif has_carrier and not guard_has_target and not flying:
+		_guard_mix = move_toward(_guard_mix, 1.0, dt * 1.6)
+		var angle := _guard_phase + float(fx_clock.now) * TAU / GUARD_ORBIT_PERIOD
+		var radius := float(guard_carrier.L) * 0.55 + GUARD_ORBIT_CLEARANCE
+		var center := guard_carrier.global_position - global_position
+		center.y = 0.0
+		_guard_world_offset = (center + Vector3(cos(angle), 0.0, sin(angle)) * radius) * smoothstep(0.0, 1.0, _guard_mix)
+	else:
+		var mix_next := move_toward(_guard_mix, 0.0, dt * 2.5)
+		if _guard_mix > 0.0:
+			_guard_world_offset *= smoothstep(0.0, 1.0, mix_next) / smoothstep(0.0, 1.0, _guard_mix)
+		_guard_mix = mix_next
+	_guard_local_offset = global_basis.inverse() * _guard_world_offset
+
+
+# ---------------------------------------------------------------- issue 1582: altitude band and drop-line
+# The battle lifts or lowers the drawn hull by its class band (render/altitude_band.gd). The root, the ring and the
+# footprint marker stay on the rules hex at the plane; a faint drop-line runs from the hull's centre to a small anchor dot
+# on the plane, so the hex a hull belongs to stays readable at camera 170. A look only: nothing here reaches the rules.
+var band_y := 0.0
+var drop: MeshInstance3D
+var drop_dot: MeshInstance3D
+var drop_hot := 0.0           # 0 resting, 1 hovered or selected (eased)
+var drop_hot_target := 0.0
+var _drop_sel := false
+var _drop_hover := false
+const DROP_MIN := 0.9         # a hull closer to the plane than this draws no line (capitals on the plane)
+const DROP_A := [0.43, 1.0]   # the line's strength at rest and when hovered or selected, times its line style role's
+const DROP_QW := 3.0          # the quad the line is drawn on (world units); the line inside it takes the shared width
+
+
+# issue 1582: Sunward radiators pulse while the drive burns; other factions hold steady (1.0)
+func drive_swell() -> float:
+	var dp := float(tp.get("drive_pulse", 0.0))
+	if dp <= 0.0 or calm or thrust < 0.3:
+		return 1.0
+	return 1.0 + dp * sin(_bob_time * 5.5 + bob_seed)
+
+
+func set_band(y: float) -> void:
+	var dy := y - band_y
+	band_y = y
+	hull_base.y += dy
+	if hull != null:
+		hull.position.y += dy
+	if absf(band_y) >= DROP_MIN and drop == null:   # wings too: they sit highest (Fable, PR 1874 item 2)
+		_make_drop()
+	_drop_step(0.0)
+
+
+func set_hot(on: bool) -> void:
+	_drop_hover = on
+	drop_hot_target = 1.0 if (_drop_hover or _drop_sel) else 0.0
+
+
+
+
+func _make_drop() -> void:
+	# the line takes the one line style (render/line_style.gd, R362): its role colour, core width and pixel floor
+	var lm := LINE_STYLE.quad_material()
+	lm.set_shader_parameter("qw", DROP_QW)
+	lm.set_shader_parameter("col", _drop_col(DROP_A[0]))
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.albedo_color = _drop_col(DROP_A[0])
+	drop = MeshInstance3D.new()
+	drop.name = "fx_drop"   # fx_* keeps G4's mesh walk off it
+	var q := QuadMesh.new()
+	q.size = Vector2(DROP_QW, 1.0)
+	drop.mesh = q
+	drop.material_override = lm
+	drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(drop)
+	drop_dot = MeshInstance3D.new()
+	drop_dot.name = "fx_drop_dot"
+	var c := CylinderMesh.new()
+	c.top_radius = 0.55
+	c.bottom_radius = 0.55
+	c.height = 0.04
+	c.radial_segments = 16
+	c.rings = 1
+	drop_dot.mesh = c
+	drop_dot.material_override = m
+	drop_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(drop_dot)
+
+
+func _drop_col(a: float) -> Color:
+	# your ships' line is the footprint's mint, the enemy's the footprint's violet, so the line reads as the marker's;
+	# the colours are line style roles (render/line_style.gd)
+	var base: Color = LINE_STYLE.col("drop_ally" if marker_friend == 1 else "drop_enemy" if marker_friend == 0 else "drop_neutral")
+	return Color(base, base.a * a * _cut_overlay_alpha)
+
+
+# Keep the line on the hull as it moves: the hull's centre now (band, bob, a boarding trim, a climb over a rock) down or
+# up to the plane under the rules root. Billboards about the vertical so it is the same width from any orbit.
+func _drop_step(dt: float) -> void:
+	if drop == null:
+		return
+	drop_hot = move_toward(drop_hot, drop_hot_target, dt * 5.0) if dt > 0.0 else drop_hot_target
+	_draw_drop()
+
+
+func _draw_drop() -> void:
+	if drop == null:
+		return
+	var on := not dead and visible and not wreck and _cut_overlay_alpha > 0.001
+	var top := hull_pivot.transform * hull.position if hull_pivot != null and hull != null else Vector3(0, band_y, 0)
+	top.x = _guard_local_offset.x
+	top.z = _guard_local_offset.z
+	var plane := -position.y + 0.05   # the battle plane in this node's frame (a move over a rock lifts the root)
+	var h := top.y - plane
+	drop.visible = on and absf(h) >= DROP_MIN * 0.5
+	drop_dot.visible = drop.visible
+	if not drop.visible:
+		return
+	var col := _drop_col(lerpf(DROP_A[0], DROP_A[1], drop_hot) * fade)
+	var lm := drop.material_override as ShaderMaterial
+	lm.set_shader_parameter("col", col)
+	lm.set_shader_parameter("wide", 1.0 + drop_hot * 0.6)
+	(drop_dot.material_override as StandardMaterial3D).albedo_color = col
+	# the root yaws with the ship; undo it so the quad's face can turn to the camera about the vertical
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var yaw := 0.0
+	if cam != null:
+		var to_cam := cam.global_position - global_position
+		yaw = atan2(to_cam.x, to_cam.z) - rotation.y
+	# the quad's own height axis stretches (not the parent's x), so it never shears with heading (Fable, PR 1874 item 10)
+	if _guard_local_offset.is_zero_approx():
+		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(0, plane + h * 0.5, 0))
+	else:
+		var foot := Vector3(0, plane, 0)
+		var along := top - foot
+		var eye := to_local(cam.global_position) - (foot + along * 0.5) if cam != null else Vector3.FORWARD
+		var side := along.cross(eye).normalized()
+		if side.is_zero_approx():
+			side = along.cross(Vector3.RIGHT).normalized()
+		var face := side.cross(along).normalized()
+		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
+	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(0, plane, 0))
 
 
 func _rel(n: Node3D) -> Transform3D:
@@ -234,23 +741,35 @@ func _rel(n: Node3D) -> Transform3D:
 	return xf
 
 
+const PILOT_GLOW := 0.3  # fallback sprites at rest, like G4's pilot glow
+
+
 func _engines() -> void:
-	var col: Color = HT.FAC3D[fac]["eng"]
+	var col: Color = FLOOK.engine(fac)
 	var n := 2 if L < 20.0 else 3
 	for i in n:
 		var s := Sprite3D.new()
 		s.texture = _glow_tex()
 		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		s.modulate = Color(col.r * 2.2, col.g * 2.2, col.b * 2.2, 1.0)
-		s.pixel_size = L * 0.0009
 		s.shaded = false
 		s.transparent = true
 		s.no_depth_test = false
 		s.render_priority = 1
 		var zoff := (float(i) - (n - 1) * 0.5) * L * 0.09
 		s.position = Vector3(-L * 0.52, hull_lift, zoff)
-		add_child(s)
+		hull_pivot.add_child(s)
 		engines.append(s)
+	set_fallback_drive(0.0)
+
+
+# The campaign token flies as a parent formation and feeds its burn here directly.
+func set_fallback_drive(burn: float) -> void:
+	var level := lerpf(PILOT_GLOW, 1.0, clampf(burn, 0.0, 1.0))
+	for e: Sprite3D in engines:
+		e.visible = not fx_engines and not dead
+		e.pixel_size = L * 0.0014 * level
+		e.modulate.a = level
 
 
 static var _gt: Texture2D = null
@@ -269,11 +788,19 @@ static func _glow_tex() -> Texture2D:
 	return _gt
 
 
+func _highlight_inner_radius() -> float:
+	return maxf(8.6, L * 0.56)
+
+
+func _footprint_radius() -> float:
+	return maxf(7.4, L * 0.5)
+
+
 func _ring() -> void:
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
 	var tm := TorusMesh.new()
-	var rr := maxf(8.6, L * 0.56)
+	var rr := _highlight_inner_radius()
 	tm.inner_radius = rr
 	tm.outer_radius = rr + 0.6
 	tm.rings = 64
@@ -281,6 +808,7 @@ func _ring() -> void:
 	ring.mesh = tm
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.albedo_color = EMBER
 	m.emission_enabled = true
 	ring.material_override = m
@@ -293,6 +821,8 @@ func _ring() -> void:
 # the footprint under every ship (B1 markers): a mint ring under yours, a broken violet hex under the enemy's
 var marker: MeshInstance3D
 var marker_friend := -1
+var _cut_overlay_alpha := 1.0
+var _ring_col := EMBER
 
 
 func set_marker(friend: bool) -> void:
@@ -305,7 +835,7 @@ func set_marker(friend: bool) -> void:
 	marker.name = "fx_marker"
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var r0 := maxf(7.4, L * 0.5)
+	var r0 := _footprint_radius()
 	var w := 0.5
 	if friend:
 		for i in 48:
@@ -331,14 +861,54 @@ func set_marker(friend: bool) -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	# your ring is the HUD's FRIEND mint (glass_shell.gd, R149: moved off green so it never reads as the lime accent)
-	m.albedo_color = Color(0.32, 0.94, 0.77, 0.85) if friend else Color(0.62, 0.22, 1.0, 0.9)
+	_color_marker(m)
 	marker.material_override = m
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.position.y = hull_lift - 0.25
 	add_child(marker)
 
 
+func _color_marker(mat: StandardMaterial3D) -> void:
+	var col := Color(0.32, 0.94, 0.77, 0.85) if marker_friend == 1 else Color(0.62, 0.22, 1.0, 0.9)
+	col.a *= _cut_overlay_alpha
+	mat.albedo_color = col
+
+
+func _color_ring(mat: StandardMaterial3D) -> void:
+	var col := _ring_col
+	col.a *= _cut_overlay_alpha
+	mat.albedo_color = col
+
+
+func set_cut_overlay_alpha(alpha: float) -> void:
+	if _cut_overlay_alpha == alpha:
+		return
+	_cut_overlay_alpha = alpha
+	if ring != null:
+		_color_ring(ring.material_override)
+	if marker != null:
+		_color_marker(marker.material_override)
+	_draw_drop()
+
+
 var wreck := false
+var _live_hull_poses := {}
+var _live_hull_meshes := {}
+
+
+# Take the fitted, painted pose before FX can replace meshes, surface paint or turret poses.
+func _remember_live_hull() -> void:
+	var nodes: Array[Node] = [hull]
+	while not nodes.is_empty():
+		var node: Node = nodes.pop_back()
+		if node is Node3D:
+			_live_hull_poses[node] = node.transform
+		nodes.append_array(node.get_children())
+	for m: MeshInstance3D in meshes:
+		var surfaces: Array[Material] = []
+		for i in m.get_surface_override_material_count():
+			surfaces.append(m.get_surface_override_material(i))
+		_live_hull_meshes[m] = [m.mesh, m.material_override, m.material_overlay, surfaces]
 
 
 # Death effects own the hull replacement. Keep its root on the board throughout.
@@ -373,15 +943,28 @@ func revive() -> void:
 	dead = false
 	wreck = false
 	visible = true
-	hull.rotation = Vector3.ZERO
+	if hull_pivot != null:
+		hull_pivot.transform = Transform3D.IDENTITY
+	hull.transform = Transform3D(hull_basis, hull_base)
 	position.y = 0.0
-	for m in meshes:
-		var gi := m as GeometryInstance3D
-		gi.material_override = null
-		gi.transparency = 0.0
-		gi.visible = true
+	for node in _live_hull_poses:
+		if is_instance_valid(node):
+			node.transform = _live_hull_poses[node]
+	for m: MeshInstance3D in meshes:
+		if _live_hull_meshes.has(m):
+			var saved: Array = _live_hull_meshes[m]
+			m.mesh = saved[0]
+			m.material_override = saved[1]
+			m.material_overlay = saved[2]
+			for i in saved[3].size():
+				m.set_surface_override_material(i, saved[3][i])
+		else:
+			m.material_override = null
+			m.material_overlay = null
+		m.transparency = 0.0
+		m.visible = true
 	for e in engines:
-		(e as Sprite3D).visible = true
+		(e as Sprite3D).visible = not fx_engines
 	if marker != null:
 		marker.visible = true
 
@@ -398,9 +981,30 @@ func flee() -> void:
 
 
 func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: ember (issue 271; lime retired, R191)
+	_drop_sel = on
+	drop_hot_target = 1.0 if (_drop_hover or _drop_sel) else 0.0
 	ring.visible = on
-	(ring.material_override as StandardMaterial3D).albedo_color = col
+	_ring_col = col
+	_color_ring(ring.material_override)
 	ring.rotation.y = -rotation.y
+
+
+func has_highlight() -> bool:
+	return _drop_sel
+
+
+# Battle owns arbitration between neighbours. Keep the requested highlight so
+# a suppressed mark comes back as soon as the ships move clear of one another.
+func set_mark_visibility(footprint: bool, highlight: bool) -> void:
+	marker.visible = footprint
+	ring.visible = highlight
+
+
+func mark_radius(highlight: bool) -> float:
+	var mark := ring if highlight else marker
+	var radius := (ring.mesh as TorusMesh).outer_radius if highlight else _footprint_radius()
+	var basis := mark.global_basis
+	return radius * maxf(basis.x.length(), basis.z.length())
 
 
 # One continuous burn along a path (fx3d.js animPath): position keys on a Hermite curve over the path length, facing keys
@@ -498,6 +1102,7 @@ var segs: Array = []
 var seg_i := 0
 var seg_t := 0.0
 var fx_engines := false       # G4 draws the engines at the real nozzles: the old guessed glows stay hidden
+var campaign_map := false     # the map moves the formation and feeds the drive; ships only drift at rest
 var half_w := 1.0             # half the hull's beam and height (from the fitted box), to aim the jets (issue 370)
 var half_h := 0.6
 var attach = null             # issue 370: the attach point service for this hull (fx/fx_hull.gd), set by fx_ship.setup
@@ -508,7 +1113,10 @@ var _prev_yaw := 0.0
 var _yaw_v := 0.0
 var _yaw_a := 0.0
 var _puff_cd := {}
+var _idle_time := 0.0
+var _bob_time := 0.0
 var puffs: Array = []
+var _thrust_spark_sink := Callable()
 
 
 # segments: [{"kind": "turn", "a0", "a1", "w"} | {"kind": "run", "pts": [Vector3 incl. height], "yaw", "w"}]; dur is the
@@ -569,6 +1177,13 @@ static func _run_point(g: Dictionary, i: int, t: float) -> Vector3:
 	var p1: Vector3 = pts[i]
 	var p2: Vector3 = pts[i + 1]
 	var p3: Vector3 = pts[mini(i + 2, pts.size() - 1)]
+	# issue 1581: a knot where the hull comes to rest (a corner it turns at, a reversal, a hard bend) is a true corner:
+	# the curve runs in along the last chord and out along the next, so it never swings wide (and skids) round it
+	var sharp: Dictionary = g.get("sharp", {})
+	if sharp.has(i):
+		p0 = p1
+	if sharp.has(i + 1):
+		p3 = p2
 	if i == 0:
 		p0 -= g.get("drift", Vector3.ZERO) * 2.0
 	if i == pts.size() - 2:
@@ -811,7 +1426,6 @@ func _emit(kind: String, f: Callable) -> void:
 # the longest a move may take. path_dur is the move's length once set up. Every number below is a tuning value chosen by
 # eye from the issue 505 strips, not a limit.
 var glide := false
-var glide_bank := 0.0        # roll about the bow, shared with the hit-reaction layer (always 0 now: no roll into turns)
 var gl_final_yaw := 0.0
 var gl_motion_time := 0.0
 var gl_ds: PackedFloat32Array = PackedFloat32Array()   # distance along the curve on an even time grid (motion time)
@@ -832,17 +1446,36 @@ var jet_retro := 0.0
 var jet_side := 0.0
 var jet_aft := 0.0
 var jet_turn := 0.0
+var jet_lift := 0.0           # issue 1581: dorsal or ventral jets lifting the hull over a rock or easing it under a ship
+var drive_cold := false       # issue 1581: the main drive is off (a slide, a back-off, braking): the battle feeds it cold
+var gl_ign_u := 0.0           # the ignition beat on the timeline (units) before gl_tm0; 0 for a move on thrusters
+var gl_thr_only := false
+var gl_crab := false          # issue 1581: under way on a nose-first leg the nose follows the flown line's small bends      # the whole move is flown on thrusters (a one-hex slide, a straight back-off)
+var gl_vypk := 0.0            # this move's hardest vertical push (for the lift jets)
+var nod := 0.0                # the trim nod now (radians, about the beam; laid on the hull node, never the root)
+var elev := 0.0               # issue 1581: a boarding ship's height trim toward its target (eased; world units)
+var elev_target := 0.0
+var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
+                              # view; a campaign map view keeps false, its own policy, OpenAI review F6)
+var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash
 var jet_count := 0            # puffs fired by this ship (frame cost evidence)
 const MASS_MAX := 1.4         # the size scale runs past 1 for the biggest hulls (issue 505 item 5; battle.gd MOVE_SK_MAX)
-const GL_TR := [0.7, 1.7]     # units to build cruise speed from rest, escort and battleship (extended past 1 by mass)
+const GL_TR := [1.0, 1.75]    # units to build cruise speed from rest, escort and battleship (extended past 1 by mass)
+                              # (issue 1581: escorts 0.7 to 1.0, so a frigate or cruiser visibly burns up to speed and
+                              # brakes instead of snapping to speed and gliding on a dim drive)
 const GL_SPIN := 2.4          # a turn step's weight to units of the move's timeline (the motion's own ramps add as much)
-const GL_POINT := 0.5         # a turn before the run: the hull sets off when the nose is within this many radians (29 deg)
-const GL_TRAIL := 0.45        # a turn after the run starts this share of its own length before the hull arrives
-# (battle.gd passes its own "point" and "trail" for a move flown nose first, issue 521: NF_POINT, NF_TRAIL)
+# Issue 1581 (Ryan Nov 21, "faster and like sliding on ice"): turn, then burn, then turn. The heading and the travel no
+# longer overlap enough to skid the hull sideways (Nov 21 clips: 8 to 24 degrees off the nose at move start and end).
+const GL_LEAD := 0.95         # a turn before the run: this share of the spin is flown before the drive lights
+const GL_REST := 0.06         # a turn after the run starts once the hull is under this share of cruise speed
 const GL_DWELL := 0.4         # a big turn at a corner (two steps or more): the hull rests this share of the spin there
+const GL_DWELL_NF := 0.9      # issue 1581: a nose-first move rests at every corner for this share of its spin
+const GL_IGNITE := [0.10, 0.28]   # issue 1581: the drive flares this many seconds before the hull breaks inertia
 const GL_COAST := 0.15        # the drive while coasting under way (battle level about 0.6 of 2): hot, never dark
+const GL_NOD := [1.0, 2.0]    # issue 1581: degrees of axial trim nod on a hard ignition or stop (no roll, ever)
 const JET_ON := 0.18          # a jet fires above this level; its puffs carry the level, so they fade in and out
 const PUFF_MIN := 2.4         # issue 521: the smallest jet in a flown move, in world units (a frigate's jets read at r 170)
+const PUFF_MIN_ESCORT := 3.4  # issue 1581: an escort's jets start bigger and brighter (Nov 21 audit: faint at r 170)
 const JET_K := 10.0           # how fast a jet level follows its push (1/s): short ramps, never one-frame switches
 
 
@@ -850,6 +1483,9 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, MASS_MAX)
 	cinematic = true
 	glide = true
+	gl_thr_only = bool(opts.get("thrusters", false))
+	var nf := bool(opts.get("nose_first", false))
+	gl_crab = false
 	segs = []
 	path_yaws = []
 	var p0 := Vector3(position.x, 0.0, position.z)
@@ -908,13 +1544,33 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 		if din.length() > 0.01 and dout.length() > 0.01:
 			var cth := clampf(din.normalized().dot(dout.normalized()), -1.0, 1.0)
 			r = 0.0 if cth < -0.7 else clampf((cth + 0.2) / 1.2, 0.15, 1.0)
+			# issue 1581: a nose-first move whose course bends hard here with its heading held (the dogleg's last hex
+			# drifted sideways) brakes to rest first, then slides on its side jets
+			if nf and cth < cos(0.6):
+				r = 0.0
 		for g in groups:
 			if int(g["k"]) == k:
 				r = minf(r, lerpf(1.0, 0.3, clampf(absf(float(g["d"])) / (TAU / 3.0), 0.0, 1.0)))
 				if absf(float(g["d"])) > PI / 3.0 + 0.1:
 					r = 0.0
 					dwell_at[k] = float(g["w"]) * GL_SPIN * GL_DWELL
+				elif nf and absf(float(g["d"])) > 0.15:
+					# issue 1581: a nose-first move brakes into a corner, swings its nose round at rest and burns out on the
+					# new leg (a spin flown at speed skidded the hull sideways)
+					r = 0.0
+					dwell_at[k] = float(g["w"]) * GL_SPIN * GL_DWELL_NF
+		# issue 1581: a heavy hull heaves over or under an obstacle slower than it cruises (a frigate swoops at speed)
+		if absf((pts[k] as Vector3).y) > 0.01:
+			r = minf(r, lerpf(1.0, 0.7, clampf(mass / 1.25, 0.0, 1.0)))
 		vl[k * 16] = minf(vl[k * 16], hexd * r)
+	var sharp := {}
+	for k in range(1, n_pts - 1):
+		if vl[k * 16] <= 0.0:
+			sharp[k] = true
+	if not sharp.is_empty():
+		run["sharp"] = sharp
+		_prep_run(run)
+		cum = run["cum"]
 	# 3. the speed profile, leg by leg (a reversal of course or a big turn splits the move: the hull comes to rest there)
 	gl_ds = PackedFloat32Array()
 	var cuts: Array = [0]
@@ -944,18 +1600,15 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	gl_turns = []
 	var lead_u := 0.0
 	var lead_d := 0.0
-	var trail_u := 0.0
 	for g in groups:
 		if int(g["k"]) == 0 and n_pts > 1:
 			lead_u = float(g["w"]) * GL_SPIN
 			lead_d = absf(float(g["d"]))
-		elif int(g["k"]) == n_pts - 1 and n_pts > 1:
-			trail_u += float(g["w"]) * GL_SPIN
 	gl_tm0 = 0.0
 	if lead_u > 0.0:
-		# point, then burn: set off when the nose is within GL_POINT of the new heading (the drive builds slowly anyway)
-		var pt := float(opts.get("point", GL_POINT))
-		var want := 1.0 - pt / maxf(lead_d, pt * 1.5)
+		# issue 1581: turn, then burn. The drive lights once GL_LEAD of the opening spin is flown (a nose within about 3
+		# degrees of a 60 degree turn's heading), so the hull never sets off sideways off its nose
+		var want := float(opts.get("lead", GL_LEAD))
 		var lo := 0.0
 		var hi := 1.0
 		for _i in 24:
@@ -964,9 +1617,31 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 				lo = mid
 			else:
 				hi = mid
-		gl_tm0 = lead_u * clampf(hi, 0.35, 0.9)
+		gl_tm0 = lead_u * clampf(hi, 0.35, 0.98)
+	# issue 1581: the ignition beat. A drive-flown move lights its nozzles for a moment (0.10 s on an escort to 0.28 s on a
+	# dreadnought) before the hull breaks inertia; Reduce motion halves it, a move on thrusters has none
+	gl_ign_u = 0.0
+	# only when the first push is along the nose (a back-off or a slide sets off on its jets, the drive stays dark)
+	var h0 := cur_yaw
+	for g in groups:
+		if int(g["k"]) == 0:
+			h0 += float(g["d"])
+	var d01: Vector3 = (pts[1] as Vector3) - (pts[0] as Vector3) if n_pts > 1 else Vector3.ZERO
+	d01.y = 0.0
+	var along := d01.normalized().dot(Vector3(cos(h0), 0, -sin(h0))) if d01.length() > 1e-4 else 0.0
+	if n_pts > 1 and not gl_thr_only and t_motion > 0.0 and along > 0.9:
+		# issue 1582: each faction spools its drive its own way (Sunward lags, Hullbreakers kick, Eclipse is all but instant)
+		gl_ign_u = lerpf(GL_IGNITE[0], GL_IGNITE[1], clampf(mass / 1.25, 0.0, 1.0)) * float(tp.get("ign", 1.0)) * (0.5 if calm else 1.0) / maxf(unit_s, 1e-3)
+		gl_tm0 += gl_ign_u
 	var t_end := gl_tm0 + t_motion
-	var t_trail0 := maxf(t_end - minf(trail_u * float(opts.get("trail", GL_TRAIL)), minf(tr, t_motion * 0.5)), gl_tm0)
+	# issue 1581: the turn to the final facing starts once the hull has braked nearly to rest (under GL_REST of cruise),
+	# so the stern never swings out while the hull still carries way
+	var t_rest := t_motion
+	for i in range(gl_ds.size() - 2, -1, -1):
+		if (gl_ds[i + 1] - gl_ds[i]) / gl_dtg > GL_REST * hexd:
+			t_rest = float(i + 1) * gl_dtg
+			break
+	var t_trail0 := maxf(gl_tm0 + minf(t_rest, t_motion), gl_tm0)
 	var t_cursor := 0.0   # (rotation only: spins one after another)
 	for g in groups:
 		var k := int(g["k"])
@@ -987,8 +1662,10 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	gl_yaw0 = cur_yaw
 	gl_final_yaw = la
 	gl_motion_time = t_motion
+	gl_crab = nf and not gl_thr_only
 	if n_pts > 1:
 		var old_length: float = run["len"]
+		var sharp_k: Dictionary = run.get("sharp", {})
 		if n_pts > 2 and Vector2((pts[-1] as Vector3).x - (pts[-2] as Vector3).x, (pts[-1] as Vector3).z - (pts[-2] as Vector3).z).length() < 0.01:
 			# The old vertical landing knot made Catmull-Rom overshoot horizontally and reverse.
 			# Keep its timing, but bleed altitude during the final approach instead.
@@ -997,6 +1674,11 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 			run["land"] = true
 		run["smooth"] = true
 		_prep_run(run)
+		var sharp_d: Array = []
+		for k in sharp_k:
+			if int(k) * 16 < (run["cum"] as Array).size():
+				sharp_d.append(float(run["cum"][int(k) * 16]))
+		run["sharp_d"] = sharp_d
 		for i in gl_ds.size():
 			gl_ds[i] *= float(run["len"]) / old_length
 	gl_p = 0.0
@@ -1014,15 +1696,20 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	jet_side = 0.0
 	jet_aft = 0.0
 	jet_turn = 0.0
+	jet_lift = 0.0
+	drive_cold = false
+	_ign_t = -1.0
 	# this flight's peaks, so the drive and the jets read the push as a share of the hardest push in the move
 	gl_vpk = 0.0
 	gl_apk = 0.0
 	gl_yapk = 0.0
+	gl_vypk = 0.0
 	for k in range(0, 241):
 		var fo := _gl_force(k / 240.0)
 		gl_vpk = maxf(gl_vpk, (fo[0] as Vector3).length())
 		gl_apk = maxf(gl_apk, (fo[1] as Vector3).length())
 		gl_yapk = maxf(gl_yapk, absf(_gl_yaw_acc(k / 240.0)))
+		gl_vypk = maxf(gl_vypk, absf(_gl_vacc(k / 240.0)))
 
 
 # one leg's distance along the curve on the time grid (from rest to rest between samples i0 and i1): cruise one hex a
@@ -1143,7 +1830,37 @@ func _gl_pose(p: float) -> Array:
 	var yaw := gl_yaw0
 	for tn in gl_turns:
 		yaw += float(tn["d"]) * _spin((t - float(tn["t0"])) / maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4))
+	if gl_crab and gl_ds.size() > 1:
+		yaw += _gl_crab(distance, t - gl_tm0)
 	return [pos, yaw]
+
+
+# Issue 1581: on a nose-first leg the flown line still bends a little through the ruled hex centres (a zigzag of two hex
+# directions, LEG_PULL). Under way the nose follows that small bend instead of holding the leg's heading, so the hull is
+# never pushed sideways off its nose (the Nov 21 skid). It fades out as the hull slows, so every rest pose, and so the
+# turns and the final facing, are untouched. Capped at about 17 degrees.
+func _gl_crab(dist: float, tm: float) -> float:
+	var len: float = _gl_run["len"]
+	var h := 2.0 * gl_dtg
+	var sp := (_gl_dist(tm + h) - _gl_dist(tm - h)) / (2.0 * h) / maxf(gl_hexd, 1e-4)
+	var w := smoothstep(0.12, 0.4, sp)
+	if w <= 0.0:
+		return 0.0
+	# the chord stays inside this leg (between the rests at its corners), so it never looks round a corner
+	var lo := 0.0
+	var hi := len
+	for sd in _gl_run.get("sharp_d", []):
+		if float(sd) <= dist:
+			lo = maxf(lo, float(sd))
+		else:
+			hi = minf(hi, float(sd))
+	var tg := _gl_tan(clampf(dist, 0.0, len))
+	var ch := _curve_at(_gl_run, minf(dist + gl_hexd, hi)) - _curve_at(_gl_run, maxf(dist - gl_hexd, lo))
+	ch.y = 0.0
+	if tg.length() < 1e-5 or ch.length() < 1e-5:
+		return 0.0
+	var a := angle_difference(atan2(-ch.z, ch.x), atan2(-tg.z, tg.x))
+	return clampf(a, -0.3, 0.3) * w
 
 
 # a spin over its window: the couple builds the spin over gl_ta of it (a heavier hull longer), it coasts, the
@@ -1224,6 +1941,36 @@ func _gl_yaw_acc(p: float) -> float:
 	return a
 
 
+# the hull's vertical acceleration (timeline units) at p: what the dorsal and ventral jets push against over an obstacle
+func _gl_vacc(p: float) -> float:
+	var e := 1.0 / 240.0
+	var y0 := (_gl_pose(maxf(p - e, 0.0))[0] as Vector3).y
+	var y1 := (_gl_pose(p)[0] as Vector3).y
+	var y2 := (_gl_pose(minf(p + e, 1.0))[0] as Vector3).y
+	return (y2 - 2.0 * y1 + y0) / (e * e)
+
+
+# issue 1581: the turning jets as a share of each spin's own push (not of the move's hardest one), so the small last turn
+# of a move still opens with one crisp pair and is killed by the opposite pair (Nov 21 audit: faint puffs at r 170).
+# A spin under about 10 degrees fires softer.
+func _gl_turn_level(p: float) -> float:
+	var t := p * gl_T
+	var lv := 0.0
+	for tn in gl_turns:
+		var w := maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4)
+		var x := (t - float(tn["t0"])) / w
+		if x <= 0.0 or x >= 1.0:
+			continue
+		var d := float(tn["d"])
+		var k := clampf(absf(d) / 0.35, 0.45, 1.0) * signf(d)
+		var ta := gl_ta
+		if x < ta:
+			lv += k * sin(PI * x / ta)
+		elif x > 1.0 - ta:
+			lv -= k * sin(PI * (1.0 - x) / ta)
+	return clampf(lv, -1.0, 1.0)
+
+
 func _glide_step(dt: float) -> void:
 	var dts := dt / maxf(speed_k, 0.05)   # Enter or Space hurries a move already under way
 	gl_p = minf(gl_p + dts / path_dur, 1.0)
@@ -1232,7 +1979,6 @@ func _glide_step(dt: float) -> void:
 		position = fin[0]
 		cur_yaw = float(fin[1])
 		rotation.y = cur_yaw
-		glide_bank = 0.0
 		path_dur = 0.0
 		glide = false
 		_vel = Vector3.ZERO
@@ -1248,9 +1994,6 @@ func _glide_step(dt: float) -> void:
 	_acc = (d[2] as Vector3) / (path_dur * path_dur)
 	_yaw_v = float(d[3]) / path_dur
 	_yaw_a = float(d[4]) / (path_dur * path_dur)
-	# no roll into turns: nothing in space leans a hull into a turn (issue 505 item 4). ShipView never writes the root's
-	# roll or pitch (fx/API.md: G4's hit reactions own them); glide_bank stays 0 for fx_ship's read of it
-	glide_bank = 0.0
 	_prev_pos = position
 	_prev_yaw = cur_yaw
 	_glide_thrusters(d, dts)
@@ -1277,17 +2020,49 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	var lat := a.dot(stb) * ak
 	var v_fwd := v.dot(bow) / maxf(gl_vpk, 1e-4)
 	var backing := v_fwd < -0.05
-	var turn := _gl_yaw_acc(gl_p) / gl_yapk if gl_yapk > 1e-6 else 0.0
+	var turn := _gl_turn_level(gl_p)
 	var e := 1.0 - exp(-dts * JET_K)
-	var burn := 0.0 if backing else clampf(fwd, 0.0, 1.0)
-	# the coast glow follows the forward part of the speed: a ship sliding sideways or backing is not coasting on its drive
-	var want := maxf(burn, GL_COAST * smoothstep(0.0, 0.3, maxf(v_fwd, 0.0)))
-	thrust = lerpf(thrust, want, 1.0 - exp(-dts * (8.0 if want > thrust else 5.0)))
-	jet_retro = lerpf(jet_retro, clampf(-fwd, 0.0, 1.0), e)
-	jet_aft = lerpf(jet_aft, clampf(fwd, 0.0, 1.0) if backing else 0.0, e)
+	# issue 1581, main drive discipline: the drive pushes only along the nose. A push more than about 20 degrees off it (a
+	# one-hex sidestep, the forward half of a diagonal slide) is the aft jets' work, and a move flown on thrusters never
+	# lights the drive (Nov 21 clips: a dreadnought's one-hex sidestep fired the drive at 0.49 sliding 60 degrees off-nose)
+	var align := a.dot(bow) / maxf(a.length(), 1e-5)
+	var on_nose := 0.0 if (backing or gl_thr_only) else smoothstep(0.86, 0.96, align)
+	var burn := clampf(fwd, 0.0, 1.0) * on_nose
+	var tm := gl_p * gl_T
+	# the ignition beat: the nozzles flare before the hull moves (the motion starts at gl_tm0). A timed flash, started on
+	# the first frame that reaches its window and played for its own length, so no frame rate or hurry can step over it
+	# (OpenAI review F5)
+	var ign_s := gl_ign_u / maxf(gl_T, 1e-4) * path_dur
+	if gl_ign_u > 0.0 and _ign_t < 0.0 and tm > gl_tm0 - gl_ign_u:
+		_ign_t = 0.0
+	elif _ign_t >= 0.0:
+		_ign_t += dts
+	var igniting := _ign_t >= 0.0 and _ign_t < maxf(ign_s, 0.06)
+	if igniting:
+		burn = maxf(burn, 0.85 * smoothstep(0.0, 0.65 * maxf(ign_s, 0.06), _ign_t + dts))
+	var braking := fwd < -0.08 and not backing
+	# the coast glow follows the forward part of the speed: a ship sliding sideways, backing or braking is not coasting
+	# on its drive (issue 1581: braking cuts the drive cold, so no bright core or trail lingers while the retros fire)
+	# (OpenAI review F9: the coast glow reads the velocity's direction, not the push's, which is undefined at cruise)
+	var v_align := v.dot(bow) / maxf(v.length(), 1e-5)
+	var coast := 0.0 if (braking or gl_thr_only or backing) else GL_COAST * smoothstep(0.0, 0.3, maxf(v_fwd, 0.0)) * smoothstep(0.86, 0.96, v_align)
+	var want := maxf(burn, coast)
+	thrust = lerpf(thrust, want, 1.0 - exp(-dts * (8.0 if want > thrust else (14.0 if braking else 5.0))))
+	drive_cold = want <= 0.0 and thrust < 0.08 and not igniting
+	# retro jets flash in fast at the start of braking (issue 1581), then follow the push
+	var rw := clampf(-fwd, 0.0, 1.0)
+	jet_retro = lerpf(jet_retro, rw, (1.0 - exp(-dts * 18.0)) if rw > jet_retro else e)
+	jet_aft = lerpf(jet_aft, clampf(fwd, 0.0, 1.0) * (1.0 - on_nose) if not igniting else 0.0, e)
 	# fewer, clearer jets: while the turning pair works, the side pair stays quiet
 	jet_side = lerpf(jet_side, clampf(lat, -1.0, 1.0) * (1.0 - clampf(absf(turn), 0.0, 1.0)), e)
-	jet_turn = lerpf(jet_turn, clampf(turn, -1.0, 1.0), e)
+	jet_turn = lerpf(jet_turn, turn, 1.0 - exp(-dts * 16.0))
+	# issue 1581: dorsal and ventral jets lift the hull over a rock or ease it under a ship, and catch it again
+	var vy := _gl_vacc(gl_p) / gl_vypk if gl_vypk > 1e-4 else 0.0
+	jet_lift = lerpf(jet_lift, clampf(vy, -1.0, 1.0), e)
+	# the trim nod (issue 1581 item 2): about 1 to 2 degrees about the beam on a hard ignition or stop, never a roll
+	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
+	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
+	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
 	if jet_retro > JET_ON:
 		_emit_jet("retro", _retro_puffs.bind(jet_retro))
 	if jet_aft > JET_ON:
@@ -1296,19 +2071,23 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 		_emit_jet("side", _side_puffs.bind(signf(jet_side), absf(jet_side)))
 	if absf(jet_turn) > JET_ON:
 		_emit_jet("couple", _couple_puffs.bind(signf(jet_turn), absf(jet_turn)))
+	if absf(jet_lift) > JET_ON:
+		_emit_jet("lift", _jets.bind("lift", signf(jet_lift), absf(jet_lift)))
 
 
 # a jet under way is a stream of puffs: one every 0.07 s (a capital's every 0.1 s, longer and bigger)
 func _emit_jet(kind: String, f: Callable) -> void:
 	if float(_puff_cd.get(kind, 0.0)) > 0.0:
 		return
-	_puff_cd[kind] = lerpf(0.07, 0.1, clampf(mass / MASS_MAX, 0.0, 1.0))
+	# keep the fraction of the interval this frame overshot, so the stream's rate does not depend on the frame rate
+	# (OpenAI review F5); a jet that was idle starts fresh
+	var iv := lerpf(0.07, 0.1, clampf(mass / MASS_MAX, 0.0, 1.0))
+	_puff_cd[kind] = maxf(float(_puff_cd.get(kind, 0.0)), -iv) + iv
 	f.call()
 
 
 func snap_to(p: Vector3, yaw: float) -> void:
 	path_dur = 0.0
-	glide_bank = 0.0
 	glide = false
 	segs = []
 	path_yaws = []
@@ -1319,8 +2098,8 @@ func snap_to(p: Vector3, yaw: float) -> void:
 	rotation.y = yaw
 
 
-# ---------------------------------------------------------------- RCS jets: short cold-gas bursts on the hull
-# (puffs are left in space where they were fired; they do not ride along with the hull)
+# ---------------------------------------------------------------- RCS jets: short directional cone jets on the hull
+# (cone jets stay anchored to their hull nozzle as the ship moves and turns; thrown grit sparks drift in space)
 # Issue 370 (R150, RULEBOOK 6.7): each jet starts on the ship. The spot each one is named by below (a station along the
 # length, a side, from the fitted box) only aims: the attach point service (fx/fx_hull.gd jet) gives the authored hp_rcs
 # nearest it, else the plating a ray finds on that side at that station, else no puff (logged and counted). Before
@@ -1367,6 +2146,10 @@ static func jet_aims(kind: String, sgn: float, l: float, hw: float, hh: float) -
 			# pushing the hull to +z vents gas to -z from the jets on that side, a matched pair at bow and stern (no spin)
 			return [[Vector3(l * 0.36, 0.2, -hw * sgn), Vector3(0, 0, -sgn), Vector3(0, 0, -sgn), 1.0],
 				[Vector3(-l * 0.36, 0.2, -hw * sgn), Vector3(0, 0, -sgn), Vector3(0, 0, -sgn), 1.0]]
+		"lift":
+			# issue 1581: pushing the hull up vents gas down from a ventral pair at bow and stern (down: a dorsal pair)
+			return [[Vector3(l * 0.3, -hh * sgn, 0), Vector3(0, -sgn, 0), Vector3(0, -sgn, 0), 1.0],
+				[Vector3(-l * 0.3, -hh * sgn, 0), Vector3(0, -sgn, 0), Vector3(0, -sgn, 0), 1.0]]
 	return []
 
 
@@ -1390,34 +2173,167 @@ func jet_point(aim: Vector3, out: Vector3) -> Vector3:
 	var h: Dictionary = a.jet(aim, through, o)
 	if h.is_empty():
 		return Vector3.INF
-	return (h["p"] as Vector3) + (hull.position - hull_base)
+	var p: Vector3 = (h["p"] as Vector3) + (hull.position - hull_base)
+	return hull_pivot.transform * p if hull_pivot != null else p
+
+
+static var _rcs_mesh: ArrayMesh = null
+static var _rcs_mats: Dictionary = {}   # int jet_kind -> shared ShaderMaterial
+
+
+# Shared axial ribbon strip (VERTEX.x in 0..1 along jet axis, VERTEX.y in -0.5..0.5 across width) for SH.RCS_JET.
+static func _rcs_quad_mesh() -> ArrayMesh:
+	if _rcs_mesh != null:
+		return _rcs_mesh
+	var segs := 4
+	var verts := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for i in segs + 1:
+		var s := float(i) / float(segs)
+		verts.append(Vector3(s, -0.5, 0.0))
+		verts.append(Vector3(s, 0.5, 0.0))
+	for i in segs:
+		var q := i * 2
+		idx.append_array(PackedInt32Array([q, q + 1, q + 3, q, q + 3, q + 2]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_INDEX] = idx
+	_rcs_mesh = ArrayMesh.new()
+	_rcs_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_rcs_mesh.custom_aabb = AABB(Vector3(-32, -32, -32), Vector3(64, 64, 64))
+	return _rcs_mesh
+
+
+# Shared ShaderMaterial per RCS jet_kind; per-puff parameters go through instance uniforms.
+static func _rcs_jet_mat(kind: int) -> ShaderMaterial:
+	var mat := _rcs_mats.get(kind) as ShaderMaterial
+	if mat != null:
+		return mat
+	mat = ShaderMaterial.new()
+	mat.shader = SHADER_CACHE.for_code(SH.RCS_JET)
+	mat.render_priority = 1
+	mat.set_shader_parameter("jet_kind", float(kind))
+	_rcs_mats[kind] = mat
+	return mat
+
+
+# Issue 2042: shared directional RCS cone-jet builder (hot core, soft wash, quick fade) tinted from faction_looks.json.
+static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
+	SH.ensure_globals()
+	var pal: Dictionary = THRUST.palette(fac_id)
+	var core: Color = pal["core"]
+	var wash: Color = pal["wash"]
+	var kind := int(pal["kind"])
+	var nd := dir.normalized() if dir.length() > 1e-5 else Vector3(-1, 0, 0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _rcs_quad_mesh()
+	mi.material_override = _rcs_jet_mat(kind)
+	mi.set_instance_shader_parameter("jet_dir", nd)
+	mi.set_instance_shader_parameter("jet_len", maxf(length, 0.1))
+	mi.set_instance_shader_parameter("w_root", maxf(w_root, 0.05))
+	mi.set_instance_shader_parameter("w_tip", maxf(w_tip, 0.08))
+	mi.set_instance_shader_parameter("age_u", 0.0)
+	mi.set_instance_shader_parameter("alpha_k", clampf(alpha, 0.0, 2.5))
+	mi.set_instance_shader_parameter("jet_seed", seed_val)
+	mi.set_instance_shader_parameter("core_col", Vector3(core.r, core.g, core.b))
+	mi.set_instance_shader_parameter("wash_col", Vector3(wash.r, wash.g, wash.b))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 16.0
+	return mi
+
+
+func set_thrust_spark_sink(sink: Callable) -> void:
+	_thrust_spark_sink = sink
 
 
 func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
+	var style := str(tp.get("style", "gas"))
+	if fac == "chorus" and style == "gas":
+		return
 	jet_count += 1
 	if dead or not visible or DisplayServer.get_name() == "headless":
 		return
 	var at := jet_point(aim, out if out != Vector3.ZERO else dir)
 	if at == Vector3.INF:
 		return
-	var sp := Sprite3D.new()
-	sp.texture = _glow_tex()
-	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sp.shaded = false
-	sp.transparent = true
-	sp.material_override = _puff_mat()
-	sp.modulate = Color(0.85, 0.88, 0.95, 0.75 * k)  # G4's hit-reaction RCS colour (fx_ship._rcs)
-	# a jet reads at battle zoom: about 5% of the hull's length as it leaves the nozzle, three times that as it spreads
-	# (in a flown move a capital's jets are bigger and last longer: a heavy burn, not a puff)
+	# issue 1581: an escort's movement jets read at r 170: a floor on their strength, brighter and bigger at the nozzle
+	var esc := (1.0 - clampf(mass, 0.0, 1.0)) if glide else 0.0
+	k = maxf(k, lerpf(k, 0.6, esc))
+	# issue 1582: the faction's jet (fx/thrust_profile.gd): its gas or light, size, life, spread and roughness
+	var jit := float(tp.get("jitter", 0.0))
+	var rough := 1.0 + jit * (_jet_rng.randf() * 2.0 - 1.0)
 	var mk := clampf(mass / MASS_MAX, 0.0, 1.0) if glide else 0.0
-	# issue 521 (carried item 2): in a flown move no jet starts smaller than PUFF_MIN world units, about 18 px at the
-	# battle camera (r 170), so a frigate's small jets read; the bigger hulls were already past it
-	sp.pixel_size = clampf(L * lerpf(0.07, 0.1, mk), PUFF_MIN if glide else 1.4, lerpf(2.8, 4.6, mk)) / 64.0 * (0.6 + 0.4 * k)
-	sp.top_level = true
-	add_child(sp)
-	sp.global_position = to_global(at + dir.normalized() * maxf(L, 6.0) * 0.03)  # just outside the hull, not inside it
-	var vw: Vector3 = global_transform.basis.orthonormalized() * dir.normalized()
-	puffs.append({"n": sp, "t": 0.0, "v": vw * maxf(L, 6.0) * 0.8 * (0.6 + 0.4 * k) + _vel * 0.6, "s": sp.pixel_size, "a": 0.75 * k, "life": lerpf(0.4, 0.55, mk) if glide else 0.4})
+	var fk := float(tp.get("size", 1.0)) * rough
+	var jet_len := clampf(L * lerpf(0.16, 0.24, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
+		maxf(lerpf(4.8, 7.6, mk), PUFF_MIN_ESCORT * 1.4) * maxf(fk, 1.0)) * (0.65 + 0.35 * k)
+	if path_dur <= 0.0:  # station-keeping puffs are smaller than a movement jet
+		jet_len *= 0.55
+	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
+	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
+	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
+	if style == "pulse":
+		alpha = minf(0.68 * k + 0.22, 0.95)
+	elif style == "ripple":
+		alpha = minf(0.45 * k + 0.16, 0.65)
+	var jet_dir := dir.normalized()
+	if hull_pivot != null:
+		jet_dir = hull_pivot.basis * jet_dir
+	var vw: Vector3 = global_transform.basis.orthonormalized() * jet_dir
+	var seed_val := _jet_rng.randf()
+	var mi := build_rcs_jet(fac, vw, jet_len, w_root, w_tip, alpha, seed_val)
+	mi.top_level = true
+	add_child(mi)
+	mi.global_position = to_global(at)
+	# Issue 2042: short, crisp directional fade anchored to the live nozzle (no floating string of dots).
+	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if glide else 0.22
+	var life := base_life * float(tp.get("life", 1.0)) * rough
+	if style == "glint":
+		life = 0.16 * float(tp.get("life", 1.0))
+	var entry := {"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
+		"local_at": at, "local_dir": jet_dir}
+	puffs.append(entry)
+	# the Hullbreakers' overburn throws a little bright grit with each rough blast (sparks owned by issue 2018)
+	var n_sp := 0 if calm else int(tp.get("sparks", 0))   # Reduce motion: no thrown grit
+	if n_sp > 0:
+		var spark_px := clampf(L * lerpf(0.07, 0.1, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
+			maxf(lerpf(2.8, 4.6, mk), PUFF_MIN_ESCORT) * maxf(fk, 1.0)) / 64.0 * (0.6 + 0.4 * k) * (0.5 if path_dur <= 0.0 else 1.0)
+		_emit_thrust_grit(mi.global_position, vw, spark_px, n_sp)
+
+
+# Isolated nozzle-grit seam for issue 2018 / PR #2049 shared sparks integration (no new sparks added here).
+func _emit_thrust_grit(origin: Vector3, vw: Vector3, spark_px: float, n_sp: int) -> void:
+	for i in n_sp:
+		var gv := (vw + Vector3(_jet_rng.randf() - 0.5, _jet_rng.randf() - 0.5, _jet_rng.randf() - 0.5) * 0.9).normalized() * maxf(L, 6.0) * (1.6 + _jet_rng.randf())
+		var spark_life := 0.3 + _jet_rng.randf() * 0.2
+		if _thrust_spark_sink.is_valid():
+			_thrust_spark_sink.call(origin, spark_life, fac, spark_px * 64.0 * 0.16, gv + _vel * 0.6)
+
+
+static var _rt: Texture2D = null
+static var _rm: StandardMaterial3D = null
+
+
+# issue 1582: Eclipse's null ripple: a thin soft ring, dark in the middle
+static func _ripple_tex() -> Texture2D:
+	if _rt != null:
+		return _rt
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var d := Vector2(x - 31.5, y - 31.5).length() / 31.5
+			var a := clampf(exp(-pow((d - 0.78) / 0.09, 2.0)) + 0.5 * exp(-pow((d - 0.6) / 0.05, 2.0)), 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	_rt = ImageTexture.create_from_image(img)
+	return _rt
+
+
+static func _ripple_mat() -> StandardMaterial3D:
+	if _rm != null:
+		return _rm
+	_rm = _puff_mat().duplicate()
+	_rm.albedo_texture = _ripple_tex()
+	return _rm
 
 
 static var _pm: StandardMaterial3D = null
@@ -1429,6 +2345,7 @@ static func _puff_mat() -> StandardMaterial3D:
 		return _pm
 	_pm = StandardMaterial3D.new()
 	_pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pm.disable_fog = true
 	_pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_pm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_pm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1439,21 +2356,62 @@ static func _puff_mat() -> StandardMaterial3D:
 	return _pm
 
 
+func clear_rcs_puffs() -> void:
+	for puff in puffs:
+		var node := puff.n as Node3D
+		if is_instance_valid(node):
+			# These jets are top-level. Hide them now rather than waiting for the queued free.
+			node.hide()
+			node.queue_free()
+	puffs.clear()
+
+
 func _puffs_step(dt: float) -> void:
 	for i in range(puffs.size() - 1, -1, -1):
 		var pf: Dictionary = puffs[i]
 		pf.t += dt
+		var life: float = maxf(float(pf.get("life", 0.3)), 1e-4)
+		var u := clampf(float(pf.t) / life, 0.0, 1.0)
+		if pf.get("rcs", false) or pf.has("mat"):
+			var mi := pf.n as GeometryInstance3D
+			if is_instance_valid(mi):
+				mi.set_instance_shader_parameter("age_u", u)
+				if is_inside_tree():
+					mi.global_position = to_global(pf["local_at"] as Vector3)
+					mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * (pf["local_dir"] as Vector3))
+			if float(pf.t) >= life:
+				if is_instance_valid(mi):
+					mi.queue_free()
+				puffs.remove_at(i)
+			continue
 		var sp: Sprite3D = pf.n
-		var life: float = pf.get("life", 0.4)
-		sp.global_position += (pf.v as Vector3) * dt * (1.0 - pf.t / life)
-		sp.pixel_size = float(pf.s) * (1.0 + pf.t * 5.0)
-		sp.modulate.a = maxf(0.0, float(pf.a) * (1.0 - pf.t / life))
-		if pf.t >= life:
+		sp.global_position += (pf.v as Vector3) * dt * (1.0 - float(pf.t) / life)
+		sp.pixel_size = float(pf.s) * (1.0 + float(pf.t) * float(pf.spread))
+		sp.modulate.a = maxf(0.0, float(pf.a) * (1.0 - u))
+		if float(pf.t) >= life:
 			sp.queue_free()
 			puffs.remove_at(i)
 
 
 func _process(dt: float) -> void:
+	if not is_instance_valid(fx_clock):
+		_step_motion(dt)
+		return
+	var frame: int = fx_clock.step_count
+	if frame == _motion_fx_step:
+		return
+	_motion_fx_step = frame
+	var elapsed: float = fx_clock.dt
+	# Issue 1467: keep a slow frame's motion in steps of at most 1/30 s, with bounded work on a hitch.
+	var steps := clampi(ceili(elapsed * 30.0 - 1e-6), 1, 8)
+	var h := minf(elapsed, 8.0 / 30.0) / float(steps)
+	for i in steps:
+		_step_motion(h)
+	if not squad_kind.is_empty():
+		hull.step(elapsed)
+
+
+func _step_motion(dt: float) -> void:
 	if not puffs.is_empty():
 		_puffs_step(dt)
 	if dead:
@@ -1464,7 +2422,7 @@ func _process(dt: float) -> void:
 		hull.active = not dead and visible
 	if path_dur > 0.0 and glide:
 		_glide_step(dt)
-	elif thrust + jet_retro + jet_aft + absf(jet_side) + absf(jet_turn) > 0.0 and path_dur <= 0.0:
+	elif thrust + jet_retro + jet_aft + absf(jet_side) + absf(jet_turn) + absf(jet_lift) + absf(nod) > 0.0 and path_dur <= 0.0:
 		# after a flown move the drive and jet levels fade out (no puffs are fired; the last ones fade on their own)
 		var k := exp(-dt * JET_K)
 		thrust = thrust * k if thrust > 0.01 else 0.0
@@ -1472,6 +2430,9 @@ func _process(dt: float) -> void:
 		jet_aft = jet_aft * k if jet_aft > 0.01 else 0.0
 		jet_side = jet_side * k if absf(jet_side) > 0.01 else 0.0
 		jet_turn = jet_turn * k if absf(jet_turn) > 0.01 else 0.0
+		jet_lift = jet_lift * k if absf(jet_lift) > 0.01 else 0.0
+		nod = nod * exp(-dt * 2.5) if absf(nod) > 0.0005 else 0.0   # the hull settles back level
+		drive_cold = false
 	elif path_dur > 0.0 and not segs.is_empty():
 		_seg_step(dt)
 	elif path_dur > 0.0:
@@ -1498,20 +2459,41 @@ func _process(dt: float) -> void:
 		if fleeing > 1.5:
 			visible = false
 		return
-	# Sparse matched station-keeping jets, independent of the smooth flight curve.
-	if not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
-		var idle_t := Time.get_ticks_msec() / 1000.0
-		if idle_t >= float(_puff_cd.get("idle_at", 0.0)):
-			_side_puffs(1.0 if sin(idle_t + bob_seed) > 0.0 else -1.0, 0.32)
-			_puff_cd["idle_at"] = idle_t + 1.6 + fposmod(bob_seed, 0.8)
-	# A slow idle drift, separate from the cinematic flight bank.
-	var bob := Vector3(0, sin(Time.get_ticks_msec() / 1000.0 * 0.6 + bob_seed) * 0.25, 0)
+	var prior_bob_time := _bob_time
+	_bob_time = float(fx_clock.now) if is_instance_valid(fx_clock) else _bob_time + dt
+	var fx_dt := maxf(_bob_time - prior_bob_time, 0.0)
+	if not squad_kind.is_empty() and (is_instance_valid(guard_carrier) or _guard_mix > 0.0):
+		_step_guard_orbit(fx_dt)
+	# Let a battle ship settle before it vents a small pair. Each ship has its own cadence.
+	if not campaign_map and not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
+		_idle_time += fx_dt
+		if _idle_time >= lerpf(8.0, 15.0, bob_seed * 0.1):
+			var phase := _bob_time + bob_seed
+			_side_puffs(1.0 if sin(phase) > 0.0 else -1.0, 0.16)
+			_idle_time = 0.0
+	else:
+		_idle_time = 0.0
+	# A slow idle drift, separate from the cinematic flight bank. Issue 1581: at rest in battle the hull also wanders a
+	# little on station (a slow drift across the beam and along the keel); Reduce motion holds it still.
+	var tt := _bob_time
+	var bob := Vector3.ZERO if calm or _guard_mix > 0.0 else Vector3(0, sin(tt * 0.6 + bob_seed) * 0.25, 0)
+	if not calm and not campaign_map and squad_kind.is_empty():
+		bob += Vector3(sin(tt * 0.21 + bob_seed * 1.7) * 0.14, 0, sin(tt * 0.17 + bob_seed * 2.3) * 0.12)
+	# a boarding ship trims its height toward its target's hull before the breach (issue 1581 item 4)
+	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
+	bob.y += elev
 	if not dead:
-		hull.position = hull_base + bob
-	# the fallback engine glows (only when G4's fx is not drawing the real nozzles) swell only while the drive pushes
-	var eg := 0.45 + 1.1 * thrust
-	for e in engines:
-		(e as Sprite3D).visible = not fx_engines and not dead
-		(e as Sprite3D).pixel_size = L * 0.0009 * eg
+		if squad_kind.is_empty() and absf(nod) > 0.0:
+			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
+			var nb := Basis(Vector3(0, 0, 1), nod)
+			hull.transform = Transform3D(nb * hull_basis, nb * hull_base + bob)
+		else:
+			if hull.transform.basis != hull_basis and squad_kind.is_empty():
+				hull.transform.basis = hull_basis
+			hull.position = hull_base + bob + _guard_local_offset
+	if not campaign_map:
+		set_fallback_drive(thrust)
+	if drop != null:
+		_drop_step(dt)
 	if ring.visible:
 		ring.rotation.y = -rotation.y

@@ -37,12 +37,12 @@ fx.remove_ship(id)                     # removes the ship and its effects at onc
 
 - `id`: the rules unit id (String) from `view()`.
 - `root`: the ship's Node3D. **Ship frame:** bow along local +X, up +Y. G2 mirrors each hull in z under the root (main 680c6ea), so root +Z is **starboard** on screen and -Z is port; fx follows that by default (`setup({"starboard_z": 1})`, the default; pass -1 for an unmirrored root where +Z is port). fx finds every hull point from the real, transformed triangles, so mirroring never puts an effect off the hull; only the facing quads (0 prow, 1 starboard, 2 rear, 3 port) use this setting. G2 turns the root for facing and moves it along paths; fx effects attached to the ship follow it.
-- `info` (all optional except `faction`):
-  - `faction`: `"voidsworn"`, `"hegemony"`, `"corsair"`, `"chorus"`, `"ithar"`, `"deathless"`;
+- `info` (all optional):
+  - `faction`: `"voidsworn"` (default), `"hegemony"`, `"corsair"`, `"chorus"`, `"ithar"`, `"deathless"`;
   - `meshes`: Array of the hull MeshInstance3Ds. **Pass `sv.meshes` from ShipView** (the default, every MeshInstance3D under `root`, would also take in the selection ring and the footprint marker). fx reads their triangles (hit points, breach placement, death pieces) and hides them at the break-up of a death. From damage stage 2 fx swaps in a rebuilt copy of a damaged hull's mesh (same vertex format; section 14). Damaged surfaces use a private shader material that keeps the hull textures and PBR settings while adding mouth discard and dark back faces, so G2 must not cache or reassign `mesh` on these nodes during a battle;
   - `cls`: the template class (`"Frigate"`, `"Cruiser"`, `"Squadron"`, ...) and `size` (the data.js draw scale); together they pick the effect weight (light, medium, heavy, capital);
   - `squadron`: true for strike-craft wings (no shield bubble, no damage ladder, small death);
-  - `shielded`: default true for Voidsworn, Hegemony, Corsair and Ithar, false for Chorus and Deathless (R3: shields keep faction colours);
+  - `shielded`: default true for Voidsworn, Hegemony, Corsair and Ithar, false for Chorus and Deathless (R3: shields keep faction colours). A request for a bubble without a shield colour is skipped with one warning per faction;
   - `flagship`: true adds weight to its death.
 - ShipView's placeholder engine glows (`sv.engines`) should be hidden once fx is on (fx draws the engines). Since r13 fx also hides them itself, every frame, for any ship it runs (they sit at fixed spots behind the stern, not on the real nozzles).
 - Engine trails start automatically: the hot core, the plume and the long cooling trail per faction (Corsair sputters and coughs soot). The trail bends behind a moving ship by itself (fx watches the root's motion). Optional: `fx.set_engine(id, level)` with 0 off, 1 cruise (default), 2 full burn (during a `move`, if G2 wants the extra flare).
@@ -61,16 +61,21 @@ Call it after the events that changed a ship have been animated (or simply after
 | Stage | When (per section, hp fraction) | Look |
 |---|---|---|
 | 0 intact | above 0.8 | clean hull |
-| 1 scorched | 0.6 < f <= 0.8 | spreading scorch and secondary burns, up to 2 surface marks; transition sparks, no persistent emitter |
-| 2 dented | 0.4 < f <= 0.6 | an anchor dent or material-specific concavity, wider surface damage, up to 3 marks; smoke starts |
+| 1 scorched | 0.6 < f <= 0.8 | spreading scorch and secondary burns, up to 2 surface marks. Transition sparks and a brief cold puff, no persistent emitter |
+| 2 dented | 0.4 < f <= 0.6 | an anchor dent or material-specific concavity, wider surface damage, up to 3 marks and a steady smoke sheath |
 | 3 fissured | 0.2 < f <= 0.4 | a deep crater and buckled sealed fissure over intact dark skin; up to 4 marks, fire and smoke, a slow vent on heavy hulls |
-| 4 hull breach | f <= 0.2, or broken | the first open break: throat radius 0.032 L, stepped torn collar, recess 0.17 L, three cross members and seated fire; medium hulls up get a second break; transition sparks and debris |
+| 4 hull breach | f <= 0.2, or broken | open break with throat radius 0.048 L, stepped torn collar, recess 0.17 L, three cross members and seated fire; medium hulls up get a second break; transition sparks and debris |
 | 5 wreck | `dead` (after `death`) | see section 5 |
 
-- R80 owner rulings govern this ladder. Stage 3 and every weapon mark stay sealed. Squadrons keep stage 0 surfaces and trail pooled smoke below half total HP.
+- R80 owner rulings govern this ladder. Stage 3 and every weapon mark stay sealed. Squadrons keep stage 0 surfaces and trail a baked ribbon from one craft's exhaust below half total HP.
+- Issue 2044 uses one shared baked vent for wound, wisp, wing and hulk plumes. A wound combines a short core and a longer sheath with a small nearby light that does not scatter into fog. Wounds V2 keeps its separate cavity lights and their fog and falloff. Meridian vents cold blue, Eclipse stays violet, Chorus vents ochre organic mist and Glasswrights get pale vapour without fire or soot. Hulk smoke thins for about a minute and stays as a cold wisp until the wreck is cleared (R458).
+- `DAMAGE_PLUME.build(..., fac, phase, name, tint, profile)` takes two optional trailing arguments. `tint = Color.TRANSPARENT` falls back to `fac.damage_glow`. An explicit tint sets the core colour and feeds the faction or profile's coloured sheath. `profile = Profile.BASE` keeps the base material response. The electric and violet profiles tune sheath colour or core power without changing the attachment. Wisp and breach emitters share the same tint and profile selection as wounds, wings and hulks. A hulk keeps zero core power.
 - A stage that goes up while shots are still flying at that ship waits until they land, so holes open when the hit lands, not before.
 - Repair seals a stage 4 break with a material-specific patch and keeps dents, scorch and weapon scars. Removed emitters fade within 0.8 effect seconds. Chorus knits over 3 seconds.
-- `burning` shares the section emitter allocator. Per-ship caps (fire, smoke/vent): light (1, 2), medium (2, 3), heavy/capital (3, 4). Persistent emission spends zero counted flashes. Safe mode keeps flat marks and drops deformation, breaks and emitters. A broken `eng` section makes the engines sputter. Shields rising play a short faction-coloured regen shimmer.
+- `burning` shares the section emitter allocator. The per-ship caps for fire and smoke/vent are 4 and 8 for light hulls, 8 and 12 for medium hulls, and 12 and 16 for heavy and capital hulls. Persistent emission spends zero counted flashes. Safe mode keeps flat marks and drops deformation, breaks and emitters. A broken `eng` section makes the engines sputter. Shields rising play a short faction-coloured regen shimmer.
+- `prepare_battle_hulls()` warms the hull materials during loading. The first brownout or early wear assigns the ship's private damage materials if a damage rebuild has yet to assign them.
+- Capability loss (issue 1741 Milestone 3, R416; Wounds V2, on by default since Nov 24): `sync_ship` also reads `weapons[i].off`, `engHit` (the rules' `st.engine` above 0) and `shieldOff` (`st.shieldOff` above 0), view-only fields of `api.view()`. A slot with `off` above 0 jams every turret its `hp_w<slot>_*` muzzles hang under and smokes and sparks one of its fixed mounts (`fx_hull.turrets_for_slot`, `mounts_for_slot`); a hull with no point for the slot jams only a turret no slot owns in the slot's section by its rules arc (F prow, P and S midship), else smokes that section's plating without touching any gun. The flag is read through `godot/fx/fx_wounds_flag.gd` (`WOUNDS.v2()`), shared by every Wounds V2 file. With a `weapons` list the old random section turret pick (issue 1587) is off; without one (a bench unit) it stays. The drive fails in tiers (`engine_tier_for`): an engine hit or engine stage 2 gutters one nozzle (65% plume), stage 3 darkens one more, stage 4 or a broken `eng` leaves one nozzle at 35% with the rest dark, smoking at the bell and sparking as the ship tries to move. Only the Hullbreakers' drive coughs soot. A shielded ship with `shieldOff` or a broken `mid` crackles in its shield colour on the midship plating every 1.4 to 3 s (twice as long and no light under reduce flashing). Flesh throws no sparks. Checked by `godot/fx/test/capability_loss_check.gd`.
+- Idle motion (issue 1685, R411 Priority 3; only with `VS_IDLE_MOTION=1` or the project setting `rendering/effects/idle_motion`, default off until Ryan picks from the Pick Sheet; `godot/fx/fx_idle.gd`, `IDLE.enabled()`): a ship (never a squadron) carries one small looping motion for its faction, one batch of soft sprites (kind 18, no peak) under `_dmg_root`, so it rides the hull and costs one draw call and no CPU. Hegemony radar sweep (four blips in turn on the top plating), Sunward furnace-vent ember breath, Hullbreakers smelter flicker, Glasswrights optic shimmer, Eclipse violet corona pulse (all violet, R372), Chorus spore-sac swell. Spots are the hull's own upward `hp_breach_*` points, else plating found by a ray (R 6.7); no geometry is added and no mesh is moved (no kit export carries a named part for it yet). Colours come from `faction_looks.json`. Comfort (RULEBOOK 6.2): every sprite is under the flash counter's intensity line, none lasts under 0.5 s, one ship starts at most 2 pulses a second, and nothing spends the flash counter. Reduce flashing (`fx.reduce_flashing`) rebuilds the batch longer, dimmer and slower; Reduce motion (`ShipView.calm`) leaves the batch but stops the radar sweep (one steady blip). The flag is read when a ship is added. Checked by `godot/fx/test/idle_motion_check.gd`; frame cost and the per-faction sheets by `godot/fx/test/idle_motion_probe.gd` (a solo GPU job, R407).
 
 ## 3. Weapons
 
@@ -95,17 +100,13 @@ var r = fx.volley(attacker_id, kind, target_id, opts)
 - Issue 461 (the hits, upgraded; docs/playbooks/deaths_and_hits.md): each weapon family has its own hull-hit recipe (`fx_weapons.family_of`: shell, energy, lance, torpedo, bio), sized by `LADDER_PX` times the firing hull's band (`GUN_K`) times the hit hull's band (`TARGET_K`). What a hit throws lives its own life (`SPARK_LIFE`, `DEBRIS_LIFE`, `GAS_LIFE`, `EMBER_LIFE`; flame keeps the 0.70 s cap, `FLAME_CAP`) and leaves the plate along its outward side. `fx.light(p, t, life, peak, col, shape, reach)`: `reach` (world units) carries a light further and with a slower falloff (`REACH_ATTEN`); torpedo hits (36) and death core flashes (26, 35, 52 by class) use it. Tests: set `fx.dstate["hit_logging"] = true` and read `fx.dstate["hit_log"]` (`fx/test/hit_recipe_check.gd`).
 - `impacts` are the moments to show floating numbers; `done` is when G2 may start the next event (G2 can start earlier; effects overlap fine).
 
-Travelling torpedoes (B3; ready now, for when the rules change lands):
-- `fx.torp_lane(lane_id, attacker_id, to_point, turns)`: a lane on the board from the attacker's bow to `to_point` (world), chevrons running toward an impact marker that pulses, in the attacker's weapon colour;
-- `fx.torp_launch(lane_id)`: the torpedo vents, runs out along the lane and holds there, engine burning, until the next turn;
-- `var r = fx.torp_strike(lane_id, target_id, hit)`: the two-stage warning (a dim pulse, then a ramp to white, about 0.8 s, K2 pin), then the torpedo closes and strikes (`hit` as in `volley` hits, or `{}` for a miss); returns `{impacts, done}` like `volley`;
-- `fx.torp_lane_clear(lane_id)`: the target got out of the lane; the torpedo runs on past the marker and burns out.
-Today's rules still resolve torpedoes at once: `volley(..., "torp", ...)` plays launch, flight and impact in one go.
+Torpedoes (R364, Nov 20 2026): they fire now. `volley(..., "torp", ...)` plays launch, flight and impact in one go; the B3 lane,
+parked torpedo and next-turn strike (`torp_lane`, `torp_launch`, `torp_strike`, `torp_lane_clear` and the lane shader) are retired.
 
 ## 4. Shields
 
-- Shield hits come with `volley` (`hits[i].shield > 0`).
-- `fx.shield_break(id, quad)` on the `shield_down` event: the bubble comes apart from the struck facing outward, each faction its own way, and stays see-through while it does (r5): Voidsworn, the gold veil cracks into sheets that flare as they peel loose; Hegemony, the hex lattice shatters cell by cell (each cell fills bright and pops out, shards fly); Corsair, it sputters out in patches that stutter on and off and die (slow breathing with reduce flashing); Ithar, the veil sheets away from the struck side (unchanged while the Ithar look is under review).
+- Shield hits come with `volley` (`hits[i].shield > 0`). A fully absorbed hit transfers 0.12 of its impulse to the hull.
+- `fx.shield_break(id, quad, hit_lp)` handles the `shield_down` event. By default the fitted skin flashes once, then one band closes onto the breaking hit over 1.225 effect seconds. This also works with the optional egg shape. `hit_lp` is the hit point in the shield frame. Omit it to aim the collapse using the facing. The earlier faction-specific failures are selectable for dev comparisons with `VS_SHIELD_FAILURE=today`.
 
 ## 5. Death and wrecks
 
@@ -118,20 +119,25 @@ fx.clear_wreck(id)                     # optional: remove the wreck pieces (e.g.
 - `cause` from the `death` event: `cut` (lance: the hull splits along a glowing cut), `big` (torpedo or ram: directional shrapnel), `flay` (gauss: perforated and peeled, many small pieces), `melt` (acid or spines: corrosion glow and sagging, few pieces), `dark` (burn-out: a whole cold drifting hulk), `tidal` (the dead star: pieces pulled toward the well), `blast` (anything else). `hulk` explicitly selects the same whole-hull outcome for a probe or caller.
 - Cruiser class and above, plus any flagship: running-light emission and engine glow die over 0.3 s, narrow fire/gas jets start on the future split, one thermal tear grows, the hull breaks into uneven pieces at 1.38 effect seconds for a cruiser (2.0 for a capital), then one counted core flash follows 0.28 s later. The 0.16 s flash sits at the visible lip of a torn face, with a contained 0.42 s volume only when the flash budget allows it. Local debris, smoke and sparks mark the split. The pieces carry edge fires/gas and ten small secondary explosions in total, staggered from 0.7 to 3.5 s after splitting. The split stays visible. Bright secondary pops use the shared flash limiter; reduce flashing substitutes soft lifts. Slow coals cool over about ten seconds after the flames subside.
 - Smaller ships: 0.72 s of visible hull spin (0.55 s for craft), a curling smoke/fire ribbon, then an immediate 0.22 s counted pop, shrapnel streamers and tumbling wreck pieces. Smoke has a 44 px floor, ribbon fire 28 px and the core 60 px (all at 1080 lines, scaled by `min_px`). Death fire/core sprites keep their brightness at that floor; explicit smoke/gas floors keep opacity. The ribbon follows the spinning visual mesh and stretches backward before the burst. The surviving chunk keeps fire, smoke and slow-cooling coals. Only visual meshes move during the spin; the shared root and battle outcomes do not change.
+- The small-hull split vent is rooted on the plating. Smoky factions use the directional `SH.VENT_JET` and gas sheets. Glasswrights use a soft stored-light puff and crystal glints in their damage tint, without the jet's opaque soot body.
 - Whole hulks: all `dark`/`hulk` deaths power down, leave a whole copy of the damaged hull at 0.72 s, vent gas from one surface point, and drift cold. No core, fire, secondary explosions, sparks, lights or slow-motion beat. Other explicit causes retain breakup. Returns 1.32 s; the copy survives removal of the original ship root and follows `clear_wreck` and the 24-wreck cap.
-- Wrecks retain the existing Jolt bodies and the 24-wreck cap. Ribbons and streamers use the existing particle pools and debris ring. Unfinished cuts are polled without blocking the main thread; a finished previous cut is reused when available.
+- Wrecks retain the existing Jolt bodies and the 24-wreck cap. Issue 1237: a wreck section leaves Jolt 4 s after its release (fx_death.gd WRECK_PHYS_S) and drifts on with the same velocity and turn on the effect clock; debris plates fly 2 s as before, then slow (damping 1.4) and are at rest by 5.5 s (DEBRIS_REST_S), so Jolt has nothing awake about 8 s after a kill. Plates never test each other; hulls and wreck sections still knock them, and a knocked plate rests again 1.5 s later. One-shot pictures (death flipbooks, staged flashes and smoke, weapon gas and hull hit pictures) come from `fx.picture(key, make, name)` and go back with `fx.free_picture(weakref(node), node.get_meta("pic_gen"))`, never `free_effect`. The frame's power-down budget (POWER_BUDGET) is shared by every dying ship. Check: fx/test/multi_death_check.gd. Ribbons and streamers use the existing particle pools and debris ring. Unfinished cuts are polled without blocking the main thread; a finished previous cut is reused when available.
 - Authored recipe ships: the version 1 `voidsworn_destruct` GLB extra and interior surfaces are defined in `docs/ship_pipeline/RECIPE.md`, stage 7. `fx_hull.gd` reads them in the installed hull's scaled frame. Damage opens the exterior onto the authored decks, frames and machinery; death carries those surfaces into its pieces. Authored joints guide the irregular fracture, retaining the missing bite, chips, ragged rims and faction matter. Their count follows the build's structure. Ships without that extra keep the #167 procedural cavity and capped-face fallback.
+- Generated Hullbreaker caps take a matte soot finish as the seam cools. It darkens the face and removes the cold metal sheen without changing the heat glow, authored interiors, outer plating or the Eclipse cap.
 - Main rigid wreck pieces lock linear Y at the altitude where they separated, and their release velocity has zero Y. They can still tumble. This keeps physics contacts from pushing the main wreck below the board where Ryan cannot see it (`death_plane_check.gd`); it is an existing visibility protection, not a restriction on the rotation or every small thrown fragment. Kinematic main pieces also receive zero Y release velocity.
 - fx hides the ship's own meshes at the break-up. G2 can keep or free the root after `t`; fx keeps its own copies of the meshes.
-- `fx.jump_out(id)` for `fled`: a short drive flare and streak, then the ship's meshes are hidden.
 
 ## 6. Other events
 
-- `fx.ability(id, ab)` and `fx.command(id, cmd)`: a short faction-coloured pulse on the ship (a stand-in until each ability gets its own look; coming).
-- `fx.launch(carrier_id, squadron_id)`: bay flare and craft streaming out toward the new wing.
-- `var t = fx.board(attacker_id, target_id, result)` on the rules' `board` event: a breach in the target's hull at a plausible boarding point (its side facing the attacker, mid section), venting gas and lit from inside for about 3 s, then a dark gash that stays as a mark. Returns seconds until it has played. (G2: this replaces the stub flash at the board event.)
+- `fx.ability(id, ab)` and `fx.command(id, cmd)` use the faction's own layered core pulse. Command adds a second beat. Blink, Phase and Nova have their own event calls below.
+- `fx.launch(carrier_id, squadron_id)` opens the authored bay as before, with a directional lip glow, paired rails, vapor and ignition timed to each of the six craft.
+- Glasswright bay rails release crystal glints in their damage tint instead of smoke. The lip glow and ignition keep the engine tint.
+- `fx.rift_in(id, pace, delay, risen)` opens a portal before showing and resolving the hull. `fx.fold(id, pace, transfer)` takes an optional callback that places a blinking view at its new hex. Without the callback, Phase leaves an echo and resolves on the same hex. `fx.jump_out(id, pace)` spools the drive, pinches the hull and hides it at the end. These return the absolute FX time when the hull hand-off ends, or `-1` for a missing or inactive ship. Only the visual pivot moves. The caller still owns the rules position.
+- Engine trails cool in place without taking new samples or following the nozzle during the rift pose. After the Blink callback snaps the view, `break_trails_at_teleport()` clears and hides the old trails and resets motion tracking at the destination, so the snap cannot trigger thrust or a damaged nozzle cough. Sampling resumes when the reveal ends. Phase does not reset the trails.
+- `fx.nova(id, target, pace)` returns the detonation time on the FX clock, or `-1` if the ship is missing or inactive. The bench sets `fx.nova_look` to `ember_hammer` or `crown_lance` to compare the three beats. Leaving it unset preserves the pre-pick cue until Ryan selects a default. The two choices use the shared flash counter and never call the old stub.
+- `var t = fx.board(attacker_id, target_id, result)` on the rules' `board` event. The shared kit sends the faction's pods, phase beams, prismatic locks or living umbilicals between hull attachments, then opens a cutter ring and vents at the target's hatch. The wider hatch leaves a scar on the facing flank (camera-facing flank if the attacker is dead ahead or astern). The crossing uses the same paced 1.6 s hold from `fx.board_hold_ms()` as before. The return value estimates the whole effect, including the vent tail.
 - `fx.hull_mark(id, look, w, world_p, dir, sec)`: a weapon mark without a volley (look as in volley, plus `board` and `ram`).
-- `fx.tick(id, kind)` for turn-start damage (`fire`, `acid`, `tidal`, `storm`): a small flare-up of that kind on the ship.
+- `fx.tick(id, kind)` plays the turn-start beat only. Fire uses a short baked plume, acid adds droplets and an etch, tidal pulls toward `fx.well`, and a storm branches down from the cloud onto the live shield or the bare hull. A zero pool never wakes the shield. Persistent acid and ion status are separate.
 - `fx.hull_point(id, section, toward)`: `{p, n}` in world space on the hull (section `"prow"`, `"mid"`, `"eng"` or `""`, on the side facing the point `toward`), for anything G2 wants to anchor there.
 
 ## 7. Feel: shake and hit pause
@@ -140,19 +146,21 @@ fx.clear_wreck(id)                     # optional: remove the wreck pieces (e.g.
 - Hit pause never blocks input: fx slows its own clock for a few frames on heavy weapon hits. Deaths use a separate R73 beat only for cruiser class and above or flagships, independent of their draw scale. It runs at 0.35 speed for 0.48 real seconds, with a short recovery (measured under 0.64 s total at 30/60/144 Hz). Small kills add no pause. `fx.anim_speed()` reports the presentation speed; wreck velocities follow it without touching `Engine.time_scale`, input or rules.
 - `fx.hurry_death()` immediately clears the active beat and suppresses a queued death beat for three effect seconds. The only hook outside `fx/` is four lines in `scenes/battle/battle.gd`: the existing Enter/Space hurry branch calls it, and a death started while already hurrying calls it too. No rule or result logic changes.
 
-### Hit reactions (R50)
+### Hit reactions (R50, R412)
 
 A hit no longer just flashes: the ship reacts with its mass, in three beats (r5, after Ryan's "no cartoon push back"; the ship never springs out and back):
 
-1. **Onset:** the kick builds over a few frames (0.03 s for craft up to 0.16 s for a capital hull, whose mass soaks it up) while a structural shudder runs through the hull (lower and longer in big hulls: 11 Hz for craft down to 4 Hz for capital ships; big hulls show more shudder than motion).
-2. **Arrest:** a moment later the attitude thrusters fire and brake the spin and the slide at a steady rate, a visible burn of gas puffs at the hull's corners picked to oppose the motion, over 0.35 s (craft) to 1.2 s (capital).
-3. **Recovery:** once stopped, the helm brings the ship back level and onto its hex, slowly and without overshoot (critically damped).
+1. **Onset.** The kick builds over 0.03 s for craft up to 0.16 s for capital hulls. The structural tremor runs from 6 Hz for craft down to 3.5 Hz for capitals and fades in about 0.22 s. The roll axis sits below mid-hull so one broadside heels the ship consistently. Heavy and capital hulls take half the linear kick.
+2. **Arrest.** Attitude corrections oppose the spin and slide over 0.35 s for craft up to 1.2 s for capitals. Sunward and Meridian use cold gas, Ashfall uses warm grey jets, Glasswrights use gold glints and Eclipse uses violet shimmers. Chorus uses no mechanical jets.
+3. **Recovery.** The hull eases back onto its hex and returns to its resting angle, including the list of a crippled ship.
 
 **Zoom punch (F3).** `fx.punch(t, amount, pos)`: the camera's field of view narrows by `amount` (0.01 = 1%) over about 0.05 s and eases back over about 0.4 s; smaller far from the camera (amount / (1 + distance / 400)), never more than 6% at once. fx plays it on heavy gauss slugs (0.8%), crits (0.6%), torpedo and ram hits (1.4%) and kills (1% for a light ship up to 3.4% for a capital, more for torpedo kills and flagships). fx writes `camera.fov` only while a punch plays and puts the camera's own value back after; if G2 or the camera rig changes the field of view meanwhile, fx takes the new value as the base. `fx.punch_now()` is the current punch (0 when none).
 
-Torpedoes and rams shove, shells and gauss slugs kick, light guns tap, lances and ions are energy and barely move a ship. Mass by class: a frigate takes a real jolt (a torpedo rolls it about 6.6 degrees at its peak, about 0.6 s after the hit, and slides it 3% of its length; settled in about 3.4 s); a super-dreadnought barely moves (a torpedo: about 1.4 degrees, peaking after 1.3 s; settled in about 5 s). Heavy hits also make the drive stutter. The camera shake (above) scales with the hit and distance and follows `shake_scale`. Measured by `fx/test/fx_react_probe.gd` (it also writes a per-frame trace and, with PROBE_CLIP=1, clips).
+Torpedoes and rams shove, shells and gauss slugs kick, and lances and ions carry little momentum. Shields pass through 12% of an absorbed impact's impulse. Hull damage, shield breaks, crits and ion hits stutter the drive. Heavy hull hits, crits, gauss punches, lances and ion hits briefly dim deck lights. Batteries, gauss and heavy ordnance kick the shooter back on the shot's fire time. A turret's barrel assembly retracts and recovers on that same clock.
 
-**For G2 (shared root):** fx writes the ship root's `rotation.x` and `rotation.z` (roll and pitch; ShipView never writes them) while a reaction plays and sets them back to 0 when it settles. Yaw and the small drift are added to `rotation.y` and `position` only while `root.busy()` is false (ShipView writes position and yaw itself during a path); fx takes its own offset back out when the ship settles, and drops it when a path starts. G2's weighty movement (R50 part 2) can keep its own RCS puffs for turns and burns; fx's puffs only answer hits. If G2 later wants to own the whole root, `fx.ship(id)._ra` (angles) and `_pd` (drift) are the state to read instead.
+ShipView owns board position and heading. FX moves `hull_pivot`, keeping the hex marker and selection ring on the board. The pivot's translation follows the ShipView heading while the hull yaws under it. ShipView takes idle bob time from the effect clock so it follows hit pause.
+
+Missed projectiles pass the target plane and leave a fading trail. Close misses can throw one shared glint at the shield edge, and the positional pass-by cue plays on the effect clock. `fx/test/wave_1a_check.gd` covers the hit, recoil and miss behavior.
 
 ## 8. Accessibility
 
@@ -199,16 +207,20 @@ Tonemapper, exposure, bloom threshold and the dark-hull lift are chosen in look.
 |---|---|
 | (battle start) | `add_ship` for every unit, `world.build(view(), ...)` |
 | `move` | animate the root along the path (G2); optional `set_engine(id, 2)` during it, then `set_engine(id, 1)` |
-| `fire` + its `hit`s | `volley(unit, kind, target, {weapon_id, shots, hits, quad, pd, late})` |
+| `fire` + its `hit`s | `volley(unit, kind, target, {weapon_id, shots, hits, quad, pd, pd_by_shot, late})` |
 | `shield_down` | `shield_break(unit, quad)` |
 | `section_down`, `system`, `burning`, `tick` | `sync_ship` after it (and `tick(id, kind)` for `tick`) |
 | `death` | `death(unit, cause)` |
 | `wreck` | nothing: the wreck is already there |
-| `fled` | `jump_out(unit)` |
+| `fled` | `jump_out(unit, pace)` |
 | `ability`, `command` | `ability(unit, ab)`, `command(unit, id)` |
 | `ram` | `volley(unit, "torp", target, {weapon_id: "ram", hits: [...]})`: the ram's crumple on the target, a smaller one on the rammer, the biggest shove |
 | `board` | `board(unit, target, result)` |
 | any batch end | `sync_ship(id, unit)` for the units that changed |
+
+Issue 2249: `pd_by_shot` maps each intercepted shot index to the firing ship ID, or to an empty string for a screen.
+The volley plays one near-ship PD-C cue per defender. On a wing death tagged `pd_craft`, battle also calls
+`pd_flak(by, toward)` at the firing ship. These cues do not decide any hits or damage.
 
 ## 12. Cost
 
@@ -234,8 +246,7 @@ func play_event(e: Dictionary) -> float:     # returns how long to wait before t
 		"death":
 			return fx.death(str(e["unit"]), str(e["cause"]))
 		"fled":
-			fx.jump_out(str(e["unit"]))
-			return 0.5
+			return maxf(0.0, fx.jump_out(str(e["unit"])) - fx.now)
 		"ability":
 			fx.ability(str(e["unit"]), str(e["ab"]))
 		"command":
@@ -262,12 +273,39 @@ pieces are re-cut from the damaged hull afterwards.
 |---|---|
 | 2 | sealed dent/concavity, radius 5% of L, depth 22% of radius |
 | 3 | sealed fissure crater, radius 6% of L, depth 35% of radius, raised slot lips over dark intact skin |
-| 4 | first open throat, radius 3.2% of L; stepped curled collar about 14% of L across, recess 17% of L, three structural cross members; a second break on medium hulls up |
+| 4 | open throat, radius 4.8% of L; stepped curled collar, recess 17% of L, three structural cross members; a second break on medium hulls up |
 
 `wound_kind` in faction_looks.json selects metal (0), living tissue (1), crystal
 (2), or Eclipse machine wounds (3). Living hulls use spores and ichor; crystal
 uses dust and vapour with no flame; Eclipse uses dead panels, violet circuits,
 slow rim arcs, coolant, dark smoke and violet plasma. Repair seals every break.
+
+**Wounds V2 (R416, issue 1741; on by default since Ryan's yes on Nov 24, Morning Pick Sheet item 5; `VS_WOUNDS_V2=0` or
+the setting `rendering/effects/wounds_v2` false turns it off and gives a plain neutral wound, since the old faction wound
+looks (Eclipse square grid, Glasswright sine web, Chorus magenta flesh, orange backfaces on non-steel factions) are
+retired; read by `fx/fx_wounds_flag.gd` `v2()`).** Each faction's `wound` profile in faction_looks.json (kind 0 Sunward to 5 Eclipse,
+rim_style, scorch_col, rim_metal, interior_lift, interior_accent, interior_pattern, interior_rough, soot_weight,
+wreck_soot) drives every wound shader. On an authored-interior hull a section opens a real cutout from stage 2 (0.026 L,
+0.038 L at stage 3, 0.052 L at stage 4; a second one at stage 3 and up on medium hulls), and a heavy hit (torpedo, lance,
+null lance, star, gauss exit, weight 3+) on a section under 80% HP opens one where it struck; at most 6 per ship and 2 per
+section, clear of turrets and bay doors (`fx_ship._clear_spot`). Every cutout goes through
+`fx_breach.validate_footprint` (8 rays at 0.85 R: shrink to 0.75 R and 0.55 R, slide toward the plating, else a small
+surface mark) and `place_hole` (faction rim, plate thickness `clamp(Dt * 0.14, 0.008 L, 0.24 R)`; a plate thinner than
+0.4 R chips with `thin_shear` instead of opening; `thickness` marches through stacked plating within 1.2 R to the first
+real cavity, so layered armour opens). Overlays skip faces turned more than about 70 degrees from the hit and
+sit in a tighter slab; the hull shader's cut skips walls at right angles to it. `fx_breach.dress` puts the faction's own
+3D dressing inside each mouth (beams and cables, bone ribs and tendons, crystal shards, obsidian truss and violet bus),
+`inside_lights` adds at most 2 soft lights per ship (8 in the battle, `BATTLE_HOLE_LIGHTS`) in `interior_accent`, and
+the built interior takes the shared `fx_shaders.INTERIOR` shader (`fx_hull.interior_material_v2`) once a mouth is open.
+That shader multiplies the faction pattern over the surface: a surface whose glTF material extras name an
+`interior_role` (Interior Kit V2) keeps its own colour and trim maps; an older one keeps only its texture's light and dark
+in the faction's `interior_lift`, and its own glow keeps only its brightness, in `interior_accent`
+(`fx_hull.interior_role`: wall, bone, core, glass, organ). Walls are held to the faction ceiling (`wound_of(...).wall_max`: 0.11, the Glasswrights 0.45, pale pearl glass; a 1743 `interior.wall_max` wins and must agree) and non-core glow to 0.25 by scaling
+the colour, never per channel; cores, rim heat, bus tips and fresh burns pass. `fx.wreck_interior(source, faction)`
+hands the same shader to the wreck pieces, settling into the wreck look over 4 s from the death. Over the caps the
+oldest cutouts stay open (`cap_holes`). `fx_breach.open_mouths(s)` lists a ship's open mouths ({c, n, R}, hull
+frame, after the caps) for vents and embers. With V2 on, prism, star and null lance hits leave `S_PRISM`, `S_STAR` and `S_NLANCE` marks.
+Proof: `fx/test/wounds_v2_check.gd`, look-bench rows `bench/look_moments_wounds_v2.json` (cameras 170 and 26).
 
 **Refinement (r5).** Coarse geometry (kit plates and big AI hull panels are a few large triangles) is split locally before a mark is cut: edges longer than the mark needs, near the mark, are split (conforming on both sides, every vertex attribute interpolated, so the vertex format and materials stay), so a hole or crater smaller than a plate is still cut and dented. The overlay skin covers every triangle that reaches into the mark, not only those whose centre does.
 
@@ -289,7 +327,7 @@ slow rim arcs, coolant, dark smoke and violet plasma. Repair seals every break.
 | ram | crumple | a deep fold of the plating at the bow or the struck side | scraped bare metal, no glow |
 | board | boarding pits | a shallow sealed cluster | char |
 
-Budget: at most 4 marks per hull section and 12 per ship (sections 0 eng, 1 mid, 2 prow). A repeat of the same mark close by (anywhere in the section for a torpedo crater or an ion burn) rebuilds the old one bigger and fresh (up to 1.6 times) instead of placing a twin; past the section budget the oldest shell crater or pockmark goes first, then the oldest mark. Repair retains bounded permanent scars. Fresh stage 1 renders up to 2 weapon marks, stage 2 up to 3, stages 3 and 4 up to 4. Only the stage 4 section entries can cut; section entries sit outside the weapon-mark budget.
+The ship stores up to 8 marks per hull section and 24 per ship (sections 0 eng, 1 mid, 2 prow). A repeat of the same mark close by (anywhere in the section for a torpedo crater or an ion burn) rebuilds the old one bigger and fresh (up to 1.6 times). Past the section budget the oldest light mark goes first, then the oldest mark. Repair retains bounded permanent scars. Stages 0 and 1 draw up to 2 weapon marks per section, stage 2 up to 3, and stages 3 and 4 up to 4, prioritizing heavy and newer marks. Repaired sections can draw the stored scars. Section entries sit outside the weapon-mark budget.
 
 Cost (cloud sandbox CPU, about three times slower than Ryan's PC; the PC numbers are in the gallery README once measured): a single mark rebuilds a 38k-triangle hull in 70 to 260 ms on a worker thread; the main thread only swaps in the meshes built there (a few ms). All rebuilds start from the hull's original arrays and keep its vertex format, so nothing compiles.
 
@@ -319,7 +357,13 @@ Cost (cloud sandbox CPU, about three times slower than Ryan's PC; the PC numbers
 
 ## 15. Faction looks as data
 
-Every faction colour and style the effects, hull fix and backdrops use comes from `res://fx/faction_looks.json` (read by `fx/faction_look.gd`; `FLOOK.of(faction)` returns the entry, `fx.faction_info(f)` the same). Fields: `weapon`, `shield` (null: no bubble), `engine`, `shield_style` (0 veil, 1 hex lattice, 2 patchy, 3 prismatic), `trail`, `shielded`, `engine_extra` (none, soot, spores, embers), `damage_glow` (fire inside hull damage), `hull_fix` (look.gd's rim and lift for dark hulls), `nebula` (the battle sky when this faction is the enemy), and two fields ready for the coming lore looks, both null today: `accent` (a second effect colour; when set, a corona glows round each engine core, for example the Deathless white-gold corona) and `shield_edge` (a colour or `"rainbow"` on the shield bubble's rim, for example the Ithar crystal). A repaint is an edit to the json; nothing in code names a faction's colour. The json ships in the export (`include_filter="*.json"`). Ids never change.
+The shared faction palette and styles live in `res://fx/faction_looks.json`. `FLOOK.of(faction)` and `fx.faction_info(faction)` return the entry. An unknown id warns once and falls back to Sunward. The palette includes `weapon`, `engine`, `shield` (null for factions without a bubble), `damage_glow` for fire and lit conduits inside damage, and optional `accent` for the engine corona and `shield_edge` for the rim. Sunward, Ashfall and Eclipse have engine accents. Sunward has a tinted shield rim and the Glasswrights have a rainbow rim. Eclipse has dedicated `weapon_core` and `weapon_sheath` fields.
+
+`rift_shape` is the shared contour for rifts, ability and command waves, and bay lips. These draw from the existing weapon or engine colors, not a duplicate palette.
+
+The table also supplies `shield_style` (0 veil, 1 hex lattice, 2 patchy, 3 prismatic), `shielded`, `trail`, `engine_extra` (none, soot, spores, embers), `hull_fix` for the rim and lift on dark hulls, `nebula` for the battle sky, faction death styles and `wound_kind` (0 metal, 1 living tissue, 2 crystal, 3 Eclipse machine).
+
+Code outside fx/ reads the effect colours through `FLOOK.engine(f)`, `FLOOK.weapon(f)` and `FLOOK.shield(f)`. The last returns the weapon colour for a faction without a bubble. `FLOOK.has(f)` checks for a known id. `render/test/faction_colour_source_check.gd` guards the shared source. The json ships in the export (`include_filter="*.json"`). Ids never change.
 
 ## 16. Effects at distance (F3, feel pass Nov 1)
 
@@ -336,7 +380,7 @@ Ryan's first playtest: "effects looked very weak, especially at a distance and f
 
 ### Round 2 (Nov 1, after Opus's read of round 1 and Ryan's 16:12 note on hollow wrecks)
 
-- **Per-effect sizes on screen.** `fx.spr(..., px)`, `fx.sprx(px, ...)`, `fx.stk(..., wpx, lpx)` and `fx.ring(..., px)` give one effect its own minimum size in pixels (1080 lines), on top of its kind's floor; a sprite or line grown to its own floor dims less (f^-0.5 and f^-0.3), so the moments that must land read as big bright bursts, not big faint ones. A ring's px is its final size: the floor grows with the ring, so a far shock ring still expands. (Sprites carry it in the seed's whole part, streaks in a4.zw, rings in a4.w.)
+- **Per-effect sizes on screen.** `fx.spr(..., px)`, `fx.sprx(px, ...)`, `fx.flight_streak(..., wpx, lpx)` and `fx.ring(..., px)` give one effect its own minimum size in pixels (1080 lines), on top of its kind's floor; a sprite or line grown to its own floor dims less (f^-0.5 and f^-0.3), so the moments that must land read as big bright bursts, not big faint ones. A ring's px is its final size: the floor grows with the ring, so a far shock ring still expands. (Sprites carry it in the seed's whole part, streaks in a4.zw, rings in a4.w.)
 - **Pops and the flash budget.** `fx.pop` (and every bright sprite) books a counted flash only when it is drawn at 6% of the screen height or more (`_flash_sized` now counts the pixel floor). Before, every pop booked one, so in a busy fight most hits, and a dying ship's cook-off, used up the 3 a second and drew as faint lifts, and the kill's own blast was refused. WCAG 2.3.1 counts flashes by area; the cap is unchanged for big ones and reduce flashing still turns every bright pop into a soft lift.
 - **Impacts by weight** (`HIT_PX` in fx_weapons.gd: 34, 46, 56 px for light, medium, heavy; plasma +6, at most 62): the hit flash, a hot core, longer sparks with their own length, glowing debris embers, the afterglow and hot spot at a size you can see, and a hull light at 7.9 (just under the 8 that counts) held 0.42 s, placed further off the plate so it lights a patch of the target's hull. Laser and prism hits flash in their own colour; prism hits throw spectral glints.
 - **Muzzles** (`MUZ_PX` 20, 26, 32 px; `_muzzle`): every gun shows a flash and a short light on the firing ship. Autocannon: a four-shot brass stutter with fat short tracers; laser turret: long hard faction-coloured bolts with a white core (4.6 by 30 px); flak: airbursts round the target with a pale burst ring; gauss: a white discharge, a fat shock ring and an instant bright wake, then a punch ring at the hit; prism: needles riding spectral glints.
@@ -375,9 +419,8 @@ Checks: the Forward+ `fx_inside_probe.gd` with `PROBE_BOX=1`; `destruction_steps
 - Homeworld 3's scar-to-breach grading now follows each section's own remaining hull. Low total ship HP no longer promotes healthy sections to damaged geometry. Weapon marks scale with that section's damage, regrade after later hits, and shrink or clear on repair. Repeat gauss hits retain their original entry frame when rebuilding the exit wound.
 - Breach throats are deeper, with opaque recessed backs, internal structure and a continuous lit torn rim. Persistent square chip sprites are replaced by a few soft embers; the plate ejecta use irregular solid shard meshes. Section shard and spark counts are reduced and the shared shard pool holds at most 768 particles on max quality, 384 otherwise.
 - Chorus wounds use wet green membranes, curved tissue strands, pulsing faction glow, ichor and spores. Their deaths rupture the skin 0.35 seconds in and spill real hull fragments and spores, with no metal fire, sparks or core flash. Whole hulks retain the independent cavity and scar meshes after the live ship is removed. Glasswright impact chips use the crystal shard tint and spectral light.
-- The lane shader's chevrons point and travel from shooter to target. Player torpedo lanes and enemy intent lanes share this shader and UV direction.
 - `board.show_blockers(hexes)` outlines the intermediate blockers returned by `api.line_blockers(shooter, target)`. Unreachable-hex tips use `api.entry_reason(id, q, r)`. These calls only explain existing rules. Set-piece hole cells now have solid props; planet, station and Hollow Sun exclusion rims show their exact rule footprints. The planet and station models are retained. Missing station assets and uncovered station edge cells get solid fallback docking hardware.
-- World bakes persist as RGBA PNGs under `user://world_bakes/v2/`. Keys include seed/settings, shader source and dimensions; parameter order does not cause rebakes. The memory cache holds 12 images. Cold starts draw a 512x256 sky and 256x128 planet first, then refine after three seconds in serialized GPU strips. Full-resolution cache hits load directly without the preview delay. GPU work stays on the render thread; no gameplay waits for a full-resolution bake.
+- World bakes persist as RGBA PNGs under `user://world_bakes/v3/`. Keys include seed/settings, shader source and dimensions; parameter order does not cause rebakes. The memory cache holds 24 images. Cold starts draw a 512x256 sky and 256x128 planet first, then refine after three seconds in serialized GPU strips. Full-resolution cache hits load directly without the preview delay. GPU work stays on the render thread; no gameplay waits for a full-resolution bake. Issue 1265: the disk folder is capped at 500 MB (`CACHE_CAP_BYTES`); after each save the least recently used maps go first (last use is kept in `used.json`, refreshed on every disk load), maps the running game holds and the map just saved never go, and `.tmp` files older than a day go; bakes in older version folders (v1, v2) are removed once per run. Checked by `world/test/bake_cache_cap_check.gd`.
 - After creating the ship views, call `world.use_ship_debris(views.values())`. It reads one loaded hull per faction, cuts four sealed chunks per hull on a worker, preserves UVs and source paint/PBR materials, adds scorch weathering, and installs up to four instances per debris hex. Geometry stays inside the old footprint. No GLB paths are required. Empty source lists retain the existing debris; battles without debris skip the cutting work. Worker shutdown is joined when the world leaves the tree.
 - `fx/test/playtest_batch1_check.gd` checks damage grading/repair, organic rupture and retained wounds, loaded stand-in hull cutting, disk cache invalidation/alpha, and both lane directions. `FB1_SHOTS=DIR` captures the four damage examples, lanes, hull chunks and organic rupture on a renderer. These are stand-in hulls, not full-build ship validation.
 - `world/test_blockers.gd` checks the real world/board builders over all 12 shapes, five terrain maps and two seeds. It checks solid geometry at blocking hexes, named entry reasons, and agreement between the blocker query and the sight predicate. Headless rock coverage reads the real submitted batch transforms because the dummy renderer does not retain MultiMesh buffers. No background dressing or exclusion-only outline can satisfy ordinary blocker coverage.
@@ -399,24 +442,56 @@ core/sheath flow mask, and a filled faceted chip. There are no downloaded sprite
 packs. Materials share the imported textures through `_mat`, including the
 attached engine batches; they do not allocate textures per shot.
 
-Streaks retain their existing pool and API. The mask has a bright compact head,
-a short irregular tail, and a soft halo. Spark heads follow drag and a gentle
-curved drift; the cooling history bends inside the quad. After the usual length
-floor, the shader measures the projected head-to-tail distance and shortens it
-with perspective-correct interpolation. The caps are **actual render-target
-pixels**, at cameras 170, 60 and 26, at 1080p or 4K, including `min_px = 0`:
+Build B (issue 2043) uses separate hot-core and tapered-sheath masks in the
+existing streak and sprite pools. The shooter palette normally tints the
+sheath, but plasma stays light blue from muzzle to impact (R46). Bombs have
+their own capsule mask. The shared muzzle kit keeps the approved gas on
+cartridge blasts and uses clean apertures for energy and crystal and a wet
+plume for bio. Bright muzzle and intercept cores still use the flash counter.
+Spark recipes stay separate (issue 2018).
 
-| Streak kind | Maximum projected head-to-tail length | Default quad width floor at 1080 |
+Star corona rays follow the original body after ignition and turn off on
+intercept. Rockets add a cold, short smoke layer over the nozzle wake with
+its own small pixel floor. A torpedo without its kit model uses the same
+tapered wake as a kit round.
+
+### Shared sparks (issue 2018)
+
+Use `fx.spark(p, t, life, faction, intensity, shutter, width, velocity, drag, wpx, lpx, role, tint)` for thrown
+sparks. `t` and `life` are effect seconds. `shutter` is how many seconds of motion the tapered tail can
+show, shortened as the spark cools. `p` and `velocity` are world-space. `width` uses the same `fx.unit`
+convention as the other primitives. `drag` defaults to zero and is in inverse seconds. Optional pixel
+floors describe the whole mask at 1080 lines, not the hot core. The optional `tint` is for an approved
+effect colour such as plasma's blue slag on metal. It does not bypass the Chorus no-spark rule.
+
+The shared shader draws one camera-facing HDR streak with a small hot head, fading to the faction
+tint. Its tail samples the same gravity-free, drag-only path as the head. There is no floor or bounce.
+Pixel floors and a projected length cap keep it legible at camera 170 without bloating close views.
+The per-hit recipe still sets the spawn point, cone and delay, and scales spark count, heft and life
+with hit size. Looping Eclipse drive sparks use the same packed attributes with a period and the
+existing nozzle power gates. They keep the original hull-local motion.
+
+The faction producing the spark owns its colour. For a hull hit pass the struck faction, and for a
+muzzle or airburst pass the firing faction. `SparkRole` defaults to `HULL` (`damage_glow`). The other
+roles use the matching death, shield, engine or weapon tint in `faction_looks.json`. Eclipse uses
+`damage_glow` except for its white-gold engine accent. The Glasswrights use their stored-light tint and a compact, faceted glint.
+Chorus tissue and bio splashes throw no metal sparks. A shield that holds still gives its ripple and local arcs, with no
+thrown spark spray. Shield breaks can throw sparks. No spark books a flash or spawns a light.
+
+`fx.stk` remains a compatibility wrapper. Its retired spark kinds route to `fx.spark`, and its other
+kinds route to `fx.flight_streak`. Use `fx.flight_streak` for new shot tracers and organic droplet trails. Those still use their
+own masks and timing. The projected-length caps use 1080-line pixels and scale with the render target,
+even with `min_px` set to zero.
+
+| Streak kind | Default maximum projected length at 1080 | Default quad width floor at 1080 |
 |---|---|---|
-| Spark, bio drop, molten drip, flame tongue | 16 px | 6 px |
+| Bio drop, flame tongue | 16 px | 6 px |
 | Shell and tracer | 22 px | 8 px |
 | Gauss and gauss flak | 26 px | 22 px (issue 800) |
 | Las and prism dart | 32 px | 7 px |
 
-These are geometry caps before post-process bloom. They do not cap a halo's
-threshold-dependent lit extent. Width floors are the whole textured quad,
-not a claim that every pixel of it is bright. The absolute length cap is
-independent of `fx_px`; widths still grow with the render scale and world size.
+The geometry caps apply before bloom. `fx/test/shared_spark_check.gd` checks the live pool's faction
+colours, shield behaviour, and guards against reintroducing low-res spark sprites.
 
 Both gauss emitters use `_gauss_wake`. Its tracer lasts `(2 - 0.001) / 60`
 seconds: two drawn samples on the 60 Hz clock, with the small epsilon preventing
@@ -455,16 +530,15 @@ beam endpoints have a muzzle/contact flare and a separate 0.30 s quiet cooling
 glow. The real impact still owns the wound, flash and thrown matter. The curved
 moving-engine history also has a resolved centre, soft sheath and end fades.
 
-Prism sprite kind 16 is now a small filled lit facet rather than a four-armed
-cross. This intentionally covers every existing kind-16 caller: shield chips,
-prism flight, muzzle and impact glints. No shield recipe or shard count changes.
+Prism sprite kind 16 is a small filled lit facet rather than a four-armed
+cross. Shield chips and impact glints still use it. Build B's prism flight
+and muzzle use their own masks. No shield recipe or shard count changes.
 
 Rockets and torpedoes retain the real closed casings, fins and sampled baked
 exhaust. Their motor has a 12 px quad floor with distinct core and halo, existing
-pulse motion, a short rise off the rail and a fade before impact. Parked lane
-torpedoes keep their running motor. The smoke history still cools separately.
+pulse motion, a short rise off the rail and a fade before impact. The smoke history still cools separately.
 Bay flashes, interceptions and all eight shared-helper regression rows are
-included in the capture adapter. Lane chevrons remain tactical indicators.
+included in the capture adapter.
 
 Attack-run craft and live squadron wings use their real stern history with
 the same textured core and sheath. The luminous centreline ends within 24
@@ -504,7 +578,7 @@ recipes. Other beams keep `RIBBON`. This separation lets the violet-black
 sheath obscure the sky without changing another faction's beam blending.
 The full arc quad is at least 80 actual framebuffer pixels wide at cameras
 170 and 60, including room for forks. The dark trunk extends 10 to 15 pixels
-either side of its centre. Its green core has analytic FWHM 5.5 pixels,
+either side of its centre. Its deep violet core has analytic FWHM 5.5 pixels,
 with a separate 10.5 pixel FWHM packet profile; the
 white centre has FWHM 1 pixel. These describe shader profiles before bloom,
 not measurements of the final tone-mapped picture.
@@ -513,12 +587,12 @@ Three energy packets travel from shooter to target along the held jagged
 channel. A separate slower mask moves inside the sheath. Alternating attached
 forks grow and die on staggered clocks; reduce flashing slows those clocks and
 softens the arc's rise. The real emitter charges before firing. The contact
-flare is larger than the emitter flare, and both ends cool in green over
+flare is larger than the emitter flare, and both ends cool in deep violet over
 0.45 seconds. Hit times, damage, weapon ids and hull attachment stay on their
 existing public paths.
 
 `faction_looks.json` owns two weapon-only Eclipse colours: `weapon_core` and
-`weapon_sheath`. The Doom and null cannon recipes use the green core; the two
+`weapon_sheath`. The Doom and null cannon recipes use the core colour (deep violet since Nov 21 2026, issue 1503; it was green); the two
 alpha materials take their dark sheath from the same data. Existing ship,
 engine, shield and backdrop colours retain their separate fields.
 
@@ -570,7 +644,7 @@ are Doom, gauss, gauss flak and the gauss exit.
 This section supersedes section 18's smooth arc profiles and kind-5 two-frame,
 26 px limit. Other streak caps and every other beam shader remain unchanged.
 
-Doom keeps the weapon_core green and weapon_sheath violet-black fields. Its
+Doom keeps its own weapon_core (deep violet since Nov 21 2026, issue 1503; it was green) and weapon_sheath violet-black fields. Its
 96-segment channel carries three thin, independently twisting hot filaments.
 Only a filament's central subpixel profile is white. Two advected noise scales
 and the existing flow mask swell and pinch the body, erode its silhouette and
@@ -587,15 +661,15 @@ streak tapers from the muzzle and fades over 0.52 s after impact. A faint ionise
 wake persists to 0.70 s. The head fades at contact, so the lingering trace never
 becomes another slug. Gauss flak uses the same route with its existing 0.02 s
 flight, preserving its burst timing. The existing
-faction weapon field supplies violet-white; Doom alone uses weapon_core green.
+faction weapon field supplies violet-white; Doom alone uses weapon_core deep violet.
 The sharp muzzle flash, displaced-gas ring and hull impact spark burst remain.
 Widths use the game's 1080-line pixel convention, so they scale with resolution;
 the tracer's length follows the shot, with no short screen-space length cap.
 
 Stopped shield hits never call a gas atlas, vent or gas-cloud emitter, including
 the former baked flash body. They use faction-coloured energy light, brief
-electrical branches and spark scatter. The existing ripple, shield pattern and
-break look remain owned by issue 372. Hull hits retain their smoke. Flash-area
+electrical branches. Issue 2018 limits thrown sparks to shield breaks. The existing ripple,
+shield pattern and break look remain owned by issue 372. Hull hits retain their smoke. Flash-area
 booking and the reduce-flashing fallback are preserved by `_shield_crackle`.
 
 Proof tools live in docs/shots/look_bench/kit: capture_round3.py renders all 46

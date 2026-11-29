@@ -36,11 +36,11 @@ func _shot(name: String) -> void:
 		print("built ", name, " (", C.page.get("kind"), ")"); return
 	await RenderingServer.frame_post_draw
 	var img = root.get_texture().get_image()
-	preload("res://tools/picture_provenance.gd").save_png(img, dir.path_join(name + ".png")); print("shot ", name)
+	preload("res://tools/picture_provenance.gd").save_png(img, dir.path_join(name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage()); print("shot ", name)
 
 func _run() -> void:
 	await _frames(4)
-	BattleAPI.JSM.rnd_seed(4242)
+	C.rng.rnd_seed(4242)
 	var M = C.META
 	M["renown"] = 100; M["admirals"] = {"vex": true}; M["unlocked"] = {"chest1": true}
 	if C.has_method("set_playtest_all"):   # Ryan's Nov 1 playtest switch: first with it on (the game's default), then off for the progression shots

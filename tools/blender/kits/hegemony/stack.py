@@ -135,6 +135,8 @@ LAYERS = dict(
     band_seam=3.0, band_dark=.96, band_ao=.35, band_grime=.40,
     cavity_pow=1.6, wear_lo=.26, wear_hi=.52,
     scuff=.24, scuff_size=.050,                                           # hegemony.md 1: machining and handling marks
+    colour_grain=.15, colour_grain_scale=180.0,                           # issue 1413: fine paint tone, kept modest (Board)
+    parts_patchwork=1.0, parts_grid='small', panel_seam=1.0, seam_roughness=.35,         # issue 1413 round 4: big flat fittings carry the small plate grid
     rivets=0, rivet_pitch=.016, rivet_band=(.0012, .0040),               # hegemony.md 1: flush fasteners, no rivet lines
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # never rust (every zone's rust is 0)
@@ -150,8 +152,8 @@ LAYERS = dict(
 LEGACY_FINISH_ZONE = 'hgrey'  # Existing A4 atlas supplies its own paint colours and seams.
 LEGACY_ALBEDO_BLEND = .45     # A4 already has painted shadows. Keep the second pass light enough for adjacent fittings.
 _Z = dict(
-    hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.30, metal=.48, wear=1.05, grid='big', grid_seam=.35),
-    hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.34, metal=.48, wear=1.05, grid='small', grid_seam=.35),
+    hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.30, metal=.48, wear=1.05, grid='big', grid_seam=1.0),   # issue 1413 round 3: .35 to .70, the plating seams read (Ryan, Nov 21: no clay)
+    hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.48, metal=.48, wear=1.05, grid='small', grid_seam=1.0),
     hgrey2=dict(rust=0, grime=.52, patchwork=1.0, rough=.54, metal=.30, wear=.30, grid='small', grid_seam=.60),
     htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.25, metal=.62, wear=1.32, grid=None, handling_wear=.45),
     hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.72, wear=1.23, handling_wear=.65),
@@ -280,13 +282,18 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         return cid.outputs[0], seam
 
     kind = z.get('grid', 'small')
+    if kind is not None and any(m.node_tree == nt and m.name.endswith('_P') for m in bpy.data.materials):
+        kind = L.get('parts_grid', kind)   # issue 1413 round 4: fittings are small, so their plates are the small module
     seam = None
     panels = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_authored_panels').outputs['Fac']
     unplated = math_(nt, 'SUBTRACT', 1, panels)
     if kind is not None:
         size = L['patch_big'] if kind == 'big' else L['patch_small']
         _, gseam = grid(size, 11.0 if kind == 'big' else 37.0)
-        seam = math_(nt, 'MULTIPLY', gseam, math_(nt, 'MULTIPLY', unplated, z.get('grid_seam', 1.0)))
+        # issue 1413 round 4 (Ryan, Nov 21: "so they don't look like clay"): the authored panel slabs carry the same straight
+        # grid's seams (panel_seam of the plating's strength), so a slab bigger than one module reads as plates (R243's order)
+        cover = math_(nt, 'ADD', unplated, math_(nt, 'MULTIPLY', panels, L.get('panel_seam', 0.0)))
+        seam = math_(nt, 'MULTIPLY', gseam, math_(nt, 'MULTIPLY', cover, z.get('grid_seam', 1.0)))
         island = c.geo.outputs['Random Per Island']
         shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), L['plate_tone_range'])
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', shade, panels)))
@@ -495,9 +502,42 @@ def emissive_audit(job_dir, cell):
 # tint per room so a broken ship's spaces are not all one; the core and the blue emergency strips keep their light, in blue.
 INSIDE_BASE = lin(CONCEPT['liner'][1])
 INSIDE_TINT = .18
+# Interior Kit V2 (issue 1743, R416 Layer 3) under R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 3):
+# cool brushed clinical steel-slate, cleaner, cooler and a little lighter than Sunward and the Hullbreakers, never chalk-white
+# clay (the 0.175 matte corridors are retired); crisp cold-blue emergency strips carry the sterile look (factions.md,
+# Directorate: racks of identical equipment, blue emergency light; never rust, never warm light). Each zone takes its role's
+# colour here, inside the shared budgets of tools/blender/kits/shared/interior_trim.py; the values match the 1741 breach
+# interior (faction_looks.json wound).
+FAC_KEY = 'hegemony'
+INSIDE_ROLES = None      # from godot/fx/faction_looks.json "interior" (one table for Blender and the game), on first use
+_TRIMS = None
 
 
-def inside_material(room):
+def inside_trims():
+    global _TRIMS, INSIDE_ROLES
+    import interior_trim
+    if INSIDE_ROLES is None:
+        INSIDE_ROLES = interior_trim.roles_for(FAC_KEY, {})
+    if _TRIMS is None:
+        _TRIMS = dict(main=dict(style='panels', seed=1744, panel=8, split=0.0, var=0.10, grime=0.10, grille=0.25, conduit_rows=2, metal=0.45,
+                    rough=(0.3, 0.5), relief=5.0, tones=((1.0, 1.0, 1.0), (0.93, 0.95, 0.98)),
+                    strip=dict(rgb=tuple(min(1.0, c) for c in engine_rgb()), every=3, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
+    return _TRIMS
+
+
+def CORE_LIGHT():
+    import interior_trim
+    t = interior_trim.faction_interior(FAC_KEY)
+    return (tuple(t.get('core_rgb') or tuple(engine_rgb())), t['core_strength'])
+
+
+def inside_material(room, trim=False):
+    """trim: the insides carry the Interior Kit V2 UVs, so the zone takes its role's colour and trim from INSIDE_ROLES (R420; the
+    kit's zone colour and light are never read, only the core keeps its light)"""
+    if trim:
+        import interior_trim
+        trims = inside_trims()
+        return interior_trim.role_material(f'ps_inside_{room}', FAC_KEY, room, INSIDE_ROLES, trims, core=CORE_LIGHT())
     src = bpy.data.materials.get(room); m = bpy.data.materials.new(f'ps_inside_{room}'); m.use_nodes = True
     b = m.node_tree.nodes['Principled BSDF']; rgb = (1, 1, 1)
     if src is not None and src.use_nodes and src.node_tree.nodes.get('Principled BSDF'):

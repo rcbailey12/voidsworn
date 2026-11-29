@@ -35,7 +35,9 @@ const REGION_NEBULA_LANDMARK_SPREAD := 5.0
 const CAM_DIR := Vector3(0.0, 0.79, 0.62)
 const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop (above it, toward the camera)
 
-const GS = preload("res://ui/theme/glass_shell.gd")   # Lime Tactical pieces for the map words (issue #344)
+const GS = preload("res://ui/theme/glass_shell.gd")
+const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1448: the map's clicks use the same ui cues as the buttons   # Lime Tactical pieces for the map words (issue #344)
+const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
 const BACKDROP_K := 0.5       # the backdrop's strength in the Briefing build ("dimmed about half")
@@ -62,7 +64,10 @@ var overlay: Control
 var card: PanelContainer      # the hover tip: the only box on the map
 var card_box: VBoxContainer
 var quality := "high"         # "high" or "low" (ui.map_quality)
-var backdrop := false         # true: drawn behind another page (no labels, no hover, no input)
+var backdrop := false:        # true: drawn behind another page (no labels, no hover, no input)
+	set(value):
+		backdrop = value
+		if value: _drag = false
 var _sig := ""
 var _nodes := {}              # id -> {n, pos, obj, ring, rmat, mats, top, rival, theta, r}
 var _lanes := {}              # "a>b" -> {a, b, mi, mat, hazard}
@@ -85,6 +90,9 @@ var _flight_rotation := Quaternion.IDENTITY
 var _flight_heights := Vector2.ZERO
 var _arrival_tween: Tween
 var _engine_mounts: Array[Vector3] = []
+var _token_ships: Array[Node3D] = []
+var _token_glow: MeshInstance3D
+var _token_light: OmniLight3D
 var _wake_samples: Array = []
 var _wake_mesh: ImmediateMesh
 var _wake_node: MeshInstance3D
@@ -98,9 +106,17 @@ var _pan := Vector3.ZERO         # the player's pan on the chart plane (eased to
 var _pan_t := Vector3.ZERO
 var _drag := false
 var _drag_at := Vector2.ZERO
+var _pointer_offset := Vector2.ZERO
 var _arrive_t := 0.0
 var _last_pos = null
-var loading := false
+var loading := false:
+	set(v):
+		loading = v
+		if v: _drag = false
+		# A Jump pressed under the loading cover runs once the cover clears (issue 1448).
+		if not v and _queued_jump: _run_queued_jump.call_deferred()
+var _queued_jump := false   # a Jump pressed during loading; it jumps to the confirmed pick when loading clears (a new pick cancels it)
+var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
 
@@ -110,6 +126,11 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	vpc = SubViewportContainer.new(); vpc.stretch = true; vpc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); vpc.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(vpc)
 	vp = SubViewport.new(); vp.own_world_3d = true; vpc.add_child(vp)
+	# issue 1437: the player's Render scale (main.gd _apply_display) covers this full-screen view too
+	vp.add_to_group("player_3d_viewport")
+	var rs := float(Engine.get_meta("render_scale", 1.0))
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if rs >= 1.0 else Viewport.SCALING_3D_MODE_FSR
+	vp.scaling_3d_scale = rs
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR; env.background_color = Color(0.004, 0.006, 0.012)
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES; env.tonemap_exposure = 1.0; env.tonemap_white = 6.0
@@ -158,6 +179,7 @@ func _entry_pos() -> Vector3:
 # ---------------- building the sector ----------------
 func sync() -> void:
 	sheet_veil.visible = not backdrop
+	if _controls_covered(): _drag = false
 	var C = _C()
 	if C == null or C.RUN == null: return
 	if intel == null or intel.C != C: intel = Intel.new(C)
@@ -199,7 +221,10 @@ func _cancel_sector_load(cover: CanvasLayer) -> bool:
 	var C = _C()
 	if C != null and C.RUN != null: return false
 	cover.queue_free()
+	var had_jump := _queued_jump
+	_queued_jump = false; _queued_id = ""
 	loading = false
+	if had_jump: _reset_jump_label()
 	_sig = ""
 	return true
 
@@ -215,11 +240,11 @@ func _hull(fac: String, cls: String, length: float, code: String = "") -> Node3D
 	var sv = SV.new()
 	var u = {"fac": fac, "cls": cls, "facing": 0, "tpl": "", "id": "map"}
 	if code != "": u["code"] = code
+	sv.campaign_map = true
 	sv.setup(u, Vector3.ZERO, false)
 	var wrap = Node3D.new(); wrap.add_child(sv)
 	if sv.ring != null: sv.ring.visible = false
 	var k = length / max(0.1, float(sv.L)); wrap.scale = Vector3.ONE * k
-	sv.set_process(false)
 	return wrap
 # A wreck from A4's real death pieces (gen/wreck/<CODE>_wreck.scn, G2's asset build): the chunks of the ship drifted
 # apart and turned, smouldering at the torn edges. null when the build has no wreck pieces (the cloud sandbox).
@@ -397,7 +422,7 @@ func _build_region() -> void:
 			props.hollow_asteroid(landmark)
 			for i in 14:
 				var field = Node3D.new(); region_scenery.add_child(field); field.position = _region_point(float(i) / 13.0, 1.0 if i % 3 != 0 else -1.0, 14)
-				props.region_rocks(field, 22 if quality != "low" else 8, 3.5 if i % 3 == 0 else 2.0)
+				props.region_rocks(field, 22 if quality != "low" else 8, 3.5 if i % 3 == 0 else 2.0, i)
 				if i in [2, 6, 10]: props.mining_rig(field, 1.1)
 		"deep":
 			landmark.visible = false
@@ -525,7 +550,7 @@ func _torus(r0: float, r1: float) -> TorusMesh:
 # white: lime drawn as lime comes out a pale yellow, and no longer matches the lime of the marker and the button. This
 # finds the colour to draw so that the screen shows the colour asked for, as near as the tone map can reach, and never
 # brighter than 1.0 in any channel (so a route cannot bloom). One search per colour, then cached.
-static var _shown_cache := {}
+static var _shown_cache := {}   # not GPU: colour values
 static func _lin(v: float) -> float: return v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4)
 static func _srgb(v: float) -> float:
 	v = clampf(v, 0.0, 1.0)
@@ -565,7 +590,7 @@ func for_screen(want: Color) -> Color:
 	return Color(out, want.a)
 # A pale line: the sage at a share of its strength as the eye reads it on the dark chart. The line blends in linear light,
 # where an alpha of 0.2 shows as about half strength (the first PC capture did), so the alpha is found from the tone map.
-static var _pale_cache := {}
+static var _pale_cache := {}   # not GPU: alpha values
 func pale(share: float) -> Color:
 	var base = for_screen(Color(GS.BONE, 1.0))
 	if _pale_cache.has(share): return Color(base, _pale_cache[share])
@@ -630,6 +655,7 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	var C = _C(); var t = Node3D.new(); var L = System.look(C.RUN["fac"])
 	_wake_samples.clear()
 	_engine_mounts.clear()
+	_token_ships.clear()
 	var fs = C.flagshipOf()
 	var h = null
 	if fs != null: h = _hull(C.RUN["fac"], str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
@@ -650,16 +676,30 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
 			_add_engine_mounts(e)
-	sys.glow(t, L["light"], 3.6, stern, 2.0, 0.6)
-	var l = OmniLight3D.new(); l.light_color = L["light"]; l.light_energy = 2.4; l.omni_range = 9.0; l.position = stern; t.add_child(l)
+	_token_glow = sys.glow(t, L["light"], 3.6, stern, 2.0, 0.6)
+	_token_light = OmniLight3D.new()
+	_token_light.light_color = L["light"]; _token_light.omni_range = 9.0; _token_light.position = stern
+	t.add_child(_token_light)
+	_set_token_drive(0.0)
 	return t
 
 func _add_engine_mounts(h: Node3D) -> void:
 	# _hull wraps the ship view at map scale. Read its actual engine sprites
 	# through both transforms, including the escort's formation offset.
 	var sv = h.get_child(0)
+	_token_ships.append(sv)
 	for engine in sv.engines:
 		_engine_mounts.append(h.transform * sv.transform * engine.position)
+
+func _set_token_drive(burn: float) -> void:
+	for ship in _token_ships:
+		ship.set_fallback_drive(burn)
+	# The shared nozzle sprites supply the pilot glow. The broad light is for flight.
+	if _token_glow != null:
+		_token_glow.visible = burn > 0.0
+		_token_glow.material_override.set_shader_parameter("gain", 0.6 * burn)
+	if _token_light != null:
+		_token_light.light_energy = 2.4 * burn
 
 func _engine_positions() -> Array:
 	var positions: Array = []
@@ -702,7 +742,7 @@ func _refresh() -> void:
 		# your stop and the next jumps keep full models; stops further on are smaller and darker; behind you or cut off, dimmer still
 		_set_tier(d, 0 if (current or av.has(id)) else (2 if (done or bypassed) else 1))
 		if not done: _danger[id] = intel.danger(n)
-		d["nem"] = not done and n["type"] in ["battle", "elite"] and View.nem_node_is(C, n)
+		d["nem"] = not done and View.nem_node_is(C, n)   # issue 1175: rest and event stops in column 4 too
 		if not done or current: _kb_order.append(id)
 	_kb_order.sort_custom(func(a, b):
 		var na = _nodes[a]["n"]; var nb = _nodes[b]["n"]
@@ -780,7 +820,9 @@ func _route_lanes() -> Dictionary:   # the lanes of the safest way on through th
 # The routes: lime and solid to a next jump (the one line you can fly now), one thin pale line for every other route, fainter
 # when it is cut off. Routes behind the fleet are hidden. Two channels, colour and width (ui_spec.md 5.2). No blue routes.
 func _paint_lanes() -> void:
-	var C = _C(); var R = C.RUN; var av = _avail(); var lit = _route_lanes(); var kk = float(ui.k) if ui != null and ui.get("k") != null else 1.0
+	var C = _C()
+	if C == null or C.RUN == null: return
+	var R = C.RUN; var av = _avail(); var lit = _route_lanes(); var kk = float(ui.k) if ui != null and ui.get("k") != null else 1.0
 	var current_col = int(_nodes[R["pos"]]["n"]["col"]) if R.get("pos") != null and _nodes.has(R["pos"]) else -1
 	for k in _lanes:
 		var L = _lanes[k]
@@ -818,11 +860,22 @@ func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where t
 	tw.tween_property(self, "_cam_zoom", 1.0, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
 	tw.parallel().tween_property(self, "_cam_focus", Vector3.ZERO, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
 
+# issue 1437 (Astra W1): the host hides its whole UI for a battle, which leaves this Control's own `visible` true, so
+# the map kept flying, drifting, blinking and patrolling behind combat. Its SubViewport already stops drawing then.
+func map_live() -> bool:
+	return is_visible_in_tree() and _C() != null and _C().RUN != null and root3 != null
+
 func _process(delta: float) -> void:
-	if not visible or _C() == null or _C().RUN == null or root3 == null: return
+	var live := map_live()
+	# the arrival camera move is a tween, which runs on its own: hold it while the map is hidden and go on from there
+	if _arrival_tween != null and _arrival_tween.is_valid():
+		if live and not _arrival_tween.is_running(): _arrival_tween.play()
+		elif not live and _arrival_tween.is_running(): _arrival_tween.pause()
+	if live: _live_frame(delta)
+
+
+func _live_frame(delta: float) -> void:   # everything the map animates, only while it shows
 	_t += delta
-	var mp = get_local_mouse_position() / size.max(Vector2.ONE) - Vector2(0.5, 0.5)
-	mp = mp.clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
 	# the frame is fitted again when the fleet leaves the sector's edge (the waiting fleet no longer has to be in it)
 	var fr = _free_rect(); var fk0 = str(size) + "|" + _sig + "|" + str(fr.position.round()) + str(fr.size.round()); var fk = fk0 + "|" + str(_C().RUN.get("pos") == null)
 	if fk != _fit_key:
@@ -840,7 +893,7 @@ func _process(delta: float) -> void:
 	var drift = Vector3(sin(_t * 0.05) * 1.0, sin(_t * 0.037) * 0.4, cos(_t * 0.043) * 0.7)   # small: the fitted frame must hold
 	var base_t = _fit_target_now + _pan
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
-	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(mp.x * 1.4, -mp.y * 0.9, 0) * _uz
+	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
 	cam.look_at(target, Vector3.UP)
 	if _debris != null: _debris.rotate_y(delta * 0.012)
 	for sp in _spinners:
@@ -929,6 +982,9 @@ func _fit(fr: Rect2) -> void:
 # campaign map exception to ui_style.md 3). Current and next stops keep their captions. Every other stop has a type glyph;
 # a Nemesis meeting adds its red diamond above it. The tip card shows on hover or keyboard focus (_update_card).
 func _draw_overlay() -> void:
+	_caption_hits.clear()
+	_icon_hits.clear()
+	_body_hits.clear()
 	var C = _C()
 	if C == null or C.RUN == null or root3 == null or cam.position.length_squared() < 1.0: return
 	var av = _avail(); var s: float = ui.k; var pos = C.RUN.get("pos")
@@ -949,10 +1005,12 @@ func _draw_overlay() -> void:
 				GS.stop_icon(overlay, tp, str(d["n"]["type"]), icon_scale, GS.STOP_ICON_FADED if faded else 1.0)
 				var icon_box = Rect2(tp - Vector2.ONE * 12.0 * icon_scale, Vector2.ONE * 24.0 * icon_scale)
 				taken.append(icon_box); _words.append(icon_box)
+				_icon_hits[id] = icon_box
 			if d["nem"]: GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
-	var bodies = _nodes.keys()   # larger enemy groups also keep captions off models farther on
-	for id in bodies:
-		if _nodes.has(id) and not cam.is_position_behind(_nodes[id]["pos"]): taken.append(_body_rect(id, s))
+	for id in _nodes:   # larger enemy groups also keep captions off models farther on
+		if cam.is_position_behind(_nodes[id]["pos"]): continue
+		_body_hits[id] = _body_rect(id, s)
+		taken.append(_body_hits[id])
 	# where your fleet is
 	var f18: Font = GS.sheet_medium(); var f14: Font = GS.sheet_body()
 	if not _flying:
@@ -989,7 +1047,7 @@ func _draw_overlay() -> void:
 		var nm = View.stop_name(C, _nodes[id]["n"])
 		var tw = f20.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var cw = m + gp + tw
-		var body = _body_rect(id, s)
+		var body: Rect2 = _body_hits[id]
 		var cy = body.get_center().y - m * 0.5
 		# beside the model first (as the mockup sets a name beside its marker), then under it, over it, and the four corners
 		var cands = [Vector2(body.end.x + 8.0 * s, cy), Vector2(body.position.x - 8.0 * s - cw, cy),
@@ -1016,6 +1074,7 @@ func _draw_overlay() -> void:
 			at.x = maxf(left, sun_rect.position.x - cw - 12.0 * s)
 			if Rect2(at, Vector2(cw, m)).intersects(sun_rect): at.y = sun_rect.end.y + 12.0 * s
 		taken.append(Rect2(at, Vector2(cw, m))); _words.append(taken.back())
+		_caption_hits[id] = taken.back()
 		var num = int(ui.route_num(id)) if ui.has_method("route_num") else i + 1   # the same number as its row
 		GS.marker(overlay, at + Vector2(m, m) * 0.5, s, str(num if num > 0 else i + 1), ui.font_num_b, id == str(ui.picked))
 		GS.halo_text(overlay, f20, Vector2(at.x + m + gp, at.y + m * 0.5 + (f20.get_ascent(fs) - f20.get_descent(fs)) * 0.5), nm, fs, GS.TEXT, s)
@@ -1023,9 +1082,11 @@ func _draw_overlay() -> void:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = f14.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * s)).x
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
-	if has_focus() and _hot_by_key and _hot != "" and _nodes.has(_hot) and not _flying:   # keyboard focus: the sage ring (ui_spec.md 6)
-		var br = _body_rect(_hot, s).grow(3.0 * s)
-		overlay.draw_rect(br, GS.TEXT, false, max(2.0, 2.0 * s))
+	if not _flying and not _controls_covered() and _body_hits.has(_hot):
+		var body: Rect2 = _body_hits[_hot]
+		var color := GS.TEXT if _hot_by_key else GS.MAP_EMBER
+		if body.position.x >= left and (has_focus() if _hot_by_key else av.has(_hot)):
+			overlay.draw_rect(body.grow(3.0 * s), color, false, max(2.0, 2.0 * s))
 
 func _sun_rect() -> Rect2:
 	var r = SUN_R * float(sys.approach["sun_scale"]) * float(sys.approach["disc_outer"])
@@ -1048,6 +1109,22 @@ func _body_rect(id: String, s: float) -> Rect2:
 	var y0 = min(top.y, c.y - rx * 0.6); var y1 = max(bot.y + 10.0 * s, c.y + rx * 0.6)
 	return Rect2(c.x - rx, y0, rx * 2.0, y1 - y0)
 func _node_at(sp: Vector2) -> String:
+	if sp.x < _sheet_edge(): return ""
+	# Captions are painted over icons and models. Prefer the last-painted label when labels overlap.
+	for spots in [_caption_hits, _icon_hits]:
+		var ids: Array = spots.keys()
+		ids.reverse()
+		for id in ids:
+			if spots[id].has_point(sp): return id
+	var body := ""
+	var body_distance := INF
+	for id in _body_hits:
+		if not _body_hits[id].has_point(sp): continue
+		var distance := sp.distance_squared_to(_body_hits[id].get_center())
+		if distance < body_distance:
+			body = id
+			body_distance = distance
+	if body != "": return body
 	var best = ""; var bd = 1e9
 	for id in _nodes:
 		var d = _nodes[id]
@@ -1062,13 +1139,18 @@ func _node_at(sp: Vector2) -> String:
 var _card_key := ""
 var _hot_by_key := false
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
-# The tip card: the one box on the map. It shows for a stop that is not your stop or a next jump (the route list already says
-# everything about those), on hover or when the arrow keys reach it: the name, what it is and against whom, the danger as
+var _caption_hits := {}
+var _icon_hits := {}
+var _body_hits := {}
+# The tip card previews an unpicked stop on hover, or a distant stop when the arrow keys reach it:
+# the name, what it is and against whom, the danger as
 # four pips and a word (or the stop's one-line note), a modifier or an unusual board, the reward, the Nemesis line in red
 # where true, and the safest and the richest way on from it to the flagship (the old hover card's route planner).
 func _update_card() -> void:
 	var C = _C()
-	if _hot == "" or _flying or not _nodes.has(_hot) or _avail().has(_hot) or C.RUN.get("pos") == _hot or C.modal_d != null:
+	if _hot == "" or _flying or not _nodes.has(_hot) or _controls_covered() or C.RUN.get("pos") == _hot:
+		card.visible = false; return
+	if _avail().has(_hot) and (_hot_by_key or _hot == str(ui.picked)):
 		card.visible = false; return
 	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger
@@ -1100,7 +1182,7 @@ func _fill_card(n: Dictionary) -> void:
 	var dg: Dictionary = _danger.get(str(n["id"]), {})
 	if S["fight"] and not done and not dg.is_empty():
 		var h = HBoxContainer.new(); h.add_theme_constant_override("separation", ui.px(8)); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.add_child(GS.pips(ui.k, float(dg["level"]))); h.add_child(ui.tl(str(dg["band"]), 17, 24, GS.TEXT)); card_box.add_child(h)
+		h.add_child(GS.pips(ui.k, float(dg["level"]))); h.add_child(ui.tl("%s (estimate)" % dg["band"], 17, 24, GS.TEXT)); card_box.add_child(h)
 	var extra: Array = []
 	if S["mod"] != "": extra.append(S["mod"])
 	if S["shape"] != "": extra.append(S["shape"] + " board")
@@ -1125,19 +1207,31 @@ func _fill_card(n: Dictionary) -> void:
 			add.call(t, GS.TEXT2)
 			if fc["hurt"] and not st["repair_before_boss"]: add.call("Your fleet is hurt and this way has no repair stop before the flagship.", GS.TEXT2)
 
-# ---------------- input: hover and click pick a route, a double click or Enter flies it; zoom and pan; keys ----------------
+# ---------------- input: hover previews a stop, click picks a route, double-click or Enter and Space fly it ----------------
 func _set_hot(h: String) -> void:
 	if h == _hot: return
 	_hot = h
 	var next = h != "" and _avail().has(h)
 	_routes = intel.routes_through(h) if (h != "" and intel != null and not next) else []
 	_paint_lanes()
-	if next and ui != null and ui.has_method("pick_route"): ui.pick_route(h)   # pointing at a next jump picks its row
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if next else Control.CURSOR_ARROW
+
+func clear_keyboard_preview() -> void:
+	if not _hot_by_key: return
+	_hot_by_key = false
+	_set_hot("")
+
+func _sheet_edge() -> float:
+	return float(ui.px(COL_W))
+
+func _controls_covered() -> bool:
+	var C = _C()
+	return C == null or C.modal_d != null or ui.get("_overlay") not in [null, ""] or ModalFocus.covered(self)
+
 const ZOOM_MIN := 0.38
 const ZOOM_MAX := 1.2
 func _pan_keyboard(delta: float) -> void:
-	if not is_visible_in_tree() or loading or _flying or backdrop or _C().modal_d != null: return
+	if not is_visible_in_tree() or loading or _flying or backdrop or _controls_covered(): return
 	# Arrow keys still choose routes. WASD pans even while a side-panel button has focus.
 	var p := CamRig.keyboard_pan(get_viewport(), false)
 	if p != Vector2.ZERO: pan_by(Vector3(p.x, 0, -p.y) * delta * 45.0 * _uz_t)
@@ -1156,8 +1250,13 @@ func _clamp_pan() -> void:
 	if _pan_t.length() > lim: _pan_t = _pan_t.normalized() * lim
 	if _uz_t >= 0.999: _pan_t = _pan_t.limit_length(_outer_radius() * 0.5)
 func _gui_input(e: InputEvent) -> void:
-	if loading or _flying or backdrop: return
+	if loading or _flying or backdrop or _controls_covered(): return
+	if e is InputEventMouse and e.position.x < _sheet_edge():
+		_drag = false
+		if not _hot_by_key: _set_hot("")
+		return
 	if e is InputEventMouseMotion:
+		_pointer_offset = (e.position / size.max(Vector2.ONE) - Vector2(0.5, 0.5)).clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
 		if _drag:
 			var a = _ground(_drag_at); var b = _ground(e.position); _drag_at = e.position
 			pan_by(a - b); accept_event(); return
@@ -1171,11 +1270,14 @@ func _gui_input(e: InputEvent) -> void:
 			zoom_by(1.0 / 0.88, e.position); accept_event()
 		elif e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			var id = _node_at(e.position)
-			if id != "" and _avail().has(id):   # a click picks the route; a double click flies it (so does Enter or the lime button)
+			if id != "" and _avail().has(id):
 				accept_event()
+				_hot_by_key = false
+				_set_hot(id)
+				Kit.play("ui_confirm" if e.double_click else "ui_click")
 				if ui.has_method("pick_route"): ui.pick_route(id)
 				if e.double_click: fly_to(id)
-			elif e.double_click: reset_view()
+			elif id == "" and e.double_click: reset_view()
 	elif e is InputEventKey and e.pressed:
 		match e.keycode:
 			KEY_HOME: reset_view(); accept_event(); return
@@ -1190,12 +1292,16 @@ func _gui_input(e: InputEvent) -> void:
 				_kb = max(0, cur)
 			else: _kb = (cur + (1 if e.keycode in [KEY_RIGHT, KEY_DOWN] else -1) + _kb_order.size()) % _kb_order.size()
 			_hot_by_key = true; _set_hot(_kb_order[_kb]); accept_event()
+			if _avail().has(_hot) and ui.has_method("pick_route"): ui.pick_route(_hot)
 		elif e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
-			var pk = str(ui.picked) if ui.get("picked") != null else ""
-			if not e.echo and pk != "": accept_event(); fly_to(pk)
+			accept_event()
+			if _hot_by_key and _hot != "" and not _avail().has(_hot): return
+			if not e.echo: ui._confirm_map_jump()
 func _input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and not e.pressed and e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+		_drag = false
 	# Consume the skip before a side-panel button can start another action.
-	if not _flying or not is_visible_in_tree(): return
+	if not _flying or not is_visible_in_tree() or _controls_covered(): return
 	var click = e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT
 	var key = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
 	if click or key:
@@ -1203,9 +1309,15 @@ func _input(e: InputEvent) -> void:
 		_finish_flight()
 
 func fly_to(id: String) -> void:
+	if loading and not _flying and not backdrop:
+		_queued_jump = true; _queued_id = id
+		var lbl = ui.get("_jump_lbl") if ui != null else null
+		if lbl is Label and is_instance_valid(lbl): lbl.text = "JUMPING WHEN READY"
+		return
 	if _flying or loading or backdrop or token == null or not _avail().has(id) or not _nodes.has(id) or _C().modal_d != null: return
 	if _arrival_tween != null: _arrival_tween.kill()
 	_flying = true; card.visible = false; _drag = false
+	Kit.play("ui_map_fleet_jump")
 	_flight_id = id; _flight_time = 0.0; _flight_rotation = token.quaternion
 	var a = token.position; var b = _nodes[id]["pos"] + TOKEN_OFF + Vector3(0, _nodes[id]["top"], 0)
 	var from = a - TOKEN_OFF; from.y = 0.0
@@ -1214,6 +1326,24 @@ func fly_to(id: String) -> void:
 	_wake_samples.clear(); _set_hot(""); _paint_lanes()
 	_uz_t = 1.0; _pan_t = Vector3.ZERO
 	grab_focus()
+
+# Runs the campaign UI's _jump only when the pick is still the stop the queued Jump confirmed and that stop is still offered,
+# so a pick changed by any path (pick_route, or a map redraw that auto-picks the first route) never flies. _jump then passes
+# all its guards (modal, overlay). A dropped jump puts the Jump label back.
+func _run_queued_jump() -> void:
+	if loading or not _queued_jump: return
+	var want := _queued_id
+	_queued_jump = false; _queued_id = ""
+	var still := ui != null and want != "" and str(ui.get("picked")) == want and _avail().has(want)
+	if still and ui.has_method("_jump"): ui._jump()
+	if not _flying: _reset_jump_label()
+
+# A selection change while a jump is queued cancels it; the caller's rail rebuild puts back JUMP TO <new pick>.
+func cancel_queued_jump() -> void:
+	_queued_jump = false; _queued_id = ""
+
+func _reset_jump_label() -> void:
+	if ui != null and ui.has_method("_show_pick"): ui._show_pick()   # rebuilds the rail: JUMP TO <pick>
 
 # Cosine acceleration, constant-speed cruise, then matching braking. The
 # integral is continuous in speed and acceleration, including both endpoints.
@@ -1245,8 +1375,10 @@ func _advance_flight(delta: float) -> void:
 	# depths pass naturally. Avoid the old close zoom that lost the whole sun.
 	_cam_focus = _cam_focus.lerp(p + lead, follow)
 	_cam_zoom = lerpf(_cam_zoom, 0.86, follow)
+	var burn := smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.85, 1.0, t))
+	_set_token_drive(burn)
 	# Sample every presented frame so the head never lags behind the engines.
-	_wake_samples.append({"time": _t, "engines": _engine_positions()})
+	_wake_samples.append({"time": _t, "engines": _engine_positions(), "burn": burn})
 	if t >= 1.0: _finish_flight()
 
 func _finish_flight() -> void:
@@ -1259,6 +1391,8 @@ func _finish_flight() -> void:
 	var forward := (token.position - _flight_point(0.995)).normalized()
 	token.basis = Basis.looking_at(forward, Vector3.UP) * Basis(Vector3.UP, PI * 0.5)
 	_flying = false; _flight_id = ""
+	_set_token_drive(0.0)
+	Kit.play("ui_map_fleet_arrive")
 	_C().act("enterNode", id)
 	_last_pos = _C().RUN.get("pos")
 	_arrive(false)
@@ -1282,8 +1416,15 @@ func _update_wake() -> void:
 	while not _wake_samples.is_empty() and _t - _wake_samples[0]["time"] > 0.65: _wake_samples.pop_front()
 	_wake_mesh.clear_surfaces()
 	if _wake_samples.size() < 2: return
-	# Keep the fading arrival tip on the engines as the idle bob resumes.
-	_wake_samples.back()["engines"] = _engine_positions()
+	var cutoff := 1.0
+	if _flying:
+		_wake_samples.back()["engines"] = _engine_positions()
+	else:
+		# Leave spent exhaust in space and clear it quickly after arrival.
+		cutoff = 1.0 - smoothstep(0.0, 0.2, _t - float(_wake_samples.back()["time"]))
+		if cutoff <= 0.0:
+			_wake_samples.clear()
+			return
 	for engine in _engine_mounts.size():
 		_wake_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 		for i in _wake_samples.size():
@@ -1292,7 +1433,8 @@ func _update_wake() -> void:
 			var after: Vector3 = _wake_samples[mini(_wake_samples.size() - 1, i + 1)]["engines"][engine]
 			var side := (after - before).cross(cam.position - p).normalized()
 			var life := clampf(1.0 - (_t - float(_wake_samples[i]["time"])) / 0.65, 0.0, 1.0)
-			_wake_mesh.surface_set_color(Color(1.5, 1.5, 1.5, life * life * 0.85))
+			var alpha := life * life * 0.85 * float(_wake_samples[i]["burn"]) * cutoff
+			_wake_mesh.surface_set_color(Color(1.5, 1.5, 1.5, alpha))
 			_wake_mesh.surface_add_vertex(p - side * life * 0.26)
 			_wake_mesh.surface_add_vertex(p + side * life * 0.26)
 		_wake_mesh.surface_end()

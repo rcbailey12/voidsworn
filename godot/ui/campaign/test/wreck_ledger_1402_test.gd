@@ -1,0 +1,230 @@
+extends SceneTree
+# Issue 1402, reward card layout A "Wreck ledger list" (Ryan's pick, Nov 29 2026). The real victory card from the campaign:
+# one ledger row per wreck, a number key picks a wreck without taking it, R / C / T pick the salvage, Enter confirms.
+# Fails on the old card, where every choice was its own panel and the number keys took salvage at once.
+# With a picture folder: godot --path godot --resolution 1920x1080 --script res://ui/campaign/test/wreck_ledger_1402_test.gd
+#   -- --shots DIR   writes RC1402_A_2_wrecks.png and RC1402_A_4_wrecks.png at 1280x720 with provenance sidecars.
+const Campaign = preload("res://campaign/campaign.gd")
+const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
+const HT = preload("res://render/hull_table.gd")
+const Kit = preload("res://ui/theme/orders_kit.gd")
+const Picture = preload("res://tools/picture_provenance.gd")
+
+class RewardUI extends CampaignUI:
+	func _map() -> Control: return Control.new()
+
+var C
+var ui: CampaignUI
+var failures := 0
+var shots := ""
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, message: String) -> void:
+	if ok: print("PASS: " + message)
+	else:
+		failures += 1
+		printerr("FAIL: " + message)
+
+func frames(n := 5) -> void:
+	for i in n: await process_frame
+
+func setup() -> bool:
+	C = Campaign.new()
+	var err: String = C.load_tables()
+	if err != "":
+		printerr(err); return false
+	C.fixed_clock = true
+	C.teaching_tips = false
+	if is_instance_valid(ui):
+		root.remove_child(ui); ui.queue_free()
+	ui = RewardUI.new()
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(C)
+	C.rng.rnd_seed(1402)
+	C.newRun("vex", "voidsworn")
+	var ship = C.newShip("penitent")
+	ship["name"] = "Bright Censure"
+	C.RUN["fleet"] = [ship]
+	C.RUN["inventory"] = []
+	C.RUN["credits"] = 500
+	C.ensureFlagship()
+	C.mapScreen()
+	return true
+
+func directorate(cls: String) -> String:
+	for id in C.HULLS:
+		if C.HULLS[id].get("fac") == "hegemony" and str(C.HULLS[id].get("cls")) == cls and C.factionGate("hegemony", id) == null:
+			return id
+	return ""
+
+func wrecks(count: int) -> Array:
+	# The mock-up's fleet (PR 2259), with the hull names from docs/ship_pipeline/FLEET.md.
+	var rows := [
+		{"name": "Cordon destroyer", "cls": "Destroyer", "cause": "blast", "wk": ["lance"]},
+		{"name": "Meridian picket", "cls": "Frigate", "cause": "blast", "wk": ["battery"]},
+		{"name": "Vanguard cruiser", "cls": "Cruiser", "cause": "big"},
+		{"name": "Dominion battleship", "cls": "Battleship", "cause": "melt"},
+	]
+	var out := []
+	for row in rows.slice(0, count):
+		var tpl := directorate(row["cls"])
+		var w: Dictionary = row.duplicate()
+		w["tpl"] = tpl; w["fac"] = "hegemony"; w["cp"] = C.HULLS[tpl]["cp"] if tpl != "" else 2; w["by"] = "Bright Censure"
+		out.append(w)
+	return out
+
+func victory(count: int) -> void:
+	var node = C.RUN["map"]["cols"][0][0]
+	node["rw"] = {"k": "cred"}
+	C.RUN["pos"] = node["id"]
+	C.RUN["curNode"] = node["id"]
+	C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": count, "rounds": 3 + count, "lost": [], "xp": [], "wrecks": wrecks(count)})
+
+func key(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code; e.pressed = true
+	ui._unhandled_input(e)
+
+func ledger() -> Control:
+	return ui.modal_box.find_child("WreckLedger", true, false)
+
+func texts(node: Node) -> String:
+	var out := PackedStringArray()
+	for l in node.find_children("*", "Label", true, false): out.append(l.text)
+	for r in node.find_children("*", "RichTextLabel", true, false): out.append(r.get_parsed_text())
+	return "\n".join(out)
+
+func run() -> void:
+	var args := OS.get_cmdline_user_args()
+	var at := args.find("--shots")
+	if at >= 0:
+		shots = args[at + 1] if at + 1 < args.size() else ""
+		if shots == "" or DisplayServer.get_name() == "headless":
+			printerr("FAIL: --shots needs a folder and a window"); quit(1); return
+		await capture()
+		quit(1 if failures > 0 else 0)
+		return
+	if not setup(): quit(1); return
+	for cls in ["Destroyer", "Frigate", "Cruiser", "Battleship"]:
+		check(directorate(cls) != "", "the fixture has a Directorate " + cls)
+	check(HT.code_for("hegemony", "Battleship") == "H10_23", "the Dominion battleship is hull H10_23 (FLEET.md)")
+	victory(4)
+	var before := JSON.stringify(C.RUN)
+	await frames()
+	key(KEY_2)
+	key(KEY_1)
+	await frames()
+	check(JSON.stringify(C.RUN) == before, "opening the card and picking wrecks changes nothing in the run (RULEBOOK 9.9)")
+	var l := ledger()
+	check(l != null, "the victory card shows the wreck ledger (layout A)")
+	if l == null: quit(1); return
+	var list: Node = l.find_child("WreckList", true, false)
+	check(list != null and list.get_child_count() == 4, "one ledger row per wreck")
+	var words := texts(list)
+	for name in ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]:
+		check(words.contains(name), "the ledger lists the " + name)
+	check(words.contains("Refit or credits") and words.contains("Credits only"), "each row says what its wreck can give")
+	for i in 4:
+		var art: TextureRect = list.get_child(i).find_child("Hull", true, false)
+		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
+		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
+	var card := texts(ui.modal_box)
+	check(card.contains("Battle pay +") and card.contains("Spoils: +"), "battle pay and the node's spoils are labelled apart")
+	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
+	check(texts(l).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
+	var credits: float = C.RUN["credits"]
+	key(KEY_4)
+	await frames()
+	check(C.modal_d != null and C.modal_d["kind"] == "victory" and C.RUN["credits"] == credits, "key 4 picks the fourth wreck without taking salvage")
+	l = ledger()
+	check(l != null and l.selected == 3 and l.options(3) == ["cred"], "the Dominion battleship offers credits only")
+	check(not l.choose("mod"), "a refit cannot be picked from a wreck that has none")
+	key(KEY_1)
+	await frames()
+	key(KEY_C)
+	await frames()
+	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
+	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
+	var conf: Button = ledger().find_child("ConfirmSalvage", true, false)
+	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred", "Confirm salvage takes exactly the shown pick")
+	key(KEY_ENTER)
+	await frames()
+	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
+	check(ledger() == null, "the ledger closes after the salvage is taken")
+	await real_input_check()
+	await blocked_tow_check()
+	print("Wreck ledger 1402: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
+	quit(1 if failures > 0 else 0)
+
+func capture() -> void:
+	DirAccess.make_dir_recursive_absolute(shots)
+	for count in [2, 4]:
+		if not setup(): failures += 1; return
+		root.size = Vector2i(1920, 1080)
+		victory(count)
+		await frames(12)
+		await RenderingServer.frame_post_draw
+		var img := root.get_texture().get_image()
+		img.resize(1280, 720, Image.INTERPOLATE_LANCZOS)
+		var file := "RC1402_A_%d_wrecks.png" % count
+		check(preload("res://tools/picture_provenance.gd").save_png(img, shots.path_join(file), Picture.capture_stage()) == OK, "saved " + file)
+
+
+func click(c: Control) -> void:
+	# Through the control's own GUI handler, as a mouse press and release inside it.
+	for down in [true, false]:
+		var m := InputEventMouseButton.new()
+		m.button_index = MOUSE_BUTTON_LEFT; m.pressed = down; m.position = c.size * 0.5
+		c._gui_input(m)
+	await frames()
+
+func push_key(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code; e.physical_keycode = code; e.pressed = true
+	root.push_input(e)
+	await frames()
+	var up := e.duplicate(); up.pressed = false
+	root.push_input(up)
+	await frames()
+
+func real_input_check() -> void:
+	# Artoo on e78dc68c: rows are previews (pickable again), and Enter after a click still confirms.
+	if not setup(): failures += 1; return
+	victory(4)
+	await frames()
+	var list: Node = ledger().find_child("WreckList", true, false)
+	await click(list.get_child(0))
+	await click(list.get_child(1))
+	await click(list.get_child(0))
+	check(ledger().selected == 0, "click A, B, then A again picks A (rows stay pickable)")
+	await click(ledger().find_child("Pick_cred", true, false))
+	check(ledger().pick == "cred", "clicking Strip for credits picks it")
+	var credits: float = C.RUN["credits"]
+	var paid: float = C.W["wrecks"][0]["yield"]["cred"]
+	await push_key(KEY_ENTER)
+	check(C.RUN["credits"] == credits + paid and ledger() == null, "Enter after clicks confirms the shown pick through the real input path")
+
+func blocked_tow_check() -> void:
+	if not setup(): failures += 1; return
+	C.RUN["fac"] = "corsair"
+	var towable: Array = C.HULLS.keys().filter(func(id):
+		return C.HULLS[id].get("fac") == "corsair" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("corsair", id) == null)
+	check(not towable.is_empty(), "the fixture has a towable Hullbreaker hull")
+	if towable.is_empty(): return
+	var hull: String = towable[0]
+	C.RUN["cpCap"] = C.fleetCP() + float(C.HULLS[hull]["cp"])
+	var node = C.RUN["map"]["cols"][0][0]
+	node["rw"] = {"k": "cred"}
+	C.RUN["pos"] = node["id"]; C.RUN["curNode"] = node["id"]
+	C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": [{"name": "Broken Crown", "tpl": hull, "cp": C.HULLS[hull]["cp"], "cause": "blast"}]})
+	await frames()
+	check("tow" in ledger().options(0), "a wreck can be towed while there is room")
+	C.RUN["cpCap"] = C.fleetCP()
+	C.victoryCard()
+	await frames()
+	var l := ledger()
+	check(not "tow" in l.options(0) and not l.choose("tow"), "a tow over the command-point cap cannot be picked")
+	check(texts(l).contains("No command points left to tow this wreck."), "the ledger still says why the tow is blocked")

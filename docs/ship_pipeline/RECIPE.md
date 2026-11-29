@@ -49,7 +49,7 @@ the script path broke apart and HULL, CELL and CODE came back empty on the PC. E
 | 3. Traced hull and the outline overlap | `3_trace_hull.bat` | slices the shape reference and fits clean faceted sections (`b0trace.py`); tunes the hull module's numbers on the concept outline with a pull toward the shape reference (`tune5.py`); scores the outline at the concept's own camera, then the outline per third and the inner edge check (`outline_thirds.py`; `standing.py outline`). The overlap is reported against the ship json `outline_gate` and `outline_third_slack`; it is not a pass bar (RULEBOOK 5.8). A ship built from a build sheet is not traced or tuned (below) | `sil\sil_<cell>.png`, `sil\outline_thirds.json`, the reported overlap | 10 to 25 min (tune) |
 | 4. Faction parts kit | `4_parts_kit.bat` | builds the hull with the faction kit's parts at the ship's sockets, audits it (`audit.py`: nothing floats, nothing crosses the build's own break lines, no gun aimed backward or into the ship against its mount normal), proves the audit can fail (`audit_selftest.py`: six broken copies refused, each for its own reason, a build with no longitudinal seam not refused for that alone, and on a build that marks part kinds a machine moved onto a seam refused and a structure part not); for a ship built from a build sheet it first proves the build contract (`sheet_contract_selftest.py`, below), re-scores the outline overlap and the per-third and inner edge checks with the parts on, scores the outline from the second camera (`outline_battle.py`: the game battle camera at r 170 and the studio battle camera, against the B0 shape reference), renders clay close-ups at the concept camera | `build\<cell>.blend`, `audit.json`, `sil\outline_thirds.json`, `sil\outline_battle.json`, `clay\` | about 5 min |
 | 5. Paint bake | `5_paint_bake.bat` | `"bake": "stack"` (a ship built from a build sheet, A16 the first; issue 601): the faction kit's paint stack, `bake_sheet.py` (below, "The paint stack for sheet ships"); a faction whose kit has no stack yet goes the `"none"` way and the stage says so. `"bake": "none"`: nothing is baked, stage 4's build goes on unpainted and stage 7 writes an unbaked test export. Otherwise the bake script named by the ship json's `bake` (`bakeAb6.py` for C15s_23; it builds whichever hull module `hull` names, so any ship whose hull module follows `armA5` to `armA7` uses it; a ship with its own bake names it there): the faction paint and the shape reference's grime baked to atlases (hull albedo, ORM, detail normal; parts albedo, ORM), renders at the concept camera (studio and concept light), the fixed views (top and below, the underside still) and the far side (starboard, `side_s`, on request in `render.py`), weapon close-ups, the concept and model blink sheet (`blink.py`), then the standing paint, licence and light checks | `<cell>.blend`, maps, `r\`, `close\`, `bow_blink.gif` | 30 to 40 min |
-| 6. LOD | `6_lod.bat` | an analysis product (issue 592): the hand LOD chain (lod0 to lod3 sharing one set of atlases, small parts drop out by size; the reduced levels are cleaned of the zero-area faces the decimate leaves, so they import whole) and the Godot cost bench (twenty copies, 1080p and 3D at 4K) at the ship's own class length (`length=` from the ship json, or its build sheet). The game ships stage 7's export and loads no LOD chain; lod0 is that same geometry, so the bench's lod0 numbers are the shipped mesh's in the studio scene. The binding cost is the #207 scene gate on the installed ship (RULEBOOK 3.9). Costs are reported, never capped (R111) | `glb\<cell>.glb`, `godot\` | about 3 min |
+| 6. LOD | `6_lod.bat` | an analysis product (issue 592): the hand LOD chain (lod0 to lod3 sharing one set of atlases, small parts drop out by size; the reduced levels are cleaned of the zero-area faces the decimate leaves, so they import whole) and the Godot cost bench (twenty copies, 1080p and 3D at 4K) at the ship's own class length (`length=` from the ship json, or its build sheet). The game ships stage 7's export and loads no hand LOD chain (the game's importer makes Godot's own mesh LODs at import, R411, issue 1678); lod0 is that same geometry, so the bench's lod0 numbers are the shipped mesh's in the studio scene. The binding cost is the #207 scene gate on the installed ship (RULEBOOK 3.9). Costs are reported, never capped (R111) | `glb\<cell>.glb`, `godot\` | about 3 min |
 | 7. Game export | `7_export.bat` | runs every standing ship check (`standing.py all`), then writes the game's ship folder from the baked ship and the ship json, with no hand steps: the ship glb with a node per hard point, the 2048 map set and `manifest_entry.json` with the point counts. Then reads the glb back and checks it: FAIL when any required point is missing (a weapon slot, an engine, a hangar mouth, the core, the braking and boarding origins), the breach count for the class and faction is wrong, a hard point is off the mesh, or the manifest entry disagrees. Then proves the check can fail (every broken copy must be refused, each for its own reason). Details below and in `HARDPOINTS.md` | `recipe\<ship>\export\<code>\` | about a minute |
 
 Ryan's review rounds sit after stage 3 (shape), after stage 5 (weapons and paint, the close-up and paint sheets) and after
@@ -115,8 +115,10 @@ readback/self-test. It does not replace the faction's queued paint bake or the m
 
 Every review picture is stamped at its save step by `tools/picture_provenance.py` (Godot uses
 `godot/tools/picture_provenance.gd`): its name, full source commit in the `.provenance.json` sidecar, short revision on the
-picture, working-change digest when needed, stage (`sheet built`, `paint proof`, or `installed in game`) and UTC date.
-The stage 6 LOD studio preview is `paint proof`; only captures of the installed game say `installed in game`.
+picture, working-change digest when needed, stage (`sheet built`, `paint proof`, `installed in game`, or `cloud direction check`) and UTC date.
+The stage 6 LOD studio preview is `paint proof`; only captures of the installed game say `installed in game`. Every save
+names its stage (issue 1567: no default); a Godot capture passes `capture_stage()`, which says `cloud direction check`
+for the compatibility renderer, a software GPU (cloud lavapipe) or any placeholder hull.
 Sheet helpers read stamped inputs and keep their source revisions, including both sides of a comparison; they refuse
 unstamped captures rather than relabel old files. The sidecar preserves the corner pixels hidden by the strip, so sheet
 measurements use `open_picture`/`Review.open` and retain their original alpha and dimensions. Keep each review picture and
@@ -125,6 +127,12 @@ folder and rewrite those links; before committing they refuse PC/web picture lin
 picture/sidecar pairs absent from the staged PR tree. Rerun a capture with its source revision to replace missing evidence.
 
 ## The paint stack for sheet ships (issue 601; ships.md section 0 item 2)
+
+**Authored look and AO light (R411, RULEBOOK 5.18).** A faction's stack moves to `authored_look = 1` in its material extras,
+calibrated to the single battle light rig, the next time that faction is baked or repainted; from then look.gd's READ lift no
+longer touches those hulls, so the stack's own colours must hold the faction's brightness band at camera 170. The game sets
+`ao_light_affect` on every hull from the faction's READ `ao_light` (issue 1679), so the stack's baked cavity and seam AO in
+the ORM map shows under the key light: do not paint extra darkening into albedo to fake it.
 
 The method is R96 Q1, binding: procedural materials driven by masks baked from the ship's own geometry, plus a trim sheet and
 decals; colours may be sampled from the concept; the concept picture is never projected onto the ship; only CC0 textures (RULEBOOK 5.13: the
@@ -191,7 +199,15 @@ R225: one home per fact):
    and negative nonzero exits; Python exceptions also fail the call. `tools/recipe/stage5_fail_selftest.js` proves the
    guards and the helper's log reader with fake executables and TEMP fixtures, without a Blender run.
 6. gives every inside the faction's dark liner (`inside_material`: one material per room, the liner's dark with a faint tint, the
-   core keeps its light), so an inside seen through an opening or a gap never shows a sheet room colour (R99 Q1);
+   core keeps its light), so an inside seen through an opening or a gap never shows a sheet room colour (R99 Q1). Insides the
+   Interior Kit V2 built (issue 1743: every one carries `interior_kit = 2` and its box UVs) take `inside_material(zone,
+   trim=True)` instead (R420): each zone takes its role's colour from the faction's `interior` table in
+   `godot/fx/faction_looks.json` and its trim set from the stack through
+   `interior_trim.role_material()` (`tools/blender/kits/shared/interior_trim.py`), never the kit's zone colour or light, inside
+   the shared wall ceiling and emission budget, the core alone keeping a constant light; the paint report records
+   `interior_kit`. Stage 7 writes one set per trim style as `<CODE>_inside_<style>_<key>_base`, `_orm`, `_normal` and
+   `_emission`, records `voidsworn_destruct.interior_kit` and each interior map's measured mean (`interior_map_means`);
+   check_export.py holds a V2 export to them (docs/playbooks/ships.md 2b);
 7. measures R224 (`tools/recipe/density.py`): per part type, triangles and edge features per square unit, texels per square
    unit and paint detail (the share of the surface as busy as the hull's busiest 30 percent), each against the hull; a part type
    under 0.75 of the hull is flagged in `density.json` and printed by stage 5 (reported, not a pass bar).
@@ -483,6 +499,18 @@ never bent to raise it (5.10).
   condition 1).
 
 ## Stage 7: the game export (issue 209 round 7; FINDINGS R155, R156)
+
+**Map size by band (R411, RULEBOOK 5.18; issue 1680).** Stage 5 bakes at 4096. Stage 7 writes maps by the ship's length
+band: 4096 for length 21 and up (flagships, battleships), 2048 for 6.5 to 16.5 (cruisers, carriers, destroyers,
+frigates), 1024 for strike craft (1.6); a length between bands takes the lower one. The length is the ship json's
+`length_world`, else the class length (`hardpoints.CLASS_LENGTH`, kept equal to hull_table.gd CLS_LEN by
+contract_tables_selftest.py); `export7.py` picks it with no per-ship flag and logs `[export7] maps N (...)`. `EXPORT_MAPS=N`
+before `7_export.bat` (or `maps=N` to export7.py) overrides it for a test, and the log says so (issue 1680). Maps are only
+ever shrunk, never upscaled: the export report keeps the target (`maps_target`) apart from what was written (`maps`, the
+smallest hull or parts atlas, and `maps_measured`), and `check_export.py` reads each written map's real size and fails a
+hull or parts map under the target, so a re-export from an older, smaller bake is never counted as done (Artoo on PR 1724;
+its selftest case `maps_undersized`). Rebake that ship at stage 5 first. The export also carries `hp_rcs` and
+`hp_board` on every destroyer and larger.
 
 The recipe writes the hard points as a required output, and the effects are built to that contract (outside audit pass 1,
 finding 6: today the effects guess gun positions from the hull's box and read only the engine points). The contract itself,

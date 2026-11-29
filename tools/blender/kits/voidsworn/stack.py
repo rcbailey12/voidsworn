@@ -379,8 +379,15 @@ ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=
                    core_reach=(.70, 1.6), lining_gain=.60, lining_falloff=2.0, hotspot_scale=700.0, hotspot=(.56, .70),
                    hotspot_gain=.30, streaks=14.0, soot=(.52, .70), soot_gain=.45, bright=(.70, 1.10), hue_shift=.20, strength=1.0,
                    base=(.02, .012, .008))
-SPIRE = dict(curve=.9, edge=.80, bright=(.86, 1.0), flicker_scale=90.0, flicker=.30, root=.16, bar_pitch=.0045, bar_gap=(.55, .80),
-             gap_dark=.80)
+# Ryan, Nov 20 2026 on the Warden ("fix ember glow"): the light is the spire's heat core, lit the full height under the iron ribs
+# (parts.radiator glow='slats'), so the root keeps .45 of the tip and the old fore-and-aft bar stripes are only a faint
+# unevenness, never dark gaps across the core.
+# Ryan, Nov 20 2026 13:43 UTC, on the Board card of S8 today beside a brighter mock-up: "A bit brighter". The tip stays at
+# SPIRE_PEAK (under the 0.8 glow threshold, no halo); the rest of the core comes up toward it: the root .70 of the tip (was
+# .45), the fins cool less toward their edges (.50, was .80), less fin-to-fin flicker (.15, was .30) and less striping (.06,
+# was .12). The mean lit level of a spire rises about 1.5 times (.49 to .73 of the peak). Every Sunward spire takes it.
+SPIRE = dict(curve=.9, edge=.50, bright=(.94, 1.0), flicker_scale=90.0, flicker=.15, root=.70, bar_pitch=.0045, bar_gap=(.55, .80),
+             gap_dark=.06)
 
 
 def node_sep(nt, vec, H):
@@ -442,9 +449,40 @@ def emissive_audit(job_dir, cell):
 # tint per room so a broken ship's spaces are not all one; the reactor core keeps its ember light.
 INSIDE_BASE = lin(CONCEPT['liner'][1])
 INSIDE_TINT = .18
+# Interior Kit V2 (issue 1743, R416 Layer 3) under R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 3):
+# dark forged iron, ash and carbon panel contrast, restrained ember strips, a hot core alone lit (factions.md, Sunward: iron
+# corridors, ember-lit; never blue light, never rust). Each zone takes its role's colour here, inside the shared budgets of
+# tools/blender/kits/shared/interior_trim.py; the values match the 1741 breach interior (faction_looks.json wound).
+FAC_KEY = 'voidsworn'
+INSIDE_ROLES = None      # from godot/fx/faction_looks.json "interior" (one table for Blender and the game), on first use
+_TRIMS = None
 
 
-def inside_material(room):
+def inside_trims():
+    global _TRIMS, INSIDE_ROLES
+    import interior_trim
+    if INSIDE_ROLES is None:
+        INSIDE_ROLES = interior_trim.roles_for(FAC_KEY, {})
+    if _TRIMS is None:
+        _TRIMS = dict(main=dict(style='panels', seed=1743, panel=8, split=0.4, var=0.12, grime=0.25, grille=0.2, conduit_rows=2, metal=0.42,
+                    rough=(0.4, 0.72), relief=6.0, tones=((1.0, 1.0, 1.0), (0.82, 0.82, 0.86), (1.12, 1.08, 1.02)),
+                    strip=dict(rgb=tuple(min(1.0, c) for c in ember_rgb()), every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
+    return _TRIMS
+
+
+def CORE_LIGHT():
+    import interior_trim
+    t = interior_trim.faction_interior(FAC_KEY)
+    return (tuple(t.get('core_rgb') or tuple(ember_rgb())), t['core_strength'])
+
+
+def inside_material(room, trim=False):
+    """trim: the insides carry the Interior Kit V2 UVs, so the zone takes its role's colour and trim from INSIDE_ROLES (R420; the
+    kit's zone colour and light are never read, only the core keeps its light)"""
+    if trim:
+        import interior_trim
+        trims = inside_trims()
+        return interior_trim.role_material(f'ps_inside_{room}', FAC_KEY, room, INSIDE_ROLES, trims, core=CORE_LIGHT())
     src = bpy.data.materials.get(room); m = bpy.data.materials.new(f'ps_inside_{room}'); m.use_nodes = True
     b = m.node_tree.nodes['Principled BSDF']; rgb = (1, 1, 1)
     if src is not None and src.use_nodes and src.node_tree.nodes.get('Principled BSDF'):

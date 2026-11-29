@@ -23,7 +23,7 @@ func _frames() -> void:
 func _shot(name: String) -> void:
 	await _frames()
 	var img := root.get_texture().get_image()
-	if preload("res://tools/picture_provenance.gd").save_png(img, folder.path_join(name + ".png")) != OK: checks += 1
+	if preload("res://tools/picture_provenance.gd").save_png(img, folder.path_join(name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage()) != OK: checks += 1
 
 func _run() -> void:
 	create_timer(30.0).timeout.connect(func(): quit(1))
@@ -43,7 +43,7 @@ func _run() -> void:
 		before.show_tipcard(old[0], old[1], old[2])
 		await _shot("before_select_1080")
 		before.queue_free(); await process_frame
-	var hud = Teaching.HUD.new(); root.add_child(hud)
+	var hud = load(Teaching.HUD_SCRIPT).new(); root.add_child(hud)
 	for card in Battle.TIPS:
 		hud.show_tipcard(card[0], card[1], card[2])
 		await _shot("battle_" + card[0] + "_1080")
@@ -60,7 +60,7 @@ func _run() -> void:
 	t.queue_free(); await process_frame
 	# The map toggle is checked in its real campaign column. This checkout omits the battle art bundle.
 	var c = Campaign.new(); c.load_tables(); c.fixed_clock = true
-	c.JSM.rnd_seed(1234); c.titleScreen(); c.act("newRunScreen"); c.act("startRun"); c.act("pickAspect", c.W["aspOffer"][0]); c.close_modal(); c.mapScreen()
+	c.rng.rnd_seed(1234); c.titleScreen(); c.act("newRunScreen"); c.act("startRun"); c.act("pickAspect", c.W["aspOffer"][0]); c.close_modal(); c.mapScreen()
 	var ui = CampaignUI.new(); root.add_child(ui); ui.use_3d_map = false; ui.bind(c)
 	ui.teaching.disabled = true
 	await _shot("campaign_map_toggle_1080")

@@ -23,10 +23,10 @@ func _init() -> void:
 	quit(code)
 
 func prng(seed: int, n: int, out: String) -> int:
-	JSM.rnd_seed(seed)
+	var rng := JSM.RandomStream.new(); rng.rnd_seed(seed)
 	var lines := PackedStringArray()
 	for i in range(n):
-		var d := JSM.rnd(); lines.append(str(JSM.rng_u32()) + " " + JSM.hex64(d))
+		var d := rng.rnd(); lines.append(str(rng.rng_u32()) + " " + JSM.hex64(d))
 	var f := FileAccess.open(out, FileAccess.WRITE); f.store_string("\n".join(lines) + "\n"); f.close()
 	print("prng ", seed, " ", n, " -> ", out); return 0
 
@@ -62,7 +62,7 @@ func snap(turn: int, actor: String) -> Dictionary:
 	if R.SOLID != null:
 		var so = R.SOLID.keys(); so.sort(); gl["solid"] = so
 	var s := "{\"b\":" + JSM.canon(B, "b", SKIP_B) + ",\"g\":" + JSM.canon(gl, "g") + ",\"units\":[" + ",".join(parts) + "]}"
-	return {"turn": turn, "round": int(B["round"]), "actor": actor, "rng": JSM.rng_u32(), "hash": JSM.sha256(s), "state": s}
+	return {"turn": turn, "round": int(B["round"]), "actor": actor, "rng": R.rng.rng_u32(), "hash": JSM.sha256(s), "state": s}
 
 # your side's bot, through the same API calls the scene uses (golden.js pBotF)
 var api
@@ -83,6 +83,7 @@ func pBot(u) -> void:
 	R.eval_end()
 	if best != null and best.path.size() > 0: api.move(u["id"], best)
 	run_enemy()
+	if UNDO_FIX: undo_fix(u, best if best != null and best.path.size() > 0 else null)
 	for i in range(u["weapons"].size()):
 		if R.jt(R.B.get("over")) or R.B["side"] != "player" or R.jt(u.get("activated")): break
 		var bt = null; var bv = 0.0
@@ -93,8 +94,23 @@ func pBot(u) -> void:
 					bv = v; bt = t
 		if bt != null: api.fire(u["id"], i, bt["id"])
 		run_enemy()
+	if UNDO_FIX: undo_probe(u)
 	if not R.jt(R.B.get("over")) and R.B["side"] == "player" and not R.jt(u.get("activated")): api.end_activation(u["id"])
 	run_enemy()
+
+# issue 1450 fixtures (scenarios with undo), golden.js undoFixF and undoProbeF: move, undo, the same move again; a turn (round 1:
+# a free one), undo; after any shot or fire on the move, undo must be refused. The hook names carry canUndo, so the twins agree.
+var UNDO_FIX := false
+func _undo_hook(u) -> void: R.hook("undo ready" if R.canUndo(u) else "undo none", u)
+func undo_probe(u) -> void:
+	_undo_hook(u); api.undo(u["id"]); run_enemy()
+func undo_fix(u, best) -> void:
+	_undo_hook(u)
+	if best != null and api.undo(u["id"]):
+		run_enemy(); api.move(u["id"], best); run_enemy(); _undo_hook(u)
+	if not R.jt(u.get("activated")) and not R.jt(u.get("dead")) and not R.jt(R.B.get("over")) and R.B["side"] == "player" and R.canRotate(u) and api._can_use(u):
+		if int(R.B["round"]) == 1: u["treeFreeTurn"] = 1
+		api.rotate(u["id"], 1); run_enemy(); _undo_hook(u); api.undo(u["id"]); run_enemy()
 
 # the full bot (golden.js pBotFull, sim3d.js botUnit), through the same API calls the scene uses
 func attackFirst(u) -> void: # golden.js attackFirstF, through api.attack_move
@@ -114,6 +130,7 @@ func attackFirst(u) -> void: # golden.js attackFirstF, through api.attack_move
 func bot(u, S) -> void:
 	if S.get("attack_move") == true:
 		attackFirst(u)
+		if UNDO_FIX and R.z0(u.get("hexMoved")) > 0: undo_probe(u)
 		if R.jt(R.B.get("over")) or R.jt(u.get("dead")) or R.jt(u.get("activated")) or R.B["side"] != "player": return
 	if S.get("bot") == "full": pBotFull(u)
 	else: pBot(u)
@@ -173,7 +190,41 @@ func scenario(name: String, out: String, seed_override: int = -1, file: String =
 			var t0 := Time.get_ticks_usec()
 			rec.append(snap(turn[0], kind + (" " + String(u["id"]) if u != null else ""))); turn[0] += 1
 			snap_us += Time.get_ticks_usec() - t0
+	var skill_targets: Array = S.get("skill_target_slots", [])
+	api.interactive_deployment = not skill_targets.is_empty()
 	api.new_battle_scenario(S, -1)
+	if api.interactive_deployment:
+		var targets: Array = api.view()["skill_target"].get("targets", [])
+		for value in skill_targets:
+			var slot := int(value)
+			if slot < 0 or slot >= targets.size() or not api.pick_skill_target(targets[slot]["id"]):
+				printerr("invalid skill target slot ", value, " in ", name); return 1
+		if api.phase != "player":
+			printerr("skill targets did not finish deployment in ", name); return 1
+	var fractions: Array = S.get("fleet_hull_fraction", [])
+	if not fractions.is_empty():
+		var ships: Array = R.caps("player")
+		if fractions.size() > ships.size():
+			printerr("Too many starting hull fractions in ", name)
+			return 1
+		for i in range(fractions.size()):
+			var fraction := float(fractions[i])
+			if fraction <= 0.0 or fraction > 1.0:
+				printerr("Invalid starting hull fraction in ", name)
+				return 1
+			ships[i]["hp"] = maxi(1, floori(ships[i]["maxHp"] * fraction))
+		R.treeRoundStart()
+		R.hook("damaged fleet fixture")
+	if S.get("require_player_ram") == true:
+		# Put a light escort three hexes ahead of the rammer on an open run-up.
+		var rammer: Dictionary = R.caps("player")[0]
+		var escort: Dictionary = R.caps("enemy")[-1]
+		var q := 7; var r := 8
+		rammer.merge({"q": q, "r": r, "facing": 0}, true)
+		escort.merge({"q": q + 3, "r": r, "facing": 0}, true)
+		for step in range(4): R.B["terrain"].erase(R.hkey(q + step, r))
+		R.hook("ram fixture deployment")
+	UNDO_FIX = S.get("undo") == true
 	var g := 0
 	var full: bool = S.get("bot") == "full"
 	if R.jt(R.B.get("alt")):
@@ -196,6 +247,9 @@ func scenario(name: String, out: String, seed_override: int = -1, file: String =
 				bot(u, S)
 			if not R.jt(R.B.get("over")):
 				api.end_turn(); run_enemy()
+	if S.get("require_player_ram") == true and R.z0(R.B["usage"].get("ram")) <= 0:
+		printerr("FAIL: expected a player ram in ", name)
+		return 1
 	R.hook("end " + (str(R.B["over"]) if R.jt(R.B.get("over")) else "none"))
 	R.hook_cb = null
 	var f := FileAccess.open(out, FileAccess.WRITE)

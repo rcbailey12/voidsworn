@@ -39,7 +39,7 @@ live constants and the glbs, not estimated). "Target" is the R247 range the chec
 | Ship | Tomb-ark | 44.80 | 8.00 to 100.00 | a dreadnought-weight tomb-ark |
 | Squadron | Fighter | 3.84 | 2.00 to 6.00 | tiny beside a frigate (under half its length, 5.20) |
 | Squadron | Bomber | 3.84 | 2.00 to 6.00 | same wing frame as a fighter, only its load differs |
-| Station | Station, one hex | 26.00 | 99.20 to 297.60 | must dwarf every ship class, so at least twice the super-dreadnought |
+| Outpost | Station outpost, one hex (a station hole) or the 3-hex teaching spot | fitted | inside its own hexes | a different, smaller kind of station from the same kit, sized to fit its hexes, so it may be smaller than a cruiser (Ryan, Nov 24 2026, issue 1791; replaces "must dwarf every ship class" for these spots) |
 | Station | Station, five or more hexes | 46.00 | 99.20 to 297.60 | the big cluster must dwarf the fleet too |
 | Terrain | Nebula, one-hex cloud | 83.00 | 74.40 to 297.60 | much larger than any ship and spilling past its hex |
 | Terrain | Nebula, tying veil | 138.00 | 20.00 to 297.60 | the faint high veil still spans more than a hex |
@@ -81,7 +81,10 @@ How today's values are read (the check reads the same constants):
 
 - Ships: `length_for(code, class) * SHIP_K`; fighters and bombers `CLS_LEN["Squadron"] * SHIP_K * SQUADRON_K`
   (godot/render/hull_table.gd, godot/render/ship_view.gd).
-- Station: `STATION_BASE_LEN + STATION_PER_HEX * hexes` or `STATION_BIG_LEN` (godot/render/board.gd).
+- Station: `STATION_BIG_LEN` (godot/render/board.gd), station_T2 at unit scale on the big cluster.
+- Outpost: `station_outpost` on any cluster under 19 hexes and on every station hole, fitted inside its own hexes at its
+  best turn (godot/assets/ships/a4_props.gd `station()`, checked by station_size_check: zero points outside its hexes);
+  station_T2 fitted the same way stands in until the outpost is installed.
 - Nebula and storm: `cloud_span()` samples the actual isolated-hex soft footprint at mask alpha above 0.001,
   rather than the enclosing card rectangle. Default max volumes and high/low cards share this 83-unit mask.
   `GAS_VEIL_MAX * GAS_CLOUD_SCALE` is the enclosing veil width (godot/world/world_living.gd).
@@ -106,7 +109,6 @@ naming its job), so the check stays green and guards every other row; every othe
 
 | Object | Today | Target | Waiting on |
 |---|---|---|---|
-| Station, one hex | 26.00 | 99.20 to 297.60 | issue 373 (the station) |
 | Station, five or more hexes | 46.00 | 99.20 to 297.60 | issue 373 (the station) |
 | Asteroid field, biggest rock | 15.20 | 20.80 to 83.20 | issue 369 (planet and rocks) |
 | Map station node, shipyard | 6.40 | 12.75 to 51.00 | issue 373 (the station) |
@@ -124,3 +126,45 @@ the Godot checks.
   headless Godot check.
 - Any new board object that has a size (a new terrain kind, a new station type, a new explosion) adds a row here and a
   check line in scale_check.gd in the same change.
+
+## 5. Hazard edges and the board floor (Ryan, Nov 20 2026)
+
+Ryan, Nov 20 01:11 UTC ("Picks ok", Board thread), on the backdrop audit check
+(/mnt/project-files/audits/neon_1119/backdrop_audit_check_1120.md):
+
+- **Clouds stay big; the hazard edge is drawn.** A nebula or ion storm cloud keeps spilling past its hexes (section 2,
+  R247), so the cloud itself does not mark where cover or shield drain stops. The normal battle view (cine) draws a faint
+  outline along the outer edge of each nebula and storm patch only (no inner hex lines, no debris or rock edges); Z keeps
+  the full tactical outlines. Why: the clouds reach about 2.4 hexes from a hazard hex centre, so players could not tell
+  where the rules edge was without Z. Job: issue 1267.
+- **Solid and cover rims on hover; reach hatching only with Z (Ryan, Nov 20 2026, issue 1359 thread).** Ryan picked
+  option B of issue 1359 at 17:30 UTC ("can we do b but have it only show up when you hover over it in cinematic mode and
+  then when you have the full grid ... it shows by default"): an amber rim round solid ground (rock, hulk, station and
+  the map's set-piece holes; the planet and station exclusion colour) and a softer tan rim round debris cover. In cine
+  only the patch under the cursor shows its rim; Z shows every patch. At 17:57 UTC he picked "Only with Z" for the enemy
+  reach hatching (issue 271): cine draws none, Z draws it board-wide. Why: at c170 a hulk looked like a bigger piece of
+  the debris around it, and the board-wide hatching blurred into far-off grid lines that came and went with the Move
+  step (Neon backdrop audit H4). Code: godot/render/board.gd, godot/world/board_look.gd.
+- **No dark scrim under the board.** The cine look keeps underlay 0.0 (godot/world/board_look.gd); readability over
+  bright skies is solved by the hazard outline and the sky, not a mat under the hexes. Why: a scrim brings back the
+  board-game plate RULEBOOK 10.1 rules out (R70).
+
+## 6. One line style (Ryan, Nov 20 2026, R362)
+
+Every line drawn on or over the battle board shares one style: one helper owns width by camera distance, glow and fade,
+and callers pass only a role (grid, move, terrain or hazard edge, torpedo lane, target marker); the role sets the colour
+from one table. Storm lightning plays baked bolt flipbooks (issue 1360: `tools/blender/vfx/bake_storm_bolts.py`, atlases
+in `godot/fx/atlases/storm/`) and keeps only its colours from this table (`bolt_core`, `bolt_skirt`, `bolt_corona`);
+`VS_STORM_BOLTS=ribbon` brings back the old ribbon for before shots. The picks above still
+hold (faint grid near ships, hazard outline in cine, debris rims on hover). Why: the grid, terrain edges, torpedo lanes
+and lightning each chose their own width, glow and colour, so the board read as four different games. Job: issue 1374.
+
+How it works (issue 1374): `godot/render/line_style.gd` is the one place to change a line. Its `ROLE` table holds every
+line colour and strength (grid per look, move hexes and path, hover, threat, targets, blocked shots, each terrain, hazard
+and objective edge, the solid rim, storm bolt colours). Its constants set the width rule
+(`CORE_W` world units up close, never under `CORE_PX` screen pixels), the fade law (a line the pixel floor widens dims in
+step, `WIDEN_DIM`), the glow band (`GLOW_W`, starting at `GLOW_K` of the core) and the edge shimmer (`BREATH`). Grid,
+target and hover rings are core only (no glow), so the grid stays faint. Shaders include `LS.GLSL`; meshes use
+`LS.strip_into` and `LS.material`. Never add a line with its own width, glow or colour: add a role. Torpedo lanes and
+their hex marker are not in it: Ryan picked torpedoes that hit in the same shot with no lane (issue 1379). Check:
+`godot/render/test/line_style_check.gd`.

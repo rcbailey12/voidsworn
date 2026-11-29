@@ -1,0 +1,1081 @@
+{
+ "about": "Closeout effects proof (Nov 29): one GPU session on main after PRs 2308, 2310 and 2307 merged, against main before them (63feb8fb). 2308: every Build B volley on a hull and on a shield, Acid Thorns, a torpedo through a breaking shield. 2310: bomber and gun strafes and two chase cut-ins. 2307: the four run 4 acid rows, acid and fire ticks, the small death vent and the Nova. Run with tools/pc/jobs/closeout_effects_1129.bat. Every row is strict (Artoo on PR 2307): a blank cell, a window that never opens or a strip that does not save fails the run.",
+ "cameras": [
+  170,
+  26
+ ],
+ "cell": [
+  384,
+  216
+ ],
+ "crop": {
+  "170": [
+   384,
+   216
+  ],
+  "26": [
+   768,
+   432
+  ]
+ },
+ "rows": [
+  {
+   "id": "cq_macro_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ macro (voidsworn) on a hull: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "battery",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_macro_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ macro (voidsworn) on a shield: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "battery",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_auto_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ auto (hegemony) on a hull: the round stops at contact",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "autocannon",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_auto_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ auto (hegemony) on a shield: the round stops at contact",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "autocannon",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_plasma_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ plasma (voidsworn) on a hull: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "turbo",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_plasma_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ plasma (voidsworn) on a shield: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "turbo",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_plasma_cannon_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ plasma_cannon (voidsworn) on a hull: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "laser",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_plasma_cannon_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ plasma_cannon (voidsworn) on a shield: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "laser",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_prism_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ prism (ithar) on a hull: the round stops at contact",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "shard",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_prism_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ prism (ithar) on a shield: the round stops at contact",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "shard",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_scatter_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ scatter (corsair) on a hull: the round stops at contact",
+   "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "scatter",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_scatter_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ scatter (corsair) on a shield: the round stops at contact",
+   "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "scatter",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_torp_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ torp (voidsworn) on a hull: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_torp_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ torp (voidsworn) on a shield: the round stops at contact",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_rockets_hull",
+   "group": "2308 contact, on a hull",
+   "label": "CQ rockets (corsair) on a hull: the round stops at contact",
+   "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "htorp",
+   "on": "hull",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_rockets_shield",
+   "group": "2308 contact, on a shield",
+   "label": "CQ rockets (corsair) on a shield: the round stops at contact",
+   "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "htorp",
+   "on": "shield",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.1,
+     3
+    ],
+    [
+     "impact",
+     0.05,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_acid_thorns",
+   "group": "2308 contact, Acid Thorns",
+   "label": "CQ Acid Thorns on a Directorate hull",
+   "att": [
+    "chorus",
+    "Destroyer"
+   ],
+   "tgt": [
+    "hegemony",
+    "Destroyer"
+   ],
+   "tgt_at": [
+    -16.7,
+    0
+   ],
+   "focus": "target",
+   "focus_off": [
+    -8.6,
+    0
+   ],
+   "do": "volley",
+   "kind": "bio",
+   "weapon": "tendril",
+   "on": "hull",
+   "windows": [
+    [
+     "impact",
+     -0.07,
+     3
+    ],
+    [
+     "impact",
+     0.6,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_torp_break",
+   "group": "2308 contact, breaking shield",
+   "label": "CQ torpedo through a breaking shield",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "break",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     -0.03,
+     2
+    ],
+    [
+     "also",
+     -0.08,
+     4
+    ]
+   ],
+   "key": 3,
+   "also": [
+    0.05,
+    "torp",
+    "torp"
+   ],
+   "strict": true
+  },
+  {
+   "id": "cq_strafe_bombs",
+   "group": "2310 strike craft",
+   "label": "CQ bombs strafe (voidsworn wing) on an Eclipse cruiser",
+   "att": [
+    "voidsworn",
+    "Squadron"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "sq",
+   "weapon": "bombs",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.16,
+     3
+    ],
+    [
+     "impact",
+     0.1,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_strafe_guns",
+   "group": "2310 strike craft",
+   "label": "CQ guns strafe (hegemony wing) on an Eclipse cruiser",
+   "att": [
+    "hegemony",
+    "Squadron"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "sq",
+   "weapon": "guns",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.16,
+     3
+    ],
+    [
+     "impact",
+     0.1,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_chase_torp",
+   "group": "2310 chase cut-in",
+   "label": "CQ chase cut-in: torp volley (voidsworn)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "hull",
+   "cutin": "torp",
+   "focus": "target",
+   "windows": [
+    [
+     "fire",
+     0.1,
+     3
+    ],
+    [
+     "impact",
+     -0.07,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_chase_lance",
+   "group": "2310 chase cut-in",
+   "label": "CQ chase cut-in: lance volley (hegemony)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "lance",
+   "weapon": "lance",
+   "on": "hull",
+   "cutin": "lance",
+   "focus": "target",
+   "windows": [
+    [
+     "fire",
+     0.1,
+     3
+    ],
+    [
+     "impact",
+     -0.07,
+     3
+    ]
+   ],
+   "key": 3,
+   "strict": true
+  },
+  {
+   "id": "cq_w2b4_eclipse_hit",
+   "group": "2307 acid (run 4 rows)",
+   "label": "W2B4 Eclipse hit: green flight glob, violet contact",
+   "att": [
+    "chorus",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "bio",
+   "weapon": "bioplasma",
+   "on": "hull",
+   "shots": 1,
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.07,
+     9
+    ],
+    [
+     "impact",
+     0.5,
+     4
+    ]
+   ],
+   "key": 6,
+   "strict": true
+  },
+  {
+   "id": "cq_w2b4_eclipse_kill",
+   "group": "2307 acid (run 4 rows)",
+   "label": "W2B4 Eclipse kill: violet acid around the strike, then the melt break",
+   "att": [
+    "chorus",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "melt",
+   "focus": "target",
+   "pre": [
+    [
+     "bio",
+     "bioplasma",
+     "mid"
+    ]
+   ],
+   "sync_t": {
+    "hp": 100,
+    "maxHp": 100,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "windows": [
+    [
+     "event",
+     0.15,
+     3
+    ],
+    [
+     "split",
+     -0.03,
+     6
+    ],
+    [
+     "split",
+     0.55,
+     3
+    ]
+   ],
+   "key": 5,
+   "strict": true
+  },
+  {
+   "id": "cq_w2b4_sunward_idle",
+   "group": "2307 acid (run 4 rows)",
+   "label": "W2B4 Sunward idle: the acid mist left by a Chorus hit",
+   "att": [
+    "chorus",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "hold",
+   "focus": "target",
+   "pre": [
+    [
+     "bio",
+     "bioplasma",
+     "mid"
+    ]
+   ],
+   "sync_t": {
+    "hp": 100,
+    "maxHp": 100,
+    "burning": false,
+    "sec": {
+     "prow": {
+      "hp": 30,
+      "max": 30
+     },
+     "mid": {
+      "hp": 40,
+      "max": 40
+     },
+     "eng": {
+      "hp": 30,
+      "max": 30
+     }
+    },
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "st": {
+     "acid": 2
+    }
+   },
+   "windows": [
+    [
+     "event",
+     3.5,
+     6
+    ],
+    [
+     "event",
+     4.5,
+     6
+    ]
+   ],
+   "key": 7,
+   "strict": true
+  },
+  {
+   "id": "cq_w2b4_sunward_hit",
+   "group": "2307 acid (run 4 rows)",
+   "label": "W2B4 Sunward hit: green contact and no orange heat spot after",
+   "att": [
+    "chorus",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "bio",
+   "weapon": "bioplasma",
+   "on": "hull",
+   "shots": 1,
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.07,
+     9
+    ],
+    [
+     "impact",
+     0.45,
+     4
+    ],
+    [
+     "impact",
+     1.0,
+     3
+    ]
+   ],
+   "key": 12,
+   "strict": true
+  },
+  {
+   "id": "cq_tick_acid_hegemony",
+   "group": "2307 ticks (ember 38, droplet 39)",
+   "label": "H9_23 acid tick",
+   "strict": true,
+   "do": "tick",
+   "kind": "acid",
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "expect_code": "H9_23",
+   "windows": [
+    [
+     "event",
+     0.12,
+     4
+    ],
+    [
+     "event",
+     0.34,
+     3
+    ]
+   ],
+   "key": 3
+  },
+  {
+   "id": "cq_tick_acid_deathless",
+   "group": "2307 ticks (ember 38, droplet 39)",
+   "label": "D21_23 Eclipse acid tick",
+   "strict": true,
+   "do": "tick",
+   "kind": "acid",
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "expect_code": "D21_23",
+   "windows": [
+    [
+     "event",
+     0.12,
+     4
+    ],
+    [
+     "event",
+     0.34,
+     3
+    ]
+   ],
+   "key": 3
+  },
+  {
+   "id": "cq_tick_fire_voidsworn",
+   "group": "2307 ticks (ember 38, droplet 39)",
+   "label": "V16_37 fire tick",
+   "strict": true,
+   "do": "tick",
+   "kind": "fire",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "windows": [
+    [
+     "event",
+     0.12,
+     4
+    ],
+    [
+     "event",
+     0.34,
+     3
+    ]
+   ],
+   "key": 3
+  },
+  {
+   "id": "cq_vent_frigate",
+   "group": "2307 small death vent (kind 40)",
+   "label": "death, small class: Hullbreaker frigate (blast) with the vent jet",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Frigate"
+   ],
+   "do": "death",
+   "cause": "blast",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.0,
+     6
+    ],
+    [
+     "split",
+     -0.03,
+     8
+    ],
+    [
+     "split",
+     1.0,
+     2
+    ]
+   ],
+   "key": 8,
+   "strict": true
+  },
+  {
+   "id": "cq_nova_sun",
+   "label": "SPEC-NOVA-A-SUN V1b_r_23 | Ember Hammer | Charge / Flight / Impact",
+   "group": "2307 Nova (kind 41)",
+   "do": "build_d",
+   "event": "nova",
+   "att": [
+    "voidsworn",
+    "Dreadnought"
+   ],
+   "expect_att_code": "V1b_r_23",
+   "tgt": [
+    "hegemony",
+    "Frigate"
+   ],
+   "expect_code": "H7_23",
+   "focus": "attacker",
+   "focus_by_window": [
+    "attacker",
+    "flight",
+    "target"
+   ],
+   "fx": {
+    "nova_look": "ember_hammer"
+   },
+   "windows": [
+    [
+     "event",
+     0.32,
+     1
+    ],
+    [
+     "event",
+     0.65,
+     1
+    ],
+    [
+     "event",
+     0.95,
+     1
+    ]
+   ],
+   "strict": true
+  }
+ ]
+}

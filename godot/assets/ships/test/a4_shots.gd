@@ -18,6 +18,7 @@ extends Node3D
 # Lives under test/ so the export leaves it out (export_presets.cfg excludes */test/*).
 
 const HT := preload("res://render/hull_table.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const CamRig := preload("res://render/camera_rig.gd")
@@ -148,7 +149,7 @@ func _len_of(fac: String, cls: String) -> float:
 
 
 func _spawn(code: String, fac: String, cls: String, pos: Vector3, facing := 0) -> Node3D:
-	var f2 := fac if HT.FAC3D.has(fac) else "hegemony"
+	var f2 := fac if FLOOK.has(fac) else "hegemony"
 	var L := _len_of(fac, cls)
 	var sv = ShipView.new()
 	add_child(sv)
@@ -229,14 +230,25 @@ func _battle_line(fac: String, ships: Array) -> void:
 
 # issue 601: one ship alone at the battle camera's home angle, at camera 170 (the battle camera's distance) and camera 60 (the
 # look bench's middle distance), true game pixels, never scaled: the paint as the player sees it. Writes <code>_cam170.jpg and
-# <code>_cam60.jpg (set cams)
+# <code>_cam60.jpg (set cams; VS_A4_RADII picks other distances)
 func _cams(code: String, fac: String, cls: String) -> void:
 	var sv := _spawn(code, fac, cls, Vector3.ZERO, 0)
 	rig.current = true
 	rig.a = -PI / 2.0
 	rig.b = 0.98
 	rig.t = Vector3.ZERO
-	for r in [170.0, 60.0]:
+	# VS_A4_RADII (R431, Nov 23 2026): another list of camera distances, e.g. "170,26" for the look bench's close camera
+	var radii := [170.0, 60.0]
+	var env_r := OS.get_environment("VS_A4_RADII")
+	if env_r != "":
+		radii = []
+		for part in env_r.split(","):
+			if part.strip_edges().is_valid_float():
+				radii.append(float(part))
+		if radii.is_empty():
+			push_error("[a4shots] VS_A4_RADII=%s has no distance; using 170 and 60" % env_r)
+			radii = [170.0, 60.0]
+	for r in radii:
 		rig.r = r
 		rig.snap()
 		await _settle()
@@ -334,7 +346,7 @@ func _snap(name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var p := out.path_join(("%s_%s.jpg" % [tag, name]) if tag != "" else ("%s.jpg" % name))
-	preload("res://tools/picture_provenance.gd").save_jpg(img, p, 0.9)
+	preload("res://tools/picture_provenance.gd").save_jpg(img, p, 0.9, preload("res://tools/picture_provenance.gd").capture_stage())
 	print("[a4shots] ", p)
 
 

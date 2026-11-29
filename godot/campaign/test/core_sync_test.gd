@@ -1,5 +1,8 @@
+# Optional second argument saves UI shots.
+# Saved from contrib/opus/tools/core_sync_tests.js at the R405 cutover.
+# Replay the saved baseline with -- res://campaign/test/core_sync_cases.json.
 extends SceneTree
-# Run with browser fixtures from core_sync_tests.js. Optional second arg saves UI shots.
+# Optional second argument saves UI shots.
 const Campaign = preload("res://campaign/campaign.gd")
 const UI = preload("res://ui/campaign/campaign_ui.gd")
 const JSM = preload("res://rules/jsm.gd")
@@ -25,7 +28,7 @@ func shot(dir: String, name: String) -> void:
 				for scroll in ui.page_box.find_children("*", "ScrollContainer", true, false): scroll.ensure_control_visible(label)
 		for i in range(4): await process_frame
 	await RenderingServer.frame_post_draw
-	check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), dir.path_join(name + ".png")) == OK, "save " + name)
+	check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), dir.path_join(name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage()) == OK, "save " + name)
 
 func _run() -> void:
 	var args = OS.get_cmdline_user_args()
@@ -42,6 +45,7 @@ func _run() -> void:
 		for i in range(f["picks"].size()):
 			var o = f["picks"][i]; var b = c.BOONS[o["id"]]; var p = b.get("p", b.get("duo", [""])[0])
 			c.RUN["reward"] = {"kind": "story", "rw": {"k": "boon", "p": p}, "stage": "pick"}; c.W["boonOffer"] = [o]
+			c.show_modal("boon", {}, [])
 			c.ACT_takeBoon("0")
 			for msg in c.toasts:
 				if msg.begins_with("Core sync: "): notices.append(msg)
@@ -59,5 +63,5 @@ func _run() -> void:
 		check(notices == f["notices"], f["name"] + ": exact announcement parity")
 		if shots and f["name"] in ["tier 4", "duo tiers", "past full sync"]:
 			await shot(args[1], "core_sync_debrief_" + str(f["name"]).replace(" ", "_"))
-	print("PASS: core sync announcements and inheritance match browser fixtures." if failures == 0 else "FAIL: %d checks" % failures)
+	print("PASS: core sync announcements and inheritance match the saved cases." if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

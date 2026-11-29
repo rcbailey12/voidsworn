@@ -15,12 +15,14 @@ extends RefCounted
 #   nebula                     three colours for the battle sky when this faction is the enemy (world.gd)
 #   accent                     a second effect colour; when set, a corona round each engine core (four factions set one)
 #   shield_edge                an edge colour or "rainbow" for the shield bubble's rim (none in use yet)
+#   rift_shape                 contour family for the shared warp, pulse and launch kit
 # Ids never change; display names live in the story tables, not here.
 
 const PATH := "res://fx/faction_looks.json"
 const FALLBACK := "voidsworn"
 
 static var _cache: Dictionary = {}
+static var _warned_factions := {}
 
 
 static func _col(v) -> Variant:
@@ -61,9 +63,48 @@ static func table() -> Dictionary:
 
 static func of(faction: String) -> Dictionary:
 	var t := table()
-	return t.get(faction.to_lower(), t.get(FALLBACK, {}))
+	var id := faction.to_lower()
+	if t.has(id):
+		return t[id]
+	if not _warned_factions.has(id):
+		_warned_factions[id] = true
+		push_warning("FX faction '%s' is unknown. Using '%s'." % [id, FALLBACK])
+	return t.get(FALLBACK, {})
 
 
 # Drop the cache (a look editor or a test that rewrites the json).
 static func reload() -> void:
 	_cache = {}
+
+
+# Issue 1205 (R333): the one source for faction effect colours outside fx/. hull_table's old FAC3D table (windows,
+# engines, bolts, beams, shields) is gone; battle fallbacks, ShipView's guessed engine glows and the test benches read here.
+static func has(faction: String) -> bool:
+	return table().has(faction.to_lower())
+
+
+static func _pick(faction: String, key: String, alt: String) -> Color:
+	var d := of(faction)
+	var v = d.get(key)
+	if not (v is Color):
+		v = d.get(alt)
+	return v if v is Color else Color(1, 1, 1)
+
+
+static func engine(faction: String) -> Color:
+	return _pick(faction, "engine", "weapon")
+
+
+static func weapon(faction: String) -> Color:
+	return _pick(faction, "weapon", "engine")
+
+
+# A faction with no shield bubble (shield null) still gets a hit flash: its weapon colour.
+static func shield(faction: String) -> Color:
+	return _pick(faction, "shield", "weapon")
+
+# Death spark colours are stored beside the rest of the death look as linear RGB.
+static func death_spark(faction: String) -> Color:
+	var look := of(faction)
+	var tint = _col(look.get("death", {}).get("spark"))
+	return tint if tint is Color else look["damage_glow"]

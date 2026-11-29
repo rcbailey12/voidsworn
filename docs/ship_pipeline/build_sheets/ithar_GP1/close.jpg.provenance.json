@@ -1,0 +1,46 @@
+{
+  "source_commit": "59c722c7531e3549e7ef37abcf5d414ea47355ea",
+  "source_dirty": true,
+  "source_diff_sha256": "205cdaf91811b9845259752777bab68aaa7eae79a3a479bad852cdfca14d04b5",
+  "source_dirty_files": {
+    "tools/blender/build_sheets/ships/ithar_GP1.py": "f52cec1a57b0ca3657762cfc340f29788217ceae",
+    "tools/blender/kits/ithar/hull.py": "d8b295f90bfa637a64206298c70c8225b839f683",
+    "tools/blender/r209/sheet_hull.py": "ab10f56aa7aca69db660320c2eb6fe6148be7e39"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "close.jpg",
+  "date": "2026-11-23T17:44:40Z",
+  "sources": [
+    {
+      "source_commit": "59c722c7531e3549e7ef37abcf5d414ea47355ea",
+      "source_dirty": true,
+      "source_diff_sha256": "205cdaf91811b9845259752777bab68aaa7eae79a3a479bad852cdfca14d04b5",
+      "source_dirty_files": {
+        "tools/blender/build_sheets/ships/ithar_GP1.py": "f52cec1a57b0ca3657762cfc340f29788217ceae",
+        "tools/blender/kits/ithar/hull.py": "d8b295f90bfa637a64206298c70c8225b839f683",
+        "tools/blender/r209/sheet_hull.py": "ab10f56aa7aca69db660320c2eb6fe6148be7e39"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    564,
+    720
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "7b0ded0f7ddebea1b5b53bd1097112f919ddd99755f953aa836706bda84941fc"
+  ],
+  "stamp_template_sha256": "cb67b822332fb8e0134af8b986337f063205b0aa5517fb74f801459cec32ff03",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAIAAADIod6XAAABkElEQVR4nO3VoQHAIADAsDGHxPP/nXgeoCK5oK5jrv0BQMn/OgAAbuYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOeYEQI45AZBjTgDkmBMAOQdtuAD6ke1SPAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "f081c39788e4e9d31da530f3feccd1091cd46ab6904264a924bfa6687fc17d51"
+}

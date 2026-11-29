@@ -21,22 +21,32 @@ api.new_battle(run, cfg)              # run = the campaign run dict (admiral, fa
                                       # cfg = {kind, fac, col, seed, obj, shape, map, dep, arch, mod, enemies?, campaign?, event_force?, alt?}
 ```
 
-- **Fleet:** without `cfg.enemies`, the enemy fleet is generated exactly as the game does (`genEnemyFleet`: archetype `arch` = swarm, heavy or carrier, `mod` = bounty, the sector ramp, your fleet's power, the AI level and heat). Two or more carriers on your side (a carrier admiral or the hive aspect counts as one more) draw point-defence refits and a fighter screen.
+- **Fleet:** without `cfg.enemies`, `genEnemyFleet` uses the encounter budget, sector ship cap, archetype and modifier. Glasswrights use a heavy formation in place of swarm. If the cap blocks an otherwise affordable purchase, the remaining budget can upgrade generated escorts to elite without adding ships. Two or more carriers on your side (a carrier admiral or the hive aspect counts as one more) draw point-defence refits and a fighter screen.
 - **Campaign battles:** pass `cfg.campaign = true` as campaign3d.js does. The rules then roll the mid-battle event (reinforcements for either side, or a solar flare) from the seeded generator; `cfg.event_force` forces one (`"reinf_enemy"`, `"reinf_ally"`, `"flare"`), as the campaign does in sectors at war. Both keys are removed from `cfg` before the battle starts.
 - **Classic mode:** `cfg.alt = false` plays whole turns instead of alternating activations (the game's setup option). See "Classic mode" below.
 - **AI level:** `api.R.AI_LEVEL` is `"veteran"` (the game's default) or `"standard"`. Set it before `new_battle`.
 - **Opening state:** after setup, `api.phase` is `"player"`, and the event stream holds `round 1` and `side player`.
+- **Deployment choices (issues 1870 and 2206).** Set `api.interactive_deployment = true` before setup for a human battle. The API pauses in `"deployment"` when a skill has legal choices. `view().skill_target` supplies the prompt, eligible ships (`id`, `name`, `q`, `r`) and the first pick. Send each ship ID to `pick_skill_target(id)`, or an empty string to skip. Iteration Swap and Casting Corrected swap the two chosen ships. Sworn Deployment and Deployment Read instead supply zone `hexes` (`q`, `r`, `open`). Choose a ship and call `pick_skill_hex(q, r)` with an open zone hex. Invalid picks keep deployment open. Round one is saved only after the choice or skip. Automated callers choose without a prompt.
 
 ## The turn flow (alternating activations, as the game plays by default)
 
+`view().units[].captain` is a copy of CaptainData for a fleet ship, or null. `combat_report()` returns a separate copy of
+`combat_events`, `ship_rollups` (keyed by battle unit ID), and `lost_ship_records`. A CombatEvent is one landed hit or
+separate damage effect. Its timestamp is the 1-based event order in that battle. Applied damage is actual shield spend
+plus applied hull, including temporary grown hull. A hull section shutting down the shield is not a second hit. Carrier
+ships get credit for their wings' attacks, with the wing retained as the source unit. Hazards have no attacker ID.
+The campaign records the captain XP earned at settlement without changing how XP is awarded. A fleet ship's killmail
+is also copied into `RUN.timeline` at the kill.
+
 `api.phase` is one of:
+- `"deployment"`: waiting for a deployment skill choice before round one;
 - `"player"`: waiting for the player;
 - `"enemy"`: call `step()`;
 - `"over"`: the battle has ended;
 - `"halted"`: a hard stop (see "Errors and the hard stop" below); nothing more happens until the next `new_battle`.
 
 1. **Player phase.** The player picks one of their ships that has not yet acted this round. The first command a ship receives makes it the active ship.
-   - Ships move, then fire (the game's v54 doctrine): once a ship has fired it cannot move, except Ithar hulls (and any ship with the Slip the Net boon), which may still use half the movement they had left, without climbing over or diving under. `reach()` and `view().units[].moveLeft` already account for it.
+   - Ships move, then fire: once a ship has fired it cannot move, except Glasswright hulls, which may still use half the movement they had left, without climbing over or diving under. `reach()` and `view().units[].moveLeft` already account for it.
    - The active ship can move, fire each ready gun, use its ability and give an order until it is done.
    - The activation ends by itself when the ship has no movement left and no gun that can fire, or when it dies. Otherwise call `end_activation()` ("End activation").
    - With no ship active, `end_activation(id)` passes that ship ("holds position"). `end_activation()` with no id passes the turn when nothing is pending.
@@ -87,6 +97,7 @@ All return `true` when the action happened. They do nothing (return `false`) whe
 | `end_activation(id = null)` | End the active ship's activation, or pass ship `id`. Starts the enemy phase. (Alternating mode only.) |
 | `end_turn()` | Classic mode only: end your whole turn. |
 | `rotate(id, dir)` | Turn in place one step (`dir` = +1 or -1), costing one movement point and one turn (free for ships that pivot). As in the game, the ship becomes the active one even when it cannot turn; returns whether it turned. |
+| `undo(id) -> bool`, `can_undo(id) -> bool`, `set_undo(on)` | Issue 1450 (R376): take back the ship's last move or turn, one per call, while nothing else has happened since: no shot, ram, boarding, ability, order, Command, dice drawn or other change anywhere in the battle (rules.gd `canUndo`, twin battle.js). Undoing the ship's first move also frees it, so another ship may go first. `view().units[i].undo` says when it is allowed. The battle version moves on, so every per-version cache is rebuilt. Emits `undo`. A new battle or a restored save drops what can be undone. `new_battle` turns undo on; a test scenario turns it on only with `undo: true`, and `set_undo(on)` sets it (the battle scene turns it on for `--scenario`). |
 | `stance(id, st)` | A carrier's wing stance: `"strike"` (default), `"screen"` (wings stay within 2 hexes of the carrier, hunt craft first, shoot down torpedoes aimed at ships beside them) or `"hunt"` (4 hexes more leash, +20% against crippled ships, easier to hit). One free change per round; `view()` shows `stance` and `canStance`. |
 | `can_command() -> bool`, `command()` | The Admiral's Command: once per battle, from round 1, during your phase, no ship needed. The game asks for a confirming second tap; that is UI only. |
 | `ai_activate(id)` | The game's own player-side AI plays this ship's activation (the battle sim's `botUnit`: Command when it pays, ability, ram, the best move for its guns and the objective, boarding, every gun at its best target, brace when hurt; plus one turn in place when no gun bears), through these same commands. Use it for auto-play or a full-run bot. It stops when the activation ends; in alternating mode the enemy phase then starts as usual. (The enemy AI, `aiUnit`, only ever plays the enemy side in the game, so it is not offered for your ships.) |
@@ -107,7 +118,6 @@ All return `true` when the action happened. They do nothing (return `false`) whe
 {round, side, phase, over, arena, terrain: {"q,r": "rock"|"hulk"|"station"|"planet"|"neb"|"debris"|"storm"},
  cut: ["q,r", ...] (hexes cut away from the board), map: {map, shape, station?, planet?, wrecks?, deadstar?, holes?},
  obj: {type, score, escore, ...}, focus: id of the enemy fleet's current focus target or null,
- torps: [{id, side, by, target, aim: {q, r}, from: {q, r}, round}] (torpedo salvos in flight: they land on `aim` at the start of `side`'s next turn),
  zones: {"q,r": "exit" | "texit" | "guard"} (objective hexes: breakthrough exits, the transports' escape row, the station's guard ring),
  hexes: [{q, r}, ...] (every playable hex of the board; the same read-only array every call, fixed at setup),
  units: [{id, side, tpl, name, cls, fac, size, squadron, q, r, facing, hp, maxHp, sh: [prow, starboard, rear, port] (each side's catch: pool x coverage, routing boost applied), shMax,
@@ -117,7 +127,8 @@ All return `true` when the action happened. They do nothing (return `false`) whe
           weapons: [{i, id, name, kind, arc, range, ready, cd, off}],
           moveLeft (movement still usable: after a ship fires only the Ithar fade allows half), fired, stance, canStance (carriers),
           anchor, inSync (Hegemony synchronized fire), rising (a Deathless wreck reassembling: the round it stands up, or null),
-          nemesis (the Nemesis flagship), covered (id of the bracing Voidsworn neighbour covering it)}]}
+          nemesis (the Nemesis flagship), covered (id of the bracing Voidsworn neighbour covering it),
+          undo (issue 1450: its last move or turn can be taken back now)}]}
 ```
 
 - **Hexes** are axial `(q, r)`, pointy-top.
@@ -130,6 +141,14 @@ All return `true` when the action happened. They do nothing (return `false`) whe
 
 `api.entry_reason(id, q, r)` explains blocked terrain/set pieces, off-board cells, other ships, spent activations, brace, exhausted movement, or the lack of a route within the remaining movement costs. Use it after the reach query says a destination is unavailable. Blocker reasons include the kind and coordinates. Neither query changes rules state, consumes random numbers or bumps the API version; both hold the normal API mutex.
 
+### Arrivals known at the start (presentation only)
+
+`api.arrival_previews()` returns the ships the battle's mid-battle event will bring (issue 1289): today at most one, the
+reinforcement (`reinf_enemy` or `reinf_ally`), as a view-like `{id, side, tpl, fac, cls, size, facing, squadron, flagship,
+hp, maxHp}` with the hull the event will make (the faction's cheapest hull, `cheapHull`). Empty when there is no such event
+or it has fired. The battle builds that hull under its loading cover (render/arrival_warm.gd). It does not change rules
+state, consume random numbers or bump the API version; it holds the normal API mutex.
+
 ## The event stream: `take_events()`, and the return of `step()`
 
 Events come in order. Every event has a `t` (type) and plain fields; ids are ship ids from `view()`.
@@ -141,7 +160,8 @@ Events come in order. Every event has a `t` (type) and plain fields; ids are shi
 | `activation` | `unit, side` | This ship (or squadron, in a swarm phase) starts its activation. |
 | `move` | `unit, path, late_fire` | Animate the burn along `path` (steps `{q, r, f, rot?, slip?, rev?, over?}`). With `late_fire`, the ship's shots that follow are fired on the move (start them about two-thirds of the way through the burn). A turn in place is a one-step path with `rot: true`. |
 | `fire` | `unit, weapon, weapon_id, kind, arc, name, target, shots: [bool], pd, quad` | One weapon's volley: one entry per shot (hit or miss). `pd` is rockets shot down by point defence; `quad` is the target facing hit. |
-| `hit` | `unit, target, quad, section, shield, hull, crit` | One landed shot: shield damage absorbed, hull damage taken, which section, whether it was a critical. `unit` can be null for station guns. |
+| `hit` | `unit, target, quad, section, shield, hull, crit, regenLock?` | One landed shot: shield damage absorbed, hull damage taken, which section, whether it was a critical. `unit` can be null for station guns. Optional `regenLock: true` means the hit applied an ion regeneration lock. |
+| `regen_unlock` | `unit` | The ship's side started its turn and consumed the ion regeneration lock. |
 | `shield_down` | `unit, quad` | That facing's shield is gone. |
 | `section_down` | `unit, section` | `"prow"` (forward guns silenced), `"mid"` (broadsides and shield generator), `"eng"` (engines crippled). |
 | `system` | `unit, text` | A critical knocked out a system ("Engines hit", "Shield generator down", "<gun> knocked out", "Fire on deck"). |
@@ -161,11 +181,10 @@ Events come in order. Every event has a `t` (type) and plain fields; ids are shi
 | `fled` | `unit` | The ship left the battle (escorts fleeing, a breakthrough, a convoy getting through, a Nemesis withdrawing). |
 | `log` | `text, kind` | A battle log line, word for word as the game writes it. `kind` is the game's colour class: `p` (good for you), `e` (bad for you), `s` (a success), `x` (neutral), `ember` (warnings), or null. |
 | `float` | `unit, text, color, dy` | A floating callout over a ship, word for word and in the game's colour ("\u221212 hull", "Shields down", "Critical", "Braced", ability names, boon names). `dy` is the game's vertical offset in pixels (negative is higher; null means 0). |
-| `torpedo` | `unit, target, id, aim, name` | A torpedo salvo launches (no shots are rolled yet); draw its lane to `aim`. |
-| `torpedo_miss` | `id, aim` | A salvo runs wide at impact. A salvo that hits plays as a `fire` event with `torpedo` and `from` fields, at the start of the firing side's next turn. |
 | `risen` | `unit, q, r` | A Deathless wreck reassembles (the endless legion). |
 | `stance` | `unit, stance` | A carrier's wing stance changed. |
 | `nem_signature` | `kind` | Your Nemesis's faction behaviour fired (R42, for his battle voice): `challenge`, `duel`, `line` (at setup), `flee_battle` (he withdraws; his ships then leave as `fled`), `reinforce` (the round 3 reinforcements are his). `B.nemSigs` keeps them with the round, `B.nemFound` the weaknesses found in this battle (with a log line each). |
+| `undo` | `unit, q, r, f, active` | Issue 1450: the ship's last move or turn was taken back; it now stands at `q, r` facing `f` (snap it there). `active` false: no ship is mid-activation any more. |
 | `end` | `result` | The battle is over. |
 
 Presentation events (no rules meaning; draw them or not):
@@ -176,6 +195,12 @@ Presentation events (no rules meaning; draw them or not):
 - **No shared scratch state in the maths.** `jsm.gd` converts floats with a fresh 8-byte buffer per call (the old shared static buffer was a data race).
 - **`version`** goes up after every call that can change the battle (commands, `step()`, `end_turn()`, `new_battle`). `ui_info(id)` and `threat_map()` are cached per version, so asking again before anything changes is instant. Both still return fresh copies.
 - **Checked by** `rules/test/thread_test.gd` (in `parity.bat` and `run_parity.sh`): s4 and s23 played twice, once on one thread and once with every `step()` on a worker while the main thread calls `view()`, `ui_info()`, `threat_map()`, `compute_reach()` and `preview_fire()`; both runs must end identical.
+
+## Round-start snapshots (issue 1451, Nov 21)
+
+- **`round_saves = true`** (set before `new_battle`; campaign battles): at the start of every round (round 1 right after setup, then after each round-start tick, swarm phase and round hook, when the player is about to act; Classic mode too) the whole rules state is packed into `round_snap` (bytes, `battle_snapshot.gd`): the run, `B`, the arena, board cut-outs, terrain meta, ids, AI level, the API's own turn state and the shared random stream (`JSM.rng_s`). `round_snap_round` says which round it holds and may be read without the lock. Packing keeps shared containers shared (a unit in `B.units` and `B.aiFocus`, a campaign ship in `RUN.fleet` and in its unit) and numbers bit for bit.
+- **`take_round_snapshot()`** returns `{round, bytes, size, fp, ms}` (or `{}`), `fp` being `snapshot_fingerprint()`: the snapshot version, the tables and rules sources and the build commit when present.
+- **`restore_round(bytes, size, fp)`** on a fresh API after `load_rules()`: returns `""` or why not (other rules, a damaged copy). The battle is then at that round's start with the player to act, and `take_events()` gives `round` and `side`, as at any round start. From there it plays exactly as the battle that was saved (`campaign/test/round_save_stress.gd`).
 
 ## Errors and the hard stop (Oct 26)
 

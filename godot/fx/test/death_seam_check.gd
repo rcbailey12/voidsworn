@@ -1,4 +1,5 @@
 extends SceneTree
+const CRAFT_GLB = preload("res://tools/ci/craft_glb.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 600 (RULEBOOK 5.17, R226; RULEBOOK 6.5, R186 "blown apart, never sliced"): kill A16 (C19_51) and count two things.
 # Both must be zero:
@@ -20,6 +21,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # their list and a canonical extract of A16's own data.js entry (c_boss); when the check runs on the fixture it hashes the
 # same files and the extract and fails when they differ.
 const FX := preload("res://fx/fx.gd")
+const ROOT := preload("res://tools/ci/world_root.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 const FIXTURE_RECORD := "res://fx/test/fixtures/C19_51_unbaked.sheet.txt"
@@ -99,12 +101,18 @@ func _load_ship() -> Node3D:
 	if path.ends_with(".gz"): bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
-	if bytes.is_empty() or doc.append_from_buffer(bytes, path.get_base_dir(), state) != OK: return null
+	if bytes.is_empty() or doc.append_from_buffer(bytes, path.replace("\\", "/").get_base_dir(), state) != OK: return null
 	print("DEATH_SEAM ship ", path)
 	return doc.generate_scene(state)
 
 
 func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty() and CRAFT_GLB.is_craft(args[0]):
+		print("DEATH_SEAM skipped: %s is a strike craft (cls Squadron): no seams, its death is a hidden spark (fx_death.gd _wing_death)" % args[0])
+		print("DEATH_SEAM failures=0")
+		quit(0)
+		return
 	var world := Node3D.new()
 	root.add_child(world)
 	var ship := _load_ship()
@@ -112,25 +120,15 @@ func _run() -> void:
 	if ship == null:
 		quit(1)
 		return
-	# the class length the export wrote (length_world), as the game draws it
-	var length := 26.0
-	for nd in [ship] + ship.find_children("*", "Node3D", true, false):
-		var ex = nd.get_meta("extras", {})
-		if ex is Dictionary and ex.has("length_world"): length = float(ex["length_world"])
-	world.add_child(ship)
-	var box := AABB()
-	var first := true
-	for mi in ship.find_children("*", "MeshInstance3D", true, false):
-		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).mesh.get_aabb()
-		box = bb if first else box.merge(bb)
-		first = false
-	ship.scale = Vector3.ONE * (length / maxf(box.size.x, 0.0001))
+	# Issue 1309: rooted the way the game roots it (tools/ci/world_root.gd), at world size
+	var holder := ROOT.hold(world, ship)
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", holder, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
 	var s = fx.ship("a16")
+	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "A16's seams reach the hull reader")
 	check(not s.hull.machines.is_empty(), "A16's export names its machines (voidsworn_destruct.machines)")
 	# the staggered cut finishes before the death, as in a battle; then the kill and the break
@@ -231,6 +229,9 @@ func _run() -> void:
 	var outside := 0
 	var outside_whole := 0
 	var frag_inside := 0
+	var fit_outside := 0
+	var fitted := 0
+	var kit_pieces := 0
 	for pi in pieces.size():
 		var pc: Dictionary = pieces[pi]
 		if pi >= n_main:
@@ -240,6 +241,19 @@ func _run() -> void:
 		var faces := _skin_faces(pieces, pi, n_main)
 		var tm := TriangleMesh.new()
 		if faces.size() >= 3: tm.create_from_faces(faces)
+		if pc.has("cap"):
+			var cap: Array = pc["cap"]
+			var verts: PackedVector3Array = cap[Mesh.ARRAY_VERTEX]
+			var colors: PackedColorArray = cap[Mesh.ARRAY_COLOR]
+			var roles := {}
+			for i in verts.size():
+				var role := colors[i].r
+				if role < DEATH.CAP_RIB.r or role > DEATH.CAP_WALL.r: continue
+				roles[role] = true
+				fitted += 1
+				if not _enclosed(whole, verts[i], tol): fit_outside += 1
+			if roles.has(DEATH.CAP_WALL.r) and roles.has(DEATH.CAP_DECK.r) and roles.has(DEATH.CAP_RIB.r):
+				kit_pieces += 1
 		for sd in pc["surfs"]:
 			if not bool(sd.get("interior", false)): continue
 			var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
@@ -259,11 +273,15 @@ func _run() -> void:
 	var cut_ms := float(job.get("cut_usec", -1)) / 1000.0
 	print("DEATH_SEAM machines=%d machines_split=%d %s" % [sets.size(), split, str(names)])
 	print("DEATH_SEAM inside_triangles=%d inside_outside_hull=%d fragment_inside_triangles=%d pieces=%d main=%d (outside the whole ship before the break, a sheet matter: %d)" % [inside_total, outside, frag_inside, pieces.size(), n_main, outside_whole])
+	print("DEATH_SEAM fitted_vertices=%d fitted_outside=%d pieces_with_bulkhead_decks_ribs=%d" % [fitted, fit_outside, kit_pieces])
 	print("DEATH_SEAM cut_worker_ms=%.1f main_thread_ms piece_build=%.1f (most in one frame %.1f; headless also builds the geometry here, a game window builds it on the worker) death=%.1f break_up=%.1f" % [cut_ms,
 		float(prof.get("piece_meshes", 0)) / 1000.0, float(job.get("build_max_usec", 0)) / 1000.0, float(prof2.get("death", 0)) / 1000.0, float(prof2.get("break_up", 0)) / 1000.0])
 	check(split == 0, "machines split across pieces: %d %s" % [split, str(names)])
 	check(outside == 0, "inside triangles outside their own piece's hull: %d" % outside)
 	check(inside_total > 0, "the pieces carry inside triangles")
+	check(fit_outside == 0, "generated kit interiors beyond the hull envelope: %d" % fit_outside)
+	if args.is_empty() or args[0].get_file().begins_with("C19_51"):
+		check(n_main > 0 and kit_pieces == n_main, "every A16 main piece carries a bulkhead, deck and rib (%d of %d)" % [kit_pieces, n_main])
 	fx.remove_ship("a16")
 	world.queue_free()
 	print("DEATH_SEAM failures=%d" % failures)

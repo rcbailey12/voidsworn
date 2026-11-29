@@ -1,16 +1,25 @@
 extends Node3D
+const SV := preload("res://render/ship_view.gd")   # issue 1434: retire_build collects a terrain load left running
+const SKEEP := preload("res://render/shader_keep.gd")
+const STAGE_IN := preload("res://render/stage_in.gd")
 # The hex board at the game's scale: pointy-top hexes of corner radius 10 (HEX_S), laid out as scene3d.js hexWorld does,
 # with the world's z mirrored for Godot. One MultiMesh for the hex fills and one for the outlines (two draws for the
 # whole board); overlays (move range, targets, hover, zones) only change instance colours.
 
 const HT := preload("res://render/hull_table.gd")
 const BL := preload("res://world/board_look.gd")   # the board look trial (today, A holo, B living, C cinematic + tactical)
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")  # A4's painted station and derelicts (null when not built)
+const TerrainScorch := preload("res://fx/terrain_scorch.gd")
+const BattleLook := preload("res://render/look.gd")
 const BV := preload("res://world/blocker_visuals.gd")
+const PL := preload("res://world/world_planet.gd")   # issue 1765: the board planet's surfaces
+const LS := preload("res://render/line_style.gd")   # issue 1374 (R362): the one line style (width, glow, fade, role colours)
+const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const HS := 10.0
 var HW := HS * sqrt(3.0)
 # The one scale table's board-side sizes (issue 710, R247; docs/playbooks/scale.md). All in world units, HEX_S = 10.
-const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex
+const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex (the O1_37 fallback only; T2 is fitted to its hexes)
 const STATION_PER_HEX := 4.0
 const STATION_BIG_LEN := A4P.LARGE_STATION_SIZE  # a cluster of 5 or more station hexes
 const STATION_BIG_HEXES := 5
@@ -22,21 +31,20 @@ var api = null               # the rules API (godot/rules/battle_api.gd): read t
 var VW := {}                 # the view the board was built from
 var WI := {}                 # world_info()
 var planet_node: MeshInstance3D = null   # the board planet, when the map has one
+var planet_pending := false              # issue 1765: its maps are still loading or baking
+var planet_t0 := 0                       # issue 1765: when they started (one load deadline shared with the world)
+var planet_ready_ms := -1                # when its maps arrived, from planet_t0 (-1: not yet)
 var sun_dir := Vector3(0.4, 0.6, 0.7)   # toward the battle's key light (battle.gd sets it before build)
-# the board planet's look per battle: [kind (G3 map shader: 0 rock, 1 terran, 3 ice, 4 lava, 5 barren), colour a, b, atmosphere]
-const PLANET_LOOKS := [
-	[0, Color(0.55, 0.42, 0.3), Color(0.22, 0.15, 0.1), Color(0.9, 0.65, 0.4)],
-	[1, Color(0.36, 0.42, 0.24), Color(0.07, 0.15, 0.3), Color(0.45, 0.7, 1.0)],
-	[3, Color(0.82, 0.88, 0.94), Color(0.42, 0.52, 0.62), Color(0.6, 0.8, 1.0)],
-	[4, Color(0.28, 0.2, 0.16), Color(0.08, 0.06, 0.05), Color(1.0, 0.45, 0.2)],
-	[5, Color(0.5, 0.48, 0.46), Color(0.2, 0.19, 0.19), Color(0.6, 0.62, 0.7)],
-]
+# the board planet's look per battle, picked by the battle seed: 0 rock, 1 terran, 3 ice, 4 lava, 5 barren. Every colour
+# lives in world_planet.gd BOARD_LOOKS, the one planet palette (issue 1765; the old map shader's copies are gone).
+const PLANET_LOOKS := [0, 1, 3, 4, 5]
 var ox := 0.0
 var oz := 0.0
 var cells: Array = []        # [{q, r}]
 var index := {}              # "q,r" -> instance index
 var fills: MultiMeshInstance3D
 var rings: MultiMeshInstance3D
+var cut_overlay_alpha := 1.0
 var base_fill := {}          # "q,r" -> Color (terrain zone tints)
 var overlay := {}            # "q,r" -> Color
 var ring_over := {}          # "q,r" -> Color
@@ -46,8 +54,14 @@ var hover_key := ""
 var blocker_visuals: Node3D
 var blocker_highlights: Node3D
 var props: Node3D
+var _station_pending: Array[Node3D] = []
+var _station_warm := STAGE_IN.new()
 var rock_meshes: Array = []
+var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
+var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
+var built := 0               # how many times build() ran (a late wreck check knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
+var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
 
 # The board plane passes through the lower half of tall hulls. Depth-test alone
 # cannot protect those pixels, so mask opaque ship/terrain surfaces near the board.
@@ -65,12 +79,16 @@ void under_hulls(vec2 screen_uv, mat4 inv_projection, mat4 inv_view) {
 const FILL_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + HULL_MASK + """
+""" + HULL_MASK + LS.GLSL + """
 varying vec4 vcol;
 varying vec2 vp;
 varying float style;
 varying float band;
 varying vec2 wpos;
+// Ryan (Nov 20, issue 1359 thread, picked "Only with Z"): the reach hatching covered the whole board and read as random
+// far-off grid lines. hatch_hidden 1 (the normal view) draws none; Z and the other looks keep it board-wide.
+uniform float hatch_hidden = 0.0;
+uniform float cut_overlay_alpha = 1.0;
 void vertex() { vcol = COLOR; vp = VERTEX.xz; style = INSTANCE_CUSTOM.r; band = INSTANCE_CUSTOM.g; wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz; }
 void fragment() {
 	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
@@ -85,11 +103,12 @@ void fragment() {
 		vec2 q = abs(vp);
 		float d = max(q.x, 0.5 * q.x + 0.8660254 * q.y) / 8.53;
 		float hot = style > 1.5 ? 1.0 : 0.0;
-		// Every board look: a narrow soft edge and barely tinted space, no scanning blue plate.
-		float rim = smoothstep(0.93, 0.985, d);
-		float glow = smoothstep(0.82, 0.98, d);
-		a = mix(0.012, 0.032, hot) + glow * 0.06 + rim * mix(0.22, 0.46, hot);
-		c = mix(vec3(0.30, 0.62, 0.85), vec3(0.64, 0.88, 1.0), hot);
+		// Every board look: a narrow lit edge and barely tinted space, no scanning blue plate. Issue 1374: the edge is the
+		// shared line (render/line_style.gd), a core just inside the hex edge and its glow band inward
+		float e = (1.0 - d) * 8.53 - 0.12;
+		float rim = ls_line(e, max(fwidth(e), 0.0001), 1.0);
+		a = mix(0.012, 0.032, hot) + rim * mix(0.24, 0.5, hot);
+		c = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
 	}
 	if (band > 0.5) {
 		// #271 reach hatching, in the threat colour (bone, issue 271 step 2: not red, which is the Nemesis alarm, and not
@@ -112,12 +131,13 @@ void fragment() {
 		// alphas are blended in linear light, so a small number already reads clearly on the dark board (0.03 shows
 		// about as bright as 0.2 would in screen colour)
 		float h = l * (band > 2.5 ? 0.034 : (band > 1.5 ? 0.028 : 0.022));
+		h *= 1.0 - hatch_hidden;
 		float A = h + a * (1.0 - h);
-		c = (vec3(0.941, 0.918, 0.871) * h + c * a * (1.0 - h)) / max(A, 0.0001);
+		c = (LS_THREAT * h + c * a * (1.0 - h)) / max(A, 0.0001);
 		a = A;
 	}
 	ALBEDO = c;
-	ALPHA = clamp(a, 0.0, 1.0);
+	ALPHA = clamp(a, 0.0, 1.0) * cut_overlay_alpha;
 }
 """
 const RING_SHADER := """
@@ -129,11 +149,12 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 uniform int mode = 0;
 uniform vec3 focus = vec3(0.0);
 uniform vec3 cursor = vec3(100000.0);
+uniform float cut_overlay_alpha = 1.0;
 uniform float near_r = 70.0;
 uniform float far_r = 190.0;
 // the gravity well: xyz its centre, w how deep the holo grid dips toward it (0: flat)
 uniform vec4 well = vec4(0.0);
-""" + HULL_MASK + """
+""" + HULL_MASK + LS.GLSL + """
 varying vec4 vcol;
 varying float style;
 varying vec3 wp;
@@ -143,17 +164,18 @@ void vertex() {
 	vcol = COLOR;
 	style = INSTANCE_CUSTOM.r;
 	vuv = UV;
-	// step 2: a line never thinner than about a pixel and a quarter, so the tactical grid stays whole and crisp when zoomed
-	// out (it broke up into dashes); the inner edge (UV.y 1) moves in toward the hex centre, and the line dims to match
+	// step 2: a line never thinner than the shared pixel floor (render/line_style.gd, issue 1374), so the tactical grid
+	// stays whole and crisp when zoomed out (it broke up into dashes); the inner edge (UV.y 1) moves in toward the hex
+	// centre, and the line dims to match (the shared fade law)
 	thin = 1.0;
 	if (UV.y > 0.5) {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
 		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
-		float w = max(0.35, px * 1.25);
+		float w = ls_core_w(px);
 		vec2 dir = normalize(VERTEX.xz);
-		VERTEX.xz -= dir * (w - 0.35) * 1.1547;
-		thin = 0.35 / w;
+		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
+		thin = ls_dim(w);
 	}
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (well.w > 0.0 && style < 0.5) {
@@ -184,7 +206,7 @@ void fragment() {
 		if (k <= 0.0) { discard; }
 	}
 	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	ALBEDO = vcol.rgb * vcol.a * k * mix(1.0, thin, 0.6);
+	ALBEDO = vcol.rgb * vcol.a * k * thin * cut_overlay_alpha;
 	ALPHA = 1.0; // Draw after opaque hulls, with depth testing, just like the fill.
 }
 """
@@ -192,27 +214,18 @@ const OUTLINE_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + HULL_MASK + """
+uniform float cut_overlay_alpha = 1.0;
 varying vec4 vcol;
 void vertex() { vcol = COLOR; }
 void fragment() {
 	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	ALBEDO = vcol.rgb * vcol.a;
+	ALBEDO = vcol.rgb * vcol.a * cut_overlay_alpha;
 	ALPHA = 1.0;
 }
 """
-# board look trial: the edge round each patch of terrain (nebula, storm, debris, rock, zones, the well's rim and pull)
-const EDGE_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform float gain = 1.0;
-varying vec4 vcol;
-varying vec3 wp;
-void vertex() { vcol = COLOR; wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() {
-	float sh = 0.82 + 0.18 * sin(TIME * 1.3 + wp.x * 0.05 + wp.z * 0.04);
-	ALBEDO = vcol.rgb * vcol.a * gain * sh;
-}
-"""
+# board look trial: the edge round each patch of terrain (nebula, storm, debris, rock, zones, the well's rim and pull);
+# issue 1374: the shared line shader (render/line_style.gd), its slow shimmer on (LS.material(true))
+const EDGE_SHADER := LS.SHADER
 
 
 func hex_world(q: float, r: float, y := 0.0) -> Vector3:
@@ -247,9 +260,20 @@ func key(q, r) -> String:
 	return str(int(q)) + "," + str(int(r))
 
 
-func build(rules) -> void:
+# issue 1434 (LOAD13: start to board 0.9 to 1.4 s in one frame): the battle load passes slice, so each step below gets
+# its own frame; build_us names each step's main-thread time for the load bench
+var build_us := {}
+
+
+func build(rules, slice := false) -> void:
+	build_us = {}
+	var t := Time.get_ticks_usec()
 	api = rules
 	VW = api.view()
+	wrecks.clear()
+	wreck_hulls.clear()
+	built += 1
+	planet_pending = false   # issue 1765: a rebuild never inherits the last build's planet wait
 	WI = api.world_info() if api.has_method("world_info") else {}
 	for c in get_children():
 		c.queue_free()
@@ -268,14 +292,14 @@ func build(rules) -> void:
 	index.clear()
 	for i in cells.size():
 		index[key(cells[i].q, cells[i].r)] = i
+	t = _step("cells", t)
 	fills = _mm(_hex_mesh(HS * 0.985, false), FILL_SHADER)
 	rings = _mm(_hex_mesh(HS, true), RING_SHADER)
 	outline = MeshInstance3D.new()
 	outline.name = "ReachOutline"
 	var om := ShaderMaterial.new()
-	var osh := Shader.new()
-	osh.code = OUTLINE_SHADER
-	om.shader = osh
+	om.shader = SHADER_CACHE.for_code(OUTLINE_SHADER)
+	om.set_shader_parameter("cut_overlay_alpha", cut_overlay_alpha)
 	outline.material_override = om
 	outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(outline)
@@ -283,16 +307,163 @@ func build(rules) -> void:
 	props = Node3D.new()
 	props.name = "Terrain"
 	add_child(props)
-	_terrain()
+	t = _step("grid", t)
+	if slice:
+		# issue 1434 (LOAD14: terrain 0.9 s in one frame): the rock, hulk and station files load on worker threads first.
+		# Every request is collected once or handed on (_drop_terrain_loads), also when the board leaves the tree mid-wait
+		_drop_terrain_loads(false)
+		for p in _terrain_files():
+			if _terrain_keep.has(p):
+				continue   # loaded by an earlier battle or the title this session: load() is a cache hit
+			if ResourceLoader.load_threaded_request(p) == OK:
+				_terrain_loads.append(p)
+		t = _step("terrain_request", t)
+		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
+		# (60 s) goes on without it, logged, and then _terrain() loads that file itself
+		var w0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
+			await get_tree().process_frame
+			if _parked():
+				return   # _exit_tree handed the loads on
+			var busy := false
+			for p in _terrain_loads:
+				if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					busy = true
+					break
+			if not busy:
+				break
+		# each request classified once (Artoo on PR 1445): a finished or failed one is collected here, an unfinished one
+		# is handed on with no second status read in between
+		var running := []
+		for p in _terrain_loads:
+			var st := ResourceLoader.load_threaded_get_status(p)
+			if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				running.append(p)
+			else:
+				var res = ResourceLoader.load_threaded_get(p)
+				if res != null:
+					_terrain_keep[p] = res   # kept for the session, so load() finds it cached in this battle and the next
+		_terrain_loads.clear()
+		if not running.is_empty():
+			printerr("[board] %d terrain file(s) still loading after %d ms; the terrain loads them itself: %s" % [running.size(), TERRAIN_WAIT_MS, ", ".join(running)])
+			SV.retire_build(running, [])
+		build_us["terrain_wait"] = (Time.get_ticks_msec() - w0) * 1000
+		t = Time.get_ticks_usec()
+	_terrain(slice and title_backdrop)
+	while not _station_pending.is_empty():
+		var station := _station_pending.front() as Node3D
+		var pieces := station.find_children("*", "MeshInstance3D", true, false)
+		if station is MeshInstance3D:
+			pieces.push_front(station)
+		if not await _station_warm.warm_meshes(self, pieces, "title station") or _parked():
+			return
+		_station_pending.pop_front()
+		_put_station(station)
+	t = _step("terrain", t)
+	if slice:
+		await get_tree().process_frame
+		if _parked():
+			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
+		t = Time.get_ticks_usec()
 	blocker_visuals = BV.new()
 	props.add_child(blocker_visuals)
 	blocker_visuals.build(VW, hex_world)
+	_depth_fragments()
 	blocker_highlights = Node3D.new()
+	blocker_highlights.visible = cut_overlay_alpha >= 1.0
 	add_child(blocker_highlights)
 	_zones()
 	_well_info()
+	t = _step("blockers", t)
+	if slice:
+		await get_tree().process_frame
+		if _parked():
+			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
+		t = Time.get_ticks_usec()
 	_terrain_edges()
+	t = _step("edges", t)
+	if slice:
+		await get_tree().process_frame
+		if _parked():
+			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
+		t = Time.get_ticks_usec()
 	apply_look(false)
+	_step("look", t)
+
+
+# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): every terrain file loaded once for the
+# session. GPU-holding static: render/static_caches.gd clears it before the engine exits.
+static var _terrain_keep := {}
+
+
+static func clear_static() -> void:
+	_terrain_keep.clear()
+var _terrain_loads := []   # threaded requests not collected yet
+const TERRAIN_WAIT_MS := 60000
+
+
+# collect every terrain request once; wait false: one still running goes to ShipView.retire_build, collected over the
+# next frames (the same hand-off as the battle's hull loads), so a close or a leave never waits on it
+func _drop_terrain_loads(wait := true) -> void:
+	var running := []
+	for p in _terrain_loads:
+		if wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			ResourceLoader.load_threaded_get(p)
+		else:
+			running.append(p)
+	_terrain_loads.clear()
+	if not running.is_empty():
+		SV.retire_build(running, [])
+
+
+func _exit_tree() -> void:
+	for station in _station_pending:
+		station.free()
+	_station_pending.clear()
+	_drop_terrain_loads(false)
+
+
+# every file _terrain may load for this view: the rock set, the hulks' painted hulls and the station
+func _terrain_files() -> Array:
+	var out := []
+	var man = JSON.parse_string(FileAccess.get_file_as_string("res://gen/manifest.json")) if FileAccess.file_exists("res://gen/manifest.json") else null
+	if not (man is Dictionary):
+		return out
+	var T: Dictionary = VW.get("terrain", {})
+	var kinds := {}
+	for k in T:
+		kinds[str(T[k])] = true
+	var set_name := "RST"
+	var biome = WI.get("biome")
+	if biome is Dictionary and HT.ROCK_SET.has(biome.get("rock", "")):
+		set_name = HT.ROCK_SET[biome["rock"]]
+	if man.has("rocks"):
+		for code in man["rocks"]:
+			if man["rocks"][code]["set"] == set_name:
+				out.append(str(man["rocks"][code]["res"]))
+	var ships: Dictionary = man.get("ships", {}) if man.get("ships") is Dictionary else {}
+	if kinds.has("hulk"):
+		for code in ["H8_23", "V15_37", "C14s_23", "D20_23"]:
+			if ships.has(code):
+				out.append(str(ships[code]["res"]))
+	var spots := A4P.station_spots({"terrain": T, "map": VW.get("map", {})})
+	if spots != Vector2i.ZERO:
+		# the same station files the battle prefetches: T2 for the big cluster, the outpost for small ones and holes (1791)
+		out += A4P.station_files(spots.x == 1, spots.y == 1)
+	if kinds.has("station"):
+		if ships.has("O1_37"):
+			out.append(str(ships["O1_37"]["res"]))
+	var keep := []
+	for p in out:
+		if ResourceLoader.exists(p) and not keep.has(p):
+			keep.append(p)
+	return keep
+
+
+func _step(name: String, t0: int) -> int:
+	var t1 := Time.get_ticks_usec()
+	build_us[name] = int(build_us.get(name, 0)) + t1 - t0
+	return t1
 
 
 func bounds() -> Vector2:
@@ -314,10 +485,8 @@ func _mm(mesh: Mesh, code: String) -> MultiMeshInstance3D:
 		mm.set_instance_transform(i, Transform3D(Basis(), hex_world(cells[i].q, cells[i].r, -0.4)))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
-	var sh := Shader.new()
-	sh.code = code
 	var m := ShaderMaterial.new()
-	m.shader = sh
+	m.shader = SHADER_CACHE.for_code(code)
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -333,7 +502,7 @@ func _hex_mesh(rad: float, ring: bool) -> ArrayMesh:
 		var an := deg_to_rad(60.0 * i + 30.0)
 		pts.append(Vector2(cos(an), sin(an)))
 	if ring:
-		var w := 0.35
+		var w := LS.CORE_W
 		for i in 6:
 			var a: Vector2 = pts[i]
 			var b: Vector2 = pts[(i + 1) % 6]
@@ -355,21 +524,21 @@ func _hex_mesh(rad: float, ring: bool) -> ArrayMesh:
 	return st.commit()
 
 
-const ZONE_TINT := {"neb": Color(0.69, 0.49, 1.0, 0.075), "debris": Color(0.83, 0.75, 0.53, 0.065), "storm": Color(1.0, 0.91, 0.4, 0.065)}
+const ZONE_TINT := {"neb": Color(LS.ROLE["edge_neb"], 0.075), "debris": Color(0.83, 0.75, 0.53, 0.065), "storm": Color(1.0, 0.91, 0.4, 0.065)}
 const BASE_FILL := Color(0.04, 0.06, 0.09, 0.18)
 # F1: a neutral grey grid (was a pale blue that blended with the move hexes); it fades away from the ship that is up
-const BASE_RING := Color(0.66, 0.70, 0.78, 0.075)
+const BASE_RING: Color = LS.ROLE["grid"]
 # F1: the hexes a ship can move to are blue, a colour no terrain, zone or marker uses (nebula violet, debris sand, storm
 # yellow, exits green, perimeters red, the relay gold, your ships mint, enemies violet, the hovered hex ember)
-const REACH_FILL := Color(0.10, 0.45, 1.0, 0.36)
-const REACH_HOT := Color(0.30, 0.70, 1.0, 0.55)
-const REACH_RING := Color(0.25, 0.55, 1.0, 0.22)
-const REACH_EDGE := Color(0.45, 0.85, 1.0, 1.0)
+const REACH_FILL: Color = LS.ROLE["move_fill"]
+const REACH_HOT: Color = LS.ROLE["move_hot"]
+const REACH_RING: Color = LS.ROLE["move"]
+const REACH_EDGE: Color = LS.ROLE["move_edge"]
 # the hovered hex's outline: the battle screen's ember (#ff8a3a; issue 271 step 2, lime retired by R191)
-const HOVER_RING := Color(1.0, 0.541, 0.227, 0.9)
+const HOVER_RING: Color = LS.ROLE["hover"]
 # the threat map (R) and the reach hatching: bone, the sheet's TEXT (#f0eade) as a wash on the board. Red is the Nemesis
 # alarm's alone, lavender and purple are on Ryan's AI-tell list (R174), blue is the reach, ember the next action.
-const THREAT := Color(0.941, 0.918, 0.871)
+const THREAT: Color = LS.ROLE["threat"]
 
 
 # objective zones (ui3d.js ZONE_INFO): the exit edge green, the transports' exit and the station perimeter red; the relay
@@ -435,7 +604,12 @@ func set_danger(d: Dictionary) -> void:
 	refresh()
 
 
+var _hover_raw := ""   # the hex under the cursor even off the board's cells (a set-piece hole), for the 1359 rims
+
+
 func set_hover(q: int, r: int) -> void:
+	_hover_raw = key(q, r)
+	_show_hover_edge(_hover_raw)
 	var k := key(q, r) if index.has(key(q, r)) else ""
 	if k != hover_key:
 		hover_key = k
@@ -448,6 +622,17 @@ func set_hover(q: int, r: int) -> void:
 func set_focus(p: Vector3) -> void:
 	if rings != null and rings.material_override is ShaderMaterial:
 		(rings.material_override as ShaderMaterial).set_shader_parameter("focus", p)
+
+
+func set_cut_overlay_alpha(alpha: float) -> void:
+	if alpha == cut_overlay_alpha:
+		return
+	cut_overlay_alpha = alpha
+	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, _hover_shown, arrival_edge, reach_edge, outline]:
+		if is_instance_valid(mesh):
+			(mesh.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", alpha)
+	if is_instance_valid(blocker_highlights):
+		blocker_highlights.visible = alpha >= 1.0
 
 
 # F1: one bright line around the whole area a ship can reach (keys: "q,r" -> anything), drawn on the board just inside
@@ -472,13 +657,14 @@ func on_board(q: int, r: int) -> bool:
 # in look C. Default stays today's board until Ryan picks. None of this changes the rules or which hexes a ship can reach.
 
 # the plain grid's colour per look (alpha is its strength where it shows)
-const LOOK_RING := {"today": BASE_RING, "holo": Color(0.55, 0.85, 1.0, 0.2), "ghost": Color(0.6, 0.82, 1.0, 0.16), "tactical": Color(0.6, 0.8, 0.95, 0.13)}
+const LOOK_RING := {"today": BASE_RING, "holo": LS.ROLE["grid_holo"], "ghost": LS.ROLE["grid_ghost"], "tactical": LS.ROLE["grid_tactical"]}
 # the terrain edge colours (rgb) and strength (a)
-const EDGE_C := {"neb": Color(0.72, 0.52, 1.0, 0.75), "storm": Color(1.0, 0.88, 0.45, 0.7), "debris": Color(0.86, 0.77, 0.56, 0.6),
-	"rock": Color(0.72, 0.76, 0.84, 0.45), "exit": Color(0.49, 1.0, 0.61, 0.85), "texit": Color(0.95, 0.5, 0.45, 0.85),
-	"guard": Color(0.95, 0.5, 0.45, 0.8), "hold": Color(1.0, 0.78, 0.35, 0.9), "rim": Color(0.8, 0.55, 1.0, 0.8), "pull": Color(0.62, 0.48, 0.95, 0.45)}
+const EDGE_C := {"neb": LS.ROLE["edge_neb"], "storm": LS.ROLE["edge_storm"], "debris": LS.ROLE["edge_debris"],
+	"rock": LS.ROLE["edge_rock"], "exit": LS.ROLE["edge_exit"], "texit": LS.ROLE["edge_texit"],
+	"guard": LS.ROLE["edge_guard"], "hold": LS.ROLE["edge_hold"], "rim": LS.ROLE["edge_rim"], "pull": LS.ROLE["edge_pull"]}
 var edges: MeshInstance3D
 var well_c := Vector3.INF      # the gravity well's centre on the board (the dead star), INF when none
+var grid_button_enabled := true
 var _look_btn: Button = null
 var _look_layer: CanvasLayer = null
 var _toast: Label = null
@@ -486,6 +672,26 @@ var _toast_t := 0.0
 var _edge_gain := 0.0
 var gas_edges: MeshInstance3D
 var _gas_edge_gain := 0.0
+# Issue 1267 (Ryan's pick 1, Nov 20): the normal (cine) view keeps its big soft clouds but adds a faint line on the
+# outer edge of nebula (cover) and ion storm (shield drain) patches, so where they stop reads without Z
+var hazard_edges: MeshInstance3D
+var _hazard_edge_gain := 0.0
+const HAZARD_EDGE := ["neb", "storm"]
+# Issue 1359 (Neon backdrop audit H4; Ryan picked B on Nov 20 11:30 CT, "only show up when you hover over it in
+# cinematic mode and then when you have the full grid ... it shows by default"): an amber rim round solid ground (rock,
+# hulk, station and the map's set-piece holes; the colour of the planet and station exclusion rims) and a softer tan
+# one round debris cover. Z draws every patch (solid_edge, cover_edge); the normal view draws only the patch under the
+# cursor (edge_hover, at hover_solid and hover_cover). Z's gas edges leave rock and debris to these two.
+const SOLID_EDGE_C: Color = LS.ROLE["edge_solid"]
+var solid_edges: MeshInstance3D
+var cover_edges: MeshInstance3D
+var _solid_edge_gain := 0.0
+var _cover_edge_gain := 0.0
+var hover_edges: Node3D            # one child mesh per solid or debris patch, named by kind
+var _hover_patch := {}             # "q,r" -> that hex's patch mesh under hover_edges
+var _edge_hover := false
+var _hover_gain := {"solid": 0.0, "cover": 0.0}
+var _hover_shown: MeshInstance3D = null
 
 
 func _well_info() -> void:
@@ -506,10 +712,7 @@ static func _hdist(q0: int, r0: int, q1: int, r1: int) -> int:
 func _terrain_edges() -> void:
 	edges = MeshInstance3D.new()
 	edges.name = "TerrainEdges"
-	var em := ShaderMaterial.new()
-	var esh := Shader.new()
-	esh.code = EDGE_SHADER
-	em.shader = esh
+	var em := LS.material(true)
 	edges.material_override = em
 	edges.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(edges)
@@ -558,21 +761,105 @@ func _terrain_edges() -> void:
 	var n := 0
 	var ng := 0
 	for g in groups:
-		if g == "neb" or g == "storm" or g == "debris" or g == "rock":
-			ng += _edge_into(sg, groups[g], EDGE_C[g], 0.32, 2.2, -0.36)
+		if g == "debris" or g == "rock":
+			continue   # issue 1359: solid_edges and cover_edges draw these, in Z and on hover
+		if g == "neb" or g == "storm":
+			ng += _edge_into(sg, groups[g], EDGE_C[g])
 		else:
-			n += _edge_into(st, groups[g], EDGE_C[g], 0.32, 2.2, -0.36)
+			n += _edge_into(st, groups[g], EDGE_C[g])
 	edges.mesh = st.commit() if n > 0 else null
 	gas_edges.mesh = sg.commit() if ng > 0 else null
+	hazard_edges = MeshInstance3D.new()
+	hazard_edges.name = "HazardEdges"
+	hazard_edges.material_override = em.duplicate()
+	hazard_edges.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(hazard_edges)
+	var sz := SurfaceTool.new()
+	sz.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nz := 0
+	for g in HAZARD_EDGE:
+		if groups.has(g):
+			nz += _edge_into(sz, groups[g], EDGE_C[g])
+	hazard_edges.mesh = sz.commit() if nz > 0 else null
+	# Issue 1359: solid ground includes the map's set-piece holes, which are never board cells
+	var solid: Dictionary = (groups.get("rock", {}) as Dictionary).duplicate()
+	if meta is Dictionary:
+		for hole in meta.get("holes", []):
+			if str(hole.get("kind", "")) == "deadstar": continue
+			for cell in hole.get("cells", []): solid[key(int(cell[0]), int(cell[1]))] = true
+	var cover: Dictionary = groups.get("debris", {})
+	solid_edges = _edge_mesh(self, "SolidEdges", em, solid, SOLID_EDGE_C)
+	cover_edges = _edge_mesh(self, "CoverEdges", em, cover, EDGE_C["debris"])
+	hover_edges = Node3D.new()
+	hover_edges.name = "HoverEdges"
+	add_child(hover_edges)
+	_hover_patch = {}
+	_hover_shown = null
+	for kind in ["solid", "cover"]:
+		var keys: Dictionary = solid if kind == "solid" else cover
+		for patch in _patches_of(keys):
+			var mi := _edge_mesh(hover_edges, kind, em, patch, SOLID_EDGE_C if kind == "solid" else EDGE_C["debris"])
+			mi.visible = false
+			for k in patch: _hover_patch[k] = mi
 
 
-# the outer edges of a set of hexes into a SurfaceTool: a line (w_line wide) and a band inside it fading out (w_glow)
-func _edge_into(st: SurfaceTool, keys: Dictionary, col: Color, w_line: float, w_glow: float, y: float) -> int:
+# connected groups of hex keys (six neighbours)
+func _patches_of(keys: Dictionary) -> Array:
+	var out: Array = []
+	var seen := {}
+	for k0 in keys:
+		if seen.has(k0): continue
+		var patch := {}
+		var todo: Array = [k0]
+		seen[k0] = true
+		while not todo.is_empty():
+			var k: String = str(todo.pop_back())
+			patch[k] = true
+			var qr: PackedStringArray = k.split(",")
+			for d in [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]]:
+				var nk := key(int(qr[0]) + int(d[0]), int(qr[1]) + int(d[1]))
+				if keys.has(nk) and not seen.has(nk):
+					seen[nk] = true
+					todo.append(nk)
+		out.append(patch)
+	return out
+
+
+# issue 1359: the normal view shows the rim of the solid or debris patch under the cursor only
+func _show_hover_edge(raw: String) -> void:
+	var mi: MeshInstance3D = _hover_patch.get(raw) if _edge_hover else null
+	if mi == _hover_shown: return
+	if is_instance_valid(_hover_shown): _hover_shown.visible = false
+	_hover_shown = mi
+	if mi != null:
+		(mi.material_override as ShaderMaterial).set_shader_parameter("gain", float(_hover_gain.get(str(mi.get_meta("edge_kind")), 0.0)))
+		(mi.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", cut_overlay_alpha)
+		mi.visible = fills == null or fills.visible
+
+
+func _edge_mesh(parent: Node, nm: String, em: ShaderMaterial, keys: Dictionary, col: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = nm
+	mi.set_meta("edge_kind", nm)
+	mi.material_override = em.duplicate()
+	(mi.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", cut_overlay_alpha)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	mi.mesh = st.commit() if _edge_into(st, keys, col) > 0 else null
+	return mi
+
+
+# the outer edges of a set of hexes into a SurfaceTool, drawn with the shared line style (render/line_style.gd, issue
+# 1374): the line sits just inside the outer hex edge and its glow band runs inward; col is the role's colour and strength
+func _edge_into(st: SurfaceTool, keys: Dictionary, col: Color, y := -0.36) -> int:
 	var corners: Array = []
 	for i in 6:
 		var an := deg_to_rad(60.0 * i + 30.0)
 		corners.append(Vector3(cos(an), 0, sin(an)))
 	var n := 0
+	var r0 := HS * 0.97
 	for k in keys:
 		var qr: PackedStringArray = str(k).split(",")
 		var c := hex_world(int(qr[0]), int(qr[1]), y)
@@ -583,17 +870,8 @@ func _edge_into(st: SurfaceTool, keys: Dictionary, col: Color, w_line: float, w_
 			if keys.has(key(nb.x, nb.y)):
 				continue
 			n += 1
-			var r0 := HS * 0.97
-			for band in [[r0, r0 - w_line, col.a, col.a], [r0 - w_line, r0 - w_line - w_glow, col.a * 0.3, 0.0]]:
-				var c0 := Color(col.r, col.g, col.b, band[2])
-				var c1 := Color(col.r, col.g, col.b, band[3])
-				var p0: Vector3 = c + a * float(band[0])
-				var p1: Vector3 = c + b * float(band[0])
-				var p2: Vector3 = c + b * float(band[1])
-				var p3: Vector3 = c + a * float(band[1])
-				for v in [[p0, c0], [p1, c0], [p2, c1], [p0, c0], [p2, c1], [p3, c1]]:
-					st.set_color(v[1])
-					st.add_vertex(v[0])
+			# toward the centre along the corner spokes, scaled so one unit along them is one unit in from the edge
+			LS.strip_into(st, c + a * r0, c + b * r0, -a / 0.8660254, -b / 0.8660254, "edge", col)
 	return n
 
 
@@ -606,6 +884,14 @@ func apply_look(toast := true) -> void:
 	var rm := rings.material_override as ShaderMaterial
 	rm.set_shader_parameter("mode", {"today": 0, "holo": 1, "ghost": 2, "tactical": 3}.get(g, 0))
 	rm.set_shader_parameter("well", Vector4(well_c.x, well_c.y, well_c.z, 9.0) if (sp["funnel"] and well_c != Vector3.INF) else Vector4.ZERO)
+	_edge_gains(sp)
+	refresh()
+	if is_inside_tree():
+		get_tree().call_group("vs_world", "set_look")
+	_look_ui(toast)
+
+
+func _edge_gains(sp: Dictionary) -> void:
 	if edges != null:
 		_edge_gain = float(sp["terrain_edge"])
 		(edges.material_override as ShaderMaterial).set_shader_parameter("gain", _edge_gain)
@@ -614,10 +900,25 @@ func apply_look(toast := true) -> void:
 		_gas_edge_gain = float(sp.get("gas_edge", sp["terrain_edge"]))
 		(gas_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _gas_edge_gain)
 		gas_edges.visible = _gas_edge_gain > 0.0
-	refresh()
-	if is_inside_tree():
-		get_tree().call_group("vs_world", "set_look")
-	_look_ui(toast)
+	if hazard_edges != null:
+		_hazard_edge_gain = float(sp.get("hazard_edge", 0.0))
+		(hazard_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _hazard_edge_gain)
+		hazard_edges.visible = _hazard_edge_gain > 0.0
+	if solid_edges != null:
+		_solid_edge_gain = float(sp.get("solid_edge", sp.get("gas_edge", sp["terrain_edge"])))
+		(solid_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _solid_edge_gain)
+		solid_edges.visible = _solid_edge_gain > 0.0
+	if cover_edges != null:
+		_cover_edge_gain = float(sp.get("cover_edge", sp.get("gas_edge", sp["terrain_edge"])))
+		(cover_edges.material_override as ShaderMaterial).set_shader_parameter("gain", _cover_edge_gain)
+		cover_edges.visible = _cover_edge_gain > 0.0
+	if fills != null and fills.material_override is ShaderMaterial:
+		(fills.material_override as ShaderMaterial).set_shader_parameter("hatch_hidden", 1.0 if bool(sp.get("hatch_hidden", false)) else 0.0)
+	_edge_hover = bool(sp.get("edge_hover", false))
+	_hover_gain = {"solid": float(sp.get("hover_solid", 0.0)), "cover": float(sp.get("hover_cover", 0.0))}
+	if is_instance_valid(_hover_shown): _hover_shown.visible = false
+	_hover_shown = null
+	_show_hover_edge(_hover_raw)
 
 
 func _look_ui(toast: bool) -> void:
@@ -657,7 +958,7 @@ func _look_ui(toast: bool) -> void:
 		_toast.visible = false
 		_look_layer.add_child(_toast)
 	_look_btn.set_pressed_no_signal(BL.tactical)
-	_look_btn.visible = BL.current() == "cine"
+	_look_btn.visible = grid_button_enabled and BL.current() == "cine"
 	if toast:
 		_toast.text = "Board look: " + str(BL.NAMES.get(BL.current(), BL.current())) + ("  (F8: next look)" if BL.current() != "cine" else "  (Z: tactical grid, F8: next look)")
 		_toast.visible = true
@@ -675,12 +976,26 @@ func _process(dt: float) -> void:
 			edges.visible = fills.visible and _edge_gain > 0.0
 		if gas_edges != null:
 			gas_edges.visible = fills.visible and _gas_edge_gain > 0.0
+		if hazard_edges != null:
+			hazard_edges.visible = fills.visible and _hazard_edge_gain > 0.0
+		if solid_edges != null:
+			solid_edges.visible = fills.visible and _solid_edge_gain > 0.0
+		if cover_edges != null:
+			cover_edges.visible = fills.visible and _cover_edge_gain > 0.0
+		if is_instance_valid(_hover_shown):
+			_hover_shown.visible = fills.visible
 		if _look_layer != null:
 			_look_layer.visible = fills.visible
 
 
+func toggle_tactical_grid() -> void:
+	if BL.current() == "cine":
+		BL.tactical = not BL.tactical
+		apply_look(false)
+
+
 func _unhandled_input(e: InputEvent) -> void:
-	if fills == null or not fills.visible:
+	if fills == null or not fills.visible or ModalFocus.any_open():
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		var k := (e as InputEventKey).keycode
@@ -689,8 +1004,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			apply_look(true)
 			get_viewport().set_input_as_handled()
 		elif k == KEY_Z and BL.current() == "cine":
-			BL.tactical = not BL.tactical
-			apply_look(false)
+			toggle_tactical_grid()
 			get_viewport().set_input_as_handled()
 
 
@@ -710,7 +1024,7 @@ func _rock_lib() -> Array:
 	return out
 
 
-func _terrain() -> void:
+func _terrain(warm_station := false) -> void:
 	base_fill.clear()
 	rock_meshes = _rock_lib()
 	var rng := RandomNumberGenerator.new()
@@ -737,6 +1051,8 @@ func _terrain() -> void:
 			"station":
 				pass
 	_planet()
+	_beacon()
+	_relay_label()
 	# one station structure per cluster of station hexes (the game builds one across the cluster)
 	var seen := {}
 	for k in T:
@@ -767,7 +1083,59 @@ func _terrain() -> void:
 			clearance = maxf(clearance, cen.distance_to(p) + HS)
 		var size := STATION_BIG_LEN if cl.size() >= STATION_BIG_HEXES else STATION_BASE_LEN + STATION_PER_HEX * cl.size()
 		var teaching: bool = cl.size() == 3 and VW.get("map", {}).get("stationR", 0) == 1
-		_station(cen, rng, size, teaching, clearance)
+		var rel: Array = []
+		for p in centres:
+			rel.append(Vector2(p.x - cen.x, p.z - cen.z))
+		_station(cen, rng, size, teaching, clearance, rel, warm_station)
+
+
+# Issue 1582 item 4: a few small loose fragments hang below the plane round each rock and debris hex, so a field has
+# depth. They sit under the lowest ship band (render/altitude_band.gd: no ship goes lower than ESCORT[1] * BELOW_K, about
+# 3.4) and far under the wings' passes, so no hull or craft shares their air (Fable on PR 1874, item 3); they keep close to
+# their hex's middle because a point under the plane draws a little toward the camera. They never block (the rules' rock
+# stays the hex's core on the plane) and use their own seed so the board's other random draws do not shift. A look only.
+const FRAG_Y := [4.6, 6.5]     # depth under the plane (world units)
+const FRAG_S := [0.45, 1.25]   # fragment size
+const FRAG_R := [1.2, 3.5]     # distance from the hex middle
+var depth_frags: Node3D
+
+
+func _depth_fragments() -> void:
+	if depth_frags != null and is_instance_valid(depth_frags):
+		depth_frags.queue_free()
+	depth_frags = Node3D.new()
+	depth_frags.name = "fx_depth_fragments"
+	add_child(depth_frags)
+	var T: Dictionary = VW.get("terrain", {}) if VW.get("terrain") is Dictionary else {}
+	var biome = WI.get("biome")
+	var rock_kind := str(biome.get("rock", "stone")) if biome is Dictionary else "stone"
+	var names: Array = BV.WR.names_for(rock_kind)
+	if names.is_empty():
+		return
+	# the same procedural rocks and finish the world's blockers use (world/blocker_visuals.gd), so the chips match
+	var mat: ShaderMaterial = BV.WR.material(rock_kind, {"haze_max": 0.0})
+	mat.set_shader_parameter("lift", 1.2)
+	mat.set_shader_parameter("amb", 0.65)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("depth|%s" % str(WI.get("seed", 1)))
+	var keys: Array = T.keys()
+	keys.sort()
+	for k in keys:
+		var typ: String = T[k]
+		if typ != "rock" and typ != "debris":
+			continue
+		var qr: PackedStringArray = str(k).split(",")
+		var c := hex_world(int(qr[0]), int(qr[1]))
+		for i in (3 if typ == "rock" else 2):
+			var mesh_name := str(names[rng.randi() % names.size()])
+			var a := rng.randf() * TAU
+			var rad := rng.randf_range(FRAG_R[0], FRAG_R[1])
+			var y := -rng.randf_range(FRAG_Y[0], FRAG_Y[1])
+			var mi := BV.cluster_piece(depth_frags, BV.WR.mesh(mesh_name), mat, c + Vector3(cos(a) * rad, y, sin(a) * rad), rng.randf_range(FRAG_S[0], FRAG_S[1]), rng)
+			mi.name = "frag_" + mesh_name
+			var box := (mi.mesh as Mesh).get_aabb()
+			mi.set_instance_shader_parameter("rock_radius", box.position.abs().max(box.end.abs()).length())
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float) -> void:
@@ -787,9 +1155,10 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 		props.add_child(mi)
 
 
-func _hulk(c: Vector3, rng: RandomNumberGenerator) -> void:
-	var codes := ["H8_23", "V15_37", "C14s_23", "D20_23"]
-	var code: String = codes[rng.randi() % codes.size()]
+func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
+	# issue 1767 (R419): all six factions' derelicts, mostly the factions in this battle, so a Chorus or Glasswright
+	# graveyard shows their own dead. One draw, as before, so the rest of the board's props do not shift.
+	var code := A4P.pick_hulk(rng.randi(), _battle_factions(), own)
 	# A4's painted hull, burnt (same random draws as the old path, so the rest of the board does not shift)
 	var a4 := A4P.hulk(code)
 	if a4 != null:
@@ -813,19 +1182,49 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator) -> void:
 	BV.fit_hulk(mi, c)
 
 
-func _station(c: Vector3, rng: RandomNumberGenerator, size := STATION_BIG_LEN, teaching := false, clearance := 0.0) -> void:
-	# The painted station for this cluster size, with the original hull below as a fallback.
-	var a4 := A4P.station(size, clearance)
+# the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk
+func _unit_faction(id: String) -> String:
+	for u in VW.get("units", []):
+		if u is Dictionary and str(u.get("id", "")) == id and u.get("fac") != null:
+			return str(u["fac"])
+	return ""
+
+
+# the factions with ships in this battle (both sides), for the hulk draw
+func _battle_factions() -> Array:
+	var out: Array = []
+	for u in VW.get("units", []):
+		if u is Dictionary and u.get("fac") != null and not out.has(str(u["fac"])):
+			out.append(str(u["fac"]))
+	return out
+
+
+# the biome's station kind (rules REGION_BIOME: rig, ring or spire), "" when the battle rolled none
+func station_kind() -> String:
+	var biome = WI.get("biome")
+	return str(biome.get("station", "")) if biome is Dictionary else ""
+
+
+func _station(c: Vector3, rng: RandomNumberGenerator, size := STATION_BIG_LEN, teaching := false, clearance := 0.0, cells: Array = [], warm := false) -> void:
+	# The painted station for this cluster size, with the original hull below as a fallback. issue 1767: station_T2 on
+	# every cluster, fitted inside the cluster's own hexes at its bearing (A4P.fit_scale), level and lifted in proportion.
+	# The bearing is drawn first (A4P draws nothing, so the board's random stream is as before).
+	var bearing := rng.randf() * 6.0
+	var a4 := A4P.station(size, clearance, station_kind(), true, cells, HS, bearing)
 	if a4 != null:
-		var bearing := rng.randf() * 6.0
-		var attitude := Vector3(0, bearing, 0) if a4.has_meta("station_T2") else Vector3(0.06, bearing, 0.04)
-		var offset := Vector3(0, 3, 0)
-		if teaching:
+		var t2 := a4.has_meta("station_T2")
+		bearing = float(a4.get_meta("station_bearing", bearing))   # a fitted T2's best turn (A4P.best_bearing)
+		var attitude := Vector3(0, bearing, 0) if t2 else Vector3(0.06, bearing, 0.04)
+		var k: float = a4.scale.x
+		var offset := Vector3(0, 3, 0) * k
+		if bool(a4.get_meta("station_outpost", false)):
+			offset.y = A4P.lift_outpost(a4)
+		if teaching and not t2:
 			# Bank O1_37 into the triangular cluster at full scale and lift its low edge above the grid.
 			attitude = Vector3(deg_to_rad(-63.0), deg_to_rad(65.0), 0.0)
 			offset = Vector3(2.0, 13.0, 1.5)
-		a4.transform = Transform3D(Basis.from_euler(attitude), c + offset)
-		props.add_child(a4)
+		a4.transform = Transform3D(Basis.from_euler(attitude).scaled(Vector3.ONE * k), c + offset)
+		_stage_station(a4, warm)
 		return
 	var p := "res://gen/hulls/O1_37.res"
 	if not ResourceLoader.exists(p):
@@ -845,8 +1244,136 @@ func _station(c: Vector3, rng: RandomNumberGenerator, size := STATION_BIG_LEN, t
 		m.ao_texture = (src as StandardMaterial3D).ao_texture
 		m.ao_texture_channel = (src as StandardMaterial3D).ao_texture_channel
 	mi.material_override = m
-	mi.transform = Transform3D(Basis.from_euler(Vector3(0.06, rng.randf() * 6.0, 0.04)).scaled(Vector3(size, size, -size)), c + Vector3(0, 3, 0))
-	props.add_child(mi)
+	mi.transform = Transform3D(Basis.from_euler(Vector3(0.06, bearing, 0.04)).scaled(Vector3(size, size, -size)), c + Vector3(0, 3, 0))
+	_stage_station(mi, warm)
+
+
+
+func _stage_station(station: Node3D, warm: bool) -> void:
+	if warm:
+		_station_pending.append(station)
+	else:
+		_put_station(station)
+
+
+func _put_station(station: Node3D) -> void:
+	props.add_child(station)
+	if station.has_meta("station_T2") and BattleLook.post_fx_enabled("DECALS"):
+		TerrainScorch.station(station)
+
+
+# Issue 1536 (Ryan, Nov 22 2026, "Yes"): in a Hold battle the Navy relay beacon O3_11 stands under the hold hex, so the gold hex
+# reads as the relay the fleets fight over. Picture only: the rules place nothing there and ships still end their moves on
+# the hex above it. It sits below the board plane (its top under the grid), so a ship holding the hex floats over it, and its
+# lens is turned toward the player's side of the board and tipped up, so the blue rings read from the battle camera.
+const BEACON_LEN := 12.0      # O3's length_world 7.5 times the board's ship scale (hull_table SHIP_K 1.6)
+const BEACON_TOP := -0.6      # the highest point of the beacon, just under the grid
+const BEACON_TILT := 35.0     # degrees the lens is tipped up from level
+# Ryan's 1536B look (Nov 22, "Lift it onto the hex"): under the grid, the beacon slid to the near edge of its hex from the
+# battle camera. Its middle now sits on the sightline from the camera's opening (home) eye through the hex centre, so the
+# player sees it centred in the gold hex at the opening view while its top stays under the grid (Artoo on PR 1561: a real
+# perspective sightline, not a fixed z shift, so a hold hex off the camera's axis centres too).
+const BEACON_VIEW_B := 0.98   # camera_rig home_b: the home view's angle from straight up
+var beacon_node: Node3D = null
+
+
+func _beacon() -> void:
+	beacon_node = null
+	var o = VW.get("obj")
+	if not (o is Dictionary and str(o.get("type", "")) == "hold" and o.get("hex") is Dictionary):
+		return
+	var t0 := Time.get_ticks_usec()
+	var n := A4P.beacon(BEACON_LEN)
+	if n == null:
+		return
+	print("[board] relay beacon ready in %.1f ms (threaded prefetch collected, issue 1536)" % ((Time.get_ticks_usec() - t0) / 1000.0))
+	# lens (+x) toward +z (the player's side, where the battle camera starts), then tipped up by BEACON_TILT
+	var basis := Basis(Vector3.RIGHT, -deg_to_rad(BEACON_TILT)) * Basis(Vector3.UP, -PI / 2.0)
+	var box := AABB()
+	var first := true
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var xf := Transform3D(basis, Vector3.ZERO) * _rel_to(mi as Node3D, n)
+		var bb: AABB = xf * (mi as MeshInstance3D).get_aabb()
+		box = bb if first else box.merge(bb)
+		first = false
+	var drop := BEACON_TOP - box.end.y              # the top just under the grid
+	var depth := -(box.get_center().y + drop)       # how far the beacon's middle sits under the grid
+	var h := hex_world(float(o["hex"]["q"]), float(o["hex"]["r"]), 0.0)
+	var eye := home_eye(VW.get("units", []))
+	var mid := h + (h - eye) * (depth / maxf(eye.y, 1.0))   # on the sightline from the eye through h, depth under the grid
+	n.transform = Transform3D(basis, mid - box.get_center())
+	props.add_child(n)
+	beacon_node = n
+
+
+# Council item 23 (issue 1403): "I cannot find the relay". The hold hex carries a gold RELAY name on the board, drawn over
+# the ships and the beacon at a fixed size on screen (readable zoomed out), at the hex's far edge so a ship holding the hex
+# does not cover it. Built with or without the O3_11 beacon. Picture only; the rules place nothing there.
+const RELAY_LABEL_TEXT := "RELAY"
+const RELAY_LABEL_COL := Color(1.0, 0.78, 0.35)   # line_style edge_hold, the relay hex's own outline gold
+var relay_label: Label3D = null
+
+
+func _relay_label() -> void:
+	relay_label = null
+	var o = VW.get("obj")
+	if not (o is Dictionary and str(o.get("type", "")) == "hold" and o.get("hex") is Dictionary):
+		return
+	var l := Label3D.new()
+	l.name = "relay_label"
+	l.text = RELAY_LABEL_TEXT
+	l.font_size = 40
+	l.outline_size = 12
+	l.pixel_size = 0.0005
+	l.fixed_size = true
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.double_sided = true
+	l.modulate = RELAY_LABEL_COL
+	l.outline_modulate = Color(0.05, 0.04, 0.02, 0.85)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	l.render_priority = 2
+	l.position = hex_world(float(o["hex"]["q"]), float(o["hex"]["r"]), 0.4) + Vector3(0.0, 0.0, -HS * 0.55)
+	props.add_child(l)
+	relay_label = l
+
+
+# The battle camera's opening view (scenes/battle/battle.gd _begin uses this): it looks at a point 30% of the way from the
+# player's fleet centre to the enemy's, from home_r away (the fleets' distance * 0.75, 130 to 210).
+func home_view(units: Array) -> Dictionary:
+	var pc := Vector3.ZERO
+	var ec := Vector3.ZERO
+	var np := 0
+	var ne := 0
+	for u in units:
+		if str(u.get("side", "")) == "player":
+			pc += hex_world(u["q"], u["r"])
+			np += 1
+		else:
+			ec += hex_world(u["q"], u["r"])
+			ne += 1
+	pc /= maxf(1.0, np)
+	ec = ec / maxf(1.0, ne) if ne > 0 else pc
+	var target := pc.lerp(ec, 0.3)
+	target.y = 0.0
+	return {"target": target, "r": clampf(pc.distance_to(ec) * 0.75, 130.0, 210.0)}
+
+
+# the camera's eye at the opening view (camera_rig _apply at a = -PI/2, b = home_b)
+func home_eye(units: Array) -> Vector3:
+	var hv := home_view(units)
+	return (hv["target"] as Vector3) + Vector3(0.0, cos(BEACON_VIEW_B), sin(BEACON_VIEW_B)) * float(hv["r"])
+
+
+# a node's transform relative to an ancestor (before either is in the tree)
+static func _rel_to(node: Node3D, ancestor: Node) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var p: Node = node
+	while p != null and p != ancestor:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
 
 
 func _planet() -> void:
@@ -861,57 +1388,150 @@ func _planet() -> void:
 	var sp := SphereMesh.new()
 	sp.radius = rad
 	sp.height = rad * 2.0
-	sp.radial_segments = 96
-	sp.rings = 48
+	sp.radial_segments = 192   # issue 1765: a smooth limb when the planet fills half the frame
+	sp.rings = 96
 	var mi := MeshInstance3D.new()
 	mi.mesh = sp
 	# Keep the map's radius and sink 78% of it. At radius 50: centre -39, cap 11, board-plane chord about 63.
 	mi.position = hex_world(pl.q, pl.r, -rad * 0.78)
 	props.add_child(mi)
 	planet_node = mi
-	# the campaign map's planet look (G3's map3d_shaders.gd PLANET and ATMO, which Ryan has seen on the map): surface
-	# detail per kind, a night side away from the battle's key light, a thin lit limb; the flat matte ball only if the
-	# shaders are missing from the build
-	var MS = load("res://ui/campaign/map3d_shaders.gd") if ResourceLoader.exists("res://ui/campaign/map3d_shaders.gd") else null
-	if MS == null:
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.33, 0.29, 0.27)
-		m.roughness = 0.95
-		mi.material_override = m
-		return
+	# Issue 1765 (R419, Planets V2): the planet's surface comes from world_planet.gd. Rocky and barren worlds draw the
+	# authored 8K R01 relief, turned and tinted per battle; terran, ice and volcanic worlds bake a 4K surface with a
+	# relief map. The campaign map's icon shader is no longer used here.
 	var seed_v := int(WI.get("seed", 1)) if WI.get("seed") != null else 1
-	var look: Array = PLANET_LOOKS[posmod(seed_v, PLANET_LOOKS.size())]
+	var look_kind: int = PLANET_LOOKS[posmod(seed_v, PLANET_LOOKS.size())]
+	# Issue 1434 (LOAD32): the rocky and barren looks draw the two 8K R01 maps, 853 MB with mips, uploaded in one frame
+	# whatever thread asks (682 ms of a 910 ms cold title frame, 914 ms warm). Under the title menu there is no loading
+	# cover to hide that, so the title's board takes the next baked look (4K maps) unless this run already holds R01.
+	if title_backdrop and not PL.r01_uploaded():
+		var at := posmod(seed_v, PLANET_LOOKS.size())
+		for i in PLANET_LOOKS.size():
+			var k: int = PLANET_LOOKS[(at + i) % PLANET_LOOKS.size()]
+			if PL.uses_r01(k): continue
+			look_kind = k
+			break
 	var sun := mi.position + sun_dir.normalized() * 100000.0
-	var pm := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = MS.PLANET
-	pm.shader = sh
-	pm.set_shader_parameter("kind", float(look[0]))
-	pm.set_shader_parameter("a", look[1])
-	pm.set_shader_parameter("b", look[2])
-	pm.set_shader_parameter("atmo", look[3])
-	pm.set_shader_parameter("seed", float(posmod(seed_v, 97)) * 1.37)
-	pm.set_shader_parameter("sun_pos", sun)
-	pm.set_shader_parameter("q", 1.0)
-	mi.material_override = pm
 	var shell := MeshInstance3D.new()
 	var ss := SphereMesh.new()
 	ss.radius = rad * 1.03
 	ss.height = rad * 2.06
-	ss.radial_segments = 96
-	ss.rings = 48
+	ss.radial_segments = 128
+	ss.rings = 64
 	shell.mesh = ss
-	var am := ShaderMaterial.new()
-	var ash := Shader.new()
-	ash.code = MS.ATMO
-	am.shader = ash
-	am.set_shader_parameter("atmo", look[3])
-	am.set_shader_parameter("sun_pos", sun)
-	am.set_shader_parameter("gain", 1.0)
-	shell.material_override = am
 	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shell.position = mi.position
 	props.add_child(shell)
+	planet_pending = true
+	planet_t0 = Time.get_ticks_msec()
+	planet_ready_ms = -1
+	mi.set_meta("planet_look", look_kind)
+	var gen := built
+	await PL.install_board(mi, shell, look_kind, seed_v, sun)
+	if built == gen:
+		planet_pending = false   # an older build's install never clears a newer build's wait
+		planet_ready_ms = Time.get_ticks_msec() - planet_t0   # Neon item 7: when the planet itself finished
+
+
+# issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices
+# behind the title; its awaits still wake there, so a build or wait under way stops as it would out of the tree
+func _parked() -> bool:
+	return not is_inside_tree() or not can_process()
+
+
+# Issue 1765: the battle's loading cover waits for the board planet's maps. The maps start loading when the board is
+# built, alongside the world's bakes, so the 20 s cap counts from then, not after the world is ready (Artoo, PR 1776).
+# Maps that miss the cover are never swapped in mid-battle (a late 4K or 8K upload would hitch the first turns): the
+# planet keeps its lit stand-in for this battle, and the finished bake stays cached for the next.
+func wait_planet() -> void:
+	while planet_pending and Time.get_ticks_msec() - planet_t0 < 20000:
+		await get_tree().process_frame
+		if _parked(): return   # issue 1434: a left battle waits two draws out of the tree before its free
+	if planet_pending and is_instance_valid(planet_node):
+		planet_node.set_meta("planet_frozen", true)
+		push_warning("[planet] board planet maps missed the loading cover; the stand-in stays for this battle")
+	if is_instance_valid(planet_node):
+		# the PC load proof reads this line (issue 1765)
+		# Neon item 7: the planet's own ready time, not when the battle got round to asking (it waits on the world first)
+		print("[planet] board planet ready in %d ms after board build (cover asked at %d ms): %s, look %s%s; video memory %.0f MB, static memory peak %.0f MB" % [
+			planet_ready_ms if planet_ready_ms >= 0 else Time.get_ticks_msec() - planet_t0, Time.get_ticks_msec() - planet_t0, str(planet_node.get_meta("planet_code", "stand-in")),
+			str(planet_node.get_meta("planet_look", "?")), ", FROZEN (missed the cover)" if planet_node.get_meta("planet_frozen", false) else "",
+			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0])
+
+
+# issue 1236: a dead cruiser or capital's hex became a wreck in the rules ("wreck" event). The board marks it as it marks
+# a wreck the map started with: the hex joins the blocked terrain (its edge shows with the grid, Z, as every rock and
+# hulk hex does), with the same scatter of torn rock and plate, and the ship's own pieces settle inside it (fx_death
+# _leash). hull: also lay the map's burnt hulk there, for a death that left no pieces (or a battle without the effects).
+func add_wreck(id: String, q: int, r: int, hull := false, fac := "") -> void:
+	var k := key(q, r)
+	if not index.has(k):
+		return
+	var T: Dictionary = VW.get("terrain", {}) if VW.get("terrain") is Dictionary else {}
+	VW["terrain"] = T
+	var fresh := not wrecks.has(id)
+	wrecks[id] = k
+	T[k] = "hulk"
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("wreck|%s|%s" % [id, k])
+	var c := hex_world(q, r)
+	if fresh:
+		_rocks(c, rng, 2, 1.5, 3.0)
+	if hull and not wreck_hulls.has(id):
+		wreck_hulls[id] = true
+		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)
+	if fresh:
+		_rebuild_edges()
+
+
+func _rebuild_edges() -> void:
+	for n in [edges, gas_edges, hazard_edges, solid_edges, cover_edges, hover_edges]:
+		if is_instance_valid(n):
+			remove_child(n)
+			n.queue_free()
+	_terrain_edges()
+	_edge_gains(BL.spec())
+
+
+# Issue 1446: the strip at the board edge where the next reinforcements come in, shown from the warning round until
+# they land (battle_api arrival_strip). keys: "q,r" -> true; side "enemy" or "player"; an empty dictionary clears it.
+# Its own mesh in the shared line style, with the slow shimmer of the other zone edges, shown in every board look.
+var arrival_edge: MeshInstance3D
+var arrival_key := ""
+
+
+func set_arrival(keys: Dictionary, side := "enemy") -> void:
+	var k := side + "|" + ",".join(PackedStringArray(keys.keys()))
+	if keys.is_empty():
+		k = ""
+	if k == arrival_key:
+		return
+	arrival_key = k
+	if is_instance_valid(arrival_edge):
+		arrival_edge.queue_free()
+	arrival_edge = null
+	if keys.is_empty():
+		return
+	arrival_edge = _edge_mesh(self, "ArrivalEdge", LS.material(true), keys, LS.ROLE["edge_arrive_enemy" if side == "enemy" else "edge_arrive_ally"])
+
+
+# issue 1446: the outline of every hex an inspected enemy can reach next turn (one edge around the area, never a fill,
+# so it still reads as a shape when the enemy can reach most of the board)
+var reach_edge: MeshInstance3D
+var reach_key := ""
+
+
+func set_reach(keys: Dictionary) -> void:
+	var k := ",".join(PackedStringArray(keys.keys())) if not keys.is_empty() else ""
+	if k == reach_key:
+		return
+	reach_key = k
+	if is_instance_valid(reach_edge):
+		reach_edge.queue_free()
+	reach_edge = null
+	if keys.is_empty():
+		return
+	reach_edge = _edge_mesh(self, "ReachEdge", LS.material(true), keys, LS.ROLE["edge_reach_enemy"])
 
 
 func show_blockers(hexes: Array) -> void:
@@ -920,4 +1540,4 @@ func show_blockers(hexes: Array) -> void:
 		blocker_highlights.remove_child(child)
 		child.queue_free()
 	for h in hexes:
-		BV.outline(blocker_highlights, hex_world(h.q, h.r), Color(1.0, 0.38, 0.08), 0.9)
+		BV.outline(blocker_highlights, hex_world(h.q, h.r), LS.ROLE["blocker"], 0.9)
