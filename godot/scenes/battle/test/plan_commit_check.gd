@@ -124,6 +124,8 @@ func _burn_hotkey() -> void:
 
 func _winning_volley() -> void:
 	var last := await _last_enemy()
+	# Pin a hit so this tests the ledger through a won volley, not the miss roll.
+	b.api.R.rng.rnd_seed(7)
 	_click_unit(last)
 	b.hold = true
 	b._on_key(KEY_ENTER)
@@ -216,7 +218,16 @@ func _run() -> void:
 		quit(1)
 		return
 	b.select(ship, "roster")
-	await _wait_idle(5000)
+	# Let the selected ship's deferred threat refresh start before waiting for Q/E to be available.
+	for k in 10:
+		await process_frame
+	var ready_at := Time.get_ticks_msec() + 30000
+	while not _idle() and Time.get_ticks_msec() < ready_at:
+		await process_frame
+	if not _idle():
+		_check(false, "the selected ship is ready to plan a turn")
+		quit(1)
+		return
 	# a turn in place is planned too, a skill's free turn included (Codex on PR 1643): E turns the ghost and nothing reaches
 	# the rules; Backspace takes it back; a click on the ghost on the ship's own hex commits it through the rules' rotate,
 	# which spends the free turn and no movement and leaves the move counter alone
@@ -263,6 +274,24 @@ func _run() -> void:
 	var one: bool = b._turns_ok(1)
 	var two: bool = b._turns_ok(2)
 	_check(one and not two, "a free first turn is allowed, a second step through a dead middle heading is refused (%s, %s)" % [one, two])
+	# issue 1651 (Artoo on PR 1876): Thorne's rider makes every turn in place free this round, so a two-step Q/E plan at one
+	# movement point with no shot at the middle heading is allowed; the same plan without the rider is refused
+	ru["treeFreeTurn"] = 0
+	ru["fac"] = keep["fac"] if keep["fac"] != "chorus" else "voidsworn"
+	ru["mp"] = 1
+	ru["turnsLeft"] = 1
+	var rf_keep = ru.get("riderFace")
+	ru.erase("riderFace")
+	var plain_two: bool = b._turns_ok(2)
+	ru["riderFace"] = b.api.R.B["round"]
+	var thorne_two: bool = b._turns_ok(2)
+	var mp_after: int = int(ru["mp"])
+	_check(not plain_two and thorne_two and mp_after == 1,
+		"Thorne's rider: a two-step turn at one movement point is planned free, the same plan without the rider is refused (%s, %s)" % [plain_two, thorne_two])
+	if rf_keep == null:
+		ru.erase("riderFace")
+	else:
+		ru["riderFace"] = rf_keep
 	for i in ru["weapons"].size():
 		ru["weapons"][i]["fired"] = fired_keep[i]
 	ru["mp"] = keep["mp"]

@@ -27,6 +27,8 @@ class FakeAPI extends RefCounted:
 	var event = null
 	func teaching_info() -> Dictionary: return {"battle": n, "event": event, "arrived": arrived}
 	func can_command() -> bool: return command
+	func unit(id: String) -> Dictionary: return {"id": id, "weapons": [{}] if id == "p1" else []}
+	func can_fire(_id: String, _wi: int, _target: String) -> bool: return target
 	func ui_info(_id: String) -> Dictionary:
 		return {"weapons": [{"targets": [{"can": target}]}], "board": [1] if close else [], "ram": null}
 
@@ -66,8 +68,10 @@ func _run() -> void:
 	b.args["no-tips"] = true; b._sync_teaching_switch()
 	check(b.tips_off, "capture and test no-tips override still wins")
 	b.args.erase("no-tips"); b._sync_teaching_switch()
-	b.V = {"round": 1, "obj": {"type": "rout"}, "units": [{"id": "p1", "side": "player", "dead": false, "squadron": false, "activated": false, "active": false}]}
-	b.VU = {"p1": b.V.units[0]}
+	b.V = {"round": 1, "obj": {"type": "rout"}, "units": [
+		{"id": "p1", "side": "player", "dead": false, "squadron": false, "activated": false, "active": false},
+		{"id": "e1", "side": "enemy", "dead": false, "active": false}]}
+	b.VU = {"p1": b.V.units[0], "e1": b.V.units[1]}
 	b.sel = "p1"
 	b.tips = {"start": true, "turns": true}
 	b.api.target = true; b._tutorial()
@@ -82,6 +86,10 @@ func _run() -> void:
 	b.api.target = true; b.api.version += 1
 	b._tutorial()
 	check(b.hud.tipcard == null and b.tip_pending == "target", "same activation holds just one pending card")
+	b.api.target = false
+	b._tutorial()
+	check(b.hud.tipcard == null and b.tip_pending == "", "queued firing lesson waits again if no red-ring target remains")
+	b.api.target = true
 	b.tip_slot = "1:player:p2"
 	b._tutorial()
 	check(b.hud.last == "target", "pending target card shows on next activation")
@@ -187,7 +195,8 @@ func _run() -> void:
 	var f2 := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
 	f2.store_string('{"tipsOff":false,"tips":{"c_map":true,"c_clock":true,"c_tree":true}}'); f2.close()
 	c.META = c.defaultMeta(); c.newRun("vex", "voidsworn")
-	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false)
+	root.size = Vector2i(1920, 1080)
+	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false); ui.use_3d_map = false
 	var node: Dictionary = c.RUN.map.cols[0][0]
 	c.RUN.pos = node.id; node.type = "drydock"
 	c.repairStopScreen(node); ui._teaching_screen()
@@ -199,6 +208,28 @@ func _run() -> void:
 	c.shipyardScreen(node); ui._teaching_screen()
 	check(ui.teaching.current == "c_shipyard" and Teaching.load_opts().tips.has("c_tree"),
 		"a real shipyard shows its card and an old retired card entry is safe to keep")
+	var ship_names := ["Long Watch", "Cold Fury", "Bright Censure", "Iron Dusk", "Edge of Winter"]
+	c.RUN["fleet"] = []
+	for ship_name in ship_names:
+		var ship: Dictionary = c.newShip("penitent")
+		ship["name"] = ship_name
+		c.RUN["fleet"].append(ship)
+	c.ensureFlagship()
+	ui.render()
+	for i in 5: await process_frame
+	var tip := ui.teaching.hud.tipcard as Control
+	var tip_rect := tip.get_global_rect()
+	var card_names := 0
+	var overlaps := []
+	for node_label in ui.page_box.find_children("*", "Label", true, false):
+		var card_name := node_label as Label
+		if card_name.text not in ship_names: continue
+		card_names += 1
+		if tip_rect.intersects(card_name.get_global_rect()): overlaps.append(card_name.text)
+	check(tip.is_visible_in_tree() and card_names == ship_names.size() and overlaps.is_empty(),
+		"Y1 the visible repair tip clears all %d ship names (overlap %s)" % [card_names, str(overlaps)])
+	var card_grid := ui.page_box.find_children("*", "HFlowContainer", true, false)[0] as Control
+	check(not tip_rect.intersects(card_grid.get_global_rect()), "Y1 the repair tip docks outside the card grid")
 	ui.queue_free(); await process_frame
 	print("ONBOARDING " + ("PASS" if fails == 0 else "FAIL: %d" % fails))
 	quit(0 if fails == 0 else 1)

@@ -22,6 +22,8 @@ const FLEET_SLOT_W := 84.0
 const FLEET_PAGING_W := 59.0
 const COMPACT_MARGIN := 20.0
 const MARGIN := 40.0
+const ORDER_SLOTS := ["brace", "ability", "turn", "ram", "board", "command",
+	"strike", "screen", "hunt", "role", "undo", "cancel"]
 
 var k := 1.0
 var top := {}
@@ -52,6 +54,7 @@ var fleet_page := 0
 var _fleet_id := ""
 var _dirty := true
 var _hover := -1
+var _pressed := {}
 
 var f_name: Font
 var f_body: Font
@@ -177,9 +180,9 @@ func _silhouette(code: String, r: Rect2, col: Color, health: float) -> void:
 		marks.append({"k": "ship", "id": code, "r": r, "col": col, "health": health})
 
 
-func _hit(r: Rect2, name: String, arg: Variant = null, tip := "") -> void:
+func _hit(r: Rect2, name: String, arg: Variant = null, tip := "", primary := false) -> void:
 	if name != "" or tip != "":
-		hits.append({"r": r, "act": name, "arg": arg, "tip": tip})
+		hits.append({"r": r, "act": name, "arg": arg, "tip": tip, "primary": primary})
 
 
 func mine_turn() -> bool:
@@ -219,12 +222,6 @@ func _action() -> Dictionary:
 			label = "Fire the " + gun
 			glyph = Icons.weapon(str(target.get("kind", "")))
 		return {"label": label, "act": "confirm", "glyph": glyph, "tip": str(card.get("hint", "")) + "\nEsc cancels."}
-	b = _button_data("end")
-	if bool(b.get("on", false)):
-		return {"label": "End ship", "act": "end", "glyph": "end", "tip": str(b.get("tip", ""))}
-	b = _button_data("next")
-	if bool(b.get("on", false)):
-		return {"label": "Next ship", "act": "next", "glyph": "next", "tip": str(b.get("tip", "Switch to another ready ship."))}
 	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
 		return {"label": "End turn", "act": "end", "glyph": "end", "tip": "End your turn; the enemy moves."}
 	return {}
@@ -253,11 +250,18 @@ func layout() -> void:
 	var top_y := px(32 if not compact else 16)
 	var usable := vs.x - 2 * pad
 	var turn_w := minf(px(435), usable * 0.43)
+	var shelf_y := vs.y - px(SHELF_H)
+	sheet_r = Rect2(0, shelf_y, vs.x, vs.y - shelf_y)   # kept while hidden too: tips and toasts still place above it
+	if ask.get("kind") == "skill_target":
+		_rect(Rect2(Vector2.ZERO, vs), GS.INK)
+		_prompt(pad, top_y, turn_w)
+		_fleet(pad, vs.y - px(FLEET_H), usable)
+		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
+		_dirty = false
+		return
 	var foe_w := minf(px(470), usable * 0.49)
 	_turn_block(Rect2(pad, top_y, turn_w, 0))
 	_top_right(Rect2(vs.x - pad - foe_w, top_y, foe_w, 0))
-	var shelf_y := vs.y - px(SHELF_H)
-	sheet_r = Rect2(0, shelf_y, vs.x, vs.y - shelf_y)   # kept while hidden too: tips and toasts still place above it
 	if playing:
 		# issue 1708: while a move, volley or enemy turn plays, the whole bottom sheet (ship, guns, odds, orders, fleet)
 		# leaves so the scene has the screen; the log stays where it was, and the sheet pops back when the event ends
@@ -279,22 +283,23 @@ func layout() -> void:
 	var action_x := target_x + target_w + gap
 	var foot := vs.y - px(FLEET_H)
 	_ship_block(Rect2(pad, y, ship_w, foot - y), compact)
+	_ship_losses(pad, shelf_y, ship_w, usable)
 	var after_guns := _guns(gun_x, y, gun_w)
 	var after_odds := _target_block(target_x, y, target_w, compact)
 	_status(gun_x, maxf(after_guns, after_odds) + px(3), gun_w + gap + target_w, foot)
 	var primary := _action()
-	var orders_y := y + px(62)
+	# Give the fixed cells room without shrinking the 56 px action or the plan's dedicated key row.
+	var action_y := shelf_y + px(10)
 	if not primary.is_empty():
-		_action_box(Rect2(action_x, y, action_w, px(56)), primary)
+		_action_box(Rect2(action_x, action_y, action_w, px(56)), primary)
 		# issue 1589 (Ryan, Nov 22; Artoo on PR 1643): an open plan's keys get their own row under the action, so no
 		# odds or status height can push them off the sheet
 		var keys := plain(str(card.get("keys", "")))
 		if keys != "" and str(primary.get("act", "")) == "confirm":
 			var kl := _trim(keys, f_body, 16, action_w)
-			_text(roundf(action_x + (action_w - _width(kl, f_body, 16)) * 0.5), y + px(57), kl, f_body, 16, TEXT2, "keys")
-			orders_y += px(20)
+			_text(roundf(action_x + (action_w - _width(kl, f_body, 16)) * 0.5), action_y + px(57), kl, f_body, 16, TEXT2, "keys")
 	if mine_turn() and ask.is_empty():
-		_orders(action_x, orders_y, action_w, foot, primary, compact)
+		_orders(action_x, action_y + px(77), action_w, foot, primary)
 	_fleet(pad, foot, usable)
 	_log(vs.x - pad, shelf_y - px(12), minf(px(540), usable * 0.58))
 	_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
@@ -403,7 +408,7 @@ func _top_right(r: Rect2) -> void:
 		_right(xr - hw, y, _trim("%s, %d ship%s" % [faction, n, "" if n == 1 else "s"], f_med, 19, r.size.x - hw), f_med, 19, TEXT)
 		y += px(30)
 	if not nem.is_empty():
-		var dw := _right(xr, y, "Dossier", f_body, 17, TEXT3, "join") + px(13)
+		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(13)
 		var nw := _width("Nemesis", f_med, 19) + px(11)
 		var nm := str(nem.get("name", ""))
 		if str(nem.get("state", "")) != "":
@@ -475,6 +480,23 @@ func _ship_block(r: Rect2, compact: bool) -> void:
 	_hit(Rect2(bars_x, yy, bars_w, px(82)), "", null, detail_bb)
 
 
+func _ship_losses(x: float, shelf_y: float, ship_w: float, usable: float) -> void:
+	var losses: PackedStringArray = ship.get("section_losses", PackedStringArray())
+	if losses.is_empty():
+		return
+	var width := minf(usable, maxf(ship_w, px(380)))
+	var rows := PackedStringArray()
+	for loss in losses:
+		rows.append_array(_lines(loss, f_body, 17, width - px(12)))
+	var line_h := ceilf(_text_h(f_body, 17)) + px(2)
+	var strip := Rect2(x - px(8), shelf_y - rows.size() * line_h - px(18), width + px(16), rows.size() * line_h + px(18))
+	_veil(strip, Brand.KEEL_VEIL, Vector4(0, px(9), px(9), 0))
+	blockers.append(strip)
+	for i in rows.size():
+		_text(x, strip.position.y + px(12) + i * line_h, rows[i], f_body, 17, TEXT)
+	_hit(strip, "", null, detail_bb)
+
+
 # issue 1446: "stbd routed" for the KEEL shield readout (quad order prow, starboard, rear, port)
 static func _routed_tag(sides) -> String:
 	if not (sides is Array) or (sides as Array).is_empty():
@@ -518,7 +540,7 @@ static func keyword_tip(line: String) -> String:
 		"Braced": "Braced: the ship takes 40% less hull damage until its next turn. A braced ship does not turn or fire. A Sunward ship also covers one adjacent ally facing the same way.",
 		"On fire": "On fire: its shields falter and it can no longer repair itself.",
 		"focusing its fire": "Focus fire: the enemy fleet favors this ship when it picks targets.",
-		"Fired": "Most ships cannot move after firing. Glasswright ships and ships with the Slip the Net protocol can keep some movement."}
+		"Fired": "Firing ends movement. Glasswright ships alone can keep some movement after firing."}
 	for kw in keywords:
 		if line.contains(kw):
 			out.append(keywords[kw])
@@ -558,7 +580,23 @@ func _guns(x: float, y: float, w: float) -> float:
 		var max_dist := int(gun.get("range", 1))
 		var active := bool(gun.get("armed", false))
 		var col := TEXT if hit_v >= 0 or (dist < 0 and bool(gun.get("ready", false))) else TEXT2
-		var result := "%d%%" % hit_v if hit_v >= 0 else ("Out" if dist > max_dist else ("Ready" if why in ["", "ready"] else ("CD %s" % why.get_slice(" ", 1) if why.begins_with("reloading ") else ("No shot" if dist >= 0 else why.capitalize()))))
+		# Point defense never aims at a ship. Offline, spent and reload states also take priority over target range.
+		var is_flak := str(gun.get("kind", "")) == "flak"
+		var result := "Ready"
+		if why == "offline":
+			result = "Offline"
+		elif why.begins_with("reloading "):
+			result = "CD " + why.get_slice(" ", 1)
+		elif why == "fired":
+			result = "Fired"
+		elif is_flak:
+			result = "Defense"
+		elif hit_v >= 0:
+			result = "%d%%" % hit_v
+		elif dist > max_dist:
+			result = "Out"
+		elif why not in ["", "ready"]:
+			result = "No shot" if dist >= 0 else why.capitalize()
 		var rw := maxf(_width(result, f_num, 17), px(46))
 		var band_w := clampf(w * 0.25, px(40), px(170))
 		var band_x := x + w - rw - band_w - px(19)
@@ -573,7 +611,7 @@ func _guns(x: float, y: float, w: float) -> float:
 		_range_band(band_x, cy, band_w, max_dist, dist, col, hit_v >= 0)
 		_right(x + w, ty, result, f_num, 17, EMBER if hit_v >= 0 and int(gun.get("i", -1)) == int(target.get("gun_index", -2)) else col)
 		var tip := nm + ": " + plain(str(gun.get("desc", "")))
-		if dist >= 0:
+		if dist >= 0 and not is_flak:
 			tip += "\nTarget %d hexes away%s." % [dist, "" if hit_v >= 0 or why == "" else ": " + why]
 		if int(gun.get("dmg", -1)) >= 0:
 			tip += "\nExpected about %d damage at %d%% to hit." % [int(gun.dmg), hit_v]
@@ -582,9 +620,13 @@ func _guns(x: float, y: float, w: float) -> float:
 		if str(gun.get("arc_tip", "")) != "":
 			tip += "\n" + str(gun.arc_tip)
 		var wi := int(gun.get("i", 0))
-		if mine:
+		# Artoo on PR 1873: flak never fires at a ship (rules canFire refuses it); it shoots down torpedoes and strike craft
+		# on its own, so its row offers no arm action
+		if is_flak:
+			tip += "\nPoint defense: it fires on its own at incoming torpedoes and strike craft in range. It never aims at a ship."
+		elif mine:
 			tip += "\nClick or press %d to fire this gun alone%s." % [wi + 1, " (armed now)" if active else ""]
-		_hit(Rect2(x, y, w, step), "arm" if mine else "", wi, tip)
+		_hit(Rect2(x, y, w, step), "arm" if mine and not is_flak else "", wi, tip)
 		y += step
 	return y
 
@@ -606,7 +648,13 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 		return y
 	var nm := str(target.get("name", ""))
 	var col := NEM if bool(target.get("nem", false)) or _is_nem(nm) else TEXT
-	_text(x, y, "Target", f_body, 17, TEXT3, "join")
+	var burn_line := str(target.get("burn_line", ""))
+	if burn_line == "":
+		_text(x, y, "Target", f_body, 17, TEXT3, "join")
+	else:
+		var full := str(target.get("line", burn_line))
+		var header := full if _width(full, f_body, 17) <= w else burn_line
+		_text(x, y, _trim(header, f_body, 17, w), f_body, 17, TEXT2)
 	_name(Rect2(x, y + px(22), w, px(33)), nm, 30, col)
 	_hit(Rect2(x, y, w, px(54)), "", null, _target_tip())
 	var bearing := int(target.get("bearing", 0))
@@ -682,13 +730,12 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	var start := roundf(r.get_center().x - (_width(lab, f_name, fs) + px(35)) * 0.5)
 	_glyph(str(a.glyph), Vector2(start, r.get_center().y - px(12)), 24, EMBER, true)
 	_text(start + px(35), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, EMBER, "action")
-	_hit(r, a.act, null, str(a.tip))
+	_hit(r, a.act, null, str(a.tip), true)
 
 
-func _orders(x: float, y: float, w: float, foot: float, primary: Dictionary, compact: bool) -> void:
-	var orders: Array[Dictionary] = []
+func _orders(x: float, y: float, w: float, foot: float, primary: Dictionary) -> void:
+	var orders := {}
 	var turn := {}
-	var mode := str(primary.get("act", ""))
 	if not card.is_empty():
 		for o in ship.get("orders", []):
 			var id := str(o.act)
@@ -702,40 +749,46 @@ func _orders(x: float, y: float, w: float, foot: float, primary: Dictionary, com
 			var key := str(o.get("ability", id))
 			if key == "focus":
 				label = "Focus fire"
-			orders.append({"act": id, "arg": o.get("arg"), "on": o.get("on", false), "label": label,
+			elif key == "reload":
+				label = "Reload"   # Council 13 (issue 1401): "Reload torpedoes" was cut off in its order cell; the hover keeps the full name
+			var slot := str(o.get("arg")) if id == "stance" else id
+			orders[slot] = {"act": id, "arg": o.get("arg"), "on": o.get("on", false), "label": label,
 				"tip": original + "\n" + str(o.get("tip", "")), "glyph": Icons.order(key),
-				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0))})
+				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0))}
 	if not turn.is_empty():
-		orders.insert(mini(2, orders.size()), {"act": "turn", "left": turn.get("rotl", false), "right": turn.get("rotr", false)})
+		orders["turn"] = {"act": "turn", "left": turn.get("rotl", false), "right": turn.get("rotr", false)}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var tip := "Your Admiral's Command, once per battle: %s." % str(cmd.get("label", "Command"))
 		var details := str(cmd.get("tip", ""))
 		if details != "": tip += "\n" + details
 		if cmd.get("ready", false): tip += "\nPress the order twice to give it (click or use C)."
-		orders.append({"act": "command", "label": str(cmd.get("label", "Command")), "on": bool(cmd.get("ready", false)), "glyph": Icons.order(str(cmd.get("id", "command"))),
-			"tip": tip, "active": cmd.get("active", false)})
-	for id in ["end", "undo", "next", "cancel"]:   # issue 1450: Undo move sits next to End ship
+		orders["command"] = {"act": "command", "label": str(cmd.get("label", "Command")), "on": bool(cmd.get("ready", false)), "glyph": Icons.order(str(cmd.get("id", "command"))),
+			"tip": tip, "active": cmd.get("active", false)}
+	for id in ["undo", "cancel"]:
 		var b := _button_data(id)
-		if id != mode and bool(b.get("on", false)):
-			orders.append({"act": id, "label": _without_key(str(b.text)), "on": true, "glyph": id, "tip": b.get("tip", "Cancel the current plan.")})
-	if orders.is_empty():
-		return
-	var cols := 3 if not compact or w >= px(320) else 2
-	# Dense order lists get a third column and smaller glyphs.
-	var n_rows := int(ceilf(float(orders.size()) / cols))
-	if n_rows > 4:
-		cols = 3
-		n_rows = int(ceilf(float(orders.size()) / cols))
-	var dy := minf(px(53), floorf((foot - y - px(5)) / n_rows))
-	var glyph_h := 32 if dy >= px(40) and w / cols >= px(110) else 20
+		if bool(b.get("on", false)):
+			orders[id] = {"act": id, "label": _without_key(str(b.text)), "on": true, "glyph": id, "tip": b.get("tip", "Cancel the current plan.")}
+	# Council 13: unavailable orders leave their cells empty. The two ship controls are always just above the fleet.
+	var footer_y := foot - px(28)
+	var cols := 3
+	var dy := floorf((footer_y - y) / (float(ORDER_SLOTS.size()) / cols))
 	var cell_w := w / cols
-	for i in orders.size():
+	for i in ORDER_SLOTS.size():
+		var o: Dictionary = orders.get(ORDER_SLOTS[i], {})
+		if o.is_empty():
+			continue
 		var r := Rect2(x + float(i % cols) * cell_w, y + floorf(float(i) / cols) * dy, cell_w, dy)
-		var o := orders[i]
 		if o.act == "turn":
 			_turn_order(r, o)
 		else:
-			_order(r, o, glyph_h)
+			_order(r, o, 20)
+	for i in 2:
+		var id := "end" if i == 0 else "next"
+		var b := _button_data(id)
+		if bool(b.get("on", false)):
+			_order(Rect2(x + i * w * 0.5, footer_y, w * 0.5, px(26)), {
+				"act": id, "label": _without_key(str(b.text)), "on": true, "glyph": id, "tip": b.get("tip", ""),
+				"active": primary.is_empty() and (id == "end" or not bool(_button_data("end").get("on", false)))}, 20)
 
 
 func _turn_order(r: Rect2, order: Dictionary) -> void:
@@ -853,7 +906,8 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 			tip += "\nArrived this round."
 	if bool(row.get("flag", false)):
 		tip += "\nYour flagship."
-	_hit(r, "pick", row.get("id"), tip + "\nClick to pick it.")
+	var pickable: bool = st != "Lost" and (ask.get("kind") != "skill_target" or not row.get("sel", false))
+	_hit(r, "pick" if pickable else "", row.get("id"), tip + "\nClick to pick it." if pickable else tip)
 
 
 func _fleet_bars(x: float, y: float, w: float, row: Dictionary, h: float, col: Color) -> void:
@@ -865,20 +919,34 @@ func _log(right: float, bottom: float, w: float) -> void:
 	log_r = Rect2()
 	if not log_enabled:
 		return
-	var h := px(31 if log_collapsed else 119)
+	var entries := log_lines.slice(maxi(0, log_lines.size() - (1 if log_collapsed else 3)))
+	var latest := _lines(str(entries[-1]), f_body, 17, w - px(24)) if not log_collapsed and not entries.is_empty() else PackedStringArray()
+	var wrapped := latest.size() > 1
+	var h := px(31 if log_collapsed else (145 if wrapped else 119))
 	log_r = Rect2(right - w, bottom - h, w, h)
 	var x := log_r.position.x + px(12)
 	var y := log_r.position.y + px(5)
 	_veil(log_r.grow_individual(px(9), px(7), px(9), px(7)), Brand.KEEL_LOG_VEIL, Vector4.ONE * px(9))
 	var lw := _text(x, y, "Log", f_med, 17, TEXT, "log", true)
 	_glyph("expand" if log_collapsed else "collapse", Vector2(right - px(30), y), 20, TEXT)
-	var entries := log_lines.slice(maxi(0, log_lines.size() - (1 if log_collapsed else 3)))
 	for i in entries.size():
 		var tx := x + (lw + px(14) if log_collapsed else 0.0)
 		var ty := y if log_collapsed else y + px(28 + i * 26)
 		var col := TEXT if i == entries.size() - 1 else TEXT2
 		var entry := str(entries[i])
-		var caption := _trim(entry, f_body, 17, right - tx - px(41 if log_collapsed else 12))
+		var room := right - tx - px(41 if log_collapsed else 12)
+		if wrapped and i == entries.size() - 1:
+			_text(tx, ty, _trim(latest[0], f_body, 17, room), f_body, 17, col, "log", true)
+			var tail := " ".join(latest.slice(1))
+			# If even two lines cannot fit, keep the end where the damage and remaining defenses are reported.
+			if _width(tail, f_body, 17) > room:
+				while not tail.is_empty() and _width("..." + tail, f_body, 17) > room:
+					tail = tail.substr(1).strip_edges()
+				tail = "..." + tail
+				_hit(Rect2(tx, ty, right - tx, px(49)), "", null, entry)
+			_text(tx, ty + px(24), tail, f_body, 17, col, "log", true)
+			continue
+		var caption := _trim(entry, f_body, 17, room)
 		_text(tx, ty, caption, f_body, 17, col, "log", true)
 		if not log_collapsed and caption != entry:
 			_hit(Rect2(tx, ty, right - tx, px(25)), "", null, entry)
@@ -889,10 +957,21 @@ func _log(right: float, bottom: float, w: float) -> void:
 	blockers.append(log_r)
 
 
+func _hit_fill(hit: Dictionary) -> Color:
+	if hit.get("act", "") == "":
+		return Color.TRANSPARENT
+	var pressed: bool = _pressed.get("act") == hit.act and _pressed.get("arg") == hit.arg
+	if hit.primary:
+		return EMBER.lerp(TEXT, 0.18) if pressed else EMBER
+	return Color(TEXT, 0.20 if pressed else 0.10)
+
+
 func _draw() -> void:
 	ensure_layout()
 	var hovered := hits[_hover] if _hover >= 0 else {}
 	var hr := Rect2(hovered.get("r", Rect2()))
+	var fill := _hit_fill(hovered)
+	var primary: bool = hovered.get("primary", false)
 	for m in marks:
 		match m.k:
 			"veil": _paint_veil(m.r, m.a, m.f)
@@ -905,18 +984,20 @@ func _draw() -> void:
 			"arc": draw_arc(m.p, m.s, -PI / 2, PI / 4, 12, m.col, maxf(1, px(1.4)), true)
 			"glyph":
 				var tint: Color = m.col
-				if bool(m.action) and hr.encloses(m.r):
+				if bool(m.action) and primary and hr.encloses(m.r):
 					tint = GS.ON_EMBER
 				draw_texture_rect(Icons.glyph(m.id), m.r, false, tint)
 			"ship": _paint_silhouette(m)
 			"action":
-				if hr == m.r:
-					draw_rect(m.r, EMBER)
+				if primary and hr == m.r:
+					draw_rect(m.r, fill)
 				else:
 					draw_rect(Rect2(m.r).grow(-maxf(2.0, px(2)) * 0.5), EMBER, false, maxf(2.0, px(2)))
+	if not primary and fill.a > 0.0:
+		draw_rect(hr, fill)
 	for it in items:
 		var col: Color = it.col
-		if it.role == "action" and hr.encloses(item_rect(it)):
+		if it.role == "action" and primary and hr.encloses(item_rect(it)):
 			col = GS.ON_EMBER
 		var p := Vector2(it.x, it.y + it.asc)
 		if bool(it.edge):
@@ -977,7 +1058,7 @@ func _has_point(p: Vector2) -> bool:
 	ensure_layout()
 	# Only interactive areas, the shelf/log and the corner words take input (issue 1559 item 20: a click on "Round N", the
 	# objective or the foe's name planned a move on the board under it). The veils' soft edges past the words are cosmetic.
-	if sheet_r.has_point(p) or log_r.has_point(p) or hit_at(p) >= 0:
+	if (not playing and sheet_r.has_point(p)) or log_r.has_point(p) or hit_at(p) >= 0:
 		return true
 	for b in blockers:
 		if b.has_point(p):
@@ -995,6 +1076,8 @@ func hit_at(p: Vector2) -> int:
 func _gui_input(e: InputEvent) -> void:
 	ensure_layout()
 	if e is InputEventMouseMotion:
+		if (e.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			_pressed = {}
 		_hover = hit_at(e.position)
 		var h := hits[_hover] if _hover >= 0 else {}
 		mouse_default_cursor_shape = CURSOR_POINTING_HAND if h.get("act", "") != "" else CURSOR_ARROW
@@ -1002,9 +1085,12 @@ func _gui_input(e: InputEvent) -> void:
 		queue_redraw()
 	elif e is InputEventMouseButton:
 		accept_event()
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			_pressed = {}
+			queue_redraw()
 		if not e.pressed:
 			return
-		if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and e.position.y >= sheet_r.end.y - px(FLEET_H):
+		if not playing and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and e.position.y >= sheet_r.end.y - px(FLEET_H):
 			fleet_page += -1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 			mark()
 			return
@@ -1013,8 +1099,11 @@ func _gui_input(e: InputEvent) -> void:
 			if i < 0:
 				return
 			var h := hits[i]
+			if h.act == "":
+				return
+			_pressed = h
 			if h.act == "fleet_page":
 				fleet_page += int(h.arg)
 				mark()
-			elif h.act != "":
+			else:
 				act.emit(h.act, h.arg)

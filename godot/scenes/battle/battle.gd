@@ -23,8 +23,10 @@ const API := preload("res://rules/battle_api.gd")
 const JSM := preload("res://rules/jsm.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const Board := preload("res://render/board.gd")
+const BL := preload("res://world/board_look.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const CamRig := preload("res://render/camera_rig.gd")
+const StageIn := preload("res://render/stage_in.gd")   # issue 1434 (LOAD22): new meshes' first draws spread over the load
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: faction colours come from fx/faction_looks.json only
 const WEAPON_FX := preload("res://fx/fx_weapons.gd")
@@ -37,6 +39,7 @@ const Backdrop := preload("res://render/backdrop.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const LOOK := preload("res://render/look.gd")
 const WORLD_SKY := preload("res://world/world_sky.gd")
+const BattleLens := preload("res://fx/battle_lens.gd")
 const LIVING := preload("res://world/world_living.gd")
 
 const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
@@ -72,12 +75,13 @@ const MOVE_CRUISE := 0.8      # a hull cruises a hex in this share of its hex ti
 # firmer. Its hex time grows by up to 14 percent (a frigate's peak burn about 36 to 31 units a second) and its turn
 # weight by up to 30 percent (about 123 to 95 degrees a second), easing to nothing at battleship size, so nothing from a
 # battleship up changes. Cinematic flown moves only.
+const ALT_BAND := preload("res://render/altitude_band.gd")   # issue 1582
 const MOVE_ESCORT_PACE := 1.14
 const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
 const TIPS := [
 	["select", "Moving and facing", "Click a blue hex to plan a move. Turn with Q and E before you confirm. Staying in place gives enemies +10 to hit; moving 3 or more hexes normally gives them -5. Most ships can Brace instead of firing: this cuts hull damage and removes the +10, but ends the ship's turn. Glasswright ships cannot Brace."],
-	["target", "Firing", "The red ring means this enemy can be hit from where your ship sits. Click it once to see the hit chance and the damage expected. Click again to fire every gun that bears. Keys 1 to 6 fire one gun at a time."],
+	["target", "Firing", "A red ring marks an enemy your ship can aim at. Click it to see the hit chance and expected damage. Click again or press Enter to fire. Use keys 1 to 6 to arm just one gun."],
 	["fired", "Taking turns", "Sides take turns, one ship at a time, until every ship has acted. That is one round. Press Space to end this ship early, or Tab for the next ship. A ship with nothing left to do ends itself."],
 	["move", "Shields and hull", "The blue bar shows your shield pool. All four sides share it. Sides with more coverage block more damage while shields hold. Shields recharge each round. The pale bar shows hull. Hull damage needs repairs."],
 	["threat", "Threat map", "Press R for the threat map. It shades every hex enemy guns can reach next turn. Darker means more damage waiting there."],
@@ -103,6 +107,7 @@ var wrecked := {}
 # both ships survived must not turn a later torpedo kill into a ram death). The marks are read once from the whole batch
 # when it starts (view_causes), so no playback branch (the grouped volley path skips _play_event) can miss an action.
 var _view_cause := {}      # dying unit id -> "ram" | "board", for the batch being played
+var _flag_hull_warned := false
 const VIEW_CAUSE_ACTIONS := ["fire", "move", "ram", "board", "ability", "blink", "activation", "command", "order", "tick", "round", "wing", "pulled", "burning"]
 var board: Node3D
 var cam: Camera3D
@@ -115,7 +120,6 @@ var env: Environment
 var batches: Array = []
 var busy := false
 var think_task := -1
-var think_out = null
 var thinking := false
 var speed := 1.0           # the game's SPEED (duration multiplier)
 var user_speed := 1.0      # Speed: normal (1) or fast (0.45)
@@ -163,9 +167,18 @@ var bot_cmd_used := false
 var wing_sel := ""          # one of your squadrons picked for a standing order
 var cmd_armed_t := -9.0
 var cine := "key"          # cut-ins: "key" moments, "all" attacks, "off" (settings)
+var brisk_camera := false
 var cine_saved := {}
+var _cut_overlay_alpha := 1.0
+var _cut_plate_attacker := ""
+var _cut_plate_target := ""
 var follow := true          # follow enemy activations with the camera (settings)
 var cam_saved := {}
+const ROUTINE_CAMERA_NAMES := {"lance": "Lance cut-ins", "torp": "Torpedo cut-ins", "volley": "Volley cut-ins", "follow": "Enemy camera follow"}
+var _skipped_camera_kinds := {}
+var _routine_shot_cut := ""
+var _routine_follow := false
+var _shot_cut_timer: SceneTreeTimer
 var shots_dir := ""
 var torp_snapped := 0      # issue 1531: torpedo salvos captured so far (--torp-max)
 var torp_ft := {}          # issue 1379: frame times through one torpedo salvo (--torp-shots DIR --torp-ft)
@@ -189,6 +202,9 @@ var can_retreat := false   # campaign battles (not against a sector flagship): t
 var round_save_cb: Callable = Callable()   # issue 1451: campaign battles save each round start once it has settled (main.play_api)
 var round_saved := 0                       # the newest round handed to round_save_cb
 var round_on_disk := 0                     # the newest round round_save_cb reported written (0: only the pre-fight save)
+# Issue 1434: the title's own backdrop (main.gd sets it with showcase). Tests and benches set showcase alone for a battle
+# that takes no turns; only the title backdrop is capped at High, silent and skips the combat warm-up.
+var title_backdrop := false
 var showcase := false     # the title screen's decorative battle (campaign3d.js setupShowcase): no HUD, no turns, no input, slow orbit
 var music_hits := 0        # issue 1448: hits landed this round by either side, fed to the music as `shots`
 var boss_fight := false    # a sector flagship fight or the finale (battle kind "boss"): boss music and the champion fanfare
@@ -217,8 +233,23 @@ var tail_round := -1          # the round whose enemy tail (every one of your sh
 var chime_round := -1         # the round whose first hand-over played the "your turn" cue
 
 
+# issue 1434 (LOAD29 warm title: a 1043 ms main-thread step in the backdrop's start, nothing named): when this node was
+# made, so the ready line says how long instancing the scene and its children's _ready took
+var made_us := Time.get_ticks_usec()
+
+
 func _ready() -> void:
-	_args()
+	# The title backdrop has its own args from Main. A finished quick battle can open the title in the same process.
+	# Reading the process args again there would run its capture a second time on the title viewport.
+	if not showcase:
+		_args()
+	if title_backdrop:
+		stage.max_step = 1   # still spread first draws for any geometry the small warm proxy cannot represent
+	if _sliced():
+		stage.start(self)   # issue 1434 (LOAD22): from the first mesh on, so the effect pools and the board are spread too
+	var t_ready := Time.get_ticks_usec()
+	if title_backdrop and str(args.get("quality", "max")) == "max":
+		args["quality"] = "high"   # issue 1434 (item 10): the title's backdrop is capped at High (its MSAA stays the menu's, LOAD34b)
 	t_start = Time.get_ticks_msec() / 1000.0
 	bot = bot or args.has("bot")
 	shots_dir = str(args.get("shots", ""))
@@ -241,16 +272,32 @@ func _ready() -> void:
 		movement = str(args["movement"])
 	if args.has("reduce-motion"):
 		reduce_motion = true
+	var rp := {"args": Time.get_ticks_usec() - t_ready}   # issue 1434 (LOAD22 warm: 1.8 to 2 s, not split): _ready's parts
+	var t_p := Time.get_ticks_usec()
 	_build_world()
+	StageIn.hide_layer_from(cam, [key_light])
+	stage.cam = cam
+	rp["world"] = Time.get_ticks_usec() - t_p
+	var bw_sum := 0
+	for k in _bw_us:
+		rp["world:" + str(k)] = _bw_us[k]
+		bw_sum += int(_bw_us[k])
+	rp["world:other"] = int(rp["world"]) - bw_sum
+	t_p = Time.get_ticks_usec()
 	sfx = Sfx.new()
 	sfx.name = "Sfx"
+	sfx.silent = title_backdrop   # issue 1434 (W4): the backdrop loads no sound bank and never writes the shared sfx bus
 	add_child(sfx)
 	sfx.cam = cam
+	sfx.focus_fn = func() -> Variant: return _pos(sel) if sel != "" and views.has(sel) else null   # issue 2034: a voice near the selected ship is the last one stolen
 	death_audio = DeathAudio.new()
 	death_audio.sfx = sfx
 	add_child(death_audio)
+	rp["sound"] = Time.get_ticks_usec() - t_p
+	t_p = Time.get_ticks_usec()
 	hud = HUD.new()
 	add_child(hud)
+	rp["hud"] = Time.get_ticks_usec() - t_p
 	hud.action.connect(_on_action)
 	hud.rescaled.connect(_refresh_ui)   # UI pass: the HUD was rebuilt for a new window size
 	if showcase:
@@ -258,6 +305,8 @@ func _ready() -> void:
 		cam.input_enabled = false
 		set_process_unhandled_input(false)
 		tips_off = true
+	if DisplayServer.get_name() != "headless":
+		print("[load] battle scene ready in %d ms%s (%s; made %d ms before its ready: the scene's instancing and its children's ready)" % [(Time.get_ticks_usec() - t_ready) / 1000, " (title backdrop)" if title_backdrop else "", _us_ms(rp), (t_ready - made_us) / 1000])
 	if not external:
 		start_default()
 	if args.has("breach-shots"):
@@ -303,7 +352,76 @@ func _args() -> void:
 
 # ---------------------------------------------------------------- setup
 
+# issue 1518 (LOAD25 cold: a close during the battle's first frame waited on its 0.7 s world setup, most of it the 8K
+# sky): the game starts reading the sky on a worker when it starts (main.gd), and the battle only collects it
+static var _sky_pending := ""
+
+
+static func prefetch_sky() -> void:
+	var sky_res := str(ShipView.manifest().get("sky", ""))
+	if sky_res == "" or _sky_pending != "" or ResourceLoader.has_cached(sky_res) or not ResourceLoader.exists(sky_res):
+		return
+	if ResourceLoader.load_threaded_request(sky_res) == OK:
+		_sky_pending = sky_res
+
+
+# true once the prefetched sky is read (or none was asked for)
+static func sky_ready() -> bool:
+	return _sky_pending == "" or not _still_reading(_sky_pending)
+
+
+static var hold_sky := false   # prefetch_wait_check only: the sky read counts as still running
+
+
+static func _still_reading(p: String) -> bool:
+	return hold_sky or ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
+
+
+var _sky_late: Array = []   # [sky material, path] while the prefetched sky is still being read (Artoo on PR 1445)
+
+
+# the sky now if it can be had without waiting on a worker; null while the prefetch still reads it
+static func _sky_texture_now(p: String) -> Resource:
+	if _sky_pending == p and _still_reading(p):
+		return null
+	return _sky_texture(p)
+
+
+# the battle's start waits here, a frame at a time, for a sky still being read; false when the build was stopped
+func _sky_wait(gen: int) -> bool:
+	while not _sky_late.is_empty():
+		var p: String = _sky_late[1]
+		if _sky_pending == p and _still_reading(p):
+			if not _sliced() and not hold_sky:
+				pass   # a headless run has no frames to spare the wait for: it collects (waits) below
+			else:
+				await get_tree().process_frame
+				if gen != _build_gen or not is_inside_tree():
+					return false
+				continue
+		(_sky_late[0] as ShaderMaterial).set_shader_parameter("pano", _sky_texture(p))
+		_sky_late = []
+	return true
+
+
+static func _sky_texture(p: String) -> Resource:
+	if _sky_pending == p:
+		_sky_pending = ""
+		return ResourceLoader.load_threaded_get(p)   # waits only for what the worker has not read yet
+	return load(p)
+
+
+static func drop_sky_pending() -> void:
+	if _sky_pending != "" and ResourceLoader.load_threaded_get_status(_sky_pending) == ResourceLoader.THREAD_LOAD_LOADED:
+		ResourceLoader.load_threaded_get(_sky_pending)
+	_sky_pending = ""
+
+
+var _bw_us := {}   # issue 1518: _build_world's parts (the [load] battle scene ready line)
+
+
 func _build_world() -> void:
+	var tw := Time.get_ticks_usec()
 	env = Environment.new()
 	var man := ShipView.manifest()
 	var sky_res := str(man.get("sky", ""))
@@ -313,16 +431,33 @@ func _build_world() -> void:
 		sh.code = WORLD_SKY.PANORAMA_SKY
 		var pano := ShaderMaterial.new()
 		pano.shader = sh
-		pano.set_shader_parameter("pano", load(sky_res))
+		_bw_us["sky shader"] = Time.get_ticks_usec() - tw
+		tw = Time.get_ticks_usec()
+		var sky_tex = _sky_texture_now(sky_res)
+		_bw_us["sky read"] = Time.get_ticks_usec() - tw
+		tw = Time.get_ticks_usec()
+		pano.set_shader_parameter("pano", sky_tex)
+		if sky_tex == null and _sky_pending == sky_res:
+			_sky_late = [pano, sky_res]   # still being read: _begin waits for it a frame at a time, under the cover
 		if LOOK.fleet_lighting_enabled():
 			pano.set_shader_parameter("sun_dir", -LOOK.KEY_DIR.normalized())
 			pano.set_shader_parameter("fleet_reflections", true)
+			pano.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777
 		var sky := Sky.new()
 		sky.sky_material = pano
 		sky.radiance_size = Sky.RADIANCE_SIZE_256
-		env.background_mode = Environment.BG_SKY
 		env.sky = sky
-		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+		if ResourceLoader.exists("res://world/world.gd") and not args.has("noworld"):
+			# issue 1434 (LOAD17 and LOAD19: the title's first frame 720 to 800 ms in the draw, no pipelines): the world
+			# replaces this sky with its own a few frames later (world.gd _make_sky, which turns the sky background on),
+			# so this one is never drawn and its radiance never made; it only hands the world its panorama. The
+			# background reflection follows the world's sky once it is up.
+			env.background_mode = Environment.BG_COLOR
+			env.background_color = Color(0.01, 0.012, 0.02)
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_BG
+		else:
+			env.background_mode = Environment.BG_SKY
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	else:
 		env.background_mode = Environment.BG_COLOR
 		env.background_color = Color(0.01, 0.012, 0.02)
@@ -339,7 +474,18 @@ func _build_world() -> void:
 		env.set_glow_level(lv, [0.0, 0.6, 1.0, 0.5, 0.0, 0.0, 0.0][lv])
 	var we := WorldEnvironment.new()
 	we.environment = env
+	_death_dof = LOOK.post_fx_enabled("DOF")
+	_lens_well = LOOK.post_fx_enabled("LENSING")
+	_lens_shock = LOOK.post_fx_enabled("SHOCKWAVE")
+	if _lens_well or _lens_shock:
+		_battle_lens = BattleLens.new()
+		_battle_lens.warm()
+		var compositor := Compositor.new()
+		compositor.compositor_effects = [_battle_lens]
+		we.compositor = compositor
 	add_child(we)
+	_bw_us["environment"] = Time.get_ticks_usec() - tw
+	tw = Time.get_ticks_usec()
 	var key := DirectionalLight3D.new()
 	key_light = key
 	key.transform = Transform3D(Basis.looking_at(KEY_DIR.normalized(), Vector3.UP), Vector3.ZERO)
@@ -355,11 +501,18 @@ func _build_world() -> void:
 	fill.light_color = FILL_COL
 	fill.light_energy = 0.5
 	add_child(fill)
+	_bw_us["lights"] = Time.get_ticks_usec() - tw
+	tw = Time.get_ticks_usec()
 	_apply_quality(str(args.get("quality", "max")))
+	_bw_us["quality"] = Time.get_ticks_usec() - tw
+	tw = Time.get_ticks_usec()
 	LOOK.apply(env, key, fill, {"quality": str(args.get("quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
+	_bw_us["look"] = Time.get_ticks_usec() - tw
+	tw = Time.get_ticks_usec()
 	board = Board.new()
 	board.name = "Board"
+	board.grid_button_enabled = false   # KEEL exposes the grid in the menu and on Z
 	add_child(board)
 	backdrop = Backdrop.new()
 	backdrop.name = "Backdrop"
@@ -370,33 +523,80 @@ func _build_world() -> void:
 	fx = Fx.new()
 	fx.name = "Fx"
 	add_child(fx)
+	_bw_us["board"] = Time.get_ticks_usec() - tw
+	tw = Time.get_ticks_usec()
 	# the G4 effects system (godot/fx/API.md) when it is in the build; the placeholder stays for anything it lacks
 	if ResourceLoader.exists("res://fx/fx.gd") and not args.has("nofx"):
 		gfx = load("res://fx/fx.gd").new()
 		gfx.name = "GFx"
 		add_child(gfx)
+		gfx.torpedo_shot_down.connect(_on_torpedo_shot_down)
 	cam = CamRig.new()
 	cam.name = "Camera"
 	add_child(cam)
 	cam.current = true
+	if _battle_lens != null:
+		cam.pose_applied.connect(_step_battle_lens)
 	if gfx != null and gfx.has_method("setup"):
 		gfx.setup({"camera": cam, "quality": str(args.get("quality", "max")), "reduce_flashing": reduce_flashing, "shake": shake_scale, "unit": 1.0})
+		gfx.reduce_motion = reduce_motion   # issue 1582: gentle wing dives, no bank
+	_bw_us["effects and camera"] = Time.get_ticks_usec() - tw
+	tw = Time.get_ticks_usec()
 	_build_arrow()
+	_bw_us["arrow"] = Time.get_ticks_usec() - tw
+
+
+func _on_torpedo_shot_down(pos: Vector3) -> void:
+	if sfx != null:
+		sfx.play("evt_torp_intercept", {"pos": pos})
 
 
 # the Graphics setting: max (everything but SSIL since issue 1262), high (no SSIL, smaller shadows), low (no MSAA, SSAO or volumetric haze)
 func _apply_quality(q: String) -> void:
-	apply_quality_to(get_viewport(), q, _jt(args.get("taa", false)))
+	var vp := get_viewport()
+	if title_backdrop and _vp_saved.is_empty():
+		# issue 1434 (item 10): the backdrop shares the root viewport with the menu; stop_build() puts these back
+		_vp_saved = {"msaa_3d": vp.msaa_3d, "screen_space_aa": vp.screen_space_aa, "use_taa": vp.use_taa}
+	var aa_was := [vp.msaa_3d, vp.screen_space_aa, vp.use_taa]
+	# LOAD34b: the backdrop's own 2X (from the menu's 4X) cost the next title draw 847 ms warm (render cpu 846 ms, no
+	# pipelines: the render buffers and their passes made again), so the backdrop leaves the viewport's AA as the menu
+	# had it (no write at all; Artoo on b21535a6), and stop_build still puts the saved state back
+	if title_backdrop:
+		RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)   # the rest of apply_quality_to
+	else:
+		apply_quality_to(vp, q, _jt(args.get("taa", false)))
+	if aa_was != [vp.msaa_3d, vp.screen_space_aa, vp.use_taa]:
+		SKEEP.event("viewport AA changed %s to %s" % [str(aa_was), str([vp.msaa_3d, vp.screen_space_aa, vp.use_taa])])
 
 
-static func apply_quality_to(vp: Viewport, q: String, taa: bool) -> void:
-	vp.msaa_3d = LOOK.msaa_for_quality(q)
+static func apply_quality_to(vp: Viewport, q: String, taa: bool, msaa := -1) -> void:
+	vp.msaa_3d = LOOK.msaa_for_quality(q) if msaa < 0 else msaa as Viewport.MSAA
 	# issue 1437 (item 8): the whole AA state every time (the viewport is the game's own, shared by every later screen
 	# and battle), so Low then Max no longer leaves FXAA on
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == "low" else Viewport.SCREEN_SPACE_AA_DISABLED
 	RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)
 	# Temporal AA (settings, off by default as in the browser): Max and High only
 	vp.use_taa = taa and q != "low"
+
+
+# Issue 1434: the title backdrop no longer sets its own anti-aliasing (item 10's 2X switch cost a whole title draw,
+# LOAD34b); it draws with the viewport's AA as the menu had it.
+var _vp_saved := {}
+# Issue 1434: each _begin takes a build number; stop_build() (main.gd, leaving the title) moves it on, so a build still
+# under way stops at its next frame and does no more work.
+var _build_gen := 0
+
+
+func stop_build() -> void:
+	_build_gen += 1
+	_drop_staged_ship()
+	stage.stop()
+	if not _vp_saved.is_empty():
+		var vp := get_viewport()
+		if vp != null:
+			for k in _vp_saved:
+				vp.set(k, _vp_saved[k])
+		_vp_saved.clear()
 
 
 func _post_quality(q: String) -> void:
@@ -463,9 +663,10 @@ func start_default() -> void:
 		var e: String = a.load_rules()
 		if e != "":
 			push_error(e)
+		a.interactive_deployment = not bot and not showcase
 		a.new_battle_scenario(str(args["scenario"]), seed if args.has("seed") else -1)
 		a.set_undo(true)   # issue 1450: a test battle played in the scene can take moves back like any other
-		_begin(a)
+		begin_with(a)
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
@@ -507,9 +708,10 @@ func start_scenario(sc: Dictionary) -> void:
 	var e: String = a.load_rules()
 	if e != "":
 		push_error(e)
+	a.interactive_deployment = not bot and not showcase
 	a.new_battle_scenario(sc, int(sc.get("seed", 1)))
 	battle_cfg = sc
-	_begin(a)
+	begin_with(a)
 
 
 # From the campaign: run = the campaign run dictionary, cfg = the battle config (API.md new_battle).
@@ -518,42 +720,114 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 	var e: String = a.load_rules()
 	if e != "":
 		push_error(e)
+	a.interactive_deployment = not bot and not showcase
 	a.new_battle(run, cfg)
 	battle_cfg = cfg
-	_begin(a)
+	begin_with(a)
 
 
-# a battle the campaign has already set up (main.play_api)
+# A battle with its rules initialized, including one handed over by the campaign.
 func begin_with(a) -> void:
-	_begin(a)
+	_flag_hull_warned = false
+	if a.phase == "deployment":
+		_deployment_api = a
+		cam.keyboard_enabled = false
+		hud.hide_end()
+		hud.hide_menu()
+		if hud.log_open:
+			hud.toggle_log()
+		hud.hide_tipcard()
+		hud.set_playing(false)
+		_show_skill_picker()
+	else:
+		_begin(a)
+
+
+# true when a battle view has station terrain or a station hole (the board then draws station_T2)
+static func _has_station(v: Dictionary) -> bool:
+	var t = v.get("terrain", {})
+	if t is Dictionary and "station" in (t as Dictionary).values():
+		return true
+	var m = v.get("map", {})
+	if m is Dictionary:
+		for h in m.get("holes", []):
+			if h is Dictionary and str(h.get("kind", "")) == "station":
+				return true
+	return false
 
 
 func _begin(a) -> void:
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
+	_threat_inputs.clear()
 	_api_join()
+	_join_think()
 	retiring = false
 	opening = false
+	_skipped_camera_kinds.clear()
+	_shot_cut_timer = null
+	_cine_release()
+	_reset_battle_lens()
+	_end_enemy_follow()
 	_click_q = {}
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	_build_gen += 1
+	var gen := _build_gen
+	load_phase = "start"
 	warming = true
+	add_to_group("battle_loading")   # issue 1434: world bakes keep their disk writes until no battle is loading
 	hud.loading(true)
-	var obj0 = api.view().get("obj")
+	var sliced := _sliced()
+	if sliced:
+		stage.start(self)   # a no-op when _ready already started it; a battle begun again on this node starts it here
+	var v0 = api.view()
+	var obj0 = v0.get("obj") if v0 is Dictionary else null
 	if obj0 is Dictionary and str(obj0.get("type", "")) == "hold":
 		A4P.prefetch_beacon()   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
+	# PR 1772 (Fable, item 2): station_T2 reads on a worker too when the board has station hexes or a station hole
+	if v0 is Dictionary and _has_station(v0):
+		# the big cluster draws station_T2, smaller clusters and holes the outpost (issue 1791)
+		var spots := A4P.station_spots(v0)
+		A4P.prefetch_station(spots.x == 1, spots.y == 1)
 	if gfx != null:
 		gfx.defer_initial_cuts = DisplayServer.get_name() != "headless"
-	if DisplayServer.get_name() != "headless":
+		if "passive" in gfx:
+			gfx.passive = title_backdrop   # issue 1434: the backdrop takes no death cuts
+		if "defer_shields" in gfx:
+			gfx.defer_shields = gfx.defer_initial_cuts   # issue 1434: shields wait for prepare_battle_hulls, sliced
+		if "warmup_batch" in gfx:
+			gfx.warmup_batch = 2 if gfx.defer_initial_cuts else 0   # issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s)
+	# Neon (PR 1776 review, item 1): maps a freed title showcase, sector map or earlier battle left waiting would run
+	# ahead of this battle's board planet; drop them before the frames below let the bake worker take one
+	if ResourceLoader.exists("res://world/world_bake.gd"):
+		load("res://world/world_bake.gd").drop_waiting(get_tree())
+	var pre := {}   # issue 1434 (LOAD29): the start's own steps, kept in begin_us
+	if sliced:
+		# issue 1434: the hull files start loading on worker threads now, while the board and the world are built
+		var tp := Time.get_ticks_usec()
+		_preload_hulls(a.view())
+		pre["preload_hulls"] = Time.get_ticks_usec() - tp
 		await get_tree().process_frame
 		await get_tree().process_frame
+		if gen != _build_gen:
+			return
+	var ts := Time.get_ticks_usec()
+	if not await _sky_wait(gen):
+		return
+	pre["sky_wait"] = Time.get_ticks_usec() - ts
+	var tb0 := Time.get_ticks_usec()
+	begin_us = pre
 	TBL = _api_tables()
+	begin_us["tables"] = Time.get_ticks_usec() - tb0
 	if ai_level != "":
 		_api_set_ai(ai_level)
 	PACE = TBL.get("PACE", {})
 	boss_fight = _api_battle_kind() == "boss"
 	finale_fight = _api_battle_finale()
 	ended = false
+	_rules_halt_shown = false
+	board.set_process_unhandled_input(true)
 	result = {}
 	errors.clear()
 	bot_ab.clear()
@@ -595,12 +869,30 @@ func _begin(a) -> void:
 	hud.hide_tipcard()
 	adaptation_heard = false
 	_ghost_clear()
+	begin_us["reset"] = Time.get_ticks_usec() - tb0 - int(begin_us["tables"])
+	var tb1 := Time.get_ticks_usec()
 	board.props_world = ResourceLoader.exists("res://world/world.gd") and not args.has("noworld")
+	board.title_backdrop = title_backdrop   # issue 1434 (LOAD32): no 8K planet upload behind the title menu
 	if key_light != null:
 		board.sun_dir = key_light.global_transform.basis.z   # a directional light shines along its -Z: the sun is +Z
-	board.build(api)
+	await board.build(api, sliced)   # issue 1434: sliced, the board's steps take a frame each
+	if gen != _build_gen:
+		return
 	cam.bounds = board.bounds()
+	begin_us["board"] = Time.get_ticks_usec() - tb1
+	for k in board.build_us:
+		begin_us["board:" + str(k)] = board.build_us[k]
+	if sliced:
+		load_phase = "board_build"
+		await get_tree().process_frame   # issue 1434 (LOAD6: start to board 1.4 to 1.6 s): the board, then the look
+		if gen != _build_gen:
+			return
 	_post_quality(str(args.get("quality", "max")))
+	if sliced:
+		load_phase = "board"
+		await get_tree().process_frame   # issue 1434: the board's frame, then the world's steps
+		if gen != _build_gen:
+			return
 	if world != null:
 		world.queue_free()
 		world = null
@@ -619,15 +911,36 @@ func _begin(a) -> void:
 			"nebula_wake": args.has("nebula-wake") or str(args.get("nebula_wake", "false")) == "true"}
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
 		if args.get("stop") is Dictionary: world_opts["stop"] = args["stop"]   # issue 1272: the stop's sky mood
-		world.build(vb, world_opts)
+		if sliced:
+			# issue 1434 (LOAD5: one 1.5 to 2 s frame between the cover and the ships): the world builds over a few frames
+			load_phase = "world_build"
+			world.slice_yield = true
+			var wnode = world
+			await world.build(vb, world_opts)
+			if not is_instance_valid(wnode) or gen != _build_gen:
+				return
+			wnode.slice_yield = false
+		else:
+			world.build(vb, world_opts)
 		for c in backdrop.get_children():
 			c.queue_free()
 	else:
 		backdrop.build(cam.bounds, env)
+	var grade_region := "frontier"
+	if world != null:
+		grade_region = "deadstar" if world.setting["deadstar"] else str(world.setting["region"])
+	LOOK.battle_grade(env, grade_region)
 	V = api.view()
 	_index_view()
-	for u in V["units"]:
-		_make_view(u)
+	if sliced:
+		load_phase = "ships"
+		var built: bool = await _make_views_sliced(gen)
+		load_phase = "after_ships"
+		if not built:
+			return
+	else:
+		for u in V["units"]:
+			_make_view(u)
 	_sync(V)
 	if world != null: world.use_ship_debris(views.values())
 	# open on your fleet, looking toward the enemy (the browser game's camera starts over the player's side)
@@ -646,10 +959,15 @@ func _begin(a) -> void:
 	_log("Contact: %s. %d ship%s on the scanners." % [str(F.get("n", _enemy_fac())), ne, "s" if ne > 1 else ""], "s")
 	var well = api.world_info().get("well")
 	if well is Dictionary or (well is bool and well):
-		_log("The Hollow Sun warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim.", "s")
+		_log("The %s warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim." % api.R.dead_star_name(api.R.RUN, true), "s")
 	batches.append({"events": api.take_events(), "view": api.view()})
 	if not showcase:
 		sfx.ambient_start()
+		if well is Dictionary or (well is bool and well):
+			sfx.terrain_bed("evt_gravity_well")
+		var terrain: Array = (V.get("terrain", {}) as Dictionary).values()
+		if "neb" in terrain or "storm" in terrain:
+			sfx.terrain_bed("evt_nebula_bed")
 	_refresh_ui()
 	_legend()
 	# story hook (story stream, godot/story/README.md): admiral, enemy flagship and Nemesis lines in the battle log
@@ -660,14 +978,18 @@ func _begin(a) -> void:
 			voice.setup_from_api(api, V)
 		else:
 			voice.setup_from_rules(api.R, V)  # until the story layer reads battle_api.gd (setup_from_api)
-		for l in voice.opening():
-			hud.add_log(l["text"], l["kind"])
-			recording_cue.emit("voice", l["text"])
+		var opening_lines: Array = voice.opening()
+		if not _merge_nemesis_opening(opening_lines):
+			for l in opening_lines:
+				hud.add_log(l["text"], l["kind"])
+				recording_cue.emit("voice", l["text"])
 	var adm := _api_admiral()
 	if ResourceLoader.exists("res://portraits/portraits.gd") and adm != "":
 		var A = TBL.get("ADMIRALS", {}).get(adm, {})
 		hud.set_crest(load("res://portraits/portraits.gd").crest(adm), str(A.get("n", adm)) if A is Dictionary else adm)
-	await _warmup()
+	await _warmup(gen)
+	if gen != _build_gen:
+		return
 	if music != null:
 		var pf := "voidsworn"
 		for u in V["units"]:
@@ -690,6 +1012,7 @@ func _begin(a) -> void:
 				if n != null:
 					n.visible = false
 		showcase_ready = true
+		remove_from_group("battle_loading")
 		return
 	if not bot and not args.has("shots") and not args.has("breach-shots"):
 		_start_opening()
@@ -793,14 +1116,39 @@ func _pipe_count() -> int:
 
 var warming := false
 const ArrivalWarm := preload("res://render/arrival_warm.gd")
+const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: render events for the load bench
 const A4P := preload("res://assets/ships/a4_props.gd")   # issue 1536: the Hold relay beacon prefetch
 var arrival_warm = null   # issue 1289: the hidden copies of the hulls that arrive mid-battle (render/arrival_warm.gd)
 
 
-func _warmup() -> void:
+# issue 1434: what the load is doing now (bench/load_1434.gd names the phase of the worst frame under the cover)
+var load_phase := ""
+var stage := StageIn.new()   # issue 1434 (LOAD22): holds each new mesh's first draw until the load gives it back
+var _staged_ship: ShipView   # title only: not owned by the tree until its final surface materials are warm
+
+
+func _drop_staged_ship() -> void:
+	if is_instance_valid(_staged_ship):
+		_staged_ship.free()
+	_staged_ship = null
+
+
+# --sliced-load: the windowed path in a headless check (main/test/showcase_quiet_check.gd)
+func _sliced() -> bool:
+	return DisplayServer.get_name() != "headless" or args.has("sliced-load")
+var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process step): _begin's parts before the board's frame
+
+
+func _warmup(gen: int) -> void:
 	warming = true
 	hud.loading(true)
+	load_phase = "world"
 	if world != null: await world.wait_ready()
+	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	load_phase = "planet"
+	await board.wait_planet()   # issue 1765: the board planet's maps load or bake behind the cover
+	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	load_phase = "pull_back"
 	var keep := {"a": cam.a, "b": cam.b, "r": cam.r, "t": cam.t}
 	cam.b = 0.6
 	cam.r = maxf(cam.bounds.x, cam.bounds.y) * 2.4
@@ -808,14 +1156,35 @@ func _warmup() -> void:
 	cam.snap()
 	for i in 3:
 		await get_tree().process_frame
-	if gfx != null and gfx.has_method("warmup") and DisplayServer.get_name() != "headless":
+		if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	# issue 1434 (LOAD22): with the whole board in view, the meshes held back since the load began get their first draw a
+	# few new materials a frame (render/stage_in.gd); the effect warm-up below spreads its own
+	# issue 1434 (LOAD29 cold s25: 7 hull-debris chunks installed during prepare_hulls, after the drain stopped watching,
+	# drew 83 pipelines and 7 s in one frame): the chunks are cut on a worker, so wait for them here (at most 15 s) and the
+	# drain below stages them in with the rest
+	if world != null and world.has_method("ship_debris_pending") and world.ship_debris_pending():
+		load_phase = "hull_debris"
+		var td := Time.get_ticks_msec()
+		while world.ship_debris_pending() and Time.get_ticks_msec() - td < 15000:
+			await get_tree().process_frame
+			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	load_phase = "stage_in"
+	await stage.drain(get_tree())
+	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	# issue 1434 (item 10): the title backdrop never fights, so it skips the death cuts, shield skins and effect warm-up
+	if gfx != null and gfx.has_method("warmup") and DisplayServer.get_name() != "headless" and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
 		if api != null and api.has_method("arrival_previews"):
+			load_phase = "arrival_warm"
 			arrival_warm = ArrivalWarm.new()
 			arrival_warm.prepare(self, gfx, api.arrival_previews(), Vector3.ZERO)
 			for i in 2:
 				await get_tree().process_frame
+				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		load_phase = "prepare_hulls"
 		await gfx.prepare_battle_hulls()
+		if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		load_phase = "fx_warmup"
 		# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
 		var done := [false]
 		var run := func() -> void:
@@ -825,20 +1194,28 @@ func _warmup() -> void:
 		var t0 := Time.get_ticks_msec()
 		while not done[0] and Time.get_ticks_msec() - t0 < 20000:
 			await get_tree().process_frame
+			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 		if arrival_warm != null:
 			arrival_warm.park()
+	load_phase = "camera_back"
 	for i in 2:
 		await get_tree().process_frame
+		if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	cam.a = keep["a"]
 	cam.b = keep["b"]
 	cam.r = keep["r"]
 	cam.t = keep["t"]
 	cam.snap()
 	await get_tree().process_frame
+	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	load_phase = "settle"
 	await load("res://main/load_screen.gd").settle(get_tree())
+	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	load_phase = ""
 	pipe_base = _pipe_count()
 	hud.loading(false)
 	warming = false
+	remove_from_group("battle_loading")
 
 
 func _enemy_fac_of(v: Dictionary) -> String:
@@ -857,13 +1234,35 @@ func _enemy_fac() -> String:
 
 func _index_view() -> void:
 	VU.clear()
+	_plate_state.clear()
+	var enemy_numbers := {}
 	for u in V["units"]:
 		VU[u["id"]] = u
+		var friend: bool = u["side"] == "player"
+		var plate_name: String = u["name"]
+		if not friend:
+			var label := _class_label(u["cls"])
+			var number := int(enemy_numbers.get(label, 0)) + 1
+			enemy_numbers[label] = number
+			if not bool(u.get("nemesis", false)):
+				plate_name = "%s %d" % [label, number]
+		var parts := ShipSections.read(u)
+		_plate_state[u["id"]] = {"name": plate_name, "friend": friend, "sections": parts,
+			"nemesis": not friend and bool(u.get("nemesis", false)),
+			"shield_max": float(u["shMax"]),
+			"generator_lost": parts.size() == 3 and parts[1]["lost"] and u["shieldOff"]}
 
 
 func _make_view(u: Dictionary) -> void:
+	var sv = _make_view_node(u)
+	if sv != null:
+		_register_fx_ship(u, sv)
+
+
+# the ship's node, hull and marker (no effects registration yet)
+func _make_view_node(u: Dictionary) -> ShipView:
 	if views.has(u["id"]):
-		return
+		return null
 	var sv = ShipView.new()
 	sv.name = "ship_" + str(u["id"])
 	add_child(sv)
@@ -871,13 +1270,268 @@ func _make_view(u: Dictionary) -> void:
 	sv.set_marker(u["side"] == "player")
 	views[u["id"]] = sv
 	sv.calm = reduce_motion   # issue 1581: Reduce motion per view (no drift, bob or nod; half the ignition beat)
-	disp[u["id"]] = {"hp": float(u["hp"]), "sh": (u["sh"] as Array).duplicate(), "regenLock": bool(u.get("regenLock", false))}
-	_register_fx_ship(u, sv)
+	disp[u["id"]] = _display_snapshot(u)
+	return sv
+
+
+# Issue 1434 (Astra item 2): a cold 24-ship load spent about 5 s building every ship in one main-thread call under the
+# cover (worst ship 679 ms). Now the hull files load on worker threads from the moment the roster is known
+# (_preload_hulls), and the ships are built here a few per frame: the cover draws between them with a count, and no
+# stretch runs past LOAD_SLICE_MS except one ship's own build. Scene attachment, the look overrides and the effects
+# registration stay on the main thread, in that order, as _make_view does them. The log line names the stage that costs
+# most, so the next slice goes where the time is.
+const LOAD_SLICE_MS := 40.0
+var load_stats := {}   # issue 1434: the last sliced build's timings (bench/load_1434.gd)
+var _preload := {}   # hull resource path -> the loaded resource (null while its threaded load runs)
+
+
+func _preload_hulls(v: Dictionary) -> void:
+	_drop_preload(false)
+	for u in v.get("units", []):
+		var p := ShipView.hull_path(u)
+		if p == "":
+			p = ShipView.wing_res(u)   # issue 1434: a strike craft wing's model scene loads on a worker too
+		if p == "" or _preload.has(p) or not ResourceLoader.exists(p):
+			continue
+		if ResourceLoader.load_threaded_request(p) == OK:
+			_preload[p] = null
+
+
+# issue 1434 (LOAD30d warm title: a 1131 ms draw in the backdrop's start with one pipeline and no viewport time, just
+# after the hull reads were asked for): how many of this load's hull reads have finished, so the load bench can put a
+# long draw against the reads (and the textures they upload) that landed before it
+func hull_reads_done() -> int:
+	var n := 0
+	for p in _preload:
+		if _preload[p] != null or ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_LOADED:
+			n += 1
+	return n
+
+
+# every threaded request is collected once (an uncollected one keeps its resource alive to the end of the process), and
+# every worker instantiation is waited for; an instance never handed to a ship is freed. wait false (leaving the tree,
+# Artoo on PR 1445): what is still running is handed to ShipView.retire_build and collected over the next frames, so a
+# click that leaves the title never waits here for a hull load or a worker instance.
+func _drop_preload(wait := true) -> void:
+	var loads: Array = []
+	for p in _preload:
+		if _preload[p] == null:
+			if wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				ResourceLoader.load_threaded_get(p)
+			else:
+				loads.append(p)
+	_preload.clear()
+	var insts: Array = []
+	for k in _inst_tasks:
+		var e: Dictionary = _inst_tasks[k]
+		if wait or WorkerThreadPool.is_task_completed(int(e["tid"])):
+			WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
+			var n = e["out"][0]
+			if n != null and is_instance_valid(n) and (n as Node).get_parent() == null:
+				(n as Node).free()
+		else:
+			insts.append(e)
+	_inst_tasks.clear()
+	if not loads.is_empty() or not insts.is_empty():
+		ShipView.retire_build(loads, insts)
+
+
+# Issue 1434, PC run 1 (OPUS1434_LOAD2): one ship's build still took up to 566 ms (V16_37 setup, about 520 ms in every
+# battle) and one effects registration up to 518 ms. So a kit hull is now instantiated on a worker thread (a node that is
+# not in the tree yet; it joins the tree on the main thread in setup_begin), a few ships ahead of the build; setup is
+# split in two (setup_begin: the hull node; setup_end: look, fit, engines, ring) with a frame between them when the
+# stretch is long; and the worst ship's stages and effects parts are logged.
+const INST_AHEAD := 3
+var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
+var _ls := {}           # the sliced build's stats in progress
+var _ls_t := 0          # start of the current main-thread stretch
+
+
+func _start_inst(units: Array, from: int) -> void:
+	for j in range(from, mini(from + INST_AHEAD, units.size())):
+		if _inst_tasks.has(j):
+			continue
+		var p := ShipView.hull_path(units[j])
+		if not _preload.has(p) or not ShipView.is_kit_res(p):
+			continue
+		if _preload[p] == null:
+			if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_LOADED:
+				continue
+			_preload[p] = ResourceLoader.load_threaded_get(p)
+		var ps = _preload[p]
+		if not (ps is PackedScene):
+			continue
+		var out := [null]
+		var tid := WorkerThreadPool.add_task(func() -> void: out[0] = (ps as PackedScene).instantiate())
+		_inst_tasks[j] = {"tid": tid, "out": out}
+
+
+# a frame for the cover when the current stretch has run past LOAD_SLICE_MS; false when the build was stopped
+func _ls_yield(gen: int, force := false) -> bool:
+	var now := Time.get_ticks_usec()
+	if not force and now - _ls_t <= LOAD_SLICE_MS * 1000.0:
+		return true
+	_ls["worst_stretch"] = maxi(_ls["worst_stretch"], now - _ls_t)
+	await get_tree().process_frame
+	_ls["frames"] += 1
+	_ls_t = Time.get_ticks_usec()
+	return gen == _build_gen
+
+
+func _make_views_sliced(gen: int) -> bool:
+	var units: Array = V["units"]
+	var total := units.size()
+	var t0 := Time.get_ticks_usec()
+	_ls_t = t0
+	_ls = {"worst_stretch": 0, "frames": 0, "wait": 0, "setup": 0, "fx": 0, "worst_setup": 0, "worst_fx": 0, "worst_code": "",
+		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
+	var ok := true
+	hud.loading_count(0, total)
+	for i in total:
+		var u: Dictionary = units[i]
+		if views.has(u["id"]):
+			continue
+		_start_inst(units, i)
+		var p := ShipView.hull_path(u)
+		if p == "":
+			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
+		var tw := Time.get_ticks_usec()
+		# the hull file, then its worker instance (the cover keeps drawing while either is still running)
+		while (_preload.has(p) and _preload[p] == null and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS) \
+				or (_inst_tasks.has(i) and not WorkerThreadPool.is_task_completed(int(_inst_tasks[i]["tid"]))):
+			ok = await _ls_yield(gen, true)
+			if not ok:
+				return false
+			_start_inst(units, i)
+		if _preload.has(p) and _preload[p] == null:
+			_preload[p] = ResourceLoader.load_threaded_get(p)   # held until the views are built, so setup's load() is a cache hit
+		var inst: Node3D = null
+		if _inst_tasks.has(i):
+			WorkerThreadPool.wait_for_task_completion(int(_inst_tasks[i]["tid"]))
+			inst = _inst_tasks[i]["out"][0]
+			_inst_tasks.erase(i)
+			if inst != null:
+				_ls["worker_insts"] += 1
+		_ls["wait"] += Time.get_ticks_usec() - tw
+		var ts := Time.get_ticks_usec()
+		var sv = ShipView.new()
+		sv.name = "ship_" + str(u["id"])
+		var staged := title_backdrop
+		if staged:
+			_staged_ship = sv   # stop_build and _exit_tree own this off-tree node if the title is left
+		else:
+			add_child(sv)
+		sv.pre_inst = inst
+		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true)
+		var used := Time.get_ticks_usec() - ts
+		ok = await _ls_yield(gen)
+		if not ok:
+			return false
+		# the look a few surfaces per frame (LOAD9: one hull's 17 took up to 840 ms in one go)
+		while true:
+			var tl := Time.get_ticks_usec()
+			var looked: bool = sv.setup_look(int(LOAD_SLICE_MS * 1000.0))
+			used += Time.get_ticks_usec() - tl
+			ok = await _ls_yield(gen, true)
+			if not ok:
+				return false
+			if looked:
+				break
+		var te := Time.get_ticks_usec()
+		sv.setup_end()
+		sv.set_marker(u["side"] == "player")
+		used += Time.get_ticks_usec() - te
+		if staged:
+			ok = await _ls_yield(gen, true)
+			if not ok:
+				return false
+			ok = await stage.warm_meshes(self, sv.meshes, "title ship " + sv.code, func() -> bool: return gen == _build_gen)
+			if not ok or gen != _build_gen or not is_inside_tree():
+				return false
+			_ls_t = Time.get_ticks_usec()
+			_staged_ship = null
+			add_child(sv)
+		views[u["id"]] = sv
+		disp[u["id"]] = _display_snapshot(u)
+		_ls["setup"] += used
+		if used > _ls["worst_setup"]:
+			_ls["worst_setup"] = used
+			_ls["worst_code"] = sv.code
+			_ls["worst_stages"] = sv.stage_us.duplicate()
+		# issue 1434 (LOAD5: a first hull's analyse took up to 450 ms): a new hull's triangles and hit BVH get their own
+		# frame. The view holds still until its effects are registered, so the pose (and the geometry key) is the same.
+		# the whole view (its hull node bobs on its own) holds still, so the geometry key matches at registration
+		var pm_was: Node.ProcessMode = sv.process_mode
+		sv.process_mode = Node.PROCESS_MODE_DISABLED
+		ok = await _ls_yield(gen)
+		if not ok:
+			return false
+		if gfx != null and "starboard_z" in gfx:
+			var tg := Time.get_ticks_usec()
+			# The altitude band moves the hull in its root frame. Set it before keying the BVH,
+			# just as for effect registration, or registration rebuilds the geometry at the new pose.
+			sv.set_band(ALT_BAND.height(u))
+			var ms_list: Array = sv.meshes if not sv.a4 else []
+			if load("res://fx/fx_ship.gd").prime_hull(gfx, sv, str(u["id"]), bool(u["squadron"]), ms_list):
+				var g_us := Time.get_ticks_usec() - tg
+				_ls["geo"] = int(_ls.get("geo", 0)) + g_us
+				if g_us > int(_ls.get("worst_geo", 0)):
+					_ls["worst_geo"] = g_us
+					_ls["worst_geo_code"] = sv.code
+				ok = await _ls_yield(gen, true)
+				if not ok:
+					return false
+		var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
+		var tr := Time.get_ticks_usec()
+		_register_fx_ship(u, sv)
+		sv.process_mode = pm_was
+		var fx_us := Time.get_ticks_usec() - tr
+		_ls["fx"] += fx_us
+		if fx_us > _ls["worst_fx"]:
+			_ls["worst_fx"] = fx_us
+			_ls["worst_fx_code"] = sv.code
+			var parts := {}
+			if gfx != null and "prof" in gfx:
+				for k in gfx.prof:
+					if str(k).begins_with("add:"):
+						var d := int(gfx.prof[k]) - int(prof0.get(k, 0))
+						if d > 0:
+							parts[k] = d
+			_ls["worst_fx_parts"] = parts
+		hud.loading_count(i + 1, total)
+		ok = await _ls_yield(gen)
+		if not ok:
+			return false
+	_ls["worst_stretch"] = maxi(_ls["worst_stretch"], Time.get_ticks_usec() - _ls_t)
+	_ls["ships"] = total
+	_ls["ms"] = (Time.get_ticks_usec() - t0) / 1000
+	load_stats = _ls   # read by bench/load_1434.gd (times in microseconds, ms in milliseconds)
+	_drop_preload()
+	hud.loading_count(0, 0)
+	print("[load] %d ships built in %d ms over %d frames%s: longest stretch %d ms; ship setup %d ms (worst %d ms, %s: %s), effects registration %d ms (worst %d ms, %s: %s), hull geometry %d ms (worst %d ms, %s), waiting on hull files and worker instances %d ms; %d hulls instanced on workers" % [
+		total, _ls["ms"], _ls["frames"], " (title backdrop)" if title_backdrop else "", _ls["worst_stretch"] / 1000,
+		_ls["setup"] / 1000, _ls["worst_setup"] / 1000, _ls["worst_code"], _us_ms(_ls["worst_stages"]),
+		_ls["fx"] / 1000, _ls["worst_fx"] / 1000, _ls["worst_fx_code"], _us_ms(_ls["worst_fx_parts"]),
+		int(_ls.get("geo", 0)) / 1000, int(_ls.get("worst_geo", 0)) / 1000, str(_ls.get("worst_geo_code", "-")), _ls["wait"] / 1000, _ls["worker_insts"]])
+	return true
+
+
+# {"inst": 412345, ...} in microseconds -> "inst 412, ..." in milliseconds (the load log)
+static func _us_ms(d: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for k in d:
+		parts.append("%s %d" % [str(k).trim_prefix("add:"), int(d[k]) / 1000])
+	return ", ".join(parts) if not parts.is_empty() else "-"
 
 
 func _register_fx_ship(u: Dictionary, sv: ShipView) -> void:
+	# issue 1582: the class altitude band and drop-line, set here so every way a view is built (the opening roster,
+	# reinforcements, a revived or captured hull) gets it before its effects are registered. Same height every call.
+	sv.set_band(ALT_BAND.height(u))
 	if gfx != null and gfx.has_method("add_ship"):
 		var info := {"faction": str(u["fac"]), "cls": str(u["cls"]), "size": float(u["size"]), "squadron": bool(u["squadron"]), "flagship": bool(u["flagship"]), "code": sv.code}
+		if title_backdrop:
+			info["shielded"] = false   # issue 1434 (item 10): the backdrop never takes a hit, so it builds no shield skin
 		if not sv.a4:
 			info["meshes"] = sv.meshes   # A4 ships: fx finds the hull and its skin_<n> patches itself
 		gfx.add_ship(str(u["id"]), sv, info)
@@ -914,7 +1568,8 @@ func _music_feed() -> void:
 				if m["side"] == "player" and not m["dead"] and hex_distance(m, u) <= 3:
 					close += 1
 					break
-	music.feed({"close": close, "shots": music_hits, "hull": hp / maxf(1.0, mhp), "flagship": flag, "mine": mine, "enemy": foes, "boss": boss})
+	music.feed({"close": close, "shots": music_hits, "hull": hp / maxf(1.0, mhp), "flagship": flag, "mine": mine, "enemy": foes, "boss": boss,
+		"urgency": music.objective_urgency(V.get("obj"), V["units"]) if music.has_method("objective_urgency") else 0.0})   # issue 2034: a relay or transport on the edge lifts the music
 
 
 # True hex steps between two units on the axial grid (rules.gd hdist); the music counts an enemy within 3 as close.
@@ -924,7 +1579,13 @@ static func hex_distance(a: Dictionary, b: Dictionary) -> int:
 	return int((absi(dq) + absi(dr) + absi(dq + dr)) / 2.0)
 
 
+func _display_snapshot(u: Dictionary) -> Dictionary:
+	return {"hp": float(u["hp"]), "sh": (u["sh"] as Array).duplicate(),
+		"shp": float(_z0(u.get("shp"))), "regenLock": bool(u.get("regenLock", false))}
+
+
 func _sync(v: Dictionary) -> void:
+	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []))
 	V = v
 	_index_view()
 	_music_feed()
@@ -932,7 +1593,7 @@ func _sync(v: Dictionary) -> void:
 		if not views.has(u["id"]):
 			_make_view(u)
 		var sv = views[u["id"]]
-		disp[u["id"]] = {"hp": float(u["hp"]), "sh": (u["sh"] as Array).duplicate(), "regenLock": bool(u.get("regenLock", false))}
+		disp[u["id"]] = _display_snapshot(u)
 		sv.set_marker(u["side"] == "player")
 		if gfx != null and gfx.has_method("sync_ship"):
 			var su: Dictionary = u.duplicate()
@@ -947,6 +1608,15 @@ func _sync(v: Dictionary) -> void:
 			var want: Vector3 = board.hex_world(u["q"], u["r"])
 			if Vector2(sv.position.x - want.x, sv.position.z - want.z).length() > 0.5 or absf(angle_difference(sv.cur_yaw, ShipView.yaw_of(u["facing"]))) > 0.05:
 				sv.snap_to(want, ShipView.yaw_of(u["facing"]))
+	# Link after all views exist, including wings restored from a round snapshot.
+	for u in V["units"]:
+		if not bool(u["squadron"]):
+			continue
+		var wing: ShipView = views[u["id"]]
+		var carrier: Dictionary = VU.get(u.get("wing_parent", ""), {})
+		wing.guard_carrier = views.get(carrier.get("id")) if carrier.get("side") == u["side"] and not bool(carrier.get("dead", false)) else null
+		var wing_target: Dictionary = VU.get(u.get("wing_target", ""), {})
+		wing.guard_has_target = not wing_target.is_empty() and not bool(wing_target.get("dead", false))
 
 
 # ---------------------------------------------------------------- the player loop: play batches, let the enemy think
@@ -957,9 +1627,15 @@ func _runner() -> void:
 	while true:
 		if _stale(g):
 			return
-		while hold and is_inside_tree():
+		if _show_rules_halt():
+			busy = false
+			return
+		while hold and not _rules_halt_shown and is_inside_tree():
 			await get_tree().process_frame
 		if _stale(g):
+			return
+		if _rules_halt_shown:
+			busy = false
 			return
 		if batches.is_empty():
 			if api.phase == "enemy" and not ended:
@@ -969,7 +1645,7 @@ func _runner() -> void:
 				if _stale(g):
 					return
 				var b = await _think()
-				if _stale(g):
+				if _stale(g) or quitting:
 					return
 				if b != null:
 					batches.append(b)
@@ -993,24 +1669,30 @@ func _runner() -> void:
 		_refresh_ui()
 
 
-func _think():
-	# the enemy's activation runs on a worker thread, so the frame never stalls while it decides
-	think_out = null
+func _think() -> Variant:
+	var rules = api
+	return await _think_batch(func() -> Dictionary:
+		return {"events": rules.step(), "view": rules.view()})
+
+
+# The enemy and the replay bot use the same worker slot. The main thread plays the completed batch.
+func _think_batch(collect: Callable) -> Variant:
+	var gen := _gen
+	var out := [null]
 	thinking = true
-	var tid := WorkerThreadPool.add_task(func() -> void:
-		var ev = api.step()
-		think_out = {"events": ev, "view": api.view()})
+	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call())
 	_think_tid = tid
-	while not WorkerThreadPool.is_task_completed(tid):
+	while _think_tid == tid and not WorkerThreadPool.is_task_completed(tid):
 		await get_tree().process_frame
-	if _think_tid == tid:
-		WorkerThreadPool.wait_for_task_completion(tid)
-		_think_tid = -1
-	thinking = false
+	if _think_tid != tid:
+		return null
+	_join_think()
+	if _stale(gen) or quitting:
+		return null
 	var np := _api_not_ported()
-	if np != "":
+	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
-	return think_out
+	return out[0]
 
 
 func _cmd(f: Callable) -> bool:
@@ -1021,24 +1703,34 @@ func _cmd(f: Callable) -> bool:
 	var ok = f.call()
 	var ev: Array = api.take_events()
 	var np := _api_not_ported()
-	if np != "":
+	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
 	if ev.is_empty() and not ok:
 		return false
-	_plan_clear()   # issue 1589: once the rules have acted, a plan made before is stale
-	batches.append({"events": ev, "view": api.view()})
-	_clear_overlay()
-	_runner()
-	_refresh_ui()   # issue 1589 (Ryan, Nov 22): the runner is now busy, so the card leaves while the event plays
+	_play_command_batch({"events": ev, "view": api.view()})
 	return bool(ok)
 
 
-# Threads (the scene enforces this; the rules API locks only step()): the rules are never used by two threads at once.
-# The enemy's step() and the threat map run on worker threads. Every main-thread path that reads or changes the rules
+func _play_command_batch(batch: Dictionary) -> void:
+	_plan_clear()   # issue 1589: once the rules have acted, a plan made before is stale
+	batches.append(batch)
+	_clear_overlay()
+	_runner()
+	_refresh_ui()   # issue 1589 (Ryan, Nov 22): the runner is now busy, so the card leaves while the event plays
+
+
+# The enemy's step(), replay bot and threat map run on worker threads. A main-thread path that reads or changes the rules
 # first calls _api_join(): it finishes a running threat map at once (its result is kept) and answers false while the enemy
-# is thinking, so the caller skips the rules and draws from the last view instead. _exit_tree drains both tasks.
+# or bot is thinking, so the caller draws from the last view. _exit_tree drains both tasks.
 var _think_tid := -1
 var _threat_tid := -1
+
+
+func _join_think() -> void:
+	if _think_tid >= 0:
+		WorkerThreadPool.wait_for_task_completion(_think_tid)
+		_think_tid = -1
+	thinking = false
 
 
 # The rules only through battle_api.gd (the verifier's rule, Oct 26): the wrappers below are the API's; until each lands
@@ -1168,11 +1860,23 @@ func _stale(g: int) -> bool:
 	return retiring or g != _gen or not is_inside_tree()
 
 
+# issue 1519: the load's warm-up after an await: a newer build or a stop_build (leaving, main.gd _retire_battle) moved
+# _build_gen on, or the battle is out of the tree, or it is parked switched off in the tree while main.gd frees it in
+# slices behind the title (its awaits still wake there)
+func _left(build_gen: int) -> bool:
+	return build_gen != _build_gen or not is_inside_tree() or not can_process()
+
+
 # mark the battle retired before finished goes out: post-await work from it is rejected from here on
 func _retire() -> void:
 	retiring = true
+	_reset_battle_lens()
+	if _death_dof and cam != null:
+		cam.set_close_dof(false)
+	_deployment_api = null
 	_gen += 1
 	_click_q = {}
+	_threat_inputs.clear()
 
 
 func _finish(r: Dictionary) -> void:
@@ -1180,7 +1884,19 @@ func _finish(r: Dictionary) -> void:
 	finished.emit(r)
 
 
+# issue 1434: how long the last battle's _exit_tree took on the main thread, and whether it left a build part way
+static var last_exit_us := 0
+static var last_exit_mid_build := false
+static var last_exit_id := 0   # which battle the two above belong to (the bench ties them to the backdrop it clicked away from)
+
+
 func _exit_tree() -> void:
+	var t_exit := Time.get_ticks_usec()
+	_drop_staged_ship()
+	stage.stop()
+	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
+	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null)
+	_drop_preload(false)   # issue 1434: a build stopped part way hands its running loads and instances on, no wait
 	# exit synchronisation stays: drain both tasks, then clear the flags they own
 	retiring = true
 	_gen += 1
@@ -1188,12 +1904,11 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_threat_tid)
 		_threat_tid = -1
 	_threat_busy = false
-	if _think_tid >= 0:
-		WorkerThreadPool.wait_for_task_completion(_think_tid)
-		_think_tid = -1
-	thinking = false
+	_join_think()
 	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them
 	ShipView.clear_look_cache()
+	last_exit_us = Time.get_ticks_usec() - t_exit
+	last_exit_id = get_instance_id()
 
 
 # Reduce flashing and Screen shake (settings, and the battle menu): reach G4's fx live
@@ -1239,8 +1954,46 @@ func _error(m: String) -> void:
 	push_warning(m)
 
 
-func wait(ms: float) -> void:
-	await get_tree().create_timer(maxf(ms, 1.0) / 1000.0 * speed).timeout
+var _rules_halt_shown := false
+
+
+func _show_rules_halt() -> bool:
+	if api == null or api.phase != "halted" or thinking or _worker_owns_rules() or not is_instance_valid(hud):
+		return false
+	if not _rules_halt_shown:
+		_rules_halt_shown = true
+		var reason := "Rules error: " + str(api.halted)
+		_error(reason)
+		hud.add_log(reason, "s")
+		hud.show_menu("Battle stopped", [["Return to title", "halt_exit"], ["Copy a problem report", "report"]],
+			0, "The rules hit an error. This battle cannot continue.\n\n" + reason)
+	return true
+
+
+func wait(ms: float, skippable_cut := false) -> void:
+	var timer := get_tree().create_timer(maxf(ms, 1.0) / 1000.0 * speed)
+	if skippable_cut:
+		_shot_cut_timer = timer
+	await timer.timeout
+	if _shot_cut_timer == timer:
+		_shot_cut_timer = null
+
+
+# Leave room for hit pauses, kill slow-mo and a late death cut, even if FX stops stepping.
+const FX_WAIT_GRACE_S := 6.0
+
+
+func _await_fx(at: float, settled := Callable()) -> bool:
+	var effects = gfx
+	var gen := _gen
+	var deadline := Time.get_ticks_msec() + ceili((maxf(at - float(effects.now), 0.0) + FX_WAIT_GRACE_S) * 1000.0)
+	while not _stale(gen) and is_instance_valid(effects) and gfx == effects:
+		if float(effects.now) >= at and (not settled.is_valid() or bool(settled.call())):
+			return true
+		if Time.get_ticks_msec() >= deadline:
+			break
+		await get_tree().process_frame
+	return false
 
 
 # The round budget (presentation only, outcomes unchanged): past 5 s of a round's enemy time the rest of its turn speeds
@@ -1350,7 +2103,8 @@ func _play_batch(bt: Dictionary) -> void:
 					move_aim[str(e["unit"])] = {"target": str(e2["target"]), "slot": int(e2["weapon"]) if e2.get("weapon") != null else -1,
 						"wid": str(e2.get("weapon_id", "")), "n": maxi((e2.get("shots", []) as Array).size(), 1)}
 					break
-		await _play_event(e, bt["view"])
+		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
+		await _play_event(e, bt["view"], breaking_hit)
 		_tip_completed(e)
 		if e["t"] == "round" and not arrivals.is_empty():
 			await _arrive(arrivals)
@@ -1363,14 +2117,14 @@ func _play_batch(bt: Dictionary) -> void:
 		i += 1
 	if not arrivals.is_empty():
 		await _arrive(arrivals)
+	if not bot and not showcase and not _flag_hull_warned:
+		_flag_hull_warned = _flagship_hull_alarm(bt["view"])
 	if enemy:
 		tip_enemy_done = true
 		var ta := game_t
 		await wait(float(PACE["aiEnd"]))
 		pace_kind["aiEnd"] = float(pace_kind.get("aiEnd", 0.0)) + game_t - ta
-		if not cam_saved.is_empty():
-			cam.t = cam_saved["t"]
-			cam_saved = {}
+		_end_enemy_follow()
 		hud.set_chip("")
 		if skip:
 			plog.hurries += 1
@@ -1416,6 +2170,22 @@ func _command_ship(e: Dictionary) -> String:
 	return spare
 
 
+# Warn once per battle, when the presented flagship first survives below a quarter hull.
+func _flagship_hull_alarm(view: Dictionary) -> bool:
+	if api == null or not api.has_method("unit"):
+		return false
+	for u in view.get("units", []):
+		if u["side"] != "player" or u.get("dead", false):
+			continue
+		var raw = api.unit(str(u["id"]))
+		if raw is Dictionary and _jt(raw.get("pflag")):
+			var hp := float(u.get("hp", 0.0))
+			if hp > 0.0 and hp <= 0.25 * float(u.get("maxHp", 0.0)):
+				sfx.play("evt_hull_alarm")
+				return true
+	return false
+
+
 func _side(id) -> String:
 	return str(VU[id]["side"]) if VU.has(id) else "enemy"
 
@@ -1437,7 +2207,40 @@ func _voice_event(e: Dictionary) -> void:
 		recording_cue.emit("voice", l["text"])
 
 
-func _play_event(e: Dictionary, batch_view := {}) -> void:
+# C27 (issue 1911, Board pick Option A): one Nemesis opening hail. The story voice (rival_lines.json) owns it, so its lines
+# take the rules hail's place in the opening batch: "<Nemesis> commands this fleet", the story hail, the admiral's reply,
+# then the contact lines. The rules hail stays in B.log (the saved hashes hold) and is only kept off the screen. With no
+# story hail the rules hail still shows and the voice lines follow it. False when the opening batch has no Nemesis lines.
+func _merge_nemesis_opening(lines: Array) -> bool:
+	if lines.is_empty() or batches.is_empty():
+		return false
+	var evs: Array = batches[0].get("events", [])
+	var intro := -1
+	var hail := -1
+	for i in evs.size():
+		var e = evs[i]
+		if e is Dictionary and e.get("t") == "log":
+			if e.get("nem") == "intro" and intro < 0:
+				intro = i
+			elif e.get("nem") == "hail" and hail < 0:
+				hail = i
+	if intro < 0 and hail < 0:
+		return false
+	var story_hail := lines.any(func(l): return str(l.get("moment", "")) == "nem_hail")
+	var at := intro + 1
+	if hail >= 0:
+		if story_hail:
+			evs.remove_at(hail)
+			at = hail
+		else:
+			at = hail + 1
+	for l in lines:
+		evs.insert(at, {"t": "log", "text": str(l["text"]), "kind": str(l["kind"]), "voice": true})
+		at += 1
+	return true
+
+
+func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void:
 	_voice_event(e)
 	match e["t"]:
 		"adaptation":
@@ -1458,10 +2261,12 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 				await wait(float(PACE["banner"]) + 140.0)
 		"regen_unlock":
 			if disp.has(e["unit"]):
-				disp[e["unit"]]["regenLock"] = false
+				_show_regen_lock(e["unit"], false)
 				regen_unlocks[e["unit"]] = int(regen_unlocks.get(e["unit"], 0)) + 1
 		"log":
 			hud.add_log(str(e.get("text", "")), str(e.get("kind", "")) if e.get("kind") != null else "")
+			if e.get("voice", false):
+				recording_cue.emit("voice", str(e.get("text", "")))   # a story opening line merged into the opening batch (C27)
 		"float":
 			# rules.gd flt(): the boon and lineage callout over a ship (issue #305)
 			var dyv = e.get("dy")
@@ -1486,15 +2291,22 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 		"stance":
 			_float(e["unit"], "Wings: %s" % str(e["stance"]), Color("#9fd4ff"), -24)
 		"blink":
-			var sv = views.get(e["unit"])
+			var id := str(e["unit"])
+			var sv: ShipView = views.get(id)
 			if sv != null:
-				var c: Color = FLOOK.engine(str(VU.get(e["unit"], {}).get("fac", "ithar")))
-				_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
+				var dst: Vector3 = board.hex_world(int(e["to"]["q"]), int(e["to"]["r"]))
 				sfx.play("phase", {"pos": sv.visual_position()})
-				await wait(250.0)
-				sv.position = board.hex_world(int(e["to"]["q"]), int(e["to"]["r"]))
-				_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
-				await wait(250.0)
+				var at: float = gfx.fold(id, speed, func blink_snap() -> void: sv.position = dst) if gfx != null else -1.0
+				if at >= 0.0:
+					await _await_fx(at)
+				else:
+					var c := FLOOK.engine(str(VU.get(id, {}).get("fac", "ithar")))
+					_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
+					await wait(250.0)
+					if is_instance_valid(sv):
+						sv.position = dst
+						_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
+					await wait(250.0)
 		"side":
 			if e["side"] == "player":
 				hud.set_chip("")
@@ -1509,11 +2321,7 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 					for sv in views.values():
 						sv.set_selected(false)
 					views[e["unit"]].set_selected(true, Color(0.79, 0.64, 1.0))
-					# follow activations (the browser's G.follow): ease the camera toward the acting enemy, back after
-					if follow and not bot:
-						if cam_saved.is_empty():
-							cam_saved = {"t": cam.t, "r": cam.r}
-						cam.t = cam.t.lerp(_pos(e["unit"]), 0.6)
+					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
 		"move":
 			await _play_move(e["unit"], e["path"], false)
@@ -1530,22 +2338,20 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 			_apply_hit(e)
 			music_hits += 1
 			if e.get("target") != null:
-				_impact(e["target"], e, Color(1, 0.6, 0.3))
+				_standalone_hit_impact(e, breaking_hit)
 				if e.get("float", true):   # issue 1481: counter-fire, ram shockwave and reactor hits already float their boon number
 					_float_hit(e["target"], float(e["shield"]), float(e["hull"]), e["crit"])
 			await wait(160.0)
 		"shield_down":
-			var d: Dictionary = disp.get(e["unit"], {})
-			if d.get("sh") is Array:
-				for qi in range((d["sh"] as Array).size()):
-					d["sh"][qi] = 0   # R246: an empty pool drops every side at once (issue 1481)
+			_display_shields_down(str(e["unit"]))
 			_float(e["unit"], "Shields down", Color("#9fe2ff"), -40)
-			sfx.shield(_pos(e["unit"]), true)
+			sfx.shield(_pos(e["unit"]), true, str(VU.get(e["unit"], {}).get("fac", "")))
 			# issue 1239 (F2.5): a shield that drops with no volley to carry it (a storm, a special) still plays its failure
 			if gfx != null and gfx.has_method("shield_break"):
 				gfx.shield_break(str(e["unit"]), int(e["quad"]))
 		"section_down":
 			var sec := str(e["section"])
+			_plate_section_down(str(e["unit"]), sec)
 			_log("%s: %s destroyed. %s" % [_name(e["unit"]), SEC_NAME.get(sec, sec), "Forward weapons silenced." if sec == "prow" else "Flank guns and shield generator gone." if sec == "mid" else "Engines crippled."], "e" if _side(e["unit"]) == "player" else "p")
 		"system":
 			_log("%s: %s." % [_name(e["unit"]), str(e["text"])], "e" if _side(e["unit"]) == "player" else "p")
@@ -1564,31 +2370,36 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 			await wait(120.0)
 		"ability":
 			var ab := str(e["ab"])
+			var id := str(e["unit"])
 			var A = TBL.get("ABILITIES", {}).get(ab, {})
 			if ab != "launch":
-				_log("%s: %s." % [_name(e["unit"]), str(A.get("n", ab))], _who(e["unit"]))
-			var c: Color = FLOOK.engine(str(VU.get(e["unit"], {}).get("fac", "hegemony")))
-			if gfx != null and gfx.has_method("ability"):
-				gfx.ability(str(e["unit"]), ab)
-			else:
-				_flash(_pos(e["unit"]) + Vector3(0, 2, 0), 18.0, c, 0.5)
-			if ab == "phase":   # issue 1649: Fold skip leaves a violet after-image where the ship stood (Eclipse violet, never green)
-				_flash(_pos(e["unit"]) + Vector3(0, 2, 0), 22.0, Color("#ddc4ff"), 0.9)
-				sfx.play("phase", {"pos": _pos(e["unit"])})
-			if ab == "blink" and e.get("hex") != null:
-				sfx.play("phase", {"pos": _pos(e["unit"])})
-				var sv = views.get(e["unit"])
-				if sv != null:
-					sv.position = board.hex_world(e["hex"]["q"], e["hex"]["r"])
-					_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
+				_log("%s: %s." % [_name(id), str(A.get("n", ab))], _who(id))
+			if ab == "blink":
+				# Rules emit the authoritative blink event next, for player and AI alike.
+				return
+			if ab == "phase":
+				sfx.play("phase", {"pos": _pos(id)})
+				var at: float = gfx.fold(id, speed) if gfx != null else -1.0
+				if at >= 0.0:
+					await _await_fx(at)
+					return
+				_flash(_pos(id) + Vector3(0, 2, 0), 22.0, Color("#ddc4ff"), 0.9)
 			elif ab == "nova" and e.get("hex") != null:
-				sfx.play("charge", {"pos": _pos(e["unit"])})
-				await wait(500.0)
+				sfx.play("charge", {"pos": _pos(id)})
 				var p: Vector3 = board.hex_world(e["hex"]["q"], e["hex"]["r"], 2.0)
-				fx.bolt(_pos(e["unit"]) + Vector3(0, 2, 0), p, Color(1, 0.8, 0.5), 0.35 * speed, 0.0, 3.0)
-				await wait(350.0)
-				_flash(p, 60.0, Color(1, 0.7, 0.4), 0.8)
+				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
+				if at >= 0.0:
+					if not await _await_fx(at):
+						return
+				else:
+					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, Color(1, 0.8, 0.5), 0.5)
+					await wait(850.0)
+					_flash(p, 60.0, Color(1, 0.7, 0.4), 0.8)
 				sfx.boom(1.0, p)
+			elif gfx != null:
+				gfx.ability(id, ab)
+			else:
+				_flash(_pos(id) + Vector3(0, 2, 0), 18.0, FLOOK.engine(str(VU.get(id, {}).get("fac", "hegemony"))), 0.5)
 			await wait(300.0)
 		"order":
 			var O = TBL.get("ORDERS", {}).get(str(e["order"]), {})
@@ -1599,7 +2410,7 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 			await wait(200.0)
 		"ram":
 			await _play_move(e["unit"], e["path"], true)
-			sfx.boom(0.8, _pos(e["target"]))
+			sfx.play("evt_ram_impact", {"pos": _pos(e["target"]), "gain": 0.8})
 			# issue 1524 (fx/API.md 11): the approved ram look: the crumple on the target's struck section, a smaller one on
 			# the rammer's bow, the biggest shove and the zoom punch. The generic pop stays only when the fx layer drew nothing.
 			var rammed := false
@@ -1620,7 +2431,6 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 				d2["hp"] = float(d2["hp"]) - float(e["recoil"])
 			await wait(500.0)
 		"board":
-			sfx.play("board_grapple", {"pos": _pos(e["target"]), "variant": str(VU.get(e["unit"], {}).get("fac", ""))})
 			var res := str(e["result"])
 			var who := _who(e["unit"])
 			if res == "capture":
@@ -1640,9 +2450,11 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 			var bsv = views.get(e["unit"])
 			var btv = views.get(e["target"])
 			if bsv != null and btv != null and not bsv.dead and not reduce_motion:
-				bsv.elev_target = clampf(float(btv.hull_lift) - float(bsv.hull_lift), -4.0, 4.0)
+				bsv.elev_target = clampf(float(btv.hull_lift) + float(btv.band_y) - float(bsv.hull_lift) - float(bsv.band_y), -9.0, 9.0)
 				if absf(float(bsv.elev_target)) > 0.2:
 					await wait(450.0)
+			# the grapple sounds on the breach's frame, after any height trim (issue 1582: hulls now sit at their bands)
+			sfx.play("board_grapple", {"pos": _pos(e["target"]), "variant": str(VU.get(e["unit"], {}).get("fac", ""))})
 			if gfx != null and gfx.has_method("board"):
 				boarded = float(gfx.board(str(e["unit"]), str(e["target"]), res, speed))
 			if boarded <= 0.0:
@@ -1659,6 +2471,8 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
 			var C = _command(str(e["id"]))
+			if e["side"] == "player":
+				sfx.play("ui_command_issue")
 			_log("%s: %s!" % [_name(e["unit"]), str(C.get("n", e["id"]))], "e" if e["side"] == "enemy" else "p")
 			hud.banner(str(C.get("n", e["id"])), Color("#ff8a6a") if e["side"] == "enemy" else Color("#ff8a3a"))
 			# issue 1524 (fx/API.md 11): the flagship's command pulse under the banner
@@ -1675,22 +2489,34 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 				gfx.anchor_wreck(str(e["unit"]), board.hex_world(int(e["q"]), int(e["r"])), board.HS * WRECK_LEASH_K)
 			_log("The wreck of %s breaks into tumbling wreckage, blocking movement and line of fire." % _name(e["unit"]), "x")
 		"death":
-			await _play_death(e)
+			await _play_death(e, batch_view)
 			if wrecked.has(e["unit"]):
 				_lay_wreck(e["unit"])
 		"fled":
-			var sv = views.get(e["unit"])
-			if gfx != null and gfx.has_method("jump_out"):
-				gfx.jump_out(str(e["unit"]))
-				if sv != null:
+			var id := str(e["unit"])
+			var sv: ShipView = views.get(id)
+			var at: float = gfx.jump_out(id, speed) if gfx != null else -1.0
+			if sv != null:
+				if at >= 0.0:
 					sv.dead = true
 					if sv.marker != null:
 						sv.marker.visible = false
 					sv.ring.visible = false
-			elif sv != null:
-				sv.flee()
-			_log("%s leaves the battle." % _name(e["unit"]), "e" if _side(e["unit"]) == "player" else "s")
-			await wait(300.0)
+				else:
+					sv.flee()
+					# The fallback flies longer than the event hold. Park it when it hides, not when the hold ends.
+					var park := _park_dead_view.bind(sv)
+					if not sv.visible:
+						_park_dead_view(sv)
+					elif not sv.visibility_changed.is_connected(park):
+						sv.visibility_changed.connect(park, CONNECT_ONE_SHOT)
+				_retire_dead_plate(id, sv)
+			_log("%s leaves the battle." % _name(id), "e" if _side(id) == "player" else "s")
+			if at >= 0.0:
+				if await _await_fx(at) and is_instance_valid(sv) and views.get(id) == sv and sv.dead:
+					_park_dead_view(sv)
+			else:
+				await wait(300.0)
 		"end":
 			pass
 		_:
@@ -1706,22 +2532,31 @@ func _play_event(e: Dictionary, batch_view := {}) -> void:
 
 
 const WRECK_LEASH_K := 0.8      # issue 1236: a blocking wreck's pieces rest within this share of the hex radius
-const WRECK_CHECK_S := 4.0      # seconds after a wreck's death plays: no pieces on the board by then lays the burnt hulk
+const WRECK_CHECK_S := 4.0      # effect seconds before the board checks a new wreck for missing pieces
 
 
 # issue 1236: the board marks a wreck's hex, and lays the burnt hulk there if the death left nothing to see
 func _lay_wreck(unit) -> void:
 	var at: Vector2i = wrecked[unit]
 	var id := str(unit)
-	var fx_pieces: bool = gfx != null and gfx.has_method("wreck_pieces")
+	var effects = gfx
+	var first: bool = not board.wrecks.has(id)
 	board.add_wreck(id, at.x, at.y)
-	if not fx_pieces:
+	if not is_instance_valid(effects) or not effects.has_method("wreck_settled"):
 		return   # no effects: the ship view keeps its own darkened hull in place (ShipView.die)
-	var gen: int = board.built
-	get_tree().create_timer(WRECK_CHECK_S).timeout.connect(func() -> void:
-		if not is_instance_valid(board) or board.built != gen or board.wrecks.get(id, "") != board.key(at.x, at.y): return
-		if gfx == null or int(gfx.wreck_pieces(id)) > 0: return
-		board.add_wreck(id, at.x, at.y, true))
+	var built: int = board.built
+	var ship = effects.ship(id)
+	# the dead ship's own faction from its live view (the board's build-time view misses reinforcements: Artoo on PR 1772)
+	var sv = views.get(unit)
+	var fac: String = str(sv.fac) if sv != null and is_instance_valid(sv) else ""
+	# A recheck of an established wreck can run immediately if its death has already settled.
+	var check_at: float = float(effects.now) + (WRECK_CHECK_S if first or not effects.wreck_settled(id) else 0.0)
+	if not await _await_fx(check_at, effects.wreck_settled.bind(id)):
+		return
+	if not is_instance_valid(board) or board.built != built or not wrecked.has(unit) or wrecked[unit] != at:
+		return
+	if board.wrecks.get(id, "") == board.key(at.x, at.y) and effects.ship(id) == ship and int(effects.wreck_pieces(id)) == 0:
+		board.add_wreck(id, at.x, at.y, true, fac)
 
 
 func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
@@ -1740,7 +2575,11 @@ func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
 		gfx.clear_wreck(id)
 		gfx.remove_ship(id)
 	wrecked.erase(id)
+	sv.remove_meta("plate_off")
 	sv.revive()
+	if sv.has_meta("death_view_parked"):
+		sv.remove_meta("death_view_parked")
+		sv.set_process(true)
 	var yaw := ShipView.yaw_of(ru["facing"]) if ru.has("facing") else sv.cur_yaw
 	sv.snap_to(board.hex_world(int(e["q"]), int(e["r"])), yaw)
 	if not ru.is_empty():
@@ -1749,18 +2588,23 @@ func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
 		# the rest of the turn (including any tidal tick) has not happened in playback yet.
 		var frac := float(TBL["LEGION_HP"])
 		var hp := maxf(1.0, JSM.jsround(float(ru["maxHp"]) * frac))
-		var sh: Array = disp.get(id, {}).get("sh", prior.get("sh", ru["sh"]))
-		disp[id] = {"hp": hp, "sh": sh.duplicate()}
+		var d: Dictionary = disp.get(id, _display_snapshot(prior if not prior.is_empty() else ru)).duplicate()
+		d["hp"] = hp
+		disp[id] = d
+		var sec := {}
+		if ru.get("sec") is Dictionary:
+			for key in ru["sec"]:
+				var cap := float(ru["sec"][key]["max"])
+				sec[key] = {"hp": maxf(1.0, JSM.jsround(cap * frac)), "max": cap, "broken": false}
+		if _plate_state.has(id):
+			var risen := ru.duplicate()
+			risen["sec"] = sec if not sec.is_empty() else null
+			_plate_state[id]["sections"] = ShipSections.read(risen)
+			_plate_state[id]["generator_lost"] = false
 		if gfx != null and gfx.has_method("sync_ship"):
-			var sec := {}
-			if ru.get("sec") is Dictionary:
-				for key in ru["sec"]:
-					var cap := float(ru["sec"][key]["max"])
-					sec[key] = {"hp": maxf(1.0, JSM.jsround(cap * frac)), "max": cap, "broken": false}
-			gfx.sync_ship(id, {"hp": hp, "maxHp": ru["maxHp"], "sec": sec, "sh": sh, "burning": false})
-	# issue 1460: the revival flash is the faction's own colour from fx/faction_looks.json (Eclipse is all violet, R372),
-	# not the old lime green
-	_flash(sv.visual_position() + Vector3(0, 2, 0), 16.0, FLOOK.engine(str(ru.get("fac", "deathless"))), 0.8)
+			gfx.sync_ship(id, {"hp": hp, "maxHp": ru["maxHp"], "sec": sec, "sh": d["sh"], "burning": false})
+	if gfx == null or gfx.rift_in(id, speed, 0.0, true) < 0.0:
+		_flash(sv.visual_position() + Vector3(0, 2, 0), 16.0, FLOOK.engine(str(ru.get("fac", "deathless"))), 0.8)
 
 
 # the battle log: the rules' own log lines (G1 log events, word for word as the game); the scene's own lines are kept
@@ -1806,6 +2650,7 @@ func _play_move(id, path: Array, charge: bool) -> void:
 			var ov := float(st.get("over", 0)) if st.get("over") != null else 0.0
 			alts.append({"s": s, "y": (9.0 if ov > 0 else -7.5) if ov != 0.0 else 0.0})
 		la = a
+	var turns_only := keys.size() == 1
 	if float(keys[-1]["s"]) < s:
 		keys.append({"s": s, "pos": keys[-1]["pos"]})
 	var t_move := game_t
@@ -1823,7 +2668,10 @@ func _play_move(id, path: Array, charge: bool) -> void:
 	var per := lerpf(MOVE_HEX[0], MOVE_HEX[1], sk) * fk * (MOVE_SQUAD if bool(u.get("squadron", false)) else 1.0)
 	if cin:
 		per *= _escort_k(sk, MOVE_ESCORT_PACE)
-	var gsteps: Array = _glide_steps(sv, path, sk) if cin else []
+	var has_ship_sound := size > 0.3
+	# Use the same slide and back-off classification for sound even when the ship does not play the glide.
+	var gsteps: Array = _glide_steps(sv, path, sk) if cin or (has_ship_sound and not turns_only) else []
+	var jets_only := not gsteps.is_empty() and bool((gsteps[-1] as Dictionary).get("thrusters", false))
 	var mv_s := s
 	if cin:
 		mv_s = 0.0
@@ -1842,7 +2690,6 @@ func _play_move(id, path: Array, charge: bool) -> void:
 		# the glide sets its own length from its physics at this pace (cruise MOVE_CRUISE of the hex time; ramps, corners
 		# and spins add to it), capped
 		# issue 521: a move flown only on thrusters (a one-hex slide, a straight back-off) is slower and gentler than a burn
-		var jets_only: bool = not gsteps.is_empty() and bool((gsteps[-1] as Dictionary).get("thrusters", false))
 		# issue 1581: the glide is told which moves are flown on thrusters (the drive stays cold) and which nose first (it
 		# rests at each corner to turn); NF_POINT and NF_TRAIL, which overlapped the turns with the burn, are gone
 		var gopts := {"mass": sk, "cap": MOVE_CAP / 1000.0 * mv_speed, "thrusters": jets_only,
@@ -1857,8 +2704,13 @@ func _play_move(id, path: Array, charge: bool) -> void:
 		for st in path:
 			n_rot += 1 if _jt(st.get("rot")) else 0
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
-	if size > 0.3:
-		sfx.play("engine", {"pos": sv.visual_position(), "gain": minf(1.0, 0.55 + size * 0.6)})
+	if has_ship_sound:
+		# A slide or a turn in place uses the maneuvering jets, not a sustained drive burn.
+		if jets_only or turns_only:
+			sfx.play("puff", {"pos": sv.visual_position()})
+		else:
+			sfx.play("engine", {"pos": sv.visual_position(), "gain": minf(1.0, 0.55 + size * 0.6),
+				"duration": dur, "tag": "engine_%s" % str(id)})
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
 	# while it brakes, so the opening volley leaves on the beat the hull stops (the fire still follows the move: RULEBOOK
@@ -1892,7 +2744,7 @@ func _play_move(id, path: Array, charge: bool) -> void:
 			# G4 fx engine level: idle, 2 full burn)
 			# issue 1581: a cold drive (a slide, a back-off, braking) is fed below fx_ship's trail threshold, so no bright
 			# core or exhaust ribbon is laid while the thrusters do the work
-			gfx.set_engine(str(id), (ENGINE_COLD if bool(sv.drive_cold) else _drive_level(float(sv.thrust))) if cin else clampf(1.0 + float(sv.thrust), 0.5, 2.2))
+			gfx.set_engine(str(id), (ENGINE_COLD if bool(sv.drive_cold) else _drive_level(float(sv.thrust)) * float(sv.drive_swell())) if cin else clampf(1.0 + float(sv.thrust), 0.5, 2.2))
 		if args.has("speed-trace"):   # the hull's speed (hexes a second), spin (degrees a second), drive and jets
 			print("[speed] %s %.3f %.2f %.0f %.2f retro %.2f side %.2f aft %.2f turn %.2f" % [str(id), game_t - t_move, sv._vel.length() / board.HW, rad_to_deg(sv._yaw_v), float(sv.thrust), sv.jet_retro, sv.jet_side, sv.jet_aft, sv.jet_turn])
 		if move_frames != "":
@@ -1901,6 +2753,7 @@ func _play_move(id, path: Array, charge: bool) -> void:
 			await get_tree().process_frame
 	if not is_instance_valid(sv):
 		return   # a new battle owns the board and the counters now
+	sfx.stop_tag("engine_%s" % str(id), false)
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
 	burns_live -= 1
@@ -2182,72 +3035,142 @@ func _wfam(u: Dictionary, w: Dictionary) -> String:
 	return {"voidsworn": "las", "hegemony": "plasma", "corsair": "tracer", "chorus": "spine", "ithar": "needle", "deathless": "rail"}.get(faction, "shell")
 
 
-# fx3d.js cineWants and cineFrame: a side-on shot of the big moments (lances, torpedoes and novas on bosses or a nearly
-# dead target, capital volleys on them, kills of bigger ships), letterboxed, back to the board after
+# Keep the existing cut-in eligibility and skip rules. The moment picks the camera pose separately.
 func _cine_wants(kind: String, a_id, t_id) -> bool:
 	if cine == "off" or bot or (shots_dir != "" and not args.has("torp-cine")):   # --torp-cine: captures keep the cut-in (issue 1379)
+		return false
+	if (brisk_camera or _skipped_camera_kinds.has(kind)) and _routine_shot_camera(kind, a_id, t_id):
 		return false
 	if cine == "all":
 		return true
 	var a: Dictionary = VU.get(a_id, {})
 	var t: Dictionary = VU.get(t_id, {})
-	var big: bool = bool(a.get("flagship", false)) or bool(t.get("flagship", false))
-	var low: bool = not t.is_empty() and float(disp.get(t_id, {}).get("hp", t.get("hp", 1))) <= float(t.get("maxHp", 1)) * 0.35
+	var big := _flagship_camera(a_id, t_id)
 	match kind:
 		"kill":
 			return not t.is_empty() and not t.get("squadron", false) and (float(t.get("size", 0)) >= 0.6 or big)
 		"lance", "torp", "nova":
 			return true
 		"volley":
-			return float(a.get("size", 0)) >= 0.7 and (big or low)
+			return (big and float(a.get("size", 0)) >= 0.7) or _capital_volley_at_low_hull(a_id, t_id)
 	return false
 
 
-func _cine_frame(a_id, t_id) -> void:
-	var pa := _pos(a_id)
-	var pt := _pos(t_id)
-	var mid := (pa + pt) * 0.5
-	var dist := Vector2(pt.x - pa.x, pt.z - pa.z).length()
-	# Godot camera azimuth: side-on to the line of fire, the side nearer the current view
-	var base := atan2(-(pt.z - pa.z), pt.x - pa.x)
-	var al := base + PI / 2.0
-	var al2 := base - PI / 2.0
-	var cur: float = cam.a
-	al = cur + angle_difference(cur, al)
-	al2 = cur + angle_difference(cur, al2)
+func _flagship_camera(a_id, t_id) -> bool:
+	return bool(VU.get(a_id, {}).get("flagship", false)) or bool(VU.get(t_id, {}).get("flagship", false))
+
+
+func _capital_volley_at_low_hull(a_id, t_id) -> bool:
+	var t: Dictionary = VU.get(t_id, {})
+	return float(VU.get(a_id, {}).get("size", 0)) >= 0.7 and not t.is_empty() \
+		and float(disp.get(t_id, {}).get("hp", t.get("hp", 1))) <= float(t.get("maxHp", 1)) * 0.35
+
+
+func _routine_shot_camera(kind: String, a_id, t_id) -> bool:
+	return kind in ["lance", "torp", "volley"] and not _flagship_camera(a_id, t_id) \
+		and (kind != "volley" or not _capital_volley_at_low_hull(a_id, t_id))
+
+
+func _follow_enemy_activation(id) -> void:
+	var routine := not _flagship_camera(null, id)
+	if not follow or bot:
+		return
+	if routine and _skipped_camera_kinds.has("follow"):
+		_end_enemy_follow()
+		return
+	if cam_saved.is_empty():
+		cam_saved = {"t": cam.t, "r": cam.r}
+	cam.t = cam.t.lerp(_pos(id), 0.6)
+	_routine_follow = routine
+
+
+func _end_enemy_follow() -> void:
+	if not cam_saved.is_empty():
+		cam.t = cam_saved["t"]
+		cam_saved = {}
+	_routine_follow = false
+
+
+func _skip_current_camera_kind() -> void:
+	var kind := _routine_shot_cut
+	if kind != "":
+		_cine_release()
+		if _shot_cut_timer != null:
+			_shot_cut_timer.time_left = 0.0
+	elif cine_saved.is_empty() and _routine_follow:
+		kind = "follow"
+		_end_enemy_follow()
+	else:
+		return
+	_skipped_camera_kinds[kind] = true
+	hud.toast("%s skipped for this battle." % ROUTINE_CAMERA_NAMES[kind])
+
+
+func _cine_frame(a_id, t_id, kind := "volley") -> void:
+	var attacker = views.get(a_id)
+	var victim = views.get(t_id)
+	var source_len: float = attacker.L if is_instance_valid(attacker) else 6.0
+	var target_len: float = victim.L if is_instance_valid(victim) else 6.0
+	_cine_enter(cam.shot_cut(kind, _pos(a_id), _pos(t_id), source_len, target_len, reduce_motion))
+
+
+func _cine_enter(pose: Dictionary, hold := false) -> void:
 	if cine_saved.is_empty():
-		cine_saved = {"a": cam.a, "b": cam.b, "r": cam.r, "t": cam.t}
-	cam.a = al if absf(al - cur) < absf(al2 - cur) else al2
-	cam.b = 1.02
-	cam.r = clampf(dist * 1.25 + 34.0, 60.0, 200.0)
-	cam.t = mid
+		cine_saved = cam.cut_pose()
+	cam.enter_cut(pose, hold)
 	hud.letterbox(true)
 
 
 func _cine_release() -> void:
+	if _death_dof and cam != null:
+		cam.set_close_dof(false)
 	if cine_saved.is_empty():
 		return
-	cam.a = cine_saved["a"]
-	cam.b = cine_saved["b"]
-	cam.r = cine_saved["r"]
-	cam.t = cine_saved["t"]
+	_routine_shot_cut = ""
+	cam.return_from_cut(cine_saved)
 	cine_saved = {}
+	var victim: ShipView = views.get(_cut_plate_target)
+	if is_instance_valid(victim) and victim.dead:
+		_retire_dead_plate(_cut_plate_target, victim)
+	_cut_plate_attacker = ""
+	_cut_plate_target = ""
 	hud.letterbox(false)
 	recording_cue.emit("cut_end", "")
 
 
+func _step_cut_overlays(dt: float) -> void:
+	var board_view := cine_saved.is_empty()
+	var alpha := move_toward(_cut_overlay_alpha, 1.0 if board_view else 0.0, dt / (0.60 if board_view else 0.16))
+	if alpha == 1.0 and _cut_overlay_alpha == 1.0:
+		return
+	_cut_overlay_alpha = alpha
+	if is_instance_valid(board):
+		board.set_cut_overlay_alpha(alpha)
+	# Ordinary cut-ins still fade the plate layer. During a kill it draws only the two participants.
+	if is_instance_valid(hud) and is_instance_valid(hud.plates_root):
+		hud.plates_root.modulate.a = 1.0 if not board_view and not _cut_plate_target.is_empty() else alpha
+	for sv in views.values():
+		if is_instance_valid(sv):
+			sv.set_cut_overlay_alpha(alpha)
+
+
 func _play_fire(e: Dictionary, grp: Array) -> void:
+	var gen := _gen
 	var a_id = e["unit"]
 	var t_id = e["target"]
 	var ckind := "lance" if str(e["kind"]) == "lance" else "torp" if str(e["kind"]) == "torp" else "volley"
 	var cined := _cine_wants(ckind, a_id, t_id)
 	if cined:
-		_cine_frame(a_id, t_id)
+		_cine_frame(a_id, t_id, ckind)
+		_routine_shot_cut = ckind if _routine_shot_camera(ckind, a_id, t_id) else ""
 		recording_cue.emit("cut_start", "%s: %s to %s" % [ckind, _name(a_id), _name(t_id)])
-		await wait(320.0)
+		await wait(320.0, _routine_shot_cut != "")
+		if _stale(gen):
+			return
 	var u: Dictionary = VU.get(a_id, {})
 	var fac := str(u.get("fac", "hegemony"))
 	var fam := _wfam(u, e)
+	var wid := str(e.get("weapon_id", ""))   # issue 1752: the weapon's own recorded sound (a faction.weapon_id cue variant)
 	var shots: Array = e["shots"]
 	var n := shots.size()
 	var from := _pos(a_id) + Vector3(0, 1.6, 0)
@@ -2270,19 +3193,30 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	var L: float = tsv.L if tsv != null else 10.0
 	var shield_col: Color = FLOOK.shield(str(VU.get(t_id, {}).get("fac", "hegemony")))
 	var total := 0.0
+	var fx_start := -1.0
 	var hi := 0
 	# the browser's own length for this volley (fx3d.js timing), the cap for a paced wait
 	var btot := (0.32 + n * 0.25 + 0.15) if fam in ["lance", "ion"] else ((0.32 + n * 0.12 + 0.84) if fam == "torp" else (n * 0.07 + 0.49))
 	# issue 1211: what each landing hit does: its number, and the shield break with
 	# "Shields down" on the hit that empties the shield (the last hit the shield absorbed), not after the volley
 	var land := {"t_id": str(t_id), "numbers": true, "sh": 0.0, "hull": 0.0, "crit": false, "break_k": shield_break_hit(hits),
-		"downs": [], "tsv": tsv, "L": L, "shield_col": shield_col, "left": hits.size(), "ended": false,
-		"regen_unlocks": int(regen_unlocks.get(t_id, 0))}
+		"downs": [], "section_downs": {}, "tsv": tsv, "L": L, "shield_col": shield_col, "left": hits.size(), "ended": false,
+		"regen_unlocks": int(regen_unlocks.get(t_id, 0)), "display": disp.get(t_id)}
 	land["break_k"] = section_break_hit(grp, int(land["break_k"]))
+	var hit_index := -1
 	for g in grp:
-		if g["t"] == "shield_down":
+		if g["t"] == "hit":
+			hit_index += 1
+		elif g["t"] == "shield_down":
 			land["downs"].append(g)
+		elif g["t"] == "section_down":
+			# The rules emit the section loss after the hit that caused it.
+			var losses: Array = land["section_downs"].get(hit_index, [])
+			losses.append(g)
+			land["section_downs"][hit_index] = losses
 	_aim_on(a_id, t_id, land)
+	for g in land["section_downs"].get(-1, []):
+		_plate_section_down(str(g["unit"]), str(g["section"]))
 	if args.has("torp-shots") and fam == "torp":   # issue 1379 capture: the flight and the hit, close on the pair
 		var tag := "r%s_%s" % [str(V.get("round", 1)), str(a_id)]
 		print("TORP_FIRE %s weapon=%s shots=%d pd=%d" % [tag, str(e.get("kind", "")), (e.get("shots", []) as Array).size(), int(e.get("pd", 0))])
@@ -2306,10 +3240,12 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 					var at := 0.5 + fi * 0.2
 					_at_fx(at, func() -> void: _snap("tp_%s_%02d" % [tag, fi]))
 	if gfx != null and gfx.has_method("volley"):
+		fx_start = float(gfx.now)
 		var hl: Array = []
 		for h in hits:
-			hl.append({"shield": h["shield"], "hull": h["hull"], "section": h.get("section", ""), "crit": h["crit"]})
-		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)),
+			hl.append({"shield": h["shield"], "hull": h["hull"], "section": h.get("section", ""), "crit": h["crit"],
+				"shieldFraction": h.get("shieldFraction", -1.0)})
+		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
 		land["pts"] = r.get("hit_pts", [])   # issue 1239: each hit's shield point, so the failure aims at the breaking shot
 		# issue 1211: lance and torpedo cues on the effect's own fire times, on the effect clock (they played at 0 before)
@@ -2320,16 +3256,18 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			shot_at[str(a_id)] = float(gfx.now) + fire0   # issue 1581: the first muzzle of this volley, on the effect clock
 		if fam in ["lance", "ion"]:
 			if str(e.get("weapon_id", "")) == "nlance" and not fires.is_empty():
-				sfx.lance(false, fac, from, -1.0, _at_fx, fires)
+				sfx.lance(false, fac, from, -1.0, _at_fx, fires, wid)
 			elif str(e.get("weapon_id", "")) != "nlance":
-				sfx.lance(fam == "ion", fac, from, fire0, _at_fx)
+				sfx.lance(fam == "ion", fac, from, fire0, _at_fx, [], wid)
 		elif fam == "torp":
-			sfx.torp(fac, from, fire0, _at_fx)
+			sfx.torp(fac, from, fire0, _at_fx, wid)
 		else:
 			# issue 506: one gun cue per shot, on the fire times the fx layer used for its muzzle effects
 			var style = null if fam == "sq" else fam if fam in ["spine", "glob", "plasma", "las", "tracer", "needle", "rail"] else "shell"
+			if wid == "gauss" and fire0 >= 0.0:
+				sfx.gauss_charge(from, fire0, _at_fx)   # issue 1752: once per volley, ending on the first shot
 			for i in mini(fires.size(), n):
-				sfx.gun(str(e["kind"]), fam == "sq", style, from, float(fires[i]))
+				sfx.gun(str(e["kind"]), fam == "sq", style, from, float(fires[i]), fac, wid)
 		var imp: Array = r.get("impacts", [])
 		var tfac := str(VU.get(t_id, {}).get("fac", ""))
 		# issue 1211: the fx gives one arrival per SHOT (misses too); each hit lands on its own shot's arrival, on the
@@ -2342,12 +3280,12 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			_at_fx(at, func() -> void:
 				_land_hit(t_id, h, kk, land)
 				if float(h["shield"]) > 0 and float(h["hull"]) <= 0:
-					sfx.shield(_pos(t_id))
+					sfx.shield(_pos(t_id), false, tfac)
 				else:
-					sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx))
+					sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx, fac))
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
-		sfx.lance(fam == "ion", fac, from)
+		sfx.lance(fam == "ion", fac, from, -1.0, Callable(), [], wid)
 		total = 0.32 + n * 0.25 + 0.15
 		for i in n:
 			var dl := (0.32 + i * 0.25) * sp
@@ -2355,16 +3293,16 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var end := to if hit else to + (to - from).normalized() * 30.0 + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
 			fx.beam(from, end, col, 0.22 * sp, dl, 1.0 if fam == "lance" else 1.3)
 			if hit and hi < hits.size():
-				_schedule_impact(t_id, hits[hi], dl + 0.05 * sp, L, shield_col, fam, hi, land)
+				_schedule_impact(t_id, hits[hi], dl + 0.05 * sp, L, shield_col, fam, hi, land, fac)
 				hi += 1
 	elif fam == "torp":
-		sfx.torp(fac, from)
+		sfx.torp(fac, from, -1.0, Callable(), wid)
 		total = 0.32 + n * 0.12 + 0.84
 		for i in n:
 			var dl := (0.32 + i * 0.12) * sp
 			fx.bolt(from, to, col, 0.8 * sp, dl, 2.2, not shots[i])
 			if shots[i] and hi < hits.size():
-				_schedule_impact(t_id, hits[hi], dl + 0.8 * sp, L, shield_col, fam, hi, land)
+				_schedule_impact(t_id, hits[hi], dl + 0.8 * sp, L, shield_col, fam, hi, land, fac)
 				hi += 1
 	else:
 		total = n * 0.07 + 0.49
@@ -2373,17 +3311,25 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var dl := i * 0.07 * sp
 			var off := Vector3(randf_range(-1, 1), randf_range(-0.3, 0.6), randf_range(-1, 1)) * 0.25 * float(VU.get(a_id, {}).get("size", 0.5)) * 10.0
 			fx.bolt(from + off, to, col, 0.24 * sp, dl, 1.1 if fam != "rail" else 1.5, not shots[i])
-			sfx.gun(str(e["kind"]), fam == "sq", style, from, dl)
+			sfx.gun(str(e["kind"]), fam == "sq", style, from, dl, fac, wid)
 			if shots[i] and hi < hits.size():
-				_schedule_impact(t_id, hits[hi], dl + 0.24 * sp, L, shield_col, fam, hi, land)
+				_schedule_impact(t_id, hits[hi], dl + 0.24 * sp, L, shield_col, fam, hi, land, fac)
 				hi += 1
+	var hold := total * sp
+	var capture_at := 0.0
+	var reached_capture := true
 	if shots_dir != "" and fire_shots < 4 and bot:
 		fire_shots += 1
-		await get_tree().create_timer(total * sp * 0.55).timeout
-		_snap("fire_%d" % fire_shots)
-		await get_tree().create_timer(total * sp * 0.45).timeout
-	else:
-		await get_tree().create_timer(total * sp).timeout
+		capture_at = hold * 0.55
+		reached_capture = await _wait_volley(fx_start, capture_at)
+		if _stale(gen):
+			return
+		if reached_capture:
+			_snap("fire_%d" % fire_shots)
+	if reached_capture:
+		await _wait_volley(fx_start, hold, capture_at)
+	if _stale(gen):
+		return
 	# the log line and the floating numbers (battle.js fireWeapon)
 	var sh_sum := 0.0
 	var hull_sum := 0.0
@@ -2424,13 +3370,24 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var sec := str(g["section"])
 			_log("%s: %s destroyed. %s" % [_name(g["unit"]), SEC_NAME.get(sec, sec), "Forward weapons silenced." if sec == "prow" else "Flank guns and shield generator gone." if sec == "mid" else "Engines crippled."], "e" if _side(g["unit"]) == "player" else "p")
 	await wait(80.0)
-	if cined:
-		await wait(900.0)
+	if cined and not _stale(gen):
+		await wait(900.0, _routine_shot_cut != "")
+		if _stale(gen):
+			return
 		_cine_release()
 	# the marker stays until the volley is over and its last hit has landed (a paced volley lets go before its tail)
 	land["ended"] = true
 	if int(land["left"]) <= 0:
 		_aim_off(land)
+
+
+func _wait_volley(start: float, target: float, elapsed := 0.0) -> bool:
+	if start >= 0.0:
+		if not is_instance_valid(gfx):
+			return false
+		return await _await_fx(start + target)
+	await get_tree().create_timer(target - elapsed).timeout
+	return true
 
 
 # Issue 1211: the arrival time of each hit. The fx returns one time per shot, misses included; the k-th hit rides the
@@ -2525,7 +3482,10 @@ func _at_fx(at: float, f: Callable) -> void:
 # Issue 1211: one hit lands. Its HP and shield drop, its number rises (one running total per volley for shield, one for
 # hull, so a broadside reads as a count, not a pile), and the hit that empties the shield breaks it there and then.
 func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
-	_apply_hit(h, int(land["regen_unlocks"]) == int(regen_unlocks.get(t_id, 0)))
+	if _volley_display_current(land):
+		_apply_hit(h, int(land["regen_unlocks"]) == int(regen_unlocks.get(t_id, 0)))
+		for g in land.get("section_downs", {}).get(k, []):
+			_plate_section_down(str(g["unit"]), str(g["section"]))
 	land["left"] = int(land.get("left", 0)) - 1
 	if bool(land.get("ended", false)) and int(land["left"]) <= 0:
 		_aim_off(land)
@@ -2564,16 +3524,20 @@ func _shield_text(land: Dictionary) -> String:
 	return ("Shields down\n−%d shield" if bool(land.get("broke", false)) else "−%d shield") % int(land["sh"])
 
 
+# A paced volley can still have effects in flight after sync has published its final damage.
+func _volley_display_current(land: Dictionary) -> bool:
+	return not land.has("display") or is_same(disp.get(land["t_id"]), land["display"])
+
+
 # The volley's shield breaks (each shield_down event once): the shield shatters, "Shields down" and the break sound.
 func _shield_downs(land: Dictionary) -> void:
 	if bool(land.get("downs_played", false)):
 		return
 	land["downs_played"] = true
+	var current := _volley_display_current(land)
 	for g in land["downs"]:
-		var d: Dictionary = disp.get(g["unit"], {})
-		if d.get("sh") is Array:
-			for qi in range((d["sh"] as Array).size()):
-				d["sh"][qi] = 0   # R246: an empty pool drops every side at once (issue 1481)
+		if current:
+			_display_shields_down(str(g["unit"]))
 		var sf = land.get("sh_f")
 		if str(g["unit"]) == str(land.get("t_id", "")) and sf is Dictionary and is_instance_valid((sf as Dictionary)["lbl"]):
 			# one label, two lines: "Shields down" over the volley's shield count, never a second label on top of it
@@ -2581,7 +3545,7 @@ func _shield_downs(land: Dictionary) -> void:
 			land["sh_f"] = _float_tally(sf, g["unit"], _shield_text(land), Color("#9fe2ff"), FLOAT_LANE_SHIELD)
 		else:
 			_float(g["unit"], "Shields down", Color("#9fe2ff"), FLOAT_LANE_SHIELD)
-		sfx.shield(_pos(g["unit"]), true)
+		sfx.shield(_pos(g["unit"]), true, str(VU.get(g["unit"], {}).get("fac", "")))
 		if gfx != null and gfx.has_method("shield_break"):
 			# issue 1239 (F2.1): the failure closes where the breaking shot struck (the quadrant's middle without one)
 			var pts: Array = land.get("pts", [])
@@ -2616,7 +3580,7 @@ func _aim_off(land: Dictionary) -> void:
 
 
 
-func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}) -> void:
+func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}, afac := "") -> void:
 	var tfac := str(VU.get(t_id, {}).get("fac", ""))
 	get_tree().create_timer(maxf(delay, 0.001)).timeout.connect(func() -> void:
 		if land.is_empty():
@@ -2630,13 +3594,13 @@ func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: C
 		if float(h["shield"]) > 0 and float(h["hull"]) <= 0:
 			fx.shield(sv, L, int(h["quad"]), shield_col)
 			_flash(p, 4.0 + L * 0.25, shield_col, 0.25, 0.0, false)
-			sfx.shield(p)
+			sfx.shield(p, false, tfac)
 		else:
 			_flash(p, 5.0 + L * 0.3 + (8.0 if fam == "torp" else 0.0), Color(1.0, 0.62, 0.3), 0.3)
 			if fam == "torp":
 				sfx.boom(0.8, p)
 			else:
-				sfx.impact(fam, tfac, p, bool(h["crit"]), _at_fx))
+				sfx.impact(fam, tfac, p, bool(h["crit"]), _at_fx, afac))
 
 
 func _apply_hit(h: Dictionary, show_regen_lock := true) -> void:
@@ -2645,19 +3609,84 @@ func _apply_hit(h: Dictionary, show_regen_lock := true) -> void:
 		return
 	var d: Dictionary = disp[t_id]
 	if show_regen_lock and bool(h.get("regenLock", false)):
-		d["regenLock"] = true
+		_show_regen_lock(t_id, true)
 	d["hp"] = maxf(0.0, float(d["hp"]) - float(h["hull"]))
+	# The event carries the real remaining pool, including routing loss or an immediate refill.
+	if h.has("shieldFraction"):
+		d["shp"] = float(h["shieldFraction"]) * float(VU.get(t_id, {}).get("shMax", 0.0))
+	if h.has("sectionFraction") and _plate_state.has(t_id):
+		var i: int = ShipSections.KEYS.find(h.get("section"))
+		var data: Dictionary = _plate_state[t_id]
+		var parts: Array[Dictionary] = data["sections"].duplicate()
+		if i >= 0 and i < parts.size():
+			var part := parts[i].duplicate()
+			part["fraction"] = float(h["sectionFraction"])
+			parts[i] = part
+			data["sections"] = parts
 	var q := int(h.get("quad", 0))
 	if d["sh"] is Array and q < (d["sh"] as Array).size():
 		d["sh"][q] = maxf(0.0, float(d["sh"][q]) - float(h["shield"]))
 
 
-func _impact(t_id, h: Dictionary, col: Color) -> void:
+func _display_shields_down(id: String) -> void:
+	var d: Dictionary = disp.get(id, {})
+	if d.get("sh") is Array:
+		d["shp"] = 0.0
+		(d["sh"] as Array).fill(0)   # An empty shared pool drops every side at once.
+
+
+func _plate_section_down(id: String, key: String) -> void:
+	if not _plate_state.has(id):
+		return
+	var i: int = ShipSections.KEYS.find(key)
+	var data: Dictionary = _plate_state[id]
+	var parts: Array[Dictionary] = data["sections"].duplicate()
+	if i < 0 or i >= parts.size():
+		return
+	parts[i] = ShipSections.read(VU[id], key)[i]
+	data["sections"] = parts
+	if key == "mid" and data["shield_max"] > 0.0:
+		data["generator_lost"] = true
+		_display_shields_down(id)
+
+
+func _show_regen_lock(id: String, active: bool) -> void:
+	disp[id]["regenLock"] = active
+	if gfx != null and gfx.has_method("ship"):
+		var ship = gfx.ship(id)
+		if ship != null:
+			ship.set_regen_lock(active)
+
+
+static func _standalone_hit_breaks_shield(events: Array, i: int) -> bool:
+	var target = events[i].get("target")
+	# Rules emit the break after the hit, with any section loss and its callouts in between.
+	for j in range(i + 1, events.size()):
+		var e: Dictionary = events[j]
+		if e["t"] == "shield_down":
+			return e.get("unit") == target
+		if not volley_note(e, target) and not (e["t"] == "section_down" and e.get("unit") == target):
+			break
+	return false
+
+
+func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
+	var t_id = h["target"]
 	var sv = views.get(t_id)
 	if sv == null:
 		return
-	_flash(sv.visual_position() + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, col, 0.3)
-	sfx.hit(sv.visual_position(), h.get("crit", false))
+	var p: Vector3 = sv.visual_position()
+	var fac := str(VU.get(t_id, {}).get("fac", "hegemony"))
+	var hull_hit := float(h["hull"]) > 0.0
+	if gfx != null and gfx.has_method("standalone_hit"):
+		var from := _pos(h.get("unit")) if is_instance_valid(views.get(h.get("unit"))) else Vector3.INF
+		gfx.standalone_hit(str(t_id), h, from, breaking)
+	elif hull_hit:
+		_flash(p + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, FLOOK.of(fac).damage_glow, 0.3)
+	if not hull_hit and float(h["shield"]) > 0.0:
+		sfx.shield(p, false, fac)
+	elif hull_hit:
+		sfx.hit(p, bool(h["crit"]))
 
 
 # Issue 521 (audit item 7; R193, Ryan's pick "Hold and slow", which replaces the Board's R123): the cut-in for a kill
@@ -2670,56 +3699,72 @@ var shot_at := {}             # issue 1581: unit id -> effect-clock time of its 
 var reduce_motion := false    # settings key reduce_motion (ui_spec.md 7.6; the switch sits in Settings and this menu)
 var kill_hold_until := -1.0   # game_t when the kill cut-in lets go; -1 when none holds
 var _kill_hold_n := 0
+var _death_dof := false
+var _battle_lens: CompositorEffect
+var _lens_well := false
+var _lens_shock := false
+var _shock_deaths := {}
+const SHOCKWAVE_S := 0.62
 
 
-# Issue 521 (Board review of PR 525): while a kill cut-in holds, the camera frames the DYING ship, not the attacker and
-# target pair (that wide shot left a dreadnought's death a speck): a low three-quarter view on the target, close enough
-# that the hull fills about KILL_FILL of the screen height (a capital more), on whichever quarter is nearest the current
-# view so the camera never whips round, eased in over the first beat (the rig's slow easing). _cine_release eases back.
-const KILL_FILL := [0.85, 1.0]    # the hull's length against the screen height before the three-quarter view shortens it
-                                  # (on screen about 0.4 of the height for a cruiser, about half for a capital): cruiser, capital
-const KILL_BETA := 1.12           # the camera's angle down from straight up (64 degrees: low, still above the board)
+func _reset_battle_lens() -> void:
+	_shock_deaths.clear()
+	if _battle_lens != null:
+		_battle_lens.set_lenses(Vector4.ZERO, 0.0, Vector4.ZERO)
 
 
-func _kill_frame(id) -> void:
+func _track_capital_shockwave(id: String, center: Vector3, length: float) -> void:
+	if not _lens_shock or reduce_motion or reduce_flashing:
+		return
+	var ship = gfx.ship(id)
+	if ship != null and (ship.death_core_pending or gfx.death_core_at(id) >= 0.0):
+		_shock_deaths[id] = [center, length]
+
+
+func _step_battle_lens() -> void:
+	if retiring or warming:
+		return
+	var well := Vector4.ZERO
+	var well_depth := 0.0
+	if _lens_well and is_instance_valid(world) and world.well_position() != Vector3.INF:
+		var center: Vector3 = world.well_position()
+		well = BattleLens.project_lens(cam, center, 2.0 * world.well_radius(), -1.0)
+		var depth: float = -(cam.get_camera_transform().affine_inverse() * center).z
+		well_depth = clampf(cam.near * (cam.far - depth) / (maxf(depth, cam.near) * (cam.far - cam.near)), 0.0, 1.0)
+	var shock := Vector4.ZERO
+	var newest := -INF
+	for id in _shock_deaths.keys():
+		var ship = gfx.ship(id)
+		if ship != null and ship.death_core_pending:
+			continue
+		var core: float = gfx.death_core_at(id)
+		var age: float = (gfx.now - core) / SHOCKWAVE_S
+		if core < 0.0 or age >= 1.0 or reduce_motion or reduce_flashing:
+			_shock_deaths.erase(id)
+		elif age >= 0.0 and core >= newest:
+			newest = core
+			var source: Array = _shock_deaths[id]
+			shock = BattleLens.project_lens(cam, source[0], float(source[1]) * lerpf(0.3, 1.6, age), age)
+	_battle_lens.set_lenses(well, well_depth, shock)
+
+
+# Keep the kill hold and slow beat. Frame only the dying hull and avoid a quarter blocked by another ship.
+func _kill_frame(id, by = null) -> void:
 	var sv = views.get(id)
 	if sv == null:
 		return
-	if cine_saved.is_empty():
-		cine_saved = {"a": cam.a, "b": cam.b, "r": cam.r, "t": cam.t}
 	var cap: bool = float(VU.get(id, {}).get("size", 0.6)) > 0.8 or bool(VU.get(id, {}).get("flagship", false))
-	var fill: float = KILL_FILL[1] if cap else KILL_FILL[0]
-	var span := 2.0 * tan(deg_to_rad(cam.fov) * 0.5)   # screen height per unit of distance
-	var rr := clampf(maxf(float(sv.L), 6.0) / (fill * span), cam.min_r, 200.0)
-	var tp: Vector3 = sv.visual_position()
-	# the four three-quarter views (bow and stern quarters, either side): one with no other hull between the camera and
-	# the dying ship, nearest the current view (so the camera never swings far)
-	var cur: float = cam.a
-	var best := cur
-	var score := INF
-	for q in [PI / 4.0, 3.0 * PI / 4.0, -PI / 4.0, -3.0 * PI / 4.0]:
-		var cand: float = cur + angle_difference(cur, float(sv.cur_yaw) + q)
-		var eye := tp + Vector3(cos(cand) * sin(KILL_BETA), cos(KILL_BETA), -sin(cand) * sin(KILL_BETA)) * rr
-		var blocked := 0.0
-		for oid in views:
-			var ov = views[oid]
-			if oid == id or ov == null or ov.dead or not ov.visible:
-				continue
-			var o: Vector3 = ov.visual_position()
-			var seg := tp - eye
-			var k := clampf((o - eye).dot(seg) / maxf(seg.length_squared(), 1e-4), 0.0, 1.0)
-			if (eye + seg * k).distance_to(o) < float(ov.L) * 0.6 + float(sv.L) * 0.15 and k < 0.92:
-				blocked += 1.0
-		var sc := blocked * 10.0 + absf(cand - cur)
-		if sc < score:
-			score = sc
-			best = cand
-	cam.a = best
-	cam.b = KILL_BETA
-	cam.r = rr
-	cam.t = tp
-	cam.slow_until = cam._clock + 1.2
-	hud.letterbox(true)
+	var blockers := []
+	for other in views:
+		var ov = views[other]
+		if other != id and is_instance_valid(ov) and not ov.dead and ov.visible:
+			blockers.append([ov.visual_position(), ov.L])
+	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, cap, blockers, reduce_motion, sv.cur_yaw)
+	_cut_plate_attacker = str(by) if by != null else ""
+	_cut_plate_target = str(id)
+	_cine_enter(pose, true)
+	if _death_dof and not reduce_motion and float(pose["r"]) < CamRig.DOF_CLOSE_LIMIT:
+		cam.set_close_dof(true, float(sv.L))
 
 
 func _kill_hold(core_id := "") -> void:
@@ -2748,8 +3793,6 @@ func _kill_hold(core_id := "") -> void:
 func _kill_let_go() -> void:
 	kill_hold_until = -1.0
 	_kill_hold_n += 1
-	if not cine_saved.is_empty():
-		cam.slow_until = cam._clock + 0.9   # back to the board view on the slow easing, not a snap out of the close-up
 	_cine_release()
 
 
@@ -2810,13 +3853,13 @@ func view_cause(cause: String, id: String) -> String:
 	return cause
 
 
-func _play_death(e: Dictionary) -> void:
+func _play_death(e: Dictionary, batch_view := {}) -> void:
 	var id = e["unit"]
 	var sv = views.get(id)
 	_deaths_left = maxi(_deaths_left - 1, 0)
 	var cined := false
 	if sv != null and _cine_wants("kill", e.get("by"), id) and cine_saved.is_empty():
-		_kill_frame(id)
+		_kill_frame(id, e.get("by"))
 		recording_cue.emit("cut_start", "kill: %s" % _name(id))
 		cined = true
 	var cause := view_cause(str(e.get("cause", "blast")), str(id))
@@ -2825,13 +3868,20 @@ func _play_death(e: Dictionary) -> void:
 	_log("%s %s." % [_name(id), "is shot down" if sq else "is destroyed"], "e" if friend else "p")
 	if sv == null:
 		return
+	if disp.has(id):
+		disp[id]["hp"] = 0.0
 	var L: float = sv.L
 	var p: Vector3 = sv.visual_position() + Vector3(0, 2, 0)
 	var big := L >= 14.0
 	if gfx != null and gfx.has_method("death"):
 		if "kill_slowmo" in gfx:
 			gfx.kill_slowmo = not reduce_motion
+		if bool(e.get("pd_craft", false)):
+			gfx.pd_flak(str(e["by"]), sv.hull.global_position if is_instance_valid(sv.hull) else sv.global_position)
 		var t: float = float(gfx.death(str(id), cause))
+		var unit: Dictionary = VU.get(id, {})
+		if not skip and (float(unit.get("size", 0.0)) > 0.8 or bool(unit.get("flagship", false))) and cause not in ["dark", "hulk", "board"]:
+			_track_capital_shockwave(str(id), p, L)
 		if skip and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		if cined:
@@ -2842,7 +3892,12 @@ func _play_death(e: Dictionary) -> void:
 		if sv.marker != null:
 			sv.marker.visible = false
 		sv.ring.visible = false
-		hud.remove_plate(str(id))
+		_retire_dead_plate(str(id), sv)
+		if gfx.has_method("ship"):
+			var ship = gfx.ship(str(id))
+			if ship != null and t > 0.0:
+				var keep_fx: bool = not sq and (wrecked.has(id) or _death_can_rise(id, unit, batch_view))
+				gfx.later(float(gfx.now) + t, _retire_death_view.bind(str(id), gfx, ship, keep_fx))
 		# a death is a key moment: it follows the pace only gently (half its hold at most on the enemy's turn, a quarter on
 		# hurry) and a big hull always gets 0.8 s; G4's effect plays on either way
 		var pk := clampf(speed, 0.25 if skip else 0.5, 1.0)
@@ -2869,9 +3924,68 @@ func _play_death(e: Dictionary) -> void:
 	else:
 		sfx.boom(0.22 + minf(0.3, L / 90.0) if sq else (1.2 if big else 0.6), p)
 	sv.die(wrecked.has(id))
-	hud.remove_plate(str(id))
+	_retire_dead_plate(str(id), sv)
 	var dk := _enemy_pace_k() if not friend else 1.0
 	await wait((0.68 if not sq else 0.25) * 1000.0 * maxf(0.4, dk))
+	if is_instance_valid(sv) and sv.dead and not wrecked.has(id):
+		_park_dead_view(sv)
+
+
+func _death_can_rise(id: String, unit: Dictionary, batch_view: Dictionary) -> bool:
+	if unit.get("fac") != "deathless":
+		return false
+	# VU still holds the preceding view while a batch plays. Only the batch's view may know this kill scheduled a rise.
+	for row in batch_view.get("units", []):
+		if row["id"] == id:
+			return row.get("rising") != null
+	return unit.get("rising") != null
+
+
+func _retire_dead_plate(id: String, sv: ShipView) -> void:
+	if not cine_saved.is_empty() and id == _cut_plate_target:
+		return   # R458: keep the killed target through the hold, not past the return to the board.
+	if hud != null and not sv.has_meta("plate_off"):
+		hud.remove_plate(id)
+		sv.set_meta("plate_off", true)
+
+
+func _park_dead_view(sv: ShipView) -> void:
+	if sv.is_processing():
+		sv.set_meta("death_view_parked", true)
+		sv.set_process(false)
+	# Removing a ship clears its FX clock, which hands detailed wings back to their own _process.
+	if not sv.squad_kind.is_empty() and is_instance_valid(sv.hull):
+		sv.hull.set_process(false)
+
+
+func _retire_death_view(id: String, effects, ship, keep_fx: bool) -> void:
+	var sv: ShipView = views.get(id)
+	if gfx != effects or not is_instance_valid(sv) or not sv.dead or effects.ship(id) != ship:
+		return
+	# The nominal death time can come before a cold cut, a late core or the last visible or audible tail.
+	if not ship.death_fx_done or ship.death_core_pending or _death_view_has_tail(sv) or (not keep_fx and _death_audio_pending(ship)):
+		effects.later(float(effects.now) + 0.1, _retire_death_view.bind(id, effects, ship, keep_fx))
+		return
+	if not keep_fx:
+		effects.remove_ship(id)
+	_park_dead_view(sv)
+
+
+func _death_audio_pending(ship) -> bool:
+	for cue in death_audio.deaths:
+		if cue.ship == ship:
+			return true
+	return false
+
+
+func _death_view_has_tail(sv: ShipView) -> bool:
+	if not sv.puffs.is_empty():
+		return true
+	if not sv.squad_kind.is_empty():
+		for trail in sv.hull.trails:
+			if trail.hist.size() >= 2:
+				return true
+	return false
 
 
 # ---------------------------------------------------------------- end of battle
@@ -2898,8 +4012,44 @@ func _end_sound(win: bool) -> String:
 	return "sting"
 
 
+func _end_cause_line() -> String:
+	match V.get("endCause", ""):
+		"enemy_gone": return "No enemy ships remain in the fight."
+		"rout": return "Their fleet broke and fled."
+		"boss", "flagship": return "The enemy flagship is out of the fight."
+		"flagship_escaped": return "The flagship escaped, and its escorts withdrew."
+		"convoy_broken": return "You stopped enough transports to break the convoy."
+		"convoy_escaped": return "Too many transports escaped. The escorts broke off."
+		"breakthrough": return "Enough of your ships broke through and jumped clear."
+		"breakthrough_short": return "Too few of your ships could still break through."
+		"station_held": return "You held the station until the enemy withdrew."
+		"station_lost": return "The enemy destroyed the station."
+		"relay_held": return "You held the relay for three rounds."
+		"relay_lost": return "The enemy secured the relay."
+		"fleet_lost":
+			var objective = V.get("obj")
+			if objective is Dictionary and objective.get("type") == "hold":
+				return "Your last ship was destroyed with the relay at %d/3." % int(objective["score"])
+			return "Your last ship was destroyed."
+	return ""
+
+
+func _continue_label(outcome: String) -> String:
+	if not in_campaign:
+		return "Continue to title"
+	match outcome:
+		"win": return "Continue to battle rewards"
+		"retreat": return "Return to campaign map"
+		_: return "Continue to run debrief"
+
+
 func _end_flow() -> void:
 	ended = true
+	inspect = ""
+	hud.set_panel({})
+	hud.set_target({})
+	if board != null:
+		board.set_process_unhandled_input(false)
 	# issue 1559 item 8: Fight again (the menu) during the victory beat starts a new battle while this one still waits; its
 	# end card must not land in the new fight
 	var g := _gen
@@ -2927,15 +4077,18 @@ func _end_flow() -> void:
 		# --pace-report (with --bot): the battle's report with the enemy's time per round by event kind, then quit
 		_quit_report()
 		return
-	if bot or args.has("bot-runs"):
+	if (bot and not _taking_shots) or args.has("bot-runs"):
 		_finish(result)
 		return
+	var cause := _end_cause_line()
+	if cause != "":
+		body = cause + "\n" + body
 	if voice != null and not withdrawal:   # story hook: your admiral's last word (or the Nemesis's gloat) on the end card
 		var vl: String = voice.closing(win)
 		if vl != "":
 			body += "\n\n" + vl
 			recording_cue.emit("voice", vl)
-	hud.show_end(heading, body, win, external)
+	hud.show_end(heading, body, win, external, _continue_label(outcome))
 
 
 # ---------------------------------------------------------------- selection, overlays, tips
@@ -2984,7 +4137,7 @@ func _sel_unit() -> Dictionary:
 
 
 func _can_act() -> bool:
-	return not busy and not warming and not _threat_busy and not ended and api != null and api.phase == "player"
+	return not busy and not thinking and not warming and not _threat_busy and not ended and api != null and api.phase == "player"
 
 
 func _usable(u: Dictionary) -> bool:
@@ -3090,8 +4243,40 @@ func _firing_set(t_id: String, free_only := true, pick = null) -> Array:
 	return out
 
 
-# the guns the card and odds show for an enemy: its pick's guns when it is aimed, else the free guns that bear
+# The card, shelf and hover use the same shot source, including the stop of a Burn and fire plan.
+func _shot_state(t_id: String) -> Variant:
+	return atk["st"] if atk != null and target == t_id else plan
+
+
+func _red_ring_targets() -> Dictionary:
+	var targets := {}
+	if not _can_act() or not _usable(_sel_unit()) or mode in ["nova", "blink", "ram", "board"]:
+		return targets
+	for e in V["units"]:
+		var tid := str(e["id"])
+		if e["side"] == "enemy" and not e["dead"] and tid != target and not _aimed(tid):
+			var firing := _firing_set(tid)
+			if not firing.is_empty():
+				targets[tid] = firing
+	return targets
+
+
+func _red_ring_guns() -> int:
+	var guns := {}
+	for firing in _red_ring_targets().values():
+		for wi in firing:
+			guns[wi] = true
+	return guns.size()
+
+
 func _shown_set(t_id: String) -> Array:
+	if atk != null and target == t_id:
+		var out := []
+		for w in _sel_unit().get("weapons", []):
+			var i := int(w["i"])
+			if w["kind"] != "flak" and w["ready"] and (atk["weapons"] == null or i in atk["weapons"]) and api.in_reach(sel, i, t_id, atk["st"]):
+				out.append(i)
+		return out
 	for a in aims:
 		if str(a["tid"]) == t_id:
 			return (a["guns"] as Array).duplicate()
@@ -3109,11 +4294,19 @@ func _attack_move(t_id: String):
 	return {"st": am["state"], "n": int(am["guns"]), "of": int(am["of"]), "weapons": weapons}
 
 
+func _burn_summary() -> String:
+	var hexes := 0
+	for step in atk["st"]["path"]:
+		if not bool(step.get("rot", false)):
+			hexes += 1
+	return "%d-hex burn: %d of %d guns" % [hexes, int(atk["n"]), int(atk["of"])]
+
+
 # firing arcs as fans on the board under the selected ship (the game's arc fans): one per ready gun, its range and arc
 var fan_root: Node3D
 var fan_for := ""
 var fan_key := ""
-const ARC_SPAN := {"F": [-60.5, 60.5], "R": [119.5, 240.5], "S": [29.5, 150.5], "P": [-150.5, -29.5]}
+const ARC_SPAN := {"F": [-60.5, 60.5], "S": [29.5, 150.5], "P": [-150.5, -29.5]}
 
 
 func _fans(id: String, host: Node3D = null) -> void:
@@ -3356,9 +4549,9 @@ func _overlay() -> void:
 		var out := reach_map.duplicate()
 		out[board.key(u["q"], u["r"])] = true
 		board.set_outline(out if reach_map.size() > 0 else {})
-		for e in V["units"]:
-			if e["side"] == "enemy" and not e["dead"] and not _firing_set(e["id"]).is_empty():
-				rings[board.key(e["q"], e["r"])] = TARGET_RING
+		for tid in _red_ring_targets():
+			var e: Dictionary = VU[tid]
+			rings[board.key(e["q"], e["r"])] = TARGET_RING
 	else:
 		board.set_outline({})
 	if ability_mode:
@@ -3423,11 +4616,16 @@ func _overlay() -> void:
 		var rm2 = _ui(sel).get("ram")
 		if rm2 is Dictionary:
 			_path_dots(u, {"path": rm2["path"]})   # issue 1444: the ram's run as the shared path line
+	# The active enemy target gets screen-space brackets. Other planned picks keep their tactical rings.
 	if target != "" and VU.has(target) and not VU[target]["dead"]:
-		rings[board.key(VU[target]["q"], VU[target]["r"])] = TARGET_ON
+		var key: String = board.key(VU[target]["q"], VU[target]["r"])
+		if not showcase and hud.visible:
+			rings.erase(key)
+		else:
+			rings[key] = TARGET_ON
 	for a in aims:   # issue 1589: every enemy picked in the plan shows the lock ring
 		var at: Dictionary = VU.get(str(a["tid"]), {})
-		if not at.is_empty() and not at["dead"]:
+		if not at.is_empty() and not at["dead"] and (at["id"] != target or showcase or not hud.visible):
 			rings[board.key(at["q"], at["r"])] = TARGET_ON
 	_fans(sel if (arcs_on and _usable(u)) else "", ghost if (pst != null and ghost != null and ghost.visible) else null)
 	_enemy_fans(_inspected_enemy() if arcs_on else "")
@@ -3685,6 +4883,41 @@ func _danger_at(u: Dictionary) -> int:
 
 var _threat_busy := false
 var _threat_next := {}
+var _threat_inputs: Array[Callable] = []
+
+
+# Keep player intents in arrival order without blocking on the rules worker. Use the cached view to remember
+# the ship and round, so a queued order can survive playback but cannot carry over to another activation.
+func _queue_threat_input(action: Callable, ship_order := true) -> bool:
+	if not _threat_busy or busy or thinking or warming or ended or retiring or quitting or api == null or api.phase != "player":
+		return false
+	var intent := _replay_threat_order.bind(action, _threat_order_ship(), int(V.get("round", 0))) if ship_order else action
+	_threat_inputs.append(intent)
+	return true
+
+
+func _threat_order_ship() -> String:
+	var active := _active_id()
+	return sel if active == "" else active
+
+
+func _replay_threat_order(action: Callable, id: String, order_round: int) -> void:
+	if int(V.get("round", 0)) != order_round or _threat_order_ship() != id:
+		return
+	if id != "" and not _usable(VU.get(id, {})):
+		return
+	action.call()
+
+
+func _battle_modal_open() -> bool:
+	return is_instance_valid(hud) and (is_instance_valid(hud.menu) or is_instance_valid(hud.ask_panel) or is_instance_valid(hud.get("endcard")))
+
+
+func _replay_threat_inputs(g: int) -> void:
+	# A replayed order can start playback or open a prompt. Check again before removing the next intent.
+	while not _threat_inputs.is_empty() and not _stale(g) and not quitting and _can_act() and not _battle_modal_open():
+		var action: Callable = _threat_inputs.pop_front()
+		action.call()
 
 
 # polls completion each frame; whoever sees it finished first reaps it once (_threat_reap)
@@ -3700,6 +4933,8 @@ func _threat_wait(tid: int) -> void:
 
 func _threat_done() -> void:
 	_threat_busy = false
+	if not _threat_inputs.is_empty():
+		_replay_threat_inputs.call_deferred(_gen)
 	if not _threat_idle() or _threat_pending_version != int(api.version):
 		_threat_request.call_deferred()
 		return
@@ -3715,7 +4950,6 @@ func _threat_done() -> void:
 	_refresh_ui.call_deferred()
 	_overlay.call_deferred()
 	_ptr_refresh.call_deferred()   # the stationary pointer: tip, panel and target as of this result
-	_click_replay.call_deferred()
 
 
 # issue 1433: after a publish, the pointer reads that answered "pending" are redone where the pointer stands
@@ -3906,19 +5140,20 @@ func _nova_tip(q: int, r: int) -> String:
 	return t
 
 
-# the Hollow Sun's pull on a hex, as one line for the move tip ("" away from it or on a board without it)
+# the dead star's pull on a hex, as one line for the move tip ("" away from it or on a board without it)
 func _well_line(q: int, r: int) -> String:
 	var W = api.world_info().get("well") if api != null else null
 	if not W is Dictionary:
 		return ""
 	var R = api.R
 	var d := _hex_d(q, r, int(W["q"]), int(W["r"]))
+	var star: String = R.dead_star_name(R.RUN)
 	if d <= int(R.WELL_RIM):
-		return "[color=#ff8a72]Hollow Sun rim: %d hull damage to a ship here at each round start (it still gets +1 movement).[/color]" % int(R.WELL_DMG)
+		return "[color=#ff8a72]%s rim: %d hull damage to a ship here at each round start (it still gets +1 movement).[/color]" % [star, int(R.WELL_DMG)]
 	if d <= int(R.WELL_PULL):
-		return "[color=#c79bff]Hollow Sun pull: a ship here is dragged 1 hex inward at each round start, with +1 movement.[/color]"
+		return "[color=#c79bff]%s pull: a ship here is dragged 1 hex inward at each round start, with +1 movement.[/color]" % star
 	if d <= int(R.WELL_ASSIST):
-		return "[color=#9fd4ff]Hollow Sun slingshot: +1 movement at each round start, no pull.[/color]"
+		return "[color=#9fd4ff]%s slingshot: +1 movement at each round start, no pull.[/color]" % star
 	return ""
 
 
@@ -3936,19 +5171,51 @@ var _board_release := false
 
 
 func _input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-		# End the camera gesture even if the GUI consumes this release. Only an unhandled press can start one.
+	if _deployment_api != null:
+		# Keep keys away from focused controls and board shortcuts before Godot dispatches them.
+		var skip_key: bool = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ESCAPE, KEY_1, KEY_KP_1]
+		var skip_click: bool = e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and e.pressed
+		if skip_key or skip_click:
+			get_viewport().set_input_as_handled()
+			_pick_skill_target("")
+		elif e is InputEventMouseMotion and is_instance_valid(_deploy_grid):
+			_deploy_grid.point_at(e.position)
+		elif e is InputEventMouseButton and e.pressed:
+			# Leave the picker rows, Skip and fleet paging to the ledger's normal GUI handler.
+			var ledger: Control = hud.ledger
+			var local_position: Vector2 = ledger.get_global_transform_with_canvas().affine_inverse() * e.position
+			if not ledger._has_point(local_position):
+				get_viewport().set_input_as_handled()
+				if e.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(_deploy_grid):
+					var cell = _deploy_grid.open_at(e.position)
+					if cell != null and _deployment_api.pick_skill_hex(cell.x, cell.y):
+						_finish_skill_pick(false)
+		elif not e is InputEventMouse:
+			get_viewport().set_input_as_handled()
+		return
+	if not e is InputEventMouseButton or cam == null:
+		return
+	# End camera gestures before the GUI can consume their releases. Only an unhandled press can start one.
+	if e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed:
+		cam.handle_input(e)
+	elif e.button_index == MOUSE_BUTTON_LEFT:
 		_board_release = not e.pressed and _board_press and not cam.handle_input(e)
 		_board_press = false
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if api == null:
+	if _deployment_api != null or api == null or (e is InputEventMouse and hud.get("endcard") != null):
 		return
 	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
 	if kill_hold_until > 0.0 and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
 		_kill_skip()
+		if e is InputEventMouseButton:
+			# The skip click must not start a camera drag and cancel the smooth return (issue 2194).
+			get_viewport().set_input_as_handled()
+			return
+		if e is InputEventKey and e.keycode == KEY_K:
+			return
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
 			if _board_release and not hud.over_ui(e.position):
@@ -3975,11 +5242,27 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _on_key(k: int) -> void:
+	if _rules_halt_shown:
+		return
 	if hud.menu != null and is_instance_valid(hud.menu):
 		# issue 1559 item 1: the menu is modal. Its own buttons take Enter, Space and the arrows; only Esc reaches the
 		# battle (it closes the menu). No order key (B, X, G, C, Q, E, 1 to 6, Backspace) acts behind it.
 		if k == KEY_ESCAPE:
 			hud.hide_menu()
+		return
+	if hud.get("endcard") != null:
+		return
+	if k == KEY_ESCAPE:
+		if hud.get("log_open") == true:
+			hud.toggle_log()
+			return
+		if hud.get("legend_open") == true:
+			hud.toggle_legend()
+			return
+	if ended:
+		# During the victory beat, Esc can still open the menu after closing the overlays.
+		if k == KEY_ESCAPE:
+			_open_menu()
 		return
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		# issue 529: a tree prompt is open; 1 to 3 answer it, nothing else acts until it is answered
@@ -3990,18 +5273,23 @@ func _on_key(k: int) -> void:
 		if i >= 0 and i < opts.size():
 			_on_action("ask", str(opts[i].get("id", "")))
 		return
-	if k in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] and (busy or api.phase == "enemy") and not ended:
+	if k in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] and (busy or api.phase == "enemy"):
 		# B2: Enter or Space hurries the rest of the enemy's turn (presentation only)
 		skip = true
 		speed = minf(speed, float(PACE["skip"]))
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
+	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G]:
+		# Keep the handover guard at keypress time, so an early Space never becomes an End after the worker.
+		if k == KEY_SPACE and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
+			return
+		if _queue_threat_input(_on_key.bind(k)):
+			return
 	match k:
+		KEY_K:
+			_skip_current_camera_kind()
 		KEY_ESCAPE:
-			if hud.menu != null:
-				hud.hide_menu()
-				return
 			# F1: Esc drops the newest thing first (an ability or boarding pick, a wing pick, the plan or target, the armed
 			# weapon, the ship you were looking at); the ship that is up stays up. With nothing to drop it opens the menu.
 			if mode != "":
@@ -4032,10 +5320,7 @@ func _on_key(k: int) -> void:
 			elif _can_act():
 				hud.toast("Nothing planned. Click a blue hex to plan a move, or an enemy to target it. Space ends the ship.")
 		KEY_SPACE:
-			# F1 (Ryan, Nov 1): Space ends the ship. Not in its first half second, so a Space pressed to hurry the enemy
-			# never ends the ship handed over right after.
-			if Time.get_ticks_msec() / 1000.0 - handed_t > 0.5:
-				_end_ship("space")
+			_end_ship("space")
 		KEY_T:
 			cam.toggle_top()
 		KEY_HOME:
@@ -4069,16 +5354,25 @@ func _on_key(k: int) -> void:
 				mode = "" if mode == "board" else "board"
 				_refresh_ui()
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
-			_arm(k - KEY_1)
+			_arm(k - KEY_1, true)
 
 
-func _arm(i: int) -> void:
+func _arm(i: int, from_hotkey := false) -> void:
 	var u := _sel_unit()
 	if u.is_empty() or i >= (u["weapons"] as Array).size():
+		return
+	# Artoo on PR 1873: flak never fires at a ship (rules canFire), so it is never armed, not even under a planned shot
+	# (an armed flak would outlive the plan when Esc cancels it). With a shot planned the key still says the plan keeps
+	# its guns (armed_preview_test).
+	if str(u["weapons"][i].get("kind", "")) == "flak":
+		hud.toast("Planned shot keeps its guns. Cancel the plan to change weapons." if from_hotkey and atk != null \
+			else "Point defense fires on its own at incoming torpedoes and strike craft.")
 		return
 	armed = -1 if armed == i else i
 	sfx.play("ui_click")
 	_refresh_ui()
+	if from_hotkey and atk != null:
+		hud.toast("Planned shot keeps its guns. Cancel the plan to change weapons.")
 
 
 func _rotate(d: int) -> void:
@@ -4129,8 +5423,8 @@ func _rotate(d: int) -> void:
 
 
 # Issue 1589: can the ship that is up turn in place by rot steps now (sign = way)? Read on a copy of the rules' own unit with
-# canRotate, spending what _rotateUnit_raw spends for each turn (a skill's free turn, then a free pivot, then movement and a
-# turn charge). Each step is its own rotate at the commit, and the rules end the activation after a step that leaves the
+# canRotate, spending what _rotateUnit_raw spends for each turn through the rules' own spendTurn (Thorne's rider turn, a
+# skill's free turn, a free pivot, else movement and a turn charge). Each step is its own rotate at the commit, and the rules end the activation after a step that leaves the
 # ship with no movement and no gun on an enemy (battle_api _done_raw), so a middle heading like that cannot be planned
 # through (Codex on PR 1643, run 2). Read only: the copy is thrown away.
 func _turns_ok(rot: int) -> bool:
@@ -4145,16 +5439,7 @@ func _turns_ok(rot: int) -> bool:
 	for k in n:
 		if not R.canRotate(v):
 			return false
-		if float(_z0(v.get("treeFreeTurn"))) > 0.0:
-			v["treeFreeTurn"] = 0   # a skill's free turn: no movement, no turn charge (Artoo on PR 1643: still checked below)
-		else:
-			if R.freePivot(v):
-				v["pivotUsed"] = true
-			else:
-				v["mp"] = v["mp"] - 1
-				if R.jt(v.get("postFire")):
-					v["postMp"] = maxi(0, int(_z0(v.get("postMp"))) - 1)
-			v["turnsLeft"] = v["turnsLeft"] - 1
+		R.spendTurn(v)   # the rules' own charge for one turn: Thorne's rider turn, a skill's free turn, a free pivot, else movement and a turn (Artoo on PR 1876)
 		v["facing"] = posmod(int(v["facing"]) + signi(rot), 6)
 		if k < n - 1 and v["mp"] <= 0 and not _any_shot(v):
 			return false
@@ -4239,6 +5524,8 @@ func _active_id() -> String:
 
 # End ship (Space, the card's button, the top bar): the ship that is up stops (it holds position if it did nothing)
 func _end_ship(how: String) -> void:
+	if _queue_threat_input(_end_ship.bind(how)):
+		return
 	if not _can_act():
 		return
 	var active := _active_id()
@@ -4266,6 +5553,8 @@ func _end_activation() -> void:
 # allow it only while nothing else has happened since (no shot, ram, boarding, ability, order, Command or dice: view undo).
 # Each press takes back one; after the first move is undone the ship is free again and another may go first.
 func _undo(how: String) -> void:
+	if _queue_threat_input(_undo.bind(how)):
+		return
 	if not _can_act():
 		return
 	# issue 1589: while a plan is open, Backspace takes back its last step (a target, a turn or a move); nothing reaches the
@@ -4305,11 +5594,60 @@ func _ray_hex(p: Vector2) -> Vector2i:
 	var t := -o.y / d.y
 	if t < 0:
 		return Vector2i(99999, 99999)
+	# issue 1582: a hull lifted or lowered off the plane draws away from its hex; a pointer on the middle of that hull
+	# picks the hull's own hex, so clicking the ship you see never lands on the hex beside it
+	var lifted := _lifted_hull_hex(p)
+	if lifted.x != 99999:
+		return lifted
 	var h: Vector2i = board.world_hex(o + d * t)
 	return h if board.on_board(h.x, h.y) or (board.blocker_visuals != null and board.blocker_visuals.visuals.has(board.key(h.x, h.y))) else Vector2i(99999, 99999)
 
 
 var _hover_uid := ""
+
+
+# issue 1582: the hex of an off-plane hull whose middle is under the pointer, else none. Every drawn ship, raised or on
+# the plane, takes part by camera depth: the hull nearest the eye whose body covers the pointer wins, so a lower escort
+# behind a foreground capital never steals its click (Artoo on PR 1874). Only a raised winner's middle (a third of its
+# length across) overrides the plane pick; an on-plane winner, or a pointer off the middle, keeps the plane pick.
+const PICK_MID := 0.17    # half the picked middle, in hull lengths
+const PICK_BODY := 0.3    # half the body that hides what is behind it, in hull lengths
+const PICK_WING := 5.0    # a wing patrols its whole hex: its picked middle and body are this far round it (world units)
+
+
+func _lifted_hull_hex(p: Vector2) -> Vector2i:
+	var none := Vector2i(99999, 99999)
+	if cam == null or not is_instance_valid(cam):
+		return none
+	var best_id = null
+	var best_d := INF
+	var best_mid := false
+	for id in views:
+		var sv = views[id]
+		if not is_instance_valid(sv) or sv.dead or not sv.visible:
+			continue
+		if not VU.has(id):
+			continue
+		# wings sit highest of all, so their picture is furthest from their hex: they pick too (Fable, PR 1874 item 2)
+		var wing := bool(VU[id].get("squadron", false))
+		var c: Vector3 = sv.visual_position()
+		if cam.is_position_behind(c):
+			continue
+		var sc: Vector2 = cam.unproject_position(c)
+		var reach: float = PICK_WING if wing else float(sv.L) * PICK_BODY
+		var mid: float = PICK_WING if wing else float(sv.L) * PICK_MID
+		var unit: float = sc.distance_to(cam.unproject_position(c + cam.global_basis.x))
+		var dd := sc.distance_to(p)
+		if dd > unit * reach:
+			continue
+		var eye := cam.global_position.distance_to(c)
+		if eye < best_d:
+			best_d = eye
+			best_id = id
+			best_mid = dd <= unit * mid and absf(float(sv.band_y)) >= ShipView.DROP_MIN
+	if best_id == null or not best_mid:
+		return none
+	return Vector2i(int(VU[best_id]["q"]), int(VU[best_id]["r"]))
 
 
 func _on_hover(p: Vector2) -> void:
@@ -4325,6 +5663,11 @@ func _on_hover(p: Vector2) -> void:
 		var hu := _unit_at(h.x, h.y)
 		var hid := str(hu["id"]) if not hu.is_empty() else ""
 		if hid != _hover_uid:
+			# issue 1582: the hovered hull's drop-line brightens
+			if views.has(_hover_uid) and is_instance_valid(views[_hover_uid]):
+				views[_hover_uid].set_hot(false)
+			if views.has(hid) and is_instance_valid(views[hid]):
+				views[hid].set_hot(true)
 			_hover_uid = hid
 			if api != null and api.phase == "player" and not busy and target == "" and sel != "":
 				if _api_free():
@@ -4344,6 +5687,7 @@ func _on_click() -> void:
 		# issue 1433: the threat map is still computing; keep this click (once) and play it when the result lands
 		if _click_q.is_empty():
 			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "plan_k": plan_k, "target": target}
+			_threat_inputs.append(_click_replay)
 		return
 	if not _can_act() or hover.x == 99999 or not _api_join():
 		return
@@ -4479,6 +5823,7 @@ func _target(tid: String) -> void:
 		plan_k = ""
 		_update_target_plan(tid, allow_stationary)
 		if target != "":
+			_clear_fire_feedback()
 			sfx.play("ui_confirm", {"gain": 0.707946})
 		else:
 			var previous: Dictionary = plan_steps.pop_back()
@@ -4486,12 +5831,19 @@ func _target(tid: String) -> void:
 			plan_k = previous.k
 			target = previous.target
 			atk = previous.atk
-			hud.toast(("No ready gun bears on %s from the planned hex." % _name(tid)) if plan != null else _cant_fire_reason(tid))
+			_report_no_shot(tid)
 	elif _firing_set(tid, false).is_empty():
-		hud.toast(("No ready gun bears on %s from the planned hex." % _name(tid)) if plan != null else _cant_fire_reason(tid))
+		_report_no_shot(tid)
 	else:
 		hud.toast("Every gun that bears on %s is already aimed. Backspace takes the last pick back." % _name(tid))
 	_refresh_ui()
+
+
+func _report_no_shot(tid: String) -> void:
+	# A hovered enemy already gets the reason in its target box. Only toast if that box is showing something else.
+	if target == tid or (target == "" and str(_unit_at(hover.x, hover.y).get("id", "")) == tid):
+		return
+	hud.toast(("No ready gun bears on %s from the planned hex." % _name(tid)) if plan != null else _cant_fire_reason(tid))
 
 
 func _gun_aimed(i: int) -> bool:
@@ -4588,6 +5940,8 @@ func _cancel(why: String) -> void:
 
 # F1: commit what is planned, once: the move, the attack-move, or the fire on the target
 func _confirm() -> void:
+	if _queue_threat_input(_confirm):
+		return
 	if not _can_act() or not _usable(_sel_unit()) or not _api_join():
 		return
 	if mode == "ram":
@@ -4744,7 +6098,23 @@ func _auto_end(id: String) -> void:
 	ending = true
 	hud.toast("The %s has nothing left to do this round: next ship." % _name(id))
 	_refresh_ui()
+	var g := _gen
+	var order_round := int(V.get("round", 0))
 	await get_tree().create_timer(0.8).timeout
+	if not _stale(g):
+		_auto_end_finish(id, order_round)
+
+
+func _auto_end_finish(id: String, order_round: int) -> void:
+	if int(V.get("round", 0)) != order_round:
+		ending = false
+		return
+	var finish := _auto_end_finish.bind(id, order_round)
+	if _queue_threat_input(finish, false):
+		return
+	if _battle_modal_open():
+		_threat_inputs.append(finish)
+		return
 	ending = false
 	if is_inside_tree() and not ended and _can_act() and _active_id() == id and _nothing_left(id):
 		_end_ship("nothing_left")
@@ -4816,7 +6186,7 @@ func _enemy_phase(uid: String) -> void:
 	hud.set_phase("enemy", "[b][color=#c4a4ff]ENEMY TURN[/color][/b]  ·  %s%s  ·  [color=#8d86a0]Enter hurries[/color]" % [fname, who], float(done) / maxf(1.0, float(total)))
 
 
-# F1: reinforcements arrive with a flash, a banner, a toast naming them and a camera nudge.
+# F1: reinforcements arrive through a rift, with a banner, names and a camera nudge.
 func _arrive(list: Array) -> void:
 	for u in list:
 		_make_view(u)
@@ -4832,7 +6202,8 @@ func _arrive(list: Array) -> void:
 		sfx.play("arrive_jump", {"pos": p, "rate": 0.92 if u["side"] == "enemy" else 1.0, "delay": arrival_index * 0.14})
 		arrival_index += 1
 		c += p
-		_flash(p + Vector3(0, 2, 0), 24.0, Color(0.6, 0.9, 1.0) if u["side"] == "player" else Color(1.0, 0.5, 0.4), 0.6)
+		if gfx == null or gfx.rift_in(str(u["id"]), 1.0, minf((arrival_index - 1) * 0.14, 0.56)) < 0.0:
+			_flash(p + Vector3(0, 2, 0), 24.0, Color(0.6, 0.9, 1.0) if u["side"] == "player" else Color(1.0, 0.5, 0.4), 0.6)
 		_float(u["id"], "Arrived", Color("#52f0c4") if u["side"] == "player" else Color("#ff8a72"), -30)
 	c /= float(list.size())
 	var names := " and ".join(PackedStringArray(list.map(func(x): return Campaign.ship_with_article(str(x["name"])))))
@@ -4865,7 +6236,7 @@ func _cant_fire_reason(t_id: String) -> String:
 	var in_range := false
 	var in_arc := false
 	for w in u["weapons"]:
-		if w["kind"] == "flak" or not w["ready"]:
+		if w["kind"] == "flak" or not w["ready"] or (armed >= 0 and int(w["i"]) != armed):
 			continue
 		any_ready = true
 		var t := _wtarget(sel, int(w["i"]), t_id)
@@ -4888,11 +6259,20 @@ func _shot_blockers(t: Dictionary) -> Array:
 	return api.line_blockers(u, t)
 
 func _blocker_text(t: Dictionary) -> String:
-	var names := PackedStringArray()
+	# Council 29 (issue 1401): the board shows no hex numbers, so name the outlined blockers by kind and count, not "at 9,10"
+	var counts := {}
+	var order: Array = []
 	for h in _shot_blockers(t):
-		var label: String = {"rock": "asteroid", "hulk": "wreck", "deadstar": "Hollow Sun"}.get(h.kind, h.kind)
-		names.append("the %s at %d,%d" % [label, h.q, h.r])
-	return "Blocked by %s." % ", ".join(names) if not names.is_empty() else "Line of sight is blocked."
+		var label: String = {"rock": "asteroid", "hulk": "wreck", "deadstar": api.R.dead_star_name(api.R.RUN, true)}.get(h.kind, h.kind)
+		if not counts.has(label):
+			counts[label] = 0
+			order.append(label)
+		counts[label] = int(counts[label]) + 1
+	var names := PackedStringArray()
+	for label in order:
+		var n := int(counts[label])
+		names.append(("the marked %s" % label) if n == 1 else ("%d marked %ss" % [n, label]))
+	return "Blocked by %s." % " and ".join(names) if not names.is_empty() else "Line of sight is blocked."
 
 
 func _tip() -> String:
@@ -4922,7 +6302,7 @@ func _tip() -> String:
 			var nh := int(_danger.get(hk, 0))
 			var nn := int(_danger.get(board.key(int(s["q"]), int(s["r"])), 0))
 			if nh > 0 or nn > 0:
-				t += "\n[color=#c4a4ff]%d enem%s can reach this hex[/color] [color=#7c8674]now %d[/color]" % [nh, "y" if nh == 1 else "ies", nn]
+				t += "\n[color=#c4a4ff]%d enem%s can reach this hex[/color] [color=#7c8674](%d where you are)[/color]" % [nh, "y" if nh == 1 else "ies", nn]   # Council 7 (issue 1401)
 		var wl := _well_line(hover.x, hover.y)
 		if wl != "":
 			t += "\n" + wl
@@ -4970,7 +6350,8 @@ func _legend() -> void:
 			if block_col == "":
 				block_col = str(info.get("col", "#bda088"))
 			continue
-		rows.append([str(info.get("n", k)), str(info.get("col", "#888888")), str(info.get("fx", ""))])
+		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
+		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
 	if not blockers.is_empty():
 		rows.insert(rows.size(), [", ".join(blockers), block_col, "Blocks movement and line of fire."])
 	var o = V.get("obj")
@@ -4979,7 +6360,8 @@ func _legend() -> void:
 	var desc := str(E.get("d", "")) if E is Dictionary else ""
 	var shape = api.world_info().get("shape")
 	if shape != null and str(shape) != "open" and TBL.get("SHAPES", {}).has(str(shape)):
-		desc += " Board: %s." % str(TBL["SHAPES"][str(shape)]).to_lower()
+		var board_name: String = api.R.dead_star_name(api.R.RUN) if shape == "deadstar" else str(TBL["SHAPES"][str(shape)]).to_lower()
+		desc += " Board: %s." % board_name
 	var mods: Array = api.R.storyModifierLines()
 	if not mods.is_empty(): desc += "\n" + " ".join(PackedStringArray(mods))
 	hud.set_legend(title, desc.strip_edges(), rows)
@@ -5014,15 +6396,17 @@ func _attack_tip(t_id: String) -> String:
 	var hull := 0.0
 	var sh := 0.0
 	var n := 0
-	# The same weapon set as the activation card: from the ghost when a move is planned (issue 1589).
+	var shot = _shot_state(t_id)
+	var burn := atk != null and target == t_id
+	# The same weapon set and position as the activation card and target box.
 	var firing := _shown_set(t_id)
-	var volley := _volley_preview(sel, firing, t_id, plan)
+	var volley := _volley_preview(sel, firing, t_id, shot)
 	var idx: Array = [armed] if armed >= 0 else range(su["weapons"].size())
 	for i in idx:
 		var vw: Dictionary = su["weapons"][i]
 		var w = ru["weapons"][i]
 		var tg := _wtarget(sel, i, t_id)
-		if plan == null:
+		if shot == null:
 			quad = int(tg.get("quad", quad))
 			rear = bool(tg.get("rear", rear))
 		var right := ""
@@ -5043,7 +6427,7 @@ func _attack_tip(t_id: String) -> String:
 			right = "[color=#7c8674]point defense[/color]"
 		elif su["braced"]:
 			right = "[color=#7c8674]braced[/color]"
-		elif plan != null:
+		elif shot != null:
 			right = "[color=#7c8674]%s[/color]" % ("aimed at another target" if _gun_aimed(i) else "no shot from the ghost")
 		elif not tg.get("inRange", false):
 			right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(tg.get("range", 0)), int(vw["range"])]
@@ -5052,9 +6436,9 @@ func _attack_tip(t_id: String) -> String:
 		elif not tg.get("los", false):
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
-	if plan != null:
+	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
-		var gsrc = api.R.stateView(ru, plan)
+		var gsrc = api.R.stateView(ru, shot)
 		quad = int(api.R.shieldQuad(tu, gsrc))
 		rear = bool(api.R.treeIsRear(gsrc, tu, quad))
 	var t := "[b][color=#ff8a72]%s[/color][/b]\n[color=#a7b09d]Hull %s/%s, %s[/color]\n" % [str(tv["name"]), Campaign.hull_text(tv["hp"]), Campaign.hull_text(tv["maxHp"]), _target_defenses(tu)]
@@ -5066,23 +6450,29 @@ func _attack_tip(t_id: String) -> String:
 		t += "Target is unshielded: [color=#ffad3b]every hit lands on the hull[/color]."
 	if rear:
 		t += " [color=#ffb23e]Rear arc: armor halved, +15% crit.[/color]"
-	if plan != null:
-		t += "\n[color=#7fc4ff]From the ghost (nothing has moved yet).[/color]"
+	if shot != null:
+		t += "\n[color=#7fc4ff]From the marked hex (nothing has moved yet).[/color]"
 	t += "\n" + rows
-	if not _shot_blockers(tv).is_empty(): t += "[color=#ffb875]%s[/color]\n" % _blocker_text(tv)
+	if shot == null and not _shot_blockers(tv).is_empty(): t += "[color=#ffb875]%s[/color]\n" % _blocker_text(tv)
 	if n > 0:
 		t += "Expected: about [color=#92b8e8]%d shield[/color] and [color=#ffad3b]%d hull[/color] damage.\n[color=#ff8a3a]%s[/color]" % [int(round(sh)), int(round(hull)),
-			("Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]) if _aimed(t_id) else "Click to aim (nothing fires yet)."]
+			("Click again or press Enter to burn to the marked hex and fire.") if burn else (("Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]) if _aimed(t_id) else "Click to aim (nothing fires yet).")]
 	else:
-		var am = (atk if (target == t_id and atk != null) else (_attack_move(t_id) if int(su.get("moveLeft", 0)) > 0 else null))
+		var am = _attack_move(t_id) if aims.is_empty() and int(su.get("moveLeft", 0)) > 0 else null
 		if am != null:
-			t += "[color=#ff8a3a]Out of reach from here. %s[/color]" % (("Planned: burn %d movement to the ghost and fire %d weapon%s on the way. Click again or Enter to go." % [int(am["st"].cost), int(am["n"]), "s" if int(am["n"]) > 1 else ""]) if target == t_id else "Click to see the attack-move: where the ship would stop and what would fire.")
-		else:
-			t += "[color=#7c8674]No ready weapon can reach this target.[/color]"
+			t += "[color=#ff8a3a]Click to plan a burn to a hex where your guns can fire.[/color]"
 	return t
 
 
 func _on_action(name: String, arg) -> void:
+	if _rules_halt_shown and name not in ["halt_exit", "report"]:
+		return
+	if _deployment_api != null:
+		if name == "pick":
+			_pick_skill_target(str(arg))
+		elif name == "ask" and arg == "skip_skill_target":
+			_pick_skill_target("")
+		return
 	sfx.play("ui_click")
 	match name:
 		"end":
@@ -5097,7 +6487,7 @@ func _on_action(name: String, arg) -> void:
 			_cancel("button")
 		"pick":
 			var u: Dictionary = VU.get(arg, {})
-			if not u.is_empty():
+			if not u.is_empty() and not u["dead"]:
 				var act := _active_id()
 				if act != "" and act != str(arg):
 					inspect = str(arg)
@@ -5145,9 +6535,7 @@ func _on_action(name: String, arg) -> void:
 		"tip_ok":
 			_tip_dismiss("got_it")
 		"tip_off":
-			_tip_dismiss("off")
-			tips_off = true
-			_save_opts()
+			_set_teaching_off(true)
 		"command":
 			# the game asks for a second tap to confirm the once-per-battle Command
 			var now := Time.get_ticks_msec() / 1000.0
@@ -5190,9 +6578,7 @@ func _on_action(name: String, arg) -> void:
 			hud.set_log_preferences(hud.log_enabled, not hud.log_collapsed)
 			option_changed.emit("battle_log_collapsed", hud.log_collapsed)
 		"grid":
-			var gb = board.get("_look_btn") if board != null else null
-			if gb is Button and (gb as Button).visible:
-				(gb as Button).button_pressed = not (gb as Button).button_pressed
+			board.toggle_tactical_grid()
 			_open_menu()
 		"log":
 			hud.toggle_log()
@@ -5207,10 +6593,11 @@ func _on_action(name: String, arg) -> void:
 			hud.toast("Problem report copied to the clipboard. Paste it wherever you report bugs.")
 		"opt":
 			_toggle_opt(str(arg))
-		"to_title":
+		"to_title", "halt_exit":
 			hud.hide_menu()
 			ended = true
-			result = {"result": "quit", "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
+			var leaving := "save_quit" if name == "halt_exit" and in_campaign else "quit"
+			result = {"result": leaving, "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
 			_play_log_out("quit")
 			_finish(result)
 		"save_quit", "save_quit_older":
@@ -5247,6 +6634,56 @@ func _on_action(name: String, arg) -> void:
 # ---------------------------------------------------------------- issue 529: the tree prompts
 
 var roles_opened := false
+var _deployment_api: API
+const DeployGrid := preload("res://ui/battle/deploy_grid.gd")
+var _deploy_grid: DeployGrid
+
+
+# Deployment uses the fleet list before the board, ship views or effects are built.
+func _show_skill_picker() -> void:
+	var v: Dictionary = _deployment_api.view()
+	var picker: Dictionary = v["skill_target"]
+	var first := str(picker["picked"].get("id", ""))
+	if picker.has("hexes"):
+		if not is_instance_valid(_deploy_grid):
+			_deploy_grid = DeployGrid.new()
+			hud.add_child(_deploy_grid)
+		_deploy_grid.show_zone(picker, v)
+	var candidates := {}
+	for t in picker["targets"]:
+		candidates[t["id"]] = true
+	var rows: Array = []
+	for u in v["units"]:
+		var picked: bool = u["id"] == first
+		if picked or candidates.has(u["id"]):
+			rows.append({"id": u["id"], "name": u["name"], "cls": u["cls"], "hp": u["hp"], "maxHp": u["maxHp"],
+				"shp": _z0(u.get("shp")), "shMax": u["shMax"], "flag": u["flagship"], "sel": picked, "done": picked,
+				"status": "Selected" if picked else "Ready"})
+	hud.set_roster(rows)
+	hud.show_ask({"kind": "skill_target", "key": picker["key"], "id": first, "n": picker["n"],
+		"q": picker["q"] if picker.has("hexes") else picker["q"] + " Choose from your fleet below.",
+		"opts": [{"id": "skip_skill_target", "n": "Skip", "d": "Skip this skill with Esc or right-click."}]})
+
+
+func _pick_skill_target(id: String) -> void:
+	if quitting or _deployment_api == null or not _deployment_api.pick_skill_target(id):
+		return
+	_finish_skill_pick(id == "")
+
+
+func _finish_skill_pick(skipped: bool) -> void:
+	sfx.play("ui_cancel" if skipped else "ui_click")
+	if _deployment_api.phase == "deployment":
+		_show_skill_picker()
+	else:
+		var a := _deployment_api
+		_deployment_api = null
+		if is_instance_valid(_deploy_grid):
+			_deploy_grid.hide()
+			_deploy_grid.queue_free()
+			_deploy_grid = null
+		hud.hide_ask()
+		_begin(a)
 
 
 func _sync_ask() -> void:
@@ -5345,6 +6782,7 @@ func _open_menu(row := -1) -> void:
 	items.append(["Movement: %s" % movement, "opt", "movement"])
 	items.append(["Follow enemy activations: %s" % ("on" if follow else "off"), "opt", "follow"])
 	items.append(["Cut-ins: %s" % {"key": "key moments", "all": "every attack", "off": "off"}.get(cine, cine), "opt", "cine"])
+	items.append(["Brisk camera: %s" % ("on" if brisk_camera else "off"), "opt", "brisk_camera"])
 	items.append(["Teaching tips: %s" % ("off" if tips_off else "on"), "opt", "tips"])
 	items.append(["Reduce flashing: %s" % ("on" if reduce_flashing else "off"), "opt", "flash"])
 	items.append(["Reduce motion: %s" % ("on" if reduce_motion else "off"), "opt", "motion"])
@@ -5355,8 +6793,8 @@ func _open_menu(row := -1) -> void:
 	items.append(["Firing arcs: %s" % ("on" if arcs_on else "off"), "opt", "arcs"])
 	# issue 271 (E1): the view keys that left the screen are listed here (they still work: T, Z, R, Esc)
 	items.append(["Top-down view (T)", "top"])
-	if board != null and board.get("_look_btn") != null and (board.get("_look_btn") as Button).visible:
-		items.append(["Tactical grid: %s (Z)" % ("on" if (board.get("_look_btn") as Button).button_pressed else "off"), "grid"])
+	if board != null and BL.current() == "cine":
+		items.append(["Tactical grid: %s (Z)" % ("on" if BL.tactical else "off"), "grid"])
 	items.append(["Controls", "keys"])
 	if external and not in_campaign:
 		items.append(["Quit to title", "to_title"])
@@ -5407,10 +6845,11 @@ func _toggle_opt(k: String) -> void:
 		"cine":
 			cine = {"key": "all", "all": "off", "off": "key"}.get(cine, "key")
 			option_changed.emit("cine", cine)
+		"brisk_camera":
+			brisk_camera = not brisk_camera
+			option_changed.emit("brisk_camera", brisk_camera)
 		"tips":
-			tips_off = not tips_off
-			if tips_off: _tip_dismiss("off")
-			option_changed.emit("tips", not tips_off)
+			_set_teaching_off(not Teaching.is_off())
 		"flash":
 			set_fx_opts(not reduce_flashing, shake_scale)
 			option_changed.emit("reduce_flashing", reduce_flashing)
@@ -5419,6 +6858,8 @@ func _toggle_opt(k: String) -> void:
 			for vv in views.values():   # issue 1581: no idle drift, bob or trim nod with Reduce motion
 				if is_instance_valid(vv):
 					vv.calm = reduce_motion
+			if gfx != null and "reduce_motion" in gfx:
+				gfx.reduce_motion = reduce_motion
 			option_changed.emit("reduce_motion", reduce_motion)
 		"uiscale":
 			var i := 0
@@ -5468,10 +6909,12 @@ func _sync_arrival() -> void:
 
 
 func _refresh_ui() -> void:
-	if api == null or V.is_empty() or quitting or not is_instance_valid(hud):
+	if _deployment_api != null or api == null or V.is_empty() or quitting or not is_instance_valid(hud):
 		return
-	if _worker_owns_rules():
-		return   # issue 1433: every read below locks the rules; the publish runs this pass (_threat_done)
+	if thinking or _worker_owns_rules():
+		return   # Reads below lock the rules. Refresh when the worker publishes its result.
+	if _show_rules_halt():
+		return
 	_sync_ask()
 	if sel != "" and (not VU.has(sel) or VU[sel]["dead"]):
 		sel = ""
@@ -5496,8 +6939,6 @@ func _refresh_ui() -> void:
 	var command: Dictionary = api.command_info() if mine and api.has_method("command_info") else {}
 	hud.set_command(str(command.get("label", "Command")), command_ready, mine and _api_admiral() != "",
 		command_ready and Time.get_ticks_msec() / 1000.0 - cmd_armed_t <= 3.0, _command_tip(command))
-	if board != null and board.get("_look_btn") != null:
-		hud.adopt_grid(board.get("_look_btn"))   # UI pass: board look C's Grid (Z) button goes in the top bar
 	_sync_arrival()
 	hud.set_info(_battle_info())
 	hud.set_top(int(V["round"]), turn, _objective(), end_text, mine and not busy, user_speed < 1.0, threat_on)
@@ -5567,17 +7008,11 @@ func _plan_text(id: String) -> Dictionary:
 			hl += float((volley.get(i, {}) as Dictionary).get("hull", 0))
 		rows.append("[color=#ff8a6a]%d gun%s at %s:[/color] about [color=#92b8e8]%d shield[/color] and [color=#ffad3b]%d hull[/color] damage." % [set.size(), "" if set.size() == 1 else "s", _name(str(a["tid"])), int(round(sh)), int(round(hl))])
 		says.append("%d gun%s at %s." % [set.size(), "" if set.size() == 1 else "s", _name(str(a["tid"]))])
-	var free := 0
-	var seen := {}
-	for e in V["units"]:
-		if e["side"] == "enemy" and not e["dead"]:
-			for i in _firing_set(str(e["id"])):
-				seen[int(i)] = true
-	free = seen.size()
+	var free := _red_ring_guns()
 	if free > 0:
 		rows.append("%d more gun%s bear%s %s: click an enemy with a red ring to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
-		rows.append("No gun bears from the ghost yet. Move or turn it until an enemy gets a red ring.")
+		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
 	rows.append("[b]Enter, or click the hex or a target again, plays it all out.[/b] Backspace steps back, Esc clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
@@ -5606,18 +7041,13 @@ func _card_info() -> Dictionary:
 	var fired := bool(u.get("fired", false))
 	var guns := 0
 	var ready := 0
-	var bear := 0
 	for w in u["weapons"]:
 		if w["kind"] == "flak":
 			continue
 		guns += 1
 		if w["ready"]:
 			ready += 1
-	for w in ui.get("weapons", []):
-		for t in w.get("targets", []):
-			if t.get("can", false):
-				bear += 1
-				break
+	var bear := _red_ring_guns()
 	var nothing := _nothing_left(id)
 	var braced: bool = u["braced"]
 	var can_brace := bool(ui.get("orders", {}).get("brace", false))
@@ -5672,8 +7102,8 @@ func _card_info() -> Dictionary:
 		say = "Board: click a gold-ringed enemy."
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 	elif target != "" and atk != null:
-		hint = "[color=#ffb23e]%s is out of reach from here.[/color] The ghost shows where the ship would stop: it burns %d movement and fires %d of %d guns on the way. [b]Click it again or press Enter to go.[/b] Esc cancels." % [_name(target), int(atk["st"].cost), int(atk["n"]), int(atk["of"])]
-		say = "Out of reach: it burns %d movement and fires %d of %d guns on the way." % [int(atk["st"].cost), int(atk["n"]), int(atk["of"])]
+		say = "In reach after a " + _burn_summary() + "."
+		hint = say + " Uses %d movement. The ghost marks the stop. [b]Click again or press Enter to go.[/b] Esc cancels." % int(atk["st"].cost)
 		btns.append({"text": "Burn and fire (Enter)", "act": "confirm", "on": true, "primary": true})
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 		keys = "Enter goes · Backspace undoes · Esc cancels"
@@ -5698,7 +7128,7 @@ func _card_info() -> Dictionary:
 		hint = "No movement left. Click an enemy with a red ring to target it, " + ("brace (B), " if can_brace else "") + "or end the ship (Space)."
 		say = "No movement left. Click an enemy with a red ring to target it."
 	elif mleft > 0:
-		hint = "Click a blue hex to plan a move. No gun bears from here yet: an orange ring on an enemy means it would from the planned hex." + (" B braces instead." if can_brace else "")
+		hint = "Click a blue hex to plan a move. The aim rings update for the marked hex." + (" B braces instead." if can_brace else "")
 		say = "Click a blue hex to move. No gun bears from here yet."
 	else:
 		hint = "No movement left and no gun bears. Turn with Q/E" + (", brace (B)" if can_brace else "") + " or end the ship (Space)."
@@ -5757,6 +7187,7 @@ static func _command_tip(command: Dictionary) -> String:
 	if command["used"]: return "Already used this battle."
 	var power := int(command["power"])
 	var tip := "Power %d of 3: %s" % [power, command["effect"]]
+	if str(command.get("rider", "")) != "": tip += "\nRider: " + str(command["rider"])   # issue 1651
 	if command["next"] != "": return tip + "\nWait one round for power %d: %s" % [power + 1, command["next"]]
 	return tip + ("\nAlready at full power." if power == 3 else "\nOne more round does not raise the power.")
 
@@ -5798,7 +7229,25 @@ func _objective() -> String:
 	return "Objective: break their fleet"
 
 
+const ABILITY_ORDER_HINTS := {
+	"evasive": "Use before a risky move: gain 2 movement and 25 evasion until your next turn.",
+	"reload": "Use after launching torpedoes to ready the tubes again immediately.",
+	"focus": "Use before a volley to deal 30% more weapon damage this turn.",
+	"surge": "Use after taking shield damage to refill all shield charge.",
+	"nova": "Use against grouped enemies: hover a marked hex 3 to 9 ahead to see damage and friendly fire.",
+	"ionpulse": "Use near shielded enemies: every enemy ship within 4 hexes loses half its shield charge.",
+	"overburn": "Use to close the gap or set up a ram: gain 3 movement and hit 50% harder with a ram this turn.",
+	"frenzy": "Use before firing on exposed hull: deal 20% more damage and heal 30% of hull damage dealt, up to 12% hull per round.",
+	"regrow": "Use after taking hull damage to regrow 25% of this ship's hull.",
+	"blink": "Use to bypass obstacles: pick an open hex within 3 to jump there through rocks and ships.",
+	"phase": "Use before enemy fire: the next weapon attack before your next turn misses, and you gain 1 movement now.",
+	"reclaim": "Use near a damaged ally: restore 20% hull to the most damaged ship within 3 hexes, including this ship."
+}
+
+
 func _panel_info() -> Dictionary:
+	if ended:
+		return {}
 	var id := sel if sel != "" else inspect
 	if id == "" or not VU.has(id):
 		return {}
@@ -5810,6 +7259,8 @@ func _panel_info() -> Dictionary:
 	var view: ShipView = views.get(id)
 	var info := {"name": u["name"], "cls": _class_label(u["cls"]), "side": u["side"], "flag": u["flagship"], "code": view.code if is_instance_valid(view) else "", "hp": d["hp"], "maxHp": u["maxHp"], "sh": d["sh"], "shMax": u["shMax"], "shp": _z0(u.get("shp")),
 		"routed": _routed_sides(u)}
+	var parts: Array[Dictionary] = _plate_state[id]["sections"] if _plate_state.has(id) else ShipSections.read(u)
+	info["section_losses"] = ShipSections.losses(parts)
 	var mleft := int(u.get("moveLeft", u["mp"])) if u.get("moveLeft") != null else int(u["mp"])
 	var stats := "Hull [color=#ffad3b]%s/%s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, int(_z0(ru.get("speed"))), int(u["turnsLeft"])]
 	if u.get("fired", false) and mleft < int(u["mp"]):
@@ -5832,7 +7283,8 @@ func _panel_info() -> Dictionary:
 		tgt = hu["id"]
 	# #271: odds from the planned hex when a move is planned (the rules' own preview at that state), else from here
 	var mine_up: bool = u["side"] == "player" and id == sel and api.phase == "player"
-	var pst = plan if (plan != null and mine_up) else null
+	var pst = _shot_state(tgt) if mine_up else null
+	var burn_volley := _volley_preview(id, _shown_set(tgt), tgt, pst) if mine_up and atk != null and target == tgt else {}
 	var distance := int(api.R.hdist(pst if pst != null else u, VU[tgt])) if VU.has(tgt) else -1
 	for w in u["weapons"]:
 		var wi := int(w["i"])
@@ -5853,14 +7305,14 @@ func _panel_info() -> Dictionary:
 			hit = int(pv["hit"])
 			dmg = int(round(float(pv.get("shield", 0)) + float(pv.get("hull", 0))))
 		elif tgt != "" and pst != null:
-			var pa := _fire_preview_at(id, wi, tgt, pst)
-			if bool(pa.get("bears", false)):
+			var pa := burn_volley.get(wi, {}) as Dictionary if atk != null and target == tgt else _fire_preview_at(id, wi, tgt, pst)
+			if not pa.is_empty():
 				right = "%d%%" % int(pa["hit"])
 				hit = int(pa["hit"])
 				dmg = int(round(float(pa.get("shield", 0)) + float(pa.get("hull", 0))))
 			else:
 				right = "ready"
-				why = "won't bear"
+				why = "can't fire from the marked hex"
 		elif tgt != "" and u["side"] == "player" and mine_up:
 			right = "ready"
 			var wt := _wtarget(id, wi, tgt)
@@ -5915,8 +7367,9 @@ func _panel_info() -> Dictionary:
 		var ui := _ui(id)
 		orders.append({"text": "Brace (B)", "act": "brace", "on": can and bool(ui.get("orders", {}).get("brace", false)), "active": u["braced"], "tip": _brace_tip(ru)})
 		if u.get("ab") != null and u.get("ab") != "launch":
-			var A = TBL.get("ABILITIES", {}).get(str(u["ab"]), {})
-			orders.append({"text": str(A.get("n", u["ab"])), "act": "ability", "ability": str(u["ab"]), "cooldown": int(_z0(u.get("abCd"))), "active": mode == u["ab"], "on": can and u["abReady"], "tip": str(A.get("d", ""))})
+			var ab := str(u["ab"])
+			var A = TBL.get("ABILITIES", {}).get(ab, {})
+			orders.append({"text": str(A.get("n", ab)), "act": "ability", "ability": ab, "cooldown": int(_z0(u.get("abCd"))), "active": mode == ab, "on": can and u["abReady"], "tip": str(ABILITY_ORDER_HINTS.get(ab, A.get("d", "")))})
 		# issue 1444: the Ram and Board tips carry the forecast; Ram arms on the first press and rams on the second
 		var ram_tip := "Charge the first enemy dead ahead (needs a run-up)."
 		if ui.get("ram") is Dictionary:
@@ -5996,11 +7449,11 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 	# class line: the template name, elite captain; then the captain and perks
 	if not _jt(ru.get("isSq")):
 		info["cls"] = str(T.get("n", _class_label(u["cls"]))) + (", elite captain" if _jt(ru.get("elite")) else "")
-	var cap = ru.get("ship", {}).get("cap") if ru.get("ship") is Dictionary else null
+	var cap = u.get("captain")
 	if cap is Dictionary:
 		var ranks: Array = TBL.get("CAPTAINS", {}).get(str(cap.get("fac", "voidsworn")), TBL.get("CAPTAINS", {}).get("voidsworn", {})).get("ranks", [])
 		var rk := str(ranks[clampi(int(_z0(cap.get("rank"))), 0, ranks.size() - 1)]) if not ranks.is_empty() else ""
-		var line := "%s %s" % [rk, str(cap.get("name", ""))]
+		var line := "%s %s" % [rk, str(cap.get("full_name", ""))]
 		info["cap_name"] = line.strip_edges()
 		for pk in cap.get("perks", []):
 			var P = TBL.get("PERKS", {}).get(str(pk))
@@ -6152,56 +7605,125 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 var showcase_ready := false
 
 
+# Issue 1777: how far the farthest board hex lies from a point (the shadow reach must cover the whole board at any zoom)
+var _board_cells_xz := PackedVector2Array()
+func _board_far(p: Vector3) -> float:
+	if _board_cells_xz.size() != board.cells.size():
+		_board_cells_xz.clear()
+		for c in board.cells:
+			var w: Vector3 = board.hex_world(float(c["q"]), float(c["r"]))
+			_board_cells_xz.append(Vector2(w.x, w.z))
+	var far := 0.0
+	var p2 := Vector2(p.x, p.z)
+	for c in _board_cells_xz:
+		far = maxf(far, p2.distance_squared_to(c))
+	return sqrt(far)
+
+
 func _process(dt: float) -> void:
+	if _deployment_api != null:
+		return
 	game_t += dt
 	if not torp_ft.is_empty():
 		_torp_ft_step(dt)
-	cam.keyboard_enabled = not warming and (hud == null or hud.menu == null)
+	cam.keyboard_enabled = not warming and not ended and (hud == null or (hud.menu == null and hud.get("endcard") == null))
 	if showcase_ready:
 		cam.a += dt * 0.035
+	# issue 1777 (Ship Look V2): the key light's shadow reach follows the zoom, so its cascades spend their texels on the
+	# ships in view (the fixed 600 spread them over empty space: soft, blocky hull shadows)
+	if key_light != null and board != null and LOOK.ship_look_v2_enabled():
+		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), _board_far(cam.t))
 	if world != null and world.has_method("step"):
 		world.step(dt)
+	_step_cut_overlays(dt)
 	if api == null:
 		return
+	if not quitting and _show_rules_halt() and not bot:
+		return
+	# The worker may be done already. Retry orders held by playback or a modal as soon as the player can act again.
+	if not _threat_inputs.is_empty():
+		_replay_threat_inputs(_gen)
 	# issue 1451: the rules packed this round's start; save it once its animations have played and the player has the turn
-	if round_save_cb.is_valid() and int(api.round_snap_round) > round_saved and _can_act():
+	if round_save_cb.is_valid() and _can_act() and int(api.round_snap_round) > round_saved:
 		round_saved = int(api.round_snap_round)
 		if bool(round_save_cb.call()):
 			round_on_disk = round_saved
-	var vs := get_viewport().get_visible_rect().size
-	# issue 1437 (item 9): with the HUD hidden or behind the title (showcase) no plate shows, so the plate, priority and
-	# declutter work is skipped; the gold ring still breathes
-	var plates_on := not showcase and hud != null and hud.visible
-	for id in views:
-		var sv = views[id]
-		var u: Dictionary = VU.get(id, {})
-		if not plates_on:
-			_breathe_ring(sv, not u.is_empty() and str(id) == sel and api.phase == "player" and not ended and not bot and u["side"] == "player")
-			continue
-		# a cut-in hides the names, except the attacker and the target of the enemy volley playing (issue 1211)
-		var aimed := not aim.is_empty() and (str(id) == str(aim["t"]) or str(id) == str(aim["a"]))
-		if u.is_empty() or sv.dead or not sv.visible or (not cine_saved.is_empty() and not aimed):
-			hud.set_plate(str(id), Vector2.ZERO, false, "", true, false, 0, 1, 0, 0)
-			continue
-		var wp: Vector3 = sv.visual_position() + Vector3(0, 3.0 + sv.L * 0.18, 0)
-		var on := not cam.is_position_behind(wp)
-		var sp := cam.unproject_position(wp)
-		on = on and sp.x > -50 and sp.y > -50 and sp.x < vs.x + 50 and sp.y < vs.y + 50
-		var d: Dictionary = disp.get(id, {"hp": u["hp"], "sh": u["sh"]})
-		var shs := 0.0
-		for x in d["sh"]:
-			shs += float(x)
-		var is_up: bool = str(id) == sel and api.phase == "player" and not ended and not bot and u["side"] == "player"
-		var px := {"nem": bool(u.get("nemesis", false)) and u["side"] == "enemy", "target": str(id) == target or aimed,
-			"regenLock": bool(d.get("regenLock", false))}
-		if _tgt_plate.has(str(id)):
-			px["odds"] = _tgt_plate[str(id)]["odds"]
-			px["ghost"] = _tgt_plate[str(id)]["ghost"]
-		hud.set_plate(str(id), sp, on, str(u["name"]), u["side"] == "player", u["flagship"], float(d["hp"]), float(u["maxHp"]), shs, float(u["shMax"]) * 4.0, is_up, px)
-		_breathe_ring(sv, is_up)
-	if plates_on:
-		_declutter()
+	var show_up: bool = not bot and not thinking and not ended and api.phase == "player"
+	_board_marks(show_up)
+	if not showcase and hud != null and hud.visible:
+		_ship_plates(get_viewport().get_visible_rect().size, get_viewport().get_mouse_position(), show_up)
 	_float_step(dt)
+
+
+const ShipSections = preload("res://ui/battle/ship_section_state.gd")
+var _plate_state := {}
+
+
+func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
+	var blockers: Array = hud.hud_blockers()
+	var hover_id := ""
+	if not hud.over_ui(mouse):
+		hover_id = hud.plates_root.hovered_ship(mouse)
+		if hover_id.is_empty():
+			hover_id = str(_unit_at(hover.x, hover.y).get("id", ""))
+	else:
+		hud.plates_root.hovered_ship(Vector2(-1, -1))
+	var target_box := Rect2()
+	var cutting := not cine_saved.is_empty()
+	var kill_cut := cutting and not _cut_plate_target.is_empty()
+	for id in views:
+		var sv: ShipView = views[id]
+		var u: Dictionary = VU.get(id, {})
+		var cut_target: bool = kill_cut and id == _cut_plate_target
+		var in_cut: bool = cut_target or (kill_cut and id == _cut_plate_attacker)
+		var cut_hidden := (kill_cut and not in_cut) or (cutting and not kill_cut and _cut_overlay_alpha <= 0.0)
+		if u.is_empty() or (not cut_target and (sv.dead or not sv.visible)) or cut_hidden:
+			hud.plates_root.set_ship(str(id), Vector2.ZERO, {}, false, cam.r, hud.k, 0)
+			continue
+		var position_3d := sv.visual_position()
+		var behind := cam.is_position_behind(position_3d)
+		var ship_sp: Vector2 = cam.unproject_position(position_3d) if not behind else Vector2.INF
+		var sp: Vector2
+		if behind or not Rect2(Vector2.ZERO, vs).grow(50.0).has_point(ship_sp):
+			if not in_cut:
+				hud.plates_root.set_ship(str(id), Vector2.ZERO, {}, false, cam.r, hud.k, 0)
+				continue
+			# A kill camera can frame only the wreck. Give the off-camera attacker an edge anchor.
+			if behind:
+				ship_sp = Vector2(0.0 if cam.to_local(position_3d).x < 0.0 else vs.x, vs.y * 0.5)
+			ship_sp = ship_sp.clamp(Vector2.ZERO, vs)
+			sp = ship_sp
+		else:
+			var lifted: Vector2 = cam.unproject_position(position_3d + Vector3(0, 3.0 + sv.L * 0.18, 0))
+			sp = ship_sp + (lifted - ship_sp).limit_length(36.0 * hud.k)
+		var data: Dictionary = _plate_state[id].duplicate()
+		var d: Dictionary = disp.get(id, {})
+		data["up"] = not cutting and show_up and id == sel and data["friend"]
+		data["locked"] = bool(d.get("regenLock", false))
+		data["shield"] = float(d.get("shp", 0.0))
+		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
+		var detail: bool = id == sel or id == hover_id
+		var aimed: bool = not aim.is_empty() and (id == aim["t"] or id == aim["a"])
+		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if id == hover_id or id == target or aimed else 0))
+		hud.plates_root.set_ship(str(id), sp, data, detail, cam.r, hud.k, priority, ship_sp)
+		if id == target and not data["friend"]:
+			target_box = _ship_target_box(sv, vs)
+	hud.plates_root.place(blockers, vs, hud.k, target_box)
+
+
+func _ship_target_box(sv: ShipView, vs: Vector2) -> Rect2:
+	var center := sv.visual_position()
+	if cam.is_position_behind(center):
+		return Rect2()
+	var at: Vector2 = cam.unproject_position(center)
+	var axis: Vector3 = sv.global_basis.z * sv.L * 0.5
+	var span := Vector2.ZERO
+	for end in [center + axis, center - axis]:
+		if not cam.is_position_behind(end):
+			span = span.max((cam.unproject_position(end) - at).abs())
+	var width := at.distance_to(cam.unproject_position(center + cam.global_basis.x * sv.L * 0.20))
+	var half := span + Vector2.ONE * maxf(8.0, width)
+	return Rect2(at - half, half * 2.0).intersection(Rect2(Vector2.ZERO, vs).grow(-4.0))
 
 
 # the gold ring under the ship that is up breathes, so the eye finds it; a reinforcement's ring flashes on arrival
@@ -6215,27 +7737,35 @@ func _breathe_ring(sv, is_up: bool) -> void:
 		sv.ring.scale = Vector3.ONE
 
 
-func _declutter() -> void:
-	# F1: names never pile up. The ship that is up and the target keep theirs, then the ship under the mouse and the enemy
-	# acting now, then the flagship; any other name that would overlap one already shown is hidden (hover shows it).
-	var prio := {}
-	for u in V.get("units", []):
-		if u["dead"]:
+func _board_marks(show_up: bool) -> void:
+	var ordered: Array[Dictionary] = []
+	for id in views:
+		var sv: ShipView = views[id]
+		if sv.dead:
+			_retire_dead_plate(str(id), sv)
 			continue
-		var pr := 1 if u.get("flagship", false) else 0
-		if u["active"] and u["side"] == "enemy":
-			pr = 2
-		prio[str(u["id"])] = pr
-	var hu := _unit_at(hover.x, hover.y)
-	if not hu.is_empty():
-		prio[str(hu["id"])] = 2
-	if sel != "":
-		prio[sel] = 3
-	if target != "":
-		prio[target] = 3
-	if not aim.is_empty():
-		prio[str(aim["t"])] = 3
-	hud.declutter_plates(prio)
+		_breathe_ring(sv, show_up and id == sel)
+		if showcase or warming or not sv.visible or sv.marker == null or sv.ring == null:
+			continue
+		var rank := 3 if str(aim.get("t", "")) == id else (2 if id == sel else int(sv.has_highlight()))
+		ordered.append({"id": id, "view": sv, "rank": rank})
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["rank"] > b["rank"] if a["rank"] != b["rank"] else str(a["id"]) < str(b["id"]))
+	var shown: Array[Vector3] = []
+	for item in ordered:
+		var sv: ShipView = item["view"]
+		var highlight := sv.has_highlight()
+		var footprint: bool = not highlight and (item["id"] != target or hud == null or not hud.visible)
+		var center := sv.ring.global_position if highlight else sv.marker.global_position
+		var radius := sv.mark_radius(highlight)
+		for other in shown:
+			if Vector2(center.x - other.x, center.z - other.y).length_squared() < pow(radius + other.z, 2):
+				highlight = false
+				footprint = false
+				break
+		sv.set_mark_visibility(footprint, highlight)
+		if footprint or highlight:
+			shown.append(Vector3(center.x, center.z, radius))
 
 
 # floating numbers, the bot's turn and its trace: every frame, plates or not
@@ -6250,16 +7780,18 @@ func _float_step(dt: float) -> void:
 		var pc = hud.plates.get(str(f.get("id", ""))) if f.has("id") else null
 		if pc != null and is_instance_valid(pc) and (pc as Control).visible:
 			# a ship's numbers start above its name plate and rise from there, never across it (run 2 pictures)
-			var base := minf(fp.y + lbl.size.y * 0.5, (pc as Control).position.y - 4.0 * hud.k)
-			lbl.position = Vector2(fp.x - lbl.size.x * 0.5, base - lbl.size.y + f.dy)
+			var plate_rect: Rect2 = (pc as Control).get_rect()
+			var base := minf(fp.y + lbl.size.y * 0.5, plate_rect.position.y - 4.0 * hud.k)
+			lbl.position = Vector2(clampf(fp.x, plate_rect.position.x, plate_rect.end.x) - lbl.size.x * 0.5, base - lbl.size.y + f.dy)
 		else:
 			lbl.position = fp - lbl.size * 0.5 + Vector2(0, f.dy)
 		var f_end := float(f.get("end", 1.6))
+		# The HUD's separate callout layer stays outside the cut fade (issue 2194).
 		lbl.modulate.a = clampf(f_end - f.t, 0.0, 1.0)
 		if f.t > f_end:
 			lbl.queue_free()
 			floats.remove_at(i)
-	if bot and not busy and not warming and not _threat_busy and not ended and api.phase == "player" and Engine.get_process_frames() % 2 == 0:
+	if bot and not busy and not thinking and not warming and not _threat_busy and not ended and api.phase == "player" and Engine.get_process_frames() % 2 == 0:
 		bot_t += dt
 		if bot_t > 0.05:
 			bot_t = 0.0
@@ -6323,7 +7855,6 @@ func _fire_preview_at(id: String, wi: int, tid: String, st: Dictionary) -> Dicti
 var _crests := {}
 var _info_last := {}
 var _nem_last := {}
-var _tgt_plate := {}          # target id -> {odds, ghost}: the target's nameplate tags, read every frame
 
 
 func _fac_crest(fac: String) -> Texture2D:
@@ -6413,7 +7944,6 @@ func _nem_info() -> Dictionary:
 
 # The enemy aimed at (or under the pointer) and what the bearing guns are expected to take from its shield pool and hull.
 func _target_info() -> Dictionary:
-	_tgt_plate = {}
 	if api == null or api.phase != "player" or ended or bot or showcase or sel == "" or not VU.has(sel) or VU[sel]["side"] != "player":
 		return {}
 	var tid := target
@@ -6430,7 +7960,8 @@ func _target_info() -> Dictionary:
 	var d: Dictionary = disp.get(tid, {"hp": tu["hp"], "sh": tu["sh"]})
 	# with a move planned, the odds are read as the ship would stand at the planned hex (the Fire block does the same)
 	var set: Array = _shown_set(tid)
-	var volley := _volley_preview(sel, set, tid, plan)
+	var shot = _shot_state(tid)
+	var volley := _volley_preview(sel, set, tid, shot)
 	var es := 0.0
 	var eh := 0.0
 	var best := -1
@@ -6453,18 +7984,19 @@ func _target_info() -> Dictionary:
 	# issue 1446: the side this volley strikes (the best gun's), and whether the rules have routed power to it
 	var quad := int(volley[best_index].get("quad", -1)) if best_index >= 0 and volley.has(best_index) else -1
 	var routed := _routed_sides(tu)
+	var burn_line := _burn_summary() if atk != null and target == tid else ""
 	var line := ""
 	if set.is_empty():
 		line = "[color=#a7b09d]%s[/color]" % ("No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid))
 	else:
-		var who := ("Both bearing guns" if set.size() == 2 else ("%d bearing guns" % set.size() if set.size() > 2 else "The bearing gun"))
-		line = "%s%s: about %d damage" % [who, " from the planned hex" if plan != null else "", total]
-		line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
-		# no kill prediction (ui_spec S1 board ruling on the #314 check): the expected value only; the hatched ghost on the
-		# target's hull bar already shows the hull reaching zero
-		_tgt_plate[tid] = {"odds": "%d%% %d gun%s" % [best, set.size(), "" if set.size() == 1 else "s"], "ghost": maxf(0.0, float(d["hp"]) - eh)}
+		if burn_line != "":
+			line = "In reach after a " + burn_line + "."
+		else:
+			var who := ("Both bearing guns" if set.size() == 2 else ("%d bearing guns" % set.size() if set.size() > 2 else "The bearing gun"))
+			line = "%s%s: about %d damage" % [who, " from the planned hex" if plan != null else "", total]
+			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	return {"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)), "hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
-		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,
+		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line, "bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed}
 
 
@@ -6521,12 +8053,8 @@ func _tutorial() -> void:
 	if tips_off or bot or showcase or ended or not tip_handed or hud.tipcard != null or V.is_empty() or not _api_join(): return
 	var info: Dictionary = api.teaching_info()
 	var battle_n := int(info.get("battle", 1))
-	var targets := false
-	for u in V.get("units", []):
-		if u["side"] != "player" or u["dead"] or u.get("squadron", false) or u["activated"]: continue
-		for w in _ui(str(u["id"])).get("weapons", []):
-			for t in w.get("targets", []):
-				if t.get("can", false): targets = true
+	var targets := _red_ring_guns() > 0
+	if tip_pending == "target" and not targets: tip_pending = ""
 	var close := false
 	if sel != "" and not _sel_unit().is_empty():
 		var cu := _ui(sel)
@@ -6559,7 +8087,6 @@ func _tutorial() -> void:
 func _load_opts() -> void:
 	var o := Teaching.load_opts()
 	tips = o["tips"]
-	tips_off = bool(o.get("tipsOff", false))
 	var sp = o.get("speed", 1.0)
 	user_speed = float(sp) if (sp is int or sp is float) and is_finite(float(sp)) and float(sp) > 0.0 else 1.0
 	Teaching.save_opts({})
@@ -6568,12 +8095,20 @@ func _load_opts() -> void:
 
 func _sync_teaching_switch() -> void:
 	tips_off = Teaching.is_off()
-	if args.has("no-tips") or args.has("shots") or args.has("breach-shots") or args.has("f1-trace") or args.has("ui-shots") or args.has("tree-shots"):
+	if showcase or shots_dir != "" or args.has("sheet-check") or args.has("no-tips") or args.has("shots") or args.has("breach-shots") or args.has("f1-trace") or args.has("ui-shots") or args.has("tree-shots"):
 		tips_off = true
 
 
+func _set_teaching_off(off: bool) -> void:
+	# Persist the shared switch before notifying listeners that can immediately read it back.
+	Teaching.set_off(off)
+	_sync_teaching_switch()
+	if tips_off: _tip_dismiss("off")
+	option_changed.emit("tips", not off)
+
+
 func _save_opts() -> void:
-	Teaching.save_opts({"tips": tips, "tipsOff": tips_off, "speed": user_speed})
+	Teaching.save_opts({"tips": tips, "speed": user_speed})
 
 
 # ---------------------------------------------------------------- the bot (both sides on AI, for test runs)
@@ -6584,6 +8119,7 @@ var bot_tried := {}          # ship id -> round the bot last handed it to the AI
 
 
 func _bot_step() -> void:
+	var rules = api
 	var u_id := ""
 	for u in V["units"]:
 		if u["active"]:
@@ -6595,29 +8131,41 @@ func _bot_step() -> void:
 				break
 	if u_id == "":
 		if _classic():
-			_cmd(func(): api.end_turn(); return true)
+			_bot_command(rules.end_turn)
 		else:
-			_cmd(func(): api.end_activation(); return true)
+			_bot_command(rules.end_activation)
 		return
 	sel = u_id
-	var ru = api.unit(u_id)
 	# the game's own player-side AI (sim3d.js botUnit, G1 ai_activate) when the rules have it
-	if api.has_method("ai_activate"):
+	if rules.has_method("ai_activate"):
 		var aid := u_id
 		bot_tried[aid] = V.get("round")
-		_cmd(func():
-			var r0 = api.R.B["round"]
-			api.ai_activate(aid)
+		_bot_command(func() -> void:
+			var r0 = rules.R.B["round"]
+			rules.ai_activate(aid)
 			# a ship the AI leaves idle (nothing in reach, nothing to launch) never starts its activation: pass it, as the
 			# player's Pass does, or the bot would pick it forever (a Corsair carrier fleet softlocked the battle at round 1).
 			# Only in the same round: if the AI's action ended the round, the rules reset every activation flag and gave the
 			# turn back to the player, so a pass now would spend this ship's first move of the new round (issue 1499)
-			if api.R.B["round"] == r0 and api.phase == "player" and api.unit(aid) != null and _jt(api.unit(aid).get("activated")) == false:
-				api.end_activation(aid)
-			return true)
+			if rules.R.B["round"] == r0 and rules.phase == "player":
+				var unit = rules.unit(aid)
+				if unit != null and not _jt(unit.get("activated")):
+					rules.end_activation(aid))
 		return
 	# (rules without ai_activate: just end the activation)
-	_cmd(func(): api.end_activation(); return true)
+	_bot_command(rules.end_activation)
+
+
+func _bot_command(action: Callable) -> void:
+	if not _api_join() or busy or ended or api.phase != "player":
+		return
+	_click_q = {}
+	var rules = api
+	var batch = await _think_batch(func() -> Dictionary:
+		action.call()
+		return {"events": rules.take_events(), "view": rules.view()})
+	if batch != null:
+		_play_command_batch(batch)
 
 
 static func _z0(x) -> Variant:
@@ -6638,6 +8186,7 @@ func _alive_active(id: String) -> bool:
 
 var shot_n := 0
 var fire_shots := 0
+var _taking_shots := false
 
 
 func _snap(name: String) -> void:
@@ -6674,6 +8223,7 @@ func _hover_unit(id: String) -> void:
 func _shots() -> void:
 	# fixed moments for the screenshot-verdict skill: the opening board, a selected ship with its move range, the move
 	# preview, the attack tip on an enemy, the threat map, top-down, mid-battle fire, and the end card
+	_taking_shots = true
 	while busy or warming or api == null:
 		await get_tree().process_frame
 	await get_tree().create_timer(2.5).timeout
@@ -6717,7 +8267,8 @@ func _shots() -> void:
 	_refresh_ui()
 	await get_tree().create_timer(1.0).timeout
 	bot = true
-	while not ended:
+	# _end_flow sets ended before the final banner. Wait for the settled result and end card before the last still.
+	while result.is_empty():
 		await get_tree().process_frame
 	await get_tree().create_timer(2.0).timeout
 	await _snap("end")
@@ -6991,12 +8542,17 @@ func _closeups(id: String, tag: String) -> void:
 	var yaw: float = sv.rotation.y
 	var rr := clampf(float(sv.L) * 1.5, cam.min_r, 140.0)
 	var nm := "%s_%s_%s" % [tag, str(VU.get(id, {}).get("cls", "ship")).replace(" ", ""), id]
+	var use_dof := _death_dof and not reduce_motion and rr < CamRig.DOF_CLOSE_LIMIT
+	if use_dof:
+		cam.set_close_dof(true, float(sv.L))
 	for v in [[yaw + PI / 2.0, 0.35, "port"], [yaw - PI / 2.0, 0.35, "starboard"], [yaw + PI * 0.75, 0.9, "above"]]:
 		cam.a = float(v[0]); cam.b = float(v[1]); cam.r = rr; cam.t = sv.visual_position()
 		cam.snap()
 		await get_tree().create_timer(0.5).timeout
 		await _snap(nm + "_" + str(v[2]))
 	cam.a = save[0]; cam.b = save[1]; cam.r = save[2]; cam.t = save[3]
+	if use_dof:
+		cam.set_close_dof(false)
 	cam.snap()
 
 

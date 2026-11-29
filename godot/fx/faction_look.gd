@@ -15,12 +15,14 @@ extends RefCounted
 #   nebula                     three colours for the battle sky when this faction is the enemy (world.gd)
 #   accent                     a second effect colour; when set, a corona round each engine core (four factions set one)
 #   shield_edge                an edge colour or "rainbow" for the shield bubble's rim (none in use yet)
+#   rift_shape                 contour family for the shared warp, pulse and launch kit
 # Ids never change; display names live in the story tables, not here.
 
 const PATH := "res://fx/faction_looks.json"
 const FALLBACK := "voidsworn"
 
 static var _cache: Dictionary = {}
+static var _warned_factions := {}
 
 
 static func _col(v) -> Variant:
@@ -61,7 +63,13 @@ static func table() -> Dictionary:
 
 static func of(faction: String) -> Dictionary:
 	var t := table()
-	return t.get(faction.to_lower(), t.get(FALLBACK, {}))
+	var id := faction.to_lower()
+	if t.has(id):
+		return t[id]
+	if not _warned_factions.has(id):
+		_warned_factions[id] = true
+		push_warning("FX faction '%s' is unknown. Using '%s'." % [id, FALLBACK])
+	return t.get(FALLBACK, {})
 
 
 # Drop the cache (a look editor or a test that rewrites the json).
@@ -94,3 +102,9 @@ static func weapon(faction: String) -> Color:
 # A faction with no shield bubble (shield null) still gets a hit flash: its weapon colour.
 static func shield(faction: String) -> Color:
 	return _pick(faction, "shield", "weapon")
+
+# Death spark colours are stored beside the rest of the death look as linear RGB.
+static func death_spark(faction: String) -> Color:
+	var look := of(faction)
+	var tint = _col(look.get("death", {}).get("spark"))
+	return tint if tint is Color else look["damage_glow"]

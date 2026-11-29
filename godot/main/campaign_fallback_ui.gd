@@ -18,7 +18,7 @@ const WORDS := {"newRunScreen": "New run", "continueRun": "Continue run", "start
 	"pickFaction": "Faction", "pickAspect": "Aspect", "eventChoice": "Choose", "eventBack": "Back", "prizeStep": "Decide on the prize ships", "prizeSet": "Set", "prizeConfirm": "Confirm",
 	"salvageStep": "Salvage", "takeSalvage": "Take", "rewardNext": "Continue", "takeMod": "Take module", "takeBoon": "Take protocol", "takeRelic": "Take salvage",
 	"takePerk": "Take perk", "c3continue": "Continue", "c3retreat": "Retreat", "c3retreatYes": "Retreat", "c3retreatNo": "Stay", "saveQuit": "Save and quit",
-	"abandonRun": "Abandon run", "buyVariant": "Unlock", "progTab": "Tab", "optAlt": "Alternate start", "optCmd": "Alternate Command", "optHeat": "Heat",
+	"abandonRun": "Abandon run", "discardBrokenRun": "Discard the broken run", "buyVariant": "Unlock", "progTab": "Tab", "optAlt": "Alternate start", "optCmd": "Alternate Command", "optHeat": "Heat",
 	"battle": "Battle", "yardFleet": "Fleet"}
 
 var C
@@ -36,7 +36,7 @@ func bind(campaign) -> void:
 
 func _ready() -> void:
 	k = load("res://ui/ui_scale.gd").k_for(get_viewport().get_visible_rect().size)   # the one shared law (ui_spec.md section 4)
-	font_goth = load("res://ui/battle/brand.gd").display()  # the sci-fi display face (lore round 5)
+	font_goth = load("res://ui/battle/brand.gd").display()  # the head face, Big Shoulders Display (R436 C28)
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(root)

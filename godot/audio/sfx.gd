@@ -1,6 +1,6 @@
 extends Node
 signal cue_started(name: String, options: Dictionary)
-const HUDRes := preload("res://ui/battle/hud.gd")
+const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _imported_ok from the light kit, not the battle HUD
 # The game's sound (sfx.js) in Godot: the same cue table (cues.json, rendered from sfx.js by build/render_synth.js), the
 # same recorded clips (clips/, converted from sfx_data.js) and the same synth takes (synth/, rendered offline from the
 # game's own synth code). A cue plays its recorded layers (round robin, pitch jitter, rate and delay per layer) plus its
@@ -8,6 +8,12 @@ const HUDRes := preload("res://ui/battle/hud.gd")
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
 const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.5}
+const DIST_REF := 230.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
+const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
+const FOCUS_WEIGHT := 4.0
+const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long follows the camera while it plays
+const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustained voice
+const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (gentle: a full swing takes 1.7 s)
 const SENDS := {"weapons": 0.22, "impacts": 0.2, "explosions": 0.3, "ui": 0.06}
 
 var cues := {}
@@ -21,11 +27,19 @@ var tail_t := -9.0
 var rr := {}
 var vol := 0.8
 var on := true
+# Issue 2034 (AAA item 8): two more volume channels under the master Volume. Effects scales every battle sound bus
+# (weapons, impacts, explosions, ambient, deaths); Tactical cues scales the ui bus (turn chimes, confirms, alerts, stings).
+# 1.0 is the mix as it was before the sliders existed.
+var effects_vol := 1.0
+var tactical_vol := 1.0
 var max_voices := 34
 var _amb: AudioStreamPlayer
 var _bed: AudioStreamPlayer
+var _terrain_beds := {}
 const BED_GAIN := 0.0411      # render_ambient_bed.py prints it: the browser's bed level (0.065) over the file's normalising
 var cam: Camera3D
+var focus_fn := Callable()     # issue 2034: returns the selected ship's world position (Vector3) or null; the battle sets it
+var _follow_t := 0.0
 var _pending_generation := 0
 var _cancelled_tags := {}
 var _loop_copies := {}   # issue 1237: source clip -> its looping copy
@@ -38,6 +52,15 @@ var legacy := false
 # Issue 1217: main.gd's front-end sound node loads only the cues whose names start with this ("ui_"), and only their
 # clips, so the title and setup screens get their sounds without loading the battle's.
 var only := ""
+# Issue 1434 (W4): the title's decorative battle sets this before the node enters the tree. A silent node loads no cues,
+# clips or synth takes, never creates or writes an AudioServer bus (the shared sfx bus belongs to the title's UI sound and
+# the real battle), and plays nothing. Before this the showcase loaded the whole bank (about 435 ms) and pushed the
+# shared bus from -21.42 to -5.25 dB at a 0.25 volume setting for a frame.
+var silent := false
+static var _catalogs := {}    # not GPU: cue data and AudioStreams, shared without playback state (issue 1995)
+static var _cue_data: Dictionary    # not GPU: parsed cue table
+static var _clip_index: Dictionary    # not GPU: clip names and paths
+static var _streams := {}    # not GPU: path -> AudioStream (or null for a missing asset)
 var _base_sfx_db := 0.0
 var _duck_db := 0.0
 var _duck_until := 0.0
@@ -48,59 +71,195 @@ var _quiet_until := 0.0
 const PASS_BY_CUE := {
 	"g": 0.17, "pri": 0, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "weapons",
 	"salvo": null, "duck": 0.0, "spj": 0.08, "synth": [],
-	"layers": [{"s": "whoosh", "d": 0.0, "g": 1.0, "r": 1.0, "pj": null}],
+	# Issue 1752 Gate 2: the mastered pass-by (evt_pass_by_slug), level-matched to the old whoosh
+	"layers": [{"s": "evt_pass_by_slug", "d": 0.0, "g": 1.322, "r": 1.0, "pj": null}],
+}
+const ACID_SIZZLE := {
+	"g": 0.14, "pri": 0, "max": 2, "gap": 0.45, "defer": 0.0, "bus": "impacts",
+	"salvo": null, "duck": 0.0, "spj": 0.08, "synth": [],
+	"layers": [{"s": "lasSear", "d": 0.0, "g": 0.55, "r": 0.84, "pj": 0.08}],
+}
+const SHIELD_SPUTTER := {
+	"g": 0.21, "pri": 1, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "impacts",
+	"salvo": null, "duck": 0.0, "spj": 0.07, "synth": [],
+	"layers": [{"s": "arc", "d": 0.0, "g": 0.35, "r": 1.2, "pj": 0.07},
+		{"s": "patterShield", "d": 0.085, "g": 0.5, "r": 0.78, "pj": 0.05}],
 }
 const LEGACY_TAIL_CUES := ["hit_heavy", "shield_break"]
 const LEGACY_PITCH_CUES := ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent"]
 
 
 func _ready() -> void:
+	if silent:
+		set_process(false)
+		return
 	_buses()
-	var t0 := Time.get_ticks_msec()
-	if FileAccess.file_exists("res://audio/cues.json"):
-		cues = JSON.parse_string(FileAccess.get_file_as_string("res://audio/cues.json"))
-	cues["shot_pass_by"] = PASS_BY_CUE
-	var want := {}
-	if only != "":
-		for k in cues.keys():
-			if not str(k).begins_with(only):
-				cues.erase(k)
-				continue
-			for L in cues[k]["layers"]:
-				if L.has("s"):
-					want[L["s"]] = true
-	var idx = JSON.parse_string(FileAccess.get_file_as_string("res://audio/clips/index.json")) if FileAccess.file_exists("res://audio/clips/index.json") else {}
-	for k in idx:
-		if only != "" and not want.has(k):
-			continue
-		var a: Array = []
-		for f in idx[k]:
-			var s := _load("res://audio/clips/" + f)
-			if s != null:
-				a.append(s)
-		if not a.is_empty():
-			clips[k] = a
-	for k in cues:
-		var a: Array = []
-		for f in cues[k]["synth"]:
-			var s := _load("res://audio/synth/" + f)
-			if s != null:
-				a.append(s)
-		synth[k] = a
-		for variant in cues[k].get("variants", {}):
-			var va: Array = []
-			for f in cues[k]["variants"][variant].get("synth", []):
-				var vs := _load("res://audio/synth/" + f)
-				if vs != null:
-					va.append(vs)
-			synth[k + ":" + variant] = va
-	print("[sfx] %d cues, %d clip sets, loaded in %d ms" % [cues.size(), clips.size(), Time.get_ticks_msec() - t0])
+	# issue 1995: the cue table and the streams load once per run and are shared (read-only) by every sound node with the
+	# same prefix. Issue 1518: a clip still being read on a worker is never waited for; it joins this node's own copy of
+	# its set once read (_collect_late), and a catalog with late takes is not shared.
+	var catalog: Array = _catalogs.get(only, [])
+	if catalog.is_empty():
+		var late: Array = []
+		catalog = _load_catalog(only, late)
+		if late.is_empty():
+			for part in catalog:
+				part.make_read_only()
+			_catalogs[only] = catalog
+		else:
+			_late = late
+	cues = catalog[0]
+	clips = catalog[1]
+	synth = catalog[2]
 	set_volume(vol)
 
 
-func _load(p: String) -> AudioStream:
+static func _load_catalog(prefix: String, late: Array) -> Array:
+	var t0 := Time.get_ticks_msec()
+	_read_data()
+	var catalog_cues := _cue_data.duplicate()
+	var catalog_clips := {}
+	var catalog_synth := {}
+	var want := {}
+	if prefix != "":
+		for k in _cue_data:
+			if not str(k).begins_with(prefix):
+				catalog_cues.erase(k)
+				continue
+			for L in _cue_data[k]["layers"]:
+				if L.has("s"):
+					want[L["s"]] = true
+	for k in _clip_index:
+		if prefix != "" and not want.has(k):
+			continue
+		var a := _load_takes("res://audio/clips/", _clip_index[k], "clips", k, late)
+		if not a.is_empty():
+			catalog_clips[k] = a
+	for k in catalog_cues:
+		var cue: Dictionary = catalog_cues[k]
+		catalog_synth[k] = _load_takes("res://audio/synth/", cue["synth"], "synth", k, late)
+		for variant in cue.get("variants", {}):
+			var vk: String = k + ":" + variant
+			catalog_synth[vk] = _load_takes("res://audio/synth/", cue["variants"][variant].get("synth", []), "synth", vk, late)
+	print("[sfx] %d cues, %d clip sets, loaded in %d ms" % [catalog_cues.size(), catalog_clips.size(), Time.get_ticks_msec() - t0])
+	return [catalog_cues, catalog_clips, catalog_synth]
+
+
+# issue 2161 (Artoo on PR 2010): cues.json and clips/index.json are parsed once, by whichever of prefetch() and
+# _load_catalog() comes first; the other reuses the result
+static var _json_reads := 0   # not GPU: how many catalog files were parsed (the check reads it)
+
+
+static func _read_data() -> void:
+	if not _cue_data.is_empty():
+		return
+	_cue_data = _read_catalog_json("res://audio/cues.json")
+	_cue_data["shot_pass_by"] = PASS_BY_CUE
+	_cue_data["acid_sizzle"] = ACID_SIZZLE
+	_cue_data["shield_sputter"] = SHIELD_SPUTTER
+	_clip_index = _read_catalog_json("res://audio/clips/index.json")
+
+
+static func _read_catalog_json(path: String) -> Dictionary:
+	_json_reads += 1
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else {}
+	return data if data is Dictionary else {}
+
+
+# a take still being read on a worker goes on `late` as [path, into, key] instead of being waited for
+static func _load_takes(folder: String, files: Array, into: String, key: String, late: Array) -> Array:
+	var takes: Array = []
+	for file in files:
+		var p: String = folder + file
+		if _pending.has(p) and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			late.append([p, into, key])
+			continue
+		var stream := _load(p)
+		if stream != null:
+			takes.append(stream)
+	return takes
+
+
+# issue 1518 (LOAD25 cold: a close during the battle's first frame waited on its 0.3 s of clip loads): the game starts
+# reading the battle's clips on worker threads when it starts (main.gd), and a battle's sound only collects them.
+# Paths only (path -> true); the streams stay in the ResourceLoader.
+static var _pending := {}   # not GPU: paths only (path -> true), the streams stay in the ResourceLoader
+static var _prefetch_calls := 0   # startup_close_check counts requests even after their clips are collected
+
+
+static func prefetch() -> void:
+	_prefetch_calls += 1
+	var paths: Array = []
+	_read_data()
+	for k in _clip_index:
+		for f in _clip_index[k]:
+			paths.append("res://audio/clips/" + str(f))
+	for k in _cue_data:
+		if not (_cue_data[k] is Dictionary):
+			continue
+		for f in _cue_data[k].get("synth", []):
+			paths.append("res://audio/synth/" + str(f))
+		for variant in _cue_data[k].get("variants", {}):
+			for f in _cue_data[k]["variants"][variant].get("synth", []):
+				paths.append("res://audio/synth/" + str(f))
+	for p in paths:
+		if _pending.has(p) or ResourceLoader.has_cached(p) or not GSRes._imported_ok(p):
+			continue
+		if ResourceLoader.load_threaded_request(p) == OK:
+			_pending[p] = true
+
+
+# true once every prefetched clip is read
+static func prefetch_ready() -> bool:
+	for p in _pending:
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+	return true
+
+
+# Artoo on PR 1445: a clip still being read on a worker when this sound starts is never waited for. It joins its set
+# once the read is done (_process looks each frame); until then that set plays the takes it has, or stays quiet.
+var _late: Array = []   # [path, "clips" or "synth", key]
+
+
+func _collect_late() -> void:
+	var keep: Array = []
+	for e in _late:
+		var p: String = e[0]
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			keep.append(e)
+			continue
+		var s := _load(p)   # read by now: collected at once
+		if s == null:
+			continue
+		var d: Dictionary = clips if e[1] == "clips" else synth
+		if not d.has(e[2]):
+			d[e[2]] = []
+		(d[e[2]] as Array).append(s)
+	_late = keep
+
+
+# the game is closing: whatever finished is collected, the rest is left to the loader (main.gd quit_clean)
+static func drop_pending() -> void:
+	for p in _pending.keys():
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_LOADED:
+			ResourceLoader.load_threaded_get(p)
+	_pending.clear()
+
+
+static func _load(p: String) -> AudioStream:
+	if not _streams.has(p):
+		_streams[p] = _read_stream(p)
+	return _streams[p]
+
+
+static func _read_stream(p: String) -> AudioStream:
+	if _pending.has(p):
+		_pending.erase(p)
+		var got = ResourceLoader.load_threaded_get(p)   # waits only for what the worker has not read yet
+		if got is AudioStream:
+			return got
 	# the imported stream when the project has been imported or exported, else the raw Ogg file
-	if HUDRes.imported_ok(p):
+	if GSRes._imported_ok(p):
 		var r = load(p)
 		if r is AudioStream:
 			return r
@@ -156,6 +315,8 @@ func set_volume(v: float) -> void:
 	if not is_finite(v):
 		return
 	vol = clampf(v, 0.0, 1.0)
+	if silent:
+		return
 	var g := 0.62 * pow(vol, 1.6) if on else 0.0
 	_base_sfx_db = linear_to_db(maxf(g, 1e-5)) + 2.0
 	var i := AudioServer.get_bus_index("sfx")
@@ -169,10 +330,31 @@ func set_on(v: bool) -> void:
 	set_volume(vol)
 
 
+# Issue 2034: the same curve as the master Volume, so the slider feels alike; 1.0 leaves the mix as it was.
+static func channel_gain(v: float) -> float:
+	return pow(clampf(v, 0.0, 1.0), 1.6)
+
+
+func set_effects_volume(v: float) -> void:
+	if not is_finite(v):
+		return
+	effects_vol = clampf(v, 0.0, 1.0)
+	_apply_mix()
+
+
+func set_tactical_volume(v: float) -> void:
+	if not is_finite(v):
+		return
+	tactical_vol = clampf(v, 0.0, 1.0)
+	_apply_mix()
+
+
 # Issue 771. The beat, the core-flash duck and the near-silence hold are layers on the same buses, so the
 # lowest one wins. The death bus stays out of the beat and the core duck; the near-silence rides the parent
 # sfx bus so it takes the death too. All values are dB; zero means no duck.
 func _apply_mix() -> void:
+	if silent:
+		return
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
@@ -180,11 +362,26 @@ func _apply_mix() -> void:
 		_quiet_db = 0.0
 	var beat_db := -6.0 if _beat else 0.0
 	var mix := minf(beat_db, _duck_db)
+	var eg := channel_gain(effects_vol)
+	var effects_db := linear_to_db(maxf(eg, 1e-5))
 	for b in ["battle_sfx", "music_duck"]:
 		var i := AudioServer.get_bus_index(b)
 		if i >= 0:
 			# The near-silence hold must take the music too; the music bus is not under sfx.
-			AudioServer.set_bus_volume_db(i, minf(mix, _quiet_db) if b == "music_duck" else mix)
+			# Issue 2034: the Effects volume rides battle_sfx (the weapons, impacts, explosions and ambient buses sit under it).
+			AudioServer.set_bus_volume_db(i, minf(mix, _quiet_db) if b == "music_duck" else mix + effects_db)
+			if b == "battle_sfx":
+				AudioServer.set_bus_mute(i, effects_vol <= 0.001)
+	# the death bus sends to sfx, not battle_sfx (it stays out of the beat and the core duck), so it takes Effects itself
+	var di := AudioServer.get_bus_index("death")
+	if di >= 0:
+		AudioServer.set_bus_volume_db(di, effects_db)
+		AudioServer.set_bus_mute(di, effects_vol <= 0.001)
+	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
+	var ui := AudioServer.get_bus_index("ui")
+	if ui >= 0:
+		AudioServer.set_bus_volume_db(ui, linear_to_db(maxf(float(BUSES["ui"]) * channel_gain(tactical_vol), 1e-5)))
+		AudioServer.set_bus_mute(ui, tactical_vol <= 0.001)
 	var si := AudioServer.get_bus_index("sfx")
 	if si >= 0:
 		AudioServer.set_bus_volume_db(si, _base_sfx_db + _quiet_db)
@@ -265,9 +462,81 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
+# Issue 2034. How far the camera is from a positional sound sets its level (never below half, never above full).
+func _near_factor(pos: Vector3) -> float:
+	if cam == null:
+		return 1.0
+	return clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.5, 1.0)
+
+
+func _focus_pos():
+	if focus_fn.is_valid():
+		var f = focus_fn.call()
+		if f is Vector3:
+			return f
+	return null
+
+
+# How audible a sound is, for choosing which voice to give up: its loudness, the camera's distance with no floor (so a sound
+# at 900 still ranks below one at 300), four times that for a sound within a hex and a half of the selected ship, and less
+# as it nears its end. A sound with no place (a ui cue) counts as at the camera.
+func _aud_of(gl: float, pos, focus, life: float) -> float:
+	var a := gl * life
+	if pos is Vector3:
+		if cam != null:
+			a *= clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.15, 1.5)
+		if focus is Vector3 and (focus as Vector3).distance_to(pos) <= FOCUS_RADIUS:
+			a *= FOCUS_WEIGHT
+	return a
+
+
+# Where a sound sits, apart from how loud it is: the camera's distance and the selected ship's nearness (an unplaced sound
+# counts as at the camera). An incoming sound is dropped only when its place is worse than the voice it would replace, so a
+# deliberately quieter cue (the second acid sizzle) at the same place still takes the slot of an older one.
+func _place_of(pos, focus) -> float:
+	return _aud_of(1.0, pos, focus, 1.0)
+
+
+func _aud_voice(v: Dictionary, now: float, focus) -> float:
+	var span := maxf(0.05, float(v.end) - float(v.start))
+	var life := lerpf(0.4, 1.0, clampf((float(v.end) - now) / span, 0.0, 1.0))
+	return _aud_of(float(v.gl), v.pos, focus, life)
+
+
+# the index of the least audible voice in `list`; equal sounds give up the oldest (first) one
+func _weakest(list: Array, now: float, focus) -> int:
+	var vi := 0
+	var vw := INF
+	for i in list.size():
+		var w := _aud_voice(list[i], now, focus)
+		if w < vw:
+			vw = w
+			vi = i
+	return vi
+
+
+# Issue 2034: a sustained positional voice (a death bed, a wreck's burn, a long vent) follows the camera's distance gently
+# while it plays. The factor moves at most FOLLOW_RATE a second, and stops once the voice's own fade-out begins.
+func _follow_camera(now: float, elapsed: float) -> void:
+	if cam == null:
+		return
+	for v in active:
+		if not bool(v.follow) or now >= float(v.fade_at):
+			continue
+		var target := _near_factor(v.pos)
+		var dk := move_toward(float(v.dk), target, FOLLOW_RATE * elapsed)
+		if is_equal_approx(dk, float(v.dk)):
+			continue
+		v.dk = dk
+		for i in v.players.size():
+			var p = v.players[i]
+			if is_instance_valid(p):
+				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk, 1e-5))
+
+
 # o: {pos: Vector3, gain, rate, delay}
 func play(name: String, o := {}) -> void:
-	if not on or not cues.has(name):
+	if silent or not on or not cues.has(name):
 		return
 	var cue: Dictionary = cues[name]
 	var variant := str(o.get("variant", ""))
@@ -288,24 +557,73 @@ func play(name: String, o := {}) -> void:
 			return
 		t = nt
 	last[name] = t
+	# Issue 2034 (Artoo, PR 2071): this is only a reservation. If the sound is then refused (a distant one with no voice to
+	# take), _start hands the slot back, so it cannot block a louder sound for the same cue. Every open reservation is kept
+	# by identity, so refusals in any order leave the cooldown at the newest sound that played or is still waiting.
+	if not _pend.has(name):
+		_pend[name] = []
+	_pend[name].append(t)
+	var slot := {"t": t}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
 	var generation := _pending_generation
 	var start := t - now
 	if start <= 0.01:
-		_start(name, o, lay)
+		_start(name, o, lay, slot)
 	else:
-		get_tree().create_timer(start, false, false, true).timeout.connect(_start_pending.bind(generation, name, o, lay))
+		get_tree().create_timer(start, false, false, true).timeout.connect(_start_pending.bind(generation, name, o, lay, slot))
 
 
-func _start_pending(generation: int, name: String, o: Dictionary, lay: Array) -> void:
+func _start_pending(generation: int, name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 	if generation == _pending_generation:
-		_start(name, o, lay)
+		_start(name, o, lay, slot)
 
 
-func _start(name: String, o: Dictionary, lay: Array) -> void:
-	if not on or _cancelled_tags.has(o.get("tag", "")):
+# Issue 2034: a start never starts another one in the same call (the salvo tail is always delayed), so a start that finds
+# itself two deep is a loop: it is dropped, not allowed to run until the stack overflows (volley_voice_check, CI Nov 25).
+var _start_depth := 0
+
+
+func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
+	var started := false
+	if _start_depth < 2:
+		_start_depth += 1
+		started = _start_voice(name, o, lay)
+		_start_depth -= 1
+	_settle_slot(name, slot, started)
+
+
+# Issue 2034 (Artoo, PR 2071): open reservations per cue (not yet started or refused) and the newest time a cue really played.
+var _pend := {}
+var _played := {}
+
+
+# A started sound commits its reservation. A refused one is retired by identity, and the cooldown drops back to the newest of
+# what really played and what is still waiting; it is only ever lowered, never raised, so a newer reservation stays in force.
+func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
+	if slot.is_empty():
 		return
+	var pend: Array = _pend.get(name, [])
+	pend.erase(float(slot.t))
+	if pend.is_empty():
+		_pend.erase(name)
+	if started:
+		_played[name] = maxf(float(_played.get(name, -INF)), float(slot.t))
+		return
+	if not last.has(name):
+		return
+	var keep := float(_played.get(name, -INF))
+	for x in pend:
+		keep = maxf(keep, float(x))
+	if keep == -INF:
+		last.erase(name)
+	elif keep < float(last[name]):
+		last[name] = keep
+
+
+func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
+	if not on or _cancelled_tags.has(o.get("tag", "")):
+		return false
 	var cue: Dictionary = cues[name]
 	var now := _now()
 	var t := now
@@ -320,24 +638,43 @@ func _start(name: String, o: Dictionary, lay: Array) -> void:
 			tail_t = now
 			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": o.get("pos")})
 	var pos = o.get("pos")
-	if pos is Vector3 and cam != null:
-		var dist := cam.global_position.distance_to(pos)
-		gain *= clampf(sqrt(230.0 / maxf(1.0, dist)), 0.5, 1.0)
+	# issue 2034: the distance factor is kept apart from the gain so a sustained voice can follow the camera while it plays
+	var dk := _near_factor(pos) if pos is Vector3 else 1.0
 	_reap(now)
+	# issue 2034: when a cue or the whole mix is out of voices, the weakest one goes (quiet and far, nearly finished), not
+	# the oldest, and a voice near the selected ship is kept. An incoming positional sound in a worse place than that one is dropped.
+	var focus = _focus_pos()
+	var in_gl := gain
+	var top_layer := 0.0
+	for L in lay:
+		top_layer = maxf(top_layer, float(L.g))
+	in_gl *= top_layer
+	var in_place := _place_of(pos, focus)
 	var list: Array = by_cue.get(name, [])
 	while list.size() >= int(cue["max"]):
-		_steal(list[0])
+		var vi := _weakest(list, now, focus)
+		if pos is Vector3 and in_place < _place_of(list[vi].pos, focus):
+			return false
+		_steal(list[vi])
 	if active.size() >= max_voices:
 		var pri := int(cue["pri"])
 		var vi := -1
+		var vw := 0.0
 		for i in active.size():
-			if int(active[i].pri) <= pri and (vi < 0 or int(active[i].pri) < int(active[vi].pri)):
+			if int(active[i].pri) > pri:
+				continue
+			var w := _aud_voice(active[i], now, focus)
+			if vi < 0 or int(active[i].pri) < int(active[vi].pri) or (int(active[i].pri) == int(active[vi].pri) and w < vw):
 				vi = i
+				vw = w
 		if vi < 0:
-			return
+			return false
+		if pos is Vector3 and int(active[vi].pri) == pri and in_place < _place_of(active[vi].pos, focus):
+			return false
 		_steal(active[vi])
 	var u := randf() * 2.0 - 1.0
-	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", "")}
+	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
+		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "follow": false, "fade_at": INF}
 	var dur := 0.0
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
 	var limit := float(o.get("duration", cue.get("duration", 0.0)))
@@ -359,7 +696,7 @@ func _start(name: String, o: Dictionary, lay: Array) -> void:
 			p3.position = pos
 			p3.stream = st
 			p3.pitch_scale = rate
-			p3.volume_db = linear_to_db(maxf(gain * float(L.g), 1e-5))
+			p3.volume_db = linear_to_db(maxf(gain * dk * float(L.g), 1e-5))
 			p3.bus = "death" if o.get("death", false) else cue["bus"]
 			p = p3
 		else:
@@ -384,10 +721,13 @@ func _start(name: String, o: Dictionary, lay: Array) -> void:
 			# avoids a freed lambda capture, which errors before its body can guard it.
 			get_tree().create_timer(start, false, false, true).timeout.connect(_play_pending.bind(weakref(p), v))
 		v.players.append(p)
+		v.base.append(gain * float(L.g))
 		dur = maxf(dur, float(L.d) + st.get_length() / rate)
 	if limit > 0.0:
 		dur = limit
+		v.fade_at = t + maxf(0.0, limit - 0.06)   # the voice's own fade-out takes the level from here
 	v.end = t + dur + 0.05
+	v.follow = pos is Vector3 and cam != null and dur >= SUSTAIN_MIN
 	list.append(v)
 	by_cue[name] = list
 	active.append(v)
@@ -395,6 +735,7 @@ func _start(name: String, o: Dictionary, lay: Array) -> void:
 		_ambient_duck = maxf(_ambient_duck, float(cue["duck"]))
 		_ambient_duck_until = now + 0.5
 	cue_started.emit(name, o)
+	return true
 
 
 func _play_pending(player: WeakRef, voice: Dictionary) -> void:
@@ -403,10 +744,17 @@ func _play_pending(player: WeakRef, voice: Dictionary) -> void:
 		p.call("play")
 
 
-func _process(_delta: float) -> void:
-	_reap(_now())
+func _process(delta: float) -> void:
+	if not _late.is_empty():
+		_collect_late()
+	var now := _now()
+	_reap(now)
 	_apply_mix()
-	if _now() >= _ambient_duck_until:
+	_follow_t += delta
+	if _follow_t >= FOLLOW_STEP:
+		_follow_camera(now, _follow_t)
+		_follow_t = 0.0
+	if now >= _ambient_duck_until:
 		_ambient_duck = 0.0
 	var i := AudioServer.get_bus_index("ambient")
 	if i >= 0:
@@ -415,6 +763,8 @@ func _process(_delta: float) -> void:
 
 # R73 hook. The picture owns its clock; audio remains at normal pitch/speed.
 func death_beat(enabled: bool) -> void:
+	if silent:
+		return
 	_beat = enabled
 	_apply_mix()
 	# Music can be created after SFX, so connect its send when the beat is sampled.
@@ -423,10 +773,14 @@ func death_beat(enabled: bool) -> void:
 		AudioServer.set_bus_send(music, "music_duck")
 
 
-func stop_tag(tag: String) -> void:
-	_cancelled_tags[tag] = true
+func stop_tag(tag: String, cancel_pending := true) -> void:
+	if cancel_pending:
+		_cancelled_tags[tag] = true
 	for v in active.duplicate():
 		if v.get("tag") == tag:
+			if not cancel_pending:
+				_steal(v)
+				continue
 			_drop(v)
 			for p in v.players:
 				if is_instance_valid(p):
@@ -462,6 +816,8 @@ func _reap(now: float) -> void:
 func stop_all() -> void:
 	_pending_generation += 1
 	last.clear()
+	_pend.clear()
+	_played.clear()
 	_duck_db = 0.0
 	_duck_until = 0.0
 	_quiet_db = 0.0
@@ -470,23 +826,39 @@ func stop_all() -> void:
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
 	for v in active.duplicate():
 		_steal(v)
+	for player in _terrain_beds.values():
+		player.queue_free()
+	_terrain_beds.clear()
 
 
 # ---- the game's cue helpers (sfx.js) ----
 
-func gun(k: String, sq: bool, style, pos = null, delay := 0.0) -> void:
+# Issue 1752 Gate 2: a weapon's own recorded sound is a variant of the cue its family plays, named "faction.weapon_id"
+# (or the bare weapon_id for strike craft any faction flies). No such variant: the cue's base sound, as before.
+func weapon_variant(name: String, fac: String, wid: String) -> String:
+	var vs: Dictionary = cues.get(name, {}).get("variants", {})
+	if vs.has(fac + "." + wid):
+		return fac + "." + wid
+	if wid != "" and vs.has(wid):
+		return wid
+	return ""
+
+
+func gun(k: String, sq: bool, style, pos = null, delay := 0.0, fac := "", wid := "") -> void:
 	if sq:
-		play("gun_sq", {"pos": pos, "delay": delay})
+		play("gun_sq", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_sq", fac, wid)})
 		return
 	if k == "flak":
-		play("gun_flak", {"pos": pos, "delay": delay})
+		play("gun_flak", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_flak", fac, wid)})
 		return
 	if style == "twin":
-		play("gun_shell", {"pos": pos, "gain": 0.8, "delay": delay})
-		play("gun_shell", {"pos": pos, "gain": 0.6, "delay": delay + 0.05})
+		var variant := weapon_variant("gun_shell", fac, wid)
+		play("gun_shell", {"pos": pos, "gain": 0.8, "delay": delay, "variant": variant})
+		play("gun_shell", {"pos": pos, "gain": 0.6, "delay": delay + 0.05, "variant": variant})
 		return
 	var n := "gun_" + (str(style) if style != null else "shell")
-	play(n if cues.has(n) else "gun_shell", {"pos": pos, "delay": delay})
+	n = n if cues.has(n) else "gun_shell"
+	play(n, {"pos": pos, "delay": delay, "variant": weapon_variant(n, fac, wid)})
 
 
 # Issue 771: the lance and the torpedo charge briefly before the shot. Guns stay dry.
@@ -496,43 +868,65 @@ const CHARGE_LEAD := {"lance_charge": 0.26, "torp_charge": 0.30}
 # Issue 1211: with `sched` (a Callable(seconds, Callable), the battle's effect-clock scheduler) the shot cue lands on the
 # effect's own fire time fire_at and the charge leads it by its usual lead (from now at the earliest), both on that clock,
 # so hit pause and the kill beat delay them with the picture. Without it: the charge now, the shot after the fixed lead.
-func _charged(shot: String, charge: String, pos, fire_at := -1.0, sched := Callable()) -> void:
+# Issue 1752: fac and wid pick the weapon's own variant of the shot and the charge; a charge variant may set its own
+# "lead" in cues.json (a longer pull-in starts earlier so it still ends on the shot).
+func _charge_lead(charge: String, cv: String) -> float:
+	return float(cues.get(charge, {}).get("variants", {}).get(cv, {}).get("lead", CHARGE_LEAD.get(charge, 0.0)))
+
+
+func _charged(shot: String, charge: String, pos, fire_at := -1.0, sched := Callable(), fac := "", wid := "") -> void:
 	var has_charge := not legacy and cues.has(charge)
+	var sv := weapon_variant(shot, fac, wid)
+	var cv := weapon_variant(charge, fac, wid)
+	var lead := _charge_lead(charge, cv)
 	if fire_at >= 0.0 and sched.is_valid():
-		var lead := float(CHARGE_LEAD.get(charge, 0.0))
 		if has_charge:
-			sched.call(maxf(fire_at - lead, 0.0), func() -> void: play(charge, {"pos": pos}))
-		sched.call(fire_at, func() -> void: play(shot, {"pos": pos}))
+			sched.call(maxf(fire_at - lead, 0.0), func() -> void: play(charge, {"pos": pos, "variant": cv}))
+		sched.call(fire_at, func() -> void: play(shot, {"pos": pos, "variant": sv}))
 		return
 	if not has_charge:
-		play(shot, {"pos": pos})
+		play(shot, {"pos": pos, "variant": sv})
 		return
-	play(charge, {"pos": pos})
-	play(shot, {"pos": pos, "delay": float(CHARGE_LEAD[charge])})
+	play(charge, {"pos": pos, "variant": cv})
+	play(shot, {"pos": pos, "delay": lead, "variant": sv})
 
 
-func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callable(), fires := []) -> void:
+func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callable(), fires := [], wid := "") -> void:
 	var shot := "lance_dark" if fac == "deathless" else "lance_choir" if fac == "ithar" else "lance_ion" if ion else "lance"
 	if fires.is_empty():
-		_charged(shot, "lance_charge", pos, fire_at, sched)
+		_charged(shot, "lance_charge", pos, fire_at, sched, fac, wid)
 		return
 	# one shot cue per fire time (the null lance), the charge leading the first; on the effect clock when sched is given
-	var lead := float(CHARGE_LEAD["lance_charge"])
+	var sv := weapon_variant(shot, fac, wid)
+	var cv := weapon_variant("lance_charge", fac, wid)
+	var lead := _charge_lead("lance_charge", cv)
 	if sched.is_valid():
 		if not legacy:
-			sched.call(maxf(float(fires.min()) - lead, 0.0), func() -> void: play("lance_charge", {"pos": pos}))
+			sched.call(maxf(float(fires.min()) - lead, 0.0), func() -> void: play("lance_charge", {"pos": pos, "variant": cv}))
 		for t in fires:
-			sched.call(float(t), func() -> void: play(shot, {"pos": pos}))
+			sched.call(float(t), func() -> void: play(shot, {"pos": pos, "variant": sv}))
 		return
 	if not legacy:
-		play("lance_charge", {"pos": pos, "delay": maxf(float(fires.min()) - lead, 0.0)})
+		play("lance_charge", {"pos": pos, "delay": maxf(float(fires.min()) - lead, 0.0), "variant": cv})
 	for t in fires:
-		play(shot, {"pos": pos, "delay": float(t)})
+		play(shot, {"pos": pos, "delay": float(t), "variant": sv})
 
 
-func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable()) -> void:
+# Issue 1752: the Eclipse null cannon's capacitor charge, once per volley, ending on its first shot (its cue's "lead"
+# fits the picture's capacitor wind-up in fx_weapons.gd "gauss").
+func gauss_charge(pos, fire_at: float, sched := Callable()) -> void:
+	if legacy or not cues.has("gauss_charge"):
+		return
+	var lead := float(cues["gauss_charge"].get("lead", 0.25))
+	if sched.is_valid():
+		sched.call(maxf(fire_at - lead, 0.0), func() -> void: play("gauss_charge", {"pos": pos}))
+	else:
+		play("gauss_charge", {"pos": pos, "delay": maxf(fire_at - lead, 0.0)})
+
+
+func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable(), wid := "") -> void:
 	var m := {"corsair": "torp_rocket", "chorus": "torp_sac", "ithar": "torp_star", "voidsworn": "torp_heavy"}
-	_charged(m.get(fac, "torp"), "torp_charge", pos, fire_at, sched)
+	_charged(m.get(fac, "torp"), "torp_charge", pos, fire_at, sched, fac, wid if wid != "" else "torp")
 
 
 # The death bed: a looped low rumble held for the whole death picture. Its length comes from the death beats.
@@ -556,27 +950,36 @@ const HIT_BY_WEAPON := {
 	"las": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
 }
-const HIT_BY_TARGET := {"chorus": "hit_wet", "ithar": "hit_glass"}
-const CRIT_BEAT := preload("res://fx/fx_weapons.gd").CRIT_BEAT
+const HIT_BY_TARGET := {"chorus": "hit_wet", "ithar": "hit_glass", "deathless": "hit_obsidian"}
+const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
-func impact_cue(fam: String, target_fac: String, heavy := false) -> String:
+# Issue 1752: shooter is the firing ship's faction. A Chorus shot on a metal hull (no target material cue) is acid.
+func impact_cue(fam: String, target_fac: String, heavy := false, shooter := "") -> String:
 	if HIT_BY_TARGET.has(target_fac):
 		return str(HIT_BY_TARGET[target_fac])
 	if heavy:
 		return "hit_heavy"
+	# Issue 1752: a Chorus shot on a metal hull eats in (a critical keeps hit_heavy)
+	if shooter == "chorus" and cues.has("hit_acid"):
+		return "hit_acid"
 	return str(HIT_BY_WEAPON.get(fam, "hit"))
 
 
-func impact(fam: String, target_fac: String, pos, heavy: bool, sched: Callable) -> void:
-	play(impact_cue(fam, target_fac, heavy), {"pos": pos})
+func impact(fam: String, target_fac: String, pos, heavy: bool, sched: Callable, shooter := "") -> void:
+	play(impact_cue(fam, target_fac, heavy, shooter), {"pos": pos})
 	if heavy and HIT_BY_TARGET.has(target_fac):
 		# Issue 1238 (F5.4): the heavy tail under a Chorus or Glasswright hit keeps the target's material (its variant)
 		sched.call(CRIT_BEAT, func() -> void: play("hit_heavy", {"pos": pos, "gain": 0.55, "variant": target_fac}))
+	elif heavy and shooter != "chorus" and fam in ["shell", "rail", "gauss"]:
+		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.42}))
 
 
-func shield(pos = null, big := false) -> void:
-	play("shield_break" if big else "shield", {"pos": pos})
+# Issue 1752: fac is the shielded ship's faction (the Glasswright prismatic barrier has its own break).
+func shield(pos = null, big := false, fac := "") -> void:
+	play("shield_break" if big else "shield", {"pos": pos, "variant": fac})
+	if big and not HIT_BY_TARGET.has(fac):
+		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35})
 
 
 func boom(s := 1.0, pos = null) -> void:
@@ -602,10 +1005,12 @@ func sting(win: bool) -> void:
 # drones and a fifth, a breath of air, rendered offline into a seamless 120 s loop) with the recorded room tone over it;
 # both fade in over a few seconds and sit on the ambient bus, which explosions duck
 func ambient_start() -> void:
+	if silent:
+		return
 	if _bed == null:
 		var bs := _load("res://audio/synth/ambient_bed.ogg")
 		if bs is AudioStreamOggVorbis:
-			var ob := bs as AudioStreamOggVorbis
+			var ob := bs.duplicate() as AudioStreamOggVorbis
 			ob.loop = true
 			ob.loop_offset = 1.0   # the file is [1 s of tail][the 120 s loop][1 s of head]; loop 121 s -> 1 s
 			ob.bpm = 60.0
@@ -622,10 +1027,32 @@ func ambient_start() -> void:
 	_amb = AudioStreamPlayer.new()
 	var st: AudioStream = clips["ambient"][0]
 	if st is AudioStreamOggVorbis:
+		st = st.duplicate()
 		(st as AudioStreamOggVorbis).loop = true
 	_amb.stream = st
 	_amb.bus = "ambient"
 	add_child(_amb)
 	_amb.volume_db = -60.0
 	_amb.play(randf() * st.get_length() * 0.5)
-	create_tween().tween_property(_amb, "volume_db", linear_to_db(0.032), 5.0)  # the browser's room tone level over the bed
+	# Issue 1752: the bridge bed (amb_bridge_bed) replaces the room tone; 0.113 matches the old 0.032 tone's level
+	create_tween().tween_property(_amb, "volume_db", linear_to_db(0.113), 5.0)
+
+
+# Terrain is fixed for a battle. The beds sit under the bridge on the same ducked, muted bus.
+func terrain_bed(name: String) -> void:
+	if silent or _terrain_beds.has(name) or not cues.has(name):
+		return
+	var c: Dictionary = cues[name]
+	var layers := _layers(name, c)
+	if layers.is_empty() or not layers[0].st is AudioStreamOggVorbis:
+		return
+	var stream := (layers[0].st as AudioStreamOggVorbis).duplicate() as AudioStreamOggVorbis
+	stream.loop = true
+	var player := AudioStreamPlayer.new()
+	player.stream = stream
+	player.bus = c["bus"]
+	add_child(player)
+	_terrain_beds[name] = player
+	player.volume_db = -60.0
+	player.play()
+	create_tween().tween_property(player, "volume_db", linear_to_db(float(c["g"]) * float(layers[0].g)), 4.0)

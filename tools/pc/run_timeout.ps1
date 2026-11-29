@@ -340,6 +340,42 @@ function Update-RunTree($Tree) {
     }
   } while ($added)
 }
+function Test-TreeCpuProgress($Tree, $CpuTicks, [long]$MinDeltaTicks = 0) {
+  $delta = [long]0
+  foreach ($child in $Tree.Values) {
+    try {
+      # Keep per-process totals. A child exiting must not hide another child's work by lowering a tree-wide sum.
+      $ticks = $child.TotalProcessorTime.Ticks
+      $prev = if ($CpuTicks.ContainsKey($child.Id)) { [long]$CpuTicks[$child.Id] } else { [long]0 }
+      if ($ticks -gt $prev) { $delta += ($ticks - $prev) }
+      $CpuTicks[$child.Id] = $ticks
+    } catch [InvalidOperationException] { }
+      catch [ComponentModel.Win32Exception] { }
+  }
+  if ($MinDeltaTicks -gt 0) { return $delta -ge $MinDeltaTicks }
+  return $delta -gt 0
+}
+function Test-AgentCompleted($CompleteFile, $Logs, [DateTime]$LaunchUtc) {
+  if (-not $CompleteFile -or -not (Test-Path -LiteralPath $CompleteFile -PathType Leaf)) { return $false }
+  $cf = Get-Item -LiteralPath $CompleteFile -ErrorAction SilentlyContinue
+  if (-not $cf -or $cf.Length -le 0 -or $cf.LastWriteTimeUtc -lt $LaunchUtc.AddSeconds(-1)) { return $false }
+  $primary = @($Logs | Where-Object { $_ } | Select-Object -First 1)
+  if (-not $primary.Count -or -not (Test-Path -LiteralPath $primary[0] -PathType Leaf)) { return $false }
+  $tail = @(Get-Content -LiteralPath $primary[0] -Tail 40 -ErrorAction SilentlyContinue)
+  if (-not $tail.Count) { return $false }
+  $tokenLine = -1
+  for ($i = $tail.Count - 1; $i -ge 0; $i--) {
+    if ($tail[$i].Trim() -ceq 'tokens used' -and ($i + 1) -lt $tail.Count -and $tail[$i + 1].Trim() -cmatch '^[0-9][0-9,]*$') {
+      $tokenLine = $i
+      break
+    }
+  }
+  if ($tokenLine -lt 0) { return $false }
+  for ($j = $tokenLine + 1; $j -lt $tail.Count; $j++) {
+    if ($tail[$j].Trim() -ceq 'exec') { return $false }
+  }
+  return $true
+}
 function Write-KillLog($Log, $Line) {
   Write-Output "run_timeout: $Line"
   try { "$(Get-Date -Format s) $Line" | Out-File -LiteralPath $Log -Append -Encoding utf8 }
@@ -413,12 +449,14 @@ function Stop-StepTree($Job, $Log, $Step) {
     $usage = $Job.ReadUsage()
     if (-not $usage.Active) {
       Write-KillLog $Log "$Step kill verified: all $($usage.Total) processes gone (root PID $($Job.Pid))"
+      Set-StepRec treeEmpty ($true)
       return
     }
     if ($simulateFailedKill) { break }
     Start-Sleep -Milliseconds 50
   } while ($clock.Elapsed.TotalSeconds -lt 15)
   $survivors = ($Job.ActivePids() | Sort-Object) -join ', '
+  Set-StepRec treeEmpty ($false)
   throw "KILL FAILED: surviving PIDs $survivors for $Step"
 }
 function Protect-GpuStepClaim($Job, $Log) {
@@ -426,7 +464,7 @@ function Protect-GpuStepClaim($Job, $Log) {
   while ($true) {
     $processes = @()
     try {
-      if (-not $Job.ReadUsage().Active) { return }
+      if (-not $Job.ReadUsage().Active) { Set-StepRec treeEmpty ($true); return }
       foreach ($id in $Job.ActivePids()) {
         try { $child = [Diagnostics.Process]::GetProcessById([int]$id) }
         catch [ArgumentException] { continue }
@@ -434,6 +472,7 @@ function Protect-GpuStepClaim($Job, $Log) {
       }
       $survivors = @($processes | Where-Object { -not $_.HasExited -and $Job.IsMember($_.Handle) })
       if ($survivors.Count) {
+        Set-StepRec treeEmpty ($false)
         Update-GpuClaim orphan $survivors
         Write-KillLog $Log "GPU: retaining claim $gpuToken as orphaned_child for PIDs $($survivors.Id -join ', ')"
         return
@@ -448,7 +487,8 @@ function Protect-GpuStepClaim($Job, $Log) {
 }
 function New-GodotProfile($Target, $Arguments) {
   if ($env:PC_REAL_PROFILE -ceq '1') { return }
-  if ([IO.Path]::GetFileName($Target) -notmatch '^(Godot|Voidsworn)(.*\.exe)?$') {
+  # PC_STEP_PROFILE_ANY=1 (the PC daemon, issue 1662): every target gets the throwaway profile, Blender too.
+  if (-not $script:profileAny -and [IO.Path]::GetFileName($Target) -notmatch '^(Godot|Voidsworn)(.*\.exe)?$') {
     # A caller can override the engine path and rename the Windows executable.
     $app = Get-Command -Name $Target -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $app -or $app.FileVersionInfo.FileDescription -notlike 'Godot Engine*') { return }
@@ -461,7 +501,7 @@ function New-GodotProfile($Target, $Arguments) {
     }
   } else {
     # Standalone queue jobs use the same owned scratch format as the agent runners.
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("voidsworn-run-" + [Guid]::NewGuid().ToString('N'))
+    $scratch = Join-Path (Get-ScratchParent) ("voidsworn-run-" + [Guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $scratch
     [IO.File]::WriteAllText((Join-Path $scratch '.voidsworn-run-owner'), [Guid]::NewGuid().ToString('N'))
     $script:createdScratch = $scratch
@@ -469,6 +509,7 @@ function New-GodotProfile($Target, $Arguments) {
   $profile = Join-Path $scratch ("godot-profile-" + [Guid]::NewGuid().ToString('N'))
   $null = New-Item -ItemType Directory -Path $profile
   $script:createdProfile = $profile
+  Set-StepRec profile ($profile)
   if ($env:PC_GODOT_EXPORT_TEMPLATES -and $Arguments -match '(?:^|\s)--export-release\s') {
     # Exporting needs these shared tools, but does not need the player's user data.
     $templates = $env:PC_GODOT_EXPORT_TEMPLATES
@@ -479,6 +520,16 @@ function New-GodotProfile($Target, $Arguments) {
     }
   }
   return $profile
+}
+function Get-ScratchParent {
+  # PC_STEP_SCRATCH_PARENT (the PC daemon, issue 1662): the profile and child logs live in a plain folder the caller
+  # owns inside its held slot, never in TEMP. It must already exist.
+  if (-not $script:scratchParent) { return [IO.Path]::GetTempPath() }
+  $item = Get-Item -LiteralPath $script:scratchParent -Force -ErrorAction SilentlyContinue
+  if (-not ($item -is [IO.DirectoryInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "PC_STEP_SCRATCH_PARENT is not a plain folder: $($script:scratchParent)"
+  }
+  return $item.FullName
 }
 function Remove-LinkSafeTree($dir) {
   # Delete a folder this launch made without ever following a link: links go as links, then files, then folders.
@@ -519,24 +570,72 @@ function Remove-CreatedProfile {
       [IO.File]::Delete((Join-Path $script:createdScratch '.voidsworn-run-owner'))
       [IO.Directory]::Delete($script:createdScratch, $false)
     }
+    Set-StepRec profileRemoved ($true)
     Write-Output "run_timeout: Godot profile removed: $($script:createdProfile)"
   } catch { Write-Output "run_timeout: Godot profile kept for the janitor ($($script:createdProfile)): $($_.Exception.Message)" }
   $script:createdProfile = $null; $script:createdScratch = $null
 }
 function Start-WithGodotProfile($Profile, [scriptblock]$Start) {
   if (-not $Profile) { return (& $Start) }
-  $appData = $env:APPDATA
-  $localAppData = $env:LOCALAPPDATA
+  $set = @{ APPDATA = $Profile; LOCALAPPDATA = $Profile }
+  if ($script:profileAny) {
+    # Blender reads these before APPDATA; all of them point into the throwaway profile (issue 1662, Astra finding A).
+    foreach ($n in @('RESOURCES', 'CONFIG', 'SCRIPTS', 'DATAFILES', 'EXTENSIONS')) {
+      $set["BLENDER_USER_$n"] = Join-Path $Profile ('blender\' + $n.ToLowerInvariant())
+    }
+  }
+  $saved = @{}
+  foreach ($k in $set.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
   try {
-    $env:APPDATA = $Profile
-    $env:LOCALAPPDATA = $Profile
+    foreach ($k in $set.Keys) { [Environment]::SetEnvironmentVariable($k, $set[$k]) }
     & $Start
   } finally {
-    $env:APPDATA = $appData
-    $env:LOCALAPPDATA = $localAppData
+    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
   }
 }
+function Set-StepRec($Key, $Value) {
+  # The step record exists only in a normal (not -LibraryOnly) run; library callers keep their own variables untouched.
+  if ($null -ne $script:pcStepRec) { $script:pcStepRec[$Key] = $Value }
+}
+function Write-StepRecord {
+  # PC_STEP_RECORD (the PC daemon, issue 1662): the watchdog's own account of the step, separate from the child's
+  # output, so a log line that quotes an old failure can never set a quarantine (Astra finding F). treeEmpty is true
+  # only when the Job Object was seen empty (or the step never started); anything else means the tree is unproven.
+  if (-not $script:pcStepRec.started -and $null -eq $script:pcStepRec.treeEmpty) { $script:pcStepRec.treeEmpty = $true }
+  $tmp = $script:stepRecord + '.tmp'
+  [IO.File]::WriteAllText($tmp, ($script:pcStepRec | ConvertTo-Json -Compress))
+  if (Test-Path -LiteralPath $script:stepRecord) { [IO.File]::Replace($tmp, $script:stepRecord, $null) }
+  else { [IO.File]::Move($tmp, $script:stepRecord) }
+}
+# Nov 1: a test job ran during Ryan's first Godot playtest and overwrote the game's log.
+function Test-RyanPlaying {
+  try { $ps = Get-CimInstance Win32_Process -Filter "Name LIKE 'Voidsworn%.exe' OR Name LIKE 'Godot%.exe'" } catch { return $false }
+  foreach ($q in $ps) {
+    # Windows can retain an exited child as a process record with no threads and no command line.
+    if ($q.ThreadCount -eq 0 -or $q.Name -like '*_console.exe') { continue }
+    $cl = [string]$q.CommandLine
+    $rest = [regex]::Replace($cl, '^\s*("[^"]*"|\S+)', '')
+    $rest = [regex]::Replace($rest, '--path\s+("[^"]*"|\S+)', '')
+    # play_godot_safe.bat plays with a renderer choice; that is still play (Astra run 4, item 6)
+    $rest = [regex]::Replace($rest, '--rendering-(?:method|driver)\s+("[^"]*"|\S+)', '')
+    if ($rest -notmatch '--?\w') { return $true }
+  }
+  return $false
+}
 if ($LibraryOnly) { return }
+# pc-step-settings: 1
+# (the PC daemon checks for the line above before it launches anything: a watchdog without these settings is refused)
+$script:pcStepRec = [ordered]@{ version = 1; exit = $null; reason = ''; started = $false; treeEmpty = $null; gated = ''; profile = ''; profileRemoved = $false }
+# Opt-in step settings of the PC daemon (issue 1662). Read once here and cleared before the child starts, so a nested
+# tmo.bat inside the job never inherits them. Unset, the watchdog behaves exactly as before.
+$script:stepRecord = $env:PC_STEP_RECORD
+$waitTree = $env:PC_STEP_WAIT_TREE -ceq '1'
+$script:scratchParent = $env:PC_STEP_SCRATCH_PARENT
+$script:profileAny = $env:PC_STEP_PROFILE_ANY -ceq '1'
+$gateJs = $env:PC_STEP_GATE_JS; $gateArg = $env:PC_STEP_GATE_ARG
+foreach ($n in @('PC_STEP_RECORD', 'PC_STEP_WAIT_TREE', 'PC_STEP_SCRATCH_PARENT', 'PC_STEP_PROFILE_ANY', 'PC_STEP_GATE_JS', 'PC_STEP_GATE_ARG')) {
+  [Environment]::SetEnvironmentVariable($n, $null)
+}
 $raw = $env:TMO_ARGS
 if (-not $raw) { Write-Output 'usage: tmo.bat <seconds> <exe> [args ...]'; exit 125 }
 $m = [regex]::Match($raw, '^\s*(\d+)\s+("([^"]+)"|(\S+))\s*(.*)$')
@@ -555,6 +654,9 @@ $stall = 30.0
 if ($watch -and $env:STALL_MIN) { $stall = [double]::Parse($env:STALL_MIN, [Globalization.CultureInfo]::InvariantCulture) }
 if ($Seconds -le 0 -or $stall -le 0 -or [double]::IsNaN($stall) -or [double]::IsInfinity($stall)) { throw 'ceiling and STALL_MIN must be positive' }
 $logs = @($env:TMO_LOG, $env:TMO_ERR_LOG) | Where-Object { $_ }
+$completeFile = if ($watch) { [string]$env:TMO_COMPLETE_FILE } else { '' }
+$exitGrace = 30.0
+if ($watch -and $env:TMO_EXIT_GRACE_S) { $exitGrace = [double]::Parse($env:TMO_EXIT_GRACE_S, [Globalization.CultureInfo]::InvariantCulture) }
 if ($watch) {
   $before = Get-RunProgress $watchRepo $logs
   $base = $before.Head
@@ -576,20 +678,8 @@ if ($watch) {
       [TimeSpan]::FromMilliseconds(250))
   }
 }
-# Nov 1: a test job ran all through Ryan's first Godot playtest, slowing the PC and overwriting the game's log.
 # Wait while Ryan is playing: the game is Voidsworn.exe or a windowed Godot started with no job arguments
 # (play_godot.bat passes none; every job passes --headless, --script, --bot or similar). Waiting is not timed.
-function Test-RyanPlaying {
-  try { $ps = Get-CimInstance Win32_Process -Filter "Name LIKE 'Voidsworn%.exe' OR Name LIKE 'Godot%.exe'" } catch { return $false }
-  foreach ($q in $ps) {
-    if ($q.Name -like '*_console.exe') { continue }
-    $cl = [string]$q.CommandLine
-    $rest = [regex]::Replace($cl, '^\s*("[^"]*"|\S+)', '')
-    $rest = [regex]::Replace($rest, '--path\s+("[^"]*"|\S+)', '')
-    if ($rest -notmatch '--?\w') { return $true }
-  }
-  return $false
-}
 $w0 = Get-Date; $said = $false
 # Codex jobs are light (one model session, small node scripts) and do not touch the game's log: they run during play.
 $noWait = ($Exe -match 'codex(\.cmd|\.exe)?$') -or ($env:PC_RUNNER_TEST -eq '1')
@@ -625,6 +715,7 @@ if ($gpuMode -eq 'solo' -and $env:PC_GPU_SOLO_MAX_S) {
 if ($gpuMode) {
   if (-not $gpuClass.label) {
     Write-Output 'GPU: set PC_GPU_ISSUE or JOB_DIR, or pass the script name for admission'
+    Set-StepRec exit (126); Set-StepRec reason ('GPU admission: no label')
     exit 126
   }
   Write-Output "GPU: waiting for $gpuMode claim, weight $($gpuClass.weight) ($($gpuClass.label))"
@@ -646,9 +737,30 @@ if ($gpuMode) {
   } finally { $ErrorActionPreference = $ea }
   if ($admissionExit -ne 0 -or -not $gpuToken) {
     Write-Output 'GPU: admission failed; command was not started'
+    Set-StepRec exit (126); Set-StepRec reason ('GPU admission failed')
     exit 126
   }
   Write-Output "GPU: acquired $gpuMode claim $gpuToken"
+}
+# PC_STEP_GATE_JS (the PC daemon, issue 1662, Astra findings 1 and 6): after the game-open wait and GPU admission, right
+# before the start, the caller reads its approval, pause, hold and the game again. Anything but exit 0 means no start;
+# the claim is released below like any other unstarted step.
+if (-not $watch -and $gateJs) {
+  $ea = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $gateText = (& $gpuNode $gateJs --recheck $gateArg 2>&1 | ForEach-Object { [string]$_ }) -join ' '
+    $gateExit = $LASTEXITCODE
+  } catch { $gateText = $_.Exception.Message; $gateExit = -1 }
+  finally { $ErrorActionPreference = $ea }
+  if ($gateExit -ne 0) {
+    if (-not $gateText) { $gateText = "launch gate exit $gateExit" }
+    Set-StepRec gated ($gateText); Set-StepRec exit (125); Set-StepRec reason ('launch gate said no')
+    Write-Output "run_timeout: launch gate said no (exit $gateExit): $gateText"
+    Write-KillLog $log "GATED $stepName ($Exe): $gateText"
+    exit 125
+  }
+  Write-Output "run_timeout: launch gate passed: $gateText"
 }
 # A forced claim applies to this command only, never a nested watchdog.
 $env:PC_GPU_MODE = ''
@@ -658,8 +770,9 @@ $env:TMO_IDLE_S = ''; $env:TMO_STEP = ''; $env:TMO_STEP_OUT = ''
 $env:TMO_FATAL_PATTERN = ''
 # Child commands may use tmo.bat too. Their own timeout must never overwrite this agent's resume note.
 $env:TMO_REPO = ''; $env:TMO_OUT = ''; $env:TMO_LOG = ''; $env:TMO_ERR_LOG = ''
+$env:TMO_COMPLETE_FILE = ''; $env:TMO_EXIT_GRACE_S = ''
 if (-not $watch) {
-  $spool = Join-Path ([IO.Path]::GetTempPath()) ("runner-step-" + [Guid]::NewGuid().ToString('N'))
+  $spool = Join-Path (Get-ScratchParent) ("runner-step-" + [Guid]::NewGuid().ToString('N'))
   $outPath = Join-Path $spool 'stdout.log'
   $errPath = Join-Path $spool 'stderr.log'
   $job = $p = $files = $stdout = $stderr = $null
@@ -689,9 +802,11 @@ if (-not $watch) {
       }
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $mayBeRunning = $true
+      Set-StepRec started ($true)
       $job.Resume()
     } catch {
       Write-KillLog $log "START FAILED $stepName ($Exe): $($_.Exception.Message)"
+      Set-StepRec exit (125); Set-StepRec reason ("START FAILED: $($_.Exception.Message)")
       exit 125
     }
     $lastProgress = 0.0
@@ -714,11 +829,15 @@ if (-not $watch) {
       $pendingOutput = $stdout.Pending -or $stderr.Pending
       if ($fatal) { $reason = "FATAL $fatal"; break }
       if ($soloMax -and $claimTimer.Elapsed.TotalSeconds -ge $soloMax) { $reason = "SOLO CAP after $soloMax s"; break }
-      if ($rootExited -and (-not $gpuToken -or -not $usage.Active) -and -not $pendingOutput) {
+      # PC_STEP_WAIT_TREE=1 (the PC daemon, Astra finding 3): like a GPU step, the step ends only with an empty Job
+      # Object; descendants that outlive the root stay under the idle stop and the ceiling.
+      if ($rootExited -and (-not ($gpuToken -or $waitTree) -or -not $usage.Active) -and -not $pendingOutput) {
         $finished = $true
         $retainGpuClaim = $false # GPU steps reach this branch only with an empty job.
         $keepSpool = [bool]$usage.Active
+        Set-StepRec treeEmpty (-not $keepSpool)
         if ($keepSpool) { Write-Output "run_timeout: background output continues in $spool" }
+        Set-StepRec exit ($p.ExitCode); Set-StepRec reason ('exited')
         exit $p.ExitCode
       }
       if ($elapsed -ge $Seconds) { $reason = 'CEILING'; break }
@@ -747,6 +866,7 @@ if (-not $watch) {
       Write-KillLog $log $_.Exception.Message
     }
     Write-KillLog $log "TIMEOUT $stepName ($Exe): $reason at $stoppedAfter s (ceiling $Seconds s). Child logs: $spool"
+    Set-StepRec exit (124); Set-StepRec reason ("TIMEOUT $reason at $stoppedAfter s")
     exit 124
   } finally {
     try {
@@ -777,6 +897,7 @@ if (-not $watch) {
 }
 # Outer agents keep their original separate logs and repo/commit progress checks.
 Initialize-RunTree
+$launchUtc = [DateTime]::UtcNow
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $lastProgress = 0.0
 $scanEvery = 60.0
@@ -796,20 +917,52 @@ try {
 }
 $null = $p.Handle   # keeps the exit code readable after the process ends
 $tree = @{ }; $tree[$p.Id] = $p
+$cpuTicks = @{}
 $completed = $false
 try {
 $poll = 5000
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_POLL_MS) { $poll = [int]$env:PC_TEST_POLL_MS }
+# Require active CPU work (10% of one core over a poll) so idle helper timers cannot mask a stalled agent.
+$cpuMinTicks = [long]([Math]::Max(1, $poll) * 1000)
+if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_CPU_MIN_TICKS) { $cpuMinTicks = [long]$env:PC_TEST_CPU_MIN_TICKS }
+$completedQuietSince = $null
+$completedSnapshot = ''
 while ($true) {
   Update-RunTree $tree
   $remaining = [Math]::Max(1, [Math]::Min($poll, ($Seconds - $timer.Elapsed.TotalSeconds) * 1000))
   if ($p.WaitForExit([int]$remaining)) { $p.WaitForExit(); $completed = $true; exit $p.ExitCode }
+  if (Test-TreeCpuProgress $tree $cpuTicks $cpuMinTicks) { $lastProgress = $timer.Elapsed.TotalSeconds }
   # Scan the checkout once a minute to avoid walking a large repo on every poll.
   if ($timer.Elapsed.TotalSeconds -ge $nextScan) {
     $after = Get-RunProgress $watchRepo $logs
     if (Test-RunProgress $before $after) { $lastProgress = $timer.Elapsed.TotalSeconds }
     $before = $after
     $nextScan = $timer.Elapsed.TotalSeconds + $scanEvery
+  }
+  if ($completeFile -and (Test-AgentCompleted $completeFile $logs $launchUtc)) {
+    $cfItem = Get-Item -LiteralPath $completeFile -ErrorAction SilentlyContinue
+    $lgItem = Get-Item -LiteralPath $logs[0] -ErrorAction SilentlyContinue
+    $snap = "$($cfItem.Length):$($cfItem.LastWriteTimeUtc.Ticks):$($lgItem.Length):$($lgItem.LastWriteTimeUtc.Ticks)"
+    if ($snap -ne $completedSnapshot) {
+      $completedSnapshot = $snap
+      $completedQuietSince = $timer.Elapsed.TotalSeconds
+    } elseif (($timer.Elapsed.TotalSeconds - $completedQuietSince) -ge $exitGrace) {
+      $after = Get-RunProgress $watchRepo $logs
+      if (Test-RunProgress $before $after) {
+        $before = $after
+        $lastProgress = $timer.Elapsed.TotalSeconds
+        $completedQuietSince = $timer.Elapsed.TotalSeconds
+      } else {
+        $quietSec = [Math]::Round($timer.Elapsed.TotalSeconds - $completedQuietSince, 1)
+        Stop-RunTree $p $tree $log
+        Write-KillLog $log "COMPLETED_REAPED after $quietSec s quiet linger ($completeFile + tokens used): verified dead tree of PID $($p.Id)"
+        $completed = $true
+        exit 0
+      }
+    }
+  } else {
+    $completedQuietSince = $null
+    $completedSnapshot = ''
   }
   $reason = Get-StopReason $timer.Elapsed.TotalSeconds ($timer.Elapsed.TotalSeconds - $lastProgress) $Seconds $stall
   if ($p.HasExited) { $p.WaitForExit(); $completed = $true; exit $p.ExitCode }
@@ -839,5 +992,8 @@ exit 124
     & $gpuNode $gpuHelper release $gpuRoot $gpuToken
     if ($LASTEXITCODE -ne 0) { Write-Output "GPU: release failed. Claim $gpuToken will be checked at next admission" }
     else { Write-Output "GPU: released $gpuMode claim $gpuToken" }
+  }
+  if ($script:stepRecord -and -not $watch) {
+    try { Write-StepRecord } catch { Write-Output "run_timeout: step record not written: $($_.Exception.Message)" }
   }
 }
