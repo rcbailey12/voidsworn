@@ -400,8 +400,8 @@ func move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var r = _i_move(id, state, opts); _leave(true); return r
 # issue 1560: a move is applied only if its end (hex and facing) is still reachable now at no more than its cost, so a stale
 # state (worked out before a turn, or before another ship moved) can never end on a taken hex or spend the wrong movement.
-# It returns the state to commit: today's state for the same path when the search still holds it, else today's cheapest legal
-# path to the same end (Artoo on PR 1564: a stale path to a still-reachable end must not be walked), or null.
+# Use the same canonical routes as reach(id), including the R466 tie-break. Keep an exact live preview when it still matches,
+# otherwise commit today's cheapest route to the same hex and facing, never the stale submitted steps (Artoo, PR 1564).
 func _same_path(a, b) -> bool:
 	if not (a is Array) or not (b is Array) or a.size() != b.size(): return false
 	for i in a.size():

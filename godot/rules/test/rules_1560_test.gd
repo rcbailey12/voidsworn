@@ -61,6 +61,10 @@ func _init() -> void:
 		["18 (Godot): a move to a hex the ship cannot reach is refused", c_18_move],
 		["18 (Godot): a stale path to a still-reachable hex walks the legal path and pays its cost", c_18_stale_path],
 		["18 (Godot): the same path with a stale cost pays today's cost", c_18_stale_cost],
+		["R466: a raider spreads two slips along a six-hex course", c_r466_raider],
+		["R466: a frigate takes the equal-cost route around an allied dreadnought", c_r466_ally],
+		["R466: an allied hex still counts if another route reaches it with a pivot", c_r466_ally_pivot],
+		["R466: All Scars still distinguishes routes that pass different enemies", c_r466_scars],
 		["18 (Godot): the volley preview never reads a miss as a routed hit", c_18_preview_route],
 		["18 (Godot): the torpedo preview adds a Nemesis torpedo weakness", c_18_preview_nem],
 	]
@@ -233,6 +237,70 @@ func c_18_stale_cost() -> Array:
 	var st = real.duplicate(true); st["cost"] = 3
 	var moved = api.move(u["id"], st)
 	return [moved and int(u["q"]) == int(real.q) and int(u["mp"]) == 3, "moved " + str(moved) + ", mp " + str(u["mp"])]
+func _r466_state(u: Dictionary, q: int, r: int, turns := 0) -> Dictionary:
+	for st in api.reach(u["id"]):
+		if st.q == q and st.r == r and st.f == u["facing"] and st.t == turns: return st
+	return {}
+func c_r466_raider() -> Array:
+	fresh(["c_raider"], "hegemony", ["h_picket"], "corsair")
+	var u: Dictionary = P[0]; u["mp"] = 6
+	var start_q := int(u.q); var start_r := int(u.r)
+	var st := _r466_state(u, start_q + 4, start_r + 2)
+	if st.is_empty(): return [false, "zero-turn route missing"]
+	var slips: Array = []
+	for i in range(st.path.size()):
+		if st.path[i].has("slip"): slips.append(i)
+	var ok: bool = st.cost == 6 and st.path.size() == 6 and slips.size() == 2
+	if ok: ok = slips[0] > 0 and slips[1] < 5 and slips[1] - slips[0] > 1
+	return [ok, "slips at steps " + str(slips) + ", cost " + str(st.cost)]
+func c_r466_ally() -> Array:
+	fresh(["warden", "ascendant"], "hegemony", ["h_picket"])
+	var u: Dictionary = P[0]; var ally: Dictionary = P[1]
+	u["mp"] = 3; u["activated"] = false; api.phase = "player"
+	var q := int(u.q); var r := int(u.r); var id := str(u.id)
+	var stale := _r466_state(u, q + 1, r + 1)
+	ally["q"] = q + 1; ally["r"] = r
+	var preview := _r466_state(u, q + 1, r + 1)
+	if preview.is_empty() or stale.is_empty(): return [false, "zero-turn route missing"]
+	var cheaper := _r466_state(u, q + 2, r)
+	var live = api._reachable(u, preview)
+	var fallback = api._reachable(u, stale)
+	var at_r := int(preview.path[0].r)
+	var ok: bool = preview.cost == 3 and preview.path.size() == 2 and at_r == r + 1
+	ok = ok and not cheaper.is_empty() and cheaper.cost == 2 and cheaper.path[0].q == q + 1 and cheaper.path[0].r == r
+	ok = ok and live != null and live.path == preview.path and fallback != null and fallback.path == preview.path
+	R.events.clear()
+	var moved: bool = api.move(id, stale)
+	var played := false
+	for ev in R.events:
+		if ev.t == "move" and ev.unit == id and ev.path == preview.path: played = true
+	ok = ok and moved and played and u.q == q + 1 and u.r == r + 1 and u.facing == 0 and u.mp == 0
+	return [ok, "first hex " + str(preview.path[0]) + ", played preview " + str(played)]
+func c_r466_ally_pivot() -> Array:
+	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	var u: Dictionary = P[0]; var ally: Dictionary = P[1]
+	var q := int(u.q); var r := int(u.r)
+	u["mp"] = 6; u["turnsLeft"] = 2
+	ally["q"] = q - 3; ally["r"] = r + 1
+	var st := _r466_state(u, q - 4, r + 1, 2)
+	if st.is_empty(): return [false, "two-turn route missing"]
+	var entered := false
+	for step in st.path:
+		if not step.get("rot", false) and step.q == ally.q and step.r == ally.r: entered = true
+	return [st.cost == 6 and not entered, "cost " + str(st.cost) + ", entered the allied hex " + str(entered)]
+func c_r466_scars() -> Array:
+	fresh(["c_raider"], "hegemony", ["h_picket"], "corsair")
+	var u: Dictionary = P[0]; u["mp"] = 2
+	E[0]["q"] = u.q + 2; E[0]["r"] = u.r - 1
+	B["tree"] = [{"k": "allScars", "key": "t2334:allScars"}]
+	B["cmd"] = {"id": "surge", "side": "player", "round": B["round"], "tier": 0}
+	var passed: Array = []
+	for st in api.reach(u.id):
+		if st.q == u.q + 1 and st.r == u.r + 1 and st.f == u.facing and st.t == 0 and st.cost == 2:
+			passed.append(st.passed)
+	var bonus := _r466_state(u, int(u.q) + 3, int(u.r))
+	var ok: bool = passed.has([]) and passed.has([E[0].id]) and not bonus.is_empty() and bonus.cost == 3
+	return [ok, "passed-enemy sets " + str(passed) + ", the bonus reaches three hexes " + str(not bonus.is_empty())]
 func _preview_shield(t, pool: float) -> float:
 	var u = P[0]
 	t["shp"] = pool; t["route"] = [0, 0, 0, 0]; R.syncShields(t)

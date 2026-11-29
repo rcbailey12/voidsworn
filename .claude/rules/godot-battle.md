@@ -100,6 +100,7 @@ the default with a brisk option.** Why: "I don't want to sacrifice the feel of t
 
 7.4 **Movement playback never changes rules results.** A LOOK change keeps the route, end hex and facing; a RULE change (route
 or facing) needs Ryan's own ruling and touches the Godot rules (R405). Why: R188's frame for the audit. Set: Board, Nov 11 (R188).
+R466: When cost and turn count tie, prefer fewer allied ship hexes, then fewer course bends, then hex centres closer to the direct line, so the preview and flight avoid crowding and late hooks.
 
 7.5 **No roll into turns.** Why: nothing in space leans a ship; the audit reversed the earlier bank (movement_audit_code.md).
 Set: Board, Nov 11. Id: movespec-04 (the 4 degree bank, retired).

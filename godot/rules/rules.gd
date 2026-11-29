@@ -2010,6 +2010,100 @@ func _reachAllowed(s, u, baseMP, mb, scar, loose, fwd) -> bool:
 	if loose and not _friendlyNear2(u, s.q, s.r): lim += 1.0
 	if fwd and treePathTowardFlag(u, s): lim += 1.0
 	return s.cost <= lim
+
+# Keep the original reach search and state order. A route node only adds the other
+# equal-cost parents, so route preferences cannot add moves or change their price.
+class ReachRoute:
+	var edges: Array = [] # [parent queue index, path step, travel direction (-1 for a pivot), allied hex entered]
+	var hex: Vector2i
+	var off_flag := false
+	var needs_flag := false
+	var has_choice := -1
+
+	func _init(q: int, r: int) -> void:
+		hex = Vector2i(q, r)
+
+func _reach_route_slot(seen: Dictionary, queue: Array[Dictionary], key, cost) -> int:
+	var i: int = seen.get(key, -1)
+	if i < 0 or cost < queue[i].cost: return -1 # new best
+	return i if cost == queue[i].cost else -2 # tie or worse
+
+func _reach_route_edge(routes: Array[ReachRoute], slot: int, parent: int, step: Dictionary, heading: int, ally: bool) -> void:
+	if slot < 0:
+		slot = routes.size()
+		routes.append(ReachRoute.new(int(step.q), int(step.r)))
+	routes[slot].edges.append([parent, step, heading, int(ally)])
+
+func _reach_route_has_choice(routes: Array[ReachRoute], i: int) -> bool:
+	var node := routes[i]
+	if node.has_choice < 0:
+		var tied: bool = node.edges.size() > 1 or (not node.edges.is_empty() and _reach_route_has_choice(routes, node.edges[0][0]))
+		node.has_choice = int(tied)
+	return node.has_choice == 1
+
+func _reach_cross(a: Vector2i, b: Vector2i) -> int:
+	return a.x * b.y - a.y * b.x
+
+func _reach_course(delta: Vector2i) -> Array[int]:
+	var course: Array[int] = [0, 1, 2, 3, 4, 5]
+	# The two grid headings that straddle an off-axis course are one travel
+	# bearing. Alternating them tracks a straight line, not a series of bends.
+	for i in range(6):
+		var j := (i + 1) % 6
+		if _reach_cross(Vector2i(DIRS[i][0], DIRS[i][1]), delta) > 0 and _reach_cross(delta, Vector2i(DIRS[j][0], DIRS[j][1])) > 0:
+			course[j] = i
+			break
+	return course
+
+enum ReachFlag { ANY, WITHIN, OUTSIDE }
+
+func _rank_reach_route(routes: Array[ReachRoute], i: int, start: Vector2i, delta: Vector2i,
+		course: Array[int], next_heading: int, flag: int, memo: Dictionary) -> Array:
+	var node := routes[i]
+	if node.needs_flag:
+		if flag == ReachFlag.OUTSIDE: return []
+		flag = ReachFlag.WITHIN
+	if node.off_flag:
+		if flag == ReachFlag.WITHIN: return []
+		flag = ReachFlag.ANY
+	if node.edges.is_empty():
+		return [] if flag == ReachFlag.OUTSIDE else [Vector3i.ZERO, []]
+	var key := Vector3i(i, next_heading, flag)
+	if memo.has(key): return memo[key]
+	var best: Array = []
+	var score := Vector3i.ZERO
+	# Compare prefixes for this destination and outgoing bearing, not for the
+	# prefix's own endpoint. A cheaper-looking prefix can make a worse full route.
+	for edge in node.edges:
+		var moves: bool = edge[2] >= 0
+		var heading: int = course[edge[2]] if moves else next_heading
+		var prefix := _rank_reach_route(routes, edge[0], start, delta, course, heading, flag, memo)
+		if prefix.is_empty(): continue
+		var candidate: Vector3i = prefix[0]
+		if moves:
+			var area := _reach_cross(delta, node.hex - start) # proportional to distance from the line on an axial grid
+			candidate += Vector3i(edge[3], int(next_heading >= 0 and heading != next_heading), area * area)
+		if best.is_empty() or candidate < score:
+			score = candidate
+			var path: Array = prefix[1].duplicate()
+			path.append(edge[1])
+			best = [score, path]
+	memo[key] = best
+	return best
+
+func _set_reach_route(s: Dictionary, path: Array) -> void:
+	if s.path == path: return
+	s.path = path
+	# The UI and the rule effects read these counts from the actual flown steps.
+	for field in ["slips", "revs", "overs", "dived"]:
+		s[field] = null
+	for step in path:
+		if step.get("rot", false): continue
+		s.slips = z0(s.slips) + int(step.has("slip"))
+		s.revs = z0(s.revs) + int(step.has("rev"))
+		s.overs = z0(s.overs) + int(step.has("over"))
+		s.dived = z0(s.dived) + int(step.has("dived"))
+
 func computeReach(u, states_only: bool = false) -> Dictionary:
 	var map = {}; var states = []
 	var baseMP = postFireMp(u); var mb = treeMoveBonus(u)   # Razormaw T2a: +1 movement only for a move that ends closer to the named prey
@@ -2023,7 +2117,10 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 	var seen = {start_key: 0}
 	var queue: Array[Dictionary] = [start]
 	var keys: Array = [start_key]
-	var qi = 0
+	var routes: Array[ReachRoute] = [ReachRoute.new(int(start.q), int(start.r))]
+	var flag = treeFlagUnit() if fwd else null
+	var flag_distance = hdist(u, flag) if fwd else 0
+	var qi := 0
 	var pivotFree: bool = jt(R.get("pivot")) and not jt(u.get("pivotUsed"))
 	var sq := jt(u.get("isSq"))
 	var can_turn := not sq and not jt(u.get("noTurn"))
@@ -2036,20 +2133,28 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 			move_options.append([[f, 1, null], [(f + 1) % 6, R["slip"], "slip"], [(f + 5) % 6, R["slip"], "slip"], [(f + 3) % 6, R["rev"], "rev"]])
 	var state_keys: Array = []
 	while qi < queue.size():
+		var parent := qi
 		var s := queue[qi]; var key = keys[qi]; qi += 1
-		if seen[key] < s.cost: continue
+		if seen[key] != parent: continue
 		if s.cost > MP or (limited and not _reachAllowed(s, u, baseMP, mb, scar, loose, fwd)): continue
-		states.append(s)
-		state_keys.append(key)
+		if fwd:
+			routes[parent].off_flag = hdist(s, flag) > flag_distance
+			routes[parent].needs_flag = not _reachAllowed(s, u, baseMP, mb, scar, loose, false)
+		states.append(parent)
 		if s.cost >= MP and not (pivotFree and not noOver and int(s.t) == 0 and can_turn and s.t < turns): continue   # issue 1560: the free pivot is still offered with no movement left (not after firing, R396)
 		if sq:
 			for f in range(6):
 				var d = DIRS[f]; var nq = s.q + d[0]; var nr = s.r + d[1]
 				var k := Vector4i(int(nq), int(nr), f, int(s.t))
 				var cost = s.cost + 1
-				if seen.get(k, INF) <= cost or not passable(u, nq, nr, occ): continue
-				var pth: Array = s.path.duplicate(); pth.append({"q": nq, "r": nr, "f": f})
-				seen[k] = cost; keys.append(k)
+				var slot := _reach_route_slot(seen, queue, k, cost)
+				if slot == -2 or not passable(u, nq, nr, occ): continue
+				var step := {"q": nq, "r": nr, "f": f}
+				var ally = occ.get(hkey(nq, nr))
+				_reach_route_edge(routes, slot, parent, step, f, ally != null and ally["side"] == side and not jt(ally.get("isSq")))
+				if slot >= 0: continue
+				var pth: Array = s.path.duplicate(); pth.append(step)
+				seen[k] = queue.size(); keys.append(k)
 				queue.append({"q": nq, "r": nr, "f": f, "t": s.t, "cost": cost, "path": pth})
 		else:
 			var sf = int(s.f)
@@ -2074,14 +2179,17 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 				var passed = _passAdd(s, nq, nr) if scar else null
 				var dv := 1 if dive and (z0(s.get("dived")) > 0 or dived) else 0   # issue 1560: a state that has used its free dive is not the same as one that still has it
 				var k = _sk({"q": nq, "r": nr, "f": s.f, "t": s.t, "passed": passed, "dv": dv}) if scar else Vector4i(int(nq), int(nr), sf, int(s.t) + 64 * dv)
-				if seen.get(k, INF) <= cost: continue
+				var slot := _reach_route_slot(seen, queue, k, cost)
+				if slot == -2: continue
 				var st = {"q": nq, "r": nr, "f": s.f}
 				if kind != null: st[kind] = 1
 				if kind == "slip": st["side"] = 1 if df == (sf + 1) % 6 else -1
 				if over != 0: st["over"] = over
 				if dived: st["dived"] = 1
+				_reach_route_edge(routes, slot, parent, st, df, o != null and o["side"] == side and not is_same(o, u) and not jt(o.get("isSq")))
+				if slot >= 0: continue
 				var pth: Array = s.path.duplicate(); pth.append(st)
-				seen[k] = cost; keys.append(k)
+				seen[k] = queue.size(); keys.append(k)
 				queue.append({"q": nq, "r": nr, "f": s.f, "t": s.t, "cost": cost, "path": pth, "slips": z0(s.get("slips")) + (1 if kind == "slip" else 0), "revs": z0(s.get("revs")) + (1 if kind == "rev" else 0), "overs": z0(s.get("overs")) + (1 if over != 0 else 0), "dived": z0(s.get("dived")) + (1 if dived else 0), "passed": passed})
 		if can_turn and s.t < turns:
 			var tc = 0 if (pivotFree and s.t == 0) else 1
@@ -2092,15 +2200,31 @@ func computeReach(u, states_only: bool = false) -> Dictionary:
 					var cost = s.cost + tc
 					var dv := 1 if dive and z0(s.get("dived")) > 0 else 0
 					var k = _sk({"q": s.q, "r": s.r, "f": f, "t": t, "passed": s.passed, "dv": dv}) if scar else Vector4i(int(s.q), int(s.r), f, int(t) + 64 * dv)
-					if seen.get(k, INF) <= cost: continue
-					var pth: Array = s.path.duplicate(); pth.append({"q": s.q, "r": s.r, "f": f, "rot": true})
-					seen[k] = cost; keys.append(k)
+					var slot := _reach_route_slot(seen, queue, k, cost)
+					if slot == -2: continue
+					var step := {"q": s.q, "r": s.r, "f": f, "rot": true}
+					_reach_route_edge(routes, slot, parent, step, -1, false)
+					if slot >= 0: continue
+					var pth: Array = s.path.duplicate(); pth.append(step)
+					seen[k] = queue.size(); keys.append(k)
 					queue.append({"q": s.q, "r": s.r, "f": f, "t": t, "cost": cost, "path": pth, "slips": s.get("slips"), "revs": s.get("revs"), "overs": s.get("overs"), "dived": s.get("dived"), "passed": s.get("passed")})
 	var ok = []
 	var prey = treePrey() if mb > 0.0 else null
-	for i in range(states.size()):
-		var s = states[i]
-		if seen[state_keys[i]] == s.cost and canEnd(u, s.q, s.r, occ) and (prey == null or s.cost <= baseMP or hdist(s, prey) < hdist(u, prey)): ok.append(s)
+	var goals := {}
+	for i in states:
+		var s := queue[i]
+		if seen[keys[i]] != i or not canEnd(u, s.q, s.r, occ) or (prey != null and s.cost > baseMP and hdist(s, prey) >= hdist(u, prey)): continue
+		ok.append(s)
+		if not _reach_route_has_choice(routes, i): continue
+		var delta := routes[i].hex - routes[0].hex
+		if not goals.has(delta): goals[delta] = [_reach_course(delta), {}]
+		var goal: Array = goals[delta]
+		# Preserve whether the original move earns Standard Forward. All Scars'
+		# passed-enemy set and the free dive are already part of the search key.
+		var flag_mode := ReachFlag.ANY
+		if fwd: flag_mode = ReachFlag.WITHIN if treePathTowardFlag(u, s) else ReachFlag.OUTSIDE
+		var route := _rank_reach_route(routes, i, routes[0].hex, delta, goal[0], -1, flag_mode, goal[1])
+		if not route.is_empty(): _set_reach_route(s, route[1])
 	if states_only: return {"states": ok}
 	for s in ok:
 		if s.q == u["q"] and s.r == u["r"]: continue
