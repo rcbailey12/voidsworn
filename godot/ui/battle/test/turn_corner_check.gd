@@ -143,6 +143,26 @@ func _suppressed_queue(b: Playback) -> void:
 	banner._process(CommsBanner.SLIDE)
 	_check(banner.visible and banner._line.text == "Iron is active." and is_equal_approx(banner.modulate.a, 1.0),
 		"the waiting comms displays after the resumed hold finishes")
+	# Artoo on 46a70c89: the kill-coalescing clock keeps battle time while the log hides comms, so two kills by one
+	# captain more than KILL_WINDOW apart stay two callouts; kills inside the window still merge.
+	banner.clear()
+	b.hud.toggle_log()
+	banner.enqueue(K.KILL, CAPTAIN, "Hidden first kill.")
+	b.hud._layout()
+	banner._process(0.4)
+	banner.enqueue(K.KILL, CAPTAIN, "Hidden quick kill.")
+	_check(not banner.visible and banner.pending.size() == 1 and banner.pending[0]["line"] == "2 kills",
+		"hidden comms still merge kills inside the kill window")
+	banner._process(CommsBanner.KILL_WINDOW + 0.1)
+	banner.enqueue(K.KILL, CAPTAIN, "Hidden later kill.")
+	_check(not banner.visible and banner.current.is_empty() and banner.pending.size() == 2
+		and banner.pending[1]["line"] == "Hidden later kill.",
+		"hidden comms keep kills further apart than the kill window as separate callouts")
+	b.hud.toggle_log()
+	b.hud._layout()
+	banner._process(0.0)
+	_check(banner.visible and banner._line.text == "2 kills" and banner.pending.size() == 1,
+		"the queued kills play in order once the log closes")
 	banner.clear()
 
 

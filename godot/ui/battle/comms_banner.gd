@@ -140,9 +140,11 @@ func _show_message() -> void:
 
 
 func _process(dt: float) -> void:
+	# The kill-coalescing clock is battle time: it runs while the HUD hides comms, so kills by one captain more than
+	# KILL_WINDOW apart stay separate callouts (Artoo on 46a70c89). Only the hold and the dequeue pause.
+	_clock += dt
 	if not _allowed:
 		return  # Keep the active hold and waiting queue in place while the HUD hides comms.
-	_clock += dt
 	if not current.is_empty():
 		_age += dt
 		if _age >= HOLD + (0.0 if _still else SLIDE * 2.0):
