@@ -85,8 +85,10 @@ func _pair_dirs(old_dir: String, new_dir: String) -> bool:
 			if halves.size() != 2:
 				continue
 			var tall := maxi(halves[0].get_height(), halves[1].get_height())
-			var sheet := Image.create_empty(1280, tall, false, Image.FORMAT_RGBA8)
-			sheet.fill(Color.BLACK)
+			# Board, Nov 29: the pair's own provenance box goes in a caption strip under both halves (a 20 px band
+			# keeps it apart from the left half's label), never over a picture.
+			var sheet := Image.create_empty(1280, tall + 20, false, Image.FORMAT_RGBA8)
+			sheet.fill(Color("#0c0e14"))
 			for i in 2:
 				sheet.blit_rect(halves[i], Rect2i(Vector2i.ZERO, halves[i].get_size()), Vector2i(i * 640, 0))
 			var path := out.path_join("sky1766_pair_%s_c%d.png" % [name, int(cam)])

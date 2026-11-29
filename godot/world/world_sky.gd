@@ -30,7 +30,8 @@ const REGION_OF := {
 # light, haze colour bias, and how many rocks the maps put round the board.
 const REGION := {
 	"frontier": {"neb": 0.25, "cover": 0.28, "dust": 0.75, "band": 0.6, "stars": 1.0, "warm": 0.6, "rocks": 1.0, "tint": Vector3(0.75, 0.64, 0.55)},
-	"nebula": {"neb": 0.42, "cover": 0.36, "dust": 0.6, "band": 0.54, "stars": 0.9, "warm": 0.2, "rocks": 0.8, "tint": Vector3(0.72, 0.85, 0.9)},
+	# vivid (Board, Nov 29 SKY_PICK2): nebula sectors keep today's warm and blue backdrop clouds instead of a grey haze.
+	"nebula": {"neb": 0.9, "cover": 0.66, "dust": 0.6, "band": 0.54, "stars": 0.9, "warm": 0.2, "rocks": 0.8, "tint": Vector3(1.0, 1.0, 1.0), "vivid": 1.0},
 	"world": {"neb": 0.22, "cover": 0.24, "dust": 0.5, "band": 0.8, "stars": 1.0, "warm": 0.3, "rocks": 0.7, "tint": Vector3(0.7, 0.8, 1.0)},
 	"boneyard": {"neb": 0.2, "cover": 0.28, "dust": 1.0, "band": 0.57, "stars": 0.8, "warm": 0.8, "rocks": 0.9, "tint": Vector3(0.85, 0.68, 0.6)},
 	"deep": {"neb": 0.1, "cover": 0.2, "dust": 0.6, "band": 1.0, "stars": 0.65, "warm": 0.1, "rocks": 0.5, "tint": Vector3(0.6, 0.7, 0.85)},
@@ -204,6 +205,16 @@ static func setting(biome: Dictionary, fac: String, map_kind: String, deadstar: 
 	var c1 := _gas_mix(neb[1], (neb[1] as Vector3) * tint, 0.25)
 	var c2 := _gas_mix(neb[0], Vector3(0.095, 0.12, 0.145), 0.5)
 	var c3 := _gas_mix(neb[2], Vector3(0.85, 0.85, 0.85), 0.3)
+	var vivid := float(R.get("vivid", 0.0))
+	if vivid > 0.0:
+		# Today's two gases: the faction colour, and a cold second colour turned toward the complement when the two are
+		# close in hue. gas_hue keeps their meeting slate, never purple or mustard; the cold gas reads steel blue.
+		c1 = _gas_mix(neb[1], (neb[1] as Vector3) * tint, 0.0)
+		c2 = (neb[0] as Vector3).lerp(Vector3(0.12, 0.22, 0.42), 0.35)
+		if (c1.normalized() - c2.normalized()).length() < 0.25:
+			c2 = c2.lerp(Vector3(c1.z, c1.x * 0.8, c1.y) * 0.6, 0.55)
+		c2 = _gas_mix(c2, Vector3(0.10, 0.17, 0.30), 0.5)   # today's lilac leans steel blue, never purple
+		c3 = _gas_mix(neb[2], Vector3(1.0, 0.82, 0.62), 0.3)
 	if region == "deadstar":
 		c1 = Vector3(0.62, 0.22, 0.08)
 		c2 = Vector3(0.2, 0.06, 0.05)
@@ -217,7 +228,7 @@ static func setting(biome: Dictionary, fac: String, map_kind: String, deadstar: 
 		"c1": c1, "c2": c2, "c3": c3, "neb": float(R["neb"]), "cover": float(R["cover"]), "dust": float(R["dust"]),
 		"band": float(R["band"]), "stars": float(R["stars"]), "warm": float(R["warm"]), "rocks": float(R["rocks"]),
 		"rock": str(biome.get("rock", "stone")) if biome.has("rock") else ["stone", "iron", "carbon", "ice"][sseed % 4],
-		"yaw": yaw,
+		"yaw": yaw, "vivid": vivid,
 		# the galactic band's plane (its normal), tilted per setting
 		"band_n": Vector3(rng.randf_range(-0.4, 0.4), 1.0, rng.randf_range(-0.4, -0.22)).normalized(),
 		# Put bright gas toward an upper corner, away from the default camera's 34-degree down angle.
@@ -256,6 +267,7 @@ uniform float band = 0.6;
 uniform vec3 band_n = vec3(0.0, 1.0, 0.0);
 uniform vec3 feature = vec3(0.65, 0.16, -0.8);
 uniform int steps = 40;
+uniform float vivid = 0.0;   // nebula sectors: today's colour push (Board, Nov 29)
 uniform vec4 lamp[6];      // embedded stars lighting the gas: xyz direction, w strength
 uniform vec4 gal[5];       // far galaxies: xyz direction, w size (radians)
 
@@ -373,6 +385,10 @@ void fragment() {
 		T *= 1.0 - a * mix(0.35, 1.0, clamp(dst * 3.0, 0.0, 1.0));
 	}
 	// V2 saves RGB in linear half-float. Compatibility's 8-bit raster path alone uses gamma and dither.
+	// Vivid sectors keep today's push away from grey and the deeper voids between clouds.
+	float vlum = dot(col, vec3(0.299, 0.587, 0.114));
+	vec3 vcol = max(mix(vec3(vlum), col, 1.45), vec3(0.0)) * (0.6 + 0.8 * smoothstep(0.0, 0.25, vlum));
+	col = mix(col, vcol, vivid);
 	col += T * rift * bg;
 	col = gas_hue(col);
 #ifdef SKY_COMPAT_8BIT
@@ -487,6 +503,7 @@ static func set_star_uniforms(m: ShaderMaterial, s: Dictionary) -> void:
 	m.set_shader_parameter("star_catalog", star_catalog())
 	m.set_shader_parameter("star_frame", star_frame(s))
 	m.set_shader_parameter("star_k", float(s["stars"]))
+	m.set_shader_parameter("sky_peak", 0.42 if float(s.get("vivid", 0.0)) > 0.0 else 0.18)
 	var sf := OS.get_environment("VS_STAR_FLOOR")
 	m.set_shader_parameter("star_floor", float(sf) if sf != "" else float(STAR_FLOOR))
 
@@ -501,6 +518,7 @@ uniform vec3 mood_tint = vec3(1.0);   // issue 1272: a stop's mood on the sector
 uniform float mood_mix = 0.0;
 uniform float mood_gain = 1.0;
 uniform float mood_dim = 0.0;
+uniform float sky_peak = 0.18;   // the sky's soft shoulder; vivid nebula sectors allow brighter clouds
 uniform sampler2D star_catalog : filter_nearest, repeat_disable;
 uniform mat3 star_frame = mat3(1.0);
 uniform float star_k = 1.0;
@@ -579,7 +597,9 @@ void sky() {
 		g = gas_mix(g, mood_tint * dot(g, vec3(0.3, 0.59, 0.11)) * 1.7, mood_mix) * (1.0 - mood_dim);
 		// Soft shoulder for the sky alone, including boss and rival boosts. Never compete with the board.
 		float peak = max(g.r, max(g.g, g.b));
-		if (peak > 0.10) g *= (0.18 - 0.08 * exp(-(peak - 0.10) / 0.08)) / peak;
+		float knee = sky_peak * 0.555;
+		float span = sky_peak - knee;
+		if (peak > knee) g *= (sky_peak - span * exp(-(peak - knee) / span)) / peak;
 		col += g;
 		T = t.a * (1.0 - mood_dim * 0.6);
 	}
@@ -635,5 +655,5 @@ static func bake_params(s: Dictionary, steps := 40) -> Dictionary:
 	var bs := bake_view(s)
 	return {"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
 		"neb": float(bs["neb"]), "cover": float(bs["cover"]), "dust": float(bs["dust"]), "band": float(bs["band"]),
-		"band_n": bs["band_n"], "feature": bs["feature"], "steps": steps,
+		"band_n": bs["band_n"], "feature": bs["feature"], "steps": steps, "vivid": float(bs.get("vivid", 0.0)),
 		"lamp": PackedVector4Array(lamps(bs)), "gal": PackedVector4Array(galaxies(bs))}
