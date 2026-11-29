@@ -218,7 +218,7 @@ func t_titles() -> void:
 		if str(t["id"]) != str(cs[1]):
 			bad.append("%s got %s" % [cs[1], t["id"]])
 	ok(bad.is_empty(), "titles: %d hand-made runs earn the expected title %s" % [cases.size(), str(bad)])
-	ok(c.title_for(_L({"kind": {"sq": 40, "battery": 30}}), "corsair")["name"] == "the Swarm-Boss", "titles: faction wording (Hullbreaker carriers are the Swarm-Boss)")
+	ok(c.title_for(_L({"kind": {"sq": 40, "battery": 30}}), "corsair")["name"] == "the Pack-Boss", "titles: faction wording (Hullbreaker carriers are the Pack-Boss)")
 
 
 # ---------------------------------------------------------------- 3. career

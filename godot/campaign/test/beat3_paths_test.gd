@@ -50,6 +50,7 @@ func expected(fac: String, a: String, b: String) -> Array:
 		"chorus":
 			var o := [["ch_end_hunger", "open"], ["ch_end_memory", "locked" if b == "ch_hunger" else "open"]]
 			if b == "ch_spawn": o.append(["ch_end_spawn", "blue"])
+			if b == "ch_hunger": o.append(["ch_end_gorge", "blue"])   # issue 2351: the Hunger path gets its own tradeoff
 			return o
 		"ithar":
 			var o := [["it_end_archive", "open"], ["it_end_fleet", "open"]]
