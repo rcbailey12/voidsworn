@@ -30,6 +30,7 @@ const PART_WALL := 0.5
 const PART_PIPE := 0.75
 const PART_BONE := 0.85
 const PART_LIP := 1.0
+const GLASS_SEAM := 0.625  # COLOR.b, read by HOLE below the existing 0.75 shard channel
 
 const K_DENT := 0
 const K_HOLE := 1
@@ -55,8 +56,8 @@ const S_DENT := 12
 const S_PATCH := 14
 const S_FISSURE := 15
 const S_SCORCH := 13      # the stage ladder's spreading scorch (fx_ship._plan)
-# R416 (issue 1741, folded 1692 item d), Wounds V2 only: a prism hit's crystal star fracture, a star lance's white-gold
-# heat sear, a null lance's three parallel violet-black cuts
+# R416 (issue 1741, folded 1692 item d): a prism hit's crystal star fracture, a star lance's white-gold heat sear,
+# a null lance's three parallel violet-black cuts. Build F also uses S_NLANCE for the single sealed cut with V2 off.
 const S_PRISM := 16
 const S_STAR := 17
 const S_NLANCE := 18
@@ -853,32 +854,52 @@ static func _edge_key(a: Vector3, b: Vector3, q: float) -> Array:
 	return [ka, kb] if ka < kb else [kb, ka]
 
 
+class RebuildWork extends RefCounted:
+	# The worker owns these until the ship joins the task. It never writes into the inputs.
+	var surface_cache: Dictionary
+	var out: Dictionary
+
+
+static func rebuild(work: RebuildWork, job: Dictionary) -> void:
+	work.out = compute(job, work.surface_cache)
+
+
+# Hash only the surfaces this job touches, on copies owned by the worker and reusable for the next rebuild.
+static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dictionary) -> PackedInt32Array:
+	var active := PackedInt32Array()
+	for k in surfs.size():
+		var sd: Dictionary = surfs[k]
+		if bool(sd.get("interior", false)):
+			continue
+		var aabb: AABB = sd["aabb"]
+		for e: Ent in ents:
+			if aabb.grow(sqrt(e.inf2) + e.ov).has_point(e.c):
+				if not cache.has(k):
+					var prepared := sd.duplicate()
+					_prepare_surface(prepared, cell)
+					cache[k] = prepared
+				active.append(k)
+				break
+	return active
+
+
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
-static func compute(job: Dictionary) -> Dictionary:
+static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictionary:
 	var t_ms := Time.get_ticks_msec()
 	var ents: Array = job["ents"]
 	var q: float = job["q"]
 	var parts: Array = []
 	for e in ents:
 		parts.append(Part.new())
+	var surfs: Array = job["surfs"]
+	var cell := float(job.get("cell", 1.0))
+	var active := _prepare_surfaces(surfs, ents, cell, surface_cache)
 	var out_s: Array = []
+	out_s.resize(surfs.size())
 	var edges := {}
-	for sd in job["surfs"]:
-		if bool(sd.get("interior", false)):
-			out_s.append(null)
-			continue
-		var aabb: AABB = sd["aabb"]
-		var hit := false
-		for x in ents:
-			var E: Ent = x
-			if aabb.grow(sqrt(E.inf2) + E.ov).has_point(E.c):
-				hit = true
-				break
-		if not hit:
-			out_s.append(null)
-			continue
-		out_s.append(_surface(sd, ents, parts, edges, q, float(job.get("cell", 1.0)), float(job.get("ovl", 0.02)), q * 8.0))
+	for k in active:
+		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0)
 	var t_surf := Time.get_ticks_msec() - t_ms
 	# the cut edge: the skin's thickness along every edge between a kept and a removed triangle
 	for key in edges:
@@ -904,7 +925,7 @@ static func compute(job: Dictionary) -> Dictionary:
 		var authored := bool(job.get("hull").get("authored")) if job.get("hull") is Object else false
 		if E.walls and E.style != S_BREACH and not E.through and not job.get("organic", false) and not authored:
 			_walls(parts[i], E)
-		if E.kind == K_HOLE and not authored and not E.thin_shear:
+		if E.kind == K_HOLE and not authored and not E.thin_shear and E.v2 != 4:
 			_throat(parts[i], E, int(job.get("wound_kind", 0)))
 		elif E.style == S_PATCH and not job.get("flat", false):
 			_patch(parts[i], E, job.get("hull"))
@@ -927,7 +948,6 @@ static func compute(job: Dictionary) -> Dictionary:
 		ends_by.append([ends, r.state])
 	var t_parts := Time.get_ticks_msec() - t_ms
 	var mesh_src := {}
-	var surfs: Array = job["surfs"]
 	var groups := {}
 	for k in surfs.size():
 		var key: int = int(surfs[k]["mid"])
@@ -986,61 +1006,59 @@ static func _mesh_of(arr) -> ArrayMesh:
 	return am
 
 
-# One surface: displace the skin near the damage, mark removed triangles zero-area, collect cavities and overlay skins.
-# Only triangles in grid cells near the damage are visited (the grid and the ship-frame positions are built once per
-# surface and kept in sd), so an 8K hull costs about what a game hull does.
-static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float, ovl: float, tess_min := 0.0):
+# Cache the ship-frame positions and triangle grid once per touched surface.
+static func _prepare_surface(sd: Dictionary, cell: float) -> void:
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
-	var V: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var N := PackedVector3Array()
-	if arr[Mesh.ARRAY_NORMAL] != null:
-		N = arr[Mesh.ARRAY_NORMAL]
-	var has_n := N.size() == V.size()
-	var nv := V.size()
-	if not sd.has("P"):
-		sd["P"] = xf * V
-	var P: PackedVector3Array = sd["P"]
+	var P: PackedVector3Array = xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 	var idx := PackedInt32Array()
 	if arr[Mesh.ARRAY_INDEX] != null:
 		idx = arr[Mesh.ARRAY_INDEX]
 	if idx.is_empty():
-		if not sd.has("ident"):
-			var ident := PackedInt32Array()
-			ident.resize(nv)
-			for i in nv:
-				ident[i] = i
-			sd["ident"] = ident
-		idx = sd["ident"]
-	var nt := idx.size() / 3
-	if not sd.has("grid"):
-		# every triangle goes into each cell its box overlaps (r4: a big kit plate's centroid can sit cells away from a
-		# mark on it, so centroid bucketing missed it), up to 64 cells; past that, its centroid's cell
-		var grid := {}
-		var big := PackedInt32Array()
-		for t in nt:
-			var a0 := P[idx[t * 3]] / cell
-			var a1 := P[idx[t * 3 + 1]] / cell
-			var a2 := P[idx[t * 3 + 2]] / cell
-			var lo := Vector3i(floori(minf(a0.x, minf(a1.x, a2.x))), floori(minf(a0.y, minf(a1.y, a2.y))), floori(minf(a0.z, minf(a1.z, a2.z))))
-			var hi := Vector3i(floori(maxf(a0.x, maxf(a1.x, a2.x))), floori(maxf(a0.y, maxf(a1.y, a2.y))), floori(maxf(a0.z, maxf(a1.z, a2.z))))
-			var span := (hi - lo) + Vector3i.ONE
-			if span.x * span.y * span.z > 64:
-				# r13: a plate this big goes on a list every mark checks (centroid bucketing left whole kit plates out of
-				# the overlay inside a mark's halo: hard-edged gaps and stray glowing triangles on the PC frigate)
-				big.append(t)
-				continue
-			for gx in range(lo.x, hi.x + 1):
-				for gy in range(lo.y, hi.y + 1):
-					for gz in range(lo.z, hi.z + 1):
-						var key := Vector3i(gx, gy, gz)
-						if not grid.has(key):
-							grid[key] = []
-						(grid[key] as Array).append(t)
-		sd["grid"] = grid
-		sd["big"] = big
+		idx.resize(P.size())
+		for i in idx.size():
+			idx[i] = i
+	# Every triangle goes into each cell its box overlaps, up to 64 cells. Larger plates go in the always-check list:
+	# a plate's centroid can be cells away from a mark that still touches the plate (r4, r13).
+	var grid := {}
+	var big := PackedInt32Array()
+	for t in idx.size() / 3:
+		var a0 := P[idx[t * 3]] / cell
+		var a1 := P[idx[t * 3 + 1]] / cell
+		var a2 := P[idx[t * 3 + 2]] / cell
+		var lo := Vector3i(floori(minf(a0.x, minf(a1.x, a2.x))), floori(minf(a0.y, minf(a1.y, a2.y))), floori(minf(a0.z, minf(a1.z, a2.z))))
+		var hi := Vector3i(floori(maxf(a0.x, maxf(a1.x, a2.x))), floori(maxf(a0.y, maxf(a1.y, a2.y))), floori(maxf(a0.z, maxf(a1.z, a2.z))))
+		var span := (hi - lo) + Vector3i.ONE
+		if span.x * span.y * span.z > 64:
+			big.append(t)
+			continue
+		for gx in range(lo.x, hi.x + 1):
+			for gy in range(lo.y, hi.y + 1):
+				for gz in range(lo.z, hi.z + 1):
+					var key := Vector3i(gx, gy, gz)
+					if not grid.has(key):
+						grid[key] = []
+					(grid[key] as Array).append(t)
+	sd["P"] = P
+	sd["idx"] = idx
+	sd["grid"] = grid
+	sd["big"] = big
+
+
+# Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
+static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float, ovl: float, tess_min := 0.0):
+	var arr: Array = sd["arrays"]
+	var xf: Transform3D = sd["xf"]
+	var P: PackedVector3Array = sd["P"]
+	var idx: PackedInt32Array = sd["idx"]
 	var grid: Dictionary = sd["grid"]
-	var big_t: PackedInt32Array = sd.get("big", PackedInt32Array())
+	var big_t: PackedInt32Array = sd["big"]
+	var N := PackedVector3Array()
+	if arr[Mesh.ARRAY_NORMAL] != null:
+		N = arr[Mesh.ARRAY_NORMAL]
+	var nv := P.size()
+	var nt := idx.size() / 3
+	var has_n := N.size() == nv
 	var tmark := PackedByteArray()
 	tmark.resize(nt)
 	var cand := PackedInt32Array()
@@ -1631,13 +1649,14 @@ static func _rep4(v: Vector4, n: int) -> PackedFloat32Array:
 	return POOLS.repeat_f(one, n)
 
 
-static func apply(fx, s, job: Dictionary) -> void:
+# Returns true only when a drawn hull mesh was swapped or restored.
+static func apply(fx, s, job: Dictionary) -> bool:
 	var res: Dictionary = job.get("out", {})
 	if res.is_empty():
-		return
+		return false
 	# (F3: the ship's nodes were freed while its rebuild ran on the worker: nothing left to show it on)
 	if not is_instance_valid(s.root) or not s.root.is_inside_tree() or not is_instance_valid(s._dmg_root):
-		return
+		return false
 	var t_b := Time.get_ticks_usec()
 	build_meshes(res)
 	t_b = fx.pend("ba_build", t_b)
@@ -1654,6 +1673,7 @@ static func apply(fx, s, job: Dictionary) -> void:
 		if not by_mi.has(mi):
 			by_mi[mi] = []
 		(by_mi[mi] as Array).append(k)
+	var swapped := false
 	for mi in by_mi:
 		var ks: Array = by_mi[mi]
 		var sd0: Dictionary = orig[ks[0]]
@@ -1663,21 +1683,30 @@ static func apply(fx, s, job: Dictionary) -> void:
 		# the meshes a damage entry reaches; every other mesh of the ship keeps its own LOD for the rest of the battle.
 		if not mi.has_meta("fx_lod0"):
 			mi.set_meta("fx_lod0", mi.lod_bias)
-		mi.lod_bias = 128.0 if _reaches(sd0["aabb"], job["ents"]) else float(mi.get_meta("fx_lod0"))
+		# Authored interior-only meshes never carry copied overlays or rebuilt cuts. Keep their imported LOD.
+		var carries_skin := false
+		for k in ks:
+			if not bool(orig[k].get("interior", false)):
+				carries_skin = true
+				break
+		mi.lod_bias = 128.0 if carries_skin and _reaches(sd0["aabb"], job["ents"]) else float(mi.get_meta("fx_lod0"))
 		var am = meshes.get(int(sd0["mid"]))
 		if am == null:
 			if mi.mesh != sd0["mesh"]:
 				mi.mesh = sd0["mesh"]
+				swapped = true
 				_restore_overrides(mi, orig, ks)
 			continue
-		mi.mesh = am
-		_restore_overrides(mi, orig, ks)
+		if mi.mesh != am:
+			mi.mesh = am
+			swapped = true
+			_restore_overrides(mi, orig, ks)
 	clear_nodes(s)
 	var ents: Array = job["ents"]
 	var ends_by: Array = res.get("ends", [])
 	var glow: Color = s.fac.get("damage_glow", Color(1.0, 0.45, 0.12))
 	# R416 (issue 1741): with Wounds V2 on, every wound shader reads the faction's own profile (faction_looks.json "wound")
-	var wv: Dictionary = wound_of(String(s.get("faction"))) if WOUNDS.v2() else {}
+	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
 	var v2k: int = int(wv.get("kind", 0)) if not wv.is_empty() else -1
 	if v2k >= 0:
 		glow = wound_col(wv, "interior_accent", glow)
@@ -1695,6 +1724,8 @@ static func apply(fx, s, job: Dictionary) -> void:
 		m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
 		if v2k >= 0:
 			set_v2_look(m, wv)
+			if v2k == 4:
+				m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s._dmg_root.add_child(mi)
@@ -1720,6 +1751,7 @@ static func apply(fx, s, job: Dictionary) -> void:
 	# Issue 1232 (Neon's death audit F8.2): every rebuild also made an empty sprite batch, an empty spark batch, their two
 	# materials and a node to hold them; nothing ever filled them, so they are gone.
 	fx.pend("ba_nodes", t_b)
+	return swapped
 
 
 # Does any damage entry (its widest reach: cut, overlay, halo, slot length) touch this box (both in the hull frame)?
@@ -1738,7 +1770,7 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 	if s.dead or (fx != null and fx.compat):
 		return
 	var mouths := _mouth_uniforms(ents)
-	var wv: Dictionary = wound_of(String(s.get("faction"))) if WOUNDS.v2() else {}
+	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
 	var wear_on: bool = "hull_wear" in s
 	var wear_p: Array = s.wear_patches() if wear_on else []
 	for m in mis:
@@ -1748,6 +1780,7 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		var frame: Transform3D = s._dmg_root.global_transform.affine_inverse() * mi.global_transform
 		var override: Material = mi.material_override
 		mi.material_override = null
+		var has_damage := false
 		for si in mi.mesh.get_surface_count():
 			var src: Material = override if override != null else mi.get_active_material(si)
 			if HULL.interior_material(mi.mesh.surface_get_material(si)) and not mi.mesh.surface_get_material(si).resource_name.ends_with("_inside_skin"):
@@ -1768,6 +1801,9 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 				HULL.set_wear(surface, float(s.hull_wear), wear_p)   # issue 1235: wear as HP falls
 			mi.set_surface_override_material(si, surface)
 			s._damage_surfaces_assigned = true
+			has_damage = true
+		if has_damage:
+			s.track_damage_mesh(mi)
 		if mi.has_meta("fx_inside"):
 			mi.material_overlay = null
 			mi.remove_meta("fx_inside")
@@ -1870,11 +1906,14 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 					e3.style = S_NLANCE
 					out.append(e3)
 	match look if out.is_empty() else "":
-		"lance", "needle", "pulsar", "las":
+		"lance", "nlance", "needle", "pulsar", "las":
 			# the beam drags across the plate: the cut runs across the line of fire; repeats lengthen it
 			var cut_dir := n.cross(tang)
 			var R: float = L * 0.0045 * wk * (0.6 if look in ["needle", "las"] else 1.0) * sqrt(g)
-			out.append(slot(hull, p, n, cut_dir, R, L * 0.035 * wk * g, seed_v))
+			var e := slot(hull, p, n, cut_dir, R, L * 0.035 * wk * g, seed_v)
+			if look == "nlance":
+				e.style = S_NLANCE
+			out.append(e)
 		"ion", "doom":
 			out.append(surface(p, n, L * 0.06 * wk * g, seed_v, S_ION))
 		"macro", "battery", "auto", "scatter", "prism", "guns":
@@ -2128,6 +2167,9 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 		"facet":
 			e.facets = 6 + int(e.p[6] / TAU * 3.0)
 			e.k = 1.0
+			# The first inward hit can be another pearl-shell layer. Use the validated stack depth so the
+			# collar isn't hidden behind that layer. The thin-plate guard below still owns real chips.
+			e.cut = minf(e.D, Dt * 0.8)
 		"ragged":
 			e.k = 7.0
 		"chitin":
@@ -2237,6 +2279,43 @@ static func _shard(pt: Part, base: Vector3, tip: Vector3, side: Vector3, w: floa
 	_tri(pt, a, b, tip, -nm, -nm, -nm, -nm, col)
 
 
+# Issue 2125: follow the polygon cut, then step inward through two broken glass walls. No face spans the centre.
+static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
+	var ends: Array = []
+	var depth := minf(E.cut * 0.88, E.R * 0.9)
+	var start := minf(E.th * 0.9, depth * 0.25)
+	var seg := TAU / float(E.facets)
+	var rows: Array[PackedVector3Array] = []
+	for j in E.facets:
+		var a := E.p[5] + seg * j
+		var radial := (E.t1 * cos(a) + E.t2 * sin(a)) * E.R
+		var chip := r.randf_range(-0.055, 0.055)
+		var step_depth := lerpf(start, depth, r.randf_range(0.24, 0.40))
+		rows.append(PackedVector3Array([
+			E.c + radial * (1.0 + chip * 0.4) - E.n * start,
+			E.c + radial * (0.79 + chip) - E.n * step_depth,
+			E.c + radial * (0.70 + chip) - E.n * (step_depth + depth * 0.04),
+			E.c + radial * (0.50 + chip) - E.n * (depth * r.randf_range(0.86, 1.0)),
+			E.c + radial * (0.43 + chip) - E.n * depth,
+		]))
+	for j in E.facets:
+		var a := rows[j]
+		var b := rows[(j + 1) % E.facets]
+		for k in 4:
+			var normal := (b[k] - a[k]).cross(a[k + 1] - a[k]).normalized()
+			if normal.dot(E.n) < 0.0: normal = -normal
+			var tone := r.randf_range(0.78, 1.0) if k < 2 else r.randf_range(0.20, 0.46)
+			var seam := GLASS_SEAM if k % 2 == 1 else 0.0
+			_quad(pt, a[k], b[k], b[k + 1], a[k + 1], normal, Color(PART_WALL, tone, seam, 1))
+		# A splinter on an uneven edge breaks up the polygon without blocking the sightline in.
+		var base := a[0].lerp(b[0], r.randf_range(0.22, 0.78))
+		var tip := base.lerp((a[2] + b[2]) * 0.5, r.randf_range(0.58, 1.0))
+		_shard(pt, base, tip, (b[0] - a[0]).normalized(), E.R * r.randf_range(0.09, 0.19), Color(PART_LIP, 0.9, 0.75, 1))
+		if r.randf() < 0.3:
+			ends.append([tip, (tip - base).normalized()])
+	return ends
+
+
 # R416 5.2: the faction's 3D dressing just inside an open V2 mouth, all of it below the plating (never standing proud
 # of the intact skin): snapped I-beams and hanging cables (Sunward, Directorate, Hullbreakers), snapped bone ribs and wet
 # tendons across the lip (Chorus), crystal shards round the pane edge (Glasswrights), an obsidian truss with severed
@@ -2255,6 +2334,8 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			var d := (E.t1 if j == 0 else E.t2)
 			_beam(pt, E.c - d * R * 1.2 - n * E.cut * 0.9, E.c + d * R * 1.2 - n * E.cut * 0.9, R * 0.14, E.th * 0.8, n, Color(PART_WALL, 0.6, 0.25, 1))
 		return ends
+	if E.v2 == 4 and E.facets > 2:
+		return _glass_mouth(pt, E, r)
 	# how open it is behind the rim: a deep gap gets a collar of ribs just inside the lip (R416 5.2, grazing views)
 	var deep := 1e9
 	if hull != null:
@@ -2309,16 +2390,6 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 					var tt := k / 6.0
 					cp.append(p0.lerp(p1, tt) - n * R * 0.35 * sin(tt * PI))
 				_tube(pt, cp, R * 0.022, R * 0.016, Color(PART_BONE, 0.3, 0.5, 1))
-		4:
-			var ns := 7 + int(r.randf() * 4.0)
-			for j in ns:
-				var an := TAU * (j + r.randf() * 0.6) / float(ns)
-				var rd := E.t1 * cos(an) + E.t2 * sin(an)
-				var base := E.c + rd * R * (0.98 + r.randf() * 0.06) - n * E.th * 0.5
-				var tip := base - rd * R * (0.18 + r.randf() * 0.3) - n * R * (0.05 + r.randf() * 0.25)
-				_shard(pt, base, tip, n.cross(rd), R * (0.08 + r.randf() * 0.08), Color(PART_WALL, 0.5 + 0.5 * r.randf(), 0.75, 1))
-				if r.randf() < 0.3:
-					ends.append([tip, (tip - base).normalized()])
 		5:
 			var d := E.t1
 			var side := E.t2
@@ -2343,7 +2414,7 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			for k in 6:
 				var an := a0 + k * 0.28
 				cp.append(E.c + (E.t1 * cos(an) + E.t2 * sin(an)) * R * 1.05 - n * (lid + R * 0.15))
-			var col := Color(PART_BONE, 0.6, 0.0, 1) if E.v2 == 3 else (Color(PART_WALL, 0.6, 0.75, 1) if E.v2 == 4 else Color(PART_WALL, 0.4, 0.25, 1))
+			var col := Color(PART_BONE, 0.6, 0.0, 1) if E.v2 == 3 else Color(PART_WALL, 0.4, 0.25, 1)
 			_tube(pt, cp, R * 0.06, R * 0.06, col)
 	return ends
 
@@ -2380,7 +2451,9 @@ static func inside_lights(fx, s, mi: Node3D, ents: Array, accent: Color) -> int:
 		var E: Ent = e
 		var off := E.c - E.n * (E.R * 0.25 + E.th)
 		var flick: float = [0.3, 0.12, 0.35, 0.18, 0.04, 0.15][clampi(E.v2, 0, 5)]
-		s._hole_lights.append(fx.light_source(mi, off, accent, INSIDE_LIGHT_E, flick, E.R * 2.2 * mi.global_transform.basis.get_scale().x / maxf(float(fx.unit), 1e-3)))
+		# Fill the pearl shadow without washing out the steps. Eclipse puts the light on the lip and bus, not the wall.
+		var energy := INSIDE_LIGHT_E * (0.45 if E.v2 == 4 else (0.18 if E.v2 == 5 else 1.0))
+		s._hole_lights.append(fx.light_source(mi, off, accent, energy, flick, E.R * 2.2 * mi.global_transform.basis.get_scale().x / maxf(float(fx.unit), 1e-3)))
 		k += 1
 	return k
 

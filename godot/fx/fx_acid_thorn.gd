@@ -16,6 +16,10 @@ extends RefCounted
 # Palette (factions.md, The Chorus): bone to horn, olive-brown tissue, the faction's bile light from inside only; no lime
 # surfaces, no eyes, no metal.
 
+# Issue 2200: fx_weapons.gd preloads this script, so a preload back would be a cycle. load() here only returns the script
+# fx_weapons already loaded (the resource cache), so no shot reads the disk in the fight.
+static func _fxw() -> GDScript:
+	return load("res://fx/fx_weapons.gd")
 const BONE := Color(0.66, 0.55, 0.38)       # pale bone chips
 const ACID := Color(0.30, 0.32, 0.07)       # the acid on the plate: a dark bile wet, never a flat lime glow (Ryan, Nov 24)
 const SPEED := 52.0      # world units a second, times fx.unit
@@ -28,7 +32,7 @@ const MISS_FADE := 0.6
 
 
 static func _body(fx, k: float) -> Node3D:
-	var FXW = load("res://fx/fx_weapons.gd")
+	var FXW = _fxw()
 	var node := Node3D.new()
 	node.name = "fx_acid_thorn"
 	var kit: Node3D = FXW._kit_body(fx, "bolt", "chorus")
@@ -90,7 +94,7 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var shield := bool(tg.get("shield", false))
-	var FXW = load("res://fx/fx_weapons.gd")
+	var FXW = _fxw()
 	# Keep the hull's strike palette from PR 1904. The shield gets a smaller bone-coloured pop.
 	var tint: Color = BONE.lerp(col, 0.3) if shield else FXW._impact_color(
 		FXW._impact_response(target), target, Color(1.0, 0.95, 0.82))
