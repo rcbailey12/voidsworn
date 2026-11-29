@@ -1,7 +1,7 @@
 # Outside review: the four effects PRs together (2007, 2049, 2021, 2055)
 
 Issue 2063. Advice only, the Board decides. Read-only review, no code was changed.
-Council: Rey blind leg first, then DeepSeek (DeepThink on, Search off), Qwen (Qwen3.8-Max, the standing gate), Gemini on Hydrogen (the Flash seat). Grok's seat is empty (bot wall on grok.com, Nov 25, 2026, about 9:49 AM CT; nothing was submitted). Legs verbatim in legs/ beside this file.
+Council: Rey blind leg first, then DeepSeek (DeepThink on, Search off), Qwen (Qwen3.8-Max, the standing gate), Gemini on Hydrogen (the Flash seat). Grok's seat is empty (bot wall on grok.com, Nov 25, 2026, about 9:49 AM CT; nothing was submitted). Legs verbatim in legs/issue-2063/ beside this file.
 
 Protocol check (docs/REVIEW_PROTOCOL.md, read in full before any diff): 2,340 bytes, 28 lines, read at commit 3629e733 on main, Nov 25, 2026. Its rules applied here: at most 10 findings, most important first; every finding carries a file:line, an exact quote under 20 words, and OBSERVED or INFERRED; the review ends with "Not checked:".
 
@@ -54,15 +54,15 @@ Gate, before the train: every PR green on its own rebased head. Today that means
 3. PR 2055 third. Its shader rewrite (+215 -20) resolves once against settled fx values; its conflicts with main (look_bench.gd, ship_view.gd, squadron_wing.gd) are render-side and do not interact with the kind registry. Re-check after: all checks, shader compilation, engine plume and trail captures, BEFORE and AFTER pinned to full SHAs.
 4. PR 2021 last, and only once its own head is green. It carries the largest repair debt, its SMOKY table must be re-audited against the final registry, its acid line grep-verified (finding 9), its fx_weapons.gd hunks checked for shield_hit (finding 10), and its launcher path fixed (finding 5). Re-check after: all checks, the violet acid test, the kind 29 bio glob test against 2055's thrust sprites.
 
-Where the chair departs from the blind Rey leg: the blind leg put 2021 first on footprint size. Three external legs and the check evidence outweigh that: a PR that is red on its own head goes last, behind a green gate. The blind leg's other findings stand as written in legs/leg_rey.md.
+Where the chair departs from the blind Rey leg: the blind leg put 2021 first on footprint size. Three external legs and the check evidence outweigh that: a PR that is red on its own head goes last, behind a green gate. The blind leg's other findings stand as written in legs/issue-2063/leg_rey.md.
 
 ## Council record
 
-- Rey blind leg: legs/leg_rey.md (written before the external legs were run).
-- DeepSeek: legs/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/e7185dd9-3648-4807-9777-2cfbbdbfbfa8
-- Qwen (Qwen3.8-Max): legs/leg_qwen.md. Chat: https://chat.qwen.ai/c/70fc38eb-8572-4c78-99b6-1bb135819fae
-- Gemini on Hydrogen (Flash seat): legs/leg_gemini.md. Chat: https://gemini.google.com/app/82088fc54504195c
-- Grok: legs/leg_grok.md (seat empty, bot wall).
+- Rey blind leg: legs/issue-2063/leg_rey.md (written before the external legs were run).
+- DeepSeek: legs/issue-2063/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/e7185dd9-3648-4807-9777-2cfbbdbfbfa8
+- Qwen (Qwen3.8-Max): legs/issue-2063/leg_qwen.md. Chat: https://chat.qwen.ai/c/70fc38eb-8572-4c78-99b6-1bb135819fae
+- Gemini on Hydrogen (Flash seat): legs/issue-2063/leg_gemini.md. Chat: https://gemini.google.com/app/82088fc54504195c
+- Grok: legs/issue-2063/leg_grok.md (seat empty, bot wall).
 
 Not checked:
 - Runtime behaviour of the merged tree: no combined build was run, so which kind-8 visual actually wins on screen is inferred from the buffer writes, not observed in a render.
