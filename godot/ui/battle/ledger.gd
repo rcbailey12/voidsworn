@@ -40,6 +40,7 @@ var ask := {}
 var log_lines: Array = []
 var log_enabled := true
 var log_collapsed := false
+var log_follow_folded := false
 var phase := {}
 var retreat := {}
 var detail_bb := ""
@@ -192,7 +193,8 @@ func mine_turn() -> bool:
 
 
 func enemy_turn() -> bool:
-	return phase.get("kind", "") == "enemy" or top.get("turn", "") == "Enemy turn"
+	var kind := str(phase.get("kind", ""))
+	return kind == "enemy" or (kind == "" and top.get("turn", "") == "Enemy turn")
 
 
 func _is_nem(nm: String) -> bool:
@@ -265,8 +267,8 @@ func layout() -> void:
 	var foe_w := minf(px(470), usable * 0.49)
 	_turn_block(Rect2(pad, top_y, turn_w, 0))
 	_top_right(Rect2(vs.x - pad - foe_w, top_y, foe_w, 0))
-	if playing:
-		# issue 1708: while a move, volley or enemy turn plays, the whole bottom sheet (ship, guns, odds, orders, fleet)
+	if playing and not enemy_turn():
+		# issue 1708: while a player move or volley plays, the whole bottom sheet (ship, guns, odds, orders, fleet)
 		# leaves so the scene has the screen; the log stays where it was, and the sheet pops back when the event ends
 		_log(vs.x - pad, shelf_y - px(12), minf(px(540), usable * 0.58))
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
@@ -277,6 +279,18 @@ func layout() -> void:
 	var y := shelf_y + px(28)
 	var gap := px(15 if compact else 22)
 	var room := usable - gap * 3
+	var foot := vs.y - px(FLEET_H)
+	if enemy_turn():
+		var half := (usable - gap * 2) * 0.5
+		var mine_w := half * (0.49 if compact else 0.52)
+		_ship_block(Rect2(pad, y, mine_w, foot - y), compact)
+		_enemy_paused_orders(Rect2(pad + mine_w + gap, y, half - mine_w, foot - y))
+		_enemy_actor(Rect2(pad + half + gap * 2, y, half, foot - y))
+		_fleet(pad, foot, usable)
+		_log(vs.x - pad, shelf_y - px(12), minf(px(540), usable * 0.58))
+		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
+		_dirty = false
+		return
 	var ship_w := room * (0.245 if compact else 0.325)
 	var gun_w := room * 0.248
 	var target_w := room * (0.235 if compact else 0.187)
@@ -284,7 +298,6 @@ func layout() -> void:
 	var gun_x := pad + ship_w + gap
 	var target_x := gun_x + gun_w + gap
 	var action_x := target_x + target_w + gap
-	var foot := vs.y - px(FLEET_H)
 	_ship_block(Rect2(pad, y, ship_w, foot - y), compact)
 	_ship_losses(pad, shelf_y, ship_w, usable)
 	var after_guns := _guns(gun_x, y, gun_w)
@@ -308,6 +321,67 @@ func layout() -> void:
 	_captain_card(pad, shelf_y, ship_w)
 	_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 	_dirty = false
+
+
+func _enemy_paused_orders(r: Rect2) -> void:
+	if ship.is_empty():
+		return
+	var x := r.position.x
+	var y := r.position.y
+	_text(x, y, _trim("Guns and orders on hold", f_med, 17, r.size.x), f_med, 17, TEXT3, "enemy_paused")
+	var guns: Array = ship.get("weapons", [])
+	var gun_rows := ceili(guns.size() / 2.0)
+	for i in guns.size():
+		var g: Dictionary = guns[i]
+		var cell := Vector2(x + (i % 2) * r.size.x * 0.5, y + px(26 + floori(i * 0.5) * 22))
+		_glyph(Icons.weapon(str(g.get("kind", ""))), cell, 20, TEXT3)
+		_text(cell.x + px(24), cell.y, _trim(str(g.get("name", "")), f_body, 17, r.size.x * 0.5 - px(28)), f_body, 17, TEXT3, "enemy_paused_gun")
+	var labels := PackedStringArray(["End ship", "Next ship"])
+	for o in ship.get("orders", []):
+		var id := str(o.get("act", ""))
+		if id == "rotr" or id in ["ram", "board"]:
+			continue
+		var label := _without_key(str(o.get("text", "")))
+		var ability := str(o.get("ability", ""))
+		if id == "rotl":
+			label = "Turn"
+		elif ability == "reload":
+			label = "Reload"
+		elif ability == "focus":
+			label = "Focus fire"
+		labels.append(label)
+	var order_y := y + px(31 + gun_rows * 22)
+	var cols := 2 if r.size.x < px(240) else 3
+	for i in labels.size():
+		var row_y := order_y + px(floori(float(i) / cols) * 22)
+		if row_y + px(22) > r.end.y:
+			break
+		_text(x + float(i % cols) * r.size.x / cols, row_y,
+			_trim(labels[i], f_body, 17, r.size.x / cols - px(9)), f_body, 17, TEXT3, "enemy_paused_order")
+
+
+func _enemy_actor(r: Rect2) -> void:
+	var actor: Dictionary = phase.get("actor", {})
+	var who := str(actor.get("name", ""))
+	var x := r.position.x
+	var y := r.position.y
+	var room := r.size.x - _width("Enemy turn:  is acting", f_name, 28)
+	var heading := "Enemy turn" if who == "" else "Enemy turn: %s is acting" % _trim(who, f_name, 28, room)
+	_line(Vector2(x - px(12), y), Vector2(x - px(12), r.end.y - px(8)), GS.LINE, 1)
+	_text(x, y, _trim(heading, f_name, 28, r.size.x), f_name, 28, TEXT, "enemy_actor_heading")
+	if who == "":
+		return
+	_text(x, y + px(37), _trim(str(actor.get("cls", "")), f_body, 18, r.size.x), f_body, 18, TEXT2, "enemy_actor_class")
+	var weapons: PackedStringArray = actor.get("weapons", PackedStringArray())
+	var armed_with := "Weapons: " + ", ".join(weapons) if not weapons.is_empty() else "No ship weapons"
+	var firing := str(actor.get("firing", ""))
+	var weapons_y := y + px(68)
+	if firing != "":
+		_text(x, y + px(68), _trim("Last fired: " + firing, f_body, 20, r.size.x), f_body, 20, TEXT, "enemy_actor_firing")
+		weapons_y = y + px(99)
+	for line in _lines(armed_with, f_body, 17, r.size.x).slice(0, 2):
+		_text(x, weapons_y, _trim(line, f_body, 17, r.size.x), f_body, 17, TEXT2, "enemy_actor_weapons")
+		weapons_y += px(22)
 
 
 func _turn_block(r: Rect2) -> void:
@@ -695,15 +769,35 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 		return y
 	var nm := str(target.get("name", ""))
 	var col := NEM if bool(target.get("nem", false)) or _is_nem(nm) else TEXT
+	var called: Dictionary = target.get("called", {})
+	var opts := _called_opts(called) if not called.is_empty() else []
+	var called_w := _called_w(opts)
+	var two_rows := not opts.is_empty() and called_w > w
+	# Issue 1404: a Burn and fire plan names the burn in the header; issue 2033: the called-shot pick sits beside it.
 	var burn_line := str(target.get("burn_line", ""))
-	if burn_line == "":
-		_text(x, y, "Target", f_body, 17, TEXT3, "join")
-	else:
+	var header := "Target"
+	if burn_line != "":
 		var full := str(target.get("line", burn_line))
-		var header := full if _width(full, f_body, 17) <= w else burn_line
-		_text(x, y, _trim(header, f_body, 17, w), f_body, 17, TEXT2)
+		header = full if _width(full, f_body, 17) <= w else burn_line
+	var head_col := TEXT3 if burn_line == "" else TEXT2
+	var head_role := "join" if burn_line == "" else ""
+	if opts.is_empty() or _width(header, f_body, 17) + px(14) + called_w <= w:
+		_text(x, y, _trim(header, f_body, 17, w), f_body, 17, head_col, head_role)
+		if not opts.is_empty():
+			_called_row(x + w - called_w, y, called, opts)
+	else:
+		if burn_line != "":
+			_text(x, y, _trim(header, f_body, 17, w), f_body, 17, head_col, head_role)
+			y += px(22)
+		if two_rows:
+			_called_row(x, y, called, opts.slice(0, 2))
+			y += px(22)
+			_called_row(x, y, called, opts.slice(2))
+		else:
+			_called_row(x, y, called, opts)
 	_name(Rect2(x, y + px(22), w, px(33)), nm, 30, col)
-	_hit(Rect2(x, y, w, px(54)), "", null, _target_tip())
+	var name_y := y if opts.is_empty() else y + px(21)
+	_hit(Rect2(x, name_y, w, y + px(54) - name_y), "", null, _target_tip())
 	var bearing := int(target.get("bearing", 0))
 	if bearing <= 0:
 		return _paragraph(x, y + px(61), plain(str(target.get("line", ""))), w, 3)
@@ -717,10 +811,20 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 	var wrap_hull := shield == 0 and _width(summary, f_num, 17) > w
 	if wrap_hull:
 		summary = summary.trim_suffix(", all to hull")
-	var inline := not compact and ow + px(12) + _width(summary, f_num, 17) <= w
-	_text(x + (ow + px(12) if inline else 0.0), yy + px(12 if inline else 41), _trim(summary, f_num, 17, w), f_num, 17, TEXT)
+	var cost := "-%d to hit, +%d crit" % [int(called.get("aim", 0)), int(called.get("crit", 0))]
+	var cost_inline := not opts.is_empty() and (compact or two_rows)
+	var inline := not compact and not cost_inline and ow + px(12) + _width(summary, f_num, 17) <= w
+	if cost_inline:
+		var cost_x := ow + px(8)
+		if _width(cost, f_body, 17) > w - cost_x:
+			cost = "-%d aim, +%d crit" % [int(called.get("aim", 0)), int(called.get("crit", 0))]
+		_text(x + cost_x, yy + px(12), _trim(cost, f_body, 17, w - cost_x), f_body, 17, TEXT if called.get("sec", "") != "" else TEXT2)
+	if not (two_rows and shield > 0):
+		_text(x + (ow + px(12) if inline else 0.0), yy + px(12 if inline else 41), _trim(summary, f_num, 17, w), f_num, 17, TEXT)
 	var by := yy + px(41 if inline else 67)
 	if shield > 0:
+		if two_rows:
+			by = yy + px(41)
 		_glyph("shield", Vector2(x, by), 20, GLACIER)
 		var sw := _text(x + px(24), by, "%d to shields" % shield, f_num, 17, GLACIER, "shield")
 		var hx := x + sw + px(35)
@@ -741,8 +845,61 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 	var tip := "%d%% to hit%s." % [int(target.get("hit", 0)), " with " + gun if gun != "" else ""]
 	if bearing > 1:
 		tip += " Damage is for all %d bearing guns." % bearing
-	_hit(Rect2(x, yy, w, by - yy), "", null, tip + "\n" + _target_tip())
+	_hit(Rect2(x, yy, w, by - yy), "", null, tip + "\n" + _target_tip() + ("\n" + _called_tip(called) if cost_inline else ""))
+	if not opts.is_empty() and not cost_inline:
+		var picked := str(called.get("sec", ""))
+		var say := ("Priority section" if picked == "" else _called_name(opts, picked)) + ": " + cost
+		_text(x, by, _trim(say, f_body, 17, w), f_body, 17, TEXT if picked != "" else TEXT2)
+		_hit(Rect2(x, by, w, px(23)), "", null, _called_tip(called))
+		by += px(23)
 	return by
+
+
+# Issue 2033 (AAA item 7): the priority pick. "Any" fires as before; Weapons, Midship or Engines send every hit of the
+# pick to that section, at the aim cost the rules' table sets (shown in the odds). A destroyed section cannot be called.
+const CALLED_GAP := 12.0
+
+
+func _called_opts(c: Dictionary) -> Array:
+	return [{"id": "", "name": "Any", "ok": true}] + (c.get("secs", []) as Array)
+
+
+func _called_name(opts: Array, id: String) -> String:
+	for o in opts:
+		if str(o.id) == id:
+			return str(o.name)
+	return id
+
+
+func _called_w(opts: Array) -> float:
+	var w := 0.0
+	for o in opts:
+		w += _width(str(o.name), f_med, 17) + px(CALLED_GAP)
+	return maxf(0.0, w - px(CALLED_GAP))
+
+
+func _called_tip(c: Dictionary) -> String:
+	return ("Priority section: hull hits damage the section you call, and critical hull hits damage its system. "
+		+ "It costs %d to hit and adds %d to the critical chance. Destroying the section costs the ship its forward guns (Weapons), "
+		+ "its flank guns and shield generator (Midship) or its speed (Engines). Any fires as usual.") % [int(c.get("aim", 0)), int(c.get("crit", 0))]
+
+
+func _called_row(x: float, y: float, c: Dictionary, opts: Array) -> void:
+	var picked := str(c.get("sec", ""))
+	var mine := mine_turn() and ask.is_empty()
+	var h := ceilf(_text_h(f_med, 17))
+	for o in opts:
+		var id := str(o.id)
+		var ok := bool(o.get("ok", true))
+		var on := id == picked
+		var lab := str(o.name)
+		var lw := _width(lab, f_med, 17)
+		_text(x, y, lab, f_med, 17, EMBER if on else (TEXT if ok else TEXT3), "" if ok or on else "join")
+		if on:
+			_rect(Rect2(x, y + h, lw, px(2)), EMBER)
+		var tip := _called_tip(c) if id == "" else ("%s: hull hits damage this section (-%d to hit, +%d crit)." % [lab, int(c.get("aim", 0)), int(c.get("crit", 0))] if ok else "%s: already destroyed." % lab)
+		_hit(Rect2(x - px(4), y - px(2), lw + px(8), h + px(6)), "called" if mine and ok else "", id, tip)
+		x += lw + px(CALLED_GAP)
 
 
 func _target_tip() -> String:
@@ -953,7 +1110,7 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 			tip += "\nArrived this round."
 	if bool(row.get("flag", false)):
 		tip += "\nYour flagship."
-	var pickable: bool = st != "Lost" and (ask.get("kind") != "skill_target" or not row.get("sel", false))
+	var pickable: bool = st != "Lost" and not enemy_turn() and (ask.get("kind") != "skill_target" or not row.get("sel", false))
 	_hit(r, "pick" if pickable else "", row.get("id"), tip + "\nClick to pick it." if pickable else tip)
 
 
@@ -975,7 +1132,8 @@ func _log(right: float, bottom: float, w: float) -> void:
 	var y := log_r.position.y + px(5)
 	_veil(log_r.grow_individual(px(9), px(7), px(9), px(7)), Brand.KEEL_LOG_VEIL, Vector4.ONE * px(9))
 	var lw := _text(x, y, "Log", f_med, 17, TEXT, "log", true)
-	_glyph("expand" if log_collapsed else "collapse", Vector2(right - px(30), y), 20, TEXT)
+	if not log_follow_folded:
+		_glyph("expand" if log_collapsed else "collapse", Vector2(right - px(30), y), 20, TEXT)
 	for i in entries.size():
 		var tx := x + (lw + px(14) if log_collapsed else 0.0)
 		var ty := y if log_collapsed else y + px(28 + i * 26)
@@ -1000,7 +1158,8 @@ func _log(right: float, bottom: float, w: float) -> void:
 	var log_tip := "Expand the battle log." if log_collapsed else "Collapse the battle log."
 	if log_collapsed and not entries.is_empty():
 		log_tip = str(entries[-1]) + "\n" + log_tip
-	_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " L opens the full history.")
+	if not log_follow_folded:
+		_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " L opens the full history.")
 	blockers.append(log_r)
 
 
