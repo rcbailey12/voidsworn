@@ -1,7 +1,8 @@
 # Warden, Opus blind leg (issue 1889, voidsworn_S9O)
 
-Blind builder pair 2: the Sunward Warden frigate rebuilt from its accepted concept alone, beside Astra's S9A. Never merged
-unless Ryan picks it. Pictures here are rev 2, stage "paint proof" (cloud CPU bake, not the PC run, not in the game).
+Blind builder pair 2: the Sunward Warden frigate rebuilt from its accepted concept alone, beside Astra's S9A. Ryan picked
+it (rebuild B) on Nov 29 2026 02:19 UTC on a Board decision card, so S9O becomes the live Warden in V14_23 once the PC
+build and publish bats in /mnt/project-files/board/closeout_1129/pc/ have run (W1 to W4 below). Pictures here are rev 2, stage "paint proof" (cloud CPU bake, not the PC run, not in the game).
 
 ## What was read
 
@@ -60,3 +61,15 @@ unless Ryan picks it. Pictures here are rev 2, stage "paint proof" (cloud CPU ba
 - Budget (stage 4 build): 40,100 triangles outside, 4,124 inside, 280 outside objects, 21 inside.
 - Not run here: the PC's seven stages (OPUS1889_S9O_SHIPJOB.bat on opus/pin-1889-s9o; the Board queues it), GPU renders,
   in-game shots.
+
+## Into the game (Nov 29 2026)
+
+Stage labels: the pictures above are rev 2 "paint proof". "Installed in game" needs the PC chain, queued by the Board:
+
+1. `CAP1_BEFORE.bat`: camera 170 and 26 shots of the Warden now in build\godot (S9), the before half.
+2. `W2_WARDEN_BUILD.bat`: ship_job.bat, all seven stages of voidsworn_S9O from the pin branch, into its own clone.
+3. `PUB3_PUBLISH.bat`: publish_ship.bat with the receipt's commit and the export's glb sha256, then reads the sha back
+   from build\godot.
+4. `CAP4_AFTER.bat`: the same shots after the publish and a before and after sheet per hull.
+
+Spires: tallest 0.64, under Ryan's 0.65 Warden spire rule (R331 scale).
