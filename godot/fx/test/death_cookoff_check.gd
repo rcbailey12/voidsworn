@@ -3,6 +3,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const MOMENTS := "res://bench/look_moments_cookoff_1875.json"
 const STEP := 1.0 / 60.0
 var failures := 0
 
@@ -20,8 +21,47 @@ func _check(ok: bool, detail: String) -> void:
 func _run() -> void:
 	await _compare("Cruiser", "cruiser", Vector3(-7, 0, 2.5), Vector3.FORWARD)
 	await _compare("Battleship", "capital", Vector3(7, 0, -2.5), Vector3.BACK)
+	_check_moments()
 	print("DEATH_COOKOFF failures=%d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _check_moments() -> void:
+	var cfg = JSON.parse_string(FileAccess.get_file_as_string(MOMENTS))
+	var valid: bool = cfg is Dictionary and cfg.get("rows", []).size() == 8 and cfg.get("cameras", []) == [170.0, 26.0]
+	_check(valid, "bench rows load as four pairs at 170 and 26")
+	if not valid: return
+	var dir := OS.get_user_data_dir().path_join("cookoff_bench_%d" % Time.get_ticks_usec())
+	var args := PackedStringArray(["--headless", "--fixed-fps", "60", "--path", ProjectSettings.globalize_path("res://"),
+		"res://bench/look_bench.tscn", "--", "--out", dir, "--part", "moments", "--moments", MOMENTS, "--allow-blocks", "--no-warm"])
+	var output := []
+	var code := OS.execute(OS.get_executable_path(), args, output, true)
+	var log := str(output[0]) if not output.is_empty() else ""
+	var ok := code == 0 and log.contains("LOOK_BENCH_DONE") and not log.contains("SCRIPT ERROR")
+	_check(ok, "the headless look bench plays the rows (exit %d)" % code)
+	if not ok:
+		for line in log.split("\n"):
+			if line.contains("LOOK_BENCH") or line.contains("SCRIPT ERROR"): print(line)
+		return
+	var report = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("bench.json")))
+	var stills: Array = report.get("stills", []) if report is Dictionary else []
+	_check(stills.size() == 16, "bench reports 8 clip rows at both cameras")
+	var clips := {}
+	for clip in stills:
+		clips[[str(clip["id"]), int(clip["cam"])]] = clip
+	for row in cfg.get("rows", []):
+		var id := str(row["id"])
+		var plain := id.ends_with("_plain")
+		var expected := "three" if plain else "cookoff"
+		for cam in [170, 26]:
+			var clip: Dictionary = clips.get([id, cam], {})
+			var cells: Array = clip.get("cells", [])
+			var hit: Array = clip.get("death_hit", [])
+			_check(clip.get("death_breakup") == expected and cells.size() == 121 and is_equal_approx(float(cells.back()["t"]), 4.0),
+				"%s at %d: picked %s, %d frames" % [id, cam, clip.get("death_breakup", "<missing>"), cells.size()])
+			if not plain:
+				var paired: Dictionary = clips.get([id.trim_suffix("_cookoff") + "_plain", cam], {})
+				_check(hit.size() == 3 and hit == paired.get("death_hit"), "%s at %d: same hull hit as the plain kill" % [id, cam])
 
 
 func _compare(cls: String, tier: String, hit: Vector3, shot: Vector3) -> void:
