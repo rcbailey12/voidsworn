@@ -161,6 +161,7 @@ func _stealing() -> void:
 		await create_timer(0.02).timeout
 	var full: Array = s.by_cue["hit"].duplicate()
 	s.last.clear()
+	s._played.clear()   # as if the last hit that played was long ago
 	s.play("hit", {"pos": far})
 	await create_timer(0.02).timeout
 	_ok(s.by_cue["hit"] == full, "2: the distant request is refused by a full cue of nearer voices")
@@ -169,12 +170,41 @@ func _stealing() -> void:
 	await create_timer(0.02).timeout
 	_ok(not _voice_at("hit", sel_pos).is_empty(), "2: the selected ship's hit plays right after a refused distant one (real cue gap on)")
 	_ok(s.by_cue["hit"].size() == cap, "2: the cap still holds after that (%d)" % s.by_cue["hit"].size())
-	# a release never cancels a newer reservation: only the slot that still owns last[name] is handed back
-	s.last["hit"] = 5.0
-	s._release_slot("hit", {"t": 4.0, "had": false, "prev": -99.0})
-	_ok(is_equal_approx(float(s.last["hit"]), 5.0), "2: an older refused slot leaves a newer reservation alone")
-	s._release_slot("hit", {"t": 5.0, "had": true, "prev": 4.0})
-	_ok(is_equal_approx(float(s.last["hit"]), 4.0), "2: the slot that still owns the cooldown is restored to the one before it")
+	# Artoo (PR 2071, d8c3ad7b): two delayed refusals in either order never leave a cooldown for a sound that never played
+	for order in [["a", "b"], ["b", "a"]]:
+		_fresh()
+		s.last["hit"] = 1.0
+		s._played["hit"] = 1.0   # the last hit that really played
+		var slots := {"a": {"t": 4.0}, "b": {"t": 5.0}}
+		s._pend["hit"] = [4.0, 5.0]
+		s.last["hit"] = 5.0
+		s._settle_slot("hit", slots[order[0]], false)
+		var mid := float(s.last.get("hit", -99.0))
+		_ok(is_equal_approx(mid, 5.0 if order[0] == "a" else 4.0),
+			"2: refusing %s first leaves the newest open reservation in force (%.1f)" % [order[0], mid])
+		s._settle_slot("hit", slots[order[1]], false)
+		_ok(is_equal_approx(float(s.last.get("hit", -99.0)), 1.0),
+			"2: after %s then %s are refused the cooldown is the last hit that played, not a refused one" % order)
+	# the same sequence live: A and B are delayed distant hits, both refused by a full cue, then a nearby hit plays
+	_fresh()
+	s.focus_fn = Callable()
+	for i in cap:
+		s.last.clear()
+		s.play("hit", {"pos": near + Vector3(i * 2.0, 0, 0)})
+		await create_timer(0.02).timeout
+	var full2: Array = s.by_cue["hit"].duplicate()
+	s.last.clear()
+	s._played.clear()
+	s.play("hit", {"pos": far, "delay": 0.06})                       # A, due first
+	s.play("hit", {"pos": far + Vector3(9, 0, 0), "delay": 0.16})   # B, due later, so B owns the cooldown when A is refused
+	_ok(s._pend.get("hit", []).size() == 2, "2: A and B are both waiting with their own reservations")
+	await create_timer(0.25).timeout
+	_ok(s.by_cue["hit"].size() == cap and not s._pend.has("hit"), "2: A and B were both refused and retired")
+	_ok(not s.last.has("hit"), "2: after A then B are refused no cooldown is left behind")
+	s.focus_fn = func() -> Variant: return sel_pos
+	s.play("hit", {"pos": sel_pos})   # eligible: the selected ship outranks the held voices
+	await create_timer(0.02).timeout
+	_ok(not _voice_at("hit", sel_pos).is_empty(), "2: an eligible hit plays right after the two refusals")
 	# no places at all (ui cues): the oldest still goes, as before
 	_fresh()
 	var ucap := int(s.cues["ui_click"].max)

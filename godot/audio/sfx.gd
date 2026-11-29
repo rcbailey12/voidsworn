@@ -548,7 +548,6 @@ func play(name: String, o := {}) -> void:
 	var now := _now()
 	var t := now + float(o.get("delay", 0.0)) + 0.004
 	var gap := float(cue["gap"])
-	var had_last := last.has(name)
 	var lt := float(last.get(name, -99.0))
 	if gap > 0.0 and t < lt + gap:
 		var nt := lt + gap * (1.0 + randf() * 0.6)
@@ -557,8 +556,12 @@ func play(name: String, o := {}) -> void:
 		t = nt
 	last[name] = t
 	# Issue 2034 (Artoo, PR 2071): this is only a reservation. If the sound is then refused (a distant one with no voice to
-	# take), _start hands the slot back, so it cannot block a louder sound for the same cue.
-	var slot := {"t": t, "had": had_last, "prev": lt}
+	# take), _start hands the slot back, so it cannot block a louder sound for the same cue. Every open reservation is kept
+	# by identity, so refusals in any order leave the cooldown at the newest sound that played or is still waiting.
+	if not _pend.has(name):
+		_pend[name] = []
+	_pend[name].append(t)
+	var slot := {"t": t}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
 	var generation := _pending_generation
@@ -585,19 +588,35 @@ func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 		_start_depth += 1
 		started = _start_voice(name, o, lay)
 		_start_depth -= 1
-	if not started:
-		_release_slot(name, slot)
+	_settle_slot(name, slot, started)
 
 
-# Issue 2034 (Artoo, PR 2071): a sound that never played gives its cue cooldown back, but only while it still owns it. A newer
-# reservation (a later delayed sound for the same cue) has replaced `last[name]`, so that one is left alone.
-func _release_slot(name: String, slot: Dictionary) -> void:
-	if slot.is_empty() or not last.has(name) or not is_equal_approx(float(last[name]), float(slot.t)):
+# Issue 2034 (Artoo, PR 2071): open reservations per cue (not yet started or refused) and the newest time a cue really played.
+var _pend := {}
+var _played := {}
+
+
+# A started sound commits its reservation. A refused one is retired by identity, and the cooldown drops back to the newest of
+# what really played and what is still waiting; it is only ever lowered, never raised, so a newer reservation stays in force.
+func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
+	if slot.is_empty():
 		return
-	if bool(slot.had):
-		last[name] = float(slot.prev)
-	else:
+	var pend: Array = _pend.get(name, [])
+	pend.erase(float(slot.t))
+	if pend.is_empty():
+		_pend.erase(name)
+	if started:
+		_played[name] = maxf(float(_played.get(name, -INF)), float(slot.t))
+		return
+	if not last.has(name):
+		return
+	var keep := float(_played.get(name, -INF))
+	for x in pend:
+		keep = maxf(keep, float(x))
+	if keep == -INF:
 		last.erase(name)
+	elif keep < float(last[name]):
+		last[name] = keep
 
 
 func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
@@ -795,6 +814,8 @@ func _reap(now: float) -> void:
 func stop_all() -> void:
 	_pending_generation += 1
 	last.clear()
+	_pend.clear()
+	_played.clear()
 	_duck_db = 0.0
 	_duck_until = 0.0
 	_quiet_db = 0.0
