@@ -17,12 +17,14 @@ extends Node
 signal sting_finished(kind: String)
 
 const MANIFEST := "res://music/music.json"
+const STEM_MANIFEST := "res://music/stem_pairs.json"
 const BUS := "music"
 const SMOOTH := 1.6          # seconds, time constant of the intensity follower
 const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
 const LO := 0.38             # intensity band where the calm layer hands over to the intense one
 const HI := 0.62
+const URGENCY_LIFT := 0.3    # issue 2034: most the objective's urgency adds to the battle intensity
 
 var man := {}
 var vol := 0.7
@@ -47,6 +49,8 @@ var _calm_db := 0.0
 var _hot_db := 0.0
 var _after_sting := ""
 var _boss := false
+var _stem_pair := false
+var _stem_pairs := {}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -59,6 +63,13 @@ func _ready() -> void:
 		var m = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
 		if m is Dictionary:
 			man = m
+	if FileAccess.file_exists(STEM_MANIFEST):
+		var stems = JSON.parse_string(FileAccess.get_file_as_string(STEM_MANIFEST))
+		if stems is Dictionary:
+			_stem_pairs = stems.get("pairs", {})
+			var tracks: Dictionary = man.get("tracks", {})
+			tracks.merge(stems.get("tracks", {}))
+			man["tracks"] = tracks
 	_calm = _player()
 	_hot = _player()
 	_bed = _player()
@@ -241,8 +252,10 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	intensity = 0.0
 	_ival = 0.0
 	# faction flavour: the enemy's colour wins (you hear who you are fighting); your own faction is the fallback
+	var fac := enemy_fac
 	var fl := _flavour(enemy_fac)
 	if fl.is_empty():
+		fac = player_fac
 		fl = _flavour(player_fac)
 	var calm_id := _pick(fl.get("calm")) if fl.has("calm") else ""
 	if calm_id == "":
@@ -252,8 +265,15 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 		hot_id = _slot(["battle", "intense"])
 	if boss and _slot(["battle", "boss"]) != "":
 		hot_id = _slot(["battle", "boss"])      # sector flagship and finale fights: the boss theme is the intense layer
+	_stem_pair = false
+	var pair: Array = _stem_pairs.get(fac, [])
+	if not boss and pair.size() == 2 and _stream(pair[0], true) != null and _stream(pair[1], true) != null:
+		calm_id = pair[0]
+		hot_id = pair[1]
+		_stem_pair = true
 	_boss = boss
-	var bed_id := _pick(fl.get("bed")) if fl.has("bed") else ""
+	# A matched pair is the whole score. Keep the legacy bed for the preview, boss and missing-pair fallback.
+	var bed_id := "" if _stem_pair else _pick(fl.get("bed"))
 	_bed_db = float(fl.get("bed_db", -14.0))
 	_start(_calm, calm_id)
 	_start(_hot, hot_id)
@@ -287,7 +307,8 @@ func set_intensity(x: float) -> void:
 
 # One call per activation or round with whatever the battle knows; returns the intensity it set.
 # d keys (all optional): mine, enemy (ships alive), mine0, enemy0 (ships at start), hull (your fleet hull left, 0..1),
-# flagship (your flagship hull left, 0..1), shots (hits this round), close (enemy ships within 3 hexes of yours), boss (bool)
+# flagship (your flagship hull left, 0..1), shots (hits this round), close (enemy ships within 3 hexes of yours), boss (bool),
+# urgency (0..1, objective_urgency below: a relay one tick from changing hands, a transport one move from escape)
 func feed(d: Dictionary) -> float:
 	var x := 0.15
 	var close := float(d.get("close", 0))
@@ -299,12 +320,42 @@ func feed(d: Dictionary) -> float:
 		x += 0.15                                                    # flagship in danger
 	if bool(d.get("boss", false)):
 		x += 0.15
+	x += clampf(float(d.get("urgency", 0.0)), 0.0, 1.0) * URGENCY_LIFT   # issue 2034: the objective's last step lifts the music
 	var mine := float(d.get("mine", 1))
 	var enemy := float(d.get("enemy", 1))
 	if enemy <= 0.0 or mine <= 0.0:
 		x = 0.3                                                      # battle is ending, ease off before the sting
 	set_intensity(x)
 	return intensity
+
+
+# Issue 2034 (AAA item 8): how close the battle's objective is to turning, 0..1, from the battle view's obj and units
+# (battle_api view: obj {type, score, escore | exitR, total, need, esc}; units {side, dead, fled, squadron, weapons, r, mp}).
+# hold: the relay has 3 ticks to a side; one tick left for either side is 1.0, one tick taken 0.35.
+# intercept: a live transport that can reach the exit edge with one move is 0.7, 1.0 when one more escape ends the fight.
+# Every other objective is 0 (the fight's own pressure already moves the music).
+func objective_urgency(obj, units: Array) -> float:
+	if not (obj is Dictionary):
+		return 0.0
+	match str(obj.get("type", "")):
+		"hold":
+			var lead := maxi(int(obj.get("score", 0)), int(obj.get("escore", 0)))
+			return 1.0 if lead >= 2 else 0.35 if lead == 1 else 0.0
+		"intercept":
+			var exit_r := int(obj.get("exitR", 0))
+			var near := false
+			for u in units:
+				if str(u.get("side", "")) != "enemy" or bool(u.get("dead", false)) or bool(u.get("fled", false)) or bool(u.get("squadron", false)):
+					continue
+				if not (u.get("weapons", [1]) as Array).is_empty():
+					continue   # a transport carries no guns (rules.gd: u["weapons"] = [])
+				if int(u.get("r", 0)) + int(u.get("mp", 0)) >= exit_r:
+					near = true
+					break
+			if not near:
+				return 0.0
+			return 1.0 if int(obj.get("esc", 0)) >= int(obj.get("total", 0)) - int(obj.get("need", 0)) else 0.7
+	return 0.0
 
 
 # ---------- stings ----------
@@ -378,7 +429,8 @@ func _process(dt: float) -> void:
 	_ival += (intensity - _ival) * clampf(k, 0.0, 1.0)
 	_battle_gain = _approach(_battle_gain, _battle_target, dt / FADE_IN)
 	var hot := smoothstep(LO, HI, _ival)
-	var calm := 1.0 - 0.85 * hot                       # the calm layer never drops fully: it keeps the pulse under the brass
+	# Paired mixes carry the same music. At full intensity, only the full mix should be audible.
+	var calm := 1.0 - hot if _stem_pair else 1.0 - 0.85 * hot
 	_calm.volume_db = _db(calm * _battle_gain) + _calm_db
 	_hot.volume_db = _db(hot * _battle_gain) + _hot_db
 	_bed.volume_db = _db(_battle_gain * (1.0 - 0.4 * hot)) + _bed_db

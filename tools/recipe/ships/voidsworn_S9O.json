@@ -1,0 +1,22 @@
+{
+ "ship": "voidsworn_S9O",
+ "name": "Warden-class frigate (Sunward Crusade), Opus blind rebuild",
+ "faction": "voidsworn",
+ "game_ship": "warden",
+ "game_code": "V14_23",
+ "sheet": "voidsworn_S9O",
+ "concept": "docs/ship_pipeline/build_sheets/voidsworn_S9/concept_beauty.jpg",
+ "shape_ref_yaw": null,
+ "shape_ref_yaw_note": "null until measured: stage 3 measures the long axis (common.shape_ref_yaw, ai_align); read the overlay, then write the value here (plus 180 if the bow came out aft)",
+ "concept_camera": "",
+ "hull": "sheet_hull",
+ "tune": "",
+ "bake": "stack",
+ "cell": "S9O",
+ "outline_gate": 0.9,
+ "outline_third_slack": 5.0,
+ "lights": {},
+ "light_min_px": 2.0,
+ "notes": "Issue 1889, blind builder pair 2, Opus leg: a rebuild of the accepted Warden from its concept alone, built from the build sheet tools/blender/build_sheets/ships/voidsworn_S9O.py (the shared hull methods of R443 with the Sunward kit's own plating). The sheet is the one home of the design (RULEBOOK 0.9, R225): masses, parts, mounts, seams, insides, hard points and the ship length (LENGTH 6.5, the Frigate class length) come from it through tools/blender/build_sheets/contract.py. game_code V14_23 is the Frigate folder the game picks for voidsworn; the PC run (board/closeout_1129/pc/W2_WARDEN_BUILD.bat, ship_job.bat) installs into its own job clone only; tools/pc/jobs/publish_ship.bat then puts it in build\\godot. bake stack: stage 5 paints it with the Sunward kit's paint stack. Ryan picked this build (rebuild B) over S9 and S9A on Nov 29 2026 02:19 UTC (Board decision card), so it is the live Warden: voidsworn_S9 stays as history and is not rebuilt into V14_23 again.",
+ "parts": []
+}

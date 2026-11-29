@@ -242,6 +242,14 @@ func _run() -> void:
 	await create_timer(2.5).timeout
 	await _wait_idle(20000)
 	_check(b.hud.endcard == null and not b.ended, "item 8: Fight again during the victory beat leaves no old end card in the new fight")
+	var old_api = b.api
+	var foe_id: String = str(b.api.R.alive("enemy")[0]["id"])
+	b.batches.append({"events": [{"t": "activation", "side": "enemy", "unit": foe_id}], "view": b.V})
+	b._runner()
+	_check(b.busy, "issue 2320: the old runner is in the middle of an enemy batch")
+	b._on_action("restart", null)
+	await _wait_idle(10000)
+	_check(b.api != old_api and _idle() and not b.ended, "issue 2320: Fight again mid-turn reaches player input")
 	await _end_modal()
 	b.hud.hide_end()
 	await _hold_end_cards()

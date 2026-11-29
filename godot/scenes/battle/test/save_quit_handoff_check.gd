@@ -46,7 +46,7 @@ func _init() -> void:
 func _run(write_ok: bool) -> void:
 	var tag := "write ok" if write_ok else "write fails"
 	var C = _fresh()
-	API.JSM.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
+	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
 	var node = C.RUN["map"]["cols"][0][0]
 	for n in C.RUN["map"]["cols"][0]:
 		if n["type"] == "battle": node = n
@@ -64,6 +64,10 @@ func _run(write_ok: bool) -> void:
 	while (b.round_saved == 0 or b.busy or b.warming) and Time.get_ticks_msec() - t0 < 120000:
 		await process_frame
 	_check(b.round_saved >= 1, "%s: the scene handed round %d to the save" % [tag, b.round_saved])
+	if write_ok:
+		api.R._set_battle_end("win", "enemy_gone")
+		b._end_flow()
+		_check(b.ended and b.hud.endcard == null, "the victory beat has started but the end card is not up")
 	b._open_menu()
 	await process_frame
 	var items: Array = b.hud._last.get("show_menu", ["", []])[1]

@@ -122,8 +122,58 @@ func _burn_hotkey() -> void:
 		"one Backspace undoes only the Burn and fire step")
 
 
+func _called_volley() -> void:
+	var tid := await _last_enemy()
+	var foe: Dictionary = b.api.unit(tid)
+	var shooter: Dictionary = b.api.unit(b.sel)
+	foe["hp"] = foe["maxHp"]
+	# Keep Engines intact for this routing check. The rules test covers the fallback after a break.
+	foe["sec"]["eng"]["hp"] = foe["maxHp"]
+	foe["sec"]["eng"]["max"] = foe["maxHp"]
+	shooter["aim"] = 45
+	b.V = b.api.view()
+	b._index_view()
+	_click_unit(tid)
+	var before := _rules()
+	var plain: int = b._target_info().hit
+	var wi: int = b.aims[0].guns[0]
+	var still := {"q": shooter.q, "r": shooter.r, "f": shooter.facing}
+	var plain_gun: float = b._fire_preview(b.sel, wi, tid).hit
+	_check(plain > 15 and b._aim_sec(tid) == "", "a planned volley starts on Any")
+	b.hud.action.emit("called", "eng")
+	_check(b._aim_sec(tid) == "eng" and b._target_info().hit == plain - 10 and _rules() == before,
+		"Engines changes the preview without changing the battle")
+	# Artoo on 36d02219: read the weapon list the player sees (the panel's own rows), not a helper the test feeds a section,
+	# so this fails if the list path stops forwarding the called section again.
+	var row := {}
+	for r in b._panel_info().get("weapons", []):
+		if int(r["i"]) == wi:
+			row = r
+	var hovered: Dictionary = b._fire_preview_at(b.sel, wi, tid, still)
+	var called_hit := int(plain_gun - b.api.R.calledAim())
+	_check(plain_gun > 15.0 and not row.is_empty() and int(row.get("hit", -1)) == called_hit
+		and int(row.get("hit", -1)) == int(hovered.get("hit", -1.0)),
+		"with Engines selected the weapon list and the hovered current hex show the same called-shot odds (%s, %s, want %d)"
+		% [str(row.get("hit", "none")), str(hovered.get("hit", "none")), called_hit])
+	b._on_key(KEY_BACKSPACE)
+	_check(b._aim_sec(tid) == "" and b._target_info().hit == plain, "Backspace restores the plain volley")
+	b.hud.action.emit("called", "eng")
+	b.hold = true
+	b._on_key(KEY_ENTER)
+	var hits := []
+	for batch in b.batches:
+		for e in batch.events:
+			if e.get("t") == "hit" and e.get("target") == tid and e.get("hull", 0) > 0:
+				hits.append(e.get("section"))
+	_check(not hits.is_empty() and hits.all(func(sec): return sec == "eng"), "Enter sends hull hits to Engines")
+	b.hold = false
+	await _wait_idle(30000)
+
+
 func _winning_volley() -> void:
 	var last := await _last_enemy()
+	# Pin a hit so this tests the ledger through a won volley, not the miss roll.
+	b.api.R.rng.rnd_seed(7)
 	_click_unit(last)
 	b.hold = true
 	b._on_key(KEY_ENTER)
@@ -216,7 +266,16 @@ func _run() -> void:
 		quit(1)
 		return
 	b.select(ship, "roster")
-	await _wait_idle(5000)
+	# Let the selected ship's deferred threat refresh start before waiting for Q/E to be available.
+	for k in 10:
+		await process_frame
+	var ready_at := Time.get_ticks_msec() + 30000
+	while not _idle() and Time.get_ticks_msec() < ready_at:
+		await process_frame
+	if not _idle():
+		_check(false, "the selected ship is ready to plan a turn")
+		quit(1)
+		return
 	# a turn in place is planned too, a skill's free turn included (Codex on PR 1643): E turns the ghost and nothing reaches
 	# the rules; Backspace takes it back; a click on the ghost on the ship's own hex commits it through the rules' rotate,
 	# which spends the free turn and no movement and leaves the move counter alone
@@ -465,6 +524,7 @@ func _run() -> void:
 	await _last_enemy()
 	await _click_then_enter(b.sel)
 	await _burn_hotkey()
+	await _called_volley()
 	await _winning_volley()
 	print("plan commit check: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(0 if fails == 0 else 1)

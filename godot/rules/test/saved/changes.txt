@@ -1,10 +1,10 @@
-Saved manifest before: 0d9420f884f9ead96d7da348c273a0b1398db9689d89d182a58a694adf5be82c
-Saved manifest after: 16675d25392c1d73e07c43ffa8297d2bb13a1d50151f3521f7e160916daa2129
+Saved manifest before: 5492bcd54a0b392723cc12dd524f1ff917263e9d634c68c7e7e95ee3e86e564d
+Saved manifest after: 7b78af41e12547b027034d0455e9a032a076feb620bca108d6160f0b939ae9c6
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle t_ecl_iterationswap
-  turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].q: 2 -> 1
-  later changed records: 49; total records: 49 -> 50
-FAIL: saved Godot results; 354 battles checked, 1 changed, 0 other files changed, 1 failures; 27.201 s
+FAIL battle s49
+  turn 0, round 1, after tick player; unit x03 (player harrow)
+  state.units[0].q: 1 -> 6
+  later changed records: 196; total records: 197 -> 100
+FAIL: saved Godot results; 379 battles checked, 1 changed, 0 other files changed, 1 failures; 27.511 s

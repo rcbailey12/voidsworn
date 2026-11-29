@@ -81,15 +81,34 @@ function main() {
     console.log('FAIL: the parser fixture went wrong (broken script caught: ' + badCaught + ', clean script clean: ' + goodClean + ')');
     process.exit(1);
   }
-  const files = trackedScripts().map(f => path.join(ROOT, f));
-  const r = parse(files);
+  // A lean (sparse) checkout leaves some tracked scripts out of the working tree (issue 2181 w11 patch: docs/shots/ is
+  // omitted on CI). Those are parsed from the index copy, written under a temp folder, so every tracked script is still
+  // parsed; only skip-worktree paths take this route (sparse_check_inputs), a plain missing file still fails.
+  const inputs = require('./sparse_check_inputs')(ROOT);
+  const idxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps1idx-'));
+  const back = new Map();
+  let r, files;
+  try {
+    files = trackedScripts().map(f => {
+      const abs = path.join(ROOT, f);
+      if (fs.existsSync(abs) || !inputs.skipped(abs).includes(f)) return abs;
+      const copy = path.join(idxDir, f);
+      fs.mkdirSync(path.dirname(copy), { recursive: true });
+      fs.writeFileSync(copy, inputs.read(abs));
+      back.set(copy, f);
+      return copy;
+    });
+    r = parse(files);
+  } finally {
+    fs.rmSync(idxDir, { recursive: true, force: true });
+  }
   if (r.files !== files.length) {
     console.log('FAIL: pwsh parsed ' + r.files + ' of ' + files.length + ' scripts');
     process.exit(1);
   }
   const byFile = new Map();
   for (const e of r.errors) {
-    const rel = path.relative(ROOT, e.file).split(path.sep).join('/');
+    const rel = back.get(e.file) || path.relative(ROOT, e.file).split(path.sep).join('/');
     if (!byFile.has(rel)) byFile.set(rel, []);
     byFile.get(rel).push(e);
   }
@@ -100,7 +119,7 @@ function main() {
     console.log('FAIL: ' + byFile.size + ' of ' + files.length + ' PowerShell scripts do not parse (pwsh ' + version + ')');
     process.exit(1);
   }
-  console.log('PASS: all ' + files.length + ' tracked PowerShell scripts parse (pwsh ' + version + ', broken fixture caught)');
+  console.log('PASS: all ' + files.length + ' tracked PowerShell scripts parse (pwsh ' + version + ', broken fixture caught' + (back.size ? ', ' + back.size + ' read from the index in this lean checkout' : '') + ')');
 }
 
 main();

@@ -93,6 +93,17 @@ func _fixture_fresh() -> void:
 	check(got == want, "the C19_51 fixture is stale: A16's sheet files changed since it was exported (regenerate it by the steps in tools/recipe/sheet_fixture_hash.py)")
 
 
+# The data.js id a written ship was exported for (export7 writes it in the asset extras), read from the GLB's JSON chunk.
+func _game_ship(path: String) -> String:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if path.ends_with(".gz"): bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	if bytes.size() < 20 or bytes.slice(0, 4).get_string_from_ascii() != "glTF": return ""
+	var doc = JSON.parse_string(bytes.slice(20, 20 + bytes.decode_u32(12)).get_string_from_utf8())
+	if not doc is Dictionary: return ""
+	var ex = doc.get("asset", {}).get("extras", {})
+	return str(ex.get("game_ship", "")) if ex is Dictionary else ""
+
+
 func _load_ship() -> Node3D:
 	var args := OS.get_cmdline_user_args()
 	var path: String = args[0] if not args.is_empty() else (INSTALLED if FileAccess.file_exists(INSTALLED) else FIXTURE)
@@ -126,7 +137,19 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
-	fx.add_ship("a16", holder, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	# Issue 1422 (Nov 29): a written ship dies as its own class and faction, as the game kills it: its data.js id from the
+	# export (asset extras game_ship) and that hull's fac and cls in the rules tables. Every glb used to die as a corsair
+	# Battle-barge, a capital three-piece breakup a frigate never gets in a battle (fx_ship.gd death_big, fx_death.gd
+	# _breakup_joints): with one authored joint in the breakup window the check added a plain joint of its own and failed
+	# E13 and S9O on a cut the game never makes. The A16 fixture, and a glb whose id the tables do not know, keep the
+	# Battle-barge.
+	var info := {"faction": "corsair", "cls": "Battle-barge", "size": 1.22}
+	var gs := _game_ship(args[0]) if not args.is_empty() else ""
+	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json")) as Dictionary).get("tables", {}).get("HULLS", {})
+	if hulls.has(gs):
+		info = {"faction": str(hulls[gs]["fac"]), "cls": str(hulls[gs]["cls"]), "size": 1.22}
+	print("DEATH_SEAM dies as %s %s (%s)" % [info["faction"], info["cls"], gs if gs != "" else "no data.js id"])
+	fx.add_ship("a16", holder, info)
 	var s = fx.ship("a16")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "A16's seams reach the hull reader")
@@ -229,6 +252,9 @@ func _run() -> void:
 	var outside := 0
 	var outside_whole := 0
 	var frag_inside := 0
+	var fit_outside := 0
+	var fitted := 0
+	var kit_pieces := 0
 	for pi in pieces.size():
 		var pc: Dictionary = pieces[pi]
 		if pi >= n_main:
@@ -238,6 +264,19 @@ func _run() -> void:
 		var faces := _skin_faces(pieces, pi, n_main)
 		var tm := TriangleMesh.new()
 		if faces.size() >= 3: tm.create_from_faces(faces)
+		if pc.has("cap"):
+			var cap: Array = pc["cap"]
+			var verts: PackedVector3Array = cap[Mesh.ARRAY_VERTEX]
+			var colors: PackedColorArray = cap[Mesh.ARRAY_COLOR]
+			var roles := {}
+			for i in verts.size():
+				var role := colors[i].r
+				if role < DEATH.CAP_RIB.r or role > DEATH.CAP_WALL.r: continue
+				roles[role] = true
+				fitted += 1
+				if not _enclosed(whole, verts[i], tol): fit_outside += 1
+			if roles.has(DEATH.CAP_WALL.r) and roles.has(DEATH.CAP_DECK.r) and roles.has(DEATH.CAP_RIB.r):
+				kit_pieces += 1
 		for sd in pc["surfs"]:
 			if not bool(sd.get("interior", false)): continue
 			var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
@@ -257,11 +296,15 @@ func _run() -> void:
 	var cut_ms := float(job.get("cut_usec", -1)) / 1000.0
 	print("DEATH_SEAM machines=%d machines_split=%d %s" % [sets.size(), split, str(names)])
 	print("DEATH_SEAM inside_triangles=%d inside_outside_hull=%d fragment_inside_triangles=%d pieces=%d main=%d (outside the whole ship before the break, a sheet matter: %d)" % [inside_total, outside, frag_inside, pieces.size(), n_main, outside_whole])
+	print("DEATH_SEAM fitted_vertices=%d fitted_outside=%d pieces_with_bulkhead_decks_ribs=%d" % [fitted, fit_outside, kit_pieces])
 	print("DEATH_SEAM cut_worker_ms=%.1f main_thread_ms piece_build=%.1f (most in one frame %.1f; headless also builds the geometry here, a game window builds it on the worker) death=%.1f break_up=%.1f" % [cut_ms,
 		float(prof.get("piece_meshes", 0)) / 1000.0, float(job.get("build_max_usec", 0)) / 1000.0, float(prof2.get("death", 0)) / 1000.0, float(prof2.get("break_up", 0)) / 1000.0])
 	check(split == 0, "machines split across pieces: %d %s" % [split, str(names)])
 	check(outside == 0, "inside triangles outside their own piece's hull: %d" % outside)
 	check(inside_total > 0, "the pieces carry inside triangles")
+	check(fit_outside == 0, "generated kit interiors beyond the hull envelope: %d" % fit_outside)
+	if args.is_empty() or args[0].get_file().begins_with("C19_51"):
+		check(n_main > 0 and kit_pieces == n_main, "every A16 main piece carries a bulkhead, deck and rib (%d of %d)" % [kit_pieces, n_main])
 	fx.remove_ship("a16")
 	world.queue_free()
 	print("DEATH_SEAM failures=%d" % failures)

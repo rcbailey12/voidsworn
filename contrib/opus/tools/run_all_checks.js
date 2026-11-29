@@ -115,7 +115,30 @@ function classifyGeneric(run) {
   if (run.code !== 0 || failLine) {
     return { result: 'FAIL', detail: failLine || (v && /^FAIL\b/.test(v) ? v : 'FAIL: exit ' + run.code) };
   }
+  const skip = skipLines(out)[0];
+  if (skip) return { result: 'SKIP', detail: skip };
   return { result: 'PASS', detail: v && /^PASS\b/.test(v) ? v : 'PASS: exit 0' };
+}
+
+const skipLines = out => out.split(/\r?\n/).map(line => line.trim()).filter(line => /^SKIP\b/.test(line));
+
+// Hosted CI is Linux. Allow only these Windows-only probes to skip there,
+// not a missing cross-platform dependency in a row that also tests Windows.
+const WINDOWS_ONLY_SKIPS = new Map([
+  ['tools/pc/g2_export_selftest.js', /^SKIP: playtest export fixture needs Windows cmd\.exe$/],
+  ['tools/pc/pause_all_selftest.js', /^SKIP Windows pause fixtures:/],
+  ['tools/pc/runner_selftest.js', /^SKIP Windows fault matrix:/],
+  ['tools/recipe/stage5_fail_selftest.js', /^SKIP Windows fault matrix:/],
+  ['contrib/opus/tools/godot_profile_tests.js', /^SKIP: Godot profile launch test needs the Windows watchdog$/],
+  ['contrib/opus/tools/gpu_slots_tests.js', /^SKIP Windows watchdog integration \(/],
+  ['contrib/opus/tools/pc_jobs_1194_tests.js', /^SKIP Windows job_wrap, preflight, hand-off and doctor runs \(/],
+  ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
+]);
+
+function windowsSkipAllowed(file, output, platform = process.platform) {
+  const allowed = WINDOWS_ONLY_SKIPS.get(file);
+  const skips = skipLines(output);
+  return platform !== 'win32' && Boolean(allowed) && skips.length > 0 && skips.every(line => allowed.test(line));
 }
 
 function exitCodeFor(report) {
@@ -147,7 +170,7 @@ function buildChecks() {
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
     'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
-    'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
+    'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
     'ui_spec_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
   // Every *_tests.js here runs as a row, among them build_manifest_tests.js (#550, R214: each build sheet manifest's routes,
@@ -187,7 +210,10 @@ function buildChecks() {
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
   add(OPUS + 'naming_lint_game.js', [], 'naming');
+  add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
+  add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
+  add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   for (const file of ['fleet_invariants.js', 'save_fuzz.js', 'softlock_sweep.js', 'validators/table_xref.js']) add(MUSE + 'harness/' + file, [ROOT], 'normal', 300, false, file !== 'softlock_sweep.js');
@@ -275,7 +301,8 @@ async function execute(c, baseline) {
       return row;
     }
     let verdict;
-    if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
+    if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
+    else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
     else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
     else if (c.kind === 'findings') verdict = classifyFindings(run, baseline);
     else if (c.kind === 'drift') verdict = classifyDrift(run, baseline);
@@ -327,7 +354,10 @@ async function main() {
     }
     console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
     const row = await execute(c, baseline);
-    if (c.gate && row.result === 'SKIP') { row.result = 'FAIL'; row.detail = 'FAIL: gating row would skip: ' + row.detail; }
+    if (row.result === 'SKIP' && (c.gate || (process.env.CI && !windowsSkipAllowed(c.file, row.output)))) {
+      row.result = 'FAIL';
+      row.detail = 'FAIL: ' + (c.gate ? 'gating row would skip' : 'check could not run in CI') + ': ' + row.detail;
+    }
     report[i] = row;
     printRow(row);
   };
@@ -359,4 +389,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { rowEnv, classifyFindings, classifyPack, classifyDrift, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected };
+module.exports = { rowEnv, classifyFindings, classifyPack, classifyDrift, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };

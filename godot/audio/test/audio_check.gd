@@ -4,6 +4,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const Music := preload("res://music/music_player.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
+const FX := preload("res://fx/fx.gd")
 const API := preload("res://rules/battle_api.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -21,14 +22,17 @@ const CUE_FAMILIES := {
 	"lances": ["lance", "lance_ion", "lance_dark", "lance_choir"],
 	"torpedoes": ["torp", "torp_rocket", "torp_sac", "torp_star", "torp_heavy"],
 	"charges": ["lance_charge", "torp_charge", "gauss_charge"],
-	"hits": ["hit", "hit_heavy", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_ion", "hit_obsidian", "hit_acid"],
-	"shields": ["shield", "shield_break", "shield_sputter"],
+	"hits": ["hit", "hit_heavy", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_ion", "hit_obsidian", "hit_acid", "hit_thorn_crumble"],
+	"shields": ["shield", "shield_break", "shield_sputter", "shd_raise"],
 	"patterns": ["patter_hull", "patter_shield"],
 	"explosions": ["pop", "boom_s", "boom_m", "boom_l"],
 	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle"],
-	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss"],
+	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss",
+		"ui_hover", "ui_command_issue", "ui_purchase", "ui_module_install", "ui_relic_socket", "ui_rank_up", "ui_event_comm", "ui_ship_lost", "evt_hull_alarm"],
 	"stings": ["sting_win", "sting_loss"],
-	"fleet": ["arrive_jump"],
+	"fleet": ["arrive_jump", "ui_map_fleet_jump", "ui_map_fleet_arrive"],
+	"terrain": ["evt_gravity_well", "evt_nebula_bed", "evt_asteroid_scrape"],
+	"collision": ["evt_ram_impact", "evt_torp_intercept"],
 	"death": ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent", "bass_drop", "wreck", "death_bed", "death_tail", "death_magazine"],
 	"damage": ["dmg_breach_vent", "dmg_breach_shear", "dmg_turret_knockout", "dmg_engine_fail", "dmg_shield_burnout"],
 	"orders": ["board_grapple", "brace_lock", "adapt_shift"],
@@ -38,7 +42,7 @@ var heard: Array = []
 
 class QuietBattle extends "res://scenes/battle/battle.gd":
 	func _ready() -> void:
-		pass
+		set_process(false)
 	func wait(_ms: float, _skippable_cut := false) -> void:
 		pass
 	func _flash(_p: Vector3, _size: float, _col: Color, _dur := 0.35, _delay := 0.0, _light := true) -> void:
@@ -51,8 +55,9 @@ class QuietBattle extends "res://scenes/battle/battle.gd":
 		pass
 	func _float_hit(_id, _sh: float, _hull: float, _crit) -> void:
 		pass
-	func _play_fire(_e: Dictionary, _grp: Array) -> void:
-		pass
+	func _play_fire(e: Dictionary, grp: Array) -> void:
+		if gfx != null:
+			await super._play_fire(e, grp)
 
 # issue 1448: the ui cue sink (OrdersKit.sound) and a music player that records what the battle asked of it
 class UiEar extends Node:
@@ -130,7 +135,9 @@ func _wired_1752(s) -> void:
 				continue
 			var fam: String = b._wfam({"fac": fac, "squadron": str(W[wid]["k"]) == "sq"}, {"kind": W[wid]["k"], "weapon_id": wid})
 			var want := ""
-			if fam in ["lance", "ion"]:
+			if cue == "hit_acid":
+				want = s.impact_cue(fam, "hegemony", false, fac)
+			elif fam in ["lance", "ion"]:
 				want = "lance_dark" if fac == "deathless" else "lance_choir" if fac == "ithar" else "lance_ion" if fam == "ion" else "lance"
 				if cue == "lance_charge":
 					want = "lance_charge"
@@ -158,7 +165,83 @@ func _wired_1752(s) -> void:
 		_ok(float(vd.get("duration", 9.0)) <= lead + 0.06, "lance_charge:%s fades out by its beam" % v)
 	_ok(wired >= 30, "issue 1752: the recorded weapon sounds are wired (%d)" % wired)
 	_ok(s.weapon_variant("gun_sq", "hegemony", "guns") == "guns", "any faction's interceptor guns use the craft sound")
-	_ok(s.weapon_variant("gun_shell", "voidsworn", "battery") == "", "a weapon with no recorded sound keeps the base cue")
+	_ok(s.weapon_variant("gun_shell", "voidsworn", "battery") == "voidsworn.battery", "the Wave A battery uses its own variant")
+	_ok(s.weapon_variant("gun_shell", "voidsworn", "unrecorded") == "", "a weapon with no recorded sound keeps the base cue")
+
+
+# Issue 2327: the mastered takes resolve as single layers, and the real volley plays them on the effect clock.
+func _acid_thorns(s: Sfx) -> void:
+	var variant := "chorus.tendril"
+	for spec in [["gun_spine", variant, "wep_chorus_thorn"], ["hit_acid", variant, "imp_chorus_thorn"],
+			["hit_thorn_crumble", "", "imp_chorus_thorn_crumble"]]:
+		var path: String = "res://audio/clips/" + spec[2] + "_0.ogg"
+		var stream := Sfx._load(path)
+		var cue: Dictionary = s.cues.get(spec[0], {})
+		var layers := s._layers(spec[0], cue, spec[1]) if not cue.is_empty() else []
+		_ok(stream != null and layers.size() == 1 and layers[0]["st"] == stream,
+			"Acid Thorns %s:%s resolves to %s" % [spec[0], spec[1], path])
+
+	var b := QuietBattle.new()
+	b.bot = true
+	b.sfx = s
+	b.VU = {"p": {"fac": "chorus", "side": "player", "name": "Spitter"},
+		"e": {"fac": "hegemony", "side": "enemy", "name": "Target"}}
+	root.add_child(b)
+	var effects := FX.new()
+	b.add_child(effects)
+	b.gfx = effects
+	effects.manual = true
+	effects.setup()
+	for id in ["p", "e"]:
+		var ship := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(14.0, 2.5, 4.2)
+		ship.mesh = box
+		ship.position.z = -9.0 if id == "p" else 9.0
+		b.add_child(ship)
+		effects.add_ship(id, ship, {"faction": b.VU[id]["fac"], "cls": "Destroyer", "size": 1.0})
+
+	var fires := []
+	var bites := []
+	var crumbles := []
+	var watch := func(n: String, o: Dictionary) -> void:
+		if n == "gun_spine" and o.get("variant") == variant:
+			fires.append(effects.now)
+		elif n == "hit_acid" and o.get("variant") == variant:
+			bites.append(effects.now)
+		elif n == "hit_thorn_crumble":
+			crumbles.append(effects.now)
+	s.cue_started.connect(watch)
+	b._play_fire({"unit": "p", "target": "e", "kind": "bio", "weapon_id": "tendril", "name": "Acid Thorns",
+		"shots": [true, false], "quad": 0},
+		[{"t": "hit", "shield": 0, "hull": 11, "section": "mid", "crit": false}])
+	var thorns: Array = effects.dstate.get("thorn_proj", [])
+	var landed := thorns.filter(func(shot): return not shot["miss"])
+	_ok(thorns.size() == 2 and landed.size() == 1, "Acid Thorns test volley has one hit and one miss")
+	if thorns.size() == 2 and landed.size() == 1:
+		var fire_at := thorns.map(func(shot): return float(shot["t0"]))
+		fire_at.sort()
+		var hit_at := float(landed[0]["t1"])
+		var times := fire_at + [hit_at, hit_at + 1.14]
+		times.sort()
+		for at in times:
+			effects.now = at
+			effects.step(0.0)
+			await create_timer(0.09).timeout  # let the audio gap elapse while the effect clock is held
+		_ok(fires == fire_at, "Acid Thorns fire once at each muzzle time, including the miss (%s)" % str(fires))
+		_ok(bites == [hit_at], "Acid Thorns bite only at contact (%s)" % str(bites))
+		_ok(crumbles.is_empty(), "Acid Thorns have not crumbled 1.14 s after contact")
+		for at in [hit_at + 1.15, hit_at + 2.0]:
+			effects.now = at
+			effects.step(0.0)
+		_ok(crumbles == [hit_at + 1.15], "Acid Thorns crumble once, 1.15 s after contact (%s)" % str(crumbles))
+		print("AUDIO ACID THORNS fire=%s bite=%s crumble=%s" % [str(fires), str(bites), str(crumbles)])
+	effects.now += 4.0
+	await process_frame
+	s.cue_started.disconnect(watch)
+	s.stop_all()
+	heard.clear()
+	b.free()
 
 
 func _run() -> void:
@@ -289,6 +372,8 @@ func _run() -> void:
 	s.death_beat(false)
 	_ok(is_zero_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck"))), "beat restores music")
 
+	await _acid_thorns(s)
+
 	# Exercise the real observer with controlled FX results, including a late split.
 	var fx := FakeFX.new()
 	root.add_child(fx)
@@ -409,7 +494,7 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	root.add_child(outside)
 	ear.heard.clear()
 	_press(plain); plain.mouse_entered.emit(); _press(well); _press(ruled); _press(quiet); _press(outside)
-	_ok(ear.heard == ["ui_click", "ui_select", "ui_click", "ui_reward"], "1448 the shared hook: a plain button clicks and hovers, a choice well clicks, a reward confirm chimes, opted-out and outside buttons stay silent (%s)" % str(ear.heard))
+	_ok(ear.heard == ["ui_click", "ui_hover", "ui_click", "ui_reward"], "the shared hook: a plain button clicks and hovers, a choice well clicks, a reward confirm chimes, opted-out and outside buttons stay silent (%s)" % str(ear.heard))
 	host.free(); outside.free()
 	# 2. the real campaign screens: every button and choice is wired, and a press plays its cue
 	root.size = Vector2i(1920, 1080)
@@ -419,7 +504,7 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	var ui = CampaignUI.new()
 	root.add_child(ui); ui.bind(C); ui.use_3d_map = false
 	await process_frame
-	JSM.rnd_seed(868)
+	C.rng.rnd_seed(868)
 	var adm := ""
 	for id in C.ADMIRALS:
 		if str(C.ADMIRALS[id].get("fac", "")) == "voidsworn": adm = str(id); break
@@ -447,10 +532,10 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 		C.RUN["credits"] = 5000
 		C.shipyardScreen(yard); await _frames(4)
 		screens["shipyard"] = [_pressables(ui).size(), _unwired(ui)]
-		var buys: Array = _pressables(ui).filter(func(n): return str(n.get_meta("kit_sound", "")) == "reward" and not bool(n.get("disabled")))
+		var buys: Array = _pressables(ui).filter(func(n): return str(n.get_meta("kit_sound", "")) == "purchase" and not bool(n.get("disabled")))
 		ear.heard.clear()
 		if not buys.is_empty(): _press(buys[0])
-		_ok(not buys.is_empty() and ear.heard.has("ui_reward") and not ear.heard.has("ui_confirm"), "1448 shipyard: buying a hull chimes ui_reward, not the plain confirm (%d buy buttons, %s)" % [buys.size(), str(ear.heard)])
+		_ok(not buys.is_empty() and ear.heard.has("ui_purchase") and not ear.heard.has("ui_confirm"), "a shipyard purchase plays its own cue, not the plain confirm (%d buy buttons, %s)" % [buys.size(), str(ear.heard)])
 	else:
 		_ok(false, "1448 a shipyard stop exists on the first map")
 	C.mapScreen(); await _frames(2)
@@ -473,6 +558,9 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 		if ri < 0: break
 		ear.heard.clear()
 		var e := InputEventKey.new(); e.keycode = KEY_1 + ri; e.pressed = true
+		# Issue 1402 layout A: on the wreck ledger a number key only picks a wreck; Enter is the key that takes it.
+		var ledger = ui.get("_wreck_ledger")
+		if ledger != null and is_instance_valid(ledger) and ledger.is_visible_in_tree(): e.keycode = KEY_ENTER
 		ui._unhandled_input(e)
 		picked = ear.heard.has("ui_reward")
 		break
@@ -524,6 +612,7 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	hostc.free()
 	# 5. one end sound: the music fanfare, or the synth sting only when the music cannot play
 	var b := QuietBattle.new()
+	root.add_child(b) # Playback rejects stale work after a battle leaves the tree.
 	b.sfx = sfx_node
 	var hud_ear := HudEar.new()
 	root.add_child(hud_ear)

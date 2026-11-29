@@ -165,6 +165,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
 	_stand_ins()
+	_scaled_radius()
 	var only: Array = str(args.get("only", "")).split(",", false) if args.has("only") else []
 	var n_real := _real_hulls(only)
 	print("[attach] real hulls walked: %d%s" % [n_real, "" if n_real > 0 else " (no ship files in this checkout: stand-ins only)"])
@@ -220,7 +221,8 @@ func _walk(id: String, s, real: bool) -> Dictionary:
 					var bx: AABB = h.box.grow(tol)
 					check(bx.has_point(pt["p"]), "%s hp_core %s is outside the hull's box" % [h.code, str(pt["p"])])
 					continue
-				var r: float = float((pt["ex"] as Dictionary).get("radius", 0.0)) if k in ["gun", "engine"] else 0.0
+				# issue 2292: the radius in the fitted ship frame ("r"), not the glb's own units in extras
+				var r: float = float(pt.get("r", (pt["ex"] as Dictionary).get("radius", 0.0))) if k in ["gun", "engine"] else 0.0
 				if k == "engine" and r > 0.0:
 					r = _fitted_nozzle_radius(h, pt)
 				put.call("hp " + str(pt["name"]), _with(pt, "hp"), r)
@@ -294,6 +296,28 @@ func _walk(id: String, s, real: bool) -> Dictionary:
 	return _close(id, h, rows, bad, worst[0], tol)
 
 
+# Issue 2292: a muzzle's extras.radius is in the glb's own units. Under a ship scaled to its game length the walk must
+# allow the radius in the ship frame: KB1CC's and SB4's bomb mouths (a bore radius 0.064 of the glb, drawn 23 long) failed
+# at 1.456 and 0.759 while the allowance stayed 0.064.
+func _scaled_radius() -> void:
+	var root3 := Node3D.new()
+	var scene := Node3D.new()
+	scene.scale = Vector3.ONE * 15.0
+	root3.add_child(scene)
+	var hp := Marker3D.new()
+	hp.name = "hp_w0_bombs_T_0"
+	hp.position = Vector3(0.4, 0.0, 0.0)
+	hp.set_meta("extras", {"kind": "gun", "radius": 0.064, "slot": 0, "weapon": "bombs", "arc": "T"})
+	scene.add_child(hp)
+	world.add_child(root3)
+	var h = preload("res://fx/fx_hull.gd").new()
+	h._read_points(root3)
+	var pts: Array = h.points.get("gun", [])
+	check(pts.size() == 1 and is_equal_approx(float(pts[0].get("r", 0.0)), 0.96),
+		"a muzzle radius is carried in the ship frame (0.064 under a 15x scale is 0.96, got %s)" % [pts[0].get("r") if pts.size() == 1 else "no point"])
+	root3.queue_free()
+
+
 func _fitted_nozzle_radius(h, pt: Dictionary) -> float:
 	# Reuse the radius fx_hull fitted from this authored exit for the live plume.
 	if h.nozzles_from_kit:
@@ -309,7 +333,7 @@ func _radius_at(h, m: Dictionary) -> float:
 		return 0.0
 	for pt in h.points.get("gun", []):
 		if (pt["p"] as Vector3).is_equal_approx(m["p"]):
-			return float((pt["ex"] as Dictionary).get("radius", 0.0))
+			return float(pt.get("r", (pt["ex"] as Dictionary).get("radius", 0.0)))
 	return 0.0
 
 
@@ -420,7 +444,9 @@ func _stand_ins() -> void:
 
 	# behaviour proofs, before the walk adds its own counts
 	# 1. an authored muzzle wins, and more shots than points cycle them (contract: "When shots outnumber points" 3)
-	var g: Array = S.hull.guns(0, "hbattery", Vector3(0, 0, 40), 5)
+	# The two fixed barrels face the bow, so test cycling against a target both can bear on.
+	var ahead := Vector3(40, 0, 0)
+	var g: Array = S.hull.guns(0, "hbattery", ahead, 5)
 	var srcs := {}
 	var at := {}
 	for m in g:
@@ -428,7 +454,7 @@ func _stand_ins() -> void:
 		at["%.2f" % (m["p"] as Vector3).z] = int(at.get("%.2f" % (m["p"] as Vector3).z, 0)) + 1
 	check(srcs.keys() == ["hp"], "slab slot 0 fires from its authored muzzles (got %s)" % str(srcs.keys()))
 	check(at.size() == 2 and absi(int(at.values()[0]) - int(at.values()[1])) == 1, "five shots over two muzzles cycle them 3 and 2 (got %s)" % str(at))
-	var g2: Array = S.hull.guns(0, "hbattery", Vector3(0, 0, 40), 5)
+	var g2: Array = S.hull.guns(0, "hbattery", ahead, 5)
 	check((g2[0]["p"] as Vector3) != (g[0]["p"] as Vector3), "the next volley starts at the other muzzle (the rotating offset)")
 	# 2. a weapon with no authored point falls back to the surface ray, never a box point
 	var gr: Array = T.hull.guns(0, "hbattery", Vector3(0, 0, 40), 3)

@@ -27,6 +27,8 @@ class FakeAPI extends RefCounted:
 	var event = null
 	func teaching_info() -> Dictionary: return {"battle": n, "event": event, "arrived": arrived}
 	func can_command() -> bool: return command
+	func unit(id: String) -> Dictionary: return {"id": id, "weapons": [{}] if id == "p1" else []}
+	func can_fire(_id: String, _wi: int, _target: String) -> bool: return target
 	func ui_info(_id: String) -> Dictionary:
 		return {"weapons": [{"targets": [{"can": target}]}], "board": [1] if close else [], "ram": null}
 
@@ -36,6 +38,33 @@ func check(ok: bool, label: String) -> void:
 
 func _init() -> void:
 	_run.call_deferred()
+
+func _check_first_battle_gap() -> void:
+	var c := Campaign.new()
+	var api := API.new()
+	var tables_ok := c.load_tables() == "" and api.load_rules() == ""
+	check(tables_ok, "C16 campaign and rules tables load")
+	if not tables_ok: return
+	c.battle_mode = "external"
+	c.battle_setup = func(run, cfg):
+		api.new_battle(run, cfg)
+		return api.R.B
+	for seed in [7, 121, 47047]:
+		c.RUN = null
+		c.SAVED_RUN = null
+		c.META = c.defaultMeta()
+		c.rng.rnd_seed(seed)
+		c.set_teaching_tips(true)
+		c.newRun("vex", "voidsworn")
+		c.ACT_enterNode(c.RUN.map.cols[0][0].id)
+		var started: bool = c.B != null and api.halted == "" and c.B.cfg.get("teachingBattle") == 1
+		check(started, "C16 seed %d starts the first teaching battle" % seed)
+		if not started: continue
+		var gap := INF
+		for player in api.R.caps("player"):
+			for enemy in api.R.caps("enemy"):
+				gap = minf(gap, api.R.hdist(player, enemy))
+		check(gap >= 6.0 and gap <= 8.0, "C16 seed %d starts the fleets about 7 hexes apart (got %s)" % [seed, gap])
 
 func _run() -> void:
 	# This test must never touch the player's profile.
@@ -52,6 +81,17 @@ func _run() -> void:
 			and profile.get_file() == "profile" and data.begins_with(profile + "/")
 	if not safe:
 		printerr("Refusing to test outside an isolated onboarding profile: " + data); quit(2); return
+	_check_first_battle_gap()
+	var opts_fixture := '{ "tips": { "start": true, "turns": true }, "speed": 0.45 }'
+	var fixture := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string(opts_fixture)
+	fixture.close()
+	Teaching.save_opts({})
+	check(FileAccess.get_file_as_string(Teaching.OPTS) == opts_fixture, "an unchanged options save leaves the original bytes alone")
+	fixture = FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
+	fixture.store_string('{"tipsOff":true}')
+	fixture.close()
+	check(not Teaching.is_off() and Teaching.load_opts().get("speed") == 0.45, "options reads use the in-process snapshot")
 	Teaching.save_opts({"speed": 0.45, "tipsOff": false, "extra": "preserved", "tips": {"threat": true}})
 	Teaching.set_off(true)
 	var o := Teaching.load_opts()
@@ -66,8 +106,10 @@ func _run() -> void:
 	b.args["no-tips"] = true; b._sync_teaching_switch()
 	check(b.tips_off, "capture and test no-tips override still wins")
 	b.args.erase("no-tips"); b._sync_teaching_switch()
-	b.V = {"round": 1, "obj": {"type": "rout"}, "units": [{"id": "p1", "side": "player", "dead": false, "squadron": false, "activated": false, "active": false}]}
-	b.VU = {"p1": b.V.units[0]}
+	b.V = {"round": 1, "obj": {"type": "rout"}, "units": [
+		{"id": "p1", "side": "player", "dead": false, "squadron": false, "activated": false, "active": false},
+		{"id": "e1", "side": "enemy", "dead": false, "active": false}]}
+	b.VU = {"p1": b.V.units[0], "e1": b.V.units[1]}
 	b.sel = "p1"
 	b.tips = {"start": true, "turns": true}
 	b.api.target = true; b._tutorial()
@@ -82,6 +124,10 @@ func _run() -> void:
 	b.api.target = true; b.api.version += 1
 	b._tutorial()
 	check(b.hud.tipcard == null and b.tip_pending == "target", "same activation holds just one pending card")
+	b.api.target = false
+	b._tutorial()
+	check(b.hud.tipcard == null and b.tip_pending == "", "queued firing lesson waits again if no red-ring target remains")
+	b.api.target = true
 	b.tip_slot = "1:player:p2"
 	b._tutorial()
 	check(b.hud.last == "target", "pending target card shows on next activation")
@@ -89,12 +135,18 @@ func _run() -> void:
 	check(b.tips.has("select"), "completed movement retires select after dismissal")
 	b._tip_completed({"t": "fire", "unit": "p1"})
 	check(b.tips.has("target") and b.tip_shot, "resolved shot retires target and earns Taking turns")
+	# Council item 18 (issue 1403): End ship, Tab and a ship ending itself before the card shows leave it to show
+	for why in ["end_ship", "next_ship", "activation_complete"]: b._tip_retire_seen("fired", why)
+	check(not b.tips.has("fired"), "C18 End ship before Taking turns has shown does not retire it")
 	b._tip_dismiss("got_it")
 	b.tip_slot = "1:player:p1"; b._tutorial()
 	check(b.hud.tipcard == null, "returning to an earlier activation cannot show another card")
 	b.tip_slot = "1:player:p3"; b._tutorial()
 	check(b.hud.last == "fired", "Taking turns follows the resolved shot")
-	b._tip_dismiss("got_it"); b._tip_retire("fired", "end_ship")
+	b._tip_dismiss("got_it")
+	check(not b.tips.has("fired"), "C18 dismissing Taking turns alone does not retire it")
+	b._tip_retire_seen("fired", "end_ship")
+	check(b.tips.has("fired"), "C18 End ship after Taking turns has shown retires it")
 	b.tip_enemy_done = true; b.tip_slot = "1:player:p4"; b._tutorial()
 	check(b.hud.last == "move", "Shields and hull follows completed enemy activation")
 	b._tip_dismiss("got_it")
@@ -115,6 +167,15 @@ func _run() -> void:
 	b._tip_dismiss("got_it"); b.api.n = 3; b.tip_slot = "2:player:p5"; b._tutorial()
 	check(b.hud.last == "resolve", "battle three permits ready Command")
 	b._tip_dismiss("got_it")
+	# Council item 23 (issue 1403): the relay hex and its ring carry the Hold rule in one sentence with both scores
+	b.V.obj = {"type": "hold", "hex": {"q": 2, "r": -1}, "score": 1, "escore": 2}
+	var on_relay: String = b._relay_line(2, -1)
+	var by_relay: String = b._relay_line(3, -1)
+	check(on_relay.contains("Relay") and on_relay.contains("you 1/3, them 2/3") and on_relay.contains(Battle.RELAY_RULE), "C23 the relay hex hover names it, both scores and the rule")
+	check(by_relay.contains("Next to the relay") and by_relay.contains(Battle.RELAY_RULE), "C23 a hex next to the relay says it counts")
+	check(b._relay_line(4, -1) == "" and Battle.RELAY_RULE.count(".") == 1, "C23 two hexes off says nothing, and the rule is one sentence")
+	b.V.obj = {"type": "rout"}
+	check(b._relay_hex() == null and b._relay_line(2, -1) == "", "C23 no relay hover outside a Hold battle")
 	var log = b.plog.summary("win", 2, {})
 	check(log.tips.any(func(e): return e.k == "show") and log.tips.any(func(e): return e.k == "dismiss") and log.tips.any(func(e): return e.k == "retire"), "F1 play log contains shows, dismissals and retirements")
 	b.hud.free(); b.free()
@@ -165,8 +226,6 @@ func _run() -> void:
 	c.saveTeachingHistory()
 	check(c.SAVED_RUN.pos == "before" and c.SAVED_RUN.curNode == null and c.SAVED_RUN.teachingBattles.size() == 5, "saving teaching history preserves the pre-battle reload checkpoint")
 	var t = Teaching.new(); root.add_child(t); t.bind(c)
-	# Start with clean teaching history, retaining the same isolated profile.
-	var f := FileAccess.open(Teaching.OPTS, FileAccess.WRITE); f.store_string('{"speed":0.45,"tipsOff":false,"tips":{}}'); f.close()
 	t.open_screen("map|1", ["c_map", "c_clock"])
 	check(t.current == "c_map", "first map opens one card")
 	t._action("tip_ok", "c_map")
@@ -181,11 +240,10 @@ func _run() -> void:
 	check(t.current == "", "shared off flag suppresses campaign cards")
 	t.toggle(); t.open_screen("shipyard|2", ["c_shipyard"])
 	check(t.current == "c_shipyard", "campaign map switch re-enables cards")
-	t._action("tip_ok", "c_shipyard")
+	t._dismiss("screen_left", false) # Leave this card eligible for the real shipyard fixture below.
 	check(c.tel_log.any(func(e): return e.ev == "teaching_tip" and e.k == "dismiss"), "campaign card events reach existing telemetry")
 	t.queue_free(); await process_frame
-	var f2 := FileAccess.open(Teaching.OPTS, FileAccess.WRITE)
-	f2.store_string('{"tipsOff":false,"tips":{"c_map":true,"c_clock":true,"c_tree":true}}'); f2.close()
+	Teaching.save_opts({"tipsOff": false, "tips": {"c_tree": true}})
 	c.META = c.defaultMeta(); c.newRun("vex", "voidsworn")
 	root.size = Vector2i(1920, 1080)
 	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false); ui.use_3d_map = false

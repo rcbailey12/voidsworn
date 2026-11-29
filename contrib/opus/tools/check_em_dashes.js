@@ -9,8 +9,16 @@ const changed = execFileSync('git', ['diff', '--name-only', '-z', '--find-rename
 const text = /\.(?:bat|cfg|cmd|css|csv|gd|gdshader|gdshaderinc|godot|html|import|js|json|jsonl|log|md|mjs|patch|ps1|py|sh|svg|toml|tres|tscn|tsv|txt|uid|ya?ml)$/i;
 const mark = String.fromCodePoint(0x2014);
 for (const file of changed.split('\0')) {
-  if (!text.test(file) || !fs.lstatSync(file).isFile()) continue;
-  const bytes = fs.readFileSync(file);
+  if (!text.test(file)) continue;
+  // The checks job leaves review pictures out of its sparse checkout (docs/shots and others), so a changed text file
+  // there is read from the commit instead of the disk (PR 2316: an added docs/shots provenance json stopped the job).
+  let bytes;
+  if (fs.existsSync(file)) {
+    if (!fs.lstatSync(file).isFile()) continue;
+    bytes = fs.readFileSync(file);
+  } else {
+    bytes = execFileSync('git', ['show', 'HEAD:' + file], { maxBuffer: 64 * 1024 * 1024 });
+  }
   let content;
   // Windows PowerShell 5.1 can write scripts as UTF-16.
   if (bytes[0] === 0xff && bytes[1] === 0xfe) content = bytes.toString('utf16le');

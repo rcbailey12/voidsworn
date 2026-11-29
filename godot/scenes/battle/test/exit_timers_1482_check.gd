@@ -75,7 +75,35 @@ func _run() -> void:
 	var got: Array = errs.read().slice(before)
 	var bad: Array = got.filter(func(l): return "freed" in str(l) or "data.tree" in str(l) or "null instance" in str(l))
 	_check(bad.is_empty(), "no freed-object or null-tree errors after leaving with timers running (%d: %s)" % [bad.size(), str(bad.slice(0, 3))])
+	await _check_quit_batch(api)
 	_done()
+
+
+func _check_quit_batch(api) -> void:
+	api.new_battle_scenario("s1", 1482)
+	var b = load("res://scenes/battle/battle.gd").new()
+	b.args["noworld"] = true
+	b.cine = "off"
+	b.follow = false
+	root.add_child(b)
+	await b._begin(api)
+	while b.busy:
+		await process_frame
+	var foe: Dictionary = api.R.alive("enemy")[0]
+	var ship = b.views[foe["id"]]
+	var position: Vector3 = ship.position
+	const LATE_LOG := "2320: stale enemy event"
+	b._play_batch({"events": [
+		{"t": "blink", "unit": foe["id"], "to": {"q": int(foe["q"]) + 1, "r": int(foe["r"])}},
+		{"t": "log", "text": LATE_LOG, "kind": "x"},
+		{"t": "activation", "side": "enemy", "unit": foe["id"]}], "view": b.V})
+	b._on_action("to_title", null)
+	# Keep the retired scene in the tree long enough for the old beat to wake, as the title handoff can do.
+	await create_timer(0.8).timeout
+	_check(ship.position.is_equal_approx(position), "Quit to title cancels the pending blink transfer")
+	_check(not b.hud.log_text.get_parsed_text().contains(LATE_LOG), "Quit to title cancels the rest of the enemy batch")
+	b.queue_free()
+	await process_frame
 
 
 func _done() -> void:
