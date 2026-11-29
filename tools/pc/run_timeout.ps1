@@ -340,6 +340,42 @@ function Update-RunTree($Tree) {
     }
   } while ($added)
 }
+function Test-TreeCpuProgress($Tree, $CpuTicks, [long]$MinDeltaTicks = 0) {
+  $delta = [long]0
+  foreach ($child in $Tree.Values) {
+    try {
+      # Keep per-process totals. A child exiting must not hide another child's work by lowering a tree-wide sum.
+      $ticks = $child.TotalProcessorTime.Ticks
+      $prev = if ($CpuTicks.ContainsKey($child.Id)) { [long]$CpuTicks[$child.Id] } else { [long]0 }
+      if ($ticks -gt $prev) { $delta += ($ticks - $prev) }
+      $CpuTicks[$child.Id] = $ticks
+    } catch [InvalidOperationException] { }
+      catch [ComponentModel.Win32Exception] { }
+  }
+  if ($MinDeltaTicks -gt 0) { return $delta -ge $MinDeltaTicks }
+  return $delta -gt 0
+}
+function Test-AgentCompleted($CompleteFile, $Logs, [DateTime]$LaunchUtc) {
+  if (-not $CompleteFile -or -not (Test-Path -LiteralPath $CompleteFile -PathType Leaf)) { return $false }
+  $cf = Get-Item -LiteralPath $CompleteFile -ErrorAction SilentlyContinue
+  if (-not $cf -or $cf.Length -le 0 -or $cf.LastWriteTimeUtc -lt $LaunchUtc.AddSeconds(-1)) { return $false }
+  $primary = @($Logs | Where-Object { $_ } | Select-Object -First 1)
+  if (-not $primary.Count -or -not (Test-Path -LiteralPath $primary[0] -PathType Leaf)) { return $false }
+  $tail = @(Get-Content -LiteralPath $primary[0] -Tail 40 -ErrorAction SilentlyContinue)
+  if (-not $tail.Count) { return $false }
+  $tokenLine = -1
+  for ($i = $tail.Count - 1; $i -ge 0; $i--) {
+    if ($tail[$i].Trim() -ceq 'tokens used' -and ($i + 1) -lt $tail.Count -and $tail[$i + 1].Trim() -cmatch '^[0-9][0-9,]*$') {
+      $tokenLine = $i
+      break
+    }
+  }
+  if ($tokenLine -lt 0) { return $false }
+  for ($j = $tokenLine + 1; $j -lt $tail.Count; $j++) {
+    if ($tail[$j].Trim() -ceq 'exec') { return $false }
+  }
+  return $true
+}
 function Write-KillLog($Log, $Line) {
   Write-Output "run_timeout: $Line"
   try { "$(Get-Date -Format s) $Line" | Out-File -LiteralPath $Log -Append -Encoding utf8 }
@@ -571,6 +607,21 @@ function Write-StepRecord {
   if (Test-Path -LiteralPath $script:stepRecord) { [IO.File]::Replace($tmp, $script:stepRecord, $null) }
   else { [IO.File]::Move($tmp, $script:stepRecord) }
 }
+# Nov 1: a test job ran during Ryan's first Godot playtest and overwrote the game's log.
+function Test-RyanPlaying {
+  try { $ps = Get-CimInstance Win32_Process -Filter "Name LIKE 'Voidsworn%.exe' OR Name LIKE 'Godot%.exe'" } catch { return $false }
+  foreach ($q in $ps) {
+    # Windows can retain an exited child as a process record with no threads and no command line.
+    if ($q.ThreadCount -eq 0 -or $q.Name -like '*_console.exe') { continue }
+    $cl = [string]$q.CommandLine
+    $rest = [regex]::Replace($cl, '^\s*("[^"]*"|\S+)', '')
+    $rest = [regex]::Replace($rest, '--path\s+("[^"]*"|\S+)', '')
+    # play_godot_safe.bat plays with a renderer choice; that is still play (Astra run 4, item 6)
+    $rest = [regex]::Replace($rest, '--rendering-(?:method|driver)\s+("[^"]*"|\S+)', '')
+    if ($rest -notmatch '--?\w') { return $true }
+  }
+  return $false
+}
 if ($LibraryOnly) { return }
 # pc-step-settings: 1
 # (the PC daemon checks for the line above before it launches anything: a watchdog without these settings is refused)
@@ -603,6 +654,9 @@ $stall = 30.0
 if ($watch -and $env:STALL_MIN) { $stall = [double]::Parse($env:STALL_MIN, [Globalization.CultureInfo]::InvariantCulture) }
 if ($Seconds -le 0 -or $stall -le 0 -or [double]::IsNaN($stall) -or [double]::IsInfinity($stall)) { throw 'ceiling and STALL_MIN must be positive' }
 $logs = @($env:TMO_LOG, $env:TMO_ERR_LOG) | Where-Object { $_ }
+$completeFile = if ($watch) { [string]$env:TMO_COMPLETE_FILE } else { '' }
+$exitGrace = 30.0
+if ($watch -and $env:TMO_EXIT_GRACE_S) { $exitGrace = [double]::Parse($env:TMO_EXIT_GRACE_S, [Globalization.CultureInfo]::InvariantCulture) }
 if ($watch) {
   $before = Get-RunProgress $watchRepo $logs
   $base = $before.Head
@@ -624,22 +678,8 @@ if ($watch) {
       [TimeSpan]::FromMilliseconds(250))
   }
 }
-# Nov 1: a test job ran all through Ryan's first Godot playtest, slowing the PC and overwriting the game's log.
 # Wait while Ryan is playing: the game is Voidsworn.exe or a windowed Godot started with no job arguments
 # (play_godot.bat passes none; every job passes --headless, --script, --bot or similar). Waiting is not timed.
-function Test-RyanPlaying {
-  try { $ps = Get-CimInstance Win32_Process -Filter "Name LIKE 'Voidsworn%.exe' OR Name LIKE 'Godot%.exe'" } catch { return $false }
-  foreach ($q in $ps) {
-    if ($q.Name -like '*_console.exe') { continue }
-    $cl = [string]$q.CommandLine
-    $rest = [regex]::Replace($cl, '^\s*("[^"]*"|\S+)', '')
-    $rest = [regex]::Replace($rest, '--path\s+("[^"]*"|\S+)', '')
-    # play_godot_safe.bat plays with a renderer choice; that is still play (Astra run 4, item 6)
-    $rest = [regex]::Replace($rest, '--rendering-(?:method|driver)\s+("[^"]*"|\S+)', '')
-    if ($rest -notmatch '--?\w') { return $true }
-  }
-  return $false
-}
 $w0 = Get-Date; $said = $false
 # Codex jobs are light (one model session, small node scripts) and do not touch the game's log: they run during play.
 $noWait = ($Exe -match 'codex(\.cmd|\.exe)?$') -or ($env:PC_RUNNER_TEST -eq '1')
@@ -730,6 +770,7 @@ $env:TMO_IDLE_S = ''; $env:TMO_STEP = ''; $env:TMO_STEP_OUT = ''
 $env:TMO_FATAL_PATTERN = ''
 # Child commands may use tmo.bat too. Their own timeout must never overwrite this agent's resume note.
 $env:TMO_REPO = ''; $env:TMO_OUT = ''; $env:TMO_LOG = ''; $env:TMO_ERR_LOG = ''
+$env:TMO_COMPLETE_FILE = ''; $env:TMO_EXIT_GRACE_S = ''
 if (-not $watch) {
   $spool = Join-Path (Get-ScratchParent) ("runner-step-" + [Guid]::NewGuid().ToString('N'))
   $outPath = Join-Path $spool 'stdout.log'
@@ -856,6 +897,7 @@ if (-not $watch) {
 }
 # Outer agents keep their original separate logs and repo/commit progress checks.
 Initialize-RunTree
+$launchUtc = [DateTime]::UtcNow
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $lastProgress = 0.0
 $scanEvery = 60.0
@@ -875,20 +917,52 @@ try {
 }
 $null = $p.Handle   # keeps the exit code readable after the process ends
 $tree = @{ }; $tree[$p.Id] = $p
+$cpuTicks = @{}
 $completed = $false
 try {
 $poll = 5000
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_POLL_MS) { $poll = [int]$env:PC_TEST_POLL_MS }
+# Require active CPU work (10% of one core over a poll) so idle helper timers cannot mask a stalled agent.
+$cpuMinTicks = [long]([Math]::Max(1, $poll) * 1000)
+if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_CPU_MIN_TICKS) { $cpuMinTicks = [long]$env:PC_TEST_CPU_MIN_TICKS }
+$completedQuietSince = $null
+$completedSnapshot = ''
 while ($true) {
   Update-RunTree $tree
   $remaining = [Math]::Max(1, [Math]::Min($poll, ($Seconds - $timer.Elapsed.TotalSeconds) * 1000))
   if ($p.WaitForExit([int]$remaining)) { $p.WaitForExit(); $completed = $true; exit $p.ExitCode }
+  if (Test-TreeCpuProgress $tree $cpuTicks $cpuMinTicks) { $lastProgress = $timer.Elapsed.TotalSeconds }
   # Scan the checkout once a minute to avoid walking a large repo on every poll.
   if ($timer.Elapsed.TotalSeconds -ge $nextScan) {
     $after = Get-RunProgress $watchRepo $logs
     if (Test-RunProgress $before $after) { $lastProgress = $timer.Elapsed.TotalSeconds }
     $before = $after
     $nextScan = $timer.Elapsed.TotalSeconds + $scanEvery
+  }
+  if ($completeFile -and (Test-AgentCompleted $completeFile $logs $launchUtc)) {
+    $cfItem = Get-Item -LiteralPath $completeFile -ErrorAction SilentlyContinue
+    $lgItem = Get-Item -LiteralPath $logs[0] -ErrorAction SilentlyContinue
+    $snap = "$($cfItem.Length):$($cfItem.LastWriteTimeUtc.Ticks):$($lgItem.Length):$($lgItem.LastWriteTimeUtc.Ticks)"
+    if ($snap -ne $completedSnapshot) {
+      $completedSnapshot = $snap
+      $completedQuietSince = $timer.Elapsed.TotalSeconds
+    } elseif (($timer.Elapsed.TotalSeconds - $completedQuietSince) -ge $exitGrace) {
+      $after = Get-RunProgress $watchRepo $logs
+      if (Test-RunProgress $before $after) {
+        $before = $after
+        $lastProgress = $timer.Elapsed.TotalSeconds
+        $completedQuietSince = $timer.Elapsed.TotalSeconds
+      } else {
+        $quietSec = [Math]::Round($timer.Elapsed.TotalSeconds - $completedQuietSince, 1)
+        Stop-RunTree $p $tree $log
+        Write-KillLog $log "COMPLETED_REAPED after $quietSec s quiet linger ($completeFile + tokens used): verified dead tree of PID $($p.Id)"
+        $completed = $true
+        exit 0
+      }
+    }
+  } else {
+    $completedQuietSince = $null
+    $completedSnapshot = ''
   }
   $reason = Get-StopReason $timer.Elapsed.TotalSeconds ($timer.Elapsed.TotalSeconds - $lastProgress) $Seconds $stall
   if ($p.HasExited) { $p.WaitForExit(); $completed = $true; exit $p.ExitCode }

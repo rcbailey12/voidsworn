@@ -12,13 +12,13 @@ const ownerFile = '.voidsworn-run-owner';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-cleanup-proof-'));
 // PR 1813 measured a 2.1x slowdown with overlapping PC lanes. Allow 65 s instead of 30 s per child.
 const childTimeout = 65000;
-// The first full dry scan still had folders left after 65 s with lanes A, B and D checking.
-// Allow 140 s for a Windows janitor scan (65 s x 2.1, rounded up).
-const janitorTimeout = windows ? 140000 : childTimeout;
+// Issue 1739: with overlapping lanes the dry scan was still checking kept folders at 140 s.
+const janitorTimeout = windows ? 240000 : childTimeout;
 const temp = path.join(root, 'temp'), board = path.join(root, 'board');
 const mirror = path.join(root, 'mirror.git'), repo = path.join(board, 'repo');
+const legacyOrigin = path.join(root, 'legacy-origin.git');
 const profile = path.join(root, 'profile'), flag = path.join(profile, 'Downloads', 'voidsworn_test', 'gpu_go.txt');
-const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_RUN_TEMP: temp, PC_TEST_MIRROR: mirror, PC_TEST_GIT: '' };
+const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_RUN_TEMP: temp, PC_TEST_MIRROR: mirror, PC_TEST_SOURCE: legacyOrigin, PC_TEST_GIT: '' };
 const fixtureNow = new Date();
 function write(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -36,10 +36,10 @@ function execute(exe, args, input, extra = {}, timeout = childTimeout) {
   return r.stdout.trim();
 }
 const git = (args, input) => execute('git', args, input);
-function shared(args, scratch = '', issue = '') {
+function shared(args, scratch = '', issue = '', extra = {}) {
   const scratchEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
   execute(windows ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', common, ...args], undefined,
-    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue });
+    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra });
 }
 function start(name, issue = '') {
   const out = path.join(root, name);
@@ -90,6 +90,155 @@ function scratch(parent, name, hours) {
   dateTree(dir, hours);
   return dir;
 }
+function checkSandboxAcl() {
+  if (!windows) return;
+  const folder = path.join(root, 'sandbox-acl-handoff');
+  write(path.join(folder, 'protected', 'private.bin'), 'retry scratch');
+  const code = `
+    $ErrorActionPreference = 'Stop'
+    . (Join-Path $env:ACL_TEST_TOOLS 'sandbox_handoff.ps1') -LibraryOnly
+    $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $runner = [Security.Principal.SecurityIdentifier]::new('S-1-5-19')
+    $dir = Get-Item -LiteralPath (Join-Path $env:ACL_TEST_ROOT 'protected')
+    $file = Get-Item -LiteralPath (Join-Path $dir.FullName 'private.bin')
+    $link = New-Item -ItemType HardLink -Path (Join-Path $env:ACL_TEST_ROOT 'pack.link') -Target $file.FullName
+    $original = $dir.GetAccessControl()
+    try {
+      $acl = $dir.GetAccessControl()
+      $acl.SetAccessRuleProtection($true,$true)
+      $dir.SetAccessControl($acl)
+      $before = $file.GetAccessControl().Sddl
+      Grant-SandboxCleanupAcl $dir $owner $runner
+      Grant-SandboxCleanupAcl $file $owner $runner
+      if ($file.GetAccessControl().Sddl -cne $before) { throw 'shared file ACL was changed' }
+      $after = $dir.GetAccessControl()
+      if (-not $after.AreAccessRulesProtected -or $after.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner.Value) {
+        throw 'handoff changed ownership or inheritance'
+      }
+      $grant = $after.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference -eq $runner }
+      if (-not ($grant.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Delete)) { throw 'runner delete right not granted' }
+      'sandbox ACL handoff verified'
+    } finally {
+      $restore = $dir.GetAccessControl()
+      $restore.SetSecurityDescriptorSddlForm($original.Sddl, [Security.AccessControl.AccessControlSections]::Access)
+      $dir.SetAccessControl($restore)
+    }
+  `;
+  assert.match(execute(shellName(), ['-NoProfile', '-Command', code], undefined, {
+    ACL_TEST_ROOT: folder, ACL_TEST_TOOLS: path.dirname(common)
+  }), /sandbox ACL handoff verified/);
+}
+function shellName() { return windows ? 'powershell.exe' : 'pwsh'; }
+function checkSandboxHandoffTargets() {
+  const pcRoot = path.join(profile, 'Downloads', 'voidsworn_test');
+  const lane = path.join(pcRoot, 'board_e');
+  const checkout = path.join(lane, 'repo');
+  const out = path.join(lane, 'issue-2144');
+  const sandboxProfile = path.join(root, 'sandbox-profile');
+  const sandboxPcRoot = path.join(sandboxProfile, 'Downloads', 'voidsworn_test');
+  const sandboxTemp = path.join(sandboxProfile, 'temp');
+  for (const dir of [checkout, out, sandboxPcRoot, sandboxTemp]) fs.mkdirSync(dir, { recursive: true });
+  shared(['init', out, 'fixture/handoff']);
+  shared(['scratch', out], '', '2144');
+  const scratchPath = read(path.join(out, 'scratch_path.txt')).trim();
+  const code = `
+    . (Join-Path $env:ACL_TEST_TOOLS 'sandbox_handoff.ps1') -LibraryOnly
+    $hostRoot = $env:ACL_TEST_PC_ROOT
+    $sandboxRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+    $out = $env:ACL_TEST_OUT
+    $repo = $env:ACL_TEST_REPO
+    $scratch = $env:ACL_TEST_SCRATCH
+    $scratchRoot = $env:ACL_TEST_SCRATCH_ROOT
+    function Expect-Rejection([scriptblock]$action, $message) {
+      try { $null = & $action }
+      catch { if ($_.Exception.Message -like "*$message*") { return }; throw }
+      throw "handoff accepted an unsafe target: $message"
+    }
+    $targets = Get-SandboxHandoffTargets $out $repo $hostRoot $scratchRoot $scratch '2144'
+    if ($targets.PcRoot -ne $hostRoot -or $targets.Repo.FullName -ne $repo -or $targets.Scratch.FullName -ne $scratch) {
+      throw 'did not resolve the locked host run'
+    }
+    Expect-Rejection { Get-SandboxHandoffTargets $out $repo $sandboxRoot $scratchRoot $scratch '2144' } 'active checkout'
+    Expect-Rejection { Get-SandboxHandoffTargets $out $repo $hostRoot $env:PC_RUN_TEMP $scratch '2144' } 'TEMP directory'
+    Expect-Rejection { Get-SandboxHandoffTargets $out $repo $hostRoot $scratchRoot $scratch '2145' } 'this issue in the same lane'
+    if ((Cleanup-Paused) -or -not (Cleanup-Paused $hostRoot)) { throw 'did not read the host pause flag' }
+    Expect-Rejection { Remove-CleanupDirectory $targets.Scratch $hostRoot } 'PC pause is active'
+    'host handoff targets and pause verified'
+  `;
+  write(flag, 'GPU not cleared: paused by the Board');
+  assert.match(execute(shellName(), ['-NoProfile', '-Command', code], undefined, {
+    USERPROFILE: sandboxProfile, PC_RUN_TEMP: sandboxTemp, ACL_TEST_TOOLS: path.dirname(common),
+    ACL_TEST_PC_ROOT: pcRoot, ACL_TEST_OUT: out, ACL_TEST_REPO: checkout,
+    ACL_TEST_SCRATCH: scratchPath, ACL_TEST_SCRATCH_ROOT: temp,
+  }), /host handoff targets and pause verified/);
+  fs.unlinkSync(flag);
+  assert(fs.existsSync(scratchPath), 'host pause must preserve scratch');
+  console.log('PASS runner handoff: distinct host and sandbox roots, locked issue, owned scratch, and host pause');
+}
+function checkProfileCache() {
+  const slot = path.join(root, 'work217', 'slot_sonnet', 'repo');
+  const out = path.join(root, 'profile-cache-checkout');
+  fs.mkdirSync(out);
+  const branch = 'fixture/profile-cache';
+  shared(['init', out, branch]);
+  write(path.join(out, 'validated_issue.json'), JSON.stringify({ body: 'Owner: sonnet\nBrief: below\nDeliver to: tools/pc\n' }));
+  const checkout = () => shared(['checkout', slot, out, branch], '', '', {
+    PC_TEST_SOURCE: mirror, PC_TEST_MIRROR: path.join(root, 'profile-cache-mirror.git')
+  });
+  const exclude = path.join(slot, '.git', 'info', 'exclude');
+  checkout();
+  assert.match(read(exclude), /^\/Microsoft\/\r?$/m);
+  // Issue 2091: reuse accepts a unique flat manifest backup and leaves it in place (removal keeps the checkout instead).
+  const flatBackup = path.join(slot, 'godot', 'assets', 'ships', 'manifest.json.bak_20261116_120000');
+  write(flatBackup, 'installer backup');
+  const existing = '# keep this comment\r\n/my-local-pattern/';
+  write(exclude, existing);
+  checkout();
+  assert.match(read(path.join(out, 'result.txt')), /earlier checkout reused in place/);
+  assert(fs.existsSync(flatBackup), 'reuse leaves the flat manifest backup in place');
+  fs.rmSync(flatBackup, { force: true });
+  assert.equal(read(exclude), `${existing}\r\n/Microsoft/\r\n`);
+  checkout();
+  assert.equal(read(exclude), `${existing}\r\n/Microsoft/\r\n`, 'reused slot appends the pattern only once');
+
+  const cache = 'Microsoft/Windows/PowerShell/ModuleAnalysisCache';
+  write(path.join(slot, cache), 'fixture cache');
+  write(path.join(slot, 'nested', cache), 'ordinary work');
+  git(['-C', slot, 'add', '-A']);
+  assert.equal(git(['-C', slot, 'diff', '--cached', '--name-only']), `nested/${cache}`);
+  assert.equal(read(path.join(slot, cache)), 'fixture cache');
+
+  const outside = `${slot}-sibling`;
+  const inClone = path.join(slot, 'profile');
+  const cases = [
+    ['empty', null, null, ['LOCALAPPDATA', 'PSModuleAnalysisCachePath']],
+    ['inside', windows ? inClone.toUpperCase() : inClone, `./unused/../${cache}`, ['LOCALAPPDATA', 'PSModuleAnalysisCachePath']],
+    ['only-local', slot, path.join(outside, 'cache'), ['LOCALAPPDATA']],
+    ['only-cache', outside, path.join(slot, cache), ['PSModuleAnalysisCachePath']],
+    ['outside', outside, path.join(outside, 'cache'), []]
+  ];
+  const seenScratch = new Set();
+  for (const [name, local, moduleCache, redirected] of cases) {
+    const run = path.join(root, 'profile-' + name);
+    fs.mkdirSync(run);
+    shared(['init', run, branch]);
+    shared(['scratch', run, slot], '', '', { LOCALAPPDATA: local, PSModuleAnalysisCachePath: moduleCache });
+    const scratchPath = read(path.join(run, 'scratch_path.txt')).trim();
+    assert.equal(path.dirname(scratchPath), temp);
+    assert(!seenScratch.has(scratchPath));
+    seenScratch.add(scratchPath);
+    const values = {
+      LOCALAPPDATA: path.join(scratchPath, 'LocalAppData'),
+      PSModuleAnalysisCachePath: path.join(scratchPath, 'ModuleAnalysisCache')
+    };
+    const settings = redirected.map(key => `${key}=${values[key]}`);
+    assert.deepEqual(read(path.join(run, 'profile_env.txt')).split(/\r?\n/).filter(Boolean), settings, name);
+    const log = read(path.join(run, 'result.txt')).split(/\r?\n/).filter(line => line.startsWith('run profile cache: '));
+    assert.deepEqual(log, ['run profile cache: ' + (settings.join(', ') || 'kept inherited paths')]);
+    if (redirected.includes('LOCALAPPDATA')) assert(fs.statSync(values.LOCALAPPDATA).isDirectory());
+  }
+  console.log('PASS runner profile caches: per-run redirects and append-only slot excludes on clone and reuse');
+}
 try {
   fs.mkdirSync(temp);
   const other = path.join(temp, 'voidsworn-run-other');
@@ -126,6 +275,9 @@ try {
   const main = commit(mirror, 'shared history');
   git(['--git-dir', mirror, 'update-ref', 'refs/heads/main', main]);
   git(['--git-dir', mirror, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  checkProfileCache();
+  checkSandboxAcl();
+  checkSandboxHandoffTargets();
   makeCopy('repo', 1);
   const rebuildable = makeCopy('repo-kept-caches', 1);
   write(path.join(rebuildable, '.git', 'info', 'exclude'), '/godot/.godot/\n');
@@ -207,6 +359,12 @@ try {
   write(path.join(caches, '.git', 'info', 'exclude'), rules.join('\n') + '\n');
   for (const file of ignored) write(path.join(caches, file), 'generated cache');
   write(path.join(pc, 'build', generatedShip), 'generated cache');
+  // Issue 2091: the repo .gitignore ignores a flat manifest backup, and it is unique, so the janitor keeps that checkout.
+  // Reuse accepts the same file (the profile cache check above covers that).
+  const flatBackup = makeCopy('repo-kept-flat-backup', 2, laneB);
+  write(path.join(flatBackup, '.git', 'info', 'exclude'), 'godot/assets/ships/manifest.json.bak_*\n');
+  write(path.join(flatBackup, 'godot/assets/ships/manifest.json.bak_20261116_120000'), 'installer backup');
+  dateTree(flatBackup, 26);
   // parity_campaign.bat sends each seed to golden_campaign.js and writes the log itself.
   // Test the two outputs separately, using the actual checkout's ignore rules as evidence.
   const checkout = path.resolve(__dirname, '../../..');
@@ -302,6 +460,11 @@ try {
   dateTree(edited, 8);
   const laneNewest = makeCopy('repo-kept-newest', 30, laneB);
   fs.utimesSync(laneNewest, new Date(2030, 0, 1), new Date(2030, 0, 1));
+  const newLaneKeeps = ['board_e', 'board_f'].map(lane => {
+    const dir = path.join(pc, lane, 'repo-kept-newest');
+    write(path.join(dir, 'tracked.txt'), lane);
+    return dir;
+  });
 
   const ownerName = (issue, char) => `voidsworn-run-${issue}-${char.repeat(32)}`;
   const oldOwned = scratch(temp, ownerName(301, 'a'), 4);
@@ -358,6 +521,7 @@ try {
   markOwned(recent, 2);
   // Issue 1180 run 8: a helper folder goes after a day only when every out file is a blob committed on a board/pc-out
   // relay branch (a loose blob is not a receipt, Artoo on PR 1266) and everything else is a rebuildable checkout.
+  git(['init', '-q', '--bare', legacyOrigin]);
   let relays = 0;
   const relay = (...files) => {
     const entries = files.map((file, i) =>
@@ -365,7 +529,9 @@ try {
     const tree = git(['--git-dir', mirror, 'mktree'], entries);
     const receipt = git(['--git-dir', mirror, 'hash-object', '-t', 'commit', '-w', '--stdin'],
       `tree ${tree}\nauthor relay <relay@example.invalid> 0 +0000\ncommitter relay <relay@example.invalid> 0 +0000\n\nrelay\n`);
-    git(['--git-dir', mirror, 'update-ref', `refs/heads/board/pc-out-fixture${relays++}`, receipt]);
+    const ref = 'refs/heads/board/pc-out-fixture' + relays++;
+    git(['--git-dir', mirror, 'update-ref', ref, receipt]);
+    git(['--git-dir', mirror, 'push', '-q', legacyOrigin, ref]);
   };
   const opus = scratch(pc, 'opus901out1', 73);
   relay(path.join(opus, 'nested', 'proof.txt'));
@@ -569,7 +735,7 @@ try {
   const recover = [localHistory, trashUntracked, trashStaged, workDirty];
   const remove = [caches, golden, parityLog, shipSuperseded, shipSupersededTwin, genSuperseded, shipNoTwin, genNoTwin, worktreeStale, oldOwned, oldRetry, tokenOnly, recordedFull, opus, helperRelayed,
     legacyOld, legacyIssue, legacyParity, legacyStage7, legacyLinked, ownedLinked, legacyNear, oldStage7, workClean, suffixRelayed, ...jobCheckoutsGone, ...recover];
-  const preserve = [boardKept, worktreeLive, helperLeased, helperUnrelayed, helperLoose, helperSibling, helperShip, helperWorktree, helperNoOut, nestDirty, nestLocal, nestDirtyRepo, nestLocalRepo, shipJob, shipClone, jobKeptOut, playtest, jobRecent, jobWork, ...jobCheckoutsKept, legacyRecent, legacyLocked, legacyProcess, legacyLookalike, edited, laneNewest, wrongGen, shipNewer, shipMissing, shipOldTime, invalidRepo, goldenNotes, ...localWork, activeOwned, recordedActive, pathOnly, survivorBare,
+  const preserve = [boardKept, worktreeLive, flatBackup, helperLeased, helperUnrelayed, helperLoose, helperSibling, helperShip, helperWorktree, helperNoOut, nestDirty, nestLocal, nestDirtyRepo, nestLocalRepo, shipJob, shipClone, jobKeptOut, playtest, jobRecent, jobWork, ...jobCheckoutsKept, legacyRecent, legacyLocked, legacyProcess, legacyLookalike, edited, laneNewest, wrongGen, shipNewer, shipMissing, shipOldTime, invalidRepo, goldenNotes, ...localWork, activeOwned, recordedActive, pathOnly, survivorBare,
     ...lookalikes, replaced, ...(windows ? [survivorCopied] : []), freshRetry, recent, recentOpus, invalidOwner, liveHelper, workLive, workLocked, workNew];
   function decision(report, dir, word) {
     const row = report.split(/\r?\n/).find(line => line.includes(`${dir} (`));
@@ -587,12 +753,17 @@ try {
   const beforeScan = oldCopies.map(checkoutSnapshot);
   const dry = runJanitor('--dry-run');
   assert.deepEqual(oldCopies.map(checkoutSnapshot), beforeScan);
-  const secondDry = runJanitor('--dry-run');
+  const secondDry = runJanitor();
+  assert.match(secondDry, /^janitor dry run at /m, 'no trigger must default to a preview');
   assert.deepEqual(oldCopies.map(checkoutSnapshot), beforeScan);
   for (const dir of oldCopies) {
     assert.equal(decision(secondDry, dir, 'would remove'), decision(dry, dir, 'would remove'));
   }
-  for (const dir of remove) decision(dry, dir, 'would remove');
+  for (const dir of remove) {
+    decision(dry, dir, 'would remove');
+    assert(fs.existsSync(dir), `no-arg preview removed ${dir}`);
+  }
+  for (const dir of newLaneKeeps) assert(dry.includes(`kept checkout retained (newest): ${dir} (`), `janitor skipped ${dir}`);
   for (const dir of preserve) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
   for (const dir of lookalikes) {
     assert.match(decision(dry, dir, 'would keep'), /name match without owner record/);
@@ -618,6 +789,8 @@ try {
   assert.match(decision(dry, shipOldTime, 'retained'), /shared ship copy could not be verified/);
   assert.match(dry, /shared copy time not trusted, kept: godot\/assets\/ships\/T4_11\/T4_11\.glb/);
   assert.match(decision(dry, wrongGen, 'retained'), /shared generated copy could not be verified/);
+  // Issue 2091: in removal mode a unique flat manifest backup is not rebuildable cache, so its checkout is kept.
+  assert.match(decision(dry, flatBackup, 'kept'), /working tree needs keeping: !! godot\/assets\/ships\/manifest\.json\.bak_/);
   assert.match(decision(dry, helperUnrelayed, 'would keep'), /results not all relayed: 2 of 3 out files are not on a relay branch/);
   assert(dry.includes(`helper file not on a relay branch: ${helperHuge} (105906176 bytes; over GitHub's 100 MB file limit, not read)`), 'a huge file is not hashed: ' + dry);
   assert(dry.includes(`helper file not on a relay branch: ${path.join(helperUnrelayed, 'out', 'shot.png')} (`), 'unrelayed file is listed');
@@ -780,13 +953,13 @@ try {
     const outside = path.join(root, 'resume-target.txt');
     write(outside, 'not the janitor\'s file\n');
     fs.symlinkSync(outside, resumeFile);
-    const linked = runJanitor('', lockPath, { PC_JANITOR_CAP_SECONDS: '0' });
+    const linked = runJanitor('--live', lockPath, { PC_JANITOR_CAP_SECONDS: '0' });
     assert.match(linked, /resume file (?:ignored|not written): .* is not a plain file/, linked);
     assert.equal(read(outside), 'not the janitor\'s file\n', 'the link target is untouched');
     assert(fs.lstatSync(resumeFile).isSymbolicLink(), 'the link stays a link');
     fs.rmSync(resumeFile);
   }
-  const capLive = runJanitor('', lockPath, { PC_JANITOR_CAP_SECONDS: '0' });
+  const capLive = runJanitor('--live', lockPath, { PC_JANITOR_CAP_SECONDS: '0' });
   const stopped = [...capLive.matchAll(/time cap: stopped the (lane|temp|root) folders at (\S+) after/g)].map(m => m[1] + ' ' + m[2]);
   assert.equal(stopped.length, 3, 'the lanes, TEMP and job folders each stop at a zero cap: ' + capLive);
   assert(!fs.existsSync(resumeFile + '.new'), 'no half-written resume file is left');
@@ -812,50 +985,88 @@ try {
   assert.equal(runJanitor('--low-space'), '');
   assert(fs.existsSync(nightly));
   const nightTemp = path.join(root, 'night-temp');
+  const nightVt = path.join(root, 'night-profile', 'Downloads', 'voidsworn_test');
   fs.mkdirSync(nightTemp);
   const nightRun = now => runJanitor('--nightly', lockPath, {
     PC_TEST_JANITOR_NOW: now, PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
-  fs.mkdirSync(path.join(root, 'night-profile', 'Downloads', 'voidsworn_test'), { recursive: true });
+  fs.mkdirSync(nightVt, { recursive: true });
   assert.equal(nightRun('2026-11-19T08:59:59Z'), '');
   assert.equal(nightRun('2026-11-19T12:00:00Z'), '');
   assert.equal(nightRun('2026-07-19T19:00:00Z'), '');
   assert.match(nightRun('2026-11-19T09:00:00Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor --nightly/);
   assert.equal(nightRun('2026-07-19T10:59:59Z'), '');
-  // Issue 1180: --after-job skips silently while any GPU claim is held, and shares the hourly allowance with --low-space.
-  const nightVt = path.join(root, 'night-profile', 'Downloads', 'voidsworn_test');
-  const afterJob = (now, extra = {}) => runJanitor('--after-job', lockPath, {
-    PC_TEST_JANITOR_NOW: now, PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile'), ...extra
+  // Issue 1907: a solo timing leaves the nightly date and the hourly allowance available for a retry.
+  const nightLock = path.join(nightVt, 'janitor.lock');
+  const previousAdmission = read(nightLock);
+  const soloPath = path.join(nightVt, 'gpu_solo');
+  const soloClaim = '{"token":"t","issue":"bench","pid":1,"mode":"solo"}\n';
+  const slotPath = path.join(nightVt, 'gpu_slot_2');
+  const sharedClaim = '{"token":"u","issue":"render","pid":2,"mode":"shared"}\n';
+  const deferral = 'deferred nightly: a GPU solo claim is active';
+  write(soloPath, soloClaim);
+  assert.equal(nightRun('2026-11-20T09:30:00Z'), deferral);
+  const janitorLogLines = () => fs.readdirSync(nightVt).filter(name => /^janitor_\d{8}-\d{4}\.txt$/.test(name))
+    .flatMap(name => read(path.join(nightVt, name)).split(/\r?\n/));
+  assert.equal(janitorLogLines().filter(line => line === deferral).length, 1, 'the nightly deferral is saved once');
+  assert.match(runJanitor('--low-space', lockPath, {
+    PC_TEST_JANITOR_NOW: '2026-11-20T09:30:00Z', PC_RUN_TEMP: nightTemp,
+    JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+  }), /deferred low-space disk scans: a GPU solo claim is active$/);
+  assert.equal(read(nightLock), previousAdmission, 'the solo claim spends neither allowance');
+  write(soloPath, '');
+  write(slotPath, sharedClaim);
+  assert.match(nightRun('2026-11-20T09:45:00Z'), /all done$/, 'a shared claim allows the same-night retry');
+  assert.match(read(nightLock), / 20261120$/);
+  assert.equal(nightRun('2026-11-20T10:00:00Z'), '');
+  write(slotPath, '');
+  // --after-job logs GPU deferrals and still checks TEMP during shared GPU work.
+  const afterTime = seconds => new Date(fixtureNow.getTime() + seconds * 1000).toISOString();
+  const afterJob = seconds => runJanitor('--after-job', lockPath, {
+    PC_TEST_JANITOR_NOW: afterTime(seconds), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
-  write(path.join(nightVt, 'gpu_solo'), '{"token":"t","issue":"bench","pid":1,"mode":"solo"}\n');
+  write(soloPath, soloClaim);
   write(path.join(nightVt, 'gpu_slot_1'), '');
-  assert.equal(afterJob('2026-11-20T15:00:00Z'), '', 'a held solo claim stops the after-job cleanup');
-  write(path.join(nightVt, 'gpu_solo'), '');
-  write(path.join(nightVt, 'gpu_slot_2'), '{"token":"u","issue":"render","pid":2,"mode":"shared"}\n');
-  assert.equal(afterJob('2026-11-20T15:00:00Z'), '', 'a held shared claim stops it too');
-  write(path.join(nightVt, 'gpu_slot_2'), '');
-  assert.match(afterJob('2026-11-20T15:00:00Z'), /janitor --after-job/, 'empty claim files: it runs, the GPU checks spent no allowance');
-  assert.equal(afterJob('2026-11-20T15:30:00Z'), '', 'once an hour');
+  const sharedScratch = scratch(nightTemp, 'issue-311-gpu-shared', 4);
+  markOwned(sharedScratch, 4);
+  assert.match(afterJob(0), /deferred after-job disk scans: a GPU solo claim is active/);
+  assert(fs.existsSync(sharedScratch), 'solo timing defers TEMP cleanup too');
+  write(soloPath, '');
+  write(slotPath, sharedClaim);
+  const legacyJob = path.join(nightVt, 'opus311legacy');
+  const legacyRepos = [path.join(legacyJob, 'repo'), path.join(legacyJob, 'out', 'run_old', 'repo')];
+  for (const repo of legacyRepos) fs.mkdirSync(repo, { recursive: true });
+  const inventory = runJanitor('--dry-run', lockPath, {
+    PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+  });
+  for (const repo of legacyRepos) assert(inventory.includes(`legacy job repo (inventory only): ${repo}`), inventory);
+  const sharedRun = afterJob(1);
+  assert.match(sharedRun, /deferred after-job job-folder pass: a GPU claim is active/);
+  assert(!sharedRun.includes(legacyJob), 'shared GPU work defers the job-folder pass');
+  assert(!fs.existsSync(sharedScratch), 'shared GPU work allows TEMP cleanup');
+  assert(janitorLogLines().includes('deferred after-job job-folder pass: a GPU claim is active'), 'the deferral is saved to the janitor log');
+  write(slotPath, '');
+  assert.equal(afterJob(1800), '', 'once an hour');
   assert.equal(runJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: '2026-11-20T15:40:00Z', PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+    PC_TEST_JANITOR_NOW: afterTime(2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), '', 'the low-space trigger shares the hour');
-  assert.match(afterJob('2026-11-20T16:00:01Z'), /janitor --after-job/);
+  assert.match(afterJob(3602), /time: job folders done/, 'empty claim files: the next admitted run checks job folders');
   const heldLock = path.join(nightVt, 'janitor.lock');
   assert.equal(runJanitor('--after-job', heldLock, {
-    PC_TEST_JANITOR_NOW: '2026-11-20T18:00:00Z', PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+    PC_TEST_JANITOR_NOW: afterTime(10800), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), '', 'a busy janitor lock: skipped without a word');
   if (windows) {
     const inUse = scratch(temp, 'issue-309-in-use', 4);
     markOwned(inUse, 4);
     const heldFile = path.join(inUse, 'nested', 'proof.txt');
-    decision(runJanitor('', heldFile), inUse, 'kept');
+    decision(runJanitor('--live', heldFile), inUse, 'kept');
     assert.equal(read(heldFile), 'issue-309-in-use');
   }
   const pausedTemp = scratch(temp, 'issue-310-pause', 4);
   markOwned(pausedTemp, 4);
   write(flag, 'GPU not cleared: paused by the Board at 12:30');
-  assert.match(runJanitor(), /janitor skipped during the PC pause/);
+  assert.match(runJanitor('--live'), /janitor skipped during the PC pause/);
   assert(fs.existsSync(pausedTemp));
   console.log('PASS janitor: dry and live decisions, retained edits and history, issue locks, age, safe paths, and the automatic rate limit');
 } catch (error) {

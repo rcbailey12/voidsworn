@@ -5,6 +5,7 @@ const SimBattle = preload("res://rules/sim/sim_battle.gd")
 const Bot = preload("res://rules/sim/sim_bot.gd")
 const Campaign = preload("res://campaign/campaign.gd")
 const Rewards = preload("res://rules/sim/sim_rewards.gd")
+const SimRun = preload("res://rules/sim/sim_run.gd")
 const JSM = preload("res://rules/jsm.gd")
 const CAMPAIGN_FLEETS := {
 	1: ["penitent", "harrow", "warden", "warden"],
@@ -12,7 +13,7 @@ const CAMPAIGN_FLEETS := {
 	3: ["ascendant", "cathedral", "penitent", "reliquary", "harrow"],
 }
 const CAMPAIGN_NODES := [["battle", 1], ["battle", 4], ["elite", 4], ["boss", 6]]
-const MODES := ["campaign", "campaignrewards", "fmatrix"]
+const MODES := ["campaign", "campaignrewards", "fmatrix", "run"]
 
 class TrialErrors extends Logger:
 	var first := ""
@@ -42,7 +43,7 @@ var failed := false
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 3 or (args.size() == 3 and args[2] != "--classic"):
-		_fail("Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix] [battles per cell] [--classic]")
+		_fail("Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic]")
 		return
 	var mode := args[0] if not args.is_empty() else "campaign"
 	if mode not in MODES:
@@ -51,7 +52,7 @@ func _initialize() -> void:
 	var count := 6 if mode == "fmatrix" else 10
 	if args.size() >= 2:
 		if not args[1].is_valid_int() or int(args[1]) <= 0:
-			_fail("Battles per cell must be a positive integer.")
+			_fail("Count per cell must be a positive integer.")
 			return
 		count = int(args[1])
 	alternating = args.size() < 3
@@ -66,7 +67,10 @@ func _initialize() -> void:
 	if (not seed.is_empty() and not seed.is_valid_int()) or (not pair_seed.is_empty() and not pair_seed.is_valid_int()):
 		_fail("SEED and PAIRSEED must be integers.")
 		return
-	JSM.rnd_seed(int(seed) if not seed.is_empty() else randi())
+	var initial_seed := int(seed) if not seed.is_empty() else 1
+	battle.rng.rnd_seed(initial_seed)
+	campaign.seed_rng(initial_seed)
+	print("SEED ", initial_seed)
 	var ai := OS.get_environment("AI")
 	if not ai.is_empty():
 		if ai not in ["standard", "veteran"]:
@@ -81,9 +85,14 @@ func _initialize() -> void:
 			"banner": 520, "aiGap": 60, "aiEnd": 120, "volley": 1.0, "bigMin": 1.0}, true)
 	bot.command_enabled = OS.get_environment("BOTCMD") != "0"
 	bot.brace_enabled = OS.get_environment("BOTBRACE") != "0"
-	if not _load_build():
+	if mode == "run":
+		if not alternating or not OS.get_environment("SIM_BUILD").is_empty():
+			_fail("Run mode uses the Monte Carlo campaign policy and does not take --classic or SIM_BUILD.")
+			return
+		_full_runs(count, ai, int(pair_seed if not pair_seed.is_empty() else seed))
+	elif not _load_build():
 		return
-	if mode == "fmatrix":
+	elif mode == "fmatrix":
 		_fmatrix(count)
 	else:
 		_campaign(count, mode == "campaignrewards")
@@ -97,10 +106,60 @@ func _fail(message: String) -> void:
 	quit(1)
 
 
+func _full_runs(count: int, ai: String, seed_base: int) -> void:
+	var selected := OS.get_environment("PFACTION")
+	if not selected.is_empty() and selected not in campaign.RUN_FACTIONS:
+		_fail("Unknown PFACTION faction: " + selected)
+		return
+	var factions: Array = campaign.RUN_FACTIONS if selected.is_empty() else [selected]
+	var levels := ["standard", "veteran"] if ai.is_empty() else [ai]
+	var arm := OS.get_environment("SIM_ARM")
+	var driver := SimRun.new(campaign, battle, bot)
+	var summaries := []
+	var engine_errors := 0
+	for faction in factions:
+		var admirals: Array = campaign.ADMIRALS.keys().filter(func(id):
+			return campaign.ADMIRALS[id].get("fac", "voidsworn") == faction)
+		if admirals.is_empty():
+			_fail("No admirals for " + faction)
+			return
+		for level in levels:
+			var summary := {"faction": faction, "difficulty": level, "wins": 0, "losses": [0, 0, 0],
+				"concessions": 0, "timeouts": 0, "errors": 0}
+			for index in range(count):
+				var seed := JSM.to_u32(seed_base + index + 1)
+				var admiral: String = admirals[posmod(seed - 1, admirals.size())]
+				var row := driver.new_record(faction, level, admiral, seed, arm if not arm.is_empty() else "single")
+				var errors := TrialErrors.new()
+				OS.add_logger(errors)
+				driver.play(row)
+				OS.remove_logger(errors)
+				if not errors.first.is_empty():
+					row.terminal_reason = "engine_error"
+					row.error = errors.first
+				print("RUN " + JSON.stringify(row, "", true, true))
+				match row.terminal_reason:
+					"won": summary.wins += 1
+					"lost": summary.losses[int(row.sector) - 1] += 1
+					"bot_concession": summary.concessions += 1
+					"timeout": summary.timeouts += 1
+					"engine_error": summary.errors += 1
+			engine_errors += summary.errors
+			summaries.append(summary)
+	print("Faction     Difficulty    Runs     Win   S1   S2   S3   Concession   Timeout   Error")
+	for s in summaries:
+		print("%-11s %-12s %5d %6.1f%% %4d %4d %4d %12d %9d %7d" % [s.faction, s.difficulty,
+			count, 100.0 * s.wins / count, s.losses[0], s.losses[1], s.losses[2], s.concessions, s.timeouts, s.errors])
+	print("RUNS_COMPLETE %d" % (factions.size() * levels.size() * count))
+	if engine_errors > 0:
+		_fail("%d campaign run(s) hit an engine error." % engine_errors)
+
+
 func _next_pair() -> void:
 	if not pair_seed.is_empty():
 		pair_index += 1
-		JSM.rnd_seed(int(pair_seed) + pair_index)
+		battle.rng.rnd_seed(int(pair_seed) + pair_index)
+		campaign.seed_rng(int(pair_seed) + pair_index)
 
 
 func _new_run(admiral: String, faction: String, sector: int, credits: int, cp_cap: int) -> void:
@@ -150,6 +209,8 @@ func _apply_build() -> bool:
 				run[field] = build[field]
 		if build.has("lineage"):
 			run.lineage = build.lineage.duplicate(true)
+		if build.has("mastery") and run.get("lineage", {}).get("capstone") != null:
+			run.lineage.mastery = build.mastery
 		for relic in build.get("relics", []):
 			if not run.relics.has(relic):
 				run.relics.append(relic)
@@ -205,7 +266,7 @@ func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewar
 	battle.reset_timing()
 	for trial in range(count):
 		_next_pair()
-		var seed := JSM.rng_u32()
+		var seed := battle.rng.rng_u32()
 		var previous_battle: Variant = battle.B
 		var errors := TrialErrors.new()
 		OS.add_logger(errors)
@@ -278,7 +339,7 @@ func _campaign_trial(player_faction: String, cell: Array, carry_rewards: bool) -
 	var faction: String = battle.pick(campaign.SECTOR_POOL[sector - 1])
 	var objective: String = "rout" if kind == "boss" else battle.pick(["rout", "rout", "flagship", "hold"])
 	var deployment: String = "line" if kind == "boss" else battle.pick(["line", "line", "flank", "ambush"])
-	battle.startBattle({"kind": kind, "fac": faction, "col": column, "obj": objective, "dep": deployment})
+	battle.startBattle({"seed": int(floor(battle.rnd() * 4294967296.0)), "kind": kind, "fac": faction, "col": column, "obj": objective, "dep": deployment})
 	for unit in battle.B.units:
 		if not unit.isSq:
 			stats[unit.side] += 1
@@ -348,6 +409,8 @@ func _fmatrix(count: int) -> void:
 	var factions: Array = campaign.RUN_FACTIONS
 	var rows := OS.get_environment("FROWS")
 	var player_factions: Array = Array(rows.split(",")) if not rows.is_empty() else factions
+	var cols := OS.get_environment("FCOLS")
+	var enemy_factions: Array = Array(cols.split(",")) if not cols.is_empty() else factions
 	var budget_text := OS.get_environment("CPT")
 	if not budget_text.is_empty() and (not budget_text.is_valid_int() or int(budget_text) <= 0):
 		_fail("CPT must be a positive integer.")
@@ -357,15 +420,22 @@ func _fmatrix(count: int) -> void:
 		if faction not in factions:
 			_fail("Unknown FROWS faction: " + faction)
 			return
+	for faction in enemy_factions:
+		if faction not in factions:
+			_fail("Unknown FCOLS faction: " + faction)
+			return
 	var result := {}
+	var exchanges := {}
 	battle.matrix = true
 	var no_admiral := not OS.get_environment("NOADM").is_empty()
 	for player in player_factions:
 		var row := {}
 		result[player] = row
+		exchanges[player] = {}
 		var admirals: Array = battle.ADMIRALS.keys().filter(func(id): return battle.ADMIRALS[id].get("fac", "voidsworn") == player)
-		for enemy in factions:
+		for enemy in enemy_factions:
 			var wins := 0
+			var damage := Vector2.ZERO
 			for trial in range(count):
 				_next_pair()
 				var admiral: String = "none" if no_admiral else battle.pick(admirals)
@@ -381,14 +451,18 @@ func _fmatrix(count: int) -> void:
 				if not _apply_build():
 					return
 				var shape: String = battle.pick(battle.SHAPES.keys())
-				battle.startBattle({"kind": "battle", "fac": enemy, "col": 3, "dep": "line", "obj": "rout",
+				battle.startBattle({"seed": int(floor(battle.rnd() * 4294967296.0)), "kind": "battle", "fac": enemy, "col": 3, "dep": "line", "obj": "rout",
 					"shape": shape, "map": "random", "enemies": enemies.map(func(tpl): return {"tpl": tpl})})
 				battle.fight(bot, alternating)
 				battle.collect_matrix()
-				wins += int(battle.B.over == "win")
+				for unit in battle.B.units:
+					if unit.side == "player": damage.x += float(unit.dealt)
+					else: damage.y += float(unit.dealt)
+				wins += int(battle.js_eq(battle.B.over, "win"))
 			row[enemy] = JSM.jsround(float(wins) / count * 100)
+			exchanges[player][enemy] = {"dealt": damage.x, "taken": damage.y}
 	print("FM " + JSON.stringify({"out": result, "st": battle.matrix_stats, "hull": battle.hulls,
-		"weap": battle.weapons, "ab": battle.abilities}, "", false))
+		"weap": battle.weapons, "ab": battle.abilities, "exchange": exchanges, "fades": battle.fades}, "", false))
 	print("FID " + JSON.stringify(battle.faction_report(), "", false))
 
 

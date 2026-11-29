@@ -1,4 +1,5 @@
 extends RefCounted
+const SKEEP := preload("res://render/shader_keep.gd")
 # Issue 1374 (Ryan, Nov 20 2026, R362; docs/playbooks/scale.md section 6): one line style for everything drawn as a line
 # on or over the battle board. This file owns the width (by camera distance), the glow and the fade; callers name only a
 # role, and the role's colour comes from ROLE below. Change a width or a glow here and every line follows.
@@ -10,6 +11,7 @@ extends RefCounted
 #   the grid and the target rings are core only (no glow), so the board stays quiet (RULEBOOK 10.1);
 # - breath: terrain and hazard edges shimmer slowly (BREATH deep), everything the player acts on stays steady.
 
+const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const CORE_W := 0.32
 const CORE_PX := 1.4
 const GLOW_W := 1.9
@@ -51,7 +53,7 @@ const ROLE := {
 	"danger": Color(1.0, 0.12, 0.18, 1.0),
 	"blocker": Color(1.0, 0.38, 0.08, 1.0),
 	# terrain, hazard and objective edges, by kind
-	"edge_neb": Color(0.72, 0.52, 1.0, 0.75),
+	"edge_neb": Color(0.93, 0.55, 0.65, 0.75),   # R353: rose, like the lit nebula
 	"edge_storm": Color(1.0, 0.88, 0.45, 0.7),
 	"edge_debris": Color(0.86, 0.77, 0.56, 0.6),
 	"edge_rock": Color(0.72, 0.76, 0.84, 0.45),
@@ -68,7 +70,12 @@ const ROLE := {
 	"edge_arrive_ally": Color(0.32, 0.94, 0.77, 0.9),
 	"arc_enemy": Color(0.941, 0.918, 0.871, 0.42),
 	"edge_reach_enemy": Color(0.941, 0.918, 0.871, 0.6),   # issue 1446: the outline of where an inspected enemy can reach next turn
-	# storm lightning until its baked bolts land (issue 1360): hot tube, cyan skirt, cool cyan-white corona (HDR values)
+	# issue 1582: the drop-line from an off-plane hull to its hex, in its footprint's colour (yours mint, the enemy's violet)
+	"drop_ally": Color(0.32, 0.94, 0.77, 0.75),
+	"drop_enemy": Color(0.62, 0.22, 1.0, 0.75),
+	"drop_neutral": Color(0.8, 0.85, 0.9, 0.75),
+	# storm lightning (issue 1360 colours its baked bolts with these; the old ribbon too): hot channel, cyan skirt, cool
+	# cyan-white corona (HDR values)
 	"bolt_core": Color(2.2, 2.1, 2.4, 1.0),
 	"bolt_skirt": Color(0.005, 0.8, 2.0, 1.0),
 	"bolt_corona": Color(0.40, 0.72, 1.10, 1.0),
@@ -127,6 +134,7 @@ const SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 uniform float gain = 1.0;
+uniform float cut_overlay_alpha = 1.0;
 uniform float breath = 0.0;
 """ + GLSL + """
 varying vec4 vcol;
@@ -139,9 +147,37 @@ void fragment() {
 	float d = UV.x + vc * 0.5 * ls_core_w(fw);
 	float l = ls_line(d, fw, vg);
 	float sh = mix(1.0, ls_breath(wp, TIME), breath);
-	ALBEDO = vcol.rgb * vcol.a * gain * sh * l;
+	ALBEDO = vcol.rgb * vcol.a * gain * sh * l * cut_overlay_alpha;
 }
 """
+
+# issue 1582: a straight line drawn on its own quad (the drop-line under an off-plane hull). UV.x runs across the quad,
+# qw world units wide; the line sits in the middle at the shared core width with its pixel floor and widen-dim, so it
+# never breaks up when zoomed out. col is the role's colour and strength, wide a hover widening (1 = normal).
+const QUAD_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 col = vec4(1.0);
+uniform float qw = 3.0;
+uniform float wide = 1.0;
+""" + GLSL + """
+void fragment() {
+	float x = abs(UV.x - 0.5) * qw;
+	float fw = max(fwidth(x), 0.0001);
+	float w = ls_core_w(fw) * wide;
+	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(w / wide);
+	ALBEDO = col.rgb * col.a * l;
+}
+"""
+
+
+static func quad_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = QUAD_SHADER
+	m.shader = sh
+	return m
+
 
 # how far past the outer edge a strip starts (room for the anti-aliased edge) and how deep it runs (the widest core the
 # pixel floor gives when zoomed far out, plus the glow band)
@@ -151,9 +187,7 @@ const STRIP_IN := 4.4
 
 static func material(breath := false) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = SHADER
-	m.shader = sh
+	m.shader = SHADER_CACHE.for_code(SHADER)
 	m.set_shader_parameter("breath", 1.0 if breath else 0.0)
 	return m
 

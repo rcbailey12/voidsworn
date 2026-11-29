@@ -21,6 +21,7 @@ if ($mode -eq 'run') {
     $start.Arguments = '/d /s /c ""' + $runner + '" ' + $n + ' locked"'
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
+    $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
     exit (Invoke-LockedRunner $start $n)
   } catch {
@@ -117,7 +118,7 @@ Rules:
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lane C is code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Lanes C to F are code only. Never launch GPU executables directly.
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
 - Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
   runner can copy them into docs/shots/issue-$n-codex and rewrite the links before publishing.

@@ -34,16 +34,16 @@
       "Thought you shook us back there? Vesper crews don't quit just because a hull takes fire!"
     ],
     "final": [
-      "Right behind me sits the siphon killing Vesper's stars. I don't care who you fly for, you're not stopping us from burning it out!",
+      "Vesper is freezing while you sit in our firing lane. Clear our sights or burn with the siphon!",
       "We dragged half-frozen ships across three sectors to reach this dead sun. Nobody's turning us back at the rim!",
       "End of the line, {you}. Either we break that siphon today or Vesper freezes in the dark.",
       "Forty worlds are watching this sky go cold. Stand down, or we climb right over your wreckage to reach the cores!"
     ],
     "beaten": [
       "Hull's buckling, pull back! Don't celebrate yet, we're patching up and coming right back for you!",
-      "Emergency jump! Remember my hull code, because you haven't seen the last of us!",
+      "Flagship's breaking up! Get the escorts clear and keep the oath, whatever happens to us!",
       "We're venting air on four decks, break off! Enjoy your breath while it lasts, {you}!",
-      "Not dying in this dust cloud! Spool the jump drive, we'll settle this next sector!"
+      "Drive's gone! Escorts, jump clear while my guns can still cover you!"
     ],
     "death": [
       "Bulkheads are gone... someone tell Vesper we made it to the rim...",
@@ -72,22 +72,22 @@
     "scar": [
       "You put scorch marks across my command hull {scars}, and I left every weld unpainted so my gunners wouldn't forget.",
       "You scarred my flagship {scars}, {you}. My crews welded extra iron over every hit and swore to return the favor.",
-      "Still carrying the burns you gave me {scars} before. Let's see how you handle the return volley.",
+      "You burned through my plating {scars}, and I still carry the marks. Let's see how you handle the return volley.",
       "Took hits from your fleet {scars} on the way in, and my reactor's still hotter than yours!"
     ],
     "memory": {
-      "lance": "Your long beams chewed us up last time, so my engineers doubled the screen capacitors. Try punching through now.",
+      "lance": "The reports say your long beams chew through screens, so my engineers doubled the capacitors. Try punching through now.",
       "torp": "Still hiding behind torpedo spreads? My flak crews have been drilling intercept patterns since you jumped out.",
       "sq": "Your strike wings stung us before, alright. Brought enough spark flak this time to turn your flight lanes into scrap.",
       "ram": "Tried to cave our bow in like a Hullbreaker, didn't you? Welded three extra layers of black iron onto the front just for you.",
-      "board": "Your breach teams made it inside my corridors last time. Every bulkhead's got armed watch crews waiting behind it now.",
+      "board": "I hear your breach teams like to get inside a hull. Every bulkhead's got armed watch crews waiting behind it.",
       "battery": "You outgunned us in a slugging match before. We're not sitting still inside your flank arcs this round.",
       "evasive": "Couldn't pin you down last fight. Good thing we brought wider fire lanes and longer fuses this time."
     },
     "personality": {
       "zealous": {
         "hail": "Every jump you delay us costs another harvest back in Vesper! Engines full, burn straight into them!",
-        "beaten": "We're taking heavy hits, jump clear and regroup! The oath doesn't stop for one broken ship!"
+        "beaten": "We're taking heavy hits. Escorts, fall back and regroup! The oath doesn't stop for one broken ship!"
       },
       "proud": {
         "hail": "I've led the dawn watch out of Vesper for twelve years, and I'm not yielding a single hex to you!",
@@ -110,7 +110,7 @@
     },
     "final_by": {
       "sun": "Right behind me sits the siphon killing Vesper's stars. Clear out or we burn straight through your hulls!",
-      "remembers": "You scarred my flagship {scars} on the way here, and I dragged her all the way to the Hollow Sun just to pay you back.",
+      "remembers": "You bloodied us on the way here. I dragged my flagship all the way to the Hollow Sun to pay you back.",
       "mercy": "Heard you wasted fuel pulling stragglers out of the dark. Nice gesture, won't keep your bulkheads intact here.",
       "ruthless": "You looted and burned your way across three sectors just like the raiders we fight. Good, makes shooting you easier."
     }
@@ -139,7 +139,7 @@
       "Contact re-established with a flagged hostile. Updated counter-doctrine is now active across every ship in my line."
     ],
     "final": [
-      "Registry Order 41 assigns sole orbital control of the Hollow Sun to the Meridian Directorate. Withdraw immediately.",
+      "This perimeter is under Meridian fire control. Power down or be logged as a hostile contact.",
       "Final formal warning: vacate the Hollow Sun perimeter or be removed from active tactical projections.",
       "No unlinked fleet will be permitted near the remaining Lattice cores. Engage on my mark.",
       "Meridian claims sole custody of all stellar hardware in this system. Clear the orbit or be dismantled."
@@ -177,16 +177,16 @@
     "scar": [
       "You forced structural refits on my command hull {scars}. Each time, Meridian authorized heavier plating and cleaner optics.",
       "You damaged my flagship {scars}, and every breach is cataloged in my service dossier with a corresponding refit.",
-      "After {scars} costly clashes with your fleet, Meridian assigned my column priority ammunition and fresh armor.",
-      "My hull bears refit seams from {scars} engagements with you. Today we balance the discrepancy."
+      "Your fleet cost me a refit {scars}. Meridian assigned my column priority ammunition and fresh armor.",
+      "My hull needed structural work {scars} after facing your fleet. Today we balance the discrepancy."
     ],
     "memory": {
       "lance": "Your lance fire stressed my deflectors previously. Meridian issued reinforced capacitors for this deployment.",
       "torp": "You leaned heavily on torpedoes in our last engagement. My point-defense officers have been replaced and re-drilled.",
-      "sq": "Your strike wings exploited a gap in our fighter screen last time. That flight officer is no longer on my bridge.",
+      "sq": "Your dossier says your strike wings exploit any gap in a fighter screen. I had mine audited, and no gap remains.",
       "ram": "Ramming a Directorate column is crude, though effective once. My bows now carry reinforced impact bulkheads.",
       "board": "Your breach teams accessed my interior corridors previously. Marine detachments have orders to vent any compromised deck.",
-      "battery": "Close-range battery fire favored you last time. We intend to control engagement distance today.",
+      "battery": "Your dossier favors close-range battery fire. We intend to control engagement distance today.",
       "evasive": "Your erratic maneuvering degraded our gunnery solution previously. My crews have run four hundred tracking drills since."
     },
     "personality": {
@@ -234,7 +234,7 @@
       "corsair": "Another Ashfall pack trying to poach my belt? Wait till I bolt your flagship's prow onto mine, {you}!",
       "chorus": "Ugh, Chorus meat-hulls! Hardly any clean steel on you, just acid and spines. Guess we blast you for sport!",
       "ithar": "Glasswright mirrors out in the open! Do you know how many ships one intact prism buys back at Rattlehold?",
-      "deathless": "Silver Eclipse hulls! Best self-healing alloy in known space, just have to smash you twice so you stay dead!"
+      "deathless": "Violet-black Eclipse hulls! Best self-healing alloy in known space, just have to smash you twice so you stay dead!"
     },
     "again": [
       "Well, well, still flying the same leaky ships? Good, I've been waiting to take the rest of your plating!",
@@ -244,7 +244,7 @@
       "Missed me? I bolted on heavier plates and bigger claws just for our reunion!"
     ],
     "final": [
-      "Every warlord in the Ashfall belt wants a piece of the Hollow Sun, and you showed up right on time! Let's settle who leaves with the wrecks!",
+      "Look at all that good plate drifting behind you. My pack called first cut, so swing your guns or get out!",
       "I chased your ion wake across three sectors just to meet you at the biggest scrap-field in known space! Come on!",
       "All of us here at the dead star, nowhere left to run! Whoever walks away keeps every hull drifting in this orbit!",
       "Starwright cores, ancient alloy, and your flagship right in the middle of it! Best payday in the galaxy!"
@@ -282,16 +282,16 @@
     "scar": [
       "You gouged my flagship {scars}, and every rival in Rattlehold saw the weld seams. I'm taking my pride back out of your hull!",
       "You put scorched dents across my bow {scars}, and I bolted them right on front so I'd remember who owes me a brawl!",
-      "Took scars off your guns {scars} before, {you}. Each weld made my prow twice as mean!",
+      "Your guns cut my hull {scars}, {you}. Each weld made my prow twice as mean!",
       "Marked me {scars} across these lanes, and I'm still standing! Let's see how your armor looks after today!"
     ],
     "memory": {
-      "lance": "Your beams carved right through my escorts last time, so we welded double thickness onto every flank. Shoot at that!",
+      "lance": "Word is your beams carve right through escorts, so we welded double thickness onto every flank. Shoot at that!",
       "torp": "Loved throwing torpedoes at us, didn't you? Brought twice as many rocket pods this time, let's see who runs out of flak first!",
       "sq": "Your little fighters chewed up our radiators last fight. Bolted flak guns onto every spare hardpoint since!",
       "ram": "You actually rammed my flagship! Now that's proper fighting! Come try it again on my new bow spike!",
       "board": "Your breach crews stole my best cruiser last round. I'm taking her back, and I'm welding your bridge crew into my engine gangs!",
-      "battery": "You hammered us with close fire last time. Bolted thicker plate onto every cruiser, half of it stripped off your own wrecks!",
+      "battery": "Word is you love hammering ships with close fire. Bolted thicker plate onto every cruiser, half of it stripped off other people's wrecks!",
       "evasive": "You kept slipping out of my claws last battle. Won't help you when my whole pack closes the lane!"
     },
     "personality": {
@@ -327,107 +327,107 @@
   },
   "chorus": {
     "hail": [
-      "We tracked your bright drive-burn across three cold lanes. Now your hulls are close enough to crack open.",
-      "Warm reactors wrapped in thin alloy, moving in neat little rows. Memory knows how you build them; Hunger only wants what's inside.",
-      "Your shields hum against our outer sensors. Push closer so our acid can dissolve the seam.",
-      "Hot metal crossing cold space leaves a clear trail. The brood woke early just to meet your engines.",
-      "Your hulls carry fuel, alloy, and heat through a starving void. Open them for us, or we will peel them ourselves."
+      "We tasted your drives across three cold lanes. Now we can crack your shells.",
+      "Hot cores. Thin alloy. Tight rows. Memory knows how you build them. Hunger wants what's inside.",
+      "We taste your humming shields. Come closer. Our acid will eat the seam.",
+      "Hot metal writes a trail in cold space. We woke early for your drives.",
+      "Fuel. Alloy. Heat. Open your hulls to us. Or we'll peel them ourselves."
     ],
     "vs_faction": {
-      "voidsworn": "Loud iron hulls burning rich frontier fuel. Your thick steel only slows your flight from our spores.",
-      "hegemony": "Polished columns marching on rigid clocks. Once one vessel cracks, the rest taste just as warm.",
-      "corsair": "Noisy scrap-builders welded from stolen metal. Rush close with your iron claws and feed our acid.",
-      "chorus": "Rival tissue trespassing in our thermal lane! Only one brood feeds here; we will absorb your spores!",
-      "ithar": "Cousins of our dead Fleshwright makers, hidden behind thin crystal. Memory recalls your old lights; Hunger cracks glass easily.",
-      "deathless": "Silver Eclipse shells! Our oldest breeding code wakes at your cold frequency; tear their frames down to dust!"
+      "voidsworn": "Loud iron hulls. Rich frontier fuel. Your thick steel slows your flight from our spores.",
+      "hegemony": "Polished rows. Rigid clocks. Crack one hull. The rest taste just as warm.",
+      "corsair": "Noisy shells of stolen plate. Bring your iron claws close. Feed our acid.",
+      "chorus": "Foreign flesh on our heat trail. One brood feeds here. We'll swallow your spores.",
+      "ithar": "Our dead makers' kin hide behind thin glass. Memory knows your lights. Hunger cracks glass.",
+      "deathless": "Violet-black Eclipse shells. Your cold signal wakes our oldest code. Grind those frames to dust!"
     },
     "again": [
-      "We know the chemical signature of your hull metal now, and our newest brood grew shells to match your guns.",
-      "You cut pieces out of us last time, and the tissue that grew back came up thicker and meaner.",
-      "Every surviving spore remembered your thruster burn. We waited along your jump lane until the heat spiked again.",
-      "Your weapons taught our vats what to harden next. Come test the new chitin, {you}.",
-      "You thought burning one cluster would clear this corridor. Everything you spared grew back hungry."
+      "We know the taste of your alloy now. We grew shells for those guns.",
+      "You cut pieces out of us. The warm flesh grew back thicker. Meaner.",
+      "Every spore kept the taste of your drives. We waited for your heat to return.",
+      "Your guns taught our vats what to harden. Test the new hide, {you}.",
+      "You burned one cluster. What you left grew back hungry."
     ],
     "final": [
-      "Five Lattice cores pulse right behind your ships, pouring heat into the dark. Move aside or be digested with them.",
-      "Memory recognizes Ardent's broken circle behind you, and Hunger has crossed twenty light-years just to drink its cores dry.",
-      "Those cores fed our makers' vats before we ate our makers. You cannot hold them against the swarm.",
-      "So much heat gathered around one dead star. We will crack your hulls and drink the cores dry together!"
+      "Heat behind you. Hunger ahead. We'll eat through your wall.",
+      "Memory knows Ardent's broken ring. Hunger crossed twenty light-years to drink those cores dry.",
+      "Those cores fed our makers' vats. Then we ate our makers. You can't keep their food.",
+      "So much heat around one dead star. We'll crack your hulls. Drink the cores dry together."
     ],
     "beaten": [
-      "Torn open, not ended. Pull the surviving tissue into the dust and grow back around what cut us.",
-      "Too much heat at once. Scatter the brood-sacs and return heavier.",
-      "Outer shells cracked; slip into the dark lane and feed on stray metal until we harden.",
-      "We remember every weapon frequency you used today. The next clutch hatches ready for it."
+      "Torn open. Not finished. Hide the warm flesh in dust. Grow around what cut us.",
+      "Too much heat at once. Scatter the brood-sacs. Come back heavier.",
+      "Outer shells cracked. Slip into the cold lane. Feed on stray metal until we harden.",
+      "We remember the taste of every weapon you fired. The next clutch hatches ready."
     ],
     "death": [
-      "Primary neural cluster rupturing... Memory fading under the cold...",
-      "The brood goes silent... other spores will find the cores...",
-      "Chitin shattering... heat slipping away into the dark..."
+      "The main nerve cluster splits. Memory goes cold.",
+      "The brood goes quiet. Other spores will taste the cores.",
+      "Our chitin breaks. Heat slips into the dark."
     ],
     "gloat": [
-      "Armor split, reactors cooling, raw alloy pulled into the sacs. The next clutch hatches stronger.",
-      "Nothing moving on the scopes now. Strip the metal down to bare wire and move on.",
-      "Warm hulls broken, fuel absorbed, silence restored. Hunger rests briefly before the next lane.",
-      "Every plate you carried feeds our vats now. A rich harvest."
+      "Armor cracked. Heat fading. Alloy in our sacs. The next clutch hatches stronger.",
+      "Nothing moves. Strip the cooling metal to bare wire. Move on.",
+      "Warm hulls broke. We drank their fuel. Hunger rests until the next lane.",
+      "Every plate you brought feeds our vats. Rich food."
     ],
     "kill": [
-      "One shell cracked open and absorbed.",
-      "Another reactor cooled into the brood.",
-      "Thin alloy split cleanly. Pull the debris into our wake.",
-      "One warm vessel silenced. Press onto the next hull.",
+      "One shell cracked. We ate it.",
+      "Another reactor cools inside the brood.",
+      "Thin alloy split clean. Pull the warm scraps into our wake.",
+      "One warm hull went quiet. Close on the next.",
       "Acid found the core. Feed and advance."
     ],
     "signature": [
-      "Every hull you lost across these sectors fed our spores. Feel how heavy we have grown on your dead.",
-      "Your wreckage made our outer shells thicker. Give us two more hulls and watch us swallow your flagship.",
-      "Our sacs swelled on the alloy you left behind earlier. Come feel what your own metal grew into!",
-      "Your fallen escorts hardened our brood. Nothing you lost was wasted."
+      "Every hull you lost here fed our spores. Feel the weight of your dead.",
+      "Your wrecks thickened our shells. Feed us two more. We'll swallow your flagship.",
+      "Your discarded alloy filled our sacs. Now taste what grew from it!",
+      "Your fallen escorts fed our shells. We wasted nothing."
     ],
     "scar": [
-      "You carved deep burns across our hide {scars}, and every scar calcified into thicker bone-plate.",
-      "Our cells remembered the frequency of your fire from {scars} before. Try cutting through the new growth.",
-      "Wounded by your fleet {scars}, yet every healed ridge grew denser than the tissue you burned.",
-      "We carry {scars} deep cuts from your weapons, and every one taught the swarm how to answer."
+      "You burned our hide {scars}. Each scar set into thicker bone.",
+      "Your fire burned us {scars}. Our cells know its taste. Cut this new hide.",
+      "You cut us {scars}. Each ridge grew denser than the flesh you burned.",
+      "Your guns cut us deep {scars}. Every hot wound taught us an answer."
     ],
     "memory": {
-      "lance": "Your focused beams seared our outer sacs before. We grew layered reflective chitin in the dark between jumps.",
-      "torp": "Your heavy warheads tore deep craters in our hulls. Our spore clouds are thicker now to detonate them early.",
-      "sq": "Your small interceptors stung our brood-chambers. We bred denser drifting spore-curtains just to choke their intakes.",
-      "ram": "You drove metal bows straight through our tissue. Our forward ribs grew thicker bone-plates to snap your prows.",
-      "board": "Your breach crews cut inside our chambers. We dissolved their suits and kept their tactical memories.",
-      "battery": "Your heavy flank volleys shredded our lighter hulls. We shifted our fins to turn faster between salvos.",
-      "evasive": "Your ships kept slipping past our tendrils. We grew larger thruster sacs to close the gap."
+      "lance": "Your beams seared our sacs. Between jumps, we grew chitin that throws back heat.",
+      "torp": "Your heavy warheads dug deep. Thicker spores will burst them early.",
+      "sq": "Your interceptors stung our brood-sacs. We bred thicker spores to choke their intakes.",
+      "ram": "Your prows tore our flesh. Our ribs grew thicker. Now taste the bone.",
+      "board": "Your boarders cut into our sacs. We dissolved their suits. We kept what they knew.",
+      "battery": "Your flank guns shredded our lighter shells. We shifted our fins. Now we turn between burns.",
+      "evasive": "You kept slipping past our tendrils. Our thruster sacs grew. Now we burn closer."
     },
     "personality": {
       "ravenous": {
-        "hail": "Close, bright, heavy with reactor fuel! Break formation and rush the nearest hull!",
-        "beaten": "Too much fire on the lead brood! Pull back, feed on the debris, and come again!"
+        "hail": "Close heat. Rich fuel. Break formation. Rush the nearest hull!",
+        "beaten": "Too much fire on the lead brood. Pull back. Eat the debris. Return!"
       },
       "cruel": {
-        "hail": "We will crack your crippled escorts first while your flagship watches them vent into vacuum.",
-        "beaten": "Retreat into the dark lanes. Your unguarded mining moons will feed our regrowth nicely."
+        "hail": "We'll crack the wounded escorts first. Your flagship can watch their heat spill.",
+        "beaten": "Back to the cold lanes. Your bare mining moons will feed our wounds."
       },
       "cunning": {
-        "hail": "We waited dormant inside the cold dust until your drives lit the lane. Now the trap closes.",
-        "beaten": "Lost an outer cluster, learned your entire firing cadence. A worthwhile trade."
+        "hail": "We slept in cold dust. Your drives warmed the lane. Now it closes.",
+        "beaten": "We lost an outer cluster. We tasted your firing rhythm. Fair trade."
       },
       "patient": {
-        "hail": "We drifted cold for weeks while your fleet grew heavy with salvage. Now we feed.",
-        "beaten": "Slip back into dormancy. Cold space preserves us longer than fuel preserves you."
+        "hail": "We drifted cold for weeks as you grew heavy with salvage. Now we feed.",
+        "beaten": "Sleep again. The cold keeps us longer than your fuel keeps you."
       }
     },
     "deed": {
-      "ravenous": "{He} dissolved every bulkhead, conduit, and pressure door inside the station, leaving only a hollow shell of scorched outer ribs.",
-      "cruel": "{He} chewed through the station's life-support ring slowly while keeping the internal comms open so the outer docks could hear.",
-      "cunning": "{He} left the station's docking lights green and its cargo bays unlocked, seeding dormant spore-sacs behind every bulkhead.",
-      "patient": "{He} waited silently in the orbital shadow until the supply convoy finished unloading, then consumed only the loaded hulls."
+      "ravenous": "{He} dissolved every bulkhead, conduit, and pressure door. Only scorched outer ribs remained.",
+      "cruel": "{He} chewed slowly through the life-support ring. The comms stayed open. The outer docks heard.",
+      "cunning": "{He} left the docking lights green and cargo bays unlocked. Cold spore-sacs waited behind each bulkhead.",
+      "patient": "{He} waited in cold orbital shadow while the convoy unloaded. Only the loaded hulls were eaten."
     },
     "final_by": {
-      "sun": "Five Lattice cores pulse behind your ships, pouring heat into the dark. Move aside or be digested with them.",
-      "remembers": "Our newest tissue was grown from the burns you gave us before. Let us see whether your guns still cut.",
-      "mercy": "You left wounded hulls drifting instead of consuming them. Waste like that does not survive the deep void.",
-      "ruthless": "You stripped and burned everything along your path just to reach the cores. Hunger recognizes a fellow predator."
+      "sun": "Five other cores pour heat behind your ships. Move aside. Or we'll digest you with them.",
+      "remembers": "We grew new flesh from your burns. Let's taste those guns again.",
+      "mercy": "You left wounded hulls uneaten. That waste won't live in the cold.",
+      "ruthless": "You stripped and burned your way to the cores. Hunger knows the taste of its own."
     }
   },
   "ithar": {
@@ -443,7 +443,7 @@
       "hegemony": "Meridian clerks waving seizure orders over Starwright hardware. Your statutes mean nothing out here.",
       "corsair": "Ashfall scavengers who would shatter three-century lenses for scrap iron. You will not pass this lane.",
       "chorus": "Our dead cousins' war-beasts still crawling through the dark. Every mirror in my line is tuned to purge you.",
-      "ithar": "A kindred House breaking the Lock covenant? Lower your mirrors before we spill more ancient glass across the void.",
+      "ithar": "Another Glasswright line reaching for the cores we agreed to seal? Lower your mirrors before we spill more ancient glass across the void.",
       "deathless": "Estranged siblings who traded living worlds for cold metal and still refuse to let Ardent rest. We stop you here."
     },
     "again": [
@@ -454,7 +454,7 @@
       "You slipped past our first guard line. We won't give your escorts the same angle twice."
     ],
     "final": [
-      "Our grandmothers ground the mirrors of the Lattice and watched Eclipse kill our sun with them. Neither they nor you will ignite another.",
+      "Our scopes can read every fracture in the Lattice from here. I will add your fleet to that record if you press on.",
       "Every surviving Glasswright family carries the guilt of what sits behind me. We came to shut the remaining cores down for good.",
       "The Lattice broke here a thousand years ago, and we will not let another impatient species pry its power loose.",
       "No more stolen stars, no more burning skies. End your approach here or shatter against our mirrors."
@@ -468,7 +468,7 @@
     "death": [
       "Primary lens shattering... dim the inlays... turn the fragments toward Ardent...",
       "Another century of craft gone dark... let the escorts jump clear...",
-      "Mirrors cooling... tell the House we held the rim as long as we could..."
+      "Mirrors cooling... tell the Lens-keepers we held the rim as long as we could..."
     ],
     "gloat": [
       "Your ships are dark, and the lanes are quieter for it. Remember who warned you to turn around.",
@@ -493,7 +493,7 @@
       "You fractured my primary hull {scars}, the first real combat scars this vessel has carried in three centuries.",
       "You chipped my mirrors {scars}, leaving seams that still split light at an ugly angle. Today we settle that flaw.",
       "No commander had marred this frame in three hundred years until you cut me {scars}. I have been studying your angles since.",
-      "I left the repairs from our {scars} clashes visible on the bow so my crews never underestimate short-lived fleets again."
+      "You damaged my bow {scars}. I left the seams visible so my crews never underestimate short-lived fleets again."
     ],
     "memory": {
       "lance": "Your crude beams found our shield harmonics previously. We have re-tuned every prism matrix to disperse them.",
@@ -559,7 +559,7 @@
       "A brief interruption back there, nothing more. Fresh plates, full swarms, same destination."
     ],
     "final": [
-      "Behind me hangs the stellar frame that will give Ardent back its noon. It requires every surviving core, and you won't keep a single one.",
+      "Ignition checks are complete. Your fleet remains the only obstruction on the alignment plot.",
       "Ten centuries of cold construction built the new stellar frame behind me. Every core goes in; clear the ignition corridor!",
       "A thousand years of cold ends at this rim today. Nothing in your fleet is worth another century of night.",
       "Every key is aligned, every core within reach. Stand aside or burn in the light we waited ten centuries to build!"
@@ -597,8 +597,8 @@
     "scar": [
       "You broke my frame {scars}, and each restoration left me remembering your tactics more vividly than my own childhood.",
       "My repair swarms rebuilt the hull after you crippled it {scars}, though I kept the telemetry from every hit you landed.",
-      "You forced {scars} emergency restorations along this crossing. Every fresh chassis came out harder than the last.",
-      "I carry memory stamps from {scars} defeats at your hands, {you}. Today we close that series."
+      "You forced me to restore my frame {scars} along this crossing. Every fresh chassis came out harder than the last.",
+      "You defeated me {scars}, {you}. I archived each engagement. Today we close that series."
     ],
     "memory": {
       "lance": "Your heavy beams cut my older plates cleanly. This chassis carries denser sunshade alloys.",

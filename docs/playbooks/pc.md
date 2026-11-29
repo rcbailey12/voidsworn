@@ -37,7 +37,10 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   the last job left there that is not proven rebuildable is saved into that job's `out_<name>\slot_leftovers`; when it
   cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped until the Board has
   looked and removed it, and a job that just took it moves on to the next free slot. The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
-  and `*.import` sidecars warm; it deletes only inside `slots`. The ships step then copies into the slot as below (its
+  and non-ship `*.import` sidecars warm; it deletes only inside `slots`. A generated ship scene or resource can be
+  cleared only when its bytes match the installed file at that path or the last copy receipt. Otherwise it is saved or
+  the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
+  not erase the proof. The ships step then copies into the slot as below (its
   side files go to `<attempt>\<name>_ships_*.txt`), so a publish during a job changes nothing under it. A slot job has no
   checkout of its own for the tail to remove. Codex lanes move onto the slots later, after a Windows log of two slot jobs.
 - `ships`: built hulls from `build\godot`: `gen` whole with plain `/E`, no skip flags, so the source wins (its
@@ -60,7 +63,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   must show origin holding that branch at the commit checked in the shared mirror (the mirror is fetched once when it
   does not). The Board relays an attempt in that layout with `tools\pc\relay_push.bat <job> <attempt folder>` (the attempt
   folder at the tree's root on the relay repo's `pc-out-<job>`, adding to the branch for later attempts; RULEBOOK 3.3a) and then runs `dropcheckouts <attempt>`; a later tail of
-  the same job repeats the check. The janitor (hourly and after jobs) runs the same proof over every PASS attempt that still lists
+  the same job repeats the check. The janitor (nightly, on low space, and after enabled jobs) runs the same proof over every PASS attempt that still lists
   checkouts (`opus_job_head.ps1 dropjobs <job>`, `dry` on a janitor dry run), so no hand step is needed after a relay. Ship jobs' `droprepo` looks the same way for `board/pc-out-<job>` with `<job>_out`. A file over 10 MB the relay left out counts only when it is
   absent from the tree and the relay's own `<tree folder>/skipped_over_10MB.txt` lists that exact path (with `\`) and its
   size in MB; it stays on the PC, since out folders are never removed here. No receipt or any other difference keeps
@@ -123,14 +126,71 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
 - `opus_job_head.ps1 survey` lists every job checkout and ship clone on the PC with its size and state, read only, for
   a Board one-off cleanup request to Ryan.
 
+Ryan double-clicks `janitor_task.bat` once from the current `tools_live\<version>\pc` folder after the tools update
+(read `tools_live\current.txt` for the version). It installs or updates the **Voidsworn Janitor** task for his signed-in
+Windows account with limited privileges. Windows starts `janitor.bat --nightly` at 3:30 AM Central each day, using the
+tools version current at launch. The task can wake the PC and retries every 15 minutes for two hours if a pause or another
+cleanup delays it. A GPU solo claim also defers the nightly run without spending the date. Shared GPU claims allow the
+nightly run. Leave the Windows account signed in overnight so the task can use its Git credentials. The nightly date
+and lock prevent a second cleanup if the old watcher is running too. `janitor_task.bat --dry-run` previews the task and
+prints the exact action Windows will run.
+`janitor.bat` and `janitor.bat --dry-run` preview cleanup. A manual live run needs `janitor.bat --live`.
+
+### Git cache upkeep (issue 2181)
+
+Mirror writers fetch heads and tags only. A new or reused agent lane does not fetch
+`board/pc-out-*` heads, but old copies are not removed when a job starts. The nightly
+janitor runs Git GC under each available mirror's writer lock with a two-week grace
+period and leaves reflogs intact. It drops only its own timestamped logs older than
+30 days, respecting the keep list. Preview both with `janitor.bat --dry-run`.
+The nightly pass saves its lane, TEMP, Neon, bench, Codex shots and job cursors
+before storage upkeep starts. GC skips a mirror another writer holds.
+
+For live helper cleanup, a legacy code-mirror relay tip also has to match the
+current tip on the game repo. The private relay requires the same check against
+its own origin. A mirror-only tip is useful to inspect in a dry run, not authority
+to remove a result. For an approved result folder with top-level media, the Board
+can use `relay_push.bat <job> <result folder> results` to relay it to the private
+repo. A missing file or unproved change keeps the local copy.
+
+For CI, apply PR 2196's workflow patch first, then
+`contrib/codex/issue-2181/w11-after-2196.patch`. Standing checks use the lane
+sparse inputs and read omitted tracked paths through the index. A16 retains
+`.github/actions`, `tools` and `godot` so both fresh and stale fixture paths can
+run. Re-run Standing checks and A16 on GitHub after the Board applies both patches.
+
+The Board can run `prune_relay_branches.ps1 audit` to list every legacy relay head
+and its proof against the live private relay. `audit-cached` is read-only and does
+not clear any branch for deletion. A matching tip, or every tip path matching by
+mode and object ID on its named counterpart, is required in addition to the old
+keep rules. Any missing, changed or unreadable counterpart keeps the branch.
+Preview local Git caches with `compact_repos.ps1`. Only the Board's `-Live` run
+with idle lanes drops cached pull refs and legacy copies proven elsewhere.
+Mirrored legacy heads also have to be gone from the game repo first. The compactor
+never deletes an upstream branch.
+
+Refresh each Codex lane's tools before the next job. The launcher refuses to
+claim an issue if the lane's `runner_hashes.txt` is missing, incomplete or no
+longer matches. Lane refresh writes the manifest. The separate tools_live
+watchdog check still applies.
+
+Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
+Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. An admitted after-job run logs
+a deferral and skips the job-folder pass while shared GPU claims are active. It can still check lane and TEMP leftovers.
+A solo GPU claim defers after-job and low-space disk scans and leaves the hourly run available, since disk reads can skew
+frame-time measurements.
+
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).
-Nothing else is deleted (RULEBOOK 3.3, R326). The after-job janitor stays off unless `OPUS_JOB_JANITOR=1`, which needs Ryan's approval.
+Dry runs also print `legacy job repo (inventory only)` for the older `<job>\repo` and `<job>\out\run_*\repo` layouts in helper and playtest jobs. Any new removal for these layouts needs Ryan's yes (RULEBOOK 3.3).
+Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ## What the Board checks
 
 Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hulls, `tail`) and runs every Godot start
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
+
+Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 
