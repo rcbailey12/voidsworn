@@ -271,7 +271,7 @@
    all-checks:
      name: All checks
      # !cancelled(), not always(): a run cancelled by a newer push on the branch posts no red mark (and no mail) on the
-@@ -390,12 +437,47 @@ jobs:
+@@ -390,12 +437,49 @@ jobs:
      runs-on: ubuntu-latest
      timeout-minutes: 2
      steps:
@@ -313,7 +313,9 @@
 +            report("::error::Missing or invalid check plan for this commit.");
 +            process.exit(1);
 +          }
-+          const bad = ["standing-checks", ...godotJobs].filter(job => {
++          const jobs = new Set([...Object.keys(results), "standing-checks", ...godotJobs]);
++          jobs.delete("changes");
++          const bad = [...jobs].filter(job => {
 +            const result = results[job]?.result;
 +            return result !== "success" && !(result === "skipped" && GODOT === "false" && godotJobs.includes(job));
 +          });

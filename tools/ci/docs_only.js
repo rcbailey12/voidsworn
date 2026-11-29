@@ -46,7 +46,7 @@ function selfTest() {
   }
   // Main always runs every check. Only the four Godot jobs have a docs-only skip. Accept the old spelling until the
   // Board applies the patch. workflow_trust_tests.js exercises the proposed shell steps and their exits directly.
-  const yml = fs.readFileSync(require('path').join(__dirname, '../../.github/workflows/checks.yml'), 'utf8');
+  const yml = fs.readFileSync(require('path').join(__dirname, '../../.github/workflows/checks.yml'), 'utf8').replace(/\r\n/g, '\n');
   const wiring = [
     ['main runs every check', /if \[ "\$GITHUB_REF" = refs\/heads\/main \]; then\n\s+pin=\$GITHUB_SHA\n[^]*?godot true\n\s+exit 0|\[ -z "\$BASE" \] && \{ \[ "\$EVENT" = workflow_dispatch \] \|\| \[ "\$GITHUB_REF" = refs\/heads\/main \]; \}/],
     ['All checks has the four Godot jobs as its docs-only skip list', /(?:IN\(|const godotJobs = \[)"godot-parity", "rules-safety", "godot-game", "a16-fixture"[)\]]/],

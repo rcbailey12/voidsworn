@@ -72,9 +72,10 @@ function run(body, extra) {
 try {
   const texts = trustTexts();
   const checks = texts.get('checks.yml');
+  const workflow = at('repo/.github/workflows/checks.yml');
   fs.mkdirSync(at('repo/.github/workflows'), { recursive: true });
   fs.mkdirSync(at('repo/tools/ci'), { recursive: true });
-  fs.writeFileSync(at('repo/.github/workflows/checks.yml'), checks);
+  fs.writeFileSync(workflow, checks);
   for (const file of ['docs_only.js', 'pr_checks.js']) fs.copyFileSync(path.join(root, 'tools/ci', file), at('repo/tools/ci/' + file));
   assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
@@ -126,6 +127,12 @@ try {
   assert.equal(read(trace), '');
   console.log('Patched changes: exact head after 3 polls, stale head rejected after 12, API failure propagated, main runs all checks');
 
+  fs.writeFileSync(workflow, checks.replace(/\n/g, '\r\n'));
+  r = exec(process.execPath, [at('repo/tools/ci/docs_only.js'), '--self-test'], { cwd: at('repo') });
+  assert.equal(r.status, 0, r.log);
+  assert.match(r.log, /PASS: 10 cases, 2 checks.yml wiring checks/);
+  console.log('Patched changes: docs-only wiring checks pass with CRLF');
+
   const gate = runBlock(checks, '- name: Verify PR head and job results', 10);
   const godot = ['godot-parity', 'rules-safety', 'godot-game', 'a16-fixture'];
   const all = Object.fromEntries(['changes', 'standing-checks', ...godot].map(job => [job, 'success']));
@@ -143,6 +150,7 @@ try {
   verdict('main', {}, main, 0, /^PASS$/m);
   verdict('failed changes', { ...docs, changes: 'failure' }, { GODOT: 'false' }, 1, /changes job did not pass/);
   verdict('failed game', { 'godot-game': 'failure' }, {}, 1, /unexpectedly skipped: godot-game/);
+  verdict('failed new dependency', { 'future-check': 'failure' }, {}, 1, /unexpectedly skipped: future-check/);
   verdict('skipped game', { 'godot-game': 'skipped' }, {}, 1, /unexpectedly skipped: godot-game/);
   verdict('skipped safety on main', { 'rules-safety': 'skipped' }, main, 1, /unexpectedly skipped: rules-safety/);
   verdict('skipped safety on a PR', { 'rules-safety': 'skipped' }, {}, 1, /unexpectedly skipped: rules-safety/);
@@ -153,7 +161,7 @@ try {
   verdict('failed Godot on a docs plan', { ...docs, 'godot-game': 'failure' }, { GODOT: 'false' }, 1, /unexpectedly skipped: godot-game/);
   verdict('skipped standing on a docs plan', { ...docs, 'standing-checks': 'skipped' }, { GODOT: 'false' }, 1, /unexpectedly skipped: standing-checks/);
   verdict('docs-only on main is invalid', docs, { ...main, GODOT: 'false' }, 1, /invalid check plan/);
-  console.log('Patched All checks: 14 verdict cases pass, including orphan and wrong-head failures');
+  console.log('Patched All checks: 15 verdict cases pass, including a failed new dependency, orphan and wrong-head failures');
 
   const merge = runBlock(texts.get('merge-main/action.yml'), '- name: Merge main in', 8);
   r = run(merge, { PINNED_MAIN: '' });
