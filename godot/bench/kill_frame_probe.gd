@@ -1,12 +1,15 @@
 extends SceneTree
 ## Replays the Corsair seed 7 battle with the torpedo timing tags and no image readbacks.
 ## With --blink-frame-report, measures a single Glasswright Blink after the normal battle load.
+## With --require-round-4-split, checks the r4_x05 window and the V16_37 split plus its next frame (issue 2319).
 ## Run through the kill_frame_1829 or round_2_compile_1843 PC job on the Board's GPU queue.
 
 
 class TimedBattle extends "res://scenes/battle/battle.gd":
 	const FRAME_BUDGET_MS := 1000.0 / 60.0
 	const CONTROL_HITCH_MS := 100.0   # Allow variation around the original 150 to 190 ms, not a small frame-budget miss.
+	const ROUND_4_SALVO := "r4_x05"
+	const ROUND_4_LIMIT_MS := 50.0
 	const VERDICT_FAILED := 3   # Valid trace, failed acceptance. The launcher records the miss and keeps measuring.
 
 	var _last_frame := 0
@@ -20,6 +23,9 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 	var _spikes: Array[Dictionary] = []
 	var _round_2_compile_frames: Array[Dictionary] = []
 	var _round_2_frames := 0
+	var _round_4_split_frames: Array[Dictionary] = []
+	var _round_4_salvo_compiles: Array[Dictionary] = []
+	var _after_round_4_split := false
 	var _draw_round := 0
 	var _known_stage := {}
 	var _tag_max := {}
@@ -181,6 +187,7 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 		if frame_tag != "":
 			_tag_max[frame_tag] = maxf(wall_ms, float(_tag_max.get(frame_tag, 0.0)))
 		var events: Array[Dictionary] = []
+		var round_4_split := false
 		for ship in gfx.ships.values():
 			if not ship.dead:
 				_known_stage.erase(ship.id)
@@ -191,7 +198,16 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 			_known_stage[ship.id] = stage
 			events.append({"ship": ship.id, "hull": ship.hull.code, "stage": stage,
 				"cause": ship.get_meta("death_cause", ""), "cut_built": ship.get_meta("cut_job", {}).get("built", false)})
-		if wall_ms < FRAME_BUDGET_MS and events.is_empty() and not round_2_compile:
+			if stage == "split" and ship.id == "x04" and ship.hull.code == "V16_37" \
+					and ship.get_meta("death_cause", "") == "blast":
+				round_4_split = true
+				events.back()["wreck_pieces"] = gfx.wreck_pieces(ship.id)
+		# The control trace can lose the tag or reach round 5 before the split. Follow the death itself.
+		var round_4_split_window := round_4_split or _after_round_4_split
+		_after_round_4_split = round_4_split
+		var round_4_salvo_compile := frame_tag == ROUND_4_SALVO and pipes > 0
+		if wall_ms < FRAME_BUDGET_MS and events.is_empty() and not round_2_compile \
+				and not round_4_split_window and not round_4_salvo_compile:
 			return
 		var row := {"frame": Engine.get_process_frames(), "round": round_no, "draw_round": drawn_round, "salvo": frame_tag,
 			"wall_ms": wall_ms, "process_delta_ms": dt * 1000.0, "draw_and_specialization_pipelines": pipes,
@@ -205,9 +221,24 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 			_spikes.append(row)
 		if round_2_compile:
 			_round_2_compile_frames.append(row)
+		if round_4_split_window:
+			_round_4_split_frames.append(row)
+		if round_4_salvo_compile:
+			_round_4_salvo_compiles.append(row)
 
 	func _has_round_2_hitch() -> bool:
 		return _round_2_compile_frames.any(func(row: Dictionary) -> bool: return row["wall_ms"] >= CONTROL_HITCH_MS)
+
+	func _round_4_verdict() -> String:
+		if not _tag_max.has(ROUND_4_SALVO) or _round_4_split_frames.size() != 2:
+			return "missing r4_x05 or the V16_37 split and its next frame"
+		if _tag_max[ROUND_4_SALVO] > ROUND_4_LIMIT_MS \
+				or _round_4_split_frames.any(func(row: Dictionary) -> bool: return row["wall_ms"] > ROUND_4_LIMIT_MS):
+			return "r4_x05 or the V16_37 split window exceeded %.0f ms" % ROUND_4_LIMIT_MS
+		if not _round_4_salvo_compiles.is_empty() \
+				or _round_4_split_frames.any(func(row: Dictionary) -> bool: return row["draw_and_specialization_pipelines"] > 0):
+			return "pipelines compiled during r4_x05 or the V16_37 split window"
+		return ""
 
 	func _quit_report() -> void:
 		var output := FileAccess.open(str(args.get("kill-frame-report", "")), FileAccess.WRITE)
@@ -222,6 +253,7 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 			"fps_cap": Engine.max_fps, "x09_present": x09, "max_ms_by_salvo": _tag_max, "death_frames": _events,
 			"frames_over_16_7_ms": _spikes, "round_2_frames": _round_2_frames,
 			"round_2_compile_frames": _round_2_compile_frames, "control_hitch_threshold_ms": CONTROL_HITCH_MS,
+			"round_4_split_frames": _round_4_split_frames, "round_4_salvo_compile_frames": _round_4_salvo_compiles,
 			"late_shaders": gfx.late_shader_names()}
 		output.store_string(JSON.stringify(report, "  ") + "\n")
 		output.close()
@@ -229,16 +261,26 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 		print("KILL_FRAME round_2_frames=%d compile_frames=%d" % [_round_2_frames, _round_2_compile_frames.size()])
 		var expect_hitch := args.has("require-round-2-hitch")
 		var expect_no_compiles := args.has("require-no-round-2-compiles")
+		var expect_round_4 := args.has("require-round-4-split")
 		if expect_hitch or expect_no_compiles:
 			if DisplayServer.get_name() == "headless" or report["renderer"] != "forward_plus":
 				push_error("KILL_FRAME round 2 check needs a windowed Forward+ replay")
 				_quit(1)
 				return
+		if expect_round_4:
+			if DisplayServer.get_name() == "headless" or report["renderer"] != "forward_plus":
+				push_error("KILL_FRAME round 4 check needs a windowed Forward+ replay")
+				_quit(1)
+				return
+			print("KILL_FRAME round_4_salvo_max_ms=%.3f split_frames=%d salvo_compile_frames=%d" % [
+				float(_tag_max.get(ROUND_4_SALVO, 0.0)), _round_4_split_frames.size(), _round_4_salvo_compiles.size()])
 		var verdict_miss := ""
 		if expect_hitch and not _has_round_2_hitch():
 			verdict_miss = "control did not reproduce a round 2 compile hitch of at least %.0f ms" % CONTROL_HITCH_MS
 		elif expect_no_compiles and not _round_2_compile_frames.is_empty():
 			verdict_miss = "candidate compiled pipelines in round 2 after the load cover"
+		elif expect_round_4:
+			verdict_miss = _round_4_verdict()
 		if not verdict_miss.is_empty():
 			print("KILL_FRAME VERDICT_FAILED ", verdict_miss)
 			_quit(VERDICT_FAILED)

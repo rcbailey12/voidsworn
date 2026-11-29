@@ -2459,6 +2459,9 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_warm_off_tree = tmp
 	else:
 		add_child(tmp)
+	var wreck_warm := Node3D.new()
+	wreck_warm.basis = global_basis.inverse() * cam.global_basis
+	tmp.add_child(wreck_warm)
 	var box = BoxMesh.new()
 	box.size = Vector3.ONE * 2.0
 	var mats: Array = [mat(SH.SHIELD, 2), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
@@ -2483,12 +2486,14 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	if not compat:
 		mats.append(mat(SH.SPRITE, 1, "#define SOFT\n"))
+	var death_cards := {}
 	for band in ["small", "cruiser", "capital"]:
 		for kind in ["flash", "vent", "cool"]:
 			var baked := DEATH.flipbook_material(self, kind, band)
 			baked.set_shader_parameter("born", now)
 			baked.set_shader_parameter("intensity", 0.01)
 			mats.append(baked)
+			death_cards[baked] = true
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2522,6 +2527,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			production.set_shader_parameter("born", now)
 			production.set_shader_parameter("intensity", 0.01)
 			mats.append(production)
+			if rel.begins_with("death/"):
+				death_cards[production] = true
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2534,6 +2541,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_shaders["warm:" + str(mats[i].shader.code.hash())] = mats[i].shader
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
+		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
+		if death_cards.has(mats[i]):
+			mi.mesh = pictures().quad
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
 		mi.position = Vector3((i % 4 - 1.5) * 2.5, (i / 4 - 1.0) * 2.5, 0) * unit
 		tmp.add_child(mi)
@@ -2583,11 +2594,14 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# F8.1): this drew three overlays no game path uses (CHUNK, CRACKS, HULLIN, now deleted with VOL) and not the tear the
 	# tell puts on every dying hull.
 	var seen := {}
+	var seen_wreck := {}
 	var hk := 0
 	for sid in ships.keys():
 		if not ships.has(sid):
 			continue
-		hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+		var ship: SHIP = ships[sid]
+		_warm_wreck_meshes(wreck_warm, ship.get_meta("cut_job", {}), seen_wreck)
+		hk = _warm_hull_meshes(tmp, ship, seen, hk)
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2687,6 +2701,43 @@ func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:
 		body.linear_velocity = Vector3.ZERO
 		body.angular_velocity = Vector3.ZERO
 		body.sleeping = true
+
+
+# Issue 2319: live hulls and a sample cap miss the shaders in the cut pieces' vertex formats. Draw representatives
+# from the cuts built by prepare_battle_hulls, including the main pieces' shadow pass and the fragments without it.
+# A recut can change the geometry and the wreck interior's start time without changing these render inputs.
+func _warm_wreck_meshes(tmp: Node3D, job: Dictionary, seen: Dictionary) -> void:
+	if not job.get("built", false):
+		return
+	var meshes: Array = job["meshes"]
+	var pieces: Array = job["out"]
+	var n_main := int(job["plan"].get("n_main", pieces.size()))
+	for i in meshes.size():
+		if (pieces[i]["surfs"] as Array).is_empty():
+			continue   # the split skips empty pieces too
+		var mesh: ArrayMesh = meshes[i]
+		var shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if i < n_main else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var fresh := false
+		for si in mesh.get_surface_count():
+			var material := mesh.surface_get_material(si)
+			# Wrecks have private material parameters but share the shader and its pipelines. Keep the material
+			# itself in the key for built-in shaders or a material with an extra pass.
+			var shader: Resource = material.shader if material is ShaderMaterial and material.next_pass == null else material
+			var key := [shader, mesh.surface_get_format(si), shadow]
+			if not seen.has(key):
+				seen[key] = true
+				fresh = true
+		if not fresh:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.cast_shadow = shadow
+		var box := mesh.get_aabb()
+		var scale_k: float = 0.6 * unit / maxf(box.get_longest_axis_size(), 1e-3)
+		var slot := tmp.get_child_count()
+		mi.scale = Vector3.ONE * scale_k
+		mi.position = Vector3(float(slot % 6) - 2.5, 2.0 + floorf(float(slot) / 6.0), 0.0) * unit - box.get_center() * scale_k
+		tmp.add_child(mi)
 
 
 # Every hull as it is drawn, with the death overlays on top, and its cuttable PBR surface (from warmup, shared with the

@@ -68,6 +68,50 @@ func _ms(t0: int) -> float:
 	return float(Time.get_ticks_usec() - t0) / 1000.0
 
 
+# Headless can inspect the exact meshes and passes queued for the load cover, but not their GPU pipeline counters.
+func _check_wreck_warm_meshes(fx, job: Dictionary, require_authored: bool) -> void:
+	var stand_ins := Node3D.new()
+	var seen := {}
+	fx._warm_wreck_meshes(stand_ins, job, seen)
+	var meshes: Array = job["meshes"]
+	var pieces: Array = job["out"]
+	var n_main := int(job["plan"].get("n_main", pieces.size()))
+	var draws := stand_ins.get_child_count()
+	var shadow_modes := {}
+	var covered := {}
+	var real_meshes := true
+	for mi: MeshInstance3D in stand_ins.get_children():
+		var i := meshes.find(mi.mesh)
+		var main_piece := mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		real_meshes = real_meshes and i >= 0 and main_piece == (i < n_main) and mi.material_override == null
+		shadow_modes[main_piece] = true
+		for si in mi.mesh.get_surface_count():
+			covered[_surface_pass(mi.mesh, si, main_piece)] = true
+	var covers_cut := true
+	var has_interior := false
+	var has_cap := false
+	for i in meshes.size():
+		var pc: Dictionary = pieces[i]
+		if (pc["surfs"] as Array).is_empty(): continue
+		var mesh: ArrayMesh = meshes[i]
+		for si in mesh.get_surface_count():
+			covers_cut = covers_cut and covered.has(_surface_pass(mesh, si, i < n_main))
+		for surf in pc["surfs"]:
+			has_interior = has_interior or surf.get("interior", false)
+		has_cap = has_cap or pc.has("cap_mat")
+	check(draws > 0 and real_meshes and covers_cut, "load cover draws the cut's real mesh formats, shaders and shadow modes")
+	if require_authored:
+		check(has_interior and has_cap and shadow_modes.size() == 2, "A16 warm-up covers authored interiors, torn caps and fragments")
+	fx._warm_wreck_meshes(stand_ins, job, seen)
+	check(stand_ins.get_child_count() == draws, "the same wreck pipeline is not queued again")
+	stand_ins.free()
+
+
+func _surface_pass(mesh: ArrayMesh, si: int, main_piece: bool) -> Array:
+	var mat := mesh.surface_get_material(si)
+	return [mesh.surface_get_format(si), mat.shader if mat is ShaderMaterial else mat, main_piece]
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -101,6 +145,10 @@ func _run() -> void:
 		if (pc as Dictionary).has("reach_usec"): reach_usec = maxi(reach_usec, 0) + int(pc["reach_usec"])
 	print("DEATH_COST precompute ready_ms=%.1f frames=%d cut_ms=%.1f hulls_and_reach_ms=%.2f reach_only_ms=%.2f (old code: -1, it has neither timer)" % [
 		_ms(c0), ready_frames, float(job.get("cut_usec", -1000)) / 1000.0, float(job.get("hulls_usec", -1000)) / 1000.0, float(reach_usec) / 1000.0])
+	while not job.get("built", false):
+		fx._build_death_pieces()
+		await process_frame
+	_check_wreck_warm_meshes(fx, job, OS.get_cmdline_user_args().is_empty())
 	fx.anchor_wreck("a16", ship.global_position, 14.0)
 	var warm := OS.get_cmdline_user_args().has("--warm")
 	if warm:
