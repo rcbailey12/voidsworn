@@ -476,14 +476,16 @@ func hasBoon(id) -> bool:
 func rfx(k) -> float: return float(z0(runFx().get(k))) if RUN != null else 0.0
 # Cold-Hull Dampener: in round 1 enemies cannot target your ships from 6 or more hexes away (area blasts still hit)
 func quietBlocks(u, t) -> bool: return B != null and u != null and t != null and B["round"] == 1 and u["side"] == "enemy" and t["side"] == "player" and rfx("quiet") > 0 and hdist(u, t) >= rfx("quiet")
-# Swivel Arc Mounts: a non-turret fore or flank weapon reaches one arc wider (30 degrees each side), at -20% damage
+# Swivel Arc Mounts: fixed fore weapons widen by 30 degrees each side. Flanks widen toward the bow only,
+# keeping the normal aft edge so neither fixed flank sweeps dead astern. Extra bearings deal -20% damage.
 func chaserArc(u, w, t) -> bool:
 	if u == null or not jt(g(u.get("fx"), "chaser")) or w.get("k") == "turret" or w["arc"] == "T": return false
 	return _wide_fixed_arc(relAng(u, t), w["arc"])
 func _wide_fixed_arc(a: float, arc) -> bool:
 	if arc == "F": return absf(a) <= 90.5
-	if arc == "S": return a >= -0.5 and a <= 180.5
-	if arc == "P": return a <= 0.5 and a >= -180.5
+	if arc in ["S", "P"]:
+		var side: float = a if arc == "S" else -a
+		return side >= -0.5 and side <= 150.5
 	return false
 # Sinking Standard: once the flagship drops below 30% hull or falls, every other ship deals +20% damage for the battle
 func lastLightCheck(t, fell := false) -> void:
@@ -2748,6 +2750,7 @@ func oathStopTorps(t, shots: Array, res) -> void:
 		if not shots[i]: continue
 		shots[i] = false
 		res["pd"] = z0(res.get("pd")) + 1
+		if events_on: res.get_or_add("pd_by_shot", {})[i] = ""   # a screen, not ship flak
 		stopped += 1
 		t["oathScreen"] = {"round": B["round"], "stopped": stopped}
 		treeFx(t, "oathWings", "the wall takes the salvo")
@@ -2765,6 +2768,7 @@ func screenTorps(t, shots: Array, res, mult = null) -> void:
 			if shots[i]:
 				if rnd() < ch:
 					shots[i] = false; shot += 1
+					if events_on: res.get_or_add("pd_by_shot", {})[i] = ""
 				break
 	if shot != 0:
 		res["pd"] = z0(res.get("pd")) + shot; flt(t, ns(shot) + " torpedo" + ("es" if shot > 1 else "") + " shot down by wings", "#bfe3ff", 30)
@@ -2828,6 +2832,7 @@ func rocketDefense(w, t, shots: Array, res, mult = null) -> void:
 		while i < shots.size() and d["intercepts"] > 0:
 			if shots[i] and rnd() < 0.55 * im:
 				shots[i] = false; d["intercepts"] = d["intercepts"] - 1; shot += 1
+				if events_on: res.get_or_add("pd_by_shot", {})[i] = d["id"]   # presentation only: the actual escort that fired
 			i += 1
 	if shot != 0:
 		res["pd"] = shot; flt(t, ns(shot) + " rocket" + ("s" if shot > 1 else "") + " shot down", "#bfe3ff", 30)
@@ -2875,7 +2880,9 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	if t == null or jt(t.get("dead")): return false
 	var quad = shieldQuad(t, gh); var shBefore = float(z0(t.get("shp")))   # pool before the volley (R246)
 	var res = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
-	var hc = clamp_(hitChance(gh, w, t) + (10 if jt(S.get("first")) else 0) + (15 if (jt(t.get("nem")) and nemWeak("torp")) else 0), 5, 95); var shots = []
+	var called = S.get("called")
+	if called != null and not calledOk(t, called): called = null   # another gun may already have broken the section
+	var hc = clamp_(hitChance(gh, w, t) + (10 if jt(S.get("first")) else 0) + (15 if (jt(t.get("nem")) and nemWeak("torp")) else 0) - (calledAim() if called != null else 0.0), 5, 95); var shots = []   # issue 2033: a called shot's aim cost
 	for i in range(int(w["shots"])): shots.append(rnd() * 100.0 < hc)
 	var im = 0.5 if jt(S.get("dark")) else 1.0   # Sable T1b: torpedoes fired in the dark are intercepted at half the usual chance
 	if S["side"] == "player" and riderOn("malek"): riderFxOnce(t, "Point defense blind")   # issue 1651 Malek rider: no point defense or screening wings this round
@@ -2888,7 +2895,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 		m3Fx(t, "falseHulls", "the torpedoes chase a false image")   # issue 1650 Mastery III
 	foldMiss(t, shots)   # issue 1649: Fold skip
 	var shooter = real if real != null else gh
-	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "quad": quad}); hook("fire", shooter)
+	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad}); hook("fire", shooter)
 	B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if is_same(B, b0) and real != null:
@@ -2900,7 +2907,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	var per = func(rear, first_rear): return S["base"] + ((S["rearAdd"] if first_rear else S.get("rearAddSpent", S["rearAdd"])) if rear else 0.0)
 	var g0 = []
 	for k in TORP_GHOST_KEYS: g0.append(gh.get(k))
-	landVolley(gh, w, t, {"quad": quad, "shBefore": shBefore, "shots": shots, "called": S.get("called"), "res": res, "torp": true, "per": per, "by": shooter})
+	landVolley(gh, w, t, {"quad": quad, "shBefore": shBefore, "shots": shots, "called": called, "res": res, "torp": true, "per": per, "by": shooter})
 	if shooter != null and shooter.has("spillReady"): shooter.erase("spillReady")   # issue 1653: the surge is spent on this attack
 	torpGhostBack(gh, g0, real)
 	if not jt(res.get("hits")) and reached > 0 and jt(g(gh.get("fx"), "spread")) and not jt(t.get("dead")):
@@ -3317,9 +3324,10 @@ func _expected_hull(raw: float, absorbed: float, armor: float, rear: bool, brace
 # average damage roll and hit chance. This is an estimate, not a simulated attack.
 # Shield routing only follows a landed hit, as it does in combat, so every shot
 # branches into a hit and a miss and both branches carry their own pool.
-func previewVolley(u: Dictionary, guns: Array, t: Dictionary) -> Dictionary:
+func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null) -> Dictionary:   # issue 2033: called is a priority section ("prow", "mid", "eng") or null
 	var out := {}
 	if guns.is_empty(): return out
+	var callAim: float = calledAim() if (jt(called) and not jt(t.get("isSq"))) else 0.0
 	var source := u.duplicate()
 	var target := t.duplicate()
 	var route = t.get("route")
@@ -3342,11 +3350,12 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary) -> Dictionary:
 		var torp := torpSalvo(w, u)
 		var scale := 1.0
 		if torp:   # issue 1560: the same torpedo aim and warhead bonuses as torpSalvoOf and torpImpact
-			var extra := (10.0 if torp_true else 0.0) + (15.0 if (jt(t.get("nem")) and nemWeak("torp")) else 0.0)
-			if extra > 0.0: shot["hit"] = clampf(float(shot["hit"]) + extra, 5.0, 95.0)
+			var extra := (10.0 if torp_true else 0.0) + (15.0 if (jt(t.get("nem")) and nemWeak("torp")) else 0.0) - callAim
+			if extra != 0.0: shot["hit"] = clampf(float(shot["hit"]) + extra, 5.0, 95.0)
 			scale = float(TB.TORP_WARHEAD)
 			if prey_bonus > 0.0: scale *= 1.0 + prey_bonus
 			if torp_carry > 0.0: scale *= 1.0 + torp_carry; torp_carry = 0.0
+		elif callAim > 0.0: shot["hit"] = max(5.0, float(shot["hit"]) - callAim)   # as fireWeapon: the aim cost after the other modifiers
 		states = _estimate_gun(u, w, target, shot, brace, guard, scale, states)
 	return out
 # A state key is (the shield pool left after some landed hits, 1 once a hit has routed this facing); its value is the chance of
@@ -3577,7 +3586,12 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var hl = treeSkill("hardLight")
 	if hl != null and t["side"] == "player" and cmdActive("player", "iron") and not jt(t.get("treeHardUsed")) and t["shMax"] > 0 and sp0 > 0:
 		hard = true; t["treeHardUsed"] = 1; treeFx(t, "hardLight", "the shield holds the section")
-	if not hard: damageSection(t, t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad], hull, att)
+	var section: String = hit_event["section"]
+	if not hard: damageSection(t, section, hull, att)
+	# Presentation only. Capture the result of this impact, including any section protection or repair.
+	var part = g(t.get("sec"), section)
+	if part is Dictionary:
+		hit_event["sectionFraction"] = clampf(float(part["hp"]) / maxf(1.0, float(part["max"])), 0.0, 1.0)
 	return {"shield": JSM.jsround(absorbed * ion), "hull": hull, "crit": crit, "combat_event": combat_hit}
 # issue 1651: Anuket rider (a ship that landed a rear-arc hit this round) and Mott rider (the Command's extra wings) add crit chance
 func riderCrit(att) -> float:
@@ -3831,6 +3845,8 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if not jt(opts.get("intercept")) and not jt(u.get("isSq")):
 		fstat(u["fac"], "shots")
 		if syncOn(u, t): fstat(u["fac"], "syncShots")
+	if called != null and not calledOk(t, called): called = null   # another gun may have broken it, or an escort may have taken the hit
+	if called != null: hc = max(5.0, hc - calledAim())   # issue 2033: a called shot trades aim for the chosen section
 	var shots = []
 	for i in range(int(w["shots"])): shots.append(rnd() * 100.0 < hc)
 	if capM3("flightCast") and not jt(opts.get("intercept")) and u["side"] == "player" and jt(u.get("isSq")) and t["side"] == "enemy" and not jt(m3S().get("flight")):
@@ -3867,7 +3883,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			if jt(shots[mi2]): halfShot = mi2
 			treeFx(u, "frameZero", "the frame zero shot is recorded")   # Eclipse shared C1b
 	if not jt(opts.get("intercept")) and t["side"] != u["side"] and foldMiss(t, shots): halfShot = -1   # issue 1649: Fold skip
-	emit({"t": "fire", "unit": u["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "quad": quad}); hook("fire", u)
+	emit({"t": "fire", "unit": u["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad}); hook("fire", u)
 	if B != null: B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if not jt(opts.get("intercept")) and is_same(B, b0):
@@ -3942,7 +3958,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	var quad = o["quad"]; var shots = o["shots"]; var called = o["called"]; var res = o["res"]; var shBefore = o["shBefore"]
 	var evMark := events.size()   # issue 1481: a mid-section loss inside this volley already sends its own break
 	if called != null:
-		u["crit"] = u["crit"] + 15; t["_calledSec"] = called
+		u["crit"] = u["crit"] + calledCrit(); t["_calledSec"] = called   # issue 2033: the called-shot crit bonus lives in TB.CALLED_SHOT
 	var hiL = 0
 	var fatal := {}
 	var origin := _combat_source(o["by"] if o.get("by") != null else u, w)
@@ -4182,7 +4198,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if not arr.has(u["id"]): arr.append(u["id"])
 		B["tr"]["volleyShips"][t["id"]] = arr   # Voice T3b counter
 	if called != null:
-		u["crit"] = u["crit"] - 15; t["_calledSec"] = null
+		u["crit"] = u["crit"] - calledCrit(); t["_calledSec"] = null
 	if res.hits > 0 and t["side"] != u["side"] and not jt(o.get("intercept")) and B.get("rider") is Dictionary:   # issue 1651
 		if riderVolley("sekhmar", u) and not jt(t.get("dead")) and not jt(t.get("isSq")): t["riderAimDown"] = B["round"] + 1; riderFxOnce(t, "Dazzled")   # Sekhmar: -10 aim for 2 rounds
 		if jt(u.get("isSq")) and u["side"] == "player" and riderOn("matriarch"):   # Matriarch: the swarm feeds its brood (the shared Chorus feed cap holds)
@@ -4247,7 +4263,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp); boonFx(u, "i_brace", "−" + ns(rp), -40)
 			if u["hp"] <= 0: killUnit(u, t, false, reply)
 	if t["hp"] <= 0:
-		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal)
+		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
 	return true
 func ramInfo(u) -> Variant:
 	if u == null or jt(u.get("isSq")) or jt(u.get("braced")) or jt(u.get("dead")) or jt(u.get("rammed")) or (jt(u.get("crewMax")) and u["crew"] <= 0): return null
@@ -4450,7 +4466,7 @@ func killCauseOf(w, t) -> String:
 		for i in range(s.length()): h = JSM.to_i32(h * 31 + s.unicode_at(i))
 		if JSM.to_u32(h) % 10 < 3: return "dark"
 	return "blast"
-func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}) -> void:
+func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft := false) -> void:
 	lastLightCheck(t, true)   # issue 1653: a flagship that falls outright also lights Sinking Standard
 	if t != null and by != null and not jt(t.get("killedBy")):
 		if jt(by.get("isSq")):
@@ -4542,7 +4558,9 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}) -> void:
 			if x["id"] == by.get("parent") and not jt(x.get("dead")): p = x; break
 		if p != null and jt(p.get("fx")) and jt(p["fx"].get("feast")):
 			p["spare"] = z0(p.get("spare")) + 1; var h = JSM.jsround(p["maxHp"] * p["fx"]["feast"]); p["hp"] = min(p["maxHp"], p["hp"] + h); boonFx(p, "h_feast", "+" + ns(h) + " hull, +1 wing", -30)
-	emit({"t": "death", "unit": t["id"], "cause": t.get("killCause") if t.get("killCause") != null else "blast", "by": _uid(by)}); hook("death", t)
+	var death_event := {"t": "death", "unit": t["id"], "cause": t.get("killCause") if t.get("killCause") != null else "blast", "by": _uid(by)}
+	if pd_craft: death_event["pd_craft"] = true   # visual cue only, after Last Stand and other death guards
+	emit(death_event); hook("death", t)
 	var tail = func():
 		var cb = ownerFx(by).get("chainBoom") if (by != null and not jt(t.get("isSq")) and by["side"] != t["side"]) else 0
 		if jt(cb):
@@ -7443,6 +7461,36 @@ func evalOffense(a, ready: Array, targets: Array) -> float:
 		tot += best
 	return tot
 func aiVet() -> bool: return AI_LEVEL == "veteran"
+# Issue 2033 (AAA item 7, R450): called shots. A volley may name one section of a capital ship (prow = its weapons, mid =
+# midship, eng = engines): every hit lands on that section, crits gain TB.CALLED_SHOT.crit and always knock out that
+# section's system, and the volley pays TB.CALLED_SHOT.aim to hit. Sections only: shields stay one pool.
+const CALLED_SECS = ["prow", "mid", "eng"]
+func calledAim() -> float: return float(TB.CALLED_SHOT["aim"])
+func calledCrit() -> int: return int(TB.CALLED_SHOT["crit"])
+func calledOk(t, sec) -> bool:   # a section a volley can call: a live section of a capital ship
+	if t == null or jt(t.get("isSq")) or jt(t.get("dead")) or not CALLED_SECS.has(sec) or not (t.get("sec") is Dictionary): return false
+	var s = t["sec"].get(sec)
+	return s is Dictionary and float(z0(s.get("hp"))) > 0.0 and not jt(s.get("broken"))
+func aiRunning(t) -> bool:   # a player ship running for it: the Breakthrough fleet heading for the far edge, or a ship under Full Ahead
+	if t["side"] != "player" or jt(t.get("isSq")): return false
+	return jt(t.get("fullAhead")) or (jt(B.get("obj")) and B["obj"].type == "break")
+func aiTopThreat() -> Variant:   # the player capital ship with the most firepower still working (ties: the first in the battle's order)
+	var best: Variant = null; var bv = 0.0
+	for p in alive("player"):
+		if jt(p.get("isSq")): continue
+		var v = 0.0
+		for w in p["weapons"]:
+			if w["k"] == "flak" or gt(w.get("off"), 1): continue
+			v += float(w["dmg"]) * float(w["shots"])
+		if v > bv: bv = v; best = p
+	return best
+func aiCalledSec(u, w, t) -> Variant:   # Veteran only: engines on a runner, weapons on the top threat; never on a shot that should kill
+	if not aiVet() or t == null or t["side"] != "player" or jt(t.get("isSq")): return null
+	if expectedVs(u, w, t).hull >= t["hp"]: return null
+	var sec = null
+	if aiRunning(t): sec = "eng"
+	elif is_same(t, aiTopThreat()): sec = "prow"
+	return sec if (sec != null and calledOk(t, sec)) else null
 class AiThreatGun:
 	var weapon: Dictionary
 	var ion: float
@@ -7831,7 +7879,7 @@ func aiVolley(u, live: Callable) -> Variant:
 				if not jt(t.get("isSq")): v *= 1.1
 				if v > bv: bv = v; bt = t
 		if bt != null and bv > 0.5:
-			fireWeapon(u, wi, bt, {"called": null}); fired = true
+			fireWeapon(u, wi, bt, {"called": aiCalledSec(u, w, bt)}); fired = true   # issue 2033: Veteran calls a section; Standard never does
 			if not live.call(): return null
 	return fired
 func pathField(targets: Array) -> Dictionary:

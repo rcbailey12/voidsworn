@@ -10,7 +10,7 @@ extends Node
 
 # issue 1518 (LOAD29 warm: a close 5 s after launch was seen only after 7.7 s, before the game's first frame): the
 # battle scene and the campaign host are not preloaded with this script, since compiling them held the window unanswered
-# at the start; the battle scene is read on a worker after launch (_battle_packed) and the host is loaded when needed
+# at the start. A windowed launch starts their worker reads after the first draw.
 const BATTLE_SCENE := "res://scenes/battle/battle.tscn"
 const BATTLE_SCRIPT := "res://scenes/battle/battle.gd"
 const HOST_SCRIPT := "res://main/campaign_host.gd"
@@ -25,7 +25,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": true, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": true, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -109,10 +109,13 @@ func quit_clean(code := 0, route := "menu") -> void:
 		loading.append("battle launch prefetch")
 	if showcase != null and is_instance_valid(showcase) and showcase.get("showcase_ready") == false:
 		loading.append("backdrop %s" % str(showcase.get("load_phase")))
-	var svc := get_tree().root.get_node_or_null("WorldBakes")
-	# a world bake still to run belongs to a load; the deferred PNG write ("#save") runs once loads are over, so it is not
-	if svc != null and ((str(svc.get("_active")) != "" and str(svc.get("_active")) != "#save") or not (svc.get("_queue") as Array).is_empty()):
-		loading.append("world bake %s" % str(svc.get("_active")).left(12))
+	var svc := WORLD_BAKE._find_service(get_tree())
+	# a world bake still to run belongs to a load; the deferred write ("#save") runs once loads are over, so it is not
+	if svc != null:
+		var bs: Dictionary = svc.busy_status()
+		var active: String = str(bs.get("active", ""))
+		if (active != "" and active != WORLD_BAKE.SAVE_JOB) or int(bs.get("queued", 0)) > 0:
+			loading.append("world bake %s" % active.left(12))
 	print("[main] loading at the close: %s" % (", ".join(loading) if not loading.is_empty() else "nothing"))
 	WORLD_BAKE.begin_shutdown(get_tree())
 	for n in [battle, showcase]:
@@ -129,8 +132,9 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_retired = null
 	if music != null and is_instance_valid(music) and music.has_method("release"):
 		music.release()
-	if ResourceLoader.has_cached(BATTLE_SCRIPT):
-		load(BATTLE_SCRIPT).drop_sky_pending()   # a battle script never read has no sky read to drop
+	# The sky read starts only after the battle scene is collected. Do not fetch its script during a scene read.
+	if not _scene_reading and ResourceLoader.has_cached(BATTLE_SCRIPT):
+		load(BATTLE_SCRIPT).drop_sky_pending()
 	if _scene_reading and ResourceLoader.load_threaded_get_status(BATTLE_SCENE) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		ResourceLoader.load_threaded_get(BATTLE_SCENE)
 		_scene_reading = false
@@ -201,18 +205,42 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)   # issue 1434: the close's frame log splits the draw
 	RenderingServer.frame_post_draw.connect(_on_frame_post_draw)
 	_args()
-	if DisplayServer.get_name() != "headless":
+	if args.has("quit-after"):
+		# a hard stop for test jobs, even on the first paint (real time, whatever the clock speed)
+		var lim := float(args["quit-after"])
+		get_tree().create_timer(lim, true, false, true).timeout.connect(func() -> void:
+			print("[main] quit-after %d s reached, quitting" % int(lim))
+			quit_clean(3))
+	if _wait_for_first_draw():
 		print("[main] ready at %d ms after the engine started" % Time.get_ticks_msec())   # issue 1518 (LOAD29): the launch's own share
-		# issue 1518: the sound clips and the battle scene start loading on worker threads now, so the frame that builds the
-		# first battle only collects them
-		# the campaign host first: the title waits on it alone (Fable on 98926849)
-		if not ResourceLoader.has_cached(HOST_SCRIPT) and ResourceLoader.load_threaded_request(HOST_SCRIPT) == OK:
-			_host_reading = true   # read on a worker; a load() of it meanwhile waits only for what is not read yet
-		Sfx.prefetch()
-		if ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK:
-			_scene_reading = true   # the sky read starts once the battle script is read (battle_parts_ready)
-		if ResourceLoader.load_threaded_request(FX_SCRIPT) == OK:
-			_fx_reading = true
+		_launch_battle_pending = _starts_quick_battle()
+		_launch_after_first_frame()
+	else:
+		_finish_launch()
+
+
+func _wait_for_first_draw() -> bool:
+	return DisplayServer.get_name() != "headless"
+
+
+func _starts_quick_battle() -> bool:
+	return (not args.has("player-path") and not args.has("check-export") and not args.has("bot-runs")
+			and (args.has("battle") or args.has("scenario") or args.has("shots") or args.has("bot") or args.has("seed")))
+
+
+# CLOSE5 saw no process frames between ready and the delayed WM_CLOSE. Draw the window before changing its mode
+# or starting resource reads. Give Windows another message turn before doing launch work, not inside the draw callback.
+func _launch_after_first_frame() -> void:
+	await RenderingServer.frame_post_draw
+	if quitting:
+		return
+	print("[main] first window frame at %d ms after the engine started" % Time.get_ticks_msec())
+	await get_tree().process_frame
+	if not quitting:
+		_finish_launch(true)
+
+
+func _finish_launch(prefetch := false) -> void:
 	if args.has("player-path"):
 		var recorder = load("res://main/player_path.gd")
 		var profile_error: String = recorder.prepare_profile()
@@ -238,33 +266,46 @@ func _ready() -> void:
 		add_child(music)
 		music.set_volume(float(settings.get("music_volume", 0.7)))
 		music.set_on(bool(settings.get("music", true)))
-	if not args.has("bot-runs") and ResourceLoader.exists("res://audio/sfx.gd"):
-		ui_sound = load("res://audio/sfx.gd").new()
+	if not args.has("bot-runs"):
+		ui_sound = Sfx.new()
 		ui_sound.only = "ui_"
 		ui_sound.name = "UiSound"
 		add_child(ui_sound)
 		OrdersKit.sound = ui_sound
 		_settings_to_ui_sound()
-	if args.has("quit-after"):
-		# a hard stop for test jobs, on every screen (real time, whatever the clock speed)
-		var lim := float(args["quit-after"])
-		get_tree().create_timer(lim, true, false, true).timeout.connect(func() -> void:
-			print("[main] quit-after %d s reached, quitting" % int(lim))
-			quit_clean(3))
+	if prefetch:
+		# Let the display change run through a frame before the workers compete for the loader.
+		await get_tree().process_frame
+		if quitting:
+			return
+		_prefetch_launch()
 	if player_path != null:
 		player_path.start.call_deferred(self)
 	elif args.has("check-export"):
 		_check_export.call_deferred()
 	elif bot_mode:
 		_bot_runs.call_deferred()
-	elif args.has("battle") or args.has("scenario") or args.has("shots") or args.has("bot") or args.has("seed"):
+	elif _starts_quick_battle():
 		# straight into a battle (test jobs, screenshot jobs): the battle reads the same arguments
-		if DisplayServer.get_name() != "headless":
-			_quick_battle_after_first_frame()
-		else:
-			quick_battle()
+		if prefetch:
+			var ready := await battle_parts_ready()
+			_launch_battle_pending = false
+			if not ready:
+				return
+		quick_battle()
 	else:
 		show_title()
+
+
+func _prefetch_launch() -> void:
+	# The title only waits on the campaign host. The scene, effects and sound warm up in the background.
+	if not ResourceLoader.has_cached(HOST_SCRIPT) and ResourceLoader.load_threaded_request(HOST_SCRIPT) == OK:
+		_host_reading = true
+	Sfx.prefetch()
+	if ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK:
+		_scene_reading = true   # battle_parts_ready starts the sky read once the scene is read
+	if ResourceLoader.load_threaded_request(FX_SCRIPT) == OK:
+		_fx_reading = true
 
 
 # --check-export (run on the exported build): no test trees in the package, and the real parts of the game are in it
@@ -315,25 +356,72 @@ func _args() -> void:
 # ---------------------------------------------------------------- settings
 
 func _load_settings() -> void:
-	if FileAccess.file_exists(SETTINGS_PATH):
-		var o = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
-		if o is Dictionary:
-			for k in o:
-				settings[k] = o[k]
+	# Issue 2161 follow-up: a damaged settings file falls back to the last good copy instead of the defaults
+	var o = _read_settings_file(SETTINGS_PATH)
+	if not (o is Dictionary):
+		o = _read_settings_file(SETTINGS_PATH + ".bak")
+	if o is Dictionary:
+		for k in o:
+			settings[k] = o[k]
 	# Issue 1079: the nebula wake went on by default (Ryan, Nov 20) under a new key, so the "nebula_wake": false that the
 	# off-by-default build saved with every settings file never keeps it off.
 	settings.erase("nebula_wake")
 
 
+static func _read_settings_file(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var j := JSON.new()   # a damaged file is expected now and then: parse without an engine error
+	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary else null
+
+
+var last_settings_ok := true   # did the newest save_settings reach the disk
+const SETTINGS_FAIL_TOAST := "This computer could not save your settings (is the disk full?). They apply until you quit."
+
+
 func save_settings() -> void:
-	# written whole to a temp file, then renamed over the old one, so a crash mid-write never leaves half a file
-	var tmp := SETTINGS_PATH + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(settings, "  "))
-		f.close()
-		DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(SETTINGS_PATH))
+	last_settings_ok = _write_settings(JSON.stringify(settings, "  "), SETTINGS_PATH)
+	if not last_settings_ok:
+		push_warning("main: could not save the settings")
+		_settings_toast(SETTINGS_FAIL_TOAST)
 	_apply_settings()
+
+
+# Written whole to a temp file, checked, then renamed over the old one, so a crash or a full disk mid-write never leaves
+# half a file and the old settings stay until the new ones are on disk. The last good file is kept as .bak.
+# Returns false when the new settings did not reach the disk (issue 2161 follow-up: a failed write used to be silent,
+# so the next start quietly loaded the old options, Reduce flashing among them).
+static func _write_settings(text: String, path: String) -> bool:
+	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == text:
+		return true
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(text)
+	f.flush()
+	var ok := f.get_error() == OK and f.get_length() == text.to_utf8_buffer().size()
+	f.close()
+	if not ok:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	var prev = _read_settings_file(path)
+	if prev is Dictionary:
+		var b := FileAccess.open(path + ".bak", FileAccess.WRITE)
+		if b != null:
+			b.store_string(FileAccess.get_file_as_string(path))
+			b.close()
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	return true
+
+
+func _settings_toast(msg: String) -> void:
+	if is_instance_valid(title) and title.has_method("toast"):
+		title.toast(msg)
+	elif is_instance_valid(battle) and "hud" in battle and is_instance_valid(battle.hud) and battle.hud.has_method("toast"):
+		battle.hud.toast(msg)
 
 
 func _capture_window(spec: String) -> void:
@@ -398,6 +486,8 @@ func apply_volumes() -> void:
 		music.set_volume(float(settings.get("music_volume", 0.7)))
 	if battle != null and is_instance_valid(battle) and battle.sfx != null:
 		battle.sfx.set_volume(float(settings["volume"]))
+		battle.sfx.set_effects_volume(float(settings.get("effects_volume", 1.0)))
+		battle.sfx.set_tactical_volume(float(settings.get("tactical_volume", 1.0)))
 	_settings_to_ui_sound()
 
 
@@ -417,6 +507,8 @@ func _settings_to_ui_sound() -> void:
 	if ui_sound != null and is_instance_valid(ui_sound):
 		ui_sound.set_on(bool(settings.get("sound", true)))
 		ui_sound.set_volume(float(settings.get("volume", 0.8)))
+		ui_sound.set_effects_volume(float(settings.get("effects_volume", 1.0)))   # issue 2034
+		ui_sound.set_tactical_volume(float(settings.get("tactical_volume", 1.0)))
 
 
 func _settings_to_battle(b: Node) -> void:
@@ -426,6 +518,8 @@ func _settings_to_battle(b: Node) -> void:
 	if b.sfx != null:
 		b.sfx.set_on(bool(settings["sound"]))
 		b.sfx.set_volume(float(settings["volume"]))
+		b.sfx.set_effects_volume(float(settings.get("effects_volume", 1.0)))   # issue 2034
+		b.sfx.set_tactical_volume(float(settings.get("tactical_volume", 1.0)))
 	b.user_speed = float(settings["speed"])
 	if not args.has("movement"):
 		b.movement = str(settings.get("movement", "cinematic"))
@@ -668,17 +762,6 @@ static func campaign_has_save() -> bool:
 	return load(HOST_SCRIPT).has_save()
 
 
-# issue 1518 (LOAD22 warm: a close during the start hid after 2.7 s, before the game's first frame): the window draws
-# and answers its messages once before the battle is built, so a close that comes during that build is seen at once
-func _quick_battle_after_first_frame() -> void:
-	_launch_battle_pending = true
-	await RenderingServer.frame_post_draw
-	var ready := await battle_parts_ready()
-	_launch_battle_pending = false
-	if ready:
-		quick_battle()
-
-
 # issue 1518 (cloud trace: a battle's first setup spent 0.4 s compiling the effects script, inside one frame): the game
 # starts reading res://fx/fx.gd on a worker when it starts, and every way into a battle (the test battle, the title's
 # backdrop, play_api for the campaign) waits here, a frame at a time, until it is read, so no battle's setup compiles it
@@ -828,18 +911,23 @@ func _take_parked(now_3d: bool) -> bool:
 	return restore
 
 
+# One painted frame of the title. A headless test stands in its own frame signal (headless never draws, issue 2161).
+func _title_drawn() -> Signal:
+	return RenderingServer.frame_post_draw
+
+
 func _free_after_title_draws(b: Node, parts: Dictionary, vp: Viewport, restore_3d: bool) -> void:
 	var draws := 0
 	while draws < 2:
-		await RenderingServer.frame_post_draw
+		await _title_drawn()
 		if quitting or not is_instance_valid(b) or _retired != b:
 			return   # quit_clean owns the parked battle now
 		if is_instance_valid(title) and title.is_inside_tree() and not title.is_queued_for_deletion():
 			draws += 1
 		else:
-			# The player left the title after its first draw. Do not keep the next screen's 3D off.
-			if draws > 0:
-				break
+			# The player left the title, before or after its first draw. Do not keep the next screen's 3D off
+			# (issue 2161: a leave before the first draw used to wait here for ever with 3D still off).
+			break
 	if not await _free_in_slices(b, parts):
 		return   # quit_clean owns the rest of the parked battle now
 	_retired = null

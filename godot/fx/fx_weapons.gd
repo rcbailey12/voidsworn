@@ -290,9 +290,10 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var rhythm := _volley_rng(fx)
 	var pattern := _volley_pattern(rhythm, total)
 	var clusters := {}   # hit section -> last real surface point in this volley
-	# Battle events carry an aggregate PD count, while intercepted entries
-	# remain false in shots. Never turn a rolled hit into an interception.
-	var pd_left := maxi(int(opts.get("pd", 0)), 0)
+	# Count-only callers retain the old fallback. Live battle events identify each intercepted shot.
+	var pd_by_shot: Dictionary = opts.get("pd_by_shot", {})
+	var pd_left := maxi(int(opts.get("pd", 0)), 0) if pd_by_shot.is_empty() else 0
+	var pd_cued := {}
 	var tur_last := {}    # turret -> its last shot's fire time: it holds its aim through that, then trains back to rest
 	var froms: Array = []   # each shot's muzzle (world) and turret (-1 for a fixed gun), for the checks
 	# issue 1239: each hit's point on the target's shield (shield frame; INF when it never touched the shield), so the
@@ -308,9 +309,15 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			hd = hits[hj] if hj < hits.size() else {"shield": 0, "hull": 1, "section": "mid", "crit": false}
 			hk = hj
 			hj += 1
-		elif pd_left > 0 and lk in ["torp", "rockets", "star"]:
+		elif lk in ["torp", "rockets", "star"] and (pd_by_shot.has(i) or pd_left > 0):
 			hd = {"pd": true}
-			pd_left -= 1
+			var id := str(pd_by_shot.get(i, ""))
+			if not id.is_empty():
+				hd["pd_ship"] = id
+				hd["pd_cue"] = not pd_cued.has(id)
+				pd_cued[id] = true
+			elif pd_left > 0:
+				pd_left -= 1
 		var m: Dictionary = mounts[i % mounts.size()]
 		var from: Vector3 = m["p"]
 		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters)
@@ -366,7 +373,8 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 
 # Where a shot ends: the shield bubble, the hull (section, facing), or past the target for a miss.
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
-		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {}) -> Dictionary:
+		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
+		force_shield := false) -> Dictionary:
 	if Tg == null:
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}
@@ -393,8 +401,9 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 		var path := (pass_point - from).normalized()
 		var exit: Vector3 = pass_point + path * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
 		return {"p": exit, "n": -path, "shield": false, "miss": true, "pass": pass_point}
-	var on_shield: bool = Tg.shielded and Tg._shield_mat != null and float(hd.get("shield", 0)) > 0.0 and float(hd.get("hull", 0)) <= 0.0
-	var sec: int = {"eng": 0, "mid": 1, "prow": 2}.get(String(hd.get("section", "")), -1)
+	var on_shield: bool = force_shield or (Tg.shielded and Tg._shield_mat != null
+		and float(hd.get("shield", 0)) > 0.0 and float(hd.get("hull", 0)) <= 0.0)
+	var sec: int = {"eng": 0, "mid": 1, "prow": 2}.get(str(hd.get("section", "")), -1)
 	var inv: Transform3D = Tg.xf().affine_inverse()
 	var view := Vector3.ZERO
 	if fx.camera != null and is_instance_valid(fx.camera):
@@ -587,7 +596,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				var spd = (62.0 if lk == "torp" else (85.0 if lk == "rockets" else 55.0)) * fx.unit
 				var tt = dist / spd + 0.25
 				ti = tf + tt
-				ti = _launch(fx, lk, from, mn, to, tf, ti, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction)
+				ti = _launch(fx, lk, from, mn, to, tf, ti, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction, str(hd.get("pd_ship", "")), bool(hd.get("pd_cue", false)))
 				tend = ti
 		"flak", "pflak", "spores", "mflak", "gflak", "gsentry":
 			var cadence := 0.19 if lk == "gsentry" else 0.12 if lk == "flak" else 0.07
@@ -637,6 +646,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		"guns", "bombs", "sporeb":
 			tf = T0 + beat * 0.15
 			ti = _strafe(fx, lk, from, to, tf, col, fac, ka, kt, i, faction, rhythm, spread, tg.get("pass", null))
+			if A != null and A.squadron and A.root.has_method("hold_wing_orbit"):
+				var tail: Dictionary = fx.dstate["craft_runs"].back()
+				A.root.hold_wing_orbit(float(tail.t0) + float(tail.life))
 		_:
 			tf = T0 + 0.3
 			ti = T0 + 0.3
@@ -777,14 +789,23 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 
 
 static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
-		strength := 3.0, px := 0.0, velocity := Vector3.ZERO, opacity := 1.0, aspect := 1.0, gun := true) -> void:
-	var seed: float = fx.rng.randf()
+		strength := 3.0, px := 0.0, velocity := Vector3.ZERO, opacity := 1.0, aspect := 1.0, gun := true,
+		book := true, seed_override := -1.0) -> void:
+	var seed: float = seed_override if seed_override >= 0.0 else fx.rng.randf()
 	fx.later(T, func l_burst() -> void:
 		var power := strength
 		var duration := life
 		var is_flash: bool = kind == "flash" and strength >= fx.FLASH_I
 		# Book the drawn envelope with bloom, at the camera the player has when the burst appears.
-		if is_flash and not fx.flash_at(p, T, size / BURST_PX_K, px / BURST_PX_K, life, gun):
+		var refused := false
+		if is_flash:
+			if book:
+				refused = not fx.flash_at(p, T, size / BURST_PX_K, px / BURST_PX_K, life, gun)
+			else:
+				# issue 2194: a pulse kept out of the budget still softens under Reduce Flashing
+				fx.flash_lift = false
+				refused = fx.reduce_flashing
+		if refused:
 			power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 			duration = maxf(life, 1.2 if fx.flash_lift else 0.4)
 		var node := DEATH.flipbook(fx, p, axis, size * fx.unit, kind, duration, velocity, power, "small", null, false, false, null, "weapon") as MeshInstance3D
@@ -940,8 +961,10 @@ static func _muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float
 	var lifetime := 0.23 if organic else 0.16
 	var core_life := 0.12 if forward else 0.15
 	fx.record_spawn(src, p, true)
+	# issue 2194: keep the bright core, but a light gun's muzzle pulse must not spend the flash budget that the
+	# impact and death cores need (autocannon and flak fired four to six pulses a volley against a cap of three)
 	_burst(fx, p + dir * k * 0.28 * fx.unit, dir, t, 1.55 * k, "flash", core_life, col,
-		2.5 if organic else 4.2, px)
+		2.5 if organic else 4.2, px, Vector3.ZERO, 1.0, 1.0, true, false)
 	fx.spr(p + offset, t, lifetime, col, 1.15, 1.65 * k, 2.55 * k, profile,
 		dir * (2.0 * k * fx.unit if forward else 0.0), 0.0, 0.0, 0.0, px)
 	if profile != MUZZLE_BALLISTIC:
@@ -995,7 +1018,7 @@ static func _launch_dir(mn: Vector3, from: Vector3, to: Vector3) -> Vector3:
 	return d
 
 
-static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "") -> float:
+static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false) -> float:
 	var eng: Color = fac["engine"]
 	var old := _old_launch   # the launch before this change, for before shots only
 	var ed := _launch_dir(mn, from, to)
@@ -1049,7 +1072,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 				_kit_trail_start(fx, p, fac)
 		if intercept:
 			p["dead_at"] = lerpf(t0, float(p["t1"]), 0.62)
-			_pd_fire(fx, p)
+			_pd_fire(fx, p, fx.ship(pd_ship) if pd_ship != "" else null, pd_cue and j == 0)
 		var list: Array = fx.dstate.get("proj", [])
 		list.append(p)
 		fx.dstate["proj"] = list
@@ -1630,6 +1653,9 @@ static func _kit_trail_upload(t: Dictionary) -> void:
 # and the round goes dead (drive out) and tumbles away trailing grey smoke.
 const PD_TRACER := Color(0.72, 0.88, 1.0)
 const PD_TUMBLE_S := 0.9
+const PD_PUFFS_PER_BURST := 3
+const PD_PUFF_CAP := 12
+const PD_PUFF_LIFE := 0.42
 
 
 static func _down_point(p: Dictionary) -> Vector3:
@@ -1637,16 +1663,58 @@ static func _down_point(p: Dictionary) -> Vector3:
 	return _bez(p["a"], p["b"], p["c"], _ease(u0))
 
 
-static func _pd_fire(fx, p: Dictionary) -> void:
+static func _pd_origin(defender, toward: Vector3) -> Vector3:
+	var inv: Transform3D = defender.xf().affine_inverse()
+	var center: Vector3 = defender.hull.c
+	var out := ((inv * toward - center).normalized() + Vector3.UP * 0.38).normalized()
+	var hit: Dictionary = defender.hull.ray(center + out * (defender.hull.box.size.length() + 1.0), -out)
+	if hit.is_empty():
+		var mounts: Array = defender.hull.mounts_for(inv * toward, 1)
+		if mounts.is_empty():
+			return Vector3.INF
+		hit = mounts[0]
+	return defender.to_world(hit["p"])
+
+
+static func pd_flak(fx, muzzle: Vector3, toward: Vector3, at: float, faction: String) -> void:
+	# A single firing cue per defender in a salvo. Bound the live and pending puffs across overlapping salvos, too.
+	var ends: Array = fx.dstate.get_or_add("pd_puff_ends", [])
+	for i in range(ends.size() - 1, -1, -1):
+		if float(ends[i]) <= fx.now:
+			ends.remove_at(i)
+	var dir := muzzle.direction_to(toward)
+	if dir.is_zero_approx():
+		dir = Vector3.UP
+	var side := dir.cross(Vector3.UP).normalized()
+	if side.is_zero_approx():
+		side = Vector3.RIGHT
+	var tint := Color(0.24, 0.25, 0.27).lerp(FLOOK.weapon(faction), 0.22)
+	var spark_tint := PD_TRACER.lerp(FLOOK.weapon(faction), 0.28)
+	var count := mini(PD_PUFFS_PER_BURST, PD_PUFF_CAP - ends.size())
+	for j in count:
+		var start := at + 0.045 * j
+		var p: Vector3 = muzzle + (dir * (1.4 + 0.4 * j) + side * float(j - 1) * 1.3 + Vector3.UP * 0.55) * fx.unit
+		ends.append(start + PD_PUFF_LIFE)
+		# These extra puffs must not change the seeded paths of later rounds.
+		var seed := float(posmod(hash(Vector4(p.x, p.y, p.z, start)), 4096)) / 4096.0
+		_burst(fx, p, dir, start, 1.15, "cool", PD_PUFF_LIFE, tint, 0.65, 13.0, Vector3.ZERO, 0.72, 1.0, true, false, seed)
+		fx.spark(p, start, 0.14, faction, 1.6, 0.035, 0.13, (dir + side * float(j - 1) * 0.5) * 9.0 * fx.unit,
+			2.0, 2.0, 5.0, fx.SparkRole.WEAPON, spark_tint)
+
+
+static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
 	var pp := _down_point(p)
-	var c: Vector3 = p["c"]
+	var muzzle := _pd_origin(defender, pp) if defender != null and not defender.dead and is_instance_valid(defender.root) else Vector3.INF
+	var c: Vector3 = muzzle if muzzle.is_finite() else p["c"]
 	var k: float = p["k"]
-	# four short dashes from the target's side, a little spread, the last one arriving as the round dies
+	# Four short dashes from the firing ship (the old target-side cue if none was named). The last arrives as the round dies.
 	for j in 4:
 		var src: Vector3 = c + fx.rdir() * 0.8 * k + (pp - c).normalized() * 0.6 * k
 		var aim: Vector3 = pp + fx.rdir() * (0.5 if j < 3 else 0.05) * k
 		var ft := maxf(src.distance_to(aim) / (260.0 * fx.unit), 0.05)
 		var tb := float(p["dead_at"]) - ft - (3 - j) * 0.07
+		if j == 0 and cue and muzzle.is_finite():
+			pd_flak(fx, muzzle, pp, maxf(tb, float(fx.now)), defender.faction)
 		fx.flight_streak(src, tb, ft, PD_TRACER, 7.0, 5.0 * k, 0.22 * k, BOLT_ENERGY, (aim - src) / ft, 0.0, 0.0, 3.0, 18.0)
 
 
@@ -1967,17 +2035,42 @@ static func _wing_trail_update(fx, wing) -> void:
 # read the kit body glb from disk, built its hull-finish materials and nozzle copies, and compiled their pipelines and the
 # kit trail's, all in the fight. Load every body the fleets on the board can fire and draw it once in the warm-up grid
 # (lit and nozzle-dark surfaces both), with a kit trail strip in its own vertex format. Returns the bodies warmed.
+# Issue 2200 (Duet FX and battle perf audit F5): the Chorus Acid Thorn bolt is one of these kit bodies too (a built bone
+# thorn, fx_acid_thorn.gd), so it belongs in the warm list; without it the first Chorus volley read and built it in the
+# fight. Every look under fx/munition_bodies/ is named here, and the issue 2200 check proves the list covers the folder.
+# Issue 2200: the munition kits in fx/munition_bodies, read from the folder: {faction: [look, ...]} from "<faction>_<look>.glb".
+# An exported build lists the .glb.import files instead of the .glb, so both name shapes count once.
+static func munition_kits() -> Dictionary:
+	var out := {}
+	var dir := DirAccess.open(MUNITIONS_DIR)
+	if dir == null:
+		return out
+	for f in dir.get_files():
+		var name := str(f).trim_suffix(".import")
+		if not name.ends_with(".glb"):
+			continue
+		var base := name.get_basename()
+		var cut := base.find("_")
+		if cut <= 0:
+			continue
+		var faction := base.substr(0, cut)
+		var look := base.substr(cut + 1)
+		if not out.has(faction):
+			out[faction] = []
+		if not (out[faction] as Array).has(look):
+			out[faction].append(look)
+	return out
 static func warm_munitions(fx, parent: Node3D) -> int:
 	var factions := {}
 	for s in fx.ships.values():
 		factions[String(s.faction)] = true
 	var warmed := 0
 	var slot := 0
+	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
+	var looks := munition_kits()
 	for faction in factions:
-		for lk in ["torp", "rockets"]:
+		for lk in looks.get(faction, []):
 			var path: String = MUNITIONS_DIR + "%s_%s.glb" % [faction, lk]
-			if not (ResourceLoader.exists(path) or FileAccess.file_exists(path)):
-				continue
 			var key := "munition_%s_%s" % [faction, lk]
 			if not fx.dstate.has(key):
 				fx.dstate[key] = _load_munition(path, faction)
@@ -2288,6 +2381,36 @@ static func _hit_impulse(lk: String, weight: int, critical: bool) -> float:
 	return float(REACT_IMPULSE.get(lk, 0.5)) * [0.7, 0.85, 1.0, 1.3, 1.6][clampi(weight, 0, 4)] * (1.6 if critical else 1.0)
 
 
+static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> void:
+	var hull_damage := float(hit["hull"]) > 0.0
+	var shield_contact := not hull_damage and (float(hit["shield"]) > 0.0 or breaking)
+	var ion := bool(hit.get("regenLock", false))
+	if not hull_damage and not shield_contact and not ion:
+		return
+	var quad := int(hit.get("quad", 0))
+	var center: Vector3 = target.to_world(target.hull.c)
+	if from == Vector3.INF or from.is_equal_approx(center):
+		from = target.to_world(target.hull.c + target.hull.quad_dir(quad) * target.hull.L * 2.0)
+	var scale := maxf(target.scale_k(), VIS_K_HIT)
+	# The hit event has no weapon id. Use the light shell recipe or the ion recipe when it locked shield regen.
+	var look := "ion" if ion else "auto"
+	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact)
+	contact["breaking"] = breaking
+	contact["tk"] = TARGET_K.get(DEATH.atlas_band(float(target.hull.L)), 1.0)
+	if not hull_damage and not shield_contact:
+		# An ion lock without damage gets a contact flash, not a hull reaction or a scar.
+		var response := _impact_response(target)
+		var tint := _impact_color(response, target, target.fac.damage_glow)
+		var px := ladder_px(look, 1, contact)
+		var size := scale * sqrt(float(contact.get("gk", 1.0)))
+		_impact_flash(fx, target, contact["p"], contact["n"], fx.now, size, 4.0 * size, 0.16,
+			tint, px * BURST_PX_K, response, 0.3 * size, 4.2)
+		_note(fx, "flash", family_of(look), Vector3.ZERO, contact["n"], 0.16, px)
+		return
+	var dir := (Vector3(contact["p"]) - from).normalized()
+	_impact(fx, look, 1, target, contact, fx.now, target.fac.damage_glow, dir, hit, scale, 0.0)
+
+
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float) -> void:
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
@@ -2462,7 +2585,7 @@ static func _afterglow(fx, p: Vector3, T: float, col: Color, sz: float, light: b
 static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Vector3, k: float, sustain: float, torp: bool, beam: bool, bio: bool, light: bool, col := Color.WHITE, fraction := -1.0) -> void:
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
-	var sc: Color = Tg.fac["shield"] if Tg != null else FLOOK.shield("hegemony")
+	var sc := FLOOK.shield(Tg.faction if Tg != null else "hegemony")
 	var strength = 0.6 if light else (1.0 if w <= 2 else 1.4)
 	var spread = (9.0 if light else 14.0) * k
 	var life = float(fx.timing.get("shield", 0.6))

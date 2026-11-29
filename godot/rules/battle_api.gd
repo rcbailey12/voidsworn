@@ -32,8 +32,11 @@ var _c_order: Array = []; var _c_i := 0; var _c_g := 0; var _c_done: Array = [] 
 # Hard stop (on by default in debug builds and for bot runs: set hard_stop = true): a rules script error or a NOT PORTED rule
 # (rules.gd np() or an unported maths branch in jsm.gd) during any call halts the battle: phase becomes "halted", view().halt says
 # why, an event {t: "halt", why} is emitted, and every command and step() does nothing until the next new_battle. With hard_stop
-# off (release builds) the error is still logged and counted, and play goes on.
-var hard_stop: bool = OS.is_debug_build()
+# off the error is still logged and counted, and play goes on.
+# Issue 2161 follow-up: on in release builds too. Playing on after a rules error ran the battle on half-changed state with
+# nothing on screen; halting shows the player the battle scene's "Battle stopped" menu and its safe exit instead.
+var hard_stop := true
+var load_error := ""          # why load_rules failed ("" when the tables loaded); every new battle halts on it
 var halted := ""              # why the battle was halted ("" while it runs)
 var version := 0              # bumped after every call that can change the battle; caches below are per version
 var _depth := 0
@@ -110,7 +113,7 @@ func _halt(why: String) -> void:
 func load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
-	var r = _i_load_rules(tables_path); _leave(true); return r
+	var r = _i_load_rules(tables_path); load_error = r; _leave(true); return r
 func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
 	R = RulesScript.new()
 	return R.load_tables(tables_path)
@@ -119,6 +122,7 @@ func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> Stri
 func new_battle_scenario(sc, seed_override: int = -1) -> void:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
+	if load_error != "": _halt("rules tables are broken: " + load_error); _leave(true); return
 	_i_new_battle_scenario(sc, seed_override); _leave(true)
 func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	var S = sc
@@ -205,6 +209,7 @@ func set_ai_level(level: String) -> void:
 func new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
+	if load_error != "": _halt("rules tables are broken: " + load_error); _leave(true); return
 	_i_new_battle(run, cfg); _leave(true)
 func _i_new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	cfg = _clean_cfg(cfg)
@@ -307,6 +312,8 @@ func _i_view() -> Dictionary:
 			ws.append({"i": i, "id": w["id"], "name": w.get("n"), "kind": w["k"], "arc": w["arc"], "range": w["r"], "ready": R.weaponReady(w), "cd": w.get("cdLeft"), "off": w.get("off")})   # get(): B-20 refits lack them
 		us.append({"id": u["id"], "side": u["side"], "tpl": u["tpl"], "name": u["name"], "cls": u.get("cls"), "fac": u["fac"], "size": u["size"], "squadron": R.jt(u.get("isSq")),
 			"captain": u["ship"]["cap"].duplicate(true) if u.get("ship") is Dictionary else null,
+			"wing_parent": str(u["parent"]) if u.get("parent") != null else "",
+			"wing_target": str(u["wingOrder"]["id"]) if u.get("wingOrder") is Dictionary else "",
 			"q": int(u["q"]), "r": int(u["r"]), "facing": int(u["facing"]), "hp": u["hp"], "maxHp": u["maxHp"], "sh": u["sh"].duplicate(), "shMax": u["shMax"], "shp": u.get("shp"),
 			"route": u["route"].duplicate() if u.get("route") is Array else [0, 0, 0, 0], "cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: R246 shield routing for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
@@ -1202,6 +1209,8 @@ static func snapshot_fingerprint() -> String:
 # restored battle is at the start of its round, the player to act; the scene gets a round and a side event, as at any round start.
 func restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	_enter(); halted = ""
+	if load_error != "":
+		_halt("rules tables are broken: " + load_error); _leave(true); return "rules tables are broken: " + load_error
 	var e := _i_restore_round(bytes, size, fp)
 	_leave(true)
 	return e
