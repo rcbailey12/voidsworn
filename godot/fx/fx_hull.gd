@@ -1268,6 +1268,9 @@ func _read_points(root: Node3D) -> void:
 			if not ex is Dictionary:
 				ex = {}
 			var row := {"name": nm, "p": xf.origin, "n": u.normalized(), "f": f.normalized(), "ex": ex, "i": 0}
+			# Issue 2292: extras.radius is in the glb's own units; "r" is it in this frame, like "p" (the ship is scaled
+			# to its game length under the root, so a 1.6-long craft drawn 23 long has a bore radius 15 times its extras)
+			row["r"] = float(ex.get("radius", 0.0)) * xf.basis.get_scale().x
 			if k == "gun":
 				row["slot"] = int(ex.get("slot", m.get_string(1)))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
