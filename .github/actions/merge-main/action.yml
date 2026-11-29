@@ -8,8 +8,8 @@ name: Merge main in
 description: Fetch history without file contents and merge main into the checkout; a conflict fails the job, a fetch failure retries once and says so.
 inputs:
   main-sha:
-    description: Full main commit resolved by the workflow's changes job. Required once all workflow callers pass it.
-    required: false
+    description: Full main commit resolved by the workflow's changes job.
+    required: true
 runs:
   using: composite
   steps:
@@ -19,10 +19,10 @@ runs:
         PINNED_MAIN: ${{ inputs.main-sha }}
       run: |
         git config user.name "checks"; git config user.email "checks@users.noreply.github.com"
-        if [ -n "$PINNED_MAIN" ] && [[ ! "$PINNED_MAIN" =~ ^[0-9a-f]{40}$ ]]; then
+        if [[ ! "$PINNED_MAIN" =~ ^[0-9a-f]{40}$ ]]; then
           echo '::error::main-sha must be a full, lowercase commit SHA.'; exit 1
         fi
-        if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$PINNED_MAIN" ]; then
+        if [ "$GITHUB_REF" = refs/heads/main ]; then
           if [ "$(git rev-parse HEAD)" != "$PINNED_MAIN" ]; then
             echo '::error::The main checkout does not match the pinned main commit.'; exit 1
           fi
@@ -30,12 +30,7 @@ runs:
           echo "Running on pinned main $PINNED_MAIN." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
-        # Compatibility for existing workflow callers until the Board wires the input. Never use live main on a pin retry.
         fetch_target="$PINNED_MAIN"
-        if [ -z "$fetch_target" ]; then
-          echo '::warning::No run-level main pin supplied; this job resolves main itself.'
-          fetch_target='+refs/heads/main:refs/remotes/origin/main'
-        fi
         deepen=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && deepen="--unshallow"
         # Fetches retry once: main moves fast, and a lazy blob fetch can hit "upload-pack: not our ref" when the commit it
         # names stopped being advertised a moment before (PR 2299, Nov 29 2026). A fetch failure is never called a conflict.
@@ -46,13 +41,8 @@ runs:
         }
         if ! fetch_main; then sleep 5; deepen=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && deepen="--unshallow"; fetch_main || fetch_failed "fetching main"; fi
         main_sha=$(git rev-parse --verify FETCH_HEAD) || fetch_failed "resolving fetched main"
-        if [ -n "$PINNED_MAIN" ] && [ "$main_sha" != "$PINNED_MAIN" ]; then fetch_failed "verifying pinned main"; fi
+        if [ "$main_sha" != "$PINNED_MAIN" ]; then fetch_failed "verifying pinned main"; fi
         fetch_target="$main_sha"
-        if [ "$GITHUB_REF" = refs/heads/main ]; then
-          main_sha=$(git rev-parse HEAD) || exit 1
-          git update-ref refs/remotes/origin/main "$main_sha" || exit 1
-          echo "Running on main $main_sha: nothing to merge." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
-        fi
         # big_files.js compares with origin/main. Keep that local ref at the same SHA as the merge, not live main.
         git update-ref refs/remotes/origin/main "$main_sha" || exit 1
         for attempt in 1 2; do
