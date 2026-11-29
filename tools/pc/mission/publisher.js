@@ -12,6 +12,9 @@ const { isIP } = require('net');
 const tailscale = require('./tailscale');
 
 const REPO = 'https://github.com/rcbailey12/voidsworn';
+// Artoo posts through Ryan's account. Require its hidden marker as well as the GitHub author.
+const ARTOO_AUTHOR = 'rcbailey12';
+const ARTOO_MARKER = '<!-- voidsworn-artoo-review -->';
 const SEATS = [
   ['main', 'Codex main', 'board'], ['b', 'Codex lane B', 'board_b'],
   ['c', 'Codex lane C', 'board_c'], ['d', 'Codex lane D', 'board_d'],
@@ -99,7 +102,7 @@ function readChain(root, name, reader, files = new Map(reader.dirs(root).filter(
 function safeReason(raw) {
   const s = String(raw || '');
   const reasons = [
-    [/usage limit/i, 'Usage limit hit; left on the board to retry.'],
+    [/usage limit/i, 'Usage limit hit. The Board can retry this job.'],
     [/chain stopped: predecessor status.json is missing/i, 'Chain stopped: predecessor status is missing.'],
     [/chain stopped: predecessor run (?:changed|id does not match)/i, 'Chain stopped: predecessor run changed.'],
     [/chain stopped: predecessor ended/i, 'Chain stopped: predecessor did not make a checked push.'],
@@ -270,7 +273,7 @@ function classify(info) {
 
 function emptyGithub() { return { lastReadAt:null, lastAttemptAt:null, ok:false, coverageComplete:false, issues:[], pulls:[], needsRyan:[], crew:{}, reviews:[], sources:Object.fromEntries(Object.keys(SOURCE_INTERVAL_MS).map(n=>[n,sourceRecord(n)])), budget:null }; }
 const issueNumber = n => Number.isSafeInteger(n) && n > 0;
-const branchPattern = /^(?:codex|work|opus|muse)\/issue-\d+(?:-[a-z0-9_-]+)?$/i;
+const branchPattern = /^(?:(?:codex|work|opus|neon)\/issue-\d+(?:-[a-z0-9_-]+)?|muse\/(?!wip-)[^/]+)$/i;
 function pictureLink(raw) {
   if (typeof raw !== 'string') return null;
   const link = (/^\[[^\]]*\]\(([^)]+)\)$/.exec(raw.trim()) || [null,raw.trim()])[1];
@@ -322,7 +325,7 @@ function githubData(issues, pulls, comments, previous, now) {
     if (!issueNumber(pr.number) || pr.base?.repo?.full_name !== 'rcbailey12/voidsworn') continue;
     const own = pr.head?.repo?.full_name === 'rcbailey12/voidsworn', branch = own && pr.head?.ref;
     const state = pr.merged_at ? 'merged' : ['open','closed'].includes(pr.state) ? pr.state : null;
-    if (branchPattern.test(branch)) put(data.pulls,{number:pr.number,branch,state,head:sha(pr.head.sha),updatedAt:iso(time(pr.updated_at)),
+    if (publicText(branch) === branch && branchPattern.test(branch)) put(data.pulls,{number:pr.number,branch,state,head:sha(pr.head.sha),updatedAt:iso(time(pr.updated_at)),
       mergedAt:iso(time(pr.merged_at)),url:`${REPO}/pull/${pr.number}`},'number');
     if (own && /^opus\//i.test(branch)) record('claude',pr.updated_at,'PR activity recorded',pr.number);
     if (own && /^muse\//i.test(branch)) record('muse',pr.updated_at,'PR activity recorded',pr.number);
@@ -332,21 +335,26 @@ function githubData(issues, pulls, comments, previous, now) {
     const m = /^https:\/\/api\.github\.com\/repos\/rcbailey12\/voidsworn\/issues\/(\d+)$/.exec(comment.issue_url || '');
     const body = String(comment.body || '');
     if (!m || !issueNumber(comment.id)) continue;
-    const revision = body.startsWith('Artoo (technical review):') && /\b(?:commit|head|sha)\s*(?:[:=]|is)?\s*`?([a-f0-9]{7,40})\b/i.exec(body)?.[1]?.toLowerCase();
-    const review = {id:comment.id,number:+m[1],revision:revision || null,at:iso(time(comment.updated_at))};
     data.reviews = data.reviews.filter(r=>r.id!==comment.id);
-    if (body.startsWith('Artoo (technical review):')) {
-      record('artoo',comment.updated_at,'Technical review recorded',+m[1]);
-      if (revision) data.reviews.push(review);
-    }
+    const lines = body.split(/\r?\n/);
+    if (String(comment.user?.login || '').toLowerCase() !== ARTOO_AUTHOR ||
+        !lines[0].startsWith('Artoo (technical review):') || !lines.includes(ARTOO_MARKER)) continue;
+    const revision = /\b(?:commit|head|sha)\s*(?:[:=]|is)?\s*`?([a-f0-9]{7,40})\b/i.exec(body)?.[1]?.toLowerCase();
+    if (revision && time(comment.updated_at)) data.reviews.push({id:comment.id,number:+m[1],revision,at:iso(time(comment.updated_at))});
   }
   data.issues.sort((a,b)=>time(b.updatedAt)-time(a.updatedAt)); data.pulls.sort((a,b)=>time(b.updatedAt)-time(a.updatedAt));
   // Retain marked questions even when they fall outside the latest update window.
   data.issues = data.issues.filter((x,i)=>i<500 || x.ask); data.pulls = data.pulls.slice(0,500);
   data.reviews.sort((a,b)=>time(b.at)-time(a.at));
   data.reviews = data.reviews.slice(0,500);
+  delete data.crew.artoo;
+  if (data.reviews.length) record('artoo',data.reviews[0].at,'Technical review recorded',data.reviews[0].number);
   data.needsRyan = data.issues.filter(x=>x.ask).map(x=>({issue:x.number,title:x.title,url:`${REPO}/issues/${x.number}`,updatedAt:x.updatedAt,...x.ask}));
   return data;
+}
+function pullReview(pr, github) {
+  const review = pr.head && github.reviews?.find(r=>r.number===pr.number && pr.head.startsWith(r.revision));
+  return review ? {prReviewAt:review.at, reviewedCommit:pr.head} : {};
 }
 function enrichJob(job, github) {
   const issue=github.issues.find(x=>x.number===job.issue);
@@ -355,8 +363,7 @@ function enrichJob(job, github) {
   const pr=github.pulls.filter(x=>x.branch===job.branch).sort((a,b)=>time(b.updatedAt)-time(a.updatedAt))[0];
   if (pr) {
     job.prState=pr.state; job.prNumber=pr.number; job.prUrl=pr.url; job.prUpdatedAt=pr.updatedAt;
-    const review = pr.head && github.reviews?.find(r=>r.number===pr.number && pr.head.startsWith(r.revision));
-    if (review) job.prReviewAt = review.at;
+    Object.assign(job,pullReview(pr,github));
   }
 }
 class GithubReadError extends Error {}
@@ -656,7 +663,8 @@ function snapshot(root, now = Date.now(), reader = new Reader(), github = emptyG
   });
   for (const lane of lanes) for (const job of [lane.current,...lane.next,...lane.queue.groups.flatMap(g=>[g.predecessor,...g.jobs]),...lane.leftovers.map(x=>x.job)].filter(Boolean)) enrichJob(job,github);
   const {reviews, ...summary} = github;
-  const publicGithub = {...summary,sources:Object.fromEntries(Object.entries(github.sources || {}).map(([name,record])=>[name,{...record,stale:!record.lastSuccessfulReadAt || now-time(record.lastSuccessfulReadAt)>record.intervalSeconds*2000}]))};
+  const publicGithub = {...summary,pulls:summary.pulls.map(pr=>({...pr,...pullReview(pr,github)})),
+    sources:Object.fromEntries(Object.entries(github.sources || {}).map(([name,record])=>[name,{...record,stale:!record.lastSuccessfulReadAt || now-time(record.lastSuccessfulReadAt)>record.intervalSeconds*2000}]))};
   if (chains.some(c=>c.missingBat && !['ended','cancelled','paused','superseded'].includes(c.state))) reader.errors.add('Chain script missing');
   const complete = reader.errors.size===0;
   if (complete) reader.lastSuccessfulReadAt = iso(now);

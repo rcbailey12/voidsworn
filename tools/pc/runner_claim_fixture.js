@@ -15,7 +15,9 @@ $call = @{ words = $words; method = $method; endpoint = $endpoint; payload = $pa
 Add-Content -LiteralPath $env:PC_TEST_GH_TRACE -Value ($call | ConvertTo-Json -Depth 12 -Compress)
 if ($env:PC_TEST_GH_FAIL -eq '*' -or $env:PC_TEST_GH_FAIL -eq $method -or $env:PC_TEST_GH_FAIL -eq "$method $endpoint") { Write-Output 'fake gh failure'; exit 55 }
 $db = Get-Content -LiteralPath $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
-if ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
+if ($endpoint -eq 'user' -and $method -eq 'GET') {
+  @{ login = $db.login } | ConvertTo-Json -Compress
+} elseif ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
   $db.issue.labels = if ($db.running) { @(@{ name = 'running' }) } else { @() }
   $db.issue | ConvertTo-Json -Depth 12 -Compress
 } elseif ($endpoint -match '/(pulls|branches|issues)\\?') {
@@ -40,7 +42,7 @@ if ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
   Write-Output ('[[{"id":1,"body":"unrelated"}],' + (ConvertTo-Json -InputObject @($db.comments) -Depth 12 -Compress) + ']')
 } elseif ($endpoint -match '/comments$' -and $method -eq 'POST') {
   $id = 77 + @($db.comments).Count
-  $comment = @{ id = $id; body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
+  $comment = @{ id = $id; user = @{ login = $db.login }; body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
   $db.comments = @($db.comments) + @($comment)
   $comment | ConvertTo-Json -Compress
 } elseif ($endpoint -match '/issues/comments/([0-9]+)$') {
@@ -56,14 +58,17 @@ if ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
       Start-Sleep -Milliseconds 25
     }
   }
-  if ($method -eq 'PATCH') { $comment.body = $payload.body }
+  if ($method -eq 'PATCH') {
+    if ($comment.user.login -ne $db.login) { throw 'Cannot edit a different account''s comment' }
+    $comment.body = $payload.body
+  }
   $comment | ConvertTo-Json -Compress
 } else { throw "Unexpected REST call: $method $endpoint" }
 [IO.File]::WriteAllText($env:PC_TEST_GH_DB, ($db | ConvertTo-Json -Depth 12))
 exit 0
 `);
   return { fake, database(number, sha = '', extra = {}) {
-    return { label: false, running: false, comments: [], pulls: [], comparisons: {}, branches: [{ name: 'main', commit: { sha } }],
+    return { login: 'fixture-runner', label: false, running: false, comments: [], pulls: [], comparisons: {}, branches: [{ name: 'main', commit: { sha } }],
       issue: { number, title: 'Stub runner job', state: 'open', labels: [],
         body: `Owner: codex\nBrief: below\nDeliver to: tools/pc/\nBranch: codex/issue-${number}\nEffort (Codex): high\nDone when: stub finishes\n\n## THIS IS THE JOB NOW\nFinish the current fixture job.\n\n## Earlier run (DONE)\nOLD BRIEF MUST NOT REACH AGENT\n` }, ...extra };
   } };

@@ -612,6 +612,50 @@ function Assert-PlainDirectory($directory) {
     }
   }
 }
+function Recover-Queue($queue) {
+  # The watcher holds its queue lock before calling this. Every running child cmd
+  # inherits the redirected stdout/stderr log, even if its watcher is killed.
+  # An exclusive open of that log proves that no such child still holds it.
+  $root = Get-Item -LiteralPath $queue -Force
+  Assert-PlainDirectory $root
+  if ($root.Name -notin @('queue', 'queue_b')) { throw 'queue recovery requires queue or queue_b' }
+  foreach ($name in @('running', 'failed', 'logs')) {
+    Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $root.FullName $name) -Force)
+  }
+  $jobs = @(Get-ChildItem -LiteralPath (Join-Path $root.FullName 'running') -File -Force -Filter '*.bat' |
+    Where-Object { $_.Extension -eq '.bat' })
+  if (-not $jobs.Count) { return $true }
+  $clear = $true
+  foreach ($job in $jobs) {
+    if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      Write-Host "queue recovery kept $($job.Name): running entry is linked"
+      $clear = $false
+      continue
+    }
+    $logPath = Join-Path $root.FullName "logs/$($job.Name).log"
+    $log = Get-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+    if ($log -and ($log -isnot [IO.FileInfo] -or ($log.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      Write-Host "queue recovery kept $($job.Name): log is not a plain file"
+      $clear = $false
+      continue
+    }
+    try { $logStream = [IO.File]::Open($logPath, 'OpenOrCreate', 'Write', 'None') }
+    catch [IO.IOException] { $clear = $false; continue }
+    try {
+      $target = Join-Path $root.FullName "failed/$($job.Name)"
+      if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath (Join-Path $root.FullName $job.Name))) {
+        $target = Join-Path $root.FullName "failed/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
+      }
+      [IO.File]::Move($job.FullName, $target)
+      $line = "[$([DateTime]::Now.ToString('s'))] interrupted: no live job process; moved running/$($job.Name) to failed/$(Split-Path -Leaf $target)"
+      $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
+      $bytes = $utf8.GetBytes($line + [Environment]::NewLine)
+      $logStream.Write($bytes, 0, $bytes.Length)
+      Write-Host $line
+    } finally { $logStream.Dispose() }
+  }
+  return $clear
+}
 function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
@@ -1302,7 +1346,8 @@ function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
     if (-not $command) { throw 'GitHub CLI gh is missing; install it and run gh auth login before starting PC jobs' }
     if ($command.CommandType -eq 'Application') { $exe = $command.Source }
     if ($script:ghExeLogged -ne $exe) { Log "GitHub CLI: $exe"; $script:ghExeLogged = $exe }
-    $words = @('api','--method',$method,"repos/rcbailey12/voidsworn/$endpoint")
+    $route = if ($endpoint -ceq 'user' -and $method -eq 'GET') { 'user' } else { "repos/rcbailey12/voidsworn/$endpoint" }
+    $words = @('api','--method',$method,$route)
     if ($pages) { $words += @('--paginate','--slurp') }
     if ($null -ne $payload) {
       $file = Join-Path $out 'github_payload.json'
@@ -1322,7 +1367,10 @@ function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Status-Body($s, $label, $code) {
   $g = $s.github
   $branch = $s.branch
-  if ($label -eq 'partial') { $branch += '-partial' }
+  if ($label -eq 'partial') {
+    if ($s.reason -eq 'usage limit') { $label = 'partial: usage limit' }
+    else { $branch += '-partial' }
+  }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
   return @"
@@ -1503,12 +1551,16 @@ function Save-ClaimReceipt($issue, $receipt) {
   if (Test-Path -LiteralPath $path) { [IO.File]::Replace($tmp, $path, [NullString]::Value) }
   else { [IO.File]::Move($tmp, $path) }
 }
-function Test-ClaimComment($comment, $receipt) {
+function Test-RunnerComment($comment, $author, $branch) {
+  $first = ([string]$comment.body -split '\r?\n', 2)[0]
+  return ($author -and $comment.user.login -eq $author -and $first -ceq "<!-- voidsworn-runner-status branch=$branch -->")
+}
+function Test-ClaimComment($comment, $receipt, $author) {
   $lines = [string]$comment.body -split '\r?\n'
-  return ($comment.id -eq $receipt.comment -and $lines[0] -ceq "<!-- voidsworn-runner-status branch=$($receipt.branch) -->" -and
+  return ($comment.id -eq $receipt.comment -and (Test-RunnerComment $comment $author $receipt.branch) -and
     $lines -ccontains "- Run: $($receipt.run)")
 }
-function Find-DeadClaim($issue, $state, $comments) {
+function Find-DeadClaim($issue, $state, $comments, $author) {
   # The caller holds the same exclusive issue lock the runner and its child processes hold for the whole run.
   # A public comment alone is not ownership proof: it must also match this PC's receipt for the same issue and branch.
   $receipt = Read-ClaimReceipt $issue
@@ -1516,12 +1568,13 @@ function Find-DeadClaim($issue, $state, $comments) {
   if ($null -eq $receipt -and $state.prior_claim.issue -eq $issue) { $receipt = $state.prior_claim }
   if ($null -eq $receipt -or $receipt.branch -cne $state.branch -or $receipt.run -cnotmatch '\A[0-9a-f]{32}\z' -or
       $receipt.comment -notmatch '\A[1-9][0-9]*\z') { return $null }
-  $mine = @($comments | Where-Object { Test-ClaimComment $_ $receipt })
+  $mine = @($comments | Where-Object { Test-ClaimComment $_ $receipt $author })
   if ($mine.Count -ne 1 -or @($comments | Where-Object {
-    $_.id -ne $receipt.comment -and $_.body -cmatch '(?m)^Runner status: running\r?$'
+    $_.id -ne $receipt.comment -and $_.user.login -eq $author -and
+      $_.body -cmatch '\A<!-- voidsworn-runner-status branch=[^\r\n]+ -->\r?\nRunner status: running\r?\n'
   }).Count) { return $null }
   $current = Require-Gh 'GET' "issues/comments/$($receipt.comment)"
-  if (-not (Test-ClaimComment $current $receipt)) { return $null }
+  if (-not (Test-ClaimComment $current $receipt $author)) { return $null }
   return $receipt
 }
 function Archive-CodexRecord($folder) {
@@ -1588,7 +1641,8 @@ function End-Announcement($s) {
     $raw = Invoke-Gh 'GET' "issues/comments/$($g.comment)"
     if (-not $ghOK) { return }
     $comment = ConvertFrom-Json $raw
-    if (-not ([string]$comment.body).Contains("- Run: $($s.run)")) { Log 'GitHub finish skipped: status comment belongs to another run'; return }
+    $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
+    if (-not (Test-ClaimComment $comment $receipt $g.author)) { Log 'GitHub finish skipped: status comment belongs to another author or run'; return }
     $label = 'failed'
     if ($s.status -eq 'checked_push') { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
@@ -1604,7 +1658,11 @@ function End-Announcement($s) {
   } catch { Log "WARNING: GitHub final status failed: $($_.Exception.Message)" }
 }
 try {
-  if ($mode -eq 'init') {
+  if ($mode -eq 'queue-recover') {
+    if (Recover-Queue $args[1]) { exit 0 }
+    exit 14
+  }
+  elseif ($mode -eq 'init') {
     $script:out = $args[1]
     if ($args[3] -eq 'archive-codex') { Archive-CodexRecord $out }
     $s = @{ run = [guid]::NewGuid().ToString('N'); branch = $args[2]; status = 'running'; reason = ''; commit = ''; started = [DateTime]::UtcNow.ToString('o'); finished = '' }
@@ -1887,11 +1945,16 @@ try {
       if (-not $launchBranch) { $launchBranch = $s.branch }
       $comments = $null
       $stale = $null
+      $author = ''
+      if ($canClaim) {
+        $author = (Require-Gh 'GET' 'user').login
+        if (-not $author) { throw 'cannot verify the runner GitHub login; no agent started' }
+      }
       if (@($i.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count) {
         # A lock held only for this announce step does not prove the old agent has stopped.
         if ($canClaim -and $holdsRunLock) {
           $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
-          $stale = Find-DeadClaim $issue $s $comments
+          $stale = Find-DeadClaim $issue $s $comments $author
         }
         if (-not $stale) { throw "job refused: issue #$issue already carries running; another run owns the claim; no agent started" }
         # Validate the new assignment before changing the stale claim. Keep every other label intact.
@@ -1917,13 +1980,13 @@ try {
       }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
         started = [DateTime]::UtcNow.ToString('o'); ceiling = $args[5]; resume = $args[6]; comment = 0;
-        start_commit = $head; claimed = $false; marker = "<!-- voidsworn-runner-status branch=$($s.branch) -->" }
+        start_commit = $head; claimed = $false; author = $author; marker = "<!-- voidsworn-runner-status branch=$($s.branch) -->" }
       $s | Add-Member -NotePropertyName github -NotePropertyValue $g -Force
       Save-State $s
       if ($stale) {
         # Re-read under the lock after validation. A comment replaced by another run is not ours to clear.
         $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
-        $checked = Find-DeadClaim $issue $s $comments
+        $checked = Find-DeadClaim $issue $s $comments $author
         if (-not $checked -or $checked.run -cne $stale.run -or $checked.comment -ne $stale.comment) {
           throw 'job refused: stale claim changed during validation; no agent started'
         }
@@ -1938,7 +2001,7 @@ try {
       $g.claimed = $true
       # Reuse this branch's comment on retries instead of adding a new comment every run.
       try {
-        foreach ($comment in $comments) { if (([string]$comment.body).StartsWith($g.marker)) { $g.comment = $comment.id } }
+        foreach ($comment in $comments) { if (Test-RunnerComment $comment $author $s.branch) { $g.comment = $comment.id } }
         $payload = @{ body = (Status-Body $s 'running' '') }
         if ($g.comment) { $null = Require-Gh 'PATCH' "issues/comments/$($g.comment)" $payload }
         else { $reply = Require-Gh 'POST' "issues/$issue/comments" $payload; $g.comment = $reply.id }
@@ -1946,8 +2009,9 @@ try {
         if ($holdsRunLock) { Save-ClaimReceipt $issue @{ run = $s.run; branch = $s.branch; comment = $g.comment } }
         $claimedIssue = Require-Gh 'GET' "issues/$issue"
         $claimedComment = Require-Gh 'GET' "issues/comments/$($g.comment)"
+        $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
         if (-not @($claimedIssue.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count -or
-          -not ([string]$claimedComment.body).StartsWith($g.marker) -or -not ([string]$claimedComment.body).Contains("- Run: $($s.run)")) {
+          -not (Test-ClaimComment $claimedComment $receipt $author)) {
           throw 'claim did not land: running label and owned status comment must read back; no agent started'
         }
         Save-State $s
@@ -2432,7 +2496,14 @@ try {
       }
       else { $status = 'unverified'; $reason = 'dry/test push or checks did not pass; chain stays stopped' }
     }
-    elseif ($partial) { $status = 'partial'; $reason = $partial }
+    elseif ($partial) {
+      $status = 'partial'; $reason = $partial
+      if ($code -eq '9' -and $partial -eq 'usage limit' -and $push -eq 'real') {
+        $commit = Read (Join-Path $out 'run_commit.txt')
+        $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
+        if ($commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) { $confirmedPush = $confirmed }
+      }
+    }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
     Log "runner status: $status ($reason)"
     State $status $reason $confirmedPush

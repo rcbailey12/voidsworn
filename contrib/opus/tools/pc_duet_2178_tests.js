@@ -64,17 +64,19 @@ async function withWatchers(name, laneB, fixture) {
   fs.mkdirSync(queue);
   fs.mkdirSync(path.join(dir, laneB ? 'build_b' : 'build'));
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
+  copy(dir, 'runner_common.ps1');
   const offset = children.length;
   try { await fixture(dir, queue, () => start(watcher, dir)); }
   finally {
     for (const child of children.slice(offset)) {
-      if (child.exitCode === null) child.kill();
+      if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
     }
   }
 }
 
 const failures = [];
 async function test(name, fixture) {
+  if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
@@ -125,6 +127,37 @@ async function main() {
     assert.match(detail(cmdRun(driver)), /\[3600\]/);
     assert.match(detail(cmdRun(driver, { env: { ...env, PC_GPU_WAIT_SECONDS: '17' } })), /\[17\]/);
   });
+  if (!base) await test('R466 startup moves dead entries without deleting a prior failed copy or touching a live child', async () => {
+    for (const laneB of [false,true]) await withWatchers('recover ' + laneB,laneB,async (dir,queue,launch) => {
+      for (const name of ['running','failed','logs']) fs.mkdirSync(path.join(queue,name));
+      const prior=path.join(queue,'failed/held.bat'), held=path.join(queue,'running/held.bat');
+      const log=path.join(queue,'logs/held.bat.log'), release=path.join(dir,'release'), ready=path.join(dir,'ready');
+      bat(prior,'@exit /b 9\n');
+      bat(held,'@echo off\n> "'+ready+'" echo child started\n'+
+        'powershell -NoProfile -Command "$until=(Get-Date).AddSeconds(90); while ((Get-Date) -lt $until -and -not [IO.File]::Exists(\''+release+'\')) { Start-Sleep -Milliseconds 100 }"\nexit /b 1\n');
+      const driver=path.join(dir,'orphan.bat');
+      bat(driver,'@echo off\n"%ComSpec%" /d /c call "'+held+'" >> "'+log+'" 2>&1\n');
+      const orphan=start(driver,dir);
+      try {
+        await until(()=>fs.existsSync(ready) && fs.existsSync(log),'fixture child did not inherit log',40000);
+        bat(path.join(queue,'running/dead.bat'),'@exit /b 2\n');
+        bat(path.join(queue,'next.bat'),'@exit /b 0\n');
+        launch();
+        await until(()=>{
+          try { return read(path.join(queue,'logs/dead.bat.log')).includes('interrupted: no live job process'); }
+          catch (error) { if (['ENOENT','EBUSY','EPERM'].includes(error.code)) return false; throw error; }
+        },'dead entry not logged',40000);
+        assert(fs.existsSync(path.join(queue,'failed/dead.bat')),'dead entry not moved');
+        assert(fs.existsSync(held),'live job was moved');
+        assert(fs.existsSync(path.join(queue,'next.bat')),'a new job started alongside the old live child');
+      } finally { write(release,'go'); }
+      await until(()=>orphan.stopped,'fixture child did not exit',40000);
+      await until(()=>fs.existsSync(path.join(queue,'done/next.bat')),'queue did not continue after recovery',40000);
+      assert.equal(read(prior),'@exit /b 9');
+      assert(!fs.existsSync(held));
+      assert.match(read(log),/moved running\/held\.bat to failed\/held\.interrupted-[a-f0-9]+\.bat/);
+    });
+  });
   await test('F5 Startup uses the root watchers once and retires only old Startup entries', () => {
     const dir = dirs('autostart'), appdata = path.join(dir, 'appdata');
     const startup = path.join(appdata, 'Microsoft/Windows/Start Menu/Programs/Startup');
@@ -173,7 +206,7 @@ async function main() {
     fs.mkdirSync(path.dirname(list), { recursive: true });
     const filter = source('codex_issue.bat').split('\n').find(line => line.includes('board\\queued.txt'));
     const script = path.join(dir, 'usage-limit.bat');
-    bat(script, '@echo off\nset "N=17"\n' + filter + '\nexit /b %ERRORLEVEL%\n');
+    bat(script, '@echo off\nset "N=17"\nset "PUSHMODE=real"\nset "PC_RUNNER_TEST=0"\n' + filter + '\nexit /b %ERRORLEVEL%\n');
     for (const [before, after] of [['789', '789'], ['17', ''], ['17\r\n27\r\n17\r\n5', '27\r\n5']]) {
       write(list, before);
       const hit = cmdRun(script, { env: { ...env, USERPROFILE: profile } });
@@ -336,7 +369,7 @@ async function main() {
   });
 }
 main().catch(e => { failures.push('fixture'); console.error(e); }).finally(async () => {
-  for (const child of children) if (child.exitCode === null) child.kill();
+  for (const child of children) if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
   await delay(150);
   // Only remove the fresh fixture root, never the PC's real queue or job history.
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 });

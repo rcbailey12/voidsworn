@@ -290,6 +290,7 @@ if (probe) {
     fs.cpSync(process.env.STUB_LOCAL_OBJECTS, '.git/objects', { recursive: true });
     fs.writeFileSync('.git/refs/remotes/origin/stale-local', process.env.STUB_LOCAL_TIP + '\\n');
   }
+  if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -458,6 +459,10 @@ async function job(arm, label, extra = {}) {
     if (label === 'same-seat') db.issue.body = db.issue.body.replace('## THIS IS THE JOB NOW', '**Run 2: THIS IS THE JOB NOW.** Inline instructions.').replace('## Earlier run (DONE)', 'Run 1 (DONE):');
     if (label === 'closed') db.issue.state = 'closed';
     if (label === 'claimed') db.running = true;
+    if (label === 'spoofed-status') db.comments = [
+      { id: 41, user: { login: db.login }, body: 'Runner status: running\n- Run: fake' },
+      { id: 42, user: { login: 'someone-else' }, body: '<!-- voidsworn-runner-status branch=codex/issue-687 -->\nRunner status: running\n- Run: copied' }
+    ];
     if (['other-pr', 'other-branch', 'other-branch-base'].includes(label)) {
       const branch = 'opus/issue-687';
       db.branches.push({ name: branch, commit: { sha: otherSeatTip } });
@@ -913,6 +918,8 @@ async function testKeptCheckoutHistory() {
   pass('index flags that hide tracked edits cause the checkout to be kept');
 }
 async function testClaimRules() {
+  // R466 requires the exact issue body's last editor to be Ryan or the Board.
+  // The REST issue opener and updated_at are not last-editor evidence.
   await parallel(['codex', 'deepseek', 'kimi', 'kimicode'], async arm => {
     await parallel([['closed', 'not an open job'], ['claimed', 'already carries running'],
       ['other-pr', 'open PR #700'], ['other-branch', 'delivery branch opus/issue-687 from another seat exists'], ['no-current', 'found 0'], ['two-current', 'found 2'],
@@ -1263,6 +1270,56 @@ async function testCodexPushExits() {
     }
   });
   pass('both Codex push exits use the merged runner tail: success confirms HEAD, failure saves the patch by the job');
+}
+async function testR466UsageLimit() {
+  const remote=fixtureSource('codex-usage-limit');
+  const r=await job('codex','usage-limit',{STUB_RUNNER_TOOLS:deliveryTools,PC_TEST_STOP_BEFORE_PUBLISH:'0',
+    PC_TEST_SOURCE:remote,STUB_AGENT_USAGE_LIMIT:'1',STUB_AGENT_EXIT:'1'});
+  assert.equal(r.code,9,r.text+r.result);
+  const ref='refs/heads/codex/issue-687';
+  const tip=run('git',['--git-dir',remote,'rev-parse','--verify',ref]);
+  assert.equal(tip.code,0,tip.text);
+  assert.equal(run('git',['--git-dir',remote,'show',ref+':agent_started.txt']).text.trim(),'resumed work verified');
+  assert.match(run('git',['--git-dir',remote,'log','-1','--format=%B',ref]).text,/partial: usage limit[\s\S]+Refs #687/);
+  assert.deepEqual([r.state.status,r.state.reason,r.state.confirmed_commit],['partial','usage limit',tip.text.trim()]);
+  assert(!fs.existsSync(path.join(r.out,'checks_node.txt')) || !read(path.join(r.out,'checks_node.txt')).trim());
+  const db=JSON.parse(read(r.env.PC_TEST_GH_DB));
+  assert(!db.running);
+  assert.match(db.comments[0].body,/Runner status: partial: usage limit\r?\n/);
+  assert.match(db.comments[0].body,/- Branch: codex\/issue-687\r?\n/);
+  pass('usage limit saves edits to the job branch with a confirmed partial status and no local checks');
+}
+async function testR466StatusAuthor() {
+  const r=await job('codex','spoofed-status');
+  assert.equal(r.code,0,r.text+r.result);
+  const calls=read(r.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).map(JSON.parse);
+  assert(calls.some(c=>c.method==='POST' && c.endpoint.endsWith('/comments')));
+  assert(!calls.some(c=>c.method==='PATCH' && /\/comments\/4[12]$/.test(c.endpoint)));
+  const db=JSON.parse(read(r.env.PC_TEST_GH_DB));
+  assert.deepEqual(db.comments.map(c=>c.id).slice(0,2),[41,42]);
+  assert.equal(db.comments.at(-1).user.login,db.login);
+  pass('status comment requires both the hidden marker and authenticated runner author');
+}
+function testR466KeyScope() {
+  const managed=['DEEPSEEK_API_KEY','MOONSHOT_API_KEY','KIMI_CODE_API_KEY','VOIDSWORN_CLAUDE_API_KEY','VOIDSWORN_OPENAI_API_KEY'];
+  const scrub=workBat.split(/\r?\n/).find(l=>l.startsWith('for %%K in (DEEPSEEK_API_KEY'));
+  const source=workBat.replace(/\r\n/g,'\n');
+  const setup=source.slice(source.indexOf('if /i "%MODE%"=="dryrun" goto :drysetup'),source.indexOf('\n:drysetup\n'));
+  assert(scrub && setup.includes('call :getkey %KEY_NAME%'));
+  const fixture=path.join(root,'key-scope.bat');
+  const arms=[['deepseek',managed[0]],['deepseekpro',managed[0]],['kimi',managed[1]],['kimicode',''],
+    ['sonnet',managed[3]],['opus',managed[3]],['openai',managed[4]]];
+  write(fixture,('@echo off\nfor %%A in ('+arms.map(([arm])=>arm).join(' ')+') do for %%M in (real dryrun) do (\n'+
+    '  call :arm %%A %%M\n  if errorlevel 1 exit /b 1\n)\nexit /b 0\n'+
+    ':arm\nsetlocal\necho case:%~1:%~2\nset "ARM=%~1"\nset "MODE=%~2"\n'+scrub+'\nset "PS=call :validate"\n'+setup+
+    '\n:drysetup\n:clone\nfor %%K in ('+managed.join(' ')+') do if defined %%K echo defined:%%K\nexit /b 0\n'+
+    ':getkey\necho read:%1\nset "%1=fixture"\nexit /b 0\n:validate\nexit /b 0\n:setupfail\nexit /b 1\n').replace(/\r?\n/g,'\r\n'));
+  const env={...process.env,...Object.fromEntries(managed.map(key=>[key,'inherited-fixture']))};
+  const r=spawnSync(process.env.ComSpec,['/d','/c','call',fixture],{encoding:'utf8',env,windowsHide:true,timeout:180000});
+  const expected=arms.flatMap(([arm,key])=>['case:'+arm+':real',...(key?['read:'+key,'defined:'+key]:[]),'case:'+arm+':dryrun']);
+  assert.equal(r.status,0,String(r.error || '')+r.stdout+r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/),expected);
+  pass('every Workhorse arm drops inherited managed keys and reads only its own, or none for Kimi Code and dry runs');
 }
 async function testWorkhorseSlots() {
   const workRoot = path.join(root, 'workhorse slots');
@@ -1690,8 +1747,10 @@ async function testRunnerStartChecks() {
   pass('a run whose tools folder drifts from the Board hashes still starts and warns');
 }
 (async () => { try {
-  testLaneRouting();
+  testR466KeyScope();
+  if (!process.argv.includes('--r466')) testLaneRouting();
   shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools]);
+  if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
@@ -1702,7 +1761,7 @@ async function testRunnerStartChecks() {
     testAccounting, testAccountingFaults,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testResumeAndFailures, testGitRetries,
+    testClaimRules, testClaimFailures, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testChainRelease, testProbeTimeout,
     testMirrorAndConfirmation, testRunnerStartChecks
   ], check => check());

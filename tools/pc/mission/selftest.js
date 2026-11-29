@@ -9,6 +9,13 @@ const {Budget}=require('./budget');
 const NOW=new Date(2026,10,16,16,30).getTime(),iso=n=>new Date(n).toISOString();
 const lane=(s,id)=>s.lanes.find(l=>l.id===id);
 const RUN='0123456789abcdef0123456789abcdef',OLD='0123456789abcdef1111111111111111';
+const checkout=path.resolve(__dirname,'../../..'), pictureFixtures=new Map();
+function pictureFixture(name) {
+  const file=path.join(checkout,name);
+  if (!pictureFixtures.has(name)) pictureFixtures.set(name,fs.existsSync(file) ? fs.readFileSync(file) :
+    require('node:child_process').execFileSync('git',['show',':'+name],{cwd:checkout}));
+  return pictureFixtures.get(name);
+}
 function write(file,text,at=NOW-60000){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);fs.utimesSync(file,new Date(at),new Date(at));}
 function copyFixture(root,source=path.join(__dirname,'fixtures/lanes')){
   for(const d of fs.readdirSync(source,{withFileTypes:true})){
@@ -44,7 +51,7 @@ function chainHistoryFixture(root, now) {
 }
 function makeCases(base) {
   const deck = require('./fixtures/deck.json');
-  const now = Date.parse(deck.now), minute = 60000, repo = path.resolve(__dirname,'../../..');
+  const now = Date.parse(deck.now), minute = 60000;
   const nowText = timestamp => new Date(timestamp).toTimeString().slice(0,8);
   const raw = require('./fixtures/github.json');
   const flight = require('./fixtures/flight_plan.json');
@@ -71,10 +78,10 @@ function makeCases(base) {
       put(prefix+'log.txt','agent running',last);
     }
     function fixturePicture(folder,key) {
-      const {file,issue,decisionOption} = deck.pictures[key], original = path.join(repo,file);
+      const {file,issue,decisionOption} = deck.pictures[key];
       const destination = folder+'/repo/'+file;
-      const stamp = JSON.parse(fs.readFileSync(original+'.provenance.json','utf8'));
-      put(destination,fs.readFileSync(original));
+      const stamp = JSON.parse(pictureFixture(file+'.provenance.json'));
+      put(destination,pictureFixture(file));
       put(destination+'.provenance.json',JSON.stringify({...stamp,issue,decisionOption,
         ...(key==='hero' ? {date:iso(now-4*minute),run:RUN} : {})}));
     }
@@ -158,7 +165,7 @@ function makeCases(base) {
     if (name==='pr-merged') pr.merged_at = iso(now-2*minute);
     const comments = [...raw.comments];
     if (name==='review') comments.push({id:999,issue_url:'https://api.github.com/repos/rcbailey12/voidsworn/issues/1008',
-      body:'Artoo (technical review): read commit bbbbbbbbbbbb.',updated_at:iso(now-minute)});
+      user:{login:'rcbailey12'},body:'Artoo (technical review): read commit bbbbbbbbbbbb.\n<!-- voidsworn-artoo-review -->',updated_at:iso(now-minute)});
     const github = p.githubData(issues,[...raw.pulls,pr,fixturePull(1005,'work/issue-1005-openai')],comments,p.emptyGithub(),now);
     for (const source of sourceNames) {
       const incomplete = name==='github-'+source || name==='question-partial' && source==='questions';
@@ -607,6 +614,25 @@ async function budgetTests(check){
     const g=p.githubData([], [pr(1027,'work/issue-1006-openai',NOW-60000),pr(1028,'work/issue-1006-deepseek',NOW)],[],p.emptyGithub(),NOW);
     assert.equal(g.crew.openai.number,1027);assert.equal(g.crew.openai.action,'PR activity recorded');assert.equal(g.reviews.length,0);
   });
+  check('Neon and named Muse PRs attach only an authenticated Artoo review to the matching head',()=>{
+    const source=require('./fixtures/github.json').pulls[0];
+    const pr=(number,ref,head)=>({...source,number,head:{...source.head,ref,sha:head.repeat(40)}});
+    const review=(id,number,head,login='rcbailey12',marker='\n<!-- voidsworn-artoo-review -->')=>({
+      id,issue_url:'https://api.github.com/repos/rcbailey12/voidsworn/issues/'+number,user:{login},
+      body:'Artoo (technical review): read commit '+head.repeat(12)+'.'+marker,updated_at:iso(NOW)
+    });
+    const pulls=[pr(1100,'neon/issue-1003','a'),pr(1101,'muse/look-pass-726','b'),pr(1102,'muse/wip-look-pass','a'),pr(1103,'muse/a/b','a')];
+    const comments=[review(201,1100,'a'),review(202,1101,'b','outsider'),review(203,1101,'b','rcbailey12',''),review(204,1101,'a')];
+    let g=p.githubData([],pulls,comments,p.emptyGithub(),NOW);
+    const snapshot=()=>p.snapshot(path.join(os.tmpdir(),'mission-no-such-source'),NOW,new p.Reader(),g).github.pulls;
+    assert.deepEqual(snapshot().map(x=>[x.number,x.reviewedCommit,x.prReviewAt]),[
+      [1100,'a'.repeat(40),iso(NOW)],[1101,undefined,undefined]
+    ]);
+    g=p.githubData([],[],[review(205,1101,'b')],g,NOW+1);
+    assert.equal(snapshot().find(x=>x.number===1101).reviewedCommit,'b'.repeat(40));
+    g=p.githubData([],[pr(1100,'neon/issue-1003','c')],[],g,NOW+2);
+    assert.equal(snapshot().find(x=>x.number===1100).prReviewAt,undefined);
+  });
 }
 async function paginationTests(check){
   const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/github.json'),'utf8'));
@@ -687,12 +713,12 @@ async function httpTests(check,base){
   const root = path.join(base,'http-pictures');
   const repo = path.join(root,'board/repo');
   const out = path.join(base,'served');
-  const source = path.resolve(__dirname,'../../../docs/ship_pipeline/build_sheets/hegemony_IM5/ion_installed_cam170.jpg');
-  const jpeg = fs.readFileSync(source);
+  const source = 'docs/ship_pipeline/build_sheets/hegemony_IM5/ion_installed_cam170.jpg';
+  const jpeg = pictureFixture(source);
   const indexed = path.join(repo,'docs/shots/review.jpg');
   const stamp = path.join(indexed+'.provenance.json');
   const unindexed = path.join(repo,'docs/private.jpg');
-  const {source_commit,stage,date} = JSON.parse(fs.readFileSync(source+'.provenance.json','utf8'));
+  const {source_commit,stage,date} = JSON.parse(pictureFixture(source+'.provenance.json'));
   const makeStamp = bytes => JSON.stringify({source_commit,stage,date,image_sha256:createHash('sha256').update(bytes).digest('hex')});
   const stampBody = makeStamp(jpeg);
   function put(file, bytes = jpeg, sidecar = makeStamp(bytes)) { write(file,bytes); if (sidecar) write(file+'.provenance.json',sidecar); }
