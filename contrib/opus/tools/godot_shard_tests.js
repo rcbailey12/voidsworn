@@ -160,7 +160,8 @@ const repeat = plan('1/' + wfCount, { GODOT_CHECKS_BUDGET: '1' });
 assert.equal(repeat.status, 0, repeat.out);
 assert.match(repeat.out, new RegExp('budget raised to ' + Math.min(1080, Math.ceil(est[0] * 1.15)) + ' s'));
 assert.deepEqual(planRows(repeat.stdout), planRows(first.stdout));
-const rolled = plan('1/1', { GODOT_CHECKS_BUDGET: '600' });
+const rolledBudget = String(Math.max(1, Math.min(600, total - 1)));
+const rolled = plan('1/1', { GODOT_CHECKS_BUDGET: rolledBudget });
 assert.equal(rolled.status, 0, rolled.out);
 assert.match(rolled.out, new RegExp('budget raised to ' + Math.min(1080, Math.ceil(total * 1.15)) + ' s'));
 
@@ -358,6 +359,7 @@ esac
 case "$APPDATA" in "$PROOF_ENGINE_TEMP"/voidsworn-onboarding-*/profile) ;; *) exit 2 ;; esac
 printf 'profile proof\\n' > "$APPDATA/proof.txt" || exit 2
 ${gateScript}
+echo 'CI_CHECK_SKIPPED: no real fixture was available'
 if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
 `, { mode: 0o755 });
   const sentinel = path.join(shared, 'unrelated.txt');
@@ -367,7 +369,8 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
     GODOT_CHECKS_TIMES: '', GODOT_CHECKS_BUDGET: '60', GODOT: shellPath(stub), PROOF_ENGINE_TEMP: shellPath(engineTemp),
   });
   assert.equal(pass.status, 0, pass.out);
-  assert.match(pass.out, /^PASS: every listed headless Godot check passed\./m);
+  assert.match(pass.out, /: SKIPPED \(\d+ s\): no real fixture was available/);
+  assert.match(pass.out, /^PASS: 0 headless Godot checks passed; 1 skipped\./m);
   assert.equal(fail.status, 1, fail.out);
   assert.match(fail.out, /^FAIL: 1 Godot check\(s\) failed\./m);
   const kept = scratchRoot(fail, 'scratch kept');

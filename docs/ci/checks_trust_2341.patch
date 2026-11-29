@@ -1,0 +1,361 @@
+--- a/.github/workflows/main_checks.yml
++++ b/.github/workflows/main_checks.yml
+@@ -9,6 +9,7 @@
+       - 'contrib/opus/FINDINGS.md'
+ permissions:
+   contents: read
++  pull-requests: read
+ concurrency:
+   group: main-checks
+   cancel-in-progress: true
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -8,7 +8,7 @@
+ # all the checks twice. A push made with a person's token (the PC, Muse, a Claude thread) starts this workflow once.
+ # A branch with any other name gets no automatic run: open its pull request by hand and start the checks by hand
+ # (Actions tab, "checks", "Run workflow", pick the branch; or: gh workflow run checks.yml --ref <branch>).
+-# Each job merges main into its checkout first, so it tests what would land, as the old pull_request runs did.
++# The changes job pins main once. Each later job merges exactly that commit before checking what would land.
+ name: checks
+ on:
+   push:
+@@ -40,6 +40,7 @@
+ # Read-only token: no step here writes to the repo, issues or pull requests (issue 1488, audit GH-06).
+ permissions:
+   contents: read
++  pull-requests: read
+ concurrency:
+   group: checks-${{ github.ref }}-${{ github.event_name }}   # issue 1507: a by-hand run no longer cancels the push run
+   cancel-in-progress: true
+@@ -54,6 +55,8 @@
+     timeout-minutes: 5
+     outputs:
+       godot: ${{ steps.classify.outputs.godot }}
++      main_sha: ${{ steps.classify.outputs.main_sha }}
++      pr_head: ${{ steps.classify.outputs.pr_head }}
+     steps:
+       - uses: actions/checkout@v4
+         with:
+@@ -66,32 +69,55 @@
+         env:
+           EVENT: ${{ github.event_name }}
+           BASE: ${{ inputs.base }}
++          GH_TOKEN: ${{ github.token }}
+         run: |
+           node tools/ci/docs_only.js --self-test
+           say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+           godot() { echo "godot=$1" >> "$GITHUB_OUTPUT"; }
+-          # A reusable run on main tests the pushed tree itself, even if main has moved since.
+-          if [ -z "$BASE" ] && { [ "$EVENT" = workflow_dispatch ] || [ "$GITHUB_REF" = refs/heads/main ]; }; then
+-            full_run=true
+-          else
+-            full_run=false
+-          fi
+-          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$full_run" = true ]; then
+-            say "Running on main: every check runs."; godot true; exit 0
++          output() { echo "$1" >> "$GITHUB_OUTPUT"; }
++          pin_main() { output "main_sha=$pin"; say "Pinned main $pin"; }
++          # The reusable workflow on main checks the pushed tree even when main has moved by the time this job starts.
++          if [ "$GITHUB_REF" = refs/heads/main ]; then
++            pin=$GITHUB_SHA
++            pin_main
++            output pr_head=false
++            say "Running on main: every check runs."
++            godot true
++            exit 0
+           fi
+           deepen=""
+           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen="--unshallow"; fi
+           git fetch -q --no-tags --filter=blob:none $deepen origin "+refs/heads/main:refs/remotes/origin/main"
++          pin=$(git rev-parse --verify refs/remotes/origin/main)
++          pin_main
+           # Check the actual merge direction before paying for any of the large checkouts.
+-          if ! git merge-tree --write-tree HEAD origin/main > "$RUNNER_TEMP/merge-tree.txt" 2>&1; then
++          if ! git merge-tree --write-tree HEAD "$pin" > "$RUNNER_TEMP/merge-tree.txt" 2>&1; then
+             cat "$RUNNER_TEMP/merge-tree.txt"
+-            say "This branch cannot merge with main. Merge main, fix the conflicts, and push again."
++            say "This branch cannot merge with pinned main. Merge main, fix the conflicts, and push again."
+             exit 1
+           fi
+-          if [ "$full_run" = true ]; then
+-            say "Started by hand with no base: every check runs."; godot true; exit 0
+-          fi
+-          base=origin/main
++          read -r merged_tree < "$RUNNER_TEMP/merge-tree.txt"
++          git diff --name-only --no-renames -z "$pin" "$merged_tree" > "$RUNNER_TEMP/merged-changes.z"
++          pulls="$RUNNER_TEMP/pulls.json"
++          verdict="$RUNNER_TEMP/pr-verdict.txt"
++          empty_paths="$RUNNER_TEMP/empty-paths.z"
++          : > "$empty_paths"
++          assess_pr() { node tools/ci/pr_checks.js "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$pulls" "$1" > "$verdict"; }
++          # auto_pr.yml opens a first-push PR in parallel. Wait briefly for its exact head, not for any PR on the branch.
++          attempts=1; [ "$EVENT" != push ] || attempts=12
++          for ((i = 1; i <= attempts; i++)); do
++            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
++              -f state=open -f base=main -f "head=${GITHUB_REPOSITORY_OWNER}:$GITHUB_REF_NAME" > "$pulls"
++            assess_pr "$empty_paths"
++            if grep -qx 'pr_head=true' "$verdict" || [ "$i" = "$attempts" ]; then break; fi
++            sleep 5
++          done
++          assess_pr "$RUNNER_TEMP/merged-changes.z"
++          cat "$verdict" >> "$GITHUB_OUTPUT"
++          if [ "$EVENT" = workflow_dispatch ] && [ -z "$BASE" ]; then
++            say "Started by hand with no base: every eligible check runs."; godot true; exit 0
++          fi
++          base=$pin
+           if [ -n "$BASE" ] && [ "$BASE" != main ]; then
+             if git fetch -q --no-tags --filter=blob:none origin "$BASE"; then
+               base=FETCH_HEAD
+@@ -118,7 +144,7 @@
+   standing-checks:
+     name: Standing checks (rules, text, saves)
+     needs: changes
+-    if: ${{ !github.event.deleted }}
++    if: ${{ !github.event.deleted && needs.changes.result == 'success' }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 20
+     steps:
+@@ -142,6 +168,8 @@
+       - name: Fleet page current on the branch
+         run: node contrib/opus/tools/fleet_list.js --check-page
+       - uses: ./.github/actions/merge-main
++        with:
++          main-sha: ${{ needs.changes.outputs.main_sha }}
+       - name: Fleet page current after merging main
+         run: node contrib/opus/tools/fleet_list.js --check-page
+       - uses: actions/setup-python@v5
+@@ -150,7 +178,9 @@
+       - name: Picture provenance and detail check self-test dependencies
+         run: python -m pip install Pillow numpy
+       - name: No em dashes in changed text files (house rule)
+-        run: node contrib/opus/tools/check_em_dashes.js
++        env:
++          PIN: ${{ needs.changes.outputs.main_sha }}
++        run: node contrib/opus/tools/check_em_dashes.js "$PIN...HEAD"
+       - name: Run all standing checks
+         run: node contrib/opus/tools/run_all_checks.js --jobs 4   # issue 1489: four rows at once, same table
+   godot-parity:
+@@ -171,22 +201,27 @@
+             !/docs/shots/
+             !/contrib/muse/
+       - uses: ./.github/actions/merge-main
++        with:
++          main-sha: ${{ needs.changes.outputs.main_sha }}
+       - uses: actions/setup-node@v4
+         with:
+           node-version: 22
+       - name: Get Godot 4.7.2 (headless, from main's cache)
+         id: godot
+         uses: ./.github/actions/setup-godot
+-      # The Godot checks below each run even when an earlier one fails, so one red run shows every failure.
++      # If battle parity fails, keep its evidence but skip the expensive campaign comparison.
+       # Each script prints PASS or FAIL and exits 1 on any FAIL, which fails this job and the PR (issue #264).
+       # Issue 1654 (R405, Ryan Nov 22 2026): the browser rules twin is retired. Godot is the only rules source; every battle,
+       # seeded campaign run and Nemesis scenario is compared byte for byte with the reviewed saved Godot results in the repo.
+       - name: Rules, every battle against the saved Godot results
++        id: parity
+         if: ${{ !cancelled() && steps.godot.outcome == 'success' }}
+         run: sh godot/rules/test/run_parity.sh
+       - name: Saved results this branch changes compared with main
+         if: ${{ !cancelled() }}
+-        run: node godot/rules/test/saved/diff_vs_main.js origin/main "$RUNNER_TEMP/saved_changes_vs_main.txt"
++        env:
++          PIN: ${{ needs.changes.outputs.main_sha }}
++        run: node godot/rules/test/saved/diff_vs_main.js "$PIN" "$RUNNER_TEMP/saved_changes_vs_main.txt"
+       - name: Keep changed-battles evidence
+         if: ${{ !cancelled() }}
+         uses: actions/upload-artifact@v4
+@@ -199,7 +234,7 @@
+             ${{ runner.temp }}/voidsworn-parity-*/summary.json
+             ${{ runner.temp }}/saved_changes_vs_main.txt
+       - name: Campaign, 30 seeded runs and the Nemesis scenarios against the saved Godot results
+-        if: ${{ !cancelled() && steps.godot.outcome == 'success' }}
++        if: ${{ !cancelled() && steps.parity.outcome == 'success' }}
+         run: sh godot/campaign/test/run_campaign_checks.sh 1 30
+       - name: Tree hand-off (campaign picks reach the battle)
+         if: ${{ !cancelled() && steps.godot.outcome == 'success' }}
+@@ -209,7 +244,7 @@
+   rules-safety:
+     name: Rules safety net (Godot only)
+     needs: changes
+-    if: needs.changes.outputs.godot == 'true'
++    if: ${{ needs.changes.outputs.godot == 'true' && (github.ref == 'refs/heads/main' || needs.changes.outputs.pr_head == 'true') }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 25
+     steps:
+@@ -224,6 +259,8 @@
+             !/docs/shots/
+             !/contrib/muse/
+       - uses: ./.github/actions/merge-main
++        with:
++          main-sha: ${{ needs.changes.outputs.main_sha }}
+       - uses: actions/setup-node@v4
+         with:
+           node-version: 22
+@@ -241,7 +278,7 @@
+   # issue 1430) and the bot battle 360 s (shard 1 only), 23 minutes in all (the A16 seam has its own job, issue 1174)
+   # before setup and the Godot download, so a shard can still be cut off (shown as "cancelled") by the 25 minute limit
+   # when every step runs to its cap, as on the broken test commit 138ff38; the load gate makes that rare (audit 706, 9c).
+-  # Four shards in parallel (issues 1430, 1957): run_checks.sh gives every headless check to exactly one shard, balanced by
++  # Five shards in parallel (issues 1430, 1957, 2341): run_checks.sh gives every headless check to exactly one shard, balanced by
+   # godot/tools/ci/godot_check_times.txt; shard 1 also proves the list is whole and plays the bot battle. "All checks"
+   # reads the five shards as one result (needs.godot-game fails if any shard fails). 921 s in one job on Nov 22 2026.
+   godot-game:
+@@ -253,7 +290,7 @@
+     strategy:
+       fail-fast: false
+       matrix:
+-        shard: [1, 2, 3, 4, 5]   # 390 s each by the recorded times (4 shards: 487 s of the 600 s budget, Nov 25)
++        shard: [1, 2, 3, 4, 5]   # planned from godot/tools/ci/godot_check_times.txt
+     env:
+       XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for every Godot run here; never a real profile
+     steps:
+@@ -268,6 +305,8 @@
+             !/docs/shots/
+             !/contrib/muse/
+       - uses: ./.github/actions/merge-main
++        with:
++          main-sha: ${{ needs.changes.outputs.main_sha }}
+       - uses: actions/setup-node@v4
+         with:
+           node-version: 22
+@@ -289,16 +328,16 @@
+             echo 'The Godot checks after this step were not run: a file above does not load. Repair it first.' | tee -a "$GITHUB_STEP_SUMMARY"
+             exit 1
+           fi
+-      # The game's fonts, crests, world and effect textures and rock models, imported as the editor would, so the checks
++      # The game's assets, including audio, music and painted portraits, imported as the editor would, so the checks
+       # below draw with them. From main's cache, re-importing only what changed (issue 1495); fails on a real import error,
+       # and the checks below still run. Details in .github/actions/godot-import/action.yml.
+-      - name: Import the game's fonts and textures (headless, from main's cache)
++      - name: Import the game's assets (headless, from main's cache)
+         id: import
+         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+         uses: ./.github/actions/godot-import
+       # (b) this shard's headless checks named in godot/tools/ci/godot_checks.txt (shard 1 also proves the list names every
+-      # test script). Each shard has a 600 s budget (about 405 s each planned on Nov 24 2026, issue 1957; shard 2 of 3 had reached 590 s); a check the budget never reached
+-      # counts as failed.
++      # test script). Each shard has a 600 s budget. The timing table holds current measured weights, and a check
++      # the budget never reached counts as failed.
+       - name: Headless Godot checks from the list (shard ${{ matrix.shard }} of 5)
+         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+         env:
+@@ -346,6 +385,8 @@
+             tools
+             godot
+       - uses: ./.github/actions/merge-main
++        with:
++          main-sha: ${{ needs.changes.outputs.main_sha }}
+       - name: Is the A16 fixture record fresh? (sheet_fixture_hash.py --check)
+         id: record
+         timeout-minutes: 2
+@@ -375,12 +416,18 @@
+       - name: Death seam check (fx/test/death_seam_check.gd)
+         timeout-minutes: 5
+         run: |
+-          if [ "${{ steps.record.outputs.state }}" = "stale" ]; then ship="$RUNNER_TEMP/a16/C19_51_unbaked.glb.gz"; src="fresh bake (record stale)"; else ship=""; src="committed fixture"; fi
+-          timeout -k 10 300 "$GODOT" --headless --path godot --script res://fx/test/death_seam_check.gd ${ship:+--} $ship 2>&1 | tee "$RUNNER_TEMP/death_seam.log"; code=${PIPESTATUS[0]}
+-          { echo "### A16 death seam on the $src"; echo '```'; grep -E '^DEATH_SEAM (ship|fixture|machines|inside|failures)' "$RUNNER_TEMP/death_seam.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
++          args=(-- --a16-fixture)
++          if [ "${{ steps.record.outputs.state }}" = "stale" ]; then
++            args+=("$RUNNER_TEMP/a16/C19_51_unbaked.glb.gz")
++            src="fresh bake (record stale)"
++          else
++            src="committed fixture"
++          fi
++          timeout -k 10 300 "$GODOT" --headless --path godot --script res://fx/test/death_seam_check.gd "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/death_seam.log"; code=${PIPESTATUS[0]}
++          { echo "### A16 death seam on the $src"; echo '```'; grep -E '^DEATH_SEAM (ship|fixture|stale|machines|inside|failures)' "$RUNNER_TEMP/death_seam.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+           if grep -q 'SCRIPT ERROR' "$RUNNER_TEMP/death_seam.log"; then echo "SCRIPT ERROR lines above"; exit 1; fi
+           exit $code
+-  # One mark for the whole run (issue 1487): passes when every job passed or was skipped as docs-only, fails otherwise.
++  # One mark for the whole run (issue 1487). Only the named docs-only or non-PR skips are allowed.
+   all-checks:
+     name: All checks
+     # !cancelled(), not always(): a run cancelled by a newer push on the branch posts no red mark (and no mail) on the
+@@ -390,12 +437,19 @@
+     runs-on: ubuntu-latest
+     timeout-minutes: 2
+     steps:
+-      - name: Every job passed or was skipped for a docs-only push
++      - name: Every eligible job passed
+         env:
+           RESULTS: ${{ toJSON(needs) }}
+           GODOT: ${{ needs.changes.outputs.godot }}
+-        run: |
++          PR_HEAD: ${{ needs.changes.outputs.pr_head }}
++          MAIN_SHA: ${{ needs.changes.outputs.main_sha }}
++        run: |
++          if [ -n "$MAIN_SHA" ]; then echo "Pinned main $MAIN_SHA" | tee -a "$GITHUB_STEP_SUMMARY"; fi
+           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
+-          bad=$(echo "$RESULTS" | jq -r --arg g "$GODOT" '[to_entries[] | select(.value.result != "success" and ((.value.result == "skipped" and $g == "false" and (.key | IN("godot-parity", "rules-safety", "godot-game", "a16-fixture"))) | not))] | length')
+-          if [ "$bad" != 0 ]; then echo "::error::$bad job(s) failed, were cancelled, or were skipped without being one of the four Godot jobs on a docs-only or zero-ahead verdict."; exit 1; fi
++          bad=$(echo "$RESULTS" | jq -r --arg g "$GODOT" --arg pr "$PR_HEAD" --arg ref "$GITHUB_REF" '
++            [.changes.result as $changes | to_entries[] | select(.value.result != "success" and
++              ((.value.result == "skipped" and $changes == "success" and
++                (($g == "false" and (.key | IN("godot-parity", "rules-safety", "godot-game", "a16-fixture"))) or
++                 (.key == "rules-safety" and $pr == "false" and $ref != "refs/heads/main"))) | not))] | length')
++          if [ "$bad" != 0 ]; then echo "::error::$bad job(s) failed, were cancelled, or were unexpectedly skipped."; exit 1; fi
+           echo "PASS" | tee -a "$GITHUB_STEP_SUMMARY"
+--- a/.github/workflows/cache_warm.yml
++++ b/.github/workflows/cache_warm.yml
+@@ -20,6 +20,9 @@
+       - 'godot/**/*.ttf'
+       - 'godot/**/*.otf'
+       - 'godot/**/*.glb'
++      - 'godot/**/*.wav'
++      - 'godot/**/*.ogg'
++      - 'godot/**/*.mp3'
+       - 'godot/**/*.import'
+   schedule:
+     - cron: '23 8 * * 1,4'
+--- a/.github/actions/merge-main/action.yml
++++ b/.github/actions/merge-main/action.yml
+@@ -8,8 +8,8 @@
+ description: Fetch history without file contents and merge main into the checkout; a conflict fails the job, a fetch failure retries once and says so.
+ inputs:
+   main-sha:
+-    description: Full main commit resolved by the workflow's changes job. Required once all workflow callers pass it.
+-    required: false
++    description: Full main commit resolved by the workflow's changes job.
++    required: true
+ runs:
+   using: composite
+   steps:
+@@ -19,22 +19,17 @@
+         PINNED_MAIN: ${{ inputs.main-sha }}
+       run: |
+         git config user.name "checks"; git config user.email "checks@users.noreply.github.com"
+-        if [ -n "$PINNED_MAIN" ] && [[ ! "$PINNED_MAIN" =~ ^[0-9a-f]{40}$ ]]; then
++        if [[ ! "$PINNED_MAIN" =~ ^[0-9a-f]{40}$ ]]; then
+           echo '::error::main-sha must be a full, lowercase commit SHA.'; exit 1
+         fi
+-        if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$PINNED_MAIN" ]; then
++        if [ "$GITHUB_REF" = refs/heads/main ]; then
+           if [ "$(git rev-parse HEAD)" != "$PINNED_MAIN" ]; then
+             echo '::error::The main checkout does not match the pinned main commit.'; exit 1
+           fi
+           echo "Running on pinned main $PINNED_MAIN." | tee -a "$GITHUB_STEP_SUMMARY"
+           exit 0
+         fi
+-        # Compatibility for existing workflow callers until the Board wires the input. Never use live main on a pin retry.
+         fetch_target="$PINNED_MAIN"
+-        if [ -z "$fetch_target" ]; then
+-          echo '::warning::No run-level main pin supplied; this job resolves main itself.'
+-          fetch_target='+refs/heads/main:refs/remotes/origin/main'
+-        fi
+         deepen=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && deepen="--unshallow"
+         # Fetches retry once: main moves fast, and a lazy blob fetch can hit "upload-pack: not our ref" when the commit it
+         # names stopped being advertised a moment before (PR 2299, Nov 29 2026). A fetch failure is never called a conflict.
+@@ -45,11 +40,8 @@
+         }
+         if ! fetch_main; then sleep 5; deepen=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && deepen="--unshallow"; fetch_main || fetch_failed "fetching main"; fi
+         main_sha=$(git rev-parse --verify FETCH_HEAD) || fetch_failed "resolving fetched main"
+-        if [ -n "$PINNED_MAIN" ] && [ "$main_sha" != "$PINNED_MAIN" ]; then fetch_failed "verifying pinned main"; fi
++        if [ "$main_sha" != "$PINNED_MAIN" ]; then fetch_failed "verifying pinned main"; fi
+         fetch_target="$main_sha"
+-        if [ "$GITHUB_REF" = refs/heads/main ]; then
+-          echo "Running on main $(git rev-parse HEAD): nothing to merge." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+-        fi
+         for attempt in 1 2; do
+           if git merge -q --no-edit "$main_sha"; then
+             echo "Testing $GITHUB_SHA merged with main $main_sha." | tee -a "$GITHUB_STEP_SUMMARY"

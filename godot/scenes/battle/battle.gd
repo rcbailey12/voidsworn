@@ -215,7 +215,7 @@ var music_hits := 0        # issue 1448: hits landed this round by either side, 
 var boss_fight := false    # a sector flagship fight or the finale (battle kind "boss"): boss music and the champion fanfare
 var finale_fight := false  # R78 Q18: the run's final battle lights the new sun over the board, sector by sector
 var external := false      # run by godot/main (campaign or quick battle): no own restart, the end card says Continue
-var last_progress := 0.0   # real time of the last event batch (softlock watchdog for bot runs)
+var last_progress := 0.0   # real time of the last event batch or intentional wait for player input
 var softlock_s := 60.0
 # ---- F1 activation layer (UI only; the rules are untouched): the ship that is up, a rehearsed move, a target
 var plan = null               # a rehearsed move: the reach state the ghost shows; nothing goes to the rules until it is confirmed
@@ -700,7 +700,8 @@ func start_default() -> void:
 		var a = API.new()
 		var e: String = a.load_rules()
 		if e != "":
-			push_error(e)
+			_stop_before_battle(e)
+			return
 		a.interactive_deployment = not bot and not showcase
 		a.new_battle_scenario(str(args["scenario"]), seed if args.has("seed") else -1)
 		a.set_undo(true)   # issue 1450: a test battle played in the scene can take moves back like any other
@@ -745,7 +746,8 @@ func start_scenario(sc: Dictionary) -> void:
 	var a = API.new()
 	var e: String = a.load_rules()
 	if e != "":
-		push_error(e)
+		_stop_before_battle(e)
+		return
 	a.interactive_deployment = not bot and not showcase
 	a.new_battle_scenario(sc, int(sc.get("seed", 1)))
 	battle_cfg = sc
@@ -757,7 +759,8 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 	var a = API.new()
 	var e: String = a.load_rules()
 	if e != "":
-		push_error(e)
+		_stop_before_battle(e)
+		return
 	a.interactive_deployment = not bot and not showcase
 	a.new_battle(run, cfg)
 	battle_cfg = cfg
@@ -766,6 +769,9 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 
 # A battle with its rules initialized, including one handed over by the campaign.
 func begin_with(a) -> void:
+	if a.phase == "halted":
+		_stop_before_battle(str(a.halted))
+		return
 	_clear_comms()
 	_flag_hull_warned = false
 	if a.phase == "deployment":
@@ -814,6 +820,7 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_hull_analysis()
 	_build_gen += 1
 	_drop_warm_arc()
@@ -2114,17 +2121,61 @@ var _rules_halt_shown := false
 
 
 func _show_rules_halt() -> bool:
+	if _rules_halt_shown: return true
 	if api == null or api.phase != "halted" or thinking or _worker_owns_rules() or not is_instance_valid(hud):
 		return false
-	if not _rules_halt_shown:
-		_rules_halt_shown = true
-		_clear_comms()
-		var reason := "Rules error: " + str(api.halted)
-		_error(reason)
-		hud.add_log(reason, "s")
-		hud.show_menu("Battle stopped", [["Return to title", "halt_exit"], ["Copy a problem report", "report"]],
-			0, "The rules hit an error. This battle cannot continue.\n\n" + reason)
+	_show_recovery("The rules hit an error. This battle cannot continue.", "Rules error: " + str(api.halted))
 	return true
+
+
+func _stop_before_battle(reason: String) -> void:
+	if bot or showcase:
+		_error(reason)
+		if bot: _finish.call_deferred({"result": "load_error", "errors": errors.duplicate()})
+		return
+	_show_recovery("Battle data could not load. Verify or reinstall the game.", reason)
+
+
+func _show_recovery(message: String, reason: String) -> void:
+	_rules_halt_shown = true
+	_gen += 1  # invalidate any playback and rules reads still awaiting a frame
+	_build_gen += 1
+	_click_q.clear()
+	_threat_inputs.clear()
+	if is_in_group("battle_loading"): remove_from_group("battle_loading")
+	_clear_comms()
+	_error(reason)
+	board.set_process_unhandled_input(false)
+	cam.keyboard_enabled = false
+	hud.loading(false)
+	hud.add_log(reason, "s")
+	hud.show_menu("Battle stopped", [["Return to title", "halt_exit"], ["Copy a problem report", "report"]],
+		0, message + ("\n\nContinue uses your last saved checkpoint." if in_campaign else "") + "\n\n" + reason)
+
+
+# Watch only automatic work for a player: planning, deployment and open decisions can wait indefinitely.
+func _watch_progress(now: float) -> bool:
+	if ended or quitting or retiring or showcase or api == null:
+		return false
+	if _rules_halt_shown and not bot: return true
+	if not bot and (hold or _battle_modal_open() or not (busy or opening or warming or thinking or _threat_busy or api.phase == "enemy")):
+		last_progress = now
+		return false
+	if last_progress <= 0.0 or now - last_progress <= softlock_s:
+		return false
+	var why := "softlock: no progress for %d s (phase %s, busy %s, round %s)" % [int(softlock_s), str(api.phase), str(busy), str(V.get("round"))]
+	if not bot:
+		_show_recovery("Battle stopped responding. You can return to the title.", why)
+	else:
+		_error(why)
+		ended = true
+		result = {"result": "softlock", "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": now - t_start}
+		_finish(result)
+	return true
+
+
+func recovery_worker_active() -> bool:
+	return (_think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid)) or (_threat_tid >= 0 and not WorkerThreadPool.is_task_completed(_threat_tid))
 
 
 func wait(ms: float, skippable_cut := false) -> void:
@@ -4454,7 +4505,7 @@ func _sel_unit() -> Dictionary:
 
 
 func _can_act() -> bool:
-	return not busy and not thinking and not warming and not _threat_busy and not ended and api != null and api.phase == "player"
+	return not _rules_halt_shown and not busy and not thinking and not warming and not _threat_busy and not ended and api != null and api.phase == "player"
 
 
 func _usable(u: Dictionary) -> bool:
@@ -6004,6 +6055,7 @@ func _lifted_hull_hex(p: Vector2) -> Vector2i:
 
 
 func _on_hover(p: Vector2) -> void:
+	if _rules_halt_shown: return
 	# issue 1433: a pointer handler never waits on a worker (see the rules client above)
 	_ptr_depth += 1
 	_ptr_pos = p
@@ -6033,6 +6085,7 @@ func _on_hover(p: Vector2) -> void:
 
 
 func _on_click() -> void:
+	if _rules_halt_shown: return
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		return   # issue 529: a tree prompt is open; answer it first
 	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
@@ -7019,7 +7072,7 @@ func _on_action(name: String, arg) -> void:
 			# the browser's Report a problem: the battle's facts, the errors and the log, ready to paste
 			var lines: Array = Array(hud.log_text.get_parsed_text().split("\n"))
 			var rep := {"version": ProjectSettings.get_setting("application/config/version", "dev"), "round": V.get("round"), "phase": api.phase if api != null else "",
-				"seed": api.world_info().get("seed") if api != null and api.has_method("world_info") else null, "errors": errors, "log": lines.slice(maxi(0, lines.size() - 60))}
+				"seed": api.world_info().get("seed") if not _rules_halt_shown and api != null and api.has_method("world_info") else null, "errors": errors, "log": lines.slice(maxi(0, lines.size() - 60))}
 			DisplayServer.clipboard_set(JSON.stringify(rep, "  "))
 			hud.toast("Problem report copied to the clipboard. Paste it wherever you report bugs.")
 		"opt":
@@ -7027,9 +7080,9 @@ func _on_action(name: String, arg) -> void:
 		"to_title", "halt_exit":
 			hud.hide_menu()
 			ended = true
-			var leaving := "save_quit" if name == "halt_exit" and in_campaign else "quit"
+			var leaving := "recovery_quit" if name == "halt_exit" else "quit"
 			result = {"result": leaving, "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
-			_play_log_out("quit")
+			if name != "halt_exit": _play_log_out("quit")
 			_finish(result)
 		"save_quit", "save_quit_older":
 			# The victory beat sets ended before its card, but the battle can still leave from the menu.
@@ -8097,6 +8150,10 @@ func _board_far(p: Vector3) -> float:
 func _process(dt: float) -> void:
 	if _deployment_api != null:
 		return
+	if _rules_halt_shown and not bot:
+		return
+	if _watch_progress(Time.get_ticks_msec() / 1000.0):
+		return
 	game_t += dt
 	if not torp_ft.is_empty():
 		_torp_ft_step(dt)
@@ -8327,12 +8384,6 @@ func _float_step(dt: float) -> void:
 		print("[trace] round %s phase %s side %s busy %s warming %s threat %s ended %s active %s sel %s last %.1f" % [str(V.get("round")), str(api.phase), str(V.get("side")), str(busy), str(warming), str(_threat_busy), str(ended), act, sel, Time.get_ticks_msec() / 1000.0 - last_progress])
 	if args.has("quit-after") and Time.get_ticks_msec() / 1000.0 - t_start > float(args["quit-after"]):
 		_quit_report()
-	# softlock watchdog (bot runs): nothing happened for softlock_s seconds of real time while the battle is not over
-	if bot and not ended and last_progress > 0.0 and Time.get_ticks_msec() / 1000.0 - last_progress > softlock_s:
-		_error("softlock: no progress for %d s (phase %s, busy %s, round %s)" % [int(softlock_s), str(api.phase), str(busy), str(V.get("round"))])
-		ended = true
-		result = {"result": "softlock", "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start}
-		_finish(result)
 
 
 func _float(id, text: String, col: Color, dy := 0.0) -> void:

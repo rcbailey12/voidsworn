@@ -83,17 +83,21 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
 const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CLASS_TRACK_MAX", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "MASTERY_XP", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_XP", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
-	var txt = FileAccess.get_file_as_string(path)
-	var j = JSON.parse_string(txt)
-	if j == null: return "cannot read " + path
-	if not (j is Dictionary) or not (j.get("tables") is Dictionary): return "campaign tables: " + path + " has no tables"
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return "cannot read " + path
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	var j = json.data
+	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
+		return "invalid campaign table envelope in " + path
 	var missing := []
 	for n in REQUIRED_TABLES:
 		if not j["tables"].has(n): missing.append(n)
 	if not missing.is_empty(): return "campaign tables missing (re-run godot/campaign/test/node/export_campaign.js): " + ", ".join(missing)
-	TB = _dec(j["tables"])
-	var sum = JSM.sha256(JSM.canon(TB, "t", {}, true))
+	var tables: Dictionary = _dec(j["tables"])
+	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
 	if sum != j["sha256"]: return "campaign table checksum differs: " + sum + " vs " + str(j["sha256"])
+	TB = tables
 	W_ = TB.W; HULLS = TB.HULLS; FACTIONS = TB.FACTIONS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
 	RANKS = TB.RANKS; RANK_XP = TB.RANK_XP; PATRONS = TB.PATRONS; BOONS = TB.BOONS; BOON_FX = TB.BOON_FX; BOON_D = TB.BOON_D; BOON_NEED = TB.BOON_NEED
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; HEAT = TB.HEAT; HULL_VARIANTS = TB.HULL_VARIANTS; MASTERY_XP = TB.MASTERY_XP; MASTERY_PERKS = TB.MASTERY_PERKS; LINEAGE_XP = TB.LINEAGE_XP; LINEAGE_TREES = TB.LINEAGE_TREES; TREE_FX = TB.TREE_FX
@@ -2171,6 +2175,7 @@ func _resume_saved_battle() -> bool:
 	var res = {}
 	if why == "":
 		res = battle_restore.call(sb)
+		if res is Dictionary and res.has("launch_error"): return true   # the host is returning to title, keep the checkpoint untouched
 		if not (res is Dictionary) or res.has("error") or not (res.get("B") is Dictionary) or not (res.get("run") is Dictionary): why = str(res.get("error", "restore failed")) if res is Dictionary else "restore failed"
 	if why != "":
 		saved_battle = null
@@ -4309,6 +4314,9 @@ func battleScreen(cfg: Dictionary) -> void:
 	# the battle is set up (the rules never read it), so the round 1 save (issue 1451) already has it spent.
 	if jt(RUN.get("storyNext")): RUN["storyNext"] = null
 	start_battle(c)
+	if ext and (not B is Dictionary or B.is_empty()):
+		B = null   # the host reports setup failure. Never publish a battle page or settle a result.
+		return
 	B["campaign"] = true
 	if not ext:   # external battles: the rules roll the mid-battle event themselves (rules/API.md, cfg.campaign), in the game's order
 		var sc = sectorCond()

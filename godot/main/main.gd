@@ -754,10 +754,12 @@ func new_run(opts := {}) -> void:
 	# campaign_host.gd runs G3's campaign (rules and screens as data) with real battles; README.md is the contract
 	campaign = load(HOST_SCRIPT).new()
 	add_child(campaign)
-	campaign.run_over.connect(func(_summary) -> void:
+	campaign.run_over.connect(func(summary: Dictionary) -> void:
 		campaign.queue_free()
 		campaign = null
-		show_title(), CONNECT_ONE_SHOT)
+		await show_title()
+		if title != null and summary.has("message"):
+			title.toast(str(summary["message"]).get_slice("\n", 0)), CONNECT_ONE_SHOT)
 	if player_path != null:
 		opts = opts.duplicate()
 		opts["player_path_seed"] = int(args["player-path-seed"])
@@ -857,12 +859,15 @@ func quick_battle() -> void:
 			quit_clean(1)
 			return
 		if args.has("bot") and OS.has_feature("movie"):
-			quit_clean(1 if r.get("result") == "softlock" else 0)
+			quit_clean(1 if r.get("result") in ["softlock", "load_error"] else 0)
 			return
 		var t_leave := Time.get_ticks_usec()
 		var parts := {}
 		battle = null
-		_retire_battle(b, parts)
+		if r.get("result") == "recovery_quit" and b.recovery_worker_active():
+			_park_recovery_battle(b)
+		else:
+			_retire_battle(b, parts)
 		var t_q := Time.get_ticks_usec()
 		show_title(true)
 		parts["title_build"] = Time.get_ticks_usec() - t_q
@@ -904,6 +909,18 @@ func _retire_battle(b: Node, parts: Dictionary) -> void:
 	parts["battle_park"] = Time.get_ticks_usec() - t
 	_retired = b
 	_free_after_title_draws(b, parts, vp, restore_3d)
+
+
+# Do not join a slow rules worker on the title's main thread. The retired battle cannot publish more results.
+func _park_recovery_battle(b) -> void:
+	b.stop_build()
+	b.quitting = true
+	b.process_mode = Node.PROCESS_MODE_DISABLED
+	b.hide()
+	b.hud.hide()
+	while is_instance_valid(b) and b.recovery_worker_active():
+		await get_tree().process_frame
+	if is_instance_valid(b): b.queue_free()
 
 
 # issue 1519: an older battle still parked (its title was left before it drew) is freed whole now, and the 3D setting
@@ -1080,7 +1097,10 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 	var r: Dictionary = await b.finished
 	r["api"] = b.api
 	battle = null
-	b.queue_free()
+	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
+		_park_recovery_battle(b)
+	else:
+		b.queue_free()
 	for c in hidden:
 		if is_instance_valid(c):
 			c.visible = true
@@ -1116,7 +1136,10 @@ func play_api(a, opts := {}) -> Dictionary:
 	b.begin_with(a)
 	var r: Dictionary = await b.finished
 	battle = null
-	b.queue_free()
+	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
+		_park_recovery_battle(b)
+	else:
+		b.queue_free()
 	return r
 
 

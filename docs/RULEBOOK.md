@@ -726,10 +726,13 @@ godot/tools/ci/godot_checks.txt.** Why: a missing test must fail loudly (PR 400)
 A push that changes only .md files and pictures under docs/, contrib/ or the repo root (tools/ci/docs_only.js) runs the
 standing checks and skips the four Godot jobs; the "All checks" job gives every run one mark, and a merge conflict with
 main fails the run. Why: docs-only review pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issue 1487).
+The R466 CI change pins main once per run, keeps the rules safety net on PR heads and main, and reports real-hull coverage as
+skipped when the hulls are absent. The Board workflow wiring and rollout checks are in [issue 2341's hand-off](ci/checks_trust_2341.md).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is
 retired (R405). Set: Board; Ryan, Nov 22 (R405).
+Use a nonempty `Rules change:` line in the PR body for a saved-result change (R466, issue 2341).
 Id: R155b.
 
 12.5 **The look bench: bench a commit twice and keep the second run; a change differs where it is meant to and nowhere else;

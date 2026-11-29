@@ -170,7 +170,7 @@ static func _load_takes(folder: String, files: Array, into: String, key: String,
 	var takes: Array = []
 	for file in files:
 		var p: String = folder + file
-		if _pending.has(p) and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if _pending.has(p) and _clip_reading(p):
 			late.append([p, into, key])
 			continue
 		var stream := _load(p)
@@ -184,6 +184,11 @@ static func _load_takes(folder: String, files: Array, into: String, key: String,
 # Paths only (path -> true); the streams stay in the ResourceLoader.
 static var _pending := {}   # not GPU: paths only (path -> true), the streams stay in the ResourceLoader
 static var _prefetch_calls := 0   # startup_close_check counts requests even after their clips are collected
+static var hold_clip_read := ""   # prefetch_wait_check only: one imported clip counts as still reading
+
+
+static func _clip_reading(p: String) -> bool:
+	return p == hold_clip_read or ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
 
 
 static func prefetch() -> void:
@@ -211,7 +216,7 @@ static func prefetch() -> void:
 # true once every prefetched clip is read
 static func prefetch_ready() -> bool:
 	for p in _pending:
-		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if _clip_reading(p):
 			return false
 	return true
 
@@ -225,7 +230,7 @@ func _collect_late() -> void:
 	var keep: Array = []
 	for e in _late:
 		var p: String = e[0]
-		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if _clip_reading(p):
 			keep.append(e)
 			continue
 		var s := _load(p)   # read by now: collected at once
