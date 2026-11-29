@@ -250,3 +250,12 @@ the rulebook and live code, what would you change. Findings are folded in below 
 
 Changes after the pinned commit 76a52a6a: Ryan's Nov 29 answers on section 8 and the scale cue acceptance bar. Reviewers who
 read 76a52a6a saw the open questions, not the answers.
+
+## 10. Sunward metal options (cloud paint proof, Nov 29 2026)
+
+Ryan asked to see section 8 item 3 side by side. Vigil (sheet S10, V16_37) baked three times at 1024 in cloud Blender from
+main 0faca2b3, rendered in Cycles with one fixed light (not the game rig): A today's stack; B today's albedo with worked iron
+(`sworn`) at metal .90 rough .22, body iron metal .55, bare edges rough .16; C the 1778 numbers (body iron metal .86 rough .38,
+recesses metal 0 rough .88, worked iron .92). Sheet: /mnt/project-files/board/ship_exteriors_1129/SUN_V16_37_metal_options_cloudproof.jpg.
+Reading: B brightens the bands and rails a little; C goes duller and darker, as risk 1 predicted. The differences are small at
+camera 170, so the real call is made on the Wave 1 pilot in the game light.
