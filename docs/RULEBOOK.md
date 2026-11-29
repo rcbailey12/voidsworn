@@ -197,7 +197,8 @@ The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat
 credit is live, is status and lives in LOOP.md "The seats"):
 - Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
   in LOOP.md (R242, R449, R463).
-- Codex only for what no other seat can do (R234: "use it when it can only do something others can't"); GPT 6.2 Sol (2.7).
+- Codex is a regular build seat for code jobs in lanes A to F, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
+  when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
   ended by R264 the same day).
@@ -209,7 +210,7 @@ credit is live, is status and lives in LOOP.md "The seats"):
 Superseded, kept so nobody follows them: the Kimi Code CLI subscription route (R238, R250 item 4, superseded by R257),
 the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and Codex as main builder including Blender
 (Nov 14, superseded by R253).
-Ids: R128, R180e, R205, R206, R219, R234, R238, R242, R250, R252, R253, R257, agents-12.
+Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
 model by accident (Luna) and never switched to another one (Astra) without his yes; no Codex cloud tasks or cloud reviews,
@@ -540,9 +541,10 @@ unresolved work before restarting the PC. Why: "I don't want to cause anything t
 so let's bake that in" (R272); quiet agent processes did not prove a runner in final checks had pushed (R309, issue 944).
 Set: Ryan, Nov 15; audit fixes approved Nov 17 (R309).
 
-3.12 **No GPU capture on a pull request before its checks are green and its diff has passed review.** `player_path`, `look_bench`
+3.12 **No heavy GPU capture on a pull request before its checks are green and its diff has passed review.** `player_path`
 and other heavy GPU captures are queued only after "All checks" is green and Artoo or the code review seat has passed the diff
-at that head commit; a later push needs both again. Overnight, when the PC is idle, gpu_go.txt is clear and main changed game
+at that head commit; a later push needs both again. Quick captures (a `look_bench` set of stills or short clips that runs in
+minutes) run as soon as "All checks" is green at that head, without waiting for the review (R476; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Overnight, when the PC is idle, gpu_go.txt is clear and main changed game
 files, `build\export` refreshes by itself (issue 1663): the root watcher runs `tools/pc/overnight_export.ps1` every 10
 minutes when idle, and it queues one `overnight_export_job.bat` only between 1 and 5 AM Central, with gpu_go.txt clear, 75 GB
 free on C:, no job, GPU claim or Voidsworn, Godot or Blender process running, and main's `godot/` tree changed since the
@@ -558,7 +560,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Neon and Artoo only. Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
+Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus whichever of Neon or an Opus review thread is free first (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
