@@ -61,7 +61,7 @@ const HEX_W := 17.320508
 var W := 1920
 var H := 1080
 const STEP := 1.0 / 60.0
-const GRID := 900          # every part starts on a multiple of this many drawn frames
+var GRID := 900            # every part starts on a multiple of this many drawn frames (issue 2419: --grid N for a cloud run)
 const FLEET_CELL := Vector2i(400, 240)
 # the skies of the fleet sheet: every region of world/world_sky.gd (each biome is picked so region_for lands on it), then a
 # storm map. Which is darkest and brightest on screen is measured by the sheet maker (the region's own numbers do not say:
@@ -114,6 +114,8 @@ func _ready() -> void:
 				args[k] = true
 		i += 1
 	out = str(args.get("out", "user://look_bench"))
+	if args.has("grid"):
+		GRID = maxi(1, int(args["grid"]))
 	if args.has("size"):
 		var wh := str(args["size"]).split("x")
 		W = int(wh[0])
@@ -301,7 +303,9 @@ func _setup_view() -> void:
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
 	world.add_child(fill)
-	LOOK.apply(env, key, fill, {"quality": "max"})
+	# issue 2419: --env-quality high for a cloud run on lavapipe (its JIT crashes on the max-only screen-space passes);
+	# effects keep quality max. The PC never passes it.
+	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
 	cam = CAMRIG.new()
 	world.add_child(cam)
@@ -377,7 +381,7 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 7})
+			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
 		if pass_i == 0:
 			var t0 := Time.get_ticks_msec()
 			await get_tree().process_frame

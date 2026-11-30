@@ -16,6 +16,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 var failures := 0
 
 
@@ -289,4 +290,6 @@ func _rgb(v: Variant) -> Vector3:
 func _emitted(fx, key: String) -> int:
 	var pool = fx.pools.get(key) if "pools" in fx else null
 	if pool == null: return 0
+	if key == "stk" and LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer's own pool
+		return int(pool.get("emitted")) + int(fx.pools["lsp"].emitted)
 	return int(pool.get("emitted"))

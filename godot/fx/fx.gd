@@ -8,6 +8,7 @@ extends Node3D
 
 const BREACH := preload("res://fx/fx_breach.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -589,6 +590,8 @@ func _shader_name(code: String) -> String:
 
 
 func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial:
+	var LYS = FX_LAYERS.mod("scorch")
+	if LYS != null: code = LYS.patch_fx(code)   # issue 2419 scorch layer (off: unchanged)
 	var key := str(code.hash()) + "|" + defines
 	var s: Shader = _shaders.get(key)
 	if s == null:
