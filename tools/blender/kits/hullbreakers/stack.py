@@ -23,7 +23,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))
 SHARED = os.path.normpath(os.path.join(HERE, '..', 'shared'))
 if SHARED not in sys.path: sys.path.insert(0, SHARED)
-from paint_colors import LIGHT_GAIN, battle_lift, lin
+from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
+
+# Ship exteriors Wave 1 step 3 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the Hullbreaker bake is an authored
+# look. godot/render/look.gd keeps an authored material's own albedo, so the faction's READ battle lift (1.25, its one home there)
+# no longer reaches a rebaked hull; the paint carries it instead (LIFT below), so a rebaked hull keeps today's approved brightness
+# (R426, the darker Hullbreaker red) while every installed hull not yet rebaked keeps its READ row. Lights and glows are colours of
+# light, not paint, and keep the plain conversion (_lin). Insides are not authored (they keep the game's lift and R420 roles).
+AUTHORED_LOOK = True
+LIFT = battle_lift('corsair')
+
+
+def lin(srgb, **k):
+    """paint albedo: the sRGB show-tone with the battle lift baked in (authored look, above)"""
+    return tuple(min(1.0, v * LIFT) for v in _lin(srgb, **k))
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from contrib/muse/design/concept_round8_2026_11/corsair_A16_beauty.jpg (the accepted A16 concept; corsair_A.jpg is
@@ -80,12 +93,15 @@ SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: 
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0018, edge_gain=22.0,      # the masks (about 10 cm, 65 cm, 4.7 cm on the 26 unit barge)
     patch_scale=4.0, side_dark=.25, grain_scale=260.0, mottle_scale=40.0, grain=.12,
-    rough=.45, metal=.40, wear=1.25, grime=.90, ao_dark=.88,
+    rough=.78, metal=.05, wear=1.25, grime=.90, ao_dark=.88,
     rough_floor=.32, mottle_range=.10, rough_grain=.10, coat_roughness=.16,
     # the plate patchwork (issue 601 Board review: the concept's hull is a quilt of small plates, each its own tone): a grid of
     # panels at the concept's plate size, staggered, each panel and each modelled plate picks a family; black seams between them
     patch_big=(.052, .034, .028), patch_small=(.021, .015, .012), patch_over=(.044, .030, .024), patch_over_share=.10,
     patch_region=7.0, patch_seam=.0011, seam_dark=.85,
+    # Wave 1 step 2 (issue 2409): sharper seam relief, so the plate quilt reads as heavy separate plates at camera 26 (was the
+    # shared default .5)
+    panel_relief=.80,
     bare_roughness=.24, cavity_roughness=.14, scuff_roughness=.22, recess_streaks=1.2,
     # R240 (Ryan, Nov 13 2026): the patchwork is never even or ordered. Cell sizes wander along every axis, roughly two thirds to
     # twice the mean (patch_warp), rows come in bands of about 2.3 whose edges step every few columns (patch_band), and 55 percent of the plates
@@ -101,32 +117,42 @@ LAYERS = dict(
 )
 # zone: base pair, then what the layers do to it. rust 0 keeps a trophy plate's own paint clean of new rust (it came off a
 # ship that kept it painted); scuff and wear still mark it.
+# Wave 1 step 1 (issue 2409): the two-sided PBR split. Every zone is either oily bare salvage iron (metal .80 to .95, rough .30 to
+# .45: iron and steel plates, welds, rivets, edging, dishes, brass, the grey trophy metal) or a matte coat or crust (metal .02 to
+# .10, rough .74 to .92: the red and blood paint, soot, violet trophy paint, the dark recesses, the sooted engine bells); before,
+# everything sat near .15 to .55 with the default at .40. The rust layer (shared stack, step 3) still takes the metal out where
+# rust gathers, so an iron plate is oily metal with matte rust crusts in its cavities and runs; edge wear and scrapes expose
+# bare metal (metal up to 1, bare_roughness .24) on every zone. Starting values; the pilot picture decides.
 ZONES = dict(
-    soot=dict(rust=.45, grime=.75, patchwork=1.0),
-    soot2=dict(rust=.40, grime=.85, patchwork=1.0),
-    iron=dict(rust=.55, metal=.55, rough=.38, wear=1.25, patchwork=1.0),
-    rust=dict(rust=.90, rough=.72, metal=.20, patchwork=.6),
-    blood=dict(rust=.40, rough=.65, metal=.15, patchwork=.4),
+    soot=dict(rust=.45, grime=.75, patchwork=1.0, metal=.06, rough=.78),
+    soot2=dict(rust=.40, grime=.85, patchwork=1.0, metal=.05, rough=.82),
+    iron=dict(rust=.55, metal=.86, rough=.40, wear=1.25, patchwork=1.0),
+    rust=dict(rust=.90, rough=.90, metal=.02, patchwork=.6),
+    blood=dict(rust=.40, rough=.80, metal=.04, patchwork=.4),
     # R252 (issue 726): the sheet's pale zone (A20's big modelled trophy patches TP1, TP3, TP5 and a share of its plate courses)
     # takes no dark plate families; the trophy layer alone covers most of it (trophy_share) in the big pale and violet trophy
     # plates, so a pale course plate reads pale with its neighbours in a big patch and never as a lone small chalky plate
-    # R274: the trophy plates are salvaged metal, so the pale zone (mostly trophy plates) takes a little metallic sheen (was metal
-    # .25, rough .74)
-    pale=dict(rust=.20, rough=.44, metal=.45, grime=.70, patchwork=1.0, trophy_share=.65),
-    violet=dict(rust=.10, rough=.62, metal=.20),
-    lilac=dict(rust=.10, rough=.66, metal=.20),     # issue 651: kept clean of new rust, as violet
-    steel=dict(rust=.25, metal=.70, rough=.28, wear=1.30, handling_wear=.45),
-    dark=dict(rust=0, grime=.2, wear=.15, scuff=.1, rivets=0, metal=.1, rough=.9),
-    dish=dict(rust=.30, metal=.30, rough=.75, scuff=1.0),
-    bell=dict(base='steel', rust=.30, metal=.35, rough=.57, wear=.85, grime=1.0),   # soot keeps the bells rough
-    warhead=dict(rust=.35, metal=.30, rough=.65, rivets=0),
-    brass=dict(rust=.20, metal=.64, rough=.34, rivets=0, handling_wear=.40),
-    iron_bay=dict(base='iron', rust=.4, metal=.45, rough=.55, trim=('stripes',), trim_amount=.75),
+    # R274: the trophy plates are salvaged metal (dark grey salvaged metal plates), so the pale zone is bare metal (issue 2409:
+    # metal .80, was .45 rough .44)
+    pale=dict(rust=.20, rough=.42, metal=.80, grime=.70, patchwork=1.0, trophy_share=.65),
+    violet=dict(rust=.10, rough=.74, metal=.05),
+    lilac=dict(rust=.10, rough=.76, metal=.05),     # issue 651: kept clean of new rust, as violet
+    steel=dict(rust=.25, metal=.92, rough=.32, wear=1.30, handling_wear=.45),
+    dark=dict(rust=0, grime=.2, wear=.15, scuff=.1, rivets=0, metal=.02, rough=.92),
+    dish=dict(rust=.30, metal=.85, rough=.40, scuff=1.0),
+    # Wave 1 (issue 2409, Neon audit council Nov 18 rank 8: smoky engines): the bells are crusted with soot, a matte crust over
+    # the iron (metal .10, was .35 rough .57), and less edge wear, so their lips stay sooted and dark
+    bell=dict(base='steel', rust=.30, metal=.10, rough=.84, wear=.55, grime=1.0),
+    warhead=dict(rust=.35, metal=.06, rough=.74, rivets=0),
+    brass=dict(rust=.20, metal=.94, rough=.30, rivets=0, handling_wear=.40),
+    iron_bay=dict(base='iron', rust=.4, metal=.82, rough=.45, trim=('stripes',), trim_amount=.75),
     # R240: a hangar mouth's rim and torn teeth: worn iron edging, scuffed bright on the edges, no stripes and no plate patchwork
-    iron_edge=dict(base='iron', rust=.45, metal=.60, rough=.35, wear=1.3, scuff=1.0, handling_wear=.35),
+    iron_edge=dict(base='iron', rust=.45, metal=.90, rough=.34, wear=1.3, scuff=1.0, handling_wear=.35),
+    # the salvaged slits' framed housings (plating.py, issue 2409): oily iron like the plates under them
+    slit_frame=dict(base='iron', rust=.35, metal=.86, rough=.38, wear=1.0, rivets=0),
 )
 _BASE = dict(soot='soot', soot2='soot2', iron='iron', rust='rust', blood='blood', pale='pale', violet='violet', lilac='lilac', steel='steel',
-             dark='grime', dish='bare', warhead='rust', brass='bare', iron_bay='iron', iron_edge='iron', bell='steel')
+             dark='grime', dish='bare', warhead='rust', brass='bare', iron_bay='iron', iron_edge='iron', bell='steel', slit_frame='iron')
 for _k, _z in ZONES.items():
     _lo, _hi = pair(_BASE[_k])
     if _k == 'dish': _lo, _hi = lin((70, 66, 64)), lin((120, 112, 108))
@@ -140,7 +166,7 @@ PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery', 
 SURFACE_DUTIES = dict(soot='panel', soot2='recess', iron='panel', rust='panel', blood='band',
                       pale='panel', violet='panel', lilac='panel', steel='machinery', dark='recess',
                       dish='machinery', bell='machinery', warhead='machinery', brass='edge',
-                      iron_bay='band', iron_edge='edge')
+                      iron_bay='band', iron_edge='edge', slit_frame='edge')
 ZONE_BY_KIND = {('bay', 'iron'): 'iron_bay', ('engine', 'steel'): 'bell', ('engine', 'iron'): 'bell', ('engine', 'soot'): 'bell',
                 ('hangar', 'iron'): 'iron_edge'}     # (part kind, sheet zone): a launch bay carries the warning stripes
 # R240 (Ryan, Nov 13 2026: "some sort of weird paint pattern in the opening of the carrier"; replaces issue 651's striped hangar
@@ -221,11 +247,39 @@ CONCEPT_REGISTERS = {
 }
 
 
+# Wave 1 (issue 2409; Neon audit council, Nov 18 2026 rank 8: "pastel lilac patches"): an Eclipse violet trophy plate is deep,
+# stolen violet paint, never a pastel. Every violet tone the stack paints (the lilac and violet zones, the violet trophy family,
+# the per-ship registers) is held under VIOLET's value cap and over its saturation floor (HSV of the sRGB show-tone), keeping
+# its hue. Rev 2 of the cloud proof (cap .46, floor .40) still read lilac on A19, so the cap is .40 and the floor .48; the
+# lit tone of a pair sets one scale for both, so a pair keeps its shadow-to-lit range (violet_pair).
+VIOLET = dict(value_max=.40, sat_min=.48)
+
+
+def deep_violet(rgb, k=1.0):
+    """an sRGB violet tone held deep (VIOLET): same hue, value scaled by k, saturation floored"""
+    import colorsys
+    h, sat, v = colorsys.rgb_to_hsv(*(c / 255.0 for c in rgb))
+    r, g, b = colorsys.hsv_to_rgb(h, max(sat, VIOLET['sat_min']), v * k)
+    return (round(r * 255), round(g * 255), round(b * 255))
+
+
+def violet_pair(p):
+    """a (shadow, lit) violet pair held deep: both scaled by the one factor that brings the lit tone under the value cap, so
+    the pair keeps its own tone range"""
+    k = min(1.0, VIOLET['value_max'] / (max(p[-1]) / 255.0))
+    return tuple(deep_violet(c, k) for c in p)
+
+
+for _k in ('violet', 'lilac', 'trophy_violet'):
+    CONCEPT[_k] = violet_pair(CONCEPT[_k])
+
+
 def configure_register():
     """Rust underpaint and 85 percent red families, with concept colour targets."""
     global BARE, PATCH_FAMILIES
     code = bpy.context.scene.get('r209_sheet', '').removeprefix('corsair_')
-    target = CONCEPT_REGISTERS.get(code, CONCEPT_REGISTERS['A16'])
+    target = dict(CONCEPT_REGISTERS.get(code, CONCEPT_REGISTERS['A16']))
+    target['violet'] = violet_pair(target['violet'])
     rust, blood = (tuple(map(lin, target[k])) for k in ('rust', 'blood'))
     for name, tones in (('soot', rust), ('soot2', blood), ('iron', rust),
                         ('rust', rust), ('blood', blood)):
@@ -280,7 +334,7 @@ def configure_size(length=None):
             zone.pop('trophy_share', None)
             if name in CRAFT_PLATES:
                 zone['lo'], zone['hi'] = map(lin, CRAFT_PLATES[name])
-                zone.update(metal=.25, rough=.78)
+                zone.update(metal=.05, rough=.80)      # issue 2409: painted craft plate is a matte coat (was metal .25)
                 if name != 'pale':
                     # R292: dirt in physical seams, chipped rims and broad
                     # weathered tone changes, with the faction's own colours.
@@ -289,7 +343,7 @@ def configure_size(length=None):
                                 rust=_SHIP_ZONES[name].get('rust', .4), patchwork=1.0)
             elif name in ('iron', 'iron_bay', 'iron_edge', 'steel', 'bell'):
                 zone['lo'], zone['hi'] = pair('iron')
-                zone.update(metal=.45, rough=.68, grime=.85, wear=.65, scuff=.50,
+                zone.update(metal=.84, rough=.44, grime=.85, wear=.65, scuff=.50,     # issue 2409: bare iron (was .45/.68)
                             patchwork=1.0)
         # Bright bare-metal wear was washing small armour plates grey.
         BARE = lin((100, 91, 82))
@@ -363,7 +417,8 @@ def _zone_of(nt):
 
 # glowing zones keep their own emissive surface: engine throat and bell lining in the faction's engine colour, running lights
 # in its accent (godot/fx/faction_looks.json corsair, the game's one home for them); dim, never bright (factions.md)
-GLOW = ('glow', 'ember', 'light', 'lamp')     # lamp: the warm deck lights inside a hangar mouth (R240)
+GLOW = ('glow', 'ember', 'light', 'lamp', 'slit_a', 'slit_b', 'slit_c')     # lamp: the warm deck lights inside a hangar mouth (R240)
+# slit_a to slit_c: the salvaged slits' lenses (plating.py, issue 2409; SLITS below)
 # engine throat and bell lining (R228 item 5, Board review of the PC run: the bells were filled with a flat peach disc): the throat
 # a hot red-orange deep in the bell, the lining a dimmer deep red toward the lip, so the dark rim and lip read; never blown out
 # Ryan, Nov 12 19:16 CST: "more variation to the engine glow so it's not so uniform, just disc color". The throat and lining
@@ -376,7 +431,7 @@ GLOW = ('glow', 'ember', 'light', 'lamp')     # lamp: the warm deck lights insid
 ENGINE_GLOW = dict(ramp=[(0.0, (.08, .006, .002)), (.25, (.45, .04, .010)), (.50, (.90, .15, .030)), (.72, (1.0, .38, .08)),
                          (.88, (1.0, .62, .25)), (1.0, (1.0, .88, .60))],
                    core_reach=(.55, 1.8), lining_gain=.32, lining_falloff=3.0, hotspot_scale=700.0, hotspot=(.56, .70),
-                   hotspot_gain=.35, streaks=14.0, soot=(.50, .68), soot_gain=.60, bright=(.55, 1.15), hue_shift=.30, strength=1.15,
+                   hotspot_gain=.35, streaks=14.0, soot=(.44, .66), soot_gain=.80, bright=(.55, 1.15), hue_shift=.30, strength=1.15,
                    plug=('dark',))      # the engine part's own zone(s) that are the plug cone: glow with the throat
 GLOW_STRENGTH = dict(glow=.9, ember=.035)    # the running lights' strength is LIGHT_STRENGTH (below)
 GLOW_TINT = dict(glow=(1.0, .45, .30), ember=(.60, .18, .12))   # times the faction's engine colour: redder, never peach
@@ -390,6 +445,7 @@ def faction_look():
 
 def glow_material(zone):
     if zone == 'lamp': return lamp_material()
+    if zone in SLITS['tints']: return slit_material(zone)
     f = faction_look(); col = f['accent'] if zone == 'light' else f['engine']
     # the engine throat is the ship's glow surface (export7 names the first p3_glow material CODE_glow); the bell lining and the
     # running lights are their own emissive surfaces
@@ -397,7 +453,7 @@ def glow_material(zone):
     b = m.node_tree.nodes['Principled BSDF']
     base = .03 if zone == 'light' else .08
     b.inputs['Base Color'].default_value = (col[0] * base, col[1] * base, col[2] * base, 1); b.inputs['Roughness'].default_value = .6
-    if zone == 'light': col = [c * LIGHT_GAIN for c in lin(LIGHT_RGB)]   # lin() divides by the light gain; the lens wants the colour itself
+    if zone == 'light': col = [c * LIGHT_GAIN for c in _lin(LIGHT_RGB)]   # _lin() divides by the light gain; the lens wants the colour itself
     elif zone in GLOW_TINT: col = [c * k for c, k in zip(col, GLOW_TINT[zone])]
     b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = LIGHT_STRENGTH if zone == 'light' else GLOW_STRENGTH.get(zone, 2.0)
     return m
@@ -479,9 +535,42 @@ LAMP_RGB = (232, 150, 74)   # #e8964a (sRGB): warm amber
 LAMP_STRENGTH = .9          # linear red channel 0.80 x 0.9 = 0.72: lit, under the game's 0.8 glow threshold (no halo)
 
 
+# ------------------------------------------------------------------------------------------------------------ salvaged slits
+# Wave 1 step 2 scale cue (Ryan, Nov 29 2026 19:42 UTC, call F, R472: "dim, mismatched salvaged slits with a brightness cap
+# enforced in the kit (their Never list bans bright light)", never a clean lit window cluster). plating.py cuts them into a few
+# flank plates: each a framed housing in bevelled oily iron, a recess with a dark back wall, and a narrow lens set deep in it.
+# They never line up: sizes, tilt, spacing and colour differ, and some are dead (no light). Each tint below is (sRGB, strength);
+# a lit lens's brightest linear channel times its strength must stay under CAP (well under the running lights' 0.77 and the
+# game's 0.8 glow threshold, so a slit never blooms). slit_material refuses a tint over the cap.
+SLITS = dict(cap=.32, tints=dict(slit_a=((214, 120, 52), .34),     # dim salvage amber
+                                 slit_b=((170, 46, 24), .40),      # dull red, an old warship's battle lamp
+                                 slit_c=((150, 138, 96), .26)),    # a tired yellow-white work lamp, the dimmest
+             # the plater (plating.py): share of flank plates offered one, the ship's most, the dead share, sizes in world units,
+             # and the least spacing between two (world units); a slit anything covers is never built (plating.place_slits)
+             share=1.0, most=14, dead=.30, length=(.10, .24), height=(.022, .040), frame=(.010, .016), depth=(.012, .022),
+             tilt=6.0, flank_nz=.45, spacing=.45, clear_points=.05)
+
+
+def slit_brightness(zone):
+    rgb, k = SLITS['tints'][zone]
+    return max(_lin(rgb)) * LIGHT_GAIN * k
+
+
+def slit_material(zone):
+    """one salvaged slit lens (SLITS): emissive, dim, under the kit's cap"""
+    rgb, k = SLITS['tints'][zone]
+    if slit_brightness(zone) > SLITS['cap']:
+        raise SystemExit(f'hullbreakers stack: slit {zone} at {slit_brightness(zone):.3f} is over the brightness cap {SLITS["cap"]} (R472)')
+    m = bpy.data.materials.new(f'p3_{zone}'); m.use_nodes = True
+    b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in _lin(rgb)]
+    b.inputs['Base Color'].default_value = (col[0] * .04, col[1] * .04, col[2] * .04, 1); b.inputs['Roughness'].default_value = .5
+    b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = k
+    return m
+
+
 def lamp_material():
     m = bpy.data.materials.new('p3_lamp'); m.use_nodes = True
-    b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in lin(LAMP_RGB)]
+    b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in _lin(LAMP_RGB)]
     b.inputs['Base Color'].default_value = (col[0] * .03, col[1] * .03, col[2] * .03, 1); b.inputs['Roughness'].default_value = .6
     b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = LAMP_STRENGTH
     return m
@@ -498,6 +587,9 @@ DECALS = [
     dict(name='clan mark', cell=0, face='top', x=(.30, .34, .38, .42), y=(0.0, .03, -.03), w=.050, h=.050, alpha=.80, min_facing=.9),
     dict(name='kill tallies', cell=2, face='side', x=(.62, .58, .66, .54), z=(.50, .78), w=.040, h=.020, alpha=.80),
     dict(name='warning chevrons', cell=3, face='side', x=(.08, .11, .14), z=(.35, .65), w=.030, h=.015, alpha=.70),
+    # Wave 1 step 2 scale cue (issue 2409): a small stencilled hull number low on the stern quarter, half the size of the bow
+    # code, so the eye has a second, smaller mark to size the ship by (same stencil cell, same hand-painted wear)
+    dict(name='stern number', cell=1, face='side', x=(.80, .84, .76, .88), z=(.30, .55), w=.026, h=.013, alpha=.75),
 ]
 
 
@@ -575,7 +667,15 @@ def decal_atlas(res=1024, code=None):
     # wear: every mark has bare patches where the paint came off
     holes = np.kron(rng.random((res // 16, res // 16)) < .18, np.ones((16, 16))) > 0
     A[..., 3] *= np.where(holes, .25, 1.0)
+    A[..., :3] = lift_srgb(A[..., :3])
     return A
+
+
+def lift_srgb(rgb):
+    """an sRGB image (0..1) with the battle lift baked in (authored look, LIFT at the top), as lin() does for the paint"""
+    c = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4) * LIFT
+    c = np.clip(c, 0, 1)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - .055).astype(np.float32)
 
 
 # ------------------------------------------------------------------------------------------------------------ the trim sheet
@@ -622,6 +722,8 @@ def trim_sheet():
     # weld: a rippled bead along the tile
     n = 128; y, x = np.mgrid[0:n // 4, 0:n]; b = np.clip(1 - np.abs(y - n / 8) / (n / 14), 0, 1) * (.75 + .25 * np.cos(x / n * 2 * math.pi * 12))
     T['weld'] = np.dstack([np.stack([.35 + .3 * b] * 3, -1), b])
+    for k_ in T:
+        T[k_] = np.dstack([lift_srgb(T[k_][..., :3]), T[k_][..., 3]])
     return T
 
 

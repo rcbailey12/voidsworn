@@ -131,7 +131,7 @@ function checkSandboxAcl() {
 function shellName() { return windows ? 'powershell.exe' : 'pwsh'; }
 function checkSandboxHandoffTargets() {
   const pcRoot = path.join(profile, 'Downloads', 'voidsworn_test');
-  const lane = path.join(pcRoot, 'board_e');
+  const lane = path.join(pcRoot, 'board_j');
   const checkout = path.join(lane, 'repo');
   const out = path.join(lane, 'issue-2144');
   const sandboxProfile = path.join(root, 'sandbox-profile');
@@ -460,7 +460,7 @@ try {
   dateTree(edited, 8);
   const laneNewest = makeCopy('repo-kept-newest', 30, laneB);
   fs.utimesSync(laneNewest, new Date(2030, 0, 1), new Date(2030, 0, 1));
-  const newLaneKeeps = ['board_e', 'board_f'].map(lane => {
+  const newLaneKeeps = ['board_e', 'board_f', 'board_g', 'board_h', 'board_i', 'board_j'].map(lane => {
     const dir = path.join(pc, lane, 'repo-kept-newest');
     write(path.join(dir, 'tracked.txt'), lane);
     return dir;

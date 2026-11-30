@@ -3662,7 +3662,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		t["shp"] = JSM.jsround(t["shMax"] * float(ceH["n"])); syncShields(t); B["tr"]["columnUsed"] = 1; treeFx(t, "columnEndures", "the emptied shield refills")   # Maren T3a
 	var arm: float = hitArmor(att, w, t)
 	if t.get("m3SecArmor") is Dictionary: arm = min(0.8, arm + float(z0(t["m3SecArmor"].get(t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad]))))   # issue 1650 Double-Riveted Seam
-	var hull: float = (through + shieldable) * (1.0 - (arm * 0.5 if rear else arm))
+	var armor_share := arm * 0.5 if rear else arm
+	var hull: float = (through + shieldable) * (1.0 - armor_share)
 	hull *= braceMul(t)
 	hull *= cmdTaken(t) * guardMul(t)
 	if t.get("m3GuardR") != null and B != null and t["m3GuardR"] == B["round"]: hull *= 0.75   # issue 1650 Hardened Restoration
@@ -3749,6 +3750,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		B["mirrorQ"].append({"t": t, "att": att, "hull": hull})
 		if _volleyDepth == 0: settleMirror()
 	var hit_event := {"t": "hit", "unit": _uid(att), "target": t["id"], "quad": quad, "section": t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad], "shield": JSM.jsround(absorbed * ion), "hull": hull, "crit": crit}
+	# Presentation only: the share stopped by plate, after shields but before brace and other reductions.
+	hit_event["armorFraction"] = armor_share if through + shieldable > 0.0 else 0.0
 	if not combat_hit.is_empty():
 		hit_event["hit_stamp"] = combat_hit["timestamp"]   # presentation joins the fatal record to this exact shot
 	if absorbed > 0 and t["shMax"] > 0:
@@ -4408,6 +4411,11 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			if jt(ar) and not jt(t.get("dead")):
 				var arc_hit := _combat_hull(t, float(ar), origin)
 				if t["hp"] <= 0 and fatal.is_empty(): fatal = arc_hit
+				# The electrical short is a hull contact after the volley, not one of its shots.
+				if float(arc_hit["hull_applied"]) > 0.0:
+					emit({"t": "hit", "unit": _uid(u), "target": t["id"], "quad": quad, "shield": 0,
+						"hull": arc_hit["hull_applied"], "crit": false, "hit_stamp": arc_hit["timestamp"],
+						"shield_short": true, "float": false})
 				res.hull += ar; u["dealt"] = u["dealt"] + ar; boonFx(t, "s_arc", "−" + ns(ar), -56)
 	if res.hull > 0: flt(t, "−" + ns(res.hull) + " hull", "#ffd27a" if res.crits else "#ffae42", 0)
 	if res.hits == 0: flt(t, "Miss", "#9a9384", 0)

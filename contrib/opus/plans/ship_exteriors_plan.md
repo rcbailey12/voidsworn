@@ -1,6 +1,6 @@
 # Ship exteriors: the post-playtest build plan
 
-Plan only. No building starts until the playtest is done and its findings are folded into the one post-playtest plan (R465).
+Plan only. No building starts until the playtest is done and its findings are folded into the one post-playtest plan (R465), except work that lands before the exe in the R484 window (Nov 30 2026, about 12 hours).
 Written Nov 29 2026 from main 0faca2b3; facts refreshed against main ff391a0f after the Artoo and Duet reviews (section 12). Thread: "Plan the ship exteriors overhaul". Refs #1778, #1681, #1684, #1943, #1908, #1362.
 
 Ryan's order (Nov 29 2026, project chat): Ship Exteriors V2 look (1778) first; then the Iron Mandate rebake (1681) and the
@@ -70,7 +70,7 @@ against what the game actually loads before any job is briefed.
 | Nov 19 cohesion rule, R333 | Fix the look in the shared stack or kit, never ship by ship. |
 | R407, RULEBOOK 3.12 | No GPU capture on a PR before green checks and a passed review. |
 | RULEBOOK 3.9 | Frame time judged by the scene gate (12.5 ms); triangles and memory are reported, not capped. |
-| R465 | Nothing here starts before the playtest and the one post-playtest plan. |
+| R465, R484 | Nothing here starts before the playtest and the one post-playtest plan, except what lands before the exe in the R484 window (Wave 0, the Wave 1 stacks and pilots, data and tools); half-done work waits. |
 
 ## 4. The waves
 

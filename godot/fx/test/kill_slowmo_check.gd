@@ -88,9 +88,12 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0, flagship := fals
 		if capital and not checked_tell and real_t >= 1.9:
 			checked_tell = true
 			var motion: Transform3D = s.get_meta("death_motion", Transform3D.IDENTITY)
-			var angles := motion.basis.get_euler() * (180.0 / PI)
-			_check((angles.x > 8.0 and angles.z < -4.0) if on else motion.is_equal_approx(Transform3D.IDENTITY),
-				"capital at 1.9 s lists and dips its bow, or stays still under reduce motion")
+			var angles := motion.basis.get_euler()
+			var goal: Vector3 = s.get_meta("death_lean", Vector3.ZERO)
+			var leaning := goal.length() > deg_to_rad(2.0) and angles.dot(goal) > 0.90 * goal.length_squared() \
+				and absf(angles.x) <= deg_to_rad(10.0) and absf(angles.z) <= deg_to_rad(5.0)
+			_check(leaning if on else motion.is_equal_approx(Transform3D.IDENTITY),
+				"capital at 1.9 s approaches its seeded lean within the existing limits, or stays still under Reduce Motion")
 			_check(DEATH._death_pose(s, motion).is_equal_approx(s.xf()), "the split frame uses the drawn hull pose, without applying the list twice")
 		if (capital or flagship) and not checked_core:
 			var mat := _core_material(fx)

@@ -1,0 +1,4 @@
+{
+ "note": "Issue 2405: the Board's fate per ledger row (repaint, re-export, replaced, kept on purpose; a reason may follow a colon). tools/recipe/asset_ledger.py reads it so a rebuilt ledger keeps the fates.",
+ "fates": {}
+}

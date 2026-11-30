@@ -971,6 +971,14 @@ func impact_cue(fam: String, target_fac: String, heavy := false, shooter := "") 
 	return str(HIT_BY_WEAPON.get(fam, "hit"))
 
 
+func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
+	var name := impact_cue(fam, target_fac, false, shooter)
+	var variant := weapon_variant(name, shooter, wid) if name == "hit_acid" else ""
+	play(name, {"pos": pos, "gain": 0.5, "variant": variant})
+	if not HIT_BY_TARGET.has(target_fac):
+		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30}))
+
+
 func impact(fam: String, target_fac: String, pos, heavy: bool, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
 	var name := "shield" if shield_only else impact_cue(fam, target_fac, heavy, shooter)
 	var bite := weapon_variant("hit_acid", shooter, wid)

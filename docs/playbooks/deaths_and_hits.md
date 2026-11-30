@@ -87,17 +87,20 @@ pigments and seam cooling on the actual wreck pieces.
 
 ### Flagship death staging (R466, issue 2337)
 
-- **Tell.** A capital heels about 10 degrees, dips its bow about 5 degrees and sags before it breaks. Each chain blast
-  can send a brief, damped lurch through the hull at 19 to 24 rad/s. There is no steady buzz. Reduce motion takes out
-  the capital's added movement. Cook-off blasts follow the drawn hull. The wreck starts in that same pose and still
-  settles where it broke.
+- **Tell.** A capital tips away from the killing contact when known, or the last hit when the kill has no contact. With
+  no usable side it picks a seeded direction. Roll and pitch vary up to 10 and 5 degrees respectively. The FX seed,
+  ship ID, cause, attacker and weapon seed the lean and the split gas, so playback time does not change their rolls
+  (issue 2375). The hull still sags, and each chain blast can send a brief, damped lurch at 19 to 24 rad/s.
+  There is no steady buzz. Reduce Motion takes out the capital's added movement. Cook-off blasts follow the drawn hull.
+  The wreck starts in that same pose and still settles where it broke.
 - **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and drops faster
   within the same three-second cooling window. Wider, more widely spaced deck and bulkhead bands target four to six deck
   levels at camera 170. The shader exposes peak heat and cooling power so future face masks can tune them separately.
   Pearl glass, torn flesh and each faction's existing death and acid beats keep their own treatment.
 - **Reactor.** Capital core cards are 42 percent of their old size at intensity 1.8. A cruiser flagship keeps its cruiser
-  card size and gets flash priority. The larger, faint front and faction light still mark the break. Soft core cards,
-  chain blasts and secondaries fade their opacity instead of laying a dark card across the ship.
+  card size and gets flash priority. Capital cores keep the faction light and hot flash, without the circular front or
+  the baked soot around it. Soft core cards, chain blasts and secondaries fade their opacity instead of laying a dark
+  card across the ship.
 - **Flash counter.** Routine flashes that would count yield once two rolling-second slots are spent. The third is for a
   capital or flagship core, a shield break or a heavy torpedo (`htorp` or `startorp`). Ordinary Hullbreaker rockets
   stay routine. A permitted hero flash keeps its event light even if a nearby routine flash just yielded. Small
@@ -133,7 +136,11 @@ The cruiser's death, longer and heavier:
 - The tell runs to about 2.0 s. Lights die deck by deck. Five chain blasts walk the break line as the hull lists, dips
   and lurches. The camera does not shake with the hull.
 - The core flash stages for 0.22 s, with a card at 42 percent of the original 423 px target. It lights hulls within
-  about three hexes. The body is 380 px for about 4.5 s where the gas body is used.
+  about three hexes. There is no ship-wide smoke body or core shock ring (issue 2375). Unequal, narrow wisps vent from the
+  torn faces into and along the break, following their own sections as they move. A staged joint waits for its own
+  section release, and a glued joint vents only if it snaps. Each wisp returns to the shared picture pool when it fades
+  or its wreck is cleared. Glasswrights have no smoke, Chorus keep their rupture, and acid kills carry no vapour or soot.
+  Eclipse gas stays violet.
 - It breaks into three pieces along its authored lines: two halves and one more (a spire line, a module, a shade band: the
   faction's sheet says which).
 - Ten secondaries. Coals cool for about 14 s. The pieces part and settle where they broke.
@@ -145,8 +152,9 @@ Installed (issue 1077, on by default since Ryan's yes on pass 6, Nov 20 2026; `r
 (fx_death.gd `_strain_begin`), on the fracture plan's break lines (the authored seams on a new build): the plating along
 each line bulges and ripples, hairline cracks light along a ragged line that steps across the plates (never a straight
 cut, Ryan on pass 4B), and the hull groans between the chain blasts (sparks, a small plate, a jolt). Smoke is light: one
-small puff per blast, no smoke body or gas veil at the core and no puff where the pieces part (Ryan on pass 4B: "way too
-much smoke"; pass 5: no haze at the split). A strained death breaks on one crack: a capital splits in two like a cruiser,
+small puff per blast, no smoke body or gas veil at the core (Ryan on pass 4B: "way too much smoke"; pass 5: no haze at
+the split). The capital's narrow wisps are tied to open faces instead of covering the wreck. A strained death breaks on
+one crack: a capital splits in two like a cruiser,
 and on an authored hull only the crosswise joint nearest the core breaks, with no lengthwise joints (fx_death.gd
 `fracture_plan`, Ryan on pass 5; a lengthwise joint's plane would cut its now longer parent where no joint was built, S8 and S9). After the split the pieces part by about a fifth of the length and settle, fragments slow,
 and a warm light sits in each gap; the torn insides are sooted (fx.gd `wreck_interior`), since the grouped wreck keeps them
@@ -184,6 +192,39 @@ A single-frame spark and a puff, under 40 px, no wreck. Twenty of them dying mus
 | Acid or spines (melt) | No tear and no strain crack: the plating glows a sick yellow-green only where the acid hit (each hit a ragged patch that spreads until the hull parts), never the whole hull. The patch is etched into the plating, never a soft glow: a hard eaten edge, a thin bright rim where it is still eating, a dim pitted floor, and nothing past the edge (Fable and Astra, Nov 23: the soft-edged patch read as the banned cloud). Any metal faction dies this way when acid kills it; its own faction break is not drawn. | Few pieces; the faction's own cook-off flashes as it breaks off (core flash, faction pop, secondaries, Sunward magazine pops, Navy arcs across the break, Glasswright light spill, in the faction's colours, never green and never sooty; Ryan Nov 22: "like the engines and weapons are cooking off"), but never the soft green bloom (it read as a cloud); the torn faces and wound plating stay acid green, never orange; no fire, no smoke, no vapour (R398). |
 | Burn-out (dark) | Lights and engines die; one vent of gas. | No break: a whole cold hulk drifts. No fire at all. |
 | The dead star (tidal) | The hull stretches toward the well. | Pieces stream toward the star in a curve. |
+
+### The death picker table (issue 2412; plan section 11.3, 11.4, 11.7)
+
+`godot/fx/data/death_table.json` is the one table the section 11 death picker reads: killing weapon id (the death event's
+`weapon`, PR 2370) by hull size by victim faction, giving the break line, joint face, parting, small-hull archetype, extras
+and colours. It is data only: nothing in the game reads it yet (the game-side reader is a later job), and it never changes a
+combat result, salvage or save (RULEBOOK 7.4). The rules' cause stays the outer key; the weapon only shapes the look inside it.
+Its validator `contrib/opus/tools/death_table_check.js` (fixtures in `death_table_tests.js`, a standing checks row) fails on a
+rules weapon or faction with no row, a cause the rules do not have, a weapon whose cause disagrees with rules.gd killCauseOf,
+more than three main pieces, any combat field, and any weapon, size and faction mix that lands on a Never list (tags such as
+fire on Glasswrights, smoke on a melt, shrapnel on the Chorus; colours such as blue on Sunward or anything not violet on
+Eclipse). `resolve()` in the validator is the reference picker the game reader must match. Change the table, then run the
+check. Board picks where section 11 left a choice open:
+- Hull classes map to sizes: carrier and battleship are capital; battle-barge, bio-titan, ark, tomb-ark, dreadnought and
+  super-dreadnought are flagship; squadrons are a wing pop only.
+- Small-hull archetype by cause: blast and flay pop, dark roll, cut torch, big snap, melt and tidal none (their own looks).
+- The Chorus takes its palette from `damage_glow` (it has no `death` entry) and swaps shrapnel, glints, hot glow and melted
+  flaps for bone shards, flesh strands, seared tissue and torn veins. Glasswrights swap hot glow for a cold edge and shrapnel
+  for pane shards; the Directorate swaps hot glow and melted flaps for its cold edge.
+- `sparks` is written `glints` (R473: no straight-line sparks).
+- Melt's acid green is a weapon mark (R398) and is exempt from the faction hue rule, Eclipse included; the cook-off colours
+  stay the victim's own.
+- `ram` and `board` rows mirror the battle view's view causes (big and dark); an empty weapon id uses the cause row alone.
+- Escape pods only on the Sunward, Directorate and Hullbreakers (11.7), never on melt or tidal deaths.
+- Room-gated looks (review of PR 2416): the reactor burst needs a reactor or core room in the piece that opens; cook-offs,
+  spine chain blasts, still-dying pieces and escape pods need a room of their kind (from the exported room boxes). With no
+  room data the picker lists them as candidates and adds nothing; cook-offs come one per distinct source room, and no cause
+  row adds a cook-off by itself. Rooms come from the exporter's records (tools/recipe/destruct_v2.py) through
+  `roomsFromExport`: id is the room name, kind is its canonical role (a reactor is `core`), opening means its owner segment
+  is in the piece the chosen split opens. Each source room blasts once, on the first beat that fits: the reactor burst (a
+  core in the opening piece), then the pre-break spine chain (a magazine or core in the opening piece), then the later
+  cook-off (every other magazine or core). A beat with no room of its own does not fire. A weapon's drop list (ion: no hot glow, no melted flaps) applies to the final look, so
+  edge cooling never brings the glow back on an ion kill.
 
 ### A wreck that blocks its hex (issue 1236; Ryan, Nov 22)
 
@@ -309,16 +350,39 @@ One ladder, each step plainly bigger than the last at the battle camera: las, ma
 461 (contrib/opus/reviews/hits_report.md). The sizes below are starting points judged by eye in a moving fight, not gates
 (R187): checks protect crashes, saves, comfort (reduce flashing, the flash counter) and frame rate, never a look.
 
+**R466, three reads at camera 170.** A shield takes the hit in a brighter, whiter flash and crackle within its palette. Its
+rim and travelling ripple keep the faction colour. The Directorate gets crisp white, never amber. Eclipse contact is
+violet-white. A beam's shield-end flare and the Acid Thorn's shield pop take the shield's own contact colour. The muzzle
+keeps the firing colour. A shot that reaches armour glances only when plate absorbed at least half the remaining damage,
+no hull damage landed and the hit did not kill. A glance barely shakes the hull and leaves no crater glow, soot or scar. Metal
+throws a narrow spark fan, glass skips unheated chips and Chorus sheds tissue, not metal. A partial shield hit can ripple
+before the glance. The share comes from the same effective armour the rules used, after shields and before brace.
+The glance plays the usual material contact at half gain, a light skip on metal only, and no heavy tail.
+A shield short that reaches the hull plays after the shot that broke the shield, as a separate hull contact with its own
+damage and hit stamp. If the short kills, its contact goes to the death effect. It does not take another volley shot.
+
+A penetrating shot keeps its weapon's own hot impact and scar. The hot core sits clear of the plate and sheds its dark
+atlas edges. Reduce Flashing softens the rise and fall of the lifted core as well as the flash. Metal soot peels away behind
+the sparks. One short afterbeat points out of the strike with a quiet breach vent cue, then the wound's edge cools over about
+2.5 seconds. The rim and afterbeat keep the damage colour, including acid, plasma, ion and prism. Acid and glass use light
+in place of the new gas cone. Glasswrights and Chorus acid give off no impact vapour, including the bioplasma cooling gas card.
+The same gun leaves a larger wound when it deals more hull damage, within the existing mark and cutout limits. Fixed macro
+mouths glint for 0.11 s before firing. The gauss far-side sparks and chips reach about 30 percent farther without changing
+the slug's flight.
+
+For the Board's c170 sheet, use the six matched shots in `godot/bench/look_moments_hits_2338.json`. The penetration
+rows also sample the vent and the end of the cooling edge. Shoot after checks and review pass (R407).
+
 | Hit | Flash | Body | What stays |
 |---|---|---|---|
 | Las | 40 px, one or two frames of white. | A tiny hot spark. No smoke. | A small scorch that glows for about a second and a half. |
 | Macro | 56 px. | A punch: a short cone of sparks off the plate and a brief hot spot. No fireball. | A dent that glows and cools over about two and a half seconds. |
 | Lance | 78 px each pulse. | A contact burn that stays lit and crawls along the hull while the beam dwells, spraying molten metal; a third of a second of tail when it lifts. | A cut line that glows for about three seconds, then a dark scar. |
 | Torpedo on a hull | 140 px for 0.16 s (built at 140, not 154: a lone 154 px flash is over the flash counter's limit and spent the budget deaths need, issue 461), and it lights the hulls near it. | 140 px: fire seen through gas, then gas; debris sprays off the surface. | A wound that glows and cools over about four seconds, then a dark crater that stays. |
-| Torpedo on a shield | 110 px. | The ripple: 156 px, the biggest body of any hit. | A shield scar for about a second. (The shield's own look is Ryan's pick from Muse's three directions.) |
+| Torpedo on a shield | 110 px. | The ripple: 156 px, the biggest body of any hit. | A fading shield ripple for about a second, no hull scar. |
 
 Three upgrades run through all of them:
-1. **Wounds.** Every hull hit leaves a mark that glows and cools, then stays as a scar. A ship that has been in a fight
+1. **Wounds.** A penetrating hit leaves a mark that glows and cools, then stays as a scar. A ship that has been in a fight
    looks like it. (Built: a hot spot that cools over 1.5 s for energy, 2.5 s for shells, 3 s along a lance's line and 4 s
    for a torpedo, over the hull mark of R43.) A ship keeps up to 24 marks, with up to 8 per section.
    Issue 1235 (Neon's damage audit): a first hit on a healthy section leaves at least 70% of the mark it leaves on a

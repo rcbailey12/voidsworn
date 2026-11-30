@@ -12,13 +12,18 @@ class RecordingFX extends "res://fx/fx.gd":
 	var contacts: Array[Vector3] = []
 	var standalone_contacts := {}
 	var breaking_reaction_pending := false
+	var volley_hits: Array = []
+	var volley_arrival := -1.0
+	var standalone_at := -1.0
 
 	func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
 		var inverse: Transform3D = ship(target_id).xf().affine_inverse()
 		var result := super.volley(attacker_id, kind, target_id, opts)
+		volley_hits = opts["hits"]
 		for i in opts["shots"].size():
 			if opts["shots"][i]:
 				contacts.append(inverse * result["points"][i])
+				volley_arrival = maxf(volley_arrival, now + float(result["impacts"][i]))
 		return result
 
 	func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
@@ -26,6 +31,7 @@ class RecordingFX extends "res://fx/fx.gd":
 		var prior: Array = target.get_meta("last_hit", [])
 		var contact = super.standalone_hit(id, hit, from, breaking)
 		standalone_contacts[id] = contact
+		standalone_at = now
 		if breaking:
 			breaking_reaction_pending = not target.has_meta("last_hit") or is_same(prior, target.get_meta("last_hit"))
 		return contact
@@ -83,6 +89,8 @@ func _run() -> void:
 	await _case(api, "guns", true)
 	for kind in ["standalone", "shield break", "ram", "scuttle", "tidal"]:
 		await _special_case(api, kind)
+	await _shield_short(api, 1)
+	await _shield_short(api, 10)
 	print("death_kill_check: %d failures" % failures)
 	quit(1 if failures else 0)
 
@@ -218,6 +226,65 @@ func _check_point(data: Dictionary, expected: Variant, label: String) -> void:
 	_check(expected is Vector3 and contact is Vector3 and contact.is_equal_approx(expected), label + ": FX gets the exact hull-local contact")
 
 
+func _shield_short(api: API, hp: int) -> void:
+	api.new_battle_scenario("s1")
+	var r = api.R
+	var attacker: Dictionary = r.alive("player")[1]
+	var victim: Dictionary = r.alive("enemy")[0]
+	var sid: String = attacker["id"]
+	var tid: String = victim["id"]
+	var ids := [sid, tid]
+	var label := "lethal shield short" if hp == 1 else "surviving shield short"
+	attacker.merge({"q": 2, "r": 6, "facing": 0, "crit": -100, "dmg": 1.0, "fx": {"arcShort": 4}}, true)
+	victim.merge({"q": 5, "r": 6, "facing": 3, "hp": hp, "armor": 0.6, "size": 0.55, "ev": 0,
+		"shMax": 1, "shp": 1, "cov": [1.0, 0.0, 0.0, 0.0], "route": [0, 0, 0, 0]}, true)
+	r.syncShields(victim)
+	r.B["terrain"].clear()
+	var gun: Dictionary = r.mkWeapon("autocannon", "F", {})
+	gun.merge({"pierce": 0, "armorPierce": 0, "r": 5, "opt": 3, "acc": 100, "dmg": 1.6, "shots": 1,
+		"fired": false, "cdLeft": 0, "off": 0}, true)
+	attacker["weapons"] = [gun]
+	var before := api.view()
+	var dealt_before := float(attacker["dealt"])
+	api.take_events()
+	r.rng.rnd_seed(7919)
+	# A single rolled hit drains the last point of shield but armour rounds its hull damage to zero.
+	_check(r.fireWeapon(attacker, 0, victim), label + ": rules fired the weapon")
+	var events := api.take_events()
+	var fires := events.filter(func(e): return e.t == "fire" and e.target == tid)
+	var hits := events.filter(func(e): return e.t == "hit" and e.target == tid)
+	var death := events.filter(func(e): return e.t == "death" and e.unit == tid)
+	_check(hits.size() == 2 and hits[0].shield == 1 and hits[0].hull == 0 and is_equal_approx(hits[0].armorFraction, 0.6)
+		and hits[1].hull == mini(hp, 4) and hits[1].shield == 0, label + ": separate hull contact after the glance")
+	_check(fires.size() == 1 and fires[0].shots == [true] and attacker.dealt - dealt_before == 4
+		and victim.hp == maxi(0, hp - 4), label + ": no added shot or rules damage")
+	if hp == 1:
+		_check(hits.size() == 2 and death.size() == 1 and hits[0].hit_stamp != death[0].hit_stamp
+			and hits[1].get("hit_stamp") == death[0].hit_stamp, label + ": fatal stamp belongs to the short, not the shot")
+	else:
+		_check(death.is_empty(), label + ": still alive")
+	var battle := _battle(api, before, ids)
+	battle.user_speed = 0.05
+	battle.disp[tid] = battle._display_snapshot(battle.VU[tid])
+	var fx: RecordingFX = battle.gfx
+	var target = fx.ship(tid)
+	var playback := events.filter(func(e): return e.t in ["fire", "hit", "death", "shield_down", "section_down"])
+	battle.music_hits = 0
+	await battle._play_batch({"events": playback, "view": api.view()})
+	_check(battle.music_hits == 1, label + ": the music counts one shot, not the short")
+	_check(fx.contacts.size() == 1 and fx.volley_hits.size() == 1 and fx.volley_hits[0].hull == 0,
+		label + ": FX gets just the one projectile with its original damage")
+	_check(fx.standalone_at > fx.volley_arrival and fx.standalone_contacts.get(tid) is Vector3,
+		label + ": a hull-local standalone contact follows the shot at hurried pace")
+	if hp == 1:
+		var data := _check_kill(target, label, str(death[0].cause) if not death.is_empty() else "", gun.id, sid)
+		_check_point(data, fx.standalone_contacts.get(tid), label)
+	else:
+		_check(battle.disp[tid].hp == hp - 4, label + ": displayed hull loses the short damage")
+	battle.queue_free()
+	await process_frame
+
+
 func _special_case(api: API, kind: String) -> void:
 	api.new_battle_scenario("s1")
 	var r = api.R
@@ -268,6 +335,11 @@ func _special_case(api: API, kind: String) -> void:
 	var ship = fx.ship(tid)
 	var rammer = fx.ship(sid)
 	var splash_ship = fx.ship(xid)
+	if kind == "shield break":
+		_check(fx.standalone_hit(tid, {"hull": 0, "shield": 2}, Vector3.INF, false) == null,
+			"standalone shield block does not return a hull contact")
+		_check(fx.standalone_hit(tid, {"hull": 0, "shield": 0, "armorFraction": 0.6}, Vector3.INF, false) == null,
+			"standalone armour glance does not return a hull contact")
 	await battle._play_batch({"events": events, "view": api.view()})
 	match kind:
 		"standalone", "shield break":

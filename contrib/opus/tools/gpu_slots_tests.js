@@ -57,6 +57,7 @@ async function main() {
   const replacements = new Map();
   const identify = (pids, legacyPids = []) => new Map([...pids, ...legacyPids].filter(pid => live.has(pid)).map(pid => [pid, replacements.get(pid) || identity(pid)]));
   const slots = new Slots(fakeRoot, identify);
+  assert.equal(await slots.soloBusy(), false, 'no claim allows a new code lane');
   assert.equal(await slots.step(holder(1)), null, 'missing go must block');
   put(path.join(fakeRoot, 'gpu_go.txt'), 'GPU not cleared\nGPU cleared');
   assert.equal(await slots.step(holder(1)), null);
@@ -67,17 +68,22 @@ async function main() {
   assert.equal(slots.read('gpu_slot_2').started, 'fake start');
   pass('fake processes: exactly two slots, holder issue/start, missing and withdrawn go block');
   assert.equal(await slots.step(holder(3, 'solo')), null);
+  assert.equal(await slots.soloBusy(), true, 'a live pending solo reservation holds a new code lane');
   await slots.release('1');
   assert.equal(await slots.step(holder(4)), null, 'pending solo must block new shared work');
   assert.equal(await slots.step(holder(3, 'solo')), null, 'solo must drain the second slot too');
   await slots.release('2');
   assert(await slots.step(holder(3, 'solo')));
+  assert.equal(await slots.soloBusy(), true, 'an active solo claim holds a new code lane');
   assert.equal(await slots.step(holder(4)), null);
   await slots.release('3'); assert(await slots.step(holder(4)));
+  assert.equal(await slots.soloBusy(), false, 'a released claim and a new shared worker allow code lanes');
   await slots.release('old token'); assert(slots.read('gpu_slot_1'));
   live.delete(4); assert(await slots.step(holder(1)));
   await slots.release('1');
   slots.write('gpu_solo', holder(4, 'solo'));
+  assert.equal(await slots.soloBusy(), false, 'a dead solo owner cannot wedge a code lane');
+  assert(slots.read('gpu_solo'), 'the code lane probe leaves the stale claim for the GPU arbiter');
   assert(await slots.step(holder(2)), 'dead solo waiter must be reclaimed');
   pass('fake processes: solo drains both, blocks arrivals, releases, and reclaims dead slots and waiters');
   await slots.release('2');
@@ -365,23 +371,27 @@ async function main() {
   assert.notEqual(badWeight.code, 0); assert(/positive integer/.test(badWeight.error));
   pass('real concurrent clients: mixed weights fill capacity, a setting increase admits a waiter, solo drains every slot');
 
-  // Issues 947 and 2057: main and B may take GPU work; C to F refuse by flag or by folder.
+  // Issues 947, 2057 and 2389: main and B may take GPU work; C to J refuse by flag or by folder.
   const lanes = [['', 'C:\\v\\board\\repo', ''], ['B', 'C:\\v\\board_b\\repo', ''], ['', 'C:\\v\\board_c\\repo', 'C'],
     ['', 'C:\\v\\board_d\\repo', 'D'], ['', 'C:\\v\\board_e\\repo', 'E'], ['', 'C:\\v\\board_f\\repo', 'F'],
     ['C', '/tmp/x', 'C'], ['D', '/tmp/x', 'D'], ['E', '/tmp/x', 'E'], ['F', '/tmp/x', 'F'],
     ['', '/home/v/board_f/repo/sub', 'F'], ['', '/tmp/board_fx', '']];
+  for (const l of 'GHIJ') {
+    lanes.push([l, '/tmp/x', l], ['', `/home/v/board_${l.toLowerCase()}/repo`, l]);
+  }
+  lanes.push(['K', '/home/v/board_k/repo', '']);
   for (const [flag, cwd, want] of lanes) assert.equal(codeOnlyLane(flag, cwd), want, `lane ${flag || '-'} at ${cwd}`);
   const codex = fs.readFileSync(path.join(pc, 'codex_issue.bat'), 'utf8');
   for (const [dir, board] of [['build_b', 'board'], ['build_c', 'board_b'], ['build_d', 'board_c'], ['build_e', 'board_d'],
-    ['build_f', 'board_e'], ['build_g', 'board_f']]) {
+    ['build_f', 'board_e'], ['build_g', 'board_f'], ['build_h', 'board_g'], ['build_i', 'board_h'], ['build_j', 'board_i'], ['build_k', 'board_j']]) {
     assert(codex.includes(`if /i "%LANEDIR%"=="${dir}" set "BOARD=${board}"`), `runner maps ${dir} to ${board}`);
   }
-  pass('lane selection: main and B take GPU work, C to F refuse; each tools copy maps to its own board folder');
+  pass('lane selection: main and B take GPU work, C to J refuse; each tools copy maps to its own board folder');
 
   for (const name of ['codex_issue', 'work_issue']) {
     const bat = fs.readFileSync(path.join(pc, name + '.bat'), 'utf8');
     assert(bat.includes('PC_GPU_ISSUE=%N%'));
-    for (const lane of 'CDEF') assert(bat.includes('PC_GPU_LANE=' + lane));
+    for (const lane of 'CDEFGHIJ') assert(bat.includes('PC_GPU_LANE=' + lane));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('tmo.bat'));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('PC_GPU_WEIGHT=2'));
   }
