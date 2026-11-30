@@ -27,10 +27,18 @@ SHARED = os.path.normpath(os.path.join(HERE, '..', 'shared'))
 if SHARED not in sys.path: sys.path.insert(0, SHARED)
 from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'voidsworn'
+# Ship exteriors Wave 1 step 3 (issue 2410, plan contrib/opus/plans/ship_exteriors_plan.md; R411 item 3, RULEBOOK 5.18): the
+# stack's hull and parts maps say authored_look, so godot/render/look.gd gives them no READ lift. The paint is therefore written
+# at the tone it must show (lift 1.0), and the game shows the same brightness the lifted paint showed before (Ryan's pick B,
+# "today's brightness"). READ_LIFT stays for what still takes the READ row: the legacy A4 coat (bake_existing_atlas never marks
+# its maps authored) and the old untrimmed inside fallback. look.gd's voidsworn READ row stays until no unrebaked Sunward hull
+# is left (plan Wave 1 step 3).
+AUTHORED_LOOK = True
 
 
 battle_lift = partial(battle_lift, FACTION)
-LIFT = battle_lift()
+READ_LIFT = battle_lift()
+LIFT = 1.0 if AUTHORED_LOOK else READ_LIFT      # the lift the game puts on this stack's maps (issue780/756 audits read it)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # sunward.md section 2: sampled from S8 (contrib/codex/design/concept_round5_2026_11/voidsworn_S8_sheet.jpg) by the chair,
@@ -58,6 +66,7 @@ SPIRE_HOT = (252, 171, 59)      # #fcab3b, the bar tip
 
 
 # Black iron needs no hue boost; compensate only for this faction's battle lift.
+lin_read = partial(lin, lift=READ_LIFT)       # paint that still gets the READ lift in game (the legacy coat, the old insides)
 lin = partial(lin, lift=LIFT)
 
 
@@ -99,10 +108,11 @@ def stepped(srgb):
     return _to_srgb255(np.asarray(lin_raw(srgb)) * k)
 
 
-def pair(k):
+def pair(k, read=False):
     lo, hi = CONCEPT[k]
     if k in IRON_STEP_KEYS: lo, hi = stepped(lo), stepped(hi)
-    return lin(lo), lin(hi)
+    f = lin_read if read else lin
+    return f(lo), f(hi)
 
 
 # ------------------------------------------------------------------------------------------------------------ the layers
@@ -111,8 +121,8 @@ LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0018, edge_gain=24.0,
     # Sunward iron stays free of visible grain. The shared satin coat varies in roughness.
     side_dark=.25, grain_scale=260.0, mottle_scale=40.0, grain=0.0,
-    rough=.33, metal=.48, wear=1.0, grime=.55, ao_dark=.90, red_tone=0.0,
-    rough_floor=.28, bare_roughness=.21, rough_grain=.12, coat_roughness=.18,
+    rough=.33, metal=.55, wear=1.0, grime=.55, ao_dark=.90, red_tone=0.0,
+    rough_floor=.22, bare_roughness=.16, rough_grain=.12, coat_roughness=.18,
     cavity_roughness=.22, scuff_roughness=.30, recess_streaks=1.0, plate_tone_range=.08,
     # sunward.md 1: triangles on the flat fields (patch_big), rectangles on the curves and the triangular infill (patch_small),
     # over-plates at deck edges and spire roots only (patch_over, a share of .08 of their cells)
@@ -134,11 +144,16 @@ LAYERS = dict(
     wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=.90,
 )
 # Grime is carbon soot (GRIME below), with rust 0 everywhere. Recesses keep a rougher coat than exposed iron.
+# Ship exteriors Wave 1 step 1 (issue 2410): a two-sided PBR split, nothing left in the old 0.4 to 0.48 "painted clay" middle.
+# Ryan's pick B (Nov 29 2026, plan section 8 item 3 and the section 10 cloud proof): today's brightness, the body iron a little
+# metallic (about 0.55), the worked iron (bands, rims, bolts, brass machinery) bare and bright-metal (about 0.90, rough 0.22), the
+# bare worn edges 0.16 rough; the recessed fields and the soot are coated and sooty, so genuinely not metal. The 0.80 to 0.92
+# all-over forged iron of 1778 is the rejected option C and is not used.
 _Z = dict(
-    siron=dict(rust=0, grime=.55, patchwork=1.0, rough=.33, metal=.48, wear=1.08),
-    siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.52, metal=.35, wear=.48),
-    sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.26, metal=.62, wear=1.32, handling_wear=.50),
-    dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.1, rough=.92),
+    siron=dict(rust=0, grime=.55, patchwork=1.0, rough=.33, metal=.55, wear=1.08),
+    siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.62, metal=.12, wear=.48),
+    sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
+    dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
 )
 _BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot')
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
@@ -153,6 +168,9 @@ for _kind, _g in _BY_KIND.items():
         ZONE_BY_KIND[(_kind, _zn)] = _nz
 for _k, _z in ZONES.items():
     _z['lo'], _z['hi'] = pair(_BASE[_k])
+# the legacy A4 coat keeps its READ-lifted tones (its maps are not authored, so the game still lifts them)
+ZONES['siron_legacy'] = dict(_Z['siron']); _BASE['siron_legacy'] = 'iron'
+ZONES['siron_legacy']['lo'], ZONES['siron_legacy']['hi'] = pair('iron', read=True)
 FALLBACK = 'siron'
 MODULE_TONES = dict(body=1.0, dark_cast=.94, worked=1.02)
 HULL_FAMILIES = ('body', 'dark_cast')
@@ -166,9 +184,9 @@ GRIME = lin(CONCEPT['soot'][0])       # carbon soot
 RUST = RUST_DARK = GRIME              # read by the shared rust layer only where a zone has rust, and no Sunward zone has
 
 # The A4 sheets already carry livery, panel seams and rivets in a single atlas.
-LEGACY_FINISH_ZONE = 'siron'
+LEGACY_FINISH_ZONE = 'siron_legacy'
 LEGACY_ALBEDO_BLEND = .64
-LEGACY_COAT = dict(rough=.24, metal=.48, wear=1.32, handling_wear=.40, rivets=0, normal_strength=.85)
+LEGACY_COAT = dict(rough=.24, metal=.55, wear=1.32, handling_wear=.40, rivets=0, normal_strength=.85)
 
 
 def legacy_paint_mesh(obj):
@@ -447,7 +465,7 @@ def emissive_audit(job_dir, cell):
 # ------------------------------------------------------------------------------------------------------------ insides
 # An inside seen from outside reads as the dark inner liner (R99 Q1): sunward.md's liner, dark with a faint warm tint, a faint
 # tint per room so a broken ship's spaces are not all one; the reactor core keeps its ember light.
-INSIDE_BASE = lin(CONCEPT['liner'][1])
+INSIDE_BASE = lin_read(CONCEPT['liner'][1])      # the old untrimmed inside fallback is not authored: the game lifts it
 INSIDE_TINT = .18
 # Interior Kit V2 (issue 1743, R416 Layer 3) under R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 3):
 # dark forged iron, ash and carbon panel contrast, restrained ember strips, a hot core alone lit (factions.md, Sunward: iron
@@ -511,7 +529,8 @@ RUNNING_LIGHTS = None
 # shared stack's order). Placed by rule on each ship's own surfaces (shared/paint_stack.place_decals): x the station from the bow
 # (0) to the stern (1), z the height band on the side, a top decal searches the deck at y. On a top decal the cell's up (its
 # top row) points to the bow and w runs across the beam, h along the hull; on a side decal the cell's up is up.
-DECAL_CELLS = 2      # 2 x 2: 0 the half-sun crest, 1 the spine line, 2 deck row numbers, 3 heat-shed marks
+DECAL_CELLS = 3      # 3 x 3: 0 the half-sun crest, 1 the spine line, 2 deck row numbers, 3 heat-shed marks, 4 the hull number,
+#                      5 the hatch and lift stencils, 6 the deck-edge frost ticks (cells 7 and 8 are empty)
 DECALS = [
     dict(name='half-sun crest', cell=0, face='top', x=(.30, .27, .33, .24, .36, .40), y=(0.0, .012, -.012, .03, -.03), w=.040, h=.026,
          alpha=.85, min_facing=.85, min_room=.6),
@@ -523,8 +542,52 @@ DECALS = [
          alpha=.80, min_facing=.80, min_room=.6),
     dict(name='heat-shed marks starboard', cell=3, face='top', x=(.62, .58, .66, .70, .55), y=(-.07, -.06, -.08, -.05, -.09, -.10), w=.024,
          h=.016, alpha=.80, min_facing=.80, min_room=.6),
+    # Ship exteriors Wave 1 step 2 (issue 2410), scale cue 3 (Ryan's pick, plan section 8 item 1): small stencils and the hull
+    # number tell the eye how big the ship is. Frost white, stencil-cut (bridged strokes) and worn like the marks above, all
+    # inside the 6 percent frost cap (FROST_CAP; frost_share() measures it on every bake). Sizes in ship lengths: on a cruiser
+    # 14.5 long the hull number is about 0.4 tall and a stencil line about 0.07, tiny beside a 0.9 plate.
+    dict(name='hull number', cell=4, face='side', x=(.16, .20, .13, .24, .28), z=(.40, .80), w=.034, h=.016, alpha=.88,
+         min_facing=.85, min_room=.7),
+    dict(name='hatch stencils', cell=5, face='side', x=(.50, .46, .54, .42, .60, .66), z=(.25, .70), w=.016, h=.006, alpha=.78,
+         min_facing=.85, min_room=.6),
+    dict(name='aft stencils', cell=5, face='side', x=(.78, .74, .82, .70), z=(.25, .70), w=.016, h=.006, alpha=.78,
+         min_facing=.85, min_room=.6),
+    dict(name='deck-edge frost ticks', cell=6, face='top', x=(.36, .40, .44, .32, .48), y=(.05, .06, .04, .07, .08), w=.022,
+         h=.004, alpha=.80, min_facing=.85, min_room=.6),
+    dict(name='deck-edge frost ticks starboard', cell=6, face='top', x=(.36, .40, .44, .32, .48), y=(-.05, -.06, -.04, -.07, -.08),
+         w=.022, h=.004, alpha=.80, min_facing=.85, min_room=.6),
 ]
 FROST_CAP = .06
+
+
+def frost_share(hull_objs, decal_records):
+    """the share of the hull's outside area the frost marks cover (sunward.md: under FROST_CAP): the placed boxes' areas over
+    the hull mesh area, both in the recipe frame (the ship one unit long); an upper bound, as a box is never fully inked"""
+    area = 0.0
+    for o in hull_objs:
+        me = o.data; M = o.matrix_world
+        for poly in me.polygons:
+            vs = [M @ me.vertices[i].co for i in poly.vertices]
+            for k in range(1, len(vs) - 1): area += (vs[k] - vs[0]).cross(vs[k + 1] - vs[0]).length / 2
+    inked = sum(d['w'] * d['h'] for d in decal_records)
+    return dict(hull_area=round(area, 5), decal_area=round(inked, 5), share=round(inked / max(area, 1e-9), 4), cap=FROST_CAP,
+                ok=inked / max(area, 1e-9) < FROST_CAP)
+
+
+# stencil digits (seven strokes, each cut by a stencil bridge), for the hull number
+_SEG = {'0': 'abcdef', '1': 'bc', '2': 'abged', '3': 'abgcd', '4': 'fgbc', '5': 'afgcd', '6': 'afgedc', '7': 'abc', '8': 'abcdefg',
+        '9': 'abcdfg'}
+
+
+def _digit(u, v, ch, x0, w, y0, h, t):
+    """a stencil digit in the box (x0, y0, w, h) of a cell's (u, v), stroke t, each stroke broken by a bridge at its middle"""
+    m = np.zeros(u.shape, bool); x1 = x0 + w; y1 = y0 + h; ym = y0 + h / 2
+    def hbar(y): return (np.abs(v - y) < t / 2) & (u > x0 + t * .3) & (u < x1 - t * .3) & (np.abs(u - (x0 + w / 2)) > t * .35)
+    def vbar(x, ya, yb): return (np.abs(u - x) < t / 2) & (v > ya + t * .3) & (v < yb - t * .3) & (np.abs(v - (ya + yb) / 2) > t * .35)
+    segs = dict(a=lambda: hbar(y0 + t / 2), g=lambda: hbar(ym), d=lambda: hbar(y1 - t / 2), f=lambda: vbar(x0 + t / 2, y0, ym),
+                b=lambda: vbar(x1 - t / 2, y0, ym), e=lambda: vbar(x0 + t / 2, ym, y1), c=lambda: vbar(x1 - t / 2, ym, y1))
+    for k in _SEG.get(ch, ''): m |= segs[k]()
+    return m
 
 
 def ship_code():
@@ -538,17 +601,17 @@ def _srgb(lin_rgb):
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
 
 
-def decal_atlas(res=1024, code=None):
+def decal_atlas(res=1536, code=None):
     """the decal atlas, RGBA in 0..1 (sRGB colour, the albedo it paints), row 0 at the top; drawn here (own work). Frost white,
     stencilled and worn: never fresh paint. The deck numbers and the wear are seeded by the ship's game code"""
     code = code or ship_code()
-    c = res // 2; A = np.zeros((res, res, 4), np.float32)
+    c = res // DECAL_CELLS; A = np.zeros((res, res, 4), np.float32)
     rng = np.random.default_rng(sum(ord(ch) * (k + 3) for k, ch in enumerate(code)) + 756)
     frost = _srgb(lin(CONCEPT['frost'][1]))
     y, x = np.mgrid[0:c, 0:c]; u = x / c; v = y / c
 
     def put(cell, mask, col):
-        cx, cy = cell % 2, cell // 2; sl = (slice(cy * c, cy * c + c), slice(cx * c, cx * c + c))
+        cx, cy = cell % DECAL_CELLS, cell // DECAL_CELLS; sl = (slice(cy * c, cy * c + c), slice(cx * c, cx * c + c))
         a = A[sl]; m = mask.astype(np.float32) * (0.82 + 0.18 * rng.random(mask.shape))
         a[..., :3] = np.where(m[..., None] > 0, col, a[..., :3]); a[..., 3] = np.maximum(a[..., 3], m)
     # 0 the half-sun crest: a half disc on a horizon bar with seven rays (the Sunward's sun at the horizon), rising to the bow
@@ -574,6 +637,29 @@ def decal_atlas(res=1024, code=None):
     for k in range(3):
         x0 = .22 + k * .26; h |= (np.abs(np.abs(u - x0) * 1.1 - (.70 - v)) < .045) & (v > .28) & (v < .72) & (np.abs(u - x0) < .17)
     put(3, h, frost)
+    # 4 the hull number: the game code's class digits (V16 -> 16), stencil-cut, with a short underline bar and a frame tick
+    digits = ''.join(ch for ch in code if ch.isdigit())[-2:] or '00'
+    num = np.zeros((c, c), bool); dw, gap = .30, .08; x = .5 - (len(digits) * dw + (len(digits) - 1) * gap) / 2
+    for ch in digits:
+        num |= _digit(u, v, ch, x, dw, .14, .62, .085); x += dw + gap
+    num |= (np.abs(v - .86) < .025) & (np.abs(u - .5) < .40) & (np.mod(u * 10, 1.0) < .85)
+    put(4, num, frost)
+    # 5 the hatch and lift stencils: two lines of short stencil blocks (the shape of lettering, unreadable at any camera), a
+    # boxed arrow and a hazard bracket, the way handling marks sit by a hatch
+    st = np.zeros((c, c), bool)
+    for row, (y0, nblk) in enumerate(((.22, 6), (.50, 4))):
+        xx = .06
+        for k in range(nblk):
+            wb = .05 + .06 * rng.random(); st |= (u > xx) & (u < xx + wb) & (np.abs(v - y0) < .07) & (np.mod((u - xx) * 60, 1.0) < .8)
+            xx += wb + .025
+    ax = .80; st |= (np.abs(u - ax) < .12) & (np.abs(v - .36) < .20) & ~((np.abs(u - ax) < .09) & (np.abs(v - .36) < .16))
+    st |= (np.abs(u - ax) < .015) & (v > .24) & (v < .48); st |= (np.abs(np.abs(u - ax) - (v - .24)) < .02) & (v < .32)
+    st |= (np.abs(v - .80) < .045) & (u > .06) & (u < .62) & (np.mod((u + v) * 9, 1.0) < .5)
+    put(5, st, frost)
+    # 6 the deck-edge frost ticks: a dashed edge line with a tick at every third dash (a walkway edge seen from far off)
+    tk = (np.abs(v - .5) < .12) & (np.mod(u * 7, 1.0) < .62)
+    tk |= (np.abs(np.mod(u * 7 / 3, 1.0) - .1) < .03) & (np.abs(v - .5) < .40)
+    put(6, tk, frost)
     # wear: the marks are old; patches gone (edge wear eats them further, on the ship)
     holes = np.kron(rng.random((res // 16, res // 16)) < .12, np.ones((16, 16))) > 0
     A[..., 3] *= np.where(holes, .35, 1.0)
@@ -628,7 +714,7 @@ def write_textures(folder, rows, decals):
     png(os.path.join(folder, 'sunward_decals.png'), decals)
     src = 'own work, drawn by tools/blender/kits/voidsworn/stack.py and dedicated CC0 (no downloaded asset)'
     lines = [dict(file='sunward_trim.png', source=src, licence='CC0', used='trim sheet: forged rivets, scuffs (rows: ' + ', '.join(rows) + ')'),
-             dict(file='sunward_decals.png', source=src, licence='CC0', used='decal atlas: half-sun crest, spine line, deck row numbers, heat-shed marks')]
+             dict(file='sunward_decals.png', source=src, licence='CC0', used='decal atlas: half-sun crest, spine line, deck row numbers, heat-shed marks, hull number, hatch stencils, deck-edge ticks')]
     lp = os.path.join(os.path.dirname(folder.rstrip('/\\')), 'licences.json')
     old = json.load(open(lp, encoding='utf-8')).get('textures', []) if os.path.exists(lp) else []
     keep = [r for r in old if r.get('file') not in {l['file'] for l in lines}]
