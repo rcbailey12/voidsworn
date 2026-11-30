@@ -60,6 +60,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [9.9, 10, 9.2, 10.7],
+   "voidsworn.hbattery": [10.2, 8.4, 10, 8.3],
+   "voidsworn.battery": [10.6, 10.3, 10.7, 11]
   }
  },
  "gun_flak": {
@@ -176,6 +181,16 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [20.9, 21.3, 24.3, 20.9],
+   "voidsworn.flak": [9.2, 8.1, 9.1, 8.1],
+   "corsair.flak": [9.2, 8.1, 9.1, 8.1],
+   "hegemony.flak": [7.5, 5.2, 7.5, 5.3],
+   "chorus.spores": [11.9, 9.7, 11.7, 9.6],
+   "deathless.gsentry": [9.7, 9.8, 9.8, 9.7],
+   "deathless.flak": [9.3, 9.8, 10.1, 9.6],
+   "ithar.flak": [3.2, 1.6, 5.9, 3.7]
   }
  },
  "gun_sq": {
@@ -244,6 +259,12 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [8.6, 14.8, 9.7, 9.2, 14.3],
+   "guns": [9.3, 7.1, 7.8, 9.2],
+   "bombs": [5.8, 6.4, 6.7, 8.2],
+   "chorus.sporeb": [10.1, 12.2, 10, 12]
   }
  },
  "gun_las": {
@@ -307,6 +328,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [8.6, 6.3, 7.5, 9.5, 7.1],
+   "voidsworn.autocannon": [11.3, 13, 14.1, 11.4],
+   "voidsworn.turret": [12.7, 11.5, 12.6, 13]
   }
  },
  "gun_plasma": {
@@ -382,6 +408,12 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [12.7, 10.9, 11.6, 12.7, 11.4],
+   "hegemony.laser": [10.9, 4.9, 10.8, 5.8],
+   "hegemony.turbo": [8.8, 9.6, 6.5, 8.6],
+   "hegemony.hturbo": [9.7, 7.2, 9.5, 7.1]
   }
  },
  "gun_tracer": {
@@ -446,6 +478,12 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [21.2, 27.3, 21.4, 27.9],
+   "corsair.autocannon": [8.2, 14.4, 9.8, 14.3],
+   "corsair.turret": [8.2, 14.4, 9.8, 14.3],
+   "corsair.scatter": [7, 5.6, 6.9, 5.5]
   }
  },
  "gun_spine": {
@@ -497,6 +535,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [23, 24.3, 25.2, 24.3],
+   "chorus.bioplasma": [13.6, 8.8, 14.4, 9.6],
+   "chorus.tendril": [10.1, 11.7, 10.4, 11.5]
   }
  },
  "gun_needle": {
@@ -560,6 +603,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [6, 11.2, 6.8, 6.5, 9.8],
+   "ithar.shard": [10.2, 10.8, 11.2, 10.6],
+   "ithar.turret": [11.6, 10.3, 9.5, 12.6]
   }
  },
  "gun_rail": {
@@ -609,6 +657,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [13.3, 12.7, 13.1, 12.5],
+   "deathless.gauss": [11.1, 8, 10.9, 9]
   }
  },
  "gun_glob": {
@@ -632,7 +684,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [23.1, 21.5, 23.7, 21.9]
+  }
  },
  "salvo_tail": {
   "bus": "weapons",
@@ -665,7 +720,10 @@
   "synth": [
    "salvo_tail_0.ogg",
    "salvo_tail_1.ogg"
-  ]
+  ],
+  "take_gain_db": {
+   "": [4.5, 4.9, 3.7, 4.1]
+  }
  },
  "lance": {
   "bus": "weapons",
@@ -713,6 +771,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [15, 12.7, 11.6, 14.6, 12.7],
+   "voidsworn.lance": [7.7, 8.4, 8.1, 8.1]
   }
  },
  "lance_charge": {
@@ -809,6 +871,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [12, 13.1, 12.5, 12.8],
+   "hegemony.ion": [8.4, 8.7, 8.5, 9]
   }
  },
  "lance_dark": {
@@ -870,6 +936,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [22.5, 21.2, 19.4, 22, 21.1],
+   "deathless.nlance": [8.1, 8.5, 8.2, 8.3],
+   "deathless.doom": [5.3, 5.3, 5.7, 5.5]
   }
  },
  "lance_choir": {
@@ -918,6 +989,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [20.8, 24.6, 19.5, 21, 23.4],
+   "ithar.pulsar": [7.8, 7.9, 8.3, 8.2]
   }
  },
  "torp": {
@@ -952,7 +1027,10 @@
    "torp_0.ogg",
    "torp_1.ogg",
    "torp_2.ogg"
-  ]
+  ],
+  "take_gain_db": {
+   "": [11.7, 11.5, 11.8, 11.4]
+  }
  },
  "torp_rocket": {
   "bus": "weapons",
@@ -1003,6 +1081,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [19.9, 22.3, 23.7, 20.4],
+   "corsair.torp": [16.7, 16.6, 16.9, 16.8],
+   "corsair.htorp": [16.7, 16.6, 16.9, 16.8]
   }
  },
  "torp_sac": {
@@ -1026,7 +1109,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [18.5, 22, 21.8, 17.9]
+  }
  },
  "torp_star": {
   "bus": "weapons",
@@ -1075,6 +1161,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [16.7, 16.9, 16.6, 16.8],
+   "ithar.startorp": [6.4, 6.4, 6.3, 6.2]
   }
  },
  "torp_heavy": {
@@ -1124,6 +1214,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [10.3, 10.3, 10.2, 10.3],
+   "voidsworn.torp": [10.2, 10.5, 10.4, 10.4]
   }
  },
  "torp_charge": {
@@ -1194,7 +1288,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [4.8, 3.4, 4.8, 3.5]
+  }
  },
  "hit_heavy": {
   "bus": "impacts",
@@ -1266,6 +1363,11 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [11.8, 12.7, 9.8, 10.5],
+   "chorus": [12.2, 14.1, 13.3, 8.6],
+   "ithar": [9.7, 10.8, 13.3, 7.4]
   }
  },
  "hit_las": {
@@ -1289,7 +1391,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [6.4, 3.5, 6.4, 3.4]
+  }
  },
  "hit_plasma": {
   "bus": "impacts",
@@ -1312,7 +1417,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [5.8, 8.1, 7.6, 8.1]
+  }
  },
  "hit_rail": {
   "bus": "impacts",
@@ -1335,7 +1443,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [5.5, 5.6, 6.1, 5.3]
+  }
  },
  "hit_wet": {
   "bus": "impacts",
@@ -1358,7 +1469,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [8.9, 10.5, 6, 5.6]
+  }
  },
  "hit_glass": {
   "bus": "impacts",
@@ -1381,7 +1495,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [8.8, 6.4, 6.1, 8.7]
+  }
  },
  "hit_ion": {
   "bus": "impacts",
@@ -1404,7 +1521,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [5.7, 5.1, 5.6, 5]
+  }
  },
  "shield": {
   "bus": "impacts",
@@ -1427,7 +1547,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [8.9, 4.3, 8.9, 4.3]
+  }
  },
  "patter_hull": {
   "bus": "impacts",
@@ -1450,7 +1573,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [19.4, 19.6, 19.3, 19.4]
+  }
  },
  "patter_shield": {
   "bus": "impacts",
@@ -1473,7 +1599,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [28.2, 28.4, 28.8, 28.2]
+  }
  },
  "pop": {
   "bus": "explosions",
@@ -1720,9 +1849,9 @@
  },
  "engine": {
   "bus": "impacts",
-  "g": 0.26,
-  "max": 2,
-  "gap": 0.35,
+  "g": 1.3,
+  "max": 16,
+  "gap": 0,
   "defer": 0,
   "pri": 1,
   "pj": 0.03,
@@ -1767,7 +1896,7 @@
  },
  "puff": {
   "bus": "impacts",
-  "g": 0.14,
+  "g": 0.3,
   "max": 2,
   "gap": 0.1,
   "defer": 0,
@@ -1780,7 +1909,7 @@
   "layers": [
    {
     "s": "ship_thruster_puff_f3",
-    "g": 0.27,
+    "g": 0.55,
     "r": 1,
     "d": 0,
     "pj": null
@@ -2026,6 +2155,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [0.3, 0.3, 0.6, 0.5],
+   "ithar": [-0.1, 0.5, 0.3, 0.2]
   }
  },
  "charge": {
@@ -2949,7 +3082,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [7, 8.8, 7, 8.8]
+  }
  },
  "dmg_breach_vent": {
   "bus": "impacts",
@@ -3102,6 +3238,10 @@
     ],
     "synth": []
    }
+  },
+  "take_gain_db": {
+   "": [6, 6, 6.4, 5.7],
+   "chorus.tendril": [5.5, 6.3, 5.9, 6.1]
   }
  },
  "hit_thorn_crumble": {
@@ -3125,7 +3265,10 @@
     "pj": null
    }
   ],
-  "synth": []
+  "synth": [],
+  "take_gain_db": {
+   "": [9.3, 9.5, 9.2, 9.2]
+  }
  },
  "death_magazine": {
   "bus": "explosions",

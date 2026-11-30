@@ -15,6 +15,8 @@ const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long
 const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustained voice
 const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (gentle: a full swing takes 1.7 s)
 const SENDS := {"weapons": 0.22, "impacts": 0.2, "explosions": 0.3, "ui": 0.06}
+const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
+const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
 
 var cues := {}
 var clips := {}            # clip key -> [AudioStream]
@@ -417,14 +419,44 @@ func mix_level() -> float:
 func _pick(arr: Array, key: String):
 	if arr.size() < 2:
 		return arr[0]
-	var ix := randi() % arr.size()
+	return arr[_roll(arr.size(), key)]
+
+
+func _roll(count: int, key: String) -> int:
+	var ix := randi() % count
 	if rr.get(key, -1) == ix:
-		ix = (ix + 1) % arr.size()
+		ix = (ix + 1) % count
 	rr[key] = ix
-	return arr[ix]
+	return ix
 
 
-func _layers(name: String, cue: Dictionary, variant := "") -> Array:
+# Use filenames rather than the order of loaded streams: a prefetched take can arrive late.
+func _take_layer(files: Array, folder: String, take: int, layer: Dictionary) -> bool:
+	if files.is_empty():
+		return false
+	var path := folder + str(files[take % files.size()])
+	var st: AudioStream = _streams.get(path)
+	if st == null:
+		return false
+	layer["st"] = st
+	@warning_ignore("integer_division")
+	var reprise := (take / files.size()) % TAKE_REPRISE_RATES.size()
+	layer["r"] *= TAKE_REPRISE_RATES[reprise]
+	return true
+
+
+func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
+	var vd: Dictionary = cue.get("variants", {}).get(variant, {})
+	var vl: Array = []
+	if not vd.is_empty():
+		var vc := cue.duplicate()
+		vc.merge(vd, true)
+		vc.erase("variants")
+		vl = _layers(name + ":" + variant, vc, "", take)
+		if take >= 0 and vl.is_empty():
+			return []
+		if bool(vd.get("replace", false)) and not vl.is_empty():
+			return vl
 	var out: Array = []
 	var sampled := false
 	var sl = null
@@ -437,30 +469,65 @@ func _layers(name: String, cue: Dictionary, variant := "") -> Array:
 			var pj := float(L["pj"]) if L["pj"] != null else float(cue["spj"])
 			if legacy and LEGACY_PITCH_CUES.has(base):
 				pj = 0.0
-			var a: Array = clips.get(L["s"], [])
-			if not a.is_empty():
-				out.append({"st": _pick(a, L["s"]), "g": float(L["g"]), "r": float(L["r"]), "d": d, "pj": pj})
-				sampled = true
-				if L.has("end_rate"):
-					out[-1]["end_rate"] = L["end_rate"]
+			var layer := {"g": float(L["g"]), "r": float(L["r"]), "d": d, "pj": pj}
+			if take >= 0:
+				if not _take_layer(_clip_index.get(L["s"], []), "res://audio/clips/", take, layer):
+					return []
+			else:
+				var a: Array = clips.get(L["s"], [])
+				if a.is_empty():
+					continue
+				layer["st"] = _pick(a, L["s"])
+			if L.has("end_rate"):
+				layer["end_rate"] = L["end_rate"]
+			out.append(layer)
+			sampled = true
 		elif L.has("syn"):
 			sl = L
-	var sy: Array = synth.get(name, [])
-	if not sy.is_empty() and (not sampled or sl != null):
-		out.append({"st": _pick(sy, name), "g": float(sl["g"]) if sampled else 1.0, "r": 1.0, "d": 0.0, "pj": 0.0 if legacy else float(cue["pj"])})
-	if cue.get("variants", {}).has(variant):
-		var vd: Dictionary = cue["variants"][variant]
-		var vc: Dictionary = cue.duplicate()
-		vc.merge(vd, true)
-		vc.erase("variants")
-		vc.erase("replace")
-		var vl := _layers(name + ":" + variant, vc)
-		# Issue 1238 (F5.4): a variant marked "replace" is the faction's whole sound (no steel groan under the glass);
-		# otherwise it adds its layers to the base cue. A replace variant with nothing playable falls back to the base.
-		if bool(vd.get("replace", false)) and not vl.is_empty():
-			return vl
-		out.append_array(vl)
+	if not sampled or sl != null:
+		var layer := {"g": float(sl["g"]) if sampled else 1.0, "r": 1.0, "d": 0.0, "pj": 0.0 if legacy else float(cue["pj"])}
+		if take >= 0:
+			var files: Array = cue.get("synth", [])
+			if not files.is_empty():
+				if not _take_layer(files, "res://audio/synth/", take, layer):
+					return []
+				out.append(layer)
+		else:
+			var sy: Array = synth.get(name, [])
+			if not sy.is_empty():
+				layer["st"] = _pick(sy, name)
+				out.append(layer)
+	out.append_array(vl)
 	return out
+
+
+func _mixed_layers(name: String, cue: Dictionary, variant: String) -> Array:
+	# Issue 2465: each measured take is a whole layered cue, not one trim applied to every random combination.
+	var mix: Dictionary = cue.get("take_gain_db", {})
+	var key := variant if mix.has(variant) else ""
+	var trims: Array = mix.get(key, [])
+	if not legacy and not trims.is_empty():
+		var roll_key := name + ":mix:" + key
+		var previous := int(rr.get(roll_key, -1))
+		var first := _roll(trims.size(), roll_key)
+		for i in trims.size():
+			var take := (first + i) % trims.size()
+			if take == previous:
+				continue
+			var layers := _layers(name, cue, variant, take)
+			if layers.is_empty():
+				continue
+			rr[roll_key] = take
+			var trim := db_to_linear(float(trims[take]))
+			for layer in layers:
+				layer["g"] *= trim
+			return layers
+		if previous >= 0:
+			rr[roll_key] = previous
+		else:
+			rr.erase(roll_key)
+	# Do not wait on the audio loader. Play the ready layers without a trim for a different take.
+	return _layers(name, cue, variant)
 
 
 func _now() -> float:
@@ -503,6 +570,8 @@ func _place_of(pos, focus) -> float:
 
 
 func _aud_voice(v: Dictionary, now: float, focus) -> float:
+	if v.has("anchor"):
+		return _aud_of(float(v.gl), v.pos, focus, 1.0)
 	var span := maxf(0.05, float(v.end) - float(v.start))
 	var life := lerpf(0.4, 1.0, clampf((float(v.end) - now) / span, 0.0, 1.0))
 	return _aud_of(float(v.gl), v.pos, focus, life)
@@ -545,9 +614,11 @@ func play(name: String, o := {}) -> void:
 		return
 	var cue: Dictionary = cues[name]
 	var variant := str(o.get("variant", ""))
-	var lay := _layers(name, cue, variant)
-	if lay.is_empty():
-		return
+	var lay: Array = []
+	if legacy or not cue.has("take_gain_db"):
+		lay = _layers(name, cue, variant)
+		if lay.is_empty():
+			return
 	# a faction variant may set its own voice length (its clips differ from the base cue's)
 	if variant != "" and not o.has("duration") and cue.get("variants", {}).get(variant, {}).has("duration"):
 		o = o.duplicate()
@@ -662,6 +733,11 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		if pos is Vector3 and int(active[vi].pri) == pri and in_place < _place_of(active[vi].pos, focus):
 			return false
 		_steal(active[vi])
+	# A scheduled or refused weapon sound cannot consume a take. Roll when the voice actually starts.
+	if lay.is_empty():
+		lay = _mixed_layers(name, cue, str(o.get("variant", "")))
+		if lay.is_empty():
+			return false
 	# Only shots that pass the voice caps count toward the salvo or schedule its tail.
 	var gain := float(cue["g"]) * float(o.get("gain", 1.0))
 	if cue["salvo"] != null:
@@ -712,6 +788,10 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			p2.bus = "death" if o.get("death", false) else cue["bus"]
 			p = p2
 		add_child(p)
+		if o.has("anchor"):
+			var level: float = p.volume_db
+			p.volume_db = level - 24.0
+			p.create_tween().tween_property(p, "volume_db", level, 0.04)
 		if limit > 0.0:
 			var envelope := p.create_tween()
 			envelope.tween_interval(maxf(0.0, limit - 0.06))
@@ -733,6 +813,9 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		v.fade_at = t + maxf(0.0, limit - 0.06)   # the voice's own fade-out takes the level from here
 	v.end = t + dur + 0.05
 	v.follow = pos is Vector3 and cam != null and dur >= SUSTAIN_MIN
+	if o.has("anchor"):
+		v["anchor"] = o["anchor"]
+		v.end = INF  # the move, not a wall-clock estimate, stops its loop
 	list.append(v)
 	by_cue[name] = list
 	active.append(v)
@@ -752,6 +835,18 @@ func _play_pending(player: WeakRef, voice: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if not _late.is_empty():
 		_collect_late()
+	for i in range(active.size() - 1, -1, -1):
+		var v: Dictionary = active[i]
+		if not v.has("anchor"):
+			continue
+		var anchor: Callable = v["anchor"]
+		if not anchor.is_valid():
+			_steal(v)
+			continue
+		v.pos = anchor.call()
+		for p in v.players:
+			if is_instance_valid(p):
+				p.global_position = v.pos
 	var now := _now()
 	_reap(now)
 	_apply_mix()
@@ -837,6 +932,17 @@ func stop_all() -> void:
 
 
 # ---- the game's cue helpers (sfx.js) ----
+
+func move_engine(tag: String, anchor: Callable, fac: String, size: float, jets_only: bool) -> void:
+	if silent or not on:
+		return
+	var pos: Vector3 = anchor.call()
+	var gain := clampf(0.65 + size * 0.4, 0.72, 1.08)
+	if jets_only:
+		play("puff", {"pos": pos, "gain": gain})
+		gain *= 0.62
+	play("engine", {"pos": pos, "anchor": anchor, "rate": float(ENGINE_RATES.get(fac, 1.0)), "gain": gain, "tag": tag})
+
 
 # Issue 1752 Gate 2: a weapon's own recorded sound is a variant of the cue its family plays, named "faction.weapon_id"
 # (or the bare weapon_id for strike craft any faction flies). No such variant: the cue's base sound, as before.

@@ -15,6 +15,7 @@ const Career := preload("res://story/career.gd")
 const JSM := preload("res://rules/jsm.gd")
 const PlayerPath := preload("res://main/player_path.gd")
 const ShipView := preload("res://render/ship_view.gd")
+const Board := preload("res://render/board.gd")
 # RULEBOOK 8.4 and the sound playbook: count cues by family, never by one exact table total. Each family below lists the
 # takes it has now and is a floor: adding a cue to a family passes, removing one fails. A new cue id with no family fails.
 const CUE_FAMILIES := {
@@ -245,6 +246,128 @@ func _acid_thorns(s: Sfx) -> void:
 	b.free()
 
 
+func _move_audio_2465(s: Sfx, api: API) -> void:
+	var b := QuietBattle.new()
+	root.add_child(b)
+	b.sfx = s
+	b.board = Board.new()
+	b.add_child(b.board)
+	b.PACE = api.R.PACE
+	var roster := {}
+	for tpl in api.R.HULLS:
+		var hull: Dictionary = api.R.HULLS[tpl]
+		var fac := str(hull.get("fac", "voidsworn"))
+		roster[fac + "/" + str(hull.cls)] = hull
+	for fac in api.R.FACTIONS:
+		roster[fac + "/Squadron"] = api.R.HULLS.fighter
+	print("2465 testing move audio for ", ", ".join(roster.keys()))
+	for key: String in roster:
+		var fac := key.get_slice("/", 0)
+		var h: Dictionary = roster[key]
+		var modes := ["cinematic", "brisk", "segments"] if key == "voidsworn/Frigate" else ["cinematic"]
+		for mode in modes:
+			b.movement = mode
+			var u := {"id": "move", "fac": fac, "cls": h.cls, "size": h.size,
+				"side": "player", "squadron": h.has("sq"), "q": 0, "r": 0, "facing": 0}
+			var sv := ShipView.new()
+			b.board.add_child(sv)
+			sv.set_process(false)
+			sv.u = u
+			sv.fac = fac
+			sv.hull = Node3D.new()
+			sv.add_child(sv.hull)
+			sv.ring = MeshInstance3D.new()
+			sv.add_child(sv.ring)
+			b.views[u.id] = sv
+			b.VU[u.id] = u
+			var cases := {
+				"burn": [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}],
+				"slide": [{"q": 0, "r": 1, "f": 0, "slip": true}],
+				"turn": [{"q": 0, "r": 0, "f": 1, "rot": true}],
+			}
+			for kind in cases:
+				s.stop_all()
+				sv.snap_to(b.board.hex_world(0, 0), ShipView.yaw_of(0))
+				b._play_move(u.id, cases[kind], false)
+				var label := "%s %s %s" % [key, mode, kind]
+				var voices: Array = s.by_cue.get("engine", [])
+				var player: AudioStreamPlayer3D = voices[0].players[0] if not voices.is_empty() else null
+				_ok(sv.burning() and player != null and player.playing and player.stream.loop, label + " plays a real engine loop")
+				if player != null:
+					var start := player.global_position
+					for i in 120:
+						sv._step_motion(1.0 / 60.0)
+						if kind == "turn" or not sv.visual_position().is_equal_approx(start):
+							break
+					await _frames(2)
+					_ok(player.playing and player.global_position.is_equal_approx(sv.visual_position()), label + " follows the hull")
+					if kind != "turn":
+						_ok(not player.global_position.is_equal_approx(start), label + " moves the emitter")
+				if kind == "slide" or kind == "turn":
+					_ok(not (s.by_cue.get("puff", []) as Array).is_empty(), label + " adds the maneuvering jet")
+				for i in 300:
+					if not sv.burning():
+						break
+					sv._step_motion(1.0 / 60.0)
+				await _frames(2)
+				_ok(not sv.burning() and (s.by_cue.get("engine", []) as Array).is_empty(), label + " stops its loop")
+			sv.free()
+	b.free()
+	s.stop_all()
+	var wing := Node3D.new()
+	root.add_child(wing)
+	s.move_engine("wing_one", wing.get_position, "voidsworn", 0.34, false)
+	s.move_engine("wing_two", wing.get_position, "chorus", 0.34, false)
+	_ok((s.by_cue.get("engine", []) as Array).size() == 2, "two wings starting together both get a loop")
+	s.stop_tag("wing_one", false)
+	_ok((s.by_cue.get("engine", []) as Array).size() == 1, "ending one wing move leaves the other voice playing")
+	wing.free()
+	await _frames(2)
+	_ok((s.by_cue.get("engine", []) as Array).is_empty(), "a freed ship cannot leave a looping voice behind")
+	print("2465 engine movement checked %d faction/class pairs, plus brisk and segments" % roster.size())
+
+
+func _weapon_mix_2465(s: Sfx) -> void:
+	var routes := 0
+	for name in s.cues:
+		var cue: Dictionary = s.cues[name]
+		var mix: Dictionary = cue.get("take_gain_db", {})
+		for variant in mix:
+			var trims: Array = mix[variant]
+			var key := "%s:mix:%s" % [name, variant]
+			_ok(trims.size() >= 4, key + " has at least four takes")
+			var takes := []
+			for take in trims.size():
+				var layers := s._layers(name, cue, variant, take)
+				var identity := layers.map(func(layer): return [layer.st, layer.r])
+				_ok(not layers.is_empty() and not takes.has(identity), "%s take %d loads a distinct sound" % [key, take])
+				takes.append(identity)
+			for i in 10:
+				var previous: int = s.rr.get(key, -1)
+				var played := s._mixed_layers(name, cue, variant)
+				var take: int = s.rr[key]
+				var dry := s._layers(name, cue, variant, take)
+				_ok(take != previous and not dry.is_empty() and played.size() == dry.size(), key + " uses a different calibrated take")
+				for j in mini(dry.size(), played.size()):
+					_ok(played[j].st == dry[j].st and is_equal_approx(played[j].r, dry[j].r)
+						and is_equal_approx(played[j].g, dry[j].g * db_to_linear(trims[take])), key + " applies the measured gain to the chosen take")
+			routes += 1
+	_ok(routes > 0, "weapon mix takes reached runtime")
+	if routes > 0:
+		s.stop_all()
+		s.play("hit")
+		var taken: int = s.rr["hit:mix:"]
+		s.stop_all()
+		s.stop_tag("cancelled_hit")
+		s.play("hit", {"tag": "cancelled_hit"})
+		_ok(s.rr["hit:mix:"] == taken, "a refused hit does not consume a take")
+		s.stop_all()
+		s.play("hit")
+		_ok(s.rr["hit:mix:"] != taken, "the next audible hit uses a different take")
+		s.stop_all()
+	print("2465 runtime weapon mix checked %d routes" % routes)
+
+
 func _run() -> void:
 	# Parsing battle.gd also checks the semantic dispatch integration.
 	_ok(load("res://scenes/battle/battle.gd") != null, "battle script compiles")
@@ -272,6 +395,8 @@ func _run() -> void:
 	await _shield_recovery_2366(s)
 	var api := API.new()
 	_ok(api.load_rules() == "", "rules data loads")
+	await _move_audio_2465(s, api)
+	_weapon_mix_2465(s)
 	for scenario in ["s7", "s29"]:
 		api.new_battle_scenario(scenario)
 		var events: Array = api.take_events()

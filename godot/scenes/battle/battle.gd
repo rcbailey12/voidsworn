@@ -3056,7 +3056,6 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	# escort 0, battleship 1, and on past it at half the slope (issue 505: a dreadnought about 1.25, a titan or an ark up
 	# to 1.4): speed, spin and ramps by size, so the biggest hulls are the slowest to start, turn and stop, while their
 	# moves grow by about a second rather than two (the first strips' full slope made a dreadnought's move 40% longer)
-	var has_ship_sound := size > 0.3
 	var plan_data := _glide_plan_data(sv, u, path, charge, ram_target)
 	var gopts: Dictionary = plan_data["opts"]
 	var jets_only := bool(gopts["thrusters"])
@@ -3084,13 +3083,9 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		for st in path:
 			n_rot += 1 if _jt(st.get("rot")) else 0
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
-	if has_ship_sound:
-		# A slide or a turn in place uses the maneuvering jets, not a sustained drive burn.
-		if jets_only or turns_only:
-			sfx.play("puff", {"pos": sv.visual_position()})
-		else:
-			sfx.play("engine", {"pos": sv.visual_position(), "gain": minf(1.0, 0.55 + size * 0.6),
-				"duration": dur, "tag": "engine_%s" % str(id)})
+	var engine_tag := "engine_%s_%s" % [gen, str(id)]
+	var move_sfx := sfx
+	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
 	# while it brakes, so the opening volley leaves on the beat the hull stops (the fire still follows the move: RULEBOOK
@@ -3133,9 +3128,10 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 			await get_tree().process_frame
 	if move_camera and is_instance_valid(cam) and is_instance_valid(sv):
 		cam.end_move_follow(sv)
+	if is_instance_valid(move_sfx) and move_sfx.is_inside_tree():
+		move_sfx.stop_tag(engine_tag, false)
 	if _stale(gen) or not is_instance_valid(sv):
 		return
-	sfx.stop_tag("engine_%s" % str(id), false)
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
 	burns_live -= 1
