@@ -12,16 +12,24 @@ layer look excellent up close, judged in your own close-up clips, without touchi
   `cd {DIR}/godot && timeout 300 godot --headless --check-only --script res://fx/layers/{LAYER}.gd` and for any existing file you
   edited, `timeout 600 godot --headless --path . --quit-after 2 2>&1 | grep -E "SCRIPT ERROR|Parse Error"` must print nothing.
 - Render a clip (Forward+ on the lavapipe software renderer, about 3.5 s of effect at 30 fps, 960x540):
-  `LP_NUM_THREADS=1 bash {DIR}/contrib/opus/experiments/layer_split_fx/tools/clip.sh {DIR}/godot <row> <cam> <layers> <outdir> "<label>"`
-  - rows: `ls_sunward_death`, `ls_glass_death`, `ls_heavy_hit`. cams: `26` (close) or `170` (battle camera).
+  `bash {DIR}/contrib/opus/experiments/layer_split_fx/tools/clip.sh {DIR}/godot <row[,row]> <cam> <layers> <outdir> "<label>"`
+  - rows: `ls_sunward_death`, `ls_glass_death`, `ls_heavy_hit` (comma list in one call shares the 4 minute setup: batch
+    them). cams: `26` (close) or `170` (battle camera).
   - layers: `""` renders today's game; `{LAYER}` renders with your layer on.
   - It writes `<row>__c<cam>__<tag>.mp4` and a contact sheet `.jpg` (12 frames). LOOK at the jpg with the Read tool every time;
     to see one exact frame, extract it with `ffmpeg -ss <sec> -i X.mp4 -frames:v 1 f.png` and Read it.
-  - A clip takes several minutes on the shared CPU. Budget: at most about 10 clip renders in total. Render the "today" close
-    clips once at the start (these are your before pictures), then iterate with your layer on.
+  - **Renders are serialized across all six layer agents** (one Godot at a time, or the 16 GB container runs out of
+    memory), so a call can wait in the queue for a long time. Always start it with Bash `run_in_background: true`, then wait
+    for its completion notice (do not sleep-poll). One render of all three rows at one camera takes about 15 minutes of
+    its own. **Budget: at most 4 render calls in total** (for example r1 and r2 at camera 26 on the rows your layer touches,
+    a final r3 at camera 26 with all three rows, and one final at camera 170). Use the time between renders to read code
+    and get the next revision right; extract single frames from the mp4 to look closely.
+  - Today's clips (the before pictures, all three rows at both cameras, r0) are already rendered at
+    `/home/user/voidsworn/contrib/opus/experiments/layer_split_fx/before/`. Read their contact sheets first; do not re-render
+    them.
 - Put your clips in `{DIR}/contrib/opus/experiments/layer_split_fx/layers/{LAYER}/` named with revision, e.g.
   `ls_sunward_death__c26__{LAYER}_r2.mp4` (rename after clip.sh). Keep the before clips and your final after clips (camera 26 for
-  all three effects, plus camera 170 for the final). Delete intermediate frames; keep total under 25 MB.
+  all three effects, plus camera 170 for the final). Do not copy the before clips. Keep total under 15 MB.
 
 ## The switch (already built, do not change it)
 
