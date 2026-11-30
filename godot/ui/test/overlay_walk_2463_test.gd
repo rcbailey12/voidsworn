@@ -10,11 +10,17 @@
 #   B. a tip card (CanvasLayer 30) over the intro: one click on Got it dismisses it, the intro stays;
 #   C. Career over the intro: a click on a tab switches it, one Esc closes Career only;
 #   D. the run debrief's detail over the end page: one click on Close closes it, one Esc closes it and leaves the page;
-#   E. Settings over the title, then Credits over Settings: a click inside works, one Esc closes Credits only, the next
-#      closes Settings.
-# Battle overlays have their own walks on the real battle scene: the Esc menu (scenes/battle/test/menu_modal_check.gd)
-# and the end card under the menu (ui/test/modal_focus_check.gd). The battle's load cover has no controls: it is a
-# mouse-stopping sheet in hud.gd loading() and holds no keyboard trap.
+#   E. Settings over the title, then Credits over Settings: one Esc or one click on Done closes Credits only and Settings
+#      gets the keyboard back; the next closes Settings; Career from the real title's own link: a tab click works, one
+#      Esc closes it, the title gets the keyboard back;
+#   F. Name your flagship over the fleet manifest (its Rename flagship link), the prize choice, the Dossier and the Map
+#      key slide-overs: Keep, Rename with typing, and Esc each act on the dialog only, the screen behind keeps its place
+#      and gets the keyboard back;
+#   G. the setup desk's Run options drawer: a click inside works; Career over it, one Esc closes Career only;
+#   D also: a loss record (killmail) over the debrief detail closes on one click or one Esc, the detail stays.
+# Every overlay closing hands the keyboard to the one still open below it (modal_focus.gd _restore).
+# The battle's overlays (the load cover, the warm-up, the Esc menu over a tip card) walk on the real battle scene in
+# scenes/battle/test/battle_overlay_walk_2463_check.gd; the menu over the end card is in menu_modal_check.gd.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Campaign = preload("res://campaign/campaign.gd")
@@ -25,7 +31,7 @@ var story
 var fails := 0
 
 class PlainUI extends CampaignUI:
-	func _map() -> Control: return Control.new()   # keep the 3D map out of this test
+	pass   # the real map page (with use_3d_map off) so the Dossier and Map key slide-overs are built
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -85,7 +91,7 @@ func _type(s: String) -> void:
 		var code := OS.find_keycode_from_string(ch.to_upper()) if ch != " " else KEY_SPACE
 		await _key(code, ch.unicode_at(0))
 
-func _button(d: Control, txt: String) -> Button:
+func _button(d: Node, txt: String) -> Button:
 	for b in d.find_children("*", "Button", true, false):
 		if b.text == txt: return b
 	return null
@@ -104,6 +110,7 @@ func run() -> void:
 	check(C.modal_d is Dictionary and C.modal_d.get("kind") == "intro", "the intro is still up behind it")
 	await frames(6)
 	check(dialogs().is_empty(), "it does not open again")
+	check(_focus_in(ui.modal_box), "the intro has the keyboard again (Neon on PR 2470: focus never drops to nothing)")
 	# 2. Rename: type, one click
 	d = await _to_intro()
 	await _click(d.edit); await frames(2)
@@ -137,6 +144,8 @@ func run() -> void:
 	check(not (C.modal_d is Dictionary and C.modal_d.get("kind") == "intro"), "with the dialog gone, Esc closes the intro as before")
 	await _walk_tip()
 	await _walk_career()
+	await _walk_rename_over_screens()
+	await _walk_run_options()
 	await _walk_debrief()
 	await _walk_title()
 	print("OVERLAY_WALK_2463 fails=%d" % fails)
@@ -222,6 +231,123 @@ func _walk_debrief() -> void:
 	await _key(KEY_ESCAPE); await frames(4)
 	check(not is_instance_valid(ov) or ov.is_queued_for_deletion(), "D: one Esc closes the detail")
 	check(str(C.page.get("kind", "")) == "end", "D: and leaves the debrief page")
+	# a loss record (killmail) over the detail
+	ui.debrief.open_detail("record"); await frames(4)
+	ov = ui.debrief.overlay
+	var rec := {"captain": {"portrait_id": "", "full_name": "Ilse Marrow", "callsign": ""}, "ship_name": "Last Light",
+		"ship_class": "frigate", "hazard_name": "", "killer_ship_name": "Red Wake", "killer_ship_class": "cruiser",
+		"weapon_name": "Lance", "round": 2, "battle": 1, "final_damage": 30, "assists": []}
+	for attempt in ["click", "esc"]:
+		ui.debrief._open_killmail(rec); await frames(4)
+		var km = _top()
+		check(km != null and km != ov and _focus_in(km), "D (%s): the loss record opens over the detail with the keyboard" % attempt)
+		if attempt == "click":
+			var kclose: Button = null
+			for b2 in km.find_children("*", "Button", true, false):
+				if b2.text.begins_with("Close"): kclose = b2
+			check(kclose != null, "D: the loss record has Close")
+			if kclose != null: await _click(kclose)
+		else:
+			await _key(KEY_ESCAPE)
+		await frames(4)
+		check((not is_instance_valid(km) or km.is_queued_for_deletion()) and is_instance_valid(ov) and not ov.is_queued_for_deletion(),
+			"D (%s): one %s closes the loss record only" % [attempt, "click on Close" if attempt == "click" else "Esc"])
+		check(_focus_in(ov), "D (%s): the detail has the keyboard again" % attempt)
+	ui.debrief.close_detail(); await frames(3)
+
+
+# Name your flagship over each screen it can open over: one click on Keep the name, typing then one click on Rename, and
+# one Esc each act on the dialog only; the screen behind stays (still_up) and gets the keyboard back (holder, or null for
+# a page that keeps none, as the fleet manifest does).
+func _rename_over(what: String, opener: Callable, still_up: Callable, holder: Callable) -> void:
+	for attempt in ["keep", "rename", "esc"]:
+		await opener.call(); await frames(4)
+		var ds := dialogs()
+		check(ds.size() == 1 and _top() == ds[0] and _focus_in(ds[0]), "%s (%s): Name your flagship opens on top with the keyboard" % [what, attempt])
+		if ds.is_empty(): return
+		var d = ds[0]
+		var before: String = story.flagship_name()
+		match attempt:
+			"keep":
+				await _click(_button(d, "Keep the name"))
+			"rename":
+				await _click(d.edit); await frames(2)
+				d.edit.select_all()
+				await _type("Iron Vow"); await frames(2)
+				await _click(_button(d, "Rename"))
+			"esc":
+				await _click(d.edit); await frames(2)
+				await _type("Nope"); await frames(2)
+				await _key(KEY_ESCAPE)
+		await frames(4)
+		var want := "Iron Vow" if attempt == "rename" else before
+		check(_gone(d) and dialogs().is_empty() and still_up.call(), "%s (%s): one go closes the dialog only" % [what, attempt])
+		check(story.flagship_name() == want, "%s (%s): the name is %s (%s)" % [what, attempt, want, story.flagship_name()])
+		var h = holder.call()
+		if h != null:
+			await frames(2)
+			check(_focus_in(h), "%s (%s): the screen behind has the keyboard again" % [what, attempt])
+
+
+# F. Name your flagship over the fleet manifest (its own Rename flagship link), the prize choice and the map's two slide-overs
+func _walk_rename_over_screens() -> void:
+	var d := await _to_intro()
+	d._close(); await frames(2)
+	C.modal_d = null
+	C.fleetScreen("map"); C.changed.emit(); await frames(6)
+	check(str(C.page.get("kind", "")) == "fleet", "F: the fleet manifest is up")
+	var open_from_fleet := func() -> void:
+		var link := _button(ui.page_box, "Rename flagship")
+		if link != null: await _click(link)
+		else: story.open_rename()
+	check(_button(ui.page_box, "Rename flagship") != null, "F: the fleet manifest has Rename flagship")
+	await _rename_over("F fleet", open_from_fleet, func() -> bool: return str(C.page.get("kind", "")) == "fleet", func(): return null)
+	# the prize choice after a boarding
+	C.modal_d = null
+	C.mapScreen()
+	var prize := {"tpl": "c_raider", "name": "RVD Plain", "cp": 1, "hpf": 0.7, "wk": ["autocannon"], "ab": null, "regen": 0, "sh": 8}
+	C.RUN["reward"] = {"kind": "elite", "stage": "prize", "prizes": [prize], "prizeSel": ["add"], "wrecks": []}
+	C.resumeReward(); C.changed.emit(); await frames(6)
+	var prize_up := func() -> bool: return C.modal_d is Dictionary and str(C.modal_d.get("kind", "")) == "prize"
+	check(prize_up.call(), "F: the prize choice is up (%s)" % (str(C.modal_d.get("kind")) if C.modal_d is Dictionary else "none"))
+	await _rename_over("F prize", func() -> void: story.open_rename(), prize_up, func(): return ui.modal_box)
+	# the Dossier and the Map key slide-overs on the map
+	C.RUN["reward"] = null
+	C.modal_d = null
+	C.mapScreen(); C.changed.emit(); await frames(6)
+	for which in ["dossier", "key"]:
+		ui._open_overlay(which); await frames(6)
+		check(ui._overlay == which and _top() != null and ui.is_ancestor_of(_top()), "F: the %s slide-over is up" % which)
+		await _rename_over("F " + which, func() -> void: story.open_rename(), func() -> bool: return ui._overlay == which, func(): return _top() if _top() != null and ui.is_ancestor_of(_top()) else ui)   # a rename re-renders the page: the rebuilt slide-over
+		await _key(KEY_ESCAPE); await frames(6)
+		check(ui._overlay == "", "F: one Esc then closes the %s slide-over" % which)
+
+
+# G. the Run options drawer on the setup desk, and Career over it
+func _walk_run_options() -> void:
+	_bind()
+	await frames()
+	C.act("newRunScreen"); await frames(4)
+	ui.desk_opts_open = true; ui.render(); await frames(8)
+	var dr = ui.page_box.find_child("RunOptionsDrawer", true, false)
+	check(dr != null and _top() != null and _focus_in(_top()), "G: the Run options drawer is up with the keyboard")
+	if dr == null: return
+	var tg: CheckBox = dr.find_child("MapTrialToggle", true, false)
+	if tg != null:
+		var was: bool = tg.button_pressed
+		await _click(tg); await frames(4)
+		check(C.map_trial_choice != was, "G: one click inside the drawer works")
+		tg = ui.page_box.find_child("MapTrialToggle", true, false)
+		if tg != null: await _click(tg); await frames(4)
+	var car = story.open_career(); await frames(6)
+	check(car != null and _top() == car and _focus_in(car), "G: Career opens over the drawer with the keyboard")
+	await _key(KEY_ESCAPE); await frames(4)
+	check((not is_instance_valid(car) or car.is_queued_for_deletion()) and ui.desk_opts_open, "G: one Esc closes Career only")
+	await frames(3)
+	var top = _top()
+	check(top != null and _focus_in(top), "G: the drawer has the keyboard again")
+	await _key(KEY_ESCAPE); await frames(6)
+	check(not ui.desk_opts_open, "G: one Esc then closes the drawer")
 
 
 class FakeMain extends Node:
@@ -250,9 +376,18 @@ func _walk_title() -> void:
 	await create_timer(0.4).timeout
 	var cp = t.credits_panel
 	check(is_instance_valid(cp) and _focus_in(cp), "E: Credits over Settings has the keyboard")
-	var sc: ScrollContainer = cp.find_children("*", "ScrollContainer", true, false)[0] if cp.find_children("*", "ScrollContainer", true, false).size() > 0 else null
 	await _key(KEY_ESCAPE); await frames(4)
 	check(not is_instance_valid(t.credits_panel) and is_instance_valid(t.settings_panel), "E: one Esc closes Credits only")
+	await frames(3)
+	check(_focus_in(t.settings_panel), "E: Settings has the keyboard again")
+	t._credits(); await frames(5)
+	await create_timer(0.4).timeout
+	cp = t.credits_panel
+	var cdone: Button = _button(cp, "Done") if is_instance_valid(cp) else null
+	check(cdone != null, "E: Credits has Done")
+	if cdone != null:
+		await _click(cdone); await frames(4)
+		check(not is_instance_valid(t.credits_panel) and is_instance_valid(t.settings_panel), "E: one click on Credits' Done closes Credits only")
 	var done: Button = null
 	for b2 in t.settings_panel.find_children("*", "Button", true, false):
 		if b2.text == "Done": done = b2
@@ -264,4 +399,21 @@ func _walk_title() -> void:
 	await create_timer(0.4).timeout
 	await _key(KEY_ESCAPE); await frames(4)
 	check(not is_instance_valid(t.settings_panel), "E: one Esc closes Settings")
+	# Career over the real title, from its own menu link
+	var career_link := _button(t, "Career")
+	check(career_link != null, "E: the title has Career")
+	if career_link != null:
+		await _click(career_link); await frames(6)
+		var car = _top()
+		check(car != null and car.get_script() != null and str(car.get_script().resource_path).ends_with("career_screen.gd") and _focus_in(car),
+			"E: one click opens Career over the title with the keyboard")
+		if car != null and car.has_method("open"):
+			var medals: Button = car.find_child("medals", true, false)
+			if medals != null:
+				await _click(medals); await frames(4)
+				check(str(car.tab) == "medals", "E: a click on a Career tab over the title switches it")
+			await _key(KEY_ESCAPE); await frames(4)
+			check(not is_instance_valid(car) or car.is_queued_for_deletion(), "E: one Esc closes Career")
+			await frames(3)
+			check(_focus_in(t), "E: the title has the keyboard again")
 	t.queue_free(); m.queue_free()

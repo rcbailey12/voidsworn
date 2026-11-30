@@ -6067,6 +6067,11 @@ func _input(e: InputEvent) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if _deployment_api != null or api == null or (e is InputEventMouse and hud.get("endcard") != null):
 		return
+	# Issue 2463 (Neon on PR 2470): under the "Preparing the battle" cover nothing behind it takes a key (Esc, the camera
+	# and view keys); the cover's own sheet already stops the mouse (hud.gd loading()).
+	if e is InputEventKey and (warming or hud.get("load_cover") != null):
+		get_viewport().set_input_as_handled()
+		return
 	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
 	if kill_hold_until > 0.0 and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):

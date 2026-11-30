@@ -137,6 +137,12 @@ func _run() -> void:
 		["ionpulse", "near_shielded", true, "a shielded enemy within 4"],
 		["nova", "", false, "no enemy inside any blast"],
 		["nova", "enemy_on_hex", true, "an enemy on a marked hex"],
+		["nova", "mixed_blast", true, "the only blast with an enemy also takes an ally: legal, the player's call"],
+		["evasive", "post_moves", true, "a post-fire move budget left (Glasswright)"],
+		["phase", "post_moves", true, "a post-fire move budget left (Glasswright)"],
+		["overburn", "post_moves", true, "a post-fire move budget left (Glasswright)"],
+		["reload", "", false, "every tube loaded"],
+		["blink", "cooldown", false, "on cooldown"],
 		["surge", "", false, "shields already full and online (Artoo on PR 2470)"],
 		["surge", "hurt_shield", true, "shields below full"],
 		["surge", "shield_offline", true, "shields knocked offline"],
@@ -165,6 +171,18 @@ func _run() -> void:
 					if not R.alive("player").any(func(t): return R.hdist(t, h) <= 1):
 						e["q"] = int(h.q); e["r"] = int(h.r)
 						break
+			"mixed_blast":
+				var hx2: Array = R.novaTargets(ship)
+				var foes2: Array = R.alive("enemy")
+				var ally: Dictionary = R.alive("player")[1] if R.alive("player").size() > 1 else {}
+				if hx2.size() > 0 and not ally.is_empty():
+					var h0 = hx2[hx2.size() - 1]
+					foes2[0]["q"] = int(h0.q); foes2[0]["r"] = int(h0.r)
+					ally["q"] = int(h0.q); ally["r"] = int(h0.r)   # stacked for the test: every blast that takes the enemy takes the ally
+			"post_moves":
+				ship["mp"] = 2; ship["postMp"] = 2
+			"cooldown":
+				ship["abCd"] = 2
 			"hurt_shield":
 				ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = float(ship["shMax"]) - 10.0
 			"shield_offline":
@@ -179,6 +197,13 @@ func _run() -> void:
 				if not has_torp:
 					ship["weapons"].append({"k": "torp", "fired": true, "cdLeft": 2, "r": 8, "arc": "F", "n": 1, "dmg": 30, "off": 0})
 			_:
+				if ab == "reload":
+					for w in ship["weapons"]:
+						if w["k"] == "torp": w["fired"] = false; w["cdLeft"] = 0
+					for w in ship["weapons"]:   # a gun other than a tube has fired, so Brace is gone as in the b2_12 state
+						if w["k"] not in ["torp", "flak"]:
+							w["fired"] = true
+							break
 				if ab == "surge":
 					ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = ship["shMax"]; ship["st"]["shieldOff"] = 0
 		api.version += 1
@@ -187,7 +212,14 @@ func _run() -> void:
 		var ui: Dictionary = b._ui(b.act_id)
 		check(useful == bool(c[2]) and bool(ui.get("ability", {}).get("useful", not useful)) == useful,
 			"%s %s: useful now %s (%s)" % [ab, str(c[1]) if str(c[1]) != "" else "spent", str(useful), c[3]])
-		check(b._nothing_left(b.act_id) == (not useful), "%s %s: the auto end and the End ship step agree (nothing left %s)" % [ab, str(c[1]), str(not useful)])
+		var moves: bool = R.postFireMp(ship) > 0
+		check(b._nothing_left(b.act_id) == (not useful and not moves), "%s %s: the auto end agrees (nothing left %s)" % [ab, str(c[1]), str(not useful and not moves)])
+		var card: Dictionary = b._card_info()
+		var steps: Array = card.get("steps", [])
+		check(steps.size() == 3 and str(steps[2].get("st", "")) == ("now" if not useful and not moves else "todo"),
+			"%s %s: the End ship step lights from the same answer (%s)" % [ab, str(c[1]), str(steps[2].get("st", "")) if steps.size() == 3 else "no card"])
+		if str(c[1]) == "mixed_blast":
+			check(R.botAbility(ship, true) == null, "nova mixed_blast: the bot declines (it never hits its own ships)")
 	for ab in R.ABILITIES.keys():
 		check(seen.has(ab), "the verdict table covers %s" % ab)
 	# 4. brace: a ship that has not fired still has Brace, so it stays open; the AI reads the same answer
@@ -199,6 +231,14 @@ func _run() -> void:
 	check(R.canOrder(ship, "brace") and not b._nothing_left(b.act_id), "unfired with Brace on offer: the ship stays open")
 	_setup("focus")
 	check(R.botAbility(ship, true) == null, "the player test policy (botAbility) skips a useless Focus fire")
+	# 5. an admiral tree move bonus (Hullbreakers Loose Pack, +1 movement) still moves a ship with 0 post-fire movement
+	_setup("focus")
+	var had_tree = R.B.get("tree")
+	R.B["tree"] = [{"k": "loosePack"}]
+	api.version += 1
+	b.V = api.view(); b._index_view()
+	check(R.postFireMp(ship) == 0 and R.canStillAct(ship) and not b._nothing_left(b.act_id), "Loose Pack's extra hex keeps a spent ship open (computeReach counts it)")
+	R.B["tree"] = had_tree
 	b.queue_free()
 	print("NOTHING_LEFT_2463 fails=%d" % fails)
 	quit(1 if fails else 0)

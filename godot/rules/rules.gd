@@ -8108,7 +8108,9 @@ func botAbility(u, after_move: bool) -> Variant:
 	var ab: String = u["ab"]
 	if (ab in ["ionpulse", "nova", "focus", "frenzy"]) != after_move: return null
 	if not abilityUseful(u): return null
-	if ab == "nova": return {"hex": novaHex(u)}
+	if ab == "nova":   # the bot never hits its own ships (the player may: a mixed blast is legal and stays useful)
+		var h = novaHex(u)
+		return null if h == null else {"hex": h}
 	return {}
 
 # Issue 2463 (R490, RULEBOOK 2.10): the one answer to "would pressing this ship's ability do something now". The battle
@@ -8116,16 +8118,22 @@ func botAbility(u, after_move: bool) -> Variant:
 # policies (botAbility) and the enemy AI's Focus fire and Blood frenzy all read it. canAbility already says when an
 # ability is allowed at all and checks its own use for Reload, Regrow, Reclaim, Ion pulse, Blink, Launch and the
 # post-fire moves of Evasive, Fold skip and Overburn. On top of that: Focus fire and Blood frenzy only boost guns, so a gun
-# must be able to hit an enemy; a nova needs a marked hex with an enemy and no ally inside the blast; Shield surge needs a
-# shield below full or shields knocked offline (not burnt out: canAbility). A query only: it changes no battle state.
+# must be able to hit an enemy; a nova needs a marked hex with an enemy inside the blast (an ally in it too is the player's
+# call: "Hits friends too"; only the bot's pick, novaHex, refuses that); Shield surge needs a shield below full or shields
+# knocked offline (not burnt out: canAbility). A query only: it changes no battle state. The enemy AI (aiAbilities,
+# aiUnit) reads it for Focus fire and Blood frenzy only; its other abilities keep their own tactical gates.
 func abilityUseful(u) -> bool:
 	if not canAbility(u): return false
 	var ab: String = u["ab"]
-	if ab == "surge": return z0(u.get("shp")) < z0(u.get("shMax")) or (jt(u.get("st")) and z0(u["st"].get("shieldOff")) > 0)
+	if ab == "surge": return z0(u.get("shMax")) > 0 and (z0(u.get("shp")) < z0(u.get("shMax")) or (jt(u.get("st")) and z0(u["st"].get("shieldOff")) > 0))
 	if ab in ["focus", "frenzy"]:
 		var foes := alive("enemy" if u["side"] == "player" else "player")
 		return u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t)))
-	if ab == "nova": return novaHex(u) != null
+	if ab == "nova":
+		var foes := alive("enemy" if u["side"] == "player" else "player")
+		for h in novaTargets(u):
+			if foes.any(func(t): return hdist(t, h) <= 1): return true
+		return false
 	return true
 
 # the first nova hex whose blast takes an enemy and no ally, or null
@@ -8136,12 +8144,17 @@ func novaHex(u) -> Variant:
 		if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return h
 	return null
 
-# Issue 2463: true while the acting ship can still do something this activation: a move left (post-fire moves counted),
-# a gun that can hit an enemy, a useful ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place is
-# not counted (vetoable, docs/shots/f1 README): a ship with only a turn left hands over. A query only.
+# Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
+# and the admiral tree's move bonuses counted: computeReach is the one source), a gun that can hit an enemy, a useful
+# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place is not counted (vetoable,
+# docs/shots/f1 README): a ship with only a turn left hands over. A query only.
+# Not the same as battle_api _done_raw, which is the rules' own end of an alternating activation (the browser twin's
+# isDoneRaw, tied to the saved results): that one ends it with no move and no gun, before abilities or Brace are counted.
 func canStillAct(u) -> bool:
 	if u == null or jt(u.get("dead")): return false
 	if postFireMp(u) > 0: return true
+	for st in computeReach(u, true).states:   # 0 movement: only a tree bonus (loosePack, standardForward, razorPrey, allScars) moves it
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
 	var foes := alive("enemy" if u["side"] == "player" else "player")
 	for w in u["weapons"]:
 		for t in foes:

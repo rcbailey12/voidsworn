@@ -383,7 +383,9 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 		_finish(); return
 	var a = B.get("activeUnit")
 	if R.jt(B.get("alt")) and a != null and (R.jt(a.get("dead")) or _done_raw(a)): end_activation()
-func _done_raw(u) -> bool: # ui3d.js isDoneRaw
+# ui3d.js isDoneRaw: the rules' end of an alternating activation, tied byte for byte to the saved results (R405). The
+# battle screen's "nothing left" is a different, wider question (rules.gd canStillAct, issue 2463), read through ui_info.
+func _done_raw(u) -> bool:
 	if R.jt(u.get("dead")) or R.jt(u.get("braced")): return true
 	if u["mp"] > 0 or (u.has("warlordBoard") and not R.boardTargets(u).is_empty()): return false
 	for w in u["weapons"]:

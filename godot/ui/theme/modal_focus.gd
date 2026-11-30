@@ -133,14 +133,20 @@ func _exit_tree() -> void:
 	var vp := get_viewport()
 	if vp != null and vp.gui_focus_changed.is_connected(_on_focus):
 		vp.gui_focus_changed.disconnect(_on_focus)
-	if _prev != null:
-		_restore.call_deferred(_prev)
+	_restore.call_deferred(_prev if _prev != null else weakref(null))
 
 
-# ref: a WeakRef to the control that had focus before the overlay opened (it may be gone by the time this runs)
+# ref: a WeakRef to the control that had focus before the overlay opened (it may be gone by the time this runs).
+# Issue 2463 (Neon on PR 2470): when it is gone, or there was none (an overlay opened over a page that was rebuilt under
+# it, as the sector intro is under Name your flagship), the overlay still open below takes the keyboard back.
 static func _restore(ref: WeakRef) -> void:
 	var p = ref.get_ref()
 	if p == null or not is_instance_valid(p) or not (p is Control) or p.is_queued_for_deletion() or not p.is_visible_in_tree():
+		_prune()
+		if not _stack.is_empty():
+			var under = instance_from_id(_top_id())
+			if under != null:
+				under._take()
 		return
 	var vp: Viewport = (p as Control).get_viewport()
 	if vp == null:

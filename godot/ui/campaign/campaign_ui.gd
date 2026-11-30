@@ -2744,6 +2744,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			return
 		var rn = e.keycode - KEY_1
 		if rn < 0 or rn >= 9: rn = e.keycode - KEY_KP_1
+		# Issue 2463: no blind route pick under the "Preparing the sector" cover; Enter and Space still queue the Jump
+		# for the pick made before it, which runs once the cover lifts (issue 1448)
+		if rn >= 0 and rn < 9 and is_instance_valid(map3d) and map3d.get("loading") == true:
+			get_viewport().set_input_as_handled(); return
 		if rn >= 0 and rn < 9 and rn < _routes.size():
 			if str(_routes[rn]["id"]) != picked: Kit.play(Kit.HOVER_CUE)
 			map3d.clear_keyboard_preview()
