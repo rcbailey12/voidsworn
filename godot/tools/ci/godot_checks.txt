@@ -22,6 +22,8 @@ headless|world/test/gas_depth_light_check.gd|-|-|issue 2035 (AAA item 9): nebula
 headless|world/test/max_4k_cost_check.gd|-|-|issue 1262: Max skips SSIL, the zero underlay is not drawn, Max storm cards are bounded; VS_1262_OLD brings each back
 headless|world/test/bake_cache_cap_check.gd|-|-|issue 1265: the planet bake cache on disk keeps under its cap, least recently used first, never the running battle's maps or the map just saved; stale .tmp files go
 headless|world/test/rock_scan_check.gd|-|-|issue 1361 (R419, R420 section 6.2): every shipped rock scan keeps a usable COLOR_0.b facet range, a closed surface, its triangle and shape minimums and its scans.json hash; each kind draws on its own scans; no crystal cluster ships (Ryan scrapped them Nov 22; the kind is ice comets)
+headless|render/test/asset_materials_check.gd|-|-|issue 2466: load ship, station and wreck assets and check every active surface material
+headless|fx/test/hull_geometry_worker_check.gd|-|-|issue 2466: cancel a sliced hull snapshot and compare worker samples with the direct build
 headless|render/test/battle_post_fx_check.gd|-|-|issue 1779: regional Texture3D imports, selective SSR, compositor idle state, terrain surface placement, headless guards and tactical DoF reset
 headless|render/test/big_moments_check.gd|-|-|issue 2032: cut-in framing, eased return, overlay fade, and counted screen-size death effects
 headless|fx/test/effects_2191_check.gd|-|-|issue 2191: bomb bolt in the smoke pool, projected streak axis, reach outline overlay fade, and a headless look bench clip and strict row that pass and link no picture files

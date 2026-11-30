@@ -234,10 +234,11 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 	return analysis
 
 
-static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array) -> Dictionary:
+static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array, checkpoint: Callable) -> Dictionary:
 	var meshes := parts if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
-	return {"analysis": analysis, "meshes": meshes, "geometry": analysis.begin_geometry(r, meshes)}
+	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), checkpoint)
+	return {} if geometry.is_empty() else {"analysis": analysis, "meshes": meshes, "geometry": geometry}
 
 
 func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:

@@ -44,18 +44,9 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 	# Directional shadow culling also checks the drawing camera's mask in Godot 4.7. Use
 	# a private viewport whose camera and light both see layer 20. The live camera and
 	# shadow atlas never see these triangles, and regular stage-in stays untouched.
-	var viewport: SubViewport = _warm_viewport(host) if lit else null
-	var warm := MeshInstance3D.new()
-	warm.name = "PipelineWarm"
-	warm.layers = BIT
-	warm.scale = Vector3.ONE * (0.3 if lit else 0.001)
-	warm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	warm.set_meta(&"pipeline_warm", true)
-	if viewport != null:
-		viewport.add_child(warm)
-	else:
-		host.add_child(warm)
-	var cleanup: Node = viewport if viewport != null else warm
+	var viewport: SubViewport
+	var warm: MeshInstance3D
+	var cleanup: Node
 	var tree := host.get_tree()
 	for source in nodes:
 		var mi := source as MeshInstance3D
@@ -75,6 +66,18 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 			var proxy := _triangle(fmt)
 			if proxy == null:
 				continue
+			if warm == null:
+				# The next ship can share every pipeline with a previous one.
+				viewport = _warm_viewport(host) if lit else null
+				warm = MeshInstance3D.new()
+				warm.name = "PipelineWarm"
+				warm.layers = BIT
+				warm.scale = Vector3.ONE * (0.3 if lit else 0.001)
+				warm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				warm.set_meta(&"pipeline_warm", true)
+				var parent: Node = viewport if viewport != null else host
+				parent.add_child(warm)
+				cleanup = viewport if viewport != null else warm
 			warm.mesh = proxy
 			warm.material_override = mat
 			if viewport != null:
@@ -88,7 +91,8 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 					cleanup.queue_free()
 				return false
 			_warmed[key] = true
-	cleanup.queue_free()
+	if cleanup != null:
+		cleanup.queue_free()
 	return true
 
 

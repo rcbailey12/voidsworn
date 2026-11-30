@@ -829,7 +829,7 @@ static func face_corners(triangle: int, strip: bool) -> Vector3i:
 
 
 func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
-	var pending := begin_geometry(root, meshes, false) if build.is_empty() else build
+	var pending := _geometry_inline(root, meshes) if build.is_empty() else build
 	var geo := _join_geometry(pending)
 	_rng.seed = seed_v
 	tm = geo["tm"]
@@ -845,8 +845,16 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 		var paint := mi.get_active_material(si) as BaseMaterial3D
 		e["paint"] = paint if paint != null else mi.mesh.surface_get_material(si) as BaseMaterial3D
 		bvh_ranges.append(e)
-	_samples(900)
-	_find_bow()
+	var sampled: Dictionary = pending["result"][1] if int(pending["tid"]) >= 0 else {}
+	if sampled.is_empty():
+		_samples(900)
+		_find_bow()
+	else:
+		sp = sampled["sp"]
+		sn = sampled["sn"]
+		ssec = sampled["ssec"]
+		bow = sampled["bow"]
+		_rng.state = sampled["rng"]
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
 	for side in ["port", "stb", "top"]:
@@ -856,9 +864,33 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)
 
 
-# LOAD39: only the main thread sees the ship or its resources. On a miss it snapshots
-# the packed arrays and mount pose. Direct callers use the same geometry pass inline.
-func begin_geometry(root: Node3D, meshes: Array, threaded := true) -> Dictionary:
+# The renderer must read the surfaces, so yield between readbacks on a cache
+# miss. The worker gets only detached arrays and pose data, never render calls.
+func begin_geometry(root: Node3D, meshes: Array, sample_seed: int, checkpoint: Callable) -> Dictionary:
+	var work := _prepare_geometry(root, meshes)
+	if work.has("geo"):
+		return _start_geometry_job({}, work["geo"], sample_seed)
+	for read in work["reads"]:
+		if not await checkpoint.call():
+			return {}   # the build left the tree while it was reading surfaces
+		_read_geometry_surface(read)
+	var build := _start_geometry_job(work["input"], {}, sample_seed)
+	build["key"] = work["key"]
+	build["resources"] = work["resources"]
+	return build
+
+
+func _geometry_inline(root: Node3D, meshes: Array) -> Dictionary:
+	var work := _prepare_geometry(root, meshes)
+	if not work.has("geo"):
+		for read in work["reads"]:
+			_read_geometry_surface(read)
+		work["geo"] = _build_geometry(work["input"])
+	work["tid"] = -1
+	return work
+
+
+func _prepare_geometry(root: Node3D, meshes: Array) -> Dictionary:
 	if code == "" and root.get("code") != null:
 		code = str(root.get("code"))
 	_authored(root)   # mark interior materials before taking the outside geometry
@@ -888,19 +920,35 @@ func begin_geometry(root: Node3D, meshes: Array, threaded := true) -> Dictionary
 		if (cached["turrets"] as Array).size() == turrets.size() and core_ready:
 			_hull_geometry.erase(key)
 			_hull_geometry[key] = cached
-			return {"geo": cached, "tid": -1}
+			return {"geo": cached}
 	var resources: Array[Mesh] = []
-	var input := _geometry_input(root, meshes, inv, resources)
-	var build := {"key": key, "resources": resources, "tid": -1}
-	if threaded:
-		var cancel := GeometryCancel.new()
-		var out := [{}]
-		build["cancel"] = cancel
-		build["result"] = out
-		build["tid"] = _queue_geometry(input, out, cancel)
-	else:
-		build["geo"] = _build_geometry(input)
-	return build
+	var reads: Array = []
+	var input := _geometry_input(root, meshes, inv, resources, reads)
+	return {"key": key, "resources": resources, "input": input, "reads": reads}
+
+
+func _start_geometry_job(input: Dictionary, cached: Dictionary, sample_seed: int) -> Dictionary:
+	var cancel := GeometryCancel.new()
+	var out := [{}, {}]
+	var bounds: AABB = box
+	var task := func() -> void:
+		out[0] = _build_geometry(input, cancel) if cached.is_empty() else cached
+		if not cancel.stopped():
+			out[1] = _sample_geometry(out[0]["tm"], bounds, sample_seed)
+	var tid := WorkerThreadPool.add_task(task, false, "hull geometry")
+	return {"tid": tid, "cancel": cancel, "result": out}
+
+
+static func _sample_geometry(tree: TriangleMesh, bounds: AABB, seed_v: int) -> Dictionary:
+	var scratch = new()
+	scratch.tm = tree
+	scratch.box = bounds
+	scratch.c = bounds.get_center()
+	scratch.L = maxf(bounds.size.x, 0.1)
+	scratch._rng.seed = seed_v
+	scratch._samples(900)
+	scratch._find_bow()
+	return {"sp": scratch.sp, "sn": scratch.sn, "ssec": scratch.ssec, "bow": scratch.bow, "rng": scratch._rng.state}
 
 
 func _join_geometry(build: Dictionary) -> Dictionary:
@@ -919,7 +967,7 @@ func _join_geometry(build: Dictionary) -> Dictionary:
 	return geo
 
 
-func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: Array[Mesh]) -> Dictionary:
+func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: Array[Mesh], reads: Array) -> Dictionary:
 	var parts: Array = []
 	var has_turning_mesh := false
 	for i in meshes.size():
@@ -932,7 +980,9 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		var xf := inv * mi.global_transform
 		var turning := not turrets.is_empty() and _turret_above(mi, root) >= 0
 		has_turning_mesh = has_turning_mesh or turning
-		parts.append([i, xf, _geometry_surfaces(mesh), turning])
+		var surfaces: Array = []
+		_plan_geometry_reads(mesh, surfaces, reads)
+		parts.append([i, xf, surfaces, turning])
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
@@ -945,7 +995,7 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		"need_fixed_bvh": has_turning_mesh, "need_core": points["core"].is_empty(), "code": code, "stb_z": stb_z}
 
 
-static func _geometry_surfaces(mesh: Mesh) -> Array:
+static func _plan_geometry_reads(mesh: Mesh, surfaces: Array, reads: Array) -> void:
 	var array_mesh := mesh as ArrayMesh
 	var inside := {}
 	for si in mesh.get_surface_count():
@@ -953,22 +1003,25 @@ static func _geometry_surfaces(mesh: Mesh) -> Array:
 			inside[si] = true
 	if array_mesh == null and not mesh is PrimitiveMesh and inside.is_empty():
 		# For other Mesh subclasses only the native call knows the primitive types.
-		return [[-1, mesh.get_faces(), PackedInt32Array(), false, false]]
-	var surfaces: Array = []
+		reads.append([mesh, surfaces, -1, -1, false, false])
+		return
 	for si in mesh.get_surface_count():
 		var primitive := array_mesh.surface_get_primitive_type(si) if array_mesh != null else Mesh.PRIMITIVE_TRIANGLES
 		if inside.has(si) or (primitive != Mesh.PRIMITIVE_TRIANGLES and primitive != Mesh.PRIMITIVE_TRIANGLE_STRIP):
 			continue
-		var arrays := mesh.surface_get_arrays(si)
-		if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
-			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-			surfaces.append([si if array_mesh != null else -1, arrays[Mesh.ARRAY_VERTEX], indices,
-				primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty()])
-	return surfaces
+		reads.append([mesh, surfaces, si, si if array_mesh != null else -1, primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty()])
 
 
-static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
-	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), false, "hull geometry")
+static func _read_geometry_surface(read: Array) -> void:
+	var mesh: Mesh = read[0]
+	var surfaces: Array = read[1]
+	if read[2] == -1:
+		surfaces.append([-1, mesh.get_faces(), PackedInt32Array(), false, false])
+		return
+	var arrays := mesh.surface_get_arrays(read[2])
+	if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		surfaces.append([read[3], arrays[Mesh.ARRAY_VERTEX], indices, read[4], read[5]])
 
 
 static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) -> Dictionary:

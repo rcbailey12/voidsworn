@@ -279,7 +279,7 @@ func _code_for(fac: String, cls: String) -> String:
 	return load(HT_PATH).code_for(fac, cls)
 func _build(sig: String) -> void:
 	_sig = sig
-	if _arrival_tween != null: _arrival_tween.kill()
+	_cancel_arrival_tween()
 	_flying = false; _flight_id = ""; _wake_samples.clear()
 	_apply_quality()
 	var C = _C(); var m = C.RUN["map"]; var fac = m.get("fac", "hegemony")
@@ -855,10 +855,27 @@ func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where t
 		_cam_zoom = sys.approach["arrival_zoom"]
 	_arrive_t = 0.0
 	_uz_t = 1.0; _pan_t = Vector3.ZERO
-	if _arrival_tween != null: _arrival_tween.kill()
-	var tw = create_tween(); _arrival_tween = tw; tw.set_trans(Tween.TRANS_SINE); tw.set_ease(Tween.EASE_IN_OUT)
+	var tw := _new_arrival_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_property(self, "_cam_zoom", 1.0, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
 	tw.parallel().tween_property(self, "_cam_focus", Vector3.ZERO, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
+
+
+func _new_arrival_tween() -> Tween:
+	_cancel_arrival_tween()
+	_arrival_tween = create_tween()
+	# Godot can report a finished tween as valid until the tree processes it again.
+	_arrival_tween.finished.connect(_arrival_finished, CONNECT_ONE_SHOT)
+	return _arrival_tween
+
+
+func _arrival_finished() -> void:
+	_arrival_tween = null
+
+
+func _cancel_arrival_tween() -> void:
+	if _arrival_tween != null:
+		_arrival_tween.kill()
+		_arrival_tween = null
 
 # issue 1437 (Astra W1): the host hides its whole UI for a battle, which leaves this Control's own `visible` true, so
 # the map kept flying, drifting, blinking and patrolling behind combat. Its SubViewport already stops drawing then.
@@ -1315,7 +1332,7 @@ func fly_to(id: String) -> void:
 		if lbl is Label and is_instance_valid(lbl): lbl.text = "JUMPING WHEN READY"
 		return
 	if _flying or loading or backdrop or token == null or not _avail().has(id) or not _nodes.has(id) or _C().modal_d != null: return
-	if _arrival_tween != null: _arrival_tween.kill()
+	_cancel_arrival_tween()
 	_flying = true; card.visible = false; _drag = false
 	Kit.play("ui_map_fleet_jump")
 	_flight_id = id; _flight_time = 0.0; _flight_rotation = token.quaternion

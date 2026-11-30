@@ -826,6 +826,7 @@ func _begin(a) -> void:
 	api = a
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_hull_analysis()
+	_drop_staged_ship()
 	_build_gen += 1
 	_drop_warm_arc()
 	var gen := _build_gen
@@ -846,7 +847,7 @@ func _begin(a) -> void:
 		var spots := A4P.station_spots(v0)
 		A4P.prefetch_station(spots.x == 1, spots.y == 1)
 	if gfx != null:
-		gfx.defer_initial_cuts = DisplayServer.get_name() != "headless"
+		gfx.defer_initial_cuts = sliced
 		if "passive" in gfx:
 			gfx.passive = title_backdrop   # issue 1434: the backdrop takes no death cuts
 		if "defer_shields" in gfx:
@@ -1240,7 +1241,7 @@ var arrival_warm = null   # issue 1289: the hidden copies of the hulls that arri
 # issue 1434: what the load is doing now (bench/load_1434.gd names the phase of the worst frame under the cover)
 var load_phase := ""
 var stage := StageIn.new()   # issue 1434 (LOAD22): holds each new mesh's first draw until the load gives it back
-var _staged_ship: ShipView   # title only: not owned by the tree until its final surface materials are warm
+var _staged_ship: ShipView   # not owned by the tree until its final surface materials are warm
 var _warm_arc: MeshInstance3D
 
 
@@ -1296,18 +1297,21 @@ func _warmup(gen: int) -> void:
 	await stage.drain(get_tree())
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	# issue 1434 (item 10): the title backdrop never fights, so it skips the death cuts, shield skins and effect warm-up
-	if gfx != null and gfx.has_method("warmup") and DisplayServer.get_name() != "headless" and not title_backdrop:
+	var render_warmup := DisplayServer.get_name() != "headless"
+	if gfx != null and gfx.has_method("warmup") and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
-		if api != null and api.has_method("arrival_previews"):
+		if render_warmup and api != null and api.has_method("arrival_previews"):
 			load_phase = "arrival_warm"
 			arrival_warm = ArrivalWarm.new()
 			arrival_warm.prepare(self, gfx, api.arrival_previews(), Vector3.ZERO)
 			for i in 2:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-		load_phase = "prepare_hulls"
-		await gfx.prepare_battle_hulls()
-		if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		if _sliced():
+			load_phase = "prepare_hulls"
+			await gfx.prepare_battle_hulls()
+			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	if gfx != null and gfx.has_method("warmup") and render_warmup and not title_backdrop:
 		load_phase = "fx_warmup"
 		# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
 		var done := [false]
@@ -1413,11 +1417,10 @@ func _make_view_node(u: Dictionary) -> ShipView:
 
 # Issue 1434 (Astra item 2): a cold 24-ship load spent about 5 s building every ship in one main-thread call under the
 # cover (worst ship 679 ms). Now the hull files load on worker threads from the moment the roster is known
-# (_preload_hulls), and the ships are built here a few per frame: the cover draws between them with a count, and no
-# stretch runs past LOAD_SLICE_MS except one ship's own build. Scene attachment, the look overrides and the effects
-# registration stay on the main thread, in that order, as _make_view does them. The log line names the stage that costs
-# most, so the next slice goes where the time is.
-const LOAD_SLICE_MS := 40.0
+# (_preload_hulls), and the cover draws between build steps. The look overrides, scene attachment and effects
+# registration stay on the main thread. The log names the stage that costs most, so the next slice goes where the time is.
+const LOAD_SLICE_MS := 25.0   # leave room for the next indivisible build step before the 50 ms cap
+const LOAD_GEOMETRY_SLICE_US := 15000   # a single renderer readback can consume the rest of the frame budget
 var load_stats := {}   # issue 1434: the last sliced build's timings (bench/load_1434.gd)
 var _preload := {}   # hull resource path -> the loaded resource (null while its threaded load runs)
 
@@ -1567,9 +1570,9 @@ func _make_views_sliced(gen: int) -> bool:
 		var ts := Time.get_ticks_usec()
 		var sv = ShipView.new()
 		sv.name = "ship_" + str(u["id"])
-		var staged := title_backdrop
+		var staged := title_backdrop or ShipView.is_kit_res(p)
 		if staged:
-			_staged_ship = sv   # stop_build and _exit_tree own this off-tree node if the title is left
+			_staged_ship = sv   # stop_build and _exit_tree own this off-tree node if the build is left
 		else:
 			add_child(sv)
 		sv.pre_inst = inst
@@ -1596,7 +1599,10 @@ func _make_views_sliced(gen: int) -> bool:
 			ok = await _ls_yield(gen, true)
 			if not ok:
 				return false
-			ok = await stage.warm_meshes(self, sv.meshes, "title ship " + sv.code, func() -> bool: return gen == _build_gen)
+			# Use the existing title/battle pipeline warm-up before attaching the
+			# painted kit. Combat also needs its lit and shadow variants.
+			var label: String = ("title ship " if title_backdrop else "battle ship ") + sv.code
+			ok = await stage.warm_meshes(self, sv.meshes, label, func() -> bool: return gen == _build_gen, not title_backdrop)
 			if not ok or gen != _build_gen or not is_inside_tree():
 				return false
 			_ls_t = Time.get_ticks_usec()
@@ -1609,22 +1615,32 @@ func _make_views_sliced(gen: int) -> bool:
 			_ls["worst_setup"] = used
 			_ls["worst_code"] = sv.code
 			_ls["worst_stages"] = sv.stage_us.duplicate()
-		# LOAD39: hold the fitted pose until registration. Snapshot on the main thread,
-		# then let the seed-free geometry pass run while the menu or cover keeps drawing.
+		# Hold the fitted pose until registration. Slice the renderer readbacks,
+		# then leave the geometry and sampling to the worker.
 		var pm_was: Node.ProcessMode = sv.process_mode
 		sv.process_mode = Node.PROCESS_MODE_DISABLED
-		ok = await _ls_yield(gen)
+		ok = await _ls_yield(gen, true)
 		if not ok:
 			return false
 		if gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship"):
-			var tg := Time.get_ticks_usec()
+			var geo_time := [Time.get_ticks_usec(), 0]
 			# The altitude band moves the hull in its root frame. Set it before keying the BVH,
 			# just as for effect registration, or registration rebuilds the geometry at the new pose.
 			_set_rest_band(u, sv)
 			var ms_list: Array = sv.meshes if not sv.a4 else []
 			var squad := bool(u["squadron"]) or str(u["cls"]) == "Squadron"
-			_hull_analysis = load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list)
-			var g_us := Time.get_ticks_usec() - tg
+			var checkpoint := func() -> bool:
+				geo_time[1] += Time.get_ticks_usec() - int(geo_time[0])
+				var keep := true
+				if Time.get_ticks_usec() - _ls_t >= LOAD_GEOMETRY_SLICE_US:
+					keep = await _ls_yield(gen, true)
+				geo_time[0] = Time.get_ticks_usec()
+				return keep
+			var analysis: Dictionary = await load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list, checkpoint)
+			if analysis.is_empty():
+				return false
+			_hull_analysis = analysis
+			var g_us := int(geo_time[1]) + Time.get_ticks_usec() - int(geo_time[0])
 			_ls["geo"] = int(_ls.get("geo", 0)) + g_us
 			if g_us > int(_ls.get("worst_geo", 0)):
 				_ls["worst_geo"] = g_us
@@ -1639,6 +1655,9 @@ func _make_views_sliced(gen: int) -> bool:
 					if WorkerThreadPool.is_task_completed(tid):
 						break
 				_ls["wait"] += Time.get_ticks_usec() - wait_at
+		ok = await _ls_yield(gen)
+		if not ok:
+			return false
 		var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
 		var tr := Time.get_ticks_usec()
 		_register_fx_ship(u, sv, _hull_analysis)

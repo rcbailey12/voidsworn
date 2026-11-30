@@ -70,8 +70,8 @@ func _run() -> void:
 	host.add_child(m)
 	_check(m.map_live(), "1: the map animates while the campaign UI shows")
 	var prog := [0.0]
-	m._arrival_tween = m.create_tween()
-	m._arrival_tween.tween_method(func(v: float) -> void: prog[0] = v, 0.0, 1.0, 2.0)
+	var tw: Tween = m._new_arrival_tween()
+	tw.tween_method(func(v: float) -> void: prog[0] = v, 0.0, 1.0, 2.0)
 	for i in 3: await process_frame
 	var f0: int = m.frames
 	_check(f0 > 0 and prog[0] > 0.0, "5: shown, the map steps each frame and its arrival move runs (%d frames, %.3f)" % [f0, prog[0]])
@@ -84,7 +84,10 @@ func _run() -> void:
 	host.visible = true
 	for i in 3: await process_frame
 	_check(m.map_live() and m.frames > f0 and m._arrival_tween.is_running() and prog[0] > held, "1 and 5: shown again, the map and its arrival move go on from where they stopped (%.3f)" % prog[0])
-	m._arrival_tween.kill()
+	# Issue 2466: finish and process again before the SceneTree clears validity.
+	tw.custom_step(2.0)
+	m._process(0.016)
+	_check(m._arrival_tween == null and is_equal_approx(prog[0], 1.0), "a finished arrival is released and never replayed")
 	m.root3.free()
 	host.free()
 	# 2. AA state
