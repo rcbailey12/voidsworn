@@ -33,8 +33,8 @@ Lead's notes after the merge:
   out of that: the graded throw now leaves the effects random stream where today's throw does (so later effects draw the
   same numbers on and off), and a heavier hit's threads cool a little longer (up to 1.3 times), as the shared spark rule
   asks. Both landed after the impact clips were rendered; the life change is too small to see at these cameras.
-- With `all`, shared_spark_check still fails "a shield break still throws sparks": that is the 2419 sparks layer (it fails
-  with `sparks` alone, on main too), which the 2419 follow-up thread is fixing.
+- With `all`, shared_spark_check still fails "a shield break still throws sparks". That comes from the 2419 sparks layer:
+  on main after PR 2480, the six 2419 layers alone fail it and one more spark check; the impact layer clears the other.
 
 ## What to look at
 
