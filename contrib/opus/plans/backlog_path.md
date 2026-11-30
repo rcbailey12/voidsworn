@@ -51,7 +51,10 @@ screened), 2379, 2384 (DeepSeek clean-ups).
 1454 (key rebinding, colourblind mode, rules reference), 1508 (release prep), 1510 (ability spread after rebuilds), 1652
 (event chains), 1940 (difficulty dial) and 1941 (faction economy) wait on Ryan's call after the playtest.
 
-## 6. Closed in this pass (Nov 30 2026)
+The consistency audit (PR 2367, merged as a report) places its follow-ups here: colour grade under 2379, music and
+sound gaps under 2366, idle motion under exteriors Wave 4 (R474), admiral portraits held for after the playtest.
+
+## 6. Closed or merged in this pass (Nov 30 2026, 14:50 UTC; checked against GitHub after the calls)
 
 2388 (Astra review delivered, PR 2399), 2414 (Muse review delivered, PR 2420), 2329 and 2443 (Neon reviews delivered and
 folded in), 2418 (decided by R487; record in PR 2421), 2365 (research delivered, PR 2371), 2415 (the paint pilots were
