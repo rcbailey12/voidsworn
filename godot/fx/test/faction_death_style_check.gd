@@ -45,7 +45,14 @@ func _run() -> void:
 	var flesh := await _kill("chorus")
 	# Artoo on 1399: a cold cut that finishes well after the nominal split (held 1.5 s here) must still get its arcs
 	var heg_cold := await _kill("hegemony", true)
+	# issue 2419 r5: with the core layer on, a core whose flash the budget refuses draws calm (body and both lobes)
+	var busy := await _kill("voidsworn", false, true) if LAYERS.on("core") else {}
 	LOOK.reload()
+	if LAYERS.on("core"):
+		var free_bright: bool = (sun["core_seen"] as Array).size() >= 3 and (sun["core_seen"] as Array).all(func(c): return c[0] > 2.0 and c[1] == 0.0)
+		check(sun["core_refused"] == false and free_bright, "core layer: a booked Sunward core draws bright (%s)" % str(sun["core_seen"]))
+		var calm: bool = (busy["core_seen"] as Array).size() >= 3 and (busy["core_seen"] as Array).all(func(c): return c[0] <= 1.0 and c[1] == 1.0)
+		check(busy["core_refused"] == true and calm, "core layer: a refused core draws calm, body and both lobes (refused %s, %s)" % [str(busy["core_refused"]), str(busy["core_seen"])])
 	# today's (no death entry)
 	check(today["styled"] == 0 and today["pics"] > 0, "plain: its %d death pictures keep the baked orange (%d styled)" % [today["pics"], today["styled"]])
 	check(today["smoke"] > 0, "plain: it still smokes (%d smoke pictures)" % today["smoke"])
@@ -93,7 +100,7 @@ func _held_cut() -> void:
 	while _cut_hold: OS.delay_msec(2)
 
 
-func _kill(fac: String, cold := false) -> Dictionary:
+func _kill(fac: String, cold := false, saturate := false) -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
 	var cam := Camera3D.new()
@@ -146,9 +153,18 @@ func _kill(fac: String, cold := false) -> Dictionary:
 	var split_seen := false
 	var arcs_seen := 0
 	var arcs_pinned := 0
+	var core_seen := []   # issue 2419 r5: [intensity, soft_flash] of each core layer body or lobe while it lives
 	for i in 7 * 60:
+		if saturate:
+			# a busy battle: three counted flashes already in the trailing second, so the death's core flash is refused
+			fx._flashes = PackedFloat64Array([fx.now - 0.2, fx.now - 0.45, fx.now - 0.7])
 		fx.step(1.0 / 60.0)
 		await process_frame
+		for n in fx.get_children():
+			if n is MeshInstance3D and str(n.get_meta("fx_picture_kind", "")) == "core" and not seen.has(-n.get_instance_id()):
+				seen[-n.get_instance_id()] = true
+				var cm := (n as MeshInstance3D).material_override as ShaderMaterial
+				core_seen.append([float(cm.get_shader_parameter("intensity")), float(cm.get_shader_parameter("soft_flash"))])
 		if hold_task >= 0 and fx.now >= t_kill + float(s.get_meta("death_timeline").cut) + 1.5:
 			res["held"] = not s.has_meta("death_hidden")
 			_cut_hold = false
@@ -194,6 +210,8 @@ func _kill(fac: String, cold := false) -> Dictionary:
 			if nm == "fx_beat_impact": res["smoke"] += 1
 	res["streaks"] = _emitted(fx, "stk") - streaks0
 	res["rings"] = _emitted(fx, "rng") - rings0
+	res["core_seen"] = core_seen
+	res["core_refused"] = s.get_meta("ls_core_refused", null)
 	res["ribbons"] = _emitted(fx, "rib") - rib0
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()

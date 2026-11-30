@@ -245,7 +245,9 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3) ->
 	var mode := _mode(s)
 	var cols := _colours(s, Color(1.0, 0.85, 0.6), Color(1.0, 0.45, 0.12))
 	var soot: float = clampf(DEATH.dsmoke(s), 0.0, 1.0) if mode == FLAME else 0.0
-	var soft: bool = fx.reduce_flashing
+	# r5 (Astra on PR 2448, Artoo 7282998657): a core whose parent flash was refused by the flash budget draws calm, body
+	# and both lobes, as a refused flash does (fx_death._core_flash_inner records the booking on the ship)
+	var soft: bool = fx.reduce_flashing or bool(s.get_meta("ls_core_refused", false))
 	# sized by the hull up close (a ball about half the hull long), with a pixel floor so it still reads at camera 170
 	var L: float = s.hull.L
 	var world: float = L * (0.80 if tier == "capital" else 0.72)
