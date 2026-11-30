@@ -451,6 +451,11 @@ global learning and shaping the approach". So the method, for every ship of ever
   box of every dish, antenna and mast piece, padded by the gun's calibre; any hit fails the sheet, even where the barrel
   would fire just over the dish. The fix is the designer's: lift the gun on a barbette, lower or move the sensor, or both,
   listed on the sheet's fix table.
+- Every strut ends on metal (issue 2460; Ryan, Nov 30 2026 playtest: "eclipse ships have an issue where things aren't
+  actually connected. there are support beams touching nothing"). The fit check's STRUT test (clash.py check 2b) holds both
+  ends of every truss strut (K.strut, any faction) inside a hull mesh or within 4 cm of its surface; the MOUNT test alone
+  passed a strut fixed at one end and hanging in an open bay at the other. On an open section, land the end on the flange or
+  wall that is actually there at that point, and give way to bay dressing rather than run through it.
 - Weapons carry the hull's detail density, measured (R224: Ryan on the Eclipse weapons, "They also just look smoother and
   less detailed, maybe slightly less poly than the rest of the ship"). The fit check reports, per part type, triangles
   per square unit of surface and edge features (seams, steps, bevels, greebles) per square unit against the hull's own; a

@@ -4,6 +4,8 @@
 #   1. CLASH    no part intersects another part; no non-mount piece of a part (barrel, bell, blade, lid) sits inside the hull.
 #               Mount pieces (rings, collars, plates, saddles) may sit into the hull, never into another part.
 #   2. MOUNT    every part touches the hull through a mount piece (or sits on another part where the sheet says so).
+#   2b. STRUT   (issue 2460) every truss strut ends on hull metal at both ends: each end point inside a hull mesh or within
+#               4 cm of its surface. MOUNT alone passed struts whose outer end hung in an arc's open bay.
 #   3. ARC      every gun, at every bearing of its data.js slot arc (core.js inArc: F 60 either side of the bow, P and S 30 to
 #               150 off the bow, T all round), has a clear line at some elevation it can reach (deck and belly turrets 0 to 30
 #               degrees off the mount plane, casemates -10 to +20), out to 60 percent of the ship's length. A hit inside the
@@ -34,6 +36,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 ARCS = {'F': (-60.0, 60.0), 'P': (30.0, 150.0), 'S': (-150.0, -30.0), 'T': (-180.0, 180.0), 'R': (120.0, 240.0)}
+STRUT_TOL = 0.04                               # issue 2460: a strut end must sit within this of hull metal (check 2b)
 SENSOR_KINDS = ('dish', 'antenna', 'mast')     # R240: the part kinds no gun may sit behind or aim through (check 3c)
 
 
@@ -132,6 +135,47 @@ def run(K, out, code, length, verbose=True):
         if not ok and not any(g in pr for pr in allow):
             c = mounts[0] if mounts else [r for r in rec if r['grp'] == g][0]
             add('MOUNT', g, 'hull', (c['lo'] + c['hi']) / 2, 'no mount piece touches the hull' if mounts else 'part has no mount piece')
+
+    # ---- 2b. strut ends (issue 2460, Ryan's Nov 30 playtest: "support beams touching nothing"). MOUNT passes a strut whose
+    # one end sits in the spine while the other hangs in an arc's open bay. Every truss strut (any faction, K.strut) must end
+    # on solid hull metal at both ends: each end point lies inside a hull-group mesh, or within STRUT_TOL of its surface.
+    # Dressing counts as hull here, so the sheet's change note names what each end sits on (the fit json lists it).
+    def inside(h, q):
+        """q inside h's closed mesh: an odd number of crossings on at least two of three rays (merged plate meshes are not
+        closed, so a face normal alone cannot tell; a plate's underside reads as 'inside' to the point above it)"""
+        votes = 0
+        for d in (Vector((0.31, 0.17, 1.0)), Vector((1.0, -0.23, 0.11)), Vector((-0.13, 1.0, -0.29))):
+            d.normalize(); o = q.copy(); n = 0
+            for _ in range(256):
+                loc, nrm, idx, dist = h['bvh'].ray_cast(o, d)
+                if loc is None:
+                    break
+                n += 1; o = loc + d * 1e-4
+            votes += n % 2
+        return votes >= 2
+
+    struts = []
+    for f in K.features:
+        if f.get('kind') != 'strut' or f.get('end') is None:
+            continue
+        ends = []
+        for tag, q in (('start', f['pos']), ('end', f['end'])):
+            q = Vector(q); best = None
+            for h in hulls:
+                if any(q[k] < h['lo'][k] - STRUT_TOL or q[k] > h['hi'][k] + STRUT_TOL for k in range(3)):
+                    continue
+                loc, nrm, idx, dist = h['bvh'].find_nearest(q)
+                if loc is None:
+                    continue
+                d_ = 0.0 if dist > STRUT_TOL and inside(h, q) else dist
+                if best is None or d_ < best[0]:
+                    best = (d_, h['name'])
+            ok = best is not None and best[0] <= STRUT_TOL
+            ends.append(dict(end=tag, at=[round(c, 3) for c in q], gap=None if best is None else round(best[0], 3), on=best and best[1], ok=ok))
+            if not ok:
+                add('STRUT', f['id'], 'hull', q, 'strut %s touches nothing: nearest hull %s' % (
+                    tag, 'none near' if best is None else '%s, %.2f away' % (best[1], best[0])))
+        struts.append(dict(id=f['id'], ends=ends))
 
     def cast(o, d, L, own):
         """first hit along a ray that is not the part itself: (distance, group, object name) or None"""
@@ -452,9 +496,9 @@ def run(K, out, code, length, verbose=True):
                 else:
                     sec.append([b_, b_])
             c['detail'] += '; blocked bearings ' + ', '.join('%d to %d' % (a_, b_) if a_ != b_ else '%d' % a_ for a_, b_ in sec)
-    res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
-               tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes)),
-               arcs=arcs, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow])
+    res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'STRUT', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
+               tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes), struts=len(struts)),
+               arcs=arcs, struts=struts, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow])
     json.dump(res, open(os.path.join(out, code + '_fit.json'), 'w'), indent=1, default=lambda v: list(v) if hasattr(v, '__iter__') else str(v))
     if verbose:
         print('FIT', code, res['counts'], res['tested'])
