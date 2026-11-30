@@ -65,8 +65,8 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - Ryan can open [Sound Gate 3](listen_gate3/index.html) with `listen_gate3/LISTEN.bat`. The clips that play in game
   are on the page, with the three Wave F3 picks and the full Chorus and Glasswright loops first. The sound effect previews
   use the cue levels without battle bus effects or distance.
-- The list has 80 SFX keeper IDs including the two Wave A extras. Godot plays 78. Asteroid scrape and shield raise remain
-  catalogued but do not fire until their triggers are decided. Wreck settle stays as it is.
+- Gate 3 wired 78 keeper IDs and banked two more while their battle hooks were on hold. Wave H C3 brings shield
+  raise online. Asteroid scrape stays banked because the movement path clears the rock rather than contacting it.
 - `keepers_gate3.json` records the source take, channel and mastering edits. `wiring_gate3.json` records the runtime
   cue and the original keeper for variety additions. Rebuild from clean pre-Gate-3 cue tables with `master_keepers.py`
   and `wire_gate3.py`. The latter also renders shipped cues for the listening page.
@@ -94,3 +94,23 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - Run `stem_loop_check.py` with the planned BPM and bar count. The source MP3 may be 50 ms short or 120 ms long,
   but the mastered loop uses the exact bar grid and the 25 ms click guard. Listen across the wrap and compare calm and
   full at the switch points. Review the Glasswrights test5 by ear before starting the rest of M2. The remaining M2 rows are unchanged.
+
+## Wave H (issue 2366, staged only)
+
+- [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 77 rows, three candidates each.
+  The new audio does not ship until Neon ear-reviews it and Ryan picks from the listening page. The only live change
+  here is `shd_raise` when a ship's shield pool returns from empty, not on routine top-ups or the first load.
+- `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 231 takes and an estimate of 11,784 credits. The launcher
+  reads the hard stop from `max_credits` in the plan. The Board can run `sound_waveh.bat --live <output-folder>` with
+  Ryan's standing approval under R457. Choose a fresh folder for the first run and reuse that same folder to resume.
+- Master before wiring. Use the Gate 3 `wire_rows` and `page` helpers on a scratch copy with the current cue and clip
+  tables, passing this plan's `wires` instead of the Wave F file hardcoded by the Gate 3 command. Candidate counts are
+  for preview. Use only approved takes and adjust counts on the final mastering and wiring pass. Append rows keep the
+  indexed keeper and match its level. Variant rows replace only that branch. The six named charge variants use existing
+  lead and duration, so audition the attack and ready beat inside those windows before picking. Other charge routes stay as they are.
+- `remove_layers_after_append` marks the one extra wiring step the existing helper does not apply. Once a second recorded
+  `shd_break_energy` take is approved and indexed, remove `shieldShimmer` and `debris` only from base `shield_break` and
+  audition without them. Keep its prismatic variant. Listen across the `death_bed` loop seam and keep the live cue's duration.
+- Issue 2338 can route a landed armor glance to `hit_glance` with the struck faction as `variant` once the cue ships.
+  The metallic base is also the fallback for unlisted factions. Keep the old cue until `hit_glance` is loaded. Update
+  the audio cue inventory for `hit_glance` and the Gate 3 check's old wreck expectation when the approved wiring lands.

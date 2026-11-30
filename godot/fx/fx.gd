@@ -316,7 +316,6 @@ const LOAD_CUT_LIMIT := 8
 
 static func register_globals() -> void:
 	_globals_added = true
-	SH.ensure_globals()
 
 
 func _ready() -> void:
@@ -2241,10 +2240,12 @@ func volley_at(from: Vector3, kind: String, to: Vector3, opts := {}) -> Dictiona
 	return WEAP.volley_points(self, from, kind, to, opts)
 
 
-func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> void:
+# Returns the hull-local contact, if any, without waiting for the hit reaction.
+func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
 	var target: SHIP = ships.get(id)
 	if target != null and not target.dead and not target.gone:
-		WEAP.standalone_hit(self, target, hit, from, breaking)
+		return WEAP.standalone_hit(self, target, hit, from, breaking)
+	return null
 
 
 # hit_lp (issue 1239): the breaking hit's point on the shield, in the shield's frame (a volley's "hit_pts"); INF aims
@@ -2254,7 +2255,8 @@ func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
 		(ships[id] as SHIP).shield_break(self, quad, hit_lp)
 
 
-func death(id: String, cause := "blast") -> float:
+# kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.
+func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	var s: SHIP = ships.get(id)
 	if s == null or s.dead or s.gone:
 		return 0.0
@@ -2263,7 +2265,7 @@ func death(id: String, cause := "blast") -> float:
 	s.end_brownout()
 	stats["deaths"] += 1
 	var t0 := Time.get_ticks_usec()
-	var r: float = DEATH.death(self, s, cause)
+	var r: float = DEATH.death(self, s, cause, kill)
 	pend("death", t0)
 	_core_at.erase(id)
 	# A burnt-out hulk or a small hull has no staged core; a big Chorus rupture has one (issue 1238: its kill beat comes

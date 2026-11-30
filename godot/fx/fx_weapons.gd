@@ -2614,12 +2614,12 @@ static func _hit_impulse(lk: String, weight: int, critical: bool) -> float:
 	return float(REACT_IMPULSE.get(lk, 0.5)) * [0.7, 0.85, 1.0, 1.3, 1.6][clampi(weight, 0, 4)] * (1.6 if critical else 1.0)
 
 
-static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> void:
+static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
 	var hull_damage := float(hit["hull"]) > 0.0
 	var shield_contact := not hull_damage and (float(hit["shield"]) > 0.0 or breaking)
 	var ion := bool(hit.get("regenLock", false))
 	if not hull_damage and not shield_contact and not ion:
-		return
+		return null
 	var quad := int(hit.get("quad", 0))
 	var center: Vector3 = target.to_world(target.hull.c)
 	if from == Vector3.INF or from.is_equal_approx(center):
@@ -2639,9 +2639,10 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 		_impact_flash(fx, target, contact["p"], contact["n"], fx.now, size, 4.0 * size, 0.16,
 			tint, px * BURST_PX_K, response, 0.3 * size, 4.2)
 		_note(fx, "flash", family_of(look), Vector3.ZERO, contact["n"], 0.16, px)
-		return
+		return null
 	var dir := (Vector3(contact["p"]) - from).normalized()
 	_impact(fx, look, 1, target, contact, fx.now, target.fac.damage_glow, dir, hit, scale, 0.0)
+	return contact["lp"] if hull_damage else null
 
 
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false) -> void:
@@ -2674,7 +2675,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		fx.later(T, func l_hit_react() -> void:
 			Tg.hit_react(fx, imp, lhp, ldr, "shield" if absorbed and not breaking else "hull")
 			Tg.hit_power(fx, felt and (hull_damage or breaking or crit or ion), dip, duration))
-		if bio and not shield_only:
+		if bio and hull_damage and not shield_only:
 			# R398 (issue 1394): remember where acid ate into the hull so an acid kill glows only there.
 			var normal: Vector3 = tg.get("ln", Vector3.UP)
 			fx.later(T, func l_acid_spot() -> void:
@@ -2699,9 +2700,8 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 			_shield_impact(fx, lk, w, Tg, th, T - 0.02, dir, k, sustain, false, true, false, false, col, fraction)
 		else:
 			Tg.shield_hit(fx, th["local"], T - 0.02, 0.5, 8.0 * k, 0.4, fraction)
-	# every weapon leaves its own mark in the hull itself (R43; fx_breach.marks_for): burn-throughs, craters, punctures,
-	# blast holes, pockmarks, acid pits, electrical burns
-	if Tg != null and tg.has("lp"):
+	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
+	if hull_damage and Tg != null and tg.has("lp"):
 		var ld: Vector3 = (Tg.xf().basis.inverse() * dir).normalized()
 		var lp0: Vector3 = tg["lp"]
 		var ln0: Vector3 = tg["ln"]

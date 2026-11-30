@@ -109,18 +109,24 @@ func hook(kind: String, u = null) -> void:
 
 # ======================= loading =======================
 func load_tables(path: String) -> String:
-	var txt = FileAccess.get_file_as_string(path)
-	var j = JSON.parse_string(txt)
-	if j == null: return "cannot read " + path
-	TB = _dec(j["tables"])
-	var sum = JSM.sha256(JSM.canon(TB, "t", {}, true))
-	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return "cannot read " + path
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	var j = json.data
+	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
+		return "invalid rules table envelope in " + path
 	# fail hard on a missing table (the exporter lists every table this port reads; it refuses to write the file if one is missing)
-	if not (j.get("required") is Array): return "tables.json has no required-table list: re-export it with rules/test/node/export_data.js"
+	if not j.get("required") is Array or j["required"].is_empty(): return "tables.json has no required-table list: re-export it with rules/test/node/export_data.js"
 	var missing: Array = []
 	for n in j["required"]:
-		if not TB.has(n): missing.append(n)
+		if not n is String: return "invalid required-table list in " + path
+		if not j["tables"].has(n): missing.append(n)
 	if not missing.is_empty(): return "tables missing from " + path + ": " + " ".join(missing)
+	var tables: Dictionary = _dec(j["tables"])
+	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
+	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
+	TB = tables
 	WPN = TB.W; ARC_NAME = TB.ARC_NAME; FAC_WNAMES = TB.FAC_WNAMES; FAC_WTRAIT = TB.FAC_WTRAIT; HULLS = TB.HULLS; MOVE_RULES = TB.MOVE_RULES
 	FACTIONS = TB.FACTIONS; ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
 	ADMIRALS = TB.ADMIRALS; SHIP_NAMES = TB.SHIP_NAMES; CAPTAINS = TB.CAPTAINS; MORE_SHIP_NAMES = TB.MORE_SHIP_NAMES; SECTOR_CONDS = TB.SECTOR_CONDS
@@ -3586,8 +3592,11 @@ func _shDownSince(id, mark: int) -> bool:
 	return false
 # Issue 1481: hull taken outside a volley's own shots (braced counter-fire, the ram shockwave, a reactor going up)
 # sends a hit, so the scene ticks the plates when it happens. "float": false: the boon float already shows the number.
-func _quietHit(att, t, hull) -> void:
-	emit({"t": "hit", "unit": _uid(att), "target": t["id"], "quad": 0, "section": null, "shield": 0, "hull": hull, "crit": false, "float": false})
+func _quietHit(att, t, hull, combat_hit: Dictionary) -> void:
+	var hit_event := {"t": "hit", "unit": _uid(att), "target": t["id"], "quad": 0, "section": null, "shield": 0, "hull": hull, "crit": false, "float": false}
+	if not combat_hit.is_empty():
+		hit_event["hit_stamp"] = combat_hit["timestamp"]
+	emit(hit_event)
 func _combat_source(att, w: Dictionary, hazard := "") -> Dictionary:
 	var ship = att
 	if att is Dictionary and jt(att.get("isSq")) and jt(att.get("parent")):
@@ -3740,6 +3749,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 		B["mirrorQ"].append({"t": t, "att": att, "hull": hull})
 		if _volleyDepth == 0: settleMirror()
 	var hit_event := {"t": "hit", "unit": _uid(att), "target": t["id"], "quad": quad, "section": t["_calledSec"] if jt(t.get("_calledSec")) else SEC_OF_QUAD[quad], "shield": JSM.jsround(absorbed * ion), "hull": hull, "crit": crit}
+	if not combat_hit.is_empty():
+		hit_event["hit_stamp"] = combat_hit["timestamp"]   # presentation joins the fatal record to this exact shot
 	if absorbed > 0 and t["shMax"] > 0:
 		# Presentation reads this shot's remaining pool, including routing losses and any immediate refill.
 		hit_event["shieldFraction"] = float(t["shp"]) / float(t["shMax"])
@@ -4424,7 +4435,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		var rp = ownerFx(t).get("riposte")
 		if jt(rp):
 			var reply := _combat_hull(u, float(rp), _combat_source(t, {"id": "riposte", "n": "Brace counter-fire"}))
-			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp); boonFx(u, "i_brace", "−" + ns(rp), -40)
+			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply); boonFx(u, "i_brace", "−" + ns(rp), -40)
 			if u["hp"] <= 0: killUnit(u, t, false, reply)
 	if t["hp"] <= 0:
 		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
@@ -4495,6 +4506,9 @@ func ramUnit(u) -> bool:
 	var ram_hit := CombatRecords.hit(B, _combat_source(u, ram), t, shield_applied, clampf(e.dmg, 0.0, maxf(0.0, float(t["hp"]))))
 	t["hp"] = t["hp"] - e.dmg; u["dealt"] = u["dealt"] + e.dmg; damageSection(t, e.sec, e.dmg, u)
 	var recoil := _combat_hull(u, e.recoil, _combat_source(t, {"id": "ram_recoil", "n": "Ram recoil"})) if e.recoil > 0 else {}
+	# Presentation only: link each hull's contact to its own combat record.
+	if not ram_hit.is_empty(): ramEv["hit_stamp"] = ram_hit["timestamp"]
+	if not recoil.is_empty(): ramEv["recoil_stamp"] = recoil["timestamp"]
 	damageSection(u, "prow", e.recoil, t)
 	flt(t, "−" + ns(e.dmg), "#f0b35a", 0); flt(u, "−" + ns(e.recoil), "#ff7a6e", 0)
 	logm(String(u["name"]) + " rams " + String(t["name"]) + " at full speed: " + ns(e.dmg) + " to its " + String(SEC_NAME[e.sec]) + ", " + ns(e.recoil) + " back to the ram.", pp(u))
@@ -4508,7 +4522,7 @@ func ramUnit(u) -> bool:
 			if not jt(x.get("dead")) and not is_same(x, t) and x["side"] == t["side"] and hdist(x, t) == 1: hitl.append(x)
 		for x in hitl:
 			var shock := _combat_hull(x, float(sd), _combat_source(u, {"id": "ram_splash", "n": "Ram shockwave"}))
-			_quietHit(u, x, sd); boonFx(x, "r_shock", "−" + ns(sd), -10)
+			_quietHit(u, x, sd, shock); boonFx(x, "r_shock", "−" + ns(sd), -10)
 			if x["hp"] <= 0: killUnit(x, u, false, shock)
 	if t["hp"] <= 0:
 		t["killCause"] = "big"; killUnit(t, u, false, ram_hit)
@@ -4723,6 +4737,11 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		if p != null and jt(p.get("fx")) and jt(p["fx"].get("feast")):
 			p["spare"] = z0(p.get("spare")) + 1; var h = JSM.jsround(p["maxHp"] * p["fx"]["feast"]); p["hp"] = min(p["maxHp"], p["hp"] + h); boonFx(p, "h_feast", "+" + ns(h) + " hull, +1 wing", -30)
 	var death_event := {"t": "death", "unit": t["id"], "cause": t.get("killCause") if t.get("killCause") != null else "blast", "by": _uid(by)}
+	# Presentation only. Ticks and things like rams have no killing weapon from the weapon table.
+	var weapon: String = fatal.get("weapon_id", "")
+	death_event["weapon"] = weapon if by != null and WPN.has(weapon) else ""
+	if not fatal.is_empty():
+		death_event["hit_stamp"] = fatal["timestamp"]
 	if pd_craft: death_event["pd_craft"] = true   # visual cue only, after Last Stand and other death guards
 	emit(death_event); hook("death", t)
 	var tail = func():
@@ -4737,7 +4756,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 				if jt(x.get("dead")): continue
 				var origin := _combat_source(by, {"id": "chain_boom", "n": "Reactor blast"})
 				var blast := _combat_hull(x, float(cb), origin)
-				_quietHit(by, x, cb)   # issue 1481
+				_quietHit(by, x, cb, blast)   # issue 1481
 				if jt(cf) and not jt(x.get("isSq")):
 					if not jt(x["st"].get("fire")) or z0(x["st"].get("fireDmg")) <= 6: _combat_status(x, "fire", origin)
 					x["st"]["fire"] = max(z0(x["st"].get("fire")), 2); x["st"]["fireDmg"] = max(x["st"]["fireDmg"] if jt(x["st"].get("fireDmg")) else 6, 6)

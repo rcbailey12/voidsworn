@@ -25,7 +25,7 @@
         "corsair": "the Hull-Ripper",
         "chorus": "the Shell-Cracker",
         "ithar": "the Shattering Edge",
-        "deathless": "the Iron Fist"
+        "deathless": "the Cold Fist"
       }
     },
     {
@@ -37,7 +37,7 @@
         "voidsworn": "the Reclaimer",
         "hegemony": "the Seizure Specialist",
         "corsair": "the Prize-Taker",
-        "chorus": "the Assimilator",
+        "chorus": "the Graft-Mind",
         "ithar": "the Gatherer",
         "deathless": "the Archivist of Crews"
       }
@@ -67,7 +67,7 @@
         "corsair": "the Fuse",
         "chorus": "the Spore-Hurler",
         "ithar": "the Falling Star",
-        "deathless": "the Falling Night"
+        "deathless": "the Blackout"
       }
     },
     {
@@ -78,8 +78,8 @@
       "n": {
         "voidsworn": "the Wing-Leader",
         "hegemony": "the Strike Marshal",
-        "corsair": "the Swarm-Boss",
-        "chorus": "the Brood-Mother",
+        "corsair": "the Pack-Boss",
+        "chorus": "the Brood-Mind",
         "ithar": "the Starling-Keeper",
         "deathless": "the Drone-Master"
       }
@@ -160,7 +160,7 @@
       "need": 4.5,
       "rule": "4.5 or more enemy ships destroyed per battle.",
       "n": {
-        "voidsworn": "the Brand",
+        "voidsworn": "the Ember",
         "hegemony": "the Clearer",
         "corsair": "the Wrecker",
         "chorus": "the Gorge-Mind",

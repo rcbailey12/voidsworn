@@ -146,7 +146,8 @@ func _process(delta: float) -> void:
 		var fs = C.flagshipOf(); var nm = str(fs["name"]) if fs != null else ""
 		if nm != _fs_name:
 			_fs_name = nm; _dirty = true
-	if C.toasts.size() > 0:
+	# The battle can hide either the page or this whole layer. Wait to start the toast timer until it can be seen.
+	if visible and root.visible and not C.toasts.is_empty():
 		for t in C.toasts: _toast(t)
 		C.toasts.clear()
 

@@ -215,6 +215,10 @@ every ship not already rebaked in Waves 1 and 2 is rebaked on its faction's acce
 - **4K memory and first launch.** Fold the package's fresh 4K memory and first-launch measurement (issue 1439) into the same
   scene gate run, so the before/after table shows load time and memory at 4K too; that needs its own fresh-cache, native 4K
   first launch, since `res_2160` is scaled 3D (Astra).
+- **Idle motion redo (R474).** Ryan, Nov 29 2026 22:56 UTC, on the six idle clips (board/review_1129/idle): "It's honestly hard
+  to tell what I'm looking at. A couple of lights?" `fx_idle.gd` (VS_IDLE_MOTION) stays off for the playtest. Redo it on the V2
+  hulls in this wave so each faction's motion reads at camera 170 (larger, hull-shaped motion, not small point lights), then
+  show Ryan clips again and run the off/on fleet frame-time check before turning it on.
 - **Sharpness check.** At camera 170 true pixel size, no shimmer from the 4096 maps or the Godot micro-detail layer, and the
   Blender scale cues and the Godot grain do not double up into noise at camera 26.
 
@@ -535,6 +539,21 @@ groan, a clamped and charred cut face, the reactor flash size, a hero slot in th
 Section 11 keeps all of that and, after the playtest, adds labelled joints with today's cut as the fallback. Whatever 2337 lands
 for the cut-face shader becomes the "torn" and "molten" masks' starting values, so the look carries over rather than
 changing twice.
+
+### 11.8 High-quality damage and explosion effects, no straight-line sparks (required, after the playtest)
+
+Ryan, Nov 29 2026, on the PR 2346 death sheets: "I don't love the sparks, they look cheesy and we've brought that up before"
+(20:51 UTC), then "Not sure about that earlier call, don't focus on that. I just want high quality effects around damage and
+explosions, not random straight line sparks." (20:56 UTC). Today's death and pre-break sparks read as white streak lines
+(board/review_1129/2346/moments_overview_prebreak.jpg, Directorate row). Recorded as R473.
+
+- **The goal is Ryan's, not a shape.** Every effect around damage and explosions (hits, armour glances from 2338, pre-break and
+  chain blasts, cut conduits in 11.4, debris in the blast row) is judged on one bar: does it read as a high-quality effect?
+  Random straight-line sparks are out. How it gets there (sims, flipbooks, particles, glints) is a build choice, shown to Ryan.
+- **Faction fit.** Effects follow the 11.3 colour rule and each faction's Never list (no fire or vapour on melt deaths, R398).
+- **Proof on video.** In the 11.6 proof slice and the Wave 5 clips, at camera 170 and close, beside today's effects. Ryan
+  asked to see it moving, so a still sheet is not the sign-off.
+- **When.** After the playtest, with section 11. Not a fix before the playtest exe.
 
 ## 12. Artoo, Duet and Neon reviews: what is true, what is not, what changed (Nov 29 2026)
 

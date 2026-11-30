@@ -7,6 +7,7 @@ rem If the push fails, the change is saved as the job output as push_failed.patc
 rem Everything for the job (log, Codex's report, result) lands in Downloads\voidsworn_test\board\issue-<n>\.
 rem Runner 2 (issue 377, Opus, Nov 12 2026), the same steps as tools/pc/work_issue.bat through work_issue.ps1:
 rem  a Codex exit code that is not 0 (124 is stall or ceiling) pushes to codex/issue-<n>-partial, which opens no pull request;
+rem  a usage limit instead saves changed work on codex/issue-<n> with a partial status and skips local checks;
 rem  the guard step refuses ship, gen, .uid, .import and oversized files (copies kept per run in board\issue-<n>\runs\<date_time>\refused) and warns
 rem  about files outside the issue's Deliver to; one checked commit keeps the branch's earlier tip as a parent, so the push
 rem  needs no force; GitHub's branch must then carry exactly out\diffstat.txt, or the run stops loudly (DIFF MISMATCH).
@@ -172,36 +173,43 @@ set "TMO_COMPLETE_FILE="
 echo codex exit %CX% >> "%O%\result.txt"
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
-rem Usage limit: leave the issue for the board to retry on a later poll instead of marking it done.
+rem Save usage-limit work to the resumable -partial branch without updating the delivery PR.
 rem Nov 3 fix: look only at the last 40 lines. Codex often prints this script while it works, so a whole-log
 rem search matched its own text and threw away three finished jobs (66, 75, 78).
 rem A watchdog stop always saves its resume note on -partial, even if the last output mentions a usage limit.
+set "USAGE_LIMIT="
 if "%CX%"=="124" goto :publishwork
-powershell -NoProfile -Command "if ((Get-Content -LiteralPath '%O%\log.txt' -Tail 40) -match ('hit your usage'+' limit')) { exit 1 }; exit 0"
-if errorlevel 1 goto :limit
+powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 'log.txt') -Tail 40 -ErrorAction Stop) -match '^\s*(?:ERROR:\s*)?(?:You have|You''ve|You) hit your usage limit\b') { exit 9 }; exit 0"
+if errorlevel 9 if not errorlevel 10 goto :limit
 :publishwork
-move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul
+move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
-rem A run that did not end cleanly is PARTIAL: its own branch, no pull request (issue 377).
+rem A run that did not end cleanly is PARTIAL. Only a clean usage-limit checkpoint gets a draft.
 set "PB=%BR%"
 set "PARTIAL="
 if not "%CX%"=="0" set "PARTIAL=codex exit %CX%"
 if "%CX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
 git rev-parse -q --verify MERGE_HEAD > nul 2>&1
-if not errorlevel 1 set "PARTIAL=Codex left a merge unfinished"
+if not errorlevel 1 (
+  set "PARTIAL=Codex left a merge unfinished"
+  set "USAGE_LIMIT="
+)
+if defined USAGE_LIMIT set "PARTIAL=usage limit"
 if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
-if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
+if defined USAGE_LIMIT (echo partial: usage limit, any new work goes to %PB% as an unfinished checkpoint >> "%O%\result.txt") else if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
 rem Issue 889: copy stamped, linked review pictures and use repo paths in the report.
 if not defined PARTIAL (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%review_evidence.ps1" prepare "%R%" "%O%" "docs/shots/issue-%N%-codex" >> "%O%\result.txt" 2>&1
   if errorlevel 1 goto :guardfail
 )
 git add -A
+if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
+if defined USAGE_LIMIT goto :limitunchanged
 if defined PARTIAL goto :haschange
 %PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :brieffail
@@ -215,10 +223,15 @@ if "%PC_RUNNER_TEST%"=="1" goto :afterchecks
 call :checks "%O%"
 :afterchecks
 %PS% msg %N% "%R%" "%O%"
+if errorlevel 1 goto :guardfail
 %PSW% commit "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
 set "SX=%ERRORLEVEL%"
 if "%SX%"=="7" goto :nochange
 if not "%SX%"=="0" goto :stopped
+if defined USAGE_LIMIT if "%PUSHMODE%"=="real" (
+  %COMMON% usage-draft-check "%O%" "%PB%"
+  if errorlevel 1 goto :limitfinish
+)
 %COMMON% push "%R%" "%PB%" "%PUSHMODE%" > "%O%\push.txt" 2>&1
 if errorlevel 1 goto :pushfail
 %PSW% confirm "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
@@ -227,6 +240,7 @@ if not "%SX%"=="0" goto :stopped
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
 if not defined PARTIAL if "%CHECKS_OK%"=="1" call :scratch_handoff -RemoveScratch
+if defined USAGE_LIMIT goto :limitfinish
 %COMMON% finish "%O%" 0 "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
 if errorlevel 1 (popd & exit /b 14)
 popd
@@ -275,15 +289,20 @@ if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1"
 popd
 exit /b 14
 :limit
-echo usage limit hit, left on the board to retry >> "%O%\result.txt"
-move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul
-rem Keep whatever Codex got done as a patch before resetting the checkout.
-git add -A
-git diff --cached --binary > "%O%\limit_wip.patch"
-git reset -q
-rem Keep the checkout too. The patch and files can be salvaged without deleting anything.
+set "USAGE_LIMIT=1"
+goto :publishwork
+:limitunchanged
+%PSW% head-changed "%R%" "%O%" pre-agent >> "%O%\result.txt" 2>&1
+if "%ERRORLEVEL%"=="7" (
+  echo usage limit hit before any changes, nothing to push >> "%O%\result.txt"
+  goto :limitfinish
+)
+if errorlevel 1 goto :guardfail
+goto :haschange
+:limitfinish
 %COMMON% finish "%O%" 9 "usage limit" "%PUSHMODE%" 0 "%R%"
-powershell -NoProfile -Command "$f=Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\board\queued.txt'; if (Test-Path -LiteralPath $f) { [IO.File]::WriteAllLines($f, [string[]](@(Get-Content -LiteralPath $f) -ne '%N%')) }"
+rem The installed legacy codex_board.bat still calls codex_board.ps1, which uses this queue history.
+if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" powershell -NoProfile -Command "$f=Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\board\queued.txt'; if (Test-Path -LiteralPath $f) { [IO.File]::WriteAllLines($f, [string[]](@(Get-Content -LiteralPath $f) -ne $env:N)) }"
 popd
 exit /b 9
 
