@@ -1,6 +1,9 @@
 """Pack the issue 281 weapon muzzle and impact gas renders into 4x4 atlases.
 
-ComfyUI Python pack_weapons.py BAKE_OUT GODOT_ATLAS_DIR
+ComfyUI Python pack_weapons.py BAKE_OUT GODOT_ATLAS_DIR [KIND,KIND...] [--size N]
+
+Issue 2436: the optional kind list packs a layer recipe's kinds (default muzzle and impact, as before), and --size sets
+the atlas edge (default 1024). The manifest then lands as bake_manifest_<first kind's layer>.json so the old one stays.
 
 Same channel recipe as pack_death.py: colour, bidirectional image flow (RG forward, BA backward,
 encoded +/- .125 per frame) and optical thickness (tau, lit G, alpha). Muzzle and impact each land in
@@ -11,7 +14,11 @@ mipmaps, no alpha repair) exactly as pack_death.py does.
 import hashlib, json, pathlib, sys
 import numpy as np
 from PIL import Image, ImageFilter
-src,dst=map(pathlib.Path,sys.argv[1:3]); dst.mkdir(parents=True,exist_ok=True)
+args=[x for x in sys.argv[1:]]
+SIZE_ARG=None
+if '--size' in args:
+    i=args.index('--size'); SIZE_ARG=int(args[i+1]); del args[i:i+2]
+src,dst=map(pathlib.Path,args[0:2]); dst.mkdir(parents=True,exist_ok=True)
 
 def blur(x):
     return (x+np.roll(x,1,0)+np.roll(x,-1,0)+np.roll(x,1,1)+np.roll(x,-1,1))/5
@@ -35,8 +42,8 @@ def flow(aa,bb):
             u+=du; v+=dv
     return np.stack([u/n,v/n],axis=-1)
 
-KINDS = ['muzzle', 'impact']
-SIZE = 1024   # the death "small" tier
+KINDS = args[2].split(',') if len(args) > 2 else ['muzzle', 'impact']
+SIZE = SIZE_ARG or 1024   # the death "small" tier
 
 metadata={}
 for kind in KINDS:
@@ -67,5 +74,6 @@ for kind in KINDS:
     metadata[kind]=dict(frames=16,grid=4,tile=tile,flow_range_uv=.125,max_alpha=int(max(x.max() for x in alphas)),nonempty_frames=int(sum(x.max()>0 for x in alphas)))
 metadata['source']=json.loads((src/'bake.json').read_text())
 metadata['size_class']=SIZE
-(dst/'bake_manifest.json').write_text(json.dumps(metadata,indent=2)+'\n')
+manifest = 'bake_manifest.json' if len(args) <= 2 else 'bake_manifest_%s.json' % KINDS[0].split('_')[0]
+(dst/manifest).write_text(json.dumps(metadata,indent=2)+'\n')
 print(json.dumps(metadata,indent=2))
