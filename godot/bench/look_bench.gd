@@ -301,7 +301,9 @@ func _setup_view() -> void:
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
 	world.add_child(fill)
-	LOOK.apply(env, key, fill, {"quality": "max"})
+	# issue 2419: --env-quality high for a cloud run on lavapipe (its JIT crashes on the max-only screen-space passes);
+	# effects keep quality max. The PC never passes it.
+	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
 	cam = CAMRIG.new()
 	world.add_child(cam)
@@ -377,7 +379,7 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 7})
+			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
 		if pass_i == 0:
 			var t0 := Time.get_ticks_msec()
 			await get_tree().process_frame
