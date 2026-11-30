@@ -257,8 +257,8 @@ follow in the layered effects order (step 4 deaths for all six factions, Sunward
 step 6 craft, engines and stations).
 Switch-on rule (R492, settled in this round): no layer goes live for the player while it is still shader math. Steps 1 and 3
 (the paired run and the switch-on) wait until each layer they turn on samples its authored atlas; until then the layers stay
-behind VS_LAYER_SPLIT for tests and look benches only. PR 2461 (2436, weapons wave 1) is held on the same rule: its muzzle,
-impact and shield layers must sample authored atlases, sized from the one weight table, before it merges.
+behind VS_LAYER_SPLIT for tests and look benches only. PR 2461 (2436, weapons wave 1) is held on the same rule; it is
+reworked to authored atlases (fb1865cd) and waits on the PC bake pictures, then takes its sizes from the one weight table.
 Owner: B7 (Chorus first), then layered effects steps 4 to 6 with an authored-asset requirement added to each step.
 
 ### RC9. Board markers are built outside the shared line style and ship look
@@ -350,7 +350,7 @@ craft, mid for guns, heavy for lances and torpedoes, colossal for Doom and death
 the curve's steps, so the prompts, the mix and the effects use one ladder.
 Owner: 2465, now PR 2489 at 230e76ba. It levels all 299 takes to a measured target (worst 2.8 LU off) and adds a steady
 engine loop: that is the one-loudness approach R493 replaced, so it needs a round 2 on the curve before review. Its
-`fx_weapons.gd` wiring lands after PR 2357 and PR 2461 (2436), which edit the same file. Engines: own bus or a priority
+Order: 2465 run 2 lands godot/fx/weapon_weight.gd first (the table and its test, sfx side only, no fx_weapons.gd edit); then PR 2357; then the PR 2461 rework swaps its weight_standin.gd for the table and retires WEIGHT_BY_ID (fx_weapons.gd:46). This order breaks the circular wait Artoo flagged at ebe241da. Engines: own bus or a priority
 that the global voice limit never steals, `g`, `gap` and `defer` set for a loop, a per-faction table keyed like
 thrust_profile with four takes (the single take is not enough), size by class through the same curve. Wave H (2366)
 replaces the ambient bed and the synth fallbacks on the same curve; layered effects steps 4 to 6 read the same table.
@@ -470,7 +470,7 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
 ## 3. Order
 
 1. **Unblock play** (fixes, no taste), merge order where they share files: PR 2470 (RC11), then PR 2473 (RC9, RC10), then
-   PR 2462, then PR 2481 (RC5). RC12 (PR 2489 round 2) wires fx_weapons.gd after PR 2357 and PR 2461. Telemetry: PR 2482
+   PR 2462, then PR 2481 (RC5). RC12: 2465 run 2 lands weapon_weight.gd (sfx side only), then PR 2357, then PR 2461 adopts the table. Telemetry: PR 2482
    (2458), 2466. Astra and Muse review each against this map.
 2. **Size law lands before the look work:** PR 2481 after PR 2462 and PR 2473, before RC1's battle job and before layered
    effects step 1, so effect baselines and battle shots are taken once, at the new sizes.
@@ -497,8 +497,8 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
   `:957`) should stop ringing hulks with debris that is drawn as rocks.
 - PR 2489 (2465) levels every take to one measured target. R493 asks for a curve: heavy weapons louder, lower and longer,
   light ones quieter but clear. It needs a round 2 on the weight table before review, and it keeps the single engine take.
-- PR 2461 (2436) ships weapon layers that are shader math. Held under R492 until they sample authored atlases sized from
-  the one weight table.
+- PR 2461 (2436) shipped weapon layers that were shader math. Held under R492; reworked to authored atlases at fb1865cd,
+  waiting on the bake pictures; it swaps its weight_standin.gd for the shared table after PR 2357.
 - Plan C1 (per-faction station dressing) is replaced by R494: one neutral station (2486).
 - Plan B6 pick ("keep sizes; never edge to edge") was a placement patch; Ryan's option A (PR 2481) replaces it.
 - Plan B5 first pick ("fill gaps with dust and more stars") adds count. Ryan said quality, not count; RC3 changes the sky's

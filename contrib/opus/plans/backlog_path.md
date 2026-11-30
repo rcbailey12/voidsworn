@@ -25,7 +25,7 @@ Ryan asked for the exe at 16:32 UTC Nov 30: it builds from main bb6eda9f. 2357 a
 they share files: PR 2470, then PR 2473 (2464), then PR 2462, then PR 2481 (2471). 2470, 2473 and 2481 all edit
 scenes/battle/battle.gd; 2473 and 2481 both touch the drop-line in render/ship_view.gd and the plan ghost; 2462 and 2481 both
 place stations. PR 2481 lands before section 3's battle job and before layered effects step 1, so shots and baselines are
-taken once at the new sizes. PR 2489 (2465) wires fx_weapons.gd only after PR 2357 and PR 2461.
+taken once at the new sizes. Weight table order: 2465 run 2 lands godot/fx/weapon_weight.gd first (the table and its test, sfx side only, no fx_weapons.gd edit); then PR 2357; then the PR 2461 rework swaps its weight_standin.gd for the table and retires WEIGHT_BY_ID (fx_weapons.gd:46). This order breaks the circular wait Artoo flagged at ebe241da.
 
 | Item | Root cause, shared place | Joins or replaces |
 |---|---|---|
@@ -42,8 +42,8 @@ taken once at the new sizes. PR 2489 (2465) wires fx_weapons.gd only after PR 23
 
 In order: step 0b layer fixes and 0c ring (2438), then step 1 paired PC run, step 3 switch-on, then deaths per faction
 (step 4) and weapons (2436, step 5) side by side, then small craft (step 6). 2419 is the tracker; 2365 / PR 2371 (Muse
-research) is input. 2436 is PR 2461 (weapons wave 1): HELD under R492 until its muzzle, impact and shield layers sample
-authored atlases, sized from the one weight table of 2465. Order rule: 2436 builds on main after PR 2357 merges, because both change weapon trails and pooling in
+research) is input. 2436 is PR 2461 (weapons wave 1): held under R492; reworked to authored atlases at fb1865cd, waiting
+on the PC bake pictures. It swaps its weight_standin.gd for 2465's weapon_weight.gd after PR 2357 (order in section 0). Order rule: 2436 builds on main after PR 2357 merges, because both change weapon trails and pooling in
 fx_weapons.gd; the trail layer extends 2357's pooled trails, never a second trail path. Parked: 1542 (title shader warm-up);
 the layer shaders get their own warm-up in fx.gd under step 0b.
 - **Authored effects (RC8, playtest b2-5, b2-9; Ryan 19:49 UTC: "literally just a green ball/blob with no detail,
