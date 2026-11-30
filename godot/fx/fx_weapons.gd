@@ -2617,6 +2617,9 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 
 
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false) -> void:
+	var LI0 = LAYERS.mod("impact")   # issue 2436 impact layer: the hit's weapon, weight and damage size its baked pieces (R493)
+	if LI0 != null:
+		LI0.begin(fx, lk, w, hd)
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var crit = bool(hd.get("crit", false))

@@ -167,14 +167,13 @@ func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	var before: int = pool.emitted
 	var start: int = pool.pending.size()
 	if LAYERS.on("impact"):
-		# issue 2436: hull sparks are threads in fx.pools["lsp"], packed like a streak (POOLS.pack: life at 11, width at 17)
-		var lp = fx.pools["lsp"] if fx.pools.has("lsp") else null
-		var lb: int = int(lp.emitted) if lp != null else 0
-		var ls: int = lp.pending.size() if lp != null else 0
+		# issue 2436 run 2: hull sparks are baked thread sprays drawn through fx/layers/book.gd and logged in
+		# fx.dstate["impact_layer_log"] as [kind, size, life, colour]: count the sprays, read the first one's size and life
+		fx.dstate["impact_layer_log"] = []
 		WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
-		lp = fx.pools["lsp"] if fx.pools.has("lsp") else null
-		if lp == null or int(lp.emitted) == lb:
+		var log: Array = fx.dstate.get("impact_layer_log", [])
+		if log.is_empty():
 			return Vector3.ZERO
-		return Vector3(int(lp.emitted) - lb, lp.pending[ls + 17], lp.pending[ls + 11])
+		return Vector3(log.size(), float(log[0][1]), float(log[0][2]))
 	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
 	return Vector3(pool.emitted - before, pool.pending[start + 17], pool.pending[start + 11])
