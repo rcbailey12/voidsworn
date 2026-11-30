@@ -998,6 +998,12 @@ func shield(pos = null, big := false, fac := "") -> void:
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35})
 
 
+# Issue 2366: a pool below one point is down. Only the transition back online sounds, not every refill.
+func shield_recovery(pos: Vector3, previous: float, current: float) -> void:
+	if previous < 1.0 and current >= 1.0:
+		play("shd_raise", {"pos": pos})
+
+
 func boom(s := 1.0, pos = null) -> void:
 	s = maxf(0.05, s)
 	var n := "boom_s" if s < 0.35 else "boom_m" if s < 0.95 else "boom_l"

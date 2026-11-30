@@ -126,6 +126,24 @@ Assert ($script:queries.Count -eq 7 -and $script:queries.Contains('refs/heads/co
 Assert ((Read-PauseText (Join-Path $script:case 'gpu_go.txt')) -like 'GPU not cleared*') 'GPU go not withdrawn'
 Write-Host 'PASS finished jobs, partial checkpoints, all six Codex lanes and DeepSeek, narrow kills and waiting windows'
 
+Begin-Case 'usage-limit-checkpoint-refs'
+$old = New-Job board 8 partial
+$new = New-Job board_b 9 partial b
+foreach ($out in @($old,$new)) {
+  $p = Join-Path $out 'status.json'
+  $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+  $s | Add-Member -NotePropertyName reason -NotePropertyValue 'usage limit'
+  if ($out -eq $new) { $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue 'codex/issue-9-partial' }
+  Write-Fixture $p ($s | ConvertTo-Json)
+}
+$script:remote.Remove('refs/heads/codex/issue-8-partial')
+$script:remote['refs/heads/codex/issue-8'] = 'a' * 40
+Invoke-Pause $script:case '' 5
+$log = Read-Log
+Assert ($log -match 'board/issue-8: checkpoint verified' -and $log -match 'board_b/issue-9: checkpoint verified') 'usage-limit checkpoint ref was not verified'
+Assert (($script:queries | Sort-Object) -join ',' -eq 'refs/heads/codex/issue-8,refs/heads/codex/issue-9-partial') 'wrong old or new usage-limit ref'
+Write-Host 'PASS pause verifies both legacy usage-limit delivery refs and current draft checkpoint refs'
+
 Begin-Case 'mid-checks-timeout'
 $ds = New-Job work217 10 running
 Invoke-Pause $script:case '' 1

@@ -18,7 +18,10 @@
 #   - the smallest required set of any class is not met: a weapon point per Godot weapon slot, hp_core, hp_eng, hp_rcs and
 #     hp_board (two each, one port and one starboard), and hp_bay when Godot gives the ship a hangar;
 #   - a hard point is not a child of the ship node (or, for a turret's muzzle, of its turret node), or a map the glb names is not
-#     there.
+#     there;
+#   - a normal or ORM map (by its role in the materials: hull, parts, interior trim, embedded) is stored lossy, read from its
+#     bytes, not its name, or a stage 5 source normal or ORM map (src=JOB) is (issue 2391; tools/recipe/lossless_maps.py). O1_37
+#     is the one named exception (lossless_maps.json): reported, never failed.
 #   - the authored interior/seams record or real room geometry is missing (a liner alone is not a room).
 #   - an Interior Kit V2 export (issue 1743: voidsworn_destruct.interior_kit 2) has a room surface without interior UVs, a painted
 #     room material without the shared trim maps (base colour, ORM, normal, occlusion), or a room off the faction's interior
@@ -29,7 +32,7 @@
 #     turret node lacks its turning mesh, a muzzle, an extra (TURRET_EXTRAS), sits off the mesh, rests aimed backward or rests
 #     outside its own arc.
 # Every position and axis is read through the node tree (a turret's muzzle is in its turret's frame), as the game reads it.
-# usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1]
+# usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR]   (src: the stage 5 job folder)
 import os, sys, json, struct, re
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -39,6 +42,7 @@ INTERIOR_SHARE_MAX = .45   # issue 1743: the modeled interior's guide (reported,
 BREACH_CLEAR = .030; BREACH_SECTIONS = ('prow', 'mid', 'eng'); WEAPON_EXTRAS = ('kind', 'size', 'arc', 'arc_deg', 'slot', 'weapon', 'radius', 'socket')
 
 from glb_io import read_glb  # noqa: E402 (one copy, shared with stage 7)
+import lossless_maps as LOSSLESS  # noqa: E402 (issue 2391: normal and ORM maps stored lossless)
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)
@@ -505,8 +509,16 @@ def main():
     if unb and not UNBAKED: probs.append('this is an unbaked test export (no maps): not a game ship folder')
     imgs = [im.get('uri') for im in g.get('images', [])]
     if not unb and not imgs: probs.append('the glb names no maps')
-    for u in imgs:
+    for i, u in enumerate(imgs):
+        if 'bufferView' in g['images'][i] or str(u or '').startswith('data:'): continue      # embedded: checked by the lossless gate below
         if not u or not os.path.exists(os.path.join(out, u)): probs.append(f'map {u} is named by the glb but is not in the folder')
+    # issue 2391: the lossless gate. Every normal and ORM map (hull, parts, interior trim, embedded) is read by its role in the
+    # materials and its real bytes, never its name; the stage 5 source maps too (src=JOB), since export7 re-encodes a lossy
+    # source as PNG. O1_37 is the named exception (lossless_maps.json), reported, never failed.
+    lp, ln, lrows = LOSSLESS.glb_problems(g, blob, out, code); probs.extend(lp); notes.extend(ln)
+    if not unb:
+        sp, sn = LOSSLESS.source_problems(kw.get('src'), ship.get('cell') or ship['ship'], code, need=bool(kw.get('src')) and ship.get('bake') == 'stack')
+        probs.extend(sp); notes.extend(sn)
     # Artoo on PR 1724: the hull and parts maps are measured as written, against the R411 band target (stage 7's own report
     # target when it ran with maps=); a smaller older bake is never upscaled, so it fails here until stage 5 rebakes it
     # Board audit on PR 1724: strike craft are checked too (their band is 1024, the point of R411 for craft), and both sides of
@@ -544,7 +556,7 @@ def main():
                 probs.append('manifest_entry.json wing faction or role differs from the recipe')
     info = dict(cls=cls, faction=HP_CONTRACT.faction_key(fac), expected_breach=expected_breach,
                 required=req, weapons=[dict(slot=s, weapon=wk, arc=arc, hard_points=sorted(by_slot.get(s, []))) for s, (wk, arc) in enumerate(weapons)],
-                hardpoints=count, maps=imgs, tolerance=TOL, tolerance_of_length=TOL_FRAC, ship_length=LEN, breach_clearance=BREACH_CLEAR, rows=rows, turrets=tinfo)
+                hardpoints=count, maps=imgs, map_formats=lrows, tolerance=TOL, tolerance_of_length=TOL_FRAC, ship_length=LEN, breach_clearance=BREACH_CLEAR, rows=rows, turrets=tinfo)
     return finish(out, code, probs, notes, info)
 
 def finish(out, code, probs, notes, info):

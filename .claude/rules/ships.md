@@ -177,7 +177,7 @@ to 0.55, Glasswrights 0.2) and automatic Godot mesh LODs on import (issues 1678,
 to `authored_look = 1`, calibrated to the one battle light rig, the next time that faction is baked or repainted, and its
 look.gd READ albedo lift (Navy 0.4x, Eclipse 2.2x and the rest) retires with it; (4) every new destroyer and larger carries
 `hp_rcs` and `hp_board` hard points, plus articulated turrets where the faction uses them. Comparison sheets go on Ryan's Pick
-Sheet; GPU captures only after green checks and Artoo (3.12). Why: hero hulls were downsampled to 2048 while fighters carried
+Sheet; heavy GPU captures only after green checks and Artoo; quick captures after green checks (3.12). Why: hero hulls were downsampled to 2048 while fighters carried
 39 MB of maps, baked seam AO vanished under the key light, and each faction leaned on a different after-the-fact lift
 (Ryan's Ship Graphical Detail and Consistency Upgrade Plan). Set: Ryan, Nov 22 2026 (R411). Replaces the Nov 19 park of
 far-away LODs until a speed check (R328 notes, issue 1152) and, for the game, issue 592's "the game loads no LOD chain":

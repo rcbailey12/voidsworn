@@ -311,10 +311,12 @@ static func msaa_for_quality(quality: String) -> Viewport.MSAA:
 		_: return Viewport.MSAA_4X
 
 
-static func post_fx_enabled(flag: String) -> bool:
-	return OS.get_environment("VS_BATTLE_" + flag) == "1" \
-		and DisplayServer.get_name() != "headless" \
-		and RenderingServer.get_current_rendering_method() == "forward_plus"
+static func post_fx_enabled(flag: String, display_name: Callable = DisplayServer.get_name,
+		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> bool:
+	var value := OS.get_environment("VS_BATTLE_" + flag)
+	return (value != "0" if flag == "LUT" else value == "1") \
+		and display_name.call() != "headless" \
+		and rendering_method.call() == "forward_plus"
 
 
 const BATTLE_LUTS := {

@@ -46,6 +46,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SV := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const CAPTURE_HULLS := preload("res://bench/capture_hulls.gd")
 const LOOK := preload("res://render/look.gd")
 const MM_TRIAL := preload("res://render/mm_trial.gd")
 const CAMRIG := preload("res://render/camera_rig.gd")
@@ -165,6 +166,12 @@ func _run() -> void:
 	report["adapter"] = RenderingServer.get_video_adapter_name()
 	report["fixed_fps"] = Engine.get_physics_ticks_per_second()
 	report["fleet_lighting"] = LOOK.fleet_lighting_enabled()   # issue 1679: which lighting this run drew (VS_FLEET_LIGHTING)
+	# issue 2398: which ship look and wound look this run drew, so the pilot sheet (tools/recipe/pilot_sheet.py) can refuse a
+	# capture set taken with the V2 look off. The shared bench also runs on revisions without these switches: null there.
+	var look: Variant = LOOK
+	report["ship_look_v2"] = bool(look.ship_look_v2_enabled()) if look.has_method("ship_look_v2_enabled") else null
+	var wflag: Variant = load("res://fx/fx_wounds_flag.gd") if ResourceLoader.exists("res://fx/fx_wounds_flag.gd") else null
+	report["wounds_v2"] = bool(wflag.v2()) if wflag != null and wflag.has_method("v2") else null
 	report["moments_sha256"] = FileAccess.get_sha256(moments_path)
 	report["bench_sha256"] = FileAccess.get_sha256("res://bench/look_bench.gd")
 	headless = DisplayServer.get_name() == "headless"
@@ -172,9 +179,10 @@ func _run() -> void:
 		_warn("headless display: no pictures are drawn (parse and load check only)")
 	# every hull the bench will draw must be a real built hull, checked before anything is drawn
 	var bad: Array = []
-	for key in HT.AI_HULLS:
-		var code := str(HT.AI_HULLS[key])
-		if not _hull_file_ok(code):
+	var part := str(args.get("part", "all"))
+	var only := str(args.get("only", "")).split(",", false)
+	for code in CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only):
+		if CAPTURE_HULLS.built_section(SV.manifest(), code).is_empty():
 			bad.append(code)
 	if not bad.is_empty() and args.has("allow-blocks"):
 		_warn("--allow-blocks (a cloud smoke run only): no built hull for " + ", ".join(bad))
@@ -185,7 +193,6 @@ func _run() -> void:
 	if args.has("sound"):
 		_sound_setup()
 	HULL.reset_late()   # issue 376: count only the shaders first built after a warm-up in this run
-	var part := str(args.get("part", "all"))
 	if part == "all" or part == "fleet":
 		await _fleet_part()
 	if not MM_TRIAL.has_missing and (part == "all" or part == "moments"):
@@ -260,19 +267,6 @@ func _placeholder(why: String) -> void:
 	report["placeholder"] = why
 	_save_report()
 	get_tree().quit(3)
-
-
-# The same lookup order as render/ship_view.gd setup: an A4 kit ship, then the max-detail file, then the game hull.
-func _hull_file_ok(code: String) -> bool:
-	if code == "":
-		return false
-	var man: Dictionary = SV.manifest()
-	for k in ["ships", "hi", "hulls"]:
-		if man.has(k) and (man[k] as Dictionary).has(code):
-			var res := str(man[k][code].get("res", ""))
-			if res != "" and ResourceLoader.exists(res):
-				return true
-	return false
 
 
 # After setup: a ShipView that fell back to its block has one tiny box surface (24 corners).
