@@ -1,0 +1,127 @@
+--- a/voidsworn_S10.py
++++ b/voidsworn_S10.py
+@@ -35,19 +35,19 @@
+ # Widest 2.9 over the hull (3.0 over the gun deck lips) at 68 percent (x -2.6), the stern third, as designs.md asks.
+ ST = [
+     (6.3, 0.42, 0.28, -0.34, 0.0, -0.05, 0.3),
+-    (5.9, 0.6, 0.39, -0.5, 0.06, -0.1, 0.4),
+-    (5.2, 0.82, 0.5, -0.64, 0.12, -0.16, 0.48),
+-    (4.2, 1.08, 0.63, -0.82, 0.19, -0.23, 0.52),
++    (5.9, 0.53, 0.33, -0.43, 0.06, -0.1, 0.4),
++    (5.2, 0.72, 0.43, -0.56, 0.12, -0.16, 0.46),
++    (4.2, 0.99, 0.61, -0.8, 0.19, -0.23, 0.52),
+     (3.2, 1.24, 0.7, -0.93, 0.24, -0.27, 0.56),
+-    (2.3, 1.31, 0.73, -0.98, 0.27, -0.29, 0.58),
+-    (0.8, 1.35, 0.74, -1.0, 0.28, -0.3, 0.6),
+-    (-0.8, 1.39, 0.74, -1.0, 0.28, -0.3, 0.6),
+-    (-2.0, 1.44, 0.75, -1.01, 0.29, -0.31, 0.6),
+-    (-2.9, 1.45, 0.75, -1.01, 0.29, -0.31, 0.6),
+-    (-4.0, 1.41, 0.74, -1.0, 0.28, -0.3, 0.6),
+-    (-5.0, 1.33, 0.71, -0.95, 0.27, -0.29, 0.6),
+-    (-5.8, 1.23, 0.66, -0.88, 0.25, -0.27, 0.58),
+-    (-6.45, 1.15, 0.61, -0.81, 0.23, -0.25, 0.58),
++    (2.3, 1.31, 0.73, -0.98, 0.27, -0.29, 0.64),
++    (0.8, 1.35, 0.74, -1.0, 0.28, -0.3, 0.67),
++    (-0.8, 1.39, 0.74, -1.0, 0.28, -0.3, 0.67),
++    (-2.0, 1.44, 0.75, -1.01, 0.29, -0.31, 0.67),
++    (-2.9, 1.45, 0.75, -1.01, 0.29, -0.31, 0.62),
++    (-4.0, 1.41, 0.74, -1.0, 0.28, -0.3, 0.62),
++    (-5.0, 1.33, 0.71, -0.95, 0.27, -0.29, 0.62),
++    (-5.8, 1.23, 0.66, -0.88, 0.25, -0.27, 0.64),
++    (-6.45, 1.15, 0.61, -0.81, 0.23, -0.25, 0.62),
+ ]
+ HULL = [(r[0], r[1], r[1], r[3], r[2], 0.0, 0.0) for r in ST]
+ CROWN = 0.05       # the deck's crown at the centreline
+@@ -56,7 +56,7 @@
+ GUN_X = (1.74, 0.435, -0.87, -2.175)   # the four battery ports a side, stations 38 / 47 / 56 / 65 percent (battery: 4 shots)
+ BALL_Z = 0.0       # the broadside deck line
+ GUN_S = round(1.2 * LENGTH / 27.0, 3)   # S8's heavy broadside mount scaled to this hull (Ryan, Nov 20: "size it appropriately for the ship size"): 14.5 / 27, then "sliiiiiightly bigger" (x1.2)
+-PL = dict(size=(0.3, 0.56), thick=(0.02, 0.045))
++PL = dict(size=(0.34, 0.6), thick=(0.025, 0.055))   # form seat: bigger, thicker forged plates that read at the battle camera
+ TIP = 7.25
+ 
+ 
+@@ -77,7 +77,7 @@
+     _, hw, zt, zb, kt, kb, dwf = st_at(x)
+     hw -= inset; zt -= inset; zb += inset
+     dw = max(0.02, hw * dwf - inset * 0.4); bw = max(0.02, hw * BWF - inset * 0.4)
+-    c = min(0.08, hw * 0.06); c2 = min(0.07, hw * 0.05)
++    c = min(0.1, hw * 0.07); c2 = min(0.07, hw * 0.05)
+     kt_ = min(kt, zt - 2 * c - 0.01); kb_ = max(kb, zb + 2 * c2 + 0.01)
+     return [(0.0, zt + CROWN * min(1.0, hw)), (dw, zt), (dw + c, zt - c), (hw, kt_), (hw, kb_), (bw + c2, zb + c2), (bw, zb), (0.0, zb)]
+ 
+@@ -197,11 +197,15 @@
+     K.mass('Hull: the blade', hull, 'black iron plate',
+            note='a long faceted blade: crowned deck, big upper facets, the broadside band, lower facets, a flat worked belly; widest (2.9) at the stern third')
+     K.mark('blade', 'hull', ['facet', 'step', 'chamfer'])
+-    rb = [ring(x) for x in xbow]; ra = [ring(x) for x in xaft]
++    # the plating's rings (form seat): every other station plus the section table's own, so a plate runs about 0.5 along the
++    # hull (two loft stations) and reads as a forged course at the battle camera instead of a one-station noise strip
++    xp = sorted({r[0] for r in ST} | {x / 2 for x in range(-12, 13) if all(abs(x / 2 - r[0]) > 0.28 for r in ST)}, reverse=True)
++    rings = [ring(x) for x in xp]
++    rb = [ring(x) for x in xp if x >= 3.2]; ra = [ring(x) for x in xp if x <= 3.2]
+     plate_jobs = [('hull', rings, dict(PL, faces=[0, 13], mats={'siron': 3, 'siron2': 2}, seed=11, inv='deck_plates')),
+                   ('hull_fb', rb, dict(PL, faces=[2, 11], tri=True, mats={'siron': 4, 'siron2': 2}, seed=12, inv='flank_plates', size=(0.32, 0.6))),
+                   ('hull_f', ra, dict(PL, faces=[2, 11], mats={'siron': 4, 'siron2': 2}, seed=16, inv='flank_plates')),
+-                  ('hull_b', rings, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13, inv='flank_plates', size=(0.24, 0.45))),
++                  ('hull_b', rings, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13, inv='flank_plates', size=(0.3, 0.6))),
+                   ('hull_l', rings, dict(PL, faces=[4, 9], mats={'siron': 3, 'siron2': 2}, seed=14, inv='flank_plates')),
+                   ('hull_v', rings, dict(PL, faces=[6, 7], mats={'siron2': 3, 'siron': 2}, seed=15, inv='belly_plates'))]
+ 
+@@ -218,11 +222,16 @@
+     def ridge_hw(x):
+         return 0.12 + 0.16 * min(1.0, (6.2 - x) / 3.0)
+ 
++    RH = 2.0   # the ridge's height scale (form seat)
++
++    def ridge_h(x):
++        return RH * (0.08 + 0.12 * min(1.0, (6.2 - x) / 2.5)) * min(1.0, (x + 0.5) / 1.2 + 0.4)   # it steps down before the command slits
++
+     tr = []
+     for x in RX:
+         z0 = deck_z(x, 0.0) - 0.03
+         k = 0.0 if x in (RX[0], RX[-1]) else 1.0
+-        hgt = (0.08 + 0.12 * min(1.0, (6.2 - x) / 2.5)) * min(1.0, (x + 0.5) / 1.2 + 0.4)   # it steps down before the command slits
++        hgt = ridge_h(x)
+         w = ridge_hw(x)
+         tr.append([(x, w + 0.06, z0), (x, w + 0.06, z0 + (0.4 + 0.2 * k) * hgt), (x, w * 0.6, z0 + hgt * (0.3 + 0.7 * k) + 0.02),
+                    (x, -w * 0.6, z0 + hgt * (0.3 + 0.7 * k) + 0.02), (x, -w - 0.06, z0 + (0.4 + 0.2 * k) * hgt), (x, -w - 0.06, z0)])
+@@ -233,7 +242,7 @@
+         if x < -0.3:
+             break
+         hz = deck_z(x, 0.0) - 0.03
+-        hgt = (0.08 + 0.12 * min(1.0, (6.2 - x) / 2.5)) * min(1.0, (x + 0.5) / 1.2 + 0.4)
++        hgt = ridge_h(x)
+         w = ridge_hw(x) + 0.07
+         K.rib('S10_trunkband_%d' % i, [(x, w, hz + 0.01), (x, w * 0.62, hz + hgt + 0.035), (x, -w * 0.62, hz + hgt + 0.035), (x, -w, hz + 0.01)], w=0.05, t=0.03, m='sworn')
+     K.mark('trunk', 'spine', ['block', 'step', 'slit'])
+@@ -261,13 +270,14 @@
+ 
+     # ---------------- the broadside band: the gun deck lips and four Sear battery ports a side ----------------
+     XL0, XL1 = 2.55, -2.95
++    LIP_OUT = 0.17   # how far the gun deck lips stand proud of the band (form seat)
+     for side, nm in ((1, 'port'), (-1, 'starboard')):
+         for lip, zz in (('upper', 0), ('lower', 1)):
+             rs = []
+             xl = [XL0, XL0 - 0.25] + [XL0 - 0.25 - (XL0 - 0.25 - XL1 - 0.25) * i / 8 for i in range(1, 9)] + [XL1]
+             for i, x in enumerate(xl):
+                 _, hw, zt, zb, kt, kb, dwf = st_at(x)
+-                out = 0.0 if i in (0, len(xl) - 1) else 0.12
++                out = 0.0 if i in (0, len(xl) - 1) else LIP_OUT
+                 if zz == 0:
+                     pts = [(hw - 0.04, kt + 0.09), (hw + out, kt + 0.01), (hw + out, kt - 0.05), (hw - 0.04, kt - 0.05)]
+                 else:
+@@ -286,11 +296,12 @@
+ 
+     # ---------------- the spine block and the spire line (5 spires, R331: about 70 percent of the table's heights) ----------------
+     SPX = (-1.35, -5.95)
++    SPINE_HW = 0.48   # the spine block's half-width (form seat); its height stays, the spire roots stand on its top
+     sp = []
+     for x in (SPX[0], SPX[0] - 0.03, -2.2, -3.6, -5.0, SPX[1] + 0.25, SPX[1]):
+         z0 = deck_z(x, 0.0) - 0.05
+         k = 0.0 if x == SPX[1] else 1.0   # a vertical forward face for the command slits
+-        hwb = 0.4 * (0.85 + 0.15 * k)
++        hwb = SPINE_HW * (0.85 + 0.15 * k)
+         sp.append([(x, hwb, z0), (x, hwb, z0 + 0.13 + 0.12 * k), (x, hwb - 0.06, z0 + 0.21 + 0.13 * k), (x, -hwb + 0.06, z0 + 0.21 + 0.13 * k),
+                    (x, -hwb, z0 + 0.13 + 0.12 * k), (x, -hwb, z0)])
+     spine = K.loft_rings('S10_spine', sp, 'siron2')

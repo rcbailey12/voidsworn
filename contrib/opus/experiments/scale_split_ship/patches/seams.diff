@@ -1,0 +1,192 @@
+--- a/parts.py
++++ b/parts.py
+@@ -82,12 +82,21 @@
+     return revolve(profile, n, axis='Z', phase=phase, **kw)
+ 
+ 
+-def _stud(c, nrm, r):
+-    """one rivet head: a low four-sided dome (a square base and an apex) at c on a face with normal nrm"""
++def _stud(c, nrm, r, sides=6, tan=None):
++    """one bolt head at c on a face with normal nrm: a low flat-topped frustum with sloped flanks (six sides: a hex bolt;
++    four, squared to tan: a forged square rivet head), its foot sunk a little into the face so it never floats on a curve. The
++    hidden underside is left open. Issue 2418 seams seat: the old four-sided spike read as a pyramid up close."""
+     c = Vector(c); n = Vector(nrm).normalized()
+-    u = n.orthogonal().normalized() * r; w = n.cross(u).normalized() * r
+-    V = [c - u, c - w, c + u, c + w, c + n * r * 0.7]
+-    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
++    if tan is not None:
++        u = Vector(tan) - n * Vector(tan).dot(n)
++    if tan is None or u.length < 1e-7:
++        u = n.orthogonal()
++    u.normalize(); w = n.cross(u).normalized()
++    ph = math.pi / sides
++    ring = [u * math.cos(2 * math.pi * i / sides + ph) + w * math.sin(2 * math.pi * i / sides + ph) for i in range(sides)]
++    s2 = 1.0 / math.cos(ph)      # corner radius, so the flats sit at r
++    V = [c - n * r * 0.18 + d * r * s2 for d in ring] + [c + n * r * 0.5 + d * r * s2 * 0.72 for d in ring]
++    F = [(i, (i + 1) % sides, sides + (i + 1) % sides, sides + i) for i in range(sides)] + [tuple(range(sides, 2 * sides))]
+     return [tuple(v) for v in V], F
+ 
+ 
+@@ -104,7 +113,9 @@
+     for i in range(n):
+         a = 2 * math.pi * i / n + phase
+         c = Vector((r * math.cos(a), r * math.sin(a), z))
+-        parts.append(_stud(c, Vector((math.cos(a), math.sin(a), 0)) if out else Vector((0, 0, 1)), rr))
++        tg = Vector((-math.sin(a), math.cos(a), 0))
++        # a close ring (more than 12) takes square heads squared to the ring, a sparse one hex bolts (triangles: 10 against 16)
++        parts.append(_stud(c, Vector((math.cos(a), math.sin(a), 0)) if out else Vector((0, 0, 1)), rr, sides=4 if n > 12 else 6, tan=tg))
+     return _join(parts)
+ 
+ 
+@@ -114,7 +125,7 @@
+     for i in range(n):
+         a = 2 * math.pi * i / n + phase
+         c = Vector((x, r * math.cos(a), r * math.sin(a)))
+-        parts.append(_stud(c, Vector((0, math.cos(a), math.sin(a))), rr))
++        parts.append(_stud(c, Vector((0, math.cos(a), math.sin(a))), rr, sides=4 if n > 12 else 6, tan=Vector((0, -math.sin(a), math.cos(a)))))
+     return _join(parts)
+ 
+ 
+@@ -149,7 +160,7 @@
+                 VV, FF = acc[m]; o = len(VV); VV.extend(tuple(v) for v in V); FF.extend(tuple(q + o for q in f) for f in F)
+                 if rivets:
+                     for xr in (xa + (xb - xa) * 0.18, xb - (xb - xa) * 0.18):
+-                        RV.append(_stud(Vector((xr, 0, 0)) + nv * (ap + h) + tv * (ta + tb) / 2, nv, 0.018))
++                        RV.append(_stud(Vector((xr, 0, 0)) + nv * (ap + h) + tv * (ta + tb) / 2, nv, 0.018, sides=4, tan=(1, 0, 0)))
+     for m, (VV, FF) in acc.items():
+         if FF:
+             p.add('%s_plate_%s' % (tag, m), role, m, (VV, FF))
+@@ -159,26 +170,30 @@
+ 
+ def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02, inmax=0.07):
+     """one forged plate on a hull face: bot = three or four corners on the surface (world), nrm = outward normal. A slab of
+-    thickness t with a chamfer on its top edges (bevel, a share of t) and a rivet line along its long edge (two studs on a
+-    triangle, three on a quad). Returns ((verts, faces) of the slab, (verts, faces) of the rivets)."""
++    thickness t cut square for its lower half (a sheer edge, so the seam round it reads as a dark groove) with a chamfer on its
++    top edges (bevel, a share of t) and a line of square forged rivet heads along its long edge (two on a triangle, three on a
++    quad), squared to that edge. Returns ((verts, faces) of the slab, (verts, faces) of the rivets)."""
+     bot = [Vector(q) for q in bot]; nrm = Vector(nrm); k = len(bot)
+     mid = sum(bot, Vector()) / k
+     top = []
+     for i, q in enumerate(bot):
+-        sh = (mid - q).normalized() * min(t * (1 + bevel * 2), (mid - q).length * 0.3)
++        sh = (mid - q).normalized() * min(t * (0.7 + bevel * 1.5), (mid - q).length * 0.3)
+         top.append(q + nrm * (t + (lift if i == 2 else 0.0)) + sh)
+     base = [q - nrm * sink for q in bot]
+-    V = [tuple(q) for q in base + top]
+-    F = [tuple(range(k))[::-1], tuple(range(k, 2 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)]
++    wall = [q + nrm * (t * 0.5 + (lift * 0.5 if i == 2 else 0.0)) for i, q in enumerate(bot)]
++    V = [tuple(q) for q in base + wall + top]
++    # no bottom face: it lies sunk under the hull skin, never seen (two triangles a plate saved for the wall ring)
++    F = [tuple(range(2 * k, 3 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)] + \
++        [(k + i, k + (i + 1) % k, 2 * k + (i + 1) % k, 2 * k + i) for i in range(k)]
+     RV = []
+     if rivets:
+-        # the rivet line runs along the plate's longest edge, set in from it
++        # the rivet line runs along the plate's longest edge, set in from it, each head squared to that edge
+         ei = max(range(k), key=lambda i: (top[(i + 1) % k] - top[i]).length)
+         a, b = top[ei], top[(ei + 1) % k]
+         inward = (mid + nrm * t - (a + b) / 2)
+         inward = inward.normalized() * min(inmax, inward.length * 0.35)
+         for f in ((0.2, 0.8) if k == 3 else (0.15, 0.5, 0.85)):
+-            RV.append(_stud(a.lerp(b, f) + inward, nrm, rr))
++            RV.append(_stud(a.lerp(b, f) + inward, nrm, rr * 0.85, sides=4, tan=b - a))
+     return (V, F), _join(RV) if RV else ([], [])
+ 
+ 
+@@ -942,40 +957,80 @@
+ 
+ # ---------------------------------------------------------------------------------------------------- small parts
+ def hatch(w, h, round_=True, wheel=False):
+-    """a forged round hatch (local +Z out): a raised rim with studs, a door set proud with a seam, a hinge pair"""
++    """a forged round hatch (local +Z out): a raised rim with a chamfered crown and a ring of hex bolts, a door set proud with a
++    dark seam, a dished face with a forged hub, a locking bar and four clamp dogs round its edge, a hinge pair"""
+     p = Part('hatch')
+-    r = w / 2
+-    p.add('rim', 'mount', 'siron2', _zrev([(-0.03, r * 1.22), (0.06, r * 1.22), (0.06, r * 1.02), (-0.03, r * 1.02)], 16, closed=True))
+-    p.add('rimstud', 'mount', 'sworn', _ring_studs(0.06, r * 1.12, 8, 0.022, out=False))
+-    p.add('seam', 'body', 'dark', _zrev([(0.0, r * 1.02), (0.0, r * 0.97)], 16))
+-    p.add('door', 'body', 'siron', _zrev([(0.01, r * 0.96), (0.05, r * 0.96), (0.075, r * 0.78), (0.075, 0.001)], 16))
+-    p.add('doorbar', 'body', 'sworn', block(-r * 0.7, r * 0.7, r * 0.1, 0.012, 0.0, zo=0.088))
++    r = w / 2; n = 20
++    p.add('rim', 'mount', 'siron2', _zrev([(-0.03, r * 1.25), (0.046, r * 1.25), (0.062, r * 1.2), (0.062, r * 1.05), (0.054, r * 1.02),
++                                           (-0.03, r * 1.02)], n, closed=True))
++    p.add('rimstud', 'mount', 'sworn', _ring_studs(0.062, r * 1.125, 10, 0.014, phase=math.pi / 10, out=False))
++    p.add('seam', 'body', 'dark', _zrev([(0.0, r * 1.02), (0.0, r * 0.97)], n))
++    p.add('door', 'body', 'siron', _zrev([(0.01, r * 0.96), (0.048, r * 0.96), (0.06, r * 0.9), (0.068, r * 0.62), (0.075, r * 0.3),
++                                          (0.075, 0.001)], n))
++    p.add('doorhub', 'body', 'sworn', _zrev([(0.07, r * 0.26), (0.092, r * 0.24), (0.1, r * 0.17), (0.1, 0.001)], 12))
++    p.add('doorbar', 'body', 'sworn', block(-r * 0.7, r * 0.7, r * 0.09, 0.011, 0.006, zo=0.09))
++    for i in range(4):
++        a = math.pi / 4 + i * math.pi / 2
++        M = Matrix.Rotation(a, 4, 'Z')
++        p.add('doordog%d' % i, 'body', 'sworn', moved(block(r * 0.8, r * 1.06, r * 0.07, 0.012, 0.005, zo=0.068), M))
+     for s in (1, -1):
+-        p.add('hinge%d' % (s > 0), 'body', 'sworn', rod((-r * 0.95, s * r * 0.45, 0.06), (-r * 0.95, s * r * 0.15, 0.06), 0.04, 6))
++        p.add('hinge%d' % (s > 0), 'body', 'sworn', rod((-r * 0.97, s * r * 0.5, 0.06), (-r * 0.97, s * r * 0.14, 0.06), 0.035, 8))
+     return p
+ 
+ 
+ def hatchbox(w, l, h, fins=0):
+-    """an armoured deck housing (a lift head or a heat exchanger cover): a chamfered frame block, an inset lid with a stacked
+-    plate, side ribs; origin on the deck, +X forward"""
++    """an armoured deck housing (a lift head or a heat exchanger cover): a chamfered frame block, a chamfered lid with a dark
++    seam, a stacked top plate, hex bolts round the lid, a hinge barrel on its aft edge and clamp dogs on its fore edge, forged
++    gussets down the sides; origin on the deck, +X forward"""
+     p = Part('hatchbox')
+     p.add('frame', 'mount', 'siron2', block(-l / 2, l / 2, w / 2, h / 2, h * 0.3, zo=h / 2 - 0.05, taper=0.9, ztaper=0.9))
+-    p.add('lid', 'body', 'siron', block(-l * 0.38, l * 0.32, w * 0.36, 0.035, 0.03, zo=h * 0.93))
+-    p.add('lid2', 'body', 'siron2', block(-l * 0.26, l * 0.18, w * 0.24, 0.03, 0.02, zo=h * 0.99))
+-    p.add('lidseam', 'body', 'dark', block(-l * 0.4, l * 0.34, w * 0.38, 0.015, 0.02, zo=h * 0.9))
++    p.add('lid', 'body', 'siron', block(-l * 0.38, l * 0.32, w * 0.36, 0.035, 0.016, zo=h * 0.93))
++    p.add('lid2', 'body', 'siron2', block(-l * 0.26, l * 0.18, w * 0.24, 0.03, 0.012, zo=h * 0.99))
++    p.add('lidseam', 'body', 'dark', block(-l * 0.4, l * 0.34, w * 0.38, 0.015, 0.0, zo=h * 0.9))
++    zt = h * 0.93 + 0.035                       # the lid's top face
++    br = min(0.014, w * 0.04)
++    bolts = []
++    for i in range(5):
++        x = -l * 0.32 + (l * 0.57) * i / 4
++        for s in (1, -1):
++            bolts.append(_stud((x, s * w * 0.28, zt), (0, 0, 1), br))
++    for y in (-w * 0.15, 0.0, w * 0.15):
++        for x in (-l * 0.32, l * 0.25):
++            bolts.append(_stud((x, y, zt), (0, 0, 1), br))
++    p.add('lidbolt', 'body', 'sworn', _join(bolts))
++    p.add('lidhinge', 'body', 'sworn', rod((-l * 0.38 - 0.012, -w * 0.28, zt - 0.022), (-l * 0.38 - 0.012, w * 0.28, zt - 0.022), 0.02, 8))
++    for s in (1, -1):
++        p.add('liddog%d' % (s > 0), 'body', 'sworn', block(l * 0.3, l * 0.37, 0.022, 0.016, 0.006, yo=s * w * 0.2, zo=zt - 0.014))
+     for i in range(3):
+         x = -l * 0.32 + l * 0.32 * i
+         for s in (1, -1):
+-            p.add('rib%d%d' % (i, s > 0), 'body', 'sworn', block(x - 0.035, x + 0.035, 0.03, h * 0.32, 0.0, yo=s * (w / 2 + 0.0), zo=h * 0.48))
++            # a forged bracket from the frame's side wall up into the lid's flank
++            y0 = w / 2 * 0.9; yt = w * 0.34; z0 = h * 0.13; z1 = h * 0.93; o = 0.045
++            sec = [(s * y0, z0), (s * (w / 2 + o), z0), (s * (w / 2 + o * 0.3), z0 + (z1 - z0) * 0.5), (s * yt, z1)]
++            if s < 0:
++                sec = sec[::-1]
++            p.add('rib%d%d' % (i, s > 0), 'body', 'siron', prism([(x - 0.026, sec), (x + 0.026, sec)]))
++            p.add('ribbolt%d%d' % (i, s > 0), 'body', 'sworn', _stud((x, s * (w / 2 + o * 0.9), z0 + (z1 - z0) * 0.08),
++                                                                    (0, s * 0.87, 0.5), 0.011))
+     return p
+ 
+ 
+ def vent(w, h, slats=5, depth=0.1, fr=0.05):
+-    """a heat louvre (local +Z out): a forged frame and slanted slats over a recess lit dull ember from inside"""
++    """a heat louvre (local +Z out): a forged frame with a stepped outer flange and a hex bolt in each corner, slanted slats
++    over a recess lit dull ember from inside, split by a centre stile on a wide louvre"""
+     p = Part('vent')
+     p.add('back', 'mount', 'ember', block(-0.03, min(0.01, depth * 0.1), w / 2, h / 2, 0))   # behind the slats on a small louvre too (issue 769)
+     for (yo, zo, hw, hh) in ((0, h / 2 - fr / 2, w / 2, fr / 2), (0, -h / 2 + fr / 2, w / 2, fr / 2), (w / 2 - fr / 2, 0, fr / 2, h / 2), (-w / 2 + fr / 2, 0, fr / 2, h / 2)):
+         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
++    fo = fr * 0.3                                # the outer flange, a low step round the frame
++    for (yo, zo, hw, hh) in ((0, h / 2 + fo / 2, w / 2 + fo, fo / 2), (0, -h / 2 - fo / 2, w / 2 + fo, fo / 2),
++                             (w / 2 + fo / 2, 0, fo / 2, h / 2), (-w / 2 - fo / 2, 0, fo / 2, h / 2)):
++        p.add('frameflange', 'mount', 'siron', block(-0.02, depth * 0.45, hw, hh, 0, yo=yo, zo=zo))
++    br = min(0.016, fr * 0.3)
++    p.add('framebolt', 'body', 'sworn', _join([_stud((depth, sy * (w / 2 - fr / 2), sz * (h / 2 - fr / 2)), (1, 0, 0), br)
++                                               for sy in (1, -1) for sz in (1, -1)]))
++    if w > h * 1.8:
++        p.add('framestile', 'body', 'siron2', block(depth * 0.1, depth * 0.95, fr * 0.22, h / 2 - fr * 0.5, 0))
+     for i in range(slats):
+         z = -h / 2 + fr + (h - 2 * fr) * (i + 0.5) / slats
+         dz = (h - 2 * fr) / slats * 0.3
