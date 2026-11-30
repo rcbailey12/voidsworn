@@ -23,7 +23,7 @@ cp "$MJ" "$PROJ/bench/_lw_tmp_$$.json"
 export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json
 export VS_LAYER_SPLIT="$LAYERS"
 set +e
-flock /tmp/ls_render.lock timeout 3000 xvfb-run -a -s "-screen 0 1280x720x24" godot --audio-driver Dummy --path "$PROJ" --rendering-driver vulkan --rendering-method forward_plus \
+flock /tmp/ls_render.lock timeout 6600 xvfb-run -a -s "-screen 0 1280x720x24" godot --audio-driver Dummy --path "$PROJ" --rendering-driver vulkan --rendering-method forward_plus \
   --fixed-fps 60 --disable-vsync --windowed --resolution "$SIZE" res://bench/look_bench.tscn -- \
   --out "$WORK/run" --part moments --moments "res://bench/_lw_tmp_$$.json" --only "$ROW" --size "$SIZE" --no-warm --env-quality high --grid 30 \
   > "$WORK/log.txt" 2>&1
