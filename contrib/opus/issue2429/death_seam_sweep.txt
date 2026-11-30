@@ -1,0 +1,87 @@
+chorus_C10 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C10 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C11 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C11 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C12 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C12 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C13 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C13 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+chorus_C14 main machines_split=0 inside_outside_hull=148 fitted_outside=0 failures=1 
+chorus_C14 branch machines_split=0 inside_outside_hull=148 fitted_outside=0 failures=1 
+chorus_CS1BA2 main failures=0 
+chorus_CS1BA2 branch failures=0 
+corsair_A16 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A16 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A17 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A17 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A18 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A18 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A19 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A19 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A20 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_A20 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+corsair_KB1CC main failures=0 
+corsair_KB1CC branch failures=0 
+corsair_KF1 main failures=0 
+corsair_KF1 branch failures=0 
+deathless_E11 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E11 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E12 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E12 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E12_turreted main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E12_turreted branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E13 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E13 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E13_sentinel main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E13_sentinel branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E14 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E14 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E14_guard main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+deathless_E14_guard branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_H10 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_H10 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_H7 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_H7 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_H8 main machines_split=0 inside_outside_hull=1 fitted_outside=0 failures=1 
+hegemony_H8 branch machines_split=0 inside_outside_hull=1 fitted_outside=0 failures=1 
+hegemony_H9E main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_H9E branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_HB1 main failures=0 
+hegemony_HB1 branch failures=0 
+hegemony_HF1D main failures=0 
+hegemony_HF1D branch failures=0 
+hegemony_IM5 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_IM5 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_O2 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_O2 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_O3 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+hegemony_O3 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_CD5 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_CD5 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GA1 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GA1 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GL1 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GL1 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GP1 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GP1 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GS1 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GS1 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+ithar_GV2 main failures=0 
+ithar_GV2 branch failures=0 
+ithar_GW4 main failures=0 
+ithar_GW4 branch failures=0 
+voidsworn_S10 main machines_split=0 inside_outside_hull=32 fitted_outside=0 failures=1 
+voidsworn_S10 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S11 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S11 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S8 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S8 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S9 main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S9 branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S9O main machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_S9O branch machines_split=0 inside_outside_hull=0 fitted_outside=0 failures=0 
+voidsworn_SB4 main failures=0 
+voidsworn_SB4 branch failures=0 
+voidsworn_SF3 main failures=0 
+voidsworn_SF3 branch failures=0 
+SWEEP_DONE

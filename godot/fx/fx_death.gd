@@ -1055,6 +1055,14 @@ static func _break_f(b: Dictionary, q: Vector3) -> float:
 		var qw := Vector3(q.x, float(b["cy"]) + (q.y - float(b["cy"])) * s * s, q.z)
 		return _path_f(b, q) + _wave_sum(b["waves"], qw)
 	var d: Vector3 = q - (b["at"] as Vector3)
+	if b.has("cy"):
+		# issue 2429: a crosswise joint with no authored path (an added breakup joint) tears the same way, so a liner or a room
+		# wall right under the plating stays with the plating over it (the raw height in the waves parted them: V16_37's
+		# added joint left 32 inside triangles outside their piece)
+		var s := clampf(absf(q.z - float(b["cz"])) / float(b["hw"]), 0.0, 1.0)
+		s *= s
+		var qw := Vector3(q.x, float(b["cy"]) + (q.y - float(b["cy"])) * s * s, q.z)
+		return d.dot(b["n"]) - float(b["k"]) * absf(d.dot(b["side"]) - float(b["zk"])) + _wave_sum(b["waves"], qw)
 	return d.dot(b["n"]) - float(b["k"]) * absf(d.dot(b["side"]) - float(b["zk"])) + _wave_sum(b["waves"], q)
 
 
@@ -1338,6 +1346,9 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["n"] = transverse[i]["n"]
 			breaks[-1]["k"] = k * 0.25
 			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
+			breaks[-1]["cy"] = h.c.y
+			breaks[-1]["cz"] = h.c.z
+			breaks[-1]["hw"] = W * 0.5
 			if transverse[i].has("path"):
 				# issue 600 (R226): the tear follows the seam's authored plan path (it kinks round the machines), torn by the
 				# waves; the path is the kink, so no extra V
