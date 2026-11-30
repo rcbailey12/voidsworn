@@ -7,7 +7,8 @@ extends Node
 #     screen behind that grabs focus for itself all land back inside (on the control that last had focus there, else the
 #     first one);
 #   - on close, focus goes back to what had it before the overlay opened, when that is still on screen.
-# Overlays stack: only the newest open one traps, so a menu over the end card hands focus back to the card when it closes.
+# Overlays stack: only the top open one traps (the highest CanvasLayer, then the newest; issue 2463), so a menu over the
+# end card hands focus back to the card when it closes.
 # blocker() adds a clear full-screen sheet under an overlay so mouse clicks cannot reach the screen or the board behind.
 # Use: ModalFocus.attach(panel) once the panel is in the tree or about to be added (it waits for the panel's tree).
 
@@ -63,7 +64,7 @@ static func top_panel() -> Control:
 	_prune()
 	if _stack.is_empty():
 		return null
-	var o = instance_from_id(_stack.back())
+	var o = instance_from_id(_top_id())
 	return o.panel if o != null and is_instance_valid(o.panel) else null
 
 
@@ -71,6 +72,27 @@ static func top_panel() -> Control:
 static func covered(screen: Node) -> bool:
 	var t := top_panel()
 	return t != null and screen != null and t != screen and not screen.is_ancestor_of(t)
+
+
+# The top trap is the one drawn on top: the highest CanvasLayer wins, the newest open one breaks a tie. Issue 2463: the
+# sector intro (campaign screens, layer 20) re-renders after the story's Name your flagship dialog (layer 40) opens over
+# it; newest-only made the intro the top trap, so it pulled the keyboard off the dialog on every click and key (the click
+# on Keep the name or Rename lost its press, typing and Esc went to the intro).
+static func _top_id() -> int:
+	var best := 0
+	var best_layer := -2147483648
+	for id in _stack:
+		var o = instance_from_id(id)
+		var l := _layer_of(o.panel) if o != null and is_instance_valid(o.panel) else 0
+		if l >= best_layer:
+			best_layer = l
+			best = id
+	return best
+
+
+static func _layer_of(c: Control) -> int:
+	var cl := c.get_canvas_layer_node()
+	return cl.layer if cl != null else 0
 
 
 static func _prune() -> void:
@@ -127,7 +149,7 @@ static func _restore(ref: WeakRef) -> void:
 	# inside that overlay, else to the overlay's own last control
 	_prune()
 	if not _stack.is_empty():
-		var top = instance_from_id(_stack.back())
+		var top = instance_from_id(_top_id())
 		if top != null and top._inside(p):
 			p.grab_focus()
 		elif top != null:
@@ -144,7 +166,7 @@ func _inside(c: Control) -> bool:
 
 func _is_top() -> bool:
 	_prune()
-	return not _stack.is_empty() and _stack.back() == get_instance_id()
+	return not _stack.is_empty() and _top_id() == get_instance_id()
 
 
 func _on_focus(c: Control) -> void:

@@ -5974,11 +5974,35 @@ func _nothing_left(id: String) -> bool:
 		for t in w.get("targets", []):
 			if t.get("can", false):
 				return false
-	if bool(ui.get("ability", {}).get("ready", false)):
+	if _ability_useful(u, ui):
 		return false
 	if not (ui.get("board", []) as Array).is_empty() or ui.get("ram") != null:
 		return false
 	if bool(ui.get("orders", {}).get("brace", false)):
+		return false
+	return true
+
+
+# Issue 2463 (playtest Nov 30, D1): a ready ability keeps the ship open only if it can do something now. Focus fire and
+# Blood frenzy only boost guns, so with no gun able to hit anyone they do nothing (rules.gd botAbility makes the same
+# call); a nova needs an enemy within a blast of one of its hexes. Every other ability is already worth pressing when
+# the rules say it is ready (canAbility checks its own use: moves left after firing, hull to regrow, ships in reach).
+# A screen fact only: the rules, 7.9 and 9.17a are untouched; the player can still use any ready ability by hand first.
+func _ability_useful(u: Dictionary, ui: Dictionary) -> bool:
+	var ab: Dictionary = ui.get("ability", {}) if ui.get("ability") is Dictionary else {}
+	if not bool(ab.get("ready", false)):
+		return false
+	var kind := str(ab.get("id", ""))
+	if kind in ["focus", "frenzy"]:
+		return false   # the caller already found no gun that can fire at any enemy
+	if kind == "nova":
+		for h in ab.get("hexes", []):
+			for id in VU:
+				var t: Dictionary = VU[id]
+				if t["dead"] or t.get("side") == u.get("side") or not t.has("q"):
+					continue
+				if hex_distance(t, h) <= 1:
+					return true
 		return false
 	return true
 

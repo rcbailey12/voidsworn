@@ -133,6 +133,7 @@ nemesis_clash_test 3
 nemesis_hail_check 6
 nemesis_teach_test 1
 nose_first_check 5
+nothing_left_2463_test 3
 onboarding_test 3
 opening_exit_1826_check 11
 parked_thrusters_check 2
@@ -147,6 +148,7 @@ post_win_modal_count_test 5
 prefetch_wait_check 12
 quit_route_check 4
 relic_trade_1449 3
+rename_trap_2463_test 6
 retreat_nemesis_1480 1
 reward_flow_test 5
 rock_scan_check 2
