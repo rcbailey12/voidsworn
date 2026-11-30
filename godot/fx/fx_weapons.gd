@@ -24,6 +24,7 @@ extends RefCounted
 
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
 const HULL := preload("res://fx/fx_hull.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -2364,6 +2365,10 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 			var life: float = fx.rng.randf_range(1.0, 2.0)
 			fx.spr(p, T + j * 0.015, life, tissue, 0.8, size * k * 1.5, size * k, 15, v, 0.5)
 			_note(fx, "drop", fam, v, n, life)
+		return
+	var LYD = LAYERS.mod("debris")
+	if LYD != null:
+		LYD.hit_debris(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, count, speed, size, heat, fam, faction, macro, target, response)
 		return
 	var paint: Color = fx.faction_info(faction).fragment_paint
 	# The fragment shader's heated edge is always orange. Glass already has spectral glints.
