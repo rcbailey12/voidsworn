@@ -2845,7 +2845,10 @@ static func _death_inner(fx, s, cause: String) -> float:
 	s.set_meta("death_start", T)
 	s.set_meta("death_hull_motion", s.hull_motion())
 	if s.death_tier == "capital":
-		s.set_meta("death_lean", _capital_lean(s, T))
+		# A ship dies once per battle. Use its ID and the fatal event, not the playback clock or RNG state.
+		var kill: Dictionary = s.get_meta("death_kill", {})
+		s.set_meta("death_picture_seed", hash([fx.rng.seed, s.id, cause, kill.get("by"), kill.get("weapon")]))
+		s.set_meta("death_lean", _capital_lean(s))
 	s.engine_level = 0.0
 	if not s.death_big: s._eng_cur = 0.0
 	if s.death_big:
@@ -3188,9 +3191,9 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	fx.rng.state = saved_rng_state
 
 
-static func _capital_lean(s, T: float) -> Vector3:
+static func _capital_lean(s) -> Vector3:
 	var r := RandomNumberGenerator.new()
-	r.seed = hash("%s|lean|%d" % [s.id, roundi(T * 60.0)])
+	r.seed = hash([s.get_meta("death_picture_seed"), "lean"])
 	var kill: Dictionary = s.get_meta("death_kill", {})
 	var last: Array = s.get_meta("last_hit", [])
 	var side := Vector2.ZERO
@@ -3720,7 +3723,8 @@ static func _core_gas_veil(fx, s, node_ref: WeakRef, local: Vector3, vel: Vector
 
 # Issue 2375: a heavy jet and a thinner wisp come from the two faces of each open joint.
 # The same wake pulls both across the gap. Each root and axis stay in its own moving piece's frame.
-static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionary, seeds: PackedVector3Array, bu: Dictionary) -> void:
+static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionary, seeds: PackedVector3Array,
+		bu: Dictionary, release_at: Dictionary) -> void:
 	if nodes.size() < 2: return
 	var joints: Array = plan.get("breaks", [])
 	if plan.is_empty():
@@ -3732,14 +3736,18 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 	var main := _first_crack(s, plan)
 	var wake: Vector3 = s.get_meta("death_grow", [Vector3.FORWARD])[0]
 	var r := RandomNumberGenerator.new()
-	r.seed = hash("%s|split gas|%d" % [s.id, roundi(float(s.get_meta("death_start", fx.now)) * 60.0)])
+	r.seed = hash([s.get_meta("death_picture_seed"), "split gas"])
 	var tl: DeathTimeline = s.get_meta("death_timeline")
+	var core_at: float = fx.now + tl.core_delay
 	for i in joints.size():
 		if i == held and (bu.get("kind") != "late" or not bu.has("child_node")): continue
 		var joint: Dictionary = joints[i]
 		var a := int(joint.get("parent", i))
 		var b := int(joint.get("piece", i + 1))
 		if not by_piece.has(a) or not by_piece.has(b): continue
+		# The crack starts opening when either face pulls away. The last staged pair releases together.
+		var opens_at := minf(release_at.get(a, INF), release_at.get(b, INF))
+		if i != held and opens_at == INF: continue
 		var n: Vector3 = joint["n"]
 		var across := (wake - n * wake.dot(n)).normalized()
 		if across.is_zero_approx(): across = n.cross(Vector3.UP).normalized()
@@ -3760,7 +3768,7 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 				if not bu.has("snap_gas"): bu["snap_gas"] = []
 				bu["snap_gas"].append(vent)
 			else:
-				fx.later(fx.now + tl.core_delay + offset, vent)
+				fx.later(maxf(core_at, opens_at) + offset, vent)
 
 
 static func _split_gas_lip(pc: Dictionary, joint: Dictionary, bias: Vector3, L: float) -> Vector3:
@@ -3786,15 +3794,37 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.is_inside_tree(): return
 	var cen: Vector3 = node.get_meta("piece_cen")
-	var plume := DAMAGE_PLUME.build(fx, node, p - cen, axis, length, DAMAGE_PLUME.Form.VENT,
-		s.fac, phase, "SplitGas", dcol(s, "light", Color.TRANSPARENT))
+	var plume: MeshInstance3D = fx.picture("split_gas", DAMAGE_PLUME.material.bind(fx), "SplitGas")
+	plume.reparent(node, false)
+	plume.position = p - cen
+	plume.extra_cull_margin = length * 2.0
 	plume.set_meta("fx_picture_kind", "split_gas")
 	var mat := plume.material_override as ShaderMaterial
 	var life := 1.65 if thick else 1.12
+	var glow := dcol(s, "light", Color.TRANSPARENT)
+	if glow == Color.TRANSPARENT: glow = s.fac.damage_glow
+	var sheath := glow * 0.20 if s.faction == "deathless" else Color(0.075, 0.085, 0.10)
+	mat.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))
+	mat.set_shader_parameter("colour_sheath", Vector3(sheath.r, sheath.g, sheath.b))
+	mat.set_shader_parameter("core_power", 0.0)
+	mat.set_shader_parameter("dimensions", Vector2(length * 0.40, length))
+	mat.set_shader_parameter("axis_local", axis)
+	mat.set_shader_parameter("period", 2.7)
+	mat.set_shader_parameter("phase", phase)
+	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
 	mat.set_shader_parameter("density", clampf(dsmoke(s) * 1.6, 0.16, 0.8) * (1.0 if thick else 0.52))
 	fx.record_spawn(s, node.to_global(plume.position), false, node.global_transform * Transform3D(Basis.IDENTITY, -cen))
-	fx.later(fx.now + life, fx.free_effect.bind(weakref(plume)))
+	fx.later(fx.now + life, _return_split_gas.bind(fx, weakref(plume), int(plume.get_meta("pic_gen"))))
+
+
+static func _return_split_gas(fx, plume_ref: WeakRef, gen: int) -> void:
+	var plume := plume_ref.get_ref() as MeshInstance3D
+	if not is_instance_valid(plume) or plume.is_queued_for_deletion() or not plume.get_meta("pic_live", false): return
+	if int(plume.get_meta("pic_gen")) != gen: return  # a cleared wreck may already have lent this card to another split
+	plume.reparent(fx, false)
+	plume.extra_cull_margin = 0.0
+	fx.free_picture(plume_ref, gen)
 
 
 static func _death_rng(s) -> RandomNumberGenerator:
@@ -4324,6 +4354,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var phys = bool(fx.dstate.get("physics_on", false))
 	# issue 1236 round 4: how this wreck breaks up (two, three or a late snap) and where each piece comes to rest
 	var bu := _breakup_layout(fx, s, plan, pieces, n_main, xf, cause, inherited) if story else {}
+	var release_at := {}
 	wreck["frags"] = []
 	wreck["scorch_mats"] = []
 	if melting(s):
@@ -4471,6 +4502,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				bu["child_mats"] = piece_mats
 				continue
 		var release_t := T + release_delay
+		release_at[i] = release_t
 		if node is RigidBody3D:
 			if release_delay <= 0.0:
 				_release_section(fx, wreck, node, vel, ang, piece_mats, h.L, s.death_big, i, s)
@@ -4491,7 +4523,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if not organic and s.has_meta("death_timeline"):
 		wreck["cool"] = (s.get_meta("death_timeline") as DeathTimeline).cool
 	if s.death_tier == "capital" and not organic and dsmoke(s) >= 0.02:
-		_queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu)
+		_queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu, release_at)
 	if not bu.is_empty() and bu.has("child_node"):
 		_glue(fx, s, wreck, bu)
 	if story:
@@ -5189,10 +5221,10 @@ static func _cap_wrecks(fx) -> void:
 		if at == -1:
 			break
 		var w: Dictionary = ws.pop_at(at)
-		_free_wreck(w)
+		_free_wreck(fx, w)
 
 
-static func _free_wreck(w: Dictionary) -> void:
+static func _free_wreck(fx, w: Dictionary) -> void:
 	for l in w["lights"]:
 		l["on"] = false
 	for n in w.get("frags", []):
@@ -5200,6 +5232,9 @@ static func _free_wreck(w: Dictionary) -> void:
 			(n as Node).queue_free()
 	for n in w["nodes"]:
 		if is_instance_valid(n):
+			for child in n.get_children():
+				if child.get_meta("fx_picture_kind", "") == "split_gas":
+					_return_split_gas(fx, weakref(child), int(child.get_meta("pic_gen")))
 			(n as Node).queue_free()
 
 
@@ -5209,7 +5244,7 @@ static func clear_wreck(fx, id: String) -> void:
 	var keep: Array = []
 	for w in ws:
 		if w["id"] == id:
-			_free_wreck(w)
+			_free_wreck(fx, w)
 		else:
 			keep.append(w)
 	fx.dstate["wrecks"] = keep

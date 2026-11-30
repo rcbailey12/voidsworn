@@ -88,8 +88,9 @@ pigments and seam cooling on the actual wreck pieces.
 ### Flagship death staging (R466, issue 2337)
 
 - **Tell.** A capital tips away from the killing contact when known, or the last hit when the kill has no contact. With
-  no usable side it picks a seeded direction. Roll and pitch vary with the ship ID and death time, up to 10 and 5 degrees
-  respectively (issue 2375). The hull still sags, and each chain blast can send a brief, damped lurch at 19 to 24 rad/s.
+  no usable side it picks a seeded direction. Roll and pitch vary up to 10 and 5 degrees respectively. The FX seed,
+  ship ID, cause, attacker and weapon seed the lean and the split gas, so playback time does not change their rolls
+  (issue 2375). The hull still sags, and each chain blast can send a brief, damped lurch at 19 to 24 rad/s.
   There is no steady buzz. Reduce Motion takes out the capital's added movement. Cook-off blasts follow the drawn hull.
   The wreck starts in that same pose and still settles where it broke.
 - **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and drops faster
@@ -136,9 +137,10 @@ The cruiser's death, longer and heavier:
   and lurches. The camera does not shake with the hull.
 - The core flash stages for 0.22 s, with a card at 42 percent of the original 423 px target. It lights hulls within
   about three hexes. There is no ship-wide smoke body or core shock ring (issue 2375). Unequal, narrow wisps vent from the
-  torn faces into and along the break, following their own sections as they move. Closed joints do not vent, and a late
-  snap vents only once it opens. Glasswrights have no smoke, Chorus keep their rupture, and acid kills carry no vapour
-  or soot. Eclipse gas stays violet.
+  torn faces into and along the break, following their own sections as they move. A staged joint waits for its own
+  section release, and a glued joint vents only if it snaps. Each wisp returns to the shared picture pool when it fades
+  or its wreck is cleared. Glasswrights have no smoke, Chorus keep their rupture, and acid kills carry no vapour or soot.
+  Eclipse gas stays violet.
 - It breaks into three pieces along its authored lines: two halves and one more (a spire line, a module, a shade band: the
   faction's sheet says which).
 - Ten secondaries. Coals cool for about 14 s. The pieces part and settle where they broke.

@@ -20,6 +20,8 @@ const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 const INSTALLED := "res://assets/ships/C19_51/C19_51.glb"
 const MAIN_MAX := 0.35
 const FRAG_MAX := 0.6   # from the middle of the pieces as they broke; a fragment starts up to about a third of the length out
+const REPLAY_ID := "five_sections"
+const GAS_KIND := "split_gas"
 var failures := 0
 
 
@@ -55,6 +57,7 @@ func _run() -> void:
 		for story in [false, true]:
 			for row in [["Battle-barge", Vector3(5.0, 0.12, 0.15)], ["Cruiser", Vector3(4.0, 0.06, 0.12)], ["Frigate", Vector3(1.0, 0.0, 0.001)]]:
 				await _bands(row[0], row[1], story)
+		await _split_replay()
 	var off := await _kill(false, quality)
 	var on := await _kill(true, quality)
 	if not off.is_empty() and not on.is_empty():
@@ -75,26 +78,38 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-# One box hull of a class killed; every hull power-down material must carry that tier's death_steps (main's values).
-func _bands(cls: String, want: Vector3, story: bool) -> void:
-	var world := Node3D.new()
-	root.add_child(world)
+func _box_ship(fx, world: Node3D, id: String, cls: String, joints := []) -> Variant:
 	var holder := Node3D.new()
 	world.add_child(holder)
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(20, 4, 6)
+	if not joints.is_empty():
+		box.subdivide_width = 39
+		box.subdivide_height = 3
+		box.subdivide_depth = 7
+		var seams: Array = []
+		for x in joints: seams.append({"p": [x, 0.0, 0.0], "n": [1.0, 0.0, 0.0]})
+		holder.set_meta("voidsworn_destruct", {"version": 1, "seams": seams, "interior_materials": [], "machines": []})
 	mi.mesh = box
 	holder.add_child(mi)
+	fx.add_ship(id, holder, {"faction": "voidsworn", "cls": cls, "size": 1.0, "cut_on_arrival": false})
+	return fx.ship(id)
+
+
+# One box hull of a class killed; every hull power-down material must carry that tier's death_steps (main's values).
+func _bands(cls: String, want: Vector3, story: bool) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0, "death_story": "strain" if story else "off"})
-	fx.add_ship("b", holder, {"faction": "voidsworn", "cls": cls, "size": 1.0})
-	var s = fx.ship("b")
+	var s = _box_ship(fx, world, "b", cls)
 	var probe_lean := story and cls == "Battle-barge"
-	if probe_lean: _lean_seeds(s)
-	fx.death("b", "big")
+	var hit := Vector3(s.hull.L * 0.27, 0, s.hull.W * 0.45)
+	if probe_lean: s.set_meta("last_hit", [s.hull.c - hit, Vector3.FORWARD, fx.now])
+	fx.death("b", "big", {"contact": s.hull.c + hit} if probe_lean else {})
 	for i in 4:
 		fx.step(1.0 / 60.0)
 		await process_frame
@@ -119,32 +134,123 @@ func _bands(cls: String, want: Vector3, story: bool) -> void:
 	await process_frame
 
 
-func _lean_seeds(s) -> void:
-	var c: Vector3 = s.hull.c
-	var hit := Vector3(s.hull.L * 0.27, 0, s.hull.W * 0.45)
-	s.set_meta("last_hit", [c - hit, Vector3.FORWARD, 0.0])
-	s.set_meta("death_kill", {"contact": c + hit})
-	var fatal := DEATH._capital_lean(s, 1.0)
-	check(fatal.x < 0.0 and fatal.z > 0.0, "fatal hull contact wins over an opposite last hit")
-	check(fatal == DEATH._capital_lean(s, 1.0) and fatal != DEATH._capital_lean(s, 2.0),
-		"the same death clock repeats and a later death changes the magnitude even with the same hit side")
-	s.set_meta("death_kill", {"contact": null})
-	var last := DEATH._capital_lean(s, 1.0)
-	check(last.is_equal_approx(-fatal), "no fatal contact: the opposite last hit reverses pitch and roll")
-	s.remove_meta("last_hit")
-	var id: String = s.id
+func _lean_fallbacks(fx, world: Node3D) -> void:
+	var last = _box_ship(fx, world, "fallback", "Battle-barge")
+	last.set_meta("last_hit", [last.hull.c - Vector3(5, 0, 2), Vector3.FORWARD, fx.now])
+	fx.death(last.id, "dark", {"contact": null})
+	var lean: Vector3 = last.get_meta("death_lean")
+	check(lean.x > 0.0 and lean.z < 0.0, "no fatal contact: the last hit sets the pitch and roll signs")
 	var seen := {}
 	var quadrants := {}
 	var bounded := true
-	for i in 32:
-		s.id = "%s_%d" % [id, i]
-		var lean := DEATH._capital_lean(s, 1.0)
+	for i in 20:
+		var s = _box_ship(fx, world, "no_hit_%d" % i, "Battle-barge")
+		fx.death(s.id, "dark")
+		lean = s.get_meta("death_lean")
 		seen[lean] = true
 		quadrants[Vector2(signf(lean.x), signf(lean.z))] = true
 		bounded = bounded and absf(lean.x) <= deg_to_rad(10.0) and absf(lean.z) <= deg_to_rad(5.0) and lean.y == 0.0
-	check(bounded and seen.size() == 32 and quadrants.size() == 4, "no contact: ship IDs give bounded, varied leans in all four directions")
-	s.id = id
-	s.set_meta("death_kill", {"contact": c + hit})
+	check(bounded and seen.size() == 20 and quadrants.size() == 4, "no contact: ship IDs give bounded, varied leans in all four directions")
+
+
+func _split_replay() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"seed": 2388, "quality": "low", "camera": null, "shake": 0.0, "death_story": "off"})
+	fx.kill_slowmo = false
+	var first := await _five_section_kill(fx, world, 1.0)
+	fx.step(2.0)
+	var first_gens := {}
+	for plume: MeshInstance3D in first.get("cards", []):
+		var returned := not plume.is_queued_for_deletion() and plume.get_parent() == fx and not plume.visible
+		check(returned and not plume.has_meta("fx_picture_kind") and plume.transform == Transform3D.IDENTITY and plume.extra_cull_margin == 0.0,
+			"expired split gas is detached, hidden and reset in the picture pool")
+		first_gens[plume] = int(plume.get_meta("pic_gen", -1))
+	var replay := await _five_section_kill(fx, world, 8.0)
+	if not first.is_empty() and not replay.is_empty():
+		print("DEATH_STORY replay roll degrees t=1 %.3f t=8 %.3f" % [rad_to_deg(first["lean"].x), rad_to_deg(replay["lean"].x)])
+		check(first["lean"] == replay["lean"], "same public fatal contact gives the same lean at different playback times")
+		check(first["gas"] == replay["gas"], "same kill gives the same gas roots, axes, dimensions, densities and phases at different playback times")
+		var cards: Array = replay["cards"]
+		var reused := 0
+		for plume: MeshInstance3D in cards:
+			if first_gens.has(plume) and int(plume.get_meta("pic_gen", -1)) == int(first_gens[plume]) + 1:
+				reused += 1
+		print("DEATH_STORY split gas reused %d of %d cards" % [reused, cards.size()])
+		check(cards.size() == 8 and reused == cards.size(), "the replay reuses every gas card with a fresh generation")
+		fx.clear_wreck(REPLAY_ID)
+		await process_frame
+		var returned := 0
+		for plume in cards:
+			if is_instance_valid(plume) and plume.get_parent() == fx and not plume.visible: returned += 1
+		check(returned == cards.size(), "clearing a wreck returns live split gas to the pool before freeing the sections")
+		if returned > 0:
+			# Borrow a returned card before its previous timer runs. That timer must not even move the new attachment.
+			var borrowed: MeshInstance3D = fx.picture(GAS_KIND, Callable(), "BorrowedSplitGas")
+			borrowed.reparent(world, false)
+			fx.step(2.0)
+			check(borrowed.get_parent() == world and borrowed.visible, "a stale gas timer leaves the next use attached and visible")
+			borrowed.reparent(fx, false)
+			fx.free_picture(weakref(borrowed), int(borrowed.get_meta("pic_gen")))
+	_lean_fallbacks(fx, world)
+	world.queue_free()
+	await process_frame
+
+
+# Four transverse joints use the real staged releases with the death story switched off.
+func _five_section_kill(fx, world: Node3D, at: float) -> Dictionary:
+	fx.clear_wreck(REPLAY_ID)
+	var old = fx.ship(REPLAY_ID)
+	if old != null:
+		old.root.queue_free()
+		fx.remove_ship(REPLAY_ID)
+	var s = _box_ship(fx, world, REPLAY_ID, "Battle-barge", [-6.0, -2.0, 2.0, 6.0])
+	DEATH.precompute(fx, s, "blast", true)
+	var job: Dictionary = s.get_meta("cut_job", {})
+	var deadline := Time.get_ticks_msec() + 5000
+	while not job.get("built", false) and Time.get_ticks_msec() < deadline:
+		DEATH.finish_precompute(fx, s)
+		fx.step(0.0)
+		await process_frame
+	check(job.get("built", false) and int(job.get("plan", {}).get("n_main", 0)) == 5, "the replay fixture has five cut sections")
+	if not job.get("built", false): return {}
+	fx.now = at
+	var contact: Vector3 = s.hull.c + Vector3(5, 0, 2)
+	fx.death(REPLAY_ID, "big", {"weapon": "htorp", "by": "attacker", "contact": contact})
+	var gas := {}
+	var cards := []
+	var last_born := INF
+	var last_open := INF
+	var premature := 0
+	for frame in 396:
+		fx.step(1.0 / 120.0)
+		for wreck: Dictionary in fx.dstate["wrecks"]:
+			if wreck["id"] != REPLAY_ID: continue
+			var opened := {}
+			for event: Dictionary in wreck["cut_events"]: opened[event["section"]] = event["t"]
+			for node: Node3D in wreck["nodes"]:
+				var i := int(node.get_meta("piece_i"))
+				for child in node.get_children():
+					if child.get_meta("fx_picture_kind", "") != GAS_KIND or child in cards: continue
+					var plume := child as MeshInstance3D
+					var mat := plume.material_override as ShaderMaterial
+					var p: Vector3 = plume.position + node.get_meta("piece_cen")
+					var joint := i if i < 4 and absf(DEATH._break_f(job["plan"]["breaks"][i], p)) < s.hull.L * 0.07 else i - 1
+					var born := float(mat.get_shader_parameter("born"))
+					var open := minf(opened.get(joint, INF), opened.get(joint + 1, INF))
+					if born < open: premature += 1
+					if joint == 3: last_born = minf(last_born, born - float(wreck["t0"]))
+					gas[Vector2i(i, joint)] = [p, mat.get_shader_parameter("phase"), mat.get_shader_parameter("axis_local"),
+						mat.get_shader_parameter("dimensions"), mat.get_shader_parameter("density")]
+					cards.append(plume)
+			last_open = minf(opened.get(3, INF), opened.get(4, INF)) - float(wreck["t0"])
+	print("DEATH_STORY five sections last joint gas +%.3fs opens +%.3fs premature=%d" % [last_born, last_open, premature])
+	check(gas.size() == 8 and premature == 0 and last_born >= last_open and last_born < last_open + 0.1,
+		"both faces of every staged joint vent only when it opens, including the last held pair")
+	return {"lean": s.get_meta("death_lean"), "gas": gas, "cards": cards}
 
 
 func _kill(story: bool, quality: String) -> Dictionary:
