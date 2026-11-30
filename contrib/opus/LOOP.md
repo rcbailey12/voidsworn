@@ -42,7 +42,7 @@ Live seat state (the one seats table; when a seat changes, revise this table fir
 | opus and sonnet API arms | Claude API, opus and sonnet | on: monthly credit renewed (R250, R449) |
 | Codex | GPT 6.2 Sol builds, GPT 6.2 Astra reviews (R483); up to ten lanes, lanes C to J code only | A to F installed. G to J pending setup (issue 2389). On: pipeline, effects, terrain, capture and Godot UI (R449); Ryan asked to relaunch lanes B to F on Nov 28 |
 | DeepSeek | DeepSeek V4.1 Flash in OpenCode | on: small, exact jobs (rules, tests, scripts, screens to a spec) |
-| Neon | Google AI Pro, T3 | on: outside reviews into contrib/neon/ (R363) |
+| Neon | Google AI Pro, T3 | going dark: weekly quota at 2% (Ryan, Nov 30 20:16 UTC); its open reviews moved to Muse 2487, Astra keeps its own; nothing waits on Neon |
 | Muse | Rey chairs; DeepSeek, Qwen, Grok and Google Flash legs | on: design, research, outside checks and audits (R89, R231); no concept pictures (R451) |
 | Artoo | ChatGPT (OpenAI) | on: independent technical review (R295) |
 | Ryan | human | picks, looks, money |
@@ -85,6 +85,7 @@ Older summaries and LATEST lines: docs/archive/loop/ and contrib/opus/LOOP_LOG.m
 
 Newest first; roll with contrib/opus/tools/loop_roll.js once there are about 15.
 
+- LATEST Nov 30 19:05 UTC (Board, thread "Run the board after the playtest exe"): round 2 item 2 fixed: three stray build\tools\pc watcher windows (since Nov 27 18:59 UTC) locked build\tools; closed with Ryan's OK (also 2 stuck jobs for closed 2391 and 2387), build\tools installed ae483115, 206 staging copies and empty backups removed (5.1 GB, C: 310 GB). Only the two lane rolls (2347, 2387) ran the stale installer; idle lanes re-rolled, B and F after their runs. Codex 2340 run 3 (lane F) fixes the cause; 2302 run 2 on lane B. Merged 2451, 2454 (items 3 and 4, R488, closes 2384), 2448, 2450 (squash, chat links scrubbed), 2444 (R487 drop only; edge is 2455), 2456 (Muse fold-in; closes 2441, 2442). 2432 Board fix c7d9ac63 waits a PC rebake; 2446 waits Ryan's look; 2447 and 2357 and the step 1 acceptance pair wait a quiet PC.
 - LATEST Nov 30 16:00 UTC (Board swap, R480): merged 2428, 2433, 2434, 2435, 2439, 2445 (layered effects step 0b, off by default), 2421, 2367, 2371 (research, corrected after merge). Rulings R485 to R487 landed. Backlog in one path (backlog_path.md). 2357 on hold for an Opus diagnosis; 2444 waits on the PC ring proof. HANDOFF section 0 has the queue.
 
 ## Waiting on Ryan
@@ -142,6 +143,8 @@ Older items are in docs/archive/LOOP_history_2026-11-14.md and the FINDINGS rows
 ## Playtest exe recipe (lane A)
 
 Build one only when Ryan asks for it (R319); a merge is not a reason to build.
+
+Tell Ryan to start the game with Play_Voidsworn.bat or Voidsworn.exe (full graphics). Play_Voidsworn_Safe.bat is the low graphics fallback (gl_compatibility: no sky, glow or planet bakes); on Nov 30 he played it by mistake because it was the only .bat in the folder, and judged the look from it.
 
 Captures (PR 1042, issue 1037): pin origin/main once and use that full SHA for every archive; the tools zip includes tools/picture_font.json. After the sync, run tools\pc\jobs\g2_playtest_capture.bat prepare <full SHA> <git %cI date> and go on to g2_export.bat only on exit 0. After the export passes, run g2_playtest_capture.bat capture "%S%" in a fresh shots folder and pass on its exit code. The stamps then read "built from <commit>" with no git or Python in the build.
 
