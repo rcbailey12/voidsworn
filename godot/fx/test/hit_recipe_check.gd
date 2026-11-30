@@ -352,8 +352,11 @@ func _substance_hits() -> void:
 			var kinds: Dictionary = fx.spr_kinds
 			var lamp: Color = fx._lev[-1][4] if not fx._lev.is_empty() else Color.BLACK
 			if faction == "ithar":
+				# issue 2436 run 2: with the impact layer on, glass throws the baked crystal slivers, not plate pieces
+				var shards: bool = _lw_has(fx, "lw_impact_shards") and not _lw_has(fx, "lw_impact_debris") \
+					if LAYERS.on("impact") else _glass_shards(plate)
 				_check(lamp.is_equal_approx(target.fac.damage_glow) and lamp.b >= lamp.g and lamp.g > lamp.r
-					and not kinds.has(27) and not kinds.has(19) and _glass_shards(plate),
+					and not kinds.has(27) and not kinds.has(19) and shards,
 					label + ": stored white light and unheated crystal shards")
 			elif faction == "chorus":
 				_check(plate.emitted == 0 and kinds.has(15) and kinds.has(20) and not kinds.has(27) and not kinds.has(19)
@@ -365,8 +368,12 @@ func _substance_hits() -> void:
 					label + ": impact sparks and embers take the Eclipse damage glow with no soot")
 			else:
 				# issue 2419: with the sparks layer on, its embers are drawn in its own pool (fx.pools["lsp"]), not as kind 19
-				var embers := kinds.has(19) or ((LAYERS.on("sparks") or LAYERS.on("impact")) and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
-				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and embers)),
+				var embers := kinds.has(19) or (LAYERS.on("sparks") and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
+				var plates := plate.emitted > 0
+				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
+					embers = embers or _lw_has(fx, "lw_impact_embers")
+					plates = plates or _lw_has(fx, "lw_impact_debris")
+				_check(plates and (look == "crit" or (kinds.has(27) and embers)),
 					label + ": metal keeps its plates, soot and embers")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
@@ -388,6 +395,14 @@ func _substance_hits() -> void:
 			await process_frame
 
 
+# issue 2436: the impact layer drew this baked piece (fx/layers/impact.gd logs each one as [kind, size, life, colour])
+func _lw_has(fx, kind: String) -> bool:
+	for e in fx.dstate.get("impact_layer_log", []):
+		if e[0] == kind:
+			return true
+	return false
+
+
 func _glass_shards(plate: FRAGMENTS.Pool) -> bool:
 	if plate.emitted == 0:
 		return false
@@ -406,9 +421,17 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 	var expected := Vector3(glow.r, glow.g, glow.b)
 	var pools := [streaks, sprites]
 	var thrown: int = streaks.emitted
-	if (LAYERS.on("sparks") or LAYERS.on("impact")) and fx.pools.has("lsp"):   # issues 2419, 2436: the sparks and impact layers throw into their own pool
+	if LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer throws into its own pool
 		pools.append(fx.pools["lsp"])
 		thrown += int(fx.pools["lsp"].emitted)
+	if LAYERS.on("impact"):
+		# issue 2436 run 2: the impact layer's baked threads and embers take the hull's spark colour, logged as
+		# [kind, size, life, colour] in fx.dstate["impact_layer_log"]
+		for e in fx.dstate.get("impact_layer_log", []):
+			if String(e[0]).begins_with("lw_impact_threads") or e[0] == "lw_impact_embers":
+				if not (e[3] as Color).is_equal_approx(glow):
+					return false
+				thrown += 1
 	if thrown == 0:
 		return false
 	for pool in pools:
