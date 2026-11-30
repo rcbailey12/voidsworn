@@ -67,6 +67,24 @@ prism shafts at the Glasswright split. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top,
 What it looks like: the shafts are gone; the heavy hit core is larger and brighter in its first 0.4 s; the Sunward sparks
 are a little warmer, though the tear still reads mostly white at 0.8 s.
 
+## Step 0b fixes before switch-on (r4, Neon's review on issue 2443)
+
+- Smoke: the breach underglow takes the faction's death light from faction_looks.json (packed per puff), not a fixed
+  warm orange; Directorate gas never glows warm.
+- Debris: the white-hot torn rim whitens the faction's own rim colour, not a fixed gold.
+- Smoke: no core gas under the strain death story (issue 1077), as today's veil.
+- Flash: chain blasts get no pinpoint or kiss light (the white blobs and doubled blast lights at camera 170); on the
+  death core and heavy hit the pinpoint is dimmer (4.5) with a smaller pixel floor, and the kiss light is 4.5, well
+  under fx.FLASH_LIGHT. Both ride on the parent flash's permit and booked area.
+- Core: the heavy-hit body (punch included) stays inside the footprint its flash booked with fx.flash_at; the punch only
+  brightens a booked bright hit (soft or refused hits run calm, where punch is off).
+- Core: an Eclipse hull hit's body is its guttering violet-white core, never flame.
+- Core: the Glasswright inner glow is light in separate panes with a tighter edge that goes out early, not a soft
+  white sphere.
+- Warm-up: with a layer on, fx.warmup draws one faint sparks point and one smoke puff in the layer pools and adds the
+  core body and debris plate materials. A headless probe after warm-up with `all` built 0 late shaders (2 before:
+  the core body and the smoke gas).
+
 ## Next, if Ryan picks it
 
 Lower the Sunward spark brightness, give the heavy hit core more punch, then a PC frame-time check with the switch on,
