@@ -25,8 +25,9 @@ voidsworn_test\<job>\out_*; relay branch pc-out-<job>):
   and 2451 are both merged, with the gates in layered_effects_plan.md step 1; on a pass, the switch-on PR (step 3).
 - 2357: diagnosed (uncancellable shield bakes and a held sky read pinned the one low-priority worker lane; quit gave
   up at 2 s and hung). Run 10 fixed the symptoms; the diagnosis thread pushed 7cfdb97d (quit always waits for retired
-  jobs, new quit_retired_2336_check: 300 s hang before, 7 s after). Next: review 7cfdb97d, then the look bench and solo
-  RTX 5080 bench from its done-when, then merge. No more Codex reruns (Ryan 15:39 UTC).
+  jobs, new quit_retired_2336_check: 300 s hang before, 7 s after). Next: review 7cfdb97d; a Windows quit check at that head
+  with a sky read still held (Artoo 7284572813: sky_read.gd joins its loader at root exit, untested); the look bench
+  and solo RTX 5080 bench from its done-when; then merge. No more Codex reruns (Ryan 15:39 UTC).
 - Astra 2441 review delivered as PR 2448 (contrib only); Muse 2442 pending. Fold both into the plans.
 - roll_tl_1515: tools_live refresh for the 2439 publish fix. Then, on a quiet GPU, publish H10_23 and D21_23 (job dirs
   opus1130p_*, commit 05f0ebc2, glb shas in their export json) and rerun the V16_37 publish (installed and sealed;
