@@ -97,6 +97,18 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    live in `CONCEPT_REGISTERS` in the stack: saturated brick rust, brighter worn metal and the concept's violet strength.
    Near-white is exposed metal and small scrapes; R274's larger grey trophy plates remain dark salvaged metal, at R252 size.
    Plate geometry and tiling scale are unchanged in this run; report the painted-output plate measure for review.
+   **Hullbreaker V2 stack** (ship exteriors Wave 1, issue 2409; plan contrib/opus/plans/ship_exteriors_plan.md; R472 call F):
+   a two-sided split, oily bare salvage iron (iron and steel plates, welds, rivets, edging, grey trophy metal: metal 0.80 to
+   0.95, rough 0.30 to 0.45) against matte coats and crusts (red and blood paint, soot, violet trophy paint, recesses, the
+   sooted engine bells: metal 0.02 to 0.10, rough 0.74 to 0.92), never the old 0.40 middle; the rust layer takes the metal out
+   where it gathers. The bake is authored_look with the READ battle lift (1.25) baked into the paint (`stack.LIFT`), so a
+   rebaked hull keeps today's brightness and unrebaked hulls keep the READ row. Scale cues: sharper plate seams (`panel_relief`), a small stern hull
+   number under the decal rules, and dim mismatched salvaged slits on flank plates by `kits/hullbreakers/plating.py` (framed
+   bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), placed once the
+   whole ship stands and only where nothing covers them (`plating.place_slits`, at most `stack.SLITS['most']`, spaced apart),
+   each lens under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
+   Violet trophy paint is deep, never pastel lilac: held by `stack.VIOLET` (value cap 0.40, saturation floor 0.48, the pair
+   scaled together).
    **The Glasswright finish** (R337, Ryan Nov 18 and 19 2026: "glass like, so almost reflective", restart CD5 from the concept;
    issue 1183), set in `tools/blender/kits/ithar/` for every Glasswright sheet ship, never on one ship (R333): opaque,
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
@@ -110,6 +122,14 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
+   **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
+   two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
+   value, with `PEARL_LIFT` 1.0; the two are the dials the pilot tunes in the game light, never per ship; rev 1's 0.86 greyed
+   I8_37's warm white; silver and lead 1.0) and the stones, drive gems and smoked lining genuinely not
+   (0.0). The scale cue is fine prism etching cut into the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
+   triangular prism facets round every ribbon at a fixed pitch along the ship, each band framed by a bevelled groove, in the
+   normal relief with a hair of colour and roughness, so it reads as cut nacre at camera 26 and stays below a pixel, with no
+   sparkle, at camera 170. The lance stays smooth.
    **The Eclipse paint** (issue 642, set in `tools/blender/kits/eclipse/stack.py` for every Eclipse sheet ship, never on one
    ship; factions.md Eclipse and Ryan's rulings): a black shade with a thin ring of violet-white fire at its edge; all violet, no green on the hull (Ryan, Nov 20 2026,
    issue 1419, replacing the green corona of Nov 10 and R237; the installed E11 to E14 keep the green until the stack is
@@ -507,7 +527,29 @@ we don't run into the issues of before with just empty looking husks". What he w
   triplanar PBR interior shader and breach-mouth 3D dressing without waiting on rebakes; (3) **Exact hardpoint/slot tags:**
   keep weapon hard points (`hp_w<slot>_*`), turning turret nodes (`turret_*`), engine nozzles (`hp_eng_*`) and bay doors
   (`door_*`) accurately tagged by slot and section, because live capability-loss damage reads those exact nodes when weapons,
-  engines or shield generators go offline.
+  engines or shield generators go offline. (4) **Destruct v2, pre-labelled break pieces (issue 2404; plan section 11.2;
+  `tools/recipe/destruct_v2.py`):** written only for a ship whose ship json sets `"destruct_v2": true`; the switch is off for
+  every ship until the 11.6 proof slice on Ryan's PC, and a ship without it exports byte for byte as before. Stage 7 then cuts
+  every triangle a seam crosses along the seam (a machine's part triangles stay whole), labels each triangle with its segment
+  (one side bit per v1 seam; a machine's part triangles take its box centre's segment, RULEBOOK 5.17) and writes, beside the
+  untouched v1 record, `voidsworn_destruct.v2` (version 2; fx_hull.gd still reads version 1, so the game breaks the ship the old
+  way until the label split lands): `label` (the per-vertex segment in `TEXCOORD_2`, which Godot 4.7 imports as `CUSTOM0`
+  red; a vertex two segments share is split), `ranges` (per surface, `[segment, first triangle, count]`, triangles sorted by
+  segment), `segments` (id, side bits, rules sections, side, rough mass as a share of surface area, triangle count, x
+  extent), `joints` (one per v1 seam, with the segment pairs it parts), `legal` (every set of open joints that leaves at most 3
+  main pieces, each at least 0.15 of the length), `joint_faces` (one hidden child node `joint_<j>_s<a>_s<b>` per joint side:
+  the torn wall from the hull's label edge to the nearest liner point, at most 0.04 of the length deep, material
+  `<CODE>_joint`, hidden by `KHR_node_visibility`, which Godot imports as `visible = false`; each has a partner with the same
+  points facing the other way), `rooms` (each `in_<name>` room the sheet placed: kind from its zone material, role magazine,
+  core, engine, crew, hangar or other, box, segment of its centre, segments it spans) and `owners` (the segment of each machine,
+  turret node and door node). Stage 7 also writes `<CODE>_destruct_v2.json`, the same record without the ranges, to commit
+  beside the ship. `check_export.py` checks v2 when present (or switched on): every ship triangle labelled, no triangle mixing
+  two labels and each on its segment's side of every seam, ranges agreeing, no machine split, every joint face hidden and
+  paired, and the joints, their face pairs and the legal sets derived again from the v1 seams and the labelled mesh (never
+  taken from the payload's own lists); every room's centre and corners see the hull's own skin along all six axis rays (a
+  room under an opening or past a taper fails); a v1-only ship is checked as before (`destruct_v2_selftest.py`, row `destruct_v2_tests`; `check_export_selftest.py`
+  v2_no_label and v2_unpaired on a real v2 export). Shapes the plan left open were picked as the simplest: the joint face is
+  the wall strip only (decks and rooms tear by their labels), and mass is a surface share.
 
 ## 3. Steps
 
@@ -658,7 +700,10 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
    `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
    export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
    manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception
-   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391).
+   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391). The active-asset ledger (one row per hull, variant,
+   craft, hi model, fallback and prop the game resolves, with source pin, glb and cache hashes, map formats and the Board's
+   fate) is `python tools/recipe/asset_ledger.py --pc <inventory.json>`, the listing from the read-only
+   `tools/pc/asset_inventory.bat`; fates live in `tools/recipe/asset_ledger_fates.json` (issue 2405).
 2. **AO light and LODs.** Every hull's material gets a calibrated `ao_light_affect` from its faction's look.gd READ row
    (0.35 to 0.55, Glasswrights 0.2), never Godot's 0.0, and the importer generates Godot mesh LODs for far cameras
    (issues 1678, 1679). Fleet lighting (that AO light plus the sky reflection gradient) is on by default for every ship
@@ -667,6 +712,19 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
    calibrated to the single battle light rig, and that faction's READ albedo lift stops applying to those hulls. Order as
    the work lands: Eclipse (1422), Navy flagship H4_11 (1681), Glasswright flagship I8_37 (1682), Chorus (1683),
    Hullbreakers (1684), Sunward at its next fleet update. Never lift a single ship by hand to match.
+   Ship exteriors Wave 1 (issue 1778, plan contrib/opus/plans/ship_exteriors_plan.md) gives each stack a two-sided profile
+   and scale cues; the faction lines as they land (each until Ryan picks it from the pilot sheet):
+   - **Sunward** (issue 2410, Ryan's pick B): `AUTHORED_LOOK = True`, its paint written at the shown tone (the 1.45 READ lift
+     now only reaches the legacy A4 coat and the old inside fallback); body iron metal 0.55, worked iron (bands, rims,
+     bolts, brass machinery) 0.90 at roughness 0.22, bare worn edges 0.16, recessed fields 0.12 and soot 0 (coated, not
+     metal); never rust, never blue light. Scale cues: wide ember windows built as small lit pane clusters (`parts.slit`:
+     chamfered frame with corner bolts, dark reveal, worked-iron mullions, sill and brow, one dark pane in three or more),
+     a stencil hull number from the game code, hatch stencils and deck-edge frost ticks, all under the 6 percent frost cap
+     (`stack.frost_share`). Pilot V16_37.
+   - **Chorus** (issue 2410, stack only; ships rebuilt in 1291): metal 0 everywhere; its split is wet against dry: wet
+     crevices (roughness about 0.14, darker) at the scute roots, the deep contact shadows and in the pores, against dry
+     chalky horn. Scale cues: fine keratin ridges along the growth and sparse pores on the horn, in the normal map and the
+     colour. Never round lit windows or glowing slits, never red or magenta flesh on the hull. Stack proof on B20_11.
 4. **Hard points and turrets.** Every new destroyer and larger carries `hp_rcs` and `hp_board`, and articulated turrets
    where the faction uses them (HARDPOINTS.md). Known gaps: V16_37 (next Sunward update), D20_23 (inside 1422).
 

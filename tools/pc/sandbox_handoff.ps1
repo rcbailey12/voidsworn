@@ -28,7 +28,7 @@ function Get-SandboxHandoffTargets($out, $repo, $pcRoot, $scratchRoot, $expected
   Assert-PlainDirectory $hostDir
   $repoDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($repo)) -Force
   Assert-PlainDirectory $repoDir
-  if ($repoDir.Name -ne 'repo' -or $repoDir.Parent.Name -notmatch '\Aboard(?:_[b-f])?\z' -or
+  if ($repoDir.Name -ne 'repo' -or $repoDir.Parent.Name -notmatch '\Aboard(?:_[b-j])?\z' -or
       $repoDir.Parent.Parent.FullName -ne $hostDir.FullName) { throw 'handoff must name the active checkout in a Codex lane' }
   $outDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($out)) -Force
   Assert-PlainDirectory $outDir

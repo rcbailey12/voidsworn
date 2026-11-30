@@ -29,8 +29,8 @@ def srgb(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def lin(rgb):
-    return tuple(srgb(c) for c in rgb)
+def lin(rgb, gain=1.0):
+    return tuple(min(1.0, srgb(c) * gain) for c in rgb)
 
 
 CONCEPT = dict(
@@ -61,6 +61,21 @@ TONES = dict(amber=((0.46, 0.12, 0.0), (1.0, 0.58, 0.10)),      # Nov 21: golden
 # applying the faction's older read caps (R329). No soft-rim mark: the pearl's own shine is the look.
 AUTHORED_LOOK = True
 SOFT_RIM = False
+# Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every
+# Glasswright surface is either on the metal side (the pearl shell 0.65, the silver lines and the lead between the stones 1.0)
+# or genuinely not (the glass stones, the drive gems, the smoked lining, all 0.0; the cut drive gem was 0.4 and the dim inside
+# fallback 0.2). The pearl stays at R431's approved 0.65: the cloud proof at 0.86 (rev 1) greyed the I8_37 warm white and lost
+# its diffuse glow under the key light, so PEARL_METAL and PEARL_LIFT (linear gain on its tones) are the two dials the pilot
+# picture in the game light tunes, never a ship-by-ship lift.
+PEARL_METAL = 0.65
+PEARL_LIFT = 1.0
+# Wave 1 step 2 (Ryan, Nov 29 2026: scale cues 1 to 6 with the alien versions, "well detailed and not just lego pieces"): the
+# Glasswright cue is fine prism etching cut into the pearl shell. Bands of small triangular prism facets run round every ribbon
+# at a fixed pitch along the ship (pitch and band in ship lengths), each band framed by a bevelled groove, so at camera 26 the
+# shell reads as worked, cut nacre with a size the eye can count, and at camera 170 the bands sit below a pixel. No sparkle: the
+# etched facets are frosted (rougher, as etched glass is), shallow, and change the colour by a hair (rev 1 of the cloud proof
+# had glossy facets 11 across in 3 rows, which glinted as white flecks at both cameras). Facets: how many across a ribbon.
+ETCH = dict(pitch=0.040, band=0.34, facets=7.0, rows=2, depth=0.30, groove=0.45, frame=0.12, tint=0.035, rough=0.06)
 # The game and the bake read these (one home for the numbers, RULEBOOK 0.9).
 LOOK = dict(
     # Round 5: each ribbon is a bundle of fine strands (STRANDS across it), each strand its own pearl tone with a bright
@@ -70,10 +85,10 @@ LOOK = dict(
     # R431 (Ryan Nov 23 2026: "ensure that white material also matches i8_37"): the champagne had drifted gold (the Prism's
     # shell read sRGB 169,156,140 at camera 26, saturation 0.21, against I8_37's 176,162,159 at 0.11). Blue lifted and the
     # iridescence moved off gold, so the pearl reads as I8_37's warm white with a rose and lilac sheen.
-    pearl=dict(base=lin((240, 224, 214)), tones=(lin((246, 232, 224)), lin((232, 212, 204)), lin((242, 226, 218)),
-                                                 lin((226, 210, 206))),
+    pearl=dict(base=lin((240, 224, 214), PEARL_LIFT), tones=(lin((246, 232, 224), PEARL_LIFT), lin((232, 212, 204), PEARL_LIFT),
+                                                         lin((242, 226, 218), PEARL_LIFT), lin((226, 210, 206), PEARL_LIFT)),
                iris=(lin((255, 220, 196)), lin((246, 200, 196)), lin((236, 186, 206)), lin((205, 192, 236))),
-               iris_weight=0.45, strands=7.0, line=0.07, metallic=0.65, roughness=0.08, game_roughness=0.18, coat=1.0, coat_roughness=0.04,
+               iris_weight=0.45, strands=7.0, line=0.07, metallic=PEARL_METAL, roughness=0.08, game_roughness=0.18, coat=1.0, coat_roughness=0.04,
                thin_film_nm=520.0, transmission=0.0, wear=0.0),
     silver=dict(base=(0.92, 0.91, 0.90), metallic=1.0, roughness=0.10, game_roughness=0.20, transmission=0.0),
     mosaic=dict(emission=3.4, roughness=0.10, coat=0.35, cell_scale=4.2, lead=0.045, sparkle=0.006, facet_tilt=0.45,
@@ -413,7 +428,7 @@ def setup(kit):
         'gw_root_amber': gem('gw_root_amber', PANEL['amber'], 0.7), 'gw_root_violet': gem('gw_root_violet', PANEL['violet'], 0.7),
         'gw_root_green': gem('gw_root_green', PANEL['green'], 0.7),
         'gw_drive': gem('gw_drive', (0.62, 0.42, 1.0), 0.45),
-        'gw_drive_cut': gem('gw_drive_cut', (0.78, 0.62, 1.0), 0.25, metallic=0.4, cut=True),
+        'gw_drive_cut': gem('gw_drive_cut', (0.78, 0.62, 1.0), 0.25, metallic=0.0, cut=True),   # issue 2409: glass, not metal (was 0.4)
         'gw_drive_core': gem('gw_drive_core', (0.80, 0.62, 1.0), 0.9),   # warming round: dimmer, violet, not white
         # stored light (the data glow #9fffd2): a star torpedo's body, a hangar lens floor (issue 1415)
         'gw_light': gem('gw_light', LIGHT, 1.4),
@@ -517,6 +532,11 @@ def surface_layers(c, zone, tiles):
         h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, 0.3), _m(nt, 'MULTIPLY', rip.outputs['Fac'], RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), RELIEF['pearl_rough']))   # mean unchanged
+        if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
+            eh, emask = etching(nt, c.x, across)
+            h = _m(nt, 'ADD', h, eh)
+            col = _mix(nt, col, L['iris'][3], _m(nt, 'MULTIPLY', emask, ETCH['tint']))
+            rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, ETCH['rough']))
         return col, h, rough, metal
     if zone in ('gw_silver', 'cd5_silver'):
         L = LOOK['silver']
@@ -572,8 +592,37 @@ def surface_layers(c, zone, tiles):
         rough = math_(nt, 'ADD', L['roughness'], math_(nt, 'ADD', math_(nt, 'MULTIPLY', came, RELIEF['lead_rough']),
                                                      math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), RELIEF['glass_rough'])))
         return col, h, rough, metal, emission
-    # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass
-    return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.2
+    # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
+    return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0
+
+
+def etching(nt, x, across):
+    """the prism etching (issue 2409): (height, facet mask 0..1). x is the ship station (length one), across the ribbon's own
+    across coordinate (-1..1), so every band runs round the ribbon it is cut in and its facets follow that ribbon's width.
+    Each band is ETCH['rows'] rows of small triangular prisms, alternate rows staggered by half a facet; a bevelled groove (the
+    band's frame) runs along both edges of the band."""
+    E = ETCH
+    ph = _m(nt, 'FRACT', _m(nt, 'DIVIDE', x, E['pitch']))                  # 0..1 through one pitch
+    inb = _m(nt, 'LESS_THAN', ph, E['band'])                               # inside the etched band
+    bt = _m(nt, 'DIVIDE', ph, E['band'])                                   # 0..1 across the band (inside it)
+    row = _m(nt, 'FLOOR', _m(nt, 'MULTIPLY', bt, E['rows']))
+    rt = _m(nt, 'FRACT', _m(nt, 'MULTIPLY', bt, E['rows']))                # 0..1 inside a row
+    s = _m(nt, 'FRACT', _m(nt, 'ADD', _m(nt, 'MULTIPLY', _m(nt, 'ADD', across, 1.0), E['facets'] * 0.5),
+                         _m(nt, 'MULTIPLY', _m(nt, 'MODULO', row, 2.0), 0.5)))
+    # a triangular prism: the ridge rises from the row's edges to its middle, and its flank tilts with the facet across, so
+    # each prism has two cut faces that catch the light one at a time (flat facets, never noise)
+    ridge = _m(nt, 'SUBTRACT', 1.0, _m(nt, 'ABSOLUTE', _m(nt, 'SUBTRACT', _m(nt, 'MULTIPLY', rt, 2.0), 1.0)))
+    tilt = _m(nt, 'SUBTRACT', 1.0, _m(nt, 'ABSOLUTE', _m(nt, 'SUBTRACT', _m(nt, 'MULTIPLY', s, 2.0), 1.0)))
+    facet = _m(nt, 'MINIMUM', ridge, tilt)
+    # the frame: a bevelled groove just outside each band edge (V-shaped, E['frame'] of the band wide)
+    fw = E['frame'] * E['band']
+    d0 = _m(nt, 'ABSOLUTE', _m(nt, 'SUBTRACT', ph, -fw * 0.5))
+    d1 = _m(nt, 'ABSOLUTE', _m(nt, 'SUBTRACT', ph, E['band'] + fw * 0.5))
+    d2 = _m(nt, 'ABSOLUTE', _m(nt, 'SUBTRACT', ph, 1.0 - fw * 0.5))
+    dmin = _m(nt, 'MINIMUM', _m(nt, 'MINIMUM', d0, d1), d2)
+    groove = _m(nt, 'MAXIMUM', _m(nt, 'SUBTRACT', 1.0, _m(nt, 'DIVIDE', dmin, fw * 0.5)), 0.0)
+    h = _m(nt, 'SUBTRACT', _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', facet, inb), E['depth']), _m(nt, 'MULTIPLY', groove, E['groove']))
+    return h, _m(nt, 'MULTIPLY', inb, _m(nt, 'SUBTRACT', 1.0, facet))
 
 
 def trim_sheet():
