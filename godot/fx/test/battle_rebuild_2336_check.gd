@@ -23,6 +23,19 @@ class HeldCut extends DEATH.CutAbort:
 		return super.cancelled()
 
 
+class HeldLods extends DEATH.CutWork:
+	var entered := Semaphore.new()
+	var resume := Semaphore.new()
+	var held := false
+
+	func lods_skipped() -> bool:
+		if not held:
+			held = true
+			entered.post()
+			resume.wait()
+		return super.lods_skipped()
+
+
 var failures := 0
 
 
@@ -91,6 +104,7 @@ func _run() -> void:
 			"cycle %d reaps the aborted cut without publishing a mesh" % i)
 		print("battle_rebuild_2336_check: rebuilt %d/4, pending=%d" % [i + 1, FX.retired_count()])
 	await _finish_cut(battle)
+	await _split_with_lods_held(battle)
 	battle.queue_free()
 	await process_frame
 	_check(await _reap(), "the last battle also reaps its remaining jobs before quit")
@@ -110,18 +124,7 @@ func _reap() -> bool:
 func _finish_cut(battle: Node3D) -> void:
 	var effects: FX = battle.gfx
 	var ship := _ship(battle, effects)
-	var plane := PlaneMesh.new()
-	plane.subdivide_width = 24
-	plane.subdivide_depth = 24
-	var arrays := plane.get_mesh_arrays()
-	var cut := DEATH.CutWork.new()
-	cut.inputs = {"seeds": PackedVector3Array([Vector3.ZERO]), "faction": "corsair", "sites": false, "surfs": [
-		{"arrays": arrays, "xf": Transform3D.IDENTITY, "mat": StandardMaterial3D.new()},
-		{"arrays": arrays, "xf": Transform3D(Basis.IDENTITY, Vector3.UP), "mat": StandardMaterial3D.new()}]}
-	cut.task = effects.submit_death_cut(DEATH._run_cut.bind(cut, effects.cut_abort, false))
-	ship.set_meta("cut_task", cut.task)
-	ship.set_meta("cut_work", cut)
-	ship.set_meta("cut_job", {})
+	_start_dense_cut(effects, ship, DEATH.CutWork.new())
 	var deadline := Time.get_ticks_msec() + WAIT_MS
 	while not DEATH.finish_precompute(effects, ship) and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -146,3 +149,43 @@ func _finish_cut(battle: Node3D) -> void:
 			var data := RenderingServer.mesh_get_surface(partial.get_rid(), si)
 			var uploaded: Array = data.get("lods", [])
 			_check(uploaded.size() == levels[0][si].size(), "surface %d receives all worker LODs" % si)
+
+
+func _start_dense_cut(effects: FX, ship: SHIP, cut: DEATH.CutWork) -> void:
+	var plane := PlaneMesh.new()
+	plane.subdivide_width = 24
+	plane.subdivide_depth = 24
+	var arrays := plane.get_mesh_arrays()
+	cut.inputs = {"seeds": PackedVector3Array([Vector3.ZERO]), "faction": "corsair", "sites": false, "surfs": [
+		{"arrays": arrays, "xf": Transform3D.IDENTITY, "mat": StandardMaterial3D.new()},
+		{"arrays": arrays, "xf": Transform3D(Basis.IDENTITY, Vector3.UP), "mat": StandardMaterial3D.new()}]}
+	cut.task = effects.submit_death_cut(DEATH._run_cut.bind(cut, effects.cut_abort, false))
+	ship.set_meta("cut_task", cut.task)
+	ship.set_meta("cut_work", cut)
+	ship.set_meta("cut_job", cut.inputs.duplicate())
+
+
+func _split_with_lods_held(battle: Node3D) -> void:
+	var effects: FX = battle.gfx
+	var ship := _ship(battle, effects)
+	var cut := HeldLods.new()
+	_start_dense_cut(effects, ship, cut)
+	var deadline := Time.get_ticks_msec() + WAIT_MS
+	var entered := cut.entered.try_wait()
+	while not entered and Time.get_ticks_msec() < deadline:
+		await process_frame
+		entered = cut.entered.try_wait()
+	_check(entered and DEATH.cut_wait_stage(ship) == "LOD", "the speculative cut is held in LOD prep")
+	effects.defer_initial_cuts = false
+	effects.death(ship.id, "blast")
+	_check(not ship.has_meta("cut_task") and not WorkerThreadPool.is_task_completed(cut.task),
+		"a dying hull collects the base cut without joining held LOD prep")
+	# Drop the queued install to exercise split recovery without changing the piece budget.
+	effects._piece_builds.clear()
+	DEATH._break_up_when_ready(effects, ship, "blast", Color.WHITE, effects.now + 1.0)
+	_check(DEATH.cut_wait_stage(ship).begins_with("upload slice"), "the wait reports a missing upload")
+	for i in 3:
+		effects.step(1.0 / 60.0)
+	_check(ship.has_meta("death_hidden") and not WorkerThreadPool.is_task_completed(cut.task),
+		"the split reschedules its upload and finishes while LOD prep is still held")
+	cut.resume.post()

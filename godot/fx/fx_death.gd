@@ -1671,6 +1671,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
+	# sp/sn are the registered ship's finished sample arrays. The cut never joins hull analysis.
 	var cut: CutWork
 	var matches: Array = []
 	if shared_cuts != null:
@@ -1699,19 +1700,22 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	s.set_meta("cut_job", job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)
-	if not under_cover:
+	if s.dead:
+		_poll_dying_cut(fx, s, job)
+	elif not under_cover:
 		fx.later(fx.now + 0.5, func l_prebuild() -> void: _prebuild(fx, s))
 
 
 static func _prepare_death_cut(fx, s, cause: String) -> void:
 	var job: Dictionary = s.get_meta("cut_job", {})
 	if s.cut_matches_damage(job):
-		if not job.get("built", false):
+		if not job.get("built", false) and not job.get("death_priority", false):
 			# An arrival or refresh may already be cutting or uploading when the ship dies.
 			job["death_priority"] = true
 			if s.has_meta("cut_work"):
 				var cut: CutWork = s.get_meta("cut_work")
 				cut.skip_lods()
+				_poll_dying_cut(fx, s, job)
 			else:
 				fx.prioritize_death_pieces(s, job)
 		return
@@ -1730,25 +1734,52 @@ static func damage_settled(fx, s) -> void:
 class CutWork extends RefCounted:
 	var task := -1
 	var inputs: Dictionary
-	# Read the worker's results only after joining the task.
+	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
+	# Optional LOD results are only read after joining the task.
 	var pieces: Array
 	var lods: Array
 	var cut_usec := 0
 	var hulls_usec := 0
 	var mesh_usec := 0
-	var _lod_lock := Mutex.new()
+	var _progress_lock := Mutex.new()
+	var _stage := "cut queued"
+	var _base_ready := false
 	var _skip_lods := false
 
 	func skip_lods() -> void:
-		_lod_lock.lock()
+		_progress_lock.lock()
 		_skip_lods = true
-		_lod_lock.unlock()
+		_progress_lock.unlock()
 
 	func lods_skipped() -> bool:
-		_lod_lock.lock()
+		_progress_lock.lock()
 		var skipped := _skip_lods
-		_lod_lock.unlock()
+		_progress_lock.unlock()
 		return skipped
+
+	func set_stage(value: String) -> void:
+		_progress_lock.lock()
+		_stage = value
+		_progress_lock.unlock()
+
+	func stage() -> String:
+		_progress_lock.lock()
+		var value := _stage
+		_progress_lock.unlock()
+		return value
+
+	func publish_base(value: Array) -> void:
+		_progress_lock.lock()
+		pieces = value
+		_base_ready = true
+		_stage = "LOD"
+		_progress_lock.unlock()
+
+	func base_ready() -> bool:
+		_progress_lock.lock()
+		var ready := _base_ready
+		_progress_lock.unlock()
+		return ready
 
 
 class CutAbort extends RefCounted:
@@ -1770,11 +1801,13 @@ class CutAbort extends RefCounted:
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	var job := work.inputs
 	var tc := Time.get_ticks_usec()
-	var pieces := _cut(job, abort, share_lanes)
+	work.set_stage("cut")
+	var pieces := _cut(job, abort, share_lanes, work)
 	if abort.cancelled():
 		return
 	work.cut_usec = Time.get_ticks_usec() - tc
 	var th := Time.get_ticks_usec()
+	work.set_stage("piece hulls and sites")
 	_piece_hulls(pieces, abort)
 	if abort.cancelled():
 		return
@@ -1785,8 +1818,9 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if abort.cancelled():
 				return
 			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, job["plan"], i)
-	# Issue 2336: workers only prepare index arrays. Mesh uploads stay off the
-	# worker. For a dying ship, skip remaining LOD work and keep any levels already made.
+	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
+	# From here on the worker only reads pieces and never touches the renderer.
+	work.publish_base(pieces)
 	var tm := Time.get_ticks_usec()
 	var lods: Array = []
 	for pc in pieces:
@@ -1804,28 +1838,41 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		return
 	work.mesh_usec = Time.get_ticks_usec() - tm
 	work.lods = lods
-	work.pieces = pieces
+	work.set_stage("cut ready")
 
 
 # When the cut is done, upload the pieces' meshes while the battle is quiet, so the break-up itself only shows them
 # (the first break-up cost a 35 ms frame when it built them on the spot).
 static func _prebuild(fx, s) -> void:
+	if s.dead:
+		return   # the priority poll takes over from the half-second speculative timer
 	if not finish_precompute(fx, s):
 		fx.later(fx.now + 0.5, func l_prebuild() -> void: _prebuild(fx, s))
 	else:
 		s._cut_refresh(fx)
 
 
+static func _poll_dying_cut(fx, s, job: Dictionary) -> void:
+	if s.gone or not is_same(s.get_meta("cut_job", {}), job) or finish_precompute(fx, s):
+		return
+	fx.later(fx.now + 0.000001, _poll_dying_cut.bind(fx, s, job))
+
+
 static func finish_precompute(fx, s) -> bool:
 	if not s.has_meta("cut_task") or s.has_meta("death_hidden"):
 		return true
 	var tid: int = s.get_meta("cut_task")
-	if not fx.finish_death_cut(tid):
-		return false
-	s.remove_meta("cut_task")
 	var job: Dictionary = s.get_meta("cut_job", {})
-	if s.has_meta("cut_work"):
-		var cut: CutWork = s.get_meta("cut_work")
+	var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
+	var worker_done: bool = fx.finish_death_cut(tid)
+	if not worker_done:
+		if not job.get("death_priority", false) or cut == null or not cut.base_ready():
+			return false
+		# Reap the optional tail separately. No join is needed to queue the base upload.
+		cut.skip_lods()
+		fx.collect_death_cut(tid)
+	s.remove_meta("cut_task")
+	if cut != null:
 		s.remove_meta("cut_work")
 		# Each wreck's materials, shapes and motion are set independently. The cut arrays stay shared.
 		var pieces: Array = []
@@ -1834,8 +1881,9 @@ static func finish_precompute(fx, s) -> bool:
 		job["out"] = pieces
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
-		job["mesh_usec"] = cut.mesh_usec
-		job["lods"] = cut.lods  # immutable index arrays can also be shared by ships with identical cuts
+		if worker_done:
+			job["mesh_usec"] = cut.mesh_usec
+			job["lods"] = cut.lods  # immutable index arrays can also be shared by ships with identical cuts
 	if not job.has("meshes"):
 		job["meshes"] = []
 		fx.queue_death_pieces(s, job)
@@ -2262,7 +2310,7 @@ static func _run_cut_group(work: Callable, count: int, lanes: int, label: String
 	_lane_budget_lock.unlock()
 
 
-static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false) -> Array:
+static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, progress: CutWork = null) -> Array:
 	if abort != null and abort.cancelled(): return []
 	var seeds: PackedVector3Array = job["seeds"]
 	var plan: Dictionary = job.get("plan", {})
@@ -2303,6 +2351,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false) 
 				pc["pts"] = pts
 	# each piece seals its own boundary loops (no shared state), so the pieces seal side by side too
 	if abort != null and abort.cancelled(): return []
+	if progress != null:
+		progress.set_stage("seal")
 	# Read-only fit reference, including the plating taken away by the cut. A piece on its own can have
 	# gaps on both sides of a narrow shelf, so its shell alone cannot tell an inside point from an outside one.
 	var envelope := _section_envelope(pieces, abort) if bool(job.get("authored", false)) else null
@@ -3451,6 +3501,20 @@ static func _update_dying(fx, s) -> void:
 # first 12 s). A capital's death is 2.67 s, so a late cut adds at most about 2.3 s. Checked in fx/test/cold_kill_check.gd.
 static var cold_cut_wall := 5.0   # a tuning value; fx/test/kill_slowmo_check.gd lowers it to test the pop
 
+static func cut_wait_stage(s) -> String:
+	if s.damage_pending():
+		return "damage rebuild"
+	if s.has_meta("cut_task"):
+		var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
+		return cut.stage() if cut != null else "cut task"
+	var job: Dictionary = s.get_meta("cut_job", {})
+	var pieces: Variant = job.get("out")
+	if pieces is Array:
+		return "upload slice pieces=%d/%d next_surface=%d" % [
+			(job.get("meshes", []) as Array).size(), pieces.size(), int(job.get("upload_surface", 0))]
+	return "no cut result"
+
+
 static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	if not is_instance_valid(s.root) or fx.ships.get(s.id) != s:
@@ -3474,12 +3538,17 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	if not job.is_empty() or s.damage_pending():
 		var waited := float(Time.get_ticks_usec() - int(s.get_meta("death_wall_usec", Time.get_ticks_usec()))) / 1e6
 		if fx.now < deadline or waited < cold_cut_wall:
+			if worker_done and s.cut_matches_damage(job):
+				job["death_priority"] = true
+				fx.prioritize_death_pieces(s, job)
 			if fx.now >= deadline and not s.has_meta("death_cut_wait"):
 				s.set_meta("death_cut_wait", fx.now)
+				s.set_meta("death_cut_wait_stage", cut_wait_stage(s))
 				fx.notes.append("cut wait %s" % str(s.id))
 			var step := 0.000001 if worker_done else 0.05
 			fx.later(minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step, func l_break_up() -> void: _break_up_when_ready(fx, s, cause, tint, deadline))
 			return
+	s.set_meta("death_cut_fallback_stage", cut_wait_stage(s))
 	fx.discard_ship_cut(s)
 	fx.pend("split:collect_cut", t0)
 	_break_up(fx, s, cause, tint, prev if prev_ready else {})

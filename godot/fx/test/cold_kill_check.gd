@@ -148,8 +148,12 @@ func _run() -> void:
 	var outcome := "unresolved" if not s.has_meta("death_hidden") else ("fractured" if pieces > 0 else "fallback (no pieces)")
 	print("COLD_KILL kill cut_ready_at_kill=%s kill_frame_ms=%.1f worst_later_frame_ms=%.1f hidden_after=%.2fs held_past_split=%s outcome=%s pieces=%d" % [
 		str(ready_at_kill), kill_ms, worst, hidden_after, str(held_past_split), outcome, pieces])
-	check(outcome == "fractured", "the cold kill broke into pieces (%s)" % outcome)
-	check(not held_past_split, "the cold kill did not hold past the split deadline (hidden_after=%.2fs)" % hidden_after)
+	var wait_note := ""
+	if outcome != "fractured" or held_past_split:
+		var last: String = s.get_meta("death_cut_fallback_stage", DEATH.cut_wait_stage(s) if outcome != "fractured" else "ready")
+		wait_note = ", split_wait=%s final_stage=%s" % [s.get_meta("death_cut_wait_stage", "none"), last]
+	check(outcome == "fractured", "the cold kill broke into pieces (%s%s)" % [outcome, wait_note])
+	check(not held_past_split, "the cold kill did not hold past the split deadline (hidden_after=%.2fs%s)" % [hidden_after, wait_note])
 	fx.release()
 	ship.visible = false
 	# 3. a stuck cut (a worker that never ends): the hull holds no longer than DEATH.cold_cut_wall of real time, then pops,

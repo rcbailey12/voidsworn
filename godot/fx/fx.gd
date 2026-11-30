@@ -1776,11 +1776,15 @@ func queue_death_pieces(ship: SHIP, job: Dictionary) -> void:
 
 
 func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
-	for i in range(1, _piece_builds.size()):
+	for i in _piece_builds.size():
 		var entry: Array = _piece_builds[i]
 		if entry[0] == ship and is_same(entry[1], job):
-			_piece_builds.push_front(_piece_builds.pop_at(i))
+			if i > 0:
+				_piece_builds.push_front(_piece_builds.pop_at(i))
 			return
+	# A death with base geometry needs an actual queue entry, not just a priority flag.
+	if job.get("out") != null and job.has("meshes") and not job.get("built", false):
+		queue_death_pieces(ship, job)
 
 
 func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3Array, bob: Vector3) -> void:
