@@ -38,7 +38,7 @@ taken once at the new sizes. Weight table order: 2465 run 2 lands godot/fx/weapo
 | 2466 | Log errors and the first battle hitch | uses the layer shader warm-up of layered effects step 0b and parked 1542; no third warm-up |
 | 2458 / PR 2482 | Tests and PC jobs out of the player's user folder | part of the 2340 runner lane (same PC harness) |
 | 2459 / PR 2462 | RC6: one station or hulk per hole | keep; its new debris_scatter moves to the 1362 loose kit pieces when they land (see section 2) |
-| 2460 / PR 2467 | RC7: STRUT and DRESS fit checks, sweep of all 41 build sheets | widened and done at d813abe5, including the E11 stern feathers and the kit thruster roll (29 recipes to rebake); next: a penetration test with designed contacts allowed; E11 gets a close view after the rebake |
+| 2460 / PR 2467 | RC7: STRUT and DRESS fit checks, sweep of all 41 build sheets | widened at d813abe5 but NOT done: review reproduced E11 same-row feather intersections, wrong thruster roll on Chorus and H10, and two ways a detached part passes DRESS (Astra comment 7290907421, Neon, Artoo). Next head fixes those, adds a penetration test (designed contacts allowed) and targeted regression checks; its 28 dependent rebakes wait for that head |
 
 ## 1. Effects: contrib/opus/plans/layered_effects_plan.md (track 1 of PROGRAM.md)
 
@@ -76,7 +76,7 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   hull's touch graph), run by build.py on every sheet, swept over all 41 build sheets, before any Wave 1 or 2 rebake so every
   rebake is checked. Still to add in the same check: a penetration test (no piece passes through another; designed contacts
   allowed). The Eclipse back panels Ryan saw are the Tomb-ark D22_23 (E11) stern feathers, and the diagonal pieces are kit
-  thrusters rolled 45 degrees; PR 2467 repairs both, verified in a close view after the rebake.
+  thrusters rolled 45 degrees; PR 2467's fixes for both still have open defects, so the rebakes wait for its corrected head.
 - **Wave 1, paint stacks:** 2408 (Eclipse, Directorate: taken), 2409 (Glasswrights, Hullbreakers). Sub-jobs: 2440
   (Glasswright shell smoothing, belongs to 2409's Glasswright stack; 2409 does not edit it at the same time) and 2431 /
   PR 2432 (Corsair slits, belongs to 2409's Hullbreaker stack). Chorus pilot B is next on the PC.
@@ -87,7 +87,7 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   radiator by S8, S9, S9O, S10 and S11.
   They are Sunward detail agents 1 (guns) and 7 (fittings) after Ryan sees PR 2446; never a one-hull fix. Sunward metal
   (b1-5) is the old paint still on every Sunward hull but V16_37; it closes with the Sunward Wave 1 and 4 rebakes.
-  Playtest C5 (Eclipse stern) is repaired in PR 2467; a close view after its rebake confirms it.
+  Playtest C5 (Eclipse stern) stays open under RC7 until PR 2467's corrected head passes its regression checks.
 - **New hulls on the V2 stacks:** 2483 (Sunward Bastion V17_37 and Hearth V18_51: concepts, then builds on the fixed
   Sunward kit, R328), 1412 / PR 1725 (Picket H7, Cordon H8; Vanguard paint from 2094 is its successor),
   1291 (Chorus rebuild), 1423 (Eclipse battleship, blocked), 1943 (strike craft and torpedo bodies, blocked), 1988

@@ -173,8 +173,10 @@ Cause (checked):
   carries three rows of twelve swept feather blades (`deathless_E11.py:193` to `:223`; `range(12)` at `:198`, the comment
   still says eight), all K.mass dressing. PR 2467 round 2 measured 64 blade-on-blade crossings and about 110 hull plates
   poking through the blades (the merged back), and found the "diagonal pieces" are kit thrusters rolled 45 degrees on slanted
-  faces (`kit.py` roll from `n.orthogonal()`, every faction). It repairs both: blades shingle with hull-plate keep-outs (0
-  plates through blades after), thrusters align along the ship; 29 recipes go on one rebake list.
+  faces (`kit.py` roll from `n.orthogonal()`, every faction). It tries to repair both (blades shingle with hull-plate
+  keep-outs, thrusters align along the ship), but review of d813abe5 (Astra, PR 2467 comment 7290907421; Neon; Artoo
+  7292507547) reproduced blockers still open: same-row feather intersections on E11, the wrong thruster roll on the Chorus
+  hulls and H10, and two ways a detached part still passes DRESS. The sweep's DRESS 0 is therefore not proof yet.
 - Sunward tubes and radiator are shared kit parts: `tools/blender/kits/voidsworn/parts.py:385` torpedo_tube (and `:427`
   cowl, `:472` pair), used today only by S11 Harrow; `:814` radiator used by S8, S9, S9O, S10, S11. One kit fix reaches every
   Sunward hull that uses them at its rebake, and the Bastion and Hearth rebuilds (2483) take the fixed parts.
@@ -183,13 +185,15 @@ Cause (checked):
 Reach: every faction's sheets (all 44 recipes in `tools/recipe/ships/`, 41 build sheets), the station kit, the backlog
 hulls (1412 Picket and Cordon, 1291 Chorus, 1423 Eclipse battleship, 1943 craft and torpedo bodies), Bastion V17_37 and
 Hearth V18_51 (new builds in 2483).
-Fix place: the fit check, once: DRESS (PR 2467 round 2) run by `build.py` on every sheet. Its remaining job is a
-penetration test: no piece passes through another, with designed contacts (resting blades, housed parts) allowed. The E11
-and thruster repairs are verified in a close view after the rebake, not re-fixed. The Sunward
+Fix place: the fit check, once: DRESS (PR 2467) run by `build.py` on every sheet, closing both detached-part holes, plus a
+penetration test (no piece passes through another; designed contacts such as resting blades and housed parts allowed).
+The E11 stern and the thruster roll are fixed in the kit and sheet, each with a targeted regression check (E11 same-row
+blades, thruster roll on a slanted face for every faction including Chorus and H10). The 28 dependent rebakes wait for a
+corrected PR 2467 head with those checks green; a close view afterwards is not the gate. The Sunward
 tube, cowl and radiator fixes go in the Sunward kit (detail agents 1 and 7 of ship_exteriors_plan section 13, after Ryan
 sees PR 2446). Paint mixing is closed by Wave 1 and 4 rebakes.
-Owner: PR 2467 (STRUT, DRESS, the sweep, the E11 stern and the thruster roll done; the penetration test is its next round
-or a follow-up); C4 joins exteriors Wave 2; C5 is a close-view check of E11 after the rebake.
+Owner: PR 2467, still at d813abe5 with the blockers above open (STRUT and the sweep done; E11 stern, thruster roll, the two
+DRESS holes and the penetration test to fix); C4 joins exteriors Wave 2; C5 stays open under RC7 until the corrected head.
 
 ### RC8. Effects are drawn by shader math, not authored assets (the Chorus are the worst case)
 Notes: b2-5 (damage not fleshy), b2-9 (hits and deaths are green balls); Ryan 19:49 UTC: "it's not just the color ... it's
@@ -473,7 +477,7 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
 | b2-9 | Chorus deaths and hits green balls | RC8 (BIO_GLOB 15, a shader disc) | B7, effects steps 4 to 6 |
 | b2-10 | big ships crowd | RC5 | 2471 / PR 2481 |
 | b2-11 | ghost is a blob | RC9 | 2464 / PR 2473 |
-| b2-12 | Eclipse back paneling, diagonal pieces | RC7 (E11 stern feathers through hull plates; kit thruster roll) | PR 2467 (repaired), close view after rebake |
+| b2-12 | Eclipse back paneling, diagonal pieces | RC7 (E11 stern feathers through hull plates; kit thruster roll) | PR 2467 corrected head (blockers open at d813abe5) |
 | b2-13 | Sunward torpedo tubes comical | RC7 (shared kit tube, S11 only today) | exteriors Wave 2 (2437), 2483 |
 
 ## 3. Order
@@ -490,17 +494,19 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
 6. **Terrain pieces:** RC6, 1362's loose scatter pulled forward before Wave 5 so wreck fields, hole scatter and kill hulks
    share one set; joint-matched death pieces stay agent 6; the one neutral station (2486) after Ryan sees PR 2446.
 7. **Ship build checks:** PR 2467 (STRUT, DRESS, sweep) before the exteriors waves rebake anything, so every rebake is
-   checked; the penetration test (designed contacts allowed) next; C4 (Sunward kit tube, cowl, radiator) joins Wave 2
-   detail agents and C5 is a close view of the repaired E11 stern after the rebake; Bastion and Hearth (2483) build on the fixed kit.
+   checked: a corrected PR 2467 head (E11 same-row blades, thruster roll on Chorus and H10, both DRESS holes closed, a
+   penetration test, targeted regression checks) gates its 28 rebakes; C4 (Sunward kit tube, cowl, radiator) joins Wave 2
+   detail agents; Bastion and Hearth (2483) build on the fixed kit.
 8. **Authored effects (RC8):** Chorus first through B7 options, then every faction's code-made effects move to baked sims
    and Blender pieces inside layered effects steps 4 to 6, sized from the weight table, with a check that fails a code-only
    shipped effect. No layer switches on for the player before its atlas exists (PR 2461 held on this).
 
 ## 4. Where the current plan or an open PR is a local patch or wrong
 
-- Plan doc C5 says Eclipse back panels join the A4 strut fix. The Archive-ship is D22_23 (E11), which has no struts; PR
-  2467 round 2 repaired its stern feathers and the kit thruster roll directly. What is left is a close-view check after the
-  rebake and a penetration test in the fit check.
+- Plan doc C5 says Eclipse back panels join the A4 strut fix. The Archive-ship is D22_23 (E11), which has no struts. PR 2467
+  round 2 attempts the stern feathers and the kit thruster roll, but review reproduced open defects (same-row feather
+  intersections, wrong roll on Chorus and H10, two detached-part passes). Its rebakes wait for a corrected head with
+  targeted regression checks.
 - PR 2462 adds a third debris scatter (`debris_scatter` in blocker_visuals.gd) beside world debris (rocks in
   world_living.gd) and the wreck kit. Its "one piece plus scatter" is the same look Ryan called out in b2-8. Keep its
   one-piece fix; the scatter must move to the loose kit pieces when they land. The seeded debris hexes (`rules.gd:939` to
