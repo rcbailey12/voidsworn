@@ -1,6 +1,7 @@
 # Playtest Nov 30: every note traced to its source and reach (issue 2469)
 
-Read only. Pinned to main 0fdc4abc (Nov 30 2026, 19:40 UTC); fix round 1 (20:45 UTC) re-checked against main 910511a0 and
+Read only. Pinned to main 0fdc4abc (Nov 30 2026, 19:40 UTC); round 2 (22:15 UTC) folds in the Astra review (PR 2497),
+the Muse review (PR 2500), Artoo's notes and R494 to R499 on main. Fix round 1 (20:45 UTC) re-checked against main 910511a0 and
 the open branches PR 2461 at 641f190f (2436), PR 2462 at d2e5989f, PR 2467 at d813abe5, PR 2470 at a7370682, PR 2473 at
 3eb4c8ff (2464) and PR 2481 at 4e6ccfc7 (2471), with every Astra and Neon finding verified in code (R494 folded in).
 Reviews from here are Astra plus Muse; Neon is going dark (LOOP ddf8d3bf). Written for R490 (RULEBOOK 2.10): no local
@@ -27,8 +28,9 @@ Cause (checked):
   Every plate draws a leader line back to its ship (`:169` to `:170`), railed or not; the rail makes those lines long. With
   10 or more ships most plates rail, which is the left column of plates and the long lines in shots ryan_01 to ryan_03. The
   rail exists to meet RULEBOOK 9.4 "no overlaps at any fleet size", so the rule produced the clutter.
-- Plates are also hover and click targets (`hovered_ship`, `:48`), so railed plates and leader lines sit over the ships you
-  want to click.
+- Plates take no input (`MOUSE_FILTER_IGNORE`, `ship_plate_layer.gd:17`); a click resolves through `_unit_at` (`battle.gd:6557`).
+  So railed plates and leader lines hide the ships you want to click rather than steal the click (input interception is not
+  proven; the battle job tests a click through a crowded rail).
 - Always-on blocks on top: terrain key, log, captain perk card, the edge guides ("2 >" arrows, `battle.gd:8696`
   `set_edge_guides`), the KEEL hint line (`battle.gd:8073`, `:8079`), the fleet strip.
 - Move hexes: colour roles in `render/line_style.gd:31` to `:37` ("move_fill" 0.10, 0.45, 1.0 at 0.36). Tuned for Forward+
@@ -40,8 +42,12 @@ line roles cover every overlay (targets, threat, ram, blast, terrain edges), so 
 just move hexes. The drop-line (RC9) and the ghost colours live outside line_style.gd.
 Fix place: one battle overlay law in `ship_plate_layer.gd` plus `_ship_plates`: full plate only for selected, hovered,
 targeted and aimed ships (Ryan's B1 pick); a small marker for the rest; no rail and no leader lines; RULEBOOK 9.4 reworded to
-"no overlaps among the plates shown". One carve-out: the kill cam's own plate (`battle.gd:8728` to `:8732`) stays. Line roles get one contrast check in `line_style.gd` against the brightest and
-darkest board of each sky region and both renderers (Ryan's B2 pick sets the move colour). Fold the edge guides, the terrain
+"no overlaps among the plates shown". The small marker still carries a minimum status signal (team colour plus a hull and
+shield pip or damaged state), so a 12-ship fight needs no hovering to spot a hurt ship. One carve-out: the kill cam keeps the
+attacker and victim plates (`battle.gd:8728` to `:8732`). The rail expectation in `ship_state_plates_check.gd:206` changes
+with it. Line roles get one contrast check in `line_style.gd` against the brightest and
+darkest board of each sky region and both renderers (Ryan's B2 pick sets the move colour), covering the ghost and
+drop-line roles PR 2473 adds, and re-run once after the RC3 sky lands. Fold the edge guides, the terrain
 key and the hint line into the RC2 text audit.
 Owner: B1 and B2 build jobs (not filed yet). Replaces nothing open.
 
@@ -51,15 +57,18 @@ lines), b2_03 and b2_16 (5 lines with key help on every hover).
 Intent: "you don't know how or where to start or what to read". One look should tell you the decision; detail on request.
 Cause (checked): RULEBOOK 9.3 "Say less" exists but nothing measures it. Strings are written inline: the move tooltip
 (`battle.gd:7234`, repeats "Q/E change the facing ... Click to plan" on every hover), the hint line (`:8073`), terrain words
-in rules data (RC10), the shipyard's hulls-for-sale list prints full specs for every hull (`ui/campaign/shipyard.gd`, shots
-b2_06 and b2_07), the campaign panel (`ui/campaign/campaign_ui.gd`, 2,772 lines). `ui/theme/orders_kit.gd` owns layout and
+in rules data (RC10), the shipyard's hulls-for-sale list (`ui/campaign/shipyard.gd`, shots b2_06 and b2_07; full specs sit in a drawer that
+starts closed, `campaign_ui.gd:1818`, so the summary, the open drawer and the tooltip are audited separately), the campaign panel (`ui/campaign/campaign_ui.gd`, 2,772 lines). `ui/theme/orders_kit.gd` owns layout and
 fonts but has no text roles or budgets.
 Reach: every screen: battle HUD and tooltips, map panel, sector intro and story beats, shipyard, prize and debrief,
 Progression, Lineage, Help, Career. New backlog screens inherit the habit (admiral portraits, boss intros 1885, build variety
 1453 perks text, key rebinding and rules reference 1454).
 Fix place: Ryan's B3 pick (one audit of every screen with mockups first, RULEBOOK 9.10), and the audit's output lands as
 text roles with word caps in `orders_kit.gd` plus one headless check that walks the ui_shots screens and fails any block over
-its cap. Repeated help (key hints) moves to a first-time tip or the Help page.
+its cap, including campaign, Career, Help and modal states (`ui/battle/ui_shots.gd:143`). Dynamic strings (combat log
+lines, stacked status tooltips, combined perk text) are capped by the same helper at runtime, which logs any overflow in
+debug builds. The roles are set at the mockup stage so the battle job uses the same caps. Repeated help (key hints) moves
+to a first-time tip or the Help page.
 Owner: B3 audit job (not filed yet). It also takes the plates' text (RC1) and the shipyard text.
 
 ### RC3. The sky is a uniform star speckle on black; it is not composed like cinematic space
@@ -68,9 +77,11 @@ doesn't look cinematic".
 Intent: the backdrop reads as deep, lit space: soft light everywhere, depth, a few hero features, not black with dots.
 Cause (checked): batch 1 ran in the safe renderer (no sky bake, glow, grade or planet bakes: `world/world.gd:198`, `:483`,
 `:507`), fixed by PR 2457. In full graphics the shared sky shader (`world/world_sky.gd`, SKY) draws three star layers at
-fixed density and similar brightness per pixel (`:457` star_layer, `:497`), on a bake whose nebula covers only 30 to 72
-percent of the sky (REGION table `:32` to `:37`, "deep" 0.22 brightness, 0.3 cover). Where the bake is empty the frame is
-black plus speckle. There is no faint diffuse layer (unresolved starlight, lit dust) and no brightness range among stars.
+fixed density (`:457` star_layer, `:497`) over a galaxy band and far galaxies (`:322`), on a bake whose nebula covers only
+30 to 72 percent of the sky (REGION table `:32` to `:37`, "deep" 0.22 brightness, 0.3 cover). Each star layer already has
+a brightness range (`:470`, `gain * (0.15 + 2.6 * m)`), so the cause is composition, not missing range: where the bake is
+empty the frame is black plus even speckle, with no faint diffuse layer (unresolved starlight, lit dust) to give depth.
+B5 compares the bake, the star layers and the map's star shell separately before changing any.
 The campaign map uses the same sky (`ui/campaign/map3d_shaders.gd:6` map_sky, applied at `map3d_system.gd:69`), so it has
 the same look (ryan_08, b2_02). But map_sky edits the battle shader's source with three string `.replace()` calls
 (`map3d_shaders.gd:7` to `:19`), so any change to world_sky.gd's text silently breaks the map. The map also draws its own
@@ -83,8 +94,9 @@ Fix place: the one sky shader and its bake in `world/world_sky.gd` and `world/wo
 Board's 19:35 offer). The map's differences become uniforms on that shader (map star void, saturation, heat), so map_sky's
 string surgery goes. The map's point star shell (`backdrop()`) either becomes the same star layer seen from the map or goes,
 so the map has one star field, not two. Retire the old SKY constant (`map3d_shaders.gd:54`), its entry at
-`map3d_system.gd:124` and the unused `sky()` at `:243` together. Raise the cache cap with the same job (A5, D9).
-Owner: B5 (sky looks, Board pictures pending); 1502 must land in the same shader without a second path.
+`map3d_system.gd:124` and the unused `sky()` at `:243` together. Raise the cache cap with the same job (A5, D9), with an eviction policy (oldest bake out first), before or with RC4, since
+preview skies add bakes; check that eviction leaves no dead planet ViewportTexture (`world/world.gd:507`).
+Owner: B5 (sky looks, in-engine look captures pending); 1502 must land in the same shader without a second path.
 
 ### RC4. Every 3D preview builds its own world and light; only the battle has a sky
 Notes: b1-8, b2-7 (shipyard background), Ryan asked twice.
@@ -108,7 +120,9 @@ Cause (checked): `render/hull_table.gd:29` SHIP_K 1.6 times CLS_LEN (`:31`), app
 `:341`. Against a hex of corner radius 10 (20 across corners): frigate 10.4, cruiser 23.2, battleship 33.6, dreadnought 43.2,
 super-dreadnought 49.6. Altitude bands (`render/altitude_band.gd:9` to `:14`) only lift capitals apart when hulls overlap
 at rest, which hides the overlap from one angle but not the crowding. Stations are drawn at the size of their blocked area.
-Copies of the law bypass HULL_LEN: `scenes/battle/lineup.gd:60`; `render/board.gd:1325` hard-codes 1.6.
+Copies of the law: `scenes/battle/lineup.gd:60` multiplies `HT.CLS_LEN * HT.SHIP_K` inline (it would not follow a curve);
+`render/board.gd:1325` `BEACON_LEN := 12.0` bakes in SHIP_K 1.6; board wrecks use their own `HULK_SCALE := 11.0`
+(`board.gd:26`).
 Reach: everything sized from a ship's L (57 files under fx, render and scenes: hit sizes, death sizes, attach points, plate
 lift, ghost ring `battle.gd:5560`, camera framing, drop-lines), the podium and shipyard framing
 (`flagship_podium.gd:62`), look_bench baselines, every capital in the backlog (Eclipse battleship 1423, Chorus rebuild
@@ -120,11 +134,19 @@ Every other reader of SHIP_K must move with it, or it keeps the old size: `ui/ca
 Fix place: one size law in `hull_table.gd` (Board's option A: a curve so a cruiser fits its hex and a flagship about 1.5
 hexes). The board reads a new drawn length; `length_for` keeps the true class length that the manifest checks compare
 against (`scale_check.gd:111`), so the build sheets do not change. altitude_band keeps capitals apart; a station keeps a
-clear ring (RC6). Because effects scale from L, no effect needs its own change, but the effect baselines must be re-shot.
+clear ring (RC6). Ruled since: R496 (a class ladder inside the curve, each step at least 15 percent bigger, the top tier
+1.45 to 1.6 battleships) and R497 (every top-tier ship takes two hexes in the rules and is drawn exactly two hexes long,
+issue 2501, its own PR on PR 2481, in phase 0; squadrons in 2502 on 2481). Acceptance cases: a neighbouring capital pair, a
+station approach, board wrecks, A17's variant length, tactical positions and facings unchanged.
+Effect size composition (one owner, 2465's weapon_weight.gd): ship-attached effects (deaths, wounds, engines, shields) scale
+from the ship's drawn L; weapon effects scale from the weapon's per-shot weight times the hit tier, not from the firing ship;
+a salvo term sets only the burst envelope (rumble, screen weight), so a 3 x 5 autocannon reads as three light shots, not one
+heavy one. PR 2481 owns L only.
 Owner: issue 2471, now PR 2481 (Ryan picked option A at 19:38 UTC, R491, RULEBOOK 7.10a). At 4e6ccfc7 it does this:
 `HT.drawn`, `drawn_length` and `craft_length` in hull_table.gd, `length_for` kept, every caller above moved (lineup.gd and
 the board.gd beacon included), plus a rest pose that turns or slides a hull inside its own hex. Review checks the caller
-list against this one. Merge order: after PR 2462 and PR 2473, before RC1's battle job and layered effects step 1.
+list against this one. Merge order (R498 table in backlog_path.md): after PR 2470, PR 2473 and PR 2462; then 2502 and 2501;
+before RC1's battle job and layered effects step 1. Battle pictures wait for 2481 on main (top-tier pictures for 2501).
 
 ### RC6. Blocked terrain draws from a tiny piece pool, one piece per hex, padded with rocks
 Notes: b1-2 (repeated station), b2-8 (every wreck is "a few asteroids surrounding one hulk"), b1-4 (station detail), b2-8
@@ -143,14 +165,16 @@ Cause (checked):
   rule 16, issue 1517), which is why it reads flat up close (b1-4). Ryan settled the look at 20:32 UTC (R494): one neutral
   station for the whole game, not one per faction.
 Reach: every graveyard and station map, single-hex hulks from kills and the rocks around them (`rules.gd:4735`,
-`render/board.gd:1160`), set-piece holes, defend missions (`stationAt`), the campaign station, the wreck kit
-(`tools/blender/wreck_kit.py`, flat grey trusses), loose kit shards and the campaign map's scrap pieces, Wave 5 debris
+`render/board.gd:1160`; a fresh kill wreck adds rocks at `board.gd:1535`), set-piece holes, defend missions (`stationAt`),
+the campaign station (`ui/campaign/map3d.gd:419` `props.station`, built separately), the wreck kit (`tools/blender/wreck_kit.py`,
+flat grey trusses, already loaded by `world_living.gd:1903`, with ship debris gathered at `:1975`), the campaign wreck
+scraps (plain `BoxMesh` plates, `map3d_system.gd:400`), Wave 5 debris
 (1362), cohesive damage section 11.5 (debris from the same pieces as deaths).
 Fix place, in two parts:
 - Now: loose wreckage. The seeded debris hexes stay as they are in the rules (play does not change); their rendered pieces
   (the world_living.gd rock count), the kill-hulk rocks, hole scatter and map scraps draw from one set of loose kit wreckage
   pieces cut from the faction kits (1362's loose scatter), with rocks only where the
-  terrain is rock. Several hulks per faction come from the R328 rebuilds.
+  terrain is rock. Blockers and settling never change (ship_exteriors_plan.md line 240). Several hulks per faction come from the R328 rebuilds.
 - Later: joint-matched death debris (pieces that break where a hull's joints are) stays with exteriors detail agent 6,
   after agents 4 and 5, on their shared joint map (`ship_exteriors_plan.md:712` to `:715`). It replaces the loose set on
   deaths only; it is not a reason to hold the loose set.
@@ -188,10 +212,12 @@ Hearth V18_51 (new builds in 2483).
 Fix place: the fit check, once: DRESS (PR 2467) run by `build.py` on every sheet, closing both detached-part holes, plus a
 penetration test (no piece passes through another; designed contacts such as resting blades and housed parts allowed).
 The E11 stern and the thruster roll are fixed in the kit and sheet, each with a targeted regression check (E11 same-row
-blades, thruster roll on a slanted face for every faction including Chorus and H10). The 28 dependent rebakes wait for a
-corrected PR 2467 head with those checks green; a close view afterwards is not the gate. The Sunward
-tube, cowl and radiator fixes go in the Sunward kit (detail agents 1 and 7 of ship_exteriors_plan section 13, after Ryan
-sees PR 2446). Paint mixing is closed by Wave 1 and 4 rebakes.
+blades, thruster roll on a slanted face for every faction including Chorus and H10). STRUT and DRESS run together on every sheet and named variant before any rebake; DRESS allows designed joints and stacked
+steps (E11's 36 blades carry a narrower second plate at the root, `deathless_E11.py:214`). It reports only on untouched
+legacy sheets and fails hard on any sheet being rebaked. Under R498 the rebake list is trimmed to the hulls that stay (21;
+Chorus C10 to C14, H7, H8, H9E, V17, V18 and the Eclipse battleship are replaced soon and are not rebaked); those rebakes
+wait for a corrected PR 2467 head with the checks green; a close view afterwards is not the gate. The Sunward tube, cowl and
+radiator fixes go into PR 2446 (the Sunward per-detail kit, which bases on 2467), not a new job. Paint mixing is closed by Wave 1 and 4 rebakes.
 Owner: PR 2467, still at d813abe5 with the blockers above open (STRUT and the sweep done; E11 stern, thruster roll, the two
 DRESS holes and the penetration test to fix); C4 joins exteriors Wave 2; C5 stays open under RC7 until the corrected head.
 
@@ -202,7 +228,7 @@ it's code-based ... a lot less detail in those via blender generated work."
 Intent: every hit, death, weapon and trail has authored detail and texture (RULEBOOK 6.9, R473: baked sims, high quality,
 never code shapes); the Chorus read as flesh, ichor and tissue.
 Cause (checked):
-- Almost every effect is a camera-facing quad shaded by math. The one sprite shader (`godot/fx/fx_shaders.gd:363` to `:673`,
+- Almost every effect is a camera-facing quad shaded by math. The one sprite shader (`godot/fx/fx_shaders.gd:363` to `:667`,
   SPRITE) draws 38 shipped kinds (registry `godot/fx/fx.gd:27` to `:72`, kept honest by
   `godot/fx/test/fx_kind_registry_check.gd`) from noise and falloff formulas; only kind 16 (Glasswright prism glint) reads a
   texture (`kit_flake`, `fx_shaders.gd:369`, used at about `:609`). Ship-attached glows are code too: the idle motion shader
@@ -214,7 +240,9 @@ Cause (checked):
   organ interior) but no `death` palette, and 18 `faction == "chorus"` branches sit across fx_death.gd (9), fx.gd (4),
   fx_breach.gd (1) and fx_weapons.gd (4).
 - Chorus hit tissue is coloured wrong at the source: `_throw_debris` (`fx_weapons.gd:2394` to `:2400`) colours "drop"
-  debris with the faction response's `tint`, the lime weapon colour, not the crimson-umber organ colour of the wound look.
+  debris with the bio response's own `tint` (lime 0.72, 0.86, 0.27 at `:2256`), not the crimson-umber organ colour of the
+  wound look, and draws kind 15 then returns (`:2403` to `:2405`) before the debris layer can run, so the Chorus never reach
+  the layered path at all.
   Sunward and Glasswright deaths are code-made the same way: the shared flash, fire and ember kinds with a few faction
   branches (Glasswright glass caps at `fx_death.gd:1690`, Sunward hot flecks at `:4695`), so they join the same sweep.
 - The layered effects path is code-made too: none of the six layer shaders (`godot/fx/layers/core.gd`, `debris.gd`,
@@ -255,18 +283,21 @@ and stations); the Chorus paint pilot B and rebuild 1291 (hull wounds are crimso
 strike craft (1943); acid thorns (1877).
 Fix place: one authored source for effects: baked sims (Mantaflow or Blender, as the death and weapon gas atlases already
 are) and Blender meshes for solid pieces, loaded through the layer files, with a check that fails a shipped hit, death,
-weapon or trail effect drawn with no authored texture, flipbook or mesh (`fx_kind_registry_check.gd` gains it). Each
+weapon, trail, shield or engine effect drawn with no authored texture, flipbook or mesh (`fx_kind_registry_check.gd` gains
+it). The scan covers ship-attached visuals outside `res://fx` too (the RCS jets are a bare quad, `ship_view.gd:2411`), and
+checks each visible layer, not one texture somewhere in the effect. Continuous structural shaders (shield shells, beam
+ribbons) are named exemptions that must still sample an authored flow or noise texture. Each
 faction gets its own sets (one shared tinted impact for every weapon is part of the problem). Sizes come from the one
 weight table of RC12 (R493). The Chorus go first as B7: 2 or 3 flesh options (torn tissue, wet ichor, no glowing balls),
 then a Chorus `death` palette in faction_looks.json beside the existing `wound`, and one organic recipe replacing the
-scattered branches; Chorus tissue goes through the debris layer with the organ colour, and `_throw_debris`'s tint is fixed
-at its source (`fx_weapons.gd:2398`). deaths_and_hits.md lines 215 and 289 are rewritten to his pick. The other factions
+scattered branches; Chorus tissue goes through the debris layer with the organ colour (the early return at `:2405` goes),
+tested with the Chorus as attacker and as victim. deaths_and_hits.md lines 215 and 289 are rewritten to his pick. The other factions
 follow in the layered effects order (step 4 deaths for all six factions, Sunward and Glasswright included; step 5 weapons;
 step 6 craft, engines and stations).
 Switch-on rule (R492, settled in this round): no layer goes live for the player while it is still shader math. Steps 1 and 3
 (the paired run and the switch-on) wait until each layer they turn on samples its authored atlas; until then the layers stay
 behind VS_LAYER_SPLIT for tests and look benches only. The pilot atlases get their own slot before step 1: Sunward death,
-Glasswright death and one heavy hit. Step 1 then runs after PR 2481 on the switch-on candidate, with off and `all` timing,
+Glasswright death and one heavy hit. The authored-asset requirement is a gate on step 4, not a note beside it. Step 1 then runs after PR 2481 on the switch-on candidate, with off and `all` timing,
 the flash counter and look checks, before step 3 turns anything on. PR 2461 (2436, weapons wave 1) is held on the same rule; it is
 reworked to authored atlases (fb1865cd) and waits on the PC bake pictures, then takes its sizes from the one weight table.
 Owner: B7 (Chorus first), then layered effects steps 4 to 6 with an authored-asset requirement added to each step.
@@ -307,10 +338,12 @@ Notes: b2-2 (turn won't end), b2-3 (rename box traps you).
 Intent: the game never blocks you.
 Cause (checked by the 2463 worker, PR 2470): `battle.gd` `_nothing_left` counted Focus fire as useful with no target; the
 sector intro's modal trap attached after the rename dialog and took focus back (`ui/theme/modal_focus.gd`, newest wins).
-Reach: every ability of every faction, admiral skills, the AI's own "useful" test (`rules.gd` botAbility, and the live enemy
-path `rules.gd:8234` `aiAbilities(u, live, "pre")`); every overlay over an overlay (Career over battle menu, Settings and
+Reach: every ability of every faction, admiral skills, the sim bot's "useful" test (`rules/sim/sim_bot.gd:81`
+`rules.botAbility`), and the live enemy path (`rules.gd:8234` `aiAbilities(u, live, "pre")` and its aim phase at `:8333`,
+which checks Focus and Frenzy); every overlay over an overlay (Career over battle menu, Settings and
 Credits, debrief detail, tips over intro, load cover).
-Fix place: one "can this ship still act" function read by auto end, HUD and the AI's ability gate; each AI keeps its own
+Fix place: one "can this ship still act" function in rules, read by auto end, HUD, the sim bot and the enemy AI, tested
+with each as a caller; manual activation stays available; each AI keeps its own
 tactical choice of which ability to use (the shared function says only whether one can be used). modal_focus.gd orders
 traps by canvas layer (done in PR 2470); one test walking every overlay stack. The Board already asked PR 2470 for both.
 Owner: 2463 / PR 2470 (widening requested 19:37 UTC).
@@ -338,10 +371,11 @@ Cause (checked in code and data, lead on runtime):
 - Engines: the cue plays only for a main-drive move (`battle.gd:3087` to `:3093`), sits on the "impacts" bus with gain 0.26
   (cues.json "engine"). Its max of 2 is per cue (`audio/sfx.gd:643` to `:648`); the real thief is the global voice limit,
   `max_voices` 34 (`:649`), which steals the quietest voice, and a 0.26 engine is always the quietest. Its `g`, `gap` and
-  `defer` settings thin it further. There is one engine loop, `ship_engine_loop_0.ogg`, a single take for six factions,
+  `defer` settings thin it further. Lead, not proven: the fix job first traces whether a main-drive move schedules the cue,
+  whether it wins a voice and when it stops, before blaming stealing. There is one engine loop, `ship_engine_loop_0.ogg`, a single take for six factions,
   while each faction has its own thrust look (`fx/thrust_profile.gd`).
-- The ambient bed (`ambient_bed.ogg`, `audio/sfx.gd:1041`) and the synth fallbacks (`audio/build/render_synth.js`) are
-  outside any scale too.
+- The ambient bed (`ambient_bed.ogg`, `audio/sfx.gd:1041`) and the synth fallbacks (`audio/build/render_synth.js`, admitted
+  when recorded layers are missing at `sfx.gd:449`) are outside any scale too, and a loudness check alone passes them.
 Reach: every weapon of every faction (fire, flight, impact, shield response), every hit tier, every death (deaths already
 scale by size class), engines by class, strike craft, stations; Sound Wave H (2366); layered effects steps 4 to 6 (layer
 count, flash and debris per weapon); the flash counter (RULEBOOK 6.2), which must still cap the heaviest weapons.
@@ -353,27 +387,32 @@ per cue (8.4) stay. Home: a new `godot/fx/weapon_weight.gd` beside faction_look.
 change moves it, plus a check that every weapon in tables.json has a weight and that sound and effect read the same one.
 `WEIGHT_BY_ID`, the four ladders and sfx.gd's hit_heavy choice are retired into it, not kept beside it. Severity comes from
 the real hit result (damage dealt, shield or hull, glance, kill) and is passed through both audio and effects, never a
-constant. The PR 2461 hold lifts only after one weapon is shown hitting a shield at two severities, looking and sounding
+constant. The tier producer is the battle hit resolution (`scenes/battle/battle.gd`, where armor_glance is read today),
+owned by 2465; weapon_weight.gd stays the one place consumers read. Per-shot weight (projectile size, muzzle and impact
+flash, per-shot gain) is kept apart from salvo weight (burst envelope, low end, screen weight). The PR 2461 hold lifts only after one weapon is shown hitting a shield at two severities, looking and sounding
 different. The first proof is
 the pair Ryan named: Corona arc against Lance array, side by side, louder, lower, longer and bigger on the arc, the lance
-still clear.
+still clear, on the same hull and target, at graze, solid, heavy and kill, through both playback paths, with
+light-gun audibility, varied takes and the flash limit checked.
 The library check of 2465 measures each cue against its weight on the curve, not against one flat target. Build on what
 exists: the sound plan's size words per tier (`contrib/opus/plans/cohesive_audio_v2.md:33`: light for point defence and
 craft, mid for guns, heavy for lances and torpedoes, colossal for Doom and deaths) and its per-band body test (`:67`) become
 the curve's steps, so the prompts, the mix and the effects use one ladder.
 Owner: 2465, now PR 2489 at 230e76ba. It levels all 299 takes to a measured target (worst 2.8 LU off) and adds a steady
 engine loop: that is the one-loudness approach R493 replaced, so it needs a round 2 on the curve before review. Its
-Order: 2465 run 2 lands godot/fx/weapon_weight.gd first (the table and its test, sfx side only, no fx_weapons.gd edit); then PR 2357; then the PR 2461 rework swaps its weight_standin.gd for the table and retires WEIGHT_BY_ID (fx_weapons.gd:46). This order breaks the circular wait Artoo flagged at ebe241da. Engines: own bus or a priority
-that the global voice limit never steals, `g`, `gap` and `defer` set for a loop, a per-faction table keyed like
-thrust_profile with four takes (the single take is not enough), size by class through the same curve. Wave H (2366)
-replaces the ambient bed and the synth fallbacks on the same curve; layered effects steps 4 to 6 read the same table.
+Order (R498): PR 2357 may land first; PR 2489 (2465) lands the table and the sound side; only PR 2461 waits on the table,
+then swaps its weight_standin.gd for it and retires WEIGHT_BY_ID (fx_weapons.gd:46). Engines: own bus or a priority that the
+global voice limit never steals (polyphony checked per bus, so a heavy salvo cannot evict a loop), `g`, `gap` and `defer` set for a loop, a per-faction table keyed like
+thrust_profile, size by class through the same curve. The six faction engine loops, four mastered takes each (R492), are
+authored by Wave H (2366), not by 2465, which is a code job. Wave H also replaces the ambient bed and the synth fallbacks on the same curve; layered effects steps 4 to 6 read the same table.
 
 ### Telemetry items (b1-11)
 - Tests write into the player's user folder (A2, issue 2458, Codex running): reach is every PC job that opens user://
   (smoke, look_bench, captures); the fix is a per-job user dir and a check that fails a test writing the player's folder.
 - Tween "finished animation played again" errors, null materials on Eclipse load, 1.4 s first-battle hitch (issue 2466,
   Codex): the hitch shares a cause with parked 1542 (shader warm-up) and the layer shader warm-up in layered effects step 0b;
-  2466 should use that warm-up, not add another.
+  2466 (now PR 2494, rebased on PR 2357 with a fresh hitch measure) should use that warm-up, not add another, and should also
+  cover the first sky and bake shader compile (`world_sky.gd`, `world_bake.gd`).
 - Cache cap (A5, D9): see RC3.
 
 ## 1a. Each root cause through Ryan's chain
@@ -465,39 +504,47 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
 | b1-8 | shipyard background missing | RC4 | shipyard space view |
 | b1-9 | move hex hard to see | RC1 (line roles, no contrast check) | B2 |
 | b1-10 | walls of text | RC2 | B3 |
-| b1-11 | check telemetry | 2458 (PR 2482), 2466, cache cap | running |
+| b1-11 | check telemetry | 2458 (PR 2482), 2466 (PR 2494), cache cap | running |
 | b2-1 | no engine sounds, weapons uneven | RC12 | 2465 / PR 2489, round 2 on the curve |
 | b2-2 | turn won't end | RC11 | PR 2470 |
 | b2-3 | stuck naming flagship | RC11 | PR 2470 |
 | b2-4 | gaps in background | RC3 | B5 |
 | b2-5 | Chorus damage not fleshy | RC8 (code-made effects, lime tissue tint) | B7, effects steps 4 to 6 |
-| b2-6 | Sunward exterior, top radiator | RC7 (shared kit radiator) | exteriors Wave 2 (2437) |
+| b2-6 | Sunward exterior, top radiator | RC7 (shared kit radiator) | PR 2446 (Sunward kit, on 2467) |
 | b2-7 | shipyard and text overload | RC4, RC2 | shipyard job, B3 |
 | b2-8 | hulk ringed by asteroids; "burning" | RC6, RC10 | 1362 loose scatter; PR 2473 |
 | b2-9 | Chorus deaths and hits green balls | RC8 (BIO_GLOB 15, a shader disc) | B7, effects steps 4 to 6 |
 | b2-10 | big ships crowd | RC5 | 2471 / PR 2481 |
 | b2-11 | ghost is a blob | RC9 | 2464 / PR 2473 |
 | b2-12 | Eclipse back paneling, diagonal pieces | RC7 (E11 stern feathers through hull plates; kit thruster roll) | PR 2467 corrected head (blockers open at d813abe5) |
-| b2-13 | Sunward torpedo tubes comical | RC7 (shared kit tube, S11 only today) | exteriors Wave 2 (2437), 2483 |
+| b2-13 | Sunward torpedo tubes comical | RC7 (shared kit tube, S11 only today) | PR 2446 (Sunward kit, on 2467), 2483 |
 
 ## 3. Order
 
-1. **Unblock play** (fixes, no taste), merge order where they share files: PR 2470 (RC11), then PR 2473 (RC9, RC10), then
-   PR 2462, then PR 2481 (RC5). RC12: 2465 run 2 lands weapon_weight.gd (sfx side only), then PR 2357, then PR 2461 adopts the table. Telemetry: PR 2482
-   (2458), 2466. Astra and Muse review each against this map.
-2. **Size law lands before the look work:** PR 2481 after PR 2462 and PR 2473, before RC1's battle job and before layered
-   effects step 1, so effect baselines and battle shots are taken once, at the new sizes.
-3. **Battle readability, one job:** RC1 (B1 plates and markers, B2 line roles with a contrast check). Takes the HUD part of
+Roadmap phases 0 to 4 (Nov 30) set the outer order; the next full playtest exe comes after phase 4 (R495), with a bug-only
+smoke exe possible after phase 0. Hot files merge in the R498 order kept in backlog_path.md "Who owns what".
+1. **Unblock play, phase 0** (fixes, no taste): PR 2470 (RC11), PR 2473 (RC9, RC10), PR 2462, PR 2481 (RC5, R496), then
+   2502 squadrons and 2501 two-hex top ships (R497), each on 2481. PR 2357 may land before the weight table; PR 2489 (2465)
+   lands the table and its sound side; PR 2494 (2466) rebases on 2357; PR 2461 waits on the table and its bake pictures.
+   Telemetry: PR 2482 (2458). Astra and Muse review each against this map, as PR comments (R499).
+2. **Pictures wait for the sizes:** battle captures and effect baselines are taken after PR 2481 is on main (top-tier ships
+   after 2501). Re-shoot points after that: each effect step re-shoots only the effects it changed, and B2's contrast check
+   re-runs once after B5's sky. Bakes themselves can run any time.
+3. **Damage foundation, phase 1 item 1 (R499):** the game reads the v2 damage labels (a Codex job), then the 11.6 proof on
+   D21_23, before any death or wreck work. Wave 1 paint pilots keep publishing and re-export once it passes.
+4. **Battle readability, one job:** RC1 (B1 plates and markers, B2 line roles with a contrast check). Takes the HUD part of
    RC2's audit so the battle screen changes once.
-4. **Text audit:** RC2 (B3), every other screen; mockups to Ryan first.
-5. **Space look, one job:** RC3 (B5 sky, three looks first) then RC4 (preview stage on the same sky), cache cap inside.
-6. **Terrain pieces:** RC6, 1362's loose scatter pulled forward before Wave 5 so wreck fields, hole scatter and kill hulks
-   share one set; joint-matched death pieces stay agent 6; the one neutral station (2486) after Ryan sees PR 2446.
-7. **Ship build checks:** PR 2467 (STRUT, DRESS, sweep) before the exteriors waves rebake anything, so every rebake is
-   checked: a corrected PR 2467 head (E11 same-row blades, thruster roll on Chorus and H10, both DRESS holes closed, a
-   penetration test, targeted regression checks) gates its 28 rebakes; C4 (Sunward kit tube, cowl, radiator) joins Wave 2
-   detail agents; Bastion and Hearth (2483) build on the fixed kit.
-8. **Authored effects (RC8):** Chorus first through B7 options, then every faction's code-made effects move to baked sims
+5. **Text audit:** RC2 (B3), every other screen; mockups to Ryan first.
+6. **Space look, one job:** RC3 (B5 sky, three looks first) then RC4 (preview stage on the same sky), cache cap with
+   eviction inside.
+7. **Terrain pieces:** RC6, 1362's loose scatter, based on PR 2462 (the destruction owner), so wreck fields, hole scatter,
+   kill hulks and map scraps share one set; joint-matched death pieces stay agent 6; the one neutral station (2486) after
+   Ryan sees PR 2446.
+8. **Ship build checks:** a corrected PR 2467 head (E11 same-row blades, thruster roll on Chorus and H10, both DRESS holes
+   closed, a penetration test with designed contacts allowed, targeted regression checks) gates its 21 rebakes; PR 2446 (the
+   Sunward kit, with the tube, cowl and radiator fix) bases on it; Bastion and Hearth (2483) and the Picket and Cordon
+   rebuild (1412, phase 2, from the approved H7 v3 and H8 sheets on opus/issue-1412) build on the fixed kits.
+9. **Authored effects (RC8):** Chorus first through B7 options, then every faction's code-made effects move to baked sims
    and Blender pieces inside layered effects steps 4 to 6, sized from the weight table, with a check that fails a code-only
    shipped effect. No layer switches on for the player before its atlas exists (PR 2461 held on this).
 
@@ -509,12 +556,16 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
   targeted regression checks.
 - PR 2462 adds a third debris scatter (`debris_scatter` in blocker_visuals.gd) beside world debris (rocks in
   world_living.gd) and the wreck kit. Its "one piece plus scatter" is the same look Ryan called out in b2-8. Keep its
-  one-piece fix; the scatter must move to the loose kit pieces when they land. The seeded debris hexes (`rules.gd:939` to
+  one-piece fix; under R498 rule 2 it should not ship a new scatter path that phase 2 replaces: it draws its scatter from
+  the wreck kit already loaded (`world_living.gd:1903`) or leaves it out until the loose kit pieces land. The seeded debris hexes (`rules.gd:939` to
   `:957`) stay as rules terrain; only what they draw changes, under 1362.
 - PR 2489 (2465) levels every take to one measured target. R493 asks for a curve: heavy weapons louder, lower and longer,
   light ones quieter but clear. It needs a round 2 on the weight table before review, and it keeps the single engine take.
+  Issue 2465's body still says "one loudness standard per cue group"; the body changes before the next run.
 - PR 2461 (2436) shipped weapon layers that were shader math. Held under R492; reworked to authored atlases at fb1865cd,
-  waiting on the bake pictures; it swaps its weight_standin.gd for the shared table after PR 2357.
+  waiting on the bake pictures; it swaps its weight_standin.gd for the shared table once PR 2489 lands it.
+- PR 1725 (Picket and Cordon) is closed (R499); its branch and pin are kept, and the phase 2 rebuild (1412) reuses its
+  approved H7 v3 and H8 sheets.
 - Plan C1 (per-faction station dressing) is replaced by R494: one neutral station (2486).
 - Plan B6 pick ("keep sizes; never edge to edge") was a placement patch; Ryan's option A (PR 2481) replaces it.
 - Plan B5 first pick ("fill gaps with dust and more stars") adds count. Ryan said quality, not count; RC3 changes the sky's
@@ -526,6 +577,10 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
   textures. Steps 4 to 6 need an authored-asset requirement (baked sim or Blender piece per layer), and steps 1 and 3 do not
   switch anything on for the player before that, or they rebuild the same code shapes in more layers.
 
+Round 2 (Astra PR 2497, Muse PR 2500): plates take no input, so they hide ships rather than steal clicks; the
+shipyard specs sit in a closed drawer; each star layer already has a brightness range; lineup.gd uses the shared constants
+inline rather than bypassing them; the Chorus drop debris returns before the debris layer; effect size now has one
+composition rule and one owner; the hit-tier producer and engine authoring have owners.
 Fixed in this map after review (Astra and Neon, Nov 30): sprite kinds are 38, not 33; E11 has twelve feathers a row, not
 eight; the drop-line already used the shared width, so the pillar is a missing pixel ceiling; `WEIGHT_BY_ID` already exists;
 the engine is starved by the global voice limit, not its own max of 2; the debris rocks come from world_living.gd; the
@@ -534,7 +589,8 @@ podium already has a backdrop and two lights; the Sunward torpedo tube is used o
 ## 5. Folded into the one order
 
 Every line above is placed in contrib/opus/plans/backlog_path.md (same PR), under the plan that owns it: RC8, the PR 2461
-hold and the size baselines in layered effects; RC6, RC7, 2483 and 2486 in the exteriors waves; RC1 to RC5 as track 3 and 4
+hold and the size baselines in layered effects; RC6, RC7, 2483, 2486 and 1412 in the exteriors waves; R494 to R499 and the
+R498 owner table in section 0 and "Who owns what"; RC1 to RC5 as track 3 and 4
 jobs; RC12 before Wave H; the unblockers in section 0 with their merge order. No separate playtest list remains. Findings
 R490 to R494 are on main.
 
