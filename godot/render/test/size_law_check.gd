@@ -1,14 +1,17 @@
 extends SceneTree
-# Issue 2471 (RULEBOOK 7.10a, R491): big ships grow less on the board. This check places hulls the way a battle does
-# (ShipView's fit, then the battle's own rest pose and band, scenes/battle/battle.gd _set_rest_band) and fails when two
-# fitted hulls overlap at rest or a hull reaches into a station hex.
+# Issue 2471 (RULEBOOK 7.10a, R491, R496): big ships grow less on the board. This check places hulls the way a battle
+# does (ShipView's fit, then the battle's own rest pose and band, scenes/battle/battle.gd _set_rest_band) and fails when
+# two fitted hulls overlap on the plane at rest (height bands are not counted) or a hull reaches into a solid hex.
 #
-#   1. pairs: every faction's every class beside its own hull on the neighbouring hex, all 36 facing pairs
+#   1. pairs: every two classes of each faction on neighbouring hexes, all six directions, all 36 facing pairs
 #   2. crowds: each faction's flagship with all six neighbours filled from its own line, 12 seeded rolls each
-#   3. stations: every class beside a station hex, all 6 facings (the station keeps a clear ring)
-#   4. small things: strike craft and board wrecks fit inside one hex
-#   5. the class ladder: each class step draws at least 15 percent bigger; the top tier at least 1.45 battleships
-#   6. wings: every craft under a quarter of a frigate; a three-craft wing's formation spans under 0.9 of one
+#   3. solid hexes: every class beside a station, rock, wreck and planet cell and every kind of map hole (the board's
+#      own inventory, world/blocker_visuals.gd solid_cells), a two-hex station hole and a station ringed by a crowd
+#   4. small things: strike craft, board wrecks (the fitted derelict too), the beacon and object sizes follow the law
+#   5. the debris collider takes the same rest twist and slide as the drawn hull
+#   6. the class ladder: each class step draws at least 15 percent bigger; the top tier at least 1.45 battleships
+#   7. wings: every craft under a quarter of a frigate; a three-craft wing's formation spans under 0.9 of one and
+#      every wing's formation stays inside its hex
 #
 # Hulls: the real installed hull when the PC build has it, else a box of its measured shape
 # (render/test/fixtures/hull_footprints.json, from the installed glbs). Prints one line per row and a SIZE_LAW_CHECK
@@ -22,6 +25,7 @@ const SV := preload("res://render/ship_view.gd")
 const ALT := preload("res://render/altitude_band.gd")
 const HT := preload("res://render/hull_table.gd")
 const REST := preload("res://render/rest_pose.gd")
+const BV := preload("res://world/blocker_visuals.gd")
 const THRUST := preload("res://fx/thrust_profile.gd")
 const FOOT := "res://render/test/fixtures/hull_footprints.json"
 const FACS := ["hegemony", "voidsworn", "corsair", "chorus", "ithar", "deathless"]
@@ -78,8 +82,11 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 		sv.fac = fac
 		sv.tp = THRUST.of(fac)
 		sv.L = HT.drawn_length(code, cls)
+		sv.hull_pivot = Node3D.new()   # the same nodes ShipView.setup makes: hit reactions on the pivot, the drawn hull under it
+		sv.hull_pivot.name = "hull_pivot"
+		sv.add_child(sv.hull_pivot)
 		sv.hull = Node3D.new()
-		sv.add_child(sv.hull)
+		sv.hull_pivot.add_child(sv.hull)
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(float(f[0]), float(f[1]), float(f[2]))
 		var mi := MeshInstance3D.new()
@@ -97,11 +104,15 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 	return sv
 
 
-# The worst clearance between two hulls at rest: the plane gap at their drawn poses, or their height gap.
-func _clear(a: SV, b: SV) -> float:
-	var flat := ALT.flat_gap(a.rest_position(), a.flight_half, a.rest_heading(), b.rest_position(), b.flight_half, b.rest_heading())
-	var high := absf(a.rest_position().y - b.rest_position().y) - a.flight_half.y - b.flight_half.y
-	return maxf(flat, high)
+# The plane gap between two hulls at their drawn rest poses. Height bands are not counted: the rest pose must clear on
+# the plane by itself (bands stay a second aid, RULEBOOK 7.10a).
+func _flat(a: SV, b: SV) -> float:
+	return ALT.flat_gap(a.rest_position(), a.flight_half, a.rest_heading(), b.rest_position(), b.flight_half, b.rest_heading())
+
+
+# The height gap between two hulls (their bands), the second aid.
+func _high(a: SV, b: SV) -> float:
+	return absf(a.rest_position().y - b.rest_position().y) - a.flight_half.y - b.flight_half.y
 
 
 func _clear_up() -> void:
@@ -111,22 +122,26 @@ func _clear_up() -> void:
 	battle.VU.clear()
 
 
+# Every two classes of a faction (each class with itself too) on neighbouring hexes, in all six directions, all 36
+# facing pairs. The plane gap must be positive.
 func _pairs() -> void:
 	for fac in FACS:
-		for cls in _classes(fac):
-			var worst := INF
-			var twisted := 0
-			var banded := 0
-			for f1 in 6:
-				for f2 in 6:
-					var a := _ship(fac, cls, 0, 0, f1)
-					var b := _ship(fac, cls, 1, 0, f2)
-					worst = minf(worst, _clear(a, b))
-					twisted += 1 if (absf(b.rest_yaw) > 0.001 or b.rest_shift != Vector3.ZERO) else 0
-					banded += 1 if absf(a.band_y - b.band_y) >= ALT.CAPITAL_STEP - 0.01 and cls in ALT.PLANE else 0
-					_clear_up()
-			_row("pair %s %s (%.1f long)" % [fac, cls, HT.drawn_length(HT.code_for(fac, cls), cls)], worst > 0.0,
-				"worst clearance %.2f over 36 facing pairs; %d turned or slid, %d split by bands" % [worst, twisted, banded])
+		var line := _classes(fac)
+		for i in line.size():
+			for j in range(i, line.size()):
+				var worst := INF
+				var moved := 0
+				for d in NB:
+					for f1 in 6:
+						for f2 in 6:
+							var a := _ship(fac, line[i], 0, 0, f1)
+							var b := _ship(fac, line[j], int(d[0]), int(d[1]), f2)
+							worst = minf(worst, _flat(a, b))
+							moved += 1 if (absf(a.rest_yaw) > 0.001 or a.rest_shift != Vector3.ZERO
+								or absf(b.rest_yaw) > 0.001 or b.rest_shift != Vector3.ZERO) else 0
+							_clear_up()
+				_row("pair %s %s + %s" % [fac, line[i], line[j]], worst > 0.0,
+					"worst plane gap %.2f over 6 directions x 36 facing pairs; %d of 216 turned or slid" % [worst, moved])
 
 
 func _crowds() -> void:
@@ -141,30 +156,133 @@ func _crowds() -> void:
 				ships.append(_ship(fac, line[rng.randi() % line.size()], int(d[0]), int(d[1]), rng.randi() % 6))
 			for i in ships.size():
 				for j in range(i + 1, ships.size()):
-					worst = minf(worst, _clear(ships[i], ships[j]))
+					var g := _flat(ships[i], ships[j])
+					if g <= 0.0 and OS.has_environment("SIZE_DEBUG"):
+						print("  overlap %s(%d,%d f%d) %s(%d,%d f%d) %.2f" % [ships[i].u.cls, ships[i].u.q, ships[i].u.r, ships[i].u.facing,
+							ships[j].u.cls, ships[j].u.q, ships[j].u.r, ships[j].u.facing, g])
+					worst = minf(worst, g)
 			_clear_up()
-		_row("crowd %s flagship plus six" % fac, worst > 0.0, "worst clearance %.2f over 12 seeded rolls" % worst)
+		_row("crowd %s flagship plus six" % fac, worst > 0.0, "worst plane gap %.2f over 12 seeded rolls" % worst)
 
 
-func _stations() -> void:
+# The worst plane gap from a hull's drawn rest pose to every solid hex of the board's own inventory.
+func _solid_gap(sv: SV) -> float:
+	var boxes: Array = []
+	for cell: Vector2i in BV.solid_cells(battle.V, battle.TBL.get("BLOCKING", {})):
+		boxes.append_array(REST.solid_hex_boxes(battle.board.hex_world(cell.x, cell.y)))
+	return REST.worst_gap(sv.rest_position(), sv.flight_half, sv.rest_heading(), boxes)
+
+
+# Solid hexes keep a clear ring: every class on every hex beside a solid hex, every facing, never reaches into it. The
+# solid hex comes the ways a battle has them: a station, rock, wreck or planet terrain cell, a one-hex map hole of each
+# kind, a two-hex station hole (a ship beside both of its hexes) and a station with a crowd of hulls round it.
+func _solids() -> void:
+	var cases := [
+		["station terrain", {"terrain": {"0,0": "station"}}, NB],
+		["rock terrain", {"terrain": {"0,0": "rock"}}, [NB[0], NB[2], NB[4]]],
+		["wreck terrain", {"terrain": {"0,0": "hulk"}}, [NB[1], NB[3], NB[5]]],
+		["planet terrain", {"terrain": {"0,0": "planet"}}, [NB[0], NB[3]]],
+		["station hole", {"map": {"holes": [{"kind": "station", "cells": [[0, 0]]}]}}, [NB[1], NB[4]]],
+		["hulk hole", {"map": {"holes": [{"kind": "hulk", "cells": [[0, 0]]}]}}, [NB[2], NB[5]]],
+		["asteroid hole", {"map": {"holes": [{"kind": "asteroid", "cells": [[0, 0]]}]}}, [NB[0]]],
+		["deadstar hole", {"map": {"holes": [{"kind": "deadstar", "cells": [[0, 0]]}]}}, [NB[3]]],
+		["two-hex station hole", {"map": {"holes": [{"kind": "station", "cells": [[0, 0], [1, -1]]}]}}, [[1, 0], [0, -1]]],
+	]
+	for c in cases:
+		battle.V = c[1]
+		var worst := INF
+		var n := 0
+		for fac in FACS:
+			for cls in _classes(fac):
+				for d in c[2]:
+					for f in 6:
+						var sv := _ship(fac, cls, int(d[0]), int(d[1]), f)
+						worst = minf(worst, _solid_gap(sv))
+						n += 1
+						_clear_up()
+		_row("solid ring %s" % c[0], worst >= 0.0, "worst plane gap to a solid hex %.2f over %d hulls" % [worst, n])
+	# A station with a full ring round it: the faction's flagship and five more from its line. No hull reaches into the
+	# station hex, and hulls clear each other on the plane. The one allowance is the height band, the second aid (RULEBOOK
+	# 7.10, 7.10a): when two top-tier hulls are squeezed between the station and a third hull, they may split by band.
+	# Every such pair is counted and printed.
 	battle.V = {"terrain": {"0,0": "station"}}
-	var box: Dictionary = REST.station_box(battle.board.hex_world(0, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 24710
 	for fac in FACS:
-		for cls in _classes(fac):
-			var worst := INF
-			for f in 6:
-				var sv := _ship(fac, cls, 1, 0, f)
-				worst = minf(worst, ALT.flat_gap(sv.rest_position(), sv.flight_half, sv.rest_heading(), box["pos"], box["half"], 0.0))
-				_clear_up()
-			_row("station ring %s %s" % [fac, cls], worst >= 0.0, "worst gap to the station hex %.2f over 6 facings" % worst)
+		var line := _classes(fac)
+		var worst_solid := INF
+		var worst_pair := INF
+		var banded := 0
+		var bad := 0
+		for roll in 6:
+			var ships: Array = []
+			for d in NB:
+				var cls: String = FLAGSHIP[fac] if ships.is_empty() else line[rng.randi() % line.size()]
+				ships.append(_ship(fac, cls, int(d[0]), int(d[1]), rng.randi() % 6))
+			for i in ships.size():
+				worst_solid = minf(worst_solid, _solid_gap(ships[i]))
+				for j in range(i + 1, ships.size()):
+					var g := _flat(ships[i], ships[j])
+					worst_pair = minf(worst_pair, g)
+					if g > 0.0:
+						continue
+					var both_top: bool = str(ships[i].u.cls) in TOP and str(ships[j].u.cls) in TOP
+					if both_top and _high(ships[i], ships[j]) > 0.0:
+						banded += 1
+					else:
+						bad += 1
+			_clear_up()
+		_row("station ring crowd %s" % fac, worst_solid >= 0.0 and bad == 0,
+			"worst gap to the station %.2f; worst plane gap between hulls %.2f; %d top-tier pairs split by bands, %d overlaps"
+			% [worst_solid, worst_pair, banded, bad])
 	battle.V = {}
 
 
 func _small() -> void:
-	var inner := HT.HEX_ACROSS
-	_row("strike craft fits its hex", HT.craft_length() < 0.5 * inner, "%.2f long, hex %.2f" % [HT.craft_length(), inner])
-	_row("board wreck fits its hex", float(BOARD.HULK_SCALE) <= inner, "%.2f long, hex %.2f" % [float(BOARD.HULK_SCALE), inner])
-	_row("hold beacon follows the law", is_equal_approx(BOARD.BEACON_LEN, HT.drawn(BOARD.BEACON_SRC_LEN)), "%.2f" % BOARD.BEACON_LEN)
+	var across := HT.HEX_ACROSS
+	var inner := 0.5 * across
+	_row("strike craft fits its hex", HT.craft_length() < 0.5 * across, "%.2f long, hex %.2f" % [HT.craft_length(), across])
+	_row("board wreck length follows the law", is_equal_approx(float(BOARD.HULK_SCALE), HT.hulk_length()) and BOARD.HULK_SCALE <= across,
+		"%.2f long, hex %.2f" % [float(BOARD.HULK_SCALE), across])
+	_row("hold beacon follows the law", is_equal_approx(BOARD.BEACON_LEN, HT.beacon_length()), "%.2f" % BOARD.BEACON_LEN)
+	_row("object sizes come from the law", is_equal_approx(HT.object_length("S1_51"), HT.craft_length())
+		and is_equal_approx(HT.object_length("O3_11"), HT.beacon_length()) and HT.object_length("V14_23") < 0.0,
+		"craft %.2f, transport %.2f, beacon %.2f, station %.2f" % [HT.object_length("S2_23"), HT.object_length("O2_37"),
+		HT.object_length("O3_11"), HT.object_length("O1_37")])
+	# A fitted board wreck (the derelict a hulk hex draws) stays inside its own hex on the plane.
+	var rng := RandomNumberGenerator.new()
+	var worst := 0.0
+	for seed_value in 12:
+		rng.seed = 2471 + seed_value
+		var wreck := BV.hulk_fallback(world, Vector3.ZERO, rng)
+		var box := BV._bounds(wreck)
+		worst = maxf(worst, maxf(maxf(absf(box.position.x), absf(box.end.x)), maxf(absf(box.position.z), absf(box.end.z))))
+		wreck.free()
+	_row("fitted board wreck inside its hex", worst <= inner, "reaches %.2f from its centre over 12 seeds, hex %.2f" % [worst, inner])
+
+
+# The fx debris collider sits under hull_pivot (fx.gd add_ship); a rest twist and slide must move it exactly as it moves
+# the drawn hull, so debris strikes the hull where it is drawn.
+func _collider() -> void:
+	var sv := _ship("hegemony", "Super-dreadnought", 0, 0, 0)
+	sv.calm = true
+	sv.set_rest(0.0, Vector3.ZERO)
+	sv._apply_rest_now()
+	var col := Node3D.new()
+	sv.hull_pivot.add_child(col)
+	col.transform = Transform3D(Basis(Vector3.UP, 0.2), Vector3(1.5, 0.3, -0.7))
+	sv.follow_rest(col)
+	var hull0: Transform3D = sv.hull.transform
+	var col0: Transform3D = col.transform
+	sv.set_rest(deg_to_rad(20.0), Vector3(3.0, 0.0, -2.0))
+	for i in 240:
+		sv._step_motion(1.0 / 60.0)
+	var moved_hull: Transform3D = sv.hull.transform * hull0.affine_inverse()
+	var moved_col: Transform3D = col.transform * col0.affine_inverse()
+	var off := (moved_hull.origin - moved_col.origin).length() + (moved_hull.basis.x - moved_col.basis.x).length()
+	_row("debris collider follows the rest pose", sv.rest_shift != Vector3.ZERO and moved_hull.origin.length() > 1.0 and off < 0.001,
+		"hull moved %.2f, collider off by %.4f" % [moved_hull.origin.length(), off])
+	_clear_up()
 
 
 # Ryan, Nov 30 21:33 UTC: "make sure the super-dread, the battle barge, etc don't end up being too muddied with other
@@ -232,6 +350,13 @@ func _wings() -> void:
 			hi = hi.max(Vector2(r.x, r.z))
 		var span := maxf(hi.x - lo.x, hi.y - lo.y) + sv.L
 		var swarm: bool = sv.hull.craft.size() > 3
+		var reach := 0.0
+		for r: Vector3 in sv.hull.rests:
+			reach = maxf(reach, Vector2(r.x, r.z).length())
+		var swarm6: bool = sv.hull.craft.size() > 3
+		_row("wing %s formation inside its hex" % fac, swarm6 or reach + 0.5 * sv.L <= 0.5 * HT.HEX_ACROSS,
+			"formation reaches %.2f from the wing's centre, hex %.2f%s" % [reach + 0.5 * sv.L, 0.5 * HT.HEX_ACROSS,
+			" (six-spore swarm spread: PR 2502, issue 2499)" if swarm6 else ""])
 		_row("wing %s below a frigate" % fac, sv.L <= CRAFT_OVER_FRIGATE * frigate and (swarm or span <= WING_OVER_FRIGATE * frigate),
 			"%d craft %.2f long, formation spans %.2f, frigate %.2f%s" % [sv.hull.craft.size(), sv.L, span, frigate,
 			" (swarm spread: issue 2499)" if swarm else ""])
@@ -247,10 +372,15 @@ func _run() -> void:
 	root.add_child(world)
 	battle = BATTLE.new()
 	battle.board = BOARD.new()
+	var tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	var tbl: Dictionary = (tables as Dictionary).get("tables", {}) if tables is Dictionary else {}
+	battle.TBL = {"BLOCKING": tbl.get("BLOCKING", {})}
+	_row("rules BLOCKING table loaded", not (battle.TBL["BLOCKING"] as Dictionary).is_empty(), str(battle.TBL["BLOCKING"].keys()))
 	_pairs()
 	_crowds()
-	_stations()
+	_solids()
 	_small()
+	_collider()
 	_ladder()
 	_wings()
 	battle.board.free()

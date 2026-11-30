@@ -19,7 +19,12 @@ their hex." This file is the single table every board object is sized against. T
   craft is `SQUADRON_K = 0.9` times the law (`HT.craft_length()`, 2.27, under a quarter of a frigate), so a three-craft
   wing spans under 0.9 of a frigate (issue 2499, Ryan Nov 30: "the squadrons look a bit too large now"). Nothing else may multiply by `SHIP_K` (R490).
 - At rest a crowded hull turns its drawn hull up to 30 degrees or slides it inside its hex, up to 8 units for a flagship
-  beside a station (godot/render/rest_pose.gd);
+  beside a station (godot/render/rest_pose.gd). Solid hexes are hard: no drawn hull reaches into a station, rock, wreck
+  or planet cell or any map hole (the board's own inventory, godot/world/blocker_visuals.gd `solid_cells`, read with the
+  rules' BLOCKING table). Idle neighbours settle together in a few passes; only two top-tier hulls squeezed between a
+  station and a third hull may still split by height band, the second aid. A board wreck (`HT.hulk_length()`), the hold
+  beacon (`HT.beacon_length()`), stations (`HT.station_length()`) and look bench objects (`HT.object_length()`) read
+  their sizes from render/hull_table.gd;
   the rules root, arcs and picking never move. godot/render/test/size_law_check.gd proves no two hulls overlap at rest
   and no hull reaches into a station hex.
 - The glb manifest (godot/assets/ships/manifest.json) carries each hull's `length_world`. The check proves every hull's

@@ -50,6 +50,24 @@ static func station_review_footprint(view: Dictionary, hw: Callable) -> Dictiona
 	var radius := origin.distance_to(neighbour) / sqrt(3.0)
 	return {"cells": cells, "centre": [centre.x, centre.y, centre.z], "hex_radius": radius}
 
+# Issue 2471: every solid hex on the board, the one inventory the drawn rest pose reads (render/rest_pose.gd). A cell is
+# solid when it belongs to a map hole (any kind: station, hulk, rock, moon, comet, deadstar) or its terrain kind is in
+# the rules' BLOCKING table (passed in, so this keeps no list of its own). Returns [Vector2i(q, r)], each cell once.
+static func solid_cells(view: Dictionary, blocking: Dictionary) -> Array:
+	var seen := {}
+	var map_v = view.get("map", {})
+	if map_v is Dictionary:
+		for hole in map_v.get("holes", []):
+			for cell in hole.get("cells", []):
+				seen[Vector2i(int(cell[0]), int(cell[1]))] = true
+	var terrain = view.get("terrain", {})
+	if terrain is Dictionary:
+		for key in terrain:
+			if bool(blocking.get(str(terrain[key]), false)):
+				var qr := str(key).split(",")
+				seen[Vector2i(int(qr[0]), int(qr[1]))] = true
+	return seen.keys()
+
 func build(view: Dictionary, hw: Callable) -> void:
 	var rng := RandomNumberGenerator.new()
 	# The board already has the world's seed and biome. Read them through the

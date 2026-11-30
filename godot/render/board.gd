@@ -19,11 +19,10 @@ const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const HS := 10.0
 var HW := HS * sqrt(3.0)
 # The one scale table's board-side sizes (issue 710, R247; docs/playbooks/scale.md). All in world units, HEX_S = 10.
-const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex (the O1_37 fallback only; T2 is fitted to its hexes)
-const STATION_PER_HEX := 4.0
-const STATION_BIG_LEN := A4P.LARGE_STATION_SIZE  # a cluster of 5 or more station hexes
-const STATION_BIG_HEXES := 5
-const HULK_SCALE := 11.0           # a board wreck: the A4 hull scaled to this length
+# issue 2471 (R490): the sizes live in render/hull_table.gd with the one size law; these names stay for the board's readers
+const STATION_BIG_LEN := HT.STATION_BIG_LEN     # a cluster of 5 or more station hexes
+const STATION_BIG_HEXES := HT.STATION_BIG_HEXES
+static var HULK_SCALE: float = HT.hulk_length()   # a board wreck: the A4 hull scaled to this length (about 11)
 const PLANET_R_DEFAULT := 3.0      # the map's planet radius in hexes when it names none
 const PLANET_EDGE_K := 1.5         # planetEdge: R * 1.5 * HEX_S + HEX_S / 2
 
@@ -1101,7 +1100,7 @@ func _terrain(warm_station := false) -> void:
 		var clearance := HS
 		for p in centres:
 			clearance = maxf(clearance, cen.distance_to(p) + HS)
-		var size := STATION_BIG_LEN if cl.size() >= STATION_BIG_HEXES else STATION_BASE_LEN + STATION_PER_HEX * cl.size()
+		var size := HT.station_length(cl.size())
 		var teaching: bool = cl.size() == 3 and VW.get("map", {}).get("stationR", 0) == 1
 		var rel: Array = []
 		for p in centres:
@@ -1355,8 +1354,8 @@ func _put_station(station: Node3D) -> void:
 # reads as the relay the fleets fight over. Picture only: the rules place nothing there and ships still end their moves on
 # the hex above it. It sits below the board plane (its top under the grid), so a ship holding the hex floats over it, and its
 # lens is turned toward the player's side of the board and tipped up, so the blue rings read from the battle camera.
-const BEACON_SRC_LEN := 7.5   # O3's length_world
-static var BEACON_LEN: float = HT.drawn(BEACON_SRC_LEN)   # through the one size law (12, below its knee; issue 2471)
+const BEACON_SRC_LEN := HT.BEACON_SRC_LEN   # O3's length_world
+static var BEACON_LEN: float = HT.beacon_length()   # through the one size law (below its knee; issue 2471)
 const BEACON_TOP := -0.6      # the highest point of the beacon, just under the grid
 const BEACON_TILT := 35.0     # degrees the lens is tipped up from level
 # Ryan's 1536B look (Nov 22, "Lift it onto the hex"): under the grid, the beacon slid to the near edge of its hex from the

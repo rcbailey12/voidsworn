@@ -77,7 +77,7 @@ const SKIES := [
 ]
 const STORM_HEXES := ["0,0", "1,0", "-1,0", "0,1", "0,-1", "1,-1", "-1,1", "2,-1", "-2,1"]
 # hulls with no faction and class of their own in the battle: drawn from their file at a stated length
-const OBJ_LEN := {"S1_51": 2.56, "S2_23": 2.56, "B23_51": 2.56, "O1_37": 46.0, "O2_37": 17.6, "O3_11": 8.0}
+# issue 2471: object lengths come from the one size law (render/hull_table.gd object_length), never a copy here
 
 var args := {}
 var out := ""
@@ -475,7 +475,8 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 		u["tpl"] = squad_tpl if squad_tpl != "" else ("spore" if fac == "chorus" else "fighter")
 	if code != "":
 		u["code"] = code
-		u["L"] = float(OBJ_LEN.get(code, 10.0))
+		var obj_len := HT.object_length(code)
+		u["L"] = obj_len if obj_len > 0.0 else HT.drawn_length(code, cls)
 	sv.setup(u, pos, true)
 	if MM_TRIAL.has_missing:
 		return null
