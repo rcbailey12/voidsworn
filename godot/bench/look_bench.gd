@@ -1309,7 +1309,7 @@ const PROP_CELL := Vector2i(1280, 720)
 
 
 # the real render/board.gd built over `terrain` (and station holes), in the bench world, for one board of the part
-func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Array, kind: String) -> Node3D:
+func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Array, kind: String, props_world := false) -> Node3D:
 	var hexes := []
 	for q in range(-8, 9):
 		for r in range(-8, 9):
@@ -1322,6 +1322,7 @@ func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Arra
 	rules.w = {"seed": 7, "biome": {"rock": "stone", "planet": 4, "station": kind}}
 	var board: Node3D = load("res://render/board.gd").new()
 	board.name = "prop_board"
+	board.props_world = props_world   # true: the world draws rocks and debris, as in a battle (battle.gd)
 	world.add_child(board)
 	board.build(rules)
 	return board
@@ -1451,6 +1452,17 @@ func _props_part() -> void:
 	want += 2
 	world.remove_child(hh)
 	hh.queue_free()
+	# issue 2459 (RC6, Ryan's b2-8 "a few asteroids surrounding one hulk"): a graveyard wreck field as rules.gd lays it
+	# (a hulk with debris on most of its six neighbours), drawn by the world's living terrain and the board together
+	var wf := {"0,0": "hulk", "1,0": "debris", "0,1": "debris", "-1,1": "debris", "-1,0": "debris", "1,-1": "debris",
+		"4,-2": "hulk", "5,-2": "debris", "4,-1": "debris", "3,-1": "debris", "4,-3": "debris"}
+	await _world({"rock": "stone", "planet": 4}, wf, [{"q": -5, "r": 0}])
+	_clear()
+	var wfb := _prop_board(wf, [], {}, [], "", true)
+	await _prop_still("WF1_wreck_field_%s" % tag, (_hex(0, 0) + _hex(1, 0)) * 0.5, [170, 26])
+	want += 2
+	world.remove_child(wfb)
+	wfb.queue_free()
 	var facs_want := 4 if tag == "old" else 6
 	if seen.size() != facs_want:
 		_prop_fail("graveyard drew %d factions' hulks %s, want %d" % [seen.size(), str(seen.keys()), facs_want])
