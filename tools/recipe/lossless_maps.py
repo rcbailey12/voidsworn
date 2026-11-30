@@ -33,7 +33,9 @@ def sniff(b):
         return ('WebP lossless', True) if b'VP8L' in b[12:64] and b'VP8 ' not in b[12:64] else ('WebP lossy', False)
     if b[:12] == b'\xabKTX 20\xbb\r\n\x1a\n':
         vk = struct.unpack('<I', b[12:16])[0] if len(b) >= 16 else 0
-        return ('KTX2 BC5', True) if vk in (141, 142) else (f'KTX2 format {vk}', False)   # BC5 is the plan's allowed GPU format
+        # Artoo on PR 2397: no KTX2 passes. BC5 (141, 142) is block compressed and keeps red and green only, so an ORM map
+        # would lose its metal channel; GPU compression, if ever approved, gets its own check by role
+        return f'KTX2 format {vk}' + (' (BC5, two channels)' if vk in (141, 142) else ''), False
     return 'unknown', False
 
 
@@ -100,6 +102,12 @@ def source_problems(job, cell, code, need=False):
     if not found:
         (probs if need else notes).append(f'no stage 5 normal or ORM source maps for {cell} in {job}')
         return probs, notes
+    if need:      # Artoo on PR 2397: a paint stack ship bakes all four (paint_stack.py: hull and parts, normal and ORM), so one
+        # present PNG never stands in for a missing role whose source could have been lossy
+        have = {re.fullmatch(re.escape(cell) + r'_(hull|parts)_(normal|orm)\.\w+', os.path.basename(p)).groups() for p in found}
+        for atlas in ('hull', 'parts'):
+            for role in ROLES:
+                if (atlas, role) not in have: probs.append(f'no stage 5 source map {cell}_{atlas}_{role} in {job}: its loss cannot be checked')
     kept = kept_lossy()
     for p in found:
         with open(p, 'rb') as f: fmt, ok = sniff(f.read(64))
@@ -200,8 +208,13 @@ def selftest():
         case('source_png', False, source_problems(d, 'C', 'X', need=True)[0], '')
         put({'C_hull_normal.png': png, 'C_hull_orm.png': jpg, 'C_parts_normal.png': png, 'C_parts_orm.png': png})
         case('source_renamed_jpg (export7 would re-encode it)', True, source_problems(d, 'C', 'X', need=True)[0], 'C_hull_orm.png')
+        put({'C_hull_normal.png': png})
+        case('source_partial (one of four) on a paint stack ship', True, source_problems(d, 'C', 'X', need=True)[0], 'C_hull_orm')
         put({})
         case('source_missing on a paint stack ship', True, source_problems(d, 'C', 'X', need=True)[0], 'no stage 5')
+    bc5 = b'\xabKTX 20\xbb\r\n\x1a\n' + struct.pack('<I', 141) + bytes(48)
+    if sniff(bc5)[1] or sniff(png)[1] is not True: bad += 1; print('WRONG KTX2 BC5 passed as lossless')
+    else: print('ok    ktx2_bc5 (two channels, block compressed) is not lossless')
     rows = manifest_rows({'ships': {'A': {'files': {'A_normal.jpg': {'bytes': 9}, 'A_orm.png': {'bytes': 9}, 'A_base.jpg': {'bytes': 9}}},
                                     'O1_37': {'files': {'O1_37_parts_orm.jpg': {'bytes': 9}}}}})
     want = [('A', 'hull normal', 'JPEG', 9, False), ('O1_37', 'parts orm', 'JPEG', 9, True)]
