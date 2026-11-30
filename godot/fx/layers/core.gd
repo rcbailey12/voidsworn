@@ -139,11 +139,14 @@ void fragment() {
 		float sa = ang * 2.2 + seed * 9.0;
 		float jag = 0.90 + 0.20 * mix(h21(vec2(floor(sa), 0.0)), h21(vec2(floor(sa) + 1.0, 0.0)), smoothstep(0.75, 1.0, fract(sa)));
 		float rr = (mix(0.10, 0.56, grow) + 0.06 * age) * jag;
-		float wdt = 0.06 + 0.05 * age;
+		float wdt = 0.04 + 0.04 * age;   // lead's combined pass (r2): a thinner fringe
 		// dispersion: each channel's ring sits at a slightly different radius
 		vec3 ring = vec3(exp(-pow((r - rr * 1.06) / wdt, 2.0)), exp(-pow((r - rr) / wdt, 2.0)), exp(-pow((r - rr * 0.94) / wdt, 2.0)));
 		vec3 bow = 0.55 + 0.45 * cos(6.2831853 * (ang / 6.2831853 + r * 0.8 + vec3(0.0, 0.33, 0.67)));
-		vec3 fringe = ring * mix(vec3(1.0), bow, 0.8) * facet * pane * 0.8;
+		// lead's combined pass (r2): r1 read as a cartoon rainbow donut. The fringe now shows only on some shard edges,
+		// paler and dimmer, so it reads as light caught in broken glass rather than a drawn ring.
+		float lit = smoothstep(0.40, 0.70, h21(vec2(floor(sa) + 3.0, seed * 7.0)));
+		vec3 fringe = ring * mix(vec3(1.0), bow, 0.5) * facet * pane * 0.45 * lit;
 		float glow_in = smoothstep(rr, rr * 0.2, r) * (0.55 + 0.45 * pane) * facet;
 		col = vec3(1.0) * core * 1.8 + fringe * 1.1 + mix(mid_col, hot_col, 0.6) * glow_in * 0.55;
 		col *= fade * fade * power * fx_gain;
