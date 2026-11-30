@@ -48,6 +48,10 @@
 #   lossy_embedded  the same normal moved into the glb as an embedded JPEG          must FAIL (embedded in the glb)
 #   lossy_source    (src=JOB given) a stage 5 source ORM map turned JPEG            must FAIL (a stage 5 source map)
 #                   O1_37, the kept exception (lossless_maps.json), must PASS all three, reported as kept
+#   v2_no_label     (a destruct v2 export, issue 2404) the first ship surface's       must FAIL (no segment label)
+#                   segment labels (TEXCOORD_2) taken off
+#   v2_unpaired     the same, one joint face node and its payload row removed         must FAIL (a joint face unpaired)
+#                   A v1-only export (the switch off, every ship today) is the pass case, unchanged.
 # A case whose points the export does not carry is skipped and named (issue 1413: an objective has no guns, and the Relay beacon
 # has no engines, braking or boarding points and no breach anchors). The 'pass' case still proves the check accepts that export,
 # so a point the game requires and the export lacks fails there, not here.
@@ -170,6 +174,10 @@ def near_anchor_primitive(g, trim):
     material.setdefault('extras', {}).pop('hull_surface', None)
     if trim: material['extras']['hull_surface'] = 1
     probe['material'] = len(g['materials']); g['materials'].append(material); prims.append(probe)
+    v2 = (root.get('extras') or {}).get('voidsworn_destruct', {}).get('v2')
+    if v2 and 'TEXCOORD_2' in hull['attributes']:      # issue 2404: the probe shares the hull's labels; give it its one range
+        seg = int(round(float(CE.accessor(g, _blob0, hull['attributes']['TEXCOORD_2'])[ids[k][0]][0])))
+        v2['ranges'].append(dict(surface='anchor_probe', ranges=[[seg, 0, 1]]))
 
 
 def hull_trim_near(g): near_anchor_primitive(g, True)
@@ -297,6 +305,15 @@ if not wing and BREACH and any((m.get('extras') or {}).get('hull_surface') for m
     CASES += (('no_trim_marker', no_trim_marker, 1, 'from a part (at least'),)
 if any(re.fullmatch(r'turret_\d+', str(n.get('name', ''))) for n in _g0['nodes']):     # issue 560: only an export that has turrets
     CASES += (('turret_merged', turret_merged, 1, 'merged it into the ship mesh'), ('turret_no_mesh', turret_no_mesh, 1, 'no turning mesh'))
+# issue 2404: a destruct v2 export (voidsworn_destruct.v2, the ship json's destruct_v2 switch on) must fail when one surface
+# loses its segment labels and when a joint face loses its partner; a v1-only export is the pass case above, unchanged
+def v2_no_label(g): g['meshes'][next(n for n in g['nodes'] if n.get('name') == code)['mesh']]['primitives'][0]['attributes'].pop('TEXCOORD_2', None)
+def v2_unpaired(g):
+    root = next(i for i, n in enumerate(g['nodes']) if n.get('name') == code); f = g['nodes'][root]['extras']['voidsworn_destruct']['v2']['joint_faces'].pop(0)
+    i = next(i for i, n in enumerate(g['nodes']) if n.get('name') == f['node']); g['nodes'][root]['children'].remove(i); g['nodes'][i] = dict(name='x_removed')
+_v2_0 = (next(n for n in _g0['nodes'] if n.get('name') == code).get('extras') or {}).get('voidsworn_destruct', {}).get('v2')
+if not wing and _v2_0 and _v2_0.get('joint_faces'):
+    CASES += (('v2_no_label', v2_no_label, 1, 'have no segment label'), ('v2_unpaired', v2_unpaired, 1, 'is unpaired'))
 def checked_points():
     cj = os.path.join(src, code + '_check.json')
     # Read this check's result, never an older check's cached list of bells.

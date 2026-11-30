@@ -6,7 +6,7 @@
 (.claude/rules/ holds sections 3.5 to 9). contrib/opus/LOOP.md "The seats" for who does what. Look up a ruling with
 `grep "| R4" contrib/opus/FINDINGS.md`, never by reading the whole file. Nothing under docs/archive/ is followed.
 
-**Goal now.** Close out for the playtest exe (R465, R466): land the agreed fixes, build the exe from a finished main,
+**Goal now.** Close out for the playtest exe (R465, R466; R484 lets post-playtest plan work that lands by about Nov 30 16:00 UTC go in): land the agreed fixes, build the exe from a finished main,
 verify it launches on Ryan's PC, tell him what is in and what was left out. Then a fresh Board (R480) and one cohesive
 post-playtest plan (contrib/opus/plans/ship_exteriors_plan.md, section 11 damage language, R473).
 
