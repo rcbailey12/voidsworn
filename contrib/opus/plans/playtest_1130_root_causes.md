@@ -297,7 +297,8 @@ step 6 craft, engines and stations).
 Switch-on rule (R492, settled in this round): no layer goes live for the player while it is still shader math. Steps 1 and 3
 (the paired run and the switch-on) wait until each layer they turn on samples its authored atlas; until then the layers stay
 behind VS_LAYER_SPLIT for tests and look benches only. The pilot atlases get their own slot before step 1: Sunward death,
-Glasswright death and one heavy hit. The authored-asset requirement is a gate on step 4, not a note beside it. Step 1 then runs after PR 2481 on the switch-on candidate, with off and `all` timing,
+Glasswright death and one heavy hit. The authored-asset requirement is a gate on step 4, not a note beside it. Step 1's final run waits for both PR 2481 and 2501 (2501 changes the Pyre-Barge's drawn length, and the Pyre-Barge is in
+the 20-ship scene gate; earlier runs are diagnostics only, bakes do not wait), on the switch-on candidate, with off and `all` timing,
 the flash counter and look checks, before step 3 turns anything on. PR 2461 (2436, weapons wave 1) is held on the same rule; it is
 reworked to authored atlases (fb1865cd) and waits on the PC bake pictures, then takes its sizes from the one weight table.
 Owner: B7 (Chorus first), then layered effects steps 4 to 6 with an authored-asset requirement added to each step.
@@ -527,7 +528,8 @@ smoke exe possible after phase 0. Hot files merge in the R498 order kept in back
    2502 squadrons and 2501 two-hex top ships (R497), each on 2481. PR 2357 may land before the weight table; PR 2489 (2465)
    lands the table and its sound side; PR 2494 (2466) rebases on 2357; PR 2461 waits on the table and its bake pictures.
    Telemetry: PR 2482 (2458). Astra and Muse review each against this map, as PR comments (R499).
-2. **Pictures wait for the sizes:** battle captures and effect baselines are taken after PR 2481 is on main (top-tier ships
+2. **Pictures wait for the sizes:** battle captures and the final effect baselines (step 1's off and all timing, flash and
+   look) are taken after PR 2481 and 2501 are both on main; earlier runs are diagnostics only (top-tier ships
    after 2501). Re-shoot points after that: each effect step re-shoots only the effects it changed, and B2's contrast check
    re-runs once after B5's sky. Bakes themselves can run any time.
 3. **Damage foundation, phase 1 item 1 (R499):** the game reads the v2 damage labels (a Codex job), then the 11.6 proof on

@@ -41,8 +41,9 @@ Rulings since the playtest (FINDINGS on main):
 **Playtest unblockers (fixes, no taste; each reviewed by Astra and Muse against the root cause map).** Merge order where
 they share files is the hot-file order in section 0a; in short PR 2470, PR 2473 (2464), PR 2462, PR 2481 (2471), 2502, 2501. 2470, 2473 and 2481 all edit
 scenes/battle/battle.gd; 2473 and 2481 both touch the drop-line in render/ship_view.gd and the plan ghost; 2462 and 2481 both
-place stations. PR 2481 lands before section 3's battle job and before layered effects step 1, so shots and baselines are
-taken once at the new sizes. Weight table: PR 2357 may land first; PR 2489 (2465) lands weapon_weight.gd with the sound
+place stations. PR 2481 and 2501 land before section 3's battle job and before layered effects step 1's final baseline, so shots and
+baselines are taken once at the final sizes (2501 changes the Pyre-Barge's drawn length, and the Pyre-Barge is in the
+20-ship scene gate). Earlier runs are diagnostics only; bakes do not wait. Weight table: PR 2357 may land first; PR 2489 (2465) lands weapon_weight.gd with the sound
 side; only PR 2461 waits on the table, then swaps its weight_standin.gd for it and retires WEIGHT_BY_ID (fx_weapons.gd:46).
 
 | Item | Root cause, shared place | Joins or replaces |
@@ -117,7 +118,8 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   38 shipped kinds, one textured, plus the engine plume and idle motion), and the six layer shaders in fx/layers/ sample
   no textures. Switch-on rule (R492): steps 1 and 3 turn on nothing for the player until each layer samples its authored
   atlas; until then the layers stay behind VS_LAYER_SPLIT for tests and look benches. Pilot atlases first (Sunward death,
-  Glasswright death, one heavy hit); step 1 runs after PR 2481 on the switch-on candidate with off and `all` timing, flash
+  Glasswright death, one heavy hit); step 1's final run waits for both PR 2481 and 2501 (the Pyre-Barge in the 20-ship scene gate changes length in 2501;
+  earlier runs are diagnostics only, bakes do not wait) and runs on the switch-on candidate with off and `all` timing, flash
   counter and look checks. Hit severity reaches every layer from the real hit result, never a constant (PR 2461's shield
   layer hard-codes 1.0); the 2461 hold lifts after one weapon is shown on a shield at two severities. Steps 4 (deaths),
   5 (weapons) and 6 (craft, stations) are gated, not just noted: every layer they ship draws from a baked sim flipbook or a
@@ -133,7 +135,7 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   Step 5 sizes every weapon's layers (size, layer count, flash, debris) from the weapon weight curve of 2465 (RC12), so a
   Corona arc lands bigger and heavier than a small lance, inside the flash counter.
 - **Size law (RC5, PR 2481, R491):** effect sizes come from a ship's L, so they follow PR 2481 with no change of their own;
-  the step 1 paired run and the look_bench baselines are taken once after PR 2481 merges, not per effect.
+  the step 1 paired run and the look_bench baselines are taken once after PR 2481 and 2501 both merge, not per effect. Earlier runs are diagnostics only; bakes do not wait.
 
 ## 2. Ships: contrib/opus/plans/ship_exteriors_plan.md (track 2)
 
