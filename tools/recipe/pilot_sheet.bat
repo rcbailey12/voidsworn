@@ -8,7 +8,9 @@ rem It runs the look bench on both revisions with the fleet at cameras 170 and 2
 rem (tools\pc\jobs\look_bench.bat, its own home look_bench_pilot so runs of other parts are never reused), then
 rem tools\recipe\pilot_sheet.py makes the sheets. They land in Downloads\voidsworn_test\look_bench_pilot\pilot\<before>_vs_<after>\
 rem and the folder opens. Optional labels a job may set first: PILOT_BEFORE_REV, PILOT_AFTER_REV (for example "rev 0"),
-rem PILOT_BEFORE_STAGE, PILOT_AFTER_STAGE (sheet built, paint proof, installed, accepted; default installed).
+rem PILOT_BEFORE_ACCEPTED, PILOT_AFTER_ACCEPTED (the FINDINGS row where Ryan accepted that look, for example R480).
+rem The stage on each tile comes from the stills' own stamps (installed, or pre-merge capture on a job branch); a side is
+rem labelled accepted only with its FINDINGS row, and a still rendered at another commit than its run is refused.
 setlocal EnableExtensions
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "AFTER=%~1"
@@ -25,8 +27,6 @@ if /i "%BEFORE%"=="none" (
   echo FAILED: the pilot sheet needs a BEFORE revision
   exit /b 2
 )
-if not defined PILOT_BEFORE_STAGE set "PILOT_BEFORE_STAGE=installed"
-if not defined PILOT_AFTER_STAGE set "PILOT_AFTER_STAGE=installed"
 
 set "LB_HOME=%VT%\look_bench_pilot"
 set "LB_ARGS=--part fleet --fleet-cams 170,26"
@@ -70,12 +70,14 @@ if /i not "%FACTION%"=="all" set "EXPECT=%OUT%\%FACTION%\pages.json"
 rem an empty quoted word can be lost on the way through the watchdog, so a label goes in only when it is set
 if defined PILOT_BEFORE_REV set FARGS=%FARGS% --before-rev "%PILOT_BEFORE_REV%"
 if defined PILOT_AFTER_REV set FARGS=%FARGS% --after-rev "%PILOT_AFTER_REV%"
+if defined PILOT_BEFORE_ACCEPTED set FARGS=%FARGS% --before-accepted %PILOT_BEFORE_ACCEPTED%
+if defined PILOT_AFTER_ACCEPTED set FARGS=%FARGS% --after-accepted %PILOT_AFTER_ACCEPTED%
 
 echo   2 of 2: sheets into %OUT%
 set "JW=%~dp0..\pc\job_wrap.bat"
 call "%JW%" init "%LB_HOME%\pilot" "%PC_GPU_ISSUE%" "pil"
 if errorlevel 1 exit /b %ERRORLEVEL%
-set "JW_STEP=pilot sheet" & set "JW_EXPECT=%EXPECT%" & call "%JW%" run 900 "%JW_PIL%" "%~dp0pilot_sheet.py" --before "%RUN_B%" --after "%RUN_A%" --out "%OUT%" --before-stage "%PILOT_BEFORE_STAGE%" --after-stage "%PILOT_AFTER_STAGE%" %FARGS% > "%LB_HOME%\pilot\pilot_log.txt" 2>&1
+set "JW_STEP=pilot sheet" & set "JW_EXPECT=%EXPECT%" & call "%JW%" run 900 "%JW_PIL%" "%~dp0pilot_sheet.py" --before "%RUN_B%" --after "%RUN_A%" --out "%OUT%" %FARGS% > "%LB_HOME%\pilot\pilot_log.txt" 2>&1
 type "%LB_HOME%\pilot\pilot_log.txt"
 call "%JW%" end
 set "RC=%ERRORLEVEL%"

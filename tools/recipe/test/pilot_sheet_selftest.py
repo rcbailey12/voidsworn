@@ -18,6 +18,7 @@ RECIPE = HERE.parent
 sys.path.insert(0, str(RECIPE))
 sys.path.insert(0, str(RECIPE.parent))
 import pilot_sheet as PS  # noqa: E402
+import picture_provenance as PP  # noqa: E402
 from picture_provenance import open_picture, save_picture, verify  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -32,9 +33,16 @@ def ok(cond, what):
         FAILS.append(what)
 
 
+def full(c):
+    """a fake 40 character commit from a short hex word"""
+    return (c * 40)[:40]
+
+
 def fake_run(root, name, colour, commit, v2=True, wounds=True, cams=(170, 26), stage='installed in game', skies=('deep',),
-             new_codes=False):
+             new_codes=False, stamp_commit=None):
+    """stills are stamped at stamp_commit (default: the run's own commit), as the bench stamps them from its checkout"""
     run = root / name
+    PP.revision = lambda repo: dict(source_commit=full(stamp_commit or commit), source_dirty=False, source_diff_sha256='')
     stills = []
     for sky in skies:
         d = run / 'fleet' / sky
@@ -48,12 +56,13 @@ def fake_run(root, name, colour, commit, v2=True, wounds=True, cams=(170, 26), s
                 save_picture(im, d / fn, stage)
                 stills.append(dict(part='fleet' if cam == 170 else 'fleet_cam', cam=cam, sky=sky, file='fleet/%s/%s' % (sky, fn),
                                    code=code, what=what, length=10.0, step=0))
-    rep = dict(commit=commit, stills=stills, warnings=[], parts={})
+    rep = dict(commit=full(commit)[:8], stills=stills, warnings=[], parts={})
     if v2 is not None:
         rep['ship_look_v2'] = v2
     rep['wounds_v2'] = wounds
     run.mkdir(parents=True, exist_ok=True)
     (run / 'bench.json').write_text(json.dumps(rep), encoding='utf-8')
+    (run / 'commit.txt').write_text(full(commit) + '\n', encoding='utf-8')
     return run
 
 
@@ -64,11 +73,13 @@ def overlap(a, b):
 def main():
     tmp = Path(tempfile.mkdtemp(prefix='pilot-sheet-selftest-'))
     try:
-        before = fake_run(tmp, 'before', (120, 60, 40), 'aaaaaaaa11')
-        after = fake_run(tmp, 'after', (40, 90, 140), 'bbbbbbbb22', new_codes=True)
+        before = fake_run(tmp, 'before', (120, 60, 40), 'a')
+        after = fake_run(tmp, 'after', (40, 90, 140), 'b', new_codes=True, stage='pre-merge capture')
+        acc_row = next(ln.split('|')[1].strip() for ln in PS.FINDINGS.read_text(encoding='utf-8').splitlines()
+                       if ln.startswith('| R'))
         out = tmp / 'sheets'
         rc = PS.main(['--before', str(before), '--after', str(after), '--out', str(out), '--before-rev', 'rev 0',
-                      '--after-rev', 'rev 1', '--before-stage', 'accepted', '--after-stage', 'paint proof'])
+                      '--after-rev', 'rev 1', '--before-accepted', acc_row])
         ok(rc == 0, 'the sheet builds from two fleet runs at cameras 170 and 26')
         pages = sorted(out.glob('*/*.jpg'))
         names = sorted(p.name for p in pages)
@@ -89,9 +100,10 @@ def main():
         ok(len(tiles) == 12, 'twelve Sunward tiles: three hulls, before and after, two cameras')
         ok(all(t['code'] in t['label'] and t['side'].upper() in t['label'] and 'stage: ' in t['label'] for t in tiles),
            'every tile label names its code, side and stage')
-        ok(all(('rev 0 @aaaaaaaa' in t['label'] and 'stage: accepted' in t['label']) if t['side'] == 'before' else
-               ('rev 1 @bbbbbbbb' in t['label'] and 'stage: paint proof' in t['label']) for t in tiles),
-           'before tiles carry rev 0, its commit and "accepted"; after tiles rev 1, its commit and "paint proof"')
+        ok(all(('rev 0 @aaaaaaaa' in t['label'] and 'stage: accepted (%s)' % acc_row in t['label']) if t['side'] == 'before'
+               else ('rev 1 @bbbbbbbb' in t['label'] and 'stage: pre-merge capture' in t['label']) for t in tiles),
+           'before tiles carry rev 0, its commit and "accepted" with its FINDINGS row; after tiles rev 1, its commit and '
+           'the stage their stamps carry (pre-merge capture)')
         ok(any(t['code'] == 'S1_23' and t['side'] == 'before' for t in tiles) and
            any(t['code'] == 'S1_24' and t['side'] == 'after' for t in tiles),
            'a rebuilt hull with a new code is paired with the old one by its class')
@@ -113,20 +125,29 @@ def main():
 
         def refused(what, b, a, *extra):
             o = tmp / ('ref_' + what.replace(' ', '_')[:30])
-            rc = PS.main(['--before', str(b), '--after', str(a), '--out', str(o), *extra])
+            try:
+                rc = PS.main(['--before', str(b), '--after', str(a), '--out', str(o), *extra])
+            except SystemExit as e:          # argparse turns an unknown option away before anything runs
+                rc = 1 if e.code else 0
             ok(rc == 1 and not o.exists(), 'refuses, writing nothing: ' + what)
 
-        refused('V2 ship look off', fake_run(tmp, 'v2off', (9, 9, 9), 'cccccccc', v2=False), after)
-        refused('a run that does not record the V2 look', fake_run(tmp, 'v2none', (9, 9, 9), 'dddddddd', v2=None), after)
-        refused('Wounds V2 off', before, fake_run(tmp, 'woff', (9, 9, 9), 'eeeeeeee', wounds=False))
-        refused('no camera 26 stills', fake_run(tmp, 'no26', (9, 9, 9), 'ffffffff', cams=(170,)), after)
+        refused('V2 ship look off', fake_run(tmp, 'v2off', (9, 9, 9), 'c', v2=False), after)
+        refused('a run that does not record the V2 look', fake_run(tmp, 'v2none', (9, 9, 9), 'd', v2=None), after)
+        refused('Wounds V2 off', before, fake_run(tmp, 'woff', (9, 9, 9), 'e', wounds=False))
+        refused('no camera 26 stills', fake_run(tmp, 'no26', (9, 9, 9), 'f', cams=(170,)), after)
         refused('a cloud direction check still', before,
-                fake_run(tmp, 'cloud', (9, 9, 9), '12345678', stage='cloud direction check'))
-        bad = fake_run(tmp, 'unstamped', (9, 9, 9), '23456789')
+                fake_run(tmp, 'cloud', (9, 9, 9), '12', stage='cloud direction check'))
+        refused('a validly stamped still from another commit (an old still copied into a newer run)', before,
+                fake_run(tmp, 'oldstill', (9, 9, 9), '34', stamp_commit='a'))
+        refused('a paint proof stamp passed off as a bench capture', before,
+                fake_run(tmp, 'paintproof', (9, 9, 9), '56', stage='paint proof'))
+        refused('"accepted" with no FINDINGS row', before, after, '--before-accepted', 'R999999')
+        refused('"accepted" on pre-merge stills', before, after, '--after-accepted', acc_row)
+        bad = fake_run(tmp, 'unstamped', (9, 9, 9), '23')
         for p in (bad / 'fleet' / 'deep').glob('*.json'):
             p.unlink()
         refused('an unstamped still', before, bad)
-        refused('an unknown stage', before, after, '--after-stage', 'approved')
+        refused('a stage typed by hand is not an option', before, after, '--after-stage', 'accepted')
         refused('an unknown faction', before, after, '--faction', 'navy')
         refused('a sky the after run lacks', before, after, '--sky', 'storm')
         refused('not a bench run', tmp / 'nowhere', after)

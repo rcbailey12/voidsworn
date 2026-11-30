@@ -6,12 +6,15 @@ only the glue: it pairs each hull class across the two runs, lays them out and l
 revision and stage. The double-click wrapper on the PC is tools/recipe/pilot_sheet.bat.
 
 usage: python tools/recipe/pilot_sheet.py --before RUN --after RUN --out DIR [--faction voidsworn ...] [--sky frontier]
-                                          [--before-rev TEXT] [--after-rev TEXT] [--before-stage S] [--after-stage S]
+                                          [--before-rev TEXT] [--after-rev TEXT] [--before-accepted RNNN] [--after-accepted RNNN]
   RUN        a look bench run folder (bench.json and fleet/<sky>/ inside; tools/pc/jobs/look_bench.bat runs\\<commit>)
   --faction  one faction id per flag (voidsworn, corsair, ithar, deathless, chorus, hegemony); default every faction
   --sky      which bench sky to use (default: the first sky in the after run)
   --*-rev    the revision label shown before the commit, for example "rev 0" or "r3 bake 2" (default: none)
-  --*-stage  sheet built | paint proof | installed | accepted (default: installed, which is what the bench captures)
+  --*-accepted  the FINDINGS row (R number) where Ryan accepted that side's look; only then is its stage "accepted"
+The stage on every tile comes from the stills' own provenance stamps (a bench still is "installed" on main or "pre-merge
+capture" on a job branch), never from the caller, and every stamp must name the commit its bench.json says it ran
+(Artoo on PR 2400: an old still copied into a newer run, or a stage typed by hand, must not get a newer or stronger label).
 
 Writes into DIR/<faction>/:
   <faction>_c170_p<N>.jpg   camera 170 (the battle camera), before and after side by side at true pixel size, never scaled
@@ -35,6 +38,8 @@ LABEL = 22
 LABEL2 = 40               # the two-line label over a camera 170 tile (400 px wide)
 GAP = 6
 STAGES = ('sheet built', 'paint proof', 'installed', 'accepted')   # the four stages the ship exteriors plan keeps apart
+STAMP_STAGE = {'installed in game': 'installed', 'pre-merge capture': 'pre-merge capture'}   # what a bench still can be
+FINDINGS = HERE.parents[1] / 'contrib' / 'opus' / 'FINDINGS.md'
 FACTIONS = {'voidsworn': 'Sunward Crusade', 'corsair': 'Ashfall Hullbreakers', 'ithar': 'Glasswrights',
             'deathless': 'Eclipse', 'chorus': 'Chorus', 'hegemony': 'Meridian Directorate'}
 BG = (14, 15, 18)
@@ -76,7 +81,32 @@ def load_run(run, side):
         raise Refused(f'{side} run {run.name} has no camera 26 fleet stills: run the bench with --part fleet --fleet-cams 170,26')
     if not any(k[2] == 170 for k in stills):
         raise Refused(f'{side} run {run.name} has no camera 170 fleet stills: run the bench with --part fleet --fleet-cams 170,26')
-    return dict(dir=run, rep=rep, stills=stills, commit=str(rep.get('commit', ''))[:8] or '?')
+    full = str(rep.get('commit', '')).strip().lower()
+    cf = run / 'commit.txt'                # look_bench.bat writes the full commit beside bench.json
+    if cf.is_file():
+        txt = cf.read_text(encoding='utf-8', errors='replace').strip().lower()
+        if full and not txt.startswith(full):
+            raise Refused(f'{side} run {run.name}: bench.json commit {full} does not match commit.txt {txt[:12]}')
+        full = txt or full
+    if len(full) < 7 or any(c not in '0123456789abcdef' for c in full):
+        raise Refused(f'{side} run {run.name} does not record which commit it benched (bench.json commit {full!r})')
+    return dict(dir=run, rep=rep, stills=stills, full=full, commit=full[:8])
+
+
+def accepted_row(rnum, side):
+    """'accepted' needs a FINDINGS row: the R number must exist there, so a typed word alone never raises the stage"""
+    if not rnum:
+        return ''
+    r = rnum.strip().upper()
+    if not (r.startswith('R') and r[1:].isdigit()):
+        raise Refused(f'--{side}-accepted takes a FINDINGS row like R480, not {rnum!r}')
+    try:
+        rows = FINDINGS.read_text(encoding='utf-8')
+    except OSError:
+        raise Refused(f'--{side}-accepted {r}: cannot read {FINDINGS} to check the acceptance row') from None
+    if ('| %s |' % r) not in rows:
+        raise Refused(f'--{side}-accepted {r}: no such row in contrib/opus/FINDINGS.md')
+    return r
 
 
 def label(side, run, rev, stage, code, cam):
@@ -105,15 +135,14 @@ def footer_height(width, n_sources):
     return (lines * 13 + 10) * scale + 4
 
 
-def build(before, after, out, factions=None, sky=None, before_rev='', after_rev='', before_stage='installed',
-          after_stage='installed'):
+def build(before, after, out, factions=None, sky=None, before_rev='', after_rev='', before_accepted='',
+          after_accepted=''):
     from PIL import Image, ImageDraw
     from picture_provenance import Review
-    for st in (before_stage, after_stage):
-        if st not in STAGES:
-            raise Refused(f'unknown stage {st!r}; use one of: {", ".join(STAGES)}')
+    acc = {'before': accepted_row(before_accepted, 'before'), 'after': accepted_row(after_accepted, 'after')}
     b = load_run(before, 'before')
     a = load_run(after, 'after')
+    seen = {'before': set(), 'after': set()}      # the stamp stages each side's stills carry
     skies = []
     for k in a['stills']:
         if k[0] not in skies:
@@ -137,9 +166,28 @@ def build(before, after, out, factions=None, sky=None, before_rev='', after_rev=
         except (ValueError, OSError, KeyError) as e:
             raise Refused(f'{side} still {p.name} has no valid provenance stamp ({e}); rerun the bench, do not relabel') from None
         recs = review.take_sources()
-        if any(src['stage'] == 'cloud direction check' for r in recs for src in [r, *r.get('sources', [])]):
+        srcs = [src for r in recs for src in [r, *r.get('sources', [])]]
+        if any(src['stage'] == 'cloud direction check' for src in srcs):
             raise Refused(f'{side} still {p.name} is a cloud direction check (software renderer), not a PC capture')
+        wrong = sorted({src['source_commit'][:12] for src in srcs if not src['source_commit'].lower().startswith(run['full'])})
+        if wrong:
+            raise Refused(f'{side} still {p.name} was rendered at {", ".join(wrong)}, not at {run["commit"]} that its '
+                          f'bench.json claims: an old still in a newer run; rerun the bench, do not relabel')
+        for src in srcs:
+            if src['stage'] not in STAMP_STAGE:
+                raise Refused(f'{side} still {p.name} is stamped {src["stage"]!r}, not a game capture')
+            seen[side].add(STAMP_STAGE[src['stage']])
         return im, p, recs
+
+    def stage_of(side):
+        if len(seen[side]) != 1:
+            raise Refused(f'the {side} stills mix stamp stages ({", ".join(sorted(seen[side]))}): bench one revision per run')
+        st = next(iter(seen[side]))
+        if acc[side]:
+            if st != 'installed':
+                raise Refused(f'--{side}-accepted {acc[side]}: the {side} stills are a {st}, not installed on main')
+            return 'accepted (%s)' % acc[side]
+        return st
 
     plan = []          # (faction, what, before c170, after c170, before c26, after c26)
     for fac in want:
@@ -190,9 +238,10 @@ def build(before, after, out, factions=None, sky=None, before_rev='', after_rev=
             for i, ((ib, pb, _), (ia, pa, _), r) in enumerate(chunk):
                 x0 = (i % per_row) * (pair_w + 3 * GAP)
                 y = HEADER + (i // per_row) * (LABEL2 + ch + GAP)
-                for side, im, p, s, rev, stage, x, band in (
-                        ('before', ib, pb, r[2], before_rev, before_stage, x0, BEFORE_BAND),
-                        ('after', ia, pa, r[3], after_rev, after_stage, x0 + cw + GAP, AFTER_BAND)):
+                for side, im, p, s, rev, x, band in (
+                        ('before', ib, pb, r[2], before_rev, x0, BEFORE_BAND),
+                        ('after', ia, pa, r[3], after_rev, x0 + cw + GAP, AFTER_BAND)):
+                    stage = stage_of(side)
                     text = label(side, b if side == 'before' else a, rev, stage, s.get('code', '?'), 170)
                     dr.rectangle((x, y, x + cw - 1, y + LABEL2 - 2), fill=band)
                     dr.multiline_text((x + 4, y + 1), text, fill=FG, font=F, spacing=2)
@@ -220,9 +269,10 @@ def build(before, after, out, factions=None, sky=None, before_rev='', after_rev=
             dr.text((8, 7), '%s pilot  |  %s  |  camera 26 (closest)  |  %s sky' % (name, r[1].split('|')[-1], sky),
                     fill=FG, font=FB)
             tiles = []
-            for side, im, p, st, rev, stage, x, band in (
-                    ('before', ib, pb, r[4], before_rev, before_stage, 0, BEFORE_BAND),
-                    ('after', ia, pa, r[5], after_rev, after_stage, sw + GAP, AFTER_BAND)):
+            for side, im, p, st, rev, x, band in (
+                    ('before', ib, pb, r[4], before_rev, 0, BEFORE_BAND),
+                    ('after', ia, pa, r[5], after_rev, sw + GAP, AFTER_BAND)):
+                stage = stage_of(side)
                 text = label(side, b if side == 'before' else a, rev, stage, st.get('code', '?'), 26).replace('\n', '  |  ')
                 if s < 1.0:
                     text += '  (shown at %d%%)' % round(s * 100)
@@ -245,8 +295,8 @@ def build(before, after, out, factions=None, sky=None, before_rev='', after_rev=
     for fac, entries in index.items():
         (Path(out) / fac / 'pages.json').write_text(json.dumps(dict(
             faction=fac, name=FACTIONS[fac], sky=sky, before=dict(run=str(b['dir']), commit=b['commit'], rev=before_rev,
-                                                                  stage=before_stage),
-            after=dict(run=str(a['dir']), commit=a['commit'], rev=after_rev, stage=after_stage), pages=entries),
+                                                                  stage=stage_of('before')),
+            after=dict(run=str(a['dir']), commit=a['commit'], rev=after_rev, stage=stage_of('after')), pages=entries),
             indent=1) + '\n', encoding='utf-8')
     return [p for p, *_ in pages]
 
@@ -260,11 +310,12 @@ def main(argv=None):
     ap.add_argument('--sky')
     ap.add_argument('--before-rev', default='')
     ap.add_argument('--after-rev', default='')
-    ap.add_argument('--before-stage', default='installed')
-    ap.add_argument('--after-stage', default='installed')
+    ap.add_argument('--before-accepted', default='')
+    ap.add_argument('--after-accepted', default='')
     a = ap.parse_args(argv)
     try:
-        pages = build(a.before, a.after, a.out, a.faction, a.sky, a.before_rev, a.after_rev, a.before_stage, a.after_stage)
+        pages = build(a.before, a.after, a.out, a.faction, a.sky, a.before_rev, a.after_rev, a.before_accepted,
+                      a.after_accepted)
     except Refused as e:
         print('pilot sheet REFUSED: %s' % e)
         return 1
