@@ -113,24 +113,7 @@ static func hole_core(cells: Array, hw: Callable) -> Dictionary:
 	var inside := {}
 	for c in cells:
 		inside["%d,%d" % [int(c[0]), int(c[1])]] = [int(c[0]), int(c[1])]
-	var dirs := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
-	var depth := {}
-	var todo: Array = []
-	for k in inside:
-		var qr: Array = inside[k]
-		for d in dirs:
-			if not inside.has("%d,%d" % [qr[0] + d[0], qr[1] + d[1]]):
-				depth[k] = 1
-				todo.append(k)
-				break
-	while not todo.is_empty():
-		var k: String = todo.pop_front()
-		var qr: Array = inside[k]
-		for d in dirs:
-			var nk := "%d,%d" % [qr[0] + d[0], qr[1] + d[1]]
-			if inside.has(nk) and not depth.has(nk):
-				depth[nk] = int(depth[k]) + 1
-				todo.append(nk)
+	var depth := A4P.hole_depths(cells)
 	var mid := Vector3.ZERO
 	for k in inside:
 		mid += hw.call(inside[k][0], inside[k][1])
@@ -297,25 +280,21 @@ static func solid_at(node: Node3D, p: Vector3) -> bool:
 	return false
 
 static func station_fallback(parent: Node3D, p: Vector3) -> Node3D:
+	# Astra on PR 2462 (R492: no code-drawn shapes the player sees): with no station asset, or a station hex the station
+	# does not cover, the hex gets torn docking wreckage from the one wreck piece source, not two code cylinders
 	var node := Node3D.new()
 	node.name = "StationDock"
+	node.set_meta("station_dock", true)
 	parent.add_child(node)
 	node.position = p
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.28, 0.27, 0.22)
-	mat.metallic = 0.65
-	mat.roughness = 0.7
-	for tier in 2:
-		var mi := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = 5.0 if tier == 0 else 2.1
-		mesh.bottom_radius = 5.8 if tier == 0 else 2.5
-		mesh.height = 2.4 if tier == 0 else 3.0
-		mesh.radial_segments = 12
-		mi.mesh = mesh
-		mi.material_override = mat
-		node.add_child(mi)
-		mi.position.y = 1.2 if tier == 0 else 3.5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("dock|%.2f|%.2f" % [p.x, p.z])
+	var pieces := LIVING.wreck_pieces()
+	var phase := rng.randf() * TAU
+	for i in 4:
+		var angle := phase + i * TAU / 3.0
+		var off := Vector3(0, 1.6, 0) if i == 0 else Vector3(cos(angle) * 3.8, rng.randf_range(0.6, 2.2), sin(angle) * 3.8)
+		cluster_piece(node, pieces[rng.randi() % pieces.size()], wreck_material(), off, 4.2 if i == 0 else rng.randf_range(2.4, 3.0), rng)
 	return node
 
 static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true) -> Node3D:

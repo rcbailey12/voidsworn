@@ -1931,11 +1931,28 @@ static func _load_wreck_kit(directory: String) -> Array:
 		if node != null:
 			node.free()
 		if mesh == null or mesh.get_faces().size() < 3 or not mesh.get_aabb().has_surface():
-			push_warning("Wreck kit is missing or empty at %s. Using a solid fragment." % path)
-			var fragment := BoxMesh.new()
-			fragment.size = Vector3(1.8, 0.65, 1.1)
-			return [fragment]
+			push_warning("Wreck kit is missing or empty at %s. Standing in an authored piece." % path)
+			mesh = null
 		meshes.append(mesh)
+	# Astra on PR 2462 (R492: no code-drawn shapes the player sees): a gap keeps the kit's own intact pieces in the gap's
+	# slots (so piece indices stay aligned with WRECK_NAMES); a kit with no intact piece stands in the rock library's
+	# authored scans. Only if those are gone too is a plain box used, as the last guard against an empty board.
+	var intact: Array = meshes.filter(func(m): return m != null)
+	if intact.is_empty():
+		for nm in WR.names_for("stone"):
+			var rock: Mesh = WR.mesh(str(nm))
+			if rock != null and rock.get_faces().size() >= 3:
+				intact.append(rock)
+			if intact.size() >= WRECK_NAMES.size():
+				break
+	if intact.is_empty():
+		push_warning("Wreck kit and rock library are both missing. Using a solid fragment.")
+		var fragment := BoxMesh.new()
+		fragment.size = Vector3(1.8, 0.65, 1.1)
+		intact.append(fragment)
+	for i in meshes.size():
+		if meshes[i] == null:
+			meshes[i] = intact[i % intact.size()]
 	return meshes
 
 # ---------------------------------------------------------------- the gravity well

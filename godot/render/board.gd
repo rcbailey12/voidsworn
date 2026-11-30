@@ -1040,6 +1040,14 @@ func _terrain(warm_station := false) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(WI.get("seed", 1)) if WI.get("seed") != null else 1
 	var T: Dictionary = VW.get("terrain", {})
+	# Astra on PR 2462: a blocked hole's own renderer (world/blocker_visuals.gd) owns its hexes, so a terrain hulk, rock or
+	# debris roll that lands inside a hole draws nothing here (two hulks drew in one hole on a colossus graveyard)
+	var in_hole := {}
+	var holes = VW.get("map", {}).get("holes", []) if VW.get("map") is Dictionary else []
+	for h in (holes if holes is Array else []):
+		if h is Dictionary:
+			for cell in h.get("cells", []):
+				in_hole[key(int(cell[0]), int(cell[1]))] = true
 	for k in T:
 		var typ: String = T[k]
 		var qr: PackedStringArray = k.split(",")
@@ -1048,6 +1056,8 @@ func _terrain(warm_station := false) -> void:
 		var c := hex_world(q, r)
 		if ZONE_TINT.has(typ):
 			base_fill[k] = ZONE_TINT[typ]
+		if in_hole.has(k):
+			continue
 		match typ:
 			"rock":
 				if not props_world:
@@ -1066,7 +1076,7 @@ func _terrain(warm_station := false) -> void:
 	# one station structure per cluster of station hexes (the game builds one across the cluster)
 	var seen := {}
 	for k in T:
-		if T[k] != "station" or seen.has(k):
+		if T[k] != "station" or seen.has(k) or in_hole.has(k):
 			continue
 		var stack := [k]
 		var cl: Array = []
@@ -1077,7 +1087,7 @@ func _terrain(warm_station := false) -> void:
 			var qr: PackedStringArray = cur.split(",")
 			for d in [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]:
 				var nk := key(int(qr[0]) + d[0], int(qr[1]) + d[1])
-				if T.get(nk, "") == "station" and not seen.has(nk):
+				if T.get(nk, "") == "station" and not seen.has(nk) and not in_hole.has(nk):
 					seen[nk] = true
 					stack.append(nk)
 		var cen := Vector3.ZERO

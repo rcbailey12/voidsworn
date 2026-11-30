@@ -73,6 +73,9 @@ func _run() -> void:
 	_pure_hulk_holes()
 	_kill_hulk()
 	_spots()
+	_astra_sweep()
+	_hole_owns_hexes()
+	_no_code_dock()
 	_keep.clear()
 	quit(0 if failures == 0 else 1)
 
@@ -257,4 +260,55 @@ func _kill_hulk() -> void:
 func _spots() -> void:
 	var s19 := A4P.station_spots({"terrain": {}, "map": {"holes": [{"kind": "station", "cells": _disk(Vector2i.ZERO, 2)}]}})
 	var s1 := A4P.station_spots({"terrain": {}, "map": {"holes": [{"kind": "station", "cells": [[0, 0]]}]}})
-	_report(s19 == Vector2i(1, 1) and s1 == Vector2i(0, 1), "station_spots: a 19 hex hole fetches T2 and the outpost %s, a one-hex hole the outpost only %s" % [str(s19), str(s1)])
+	var lop := _disk(Vector2i.ZERO, 1)
+	for c in [[2, -1], [2, 0], [-2, 1], [-2, 2], [-1, 2], [0, 2], [1, 1], [3, -1], [3, -2], [-3, 2], [-3, 3], [0, -2]]:
+		lop.append(c)
+	var s_lop := A4P.station_spots({"terrain": {}, "map": {"holes": [{"kind": "station", "cells": lop}]}})
+	_report(s19 == Vector2i(1, 1) and s1 == Vector2i(0, 1) and s_lop == Vector2i(0, 1),
+		"station_spots fetches what placement draws: 19 hex disk T2 %s, one hex %s, lopsided 19 (7 hex core) outpost only %s" % [str(s19), str(s1), str(s_lop)])
+
+
+# Astra on PR 2462 (blocker 3): 128 placements of a 7 and a 37 hex hulk hole, the failing centre (12, 0) among them, keep
+# every corner of the one derelict inside the hole
+func _astra_sweep() -> void:
+	for rings in [1, 3]:
+		var bad: Array = []
+		for q in range(0, 16):
+			for r in range(0, 8):
+				var cells := _disk(Vector2i(q, r), rings)
+				var b := _build("hulk", cells)
+				var hulks := _named(b, "hulk_faction")
+				if hulks.size() != 1 or _inside(hulks[0], cells) != "":
+					bad.append(Vector2i(q, r))
+				b.free()
+		_report(bad.is_empty(), "128 placements of a %d hex hulk hole, (12, 0) included, keep the derelict inside: crossed at %s" % [_disk(Vector2i.ZERO, rings).size(), str(bad)])
+
+
+# Astra on PR 2462 (blocker 1): a terrain hulk rolled inside a hulk hole draws nothing on the board, so the hole shows
+# exactly one derelict
+func _hole_owns_hexes() -> void:
+	var hexes := []
+	for q in range(-5, 6):
+		for r in range(-5, 6):
+			if absi(q + r) <= 5:
+				hexes.append({"q": q, "r": r})
+	var rules := StubRules.new()
+	rules.v = {"hexes": hexes, "terrain": {"0,0": "hulk", "1,0": "hulk"}, "units": [],
+		"map": {"holes": [{"kind": "hulk", "cells": _disk(Vector2i.ZERO, 2)}]}}
+	rules.w = {"seed": 1, "biome": {"rock": "stone", "planet": 0}}
+	var board: Node3D = BOARD.new()
+	root.add_child(board)
+	board.build(rules)
+	var hulks := _named(board, "hulk_faction")
+	_report(hulks.size() == 1 and _named(board, "wreck_bit").is_empty(), "terrain hulks inside a hulk hole add nothing: one derelict in the hole (got %d, bits %d)" % [hulks.size(), _named(board, "wreck_bit").size()])
+	board.free()
+
+
+# Astra on PR 2462 (blocker 4, R492): the station dock fallback is authored wreck pieces, never code-drawn primitives
+func _no_code_dock() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var dock: Node3D = BV.station_fallback(holder, Vector3(5, 0, 5))
+	var prims := dock.find_children("*", "MeshInstance3D", true, false).filter(func(m): return (m as MeshInstance3D).mesh is PrimitiveMesh)
+	_report(dock.get_child_count() > 0 and prims.is_empty() and BV.solid_at(dock, Vector3(5, 0, 5)), "the station dock fallback draws wreck kit pieces, no code primitives (%d primitives)" % prims.size())
+	holder.free()
