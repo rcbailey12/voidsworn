@@ -8,6 +8,8 @@
 #      (rules.gd abilityUseful and canStillAct): the auto end and the End ship step agree with it;
 #   4. Brace keeps an unfired ship open; botAbility reads the same answer;
 #   5. an admiral tree move bonus keeps a spent ship open; 6. a ship boxed in by rock with movement left has no move;
+#   6 also: Overburn in that box is no use; a legal pivot that brings a ready gun to bear keeps a ship open; the bot taking
+#      over mid-battle turns the person's handoff off;
 #   7. through the public fire(): a person's last shot leaves Shield surge on offer; spent, the toast then the end.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
@@ -264,7 +266,66 @@ func _run() -> void:
 	b.V = api.view(); b._index_view()
 	check(block_t != null and R.postFireMp(ship) > 0 and not R.canStillAct(ship) and b._nothing_left(b.act_id),
 		"boxed in by rock with movement left: nothing left (postFireMp %d)" % R.postFireMp(ship))
+	# Overburn in the same box: three more points still reach nowhere, so it is no use (Astra round 3)
+	ship["ab"] = "overburn"
+	check(R.canAbility(ship) and not R.abilityUseful(ship) and int(ship["mp"]) == 2 and int(ship["postMp"]) == 2,
+		"boxed in: Overburn opens no hex and no ram, so it is not useful (and the query leaves movement at 2)")
 	R.B["terrain"] = had_terrain
+	api.version += 1
+	b.V = api.view(); b._index_view()
+	check(R.abilityUseful(ship), "out of the box: Overburn is useful again")
+	# 6b. a legal pivot that brings a ready gun to bear counts (Astra round 3)
+	_setup("focus")
+	ship["mp"] = 1; ship["postMp"] = 1; ship["turnsLeft"] = 1
+	var gi := -1
+	var foe: Dictionary = R.alive("enemy")[0]
+	var found := false
+	var f0 = ship["facing"]
+	for i in ship["weapons"].size():
+		var w: Dictionary = ship["weapons"][i]
+		if w["k"] in ["flak", "torp"]: continue
+		var was_fired = w.get("fired", false)
+		var was_arc = w["arc"]
+		w["fired"] = false
+		if w["arc"] == "T": w["arc"] = "F"   # a fixed bow gun for the test: an all-round turret never needs a pivot
+		for dq in range(-8, 9):
+			for dr in range(-8, 9):
+				foe["q"] = int(ship["q"]) + dq; foe["r"] = int(ship["r"]) + dr
+				if R.hdist(ship, foe) < 2 or R.canFire(ship, w, foe): continue
+				for d in [1, 5]:
+					ship["facing"] = (int(f0) + d) % 6
+					if R.canFire(ship, w, foe): found = true
+					ship["facing"] = f0
+					if found: break
+				if found: break
+			if found: break
+		if found: gi = i; break
+		w["fired"] = was_fired; w["arc"] = was_arc
+	for i in ship["weapons"].size():   # only that gun is ready
+		if i != gi: ship["weapons"][i]["fired"] = true
+	for k in range(-2, 3):
+		for j in range(-2, 3):
+			var hq := int(ship["q"]) + k; var hr := int(ship["r"]) + j
+			if R.hdist(ship, {"q": hq, "r": hr}) == 1 and not (hq == int(foe["q"]) and hr == int(foe["r"])):
+				R.B["terrain"][R.hkey(hq, hr)] = block_t
+				if not R.los(ship, foe):   # rock on the line of fire: an ally holds that hex instead (a ship cannot end there)
+					R.B["terrain"].erase(R.hkey(hq, hr))
+					for a in R.alive("player"):
+						if not is_same(a, ship) and R.hdist(a, ship) > 1: a["q"] = hq; a["r"] = hr; break
+	var moved_somewhere := false
+	for st in R.computeReach(ship, true).states:
+		if int(st.q) != int(ship["q"]) or int(st.r) != int(ship["r"]): moved_somewhere = true
+	check(not moved_somewhere, "the box leaves no other hex to move to")
+	check(found and R.canRotate(ship) and R.canStillAct(ship), "a pivot that brings a ready gun to bear keeps the ship open (gun %d found %s rot %s fac %s)" % [gi, str(found), str(R.canRotate(ship)), str(ship.get("fac"))])
+	ship["turnsLeft"] = 0; ship["mp"] = 0; ship["postMp"] = 0
+	check(not R.canRotate(ship) and not R.canStillAct(ship), "with no pivot left the same ship has nothing left")
+	R.B["terrain"] = had_terrain
+	# 6c. the battle follows its current controller: a capture that hands play to the bot turns the person's handoff off
+	b.bot = false
+	check(api.human_handoff, "a person playing: the scene hands over a spent ship")
+	b.bot = true
+	check(not api.human_handoff, "the bot takes over mid-battle: the rules' own end applies")
+	b.bot = false
 	# 7. through the public fire(): a person's last shot never ends the ship under them while Shield surge is useful; once
 	#    it is spent, the scene hands it over with its toast (Astra on PR 2470: battle_api _after_act)
 	for useful_surge in [true, false]:

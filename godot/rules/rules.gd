@@ -8134,7 +8134,23 @@ func abilityUseful(u) -> bool:
 		for h in novaTargets(u):
 			if foes.any(func(t): return hdist(t, h) <= 1): return true
 		return false
+	if ab == "overburn": return _overburnOpens(u)
 	return true
+
+# Overburn only adds movement and ram weight: useful when the extra three points reach a different hex or a ram target
+# (Astra round 3: in a rock box it raised movement from 2 to 5 with nowhere to go). A query: the unit is restored.
+func _overburnOpens(u) -> bool:
+	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
+	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
+	u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5
+	var opens := ramInfo(u) != null
+	if not opens:
+		for st in computeReach(u, true).states:
+			if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): opens = true; break
+	for k in keep:
+		if keep[k] == null: u.erase(k)
+		else: u[k] = keep[k]
+	return opens
 
 # the first nova hex whose blast takes an enemy and no ally, or null
 func novaHex(u) -> Variant:
@@ -8146,20 +8162,37 @@ func novaHex(u) -> Variant:
 
 # Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
 # and the admiral tree's move bonuses counted: computeReach is the one source), a gun that can hit an enemy, a useful
-# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place is not counted (vetoable,
-# docs/shots/f1 README): a ship with only a turn left hands over. A query only.
+# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place counts only when it brings a ready gun to
+# bear (Astra round 3); a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only: the
+# facing it tries is put back. The enemy asks it after its volley (aiAfterFire), so both sides share one answer (R490).
 # Not the same as battle_api _done_raw, which is the rules' own end of an alternating activation (the browser twin's
 # isDoneRaw, tied to the saved results): that one ends it with no move and no gun, before abilities or Brace are counted.
 func canStillAct(u) -> bool:
 	if u == null or jt(u.get("dead")): return false
 	# a reachable other hex, whatever the budget: a boxed-in ship with movement left has no move (Astra on PR 2470), and at
 	# 0 movement only a tree bonus (loosePack, standardForward, razorPrey, allScars) moves it
+	var facings := [int(u["facing"])]
 	for st in computeReach(u, true).states:
 		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
+		if not facings.has(int(st.f)): facings.append(int(st.f))
+	# a legal pivot that brings a ready gun to bear counts (Astra round 3: a boxed-in Glasswright with a post-fire point);
+	# a tree free turn (Cut and Turn and the like) pivots one step at 0 movement
+	if canRotate(u):
+		for d in [1, 5]:
+			var f2: int = (int(u["facing"]) + int(d)) % 6
+			if not facings.has(f2): facings.append(f2)
 	var foes := alive("enemy" if u["side"] == "player" else "player")
-	for w in u["weapons"]:
-		for t in foes:
-			if canFire(u, w, t): return true
+	var f0 = u["facing"]
+	var bears := false
+	for f in facings:
+		u["facing"] = f
+		for w in u["weapons"]:
+			for t in foes:
+				if canFire(u, w, t): bears = true; break
+			if bears: break
+		if bears: break
+	u["facing"] = f0
+	if bears: return true
 	if abilityUseful(u): return true
 	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
 	for o in ORDERS:
@@ -8239,7 +8272,10 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 			useAbility(u)
 			if not live.call(): return false
 	return live.call()
+# Issue 2463 (R490, Board on PR 2470): after its volley the enemy asks the one shared question, canStillAct, before it looks
+# for a ram, a Glasswright fade or an escape ability; what it then does stays its own tactics.
 func aiAfterFire(u, live: Callable, runner) -> bool:
+	if not jt(u.get("dead")) and not canStillAct(u): return not jt(B.get("over"))
 	if not jt(u.get("isSq")) and not jt(runner) and not jt(u.get("dead")): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return false
 	if not jt(u.get("isSq")) and not jt(runner) and canFade(u):

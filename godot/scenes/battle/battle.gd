@@ -163,7 +163,10 @@ var tip_shown_slots := {}
 var tip_handed := false
 var tip_enemy_done := false
 var tip_shot := false
-var bot := false
+var bot := false:
+	set(v):
+		bot = v
+		_sync_handoff()
 var bot_t := 0.0
 var bot_moved := {}
 var bot_ab := {}
@@ -824,8 +827,7 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
-	if "human_handoff" in a:
-		a.human_handoff = not bot and not showcase   # issue 2463: a person's ship ends from the shared verdict, with its toast
+	_sync_handoff()
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_hull_analysis()
 	_build_gen += 1
@@ -6968,6 +6970,13 @@ func _hand_over() -> void:
 	if chime_round != int(V.get("round", 0)):
 		chime_round = int(V.get("round", 0))
 		sfx.turn("player")
+
+
+# Issue 2463: a person's ship ends from the shared verdict, with its toast; a bot's from the rules' own test. Follows the
+# current controller: the capture modes hand the battle to the bot mid-game (Astra round 3).
+func _sync_handoff() -> void:
+	if api != null and "human_handoff" in api:
+		api.human_handoff = not bot and not showcase
 
 
 # true when the acting ship cannot do anything more this round. Issue 2463 (R490): the answer is the rules' one,

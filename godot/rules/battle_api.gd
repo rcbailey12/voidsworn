@@ -895,7 +895,11 @@ func ai_activate(id: String) -> void:
 func _i_ai_activate(id: String) -> void:
 	var u = unit(id)
 	if u == null or u["side"] != "player" or phase != "player": return
+	# the AI plays this ship, so the rules' own end applies whoever started the battle (issue 2463, Astra round 3)
+	var handoff := human_handoff
+	human_handoff = false
 	_ai_activate(u)
+	human_handoff = handoff
 func _botObj(v) -> float:
 	var o = R.B.get("obj")
 	if o == null: return 0.0

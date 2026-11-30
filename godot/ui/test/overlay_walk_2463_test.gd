@@ -28,6 +28,12 @@ extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
+const Map3D = preload("res://ui/campaign/map3d.gd")
+
+# the real sector map's Jump queue (fly_to under loading, issue 1448) without its 3D scene
+class MapProbe extends Map3D:
+	func _ready() -> void: pass
+	func _process(_delta: float) -> void: pass
 var C
 var ui
 var story
@@ -74,20 +80,35 @@ func _to_intro() -> Control:
 	check(d.size() == 1, "exactly one Name your flagship dialog opens (%d)" % d.size())
 	return d[0] if d.size() > 0 else null
 
-# Wait until a control sits still on screen: scrolled into view and its rect unchanged for two frames (a slow CI runner
-# can still be laying out the drawer when the click would land).
-func _settled(c: Control) -> void:
+# A point that really clicks c: c scrolled into view, its rect unchanged for two frames (a slow CI runner can still be
+# laying out the drawer), the point inside both c and its scroll box, and the mouse there hovers c. Vector2(-1, -1) if never.
+func _settled(c: Control) -> Vector2:
 	var n: Node = c.get_parent()
 	while n != null and not (n is ScrollContainer): n = n.get_parent()
-	if n is ScrollContainer: (n as ScrollContainer).ensure_control_visible(c)
+	var box: Control = n as Control
 	var last := Rect2()
 	var same := 0
-	for i in 60:
+	for i in 120:
+		if box is ScrollContainer: (box as ScrollContainer).ensure_control_visible(c)
 		await process_frame
 		var r := c.get_global_rect()
 		same = same + 1 if r == last else 0
 		last = r
-		if same >= 2 and root.get_visible_rect().encloses(r): return
+		if same < 2: continue
+		var vis := r.intersection(box.get_global_rect()) if box != null else r
+		if vis.size.x < 2 or vis.size.y < 2: continue
+		var at := vis.get_center()
+		var mv := InputEventMouseMotion.new(); mv.position = at; mv.global_position = at
+		root.push_input(mv); await process_frame
+		var h := root.gui_get_hovered_control()
+		if h != null and (h == c or c.is_ancestor_of(h)): return at
+	return Vector2(-1, -1)
+
+func _click_at(at: Vector2) -> void:
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT; e.pressed = pressed; e.position = at; e.global_position = at
+		root.push_input(e); await process_frame
 
 func _click(c: Control) -> void:
 	var at: Vector2 = c.get_global_rect().get_center()
@@ -375,17 +396,33 @@ func _walk_cover() -> void:
 	check(d.edit.text.ends_with("Ash"), "H: and typing reaches the name box again (%s; the box selects its name on focus)" % d.edit.text)
 	await _key(KEY_ESCAPE); await frames(4)
 	check(_gone(d) and dialogs().is_empty(), "H: one Esc then closes it")
-	# over the bare page (no overlay open): Enter and Space reach the cover's confirm, Esc does nothing under it
+	# over the bare map (no overlay open): Enter queues the real Jump for the pick (issue 1448: map3d.fly_to remembers the
+	# stop, the Jump label reads JUMPING WHEN READY), and Esc does nothing under the cover
 	C.modal_d = null
 	C.mapScreen(); C.changed.emit(); await frames(6)
-	confirms[0] = 0
+	check(ui._routes.size() > 0, "H: the map offers a route")
+	if ui._routes.is_empty(): return
+	var want := str(ui._routes[ui._routes.size() - 1]["id"])
+	ui.pick_route(want); await frames(2)
+	var map = MapProbe.new()
+	map.ui = ui
+	root.add_child(map)
+	map.loading = true
+	ui.map3d = map
 	cover = load("res://main/load_screen.gd").new()
-	cover.on_confirm = func() -> void: confirms[0] += 1
+	cover.on_confirm = ui.cover_confirm
 	root.add_child(cover); await frames(4)
-	await _key(KEY_ENTER); await _key(KEY_SPACE); await frames(2)
-	check(confirms[0] == 2, "H: over the map, Enter and Space under the cover queue the Jump (%d)" % confirms[0])
+	await _key(KEY_ENTER); await frames(2)
+	check(map._queued_jump and map._queued_id == want and ui.picked == want, "H: over the map, Enter under the cover queues the Jump to the pick (%s, wanted %s)" % [map._queued_id, want])
+	check(ui._jump_lbl == null or ui._jump_lbl.text == "JUMPING WHEN READY", "H: the Jump button says it will jump when ready (%s)" % (ui._jump_lbl.text if ui._jump_lbl != null else "none"))
+	map.cancel_queued_jump()
+	await _key(KEY_SPACE); await frames(2)
+	check(map._queued_jump and map._queued_id == want, "H: Space queues it too (%s)" % map._queued_id)
+	map.cancel_queued_jump()
 	await _key(KEY_ESCAPE); await frames(4)
-	check(str(C.page.get("kind", "")) == "map" and C.modal_d == null and is_instance_valid(cover), "H: Esc under the cover changes nothing")
+	check(str(C.page.get("kind", "")) == "map" and C.modal_d == null and is_instance_valid(cover) and not map._queued_jump, "H: Esc under the cover changes nothing")
+	ui.map3d = null
+	map.queue_free()
 	cover.queue_free(); await frames(4)
 
 
@@ -401,10 +438,11 @@ func _walk_run_options() -> void:
 	var tg: CheckBox = dr.find_child("MapTrialToggle", true, false)
 	if tg != null:
 		var was: bool = tg.button_pressed
-		await _settled(tg)
-		var at := tg.get_global_rect()
-		await _click(tg); await frames(4)
-		check(C.map_trial_choice != was, "G: one click inside the drawer works (toggle at %s, view %s)" % [at, root.get_visible_rect()])
+		var at := await _settled(tg)
+		check(at.x >= 0, "G: the drawer's toggle settles at a point the mouse hovers (%s)" % at)
+		if at.x >= 0: await _click_at(at)
+		await frames(4)
+		check(C.map_trial_choice != was, "G: one click inside the drawer works (at %s)" % at)
 		tg = ui.page_box.find_child("MapTrialToggle", true, false)
 		if tg != null: await _click(tg); await frames(4)
 	var car = story.open_career(); await frames(6)
