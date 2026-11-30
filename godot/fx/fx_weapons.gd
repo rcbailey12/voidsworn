@@ -3102,6 +3102,10 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 			# The fire expands out of the actual impact face. Keep its recorded root on that face.
 			mi.global_position = centre
+			if not body:
+				var LY = LAYERS.mod("flash")
+				if LY != null:
+					LY.hit(fx, mi, p, n, centre, at, flash_px, 0.98 if soft else 1.35, soft, contact)
 			fx.record_spawn(src, p)
 			fx.later(at + duration + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		)
