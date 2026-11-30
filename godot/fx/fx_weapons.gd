@@ -32,6 +32,7 @@ const CRAFT := preload("res://render/squadron_craft.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const THORN := preload("res://fx/fx_acid_thorn.gd")   # issue 1877: Acid Thorns, the Chorus close-in weapon
 const SPECIAL := preload("res://fx/fx_special.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 
 const LOOK_BY_ID := {
 	"battery": "macro", "hbattery": "macro", "autocannon": "auto", "turret": "las", "laser": "plasma_cannon", "turbo": "plasma",
@@ -958,6 +959,12 @@ static func _impact_sparks(fx, p: Vector3, axis: Vector3, T: float, k: float, fa
 	var scale := _spark_size(k)
 	var n := maxi(1, roundi(count * scale))
 	var amount: int = n if fx.quality == "max" else maxi(3, n / 2)
+	var LY = LAYERS.mod("sparks")
+	if LY != null:   # issue 2419: curved sparks (fx/layers/sparks.gd); today's draws are burned
+		LY.hit_sparks(fx, p, Vector3.ZERO, axis, T, k, faction, count, speed * 0.75, 0.8, "weapon" if role == fx.SparkRole.WEAPON else "impact",
+			amount, scale, 0.3 * scale, 0.7 * scale)
+		LY.burn(fx, amount * 7)
+		return
 	for j in amount:
 		var v: Vector3 = fx.rcone(axis, 0.8) * fx.rng.randf_range(speed * 0.35, speed) * k * fx.unit
 		var drag: float = fx.rng.randf_range(2.0, 5.0)
@@ -2273,6 +2280,13 @@ static func _impact_embers(fx, p: Vector3, n: Vector3, T: float, k: float, count
 		response: Dictionary, target, col := METAL_EMBER) -> void:
 	if response.fire_body:
 		var ember: Color = target.fac.damage_glow * 0.35 if response.get("faction_glow", false) else col
+		var LY = LAYERS.mod("sparks")
+		if LY != null:   # issue 2419: drifting embers that cool into the faction tint (fx/layers/sparks.gd); draws burned
+			var n_pts := _amount(fx, int(ceil(count * 1.5)))
+			for e in LY.hit_embers(fx, p, n, T, k, n_pts, ember, _spark_faction(target), EMBER_LIFE.x, EMBER_LIFE.y):
+				_note(fx, "ember", fam, e[0], n, e[1])
+			LY.burn(fx, n_pts * 5)
+			return
 		_embers(fx, p, n, T, k, count, fam, ember, SH.TICK_EMBER if response.get("faction_glow", false) else fx.HOT_FLECK_SPRITE)
 
 
@@ -2338,6 +2352,13 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var shield := fam == "shield"
 	var scale := _spark_size(k)
 	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
+	var LY = LAYERS.mod("sparks")
+	if LY != null:   # issue 2419: curved, slowing, cooling sparks (fx/layers/sparks.gd); today's draws are burned
+		var n_pts := _amount(fx, int(ceil(count * 1.5 * scale)))
+		for e in LY.hit_sparks(fx, p, n, axis, T, k, faction, count, speed, spread, fam, n_pts, scale, SPARK_LIFE.x, SPARK_LIFE.y):
+			_note(fx, "spark", fam, e[0], n, e[1])
+		LY.burn(fx, n_pts * 7)
+		return
 	for j in _amount(fx, int(ceil(count * 1.5 * scale))):
 		# Hull ejecta is faster, finer and fans across the struck face.
 		var d := _outward(n, fx.rcone(axis, spread if shield else maxf(spread, 0.95)), 0.15)
