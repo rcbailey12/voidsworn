@@ -1,7 +1,7 @@
 # Issue 2437 (R486): the detail agents' fixed views, rendered in cloud Blender (pip bpy 4.5, Cycles CPU) from a blend made by
 # dbuild.py. Every view is the same for "before" and "after", so a pair compares like with like.
 # usage: V/bin/python drender.py <blend> <outdir> <family> <revision label> [samples=24]
-#   family: guns | engines | windows | seams | insides | wrecks | game | all
+#   family: guns | engines | windows | seams | insides | wrecks | fittings | game | all
 # Writes <code>_<family>_<view>.jpg, each 1280 x 720 with a caption bar naming the ship code, the view, the revision and the
 # stage (cloud direction check, blockout materials: not painted, not in the game). "game" renders the battle camera at
 # distance 170 (true pixels and 2x) and 26, at the game's 45 degree vertical field of view and 34 degree pitch
@@ -252,6 +252,24 @@ def wrecks():
     return out
 
 
+def fittings():
+    """the fittings agent (issue 2437): the radiator spire line from port above, one spire close (its fins, posts and cap),
+    that spire's root socket close, and the whole ship from a top three-quarter (the silhouette must stay as approved)"""
+    r = objs_of({'radiator'}); out = []
+    if not r:
+        return out
+    out.append(caption(shot(frame(r, 70, 30, pad=1.0), 'spires_row'), 'spires_row', 'fittings: the spire line, port above'))
+    ids = sorted({o.get('grp') for o in r})
+    mid = group(r, ids[len(ids) // 2])
+    lo, hi = bbox(mid); c = (lo + hi) / 2; ht = hi.z - lo.z
+    out.append(caption(shot(look(60, 22, ht * 1.55, c), 'spire_close'), 'spire_close', 'fittings: the middle spire of the line, port bow quarter'))
+    out.append(caption(shot(look(75, 9, ht * 0.85, Vector((c.x, c.y, lo.z + ht * 0.2))), 'root_close'), 'root_close', 'fittings: its root socket, gussets and the lowest fins'))
+    out.append(caption(shot(look(60, 30, ht * 0.8, Vector((c.x, c.y, hi.z - ht * 0.12))), 'cap_close'), 'cap_close', 'fittings: its forged cap and the top fins'))
+    lo, hi = bbox(OUTSIDE); c = (lo + hi) / 2
+    out.append(caption(shot(look(125, 42, L * 1.55, c), 'top34'), 'top34', 'fittings: the whole ship, top three-quarter from port aft'))
+    return out
+
+
 def game():
     from PIL import Image, ImageDraw
     lo, hi = bbox(OUTSIDE); c = (lo + hi) / 2
@@ -272,7 +290,7 @@ def game():
     return out
 
 
-FAM = dict(guns=guns, engines=engines, windows=windows, seams=seams, insides=insides, wrecks=wrecks, game=game)
+FAM = dict(guns=guns, engines=engines, windows=windows, seams=seams, insides=insides, wrecks=wrecks, fittings=fittings, game=game)
 made = []
 for f in (FAM if FAMILY == 'all' else [FAMILY]):
     made += FAM[f]()

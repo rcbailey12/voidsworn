@@ -967,6 +967,11 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
 
 
 # ---------------------------------------------------------------------------------------------------- the radiator spires
+# (issue 2437, fittings agent) True: the core and posts end inside the forged cap, so the blade and raked caps show their
+# designed sweep from the side. False: the old build, where the core and fore post stood up to h through the swept cap (a flat
+# topped side outline, an ember wedge and an iron stub above the cap). The one outline change of the detail pass; the
+# combined pass decides.
+_SPIRE_TOP_UNDER_CAP = True
 def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0, lean=None, bars=None, glow='fins', scale=1.0):
     """a radiator spire, standing on the spine block: origin at the root's foot on the spine top, +X forward, +Z up. It sheds
     the reactor's heat (factions.md: the spires glow because they shed the reactor's heat), so it is all radiator: a tapering
@@ -982,7 +987,11 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
     tips or as a whole lit tower; call it with glow='slats' and no other setting).
     scale (issue 1156, the Warden frigate): build the spire at h / scale and shrink the whole part by scale, so a small hull's
     spire keeps the flagship's proportions of root, fins and cap (their sizes below are flagship world sizes) instead of a tall
-    root under a few fins; h, L and spread stay world sizes."""
+    root under a few fins; h, L and spread stay world sizes.
+    Detail pass (issue 2437, R486, fittings agent), the outline from above and the side unchanged: chamfered posts with forged
+    straps, thin fins tapering to a crisp edge, tie rods through the fin tips, a bolted root socket and gusset foot pads, and
+    a forged cap in courses (riveted skirt, an ember vent in the waist, an ember crown grille under cross bars) that the core
+    and posts now end inside."""
     assert glow in ('fins', 'slats')
     if scale != 1.0:
         part = radiator(h / scale, L / scale, spread / scale, profile, fins, pitch, t, seed, lean, bars, glow=glow)
@@ -1019,9 +1028,29 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         if profile == 3:
             return h - 0.12 * (x - xa) / max(0.01, xb - xa)
         return h
+
+    def stack(rs, caps=True):
+        """a loft through rings of equal vertex count, capped at both ends"""
+        m = len(rs[0])
+        V, F = [], []
+        for r in rs:
+            V.extend(r)
+        for i in range(len(rs) - 1):
+            for j in range(m):
+                a, b = i * m + j, i * m + (j + 1) % m
+                F.append((a, b, b + m, a + m))
+        if caps:
+            o = (len(rs) - 1) * m
+            F.append(tuple(range(m))[::-1]); F.append(tuple(range(o, o + m)))
+        return V, F
     cols = [(0, 1)] if profile != 2 else [(-1, 0), (1, 0)]
+    # (issue 2437, fittings agent) the column is straight between its kinks, so it is lofted through only the rings where its
+    # outline bends (the stepped profile's shoulder): the same outline as the old eight-ring stack for far fewer triangles,
+    # which pays for the forged detail below. Its top now ends inside the cap, under the cap's own slope: before, the core
+    # and the fore post stood up through the swept caps, an ember block and an iron stub poking out of the forged cap.
     nz = 8
     zs = [zr + (h - zr) * i / nz for i in range(nz + 1)]
+    zs = [zs[0], zs[4], zs[5], zs[-1]] if profile == 1 else [zs[0], zs[-1]]
     for ci, (cx, _) in enumerate(cols):
         def edge(z, i, _cx=cx):
             xa, xb, th = span(z)
@@ -1030,36 +1059,104 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
                 xa, xb = c - w / 2, c + w / 2
                 th *= 0.85
             return xa, xb, th
-        # the heat core: a glowing slab through the column (the bars), then the iron posts fore and aft and the fin stack over it
-        secs_core, post_a, post_b = [], [], []
-        for z in zs:
-            xa, xb, th = edge(z, 0)
-            secs_core.append([(xa + 0.06, -th, z), (xb - 0.06, -th, z), (xb - 0.06, th, z), (xa + 0.06, th, z)])
-            post_a.append([(xa, -th - 0.02, z), (xa + 0.1, -th - 0.02, z), (xa + 0.1, th + 0.02, z), (xa, th + 0.02, z)])
-            post_b.append([(xb - 0.1, -th - 0.02, z), (xb, -th - 0.02, z), (xb, th + 0.02, z), (xb - 0.1, th + 0.02, z)])
-
-        def stack(rs):
-            V, F = [], []
-            for r in rs:
-                V.extend(r)
-            for i in range(len(rs) - 1):
-                for j in range(4):
-                    a, b = i * 4 + j, i * 4 + (j + 1) % 4
-                    F.append((a, b, b + 4, a + 4))
-            F.append((3, 2, 1, 0)); o = (len(rs) - 1) * 4; F.append((o, o + 1, o + 2, o + 3))
-            return V, F
-        p.add('bar%d' % ci, 'body', core_mat, stack(secs_core))
-        p.add('column%d' % ci, 'body', 'siron', _join([stack(post_a), stack(post_b)]))
         xa, xb, th = edge(h, 0)
         zc = [cap_z(x, xa, xb) for x in (xa, xb)]
-        capv = [(xa - 0.04, -th - 0.06, zc[0] - 0.14), (xb + 0.04, -th - 0.06, zc[1] - 0.14), (xb + 0.04, th + 0.06, zc[1] - 0.14), (xa - 0.04, th + 0.06, zc[0] - 0.14),
-                (xa - 0.01, -th * 0.5, zc[0] + 0.04), (xb + 0.01, -th * 0.5, zc[1] + 0.04), (xb + 0.01, th * 0.5, zc[1] + 0.04), (xa - 0.01, th * 0.5, zc[0] + 0.04)]
-        p.add('cap%d' % ci, 'body', 'sworn', (capv, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]))
-        # rivet lines down both posts on both faces, at the hull's rivet pitch (R224: the spire carries the hull's detail)
+
+        def ztop(x, _xa=xa, _xb=xb, _zc=zc):
+            """the column's top under the cap: 0.09 below the cap's crown line at x (or h, the old poke-through, when
+            _SPIRE_TOP_UNDER_CAP is off)"""
+            if not _SPIRE_TOP_UNDER_CAP:
+                return h
+            u = min(1.0, max(0.0, (x - _xa) / max(0.01, _xb - _xa)))
+            return _zc[0] + (_zc[1] - _zc[0]) * u - 0.09
+
+        def ring(pts, z, last):
+            return [(x, y, ztop(x) if last else z) for (x, y) in pts]
+        # the heat core: a glowing slab through the column (the bars), then the iron posts fore and aft and the fin stack over it;
+        # the posts are chamfered on all four long edges (an eight-sided forged section, crisp at the close view)
+        secs_core, post_a, post_b = [], [], []
+        ch = 0.022
+        for zi, z in enumerate(zs):
+            last = zi == len(zs) - 1
+            xa_, xb_, th_ = edge(z, 0)
+            secs_core.append(ring([(xa_ + 0.06, -th_), (xb_ - 0.06, -th_), (xb_ - 0.06, th_), (xa_ + 0.06, th_)], z, last))
+            for xx, dst in ((xa_, post_a), (xb_ - 0.1, post_b)):
+                y0, y1 = -th_ - 0.02, th_ + 0.02
+                dst.append(ring([(xx + ch, y0), (xx + 0.1 - ch, y0), (xx + 0.1, y0 + ch), (xx + 0.1, y1 - ch), (xx + 0.1 - ch, y1), (xx + ch, y1),
+                                 (xx, y1 - ch), (xx, y0 + ch)], z, last))
+        p.add('bar%d' % ci, 'body', core_mat, stack(secs_core))
+        p.add('column%d' % ci, 'body', 'siron', _join([stack(post_a), stack(post_b)]))
+        # forged straps: two iron bands clamped round each post at a third and two thirds of its height
+        bands = []
+        for fz in (0.36, 0.7):
+            z = zr + (h - zr) * fz
+            xa_, xb_, th_ = edge(z, 0)
+            for xx in (xa_, xb_ - 0.1):
+                if z + 0.04 < ztop(xx + 0.05) - 0.02:
+                    bands.append(_wbox(xx - 0.004, xx + 0.104, -th_ - 0.034, th_ + 0.034, z - 0.035, z + 0.035))
+        if bands:
+            p.add('columnstrap%d' % ci, 'body', 'siron2', _join(bands))
+        # the forged cap, in three courses inside the old cap's outline (so the spire's outline from above and the side is
+        # unchanged): a riveted skirt, a recessed waist with an ember heat vent and two iron louvre bars on each face, and a
+        # chamfered crown. Each course follows the crown line, so the blade and raked caps keep their sweep.
+        def env(dz):
+            """the old cap's outline at dz above the crown line: (overhang past the column ends, half-width)"""
+            fr = (dz + 0.14) / 0.18
+            return 0.04 - 0.03 * fr, (th + 0.06) + (th * 0.5 - th - 0.06) * fr
+
+        def course(dz0, dz1, y0=None, y1=None, inset=0.0, x0=None, x1=None):
+            ox0, hy0 = env(dz0); ox1, hy1 = env(dz1)
+            if y0 is not None:
+                hy0, hy1 = y0, y1
+                ox0 = ox1 = min(ox0, ox1)
+            a0, b0 = (xa - ox0 + inset, xb + ox0 - inset) if x0 is None else (x0, x1)
+            a1, b1 = (xa - ox1 + inset, xb + ox1 - inset) if x0 is None else (x0, x1)
+
+            def zz(x, dz):
+                u = min(1.0, max(0.0, (x - xa) / max(0.01, xb - xa))) if x0 is not None else (0.0 if x < (xa + xb) / 2 else 1.0)
+                return zc[0] + (zc[1] - zc[0]) * u + dz
+            V = [(a0, -hy0, zz(a0, dz0)), (b0, -hy0, zz(b0, dz0)), (b0, hy0, zz(b0, dz0)), (a0, hy0, zz(a0, dz0)),
+                 (a1, -hy1, zz(a1, dz1)), (b1, -hy1, zz(b1, dz1)), (b1, hy1, zz(b1, dz1)), (a1, hy1, zz(a1, dz1))]
+            return V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+        p.add('cap%d' % ci, 'body', 'sworn', _join([course(-0.14, -0.085), course(-0.04, 0.0)]))
+        # the crown's heat vent: the crown's top course is an ember grille between two forged end blocks (they carry the old
+        # cap's top corners, so the outline is unchanged) with a cross bar over its middle, so the cap still glows from above at
+        # the battle camera (before, that glow came from the core standing up through the cap by accident)
+        cy = env(0.0)[1] * 0.86
+        ey = env(0.04)[1] + 0.006
+        p.add('capcrown%d' % ci, 'body', 'embar', course(-0.01, 0.034, cy, cy, x0=xa + 0.02, x1=xb - 0.02))
+        xm = (xa + xb) / 2
+        cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01),
+              course(-0.005, 0.04, ey, ey, x0=xm - 0.018, x1=xm + 0.018)]
+        p.add('capbar%d' % ci, 'body', 'sworn', _join(cb))
+        wy = th * 0.82
+        p.add('capwaist%d' % ci, 'body', 'siron', course(-0.09, -0.035, wy, wy, 0.0))
+        vx0, vx1 = xa + 0.05, xb - 0.05
+        p.add('capvent%d' % ci, 'body', 'embar', course(-0.082, -0.043, wy + 0.006, wy + 0.006, x0=vx0, x1=vx1))
+        lv = []
+        for u in (1 / 3, 2 / 3):
+            x = vx0 + (vx1 - vx0) * u
+            lv.append(course(-0.088, -0.037, wy + 0.022, wy + 0.022, x0=x - 0.014, x1=x + 0.014))
+        p.add('caplouvre%d' % ci, 'body', 'siron2', _join(lv))
+        cs = []
+        hy = env(-0.112)[1]
+        for u in (0.2, 0.8):
+            x = xa + (xb - xa) * u
+            z = zc[0] + (zc[1] - zc[0]) * u - 0.112
+            for sg in (1, -1):
+                cs.append(_stud((x, sg * hy, z), (0, sg, 0), 0.016))
+        p.add('capstud%d' % ci, 'body', 'sworn', _join(cs))
+        # rivet lines down both posts on both faces, at the hull's rivet pitch (R224: the spire carries the hull's detail);
+        # none where a strap clamps the post or above the post's top under the cap
+        straps = [zr + (h - zr) * fz for fz in (0.36, 0.7)]
         rv = []
         for z in [zr + 0.12 + k * 0.13 for k in range(int((h - zr - 0.3) / 0.13))]:
             xa_, xb_, th_ = edge(z, 0)
+            if any(abs(z + 0.06 - s) < 0.06 for s in straps):
+                continue
             for xx in (xa_ + 0.05, xb_ - 0.05):
+                if z + 0.08 > ztop(xx) - 0.03:
+                    continue
                 for sg in (1, -1):
                     rv.append(_stud((xx, sg * (th_ + 0.02), z + 0.06), (0, sg, 0), 0.02))
         p.add('rivet%d' % ci, 'body', 'sworn', _join(rv))
@@ -1067,9 +1164,23 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             zsh = zr + (h - zr) * shoulder
             xa2, xb2, th2 = span(zsh - 0.01)
             p.add('shoulder%d' % ci, 'body', 'siron2', block(xa2 - 0.03, xb2 + 0.03, th2 + 0.08, 0.05, 0.02, zo=zsh - 0.02))
-    # the fin stack: horizontal iron fins across the column, reaching out each side, shorter toward the top
+        # the forged root socket: a cheek plate on each face gripping the column's foot between the posts, bolted through
+        xa0, xb0, th0 = edge(zr, 0)
+        p.add('rootsocket%d' % ci, 'mount', 'siron2', _join([_wslab([(xa0 + 0.1, 0.3), (xb0 - 0.1, 0.3), (xb0 - 0.1, zr + 0.17), (xb0 - 0.13, zr + 0.21),
+                                                                  (xa0 + 0.13, zr + 0.21), (xa0 + 0.1, zr + 0.17)], *sorted((sg * th0, sg * (th0 + 0.05)))) for sg in (1, -1)]))
+        sb = []
+        for u in (0.25, 0.5, 0.75):
+            x = xa0 + 0.1 + (xb0 - xa0 - 0.2) * u
+            for sg in (1, -1):
+                sb.append(_stud((x, sg * (th0 + 0.05), zr + 0.1), (0, sg, 0), 0.018))
+        p.add('rootsocketbolt%d' % ci, 'mount', 'sworn', _join(sb))
+    # the fin stack: horizontal iron fins across the column, reaching out each side, shorter toward the top. (issue 2437) Each
+    # fin is forged thin and tapers to a crisp outer edge, chamfered top and bottom, so the stack reads as sharp iron blades
+    # with dark-edged ember slats between them; iron tie rods run down through the fin tips fore and aft, as a real heat sink
+    # stack is held, one pair of rods per tier (the stepped profile's two tiers each get their own)
     n = fins or (max(3, int((h - zr - 0.3) / pitch) + 1) if glow == 'slats' else max(5, int((h - zr - 0.3) / pitch)))
     fv = []
+    rows = []
     for i in range(n):
         z = zr + 0.2 + i * (h - zr - 0.42) / max(1, n - 1)
         if profile == 1 and abs((z - zr) / (h - zr) - shoulder) < 0.04:
@@ -1077,22 +1188,51 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         xa, xb, th = span(z)
         f = (z - zr) / (h - zr)
         reach = th + 0.04 + spread * (1 - 0.25 * f)
+        rows.append((z, xa, xb, reach, profile == 1 and f >= shoulder))
         e = 0.05
         for sg in (1, -1):
-            # one fin each side of the core, chamfered on its top edge (they run out from the core face)
             y0, y1 = sg * (th - 0.01), sg * reach
-            V = [(xa + e, y0, z - 0.018), (xb - e, y0, z - 0.018), (xb - e, y1, z - 0.018), (xa + e, y1, z - 0.018),
-                 (xa + e + 0.025, y0, z + 0.018), (xb - e - 0.025, y0, z + 0.018), (xb - e - 0.025, y1 - sg * 0.025, z + 0.018), (xa + e + 0.025, y1 - sg * 0.025, z + 0.018)]
+            ti = sg * 0.03   # the tip's chamfer run-in
+            V = [(xa + e, y0, z - 0.02), (xb - e, y0, z - 0.02), (xb - e, y1, z - 0.006), (xa + e, y1, z - 0.006),
+                 (xa + e + 0.022, y0, z + 0.02), (xb - e - 0.022, y0, z + 0.02), (xb - e - 0.028, y1 - ti, z + 0.008), (xa + e + 0.028, y1 - ti, z + 0.008)]
             fv.append((V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]))
     p.add('fin', 'body', fin_mat, _join(fv))
-    # gusset braces at the root, fore and aft on both faces (they carry the column's weight into the root socket)
-    gz = []
+    rods = []
+    for tier in (False, True):
+        rr = [r for r in rows if r[4] == tier]
+        if len(rr) < 2:
+            continue
+        a, b = rr[0], rr[-1]
+        for sg in (1, -1):
+            for end in (0, 1):
+                pts = []
+                for (z, xa, xb, reach, _) in (a, b):
+                    x = xa + 0.05 + 0.05 if end == 0 else xb - 0.05 - 0.05
+                    y = sg * (reach - 0.07)
+                    pts.append((x, y, z))
+                (x0, y0, z0), (x1, y1, z1) = pts
+                d = 0.009
+                # the rod's ends sit inside the lowest and highest fins of its tier, so it needs no end caps
+                rods.append(([(x0 - d, y0 - d, z0), (x0 + d, y0 - d, z0), (x0 + d, y0 + d, z0), (x0 - d, y0 + d, z0),
+                              (x1 - d, y1 - d, z1), (x1 + d, y1 - d, z1), (x1 + d, y1 + d, z1), (x1 - d, y1 + d, z1)],
+                             [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]))
+    if rods:
+        p.add('finrod', 'body', 'siron2', _join(rods))
+    # gusset braces at the root, fore and aft on both faces (they carry the column's weight into the root socket); (issue
+    # 2437) each stands on a forged foot pad on the root block, bolted down either side of the gusset
+    gz, pads, gb = [], [], []
     for sg in (1, -1):
         for x in (-L / 2 + 0.12, L / 2 - 0.12 - (L * 0.1 if profile == 3 else 0.0)):
-            gz.append(([(x - 0.025, sg * t * 0.5, zr), (x + 0.025, sg * t * 0.5, zr), (x + 0.025, sg * (t * 1.75), zr), (x - 0.025, sg * (t * 1.75), zr),
-                        (x - 0.025, sg * t * 0.5, zr + 0.42), (x + 0.025, sg * t * 0.5, zr + 0.42)],
+            gz.append(([(x - 0.03, sg * t * 0.5, zr), (x + 0.03, sg * t * 0.5, zr), (x + 0.03, sg * (t * 1.75), zr), (x - 0.03, sg * (t * 1.75), zr),
+                        (x - 0.03, sg * t * 0.5, zr + 0.42), (x + 0.03, sg * t * 0.5, zr + 0.42)],
                        [(0, 1, 2, 3), (0, 4, 5, 1), (1, 5, 2), (3, 2, 5, 4), (0, 3, 4)]))
+            ya, yb = sorted((sg * t * 1.36, sg * t * 1.72))
+            pads.append(_wbox(x - 0.055, x + 0.055, ya, yb, zr - 0.01, zr + 0.025))
+            for dx in (-0.043, 0.043):
+                gb.append(_stud((x + dx, sg * t * 1.56, zr + 0.025), (0, 0, 1), 0.014))
     p.add('brace', 'body', 'siron2', _join(gz))
+    p.add('bracepad', 'mount', 'siron2', _join(pads))
+    p.add('bracebolt', 'mount', 'sworn', _join(gb))
     return p
 
 
