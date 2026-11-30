@@ -283,8 +283,9 @@ static func best_bearing(points: PackedVector2Array, cells: Array, hex_r: float,
 # The painted station across a cluster of station hexes. `kind` is the biome's station kind, `with_debris` false for a lone
 # blocker hex (its torn pieces would drift over open hexes). `cells` are the cluster's hex centres relative to the station
 # centre (x, z), `hex_r` their corner radius and `bearing` the turn the caller will give it: when `cells` is set and the
-# cluster is smaller than the big station, T2 is fitted inside them.
-static func station(size: float, debris_clearance := 0.0, kind := "", with_debris := true, cells: Array = [], hex_r := 10.0, bearing := 0.0) -> Node3D:
+# cluster is smaller than the big station, T2 is fitted inside them. `force_fit` fits it inside `cells` at any count (a
+# blocked void hole, issue 2459).
+static func station(size: float, debris_clearance := 0.0, kind := "", with_debris := true, cells: Array = [], hex_r := 10.0, bearing := 0.0, force_fit := false) -> Node3D:
 	if old_path():
 		if size != LARGE_STATION_SIZE:
 			return _o1(size, "")
@@ -311,7 +312,8 @@ static func station(size: float, debris_clearance := 0.0, kind := "", with_debri
 		var k := 1.0
 		# only the approved big 19-hex station keeps unit scale; any other cluster that names its cells is fitted (a 5 to
 		# 18 hex cluster too: Fable on PR 1772, L2)
-		var fit := cells.size() < BIG_FOOTPRINT_CELLS if not cells.is_empty() else size < LARGE_STATION_SIZE
+		# issue 2459: a blocked void hole asks for one station fitted inside its own hexes even when they number 19 or more
+		var fit := force_fit or (cells.size() < BIG_FOOTPRINT_CELLS if not cells.is_empty() else size < LARGE_STATION_SIZE)
 		if fit:
 			if not cells.is_empty() and not (_outline[path] as PackedVector2Array).is_empty():
 				# Wave 0 on Sheet M (Fable, Astra, Neon, Nov 23): a fitted T2 read small and left the teaching cluster's
