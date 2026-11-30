@@ -437,7 +437,8 @@ func _dive() -> void:
 
 func _wing_and_camera() -> void:
 	var wing: Node3D
-	var carrier := _ship(_unit("guard_carrier", "Carrier", -2, 0, 0, 0.78))
+	# issue 2499: the carrier sits next to the wing's launch hex, as a launch puts it
+	var carrier := _ship(_unit("guard_carrier", "Carrier", -1, 0, 0, 0.78))
 	var fx := FX.new()
 	fx.manual = true
 	world.add_child(fx)
@@ -456,7 +457,11 @@ func _wing_and_camera() -> void:
 		for i in 45:
 			fx.now += DT
 			wing._step_motion(DT)
-		_check(wing._guard_mix > 0.99, kind + " resumes the guard orbit at arrival")
+		# issue 2499: the wing flew three hexes from its carrier, so it draws on its own hex (no rubber band back home)
+		_check(wing._guard_mix < 0.01, kind + " stays with its hex once it has flown away from its carrier")
+		var hexw: Vector3 = battle.board.hex_world(3, 3)
+		var vis: Vector3 = wing.visual_position()
+		_check(Vector2(vis.x - hexw.x, vis.z - hexw.z).length() < 0.5, kind + " draws over its rules hex after the move (%.2f off)" % Vector2(vis.x - hexw.x, vis.z - hexw.z).length())
 		_check(result.stops == 0 and result.preview <= 0.5 and wing.band_y == ALT.WING and wing.squad_kind == kind,
 			kind + " glides and stays in its wing band")
 	var camera := CAM.new()

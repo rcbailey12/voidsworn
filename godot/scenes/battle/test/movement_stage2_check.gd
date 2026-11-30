@@ -249,6 +249,15 @@ func _guard_orbit(world: Node3D) -> void:
 	carrier.dead = true
 	tick.call(0.05)
 	check(wing.visual_position().is_equal_approx(hex + Vector3.UP * ALT.WING), "a dead carrier cannot take a wing into orbit")
+	# issue 2499: a wing whose hex is two or more hexes from its carrier draws on its own hex (no rubber band home)
+	carrier.dead = false
+	carrier.position = hex + Vector3(2.0 * HT.HEX_ACROSS, 0.0, 0.0)
+	for i in 60:
+		tick.call(0.05)
+	check(not wing.guarding_carrier() and wing._guard_mix < 0.01, "a wing two hexes from its carrier does not orbit it")
+	check(wing.visual_position().is_equal_approx(hex + Vector3.UP * ALT.WING), "a wing flown away from its carrier draws over its own hex")
+	carrier.position = hex + Vector3(HT.HEX_ACROSS, 0.0, 0.0)
+	check(wing.guarding_carrier(), "a wing next to its carrier still guards it")
 	wing.queue_free()
 	carrier.queue_free()
 	fx.queue_free()

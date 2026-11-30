@@ -32,6 +32,12 @@ var _motion_fx_step := -1
 # Issue 2249: only the visual wing anchor leaves its rules hex.
 const GUARD_ORBIT_PERIOD := 16.0
 const GUARD_ORBIT_CLEARANCE := 6.0
+# Issue 2499 (Ryan, Nov 30 playtest: "they also don't seem to travel or there's a weird rubberbanding issues where there's a
+# purple hex that you can click on and shoot at but the squadrons are still back near their other ship"): the orbit drew a
+# wing around its carrier wherever its hex was, up to ten hexes away. It now only guards while the wing's hex is next to
+# its carrier's (centres under GUARD_REACH apart: one hex is 17.3, two are 30 or more); a wing flown further draws on its
+# own hex, where it is clicked and shot.
+const GUARD_REACH := 1.5 * HT.HEX_ACROSS
 var guard_carrier: Node3D
 var guard_has_target := false
 var _guard_phase := 0.0
@@ -338,7 +344,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		# Battle units carry the squadron flag; class-only portraits have no hex to patrol.
 		if battle_wing:
 			_guard_phase = ALT_BAND.seed_of(wing_id) * TAU
-			hull.patrol_limit = HT.HEX_S * sqrt(3.0) * 0.5
+			hull.patrol_limit = HT.wing_reach()   # issue 2499: the whole wing under a frigate's length
 			hull.patrol_target = 1.0
 		hull.setup(fac, squad_kind, L, 6 if fac == "chorus" else 3, bob_seed)
 		stage_us = (hull.stage_us as Dictionary).duplicate()   # issue 1434: the wing's load, instance and finish times
@@ -641,8 +647,17 @@ func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
+# Issue 2499: the wing's rules hex sits next to its carrier's (root positions, both on their hex centres).
+func guarding_carrier() -> bool:
+	if not is_instance_valid(guard_carrier):
+		return false
+	var d := guard_carrier.global_position - global_position
+	return Vector2(d.x, d.z).length() < GUARD_REACH
+
+
 func _step_guard_orbit(dt: float) -> void:
-	var has_carrier := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible
+	var has_carrier := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible \
+		and guarding_carrier()
 	var flying := busy() or fleeing > 0.0
 	if calm or dead or not is_instance_valid(fx_clock):
 		_guard_mix = 0.0
