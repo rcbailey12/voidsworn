@@ -350,16 +350,39 @@ One ladder, each step plainly bigger than the last at the battle camera: las, ma
 461 (contrib/opus/reviews/hits_report.md). The sizes below are starting points judged by eye in a moving fight, not gates
 (R187): checks protect crashes, saves, comfort (reduce flashing, the flash counter) and frame rate, never a look.
 
+**R466, three reads at camera 170.** A shield takes the hit in a brighter, whiter flash and crackle within its palette. Its
+rim and travelling ripple keep the faction colour. The Directorate gets crisp white, never amber. Eclipse contact is
+violet-white. A beam's shield-end flare and the Acid Thorn's shield pop take the shield's own contact colour. The muzzle
+keeps the firing colour. A shot that reaches armour glances only when plate absorbed at least half the remaining damage,
+no hull damage landed and the hit did not kill. A glance barely shakes the hull and leaves no crater glow, soot or scar. Metal
+throws a narrow spark fan, glass skips unheated chips and Chorus sheds tissue, not metal. A partial shield hit can ripple
+before the glance. The share comes from the same effective armour the rules used, after shields and before brace.
+The glance plays the usual material contact at half gain, a light skip on metal only, and no heavy tail.
+A shield short that reaches the hull plays after the shot that broke the shield, as a separate hull contact with its own
+damage and hit stamp. If the short kills, its contact goes to the death effect. It does not take another volley shot.
+
+A penetrating shot keeps its weapon's own hot impact and scar. The hot core sits clear of the plate and sheds its dark
+atlas edges. Reduce Flashing softens the rise and fall of the lifted core as well as the flash. Metal soot peels away behind
+the sparks. One short afterbeat points out of the strike with a quiet breach vent cue, then the wound's edge cools over about
+2.5 seconds. The rim and afterbeat keep the damage colour, including acid, plasma, ion and prism. Acid and glass use light
+in place of the new gas cone. Glasswrights and Chorus acid give off no impact vapour, including the bioplasma cooling gas card.
+The same gun leaves a larger wound when it deals more hull damage, within the existing mark and cutout limits. Fixed macro
+mouths glint for 0.11 s before firing. The gauss far-side sparks and chips reach about 30 percent farther without changing
+the slug's flight.
+
+For the Board's c170 sheet, use the six matched shots in `godot/bench/look_moments_hits_2338.json`. The penetration
+rows also sample the vent and the end of the cooling edge. Shoot after checks and review pass (R407).
+
 | Hit | Flash | Body | What stays |
 |---|---|---|---|
 | Las | 40 px, one or two frames of white. | A tiny hot spark. No smoke. | A small scorch that glows for about a second and a half. |
 | Macro | 56 px. | A punch: a short cone of sparks off the plate and a brief hot spot. No fireball. | A dent that glows and cools over about two and a half seconds. |
 | Lance | 78 px each pulse. | A contact burn that stays lit and crawls along the hull while the beam dwells, spraying molten metal; a third of a second of tail when it lifts. | A cut line that glows for about three seconds, then a dark scar. |
 | Torpedo on a hull | 140 px for 0.16 s (built at 140, not 154: a lone 154 px flash is over the flash counter's limit and spent the budget deaths need, issue 461), and it lights the hulls near it. | 140 px: fire seen through gas, then gas; debris sprays off the surface. | A wound that glows and cools over about four seconds, then a dark crater that stays. |
-| Torpedo on a shield | 110 px. | The ripple: 156 px, the biggest body of any hit. | A shield scar for about a second. (The shield's own look is Ryan's pick from Muse's three directions.) |
+| Torpedo on a shield | 110 px. | The ripple: 156 px, the biggest body of any hit. | A fading shield ripple for about a second, no hull scar. |
 
 Three upgrades run through all of them:
-1. **Wounds.** Every hull hit leaves a mark that glows and cools, then stays as a scar. A ship that has been in a fight
+1. **Wounds.** A penetrating hit leaves a mark that glows and cools, then stays as a scar. A ship that has been in a fight
    looks like it. (Built: a hot spot that cools over 1.5 s for energy, 2.5 s for shells, 3 s along a lance's line and 4 s
    for a torpedo, over the hull mark of R43.) A ship keeps up to 24 marks, with up to 8 per section.
    Issue 1235 (Neon's damage audit): a first hit on a healthy section leaves at least 70% of the mark it leaves on a
