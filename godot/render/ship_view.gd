@@ -343,7 +343,9 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 			_guard_phase = ALT_BAND.seed_of(wing_id) * TAU
 			hull.patrol_limit = HT.wing_reach()   # issue 2499: the whole wing under a frigate's length
 			hull.patrol_target = 1.0
+			hull.max_span = HT.wing_span()   # issue 2499: the whole wing below a frigate, the Chorus swarm too
 		hull.setup(fac, squad_kind, L, 6 if fac == "chorus" else 3, bob_seed)
+		L = hull.length   # a wider wing draws its craft smaller to fit (squadron_wing.gd max_span)
 		stage_us = (hull.stage_us as Dictionary).duplicate()   # issue 1434: the wing's load, instance and finish times
 		_collect(hull)
 		_ring()
@@ -642,19 +644,40 @@ func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
-# Issue 2499: the wing's rules hex sits next to its carrier's (root positions, both on their hex centres).
+# Issue 2499: where this view's root settles: its hex centre at rest, or the end of the glide it is flying (in world
+# space). A brisk or segment move has no solved end here: INF, so nothing guards across it.
+func settled_hex_position() -> Vector3:
+	if not busy():
+		return global_position
+	if not glide:
+		return Vector3.INF
+	var par := get_parent_node_3d()
+	var at: Vector3 = _gl_pose(1.0)[0]
+	return par.global_transform * at if par != null else at
+
+
+# Issue 2499: the wing's hex sits next to its carrier's, judged on the hexes they settle on (the playback hexes), so a
+# carrier flying past a wing, or one leaving for a hex further away, never pulls the wing into an orbit.
 func guarding_carrier() -> bool:
 	if not is_instance_valid(guard_carrier):
 		return false
-	var d := guard_carrier.global_position - global_position
-	return Vector2(d.x, d.z).length() < GUARD_REACH
+	var mine := settled_hex_position()
+	var theirs: Vector3 = guard_carrier.settled_hex_position()
+	if mine == Vector3.INF or theirs == Vector3.INF:
+		return false
+	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() < GUARD_REACH
 
 
 func _step_guard_orbit(dt: float) -> void:
-	var has_carrier := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible \
-		and guarding_carrier()
+	var carrier_ok := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible
+	var has_carrier := carrier_ok and guarding_carrier()
 	var flying := busy() or fleeing > 0.0
 	if calm or dead or not is_instance_valid(fx_clock):
+		_guard_mix = 0.0
+		_guard_world_offset = Vector3.ZERO
+	elif carrier_ok and not has_carrier and not flying:
+		# issue 2499 (Codex sol review, PR 2502): the carrier is no longer next to this wing's hex, so the wing is drawn
+		# on its own hex from this frame, where it is clicked and shot (no blend that leaves it beside the old carrier)
 		_guard_mix = 0.0
 		_guard_world_offset = Vector3.ZERO
 	elif has_carrier and not flying and float(fx_clock.now) < _guard_attack_until:

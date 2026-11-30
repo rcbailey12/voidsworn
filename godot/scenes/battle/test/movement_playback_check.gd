@@ -435,6 +435,57 @@ func _dive() -> void:
 	sv.free()
 
 
+# Issue 2499 (Codex sol review on PR 2502): the guard judges the hexes the views settle on, so a carrier gliding past a
+# wing (between hexes not next to it) never pulls the wing off its hex, and a carrier leaving the wing's side drops the
+# orbit on that frame.
+func _guard_transitions() -> void:
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	var cu := _unit("passing_carrier", "Carrier", -3, 1, 0, 0.78)
+	var carrier := _ship(cu)
+	var wu := _unit("still_wing", "Squadron", 0, 0, 0, 0.2)
+	wu.tpl = "fighter"
+	var wing = _ship(wu)
+	wing.fx_clock = fx
+	wing.guard_carrier = carrier
+	var hexw: Vector3 = battle.board.hex_world(0, 0)
+	var off := func() -> float:
+		var v: Vector3 = wing.visual_position()
+		return Vector2(v.x - hexw.x, v.z - hexw.z).length()
+	for i in 30:
+		fx.now += DT
+		wing._step_motion(DT)
+	_check(off.call() < 0.01, "a wing three hexes from its carrier stays on its hex")
+	var path := [{"q": -2, "r": 1, "f": 0}, {"q": -1, "r": 1, "f": 0}, {"q": 0, "r": 1, "f": 0}, {"q": 1, "r": 1, "f": 0}, {"q": 2, "r": 1, "f": 0}]
+	var data: Dictionary = battle._glide_plan_data(carrier, cu, path, false)
+	carrier.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := 0.0
+	var frames := 0
+	while carrier.burning() and frames < 900:
+		fx.now += DT
+		carrier._step_motion(DT)
+		wing._step_motion(DT)
+		worst = maxf(worst, off.call())
+		frames += 1
+	cu.q = 2
+	_check(worst < 0.01, "a carrier flying past the wing to a hex further away leaves it on its hex (worst %.2f off)" % worst)
+	carrier.snap_to(battle.board.hex_world(1, 0), carrier.cur_yaw)
+	for i in 90:
+		fx.now += DT
+		wing._step_motion(DT)
+	_check(wing._guard_mix > 0.99 and off.call() > 1.0, "a carrier settled next to the wing is guarded")
+	carrier.snap_to(battle.board.hex_world(3, 0), carrier.cur_yaw)
+	fx.now += DT
+	wing._step_motion(DT)
+	_check(off.call() < 0.01 and wing._guard_mix == 0.0, "the frame the carrier leaves the wing's side, the wing draws on its hex (%.2f off)" % off.call())
+	battle.views.clear()
+	battle.VU.clear()
+	wing.free()
+	carrier.free()
+	fx.free()
+
+
 func _wing_and_camera() -> void:
 	var wing: Node3D
 	# issue 2499: the carrier sits next to the wing's launch hex, as a launch puts it
@@ -548,6 +599,7 @@ func _run() -> void:
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()
 	_dive()
+	_guard_transitions()
 	_wing_and_camera()
 	battle.views.clear()
 	battle.VU.clear()

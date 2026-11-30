@@ -209,8 +209,8 @@ func _ladder() -> void:
 
 # Ryan, Nov 30 21:46 UTC: "the squadrons look a bit too large now, especially if we're shrinking other ships" (issue 2499).
 # Each craft draws under CRAFT_OVER_FRIGATE of a frigate, and a three-craft wing's formation at rest (its craft slots plus
-# one craft length) spans under WING_OVER_FRIGATE of one, so a whole wing sits below a frigate on the ladder. The Chorus
-# six-spore swarm spreads wider than that; its spread belongs to issue 2499 and prints here without failing. The patrol
+# one craft length) spans under WING_OVER_FRIGATE of one, so a whole wing sits below a frigate on the ladder, the six-spore
+# Chorus swarm included (its spores draw smaller to fit, HT.wing_span()). The patrol
 # sweep around the hex is the wing's motion, not its size.
 const CRAFT_OVER_FRIGATE := 0.25
 const WING_OVER_FRIGATE := 0.9
@@ -231,10 +231,9 @@ func _wings() -> void:
 			lo = lo.min(Vector2(r.x, r.z))
 			hi = hi.max(Vector2(r.x, r.z))
 		var span := maxf(hi.x - lo.x, hi.y - lo.y) + sv.L
-		var swarm: bool = sv.hull.craft.size() > 3
-		_row("wing %s below a frigate" % fac, sv.L <= CRAFT_OVER_FRIGATE * frigate and (swarm or span <= WING_OVER_FRIGATE * frigate),
-			"%d craft %.2f long, formation spans %.2f, frigate %.2f%s" % [sv.hull.craft.size(), sv.L, span, frigate,
-			" (swarm spread: issue 2499)" if swarm else ""])
+		# issue 2499 (Codex sol review on PR 2502): no exception for the six-spore Chorus swarm
+		_row("wing %s below a frigate" % fac, sv.L <= CRAFT_OVER_FRIGATE * frigate and span <= WING_OVER_FRIGATE * frigate + 1e-4,
+			"%d craft %.2f long, formation spans %.2f, frigate %.2f" % [sv.hull.craft.size(), sv.L, span, frigate])
 		sv.free()
 
 

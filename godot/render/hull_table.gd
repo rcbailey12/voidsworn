@@ -41,6 +41,7 @@ const SHIP_K := 1.6
 # frigate's length instead of filling the hex. 0.6 is the tightest that keeps the patrol pockets apart (formation_check).
 const SQUADRON_K := 0.9
 const WING_REACH_K := 0.6
+const WING_SPAN_K := 0.9   # a wing's travel formation (its craft slots plus one craft) spans under this many frigates
 const HEX_ACROSS := 17.3205   # HEX_S * sqrt(3): one hex, flat side to flat side, the distance between neighbours
 # [class length, drawn length]: straight lines between the points; SHIP_K up to the knee, the last slope past the end
 const SIZE_CURVE := [[0.0, 0.0], [9.5, 15.0], [14.5, 17.3], [21.0, 20.0], [26.0, 29.0], [31.0, 32.0]]
@@ -79,6 +80,13 @@ static func craft_length() -> float:
 # patrol_limit): 6.16 units, against a frigate's 10.26 and a hex's 8.66.
 static func wing_reach() -> float:
 	return drawn(float(CLS_LEN["Frigate"])) * WING_REACH_K
+
+
+# Issue 2499 (Codex sol review on PR 2502: the six-spore Chorus swarm spread 15.68 against a 10.26 frigate): the widest a
+# wing's travel formation may span, craft slots plus one craft length. A wing that would spread wider draws its craft
+# smaller until it fits (render/squadron_wing.gd max_span), so every faction's wing sits below a frigate.
+static func wing_span() -> float:
+	return drawn(float(CLS_LEN["Frigate"])) * WING_SPAN_K
 
 # hull base colour (sRGB hex), metal, roughness per faction (the A2 test's finish)
 const FINISH := {
