@@ -13,7 +13,6 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../../..');
-const { skipReason } = require('../../../tools/ci/select_checks.js');
 
 // Issue 357: the rules math targets V8 in Node 22; another major gives a false parity failure.
 if (require.main === module && process.versions.node.split('.')[0] !== '22') {
@@ -223,6 +222,9 @@ function fastSelected(checks) {
 function selectionSkips(checks, list) {
   const names = String(list || '').split(',').map(n => n.trim()).filter(Boolean);
   const skips = new Map();
+  if (!names.length) return skips;
+  // Loaded only when asked, so a copy of this runner outside a full checkout (a PC lane's tools, a test fixture) still runs.
+  const { skipReason } = require('../../../tools/ci/select_checks.js');
   for (const name of names) {
     const row = checks.find(c => c.name === name);
     const why = skipReason(name);
