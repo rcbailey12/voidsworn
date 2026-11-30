@@ -2321,6 +2321,9 @@ static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Col
 
 static func _impact_embers(fx, p: Vector3, n: Vector3, T: float, k: float, count: int, fam: String,
 		response: Dictionary, target, col := METAL_EMBER) -> void:
+	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: embers in the struck hull's spark colour
+	if LI != null and LI.embers(fx, load("res://fx/fx_weapons.gd"), p, n, T, k, count, fam, response, target):
+		return
 	if response.fire_body:
 		var ember: Color = target.fac.damage_glow * 0.35 if response.get("faction_glow", false) else col
 		var LY = LAYERS.mod("sparks")
@@ -2396,6 +2399,9 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var shield := fam == "shield"
 	var scale := _spark_size(k)
 	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
+	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: shaped curved threads per weapon (fx/layers/impact.gd)
+	if LI != null and LI.sparks(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, faction, count, speed, spread, fam):
+		return
 	var LY = LAYERS.mod("sparks")
 	if LY != null:   # issue 2419: curved, slowing, cooling sparks (fx/layers/sparks.gd); today's draws are burned
 		var n_pts := _amount(fx, int(ceil(count * 1.5 * scale)))
@@ -2429,6 +2435,9 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 			var life: float = fx.rng.randf_range(1.0, 2.0)
 			fx.spr(p, T + j * 0.015, life, tissue, 0.8, size * k * 1.5, size * k, 15, v, 0.5)
 			_note(fx, "drop", fam, v, n, life)
+		return
+	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: the graded throw on every hull hit
+	if LI != null and LI.debris(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, count, speed, size, heat, fam, faction, macro, target, response):
 		return
 	var LYD = LAYERS.mod("debris")
 	if LYD != null:
@@ -2521,6 +2530,9 @@ static func _embers(fx, p: Vector3, n: Vector3, T: float, k: float, count: int, 
 # The hot spot on the plate: white-hot, then orange, red and out over the family's time (no flicker). The mark the hit
 # cut into the hull (fx_breach, R43) stays after it as the scar.
 static func _heat_spot(fx, p: Vector3, T: float, k: float, size: float, fam: String, px := 6.0, i := 2.0, src = null) -> void:
+	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: a white-hot core in a glow of the hull's own colour
+	if LI != null and LI.heat_spot(fx, load("res://fx/fx_weapons.gd"), p, T, k, size, fam, px, i, src):
+		return
 	var life: float = float(HEAT_LIFE.get(fam, 2.0))
 	_note(fx, "heat", fam, Vector3.ZERO, Vector3.UP, life, px)
 	# The persistent torn mark already has the target material and its own heat. Never put molten metal over glass,
@@ -2693,6 +2705,9 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		_energy_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
 	else:
 		_shell_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
+	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: the contact core, a torpedo's wash, the gauss exit wound
+	if LI != null:
+		LI.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
 	if crit:
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
