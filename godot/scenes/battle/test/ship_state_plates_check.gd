@@ -96,10 +96,15 @@ func _pick_close_pair(b) -> Array[String]:
 			continue
 		for other in ids:
 			var ov: ShipView = b.views[other]
-			if _crosses(sv, false, ov, false):
+			if _crosses(sv, false, ov, false) or _adjacent(sv, ov):
 				return [id, other]
 		ids.append(id)
 	return []
+
+
+func _adjacent(a: ShipView, b: ShipView) -> bool:
+	var d := a.global_position - b.global_position
+	return Vector2(d.x, d.z).length() < 17.33
 
 
 func _crosses(a: ShipView, highlight_a: bool, b: ShipView, highlight_b: bool) -> bool:
@@ -122,7 +127,9 @@ func _visible_crossings(b) -> int:
 
 func _round_three(b) -> void:
 	var pair: Array[String] = _pick_close_pair(b)
-	_check(not pair.is_empty() and int(b.V["round"]) == 3, "the seed-10 relay has a real round-3 footprint crossing")
+	# Before the size law (RULEBOOK 7.10a, R491) these neighbours' footprints crossed; now the pair only has to be packed
+	# on neighbouring hexes, and the crossing check below still proves no visible marks cross.
+	_check(not pair.is_empty() and int(b.V["round"]) == 3, "the seed-10 relay has a real round-3 packed pair on neighbouring hexes")
 	if pair.is_empty():
 		quit(1)
 		return
