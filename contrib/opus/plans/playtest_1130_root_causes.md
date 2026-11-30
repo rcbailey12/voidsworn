@@ -155,23 +155,63 @@ results listed by hull. The Sunward tube, cowl and radiator fixes go in the Sunw
 ship_exteriors_plan section 13, after Ryan sees PR 2446). Paint mixing is closed by Wave 1 and 4 rebakes.
 Owner: widen PR 2467 to add the sweep (or a follow-up Codex job for DRESS); C4 and C5 join exteriors Waves 2 and 4.
 
-### RC8. The Chorus reuse the metal effect pipeline recoloured lime
-Notes: b2-5 (damage not fleshy), b2-9 (hits and deaths are green balls).
-Intent: the Chorus are flesh: wounds tear, ichor and tissue, no glowing balls.
-Cause (checked): every hit and death effect picks its colour from the faction's `damage_glow`
-(`godot/fx/fx.gd:988` to `:1000` spark_colour, `fx_damage_plume.gd:27`, `fx_breach.gd:1707`, `fx_boarding.gd:87`,
-`fx_death.gd:2948`, `:2956`). Chorus damage_glow, weapon and engine are lime (`fx/faction_looks.json`, chorus:
-0.66, 0.92, 0.16) and the Chorus have no `death` entry, so deaths fall back to damage_glow. The playbook asks for it:
-`docs/playbooks/deaths_and_hits.md:215` ("takes its palette from damage_glow") and `:289` ("Sacs rupture in jets of
-yellow-green"). Wound interiors are crimson-umber (`:86`), so a Chorus hit shows red flesh under lime particles. About 20
-`faction == "chorus"` branches are spread over fx_death.gd, fx.gd, fx_breach.gd and fx_weapons.gd instead of one organic
-recipe.
-Reach: Chorus hits, deaths, damage plumes, breach glow, boarding launch, spore flak (`fx_weapons.gd:158`), strike craft
-spore trails (`:2009`, `:2139`), acid thorns (1877), the layered effects plan's death step 4 and weapons step 5 (2436), the
-Chorus paint pilot B (next on the PC), the Chorus rebuild 1291, Chorus engine and weapon colours.
-Fix place: a Chorus `death` and `wound` palette in faction_looks.json and one organic recipe in the effect layers
-(layered_effects_plan step 4), replacing the scattered branches; the playbook lines 215 and 289 rewritten to Ryan's pick.
-Owner: B7 options (Ryan said yes), then layered effects step 4 for the Chorus. Not a separate patch job.
+### RC8. Effects are drawn by shader math, not authored assets (the Chorus are the worst case)
+Notes: b2-5 (damage not fleshy), b2-9 (hits and deaths are green balls); Ryan 19:49 UTC: "it's not just the color ... it's
+literally just a green ball/blob with no detail, texture, anything. it all goes back to what we're seeing with effects where
+it's code-based ... a lot less detail in those via blender generated work."
+Intent: every hit, death, weapon and trail has authored detail and texture (RULEBOOK 6.9, R473: baked sims, high quality,
+never code shapes); the Chorus read as flesh, ichor and tissue.
+Cause (checked):
+- Almost every effect is a camera-facing quad shaded by math. The one sprite shader (`godot/fx/fx_shaders.gd:363` to `:673`,
+  SPRITE) draws 33 kinds (registry `godot/fx/fx.gd:27` to `:72`) from noise and falloff formulas; only kind 16 (Glasswright
+  prism glint) reads a texture (`kit_flake`, `fx_shaders.gd:369`, used at about `:609`).
+- The Chorus green ball is SpriteKind 15 BIO_GLOB: an fbm-wobbled disc with a pulsing lime "heart" (`fx_shaders.gd:593` to
+  `:606`), coloured by the lime `damage_glow` (`fx/faction_looks.json` chorus 0.66, 0.92, 0.16; colour path
+  `fx/fx.gd:988` to `:1000`). The playbook specifies it: `docs/playbooks/deaths_and_hits.md:215` and `:289` ("Sacs rupture
+  in jets of yellow-green"). The Chorus have no `death` palette, and about 20 `faction == "chorus"` branches sit across
+  fx_death.gd, fx.gd, fx_breach.gd and fx_weapons.gd.
+- The layered effects path is code-made too: none of the six layer shaders (`godot/fx/layers/core.gd`, `debris.gd`,
+  `flash.gd`, `scorch.gd`, `smoke.gd`, `sparks.gd`) samples a texture, and flash.gd still emits SPRITE kinds
+  (`layers/flash.gd:75`). Moving an effect "onto the layers" does not by itself add authored detail.
+Authored or baked today (the base to build on): death gas flipbooks by size (`fx/atlases/death/`, read at `fx_death.gd:122`),
+the damage plume vents (`fx_damage_plume.gd:6`), ONE muzzle and ONE impact gas flipbook shared by every weapon, tinted
+(`fx_weapons.gd:871` to `:905`, `fx/atlases/weapons/`), the rebake flash and impact sets (`fx/atlases/rebake/`), storm bolts,
+hit fragments cut from hull meshes (HIT_FRAGMENT), three munition bodies (`fx/munition_bodies/`: chorus_bolt,
+corsair_rockets, voidsworn_torp), and three small kit textures (`fx/textures/`: lit_flake, hot_tail for streaks, beam_flow
+for ribbons, craft trails and the Eclipse arc).
+
+Every effect still drawn as a code shape, by faction (sprite kinds from fx.gd:27; callers by file and line):
+
+| Faction | Effect | Code shape today (kind, where) |
+|---|---|---|
+| Chorus | hit globs, tissue spray | BIO_GLOB 15 (`fx_weapons.gd:2403`), wet contact glob 29 (`fx_weapons.gd:3046`) |
+| Chorus | death rupture spray | BIO_GLOB 15 (`fx_death.gd:4818`), acid fume 20 |
+| Chorus | bolts, spore flak, spore craft shots | BOLT_BIO 31 (`fx_weapons.gd:643`, `:1945`, `:2027`), muzzle sheath 36 (`:637`, `:1912`) |
+| Chorus | acid thorns (1877) | BIO_GLOB 15 (`fx_acid_thorn.gd:60`, `:65`, `:89`, `:112`, `:126`) |
+| Chorus | status drip | TICK_DROPLET 39 (`fx_status_tick.gd:63`) |
+| All metal | flash, flame, fireball core, death core and fire | kinds 0, 1, 2, 24, 25, 26 (death gas behind them is baked) |
+| All metal | smoke, soot, vent gas, hit gas, rocket smoke, vent jet | kinds 3, 8, 7, 27, 37, 40 |
+| All metal | embers, squibs, sputter, heat and coil glow | kinds 19, 38, 5, 11, 21, 22 |
+| All | muzzles | muzzle sheaths 33 to 36 (procedural `muzzle_sheath`) beside the one baked muzzle gas |
+| Directorate, Eclipse | plasma bolts, plasma fire | kinds 14, 30, 26 |
+| Sunward, Hullbreakers | bomb and shell bolts | kinds 32, 30 |
+| Eclipse, Sunward | beam charge and beam impact | kinds 12, 13 |
+| Star torpedo, nova | star ball, nova shell | kinds 17, 41; star body is a plain SphereMesh (`fx_weapons.gd:1378`) |
+| All | strike craft dots | CRAFT 23 |
+| All shielded | shield shell | a plain SphereMesh with the SHIELD shader (`fx_ship.gd:862`) |
+| All | the six layers | core, debris, flash, scorch, smoke, sparks: shader math, no textures |
+
+Reach: every faction's hits, deaths, weapons and trails; the layered effects steps 4 (deaths) and 5 (weapons) and 6 (craft
+and stations); the Chorus paint pilot B and rebuild 1291 (hull wounds are crimson-umber while the particles are lime);
+strike craft (1943); acid thorns (1877).
+Fix place: one authored source for effects: baked sims (Mantaflow or Blender, as the death and weapon gas atlases already
+are) and Blender meshes for solid pieces, loaded through the layer files, with a check that fails a shipped hit, death,
+weapon or trail effect drawn with no authored texture, flipbook or mesh (fx_kind_registry_check.gd is the natural home).
+Each faction gets its own sets (one shared tinted impact for every weapon is part of the problem). The Chorus go first as B7:
+2 or 3 flesh options (torn tissue, wet ichor, no glowing balls), then a Chorus `death` and `wound` palette in
+faction_looks.json and one organic recipe replacing the scattered branches; deaths_and_hits.md lines 215 and 289 rewritten
+to his pick. The other factions follow in the layered effects order (step 4 deaths, step 5 weapons, step 6 craft).
+Owner: B7 (Chorus first), then layered effects steps 4 to 6 with an authored-asset requirement added to each step.
 
 ### RC9. Board markers are built outside the shared line style and ship look
 Notes: b2-11 (ghost is a blob), D6 purple pillar (found in b2_04, b2_05).
@@ -251,11 +291,11 @@ Owner: 2465 (Codex, running). Its body already carries the reach; nothing to cha
 | b2-2 | turn won't end | RC11 | PR 2470 |
 | b2-3 | stuck naming flagship | RC11 | PR 2470 |
 | b2-4 | gaps in background | RC3 | B5 |
-| b2-5 | Chorus damage not fleshy | RC8 | B7, effects step 4 |
+| b2-5 | Chorus damage not fleshy | RC8 (code-made effects) | B7, effects steps 4 to 6 |
 | b2-6 | Sunward exterior, top radiator | RC7 (shared kit radiator) | exteriors Wave 2 (2437) |
 | b2-7 | shipyard and text overload | RC4, RC2 | shipyard job, B3 |
 | b2-8 | hulk ringed by asteroids; "burning" | RC6, RC10 | 1362; 2464 |
-| b2-9 | Chorus deaths and hits green balls | RC8 | B7, effects step 4 |
+| b2-9 | Chorus deaths and hits green balls | RC8 (BIO_GLOB 15, a shader disc) | B7, effects steps 4 to 6 |
 | b2-10 | big ships crowd | RC5 | 2471 |
 | b2-11 | ghost is a blob | RC9 | 2464 |
 | b2-12 | Eclipse back paneling, diagonal pieces | RC7 (E11 stern feathers, dressing untested) | DRESS test, exteriors |
@@ -274,7 +314,8 @@ Owner: 2465 (Codex, running). Its body already carries the reach; nothing to cha
    station pass C1 after Ryan sees PR 2446.
 7. **Ship build checks:** RC7 DRESS test and fleet sweep before the exteriors waves rebake anything, so every rebake is
    checked; C4 (Sunward kit tube, cowl, radiator) and C5 (E11 stern) join Wave 2 and 4 detail agents.
-8. **Chorus:** RC8 through B7 options, built as the Chorus entry of layered effects step 4, with Chorus paint pilot B.
+8. **Authored effects (RC8):** Chorus first through B7 options, then every faction's code-made effects move to baked sims
+   and Blender pieces inside layered effects steps 4 to 6, with a check that fails a code-only shipped effect.
 
 ## 4. Where the current plan or an open PR is a local patch or wrong
 
@@ -292,6 +333,9 @@ Owner: 2465 (Codex, running). Its body already carries the reach; nothing to cha
 - Issue 2466's hitch should use the shader warm-up of layered effects step 0b and 1542, not a new one.
 - RULEBOOK 9.4 "no overlaps at any fleet size" produced the plate rail; it needs rewording with B1.
 - deaths_and_hits.md lines 215 and 289 specify the lime Chorus look Ryan rejected; they change with B7.
+- The layered effects plan treats the layers as the quality fix, but the six layer shaders are shader math with no
+  textures. Steps 4 to 6 need an authored-asset requirement (baked sim or Blender piece per layer), or they rebuild the
+  same code shapes in more layers.
 
 ## 5. Folded into the one order
 

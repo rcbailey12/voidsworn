@@ -40,11 +40,14 @@ In order: step 0b layer fixes and 0c ring (2438), then step 1 paired PC run, ste
 research) is input. Order rule: 2436 builds on main after PR 2357 merges, because both change weapon trails and pooling in
 fx_weapons.gd; the trail layer extends 2357's pooled trails, never a second trail path. Parked: 1542 (title shader warm-up);
 the layer shaders get their own warm-up in fx.gd under step 0b.
-- **Chorus flesh (RC8, playtest b2-5, b2-9; Ryan's B7 yes):** the 2 or 3 options are drawn as the Chorus entry of step 4
-  (deaths per faction) and its organic hit layer of step 5, not a separate job. Shared place: a Chorus `death` and `wound`
-  palette in fx/faction_looks.json plus one organic recipe in the layers, replacing the scattered `faction == "chorus"`
-  branches in fx_death.gd, fx.gd, fx_breach.gd and fx_weapons.gd; docs/playbooks/deaths_and_hits.md lines 215 and 289 are
-  rewritten to his pick. Runs beside Chorus paint pilot B (section 2) so the hull and its wounds share one palette.
+- **Authored effects (RC8, playtest b2-5, b2-9; Ryan 19:49 UTC: "literally just a green ball/blob with no detail,
+  texture, anything ... code-based"):** most hits, deaths, weapons and trails are shader-math sprites (fx_shaders.gd SPRITE,
+  33 kinds, one textured), and the six layer shaders in fx/layers/ sample no textures. Each of steps 4 (deaths), 5 (weapons)
+  and 6 (craft, stations) gains a requirement: every layer it ships draws from a baked sim flipbook or a Blender piece per
+  faction (as the death and weapon gas atlases already do), checked by fx_kind_registry_check.gd. Chorus go first as B7
+  (2 or 3 flesh options for Ryan), then a Chorus `death` and `wound` palette in fx/faction_looks.json and one organic recipe
+  replacing the scattered `faction == "chorus"` branches; deaths_and_hits.md lines 215 and 289 rewritten to his pick. Runs
+  beside Chorus paint pilot B (section 2). The full list of code-made effects by faction is in the root cause map, RC8.
 - **Size law (RC5, 2471, R491):** effect sizes come from a ship's L, so they follow 2471 with no change of their own; the
   step 1 paired run and the look_bench baselines are re-shot once after 2471 merges, not per effect.
 
