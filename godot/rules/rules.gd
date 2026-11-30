@@ -8264,17 +8264,28 @@ func abilityUseful(u) -> bool:
 # Overburn only adds movement and ram weight: useful when the extra three points reach a different hex or a ram target
 # (Astra round 3: in a rock box it raised movement from 2 to 5 with nowhere to go). A query: the unit is restored.
 func _overburnOpens(u) -> bool:
+	var before := _moveOptions(u)
 	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
 	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
 	u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5
-	var opens := ramInfo(u) != null
-	if not opens:
-		for st in computeReach(u, true).states:
-			if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): opens = true; break
+	var after := _moveOptions(u)
 	for k in keep:
 		if keep[k] == null: u.erase(k)
 		else: u[k] = keep[k]
-	return opens
+	# Astra round 4: a gain only when the set grows (a new destination or a new ram target), so a ship that can already
+	# reach everything the bonus would give never spends its cooldown for nothing
+	for o in after:
+		if not before.has(o): return true
+	return false
+
+# the different hexes a ship can end on, plus "ram:<id>" for the ship it can ram now
+func _moveOptions(u) -> Dictionary:
+	var o := {}
+	for st in computeReach(u, true).states:
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): o[hkey(st.q, st.r)] = true
+	var ri = ramInfo(u)
+	if ri != null: o["ram:" + str(ri.t["id"])] = true
+	return o
 
 # the first nova hex whose blast takes an enemy and no ally, or null
 func novaHex(u) -> Variant:
@@ -8299,12 +8310,10 @@ func canStillAct(u) -> bool:
 	for st in computeReach(u, true).states:
 		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
 		if not facings.has(int(st.f)): facings.append(int(st.f))
-	# a legal pivot that brings a ready gun to bear counts (Astra round 3: a boxed-in Glasswright with a post-fire point);
-	# a tree free turn (Cut and Turn and the like) pivots one step at 0 movement
-	if canRotate(u):
-		for d in [1, 5]:
-			var f2: int = (int(u["facing"]) + int(d)) % 6
-			if not facings.has(f2) and turnRoom(u, d): facings.append(f2)   # R497: only a turn with room for the bow
+	# a legal pivot that brings a ready gun to bear counts (Astra round 3: a boxed-in Glasswright with a post-fire point),
+	# including a run of turns (a skill's free turn, then an ordinary one: Astra round 4)
+	for f2 in _pivotFacings(u):
+		if not facings.has(f2): facings.append(f2)
 	var foes := alive("enemy" if u["side"] == "player" else "player")
 	var f0 = u["facing"]
 	var bears := false
@@ -8322,6 +8331,41 @@ func canStillAct(u) -> bool:
 	for o in ORDERS:
 		if canOrder(u, o): return true
 	return false
+
+# Every facing a ship can reach by turning in place: each legal sequence of turns (canRotate, then spendTurn charging
+# exactly what the real turn would), searched on the ship's own move fields and put back after. A query only.
+const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
+func _pivotFacings(u) -> Array:
+	var keep := {}
+	for k in _PIVOT_KEYS: keep[k] = u.get(k)
+	var out := []
+	var seen := {}
+	var queue: Array = [keep.duplicate()]
+	while not queue.is_empty():
+		var snap: Dictionary = queue.pop_back()
+		var sk := str(snap)
+		if seen.has(sk): continue
+		seen[sk] = true
+		for k in _PIVOT_KEYS:
+			if snap[k] == null: u.erase(k)
+			else: u[k] = snap[k]
+		var f := int(u["facing"])
+		if not out.has(f): out.append(f)
+		if not canRotate(u): continue
+		for d in [1, 5]:
+			for k in _PIVOT_KEYS:
+				if snap[k] == null: u.erase(k)
+				else: u[k] = snap[k]
+			if not turnRoom(u, d): continue   # R497: each step of the run needs room for a two-hex ship's bow, from that step's facing
+			spendTurn(u)
+			u["facing"] = (f + int(d)) % 6
+			var nxt := {}
+			for k in _PIVOT_KEYS: nxt[k] = u.get(k)
+			queue.append(nxt)
+	for k in _PIVOT_KEYS:
+		if keep[k] == null: u.erase(k)
+		else: u[k] = keep[k]
+	return out
 
 # Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
 # already implied it, so the enemy's choices and the saved results are unchanged.

@@ -414,7 +414,7 @@ func _walk_cover() -> void:
 	root.add_child(cover); await frames(4)
 	await _key(KEY_ENTER); await frames(2)
 	check(map._queued_jump and map._queued_id == want and ui.picked == want, "H: over the map, Enter under the cover queues the Jump to the pick (%s, wanted %s)" % [map._queued_id, want])
-	check(ui._jump_lbl == null or ui._jump_lbl.text == "JUMPING WHEN READY", "H: the Jump button says it will jump when ready (%s)" % (ui._jump_lbl.text if ui._jump_lbl != null else "none"))
+	check(is_instance_valid(ui._jump_lbl) and ui._jump_lbl.text == "JUMPING WHEN READY", "H: the Jump button says it will jump when ready (%s)" % (ui._jump_lbl.text if is_instance_valid(ui._jump_lbl) else "no Jump label"))
 	map.cancel_queued_jump()
 	await _key(KEY_SPACE); await frames(2)
 	check(map._queued_jump and map._queued_id == want, "H: Space queues it too (%s)" % map._queued_id)
@@ -436,6 +436,7 @@ func _walk_run_options() -> void:
 	check(dr != null and _top() != null and _focus_in(_top()), "G: the Run options drawer is up with the keyboard")
 	if dr == null: return
 	var tg: CheckBox = dr.find_child("MapTrialToggle", true, false)
+	check(tg != null, "G: the drawer has its Experimental mode toggle to click")
 	if tg != null:
 		var was: bool = tg.button_pressed
 		var at := await _settled(tg)

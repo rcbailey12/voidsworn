@@ -137,6 +137,12 @@ func _turn() -> void:
 	_check(int(b["facing"]) == 4 and int(R.bowOf(b).q) == 12 and int(R.bowOf(b).r) == 7, "a turn swings the bow around the stern")
 	var one = R.caps("player")[0]
 	_check(R.turnRoom(one, 1) and R.turnRoom(one, -1), "a one-hex ship always has room to turn")
+	# Artoo on PR 2508: the auto end's run of turns (_pivotFacings, PR 2470) checks the bow at every step. Back at facing 3
+	# with two turns: the swing to 2 is blocked by the ship at 11,9, so neither 2 nor 1 (through 2) is a legal facing.
+	b["facing"] = 3; b["mp"] = 3; b["turnsLeft"] = 2; b["pivotUsed"] = false; b.erase("treeFreeTurn")
+	var fs: Array = R._pivotFacings(b)
+	fs.sort()
+	_check(fs == [3, 4, 5] and int(b["facing"]) == 3 and b["mp"] == 3, "a blocked middle swing makes the two-turn facings past it illegal %s" % [fs])
 
 
 func _targeting() -> void:
