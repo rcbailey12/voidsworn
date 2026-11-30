@@ -16,7 +16,7 @@ const SEVERITY := {"graze": 0.6, "solid": 1.0, "heavy": 1.25, "kill": 1.45}
 # w: the weapon weight from fx_weapons (1 light, 2 medium, 3 heavy). hd: the hit (hull, shield, crit, killed); empty
 # for a muzzle. Returns the size multiplier the layer applies to its baked pieces.
 static func size(lk: String, w: int, hd := {}) -> float:
-	var k := float(BASE.get(lk, 1.0)) * [0.85, 0.85, 1.0, 1.18][clampi(w, 0, 3)]
+	var k: float = float(BASE.get(lk, 1.0)) * float([0.85, 0.85, 1.0, 1.18][clampi(w, 0, 3)])
 	if hd.is_empty():
 		return k
 	var dmg := float(hd.get("hull", 0.0)) + float(hd.get("shield", 0.0))
