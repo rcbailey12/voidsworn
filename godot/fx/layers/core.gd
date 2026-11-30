@@ -141,7 +141,8 @@ void fragment() {
 		float rr = (mix(0.10, 0.56, grow) + 0.06 * age) * jag;
 		float wdt = 0.04 + 0.04 * age;   // lead's combined pass (r2): a thinner fringe
 		// dispersion: each channel's ring sits at a slightly different radius
-		vec3 ring = vec3(exp(-pow((r - rr * 1.06) / wdt, 2.0)), exp(-pow((r - rr) / wdt, 2.0)), exp(-pow((r - rr * 0.94) / wdt, 2.0)));
+		vec3 dr = (vec3(r) - rr * vec3(1.06, 1.0, 0.94)) / wdt;   // squared as d * d: pow() of a negative base is undefined (issue 2092)
+		vec3 ring = exp(-dr * dr);
 		vec3 bow = 0.55 + 0.45 * cos(6.2831853 * (ang / 6.2831853 + r * 0.8 + vec3(0.0, 0.33, 0.67)));
 		// lead's combined pass (r2): r1 read as a cartoon rainbow donut. The fringe now shows only on some shard edges,
 		// paler and dimmer, so it reads as light caught in broken glass rather than a drawn ring.
@@ -157,7 +158,8 @@ void fragment() {
 		float flick_v = flick(0.65 + 0.35 * vnoise(vec2(t * 38.0, seed * 9.0)), t, seed);
 		float sz = mix(0.10, 0.42, 1.0 - exp(-t / 0.06)) * (1.0 - 0.85 * smoothstep(0.25, 0.85, age));
 		float core = exp(-(r * r) / max(sz * sz, 1e-4));
-		float rim = exp(-pow((r - sz * 1.3) / max(sz * 0.5, 0.01), 2.0));
+		float rd = (r - sz * 1.3) / max(sz * 0.5, 0.01);
+		float rim = exp(-rd * rd);
 		col = (vec3(1.0) * core * 2.4 + hot_col * core * 1.2 + mid_col * rim * 1.4) * flick_v * power * fx_gain;
 		col *= 1.0 - smoothstep(0.85, 1.0, age);
 		alpha = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);

@@ -74,6 +74,11 @@ void fragment() {
 static var _mat: ShaderMaterial = null
 
 
+# Issue 1204: drop the cached plate material before quit (render/static_caches.gd lists this script).
+static func clear_static() -> void:
+	_mat = null
+
+
 static func _plate_mat() -> ShaderMaterial:
 	if _mat == null:
 		var sh := Shader.new()

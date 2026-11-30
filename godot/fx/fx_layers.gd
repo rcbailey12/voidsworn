@@ -8,8 +8,8 @@
 # project.godot, so with nothing set every `on()` is false and no effect code path, random draw or node count changes.
 const LAYERS := ["flash", "core", "debris", "smoke", "sparks", "scorch"]
 
-static var _set: Dictionary = {}
-static var _read := false
+static var _set: Dictionary = {}   # not GPU: layer names
+static var _read := false   # not GPU: a flag
 
 
 static func on(layer: String) -> bool:
@@ -35,6 +35,14 @@ static func any() -> bool:
 	if not _read:
 		_load()
 	return not _set.is_empty()
+
+
+# Issue 1204: drop the loaded layer scripts before quit, clearing any that cache a material (render/static_caches.gd).
+static func clear_static() -> void:
+	for sc in _mods.values():
+		if sc != null and sc.has_method("clear_static"):
+			sc.clear_static()
+	_mods = {}
 
 
 # tests and the bench call this after changing the variable inside one process
