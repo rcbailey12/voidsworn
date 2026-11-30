@@ -23,8 +23,9 @@ voidsworn_test\<job>\out_*; relay branch pc-out-<job>):
   bright when the parent flash is refused. Fixed in PR 2451 (r5, c57af138, with a forced full-budget check); merge it
   when green and reviewed. opus2419pair2 (c57af138) is diagnostic too. The acceptance pair runs on main once 2444 (ring)
   and 2451 are both merged, with the gates in layered_effects_plan.md step 1; on a pass, the switch-on PR (step 3).
-- Codex lane B: 2336 run 10 finishing. Then HOLD (Ryan 15:39 UTC): no more Codex runs on 2357; an Opus thread finds the
-  quit hang's cause first (the issue 2336 body has the run history and log paths).
+- 2357 run 10 (ddb25016): all CI green, death_kill_check included. HOLD on Codex reruns (Ryan 15:39 UTC). The Opus
+  diagnosis thread checks Artoo 7283788011 (sky_read.gd joins its loader at root exit; quit with a held read is
+  untested) on Windows, then the RTX 5080 deaths trace on ddb25016; merge only after both (issue 2336 has the history).
 - Astra 2441 review delivered as PR 2448 (contrib only); Muse 2442 pending. Fold both into the plans.
 - roll_tl_1515: tools_live refresh for the 2439 publish fix. Then, on a quiet GPU, publish H10_23 and D21_23 (job dirs
   opus1130p_*, commit 05f0ebc2, glb shas in their export json) and rerun the V16_37 publish (installed and sealed;
