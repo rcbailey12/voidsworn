@@ -1045,11 +1045,11 @@ func _terrain(warm_station := false) -> void:
 				if not props_world:
 					_rocks(c, rng, 3 + rng.randi() % 3, 2.5, 6.5)
 			"hulk":
-				_rocks(c, rng, 2, 1.5, 3.0)
+				_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6): torn pieces, never asteroids, round a hulk
 				_hulk(c, rng)
 			"debris":
 				if not props_world:
-					_rocks(c, rng, 5, 0.5, 1.4)
+					_wreck_bits(c, rng, 5, 0.5, 1.4)
 			"station":
 				pass
 	_planet()
@@ -1151,6 +1151,21 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 	for i in n:
 		var mi := MeshInstance3D.new()
 		mi.mesh = rock_meshes[rng.randi() % rock_meshes.size()]
+		var s := rng.randf_range(s0, s1)
+		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
+		props.add_child(mi)
+
+
+# Issue 2459 (RC6): the loose pieces round a hulk hex and on a debris hex come from the one wreck piece source
+# (world_living.gd wreck_pieces), with the same random draws as _rocks so the board's other props do not shift.
+func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float) -> void:
+	var pieces: Array = BV.LIVING.wreck_pieces()
+	for i in n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = pieces[rng.randi() % pieces.size()]
+		mi.material_override = BV.wreck_material()
+		mi.set_meta("wreck_bit", true)
 		var s := rng.randf_range(s0, s1)
 		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
 		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)

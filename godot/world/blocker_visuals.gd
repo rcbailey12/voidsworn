@@ -241,7 +241,7 @@ static func _bounds(node: Node3D) -> AABB:
 # issue 2459: the loose wreck scatter round a hole's one station or hulk: five torn pieces from the debris field's kit,
 # smaller and sparser than a full derelict cluster, so the hex reads as debris and never as another copy of the piece.
 static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
-	var wreck_meshes := LIVING._shard_meshes()
+	var wreck_meshes := LIVING.wreck_pieces()
 	var n := Node3D.new()
 	n.name = "HoleDebris"
 	n.set_meta("hole_debris", true)
@@ -361,7 +361,7 @@ static func cluster_piece(parent: Node3D, mesh: Mesh, mat: Material, off: Vector
 static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
 	# Also called by the board when its painted derelict is missing. Use the
 	# surrounding debris field's torn plates, ribs, trusses and deck sections.
-	var wreck_meshes := LIVING._shard_meshes()
+	var wreck_meshes := LIVING.wreck_pieces()
 	wreck_material()
 	var n := Node3D.new()
 	n.name = "SolidDerelict"

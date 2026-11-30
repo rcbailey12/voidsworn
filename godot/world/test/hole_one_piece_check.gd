@@ -10,8 +10,18 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const BV := preload("res://world/blocker_visuals.gd")
 const STUB := "res://render/test/fixtures/beacon/beacon_stub.tscn"
+const BOARD := preload("res://render/board.gd")
+const LIVING := preload("res://world/world_living.gd")
 const HS := 10.0
 const HW := 17.320508   # sqrt(3) * HS, render/board.gd hex_world
+
+class StubRules extends RefCounted:
+	var v := {}
+	var w := {}
+	func view() -> Dictionary:
+		return v
+	func world_info() -> Dictionary:
+		return w
 
 var failures := 0
 var _keep: Array = []
@@ -59,6 +69,7 @@ func _run() -> void:
 	_station_hole("a lopsided 19 hex station hole", lopsided)
 	_hulk_hole()
 	_one_hex()
+	_one_source()
 	_keep.clear()
 	quit(0 if failures == 0 else 1)
 
@@ -154,3 +165,38 @@ func _one_hex() -> void:
 	var pile: Node3D = h.visuals.get("4,-2")
 	_report(pile != null and pile.has_meta("solid_derelict"), "a one-hex hulk hole keeps its solid wreck pile")
 	h.free()
+
+
+# RC6 (contrib/opus/plans/playtest_1130_root_causes.md): hole scatter and the board's hulk-hex bits draw only from the one
+# wreck piece source (world_living.gd wreck_pieces), never the rock library
+func _one_source() -> void:
+	var kit := {}
+	for m in LIVING.wreck_pieces():
+		kit[m] = true
+	var b := _build("hulk", _disk(Vector2i(0, 0), 2) + [[3, -1]])
+	var stray := 0
+	for n in _named(b, "hole_debris"):
+		for mi in n.find_children("*", "MeshInstance3D", true, false):
+			if not kit.has((mi as MeshInstance3D).mesh):
+				stray += 1
+	_report(stray == 0 and not _named(b, "hole_debris").is_empty(), "hole debris draws only wreck_pieces() meshes (%d strays)" % stray)
+	b.free()
+	var hexes := []
+	for q in range(-4, 5):
+		for r in range(-4, 5):
+			if absi(q + r) <= 4:
+				hexes.append({"q": q, "r": r})
+	var rules := StubRules.new()
+	rules.v = {"hexes": hexes, "terrain": {"1,0": "hulk", "-2,1": "hulk"}, "units": [], "map": {}}
+	rules.w = {"seed": 11, "biome": {"rock": "stone", "planet": 0}}
+	var board: Node3D = BOARD.new()
+	root.add_child(board)
+	board.build(rules)
+	var bits := _named(board, "wreck_bit")
+	var rocks := 0
+	for mi in board.props.get_children():
+		if mi is MeshInstance3D and board.rock_meshes.has((mi as MeshInstance3D).mesh):
+			rocks += 1
+	var off_kit := bits.filter(func(n): return not kit.has((n as MeshInstance3D).mesh))
+	_report(bits.size() == 4 and rocks == 0 and off_kit.is_empty(), "two hulk hexes on the board get 4 wreck bits from wreck_pieces() and no rocks (bits %d, rocks %d, off kit %d)" % [bits.size(), rocks, off_kit.size()])
+	board.free()

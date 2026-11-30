@@ -212,6 +212,8 @@ const GAS_VEIL_MAX := 46.0
 const GAS_MASK_MARGIN := 24.0    # the gas footprint reaches this far past its outermost hex centre
 const DEBRIS_ROCK_MIN := 0.3     # a debris field's own rock, at scale 1 a library rock is 2 units long
 const DEBRIS_ROCK_MAX := 2.8
+const WRECK_BIT_MIN := 0.5     # issue 2459: a debris field's small wreck pieces (a kit piece is about radius 1 at scale 1)
+const WRECK_BIT_MAX := 1.4
 # Issue 232 E17/NB5 sheet: the live weight, overridable for the three-weight capture (default is the shipped 0.25).
 
 const GAS_CARD_SUPPORT := """
@@ -1597,10 +1599,6 @@ func _debris(ps: Array) -> void:
 			if old.get_shader_parameter("legacy_debris") == true and old not in _legacy_debris_mats:
 				_legacy_debris_mats.append(old)
 	_sync_legacy_debris()
-	var kind: String = W._rock_kind
-	var mat: ShaderMaterial = W._mat(kind).duplicate()
-	mat.set_shader_parameter("debris_glint", 1.0)
-	mat.set_shader_parameter("sun_v", W.SUN)
 	var batch = WR.Batch.new()
 	var low: bool = W.quality == "low"
 	var shard_meshes := _shard_meshes()
@@ -1641,19 +1639,23 @@ func _debris(ps: Array) -> void:
 		if orbiting:
 			var radial: Vector3 = (p as Vector3) - W._well
 			tangent = Vector3(-radial.z, 0, radial.x).normalized()
-		var rocks: Array = []
-		for i in (rng.randi_range(8, 12) if low else rng.randi_range(15, 22)):
-			var s := DEBRIS_ROCK_MIN + (DEBRIS_ROCK_MAX - DEBRIS_ROCK_MIN) * pow(rng.randf(), 2.4)
-			var nm: String = W._pick(kind, rng)
-			if nm == "":
-				break
-			var radius := _piece_radius(WR.mesh(nm)) * s
+		# step 1 (issue 2459, RC6 in contrib/opus/plans/playtest_1130_root_causes.md): the loose scatter is small torn pieces
+		# from the one wreck piece source (wreck_pieces), not the rock library, so a wreck field reads as wreckage and never
+		# as one hulk ringed by asteroids
+		for i in (rng.randi_range(5, 7) if low else rng.randi_range(9, 13)):
+			var mk := rng.randi() % shard_meshes.size()
+			var key := "%d|0" % mk
+			if not shards.has(key):
+				shards[key] = []
+			var sc := WRECK_BIT_MIN + (WRECK_BIT_MAX - WRECK_BIT_MIN) * pow(rng.randf(), 2.0)
 			var basis: Basis = W._rand_basis(rng)
 			if orbiting: basis = Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), atan2(-tangent.z, tangent.x), rng.randf_range(-0.2, 0.2)))
-			rocks.append({"mesh": nm, "shadow": s > 1.8,
-				"xf": Transform3D(basis.scaled(Vector3.ONE * s), _clump_pose(p, clumps[i % count], radius, false)),
-				"axis": basis.inverse() * Vector3.UP if orbiting else W._rand_axis(rng), "rate": rng.randf_range(0.05, 0.3), "seed": rng.randf()})
-		add_debris_rocks(batch, rocks, mat)
+			var b := basis.scaled(Vector3.ONE * sc)
+			var radius := _piece_radius(shard_meshes[mk]) * sc
+			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, false))
+			var spin := wreck_tumble(sc, xf.origin)
+			var axis := (basis.inverse() * Vector3.UP if orbiting else b.x.normalized()) * spin
+			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, 0.0 if orbiting else float(mk) / 6.0)})
 		# step 2: wreckage that reads as wreckage: mostly mid-size pieces, and often one big one that carries the patch's
 		# silhouette at battle distance
 		var last_slot := {}
@@ -1898,10 +1900,18 @@ static func add_debris_rocks(batch, pieces: Array, mat: Material) -> void:
 			rock_tumble(float(piece.rate), scale_v, float(piece.seed)), piece.seed)
 
 
-static func _shard_meshes() -> Array:
+# Issue 2459 (RC6): THE one source of wreck pieces for debris terrain. Living wreck fields (_debris), void hole scatter and
+# solid derelict piles (world/blocker_visuals.gd) and the board's hulk-hex bits (render/board.gd _wreck_bits) all draw
+# from it. Today it is the wreck kit (tools/blender/wreck_kit.py, WRECK_DIR); issue 1362's scraps rebuilt from the ship
+# part kits replace its contents here, in one place.
+static func wreck_pieces() -> Array:
 	if _wreck_mesh_cache.is_empty():
 		_wreck_mesh_cache = _load_wreck_kit(WRECK_DIR)
 	return _wreck_mesh_cache
+
+
+static func _shard_meshes() -> Array:
+	return wreck_pieces()
 
 
 static func _load_wreck_kit(directory: String) -> Array:
