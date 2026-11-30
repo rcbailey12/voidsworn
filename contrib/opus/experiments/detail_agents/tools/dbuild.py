@@ -16,9 +16,15 @@ except SystemExit as e:
 import bpy
 if rc:
     print('DBUILD FAIL: build.py exited', rc); sys.exit(rc)
+m = json.load(open(os.path.join(out, code + '_model.json')))
+# Artoo on PR 2446: build.py's fit mode exits 0 whatever the counts, so the gate is checked here, before anything is saved
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fitgate
+bad = fitgate.problems(m)
+if bad:
+    print('DBUILD FAIL:', '; '.join(bad)); sys.exit(1)
 path = os.path.join(out, code + '.blend')
 bpy.ops.wm.save_as_mainfile(filepath=path)
-m = json.load(open(os.path.join(out, code + '_model.json')))
 # triangle counts by part kind (outside) and by inside material, so each detail agent reports what its change cost
 kinds = {p['id']: p['kind'] for p in m['parts']}
 dg = bpy.context.evaluated_depsgraph_get(); tri = {'outside': {}, 'inside': {}}

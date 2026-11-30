@@ -61,8 +61,9 @@ Cost: 4 finished agent runs, 3 partial runs, 1 lead run, 1 lead review round (th
 | radiator | 3,900 to 5,072 | 2,612 to 3,656 |
 | whole outside | 80,668 to 93,356 (+15.7%) | 48,256 to 55,202 (+14.4%) |
 
-Insides unchanged. Godot makes its own LODs on import (R411), so camera 170 does not pay for the close detail. Issue 2411's
-triangle report and diet should read these numbers when it reaches the Sunward kit.
+Insides unchanged. The battle-camera cost is not measured here: these are Blender triangle counts and pictures, not which
+Godot import LODs draw or what they cost (Artoo on PR 2446). The PC bake and the installed scene gate measure it (RECIPE.md);
+issue 2411's triangle report and diet should read these numbers when it reaches the Sunward kit.
 
 ## For the Board
 
@@ -71,5 +72,6 @@ triangle report and diet should read these numbers when it reaches the Sunward k
    zones on purpose (they stay dark iron).
 3. Seams, insides and wrecks resume from paused/ when Wave 0 item 5 and the 11.6 proof slice land. The insides and wrecks
    patches need a hook in build_sheets/interior_kit.py (fixture-hashed, so that PR rebakes the A16 fixture) and a triangle trim.
-4. Tools for the next faction pilot: tools/README.md (dbuild, drender with guns, engines, windows, fittings, seams, insides,
+4. Tools for the next faction pilot: tools/README.md (dbuild, which now fails on any nonzero or missing fit count or a failed
+   weapon match before it saves (fitgate.py, fitgate_selftest.py; Artoo on PR 2446), drender with guns, engines, windows, fittings, seams, insides,
    wrecks and game views, pair).
