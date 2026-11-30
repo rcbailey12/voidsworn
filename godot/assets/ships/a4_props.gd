@@ -73,7 +73,7 @@ static func station_files(big: bool, small: bool) -> Array:
 
 
 # The big and small station spots of a battle view: station terrain cells (19 or more is the big cluster, a rough split
-# by count that is enough to choose files) and station holes.
+# by count that is enough to choose files) and station holes (one of 19 or more hexes also counts as big).
 static func station_spots(view: Dictionary) -> Vector2i:
 	var cells := 0
 	var t0 = view.get("terrain", {})
@@ -81,11 +81,15 @@ static func station_spots(view: Dictionary) -> Vector2i:
 		for k in t0:
 			cells += 1 if str(t0[k]) == "station" else 0
 	var holes := 0
+	var big_hole := false
 	var m0 = view.get("map", {})
 	if m0 is Dictionary and m0.get("holes", []) is Array:
 		for h in m0.get("holes", []):
-			holes += 1 if h is Dictionary and str(h.get("kind", "")) == "station" else 0
-	var big := cells >= BIG_FOOTPRINT_CELLS
+			if h is Dictionary and str(h.get("kind", "")) == "station":
+				holes += 1
+				# issue 2459 (Neon on PR 2462): a hole of 19 or more hexes may draw T2 (a 19 hex core), so T2 is fetched too
+				big_hole = big_hole or (h.get("cells", []) as Array).size() >= BIG_FOOTPRINT_CELLS
+	var big := cells >= BIG_FOOTPRINT_CELLS or big_hole
 	return Vector2i(1 if big else 0, 1 if holes > 0 or (cells > 0 and not big) else 0)
 
 

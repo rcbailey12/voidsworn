@@ -448,6 +448,14 @@ func _terrain_files() -> Array:
 		for code in ["H8_23", "V15_37", "C14s_23", "D20_23"]:
 			if ships.has(code):
 				out.append(str(ships[code]["res"]))
+	# issue 2459 (Neon on PR 2462): the one derelict of each multi-hex hulk hole, the same code blocker_visuals draws
+	var m0 = VW.get("map", {})
+	if m0 is Dictionary and m0.get("holes", []) is Array:
+		for h in m0.get("holes", []):
+			if h is Dictionary and str(h.get("kind", "")) == "hulk" and (h.get("cells", []) as Array).size() > 1:
+				var code := BV.hole_hulk_code(h["cells"], hex_world, WI, _battle_factions())
+				if ships.has(code):
+					out.append(str(ships[code]["res"]))
 	var spots := A4P.station_spots({"terrain": T, "map": VW.get("map", {})})
 	if spots != Vector2i.ZERO:
 		# the same station files the battle prefetches: T2 for the big cluster, the outpost for small ones and holes (1791)
@@ -1547,7 +1555,7 @@ func add_wreck(id: String, q: int, r: int, hull := false, fac := "") -> void:
 	rng.seed = hash("wreck|%s|%s" % [id, k])
 	var c := hex_world(q, r)
 	if fresh:
-		_rocks(c, rng, 2, 1.5, 3.0)
+		_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6, Neon on PR 2462): a kill's hulk gets torn pieces, not asteroids
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
 		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)

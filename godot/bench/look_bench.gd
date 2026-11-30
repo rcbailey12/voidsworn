@@ -1357,6 +1357,15 @@ func _prop_fail(why: String) -> void:
 	_warn("props FAIL " + why)
 
 
+func _bench_disk(rings: int) -> Array:
+	var out: Array = []
+	for q in range(-rings, rings + 1):
+		for r in range(-rings, rings + 1):
+			if absi(q + r) <= rings:
+				out.append([q, r])
+	return out
+
+
 func _props_part() -> void:
 	var tag := "old" if OS.get_environment("VS_1767_OLD") == "1" else "new"
 	prop_failures.clear()
@@ -1368,6 +1377,9 @@ func _props_part() -> void:
 		["ST1_teaching_3hex", ["0,0", "1,0", "0,1"], [], {"station": {"q": 0, "r": 0}, "stationR": 1}, Vector2i(1, 1), "rig"],
 		["ST2_big_19hex", [], [], {"station": {"q": 0, "r": 0}, "stationR": 2}, Vector2i(3, 0), "ring"],
 		["ST3_hole_1hex", [], [{"kind": "station", "cells": [[0, 0]]}], {}, Vector2i(1, 0), "spire"],
+		# issue 2459: a 19 and a 37 hex station hole each draw one station sized to the hole (Ryan's Nov 30 playtest)
+		["ST4_hole_19hex", [], [{"kind": "station", "cells": _bench_disk(2)}], {}, Vector2i(3, 0), "rig"],
+		["ST5_hole_37hex", [], [{"kind": "station", "cells": _bench_disk(3)}], {}, Vector2i(4, 0), "rig"],
 	]
 	for st in stations:
 		var cells: Array = st[1]
@@ -1432,6 +1444,13 @@ func _props_part() -> void:
 			await _prop_still("HK_%s_%s" % [fac, tag], (n as Node3D).global_position, [170, 26])
 			want += 2
 	report["parts"]["props"]["hulk_factions"] = seen.keys()
+	# issue 2459: a 19 hex hulk hole draws one derelict sized to the hole, wreck pieces on its edge hexes
+	_clear()
+	var hh := _prop_board({}, [{"kind": "hulk", "cells": _bench_disk(2)}], {}, [], "")
+	await _prop_still("HH1_hole_19hex_%s" % tag, Vector3.ZERO, [170, 26])
+	want += 2
+	world.remove_child(hh)
+	hh.queue_free()
 	var facs_want := 4 if tag == "old" else 6
 	if seen.size() != facs_want:
 		_prop_fail("graveyard drew %d factions' hulks %s, want %d" % [seen.size(), str(seen.keys()), facs_want])

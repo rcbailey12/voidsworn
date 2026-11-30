@@ -70,6 +70,9 @@ func _run() -> void:
 	_hulk_hole()
 	_one_hex()
 	_one_source()
+	_pure_hulk_holes()
+	_kill_hulk()
+	_spots()
 	_keep.clear()
 	quit(0 if failures == 0 else 1)
 
@@ -200,3 +203,58 @@ func _one_source() -> void:
 	var off_kit := bits.filter(func(n): return not kit.has((n as MeshInstance3D).mesh))
 	_report(bits.size() == 4 and rocks == 0 and off_kit.is_empty(), "two hulk hexes on the board get 4 wreck bits from wreck_pieces() and no rocks (bits %d, rocks %d, off kit %d)" % [bits.size(), rocks, off_kit.size()])
 	board.free()
+
+
+# Neon on PR 2462 (blocker 1): pure 7, 19 and 37 hex hulk holes, at several places (each a different seeded turn), keep
+# every corner of their one derelict inside the hole, and no derelict is longer than the longest drawn capital
+func _pure_hulk_holes() -> void:
+	for rings in [1, 2, 3]:
+		var worst := ""
+		var longest := 0.0
+		for at in [Vector2i(0, 0), Vector2i(5, -2), Vector2i(-3, 4), Vector2i(7, 1), Vector2i(-6, -1), Vector2i(2, 6)]:
+			var cells := _disk(at, rings)
+			var b := _build("hulk", cells)
+			var hulks := _named(b, "hulk_faction")
+			if hulks.size() != 1:
+				worst = "%d hulks at %s" % [hulks.size(), str(at)]
+			else:
+				var why := _inside(hulks[0], cells)
+				if why != "":
+					worst = "%s at %s" % [why, str(at)]
+				var box: AABB = BV._bounds(hulks[0])
+				longest = maxf(longest, maxf(box.size.x, box.size.z))
+			b.free()
+		_report(worst == "", "a pure %d hex hulk hole keeps its one derelict inside at six seeded turns %s" % [_disk(Vector2i.ZERO, rings).size(), worst])
+		_report(longest <= BV.HULK_HOLE_MAX_LEN + 0.01, "a pure %d hex hulk hole's derelict is at most capital length (%.1f, cap %.1f)" % [_disk(Vector2i.ZERO, rings).size(), longest, BV.HULK_HOLE_MAX_LEN])
+
+
+# Neon on PR 2462 (blocker 2): a kill's hulk (board.add_wreck) gets wreck bits from wreck_pieces(), no rocks
+func _kill_hulk() -> void:
+	var kit := {}
+	for m in LIVING.wreck_pieces():
+		kit[m] = true
+	var hexes := []
+	for q in range(-3, 4):
+		for r in range(-3, 4):
+			if absi(q + r) <= 3:
+				hexes.append({"q": q, "r": r})
+	var rules := StubRules.new()
+	rules.v = {"hexes": hexes, "terrain": {}, "units": [], "map": {}}
+	rules.w = {"seed": 11, "biome": {"rock": "stone", "planet": 0}}
+	var board: Node3D = BOARD.new()
+	root.add_child(board)
+	board.build(rules)
+	var before: int = board.props.get_child_count()
+	board.add_wreck("kill_1", 1, 0)
+	var added: Array = board.props.get_children().slice(before)
+	var bits := added.filter(func(n): return n.has_meta("wreck_bit") and kit.has((n as MeshInstance3D).mesh))
+	var other_meshes := added.filter(func(n): return n is MeshInstance3D and not n.has_meta("wreck_bit"))
+	_report(bits.size() == 2 and other_meshes.is_empty(), "a kill's hulk hex adds 2 wreck bits from wreck_pieces() and no rocks (bits %d, other meshes %d)" % [bits.size(), other_meshes.size()])
+	board.free()
+
+
+# Neon on PR 2462 (blocker 3): a 19+ hex station hole counts as big, so station_T2 is prefetched off the main thread
+func _spots() -> void:
+	var s19 := A4P.station_spots({"terrain": {}, "map": {"holes": [{"kind": "station", "cells": _disk(Vector2i.ZERO, 2)}]}})
+	var s1 := A4P.station_spots({"terrain": {}, "map": {"holes": [{"kind": "station", "cells": [[0, 0]]}]}})
+	_report(s19 == Vector2i(1, 1) and s1 == Vector2i(0, 1), "station_spots: a 19 hex hole fetches T2 and the outpost %s, a one-hex hole the outpost only %s" % [str(s19), str(s1)])

@@ -5,6 +5,9 @@ const WR := preload("res://world/world_rocks.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const LIVING := preload("res://world/world_living.gd")
 const WS := preload("res://world/world_shaders.gd")
+const HT := preload("res://render/hull_table.gd")
+# issue 2459 (Neon on PR 2462): a hole's one derelict is never longer than the longest drawn capital
+const HULK_HOLE_MAX_LEN: float = 31.0 * 1.6   # HT.CLS_LEN["Super-dreadnought"] * HT.SHIP_K
 static var _wreck_mat: ShaderMaterial
 var visuals := {}   # hex key -> actual solid node, used by the coverage check
 
@@ -165,10 +168,8 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 	var c: Vector3 = hw.call(cq, cr)
 	var spacing: float = c.distance_to(hw.call(cq + 1, cr))
 	var hex_r := spacing / sqrt(3.0)
-	# the core hexagon's inner circle: depth - 1 rings of hex steps plus the centre hex's own inner radius
-	var safe_r := (float(core["depth"]) - 0.5) * spacing
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%s|%s|one|%d,%d" % [str(info.get("seed", 1763)), kind, cq, cr])
+	var safe_r := core_inner_radius(int(core["depth"]), spacing)
+	var rng := hole_rng(info, kind, cq, cr)
 	var piece: Node3D = null
 	if kind == "station":
 		var rel: Array = []
@@ -186,15 +187,14 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 		else:
 			piece = station_fallback(self, c)
 	else:
-		var local: Array = board.call("_battle_factions") if board != null and board.has_method("_battle_factions") else []
-		var hulk := A4P.hulk(A4P.pick_hulk(rng.randi(), local))
+		var hulk := A4P.hulk(A4P.pick_hulk(rng.randi(), battle_factions(board)))
 		if hulk == null:
 			hulk = hulk_fallback(self, c, rng)
 		else:
 			add_child(hulk)
 		hulk.name = "HoleHulk"
 		hulk.transform = Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.35, 0.35))), c)
-		fit_inside(hulk, c, safe_r * 0.92)
+		fit_inside(hulk, c, safe_r * 0.96, HULK_HOLE_MAX_LEN)
 		piece = hulk
 	piece.set_meta("hole_piece", kind)
 	var in_core := {}
@@ -211,14 +211,38 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 	return piece
 
 
-# Scale `node` (already placed and turned) about `centre` so its board footprint stays inside a circle of `radius`, and
-# stand its middle a little above the plane like the board's own hulks (fit_hulk).
-static func fit_inside(node: Node3D, centre: Vector3, radius: float) -> void:
+# The radius of the largest circle inside a core hexagon of `depth` rings (depth 1 is one hex): one hex's inner radius,
+# else the notch where two outer hexes meet, (1.5 * (depth - 1) + 0.5) corner radii from the centre (Neon on PR 2462).
+static func core_inner_radius(depth: int, spacing: float) -> float:
+	var hex_r := spacing / sqrt(3.0)
+	return 0.5 * spacing if depth <= 1 else (1.5 * float(depth - 1) + 0.5) * hex_r
+
+
+# the seeded stream of a hole's one piece; its first draw picks the hole's hulk (hole_hulk_code)
+static func hole_rng(info: Dictionary, kind: String, cq: int, cr: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%s|%s|one|%d,%d" % [str(info.get("seed", 1763)), kind, cq, cr])
+	return rng
+
+
+static func battle_factions(board) -> Array:
+	return board.call("_battle_factions") if board != null and board is Object and board.has_method("_battle_factions") else []
+
+
+# The hull code one_piece will draw for a multi-hex hulk hole, so the board can prefetch it (Neon on PR 2462).
+static func hole_hulk_code(cells: Array, hw: Callable, info: Dictionary, local: Array) -> String:
+	var core := hole_core(cells, hw)
+	return A4P.pick_hulk(hole_rng(info, "hulk", int(core["centre"][0]), int(core["centre"][1])).randi(), local)
+
+
+# Scale `node` (already placed and turned) about `centre` so its board footprint stays inside a circle of `radius` and
+# its long side under `max_len`, and stand its middle a little above the plane like the board's own hulks (fit_hulk).
+static func fit_inside(node: Node3D, centre: Vector3, radius: float, max_len := INF) -> void:
 	var bounds := _bounds(node)
 	if bounds.size == Vector3.ZERO:
 		return
 	var half := Vector2(bounds.size.x, bounds.size.z).length() * 0.5
-	var factor := radius / maxf(half, 0.01)
+	var factor := minf(radius / maxf(half, 0.01), max_len / maxf(maxf(bounds.size.x, bounds.size.z), 0.01))
 	var relative := bounds.get_center() - node.global_position
 	node.scale *= factor
 	node.global_position = centre + Vector3.UP * 2.0 - relative * factor

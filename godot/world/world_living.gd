@@ -210,8 +210,6 @@ const GAS_PUFF_REACH := 6.0      # how far a puff's centre sits off its hex cent
 const GAS_VEIL_MIN := 36.0       # the faint high tying veil
 const GAS_VEIL_MAX := 46.0
 const GAS_MASK_MARGIN := 24.0    # the gas footprint reaches this far past its outermost hex centre
-const DEBRIS_ROCK_MIN := 0.3     # a debris field's own rock, at scale 1 a library rock is 2 units long
-const DEBRIS_ROCK_MAX := 2.8
 const WRECK_BIT_MIN := 0.5     # issue 2459: a debris field's small wreck pieces (a kit piece is about radius 1 at scale 1)
 const WRECK_BIT_MAX := 1.4
 # Issue 232 E17/NB5 sheet: the live weight, overridable for the three-weight capture (default is the shipped 0.25).
@@ -1599,7 +1597,6 @@ func _debris(ps: Array) -> void:
 			if old.get_shader_parameter("legacy_debris") == true and old not in _legacy_debris_mats:
 				_legacy_debris_mats.append(old)
 	_sync_legacy_debris()
-	var batch = WR.Batch.new()
 	var low: bool = W.quality == "low"
 	var shard_meshes := _shard_meshes()
 	var metal := ShaderMaterial.new()
@@ -1687,7 +1684,7 @@ func _debris(ps: Array) -> void:
 		# The same sparse tan haze on both tiers. Particle count is reduced before presence.
 		for clump in clumps:
 			dust.append({"at": p + clump + Vector3(0, -2.5, 0), "size": 4.5, "alpha": 0.06, "hex": p})
-	var n := batch.build(self, Callable(WR, "mesh"))
+	var n := 0
 	var instances := {}
 	for key in shards:
 		var parts: PackedStringArray = str(key).split("|")
@@ -1727,7 +1724,7 @@ func _debris(ps: Array) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 10.0
 		add_child(mi)
-	W.notes.append("living debris: %d rocks and wreck pieces on %d hexes" % [n, ps.size()])
+	W.notes.append("living debris: %d wreck pieces on %d hexes" % [n, ps.size()])
 	W.notes.append("debris: 2 to 3 sub-clumps, four-unit ship gaps, tan dust %d, sun glints, three hot points per heated kit piece" % dust.size())
 	W.notes.append("legacy debris: %d materials hidden in living/cine and restored in today/holo" % _legacy_debris_mats.size())
 
