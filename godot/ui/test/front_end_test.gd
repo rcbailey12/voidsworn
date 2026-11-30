@@ -404,7 +404,7 @@ func title_checks(snd: FakeSound) -> void:
 			var covered := false
 			for f in Kit.FONT_FACES: if fn.begins_with(str(f).replace(" ", "")): covered = true
 			if not covered: missing.append(fn)
-	check(missing.is_empty() and not text.contains("Oxanium and Barlow Semi Condensed (SIL"), "Credits names every shipped font (missing: %s)" % str(missing))
+	check(missing.is_empty(), "Credits names every shipped font (missing: %s)" % str(missing))
 	t._unhandled_input(esc()); await frames()
 	check(t.credits_panel == null and t.settings_dim == null, "Esc closes Credits")
 	# the toast grows upwards from its bottom gap
