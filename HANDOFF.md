@@ -6,8 +6,8 @@
 seats". Look up a ruling with `grep "| R4" contrib/opus/FINDINGS.md`. Nothing under docs/archive/ is followed.
 **The order of all open work:** contrib/opus/plans/backlog_path.md (every open job placed once under its plan).
 
-**Goal now.** The R484 cutoff (16:00 UTC Nov 30) has passed. Build the playtest exe only when Ryan asks (R319); 2357 and
-2444 are not in it. Then run the post-playtest plans: layered_effects_plan.md (R485, R486) and ship_exteriors_plan.md
+**Goal now.** Playtest exe building (Ryan 16:32 UTC: "build one now"), main bb6eda9f without 2357 or 2444:
+q_pt1130, result shots\g2_pt_bb6eda9_1130\result.txt; tell Ryan when it passes. Then run the post-playtest plans: layered_effects_plan.md (R485, R486) and ship_exteriors_plan.md
 section 13 (per-detail and per-material agents, R486; two-pass only for hero ships, R487).
 
 **Board.** One Opus thread owns merges (2.1), swaps at milestones or about 12 h (R480). Read review verdicts before any
@@ -37,11 +37,10 @@ voidsworn_test\<job>\out_*; relay branch pc-out-<job>):
 
 **First job.** Codex lanes are idle (B and F just finished): fill them from backlog_path.md. Open PRs to review: 2451
 (flash refusal), 2450 (Muse plan review), 2448 (Astra plan review), 2447 (Glasswright shell), 2446 (Sunward detail
-pilot), 2432 (Corsair slits), 2444 (ring), 2357 (frame spikes); 1725 parked. Ryan's exe pick: Board recommends 2357 first.
+pilot), 2432 (Corsair slits), 2444 (ring), 2357 (frame spikes, no Codex runs); 1725 parked.
 
-**Disk.** C: 326 GB free (35 this morning). Next: the pictures relay retry, then the finished neon-review-* T3 worktrees
-once a day old (about 66 GB). Never Videos or Ryan's own files.
+**Disk.** C: 326 GB free. Next: pictures relay retry, then day-old neon-review-* T3 worktrees (66 GB). Never Videos.
 
-**Waits on Ryan.** The exe build call. Evening sheet: Wave H round 2 listening picks (Neon screening in
+**Waits on Ryan.** Evening sheet: Wave H round 2 listening picks (Neon screening in
 neon_reviews\waveh\waveh_r2_picks.md) and the Chorus pilot B sheets when they land. After the playtest: 1940
 difficulty dial, 1941 faction economy.
