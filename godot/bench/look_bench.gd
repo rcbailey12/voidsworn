@@ -61,7 +61,7 @@ const HEX_W := 17.320508
 var W := 1920
 var H := 1080
 const STEP := 1.0 / 60.0
-const GRID := 900          # every part starts on a multiple of this many drawn frames
+var GRID := 900            # every part starts on a multiple of this many drawn frames (issue 2419: --grid N for a cloud run)
 const FLEET_CELL := Vector2i(400, 240)
 # the skies of the fleet sheet: every region of world/world_sky.gd (each biome is picked so region_for lands on it), then a
 # storm map. Which is darkest and brightest on screen is measured by the sheet maker (the region's own numbers do not say:
@@ -114,6 +114,8 @@ func _ready() -> void:
 				args[k] = true
 		i += 1
 	out = str(args.get("out", "user://look_bench"))
+	if args.has("grid"):
+		GRID = maxi(1, int(args["grid"]))
 	if args.has("size"):
 		var wh := str(args["size"]).split("x")
 		W = int(wh[0])
