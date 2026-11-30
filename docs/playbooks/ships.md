@@ -453,16 +453,32 @@ global learning and shaping the approach". So the method, for every ship of ever
   listed on the sheet's fix table.
 - Every strut ends on metal (issue 2460; Ryan, Nov 30 2026 playtest: "eclipse ships have an issue where things aren't
   actually connected. there are support beams touching nothing"). The fit check's STRUT test (clash.py check 2b) holds both
-  ends of every truss strut (K.strut, any faction) inside a hull mesh or within 4 cm of its surface; the MOUNT test alone
-  passed a strut fixed at one end and hanging in an open bay at the other. On an open section, land the end on the flange or
-  wall that is actually there at that point, and give way to bay dressing rather than run through it.
-- Every piece sits on something (issue 2460 round 2, the playtest root cause map RC7: "if one ship has this issue, i'm
-  betting others do"). The fit check's DRESS test (clash.py check 2c) joins every mesh, dressing included, into a touch
-  graph (overlapping, or within the MOUNT test's 5 cm) and fails any piece or cluster that does not reach the main hull; a
-  part's piece held wholly inside its own housing (a gland in a throat) belongs to it. Dressing laid over the hull (blades,
-  shingles, panels) registers keep-outs so no hull plate is laid under it, and overlapping rows ride on each other instead of
-  passing through. Surface parts take their roll from the ship's axes, never an arbitrary perpendicular: a square part at 45
+  ends of every two-ended connector (K.strut, K.pipe and K.chain, any faction) on another piece: the end point inside a
+  closed mesh of it, or the end (its point and its own end ring or lug) within 4 cm of its surface. The MOUNT test alone
+  passed a strut fixed at one end and hanging in an open bay at the other, and a pipe run on saddles that stops short in the
+  open. On an open section, land the end on the flange or wall that is actually there; a run that stops short of a band takes
+  the run into the deck (a knee down and a deck collar: the Directorate pipe's sunk ends) or onto the band.
+- Every piece sits on something (issue 2460 rounds 2 and 3, the playtest root cause map RC7: "if one ship has this issue,
+  i'm betting others do"). The fit check's DRESS test (clash.py check 2c) works on mesh pieces (connected face sets), not
+  objects: one merged plates or studs object holds hundreds of separate pieces, and each must touch something that reaches the
+  main hull (overlapping, or within the MOUNT test's 5 cm). A piece of a part held wholly inside a closed piece of that part
+  (a gland sealed in its throat) belongs to it; inside an open or concave housing it does not, so hang it on something (the
+  Chorus glands' tissue tethers, the Eclipse null cannon's slot posts and trunnion arms). A pore or stud placed on an ideal
+  shape is seated onto the real lumpy mesh (the Chorus kit's seat_on). Both tolerances scale down on craft: at most 0.5
+  percent of the ship's length. Dressing laid over the hull (blades, shingles, patches) registers keep-outs so no hull plate is
+  laid under it. Surface parts take their roll from the ship's axes, never an arbitrary perpendicular: a square part at 45
   degrees to every hull line reads as stuck on (the Archive-ship's thrusters).
+- Layered dressing never passes through itself (issue 2460 round 3, the root cause map: E11's stern blades touched, so DRESS
+  passed them, but they crossed). The CROSS test (clash.py check 2d) is on by default, read from what the kit names a piece:
+  blades, feathers, fins, vanes, shades, scutes, shingles, slabs, louvres, lappets, plates (a kit plate piece), layers and
+  steps fail when one unit's faces cross another's; a piece and the layers and steps laid on it are one unit (their names
+  differ only by those words), and K.no_cross(object, set, unit) ties pieces into a unit by hand. Pieces that wrap, pierce or
+  inlay by design are off: rivets, studs, bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and
+  light strips, and the interiors; K.cross_ok(object, why) opts one piece out. The hull plating layers (plates and panels
+  objects) are stacked and overlapped by design (R275, R292): their crossings are counted in the fit json, not failed. Lay
+  overlapping rows aft first, bed each root in the hull and lift only the tail, by the measured height of the row behind (its
+  step plates included) under the blade's footprint; size blades by the real distance to their neighbours, not by equal
+  angles; an outer plate of a layered fan sits under the edge of the one inside it.
 - Weapons carry the hull's detail density, measured (R224: Ryan on the Eclipse weapons, "They also just look smoother and
   less detailed, maybe slightly less poly than the rest of the ship"). The fit check reports, per part type, triangles
   per square unit of surface and edge features (seams, steps, bevels, greebles) per square unit against the hull's own; a

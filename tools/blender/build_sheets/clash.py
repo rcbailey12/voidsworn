@@ -4,9 +4,14 @@
 #   1. CLASH    no part intersects another part; no non-mount piece of a part (barrel, bell, blade, lid) sits inside the hull.
 #               Mount pieces (rings, collars, plates, saddles) may sit into the hull, never into another part.
 #   2. MOUNT    every part touches the hull through a mount piece (or sits on another part where the sheet says so).
-#   2b. STRUT   (issue 2460) every truss strut ends on hull metal at both ends: each end point inside a hull mesh or within
-#               4 cm of its surface. MOUNT alone passed struts whose outer end hung in an arc's open bay.
-#   2c. DRESS   (RC7) every piece, dressing included, reaches the main hull through pieces that touch (overlap or within 5 cm, the MOUNT test's reach).
+#   2b. STRUT   (issue 2460) every strut, pipe run and chain ends on metal at both ends: each end point inside a closed mesh
+#               island of another piece or within 4 cm of a surface, on a hull mass (K.mass) or on a piece that reaches
+#               the main hull through anything but this connector (a loose plate on a free end never carries it). MOUNT alone passed struts hanging in an open bay.
+#   2c. DRESS   (RC7) every mesh island, dressing included, reaches the main hull through islands that touch (intersect or
+#               within 5 cm, the MOUNT test's reach); both tolerances at most 0.5 percent of the ship's length.
+#   2d. CROSS   (issue 2460 round 3) layered dressing never passes through itself: every mesh piece of a layered kind
+#               (CROSS_ON: blades, fins, steps, layers...; on by default) and every K.no_cross unit must not cross the faces of
+#               another; the hull plating layers (CROSS_REPORT) are counted only; kinds that wrap or pierce (CROSS_OFF) are off.
 #   3. ARC      every gun, at every bearing of its data.js slot arc (core.js inArc: F 60 either side of the bow, P and S 30 to
 #               150 off the bow, T all round), has a clear line at some elevation it can reach (deck and belly turrets 0 to 30
 #               degrees off the mount plane, casemates -10 to +20), out to 60 percent of the ship's length. A hit inside the
@@ -38,6 +43,14 @@ from mathutils.bvhtree import BVHTree
 
 ARCS = {'F': (-60.0, 60.0), 'P': (30.0, 150.0), 'S': (-150.0, -30.0), 'T': (-180.0, 180.0), 'R': (120.0, 240.0)}
 DRESS_TOL = 0.05                               # RC7: pieces this close touch (check 2c; the MOUNT test's reach)
+TOL_K = 0.005                                  # both tolerances at most this fraction of the ship's length (craft)
+CONNECTOR_KINDS = ('strut', 'pipe', 'chain')    # two-ended connectors whose both ends must sit on metal (check 2b)
+CROSS_ON = {'layer', 'step', 'blade', 'feather', 'fin', 'fins', 'vane', 'shade', 'scute', 'shingle', 'slab', 'louvre',
+            'lappet', 'plate'}   # layered dressing kinds (check 2d), read from object names: a crossing between two fails
+CROSS_REPORT = {'plates', 'panels'}   # the hull plating layers (K.finish): stacked and overlapped by design (R275, R292), so
+                                      # their crossings are counted in the fit json, not failed (a fleet plating job of its own)
+CROSS_OFF = {'rivets', 'rivet', 'fasteners', 'fastener', 'strap', 'straps', 'band', 'bands', 'collar', 'studs', 'stud', 'clamp',
+             'bolt', 'bolts', 'weld', 'seam', 'bandseam', 'trim', 'corona', 'light', 'glow', 'socket', 'sockets'}   # wrap, pierce or inlay by design: never tested
 STRUT_TOL = 0.04                               # issue 2460: a strut end must sit within this of hull metal (check 2b)
 SENSOR_KINDS = ('dish', 'antenna', 'mast')     # R240: the part kinds no gun may sit behind or aim through (check 3c)
 
@@ -138,99 +151,306 @@ def run(K, out, code, length, verbose=True):
             c = mounts[0] if mounts else [r for r in rec if r['grp'] == g][0]
             add('MOUNT', g, 'hull', (c['lo'] + c['hi']) / 2, 'no mount piece touches the hull' if mounts else 'part has no mount piece')
 
-    # ---- 2b. strut ends (issue 2460, Ryan's Nov 30 playtest: "support beams touching nothing"). MOUNT passes a strut whose
-    # one end sits in the spine while the other hangs in an arc's open bay. Every truss strut (any faction, K.strut) must end
-    # on solid hull metal at both ends: each end point lies inside a hull-group mesh, or within STRUT_TOL of its surface.
-    # Dressing counts as hull here, so the sheet's change note names what each end sits on (the fit json lists it).
-    def inside(h, q):
-        """q inside h's closed mesh: an odd number of crossings on at least two of three rays (merged plate meshes are not
-        closed, so a face normal alone cannot tell; a plate's underside reads as 'inside' to the point above it)"""
+    # ---- shared by 2b and 2c: mesh islands (connected face sets: one merged plates object holds hundreds of separate slabs),
+    # which islands are closed (every edge on two faces), and the global face -> island map. Tolerances scale down on craft.
+    tol_d = min(DRESS_TOL, TOL_K * length); tol_s = min(STRUT_TOL, TOL_K * length)
+    isl = []                     # dict(r=rec index, faces, lo, hi, closed, V sample)
+    gisl = []                    # global face (ALL) index -> island
+    fisl = []                    # per rec: local face index -> island
+    for ri, r in enumerate(rec):
+        par_ = list(range(len(r['V'])))
+
+        def fr(x):
+            while par_[x] != x:
+                par_[x] = par_[par_[x]]; x = par_[x]
+            return x
+        for f in r['F']:
+            a0 = fr(f[0])
+            for v in f[1:]:
+                b0 = fr(v)
+                if a0 != b0:
+                    par_[b0] = a0
+        groups = {}
+        for fi, f in enumerate(r['F']):
+            groups.setdefault(fr(f[0]), []).append(fi)
+        loc = [0] * len(r['F'])
+        for fs in groups.values():
+            vs = sorted({v for fi in fs for v in r['F'][fi]})
+            P_ = [r['V'][v] for v in vs]
+            edges = {}
+            for fi in fs:
+                f = r['F'][fi]
+                for k in range(len(f)):
+                    e = (min(f[k], f[k - 1]), max(f[k], f[k - 1])); edges[e] = edges.get(e, 0) + 1
+            n_ = len(isl)
+            isl.append(dict(r=ri, faces=fs, lo=Vector([min(p[k] for p in P_) for k in range(3)]), hi=Vector([max(p[k] for p in P_) for k in range(3)]),
+                            closed=all(c == 2 for c in edges.values()), S=P_[::max(1, len(P_) // 40)], bvh=None))
+            for fi in fs:
+                loc[fi] = n_
+        fisl.append(loc); gisl.extend(loc)
+        r['closed'] = all(isl[k]['closed'] for k in set(loc))
+
+    def isl_bvh(k):
+        if isl[k]['bvh'] is None:
+            r = rec[isl[k]['r']]
+            isl[k]['bvh'] = BVHTree.FromPolygons(r['V'], [r['F'][fi] for fi in isl[k]['faces']], epsilon=0.0)
+        return isl[k]['bvh']
+
+    def inside(bvh, q):
+        """q inside a closed mesh: an odd number of crossings on at least two of three rays"""
         votes = 0
         for d in (Vector((0.31, 0.17, 1.0)), Vector((1.0, -0.23, 0.11)), Vector((-0.13, 1.0, -0.29))):
             d.normalize(); o = q.copy(); n = 0
             for _ in range(256):
-                loc, nrm, idx, dist = h['bvh'].ray_cast(o, d)
-                if loc is None:
+                loc_, nrm, idx, dist = bvh.ray_cast(o, d)
+                if loc_ is None:
                     break
-                n += 1; o = loc + d * 1e-4
+                n += 1; o = loc_ + d * 1e-4
             votes += n % 2
         return votes >= 2
 
-    struts = []
+    # ---- 2b. two-ended connectors (issue 2460, Ryan's Nov 30 playtest: "support beams touching nothing"). MOUNT passes a
+    # strut fixed at one end and hanging in an open bay at the other. Every strut, pipe run and chain (any faction: K.strut,
+    # K.pipe, K.chain) must end on metal at both ends: the end point lies inside a closed mesh island of another piece, or the
+    # end region (the point and the connector's own end ring or lug) comes within tol_s of another piece's surface (open
+    # meshes, such as merged plates, count by distance only).
+    # Astra (round 3): an end counts only on a piece that reaches the main hull through anything but this connector, so a loose
+    # plate hung on a free strut end does not carry it (checked after the touch graph below)
+    struts, pend = [], []
+    conn_ids = {f['id'] for f in K.features if f.get('kind') in CONNECTOR_KINDS}
     for f in K.features:
-        if f.get('kind') != 'strut' or f.get('end') is None:
+        if f.get('kind') not in CONNECTOR_KINDS or f.get('end') is None:
             continue
-        ends = []
+        own = [v for r in rec if r['grp'] == f['id'] for v in r['V']]
         for tag, q in (('start', f['pos']), ('end', f['end'])):
-            q = Vector(q); best = None
-            for h in hulls:
-                if any(q[k] < h['lo'][k] - STRUT_TOL or q[k] > h['hi'][k] + STRUT_TOL for k in range(3)):
+            q = Vector(q); cand = {}
+            # the end region: the connector's own vertices nearest this end (a pipe's end ring, a strut's end lug), plus the
+            # end point itself; any of them on or within tol_s of another piece's surface counts
+            dm = min(((v - q).length for v in own), default=0.0)
+            region = [q] + [v for v in own if (v - q).length <= dm + 0.03]
+            for p_ in region:
+                for hit in ALL.find_nearest_range(p_, tol_s):
+                    rr = rec[owner[hit[2]]]
+                    k_ = gisl[hit[2]]
+                    if rr['grp'] != f['id'] and hit[3] < cand.get(k_, 9e9):
+                        cand[k_] = hit[3]
+            for k, it in enumerate(isl):
+                rr = rec[it['r']]
+                if k in cand or not it['closed'] or rr['grp'] == f['id'] or any(q[c] < it['lo'][c] or q[c] > it['hi'][c] for c in range(3)):
                     continue
-                loc, nrm, idx, dist = h['bvh'].find_nearest(q)
-                if loc is None:
-                    continue
-                d_ = 0.0 if dist > STRUT_TOL and inside(h, q) else dist
-                if best is None or d_ < best[0]:
-                    best = (d_, h['name'])
-            ok = best is not None and best[0] <= STRUT_TOL
-            ends.append(dict(end=tag, at=[round(c, 3) for c in q], gap=None if best is None else round(best[0], 3), on=best and best[1], ok=ok))
-            if not ok:
-                add('STRUT', f['id'], 'hull', q, 'strut %s touches nothing: nearest hull %s' % (
-                    tag, 'none near' if best is None else '%s, %.2f away' % (best[1], best[0])))
-        struts.append(dict(id=f['id'], ends=ends))
+                if inside(isl_bvh(k), q):
+                    cand[k] = 0.0
+            pend.append((f, tag, q, cand))
 
     # ---- 2c. dressing (RC7, issue 2460 round 2: "every piece of every ship sits on something"). Dressing (plates, blades,
-    # frames, pipes, tanks, lights laid as hull) counts as hull above, so nothing tested that it touches anything. Every mesh,
-    # hull or part, joins a touch graph (meshes overlap, or a vertex lies within DRESS_TOL of the other's surface); every
-    # piece must reach the main hull (the largest hull mass) through it. A piece or cluster that reaches nothing floats. A
-    # part's piece held wholly inside another piece of the same part (inside its box) belongs to it.
-    def touching(a, b):
-        if any(a['lo'][k] > b['hi'][k] + DRESS_TOL or b['lo'][k] > a['hi'][k] + DRESS_TOL for k in range(3)):
-            return False
-        if a['bvh'].overlap(b['bvh']):
-            return True
-        for x, y in ((a, b), (b, a)):
-            step = max(1, len(x['V']) // 300)
-            for v in x['V'][::step]:
-                if any(v[k] < y['lo'][k] - DRESS_TOL or v[k] > y['hi'][k] + DRESS_TOL for k in range(3)):
-                    continue
-                hit = y['bvh'].find_nearest(v, DRESS_TOL)
-                if hit[0] is not None:
-                    return True
-        return False
-    def enclosed(a, b):
-        # a piece held inside its own part's housing (a gland deep in a throat, a core in its cage): part of that part
-        return a['grp'] != 'hull' and a['grp'] == b['grp'] and all(b['lo'][k] <= a['lo'][k] and a['hi'][k] <= b['hi'][k] for k in range(3))
-    par = list(range(len(rec)))
+    # frames, pipes, tanks, lights laid as hull) counts as hull above, so nothing tested that it touches anything. Every mesh
+    # island (a connected face set, so each slab of a merged plates object is its own piece) joins a touch graph: islands
+    # whose faces intersect, or with a vertex within tol_d of the other's surface. Every island must reach the main hull
+    # island through it. A part's island that touches nothing but lies wholly inside a closed island of the same part (a gland
+    # sealed in its throat) belongs to it; an island in an open or concave housing does not.
+    # 2d's layered kinds (read by name: the kit names dressing by what it is). On by default, so a new ship is covered without
+    # a sheet asking; the kinds that wrap or pierce by design are off. A sheet sets its own sets with K.no_cross (one unit per
+    # call, so a blade and its own step may touch) and opts a piece out with K.cross_ok.
+    import re as _re
+
+    def layer_kind(r):
+        o = bpy.data.objects.get(r['name'])
+        if o is not None and o.get('cross_ok'):
+            return None
+        if o is not None and o.get('nocross'):
+            return 'set:' + o['nocross']
+        if r['grp'] != 'hull' or r['name'].startswith('in_'):
+            return None
+        toks = set(_re.sub(r'\d+', ' ', r['name'].lower()).replace('_', ' ').split())
+        if toks & CROSS_OFF:
+            return None
+        hit = sorted(toks & CROSS_REPORT) or sorted(toks & CROSS_ON)
+        return hit[0] if hit else None
+    lkind = [layer_kind(r) for r in rec]
+    # a unit: a K.no_cross call; else the object's name without its layered-kind words, so a piece and the layers and steps laid
+    # on it are one unit (E14_plate_00 and E14_plate_00_layer1; E13_blade_inner_p and E13_layer_inner_p); the plating layers'
+    # unit is each mesh piece (one plates object holds hundreds of slabs)
+    def unit_of(r, lk):
+        if lk.startswith('set:'):
+            return bpy.data.objects[r['name']].get('nocross_unit')
+        if lk in CROSS_REPORT:
+            return None
+        parts_ = [t for t in r['name'].split('_') if _re.sub(r'\d+$', '', t.lower()) not in CROSS_ON]
+        return '_'.join(parts_)
+    lunit = [unit_of(r, lk) if lk else None for r, lk in zip(rec, lkind)]
+    xpairs = {}   # (island a, island b) -> (face pairs, a face) for islands of two different layered units
+
+    def note_cross(ri, rj, ov):
+        if not (lkind[ri] and lkind[rj]):
+            return
+        for fa, fb in ov:
+            ia, ib = fisl[ri][fa], fisl[rj][fb]
+            if ia == ib or (lunit[ri] is not None and lunit[ri] == lunit[rj]):
+                continue
+            key = (min(ia, ib), max(ia, ib))
+            n_, f_ = xpairs.get(key, (0, (ri, fa)))
+            xpairs[key] = (n_ + 1, f_)
+    par = list(range(len(isl)))
 
     def root(i):
         while par[i] != i:
             par[i] = par[par[i]]; i = par[i]
         return i
+
+    edges = []
+
+    def join(a, b):
+        edges.append((a, b))
+        a, b = root(a), root(b)
+        if a != b:
+            par[a] = b
+    for ri, r in enumerate(rec):
+        ov = r['bvh'].overlap(r['bvh'])
+        for fa, fb in ov:
+            join(fisl[ri][fa], fisl[ri][fb])
+        note_cross(ri, ri, ov)
     order = sorted(range(len(rec)), key=lambda i: rec[i]['lo'].x)
     for ii, i in enumerate(order):
         a = rec[i]
         for j in order[ii + 1:]:
             b = rec[j]
-            if b['lo'].x > a['hi'].x + DRESS_TOL:
+            if b['lo'].x > a['hi'].x + tol_d:
                 break
-            if root(i) != root(j) and (touching(a, b) or enclosed(a, b) or enclosed(b, a)):
-                par[root(i)] = root(j)
-    vol = lambda r: (r['hi'] - r['lo']).x * (r['hi'] - r['lo']).y * (r['hi'] - r['lo']).z
-    main = max((i for i, r in enumerate(rec) if r['grp'] == 'hull'), key=lambda i: vol(rec[i]), default=None)
-    floats = {}
-    if main is not None:
-        for i, r in enumerate(rec):
-            if root(i) != root(main):
-                floats.setdefault(root(i), []).append(r)
+            if any(a['lo'][k] > b['hi'][k] + tol_d or b['lo'][k] > a['hi'][k] + tol_d for k in range(3)):
+                continue
+            ov = a['bvh'].overlap(b['bvh'])
+            for fa, fb in ov:
+                join(fisl[i][fa], fisl[j][fb])
+            note_cross(i, j, ov)
+    for k, it in enumerate(isl):
+        for v in it['S']:
+            for hit in ALL.find_nearest_range(v, tol_d):
+                join(k, gisl[hit[2]])
+    hull_isl = [k for k, it in enumerate(isl) if rec[it['r']]['grp'] == 'hull']
+    bvol = lambda it: (it['hi'] - it['lo']).x * (it['hi'] - it['lo']).y * (it['hi'] - it['lo']).z
+    main = max(hull_isl, key=lambda k: bvol(isl[k]), default=None)
     dress = []
-    for cl in floats.values():
-        cl.sort(key=lambda r: -vol(r))
-        names = [r['name'] for r in cl]
-        lo = Vector([min(r['lo'][k] for r in cl) for k in range(3)]); hi = Vector([max(r['hi'][k] for r in cl) for k in range(3)])
-        dress.append(dict(pieces=names, lo=list(lo), hi=list(hi)))
-        add('DRESS', cl[0]['grp'] if cl[0]['grp'] != 'hull' else cl[0]['name'], 'hull', (lo + hi) / 2,
-            'floats: %d piece%s touching nothing that reaches the hull (%s%s)' % (len(cl), '' if len(cl) == 1 else 's', ', '.join(names[:4]), ', ...' if len(cl) > 4 else ''))
+    if main is not None:
+        # sealed pieces: a floating cluster of one part's islands wholly inside a closed island of that part that reaches the hull
+        clusters = {}
+        for k in range(len(isl)):
+            if root(k) != root(main):
+                clusters.setdefault(root(k), []).append(k)
+        for c, ks in list(clusters.items()):
+            grps = {rec[isl[k]['r']]['grp'] for k in ks}
+            if len(grps) != 1 or 'hull' in grps:
+                continue
+            g_ = grps.pop()
+            pts = [v for k in ks for v in isl[k]['S']]
+            for h, it in enumerate(isl):
+                if rec[it['r']]['grp'] != g_ or not it['closed'] or root(h) != root(main):
+                    continue
+                if all(it['lo'][q] <= p[q] <= it['hi'][q] for p in pts for q in range(3)) and all(inside(isl_bvh(h), p) for p in pts):
+                    join(c, h); del clusters[c]; break
+        byobj = {}
+        for c, ks in clusters.items():
+            for k in ks:
+                byobj.setdefault(isl[k]['r'], []).append(k)
+        mroot = root(main)
+        for ri, ks in sorted(byobj.items(), key=lambda kv: rec[kv[0]]['name']):
+            r = rec[ri]
+            lo = Vector([min(isl[k]['lo'][q] for k in ks) for q in range(3)]); hi = Vector([max(isl[k]['hi'][q] for k in ks) for q in range(3)])
+            gap = None   # how far the floating pieces are from anything that reaches the hull
+            for k in ks:
+                for v in isl[k]['S']:
+                    for hit in ALL.find_nearest_range(v, 0.6):
+                        if root(gisl[hit[2]]) == mroot and (gap is None or hit[3] < gap[0]):
+                            gap = (hit[3], rec[owner[hit[2]]]['name'])
+            dress.append(dict(object=r['name'], islands=len(ks), lo=list(lo), hi=list(hi), gap=gap and round(gap[0], 3), near=gap and gap[1]))
+            add('DRESS', r['grp'] if r['grp'] != 'hull' else r['name'], 'hull', (lo + hi) / 2,
+                'floats: %d piece%s of %s touch nothing that reaches the hull (%s)' % (len(ks), '' if len(ks) == 1 else 's', r['name'],
+                                                                                     'nearest %s, %.3f away' % (gap[1], gap[0]) if gap else 'nothing within 0.6'))
+
+    # ---- 2b (continued): each connector end against the structure without connectors
+    spar = list(range(len(isl)))
+
+    def sroot(i):
+        while spar[i] != i:
+            spar[i] = spar[spar[i]]; i = spar[i]
+        return i
+    is_conn = [rec[it['r']]['grp'] in conn_ids for it in isl]
+    for a_, b_ in edges:
+        if not (is_conn[a_] or is_conn[b_]):
+            ra_, rb_ = sroot(a_), sroot(b_)
+            if ra_ != rb_:
+                spar[ra_] = rb_
+    smain = sroot(main) if main is not None else None
+    # connectors may be the structure (E12's struts carry its open arc): an end passes on a piece that reaches the hull through
+    # anything but the connector under test. Meta graph: structure components and connectors, linked where they touch.
+    cgrp = [rec[it['r']]['grp'] if is_conn[k] else None for k, it in enumerate(isl)]
+    meta = {}
+    for a_, b_ in edges:
+        na = ('c', cgrp[a_]) if is_conn[a_] else ('s', sroot(a_))
+        nb = ('c', cgrp[b_]) if is_conn[b_] else ('s', sroot(b_))
+        if na != nb:
+            meta.setdefault(na, set()).add(nb); meta.setdefault(nb, set()).add(na)
+
+    memo = {}
+
+    def reaches(k, fid):
+        start = ('c', cgrp[k]) if is_conn[k] else ('s', sroot(k))
+        if start == ('c', fid) or smain is None:
+            return False
+        if (start, fid) in memo:
+            return memo[(start, fid)]
+        memo[(start, fid)] = r_ = walk(start, fid)
+        return r_
+
+    def walk(start, fid):
+        seen, todo = {start}, [start]
+        while todo:
+            nd = todo.pop()
+            if nd == ('s', smain):
+                return True
+            for nx in meta.get(nd, ()):
+                if nx not in seen and nx != ('c', fid):
+                    seen.add(nx); todo.append(nx)
+        return False
+    # a hull mass the sheet declared (K.mass: E12's arcs) is structure in its own right: its struts are its supports, and DRESS
+    # still holds it to the hull through them; a loose plate is not a mass, so it never carries a free end
+    massobj = {m_['obj'] for m_ in getattr(K, 'masses', [])}
+    byf = {}
+    for f, tag, q, cand in pend:
+        on = sorted((d, k) for k, d in cand.items() if rec[isl[k]['r']]['name'] in massobj or reaches(k, f['id']))
+        ok = bool(on)
+        gap = None
+        if not ok:
+            # the gap to the nearest piece that reaches the hull (the connector's own mesh and loose pieces do not count)
+            near = [h for h in ALL.find_nearest_range(q, 3.0) if rec[owner[h[2]]]['grp'] != f['id'] and reaches(gisl[h[2]], f['id'])]
+            near = min(near, key=lambda h: h[3], default=None)
+            gap = None if near is None else (near[3], rec[owner[near[2]]]['name'], tuple(round(c, 2) for c in near[0]))
+        byf.setdefault(f['id'], (f, []))[1].append(dict(end=tag, at=[round(c, 3) for c in q], gap=round(on[0][0], 3) if ok else (gap and round(gap[0], 3)),
+                                                     on=rec[isl[on[0][1]]['r']]['name'] if ok else None, ok=ok))
+        if not ok:
+            add('STRUT', f['id'], 'hull', q, '%s %s touches nothing that reaches the hull: nearest %s' % (
+                f['kind'], tag, 'none' if gap is None else '%s, %.2f away at (%.2f, %.2f, %.2f)' % ((gap[1], gap[0]) + gap[2])))
+    struts = [dict(id=k, kind=f['kind'], ends=e) for k, (f, e) in byf.items()]
+
+    # ---- 2d. layered dressing (issue 2460 round 3, the root cause map: E11's overlapping stern blades touched, so DRESS passed
+    # them, but they crossed). Layered dressing (CROSS_ON: blades, fins, steps, layers...) and every K.no_cross set is tested
+    # by unit (see lunit); two units' faces must not cross. A crossing with the hull plating layers (CROSS_REPORT) is counted in
+    # the fit json, not failed. Pieces that wrap or pierce by design (CROSS_OFF) and the interiors are off.
+    crosses = []
+    kinds = {}
+    for ri, lk in enumerate(lkind):
+        if lk:
+            kinds.setdefault(lk, dict(objects=0, pieces=0, crossings=0, reported=0))
+            kinds[lk]['objects'] += 1; kinds[lk]['pieces'] += len(set(fisl[ri]))
+    for (ia, ib), (n_, (ri, fa)) in sorted(xpairs.items()):
+        ra, rb = rec[isl[ia]['r']], rec[isl[ib]['r']]
+        p = sum((rec[ri]['V'][v] for v in rec[ri]['F'][fa]), Vector()) / len(rec[ri]['F'][fa])
+        ka, kb = lkind[isl[ia]['r']], lkind[isl[ib]['r']]
+        fail = ka not in CROSS_REPORT and kb not in CROSS_REPORT
+        for k_ in {ka, kb}:
+            kinds[k_]['crossings' if fail else 'reported'] = kinds[k_].get('crossings' if fail else 'reported', 0) + 1
+        crosses.append(dict(kind=ka, other=kb, a=ra['name'], b=rb['name'], faces=n_, at=[round(c, 3) for c in p], fails=fail))
+        if fail:
+            add('CROSS', ra['name'], rb['name'], p, 'layered %s: a piece passes through a piece of %s (%d face pairs)' % (ka, rb['name'], n_))
 
     def cast(o, d, L, own):
         """first hit along a ray that is not the part itself: (distance, group, object name) or None"""
@@ -551,9 +771,9 @@ def run(K, out, code, length, verbose=True):
                 else:
                     sec.append([b_, b_])
             c['detail'] += '; blocked bearings ' + ', '.join('%d to %d' % (a_, b_) if a_ != b_ else '%d' % a_ for a_, b_ in sec)
-    res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
-               tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes), struts=len(struts), dress_floats=len(dress)),
-               arcs=arcs, struts=struts, dress=dress, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow])
+    res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'CROSS', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
+               tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes), struts=len(struts), dress_floats=len(dress), cross_kinds=kinds),
+               arcs=arcs, struts=struts, dress=dress, crosses=crosses, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow])
     json.dump(res, open(os.path.join(out, code + '_fit.json'), 'w'), indent=1, default=lambda v: list(v) if hasattr(v, '__iter__') else str(v))
     if verbose:
         print('FIT', code, res['counts'], res['tested'])

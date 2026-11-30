@@ -195,52 +195,84 @@ def build(K):
     nf = 0
     # issue 618: the last row ends at the hull's end (was 0.6 past the old end), so the stacked nozzles stand clear behind the feathers
     # issue 2460 round 2 (Ryan's Nov 30 playtest, the Archive-ship: "back paneling merged"): the blades crossed each other (64
-    # blade-on-blade crossings) and the hull plating poked up through them. Now they shingle: each blade is at most 86 percent
-    # of its row's spacing round the hull, so neighbours never meet; each aft row's roots ride on the tails of the row ahead
-    # (lift from that row's top), so rows overlap without crossing; and no hull plate is laid under a blade (keep-outs).
-    def perim(x):
-        s_ = kk.sec_at(HULL, x); ring_ = kk._round_sec(s_[1], s_[2], s_[3], s_[4], 0.0, 96, *PEXP)
-        return sum(math.hypot(ring_[i][0] - ring_[i - 1][0], ring_[i][1] - ring_[i - 1][1]) for i in range(96))
+    # blade-on-blade crossings) and the hull plating poked up through them; no hull plate is laid under a blade (keep-outs).
+    # Round 3 (Neon's review; the fit check's CROSS test found 37 crossings left): each row's root is bedded in the hull and only
+    # its tail lifts, just enough to clear the row behind it, that row's step plates included; each blade is at most 86 percent
+    # of the actual distance to its neighbours round the hull at that station (the hull is a 2.5 : 1 oval, so equal angles are
+    # not equal spacing). The blades are one layered set (K.no_cross): no blade or step passes through another unit.
     ROWS = [(-8.2, 2.0), (-9.4, 2.0), (-10.6, 0.8)]
-    TH0, RISE, CLEAR = 0.08, 0.04, 0.012
+    FS = (0.0, 0.175, 0.35, 0.525, 0.7, 0.85, 1.0)    # blade sections (0, 0.35 and 0.7 carry the step plate)
+    TH0, RISE, CLEAR, BED = 0.08, 0.04, 0.015, -0.01
 
-    def row_top(r, x):
-        """the top of row r's blades at station x (lift plus thickness), or 0 where the row is not"""
-        if r < 0:
-            return 0.0
-        x0_, L_ = ROWS[r]; f_ = (x0_ - x) / L_
-        if f_ < 0 or f_ > 1:
-            return 0.0
-        return lifts[r][0] + (lifts[r][1] - lifts[r][0]) * f_ * f_ + TH0 * (1 - 0.5 * f_)
-    lifts = []
-    for row, (x0, L) in enumerate(ROWS):
-        l0 = max(0.02, row_top(row - 1, x0) + CLEAR)
-        lifts.append((l0, l0 + RISE))
-    for row, (x0, L) in enumerate(ROWS):
-        lift0, lift1 = lifts[row]
+    def ring_pts(x, row):
+        """the 12 blade roots of a row at station x: (point on the hull, outward normal, tangent, width cap from neighbours)"""
+        s_ = kk.sec_at(HULL, x); ring_ = kk._round_sec(s_[1], s_[2], s_[3], s_[4], 0.0, 96, *PEXP); zc = (s_[3] + s_[4]) / 2
+        out = []
         for k in range(12):
             a = math.radians(15 + 30 * k + (15 if row == 1 else 0))
-            sec = []
-            for j, f in enumerate((0.0, 0.35, 0.7, 1.0)):
-                x = x0 - L * f
-                s = kk.sec_at(HULL, x)
-                ring = kk._round_sec(s[1], s[2], s[3], s[4], 0.0, 96, *PEXP)
-                # the hull ring point nearest the angle a (from +Y toward +Z)
-                zc = (s[3] + s[4]) / 2
-                best = min(range(96), key=lambda i: abs(math.atan2(ring[i][1] - zc, ring[i][0]) - math.atan2(math.sin(a), math.cos(a))))
-                p0 = Vector((x, ring[best][0], ring[best][1])); p1 = Vector((x, ring[(best + 1) % 96][0], ring[(best + 1) % 96][1]))
-                tang = (p1 - p0).normalized(); nrm = Vector((0, p0.y, p0.z - zc)).normalized()
-                w = min(1.04 * (1 - f) + 0.34 * f, 0.86 * perim(x) / 12); lift = lift0 + (lift1 - lift0) * f * f; th = TH0 * (1 - 0.5 * f)
-                c = p0 + nrm * lift
-                K.keepouts.append((p0.copy(), w / 2))   # no hull plate under the blade
-                sec.append([c - tang * w / 2, c + tang * w / 2, c + tang * w / 2 * 0.92 + nrm * th, c - tang * w / 2 * 0.92 + nrm * th])
-            ob = K.loft_rings('E11_feather_%d_%d' % (row, k), sec, ['violet', 'mauve', 'shade2'][(row + k) % 3])
-            # the thickness step: a narrower second plate on each blade's root half
-            st = [[q + (sec[j][2] - sec[j][1]).normalized() * 0.0 for q in sec[j]] for j in range(2)]
-            mid = [(sec[j][0] + sec[j][1]) / 2 for j in range(3)]
-            nr = [(sec[j][3] - sec[j][0]).normalized() for j in range(3)]
-            K.loft_rings('E11_feather_step_%d_%d' % (row, k), [[mid[j] + (sec[j][1] - sec[j][0]) * 0.22 * sg + nr[j] * (0.08 * (1 - 0.17 * j) + dz)
-                                                                for sg, dz in ((-1, 0), (1, 0), (0.9, 0.05), (-0.9, 0.05))] for j in range(3)], 'shade2')
+            best = min(range(96), key=lambda i: abs(math.atan2(ring_[i][1] - zc, ring_[i][0]) - math.atan2(math.sin(a), math.cos(a))))
+            p0 = Vector((x, ring_[best][0], ring_[best][1])); p1 = Vector((x, ring_[(best + 1) % 96][0], ring_[(best + 1) % 96][1]))
+            out.append([p0, Vector((0, p0.y, p0.z - zc)).normalized(), (p1 - p0).normalized()])
+        for k in range(12):
+            out[k].append(0.86 * min((out[k][0] - out[k - 1][0]).length, (out[k][0] - out[(k + 1) % 12][0]).length))
+        return out
+
+    def blade(row, k, lifts_, rings_):
+        """one blade's sections and its step plate's rings, for the lifts at FS"""
+        sec = []
+        for j, f in enumerate(FS):
+            p0, nrm, tang, cap = rings_[j][k]
+            w = min(1.04 * (1 - f) + 0.34 * f, cap); th = TH0 * (1 - 0.5 * f)
+            c = p0 + nrm * lifts_[j]
+            sec.append([c - tang * w / 2, c + tang * w / 2, c + tang * w / 2 * 0.92 + nrm * th, c - tang * w / 2 * 0.92 + nrm * th])
+        ss = [sec[0], sec[2], sec[4]]
+        mid = [(q[0] + q[1]) / 2 for q in ss]
+        nr = [(q[3] - q[0]).normalized() for q in ss]
+        step = [[mid[j] + (ss[j][1] - ss[j][0]) * 0.22 * sg + nr[j] * (0.08 * (1 - 0.17 * j) + dz) for sg, dz in ((-1, 0), (1, 0), (0.9, 0.05), (-0.9, 0.05))]
+                for j in range(3)]
+        return sec, step
+
+    def cloud(secs):
+        """points over a row's blades and steps, densely along x (the loft is linear between sections)"""
+        pts = []
+        for rs in secs:
+            for a_, b_ in zip(rs, rs[1:]):
+                for q in range(7):
+                    t = q / 6
+                    pts += [u.lerp(v, t) for u, v in zip(a_, b_)]
+        return pts
+    # the rows are laid aft first: each blade's lift at a section is the highest point of the row behind it (blade or step)
+    # under its footprint between its neighbouring sections, plus CLEAR, and never below the bedded root's sweep
+    built_ = {}
+    behind = []
+    for row in reversed(range(len(ROWS))):
+        x0, L = ROWS[row]; xs_ = [x0 - L * f for f in FS]
+        rings_ = [ring_pts(x, row) for x in xs_]
+        mine = []
+        for k in range(12):
+            lk = []
+            for j, f in enumerate(FS):
+                p0, nrm, tang, cap = rings_[j][k]
+                w = min(1.04 * (1 - f) + 0.34 * f, cap)
+                need = BED + RISE * f * f
+                lo_, hi_ = xs_[min(len(FS) - 1, j + 1)] - 0.02, xs_[max(0, j - 1)] + 0.02
+                for q in behind:
+                    if lo_ <= q.x <= hi_ and abs((q - p0).dot(tang)) <= w / 2 + 0.04:
+                        need = max(need, (q - p0).dot(nrm) + CLEAR)
+                lk.append(need)
+            sec, step = blade(row, k, lk, rings_)
+            built_[(row, k)] = (sec, step, rings_)
+            mine += [sec, step]
+        behind = cloud(mine)
+    for row, (x0, L) in enumerate(ROWS):
+        for k in range(12):
+            sec, step, rings_ = built_[(row, k)]
+            for j in range(len(FS)):
+                p0, _, _, cap = rings_[j][k]
+                K.keepouts.append((p0.copy(), min(1.04 * (1 - FS[j]) + 0.34 * FS[j], cap) / 2))   # no hull plate under the blade
+            ob = K.no_cross(K.loft_rings('E11_feather_%d_%d' % (row, k), sec, ['violet', 'mauve', 'shade2'][(row + k) % 3]), 'feathers', '%d_%d' % (row, k))
+            # the thickness step: a narrower second plate on each blade's root half (sections at f 0, 0.35 and 0.7)
+            K.no_cross(K.loft_rings('E11_feather_step_%d_%d' % (row, k), step, 'shade2'), 'feathers', '%d_%d' % (row, k))
             K.built.append(dict(id='feather_%d_%d' % (row, k), kind='feather', inv=['feathers'], shaped=True, detailed=True, subs=['blade', 'step']))
             nf += 1
             if k in (0, 3, 6, 9):

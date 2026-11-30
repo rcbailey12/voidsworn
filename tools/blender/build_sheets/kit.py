@@ -904,11 +904,15 @@ class Kit:
     def thruster(self, fid, pos, normal, src='designed', note='', inv=(), r=0.35):
         p = Vector(pos); n = Vector(normal).normalized()
         # issue 2460 round 2 (Ryan's Nov 30 playtest, the Archive-ship's "diagonal pieces stuck on"): the quad's roll came from
-        # n.orthogonal(), an arbitrary direction, so on a slanted face it sat at 45 degrees to every hull line. Its long axis now
-        # runs along the ship (local +X across the girth, n x ship +X), or across the beam on a face that looks fore or aft.
-        g = n.cross(Vector((1.0, 0.0, 0.0)))
-        if g.length < 0.3:
-            g = n.cross(Vector((0.0, 0.0, 1.0)))
+        # n.orthogonal(), an arbitrary direction, so on a slanted face it sat at 45 degrees to every hull line. Round 3 (Astra,
+        # Neon): its long axis d runs along the ship (ship +X laid on the face), or across the beam (ship +Y) on a face that
+        # looks fore or aft; each kit says which local axis is its thruster's long one (THRUSTER_LONG, 'y' unless it says 'x':
+        # the Chorus siphon's collar is long in x).
+        d = Vector((1.0, 0.0, 0.0)) - n * n.x
+        if d.length < 0.3:
+            d = Vector((0.0, 1.0, 0.0)) - n * n.y
+        d.normalize()
+        g = d if getattr(HP, 'THRUSTER_LONG', 'y') == 'x' else d.cross(n)
         part = self.emit(fid, HP.thruster(r), HP.frame(p, g.normalized(), n), inv)
         self.fitdata.append(dict(id=fid, kind='thruster', cones=[dict(apex=tuple(p + n * 0.3 * r / 0.35), dir=tuple(n), r0=0.25 * r / 0.35, half=20.0,
                                                                   length=1.2 * max(0.6, r / 0.35))]))
@@ -959,8 +963,8 @@ class Kit:
         self.features.append(dict(id=fid, kind='antenna', what='antenna array, %.1f tall, %d whips' % (h, whips), count=1, pos=tuple(p), aim=None,
                                   src=src, note=note, inv=[inv] if isinstance(inv, str) else list(inv)))
 
-    def pipe(self, fid, pts, r=0.07, inv=(), src='picture', note=''):
-        self.emit(fid, HP.pipe(pts, r), Matrix.Identity(4), inv, keep=False)
+    def pipe(self, fid, pts, r=0.07, inv=(), src='picture', note='', **kw):
+        self.emit(fid, HP.pipe(pts, r, **kw), Matrix.Identity(4), inv, keep=False)
         self.features.append(dict(id=fid, kind='pipe', what='pipe run, %.2f bore' % (2 * r), count=1, pos=tuple(Vector(pts[0])),
                                   end=tuple(Vector(pts[-1])), aim=None, src=src, note=note, inv=[inv] if isinstance(inv, str) else list(inv)))
 
@@ -986,6 +990,7 @@ class Kit:
         bot = [p - u * w / 2 - v * h / 2, p + u * w / 2 - v * h / 2, p + u * w / 2 + v * h / 2, p - u * w / 2 + v * h / 2]
         (V, F), (RV, RF) = HP.plate_slab(bot, n, t, lift=lift, rivets=True, rr=0.03)
         self._obj(fid + '_slab', V, F, m, grp='hull'); self._obj(fid + '_rivets', RV, RF, 'iron', grp='hull')
+        self.keepouts.append((p.copy(), min(w, h) / 2))   # issue 2460 round 3 (Neon): no hull plate pierces the patch from under it
         if inv:
             self.built.append(dict(id=fid, kind='patch', inv=[inv], shaped=True, detailed=lift > 0, subs=['slab', 'lift', 'rivet']))
 
@@ -1168,6 +1173,19 @@ class Kit:
             secs.append((x, max(hw, 0.2), max(hw, 0.2), z - t / 2, z + t / 2, 0, 0))
         self.loft('in_deck_' + name, secs, kind, inside=True, rounded=True, pexp=(6.0, 6.0))
         self.inside.append(dict(kind='deck', name=name, z=z, x=(x1, x0)))
+
+    def no_cross(self, ob, group, unit):
+        """issue 2460 round 3 (the fit check's CROSS test): ob is one of a layered set (group: shingled blades, stacked fins) whose
+        units never pass through each other; one unit's pieces (a blade and its own step) may. Layered kinds named by what they
+        are (plates, panels, blades, fins, steps) are tested without this; use it to tie pieces into one unit."""
+        ob['nocross'] = group; ob['nocross_unit'] = unit
+        return ob
+
+    def cross_ok(self, ob, why):
+        """issue 2460 round 3: opt one piece out of the fit check's CROSS test (it wraps or pierces by design); say why"""
+        ob['cross_ok'] = 1
+        self.allow.append((ob.name, 'CROSS', why))
+        return ob
 
     def allow_touch(self, a, b, why):
         self.allow.append((a, b, why))

@@ -314,7 +314,10 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
                                                (xf - br * 0.1, br * 0.98)], 16, closed=True, phase=ph))
     p.add('collarstud', 'mount', 'sworn', _x_studs(xf - br * 0.26, br * 1.14, 32, 0.028, phase=ph))
     # rivet rows round the lip of the bell (the forged bell is riveted to its lip ring)
-    p.add('lipstud', 'body', 'sworn', _x_studs(t * 1.4, r_exit + t * 1.05, 40, 0.024))
+    # issue 2460 round 3 (the fit check's DRESS test): the studs stood at x t * 1.4, where the flared bell is already 6 to 8 cm
+    # inside their ring, so all 40 floated off it. They now sit on the lip ring's aft face, facing aft.
+    p.add('lipstud', 'body', 'sworn', _join([_stud(Vector((-t * 0.6, (r_exit + t * 0.35) * math.cos(2 * math.pi * i / 40), (r_exit + t * 0.35) * math.sin(2 * math.pi * i / 40))),
+                                                   Vector((-1.0, 0.0, 0.0)), 0.024) for i in range(40)]))
     for i in range(struts):
         a = 2 * math.pi * (i + 0.5) / struts
         c, s = math.cos(a), math.sin(a)
