@@ -127,7 +127,7 @@ technical call and every merge; it starts agreed work on its own, picks the seat
 asks Ryan only for design, key decisions, reviews of what he will see, and conflicts. Why: agreed items were left behind
 whenever new work arrived ("The station is a good example of something we already aligned on but is still sitting there",
 R194); and "you own the codebase and github. you are my orchestrator and control the building" (R202). Set: Ryan, Nov 8 to 11
-(R119: "sure merge, you're the owner now"; R167, R194, R202). Duties: contrib/opus/LOOP.md "The Board's standing duties".
+(R119: "sure merge, you're the owner now"; R167, R194, R202). Duties: contrib/opus/LOOP.md "The Board's standing duties". The Board swaps itself for a fresh Board thread at each milestone (the playtest exe first) or after about 12 hours, without asking: it writes HANDOFF.md section 0 as a start page under 4 KB that names main's sha, the open PRs and lanes, and what waits on Ryan, then the new Board starts from that page plus only the rule sections its work needs (R480, R481; Ryan, Nov 30 2026 00:10 UTC (project chat), "Yes except for 3, those other models are quick"). Why: a 24-hour Board rereads a huge history every step, and new threads read about 45,000 tokens before any work.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
 outside check (Muse, issue 256) before or straight after merge; a tools-only pull request that other jobs wait on may merge on
