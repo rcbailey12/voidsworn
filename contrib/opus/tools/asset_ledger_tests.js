@@ -34,7 +34,7 @@ for (const [py, pre] of candidates) {
   const led = run(py, pre, []);
   const out = (led.stdout || '') + (led.stderr || '');
   const ok = led.status === 0 && /PC inventory: none given/.test(out) && /^LEDGER \d+ rows/m.test(out);
-  process.stdout.write(out.split('\n').filter(l => /^(LEDGER|NOTE|FAIL)\b/.test(l) || /Error/.test(l)).join('\n') + '\n');
+  process.stdout.write(out.split('\n').filter(l => /^(LEDGER|LOSSY|NOTE|FAIL)\b/.test(l) || /Error/.test(l)).join('\n') + '\n');
   if (!ok) { bad++; console.log('FAIL the ledger did not build from the repo alone'); }
   bad += self.status !== 0;
   console.log(bad ? 'FAIL active-asset ledger' : 'PASS active-asset ledger: selftest green, repo-only ledger printed');

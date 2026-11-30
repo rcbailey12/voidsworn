@@ -279,12 +279,16 @@ def markdown(led):
             lossy = (UNKNOWN + ' (by name: ' + ', '.join(names) + ')') if names else UNKNOWN
         cache = ' / '.join(r['cache'][k] for k, _ in CACHE)
         size = (mb(r['bytes_repo']) if r['in_manifest'] else 'not in manifest') + ' / ' + mb(r['bytes_pc'])
-        out.append(f'| {r["code"]} | {r["kind"]} | {"; ".join(r["used_as"])} | {r["source_pin"]} | {r["glb_repo"]} | {r["glb_pc"]} '
+        uses = '; '.join(r['used_as']).replace('|', '\\|')     # "hegemony|Frigate" would split the Markdown cell
+        out.append(f'| {r["code"]} | {r["kind"]} | {uses} | {r["source_pin"]} | {r["glb_repo"]} | {r["glb_pc"]} '
                    f'| {cache} | {maps} | {lossy} | {size} | {r["fate"]} |')
     kinds = {}
     for r in led['rows']: kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
     out.append('')
     out.append('LEDGER ' + f'{len(led["rows"])} rows: ' + ', '.join(f'{n} {k}' for k, n in sorted(kinds.items())))
+    lossy = [r['code'] for r in led['rows'] if r['lossy']] if pc else \
+        [r['code'] for r in led['rows'] if any(re.search(r'_(normal|orm)\.(jpe?g|webp)$', m['file'], re.I) for m in r['maps'])]
+    out.append(f'LOSSY {len(lossy)} rows carry lossy normal or ORM maps ({"read from the bytes" if pc else "by file name"}): {", ".join(lossy) or "none"}')
     for p in led['pc_only']: out.append(f'NOTE on the PC but no table resolves it: {p}')
     for p in led['problems']: out.append(f'FAIL {p}')
     return '\n'.join(out) + '\n'
