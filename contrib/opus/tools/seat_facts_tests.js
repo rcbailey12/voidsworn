@@ -19,7 +19,7 @@ const path = require('path');
 const LATEST_CAP = 25;
 const OVERRIDE_FROM = 281;
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 
 const readIf = (root, rel) => { const f = path.join(root, rel); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
 const listMd = (root, dir) => { const d = path.join(root, dir); return fs.existsSync(d) ? fs.readdirSync(d).filter(n => /\.md$/i.test(n)).sort().map(n => dir + '/' + n) : []; };
@@ -40,7 +40,7 @@ function toolingFacts(root) {
   const bat = readIf(root, 'tools/pc/codex_issue.bat') || '';
   const pin = /set "CODEX_MODEL=gpt-(\d+\.\d+)-([a-z]+)"/i.exec(bat);
   const lanes = [...bat.matchAll(/if \/i "%LANEDIR%"=="build_\w+" set "BOARD=/gi)].length;
-  const codeOnly = [...bat.matchAll(/set "PC_GPU_LANE=([A-F])"/g)].map(m => m[1]).sort();
+  const codeOnly = [...bat.matchAll(/set "PC_GPU_LANE=([A-J])"/g)].map(m => m[1]).sort();
   return { model: pin ? pin[1] : null, family: pin ? pin[2].toLowerCase() : null, lanes, codeOnly };
 }
 
@@ -63,15 +63,15 @@ function checkModelsAndLanes(root, facts) {
         }
       }
       if (facts.lanes) {
-        for (const m of line.matchAll(/\b(up to )?(one|two|three|four|five|six|seven|eight|\d)( local| Codex| code-only| code)? lanes\b/gi)) {
+        for (const m of line.matchAll(/\b(up to )?(one|two|three|four|five|six|seven|eight|nine|ten|\d+)( local| Codex| code-only| code)? lanes\b/gi)) {
           const before = line.slice(Math.max(0, m.index - 12), m.index).toLowerCase();
           if (/\b(was|with|had|from|then)\s*$/.test(before)) continue; // history or a measurement, not a claim
           const n = WORDS[m[2].toLowerCase()] || Number(m[2]);
           if (/code/i.test(m[3] || '')) continue; // a count of code-only lanes is checked by range below
           if (n !== facts.lanes) fails.push('B ' + at + ' says "' + m[0] + '" but tools/pc/codex_issue.bat knows ' + facts.lanes + ' Codex lanes');
         }
-        for (const m of line.matchAll(/\b(?:lanes? )?([A-F])(?:,? (to|and) ([A-F]))? (?:are |stay |is )?code[ -]only\b/g)) {
-          if (!m[2] && !/lanes? [A-F] (?:are |stay |is )?code/.test(m[0])) continue;
+        for (const m of line.matchAll(/\b(?:lanes? )?([A-J])(?:,? (to|and) ([A-J]))? (?:are |stay |is )?code[ -]only\b/g)) {
+          if (!m[2] && !/lanes? [A-J] (?:are |stay |is )?code/.test(m[0])) continue;
           const got = m[1] + '-' + (m[3] || m[1]);
           if (range && got !== range) fails.push('B ' + at + ' says code-only lanes "' + m[0] + '" but codex_issue.bat makes lanes ' + range.replace('-', ' to ') + ' code only');
         }
@@ -161,8 +161,8 @@ function plant(files) {
   return dir;
 }
 const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"\n'
-  + ['b', 'c', 'd', 'e', 'f', 'g'].map((x, k) => 'if /i "%LANEDIR%"=="build_' + x + '" set "BOARD=board' + (k ? '_' + 'abcde'[k - 1] : '') + '"').join('\n')
-  + '\n' + ['C', 'D', 'E', 'F'].map(x => 'if /i "%BOARD%"=="board_' + x.toLowerCase() + '" set "PC_GPU_LANE=' + x + '"').join('\n') + '\n';
+  + [...'bcdefghijk'].map((x, k) => 'if /i "%LANEDIR%"=="build_' + x + '" set "BOARD=board' + (k ? '_' + 'abcdefghi'[k - 1] : '') + '"').join('\n')
+  + '\n' + [...'CDEFGHIJ'].map(x => 'if /i "%BOARD%"=="board_' + x.toLowerCase() + '" set "PC_GPU_LANE=' + x + '"').join('\n') + '\n';
 const AUTO = "on:\n  push:\n    branches:\n      - 'codex/issue-*'\n      - 'neon/issue-*'\n      - '!neon/issue-*-partial'\njobs: {}\n";
 function fixture(bad, opts = {}) {
   const count = opts.count != null ? opts.count : (bad ? 30 : 10);
@@ -174,10 +174,10 @@ function fixture(bad, opts = {}) {
     'tools/pc/codex_issue.bat': BAT,
     '.github/workflows/auto_pr.yml': AUTO,
     '.github/ISSUE_TEMPLATE/job.md': bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n',
-    'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to six lanes, C to F code only.\n',
+    'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to ten lanes, C to J code only.\n',
     'docs/RULEBOOK.md': '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
-      + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (four lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n'),
-    'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and D are code only).\n' : '- **Lane**: a queue (lanes C to F are code only).\n',
+      + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n'),
+    'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and D are code only).\n' : '- **Lane**: a queue (lanes C to J are code only).\n',
     'contrib/opus/LOOP.md': '## The seats\n' + (bad ? '- **API arms: OFF** until the monthly refresh, about Nov 21.\n' : '- **API arms: on** (R446).\n')
       + '## Current state\n' + latest.join('\n') + '\n',
     'contrib/opus/FINDINGS.md': '| ID | Decision | Status |\n|---|---|---|\n'

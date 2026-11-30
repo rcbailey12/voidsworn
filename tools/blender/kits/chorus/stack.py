@@ -7,6 +7,11 @@ from paint3 import math_, mixc, node, ramp
 
 
 SCALE = 1.0
+# R411 item 3 (RULEBOOK 5.18): the Chorus maps say authored_look, so godot/render/look.gd gives them no READ lift; the tones below
+# are the tones the game shows. Ship exteriors Wave 1 (issue 2410): the Chorus is non-metal everywhere (metal 0 in every zone,
+# never in the old 0.4 to 0.48 middle); its two-sided split is wet against dry instead: wet dark crevices (roughness about 0.14)
+# against dry chalky horn (0.6 to 0.85), and its scale cues are alien (plan section 8 item 1: pores and keratin ridges, never
+# round lit windows or glowing slits, never red or magenta flesh on the hull).
 AUTHORED_LOOK = True
 EMISSIVE_ATLAS = True
 RECESS_AMBER = (.46, .19, .028)  # linear RGB at unit strength, below the battle glow threshold (0.8)
@@ -49,6 +54,30 @@ GLOW = {
     'maw_amber_wet': ((.64, .25, .038), .51),
 }
 GLOW_HULL = ('bile', 'bilewet', 'membrane', 'veilroot')
+
+
+WET = dict(rough=.14, tone=.55)     # a wet crevice: near-mirror wet roughness, the colour darkened toward the zone's shade
+KERATIN = dict(scale=110.0, stretch=(.10, 1.0, 1.0), lo=.84, hi=.97, lift=.18, dark=.10)   # fine keratin ridges along the horn
+PORE = dict(scale=90.0, lo=.08, hi=.17, gate=(.38, .58), depth=-.40, dark=.80)   # sparse breathing pores in the horn
+
+
+def _wet(nt, col, shade, rough, wet):
+    """wet crevices against dry horn: where wet is 1 the surface goes wet (low roughness) and darker toward the shade"""
+    col = mixc(nt, col, shade, math_(nt, 'MULTIPLY', wet, WET['tone']))
+    rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', wet, math_(nt, 'SUBTRACT', WET['rough'], rough)))
+    return col, rough
+
+
+def _keratin_and_pores(c):
+    """issue 2410 scale cues on the horn: fine keratin ridges (thin raised lines a hand's width apart on a 10 unit ship, along
+    the growth) and sparse pores (small dark wet pits in patches), both in the normal map as well as the colour, so the light
+    shows them at camera 26 and they fall to a fine texture, not noise, at camera 170. Returns (ridges, pores) masks."""
+    nt = c.nt; K = KERATIN; Pp = PORE
+    ridges = _ridge(c, K['scale'], 2, K['stretch'], 4.7, K['lo'], K['hi'])
+    ridges = math_(nt, 'MULTIPLY', ridges, ramp(nt, c.noise(6, 2, .5, w=3.3), .35, .6))
+    pores = math_(nt, 'SUBTRACT', 1.0, ramp(nt, _voronoi(c, Pp['scale']), Pp['lo'], Pp['hi']))
+    pores = math_(nt, 'MULTIPLY', pores, ramp(nt, c.noise(5, 2, .5, w=6.1), Pp['gate'][0], Pp['gate'][1]))
+    return ridges, pores
 
 
 def hard_layers(c, zone, base, shade, roughness):
@@ -94,7 +123,17 @@ def hard_layers(c, zone, base, shade, roughness):
     tone = math_(nt, 'ADD', tone, math_(nt, 'MULTIPLY', fine_marks, .07), clamp=True)
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', fine_marks, .10))
     rough = math_(nt, 'ADD', roughness, math_(nt, 'MULTIPLY', variation, .075))
-    return mixc(nt, base, shade, tone), height, rough, 0.0
+    col = mixc(nt, base, shade, tone)
+    if zone in ('chitin', 'carapace'):
+        # issue 2410: keratin ridges and pores on the horn, wet in the contact crevices and the pores, dry on the faces
+        ridges, pores = _keratin_and_pores(c)
+        col = mixc(nt, col, shade, math_(nt, 'MULTIPLY', pores, PORE['dark']))
+        col = mixc(nt, col, base, math_(nt, 'MULTIPLY', ridges, KERATIN['dark']))
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
+        wet = math_(nt, 'MAXIMUM', ramp(nt, c.ao, .72, .38), pores)
+        col, rough = _wet(nt, col, shade, rough, wet)
+    return col, height, rough, 0.0
 
 
 # ---------------------------------------------------------------------------------------------------- the grown look
@@ -252,6 +291,20 @@ def grown_chitin(c, zone, base, shade, roughness):
     height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', lines, -.2), math_(nt, 'MULTIPLY', grain, -.18))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pits, -.15))
     rough = math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, pale), math_(nt, 'ADD', .12, math_(nt, 'MULTIPLY', grain, .2))))
+    # issue 2410 scale cues: fine keratin ridges along the growth and sparse pores, raised and pitted in the normal map; the
+    # ridges' tops catch the light a little paler, the pores are dark wet pits
+    ridges, pores = _keratin_and_pores(c)
+    ridges = math_(nt, 'MULTIPLY', ridges, math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', root, .7)))   # worn off at the root
+    col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', ridges, .12))
+    col = mixc(nt, col, shade, math_(nt, 'MULTIPLY', pores, PORE['dark']))
+    height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
+    height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
+    # wet crevices against dry horn: the root where the scute grows out of the wet hide and slides under the one ahead, the
+    # deep contact shadow between scutes and the pores are wet; the faces, crests and lips stay dry and chalky
+    wet = math_(nt, 'MULTIPLY', ramp(nt, root, .55, .95), ramp(nt, c.ao, .9, .55))
+    wet = math_(nt, 'MAXIMUM', wet, ramp(nt, c.ao, .62, .30))
+    wet = math_(nt, 'MAXIMUM', wet, pores)
+    col, rough = _wet(nt, col, shade, rough, wet)
     return col, height, rough, 0.0
 
 

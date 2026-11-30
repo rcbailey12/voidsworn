@@ -1,0 +1,98 @@
+{
+  "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+  "source_dirty": true,
+  "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+  "source_dirty_files": {
+    "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "V16_37_2410_cam170.jpg",
+  "date": "2026-11-30T04:23:17Z",
+  "sources": [
+    {
+      "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+      "source_dirty": true,
+      "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "bcf147fba1eea4c443b69c4e8289838c81bd52f9",
+      "source_dirty": true,
+      "source_diff_sha256": "832a0ac45e7fde9e16767f9bf27f795e065fbf74735620cf324826f0285e898e",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue2410/compose.py": "c09dcd5bfdf311c80e1b6cbe12b07621bd2431be",
+        "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8",
+        "tools/blender/kits/chorus/stack.py": "cf044ff09733a10671cf61986d1d130b936147a3",
+        "tools/blender/kits/voidsworn/parts.py": "d854ff4fe130ea4eb2d31872e0bfa8bad68e2e61"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "cam170.png",
+      "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+      "source_dirty": true,
+      "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+      "stage": "paint proof",
+      "date": "2026-11-30T04:09:51Z",
+      "image_sha256": "be14cb373d87ff5f565c98364d053d7cfb148c6535804ba375973039c23eafe3",
+      "sources": [
+        {
+          "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+          "source_dirty": true,
+          "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+          "source_dirty_files": {
+            "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "cam170.png",
+      "source_commit": "bcf147fba1eea4c443b69c4e8289838c81bd52f9",
+      "source_dirty": true,
+      "source_diff_sha256": "832a0ac45e7fde9e16767f9bf27f795e065fbf74735620cf324826f0285e898e",
+      "stage": "paint proof",
+      "date": "2026-11-30T04:22:24Z",
+      "image_sha256": "0640b88562efcf4f6d5e827d09968d4e6a5b8e3aa17116a7f45dbb387f8fb14d",
+      "sources": [
+        {
+          "source_commit": "bcf147fba1eea4c443b69c4e8289838c81bd52f9",
+          "source_dirty": true,
+          "source_diff_sha256": "832a0ac45e7fde9e16767f9bf27f795e065fbf74735620cf324826f0285e898e",
+          "source_dirty_files": {
+            "contrib/opus/tools/issue2410/compose.py": "c09dcd5bfdf311c80e1b6cbe12b07621bd2431be",
+            "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8",
+            "tools/blender/kits/chorus/stack.py": "cf044ff09733a10671cf61986d1d130b936147a3",
+            "tools/blender/kits/voidsworn/parts.py": "d854ff4fe130ea4eb2d31872e0bfa8bad68e2e61"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    238,
+    282,
+    300
+  ],
+  "strip_size": [
+    282,
+    62
+  ],
+  "strip_sha256": [
+    "d79125d306268c24ff26e30ab264a38868d82f9e14e68bdf2f58ccab62ee11ca"
+  ],
+  "stamp_template_sha256": "8c963b34c52e77c2a1670189fe9ca7b504c2039336b6d51893f5e6766f006fdb",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAA+CAIAAAB7m0N5AAAAzElEQVR4nO3TwQnAIADAQHUABfcftksEhHI3QT6Z+9wBFNbrAPgPO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7ASZDyliAKteO22DAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "0c2277be41a153b88437b474debd1251992cb3de533488d0ec862488062d5371"
+}

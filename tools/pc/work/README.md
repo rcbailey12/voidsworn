@@ -201,9 +201,9 @@ the assigned branch. GitHub's runner comment says `finished` only after `checked
 Lane tools refresh (issue 1018). Before each job, after any predecessor has finished, run
 `powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c` followed by `if errorlevel 1 exit /b 1`.
 Here `%V%` is `%USERPROFILE%\Downloads\voidsworn_test` and `lane_tools_refresh.ps1` is the Board's launcher copy
-outside the folder being refreshed. Use `build_b` through `build_g` or `work217` for the runner being called.
+outside the folder being refreshed. Use `build_b` through `build_k` or `work217` for the runner being called.
 Lane E uses `build_f\tools`, `board_e\repo`, `repo-mirror-e.git` and `codex_lane_e*.txt`. Lane F uses
-`build_g\tools`, `board_f\repo`, `repo-mirror-f.git` and `codex_lane_f*.txt`. The Board sets up both lanes after merge.
+`build_g\tools`, `board_f\repo`, `repo-mirror-f.git` and `codex_lane_f*.txt`. See the [PC playbook lane table](../../../docs/playbooks/pc.md#codex-lanes) for G to J and their setup.
 Refresh `tools_live` before starting either lane so the shared watchdog enforces the code-only rule there.
 The command checks that seat's issue status, fetches public `origin/main` through `lane_tools_source`, and keeps the previous
 tools in `runner_backups\<build>_<yyyyMMdd_HHmmss>\tools` when it installs a change. Matching tools use no backup slot.
@@ -219,7 +219,7 @@ start time, mode, token); `gpu_solo` reserves priority for a solo waiter. Empty 
 reclaimed, and files are never deleted. A short exclusive localhost bind on port 47847 serializes updates across tools
 copies; no client connects or sends data, and the OS releases it on process exit. A busy port waits rather than overbooking.
 The go file accepts `GPU cleared` or `GPU cleared: reason` on its first line; anything else waits. GPU waits do not spend
-the child timeout, and a one-minute heartbeat keeps the outer agent's stall watch informed. Codex lanes C to F refuse GPU work.
+the child timeout, and a one-minute heartbeat keeps the outer agent's stall watch informed. Codex lanes C to J refuse GPU work.
 Deploy the changed `jobs\` and `tools\recipe\` launchers too. Run jobs from this installed tools tree with its adjacent
 watchdog and helper; do not borrow a watchdog from an old benchmark checkout. No real GPU run or deployment is part of
 the code-only lane checks: the Board does that only when every lane is idle.

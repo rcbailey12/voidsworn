@@ -186,6 +186,26 @@ def machine_boxes():
 if not WING:
     destruction['machines'] = machine_boxes()
 
+# issue 2404: destruct v2 (segment labels, joint faces, room boxes; tools/recipe/destruct_v2.py, plan section 11.2) is written
+# only for a ship whose ship json sets "destruct_v2": true. The switch is off for every ship until the 11.6 proof slice; a
+# ship without it exports exactly as before.
+DESTRUCT_V2 = bool(ship.get('destruct_v2')) and not WING
+ROOM_SKIP = ('in_v2_', 'in_deck_', 'in_bh_')
+def room_boxes():
+    """each room the build placed (an interior object in_<name>, not the kit's dressing, decks or bulkheads), its kind from its
+    zone material, its box in the GLB ship frame"""
+    dg = bpy.context.evaluated_depsgraph_get(); out = []
+    for o in src:
+        if o.get('role') != 'interior' or not o.name.startswith('in_') or o.name.startswith(ROOM_SKIP) or not o.data.materials: continue
+        m = o.data.materials[0]
+        if m is None: continue
+        oe = o.evaluated_get(dg); me = oe.to_mesh(); pts = [o.matrix_world @ v.co for v in me.vertices]; oe.to_mesh_clear()
+        if not pts: continue
+        q = np.array([(p.x, p.z, -p.y) for p in pts])
+        out.append(dict(name=o.name[3:], kind=re.sub(r'\.\d+$', '', m.name), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+    return sorted(out, key=lambda r: r['name'])
+ROOMS = room_boxes() if DESTRUCT_V2 else []
+
 def world_bvh(objs):
     bm = bmesh.new(); dg = bpy.context.evaluated_depsgraph_get()
     for o in objs:
@@ -652,6 +672,16 @@ if not UNBAKED:
         need.add(CODE + '_parts_normal')
     written = {name for name, _ in role.values()}
     if not need.issubset(written): die(f'the map set is not the format\'s: wrote {sorted(written)}, need {sorted(need)}')
+V2_SUMMARY = None
+if DESTRUCT_V2:
+    import destruct_v2
+    try: blob, v2 = destruct_v2.apply(g, blob, CODE, ROOMS)
+    except ValueError as e: die(f'destruct v2: {e}')
+    destruction['v2'] = v2
+    open(os.path.join(OUT, CODE + '_destruct_v2.json'), 'w').write(destruct_v2.sidecar(v2, CODE))
+    V2_SUMMARY = dict(segments=len(v2['segments']), joints=len(v2['joints']), joint_faces=len(v2['joint_faces']), rooms=len(v2['rooms']),
+                      legal=v2['legal'], sidecar=CODE + '_destruct_v2.json')
+    print('[export7] destruct v2:', json.dumps(V2_SUMMARY), flush=True)
 del g['buffers'][0]['uri']; g['buffers'][0]['byteLength'] = len(blob)
 g.setdefault('asset', {}).setdefault('extras', {}).update(recipe='tools/recipe/7_export.bat', ship=ship['ship'], cell=ship.get('cell'), game_ship=GAME,
                                                          unbaked=UNBAKED, turrets_marked=TURRETS_MARKED)
@@ -680,7 +710,7 @@ rep = dict(ship=ship['ship'], code=CODE, cell=ship.get('cell'), game_ship=GAME, 
            authored_moved={b['name']: b['moved'] for b in BREACH + RCS + BOARD if 'moved' in b},
            hard_points=[dict(name=h['name'], p=[round(float(v), 5) for v in h['p']], fwd=[round(float(v), 4) for v in h['fwd']],
                              up=[round(float(v), 4) for v in h['up']], frame='ship (x bow, y port, z up)', **h['extras']) for h in HPS],
-           manifest=manifest, files=files, seconds=round(time.time() - t0, 1),
+           manifest=manifest, files=files, seconds=round(time.time() - t0, 1), destruct_v2=V2_SUMMARY,
            not_written=['<CODE>_wreck.glb (the death pieces)', '<CODE>_damage.glb and the skin_<n> hull patches (breach damage)',
                         '<CODE>_emissive.jpg (the glow is its own surface with an emissive factor, no map)'])
 json.dump(rep, open(os.path.join(OUT, CODE + '_export.json'), 'w'), indent=1)

@@ -128,6 +128,7 @@ asks Ryan only for design, key decisions, reviews of what he will see, and confl
 whenever new work arrived ("The station is a good example of something we already aligned on but is still sitting there",
 R194); and "you own the codebase and github. you are my orchestrator and control the building" (R202). Set: Ryan, Nov 8 to 11
 (R119: "sure merge, you're the owner now"; R167, R194, R202). Duties: contrib/opus/LOOP.md "The Board's standing duties". The Board swaps itself for a fresh Board thread at each milestone (the playtest exe first) or after about 12 hours, without asking: it writes HANDOFF.md section 0 as a start page under 4 KB that names main's sha, the open PRs and lanes, and what waits on Ryan, then the new Board starts from that page plus only the rule sections its work needs (R480, R481; Ryan, Nov 30 2026 00:10 UTC (project chat), "Yes except for 3, those other models are quick"). Why: a 24-hour Board rereads a huge history every step, and new threads read about 45,000 tokens before any work.
+Before the playtest exe, post-playtest plan work that can land in about 12 hours (by about Nov 30 2026 16:00 UTC) lands first and goes into the exe, narrowing R465 for that window. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, work that would be half done at the cutoff waits for after the playtest (no partial feature ships in the exe), a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
 outside check (Muse, issue 256) before or straight after merge; a tools-only pull request that other jobs wait on may merge on
@@ -191,7 +192,7 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. | Ryan picked Opus for Blender (R205), moved builds to the API arm to save plan usage (R449), then brought some helpers back for closeout (R463) |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers, using the API arm or helpers as assigned | Reserve Opus for the work that needs its judgement (R206, R242, R449, R463) |
 | Well-specified code: rules, tests, scripts, screens to a spec | DeepSeek V4.1 Flash workhorse on the PC | merged on one review pass for nine cents (R127, R134) |
-| Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to six local lanes, one job per lane (lanes C to F code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
+| Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to ten local lanes, one job per lane (lanes C to J code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation | better image gen (R451, R444) |
@@ -201,7 +202,7 @@ The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat
 credit is live, is status and lives in LOOP.md "The seats"):
 - Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
   in LOOP.md (R242, R449, R463).
-- Codex is a regular build seat for code jobs in lanes A to F, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
+- Codex is a regular build seat for code jobs in lanes A to J, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
   when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
@@ -219,7 +220,9 @@ Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
 model by accident (Luna) and never switched to another one without his yes (Codex review jobs run gpt-6.2-astra by his yes, R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
 because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
-runs up to six local lanes on the PC, one job per lane. Lanes C to F are code only, with no GPU work (R268, R301, issue 2057).
+runs up to ten local lanes on the PC, one job per lane. Lanes C to J are code only, with no GPU work (R268, R301, issues 2057 and 2389).
+Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to J also wait while a solo GPU bench holds
+or reserves the GPU, so new jobs do not add load during frame-time measurements (issue 2389, R293).
 "Are we able to add another codex lane or two without breaking anything" (Ryan, Nov 24 2026 4:33 PM CT). The PC check found
 room for two more code lanes after cleanup, with 270 GB free, 12 GB RAM free with four lanes and a GPU job running, and no
 rate-limit lines in the lane logs.
@@ -376,7 +379,7 @@ The arm's slot lock (`repo.checkout.lock` beside it) and the issue lock are inhe
 tree, so they stay held until every process of that run has exited, even if the PowerShell that took them dies; the
 Codex lane lock works the same way (Artoo on PR 1250). A work217 tools refresh takes every supported arm's slot lock,
 live and dry run, creating any that do not exist yet, so a fresh arm cannot start mid-refresh (Artoo on PR 1334). Logs and results stay in each run's own `out/` folder. The old
-`remove_repo_copy_after_push` setting no longer applies. Code-only lanes C to F and the Workhorse slots omit
+`remove_repo_copy_after_push` setting no longer applies. Code-only lanes C to J and the Workhorse slots omit
 `docs/shots/`, `docs/ship_pipeline/build_sheets/`, `contrib/muse/design/`, `hulls_hi/` and `rocks_hi/` unless the opening
 fixed block's Brief or Deliver to line names a path there. A checkout on the same runner-managed sparse profile is reused;
 a profile change sets the previous checkout aside beside the slot. A left-out file that is on disk while Git marks it
@@ -406,7 +409,7 @@ Parity removes its own default temp folder when it finishes, pass or fail. After
 its own recorded scratch at every ending. It keeps the newest failed, timed-out or cancelled run's scratch for one day for
 a retry. The janitor runs from the queue watcher between 3:00 and 6:00 AM Central and at runner start when C: is under `janitor_free_gb`
 (default 150 GB), at most once an hour across all lanes for low space. The runner then checks its 60 GB floor.
-The janitor keeps the newest `repo-kept-*` copy in each of `board` and `board_b` through `board_f`. Older copies and
+The janitor keeps the newest `repo-kept-*` copy in each of `board` and `board_b` through `board_j`. Older copies and
 finished `work217/issue-<N>-<arm>/<stamp>/repo` folders must be untouched for at least three hours and pass the same
 rebuildable-file, Git history and lock checks. Workhorse `out/` folders and runner settings and hashes stay in place.
 The checkout age uses the newest working file write time and skips `.git`. Git checks use `--no-optional-locks` with the
@@ -483,7 +486,7 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 `board/pin-*` branches" (12:09 UTC). Set: Ryan, Nov 22 (R410).
 
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
-solo. Lanes C to F stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
+solo. Lanes C to J stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
 graphics memory. The launchers take and release claims themselves through tools/pc/gpu_slots.js (shared capacity from
 Downloads\voidsworn_test\gpu_slots.json, {"sharedSlots":2} by default, raised by the Board; captures weigh 1, Blender and heavy
