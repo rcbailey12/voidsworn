@@ -4874,7 +4874,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		if shrink:
 			# No camera-facing circle or baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
-		else:
+		elif src == null or src.faction != "ithar":   # R487 (Ryan, Nov 30): no grey death front ring on Glasswrights
 			var ring_px: float = read_px * 1.45
 			var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
 			var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
@@ -4885,6 +4885,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			else:
 				fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
 				SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
+		elif LAYERS.mod("flash") == null:
+			fx.rng.randf()   # R487: the dropped ring's one random draw, so the rest of a Glasswright death is unchanged
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
 		if soft:

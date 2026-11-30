@@ -60,6 +60,9 @@ func _run() -> void:
 	check(glass["prism"], "ithar: its fire has the rainbow edge")
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
 	check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: shatters into more fragments than the plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
+	# R487 (Ryan, Nov 30, issue 2438): no grey death front ring round a dying Glasswright; a Sunward death keeps its one
+	# (the flash layer drops it below camera radius 100, as here)
+	check(int(glass["rings"]) == 0 and (int(sun["rings"]) >= 1 or LAYERS.on("flash")), "ithar: no death front ring (%d), voidsworn keeps it (%d)" % [glass["rings"], sun["rings"]])
 	check(int(glass["streaks"]) > int(today["streaks"]) + 30, "ithar: glittering dust after the core (%d streaks against plain %d)" % [glass["streaks"], today["streaks"]])
 	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
 	# Eclipse
@@ -121,6 +124,7 @@ func _kill(fac: String, cold := false) -> Dictionary:
 		if (s.get_meta("cut_job", {}) as Dictionary).get("built", false): break
 	var plan: Dictionary = (s.get_meta("cut_job", {}) as Dictionary).get("plan", {})
 	var streaks0: int = _emitted(fx, "stk")
+	var rings0: int = _emitted(fx, "rng")
 	var spr0: int = _emitted(fx, "spr")
 	var rib0: int = _emitted(fx, "rib")
 	var hold_task := -1
@@ -189,6 +193,7 @@ func _kill(fac: String, cold := false) -> Dictionary:
 			if float(m.get_shader_parameter("fac_prism") if m.get_shader_parameter("fac_prism") != null else 0.0) > 0.5: res["prism"] = true
 			if nm == "fx_beat_impact": res["smoke"] += 1
 	res["streaks"] = _emitted(fx, "stk") - streaks0
+	res["rings"] = _emitted(fx, "rng") - rings0
 	res["ribbons"] = _emitted(fx, "rib") - rib0
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()

@@ -63,9 +63,23 @@ runs in GitHub's checks on the PR. Bench tooling added: `look_bench.gd --env-qua
 
 The sparks layer burns warm tints at about 0.68x brightness and keeps gold in the hot head. The core layer gives a heavy
 (non-energy) staged hit 1.7x brightness at full heat and a 1.25x larger body. The flash layer drops the four straight
-prism shafts at the Glasswright split. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top, r3 bottom); clips: `after_r3/`.
+prism shafts at the Glasswright split. R487 (Ryan, Nov 30): the grey death front ring is dropped for Glasswrights
+on today's path too (switch off), with its one random draw kept. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top, r3 bottom); clips: `after_r3/`.
 What it looks like: the shafts are gone; the heavy hit core is larger and brighter in its first 0.4 s; the Sunward sparks
 are a little warmer, though the tear still reads mostly white at 0.8 s.
+
+## Extending the layers (issue 2436 and later)
+
+- A new layer is a name in `fx_layers.gd` `LAYERS` plus a script `fx/layers/<name>.gd` of static funcs; `LAYERS.on(name)`
+  and `LAYERS.mod(name)` work at once, and `all` includes it.
+- A new call site is one gated block: `var L = LAYERS.mod("<name>")`, `if L != null: L.thing(...); return` (or skip only
+  the piece it replaces). Off must draw no extra random numbers; if the layer skips an old draw, burn the same count.
+- A layer script that caches a material or texture in a static needs `clear_static()` and a line in
+  `render/static_caches.gd` (the gpu_statics standing check fails otherwise). Shaders square with `d * d`, never
+  `pow(x, 2.0)` (shader_pow_2092).
+- Tests that assert today's exact pictures gate on `LAYERS.on(...)` and assert the layer's own picture instead
+  (hit_recipe_check, death_variety_1586_check show the pattern).
+- Bench: `look_moments_layer_split.json` rows plus `tools/clip.sh`; on the PC use `look_moments_layer_split_pc.json`.
 
 ## Next, if Ryan picks it
 
