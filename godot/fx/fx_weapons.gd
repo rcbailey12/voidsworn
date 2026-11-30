@@ -27,6 +27,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const WING := preload("res://render/squadron_wing.gd")
 const CRAFT := preload("res://render/squadron_craft.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
@@ -3069,6 +3070,10 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 			# The fire expands out of the actual impact face. Keep its recorded root on that face.
 			mi.global_position = centre
+			if not body:
+				var LY = LAYERS.mod("flash")
+				if LY != null:
+					LY.hit(fx, mi, p, n, centre, at, flash_px, 0.98 if soft else 1.35, soft, contact)
 			fx.record_spawn(src, p)
 			fx.later(at + duration + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		)

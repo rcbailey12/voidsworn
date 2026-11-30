@@ -8,6 +8,7 @@ extends RefCounted
 # the wrecks drift, tumble and cool. No worker wait blocks a death frame.
 
 const SH := preload("res://fx/fx_shaders.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
@@ -3665,7 +3666,10 @@ static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, fram
 static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
 	if not p.is_finite(): return
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
-	_pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
+	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
+	var LY = LAYERS.mod("flash")
+	if LY != null:
+		LY.blast(fx, flash_pic, p, n, px, 0.97 if soft else 3.0, soft, tint)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
 	if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
 	else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
@@ -4626,6 +4630,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 		mat.set_shader_parameter("calm_intensity", soft_power)
 		mat.set_shader_parameter("fade_soft_opacity", true)
+		var LY = LAYERS.mod("flash")
+		if LY != null:
+			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
 		# The broad, dim front keeps the break readable without covering the target with a white card.
 		var ring_px: float = read_px * 1.45
 		var ring_col := dcol(src, "light", tint)

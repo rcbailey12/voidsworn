@@ -1,0 +1,73 @@
+# Issue 2419, the FLASH layer of the layer-split effects experiment. Loaded only when VS_LAYER_SPLIT names "flash"
+# (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
+#
+# The first white light of a big death core, a cook-off (chain) blast and a heavy hit, judged up close (camera 26):
+#  1. Tight card. The baked flash card is sized in pixels at the battle camera (extent = px at 170) with the same pixel
+#     floor (min_pixels). Up close the world extent won, so the card grew into a white cloud over a third of the hull.
+#     Here the world extent is cut to CLOSE_SHARE; the pixel floor is untouched, so at the battle camera the card is
+#     the size it was, and near the ship it is a compact burst on the plating.
+#  2. Pinpoint. A white-hot point (the DEATH_CORE sprite) sits on the plate for the first tenth of a second, so the eye
+#     finds where the light comes from. Near white for every faction (the tint only edges it).
+#  3. Hull kiss. A short, tight light just off the plate puts a hot spot on the hull round the flash. Its peak stays
+#     under fx.FLASH_LIGHT, so it never counts as a flash; light() still softens it next to a refused flash and under
+#     Reduce Flashing.
+# Nothing here books a flash: the pinpoint and the kiss ride on the permit the parent flash already got, and a softened
+# or refused parent gets no pinpoint at all. Quality "low" keeps only the tight card (no extra sprite or light).
+extends RefCounted
+
+const SPR_DEATH_CORE := 24
+const CLOSE_SHARE := 0.42     # share of the battle-camera world extent the card keeps (the pixel floor keeps 170)
+const PIN_LIFE := 0.09        # seconds: inside the 0.25 s full-heat cap with room to spare
+const PIN_I := 5.0
+const PIN_WHITE := 0.82       # how far the pinpoint's tint is pulled to white
+const KISS_PEAK := 7.6        # under fx.FLASH_LIGHT (8.0)
+const KISS_LIFE := 0.16
+const KISS_LIFT := 0.06       # share of the card's world extent the kiss light sits off the plate
+const KISS_REACH := 0.55      # ... and how far it carries, as a share of that extent
+
+
+static func _white(c: Color, k: float) -> Color:
+	return Color(c.r, c.g, c.b).lerp(Color(1, 1, 1), k)
+
+
+# The shared part: tighten the card, then the pinpoint and the kiss. `extent` is the card's world extent as the caller
+# set it (before the size divisor); `n` the plate's outward normal (UP when unknown); `bright` the parent's permit.
+static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: float, divisor: float, px: float, t: float,
+		col: Color, bright: bool, vel := Vector3.ZERO) -> void:
+	if mat != null:
+		mat.set_shader_parameter("extent", extent * CLOSE_SHARE)
+	if fx.quality == "low" or not p.is_finite():
+		return
+	var drawn: float = extent * CLOSE_SHARE / maxf(divisor, 0.5)   # the card's world size up close
+	var u: float = maxf(fx.unit, 1e-4)
+	var on_plate: Vector3 = p + n * drawn * KISS_LIFT
+	if bright and not fx.reduce_flashing:
+		# the pinpoint: a quarter of the drawn card up close, its pixel floor a fifth of the card's at the battle camera
+		var s: float = drawn * 0.26 / u
+		fx._emit_spr(on_plate, t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.7, SPR_DEATH_CORE, vel,
+			0.0, 0.0, 0.0, maxf(px * 0.2, 1.0))
+	fx.light(on_plate, t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0 if bright else 3, maxf(drawn * KISS_REACH / u, 3.0))
+
+
+# fx_death._core_flash_inner, the staged core (cruiser and capital deaths, small staged deaths): the card is `flash`.
+static func death_core(fx, flash: MeshInstance3D, p: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
+	var mat := flash.material_override as ShaderMaterial
+	var extent: float = float(mat.get_shader_parameter("extent"))
+	_dress(fx, mat, p, Vector3.UP, extent, divisor, px, fx.now, col, not soft)
+
+
+# fx_death._blast_inner: a chain blast or cook-off on the plating (normal n).
+static func blast(fx, pic: MeshInstance3D, p: Vector3, n: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
+	var mat := pic.material_override as ShaderMaterial
+	var extent: float = float(mat.get_shader_parameter("extent"))
+	_dress(fx, mat, p, n, extent, divisor, px, fx.now, col, not soft)
+
+
+# fx_weapons._staged_hit, the flash picture (not the fire body): a torpedo or heavy hit. The card floated up to 1.1 k off
+# the plate (the fire body's lift); the tight card sits at a third of that, so it starts on the ship.
+static func hit(fx, mi: MeshInstance3D, p: Vector3, n: Vector3, centre: Vector3, t: float, px: float, divisor: float,
+		soft: bool, col: Color) -> void:
+	var mat := mi.material_override as ShaderMaterial
+	var extent: float = float(mat.get_shader_parameter("extent"))
+	mi.global_position = p + (centre - p) * 0.35
+	_dress(fx, mat, p, n, extent, divisor, px, t, col, not soft)
