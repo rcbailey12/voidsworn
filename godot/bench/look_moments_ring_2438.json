@@ -1,0 +1,103 @@
+{
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "170": [
+   1920,
+   1080
+  ],
+  "26": [
+   1920,
+   1080
+  ]
+ },
+ "about": "Issue 2438 (Artoo on PR 2444): the death front ring with a nearer ship in front. The bench camera sits on the +z side of the target (azimuth -90 degrees, pitch 0.98), so a cruiser parked 20 units toward it covers the lower part of the dying Sunward cruiser's ring at camera 170. Pass: the ring's lower edge has no stepped cut, and the near hull still covers the ring where it is in front. Rows: the occluded death, plus the plain Sunward and Glasswright deaths for comparison.",
+ "cameras": [
+  170
+ ],
+ "rows": [
+  {
+   "id": "ls_sunward_death_occluded",
+   "group": "layer split",
+   "label": "Sunward cruiser death behind a nearer Directorate cruiser (issue 2438: the ring edge stays clean, the near hull still hides it)",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40,
+   "near": [
+    "hegemony",
+    "Cruiser",
+    0,
+    20
+   ]
+  },
+  {
+   "id": "ls_sunward_death",
+   "group": "layer split",
+   "label": "Sunward cruiser death (big)",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  },
+  {
+   "id": "ls_glass_death",
+   "group": "layer split",
+   "label": "Glasswright cruiser death (big)",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  }
+ ]
+}

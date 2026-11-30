@@ -4876,7 +4876,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		if shrink:
 			# No camera-facing circle or baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
-		else:
+		elif src == null or src.faction != "ithar":   # R487 (Ryan, Nov 30): no grey death front ring on Glasswrights
 			var ring_px: float = read_px * 1.45
 			var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
 			var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
