@@ -8,11 +8,10 @@ work: contrib/opus/plans/backlog_path.md. **Board:** one Opus thread merges (2.1
 Read review verdicts before any merge. Pushes to claude/ branches start checks by themselves: reuse that run; start one
 by hand only if none appears in 90 s, and record why (Ryan, Nov 30).
 
-**1. Playtest exe** (Ryan 16:32 UTC "build one now"; main bb6eda9f, no 2357 or 2444; V16_37 included by its publish
-receipt). Built and package-checked; candidate build\export-candidate-2d0b42a4-*. Smoke tries 1 and 2 ran out of time on
-a busy PC while still playing (900 s job ceiling, then the bot's own 600 s --run-timeout). Try 3 (SMOKE3_PT_1130.bat,
---run-timeout 1500) promotes and captures on a pass: read shots\g2_pt_bb6eda9_1130\result.txt, look at the pictures,
-tell Ryan. On a real failure diagnose smoke3_output.txt; no fourth blind try. Sources: board/pt_1130/.
+**1. Playtest exe: LIVE** at main bb6eda9f (Ryan's go 16:32 UTC), without 2357 and 2444; V16_37 included by its
+publish receipt. Smoke try 3 passed (2 runs, 0 errors, 0 softlocks), promoted 17:59 UTC (old build kept as
+build\export-previous-pt1130), title and battle captures pass at 1080p and 4K (shots\g2_pt_bb6eda9_1130). Ryan is told.
+Smoke limits assume a quiet PC (900 s job ceiling, 600 s --run-timeout): fix under 2340. Next exe: 2357 and 2444.
 
 **2. Workflow round 2** (Ryan approved 18:13 UTC; plan board/workflow_reviews_1130/workflow_plan.html). Do now:
 - Item 2: build\tools refresh fails "access denied" since Nov 27 (last good install Nov 26 12:55 UTC). Find the lock on
