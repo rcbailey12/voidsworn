@@ -824,6 +824,8 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	if "human_handoff" in a:
+		a.human_handoff = not bot and not showcase   # issue 2463: a person's ship ends from the shared verdict, with its toast
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_hull_analysis()
 	_build_gen += 1

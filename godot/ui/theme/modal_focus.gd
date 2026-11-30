@@ -58,6 +58,12 @@ static func any_open() -> bool:
 	return not _stack.is_empty()
 
 
+# How many traps are open (a cover counts as one).
+static func open_count() -> int:
+	_prune()
+	return _stack.size()
+
+
 # The newest open overlay's panel, or null. A screen's own key handler gives way to an overlay that is not part of it:
 # if top_panel() is not null and not inside the screen, the key is the overlay's (issue 1559 item 5).
 static func top_panel() -> Control:

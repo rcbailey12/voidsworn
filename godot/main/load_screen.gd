@@ -4,6 +4,11 @@ extends CanvasLayer
 var _load_label: Label
 var _load_us
 var _load_vs := Vector2.ZERO
+# Issue 2463 (Astra on PR 2470): the cover owns the keyboard while it is up, so nothing under it (Name your flagship, a
+# slide-over, the map) reads Esc, typing or Enter. Enter and Space still reach on_confirm, the map's queued Jump (issue
+# 1448), when no overlay is open under the cover.
+var on_confirm: Callable
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
 static func pipelines() -> int:
 	var count := 0
@@ -16,7 +21,9 @@ func _ready() -> void:
 	var cover := ColorRect.new()
 	cover.color = Color(0.02, 0.025, 0.04)
 	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cover.focus_mode = Control.FOCUS_ALL
 	add_child(cover)
+	ModalFocus.attach(cover, cover)
 	var label := Label.new()
 	label.text = "Preparing the sector..."
 	_load_us = load("res://ui/ui_scale.gd")   # the one shared scale law (ui_spec.md section 4); was a fixed 24 at every size
@@ -26,6 +33,12 @@ func _ready() -> void:
 	label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	label.grow_vertical = Control.GROW_DIRECTION_BOTH
 	cover.add_child(label)
+
+func _input(e: InputEvent) -> void:
+	if not (e is InputEventKey): return
+	get_viewport().set_input_as_handled()
+	if not e.pressed or e.echo or not (e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]): return
+	if on_confirm.is_valid() and ModalFocus.open_count() == 1: on_confirm.call()
 
 # N3 (#282): follow a resize, as the other screens do, instead of freezing the scale at first layout
 func _apply_load_size() -> void:

@@ -17,6 +17,9 @@
 #      key slide-overs: Keep, Rename with typing, and Esc each act on the dialog only, the screen behind keeps its place
 #      and gets the keyboard back;
 #   G. the setup desk's Run options drawer: a click inside works; Career over it, one Esc closes Career only;
+#   H. the sector map's real "Preparing the sector" cover (main/load_screen.gd, CanvasLayer 100) over Name your flagship:
+#      Esc, typing and Enter never reach the dialog under it; when it lifts the dialog has the keyboard and works again;
+#      over the bare map page Enter and Space reach the cover's confirm (the queued Jump, issue 1448) and Esc does nothing;
 #   D also: a loss record (killmail) over the debrief detail closes on one click or one Esc, the detail stays.
 # Every overlay closing hands the keyboard to the one still open below it (modal_focus.gd _restore).
 # The battle's overlays (the load cover, the warm-up, the Esc menu over a tip card) walk on the real battle scene in
@@ -70,6 +73,21 @@ func _to_intro() -> Control:
 	check(C.modal_d is Dictionary and C.modal_d.get("kind") == "intro", "the sector I intro is up")
 	check(d.size() == 1, "exactly one Name your flagship dialog opens (%d)" % d.size())
 	return d[0] if d.size() > 0 else null
+
+# Wait until a control sits still on screen: scrolled into view and its rect unchanged for two frames (a slow CI runner
+# can still be laying out the drawer when the click would land).
+func _settled(c: Control) -> void:
+	var n: Node = c.get_parent()
+	while n != null and not (n is ScrollContainer): n = n.get_parent()
+	if n is ScrollContainer: (n as ScrollContainer).ensure_control_visible(c)
+	var last := Rect2()
+	var same := 0
+	for i in 60:
+		await process_frame
+		var r := c.get_global_rect()
+		same = same + 1 if r == last else 0
+		last = r
+		if same >= 2 and root.get_visible_rect().encloses(r): return
 
 func _click(c: Control) -> void:
 	var at: Vector2 = c.get_global_rect().get_center()
@@ -146,6 +164,7 @@ func run() -> void:
 	await _walk_career()
 	await _walk_rename_over_screens()
 	await _walk_run_options()
+	await _walk_cover()
 	await _walk_debrief()
 	await _walk_title()
 	print("OVERLAY_WALK_2463 fails=%d" % fails)
@@ -319,8 +338,55 @@ func _walk_rename_over_screens() -> void:
 		ui._open_overlay(which); await frames(6)
 		check(ui._overlay == which and _top() != null and ui.is_ancestor_of(_top()), "F: the %s slide-over is up" % which)
 		await _rename_over("F " + which, func() -> void: story.open_rename(), func() -> bool: return ui._overlay == which, func(): return _top() if _top() != null and ui.is_ancestor_of(_top()) else ui)   # a rename re-renders the page: the rebuilt slide-over
+		# Career over the slide-over (Neon round 2 on PR 2470): it takes the keyboard, one Esc closes Career only, and the
+		# slide-over has the keyboard again
+		var car = story.open_career(); await frames(6)
+		check(car != null and _top() == car and _focus_in(car), "F: Career opens over the %s slide-over with the keyboard" % which)
+		await _key(KEY_ESCAPE); await frames(4)
+		check((not is_instance_valid(car) or car.is_queued_for_deletion()) and ui._overlay == which, "F: one Esc closes Career only, the %s slide-over stays" % which)
+		await frames(3)
+		var back = _top()
+		check(back != null and ui.is_ancestor_of(back) and _focus_in(back), "F: the %s slide-over has the keyboard again" % which)
 		await _key(KEY_ESCAPE); await frames(6)
 		check(ui._overlay == "", "F: one Esc then closes the %s slide-over" % which)
+
+
+# H. the sector map's loading cover owns the keyboard (Astra on PR 2470)
+func _walk_cover() -> void:
+	var d := await _to_intro()
+	await _click(d.edit); await frames(2)
+	d.edit.select_all(); await _type("Kept"); await frames(2)
+	var before: String = story.flagship_name()
+	var confirms := [0]
+	var cover = load("res://main/load_screen.gd").new()
+	cover.on_confirm = func() -> void: confirms[0] += 1
+	root.add_child(cover); await frames(4)
+	check(not _focus_in(d), "H: the loading cover takes the keyboard off Name your flagship")
+	await _key(KEY_ESCAPE); await frames(4)
+	check(not _gone(d) and dialogs().size() == 1, "H: Esc under the cover does not close Name your flagship")
+	await _type("zz"); await frames(2)
+	check(d.edit.text == "Kept", "H: typing under the cover does not reach the name box (%s)" % d.edit.text)
+	await _key(KEY_ENTER); await _key(KEY_SPACE); await frames(4)
+	check(not _gone(d) and story.flagship_name() == before, "H: Enter under the cover does not rename (%s)" % story.flagship_name())
+	check(confirms[0] == 0, "H: with a dialog under the cover, Enter and Space queue no Jump (%d)" % confirms[0])
+	cover.queue_free(); await frames(4)
+	check(_focus_in(d), "H: when the cover lifts, Name your flagship has the keyboard again")
+	await _type("Ash"); await frames(2)
+	check(d.edit.text.ends_with("Ash"), "H: and typing reaches the name box again (%s; the box selects its name on focus)" % d.edit.text)
+	await _key(KEY_ESCAPE); await frames(4)
+	check(_gone(d) and dialogs().is_empty(), "H: one Esc then closes it")
+	# over the bare page (no overlay open): Enter and Space reach the cover's confirm, Esc does nothing under it
+	C.modal_d = null
+	C.mapScreen(); C.changed.emit(); await frames(6)
+	confirms[0] = 0
+	cover = load("res://main/load_screen.gd").new()
+	cover.on_confirm = func() -> void: confirms[0] += 1
+	root.add_child(cover); await frames(4)
+	await _key(KEY_ENTER); await _key(KEY_SPACE); await frames(2)
+	check(confirms[0] == 2, "H: over the map, Enter and Space under the cover queue the Jump (%d)" % confirms[0])
+	await _key(KEY_ESCAPE); await frames(4)
+	check(str(C.page.get("kind", "")) == "map" and C.modal_d == null and is_instance_valid(cover), "H: Esc under the cover changes nothing")
+	cover.queue_free(); await frames(4)
 
 
 # G. the Run options drawer on the setup desk, and Career over it
@@ -335,8 +401,10 @@ func _walk_run_options() -> void:
 	var tg: CheckBox = dr.find_child("MapTrialToggle", true, false)
 	if tg != null:
 		var was: bool = tg.button_pressed
+		await _settled(tg)
+		var at := tg.get_global_rect()
 		await _click(tg); await frames(4)
-		check(C.map_trial_choice != was, "G: one click inside the drawer works")
+		check(C.map_trial_choice != was, "G: one click inside the drawer works (toggle at %s, view %s)" % [at, root.get_visible_rect()])
 		tg = ui.page_box.find_child("MapTrialToggle", true, false)
 		if tg != null: await _click(tg); await frames(4)
 	var car = story.open_career(); await frames(6)
