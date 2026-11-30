@@ -1,0 +1,20 @@
+REQUEST CHANGES | PR #2439 | `58ec37535bf10081af1f48acf15ee610699151b9`
+
+## Blockers
+
+- **OBSERVED | A refused flash can leave the core bright.** `layered_effects_plan.md:20` promises “inside the flash counter”. The flash honours refusal (`godot/fx/fx_death.gd:4857`). Its companion core checks only Reduced Flashing (`godot/fx/layers/core.gd:237`). Share the booking. With volleys and deaths overlapping, check both settings on rendered frames. Allow at most three area-qualified flashes per rolling second, preserve the hero slot and end flame by 0.70 s and full heat by 0.25 s. Gas and debris can linger.
+- **OBSERVED | Step 1 can pass over budget.** `layered_effects_plan.md:28` allows “p99 frame time no worse than off by more than 1 ms”. Keep the solo, same-commit off/all pair and spike check. Require #207's 12.5 ms limit for 1080p frame median and 4K GPU time (`docs/RULEBOOK.md:529`). Time separately from the 170/26 clips. Film mode skips measurement (`godot/bench/scene_gate.gd:41`).
+- **OBSERVED | Step 3 enables unreviewed factions.** At `layered_effects_plan.md:30`, “the layers become the default” globally (`godot/fx/fx_layers.gd:64`). Review every affected faction and hit type first or enable only proved cases. Include the Chorus rupture, a smoke-free acid melt and step 7's Glasswright ring removal. At 170, check for clipping on a faction that keeps the ring. Repeat timing when later families add load.
+- **OBSERVED | The weapon list is incomplete.** `layered_effects_plan.md:32` names “las, macro, missile, torpedo, lance and gauss”. Map every live look, including flak, bioplasma and Acid Thorns (`godot/fx/fx_weapons.gd:40`). Share one impact time, contact and outcome between agents. Show a block, glance and penetration across factions. The muzzle takes the firing colour, the shield takes the defender's and the glance leaves no scar.
+- **INFERRED | Seams, insides and wrecks need one joint map.** At `ship_exteriors_plan.md:713`, stage 7 data “comes from the detail agents above”. V16_37 passed export while interior triangles outside their own wreck piece rose from 32 to 50 (`997e8fec7`, `contrib/opus/experiments/scale_split_ship/NOTES.md:51`). Share the authored joints and segment IDs before work starts. Run the wounded pilot at `ship_exteriors_plan.md:502` on the combined kit before rollout.
+
+## Suggestions
+
+- **INFERRED | Keep one agent per applicable family.** At `ship_exteriors_plan.md:696`, “emissives and windows” overlaps the fittings at line 705. Detail agents place housings, material agents light apertures. Assign the approved antennas, hatches and RCS blocks. Reuse the same edge and cavity masks for coatings, exposed metal and wear (`tools/blender/kits/shared/paint_stack.py:8`). Use the merged pilot to check dim Hullbreaker slits and the Glasswright pearl shell. A Chorus material agent should tune wet tissue and dry horn. Skip bare metal there.
+- **INFERRED | Price the work per kit.** `ship_exteriors_plan.md:718` says “PC rebakes are unchanged”. Eleven roles on six kits would take 66 runs before leads or reviews. Budget retakes and solo timing beyond the 33 planned rebakes. Trial 2418 improved guns and engine bells at 26. Only the spires and bow clearly changed at 170. Reuse the work across ordinary hulls and reserve the extra scale pass for heroes and close-ups. Trial 2419 covered three effects in six layer runs, one lead and 22 clip calls, four wasted. Its heavy-hit clip missed the wound. Reframe it before spending another scorch run (`contrib/opus/experiments/layer_split_fx/NOTES.md:19`, line 54).
+
+Read `contrib/opus/plans/ship_exteriors_plan.md` section 13, lines 680 to 726 of 726, and `contrib/opus/plans/layered_effects_plan.md`, lines 1 to 56 of 56. Both last lines read `UTC). Their notes are folded in here.`
+
+**Nits** | `layered_effects_plan.md:9` says “read clearly better”. The trial reports a smaller gain on the heavy hit than on either death.
+
+**Not checked** | Live rendering and PC frame times. This was a read-only plan review on lane F.
