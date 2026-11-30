@@ -655,7 +655,10 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
 
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from
-   `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7).
+   `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
+   export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
+   manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception
+   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391).
 2. **AO light and LODs.** Every hull's material gets a calibrated `ao_light_affect` from its faction's look.gd READ row
    (0.35 to 0.55, Glasswrights 0.2), never Godot's 0.0, and the importer generates Godot mesh LODs for far cameras
    (issues 1678, 1679). Fleet lighting (that AO light plus the sky reflection gradient) is on by default for every ship

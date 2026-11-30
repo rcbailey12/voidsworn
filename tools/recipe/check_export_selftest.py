@@ -43,10 +43,15 @@
 #   maps_oversized  (a painted export, strike craft too)   the report asks for half    must FAIL (maps over the target)
 #                   the smallest side its maps were written at
 #   maps_unreadable (a painted export, Artoo on PR 1724)   one map's header zeroed     must FAIL (size could not be read)
+#   lossy_renamed   (a painted export, issue 2391) the hull normal map's bytes made   must FAIL (stored JPEG, read from its bytes)
+#                   a JPEG under its .png name
+#   lossy_embedded  the same normal moved into the glb as an embedded JPEG          must FAIL (embedded in the glb)
+#   lossy_source    (src=JOB given) a stage 5 source ORM map turned JPEG            must FAIL (a stage 5 source map)
+#                   O1_37, the kept exception (lossless_maps.json), must PASS all three, reported as kept
 # A case whose points the export does not carry is skipped and named (issue 1413: an objective has no guns, and the Relay beacon
 # has no engines, braking or boarding points and no breach anchors). The 'pass' case still proves the check accepts that export,
 # so a point the game requires and the export lacks fails there, not here.
-# usage: python check_export_selftest.py SHIP_JSON EXPORT_DIR [unbaked=1]      (exit code 1 when any case does not behave)
+# usage: python check_export_selftest.py SHIP_JSON EXPORT_DIR [unbaked=1] [src=JOB_DIR]      (exit code 1 when any case does not behave)
 import copy, os, sys, json, struct, shutil, subprocess, re
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import check_export as CE, gamedata
@@ -351,6 +356,36 @@ if 'unbaked=1' not in sys.argv[3:] and os.path.exists(os.path.join(src, code + '
     CASES += (('maps_undersized', None, 1, 'maps under the'), ('maps_oversized', None, 1, 'maps over the'),
               ('maps_unreadable', None, 1, 'size could not be read'))
     POST['maps_undersized'] = maps_undersized; POST['maps_oversized'] = maps_oversized; POST['maps_unreadable'] = maps_unreadable
+# issue 2391: the lossless gate reads the maps' real bytes and roles. A JPEG under a normal map's .png name, a JPEG normal
+# embedded in the glb, and (with src=JOB) a stage 5 source ORM map turned JPEG must each fail; O1_37 is the kept exception
+import lossless_maps as LOSSLESS
+ARGS = {}      # cases that run the check with other arguments (the stage 5 source copy)
+def _normal_uri(g):
+    roles = LOSSLESS.image_roles(g)
+    return next((g['images'][i]['uri'] for i in sorted(roles) if 'normal' in roles[i] and g['images'][i].get('uri')), None)
+def lossy_renamed(d):
+    u = _normal_uri(CE.read_glb(os.path.join(d, code + '.glb'))[0]); open(os.path.join(d, u), 'wb').write(LOSSLESS._jpg()[0])
+def lossy_embedded(d):
+    p = os.path.join(d, code + '.glb'); g, blob = CE.read_glb(p); u = _normal_uri(g); jpg = LOSSLESS._jpg()[0]
+    i = next(k for k, im in enumerate(g['images']) if im.get('uri') == u)
+    blob = blob + b'\0' * (-len(blob) % 4); g.setdefault('bufferViews', []).append(dict(buffer=0, byteOffset=len(blob), byteLength=len(jpg)))
+    g['images'][i] = dict(bufferView=len(g['bufferViews']) - 1, mimeType='image/png', name=g['images'][i].get('name', u))
+    blob += jpg + b'\0' * (-len(jpg) % 4); g['buffers'][0]['byteLength'] = len(blob); write_glb(p, g, blob)
+def lossy_source(d):
+    job = dict(x.split('=', 1) for x in sys.argv[3:] if '=' in x).get('src'); sd = os.path.join(d, '_stage5'); os.makedirs(sd, exist_ok=True)
+    maps = LOSSLESS.source_maps(job, ship.get('cell') or ship['ship'])
+    for f in maps: shutil.copyfile(f, os.path.join(sd, os.path.basename(f)))
+    orm = next(f for f in maps if '_orm.' in f); open(os.path.join(sd, os.path.basename(orm)), 'wb').write(LOSSLESS._jpg()[0])
+    ARGS['lossy_source'] = [a for a in sys.argv[3:] if not a.startswith('src=')] + ['src=' + sd]
+if 'unbaked=1' not in sys.argv[3:] and _normal_uri(_g0):
+    _kept = code in LOSSLESS.kept_lossy()
+    CASES += (('lossy_renamed', None, 0 if _kept else 1, '' if _kept else 'is stored JPEG'),
+              ('lossy_embedded', None, 0 if _kept else 1, '' if _kept else 'embedded in the glb'))
+    POST['lossy_renamed'] = lossy_renamed; POST['lossy_embedded'] = lossy_embedded
+    _src = dict(x.split('=', 1) for x in sys.argv[3:] if '=' in x).get('src')
+    if any('_orm.' in f for f in LOSSLESS.source_maps(_src, ship.get('cell') or ship['ship'])):
+        CASES += (('lossy_source', None, 0 if _kept else 1, '' if _kept else 'stage 5 source map'),); POST['lossy_source'] = lossy_source
+    else: print('skip lossy_source: no src= stage 5 job folder with an ORM source map was given')
 if SKIPPED: print('skip', ', '.join(SKIPPED) + ': the export carries none of their points (the pass case proves the check accepts that)')
 bad = 0; base = os.path.join(src, '_selftest')
 for name, fn, want, why_must in CASES:
@@ -369,7 +404,7 @@ for name, fn, want, why_must in CASES:
             if ex.get('kind') and str(n.get('name', '')).startswith('hp_'): c[ex['kind']] = c.get(ex['kind'], 0) + 1
         m = json.load(open(mp)); m['hardpoints'] = c; m['breaches'] = c.get('breach', 0)
         json.dump(m, open(mp, 'w'), indent=1)
-    r = subprocess.run([sys.executable, os.path.join(HERE, 'check_export.py'), shipj, d] + sys.argv[3:], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, 'check_export.py'), shipj, d] + ARGS.get(name, sys.argv[3:]), capture_output=True, text=True)
     probs = [l[17:] for l in r.stdout.splitlines() if 'PROBLEM' in l]; why = [l for l in probs if why_must and why_must in l][:1]
     ok = (r.returncode == want) and (not want or bool(why)); bad += not ok
     print(('ok  ' if ok else 'WRONG'), f'{name}: the check ' + ('passed' if r.returncode == 0 else 'failed') + (' as it must' if ok else
