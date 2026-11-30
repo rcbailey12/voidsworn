@@ -252,6 +252,18 @@ func _impact_tiers() -> void:
 						glints += 1
 				if int(sprites.pending[j + 18]) == 13:
 					contrast = Vector3(sprites.pending[j + 12], sprites.pending[j + 13], sprites.pending[j + 14]).is_equal_approx(Vector3(sh.r, sh.g, sh.b))
+			if LAYERS.on("shield"):
+				# issue 2436: the shield layer draws the contact as a baked arc (lw_shield_arc_*) in place of the kind 13
+				# flare, tinted with the same near-white contact colour; play the clock until it shows and read its tint
+				for _s in 60:
+					var arc: MeshInstance3D = null
+					for pic in fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false):
+						arc = pic
+					if arc != null:
+						var tint: Vector3 = (arc.material_override as ShaderMaterial).get_shader_parameter("weapon_tint")
+						contrast = tint.is_equal_approx(Vector3(sh.r, sh.g, sh.b))
+						break
+					fx.step(0.05)
 			var mat: ShaderMaterial = target._shield_mat
 			var rim: Vector3 = mat.get_shader_parameter("col")
 			_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
