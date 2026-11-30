@@ -8,12 +8,12 @@ const path = require('node:path');
 const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
 assert.doesNotMatch(script, /\/(?:mir|purge|mov|move)\b/i, 'robocopy must keep destination files');
-assert.doesNotMatch(script, /\bStop-Process\b|\[(?:IO\.)?(?:File|Directory)\]::Delete\b/i, 'refresh leaves processes alone');
-// Issue 1194: the only deletes are the two rotations, each behind its keep rules.
+assert.doesNotMatch(script, /\bStop-Process\b|\[IO\.File\]::Delete\b/i, 'refresh leaves processes alone');
+// Issue 1194 rotations stay guarded. Issue 2340 adds only the exact failed stage and an empty backup.
 const removes = [...script.matchAll(/Remove-Item\b[^\n]*/g)];
-assert.equal(removes.length, 2, 'exactly two Remove-Item lines (old backups, old tools_live versions)');
 const fnOf = index => (script.slice(0, index).match(/^function ([\w-]+)/gm) || []).pop();
-assert.deepEqual(removes.map(m => fnOf(m.index)).sort(), ['function Remove-OldBackups', 'function Remove-OldLiveVersions']);
+assert.deepEqual(removes.map(m => fnOf(m.index)).sort(), ['function Remove-FailedLaneSwap', 'function Remove-OldBackups', 'function Remove-OldLiveVersions']);
+assert.deepEqual([...script.matchAll(/\[IO\.Directory\]::Delete\([^\n]*\)/g)].map(m => m[0]), ['[IO.Directory]::Delete($Backup)']);
 const backups = script.slice(script.indexOf('function Remove-OldBackups'), script.indexOf('function Copy-Tools'));
 assert.match(backups, /if \(\$all\.Count -le \$keepBackups\) \{ return \}/, 'keep the newest backups');
 assert.match(backups, /Test-KeptElsewhere[\s\S]*?if \(\$unique\) \{[\s\S]*?continue[\s\S]*?Remove-Item/, 'an old backup with a unique file is kept');
@@ -54,13 +54,15 @@ assert.match(script, /yyyyMMdd_HHmmss/);
 
 const steps = [
   /^  Assert-IdleLane$/m,
-  /^  Copy-Tools \$liveTools \$staged /m,
-  /^  Copy-Tools \$snapshot \$staged /m,
-  /^  Assert-IdleLane$/m,
-  /^  \[IO\.Directory\]::Move\(\$liveTools, \$original\)$/m,
-  /^    \[IO\.Directory\]::Move\(\$staged, \$liveTools\)$/m,
-  /^    Write-Step "installed origin\/main \$commit"$/m,
-  /^      \[IO\.Directory\]::Move\(\$original, \$liveTools\)$/m,
+  /^    try \{ \$holders = @\(Get-LaneToolsHolders \$liveTools\) \}$/m,
+  /^    Copy-Tools \$liveTools \$staged /m,
+  /^    Copy-Tools \$snapshot \$staged /m,
+  /^    Assert-IdleLane$/m,
+  /^    Move-LaneTools \$liveTools \$original$/m,
+  /^      Move-LaneTools \$staged \$liveTools$/m,
+  /^      Write-Step "installed origin\/main \$commit"$/m,
+  /^      Write-ToolsVersion \$commit$/m,
+  /^        Move-LaneTools \$original \$liveTools$/m,
 ];
 let remaining = script;
 for (const step of steps) {
@@ -148,7 +150,8 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
       }
     } finally {
       fs.writeFileSync(release, 'go');
-      if (refresh) refresh.kill();
+      // The fixture exits on its own after releasing the locks. Windows can return EPERM if killed as it exits.
+      if (refresh && !until(() => readText(done) === 'released', 5000)) refresh.kill();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
@@ -161,7 +164,7 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
   assert.match(fnText, /if \(\$seat -notlike 'board\*' -and \$seat -ne 'work217'\) \{ return \}/, 'only runner lanes get runner hashes');
   assert.match(fnText, /runner_common\.ps1'\) hashwrite \$runnerDir \$hashFile/, 'hashwrite owns the file list');
   assert.match(fnText, /Join-Path \$root "\$Build\\runner_hashes\.txt"/, 'one hash file per lane folder');
-  assert.match(script, /Write-Step "tools already match origin\/main \$commit"\n\s+Write-RunnerHashes\n\s+exit 0/, 'matching tools still get fresh hashes');
+  assert.match(script, /Write-Step "tools already match origin\/main \$commit"\n\s+Write-ToolsVersion \$commit\n\s+Write-RunnerHashes\n\s+exit 0/, 'matching tools still get a version stamp and fresh hashes');
   const install = script.indexOf('    Write-Step "installed origin/main $commit"');
   const after = script.indexOf('  Write-RunnerHashes\n  if ($NoRotate)');
   assert.ok(install > 0 && after > install, 'hashes are written after the install');
@@ -242,4 +245,200 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
   }
 }
 
-console.log('PASS: lane tools refresh keeps old tools, refuses busy lanes, rotates old copies safely and installs tools_live');
+// Refs #2340. Run the real refresh flow in a private profile. Stub the process table, remote fetch, robocopy and
+// filesystem move faults, so PowerShell in CI can exercise the same refusal and recovery without the game or network.
+{
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+  if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
+    if (process.env.CI) throw new Error(`${shell} is required in CI for the refresh swap fixture`);
+    console.log(`SKIP swap fixture: no ${shell} here (CI runs it)`);
+  } else {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lane swap-'));
+    const fixture = path.join(dir, 'refresh.ps1');
+    const commit = 'a'.repeat(40), nextCommit = 'b'.repeat(40), tree = 'c'.repeat(40);
+    const stubs = `
+function Get-CimInstance {
+  [CmdletBinding()] param([string]$ClassName)
+  if ($ClassName -ne 'Win32_Process') { throw 'unexpected process query' }
+  if ($env:FIX_CASE -eq 'no-table') { throw 'fixture: process table unavailable' }
+  $script:lookups++
+  [pscustomobject]@{ ProcessId=900; Name='sibling.exe'; CommandLine="cmd /c $liveTools-old/pc/test.bat"; ExecutablePath="$liveTools-old/app.exe" }
+  if ($env:FIX_CASE -eq 'busy' -or ($env:FIX_CASE -in @('backup', 'activate') -and $script:lookups -gt 1)) {
+    $start = [DateTime]::Parse('2026-11-30T18:13:00Z').ToUniversalTime()
+    [pscustomobject]@{ ProcessId=901; Name='cmd.exe'; CreationDate=$start; CommandLine=('cmd /c "' + $liveTools.ToUpperInvariant() + '/pc/watcher.bat"'); ExecutablePath='cmd.exe' }
+    [pscustomobject]@{ ProcessId=902; Name='runner.exe'; CreationDate=$start; CommandLine='runner.exe'; ExecutablePath="$liveTools/pc/runner.exe" }
+  }
+}
+function Invoke-SourceGit([string]$Step, [string[]]$Arguments) {
+  switch ($Step) {
+    'fetch origin/main' { return }
+    'resolve origin/main' { return $env:FIX_COMMIT }
+    'resolve tools tree' { return $env:FIX_TREE }
+    default { throw "unexpected git step: $Step" }
+  }
+}
+function Copy-Tools([string]$From, [string]$To, [string]$Step) {
+  foreach ($file in Get-ToolFiles $From) {
+    $target = Join-Path $To $file.FullName.Substring($From.Length + 1)
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+    [IO.File]::Copy($file.FullName, $target, $true)
+  }
+}
+function Move-LaneTools([string]$From, [string]$To) {
+  if ($env:FIX_CASE -eq 'backup' -and $From -eq $liveTools) { throw 'fixture: backup move denied' }
+  if ($env:FIX_CASE -in @('activate', 'restore') -and $From -eq $staged) { throw 'fixture: activation move denied' }
+  if ($env:FIX_CASE -eq 'restore' -and $From -eq $original) { throw 'fixture: restore move denied' }
+  [IO.Directory]::Move($From, $To)
+}
+`;
+    const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); };
+    const read = file => fs.readFileSync(file, 'utf8');
+    const run = (scenario, profile, sha = commit) => spawnSync(shell,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fixture, '-Build', 'build', '-NoRotate'],
+      { encoding: 'utf8', timeout: 60000, env: { ...process.env, USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: sha, FIX_TREE: tree } });
+    try {
+      assert.match(script, /^\$lock = \$null$/m, 'fixture overrides functions before the refresh body');
+      write(fixture, script.replace(/^\$lock = \$null$/m, () => stubs + '\n$lock = $null'));
+      for (const scenario of ['busy', 'no-table', 'backup', 'activate', 'restore', 'install']) {
+        const profile = path.join(dir, scenario);
+        const root = path.join(profile, 'Downloads', 'voidsworn_test');
+        const source = path.join(root, 'lane_tools_source');
+        const backups = path.join(root, 'runner_backups');
+        const tool = path.join('pc', 'tmo.bat');
+        const active = path.join(root, 'build', 'tools', tool);
+        const stamp = path.join(root, 'build', 'tools_version.txt');
+        const oldStage = path.join(source, 'build-stage-older', 'keep.txt');
+        const oldBackup = path.join(backups, 'build_20000101_000000', 'keep.txt');
+        write(active, 'old tool');
+        const preflightFailure = ['busy', 'no-table'].includes(scenario);
+        if (!preflightFailure) {
+          write(path.join(source, 'main.git', 'sentinel'), 'no fetch needed');
+          write(path.join(source, tree + '-crlf2', tool), 'new tool');
+          write(oldStage, 'old stage');
+          write(oldBackup, 'old backup');
+        }
+        if (scenario !== 'install') write(stamp, 'previous version\r\n');
+        const result = run(scenario, profile);
+        const output = result.stdout + result.stderr;
+        assert.equal(result.status, scenario === 'install' ? 0 : 1, output);
+        assert.doesNotMatch(output, /sibling\.exe/, output);
+        if (['busy', 'backup', 'activate'].includes(scenario)) {
+          assert.match(output, /FAILED: .+pid=901 name=cmd\.exe start=2026-11-30T18:13:00.+command=cmd \/c ".+watcher\.bat".+pid=902 name=runner\.exe start=2026-11-30T18:13:00.+command=runner\.exe/, output);
+        }
+        if (preflightFailure) {
+          assert.match(output, scenario === 'busy' ? /FAILED: tools folder is in use/ :
+            /FAILED: cannot check process paths under .+process table unavailable/, output);
+          assert.ok(!fs.existsSync(source) && !fs.existsSync(backups), 'failed preflight leaves no source or backup folder');
+          assert.equal(read(active), 'old tool');
+          assert.equal(read(stamp), 'previous version\r\n');
+          continue;
+        }
+        assert.equal(read(oldStage), 'old stage');
+        assert.equal(read(oldBackup), 'old backup');
+        assert.deepEqual(fs.readdirSync(source).filter(n => n.startsWith('build-stage-')), ['build-stage-older']);
+        const newBackups = fs.readdirSync(backups).filter(n => n !== 'build_20000101_000000');
+        if (scenario === 'install') {
+          assert.match(output, /installed origin\/main/, output);
+          assert.equal(read(active), 'new tool');
+          assert.equal(newBackups.length, 1);
+          assert.equal(read(path.join(backups, newBackups[0], 'tools', tool)), 'old tool');
+          assert.equal(read(stamp), commit + '\r\n');
+          const match = run('match', profile, nextCommit);
+          assert.equal(match.status, 0, match.stdout + match.stderr);
+          assert.match(match.stdout, /tools already match origin\/main/);
+          assert.equal(read(stamp), nextCommit + '\r\n');
+          assert.deepEqual(fs.readdirSync(backups).sort(), ['build_20000101_000000', ...newBackups].sort());
+        } else if (scenario === 'restore') {
+          assert.match(output, /restore failed, old tools kept at .+tools folder holders: none found/, output);
+          assert.equal(newBackups.length, 1, 'a backup that still holds the old tools is not empty');
+          assert.equal(read(path.join(backups, newBackups[0], 'tools', tool)), 'old tool');
+          assert.ok(!fs.existsSync(active));
+        } else {
+          assert.match(output, /move denied \(tools folder holders:/, output);
+          assert.deepEqual(newBackups, [], 'the empty backup made this run is removed');
+          assert.equal(read(active), 'old tool', 'failure leaves the original live tools in place');
+        }
+        if (scenario !== 'install') assert.equal(read(stamp), 'previous version\r\n');
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+}
+
+// Refs #2340. The batch contract runs everywhere. On Windows run the actual watchers in a private PC root.
+{
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const bats = ['watcher.bat', 'watcher_b.bat'];
+  const watcher = name => fs.readFileSync(path.join(__dirname, name), 'utf8').replace(/\r\n/g, '\n');
+  for (const name of bats) {
+    const source = watcher(name);
+    assert.ok(source.indexOf('exit /b 1\n:root_watcher') < source.indexOf('watcher.lock'));
+    assert.match(source, /if \/i "%~dp0"=="%WATCH_ROOT%\\" goto root_watcher\necho Start the PC root copy at [^\n]+\nexit \/b 1\n:root_watcher\ncd \/d/);
+  }
+  const main = watcher(bats[0]);
+  assert.match(main, /move \/y "queue\\%J%" "queue\\running\\%J%"[^\n]+\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?pushd build/);
+  if (process.platform === 'win32') {
+    const cmd = process.env.ComSpec || 'cmd.exe';
+    if (spawnSync(cmd, ['/d', '/c', 'exit 0']).error) {
+      if (process.env.CI) throw new Error('cmd.exe is required in Windows CI for the watcher fixture');
+      console.log('SKIP watcher fixture: cannot start cmd.exe here');
+    } else {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher selftest-'));
+      const put = (file, data) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, data.replace(/\r?\n/g, '\r\n'));
+      };
+      const launch = (profile, root, file) => spawnSync(cmd, ['/d', '/c', 'call', file], {
+        cwd: root, encoding: 'utf8', timeout: 30000, windowsHide: true,
+        env: { ...process.env, USERPROFILE: profile, PATH: root + ';' + process.env.PATH, TOOLS_COMMIT: 'inherited', TLV: 'inherited' },
+      });
+      try {
+        const profile = path.join(dir, 'profile');
+        const root = path.join(profile, 'Downloads', 'voidsworn_test');
+        for (const location of ['build/tools/pc', 'build_j/tools/deep/pc', 'tools_live/aaaa/pc']) {
+          for (const name of bats) {
+            const candidate = path.join(root, location, name);
+            put(candidate, watcher(name));
+            const result = launch(profile, root, candidate);
+            assert.equal(result.status, 1, result.stdout + result.stderr);
+            assert.equal(result.stdout.trim(), 'Start the PC root copy at "' + path.join(root, name) + '".');
+            for (const queue of ['queue', 'queue_b']) assert.ok(!fs.existsSync(path.join(root, location, queue)));
+          }
+        }
+        for (const hasVersions of [true, false]) {
+          const profile = path.join(dir, String(hasVersions));
+          const root = path.join(profile, 'Downloads', 'voidsworn_test');
+          const commit = 'c'.repeat(40), prior = 'a'.repeat(12), current = 'b'.repeat(12);
+          // The real watcher runs until closed. In the fixture only, make its idle wait exit the loop.
+          assert.match(main, /^timeout \/t 5 \/nobreak >nul$/m);
+          put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0'));
+          put(path.join(root, 'queue', 'proof.bat'), '@echo off\necho fixture job output\nexit /b 0\n');
+          fs.mkdirSync(path.join(root, 'build'));
+          if (hasVersions) {
+            put(path.join(root, 'tools_live', 'current.txt'), prior + '\n');
+            put(path.join(root, 'tools_live', prior, 'pc', 'lane_tools_refresh.ps1'),
+              "param([string]$Build)\nif ($Build -ne 'tools_live') { throw 'stale refresh used for build' }\n" +
+              "Set-Content -LiteralPath 'tools_live/current.txt' -Value '" + current + "'\n");
+            put(path.join(root, 'tools_live', current, 'pc', 'lane_tools_refresh.ps1'),
+              "param([string]$Build)\nif ($Build -ne 'build') { throw 'unexpected build target' }\n" +
+              "Set-Content -LiteralPath 'build/tools_version.txt' -Value '" + commit + "'\n");
+          }
+          const result = launch(profile, root, 'watcher.bat');
+          assert.equal(result.status, 0, result.stdout + result.stderr + (result.error || ''));
+          assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the root watcher ran the job');
+          const log = fs.readFileSync(path.join(root, 'queue', 'logs', 'proof.bat.log'), 'utf8').trim().split(/\r?\n/);
+          assert.equal(log.length, 3, log.join('\n'));
+          assert.ok(log[0].endsWith('started, build tools=' + (hasVersions ? commit : 'unknown') +
+            ' tools_live=' + (hasVersions ? current : 'unknown')), log[0]);
+          assert.equal(log[1], 'fixture job output');
+          assert.ok(log[2].endsWith('finished, exit 0'), log[2]);
+        }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
+}
+
+console.log('PASS: lane tools refresh keeps old tools, refuses busy lanes, cleans failed swaps, stamps build and installs tools_live');
+console.log('PASS: watcher contract rejects non-root copies and logs both tool versions before the job');

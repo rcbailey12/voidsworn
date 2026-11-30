@@ -5,6 +5,11 @@ REM Old way still works: drop run.request (runs build\job.bat through run_smoke.
 REM Queue: drop any NAME.bat into queue\ ; jobs run one at a time, oldest first, from build\ ;
 REM output goes to queue\logs\NAME.log with its exit code, and the job file moves to queue\done\ when it exits 0 or to
 REM queue\failed\ when it exits with any other code (issue 1194).
+set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
+if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
+echo Start the PC root copy at "%WATCH_ROOT%\watcher.bat".
+exit /b 1
+:root_watcher
 cd /d "%~dp0"
 title VS job queue
 if not exist queue mkdir queue
@@ -49,6 +54,10 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
+rem The version may have changed. Use the newly installed refresh script for build.
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
 cd /d "%~dp0"
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
@@ -56,7 +65,15 @@ rem Keep an older interrupted job, and never run a file this watcher did not cla
 if exist "queue\running\%J%" goto idle
 move /y "queue\%J%" "queue\running\%J%" >nul 2>&1 || goto idle
 echo [%date% %time%] queue: %J% started
-echo [%date% %time%] started >> "queue\logs\%J%.log"
+set "TOOLS_COMMIT="
+set "TLV="
+if exist "build\tools_version.txt" set /p TOOLS_COMMIT=<"build\tools_version.txt"
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
+if not defined TLV set "TLV=unknown"
+setlocal EnableDelayedExpansion
+>> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
+endlocal
 set "JX=1"
 pushd build || goto file_result
 "%ComSpec%" /d /c call "%~dp0queue\running\%J%" >> "%~dp0queue\logs\%J%.log" 2>&1

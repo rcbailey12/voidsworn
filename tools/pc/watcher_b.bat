@@ -4,6 +4,11 @@ REM Voidsworn lane B watcher: CPU-only jobs (downloads, parity, bot runs, sims).
 REM Queue: drop any NAME.bat into queue_b\ ; jobs run one at a time, oldest first, from build_b\ ;
 REM output goes to queue_b\logs\NAME.log with its exit code, and the job file moves to queue_b\done\ when it exits 0 or
 REM to queue_b\failed\ when it exits with any other code (issue 1194).
+set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
+if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
+echo Start the PC root copy at "%WATCH_ROOT%\watcher_b.bat".
+exit /b 1
+:root_watcher
 cd /d "%~dp0"
 title VS job queue B
 if not exist queue_b mkdir queue_b
