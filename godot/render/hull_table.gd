@@ -35,10 +35,11 @@ const HI_FILES := {"V1b_r_23": ["V1b_r_23.glb"], "H4_11": ["H4_11.glb"], "C19_51
 # the campaign podium, the bench and the checks. No other copy of the law may exist (R490).
 const SHIP_K := 1.6
 # Issue 2499 (Ryan, Nov 30 playtest: "the squadrons look a bit too large now, especially if we're shrinking other ships"):
-# one craft draws a quarter of a frigate's length (was 37 percent), and a battle wing's craft patrol within WING_REACH_K of
+# one craft draws under a quarter of a frigate's length (2.27, was 3.79), so a three-craft wing's formation spans under
+# 0.9 of a frigate (size_law_check), and a battle wing's craft patrol within WING_REACH_K of
 # a frigate's drawn length from their hex centre (was half a hex, 8.66), so the wing's three craft fly in about a
 # frigate's length instead of filling the hex. 0.6 is the tightest that keeps the patrol pockets apart (formation_check).
-const SQUADRON_K := 1.0
+const SQUADRON_K := 0.9
 const WING_REACH_K := 0.6
 const HEX_ACROSS := 17.3205   # HEX_S * sqrt(3): one hex, flat side to flat side, the distance between neighbours
 # [class length, drawn length]: straight lines between the points; SHIP_K up to the knee, the last slope past the end

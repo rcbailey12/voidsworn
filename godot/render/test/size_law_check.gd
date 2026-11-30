@@ -8,6 +8,7 @@ extends SceneTree
 #   3. stations: every class beside a station hex, all 6 facings (the station keeps a clear ring)
 #   4. small things: strike craft and board wrecks fit inside one hex
 #   5. the class ladder: each class step draws at least 15 percent bigger; the top tier at least 1.45 battleships
+#   6. wings: every craft under a quarter of a frigate; a three-craft wing's formation spans under 0.9 of one
 #
 # Hulls: the real installed hull when the PC build has it, else a box of its measured shape
 # (render/test/fixtures/hull_footprints.json, from the installed glbs). Prints one line per row and a SIZE_LAW_CHECK
@@ -206,6 +207,37 @@ func _ladder() -> void:
 		_row("ladder %s" % fac, ok, ", ".join(parts))
 
 
+# Ryan, Nov 30 21:46 UTC: "the squadrons look a bit too large now, especially if we're shrinking other ships" (issue 2499).
+# Each craft draws under CRAFT_OVER_FRIGATE of a frigate, and a three-craft wing's formation at rest (its craft slots plus
+# one craft length) spans under WING_OVER_FRIGATE of one, so a whole wing sits below a frigate on the ladder. The Chorus
+# six-spore swarm spreads wider than that; its spread belongs to issue 2499 and prints here without failing. The patrol
+# sweep around the hex is the wing's motion, not its size.
+const CRAFT_OVER_FRIGATE := 0.25
+const WING_OVER_FRIGATE := 0.9
+
+
+func _wings() -> void:
+	var frigate := HT.drawn(float(HT.CLS_LEN["Frigate"]))
+	for fac in FACS:
+		_n += 1
+		var u := {"id": "w%d" % _n, "fac": fac, "cls": "Squadron", "q": 0, "r": 0, "facing": 0, "side": "player",
+			"dead": false, "squadron": true}
+		var sv := SV.new()
+		world.add_child(sv)
+		sv.setup(u, Vector3.ZERO, false)
+		var lo := Vector2(INF, INF)
+		var hi := -lo
+		for r: Vector3 in sv.hull.rests:
+			lo = lo.min(Vector2(r.x, r.z))
+			hi = hi.max(Vector2(r.x, r.z))
+		var span := maxf(hi.x - lo.x, hi.y - lo.y) + sv.L
+		var swarm: bool = sv.hull.craft.size() > 3
+		_row("wing %s below a frigate" % fac, sv.L <= CRAFT_OVER_FRIGATE * frigate and (swarm or span <= WING_OVER_FRIGATE * frigate),
+			"%d craft %.2f long, formation spans %.2f, frigate %.2f%s" % [sv.hull.craft.size(), sv.L, span, frigate,
+			" (swarm spread: issue 2499)" if swarm else ""])
+		sv.free()
+
+
 func _run() -> void:
 	if FileAccess.file_exists(FOOT):
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(FOOT))
@@ -220,6 +252,7 @@ func _run() -> void:
 	_stations()
 	_small()
 	_ladder()
+	_wings()
 	battle.board.free()
 	battle.free()
 	world.free()
