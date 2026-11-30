@@ -2,19 +2,20 @@
 # (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
 #
 # The first light of every shot, judged up close (camera 26) at the firing gun:
-#  - Shell (macro, and the junk and scatter guns that share the heavy blast): today's booked core and baked gas jet, plus
-#    a stretched flame tongue down the barrel line, two short muzzle-brake petals to the sides, a thin pressure ring
+#  - Shell (macro, and the junk and scatter guns that share the heavy blast): today's booked core and a smaller, lower
+#    baked gas jet, plus a two-stage flame tongue down the barrel line (white root, orange tip), a thin pressure ring
 #    across the bore and a barrel mouth that glows and cools. The four straight metal sparks are gone; a few slow
 #    embers drift off the mouth instead (Ryan, Nov 29: no random straight-line sparks).
 #  - Gauss (Eclipse rail): the capacitor coils step breech to muzzle in the shot's own colour (today's flash was a fixed
-#    cyan-white), a capacitor dump glow peaks on the fire beat, then a violet-white flash, a forward aperture, two
-#    shock rings (a wide slow one and a tight fast one) and a short ionised afterglow. No flame, no smoke.
+#    cyan-white), a capacitor dump glow peaks on the fire beat, then a violet-white flash and gas ring, a short
+#    ionised afterglow and the rails cooling. No flame, no smoke.
 #  - Beams (lance, ion, pulsar, doom, and the needle and null lance charge): today's converging charge rings and gather
-#    glow, plus motes drawn in to the focus. On the fire beat a tight white-hot emitter flash, a stationary recoil ring
-#    and a flickering emitter core that holds for the whole beam, so the beam is rooted on the ship; it cools when the
+#    glow, plus motes drawn in to the focus. On the fire beat a tight white-hot pop (today's baked flash card read as a
+#    grey-white cloud up close), a stationary recoil ring and a flickering emitter core that holds for the whole beam, so the beam is rooted on the ship; it cools when the
 #    beam ends.
 #  - Ordnance (torpedo, rockets, star torpedo): the hatch puffs cold gas without the straight sparks and gets a soft
-#    light spill; ignition kicks a hot directional tongue out of the nozzle with a small ring, and the backblast gas
+#    light spill; ignition (sized by the launcher, not the half-size drawn round) pops a white-hearted core on the
+#    nozzle and kicks a hot directional tongue out of it with a small ring, and the backblast gas
 #    follows the faction (low for Sunward, sooty for Ashfall, none for Glasswrights, Eclipse and Chorus).
 # Nothing here books an extra flash: the only bright cores are the ones today already has. Quality "low" drops every
 # extra; Reduce Flashing halves the extras' light.
@@ -132,9 +133,6 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 	fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
 	if fx.quality == "low":
 		return
-	# the forward aperture: a crisp energy ring that opens down the bore
-	fx.spr(from + dir * 0.6 * ka * u, tf, 0.12, hot, 3.0 * c, 1.0 * ka, 1.4 * ka, SPR_SHEATH_ENERGY,
-		dir * 10.0 * ka * u, 6.0, 0.0, 0.0, 16.0)
 	# the ionised afterglow at the mouth, and the coils cooling along the rails (no flame, no smoke)
 	fx.spr(from + dir * 0.3 * ka * u, tf + 0.04, 0.35, col, 1.2 * c, 0.5 * ka, 0.7 * ka, SPR_SOFT)
 	for s in 2:
@@ -188,12 +186,11 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 	var hot := col.lerp(Color.WHITE, 0.35)
 	var c := _calm(fx)
 	# the emitter pop. Today's baked flash card (a 4.5 burst) read as a grey-white cloud round the emitter at camera 26;
-	# here a tight bright pop and an aperture ring that opens down the beam, both under the flash line as today's was
+	# here a tight bright pop, under the flash line as today's was (r2 also tried an aperture ring: it read as a flat
+	# graphic circle, so it is gone)
 	fx.spr(from + dir * 0.2 * ka * u, tf, 0.18, hot, 3.4 * c, 1.0 * ka, 2.0 * ka, SPR_SOFT, Vector3.ZERO, 0.0, 0.0, 0.0, 16.0)
 	if fx.quality == "low":
 		return
-	fx.spr(from + dir * 0.5 * ka * u, tf, 0.16, hot, 3.2 * c, 1.0 * ka, 1.6 * ka, SPR_SHEATH_ENERGY,
-		dir * 6.0 * ka * u, 6.0, 0.0, 0.0, 18.0)
 	# the emitter core: a flickering white-hearted glow that holds for the whole beam, so the beam starts on the ship
 	fx.spr(from + dir * 0.18 * ka * u, tf, dur, hot, 2.4 * c, 1.15 * ka, 1.15 * ka, SPR_ENGINE_CORE,
 		Vector3.ZERO, 0.0, 0.0, 0.0, 9.0)
@@ -271,7 +268,7 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	# sized by the launcher (the round's k over its drawn share), with pixel floors, so the kick reads at both cameras.
 	var kk: float = k / float(W.ROUND_SIZE.get(lk, 1.0))
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
-	fx.spr(nozzle, t0, 0.16, hot, 3.4 * c, 0.75 * kk, 0.55 * kk, SPR_ENGINE_CORE, Vector3.ZERO, 0.0, 0.0, 0.0, 12.0)
+	fx.spr(nozzle, t0, 0.11 if lk == "rockets" else 0.16, hot, 3.4 * c, 0.75 * kk, 0.55 * kk, SPR_ENGINE_CORE, Vector3.ZERO, 0.0, 0.0, 0.0, 12.0)
 	# the ignition kick: a hot cone out of the nozzle (an aperture ring on the dry factions: no flame there)
 	var kick := 0.9 * kk
 	if dry:
