@@ -1,0 +1,100 @@
+{
+  "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+  "source_dirty": true,
+  "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+  "source_dirty_files": {
+    "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "V16_37_2418_cam170.jpg",
+  "date": "2026-11-30T07:15:39Z",
+  "sources": [
+    {
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+      "source_dirty_files": {
+        "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+      "source_dirty_files": {
+        "contrib/opus/experiments/scale_split_ship/build_sheets/voidsworn_S10.py": "3f2c000c04960b93ad81c9bb47c64f870a8254c4",
+        "contrib/opus/experiments/scale_split_ship/kits/voidsworn/parts.py": "c1cf533d71240fb7bd02c2b9c848fb3dcbf41872",
+        "contrib/opus/experiments/scale_split_ship/kits/voidsworn/stack.py": "da1b16a4efd50be45513a526013e98587e099694",
+        "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948",
+        "contrib/opus/experiments/scale_split_ship/tools/tris.py": "b5cc6e189e5831130c24ff18c48d092f71e889a6"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "cam170.png",
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+      "stage": "paint proof",
+      "date": "2026-11-30T06:46:00Z",
+      "image_sha256": "333646488c3becfcbc38b0bbb796a442e2009e75e46483dc7115b5f18008ffae",
+      "sources": [
+        {
+          "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+          "source_dirty": true,
+          "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+          "source_dirty_files": {
+            "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "cam170.png",
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+      "stage": "paint proof",
+      "date": "2026-11-30T07:15:32Z",
+      "image_sha256": "ecd7043a34b8e7e1bb204137707f2982d3f4983ffff4fad32f423389269821be",
+      "sources": [
+        {
+          "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+          "source_dirty": true,
+          "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+          "source_dirty_files": {
+            "contrib/opus/experiments/scale_split_ship/build_sheets/voidsworn_S10.py": "3f2c000c04960b93ad81c9bb47c64f870a8254c4",
+            "contrib/opus/experiments/scale_split_ship/kits/voidsworn/parts.py": "c1cf533d71240fb7bd02c2b9c848fb3dcbf41872",
+            "contrib/opus/experiments/scale_split_ship/kits/voidsworn/stack.py": "da1b16a4efd50be45513a526013e98587e099694",
+            "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948",
+            "contrib/opus/experiments/scale_split_ship/tools/tris.py": "b5cc6e189e5831130c24ff18c48d092f71e889a6"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    300,
+    282,
+    362
+  ],
+  "strip_size": [
+    282,
+    62
+  ],
+  "strip_sha256": [
+    "10a05930516a8bc35053f4aa78f2aa70e16562fbde570468aad4bbf94f9ef62f"
+  ],
+  "stamp_template_sha256": "482f677445cbc1ae07e34016a28434de8fe2657a96e0090bdf344c8d2b277986",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAA+CAIAAAB7m0N5AAAAzElEQVR4nO3TwQnAIADAQHUABfcftksEhHI3QT6Z+9wBFNbrAPgPO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7ASZDyliAKteO22DAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "f649a84fbc41fec9f800a29a17b1c45fcf6fd9be6243a445a88fe0f6aa8b287f"
+}

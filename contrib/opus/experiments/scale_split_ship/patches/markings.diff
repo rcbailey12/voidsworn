@@ -1,0 +1,271 @@
+--- a/stack.py
++++ b/stack.py
+@@ -531,31 +531,41 @@
+ # top row) points to the bow and w runs across the beam, h along the hull; on a side decal the cell's up is up.
+ DECAL_CELLS = 3      # 3 x 3: 0 the half-sun crest, 1 the spine line, 2 deck row numbers, 3 heat-shed marks, 4 the hull number,
+ #                      5 the hatch and lift stencils, 6 the deck-edge frost ticks (cells 7 and 8 are empty)
++# Scale-split markings pass (issue 2418): every mark sits whole on one flat plate (min_room DECAL_ROOM: all nine room probes on
++# one plane, so no mark straddles a seam, a step, a lamp or a box) and paints only that plate's face (depth DECAL_DEPTH, the
++# room probe's own tolerance, so a mark never wraps onto a stepped plate beside it). The atlas is drawn in ship lengths
++# (DECAL_TEXEL: one hull texel at the 2048 bake): every stroke is about two and a half texels wide or more, every stencil bridge and
++# wear patch at least about one, so the marks stay crisp in the baked map instead of melting into grey.
++# A side rule's z band is searched from its first value to its second and the first flattest spot wins, so every side rule lists
++# the band top down: the marks take the broad outer belt plate, never the floor of a gun gallery recess behind the barrels.
++DECAL_DEPTH = .004
++DECAL_ROOM = .95       # all nine room probes on the plate: one probe on a lamp or a box was enough to hide or smear a mark
++DECAL_TEXEL = 1 / 1140
+ DECALS = [
+-    dict(name='half-sun crest', cell=0, face='top', x=(.30, .27, .33, .24, .36, .40), y=(0.0, .012, -.012, .03, -.03), w=.040, h=.026,
+-         alpha=.85, min_facing=.85, min_room=.6),
+-    dict(name='spine line', cell=1, face='top', x=(.10, .13, .16, .19, .22, .25, .08, .82, .86), y=(0.0, .004, -.004, .010, -.010), w=.005,
+-         h=.060, alpha=.80, min_facing=.85, min_room=.5),
+-    dict(name='deck row numbers', cell=2, face='side', x=(.44, .40, .48, .36, .52, .56), z=(.30, .75), w=.030, h=.011, alpha=.85,
+-         min_room=.6),
+-    dict(name='heat-shed marks port', cell=3, face='top', x=(.62, .58, .66, .70, .55), y=(.07, .06, .08, .05, .09, .10), w=.024, h=.016,
+-         alpha=.80, min_facing=.80, min_room=.6),
+-    dict(name='heat-shed marks starboard', cell=3, face='top', x=(.62, .58, .66, .70, .55), y=(-.07, -.06, -.08, -.05, -.09, -.10), w=.024,
+-         h=.016, alpha=.80, min_facing=.80, min_room=.6),
++    dict(name='half-sun crest', cell=0, face='top', x=(.30, .27, .33, .24, .36, .40, .44, .48, .50, .52, .60, .62), y=(0.0, .012, -.012, .02, -.02, .03, -.03),
++         w=.034, h=.022, alpha=.85, min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='spine line', cell=1, face='top', x=(.10, .13, .16, .19, .22, .25, .08, .82, .86), y=(0.0, .004, -.004, .010, -.010), w=.007,
++         h=.060, alpha=.80, min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='deck row numbers', cell=2, face='side', x=(.44, .40, .36, .58, .62, .66, .72, .76), z=(.85, .40), w=.030, h=.014, alpha=.85,
++         min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='heat-shed marks port', cell=3, face='top', x=(.70, .74, .66, .62, .58, .55), y=(.04, .05, .03, .06, .07, .08, .09, .10), w=.024,
++         h=.016, alpha=.80, min_facing=.80, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='heat-shed marks starboard', cell=3, face='top', x=(.70, .74, .66, .62, .58, .55), y=(-.04, -.05, -.03, -.06, -.07, -.08, -.09, -.10),
++         w=.024, h=.016, alpha=.80, min_facing=.80, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
+     # Ship exteriors Wave 1 step 2 (issue 2410), scale cue 3 (Ryan's pick, plan section 8 item 1): small stencils and the hull
+     # number tell the eye how big the ship is. Frost white, stencil-cut (bridged strokes) and worn like the marks above, all
+     # inside the 6 percent frost cap (FROST_CAP; frost_share() measures it on every bake). Sizes in ship lengths: on a cruiser
+-    # 14.5 long the hull number is about 0.4 tall and a stencil line about 0.07, tiny beside a 0.9 plate.
+-    dict(name='hull number', cell=4, face='side', x=(.16, .20, .13, .24, .28), z=(.40, .80), w=.034, h=.016, alpha=.88,
+-         min_facing=.85, min_room=.7),
+-    dict(name='hatch stencils', cell=5, face='side', x=(.50, .46, .54, .42, .60, .66), z=(.25, .70), w=.016, h=.006, alpha=.78,
+-         min_facing=.85, min_room=.6),
+-    dict(name='aft stencils', cell=5, face='side', x=(.78, .74, .82, .70), z=(.25, .70), w=.016, h=.006, alpha=.78,
+-         min_facing=.85, min_room=.6),
+-    dict(name='deck-edge frost ticks', cell=6, face='top', x=(.36, .40, .44, .32, .48), y=(.05, .06, .04, .07, .08), w=.022,
+-         h=.004, alpha=.80, min_facing=.85, min_room=.6),
++    # 14.5 long the hull number is about 0.3 tall and a stencil line about 0.04, tiny beside a 0.9 plate.
++    dict(name='hull number', cell=4, face='side', x=(.16, .20, .13, .24, .10, .28, .32), z=(.85, .40), w=.036, h=.019, alpha=.88,
++         min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='hatch stencils', cell=5, face='side', x=(.50, .46, .54, .42, .60, .66, .38, .34), z=(.85, .15), w=.022, h=.009, alpha=.80,
++         min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='aft stencils', cell=5, face='side', x=(.86, .90, .82, .94), z=(.60, .20), w=.022, h=.009, alpha=.80,
++         min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
++    dict(name='deck-edge frost ticks', cell=6, face='top', x=(.36, .40, .44, .32, .48), y=(.05, .06, .04, .07, .08), w=.005,
++         h=.022, alpha=.80, min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
+     dict(name='deck-edge frost ticks starboard', cell=6, face='top', x=(.36, .40, .44, .32, .48), y=(-.05, -.06, -.04, -.07, -.08),
+-         w=.022, h=.004, alpha=.80, min_facing=.85, min_room=.6),
++         w=.005, h=.022, alpha=.80, min_facing=.85, min_room=DECAL_ROOM, depth=DECAL_DEPTH),
+ ]
+ FROST_CAP = .06
+ 
+@@ -574,19 +584,26 @@
+                 ok=inked / max(area, 1e-9) < FROST_CAP)
+ 
+ 
+-# stencil digits (seven strokes, each cut by a stencil bridge), for the hull number
++# stencil digits for the hull number: seven strokes joined at their corners, in ship lengths (X across, Y down); a stencil
++# bridge cuts each closed counter (the top bar over a closed upper loop, the foot bar under a closed lower loop), the way a
++# cut stencil has to hold its middles
+ _SEG = {'0': 'abcdef', '1': 'bc', '2': 'abged', '3': 'abgcd', '4': 'fgbc', '5': 'afgcd', '6': 'afgedc', '7': 'abc', '8': 'abcdefg',
+         '9': 'abcdfg'}
+ 
+ 
+-def _digit(u, v, ch, x0, w, y0, h, t):
+-    """a stencil digit in the box (x0, y0, w, h) of a cell's (u, v), stroke t, each stroke broken by a bridge at its middle"""
+-    m = np.zeros(u.shape, bool); x1 = x0 + w; y1 = y0 + h; ym = y0 + h / 2
+-    def hbar(y): return (np.abs(v - y) < t / 2) & (u > x0 + t * .3) & (u < x1 - t * .3) & (np.abs(u - (x0 + w / 2)) > t * .35)
+-    def vbar(x, ya, yb): return (np.abs(u - x) < t / 2) & (v > ya + t * .3) & (v < yb - t * .3) & (np.abs(v - (ya + yb) / 2) > t * .35)
+-    segs = dict(a=lambda: hbar(y0 + t / 2), g=lambda: hbar(ym), d=lambda: hbar(y1 - t / 2), f=lambda: vbar(x0 + t / 2, y0, ym),
+-                b=lambda: vbar(x1 - t / 2, y0, ym), e=lambda: vbar(x0 + t / 2, ym, y1), c=lambda: vbar(x1 - t / 2, ym, y1))
+-    for k in _SEG.get(ch, ''): m |= segs[k]()
++def _digit(X, Y, ch, x0, w, y0, h, t, gap):
++    """a stencil digit in the box (x0, y0, w, h) of a cell's world coordinates (X, Y), stroke t, bridges gap wide"""
++    x1 = x0 + w; y1 = y0 + h; ym = y0 + h / 2
++    def box(xa, xb, ya, yb): return (X >= xa) & (X <= xb) & (Y >= ya) & (Y <= yb)
++    segs = dict(a=box(x0, x1, y0, y0 + t), g=box(x0, x1, ym - t / 2, ym + t / 2), d=box(x0, x1, y1 - t, y1),
++                f=box(x0, x0 + t, y0, ym + t / 2), b=box(x1 - t, x1, y0, ym + t / 2),
++                e=box(x0, x0 + t, ym - t / 2, y1), c=box(x1 - t, x1, ym - t / 2, y1))
++    on = _SEG.get(ch, ''); m = np.zeros(X.shape, bool)
++    for k in on: m |= segs[k]
++    if ch == '1': m = box(x1 - t * 1.15, x1, y0, y1) | box(x1 - t * 2.2, x1, y0, y0 + t * .8)     # a one: a stem and a flag
++    cut = np.abs(X - (x0 + w / 2)) < gap / 2
++    if set('abfg') <= set(on) or ch == '0': m &= ~(cut & segs['a'])
++    if set('gcde') <= set(on) or ch == '0': m &= ~(cut & segs['d'])
+     return m
+ 
+ 
+@@ -601,68 +618,119 @@
+     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+ 
+ 
++def _cell_size(cell):
++    """a cell's box in ship lengths: the smallest rule stamped from it (w across, h down the cell)"""
++    rs = [d for d in DECALS if d['cell'] == cell]
++    return (min(d['w'] for d in rs), min(d['h'] for d in rs)) if rs else (.02, .02)
++
++
++def _value_noise(X, Y, s, rng):
++    """smooth value noise over a cell's world coordinates, lattice spacing s (ship lengths), 0..1"""
++    gx = int(X.max() / s) + 3; gy = int(Y.max() / s) + 3; L = rng.random((gy, gx))
++    fx = X / s; fy = Y / s; ix = fx.astype(int); iy = fy.astype(int); tx = fx - ix; ty = fy - iy
++    tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty)
++    a = L[iy, ix] * (1 - tx) + L[iy, ix + 1] * tx; b = L[iy + 1, ix] * (1 - tx) + L[iy + 1, ix + 1] * tx
++    return a * (1 - ty) + b * ty
++
++
++def _near_edge(m, rx, ry):
++    """True on a mark's pixels within (rx, ry) pixels of its edge (a box erosion)"""
++    k = m.astype(np.float32)
++    for ax, r in ((1, rx), (0, ry)):
++        r = max(1, int(r)); c = np.cumsum(np.pad(k, [(r + 1, r) if a == ax else (0, 0) for a in (0, 1)]), axis=ax)
++        k = (np.take(c, range(2 * r + 1, c.shape[ax]), axis=ax) - np.take(c, range(0, c.shape[ax] - 2 * r - 1), axis=ax)) / (2 * r + 1)
++    return m & (k < .999)
++
++
+ def decal_atlas(res=1536, code=None):
+     """the decal atlas, RGBA in 0..1 (sRGB colour, the albedo it paints), row 0 at the top; drawn here (own work). Frost white,
+-    stencilled and worn: never fresh paint. The deck numbers and the wear are seeded by the ship's game code"""
++    stencilled and worn: never fresh paint. Each cell is drawn in ship lengths on its rule's own box (X across w, Y down h), so a
++    stroke keeps its width whatever the box's shape and is sized to the hull bake's texel (DECAL_TEXEL). The deck numbers and
++    the wear are seeded by the ship's game code"""
+     code = code or ship_code()
+     c = res // DECAL_CELLS; A = np.zeros((res, res, 4), np.float32)
+     rng = np.random.default_rng(sum(ord(ch) * (k + 3) for k, ch in enumerate(code)) + 756)
+     frost = _srgb(lin(CONCEPT['frost'][1]))
+-    y, x = np.mgrid[0:c, 0:c]; u = x / c; v = y / c
++    y, x = np.mgrid[0:c, 0:c]; u = (x + .5) / c; v = (y + .5) / c
++    T = DECAL_TEXEL; ST = 2.4 * T; BR = 1.2 * T        # stroke, stencil bridge
+ 
+-    def put(cell, mask, col):
++    def put(cell, mask):
++        W, H = _cell_size(cell); X = u * W; Y = v * H
+         cx, cy = cell % DECAL_CELLS, cell // DECAL_CELLS; sl = (slice(cy * c, cy * c + c), slice(cx * c, cx * c + c))
+-        a = A[sl]; m = mask.astype(np.float32) * (0.82 + 0.18 * rng.random(mask.shape))
+-        a[..., :3] = np.where(m[..., None] > 0, col, a[..., :3]); a[..., 3] = np.maximum(a[..., 3], m)
+-    # 0 the half-sun crest: a half disc on a horizon bar with seven rays (the Sunward's sun at the horizon), rising to the bow
+-    r = np.hypot(u - .5, v - .66); ang = np.arctan2(.66 - v, u - .5)
+-    disc = (r < .20) & (v <= .66)
+-    rays = np.zeros_like(disc)
++        a = A[sl]; m = mask.astype(np.float32) * (0.84 + 0.16 * rng.random(mask.shape))
++        # wear, at the bake's scale so it survives it: worn-through patches (two texels and up), chipped stroke edges
++        # (a texel deep), and a soft fade across the whole mark; the edge wear on the ship eats it further
++        patch = _value_noise(X, Y, 2.2 * T, rng) > .76
++        chip = _near_edge(mask, .8 * T * c / W, .8 * T * c / H) & (_value_noise(X, Y, 1.3 * T, rng) > .62)
++        fade = .80 + .20 * _value_noise(X, Y, 9 * T, rng)
++        m = m * fade * np.where(patch, .35, 1.0) * np.where(chip, .5, 1.0)
++        a[..., :3] = np.where(m[..., None] > 0, frost, a[..., :3]); a[..., 3] = np.maximum(a[..., 3], m)
++
++    def world(cell):
++        W, H = _cell_size(cell); return u * W, v * H, W, H
++
++    # 0 the half-sun crest: a half disc on a horizon bar with seven tapered rays (the Sunward's sun at the horizon), rising to
++    # the bow; the disc and the rays are cut free of the bar and of each other by stencil bridges
++    X, Y, W, H = world(0); cxw, hy = W / 2, H * .74
++    R0 = min(W * .21, H * .34); r = np.hypot(X - cxw, Y - hy); ang = np.arctan2(hy - Y, X - cxw)
++    disc = (r < R0) & (Y < hy - ST / 2 - BR)
++    rays = np.zeros(X.shape, bool)
+     for k in range(7):
+-        t = math.pi * (k + .5) / 7; rays |= (np.abs(ang - t) < .07) & (r > .25) & (r < .42) & (v < .64)
+-    bar = (np.abs(v - .70) < .022) & (np.abs(u - .5) < .42)
+-    put(0, disc | rays | bar, frost)
+-    # 1 the spine line: a long stencilled band along the hull broken into dashes, an arrowhead at the forward end (the top row)
+-    band = (np.abs(u - .5) < .16) & (v > .16) & (v < .98) & (np.mod(v * 9, 1.0) < .82)
+-    head = (v > .02) & (v <= .14) & (np.abs(u - .5) < (v - .02) * 2.6)
+-    put(1, band | head, frost)
+-    # 2 deck row numbers: the deck's index in Roman strokes between two bracket ticks (I to V, seeded per ship)
+-    g = np.zeros((c, c), bool); n = int(rng.integers(2, 5))
+-    g |= (np.abs(u - .08) < .025) & (np.abs(v - .5) < .30); g |= (np.abs(u - .92) < .025) & (np.abs(v - .5) < .30)
++        t = math.pi * (k + .5) / 7; half = (ST * .42 + (r - R0) * .07) / np.maximum(r, 1e-6)
++        rays |= (np.abs(ang - t) < half) & (r > R0 + BR * 1.4) & (r < R0 + (H * .62 - R0)) & (Y < hy - ST / 2 - BR)
++    bar = (np.abs(Y - hy) < ST / 2) & (np.abs(X - cxw) < W * .44)
++    put(0, disc | rays | bar)
++    # 1 the spine line: a stencilled band along the hull broken into long dashes, an arrowhead at the forward end (the top row)
++    X, Y, W, H = world(1); bw = W * .30; tip = W * 1.0
++    band = (np.abs(X - W / 2) < bw) & (Y > tip + BR) & (Y < H - T) & (np.mod((Y - tip) / (12 * T), 1.0) > 2 * T / (12 * T))
++    head = (Y > T * .5) & (Y <= tip) & (np.abs(X - W / 2) < (Y - T * .5) / tip * W * .48)
++    put(1, band | head)
++    # 2 deck row numbers: the deck's index in Roman strokes (I to IV, seeded per ship) between two square brackets
++    X, Y, W, H = world(2); g = np.zeros(X.shape, bool); n = int(rng.integers(2, 5)); yt, yb = H * .16, H * .84
++    for sx in (1, -1):
++        xo = W / 2 - sx * (W / 2 - T)
++        g |= (np.abs(X - xo) < ST / 2) & (Y > yt) & (Y < yb)
++        g |= (Y > yt) & (Y < yt + ST * .8) & (sx * (X - xo) > -ST / 2) & (sx * (X - xo) < ST * 1.6)
++        g |= (Y < yb) & (Y > yb - ST * .8) & (sx * (X - xo) > -ST / 2) & (sx * (X - xo) < ST * 1.6)
++    pitch = ST * 2.1
+     for k in range(n):
+-        xc = .5 + (k - (n - 1) / 2) * .16; g |= (np.abs(u - xc) < .035) & (np.abs(v - .5) < .26)
+-    put(2, g, frost)
+-    # 3 heat-shed marks: three chevrons pointing aft (the bottom rows; the heat leaves the spire roots astern), thin
+-    h = np.zeros((c, c), bool)
+-    for k in range(3):
+-        x0 = .22 + k * .26; h |= (np.abs(np.abs(u - x0) * 1.1 - (.70 - v)) < .045) & (v > .28) & (v < .72) & (np.abs(u - x0) < .17)
+-    put(3, h, frost)
+-    # 4 the hull number: the game code's class digits (V16 -> 16), stencil-cut, with a short underline bar and a frame tick
+-    digits = ''.join(ch for ch in code if ch.isdigit())[-2:] or '00'
+-    num = np.zeros((c, c), bool); dw, gap = .30, .08; x = .5 - (len(digits) * dw + (len(digits) - 1) * gap) / 2
++        xc = W / 2 + (k - (n - 1) / 2) * pitch; g |= (np.abs(X - xc) < ST / 2) & (Y > yt + ST * .4) & (Y < yb - ST * .4)
++    put(2, g)
++    # 3 heat-shed marks: two chevrons pointing aft (the bottom rows; the heat leaves the spire roots astern), each cut at its
++    # point by a stencil bridge
++    X, Y, W, H = world(3); h = np.zeros(X.shape, bool); k = .42
++    for y0 in (H * .14, H * .50):
++        dy = Y - (y0 + k * (W * .42 - np.abs(X - W / 2)))
++        h |= (np.abs(dy) < ST * .55 / math.cos(math.atan(k))) & (np.abs(X - W / 2) < W * .42) & (np.abs(X - W / 2) > BR / 2)
++    put(3, h)
++    # 4 the hull number: the game code's class digits (V16 -> 16), stencil-cut, over a dashed underline
++    X, Y, W, H = world(4); digits = ''.join(ch for ch in code if ch.isdigit())[-2:] or '00'
++    dh = H * .66; dw = dh * .56; gp = ST * 1.2; x0 = W / 2 - (len(digits) * dw + (len(digits) - 1) * gp) / 2
++    num = np.zeros(X.shape, bool)
+     for ch in digits:
+-        num |= _digit(u, v, ch, x, dw, .14, .62, .085); x += dw + gap
+-    num |= (np.abs(v - .86) < .025) & (np.abs(u - .5) < .40) & (np.mod(u * 10, 1.0) < .85)
+-    put(4, num, frost)
+-    # 5 the hatch and lift stencils: two lines of short stencil blocks (the shape of lettering, unreadable at any camera), a
+-    # boxed arrow and a hazard bracket, the way handling marks sit by a hatch
+-    st = np.zeros((c, c), bool)
+-    for row, (y0, nblk) in enumerate(((.22, 6), (.50, 4))):
+-        xx = .06
+-        for k in range(nblk):
+-            wb = .05 + .06 * rng.random(); st |= (u > xx) & (u < xx + wb) & (np.abs(v - y0) < .07) & (np.mod((u - xx) * 60, 1.0) < .8)
+-            xx += wb + .025
+-    ax = .80; st |= (np.abs(u - ax) < .12) & (np.abs(v - .36) < .20) & ~((np.abs(u - ax) < .09) & (np.abs(v - .36) < .16))
+-    st |= (np.abs(u - ax) < .015) & (v > .24) & (v < .48); st |= (np.abs(np.abs(u - ax) - (v - .24)) < .02) & (v < .32)
+-    st |= (np.abs(v - .80) < .045) & (u > .06) & (u < .62) & (np.mod((u + v) * 9, 1.0) < .5)
+-    put(5, st, frost)
+-    # 6 the deck-edge frost ticks: a dashed edge line with a tick at every third dash (a walkway edge seen from far off)
+-    tk = (np.abs(v - .5) < .12) & (np.mod(u * 7, 1.0) < .62)
+-    tk |= (np.abs(np.mod(u * 7 / 3, 1.0) - .1) < .03) & (np.abs(v - .5) < .40)
+-    put(6, tk, frost)
+-    # wear: the marks are old; patches gone (edge wear eats them further, on the ship)
+-    holes = np.kron(rng.random((res // 16, res // 16)) < .12, np.ones((16, 16))) > 0
+-    A[..., 3] *= np.where(holes, .35, 1.0)
++        num |= _digit(X, Y, ch, x0, dw, H * .06, dh, ST, BR); x0 += dw + gp
++    num |= (np.abs(Y - H * .88) < ST * .4) & (np.abs(X - W / 2) < W * .40) & (np.mod(X / (3 * ST), 1.0) > BR / (3 * ST))
++    put(4, num)
++    # 5 the hatch and lift stencils: a boxed arrow, two lines of short stencil blocks (the shape of lettering, unreadable at any
++    # camera) and a hazard bar, the way handling marks sit by a hatch
++    X, Y, W, H = world(5); st = np.zeros(X.shape, bool); bx = W * .10; ytop = H * .08; ybot = H * .72
++    st |= (np.abs(X - bx) < ST * .5) & (Y > ytop + H * .22) & (Y < ybot)                  # the arrow: a stem and a head
++    st |= (np.abs(X - bx) < (Y - ytop) * .75) & (Y > ytop) & (Y < ytop + H * .26)
++    bs = W * .06
++    for y0, yl, xe in ((H * .14, H * .26, W * .96), (H * .50, H * .22, W * .78)):
++        xx = bx + bs + ST
++        while xx < xe:
++            wb = ST * (1.2 + 2.2 * rng.random()); wb = min(wb, xe - xx)
++            if wb > ST: st |= (X > xx) & (X < xx + wb) & (Y > y0) & (Y < y0 + yl)
++            xx += wb + BR * 1.3
++    st |= (Y > H * .82) & (Y < H * .96) & (X > T) & (X < W * .62) & (np.mod((X + Y) / (2.4 * ST), 1.0) < .5)
++    put(5, st)
++    # 6 the deck-edge frost ticks: a dashed edge line with a full-height tick at every third dash (a walkway edge from far off)
++    # (a top mark: it runs along the hull, down the cell, parallel to the plate seams beside it)
++    X, Y, W, H = world(6); per = ST * 2.2
++    tk = (np.abs(X - W / 2) < W * .22) & (np.mod(Y / per, 1.0) < .70)
++    tk |= (np.abs(np.mod(Y / (3 * per), 1.0) * 3 * per - per * .35) < ST * .4) & (np.abs(X - W / 2) < W * .46)
++    put(6, tk)
+     return A
+ 
+ 

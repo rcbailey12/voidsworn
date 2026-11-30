@@ -1,0 +1,43 @@
+--- a/stack.py
++++ b/stack.py
+@@ -150,7 +150,7 @@
+ # bare worn edges 0.16 rough; the recessed fields and the soot are coated and sooty, so genuinely not metal. The 0.80 to 0.92
+ # all-over forged iron of 1778 is the rejected option C and is not used.
+ _Z = dict(
+-    siron=dict(rust=0, grime=.55, patchwork=1.0, rough=.33, metal=.55, wear=1.08),
++    siron=dict(rust=0, grime=.55, patchwork=1.0, rough=.40, metal=.55, wear=1.08),   # art seat: rough .33 -> .40, tames the bow's glancing key and fill sheen; metal stays pick B's .55
+     siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.62, metal=.12, wear=.48),
+     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
+     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
+@@ -337,8 +337,17 @@
+     return tuple(float(c) for c in faction_look()['engine'])
+ 
+ 
++WINDOW_EMBER = 1.0     # art seat (2418): the slits' tint, a share of the way from the game's engine colour toward the spire's mid bar
++                       # (SPIRE_MID), so the lit panes read ember beside the spires and bores, not pale amber or cream. Never blue.
++
++
++def window_rgb():
++    e = ember_rgb(); em = max(e); s = lin_raw(SPIRE_MID); sm = max(s)
++    return tuple(a / em * (1 - WINDOW_EMBER) + b / sm * WINDOW_EMBER for a, b in zip(e, s))
++
++
+ GLOW_FLAT = dict(       # the flat lights (no map): name, colour, peak
+-    glow=('p3_window', lambda: _peak(ember_rgb(), WINDOW_PEAK)),
++    glow=('p3_window', lambda: _peak(window_rgb(), WINDOW_PEAK)),
+     ember=('p3_vent', lambda: _peak(ember_rgb(), VENT_PEAK)),
+     embar=('p3_bore', lambda: _peak(lin_raw(SPIRE_MID), BORE_PEAK)),
+     frost=('p3_frost', lambda: _peak(frost_rgb(), FROST_PEAK)),
+--- a/voidsworn_S10.py
++++ b/voidsworn_S10.py
+@@ -211,7 +211,9 @@
+ 
+     # ---------------- the bow: the spearhead runs into the Oath lance's muzzle collar (one emitter in the point) ----------------
+     LZ = -0.02   # the point's height (mid height: a blade, never a stem)
+-    K.spinal('L1', (5.75, 0.0, LZ), TIP - 5.75, r=0.3, point=(0.5, 0.47, 0.72), depth=0.26, slot='F', weapon='lance', inv='lance',
++    # art seat (2418): r .3 -> .27 and the point's diamond .47 -> .42 (the new bow's half-beam at 6.3), so the collar tapers out of
++    # the narrower spearhead instead of standing out as a blunt nub; depth .26 -> .2582 keeps the muzzle (length - depth + .06 r) exactly
++    K.spinal('L1', (5.75, 0.0, LZ), TIP - 5.75, r=0.27, point=(0.5, 0.42, 0.72), depth=0.2582, slot='F', weapon='lance', inv='lance',
+              note='the Oath lance (lance F, 1 shot): one emitter set in the spearhead\'s point: a heavy forged collar, a dark bore about 0.45 across (a third of the concept\'s opening), an ember lens set shallow in it')
+     K.features[-1].update(what='oath lance, one emitter in the point (fixed)', route='hand-built')
+     # the dorsal ridge (the Board, rev 2: the concept's strongest line): a raised, plated armoured spine from the lance housing to
