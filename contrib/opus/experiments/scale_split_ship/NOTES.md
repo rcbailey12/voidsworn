@@ -1,5 +1,7 @@
 # Scale-split experiment on Sunward V16_37: result (issue 2418, run 1, Nov 30 2026)
 
+> Board note (Nov 30 2026, Artoo's evidence check on PR 2421): this is one ship's cloud paint experiment, not a fleet result. It changes the hull form, every part family and the art direction against the 2410 stack, so it shows that the extra close-up pass adds close detail, not that a scale split beats one seat with the same brief. Part triangles more than double (41,916 to 91,072) with no in-game frame or memory measurement, and the detail_check wrapper gap Artoo noted is not closed. Ryan's ruling R487 keeps the two-pass split to hero ships and close-up work only.
+
 **Verdict.** Splitting the work by scale paid off close up and at camera 26, and did little at camera 170. Every part family
 gained real built detail it lacked (gun mantlets and breeches, worked engine bells, ember between the spire fins, lit window
 panes, flat bolt heads and grooved plate seams, readable stencils), and the bake now has 1 R224 part-density flag where the
