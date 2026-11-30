@@ -52,6 +52,21 @@ effect: a weapon hit, a shield response, a trail, a death.
 - Directions researched for the remaining options sheets (contrib/muse/design/look_references_2026_11/synthesis.md): sky
   Regional Colour Calmed, True Dark One Band, Planet Limb. Trails and beams are being built (issues 367, 800, 815).
 
+- **Layered effects are the method and the default (R485, Ryan, Nov 30 2026: "Layered effects seems significantly
+  better, let's ensure we're using that and scaling that").** A death or big hit is built by one agent per layer (flash,
+  core, debris, smoke, sparks, scorch), each judging its own layer in its own close clip, then one combined pass judges
+  them together at cameras 170 and 26 in a crowded battle. Each layer follows the faction's own rules in
+  deaths_and_hits.md ("How each faction dies", "The hits, upgraded"): skip a layer only where those rules forbid it (for
+  example no smoke on Glasswright), and keep each faction's own cue in its layer (Eclipse's violet-white fire, Chorus
+  acid fume). The layers live in `godot/fx/layers/` behind `VS_LAYER_SPLIT`; they become the runtime default only in the
+  switch-on PR, and only after a PC frame-time check with every layer on passes. Method and costs:
+  contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types
+  runs on the PC queue so each layer agent gets GPU clips.
+- **Weapon effects are layered too (R486, Ryan, Nov 30 2026).** Every weapon effect is built the same way: muzzle flash,
+  projectile or beam body, trail, impact, and the shield response, each with its own layer agent and close clip, then a
+  combined pass in a crowded fight. Lasers, macro shells, missiles, torpedoes, lances and gauss all follow it, inside the
+  flash counter and the flame cap.
+
 ## 2. Inputs
 
 - The look bench (godot/bench/, tools/pc/jobs/look_bench.bat, baseline docs/shots/look_bench/). For a death or a deep wound:
@@ -72,6 +87,7 @@ effect: a weapon hit, a shield response, a trail, a death.
 5. Measure on the strip at camera 170: the flash's widest lit extent in pixels and how many frames it lasts. Put the
    numbers beside the table's in the report.
 6. Make the before and after strip, camera 170 first. That strip is the one image for Ryan.
+   For a death or big hit, steps 3 to 6 run per layer first (R485), then once for the combined effect.
 7. Write what changed into this playbook if it taught anything (a new trap, a new moment).
 
 ### Shared effect kind IDs

@@ -496,8 +496,10 @@ static func _shafts(fx, s, center: Vector3, T: float) -> void:
 	note(s, "shafts")
 	var L: float = s.hull.L
 	var cols := [Color(1.0, 0.75, 0.8), Color(0.75, 1.0, 0.85), Color(0.75, 0.82, 1.0), Color(1.0, 0.95, 0.75)]
+	var no_ribs: bool = preload("res://fx/fx_layers.gd").on("flash")   # issue 2419: the flash layer drops the straight shafts
 	for j in 4:
 		var d: Vector3 = (fx.rdir() + Vector3.UP * 0.8).normalized()
+		if no_ribs: continue   # the draw above still runs, so the other layers' random numbers do not move
 		fx.rib(center, d, L * 0.5, T + j * 0.05, 0.9, cols[j], 0.6, L * 0.02 / maxf(fx.unit, 1e-4), L * 0.002 / maxf(fx.unit, 1e-4), 0)
 
 

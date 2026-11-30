@@ -24,6 +24,7 @@ extends RefCounted
 
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
 const HULL := preload("res://fx/fx_hull.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -971,6 +972,12 @@ static func _impact_sparks(fx, p: Vector3, axis: Vector3, T: float, k: float, fa
 	var scale := _spark_size(k)
 	var n := maxi(1, roundi(count * scale))
 	var amount: int = n if fx.quality == "max" else maxi(3, n / 2)
+	var LY = LAYERS.mod("sparks")
+	if LY != null:   # issue 2419: curved sparks (fx/layers/sparks.gd); today's draws are burned
+		LY.hit_sparks(fx, p, Vector3.ZERO, axis, T, k, faction, count, speed * 0.75, 0.8, "weapon" if role == fx.SparkRole.WEAPON else "impact",
+			amount, scale, 0.3 * scale, 0.7 * scale)
+		LY.burn(fx, amount * 7)
+		return
 	for j in amount:
 		var v: Vector3 = fx.rcone(axis, 0.8) * fx.rng.randf_range(speed * 0.35, speed) * k * fx.unit
 		var drag: float = fx.rng.randf_range(2.0, 5.0)
@@ -2277,6 +2284,9 @@ static func _impact_flash(fx, target, p: Vector3, n: Vector3, T: float, k: float
 
 static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, count: int,
 		size: float, fam: String, alpha: float, response: Dictionary, axis := Vector3.ZERO) -> void:
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer
+	if LY != null and LY.impact_gas(fx, p, n, T, k, col, count, size, fam, alpha, response, axis):
+		return
 	var kind: int = response.gas_kind
 	if kind != 0:
 		_gas_cloud(fx, p, n, T, k, response.get("mist", col), count, size, fam, alpha, kind, axis)
@@ -2286,6 +2296,13 @@ static func _impact_embers(fx, p: Vector3, n: Vector3, T: float, k: float, count
 		response: Dictionary, target, col := METAL_EMBER) -> void:
 	if response.fire_body:
 		var ember: Color = target.fac.damage_glow * 0.35 if response.get("faction_glow", false) else col
+		var LY = LAYERS.mod("sparks")
+		if LY != null:   # issue 2419: drifting embers that cool into the faction tint (fx/layers/sparks.gd); draws burned
+			var n_pts := _amount(fx, int(ceil(count * 1.5)))
+			for e in LY.hit_embers(fx, p, n, T, k, n_pts, ember, _spark_faction(target), EMBER_LIFE.x, EMBER_LIFE.y):
+				_note(fx, "ember", fam, e[0], n, e[1])
+			LY.burn(fx, n_pts * 5)
+			return
 		_embers(fx, p, n, T, k, count, fam, ember, SH.TICK_EMBER if response.get("faction_glow", false) else fx.HOT_FLECK_SPRITE)
 
 
@@ -2352,6 +2369,13 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var shield := fam == "shield"
 	var scale := _spark_size(k)
 	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
+	var LY = LAYERS.mod("sparks")
+	if LY != null:   # issue 2419: curved, slowing, cooling sparks (fx/layers/sparks.gd); today's draws are burned
+		var n_pts := _amount(fx, int(ceil(count * 1.5 * scale)))
+		for e in LY.hit_sparks(fx, p, n, axis, T, k, faction, count, speed, spread, fam, n_pts, scale, SPARK_LIFE.x, SPARK_LIFE.y):
+			_note(fx, "spark", fam, e[0], n, e[1])
+		LY.burn(fx, n_pts * 7)
+		return
 	for j in _amount(fx, int(ceil(count * 1.5 * scale))):
 		# Hull ejecta is faster, finer and fans across the struck face.
 		var d := _outward(n, fx.rcone(axis, spread if shield else maxf(spread, 0.95)), 0.15)
@@ -2378,6 +2402,10 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 			var life: float = fx.rng.randf_range(1.0, 2.0)
 			fx.spr(p, T + j * 0.015, life, tissue, 0.8, size * k * 1.5, size * k, 15, v, 0.5)
 			_note(fx, "drop", fam, v, n, life)
+		return
+	var LYD = LAYERS.mod("debris")
+	if LYD != null:
+		LYD.hit_debris(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, count, speed, size, heat, fam, faction, macro, target, response)
 		return
 	var paint: Color = fx.faction_info(faction).fragment_paint
 	# The fragment shader's heated edge is always orange. Glass already has spectral glints.
@@ -3140,6 +3168,11 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var soft: bool = permit.soft or fx.reduce_flashing
 			var lift: bool = permit.lift
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
+			if body:
+				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)
+				if LYC != null:
+					LYC.hit_body(fx, src, centre, n, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px)
+					return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")
 			mi.set_meta("fx_picture_kind", "impact" if body else "flash")
@@ -3168,6 +3201,10 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 			# The fire expands out of the actual impact face. Keep its recorded root on that face.
 			mi.global_position = centre + (n * 0.16 * target_scale if body else Vector3.ZERO)
+			if not body:
+				var LY = LAYERS.mod("flash")
+				if LY != null:
+					LY.hit(fx, mi, p, n, centre, at, flash_px, 0.98 if soft else 1.35, soft, contact)
 			fx.record_spawn(src, p)
 			fx.later(at + duration + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		)

@@ -8,12 +8,14 @@ extends RefCounted
 # the wrecks drift, tumble and cool. No worker wait blocks a death frame.
 
 const SH := preload("res://fx/fx_shaders.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419 layer-split switch, off by default
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FLOOK_W := preload("res://fx/faction_look.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader per code for the session
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
 
@@ -500,7 +502,10 @@ static func tear_particles(fx, p: Vector3, n: Vector3, L: float, inherited: Vect
 	r.seed = hash(Vector4(p.x, p.y, p.z, fx.now))
 	var tangent := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var bitangent := n.cross(tangent)
-	for j in (32 if fx.quality == "max" else 16):
+	var LY = LAYERS.mod("sparks")
+	if LY != null:   # issue 2419: curved tear sparks (fx/layers/sparks.gd); this stream is private, nothing to burn
+		LY.tear(fx, p, n, L, inherited, faction)
+	for j in (0 if LY != null else (32 if fx.quality == "max" else 16)):
 		var ang := r.randf() * TAU
 		var spread := r.randf_range(0.0, 0.38)
 		var d := (n + (tangent * cos(ang) + bitangent * sin(ang)) * spread).normalized()
@@ -716,6 +721,10 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.visible = true
 		awake[b] = fx.now
 		var mesh := b.get_node("mesh") as MeshInstance3D
+		var LYD = LAYERS.mod("debris")
+		if LYD != null:
+			LYD.dress_plate(fx, mesh, piece, _debris_rim(piece))
+			continue
 		# Headless uses the dummy server even though the configured method still says forward_plus.
 		if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy" and mesh.material_override != null:
 			mesh.set_instance_shader_parameter("spawn_t", fx.now)
@@ -1924,7 +1933,8 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 		si += 1
 	if pc.has("cap"):
 		var mat := ShaderMaterial.new()
-		mat.shader = HULL.shared_shader(SLAG, "death piece slag")
+		var LYS = FX_LAYERS.mod("scorch")   # issue 2419 scorch layer (off: unchanged)
+		mat.shader = HULL.shared_shader(SLAG if LYS == null else LYS.slag(SLAG), "death piece slag")
 		var kind := int(pc.get("cap_kind", CAP_METAL))
 		mat.set_shader_parameter("cap_kind", kind)
 		mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
@@ -3763,7 +3773,10 @@ static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, fram
 static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
 	if not p.is_finite(): return
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
-	_pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
+	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
+	var LY = LAYERS.mod("flash")
+	if LY != null:
+		LY.blast(fx, flash_pic, p, n, px, 0.97 if soft else 3.0, soft, tint)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
 	if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
 	else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
@@ -3912,6 +3925,8 @@ static func _death_rng(s) -> RandomNumberGenerator:
 static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int) -> void:
 	if dsmoke(src) < 0.02: return   # R367: a faction whose death has no smoke (the Glasswrights)
 	if not p.is_finite(): return
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: the blast's soot as expanding gas (the pictures keep the fire)
+	if LY != null: LY.blast_soot(fx, src, p, n, px * STAGING_UNITS_PER_PIXEL, life, delay)
 	var r := _death_rng(src)
 	var count := r.randi_range(lo, hi)
 	var side := Vector3(r.randf_range(-1.0, 1.0), 0.0, r.randf_range(-1.0, 1.0))
@@ -3934,6 +3949,11 @@ static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float
 
 static func _smoke_one(fx, src, p: Vector3, px: float, life: float, frame, vel: Vector3, look: Dictionary) -> void:
 	if dsmoke(src) < 0.02: return   # a death with no smoke (the Glasswrights, R398 acid)
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: the picture keeps its fire, the layer's gas replaces its baked smoke
+	if LY != null and not LY.NO_SMOKE.has(String(src.faction)):
+		var mi = _pic(fx, src, p, "weapons/impact/impact_", px, life, 0.80, 2.0, false, "impact", frame, vel, look)
+		if mi != null and mi.material_override is ShaderMaterial: (mi.material_override as ShaderMaterial).set_shader_parameter("fac_smoke", 0.0)
+		return
 	_pic(fx, src, p, "weapons/impact/impact_", px, life, 0.80, 2.0, false, "impact", frame, vel, look)
 
 
@@ -3953,12 +3973,17 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	# light first, then matter: the body is born as the core's full heat ends, so its smoke never covers the flash
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
+	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
+	if LYC != null:
+		LYC.big_core(fx, s, p, frame, tl.tier, away_w)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke". The strained wreck stays where it broke, so the core's
 	# body and the gas over it sat on the wreck: no body puff and no gas veil
 	var story: bool = fx.death_story
 	# Capitals vent at the exposed faces instead of drawing any gas body around their core.
 	var core_smoke := not capital and not story and not melting(s)
 	if core_smoke: _smoke_clump(fx, s, p, (away_w + Vector3.UP * 0.5).normalized(), 260.0, 1.6, frame, 0.12, 3, 3)
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375; r4: none under the strain story, issue 1077)
+	if LY != null and not capital and not story and not melting(s) and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
 	if fx.quality != "low":
 		if core_smoke:
 			# Issue 1558 item 2: the veil is spawned 0.45 s late (light first, then matter). Moving `born` ahead after the
@@ -3968,7 +3993,11 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 		var axis_w: Vector3 = (s.xf().basis * (gm[3] as Vector3)).normalized() if gm.size() >= 4 else s.xf().basis.x
 		var away: Vector3 = (s.xf().basis * (gm[0] as Vector3)).normalized() if gm.size() >= 4 else Vector3.FORWARD
 		var L: float = s.hull.L
-		for j in (22 if capital else 16):
+		var LYS = LAYERS.mod("sparks")
+		if LYS != null:   # issue 2419: curved core sparks and embers (fx/layers/sparks.gd); today's draws are burned
+			LYS.core_sparks(fx, s, p, capital, cause, away, axis_w)
+			LYS.burn(fx, (22 if capital else 16) * 5)
+		for j in (0 if LYS != null else (22 if capital else 16)):
 			var d: Vector3
 			if cause == "big" or cause == "ram":   # shrapnel in a cone away from the impact (deaths_and_hits.md)
 				d = fx.rcone(away, 0.55)
@@ -3994,6 +4023,11 @@ static func _glitter(fx, s, p: Vector3, L: float) -> void:
 static func _glitter_inner(fx, s, p: Vector3, L: float) -> void:
 	if fx.quality == "low": return
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var LY = LAYERS.mod("sparks")
+	if LY != null:   # issue 2419: twinkling glass glints (fx/layers/sparks.gd); today's draws are burned
+		LY.glitter(fx, s, p, L)
+		LY.burn(fx, 36 * 5)
+		return
 	for j in 36:
 		var d: Vector3 = fx.rdir()
 		d.y *= 0.4
@@ -4761,6 +4795,10 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	# the plates (physics bodies) never start inside a wreck piece's collider and kick it into a spin
 	var p: Vector3 = frame * (bc + out_l * float(bite["ry"]) * 1.2)
 	var big := tl.tier == "capital"
+	var LYD = LAYERS.mod("debris")
+	if LYD != null:
+		LYD.death_cloud(fx, load("res://fx/fx_death.gd"), s, p, frame.basis * out_l, inherited, big)
+		return
 	if fx.death_story:
 		_spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, STORY_DEBRIS_DAMP)
 		_spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, STORY_DEBRIS_DAMP)
@@ -4815,6 +4853,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	# Book the floor with that bloom margin, without changing the card's size or the soft variant.
 	var booked_px := maxf(px, read_px * scale * bright_divisor) if staged else px
 	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
+	if src != null and LAYERS.on("core"):   # issue 2419 r5: the core layer's body and lobes follow this booking (off: nothing)
+		src.set_meta("ls_core_refused", not allowed)
 	if staged:
 		var soft: bool = fx.reduce_flashing or not allowed
 		var life: float = float(row[2] if soft else row[1])
@@ -4830,6 +4870,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 		mat.set_shader_parameter("calm_intensity", soft_power)
 		mat.set_shader_parameter("fade_soft_opacity", true)
+		var LY = LAYERS.mod("flash")
+		if LY != null:
+			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
 		if shrink:
 			# No camera-facing circle or baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
@@ -4837,7 +4880,12 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			var ring_px: float = read_px * 1.45
 			var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
 			var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
-			fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, dcol(src, "light", tint), 0.26, ring_size * 0.22, ring_size,
+			var ring_col := dcol(src, "light", tint)
+			var LYR = LAYERS.mod("flash")
+			if LYR != null:
+				LYR.death_ring(fx, p, CORE_RING_S, ring_col, ring_size, ring_px, ring_seed, dsmoke(src))
+			else:
+				fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
 				SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))

@@ -24,6 +24,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 const FLOOK := preload("res://fx/faction_look.gd")
 var failures := 0
 
@@ -101,7 +102,16 @@ func _midflight_calm_check() -> void:
 				mode + " lifted metal core and atlas share the soft envelope")
 			_check_picture(node, (1.0 if is_body else 1.25) if calm else (3.8 if is_body else 5.2),
 				0.46 if is_body else (0.42 if calm else 0.12), mode + " lifted metal impact")
-		_check(lifted == 2, "lifted metal flash and body both reached the material check")
+		_check(lifted == (1 if LAYERS.on("core") else 2), "lifted metal flash and body both reached the material check")   # issue 2419: the core layer draws its own body
+		if LAYERS.on("core"):   # issue 2419: the core layer's metal body, checked at its own hit position (Artoo on PR 2428)
+			var core_bodies: Array = fx.get_children().filter(func(nd): return nd is MeshInstance3D and str(nd.get_meta("fx_picture_kind", "")) == "core" \
+				and nd.global_position.x >= 30.0)
+			_check(core_bodies.size() == 1, "%s core layer metal body reached the check (%d found)" % [mode, core_bodies.size()])
+			if core_bodies.size() == 1:
+				var cb := core_bodies[0] as MeshInstance3D
+				var cm := cb.material_override as ShaderMaterial
+				_check_picture(cb, 1.0 if calm else 3.8, 0.46, mode + " core layer metal body")
+				_check(float(cm.get_shader_parameter("soft_flash")) == (1.0 if calm else 0.0), mode + " core layer metal body follows Reduce Flashing")
 		var lamp: OmniLight3D = fx._lpool[0]
 		_check(lamp.visible and (lamp.light_energy < 3.2 if calm else lamp.light_energy > 5.0),
 			"in-flight %s event light at arrival: %.2f power" % [mode, lamp.light_energy])
@@ -275,7 +285,7 @@ func _impact_tiers() -> void:
 			var mat := body.material_override as ShaderMaterial if body != null else null
 			_check(vents.size() == 1 and vents[0].life < WEAP.FLAME_CAP and pool != null and pool.mi.get_parent() == target._dmg_root,
 				"penetration gives one short, outward, hull-local afterbeat")
-			_check(mat != null and mat.shader.code.contains("smoothstep(0.12, 0.55, thick.b)") and mat.get_shader_parameter("smoke_tone") != 0.14,
+			_check((LAYERS.on("core") and body != null) or (mat != null and mat.shader.code.contains("smoothstep(0.12, 0.55, thick.b)") and mat.get_shader_parameter("smoke_tone") != 0.14),   # issue 2419: the core layer draws its own body
 				"penetrating fire body rejects dark atlas lobes instead of painting an opaque soot cap")
 			_check(not target._marks.is_empty() and not log.any(func(e): return e.fam == "glance"),
 				"damaging heavy macro at %.1f percent mitigation stays a hull hit" % (float(hit.armorFraction) * 100.0))
@@ -354,7 +364,9 @@ func _substance_hits() -> void:
 				_check(lamp.is_equal_approx(glow) and not kinds.has(27) and not kinds.has(19) and _eclipse_ejecta(fx, glow),
 					label + ": impact sparks and embers take the Eclipse damage glow with no soot")
 			else:
-				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and kinds.has(19))),
+				# issue 2419: with the sparks layer on, its embers are drawn in its own pool (fx.pools["lsp"]), not as kind 19
+				var embers := kinds.has(19) or (LAYERS.on("sparks") and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
+				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and embers)),
 					label + ": metal keeps its plates, soot and embers")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
@@ -392,9 +404,14 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 	var streaks: POOLS.Pool = fx.pools["stk"]
 	var sprites: POOLS.Pool = fx.pools["spr"]
 	var expected := Vector3(glow.r, glow.g, glow.b)
-	if streaks.emitted == 0:
+	var pools := [streaks, sprites]
+	var thrown: int = streaks.emitted
+	if LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer throws into its own pool
+		pools.append(fx.pools["lsp"])
+		thrown += int(fx.pools["lsp"].emitted)
+	if thrown == 0:
 		return false
-	for pool in [streaks, sprites]:
+	for pool in pools:
 		for i in range(0, pool.pending.size(), POOLS.STRIDE * pool.vpp):
 			# Issue 2161 (R372): the warm yellow-white hot fleck (kind 19) never lands on an Eclipse hit; its embers are
 			# the violet-white faction tick embers only.

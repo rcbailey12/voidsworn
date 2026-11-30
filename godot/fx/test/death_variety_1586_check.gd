@@ -60,7 +60,10 @@ func _run() -> void:
 	# Codex on PR 1666: the ribbons themselves, not only the markers: the white web lines before the split, the prism
 	# shafts just after it
 	check(int(res["ithar"]["web_ribs"]) >= 5, "ithar: %d white fracture lines drawn before the split" % int(res["ithar"]["web_ribs"]))
-	check(int(res["ithar"]["shaft_ribs"]) >= 4, "ithar: %d prism shafts drawn at the split" % int(res["ithar"]["shaft_ribs"]))
+	if preload("res://fx/fx_layers.gd").on("flash"):   # issue 2419: the flash layer drops the straight shafts (Ryan dislikes straight lines)
+		check(int(res["ithar"]["shaft_ribs"]) == 0, "ithar: flash layer on, %d straight prism shafts at the split" % int(res["ithar"]["shaft_ribs"]))
+	else:
+		check(int(res["ithar"]["shaft_ribs"]) >= 4, "ithar: %d prism shafts drawn at the split" % int(res["ithar"]["shaft_ribs"]))
 	check(int(res["voidsworn"]["web_ribs"]) == 0 and int(res["voidsworn"]["shaft_ribs"]) == 0, "voidsworn: no Glasswright web or shafts")
 	check(_has(res["deathless"]["beats"], "implode"), "deathless: the core snaps inward")
 	check(_count(res["chorus"]["beats"], "twitch") >= 1 and _count(res["chorus"]["beats"], "twitch_step") >= 16, "chorus: two or three eased twitches really turn the pieces (%d steps)" % _count(res["chorus"]["beats"], "twitch_step"))

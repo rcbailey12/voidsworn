@@ -1,0 +1,278 @@
+extends RefCounted
+# Issue 2419, layer-split effects experiment: the DEBRIS layer (thrown matter: hull fragments, plates, chips and shards).
+# Loaded only when VS_LAYER_SPLIT includes "debris" (fx/fx_layers.gd); with the switch off nothing here runs.
+#
+# What it changes, all inside today's pools (no new nodes, no lights, no flashes):
+#   hit_debris   heavy and ordinary hull hits (fx_weapons.gd _throw_debris): a graded throw instead of one even handful,
+#                a couple of big plates that peel off slowly, a band of mid plates and ribs, and a fan of small fast chips;
+#                each tier tumbles at its own rate and the small ones cool first.
+#   death_cloud  the core throw of a big death (fx_death.gd _throw_frags): the same graded throw out of the bite, painted
+#                from the hull, on top of today's physics plates; Glasswrights throw panes and splinters of glass.
+#   dress_plate  the pooled physics plates: the ship's own metal (not near-black), a hot torn rim that cools white-gold,
+#                faction rim, dark; Glasswright plates are pale glass that holds its stored light and glints.
+# It draws from its own random sequence, so the other layers' random draws stay the same with this layer on.
+
+const POOLS := preload("res://fx/fx_pool.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+
+const PLATE_SHADER := """
+shader_type spatial;
+render_mode cull_disabled, fog_disabled;
+global uniform float scene_t;
+global uniform float fx_gain;
+instance uniform float spawn_t = -100.0;
+instance uniform vec3 rim_col = vec3(1.0, 0.34, 0.05);
+instance uniform vec3 paint = vec3(0.2, 0.21, 0.22);
+instance uniform float glass = 0.0;
+varying vec3 lp;
+varying float rim;
+float eh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float en(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(eh(i), eh(i + vec3(1.0, 0.0, 0.0)), f.x), mix(eh(i + vec3(0.0, 1.0, 0.0)), eh(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+		mix(mix(eh(i + vec3(0.0, 0.0, 1.0)), eh(i + vec3(1.0, 0.0, 1.0)), f.x), mix(eh(i + vec3(0.0, 1.0, 1.0)), eh(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
+}
+void vertex() { lp = VERTEX; rim = COLOR.r; }
+void fragment() {
+	float age = max(scene_t - spawn_t, 0.0);
+	float g = en(lp * 9.0);
+	float edge_n = en(lp * 5.0 + 3.0);
+	if (glass > 0.5) {
+		// a pane of pearl glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles, and the
+		// stored light inside fading slowly from the torn edge inward (never orange)
+		float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
+		vec3 spectral = clamp(abs(fract(fres * 1.4 + lp.x * 0.9 + lp.z * 0.6 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+		ALBEDO = mix(vec3(0.62, 0.68, 0.74), vec3(0.80, 0.86, 0.92), g) * 0.55;
+		METALLIC = 0.0;
+		ROUGHNESS = 0.08 + 0.1 * g;
+		SPECULAR = 0.9;
+		float stored = exp(-age / 2.6);
+		float edge = smoothstep(0.55, 1.0, rim) * (0.55 + 0.45 * edge_n);
+		vec3 light = rim_col * (0.10 + 1.1 * edge) * stored;
+		EMISSION = (light + mix(rim_col, spectral, 0.75) * fres * (0.35 + 0.65 * stored)) * fx_gain;
+	} else {
+		// torn plate of the ship's own metal, sooted toward the tear; the torn rim starts white-gold along most of the
+		// edge, narrows and reddens to the faction rim colour, then goes dark (about two seconds)
+		float soot = smoothstep(0.25, 0.75, en(lp * 3.0 + 7.0)) * (0.45 + 0.55 * rim);
+		vec3 metal = paint * (0.75 + 0.5 * g);
+		ALBEDO = mix(metal, vec3(0.03, 0.028, 0.026), soot * 0.8);
+		METALLIC = mix(0.65, 0.25, soot);
+		ROUGHNESS = mix(0.45, 0.9, soot);
+		float hot = exp(-age / 0.22);
+		float warm = exp(-age / 1.25);
+		float reach = mix(0.9, 0.55, hot);
+		float edge = smoothstep(reach, 1.0, rim) * smoothstep(0.35 - 0.3 * hot, 0.65, edge_n) * (0.6 + 0.4 * g);
+		// r4: the white-hot edge whitens the faction's own rim colour, never a fixed gold (Directorate stays blue-white)
+		vec3 rim_hue = rim_col / max(max(rim_col.r, max(rim_col.g, rim_col.b)), 1e-3);
+		vec3 heat = mix(rim_col * 0.6, mix(rim_col, mix(rim_hue, vec3(1.0), 0.55), 0.75), hot);
+		EMISSION = heat * edge * (warm * 1.8 + hot * 1.5) * fx_gain;
+	}
+}
+"""
+
+
+static var _mat: ShaderMaterial = null
+
+
+# Issue 1204: drop the cached plate material before quit (render/static_caches.gd lists this script).
+static func clear_static() -> void:
+	_mat = null
+
+
+# issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
+static func warm_mats(_fx) -> Array:
+	return [_plate_mat()]
+
+
+static func _plate_mat() -> ShaderMaterial:
+	if _mat == null:
+		var sh := Shader.new()
+		sh.code = PLATE_SHADER
+		_mat = ShaderMaterial.new()
+		_mat.shader = sh
+	return _mat
+
+
+static func _rng(p: Vector3, t: float) -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(Vector4(snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(t, 0.001)))
+	return r
+
+
+static func _rdir(r: RandomNumberGenerator) -> Vector3:
+	var z := r.randf() * 2.0 - 1.0
+	var an := r.randf() * TAU
+	var q := sqrt(1.0 - z * z)
+	return Vector3(q * cos(an), q * sin(an), z)
+
+
+static func _share(fx) -> float:
+	return 1.0 if fx.quality == "max" else (0.3 if fx.quality == "low" else 0.75)
+
+
+# One fragment straight into the shared pool, with this layer's own random sequence (fx.hit_fragment draws fx.rng).
+static func _emit(fx, r: RandomNumberGenerator, p: Vector3, t: float, life: float, vel: Vector3, size: float, heat: float,
+		spin: float, drag: float, paint: Color, profile: int, lead: bool, finish: Dictionary) -> void:
+	var ax := _rdir(r)
+	var particle := POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life),
+		Vector4(ax.x, ax.y, ax.z, spin), Vector4(size * fx.unit, r.randf(), -1 - profile if lead else profile, drag),
+		Vector4(paint.r, paint.g, paint.b, heat))
+	(fx.pools["plate"] as FRAGMENTS.Pool).emit(particle, finish)
+
+
+static func _out(n: Vector3, v: Vector3, min_up: float) -> Vector3:
+	var d: Vector3 = v.normalized() if v.length() > 1e-5 else n
+	var up := d.dot(n)
+	if up < min_up:
+		d = (d + n * (min_up - up + 0.05)).normalized()
+	return d
+
+
+static func _profile(r: RandomNumberGenerator, glass: bool, rib: bool) -> int:
+	var base: int = FRAGMENTS.GLASS if glass else (FRAGMENTS.RIB if rib else FRAGMENTS.PLATE)
+	return base + r.randi() % FRAGMENTS.VARIANTS
+
+
+# ---------------------------------------------------------------- hits
+
+# Replaces the body of fx_weapons.gd _throw_debris for plate and glass targets (the Chorus "drop" branch stays today's).
+# Same contract: everything leaves the struck face, outward of the plate; heat only on hot-plate metal; logged as "debris".
+static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
+		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary) -> void:
+	var r := _rng(p, T)
+	var glass: bool = response.debris == "glass"
+	var hot: bool = response.get("hot_plate", false)
+	var paint: Color = fx.faction_info(faction).fragment_paint
+	var share := _share(fx) * (1.3 if macro else 1.0)
+	var n_lead := 1 if count < 4 else 2
+	var n_mid := maxi(1, int(round(count * 1.0 * share)))
+	var n_chip := maxi(2, int(round(count * (2.6 if glass else 2.0) * share)))
+	if fx.quality == "low":
+		n_lead = 1
+		n_mid = 1
+		n_chip = 2
+	var finish := FRAGMENTS.source(target, p, n)
+	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 7.0)
+	# a tangent frame on the plate, so the plates peel along it and the chips fan across it
+	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var t2 := n.cross(t1)
+	var axis_n: Vector3 = axis.normalized() if axis.length() > 1e-4 else n
+	# 1) the big plates: torn off the rim of the hole, slow, turning lazily, outliving everything else
+	for j in n_lead:
+		var a := r.randf() * TAU
+		var tang := t1 * cos(a) + t2 * sin(a)
+		var v := _out(n, axis_n * 0.35 + tang * 0.75 + n * 0.45, 0.35) * speed * k * r.randf_range(0.12, 0.22)
+		var o := p + (n * 0.12 + tang * 0.22) * k
+		var sz := size * k * (r.randf_range(4.3, 5.0) if j == 0 else r.randf_range(3.4, 4.0))
+		var spin := r.randf_range(0.7, 1.8) * (1.0 if r.randf() < 0.5 else -1.0)
+		_emit(fx, r, o, T + 0.03 + r.randf() * 0.05, r.randf_range(5.0, 6.5), v, sz, heat * 0.45 if hot else 0.0,
+			spin, 0.55, paint, _profile(r, glass, false), true, finish)
+		W._note(fx, "debris", fam, v, n, 5.0)
+	# 2) mid plates and ribs: thrown out of the hole in a wide cone, tumbling
+	for j in n_mid:
+		var v := _out(n, axis_n + _rdir(r) * 0.75, 0.3) * speed * k * r.randf_range(0.3, 0.6)
+		var o := p + (n * 0.14 + _rdir(r).slide(n) * 0.12) * k
+		var sz := size * k * r.randf_range(2.2, 3.2)
+		var spin := r.randf_range(2.5, 5.5) * (1.0 if r.randf() < 0.5 else -1.0)
+		_emit(fx, r, o, T + 0.01 + r.randf() * 0.04, r.randf_range(3.2, 5.0), v, sz, heat * 0.75 if hot else 0.0,
+			spin, 0.28, paint, _profile(r, glass, j % 2 == 0), false, finish)
+		W._note(fx, "debris", fam, v, n, 3.2)
+	# 3) chips: small, fast, hot first and cooling, spinning hard, in a tighter cone along the blow
+	for j in n_chip:
+		var v := _out(n, axis_n + _rdir(r) * 0.5, 0.25) * speed * k * r.randf_range(0.6, 1.15)
+		var o := p + n * 0.16 * k
+		var sz := size * k * r.randf_range(0.9, 1.7) * (0.8 if glass else 1.0)
+		var spin := r.randf_range(7.0, 14.0) * (1.0 if r.randf() < 0.5 else -1.0)
+		_emit(fx, r, o, T + r.randf() * 0.03, r.randf_range(1.4, 2.8), v, sz, heat if hot else 0.0,
+			spin, r.randf_range(0.12, 0.3), paint, _profile(r, glass, j % 3 == 0), false, finish)
+		W._note(fx, "debris", fam, v, n, 1.4)
+
+
+# ---------------------------------------------------------------- deaths
+
+# The core throw out of the bite (fx_death.gd _throw_frags): today's physics plates (same calls, same counts) plus a
+# graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
+static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
+	var L: float = s.hull.L
+	if fx.death_story:
+		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP)
+		D._spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, D.STORY_DEBRIS_DAMP)
+	else:
+		D._spawn_ship_debris(fx, s, p, inherited, 10 if big else 7, L * 0.012, 0.0)
+		D._spawn_ship_debris(fx, s, p, inherited, 4 if big else 3, L * 0.03, 0.0)
+	if not fx.pools.has("plate"):
+		return
+	var T: float = fx.now
+	var r := _rng(p, T)
+	var style := str(D.dstyle(s).get("style", ""))
+	var glass := style == "shatter"
+	var organic: bool = s.faction == "chorus"
+	if organic:
+		return
+	var hot: bool = s.faction in ["voidsworn", "corsair"]
+	var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
+	if glass:
+		# cool pearl glass, a touch blue, so the panes read as glass against the pale hull and not as paper
+		paint = paint.lerp(Color(0.74, 0.84, 0.96), 0.4)
+		# whole panes shear off too: three more of the big pooled plates (dressed as glass by dress_plate)
+		D._spawn_ship_debris(fx, s, p, inherited, 3, L * 0.03, D.STORY_DEBRIS_DAMP if fx.death_story else 0.0)
+	var out := out_w
+	out.y *= 0.3
+	out = out.normalized() if out.length() > 1e-4 else Vector3.RIGHT
+	var finish := FRAGMENTS.source(s, p - out * L * 0.03, out)
+	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 9.0)
+	var share := _share(fx) * (1.5 if big else 1.0)
+	var n_lead := 3 if big else 2
+	var n_mid := int(round((10 if not glass else 12) * share))
+	var n_chip := int(round((22 if not glass else 44) * share))
+	var origin := p - out * L * 0.02
+	# lateral, in the board plane: the cloud spreads round the break, mostly forward out of the bite
+	var side := out.cross(Vector3.UP).normalized()
+	var dirf := func(bias: float) -> Vector3:
+		var a := r.randf_range(-PI, PI) * (1.0 - bias * 0.55)
+		var d := out * cos(a) + side * sin(a)
+		d.y = r.randf_range(-0.18, 0.28)
+		return d.normalized()
+	for j in n_lead:
+		var d: Vector3 = dirf.call(0.8)
+		var v: Vector3 = inherited + d * L * r.randf_range(0.05, 0.10)
+		var sz := L * r.randf_range(0.038, 0.05) * (0.8 if glass else 1.0)
+		_emit(fx, r, origin + d * L * 0.02, T + r.randf() * 0.06, r.randf_range(7.0, 9.0), v, sz,
+			0.5 if hot else 0.0, r.randf_range(0.5, 1.4) * (1.0 if r.randf() < 0.5 else -1.0), 0.45, paint,
+			_profile(r, glass, false), true, finish)
+	for j in n_mid:
+		var d: Vector3 = dirf.call(0.5)
+		var v: Vector3 = inherited + d * L * r.randf_range(0.12, 0.26)
+		var sz := L * r.randf_range(0.018, 0.032) * (0.85 if glass else 1.0)
+		_emit(fx, r, origin + d * L * 0.015, T + r.randf() * 0.05, r.randf_range(4.5, 6.5), v, sz,
+			0.8 if hot else 0.0, r.randf_range(2.0, 5.0) * (1.0 if r.randf() < 0.5 else -1.0), 0.6, paint,
+			_profile(r, glass, j % 2 == 0), false, finish)
+	for j in n_chip:
+		var d: Vector3 = dirf.call(0.2)
+		var v: Vector3 = inherited + d * L * r.randf_range(0.25, 0.55)
+		var sz := L * r.randf_range(0.007, 0.014) * (0.8 if glass else 1.0)
+		_emit(fx, r, origin, T + r.randf() * 0.04, r.randf_range(2.4, 4.0) * (1.3 if glass else 1.0), v, sz,
+			1.0 if hot else 0.0, r.randf_range(6.0, 13.0) * (1.0 if r.randf() < 0.5 else -1.0), r.randf_range(0.7, 1.1),
+			paint, _profile(r, glass, j % 3 == 0), false, finish)
+
+
+# ---------------------------------------------------------------- physics plates
+
+# Called from fx_death.gd _spawn_debris_inner in place of today's instance-parameter block (rendering only).
+static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color) -> void:
+	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy" or mesh.material_override == null:
+		return
+	if mesh.material_override != _plate_mat():
+		mesh.material_override = _plate_mat()
+	var st: Dictionary = piece.get("dstyle", {})
+	var glass := str(st.get("style", "")) == "shatter"
+	var paint := Color(0.2, 0.21, 0.22)
+	var s = fx.ships.get(piece.get("leash", ""))
+	if s != null and is_instance_valid(s) and "fac" in s and s.fac is Dictionary:
+		paint = s.fac.get("fragment_paint", paint)
+	mesh.set_instance_shader_parameter("spawn_t", fx.now)
+	mesh.set_instance_shader_parameter("rim_col", rim)
+	mesh.set_instance_shader_parameter("paint", paint)
+	mesh.set_instance_shader_parameter("glass", 1.0 if glass else 0.0)
