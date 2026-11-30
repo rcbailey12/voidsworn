@@ -2313,9 +2313,31 @@ static func _reserve_cut_lanes(work: int, share_lanes: bool) -> int:
 	return lanes
 
 
-static func _run_cut_group(work: Callable, count: int, lanes: int, label: String) -> void:
-	var group := WorkerThreadPool.add_group_task(work, count, lanes, true, label)
-	WorkerThreadPool.wait_for_group_task_completion(group)
+class CutBatch extends RefCounted:
+	var next := 0
+	var lock := Mutex.new()
+
+	func run(work: Callable, count: int) -> void:
+		while true:
+			lock.lock()
+			var i := next
+			next += 1
+			lock.unlock()
+			if i >= count:
+				return
+			work.call(i)
+
+
+static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String) -> void:
+	# Godot's group join sleeps even inside the pool. A cut must not hold a worker idle waiting for another lane.
+	# Do work on the parent too, then join only its own newer tasks, which lets Godot run queued work while waiting.
+	var batch := CutBatch.new()
+	var jobs: Array[int] = []
+	for i in mini(lanes, count - 1):
+		jobs.append(WorkerThreadPool.add_task(batch.run.bind(work, count), true, label))
+	batch.run(work, count)
+	for tid in jobs:
+		WorkerThreadPool.wait_for_task_completion(tid)
 	_lane_budget_lock.lock()
 	_lanes_in_use -= lanes
 	_lane_budget_lock.unlock()
@@ -2336,7 +2358,9 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# cut. A16's headless cut was 2.8 s, about 1 s of it one plating surface cut after all the others; on the PC it was
 	# 5.4 s, longer than a capital's 2.67 s death, so a kill before the cut was ready lost its pieces.
 	var surfs: Array = job["surfs"]
-	var lanes := 0 if plan.is_empty() or surfs.size() < 2 or cut_serial else _reserve_cut_lanes(surfs.size(), share_lanes)
+	# Direct calls are serial references. Only a cut worker may fan out and join its helpers.
+	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0
+	var lanes := _reserve_cut_lanes(surfs.size(), share_lanes) if parallel and not plan.is_empty() and surfs.size() > 1 else 0
 	if lanes == 0:
 		for sd in surfs:
 			if abort != null and abort.cancelled(): return []
@@ -2345,7 +2369,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		var parts: Array = []
 		for i in surfs.size():
 			parts.append({"pieces": _blank_pieces(job, plan, ns, n_main)})
-		_run_cut_group(func(i: int) -> void:
+		_run_cut_batch(func(i: int) -> void:
 			_cut_surface(job, surfs[i], (parts[i] as Dictionary)["pieces"], ns, plan, warp, seeds, abort),
 			surfs.size(), lanes, "death cut surfaces")
 		for part in parts:
@@ -2370,16 +2394,16 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# issue 2425: first every piece finds its boundary edges, then a loop is capped only when the cut made it: a cut edge
 	# borders two pieces, while a rim the source mesh already had open (a dieted plate's underside, a nozzle mouth) borders
 	# one. Only boundary edges are counted, so this costs next to nothing beside the seal itself.
-	lanes = 0 if pieces.size() < 2 or cut_serial else _reserve_cut_lanes(pieces.size(), share_lanes)
+	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
 	if lanes == 0:
 		for pc in pieces:
 			if abort != null and abort.cancelled(): return []
 			_seal_edges(pc, abort)
 	else:
-		_run_cut_group(func(i: int) -> void: _seal_edges(pieces[i], abort), pieces.size(), lanes, "death cut edges")
+		_run_cut_batch(func(i: int) -> void: _seal_edges(pieces[i], abort), pieces.size(), lanes, "death cut edges")
 	if abort != null and abort.cancelled(): return []
-	# _run_cut_group handed the lanes back, so the loops reserve their own (Artoo on PR 2427)
-	lanes = 0 if pieces.size() < 2 or cut_serial else _reserve_cut_lanes(pieces.size(), share_lanes)
+	# The edge batch handed its lanes back, so the loops reserve their own (Artoo on PR 2427).
+	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
 	var sides := {}
 	for pc in pieces:
 		var seal: Dictionary = pc.get("_seal", {})
@@ -2390,7 +2414,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			if abort != null and abort.cancelled(): return []
 			_seal_loops(pc, abort, envelope, sides)
 	else:
-		_run_cut_group(func(i: int) -> void: _seal_loops(pieces[i], abort, envelope, sides), pieces.size(), lanes, "death cut seals")
+		_run_cut_batch(func(i: int) -> void: _seal_loops(pieces[i], abort, envelope, sides), pieces.size(), lanes, "death cut seals")
 	return pieces
 
 

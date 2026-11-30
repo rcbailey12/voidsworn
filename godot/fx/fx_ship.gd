@@ -434,7 +434,7 @@ func hide_live_hull() -> void:
 		view.clear_rcs_puffs()
 
 
-func teardown(fx, wait_for_damage := true) -> void:
+func teardown(fx) -> void:
 	clear_rift_pose()
 	gone = true
 	end_brownout()
@@ -442,8 +442,6 @@ func teardown(fx, wait_for_damage := true) -> void:
 		root.set("fx_clock", null)
 	_hide_attachments()
 	fx.discard_ship_cut(self)
-	if wait_for_damage:
-		wait_damage()
 	BREACH.clear_nodes(self)
 	for t in _trails:
 		if is_instance_valid(t["mi"]):
@@ -2656,7 +2654,9 @@ func flush_damage(fx) -> void:
 	if _dmg_task < 0:
 		return
 	var work: BREACH.RebuildWork = _dmg_job["work"]
-	wait_damage()
+	if not wait_damage(fx, Time.get_ticks_msec() + fx.WORKER_DRAIN_MS):
+		push_warning("[fx] damage rebuild still running at the flush deadline: " + id)
+		return
 	if gone or (dead and (get_meta("death_hulk", true) or has_meta("death_hidden"))):
 		return
 	_dmg_surface_cache = work.surface_cache
@@ -2894,11 +2894,15 @@ func cut_matches_damage(job: Dictionary) -> bool:
 	return not damage_pending() and not job.is_empty() and int(job.get("damage_revision", 0)) == damage_revision
 
 
-func wait_damage() -> void:
-	if _dmg_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_dmg_task)
-		_dmg_task = -1
-		_dmg_job.erase("work")
+func wait_damage(fx, deadline: int) -> bool:
+	if _dmg_task < 0:
+		return true
+	if not fx.worker_ready_before(_dmg_task, deadline):
+		return false
+	WorkerThreadPool.wait_for_task_completion(_dmg_task)
+	_dmg_task = -1
+	_dmg_job.erase("work")
+	return true
 
 
 func _build_section(fx, i: int, up: bool) -> void:

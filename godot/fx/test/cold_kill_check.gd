@@ -94,7 +94,16 @@ func _run() -> void:
 		DEATH.cut_serial = serial
 		var copy := job.duplicate()
 		var t0 := Time.get_ticks_usec()
-		var pieces: Array = DEATH._cut(copy)
+		var pieces: Array
+		if serial:
+			pieces = DEATH._cut(copy)
+		else:
+			var out := [[]]
+			var tid := WorkerThreadPool.add_task(func() -> void: out[0] = DEATH._cut(copy))
+			while not WorkerThreadPool.is_task_completed(tid):
+				await process_frame
+			WorkerThreadPool.wait_for_task_completion(tid)
+			pieces = out[0]
 		ms[serial] = float(Time.get_ticks_usec() - t0) / 1000.0
 		sig[serial] = _signature(pieces)
 		check(pieces.size() >= 4, "the cut made its pieces (%d)" % pieces.size())
