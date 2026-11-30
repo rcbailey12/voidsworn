@@ -51,6 +51,9 @@ plus roughly one PC clip job per family (about 30 GPU jobs).
 
 ## 5. Risks
 
+- **Research input.** contrib/muse/research/damage_effects_quality.md (2365, PR 2371) is input only. Its corrections block
+  wins: route B atlases already ship, no gas shell at the core, the fire core is for the metal factions only.
+
 - **Frame time.** The cloud cannot time frames. Step 1 gates the switch-on.
 - **Check baselines.** The sparks layer burns rng draws so the other layers stay identical; turning sparks on alone changes
   nothing else, but baselines that count draws must know this.
