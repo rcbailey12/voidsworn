@@ -1,12 +1,15 @@
 # Issue 2419: the layer-split effects experiment switch. OFF by default, so the game and the playtest exe are unchanged.
 #
-# Each effect layer (flash, core, debris, smoke, sparks, scorch) was reworked by its own agent, judged in its own close-up
-# clip; the layer code lives in fx/layers/<layer>.gd and the existing effects call into it only when its layer is on.
+# Each death and hit layer (flash, core, debris, smoke, sparks, scorch; issue 2436 adds the weapon layers below) was
+# reworked by its own agent, judged in its own close-up clip; the layer code lives in fx/layers/<layer>.gd and the existing effects call into it only when its layer is on.
 #
 # Turn layers on for a run with the environment variable VS_LAYER_SPLIT: "all", or a comma list such as "flash,core".
 # The project setting rendering/effects/layer_split (a string, default "") does the same; it is not written to
 # project.godot, so with nothing set every `on()` is false and no effect code path, random draw or node count changes.
-const LAYERS := ["flash", "core", "debris", "smoke", "sparks", "scorch"]
+# Issue 2436 adds the weapon layers: muzzle (muzzle flash and beam charge), body (the round, bolt or beam itself), trail
+# (what a round leaves behind in flight), impact (a weapon hit on a hull, built on the core, debris, sparks and scorch
+# layers) and shield (a weapon hit on a shield). "all" turns on every layer of both sets.
+const LAYERS := ["flash", "core", "debris", "smoke", "sparks", "scorch", "muzzle", "body", "trail", "impact", "shield"]
 
 static var _set: Dictionary = {}   # not GPU: layer names
 static var _read := false   # not GPU: a flag
