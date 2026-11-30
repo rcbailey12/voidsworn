@@ -225,8 +225,7 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 	var start := battle.game_t
 	var fx_start: float = battle.gfx.now
 	battle._play_command_batch({"events": events, "view": api.view()})
-	# Leave the latter cuts to return on their own. Skip the first through the live key handler
-	# only after it has entered the close shot and faded the board ring.
+	# Skip the group cut through the live key handler after it has faded the board ring.
 	while (battle.busy or float(battle.gfx.now) < fx_start + 12.0 or cuts[2] > 0 or
 			battle.cam._cut_return_elapsed < CAM.CUT_RETURN_S) and battle.game_t - start < 30.0:
 		for id in ids:
@@ -248,6 +247,7 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 		peak_frame = maxi(peak_frame, now - last_frame)
 		last_frame = now
 	battle.recording_cue.disconnect(cut_watch)
+	# Three deaths are staggered by about 220 ms each. The one-second limit also allows for frame time.
 	var span := float(started.get(ids[-1], INF)) - float(started.get(ids[0], 0.0))
 	_check(started.size() == ids.size() and span < 1.0,
 		"first to third death playback starts inside 1000 ms (observed %.0f ms)" % (span * 1000.0))
