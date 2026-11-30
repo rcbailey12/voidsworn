@@ -162,7 +162,7 @@ static func ledger_theme(k: float) -> Theme:
 	return th
 
 # ---------------------------------------------------------------- type (OFL, godot/ui/theme/fonts)
-# Chakra Petch (angular) for every word, Azeret Mono for numbers that decide something (odds, damage, hull, keys).
+# Big Shoulders Display and Barlow for every word, Azeret Mono for numbers that decide something (odds, damage, hull, keys).
 const FONT_DIR := "res://ui/theme/fonts/"
 static var _fonts := {}
 
@@ -223,7 +223,7 @@ static func _variant(key: String, base: Font, spacing_px: int, wght := 0) -> Fon
 
 
 # R436 C28 (Ryan, Nov 23 2026): four faces, one job each. Big Shoulders Display heads, Barlow body text, Azeret Mono
-# numbers, Michroma for the wordmark only (docs/playbooks/screens.md, "Council picks"). The old Chakra Petch faces of
+# numbers, Michroma for the wordmark only (docs/playbooks/screens.md, "Council picks"). The old angular display faces of
 # this shell now resolve to that set, so every screen still built on them follows.
 # body text: Barlow Regular
 static func body() -> Font:

@@ -2,7 +2,7 @@ extends RefCounted
 # The game's name, its title-screen line and its type faces, in one place for every G2 screen (title, settings, battle
 # HUD, campaign fallback). One font set (R436, issue 1406): Michroma is the title wordmark only; headers and small caps
 # labels use Big Shoulders Display, body text Barlow and figures Azeret Mono, the same faces as the orders kit
-# (godot/ui/theme/fonts, OFL). Oxanium, Chakra Petch and Barlow Semi Condensed are no longer used on screen.
+# (godot/ui/theme/fonts, OFL).
 #
 # Renaming the game: change TITLE (and TAGLINE) here only. Both follow contrib/opus/compute/rename_map_final.md. The title screen fits any
 # length on one line; the window title follows TITLE.

@@ -271,7 +271,7 @@ if (hasPwsh) {
     fs.mkdirSync(bin);
     fs.symlinkSync(fs.realpathSync(which.stdout.trim()), path.join(bin, 'pwsh'));
     lookupCases((tail, extra) => spawnSync(path.join(bin, 'pwsh'), ['-NoProfile', '-File', path.join(PC, 'runner_common.ps1'), 'preflight-tools', ...tail],
-      { encoding: 'utf8', env: { ...process.env, USERPROFILE: temp, PATH: bin, FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } }), temp, 'pwsh');
+      { encoding: 'utf8', env: { ...process.env, USERPROFILE: temp, LOCALAPPDATA: temp, PATH: bin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } }), temp, 'pwsh');
   }
   pass('pwsh: the scripts parse, the preflight finds and misses tools (exit 2), strict hashcheck stops (exit 14), the doctor reads claims');
 } else if (process.platform !== 'win32') console.log('SKIP pwsh runs: no PowerShell 7 on this machine');
@@ -322,7 +322,7 @@ function job(name, body, extra = {}) {
   const emptyBin = path.join(isolated, 'empty_bin');
   fs.mkdirSync(emptyBin);
   lookupCases((tail, extra) => spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(PC, 'runner_common.ps1'), 'preflight-tools', ...tail],
-    { encoding: 'utf8', windowsHide: true, timeout: 240000, env: { ...process.env, USERPROFILE: path.join(isolated, 'profile'), PATH: emptyBin, FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } }), isolated, 'Windows PowerShell 5.1');
+    { encoding: 'utf8', windowsHide: true, timeout: 240000, env: { ...process.env, USERPROFILE: path.join(isolated, 'profile'), LOCALAPPDATA: isolated, PATH: emptyBin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } }), isolated, 'Windows PowerShell 5.1');
 }
 
 // Issue 1352 (Astra pre-merge audit of PR 1806): one deadline for a probe, and paths that reach the job unchanged.
@@ -335,7 +335,7 @@ function job(name, body, extra = {}) {
     const out = path.join(base, name);
     const started = Date.now();
     const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(PC, 'runner_common.ps1'), 'preflight-tools', out, tools],
-      { encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, USERPROFILE: path.join(base, 'profile'), PATH: bin || emptyBin, FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } });
+      { encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, USERPROFILE: path.join(base, 'profile'), LOCALAPPDATA: base, PATH: bin || emptyBin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } });
     const seconds = (Date.now() - started) / 1000;
     const txt = fs.existsSync(path.join(out, 'preflight.txt')) ? read(path.join(out, 'preflight.txt')) : '';
     return { code: r.status, seconds, txt, out, all: r.stdout + r.stderr + txt };

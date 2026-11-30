@@ -39,14 +39,11 @@ const OPEN_CUE := "ui_panel"
 # under these folders is missing from this list, so Credits can never fall out of date again).
 const FONT_FACES := {
 	"Michroma": "res://ui/campaign/fonts/Michroma-Regular.ttf",
-	"Oxanium": "res://ui/campaign/fonts/Oxanium-Variable.ttf",
 	"Big Shoulders Display": "res://ui/theme/fonts/BigShouldersDisplay-VF.ttf",
 	"Barlow": "res://ui/theme/fonts/Barlow-Regular.ttf",
-	"Barlow Semi Condensed": "res://ui/battle/fonts/BarlowSemiCondensed-Regular.ttf",
 	"Azeret Mono": "res://ui/theme/fonts/AzeretMono-VF.ttf",
-	"Chakra Petch": "res://ui/theme/fonts/ChakraPetch-Regular.ttf",
 }
-const FONT_DIRS := ["res://ui/theme/fonts/", "res://ui/battle/fonts/", "res://ui/campaign/fonts/"]
+const FONT_DIRS := ["res://ui/theme/fonts/", "res://ui/campaign/fonts/"]
 
 
 static func px(v: float, k: float) -> int:

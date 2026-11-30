@@ -2,12 +2,52 @@
 # the browser files. After an edit, reseal their checksums (the ports refuse a table file whose checksum differs):
 #   godot --headless --path godot --script res://rules/tools/reseal_tables.gd            (writes both files)
 #   godot --headless --path godot --script res://rules/tools/reseal_tables.gd -- check   (changes nothing; exit 1 if stale)
-# Only the "sha256" field changes; the tables and the required list stay byte for byte as written.
+# Keep the authored order and put each table entry on its own line (issue 2380).
 extends SceneTree
 const RulesScript = preload("res://rules/rules.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
 const JSM = preload("res://rules/jsm.gd")
 const FILES = {"res://rules/data/tables.json": RulesScript, "res://campaign/data/campaign_tables.json": CampaignScript}
+
+func _compact(value: Variant) -> String:
+	if value is Dictionary:
+		var fields := PackedStringArray()
+		for key in value:
+			fields.append(JSM.jstr(key) + ":" + _compact(value[key]))
+		return "{" + ",".join(fields) + "}"
+	if value is Array:
+		var items := PackedStringArray()
+		for item in value:
+			items.append(_compact(item))
+		return "[" + ",".join(items) + "]"
+	if value is float and value == floor(value) and absf(value) < 9007199254740992.0:
+		return str(int(value))
+	if value is String:
+		return JSM.jstr(value)
+	return JSON.stringify(value, "", false, true)
+
+func _layout(doc: Dictionary) -> String:
+	var lines := PackedStringArray(["{"])
+	for key in doc:
+		if key != "tables":
+			lines.append("  " + JSM.jstr(key) + ": " + _compact(doc[key]) + ",")
+	lines.append('  "tables": {')
+	var blocks := PackedStringArray()
+	for name in doc["tables"]:
+		var table: Variant = doc["tables"][name]
+		var rows := PackedStringArray()
+		if table is Dictionary:
+			for key in table:
+				rows.append(JSM.jstr(key) + ": " + _compact(table[key]))
+		elif table is Array:
+			for item in table:
+				rows.append(_compact(item))
+		var body := _compact(table) if rows.is_empty() else (
+			("[" if table is Array else "{") + "\n      " + ",\n      ".join(rows) + "\n    " + ( "]" if table is Array else "}"))
+		blocks.append("    " + JSM.jstr(name) + ": " + body)
+	lines.append(",\n".join(blocks))
+	lines.append_array(PackedStringArray(["  }", "}", ""]))
+	return "\n".join(lines)
 
 func _init() -> void:
 	var check_only := OS.get_cmdline_user_args().has("check")
@@ -15,21 +55,29 @@ func _init() -> void:
 	for path in FILES:
 		var txt := FileAccess.get_file_as_string(path)
 		var j = JSON.parse_string(txt)
-		if not (j is Dictionary) or not (j.get("tables") is Dictionary) or not j.has("sha256"):
+		if not (j is Dictionary) or not (j.get("tables") is Dictionary) or not (j.get("sha256") is String):
 			printerr("FAIL: cannot read ", path); bad += 1; continue
 		var port = FILES[path].new()
 		var sum: String = JSM.sha256(JSM.canon(port._dec(j["tables"]), "t", {}, true))
 		var old := str(j["sha256"])
-		if sum == old:
-			print("  ", path, ": checksum current"); continue
+		j["sha256"] = sum
+		var formatted := _layout(j)
+		if formatted == txt.replace("\r\n", "\n"):
+			print("  ", path, ": checksum and layout current"); continue
 		if check_only:
-			printerr("FAIL: ", path, " checksum is stale (run reseal_tables.gd without 'check')"); bad += 1; continue
-		var at := txt.find(old)
-		if at < 0 or txt.find(old, at + 1) >= 0:
-			printerr("FAIL: ", path, ": cannot find the one old checksum to replace"); bad += 1; continue
+			var reason := "checksum is stale" if sum != old else "layout is stale"
+			printerr("FAIL: ", path, " ", reason, " (run reseal_tables.gd without 'check')"); bad += 1; continue
 		var f := FileAccess.open(path, FileAccess.WRITE)
-		f.store_string(txt.substr(0, at) + sum + txt.substr(at + old.length()))
+		if f == null:
+			printerr("FAIL: cannot write ", path); bad += 1; continue
+		f.store_string(formatted)
+		var err := f.get_error()
 		f.close()
-		print("  ", path, ": resealed ", old.substr(0, 12), " -> ", sum.substr(0, 12))
+		if err != OK:
+			printerr("FAIL: cannot write ", path, ": ", error_string(err)); bad += 1; continue
+		if sum == old:
+			print("  ", path, ": formatted, checksum unchanged")
+		else:
+			print("  ", path, ": resealed ", old.substr(0, 12), " -> ", sum.substr(0, 12))
 	print("FAIL: reseal tables" if bad else "PASS: reseal tables")
 	quit(1 if bad else 0)

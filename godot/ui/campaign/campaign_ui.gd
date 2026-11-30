@@ -48,8 +48,8 @@ var C                      # the campaign (campaign.gd)
 var k := 1.0
 var font: Font
 var font_semi: Font
-var font_goth: Font                   # the display face for page and dialog titles: Chakra Petch Bold caps, tracked (GS.display)
-var font_caps: Font                    # section heads and tags: Chakra Petch Bold caps, tracked (GS.caps)
+var font_goth: Font                   # the display face for page and dialog titles: Big Shoulders Display caps, tracked (GS.display)
+var font_caps: Font                    # section heads and tags: Big Shoulders Display caps, tracked (GS.caps)
 var font_act: Font                     # the finishing action's label (GS.action_font)
 var font_num: Font                     # numbers that decide something: Azeret Mono (GS.num)
 var font_num_b: Font
@@ -203,7 +203,7 @@ func rich_inline(bb: String, size: float = 17) -> RichTextLabel:   # one line, a
 	return r
 func c(text: String, col: Color) -> String: return "[color=" + hexs(col) + "]" + text + "[/color]"
 func n_(text: String, col: Color = BONE) -> String: return "[code]" + c(text, col) + "[/code]"   # a number in rich text: the number face
-# a page or dialog title: Chakra Petch Bold caps, tracked (GS.display); the size argument keeps the old scale (x 0.7)
+# a page or dialog title: Big Shoulders Display caps, tracked (GS.display); the size argument keeps the old scale (x 0.7)
 func gothic(text: String, size: float = 52) -> Label: return lbl(text.to_upper(), size * 0.7, BONE, font_goth, true)
 func _readout(label: String, value: String, col: Color, right: bool = false) -> Control:   # a big number: Azeret Mono, its label in caps
 	var v = vbox(0); var a = caps(label, 17, BONE3); var b = num(value, 28, col)   # label 17: the text floor (RULEBOOK 9.4)
