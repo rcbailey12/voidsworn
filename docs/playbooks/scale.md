@@ -16,7 +16,8 @@ their hex." This file is the single table every board object is sized against. T
   top tier (dreadnought, super-dreadnought, battle-barge, bio-titan, ark, tomb-ark) jumps to 1.67 to 1.85 hexes (29.0 to
   32.0). Each class step draws at least 15 percent bigger and the top tier at least 1.45 battleships, so flagships read
   powerful and distinct (Ryan, Nov 30: "they should feel powerful and distinct"); size_law_check holds this ladder. A wing
-  craft adds `SQUADRON_K = 1.5` (`HT.craft_length()`). Nothing else may multiply by `SHIP_K` (R490).
+  craft is `SQUADRON_K = 0.9` times the law (`HT.craft_length()`, 2.27, under a quarter of a frigate), so a three-craft
+  wing spans under 0.9 of a frigate (issue 2499, Ryan Nov 30: "the squadrons look a bit too large now"). Nothing else may multiply by `SHIP_K` (R490).
 - At rest a crowded hull turns its drawn hull up to 30 degrees or slides it inside its hex, up to 8 units for a flagship
   beside a station (godot/render/rest_pose.gd);
   the rules root, arcs and picking never move. godot/render/test/size_law_check.gd proves no two hulls overlap at rest
@@ -47,8 +48,8 @@ live constants and the glbs, not estimated). "Target" is the R247 range the chec
 | Ship | Bio-titan | 30.20 | 8.00 to 100.00 | a living capital at dreadnought weight |
 | Ship | Ark | 29.00 | 8.00 to 100.00 | a carrier-weight ark |
 | Ship | Tomb-ark | 30.20 | 8.00 to 100.00 | a dreadnought-weight tomb-ark |
-| Squadron | Fighter | 3.79 | 2.00 to 6.00 | tiny beside a frigate (under half its length, 5.13) |
-| Squadron | Bomber | 3.79 | 2.00 to 6.00 | same wing frame as a fighter, only its load differs |
+| Squadron | Fighter | 2.27 | 2.00 to 6.00 | tiny beside a frigate (under half its length, 5.13) |
+| Squadron | Bomber | 2.27 | 2.00 to 6.00 | same wing frame as a fighter, only its load differs |
 | Outpost | Station outpost, one hex (a station hole) or the 3-hex teaching spot | fitted | inside its own hexes | a different, smaller kind of station from the same kit, sized to fit its hexes, so it may be smaller than a cruiser (Ryan, Nov 24 2026, issue 1791; replaces "must dwarf every ship class" for these spots) |
 | Station | Station, five or more hexes | 46.00 | 64.00 to 192.00 | the big cluster must dwarf the fleet too |
 | Terrain | Nebula, one-hex cloud | 83.00 | 48.00 to 192.00 | much larger than any ship and spilling past its hex |

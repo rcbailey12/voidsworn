@@ -34,7 +34,7 @@ const HI_FILES := {"V1b_r_23": ["V1b_r_23.glb"], "H4_11": ["H4_11.glb"], "C19_51
 # Everything that sizes a ship reads drawn() or drawn_length(): ShipView, the battle lineup, effects (through ShipView.L),
 # the campaign podium, the bench and the checks. No other copy of the law may exist (R490).
 const SHIP_K := 1.6
-const SQUADRON_K := 1.5
+const SQUADRON_K := 0.9    # a whole wing (3 craft, 6 Chorus spores) spans under 0.8 of a frigate (R496 ladder, issue 2499)
 const HEX_ACROSS := 17.3205   # HEX_S * sqrt(3): one hex, flat side to flat side, the distance between neighbours
 # [class length, drawn length]: straight lines between the points; SHIP_K up to the knee, the last slope past the end
 const SIZE_CURVE := [[0.0, 0.0], [9.5, 15.0], [14.5, 17.3], [21.0, 20.0], [26.0, 29.0], [31.0, 32.0]]
