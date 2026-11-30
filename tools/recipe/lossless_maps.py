@@ -25,12 +25,23 @@ def kept_lossy():
         return json.load(f)['kept_lossy']
 
 
+WEBP_UNREAD = 'WebP (image chunk past the bytes read)'
+
+
 def sniff(b):
     """(format, lossless) from an image's first bytes; an unknown format is not lossless (fails loudly, never skipped)"""
     if b[:8] == b'\x89PNG\r\n\x1a\n': return 'PNG', True
     if b[:3] == b'\xff\xd8\xff': return 'JPEG', False
     if b[:4] == b'RIFF' and b[8:12] == b'WEBP':
-        return ('WebP lossless', True) if b'VP8L' in b[12:64] and b'VP8 ' not in b[12:64] else ('WebP lossy', False)
+        # Artoo on PR 2406: walk the RIFF chunks (VP8X, ICCP, EXIF, XMP may come first) to the image chunk; when the bytes
+        # read stop before it, the format is not known, so callers report it unchecked, never confirmed lossy
+        at = 12
+        while at + 8 <= len(b):
+            tag, size = b[at:at + 4], struct.unpack('<I', b[at + 4:at + 8])[0]
+            if tag == b'VP8L': return 'WebP lossless', True
+            if tag == b'VP8 ': return 'WebP lossy', False
+            at += 8 + size + (size & 1)
+        return WEBP_UNREAD, False
     if b[:12] == b'\xabKTX 20\xbb\r\n\x1a\n':
         vk = struct.unpack('<I', b[12:16])[0] if len(b) >= 16 else 0
         # Artoo on PR 2397: no KTX2 passes. BC5 (141, 142) is block compressed and keeps red and green only, so an ORM map

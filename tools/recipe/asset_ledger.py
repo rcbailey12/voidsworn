@@ -231,16 +231,18 @@ def ledger_row(code, kind, uses, t, pc, pins, fates):
         if not f[p].get('head'):
             row['unchecked'].append(f'{name} unreadable on the PC')
         fmt, ok = LM.sniff(head_bytes(f[p].get('head', '')))
+        if fmt == LM.WEBP_UNREAD: row['unchecked'].append(f'{name} WebP, image chunk not in the listed bytes')
         rs = roles.get(name, (None, ''))[0]
         role = ('/'.join(sorted(rs)) + ' (from glb)') if rs else role_of(name, base) + (' (not used by the glb)' if g else ' (by name)')
         maps.append(dict(file=name, role=role, format=fmt, bytes=f[p]['bytes'], read='bytes', lossless=ok, glb_role=sorted(rs or [])))
-        if not ok and (rs or (not g and re.search(r'_(normal|orm)\.\w+$', name))):
+        if not ok and fmt != LM.WEBP_UNREAD and (rs or (not g and re.search(r'_(normal|orm)\.\w+$', name))):
             row['lossy'].append(name)
     for label, (rs, hx) in roles.items():
         if label.startswith('image '):      # embedded in the glb's own buffer: its first bytes come with the inventory
             fmt, ok = LM.sniff(head_bytes(hx))
             maps.append(dict(file=label, role='/'.join(sorted(rs)) + ' (from glb)', format=fmt, bytes=0, read='bytes', lossless=ok))
-            if not ok: row['lossy'].append(label)
+            if fmt == LM.WEBP_UNREAD: row['unchecked'].append(f'{label} WebP, image chunk not in the listed bytes')
+            elif not ok: row['lossy'].append(label)
     on_pc = {os.path.basename(p) for p in here}
     for label, (rs, _) in roles.items():
         if not label.startswith('image ') and os.path.basename(label) not in on_pc:
@@ -394,6 +396,14 @@ def selftest():
               [('normal (from glb)', 'PNG'), ('orm (from glb)', 'JPEG')], h['maps'])
         check('lossy ORM and the embedded JPEG are flagged', h['lossy'] == ['H1_orm.jpg', 'image 2 embedded'], h['lossy'])
         check('a JPEG named .png with no glb roles is caught by its bytes', rows['V1']['lossy'] == ['V1_normal.png'], rows['V1']['lossy'])
+        # Artoo on PR 2406: a WebP whose image chunk sits past the listed bytes is unknown, never confirmed lossy
+        import struct as _st
+        def _ck(t, d): return t + _st.pack('<I', len(d)) + d + (b'\0' if len(d) & 1 else b'')
+        def _wp(cs): body = b'WEBP' + b''.join(cs); return b'RIFF' + _st.pack('<I', len(body)) + body
+        icc_l = _wp([_ck(b'VP8X', b'\x2c' + b'\0' * 9), _ck(b'ICCP', b'x' * 600), _ck(b'VP8L', b'/' + b'\0' * 20)])
+        check('WebP with ICC before VP8L reads lossless from the full bytes', LM.sniff(icc_l) == ('WebP lossless', True), LM.sniff(icc_l))
+        check('the same WebP cut to 16 bytes is unread, not lossy', LM.sniff(icc_l[:16])[0] == LM.WEBP_UNREAD, LM.sniff(icc_l[:16]))
+        check('a lossy VP8 WebP after ICC stays lossy', LM.sniff(_wp([_ck(b'VP8X', b'\0' * 10), _ck(b'ICCP', b'x' * 9), _ck(b'VP8 ', b'\0' * 8)]))[1] is False)
         check('a PC glb that differs from the repo manifest says so', rows['V1']['glb_pc'] == 'ffffffff (differs from repo)', rows['V1']['glb_pc'])
         check('hi model found under the hi folder, its cache from the gen manifest', rows['V1 (hi)']['glb_pc'] == '00000000' and
               rows['V1 (hi)']['cache']['ships'] == 'bbbbbbbb' and rows['H1 (hi)']['glb_pc'] == 'missing', rows['V1 (hi)'])
