@@ -1,0 +1,100 @@
+{
+  "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+  "source_dirty": true,
+  "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+  "source_dirty_files": {
+    "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "V16_37_2418_win_bridge.jpg",
+  "date": "2026-11-30T07:15:41Z",
+  "sources": [
+    {
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+      "source_dirty_files": {
+        "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+      "source_dirty_files": {
+        "contrib/opus/experiments/scale_split_ship/build_sheets/voidsworn_S10.py": "3f2c000c04960b93ad81c9bb47c64f870a8254c4",
+        "contrib/opus/experiments/scale_split_ship/kits/voidsworn/parts.py": "c1cf533d71240fb7bd02c2b9c848fb3dcbf41872",
+        "contrib/opus/experiments/scale_split_ship/kits/voidsworn/stack.py": "da1b16a4efd50be45513a526013e98587e099694",
+        "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948",
+        "contrib/opus/experiments/scale_split_ship/tools/tris.py": "b5cc6e189e5831130c24ff18c48d092f71e889a6"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "win_bridge.png",
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+      "stage": "paint proof",
+      "date": "2026-11-30T06:46:07Z",
+      "image_sha256": "cce947f3aac2e3ac750b5616875cf919ba5ddadbc525a70c35fc4bb14e250616",
+      "sources": [
+        {
+          "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+          "source_dirty": true,
+          "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+          "source_dirty_files": {
+            "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "win_bridge.png",
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+      "stage": "paint proof",
+      "date": "2026-11-30T07:15:38Z",
+      "image_sha256": "0e4848951f2cc04da5c4e2e75dd545cc05c6ff5a6afde515ee90164e9fc2128a",
+      "sources": [
+        {
+          "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+          "source_dirty": true,
+          "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+          "source_dirty_files": {
+            "contrib/opus/experiments/scale_split_ship/build_sheets/voidsworn_S10.py": "3f2c000c04960b93ad81c9bb47c64f870a8254c4",
+            "contrib/opus/experiments/scale_split_ship/kits/voidsworn/parts.py": "c1cf533d71240fb7bd02c2b9c848fb3dcbf41872",
+            "contrib/opus/experiments/scale_split_ship/kits/voidsworn/stack.py": "da1b16a4efd50be45513a526013e98587e099694",
+            "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948",
+            "contrib/opus/experiments/scale_split_ship/tools/tris.py": "b5cc6e189e5831130c24ff18c48d092f71e889a6"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    452,
+    564,
+    576
+  ],
+  "strip_size": [
+    564,
+    124
+  ],
+  "strip_sha256": [
+    "366330937bf89c5b99845e93d055c05b66f2a055299ec3afbfb88cd9b6a7b972"
+  ],
+  "stamp_template_sha256": "b13950f4622257ac0baee7c20af8577fe7c29abff82df7f86c82598c6f3ec887",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAAB8CAIAAADxfb18AAAB8klEQVR4nO3VMRHAIADAwFIBcId/sewYIMO/gmwZc+0PAEr+1wEAcDMnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYCcAxf3ASeAYjblAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "7e59e7372a605659ade97450230e45bdb0dc396b038bc12dd5705a648f9414a2"
+}
