@@ -272,6 +272,72 @@ Owner: 2465 (Codex, running). Its body already carries the reach; nothing to cha
   2466 should use that warm-up, not add another.
 - Cache cap (A5, D9): see RC3.
 
+## 1a. Each root cause through Ryan's chain
+
+Ryan, Nov 30 19:54 UTC: "the effects and issues look wrong and simple -> they're code-based -> we know blender and baked
+simulations are significantly stronger -> use those globally for all effects and detail -> we know the multi-agent layer
+approach gives us much more detail and higher fidelity/consistency -> we use that approach within blender". Each block runs
+one root cause through that chain: symptom, cause, the proven stronger method, applied globally, built how. Where the cause
+is not art, the stronger method is one shared law plus an automatic check, not Blender.
+
+**RC1 battle overlay.** Symptom: plates, bars and lines on every ship; can't tell where to click; move hexes hard to see.
+Cause: every ship gets a full plate and an edge rail; line colours tuned by hand. Stronger method: one overlay law (full
+plate only for the ship you deal with) plus a contrast check of every line role on every sky and renderer. Globally: every
+battle, fleet size, faction, every line role and mesh-built marker. Built: one UI job; Neon and Astra review against shots.
+
+**RC2 text.** Symptom: walls of text. Cause: strings written inline in each script, no budget. Stronger method: text roles
+with word caps in orders_kit.gd plus a check over every captured screen. Globally: every screen now and later. Built: one
+audit with mockups first, then per-screen agents writing to the same caps.
+
+**RC3 sky.** Symptom: "ALL stars", not cinematic. Cause: a code-drawn star speckle on black over a partial bake. Stronger
+method: a baked sky: the volumetric bake the nebula already uses, extended to diffuse starlight, dust and a varied star
+field, plus authored hero elements (galaxy band, far nebulae) made as baked or painted layers. Globally: every region's
+battle sky, the campaign map and every preview stage. Built: one agent per sky layer (stars, diffuse light, dust, hero
+features, grade), lead combines at cameras 170 and 26.
+
+**RC4 previews.** Symptom: shipyard is a flat dark room. Cause: each preview builds its own world and light. Stronger
+method: one preview stage on the baked sky of RC3, with one light rig. Globally: shipyard, podium, portraits, ledger,
+debrief, future portraits. Built: one job after RC3.
+
+**RC5 size.** Symptom: big ships crowd and overlap. Cause: linear size law, copied in places. Stronger method: one size
+curve in hull_table.gd plus a placement check over every hull class and faction (issue 2471). Globally: every ship,
+station, wreck, craft and everything sized from L. Built: one job; no Blender.
+
+**RC6 terrain pieces.** Symptom: repeated stations, wrecks as one hulk ringed by asteroids, flat stations up close. Cause:
+a tiny piece pool, debris drawn with rocks, the station kit outside the detail floor. Stronger method: Blender kit pieces:
+wreck pieces from the ship kits (1362), more hulks from the rebuilt hulls, stations per faction under the detail floor.
+Globally: every wreck field, hole, kill hulk, station and death debris, one shared piece set. Built: per-detail agents in
+Blender (agent 6 wreck pieces; station detail agents after PR 2446).
+
+**RC7 ship builds.** Symptom: struts in mid-air, merged Eclipse panels, comical Sunward tubes, weak radiator, noisy metal.
+Cause: the fit check skips dressing; shared kit parts are weak; two paint generations. Stronger method: Blender kits with
+the fit check extended to dressing (DRESS) on every sheet, and the V2 paint stacks. Globally: all 45 recipes, all six
+factions, the station kit and every backlog hull. Built: per-detail agents in Blender per faction kit (section 13 of the
+exteriors plan), material agents for the stacks.
+
+**RC8 effects.** Symptom: green balls, simple and code-looking effects. Cause: shader-math sprites and layers with no
+authored textures. Stronger method: baked sims (Mantaflow) and Blender pieces per layer, per faction. Globally: every hit,
+death, weapon, trail, craft and station effect, all factions. Built: one agent per effect layer inside Blender and the sim
+bake, lead combines in a crowded fight; Chorus first.
+
+**RC9 board markers.** Symptom: ghost is a blob; purple pillar. Cause: markers built outside the line style and ship look.
+Stronger method: one marker law (shaded see-through ship copy; every line under line_style.gd's width and colour) plus a
+check that no marker sets its own width or colour. Globally: every ghost, drop-line, ring and bracket. Built: 2464 widened.
+
+**RC10 words.** Symptom: "burning" wrecks that don't burn. Cause: terrain words copied in two rules tables, written for an
+old look. Stronger method: one words table plus a check that it matches. Globally: every terrain kind, death cause, log
+line and Help entry. Built: small job.
+
+**RC11 turn and modals.** Symptom: turn won't end; rename box traps you. Cause: "can act" and modal order decided in several
+places. Stronger method: one "can this ship act" function for HUD, auto end and AI, one modal order, plus a test walking
+every ability and every overlay stack. Globally: every ability of every faction and every overlay. Built: PR 2470 widened.
+
+**RC12 sound.** Symptom: no engines, quiet uneven weapons. Cause: hand-set gains, engines sharing the hits bus, one engine
+loop for six factions. Stronger method: authored sound files per faction (ElevenLabs and licensed sources, as the 65
+approved keepers were made) on one loudness target per cue group, plus a check over the whole library. Globally: every
+weapon, hit, death, shield, engine, craft and UI cue. Built: one agent per cue family (engines, weapons, hits, deaths) under
+one mix lead (2465, then Wave H).
+
 ## 2. One row per note
 
 | Note | Ryan's words (short) | Root cause | Owner |
