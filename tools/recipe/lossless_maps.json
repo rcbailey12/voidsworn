@@ -1,0 +1,6 @@
+{
+ "note": "Issue 2391: ships kept on lossy normal or ORM maps on purpose. The export gate reports them instead of failing; the manifest lint fails an entry the manifest lacks.",
+ "kept_lossy": {
+  "O1_37": "FLEET.md: the small teaching station, old hull kept as it is by design"
+ }
+}
