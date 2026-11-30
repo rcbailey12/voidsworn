@@ -587,7 +587,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var wd = (2.4 if lk != "doom" else 1.6) * ka * (1.15 if w >= 3 else 1.0)
 			var LYM = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 			if lk == "doom" and LYM != null:
-				LYM.doom_charge(fx, from, dir, mn, tf, charge, col, ka)
+				LYM.doom_charge(fx, from, dir, mn, tf, charge, col, ka, w)
 			elif lk == "doom":
 				# A visible charging corona stays rooted on the actual emitter.
 				fx.spr(from, tf - charge, charge, col.lerp(Color.WHITE, 0.2), 9.0, 0.6 * ka, 5.0 * ka, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 30.0)
@@ -599,7 +599,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
 			if LYM != null:
-				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk)
+				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w)
 			else:
 				_burst(fx, from, dir, tf, 4.5 * ka, "flash", 0.28, col, 3.6, 22.0)
 			fx.rib(from, dir, dist, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.85, rk)

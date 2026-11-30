@@ -1,37 +1,26 @@
 # Issue 2436, the muzzle layer of the layered weapon effects. Loaded only when VS_LAYER_SPLIT names "muzzle" or "all"
 # (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
 #
-# The first light of every shot, judged up close (camera 26) at the firing gun:
-#  - Shell (macro, and the junk and scatter guns that share the heavy blast): today's booked core and a smaller, lower
-#    baked gas jet, plus a two-stage flame tongue down the barrel line (white root, orange tip), a thin pressure ring
-#    across the bore and a barrel mouth that glows and cools. The four straight metal sparks are gone; a few slow
-#    embers drift off the mouth instead (Ryan, Nov 29: no random straight-line sparks).
-#  - Gauss (Eclipse rail): the capacitor coils step breech to muzzle in the shot's own colour (today's flash was a fixed
-#    cyan-white), a capacitor dump glow peaks on the fire beat, then a violet-white flash and gas ring, a short
-#    ionised afterglow and the rails cooling. No flame, no smoke.
-#  - Beams (lance, ion, pulsar, doom, and the needle and null lance charge): today's converging charge rings and gather
-#    glow, plus motes drawn in to the focus. On the fire beat a tight white-hot pop (today's baked flash card read as a
-#    grey-white cloud up close), a stationary recoil ring and a flickering emitter core that holds for the whole beam, so the beam is rooted on the ship; it cools when the
-#    beam ends.
-#  - Ordnance (torpedo, rockets, star torpedo): the hatch puffs cold gas without the straight sparks and gets a soft
-#    light spill; ignition (sized by the launcher, not the half-size drawn round) pops a white-hearted core on the
-#    nozzle and kicks a hot directional tongue out of it with a small ring, and the backblast gas
-#    follows the faction (low for Sunward, sooty for Ashfall, none for Glasswrights, Eclipse and Chorus).
-# Nothing here books an extra flash: the only bright cores are the ones today already has. Quality "low" drops every
+# Run 2 (R492, RULEBOOK 6.9a): every visible piece is an authored bake drawn through fx/layers/book.gd, from the recipe
+# tools/blender/vfx/weapon_layers/muzzle.py (Mantaflow gas for the flame tongues and ignition puffs, plain Cycles for the
+# ember threads, pop shells, coils, hoops and heat discs), or today's baked "muzzle" gas. No code-drawn sprites or rings
+# remain. Sizes go through the one weight table (R493, weight_standin.gd). The run 1 looks the reviewers accepted stay:
+#  - Shell (macro, and the junk and scatter guns that share the heavy blast): today's booked core and baked gas jet, a
+#    two-stage flame tongue down the barrel line (a long tongue and a short hotter one inside it, so the root reads white
+#    and the tip orange), a soft pressure hoop across the bore, a barrel mouth that glows and cools, and a spray of slow
+#    curved embers off the mouth (no straight sparks).
+#  - Gauss: the capacitor coils step breech to muzzle in the shot's own colour (violet-white for Eclipse), the dump gathers
+#    on the mouth, then the rail's flash with its displaced-gas hoop, a short afterglow and the rails cooling. No flame.
+#  - Beams: the charge (hoops closing on the focus, motes spiralling in), then a tight white-hot pop (no beige cloud), a
+#    flickering emitter core held for the whole beam, and a cool-down glow when it ends.
+#  - Ordnance: the hatch puffs cold gas and spills a little light; ignition pops a white-hearted core on the nozzle, kicks
+#    a hot tongue out of it (an aperture hoop on the dry factions) and leaves a backblast billow by faction.
+# Nothing here books an extra flash or adds a light: the booked cores and lights are today's. Quality "low" drops every
 # extra; Reduce Flashing halves the extras' light.
 extends RefCounted
 
-const SPR_FLASH := 0
-const SPR_ENGINE_CORE := 4
-const SPR_BEAM_CHARGE := 12
-const SPR_SOFT := 18
-const SPR_EMBER := 19
-const SPR_HEAT := 21
-const SPR_COIL := 22
-const SPR_SHEATH_SHELL := 33    # a cone that opens down its velocity (cartridge gas)
-const SPR_SHEATH_ENERGY := 34   # an expanding aperture ring, no gas
-const SPR_MOTE := 38            # a small faction-coloured fleck with a white heart
-const RING_SHOCK := 3
+const BOOK := preload("res://fx/layers/book.gd")
+const WT := preload("res://fx/layers/weight_standin.gd")
 const NO_FLAME := ["ithar", "deathless", "chorus"]   # no flame and no smoke on these (the look rules)
 
 static var _weap = null
@@ -55,11 +44,10 @@ static func _calm(fx) -> float:
 	return 0.5 if fx.reduce_flashing else 1.0
 
 
-static func _side(dir: Vector3) -> Vector3:
-	var s := dir.cross(Vector3.UP)
-	if s.length() < 0.1:
-		s = dir.cross(Vector3.RIGHT)
-	return s.normalized()
+# A directional piece is drawn with its tile centre pushed size * 0.42 down its axis (fx_weapons._weapon_gas); the
+# hoops, coils and charge are baked round the tile centre, so they are pulled back by the same amount.
+static func _centred(p: Vector3, axis: Vector3, size: float) -> Vector3:
+	return p - axis * size * 0.42
 
 
 # --------------------------------------------------------------------------------------------------- shell guns
@@ -76,36 +64,32 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 	# 2. today's baked gas jet, kept lower for Sunward (smoke kept low) and dropped where faction rules forbid gas
 	if not dry:
 		var op := 0.4 if faction == "voidsworn" else 0.7
-		W._weapon_gas(fx, p + dir * 0.5 * k, dir, t + 0.02, 1.5 * k * W.WEAPON_GAS_SCALE, "muzzle", 0.26, col, 1.5,
+		BOOK.draw(fx, "muzzle", p + dir * 0.5 * k, dir, t + 0.02, 1.5 * k * W.WEAPON_GAS_SCALE, 0.26, col, 1.5,
 			dir * 5.0 * k, op, 1.0, 0.0, src)
 	else:
 		fx.record_spawn(src, p, true)
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
-	var big := 1.15 if w >= 3 else 1.0
-	# 3. the flame tongue: one cone rooted at the mouth, opening down the barrel line, white at the root
-	var tongue := 1.5 * k * big
+	var sz: float = k * WT.size("macro", w)
 	if not dry:
-		fx.spr(p + dir * tongue * 1.45 * u, t, 0.15, col.lerp(Color.WHITE, 0.45), 3.4 * c, tongue, tongue * 1.25,
-			SPR_SHEATH_SHELL, dir * 7.0 * k * u, 4.0, 0.0, 0.0, px * 0.9)
-		# 4. a second, shorter and hotter tongue inside the first, so the root of the blast is white and the tip orange
-		# (r1 tried two muzzle-brake petals to the sides: at camera 26 they read as two straight sticks, so they are gone)
-		fx.spr(p + dir * tongue * 0.8 * u, t, 0.10, col.lerp(Color.WHITE, 0.75), 3.0 * c, tongue * 0.55, tongue * 0.7,
-			SPR_SHEATH_SHELL, dir * 5.0 * k * u, 4.0, 0.0, 0.0, px * 0.5)
-	# 5. a thin pressure ring across the bore, just past the mouth
-	fx.ring(p + dir * 0.7 * k, dir, t, 0.22, col.lerp(Color.WHITE, 0.6), 1.6 * c, 0.3 * k, 2.6 * k * big, RING_SHOCK,
-		1.5 * k, 3.0, px)
+		# 3. the flame tongue down the barrel line, and 4. a shorter, hotter tongue inside it (white root, orange tip)
+		BOOK.draw(fx, "lw_muzzle_tongue_macro", p, dir, t, 2.6 * sz, 0.16, col.lerp(Color.WHITE, 0.45), 3.4 * c,
+			dir * 7.0 * sz * u, 0.9, 1.0, px * 0.9)
+		BOOK.draw(fx, "lw_muzzle_tongue_macro", p, dir, t, 1.3 * sz, 0.10, col.lerp(Color.WHITE, 0.75), 3.0 * c,
+			dir * 5.0 * sz * u, 1.0, 1.0, px * 0.5)
+	# 5. a soft pressure hoop across the bore, just past the mouth
+	BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.6 * sz * u, dir, 2.4 * sz), dir, t, 2.4 * sz, 0.22,
+		col.lerp(Color.WHITE, 0.6), 1.6 * c, Vector3.ZERO, 0.8, 1.0, px * 0.6)
 	# 6. the barrel mouth glows and cools (heat, not flame: no light, no flash)
 	if dry:
-		fx.spr(p, t + 0.03, 0.45, col, 1.1 * c, 0.5 * k, 0.4 * k, SPR_SOFT)
-	else:
-		fx.spr(p + dir * 0.1 * k * u, t + 0.04, 0.55, col, 1.5 * c, 0.42 * k, 0.42 * k, SPR_HEAT, Vector3.ZERO, 0.0, 0.0, 0.0, 4.0)
-		# 7. a few slow embers drift off the mouth and cool (no straight spark streaks)
-		for j in 5:
-			var v: Vector3 = fx.rcone(dir, 0.55) * (5.0 + fx.rng.randf() * 6.0) * k * u
-			fx.spr(p + dir * 0.4 * k * u, t + 0.02 + fx.rng.randf() * 0.05, 0.55 + fx.rng.randf() * 0.45, col, 2.2 * c,
-				0.11 * k, 0.05 * k, SPR_EMBER, v, 2.6, 0.0, 0.0, 3.0)
+		BOOK.draw(fx, "lw_muzzle_heat", p, dir, t + 0.03, 0.8 * sz, 0.45, col, 1.1 * c, Vector3.ZERO, 1.0, 0.0)
+		return
+	BOOK.draw(fx, "lw_muzzle_heat", p + dir * 0.1 * sz * u, dir, t + 0.04, 0.7 * sz, 0.55, col, 1.5 * c, Vector3.ZERO,
+		1.0, 0.0, 4.0)
+	# 7. slow curved embers drift off the mouth and cool (no straight spark streaks)
+	BOOK.draw(fx, "lw_muzzle_embers_macro", p, dir, t + 0.02, 2.2 * sz, 0.9, col, 2.2 * c, dir * 1.5 * sz * u, 1.0, 1.0,
+		3.0)
 
 
 # --------------------------------------------------------------------------------------------------- gauss
@@ -117,26 +101,30 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 	var u: float = fx.unit
 	var c := _calm(fx)
 	var hot := col.lerp(Color.WHITE, 0.4)   # violet-white for Eclipse, the shot's own colour for any other rail
-	# capacitor coils light breech to muzzle in steps, in the shot's colour (today's)
+	var sz: float = ka * WT.size("gauss", 3 if heavy else 2)
+	# capacitor coils light breech to muzzle in steps, in the shot's colour (today's timing)
 	for s in 4:
-		fx.spr(from - dir * (1.6 - s * 0.5) * ka, tf - wind + s * wind / 4.0, wind - s * wind / 4.0, col, 2.2, 0.5 * ka, 0.9 * ka, SPR_COIL)
+		var at := from - dir * (1.6 - s * 0.5) * ka
+		BOOK.draw(fx, "lw_muzzle_coil_gauss", _centred(at, dir, 1.0 * sz), dir, tf - wind + s * wind / 4.0,
+			1.0 * sz, wind - s * wind / 4.0, col, 2.2, Vector3.ZERO, 1.0, 1.0)
 	fx.light(from, tf - wind, wind, 2.0, col, 2)
 	if fx.quality != "low":
-		# the capacitor dump: a glow at the mouth that swells into the fire beat (under the flash line, free)
+		# the capacitor dump: hoops close on the mouth and its glow swells into the fire beat (under the flash line)
 		var dump := minf(0.16, wind)
-		fx.spr(from + dir * 0.2 * ka, tf - dump, dump + 0.02, hot, 3.6 * c, 0.4 * ka, 1.5 * ka, SPR_BEAM_CHARGE,
-			Vector3.ZERO, 0.0, 0.0, 0.0, 10.0)
-	# the hard muzzle flash (today's size and budget), now violet-white instead of a fixed cyan
-	fx.spr(from, tf, 0.07, hot, 12.0, 1.2 * ka, 2.2 * ka, SPR_FLASH, Vector3.ZERO, 0.0, 0.0, 0.0, W.MUZ_PX[3] * size)
-	# displaced-gas ring (today's; r1's second, fast inner ring read as a hard flying donut and is gone)
-	fx.ring(from + dir * 0.5 * ka, dir, tf, 0.4, hot, 1.8, 0.5 * ka, 4.0 * ka, RING_SHOCK, 0.0, 0.0, 44.0 if heavy else 34.0)
+		BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.2 * ka, dir, 1.6 * sz), dir, tf - dump,
+			1.6 * sz, dump + 0.02, hot, 3.0 * c, Vector3.ZERO, 1.0, 1.0, 10.0)
+	# the rail's fire: a hot core, a forward glow lobe and the displaced-gas hoop opening down the shot (today's size)
+	BOOK.draw(fx, "lw_muzzle_flash_gauss", _centred(from + dir * 0.4 * ka, dir, 2.8 * sz), dir, tf, 2.8 * sz, 0.4, hot,
+		3.0, Vector3.ZERO, 1.0, 1.0, W.MUZ_PX[3] * size)
 	fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
 	if fx.quality == "low":
 		return
 	# the ionised afterglow at the mouth, and the coils cooling along the rails (no flame, no smoke)
-	fx.spr(from + dir * 0.3 * ka * u, tf + 0.04, 0.35, col, 1.2 * c, 0.5 * ka, 0.7 * ka, SPR_SOFT)
+	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.3 * ka * u, dir, tf + 0.04, 0.7 * sz, 0.35, col, 1.2 * c,
+		Vector3.ZERO, 1.0, 0.0)
 	for s in 2:
-		fx.spr(from - dir * (1.1 - s * 0.6) * ka, tf + 0.02, 0.4, col, 0.9 * c, 0.45 * ka, 0.35 * ka, SPR_SOFT)
+		BOOK.draw(fx, "lw_muzzle_heat", from - dir * (1.1 - s * 0.6) * ka, dir, tf + 0.02, 0.5 * sz, 0.4, col, 0.9 * c,
+			Vector3.ZERO, 1.0, 0.0)
 
 
 # The gauss fire light, in the shot's own white (Eclipse violet-white) rather than the fixed cyan.
@@ -146,79 +134,52 @@ static func gauss_light(fx, from: Vector3, mn: Vector3, tf: float, col: Color, k
 
 # --------------------------------------------------------------------------------------------------- beams
 
-# Replaces fx_weapons._beam_charge: today's converging rings and gather glow, plus motes drawn in to the focus.
+# Replaces fx_weapons._beam_charge: the baked charge (hoops closing on the focus, motes spiralling in, the focus glow
+# swelling), one piece for every beam look; the needle draws it smaller and dimmer.
 static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String) -> void:
 	if charge <= 0.0:
 		return
-	var focus := from + dir * 0.22 * k
 	var needle := look == "needle"
-	var ring_count := 1 if needle or look == "ion" else (3 if look == "nlance" else 2)
-	var ring_kind: int = _w().SH.RING_HARMONIC if look in ["pulsar", "needle"] else RING_SHOCK
-	for j in ring_count:
-		var life := charge * (1.0 - float(j) * 0.19)
-		var col_k := 0.84 + float(j) * 0.14
-		fx.ring(focus + dir * float(j) * 0.42 * k, dir, fire - life, life, col, col_k,
-			(1.75 if needle else 3.6) * k, 0.45 * k, ring_kind, -1.0 * k, 0.0, 0.0)
-	var gather := charge * (0.9 if needle else 0.72)
-	fx.spr(focus, fire - gather, gather, col, 3.2 if needle else 5.4, 0.45 * k,
-		(1.4 if needle else 2.7) * k, SPR_BEAM_CHARGE, Vector3.ZERO, 0.0, 0.0, 0.0, 15.0 if needle else 26.0)
-	if fx.quality == "low":
-		return
-	# motes drawn in from round the emitter, each arriving at the focus on the fire beat
-	var u: float = fx.unit
-	var c := _calm(fx)
-	var n := 3 if needle else 6
-	var s := _side(dir)
-	var up := s.cross(dir).normalized()
-	for j in n:
-		var a: float = TAU * (float(j) + fx.rng.randf() * 0.6) / float(n)
-		var r: float = (1.6 if needle else 2.8) * k * (0.8 + fx.rng.randf() * 0.4)
-		var off: Vector3 = (s * cos(a) + up * sin(a)) * r - dir * 0.6 * k
-		var life: float = charge * (0.55 + fx.rng.randf() * 0.35)
-		fx.spr(focus + off * u, fire - life, life, col.lerp(Color.WHITE, 0.35), 2.6 * c, 0.16 * k, 0.07 * k, SPR_MOTE,
-			-off * u / life, 0.0, 0.0, 0.0, 3.5)
+	var sz: float = k * WT.size(look, 2) * (0.55 if needle else 1.0)
+	var size := 3.8 * sz
+	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.22 * k, dir, size), dir, fire - charge, size, charge,
+		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, 15.0 if needle else 26.0)
 
 
 # Replaces the emitter flash burst of the lance, ion, pulsar and doom beams in fx_weapons._shot.
-static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, col: Color, ka: float, lk: String) -> void:
-	var W = _w()
+static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, col: Color, ka: float, lk: String, w := 2) -> void:
 	var u: float = fx.unit
 	var hot := col.lerp(Color.WHITE, 0.35)
 	var c := _calm(fx)
-	# the emitter pop. Today's baked flash card (a 4.5 burst) read as a grey-white cloud round the emitter at camera 26;
-	# here a tight bright pop, under the flash line as today's was (r2 also tried an aperture ring: it read as a flat
-	# graphic circle, so it is gone)
-	fx.spr(from + dir * 0.2 * ka * u, tf, 0.18, hot, 3.4 * c, 1.0 * ka, 2.0 * ka, SPR_SOFT, Vector3.ZERO, 0.0, 0.0, 0.0, 16.0)
+	var sz: float = ka * WT.size(lk, w)
+	# the emitter pop: a tight white-hot shell that snaps out and thins (it also carries the recoil a ring used to)
+	BOOK.draw(fx, "lw_muzzle_pop", from + dir * 0.2 * ka * u, dir, tf, 1.8 * sz, 0.22, hot, 3.0 * c, Vector3.ZERO, 1.0,
+		0.0, 16.0)
 	if fx.quality == "low":
 		return
-	# the emitter core: a flickering white-hearted glow that holds for the whole beam, so the beam starts on the ship
-	fx.spr(from + dir * 0.18 * ka * u, tf, dur, hot, 2.4 * c, 1.15 * ka, 1.15 * ka, SPR_ENGINE_CORE,
-		Vector3.ZERO, 0.0, 0.0, 0.0, 9.0)
-	# a stationary recoil ring across the emitter (no travel: only the pulsar sends wavefronts down the beam)
-	var rk: int = W.SH.RING_HARMONIC if lk == "pulsar" else RING_SHOCK
-	fx.ring(from + dir * 0.35 * ka, dir, tf, 0.24, hot, 1.5 * c, 0.5 * ka, 3.0 * ka, rk, 0.0, 0.0, 26.0)
+	# the emitter core: a flickering white-hearted glow held for the whole beam, so the beam starts on the ship. The baked
+	# core plays its 16 cells at one brightness; a few overlap back to back to cover a long beam.
+	var n := maxi(1, ceili(dur / 0.18))
+	for j in n:
+		var at := tf + dur * float(j) / float(n)
+		BOOK.draw(fx, "lw_muzzle_core_lance", from + dir * 0.18 * ka * u, dir, at, 1.0 * sz, dur / float(n) + 0.08, hot,
+			2.4 * c, Vector3.ZERO, 1.0, 0.0, 9.0)
 	# the emitter cools when the beam cuts off
-	fx.spr(from + dir * 0.15 * ka * u, tf + dur - 0.04, 0.4, col, 1.4 * c, 0.9 * ka, 0.6 * ka, SPR_SOFT)
+	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.15 * ka * u, dir, tf + dur - 0.04, 0.9 * sz, 0.4, col, 1.4 * c,
+		Vector3.ZERO, 1.0, 0.0)
 
 
-# Replaces the doom charging corona in fx_weapons._shot: today's corona, light and ring, plus the drawn-in motes.
-static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float, charge: float, col: Color, ka: float) -> void:
-	fx.spr(from, tf - charge, charge, col.lerp(Color.WHITE, 0.2), 9.0, 0.6 * ka, 5.0 * ka, SPR_BEAM_CHARGE, Vector3.ZERO, 0.0, 0.0, 0.0, 30.0)
+# Replaces the doom charging corona in fx_weapons._shot: the baked charge at the doom's size, today's light, and a
+# flickering core that builds over the last half of the charge.
+static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float, charge: float, col: Color, ka: float, w := 2) -> void:
+	var sz: float = ka * WT.size("doom", w)
+	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from, dir, 4.6 * sz), dir, tf - charge, 4.6 * sz, charge,
+		col.lerp(Color.WHITE, 0.2), 3.2, Vector3.ZERO, 1.0, 1.0, 30.0)
 	fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
-	fx.ring(from, dir, tf - charge, charge, col, 1.8, 0.5 * ka, 1.8 * ka, RING_SHOCK, 0.0, 0.0, 32.0)
-	fx.spr(from, tf - charge * 0.55, charge * 0.55, col, 2.5, 0.6 * ka, 1.6 * ka, SPR_BEAM_CHARGE, Vector3.ZERO, 0.0, 0.0, 0.0, 26.0)
 	if fx.quality == "low":
 		return
-	var u: float = fx.unit
-	var c := _calm(fx)
-	var s := _side(dir)
-	var up := s.cross(dir).normalized()
-	for j in 6:
-		var a: float = TAU * (float(j) + fx.rng.randf() * 0.6) / 6.0
-		var off: Vector3 = (s * cos(a) + up * sin(a)) * 3.2 * ka - dir * 0.5 * ka
-		var life: float = charge * (0.6 + fx.rng.randf() * 0.3)
-		fx.spr(from + off * u, tf - life, life, col.lerp(Color.WHITE, 0.4), 2.6 * c, 0.18 * ka, 0.07 * ka, SPR_MOTE,
-			-off * u / life, 0.0, 0.0, 0.0, 3.5)
+	BOOK.draw(fx, "lw_muzzle_core_lance", from, dir, tf - charge * 0.55, 1.4 * sz, charge * 0.55, col, 2.5 * _calm(fx),
+		Vector3.ZERO, 1.0, 0.0, 26.0)
 
 
 # --------------------------------------------------------------------------------------------------- ordnance
@@ -227,19 +188,21 @@ static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float,
 static func hatch(fx, lk: String, from: Vector3, mn: Vector3, ed: Vector3, tl: float, k: float, faction: String, src) -> void:
 	var W = _w()
 	var cold := Color(0.85, 0.9, 1.0)
+	var sz: float = k * WT.size(lk, 2)
 	# today's faint hatch flash at the mount
 	W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
 	if _dry(faction):
 		fx.record_spawn(src, from, true)
 	else:
-		# the cold gas puff, without the straight metal sparks, kept low for Sunward
+		# the cold gas puff (no sparks), kept low for Sunward
 		var op := 0.32 if faction == "voidsworn" else 0.45
-		W._vent(fx, from + mn * 0.3 * k, mn, tl, 2.0 * k, 0.5, Color(0.55, 0.56, 0.58), 0.5, ed * 2.0 * k, op, 1.0, 1, src,
-			false, false)
+		BOOK.draw(fx, "lw_muzzle_puff_torp", from + mn * 0.3 * k, mn, tl, 1.4 * sz, 0.5, Color(0.55, 0.56, 0.58), 0.5,
+			ed * 2.0 * k, op, 1.0, 0.0, src)
 	if fx.quality == "low":
 		return
 	# the hatch light spill on the hull round the tube mouth
-	fx.spr(from + mn * 0.15 * k * fx.unit, tl, 0.32, cold, 1.3 * _calm(fx), 0.7 * k, 1.1 * k, SPR_SOFT)
+	BOOK.draw(fx, "lw_muzzle_heat", from + mn * 0.15 * k * fx.unit, mn, tl, 0.8 * sz, 0.32, cold, 1.3 * _calm(fx),
+		Vector3.ZERO, 1.0, 0.0)
 
 
 # Replaces fx_weapons._ignite's flash and backblast (the drive and wake switches stay in _ignite).
@@ -260,24 +223,27 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	if not dry:
 		var gas := Color(0.3, 0.28, 0.27) if faction == "corsair" else Color(0.4, 0.4, 0.42)
 		var op := 0.35 if faction == "corsair" else 0.2
-		W._burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.4 * k, "cool", 0.45, gas, 0.5, 0.0, -d * 3.0 * k, op)
+		BOOK.draw(fx, "lw_muzzle_backblast_torp", nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.4 * k, 0.45, gas, 0.5,
+			-d * 3.0 * k, op, 1.0)
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
-	# r1 sized these by the drawn round (half size for a torpedo), and at camera 26 the ignition was a dot. They are now
-	# sized by the launcher (the round's k over its drawn share), with pixel floors, so the kick reads at both cameras.
+	# sized by the launcher (the round's k over its drawn share), with pixel floors, so the kick reads at both cameras
 	var kk: float = k / float(W.ROUND_SIZE.get(lk, 1.0))
+	var sz: float = kk * WT.size(lk, 2)
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
-	fx.spr(nozzle, t0, 0.11 if lk == "rockets" else 0.16, hot, 3.4 * c, 0.75 * kk, 0.55 * kk, SPR_ENGINE_CORE, Vector3.ZERO, 0.0, 0.0, 0.0, 12.0)
-	# the ignition kick: a hot cone out of the nozzle (an aperture ring on the dry factions: no flame there)
-	var kick := 0.9 * kk
+	BOOK.draw(fx, "lw_muzzle_pop", nozzle, -d, t0, 0.8 * sz, 0.11 if lk == "rockets" else 0.16, hot, 3.0 * c,
+		Vector3.ZERO, 1.0, 0.0, 12.0)
 	if dry:
-		fx.spr(nozzle, t0, 0.16, hot, 3.0 * c, 0.5 * kk, 1.3 * kk, SPR_SHEATH_ENERGY, -d * 0.5 * u, 0.0, 0.0, 0.0, 14.0)
+		# no flame on the dry factions: an aperture hoop opens across the nozzle instead
+		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle, -d, 1.3 * sz), -d, t0, 1.3 * sz, 0.16, hot, 3.0 * c,
+			-d * 0.5 * u, 1.0, 1.0, 14.0)
 	else:
-		fx.spr(nozzle - d * kick * 1.4 * u, t0, 0.16, hot, 3.4 * c, kick, kick * 1.35, SPR_SHEATH_SHELL,
-			-d * 7.0 * kk * u, 5.0, 0.0, 0.0, 16.0)
-	# a small ignition ring across the nozzle, pushed back by the blast
-	fx.ring(nozzle - d * 0.2 * kk, d, t0, 0.2, hot, 1.4 * c, 0.2 * kk, 1.4 * kk, RING_SHOCK, -2.5 * kk, 4.0, 14.0)
+		# the ignition kick: a hot tongue out of the nozzle, and a small hoop pushed back by the blast
+		var kick := "lw_muzzle_kick_rockets" if lk == "rockets" else "lw_muzzle_kick_torp"
+		BOOK.draw(fx, kick, nozzle, -d, t0, 1.7 * sz, 0.16, hot, 3.4 * c, -d * 7.0 * kk * u, 1.0, 1.0, 16.0)
+		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle - d * 0.2 * kk * u, -d, 1.2 * sz), -d, t0, 1.2 * sz, 0.2, hot,
+			1.4 * c, -d * 2.5 * kk * u, 0.8, 1.0, 14.0)
 	# one small light for a single round (a rocket rack's four ignitions share the drive light instead)
 	if lk != "rockets":
 		fx.light(nozzle, t0, 0.16, 3.5, fac_engine, 1)
