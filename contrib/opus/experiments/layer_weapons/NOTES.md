@@ -106,3 +106,7 @@ Open points for the Board and the PC look:
    breaking}`. Breaking-hit sparks stay today's shared code.
 4. The gauss muzzle flash is now an unbooked baked piece, so a gauss shot books one flash fewer.
 5. All sizes and offsets are first guesses from wave 1; tune on the PC clips.
+6. Weight table swap (after PR 2489 and 2357): 2489's godot/fx/weapon_weight.gd keys on the weapon id (`fire(wid)`,
+   `hit(force, severity)`, `severity(result, glance, fatal)`) and returns a force, not a size multiplier. Adopting it
+   means passing the weapon id into the layer entry points (the gated blocks know `wid` where fx_weapons reads
+   WEIGHT_BY_ID) and one force-to-size curve in each layer in place of WT.size; then delete weight_standin.gd.
