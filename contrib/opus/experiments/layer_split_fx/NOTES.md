@@ -59,6 +59,14 @@ runs in GitHub's checks on the PR. Bench tooling added: `look_bench.gd --env-qua
 - The crowded-battle pass could not run in the cloud: the 20-ship scene never finished warming its shaders on the
   software renderer. It is queued on the PC (`scene_gate --still --film 2` at radius 170 and 26, off and on).
 
+## Follow-up r3 (after Ryan's go, Nov 30)
+
+The sparks layer burns warm tints at about 0.68x brightness and keeps gold in the hot head. The core layer gives a heavy
+(non-energy) staged hit 1.7x brightness at full heat and a 1.25x larger body. The flash layer drops the four straight
+prism shafts at the Glasswright split. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top, r3 bottom); clips: `after_r3/`.
+What it looks like: the shafts are gone; the heavy hit core is larger and brighter in its first 0.4 s; the Sunward sparks
+are a little warmer, though the tear still reads mostly white at 0.8 s.
+
 ## Next, if Ryan picks it
 
 Lower the Sunward spark brightness, give the heavy hit core more punch, then a PC frame-time check with the switch on,

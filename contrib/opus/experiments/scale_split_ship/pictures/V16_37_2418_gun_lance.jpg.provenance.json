@@ -1,0 +1,100 @@
+{
+  "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+  "source_dirty": true,
+  "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+  "source_dirty_files": {
+    "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "V16_37_2418_gun_lance.jpg",
+  "date": "2026-11-30T07:15:40Z",
+  "sources": [
+    {
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+      "source_dirty_files": {
+        "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+      "source_dirty_files": {
+        "contrib/opus/experiments/scale_split_ship/build_sheets/voidsworn_S10.py": "3f2c000c04960b93ad81c9bb47c64f870a8254c4",
+        "contrib/opus/experiments/scale_split_ship/kits/voidsworn/parts.py": "c1cf533d71240fb7bd02c2b9c848fb3dcbf41872",
+        "contrib/opus/experiments/scale_split_ship/kits/voidsworn/stack.py": "da1b16a4efd50be45513a526013e98587e099694",
+        "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948",
+        "contrib/opus/experiments/scale_split_ship/tools/tris.py": "b5cc6e189e5831130c24ff18c48d092f71e889a6"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "gun_lance.png",
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+      "stage": "paint proof",
+      "date": "2026-11-30T06:46:03Z",
+      "image_sha256": "d535d37068c1088a4bda03eb60a68bca734618ce0b176bd1852ba22ba9c480a3",
+      "sources": [
+        {
+          "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+          "source_dirty": true,
+          "source_diff_sha256": "b189d805b1ff0c9b4ab1c5d914d774b339ded3f8dc23c5897372590b6768d3d8",
+          "source_dirty_files": {
+            "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "gun_lance.png",
+      "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+      "source_dirty": true,
+      "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+      "stage": "paint proof",
+      "date": "2026-11-30T07:15:35Z",
+      "image_sha256": "6cf8e364f1633ef06220f0e341b3f91e4e827402b936c4f6dbecde83139c1aa2",
+      "sources": [
+        {
+          "source_commit": "2e9d795ceebcc25ca4b3820ee8e60bbffadc3ca5",
+          "source_dirty": true,
+          "source_diff_sha256": "34ce57f6cc0e196b0dc594f027eade1c4a33ec77d0596e41464ae848b1c943ed",
+          "source_dirty_files": {
+            "contrib/opus/experiments/scale_split_ship/build_sheets/voidsworn_S10.py": "3f2c000c04960b93ad81c9bb47c64f870a8254c4",
+            "contrib/opus/experiments/scale_split_ship/kits/voidsworn/parts.py": "c1cf533d71240fb7bd02c2b9c848fb3dcbf41872",
+            "contrib/opus/experiments/scale_split_ship/kits/voidsworn/stack.py": "da1b16a4efd50be45513a526013e98587e099694",
+            "contrib/opus/experiments/scale_split_ship/tools/compose.py": "f934e389ae1957e599ebd627c3379347530cf948",
+            "contrib/opus/experiments/scale_split_ship/tools/tris.py": "b5cc6e189e5831130c24ff18c48d092f71e889a6"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    452,
+    564,
+    576
+  ],
+  "strip_size": [
+    564,
+    124
+  ],
+  "strip_sha256": [
+    "336505d27700c45009137f7f49f575447e941331390ab6d723da94767f7b750b"
+  ],
+  "stamp_template_sha256": "2754c7a782d91d895b693e3f193b55753a80ad526313f7a063181c8df2312859",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAAB8CAIAAADxfb18AAAB8klEQVR4nO3VMRHAIADAwFIBcId/sewYIMO/gmwZc+0PAEr+1wEAcDMnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYCcAxf3ASeAYjblAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "c4b2288da2450216875a4390c4f9adce44ff8ef5556b51896c4364128e4ad949"
+}

@@ -34,6 +34,7 @@ uniform float heat_hold = 0.20;
 uniform float extent = 1.0;
 uniform float min_pixels = 0.0;
 uniform float intensity = 3.8;
+uniform float punch = 1.0;   // follow-up r3: extra peak and size while at full heat (heavy hits)
 uniform float calm_intensity = 1.0;
 uniform float soft_flash = 0.0;
 uniform float mode = 0.0;
@@ -104,6 +105,7 @@ void fragment() {
 		float n = fbm(sp * 1.35 + w * 2.0 - dir * t * 2.6);
 		float n2 = vnoise(q * 8.0 + w * 4.0 + seed * 11.0);
 		float lobe = 0.80 + 0.46 * (n - 0.5) * 2.0 * 0.5 + 0.16 * dot(dir, push2);
+		float pk = mix(punch, 1.0, calm);
 		float rad = 0.74 * grow * lobe;
 		float inner = clamp(1.0 - r / max(rad, 1e-3), 0.0, 1.0);
 		float dens = smoothstep(0.0, 0.16, inner);
@@ -118,7 +120,7 @@ void fragment() {
 		float body = n * 0.65 + n2 * 0.35 + inner * 0.25;
 		dens *= smoothstep(erode * 0.95, erode * 0.95 + 0.18, body);
 		col = ramp(heat, calm);
-		float glow = mix(0.35, 1.7, heat * heat) * power;
+		float glow = mix(0.35, 1.7, heat * heat) * power * (t < heat_hold ? pk : mix(pk, 1.0, smoothstep(heat_hold, heat_hold + 0.12, t)));
 		col *= glow * fx_gain;
 		alpha = dens * clamp(heat * 2.4 + soot * 0.55 * (1.0 - erode), 0.0, 1.0);
 		// a cooled shell darkens toward soot only as far as the faction keeps smoke
@@ -269,3 +271,8 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	# the checks read the clock and power the baked body would have had
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
+	# follow-up r3: a heavy (non-energy) hit's body lands harder: brighter at full heat and a little larger, still inside
+	# the flame cap (the clock and the checked intensity are unchanged)
+	if not energy and mode == FLAME:
+		m.set_shader_parameter("punch", 1.7)
+		m.set_shader_parameter("extent", world * 1.25)
