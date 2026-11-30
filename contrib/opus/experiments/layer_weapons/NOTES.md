@@ -73,3 +73,36 @@ shield rows), `tools/wclip.sh` (clip render, serialized by a lock), `tools/pair.
 2. One combined pass in a crowded fight at both cameras. The 2419 run found the 20-ship scene never finishes warming
    shaders on the cloud renderer, so this likely needs the PC queue.
 3. Remaining heavy families (star, nlance, doom, ion, pulsar, plasma, plasma_cannon, spine, tendril) in later waves.
+
+## Run 2: baked pieces (R492, R493), Nov 30 evening
+
+The Board held PR 2461 at 20:22 UTC: R492 (RULEBOOK 6.9a) wants every visible layer piece authored in Blender and baked
+to a flipbook, not code sprites or shader noise; R493 (6.9b) wants sizes from one weight table. The plumbing stayed
+(switch, gated blocks, bench); the three layer contents were rebuilt by one agent each (brief: BRIEF_REWORK.md).
+
+- Bake path: `tools/blender/vfx/bake_weapons.py --recipe tools/blender/vfx/weapon_layers/<layer>.py` (Mantaflow gas
+  kinds, or custom Cycles kinds through `bake()`; shared helpers in `common.py`), packed by `pack_weapons.py @bake` into
+  `godot/fx/atlases/weapons/lw_<layer>_<piece>/`. The layers draw only through `godot/fx/layers/book.gd` (the existing
+  weapon gas flipbook shader, tinted by the caller's faction colour); a missing atlas is skipped and logged, and
+  `fx/test/weapon_layer_atlas_check.gd` fails it.
+- Kinds: muzzle 13 (5 Mantaflow flame and gas, 8 Cycles: embers, heat disc, pop, lance core, ring, gauss coil and
+  flash, charge gather), impact 11 (all Cycles: curved threads per family, glints, embers, graded debris, glass shards,
+  wound glow, gauss exit jet; contact core and torpedo wash reuse the PC-baked `impact` gas), shield 3 (branching arcs
+  for torpedo, shell and gauss). Contact sheets of the cloud smoke bakes: `rework/<layer>/`.
+- Removed: every code sprite and ring in the three layers, the impact layer's code spark threads and fragment throw, and
+  the shield shader's hitk, hitd and sh_arcs (fx_shaders.gd matches main again).
+- Sizes: `godot/fx/layers/weight_standin.gd` until issue 2465's `godot/fx/weapon_weight.gd` lands (one line per layer).
+- Mantaflow does not run in the cloud bpy module, so the 5 muzzle gas kinds have no atlas until the PC bakes them; no
+  atlas of any kind is committed yet (the cloud smoke bakes are 128 px, 4 samples, never committed).
+- PC job: `contrib/opus/pc/2436/OPUS2436_BAKE.bat` bakes all three recipes on the GPU (tile 512, 64 samples), packs at
+  1024, relays the atlases, runs the headless checks off, on and all, and films the look_moments rows off and on.
+
+Open points for the Board and the PC look:
+1. Pieces are drawn in world space, so the 2.5 to 4 s wound glow does not ride a hull that moves or recoils (wave 1's
+   heat ring did). Fix needs book.gd to parent a piece to its ship.
+2. The baked debris replaces wave 1's real hull-textured fragments (the struck paint). If the fragments read better,
+   keep them: they are authored meshes too (R362 prefers hull-kit pieces near a ship).
+3. The shield layer gets no hit data (`hd` does not reach `_shield_impact`); it sizes from `{"shield": 1, "crit":
+   breaking}`. Breaking-hit sparks stay today's shared code.
+4. The gauss muzzle flash is now an unbooked baked piece, so a gauss shot books one flash fewer.
+5. All sizes and offsets are first guesses from wave 1; tune on the PC clips.
