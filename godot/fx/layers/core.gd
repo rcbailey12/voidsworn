@@ -135,13 +135,15 @@ void fragment() {
 		float pane = 0.65 + 0.35 * h21(floor(vec2(ang * 1.6, r * 3.2) + seed * 5.0));
 		float cs = mix(0.05, 0.30, grow) * (1.0 - 0.45 * smoothstep(0.35, 1.0, age));
 		float core = exp(-(r * r) / (cs * cs));
-		float jag = 0.88 + 0.24 * h21(floor(vec2(ang * 2.2, 0.0) + seed * 9.0));   // each shard of the edge its own reach
-		float rr = (mix(0.10, 0.70, grow) + 0.08 * age) * jag;
+		// each shard of the edge its own reach, with a short soft step between shards (no hard cut lines)
+		float sa = ang * 2.2 + seed * 9.0;
+		float jag = 0.90 + 0.20 * mix(h21(vec2(floor(sa), 0.0)), h21(vec2(floor(sa) + 1.0, 0.0)), smoothstep(0.75, 1.0, fract(sa)));
+		float rr = (mix(0.10, 0.56, grow) + 0.06 * age) * jag;
 		float wdt = 0.06 + 0.05 * age;
 		// dispersion: each channel's ring sits at a slightly different radius
 		vec3 ring = vec3(exp(-pow((r - rr * 1.06) / wdt, 2.0)), exp(-pow((r - rr) / wdt, 2.0)), exp(-pow((r - rr * 0.94) / wdt, 2.0)));
 		vec3 bow = 0.55 + 0.45 * cos(6.2831853 * (ang / 6.2831853 + r * 0.8 + vec3(0.0, 0.33, 0.67)));
-		vec3 fringe = ring * mix(vec3(1.0), bow, 0.8) * facet * pane;
+		vec3 fringe = ring * mix(vec3(1.0), bow, 0.8) * facet * pane * 0.8;
 		float glow_in = smoothstep(rr, rr * 0.2, r) * (0.55 + 0.45 * pane) * facet;
 		col = vec3(1.0) * core * 1.8 + fringe * 1.1 + mix(mid_col, hot_col, 0.6) * glow_in * 0.55;
 		col *= fade * fade * power * fx_gain;
