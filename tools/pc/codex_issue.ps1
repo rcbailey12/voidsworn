@@ -9,8 +9,10 @@ if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
   try {
-    $repo = [IO.Path]::GetFullPath($repo)
+    $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
+    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
     # lane_tools_refresh.ps1 opens the same file, also without sharing.
     # Child processes inherit this handle, so the lock outlives this PowerShell while the batch still runs (Artoo, PR 1250).
@@ -19,10 +21,10 @@ if ($mode -eq 'run') {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $env:COMSPEC
     $start.Arguments = '/d /s /c ""' + $runner + '" ' + $n + ' locked"'
+    $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
     exit (Invoke-LockedRunner $start $n)
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
