@@ -82,12 +82,21 @@ def _zrev(profile, n, phase=0.0, **kw):
     return revolve(profile, n, axis='Z', phase=phase, **kw)
 
 
-def _stud(c, nrm, r):
-    """one rivet head: a low four-sided dome (a square base and an apex) at c on a face with normal nrm"""
+def _stud(c, nrm, r, sides=6, tan=None):
+    """one bolt head at c on a face with normal nrm: a low flat-topped frustum with sloped flanks (six sides: a hex bolt;
+    four, squared to tan: a forged square rivet head), its foot sunk a little into the face so it never floats on a curve. The
+    hidden underside is left open. Issue 2418 seams seat: the old four-sided spike read as a pyramid up close."""
     c = Vector(c); n = Vector(nrm).normalized()
-    u = n.orthogonal().normalized() * r; w = n.cross(u).normalized() * r
-    V = [c - u, c - w, c + u, c + w, c + n * r * 0.7]
-    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
+    if tan is not None:
+        u = Vector(tan) - n * Vector(tan).dot(n)
+    if tan is None or u.length < 1e-7:
+        u = n.orthogonal()
+    u.normalize(); w = n.cross(u).normalized()
+    ph = math.pi / sides
+    ring = [u * math.cos(2 * math.pi * i / sides + ph) + w * math.sin(2 * math.pi * i / sides + ph) for i in range(sides)]
+    s2 = 1.0 / math.cos(ph)      # corner radius, so the flats sit at r
+    V = [c - n * r * 0.18 + d * r * s2 for d in ring] + [c + n * r * 0.5 + d * r * s2 * 0.72 for d in ring]
+    F = [(i, (i + 1) % sides, sides + (i + 1) % sides, sides + i) for i in range(sides)] + [tuple(range(sides, 2 * sides))]
     return [tuple(v) for v in V], F
 
 
@@ -104,7 +113,9 @@ def _ring_studs(z, r, n, rr, phase=0.0, out=True):
     for i in range(n):
         a = 2 * math.pi * i / n + phase
         c = Vector((r * math.cos(a), r * math.sin(a), z))
-        parts.append(_stud(c, Vector((math.cos(a), math.sin(a), 0)) if out else Vector((0, 0, 1)), rr))
+        tg = Vector((-math.sin(a), math.cos(a), 0))
+        # a close ring (more than 12) takes square heads squared to the ring, a sparse one hex bolts (triangles: 10 against 16)
+        parts.append(_stud(c, Vector((math.cos(a), math.sin(a), 0)) if out else Vector((0, 0, 1)), rr, sides=4 if n > 12 else 6, tan=tg))
     return _join(parts)
 
 
@@ -114,7 +125,7 @@ def _x_studs(x, r, n, rr, phase=0.0):
     for i in range(n):
         a = 2 * math.pi * i / n + phase
         c = Vector((x, r * math.cos(a), r * math.sin(a)))
-        parts.append(_stud(c, Vector((0, math.cos(a), math.sin(a))), rr))
+        parts.append(_stud(c, Vector((0, math.cos(a), math.sin(a))), rr, sides=4 if n > 12 else 6, tan=Vector((0, -math.sin(a), math.cos(a)))))
     return _join(parts)
 
 
@@ -149,7 +160,7 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.024, size=PANE
                 VV, FF = acc[m]; o = len(VV); VV.extend(tuple(v) for v in V); FF.extend(tuple(q + o for q in f) for f in F)
                 if rivets:
                     for xr in (xa + (xb - xa) * 0.18, xb - (xb - xa) * 0.18):
-                        RV.append(_stud(Vector((xr, 0, 0)) + nv * (ap + h) + tv * (ta + tb) / 2, nv, 0.018))
+                        RV.append(_stud(Vector((xr, 0, 0)) + nv * (ap + h) + tv * (ta + tb) / 2, nv, 0.018, sides=4, tan=(1, 0, 0)))
     for m, (VV, FF) in acc.items():
         if FF:
             p.add('%s_plate_%s' % (tag, m), role, m, (VV, FF))
@@ -159,26 +170,30 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.024, size=PANE
 
 def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02, inmax=0.07):
     """one forged plate on a hull face: bot = three or four corners on the surface (world), nrm = outward normal. A slab of
-    thickness t with a chamfer on its top edges (bevel, a share of t) and a rivet line along its long edge (two studs on a
-    triangle, three on a quad). Returns ((verts, faces) of the slab, (verts, faces) of the rivets)."""
+    thickness t cut square for its lower half (a sheer edge, so the seam round it reads as a dark groove) with a chamfer on its
+    top edges (bevel, a share of t) and a line of square forged rivet heads along its long edge (two on a triangle, three on a
+    quad), squared to that edge. Returns ((verts, faces) of the slab, (verts, faces) of the rivets)."""
     bot = [Vector(q) for q in bot]; nrm = Vector(nrm); k = len(bot)
     mid = sum(bot, Vector()) / k
     top = []
     for i, q in enumerate(bot):
-        sh = (mid - q).normalized() * min(t * (1 + bevel * 2), (mid - q).length * 0.3)
+        sh = (mid - q).normalized() * min(t * (0.7 + bevel * 1.5), (mid - q).length * 0.3)
         top.append(q + nrm * (t + (lift if i == 2 else 0.0)) + sh)
     base = [q - nrm * sink for q in bot]
-    V = [tuple(q) for q in base + top]
-    F = [tuple(range(k))[::-1], tuple(range(k, 2 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)]
+    wall = [q + nrm * (t * 0.5 + (lift * 0.5 if i == 2 else 0.0)) for i, q in enumerate(bot)]
+    V = [tuple(q) for q in base + wall + top]
+    # no bottom face: it lies sunk under the hull skin, never seen (two triangles a plate saved for the wall ring)
+    F = [tuple(range(2 * k, 3 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)] + \
+        [(k + i, k + (i + 1) % k, 2 * k + (i + 1) % k, 2 * k + i) for i in range(k)]
     RV = []
     if rivets:
-        # the rivet line runs along the plate's longest edge, set in from it
+        # the rivet line runs along the plate's longest edge, set in from it, each head squared to that edge
         ei = max(range(k), key=lambda i: (top[(i + 1) % k] - top[i]).length)
         a, b = top[ei], top[(ei + 1) % k]
         inward = (mid + nrm * t - (a + b) / 2)
         inward = inward.normalized() * min(inmax, inward.length * 0.35)
         for f in ((0.2, 0.8) if k == 3 else (0.15, 0.5, 0.85)):
-            RV.append(_stud(a.lerp(b, f) + inward, nrm, rr))
+            RV.append(_stud(a.lerp(b, f) + inward, nrm, rr * 0.85, sides=4, tan=b - a))
     return (V, F), _join(RV) if RV else ([], [])
 
 
@@ -287,17 +302,53 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     rt = r_exit * throat
     k = 8
     outer = [(bl - bl * i / k, rt + (r_exit - rt) * (i / k) ** 1.5) for i in range(k + 1)]
-    lip = [(-t * 0.6, r_exit + t * 1.2), (-t * 0.6, r_exit - t * 0.5)]
+    sb = max(seg, 40)   # engines scale seat (issue 2418): the bell and its lip round at close range, not faceted
+    # a forged lip ring (issue 2418, engines seat): a heavy band standing back from the exit over the bell, its outer edge
+    # chamfered fore and aft, so the rim reads as a forged ring and not a smooth tube; the widest radius stays r_exit + 1.2 t
+    lip = [(t * 1.7, r_exit + t * 0.3), (t * 1.7, r_exit + t * 0.95), (t * 1.2, r_exit + t * 1.2), (-t * 0.25, r_exit + t * 1.2),
+           (-t * 0.6, r_exit + t * 0.85), (-t * 0.6, r_exit + t * 0.05), (-t * 0.35, r_exit - t * 0.5)]
     inner = [(x, max(rt * 0.8, r - t * 1.3)) for (x, r) in reversed(outer)]
-    p.add('bell', 'body', 'siron', revolve(outer + lip + inner[1:], seg, closed=True, phase=math.pi / seg))
-    p.add('lining', 'body', 'ember', revolve([(x - 0.004, max(rt * 0.78, r - t * 1.35)) for (x, r) in outer[::-1][:-1]], seg, phase=math.pi / seg))
+    p.add('bell', 'body', 'siron', revolve(outer[:-1] + lip + inner[1:], sb, closed=True, phase=math.pi / sb))
+    p.add('lining', 'body', 'ember', revolve([(x - 0.004, max(rt * 0.78, r - t * 1.35)) for (x, r) in outer[::-1][:-1]], sb, phase=math.pi / sb))
+
+    def r_in(x):
+        return max(rt * 0.78, rt + (r_exit - rt) * max(0.0, 1 - x / bl) ** 1.5 - t * 1.35)
+    # forged stiffener rings inside the bell, standing proud of the ember lining (the bell reads deep, ringed, worked)
+    for j, u in enumerate((0.3, 0.58)):
+        x = bl * u; w = max(0.012, t * 0.35)
+        ri = r_in(x - w)
+        p.add('bellring_in%d' % j, 'body', 'siron', revolve([(x + w, ri + 0.004), (x + w, ri - t * 0.55), (x - w, ri - t * 0.55), (x - w, ri + 0.004)],
+                                                            sb, closed=True, phase=math.pi / sb))
+    # the throat ring: a heavy worked-iron collar where the bell necks down, framing the hot throat
+    xt = bl * 0.84; rti = r_in(xt)
+    p.add('bellring_throat', 'body', 'sworn', revolve([(xt + t * 0.5, rti + 0.004), (xt + t * 0.5, rti - t * 0.9), (xt - t * 0.4, rti - t * 0.9),
+                                                       (xt - t * 0.7, rti - t * 0.4), (xt - t * 0.7, rti + 0.004)], sb, closed=True, phase=math.pi / sb))
+    # forged clamp lugs round the back of the lip ring (they tie the lip to the bell), each with a bolt head
+    nl = 12
+    for j in range(nl):
+        a = 2 * math.pi * (j + 0.5) / nl
+        M = Matrix.Rotation(a, 4, 'X')
+        rb = rt + (r_exit - rt) * max(0.0, 1 - t * 4.6 / bl) ** 1.5
+        lug = prism([(t * 1.6, octa(t * 0.45, t * 0.62, t * 0.14, zo=r_exit + t * 0.45)), (t * 4.6, octa(t * 0.38, t * 0.3, t * 0.1, zo=rb + t * 0.2))])
+        p.add('lug%d' % j, 'body', 'siron', moved(lug, M))
+        p.add('lugstud%d' % j, 'body', 'sworn', moved(_stud((t * 2.4, 0, r_exit + t * 0.92), (0, 0, 1), t * 0.24), M))
     nr = max(2, int(round(bl / 0.14)))
     for i in range(nr):
         u = (i + 0.7) / (nr + 0.4); x = bl * (1 - u); rr = rt + (r_exit - rt) * (1 - x / bl) ** 1.5
         p.add('bellring%d' % i, 'body', 'sworn', revolve([(x + 0.035, rr - 0.005), (x + 0.035, rr + t * 0.75), (x - 0.035, rr + t * 0.75), (x - 0.035, rr - 0.005)],
                                                           seg, closed=True, phase=math.pi / seg))
-    p.add('throat', 'body', 'glow', revolve([(bl * 0.92, rt * 0.82), (bl * 0.98, 0.001)], seg, cap0=False))
-    p.add('plug', 'body', 'glow', revolve([(bl * 0.9, rt * 0.62), (bl * 0.55, rt * 0.42), (bl * 0.18, 0.001)], seg, cap0=True))
+    p.add('throat', 'body', 'glow', revolve([(bl * 0.92, rt * 0.82), (bl * 0.98, 0.001)], sb, cap0=False))
+    # the plug: a forged stepped cone (a root collar, two shoulders, a blunt nose), never a paper spike; it still glows
+    # hottest (R228), and four vanes hold it in the throat
+    p.add('plug', 'body', 'glow', revolve([(bl * 0.9, rt * 0.64), (bl * 0.8, rt * 0.62), (bl * 0.78, rt * 0.54), (bl * 0.6, rt * 0.46),
+                                           (bl * 0.58, rt * 0.38), (bl * 0.36, rt * 0.27), (bl * 0.24, rt * 0.12), (bl * 0.2, 0.001)], sb, cap0=True))
+    for j, (x, rr) in enumerate(((bl * 0.79, rt * 0.6), (bl * 0.59, rt * 0.44))):
+        p.add('plugring%d' % j, 'body', 'sworn', revolve([(x + 0.012, rr - 0.01), (x + 0.012, rr + 0.012), (x - 0.012, rr + 0.012), (x - 0.012, rr - 0.01)],
+                                                         sb, closed=True))
+    for j in range(4):
+        a = 2 * math.pi * (j + 0.5) / 4; c, s = math.cos(a), math.sin(a)
+        r0, r1 = rt * 0.6, r_in(bl * 0.82) + 0.01
+        p.add('vane%d' % j, 'body', 'siron', moved(block(bl * 0.74, bl * 0.9, t * 0.18, (r1 - r0) / 2, 0.0, zo=(r0 + r1) / 2), Matrix.Rotation(a - math.pi / 2, 4, 'X')))
     # the drum housing: 16 flats, forged plate courses, riveted bands, a mount collar
     xf = bl + body_len
     ph = math.pi / 16
@@ -314,7 +365,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
                                                (xf - br * 0.1, br * 0.98)], 16, closed=True, phase=ph))
     p.add('collarstud', 'mount', 'sworn', _x_studs(xf - br * 0.26, br * 1.14, 32, 0.028, phase=ph))
     # rivet rows round the lip of the bell (the forged bell is riveted to its lip ring)
-    p.add('lipstud', 'body', 'sworn', _x_studs(t * 1.4, r_exit + t * 1.05, 40, 0.024))
+    p.add('lipstud', 'body', 'sworn', _x_studs(t * 0.45, r_exit + t * 1.2, 36, 0.02))
     for i in range(struts):
         a = 2 * math.pi * (i + 0.5) / struts
         c, s = math.cos(a), math.sin(a)
@@ -484,29 +535,57 @@ def torpedo_pair(r, depth, gap, s=1.0, cowl=False):
 
 
 def _barrel(p, tag, x0, L, cal, E, seg=14, jacket=0.5, fins=None, lens=True, brake=False):
-    """one Sunward barrel along +X from x0 under the elevation frame E: a thick heat jacket with cooling fins (rings at the hull's
-    plate pitch), a slimmer tube with bands, a flared focusing muzzle (or a squared brake), a dark bore with an ember glow deep in
-    it (the sear rounds leave the bore hot). Returns the muzzle point in the part frame."""
+    """one Sunward barrel along +X from x0 under the elevation frame E: a forged eight-sided breech ring at the root, a thick
+    heat jacket with cooling fins (rings at the hull's plate pitch) and forged straps run between them, a stepped reinforcing
+    collar where the jacket hands over to a slimmer, slightly tapered tube with bands, a heavy flared focusing muzzle with a
+    stepped face and a stud ring (or a squared brake), a dark bore with an ember glow deep in it (the sear rounds leave the bore
+    hot). Issue 2418 (guns seat): close up the jacket and tube read as plain smooth tubes, so the jacket gets straps and a
+    breech ring and the muzzle a stepped face with depth; the outline (jacket radius, muzzle point, reach) is unchanged.
+    Returns the muzzle point in the part frame."""
     xj = x0 + L * jacket
-    p.add('%sjacket' % tag, 'body', 'siron2', moved(revolve([(x0, cal * 1.55), (xj, cal * 1.55), (xj + cal * 0.5, cal * 1.05), (xj + cal * 0.5, 0.001)],
-                                                             seg, cap0=True, phase=math.pi / seg), E))
+    ph = math.pi / seg
+    rj = cal * 1.55
+    # the jacket: a short chamfered step at the root, the body, a cone forward onto the tube
+    p.add('%sjacket' % tag, 'body', 'siron2', moved(revolve([(x0, rj * 0.9), (x0 + cal * 0.12, rj), (xj, rj), (xj + cal * 0.5, cal * 1.05), (xj + cal * 0.5, 0.001)],
+                                                             seg, cap0=True, phase=ph), E))
+    # the breech ring: a heavy eight-sided forged ring round the jacket's root, studded
+    p.add('%sjacketbreech' % tag, 'body', 'siron', moved(revolve([(x0 - cal * 0.05, rj * 0.95), (x0 - cal * 0.05, rj * 1.16), (x0 + cal * 0.62, rj * 1.16),
+                                                                  (x0 + cal * 0.74, rj * 1.04), (x0 + cal * 0.74, rj * 0.95)], 8, closed=True, phase=math.pi / 8), E))
+    p.add('%sjacketbstud' % tag, 'body', 'sworn', moved(_x_studs(x0 + cal * 0.3, rj * 1.15, 8, cal * 0.1), E))
     nf = fins if fins is not None else 3
+    xa, xb = x0 + cal * 0.95, xj - cal * 0.25
     for i in range(nf):
-        x = x0 + cal * 0.6 + (xj - x0 - cal * 1.2) * (i + 0.5) / nf
-        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 1.55, cal * 0.6, cal * 0.22, seg), E))
+        x = xa + (xb - xa) * (i + 0.5) / nf
+        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, rj, cal * 0.42, cal * 0.24, seg), E))
+    # forged straps along the jacket between the fins (iron bars, so the jacket never reads as a smooth tube)
+    st = []
+    for i in range(6):
+        a = 2 * math.pi * i / 6   # 0, 60, 120 ...: the straps keep clear of a casemate's recoil cylinders at 90 and 270
+        st.append(moved(block(xa - cal * 0.15, xb + cal * 0.15, cal * 0.17, cal * 0.07, cal * 0.04, zo=rj + cal * 0.04), Matrix.Rotation(a, 4, 'X')))
+    p.add('%sjacketstrap' % tag, 'body', 'siron', moved(_join(st), E))
     xe = x0 + L
-    p.add('%sbarrel' % tag, 'body', 'siron', moved(revolve([(xj, cal * 1.0), (xe - cal * 1.2, cal * 0.92)], seg, phase=math.pi / seg), E))
-    for i, f in enumerate((0.25, 0.6)):
-        x = xj + (xe - cal * 1.2 - xj) * f
-        p.add('%sbband%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 0.95, cal * 0.4, cal * 0.18, seg), E))
+    xm = xe - cal * 1.25
+    # the reinforcing collar at the hand-over, then the tube, slightly tapered, with two raised bands
+    p.add('%sbarrel' % tag, 'body', 'siron', moved(revolve([(xj + cal * 0.3, cal * 1.06), (xm + cal * 0.05, cal * 0.88)], seg, phase=ph), E))
+    p.add('%sbarrelcollar' % tag, 'body', 'sworn', moved(revolve([(xj + cal * 0.36, cal * 1.0), (xj + cal * 0.36, cal * 1.24), (xj + cal * 0.7, cal * 1.24),
+                                                                 (xj + cal * 0.82, cal * 1.1), (xj + cal * 0.82, cal * 1.0)], seg, closed=True, phase=ph), E))
+    for i, f in enumerate((0.42, 0.78)):
+        x = xj + cal * 0.82 + (xm - xj - cal * 0.82) * f
+        r_ = cal * (1.06 - 0.18 * (x - xj) / max(1e-6, xm - xj))
+        p.add('%sbband%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, r_, cal * 0.3, cal * 0.12, seg), E))
     if brake:
         p.add('%smuzzle' % tag, 'body', 'siron2', moved(block(xe - cal * 1.4, xe, cal * 1.12, cal * 1.05, cal * 0.3), E))
         for s in (1, -1):
             p.add('%sslot%d' % (tag, s > 0), 'body', 'dark', moved(block(xe - cal * 1.1, xe - cal * 0.4, cal * 0.1, cal * 0.7, 0, yo=s * cal * 1.1), E))
     else:
-        p.add('%smuzzle' % tag, 'body', 'sworn', moved(revolve([(xe - cal * 1.2, cal * 0.92), (xe - cal * 0.9, cal * 1.35), (xe, cal * 1.45),
-                                                                (xe, cal * 0.62), (xe - cal * 2.0, cal * 0.62)], seg, phase=math.pi / seg), E))
-    p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xe - cal * 2.0, 0.001), (xe - cal * 2.0, cal * 0.63)], seg), E))
+        # the muzzle: a forged throat ring, the flare, a flat rolled face, then the face steps in twice to the bore (depth up close)
+        p.add('%smuzzle' % tag, 'body', 'sworn', moved(revolve([(xm, cal * 0.86), (xm, cal * 1.12), (xm + cal * 0.3, cal * 1.12), (xm + cal * 0.42, cal * 1.0),
+                                                                (xe - cal * 0.5, cal * 1.32), (xe - cal * 0.12, cal * 1.46), (xe, cal * 1.46),
+                                                                (xe, cal * 1.12), (xe - cal * 0.18, cal * 1.12), (xe - cal * 0.18, cal * 0.86),
+                                                                (xe - cal * 0.36, cal * 0.86), (xe - cal * 0.36, cal * 0.64), (xe - cal * 2.0, cal * 0.64)],
+                                                               seg, phase=ph), E))
+        p.add('%smuzzlestud' % tag, 'body', 'siron', moved(_x_studs(xm + cal * 0.15, cal * 1.12, 8, cal * 0.1, phase=math.pi / 8), E))
+    p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xe - cal * 2.0, 0.001), (xe - cal * 2.0, cal * 0.65)], seg), E))
     if lens:
         p.add('%slens' % tag, 'body', 'embar', moved(revolve([(xe - cal * 1.9, cal * 0.5), (xe - cal * 1.85, 0.001)], seg, cap0=True), E))
     return Vector((xe, 0, 0))
@@ -538,18 +617,38 @@ def _broadside(p, barrels, cal, blen, s, pitch, variant):
     trunnion = Vector((0, 0, 0.05 * s + mr + 0.04 * s))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     ball = []
-    k = 10
+    k = 14
     for i in range(k + 1):
         a = -math.pi / 2 + math.pi * i / k
         ball.append((mr * math.sin(a), max(0.001, mr * math.cos(a))))
-    p.add('mantlet', 'body', 'siron2', moved(revolve(ball, 18), E))
-    p.add('mantletcollar', 'body', 'sworn', moved(ring_band(mr * 0.55, mr * 0.84, mr * 0.3, mr * 0.12, 18), E))
+    p.add('mantlet', 'body', 'siron2', moved(revolve(ball, 24, phase=math.pi / 24), E))
+    p.add('mantletcollar', 'body', 'sworn', moved(ring_band(mr * 0.55, mr * 0.84, mr * 0.3, mr * 0.12, 24), E))
+    # issue 2418 (guns seat): the ball alone read as a dark knob; a forged eight-sided mantlet shield on its face, chamfered,
+    # studded, with the barrels coming through it, and a pair of recoil cylinders per barrel clamped along the jacket
+    sh0, sh1 = mr * 0.7, mr * 0.7 + cal * 0.6
+    hw = cal * 2.25 + (barrels - 1) * cal * 1.7
+    p.add('mantletshield', 'body', 'siron', moved(prism([(sh0, octa(hw, cal * 2.25, cal * 0.75)), (sh1 - cal * 0.18, octa(hw, cal * 2.25, cal * 0.75)),
+                                                         (sh1, octa(hw - cal * 0.18, cal * 2.07, cal * 0.66))]), E))
+    sst = []
+    for (y, z) in octa(hw - cal * 0.4, cal * 1.85, cal * 0.6):
+        sst.append(_stud((sh1, y, z), (1, 0, 0), cal * 0.11))
+    p.add('mantletstud', 'body', 'sworn', moved(_join(sst), E))
     muzzles = []
+    bseg = 20
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.4
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48)
+        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, seg=bseg, jacket=0.48)
         muzzles.append(P(T @ mz))
+        xj = mr * 0.6 + blen * 0.48
+        rc = []
+        for zs in (1, -1):
+            zc = zs * cal * 2.0
+            rc.append(rod((sh1 - 0.01, 0, zc), (xj - cal * 0.1, 0, zc), cal * 0.3, 10))
+            rc.append(rod((xj - cal * 0.1, 0, zc), (xj + cal * 0.12, 0, zc), cal * 0.2, 10))
+            rc.append(block(xj - cal * 0.5, xj - cal * 0.2, cal * 0.26, (cal * 2.0 - cal * 1.35) / 2, cal * 0.06, zo=zs * cal * 1.68))
+            rc.append(block(sh1 - 0.005, sh1 + cal * 0.3, cal * 0.42, cal * 0.42, cal * 0.12, zo=zc))
+        p.add('b%d_recoil' % i, 'body', 'siron2', moved(_join(rc), T))
     reach = mr * 0.6 + blen
     return trunnion, muzzles, reach, R * 1.1, E
 
@@ -799,11 +898,23 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
     xb = length - dp
     q = 1.2 if point else 1.0   # the pointed muzzle's bore fills its forged ring
     p.add('bore', 'mount', 'dark', revolve([(length + 0.01 * r, r * 0.6 * q), (xb, r * 0.6 * q), (xb, 0.001)], 16, phase=ph))
-    for i, f in enumerate((0.35, 0.7)):
+    # issue 2418 (guns seat): close up the lit first ring and the lens ran together into one flat orange disc. Now three forged
+    # baffle rings step in down the bore (dark iron with a worked inner lip), so the bore reads deep, and the ember is only the
+    # small lens at the back in its own collar (the one light, as the sheet asks)
+    for i, f in enumerate((0.12, 0.26)):
         x = length - dp * f
-        p.add('focus%d' % i, 'body', 'embar' if i == 0 else 'sworn', revolve([(x - 0.05 * r, r * 0.6 * q), (x - 0.05 * r, r * 0.46 * q), (x + 0.05 * r, r * 0.46 * q),
-                                                                              (x + 0.05 * r, r * 0.6 * q)], 16, closed=True))
-    p.add('lens', 'body', 'embar', revolve([(xb + 0.005, r * 0.4 * q), (xb + 0.05 * r, r * 0.32 * q), (xb + 0.09 * r, 0.001)], 16, cap0=True))
+        ri = r * q * (0.53 - 0.03 * i)
+        p.add('focus%d' % i, 'body', 'siron2', revolve([(x - 0.06 * r, r * 0.6 * q), (x - 0.06 * r, ri), (x + 0.03 * r, ri), (x + 0.06 * r, r * 0.6 * q)],
+                                                     16, closed=True, phase=ph))
+        p.add('focuslip%d' % i, 'body', 'sworn', revolve([(x - 0.065 * r, ri + 0.012 * r), (x - 0.065 * r, ri - 0.012 * r), (x - 0.02 * r, ri - 0.012 * r),
+                                                        (x - 0.02 * r, ri + 0.012 * r)], 16, closed=True, phase=ph))
+    # the lens: a slim ember focusing cone in its own forged collar, its base well down the bore and its point reaching forward
+    # (the sheet: "an ember lens set shallow in it"). A flat lens at the bore's back was hidden at the battle camera's slant and
+    # a wide one read head-on as a big glowing disc; the cone shows at the slant and head-on is a small hot point, a third of the bore
+    xl = length - dp * 0.62
+    p.add('lenscollar', 'body', 'sworn', revolve([(xl - 0.04 * r, r * 0.6 * q), (xl + 0.05 * r, r * 0.6 * q), (xl + 0.05 * r, r * 0.34 * q), (xl - 0.04 * r, r * 0.34 * q)],
+                                               16, closed=True, phase=ph))
+    p.add('lens', 'body', 'embar', revolve([(xl - 0.02 * r, r * 0.33 * q), (xl + 0.04 * r, r * 0.3 * q), (length - dp * 0.22, 0.001)], 16, cap0=True))
     tip = xb + 0.06 * r
     p.fit = dict(muzzles=[P((tip, 0, 0))], lane_from=P((length + 0.05, 0, 0)), pivot=P((length - 0.05, 0, 0)), trunnion=P((length - 0.05, 0, 0)),
                  reach=0.1, aim=D((1, 0, 0)), up=D((0, 0, 1)), mount='spinal', radius=r * 1.2, bore=r * 0.6 * q)
@@ -876,11 +987,17 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             return xa, xb, th
         # the heat core: a glowing slab through the column (the bars), then the iron posts fore and aft and the fin stack over it
         secs_core, post_a, post_b = [], [], []
+        xa_h, xb_h, _ = edge(h, 0)
+
+        def zc_(x, z, _a=xa_h, _b=xb_h):
+            # issue 2418 (engines seat): the core and posts stop under the cap, so no glowing slab end pokes out above a
+            # swept or raked cap (it read as a plain lit box top at camera 26)
+            return min(z, cap_z(x, _a, _b) - 0.07)
         for z in zs:
             xa, xb, th = edge(z, 0)
-            secs_core.append([(xa + 0.06, -th, z), (xb - 0.06, -th, z), (xb - 0.06, th, z), (xa + 0.06, th, z)])
-            post_a.append([(xa, -th - 0.02, z), (xa + 0.1, -th - 0.02, z), (xa + 0.1, th + 0.02, z), (xa, th + 0.02, z)])
-            post_b.append([(xb - 0.1, -th - 0.02, z), (xb, -th - 0.02, z), (xb, th + 0.02, z), (xb - 0.1, th + 0.02, z)])
+            secs_core.append([(x, y, zc_(x, z)) for (x, y) in ((xa + 0.06, -th), (xb - 0.06, -th), (xb - 0.06, th), (xa + 0.06, th))])
+            post_a.append([(x, y, zc_(x, z)) for (x, y) in ((xa, -th - 0.02), (xa + 0.1, -th - 0.02), (xa + 0.1, th + 0.02), (xa, th + 0.02))])
+            post_b.append([(x, y, zc_(x, z)) for (x, y) in ((xb - 0.1, -th - 0.02), (xb, -th - 0.02), (xb, th + 0.02), (xb - 0.1, th + 0.02))])
 
         def stack(rs):
             V, F = [], []
@@ -922,11 +1039,18 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         f = (z - zr) / (h - zr)
         reach = th + 0.04 + spread * (1 - 0.25 * f)
         e = 0.05
+        # issue 2418 (engines seat): with glow='slats' the fins are louvres raked up toward their outer edge, near the game
+        # camera's 34 degree look-down, so from camera 26 the eye runs along the slats onto the lit core and the ember shows
+        # between dark iron fins (flat fins hid the core behind their top faces from above); each fin thickens to a forged
+        # bead at its outer edge
+        rise = (reach - th) * (0.5 if glow == 'slats' else 0.0)
+        bead = 0.012 if glow == 'slats' else 0.0
         for sg in (1, -1):
             # one fin each side of the core, chamfered on its top edge (they run out from the core face)
             y0, y1 = sg * (th - 0.01), sg * reach
-            V = [(xa + e, y0, z - 0.018), (xb - e, y0, z - 0.018), (xb - e, y1, z - 0.018), (xa + e, y1, z - 0.018),
-                 (xa + e + 0.025, y0, z + 0.018), (xb - e - 0.025, y0, z + 0.018), (xb - e - 0.025, y1 - sg * 0.025, z + 0.018), (xa + e + 0.025, y1 - sg * 0.025, z + 0.018)]
+            zo = rise
+            V = [(xa + e, y0, z - 0.018), (xb - e, y0, z - 0.018), (xb - e, y1, z - 0.018 + zo - bead), (xa + e, y1, z - 0.018 + zo - bead),
+                 (xa + e + 0.025, y0, z + 0.018), (xb - e - 0.025, y0, z + 0.018), (xb - e - 0.025, y1 - sg * 0.025, z + 0.018 + zo), (xa + e + 0.025, y1 - sg * 0.025, z + 0.018 + zo)]
             fv.append((V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]))
     p.add('fin', 'body', fin_mat, _join(fv))
     # gusset braces at the root, fore and aft on both faces (they carry the column's weight into the root socket)
@@ -942,40 +1066,80 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
 
 # ---------------------------------------------------------------------------------------------------- small parts
 def hatch(w, h, round_=True, wheel=False):
-    """a forged round hatch (local +Z out): a raised rim with studs, a door set proud with a seam, a hinge pair"""
+    """a forged round hatch (local +Z out): a raised rim with a chamfered crown and a ring of hex bolts, a door set proud with a
+    dark seam, a dished face with a forged hub, a locking bar and four clamp dogs round its edge, a hinge pair"""
     p = Part('hatch')
-    r = w / 2
-    p.add('rim', 'mount', 'siron2', _zrev([(-0.03, r * 1.22), (0.06, r * 1.22), (0.06, r * 1.02), (-0.03, r * 1.02)], 16, closed=True))
-    p.add('rimstud', 'mount', 'sworn', _ring_studs(0.06, r * 1.12, 8, 0.022, out=False))
-    p.add('seam', 'body', 'dark', _zrev([(0.0, r * 1.02), (0.0, r * 0.97)], 16))
-    p.add('door', 'body', 'siron', _zrev([(0.01, r * 0.96), (0.05, r * 0.96), (0.075, r * 0.78), (0.075, 0.001)], 16))
-    p.add('doorbar', 'body', 'sworn', block(-r * 0.7, r * 0.7, r * 0.1, 0.012, 0.0, zo=0.088))
+    r = w / 2; n = 20
+    p.add('rim', 'mount', 'siron2', _zrev([(-0.03, r * 1.25), (0.046, r * 1.25), (0.062, r * 1.2), (0.062, r * 1.05), (0.054, r * 1.02),
+                                           (-0.03, r * 1.02)], n, closed=True))
+    p.add('rimstud', 'mount', 'sworn', _ring_studs(0.062, r * 1.125, 10, 0.014, phase=math.pi / 10, out=False))
+    p.add('seam', 'body', 'dark', _zrev([(0.0, r * 1.02), (0.0, r * 0.97)], n))
+    p.add('door', 'body', 'siron', _zrev([(0.01, r * 0.96), (0.048, r * 0.96), (0.06, r * 0.9), (0.068, r * 0.62), (0.075, r * 0.3),
+                                          (0.075, 0.001)], n))
+    p.add('doorhub', 'body', 'sworn', _zrev([(0.07, r * 0.26), (0.092, r * 0.24), (0.1, r * 0.17), (0.1, 0.001)], 12))
+    p.add('doorbar', 'body', 'sworn', block(-r * 0.7, r * 0.7, r * 0.09, 0.011, 0.006, zo=0.09))
+    for i in range(4):
+        a = math.pi / 4 + i * math.pi / 2
+        M = Matrix.Rotation(a, 4, 'Z')
+        p.add('doordog%d' % i, 'body', 'sworn', moved(block(r * 0.8, r * 1.06, r * 0.07, 0.012, 0.005, zo=0.068), M))
     for s in (1, -1):
-        p.add('hinge%d' % (s > 0), 'body', 'sworn', rod((-r * 0.95, s * r * 0.45, 0.06), (-r * 0.95, s * r * 0.15, 0.06), 0.04, 6))
+        p.add('hinge%d' % (s > 0), 'body', 'sworn', rod((-r * 0.97, s * r * 0.5, 0.06), (-r * 0.97, s * r * 0.14, 0.06), 0.035, 8))
     return p
 
 
 def hatchbox(w, l, h, fins=0):
-    """an armoured deck housing (a lift head or a heat exchanger cover): a chamfered frame block, an inset lid with a stacked
-    plate, side ribs; origin on the deck, +X forward"""
+    """an armoured deck housing (a lift head or a heat exchanger cover): a chamfered frame block, a chamfered lid with a dark
+    seam, a stacked top plate, hex bolts round the lid, a hinge barrel on its aft edge and clamp dogs on its fore edge, forged
+    gussets down the sides; origin on the deck, +X forward"""
     p = Part('hatchbox')
     p.add('frame', 'mount', 'siron2', block(-l / 2, l / 2, w / 2, h / 2, h * 0.3, zo=h / 2 - 0.05, taper=0.9, ztaper=0.9))
-    p.add('lid', 'body', 'siron', block(-l * 0.38, l * 0.32, w * 0.36, 0.035, 0.03, zo=h * 0.93))
-    p.add('lid2', 'body', 'siron2', block(-l * 0.26, l * 0.18, w * 0.24, 0.03, 0.02, zo=h * 0.99))
-    p.add('lidseam', 'body', 'dark', block(-l * 0.4, l * 0.34, w * 0.38, 0.015, 0.02, zo=h * 0.9))
+    p.add('lid', 'body', 'siron', block(-l * 0.38, l * 0.32, w * 0.36, 0.035, 0.016, zo=h * 0.93))
+    p.add('lid2', 'body', 'siron2', block(-l * 0.26, l * 0.18, w * 0.24, 0.03, 0.012, zo=h * 0.99))
+    p.add('lidseam', 'body', 'dark', block(-l * 0.4, l * 0.34, w * 0.38, 0.015, 0.0, zo=h * 0.9))
+    zt = h * 0.93 + 0.035                       # the lid's top face
+    br = min(0.014, w * 0.04)
+    bolts = []
+    for i in range(5):
+        x = -l * 0.32 + (l * 0.57) * i / 4
+        for s in (1, -1):
+            bolts.append(_stud((x, s * w * 0.28, zt), (0, 0, 1), br))
+    for y in (-w * 0.15, 0.0, w * 0.15):
+        for x in (-l * 0.32, l * 0.25):
+            bolts.append(_stud((x, y, zt), (0, 0, 1), br))
+    p.add('lidbolt', 'body', 'sworn', _join(bolts))
+    p.add('lidhinge', 'body', 'sworn', rod((-l * 0.38 - 0.012, -w * 0.28, zt - 0.022), (-l * 0.38 - 0.012, w * 0.28, zt - 0.022), 0.02, 8))
+    for s in (1, -1):
+        p.add('liddog%d' % (s > 0), 'body', 'sworn', block(l * 0.3, l * 0.37, 0.022, 0.016, 0.006, yo=s * w * 0.2, zo=zt - 0.014))
     for i in range(3):
         x = -l * 0.32 + l * 0.32 * i
         for s in (1, -1):
-            p.add('rib%d%d' % (i, s > 0), 'body', 'sworn', block(x - 0.035, x + 0.035, 0.03, h * 0.32, 0.0, yo=s * (w / 2 + 0.0), zo=h * 0.48))
+            # a forged bracket from the frame's side wall up into the lid's flank
+            y0 = w / 2 * 0.9; yt = w * 0.34; z0 = h * 0.13; z1 = h * 0.93; o = 0.045
+            sec = [(s * y0, z0), (s * (w / 2 + o), z0), (s * (w / 2 + o * 0.3), z0 + (z1 - z0) * 0.5), (s * yt, z1)]
+            if s < 0:
+                sec = sec[::-1]
+            p.add('rib%d%d' % (i, s > 0), 'body', 'siron', prism([(x - 0.026, sec), (x + 0.026, sec)]))
+            p.add('ribbolt%d%d' % (i, s > 0), 'body', 'sworn', _stud((x, s * (w / 2 + o * 0.9), z0 + (z1 - z0) * 0.08),
+                                                                    (0, s * 0.87, 0.5), 0.011))
     return p
 
 
 def vent(w, h, slats=5, depth=0.1, fr=0.05):
-    """a heat louvre (local +Z out): a forged frame and slanted slats over a recess lit dull ember from inside"""
+    """a heat louvre (local +Z out): a forged frame with a stepped outer flange and a hex bolt in each corner, slanted slats
+    over a recess lit dull ember from inside, split by a centre stile on a wide louvre"""
     p = Part('vent')
     p.add('back', 'mount', 'ember', block(-0.03, min(0.01, depth * 0.1), w / 2, h / 2, 0))   # behind the slats on a small louvre too (issue 769)
     for (yo, zo, hw, hh) in ((0, h / 2 - fr / 2, w / 2, fr / 2), (0, -h / 2 + fr / 2, w / 2, fr / 2), (w / 2 - fr / 2, 0, fr / 2, h / 2), (-w / 2 + fr / 2, 0, fr / 2, h / 2)):
         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
+    fo = fr * 0.3                                # the outer flange, a low step round the frame
+    for (yo, zo, hw, hh) in ((0, h / 2 + fo / 2, w / 2 + fo, fo / 2), (0, -h / 2 - fo / 2, w / 2 + fo, fo / 2),
+                             (w / 2 + fo / 2, 0, fo / 2, h / 2), (-w / 2 - fo / 2, 0, fo / 2, h / 2)):
+        p.add('frameflange', 'mount', 'siron', block(-0.02, depth * 0.45, hw, hh, 0, yo=yo, zo=zo))
+    br = min(0.016, fr * 0.3)
+    p.add('framebolt', 'body', 'sworn', _join([_stud((depth, sy * (w / 2 - fr / 2), sz * (h / 2 - fr / 2)), (1, 0, 0), br)
+                                               for sy in (1, -1) for sz in (1, -1)]))
+    if w > h * 1.8:
+        p.add('framestile', 'body', 'siron2', block(depth * 0.1, depth * 0.95, fr * 0.22, h / 2 - fr * 0.5, 0))
     for i in range(slats):
         z = -h / 2 + fr + (h - 2 * fr) * (i + 0.5) / slats
         dz = (h - 2 * fr) / slats * 0.3
@@ -989,64 +1153,135 @@ def vent(w, h, slats=5, depth=0.1, fr=0.05):
 
 
 def lamp(r=0.08, hood=True):
-    """a frost-white running point (local +Z out; paint direction sunward.md 5: small frost points on the blade's edge): a
-    low forged housing with a hood and a small round lens"""
+    """a frost-white running lamp (local +Z out, local +X up the hull; paint direction sunward.md 5: small frost points on the
+    blade's edge), built as a housed light, never a bare dot or a round porthole (issue 2418, windows seat): a chamfered forged
+    pad bolted at its corners, a raised square cowl round the lamp, a visor over it (on its upper side), an oblong frost lens
+    set back in the cowl and two guard bars across the lens. Same footprint (3.2 r by 2.4 r) as the old lamp; it stands about
+    r proud of the hull."""
     p = Part('lamp')
-    p.add('housing', 'mount', 'siron2', block(-r * 1.6, r * 1.6, r * 1.2, r * 0.35, r * 0.15, zo=r * 0.2))
-    p.add('lens', 'body', 'frost', _zrev([(r * 0.5, r * 0.55), (r * 0.75, r * 0.45), (r * 0.82, 0.001)], 10))
+    p.add('housing', 'mount', 'siron2', block(-r * 0.15, r * 0.3, r * 1.2, r * 1.6, r * 0.3, ztaper=0.9, taper=0.85))
+    # the cowl: four forged bars round the lens, standing out of the pad
+    cw, chh, ct = r * 0.95, r * 0.62, r * 0.22   # half width (along the hull), half height (up the hull), bar thickness
+    for (yo, zo, hw, hh) in ((0, chh - ct / 2, cw, ct / 2), (0, -chh + ct / 2, cw, ct / 2), (cw - ct / 2, 0, ct / 2, chh), (-cw + ct / 2, 0, ct / 2, chh)):
+        p.add('housingcowl', 'body', 'siron', block(r * 0.25, r * 0.85, hw, hh, ct * 0.3, yo=yo, zo=zo))
+    # the lens: an oblong frost lozenge set back in the cowl (its face under the cowl's face, so the cowl throws a dark rim)
+    p.add('lens', 'body', 'frost', block(r * 0.25, r * 0.72, cw - ct * 0.9, chh - ct * 0.9, r * 0.12, taper=0.9, ztaper=0.85))
     if hood:
-        p.add('hood', 'body', 'sworn', block(r * 0.4, r * 1.0, r * 1.0, r * 0.05, 0, zo=r * 0.95))
+        # the visor: a sloped forged lid over the cowl's upper edge, reaching out past the lens
+        p.add('hood', 'body', 'sworn', prism([(r * 0.8, [(cw + r * 0.12, chh - ct * 0.2), (-cw - r * 0.12, chh - ct * 0.2), (-cw - r * 0.12, chh + r * 0.12),
+                                                         (cw + r * 0.12, chh + r * 0.12)]),
+                                              (r * 0.98, [(cw + r * 0.06, chh - ct * 0.45), (-cw - r * 0.06, chh - ct * 0.45), (-cw - r * 0.06, chh - ct * 0.1),
+                                                          (cw + r * 0.06, chh - ct * 0.1)])]))
+    # two guard bars across the lens (a caged lamp, not a dot)
+    for s in (1, -1):
+        p.add('guard', 'body', 'sworn', block(r * 0.7, r * 0.84, r * 0.045, chh - ct * 0.4, 0, yo=s * cw * 0.36))
+    p.add('bolts', 'body', 'sworn', _join([_stud((r * 0.3, sy * r * 0.82, sz * r * 1.22), (1, 0, 0), r * 0.1) for sy in (1, -1) for sz in (1, -1)]))
+    # built with the block axis out of the hull: pre-turn x = out, y = along the hull, z = up the hull
+    for c in p.comps:
+        c['verts'] = [Vector((v.z, -v.y, v.x)) for v in c['verts']]
     return p
 
 
+_SLIT_N = 0   # slits built so far (the pane pattern turns with it)
+
+
 def slit(w, h, depth=0.08, fr=0.045, panes=None):
-    """an armoured ember window (local +Z out; factions.md: ember windows), never a round porthole. Ship exteriors Wave 1 step 2
-    (issue 2410), scale cue 1 (lit window clusters, Ryan's pick B, plan section 8 item 1): a wide opening is a small cluster of
-    lit panes, not one bar of light, so the eye reads crew-sized windows on a huge hull. Built at the hull's detail level (the
-    acceptance bar, "not just lego pieces"): a chamfered forged frame with a bolt at each corner, a deep dark reveal (jambs and a
-    head) stepping in to the glass, worked-iron mullions standing out of the recess between the panes, a sill ledge under it
-    and the brow hood over it. Each pane is its own recessed light; on a cluster of three or more one pane is dark (a cabin
-    with its lamp out), so no cluster reads as a uniform strip. A narrow opening (w under 1.8 h) stays one pane, as before.
-    Same footprint and depth as the old slit, so the sheets that place it (bridge slits, gallery slits) need no change."""
+    """an armoured ember window (local +Z out, local +X up the hull; factions.md: ember windows), never a round porthole. Ship
+    exteriors Wave 1 step 2 (issue 2410), scale cue 1 (lit window clusters, Ryan's pick B, plan section 8 item 1): a wide
+    opening is a small cluster of lit panes, not one bar of light, so the eye reads crew-sized windows on a huge hull.
+    Issue 2418 (windows seat, the close read): the frame is two forged steps, a low chamfered flange plate over the whole
+    footprint and a slimmer raised bezel round the opening, instead of one fat block as thick as the opening; the brow hood is
+    on the top edge and the sill under it (the turn into the part frame had them upside down); the glass sits nearer the
+    face so more of it shows; the reveal's lining is lit dim ember (light falling on the jambs from inside); the panes of a
+    cluster are not all alike (on three or more panes one is dark and one is dim: a cabin with its lamp out, one turned low);
+    each wide pane has a thin transom bar. A narrow opening (w under 1.8 h) stays one pane. Same footprint and depth as the old
+    slit, so the sheets that place it (bridge slits, gallery slits) need no change."""
     p = Part('slit')
     n = panes if panes is not None else (1 if w < 1.8 * h else max(2, min(4, int(round(w / (h * 0.9))))))
     ch = fr * 0.3
-    for (yo, zo, hw, hh) in ((0, h / 2 + fr / 2, w / 2 + fr, fr / 2), (0, -h / 2 - fr / 2, w / 2 + fr, fr / 2), (w / 2 + fr / 2, 0, fr / 2, h / 2), (-w / 2 - fr / 2, 0, fr / 2, h / 2)):
-        p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, ch * (hh / max(hw, hh)), yo=yo, zo=zo))
-    # the reveal: thin dark jambs and a head lining the opening from the glass to the frame's face (the recess depth). No bottom
-    # jamb: from the battle camera's 34 degrees the brow shades the top of the opening, so the bottom of the glass is what reads
+    W, H = w, h   # the footprint's opening (the flange covers W + 2 fr by H + 2 fr, as before)
+    # the glass opening grows into the old frame by a quarter of fr each side: up close the old frame was as thick as the
+    # window it held, so the slit read as an iron box with a glint in it
+    w, h = w + fr * 0.5, h + fr * 0.5; fr = fr * 0.75
+    # the flange: a low chamfered plate over the whole footprint (the frame's outer step)
+    p.add('frame', 'mount', 'siron2', prism([(-0.02, octa(W / 2 + fr / 0.75, H / 2 + fr / 0.75, ch * 1.5)), (depth * 0.45, octa(W / 2 + fr / 0.75 * 0.92, H / 2 + fr / 0.75 * 0.92, ch * 1.5))]))
+    # the bezel: a slimmer raised ring round the opening (the frame's inner step), standing to the full depth
+    bz = fr * 0.45
+    for (yo, zo, hw, hh) in ((0, h / 2 + bz / 2, w / 2 + bz, bz / 2), (0, -h / 2 - bz / 2, w / 2 + bz, bz / 2), (w / 2 + bz / 2, 0, bz / 2, h / 2), (-w / 2 - bz / 2, 0, bz / 2, h / 2)):
+        p.add('framebezel', 'body', 'siron', block(depth * 0.4, depth, hw, hh, ch * 0.5 * (hh / max(hw, hh)), yo=yo, zo=zo))
+    # the reveal: dark jambs and a head lining the opening from the glass to the bezel's face, with a lit ember lining just
+    # in front of the glass (the window's own light on the jambs)
     rv = min(fr * 0.22, h * 0.12)
+    g0, g1 = depth * 0.35, depth * 0.68   # the glass, nearer the face than before (0.55), so a band shows under the brow
     for (yo, zo, hw, hh) in ((0, h / 2 - rv / 2, w / 2, rv / 2), (w / 2 - rv / 2, 0, rv / 2, h / 2), (-w / 2 + rv / 2, 0, rv / 2, h / 2)):
-        p.add('reveal', 'body', 'dark', block(depth * 0.55, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
+        p.add('reveal', 'body', 'dark', block(g1 + depth * 0.08, depth * 0.97, hw, hh, 0, yo=yo, zo=zo))
+        p.add('reveallit', 'body', 'ember', block(g1, g1 + depth * 0.08, hw, hh, 0, yo=yo, zo=zo))
+    p.add('reveallit', 'body', 'ember', block(g1, g1 + depth * 0.1, w / 2, rv * 0.6, 0, zo=-h / 2 + rv * 0.6))   # the lit sill inside
     gw = (w - 2 * rv) / n; mw = min(fr * 0.42, gw * 0.18) if n > 1 else 0.0
-    dark = n - 1 if n >= 3 else -1
+    # which pane is out and which is low turns from one slit to the next in build order (a fixed count, so every bake of a
+    # sheet matches), so a row of bridge slits never repeats one pattern
+    global _SLIT_N
+    k = _SLIT_N; _SLIT_N += 1
+    dark = (n - 1 + 2 * k) % n if n >= 3 else -1
+    dim = (dark + 1 + (k % 2)) % n if n >= 3 else -1
+    if dim == dark: dim = (dark + 1) % n
     for i in range(n):
         yc = -w / 2 + rv + gw * (i + 0.5)
-        mat = 'dark' if i == dark else 'glow'
-        # the glass sits a little over halfway out of the recess, so a band of it shows under the brow at the battle camera
-        p.add('glass%d' % i, 'body', mat, block(depth * 0.25, depth * 0.55, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
+        mat = 'dark' if i == dark else ('ember' if i == dim else 'glow')
+        p.add('glass%d' % i, 'body', mat, block(g0, g1, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
+        if gw > h * 0.7 and mw > 0:   # a transom across a wide pane, a little above the middle (a crew window's frame)
+            p.add('transom%d' % i, 'body', 'sworn', block(g1 - depth * 0.02, g1 + depth * 0.06, gw / 2, mw * 0.3, 0, yo=yc, zo=h * 0.12))
         if i < n - 1:
             ym = -w / 2 + rv + gw * (i + 1)
-            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.25, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
-    p.add('sill', 'body', 'sworn', block(depth * 0.7, depth * 1.15, w / 2 + fr * 0.6, min(0.010, fr * 0.22), 0, zo=-h / 2 - fr * 1.05))
-    p.add('brow', 'body', 'sworn', block(depth * 0.6, depth * 1.2, w / 2 + fr, min(0.012, fr * 0.27), 0, zo=h / 2 + fr))
-    br = min(fr * 0.28, 0.02)
-    p.add('bolts', 'body', 'sworn', _join([_stud((depth, sy * (w / 2 + fr / 2), sz * (h / 2 + fr / 2)), (1, 0, 0), br) for sy in (1, -1) for sz in (1, -1)]))
+            p.add('mullion%d' % i, 'body', 'sworn', block(g0, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
+    # the sill: a ledge under the opening; the brow: a sloped hood over it, deepest at the wall
+    p.add('sill', 'body', 'sworn', block(depth * 0.7, depth * 1.12, w / 2 + fr * 0.6, min(0.010, fr * 0.22), 0, zo=-h / 2 - bz - min(0.010, fr * 0.22) * 0.5))
+    bt = min(0.011, fr * 0.3)
+    p.add('brow', 'body', 'sworn', prism([(depth * 0.6, [(w / 2 + fr * 0.9, h / 2 + bz), (-w / 2 - fr * 0.9, h / 2 + bz), (-w / 2 - fr * 0.9, h / 2 + bz + bt * 2),
+                                                         (w / 2 + fr * 0.9, h / 2 + bz + bt * 2)]),
+                                         (depth * 1.12, [(w / 2 + fr * 0.8, h / 2 + bz * 0.4), (-w / 2 - fr * 0.8, h / 2 + bz * 0.4), (-w / 2 - fr * 0.8, h / 2 + bz * 0.4 + bt),
+                                                        (w / 2 + fr * 0.8, h / 2 + bz * 0.4 + bt)])]))
+    br = min(fr * 0.24, 0.018)
+    p.add('bolts', 'body', 'sworn', _join([_stud((depth * 0.45, sy * (w / 2 + fr * 0.72), sz * (h / 2 + fr * 0.72)), (1, 0, 0), br)
+                                           for sy in (1, -1) for sz in (1, -1)]))
+    # built with the block axis out of the hull: pre-turn x = out, y = across, z = up the hull (a proper turn, brow on top)
     for c in p.comps:
-        c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
+        c['verts'] = [Vector((v.z, -v.y, v.x)) for v in c['verts']]
     return p
 
 
 def thruster(r=0.3, nozzles=2):
-    """an attitude thruster (local +Z out): a forged block with round nozzle throats that have depth (R244: a round opening is
-    never a flat disc): a rolled lip, a dark bore"""
+    """an attitude thruster (local +Z out): a forged nozzle block. A chamfered iron housing with a riveted base flange and a
+    web between the nozzles; each nozzle a short flared bell on a bolted collar, a rolled lip and a deep throat with a dark
+    bore (R244: a round opening is never a flat disc). Issue 2418 (engines seat): the first block was a flat plate with two
+    tube rings, which read as a vent at camera 26; this one reads as a nozzle block."""
     p = Part('thruster')
-    p.add('block', 'mount', 'siron2', block(-r, r, r * 0.7, r * 0.36, r * 0.14, zo=r * 0.2))
+    # the housing: a low forged block on a wider base flange, chamfered so it never reads as a plain box
+    p.add('block', 'mount', 'siron2', block(-r * 1.05, r * 1.05, r * 0.78, r * 0.12, r * 0.06, zo=r * 0.02))
+    p.add('blockhood', 'mount', 'siron', block(-r * 0.98, r * 0.98, r * 0.62, r * 0.2, r * 0.12, zo=r * 0.3, taper=0.92, ztaper=1.0))
+    st = []
+    for x in (-r * 0.92, -r * 0.46, 0.0, r * 0.46, r * 0.92):
+        for sg in (1, -1):
+            st.append(_stud((x, sg * r * 0.7, r * 0.14), (0, 0, 1), r * 0.045))
+    p.add('blockstud', 'mount', 'sworn', _join(st))
+    dx = r * 0.5
     for i in range(nozzles):
-        y = (i - (nozzles - 1) / 2) * r * 0.75
-        p.add('nozzle%d' % i, 'body', 'sworn', moved(_zrev([(0.0, r * 0.3), (r * 0.42, r * 0.3), (r * 0.5, r * 0.34), (r * 0.5, r * 0.22), (r * 0.12, r * 0.2)],
-                                                          12, closed=True), Matrix.Translation((0, y, r * 0.5))))
-        p.add('nozzlebore%d' % i, 'body', 'dark', moved(_zrev([(r * 0.14, r * 0.21), (r * 0.14, 0.001)], 12), Matrix.Translation((0, y, r * 0.5))))
+        x = (i - (nozzles - 1) / 2) * dx * 2 / max(1, nozzles - 1) if nozzles > 1 else 0.0
+        T = Matrix.Translation((x, 0, 0))
+        # the bolted collar the bell stands on
+        p.add('nozzlecollar%d' % i, 'body', 'sworn', moved(_zrev([(r * 0.44, r * 0.33), (r * 0.56, r * 0.33), (r * 0.56, r * 0.2), (r * 0.44, r * 0.2)],
+                                                                 16, closed=True), T))
+        p.add('nozzlestud%d' % i, 'body', 'sworn', moved(_ring_studs(r * 0.5, r * 0.33, 8, r * 0.035, phase=math.pi / 8), T))
+        # the bell: flaring out to a rolled lip, its inner wall stepping down to the throat
+        p.add('nozzle%d' % i, 'body', 'siron', moved(_zrev([(r * 0.55, r * 0.26), (r * 0.68, r * 0.29), (r * 0.8, r * 0.36), (r * 0.86, r * 0.4),
+                                                            (r * 0.9, r * 0.39), (r * 0.9, r * 0.33), (r * 0.8, r * 0.29), (r * 0.66, r * 0.21),
+                                                            (r * 0.56, r * 0.17)], 20, closed=True), T))
+        p.add('nozzlering%d' % i, 'body', 'sworn', moved(_zrev([(r * 0.66, r * 0.28), (r * 0.66, r * 0.315), (r * 0.72, r * 0.33), (r * 0.72, r * 0.3)],
+                                                               20, closed=True), T))
+        p.add('nozzlebore%d' % i, 'body', 'dark', moved(_zrev([(r * 0.57, r * 0.18), (r * 0.42, r * 0.12), (r * 0.42, 0.001)], 16), T))
+    if nozzles > 1:
+        # the forged web between the nozzles (the feed manifold)
+        p.add('blockweb', 'mount', 'siron2', block(-dx * 0.42, dx * 0.42, r * 0.14, r * 0.13, r * 0.05, zo=r * 0.6, ztaper=0.7))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
     p.fit = dict(out=D((0, 0, 1)))
