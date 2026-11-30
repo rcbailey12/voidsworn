@@ -114,7 +114,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   low-speed limit, not a hard one). The janitor's relay sweep covers anything later. `dropwait <attempt> dry` looks
   once and runs the dry proof: no lock, lease, log, fetch or removal. `OJ_NO_DROPWAIT=1` skips the waiter (issue
   1396; Nov 22, with a new job name every night no later attempt cleared the last one: 20 checkouts, about 8 GB each).
-- Attempts relayed before that under another branch name or folder (board/pc-out-1547c and so on) name no place the
+- Attempts relayed before that under another branch name or folder (such as the pc-out branch of issue 1547) name no place the
   proof finds. `opus_job_head.ps1 relayfind <attempt>|all [dry]` looks through every `board/pc-out-*` branch in the
   shared mirror for the folder that holds all of a passed attempt's result files byte for byte, and writes only that,
   as a new `relay_found.txt` in the attempt (never over a file it already has; issue 1739: the `relay_branch.txt` the head
