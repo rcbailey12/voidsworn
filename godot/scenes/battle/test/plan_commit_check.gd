@@ -360,7 +360,8 @@ func _run() -> void:
 	if g != null:
 		for n in g.find_children("*", "MeshInstance3D", true, false):
 			var m = (n as MeshInstance3D).material_override
-			if m is StandardMaterial3D and m.next_pass is StandardMaterial3D and (m.next_pass as StandardMaterial3D).grow:
+			# issue 2464: the outline is the look pass's bright silhouette (render/plan_ghost.gd), not a grown shell
+			if m is ShaderMaterial and m.next_pass is ShaderMaterial and float((m.next_pass as ShaderMaterial).get_shader_parameter("rim")) >= 0.5:
 				edged = true
 				break
 	_check(edged, "the ghost has its bright outline (pick 3b)")

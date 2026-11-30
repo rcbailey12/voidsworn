@@ -42,21 +42,15 @@ void fragment() {
 }
 """
 
-static var _depth_shader: Shader
-static var _look_shader: Shader
+const SKEEP := preload("res://render/shader_keep.gd")   # issue 1780: one compiled shader each per session
 
 
 static func material() -> ShaderMaterial:
-	if _depth_shader == null:
-		_depth_shader = Shader.new()
-		_depth_shader.code = DEPTH_SHADER
-		_look_shader = Shader.new()
-		_look_shader.code = LOOK_SHADER
 	var depth := ShaderMaterial.new()
-	depth.shader = _depth_shader
+	depth.shader = SKEEP.of(DEPTH_SHADER)
 	depth.render_priority = -1   # every depth pass of the ghost lands before its looks, whatever their distance sort
 	var look := ShaderMaterial.new()
-	look.shader = _look_shader
+	look.shader = SKEEP.of(LOOK_SHADER)
 	var c := LINE_STYLE.col("ghost")
 	look.set_shader_parameter("tint", Vector3(c.r, c.g, c.b))
 	look.set_shader_parameter("rim", c.a)
