@@ -3,7 +3,7 @@
 ComfyUI Python pack_weapons.py BAKE_OUT GODOT_ATLAS_DIR [KIND,KIND...] [--size N]
 
 Issue 2436: the optional kind list packs a layer recipe's kinds (default muzzle and impact, as before), and --size sets
-the atlas edge (default 1024). The manifest then lands as bake_manifest_<first kind's layer>.json so the old one stays.
+the atlas edge (default 1024). The manifest then lands as bake_manifest_lw_<layer>.json so the old one stays.
 
 Same channel recipe as pack_death.py: colour, bidirectional image flow (RG forward, BA backward,
 encoded +/- .125 per frame) and optical thickness (tau, lit G, alpha). Muzzle and impact each land in
@@ -74,6 +74,6 @@ for kind in KINDS:
     metadata[kind]=dict(frames=16,grid=4,tile=tile,flow_range_uv=.125,max_alpha=int(max(x.max() for x in alphas)),nonempty_frames=int(sum(x.max()>0 for x in alphas)))
 metadata['source']=json.loads((src/'bake.json').read_text())
 metadata['size_class']=SIZE
-manifest = 'bake_manifest.json' if len(args) <= 2 else 'bake_manifest_%s.json' % KINDS[0].split('_')[0]
+manifest = 'bake_manifest.json' if len(args) <= 2 else 'bake_manifest_%s.json' % '_'.join(KINDS[0].split('_')[:2])
 (dst/manifest).write_text(json.dumps(metadata,indent=2)+'\n')
 print(json.dumps(metadata,indent=2))
