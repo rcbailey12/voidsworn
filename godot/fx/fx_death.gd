@@ -2822,7 +2822,9 @@ static func _cap_bone(cap: Dictionary, a: Vector3, b: Vector3, n: Vector3, wa: f
 # ---------------------------------------------------------------- the death
 
 # fx.death books this under prof "death" (issue 616: it was booked here as well, so the profile showed twice the time).
-static func death(fx, s, cause: String) -> float:
+static func death(fx, s, cause: String, kill: Dictionary = {}) -> float:
+	if not s.dead and not s.gone:
+		s.set_meta("death_kill", kill)
 	return _death_inner(fx, s, cause)
 
 
