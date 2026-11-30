@@ -270,56 +270,78 @@ func _run() -> void:
 	ship["ab"] = "overburn"
 	check(R.canAbility(ship) and not R.abilityUseful(ship) and int(ship["mp"]) == 2 and int(ship["postMp"]) == 2,
 		"boxed in: Overburn opens no hex and no ram, so it is not useful (and the query leaves movement at 2)")
+	# one pocket hex opened beside it: the ship can move there already, and three more points reach nothing new, so
+	# Overburn would spend its cooldown for nothing (Astra round 4)
+	var pocket = null
+	for k in R.B["terrain"].keys():
+		var hp: Array = Array(str(k).split(","))
+		if hp.size() == 2 and R.hdist(ship, {"q": int(hp[0]), "r": int(hp[1])}) == 1: pocket = k; break
+	if pocket != null: R.B["terrain"].erase(pocket)
+	check(pocket != null and R.canStillAct(ship) and not R.abilityUseful(ship), "a one-hex pocket the ship can already reach: Overburn opens nothing new, so it is not useful (pocket %s)" % str(pocket))
 	R.B["terrain"] = had_terrain
 	api.version += 1
 	b.V = api.view(); b._index_view()
-	check(R.abilityUseful(ship), "out of the box: Overburn is useful again")
-	# 6b. a legal pivot that brings a ready gun to bear counts (Astra round 3)
-	_setup("focus")
-	ship["mp"] = 1; ship["postMp"] = 1; ship["turnsLeft"] = 1
-	var gi := -1
-	var foe: Dictionary = R.alive("enemy")[0]
-	var found := false
-	var f0 = ship["facing"]
-	for i in ship["weapons"].size():
-		var w: Dictionary = ship["weapons"][i]
-		if w["k"] in ["flak", "torp"]: continue
-		var was_fired = w.get("fired", false)
-		var was_arc = w["arc"]
-		w["fired"] = false
-		if w["arc"] == "T": w["arc"] = "F"   # a fixed bow gun for the test: an all-round turret never needs a pivot
-		for dq in range(-8, 9):
-			for dr in range(-8, 9):
-				foe["q"] = int(ship["q"]) + dq; foe["r"] = int(ship["r"]) + dr
-				if R.hdist(ship, foe) < 2 or R.canFire(ship, w, foe): continue
-				for d in [1, 5]:
-					ship["facing"] = (int(f0) + d) % 6
-					if R.canFire(ship, w, foe): found = true
-					ship["facing"] = f0
+	check(R.abilityUseful(ship), "out of the box: Overburn reaches new hexes, so it is useful again")
+	# 6b. a legal pivot that brings a ready gun to bear counts (Astra round 3), and so does a run of turns: a skill's free
+	#     turn then an ordinary one (Astra round 4). [name, steps the foe needs, steps that must not reach it, free turn]
+	for pc in [["one turn", [1, 5], [], 0], ["two turns (skill's free turn, then an ordinary one)", [2, 4], [1, 5], 1]]:
+		_setup("focus")
+		ship["mp"] = 1; ship["postMp"] = 1; ship["turnsLeft"] = 1; ship["treeFreeTurn"] = pc[3]
+		var gi := -1
+		var foe: Dictionary = R.alive("enemy")[0]
+		var found := false
+		var f0 = ship["facing"]
+		for i in ship["weapons"].size():
+			var w: Dictionary = ship["weapons"][i]
+			if w["k"] in ["flak", "torp"]: continue
+			var was_fired = w.get("fired", false)
+			var was_arc = w["arc"]
+			w["fired"] = false
+			if w["arc"] == "T": w["arc"] = "F"   # a fixed bow gun for the test: an all-round turret never needs a pivot
+			for dq in range(-8, 9):
+				for dr in range(-8, 9):
+					foe["q"] = int(ship["q"]) + dq; foe["r"] = int(ship["r"]) + dr
+					if R.hdist(ship, foe) < 2 or R.canFire(ship, w, foe): continue
+					var near := false
+					for d in pc[2]:
+						ship["facing"] = (int(f0) + d) % 6
+						if R.canFire(ship, w, foe): near = true
+						ship["facing"] = f0
+					if near: continue
+					for d in pc[1]:
+						ship["facing"] = (int(f0) + d) % 6
+						if R.canFire(ship, w, foe): found = true
+						ship["facing"] = f0
+						if found: break
 					if found: break
 				if found: break
-			if found: break
-		if found: gi = i; break
-		w["fired"] = was_fired; w["arc"] = was_arc
-	for i in ship["weapons"].size():   # only that gun is ready
-		if i != gi: ship["weapons"][i]["fired"] = true
-	for k in range(-2, 3):
-		for j in range(-2, 3):
-			var hq := int(ship["q"]) + k; var hr := int(ship["r"]) + j
-			if R.hdist(ship, {"q": hq, "r": hr}) == 1 and not (hq == int(foe["q"]) and hr == int(foe["r"])):
-				R.B["terrain"][R.hkey(hq, hr)] = block_t
-				if not R.los(ship, foe):   # rock on the line of fire: an ally holds that hex instead (a ship cannot end there)
-					R.B["terrain"].erase(R.hkey(hq, hr))
-					for a in R.alive("player"):
-						if not is_same(a, ship) and R.hdist(a, ship) > 1: a["q"] = hq; a["r"] = hr; break
-	var moved_somewhere := false
-	for st in R.computeReach(ship, true).states:
-		if int(st.q) != int(ship["q"]) or int(st.r) != int(ship["r"]): moved_somewhere = true
-	check(not moved_somewhere, "the box leaves no other hex to move to")
-	check(found and R.canRotate(ship) and R.canStillAct(ship), "a pivot that brings a ready gun to bear keeps the ship open (gun %d found %s rot %s fac %s)" % [gi, str(found), str(R.canRotate(ship)), str(ship.get("fac"))])
-	ship["turnsLeft"] = 0; ship["mp"] = 0; ship["postMp"] = 0
-	check(not R.canRotate(ship) and not R.canStillAct(ship), "with no pivot left the same ship has nothing left")
-	R.B["terrain"] = had_terrain
+			if found: gi = i; break
+			w["fired"] = was_fired; w["arc"] = was_arc
+		for i in ship["weapons"].size():   # only that gun is ready
+			if i != gi: ship["weapons"][i]["fired"] = true
+		for k in range(-2, 3):
+			for j in range(-2, 3):
+				var hq := int(ship["q"]) + k; var hr := int(ship["r"]) + j
+				if R.hdist(ship, {"q": hq, "r": hr}) == 1 and not (hq == int(foe["q"]) and hr == int(foe["r"])):
+					R.B["terrain"][R.hkey(hq, hr)] = block_t
+					if not R.los(ship, foe):   # rock on the line of fire: an ally holds that hex instead (a ship cannot end there)
+						R.B["terrain"].erase(R.hkey(hq, hr))
+						for a2 in R.alive("player"):
+							if not is_same(a2, ship) and R.hdist(a2, ship) > 1: a2["q"] = hq; a2["r"] = hr; break
+		var moved_somewhere := false
+		for st in R.computeReach(ship, true).states:
+			if int(st.q) != int(ship["q"]) or int(st.r) != int(ship["r"]): moved_somewhere = true
+		check(not moved_somewhere, "%s: the box leaves no other hex to move to" % pc[0])
+		var keep_mp := [ship["mp"], ship["postMp"], ship["turnsLeft"], ship["treeFreeTurn"], ship["facing"]]
+		check(found and R.canStillAct(ship), "%s: a pivot that brings a ready gun to bear keeps the ship open (gun %d)" % [pc[0], gi])
+		check([ship["mp"], ship["postMp"], ship["turnsLeft"], ship["treeFreeTurn"], ship["facing"]] == keep_mp, "%s: the pivot search leaves the ship as it was" % pc[0])
+		if int(pc[3]) > 0:
+			ship["treeFreeTurn"] = 0
+			check(not R.canStillAct(ship), "%s: without the free turn, one turn does not reach the shot: nothing left" % pc[0])
+			ship["treeFreeTurn"] = pc[3]
+		ship["turnsLeft"] = 0; ship["mp"] = 0; ship["postMp"] = 0; ship["treeFreeTurn"] = 0
+		check(not R.canRotate(ship) and not R.canStillAct(ship), "%s: with no turn left the same ship has nothing left" % pc[0])
+		R.B["terrain"] = had_terrain.duplicate()
 	# 6c. the battle follows its current controller: a capture that hands play to the bot turns the person's handoff off
 	b.bot = false
 	check(api.human_handoff, "a person playing: the scene hands over a spent ship")
