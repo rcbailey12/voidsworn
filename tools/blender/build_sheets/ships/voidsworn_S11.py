@@ -63,9 +63,10 @@ UNIT = 0.55        # the kit plating's fixed sizes (smallest face, gaps, sink), 
 RR = 0.015         # rivet head size on this hull's plates
 TUBE_X = 2.642     # the torpedo tubes' face, at the front of their deck casemate (station 22 percent, as the round 2 top view); the collars'
                    # lips (the muzzles) stay at x 2.68 (issue 2437 round 3: the smaller tube's collar stands out 0.4 TUBE_R)
-TUBE_Y = 0.36      # the tubes' offset from the centreline (the round 2 top view: about 0.37)
+TUBE_Y = 0.22      # the tubes' offset from the centreline (issue 2437 round 4: moved in from 0.36, so the small casemate sits wholly
+                   # on the flat deck, never bridging the deck edge; the round 2 top view had about 0.37)
 TUBE_R = 0.095     # issue 2437 round 3 (Ryan: "I don't think our torpedoes are that large"; the game draws the torp round at half size)
-TUBE_Z = 0.34      # the bores' centre height: just clear of the deck, so the casemate is a low swelling of the deck armour (round 3)
+TUBE_Z = 0.355     # the bores' centre height: just clear of the deck, so the casemate is a low swelling of the deck armour (rounds 3, 4)
 TURRET_X = 0.38    # the sear turret pair, station 46 percent
 TY = 0.62          # the turret tubs' offset: the deck edges
 SPINE_X = (-1.05, -3.95)   # the spine block: its forward face (the command slits) to its aft end
@@ -493,7 +494,7 @@ def build(K):
     K.change('Four radiator spires, not the round 2 pictures\' five, at 0.66, 0.85, 0.76 and 0.58 over the spine block (tallest second from the front)',
              'designs.md\'s table (4 spires) outranks the picture; the final spire table (Board, Nov 19 15:30 UTC, after R331) gives the Harrow tallest 0.85; Ryan took round 2 with 4 small spires (R369)')
     K.change('The spires\' fins stand apart, so the ember shows as lit slats with dark iron between them, not as a whole lit tower', 'R331: the ember shows in the slats (the shared radiator glow=\'slats\', as S8, S9 and S10)')
-    K.change('The twin torpedo tubes sit in one low armoured casemate on the deck (station 22 percent, the bores 0.36 off the centreline; issue 2437, Ryan\'s playtest: the old teardrop cowls read as megaphones, and the torpedo is drawn at half size): a flat-topped armour block no higher than the bores need, the two bores cut flush into its face with thin forged collars and rivet rings, sloped cheeks into the deck, one long low back slope with a flush rib, a deep bore and the next torpedo\'s nose seated inside; the bow is one long leaf taper with no step',
+    K.change('The twin torpedo tubes sit in one low armoured casemate on the deck (station 22 percent, the bores 0.22 off the centreline, moved in from 0.36 so it sits wholly on the flat deck; issue 2437, Ryan\'s playtest: the old teardrop cowls read as megaphones, and the torpedo is drawn at half size): a low swelling of the deck armour no wider than the two collars, chamfered all round, its face raked back, the two bores cut flush into it with thin bright forged rims, the crown fading into the deck over a long run with a flush rib, a deep bore and the next torpedo\'s nose seated inside; the bow is one long leaf taper with no step',
              'the round 2 pictures Ryan took (R369) draw the tubes in deck cowls on a smooth taper; designs.md\'s cheek-plate tubes at station 10 percent would sit where the point is too narrow for two bores, and the raised casemate keeps the firing lanes clear over the falling bow (R241)')
     K.change('The widest hull (2.1) sits over the magazine section at 40 to 50 percent, then about 1.7 over the stern third',
              'the round 2 top view measures its widest at 46 percent; designs.md calls this the widened magazine section (20 to 45 percent); its line "widest at about 70 percent" is the family default the picture overrides')

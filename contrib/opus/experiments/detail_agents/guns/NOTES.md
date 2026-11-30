@@ -235,3 +235,61 @@ SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
 - The mouths sit at y 0.36, past the flat deck (half-width 0.33 there), so the casemate has to span the deck edge. Moving the
   bores in toward the centreline (TUBE_Y about 0.26) would let it sit wholly on the flat deck. That is the one change that would
   make it truly seamless, and it moves the muzzles' y, so it is Ryan's call.
+
+## Round 4: the housing as a swelling of the deck armour
+
+The coordinator's note on round 3: the mouths are the right size, but the housing read as a wide, sharp-edged box (a grey slab
+across the bow at camera 26, a plain rectangle close up). The lead approved moving the bores inboard.
+
+**Sheet changes** (`voidsworn_S11.py`):
+- TUBE_Y: 0.36 to 0.22. The coordinator suggested about 0.26. At 0.22 the collars plus a small margin (half-width 0.33) fit the
+  flat deck there (half-width 0.326 at x 2.64). At 0.26 the housing would still bridge the deck edge.
+- TUBE_Z: 0.34 to 0.355. With the bores on the deck's crown, the bright rim would otherwise dip into the deck.
+- The muzzles are now (2.68, plus or minus 0.22, 0.355): the same x, y moved in by the approved amount, z within 0.015 of round 3.
+- The change note now says 0.22 and describes the swelling.
+
+**Kit:** `_torpedo_casemate` is rewritten, and two new helpers replace `_holeplate`:
+- `_holeface`: a face shaped to any convex outline round a hole.
+- `_ray_poly`: the ray and polygon helper `_holeface` uses.
+
+The new casemate:
+- **Width and section:** no wider than the two collars plus 0.12 R. Its section is chamfered all round: a low flat crown, two
+  chamfers each side, then a short wall down into the deck. The face uses that same outline, split on the centre line so each
+  bore sits in a convex half. The front corners are therefore chamfered, not square.
+- **Rake:** above the bores' centre line everything leans back 0.35 (face, crown and rims together). The face is a raked glacis,
+  and nothing protrudes into the firing lane below the bores.
+- **Back:** the crown fades into the deck over the whole 0.95 run. It is a convex curve through four stations, narrowing to 62
+  percent and ending below the deck, so there is no step line. A flush spine rib with six rivets runs down it.
+- **Mouths:** each has a dark sleeve (now the 'dark' material), a thin bright forged rim (sworn, outer 1.07 R) standing just
+  proud, two loading rings, the next torpedo's nose with its ember fuse band, and a dark back.
+- **Roles:** the rim is a mount piece now, because its lower edge meets the deck crown.
+
+**Triangles:**
+
+| S11 | cones (37e8e158) | round 2 | round 3 | round 4 |
+|---|---|---|---|---|
+| bow_launcher | 3800 | 3398 | 2282 | 2216 |
+| outside total | 55202 | 54458 | 53774 | 53738 |
+
+**Rounds:** 3 S11 builds and 1 render round at samples 12.
+- The first build failed CLASH: the rim dipped into the deck crown. Raising TUBE_Z to 0.355 and making the rim a mount piece
+  fixed it.
+- The second build passed.
+- Finals at samples 16.
+
+**Pictures:**
+- voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg (round 4).
+- The `_pair` files compare 37e8e158 (the original cones) with round 4.
+- The `_round3_vs_round4_pair` files compare round 3 with round 4. The round 2 against round 3 pairs are removed.
+
+**Fit (all seven sheets, final):** S10, S11, S8, S9, S9O, SF3 and SB4 all have CLASH, MOUNT, STRUT, DRESS, CROSS, ARC, SENSOR,
+SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
+
+**Still weak:**
+- At camera 26 (port beam, 34 degree pitch) the casemate is now a soft raised wedge on the bow with no slab. The mouths face
+  forward, though, so from the beam they are seen edge-on and do not read as tubes. Only the rims' bright edge shows. From ahead
+  or the bow quarter they read clearly.
+- If the tubes must read from the beam, the options are paint (a dark mouth recess on the face) or a small dark slot or ember
+  fuse showing on the crown. Either is a design call.
+- Close up there is a thin dark sliver where the housing's foot wall meets the deck crown on the outer side. It is minor, and
+  the paint stack's AO should soften it.
