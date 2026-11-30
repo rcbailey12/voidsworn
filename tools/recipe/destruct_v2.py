@@ -281,8 +281,8 @@ def apply(g, blob, code, rooms=(), length=None):
         T = p['P'][p['I']]; p['bits'] = tri_bits(T, seams)
         if p['name'] == code + '_hull' or p['name'] in inside: continue      # only part surfaces hold machines; plating and
         for (a, b), mb in zip(mbox, mbits):                                   # insides inside a machine's box still tear
-            inside = np.all((T >= a - MACHINE_EPS) & (T <= b + MACHINE_EPS), axis=(1, 2))
-            p['bits'][inside] = mb
+            in_box = np.all((T >= a - MACHINE_EPS) & (T <= b + MACHINE_EPS), axis=(1, 2))   # never reuse the name `inside`:
+            p['bits'][in_box] = mb                                                               # it is the interior set (8b1155bb)
     # the segment table: every signature the mesh uses, bow first
     sigs = {}
     for p in prims:
