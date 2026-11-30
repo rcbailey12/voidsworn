@@ -1,0 +1,32 @@
+{
+ "about": "R466: matched single macro hits at the battle camera. armor_fraction supplies the hit event's effective plate mitigation for the armour glance.",
+ "cameras": [170],
+ "cell": [384, 216],
+ "crop": {"170": [384, 216]},
+ "rows": [
+  {"id": "r466_sunward_shield", "group": "R466 hit tiers", "label": "Sunward shield",
+   "att": ["voidsworn", "Cruiser"], "tgt": ["voidsworn", "Cruiser"], "att_at": [-18, 30], "tgt_at": [0, 0],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "shield", "shield_left": 5,
+   "focus": "target", "windows": [["impact", -0.033, 12]], "key": 3},
+  {"id": "r466_sunward_glance", "group": "R466 hit tiers", "label": "Sunward armour glance",
+   "att": ["voidsworn", "Cruiser"], "tgt": ["voidsworn", "Cruiser"], "att_at": [-18, 30], "tgt_at": [0, 0],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "hull", "armor_fraction": 0.5, "hull_damage": 0,
+   "focus": "target", "windows": [["impact", -0.033, 12]], "key": 3},
+  {"id": "r466_sunward_penetration", "group": "R466 hit tiers", "label": "Sunward hull penetration",
+   "att": ["voidsworn", "Cruiser"], "tgt": ["voidsworn", "Cruiser"], "att_at": [-18, 30], "tgt_at": [0, 0],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "hull",
+   "focus": "target", "windows": [["impact", -0.033, 12], ["impact", 0.48, 2], ["impact", 2.45, 3]], "key": 3},
+  {"id": "r466_hullbreaker_shield", "group": "R466 hit tiers", "label": "Hullbreaker shield",
+   "att": ["voidsworn", "Cruiser"], "tgt": ["corsair", "Cruiser"], "att_at": [-18, 30], "tgt_at": [0, 0],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "shield", "shield_left": 5,
+   "focus": "target", "windows": [["impact", -0.033, 12]], "key": 3},
+  {"id": "r466_hullbreaker_glance", "group": "R466 hit tiers", "label": "Hullbreaker armour glance",
+   "att": ["voidsworn", "Cruiser"], "tgt": ["corsair", "Cruiser"], "att_at": [-18, 30], "tgt_at": [0, 0],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "hull", "armor_fraction": 0.5, "hull_damage": 0,
+   "focus": "target", "windows": [["impact", -0.033, 12]], "key": 3},
+  {"id": "r466_hullbreaker_penetration", "group": "R466 hit tiers", "label": "Hullbreaker hull penetration",
+   "att": ["voidsworn", "Cruiser"], "tgt": ["corsair", "Cruiser"], "att_at": [-18, 30], "tgt_at": [0, 0],
+   "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 1, "on": "hull",
+   "focus": "target", "windows": [["impact", -0.033, 12], ["impact", 0.48, 2], ["impact", 2.45, 3]], "key": 3}
+ ]
+}

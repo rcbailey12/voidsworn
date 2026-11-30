@@ -897,6 +897,8 @@ func _build_shield(fx) -> void:
 	_shield_mat = fx.mat(SH.SHIELD, 2)
 	_shield_mat.set_shader_parameter("fitted_shape", _shield_tm != null)
 	_shield_mat.set_shader_parameter("col", Vector3(sc.r, sc.g, sc.b) * 2.2)
+	var contact := SH.shield_contact_color(faction, sc)
+	_shield_mat.set_shader_parameter("contact_col", Vector3(contact.r, contact.g, contact.b) * 2.2)
 	_shield_mat.set_shader_parameter("rad", hull.shield_radii())
 	_shield_mat.set_shader_parameter("style", int(fac["shield_style"]))
 	_fail_look = fail_look_setting()
@@ -2177,7 +2179,7 @@ func _emit_acid(fx) -> void:
 		start = spot[1]
 		if spot.size() > 2: n = spot[2]
 	var remaining: float = start + ACID_MIST_LIFE - fx.now
-	if remaining > ACID_MIST_TAIL:
+	if remaining > ACID_MIST_TAIL and acid_vapour_allowed():
 		_emit_acid_mist(fx, p, n, remaining)
 	if _sizzle_count < ACID_SIZZLE_GAINS.size() and fx.now >= _sizzle_next:
 		_sizzle_next = fx.now + fx.rng.randf_range(1.7, 2.8)
@@ -2221,6 +2223,10 @@ func _emit_acid_mist(fx, p: Vector3, n: Vector3, remaining: float) -> void:
 # the mist and the etched mark only.
 func _acid_colour() -> Color:
 	return fac["damage_glow"] if faction == "deathless" else Color(0.5, 0.9, 0.2)
+
+
+func acid_vapour_allowed() -> bool:
+	return faction != "ithar" and faction != "chorus"
 
 
 func acid_colour() -> Color:
@@ -2703,15 +2709,36 @@ func _cut_refresh(fx) -> void:
 	fx.pend("cut_start", t_c)
 
 
-# A weapon's own mark on the hull where a shot landed (R43): look and weight pick it (fx_breach.marks_for); lp, ln and
+# A weapon's own mark on the hull where a shot landed (R43): look and weight pick it, settled hull damage sizes it. lp, ln and
 # ldir are the hit point, its normal and the shot's direction in the ship frame. A fresh hit on an old mark of the same
 # style grows and reheats it instead of stacking more geometry (_place_mark has the budget).
-func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0) -> void:
+static func hit_mark_growth(dealt: float) -> float:
+	# Keep small hits readable, but let a harder hit from the same gun leave a larger wound. No damage input means legacy size.
+	return clampf(sqrt(dealt / 12.0), 0.55, 1.3) if dealt >= 0.0 else 1.0
+
+
+func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, seed_v: float, grow: float,
+		section_damage: float, hatch_k: float) -> Array:
+	var marks := BREACH.marks_for(hull, look, w, lp, ln, ldir, seed_v, faction, grow, section_damage, hatch_k)
+	if look == "gauss":
+		# The two punctures don't merge, and their base recipe only applies growth to the halo.
+		for e in marks:
+			e.R *= grow
+			e.depth *= grow
+			e.inf2 *= grow * grow
+			e.ov = maxf(e.ov, e.R * 2.2)
+			e.tess *= grow
+			e.treach *= grow
+	return marks
+
+
+func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
-	var es: Array = BREACH.marks_for(hull, look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37, faction, 1.0, 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
+	var es := _hit_marks(look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37,
+		hit_mark_growth(dealt), 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
 	if es.is_empty():
 		return
 	if absf(lp.z) > 1e-3:
@@ -2749,7 +2776,7 @@ func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
 	all.append_array(_marks)
 	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
 		return
-	var R: float = hull.L * float(BREACH.V2_HOLE_L[0])
+	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(at.grow, 1.0)
 	if not _clear_spot(at.c, R):
 		return
 	var eh = BREACH.place_hole(hull, at.c, at.n, R, at.seed_v + 0.77, faction)
@@ -2777,8 +2804,8 @@ func _place_mark(fx, e) -> void:
 		if e.style == BREACH.S_NLANCE and e.v2 >= 0 and o.part_i != e.part_i:
 			continue
 		if whole_sec or o.c.distance_to(e.c) < o.R * 0.8 + e.R * 0.5 + o.hl:
-			var g: float = minf(o.grow * 1.2, BREACH.GROW_MAX)
-			var es2: Array = BREACH.marks_for(hull, o.look, maxi(o.wt, e.wt), o.hit_origin, o.hit_normal, o.ldir, o.seed_v, faction, g, 1.0 - section_fraction[o.sec], o.hatch_k)
+			var g := minf(maxf(o.grow * 1.2, e.grow), BREACH.GROW_MAX)
+			var es2 := _hit_marks(o.look, maxi(o.wt, e.wt), o.hit_origin, o.hit_normal, o.ldir, o.seed_v, g, 1.0 - section_fraction[o.sec], o.hatch_k)
 			if o.part_i < es2.size():
 				var n2 = es2[o.part_i]
 				n2.t0 = fx.now
@@ -3651,7 +3678,7 @@ func _regrade_marks() -> bool:
 		# issue 1235 (F1.1): regrade only when the size really changes (a repair, or a section badly hurt since), so
 		# the sync right after a volley does not rebuild the hull a second time for a few percent
 		if absf(BREACH.mark_scale(e.section_damage) - BREACH.mark_scale(damage)) > 0.05:
-			var entries := BREACH.marks_for(hull, e.look, e.wt, e.hit_origin, e.hit_normal, e.ldir, e.seed_v, faction, e.grow, damage, e.hatch_k)
+			var entries := _hit_marks(e.look, e.wt, e.hit_origin, e.hit_normal, e.ldir, e.seed_v, e.grow, damage, e.hatch_k)
 			if e.part_i < entries.size():
 				var replacement = entries[e.part_i]
 				replacement.t0 = e.t0
