@@ -8,7 +8,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Live sources, by object:
 #   ships       render/hull_table.gd CLS_LEN and the size law (drawn, SIZE_CURVE, R491); the glb manifest's length_world
 #   station     render/board.gd STATION_* (the board), and ui/campaign/map3d.gd SHIPYARD_LEN (the map)
-#   terrain     world/world_living.gd GAS_*, DEBRIS_ROCK_*; world/world.gd BLOCKER_*; world/rocks/rocks.json ext
+#   terrain     world/world_living.gd GAS_*, WRECK_BIT_*; world/world.gd BLOCKER_*; world/rocks/rocks.json ext
 #   planet      render/board.gd PLANET_R_DEFAULT, PLANET_EDGE_K and the planetEdge rule
 #   wrecks      render/board.gd HULK_SCALE
 #   explosions  fx/fx_death.gd CORE_FLASH_PX and STAGING_UNITS_PER_PIXEL; fx/fx_ship.gd the class bands and scale_k;
@@ -175,7 +175,8 @@ func _run() -> void:
 	var frigate := float(drawn["Frigate"])
 	row("asteroid field biggest rock", biggest_rock, 2.0 * frigate, 8.0 * frigate, "the biggest rock dwarfs a frigate")
 
-	var debris := float(WL.DEBRIS_ROCK_MAX) * rock_ext
+	# issue 2459: a debris field's scatter is wreck kit pieces (about radius 1 at scale 1), no longer library rocks
+	var debris := float(WL.WRECK_BIT_MAX) * 2.0
 	row("debris biggest piece", debris, 1.0, frigate, "debris is smaller than the smallest hull")
 
 	var planet_d := 2.0 * (float(BRD.PLANET_R_DEFAULT) * float(BRD.PLANET_EDGE_K) * hex + hex * 0.5)
