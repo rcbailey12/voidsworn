@@ -1,6 +1,7 @@
 extends RefCounted
 const SHD := preload("res://fx/fx_shaders.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -536,6 +537,10 @@ if (fx_back_face) {
 		inside = inside.replace(" SSS_STRENGTH = 0.0;", "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
+	var LYS = FX_LAYERS.mod("scorch")
+	if LYS != null:   # issue 2419 scorch layer (off: unchanged)
+		inside = LYS.hull_inside(inside)
+		code = LYS.hull_funcs(code)
 	code = _inject(code, "fragment", soot, inside)
 	if disable_fog and not code.contains("fog_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")

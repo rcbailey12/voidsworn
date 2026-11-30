@@ -34,6 +34,10 @@ approach." This page is the upgrade. Every fire and flash below is route B with 
   looking husks or anything similar." Hits, wounds, breaks and deaths use the hull's built insides where they exist (decks,
   frames, machinery, lit or burning spaces). docs/playbooks/ships.md, "The insides".
 
+- **Deaths and big hits are built in layers (R485, Nov 30 2026).** One agent per layer (flash, core, debris, smoke,
+  sparks, scorch), then a combined pass, each layer keeping the faction rules on this page; layer-split becomes the
+  default effect path once a PC frame-time check with every layer on passes. docs/playbooks/effects.md section 1.
+
 The rest of this page is the Nov 11 morning design; where it disagrees with the lines above, the lines above win.
 
 ## What was wrong before the Nov 11 builds (from the sheets)
