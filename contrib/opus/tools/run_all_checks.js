@@ -6,10 +6,9 @@
 //   KNOWN only failures that sit on the baseline list, with the count
 //   FAIL  anything else
 //   SKIP  the check could not run on this machine (optional dependency)
-// A PASS row never carries a failure count, a CHECK count or a differed count.
+// A PASS row never carries a failure count or a CHECK count.
 // A listed id that passes (or no longer runs) is an error until it is taken
-// off the list. The pack CHECK count and the drift differed count are held
-// against ceilings in checks_baseline.json that can only go down.
+// off the list. The pack CHECK count has a ceiling in checks_baseline.json.
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
@@ -85,18 +84,6 @@ function classifyPack(run, baseline) {
   return { result: 'PASS', detail: 'PASS: within the pack baseline' };
 }
 
-function classifyDrift(run, baseline) {
-  const out = String(run.output || '');
-  let m = /DRIFT SUMMARY:[^\n]*?(\d+)\s+differed/.exec(out);
-  if (!m) m = /constants:\s*\d+\s+entries compared,\s*\d+\s+matched,\s*(\d+)\s+differed/.exec(out);
-  if (!m) return { result: 'FAIL', detail: 'FAIL: missing drift summary' };
-  const differed = +m[1];
-  const ceiling = Number.isFinite(baseline.driftDifferedCeiling) ? baseline.driftDifferedCeiling : 0;
-  if (differed > ceiling) return { result: 'FAIL', detail: 'FAIL: ' + differed + ' differed is above the baseline ceiling of ' + ceiling };
-  if (differed > 0) return { result: 'KNOWN', detail: 'KNOWN: ' + differed + ' constant difference(s) within the baseline' };
-  return { result: 'PASS', detail: 'PASS: no constant drift' };
-}
-
 function classifyNaming(run, baseline) {
   const m = /naming_lint_game: (\d+) hard, (\d+) word/.exec(String(run.output || ''));
   if (!m) return { result: 'FAIL', detail: 'FAIL: missing naming summary' };
@@ -115,7 +102,31 @@ function classifyGeneric(run) {
   if (run.code !== 0 || failLine) {
     return { result: 'FAIL', detail: failLine || (v && /^FAIL\b/.test(v) ? v : 'FAIL: exit ' + run.code) };
   }
+  const skip = skipLines(out)[0];
+  if (skip) return { result: 'SKIP', detail: skip };
   return { result: 'PASS', detail: v && /^PASS\b/.test(v) ? v : 'PASS: exit 0' };
+}
+
+const skipLines = out => out.split(/\r?\n/).map(line => line.trim()).filter(line => /^SKIP\b/.test(line));
+
+// Hosted CI is Linux. Allow only these Windows-only probes to skip there,
+// not a missing cross-platform dependency in a row that also tests Windows.
+const WINDOWS_ONLY_SKIPS = new Map([
+  ['tools/pc/g2_export_selftest.js', /^SKIP: playtest export fixture needs Windows cmd\.exe$/],
+  ['tools/pc/pause_all_selftest.js', /^SKIP Windows pause fixtures:/],
+  ['tools/pc/runner_selftest.js', /^SKIP Windows fault matrix:/],
+  ['tools/recipe/stage5_fail_selftest.js', /^SKIP Windows fault matrix:/],
+  ['contrib/opus/tools/godot_profile_tests.js', /^SKIP: Godot profile launch test needs the Windows watchdog$/],
+  ['contrib/opus/tools/gpu_slots_tests.js', /^SKIP Windows watchdog integration \(/],
+  ['contrib/opus/tools/pc_jobs_1194_tests.js', /^SKIP Windows job_wrap, preflight, hand-off and doctor runs \(/],
+  ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
+  ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
+]);
+
+function windowsSkipAllowed(file, output, platform = process.platform) {
+  const allowed = WINDOWS_ONLY_SKIPS.get(file);
+  const skips = skipLines(output);
+  return platform !== 'win32' && Boolean(allowed) && skips.length > 0 && skips.every(line => allowed.test(line));
 }
 
 function exitCodeFor(report) {
@@ -140,14 +151,14 @@ function buildChecks() {
   const FAST_AUTO = new Set([
     'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'build_manifest_tests',
     'campaign_saves_1556_tests', 'campaign_start_test', 'capstone_mastery_tests', 'checks_truth_tests',
-    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'core_sync_tests', 'doc_check_tests',
-    'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
+    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
+    'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
     'fx_late_shader_tests', 'gpu_slots_tests',
     'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
     'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
-    'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
+    'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
     'ui_spec_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
   // Every *_tests.js here runs as a row, among them build_manifest_tests.js (#550, R214: each build sheet manifest's routes,
@@ -178,22 +189,25 @@ function buildChecks() {
   add('contrib/deepseek/chorus_biomass_1118/spiral_test.js', [], 'normal', 300, false, true); // #1085: the loss spiral prices a 25 percent repair of the worst ship, capped at what it is missing
   add('contrib/deepseek/ge_economy_1118/commission_test.js', [], 'normal', 300, false, true); // #1086: one shipyard visit queues at most one Glasswright commission, even with two affordable offers
   add('tools/pc/runner_selftest.js', [], 'normal', process.platform === 'win32' ? 1200 : 600); // #1739: a loaded PC lane reached 600 s with the fault matrix still advancing
+  add('tools/pc/mission/selftest.js'); // #2340: dashboard readback, including Artoo's pinned GitHub review format
   add('tools/pc/mission/pc_daemon_selftest.js', [], 'normal', 300, false, true); // #1662: the PC daemon's gate, watchdog, profile removal and job order on fakes
   add('tools/pc/g2_export_selftest.js', [], 'normal', process.platform === 'win32' ? 600 : 300); // #1100: eleven Windows export cases, up to 45 s each
   add('tools/pc/pause_all_selftest.js'); // #944: pause waits for runners and verifies each saved commit on GitHub
   add('tools/pc/lane_tools_refresh_selftest.js'); // #1018: lane tools refresh safety checks
   add('tools/recipe/stage5_fail_selftest.js', [], 'normal', 600); // #873: stage 5 and bench 207 stop on a failed step; fake executables, static contract on other hosts
-  add('godot/campaign/test/node/nem_assign_enum.js', [], 'normal', 300, true, true); // #120 R-Q1: the exact assignment constraints (quick mode) gate every PR; a gating row never SKIPs under --fast (issue 248 NOTE 4)
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
   add(OPUS + 'naming_lint_game.js', [], 'naming');
+  add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
   add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
+  add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
+  add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
-  for (const file of ['fleet_invariants.js', 'save_fuzz.js', 'softlock_sweep.js', 'validators/table_xref.js']) add(MUSE + 'harness/' + file, [ROOT], 'normal', 300, false, file !== 'softlock_sweep.js');
+  // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
+  // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
   add(MUSE + 'findings_tests/findings_tests.js', ['--repo', ROOT], 'findings', 300, false, true);
-  add(MUSE + 'oracle_drift/oracle_drift_guard.js', [ROOT], 'drift', 300, false, true);
   add(MUSE + 'cutover_gate/fixture_check.js', [ROOT, path.join(ROOT, MUSE, 'importer_fixtures'), path.join(ROOT, MUSE, 'harness/game_loader.js')], 'optional', 300, false, true);
   return checks;
 }
@@ -201,6 +215,25 @@ function buildChecks() {
 // Issue 946: under --fast a row runs when it is marked fast or it is the gate.
 function fastSelected(checks) {
   return checks.filter(c => c.fast || c.gate);
+}
+
+// Issue 2383: --skip-rows takes the comma list that checks.yml's changes job printed (tools/ci/select_checks.js). Only the
+// rows that file names can be skipped, never a gate row; each prints "SKIP: <reason>" and is not a CI failure, because
+// the selection, not a missing dependency, chose it. An empty list skips nothing.
+function selectionSkips(checks, list) {
+  const names = String(list || '').split(',').map(n => n.trim()).filter(Boolean);
+  const skips = new Map();
+  if (!names.length) return skips;
+  // Loaded only when asked, so a copy of this runner outside a full checkout (a PC lane's tools, a test fixture) still runs.
+  const { skipReason } = require('../../../tools/ci/select_checks.js');
+  for (const name of names) {
+    const row = checks.find(c => c.name === name);
+    const why = skipReason(name);
+    if (!row) throw new Error('--skip-rows names an unknown row: ' + name);
+    if (!why || row.gate) throw new Error('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + name);
+    skips.set(name, 'SKIP: ' + why);
+  }
+  return skips;
 }
 
 // ---------- running ----------
@@ -276,10 +309,10 @@ async function execute(c, baseline) {
       return row;
     }
     let verdict;
-    if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
+    if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
+    else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
     else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
     else if (c.kind === 'findings') verdict = classifyFindings(run, baseline);
-    else if (c.kind === 'drift') verdict = classifyDrift(run, baseline);
     else verdict = classifyGeneric(run);
     // Issue 1530: the auto-discovered job head test can pass its static checks while skipping PowerShell.
     // GitHub's Ubuntu runner includes pwsh. Require the live suite's final verdict in CI.
@@ -305,22 +338,26 @@ async function execute(c, baseline) {
 // so a PC run reads its log live row by row as before (issue 962).
 async function main() {
   const args = process.argv.slice(2);
-  let only, jobs = 1;
+  let only, jobs = 1, skipList = '';
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--only' && args[i + 1] && !args[i + 1].startsWith('--')) only = args[++i];
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
-    else if (!['--json', '--fast'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--only <name>] [--jobs <1-99>]'); process.exit(1); }
+    else if (args[i] === '--skip-rows' && i + 1 < args.length && !args[i + 1].startsWith('--')) skipList = args[++i];
+    else if (!['--json', '--fast'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>]'); process.exit(1); }
   }
   const baseline = readBaseline();
   const checks = buildChecks();
+  let skips;
+  try { skips = selectionSkips(checks, skipList); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }
   if (only && !checks.some(c => c.name === only || c.file === only)) { console.error('Unknown check: ' + only + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
   const selected = checks.filter(c => !only || c.name === only || c.file === only);
   const report = new Array(selected.length);
   const runOne = async (c, i) => {
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
-    if (args.includes('--fast') && !c.fast && !c.gate) {
-      const row = { check: c.name, result: 'SKIP', seconds: 0, detail: 'SKIP: fast', output: '' };
+    const selectionSkip = skips.get(c.name);
+    if (selectionSkip || (args.includes('--fast') && !c.fast && !c.gate)) {
+      const row = { check: c.name, result: 'SKIP', seconds: 0, detail: selectionSkip || 'SKIP: fast', output: '' };
       report[i] = row;
       console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
       printRow(row);
@@ -328,7 +365,10 @@ async function main() {
     }
     console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
     const row = await execute(c, baseline);
-    if (c.gate && row.result === 'SKIP') { row.result = 'FAIL'; row.detail = 'FAIL: gating row would skip: ' + row.detail; }
+    if (row.result === 'SKIP' && (c.gate || (process.env.CI && !windowsSkipAllowed(c.file, row.output)))) {
+      row.result = 'FAIL';
+      row.detail = 'FAIL: ' + (c.gate ? 'gating row would skip' : 'check could not run in CI') + ': ' + row.detail;
+    }
     report[i] = row;
     printRow(row);
   };
@@ -360,4 +400,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { rowEnv, classifyFindings, classifyPack, classifyDrift, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected };
+module.exports = { selectionSkips, rowEnv, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };

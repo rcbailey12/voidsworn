@@ -22,19 +22,6 @@ var toast_lbl: Label
 var _toast_t := 0.0
 
 
-func _font(n: String) -> FontFile:
-	# the imported font when the project has been imported or exported, else the raw file
-	var p := "res://ui/battle/fonts/" + n
-	if GS._imported_ok(p):   # issue 1518: not the battle HUD's copy, which loaded the HUD script with the title
-		var r = load(p)
-		if r is FontFile:
-			return r
-	var f := FontFile.new()
-	if FileAccess.file_exists(p):
-		f.data = FileAccess.get_file_as_bytes(p)
-	return f
-
-
 func s(v: float) -> int:
 	return int(round(v * k))
 
@@ -301,9 +288,9 @@ func _dialog_box() -> StyleBoxFlat:
 # (Larger at 1080 leaves 831 design pixels; issue 1217). Every control sits in one right-hand column of one width; long
 # names wrap. Esc or Done saves and closes. Changing the UI scale rebuilds the panel and keeps focus on that row.
 const SETTINGS_LAYOUT := [   # [section, column, rows]
-	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
-	["Display", 0, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["toggle", "Temporal AA (smoother edges, softer motion)", "taa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
-	["Battle", 1, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
+	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
+	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
+	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
 	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"]]],
 ]
 const SETTINGS_CHOICES := {
@@ -316,8 +303,11 @@ const SETTINGS_CHOICES := {
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
 	# issue 1437: performance options, today's game first (full scale, no cap)
 	"render_scale": [[1.0, "100%"], [0.85, "85%"], [0.7, "70%"]],
+	# issue 1780: today's default first; TAA was its own toggle; FSR 2.2 draws the battle with its own temporal AA
+	"battle_aa": [["default", "Default"], ["taa", "Temporal AA"], ["fsr2_native", "FSR 2.2 Native AA"], ["fsr2_quality", "FSR 2.2 Quality"]],
 	"fps_cap": [[0.0, "Off"], [60.0, "60"], [120.0, "120"], [144.0, "144"]],
 }
+const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
 var _settings_focus := ""   # the setting whose control takes focus when the panel is rebuilt (the UI scale row)
 var _ctrl_w := 0.0
 
@@ -573,6 +563,8 @@ func _choice(t: String, key: String, opts: Array) -> Control:
 			if str(opts[j][0]) == str(main.settings[key]):
 				i = j
 		main.settings[key] = opts[(i + 1) % opts.size()][0]
+		if key == "battle_aa":
+			main.settings["taa"] = main.settings[key] == "taa"   # the old key stays readable by older builds and the showcase
 		b.text = label_of.call()
 		main.save_settings()
 		if key == "quality" and main.has_method("restart_showcase"):
@@ -591,7 +583,7 @@ func _slider(t: String, key: String, lo: float, hi: float) -> Control:
 	sl.focus_mode = Control.FOCUS_ALL
 	sl.set_meta("setting_key", key)
 	if not main.settings.has(key):
-		main.settings[key] = 0.7
+		main.settings[key] = float(SLIDER_DEFAULTS.get(key, 0.7))
 	sl.value = float(main.settings[key])
 	sl.custom_minimum_size.y = s(24)
 	sl.add_theme_stylebox_override("focus", GS.focus_ring(k))

@@ -67,7 +67,7 @@ var _sick_rib_mat: ShaderMaterial
 var _cough_next := 0.0
 var _was_moving := false
 var _jammed := {}            # section -> {"k": turret, "next": the next spark pop} (issue 1587)
-var _power_shown := -1.0
+var _power_shown := 1.0
 var _stages_seen := false   # the first stage update is the ship's state as it arrives (a rebuilt view): no blowout
 # one-shot wound events for the checks only ([kind, section or nozzle, time]); off in play (Artoo on PR 1631)
 var wound_log_on := false
@@ -125,8 +125,11 @@ var _shield_fraction := -1.0
 var _ion_locked := false
 var _ion_next := 0.0
 var _ion_until := -1.0
+const ACID_MIST_LIFE := 2.0
+const ACID_MIST_TAIL := 0.25
 var _acid_active := false
 var _acid_mist: POOLS.Pool
+var _acid_fallback_start := -1.0
 var _acid_next := 0.0
 const ACID_SIZZLE_GAINS := [0.25, 0.125]
 var _sizzle_count := 0
@@ -156,7 +159,12 @@ var _orig: Array = []      # the hull's original surfaces, gathered at the first
 var _dmg_task = -1
 var _dmg_dirty = false
 var _dmg_job: Dictionary = {}
+var _dmg_surface_cache := {}  # handed to the worker until it joins, never part of _orig
+var _dmg_drawn_surfs: Array = []  # last applied rebuild, even while a newer one is in flight
+var _dmg_death_out: Dictionary = {}  # joined geometry for the cut only, not swapped onto the dying hull
+var damage_revision := 0   # a cut is usable only after this rebuild and any queued rebuild have joined
 var _damage_surfaces := {}  # mutable breach coordinates are private to each surface
+var _damage_meshes := {}   # one power multiplier per mesh, shared by its damage surfaces
 var _damage_surfaces_assigned := false
 var _hole_nodes: Array = []
 var _hole_lights: Array = []
@@ -226,9 +234,10 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 	return analysis
 
 
-static func prime_hull(fx, r: Node3D, sid: String, squad: bool, parts: Array) -> bool:
+static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array) -> Dictionary:
+	var meshes := parts if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
-	return analysis.prime(r, parts if not parts.is_empty() else _find_meshes(r))
+	return {"analysis": analysis, "meshes": meshes, "geometry": analysis.begin_geometry(r, meshes)}
 
 
 func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
@@ -251,13 +260,18 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	weight = 0 if squadron else (1 if sz < 0.65 else (2 if sz < 0.9 else (3 if sz < 1.1 else 4)))
 	if flagship:
 		weight = maxi(weight, 3)
-	meshes = info.get("meshes", [])
-	if meshes.is_empty():
-		meshes = _find_meshes(root)
+	var prepared: Dictionary = info.get("hull_analysis", {})
+	if prepared.is_empty():
+		meshes = info.get("meshes", [])
+		if meshes.is_empty():
+			meshes = _find_meshes(root)
+		hull = _new_hull(fx, root, sid, squadron)
+	else:
+		meshes = prepared["meshes"]
+		hull = prepared["analysis"]
 	_seed = hash(sid)
-	hull = _new_hull(fx, root, sid, squadron)
 	var t_a := Time.get_ticks_usec()   # issue 1289: an arriving ship's parts, named in fx.prof (the arrival bench reads them)
-	hull.analyse(root, meshes, _seed)
+	hull.analyse(root, meshes, _seed, prepared.get("geometry", {}))
 	t_a = fx.pend("add:analyse", t_a)
 	# issue 370: ShipView's movement jets (braking, side, turning) ask the same attach point service
 	if "attach" in root:
@@ -598,6 +612,24 @@ func _build_trails(fx) -> void:
 			"d": nz.get("d", Vector3(-1, 0, 0)), "style": -1})
 
 
+# Call after the root snaps so the next FX step does not treat the jump as thrust.
+func break_trails_at_teleport() -> void:
+	for t in _trails:
+		t["hist"].clear()
+		(t["mi"] as MeshInstance3D).hide()
+	_last_pos = _motion_position()
+	_moving = 0.0
+	_was_moving = false
+
+
+func _motion_position() -> Vector3:
+	var pos := root.global_position
+	if hull_pivot == null:
+		var parent := root.get_parent_node_3d()
+		pos -= parent.global_basis * _app_pos if parent != null else _app_pos
+	return pos
+
+
 func update(fx, dt: float) -> void:
 	if gone or death_fx_done or not is_instance_valid(root):
 		return
@@ -618,10 +650,7 @@ func update(fx, dt: float) -> void:
 	_power_step(fx)
 	_status_step(fx)
 	_hide_placeholder_engines()
-	var pos := root.global_position
-	if hull_pivot == null:
-		var parent := root.get_parent_node_3d()
-		pos -= parent.global_basis * _app_pos if parent != null else _app_pos
+	var pos := _motion_position()
 	var moved = pos.distance_to(_last_pos) if _last_pos != Vector3.INF else 0.0
 	_last_pos = pos
 	_moving = maxf(_moving - dt, 0.0)
@@ -726,6 +755,8 @@ func _update_trails(fx, _moved: bool) -> bool:
 	var eng: Color = fac["engine"]
 	var lvl = clampf(_eng_cur, 0.0, 2.0)
 	var style: int = 1 if eng_soot else int(fac["trail"])
+	# Let old exhaust cool in place, without sampling or anchoring to the pinched or hidden hull.
+	var rift_pose: bool = _rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)
 	for ti in _trails.size():
 		var t: Dictionary = _trails[ti]
 		var hist: Array = t["hist"]
@@ -741,7 +772,7 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# Each sample belongs to world space for its entire life. Turning, stopping
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
-		var active_burn: bool = (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
+		var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
 		if active_burn:
 			if hist.is_empty() or ((hist[0][0] as Vector3).distance_to(start) > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or (hist[0][0] as Vector3).distance_to(start) > 1.2 * fx.unit)):
 				hist.push_front([start, _tclock, lvl_t])
@@ -844,6 +875,8 @@ func _build_shield(fx) -> void:
 	_shield_mat = fx.mat(SH.SHIELD, 2)
 	_shield_mat.set_shader_parameter("fitted_shape", _shield_tm != null)
 	_shield_mat.set_shader_parameter("col", Vector3(sc.r, sc.g, sc.b) * 2.2)
+	var contact := SH.shield_contact_color(faction, sc)
+	_shield_mat.set_shader_parameter("contact_col", Vector3(contact.r, contact.g, contact.b) * 2.2)
 	_shield_mat.set_shader_parameter("rad", hull.shield_radii())
 	_shield_mat.set_shader_parameter("style", int(fac["shield_style"]))
 	_fail_look = fail_look_setting()
@@ -1337,8 +1370,8 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var sc: Color = fac["shield"]
 	var st: int = fac["shield_style"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 9.0 * k, 8.0, 0.2)
-	fx.light(wp + wn * 2.0, T, 0.6, 7.0, sc, 0)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 9.0 * k, 8.0, 0.2, true)
+	fx.light(wp + wn * 2.0, T, 0.6, 7.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.18, wp)
 	match st:
 		0:
@@ -1396,8 +1429,8 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var sc: Color = fac["shield"]
 	var st: int = fac["shield_style"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 8.0 * k, 8.0, 0.18)
-	fx.light(wp + wn * 2.0, T, 0.7, 6.0, sc, 0)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 8.0 * k, 8.0, 0.18, true)
+	fx.light(wp + wn * 2.0, T, 0.7, 6.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.16, wp)
 	# the front: points spread from the contact to the far side, each lit when the front reaches it
 	var n := 16 if st != 1 else 12
@@ -1464,8 +1497,8 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
 	var k = scale_k()
-	_shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15)
-	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15, true)
+	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.12, wp)
 	# the knot where the field closes, and its ring of sparks flat along the hull
 	var Tk: float = T + close
@@ -1482,11 +1515,13 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 
 
 # Match pop's comfort booking and soft fallback, without its free-standing disc.
-func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float) -> void:
-	if fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life):
+func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> bool:
+	var booked: bool = fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero)
+	if booked:
 		fx._emit_spr(p, T, life, col, intensity, size * 0.6, size, 0)
 	else:
 		fx.spr(p, T, maxf(life * 3.0, 0.4), col, minf(intensity, 3.0) * 0.4, size * 0.5, size * 1.2, 18)
+	return booked
 
 
 func _regen(fx) -> void:
@@ -1715,8 +1750,8 @@ func _rcs(fx) -> void:
 
 
 # Stutter is about the hit outcome. Recoil and fully absorbed impacts can still move the hull.
-# The one brownout path (Neon on PR 1699, item c): a felt hit sets a transient dip here, and _wound_step writes it onto
-# the hull's damage surfaces as fx_flick, multiplied with the wound flicker. A fresh hull gets its damage surfaces first
+# The one brownout path (Neon on PR 1699, item c): a felt hit sets a transient dip here, and _wound_step sends it to
+# the hull meshes as fx_flick, multiplied with the wound flicker. A fresh hull gets its damage surfaces first
 # (ensure_damage_surfaces, PR 1631), so no painted material is copied or swapped, and fx_power stays the wear's steady
 # value and the death fade's.
 func hit_power(fx, stutter: bool, dip := 0.0, duration := 0.45) -> void:
@@ -1813,14 +1848,12 @@ func ensure_damage_surfaces(fx) -> void:
 		if is_instance_valid(mi) and not BREACH.is_moving_damage_mesh(self, mi):
 			static_meshes.append(mi)
 	BREACH._inside_overlay(fx, self, static_meshes, [], fac.get("damage_glow", Color(1.0, 0.45, 0.12)))
-	_power_shown = -1.0
 	_wear_shown = -1.0
 
 
 # Push the wear onto every damage surface this ship has now (a rebuild applies it to new ones in fx_breach).
 func _apply_wear() -> void:
 	_wear_shown = hull_wear
-	_power_shown = -1.0     # issue 1587: new surfaces get the flicker (fx_flick) on the next frame
 	_wear_marks = _marks.size()
 	var patches := wear_patches()
 	for key in _damage_surfaces:
@@ -1892,9 +1925,10 @@ func sync(fx, u: Dictionary) -> void:
 	var status = u.get("st")
 	_acid_active = status is Dictionary and status.get("acid") != null and float(status["acid"]) > 0.0
 	set_regen_lock(u.get("regenLock") != null and float(u["regenLock"]) > 0.0)
-	_shield_fraction = -1.0
-	if u.get("shp") != null and u.get("shMax") != null and float(u["shMax"]) > 0.0:
-		_shield_fraction = float(u["shp"]) / float(u["shMax"])
+	if u.has("shp") and u.has("shMax"):
+		_shield_fraction = -1.0
+		if u["shp"] != null and u["shMax"] != null and float(u["shMax"]) > 0.0:
+			_shield_fraction = float(u["shp"]) / float(u["shMax"])
 	# view() sends null for fields a unit does not have (sec and sh for squadrons): treat them as absent
 	var sec: Dictionary = u["sec"] if u.get("sec") is Dictionary else {}
 	var maxhp = maxf(float(u["maxHp"]) if u.get("maxHp") != null else 1.0, 1.0)
@@ -1956,13 +1990,16 @@ func _status_step(fx) -> void:
 			_acid_mist.mi.hide()
 			_acid_mist.mi.queue_free()
 			_acid_mist = null
-			_acid_fallback.clear()
-			_acid_next = 0.0
-			_sizzle_count = 0
-			_sizzle_next = 0.0
+		_acid_fallback.clear()
+		_acid_fallback_start = -1.0
+		_acid_next = 0.0
+		_sizzle_count = 0
+		_sizzle_next = 0.0
 	elif fx.now >= _acid_next:
 		_acid_next = fx.now + 0.30
 		_emit_acid(fx)
+		if _acid_mist != null:
+			_acid_mist.flush()
 	if dead or not _ion_locked or _shield_fraction <= 0.0 or fx.now < _brk_until:
 		if _ion_until >= 0.0:
 			_shield_mat.set_shader_parameter("ion_arc", Vector2(-100.0, 0.0))
@@ -1983,6 +2020,7 @@ func _emit_acid(fx) -> void:
 	var spots: Array = get_meta("acid_spots", [])
 	var p: Vector3
 	var n := Vector3.UP
+	var start: float
 	if spots.is_empty():
 		if fx.now < busy_until: return  # an in-flight shot can still supply its actual contact
 		# A restored ship has its rules status but no FX hit history. Find real plating once.
@@ -1995,21 +2033,23 @@ func _emit_acid(fx) -> void:
 		if _acid_fallback.is_empty(): return
 		p = _acid_fallback["p"]
 		n = _acid_fallback["n"]
+		if _acid_fallback_start < 0.0:
+			_acid_fallback_start = fx.now
+		start = _acid_fallback_start
 	else:
-		var spot: Array = spots[_acid_spot_index % spots.size()]
+		# Old contacts remain for scars and melt deaths, but a new hit must not reheat them.
+		var first_fresh := spots.size()
+		while first_fresh > 0 and fx.now - float(spots[first_fresh - 1][1]) < ACID_MIST_LIFE - ACID_MIST_TAIL:
+			first_fresh -= 1
+		var first := first_fresh if first_fresh < spots.size() else 0
+		var spot: Array = spots[first + _acid_spot_index % (spots.size() - first)]
 		_acid_spot_index += 1
 		p = spot[0]
+		start = spot[1]
 		if spot.size() > 2: n = spot[2]
-	if _acid_mist == null:
-		var material: ShaderMaterial = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
-		_acid_mist = POOLS.Pool.new(8, material, _dmg_root, "fx_acid_mist", POOLS.quad_shape())
-	var col := _acid_colour()
-	# Lift the expanding mist off the plating so the hull and soft depth fade leave it room to show.
-	var origin := p + n * maxf(0.65, hull.L * 0.02)
-	var drift: Vector3 = (n + Vector3.UP * 0.70) * hull.L * 0.065
-	_acid_mist.emit(POOLS.pack(Vector4(origin.x, origin.y, origin.z, fx.now), Vector4(drift.x, drift.y, drift.z, 1.9),
-		Vector4(col.r, col.g, col.b, 0.68), Vector4(hull.L * 0.08, hull.L * 0.23, 20, fx.rng.randf()), Vector4(0, 0, 0.3, 0.15)))
-	_acid_mist.flush()
+	var remaining: float = start + ACID_MIST_LIFE - fx.now
+	if remaining > ACID_MIST_TAIL and acid_vapour_allowed():
+		_emit_acid_mist(fx, p, n, remaining)
 	if _sizzle_count < ACID_SIZZLE_GAINS.size() and fx.now >= _sizzle_next:
 		_sizzle_next = fx.now + fx.rng.randf_range(1.7, 2.8)
 		if fx.sound() != null:
@@ -2017,8 +2057,52 @@ func _emit_acid(fx) -> void:
 		_sizzle_count += 1
 
 
+func _emit_acid_mist(fx, p: Vector3, n: Vector3, remaining: float) -> void:
+	var eclipse: bool = faction == "deathless"
+	if _acid_mist == null:
+		var material: ShaderMaterial = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
+		_acid_mist = POOLS.Pool.new(8 if eclipse else 16, material, _dmg_root, "fx_acid_mist", POOLS.quad_shape())
+	var col := acid_colour()
+	var noise: float = fx.rng.randf()
+	var lift := maxf(0.65, hull.L * 0.02) if eclipse else maxf(0.9, hull.L * 0.04)
+	var origin := p + n * lift
+	var drift: Vector3 = (n + Vector3.UP * 0.70) * hull.L * 0.065
+	var fade := smoothstep(ACID_MIST_TAIL, 1.7, remaining)
+	var life := minf(1.35, remaining)
+	if eclipse:
+		_acid_mist.emit(POOLS.pack(Vector4(origin.x, origin.y, origin.z, fx.now), Vector4(drift.x, drift.y, drift.z, life),
+			Vector4(col.r, col.g, col.b, 0.68 * fade), Vector4(hull.L * 0.08, hull.L * 0.23, 20, noise), Vector4(0, 0, 0.3, 0.15)))
+	else:
+		# Split the mist along the plating and lift it so the hull doesn't slice one broad quad into a band.
+		var side := n.cross(Vector3.UP)
+		if side.length_squared() < 0.01:
+			side = n.cross(Vector3.FORWARD)
+		side = side.normalized()
+		for i in 2:
+			var spread: float = float(i * 2 - 1) * hull.L
+			var at := origin + side * spread * 0.025
+			var vel := drift + side * spread * 0.018
+			var variation := fposmod(noise + float(i) * 0.5, 1.0)
+			_acid_mist.emit(POOLS.pack(Vector4(at.x, at.y, at.z, fx.now), Vector4(vel.x, vel.y, vel.z, life),
+				Vector4(col.r, col.g, col.b, lerpf(0.13, 0.17, variation) * fade),
+				Vector4(hull.L * 0.035, hull.L * lerpf(0.08, 0.10, variation), 7, variation), Vector4(0, 0, 0.3, 0.15)))
+
+
+# The turn-start acid tick (fx_status_tick.gd, PR 2132) keeps its own approved colour; issue 1693 retints the contact,
+# the mist and the etched mark only.
 func _acid_colour() -> Color:
 	return fac["damage_glow"] if faction == "deathless" else Color(0.5, 0.9, 0.2)
+
+
+func acid_vapour_allowed() -> bool:
+	return faction != "ithar" and faction != "chorus"
+
+
+func acid_colour() -> Color:
+	match faction:
+		"deathless": return fac["damage_glow"]
+		"chorus": return Color(0.09, 0.105, 0.04)
+		_: return Color(0.09, 0.08, 0.06) # Neutral umber corrosion, not Chorus bile.
 
 
 # Issue 1446: the routed sides into the bubble's rim pulse (quad order prow, starboard, rear, port, as the rules)
@@ -2411,10 +2495,15 @@ func _dmg_request(fx) -> void:
 		fx.pend("hull_gather", t_g)
 		if _orig.is_empty():
 			return
-	var job = {"surfs": _orig, "ents": ents, "q": hull.L * 2e-4, "cell": hull.L / 16.0, "ovl": hull.L * 0.0006, "out": {}, "hull": hull,
-		"organic": faction == "chorus", "wound_kind": int(fac.get("wound_kind", 0)), "flat": fx.compat, "mesh_on_worker": DisplayServer.get_name() != "headless"}
+	var work := BREACH.RebuildWork.new()
+	work.surface_cache = _dmg_surface_cache
+	_dmg_surface_cache = {}
+	# Keep the result holder with the inputs so FX can retire both safely when a battle ends mid-rebuild.
+	var job := {"surfs": _orig, "ents": ents, "q": hull.L * 2e-4, "cell": hull.L / 16.0, "ovl": hull.L * 0.0006, "work": work, "hull": hull,
+		"organic": faction == "chorus", "wound_kind": int(fac.get("wound_kind", 0)), "flat": fx.compat, "mesh_on_worker": not dead and DisplayServer.get_name() != "headless"}
+	damage_revision += 1
 	_dmg_job = job
-	_dmg_task = WorkerThreadPool.add_task(func() -> void: job["out"] = BREACH.compute(job))
+	_dmg_task = WorkerThreadPool.add_task(BREACH.rebuild.bind(work, job))
 	fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
 
 
@@ -2432,23 +2521,29 @@ func _dmg_poll(fx) -> void:
 func flush_damage(fx) -> void:
 	if _dmg_task < 0:
 		return
-	WorkerThreadPool.wait_for_task_completion(_dmg_task)
-	_dmg_task = -1
-	if dead or gone:
+	var work: BREACH.RebuildWork = _dmg_job["work"]
+	wait_damage()
+	if gone or (dead and (get_meta("death_hulk", true) or has_meta("death_hidden"))):
 		return
-	var t_ap := Time.get_ticks_usec()
-	BREACH.apply(fx, self, _dmg_job)
-	fx.pend("breach_apply", t_ap)
-	mark_ms.append([(_dmg_job["ents"] as Array).size(), int(_dmg_job.get("out", {}).get("ms", -1)), (Time.get_ticks_usec() - t_ap) / 1000.0])
-	# the death pieces are cut from the hull as it is now, holes and all. r18 (20-ship bench: 1% lows of 15 fps and a
-	# 4 s stall): at most one fresh cut every CUT_REFRESH seconds per ship, not one per hit (each cut is seconds of
-	# worker time on a big hull and its pieces' meshes are uploaded on the main thread); the last finished cut is kept
-	# so a death never waits for a cut still running
+	_dmg_surface_cache = work.surface_cache
+	_dmg_job["out"] = work.out
+	if dead:
+		# The death tell already owns the rendered hull. Hand off the final geometry without changing its mesh or effects.
+		_dmg_death_out = work.out
+	else:
+		var t_ap := Time.get_ticks_usec()
+		if BREACH.apply(fx, self, _dmg_job):
+			_dmg_drawn_surfs = work.out["surfs"]
+		fx.pend("breach_apply", t_ap)
+		mark_ms.append([(_dmg_job["ents"] as Array).size(), int(work.out.get("ms", -1)), (Time.get_ticks_usec() - t_ap) / 1000.0])
 	_cut_stale = true
-	_cut_refresh(fx)
 	if _dmg_dirty:
 		_dmg_dirty = false
 		_dmg_request(fx)
+	if dead:
+		DEATH.damage_settled(fx, self)
+	else:
+		_cut_refresh(fx)
 
 
 const CUT_REFRESH := 6.0
@@ -2458,33 +2553,61 @@ var _cut_pending := false
 
 
 func _cut_refresh(fx) -> void:
-	if dead or gone or not _cut_stale or not has_meta("cut_job") or has_meta("cut_task"):
+	# A speculative refresh is expensive. Rate-limit the live hull's refreshes, but never split along an old one.
+	if dead or gone or damage_pending() or not _cut_stale or has_meta("cut_task"):
 		return
-	if fx.now - _cut_t < CUT_REFRESH:
+	if not has_meta("cut_job") and not has_meta("cut_after_damage"):
+		return
+	# One due time for both tests: "now - t < 6" can hold while "t + 6 <= now" also holds after rounding, and then
+	# fx.later runs the retry at once, which recursed until the stack overflowed (CI, PR 2423, Nov 30).
+	var due := _cut_t + CUT_REFRESH
+	if fx.now < due:
 		if not _cut_pending:
 			_cut_pending = true
-			fx.later(_cut_t + CUT_REFRESH, func l_cut_refresh() -> void:
+			fx.later(due, func l_cut_refresh() -> void:
 				_cut_pending = false
 				_cut_refresh(fx))
 		return
 	_cut_t = fx.now
 	_cut_stale = false
-	set_meta("cut_prev", get_meta("cut_job"))
-	remove_meta("cut_job")
+	if has_meta("cut_job"):
+		set_meta("cut_prev", get_meta("cut_job"))
+		remove_meta("cut_job")
 	var t_c := Time.get_ticks_usec()
-	DEATH.precompute(fx, self)
+	DEATH.precompute(fx, self, str(get_meta("cut_after_damage", "blast")))
 	fx.pend("cut_start", t_c)
 
 
-# A weapon's own mark on the hull where a shot landed (R43): look and weight pick it (fx_breach.marks_for); lp, ln and
+# A weapon's own mark on the hull where a shot landed (R43): look and weight pick it, settled hull damage sizes it. lp, ln and
 # ldir are the hit point, its normal and the shot's direction in the ship frame. A fresh hit on an old mark of the same
 # style grows and reheats it instead of stacking more geometry (_place_mark has the budget).
-func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0) -> void:
+static func hit_mark_growth(dealt: float) -> float:
+	# Keep small hits readable, but let a harder hit from the same gun leave a larger wound. No damage input means legacy size.
+	return clampf(sqrt(dealt / 12.0), 0.55, 1.3) if dealt >= 0.0 else 1.0
+
+
+func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, seed_v: float, grow: float,
+		section_damage: float, hatch_k: float) -> Array:
+	var marks := BREACH.marks_for(hull, look, w, lp, ln, ldir, seed_v, faction, grow, section_damage, hatch_k)
+	if look == "gauss":
+		# The two punctures don't merge, and their base recipe only applies growth to the halo.
+		for e in marks:
+			e.R *= grow
+			e.depth *= grow
+			e.inf2 *= grow * grow
+			e.ov = maxf(e.ov, e.R * 2.2)
+			e.tess *= grow
+			e.treach *= grow
+	return marks
+
+
+func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
-	var es: Array = BREACH.marks_for(hull, look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37, faction, 1.0, 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
+	var es := _hit_marks(look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37,
+		hit_mark_growth(dealt), 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
 	if es.is_empty():
 		return
 	if absf(lp.z) > 1e-3:
@@ -2522,7 +2645,7 @@ func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
 	all.append_array(_marks)
 	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
 		return
-	var R: float = hull.L * float(BREACH.V2_HOLE_L[0])
+	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(at.grow, 1.0)
 	if not _clear_spot(at.c, R):
 		return
 	var eh = BREACH.place_hole(hull, at.c, at.n, R, at.seed_v + 0.77, faction)
@@ -2550,8 +2673,8 @@ func _place_mark(fx, e) -> void:
 		if e.style == BREACH.S_NLANCE and e.v2 >= 0 and o.part_i != e.part_i:
 			continue
 		if whole_sec or o.c.distance_to(e.c) < o.R * 0.8 + e.R * 0.5 + o.hl:
-			var g: float = minf(o.grow * 1.2, BREACH.GROW_MAX)
-			var es2: Array = BREACH.marks_for(hull, o.look, maxi(o.wt, e.wt), o.hit_origin, o.hit_normal, o.ldir, o.seed_v, faction, g, 1.0 - section_fraction[o.sec], o.hatch_k)
+			var g := minf(maxf(o.grow * 1.2, e.grow), BREACH.GROW_MAX)
+			var es2 := _hit_marks(o.look, maxi(o.wt, e.wt), o.hit_origin, o.hit_normal, o.ldir, o.seed_v, g, 1.0 - section_fraction[o.sec], o.hatch_k)
 			if o.part_i < es2.size():
 				var n2 = es2[o.part_i]
 				n2.t0 = fx.now
@@ -2611,29 +2734,37 @@ func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMat
 	return entry[1]
 
 
-# The arrays the hull is drawn with now, per mesh instance and surface (rebuilt by damage, or the original).
-func current_arrays(mi: MeshInstance3D, si: int) -> Array:
-	if not _dmg_job.is_empty():
-		var outs: Array = (_dmg_job.get("out", {}) as Dictionary).get("surfs", [])
-		var surfs: Array = _dmg_job["surfs"]
-		for k in surfs.size():
-			if surfs[k]["mi"] == mi and int(surfs[k]["si"]) == si:
-				if k < outs.size() and outs[k] != null:
-					return outs[k]
-				return surfs[k]["arrays"]
-	var src = mi.mesh
-	if not _orig.is_empty():
-		for sd in _orig:
-			if sd["mi"] == mi:
-				src = sd["mesh"]
-				break
-	return arrays_of(src, si) if src is ArrayMesh else (src as Mesh).surface_get_arrays(si)
+# Scene readers get the drawn hull. A death cut can also use the final joined rebuild that never touched the scene.
+func current_arrays(mi: MeshInstance3D, si: int, for_cut := false) -> Array:
+	var src: Mesh = mi.mesh
+	var death_snapshot := for_cut and not _dmg_death_out.is_empty()
+	var surfs: Array = _dmg_death_out["surfs"] if death_snapshot else _dmg_drawn_surfs
+	for k in _orig.size():
+		var sd: Dictionary = _orig[k]
+		if sd["mi"] != mi:
+			continue
+		src = sd["mesh"]
+		if int(sd["si"]) == si:
+			var has_rebuild: bool = _dmg_death_out["mesh_src"].has(sd["mid"]) if death_snapshot else mi.mesh != src
+			if has_rebuild and k < surfs.size() and surfs[k] != null:
+				return surfs[k]
+			return sd["arrays"]
+	return arrays_of(src, si) if src is ArrayMesh else src.surface_get_arrays(si)
+
+
+func damage_pending() -> bool:
+	return _dmg_task >= 0
+
+
+func cut_matches_damage(job: Dictionary) -> bool:
+	return not damage_pending() and not job.is_empty() and int(job.get("damage_revision", 0)) == damage_revision
 
 
 func wait_damage() -> void:
 	if _dmg_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_dmg_task)
 		_dmg_task = -1
+		_dmg_job.erase("work")
 
 
 func _build_section(fx, i: int, up: bool) -> void:
@@ -3247,14 +3378,22 @@ func _wound_step(fx) -> void:
 	_write_flick(power_flicker(fx.now, fx.reduce_flashing) * (1.0 - _power_dip))
 
 
+func track_damage_mesh(mi: MeshInstance3D) -> void:
+	var key := mi.get_instance_id()
+	if _damage_meshes.has(key):
+		return
+	_damage_meshes[key] = mi
+	mi.set_instance_shader_parameter(&"fx_flick", _power_shown)
+
+
 func _write_flick(f: float) -> void:
-	if f == _power_shown or _damage_surfaces.is_empty():
+	if f == _power_shown or _damage_meshes.is_empty():
 		return
 	_power_shown = f
-	for key in _damage_surfaces:
-		var entry: Array = _damage_surfaces[key]
-		if entry.size() > 1 and entry[1] is ShaderMaterial:
-			(entry[1] as ShaderMaterial).set_shader_parameter("fx_flick", f)
+	for key in _damage_meshes:
+		var mi = _damage_meshes[key]
+		if is_instance_valid(mi):
+			(mi as MeshInstance3D).set_instance_shader_parameter(&"fx_flick", f)
 
 
 # The power multiplier (1 steady) at time t: with mid or prow at stage 3+, uneven brownouts in steps of 1/12 s (a small dip
@@ -3408,7 +3547,7 @@ func _regrade_marks() -> bool:
 		# issue 1235 (F1.1): regrade only when the size really changes (a repair, or a section badly hurt since), so
 		# the sync right after a volley does not rebuild the hull a second time for a few percent
 		if absf(BREACH.mark_scale(e.section_damage) - BREACH.mark_scale(damage)) > 0.05:
-			var entries := BREACH.marks_for(hull, e.look, e.wt, e.hit_origin, e.hit_normal, e.ldir, e.seed_v, faction, e.grow, damage, e.hatch_k)
+			var entries := _hit_marks(e.look, e.wt, e.hit_origin, e.hit_normal, e.ldir, e.seed_v, e.grow, damage, e.hatch_k)
 			if e.part_i < entries.size():
 				var replacement = entries[e.part_i]
 				replacement.t0 = e.t0

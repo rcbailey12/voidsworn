@@ -25,7 +25,7 @@ function Get-PauseJobs($Root) {
   $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
   $recent = (Get-Date).ToUniversalTime().AddMinutes(-30)
   # Only job metadata, never a recursive walk through repos, caches or old Codex runs/backups.
-  foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','work217')) {
+  foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','work217')) {
     $base = Join-Path $Root $lane
     if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
     $jobs = @(
@@ -120,14 +120,23 @@ function Test-PauseJob($Job, $Deadline) {
       throw 'run_commit.txt, confirmed_commit.txt and status commit do not agree'
     }
     $ref = "refs/heads/$($s.branch)"
-    if ($s.status -eq 'partial') { $ref += '-partial' }
+    if ($s.status -eq 'partial') {
+      if ($s.checkpoint_branch) {
+        if ($s.checkpoint_branch -cne "$($s.branch)-partial") { throw 'invalid checkpoint branch' }
+        $ref = "refs/heads/$($s.checkpoint_branch)"
+      } elseif ($s.reason -ne 'usage limit' -or $s.branch -cnotmatch '^codex/issue-[0-9]+$') {
+        $ref += '-partial'
+      }
+      # The first R466 runner saved usage limits on the delivery branch. Older status files have no checkpoint_branch.
+    }
     $remote = Invoke-PauseGit $ref $Deadline
     if ($remote.Trim() -notmatch ('^' + [regex]::Escape($commit) + '\s+' + [regex]::Escape($ref) + '$')) {
       throw 'GitHub branch does not hold the confirmed commit'
     }
     # A rerun must not replace the metadata while the network check is in flight.
     $after = Read-PauseState (Join-Path $Job.Out 'status.json')
-    if (-not $after -or $after.run -ne $s.run -or $after.status -ne $s.status -or $after.commit -ne $commit) {
+    if (-not $after -or $after.run -ne $s.run -or $after.status -ne $s.status -or $after.commit -ne $commit -or
+        $after.branch -cne $s.branch -or $after.checkpoint_branch -cne $s.checkpoint_branch -or $after.reason -ne $s.reason) {
       throw 'runner changed during GitHub verification'
     }
     $word = if ($s.status -eq 'checked_push') { 'done' } else { 'checkpoint verified' }
@@ -146,7 +155,7 @@ if ($At) {
   while ((Get-Date) -lt $t) { Start-Sleep 20 }
 }
 Log 'pausing'
-Log 'lanes: main=board, B=board_b, C=board_c, D=board_d, E=board_e, F=board_f, DeepSeek=work217'
+Log 'lanes: main=board, B=board_b, C=board_c, D=board_d, E=board_e, F=board_f, G=board_g, H=board_h, I=board_i, J=board_j, DeepSeek=work217'
 Set-Content -LiteralPath (Join-Path $V 'gpu_go.txt') -Value ("GPU not cleared: paused by the Board at {0:yyyy-MM-dd HH:mm} for Ryan. Paused until he says go again." -f (Get-Date))
 Log 'gpu_go.txt: GPU not cleared'
 # (2) chain windows still waiting for an earlier chain: their log's last line starts with "waiting"
@@ -210,7 +219,7 @@ foreach ($j in @($leftovers.Values | Sort-Object Out)) {
   Log ("leftover record (not counted): {0}/{1}, last activity {2:yyyy-MM-dd HH:mm:ss} UTC; {3}" -f
     $j.Lane, $j.Job, $j.Activity, $j.Out)
 }
-foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','work217')) {
+foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','work217')) {
   $laneJobs = @($jobs.Values | Where-Object { $_.Lane -eq $lane } | Sort-Object Out)
   if (-not $laneJobs.Count) { Log "${lane}: no current job found" }
   foreach ($j in $laneJobs) {
@@ -221,7 +230,8 @@ foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','w
       try {
         $s = Read-PauseState (Join-Path $j.Out 'status.json')
         $changed = -not $s -or $s.run -ne $result.State.run -or $s.status -ne $result.State.status -or
-          $s.branch -ne $result.State.branch -or $s.commit -ne $result.Commit -or
+          $s.branch -cne $result.State.branch -or $s.checkpoint_branch -cne $result.State.checkpoint_branch -or
+          $s.reason -ne $result.State.reason -or $s.commit -ne $result.Commit -or
           (Read-PauseText (Join-Path $j.Out 'run_commit.txt')) -ne $result.Commit -or
           (Read-PauseText (Join-Path $j.Out 'confirmed_commit.txt')) -ne $result.Commit
       } catch { $changed = $true }

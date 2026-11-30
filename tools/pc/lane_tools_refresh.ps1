@@ -7,7 +7,7 @@
 # replaced more than a day ago and no running process names it.
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('build_b', 'build_c', 'build_d', 'build_e', 'build_f', 'build_g', 'work217', 'build', 'tools_live')]
+  [ValidateSet('build_b', 'build_c', 'build_d', 'build_e', 'build_f', 'build_g', 'build_h', 'build_i', 'build_j', 'build_k', 'work217', 'build', 'tools_live')]
   [string]$Build,
   # R417 (Ryan, Nov 22 2026): -NoRotate installs or refreshes and deletes nothing (no old tools_live version, no old
   # backup), so a relayed install needs no new yes from him. The rotation then waits for a run without it.
@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Build = $Build.ToLowerInvariant()
 $root = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-$seat = @{ build_b = 'board'; build_c = 'board_b'; build_d = 'board_c'; build_e = 'board_d'; build_f = 'board_e'; build_g = 'board_f'; work217 = 'work217'; build = 'build'; tools_live = 'tools_live' }[$Build]
+$seat = @{ build_b = 'board'; build_c = 'board_b'; build_d = 'board_c'; build_e = 'board_d'; build_f = 'board_e'; build_g = 'board_f'; build_h = 'board_g'; build_i = 'board_h'; build_j = 'board_i'; build_k = 'board_j'; work217 = 'work217'; build = 'build'; tools_live = 'tools_live' }[$Build]
 $liveTools = Join-Path $root "$Build\tools"
 $liveRoot = Join-Path $root 'tools_live'
 $keepBackups = 3
@@ -275,7 +275,7 @@ function Write-RunnerHashes {
   # Issue 1739: a refreshed lane's runner checks itself against the hash file this writes, so the hashes always name the
   # copy just installed. One shared work217 file served every lane before, and went stale on each refresh (lane D,
   # Nov 23: codex_issue.bat and six others "differ from the Board-copied hashes" after the c9596825 refresh).
-  # runner_common.ps1 hashwrite owns the file list. A failure is logged and leaves the run's hashcheck to warn.
+  # runner_common.ps1 hashwrite owns the file list. Codex refuses to start until the lane hashes match.
   if ($seat -notlike 'board*' -and $seat -ne 'work217') { return }
   $runnerDir = if ($Build -eq 'work217') { $liveTools } else { Join-Path $liveTools 'pc' }
   $hashFile = Join-Path $root "$Build\runner_hashes.txt"
@@ -349,7 +349,11 @@ try {
   $treePath = if ($Build -eq 'work217') { 'tools/pc' } else { 'tools' }
   $tree = Invoke-SourceGit 'resolve tools tree' ($gitRepo + @('rev-parse', '--verify', "${commit}:$treePath"))
   if ($tree -notmatch '^[0-9a-f]{40}$') { throw 'invalid origin/main tools tree' }
-  $snapshot = Join-Path $sourceRoot $tree
+  # Nov 30 2026 (exit 14 on every Codex run): git archive of the tools subtree never sees the root .gitattributes, so
+  # .bat and .cmd files came out LF. cmd mis-jumps labels in LF batch files (codex_issue.bat fell into :probefail
+  # after the agent). Snapshots are now CRLF-normalised and keyed '-crlf2' so an old snapshot is never reused
+  # (a first '-crlf' revision rewrote every file on 5.1).
+  $snapshot = Join-Path $sourceRoot "$tree-crlf2"
   if (-not (Test-Path -LiteralPath $snapshot)) {
     # Git archive fetches missing blobs for this tree in one batch from the promisor remote.
     $export = Join-Path $sourceRoot "export-$([guid]::NewGuid().ToString('N'))"
@@ -357,6 +361,13 @@ try {
     $null = Invoke-SourceGit 'archive main tools' ($gitRepo + @('archive', '--format=zip', "--output=$archive", $tree))
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $export)
+    # Windows PowerShell 5.1 ignores -Include with -LiteralPath (Artoo, PR 2423): filter by extension, or binaries change.
+    foreach ($bat in @(Get-ChildItem -LiteralPath $export -Recurse -File | Where-Object { $_.Extension -in @('.bat', '.cmd') })) {
+      $bytes = [IO.File]::ReadAllBytes($bat.FullName)
+      $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+      $crlf = ($text -replace "`r`n", "`n") -replace "`n", "`r`n"
+      if ($crlf -cne $text) { [IO.File]::WriteAllBytes($bat.FullName, [Text.Encoding]::GetEncoding(28591).GetBytes($crlf)) }
+    }
     [IO.Directory]::Move($export, $snapshot)
     Write-Step "saved tools snapshot $tree"
   }

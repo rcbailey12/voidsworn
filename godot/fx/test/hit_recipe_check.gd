@@ -24,6 +24,8 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
+const FLOOK := preload("res://fx/faction_look.gd")
 var failures := 0
 
 
@@ -70,6 +72,8 @@ func _midflight_calm_check() -> void:
 		var p := Vector3.ZERO
 		# Schedule at the same future times used by the volley helpers, then change the setting before either appears.
 		WEAP._staged_hit(fx, null, p, 0.30, true)
+		_ship(world, fx, "metal", "Cruiser", 1.0, Vector3.ZERO, "voidsworn")
+		WEAP._staged_hit(fx, fx.ship("metal"), p + Vector3.RIGHT * 35.0, 0.30, false)
 		WEAP._burst(fx, p + Vector3.LEFT * 75.0, Vector3.UP, 0.25, 2.6, "flash", 0.18, Color.WHITE, 4.5, 28.0)
 		fx.light(p, 0.30, 0.42, 7.9, Color.WHITE)
 		await _advance(fx, 0.12)
@@ -82,6 +86,32 @@ func _midflight_calm_check() -> void:
 		_check_picture(flash, 1.25 if calm else 5.2, 0.50 if calm else 0.16, mode + " torpedo flash")
 		_check_picture(body, 1.0 if calm else 3.8, 0.65, mode + " torpedo body")
 		_check_picture(burst, 1.25 if calm else 4.5, 0.40 if calm else 0.18, mode + " muzzle flash")
+		var lifted := 0
+		for node in fx.get_children():
+			if node is not MeshInstance3D or not node.has_meta("pic_key") or not str(node.get_meta("pic_key")).begins_with("impact|") \
+					or node.global_position.x < 30.0:
+				continue
+			var mat := node.material_override as ShaderMaterial
+			var is_body := float(mat.get_shader_parameter("impact_body")) > 0.5
+			lifted += 1
+			_check(float(mat.get_shader_parameter("impact_tinted")) == 0.0
+				and float(mat.get_shader_parameter("soft_flash")) == (1.0 if calm else 0.0)
+				and mat.shader.code.contains("body_lift = gas.rgb * power * fx_gain * 0.58 * soft_envelope")
+				and mat.shader.code.contains("max(ALBEDO, body_lift)")
+				and mat.shader.code.contains("fade * soft * soft_envelope"),
+				mode + " lifted metal core and atlas share the soft envelope")
+			_check_picture(node, (1.0 if is_body else 1.25) if calm else (3.8 if is_body else 5.2),
+				0.46 if is_body else (0.42 if calm else 0.12), mode + " lifted metal impact")
+		_check(lifted == (1 if LAYERS.on("core") else 2), "lifted metal flash and body both reached the material check")   # issue 2419: the core layer draws its own body
+		if LAYERS.on("core"):   # issue 2419: the core layer's metal body, checked at its own hit position (Artoo on PR 2428)
+			var core_bodies: Array = fx.get_children().filter(func(nd): return nd is MeshInstance3D and str(nd.get_meta("fx_picture_kind", "")) == "core" \
+				and nd.global_position.x >= 30.0)
+			_check(core_bodies.size() == 1, "%s core layer metal body reached the check (%d found)" % [mode, core_bodies.size()])
+			if core_bodies.size() == 1:
+				var cb := core_bodies[0] as MeshInstance3D
+				var cm := cb.material_override as ShaderMaterial
+				_check_picture(cb, 1.0 if calm else 3.8, 0.46, mode + " core layer metal body")
+				_check(float(cm.get_shader_parameter("soft_flash")) == (1.0 if calm else 0.0), mode + " core layer metal body follows Reduce Flashing")
 		var lamp: OmniLight3D = fx._lpool[0]
 		_check(lamp.visible and (lamp.light_energy < 3.2 if calm else lamp.light_energy > 5.0),
 			"in-flight %s event light at arrival: %.2f power" % [mode, lamp.light_energy])
@@ -168,6 +198,8 @@ func _run() -> void:
 		world.queue_free()
 		await process_frame
 	_recipes(seen)
+	await _impact_tiers()
+	await _status_afterbeats()
 	await _substance_hits()
 	await _midflight_calm_check()
 	await _yield_check()
@@ -179,6 +211,122 @@ func _run() -> void:
 	_check(BREACH.MARK_CAP >= 24 and BREACH.SEC_MARK_CAP >= 8, "wounds stay: %d marks a ship, %d a section" % [BREACH.MARK_CAP, BREACH.SEC_MARK_CAP])
 	print("HIT_RECIPE failures=%d" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+# R466: keep the input, hull and gun fixed while switching between shield, glance and penetration.
+func _impact_tiers() -> void:
+	var sh := FLOOK.shield("corsair").lerp(Color.WHITE, 0.85)
+	var big_r := 0.0
+	var small_r := 0.0
+	for hit in [{"shield": 12, "hull": 0, "armorFraction": 0.0},
+			{"shield": 0, "hull": 0, "armorFraction": 0.5, "glance": true},
+			{"shield": 12, "hull": 0, "armorFraction": 0.5, "glance": true},
+			{"shield": 0, "hull": 12, "armorFraction": 0.6},
+			{"shield": 0, "hull": 0, "armorFraction": 0.6, "killed": true, "crit": true},
+			{"shield": 0, "hull": 2, "armorFraction": 0.499}]:
+		var blocked: bool = hit.shield > 0 and hit.armorFraction == 0.0
+		var wf := _world(false)
+		var world: Node3D = wf[0]
+		var fx: FX = wf[1]
+		_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "voidsworn")
+		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "corsair")
+		var target = fx.ship("T")
+		fx.dstate["hit_logging"] = true
+		fx.dstate["hit_log"] = []
+		var r := fx.volley("A", "battery", "T", {"weapon_id": "hbattery", "shots": [true], "hits": [hit]})
+		if r.impacts.size() != 1 or r.fires.size() != 1:
+			_check(false, "macro fixture has one casemate shot")
+			fx.release()
+			world.queue_free()
+			await process_frame
+			continue
+		if blocked:
+			var sprites: POOLS.Pool = fx.pools["spr"]
+			var glints := 0
+			var contrast := false
+			for j in range(0, sprites.pending.size(), POOLS.STRIDE * sprites.vpp):
+				if int(sprites.pending[j + 18]) == 18:
+					var from := Vector3(sprites.pending[j + 4], sprites.pending[j + 5], sprites.pending[j + 6])
+					if is_equal_approx(sprites.pending[j + 11], 0.11) and absf(sprites.pending[j + 7] - fx.now - r.fires[0] + 0.11) < 0.001 \
+							and from.is_equal_approx(r.muzzles[0].p):
+						glints += 1
+				if int(sprites.pending[j + 18]) == 13:
+					contrast = Vector3(sprites.pending[j + 12], sprites.pending[j + 13], sprites.pending[j + 14]).is_equal_approx(Vector3(sh.r, sh.g, sh.b))
+			var mat: ShaderMaterial = target._shield_mat
+			var rim: Vector3 = mat.get_shader_parameter("col")
+			_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
+			_check(contrast and rim.x > rim.z and mat.get_shader_parameter("contact_col").is_equal_approx(Vector3(sh.r, sh.g, sh.b) * 2.2),
+				"Hullbreaker shield keeps its red field with a near-white contact and crackle")
+			_check(SH.shield_contact_color("hegemony", FLOOK.shield("hegemony")) == Color.WHITE,
+				"Directorate shield contact is crisp white")
+			var violet := SH.shield_contact_color("deathless", FLOOK.shield("deathless"))
+			_check(violet.b > violet.r and violet.r > violet.g, "Eclipse contact is violet-white, never amber or blue-white")
+		await _advance(fx, float(r.impacts[0]) + 0.24)
+		var log: Array = fx.dstate["hit_log"]
+		var vents := log.filter(func(e): return e.what == "vent")
+		var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+		if blocked:
+			_check(log.any(func(e): return e.what == "ripple") and target._marks.is_empty() and vents.is_empty() and body == null,
+				"shield block leaves a ripple and no wound, fire body or vent")
+		elif bool(hit.get("glance", false)):
+			var sparks := log.filter(func(e): return e.what == "spark")
+			_check(not sparks.is_empty() and sparks.all(func(e): return e.fam == "glance" and e.v.normalized().dot(e.n) > 0.0 and e.v.normalized().dot(e.n) < 0.4),
+				"zero hull damage with half plate mitigation throws a narrow outward skimming fan")
+			_check(target._marks.is_empty() and body == null and vents.is_empty() and not log.any(func(e): return e.what in ["heat", "gas", "ember", "debris"])
+				and not target._show_rcs and target._dip_peak == 0.0, "glance leaves no burn, soot, shudder correction or permanent wound")
+			if hit.shield > 0:
+				_check(r.hit_pts[0].is_finite() and target._hitw[target._hit_i].x > 0.0,
+					"partial shield contact keeps its ripple before the glance, even with zero hull HP loss")
+		elif bool(hit.get("killed", false)):
+			_check(body != null and not log.any(func(e): return e.fam == "glance") and vents.is_empty(),
+				"a killing hit takes the hull or crit look even when the payload reports zero hull damage")
+		else:
+			var pool: POOLS.Pool = fx.dstate.get("heat_pools", {}).get("T")
+			var mat := body.material_override as ShaderMaterial if body != null else null
+			_check(vents.size() == 1 and vents[0].life < WEAP.FLAME_CAP and pool != null and pool.mi.get_parent() == target._dmg_root,
+				"penetration gives one short, outward, hull-local afterbeat")
+			_check((LAYERS.on("core") and body != null) or (mat != null and mat.shader.code.contains("smoothstep(0.12, 0.55, thick.b)") and mat.get_shader_parameter("smoke_tone") != 0.14),   # issue 2419: the core layer draws its own body
+				"penetrating fire body rejects dark atlas lobes instead of painting an opaque soot cap")
+			_check(not target._marks.is_empty() and not log.any(func(e): return e.fam == "glance"),
+				"damaging heavy macro at %.1f percent mitigation stays a hull hit" % (float(hit.armorFraction) * 100.0))
+			if not target._marks.is_empty():
+				if hit.hull > 2: big_r = target._marks[0].R
+				else: small_r = target._marks[0].R
+		fx.release()
+		world.queue_free()
+		await process_frame
+	_check(small_r > 0.0 and big_r > small_r * 1.4, "the same macro on the same hull makes a larger wound when more damage lands")
+
+
+func _status_afterbeats() -> void:
+	for row in [["plasma", "voidsworn", Color(0.35, 0.65, 1.0)], ["ion", "corsair", Color(0.45, 0.65, 1.0)],
+			["prism", "voidsworn", Color(0.8, 0.9, 1.0)], ["prism", "ithar", Color(0.8, 0.9, 1.0)],
+			["spine", "voidsworn", Color(0.09, 0.08, 0.06)], ["spine", "chorus", Color(0.09, 0.105, 0.04)],
+			["tendril", "chorus", Color(0.09, 0.105, 0.04)],
+			["tendril", "ithar", Color(0.09, 0.08, 0.06)]]:
+		var wf := _world(false)
+		var world: Node3D = wf[0]
+		var fx: FX = wf[1]
+		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, row[1])
+		var target = fx.ship("T")
+		fx.dstate["hit_logging"] = true
+		fx.spr_kinds = {}
+		var hit := {"shield": 0, "hull": 9, "armorFraction": 0.6}
+		var tg := WEAP._target(fx, target, target.to_world(target.hull.c), Vector3.BACK * 50.0, true, hit, 1, 1.0)
+		if row[0] == "tendril":
+			tg["mark_look"] = "thorn"
+		WEAP._impact(fx, row[0], 3, target, tg, fx.now, Color.ORANGE, Vector3.FORWARD, hit, 1.0, 0.4)
+		await _advance(fx, 0.24)
+		var log: Array = fx.dstate["hit_log"]
+		var vents := log.filter(func(e): return e.what == "vent")
+		_check(vents.size() == 1 and vents[0].tint.is_equal_approx(row[2]), "%s afterbeat keeps its damage colour on %s" % [row[0], row[1]])
+		if row[1] in ["ithar", "chorus"]:
+			_check(not fx.dstate.get("heat_pools", {}).has("T") and not log.any(func(e): return e.what == "gas")
+				and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
+				"%s afterbeat uses light only, without a gas cone or soot" % row[1])
+		fx.release()
+		world.queue_free()
+		await process_frame
 
 
 # Run each contact recipe on the same box with four different hull materials.
@@ -216,7 +364,9 @@ func _substance_hits() -> void:
 				_check(lamp.is_equal_approx(glow) and not kinds.has(27) and not kinds.has(19) and _eclipse_ejecta(fx, glow),
 					label + ": impact sparks and embers take the Eclipse damage glow with no soot")
 			else:
-				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and kinds.has(19))),
+				# issue 2419: with the sparks layer on, its embers are drawn in its own pool (fx.pools["lsp"]), not as kind 19
+				var embers := kinds.has(19) or (LAYERS.on("sparks") and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
+				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and embers)),
 					label + ": metal keeps its plates, soot and embers")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
@@ -254,10 +404,19 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 	var streaks: POOLS.Pool = fx.pools["stk"]
 	var sprites: POOLS.Pool = fx.pools["spr"]
 	var expected := Vector3(glow.r, glow.g, glow.b)
-	if streaks.emitted == 0:
+	var pools := [streaks, sprites]
+	var thrown: int = streaks.emitted
+	if LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer throws into its own pool
+		pools.append(fx.pools["lsp"])
+		thrown += int(fx.pools["lsp"].emitted)
+	if thrown == 0:
 		return false
-	for pool in [streaks, sprites]:
+	for pool in pools:
 		for i in range(0, pool.pending.size(), POOLS.STRIDE * pool.vpp):
+			# Issue 2161 (R372): the warm yellow-white hot fleck (kind 19) never lands on an Eclipse hit; its embers are
+			# the violet-white faction tick embers only.
+			if pool == sprites and int(pool.pending[i + 18]) == fx.HOT_FLECK_SPRITE:
+				return false
 			if pool == sprites and int(pool.pending[i + 18]) != SH.TICK_EMBER:
 				continue
 			var tint := Vector3(pool.pending[i + 12], pool.pending[i + 13], pool.pending[i + 14])
@@ -394,9 +553,10 @@ func _yield_check() -> void:
 	var hit_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.3, 0.0, big, 0.16, true)
 	var hit2_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.5, 0.0, big, 0.16, true)
 	var core_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.62, 0.0, big, 0.16)
-	var core2_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.8, 0.0, big, 0.16)
+	var routine_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.8, 0.0, big, 0.16)
+	var hero_ok: bool = fx.flash_at(Vector3.ZERO, T + 0.8, 0.0, big, 0.16, false, true)
 	_check(not hit_ok and not hit2_ok, "gun hit flashes that would need counting are drawn soft")
-	_check(core_ok and core2_ok, "the second's slots stay free for deaths' core flashes")
+	_check(core_ok and not routine_ok and hero_ok, "only a hero beat can spend the third slot in the second")
 	var small_ok: bool = fx.flash_at(Vector3(40, 0, 0), T + 0.9, 0.0, 40.0, 0.16, true)
 	_check(small_ok, "a gun hit under the limit stays bright")
 	var worst := 0

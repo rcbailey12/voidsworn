@@ -4,13 +4,55 @@
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
+  $bytes = & node.exe -p "require('node:os').freemem()"
+  if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
+  if ([long]$bytes -lt 6GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 6 GB)" }
+  if ($Lane -match '^[G-J]$') {
+    $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
+    if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
+    if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
+  }
+}
+function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
+  # A launch waiting here has no claim or job status yet, so pause_all cannot see it. Check the pause before
+  # every guard read, including the one after each wait, so a pending launch never starts work during a PC pause (Artoo, PR 2402).
+  $logged = $false
+  while ($true) {
+    if (Cleanup-Paused $PcRoot) { throw 'the PC pause is active; no job claimed and no agent started' }
+    $reason = Get-CodexStartHold $Lane $PcRoot
+    if (-not $reason) { return }
+    if (-not $logged) {
+      Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
+      $logged = $true
+    }
+    Start-Sleep -Seconds 60
+  }
+}
+function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
+  if ($Lane -notmatch '^[G-J]$') { return }
+  $live = Join-Path $PcRoot 'tools_live'
+  if (-not (Test-Path -LiteralPath $live)) { return }
+  $pointer = Join-Path $live 'current.txt'
+  $version = if (Test-Path -LiteralPath $pointer -PathType Leaf) { [IO.File]::ReadAllText($pointer).Trim() }
+  if ($version -match '^[0-9a-f]{12}$') {
+    $helper = Join-Path $live "$version/pc/gpu_slots.js"
+    if (Test-Path -LiteralPath $helper -PathType Leaf) {
+      $flag = & node.exe -p "require(process.argv[1]).codeOnlyLane(process.argv[2], '')" $helper $Lane
+      if ($LASTEXITCODE -eq 0 -and $flag -ceq $Lane) { return }
+    }
+  }
+  throw "tools_live does not refuse GPU work for lane $Lane. Refresh tools_live from main before starting this lane."
+}
 $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
   try {
-    $repo = [IO.Path]::GetFullPath($repo)
+    $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
+    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
     # lane_tools_refresh.ps1 opens the same file, also without sharing.
     # Child processes inherit this handle, so the lock outlives this PowerShell while the batch still runs (Artoo, PR 1250).
@@ -19,9 +61,17 @@ if ($mode -eq 'run') {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $env:COMSPEC
     $start.Arguments = '/d /s /c ""' + $runner + '" ' + $n + ' locked"'
+    $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
-    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
+      $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+      Wait-CodexLaneStart $lane $pcRoot
+      Assert-CodexGpuRefusal $lane $pcRoot
+    }
     exit (Invoke-LockedRunner $start $n)
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
@@ -111,13 +161,13 @@ Rules:
 - Run the check the job's "Done when" line names. The standing checks run with: node contrib/opus/tools/run_all_checks.js
   Godot, if a check needs it: $godot (use --headless).
 - No em dashes in anything you write. Plain words.
-- Do not commit and do not push: the runner does that after you finish.
+- Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.
-- The runner handles Base and resume merges before you start. Do not run git merge; report a missing base in your report.
+- The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lanes C to F are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Lanes C to J are code only. Never launch GPU executables directly.
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
 - Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
   runner can copy them into docs/shots/issue-$n-codex and rewrite the links before publishing.
@@ -155,7 +205,8 @@ $body
     if (Test-Path -LiteralPath $p) { $partial = [IO.File]::ReadAllText($p).Trim(); if ($partial) { break } }
   }
   $checks = if ($partial) { 'SKIP: runner checks (partial run)' } else { Public-RunnerText 'checks' '' '' $out }
-  if ($partial) { $branch += '-partial'; $last = 'Stop reason: ' + (Public-RunnerText 'partial' $partial) }
+  if ($partial -eq 'usage limit') { $branch += '-partial'; $last = 'partial: usage limit (unfinished checkpoint)' }
+  elseif ($partial) { $branch += '-partial'; $last = 'Stop reason: ' + (Public-RunnerText 'partial' $partial) }
   $msg = "Codex (issue #$n): $title`n`n$last`n`nRunner checks:`n$checks`n`nRefs #$n`n"
   $msg = Rewrite-ReportPaths $msg $repo $branch (Profile-Root)
   [IO.File]::WriteAllText((Join-Path $out 'commit.txt'), $msg, $utf8)

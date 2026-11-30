@@ -3,8 +3,8 @@
 # Now the import results come from main's cache and Godot only re-imports what changed: it keeps a checksum of every
 # source file in .godot/imported, so a cache from an older main is still correct, just slower. Branches only read the
 # cache; cache_warm.yml saves it on main (same pattern as setup-godot). Needs GODOT (setup-godot) and a checkout of godot/.
-# Left out of the import to keep it short (none is preloaded; the scripts load them at run time and carry on without
-# them): music, audio, the painted portraits and fx/test results.
+# Audio, music and painted portraits are used at runtime, so import them here too. Keep only FX test outputs and the
+# unused portrait source folders out of the import.
 # The step fails on a real import error (a non-zero exit, its 300 s limit, or an ERROR line), and prints those lines.
 # The checks after it still run (they test with !cancelled()), so one red run still shows every failure.
 name: Import the game's assets (headless)
@@ -24,14 +24,14 @@ runs:
           godot/.godot/uid_cache.bin
           godot/.godot/editor/filesystem_cache10
           godot/**/*.import
-        key: godot-import-4.7.2-${{ hashFiles('.github/actions/godot-import/action.yml', 'godot/project.godot', 'godot/**/*.import', 'godot/**/*.png', 'godot/**/*.jpg', 'godot/**/*.webp', 'godot/**/*.svg', 'godot/**/*.ttf', 'godot/**/*.otf', 'godot/**/*.glb', '!godot/music/**', '!godot/audio/**', '!godot/fx/test/**', '!godot/portraits/nemesis/**', '!godot/portraits/alts/**', '!godot/portraits/sheets/**', '!godot/portraits/painted/**') }}
+        key: godot-import-4.7.2-${{ hashFiles('.github/actions/godot-import/action.yml', 'godot/project.godot', 'godot/**/*.import', 'godot/**/*.png', 'godot/**/*.jpg', 'godot/**/*.webp', 'godot/**/*.svg', 'godot/**/*.ttf', 'godot/**/*.otf', 'godot/**/*.glb', 'godot/**/*.wav', 'godot/**/*.ogg', 'godot/**/*.mp3', '!godot/fx/test/**', '!godot/portraits/nemesis/**', '!godot/portraits/alts/**', '!godot/portraits/sheets/**') }}
         restore-keys: godot-import-4.7.2-
     - name: Import what changed (headless)
       shell: bash
       run: |
         # 33 .import files are tracked: the branch's own copies win over the cache's.
         git ls-files -z -- 'godot/*.import' | xargs -0 -r git checkout --
-        skip="godot/music godot/audio godot/fx/test godot/portraits/nemesis godot/portraits/alts godot/portraits/sheets godot/portraits/painted"
+        skip="godot/fx/test godot/portraits/nemesis godot/portraits/alts godot/portraits/sheets"
         for d in $skip; do touch "$d/.gdignore"; done
         start=$(date +%s); code=0
         timeout -k 10 300 "$GODOT" --headless --path godot --import > "$RUNNER_TEMP/import.log" 2>&1 || code=$?

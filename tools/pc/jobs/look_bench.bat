@@ -5,7 +5,7 @@ rem   look_bench.bat AFTER            bench AFTER (a commit, branch or origin/br
 rem   look_bench.bat AFTER BEFORE     bench both and compare them side by side (BEFORE "none": AFTER's sheets only)
 rem   add "go" as a third word to wait for Downloads\voidsworn_test\look_bench\go.txt first (the Board's GPU window file)
 rem Each commit is benched once (runs\<commit>\, reused next time). Sheets land in sheets\<before>_vs_<after>\ and the
-rem folder opens when it is done. Nothing on the PC is deleted. The watchdog takes a shared GPU
+rem folder opens when it is done. Finished results at the default home are relayed for the janitor. The watchdog takes a shared GPU
 rem claim for each capture run and obeys gpu_go.txt. Frame-time measurements take solo.
 rem Settings a job may set first (all optional):
 rem   LB_HOME      the bench folder (default Downloads\voidsworn_test\look_bench)
@@ -13,6 +13,7 @@ rem   LB_TOOL_REF  where the bench script itself comes from (default origin/main
 rem                every commit, so commits made before the bench existed can be benched too
 rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/look_moments_acid_thorn.json (issue 1877)
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
+rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
 rem   LB_SHIPS     a godot folder that has the PC-built hulls (gen, assets\ships, .godot) to copy from (copy only)
 rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
 rem   LB_RUN_NAME  the run folder name for AFTER instead of its commit (use with LB_PRE_RUN)
@@ -45,7 +46,13 @@ set "ST=%LB_HOME%\status.txt"
 echo look bench start %date% %time% after=%AFTER% before=%BEFORE% > "%ST%"
 if not defined PC_GPU_ISSUE set "PC_GPU_ISSUE=look_bench"
 set "JW=%~dp0..\job_wrap.bat"
+set "JW_CAPTURE_FIRST=1"
+if "%LB_VIDEO%"=="1" goto init_video
 call "%JW%" init "%LB_HOME%" "%PC_GPU_ISSUE%" "godot pil"
+goto init_done
+:init_video
+call "%JW%" init "%LB_HOME%" "%PC_GPU_ISSUE%" "godot pil ffmpeg"
+:init_done
 if errorlevel 1 exit /b %ERRORLEVEL%
 set "G=%JW_GODOT%"
 powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $id=[guid]::NewGuid().ToString('N'); $dir=Join-Path $env:TEMP ('voidsworn-run-' + $id); $null=[IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir '.voidsworn-run-owner'),$id); $dir" > "%LB_HOME%\scratch_path.txt" 2>> "%ST%"
@@ -76,7 +83,11 @@ if exist "%~dp0..\scratch_done.ps1" powershell -NoProfile -ExecutionPolicy Bypas
 exit /b %RUN_EL%
 
 :run_tools
+rem Keep the result folders out of the janitor while the bench is using or relaying them.
+call :run_locked 8>"%LB_HOME%\.voidsworn-run-active"
+exit /b %ERRORLEVEL%
 
+:run_locked
 if /i not "%GOWAIT%"=="go" goto gook
 echo waiting for %VT%\look_bench\go.txt >> "%ST%"
 :gowait
@@ -107,6 +118,13 @@ for /f "usebackq tokens=1,2" %%A in ("%TEMP%\look_bench_pins.txt") do (
 
 set "RUN_A="
 set "RUN_B="
+rem Check both pins before either one can start Godot import or take a GPU slot.
+call :bench "%AFTER_PIN%" "%LB_RUN_NAME%" "%LB_PRE_RUN%" check
+if errorlevel 1 goto finish
+if /i not "%BEFORE_PIN%"=="none" (
+  call :bench "%BEFORE_PIN%" "" "" check
+  if errorlevel 1 goto finish
+)
 call :bench "%AFTER_PIN%" "%LB_RUN_NAME%" "%LB_PRE_RUN%"
 if errorlevel 1 goto finish
 set "RUN_A=%RUNDIR%"
@@ -133,6 +151,12 @@ if not exist "%S%" mkdir "%S%"
 set "JW_STEP=sheets" & call "%JW%" run 1800 "%PY%" "%TOOL%\tools\pc\jobs\look_bench_sheets.py" %SARGS% > "%S%\sheets_log.txt" 2>&1
 if errorlevel 1 goto finish
 echo sheets exit %ERRORLEVEL% %date% %time% %S% >> "%ST%"
+> "%S%\DONE.txt" echo PASS
+if /i "%LB_HOME%"=="%VT%\look_bench" (
+  call :relay look-bench-runs "%RUN_A%"
+  if defined RUN_B if /i not "%RUN_B%"=="%RUN_A%" call :relay look-bench-runs "%RUN_B%"
+  call :relay look-bench-sheets "%S%"
+)
 if exist "%S%\summary.txt" type "%S%\summary.txt"
 if not "%LB_QUIET%"=="1" start "" explorer "%S%"
 
@@ -141,6 +165,11 @@ echo look bench done %date% %time% >> "%ST%"
 rem done PASS or done FAILED: <steps>, then all done, in status.txt and done.txt; the exit code follows.
 call "%JW%" end
 exit /b %ERRORLEVEL%
+
+:relay
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results >> "%ST%" 2>&1
+if errorlevel 1 echo relay failed, kept locally: %~2 >> "%ST%"
+exit /b 0
 
 rem ---------------------------------------------------------------- one bench run: :bench REF [RUNNAME] [PRE_RUN]
 :bench
@@ -177,6 +206,20 @@ if exist "%RUNDIR%\DONE.txt" (
   exit /b 0
 )
 if not exist "%RUNDIR%" mkdir "%RUNDIR%"
+if /i "%~4"=="check" (
+  set "LB_PROBE=%TOOL%\godot\bench\capture_hulls.gd"
+  if not exist "!LB_PROBE!" set "LB_PROBE=%~dp0..\..\..\godot\bench\capture_hulls.gd"
+  if not exist "!LB_PROBE!" set "LB_PROBE=%VT%\build\godot\bench\capture_hulls.gd"
+  rem Use the same moments files the real run will copy over from the tool pin.
+  if not exist "%R%\godot\bench" mkdir "%R%\godot\bench"
+  copy /y "%TOOL%\godot\bench\look_moments*.json" "%R%\godot\bench\" > nul
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\capture_preflight.ps1" -Gpu -Godot "%G%" -Project "%R%\godot" -Shared "%LB_SHIPS%" -Probe "!LB_PROBE!"
+  if errorlevel 1 (
+    call "%JW%" fail "hull preflight %SHA%"
+    exit /b 2
+  )
+  exit /b 0
+)
 git -C "%R%" log -1 --format=%%H > "%RUNDIR%\commit.txt"
 rem the PC-built hulls and the import cache a fresh clone lacks (copy only, never over newer files)
 if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%R%\godot\gen" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_gen.txt" 2>&1
@@ -186,6 +229,7 @@ rem the bench itself comes from the tool checkout, so any commit can be benched
 if not exist "%R%\godot\bench" mkdir "%R%\godot\bench"
 copy /y "%TOOL%\godot\bench\look_bench.gd" "%R%\godot\bench\look_bench.gd" > nul
 copy /y "%TOOL%\godot\bench\look_bench.tscn" "%R%\godot\bench\look_bench.tscn" > nul
+if exist "%TOOL%\godot\bench\capture_hulls.gd" copy /y "%TOOL%\godot\bench\capture_hulls.gd" "%R%\godot\bench\capture_hulls.gd" > nul
 copy /y "%TOOL%\godot\bench\look_moments*.json" "%R%\godot\bench\" > nul
 rem The current capture tool stamps the game checkout's revision, including older baselines.
 if not exist "%R%\godot\tools" mkdir "%R%\godot\tools"

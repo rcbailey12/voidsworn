@@ -32,8 +32,11 @@ var _c_order: Array = []; var _c_i := 0; var _c_g := 0; var _c_done: Array = [] 
 # Hard stop (on by default in debug builds and for bot runs: set hard_stop = true): a rules script error or a NOT PORTED rule
 # (rules.gd np() or an unported maths branch in jsm.gd) during any call halts the battle: phase becomes "halted", view().halt says
 # why, an event {t: "halt", why} is emitted, and every command and step() does nothing until the next new_battle. With hard_stop
-# off (release builds) the error is still logged and counted, and play goes on.
-var hard_stop: bool = OS.is_debug_build()
+# off the error is still logged and counted, and play goes on.
+# Issue 2161 follow-up: on in release builds too. Playing on after a rules error ran the battle on half-changed state with
+# nothing on screen; halting shows the player the battle scene's "Battle stopped" menu and its safe exit instead.
+var hard_stop := true
+var load_error := ""          # why load_rules failed ("" when the tables loaded); every new battle halts on it
 var halted := ""              # why the battle was halted ("" while it runs)
 var version := 0              # bumped after every call that can change the battle; caches below are per version
 var _depth := 0
@@ -110,7 +113,7 @@ func _halt(why: String) -> void:
 func load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
-	var r = _i_load_rules(tables_path); _leave(true); return r
+	var r = _i_load_rules(tables_path); load_error = r; _leave(true); return r
 func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
 	R = RulesScript.new()
 	return R.load_tables(tables_path)
@@ -119,6 +122,7 @@ func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> Stri
 func new_battle_scenario(sc, seed_override: int = -1) -> void:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
+	if load_error != "": _halt("rules tables are broken: " + load_error); _leave(true); return
 	_i_new_battle_scenario(sc, seed_override); _leave(true)
 func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	var S = sc
@@ -205,6 +209,7 @@ func set_ai_level(level: String) -> void:
 func new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
+	if load_error != "": _halt("rules tables are broken: " + load_error); _leave(true); return
 	_i_new_battle(run, cfg); _leave(true)
 func _i_new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	cfg = _clean_cfg(cfg)
@@ -307,6 +312,8 @@ func _i_view() -> Dictionary:
 			ws.append({"i": i, "id": w["id"], "name": w.get("n"), "kind": w["k"], "arc": w["arc"], "range": w["r"], "ready": R.weaponReady(w), "cd": w.get("cdLeft"), "off": w.get("off")})   # get(): B-20 refits lack them
 		us.append({"id": u["id"], "side": u["side"], "tpl": u["tpl"], "name": u["name"], "cls": u.get("cls"), "fac": u["fac"], "size": u["size"], "squadron": R.jt(u.get("isSq")),
 			"captain": u["ship"]["cap"].duplicate(true) if u.get("ship") is Dictionary else null,
+			"wing_parent": str(u["parent"]) if u.get("parent") != null else "",
+			"wing_target": str(u["wingOrder"]["id"]) if u.get("wingOrder") is Dictionary else "",
 			"q": int(u["q"]), "r": int(u["r"]), "facing": int(u["facing"]), "hp": u["hp"], "maxHp": u["maxHp"], "sh": u["sh"].duplicate(), "shMax": u["shMax"], "shp": u.get("shp"),
 			"route": u["route"].duplicate() if u.get("route") is Array else [0, 0, 0, 0], "cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: R246 shield routing for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
@@ -393,8 +400,8 @@ func move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var r = _i_move(id, state, opts); _leave(true); return r
 # issue 1560: a move is applied only if its end (hex and facing) is still reachable now at no more than its cost, so a stale
 # state (worked out before a turn, or before another ship moved) can never end on a taken hex or spend the wrong movement.
-# It returns the state to commit: today's state for the same path when the search still holds it, else today's cheapest legal
-# path to the same end (Artoo on PR 1564: a stale path to a still-reachable end must not be walked), or null.
+# Use the same canonical routes as reach(id), including the R466 tie-break. Keep an exact live preview when it still matches,
+# otherwise commit today's cheapest route to the same hex and facing, never the stale submitted steps (Artoo, PR 1564).
 func _same_path(a, b) -> bool:
 	if not (a is Array) or not (b is Array) or a.size() != b.size(): return false
 	for i in a.size():
@@ -404,11 +411,12 @@ func _same_path(a, b) -> bool:
 func _reachable(u, state: Dictionary):
 	if state.get("q") == null or state.get("r") == null or state.get("f") == null or state.get("cost") == null: return null
 	var best = null
-	for s in R.computeReach(u, true).states:
+	var reach: Dictionary = R.computeReach(u, true, true)
+	for s in reach.states:
 		if int(s.q) != int(state.q) or int(s.r) != int(state.r) or int(s.f) != int(state.f) or float(s.cost) > float(state.cost) + 1e-9: continue
-		if _same_path(s.get("path"), state.get("path")): return s # today's cost, turns and dive flags, not the cached ones (Artoo, PR 1566)
+		if state.get("path") is Array and _same_path(R.resolveReachRoute(reach, s).path, state.path): return s # today's cost, turns and dive flags, not the cached ones (Artoo, PR 1566)
 		if best == null or float(s.cost) < float(best.cost): best = s
-	return best
+	return R.resolveReachRoute(reach, best) if best != null else null
 func _i_move(id: String, state: Dictionary, opts: Dictionary = {}) -> bool:
 	var u = unit(id)
 	if not _guard(u): return false
@@ -445,18 +453,17 @@ func _i_attack_plan(id: String, target_id: String, weapons = null) -> Variant:
 	if idx.size() == 0: return null
 	var best = null
 	R.eval_begin()
-	for st in R.computeReach(s).states:
+	var reach: Dictionary = R.computeReach(s, true, true)
+	for st in reach.states:
 		if st.q == s["q"] and st.r == s["r"]: continue
 		var v = R.stateView(s, st); var n = 0
 		for i in idx:
 			if R.inReach(v, s["weapons"][i], t): n += 1
 		if n == 0: continue
-		var hx = 0
-		for p in st.get("path", []):
-			if not R.jt(p.get("rot")): hx += 1
-		var sc = n * 100 - st.cost * 3 - R.z0(st.get("t")) + (4 if hx >= 2 else 0)
+		var sc = n * 100 - st.cost * 3 - R.z0(st.get("t")) + (4 if st.move_hexes >= 2 else 0)
 		if best == null or sc > best.sc: best = {"state": st, "guns": n, "sc": sc, "of": idx.size()}
 	R.eval_end()
+	if best != null: R.resolveReachRoute(reach, best.state)
 	return best
 func attack_move(id: String, target_id: String, weapons = null) -> bool:
 	_enter()
@@ -753,7 +760,7 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 		if ws.size() == 0: continue
 		var seen := {}; var states = []
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
-		if not R.jt(e.get("isSq")): all += R.computeReach(e).states
+		if not R.jt(e.get("isSq")): all += R.computeReach(e, true).states
 		for st in all:
 			var k = str(int(st.q)) + "," + str(int(st.r)) + "," + str(int(st.f))
 			if seen.has(k): continue
@@ -927,7 +934,8 @@ func _ai_activate(u) -> void:
 	if gone.call(): return
 	var foes = R.alive("enemy")
 	if foes.size() == 0: return
-	var states = R.computeReach(u).states; var best: Variant = null; var bs = -1e9
+	var reach: Dictionary = R.computeReach(u, true, true)
+	var states = reach.states; var best: Variant = null; var bs = -1e9
 	R.eval_begin()
 	for s in states:
 		var v = R.stateView(u, s); var off2 = R.evalOffense(v, R.readyList(u), foes); var th = R.evalThreat(v, foes)
@@ -935,7 +943,7 @@ func _ai_activate(u) -> void:
 		if sc > bs:
 			bs = sc; best = s
 	R.eval_end()
-	if best != null and best.path.size() > 0: move(u["id"], best)
+	if best != null and (best.move_hexes > 0 or best.t > 0): move(u["id"], R.resolveReachRoute(reach, best))
 	if gone.call(): return
 	if late and cfA.get("cmdRound") == R.B["round"] and R.canCommand("player") and not R.jt(R.B.get("busy")) and R.z0(u.get("hexMoved")) > 0:
 		command()
@@ -1202,6 +1210,8 @@ static func snapshot_fingerprint() -> String:
 # restored battle is at the start of its round, the player to act; the scene gets a round and a side event, as at any round start.
 func restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	_enter(); halted = ""
+	if load_error != "":
+		_halt("rules tables are broken: " + load_error); _leave(true); return "rules tables are broken: " + load_error
 	var e := _i_restore_round(bytes, size, fp)
 	_leave(true)
 	return e

@@ -18,7 +18,7 @@ const write = (file, text) => {
 };
 write(runner, fs.readFileSync(path.join(__dirname, 'run_all_checks.js')));
 write(path.join(path.dirname(runner), 'checks_baseline.json'), JSON.stringify({
-  knownFindingsFailures: [], checksCeiling: 0, namingHardHits: 0, driftDifferedCeiling: 1,
+  knownFindingsFailures: ['DEMO-1'], checksCeiling: 0, namingHardHits: 0,
 }));
 const failName = 'a_fixture_fail_tests';
 const failFile = path.join(path.dirname(runner), failName + '.js');
@@ -38,24 +38,28 @@ if (process.env.CHECKS962_VERIFY_LIVE === '1') {
 }
 console.log('PASS: next fixture saw the live failure');
 `);
-// Supply tiny successful rows for the CLI's explicitly registered checks too.
+// Supply tiny successful rows and a known finding for the CLI's explicitly registered checks too.
 // Discovery comes from the copied runner, so no real suite or Windows matrix runs here.
 for (const c of require(runner).buildChecks()) {
   const file = path.join(root, c.file);
   if (fs.existsSync(file)) continue;
+  if (c.kind === 'findings') {
+    write(file, "console.log('FAIL DEMO-1 planted finding\\n1 tests, 0 pass, 1 fail');\n");
+    continue;
+  }
   write(file, 'console.log(' + JSON.stringify([
     'SUMMARY: 0 FAIL, 0 CHECK', 'naming_lint_game: 0 hard, 0 word',
-    '0 tests, 0 pass, 0 fail', 'DRIFT SUMMARY: constants 1 differed', 'PASS: fixture row',
+    'PASS: fixture row',
   ].join('\n')) + ');\n');
 }
 let runs = 0;
-function run(args, verifyLive = false) {
+function run(args, verifyLive = false, ci = false) {
   const logFile = path.join(root, 'run-' + (++runs) + '.txt');
   const fd = fs.openSync(logFile, 'w');
   let result;
   try {
     result = spawnSync(process.execPath, [runner, ...args], {
-      cwd: root, env: { ...process.env, CHECKS962_LOG: logFile, CHECKS962_VERIFY_LIVE: verifyLive ? '1' : '0' },
+      cwd: root, env: { ...process.env, CI: ci ? 'true' : '', CHECKS962_LOG: logFile, CHECKS962_VERIFY_LIVE: verifyLive ? '1' : '0' },
       stdio: ['ignore', fd, fd], windowsHide: true, timeout: launchTimeout,
     });
   } finally { fs.closeSync(fd); }
@@ -90,8 +94,10 @@ assert.equal(fast.status, 0, fast.output);
 const fastReport = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
 for (const row of fastReport) assert(fast.output.includes(row.result + ': ' + row.check + ' (' + row.seconds.toFixed(2) + ' s) | ' + row.detail));
 assert(fastReport.some(r => r.check === failName && r.result === 'SKIP' && r.detail === 'SKIP: fast'));
-assert(fastReport.some(r => r.check === 'nem_assign_enum' && r.result === 'PASS'));
+assert(fastReport.some(r => r.check === 'tree_handoff_test' && r.result === 'PASS'));
+assert(!fastReport.some(r => r.check === 'nem_assign_enum'));
 assert.equal(run(['--only', 'missing_fixture']).status, 1);
+assert(require(runner).buildChecks().some(c => c.file === '.claude/hooks/guard.test.cjs'));
 
 // Exercise the successful CLI exit with a real KNOWN row. On Windows feed that exit through the Codex check
 // step too, with a stand-in watchdog and parity command so this fixture never starts the real suite or Godot.
@@ -120,7 +126,32 @@ if (process.platform === 'win32') {
 const accepted = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
 assert(accepted.every(row => ['PASS', 'KNOWN'].includes(row.result)));
 assert(accepted.some(row => row.result === 'PASS'));
-assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('within the baseline')));
+assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('DEMO-1')));
+
+const optional = require(runner).buildChecks().find(c => c.kind === 'optional');
+write(path.join(root, optional.file), "console.error('Cannot find module: planted dependency'); process.exitCode = 1;\n");
+const localMissing = run(['--only', optional.name]);
+assert.equal(localMissing.status, 0, localMissing.output);
+assert.match(localMissing.output, /SKIP: fixture_check/);
+const ciMissing = run(['--only', optional.name], false, true);
+assert.equal(ciMissing.status, 1, ciMissing.output);
+assert.match(ciMissing.output, /FAIL: check could not run in CI: SKIP: Cannot find module/);
+
+write(failFile, "console.log('PASS: static fixture'); console.log('SKIP fixture: no pwsh');\n");
+const localSkip = run(['--only', failName]);
+assert.equal(localSkip.status, 0, localSkip.output);
+assert.match(localSkip.output, new RegExp('SKIP: ' + failName));
+const ciSkip = run(['--only', failName], false, true);
+assert.equal(ciSkip.status, 1, ciSkip.output);
+assert.match(ciSkip.output, /FAIL: check could not run in CI: SKIP fixture: no pwsh/);
+const windowsOnly = 'tools/pc/g2_export_selftest.js';
+const windowsMessage = 'SKIP: playtest export fixture needs Windows cmd.exe';
+write(path.join(root, windowsOnly), 'console.log(' + JSON.stringify(windowsMessage) + ');\n');
+const ciWindows = run(['--only', windowsOnly], false, true);
+assert.equal(ciWindows.status, process.platform === 'win32' ? 1 : 0, ciWindows.output);
+const { windowsSkipAllowed } = require(runner);
+assert.equal(windowsSkipAllowed(windowsOnly, windowsMessage, 'linux'), true);
+assert.equal(windowsSkipAllowed(windowsOnly, windowsMessage + '\nSKIP no pwsh', 'linux'), false);
 
 const work = fs.readFileSync(path.join(ROOT, 'tools/pc/work_issue.bat'), 'utf8');
 assert(/call :checks "%O%"/.test(codex));

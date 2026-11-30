@@ -27,6 +27,16 @@ const MAIN_FAR_MAX := 1.5  # hex radii: the farthest a main piece's middle may r
 class Playback extends "res://scenes/battle/battle.gd":
 	pass
 
+class WarmBoard extends "res://render/board.gd":
+	var made: Array[String] = []
+
+	func _make_hulk(code: String) -> Node3D:
+		made.append(code)
+		var mi := MeshInstance3D.new()
+		mi.mesh = BoxMesh.new()
+		mi.set_meta("hulk_faction", "voidsworn")
+		return mi
+
 var failures := 0
 var shot := ""
 
@@ -250,10 +260,90 @@ func _first_step() -> void:
 	await process_frame
 
 
+func _check_warm_hulk() -> void:
+	var board := WarmBoard.new()
+	root.add_child(board)
+	board.VW = {"units": [{"fac": "voidsworn"}]}
+	board.props = Node3D.new()
+	board.add_child(board.props)
+	var cam := Camera3D.new()
+	board.add_child(cam)
+	await board.warm_wreck_hulks(cam, func() -> bool: return true)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2319
+	var code := board.A4P.pick_hulk(rng.randi(), ["voidsworn"], "voidsworn")
+	if not board._warm_hulks.has(code):
+		_check(false, "load cover parked the Sunward fallback")
+		board.free()
+		return
+	var parked: MeshInstance3D = board._warm_hulks[code]
+	var mesh := parked.mesh
+	_check(not parked.is_visible_in_tree(), "the warmed fallback stays hidden until a death uses it")
+	var c := Vector3(13, 0, -7)
+	var warm_count := board.props.get_child_count()
+	rng.seed = 2319
+	board._hulk(c, rng, "voidsworn")
+	_check(board.made.size() == warm_count and parked.is_visible_in_tree() and parked.mesh == mesh
+			and board.props.get_child_count() == warm_count,
+		"the fallback uses the same node and mesh the cover warmed")
+	var after_draws := rng.state
+	rng.seed = 2319
+	board._hulk(c, rng, "voidsworn")
+	var cold := board.props.get_child(warm_count) as Node3D
+	_check(cold != null and parked.transform.is_equal_approx(cold.transform) and rng.state == after_draws,
+		"warming preserves the cold hulk's pose, scale and random sequence")
+	board.free()
+
+
 func _run() -> void:
 	LOOK.set_look("cine", false)
+	_check_shader_globals()
+	_check_wreck_cap()
+	await _check_warm_hulk()
 	await _first_step()
 	for quality in ["low", "max"]:
 		await _play(quality)
 	print("WRECK_HEX failures=%d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _check_shader_globals() -> void:
+	var defaults := {"scene_t": 0.0, "fx_gain": 0.5556, "fx_calm": 0.0, "fx_px": 1.0}
+	for name: String in defaults:
+		var setting: Dictionary = ProjectSettings.get_setting("shader_globals/" + name, {})
+		_check(setting.get("type") == "float" and setting.get("value") == defaults[name],
+			"FX shader global %s is declared before battle load" % name)
+	var source := FileAccess.get_file_as_string("res://fx/fx_shaders.gd")
+	_check(not source.is_empty() and not source.contains("global_shader_parameter_get_list"),
+		"FX shader setup does not call the editor-only shader globals getter")
+
+
+func _check_wreck_cap() -> void:
+	var fx := preload("res://fx/fx.gd").new()
+	var wrecks := []
+	var anchors := {}
+	var blockers: Array[Node3D] = []
+	for i in 25:
+		var id := "blocking_%d" % i
+		var piece := Node3D.new()
+		root.add_child(piece)
+		blockers.append(piece)
+		wrecks.append({"id": id, "nodes": [piece], "lights": []})
+		anchors[id] = {}
+	fx.dstate = {"wrecks": wrecks, "anchors": anchors}
+	DEATH._cap_wrecks(fx)
+	_check(wrecks.size() == 25 and not blockers[0].is_queued_for_deletion(),
+		"the cap keeps all 25 blocking wrecks")
+	for id in ["old_debris", "new_debris"]:
+		wrecks.append({"id": id, "nodes": [], "lights": []})
+	anchors.erase("blocking_6")
+	anchors.erase("blocking_10")
+	anchors.erase("blocking_12")
+	DEATH._cap_wrecks(fx)
+	var ids: Array = wrecks.map(func(w: Dictionary) -> String: return w["id"])
+	_check(ids.size() == 24 and not "blocking_6" in ids and not "blocking_10" in ids
+		and not "blocking_12" in ids and "old_debris" in ids and "new_debris" in ids,
+		"the cap evicts the oldest non-blockers first")
+	for piece in blockers:
+		piece.free()
+	fx.free()

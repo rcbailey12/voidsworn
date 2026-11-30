@@ -5,8 +5,8 @@
 ## The campaign
 
 G3's `res://campaign/campaign.gd` holds the rules of a run and its screens as data. `campaign_host.gd` runs it inside the game:
-- It loads the tables and the save, then sets `battle_mode = "external"` and `battle_setup`.
-- `battle_setup(run, cfg)` builds the real battle through the rules API and returns its `B`.
+- It validates the campaign and battle tables before reading the save or opening a screen. Missing or invalid data returns to the title with a message, including in release builds.
+- `battle_setup(run, cfg)` builds the real battle through the rules API and returns its `B`. A failed setup never publishes a battle page.
 - On `battle_requested`, it plays that battle in the battle scene (`main.play_api(api, opts)`), then calls `campaign.finish_battle("win" | "loss" | "retreat", api.R.B)`.
 - When the campaign shows the title page again, the host hands back to main's title screen.
 
@@ -56,7 +56,7 @@ var result: Dictionary = await main.start_battle(run, cfg, {"bot": true})   # bo
 
 | Field | Meaning |
 |---|---|
-| `result` | `"win"`, `"loss"`, `"retreat"`, `"quit"` (quick battles only: Quit to title), `"softlock"` (bot runs only: nothing happened for 60 s), `"save_quit"` (campaign Save and quit: not a result), or `"closing"` (the game closed before the battle began: not a result, the campaign host settles, counts and saves nothing; issue 1518) |
+| `result` | `"win"`, `"loss"`, `"retreat"`, `"quit"` (quick battle), `"softlock"` (bot stall), `"load_error"` (bot battle could not start), `"save_quit"` (campaign Save and quit), `"recovery_quit"` (player returns to the title after a stop), or `"closing"` (the game closed before starting the fight) |
 | `rounds` | rounds played |
 | `killed`, `lost` | enemy ships destroyed, player ships lost |
 | `errors` | Array of strings: rules functions not ported yet, softlocks |
@@ -65,6 +65,8 @@ var result: Dictionary = await main.start_battle(run, cfg, {"bot": true})   # bo
 | `api` | the battle's rules API object (`godot/rules/battle_api.gd`), still holding the final rules state `api.R.B` |
 
 Use `api` to run the campaign's after-battle rules exactly as campaign_run.js does from `B` (hull damage, ships lost, captures, salvage, XP). Read it straight away: main frees the battle scene right after `start_battle` returns, but `api` stays valid as long as you hold it.
+
+The player watchdog counts real time only while automatic work is pending. Planning, deployment and open choices can wait. After 60 seconds with no progress, the battle explains the stop and offers Return to title. `recovery_quit` does not settle the fight or write the live state. Continue uses the last checkpoint already on disk.
 
 ## Settings
 
@@ -119,7 +121,7 @@ Every battle result (and each bot-run battle line) carries `pace`: the enemy's s
 
 ## Name and type faces
 
-`godot/ui/battle/brand.gd` holds the game's name (`TITLE`), the title-screen line (`TAGLINE`) and the faces for every G2 screen: Michroma for headers (title logo, "Round 1", banners, end card, menus), Oxanium small caps for section heads, Barlow Semi Condensed for body text, the same faces as G3's campaign map (lore round 5: the blackletter is retired). The game is "Embers of the Hollow Sun" (lore round 8, Oct 27); renaming it is a one-line change there; the title fits any length on one line and the window title follows.
+`godot/ui/battle/brand.gd` holds the game's name (`TITLE`), the title-screen line (`TAGLINE`) and the faces for every G2 screen: Michroma for the wordmark, Big Shoulders Display for headings and section heads, Barlow for body text and Azeret Mono for figures, the same faces as G3's campaign map (lore round 5: the blackletter is retired). The game is "Embers of the Hollow Sun" (lore round 8, Oct 27); renaming it is a one-line change there; the title fits any length on one line and the window title follows.
 
 ## Vetoable calls (G2, Oct 27)
 

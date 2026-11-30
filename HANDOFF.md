@@ -1,32 +1,35 @@
-# Voidsworn (Embers of the Hollow Sun): handoff (updated Nov 24, 2026; status lines refreshed for issue 1506)
+# Voidsworn: start page (the only required startup read)
 
-## 0. Status (section 0 checked Nov 24, 2026; read this first)
+## 0. Start here (true at main fa66e921, Nov 30 2026 18:20 UTC; Board swap per R480)
 
-**What to trust.** docs/RULEBOOK.md for rules (0.10: only Ryan's quoted words make a rule; one-day Board choices are notes in
-LOOP.md). contrib/opus/LOOP.md for status: "The seats", "Known traps" and the newest LATEST lines. The newest rulings are the
-FINDINGS rows from R236 on (its last row is always the newest; this file names no range top, so a ruling landing on main never
-makes it stale). The Nov 14 hand-over is in docs/archive/HANDOFF_0_2026-11-14.md; nothing under docs/archive/ is followed.
+**Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
+seats". Rulings: `grep "| R4" contrib/opus/FINDINGS.md`. Nothing under docs/archive/ is followed. Order of all open
+work: contrib/opus/plans/backlog_path.md. **Board:** one Opus thread merges (2.1), swaps at milestones or ~12 h (R480).
+Read review verdicts before any merge. Pushes to claude/ branches start checks by themselves: reuse that run; start one
+by hand only if none appears in 90 s, and record why (Ryan, Nov 30).
 
-**The Board.** One Claude thread in the Claude Code Project, Opus 5.5 at high effort (no Fable advisor visible there, Nov 16).
-Worker threads are started in the same Project: each gets a fresh cloud copy of the repo and the "voidsworn" cloud environment
-(Godot 4.7.2 headless; Ryan selected it Nov 16), works one issue on its own branch and never merges (RULEBOOK 2.2). Opus builds
-every Blender ship and paint stack (R205); not capped while Ryan's plan clears the backlog (Ryan, Nov 19; RULEBOOK 2.6), big new threads proposed to Ryan first. Codex is on the Pro
-plan (R264), local only, six lanes on the PC (R268, R301, issue 2057): main (tools build_b, repo
-board\repo, mirror repo-mirror.git; GPU jobs), lane B (build_c, board_b\repo, repo-mirror-b.git; Godot UI), lane C (build_d,
-board_c\repo, repo-mirror-c.git; code-only), lane D (build_e, board_d\repo; code-only, R301), lanes E and F (build_f and build_g,
-board_e and board_f, repo-mirror-e.git and repo-mirror-f.git; code-only, issue 2057, live Nov 25). No Codex cloud: its model cannot be pinned (R268). DeepSeek takes code, mid-size
-included; Kimi is gone (R257); Muse does design, iteration and outside review only, never sound work; sound and anything important
-goes to Neon (Ryan, Nov 19; Neon's own accounts R363, started by the Board through T3 Code on the PC, R428). GPU work is sized to the job and the
-5080 (R293). Every PC write is read back before it is relied on (LOOP Known traps).
+**1. Playtest exe: LIVE** at main bb6eda9f (Ryan's go 16:32 UTC), without 2357 and 2444; V16_37 included by its
+publish receipt. Smoke try 3 passed (2 runs, 0 errors, 0 softlocks), promoted 17:59 UTC (old build kept as
+build\export-previous-pt1130), title and battle captures pass at 1080p and 4K (shots\g2_pt_bb6eda9_1130). Ryan is told.
+Smoke limits assume a quiet PC (900 s job ceiling, 600 s --run-timeout): fix under 2340. Next exe: 2357 and 2444.
 
-**Artoo.** Ryan's ChatGPT dot is an independent technical reviewer (R295, RULEBOOK 2.7): it comments by itself on PRs and
-issues (general sweeps on issue 906), on merge issues, bugs and technical problems only, never design or taste, each comment
-marked "Artoo (technical review):" and naming the commit it read. The Board checks each finding against live main and replies.
+**2. Workflow round 2** (Ryan approved 18:13 UTC; plan board/workflow_reviews_1130/workflow_plan.html). Do now:
+- Item 2: build\tools refresh fails "access denied" since Nov 27 (last good install Nov 26 12:55 UTC). Find the lock on
+  a quiet PC, one Codex fix plus test under 2340; then list main-queue jobs since Nov 26 that ran on old tools and
+  re-check proofs that matter; every job logs the tools version it used.
+- Items 3 and 4, one docs PR: CLAUDE.md and AGENTS.md point new threads at this section, then only the rule section
+  the job needs (keep safety lines in AGENTS.md); fold in 2384's five edits; archive LOOP.md's Nov 14 to 26 seat
+  history; LOOP duty 10: no backstop, check-ins only while a PC result is due, spaced out. Big logs and picture batches
+  go through a short-lived helper that returns a summary.
+- Item 8 timing half: stamp each finishing step in the PC runner (with the selector skip, full-check fallback).
+- Trial: item 7 (docs-only main skip, must pass the cancelled-merge replay) and item 5 (medium effort on 10 jobs).
+  Item 6 after item 2. Items 9 and 10 wait a week. Item 11: Ryan sees the relay dry-run list before any delete.
 
-**Running now.** GitHub itself is the record of what is open and who has it (open issues and their labels; check it live
-before dispatch, RULEBOOK 0.10). LOOP's newest LATEST line says what runs on the PC.
+**3. PC queue** (pc_queue_todo.md): ring proof opus2438ring/occl for PR 2444; pair runs opus2419pair/pair2 are
+diagnostic only, the acceptance pair runs on main after 2444 and 2451 merge (layered_effects_plan.md step 1). 2357:
+review 7cfdb97d, Windows quit check with a held sky read (Artoo 7284572813), look bench and RTX 5080 bench, merge; no
+Codex reruns. Quiet GPU: publish H10_23 and D21_23, rerun the V16_37 readback, then write its manifest row. Retry the
+kept_pictures relay; rerun 1412. Codex lane B runs 2302; 2425 waits for 2357 (both edit fx_death.gd).
 
-**Next in the queue.** Everything else queued or running is in LOOP's newest LATEST line and the open issues on GitHub.
-
-**Ryan's open picks.** FL5 The Manifest and CR4 The Honours Board are settled as the fleet and Career directions (R285, R286;
-builds 868, 869). Effects round 3 (815), the 368 storm look (717) and the shield hit (855) are closed.
+**4. Open PRs:** 2451, 2450, 2448, 2447, 2446, 2432, 2444, 2357; 1725 parked. **Disk:** 326 GB free; never Videos.
+**Waits on Ryan:** Wave H round 2 picks, Chorus pilot B sheets; after the playtest 1940, 1941.

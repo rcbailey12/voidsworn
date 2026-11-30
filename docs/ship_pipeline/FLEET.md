@@ -14,7 +14,7 @@ of this is the playable exe (that is a separate snapshot).
 
 | Ship | Class | Hull code | Stage | Approved look in game | Approved concept | Ruling | Build sheet | Job | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| Warden | Frigate | `V14_23` | New-format build on main | Accepted: Ryan, Nov 20 (round 3, PR 1164; brighter ember R360) | [concept_beauty.jpg](../../docs/ship_pipeline/build_sheets/voidsworn_S9/concept_beauty.jpg) | R331 | voidsworn_S9 |  |  |
+| Warden | Frigate | `V14_23` | New-format build on main | Accepted: Ryan, Nov 20 (S9 round 3, PR 1164; brighter ember R360); Nov 29 02:19 UTC Ryan picked rebuild B, Opus S9O (PR 1910), on a Board decision card: in game once the PC build and publish run | [concept_beauty.jpg](../../docs/ship_pipeline/build_sheets/voidsworn_S9/concept_beauty.jpg) | R331 | voidsworn_S9, voidsworn_S9O | #1889 | S9O installed in build\godot Nov 29 2026 (PUB3c, glb 0ceef908, built at c73ca1a7), replacing S9 (kept in build\godot\_replaced). Ryan has not seen it in game yet (CAP4 before and after sheets). |
 | Harrow | Destroyer | `V15_37` | New-format build on main | Accepted: Ryan, Nov 21 03:00 UTC (in-game look sheet of PC run 1414d, decision card; published glb e18f3f0c) | [concept_beauty.jpg](../../docs/ship_pipeline/build_sheets/voidsworn_S11/concept_beauty.jpg) | R369 | voidsworn_S11 |  | Round 2 picked Nov 20 (four small spires at 0.85); the sheet's concept_beauty.jpg is that round 2 picture (PR 1163), the same file the recipe reads. |
 | Vigil | Cruiser | `V16_37` | New-format build on main | Accepted: Ryan, Nov 20 (PR 1166) | [vigil_beauty.webp](../../contrib/muse/design/class_family_sunward_2026_11/vigil_beauty.webp) | R331 | voidsworn_S10 |  |  |
 | Bastion | Battleship | `V17_37` | Old hull, no pick yet |  | none |  |  | #1145 | Never drawn. Concept is issue 1145 run 3. |
@@ -27,7 +27,7 @@ of this is the playable exe (that is a separate snapshot).
 |---|---|---|---|---|---|---|---|---|---|
 | Picket | Frigate | `H7_23` | Build sheet made, old hull in game |  | [picket_sheet.webp](../../contrib/muse/design/class_family_hegemony_2026_11/picket_sheet.webp) | R369 | hegemony_H7 | #1412 | Ryan, Nov 22 16:58 UTC: run 3 dart (PR 1707) picked, 'Agree with picket changes': keep the dart outline, flatten the speedboat keel into a space hull in the build. |
 | Cordon | Destroyer | `H8_23` | Build sheet made, old hull in game |  | [cordon_sheet.webp](../../contrib/muse/design/class_family_hegemony_2026_11/cordon_sheet.webp) | R369 | hegemony_H8 | #1412 | Ryan, Nov 22 16:58 UTC: run 3 anvil (PR 1707) taken; he named only Vanguard and Picket as needing work. |
-| Vanguard | Cruiser | `H9_23` | Old hull, no pick yet |  | none | R369 |  | #1146 | Run 3 catamaran (PR 1707) sent back, Ryan Nov 22 16:58 UTC: 'just wide open and doesn't really make sense as a cruiser class'. Muse redraws; its 1412 build waits. |
+| Vanguard | Cruiser | `H9_23` | Build sheet made, old hull in game |  | [vanguard_sheet_e.png](../../docs/shots/issue-2094-codex/vanguard_sheet_e.png) | issue 2094 | hegemony_H9E | #2094 | Ryan picked H9E Spineguard on Nov 26 19:03 UTC (PR 2124 concepts) with the condition that it fit the other Directorate ships. The GPU build waits on the family comparison. |
 | Dominion | Battleship | `H10_23` | New-format build on main | Accepted: Finish: Ryan, Nov 18 (R319, R320; PRs 1040, 1041, 1043) | [beauty_vs_blockout.jpg](../../docs/ship_pipeline/build_sheets/hegemony_H10/beauty_vs_blockout.jpg) | R256 | hegemony_H10 |  |  |
 | Iron Mandate (flagship) | Super-dreadnought | `H4_11` | New-format build on main | Accepted: Finish: Ryan, Nov 18 (R319, R320; PRs 1040, 1041, 1043) | [IM5.jpg](../../contrib/muse/design/iron_mandate_2026_11/round_2/IM5.jpg) | R256 | hegemony_IM5 |  |  |
 
@@ -65,10 +65,10 @@ of this is the playable exe (that is a separate snapshot).
 
 | Ship | Class | Hull code | Stage | Approved look in game | Approved concept | Ruling | Build sheet | Job | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| Mote | Frigate | `D9_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422). | [deathless_E13_mote.jpg](../../contrib/muse/design/class_family_deathless_2026_11/deathless_E13_mote.jpg) |  | deathless_E13 | #1422 |  |
-| Flare | Destroyer | `D20_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422). | [deathless_E14_flare.jpg](../../contrib/muse/design/class_family_deathless_2026_11/deathless_E14_flare.jpg) |  | deathless_E14 | #1422 |  |
-| Zenith | Cruiser | `D21_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422). | [deathless_E12_beauty.jpg](../../contrib/muse/design/concept_round8c_2026_11/deathless_E12_beauty.jpg) | R206 | deathless_E12 | #1422 |  |
-| The Unsetting (flagship) | Tomb-ark | `D22_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422). | [deathless_E11_beauty.jpg](../../contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg) | R206 | deathless_E11 | #1422 |  |
+| Mote | Frigate | `D9_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422) installed in build\godot Nov 29 2026 (PUB3c, glb 62ffb9fa, built at 1dada238); Ryan has not seen it in game yet (CAP4 before and after sheets). | [deathless_E13_mote.jpg](../../contrib/muse/design/class_family_deathless_2026_11/deathless_E13_mote.jpg) |  | deathless_E13 | #1422 |  |
+| Flare | Destroyer | `D20_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422) installed in build\godot Nov 29 2026 (PUB3c, glb 0fd6d397, built at 9d8d08a4); Ryan has not seen it in game yet (CAP4 before and after sheets). | [deathless_E14_flare.jpg](../../contrib/muse/design/class_family_deathless_2026_11/deathless_E14_flare.jpg) |  | deathless_E14 | #1422 |  |
+| Zenith | Cruiser | `D21_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422) installed in build\godot Nov 29 2026 (PUB3c, glb 7663dc42, built at 9d8d08a4); Ryan has not seen it in game yet (CAP4 before and after sheets). | [deathless_E12_beauty.jpg](../../contrib/muse/design/concept_round8c_2026_11/deathless_E12_beauty.jpg) | R206 | deathless_E12 | #1422 |  |
+| The Unsetting (flagship) | Tomb-ark | `D22_23` | New-format build on main | Pending: All-violet repaint (R372, issue 1422) installed in build\godot Nov 29 2026 (PUB3c, glb 4785822f, built at 9d8d08a4); Ryan has not seen it in game yet (CAP4 before and after sheets). | [deathless_E11_beauty.jpg](../../contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg) | R206 | deathless_E11 | #1422 |  |
 
 ## Strike craft (old shared hulls)
 
@@ -94,5 +94,5 @@ Picked or ruled things that have no hull code of their own in hull_table.gd.
 |---|---|---|---|---|---|
 | Glasswright fighter (Starling Shard) | `ithar|fighter` | [fighter_starling_v2d.webp](../../contrib/muse/design/glasswright_family_2026_11/img/fighter_starling_v2d.webp) | R370 | #1373 | Ryan's Nov 16 pick V2d, confirmed Nov 20 over GF1. |
 | Glasswright bomber (Heliograph Prism) | `ithar|bomber` | [bomber_heliograph_w4b.webp](../../contrib/muse/design/glasswright_family_2026_11/img/bomber_heliograph_w4b.webp) | R370 | #1373 | Ryan's Nov 16 pick W4b, confirmed Nov 20 over GB1. |
-| Eclipse variants: Mote sentinel, Archive guard flare, Turreted zenith | `deathless|variants` | none |  | #1419 | Parts built (issue 812) but not installed; each still draws its base ship. |
+| Eclipse variants: Mote sentinel, Archive guard flare, Turreted zenith | `deathless|variants` | none |  | #1419 | Installed in build\godot Nov 29 2026 with the violet repaint (issue 1422, PUB3c): d_scythe_s glb 39c14c9c, d_jackal_h 3bcca546, d_harvester_t 279496a9. Ryan has not seen them in game yet. |
 | Eclipse battleship (Totality) | `deathless|Battleship` | none | R373 | #1423 | Ryan, Nov 20: yes, after the current ship replacements land. Not in the game data yet, no picture. |

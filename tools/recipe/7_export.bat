@@ -40,12 +40,12 @@ findstr /b /c:"WRITTEN" "%EX%\export_status.txt" > nul
 if errorlevel 1 (echo Stage 7 FAILED: the export was not written. See %JOB%\log_export.txt & goto bad)
 if not "%INSTALL_TO%"=="" goto install
 set "TMO_STEP=recipe 7 validate export"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -u "%RC%\check_export.py" "%R209_SHIP%" "%EX%" %UNB% > "%JOB%\log_export_check.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -u "%RC%\check_export.py" "%R209_SHIP%" "%EX%" %UNB% "src=%JOB%" > "%JOB%\log_export_check.txt" 2>&1
 set CHK=%errorlevel%
 type "%JOB%\log_export_check.txt"
 if not "%CHK%"=="0" (echo CHECK FAILED > "%EX%\export_status.txt" & echo Stage 7 FAILED: %EX% is not a game ship folder. Nothing was installed. & goto bad)
 set "TMO_STEP=recipe 7 prove the export check"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -u "%RC%\check_export_selftest.py" "%R209_SHIP%" "%EX%" %UNB% > "%JOB%\log_export_selftest.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" -u "%RC%\check_export_selftest.py" "%R209_SHIP%" "%EX%" %UNB% "src=%JOB%" > "%JOB%\log_export_selftest.txt" 2>&1
 set SELF=%errorlevel%
 type "%JOB%\log_export_selftest.txt"
 if not "%SELF%"=="0" (echo SELFTEST FAILED > "%EX%\export_status.txt" & echo Stage 7 FAILED: the export check did not refuse a broken export. Nothing was installed. & goto bad)

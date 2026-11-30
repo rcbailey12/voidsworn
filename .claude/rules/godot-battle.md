@@ -45,8 +45,10 @@ neighbouring hulls stays faint until the counter measures lit area. Why: "a simp
 weighty, cinematic or accurate." (R50); "it's just an orange shape with weird smoke, the actual underlying ship looks the same"
 (R39); "Merge, then push harder" (R208). Set: Ryan (R39, R43, R50, R208). Ids: R39, R43, R50a, R208.
 
-6.9 **No flat lines for fire or hits**: weapon fire and hits are baked sims (flipbooks), sparks are small glowing points with
-curved, slowing trails. Why: "It looks so simple and like Microsoft paint." (R146). Set: Ryan, Nov 9. Ids: R146, R90a.
+6.9 **No flat lines for fire or hits**: weapon fire and hits are baked sims (flipbooks); every damage and explosion effect is
+held to a high-quality bar, never random straight-line sparks, judged on video. Why: "It looks so simple and like Microsoft
+paint." (R146); "I just want high quality effects around damage and explosions, not random straight line sparks." (R473,
+which replaces R146's spark shape). Set: Ryan, Nov 9; Nov 29. Ids: R146, R90a, R473.
 
 6.10 **A bigger ship dies longer, not just larger; each faction breaks its own way; the flash core stays near white so a death
 always reads as a death.** Why: every faction died the same faint puff (deaths_and_hits.md). Set: Board, Nov 11, from Muse's
@@ -54,7 +56,8 @@ staging table; the sizes and times are tuning values (0.4). Ids: deaths-03, deat
 docs/playbooks/deaths_and_hits.md. R367 (Ryan, Nov 20 2026, decision card: "Full faction deaths"): each metal faction dies in its
 own colours and break as deaths_and_hits.md "How each faction dies" describes, replacing the shared orange fire; the colours
 come from faction_looks.json, the one faction colour file (Eclipse violet-white and white-gold, not green). Built for the
-Glasswrights and Eclipse in issue 1399; the Crusade, Hegemony and Hullbreakers follow.
+Glasswrights and Eclipse in issue 1399; the Crusade (drumbeat), Hegemony (arc) and Hullbreakers (patch) are also built, all
+five metal deaths in faction_looks.json.
 
 6.11 **Shields in space keep their faction colours; at rest, Rim and Gap: a faint rim in the faction edge colour on live
 sides, a dark gap where a side is open, nothing else** (R246, Nov 14). Why: his Oct 24 ruling (the cyan-only rule retired) and his
@@ -83,6 +86,11 @@ there; at rest no gun ever points backward (4.2). Set: Ryan, Nov 12 (R222: "yes 
 (docs/ship_pipeline/HARDPOINTS.md "Turrets"; the kit marks it, tools/blender/kits/README.md); the attach point service in
 godot/fx/fx_hull.gd turns it, checked by godot/render/test/turret_check.gd. Hulls exported before it keep fixed guns.
 
+6.18 **Show one shield pool and separate hull sections in battle ship state. Never show four shield facings.** Hull sections
+show where damage landed. Shield coverage may shape the effect in space (6.11), but it is not four shield pools or readouts.
+Why: Ryan wanted clearer ship state without bringing back shield facings. Set: Ryan, Nov 24 (R450), "specifically don't go
+back to the shield facing stuff".
+
 ## 7. Movement
 
 7.1 **Movement is never sudden, jerky or stop-start, and feels like space**: thrusters fire wherever a ship would need them
@@ -100,9 +108,12 @@ the default with a brisk option.** Why: "I don't want to sacrifice the feel of t
 
 7.4 **Movement playback never changes rules results.** A LOOK change keeps the route, end hex and facing; a RULE change (route
 or facing) needs Ryan's own ruling and touches the Godot rules (R405). Why: R188's frame for the audit. Set: Board, Nov 11 (R188).
+R466: When cost and turn count tie, prefer fewer allied ship hexes, then gentler course bends (60 degrees scores 1, 120 scores 4, 180 scores 9), then hex centres closer to the direct line. The chosen route sets the preview and flight only. Rules such as evasion still count the shortest equal-cost route to that end state.
 
-7.5 **No roll into turns.** Why: nothing in space leans a ship; the audit reversed the earlier bank (movement_audit_code.md).
-Set: Board, Nov 11. Id: movespec-04 (the 4 degree bank, retired).
+7.5 **Bank only while flying a curved leg.** Frigates and destroyers bank 6 to 14 degrees, cruisers 4 to 6, and capitals
+at most 1.5. A pivot, slide or straight run does not bank. Reduce motion removes bank and nod. Why: Ryan called the old
+stop-and-turn movement "very jerky, like a tetris game of up 3, over 1." Set: Ryan and Board, Nov 29 (R466, issue 2335),
+replacing the Nov 11 no-roll rule (movespec-04).
 
 7.6 **Flip and burn stays off for now, to be looked at again now that braking jets are on screen.** Why: left alone on the
 Board's advice (R193). Set: Ryan (R64, R193). Ids: R64c, feel-02.
@@ -118,20 +129,25 @@ Glasswright ships keep their post-fire move budget, and a turn after firing spen
 movement after firing (Fleet Elsewhere, The Wall Moves) add to that same budget. A free turn granted by an admiral tree skill
 (Cut and Turn, Fleet Elsewhere, Trophy Standard) still turns a ship after firing; that skill is the exception it grants (Set:
 Ryan, Nov 22, R397). Why:
-Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: canRotate and ramInfo in both rules twins.
+Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: `canRotate` and
+`ramInfo` in `godot/rules/rules.gd`.
 
-7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane; cruisers, destroyers, transports and
+7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane unless their fitted hulls overlap at
+rest, when they take separate bands (issue 2335). Cruisers, destroyers, transports and
 carriers sit a little above or below it, frigates and escorts a little further off it, each at its own height for the
 whole battle, and strike craft patrol well above the ships (godot/render/altitude_band.gd). A faint drop-line in the
 footprint's colour (a line style role, render/line_style.gd) runs from every off-plane hull and wing to an anchor dot on
 its hex, brighter on hover and selection, and a pointer on a raised hull's or wing's middle picks its own hex. Wings dive
 steeply onto their target on an attack pass (a miss flies past beside the hull, never under the board) and climb back
-out; under Reduce motion the dive is gentle and the craft never bank; warships never bank (7.5). Loose rock chips hang
+out; under Reduce motion the dive is gentle and neither craft nor warships bank (7.5). Loose rock chips hang
 under the plane, below every ship band. Torpedoes stay flat between heights (ships.md section 9). Each faction moves
 with its own thrust personality (fx/thrust_profile.gd): Sunward lag and chunky white gas, Directorate crisp short
 blue-white, Hullbreaker amber overburn with grit, Glasswright prismatic glints, Chorus bioluminescent vent pulses,
 Eclipse violet null ripples. A look only: no rules, arcs, clicks or parity change (7.4). Why: Ryan approved the
 movement stage 2 scope on Nov 21 2026 (issue 1582); "keep them flat" Nov 23 for torpedoes. Set: Ryan (issue 1582).
+On Nov 26 Ryan kept two movement extras (issue 2249): an idle wing with no live target circles its own carrier at the
+wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. A ship that
+shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
 
 ## 8. Battle sound
 

@@ -64,17 +64,19 @@ async function withWatchers(name, laneB, fixture) {
   fs.mkdirSync(queue);
   fs.mkdirSync(path.join(dir, laneB ? 'build_b' : 'build'));
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
+  copy(dir, 'runner_common.ps1');
   const offset = children.length;
   try { await fixture(dir, queue, () => start(watcher, dir)); }
   finally {
     for (const child of children.slice(offset)) {
-      if (child.exitCode === null) child.kill();
+      if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
     }
   }
 }
 
 const failures = [];
 async function test(name, fixture) {
+  if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
@@ -125,23 +127,109 @@ async function main() {
     assert.match(detail(cmdRun(driver)), /\[3600\]/);
     assert.match(detail(cmdRun(driver, { env: { ...env, PC_GPU_WAIT_SECONDS: '17' } })), /\[17\]/);
   });
-  await test('F5 retired Startup entry and one-line Codex queue history', () => {
+  if (!base) await test('R466 startup moves dead entries without deleting a prior failed copy or touching a live child', async () => {
+    for (const laneB of [false,true]) await withWatchers('recover ' + laneB,laneB,async (dir,queue,launch) => {
+      for (const name of ['running','failed','logs']) fs.mkdirSync(path.join(queue,name));
+      const prior=path.join(queue,'failed/held.bat'), held=path.join(queue,'running/held.bat');
+      const log=path.join(queue,'logs/held.bat.log'), release=path.join(dir,'release'), ready=path.join(dir,'ready');
+      bat(prior,'@exit /b 9\n');
+      bat(held,'@echo off\n> "'+ready+'" echo child started\n'+
+        'powershell -NoProfile -Command "$until=(Get-Date).AddSeconds(90); while ((Get-Date) -lt $until -and -not [IO.File]::Exists(\''+release+'\')) { Start-Sleep -Milliseconds 100 }"\nexit /b 1\n');
+      const driver=path.join(dir,'orphan.bat');
+      bat(driver,'@echo off\n"%ComSpec%" /d /c call "'+held+'" >> "'+log+'" 2>&1\n');
+      const orphan=start(driver,dir);
+      try {
+        await until(()=>fs.existsSync(ready) && fs.existsSync(log),'fixture child did not inherit log',40000);
+        bat(path.join(queue,'running/dead.bat'),'@exit /b 2\n');
+        bat(path.join(queue,'next.bat'),'@exit /b 0\n');
+        launch();
+        await until(()=>{
+          try { return read(path.join(queue,'logs/dead.bat.log')).includes('interrupted: no live job process'); }
+          catch (error) { if (['ENOENT','EBUSY','EPERM'].includes(error.code)) return false; throw error; }
+        },'dead entry not logged',40000);
+        assert(fs.existsSync(path.join(queue,'failed/dead.bat')),'dead entry not moved');
+        assert(fs.existsSync(held),'live job was moved');
+        assert(fs.existsSync(path.join(queue,'next.bat')),'a new job started alongside the old live child');
+      } finally { write(release,'go'); }
+      await until(()=>orphan.stopped,'fixture child did not exit',40000);
+      await until(()=>fs.existsSync(path.join(queue,'done/next.bat')),'queue did not continue after recovery',40000);
+      assert.equal(read(prior),'@exit /b 9');
+      assert(!fs.existsSync(held));
+      assert.match(read(log),/moved running\/held\.bat to failed\/held\.interrupted-[a-f0-9]+\.bat/);
+    });
+  });
+  if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
+    await withWatchers('stale recovery tools',false,async (dir,queue,launch) => {
+      const live=path.join(dir,'tools_live');
+      copy(path.join(live,'old/pc'),'runner_common.ps1','throw "old helper cannot recover"\n');
+      copy(path.join(live,'new/pc'),'runner_common.ps1');
+      copy(dir,'runner_common.ps1','throw "old build cannot recover"\n');
+      write(path.join(live,'current.txt'),'old\r\n');
+      copy(path.join(live,'old/pc'),'lane_tools_refresh.ps1',String.raw`
+param($Build, [switch]$NoRotate)
+if ($Build -ne 'tools_live' -or -not $NoRotate) { exit 14 }
+$live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+[IO.File]::WriteAllText((Join-Path $live 'current.txt'), "new" + [Environment]::NewLine)
+`);
+      fs.mkdirSync(path.join(queue,'running'));
+      bat(path.join(queue,'running/dead.bat'),'@exit /b 2\n');
+      bat(path.join(queue,'next.bat'),'@exit /b 0\n');
+      launch();
+      await until(()=>fs.existsSync(path.join(queue,'done/next.bat')),'stale helper wedged the watcher',40000);
+      assert.equal(read(path.join(live,'current.txt')),'new');
+      assert(fs.existsSync(path.join(queue,'failed/dead.bat')));
+      assert.match(read(path.join(queue,'logs/dead.bat.log')), /interrupted: no live job process/);
+    });
+  });
+  await test('F5 Startup uses the root watchers once and retires only old Startup entries', () => {
     const dir = dirs('autostart'), appdata = path.join(dir, 'appdata');
     const startup = path.join(appdata, 'Microsoft/Windows/Start Menu/Programs/Startup');
+    const profile = path.join(dir, 'profile');
+    const pcRoot = path.join(profile, 'Downloads/voidsworn_test');
+    const install = copy(path.join(pcRoot, 'build/tools/pc'), 'autostart_on.bat');
+    copy(pcRoot, 'watcher.bat');
+    copy(pcRoot, 'watcher_b.bat');
     fs.mkdirSync(startup, { recursive: true });
     const retired = path.join(startup, 'voidsworn_codex_board.bat');
+    const retiredRoot = path.join(pcRoot, 'voidsworn_codex_board.bat');
+    const mainEntry = path.join(startup, 'voidsworn_watcher.bat');
+    const secondEntry = path.join(startup, 'voidsworn_watcher_b.bat');
+    const unrelated = path.join(startup, 'keep.bat');
+    bat(retiredRoot, '@echo keep the root file\n');
     bat(retired, '@echo stale\n');
-    const r = cmdRun(copy(dir, 'autostart_on.bat'), { env: { ...env, APPDATA: appdata }, input: 'x\r\n' });
-    assert.equal(r.status, 0, detail(r));
-    assert(!fs.existsSync(retired), 'the retired Startup entry still exists');
-    assert(fs.existsSync(path.join(startup, 'voidsworn_watcher.bat')));
-    assert(fs.existsSync(path.join(startup, 'voidsworn_watcher_b.bat')));
-    const profile = path.join(dir, 'profile');
+    bat(mainEntry, 'start "" /min "' + path.join(pcRoot, 'build/tools/pc/watcher.bat') + '"\n');
+    bat(secondEntry, 'start "" /min "' + path.join(pcRoot, 'build/tools/pc/watcher_b.bat') + '"\n');
+    bat(unrelated, '@echo keep unrelated entries\n');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = cmdRun(install, { env: { ...env, APPDATA: appdata, USERPROFILE: profile }, input: 'x\r\n' });
+      assert.equal(r.status, 0, detail(r));
+      const entry = read(mainEntry).replace(/%USERPROFILE%/gi, () => profile);
+      const launches = [...entry.matchAll(/^start "[^"]*" \/min "([^"]+)"$/gim)].map(match => match[1]);
+      assert.deepEqual(launches, [path.join(pcRoot, 'watcher.bat')], 'Startup must launch only the root watcher');
+      assert(!fs.existsSync(secondEntry), 'Startup launches queue B even though the root watcher already starts it');
+      assert(!fs.existsSync(retired), 'the retired Startup entry still exists');
+      assert.deepEqual(fs.readdirSync(startup).sort(), ['keep.bat', 'voidsworn_watcher.bat']);
+      assert.equal(read(retiredRoot), '@echo keep the root file');
+      assert.equal(read(unrelated), '@echo keep unrelated entries');
+    }
+    // Artoo (PR 2270, cacde82c): a failed write of the root entry leaves queue B's old entry in place.
+    fs.rmSync(mainEntry, { force: true });
+    fs.mkdirSync(mainEntry);   // a folder where the entry file goes: the write fails
+    bat(secondEntry, 'start "" /min "' + path.join(pcRoot, 'watcher_b.bat') + '"\n');
+    const failed = cmdRun(install, { env: { ...env, APPDATA: appdata, USERPROFILE: profile }, input: 'x\r\n' });
+    assert.notEqual(failed.status, 0, 'a failed Startup write must not report success');
+    assert(fs.existsSync(secondEntry), 'a failed install removed queue B\'s Startup entry before its replacement was written');
+    fs.rmSync(mainEntry, { recursive: true, force: true });
+    assert.equal((source('watcher.bat').match(/^if exist watcher_b\.bat start "" \/min "%~dp0watcher_b\.bat"$/gim) || []).length, 1,
+      'the root watcher must start its sibling queue B watcher once');
+  });
+  await test('F5 one-line Codex queue history', () => {
+    const dir = dirs('queue history'), profile = path.join(dir, 'profile');
     const list = path.join(profile, 'Downloads/voidsworn_test/board/queued.txt');
     fs.mkdirSync(path.dirname(list), { recursive: true });
     const filter = source('codex_issue.bat').split('\n').find(line => line.includes('board\\queued.txt'));
     const script = path.join(dir, 'usage-limit.bat');
-    bat(script, '@echo off\nset "N=17"\n' + filter + '\nexit /b %ERRORLEVEL%\n');
+    bat(script, '@echo off\nset "N=17"\nset "PUSHMODE=real"\nset "PC_RUNNER_TEST=0"\n' + filter + '\nexit /b %ERRORLEVEL%\n');
     for (const [before, after] of [['789', '789'], ['17', ''], ['17\r\n27\r\n17\r\n5', '27\r\n5']]) {
       write(list, before);
       const hit = cmdRun(script, { env: { ...env, USERPROFILE: profile } });
@@ -304,10 +392,10 @@ async function main() {
   });
 }
 main().catch(e => { failures.push('fixture'); console.error(e); }).finally(async () => {
-  for (const child of children) if (child.exitCode === null) child.kill();
+  for (const child of children) if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
   await delay(150);
   // Only remove the fresh fixture root, never the PC's real queue or job history.
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 });
   process.exitCode = failures.length ? 1 : 0;
-  if (!failures.length) console.log('PASS issue 2178 Windows runner regressions (9 items)');
+  if (!failures.length) console.log('PASS issue 2178 Windows runner regressions');
 });

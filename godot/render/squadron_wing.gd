@@ -64,7 +64,6 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	faction = fac
 	length = size
 	phase = seed_value
-	SH.ensure_globals()
 	trail_mat = ShaderMaterial.new()
 	trail_mat.shader = SHADER_CACHE.for_code(SH.CRAFT_TRAIL)
 	trail_mat.render_priority = 1

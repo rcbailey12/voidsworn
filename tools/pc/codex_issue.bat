@@ -7,11 +7,12 @@ rem If the push fails, the change is saved as the job output as push_failed.patc
 rem Everything for the job (log, Codex's report, result) lands in Downloads\voidsworn_test\board\issue-<n>\.
 rem Runner 2 (issue 377, Opus, Nov 12 2026), the same steps as tools/pc/work_issue.bat through work_issue.ps1:
 rem  a Codex exit code that is not 0 (124 is stall or ceiling) pushes to codex/issue-<n>-partial, which opens no pull request;
+rem  a usage limit instead saves changed work on codex/issue-<n> with a partial status and skips local checks;
 rem  the guard step refuses ship, gen, .uid, .import and oversized files (copies kept per run in board\issue-<n>\runs\<date_time>\refused) and warns
 rem  about files outside the issue's Deliver to; one checked commit keeps the branch's earlier tip as a parent, so the push
 rem  needs no force; GitHub's branch must then carry exactly out\diffstat.txt, or the run stops loudly (DIFF MISMATCH).
 rem Runner 3 (issue 722, audit 706 findings 6 and 7), the same start checks as work_issue.bat: refuse to start below
-rem the min_free_gb free-space floor (work217\runner_settings.txt, default 60), warn in result.txt when this tools
+rem the min_free_gb free-space floor (work217\runner_settings.txt, default 60), stop when this tools
 rem folder's runner and watchdog files differ from the Board's work217\runner_hashes.txt, and stamp the resolved model
 rem (CODEX_MODEL, default gpt-6.2-sol since Nov 17 2026) into out\status.json and result.txt.
 rem Test mode (for the Board's dry runs): CODEX_TEST_ROOT moves repo and out folders there, CODEX_TEST_AGENT is a .bat run
@@ -35,7 +36,8 @@ rem %TPC% is %TP% without its trailing backslash, for passing the tools folder a
 rem cmd merges "%TP%" with the next quoted argument because of the backslash before the quote).
 set "TPC=%TP:~0,-1%"
 rem Issue 947: each lane runs its own tools copy and its own board folder (build_b main: board, build_c lane B: board_b,
-rem build_d lane C: board_c, build_e lane D: board_d, build_f lane E: board_e, build_g lane F: board_f).
+rem build_d lane C: board_c, build_e lane D: board_d, build_f lane E: board_e, build_g lane F: board_f,
+rem build_h lane G: board_g, build_i lane H: board_h, build_j lane I: board_i, build_k lane J: board_j).
 rem The folder comes from where this file sits, so one runner file serves every lane. On Nov 17 a single
 rem hard-coded board\repo sent lanes C and D at the main chain's live checkout.
 for %%I in ("%TP%..\..") do set "LANEDIR=%%~fI"
@@ -47,7 +49,11 @@ if /i "%LANEDIR%"=="build_d" set "BOARD=board_c"
 if /i "%LANEDIR%"=="build_e" set "BOARD=board_d"
 if /i "%LANEDIR%"=="build_f" set "BOARD=board_e"
 if /i "%LANEDIR%"=="build_g" set "BOARD=board_f"
-if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_g^); no agent started & exit /b 2)
+if /i "%LANEDIR%"=="build_h" set "BOARD=board_g"
+if /i "%LANEDIR%"=="build_i" set "BOARD=board_h"
+if /i "%LANEDIR%"=="build_j" set "BOARD=board_i"
+if /i "%LANEDIR%"=="build_k" set "BOARD=board_j"
+if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_k^); no agent started & exit /b 2)
 set "R=%ROOT%\%BOARD%\repo"
 set "O=%ROOT%\%BOARD%\issue-%N%"
 set "ASSIGNED_BRANCH=codex/issue-%N%"
@@ -61,6 +67,10 @@ if /i "%BOARD%"=="board_c" set "PC_GPU_LANE=C"
 if /i "%BOARD%"=="board_d" set "PC_GPU_LANE=D"
 if /i "%BOARD%"=="board_e" set "PC_GPU_LANE=E"
 if /i "%BOARD%"=="board_f" set "PC_GPU_LANE=F"
+if /i "%BOARD%"=="board_g" set "PC_GPU_LANE=G"
+if /i "%BOARD%"=="board_h" set "PC_GPU_LANE=H"
+if /i "%BOARD%"=="board_i" set "PC_GPU_LANE=I"
+if /i "%BOARD%"=="board_j" set "PC_GPU_LANE=J"
 if not defined CODEX_TEST_ROOT goto :setup
 set "B=%CODEX_TEST_ROOT%"
 set "R=%CODEX_TEST_ROOT%\repo"
@@ -101,7 +111,8 @@ rem (1739) lane_tools_refresh.ps1 writes each lane's own hashes beside its tools
 if exist "%ROOT%\%LANEDIR%\runner_hashes.txt" set "HASHF=%ROOT%\%LANEDIR%\runner_hashes.txt"
 %COMMON% space "%O%" "%SETF%" "%ROOT%" "%PUSHMODE%"
 if errorlevel 1 exit /b 14
-%COMMON% hashcheck "%O%" "%TPC%" "%HASHF%"
+%COMMON% hashcheck "%O%" "%TPC%" "%HASHF%" strict-runner
+if errorlevel 1 exit /b 14
 rem (1194) Every tmo.bat step runs the canonical watchdog in tools_live: stop when its files differ from its hashes.
 set "TLV="
 if not "%PC_RUNNER_TEST%"=="1" if exist "%ROOT%\tools_live\current.txt" set /p TLV=<"%ROOT%\tools_live\current.txt"
@@ -135,6 +146,7 @@ for /f "usebackq tokens=1,* delims==" %%V in ("%O%\profile_env.txt") do set "%%V
 set "TEMP=%PC_RUN_SCRATCH%"
 set "TMP=%PC_RUN_SCRATCH%"
 set "TMPDIR=%PC_RUN_SCRATCH%"
+if defined PYTHONPATH (set "PYTHONPATH=%TP%pysite;%PYTHONPATH%") else set "PYTHONPATH=%TP%pysite"
 cd /d "%R%" || goto :probefail
 %PS% prep %N% "%R%" "%O%"
 if errorlevel 1 goto :prepfail
@@ -155,7 +167,7 @@ set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not commit." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 set "CX=%ERRORLEVEL%"
 goto :ran
 :testagent
@@ -168,36 +180,44 @@ set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_COMPLETE_FILE="
 echo codex exit %CX% >> "%O%\result.txt"
-rem Usage limit: leave the issue for the board to retry on a later poll instead of marking it done.
+rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
+if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
+rem Save usage-limit work to the resumable -partial branch without updating the delivery PR.
 rem Nov 3 fix: look only at the last 40 lines. Codex often prints this script while it works, so a whole-log
 rem search matched its own text and threw away three finished jobs (66, 75, 78).
 rem A watchdog stop always saves its resume note on -partial, even if the last output mentions a usage limit.
+set "USAGE_LIMIT="
 if "%CX%"=="124" goto :publishwork
-powershell -NoProfile -Command "if ((Get-Content -LiteralPath '%O%\log.txt' -Tail 40) -match ('hit your usage'+' limit')) { exit 1 }; exit 0"
-if errorlevel 1 goto :limit
+powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 'log.txt') -Tail 40 -ErrorAction Stop) -match '^\s*(?:ERROR:\s*)?(?:You have|You''ve|You) hit your usage limit\b') { exit 9 }; exit 0"
+if errorlevel 9 if not errorlevel 10 goto :limit
 :publishwork
-move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul
+move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
+%COMMON% check-conflicts "%R%" "%O%"
+if errorlevel 1 goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
-rem A run that did not end cleanly is PARTIAL: its own branch, no pull request (issue 377).
+rem A run that did not end cleanly is PARTIAL. Only a clean usage-limit checkpoint gets a draft.
 set "PB=%BR%"
 set "PARTIAL="
 if not "%CX%"=="0" set "PARTIAL=codex exit %CX%"
 if "%CX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
-git rev-parse -q --verify MERGE_HEAD > nul 2>&1
-if not errorlevel 1 set "PARTIAL=Codex left a merge unfinished"
+if defined USAGE_LIMIT set "PARTIAL=usage limit"
 if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
-if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
+if defined USAGE_LIMIT (echo partial: usage limit, any new work goes to %PB% as an unfinished checkpoint >> "%O%\result.txt") else if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
 rem Issue 889: copy stamped, linked review pictures and use repo paths in the report.
 if not defined PARTIAL (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%review_evidence.ps1" prepare "%R%" "%O%" "docs/shots/issue-%N%-codex" >> "%O%\result.txt" 2>&1
   if errorlevel 1 goto :guardfail
 )
 git add -A
+if errorlevel 1 goto :guardfail
+%COMMON% check-conflicts "%R%" "%O%" staged
+if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
+if defined USAGE_LIMIT goto :limitunchanged
 if defined PARTIAL goto :haschange
 %PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :brieffail
@@ -211,16 +231,24 @@ if "%PC_RUNNER_TEST%"=="1" goto :afterchecks
 call :checks "%O%"
 :afterchecks
 %PS% msg %N% "%R%" "%O%"
+if errorlevel 1 goto :guardfail
 %PSW% commit "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
 set "SX=%ERRORLEVEL%"
 if "%SX%"=="7" goto :nochange
 if not "%SX%"=="0" goto :stopped
+if defined USAGE_LIMIT if "%PUSHMODE%"=="real" (
+  %COMMON% usage-draft-check "%O%" "%PB%"
+  if errorlevel 1 goto :limitfinish
+)
 %COMMON% push "%R%" "%PB%" "%PUSHMODE%" > "%O%\push.txt" 2>&1
 if errorlevel 1 goto :pushfail
 %PSW% confirm "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
 set "SX=%ERRORLEVEL%"
 if not "%SX%"=="0" goto :stopped
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
+if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
+if not defined PARTIAL if "%CHECKS_OK%"=="1" call :scratch_handoff -RemoveScratch
+if defined USAGE_LIMIT goto :limitfinish
 %COMMON% finish "%O%" 0 "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
 if errorlevel 1 (popd & exit /b 14)
 popd
@@ -229,7 +257,7 @@ exit /b 0
 set /p PRE=<"%O%\pre_commit.txt"
 git diff --binary --output="%O%\push_failed.patch" %PRE% HEAD
 if errorlevel 1 (echo push failed, could not save patch. The checkout is kept. >> "%O%\result.txt") else (echo push failed, patch saved as push_failed.patch >> "%O%\result.txt")
-%COMMON% finish "%O%" 8 "%PARTIAL%" "%PUSHMODE%" 0
+%COMMON% finish "%O%" 8 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 8
 :testfinish
@@ -239,12 +267,12 @@ popd
 exit /b 0
 :stopped
 echo push stopped, the runner's check failed with code %SX%: read the lines above >> "%O%\result.txt"
-%COMMON% finish "%O%" "%SX%" "%PARTIAL%" "%PUSHMODE%" 0
+%COMMON% finish "%O%" "%SX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b %SX%
 :guardfail
 echo the refuse step failed: nothing committed, nothing pushed >> "%O%\result.txt"
-%COMMON% finish "%O%" 13 "%PARTIAL%" "%PUSHMODE%" 0
+%COMMON% finish "%O%" 13 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 13
 :brieffail
@@ -254,30 +282,60 @@ popd
 exit /b 15
 :nochange
 echo Codex made no changes >> "%O%\result.txt"
-%COMMON% finish "%O%" 7 "%PARTIAL%" "%PUSHMODE%" 0
+if not defined PARTIAL call :scratch_handoff -RemoveScratch
+%COMMON% finish "%O%" 7 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 7
 :prepfail
 echo could not read the issue >> "%O%\result.txt"
-%COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0
+%COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 6
 :probefail
-%COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0
+if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
+%COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 14
 :limit
-echo usage limit hit, left on the board to retry >> "%O%\result.txt"
-move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul
-rem Keep whatever Codex got done as a patch before resetting the checkout.
-git add -A
-git diff --cached --binary > "%O%\limit_wip.patch"
-git reset -q
-rem Keep the checkout too. The patch and files can be salvaged without deleting anything.
-%COMMON% finish "%O%" 9 "usage limit" "%PUSHMODE%" 0
-powershell -NoProfile -Command "$f=Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\board\queued.txt'; if (Test-Path -LiteralPath $f) { [IO.File]::WriteAllLines($f, [string[]](@(Get-Content -LiteralPath $f) -ne '%N%')) }"
+set "USAGE_LIMIT=1"
+goto :publishwork
+:limitunchanged
+%PSW% head-changed "%R%" "%O%" pre-agent >> "%O%\result.txt" 2>&1
+if "%ERRORLEVEL%"=="7" (
+  echo usage limit hit before any changes, nothing to push >> "%O%\result.txt"
+  goto :limitfinish
+)
+if errorlevel 1 goto :guardfail
+goto :haschange
+:limitfinish
+%COMMON% finish "%O%" 9 "usage limit" "%PUSHMODE%" 0 "%R%"
+rem The installed legacy codex_board.bat still calls codex_board.ps1, which uses this queue history.
+if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" powershell -NoProfile -Command "$f=Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\board\queued.txt'; if (Test-Path -LiteralPath $f) { [IO.File]::WriteAllLines($f, [string[]](@(Get-Content -LiteralPath $f) -ne $env:N)) }"
 popd
 exit /b 9
+
+:scratch_handoff
+if not "%PUSHMODE%"=="real" exit /b 0
+if "%PC_RUNNER_TEST%"=="1" exit /b 0
+if not defined PC_HANDOFF_SID exit /b 0
+if not exist "%PC_RUN_SCRATCH%\" exit /b 0
+setlocal
+rem The watchdog must not hold logs open inside the scratch its child is removing.
+if "%~1"=="-RemoveScratch" set "PC_STEP_SCRATCH_PARENT=%PC_RUN_TEMP%"
+call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox windows -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
+if errorlevel 1 echo sandbox cleanup or ACL handoff incomplete, read the lines above >> "%O%\result.txt"
+endlocal
+if not exist "%PC_RUN_SCRATCH%\" (
+  set "TEMP=%PC_RUN_TEMP%"
+  set "TMP=%PC_RUN_TEMP%"
+  set "TMPDIR=%PC_RUN_TEMP%"
+)
+exit /b 0
+
+:relayshots
+call "%TP%tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TP%relay_push.ps1" "codex-%BOARD%-%N%" "%O%\shots" results >> "%O%\result.txt" 2>&1
+if errorlevel 1 echo review pictures not relayed, kept locally >> "%O%\result.txt"
+exit /b 0
 
 :checks_only
 if "%~2"=="" exit /b 2

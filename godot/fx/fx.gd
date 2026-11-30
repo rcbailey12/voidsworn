@@ -8,6 +8,7 @@ extends Node3D
 
 const BREACH := preload("res://fx/fx_breach.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -18,6 +19,130 @@ const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
+
+# Shared effect kind registry (issue 2176). Numbers are unique within each family, not across families.
+# These IDs are packed into particle or mesh data. Keep shipped assignments stable and use named IDs in new emitters.
+# PR reservations do not add a shader branch or turn on an effect. The headless registry check reads the shader
+# selectors and legacy emitter constants against these assignments.
+enum SpriteKind {
+	FLASH = 0,
+	FLAME = 1,
+	FIREBALL_CORE = 2,
+	SMOKE = 3,
+	ENGINE_CORE = 4,
+	SQUIB = 5,
+	# No shipped sprite kind uses 6, 9 or 10.
+	VENT_GAS = 7,
+	SOOT = 8,
+	SPUTTER_CORE = 11,
+	BEAM_CHARGE = 12,
+	BEAM_IMPACT = 13,
+	PLASMA_BOLT = 14,
+	BIO_GLOB = 15,
+	PRISM_GLINT = 16,
+	STAR_BALL = 17,
+	SOFT_LIFT = 18,
+	EMBER = 19,
+	ACID_FUME = 20, # Also the existing organic mist mask.
+	HEAT_GLOW = 21,
+	COIL_GLOW = 22,
+	CRAFT = 23,
+	DEATH_CORE = 24,
+	DEATH_FIRE = 25,
+	PLASMA_FIRE = 26, # Existing faction-coloured fire, including Eclipse damage.
+	HIT_GAS = 27,
+	# 28 is unused on main. The old palette ember reservation did not ship.
+	BIO_CONTACT_GLOB = 29, # Reserved for PR 2021 (#1693).
+	BOLT_PLASMA = 30, # PR 2133
+	BOLT_BIO = 31,
+	BOLT_BOMB = 32,
+	MUZZLE_BALLISTIC = 33,
+	MUZZLE_ENERGY = 34,
+	MUZZLE_CRYSTAL = 35,
+	MUZZLE_BIO = 36,
+	ROCKET_SMOKE = 37,
+	TICK_EMBER = 38, # PR 2132
+	TICK_DROPLET = 39,
+	VENT_JET = 40, # Directional hull rupture (PR 2084).
+	NOVA_LEGACY = 41, # Legacy Nova Cannon shell (PR 2069).
+	# No shipped sprite kind or reservation uses 42 through 44.
+}
+
+enum StreakKind {
+	SHELL = 0,
+	SPARK = 1, # Legacy emitter ID, routed to SPARK_KIND.
+	# Keep legacy gap 2 free.
+	FLAME_TONGUE = 3,
+	LAS_DART = 4,
+	NULL_SLUG = 5, # Own pool and shader.
+	BIO_DROPLET = 6,
+	MOLTEN_DRIP = 7, # Legacy emitter ID, routed to SPARK_KIND.
+	SPARK_KIND = 8, # Shared spark pool (PR 2049), also used by hull hits.
+	BOLT_SHELL = 9, # PR 2133
+	BOLT_ENERGY = 10,
+	BOLT_CRYSTAL = 11,
+	BOLT_SCRAP = 12,
+}
+
+enum RingKind {
+	SMOKE = 0,
+	SHOCKWAVE = 1,
+	SOFT_POP = 2,
+	THIN_PALE = 3,
+	HEX_CELL = 4,
+	DEATH_FRONT = 5, # PR 2128
+	HARMONIC = 6, # PR 2136
+	RIFT_VENT = 7,
+	RIFT_BLOOM = 8,
+	RIFT_FACET = 9,
+	RIFT_FOLD = 10,
+	RIFT_ARCH = 11, # PR 2069
+	RIFT_SCAN = 12,
+}
+
+enum RibbonKind {
+	PLUME = 0,
+	TRAIL = 1,
+	LANCE = 2,
+	SPUTTER_PLUME = 3,
+	# Keep legacy gap 4 free.
+	ION = 5,
+	DOOM_LIGHTNING = 6,
+	PULSAR = 7,
+	NEEDLE = 8,
+	TENDRIL = 9,
+	ECLIPSE_ARC = 10, # Own pool and shader.
+	NULL_LANCE = 11, # Already shipped. PR 2136 extends it.
+}
+
+enum DistortKind {
+	RING = 0,
+	HAZE = 1,
+	BEAM = 2, # PR 2136
+}
+
+# Shared HOLE and MARK surface styles, not the mesh-cut kinds (K_*) or the faction wound modes.
+enum BreachStyle {
+	BREACH = 0,
+	BURN = 1,
+	SHELL = 2,
+	PLASMA = 3,
+	GAUSS_IN = 4,
+	GAUSS_OUT = 5,
+	BLAST = 6,
+	FLAK = 7,
+	ACID = 8,
+	ION = 9,
+	RAM = 10,
+	HATCH = 11,
+	DENT = 12,
+	SCORCH = 13,
+	PATCH = 14,
+	FISSURE = 15,
+	PRISM = 16,
+	STAR = 17,
+	NLANCE = 18, # PR 2136 also uses this style for its V2-off fallback.
+}
 
 signal torpedo_shot_down(pos: Vector3)
 
@@ -35,6 +160,7 @@ const LIGHT_ATTEN := 1.2
 const REACH_ATTEN := 0.6
 const FLASH_WINDOW := 0.12   # flashes this close are one event (a salvo landing together)
 const FLASH_CAP := 3         # counted flashes in any rolling second (WCAG 2.3.1 general flash threshold)
+const FLASH_ROUTINE_CAP := FLASH_CAP - 1   # R466: leave the last slot for a hero beat
 const FLASH_I := 4.0         # sprite intensity from which a short flash-like sprite counts (dimmer pops are free)
 const FLASH_LIGHT := 8.0     # light peak from which a decaying event light counts (it lights a big patch of hull)
 
@@ -147,7 +273,7 @@ var _shakes: Array = []     # [t, amount, pos]
 var _pauses: Array = []     # [t, frames]
 var _flashes: PackedFloat64Array = []
 var flash_log: PackedFloat64Array = []   # every counted flash (tests check the 3-a-second cap)
-var _refused: PackedFloat64Array = []    # flashes the budget turned down (their lights stay dark)
+var _refused: PackedFloat64Array = []    # flashes the budget turned down (matching lights soften)
 # opus_check_524b (issue 558): a yielded gun flash still draws a soft flash, which is one flash under WCAG 2.3.1. These are
 # remembered per field so the soft ones are bounded too: [T, screen x, screen y]. flash_lift is true after a flash_at call
 # that refused a flash in a field already holding FLASH_CAP flashes in the last second; the caller then draws no peak at all.
@@ -191,7 +317,6 @@ const LOAD_CUT_LIMIT := 8
 
 static func register_globals() -> void:
 	_globals_added = true
-	SH.ensure_globals()
 
 
 func _ready() -> void:
@@ -465,6 +590,8 @@ func _shader_name(code: String) -> String:
 
 
 func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial:
+	var LYS = FX_LAYERS.mod("scorch")
+	if LYS != null: code = LYS.patch_fx(code)   # issue 2419 scorch layer (off: unchanged)
 	var key := str(code.hash()) + "|" + defines
 	var s: Shader = _shaders.get(key)
 	if s == null:
@@ -788,13 +915,15 @@ func _p(a0: Vector4, a1: Vector4, a2: Vector4, a3: Vector4, a4: Vector4) -> Pack
 	return POOLS.pack(a0, a1, a2, a3, a4)
 
 
-const SMOKY := {3: true, 7: true, 8: true, 15: true, 20: true, 23: true, 27: true, SH.TICK_DROPLET: true}
+const SMOKY := {3: true, 7: true, 8: true, 15: true, 20: true, 23: true, 27: true, 32: true,
+	SpriteKind.BIO_CONTACT_GLOB: true, SH.TICK_DROPLET: true}
 
 
 # `px` (F3 round 2): this sprite's own minimum size on screen, in pixels on a 1080-line screen (0: the kind's floor).
 # Used for the moments that must read from the battle camera: impact, muzzle, shield and kill flashes.
+# A linear projectile can pack its absolute contact time into the negative side of a4.x. Positive values still loop.
 func spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, kind: int, vel := Vector3.ZERO,
-		drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0) -> void:
+		drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0, contact_at := 0.0) -> void:
 	# every bright, short, flash-like sprite goes through the flash budget here, whoever calls it (muzzle cores, beam
 	# contact, secondary pops, death flames): refused or in reduce-flashing mode it becomes a soft lift with no peak
 	# Issue 504: the counter adds this sprite's lit area to the bright ones around it (flash_at).
@@ -804,7 +933,7 @@ func spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1:
 			kind = 18
 			i = minf(i, 3.0) * 0.4
 			life = maxf(life * 3.0, 0.4)
-	_emit_spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px)
+	_emit_spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px, contact_at)
 
 
 # The sprite itself, after the flash decision. Pop and shield crackle book their own pictures.
@@ -813,13 +942,13 @@ var rib_log = null     # checks only (issue 1586): an Array here logs every ribb
 
 
 func _emit_spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, kind: int, vel := Vector3.ZERO,
-		drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0) -> void:
+		drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0, contact_at := 0.0) -> void:
 	if spr_kinds != null:
 		spr_kinds[kind] = int(spr_kinds.get(kind, 0)) + 1
 	var smoke := kind == SH.ROCKET_SMOKE or SMOKY.has(kind)
 	var pool: POOLS.Pool = pools["smk"] if smoke else pools["spr"]
 	pool.emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life), Vector4(col.r, col.g, col.b, i),
-		Vector4(s0 * unit, s1 * unit, kind, minf(rng.randf(), 0.999) + floorf(clampf(px, 0.0, 4000.0))), Vector4(0.0, acc, drag, spin)))
+		Vector4(s0 * unit, s1 * unit, kind, minf(rng.randf(), 0.999) + floorf(clampf(px, 0.0, 4000.0))), Vector4(-contact_at, acc, drag, spin)))
 
 
 # A sprite with its own pixel floor (the same as spr with px; shorter to call).
@@ -830,11 +959,11 @@ func sprx(px: float, p: Vector3, t: float, life: float, col: Color, i: float, s0
 
 # `wpx`, `lpx` (F3 round 2): this streak's own minimum width and length on screen (pixels at 1080 lines; 0: the kind's).
 func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
-		drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0) -> void:
+		drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0, contact_at := 0.0) -> void:
 	assert(kind not in [1, 7, SPARK_KIND], "Sparks must use fx.spark")
 	var pool: POOLS.Pool = pools["null"] if kind == 5 else pools["stk"]
 	pool.emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life),
-		Vector4(col.r, col.g, col.b, i), Vector4(length, w * unit, drag, kind), Vector4(0.0, acc, wpx, lpx)))
+		Vector4(col.r, col.g, col.b, i), Vector4(length, w * unit, drag, kind), Vector4(-contact_at, acc, wpx, lpx)))
 
 
 # All thrown sparks use the analytic streak, including crystal glints. This enum selects the
@@ -849,11 +978,11 @@ const HOT_FLECK_SPRITE := 19
 # Keep older callers working. Flight kinds keep their own path, but retired spark
 # kinds use the shared spark mask with the caller's original tint and blur time.
 func stk(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
-		drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0) -> void:
+		drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0, contact_at := 0.0) -> void:
 	if kind in [1, 7, SPARK_KIND]:
 		spark(p, t, life, FLOOK.FALLBACK, i, length, w, vel, drag, wpx, lpx, SparkRole.HULL, col)
 	else:
-		flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx)
+		flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx, contact_at)
 
 
 static func spark_colour(faction: String, role := SparkRole.HULL) -> Color:
@@ -921,12 +1050,12 @@ func sound():
 
 # One head follows the real gauss flight; its deposited light cools for 0.70 s.
 # Unlike ordinary capped streaks, this history is measured against shot length.
-func null_trace(from: Vector3, to: Vector3, t: float, flight: float, col: Color, k: float) -> void:
+func null_trace(from: Vector3, to: Vector3, t: float, flight: float, col: Color, k: float, contact_at := 0.0) -> void:
 	var dv := to - from
 	var axis := dv.normalized()
 	(pools["null"] as POOLS.Pool).emit(POOLS.pack(Vector4(from.x, from.y, from.z, t),
 		Vector4(axis.x, axis.y, axis.z, flight + 0.70), Vector4(col.r, col.g, col.b, 5.0),
-		Vector4(dv.length(), 0.4 * k * unit, flight, 5.0), Vector4.ZERO))
+		Vector4(dv.length(), 0.4 * k * unit, flight, 5.0), Vector4(-contact_at, 0.0, 0.0, 0.0)))
 
 
 # `px` (F3 round 2): the ring's own final size on screen in pixels (shock rings and ripples, kinds 1 to 3); the floor
@@ -993,10 +1122,10 @@ func rcone(axis: Vector3, spread: float) -> Vector3:
 # Issue 504: flash_ok(T) still counts unconditionally (a flash whose area is unknown always counts: the vent ignition,
 # the death core, a big light). Given where it is (p, its world size, its pixel floor, its life) a counted flash is also
 # remembered for the area sums of flash_at, so a small flash beside it adds up with it.
-func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW) -> bool:
+func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false) -> bool:
 	if reduce_flashing:
 		return false
-	var ok := _flash_count(T)
+	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
 		var cd := _flash_disc(p, size, px)
@@ -1008,7 +1137,8 @@ func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_
 	return ok
 
 
-func _flash_count(T: float) -> bool:
+func _flash_count(T: float, hero: bool) -> bool:
+	var cap := FLASH_CAP if hero else FLASH_ROUTINE_CAP
 	var near := PackedFloat64Array()
 	for f in _flashes:
 		if absf(f - T) < FLASH_WINDOW:
@@ -1020,7 +1150,7 @@ func _flash_count(T: float) -> bool:
 	for f in near:
 		if f <= T:
 			c += 1
-	var ok := c <= FLASH_CAP
+	var ok := c <= cap
 	# flashes booked after T: their trailing seconds (f - 1, f] now hold T too
 	if ok:
 		for f2 in near:
@@ -1029,7 +1159,7 @@ func _flash_count(T: float) -> bool:
 				for f in near:
 					if f > f2 - 1.0 and f <= f2:
 						c2 += 1
-				if c2 > FLASH_CAP:
+				if c2 > cap:
 					ok = false
 					break
 	if not ok:
@@ -1064,14 +1194,14 @@ func _flash_count(T: float) -> bool:
 # Issue 461: `yield_last` (gun hits and muzzles, not torpedoes): a flash that would have to be counted is drawn soft
 # instead, so gun fire never spends the three flashes a second that deaths' core flashes need. In the 20-ship storm gate
 # salvos of shell hits stacked past the limit, were counted (often booked ahead, at the volley's fire time) and a frigate's
-# and a cruiser's core flash were then turned soft. The limit, the window and the cap are unchanged; a hit only ever asks
-# for less. Its log row is marked as yielded (flash_area_log column 9).
-func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false) -> bool:
+# and a cruiser's core flash were then turned soft. Its log row is marked as yielded (flash_area_log column 9).
+# Hero beats can book the reserved third slot, never a fourth. Small, uncounted flashes keep their area test.
+func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
 	flash_lift = false
 	if reduce_flashing:
 		return false
 	if camera == null or not is_instance_valid(camera):
-		return flash_ok(T)   # no camera: every bright flash counts, as on main
+		return flash_ok(T, Vector3.INF, 0.0, 0.0, life, hero)   # no camera: every bright flash counts
 	var t0 := Time.get_ticks_usec()
 	var c := _flash_disc(p, size, px)
 	if c.is_empty():
@@ -1100,7 +1230,7 @@ func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW
 			pend("flash", t0)
 			return false
 		else:
-			bright = _flash_count(T)
+			bright = _flash_count(T, hero)
 			counted = 1 if bright else 0
 	if bright:
 		_flash_remember(T, life, c)
@@ -1270,8 +1400,9 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # Issue 461 (audit item 11): `reach` is how far the light carries, in world units (0: the pool's standing 30, about 1.7
 # hexes). A torpedo hit and a death's core flash pass two to three hexes, so the hulls round them are lit for the length
 # of the flash. Reach changes only how far the light falls off, never its peak, so the flash counter's rules are the same.
-func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0) -> void:
-	if shape == 0 and not reduce_flashing:
+# A light whose flash already got a permit does not inherit a different event's refusal.
+func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false) -> void:
+	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
 			if absf(f - t) < FLASH_WINDOW:
@@ -1287,7 +1418,7 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		peak *= 0.45
 		life *= 1.8
 		shape = 3
-	_lev.append([p, t, life, peak, col, shape, reach, false])
+	_lev.append([p, t, life, peak, col, shape, reach, booked])
 
 
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.
@@ -2043,14 +2174,25 @@ func volley(attacker_id: String, kind: String, target_id: String, opts := {}) ->
 
 
 # Fire at a point in space (gallery, misses, station guns with no attacker ship): from and to in world space.
+func pd_flak(ship_id: String, toward: Vector3) -> void:
+	var defender = ship(ship_id)
+	if defender == null or defender.dead or not is_instance_valid(defender.root):
+		return
+	var muzzle := WEAP._pd_origin(defender, toward)
+	if muzzle.is_finite():
+		WEAP.pd_flak(self, muzzle, toward, now, defender.faction)
+
+
 func volley_at(from: Vector3, kind: String, to: Vector3, opts := {}) -> Dictionary:
 	return WEAP.volley_points(self, from, kind, to, opts)
 
 
-func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> void:
+# Returns the hull-local contact, if any, without waiting for the hit reaction.
+func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
 	var target: SHIP = ships.get(id)
 	if target != null and not target.dead and not target.gone:
-		WEAP.standalone_hit(self, target, hit, from, breaking)
+		return WEAP.standalone_hit(self, target, hit, from, breaking)
+	return null
 
 
 # hit_lp (issue 1239): the breaking hit's point on the shield, in the shield's frame (a volley's "hit_pts"); INF aims
@@ -2060,7 +2202,8 @@ func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
 		(ships[id] as SHIP).shield_break(self, quad, hit_lp)
 
 
-func death(id: String, cause := "blast") -> float:
+# kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.
+func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	var s: SHIP = ships.get(id)
 	if s == null or s.dead or s.gone:
 		return 0.0
@@ -2069,7 +2212,7 @@ func death(id: String, cause := "blast") -> float:
 	s.end_brownout()
 	stats["deaths"] += 1
 	var t0 := Time.get_ticks_usec()
-	var r: float = DEATH.death(self, s, cause)
+	var r: float = DEATH.death(self, s, cause, kill)
 	pend("death", t0)
 	_core_at.erase(id)
 	# A burnt-out hulk or a small hull has no staged core; a big Chorus rupture has one (issue 1238: its kill beat comes
@@ -2305,6 +2448,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	spark(at, T, 0.5, "ithar", 0.02, 0.06, 0.1, Vector3.RIGHT)
 	for k in [0, 1, 2, 3, 4, SH.RING_HARMONIC]:
 		ring(at, Vector3.UP, T, 0.5, c, 0.02, 0.5, 1.0, k)
+	# issue 2419 r4: a layer that is on draws one faint particle in its own pool, so its pipeline is built under the cover
+	for lname in FX_LAYERS.LAYERS:
+		var LW = FX_LAYERS.mod(lname)
+		if LW != null and LW.has_method("warm"): LW.warm(self, at, T)
 	for k in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, SH.RIB_NULL_LANCE]:
 		rib(at, Vector3(1, 0, 0), 2.0, T, 0.5, c, 0.02, 0.2, 0.2, k)
 	shd(at, T, 0.5, Vector3.ZERO, 0.2, 1.0)
@@ -2348,16 +2495,21 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	if not compat:
 		mats.append(mat(SH.SPRITE, 1, "#define SOFT\n"))
+	var death_cards := {}
 	for band in ["small", "cruiser", "capital"]:
 		for kind in ["flash", "vent", "cool"]:
 			var baked := DEATH.flipbook_material(self, kind, band)
 			baked.set_shader_parameter("born", now)
 			baked.set_shader_parameter("intensity", 0.01)
 			mats.append(baked)
+			death_cards[baked] = true
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
+	for lname in FX_LAYERS.LAYERS:   # issue 2419 r4: the layers' own picture and plate materials, when on
+		var LW = FX_LAYERS.mod(lname)
+		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
 	# shader: their first launch or hit compiled them mid-fight (a 53 ms frame with 3 surface pipelines at the gate scene)
 	mats.append_array([mat(WEAP.DRIVE, 1), mat(WEAP.STAR_BODY), mat(SH.ORDNANCE_CORONA, 1, "", "star corona")])
@@ -2387,6 +2539,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			production.set_shader_parameter("born", now)
 			production.set_shader_parameter("intensity", 0.01)
 			mats.append(production)
+			if rel.begins_with("death/"):
+				death_cards[production] = true
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2399,6 +2553,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_shaders["warm:" + str(mats[i].shader.code.hash())] = mats[i].shader
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
+		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
+		if death_cards.has(mats[i]):
+			mi.mesh = pictures().quad
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
 		mi.position = Vector3((i % 4 - 1.5) * 2.5, (i / 4 - 1.0) * 2.5, 0) * unit
 		tmp.add_child(mi)
@@ -2452,7 +2610,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	for sid in ships.keys():
 		if not ships.has(sid):
 			continue
-		hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+		var ship: SHIP = ships[sid]
+		hk = _warm_hull_meshes(tmp, ship, seen, hk)
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)

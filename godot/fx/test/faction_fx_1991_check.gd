@@ -198,8 +198,10 @@ func _check_wreck(world: Node3D) -> void:
 			var mat := (segment as MeshInstance3D).material_override as StandardMaterial3D
 			_check(not mat.no_depth_test and mat.emission_enabled, key + " segment depth-tests and keeps its emission")
 	# faction_death_style_check also advances the real seam clock and checks the six material families.
-	_check(DEATH.SLAG.contains("base = scorch_tint") and DEATH.SLAG.contains("hot * seam * temperature * temperature")
-		and not DEATH.SLAG.contains("face_glow"), "cold caps take dark hull pigment and emit heat only along the cooling seam")
+	_check(DEATH.SLAG.contains("base = scorch_tint") and DEATH.SLAG.contains("seam = edge *")
+		and DEATH.SLAG.contains("pow(temperature, cool_pow) * seam * structure")
+		and DEATH.SLAG.contains("EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain")
+		and not DEATH.SLAG.contains("face_glow"), "cold caps take dark hull pigment and emit bounded heat only along the cooling seam")
 
 
 func _run() -> void:

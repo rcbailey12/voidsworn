@@ -242,6 +242,8 @@ func _still_run() -> void:
 	var fx = b.gfx
 	if fx == null:
 		return
+	if args.has("env-quality"):
+		fx.quality = "max"   # issue 2419: effects at max even when the environment is capped for the cloud
 	fx.manual = true
 	var deaths: Array = []
 	for want in ["Frigate", "Destroyer", "Cruiser"]:
@@ -605,7 +607,9 @@ func _build(mode: String, seed: int) -> bool:
 	HULL.reset_late()   # issue 376: count only the shaders this battle first builds after its warm-up
 	b = BattleScene.instantiate()
 	b.external = true
-	b.args["quality"] = "max"
+	# issue 2419: --env-quality high for a cloud --still run on lavapipe (its JIT crashes on the max-only screen-space
+	# passes); _still_run puts the effects back on max. The PC never passes it.
+	b.args["quality"] = str(args.get("env-quality", "max"))
 	b.args["no-tips"] = true
 	if mode in ["fx_off", "floor"]:
 		b.args["nofx"] = true

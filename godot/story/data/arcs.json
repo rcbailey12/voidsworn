@@ -16,10 +16,10 @@
       "hull": "#d9dde2",
       "trim": "#24211f",
       "glow": "#ff8a3a",
-      "pattern": "Frost-white armor plate over matte black iron trim, glowing ember radiator fins, and chalked crew names along the flanks."
+      "pattern": "Frost-white armor plate over matte black iron trim, ember light in the radiator fin slats, and chalked crew names along the flanks."
     },
     "unlock_variant": "vs_penitent_l",
-    "unlock_name": "Vigil lance-cruiser"
+    "unlock_name": "Vigil lancer"
   },
   "hegemony": {
     "arc": "Registry Order 41",
@@ -30,17 +30,17 @@
       "glyph": "A",
       "col": "#9fc4ff"
     },
-    "title": "Warden of the Rim",
+    "title": "Registrar of the Rim",
     "paint": {
       "id": "anchorage_black",
-      "n": "Bastion Black",
+      "n": "Anchorage Black",
       "hull": "#1c2433",
       "trim": "#c4ccd5",
       "glow": "#9fc4ff",
       "pattern": "Charcoal stealth hull with silver wedge trim and a single white stripe commemorating the column that survived."
     },
     "unlock_variant": "h_interdictor_e",
-    "unlock_name": "Cordon column escort"
+    "unlock_name": "Cordon escort column"
   },
   "corsair": {
     "arc": "Rook's Trail",
@@ -61,14 +61,14 @@
       "pattern": "Soot-black hull riveted over with mismatched trophy plates from all six factions and twin crimson running lights along the flanks."
     },
     "unlock_variant": "c_marauder_g",
-    "unlock_name": "Trophy wrecker"
+    "unlock_name": "Trophy breaker"
   },
   "chorus": {
     "arc": "Consume the Cores",
     "medal": {
       "id": "arc_chorus",
       "n": "Core-Devourer",
-      "d": "Swallow the surviving Lattice cores at the Hollow Sun to finish the Chorus story.",
+      "d": "Swallow the last hot Lattice cores at the Hollow Sun. Finish the Chorus story.",
       "glyph": "S",
       "col": "#ffd27a"
     },
@@ -82,7 +82,7 @@
       "pattern": "Dark scorched carapace veined with slow-pulsing gold thermal channels."
     },
     "unlock_variant": "b_razor_e",
-    "unlock_name": "Star-gorged bladeback"
+    "unlock_name": "Star-gorged blade brood"
   },
   "ithar": {
     "arc": "The Last Lens",
@@ -124,6 +124,6 @@
       "pattern": "Violet-black sunshade plates inlaid with pale gold, shifting the corona glow from cold violet to remembered sunlight."
     },
     "unlock_variant": "d_jackal_h",
-    "unlock_name": "Archive guard flare"
+    "unlock_name": "Archive guard frame"
   }
 }

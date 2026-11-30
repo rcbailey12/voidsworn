@@ -52,8 +52,10 @@ var W: Dictionary = {}  # the JS window._* transients: rewardCfg, rw, relicChoic
 var promote_after: Callable = Callable()
 var cur_event = null
 # Story arcs (godot/story/README.md "Story arcs"): a faction arc card at the start of each sector, drawn by the event screen.
-# OFF until the coordinator relays Ryan's approval of the arc text; with arcs_on false nothing below runs, so parity is unchanged.
-var arcs_on := false
+# Issue 1990 run 3: ON, so the beat 3 choices Ryan kept (Pick Sheet, Nov 24 2026) are reached through the outlines.md beats
+# 1 and 2 (godot/story/data/arcs/<fac>.json). Only a host that sets arc_source (campaign_ui.gd) shows cards, so the sims
+# and campaign parity run unchanged. Set false to hide beats 1 and 2 again; beat 3 then offers its fallback choices.
+var arcs_on := true
 var arc_source = null    # Callable(beat 1..3) -> event-shaped card (story.arc_beat), {} when the faction has no arc file
 var arc_chose_cb = null  # Callable(card, key) (story.arc_chose), after the campaign applied the choice
 var arc_end_cb = null    # Callable(won) (story.arc_end), at the end of a run whose beat 3 was played
@@ -81,17 +83,21 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
 const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CLASS_TRACK_MAX", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "MASTERY_XP", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_XP", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
-	var txt = FileAccess.get_file_as_string(path)
-	var j = JSON.parse_string(txt)
-	if j == null: return "cannot read " + path
-	if not (j is Dictionary) or not (j.get("tables") is Dictionary): return "campaign tables: " + path + " has no tables"
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return "cannot read " + path
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	var j = json.data
+	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
+		return "invalid campaign table envelope in " + path
 	var missing := []
 	for n in REQUIRED_TABLES:
 		if not j["tables"].has(n): missing.append(n)
 	if not missing.is_empty(): return "campaign tables missing (re-run godot/campaign/test/node/export_campaign.js): " + ", ".join(missing)
-	TB = _dec(j["tables"])
-	var sum = JSM.sha256(JSM.canon(TB, "t", {}, true))
+	var tables: Dictionary = _dec(j["tables"])
+	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
 	if sum != j["sha256"]: return "campaign table checksum differs: " + sum + " vs " + str(j["sha256"])
+	TB = tables
 	W_ = TB.W; HULLS = TB.HULLS; FACTIONS = TB.FACTIONS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
 	RANKS = TB.RANKS; RANK_XP = TB.RANK_XP; PATRONS = TB.PATRONS; BOONS = TB.BOONS; BOON_FX = TB.BOON_FX; BOON_D = TB.BOON_D; BOON_NEED = TB.BOON_NEED
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; HEAT = TB.HEAT; HULL_VARIANTS = TB.HULL_VARIANTS; MASTERY_XP = TB.MASTERY_XP; MASTERY_PERKS = TB.MASTERY_PERKS; LINEAGE_XP = TB.LINEAGE_XP; LINEAGE_TREES = TB.LINEAGE_TREES; TREE_FX = TB.TREE_FX
@@ -457,6 +463,9 @@ static func saneRun(r) -> bool:
 static func saneSave(o) -> bool:
 	return o is Dictionary and (o.has("run") or o.get("meta") != null) and (o.get("meta") == null or saneMeta(o["meta"])) and saneRun(o.get("run"))
 
+static func _complete_save(o) -> bool:
+	return saneSave(o) and saneMeta(o.get("meta"))
+
 static func _has_run(r) -> bool:
 	return r is Dictionary and not jt(r.get("none")) and not jt(r.get("over"))
 
@@ -508,7 +517,9 @@ func _persist_save(meta_only: bool, cleared_run: bool) -> void:
 		return
 	if FileAccess.file_exists(save_path):
 		var prev = FileAccess.get_file_as_string(save_path)
-		if prev != data and saneSave(_dec(_json_quiet(prev))):
+		# Issue 2217: only a complete copy (sound run and a sound profile) may replace the backup. A primary that lost its
+		# profile was recovered from the backup, so the backup stays the last complete copy until a new save is durable.
+		if prev != data and _complete_save(_dec(_json_quiet(prev))):
 			if not _write_atomic(save_path + ".bak", prev): push_warning("campaign: could not refresh the backup save")
 	if not _write_atomic(save_path, data):
 		last_save_ok = false; toast("This computer could not save the game (is the disk full?).")
@@ -525,18 +536,56 @@ func _write_atomic(path: String, text: String) -> bool:
 static func _json_quiet(t: String) -> Variant:   # a damaged save is expected now and then: parse without an engine error
 	var j = JSON.new()
 	return j.data if j.parse(t) == OK else null
-# A valid primary wins even if it is profile-only. If neither copy is sound, recover the profile from either copy.
-static func _resolve_save(primary, backup) -> Dictionary:
+# Issue 2217: single-slot save invariant. One profile owns one save path plus its .bak, and _persist_save
+# only ever writes .bak from that same path, so a backup with no run is this slot's profile from before the
+# run started (or the abandon snapshot) and belongs to the same save. Identity metadata in a backup run
+# (t0, fac, admiral) must agree with the primary run; a backup holding another save's run is rejected.
+static func _run_identity(r) -> String:
+	if not (r is Dictionary): return ""
+	var t0 = r.get("t0")
+	var fac = r.get("fac")
+	var admiral = r.get("admiral")
+	if t0 == null and fac == null and admiral == null: return ""
+	return str(t0) + "|" + str(fac) + "|" + str(admiral)
+static func _same_save(primary: Dictionary, backup) -> bool:
+	if not (backup is Dictionary): return false
+	var b_run = backup.get("run")
+	var b_id := _run_identity(b_run)
+	if not _has_run(b_run):
+		# Profile-only backup: the same slot's pre-run profile. Reject any identity metadata it still carries
+		# unless it matches the primary run.
+		return b_id == "" or b_id == _run_identity(primary.get("run"))
+	return _has_run(primary.get("run")) and b_id != "" and _run_identity(primary.get("run")) == b_id
+# A complete primary wins even if it is profile-only. A readable primary that kept its run but lost its
+# profile takes the profile from the backup of the same save (issue 2217), never from a different save.
+# A valid primary run is never replaced by another save's run: when the profile cannot be borrowed, the
+# malformed profile is dropped so the run loads with the default profile. If neither copy is sound,
+# recover the profile from a same-save copy.
+static func _resolve_save(primary, backup, recovery: Dictionary = {}) -> Dictionary:
+	var primary_run_ok: bool = primary is Dictionary and _has_run(primary.get("run")) and saneRun(primary.get("run"))
+	if primary_run_ok and not saneMeta(primary.get("meta")):
+		var kept: Dictionary = primary.duplicate(true)
+		if backup is Dictionary and saneMeta(backup.get("meta")) and _same_save(primary, backup):
+			kept["meta"] = backup["meta"]
+		else:
+			kept.erase("meta")
+		return kept
 	if saneSave(primary): return primary
-	if saneSave(backup): return backup
+	if saneSave(backup):
+		recovery["used_backup"] = true
+		return backup
 	var resolved: Dictionary = primary if primary is Dictionary else {}
 	if not saneMeta(resolved.get("meta")):
 		resolved.erase("meta")
-		if backup is Dictionary and saneMeta(backup.get("meta")):
+		# Here the primary has no usable run (a usable run returned above), so the slot's own backup is the only
+		# profile left and is recovered even when its run is broken. The identity check guards only a usable run.
+		var run = resolved.get("run")
+		var run_usable: bool = _has_run(run) and saneRun(run)
+		if backup is Dictionary and saneMeta(backup.get("meta")) and (not run_usable or _same_save(resolved, backup)):
 			# Keep a usable primary run. Otherwise take the backup profile and its telemetry together.
-			var run = resolved.get("run")
 			if run == null or not saneRun(run):
 				resolved = backup
+				recovery["used_backup"] = true
 			else:
 				resolved["meta"] = backup["meta"]
 	if not saneRun(resolved.get("run")):
@@ -544,10 +593,9 @@ static func _resolve_save(primary, backup) -> Dictionary:
 		resolved["brokenRun"] = true
 	return resolved
 
-static func _read_save(path: String) -> Dictionary:
+static func _read_save(path: String, recovery: Dictionary = {}) -> Dictionary:
 	var primary = _dec(_json_quiet(FileAccess.get_file_as_string(path)))
-	if saneSave(primary): return primary
-	var resolved := _resolve_save(primary, _dec(_json_quiet(FileAccess.get_file_as_string(path + ".bak"))))
+	var resolved := _resolve_save(primary, _dec(_json_quiet(FileAccess.get_file_as_string(path + ".bak"))), recovery)
 	if resolved.is_empty() and (FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")):
 		resolved["brokenRun"] = true
 	return resolved
@@ -580,9 +628,25 @@ func _apply_save(o: Dictionary) -> void:
 	if o.get("uid") is float or o.get("uid") is int: UID = max(UID, int(o["uid"]))
 
 func load_save_text(s: String, bak: String = "") -> void:
-	_apply_save(_resolve_save(_dec(_json_quiet(s)), _dec(_json_quiet(bak))))
+	var recovery := {}
+	var data := _resolve_save(_dec(_json_quiet(s)), _dec(_json_quiet(bak)), recovery)
+	_apply_save(data)
+	if recovery.get("used_backup", false) and not s.is_empty():
+		_toast_backup_recovery(data)
 func persist_load() -> void:
-	_apply_save(_read_save(save_path))
+	var recovery := {}
+	var data := _read_save(save_path, recovery)
+	_apply_save(data)
+	if recovery.get("used_backup", false):
+		_toast_backup_recovery(data, FileAccess.get_modified_time(save_path + ".bak"))
+
+func _toast_backup_recovery(data: Dictionary, fallback_time := 0) -> void:
+	var meta = data.get("meta")
+	var updated = meta.get("updated") if meta is Dictionary else null
+	var seconds := int(float(updated) / 1000.0) if (updated is int or updated is float) and updated > 0 else fallback_time
+	var when := " from " + Time.get_datetime_string_from_unix_time(seconds, true) + " UTC" if seconds > 0 else ""
+	var recovered := "backup profile" if jt(data.get("brokenRun")) else "backup"
+	toast("Your last save could not be loaded. Loaded the %s%s." % [recovered, when])
 
 # ======================= core.js: run state =======================
 func capName(fac) -> String:
@@ -2126,15 +2190,17 @@ func _resume_saved_battle() -> bool:
 	# The snapshot carries its own run (taken at the round start), so it does not need the checkpoint to point at the fight: the
 	# checkpoint is usually the map before the stop was entered (Artoo on PR 1486). It must belong to the same run, and any newer
 	# checkpoint outside a battle has already dropped it (saveRun).
-	elif str(SAVED_RUN.get("t0")) != str(sb.get("t0")) or SAVED_RUN.get("reward") != null: why = "the save belongs to another run"
+	elif str(SAVED_RUN.get("t0")) != str(sb.get("t0")): why = "the save belongs to another run"
+	elif SAVED_RUN.get("reward") != null: why = "the run has already reached its reward"
 	var res = {}
 	if why == "":
 		res = battle_restore.call(sb)
+		if res is Dictionary and res.has("launch_error"): return true   # the host is returning to title, keep the checkpoint untouched
 		if not (res is Dictionary) or res.has("error") or not (res.get("B") is Dictionary) or not (res.get("run") is Dictionary): why = str(res.get("error", "restore failed")) if res is Dictionary else "restore failed"
 	if why != "":
 		saved_battle = null
 		push_warning("campaign: the round save was not used (%s); back to the last checkpoint" % why)
-		if why == "the snapshot is from other rules": toast("The game was updated since this save, so the run goes back to its last checkpoint before this fight.")
+		toast(_round_restore_message(why))
 		return false
 	RUN = res["run"]; B = res["B"]
 	if sb.get("campaignRng") is int or sb.get("campaignRng") is float:
@@ -2147,6 +2213,28 @@ func _resume_saved_battle() -> bool:
 	show_page("battle", {"cfg": c}, acts)
 	pending_battle = c; battle_requested.emit()
 	return true
+
+static func _round_restore_message(why: String) -> String:
+	match why:
+		"the snapshot is from other rules":
+			return "The game was updated since this save, so the run goes back to its last checkpoint before this fight."
+		"no battle scene":
+			return "The battle scene is unavailable. Loaded the last checkpoint."
+		"the save belongs to another run":
+			return "The round save is from another run. Loaded the last checkpoint."
+		"the run has already reached its reward":
+			return "This run already reached its reward. Loaded the last checkpoint."
+		"empty snapshot":
+			return "The round save is empty. Loaded the last checkpoint."
+		"snapshot does not unpack":
+			return "The round save could not be read. Loaded the last checkpoint."
+		"snapshot has the wrong shape", "the snapshot has the wrong shape":
+			return "The round save has the wrong format. Loaded the last checkpoint."
+	if why == "rules not loaded" or why.begins_with("rules: ") or why.begins_with("rules tables are broken: "):
+		return "The battle rules could not be loaded. Loaded the last checkpoint."
+	if why.begins_with("snapshot container "):
+		return "The round save is damaged. Loaded the last checkpoint."
+	return "Could not restore the saved round. Loaded the last checkpoint."
 # Issue 1451: the battle scene's round start has settled; write the round's snapshot beside the last checkpoint.
 # snap: battle_api take_round_snapshot(). True when it is on disk (or saves are off).
 func save_battle_round(snap: Dictionary) -> bool:
@@ -2238,7 +2326,9 @@ func ACT_equip(arg: String) -> void:   # R1 (MOD-3, Codex PR #1): only a well-fo
 	if RUN == null: return
 	var p = arg.split(":")
 	if p.size() != 2 or p[0].length() > 15 or not p[0].is_valid_int() or p[0].begins_with("-") or p[0].begins_with("+") or (p[0].length() > 1 and p[0].begins_with("0")): return
-	if _fit_from_hold(int(p[0]), _ship(p[1])): _fleet_back()
+	if _fit_from_hold(int(p[0]), _ship(p[1])):
+		if page.get("kind") == "shipyard": shipyardScreen(yard_node)
+		else: _fleet_back()
 func _pop_mod(sh, i, got: Array) -> void:
 	if i < sh["mods"].size(): got.append(sh["mods"].pop_at(i))
 func ACT_unequip(arg: String) -> void:
@@ -2494,6 +2584,7 @@ func _apply_preview_op(action: String, key := "", slot := -1) -> Dictionary:
 		for entry in p["entries"]:
 			var live: Dictionary = entry["before"]; var after: Dictionary = entry["after"]
 			live["hp"] = after["hp"]
+			if live.has("yard_sections") and not after.has("yard_sections"): live.erase("yard_sections")
 			if action == "refit" or action == "upgradeMk":
 				live["mk"] = after["mk"]; live["mods"] = after["mods"]
 				if after.has("hpOwed"): live["hpOwed"] = after["hpOwed"]
@@ -2586,12 +2677,14 @@ func needMet(nd) -> bool:
 	if jt(nd.get("cred")) and float(RUN["credits"]) < float(nd["cred"]): return false
 	if jt(nd.get("vet")) and not RUN["fleet"].any(func(s): return float(z0(s["cap"].get("rank"))) >= float(nd["vet"])): return false
 	if jt(nd.get("flag")) and not flagIs(nd["flag"], nd.get("flagK")): return false
+	if jt(nd.get("lock")): return false   # issue 1990: a beat 3 choice an earlier story choice closed
 	if jt(nd.get("intel")):
 		var nem0 = nemActive(); var rv = nem0["revealed"] if (nem0 is Dictionary and nem0.get("revealed") is Array) else []
 		if rv.size() < float(nd["intel"]): return false
 	return true
 func needText(nd) -> String:
 	if not jt(nd): return ""
+	if nd.get("say") is String and nd["say"] != "": return "Needs " + nd["say"]   # issue 1990: a beat 3 choice names the earlier choice it needs
 	var p = []
 	if jt(nd.get("fac")):
 		var fs = nd["fac"] if nd["fac"] is Array else [nd["fac"]]; var nm = []
@@ -3037,7 +3130,10 @@ func _beat_fill(tpl, bw) -> String:   # JS replace: the first occurrence only
 func nemOpenLine(N) -> Variant:
 	var P = nemPersonaVoice(N)
 	if P == null: return null
-	if jt(N.get("gloat")) and jt(NEM_LINES["gloat"].get(N["gloat"])): return NEM_LINES["gloat"][N["gloat"]]
+	if jt(N.get("gloat")):
+		var gloat_key = N["gloat"]
+		var gloat_copy = NEM_VOICE[N["fac"]].get("gloat", {}).get(gloat_key, NEM_LINES["gloat"].get(gloat_key))
+		if jt(gloat_copy): return gloat_copy
 	var bw = (NEM_BEAT_WORD[N["last_beat"]] if jt(NEM_BEAT_WORD.get(N["last_beat"])) else N["last_beat"]) if jt(N.get("last_beat")) else null
 	if float(z0(N.get("beaten"))) + float(z0(N.get("scars"))) > 0 and jt(bw):
 		var cnt = NEM_BEAT_COUNTER.get(N["last_beat"])
@@ -3430,7 +3526,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			RUN["credits"] = float(RUN["credits"]) + float(z0(r.get("cost"))); out.append("You don’t have the command points to add this ship. Your credits are returned.")
+			RUN["credits"] = float(RUN["credits"]) + float(z0(r.get("cost"))); out.append("You don’t have the command points to add this ship." + (" Your credits are returned." if float(z0(r.get("cost"))) > 0 else ""))
 	var upgraded_uid = null   # R1 (TXT-2, Codex PR #1): the shipwright's repair goes to the next most damaged ship, not back to the one he upgraded
 	if jt(r.get("upgradeOne")):
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
@@ -3536,8 +3632,9 @@ func _restore_legacy_story_modifier() -> void:
 	# The old mid-battle checkpoint erased the modifier but retained the story choice.
 	var beat = TB.STORY_BEAT3[RUN["fac"]]
 	var choice = str(RUN["flags"].get(beat["id"], ""))
-	if not choice.is_valid_int() or int(choice) < 0 or int(choice) >= beat["o"].size(): return
-	var mods = _story_modifiers(beat["o"][int(choice)]["r"], {})
+	var old_o = beat.get("legacy_o", beat["o"])   # issue 1990: a numbered choice names one of the options that played before
+	if not choice.is_valid_int() or int(choice) < 0 or int(choice) >= old_o.size(): return
+	var mods = _story_modifiers(old_o[int(choice)]["r"], {})
 	if not mods.is_empty(): RUN["storyNext"] = mods
 # Story arcs: after the sector intro (beat 1) and each sector change (beats 2 and 3), the arc card opens as an event.
 func _arc_after(md) -> bool:
@@ -3581,13 +3678,13 @@ func ACT_eventChoice(a: String) -> void:
 	if paying and RUN["relics"].size() > 1 and not (j >= 0 and j < RUN["relics"].size()):
 		relic_pick_modal(i); return   # issue 1449: pick the salvage first
 	eventFlags(cur_event, o, i)
+	if paying and j >= 0:   # the salvage the player picked is the piece spent (arc cards too: Artoo audit, PR 2020)
+		o = o.duplicate(); o["r"] = o["r"].duplicate(); o["r"]["payRelicAt"] = j
 	if jt(cur_event.get("arc")):
 		_arc_choice(o, i); cur_event = null; return
 	var event = cur_event
 	cur_event = null
 	var r = o["r"]
-	if paying and j >= 0:
-		r = r.duplicate(); r["payRelicAt"] = j
 	if r is Dictionary and jt(r.get("fight")):
 		var n = findNode(RUN["curNode"])
 		if n != null: n["evFight"] = or_(o.get("k"), str(i))   # issue 1628
@@ -3604,28 +3701,81 @@ func _event_battle_cfg(n: Dictionary, outcome: Dictionary) -> Dictionary:
 # Approved beat 3 content shares the browser table and existing event screens.
 func beat3Text(t: String) -> String:
 	return t.replace("{rival}", nemFull() if nemFull() != "" else "the enemy commander")
+# Issue 1990: the outlines.md beat 3 choices read the beat 1 and 2 story flags (RUN.flags, written by the arc cards).
+# A condition uses the arc.gd syntax: terms joined by "&" must all hold, a term lists alternatives with "|", "!" negates;
+# the only atom is flag:<name> (a story flag, or the key of the beat 3 choice taken). An option whose "if" fails is not offered; a callback line whose "if" fails is not shown.
+# With no story flag set (arcs_on false, or a host without arc cards), each card offers only its plain choices (the fallback).
+func beat3Cond(c, run = null) -> bool:
+	var src = run if run != null else RUN
+	var flags = src.get("flags") if src is Dictionary else null
+	if not (flags is Dictionary): flags = {}
+	if not (c is String) or c == "": return true
+	for term: String in c.split("&"):
+		var any := false
+		for alt: String in term.split("|"):
+			var a: String = alt.strip_edges(); var neg: bool = a.begins_with("!")
+			if neg: a = a.substr(1).strip_edges()
+			# flag:<name> holds when that story flag is set, or when a beat 3 choice keyed <name> was taken (the card writes
+			# RUN.flags[<card id>] = <choice key>; Artoo on PR 2355: a RUN_ENDING path must see vs_bought, old saves too)
+			var name: String = a.substr(5)
+			var v: bool = a.begins_with("flag:") and (flags.get(name) != null or flags.values().has(name))
+			if v != neg:
+				any = true; break
+		if not any: return false
+	return true
+const BEAT3_CALLBACKS := 2   # at most two earlier choices are read back on one card (outlines.md, How an arc works)
 func beat3Card() -> Dictionary:
 	if RUN == null or float(RUN["sector"]) != 3: return {}
 	var row: Dictionary = TB.STORY_BEAT3[RUN["fac"]]
 	if RUN.get("flags", {}).has(row["id"]): return {}
 	var ev = row.duplicate(true)
+	ev.erase("legacy_o"); ev.erase("callbacks"); ev.erase("lines_if")
 	ev["arc"] = true; ev["beat"] = 3
-	var text = row["lines"].duplicate()
+	var text = []
+	for cb in row.get("callbacks", []):
+		if text.size() < BEAT3_CALLBACKS and beat3Cond(cb.get("if")): text.append(cb["t"])
+	# Neon story pass, Nov 29 2026: a row may hold lines_if {if, lines}; when its condition holds, those spoken lines replace
+	# the row's lines (the Chorus card when Hunger silenced Memory has no Memory voice and no two-throat choice).
+	var spoken = row["lines"]
+	if row.get("lines_if") is Dictionary and beat3Cond(row["lines_if"].get("if")): spoken = row["lines_if"]["lines"]
+	text.append_array(spoken)
 	text.append(row["spotlights"].get(RUN["admiral"], ""))
-	ev["b"] = "\n\n".join(PackedStringArray(text.map(func(t): return beat3Text(t))))
-	ev["outs"] = {}; ev["labels"] = {}
-	for i in range(ev["o"].size()):
-		var o = ev["o"][i]; o["k"] = str(i); o["l"] = o["t"]; o["s"] = ""
-		ev["outs"][str(i)] = beat3Text(o["tx"]); ev["labels"][str(i)] = o["l"]
+	ev["b"] = "\n\n".join(PackedStringArray(text.filter(func(t): return str(t) != "").map(func(t): return beat3Text(t))))
+	ev["o"] = []; ev["outs"] = {}; ev["labels"] = {}
+	for i in range(row["o"].size()):
+		var o: Dictionary = row["o"][i].duplicate(true)
+		if not beat3Cond(o.get("if")): continue
+		if o.get("alt") is Dictionary and beat3Cond(o["alt"].get("if")):
+			for key in ["t", "s", "tx"]:
+				if o["alt"].has(key): o[key] = o["alt"][key]
+		o.erase("alt")
+		if o.get("lock") is Dictionary and beat3Cond(o["lock"].get("if")):   # shown blue and closed, with the earlier choice that closed it
+			o["need"] = {"lock": true, "say": str(o["lock"].get("need", "an earlier choice"))}
+		o.erase("lock")
+		var k := str(o["k"]) if jt(o.get("k")) else str(i)
+		o["k"] = k; o["l"] = beat3Text(str(o["t"])); o["s"] = beat3Text(str(or_(o.get("s"), "")))
+		ev["o"].append(o)
+		ev["outs"][k] = beat3Text(o["tx"]); ev["labels"][k] = o["l"]
 	return ev
 func showBeat3() -> bool:
 	var ev = beat3Card()
 	if ev.is_empty(): return false
 	cur_event = ev
 	var acts = []
-	for i in range(ev["o"].size()): A(acts, "eventChoice", i)
+	for i in range(ev["o"].size()): A(acts, "eventChoice", i, eventOptOk(ev["o"][i]))
 	show_modal("event", {"ev": ev}, acts)
 	return true
+# Issue 1990: the short ending for the run's faction goal, shown on the end-of-run page beside WIN_TITLE ("" when abandoned).
+# A row may hold "paths": [{if, win?, loss?}]; the first whose "if" holds for the run's story flags (beat3Cond) replaces that
+# ending, so an arc choice can change how the run ends (PR 2020 review: the Chorus win when Hunger silenced Memory).
+func runEnding(run, won: bool, abandoned := false) -> String:
+	if abandoned or not (run is Dictionary): return ""
+	var row = TB.get("RUN_ENDING", {}).get(run.get("fac"), {})
+	if not (row is Dictionary): return ""
+	var key := "win" if won else "loss"
+	for p in row.get("paths", []):
+		if p is Dictionary and p.has(key) and beat3Cond(p.get("if"), run): return str(p[key])
+	return str(row.get(key, ""))
 # R78 Q15 (issue 42): the Chorus run's one core-eating choice, offered before the first node of sector 3.
 func showCoreEatOffer() -> bool:
 	if not coreEatDue(): return false
@@ -4167,6 +4317,7 @@ func teachingBattle(cfg: Dictionary) -> Dictionary:
 	if float(RUN["sector"]) != 1.0 or n > 2 or cfg.get("kind") == "boss": return cfg
 	cfg["teachingBattle"] = n; cfg["fac"] = "hegemony" if n == 1 else "corsair"
 	if n == 1 or n == 2: cfg.merge({"shape": "open", "arena": "strip", "dep": "line", "edgeFeature": true}, true)   # R366 (issue 1393): Battle 2 gets Battle 1's open strip; Corsairs and reinforcements stay
+	if n == 1: cfg["dep"] = "close_line"   # R436 (issue 1403): put shooting within reach in Battle 1
 	return cfg
 func saveTeachingHistory() -> void:
 	if RUN == null or RUN.get("teachingGate") != true: return
@@ -4185,7 +4336,7 @@ func battleScreen(cfg: Dictionary) -> void:
 			rng.rnd_seed((int(sd) ^ 0x5bd1e995) & 0xFFFFFFFF)
 	if RUN["fleet"].size() <= 1 and float(z0(RUN.get("reinf"))) < float(RUN["sector"]):
 		RUN["reinf"] = RUN["sector"]; var sh = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh)
-		var r_line: String = str({"chorus": "Your surviving spores coalesce into a fresh " + ship_bare(str(sh["name"])) + ".", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh["name"])) + " to reinforce you.", "corsair": "A straggling raider from the outer belt joins your pack: " + ship_with_article(str(sh["name"])) + ".", "ithar": "A distant picket answers your distress pulse: " + ship_with_article(str(sh["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh["name"])) + " to reinforce you."))
+		var r_line: String = str({"chorus": "The spores stayed warm. They grew a fresh " + ship_bare(str(sh["name"])) + ".", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh["name"])) + " to reinforce you.", "corsair": "A straggling raider from the outer belt joins your pack: " + ship_with_article(str(sh["name"])) + ".", "ithar": "A distant picket answers your distress pulse: " + ship_with_article(str(sh["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh["name"])) + " to reinforce you."))
 		toast(r_line); tel("reinforced", {})
 	var nd = findNode(cfg["node"]) if jt(cfg.get("node")) else null
 	if nd != null and not jt(nd.get("enc")) and cfg["kind"] != "boss":
@@ -4212,6 +4363,9 @@ func battleScreen(cfg: Dictionary) -> void:
 	# the battle is set up (the rules never read it), so the round 1 save (issue 1451) already has it spent.
 	if jt(RUN.get("storyNext")): RUN["storyNext"] = null
 	start_battle(c)
+	if ext and (not B is Dictionary or B.is_empty()):
+		B = null   # the host reports setup failure. Never publish a battle page or settle a result.
+		return
 	B["campaign"] = true
 	if not ext:   # external battles: the rules roll the mid-battle event themselves (rules/API.md, cfg.campaign), in the game's order
 		var sc = sectorCond()
@@ -4327,6 +4481,9 @@ func finishBattle(result: String) -> void:
 		if u["side"] == "enemy" and jt(u.get("dead")) and not jt(u.get("fled")) and not jt(u.get("isSq")) and u.get("ship") == null: kills += 1
 	summary["kills"] = kills
 	RUN["stats"]["kills"] = float(RUN["stats"]["kills"]) + kills
+	var killmail_by_unit := {}
+	for record in B.get("lost_ship_records", []):
+		killmail_by_unit[record["battle_unit_id"]] = record
 	for u in B["units"]:
 		if u.get("ship") == null: continue
 		var ship = u["ship"]
@@ -4341,9 +4498,17 @@ func finishBattle(result: String) -> void:
 				loss["escaped"] = true
 				RUN["reserve"] = or_(RUN.get("reserve"), []); RUN["reserve"].append({"cap": ship["cap"], "from": ship["name"]})
 				summary["escaped"] = or_(summary.get("escaped"), []); summary["escaped"].append(ship["cap"]["full_name"])
-			else: RUN["fallen"].append({"cap": ship["cap"].duplicate(true), "ship": ship["name"], "sector": RUN["sector"]})
+			else:
+				var fallen := {"cap": ship["cap"].duplicate(true), "ship": ship["name"], "sector": RUN["sector"]}
+				if killmail_by_unit.has(u["id"]):
+					fallen["loss"] = killmail_by_unit[u["id"]].duplicate(true)
+				RUN["fallen"].append(fallen)
 			continue
 		ship["hp"] = clampv(jsround(float(u["hp"])), 1, derive(ship)["maxHp"])
+		# Cosmetic last-battle damage for the yard, never an input to battle setup or derived stats.
+		ship.erase("yard_sections")
+		if u.get("sec") is Dictionary and u["sec"].values().any(func(sec): return jt(sec.get("broken"))):
+			ship["yard_sections"] = u["sec"].duplicate(true)
 		if result == "retreat":
 			ship["hp"] = max(1.0, float(ship["hp"]) - jsround(float(u["maxHp"]) * 0.1)); continue
 		if result == "win":
@@ -4385,7 +4550,7 @@ func finishBattle(result: String) -> void:
 			wr.append(w)
 		summary["wrecks"] = wr
 	if summary.get("escaped") != null:
-		var esc_tail: String = {"chorus": " survived in a detached spore-node and bonds to your next hull.", "deathless": " streamed its backup clear before hull loss and awaits a fresh frame."}.get(str(RUN["fac"]), " escaped in a life pod and will take command of your next hull.")
+		var esc_tail: String = {"chorus": " survived in a warm, detached spore-node. It bonds to your next hull.", "deathless": " streamed its backup clear before hull loss and awaits a fresh frame."}.get(str(RUN["fac"]), " escaped in a life pod and will take command of your next hull.")
 		toast(" and ".join(PackedStringArray(summary["escaped"])) + esc_tail)
 	if B.has("combat_events") or battle_mode == "external":
 		summary["ship_rollups"] = CombatRecords.rollups(B)
@@ -4408,10 +4573,15 @@ func finishBattle(result: String) -> void:
 	fleet_results.emit(not summary["lost"].is_empty(), summary["xp"].any(func(entry): return entry["up"]))
 	if result == "win" and RUN["fleet"].size() == 0:
 		var sh2 = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh2); ensureFlagship()
-		var p_line: String = str({"chorus": "Your surviving spores coalesce into a fresh " + ship_bare(str(sh2["name"])) + " to carry the brood.", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "corsair": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "ithar": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
+		var p_line: String = str({"chorus": "Warm spores grew a fresh " + ship_bare(str(sh2["name"])) + ". It carries the brood.", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "corsair": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "ithar": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
 		toast("The last ships traded themselves for the win. " + p_line); tel("reinforced", {"why": "pyrrhic"})
 	if result == "loss" or RUN["fleet"].size() == 0:
-		endRun(false); return
+		endRun(false)
+		if result == "loss" and summary.has("ship_rollups"):
+			var acts := []
+			A(acts, "closeModal")
+			show_modal("defeat_report", {"summary": summary, "weaknessConfirmed": msg.filter(func(line): return line.begins_with("Weakness confirmed: "))}, acts)
+		return
 	if result == "retreat":
 		retreatBack(); mapScreen(); toast("The fleet jumps clear, back to the last stop. The fight is still on the map."); return   # issue 1480 (R381)
 	rewardFlow(summary)

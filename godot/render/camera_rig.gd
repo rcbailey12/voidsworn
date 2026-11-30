@@ -27,6 +27,8 @@ var input_enabled := true
 var keyboard_enabled := true
 var slow_until := 0.0
 var _clock := 0.0
+var _move_subject: Node3D
+var _manual_until := 0.0
 var shake := Vector3.ZERO
 # issue 1460: the trauma shake from fx.gd, as the camera's own h and v offsets in world units. fx writes it here and
 # _apply adds it on top of screen_shift, so the sideways part is no longer wiped when the rig runs after fx.
@@ -120,7 +122,10 @@ static func far_for(radius: float, target: Vector3, board_bounds: Vector2) -> fl
 	return BACKDROP_REACH + radius + target.length() + board_bounds.length() + FAR_MARGIN
 
 
-func reset_view() -> void:
+func reset_view(manual := false) -> void:
+	_move_subject = null
+	if manual:
+		_manual_camera()
 	a = -PI / 2.0
 	b = home_b
 	r = home_r
@@ -141,13 +146,17 @@ func cut_pose() -> Dictionary:
 	return {"a": a, "b": b, "r": r, "t": t}
 
 
+static func shot_cut_uses_impact(kind: String, source: Vector3, target: Vector3) -> bool:
+	return kind in ["kill", "nova"] or Vector2(source.x, source.z).distance_to(Vector2(target.x, target.z)) < 0.01
+
+
 # Low shoulder for a battery volley. A chase looks nearly along the shot from behind the firing ship, but
 # keeps a shoulder offset so the attacker cannot hide the target. Only the target has to clear the frame on impact.
-func shot_cut(kind: String, source: Vector3, target: Vector3, source_len: float, target_len: float, calm: bool) -> Dictionary:
+func shot_cut(kind: String, source: Vector3, target: Vector3, source_len: float, target_len: float, calm: bool, blockers: Array = []) -> Dictionary:
+	if shot_cut_uses_impact(kind, source, target):
+		return impact_cut(target, target_len, target_len >= 20.0, blockers, calm)
 	var axis := target - source
 	var dist := Vector2(axis.x, axis.z).length()
-	if dist < 0.01 or kind in ["kill", "nova"]:
-		return impact_cut(target, target_len, target_len >= 20.0, [], calm)
 	var line := atan2(-axis.z, axis.x)
 	var chase := kind in ["lance", "torp"]
 	var shoulder := deg_to_rad(32.0 if chase else 62.0)
@@ -196,6 +205,7 @@ func impact_cut(target: Vector3, length: float, capital: bool, blockers: Array, 
 
 
 func enter_cut(pose: Dictionary, hold := false) -> void:
+	_move_subject = null
 	_cut_return_elapsed = CUT_RETURN_S
 	_set_cut_pose(pose)
 	slow_until = _clock + 1.2 if hold else _clock
@@ -217,6 +227,7 @@ func _set_cut_pose(pose: Dictionary) -> void:
 
 
 func focus(p: Vector3, rr := -1.0) -> void:
+	_move_subject = null
 	t = p
 	if rr > 0.0:
 		r = rr
@@ -225,20 +236,149 @@ func focus(p: Vector3, rr := -1.0) -> void:
 # F1: a slow glide to a point or ship above the board (the next ship handed over, a reinforcement arriving): the target moves
 # there with the camera's slow easing for dur seconds; the zoom is kept unless rr is given (then only pulled in, never out)
 func glide(p: Vector3, dur := 1.1, rr := -1.0) -> void:
+	_move_subject = null
 	t = Vector3(clampf(p.x, -bounds.x, bounds.x), p.y, clampf(p.z, -bounds.y, bounds.y))
 	if rr > 0.0 and rr < r:
 		r = rr
 	slow_until = _clock + dur
 
 
-# true when a board point falls inside a part of the screen given as fractions (x0, y0, x1, y1), for framing a view
-# inside the part the HUD panels leave clear
-func sees_in(p: Vector3, x0: float, y0: float, x1: float, y1: float) -> bool:
+func begin_move_follow(ship: Node3D) -> void:
+	if input_enabled and not topdown and not manual_camera_active():
+		_move_subject = ship
+
+
+func end_move_follow(ship: Node3D) -> void:
+	if _move_subject == ship:
+		_move_subject = null
+
+
+func _manual_camera() -> void:
+	_move_subject = null
+	_manual_until = _clock + 2.5
+
+
+func manual_camera_active() -> bool:
+	return _drag != 0 or _clock < _manual_until
+
+
+func _step_move_follow(dt: float) -> void:
+	if not is_instance_valid(_move_subject):
+		return
+	var p := _move_subject.global_position
+	p = Vector3(clampf(p.x, -bounds.x, bounds.x), t.y, clampf(p.z, -bounds.y, bounds.y))
+	t = t.lerp(p, 1.0 - exp(-dt * 3.0))
+
+
+# Split the play rectangle around the HUD panels so framing can use every clear part of the screen.
+static func clear_regions(area: Rect2, covers: Array[Rect2]) -> Array[Rect2]:
+	if not area.has_area():
+		return []
+	var regions: Array[Rect2] = [area]
+	for cover in covers:
+		var next: Array[Rect2] = []
+		for r0 in regions:
+			var c := r0.intersection(cover)
+			if not c.has_area():
+				next.append(r0)
+				continue
+			# The strips overlap at their corners so framing can use the full width/height of each opening.
+			for strip in [Rect2(r0.position, Vector2(c.position.x - r0.position.x, r0.size.y)),
+					Rect2(c.end.x, r0.position.y, r0.end.x - c.end.x, r0.size.y),
+					Rect2(r0.position, Vector2(r0.size.x, c.position.y - r0.position.y)),
+					Rect2(r0.position.x, c.end.y, r0.size.x, r0.end.y - c.end.y)]:
+				if strip.has_area():
+					next.append(strip)
+		regions = next
+	return regions
+
+
+func sees_clear(p: Vector3, regions: Array[Rect2]) -> bool:
 	if is_position_behind(p):
 		return false
-	var vs := get_viewport().get_visible_rect().size
-	var sp := unproject_position(p)
-	return sp.x > vs.x * x0 and sp.x < vs.x * x1 and sp.y > vs.y * y0 and sp.y < vs.y * y1
+	var at := unproject_position(p)
+	for region in regions:
+		if region.has_point(at):
+			return true
+	return false
+
+
+# Find the smallest pan at the planned pose and today's zoom. If the two subjects cannot fit together,
+# keep the first (the acting ship) in view and leave the other to the edge guide.
+func keep_clear(subject: Vector3, other: Vector3, regions: Array[Rect2]) -> void:
+	if regions.is_empty():
+		return
+	_set_pose(a, b, r, t, Vector3.ZERO)
+	if is_position_behind(subject):
+		t = subject
+		_set_pose(a, b, r, t, Vector3.ZERO)
+	if not sees_clear(subject, regions) or (other != Vector3.INF and not sees_clear(other, regions)):
+		var first := _pan_ranges(subject, regions)
+		var choices: Array[Rect2] = []
+		if other != Vector3.INF and not is_position_behind(other):
+			var second := _pan_ranges(other, regions)
+			for f in first:
+				for s in second:
+					var common := f.intersection(s)
+					if common.has_area():
+						choices.append(common)
+		if choices.is_empty():
+			choices = first
+		var best := Vector2.INF
+		for c in choices:
+			var delta := Vector2.ZERO.clamp(c.position, c.end)
+			if delta.length_squared() < best.length_squared():
+				best = delta
+		if best.is_finite():
+			t += global_basis.x * best.x - global_basis.y * best.y
+	_set_pose(_ca, _cb, _cr, _ct, shake)
+
+
+# A pan in the camera plane leaves depth unchanged. Convert each clear pixel rectangle to the pan range
+# that would put this point inside it, accounting for the depth difference between ships.
+func _pan_ranges(p: Vector3, regions: Array[Rect2]) -> Array[Rect2]:
+	var at := unproject_position(p)
+	var depth := -(get_camera_transform().affine_inverse() * p).z
+	var per_pixel := depth * 2.0 * tan(deg_to_rad(fov) * 0.5) / get_viewport().get_visible_rect().size.y
+	var out: Array[Rect2] = []
+	for rr in regions:
+		var inner := rr.grow(-1.0) if rr.size.x > 2.0 and rr.size.y > 2.0 else rr
+		out.append(Rect2((at - inner.end) * per_pixel, inner.size * per_pixel))
+	return out
+
+
+# Point from the board's clear centre to the farthest clear point along the ray, stopping at the HUD
+# if it covers that edge. Points behind the camera still give a useful left/right direction.
+func edge_guide(p: Vector3, area: Rect2, regions: Array[Rect2]) -> Dictionary:
+	var center := area.get_center()
+	var dir: Vector2
+	if is_position_behind(p):
+		var local := get_camera_transform().affine_inverse() * p
+		dir = Vector2(local.x, -local.y)
+	else:
+		var at := unproject_position(p)
+		for region in regions:
+			if region.has_point(at):
+				return {}
+		dir = at - center
+	dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.DOWN
+	var reach := -1.0
+	for region in regions:
+		var start := 0.0
+		var end := INF
+		for axis in 2:
+			if absf(dir[axis]) < 0.0001:
+				if center[axis] < region.position[axis] or center[axis] > region.end[axis]:
+					end = -1.0
+					break
+				continue
+			var s0 := (region.position[axis] - center[axis]) / dir[axis]
+			var s1 := (region.end[axis] - center[axis]) / dir[axis]
+			start = maxf(start, minf(s0, s1))
+			end = minf(end, maxf(s0, s1))
+		if end >= start:
+			reach = maxf(reach, end)
+	return {"at": center + dir * reach, "dir": dir} if reach >= 0.0 else {}
 
 
 # true when a board point is well inside the view (so a hand-over needs no glide)
@@ -251,6 +391,7 @@ func sees(p: Vector3, margin := 0.22) -> bool:
 
 
 func toggle_top() -> void:
+	_manual_camera()
 	if topdown:
 		b = prev_b
 		topdown = false
@@ -269,6 +410,7 @@ func _cancel_cut_return() -> void:
 
 
 func pan_by(dx: float, dz: float) -> void:
+	_manual_camera()
 	_cancel_cut_return()
 	var s := r / 340.0
 	# screen-up on the board, given the camera's azimuth (mirrored z)
@@ -280,6 +422,7 @@ func pan_by(dx: float, dz: float) -> void:
 
 
 func orbit(dx: float, dy: float) -> void:
+	_manual_camera()
 	_cancel_cut_return()
 	a -= dx * 0.0055
 	b = clampf(b - dy * 0.0045, 0.05, 1.36)
@@ -291,6 +434,7 @@ func orbit(dx: float, dy: float) -> void:
 # under the pointer (on the plane through the target) back under it at the new distance. Over empty sky, where the pointer
 # ray never reaches that plane, it is the plain zoom about the target.
 func zoom_at(screen_pos: Vector2, factor: float) -> void:
+	_manual_camera()
 	_cancel_cut_return()
 	var new_r := clampf(r * factor, min_r, 900.0)
 	if is_equal_approx(new_r, r):
@@ -404,6 +548,7 @@ func _process(dt: float) -> void:
 		var p := keyboard_pan(get_viewport())
 		if p != Vector2.ZERO:
 			pan_by(p.x * dt * 300.0, p.y * dt * 300.0)
+	_step_move_follow(dt)
 	r = maxf(r, min_r)
 	if _cut_return_elapsed < CUT_RETURN_S:
 		_cut_return_elapsed = minf(_cut_return_elapsed + dt, CUT_RETURN_S)

@@ -1,0 +1,38 @@
+{
+  "source_commit": "d1b652689093e9fda59a001a22b7baedb7a4e5a7",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "D21_23_c26.jpg",
+  "date": "2026-11-30T06:53:57Z",
+  "sources": [
+    {
+      "source_commit": "d1b652689093e9fda59a001a22b7baedb7a4e5a7",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    350,
+    432,
+    448
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "7d699019e951d1afd1fd56e2ae53ce864e9ed2177d13d4d9578f58a2b90ce8ec"
+  ],
+  "stamp_template_sha256": "a0614926cd94e7ac8fbfe1f218d708b9bc0b3b91006cd137e69e78e48b22a22b",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPUlEQVR4nO3UMQHAIBDAwC8CYKh/ryzx0A53CjLl2ecdAGbW1wEAf2GIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAXIBKvQA9C9pLJYAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "c1b72c58dfeca5aeeae748953e353b318652edf856a469135543647be7700d27"
+}

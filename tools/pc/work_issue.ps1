@@ -13,7 +13,7 @@
 # Runner 2 (issue 377, Opus, Nov 12 2026); codex_issue.bat uses these three too:
 #   work_issue.ps1 guard   <n> <tag> <repo> <out>                 the refuse list and the Deliver to warning, on the staged change;
 #                                                                 its files go to <out>\runs\<date_time>\ (one folder per run)
-#   work_issue.ps1 head-changed <repo> <out>                    0 when HEAD moved since checkout, 7 when unchanged
+#   work_issue.ps1 head-changed <repo> <out> [pre-agent]        0 when HEAD moved since checkout or agent start, 7 when unchanged
 #   work_issue.ps1 commit  <repo> <out> <branch> <real|dry|test>  one commit that keeps the branch's earlier tip, checked before push
 #   work_issue.ps1 confirm <repo> <out> <branch> <real|dry|test>  after the push: GitHub's branch must carry exactly out\diffstat.txt
 #   work_issue.ps1 disk    <run folder> <repo>                 separately reports the run and reusable checkout sizes
@@ -43,8 +43,10 @@ if ($mode -eq 'run') {
   $slotLock = $null
   try {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
-    $full = [IO.Path]::GetFullPath($slotRepo)
+    $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
+    Release-RunnerCheckoutDirectory $full
+    $start.WorkingDirectory = [IO.Path]::GetDirectoryName($full)
     try { $slotLock = Open-HeldLock "$full.checkout.lock" }
     catch [IO.IOException] { Write-Host 'job refused: workhorse slot busy or slot lock unavailable; no agent started'; exit 14 }
     exit (Invoke-LockedRunner $start $issue)
@@ -184,8 +186,8 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
   $timer = [Diagnostics.Stopwatch]::StartNew()
   $session = ''
   $resumeArg = ''
-  $taskPrompt = 'Read WORK_TASK.md in this folder and do exactly what it says. Do not commit and do not push.'
-  $continuePrompt = 'Continue the task from where you stopped. Do not commit and do not push.'
+  $taskPrompt = 'Read WORK_TASK.md in this folder and do exactly what it says. Do not push.'
+  $continuePrompt = 'Continue the task from where you stopped, following WORK_TASK.md. Do not push.'
   $remaining = $cap
   try {
     for ($resumes = 0; ; $resumes++) {
@@ -234,9 +236,9 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
             if ($event.sessionID -cne $session) { $lastError = $null }
           } else {
             if ($env:VOIDSWORN_OPENAI_API_KEY -and $env:VOIDSWORN_OPENAI_API_KEY -ne 'dry') {
-              $line = $line.Replace($env:VOIDSWORN_OPENAI_API_KEY, '[redacted]')
+              $line = Remove-RunnerLiteral $line $env:VOIDSWORN_OPENAI_API_KEY
             }
-            $line = $line.Replace($taskPrompt, '[redacted]').Replace($continuePrompt, '[redacted]')
+            $line = Remove-RunnerLiteral (Remove-RunnerLiteral $line $taskPrompt) $continuePrompt
           }
           $log.WriteLine($line)
         }
@@ -264,6 +266,7 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
 }
 
 if ($mode -eq 'openai-agent') {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
   try { exit (OpenAI-Agent $args[1] $args[2] $args[3] $args[4] $args[5] $args[6]) }
   catch {
     Add-Content -LiteralPath (Join-Path $args[1] 'result.txt') -Value 'OpenCode runner failed while running the agent' -Encoding UTF8
@@ -431,9 +434,11 @@ function Refs-Only([string]$text) { return [regex]::Replace($text, '(?i)\b(close
 # git's output as an array of lines; $script:gx holds its exit code. stderr is dropped (PowerShell 5.1 turns it into errors).
 function Git-Lines { $o = & git @args 2>$null; $script:gx = $LASTEXITCODE; if ($null -eq $o) { return @() }; return @($o | ForEach-Object { [string]$_ }) }
 function Git-One { $o = @(Git-Lines @args); if ($o.Count) { return $o[0].Trim() } else { return '' } }
-function Test-HeadChanged($out, $head) {
-  $tip = Read-Txt (Join-Path $out 'branch_tip.txt')
-  if (-not $tip) { $tip = Read-Txt (Join-Path $out 'base_commit.txt') }
+function Test-HeadChanged($out, $head, $baseline) {
+  $tip = if ($baseline -eq 'pre-agent') { Read-Txt (Join-Path $out 'pre_agent_head.txt') } else {
+    $checkout = Read-Txt (Join-Path $out 'branch_tip.txt')
+    if ($checkout) { $checkout } else { Read-Txt (Join-Path $out 'base_commit.txt') }
+  }
   if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z' -or $head -cnotmatch '\A[0-9a-f]{40,64}\z') {
     throw 'could not read HEAD or the recorded checkout tip'
   }
@@ -532,12 +537,12 @@ $resume
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
 - No em dashes in anything you write. Plain words, plain ASCII.
-- Do not commit and do not push: the runner does that after you finish.
-- The runner handles Base and resume merges before you start. Do not run git merge; report a missing base in your report.
+- Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
+- The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Codex lanes C to F are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Codex lanes C to J are code only. Never launch GPU executables directly.
 - Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
 - Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
   runner can copy them into docs/shots/issue-$n-$arm and rewrite the links before publishing.
@@ -762,7 +767,7 @@ elseif ($mode -eq 'check-brief') {
 }
 elseif ($mode -eq 'head-changed') {
   try {
-    if (Test-HeadChanged $args[2] (Git-One -C $args[1] rev-parse HEAD)) { exit 0 }
+    if (Test-HeadChanged $args[2] (Git-One -C $args[1] rev-parse HEAD) $args[3]) { exit 0 }
     exit 7
   } catch { Write-Host "push stopped: $($_.Exception.Message)"; exit 14 }
 }
@@ -780,7 +785,7 @@ elseif ($mode -eq 'commit') {
   Push-Location $repo
   $pre = Git-One rev-parse HEAD
   # Issue 889: check the exact PR body and the full report before truncation can hide a bad link.
-  # Partial branches preserve interrupted work and never open a PR.
+  # Partial branches preserve interrupted work. A usage-limit draft uses fixed runner text, not this report.
   if (-not (Read-Txt (Join-Path $out 'partial.txt'))) {
     foreach ($bodyName in @('last.md', 'commit.txt')) {
       & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out $bodyName)
@@ -856,7 +861,11 @@ elseif ($mode -eq 'commit') {
   if ($partial) {
     $reason = Public-RunnerText 'partial' $partial
     $msg = "PARTIAL RUN, not a finished job ($reason): " + $msg
-    $block += "PARTIAL RUN: $reason. This branch ends in -partial and opens no pull request. The Board reruns the job or takes the work by hand.`n`n"
+    if ($partial -eq 'usage limit' -and $br -cmatch '^codex/issue-[0-9]+-partial$') {
+      $block += "PARTIAL RUN: usage limit. Unfinished checkpoint on $br. The runner requests a draft pull request, not a delivery. The Board reruns the job.`n`n"
+    } else {
+      $block += "PARTIAL RUN: $reason. This branch ends in -partial and does not auto-open a pull request. The Board reruns the job or takes the work by hand.`n`n"
+    }
   }
   if ($base -and $base -ne $pre) {
     $ac = @(Git-Lines log --format='%H' "$base..$pre" | Where-Object { $_ -cmatch '\A[0-9a-f]{40,64}\z' })

@@ -97,6 +97,29 @@ func _run() -> void:
 	BATTLE.apply_quality_to(vp, "low", true)
 	BATTLE.apply_quality_to(vp, "high", true)
 	_check(vp.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED and vp.use_taa, "2: Low then High: FXAA off, the player's TAA back on")
+	# issue 1780: Battle AA FSR 2.2 (Forward+ only) turns MSAA, FXAA and TAA off and draws at 1.0 or 0.8; Default puts the
+	# player's Render scale back
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		Engine.set_meta("render_scale", 0.85)
+		BATTLE.apply_quality_to(vp, "low", true, -1, "fsr2_quality")
+		_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 and is_equal_approx(vp.scaling_3d_scale, 0.8)
+			and vp.msaa_3d == Viewport.MSAA_DISABLED and vp.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED and not vp.use_taa,
+			"2: FSR 2.2 Quality: FSR2 at 0.8 with MSAA, FXAA and TAA off")
+		BATTLE.apply_quality_to(vp, "max", false, -1, "fsr2_native")
+		_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 and is_equal_approx(vp.scaling_3d_scale, 1.0), "2: FSR 2.2 Native AA at 1.0")
+		BATTLE.apply_quality_to(vp, "max", false)
+		_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR and is_equal_approx(vp.scaling_3d_scale, 0.85) and vp.msaa_3d == Viewport.MSAA_4X,
+			"2: Default after FSR 2.2 puts the player's 85%% Render scale and MSAA back")
+		Engine.remove_meta("render_scale")
+	# issue 1780: no gas hexes, no volumetric fog froxel pass
+	var fog_env := Environment.new()
+	var fog_host := Node.new()
+	root.add_child(fog_host)
+	preload("res://world/world_living.gd").apply_fog(fog_host, fog_env, 170.0, "max", false)
+	_check(not fog_env.volumetric_fog_enabled, "2: Max on a board with no gas keeps volumetric fog off")
+	preload("res://world/world_living.gd").apply_fog(fog_host, fog_env, 170.0, "max", true)
+	_check(fog_env.volumetric_fog_enabled == (preload("res://world/world_living.gd").selected_route() == "fog"), "2: Max with gas keeps today's fog")
+	fog_host.free()
 	vp.free()
 	# 3. shadow splits
 	var env := Environment.new()
@@ -136,8 +159,8 @@ func _run() -> void:
 		_check(Engine.max_fps == 0, "6: a check run with a saved 60 fps cap leaves the frame cap off (%d)" % Engine.max_fps)
 		# the check sandbox is shared by the checks in one run: start these rows from today's defaults, whatever an
 		# earlier check saved
-		for k in ["render_scale", "fps_cap", "vsync", "quality", "taa"]:
-			tm.settings[k] = {"render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "quality": "max", "taa": false}[k]
+		for k in ["render_scale", "fps_cap", "vsync", "quality", "taa", "battle_aa"]:
+			tm.settings[k] = {"render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "quality": "max", "taa": false, "battle_aa": "default"}[k]
 		tm.show_title()
 		tm.title._settings()
 		for i in 3: await process_frame
@@ -155,18 +178,18 @@ func _run() -> void:
 			back._load_settings()
 			_check(is_equal_approx(float(back.settings["render_scale"]), 0.85) and is_equal_approx(float(back.settings["fps_cap"]), 60.0) and not bool(back.settings["vsync"]), "6: the three survive a restart (%s, %s, %s)" % [back.settings["render_scale"], back.settings["fps_cap"], back.settings["vsync"]])
 			back.free()
-		var have_q: bool = rows.has("quality") and rows.has("taa")
+		var have_q: bool = rows.has("quality") and rows.has("battle_aa")
 		if have_q:
 			tm.armed = true
 			tm.starts = 0
 			rows["quality"].pressed.emit()   # Max to High
 			tm.fire()
 			var one: int = tm.starts
-			rows["taa"].pressed.emit()
+			rows["battle_aa"].pressed.emit()   # issue 1780: Default to Temporal AA (and the old taa key with it)
 			tm.fire()
 			var two: int = tm.starts
 			rows["quality"].pressed.emit()   # High to Low
-			rows["taa"].pressed.emit()
+			rows["battle_aa"].pressed.emit()   # issue 1780: Default to Temporal AA (and the old taa key with it)
 			rows["quality"].pressed.emit()   # quickly: back to Max ...
 			rows["quality"].pressed.emit()   # ... and on to High
 			rows["quality"].pressed.emit()   # ... then Low, before any rebuild is due
@@ -174,10 +197,11 @@ func _run() -> void:
 			var low_starts: int = tm.starts - two
 			rows["quality"].pressed.emit()   # Low to Max
 			tm.fire()
-			_check(one == 1 and two == 1, "6: Graphics can start a missing backdrop, while TAA never rebuilds it (%d, %d)" % [one, two])
+			_check(one == 1 and two == 1, "6: Graphics can start a missing backdrop, while Battle AA never rebuilds it (%d, %d)" % [one, two])
+			_check(str(tm.settings["battle_aa"]) == "fsr2_native" and not bool(tm.settings["taa"]), "6: two Battle AA presses reach FSR 2.2 Native AA and clear the old TAA key (%s)" % tm.settings["battle_aa"])
 			_check(low_starts == 0 and str(tm.settings["quality"]) == "max" and tm.starts == two + 1, "6: a quick switch to Low cancels every pending rebuild; Max again builds one (%d during Low, %d after)" % [low_starts, tm.starts - two])
 		else:
-			_check(false, "6: the Graphics and TAA rows are on the panel")
+			_check(false, "6: the Graphics and Battle AA rows are on the panel")
 		tm.free()
 		var sv := SubViewport.new()
 		MAIN.apply_render_scale(sv, 0.7)

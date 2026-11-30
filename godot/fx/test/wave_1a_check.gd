@@ -136,9 +136,25 @@ func _power() -> void:
 	var shell_before: Material = hull.meshes[0].get_active_material(0)
 	var pauses := fx._pauses.size()
 	_impact(shield, "torp", 3, 20, 0)
+	_check(shield._marks.is_empty(), "a shield-absorbed hit leaves no permanent mark")
 	_check(fx._pauses.size() == pauses and not shield._show_rcs and shield._stutter_until < fx.now
 		and shield._power_dip == 0.0, "absorbed torpedo has no hit pause, jets, stutter or brownout")
 	_impact(hull, "torp", 3, 0, 20)
+	_check(not hull._marks.is_empty(), "a damaging hit still leaves a permanent mark")
+	var zero := _ship("zero_damage", "hegemony")
+	_impact(zero, "torp", 3, 0, 0)
+	_check(zero._marks.is_empty(), "a zero-damage hull contact leaves no permanent mark")
+	var no_mesh := _ship("shield_without_mesh", "hegemony")
+	_impact(no_mesh, "torp", 3, 20, 0)
+	_check(no_mesh._marks.is_empty(), "a shield-only damage event leaves no mark even without a shield mesh")
+	_impact(zero, "spine", 3, 0, 0)
+	_check(not zero.has_meta("acid_spots"), "a zero-damage bio contact leaves no acid spot")
+	_impact(no_mesh, "spine", 3, 20, 0)
+	_check(not no_mesh.has_meta("acid_spots"), "a shield-only bio contact leaves no acid spot even without a shield mesh")
+	var acid_hull := _ship("acid_hull", "hegemony")
+	_impact(acid_hull, "spine", 3, 0, 3)
+	var acid_spots: Array = acid_hull.get_meta("acid_spots", [])
+	_check(acid_spots.size() == 1, "a damaging bio hit still records its acid spot")
 	_check(is_equal_approx(shield._kick_p.length(), hull._kick_p.length() * 0.12), "the shield absorbs 88% of torpedo impulse")
 	_check(hull._stutter_until > fx.now and hull._power_dip >= 0.40, "torpedo hull damage stutters the engine and dims deck lights")
 	# R412 rule 4 (Neon on PR 1699): a shield block is quiet: an absorbed ion, lance or crit neither stutters the engine
@@ -178,15 +194,16 @@ func _power() -> void:
 	_ion_hull("wounded", true)
 
 
-# The lowest fx_flick and fx_power on a ship's damage surfaces (1.0 when it has none).
+# The lowest mesh flicker and surface wear power (1.0 when the hull has neither).
 func _flick_range(s) -> Vector2:
 	var out := Vector2.ONE
+	for mi: MeshInstance3D in s.meshes:
+		var fl = mi.get_instance_shader_parameter(&"fx_flick")
+		if fl != null: out.x = minf(out.x, float(fl))
 	for key in s._damage_surfaces:
 		var e: Array = s._damage_surfaces[key]
 		if e.size() > 1 and e[1] is ShaderMaterial:
-			var fl = (e[1] as ShaderMaterial).get_shader_parameter("fx_flick")
 			var pw = (e[1] as ShaderMaterial).get_shader_parameter("fx_power")
-			out.x = minf(out.x, 1.0 if fl == null else float(fl))
 			out.y = minf(out.y, 1.0 if pw == null else float(pw))
 	return out
 

@@ -15,9 +15,15 @@ rem Only one watcher can open this queue lock for writing. The handle stays open
 (call :watch) 9>"%~dp0queue_b\watcher.lock" || echo WARNING: could not lock queue_b\watcher.lock. Another watcher may be running.
 exit /b
 :watch
+set "QUEUE_RECOVER=1"
 echo Watching %cd% for run.request and queue_b\*.bat ... (close this window to stop)
 :loop
 cd /d "%~dp0"
+if defined QUEUE_RECOVER (
+  call :recover
+  if errorlevel 1 goto idle
+  set "QUEUE_RECOVER="
+)
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue_b\*.bat 2^>nul') do if not defined J if not exist "queue_b\running\%%F" set "J=%%F"
@@ -26,7 +32,7 @@ rem Keep an older interrupted job, and never run a file this watcher did not cla
 if exist "queue_b\running\%J%" goto idle
 move /y "queue_b\%J%" "queue_b\running\%J%" >nul 2>&1 || goto idle
 echo [%date% %time%] queue: %J% started
-echo [%date% %time%] started > "queue_b\logs\%J%.log"
+echo [%date% %time%] started >> "queue_b\logs\%J%.log"
 set "JX=1"
 pushd build_b || goto file_result
 "%ComSpec%" /d /c call "%~dp0queue_b\running\%J%" >> "%~dp0queue_b\logs\%J%.log" 2>&1
@@ -41,3 +47,16 @@ if "%JX%"=="0" (echo [%date% %time%] queue: %J% finished) else (echo [%date% %ti
 :idle
 timeout /t 5 /nobreak >nul
 goto loop
+:recover
+if not exist "queue_b\running\*.bat" exit /b 0
+set "RC_HELPER=%~dp0build_b\tools\pc\runner_common.ps1"
+if exist "%~dp0runner_common.ps1" set "RC_HELPER=%~dp0runner_common.ps1"
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+rem The main watcher refreshes tools_live before launching B if either queue has interrupted work.
+if defined TLV (
+  findstr /l /c:"function Recover-Queue(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue_b"
+exit /b %ERRORLEVEL%

@@ -203,6 +203,10 @@ def receipt(job, code, commit, glb_sha, record):
     if 'all done' in lines:
         cut = len(lines) - 1 - lines[::-1].index('all done')
         lines = lines[:cut + 1] + [l for l in lines[cut + 1:] if not l.startswith(SCRATCH_REPORT)]
+    # (Nov 30 2026) a pilot that reuses a passed ship job appends its "pin ok COMMIT" again on each rerun; repeats of that
+    # exact line after "all done" say the same thing once more, so keep one.
+    while len(lines) >= 4 and lines[-1] == 'pin ok ' + commit and lines[-2] == lines[-1]:
+        lines.pop()
     if len(lines) >= 2 and lines[-1] == 'all done':
         before_end = lines[-2]
     elif len(lines) >= 3 and lines[-2] == 'all done' and lines[-1] == 'pin ok ' + commit:

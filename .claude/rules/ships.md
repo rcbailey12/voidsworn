@@ -75,16 +75,17 @@ true side and top at one scale, underside, bow-on, length from game data, scale 
 pictures). Why: "I want to make sure that they are good enough to actually hand build from in blender" (R203). Set: Ryan,
 Nov 11.
 
-5.2 **The concept guides the build; it is not traced.** The Opus builder is the designer of record: it keeps the picture's
+5.2 **The concept guides the build; it is not traced.** The Blender builder is the designer of record: it keeps the picture's
 identity (mass, outline from above, character, palette, where the big features sit), fixes what would not work as a built
-object, takes guns from the hull's data.js slots as batteries that make sense, carries every tier and change of height the
+object, takes guns from the hull's Godot rules table slots as batteries that make sense, carries every tier and change of height the
 picture shows, and lists every change on the sheet. Why: "Use it to guide, not the very final exact design" (R207); "The guns
 look randomly placed and don't make sense... the builds look like square blocks basically" and "The concept should inform and
 guide but it's not a final play by play guide" (R213). Set: Ryan, Nov 11. Ids: R25 (concepts are inspiration), R207, R213.
-The Board (Opus) is the final designer and director; Muse concepts. Between an accepted concept and the build the Board makes
+The Board is the final designer and director (R233). Muse supplies written design and research; Codex makes concept pictures
+(R451). Between an accepted concept and the build the Board makes
 the design calls, family distinctness included (a class that reads as a small copy of another class from above is changed in
 the build), lists them on the sheet and shows Ryan the result instead of asking first. Ryan's picks of concepts and his
-verdicts on pictures stand. Why: "You're the final designer and director. Muse is just concepting" (R233). Set: Ryan, Nov 12.
+verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451).
 
 5.3 **The settled build method is binding** (docs/playbooks/ships.md section 0; docs/ship_pipeline/RECIPE.md): the hull designed
 on the approved build sheet (5.1, 5.2), which the recipe builds as it is and never traces again (issue 592), with the stage 2
@@ -176,7 +177,7 @@ to 0.55, Glasswrights 0.2) and automatic Godot mesh LODs on import (issues 1678,
 to `authored_look = 1`, calibrated to the one battle light rig, the next time that faction is baked or repainted, and its
 look.gd READ albedo lift (Navy 0.4x, Eclipse 2.2x and the rest) retires with it; (4) every new destroyer and larger carries
 `hp_rcs` and `hp_board` hard points, plus articulated turrets where the faction uses them. Comparison sheets go on Ryan's Pick
-Sheet; GPU captures only after green checks and Artoo (3.12). Why: hero hulls were downsampled to 2048 while fighters carried
+Sheet; heavy GPU captures only after green checks and Artoo; quick captures after green checks (3.12). Why: hero hulls were downsampled to 2048 while fighters carried
 39 MB of maps, baked seam AO vanished under the key light, and each faction leaned on a different after-the-fact lift
 (Ryan's Ship Graphical Detail and Consistency Upgrade Plan). Set: Ryan, Nov 22 2026 (R411). Replaces the Nov 19 park of
 far-away LODs until a speed check (R328 notes, issue 1152) and, for the game, issue 592's "the game loads no LOD chain":

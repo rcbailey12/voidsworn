@@ -70,6 +70,7 @@ var _rock_kind := "stone"
 var _fac := "voidsworn"
 var _debris_ships: Array = []
 var _living = null              # world_living.gd: B's gas, storm, debris and well (built the first time a look needs it)
+var _fx = null                  # battle FX node when passed in opts["fx"] (world_living combat light scatter)
 var _pano: Texture2D = null     # the battle's painted panorama (battle.gd passes it; the dead-star board shows it, R2)
 # the run 5 finale (R78 Q18): real sunlight sweeps the board, and the sky and the Hollow Sun
 # disc brighten. Built only when opts["finale"] is true; finale_stage() moves it through FINALE_STAGES.
@@ -250,11 +251,12 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
 		dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0)
-		if opts.has("fx") and opts["fx"] != null:
-			opts["fx"].well = _well
+		if _fx != null:
+			_fx.well = _well
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality,
 		"glow": Vector3(0.3, 0.75, 1.0)}
 	if _well != Vector3.INF:
@@ -500,7 +502,15 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 
 # ---------------------------------------------------------------- sky
 
-func _make_sky(env: Environment) -> void:
+## Menu backdrop: the same dead star and per-pixel stars as battle, without a sector sky bake or board.
+func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: float) -> void:
+	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
+	setting = SKY.setting({}, "voidsworn", "open", true, 7)
+	_make_sky(env, false)
+	dead_star(center, scale_factor)
+
+
+func _make_sky(env: Environment, bake := true) -> void:
 	var m := ShaderMaterial.new()
 	var sh: Shader = SKEEP.of(SKY.SKY)   # issue 1434: one compiled shader per code
 	m.shader = sh
@@ -549,7 +559,8 @@ func _make_sky(env: Environment) -> void:
 	SKEEP.event("world sky made")
 	env.background_mode = Environment.BG_SKY
 	_sky_mat = m
-	_bake_sky(lamps)
+	if bake:
+		_bake_sky(lamps)
 
 
 func _bake_sky(lamps: Array) -> void:
@@ -1269,9 +1280,7 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	var m := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = TAIL_SHADER
-	m.shader = sh
+	m.shader = SKEEP.of(TAIL_SHADER)   # issue 1780: kept for the session
 	m.set_shader_parameter("noise", _wisp_noise())
 	m.render_priority = -24
 	mi.material_override = m

@@ -75,7 +75,7 @@ func _veil() -> void:
 	var target := _ship(fx, "veil")
 	var piece := Node3D.new()
 	fx.add_child(piece)
-	fx.later(fx.now + DEATH.CORE_VEIL_DELAY, DEATH._core_gas_veil.bind(fx, fx.ships["veil"], weakref(piece), Vector3(1, 0, 0), true, Vector3.ZERO))
+	fx.later(fx.now + DEATH.CORE_VEIL_DELAY, DEATH._core_gas_veil.bind(fx, fx.ships["veil"], weakref(piece), Vector3(1, 0, 0), Vector3.ZERO))
 	_check(_veils(fx).is_empty(), "2: no veil while the core is at full heat")
 	piece.position = Vector3(2, 0, 0)   # the wreck drifts after the flash
 	var born_at := 0.0
@@ -92,7 +92,7 @@ func _veil() -> void:
 	# a piece that is gone by then gets no veil
 	var gone := Node3D.new()
 	fx.add_child(gone)
-	fx.later(fx.now + DEATH.CORE_VEIL_DELAY, DEATH._core_gas_veil.bind(fx, fx.ships["veil"], weakref(gone), Vector3.ZERO, true, Vector3.ZERO))
+	fx.later(fx.now + DEATH.CORE_VEIL_DELAY, DEATH._core_gas_veil.bind(fx, fx.ships["veil"], weakref(gone), Vector3.ZERO, Vector3.ZERO))
 	gone.free()
 	for i in 40: fx.step(1.0 / 60.0)
 	_check(_veils(fx).size() == vs.size(), "2: a wreck piece freed before the delay gets no veil")

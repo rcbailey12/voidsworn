@@ -97,6 +97,18 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    live in `CONCEPT_REGISTERS` in the stack: saturated brick rust, brighter worn metal and the concept's violet strength.
    Near-white is exposed metal and small scrapes; R274's larger grey trophy plates remain dark salvaged metal, at R252 size.
    Plate geometry and tiling scale are unchanged in this run; report the painted-output plate measure for review.
+   **Hullbreaker V2 stack** (ship exteriors Wave 1, issue 2409; plan contrib/opus/plans/ship_exteriors_plan.md; R472 call F):
+   a two-sided split, oily bare salvage iron (iron and steel plates, welds, rivets, edging, grey trophy metal: metal 0.80 to
+   0.95, rough 0.30 to 0.45) against matte coats and crusts (red and blood paint, soot, violet trophy paint, recesses, the
+   sooted engine bells: metal 0.02 to 0.10, rough 0.74 to 0.92), never the old 0.40 middle; the rust layer takes the metal out
+   where it gathers. The bake is authored_look with the READ battle lift (1.25) baked into the paint (`stack.LIFT`), so a
+   rebaked hull keeps today's brightness and unrebaked hulls keep the READ row. Scale cues: sharper plate seams (`panel_relief`), a small stern hull
+   number under the decal rules, and dim mismatched salvaged slits on flank plates by `kits/hullbreakers/plating.py` (framed
+   bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), placed once the
+   whole ship stands and only where nothing covers them (`plating.place_slits`, at most `stack.SLITS['most']`, spaced apart),
+   each lens under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
+   Violet trophy paint is deep, never pastel lilac: held by `stack.VIOLET` (value cap 0.40, saturation floor 0.48, the pair
+   scaled together).
    **The Glasswright finish** (R337, Ryan Nov 18 and 19 2026: "glass like, so almost reflective", restart CD5 from the concept;
    issue 1183), set in `tools/blender/kits/ithar/` for every Glasswright sheet ship, never on one ship (R333): opaque,
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
@@ -110,12 +122,27 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
+   **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
+   two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
+   value, with `PEARL_LIFT` 1.0; the two are the dials the pilot tunes in the game light, never per ship; rev 1's 0.86 greyed
+   I8_37's warm white; silver and lead 1.0) and the stones, drive gems and smoked lining genuinely not
+   (0.0). The scale cue is fine prism etching cut into the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
+   triangular prism facets round every ribbon at a fixed pitch along the ship, each band framed by a bevelled groove, in the
+   normal relief with a hair of colour and roughness, so it reads as cut nacre at camera 26 and stays below a pixel, with no
+   sparkle, at camera 170. The lance stays smooth.
    **The Eclipse paint** (issue 642, set in `tools/blender/kits/eclipse/stack.py` for every Eclipse sheet ship, never on one
    ship; factions.md Eclipse and Ryan's rulings): a black shade with a thin ring of violet-white fire at its edge; all violet, no green on the hull (Ryan, Nov 20 2026,
    issue 1419, replacing the green corona of Nov 10 and R237; the installed E11 to E14 keep the green until the stack is
    repainted and rebaked, contrib/opus/plans/eclipse_1419.md). (1) Dark
-   violet-black plates judged under the game's Eclipse battle lift 2.2 (R227): the stack's colours are the tones to show at the
-   lift, divided by it (read from look.gd), never lavender or grey; (2) separation by structure, not noise (Ryan, Nov 13 2026
+   violet-black plates, never lavender or grey: the stack's colours are the tones to show in the game. Since ship exteriors
+   Wave 1 (issue 2408, R411 item 3) the stack is an authored look: its materials carry authored_look, the game's READ lift 2.2
+   and metal 0.7 no longer apply to them, and the bake carries the old lift itself (lin() stops dividing by it), so a rebaked
+   hull shows what PR 2316's brightness fix showed; the stack writes the old READ rim (0.40, tint 0.50) and ao_light (0.40)
+   into the authored extras so the dark hull keeps its outline (R227). Installed Eclipse hulls not yet rebaked keep the READ
+   row. The two-sided PBR split (Wave 1 step 1): the coated plates are a satin composite, not metal (metallic 0.15 to 0.32),
+   the machinery, rails and fasteners are the dark metal bus channels (0.86 to 0.92), worn edges reach bare metal. The scale
+   cue is the alien one (Ryan, Nov 29 2026, plan section 8 item 1): hairline joints cut each monolith plate (`HAIRLINE`, under
+   half the panel seam's width), never windows, lamps or greebles; (2) separation by structure, not noise (Ryan, Nov 13 2026
    11:06 CST, on the first E11 picture: "Not a ton of details elsewhere, it looks like grainy paint almost. Everything kind of
    blends together"): clear value steps between big calm panels and plate families (near-black heat-shield plates most, deep
    violet, a lighter dusk violet, a few mauve and cool dark gunmetal plates, rare pale plates on small plates only), dark seams
@@ -144,6 +171,17 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    (E13's layer lines and panel rows, the kit's plate_slab fasteners and housing panels). Measured on a top view with the port
    half mirrored onto the starboard (tools/blender/build_sheets/studies/mirror_check.py), reported, not a bar (RULEBOOK 0.4).
    Each engine ring shares the ship's normalized pattern (R308).
+   **The Directorate paint** (issue 780, set in `tools/blender/kits/hegemony/stack.py` for every Directorate sheet ship;
+   contrib/muse/design/paint_direction_2026_11/hegemony.md, Ryan's swatch rulings Nov 14 2026): the even grid, the module
+   band as structure, the #626d7d value cap, stencils and the hull number, never rust or warm light. Since ship exteriors
+   Wave 1 (issue 2408, R411 item 3) it is an authored look: its materials carry authored_look, the READ lift 0.4 no longer
+   applies to them and the bake carries it (the hull shows what it showed before); the stack writes the old READ rim (0.08,
+   tint 0.20) and ao_light (0.55) into the authored extras. The two-sided PBR split (Wave 1 step 1): the painted modules are a
+   satin coat, not metal (metallic 0.10 to 0.16), the trim bands, rails, fittings and nozzle housings are bare titanium (0.85
+   to 0.92), worn edges reach bare metal at the cap tone. The scale cue (Ryan, Nov 29 2026, call F, R472): the kit's window
+   (`kits/hegemony/parts.py` slit) is a lit window cluster, panes split by machined mullions under a visor lip in the same
+   footprint, grouped by the sheets at the crew blocks, never a row along the side (RULEBOOK 4.1); no uniform greeble carpets.
+   An A4 recoat is not authored: it keeps its old metal (`LEGACY_COAT`) and lift-divided wear and grime tones.
    **New finishes keep their own look in the game** (R329, the Board, Nov 19 2026, on an outside review of the Glasswright and
    Chorus builds): a new no-wear paint stack sets AUTHORED_LOOK, the export writes the glTF extra authored_look, and look.gd
    keeps that material's albedo, emission, metallic and specular as painted (factor 1.0) instead of the old A4 calibration; the
@@ -189,7 +227,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    contrib/muse/design/concept_standard_2026_11/standard.md (R203), with the INSIDE section (R209).
 6. **The concept guides; the builder designs.** Section 2a (R207, R213): identity from the picture, every other decision the
    designer's own, each listed on the sheet.
-7. **Seats.** Every ship model made in Blender (blockouts, hulls, kits, the station) is an Opus worker's (R205).
+7. **Seats.** The Board assigns Blender builds using RULEBOOK 2.6 and LOOP.md "The seats".
 8. **Costs.** Triangles, draw calls and surfaces per ship are reported, never capped; the only binding law is the measured
    scene gate on the RTX 5080 (R111, R121). Challengers earn adoption by Ryan's judgement on comparison sheets with costs
    reported (R121).
@@ -201,20 +239,20 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    mounts, length) and the recipe reads it; recipe checks read the ship's own entry, never a prior ship's shape (C15s's was the case that bit).
 
 11. **Visible weapons are the game's weapons (R241, Ryan, Nov 13).** Every visible gun, turret, launcher and weapon organ
-   belongs to a `data.js` weapon slot: its kind and mount fit that weapon (data.js carries no mount size, so size is judged by eye
-   against the class, and checked only between mounts of one slot), its registered muzzle becomes that slot's
+   belongs to a slot in the Godot rules table (`godot/rules/data/tables.json`). Its kind and mount fit the weapon. The
+   table has no mount size, so use the class to judge size by eye and compare mounts only within a slot. Its registered muzzle becomes that slot's
    `hp_w<slot>` at the visible weapon, and it faces the data arc. Turning pieces stay under their turret pivot. No extra or
    decorative weapons. Ryan allows multiple mounts for one slot when they are consistent with its firing and turning:
    matching kind, mount, barrel count and size, with their own muzzles and every mount firing on each volley under the
-   game's rotating muzzle order. `tools/blender/build_sheets/weapon_match.py` checks the built ship against `data.js`,
+   game's rotating muzzle order. `tools/blender/build_sheets/weapon_match.py` checks the built ship against the Godot rules table,
    including its shot count. Every build mode and `contract.to_recipe` refuse a failure. The sheet carries the slot and
    mount table (`weapon_match.json`) and lists each design change. Run `weapon_match_selftest.py` to prove the check rejects
    broken inputs. Why: Ryan wants the visible weapons to line up with firing, effects and turns, including shared batteries. The SAME rule (one slot's mounts match in kind,
    mount, barrels and size within x1.3) and SPLIT rule (every mount fires on every volley) are the Board's reading of Ryan's
    "consistent and line up with the in game behavior" (Nov 15, ratified on PR 691), not his words: change them if he rules otherwise.
-   Squadron craft (issue 769, R253): a fighter's guns (data.js `guns`, arc T) turn on a traverse ring like any turret; a bomber's
+   Squadron craft (issue 769, R253): a fighter's guns (weapon id `guns`, arc T) turn on a traverse ring like any turret; a bomber's
    bomb tubes (`bombs`, arc T) may sit fixed forward in a launcher, because a craft turns onto its target on a strafing run
-   (weapon_match.py FITS rows `guns` and `bombs`, with self-test faults). The Chorus spore swarm (data.js `spore`, `sporeb` arc T,
+   (weapon_match.py FITS rows `guns` and `bombs`, with self-test faults). The Chorus spore swarm (hull id `spore`, `sporeb` arc T,
    a bomber-role craft) shows its two acid sacs fixed on its flanks the same way (FITS row `sporeb`: type acid_sac on a launcher,
    with self-test faults; issue 793). This is the Board's reading for craft, not Ryan's
    words: change it if he rules otherwise. A craft sheet is LENGTH 1.6 (CLS_LEN Squadron, drawn 3.84, scale.md) and carries a
@@ -265,9 +303,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
 
 ### Named variant parts (issue 812)
 
-A sheet can build a data.js variant without adding its weapons to the base hull. Its `VARIANTS` dictionary maps the exact
-data.js id to a callback, for example `{'d_jackal_h': build_guard}` in `ships/deathless_E14.py`. The common entry point is
-`tools/blender/build_sheets/variants.py`: it checks the variant's data.js base, sets `K.game_ship` and `K.variant`, calls the
+A sheet can build a Godot hull variant without adding its weapons to the base hull. Its `VARIANTS` dictionary maps the exact
+hull id to a callback, for example `{'d_jackal_h': build_guard}` in `ships/deathless_E14.py`. The common entry point is
+`tools/blender/build_sheets/variants.py`: it checks the variant's base in the Godot rules table, sets `K.game_ship` and `K.variant`, calls the
 base `build(K)`, calls that variant's callback, then finishes the deferred plates. A missing or wrong-family variant fails
 before any build. Callbacks use the normal kit helpers, so the parts, turret nodes, fit records and hard points have one home.
 For a replacement, the base builder reads `K.variant` to omit the replaced weapon before the callback adds its replacement;
@@ -275,13 +313,15 @@ never delete meshes after building and leave their muzzle or fit records behind.
 
 Preview a variant with `build.py deathless_E14 OUT fit --variant=d_jackal_h` inside Blender. Every build mode runs weapon
 matching against that selected id, and writes into `OUT/d_jackal_h/`, keeping the base sheet's output separate. `render` also
-renders it. A variant recipe JSON names the same `sheet`, its own `game_ship`, and a `game_code` equal to that data.js id.
+renders it. A variant recipe JSON names the same `sheet`, its own `game_ship`, and a `game_code` equal to that variant id.
 Use the normal seven recipe stages with that JSON: `sheet_hull` builds the selection, the contract writes its identity into
 the blend, and stage 7 refuses a blend for a different ship or a variant aimed at a base hull folder. Class, faction and
-hangar values inherit from the data.js base when absent on the variant. The existing paint stack paints the selected parts.
+hangar values inherit from the base hull in the Godot rules table when absent on the variant. The existing paint stack paints the selected parts.
 
 Install the separate variant folder with stage 7 as usual. ShipView selects the installed folder by the unit's `tpl` id from
-the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. The variant inherits
+the rules view, with no second variant table. If that folder is absent it keeps the faction/class hull. Shoot a variant
+at the battle camera with `a4_shots.tscn -- --sets cams --facs none --variants d_scythe_s,...` (VS_A4_RADII picks the
+distances; issue 1422): it draws the unit the same way, so a before picture shows the base hull it falls back to. The variant inherits
 the base hull's board clearance, so the Archive guard's upright E14 ring stays above the board.
 
 Worked cases: `deathless_E14_guard.json` adds the Archive guard's stern null spire; `deathless_E13_sentinel.json` adds the
@@ -327,14 +367,14 @@ the same pull request that records it.
    Every concept or build brief names the folder of that faction's earlier accepted picks (for the Glasswrights,
    contrib/muse/design/glasswright_family_2026_11/, Ryan's Nov 16 picks; search contrib/muse/design/ for the faction first),
    so a new run cannot skip them (issue 1415: the 1146 clay redo ignored Ryan's Nov 16 Glasswright picks, Nov 20 2026).
-2. A fleet brief for the faction: one written feature table per ship (class, length, beam, weapon slots from data.js, engines,
+2. A fleet brief for the faction: one written feature table per ship (class, length, beam, weapon slots from the Godot rules table, engines,
    break lines, the three or four features that make it that ship). The table outranks every picture.
 3. A three-view concept sheet for the ship, to contrib/muse/design/concept_standard_2026_11/standard.md: side, top, front, one
    light, plain background. A generated sheet is an identity and proportion reference: it never settles counts.
 4. The faction's parts kit and paint (tools/blender/kits/FACTION/kit.py and paint.py; for sheet ships, parts.py and the paint
    stack stack.py). A faction's first hull builds them.
 5. A build sheet that passes standard.md (R203, Ryan: "good enough to actually hand build from in blender"): true side, top,
-   underside and bow-on views of one design at one scale, rendered from one Blender blockout; the length from data.js; a
+   underside and bow-on views of one design at one scale, rendered from one Blender blockout; the length from the Godot rules table; a
    scale bar; the feature table; an INSIDE section (below); and a "Changed from the picture" list (R207).
 
 ## 2a. The concept guides; the builder designs (R207)
@@ -343,22 +383,22 @@ Ryan, Nov 11 2026: "use the concept pictures to guide the build. Where there are
 structural connections or if guns look oddly proportioned or something similar that, you should build differently. Use it
 to guide, not the very final exact design." And: "Opus should have final decision making as the designer. It should follow
 all of the other guidance we've discussed across the faction guides, lore, playbooks." The accepted picture sets identity
-(mass, silhouette from above, character, palette, where the big features sit). The Opus builder corrects what would not work
+(mass, silhouette from above, character, palette, where the big features sit). The Blender builder corrects what would not work
 as a real built object and lists each change, with its reason, on the build sheet before the build. Questions go to Ryan only
 when the picture, the faction guide and the lore conflict, or a change would alter the ship's identity.
-Ryan, Nov 12 2026 (R233): "You're the final designer and director. Muse is just concepting." The Board makes the design
+Ryan, Nov 12 2026 (R233): "You're the final designer and director." The Board makes the design
 calls between concept and build, family distinctness included, and shows Ryan the result rather than asking first. First
 case: the Eclipse flare (E14) carries one closed ring, so from above it never reads as a small zenith (E12, the split ring).
 Ryan, Nov 13 2026 (R236): "The muse concepts are inspiration. You are the final designer and builder. All ships should fit the
 design, lore bible and ship details from the game. We can revise or adjust the actual ships away from the concept, they're just
-a base." So what a ship must fit is, in order: the game's own ship entry (data.js: class, size, weapons and their arcs, hangar,
+a base." So what a ship must fit is, in order: the game's own ship entry (Godot rules table: class, size, weapons and their arcs, hangar,
 speed), the faction guide and the lore bible, the playbooks; the concept is the starting base. Where they disagree, the game
 data and the lore win and the build moves away from the picture, listed on the build sheet with its reason. A concept that
 needs a data change (C12's forward gun, issue 649) is a data job first, never a silent build change.
 
 ## 2c. Parts that read and fit together (R217)
 
-Ryan's words in this section are quoted. The mechanisms (gun slots from data.js, the blockout over the stage 2 reference,
+Ryan's words in this section are quoted. The mechanisms (gun slots from the Godot rules table, the blockout over the stage 2 reference,
 heights against a side view, the parts inventory, the fit check, ratios and structure counts) are the Board's method under
 R202, written to answer the failures he named in R213, R217 and R218.
 
@@ -407,7 +447,7 @@ global learning and shaping the approach". So the method, for every ship of ever
   gun whose barrel points at or sits in another weapon's lane or blast is a clash even when no mesh touches.
 - No gun behind or aiming through a sensor (R240, Ryan, Nov 13 2026 18:03 CST: "I still see some guns right behind or facing
   satellite dishes and antennae"). The fit check's SENSOR test (clash.py check 3c) sweeps each gun's whole firing volume
-  (every bearing of its data.js slot arc, every elevation it can reach, out to 60 percent of the ship's length) against the
+  (every bearing of its Godot weapon-slot arc, every elevation it can reach, out to 60 percent of the ship's length) against the
   box of every dish, antenna and mast piece, padded by the gun's calibre; any hit fails the sheet, even where the barrel
   would fire just over the dish. The fix is the designer's: lift the gun on a barbette, lower or move the sensor, or both,
   listed on the sheet's fix table.
@@ -421,7 +461,7 @@ global learning and shaping the approach". So the method, for every ship of ever
   density.json; a part type under 0.75 of the hull is flagged).
 - Weapons are designed per faction from the lore (R221: "their turrets look the same as hullbreakers. We should have those
   be more unique per factions and fit the actual weapons they use per lore Bible and faction rules"). Each faction kit's
-  guns, turrets and launchers are built from what that faction's weapons are (data.js weapon ids, the lore bible, the
+  guns, turrets and launchers are built from what that faction's weapons are (Godot weapon ids, the lore bible, the
   faction sheet in factions.md): their mount, housing, barrel and muzzle say how the weapon works. No turret silhouette is
   shared between factions; the sheet shows each weapon type beside its lore line.
 - Seams go round machines (R226, RULEBOOK 5.17): a gun, turret, casemate, launcher, engine, thruster, claw or sensor mast
@@ -505,21 +545,50 @@ we don't run into the issues of before with just empty looking husks". What he w
   triplanar PBR interior shader and breach-mouth 3D dressing without waiting on rebakes; (3) **Exact hardpoint/slot tags:**
   keep weapon hard points (`hp_w<slot>_*`), turning turret nodes (`turret_*`), engine nozzles (`hp_eng_*`) and bay doors
   (`door_*`) accurately tagged by slot and section, because live capability-loss damage reads those exact nodes when weapons,
-  engines or shield generators go offline.
+  engines or shield generators go offline. (4) **Destruct v2, pre-labelled break pieces (issue 2404; plan section 11.2;
+  `tools/recipe/destruct_v2.py`):** written only for a ship whose ship json sets `"destruct_v2": true`; the switch is off for
+  every ship until the 11.6 proof slice on Ryan's PC, and a ship without it exports byte for byte as before. Stage 7 then cuts
+  every triangle a seam crosses along the seam (a machine's part triangles stay whole), labels each triangle with its segment
+  (one side bit per v1 seam; a machine's part triangles take its box centre's segment, RULEBOOK 5.17) and writes, beside the
+  untouched v1 record, `voidsworn_destruct.v2` (version 2; fx_hull.gd still reads version 1, so the game breaks the ship the old
+  way until the label split lands): `label` (the per-vertex segment in `TEXCOORD_2`, which Godot 4.7 imports as `CUSTOM0`
+  red; a vertex two segments share is split), `ranges` (per surface, `[segment, first triangle, count]`, triangles sorted by
+  segment), `segments` (id, side bits, rules sections, side, rough mass as a share of surface area, triangle count, x
+  extent), `joints` (one per v1 seam, with the segment pairs it parts), `legal` (every set of open joints that leaves at most 3
+  main pieces, each at least 0.15 of the length), `joint_faces` (one hidden child node `joint_<j>_s<a>_s<b>` per joint side:
+  the torn wall from the hull's label edge to the nearest liner point, at most 0.04 of the length deep, material
+  `<CODE>_joint`, hidden by `KHR_node_visibility`, which Godot imports as `visible = false`; each has a partner with the same
+  points facing the other way), `rooms` (each `in_<name>` room the sheet placed: kind from its zone material, role magazine,
+  core, engine, crew, hangar or other, box, segment of its centre, segments it spans) and `owners` (the segment of each machine,
+  turret node and door node). Stage 7 also writes `<CODE>_destruct_v2.json`, the same record without the ranges, to commit
+  beside the ship. `check_export.py` checks v2 when present (or switched on): every ship triangle labelled, no triangle mixing
+  two labels and each on its segment's side of every seam, ranges agreeing, no machine split, every joint face hidden and
+  paired, and the joints, their face pairs and the legal sets derived again from the v1 seams and the labelled mesh (never
+  taken from the payload's own lists); every room's centre and corners see the hull's own skin along all six axis rays (a
+  room under an opening or past a taper fails); a v1-only ship is checked as before (`destruct_v2_selftest.py`, row `destruct_v2_tests`; `check_export_selftest.py`
+  v2_no_label and v2_unpaired on a real v2 export). Shapes the plan left open were picked as the simplest: the joint face is
+  the wall strip only (decks and rooms tear by their labels), and mass is a surface share.
 
 ## 3. Steps
 
 | Step | What | Where | Seat |
 |---|---|---|---|
-| A | Direction pictures, three per faction | Muse issue from the factions.md directions | Muse's image models |
+| A | Direction pictures, three per faction | Concept job from the factions.md directions; Muse supplies written ideas and research | Codex image generation (R451) |
 | B | Ryan picks one direction per faction | one sheet per faction, the Board's pick stated | Ryan |
 | C | Fleet brief: feature table per ship | docs/ship_pipeline/fleets/FACTION.md | Board or an Opus helper (high effort) |
-| D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Opus worker builds, Board checks beside the concept, Ryan looks |
-| E | Recipe stages 1 to 7 on the PC, one ship at a time | tools/recipe/1_concept_in.bat to 7_export.bat; ship file tools/recipe/ships/SHIP.json from _template.json, naming the build sheet ("sheet", hull module sheet_hull; worked example corsair_A16.json) | Opus worker (R205: every Blender model is Opus's) |
-| F | Blob sweep: nine cells, bow, midship, stern from top, side and below, beside the concept views | docs/ship_pipeline/BLOB_SWEEP.md | Opus worker or Codex renders, Board looks, Ryan's eye decides |
-| G | The ship in the game on the look bench, battle camera first | tools/pc/jobs/look_bench.bat | Codex |
+| D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Board-assigned Blender builder (RULEBOOK 2.6); Board checks beside the concept, Ryan looks |
+| E | Recipe stages 1 to 7 on the PC, one ship at a time | tools/recipe/1_concept_in.bat to 7_export.bat; ship file tools/recipe/ships/SHIP.json from _template.json, naming the build sheet ("sheet", hull module sheet_hull; worked example corsair_A16.json) | Board-assigned Blender builder (RULEBOOK 2.6) |
+| F | Blob sweep: nine cells, bow, midship, stern from top, side and below, beside the concept views | docs/ship_pipeline/BLOB_SWEEP.md | Assigned builder or Codex renders, Board looks, Ryan's eye decides |
+| G | The ship in the game on the look bench, battle camera first; ship exteriors before and after per faction at cameras 170 (true pixels) and 26, V2 look on, every tile labelled code, revision and the stage its stamp proves, stills from another commit refused (issue 2398) | tools/pc/jobs/look_bench.bat; tools/recipe/pilot_sheet.bat AFTER BEFORE (tools/recipe/pilot_sheet.py) | Codex |
 | H | Ryan sees one image: the ship at the battle camera beside its concept | | Board |
 | I | Only after Ryan's yes: publish the checked build into build\godot (section 0, rule 15) | tools/pc/jobs/publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA | Board queues it |
+
+**Per-detail agents in the exteriors pass (R486, Ryan, Nov 30 2026).** The method that worked for layered effects applies
+to ships: in the big exteriors pass, each detail family (guns and turrets, engines, windows and lights, seams and panel
+lines, the insides shown at breaks, wreck pieces) gets its own agent. It works in the shared faction kit, never on one
+hull (Ryan, Nov 19: cohesive via shared kits), judges its detail in its own close render, and then one combined pass judges
+the whole ship at cameras 170 and 26. The two-pass scale split (a kit-scale pass plus a close-up pass, issue 2418) is used
+only for hero ships and close-up work, not every ship.
 
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
@@ -535,7 +604,11 @@ hard points.
 - Stage 4: the audit lists nothing: no part floats or is sunk, no machine crosses a break line (R226; structure may), no gun
   aims backward or into the ship. audit_selftest.py proves the audit can fail. Transverse seams are required, the longitudinal seam is optional.
   A sheet ship first passes sheet_contract_selftest.py (the sheet's data reached the recipe unchanged but for units).
-- Stage 7: check_export.py passes: every weapon slot in the ship's data.js list has a hard point, every hard point is on the
+- The death seam check (godot/fx/test/death_seam_check.gd, RULEBOOK 5.17) kills a written ship as its own Godot hull class and
+  faction, the way a battle kills it (issue 1422, Nov 29 2026). It used to kill every glb as a corsair Battle-barge, a
+  three-piece breakup that a frigate never gets, and failed E13 (104 triangles) and S9O (21) on a cut the game never makes.
+  The A16 fixture keeps the Battle-barge as the hard case.
+- Stage 7: check_export.py passes: every weapon slot in the ship's Godot weapon list has a hard point, every hard point is on the
   mesh (an engine point at the centre of an open bell passes by its bell: rim, throat and clear exhaust), every turret rests
   inside its own arc, and the breach anchors meet their contract. An install refreshes the game's ship cache and reads the
   ship back through ShipView, or the stage fails. The contract's count comes from the hull's class and faction
@@ -565,7 +638,7 @@ hard points.
   harness brief, docs/archive/briefs/blender_build_harness.md).
 - Heavy work runs on the PC; GPU work is sized to the job (RULEBOOK 3.4, R293). Deleting on the PC follows RULEBOOK 3.3:
   jobs and the cleanup janitor may remove their own rebuildable leftovers under its safe rules; nothing else without Ryan.
-- A hull whose weapon list changes in data.js needs stage 7 again, or check_export.py fails on a missing hard point.
+- A hull whose weapon list changes in the Godot rules table needs stage 7 again, or check_export.py fails on a missing hard point.
 
 ## 6. Worked example
 
@@ -576,11 +649,11 @@ concept is one of the old ones: the redo replaces the concept, not the recipe.
 ## 7. Job template (one ship through the recipe)
 
 ```
-Owner: opus (an Opus worker builds every ship in Blender, R205)
+Owner: opus (Board assigns the API arm or a closeout helper; RULEBOOK 2.6)
 Brief: docs/playbooks/ships.md (section 0 binds); docs/ship_pipeline/RECIPE.md; docs/playbooks/factions.md (the FACTION sheet); the ship's build sheet docs/ship_pipeline/build_sheets/SHIP/
 Deliver to: tools/recipe/ships/SHIP.json, tools/blender/kits/FACTION/ (only what this hull adds), docs/shots/ships/SHIP/ (blob sweep, bench sheet), docs/ship_pipeline/build_sheets/SHIP/manifest.json
 Branch: opus/issue-<number>
-Effort: one Opus worker; GPU jobs through the PC queue
+Effort: one assigned builder; GPU jobs through the PC queue
 Done when: stages 1 to 7 end without FAILED; the outline overlap is reported, the audit and check_export.py pass and their output is pasted in the report; the manifest matches the build sheet (run_all_checks); a break render of every break line shows decks and frames, never a hollow; the nine-cell blob sweep and one battle camera bench image are committed. What Ryan will see: the ship at the battle camera beside its concept.
 Approved pick: <the line from `node contrib/opus/tools/fleet_list.js --pick "FACTION|Class"`: the concept Ryan approved, with its ruling>
 Build sheet: docs/ship_pipeline/build_sheets/SHIP/ (passed standard.md on <date>; Ryan's look on <date>)
@@ -598,10 +671,11 @@ results, and every change made to the sheet. A build pull request without it com
 
 ## 8. Seat
 
-An Opus worker builds every ship model and runs the recipe (R205, RULEBOOK 2.6); Codex runs captures and benches that
-shape no ship. Muse draws. DeepSeek does well-specified tool repairs (a check, a table, a file format). The Board
-writes the fleet briefs, accepts sheets, looks at every sweep and puts one image in front of Ryan. Hand a picture back to the
-Board whenever a gate passes but the ship looks wrong: a pass on the numbers is not a pass on the look.
+The Board assigns the Blender build and recipe run (RULEBOOK 2.6). Codex makes concept pictures and runs captures and
+benches that shape no ship. Muse supplies written design, research and reviews (R451). DeepSeek does well-specified tool
+repairs (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
+puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
+a pass on the numbers is not a pass on the look.
 
 ## 9. Solid objects near ships share the hull finish (Ryan, Nov 20 2026, R362)
 
@@ -648,7 +722,13 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
 
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from
-   `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7).
+   `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
+   export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
+   manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception
+   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391). The active-asset ledger (one row per hull, variant,
+   craft, hi model, fallback and prop the game resolves, with source pin, glb and cache hashes, map formats and the Board's
+   fate) is `python tools/recipe/asset_ledger.py --pc <inventory.json>`, the listing from the read-only
+   `tools/pc/asset_inventory.bat`; fates live in `tools/recipe/asset_ledger_fates.json` (issue 2405).
 2. **AO light and LODs.** Every hull's material gets a calibrated `ao_light_affect` from its faction's look.gd READ row
    (0.35 to 0.55, Glasswrights 0.2), never Godot's 0.0, and the importer generates Godot mesh LODs for far cameras
    (issues 1678, 1679). Fleet lighting (that AO light plus the sky reflection gradient) is on by default for every ship
@@ -657,6 +737,29 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
    calibrated to the single battle light rig, and that faction's READ albedo lift stops applying to those hulls. Order as
    the work lands: Eclipse (1422), Navy flagship H4_11 (1681), Glasswright flagship I8_37 (1682), Chorus (1683),
    Hullbreakers (1684), Sunward at its next fleet update. Never lift a single ship by hand to match.
+   Ship exteriors Wave 1 (issue 1778, plan contrib/opus/plans/ship_exteriors_plan.md) gives each stack a two-sided profile
+   and scale cues; the faction lines as they land (each until Ryan picks it from the pilot sheet):
+   - **Sunward** (issue 2410, Ryan's pick B): `AUTHORED_LOOK = True`, its paint written at the shown tone (the 1.45 READ lift
+     now only reaches the legacy A4 coat and the old inside fallback); body iron metal 0.55, worked iron (bands, rims,
+     bolts, brass machinery) 0.90 at roughness 0.22, bare worn edges 0.16, recessed fields 0.12 and soot 0 (coated, not
+     metal); never rust, never blue light. Scale cues: wide ember windows built as small lit pane clusters (`parts.slit`:
+     chamfered frame with corner bolts, dark reveal, worked-iron mullions, sill and brow, one dark pane in three or more),
+     a stencil hull number from the game code, hatch stencils and deck-edge frost ticks, all under the 6 percent frost cap
+     (`stack.frost_share`). Pilot V16_37.
+   - **Chorus** (issue 2410, stack only; ships rebuilt in 1291): metal 0 everywhere; its split is wet against dry: wet
+     crevices (roughness about 0.14, darker) at the scute roots, the deep contact shadows and in the pores, against dry
+     chalky horn. Scale cues: fine keratin ridges along the growth and sparse pores on the horn, in the normal map and the
+     colour. Never round lit windows or glowing slits, never red or magenta flesh on the hull. Stack proof on B20_11.
+   - **Eclipse** (issue 2408): `AUTHORED_LOOK = True`, its paint written at the shown tone (the 2.2 READ lift and 0.7 metal
+     now only reach the legacy A4 coat; PR 2316's brightness holds); the old READ rim 0.40, tint 0.50 and ao_light 0.40 go
+     into the authored extras. Coated plates a satin composite, metal 0.15 to 0.32; machinery, rails and fasteners the dark
+     metal bus channels, 0.86 to 0.92. Scale cue, the alien one: hairline joints cut each monolith plate (`stack.HAIRLINE`);
+     never windows, lamps or greebles, never green or orange. Pilot D21_23.
+   - **Directorate** (issue 2408): `AUTHORED_LOOK = True` (the 0.4 READ lift now only reaches the legacy A4 coat; READ rim
+     0.08, tint 0.20 and ao_light 0.55 go into the authored extras). Painted modules a satin coat, metal 0.10 to 0.16; trim
+     bands, rails, fittings and nozzle housings bare titanium, 0.85 to 0.92; worn edges at the #626d7d cap. Scale cue: lit
+     window clusters (`parts.slit`: the same footprint split into panes by thin set-back mullions under a visor lip),
+     grouped at the crew blocks, never a row along the side; no uniform greeble carpets. Pilot H10_23.
 4. **Hard points and turrets.** Every new destroyer and larger carries `hp_rcs` and `hp_board`, and articulated turrets
    where the faction uses them (HARDPOINTS.md). Known gaps: V16_37 (next Sunward update), D20_23 (inside 1422).
 

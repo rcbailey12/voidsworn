@@ -19,25 +19,24 @@ change any of them for a better look, and says so with a strip.
 
 ## 1. What a move looks like now (ship_view.gd `play_glide`, `_glide_thrusters`)
 
-- **The path.** The hull slides along one smooth curve through the rules' hex centres (the same curve the blue route
-  line draws). The rules choose the route, the end hex and the final facing; the playback never changes them. Speed
+- **The path.** The hull flies the rules route on the same curve the blue route line draws (R466). Interior points can
+  round a corner or rise and drop around fitted hull and rock boxes. The rules choose the route, cost, end hex and final facing. Speed
   builds from rest, holds cruise (one hex per unit of move time), and bleeds to rest, on eased ramps (no step in speed,
   ever); it slows at a corner by how far the course bends.
-- **The heading is flown on its own.** It does not follow the curve. Every rules turn is a spin at the ship's own
-  turn-in-place rate, eased in and out:
+- **The heading.** At speed on a powered leg, the nose follows the tangent to prevent skid. A turn flown at rest is a
+  spin at the ship's own turn-in-place rate, eased in and out:
   - a spin lasts as long as its net angle needs: the rules' route can turn one way and back inside one group (+60,
     -60, +60 is a real route); that is flown as one 60 degree spin, and a group that nets to nothing costs no time;
   - a turn before the run: the spin goes first and the hull sets off once 95 percent of it is flown (`GL_LEAD`, issue
     1581; was `GL_POINT`, within 29 degrees);
-  - a turn at a corner: centred on the hull's passage through the corner; a turn of two steps or more brings the hull
-    to rest there for 40 percent of the spin (`GL_DWELL`) while it swings, then it burns out on the new heading;
-  - the final facing: starts as the hull brakes to under 6 percent of cruise (`GL_REST`, issue 1581; was a 45 percent
-    overlap, `GL_TRAIL`) and finishes after the hull stops. A visible, weighty manoeuvre, never a late snap.
+  - a turn of 60 degrees or less rounds the corner at reduced speed. Sharper bends and reversals still brake to rest;
+  - the final facing begins during the last quarter of braking, constrained by the no-skid limit until nearly at rest.
 - **Slides.** A one-hex sidestep or back-off keeps the heading exactly and slides on side or retro jets, smooth in and
   out, slower than a burn. A dogleg (a run, then a one-hex sidestep) keeps the nose and drifts sideways at the bend.
   A longer move is flown nose first (section 1a).
-- **No roll.** The hull never banks into a turn (nothing in space leans a ship). ShipView never writes the hull's roll or
-  pitch; those belong to the hit reactions (fx/API.md).
+- **Bank only in a powered forward turn between legs.** The small weave inside a straight diagonal leg, slides and
+  back-offs do not bank. Frigates and destroyers bank 6 to 14 degrees, cruisers 4 to 6, capitals at most 1.5.
+  The hull and its maneuvering jets follow the same roll, trim nod and height band. Omit bank and nod under Reduce motion (R466).
 
 ## 1a. The main engine does the travelling (issue 521, FINDINGS R195)
 
@@ -108,11 +107,11 @@ jets. Ryan approved the stage 1 fix (issue 1581). LOOK only, as always: routes, 
   second) and 30 percent more turn weight (`MOVE_ESCORT_TURN`: about 123 to 98 degrees a second), easing to none at
   battleship size; thruster moves `_slide_pace` 1.6 for an escort to 1.45 from battleship up (a frigate's two-hex back-off
   about 25 to 20 units a second); escort ramps `GL_TR` 0.7 to 1.0 units (battleship 1.7 to 1.75).
-- **Trim and drift.** A 1 to 2 degree nod about the beam on a hard ignition or stop (`GL_NOD`), laid on the hull node,
-  never a roll; at rest a slow station-keeping drift of about 0.14 units. Reduce motion turns off the nod, drift and bob.
-- **Over and under.** Clearance scales with the hulls (battle.gd `_clearance`): over a rock 7.5 (escort) to 10.5
-  (dreadnought) up; under an enemy 5.5 to 8 down plus up to 3 for a bigger ship above. A heavy hull slows to 70 percent
-  of cruise over or under it. Dorsal and ventral jets (`jet_aims` "lift") lift the hull and catch it.
+- **Trim and drift.** The trim nod about the beam on ignition or braking stays separate from curved-leg bank. At rest,
+  a slow station-keeping drift of about 0.14 units. Reduce motion turns off bank, nod, drift and bob.
+- **Over and under.** Use the fitted heights of both hulls and the rock bounds, not a rules size value. Check all nearby
+  boxes against the swept flight or pivot at once. Keep a ram's final approach unshifted. Dorsal and ventral jets
+  (`jet_aims` "lift") lift the hull and catch it.
 - **Boarding.** The boarding ship trims its height toward the target hull (eased, up to 4 units) before the breach and
   eases back after it.
 - **Burn and fire.** A move followed in the same batch by a volley from the same ship hands the target to the move;
@@ -170,7 +169,7 @@ smooth speed profile along the path and the bend of the curve (`_gl_force`), and
 
 - One ship moves at a time (R64). Flip and burn stays off (R64, R55; R193: left alone on the Board's advice, to be looked at again once braking jets are on screen, which they now are). Momentum is never carried between turns (every
   move starts and ends at rest; a rules change, not planned).
-- Brisk (a player option) and strike craft keep the older eased motion; `--movement segments` keeps the old rest-to-rest
+- Brisk and strike craft fly the same glide with their own pace. For warships, `--movement segments` keeps the old rest-to-rest
   segments as a debug flag.
 - The dead star's pull (played as a normal move), routes and the suggested facing are outside this spec (issue 505 left
   them alone; see the movement audit findings 6, 7, 9, 10). Climb heights over rocks and under hulls scale with the hulls
@@ -186,7 +185,7 @@ The flown move in `godot/render/ship_view.gd` (`play_glide`, `_gl_force`, `_gl_y
 ## 6. How it is checked
 
 - `godot/scenes/battle/test/nose_first_check.gd` (headless, on GitHub, issue 521): section 1a.
-- `godot/scenes/battle/test/movement_flight_check.gd` (headless, on GitHub): ends on the rules hex and facing; no roll;
+- `godot/scenes/battle/test/movement_flight_check.gd` (headless, on GitHub): ends on the rules hex and facing; no root roll;
   no frame turns more than 3.5 degrees; slides and straight runs hold the heading; a turn in a move is never faster than
   the same ship's turn in place; burn, coast and retro jets on a straight run; aft jets and a low drive on a back-off;
   side jets on a sidestep; opposite turning jet pairs on every turn; a dreadnought plainly slower than a frigate and

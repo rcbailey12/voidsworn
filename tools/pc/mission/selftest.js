@@ -9,6 +9,13 @@ const {Budget}=require('./budget');
 const NOW=new Date(2026,10,16,16,30).getTime(),iso=n=>new Date(n).toISOString();
 const lane=(s,id)=>s.lanes.find(l=>l.id===id);
 const RUN='0123456789abcdef0123456789abcdef',OLD='0123456789abcdef1111111111111111';
+const checkout=path.resolve(__dirname,'../../..'), pictureFixtures=new Map();
+function pictureFixture(name) {
+  const file=path.join(checkout,name);
+  if (!pictureFixtures.has(name)) pictureFixtures.set(name,fs.existsSync(file) ? fs.readFileSync(file) :
+    require('node:child_process').execFileSync('git',['show',':'+name],{cwd:checkout}));
+  return pictureFixtures.get(name);
+}
 function write(file,text,at=NOW-60000){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);fs.utimesSync(file,new Date(at),new Date(at));}
 function copyFixture(root,source=path.join(__dirname,'fixtures/lanes')){
   for(const d of fs.readdirSync(source,{withFileTypes:true})){
@@ -44,7 +51,7 @@ function chainHistoryFixture(root, now) {
 }
 function makeCases(base) {
   const deck = require('./fixtures/deck.json');
-  const now = Date.parse(deck.now), minute = 60000, repo = path.resolve(__dirname,'../../..');
+  const now = Date.parse(deck.now), minute = 60000;
   const nowText = timestamp => new Date(timestamp).toTimeString().slice(0,8);
   const raw = require('./fixtures/github.json');
   const flight = require('./fixtures/flight_plan.json');
@@ -71,10 +78,10 @@ function makeCases(base) {
       put(prefix+'log.txt','agent running',last);
     }
     function fixturePicture(folder,key) {
-      const {file,issue,decisionOption} = deck.pictures[key], original = path.join(repo,file);
+      const {file,issue,decisionOption} = deck.pictures[key];
       const destination = folder+'/repo/'+file;
-      const stamp = JSON.parse(fs.readFileSync(original+'.provenance.json','utf8'));
-      put(destination,fs.readFileSync(original));
+      const stamp = JSON.parse(pictureFixture(file+'.provenance.json'));
+      put(destination,pictureFixture(file));
       put(destination+'.provenance.json',JSON.stringify({...stamp,issue,decisionOption,
         ...(key==='hero' ? {date:iso(now-4*minute),run:RUN} : {})}));
     }
@@ -158,7 +165,7 @@ function makeCases(base) {
     if (name==='pr-merged') pr.merged_at = iso(now-2*minute);
     const comments = [...raw.comments];
     if (name==='review') comments.push({id:999,issue_url:'https://api.github.com/repos/rcbailey12/voidsworn/issues/1008',
-      body:'Artoo (technical review): read commit bbbbbbbbbbbb.',updated_at:iso(now-minute)});
+      user:{login:'rcbailey12'},body:'Artoo (technical review): read commit bbbbbbbbbbbb.\n<!-- voidsworn-artoo-review -->',updated_at:iso(now-minute)});
     const github = p.githubData(issues,[...raw.pulls,pr,fixturePull(1005,'work/issue-1005-openai')],comments,p.emptyGithub(),now);
     for (const source of sourceNames) {
       const incomplete = name==='github-'+source || name==='question-partial' && source==='questions';
@@ -351,6 +358,13 @@ async function test(){
   check('old logs and checks cannot revive a new run',()=>{const j=info();assert.equal(j.activity,NOW-50000);assert(j.evidence.filter(e=>['log.txt','checks_node.txt'].includes(e.source)).every(e=>e.association==='from an earlier run'));});
   check('events after the run start count as activity',()=>{write(path.join(out,'events.jsonl'),'{"type":"step_start"}',NOW-1000);assert.equal(info().activity,NOW-1000);});
   check('checked push remains status evidence, never text alone',()=>{status({status:'checked_push'});assert.equal(p.classify(info()).state,'finished');status({status:'unverified'});assert.equal(p.classify(info()).state,'blocked');});
+  check('a confirmed non-partial real push with unverified checks is delivered, not blocked',()=>{
+    const pushed='e'.repeat(40);
+    status({status:'unverified',commit:pushed,confirmed_commit:pushed});assert.equal(p.classify(info()).state,'finished');
+    status({status:'unverified',commit:pushed,confirmed_commit:''});assert.equal(p.classify(info()).state,'blocked');
+    status({status:'unverified',commit:pushed,confirmed_commit:'f'.repeat(40)});assert.equal(p.classify(info()).state,'blocked');
+    status({status:'unverified'});assert.equal(p.classify(info()).state,'blocked');
+  });
   check('missing status can prove failure but never checked success',()=>{const j={...info(),status:null,run:null,state:{exists:false},conflict:null,resultState:'failed'};assert.equal(p.classify(j).state,'failed');j.resultState='ended';assert.equal(p.classify(j).state,'unknown');});
   check('invalid DeepSeek latest pointer never falls back to an older run',()=>{
     const r=path.join(base,'pointer');write(path.join(r,'work217/issue-1-deepseek/latest.txt'),'C:\\private\\outside');write(path.join(r,'work217/issue-1-deepseek/20261116_100000/out/status.json'),JSON.stringify({run:RUN,status:'checked_push',started:iso(NOW-3600000)}));assert.equal(lane(p.snapshot(r,NOW),'deepseek').state,'unknown');
@@ -379,6 +393,14 @@ async function test(){
     write(path.join(out,'status.json'),JSON.stringify({run:RUN,status:'running',started:iso(NOW-40*60000)}),NOW-31*60000);
     write(path.join(out,'result.txt'),'job claimed: issue #1 by codex, run '+RUN+'\nchain waiting for C:\\private\\status.json',NOW-31*60000);
     assert.equal(lane(p.snapshot(r,NOW-2*60000),'main').state,'waiting');assert.equal(lane(p.snapshot(r,NOW),'main').state,'quiet');
+  });
+  check('a confirmed unverified push ends the lane as delivered, not without a push',()=>{
+    const r=path.join(base,'unverified-push'),out=path.join(r,'board/issue-1'),pushed='e'.repeat(40);
+    write(path.join(out,'status.json'),JSON.stringify({run:RUN,status:'unverified',started:iso(NOW-40*60000),
+      finished:iso(NOW-60000),commit:pushed,confirmed_commit:pushed}),NOW-60000);
+    write(path.join(out,'result.txt'),'job claimed: issue #1 by codex, run '+RUN+'\nall done',NOW-60000);
+    const row=lane(p.snapshot(r,NOW),'main');
+    assert.equal(row.state,'finished');assert.equal(row.endedWithoutPush,false);
   });
   check('quiet activity and unconfirmed claim have distinct thresholds',()=>{
     const r=path.join(base,'quiet');write(path.join(r,'board/issue-1/status.json'),JSON.stringify({run:RUN,status:'running',started:iso(NOW-31*60000)}),NOW-30*60000);
@@ -488,12 +510,13 @@ async function test(){
     assert(!JSON.stringify(failed).includes('private-folder'));
   });
   check('output paths refuse job roots and junctions',()=>{
-    for(const folder of ['board','board_c/issue-1','board_e','board_f/issue-1','queue','build_b/tools','work217'])assert.throws(()=>p.options(['--root',base,'--out',path.join(base,folder)]));const link=path.join(base,'link');fs.symlinkSync(root,link,process.platform==='win32'?'junction':'dir');assert.throws(()=>p.writeSnapshot(link,real.snapshot));
+    for(const folder of ['board','board_c/issue-1','board_e','board_f/issue-1','board_g','board_h/issue-1','board_i','board_j/issue-1','queue','build_b/tools','work217'])assert.throws(()=>p.options(['--root',base,'--out',path.join(base,folder)]));const link=path.join(base,'link');fs.symlinkSync(root,link,process.platform==='win32'?'junction':'dir');assert.throws(()=>p.writeSnapshot(link,real.snapshot));
   });
-  check('Codex E and F publish separate jobs and chain logs',()=>{
+  check('Codex E to J publish separate jobs and chain logs',()=>{
     const r = path.join(base,'extra-lanes');
     const at = NOW-60000;
-    for (const [id,issue,next] of [['e',2057,2058],['f',2059,2060]]) {
+    const jobs = [...'efghij'].map((id,i)=>[id,2057+i*2,2058+i*2]);
+    for (const [id,issue,next] of jobs) {
       const stem = path.join(r,`codex_lane_${id}1`);
       write(stem+'.bat',`for %%N in (${issue} ${next}) do call :one %%N`,at);
       write(stem+'.txt',`${issue} start ${new Date(at).toTimeString().slice(0,8)}`,at);
@@ -501,7 +524,7 @@ async function test(){
         title:`Job on lane ${id}`,started:iso(at)}),at);
     }
     const data = p.snapshot(r,NOW);
-    for (const [id,issue,next] of [['e',2057,2058],['f',2059,2060]]) {
+    for (const [id,issue,next] of jobs) {
       const row = lane(data,id);
       assert.equal(row.current.title,`Job on lane ${id}`);
       assert.equal(row.current.issue,issue);
@@ -592,6 +615,49 @@ async function budgetTests(check){
     const g=p.githubData([], [pr(1027,'work/issue-1006-openai',NOW-60000),pr(1028,'work/issue-1006-deepseek',NOW)],[],p.emptyGithub(),NOW);
     assert.equal(g.crew.openai.number,1027);assert.equal(g.crew.openai.action,'PR activity recorded');assert.equal(g.reviews.length,0);
   });
+  check('Neon and named Muse PRs attach only an authenticated Artoo review to the matching head',()=>{
+    const source=require('./fixtures/github.json').pulls[0];
+    const pr=(number,ref,head)=>({...source,number,head:{...source.head,ref,sha:head.repeat(40)}});
+    const review=(id,number,head,login='rcbailey12',marker='\n<!-- voidsworn-artoo-review -->')=>({
+      id,issue_url:'https://api.github.com/repos/rcbailey12/voidsworn/issues/'+number,user:{login},
+      body:'Artoo (technical review): read commit '+head.repeat(12)+'.'+marker,updated_at:iso(NOW)
+    });
+    const pulls=[pr(1100,'neon/issue-1003','a'),pr(1101,'muse/look-pass-726','b'),pr(1102,'muse/wip-look-pass','a'),pr(1103,'muse/a/b','a'),pr(1104,'codex/issue-2340-partial','a')];
+    const comments=[review(201,1100,'a'),review(202,1101,'b','outsider'),review(203,1101,'b','rcbailey12',''),review(204,1101,'a')];
+    let g=p.githubData([],pulls,comments,p.emptyGithub(),NOW);
+    const snapshot=()=>p.snapshot(path.join(os.tmpdir(),'mission-no-such-source'),NOW,new p.Reader(),g).github.pulls;
+    assert.deepEqual(snapshot().map(x=>[x.number,x.reviewedCommit,x.prReviewAt]),[
+      [1100,'a'.repeat(40),iso(NOW)],[1101,undefined,undefined]
+    ]);
+    g=p.githubData([],[],[review(205,1101,'b','rcbailey12','\n  <!-- voidsworn-artoo-review -->  ')],g,NOW+1);
+    assert.equal(snapshot().find(x=>x.number===1101).reviewedCommit,'b'.repeat(40));
+    g=p.githubData([],[pr(1100,'neon/issue-1003','c')],[],g,NOW+2);
+    assert.equal(snapshot().find(x=>x.number===1100).prReviewAt,undefined);
+  });
+  check('Artoo PR 2347 legacy header binds to the named branch and reviewed commit even when comments arrive first',()=>{
+    const source=require('./fixtures/github.json').pulls[0];
+    const revision='e642048d33139fd3f5f43d68925041b40868e30a';
+    const pull={...source,number:2347,head:{...source.head,ref:'codex/issue-2340',sha:revision}};
+    // First line of github.com/rcbailey12/voidsworn/pull/2347#issuecomment-7258791516, before Artoo emitted the marker.
+    const real={id:7258791516,issue_url:'https://api.github.com/repos/rcbailey12/voidsworn/issues/2347',
+      user:{login:'rcbailey12'},body:'Artoo (technical review): `codex/issue-2340` @ `'+revision+'`.',updated_at:iso(NOW)};
+    let g=p.githubData([],[],[real,{...real,id:10,user:{login:'outside'}},
+      {...real,id:11,body:real.body.replace('codex/issue-2340','codex/issue-2341')},
+      {...real,id:12,body:'Artoo (technical review): findings follow.\nSome other commit '+revision+'\n<!-- voidsworn-artoo-review -->'}],p.emptyGithub(),NOW);
+    assert.deepEqual(g.reviews.map(r=>r.id),[real.id,11]); assert.equal(g.crew.artoo,undefined);
+    g=p.githubData([],[pull],[],g,NOW+1);
+    const snapshot=()=>p.snapshot(path.join(os.tmpdir(),'mission-no-such-source'),NOW,new p.Reader(),g).github.pulls[0];
+    assert.equal(g.crew.artoo.number,2347); assert.equal(snapshot().reviewedCommit,revision);
+    g=p.githubData([],[{...pull,head:{...pull.head,sha:'b'.repeat(40)}}],[],g,NOW+2);
+    assert.equal(snapshot().reviewedCommit,undefined);
+    // PR 2349 comment 7260088733 starts its findings on the same line as the pin.
+    const other='9af22cf49bc0e6ae88406ce2541766923f4d113b';
+    g=p.githubData([],[{...pull,number:2349,head:{...pull.head,ref:'codex/issue-2334',sha:other}}],[{
+      ...real,id:7260088733,issue_url:real.issue_url.replace('/2347','/2349'),
+      body:'Artoo (technical review): `codex/issue-2334` @ `'+other+'`. Run 2 does remove full route ranking.'
+    }],p.emptyGithub(),NOW);
+    assert.equal(snapshot().reviewedCommit,other);
+  });
 }
 async function paginationTests(check){
   const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/github.json'),'utf8'));
@@ -672,12 +738,12 @@ async function httpTests(check,base){
   const root = path.join(base,'http-pictures');
   const repo = path.join(root,'board/repo');
   const out = path.join(base,'served');
-  const source = path.resolve(__dirname,'../../../docs/ship_pipeline/build_sheets/hegemony_IM5/ion_installed_cam170.jpg');
-  const jpeg = fs.readFileSync(source);
+  const source = 'docs/ship_pipeline/build_sheets/hegemony_IM5/ion_installed_cam170.jpg';
+  const jpeg = pictureFixture(source);
   const indexed = path.join(repo,'docs/shots/review.jpg');
   const stamp = path.join(indexed+'.provenance.json');
   const unindexed = path.join(repo,'docs/private.jpg');
-  const {source_commit,stage,date} = JSON.parse(fs.readFileSync(source+'.provenance.json','utf8'));
+  const {source_commit,stage,date} = JSON.parse(pictureFixture(source+'.provenance.json'));
   const makeStamp = bytes => JSON.stringify({source_commit,stage,date,image_sha256:createHash('sha256').update(bytes).digest('hex')});
   const stampBody = makeStamp(jpeg);
   function put(file, bytes = jpeg, sidecar = makeStamp(bytes)) { write(file,bytes); if (sidecar) write(file+'.provenance.json',sidecar); }

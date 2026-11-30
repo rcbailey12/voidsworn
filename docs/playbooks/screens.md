@@ -14,8 +14,8 @@ screen. The worked example is the campaign map's Briefing layout.
 ## 2. The system (what every screen shares): the orders sheet
 
 Lime Tactical is retired (R191). Every screen moves to the orders sheet, the look Ryan passed on the campaign map's rail
-(R176, contrib/opus/briefs/campaign_rail_orders_sheet.md) and picked again for the battle screen (E1 LEDGER, R210). The
-battle screen (godot/ui/battle/ledger.gd) is the second screen built in it; build the next ones from this section.
+(R176, contrib/opus/briefs/campaign_rail_orders_sheet.md) and carried over to the battle screen. Build new screens from this
+section. The current battle layout is KEEL (issue 1021, RULEBOOK 9.5).
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
@@ -208,7 +208,7 @@ stream; never the Smuggler's ledger, the logbook or the Scrap rig, which cannot 
 change (Oct 29 ruling). Three factions show their own money on the shipyard, the map purse and the victory card:
 
 - Chorus: hull work (repairs, new hulls, Marks) is paid in biomass, earned flat per win like credits plus 8 per kill, at
-  most 50 a battle (BIO_KILL in core.js). Refits, class refits, protocol rerolls and the late market take biomass when it covers the price, otherwise credits (R382, issue 1484: a Chorus run still collects credits from repair stipends, ransoms, scrap and declined protocols, so both purses spend). Credits alone pay for events. Every price button names the purse that will pay, and decommissioning pays biomass too (issue 1290).
+  most 50 a battle (BIO_KILL in `godot/campaign/data/campaign_tables.json`). Refits, class refits, protocol rerolls and the late market take biomass when it covers the price, otherwise credits (R382, issue 1484: a Chorus run still collects credits from repair stipends, ransoms, scrap and declined protocols, so both purses spend). Credits alone pay for events. Every price button names the purse that will pay, and decommissioning pays biomass too (issue 1290).
 - Glasswrights: a win refunds cullet credits for the fleet's own lost hulls by class (25, 45, 70, 85, 100, about 25% of
   the price and still under the 35% decommission value), at most 100 a battle (issue 1290).
 - Eclipse: a win recovers the core of the most valuable ship lost; a shipyard regrows it at Mk I for 20% of its value. A regrown ship
@@ -253,11 +253,17 @@ merge of main into a map branch, keeps the double-click fly.
 
 Ryan picked these from the Council triage sheet on Nov 23 2026 (board/review_1123/council/PICKS.md).
 - **Fonts (C28).** Four faces, one job each: Big Shoulders Display for headers, Barlow for body text, Azeret Mono for
-  numbers, Michroma for the wordmark only. Oxanium, Chakra Petch and Barlow Semi Condensed leave the screens as each one is
-  next touched. "VICTORY" and every other card title use one face.
+  numbers, Michroma for the wordmark only. Oxanium, Chakra Petch and Barlow Semi Condensed no longer ship (issue
+  2378). "VICTORY" and every other card title use one face.
 - **Title (C4).** The title backdrop frames the Hollow Sun, not a ship. The gold wordmark stays (R327).
-- **Flagship pick (C37).** Three-quarter key light, a slow turn, the ship about twice today's size, engines lit, fins never
-  glowing (R347, R360), on a better background. Ryan picks that background from the C37 options sheet before it is built.
+- **Flagship pick (C37 A, issue 1406).** Three-quarter key light, a slow turn, a hull that reads about twice as large, lit
+  engines and dark fins (R347, R360), over the live Hollow Sun. Reuse the battle world's core, disc and lens, not a painted
+  image. Reduce motion holds the hull at the starting angle. The front-end headless check compares the opening ship's
+  projected bounds with the old camera and checks the full turn at two stage widths. After green checks and review,
+  capture the installed Sunward flagship through `tmo.bat` using `front_end_shots.gd` with
+  `<shots folder> <reviewed commit> --no-showcase --only=C37 --expect=1920x1080` on Forward+.
+  The reviewed commit must match the provenance commit or its prefix. The caption uses the same 12-character commit
+  prefix as the picture footer.
 - **Reward card (C12).** Rebuilt in the orders style (square near-black, Big Shoulders title, key after the words, a hull
   picture per wreck). A mock-up goes to Ryan first (9.10).
 - **Game icon (C26).** A Hollow Sun mark. Ryan picks one of the themed variations (C26b sheet) before the exe icon and boot
@@ -326,8 +332,8 @@ One screen is one or two build runs and one or two capture runs, plus one Ryan l
 
 ## 8. Open question for Ryan
 
-Settled: the battle HUD takes the orders sheet (R210, E1 LEDGER). Open: the enemy's violet markers and the acting enemy's
-lavender ring on the 3D board, and the mint ring under your other ships, are board colours this rollout did not change.
+The battle HUD uses the orders sheet in the KEEL layout (issue 1021, RULEBOOK 9.5). The enemy's violet markers, the acting
+enemy's lavender ring and the mint ring under your other ships are board colours this rollout did not change.
 
 ## 9. Seat
 

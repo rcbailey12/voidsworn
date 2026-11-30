@@ -14,7 +14,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 var failures := 0
 
 
@@ -43,7 +45,14 @@ func _run() -> void:
 	var flesh := await _kill("chorus")
 	# Artoo on 1399: a cold cut that finishes well after the nominal split (held 1.5 s here) must still get its arcs
 	var heg_cold := await _kill("hegemony", true)
+	# issue 2419 r5: with the core layer on, a core whose flash the budget refuses draws calm (body and both lobes)
+	var busy := await _kill("voidsworn", false, true) if LAYERS.on("core") else {}
 	LOOK.reload()
+	if LAYERS.on("core"):
+		var free_bright: bool = (sun["core_seen"] as Array).size() >= 3 and (sun["core_seen"] as Array).all(func(c): return c[0] > 2.0 and c[1] == 0.0)
+		check(sun["core_refused"] == false and free_bright, "core layer: a booked Sunward core draws bright (%s)" % str(sun["core_seen"]))
+		var calm: bool = (busy["core_seen"] as Array).size() >= 3 and (busy["core_seen"] as Array).all(func(c): return c[0] <= 1.0 and c[1] == 1.0)
+		check(busy["core_refused"] == true and calm, "core layer: a refused core draws calm, body and both lobes (refused %s, %s)" % [str(busy["core_refused"]), str(busy["core_seen"])])
 	# today's (no death entry)
 	check(today["styled"] == 0 and today["pics"] > 0, "plain: its %d death pictures keep the baked orange (%d styled)" % [today["pics"], today["styled"]])
 	check(today["smoke"] > 0, "plain: it still smokes (%d smoke pictures)" % today["smoke"])
@@ -58,6 +67,9 @@ func _run() -> void:
 	check(glass["prism"], "ithar: its fire has the rainbow edge")
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
 	check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: shatters into more fragments than the plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
+	# R487 (Ryan, Nov 30, issue 2438): no grey death front ring round a dying Glasswright; a Sunward death keeps its one
+	# (the flash layer drops it below camera radius 100, as here)
+	check(int(glass["rings"]) == 0 and (int(sun["rings"]) >= 1 or LAYERS.on("flash")), "ithar: no death front ring (%d), voidsworn keeps it (%d)" % [glass["rings"], sun["rings"]])
 	check(int(glass["streaks"]) > int(today["streaks"]) + 30, "ithar: glittering dust after the core (%d streaks against plain %d)" % [glass["streaks"], today["streaks"]])
 	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
 	# Eclipse
@@ -88,7 +100,7 @@ func _held_cut() -> void:
 	while _cut_hold: OS.delay_msec(2)
 
 
-func _kill(fac: String, cold := false) -> Dictionary:
+func _kill(fac: String, cold := false, saturate := false) -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
 	var cam := Camera3D.new()
@@ -119,6 +131,7 @@ func _kill(fac: String, cold := false) -> Dictionary:
 		if (s.get_meta("cut_job", {}) as Dictionary).get("built", false): break
 	var plan: Dictionary = (s.get_meta("cut_job", {}) as Dictionary).get("plan", {})
 	var streaks0: int = _emitted(fx, "stk")
+	var rings0: int = _emitted(fx, "rng")
 	var spr0: int = _emitted(fx, "spr")
 	var rib0: int = _emitted(fx, "rib")
 	var hold_task := -1
@@ -140,9 +153,18 @@ func _kill(fac: String, cold := false) -> Dictionary:
 	var split_seen := false
 	var arcs_seen := 0
 	var arcs_pinned := 0
+	var core_seen := []   # issue 2419 r5: [intensity, soft_flash] of each core layer body or lobe while it lives
 	for i in 7 * 60:
+		if saturate:
+			# a busy battle: three counted flashes already in the trailing second, so the death's core flash is refused
+			fx._flashes = PackedFloat64Array([fx.now - 0.2, fx.now - 0.45, fx.now - 0.7])
 		fx.step(1.0 / 60.0)
 		await process_frame
+		for n in fx.get_children():
+			if n is MeshInstance3D and str(n.get_meta("fx_picture_kind", "")) == "core" and not seen.has(-n.get_instance_id()):
+				seen[-n.get_instance_id()] = true
+				var cm := (n as MeshInstance3D).material_override as ShaderMaterial
+				core_seen.append([float(cm.get_shader_parameter("intensity")), float(cm.get_shader_parameter("soft_flash"))])
 		if hold_task >= 0 and fx.now >= t_kill + float(s.get_meta("death_timeline").cut) + 1.5:
 			res["held"] = not s.has_meta("death_hidden")
 			_cut_hold = false
@@ -187,6 +209,9 @@ func _kill(fac: String, cold := false) -> Dictionary:
 			if float(m.get_shader_parameter("fac_prism") if m.get_shader_parameter("fac_prism") != null else 0.0) > 0.5: res["prism"] = true
 			if nm == "fx_beat_impact": res["smoke"] += 1
 	res["streaks"] = _emitted(fx, "stk") - streaks0
+	res["rings"] = _emitted(fx, "rng") - rings0
+	res["core_seen"] = core_seen
+	res["core_refused"] = s.get_meta("ls_core_refused", null)
 	res["ribbons"] = _emitted(fx, "rib") - rib0
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()
@@ -230,8 +255,22 @@ func _read_seam_clock(res: Dictionary, wreck: Dictionary, now: float) -> void:
 func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	# Issue 1991's dark-cap intent: the cold paint is independent of the heat palette and only the lip emits heat.
 	var slag: String = DEATH.SLAG
-	check(slag.contains("base = scorch_tint") and slag.contains("hot * seam * temperature * temperature")
-		and not slag.contains("grain(") and not slag.contains("face_glow"), "2022: dark hull pigment and a continuous lip-only seam, no hash glitter or hot face")
+	check(slag.contains("base = scorch_tint") and slag.contains("heat_peak * pow(temperature, cool_pow) * seam * structure")
+		and slag.contains("deck_gap * frame_gap") and not slag.contains("grain(") and not slag.contains("face_glow"),
+		"R466: the metal seam dims fast and deck and bulkhead bands break up the glow without filling the face")
+	# Headless can check the emission bound, not the rendered deck contrast. Read the shader's actual tuning defaults.
+	var settings := {}
+	var uniforms := RegEx.create_from_string("uniform float (heat_peak|cool_pow) = ([0-9.]+);")
+	for knob in uniforms.search_all(slag):
+		settings[knob.get_string(1)] = float(knob.get_string(2))
+	var peak := float(settings.get("heat_peak", INF))
+	var cooling := float(settings.get("cool_pow", 0.0))
+	var env := Environment.new()
+	RENDER_LOOK.apply(env, null, null)
+	check(is_equal_approx(peak, 0.55) and is_equal_approx(cooling, 3.0)
+		and peak * float(RENDER_LOOK.FX_GAIN.values().max()) < env.glow_hdr_threshold
+		and slag.contains("min(hot * glow, vec3(heat_peak)) * fx_gain"),
+		"R466: metal seam emission stays below the battle glow threshold and falls to one eighth at half heat")
 	var paints := {}
 	for r in metal:
 		var fac: String = r["fac"]
@@ -274,4 +313,6 @@ func _rgb(v: Variant) -> Vector3:
 func _emitted(fx, key: String) -> int:
 	var pool = fx.pools.get(key) if "pools" in fx else null
 	if pool == null: return 0
+	if key == "stk" and LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer's own pool
+		return int(pool.get("emitted")) + int(fx.pools["lsp"].emitted)
 	return int(pool.get("emitted"))

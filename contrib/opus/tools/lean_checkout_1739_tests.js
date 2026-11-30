@@ -11,6 +11,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const tools = __dirname;
 const { build } = require('./fleet_list');
+const { scanGuides } = require('./retired_names_lint');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean1739-'));
 const write = (name, contents) => {
   const file = path.join(dir, name);
@@ -26,7 +27,12 @@ try {
   git('init', '-q');
   const trackedConcept = 'docs/ship_pipeline/build_sheets/x/concept_beauty.jpg';
   const missingConcept = 'docs/ship_pipeline/build_sheets/x/gone.jpg';
+  const trackedGuide = 'docs/ship_pipeline/build_sheets/manifest_schema.md';
+  const trackedSkill = '.agents/skills/fixture/SKILL.md';
   write(trackedConcept, 'picture');
+  write(trackedGuide, 'Live build-sheet guide.\nUse data.js for the rules.');
+  write(trackedSkill, 'Use E1 Ledger for the HUD.');
+  write('docs/ship_pipeline/build_sheets/x/README.md', 'Use E1 Ledger for the HUD.');
   write('kept.txt', 'code');
   write('docs/ship_pipeline/fleet.json', JSON.stringify({
     slots: { 'ithar|Cruiser': { ship: 'Fixture cruiser', concept: trackedConcept, job: 1 } },
@@ -39,7 +45,7 @@ try {
   // The runner's own profile shape: '/*' then the left-out folder, non-cone.
   git('config', 'core.sparseCheckout', 'true');
   git('config', 'core.sparseCheckoutCone', 'false');
-  fs.writeFileSync(path.join(dir, '.git/info/sparse-checkout'), '/*\n!/docs/ship_pipeline/build_sheets/\n');
+  fs.writeFileSync(path.join(dir, '.git/info/sparse-checkout'), '/*\n!/docs/ship_pipeline/build_sheets/\n!/.agents/\n');
   git('read-tree', '-mu', 'HEAD');
   const concept = path.join(dir, trackedConcept);
   assert.ok(!fs.existsSync(concept), 'the fixture leaves the concept picture out of the work tree');
@@ -49,6 +55,12 @@ try {
   assert.equal(inputs.exists(path.join(dir, missingConcept)), false, 'a truly missing file is still missing');
   assert.equal(inputs.exists(path.join(dir, '..', 'outside', 'README.md')), false, 'a path outside the checkout is missing, not an error');
   assert.equal(inputs.exists(path.join(dir, 'kept.txt')), true);
+  assert.ok(!fs.existsSync(path.join(dir, trackedGuide)), 'the live guide is omitted too');
+  assert.ok(!fs.existsSync(path.join(dir, '.agents/skills')), 'the whole skills directory is omitted too');
+  const retired = scanGuides(dir, [], ['docs', '.agents/skills']);
+  assert.equal(retired.length, 2, retired.join('\n'));
+  assert.match(retired[0], /^\.agents\/skills\/fixture\/SKILL\.md:1: "E1 Ledger"/);
+  assert.match(retired[1], /^docs\/ship_pipeline\/build_sheets\/manifest_schema\.md:2: "data\.js"/);
 
   const fleet = build(dir);
   assert.equal(fleet.rows[0].concept, trackedConcept);
@@ -57,4 +69,4 @@ try {
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
-console.log('PASS lean_checkout_1739_tests: the fleet list accepts a tracked concept omitted by sparse checkout and reports a missing concept');
+console.log('PASS lean_checkout_1739_tests: fleet concepts and live guides are checked even when omitted by sparse checkout');

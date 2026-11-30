@@ -46,6 +46,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SV := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const CAPTURE_HULLS := preload("res://bench/capture_hulls.gd")
 const LOOK := preload("res://render/look.gd")
 const MM_TRIAL := preload("res://render/mm_trial.gd")
 const CAMRIG := preload("res://render/camera_rig.gd")
@@ -60,7 +61,7 @@ const HEX_W := 17.320508
 var W := 1920
 var H := 1080
 const STEP := 1.0 / 60.0
-const GRID := 900          # every part starts on a multiple of this many drawn frames
+var GRID := 900            # every part starts on a multiple of this many drawn frames (issue 2419: --grid N for a cloud run)
 const FLEET_CELL := Vector2i(400, 240)
 # the skies of the fleet sheet: every region of world/world_sky.gd (each biome is picked so region_for lands on it), then a
 # storm map. Which is darkest and brightest on screen is measured by the sheet maker (the region's own numbers do not say:
@@ -113,6 +114,8 @@ func _ready() -> void:
 				args[k] = true
 		i += 1
 	out = str(args.get("out", "user://look_bench"))
+	if args.has("grid"):
+		GRID = maxi(1, int(args["grid"]))
 	if args.has("size"):
 		var wh := str(args["size"]).split("x")
 		W = int(wh[0])
@@ -165,6 +168,12 @@ func _run() -> void:
 	report["adapter"] = RenderingServer.get_video_adapter_name()
 	report["fixed_fps"] = Engine.get_physics_ticks_per_second()
 	report["fleet_lighting"] = LOOK.fleet_lighting_enabled()   # issue 1679: which lighting this run drew (VS_FLEET_LIGHTING)
+	# issue 2398: which ship look and wound look this run drew, so the pilot sheet (tools/recipe/pilot_sheet.py) can refuse a
+	# capture set taken with the V2 look off. The shared bench also runs on revisions without these switches: null there.
+	var look: Variant = LOOK
+	report["ship_look_v2"] = bool(look.ship_look_v2_enabled()) if look.has_method("ship_look_v2_enabled") else null
+	var wflag: Variant = load("res://fx/fx_wounds_flag.gd") if ResourceLoader.exists("res://fx/fx_wounds_flag.gd") else null
+	report["wounds_v2"] = bool(wflag.v2()) if wflag != null and wflag.has_method("v2") else null
 	report["moments_sha256"] = FileAccess.get_sha256(moments_path)
 	report["bench_sha256"] = FileAccess.get_sha256("res://bench/look_bench.gd")
 	headless = DisplayServer.get_name() == "headless"
@@ -172,9 +181,10 @@ func _run() -> void:
 		_warn("headless display: no pictures are drawn (parse and load check only)")
 	# every hull the bench will draw must be a real built hull, checked before anything is drawn
 	var bad: Array = []
-	for key in HT.AI_HULLS:
-		var code := str(HT.AI_HULLS[key])
-		if not _hull_file_ok(code):
+	var part := str(args.get("part", "all"))
+	var only := str(args.get("only", "")).split(",", false)
+	for code in CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only):
+		if CAPTURE_HULLS.built_section(SV.manifest(), code).is_empty():
 			bad.append(code)
 	if not bad.is_empty() and args.has("allow-blocks"):
 		_warn("--allow-blocks (a cloud smoke run only): no built hull for " + ", ".join(bad))
@@ -185,7 +195,6 @@ func _run() -> void:
 	if args.has("sound"):
 		_sound_setup()
 	HULL.reset_late()   # issue 376: count only the shaders first built after a warm-up in this run
-	var part := str(args.get("part", "all"))
 	if part == "all" or part == "fleet":
 		await _fleet_part()
 	if not MM_TRIAL.has_missing and (part == "all" or part == "moments"):
@@ -262,19 +271,6 @@ func _placeholder(why: String) -> void:
 	get_tree().quit(3)
 
 
-# The same lookup order as render/ship_view.gd setup: an A4 kit ship, then the max-detail file, then the game hull.
-func _hull_file_ok(code: String) -> bool:
-	if code == "":
-		return false
-	var man: Dictionary = SV.manifest()
-	for k in ["ships", "hi", "hulls"]:
-		if man.has(k) and (man[k] as Dictionary).has(code):
-			var res := str(man[k][code].get("res", ""))
-			if res != "" and ResourceLoader.exists(res):
-				return true
-	return false
-
-
 # After setup: a ShipView that fell back to its block has one tiny box surface (24 corners).
 func _is_block(sv) -> bool:
 	var n := 0
@@ -307,7 +303,9 @@ func _setup_view() -> void:
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
 	world.add_child(fill)
-	LOOK.apply(env, key, fill, {"quality": "max"})
+	# issue 2419: --env-quality high for a cloud run on lavapipe (its JIT crashes on the max-only screen-space passes);
+	# effects keep quality max. The PC never passes it.
+	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
 	cam = CAMRIG.new()
 	world.add_child(cam)
@@ -383,7 +381,7 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 7})
+			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
 		if pass_i == 0:
 			var t0 := Time.get_ticks_msec()
 			await get_tree().process_frame
@@ -464,11 +462,12 @@ func _clear() -> void:
 
 # One ship as the battle draws it (G2's ShipView, added to G4's effects as the battle does), or null when it is a block.
 func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code := "", cut_on_arrival := false,
-		squad_tpl := ""):
+		squad_tpl := "", flagship := false):
 	var sv = SV.new()
 	sv.name = "ship_" + id
+	sv.calm = fx.reduce_motion
 	world.add_child(sv)
-	var u := {"id": id, "fac": fac, "cls": cls, "facing": facing, "hp": 100, "maxHp": 100, "size": 1.0}
+	var u := {"id": id, "fac": fac, "cls": cls, "facing": facing, "hp": 100, "maxHp": 100, "size": 1.0, "flagship": flagship}
 	if cls == "Squadron":
 		u["tpl"] = squad_tpl if squad_tpl != "" else ("spore" if fac == "chorus" else "fighter")
 	if code != "":
@@ -483,7 +482,7 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 	if sv.squad_kind.is_empty() and _is_block(sv) and not args.has("allow-blocks"):
 		_placeholder("%s %s drew a block (code %s)" % [fac, cls, str(sv.code)])
 		return null
-	var info := {"faction": fac, "cls": cls, "size": 1.0, "squadron": cls == "Squadron", "flagship": false, "code": sv.code,
+	var info := {"faction": fac, "cls": cls, "size": 1.0, "squadron": cls == "Squadron", "flagship": flagship, "code": sv.code,
 		"cut_on_arrival": cut_on_arrival}
 	if not sv.a4:
 		info["meshes"] = sv.meshes
@@ -641,8 +640,13 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	var old_casing := WEAP._old_casing
 	if row.has("fallback_casing"):
 		WEAP._old_casing = bool(row["fallback_casing"])
+	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)))
+	if row.has("armor_fraction"):
+		for hit in hits:
+			hit["armorFraction"] = float(row["armor_fraction"])
+			hit["hull"] = float(row.get("hull_damage", hit["hull"]))
 	var res: Dictionary = fx.volley("A", kind, "T", {"weapon_id": wid, "shots": shots, "slot": int(row.get("slot", -1)),
-		"hits": _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false))), "pd": pd})
+		"hits": hits, "pd": pd})
 	WEAP._old_casing = old_casing
 	return res
 
@@ -652,8 +656,7 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	var id := str(row["id"])
 	var impacts: Array = res.get("impacts", [])
 	if impacts.is_empty():
-		failed = "%s at %d: no impact time to frame the shot" % [id, int(r)]
-		return false
+		return _fail_moment(id, r, "no impact time to frame the shot")
 	var fire: float = res["fires"][0]
 	var muzzle: Vector3 = res["muzzles"][0]["p"]
 	var t_ev: float = anchors["fire"]
@@ -664,13 +667,11 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
 		if rounds.is_empty():
-			failed = "%s at %d: no ordnance to frame" % [id, int(r)]
-			return false
+			return _fail_moment(id, r, "no ordnance to frame")
 		var round_: Dictionary = rounds[0]
 		if shot_focus == "intercept":
 			if not is_finite(float(round_["dead_at"])):
-				failed = "%s at %d: no scheduled intercept" % [id, int(r)]
-				return false
+				return _fail_moment(id, r, "no scheduled intercept")
 			anchors["intercept"] = float(round_["dead_at"])
 			focus = WEAP._down_point(round_)
 		else:
@@ -701,6 +702,8 @@ func _moment_cut(kind: String) -> void:
 		var pose: Dictionary
 		if is_kill:
 			pose = cam.impact_cut(pt, T.L, capital, [[pa, A.L]], false, T.cur_yaw)
+		elif cam.has_method("shot_cut_uses_impact"):
+			pose = cam.shot_cut(kind, pa, pt, A.L, T.L, false, [[pa, A.L]])
 		else:
 			pose = cam.shot_cut(kind, pa, pt, A.L, T.L, false)
 		cam.enter_cut(pose, is_kill)
@@ -818,6 +821,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	if opts is Dictionary:
 		for k in opts:
 			fx.set(str(k), opts[k])
+	fx.reduce_flashing = bool(row.get("reduce_flashing", fx.reduce_flashing))
+	fx.reduce_motion = bool(row.get("reduce_motion", fx.reduce_motion))
 	_cam(Vector3.ZERO, r)
 	if not headless:
 		await fx.warmup(cam)
@@ -835,9 +840,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	# Only the target of a death row can die. Hull and shader warm-up still runs for every ship.
 	var fatal := str(row.get("fatal", ""))
 	T = _ship("T", str(tgt[0]), str(tgt[1]), Vector3(float(tat[0]), 0, float(tat[1])), int(row.get("tgt_facing", 2)), "",
-		row.get("do") == "death" or fatal != "", str(row.get("tgt_tpl", "")))
+		row.get("do") == "death" or fatal != "", str(row.get("tgt_tpl", "")), bool(row.get("tgt_flagship", false)))
 	if T == null:
 		return false
+	var settings := {"tgt_flagship": fx.ship("T").flagship, "reduce_flashing": fx.reduce_flashing, "reduce_motion": fx.reduce_motion}
 	if row.has("shield_left"):
 		var sh := int(row["shield_left"])
 		var unit := _unit(1.0, sh)
@@ -949,6 +955,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var t_ev: float = fx.now
 	var impacts: Array = []
 	var res := {}
+	var death_breakup := ""
+	var death_hit: Array = []
 	var what := str(row.get("do", "volley"))
 	if what == "volley":
 		res = _moment_volley(row, str(att[0]))
@@ -974,8 +982,21 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		if row.has("well"):
 			var wv: Array = row["well"]
 			fx.well = T.global_position + Vector3(float(wv[0]), float(wv[1]), float(wv[2]))
+		# Issue 1875: pin the existing death override for matched clips, without touching the game's seeded pick.
+		var target = fx.ship("T")
+		if row.has("breakup_force"):
+			var last: Array = target.get_meta("last_hit", [])
+			if last.is_empty():
+				return _fail_moment(id, r, "forced death has no hit")
+			var hit: Vector3 = last[0]
+			death_hit = [hit.x, hit.y, hit.z]
+			target.set_meta("breakup_force", str(row["breakup_force"]))
 		_log("%s: death call at %.2f (step %d)" % [id, fx.now, steps])   # issue 1236: one line a death row
 		fx.death("T", str(row.get("cause", "blast")))
+		if row.has("breakup_force"):
+			death_breakup = str(target.get_meta("death_breakup", ""))
+			if death_breakup != str(row["breakup_force"]):
+				return _fail_moment(id, r, "death picked '%s', expected '%s'" % [death_breakup, row["breakup_force"]])
 		if row.has("well"):
 			fx.later(fx.now + 8.0, func l_well_off() -> void: fx.well = Vector3.INF)
 		if death_audio != null:
@@ -1180,9 +1201,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			if clip:
 				if keep:
 					var fp := clip_dir.path_join("f%03d.png" % ci)
-					if img == null:
+					if img == null and not headless:
 						clip_bad.append("f%03d.png (no frame grabbed)" % ci)
-					else:
+					elif img != null:
 						var se: Error = preload("res://tools/picture_provenance.gd").save_png(_crop(img, crop, cell), fp,
 							preload("res://tools/picture_provenance.gd").capture_stage(), true)
 						if se != OK:
@@ -1236,14 +1257,19 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				return _fail_moment(id, r, "wing drew %s, expected %s" % [craft_code, str(row.expect_craft)])
 	if clip:
 		# Every numbered frame must be on disk, and a stale frame cannot cover a failed read or save this run.
-		for fi in total:
-			var fn := "f%03d.png" % fi
-			if not FileAccess.file_exists(clip_dir.path_join(fn)) and not clip_bad.any(func(b): return str(b).begins_with(fn)):
-				clip_bad.append(fn + " (missing)")
+		if not headless:
+			for fi in total:
+				var fn := "f%03d.png" % fi
+				if not FileAccess.file_exists(clip_dir.path_join(fn)) and not clip_bad.any(func(b): return str(b).begins_with(fn)):
+					clip_bad.append(fn + " (missing)")
 		if ci != total or not clip_bad.is_empty():
 			return _fail_moment(id, r, "clip row failed: %d of %d frames taken; bad: %s" % [ci, total, ", ".join(clip_bad)])
-		report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "moments/%s__c%d/" % [id, int(r)],
-			"cells": cells, "impacts": impacts, "clip": true})
+		# Artoo on PR 2230: a headless row wrote no frames, so it is simulation-only and links no file.
+		report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/%s__c%d/" % [id, int(r)],
+			"cells": cells, "impacts": impacts, "clip": true, "sim_only": headless, "settings": settings})
+		if row.has("breakup_force"):
+			report["stills"][-1]["death_breakup"] = death_breakup
+			report["stills"][-1]["death_hit"] = death_hit
 		_log("%s at %d: %d clip frames" % [id, int(r), ci])
 		return true
 	var name := "%s__c%d.png" % [id, int(r)]
@@ -1254,8 +1280,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		var saved := preload("res://tools/picture_provenance.gd").save_png(strip, d.path_join(name), picture.capture_stage(), true)
 		if strict and (saved != OK or not FileAccess.file_exists(d.path_join(name))):
 			return _fail_moment(id, r, "strict row failed: %s (save error %d)" % [name, saved])
-	report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "moments/" + name, "cells": cells,
-		"impacts": impacts, "code": tcode, "attacker_code": acode})
+	report["stills"].append({"part": "moments", "id": id, "cam": int(r), "file": "" if headless else "moments/" + name, "cells": cells,
+		"impacts": impacts, "code": tcode, "attacker_code": acode, "sim_only": headless, "settings": settings})
 	if not _wound.is_empty():
 		report["stills"][-1]["wound"] = _wound.duplicate()
 	_log("%s at %d: %d cells" % [id, int(r), ci])
