@@ -658,7 +658,10 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
    `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
    export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
    manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception
-   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391).
+   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391). The active-asset ledger (one row per hull, variant,
+   craft, hi model, fallback and prop the game resolves, with source pin, glb and cache hashes, map formats and the Board's
+   fate) is `python tools/recipe/asset_ledger.py --pc <inventory.json>`, the listing from the read-only
+   `tools/pc/asset_inventory.bat`; fates live in `tools/recipe/asset_ledger_fates.json` (issue 2405).
 2. **AO light and LODs.** Every hull's material gets a calibrated `ao_light_affect` from its faction's look.gd READ row
    (0.35 to 0.55, Glasswrights 0.2), never Godot's 0.0, and the importer generates Godot mesh LODs for far cameras
    (issues 1678, 1679). Fleet lighting (that AO light plus the sky reflection gradient) is on by default for every ship
