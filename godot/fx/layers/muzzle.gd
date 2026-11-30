@@ -74,9 +74,9 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 	W._burst(fx, p + dir * 0.5 * k, dir, t, 1.8 * k, "flash", 0.20, hot, 5.5, px)
 	# 2. today's baked gas jet, kept lower for Sunward (smoke kept low) and dropped where faction rules forbid gas
 	if not dry:
-		var op := 0.55 if faction == "voidsworn" else 0.8
-		W._weapon_gas(fx, p + dir * 0.4 * k, dir, t + 0.02, 1.9 * k * W.WEAPON_GAS_SCALE, "muzzle", 0.30, col, 1.5,
-			dir * 4.0 * k, op, 1.0, 0.0, src)
+		var op := 0.4 if faction == "voidsworn" else 0.7
+		W._weapon_gas(fx, p + dir * 0.5 * k, dir, t + 0.02, 1.5 * k * W.WEAPON_GAS_SCALE, "muzzle", 0.26, col, 1.5,
+			dir * 5.0 * k, op, 1.0, 0.0, src)
 	else:
 		fx.record_spawn(src, p, true)
 	if fx.quality == "low":
@@ -88,16 +88,13 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 	if not dry:
 		fx.spr(p + dir * tongue * 1.45 * u, t, 0.15, col.lerp(Color.WHITE, 0.45), 3.4 * c, tongue, tongue * 1.25,
 			SPR_SHEATH_SHELL, dir * 7.0 * k * u, 4.0, 0.0, 0.0, px * 0.9)
-		# 4. two muzzle-brake petals: short side spits, so the blast reads as a gun and not a ball
-		var s := _side(dir)
-		for sgn in [-1.0, 1.0]:
-			var pd: Vector3 = (s * sgn * 0.85 + dir * 0.5).normalized()
-			var pet := 0.62 * k * big
-			fx.spr(p + dir * 0.25 * k * u + pd * pet * 1.3 * u, t + 0.01, 0.11, col.lerp(Color.WHITE, 0.3), 2.6 * c,
-				pet, pet * 1.3, SPR_SHEATH_SHELL, pd * 4.0 * k * u, 5.0, 0.0, 0.0, px * 0.45)
+		# 4. a second, shorter and hotter tongue inside the first, so the root of the blast is white and the tip orange
+		# (r1 tried two muzzle-brake petals to the sides: at camera 26 they read as two straight sticks, so they are gone)
+		fx.spr(p + dir * tongue * 0.8 * u, t, 0.10, col.lerp(Color.WHITE, 0.75), 3.0 * c, tongue * 0.55, tongue * 0.7,
+			SPR_SHEATH_SHELL, dir * 5.0 * k * u, 4.0, 0.0, 0.0, px * 0.5)
 	# 5. a thin pressure ring across the bore, just past the mouth
-	fx.ring(p + dir * 0.7 * k, dir, t, 0.20, col.lerp(Color.WHITE, 0.6), 1.2 * c, 0.3 * k, 2.3 * k * big, RING_SHOCK,
-		1.5 * k, 3.0, px * 0.8)
+	fx.ring(p + dir * 0.7 * k, dir, t, 0.22, col.lerp(Color.WHITE, 0.6), 1.6 * c, 0.3 * k, 2.6 * k * big, RING_SHOCK,
+		1.5 * k, 3.0, px)
 	# 6. the barrel mouth glows and cools (heat, not flame: no light, no flash)
 	if dry:
 		fx.spr(p, t + 0.03, 0.45, col, 1.1 * c, 0.5 * k, 0.4 * k, SPR_SOFT)
@@ -118,7 +115,7 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 	var W = _w()
 	var u: float = fx.unit
 	var c := _calm(fx)
-	var hot := col.lerp(Color.WHITE, 0.6)   # violet-white for Eclipse, the shot's own colour for any other rail
+	var hot := col.lerp(Color.WHITE, 0.4)   # violet-white for Eclipse, the shot's own colour for any other rail
 	# capacitor coils light breech to muzzle in steps, in the shot's colour (today's)
 	for s in 4:
 		fx.spr(from - dir * (1.6 - s * 0.5) * ka, tf - wind + s * wind / 4.0, wind - s * wind / 4.0, col, 2.2, 0.5 * ka, 0.9 * ka, SPR_COIL)
@@ -130,25 +127,23 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 			Vector3.ZERO, 0.0, 0.0, 0.0, 10.0)
 	# the hard muzzle flash (today's size and budget), now violet-white instead of a fixed cyan
 	fx.spr(from, tf, 0.07, hot, 12.0, 1.2 * ka, 2.2 * ka, SPR_FLASH, Vector3.ZERO, 0.0, 0.0, 0.0, W.MUZ_PX[3] * size)
-	# displaced-gas ring (today's) plus a tight fast inner ring ahead of it
+	# displaced-gas ring (today's; r1's second, fast inner ring read as a hard flying donut and is gone)
 	fx.ring(from + dir * 0.5 * ka, dir, tf, 0.4, hot, 1.8, 0.5 * ka, 4.0 * ka, RING_SHOCK, 0.0, 0.0, 44.0 if heavy else 34.0)
 	fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
 	if fx.quality == "low":
 		return
-	fx.ring(from + dir * 1.0 * ka, dir, tf + 0.015, 0.16, Color.WHITE.lerp(col, 0.25), 2.2 * c, 0.25 * ka, 1.6 * ka,
-		RING_SHOCK, 9.0 * ka, 6.0, 20.0)
 	# the forward aperture: a crisp energy ring that opens down the bore
 	fx.spr(from + dir * 0.6 * ka * u, tf, 0.12, hot, 3.0 * c, 1.0 * ka, 1.4 * ka, SPR_SHEATH_ENERGY,
 		dir * 10.0 * ka * u, 6.0, 0.0, 0.0, 16.0)
 	# the ionised afterglow at the mouth, and the coils cooling along the rails (no flame, no smoke)
-	fx.spr(from + dir * 0.3 * ka * u, tf + 0.05, 0.5, col, 1.3 * c, 0.8 * ka, 1.1 * ka, SPR_SOFT)
+	fx.spr(from + dir * 0.3 * ka * u, tf + 0.04, 0.35, col, 1.2 * c, 0.5 * ka, 0.7 * ka, SPR_SOFT)
 	for s in 2:
 		fx.spr(from - dir * (1.1 - s * 0.6) * ka, tf + 0.02, 0.4, col, 0.9 * c, 0.45 * ka, 0.35 * ka, SPR_SOFT)
 
 
 # The gauss fire light, in the shot's own white (Eclipse violet-white) rather than the fixed cyan.
 static func gauss_light(fx, from: Vector3, mn: Vector3, tf: float, col: Color, ka: float) -> void:
-	fx.light(from + mn * 1.2 * ka, tf, 0.18, 7.8, col.lerp(Color.WHITE, 0.6), 0)
+	fx.light(from + mn * 1.2 * ka, tf, 0.18, 7.8, col.lerp(Color.WHITE, 0.4), 0)
 
 
 # --------------------------------------------------------------------------------------------------- beams
@@ -191,11 +186,14 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 	var W = _w()
 	var u: float = fx.unit
 	var hot := col.lerp(Color.WHITE, 0.35)
-	# today's emitter flash, tighter (it stays under the flash line, as today)
-	W._burst(fx, from + dir * 0.15 * ka, dir, tf, 3.4 * ka, "flash", 0.22, hot, 3.6, 18.0)
+	var c := _calm(fx)
+	# the emitter pop. Today's baked flash card (a 4.5 burst) read as a grey-white cloud round the emitter at camera 26;
+	# here a tight bright pop and an aperture ring that opens down the beam, both under the flash line as today's was
+	fx.spr(from + dir * 0.2 * ka * u, tf, 0.18, hot, 3.4 * c, 1.0 * ka, 2.0 * ka, SPR_SOFT, Vector3.ZERO, 0.0, 0.0, 0.0, 16.0)
 	if fx.quality == "low":
 		return
-	var c := _calm(fx)
+	fx.spr(from + dir * 0.5 * ka * u, tf, 0.16, hot, 3.2 * c, 1.0 * ka, 1.6 * ka, SPR_SHEATH_ENERGY,
+		dir * 6.0 * ka * u, 6.0, 0.0, 0.0, 18.0)
 	# the emitter core: a flickering white-hearted glow that holds for the whole beam, so the beam starts on the ship
 	fx.spr(from + dir * 0.18 * ka * u, tf, dur, hot, 2.4 * c, 1.15 * ka, 1.15 * ka, SPR_ENGINE_CORE,
 		Vector3.ZERO, 0.0, 0.0, 0.0, 9.0)
@@ -269,15 +267,20 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
+	# r1 sized these by the drawn round (half size for a torpedo), and at camera 26 the ignition was a dot. They are now
+	# sized by the launcher (the round's k over its drawn share), with pixel floors, so the kick reads at both cameras.
+	var kk: float = k / float(W.ROUND_SIZE.get(lk, 1.0))
+	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
+	fx.spr(nozzle, t0, 0.16, hot, 3.4 * c, 0.75 * kk, 0.55 * kk, SPR_ENGINE_CORE, Vector3.ZERO, 0.0, 0.0, 0.0, 12.0)
 	# the ignition kick: a hot cone out of the nozzle (an aperture ring on the dry factions: no flame there)
-	var kick := 1.1 * k
+	var kick := 0.9 * kk
 	if dry:
-		fx.spr(nozzle, t0, 0.14, hot, 2.8 * c, 0.6 * k, 1.4 * k, SPR_SHEATH_ENERGY, -d * 0.5 * u, 0.0, 0.0, 0.0, 8.0)
+		fx.spr(nozzle, t0, 0.16, hot, 3.0 * c, 0.5 * kk, 1.3 * kk, SPR_SHEATH_ENERGY, -d * 0.5 * u, 0.0, 0.0, 0.0, 14.0)
 	else:
-		fx.spr(nozzle - d * kick * 1.4 * u, t0, 0.14, hot, 3.2 * c, kick, kick * 1.3, SPR_SHEATH_SHELL,
-			-d * 6.0 * k * u, 5.0, 0.0, 0.0, 8.0)
-	# a small ignition ring across the nozzle
-	fx.ring(nozzle - d * 0.2 * k, d, t0, 0.18, hot, 1.2 * c, 0.2 * k, 1.5 * k, RING_SHOCK, -2.0 * k, 4.0, 10.0)
+		fx.spr(nozzle - d * kick * 1.4 * u, t0, 0.16, hot, 3.4 * c, kick, kick * 1.35, SPR_SHEATH_SHELL,
+			-d * 7.0 * kk * u, 5.0, 0.0, 0.0, 16.0)
+	# a small ignition ring across the nozzle, pushed back by the blast
+	fx.ring(nozzle - d * 0.2 * kk, d, t0, 0.2, hot, 1.4 * c, 0.2 * kk, 1.4 * kk, RING_SHOCK, -2.5 * kk, 4.0, 14.0)
 	# one small light for a single round (a rocket rack's four ignitions share the drive light instead)
 	if lk != "rockets":
-		fx.light(nozzle, t0, 0.14, 3.0, fac_engine, 1)
+		fx.light(nozzle, t0, 0.16, 3.5, fac_engine, 1)
