@@ -4,7 +4,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   1. the cut side by side (each surface and each seal on its own worker) gives exactly the pieces of the one-thread cut;
 #   2. a cold kill: A16 arrives after the battle has started and dies 6 frames later, before its cut is ready, with the
 #      frames paced at 60 a second as the game runs. It must still break into pieces (the hull holds its tell until the
-#      cut is done; it used to pop with no pieces at 2.67 s), and the kill frame's own time is printed;
+#      cut is done; it used to pop with no pieces at 2.67 s), without holding past the split deadline;
 #   3. a stuck cut holds the death (and so the kill camera and the turn) no longer than DEATH.cold_cut_wall of real time.
 # The ship: the GLB path after "--", else the installed res://assets/ships/C19_51/C19_51.glb, else the unpainted fixture
 # (the same fixture death_seam_check.gd uses and keeps fresh). Times are printed, not checked: CI machines vary.
@@ -137,6 +137,7 @@ func _run() -> void:
 		worst = maxf(worst, await _frame(fx))
 		frames += 1
 	var hidden_after: float = fx.now - t_fx
+	var held_past_split: bool = s.has_meta("death_cut_wait")
 	for i in 30:
 		worst = maxf(worst, await _frame(fx))
 	var pieces := 0
@@ -146,8 +147,9 @@ func _run() -> void:
 			if is_instance_valid(nd): pieces += 1
 	var outcome := "unresolved" if not s.has_meta("death_hidden") else ("fractured" if pieces > 0 else "fallback (no pieces)")
 	print("COLD_KILL kill cut_ready_at_kill=%s kill_frame_ms=%.1f worst_later_frame_ms=%.1f hidden_after=%.2fs held_past_split=%s outcome=%s pieces=%d" % [
-		str(ready_at_kill), kill_ms, worst, hidden_after, str(s.has_meta("death_cut_wait")), outcome, pieces])
+		str(ready_at_kill), kill_ms, worst, hidden_after, str(held_past_split), outcome, pieces])
 	check(outcome == "fractured", "the cold kill broke into pieces (%s)" % outcome)
+	check(not held_past_split, "the cold kill did not hold past the split deadline (hidden_after=%.2fs)" % hidden_after)
 	fx.release()
 	ship.visible = false
 	# 3. a stuck cut (a worker that never ends): the hull holds no longer than DEATH.cold_cut_wall of real time, then pops,

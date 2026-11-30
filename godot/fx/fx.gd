@@ -1775,6 +1775,14 @@ func queue_death_pieces(ship: SHIP, job: Dictionary) -> void:
 		_piece_builds.append([ship, job])
 
 
+func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
+	for i in range(1, _piece_builds.size()):
+		var entry: Array = _piece_builds[i]
+		if entry[0] == ship and is_same(entry[1], job):
+			_piece_builds.push_front(_piece_builds.pop_at(i))
+			return
+
+
 func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3Array, bob: Vector3) -> void:
 	# Only the triangle field runs on the worker. Normal generation, uploads
 	# and the posed hit collider stay on the main thread under the cover.
@@ -1815,6 +1823,7 @@ func _finish_shield_skins() -> void:
 # run over, so alternate first pick when both queues need frames. Timed hits,
 # shield breaks and death cues still run on their due step.
 const LIVE_MESH_BUDGET := 1500   # microseconds, soft budget on the main thread
+const DYING_PIECE_BUDGET := 4000  # microseconds, the per-piece budget on main before issue 2336
 var _damage_ready: Array = []
 var _pieces_first := false
 
@@ -1847,6 +1856,11 @@ func _step_mesh_work(deadline: int) -> void:
 		_apply_one_ready_damage()
 		_build_death_pieces()
 		return
+	if _dying_pieces_first():
+		_build_death_pieces()
+		if Time.get_ticks_usec() < deadline:
+			_apply_one_ready_damage()
+		return
 	var both := not _damage_ready.is_empty() and not _piece_builds.is_empty()
 	if both and _pieces_first:
 		_pieces_first = false
@@ -1862,10 +1876,19 @@ func _step_mesh_work(deadline: int) -> void:
 			_build_death_pieces(deadline)
 
 
+func _dying_pieces_first() -> bool:
+	return not _piece_builds.is_empty() and bool(_piece_builds[0][1].get("death_priority", false))
+
+
 func _build_death_pieces(deadline := -1) -> void:
 	if _piece_builds.is_empty():
 		return
-	if deadline < 0:
+	# Build whole pieces during the tell, with the former budget only for the
+	# dying ship. Speculative installs still use the shared, sliced budget.
+	var dying := not defer_initial_cuts and _dying_pieces_first()
+	if dying:
+		deadline = Time.get_ticks_usec() + DYING_PIECE_BUDGET
+	elif deadline < 0:
 		deadline = Time.get_ticks_usec() + (LOAD_PIECE_BUDGET if defer_initial_cuts else LIVE_MESH_BUDGET)
 	# issue 1434 (LOAD22 cold s25: 83 pipelines in one 6.9 s draw): each piece's new materials make its pipelines, so under
 	# the load cover a frame builds a few pieces (a call past its deadline builds one), not a time budget's worth
@@ -1883,7 +1906,7 @@ func _build_death_pieces(deadline := -1) -> void:
 			return
 		_piece_builds.pop_front()
 		count_install("death pieces")
-		if Time.get_ticks_usec() >= deadline:
+		if dying or Time.get_ticks_usec() >= deadline:
 			return
 
 

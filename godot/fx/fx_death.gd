@@ -1684,6 +1684,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	if cut == null:
 		cut = CutWork.new()
 		cut.inputs = inputs
+		if s.dead:
+			cut.skip_lods()
 		_init_dirs()
 		var share_lanes: bool = under_cover and fx.ships.size() > 1
 		cut.task = fx.submit_death_cut(_run_cut.bind(cut, fx.cut_abort, share_lanes))
@@ -1692,6 +1694,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	var job := inputs.duplicate()
 	job["damage_revision"] = s.damage_revision
 	job["out"] = null
+	if s.dead:
+		job["death_priority"] = true
 	s.set_meta("cut_job", job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)
@@ -1700,7 +1704,16 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 
 
 static func _prepare_death_cut(fx, s, cause: String) -> void:
-	if s.cut_matches_damage(s.get_meta("cut_job", {})):
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if s.cut_matches_damage(job):
+		if not job.get("built", false):
+			# An arrival or refresh may already be cutting or uploading when the ship dies.
+			job["death_priority"] = true
+			if s.has_meta("cut_work"):
+				var cut: CutWork = s.get_meta("cut_work")
+				cut.skip_lods()
+			else:
+				fx.prioritize_death_pieces(s, job)
 		return
 	if s.has_meta("cut_job") or s.has_meta("cut_task") or s.has_meta("cut_prev"):
 		fx.discard_ship_cut(s)
@@ -1723,6 +1736,19 @@ class CutWork extends RefCounted:
 	var cut_usec := 0
 	var hulls_usec := 0
 	var mesh_usec := 0
+	var _lod_lock := Mutex.new()
+	var _skip_lods := false
+
+	func skip_lods() -> void:
+		_lod_lock.lock()
+		_skip_lods = true
+		_lod_lock.unlock()
+
+	func lods_skipped() -> bool:
+		_lod_lock.lock()
+		var skipped := _skip_lods
+		_lod_lock.unlock()
+		return skipped
 
 
 class CutAbort extends RefCounted:
@@ -1759,15 +1785,19 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if abort.cancelled():
 				return
 			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, job["plan"], i)
-	# Issue 2336: workers only prepare index arrays. A mesh upload can make
-	# the worker depend on the renderer while another battle is being built.
+	# Issue 2336: workers only prepare index arrays. Mesh uploads stay off the
+	# worker. For a dying ship, skip remaining LOD work and keep any levels already made.
 	var tm := Time.get_ticks_usec()
 	var lods: Array = []
 	for pc in pieces:
+		if work.lods_skipped():
+			break
 		var levels: Array[Dictionary] = []
 		for sd in pc["surfs"]:
 			if abort.cancelled():
 				return
+			if work.lods_skipped():
+				break
 			levels.append(_wreck_lods(sd["arrays"], pc.has("cap"), abort))
 		lods.append(levels)
 	if abort.cancelled():
@@ -1822,6 +1852,7 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	var meshes: Array = job["meshes"]
 	var lods: Array = job.get("lods", [])
 	var pieces: Array = job.get("out", []) if job.get("out") != null else []
+	var slice_surfaces := not bool(job.get("death_priority", false))
 	while meshes.size() < pieces.size():
 		var i := meshes.size()
 		var pc: Dictionary = pieces[i]
@@ -1834,7 +1865,7 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 			var upload_start := Time.get_ticks_usec()
 			_upload_piece_surface(mesh, pc, si, levels)
 			fx.pend("piece_mesh_upload", upload_start)
-			if Time.get_ticks_usec() >= deadline:
+			if slice_surfaces and Time.get_ticks_usec() >= deadline:
 				# The next slice resumes this piece without uploading any surface twice.
 				job["upload_mesh"] = mesh
 				job["upload_surface"] = si + 1
