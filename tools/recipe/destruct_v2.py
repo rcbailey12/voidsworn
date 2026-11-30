@@ -246,8 +246,8 @@ def apply(g, blob, code, rooms=(), length=None):
         T = p['P'][p['I']]; p['bits'] = tri_bits(T, seams)
         if p['name'] == code + '_hull' or p['name'] in inside: continue      # only part surfaces hold machines; plating and
         for (a, b), mb in zip(mbox, mbits):                                   # insides inside a machine's box still tear
-            inside = np.all((T >= a - MACHINE_EPS) & (T <= b + MACHINE_EPS), axis=(1, 2))
-            p['bits'][inside] = mb
+            in_box = np.all((T >= a - MACHINE_EPS) & (T <= b + MACHINE_EPS), axis=(1, 2))
+            p['bits'][in_box] = mb
     # the segment table: every signature the mesh uses, bow first
     sigs = {}
     for p in prims:
@@ -551,13 +551,62 @@ def validate(g, blob, code, switch):
         for a, b in jt.get('pairs') or []:
             if (jt['id'], a, b) not in listed or (jt['id'], b, a) not in listed:
                 probs.append(f'destruct v2: joint {jt["id"]} between segments {a} and {b} has no joint face pair')
-    # legal combinations
+    # the joints themselves, re-derived from the v1 seams and the hull's own label edges (Artoo on aef411dd): one joint per
+    # seam, and every pair of segments that meet on the hull across one seam listed under that joint, so a joint dropped
+    # whole (both faces and its pair) still fails
+    jts = v2.get('joints') or []
+    if [(jt.get('id'), jt.get('seam')) for jt in jts] != [(j, j) for j in range(len(seams))]:
+        probs.append(f'destruct v2: {len(jts)} joints listed for {len(seams)} v1 seams (one joint per seam, ids 0 to n-1)')
+    bits = [tuple(s.get('bits') or ()) for s in segs]
+    pair_joint = {}
+    for a in range(nseg):
+        for b in range(a + 1, nseg):
+            diff = [j for j in range(len(seams)) if len(bits[a]) == len(bits[b]) == len(seams) and bits[a][j] != bits[b][j]]
+            if len(diff) == 1: pair_joint[(a, b)] = diff[0]
+    hull_pr = next((pr for pr in mesh['primitives'] if 'material' in pr and mats[pr['material']].get('name') == code + '_hull'), None)
+    if hull_pr is not None and attr in hull_pr['attributes']:
+        HPw = read(g, blob, hull_pr['attributes']['POSITION']).astype(np.float64)
+        HI = read(g, blob, hull_pr['indices']).reshape(-1, 3).astype(np.int64) if 'indices' in hull_pr else np.arange(len(HPw)).reshape(-1, 3)
+        HL = np.round(read(g, blob, hull_pr['attributes'][attr])[:, 0]).astype(np.int64)
+        weld = {}; Wv = np.array([weld.setdefault(k, len(weld)) for k in map(tuple, np.round(HPw, 6))], np.int64)
+        edge = {}
+        for k in range(3):
+            a, b = Wv[HI[:, k]], Wv[HI[:, (k + 1) % 3]]
+            for e0, e1, s in zip(np.minimum(a, b), np.maximum(a, b), HL[HI[:, 0]]): edge.setdefault((int(e0), int(e1)), set()).add(int(s))
+        listed_pairs = {(jt.get('id'), tuple(sorted(ab))) for jt in jts for ab in (jt.get('pairs') or [])}
+        for ab in sorted({tuple(sorted(s)) for s in edge.values() if len(s) == 2}):
+            if ab in pair_joint and (pair_joint[ab], ab) not in listed_pairs:
+                probs.append(f'destruct v2: segments {ab[0]} and {ab[1]} meet on the hull across joint {pair_joint[ab]} but the joint does not list them')
+    # legal combinations, re-derived with the same rule apply() uses (at most MAX_PIECES pieces, each at least MIN_PIECE of the
+    # length, from the segment table and the listed pairs), so a listed combination the rule forbids, or a missing one, fails
     legal = v2.get('legal')
     if not isinstance(legal, list) or [] not in legal: probs.append('destruct v2: the legal joint list does not include "no joint open"')
     else:
-        nj = len(v2.get('joints') or [])
+        nj = len(jts)
         if any(not all(isinstance(j, int) and 0 <= j < nj for j in c) for c in legal): probs.append('destruct v2: a legal combination names a joint that does not exist')
-    # rooms sit inside the hull
+        else:
+            allP = np.concatenate([read(g, blob, pr['attributes']['POSITION']).astype(np.float64) for pr in mesh['primitives']])
+            Lw = allP[:, 0].max() - allP[:, 0].min(); touching = {tuple(sorted(ab)) for jt in jts for ab in (jt.get('pairs') or [])}
+            want = []
+            for mask in range(1 << nj):
+                opened = [j for j in range(nj) if mask >> j & 1]; parent = list(range(nseg))
+                def find(x):
+                    while parent[x] != x: parent[x] = parent[parent[x]]; x = parent[x]
+                    return x
+                for ab, j in pair_joint.items():
+                    if j not in opened and ab in touching: parent[find(ab[0])] = find(ab[1])
+                pieces = {}
+                for s in range(nseg): pieces.setdefault(find(s), []).append(s)
+                if len(pieces) > int(v2.get('max_pieces', MAX_PIECES)): continue
+                if any(max(segs[s]['x'][1] for s in ps) - min(segs[s]['x'][0] for s in ps) < float(v2.get('min_piece', MIN_PIECE)) * Lw for ps in pieces.values()): continue
+                want.append(tuple(opened))
+            have = sorted(tuple(sorted(c)) for c in legal)
+            if have != sorted(want):
+                probs.append(f'destruct v2: the legal joint list {have} disagrees with the rule (at most {v2.get("max_pieces", MAX_PIECES)} pieces, '
+                             f'each at least {v2.get("min_piece", MIN_PIECE)} of the length): expected {sorted(want)}')
+    # rooms: a coarse screen only (Artoo on aef411dd): the room's box inside the hull's box, and its centre inside the hull's
+    # cross-section box near its station. A room crossing a concave opening or hanging past a taper with its centre inside
+    # can pass; before the first ship is switched on, the 11.6 pilot proves cook-off sites against the real shell.
     hull = next((pr for pr in mesh['primitives'] if 'material' in pr and mats[pr['material']].get('name') == code + '_hull'), None)
     HP = read(g, blob, hull['attributes']['POSITION']).astype(np.float64) if hull else None
     rooms = v2.get('rooms') or []

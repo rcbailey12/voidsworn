@@ -524,8 +524,10 @@ we don't run into the issues of before with just empty looking husks". What he w
   core, engine, crew, hangar or other, box, segment of its centre, segments it spans) and `owners` (the segment of each machine,
   turret node and door node). Stage 7 also writes `<CODE>_destruct_v2.json`, the same record without the ranges, to commit
   beside the ship. `check_export.py` checks v2 when present (or switched on): every ship triangle labelled, no triangle mixing
-  two labels, ranges agreeing, no machine split, every joint face hidden and paired, "none open" legal, every room inside the
-  hull; a v1-only ship is checked as before (`destruct_v2_selftest.py`, row `destruct_v2_tests`; `check_export_selftest.py`
+  two labels, ranges agreeing, no machine split, every joint face hidden and paired, one joint per seam with every pair of
+  segments that meet on the hull listed, the legal list equal to the 3-piece / 0.15 L rule re-derived from the segment table,
+  and each room inside the hull (a coarse screen only: its box inside the hull's box and its centre inside the hull's
+  cross-section near its station; the 11.6 pilot proves cook-off sites against the real shell before a ship switches on); a v1-only ship is checked as before (`destruct_v2_selftest.py`, row `destruct_v2_tests`; `check_export_selftest.py`
   v2_no_label and v2_unpaired on a real v2 export). Shapes the plan left open were picked as the simplest: the joint face is
   the wall strip only (decks and rooms tear by their labels), and mass is a surface share.
 

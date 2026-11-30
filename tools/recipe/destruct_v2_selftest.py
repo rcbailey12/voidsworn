@@ -9,6 +9,9 @@
 #   unpaired_joint one joint face node removed from the glb and the payload       must FAIL (unpaired)
 #   room_outside   a room box moved past the bow                                  must FAIL (outside the hull)
 #   machine_split  the machine's triangles relabelled to another segment          must FAIL (machine is split)
+#   drop_joint     joint 0 dropped whole (both faces, their nodes and its pair)   must FAIL (segments meet, joint does not list them)
+#   bad_legal      the bow segment's extent shrunk: listed combinations break      must FAIL (legal list disagrees with the rule)
+#                  the 3-piece / 0.15 L rule
 #   switch_no_v2   the switch on, no v2 in the export                             must FAIL (switch and payload disagree)
 #   v2_no_switch   v2 in the export, the switch off                               must FAIL (switch and payload disagree)
 # It also checks the payload itself: three segments bow first, two joints with one pair each, all four joint combinations
@@ -154,12 +157,24 @@ def main():
             for r in root_con(g)['v2']['ranges']:
                 if r['surface'] == code + '_parts': n = sum(c for _, _, c in r['ranges']); r['ranges'] = [[0, 0, n]]
             return bytes(b)
+        def drop_joint(g, blob):
+            # joint 0 dropped whole: both its faces, their nodes and its pair (Artoo on aef411dd)
+            v2 = root_con(g)['v2']; gone = [f for f in v2['joint_faces'] if f['joint'] == 0]
+            v2['joint_faces'] = [f for f in v2['joint_faces'] if f['joint'] != 0]; v2['joints'][0]['pairs'] = []
+            for f in gone:
+                i = next(i for i, n in enumerate(g['nodes']) if n.get('name') == f['node'])
+                g['nodes'][0]['children'].remove(i); g['nodes'][i] = dict(name='x_removed')
+        def bad_legal(g, blob):
+            # the bow segment's recorded extent shrunk under MIN_PIECE: opening joint 0 alone is no longer legal, yet still listed
+            seg0 = root_con(g)['v2']['segments'][0]; seg0['x'] = [seg0['x'][1] - .05, seg0['x'][1]]
         def no_v2(g, blob): root_con(g).pop('v2')
         case('missing_label', sj_on, drop_label, 'have no segment label')
         case('mixed_label', sj_on, mix_label, 'mix two segment labels')
         case('unpaired_joint', sj_on, unpair, 'is unpaired')
         case('room_outside', sj_on, room_out, 'outside the hull')
         case('machine_split', sj_on, split_machine, 'is split')
+        case('drop_joint', sj_on, drop_joint, 'but the joint does not list them')
+        case('bad_legal', sj_on, bad_legal, 'disagrees with the rule')
         case('switch_no_v2', sj_on, no_v2, 'has no voidsworn_destruct.v2')
         case('v2_no_switch', sj_off, lambda g, b: None, 'does not switch it on')
         print('PASS destruct v2: the payload and its check are proved on the fixture ship' if not bad else f'FAIL {bad} case(s) did not behave')

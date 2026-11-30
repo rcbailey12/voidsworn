@@ -26,8 +26,10 @@
 #   - destruct v2 (issue 2404; only when the export carries voidsworn_destruct.v2 or the ship json sets destruct_v2, the
 #     per-ship switch, off for every ship): the switch and the payload disagree; a ship mesh triangle has no segment label
 #     (TEXCOORD_2) or mixes two; the index ranges disagree with the labels; a machine is split across segments; a joint face
-#     is missing, not hidden, unpaired, or its partner covers another wall or faces the same way; the legal joint list lacks
-#     "none open"; a room box is malformed or sits outside the hull. A v1-only ship is checked exactly as before.
+#     is missing, not hidden, unpaired, or its partner covers another wall or faces the same way; a seam has no joint or two
+#     segments meet on the hull across a joint that does not list them; the legal joint list lacks "none open" or differs from
+#     the 3-piece / 0.15 L rule re-derived from the segment table; a room box is malformed or fails the coarse inside-the-hull
+#     screen (box and station, not the real shell). A v1-only ship is checked exactly as before.
 #   - an Interior Kit V2 export (issue 1743: voidsworn_destruct.interior_kit 2) has a room surface without interior UVs, a painted
 #     room material without the shared trim maps (base colour, ORM, normal, occlusion), or a room off the faction's interior
 #     table in godot/fx/faction_looks.json (R420); interior triangles over INTERIOR_SHARE_MAX of the ship are reported only (rule 3.9).
