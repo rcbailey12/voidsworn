@@ -10,10 +10,10 @@
       "scenario_sha256": "84e9474d8921832d84ee490b3c4cfb7f22ebed7c8cb167615ee622bf4b7568c4"
     },
     "s2": {
-      "sha256": "3c6f5c3e108c1c32278780e8ac4314fd5c32e8bd1056a0dae2ff159ea9496044",
-      "bytes": 6598434,
+      "sha256": "bacbc3732effb5e0b7b97d88beec81fe02d91c5d5dd6fde9022ba9f1ae8ff7b5",
+      "bytes": 6825352,
       "archive": "s2.jsonl.br",
-      "records": 171,
+      "records": 167,
       "scenario_sha256": "a0b963248d7463b842c3c276b687e17f8232d1b2a7f91e76780ffe873f7b8fef"
     },
     "s3": {
@@ -59,10 +59,10 @@
       "scenario_sha256": "d2c6b40837399e8f642a901ddba17e592a69c8891409ebbb301850e220467f93"
     },
     "s9": {
-      "sha256": "2b98fdc9cdf54d2fed3ede8efb1630d45c70ee7922d016926cf775036fe01cd0",
-      "bytes": 33156799,
+      "sha256": "0b6c21fb74ec0da8f220dfe008944dd279e50e5b150786a60d0af427cdcf5675",
+      "bytes": 41508612,
       "archive": "s9.jsonl.br",
-      "records": 382,
+      "records": 442,
       "scenario_sha256": "35f020b7e075c38c5b332e468489eca8361d3c6477e2a444e0ffa59d15f8cb33"
     },
     "s10": {
@@ -164,10 +164,10 @@
       "scenario_sha256": "5d22e9b83b63bcff25beb386bafb894d01fd4245dd78dcf1fd7fc6b9c471d6ac"
     },
     "s24": {
-      "sha256": "091e6f21d4ea22d32a0c481252872dc43a2957f42f13795f314a5b6cc5696488",
-      "bytes": 74730226,
+      "sha256": "cc4a5ae96cb8dabc9dbc06f4f04750360401e9a70adfd12c0f2bfb65b2793b01",
+      "bytes": 71103876,
       "archive": "s24.jsonl.br",
-      "records": 564,
+      "records": 534,
       "scenario_sha256": "acf33881e04558b7654bfb93aaf216ab339a349f16c541bba017572630bcb8fb"
     },
     "s25": {
@@ -402,17 +402,17 @@
       "scenario_sha256": "3937febb8d08d05de7b7adf7f542b2a32e46f336c02362bd61b0b41ddc4e276b"
     },
     "t_casttwice": {
-      "sha256": "85bbd7b332b9ac83de9b85ec5aac4f4b6c3a63a326944c24a43f70d8ea1e0764",
-      "bytes": 4366882,
+      "sha256": "e56e73ca04767f171fb2b5ec3b519b1bfaa5f1b8d1e47a7171f353c062ddf2a3",
+      "bytes": 3032010,
       "archive": "t_casttwice.jsonl.br",
-      "records": 117,
+      "records": 94,
       "scenario_sha256": "a560ceb8c8acbbda5b0657151c43b48de03c3cc7894fc153442e114d43b10847"
     },
     "t_flakskip": {
-      "sha256": "752deae329f24fb443e9c7b6842f3faa900f88729edede621026e8f0e68acce8",
-      "bytes": 4093861,
+      "sha256": "413f43935a938129dc620fe50de08127e16d065504ef9442bb551f783a1dca6b",
+      "bytes": 3068106,
       "archive": "t_flakskip.jsonl.br",
-      "records": 111,
+      "records": 92,
       "scenario_sha256": "aa7359e35502d5fbeb7fc37e13ecfe79aadf034bc157eaa5c8f8a9cb40519d3d"
     },
     "t_lensaloft": {
@@ -465,10 +465,10 @@
       "scenario_sha256": "2e6104dd7f23ca712a4e7e515cf3c85af76699bb11e6ed2682b38ca4fe9ae437"
     },
     "t_angles": {
-      "sha256": "989eef548aeed0d1e56af292fac4e547b2e075436b025bd1e2aeed8b67491e05",
-      "bytes": 1804426,
+      "sha256": "cf0f5dbc771f6928ef694cc1abc84dfd4593702898cca4710ca5a27dbc1e9470",
+      "bytes": 1837493,
       "archive": "t_angles.jsonl.br",
-      "records": 79,
+      "records": 80,
       "scenario_sha256": "4cac48daef9af2ea78328c8888a0eca4e1f3436f7e0d9724b2df586ec1d7d337"
     },
     "t_refraction": {
@@ -500,10 +500,10 @@
       "scenario_sha256": "04d9fb7e52e8a33f41d1fe5f7fab8abd82427295b725d29890c781df22b1d552"
     },
     "t_glasscorrected": {
-      "sha256": "9c08c8c528d937171be9241120fef558685045dbbe2ae6f141c68845ad996bc9",
-      "bytes": 2065316,
+      "sha256": "ab9070aca7e43e4fade5cf76efc43404651e5e2a79a0a614a8be6f955b7135b3",
+      "bytes": 1339559,
       "archive": "t_glasscorrected.jsonl.br",
-      "records": 106,
+      "records": 68,
       "scenario_sha256": "2840d121538436ddbe2c09db3bf4c253b60e024240878b86fc81a371b803d5c5"
     },
     "t_hardlight": {
@@ -1368,10 +1368,10 @@
       "scenario_sha256": "2182e6d301c21c8b1faae0df6f9787f5d00102ac9876522e79a4fac168c76f8f"
     },
     "t_heg_secondvolley": {
-      "sha256": "637bd02eba26950aba6275fd99b2e139bb67c82bd7a4e43fd76f9181987ff3a0",
-      "bytes": 6647302,
+      "sha256": "80e1d4a9f403e0ffc340975591fbbf5405530cbdd0f83995e134286694e4fcd7",
+      "bytes": 6752526,
       "archive": "t_heg_secondvolley.jsonl.br",
-      "records": 138,
+      "records": 146,
       "scenario_sha256": "5b7f764ffcf7177c9c28454b4bb8deb6b157b4300e07000104da02ffde6c7c9b"
     },
     "t_heg_sharedsolution": {
@@ -1473,17 +1473,17 @@
       "scenario_sha256": "7db575dad06287dde8c86ac50750682866b882587555b3fcbb69710d08c08bbd"
     },
     "t_heg_totalinterdiction": {
-      "sha256": "2273ba98b1889a3acc321ae11cce3eb80bc80f46f0a825f1d4302713cb9ee4b5",
-      "bytes": 4581882,
+      "sha256": "fc562176b10f70a93f09275b7e0d2136259ec928ebbb675b54b6231f483090d1",
+      "bytes": 5553854,
       "archive": "t_heg_totalinterdiction.jsonl.br",
-      "records": 124,
+      "records": 141,
       "scenario_sha256": "14c9afbf28d57f43e05bab867b424c785fb63b4dbd66fd6c97012bdac9baceb3"
     },
     "t_heg_sevenbreach": {
-      "sha256": "c1a96846f40441db31319975a827f7eca5e25d2900a220150e883babc31782b2",
-      "bytes": 3873204,
+      "sha256": "1c7743a7a27716fc1ddcf28e45a2fe8b1940523951493ca34571aeaefd80faa1",
+      "bytes": 3712484,
       "archive": "t_heg_sevenbreach.jsonl.br",
-      "records": 110,
+      "records": 105,
       "scenario_sha256": "f7c5026c1d5aab0d88a99c92c6a11934f851ff6fcba962fac8f2ded395ab1fcf"
     },
     "t_heg_permanentfile": {
@@ -1529,10 +1529,10 @@
       "scenario_sha256": "6adafd0a0dc3440f3091efaef4f1971b5f8d7eea09e31e82acf65e80bf6408bf"
     },
     "t_heg_fullgroup": {
-      "sha256": "4f66da3cd40f52b4b9f7b9ff849d93b09bbcf581d1263f78328eda412347f349",
-      "bytes": 3879090,
+      "sha256": "68d55b00614488e1b08ee4901603573498da47030296aa9343d9f895513337fe",
+      "bytes": 4294804,
       "archive": "t_heg_fullgroup.jsonl.br",
-      "records": 119,
+      "records": 128,
       "scenario_sha256": "aec4e2f19f1aed91b81129bd3c95cbfa658cc0f515c3bbad58a0d7629dab9e18"
     },
     "t_heg_escorts": {
@@ -1613,38 +1613,38 @@
       "scenario_sha256": "b203fe6429d17de1426a4fa5016e103cffb2e197e79d11a9f816a22a71cb2258"
     },
     "t7a_flightpaths": {
-      "sha256": "82940be0ec1ca0daf1145f946c1f843e12ca5e35e9c1128c88abdd6cb35cc5ff",
-      "bytes": 3247267,
+      "sha256": "c15c355c4381a3040910c6cdaaebad044ab6679b03b64251d8b4630008d372eb",
+      "bytes": 3165516,
       "archive": "t7a_flightpaths.jsonl.br",
-      "records": 93,
+      "records": 96,
       "scenario_sha256": "b2c9601686c23e8cf07972ffa27954c8ca5ac7b4ee49221e3bee07186fee4e41"
     },
     "t7a_replay": {
-      "sha256": "d8b61de2ebd98bd7974ebad0bde6dddb0c1e41220415f75aecaa5c34ce1313f6",
-      "bytes": 3597871,
+      "sha256": "f743d276f433c1e25d57d16ee4931c0fa32ad6dc4ef6c633ec0bac1d590ef1a5",
+      "bytes": 2005385,
       "archive": "t7a_replay.jsonl.br",
-      "records": 104,
+      "records": 73,
       "scenario_sha256": "dfa19648b207e493f98f97f5cf97b87e6bce216742090801f1d79bdb7fc64b89"
     },
     "t7a_starlings": {
-      "sha256": "52a4acb52a099daf9f2164e1eea4a51214617d547ae0137946f3ac9cc0defbc3",
-      "bytes": 3600211,
+      "sha256": "78e63a8a729d2869e2d65e06dcfc00cbac265186e155a5adb8f9632075cb78ff",
+      "bytes": 2573463,
       "archive": "t7a_starlings.jsonl.br",
-      "records": 103,
+      "records": 87,
       "scenario_sha256": "1f00b677842be48f47784bf6aedf6ec3519990930597b30f6919b23c939cc358"
     },
     "t7a_flightcast": {
-      "sha256": "a88484d78f57a6a9bd987ae057b1c4203658d67f4d2f8b39ea537946d744b37a",
-      "bytes": 3275532,
+      "sha256": "02f4615cad5e837706fe196f901d70ab2f728c12e936a921c19f2aa2ae87a3b3",
+      "bytes": 2959430,
       "archive": "t7a_flightcast.jsonl.br",
-      "records": 99,
+      "records": 90,
       "scenario_sha256": "96c9f981b2117e992b0d5a0cdfb86d4b46aa40807669c8d119e97445713105da"
     },
     "t7a_forgeahead": {
-      "sha256": "232c51d492eae920c3959cca8cae33f77970e037ca13a4c7e91b867fe5c9ba20",
-      "bytes": 4685224,
+      "sha256": "eaa8f599d7886a1b090a9cdba94c731b8fff654a0dd3560114ed17a12c2ac9f5",
+      "bytes": 3462531,
       "archive": "t7a_forgeahead.jsonl.br",
-      "records": 121,
+      "records": 104,
       "scenario_sha256": "d81b5443b2b9d109f25f5def8b0fa8340d14d51d08439e20101b95a55a32f166"
     },
     "t7a_onelens": {
@@ -2019,10 +2019,10 @@
       "scenario_sha256": "d8e8b0535c6088ab05d7567acd31c64949b6f231268bc37895c08b3b07a33379"
     },
     "s1480": {
-      "sha256": "4694100612230f70b99059a15e615844ba3e0e1294a6b7592e3957c174be937e",
-      "bytes": 16089187,
+      "sha256": "252c8de29dc72b9dd5d4e46e177131e07119a42dcb0e7805cbf14c242cc3290b",
+      "bytes": 13547163,
       "archive": "s1480.jsonl.br",
-      "records": 237,
+      "records": 216,
       "scenario_sha256": "aff22852d02388db83cd437bafd2c6ac1093cd2afa3dfaf6b5852884a685c23c"
     },
     "r1653_gunnery": {
@@ -2082,10 +2082,10 @@
       "scenario_sha256": "9b743af26c4f4061d3db94b9e41108ab777344f5d374c8c76770af4047361d8d"
     },
     "r1653_mirror": {
-      "sha256": "6b770253d36bad13caef8273ae0eb939bb104f01581ce1e496e2f255e4c539ed",
-      "bytes": 6306773,
+      "sha256": "5049610aadb557a44c179f813447708570a14af2cd94f62df2f29cf9a30d1a87",
+      "bytes": 5827763,
       "archive": "r1653_mirror.jsonl.br",
-      "records": 163,
+      "records": 155,
       "scenario_sha256": "02b5f4347a05bc00388aecfcaeae3e76502c2f3f905580b50a8cca73a87d86e8"
     },
     "r1653_beacon": {
@@ -2145,17 +2145,17 @@
       "scenario_sha256": "792ce2f0ef09ddf511864a0839be6c54744bf973a4f5306d6e4ae00ec4cc61dc"
     },
     "t7a_flightcast_m3": {
-      "sha256": "85a12881a71d02ec537f356c21a0872f8af6b7d8bdb498f7755333b7e0c687d0",
-      "bytes": 2135130,
+      "sha256": "19af25e9a82eaf87043b1c0a4d3a01d3e1580f32ac24e5f96144bfac4fc233d6",
+      "bytes": 2978942,
       "archive": "t7a_flightcast_m3.jsonl.br",
-      "records": 75,
+      "records": 93,
       "scenario_sha256": "27250485f213f94d0205a970a365b28179587c3b913322727afaf85300dd6078"
     },
     "t7a_forgeahead_m3": {
-      "sha256": "8dbbf7471f0cf10bf8824a05e1ed41bb0be8109d9db387015c95539410c62953",
-      "bytes": 4439226,
+      "sha256": "2b2dba1c3039a5ceec11bd41df06966fb324392c0714fd7ae15a2d4bad885ed6",
+      "bytes": 3204255,
       "archive": "t7a_forgeahead_m3.jsonl.br",
-      "records": 117,
+      "records": 99,
       "scenario_sha256": "c1043d571e2d82ca1853a23488062a7374678e6fd3494ccc3e4e6be5cc83f0e9"
     },
     "t_ecl_outshadow_m3": {

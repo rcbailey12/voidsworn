@@ -3574,7 +3574,7 @@ func expectedVs(u, w, t) -> Dictionary:
 				wi = i; break
 		var hu = int(z0(u.get("hexMoved"))); var ht = int(z0(t.get("hexMoved")))
 		var uq = int(u["q"]) + 64; var ur = int(u["r"]); var tq = int(t["q"]) + 64; var tr = int(t["r"]); var tf = int(t["facing"])
-		var uf = int(z0(u.get("facing"))) if (treeSkill("silentArchive") != null or jt(g(u.get("fx"), "chaser"))) else 0   # issue 1653: Swivel Arc Mounts' damage reads the shooter's facing
+		var uf = int(z0(u.get("facing"))) if (treeSkill("silentArchive") != null or jt(g(u.get("fx"), "chaser")) or _fp2(u)) else 0   # issue 1653: Swivel Arc Mounts' damage reads the shooter's facing
 		if su != null and st != null and su < 64 and st < 64 and wi >= 0 and wi < 16 and hu < 16 and ht < 16 and uq >= 0 and uq < 128 and tq >= 0 and tq < 128 and ur >= 0 and ur < 64 and tr >= 0 and tr < 64 and tf >= 0 and tf < 8 and uf >= 0 and uf < 8:
 			var k = (((((((((su * 16 + wi) * 64 + st) * 128 + uq) * 64 + ur) * 128 + tq) * 64 + tr) * 16 + hu) * 16 + ht) * 8 + tf) * 8 + uf
 			var c = _ev.get(k)
@@ -7903,10 +7903,11 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 
 func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary, move_rules: Dictionary, burn_evade: bool, line_evade: bool) -> float:
 	var hex := Vector2i(int(v["q"]), int(v["r"]))
-	var cell: AiThreatCell = cells.get(hex) if _evc else null
+	var ck: Variant = Vector3i(hex.x, hex.y, int(v["facing"])) if _fp2(v) else hex   # R497: a two-hex hull is hit on both hexes, so its facing is part of the cell
+	var cell: AiThreatCell = cells.get(ck) if _evc else null
 	if cell == null:
 		cell = _ai_threat_cell(v, foes)
-		if _evc: cells[hex] = cell
+		if _evc: cells[ck] = cell
 	# Target movement only enters expected damage through motionHit and burnEv in hitChance.
 	var moved = v["hexMoved"]
 	var motion := (1 if moved == 0 else (2 if moved >= move_rules["evadeAt"] else 0))
@@ -8068,7 +8069,7 @@ func _ai_offense_targets(v: Dictionary, ready: Array, foes: Array) -> Array[AiOf
 
 # Keep each weapon's best target and sum those values in weapon order, as in evalOffenseVet.
 func _ai_offense(v: Dictionary, ready: Array, foes: Array, cells: Dictionary, best: PackedFloat64Array, pose: Vector2i, vet: bool, focus) -> float:
-	var hex := Vector2i(int(v["q"]), int(v["r"]))
+	var hex: Variant = Vector3i(int(v["q"]), int(v["r"]), int(v["facing"])) if _fp2(v) else Vector2i(int(v["q"]), int(v["r"]))   # R497: a two-hex hull reaches from both hexes, so its facing is part of the cell
 	if not cells.has(hex): cells[hex] = _ai_offense_targets(v, ready, foes)
 	best.fill(0.0)
 	var targets: Array[AiOffenseTarget] = cells[hex]
@@ -8531,7 +8532,7 @@ func aiUnit(u) -> void:
 	var burn_evade := jt(g(u.get("fx"), "burnEv"))
 	var line_evade := jt(g(u.get("fx"), "lineEv"))
 	var offense_uses_motion := jt(g(u.get("fx"), "stillPct")) or jt(g(u.get("fx"), "momPct")) or jt(move_rules["rake"])
-	var offense_uses_facing := (treeSkill("silentArchive") != null and cmdActive("player", "hunt")) or jt(g(u.get("fx"), "chaser"))   # issue 1653 Swivel Arc Mounts
+	var offense_uses_facing := (treeSkill("silentArchive") != null and cmdActive("player", "hunt")) or jt(g(u.get("fx"), "chaser")) or _fp2(u)   # issue 1653 Swivel Arc Mounts
 	var candidate = dup(u)
 	var start_moved = u.get("hexMoved")
 	eval_begin()
