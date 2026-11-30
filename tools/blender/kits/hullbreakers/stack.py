@@ -250,7 +250,8 @@ CONCEPT_REGISTERS = {
 # Wave 1 (issue 2409; Neon audit council, Nov 18 2026 rank 8: "pastel lilac patches"): an Eclipse violet trophy plate is deep,
 # stolen violet paint, never a pastel. Every violet tone the stack paints (the lilac and violet zones, the violet trophy family,
 # the per-ship registers) is held under VIOLET's value cap and over its saturation floor (HSV of the sRGB show-tone), keeping
-# its hue. Most registers already sat inside it; A19's (134, 109, 166) and the old trophy violet (116, 110, 142) did not.
+# its hue. Rev 2 of the cloud proof (cap .46, floor .40) still read lilac on A19, so the cap is .40 and the floor .48; the
+# lit tone of a pair sets one scale for both, so a pair keeps its shadow-to-lit range (violet_pair).
 VIOLET = dict(value_max=.40, sat_min=.48)
 
 
