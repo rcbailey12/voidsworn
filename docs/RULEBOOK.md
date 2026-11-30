@@ -634,7 +634,7 @@ See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a).
 
 ## 8. Battle sound
 

@@ -149,6 +149,15 @@ On Nov 26 Ryan kept two movement extras (issue 2249): an idle wing with no live 
 wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. A ship that
 shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
 
+7.10a **Big ships grow less on the board (size curve).** Small ships keep their drawn size; the drawn length grows more
+slowly with class, so a cruiser fits its own hex and the largest flagships reach about one and a half hexes. Ships in
+neighbouring hexes turn their overhang away from each other at rest, and a station keeps a clear ring of hexes around
+it. One size law for every hull, station, wreck and backlog ship (godot/render/hull_table.gd); height bands (7.10) stay as
+a second aid, never the fix. Rules unchanged (7.4). Why: every hull drew at 1.6 times its class length (cruisers longer
+than a hex, dreadnoughts about 2.5 hexes), so neighbouring big ships always overlapped: "ships can get cluttered and
+smushed together, especially when big capitals or around stations" (Nov 30 playtest); he picked option A, "your pick makes
+sense for big ships, let's see how it plays". Set: Ryan, Nov 30 2026 (R491), replacing the Oct 26 SHIP_K 1.6 framing.
+
 ## 8. Battle sound
 
 8.1 **A battle sounds clean and tactical; never thin and weak, cheesy or arcade-like, harsh or annoying.** No zaps, pews,
