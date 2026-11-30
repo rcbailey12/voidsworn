@@ -9,10 +9,10 @@
 #  2. Pinpoint. A white-hot point (the DEATH_CORE sprite) sits on the plate for the first tenth of a second, so the eye
 #     finds where the light comes from. Near white for every faction (the tint only edges it).
 #  3. Hull kiss. A short, tight light just off the plate puts a hot spot on the hull round the flash. Its peak stays
-#     under fx.FLASH_LIGHT, so it never counts as a flash; light() still softens it next to a refused flash and under
-#     Reduce Flashing.
+#     under fx.FLASH_LIGHT, so it never counts as a flash; a refused flash or Reduce Flashing gets none (light() still
+#     softens one already queued when the setting changes).
 # Nothing here books a flash: the pinpoint and the kiss ride on the permit the parent flash already got, and a softened
-# or refused parent gets no pinpoint at all. Quality "low" keeps only the tight card (no extra sprite or light).
+# or refused parent gets no pinpoint and no kiss. Quality "low" keeps only the tight card (no extra sprite or light).
 extends RefCounted
 
 const SH := preload("res://fx/fx_shaders.gd")
@@ -71,8 +71,11 @@ static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: floa
 		var s: float = drawn * PIN_SHARE / u
 		fx._emit_spr(_toward(fx, on_plate, drawn * 0.7), t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.75,
 			SPR_DEATH_CORE, vel, 0.0, 0.0, 0.0, maxf(px * 0.2, 1.0))
-	fx.light(_toward(fx, on_plate, drawn * 0.2), t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0 if bright else 3,
-		maxf(drawn * KISS_REACH / u, 3.0))
+	# A refused or calm flash gets no kiss: its own light already gives the soft lift (a shape 3 light is not dimmed
+	# again by Reduce Flashing, so a calm kiss would have been the brightest light there; hit_recipe_check caught it).
+	if bright and not fx.reduce_flashing:
+		fx.light(_toward(fx, on_plate, drawn * 0.2), t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0,
+			maxf(drawn * KISS_REACH / u, 3.0))
 
 
 # fx_death._core_flash_inner, the staged core (cruiser and capital deaths, small staged deaths): the card is `flash`.
