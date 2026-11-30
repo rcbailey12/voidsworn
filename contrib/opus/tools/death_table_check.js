@@ -57,8 +57,17 @@ function paletteColour(fac, key, ctx, table) {
   return p ? p[key] : undefined;
 }
 
-// The reference picker. cause: the rules' cause from the death event (optional); weapon: the death event's weapon id.
-function resolve(table, ctx, { weapon = '', cls, faction, cause = null }) {
+// Does this death's room data satisfy an entry's needs_rooms? rooms undefined means unknown (the entry is a candidate);
+// an array (possibly empty) is the exported room boxes as {id, kind, opening}. Returns the matching rooms, or null.
+function roomsFor(e, rooms) {
+  if (!e.needs_rooms) return [];
+  if (!Array.isArray(rooms)) return null;
+  return rooms.filter(r => e.needs_rooms.includes(r.kind) && (e.in !== 'opening' || r.opening));
+}
+
+// The reference picker. cause: the rules' cause from the death event (optional); weapon: the death event's weapon id;
+// rooms: the exported room boxes of the dying hull (optional; leave it out when the hull has no room data yet).
+function resolve(table, ctx, { weapon = '', cls, faction, cause = null, rooms }) {
   const wp = table.weapons[weapon] || table.weapons[''];
   const c = cause || wp.cause;
   const row = table.causes[c];
@@ -67,13 +76,24 @@ function resolve(table, ctx, { weapon = '', cls, faction, cause = null }) {
   const F = table.factions[faction];
   const ov = (F.cause_overrides || {})[c] || {};
   let tags = new Set([...row.tags, ...(wp.cause === c ? wp.adds || [] : [])]);
-  if (wp.cause === c) for (const d of wp.drop || []) tags.delete(d);
+  const drop = new Set(wp.cause === c ? wp.drop || [] : []);
+  const candidates = [];
+  const pick = (group, applies) => Object.entries(table[group]).filter(([k, e]) => {
+    if (!applies(e)) return false;
+    if (e.tags.length && e.tags.every(t => drop.has(t))) return false;
+    const m = roomsFor(e, rooms);
+    if (m === null) { candidates.push(k); return false; }
+    return !e.needs_rooms || m.length > 0;
+  }).map(([k]) => k);
   let face = ov.face || (wp.cause === c && wp.face) || row.face;
   if (c !== 'dark' && c !== 'melt') for (const t of F.style_tags) tags.add(t);
-  const extras = Object.entries(table.extras).filter(([, e]) => e.sizes.includes(sizeKey) && !e.not_causes.includes(c) && (!e.factions || e.factions.includes(faction))).map(([k]) => k);
+  const extras = pick('extras', e => e.sizes.includes(sizeKey) && !e.not_causes.includes(c) && (!e.factions || e.factions.includes(faction)));
   for (const k of extras) for (const t of table.extras[k].tags) tags.add(t);
-  const overlays = Object.entries(table.overlays).filter(([, o]) => o.sizes.includes(sizeKey) && !o.not_causes.includes(c)).map(([k]) => k);
+  const overlays = pick('overlays', o => o.sizes.includes(sizeKey) && !o.not_causes.includes(c));
   for (const k of overlays) for (const t of table.overlays[k].tags) tags.add(t);
+  for (const d of drop) tags.delete(d);
+  // one cook-off per distinct tagged source room, however many entries name it (plan 11.4 idea 5)
+  const cookOffSources = extras.includes('secondary_blasts') ? [...new Set(roomsFor(table.extras.secondary_blasts, rooms).map(r => r.id))].sort() : [];
   if (sizeKey === 'squadron') tags = new Set(['wing_pop']);
   tags = new Set([...tags].map(t => F.swap[t] || t));
   const colourKeys = [...row.colours, ...overlays.flatMap(k => table.overlays[k].colours), ...(ov.colours || [])];
@@ -82,7 +102,7 @@ function resolve(table, ctx, { weapon = '', cls, faction, cause = null }) {
     cause: c, size: sizeKey, where: ov.where || row.where, face, parting: row.parting,
     small: size.small ? (sizeKey === 'squadron' ? 'wing_pop' : row.small) : null,
     break_lines: size.break_lines, main_pieces_max: size.main_pieces_max, break_style: F.break_style,
-    tags: [...tags].sort(), extras, overlays, colours,
+    tags: [...tags].sort(), extras, overlays, candidates: candidates.sort(), cook_off_sources: cookOffSources, colours,
   };
 }
 
@@ -141,20 +161,27 @@ function validate(table, ctx) {
     for (const t of [...F.never, ...F.style_tags, ...Object.keys(F.swap), ...Object.values(F.swap)]) if (!tagSet.has(t)) err('tag_unknown', f + ': unknown tag ' + t);
     for (const c of Object.keys(F.cause_overrides || {})) if (!causeIds.includes(c)) err('cause_unknown', f + ': override for unknown cause ' + c);
   }
-  for (const [k, e] of Object.entries(table.extras)) {
-    for (const c of e.not_causes) if (!causeIds.includes(c)) err('cause_unknown', 'extra ' + k + ': unknown cause ' + c);
-    for (const t of e.tags) if (!tagSet.has(t)) err('tag_unknown', 'extra ' + k + ': unknown tag ' + t);
+  const roomKinds = new Set(table.room_kinds || []);
+  for (const group of ['extras', 'overlays']) for (const [k, e] of Object.entries(table[group])) {
+    for (const c of e.not_causes) if (!causeIds.includes(c)) err('cause_unknown', group + ' ' + k + ': unknown cause ' + c);
+    for (const t of e.tags) if (!tagSet.has(t)) err('tag_unknown', group + ' ' + k + ': unknown tag ' + t);
+    for (const z of e.sizes) if (!table.sizes[z]) err('size_unknown', group + ' ' + k + ': unknown size ' + z);
+    for (const r of e.needs_rooms || []) if (!roomKinds.has(r)) err('room_unknown', group + ' ' + k + ': unknown room kind ' + r);
+    if (e.needs_rooms && !['any', 'opening'].includes(e.in)) err('room_unknown', group + ' ' + k + ': in must be any or opening');
   }
+  if (table.extras.secondary_blasts && !(table.extras.secondary_blasts.needs_rooms || []).length) err('room_unknown', 'secondary_blasts must name its source room kinds (one cook-off per tagged source)');
   if (errs.length) return errs;
 
-  // every weapon x size x faction (and every cause the rules can override with) resolves inside the Never lists
+  // every weapon x size x faction (and every cause the rules can override with), with no room data and with every room
+  // kind present (the reactor in the opening piece), resolves inside the Never lists
   const seen = new Set();
+  const allRooms = [...roomKinds].map((kind, i) => ({ id: 'room' + i, kind, opening: true }));
   for (const weapon of Object.keys(table.weapons)) for (const size of Object.keys(table.sizes)) for (const faction of Object.keys(table.factions)) {
     const causes = [null, ...(table.weapons[weapon].dark_roll ? ['dark'] : [])];
-    for (const cause of causes) {
-      const r = resolve(table, ctx, { weapon, cls: size, faction, cause });
+    for (const cause of causes) for (const rooms of [undefined, allRooms]) {
+      const r = resolve(table, ctx, { weapon, cls: size, faction, cause, rooms });
       const F = table.factions[faction], never = new Set([...F.never, ...table.causes[r.cause].never]);
-      const where = 'weapon "' + weapon + '" x ' + size + ' x ' + faction + (cause ? ' (' + cause + ')' : '');
+      const where = 'weapon "' + weapon + '" x ' + size + ' x ' + faction + (cause ? ' (' + cause + ')' : '') + (rooms ? ' with rooms' : '');
       for (const t of r.tags) if (never.has(t)) err('never_breach', where + ': tag ' + t + ' is on a Never list');
       for (const c of r.colours) {
         if (!Array.isArray(c.rgb) || c.rgb.length !== 3) { err('colour_missing', where + ': colour ' + c.key + ' not in faction_looks'); continue; }

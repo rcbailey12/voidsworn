@@ -40,7 +40,33 @@ check('resolve_chorus_melt_keeps_rupture', () => T.resolve(base, ctx, { weapon: 
 check('resolve_small_hull_archetype', () => T.resolve(base, ctx, { weapon: 'torp', cls: 'Frigate', faction: 'voidsworn' }).small === 'snap');
 check('resolve_no_weapon_uses_cause_row', () => T.resolve(base, ctx, { weapon: '', cls: 'Cruiser', faction: 'ithar', cause: 'tidal' }).where === 'nearest_well_line');
 check('resolve_is_stable', () => JSON.stringify(T.resolve(base, ctx, { weapon: 'gauss', cls: 'Carrier', faction: 'deathless' })) === JSON.stringify(T.resolve(base, ctx, { weapon: 'gauss', cls: 'Carrier', faction: 'deathless' })));
-check('pods_only_on_human_factions', () => ['chorus', 'ithar', 'deathless'].every(f => !T.resolve(base, ctx, { weapon: 'torp', cls: 'Battleship', faction: f }).extras.includes('escape_pods')));
+const CREW = [{ id: 'c1', kind: 'crew', opening: false }];
+check('pods_only_on_human_factions', () => ['chorus', 'ithar', 'deathless'].every(f => !T.resolve(base, ctx, { weapon: 'torp', cls: 'Battleship', faction: f, rooms: CREW }).extras.includes('escape_pods'))
+  && T.resolve(base, ctx, { weapon: 'torp', cls: 'Battleship', faction: 'corsair', rooms: CREW }).extras.includes('escape_pods'));
+
+// Room-gated looks (Artoo on PR 2416 @ cba81c63): a reactor burst, cook-offs and spine chains need a real source room.
+const pick = (o) => T.resolve(base, ctx, Object.assign({ weapon: 'battery', cls: 'Cruiser', faction: 'corsair' }, o));
+const GATED = ['reactor', 'secondary_blasts', 'chain_blasts_down_spine', 'pieces_still_dying', 'escape_pods'];
+check('no_room_data_keeps_gated_looks_as_candidates', () => { const r = pick({});
+  return r.overlays.length === 0 && !r.tags.includes('big_flash') && !r.tags.includes('cook_off') && !r.tags.includes('chain_blasts')
+    && r.cook_off_sources.length === 0 && GATED.every(k => r.candidates.includes(k)); });
+check('known_empty_rooms_apply_nothing_gated', () => { const r = pick({ rooms: [] });
+  return r.overlays.length === 0 && r.candidates.length === 0 && !r.tags.includes('cook_off') && GATED.every(k => !r.extras.includes(k)); });
+check('one_magazine_one_cook_off_no_reactor_burst', () => { const r = pick({ rooms: [{ id: 'm1', kind: 'magazine', opening: false }] });
+  return r.overlays.length === 0 && !r.tags.includes('big_flash') && r.tags.includes('cook_off') && JSON.stringify(r.cook_off_sources) === '["m1"]'; });
+check('reactor_off_the_opening_piece_is_no_burst', () => { const r = pick({ rooms: [{ id: 'r1', kind: 'reactor', opening: false }] });
+  return r.overlays.length === 0 && !r.tags.includes('big_flash') && JSON.stringify(r.cook_off_sources) === '["r1"]'; });
+check('reactor_in_opening_piece_bursts_once_per_source', () => { const r = pick({ rooms: [{ id: 'r1', kind: 'reactor', opening: true }, { id: 'r1', kind: 'reactor', opening: true }, { id: 'm2', kind: 'magazine', opening: false }] });
+  return JSON.stringify(r.overlays) === '["reactor"]' && r.tags.includes('big_flash') && JSON.stringify(r.cook_off_sources) === '["m2","r1"]'; });
+check('big_kill_without_rooms_has_no_cook_off', () => !pick({ weapon: 'torp', rooms: [] }).tags.includes('cook_off'));
+check('melt_cook_off_needs_a_source', () => !pick({ weapon: 'tendril', faction: 'voidsworn', rooms: [] }).tags.includes('cook_off')
+  && pick({ weapon: 'tendril', faction: 'voidsworn', rooms: [{ id: 'm1', kind: 'magazine' }] }).tags.includes('cook_off'));
+check('ion_final_tags_stay_cold', () => ['voidsworn', 'corsair', 'deathless'].every(f => [undefined, [], [{ id: 'r1', kind: 'reactor', opening: true }]].every(rooms => {
+  const r = T.resolve(base, ctx, { weapon: 'ion', cls: 'Cruiser', faction: f, rooms });
+  return r.face === 'cold_scar_lights_first' && !r.tags.includes('hot_glow') && !r.tags.includes('melted_flaps') && r.tags.includes('lights_die') && !r.extras.includes('edge_cooling') && !r.candidates.includes('edge_cooling'); })));
+check('lance_keeps_edge_cooling', () => { const r = T.resolve(base, ctx, { weapon: 'lance', cls: 'Cruiser', faction: 'voidsworn', rooms: [] }); return r.tags.includes('hot_glow') && r.extras.includes('edge_cooling'); });
+check('unknown_room_kind_fails', () => { const t = copy(); t.overlays.reactor.needs_rooms = ['warp_core']; return failsWith(t, 'room_unknown'); });
+check('gated_never_breach_is_caught', () => { const t = copy(); t.extras.secondary_blasts.tags.push('fire'); return failsWith(t, 'never_breach'); });
 
 console.log(pass + fail + ' tests, ' + pass + ' pass, ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

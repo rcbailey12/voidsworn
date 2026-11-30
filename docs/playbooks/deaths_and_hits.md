@@ -208,6 +208,11 @@ check. Board picks where section 11 left a choice open:
   stay the victim's own.
 - `ram` and `board` rows mirror the battle view's view causes (big and dark); an empty weapon id uses the cause row alone.
 - Escape pods only on the Sunward, Directorate and Hullbreakers (11.7), never on melt or tidal deaths.
+- Room-gated looks (review of PR 2416): the reactor burst needs a reactor or core room in the piece that opens; cook-offs,
+  spine chain blasts, still-dying pieces and escape pods need a room of their kind (from the exported room boxes). With no
+  room data the picker lists them as candidates and adds nothing; cook-offs come one per distinct source room, and no cause
+  row adds a cook-off by itself. A weapon's drop list (ion: no hot glow, no melted flaps) applies to the final look, so
+  edge cooling never brings the glow back on an ion kill.
 
 ### A wreck that blocks its hex (issue 1236; Ryan, Nov 22)
 
