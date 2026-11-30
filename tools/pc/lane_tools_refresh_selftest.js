@@ -26,7 +26,7 @@ assert.doesNotMatch(script, /three dated backups/, 'a fourth backup no longer st
 assert.match(script, /'work217', 'build', 'tools_live'\)\]/, 'build and tools_live are refreshable');
 const builds = /\[ValidateSet\(([^\n]+)\)\]/.exec(script)[1];
 const seats = /^\$seat = @\{([^\n]+)\}/m.exec(script)[1];
-for (const [build, board] of [['build_f', 'board_e'], ['build_g', 'board_f']]) {
+for (const [build, board] of [['build_f', 'board_e'], ['build_g', 'board_f'], ['build_h', 'board_g'], ['build_i', 'board_h'], ['build_j', 'board_i'], ['build_k', 'board_j']]) {
   assert(builds.includes(`'${build}'`), `${build} is refreshable`);
   assert(seats.includes(`${build} = '${board}'`), `refresh checks the checkout lock in ${board}`);
 }
