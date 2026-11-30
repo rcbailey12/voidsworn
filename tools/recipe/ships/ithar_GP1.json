@@ -11,7 +11,7 @@
  "tune": "",
  "bake": "stack",
  "diet": 0,
- "diet_note": "issue 2411 pilot, held off at review (PR 2424): the death cut caps every opened part as a hole, and the cover test needs one common solid; set 1 again after that fix and a cut timing proof. When on, stage 5 deletes the buried outside faces (tools/blender/kits/shared/diet.py) before the paint; the triangle report is contrib/opus/reviews/triangle_diet_2411.md",
+ "diet_note": "issue 2411 pilot, held at 0 until the PC step of issue 2425: the death cut now caps only loops it made (PR 2427) and the cover test needs one common solid; set 1 in the job that re-exports this ship, times its cut and takes the look_bench pictures. When on, stage 5 deletes the buried outside faces (tools/blender/kits/shared/diet.py) before the paint; the triangle report is contrib/opus/reviews/triangle_diet_2411.md",
  "cell": "GP1",
  "outline_gate": 0.9,
  "outline_third_slack": 5,

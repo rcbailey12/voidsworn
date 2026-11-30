@@ -304,6 +304,10 @@ const db = JSON.parse(fs.readFileSync(process.env.PC_TEST_GH_DB, 'utf8'));
 if (!db.running || !db.comments.some(c => c.body.includes('Runner status: running') && c.body.includes('- Run: '))) process.exit(34);
 if (probe) {
   fs.appendFileSync(process.env.PC_TEST_TRACE, JSON.stringify(a) + '\\n');
+  if (process.env.STUB_PROBE_LOG) {
+    console.log(process.env.STUB_PROBE_LOG);
+    process.exit(Number(process.env.STUB_PROBE_EXIT || 0));
+  }
   if (process.env.STUB_AUTH_FAIL === '1') {
     console.log(JSON.stringify({type:'error',error:{message:process.env.STUB_REASON}})); process.exit(0);
   }
@@ -382,6 +386,7 @@ if (probe) {
   }
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
+  if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -446,7 +451,7 @@ const defaults = {
   PC_WAIT_FOR: '', PC_WAIT_RUN: '', PC_WAIT_SECONDS: '2', STUB_GIT_FAULT: '', STUB_AUTH_FAIL: '',
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
-  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '',
+  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '',
   // Issue 722: about 68 GB fake free space, above the 60 GB floor, so fixture runs pass the space check on any host;
   // the dedicated floor tests force 100 MB instead. Settings and hashes fixtures stay unset unless a test names them.
   PC_TEST_SPACE_FREE_MB: '70000', PC_TEST_SETTINGS: '', PC_TEST_HASHES: '',
@@ -1073,6 +1078,70 @@ async function testClaimFailures() {
     pass(arm + ': failed status-comment claim stops before checkout or model calls and releases only its label');
   });
 }
+async function testFailureReports() {
+  const fakeKey = 'fixture-key-value';
+  const fakeToken = 'ghp_fixture_token_not_a_real_credential';
+  const fakeAssignedKey = 'fixture-assignment-value';
+  const privatePath = 'C:\\Users\\Fixture Person\\AppData\\private.txt';
+  const publicPath = 'C:\\Users\\Fixture Person\\Downloads\\voidsworn_test\\board\\run.log';
+  const probeLog = [...Array.from({length: 21}, (_, i) => `probe line ${i + 1}`), `literal ${fakeKey}`,
+    `provider ${fakeToken}`, `OPENAI_API_KEY=${fakeAssignedKey}`, `private ${privatePath}`, `safe ${publicPath}`, '```', 'fixture probe failed'].join('\n');
+  await parallel(['codex', 'deepseek', 'reporting-error'], async arm => {
+    const failed = await job(arm === 'reporting-error' ? 'codex' : arm, 'failure-tail-' + arm, {
+      STUB_PROBE_EXIT: '37', STUB_PROBE_LOG: probeLog, FIXTURE_API_KEY: fakeKey,
+      PC_TEST_GH_FAIL: arm === 'reporting-error' ? 'PATCH' : ''
+    });
+    assert.equal(failed.code, 14, failed.text + failed.result); // The batch retains its pre-existing exit code.
+    assert.equal(failed.state.status, 'failed');
+    const db = JSON.parse(read(failed.env.PC_TEST_GH_DB));
+    assert.equal(db.running, false);
+    assert.equal(db.comments.length, 1);
+    const block = failed.state.failure_detail;
+    const lines = block.split('\n');
+    assert.equal(lines[0], 'Failed step: preflight (exit 37)');
+    assert.equal(lines[1], '````text');
+    assert.equal(lines.at(-1), '````');
+    assert.equal(lines.length, 23);
+    assert(!lines.includes('probe line 1') && lines.includes('probe line 21'), block);
+    assert(![fakeKey, fakeToken, fakeAssignedKey, 'Fixture Person'].some(value => block.includes(value)), block);
+    assert(lines.includes('literal [redacted]') && lines.includes('safe Downloads\\voidsworn_test\\board\\run.log'), block);
+    assert(lines.includes('fixture probe failed'), block);
+    assert(failed.result.replace(/\r\n/g, '\n').includes(block), failed.result);
+    assert.equal(failed.result.split('Failed step: preflight').length, 2, 'one result block even when finish runs again');
+    if (arm === 'reporting-error') {
+      assert.match(failed.result, /WARNING: GitHub status PATCH issues\/comments\//);
+      assert.match(db.comments[0].body, /Runner status: running/);
+    } else {
+      assert.match(db.comments[0].body, /Runner status: failed/);
+      assert.equal(db.comments[0].body.replace(/\r\n/g, '\n').split('- Result: ')[1].trimEnd(),
+        'runner exit 14; see the local run folder\n- Failed step: preflight (exit 37)\n- Log: preflight_log.txt');
+    }
+  });
+  const marker = 'PRIVATE_MARKER_2385';
+  for (const arm of ['codex', 'deepseek']) {
+    const failed = await job(arm, 'private-agent-log', {
+      PC_TEST_STOP_BEFORE_PUBLISH: '0', STUB_AGENT_EXIT: '37', STUB_AGENT_LOG: marker,
+      CX: '0' // A work-arm fixture can inherit this from the Codex runner that started the standing checks.
+    });
+    assert.equal(failed.state.status, 'partial', failed.result);
+    assert.match(read(path.join(failed.out, 'log.txt')), new RegExp(marker));
+    assert.match(failed.state.failure_detail, /Failed step: agent \(exit 37\)[\s\S]*PRIVATE_MARKER_2385/);
+    assert(failed.result.replace(/\r\n/g, '\n').includes(failed.state.failure_detail));
+    const db = JSON.parse(read(failed.env.PC_TEST_GH_DB));
+    assert.equal(db.running, false);
+    assert.equal(db.comments.length, 1);
+    const body = db.comments[0].body.replace(/\r\n/g, '\n');
+    assert.doesNotMatch(body, new RegExp(marker));
+    assert.equal(body.split('- Result: ')[1].trimEnd(),
+      'agent exit 37\n- Failed step: agent (exit 37)\n- Log: log.txt');
+  }
+  const clean = await job('codex', 'success-with-log');
+  assert.equal(clean.code, 0, clean.text + clean.result);
+  assert(fs.existsSync(path.join(clean.out, 'log.txt')));
+  assert(!clean.result.includes('Failed step:'));
+  assert(!JSON.parse(read(clean.env.PC_TEST_GH_DB)).comments[0].body.includes('Failed step:'));
+  pass('Codex and work-arm failures edit one comment with fixed diagnostics, save redacted tails locally, and keep passes unchanged');
+}
 async function testFinishReleasesClaimBeforeCleanup() {
   const home = path.join(root, 'finish-claim');
   const out = path.join(home, 'out');
@@ -1266,6 +1335,9 @@ async function testDeliveryCleanup() {
     const publicStatus = JSON.parse(read(r.env.PC_TEST_GH_DB)).comments[0].body;
     const labelShown = expected === 'checked_push' ? 'finished' : expected;
     assert(publicStatus.includes('Runner status: ' + labelShown), publicStatus);
+    if (scenario === 'partial') assert.match(publicStatus, /Failed step: agent \(exit 1\)/);
+    if (scenario === 'failed-checks') assert.match(publicStatus, /Failed step: standing checks \(exit 1\)/);
+    if (expected === 'checked_push') assert(!publicStatus.includes('Failed step:'));
     assert(fs.existsSync(r.repo), 'the slot stays available after every outcome, even with the old cleanup setting');
     assert(!fs.existsSync(path.join(path.dirname(r.out), 'repo')), 'the run folder holds no clone');
     assert.match(r.result, /disk: run folder \d+ logical bytes \([\d.]+ GiB\) at work217\\dryrun-687-deepseek\\/);
@@ -1361,12 +1433,17 @@ async function testCodexPushExits() {
       assert.equal(confirmed, '');
       assert.equal(r.state.status, 'failed', r.result);
       assert.match(read(path.join(r.out, 'push.txt')), /fixture-rejected-push/);
+      assert.match(r.state.failure_detail, /Failed step: push \(exit 1\)[\s\S]*fixture-rejected-push/);
+      const body = JSON.parse(read(r.env.PC_TEST_GH_DB)).comments[0].body;
+      assert.match(body, /Failed step: push \(exit 1\)\r?\n- Log: push\.txt/);
+      assert.doesNotMatch(body, /fixture-rejected-push/);
       assert.match(read(patch), /\+resumed work verified/);
       assert(fs.existsSync(path.join(r.repo, 'agent_started.txt')), 'failed push keeps the checkout');
     } else {
       assert.equal(tip.code, 0, tip.text);
       assert.equal(confirmed, tip.text.trim());
       assert.equal(r.state.status, 'checked_push', r.result);
+      assert.equal(r.state.failure_detail, undefined);
       assert(!fs.existsSync(patch));
     }
   });
@@ -1642,11 +1719,11 @@ async function testHeldCheckout() {
     await new Promise((resolve, reject) => { child.once('error', reject); child.stdout.once('data', resolve); child.once('exit', code => reject(new Error('holder exited: ' + code))); });
     return child;
   }
-  async function startCheckout(home, env = {}) {
+  async function startCheckout(home, env = {}, cwd = root) {
     const out = path.join(home, 'out'); write(path.join(out, 'result.txt'), '');
     assert.equal((await ps(['init', out, 'fixture/held'], defaults)).code, 0);
     const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_common.ps1'), 'checkout', path.join(home, 'repo'), out, 'fixture/held', ''], {
-      cwd: root, windowsHide: true, env: { ...process.env, ...defaults, PC_TEST_KEEP_SECONDS: '30', PC_TEST_KEEP_POLL_MS: '100', ...env }
+      cwd, windowsHide: true, env: { ...process.env, ...defaults, PC_TEST_KEEP_SECONDS: '30', PC_TEST_KEEP_POLL_MS: '100', ...env }
     });
     testChildren.push(child);
     const state = { text: '', out, child };
@@ -1658,6 +1735,25 @@ async function testHeldCheckout() {
     });
     return state;
   }
+  const selfHome = path.join(root, 'self-held-merge');
+  const remote = fixtureSource('self-held-merge-source');
+  write(path.join(remote, 'refs/heads/main'), conflicting + '\n');
+  const leftover = await job('codex', 'self-held-merge', { CODEX_TEST_ROOT: selfHome, PC_TEST_SOURCE: remote });
+  assert.equal(leftover.code, 13, leftover.text + leftover.result); // The delivery guard keeps the unresolved merge.
+  assert(fs.existsSync(path.join(leftover.repo, '.git/MERGE_HEAD')));
+  write(path.join(leftover.repo, 'progress.txt'), 'manual conflict resolution\n');
+  write(path.join(leftover.repo, 'keep.txt'), 'untracked work\n');
+  const nested = path.join(leftover.repo, 'nested'); fs.mkdirSync(nested);
+  const self = await startCheckout(selfHome, { PC_TEST_SOURCE: remote, PC_TEST_MIRROR: path.join(selfHome, 'mirror.git'), PC_TEST_KEEP_SECONDS: '1' }, nested);
+  assert.equal(await self.done, 0, self.text);
+  assert.match(self.text, /aborted leftover merge \(cleared MERGE_HEAD\)/);
+  assert(!self.text.includes('checkout rename held'), self.text);
+  const kept = path.join(selfHome, fs.readdirSync(selfHome).find(n => n.startsWith('repo-kept-')));
+  assert(!fs.existsSync(path.join(kept, '.git/MERGE_HEAD')));
+  assert.equal(read(path.join(kept, 'keep.txt')), 'untracked work\n');
+  const recovery = fs.readdirSync(kept).find(n => n.startsWith('.runner-aborted-merge-'));
+  assert.equal(read(path.join(kept, recovery, 'files/progress.txt')), 'manual conflict resolution\n');
+  pass('checkout releases its own current-directory lock, aborts a leftover merge and saves the prior work without waiting');
   const pinnedHome = path.join(root, 'held-checkout'), pin = await holder(pinnedHome);
   const waiting = await startCheckout(pinnedHome);
   assert(await waitFor(() => waiting.text.includes('checkout rename held'), 20000), waiting.text);
@@ -1978,6 +2074,7 @@ async function testRunnerStartChecks() {
   shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools]);
   if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
@@ -1988,7 +2085,7 @@ async function testRunnerStartChecks() {
     testAccounting, testAccountingFaults,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
+    testClaimRules, testClaimFailures, testFailureReports, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout,
     testMirrorAndConfirmation, testRunnerStartChecks
   ], check => check());
