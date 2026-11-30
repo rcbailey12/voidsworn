@@ -120,6 +120,7 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/gpu_slots_tests.js', /^SKIP Windows watchdog integration \(/],
   ['contrib/opus/tools/pc_jobs_1194_tests.js', /^SKIP Windows job_wrap, preflight, hand-off and doctor runs \(/],
   ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
+  ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
 ]);
 
 function windowsSkipAllowed(file, output, platform = process.platform) {

@@ -9,6 +9,7 @@ const pc = path.resolve(__dirname, '../../../tools/pc');
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 const setup = fs.readFileSync(path.join(pc, 'lane_setup_g_to_j.ps1'), 'utf8');
 const runner = fs.readFileSync(path.join(pc, 'codex_issue.ps1'), 'utf8');
+const common = fs.readFileSync(path.join(pc, 'runner_common.ps1'), 'utf8');
 const definition = (source, name) => source.match(new RegExp('^function ' + name + '\\b[\\s\\S]*?^}', 'm'))[0];
 assert(runner.indexOf('Wait-CodexLaneStart $lane $pcRoot') < runner.indexOf('exit (Invoke-LockedRunner'));
 assert.match(setup, /Assert-SetupSpace \(\[IO\.DriveInfo\]::new\('C'\)\.AvailableFreeSpace\)/);
@@ -39,7 +40,7 @@ const write = (file, bytes) => { fs.mkdirSync(path.dirname(file), { recursive: t
 
 try {
   const guards = path.join(temp, 'start-guards.ps1');
-  write(guards, [definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
+  write(guards, [definition(common, 'Cleanup-Paused'), definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
     definition(setup, 'Assert-SetupSpace'), `
 $ErrorActionPreference = 'Stop'
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
@@ -76,11 +77,30 @@ foreach ($lane in 'A','B','C','D','E','F') {
   Assert (($script:reads -join ',') -eq 'ram,ram') 'existing lanes should wait for RAM only'
   Assert (($script:sleeps -join ',') -eq '60') 'existing lane below 6 GB did not wait'
 }
+# Artoo, PR 2402: Ryan pauses while a launch waits for RAM. RAM then recovers, but no claim or start may follow.
+$pauseFlag = Join-Path $PSScriptRoot 'gpu_go.txt'
+function Start-Sleep { param([int]$Seconds) $script:sleeps += $Seconds; [IO.File]::WriteAllText($pauseFlag, "GPU not cleared: paused by the Board (fixture)") }
+foreach ($lane in 'A','G') {
+  $script:ram = [Collections.Queue]::new(@(5GB, 6GB, 6GB))
+  $script:solo = [Collections.Queue]::new(@('clear'))
+  $script:reads = @(); $script:sleeps = @()
+  $stopped = $false
+  try { $null = Wait-CodexLaneStart $lane $PSScriptRoot 6>&1 } catch { $stopped = $_.Exception.Message -match 'PC pause is active' }
+  Assert $stopped "lane $lane started a pending launch during the PC pause"
+  Assert (($script:reads -join ',') -eq 'ram') 'no RAM or GPU recheck after the pause'
+  Assert (($script:sleeps -join ',') -eq '60') 'pause must stop the wait at the next pass'
+  $script:ram = [Collections.Queue]::new(@(6GB))
+  $script:reads = @()
+  $stopped = $false
+  try { $null = Wait-CodexLaneStart $lane $PSScriptRoot 6>&1 } catch { $stopped = $true }
+  Assert ($stopped -and $script:reads.Count -eq 0) 'a launch during the pause must refuse before any guard read'
+  Remove-Item -LiteralPath $pauseFlag
+}
 $refused = $false
 try { Assert-SetupSpace (150GB - 1) 7GB } catch { $refused = $_.Exception.Message -match '150 GB' }
 Assert $refused 'setup accepted less than 150 GB'
 Assert-SetupSpace 150GB 7GB
-Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, exact disk threshold'
+Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, PC pause stops a pending launch, exact disk threshold'
 `].join('\n'));
   console.log(ps(guards));
 

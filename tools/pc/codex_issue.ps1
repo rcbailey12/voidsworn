@@ -15,8 +15,13 @@ function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   }
 }
 function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
+  # A launch waiting here has no claim or job status yet, so pause_all cannot see it. Check the pause before
+  # every guard read, including the one after each wait, so a pending launch never starts work during a PC pause (Artoo, PR 2402).
   $logged = $false
-  while ($reason = Get-CodexStartHold $Lane $PcRoot) {
+  while ($true) {
+    if (Cleanup-Paused $PcRoot) { throw 'the PC pause is active; no job claimed and no agent started' }
+    $reason = Get-CodexStartHold $Lane $PcRoot
+    if (-not $reason) { return }
     if (-not $logged) {
       Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
       $logged = $true
