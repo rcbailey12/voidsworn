@@ -18,10 +18,10 @@ if not "%STACK_NOTE%"=="" echo Stage 5: %STACK_NOTE%
 echo Stage 5: no paint stack for this ship yet ^(bake none^): the unpainted stage 4 build goes on.
 goto baked
 :bake
-rem Issue 2431: before the bake, every faction stack's glow surfaces pass the surface check's own rule and every slit zone the
+rem Issue 2431: before the bake, this ship's faction stack's glow surfaces pass (only its own kit, Artoo on PR 2432) the surface check's own rule and every slit zone the
 rem Hullbreaker kit builds is a stack zone (seconds; the PC pilot of C14s_23 failed only after its whole bake without it).
 set "TMO_STEP=recipe 5 stack cover selftest"
-if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 -P "%RC%\stack_cover_selftest.py" > "%JOB%\log_stack_cover.txt" 2>&1
+if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 -P "%RC%\stack_cover_selftest.py" -- %FACTION% > "%JOB%\log_stack_cover.txt" 2>&1
 if /i "%BAKE%"=="bake_sheet.py" if not "%ERRORLEVEL%"=="0" (findstr /b /c:"FAIL" "%JOB%\log_stack_cover.txt" & echo Stage 5 FAILED: a paint stack surface would read as unpainted. See %JOB%\log_stack_cover.txt & goto bad)
 set "TMO_STEP=recipe 5 paint bake"
 call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%BAKE%" -- "%JOB%" "%B0%" none %CELL% 4096 64 > "%JOB%\log_bake.txt" 2>&1

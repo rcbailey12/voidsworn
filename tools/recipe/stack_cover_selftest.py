@@ -7,7 +7,9 @@ holds every faction stack to the surface check's own rule (surface_rule.py) for 
 glow marking (paint_stack.mark_glow), and checks every zone the Hullbreaker slit builder can make (each tint, a dead slit, the
 frame and the back wall) is a zone of the Hullbreaker stack, so it is painted and never left in its sheet review colour.
 
-Run with the bpy venv's python:  python tools/recipe/stack_cover_selftest.py
+Run with the bpy venv's python:  python tools/recipe/stack_cover_selftest.py [faction]
+Stage 5 passes the ship's own kit folder (Artoo on PR 2431: another faction's stack must never stop a good ship's bake); with no
+faction it checks all six (the standing self-test).
 """
 import importlib.util
 import os
@@ -24,6 +26,13 @@ import surface_rule  # noqa: E402
 import paint_stack  # noqa: E402
 
 FACTIONS = ('chorus', 'eclipse', 'hegemony', 'hullbreakers', 'ithar', 'voidsworn')
+ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+ARGS = [a for a in ARGS if not a.endswith('.py')]
+if ARGS:
+    if ARGS[0] not in FACTIONS:
+        print(f'PASS stack cover selftest: {ARGS[0]} has no faction paint stack here, nothing to check')
+        sys.exit(0)
+    FACTIONS = (ARGS[0],)
 fails = 0
 
 
@@ -54,6 +63,9 @@ for fac in FACTIONS:
     check(surface_rule.material_class(raw) == 'bare', f'{fac}: an unpainted sheet material still reads as bare')
 
 # the Hullbreaker slit builder: every zone it can make is one the stack paints (a hull zone or a glow zone)
+if 'hullbreakers' not in FACTIONS:
+    print(('FAIL' if fails else 'PASS') + f' stack cover selftest: {fails} failures')
+    sys.exit(1 if fails else 0)
 HB = load('hullbreakers', 'stack'); PL = load('hullbreakers', 'plating')
 covered = set(HB.ZONES) | set(HB.GLOW)
 made = set()
