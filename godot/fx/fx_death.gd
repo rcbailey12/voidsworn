@@ -2209,13 +2209,30 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false) 
 	# Read-only fit reference, including the plating taken away by the cut. A piece on its own can have
 	# gaps on both sides of a narrow shelf, so its shell alone cannot tell an inside point from an outside one.
 	var envelope := _section_envelope(pieces, abort) if bool(job.get("authored", false)) else null
+	# issue 2425: first every piece finds its boundary edges, then a loop is capped only when the cut made it: a cut edge
+	# borders two pieces, while a rim the source mesh already had open (a dieted plate's underside, a nozzle mouth) borders
+	# one. Only boundary edges are counted, so this costs next to nothing beside the seal itself.
 	lanes = 0 if pieces.size() < 2 or cut_serial else _reserve_cut_lanes(pieces.size(), share_lanes)
 	if lanes == 0:
 		for pc in pieces:
 			if abort != null and abort.cancelled(): return []
-			_seal_piece(pc, abort, envelope)
+			_seal_edges(pc, abort)
 	else:
-		_run_cut_group(func(i: int) -> void: _seal_piece(pieces[i], abort, envelope), pieces.size(), lanes, "death cut seals")
+		_run_cut_group(func(i: int) -> void: _seal_edges(pieces[i], abort), pieces.size(), lanes, "death cut edges")
+	if abort != null and abort.cancelled(): return []
+	# _run_cut_group handed the lanes back, so the loops reserve their own (Artoo on PR 2427)
+	lanes = 0 if pieces.size() < 2 or cut_serial else _reserve_cut_lanes(pieces.size(), share_lanes)
+	var sides := {}
+	for pc in pieces:
+		var seal: Dictionary = pc.get("_seal", {})
+		for key in seal.get("ends", {}).values():
+			sides[key] = int(sides.get(key, 0)) + 1
+	if lanes == 0:
+		for pc in pieces:
+			if abort != null and abort.cancelled(): return []
+			_seal_loops(pc, abort, envelope, sides)
+	else:
+		_run_cut_group(func(i: int) -> void: _seal_loops(pieces[i], abort, envelope, sides), pieces.size(), lanes, "death cut seals")
 	return pieces
 
 
@@ -2379,6 +2396,14 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 # Trace the actual welded boundary loops. Ear clipping uses boundary vertices only:
 # no centre vertex, radial bands or centre-point ribs can show through as spokes.
 static func _seal_piece(pc: Dictionary, abort: CutAbort = null, envelope: TriangleMesh = null) -> void:
+	_seal_edges(pc, abort)
+	_seal_loops(pc, abort, envelope)
+
+
+# The seal's first half: weld the piece and find its boundary edges. pc["_seal"] holds them for _seal_loops; its "ends"
+# give each boundary edge's end positions (on one grid, lower first, as an AABB) for the cut's count of pieces per edge.
+static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
+	pc.erase("_seal")
 	var all_edges := {}
 	var welds := {}
 	var skin_points := {}
@@ -2398,7 +2423,8 @@ static func _seal_piece(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 	if first: return
 	pc["section_scale"] = bounds.size.length()
 	var quantum := maxf(bounds.size.length() * 0.000001, 0.000001)
-	for sd in pc["surfs"]:
+	for si in (pc["surfs"] as Array).size():
+		var sd: Dictionary = pc["surfs"][si]
 		# The actual hull skin supplies the tear outlines. Authored insides keep their own thickness and paint.
 		if bool(pc.get("authored", false)) and bool(sd.get("interior", false)): continue
 		var pts: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
@@ -2423,8 +2449,34 @@ static func _seal_piece(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 				if ka < 0 or kb < 0 or ka == kb: continue
 				var key := Vector2i(mini(ka, kb), maxi(ka, kb))
 				if all_edges.has(key): all_edges.erase(key)
-				else: all_edges[key] = true
+				else: all_edges[key] = Vector3i(si, idx[t + j], idx[t + (j + 1) % 3])
 	pc["boundary_edges"] = all_edges.size()
+	# the ends on one grid for every piece (a millionth of the ship's length), so both sides of a tear name an edge alike
+	var grid := maxf(float(pc.get("L", 1.0)) * 0.000001, 0.000001)
+	var ends := {}
+	for key in all_edges:
+		var e: Vector3i = all_edges[key]
+		var spts: PackedVector3Array = (pc["surfs"][e.x] as Dictionary)["arrays"][Mesh.ARRAY_VERTEX]
+		var a := (spts[e.y] / grid).round()
+		var b := (spts[e.z] / grid).round()
+		ends[key] = AABB(a, b) if a < b else AABB(b, a)
+	pc["_seal"] = {"edges": all_edges, "ends": ends, "positions": positions, "skin_points": skin_points, "bounds": bounds, "quantum": quantum}
+
+
+# The seal's second half: walk the boundary loops and cap them. sides (from _cut) counts the pieces each boundary edge
+# borders; with it, a loop whose every edge borders only this piece is a rim the source already had, left open (issue
+# 2425). Without it (a piece sealed on its own) every loop is capped, as before.
+static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: TriangleMesh = null, sides = null) -> void:
+	var seal: Dictionary = pc.get("_seal", {})
+	pc.erase("_seal")
+	if seal.is_empty(): return
+	var all_edges: Dictionary = seal["edges"]
+	var ends: Dictionary = seal["ends"]
+	var positions: PackedVector3Array = seal["positions"]
+	var skin_points: Dictionary = seal["skin_points"]
+	var bounds: AABB = seal["bounds"]
+	var quantum: float = seal["quantum"]
+	var shared: Dictionary = sides if sides is Dictionary else {}
 	var adj := {}
 	var edge_count := 0
 	for key in all_edges:
@@ -2437,6 +2489,7 @@ static func _seal_piece(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "envelope": envelope}
 	pc["cap_loops"] = 0
 	pc["cap_fallbacks"] = 0
+	pc["rim_loops"] = 0
 	var walked := 0
 	for start in adj:
 		if abort != null and abort.cancelled(): return
@@ -2459,10 +2512,16 @@ static func _seal_piece(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 			if seen >= 0:
 				var outline := PackedVector3Array()
 				var skin_count := 0
+				var torn := shared.is_empty()
 				for j in range(seen, walk.size()):
 					outline.append(positions[walk[j]])
 					if skin_points.has(walk[j]): skin_count += 1
-				if outline.size() >= 3:
+					if not torn:
+						var nb: int = walk[j + 1] if j + 1 < walk.size() else next
+						torn = int(shared.get(ends[Vector2i(mini(walk[j], nb), maxi(walk[j], nb))], 0)) >= 2
+				if outline.size() >= 3 and not torn:
+					pc["rim_loops"] = int(pc["rim_loops"]) + 1
+				elif outline.size() >= 3:
 					var hull_opening := skin_points.is_empty() or skin_count * 4 >= outline.size() * 3
 					_cap_outline(cap, outline, bounds, quantum, pc, hull_opening, abort)
 				walk.resize(seen + 1)
