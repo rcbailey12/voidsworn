@@ -676,3 +676,51 @@ R467's review route); C, at most three main pieces, today's break line table.
   **Pick: the second.**
 - **C. More than three main pieces.** The plan now keeps today's table (at most three main pieces, 1 to 4 break lines by class).
   **Pick: keep it;** variety comes from which line opens, wounds, bites and faction style.
+
+## 13. The agent approach: one agent per detail, layer or material (R485 to R487, Nov 30 2026)
+
+Ryan, Nov 30 2026: layered effects (issue 2419) were "significantly better", and he asked for "dedicated agents for specific
+details in the big exterior and effects pass". This section changes how every wave above is staffed. The order of the waves,
+the picks in sections 8 and 12 and the damage design in section 11 do not change.
+
+**The pattern.** One lead thread per job. It starts one subagent per detail family, material layer or effect layer. Each
+subagent owns one part, works in the shared faction kit (never one hull; Ryan, Nov 19), and judges its part in its own close
+render until it reads well. The lead then runs one combined pass at cameras 170 and 26 and keeps the whole ship cohesive.
+The two-pass scale split (issue 2418: a kit-scale pass plus a close-up pass) is used only for hero ships and close-up work
+(R486).
+
+**Wave 1, the V2 paint stacks (materials).** Per faction, the stack is split into material agents:
+1. bare metal (metal and roughness split, R411 detail floor);
+2. coatings and paint (faction colours from faction_looks.json only);
+3. soot, wear and grime (scale cues 1 to 6, "not lego pieces");
+4. emissives and windows (running lights, window bands, engine glow);
+5. decals and stencils (where the faction has them).
+The pilot bake and the pilot sheet stay as they are. Result so far: Sunward V16_37, Directorate H10_23 and Eclipse D21_23 were
+taken (R487 and 14:22 UTC). Glasswright I15_11 was kept at today's look while the pearl shell ripple is smoothed (issue 2440).
+Corsair waits on the slit paint fix (2431, PR 2432). Chorus is next on the PC.
+
+**Waves 2 and 4, the repaint and the diet (exteriors).** Per faction kit, detail agents (issue 2437 is the Sunward pilot):
+1. guns and turrets (recoil parts and hard points, sections 11.2 and 11.3);
+2. engines and exhaust bells;
+3. windows and running lights;
+4. seams and panel lines (these also carry the break lines of section 11.2);
+5. the insides shown at breaks (R209: never a hollow shell);
+6. wreck pieces (Wave 5, issue 1362).
+Each agent changes its part of the kit, so every hull of the faction picks it up at its rebake. The Hullbreaker diet (1684)
+keeps its own budget agent beside the detail agents.
+
+**Section 11, one damage language.** The damage design is split the same way. Stage 7 data (break lines, wreck pieces,
+insides) comes from the detail agents above. Hits and deaths come from the effect layers in
+contrib/opus/plans/layered_effects_plan.md.
+
+**Costs, from the board's history.** The 2419 run used 6 layer agent runs plus one lead run for three effects. The 2418 split
+used several times the runs of one pass for little change at camera 170. Expect per faction: 5 material agent runs, 6 detail
+agent runs and one lead run per wave, plus 1 to 2 review rounds. PC rebakes are unchanged (about 33). The agents add cloud runs,
+not PC time.
+
+**What runs where (changes section 5).** Material and detail agents run in the cloud with cloud Blender and do close renders.
+PC rebakes, pilot sheets and frame-time checks stay on the Board's queue. Codex lanes take the code pieces (stage 7 export
+fields, Godot readers) as separate jobs.
+
+**Reviews.** Neon, Muse and Astra review this section and the layered effects plan before it is final (Ryan, Nov 30 2026 14:26
+UTC). Their notes are folded in here.
