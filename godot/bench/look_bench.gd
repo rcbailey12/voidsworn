@@ -165,6 +165,12 @@ func _run() -> void:
 	report["adapter"] = RenderingServer.get_video_adapter_name()
 	report["fixed_fps"] = Engine.get_physics_ticks_per_second()
 	report["fleet_lighting"] = LOOK.fleet_lighting_enabled()   # issue 1679: which lighting this run drew (VS_FLEET_LIGHTING)
+	# issue 2398: which ship look and wound look this run drew, so the pilot sheet (tools/recipe/pilot_sheet.py) can refuse a
+	# capture set taken with the V2 look off. The shared bench also runs on revisions without these switches: null there.
+	var look: Variant = LOOK
+	report["ship_look_v2"] = bool(look.ship_look_v2_enabled()) if look.has_method("ship_look_v2_enabled") else null
+	var wflag: Variant = load("res://fx/fx_wounds_flag.gd") if ResourceLoader.exists("res://fx/fx_wounds_flag.gd") else null
+	report["wounds_v2"] = bool(wflag.v2()) if wflag != null and wflag.has_method("v2") else null
 	report["moments_sha256"] = FileAccess.get_sha256(moments_path)
 	report["bench_sha256"] = FileAccess.get_sha256("res://bench/look_bench.gd")
 	headless = DisplayServer.get_name() == "headless"
