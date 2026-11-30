@@ -20,9 +20,9 @@ voidsworn_test\<job>\out_*; relay branch pc-out-<job>):
   Send c170 frames 50 to 70 to the 2419 session (session_01TX7Q22Nd71MBgU7FCD1bEE); merge 2444 if clean.
 - opus2419pair (1c2a4690, step 0b): DIAGNOSTIC timing only, layered effects off vs all (scene_gate base,deaths,res_2160
   x3, look clips). Not a switch-on sign-off: Astra (PR 2448) and Artoo 7282998657 found the death core and its lobes stay
-  bright when the parent flash is refused (fx_death.gd ~3970 never passes the refusal to layers/core.gd ~243). Before
-  switch-on: the 2419 session threads the refusal into all three core layers, adds a check that forces a full flash
-  budget, then one fresh paired run on that commit.
+  bright when the parent flash is refused. Fixed in PR 2451 (r5, c57af138, with a forced full-budget check); merge it
+  when green and reviewed. opus2419pair2 is the switch-on pair on c57af138 (same gate as above). On a pass, the switch-on
+  PR (plan step 3).
 - Codex lane B: 2336 run 10 finishing. Then HOLD (Ryan 15:39 UTC): no more Codex runs on 2357; an Opus thread finds the
   quit hang's cause first (the issue 2336 body has the run history and log paths).
 - Astra 2441 review delivered as PR 2448 (contrib only); Muse 2442 pending. Fold both into the plans.
