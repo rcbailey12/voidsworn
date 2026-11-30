@@ -1147,12 +1147,7 @@ void vertex() {
 			// Read at a low angle too. The noise breaks the front up instead of drawing a clean circle.
 			vec3 centre_view = (VIEW_MATRIX * (MODEL_MATRIX * vec4(c, 1.0))).xyz;
 			size = max(size, px_world(a4.w, -centre_view.z, PROJECTION_MATRIX) * mix(0.24, 1.0, g));
-			// Issue 2438: the card stood at the centre's depth, so the battle plane and the wreck's own parts cut its lower
-			// edge in a hard stepped line on the PC. Slide it toward the eye by three ring sizes, scaling the whole view
-			// vector so its place and size on screen do not change; only things well in front of the death still cover it.
-			float dc = max(-centre_view.z, 1e-3);
-			float k = max(1.0 - 3.0 * size / dc, 0.25);
-			POSITION = PROJECTION_MATRIX * vec4((centre_view + vec3(VERTEX.xy * size, 0.0)) * k, 1.0);
+			POSITION = PROJECTION_MATRIX * vec4(centre_view + vec3(VERTEX.xy * size, 0.0), 1.0);
 		} else {
 			vec3 p = c + (t1 * VERTEX.x + t2 * VERTEX.y) * size;
 			POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(p, 1.0)));
