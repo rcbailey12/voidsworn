@@ -188,6 +188,11 @@ static func pool(fx):
 	return fx.pools["lsp"]
 
 
+# issue 2419 r4: fx.warmup draws one faint point so the pool's pipeline is built under the loading cover.
+static func warm(fx, at: Vector3, T: float) -> void:
+	emit(fx, at, T, 0.5, Color(1.0, 0.6, 0.3), 0.02, Vector3.RIGHT, 0.05, 0.05, 0.5, 0.0, Vector3.UP, STREAK, 0.5)
+
+
 # One point. v and p are world space; width is world units (fx.unit already applied by the caller's numbers).
 static func emit(fx, p: Vector3, t: float, life: float, tint: Color, intensity: float, v: Vector3, shutter: float,
 		width: float, drag: float, curl: float, axis: Vector3, kind: int, seed: float) -> void:

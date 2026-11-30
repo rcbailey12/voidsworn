@@ -3982,8 +3982,8 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	# Capitals vent at the exposed faces instead of drawing any gas body around their core.
 	var core_smoke := not capital and not story and not melting(s)
 	if core_smoke: _smoke_clump(fx, s, p, (away_w + Vector3.UP * 0.5).normalized(), 260.0, 1.6, frame, 0.12, 3, 3)
-	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375)
-	if LY != null and not capital and not melting(s) and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375; r4: none under the strain story, issue 1077)
+	if LY != null and not capital and not story and not melting(s) and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
 	if fx.quality != "low":
 		if core_smoke:
 			# Issue 1558 item 2: the veil is spawned 0.45 s late (light first, then matter). Moving `born` ahead after the
