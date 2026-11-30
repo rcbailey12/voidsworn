@@ -103,6 +103,15 @@ func _midflight_calm_check() -> void:
 			_check_picture(node, (1.0 if is_body else 1.25) if calm else (3.8 if is_body else 5.2),
 				0.46 if is_body else (0.42 if calm else 0.12), mode + " lifted metal impact")
 		_check(lifted == (1 if LAYERS.on("core") else 2), "lifted metal flash and body both reached the material check")   # issue 2419: the core layer draws its own body
+		if LAYERS.on("core"):   # issue 2419: the core layer's metal body, checked at its own hit position (Artoo on PR 2428)
+			var core_bodies: Array = fx.get_children().filter(func(nd): return nd is MeshInstance3D and str(nd.get_meta("fx_picture_kind", "")) == "core" \
+				and nd.global_position.x >= 30.0)
+			_check(core_bodies.size() == 1, "%s core layer metal body reached the check (%d found)" % [mode, core_bodies.size()])
+			if core_bodies.size() == 1:
+				var cb := core_bodies[0] as MeshInstance3D
+				var cm := cb.material_override as ShaderMaterial
+				_check_picture(cb, 1.0 if calm else 3.8, 0.46, mode + " core layer metal body")
+				_check(float(cm.get_shader_parameter("soft_flash")) == (1.0 if calm else 0.0), mode + " core layer metal body follows Reduce Flashing")
 		var lamp: OmniLight3D = fx._lpool[0]
 		_check(lamp.visible and (lamp.light_energy < 3.2 if calm else lamp.light_energy > 5.0),
 			"in-flight %s event light at arrival: %.2f power" % [mode, lamp.light_energy])
