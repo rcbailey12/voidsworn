@@ -478,24 +478,29 @@ static func reap_retired() -> void:
 			tree.process_frame.disconnect(reap_retired)
 
 
-# Give cancelled jobs a bounded chance to finish before the rendering server goes.
+# Quit: every retired job must end here, before the engine tears down. Godot cannot abandon a WorkerThreadPool task: one
+# still queued or running after this keeps the process alive forever once the script languages are gone (issue 2336,
+# the CI death_kill_check hang, "21 jobs still running at the drain deadline"; fx/test/quit_retired_2336_check.gd).
+# Retired cuts, shield skins and wounds stop on their abort tokens, so this is normally short. Past the deadline it
+# only warns and keeps waiting, still servicing the renderer for a wound worker inside a mesh upload.
 static func drain_retired() -> void:
 	var n := retired_count()
 	if n == 0:
 		return
 	var t0 := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS
+	var warned := false
 	while true:
 		reap_retired()
-		if _retired.is_empty() or Time.get_ticks_msec() >= deadline:
+		if _retired.is_empty():
 			break
+		if not warned and Time.get_ticks_msec() >= deadline:
+			warned = true
+			push_warning("[fx] %d retired jobs still running at the drain deadline; waiting for them before quit" % retired_count())
 		# A wound worker may have already entered a mesh upload. Quit no longer draws frames to service it.
 		RenderingServer.force_sync()
 		OS.delay_usec(1000)
-	print("[fx] drained %d of %d retired jobs before quit in %.0f ms" % [
-		n - retired_count(), n, float(Time.get_ticks_usec() - t0) / 1000.0])
-	if not _retired.is_empty():
-		push_warning("[fx] %d jobs still running at the drain deadline" % retired_count())
+	print("[fx] drained %d retired jobs before quit in %.0f ms" % [n, float(Time.get_ticks_usec() - t0) / 1000.0])
 
 
 static func retired_count() -> int:
@@ -507,8 +512,6 @@ static func retired_count() -> int:
 
 static func _exit_retired() -> void:
 	drain_retired()
-	# The engine still owns unfinished callables and their inputs. Drop the reaper's extra GPU references
-	# while the rendering server is alive, even if a worker missed both drain attempts.
 	_retired.clear()
 
 

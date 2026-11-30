@@ -32,6 +32,7 @@ balance_sim_refit_test 1
 balance_sim_run_test 31
 battle_cut_load_check 15
 battle_deaths_2336_check 35
+quit_retired_2336_check 10
 battle_feedback_1481_check 20
 battle_log_cap_test 1
 battle_post_fx_check 4
