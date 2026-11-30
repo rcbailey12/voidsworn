@@ -16,6 +16,7 @@ const FLOOK_W := preload("res://fx/faction_look.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader per code for the session
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -716,6 +717,10 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.visible = true
 		awake[b] = fx.now
 		var mesh := b.get_node("mesh") as MeshInstance3D
+		var LYD = LAYERS.mod("debris")
+		if LYD != null:
+			LYD.dress_plate(fx, mesh, piece, _debris_rim(piece))
+			continue
 		# Headless uses the dummy server even though the configured method still says forward_plus.
 		if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy" and mesh.material_override != null:
 			mesh.set_instance_shader_parameter("spawn_t", fx.now)
@@ -4557,6 +4562,10 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	# the plates (physics bodies) never start inside a wreck piece's collider and kick it into a spin
 	var p: Vector3 = frame * (bc + out_l * float(bite["ry"]) * 1.2)
 	var big := tl.tier == "capital"
+	var LYD = LAYERS.mod("debris")
+	if LYD != null:
+		LYD.death_cloud(fx, load("res://fx/fx_death.gd"), s, p, frame.basis * out_l, inherited, big)
+		return
 	if fx.death_story:
 		_spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, STORY_DEBRIS_DAMP)
 		_spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, STORY_DEBRIS_DAMP)
