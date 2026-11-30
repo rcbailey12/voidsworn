@@ -13,6 +13,8 @@ Fix round 1 (Nov 30 20:45 UTC) folds in the Astra and Neon reviews, R494 (one ne
 ## 0. Now: the playtest exe (R484, R319)
 
 Ryan asked for the exe at 16:32 UTC Nov 30: it builds from main bb6eda9f. 2357 and 2444 follow in a later exe.
+R495 (Ryan, 21:20 UTC; FINDINGS 1d904d60): the next full playtest exe is built after roadmap phases 0 to 4 land; until then
+Ryan judges by pictures and pick sheets. A short bug smoke exe may follow phase 0 (the unblockers below).
 
 | Item | What | State |
 |---|---|---|
@@ -36,7 +38,7 @@ taken once at the new sizes. Weight table order: 2465 run 2 lands godot/fx/weapo
 | 2466 | Log errors and the first battle hitch | uses the layer shader warm-up of layered effects step 0b and parked 1542; no third warm-up |
 | 2458 / PR 2482 | Tests and PC jobs out of the player's user folder | part of the 2340 runner lane (same PC harness) |
 | 2459 / PR 2462 | RC6: one station or hulk per hole | keep; its new debris_scatter moves to the 1362 loose kit pieces when they land (see section 2) |
-| 2460 / PR 2467 | RC7: STRUT and DRESS fit checks, sweep of all 41 build sheets | widened and done at d813abe5; next rule: no dressing piece passes through another (E11's stern feathers) |
+| 2460 / PR 2467 | RC7: STRUT and DRESS fit checks, sweep of all 41 build sheets | widened and done at d813abe5, including the E11 stern feathers and the kit thruster roll (29 recipes to rebake); next: a penetration test with designed contacts allowed; E11 gets a close view after the rebake |
 
 ## 1. Effects: contrib/opus/plans/layered_effects_plan.md (track 1 of PROGRAM.md)
 
@@ -50,7 +52,10 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   texture, anything ... code-based"):** most hits, deaths, weapons and trails are shader-math sprites (fx_shaders.gd SPRITE,
   38 shipped kinds, one textured, plus the engine plume and idle motion), and the six layer shaders in fx/layers/ sample
   no textures. Switch-on rule (R492): steps 1 and 3 turn on nothing for the player until each layer samples its authored
-  atlas; until then the layers stay behind VS_LAYER_SPLIT for tests and look benches. Each of steps 4 (deaths), 5 (weapons)
+  atlas; until then the layers stay behind VS_LAYER_SPLIT for tests and look benches. Pilot atlases first (Sunward death,
+  Glasswright death, one heavy hit); step 1 runs after PR 2481 on the switch-on candidate with off and `all` timing, flash
+  counter and look checks. Hit severity reaches every layer from the real hit result, never a constant (PR 2461's shield
+  layer hard-codes 1.0); the 2461 hold lifts after one weapon is shown on a shield at two severities. Each of steps 4 (deaths), 5 (weapons)
   and 6 (craft, stations) gains a requirement: every layer it ships draws from a baked sim flipbook or a Blender piece per
   faction (as the death and weapon gas atlases already do), checked by fx_kind_registry_check.gd. Chorus go first as B7
   (2 or 3 flesh options for Ryan), then a Chorus `death` palette in fx/faction_looks.json beside the existing `wound`, and
@@ -69,9 +74,9 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
 - **Wave 0** (fallbacks, tools): 2392 (Chorus fallback colour), 2425 (diet death-cut caps), 2302 (optional BC7 bake).
   Added (RC7, playtest b1-7, b2-12): DRESS in tools/blender/build_sheets/clash.py (PR 2467 round 2: every piece joins the
   hull's touch graph), run by build.py on every sheet, swept over all 41 build sheets, before any Wave 1 or 2 rebake so every
-  rebake is checked. Still to add in the same check: no dressing piece passes through another. The Eclipse back panels Ryan
-  saw are the Tomb-ark D22_23 (E11) stern feathers (three rows of twelve), not the E12 struts; E11 passes DRESS, so this
-  rule is what catches it.
+  rebake is checked. Still to add in the same check: a penetration test (no piece passes through another; designed contacts
+  allowed). The Eclipse back panels Ryan saw are the Tomb-ark D22_23 (E11) stern feathers, and the diagonal pieces are kit
+  thrusters rolled 45 degrees; PR 2467 repairs both, verified in a close view after the rebake.
 - **Wave 1, paint stacks:** 2408 (Eclipse, Directorate: taken), 2409 (Glasswrights, Hullbreakers). Sub-jobs: 2440
   (Glasswright shell smoothing, belongs to 2409's Glasswright stack; 2409 does not edit it at the same time) and 2431 /
   PR 2432 (Corsair slits, belongs to 2409's Hullbreaker stack). Chorus pilot B is next on the PC.
@@ -82,7 +87,7 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   radiator by S8, S9, S9O, S10 and S11.
   They are Sunward detail agents 1 (guns) and 7 (fittings) after Ryan sees PR 2446; never a one-hull fix. Sunward metal
   (b1-5) is the old paint still on every Sunward hull but V16_37; it closes with the Sunward Wave 1 and 4 rebakes.
-  Playtest C5 (Eclipse stern) is an E11 sheet fix found by the DRESS sweep, rebaked with the Eclipse wave.
+  Playtest C5 (Eclipse stern) is repaired in PR 2467; a close view after its rebake confirms it.
 - **New hulls on the V2 stacks:** 2483 (Sunward Bastion V17_37 and Hearth V18_51: concepts, then builds on the fixed
   Sunward kit, R328), 1412 / PR 1725 (Picket H7, Cordon H8; Vanguard paint from 2094 is its successor),
   1291 (Chorus rebuild), 1423 (Eclipse battleship, blocked), 1943 (strike craft and torpedo bodies, blocked), 1988

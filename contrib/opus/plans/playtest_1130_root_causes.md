@@ -147,8 +147,9 @@ Reach: every graveyard and station map, single-hex hulks from kills and the rock
 (`tools/blender/wreck_kit.py`, flat grey trusses), loose kit shards and the campaign map's scrap pieces, Wave 5 debris
 (1362), cohesive damage section 11.5 (debris from the same pieces as deaths).
 Fix place, in two parts:
-- Now: loose wreckage. Debris hexes (the world_living.gd rock count), the kill-hulk rocks, hole scatter and map scraps draw
-  from one set of loose kit wreckage pieces cut from the faction kits (1362's loose scatter), with rocks only where the
+- Now: loose wreckage. The seeded debris hexes stay as they are in the rules (play does not change); their rendered pieces
+  (the world_living.gd rock count), the kill-hulk rocks, hole scatter and map scraps draw from one set of loose kit wreckage
+  pieces cut from the faction kits (1362's loose scatter), with rocks only where the
   terrain is rock. Several hulks per faction come from the R328 rebuilds.
 - Later: joint-matched death debris (pieces that break where a hull's joints are) stays with exteriors detail agent 6,
   after agents 4 and 5, on their shared joint map (`ship_exteriors_plan.md:712` to `:715`). It replaces the loose set on
@@ -170,8 +171,10 @@ Cause (checked):
   and a sweep of all 41 build sheets, STRUT 0 and DRESS 0 on every one (`/mnt/project-files/board/2460/sweep_r2.md`).
 - b2-12 is the Archive-ship, the Eclipse Tomb-ark D22_23 (sheet `deathless_E11.py`), not the Long Noon E12. Its stern
   carries three rows of twelve swept feather blades (`deathless_E11.py:193` to `:223`; `range(12)` at `:198`, the comment
-  still says eight), all K.mass dressing. DRESS tests contact with the hull, not blade on blade overlap, so E11 passing the
-  sweep does not clear it. Lead: those blades are the "diagonal pieces" and the merged back.
+  still says eight), all K.mass dressing. PR 2467 round 2 measured 64 blade-on-blade crossings and about 110 hull plates
+  poking through the blades (the merged back), and found the "diagonal pieces" are kit thrusters rolled 45 degrees on slanted
+  faces (`kit.py` roll from `n.orthogonal()`, every faction). It repairs both: blades shingle with hull-plate keep-outs (0
+  plates through blades after), thrusters align along the ship; 29 recipes go on one rebake list.
 - Sunward tubes and radiator are shared kit parts: `tools/blender/kits/voidsworn/parts.py:385` torpedo_tube (and `:427`
   cowl, `:472` pair), used today only by S11 Harrow; `:814` radiator used by S8, S9, S9O, S10, S11. One kit fix reaches every
   Sunward hull that uses them at its rebake, and the Bastion and Hearth rebuilds (2483) take the fixed parts.
@@ -180,12 +183,13 @@ Cause (checked):
 Reach: every faction's sheets (all 44 recipes in `tools/recipe/ships/`, 41 build sheets), the station kit, the backlog
 hulls (1412 Picket and Cordon, 1291 Chorus, 1423 Eclipse battleship, 1943 craft and torpedo bodies), Bastion V17_37 and
 Hearth V18_51 (new builds in 2483).
-Fix place: the fit check, once: DRESS (PR 2467 round 2) run by `build.py` on every sheet, plus one more rule in the same
-check that no two dressing pieces pass through each other (blade on blade, plate on plate), which E11 needs. The Sunward
+Fix place: the fit check, once: DRESS (PR 2467 round 2) run by `build.py` on every sheet. Its remaining job is a
+penetration test: no piece passes through another, with designed contacts (resting blades, housed parts) allowed. The E11
+and thruster repairs are verified in a close view after the rebake, not re-fixed. The Sunward
 tube, cowl and radiator fixes go in the Sunward kit (detail agents 1 and 7 of ship_exteriors_plan section 13, after Ryan
 sees PR 2446). Paint mixing is closed by Wave 1 and 4 rebakes.
-Owner: PR 2467 (STRUT, DRESS and the sweep done; the dressing-on-dressing rule is its next round or a follow-up); C4 and C5
-join exteriors Waves 2 and 4.
+Owner: PR 2467 (STRUT, DRESS, the sweep, the E11 stern and the thruster roll done; the penetration test is its next round
+or a follow-up); C4 joins exteriors Wave 2; C5 is a close-view check of E11 after the rebake.
 
 ### RC8. Effects are drawn by shader math, not authored assets (the Chorus are the worst case)
 Notes: b2-5 (damage not fleshy), b2-9 (hits and deaths are green balls); Ryan 19:49 UTC: "it's not just the color ... it's
@@ -257,7 +261,9 @@ follow in the layered effects order (step 4 deaths for all six factions, Sunward
 step 6 craft, engines and stations).
 Switch-on rule (R492, settled in this round): no layer goes live for the player while it is still shader math. Steps 1 and 3
 (the paired run and the switch-on) wait until each layer they turn on samples its authored atlas; until then the layers stay
-behind VS_LAYER_SPLIT for tests and look benches only. PR 2461 (2436, weapons wave 1) is held on the same rule; it is
+behind VS_LAYER_SPLIT for tests and look benches only. The pilot atlases get their own slot before step 1: Sunward death,
+Glasswright death and one heavy hit. Step 1 then runs after PR 2481 on the switch-on candidate, with off and `all` timing,
+the flash counter and look checks, before step 3 turns anything on. PR 2461 (2436, weapons wave 1) is held on the same rule; it is
 reworked to authored atlases (fb1865cd) and waits on the PC bake pictures, then takes its sizes from the one weight table.
 Owner: B7 (Chorus first), then layered effects steps 4 to 6 with an authored-asset requirement added to each step.
 
@@ -324,7 +330,7 @@ Cause (checked in code and data, lead on runtime):
   (`audio/sfx.gd:967`). None reads the rules table.
 - Hit severity is half there: only a glance tier exists (`fx_weapons.gd` armor_glance, read at `scenes/battle/battle.gd:3863`,
   `:4182`, `:4282`; Ryan's 2338 picks: big hits and kills never glance, glances lighter). Solid, heavy and kill hits share
-  one scale.
+  one scale, and new code repeats the gap: PR 2461's shield layer hard-codes severity 1.0 (`layers/shield.gd:91`).
 - Engines: the cue plays only for a main-drive move (`battle.gd:3087` to `:3093`), sits on the "impacts" bus with gain 0.26
   (cues.json "engine"). Its max of 2 is per cue (`audio/sfx.gd:643` to `:648`); the real thief is the global voice limit,
   `max_voices` 34 (`:649`), which steals the quietest voice, and a 0.26 engine is always the quietest. Its `g`, `gap` and
@@ -341,7 +347,10 @@ heavy, kill) from the hit result, on one shared curve. The weight sets sound (lo
 and effects (size, layer count, flash, debris) together; per-faction sound and look stay as the variant, and four takes
 per cue (8.4) stay. Home: a new `godot/fx/weapon_weight.gd` beside faction_look.gd, generated from tables.json so a rules
 change moves it, plus a check that every weapon in tables.json has a weight and that sound and effect read the same one.
-`WEIGHT_BY_ID`, the four ladders and sfx.gd's hit_heavy choice are retired into it, not kept beside it. The first proof is
+`WEIGHT_BY_ID`, the four ladders and sfx.gd's hit_heavy choice are retired into it, not kept beside it. Severity comes from
+the real hit result (damage dealt, shield or hull, glance, kill) and is passed through both audio and effects, never a
+constant. The PR 2461 hold lifts only after one weapon is shown hitting a shield at two severities, looking and sounding
+different. The first proof is
 the pair Ryan named: Corona arc against Lance array, side by side, louder, lower, longer and bigger on the arc, the lance
 still clear.
 The library check of 2465 measures each cue against its weight on the curve, not against one flat target. Build on what
@@ -464,7 +473,7 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
 | b2-9 | Chorus deaths and hits green balls | RC8 (BIO_GLOB 15, a shader disc) | B7, effects steps 4 to 6 |
 | b2-10 | big ships crowd | RC5 | 2471 / PR 2481 |
 | b2-11 | ghost is a blob | RC9 | 2464 / PR 2473 |
-| b2-12 | Eclipse back paneling, diagonal pieces | RC7 (E11 stern feathers, dressing on dressing untested) | PR 2467 next rule, exteriors |
+| b2-12 | Eclipse back paneling, diagonal pieces | RC7 (E11 stern feathers through hull plates; kit thruster roll) | PR 2467 (repaired), close view after rebake |
 | b2-13 | Sunward torpedo tubes comical | RC7 (shared kit tube, S11 only today) | exteriors Wave 2 (2437), 2483 |
 
 ## 3. Order
@@ -481,20 +490,21 @@ layered effects steps 4 to 6). The old weight lists in fx_weapons.gd and sfx.gd 
 6. **Terrain pieces:** RC6, 1362's loose scatter pulled forward before Wave 5 so wreck fields, hole scatter and kill hulks
    share one set; joint-matched death pieces stay agent 6; the one neutral station (2486) after Ryan sees PR 2446.
 7. **Ship build checks:** PR 2467 (STRUT, DRESS, sweep) before the exteriors waves rebake anything, so every rebake is
-   checked; the dressing-on-dressing rule next; C4 (Sunward kit tube, cowl, radiator) and C5 (E11 stern) join Wave 2 and 4
-   detail agents; Bastion and Hearth (2483) build on the fixed kit.
+   checked; the penetration test (designed contacts allowed) next; C4 (Sunward kit tube, cowl, radiator) joins Wave 2
+   detail agents and C5 is a close view of the repaired E11 stern after the rebake; Bastion and Hearth (2483) build on the fixed kit.
 8. **Authored effects (RC8):** Chorus first through B7 options, then every faction's code-made effects move to baked sims
    and Blender pieces inside layered effects steps 4 to 6, sized from the weight table, with a check that fails a code-only
    shipped effect. No layer switches on for the player before its atlas exists (PR 2461 held on this).
 
 ## 4. Where the current plan or an open PR is a local patch or wrong
 
-- Plan doc C5 says Eclipse back panels join the A4 strut fix. The Archive-ship is D22_23 (E11), which has no struts. PR
-  2467's DRESS checks contact with the hull, so E11 passes it; the blade-on-blade overlap needs one more rule.
+- Plan doc C5 says Eclipse back panels join the A4 strut fix. The Archive-ship is D22_23 (E11), which has no struts; PR
+  2467 round 2 repaired its stern feathers and the kit thruster roll directly. What is left is a close-view check after the
+  rebake and a penetration test in the fit check.
 - PR 2462 adds a third debris scatter (`debris_scatter` in blocker_visuals.gd) beside world debris (rocks in
   world_living.gd) and the wreck kit. Its "one piece plus scatter" is the same look Ryan called out in b2-8. Keep its
-  one-piece fix; the scatter must move to the loose kit pieces when they land, and the map generation (`rules.gd:939` to
-  `:957`) should stop ringing hulks with debris that is drawn as rocks.
+  one-piece fix; the scatter must move to the loose kit pieces when they land. The seeded debris hexes (`rules.gd:939` to
+  `:957`) stay as rules terrain; only what they draw changes, under 1362.
 - PR 2489 (2465) levels every take to one measured target. R493 asks for a curve: heavy weapons louder, lower and longer,
   light ones quieter but clear. It needs a round 2 on the weight table before review, and it keeps the single engine take.
 - PR 2461 (2436) shipped weapon layers that were shader math. Held under R492; reworked to authored atlases at fb1865cd,
