@@ -455,15 +455,16 @@ func _seeded_break() -> void:
 		effects.step(1.0 / 60.0)
 		if ship.dead and effects.now >= float(ship.get_meta("death_split", 0.0)) + 8.0:
 			break
-	# The three a423b96c transforms eight seconds after the split. Two
-	# pieces remain joined, so the first two have the same orientation.
-	var joined := Basis(Vector3(0.99003375, -0.08583165, -0.11165286), Vector3(0.10351773, 0.98106039, 0.16372176),
-		Vector3(0.09548561, -0.17364816, 0.98016804))
-	var lone := Basis(Vector3(0.67895162, -0.08583165, -0.72914654), Vector3(0.18515109, 0.98106039, 0.05691950),
-		Vector3(0.71045226, -0.17364818, 0.68198484))
-	var expected := [Transform3D(joined, Vector3(-6.63994646, -0.27722442, 1.64672756)),
-		Transform3D(joined, Vector3(-1.18041897, -0.34759614, 1.26977074)),
-		Transform3D(lone, Vector3(7.51163912, -0.32749844, -4.45262337))]
+	# The three transforms eight seconds after the split, re-pinned on main with PR 2382 (its per-kill lean changes the
+	# barge's start pose; this PR leaves the layout unchanged on both bases). Two pieces remain joined, so the first two
+	# have the same orientation.
+	var joined := Basis(Vector3(0.99507713, 0.010692885, -0.09852741), Vector3(-0.024946285, 0.9891769, -0.14459239),
+		Vector3(0.0959148, 0.14633855, 0.98457366))
+	var lone := Basis(Vector3(0.69132465, 0.01069289, -0.7224659), Vector3(-0.11304963, 0.9891769, -0.09353624),
+		Vector3(0.713645, 0.14633857, 0.6850497))
+	var expected := [Transform3D(joined, Vector3(-6.61310768, -0.88523638, 1.71846414)),
+		Transform3D(joined, Vector3(-1.18181288, -0.37321806, 1.27987373)),
+		Transform3D(lone, Vector3(7.50201273, 0.23276547, -4.48240709))]
 	var seen := {}
 	for wreck in effects.dstate.get("wrecks", []):
 		for piece: Node3D in wreck["nodes"]:
