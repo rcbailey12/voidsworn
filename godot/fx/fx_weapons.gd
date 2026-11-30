@@ -585,7 +585,10 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			tf = T0 + charge + beat * 0.45
 			var dur = float(fx.timing.get("lance", 0.7)) if lk != "pulsar" else 0.45
 			var wd = (2.4 if lk != "doom" else 1.6) * ka * (1.15 if w >= 3 else 1.0)
-			if lk == "doom":
+			var LYM = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
+			if lk == "doom" and LYM != null:
+				LYM.doom_charge(fx, from, dir, mn, tf, charge, col, ka)
+			elif lk == "doom":
 				# A visible charging corona stays rooted on the actual emitter.
 				fx.spr(from, tf - charge, charge, col.lerp(Color.WHITE, 0.2), 9.0, 0.6 * ka, 5.0 * ka, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 30.0)
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
@@ -595,7 +598,10 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				_beam_charge(fx, from, dir, tf, charge, col, ka, lk)
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
-			_burst(fx, from, dir, tf, 4.5 * ka, "flash", 0.28, col, 3.6, 22.0)
+			if LYM != null:
+				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk)
+			else:
+				_burst(fx, from, dir, tf, 4.5 * ka, "flash", 0.28, col, 3.6, 22.0)
 			fx.rib(from, dir, dist, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.85, rk)
 			_beam_ends(fx, from, to, tf, dur, col, beam_end_col, ka, lk == "doom")
 			fx.light(from + dir * 1.5 + mn * ka, tf, dur, 6.0, col, 1)
@@ -660,18 +666,25 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var heavy = w >= 3
 			var wind = 0.75 if heavy else 0.25
 			tf = T0 + wind + beat * 0.18
+			var LYM = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
+			if LYM != null:
+				LYM.gauss(fx, from, dir, tf, wind, col, ka, size, heavy, mn)
 			# capacitor coils light breech to muzzle in steps
-			for s in 4:
-				fx.spr(from - dir * (1.6 - s * 0.5) * ka, tf - wind + s * wind / 4.0, wind - s * wind / 4.0, col, 2.2, 0.5 * ka, 0.9 * ka, 22)
-			fx.light(from, tf - wind, wind, 2.0, col, 2)
-			# A hard muzzle flash and displaced-gas ring precede one long tracer.
-			fx.spr(from, tf, 0.07, Color(0.85, 0.95, 1.0), 12.0, 1.2 * ka, 2.2 * ka, 0, Vector3.ZERO, 0.0, 0.0, 0.0, MUZ_PX[3] * size)
-			fx.ring(from + dir * 0.5 * ka, dir, tf, 0.4, Color(0.8, 0.95, 1.0), 1.8, 0.5 * ka, 4.0 * ka, 3, 0.0, 0.0, 44.0 if heavy else 34.0)
-			fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
+			else:
+				for s in 4:
+					fx.spr(from - dir * (1.6 - s * 0.5) * ka, tf - wind + s * wind / 4.0, wind - s * wind / 4.0, col, 2.2, 0.5 * ka, 0.9 * ka, 22)
+				fx.light(from, tf - wind, wind, 2.0, col, 2)
+				# A hard muzzle flash and displaced-gas ring precede one long tracer.
+				fx.spr(from, tf, 0.07, Color(0.85, 0.95, 1.0), 12.0, 1.2 * ka, 2.2 * ka, 0, Vector3.ZERO, 0.0, 0.0, 0.0, MUZ_PX[3] * size)
+				fx.ring(from + dir * 0.5 * ka, dir, tf, 0.4, Color(0.8, 0.95, 1.0), 1.8, 0.5 * ka, 4.0 * ka, 3, 0.0, 0.0, 44.0 if heavy else 34.0)
+				fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
 			var ft: float = dist / (650.0 * fx.unit) + hull_delay
 			ti = tf + ft
 			_gauss_wake(fx, from, to, tf, col, ka, ft, ti if contact else 0.0)
-			fx.light(from + mn * 1.2 * ka, tf, 0.18, 7.8, Color(0.85, 0.95, 1.0), 0)
+			if LYM != null:
+				LYM.gauss_light(fx, from, mn, tf, col, ka)
+			else:
+				fx.light(from + mn * 1.2 * ka, tf, 0.18, 7.8, Color(0.85, 0.95, 1.0), 0)
 			fx.shake(tf, 0.08, from)
 		"guns", "bombs", "sporeb":
 			tf = T0 + beat * 0.15
@@ -704,6 +717,10 @@ static func _fan_round(from: Vector3, to: Vector3, velocity: Vector3, spread: Ve
 # Shared pre-fire beat. Focus just in front of the authored muzzle so the rings
 # never charge from inside the barrel. The bright focus still goes through fx.spr's flash budget.
 static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String) -> void:
+	var LY = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
+	if LY != null:
+		LY.beam_charge(fx, from, dir, fire, charge, col, k, look)
+		return
 	if charge <= 0.0:
 		return
 	var focus := from + dir * 0.22 * k
@@ -1019,6 +1036,10 @@ static func _muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float
 
 
 static func _muzzle_blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, px := 24.0, w := 2, src = null) -> void:
+	var LY = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
+	if LY != null:
+		LY.blast(fx, p, dir, t, col, k, px, w, src)
+		return
 	# Run 5: a compact hot core at the muzzle plus the baked muzzle jet (a forward cone that cools and thins). The shell
 	# tracer carries the bright streak, so the flash only lights the barrel mouth and stays inside the gun mount.
 	var core := 4.0 if _old_look(fx) else 1.8
@@ -1074,6 +1095,8 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	# the hatch: cold grey gas and a faint flash at the mount (not the engine colour: nothing burns yet)
 	if old:
 		_vent(fx, from + mn * 0.6 * k, mn, tf, 3.2 * k, 0.35, eng, 0.8, mn * 4.0 * k, 0.7, 1.0, 2, src)
+	elif LAYERS.mod("muzzle") != null:   # issue 2436: the muzzle layer (off by default)
+		LAYERS.mod("muzzle").hatch(fx, lk, from, mn, ed, tl, k, faction, src)
 	else:
 		_vent(fx, from + mn * 0.3 * k, mn, tl, 2.0 * k, 0.5, Color(0.55, 0.56, 0.58), 0.5, ed * 2.0 * k, 0.45, 1.0, 1, src)
 		_burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, Color(0.85, 0.9, 1.0), 1.4, 6.0)
@@ -1161,6 +1184,10 @@ static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	var d: Vector3 = p["ed"]
 	var k: float = p["k"]
 	var nozzle: Vector3 = (p["a"] as Vector3) - d * 1.2 * k * fx.unit * (0.55 if String(p["lk"]) == "rockets" else 1.0)
+	var LY = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
+	if LY != null:
+		LY.ignite(fx, p, fac_engine)
+		return
 	_burst(fx, nozzle, -d, float(p["t0"]), 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
 	_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.4 * k, "cool", 0.45, Color(0.4, 0.4, 0.42), 0.5, 0.0, -d * 3.0 * k, 0.35)
 
