@@ -39,6 +39,8 @@ const stubs = [
   "    'rev-parse HEAD') echo \"$GITHUB_SHA\" ;;",
   '    "merge-tree --write-tree HEAD $FIXTURE_MAIN") echo "$FIXTURE_TREE" ;;',
   '    "diff --name-only --no-renames -z $FIXTURE_MAIN $FIXTURE_TREE") cat "$FIXTURE_PATHS" ;;',
+  '    "diff --name-only --no-renames $FIXTURE_MAIN...HEAD")',
+  '      if [ -n "$FIXTURE_BRANCH_PATHS" ]; then cat "$FIXTURE_BRANCH_PATHS"; else return 29; fi ;;',
   '    "merge -q --no-edit $FIXTURE_MAIN")',
   '      if [ ! -e "$RETRY_FILE" ]; then touch "$RETRY_FILE"; return 1; fi ;;',
   '    fetch\\ *|config\\ *|merge\\ --abort|diff\\ --name-only\\ --diff-filter=U|update-ref\\ *) return 0 ;;',
@@ -126,6 +128,26 @@ try {
   assert.equal(read(output), 'main_sha=' + head + '\npr_head_sha=\nrules=true\nskip_rows=\ngodot=true\n');
   assert.equal(read(trace), '');
   console.log('Patched changes: exact head after 3 polls, stale head rejected after 12, API failure propagated, main runs all checks');
+
+  // Issue 2383 (Artoo on PR 2396): the skip plan reads the branch-side diff and the merged-tree paths together.
+  fs.writeFileSync(at('prs.json'), JSON.stringify([pr]));
+  const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+  const plans = [
+    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests'],
+    ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools],
+    ['main moved an edited path out of rules', 'godot/rules/old.gd', 'godot/fx/new.gd', 'rules=true\nskip_rows=' + tools],
+    ['a tables PR', 'godot/rules/data/tables.json', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools],
+    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=naming_lint_game'],
+    ['a workflow PR', '.github/workflows/checks.yml', '.github/workflows/checks.yml', 'rules=true\nskip_rows='],
+  ];
+  for (const [label, branchPath, mergedPath, plan] of plans) {
+    fs.writeFileSync(at('branch.txt'), branchPath + '\n');
+    fs.writeFileSync(at('paths.z'), mergedPath + '\0');
+    r = run(classify, { EVENT: 'push', FIXTURE_BRANCH_PATHS: at('branch.txt') });
+    assert.equal(r.status, 0, label + '\n' + r.log);
+    assert.equal(read(output), 'main_sha=' + pin + '\npr_head_sha=' + head + '\n' + plan + '\ngodot=true\n', label);
+  }
+  console.log('Patched changes: ' + plans.length + ' skip plans from branch and merged paths, including main moving an edited path into rules');
 
   fs.writeFileSync(workflow, checks.replace(/\n/g, '\r\n'));
   r = exec(process.execPath, [at('repo/tools/ci/docs_only.js'), '--self-test'], { cwd: at('repo') });

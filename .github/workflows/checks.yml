@@ -135,7 +135,10 @@ jobs:
           if [ -z "$(git rev-list -1 "$base"..HEAD)" ]; then
             say "Nothing ahead of the comparison base: the Godot jobs are skipped."; output rules=false; output skip_rows=; godot false; exit 0
           fi
-          if git diff --name-only --no-renames "$base"...HEAD > "$RUNNER_TEMP/changed.txt"; then
+          # Issue 2383 (Artoo on PR 2396): decide from the branch-side diff and the pinned merged-tree paths together, so an
+          # edit that a clean merge carries onto a path main moved (into godot/rules, say) still runs that path's checks.
+          if git diff --name-only --no-renames "$base"...HEAD > "$RUNNER_TEMP/branch-changes.txt"; then
+            { cat "$RUNNER_TEMP/branch-changes.txt"; tr '\0' '\n' < "$RUNNER_TEMP/merged-changes.z"; } | sed '/^$/d' | sort -u > "$RUNNER_TEMP/changed.txt"
             node tools/ci/docs_only.js "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/verdict.txt"
             cat "$RUNNER_TEMP/verdict.txt"
           else
