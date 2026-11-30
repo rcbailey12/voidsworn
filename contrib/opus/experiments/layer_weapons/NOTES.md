@@ -22,6 +22,11 @@ Honest read: the gains are real but smaller than the 2419 death layers. The impa
 straight needle sparks Ryan dislikes are gone. At camera 170 the shield filaments are about 1 pixel wide, so the shield
 read there still comes from the ripple and flash (today's sizes).
 
+Camera 170 (the battle camera, `sheets/LW_<weapon>_wide_c170__before_after.jpg`): the difference is small. The hits are
+the same size as today; what shows is the wound glow staying on the plate after a torpedo or macro hit, and the macro
+muzzle reading as a short flame. Most of the gain is for players who zoom in. Pushing the hits harder at 170 (R208) is
+a tuning job for the switch-on, after Ryan has seen these.
+
 Lead's notes after the merge:
 - The impact layer replaces today's debris and sparks recipe, so hit_fragments_check and shared_spark_check now check the
   layer's own pools when it is on (today's path is still checked byte for byte when it is off). Two small layer fixes came
