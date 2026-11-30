@@ -544,7 +544,9 @@ DECALS = [
          h=.016, alpha=.80, min_facing=.80, min_room=.6),
     # Ship exteriors Wave 1 step 2 (issue 2410), scale cue 3 (Ryan's pick, plan section 8 item 1): small stencils and the hull
     # number tell the eye how big the ship is. Frost white, stencil-cut (bridged strokes) and worn like the marks above, all
-    # inside the 6 percent frost cap (FROST_CAP; frost_share() measures it on every bake). Sizes in ship lengths: on a cruiser
+    # inside the 6 percent frost cap (FROST_CAP). frost_share() measures it; the shared bake does not call it yet (Artoo on PR
+    # 2417), so a proof runs it by hand (contrib/opus/tools/issue2410/receipts.py) until the shared stack takes a faction check
+    # hook (tools/blender/kits/shared is outside this job). Sizes in ship lengths: on a cruiser
     # 14.5 long the hull number is about 0.4 tall and a stencil line about 0.07, tiny beside a 0.9 plate.
     dict(name='hull number', cell=4, face='side', x=(.16, .20, .13, .24, .28), z=(.40, .80), w=.034, h=.016, alpha=.88,
          min_facing=.85, min_room=.7),
