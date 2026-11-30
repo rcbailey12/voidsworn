@@ -17,7 +17,7 @@ one bug-only smoke exe after phase 0 merges. Damage foundation 2503 is phase 1 i
 queued); 2502 c4af5f9b (sol r2 = 2504 queued); 2508 waits to merge 2502 then regenerate saved results once (20 top-tier
 battles change, Board OK). 2467 then 2446 (2477 Astra r2 running). 2489 run 3 (salvo, engine bus) then merge; may land
 before 2357. **2357 FAILED its 5080 bench** (3 to 4x slower, Jolt quit hang): cause diagnosed (in-pool joins bypass the
-low-priority lane cap; LODs on speculative cuts); issue 2336 run 11 running on lane A. Then solo overnight bench (PC bat
+low-priority lane cap; LODs on speculative cuts); issue 2336 run 11 running on lane A. Also open: the 2507 sol review (PR 2357 comment 7294541460) asks for changes. The quit test passes on the old code without the workers draining, so it needs a check that fails on old code and passes only once workers drain. A green bench does not close that. Then solo overnight bench (PC bat
 OPUS2357_BENCH5080, PIN_NEW = run 11 head), then 2494 rebased, then 2461 (videos already on relay). 2452 merged (BC7 off by
 default); its 5080 pair bat OPUS2302_BC7PAIR at claude/project-thread-9ddccw 95cdc627 runs after the bench.
 
