@@ -17,6 +17,7 @@ const job = path.join(__dirname, 'jobs/g2_export.bat');
 const log = path.join(root, 'shots/g2_export_log.txt');
 const files = ['Voidsworn.exe', 'Voidsworn.console.exe', 'Voidsworn.pck'];
 const safeName = 'Play_Voidsworn_Safe.bat';
+const playName = 'Play_Voidsworn.bat';   // the normal full-graphics launcher ships beside the safe one (Nov 30 playtest)
 const put = (p, value) => {
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, value);
@@ -97,6 +98,10 @@ for (const failure of ['export', 'package', 'smoke', ...reportFailures, 'promoti
   const safe = path.join(build, 'export', safeName);
   assert.equal(fs.existsSync(safe), !failure, `${failure}: safe launcher ships only with the promoted export`);
   if (!failure) assert.deepEqual(fs.readFileSync(safe), fs.readFileSync(path.join(__dirname, safeName)));
+  const playBat = path.join(build, 'export', playName);
+  assert.equal(fs.existsSync(playBat), !failure, `${failure}: the normal launcher ships only with the promoted export`);
+  if (!failure) assert.deepEqual(fs.readFileSync(playBat), fs.readFileSync(path.join(__dirname, playName)));
+  if (!failure) assert.ok(!fs.readFileSync(playBat, 'utf8').includes('gl_compatibility'), 'the normal launcher never forces the low graphics renderer');
   assert.equal(text.includes('fixture package check'), failure !== 'export');
   assert.equal(text.includes('fixture smoke check'), !['export', 'package'].includes(failure), text);
   assert.equal(/^OK:/m.test(text), !failure);
