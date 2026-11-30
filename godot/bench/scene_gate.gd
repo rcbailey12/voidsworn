@@ -60,6 +60,7 @@ const BL := preload("res://world/board_look.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const SV := preload("res://render/ship_view.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const LSPLIT := preload("res://fx/fx_layers.gd")
 
 const RES := Vector2i(1920, 1080)
 const MODES := ["base", "shadows_off", "msaa_2x", "msaa_off", "fx_off", "post_off", "hud_off", "world_off", "ships_off",
@@ -192,7 +193,8 @@ func _run() -> void:
 		"measured_frames": int(args.get("frames", 720)), "sessions": sessions, "volley_every_s": VOLLEY_EVERY,
 		"fleet": FLEET, "enemies": ENEMIES, "map": str(args.get("map", "storm")), "shape": "open", "look": "cine",
 		"camera": str(args.get("camera", "engagement")),
-		"probe_sha256": FileAccess.get_sha256("res://bench/scene_gate.gd"), "modes": {}, "order": []}
+		"probe_sha256": FileAccess.get_sha256("res://bench/scene_gate.gd"), "modes": {}, "order": [],
+		"layer_split": LSPLIT.LAYERS.filter(func(l): return LSPLIT.on(l))}
 	for s in sessions:
 		# alternate the order each session (round 5's paired method), so slow drift (heat, background work) spreads evenly
 		var order: Array = modes.duplicate()
@@ -400,6 +402,9 @@ func _flash_run() -> void:
 			capital = str(u["id"])
 			break
 	var rows: Array = []
+	# Issue 2419 step 1 (layered_effects_plan.md): with the core layer on, every core body or lobe drawn in this fight,
+	# for RULEBOOK 6.4: flame and hot core gone by 0.70 s (lifetime), full heat over by 0.25 s (heat_hold).
+	var core_w := {"seen": {}, "max_life": 0.0, "max_heat_hold": 0.0, "max_age_drawn": 0.0, "soft": 0}
 	var death_t := -1.0
 	var nsteps := int(args.get("frames", 240))
 	var shot_steps := [2, 10, 30, 60, 90, 120, 180, 230]
@@ -416,6 +421,7 @@ func _flash_run() -> void:
 			if capital != "" and fx.ships.has(capital) and not fx.ships[capital].dead:
 				fx.death(capital, "big")
 		fx.step(1.0 / 60.0)
+		_core_watch(fx, core_w)
 		await _post()
 		var img := get_viewport().get_texture().get_image()
 		var lum := _luma(img)
@@ -465,12 +471,38 @@ func _flash_run() -> void:
 		"effect_flashes_max_per_second": eff_max, "max_frame_luminance_delta": snappedf(max_delta, 0.00001),
 		"max_mean_luminance": snappedf(max_luma, 0.00001), "death_start_t": snappedf(death_t, 0.001),
 		"death_flashes_after_start": deaths_at, "hud_float_font_px": float_px, "damage_counts": fx.damage_counts(),
-		"shots": shot_steps, "build_ms": build_ms}
+		"shots": shot_steps, "build_ms": build_ms,
+		"layer_split": LSPLIT.LAYERS.filter(func(l): return LSPLIT.on(l)),
+		"core_layer": {"pictures": core_w["seen"].size(), "soft": core_w["soft"], "max_lifetime_s": snappedf(core_w["max_life"], 0.001),
+			"max_heat_hold_s": snappedf(core_w["max_heat_hold"], 0.001), "max_age_drawn_s": snappedf(core_w["max_age_drawn"], 0.001),
+			"pass": bool(core_w["max_life"] <= 0.70 and core_w["max_heat_hold"] <= 0.25)}}
 	var ff := FileAccess.open(out.path_join("flash.json"), FileAccess.WRITE)
 	ff.store_string(JSON.stringify(rep, "  ") + "\n")
 	ff.close()
 	print("[flash] mean_max_per_s %d block_max_per_s %d counted %d refused %d PASS %s float_px %d" % [stats["mean_max"], stats["block_max"], int(fx.flash_log.size()), int(fx._refused.size()), str(rep["pass"]), float_px])
+	print("[flash] layers %s effect_flashes_max_per_s %d core %s" % [str(rep["layer_split"]), eff_max, JSON.stringify(rep["core_layer"])])
 	print("[scene_gate] FLASH DONE")
+
+
+# One step of the core watch: each visible core picture, once per birth (pooled pictures are reused).
+func _core_watch(fx, w: Dictionary) -> void:
+	for n in fx.get_children():
+		if not (n is MeshInstance3D) or not (n as MeshInstance3D).visible or str(n.get_meta("fx_picture_kind", "")) != "core":
+			continue
+		var m := (n as MeshInstance3D).material_override as ShaderMaterial
+		if m == null:
+			continue
+		var born := float(m.get_shader_parameter("born"))
+		var life := float(m.get_shader_parameter("lifetime"))
+		var key := "%d@%.4f" % [n.get_instance_id(), born]
+		if not w["seen"].has(key):
+			w["seen"][key] = true
+			w["max_life"] = maxf(float(w["max_life"]), life)
+			w["max_heat_hold"] = maxf(float(w["max_heat_hold"]), float(m.get_shader_parameter("heat_hold")))
+			if float(m.get_shader_parameter("soft_flash")) > 0.5:
+				w["soft"] = int(w["soft"]) + 1
+		# for the log only: how long a core picture stays in the tree after its birth (the shader fades it by `lifetime`)
+		w["max_age_drawn"] = maxf(float(w["max_age_drawn"]), fx.now - born)
 
 
 func _worst_salvo(fx, t: float) -> void:
