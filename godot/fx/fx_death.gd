@@ -14,6 +14,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FLOOK_W := preload("res://fx/faction_look.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader per code for the session
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
 
@@ -1913,7 +1914,8 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 		si += 1
 	if pc.has("cap"):
 		var mat := ShaderMaterial.new()
-		mat.shader = HULL.shared_shader(SLAG, "death piece slag")
+		var LYS = FX_LAYERS.mod("scorch")   # issue 2419 scorch layer (off: unchanged)
+		mat.shader = HULL.shared_shader(SLAG if LYS == null else LYS.slag(SLAG), "death piece slag")
 		var kind := int(pc.get("cap_kind", CAP_METAL))
 		mat.set_shader_parameter("cap_kind", kind)
 		mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
