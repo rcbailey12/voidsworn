@@ -121,12 +121,12 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
   fs.mkdirSync(path.join(mergeFixture, 'tools/ci'), { recursive: true });
   fs.mkdirSync(path.join(mergeFixture, '.github/workflows'), { recursive: true });
   fs.writeFileSync(path.join(mergeFixture, '.github/workflows/checks.yml'), wf);
-  for (const name of ['docs_only.js', 'pr_checks.js']) {
+  for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) {
     fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
   }
   const repo = 'fixture/game', branch = 'codex/issue-2179';
   const prFile = path.join(tmp, 'pulls-fixture.json');
-  function classify(commit, ref, status, prHeadSha, godot, detail) {
+  function classify(commit, ref, status, prHeadSha, godot, detail, plan = 'rules=true\nskip_rows=') {
     fixtureGit(0, 'checkout', '-q', '--detach', '-f', commit);
     const outputFile = path.join(tmp, 'changes-output.txt');
     fs.writeFileSync(outputFile, '');
@@ -144,14 +144,16 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
     assert.equal(r.status, status, r.stdout + r.stderr);
     assert.match(r.stdout, detail);
     const output = ['main_sha=' + conflictRight];
-    if (status === 0) output.push('pr_head_sha=' + prHeadSha, 'godot=' + godot);
+    if (status === 0) output.push('pr_head_sha=' + prHeadSha, plan, 'godot=' + godot);
     assert.equal(fs.readFileSync(outputFile, 'utf8').trim(), output.join('\n'));
   }
   const branchRef = 'refs/heads/' + branch;
   classify(conflictRight, 'refs/heads/main', 0, '', 'true', /Running on main/);
-  classify(base, branchRef, 0, base, 'false', /Nothing ahead/);
-  classify(docs, branchRef, 0, docs, 'false', /Docs-only change/);
-  classify(left, branchRef, 0, left, 'true', /Code changed/);
+  // Issue 2383: the plan lines come from tools/ci/select_checks.js on the merge-base diff.
+  const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+  classify(base, branchRef, 0, base, 'false', /Nothing ahead/, 'rules=false\nskip_rows=');
+  classify(docs, branchRef, 0, docs, 'false', /Docs-only change/, 'rules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game');
+  classify(left, branchRef, 0, left, 'true', /rules jobs skipped[^]*Code changed/, 'rules=false\nskip_rows=' + tools + ',r1_tests');
   classify(conflictLeft, branchRef, 1, '', '', /CONFLICT.*ordinary\.txt/);
 }
 // No recorded times at all (a fresh check, or the file gone): still every check exactly once.
