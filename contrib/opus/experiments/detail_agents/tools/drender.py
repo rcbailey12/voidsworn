@@ -79,6 +79,8 @@ def look(az, el, dist, target, vfov=None, mm=50.0, roll=0.0):
 
 
 def shot(cam, name, res=(1280, 680), inside=False, outside=True, keep=None):
+    if 'only' in opts and name not in opts['only'].split(','):
+        return None   # only=<view,...>: render just those views (guns agent round 2)
     sc.camera = cam
     sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100
     for o in INSIDE:
@@ -93,6 +95,8 @@ def shot(cam, name, res=(1280, 680), inside=False, outside=True, keep=None):
 
 def caption(raw, name, view, extra=''):
     from PIL import Image, ImageDraw
+    if raw is None:
+        return None
     im = Image.open(raw).convert('RGB')
     W = im.width
     bar = Image.new('RGB', (W, 40), (14, 15, 18)); d = ImageDraw.Draw(bar)
@@ -136,6 +140,26 @@ def guns():
     if s:
         lo, hi = bbox(s); tip = Vector((hi.x, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2))
         out.append(caption(shot(look(30, 18, L * 0.16, tip - Vector((L * 0.04, 0, 0))), 'lance_close'), 'lance_close', 'guns: the spinal lance at the bow'))
+    # guns agent round 2 (issue 2437): the torpedo tubes (kind bow_launcher), close from the port bow above, and the same tubes
+    # cropped out of the battle camera at 26 (the game's 45 degree field, 34 degree pitch, port beam, 1920x1080)
+    tp = objs_of({'bow_launcher'})
+    if tp:
+        out.append(caption(shot(frame(tp, 35, 30, pad=1.7), 'torpedo_close'), 'torpedo_close', 'guns: the torpedo tubes, port bow quarter from above'))
+        from PIL import Image
+        from bpy_extras.object_utils import world_to_camera_view
+        lo, hi = bbox(OUTSIDE); c = (lo + hi) / 2
+        cam = look(90, 34, 26, c, vfov=45.0)
+        raw = shot(cam, 'torpedo_cam26', res=(1920, 1080))
+        if raw is None:
+            return out
+        im = Image.open(raw).convert('RGB'); os.remove(raw)
+        tl, th = bbox(tp)
+        pts = [world_to_camera_view(sc, cam, Vector((x, y, z))) for x in (tl.x, th.x) for y in (tl.y, th.y) for z in (tl.z, th.z)]
+        cx = sum(p.x for p in pts) / 8 * 1920; cy = (1 - sum(p.y for p in pts) / 8) * 1080
+        w = max(320, (max(p.x for p in pts) - min(p.x for p in pts)) * 1920 * 3.0); h = w * 680 / 1280
+        box = (int(cx - w / 2), int(cy - h / 2), int(cx + w / 2), int(cy + h / 2))
+        raw2 = os.path.join(OUT, '_raw_tcam26.png'); im.crop(box).resize((1280, 680), Image.LANCZOS).save(raw2)
+        out.append(caption(raw2, 'torpedo_cam26', 'guns: the torpedo tubes in the game camera at 26 (crop of 1920x1080, enlarged)'))
     return out
 
 

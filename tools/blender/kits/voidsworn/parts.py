@@ -440,7 +440,10 @@ WEAPONS['torp'] = dict(
     design=('A forged tube house set into each cheek of the spearhead like a gun port, never a loose cylinder (issue 1414, R369): '
             'an armoured sponson with a riveted square surround, a heavy round collar with a rolled lip standing out of its '
             'face, a deep dark bore with two loading rings, and the next torpedo\'s armoured nose seated deep inside with an '
-            'ember fuse band. Fixed forward: the destroyer turns to aim the salvo. The pair is the one salvo slot.'))
+            'ember fuse band. Fixed forward: the destroyer turns to aim the salvo. The pair is the one salvo slot. On the deck '
+            '(the Harrow) the pair shares one low armoured tube casemate set into the deck armour (issue 2437 round 2, never two '
+            'flared cowls): a steep riveted glacis the two mouths open through, each in a heavy riveted boss, a brow strap on the '
+            'ridge, one long back slope into the deck with a forged band and a spine strap.'))
 
 
 def torpedo_tube(r, depth, s=1.0, cowl=False):
@@ -486,53 +489,113 @@ def torpedo_tube(r, depth, s=1.0, cowl=False):
 
 
 def _torpedo_cowl(p, R, depth, s):
-    """the Cinder tube in a raised deck cowl (issue 1414, Ryan Nov 20: "the tube cowls need work, it's just a block"): a round
-    teardrop fairing that sweeps back and down into the deck, a broad flanged mouth ring with a ring of rivets, the forged
-    collar and the dark bore with the next torpedo's nose inside. Local +X the aim, the mouth at x 0, +Z up."""
-    Rh = R * 1.55
+    """a single Cinder tube on a deck (issue 2437 round 2): the same low armoured tube casemate as the Harrow's pair, built round
+    one mouth. The old round teardrop cowl read as a megaphone in the game (Ryan's playtest, Nov 30), so it is retired."""
+    return _torpedo_casemate(R, depth, 0.0, s)
+
+
+def _torpedo_casemate(R, depth, gap, s):
+    """the twin Cinder tubes on the deck as ONE armoured tube casemate (issue 2437 round 2; Ryan's playtest, Nov 30: "Sunward
+    torpedo tubes comical": the two round cowls flared out to the mouths and read as megaphones bolted on the deck). One low
+    forged housing set into the deck armour carries both tubes: a steep glacis face the two mouths open through, a flat roof
+    with a riveted brow strap, then a long back slope running down into the deck, its sides tumbling in; two forged bands and a
+    spine strap across it, rivets in rows. Each mouth: a heavy round riveted boss let into the glacis, a forged collar with a
+    chamfered lip standing out of it, a dark bore with two loading rings and the next torpedo's armoured nose seated inside with
+    an ember fuse band. Local +X the aim (the mouths at x 0, the bores' centres on z 0), +Y left, +Z up; the pair `gap` apart.
+    The mouths' positions, reach and bore radius are those of the old cowls (the lanes and the checks read them)."""
+    p = Part('bow_launcher')
     n = 24
-    rings = []
-    for f in (0.0, 0.12, 0.3, 0.5, 0.68, 0.84, 0.95, 1.0):
-        x = -0.012 * s - depth * f
-        rad = Rh * (1.0 - 0.5 * max(0.0, (f - 0.25) / 0.75) ** 1.4)
-        zc = -Rh * 0.9 * max(0.0, (f - 0.2) / 0.8) ** 1.6
-        rings.append((x, [(rad * math.cos(2 * math.pi * i / n + math.pi / n), zc + rad * 0.92 * math.sin(2 * math.pi * i / n + math.pi / n)) for i in range(n)]))
-    p.add('housing', 'mount', 'siron', _xsec(rings, cap1=False))
-    tail = rings[-1]
-    c = (tail[0], 0.0, sum(z for _, z in tail[1]) / n)
-    V, F = [], []
-    V.extend((tail[0], y, z) for (y, z) in tail[1]); V.append(c)
-    for i in range(n):
-        F.append((n, (i + 1) % n, i))
-    p.add('housingback', 'mount', 'siron2', (V, F))
-    # the mouth: a broad flanged ring proud of the fairing's face, a ring of rivets on it
-    p.add('surround', 'mount', 'siron2', revolve([(-0.04 * s, Rh * 1.06), (0.018 * s, Rh * 1.06), (0.018 * s, R * 0.9), (-0.04 * s, R * 0.9)], n,
-                                                  closed=True, phase=math.pi / n))
-    rm = (Rh * 1.06 + R * 0.9) / 2
-    p.add('surroundstud', 'mount', 'sworn', _join([_stud((0.018 * s, rm * math.cos(2 * math.pi * i / 16), rm * math.sin(2 * math.pi * i / 16)), (1, 0, 0), 0.06 * R)
-                                                   for i in range(16)]))
+    W = gap / 2 + R * 1.4      # the housing's half-width at its foot
+    zb = -R * 2.6              # its foot, down in the deck armour
+
+    def sec(zt, k=1.0):
+        # a low section: steep cheeks falling from the roof edge to a short wall into the deck (never a box standing up)
+        w = W * k
+        wt = w - R * 0.6
+        zc = max(zt - R * 1.0, zb + R * 0.2)
+        return [(w, zb), (w, zc), (wt, zt), (-wt, zt), (-w, zc), (-w, zb)]
+    # the housing: a wedge. The low front lip under the mouths, the steep glacis up to the ridge over the bores, then one long
+    # back slope running down into the deck, narrowing aft
+    st = [(0.0, -R * 1.05, 1.0), (-R * 0.95, R * 1.2, 1.0), (-depth * 0.45, R * 0.45, 0.94), (-depth, -R * 1.0, 0.82)]
+    p.add('housing', 'mount', 'siron', prism([(x, sec(zt, k)) for (x, zt, k) in st]))
+
+    def at(x):
+        for (xa, za, ka), (xb, zb_, kb) in zip(st, st[1:]):
+            if xb <= x <= xa:
+                t = (xa - x) / (xa - xb)
+                return za + (zb_ - za) * t, ka + (kb - ka) * t
+        return st[-1][1], st[-1][2]
+    studs = []
+    # one forged band round the back slope, proud of its roof and cheeks, rivets along its top
+    x = -depth * 0.62
+    hw_ = R * 0.14
+    e = R * 0.05
+    (z1, k1), (z2, k2) = at(x + hw_), at(x - hw_)
+    p.add('band0', 'mount', 'siron2', prism([(x + hw_, [(y * (1 + e / W), z + e) for (y, z) in sec(z1, k1)]),
+                                             (x - hw_, [(y * (1 + e / W), z + e) for (y, z) in sec(z2, k2)])]))
+    zt, k = at(x)
+    for q in (-0.6, -0.2, 0.2, 0.6):
+        studs.append(_stud((x, q * (W * k - R * 0.6), zt + e - R * 0.005), (0, 0, 1), R * 0.055))
+    # the brow strap along the ridge over the bores, riveted
+    xr_, zr = st[1][0], st[1][1]
+    wt = W - R * 0.6
+    p.add('browstrap', 'mount', 'sworn', moved(block(-wt * 0.98, wt * 0.98, R * 0.14, R * 0.06, R * 0.03),
+                                               Matrix.Translation((xr_, 0, zr + R * 0.02)) @ Matrix.Rotation(math.pi / 2, 4, 'Z')))
+    for q in range(7):
+        studs.append(_stud((xr_, (q - 3) / 3 * wt * 0.85, zr + R * 0.08 - R * 0.005), (0, 0, 1), R * 0.045))
+    # the spine strap down the back slope, riveted
+    sp = []
+    for (xa, za, ka), (xb, zb_, kb) in zip(st[:-1], st[1:]):   # the first span is the rib up the glacis between the two mouths
+        sp.append(prism([(xa, [(R * 0.16, za - R * 0.02), (R * 0.16, za + R * 0.06), (-R * 0.16, za + R * 0.06), (-R * 0.16, za - R * 0.02)]),
+                         (xb, [(R * 0.16, zb_ - R * 0.02), (R * 0.16, zb_ + R * 0.06), (-R * 0.16, zb_ + R * 0.06), (-R * 0.16, zb_ - R * 0.02)])]))
+    p.add('spinestrap', 'mount', 'siron2', _join(sp))
+    for f in (0.3, 0.7):
+        x = xr_ * f
+        studs.append(_stud((x, 0.0, at(x)[0] + R * 0.06 - R * 0.005), (0, 0, 1), R * 0.045))
+    for f in (0.12, 0.32, 0.78, 0.92):
+        x = xr_ + (-depth - xr_) * f
+        zt, k = at(x)
+        studs.append(_stud((x, 0.0, zt + R * 0.06 - R * 0.005), (0, 0, 1), R * 0.045))
+    p.add('studs', 'mount', 'sworn', _join(studs))
+    # each mouth
     reach = R * 0.4
-    p.add('collar', 'body', 'siron2', revolve([(0.0, R * 1.18), (reach * 0.7, R * 1.18), (reach, R * 1.06), (reach, R * 0.95), (reach * 0.6, R * 0.86),
-                                               (0.0, R * 0.86)], 20, closed=True, phase=math.pi / 20))
-    p.add('collarband', 'body', 'sworn', ring_band(reach * 0.35, R * 1.18, reach * 0.25, R * 0.05, 20))
-    p.add('collarstud', 'body', 'sworn', _x_studs(reach * 0.55, R * 1.14, 10, 0.045 * R, phase=math.pi / 10))
-    bd = depth * 0.45
-    p.add('collarsleeve', 'mount', 'siron2', revolve([(0.0, R * 0.95), (0.0, R * 0.86), (-bd, R * 0.86), (-bd, R * 0.95)], 20, closed=True, phase=math.pi / 20))
-    for i, f in enumerate((0.3, 0.65)):
-        p.add('loadring%d' % i, 'mount', 'sworn', revolve([(-bd * f - R * 0.08, R * 0.86), (-bd * f - R * 0.08, R * 0.74), (-bd * f + R * 0.08, R * 0.74),
-                                                         (-bd * f + R * 0.08, R * 0.86)], 20, closed=True))
-    p.add('bore', 'mount', 'dark', revolve([(-bd, R * 0.86), (-bd, 0.001)], 20))
-    nx = -R * 0.36 - 0.02   # the next torpedo's nose just inside the mouth: it reads in the bore, and the muzzle point sits on it (check_export)
-    p.add('noseshell', 'mount', 'siron', revolve([(nx - R * 0.9, R * 0.66), (nx - R * 0.2, R * 0.66), (nx + R * 0.15, R * 0.48), (nx + R * 0.32, R * 0.2),
-                                                 (nx + R * 0.36, 0.001)], 16, cap0=True))
-    p.add('fuse', 'mount', 'embar', ring_band(nx - R * 0.35, R * 0.66, R * 0.12, R * 0.02, 16))
-    p.fit = dict(exits=[dict(pos=P((reach, 0, 0)), axis=D((1, 0, 0)), radius=R * 0.86)], reach=reach, radius=Rh * 1.06)
+    xf = -R * 0.25    # the boss's face
+    sides = ((1, 'p'), (-1, 's')) if gap > 0 else ((0, 'c'),)
+    for sg, tag in sides:
+        M = Matrix.Translation((0, sg * gap / 2, 0))
+        # the boss: a heavy round riveted ring let into the glacis round the mouth
+        p.add('surround_' + tag, 'mount', 'siron2', moved(revolve([(-R * 1.6, R * 1.38), (xf - R * 0.07, R * 1.38), (xf, R * 1.31), (xf, R * 1.18),
+                                                                   (-R * 1.6, R * 1.18)], n, closed=True, phase=math.pi / n), M))
+        rm = R * 1.25
+        p.add('surroundstud_' + tag, 'mount', 'sworn', moved(_join([_stud((xf - 0.002 * s, rm * math.cos(a), rm * math.sin(a)), (1, 0, 0), R * 0.055)
+                                                                    for a in [2 * math.pi * (i + 0.5) / 12 for i in range(12)]]), M))
+        # the collar: a forged ring standing out of the boss, a chamfered lip, a band with rivets
+        p.add('collar_' + tag, 'body', 'siron2', moved(revolve([(xf - R * 0.1, R * 1.16), (reach - R * 0.14, R * 1.16), (reach, R * 1.04), (reach, R * 0.95),
+                                                                (reach - R * 0.08, R * 0.86), (xf - R * 0.1, R * 0.86)], n, closed=True, phase=math.pi / n), M))
+        p.add('collarband_' + tag, 'body', 'sworn', moved(_cband(xf + R * 0.2, R * 1.16, R * 0.16, R * 0.06, n, math.pi / n), M))
+        p.add('collarstud_' + tag, 'body', 'sworn', moved(_x_studs(reach * 0.62, R * 1.16 * math.cos(math.pi / n) - R * 0.005, 8, 0.045 * R), M))
+        # the bore: a sleeve back into the housing, two loading rings, the dark back
+        bd = depth * 0.45
+        p.add('collarsleeve_' + tag, 'mount', 'siron2', moved(revolve([(xf - R * 0.1, R * 0.95), (xf - R * 0.1, R * 0.86), (-bd, R * 0.86), (-bd, R * 0.95)], 20,
+                                                                      closed=True, phase=math.pi / 20), M))
+        for i, f in enumerate((0.3, 0.65)):
+            p.add('loadring%d_%s' % (i, tag), 'mount', 'sworn', moved(revolve([(-bd * f - R * 0.08, R * 0.86), (-bd * f - R * 0.08, R * 0.74), (-bd * f + R * 0.08, R * 0.74),
+                                                                             (-bd * f + R * 0.08, R * 0.86)], 20, closed=True), M))
+        p.add('bore_' + tag, 'mount', 'dark', moved(revolve([(-bd, R * 0.86), (-bd, 0.001)], 20), M))
+        # the next torpedo's armoured nose seated in the bore (where the old cowl had it: the muzzle point sits on it)
+        nx = -R * 0.36 - 0.02
+        p.add('noseshell_' + tag, 'mount', 'siron', moved(revolve([(nx - R * 0.9, R * 0.66), (nx - R * 0.2, R * 0.66), (nx + R * 0.15, R * 0.48), (nx + R * 0.32, R * 0.2),
+                                                                  (nx + R * 0.36, 0.001)], 16, cap0=True), M))
+        p.add('fuse_' + tag, 'mount', 'embar', moved(ring_band(nx - R * 0.35, R * 0.66, R * 0.12, R * 0.02, 16), M))
+    p.fit = dict(exits=[dict(pos=P((reach, sg * gap / 2, 0)), axis=D((1, 0, 0)), radius=R * 0.86) for sg, _ in sides], reach=reach, radius=W + R * 0.1)
     return p
 
 
 def torpedo_pair(r, depth, gap, s=1.0, cowl=False):
     """twin Cinder tubes as ONE launcher (the Harrow's salvo slot, issue 1414): two tube houses `gap` apart across the bow, the
     spearhead between them; one salvo fires out of either bore in turn, so the one mount fires every volley (weapon_match SPLIT)"""
+    if cowl:
+        return _torpedo_casemate(r, depth, gap, s)
     one = torpedo_tube(r, depth, s, cowl=cowl)
     p = Part('bow_launcher')
     for sg, tag in ((1, 'p'), (-1, 's')):

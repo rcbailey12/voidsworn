@@ -114,3 +114,64 @@ out of round ports; the lance muzzle ring reads at the bow. The change does not 
 - Check the lance straps against the seams agent's bow plating. They follow the lance's own diamond collar, but a change to the
   bow panels near the point could cover them or clash with them.
 - No game export, no PC jobs.
+
+## Round 2: torpedo tubes
+
+Ryan's playtest of the Harrow destroyer (voidsworn_S11, V15_37): "Sunward torpedo tubes comical". The two round deck cowls swelled
+out to the mouths and read as megaphones bolted onto the deck. Base: 37e8e158.
+
+**What changed** (in `tools/blender/kits/voidsworn/parts.py` only; the S11 sheet's arguments, TUBE_R and s are unchanged):
+- New `_torpedo_casemate(R, depth, gap, s)`: both tubes share one low armoured casemate set into the deck armour.
+  - The housing is a wedge sunk into the deck (role mount):
+    - a short lip under the mouths;
+    - a steep glacis up to a ridge just over the bores (1.2 R above the bore centres);
+    - then one long back slope running down into the deck, narrowing aft;
+    - its sides fall away in steep cheeks to a short wall in the deck, so it never stands up as a box.
+  - On the housing:
+    - a riveted brow strap along the ridge;
+    - a riveted spine rib up the glacis between the mouths and down the back slope;
+    - one forged band round the back slope.
+  - Each mouth:
+    - a heavy round boss let into the glacis, with 12 rivets on its face;
+    - a forged collar with a chamfered lip and a chamfered band, rivets seated on it;
+    - the bore sleeve with two loading rings and a dark back;
+    - the next torpedo's armoured nose seated in the bore with its ember fuse band.
+- `torpedo_pair(cowl=True)` now returns that casemate. `cowl=False` (the bow-cheek sponsons) is unchanged.
+- `_torpedo_cowl` (the single-tube deck version, which no sheet uses today) now builds the same casemate round one mouth. The
+  Bastion and Hearth rebuilds never get the old megaphone cowl.
+- WEAPONS['torp'] text: a sentence added for the deck casemate.
+
+**What stayed the same:**
+- The mouths' positions: the muzzles are still (2.68, plus or minus 0.36, 0.47), identical to the before build.
+- The reach (0.4 R), the bore radius (0.86 R) and the nose position (the muzzle point sits on it).
+- The forward aim, and one launcher (torp F).
+
+**Triangles (S11 bow_launcher):** 3800 before, 3398 after (minus 10.6 percent). S11 outside total: 55202 before, 54458 after.
+
+**Rounds:**
+- 4 S11 builds.
+- 3 render rounds at samples 12:
+  - r1: a tall box with full bands, with a brow strap poking past the housing;
+  - r2: the low wedge with cheeks;
+  - r3: the glacis rib and a wider frame.
+- Then a last boss trim (radius 1.46 R to 1.38 R, so the bosses sit lower against the ridge), and the finals at samples 16 for
+  before and after.
+
+**Views:**
+- drender.py guns() gains `torpedo_close` (the launcher from the port bow, 35 degrees, from 30 degrees above, frame pad 1.7) and
+  `torpedo_cam26` (the battle camera at 26: the game's 45 degree field and 34 degree pitch, port beam, 1920x1080, cropped round
+  the launcher and enlarged).
+- drender.py also gains an `only=<view,...>` option, so one view can be rendered alone.
+- Pictures:
+  - voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg (after);
+  - the same names with _pair (before at 37e8e158, then after).
+
+**Fit check (all seven Sunward sheets after round 2):** S10, S11, S8, S9, S9O, SF3 and SB4 all have CLASH, MOUNT, STRUT, DRESS,
+CROSS, ARC, SENSOR, SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
+
+**Still weak, and for the combined pass:**
+- At the close view the two bosses still read as round cans standing slightly proud of the ridge. That is the "deep riveted
+  mouth" read, but a lower TUBE_Z on the sheet would let the housing drop further. I left it, because the mouth position was to
+  stay.
+- The S11 sheet's feature text still says "deck cowls" (in torpedo_tubes and its change note). The sheet is not this agent's
+  file, so it needs a wording fix to say "deck casemate".
