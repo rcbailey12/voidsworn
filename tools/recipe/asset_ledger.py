@@ -178,7 +178,7 @@ def ledger_row(code, kind, uses, t, pc, pins, fates):
     folder = folder[folder.find('assets/ships/'):] if 'assets/ships/' in folder else f'assets/ships/{base}/'
     row = dict(code=code, kind=kind, used_as=uses, in_manifest=bool(s), source_pin=UNKNOWN,
                glb_repo=repo_glb[:8] or 'not in manifest',
-               glb_pc=UNKNOWN, cache={k: UNKNOWN for k, _ in CACHE}, maps=[], lossy=[], bytes_repo=0, bytes_pc=None,
+               glb_pc=UNKNOWN, cache={k: UNKNOWN for k, _ in CACHE}, maps=[], lossy=[], unchecked=[], bytes_repo=0, bytes_pc=None,
                fate=fates.get(code, ''))
     row['bytes_repo'] = sum(int(v.get('bytes') or 0) for v in files.values())
     if repo_glb[:8] in pins: row['source_pin'] = pins[repo_glb[:8]]
@@ -196,6 +196,7 @@ def ledger_row(code, kind, uses, t, pc, pins, fates):
         res = str((((pc.get('gen_manifest') or {}).get('hi') or {}).get(base) or {}).get('res', ''))
         rp = res.replace('res://', '')
         row['cache'] = dict(ships=(f[rp]['sha256'][:8] if rp in f else 'missing') if rp else 'not in gen manifest', damage='n/a', wreck='n/a')
+        row['unchecked'].append('hi glb maps not read')      # Artoo on PR 2406: an unread row never prints "none"
         return row
     for k, pat in CACHE:
         p = pat.format(c=base)
@@ -203,14 +204,22 @@ def ledger_row(code, kind, uses, t, pc, pins, fates):
     gp = folder + glb_name
     if gp in f:
         row['glb_pc'] = f[gp]['sha256'][:8]
-        if repo_glb and f[gp]['sha256'] != repo_glb: row['glb_pc'] += ' (differs from repo)'
-        if row['source_pin'] == UNKNOWN and f[gp]['sha256'][:8] in pins: row['source_pin'] = pins[f[gp]['sha256'][:8]]
+        if repo_glb and f[gp]['sha256'] != repo_glb:
+            # Artoo on PR 2406: the PC glb is another build, so the repo build's pin does not describe it
+            row['glb_pc'] += ' (differs from repo)'
+            row['source_pin'] = pins.get(f[gp]['sha256'][:8], UNKNOWN + ' (PC glb is not the repo build)')
+        elif row['source_pin'] == UNKNOWN and f[gp]['sha256'][:8] in pins: row['source_pin'] = pins[f[gp]['sha256'][:8]]
     else:
         row['glb_pc'] = 'missing'
+        row['unchecked'].append('glb missing on the PC')
     here = sorted(p for p in f if p.startswith(folder) and '/' not in p[len(folder):])
     row['bytes_pc'] = sum(f[p]['bytes'] for p in here) if here else 0
     roles = {}
     g = (f.get(gp) or {}).get('gltf')
+    if g and 'error' in g:
+        row['unchecked'].append('glb materials unreadable: ' + str(g['error'])); g = None
+    elif gp in f and not g:
+        row['unchecked'].append('glb materials not listed, judged by file name')
     if g:
         for i, rs in LM.image_roles(g).items():
             im = g.get('images', [])[i]
@@ -219,6 +228,8 @@ def ledger_row(code, kind, uses, t, pc, pins, fates):
     for p in here:
         if not p.lower().endswith(MAP_EXT): continue
         name = os.path.basename(p)
+        if not f[p].get('head'):
+            row['unchecked'].append(f'{name} unreadable on the PC')
         fmt, ok = LM.sniff(head_bytes(f[p].get('head', '')))
         rs = roles.get(name, (None, ''))[0]
         role = ('/'.join(sorted(rs)) + ' (from glb)') if rs else role_of(name, base) + (' (not used by the glb)' if g else ' (by name)')
@@ -230,6 +241,10 @@ def ledger_row(code, kind, uses, t, pc, pins, fates):
             fmt, ok = LM.sniff(head_bytes(hx))
             maps.append(dict(file=label, role='/'.join(sorted(rs)) + ' (from glb)', format=fmt, bytes=0, read='bytes', lossless=ok))
             if not ok: row['lossy'].append(label)
+    on_pc = {os.path.basename(p) for p in here}
+    for label, (rs, _) in roles.items():
+        if not label.startswith('image ') and os.path.basename(label) not in on_pc:
+            row['unchecked'].append(f'{label} used by the glb but not in the PC listing')
     row['maps'] = maps or row['maps']
     return row
 
@@ -274,6 +289,8 @@ def markdown(led):
             k = f'{m["role"]} {m["format"]}'; counts[k] = counts.get(k, 0) + 1
         maps = ', '.join(k + (f' x{n}' if n > 1 else '') for k, n in counts.items()) or 'none listed'
         lossy = ', '.join(r['lossy']) if r['lossy'] else ('none' if pc else UNKNOWN)
+        if pc and r['unchecked']:
+            lossy = (lossy + '; incomplete: ' if r['lossy'] else UNKNOWN + ': ') + '; '.join(r['unchecked'])
         if not pc:
             names = [m['file'] for m in r['maps'] if re.search(r'_(normal|orm)\.(jpe?g|webp)$', m['file'], re.I)]
             lossy = (UNKNOWN + ' (by name: ' + ', '.join(names) + ')') if names else UNKNOWN
@@ -289,6 +306,9 @@ def markdown(led):
     lossy = [r['code'] for r in led['rows'] if r['lossy']] if pc else \
         [r['code'] for r in led['rows'] if any(re.search(r'_(normal|orm)\.(jpe?g|webp)$', m['file'], re.I) for m in r['maps'])]
     out.append(f'LOSSY {len(lossy)} rows carry lossy normal or ORM maps ({"read from the bytes" if pc else "by file name"}): {", ".join(lossy) or "none"}')
+    if pc:
+        part = [r['code'] for r in led['rows'] if r['unchecked']]
+        out.append(f'UNCHECKED {len(part)} rows whose maps were not all read, so their lossy column is not final: {", ".join(part) or "none"}')
     for p in led['pc_only']: out.append(f'NOTE on the PC but no table resolves it: {p}')
     for p in led['problems']: out.append(f'FAIL {p}')
     return '\n'.join(out) + '\n'
@@ -320,14 +340,16 @@ def _fixture(d):
         'Z9': dict(faction='obj', cls='Transport', files=f('Z9.glb', 1, '7')),
     }
     json.dump({'ships': ships}, open(os.path.join(d, 'godot', 'assets', 'ships', 'manifest.json'), 'w'))
-    json.dump({'slots': {'hegemony|Frigate': {'note': 'installed (glb aaaaaaaa, built at 1234567)'}}},
+    json.dump({'slots': {'hegemony|Frigate': {'note': 'installed (glb aaaaaaaa, built at 1234567)'},
+                         'voidsworn|Frigate': {'note': 'installed (glb dddddddd, built at 7654321)'}}},
               open(os.path.join(d, 'docs', 'ship_pipeline', 'fleet.json'), 'w'))
     json.dump({'fates': {'H1': 'repaint'}}, open(os.path.join(d, 'tools', 'recipe', 'asset_ledger_fates.json'), 'w'))
     png, jpg = LM._png().hex()[:32], LM._jpg()[0].hex()[:32]
     gltf = {'materials': [{'normalTexture': {'index': 0}, 'pbrMetallicRoughness': {'metallicRoughnessTexture': {'index': 1}}},
-                          {'normalTexture': {'index': 2}}],
-            'textures': [{'source': 0}, {'source': 1}, {'source': 2}],
-            'images': [{'uri': 'H1_normal.png'}, {'uri': 'H1_orm.jpg'}, {'bufferView': 3, 'mimeType': 'image/png', 'head': jpg}]}
+                          {'normalTexture': {'index': 2}}, {'normalTexture': {'index': 3}}],
+            'textures': [{'source': 0}, {'source': 1}, {'source': 2}, {'source': 3}],
+            'images': [{'uri': 'H1_normal.png'}, {'uri': 'H1_orm.jpg'}, {'bufferView': 3, 'mimeType': 'image/png', 'head': jpg},
+                       {'uri': 'H1_parts_normal.png'}]}
     e = lambda p, sha, b=10, head='', **k: dict(path=p, bytes=b, sha256=sha * 64, head=head, **k)
     inv = {'root': 'C:/fixture/build/godot', 'made': '2026-11-30T00:00:00', 'files': [
         e('assets/ships/H1/H1.glb', 'a', gltf=gltf), e('assets/ships/H1/H1_normal.png', 'b', 5, png),
@@ -378,6 +400,11 @@ def selftest():
         check('a glb on the PC that nothing resolves is listed', pc['pc_only'] == ['assets/ships/X7/X7.glb'], pc['pc_only'])
         check('PC sizes summed per ship folder', h['bytes_pc'] == 20, h['bytes_pc'])
         json.dump({'fates': {'H1': 'paint it'}}, open(os.path.join(d, 'tools', 'recipe', 'asset_ledger_fates.json'), 'w'))
+        check('a PC glb that is not the repo build drops the repo build pin', rows['V1']['source_pin'].startswith(UNKNOWN), rows['V1']['source_pin'])
+        check('a map the glb uses but the PC listing lacks leaves the row incomplete', h['unchecked'] == ['H1_parts_normal.png used by the glb but not in the PC listing'], h['unchecked'])
+        check('a hi model and a missing PC glb are unchecked, never "none"', rows['V1 (hi)']['unchecked'] and rows['h1_x']['unchecked'], (rows['V1 (hi)']['unchecked'], rows['h1_x']['unchecked']))
+        mdp = markdown(pc)
+        check('the Markdown says unknown or incomplete for unread rows', '| unknown: glb missing on the PC |' in mdp and 'incomplete: H1_parts_normal.png' in mdp and '\nUNCHECKED ' in mdp)
         check('a fate outside the four is a problem', build(d)['problems'] != [])
     print('PASS the active-asset ledger builder' if not bad else f'FAIL the active-asset ledger builder: {bad} cases wrong')
     return 1 if bad else 0
