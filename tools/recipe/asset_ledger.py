@@ -403,6 +403,8 @@ def selftest():
         icc_l = _wp([_ck(b'VP8X', b'\x2c' + b'\0' * 9), _ck(b'ICCP', b'x' * 600), _ck(b'VP8L', b'/' + b'\0' * 20)])
         check('WebP with ICC before VP8L reads lossless from the full bytes', LM.sniff(icc_l) == ('WebP lossless', True), LM.sniff(icc_l))
         check('the same WebP cut to 16 bytes is unread, not lossy', LM.sniff(icc_l[:16])[0] == LM.WEBP_UNREAD, LM.sniff(icc_l[:16]))
+        simple_l = _wp([_ck(b'VP8L', b'/' + b'\0' * 40)])
+        check('an ordinary lossless WebP reads lossless from the 64-byte inventory prefix', LM.sniff(simple_l[:64]) == ('WebP lossless', True), LM.sniff(simple_l[:64]))
         check('a lossy VP8 WebP after ICC stays lossy', LM.sniff(_wp([_ck(b'VP8X', b'\0' * 10), _ck(b'ICCP', b'x' * 9), _ck(b'VP8 ', b'\0' * 8)]))[1] is False)
         check('a PC glb that differs from the repo manifest says so', rows['V1']['glb_pc'] == 'ffffffff (differs from repo)', rows['V1']['glb_pc'])
         check('hi model found under the hi folder, its cache from the gen manifest', rows['V1 (hi)']['glb_pc'] == '00000000' and

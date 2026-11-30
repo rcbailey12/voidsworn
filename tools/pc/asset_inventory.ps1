@@ -3,9 +3,9 @@
 # active-asset ledger (tools/recipe/asset_ledger.py --pc <the json>). Called by asset_inventory.bat.
 #   - opens every file read only (FileShare ReadWrite, so a running game or job is never blocked) and changes nothing in it;
 #   - deletes nothing, moves nothing, uses no GPU; the one file it writes is the listing in the out folder;
-#   - per file: path (relative, with /), bytes, sha256, the first 16 bytes as hex (the lossless gate reads the format from
+#   - per file: path (relative, with /), bytes, sha256, the first 64 bytes as hex (the lossless gate reads the format from
 #     them); per glb also its materials, textures and images (from the glb's JSON chunk) and, for an image stored inside
-#     the glb, that image's first 16 bytes;
+#     the glb, that image's first 64 bytes (capped at its own length);
 #   - gen\manifest.json is copied into the listing as gen_manifest (the hi models and cache paths the game reads).
 # PowerShell 5.1, no modules. Exit 0 on success, 1 if the build folder is missing, 2 if writing the listing failed.
 param(
@@ -69,7 +69,8 @@ function Glb-Info([string]$p) {
                 if ($im.ContainsKey('bufferView')) {
                     $bv = $g['bufferViews'][[int]$im['bufferView']]
                     $off = 0; if ($bv.ContainsKey('byteOffset')) { $off = [long]$bv['byteOffset'] }
-                    $im['head'] = To-Hex (Read-At $fs ($binStart + $off) 16)
+                    $len = 64; if ($bv.ContainsKey('byteLength') -and [long]$bv['byteLength'] -lt 64) { $len = [int]$bv['byteLength'] }
+                    $im['head'] = To-Hex (Read-At $fs ($binStart + $off) $len)
                 }
             }
         }
@@ -89,7 +90,7 @@ Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyCont
         try {
             $e['sha256'] = Sha256-Of $_.FullName
             $fs = Open-Read $_.FullName
-            try { $e['head'] = To-Hex (Read-At $fs 0 16) } finally { $fs.Dispose() }
+            try { $e['head'] = To-Hex (Read-At $fs 0 64) } finally { $fs.Dispose() }
             if ($_.Extension.ToLower() -eq '.glb') { $gi = Glb-Info $_.FullName; if ($gi) { $e['gltf'] = $gi } }
         } catch { $e['error'] = $_.Exception.Message }
         [void]$files.Add($e)
