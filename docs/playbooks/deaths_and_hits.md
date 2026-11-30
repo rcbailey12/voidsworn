@@ -185,6 +185,30 @@ A single-frame spark and a puff, under 40 px, no wreck. Twenty of them dying mus
 | Burn-out (dark) | Lights and engines die; one vent of gas. | No break: a whole cold hulk drifts. No fire at all. |
 | The dead star (tidal) | The hull stretches toward the well. | Pieces stream toward the star in a curve. |
 
+### The death picker table (issue 2412; plan section 11.3, 11.4, 11.7)
+
+`godot/fx/data/death_table.json` is the one table the section 11 death picker reads: killing weapon id (the death event's
+`weapon`, PR 2370) by hull size by victim faction, giving the break line, joint face, parting, small-hull archetype, extras
+and colours. It is data only: nothing in the game reads it yet (the game-side reader is a later job), and it never changes a
+combat result, salvage or save (RULEBOOK 7.4). The rules' cause stays the outer key; the weapon only shapes the look inside it.
+Its validator `contrib/opus/tools/death_table_check.js` (fixtures in `death_table_tests.js`, a standing checks row) fails on a
+rules weapon or faction with no row, a cause the rules do not have, a weapon whose cause disagrees with rules.gd killCauseOf,
+more than three main pieces, any combat field, and any weapon, size and faction mix that lands on a Never list (tags such as
+fire on Glasswrights, smoke on a melt, shrapnel on the Chorus; colours such as blue on Sunward or anything not violet on
+Eclipse). `resolve()` in the validator is the reference picker the game reader must match. Change the table, then run the
+check. Board picks where section 11 left a choice open:
+- Hull classes map to sizes: carrier and battleship are capital; battle-barge, bio-titan, ark, tomb-ark, dreadnought and
+  super-dreadnought are flagship; squadrons are a wing pop only.
+- Small-hull archetype by cause: blast and flay pop, dark roll, cut torch, big snap, melt and tidal none (their own looks).
+- The Chorus takes its palette from `damage_glow` (it has no `death` entry) and swaps shrapnel, glints, hot glow and melted
+  flaps for bone shards, flesh strands, seared tissue and torn veins. Glasswrights swap hot glow for a cold edge and shrapnel
+  for pane shards; the Directorate swaps hot glow and melted flaps for its cold edge.
+- `sparks` is written `glints` (R473: no straight-line sparks).
+- Melt's acid green is a weapon mark (R398) and is exempt from the faction hue rule, Eclipse included; the cook-off colours
+  stay the victim's own.
+- `ram` and `board` rows mirror the battle view's view causes (big and dark); an empty weapon id uses the cause row alone.
+- Escape pods only on the Sunward, Directorate and Hullbreakers (11.7), never on melt or tidal deaths.
+
 ### A wreck that blocks its hex (issue 1236; Ryan, Nov 22)
 
 A dead cruiser or capital leaves a rules wreck that blocks its hex. Nothing ever shrinks and nothing vanishes: Ryan saw
