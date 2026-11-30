@@ -12,8 +12,9 @@ post-playtest plan (contrib/opus/plans/ship_exteriors_plan.md, section 11 damage
 
 **Board.** One Opus thread owns merges (RULEBOOK 2.1). It swaps itself for a fresh thread at each milestone or about
 every 12 hours (R480), rewriting this page with the main sha first. Small review fixes and clashing main merges go
-straight onto the job branch (R475). Reviews are a verdict line plus blockers (R479), by Artoo plus whichever of Neon or
-an Opus review thread is free (R477).
+straight onto the job branch (R475). Reviews are a verdict line plus blockers (R479). Later effects and exteriors PRs
+of a kind already reviewed get Artoo plus whichever of Neon or an Opus review thread is free (R477); the first of each
+kind still gets all four outside seats (R469).
 
 **PC lanes** (Codex, code only except A; bats in /mnt/project-files/board/closeout_1129/pc/, log
 pc_queue_todo.md there):
@@ -24,8 +25,8 @@ pc_queue_todo.md there):
 - E (build_f): 2375 delivered (PR 2382).
 - F (build_g): 2383 PR checks path-filtered.
 - DeepSeek: 2378 fonts, then 2379 LUT tests, then 2384 stale lines.
-- ROLL_2347.bat refreshes each lane's tools as it goes idle. Still to do in one quiet window: the watcher swap and the
-  Mission Control deploy (PR 2347 rollout steps 4 and 5).
+- ROLL_2347.bat refreshes each lane's tools as it goes idle. Still to do in one quiet window: the watcher swap (PR 2347
+  rollout step 4). Mission Control is parked: do not deploy it as part of this rollout.
 
 **Open PRs.**
 - 2362 (2338): waits on run 2; combine with main second (clashes with merged 2370 in fx_weapons.gd, rules.gd).
