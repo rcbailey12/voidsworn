@@ -143,7 +143,9 @@ void fragment() {
 	vec3 tint = vTint;
 	float tpeak = max(tint.r, max(tint.g, tint.b));
 	// r2: the trail keeps the faction tint (r1 blew out to white needles); only the young head runs white-hot
-	vec3 hotc = mix(tint, vec3(tpeak), 0.55) + vec3(0.12);
+	// r3: a warm tint keeps its colour in the hot head (Sunward read as white needles); cool tints still run near white
+	float warm = clamp((tint.r - tint.b - 0.15) / 0.35, 0.0, 1.0);
+	vec3 hotc = mix(tint, vec3(tpeak), mix(0.55, 0.20, warm)) + vec3(0.12 * (1.0 - warm)) + vec3(0.04, 0.02, 0.0) * warm;
 	vec3 trail = tint * mix(0.55, 1.0, along) * (1.0 + 0.35 * hot_along);
 	vec3 beadc = mix(tint * 1.1, hotc, heat * 0.8);
 	float shimmer = 1.0;
@@ -186,15 +188,28 @@ static func pool(fx):
 	return fx.pools["lsp"]
 
 
+# issue 2419 r4: fx.warmup draws one faint point so the pool's pipeline is built under the loading cover.
+static func warm(fx, at: Vector3, T: float) -> void:
+	emit(fx, at, T, 0.5, Color(1.0, 0.6, 0.3), 0.02, Vector3.RIGHT, 0.05, 0.05, 0.5, 0.0, Vector3.UP, STREAK, 0.5)
+
+
 # One point. v and p are world space; width is world units (fx.unit already applied by the caller's numbers).
 static func emit(fx, p: Vector3, t: float, life: float, tint: Color, intensity: float, v: Vector3, shutter: float,
 		width: float, drag: float, curl: float, axis: Vector3, kind: int, seed: float) -> void:
 	if fx.closed or not p.is_finite() or not v.is_finite() or life <= 0.0 or intensity <= 0.0 or tint.a <= 0.0:
 		return
 	var ax := axis.normalized() if axis.length() > 1e-5 else Vector3.UP
+	if kind != GLINT:
+		# follow-up r3: warm (ember) tints burn dimmer, so bloom does not blow the Sunward gold out to white
+		intensity *= lerpf(1.0, 0.68, _warmth(tint))
 	pool(fx).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(v.x, v.y, v.z, life),
 		Vector4(tint.r, tint.g, tint.b, intensity), Vector4(shutter, width, maxf(drag, 0.05), curl),
 		Vector4(ax.x, ax.y, ax.z, float(kind) + clampf(seed, 0.0, 0.999))))
+
+
+# 0 for a neutral or cool tint, 1 for a clearly warm one (red well over blue).
+static func _warmth(tint: Color) -> float:
+	return clampf((tint.r - tint.b - 0.15) / 0.35, 0.0, 1.0)
 
 
 static func is_glass(faction: String) -> bool:

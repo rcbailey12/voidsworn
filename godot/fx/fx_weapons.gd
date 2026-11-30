@@ -3217,7 +3217,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			if body:
 				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)
 				if LYC != null:
-					LYC.hit_body(fx, src, centre, n, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy)
+					LYC.hit_body(fx, src, centre, n, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px)
 					return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")

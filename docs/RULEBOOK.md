@@ -131,8 +131,9 @@ R194); and "you own the codebase and github. you are my orchestrator and control
 Before the playtest exe, post-playtest plan work that can land in about 12 hours (by about Nov 30 2026 16:00 UTC) lands first and goes into the exe, narrowing R465 for that window. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, work that would be half done at the cutoff waits for after the playtest (no partial feature ships in the exe), a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
-outside check (Muse, issue 256) before or straight after merge; a tools-only pull request that other jobs wait on may merge on
-the Board's diff review while Muse is idle, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
+independent outside check by another seat before or straight after merge (effects and exteriors PRs follow the narrower
+rotation in 3.13, R477); a tools-only pull request that other jobs wait on may merge on the Board's diff review while no
+outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
 Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first. Ids: agents-13, claude-04, R132c, R162b, R452.
 
 2.3 **Review every pull request by its diff, never its title, then sweep its impact** (every caller, saves and old profiles,

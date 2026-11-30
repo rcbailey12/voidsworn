@@ -583,6 +583,13 @@ we don't run into the issues of before with just empty looking husks". What he w
 | H | Ryan sees one image: the ship at the battle camera beside its concept | | Board |
 | I | Only after Ryan's yes: publish the checked build into build\godot (section 0, rule 15) | tools/pc/jobs/publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA | Board queues it |
 
+**Per-detail agents in the exteriors pass (R486, Ryan, Nov 30 2026).** The method that worked for layered effects applies
+to ships: in the big exteriors pass, each detail family (guns and turrets, engines, windows and lights, seams and panel
+lines, the insides shown at breaks, wreck pieces) gets its own agent. It works in the shared faction kit, never on one
+hull (Ryan, Nov 19: cohesive via shared kits), judges its detail in its own close render, and then one combined pass judges
+the whole ship at cameras 170 and 26. The two-pass scale split (a kit-scale pass plus a close-up pass, issue 2418) is used
+only for hero ships and close-up work, not every ship.
+
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
 The seven recipe stages, each a double-click file that stops with FAILED and a non-zero exit when it should:

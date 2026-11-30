@@ -11,7 +11,8 @@
 #  3. Hull kiss. A short, tight light just off the plate puts a hot spot on the hull round the flash. Its peak stays
 #     under fx.FLASH_LIGHT, so it never counts as a flash; a refused flash or Reduce Flashing gets none (light() still
 #     softens one already queued when the setting changes).
-# Nothing here books a flash: the pinpoint and the kiss ride on the permit the parent flash already got, and a softened
+# Nothing here books a flash of its own: the pinpoint (smaller than its parent card, inside its area) and the kiss ride on
+# the permit and the booked area the parent flash already got, and a softened
 # or refused parent gets no pinpoint and no kiss. Quality "low" keeps only the tight card (no extra sprite or light).
 extends RefCounted
 
@@ -21,10 +22,11 @@ const RING_SHARE := 0.5       # the death front ring's world size (its pixel flo
 const RING_NEAR := 100.0      # r2: no front ring when the camera is nearer than this (the 26 and 60 cameras)
 const CLOSE_SHARE := 0.42     # share of the battle-camera world extent the card keeps (the pixel floor keeps 170)
 const PIN_LIFE := 0.11        # seconds: inside the 0.25 s full-heat cap with room to spare
-const PIN_I := 6.0
+const PIN_I := 4.5            # r4: was 6.0 (Neon on issue 2443: white blobs at camera 170)
 const PIN_SHARE := 0.34       # the pinpoint's size as a share of the drawn card up close
 const PIN_WHITE := 0.82       # how far the pinpoint's tint is pulled to white
-const KISS_PEAK := 7.6        # under fx.FLASH_LIGHT (8.0)
+const KISS_PEAK := 4.5        # r4: was 7.6, parked just under fx.FLASH_LIGHT (8.0); now well under it
+const PIN_FLOOR := 0.12       # r4: the pinpoint's pixel floor as a share of the parent card's (was 0.2)
 const KISS_LIFE := 0.16
 const KISS_LIFT := 0.06       # share of the card's world extent the kiss light sits off the plate
 const KISS_REACH := 0.55      # ... and how far it carries, as a share of that extent
@@ -71,7 +73,7 @@ static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: floa
 		# the pinpoint: a third of the drawn card up close, its pixel floor a fifth of the card's at the battle camera
 		var s: float = drawn * PIN_SHARE / u
 		fx._emit_spr(_toward(fx, on_plate, drawn * 0.7), t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.75,
-			SPR_DEATH_CORE, vel, 0.0, 0.0, 0.0, maxf(px * 0.2, 1.0))
+			SPR_DEATH_CORE, vel, 0.0, 0.0, 0.0, maxf(px * PIN_FLOOR, 1.0))
 	# A refused or calm flash gets no kiss: its own light already gives the soft lift (a shape 3 light is not dimmed
 	# again by Reduce Flashing, so a calm kiss would have been the brightest light there; hit_recipe_check caught it).
 	if bright and not fx.reduce_flashing:
@@ -98,11 +100,11 @@ static func death_ring(fx, p: Vector3, life: float, col: Color, size: float, px:
 
 
 # fx_death._blast_inner: a chain blast or cook-off on the plating (normal n). r3: its card keeps today's size; the
-# tight card hid the Glasswright chain blasts' soft prism glow inside the hull (r1, r2). Pinpoint and kiss only.
+# tight card hid the Glasswright chain blasts' soft prism glow inside the hull (r1, r2). r4: no pinpoint or kiss either
+# (Neon on issue 2443): chain blasts are not shrunk, so the extra white point and second light read as white blobs and
+# doubled blast lights at camera 170. A chain blast is today's blast; the call stays so a later pass can dress it.
 static func blast(fx, pic: MeshInstance3D, p: Vector3, n: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
-	var mat := pic.material_override as ShaderMaterial
-	var extent: float = float(mat.get_shader_parameter("extent"))
-	_dress(fx, null, p, n, extent, divisor, px, fx.now, col, not soft)
+	pass
 
 
 # fx_weapons._staged_hit, the flash picture (not the fire body): a torpedo or heavy hit. The card floated up to 1.1 k off

@@ -570,7 +570,7 @@ are taken as the reviewer's evidence. Evidence, not rulings.
 | 4 | The effects never learn the killing weapon | Artoo, Duet | **True** (checked) | battle.gd passes `death(id, cause)`; view_cause covers only ram and scuttle | Yes: weapon id through the view (11.3, Wave 0) |
 | 5 | Joint counts and one joint set for every faction contradict factions.md and RULEBOOK 5.5 | Duet, Neon | **True** (checked) | factions.md table 1, 2, 2, 3, 3 or 4 break lines; per-faction "how it breaks"; the 3-piece cap | Yes: table counts, faction placement, at most 3 main pieces (11.2 item 3) |
 | 6 | The shadow proxy would lose the R426 contact shadows | Duet | **True** (inferred from look.gd and 1777's brief) | V2 tightened the key light for contact shadows; Godot shadows are per object | Yes: proxy dropped; interiors in a no-shadow child and wreck LODs go to the effects work, then measured |
-| 7 | Prove on one real, already-wounded ship on the PC first; a cloud proof is not a pass | Artoo, Duet, Neon | **True** | RULEBOOK 0.9(a) | Yes: proof rides the Sunward pilot V16_37 (11.6) |
+| 7 | Prove on one real, already-wounded ship on the PC first; a cloud proof is not a pass | Artoo, Duet, Neon | **True** | RULEBOOK 0.9(a) | Yes: proof rides the first pilot, Eclipse D21_23 (11.6) |
 | 8 | Putting the foundation in Wave 0 flips Ryan's 1778-first order | Neon | **True** | Ryan's order, Nov 29 | Yes: Wave 0 keeps only code and export work; the proof rides Wave 1's first pilot |
 | 9 | Retiring the READ lift with the first pilot would hit old hulls; roll out by installed hull and revision | Artoo | **Partly true** (checked) | look.gd already skips the lift for authored materials, so new hulls bypass it; the plan's "retire in the same PR" would have broken old ones | Yes: lift stays until no unrebaked hull of that faction is installed (Wave 1 step 3); one roster by installed hull (Wave 4) |
 | 10 | Hearth, Bastion and H7 to H9 are still loaded; 1163 delivered concepts, not builds | Artoo | **True** | hull_table.gd; PR 1163 | Yes: repainted if their replacement is not installed by then (Wave 4) |
@@ -676,3 +676,71 @@ R467's review route); C, at most three main pieces, today's break line table.
   **Pick: the second.**
 - **C. More than three main pieces.** The plan now keeps today's table (at most three main pieces, 1 to 4 break lines by class).
   **Pick: keep it;** variety comes from which line opens, wounds, bites and faction style.
+
+## 13. The agent approach: one agent per detail, layer or material (R485 to R487, Nov 30 2026)
+
+Ryan, Nov 30 2026: layered effects (issue 2419) were "significantly better", and he asked for "dedicated agents for specific
+details in the big exterior and effects pass". This section changes how every wave above is staffed. The order of the waves,
+the picks in sections 8 and 12 and the damage design in section 11 do not change.
+
+**The pattern.** One lead thread per job. It starts one subagent per detail family, material layer or effect layer. Each
+subagent owns one part, works in the shared faction kit (never one hull; Ryan, Nov 19), and judges its part in its own close
+render until it reads well. The lead then runs one combined pass at cameras 170 and 26 and keeps the whole ship cohesive.
+The two-pass scale split (issue 2418: a kit-scale pass plus a close-up pass) is used only for hero ships and close-up work
+(R486).
+
+**Wave 1, the V2 paint stacks (materials).** Each faction's stack is one coupled stack.py, so it gets at most two material
+agents, editing in turn, never at once: (1) the base surface (metal, roughness, coating, wear, the surface-detail floor of
+ships.md section 0 rule 16 (issue 1517) and the Interior Kit V2 trims); (2) the faction cues (scale cues 1 to 6, decals, and
+the glow values: colour and brightness of windows, running lights and engine glow, inside the faction's caps). Splitting the
+stack in two is the Board's staffing call inside Wave 1's approved work, not a ruling of Ryan's (Muse 2442). Each agent drops any layer the
+faction's Never list forbids (no metal, windows or decals where factions.md bans them). Stacks Ryan already took are not
+re-split. The pilot bake and the pilot sheet stay as they are. Result so far: Sunward V16_37, Directorate H10_23 and Eclipse D21_23 were
+taken (V16_37 by R487; H10_23 and D21_23 by Ryan's 14:22 UTC line in board/closeout_1129/morning_sheet_1130.md). Glasswright I15_11 was kept at today's look while the pearl shell ripple is smoothed (issue 2440).
+Corsair waits on the slit paint fix (2431, PR 2432). Chorus is next on the PC.
+
+**Waves 2 and 4, the repaint and the diet (exteriors).** Per faction kit, detail agents (issue 2437 is the Sunward pilot):
+1. guns and turrets (recoil parts and hard points, sections 11.2 and 11.3);
+2. engines and exhaust bells;
+3. windows and running lights;
+4. seams and panel lines (these also carry the break lines of section 11.2);
+5. the insides shown at breaks (R209: never a hollow shell);
+6. wreck pieces (Wave 5, issue 1362);
+7. hull fittings and silhouette (domes, antennas, thrusters, bays, and each faction's signature shapes, cue 6).
+One owner per part: detail agents own geometry (window bands, light housings, bells and glow plug shapes, using the kit's
+existing glow slots); the Wave 1 material agent owns the glow values. A hull's main form (plates, keel, spine, towers) stays
+with its build sheet (ships.md step D) and is not a kit agent's job. A faction gets only the families it has. Agents 4 to 6 wait for Wave 0 item 5 (the destruct v2 tool) and the 11.6 proof
+slice, and for RULEBOOK 5.17 machine clearance. They share one joint map (authored joints and segment ids, agreed before
+any of them starts) and run in sequence: seams, then insides, then wreck pieces; the wounded pilot of section 11.6 runs on the
+combined kit before rollout (Muse 2442, Astra 2441). Most kits keep one parts.py, so detail agents take turns on it (or the lead
+splits the file first); they never edit it at the same time. Each agent changes its part of the kit, so every hull of the faction picks it up at its rebake. The Hullbreaker diet (1684)
+keeps its own budget agent beside the detail agents. Order: the same faction order as Wave 1 (R411 standing order, Sunward
+last), except that Sunward is the detail pilot (2437, PR 2446: no visible change at camera 170, a small gain at 26, clear
+gains close up). Detail agents go to the other factions only after Ryan has seen that pilot.
+
+**Section 11, one damage language.** The damage design is split the same way. Stage 7 data (break lines, wreck pieces,
+insides) comes from the detail agents above. Hits and deaths come from the effect layers in
+contrib/opus/plans/layered_effects_plan.md.
+
+**Costs, from the board's history.** The 2419 run used 6 layer agent runs plus one lead run for three effects. The 2418 split
+used several times the runs of one pass for little change at camera 170. Expect per faction: up to 2 material agent runs, up
+to 7 detail agent runs and one lead run per wave, plus 1 to 2 review rounds. Per wave: Wave 1 is up to 2 material runs and a
+lead per faction; Waves 2 and 4 are up to 6 detail runs (agents 1 to 5 and 7) and a lead; wreck pieces (agent 6) are Wave 5.
+Fleet total: about 6 factions x 10 = 60 agent runs; with the layered effects plan (about 115) the program is about 175. PC
+rebakes are unchanged (about 33) because a faction rebakes once, after the last agent of its wave, never once per agent; a
+detail change after a taken bake waits for that faction's next rebake. Each faction's combined look check adds a short PC
+look-bench job (about 40 in all).
+
+**What runs where (changes section 5).** Material and detail agents run in the cloud with cloud Blender and do close renders
+of their part (fixed views, as in 2446; a cloud render that runs past its timeout moves to the PC queue). Those are direction
+checks. The combined pass that accepts a faction (cameras 170 and 26, installed look bench), PC rebakes, pilot sheets and
+frame-time checks stay on the Board's queue. Codex lanes take the code pieces (stage 7 export
+fields, Godot readers) as separate jobs.
+
+**Reviews.** Neon, Muse and Astra review this section and the layered effects plan before it is final (Ryan, Nov 30 2026 14:26
+UTC). Their notes are folded in here.
+- Neon (2443, at bf99afe1, request changes): folded in. At most 2 material agents per stack, Never lists filter layers,
+  accepted stacks not re-split, a seventh hull fittings agent, agents 4 to 6 gated on Wave 0 item 5, no parallel edits to one
+  file, and fleet totals stated.
+- Muse (2442, PR 2450, at bf99afe1, request changes): checked against main c010a3e8 and folded in; one line per finding in
+  layered_effects_plan.md section 6.

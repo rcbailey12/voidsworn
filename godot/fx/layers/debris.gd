@@ -64,7 +64,9 @@ void fragment() {
 		float warm = exp(-age / 1.25);
 		float reach = mix(0.9, 0.55, hot);
 		float edge = smoothstep(reach, 1.0, rim) * smoothstep(0.35 - 0.3 * hot, 0.65, edge_n) * (0.6 + 0.4 * g);
-		vec3 heat = mix(rim_col * 0.6, mix(rim_col, vec3(1.0, 0.92, 0.75), 0.75), hot);
+		// r4: the white-hot edge whitens the faction's own rim colour, never a fixed gold (Directorate stays blue-white)
+		vec3 rim_hue = rim_col / max(max(rim_col.r, max(rim_col.g, rim_col.b)), 1e-3);
+		vec3 heat = mix(rim_col * 0.6, mix(rim_col, mix(rim_hue, vec3(1.0), 0.55), 0.75), hot);
 		EMISSION = heat * edge * (warm * 1.8 + hot * 1.5) * fx_gain;
 	}
 }
@@ -77,6 +79,11 @@ static var _mat: ShaderMaterial = null
 # Issue 1204: drop the cached plate material before quit (render/static_caches.gd lists this script).
 static func clear_static() -> void:
 	_mat = null
+
+
+# issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
+static func warm_mats(_fx) -> Array:
+	return [_plate_mat()]
 
 
 static func _plate_mat() -> ShaderMaterial:

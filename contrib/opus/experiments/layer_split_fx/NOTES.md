@@ -59,6 +59,48 @@ runs in GitHub's checks on the PR. Bench tooling added: `look_bench.gd --env-qua
 - The crowded-battle pass could not run in the cloud: the 20-ship scene never finished warming its shaders on the
   software renderer. It is queued on the PC (`scene_gate --still --film 2` at radius 170 and 26, off and on).
 
+## Follow-up r3 (after Ryan's go, Nov 30)
+
+The sparks layer burns warm tints at about 0.68x brightness and keeps gold in the hot head. The core layer gives a heavy
+(non-energy) staged hit 1.7x brightness at full heat and a 1.25x larger body. The flash layer drops the four straight
+prism shafts at the Glasswright split. R487 (Ryan, Nov 30): the grey death front ring is dropped for Glasswrights
+on today's path too (switch off); the ring takes its seed from the position, so dropping it draws no random number. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top, r3 bottom); clips: `after_r3/`.
+What it looks like: the shafts are gone; the heavy hit core is larger and brighter in its first 0.4 s; the Sunward sparks
+are a little warmer, though the tear still reads mostly white at 0.8 s.
+
+## Step 0b fixes before switch-on (r4, Neon's review on issue 2443)
+
+- Smoke: the breach underglow takes the faction's death light from faction_looks.json (packed per puff), not a fixed
+  warm orange; Directorate gas never glows warm.
+- Debris: the white-hot torn rim whitens the faction's own rim colour, not a fixed gold.
+- Smoke: no core gas under the strain death story (issue 1077), as today's veil.
+- Flash: chain blasts get no pinpoint or kiss light (the white blobs and doubled blast lights at camera 170); on the
+  death core and heavy hit the pinpoint is dimmer (4.5) with a smaller pixel floor, and the kiss light is 4.5, well
+  under fx.FLASH_LIGHT. Both ride on the parent flash's permit and booked area.
+- Core: the heavy-hit body (punch included) stays inside the footprint its flash booked with fx.flash_at; the punch only
+  brightens a booked bright hit (soft or refused hits run calm, where punch is off).
+- Core: an Eclipse hull hit's body is its guttering violet-white core, never flame.
+- Core: the Glasswright inner glow is light in separate panes with a tighter edge that goes out early, not a soft
+  white sphere.
+- Warm-up: with a layer on, fx.warmup draws one faint sparks point and one smoke puff in the layer pools and adds the
+  core body and debris plate materials. A headless probe after warm-up with `all` built 0 late shaders (2 before:
+  the core body and the smoke gas). Limit (Artoo on PR 2445): the probe shows the shaders are built, not every live
+  mesh format's pipeline (warm-up draws on a box; live core pictures are quads, and debris plates are only dressed
+  off headless). The Windows switch-on run's late-pipeline counts are the proof; warm those formats if it shows a miss.
+
+## Extending the layers (issue 2436 and later)
+
+- A new layer is a name in `fx_layers.gd` `LAYERS` plus a script `fx/layers/<name>.gd` of static funcs; `LAYERS.on(name)`
+  and `LAYERS.mod(name)` work at once, and `all` includes it.
+- A new call site is one gated block: `var L = LAYERS.mod("<name>")`, `if L != null: L.thing(...); return` (or skip only
+  the piece it replaces). Off must draw no extra random numbers; if the layer skips an old draw, burn the same count.
+- A layer script that caches a material or texture in a static needs `clear_static()` and a line in
+  `render/static_caches.gd` (the gpu_statics standing check fails otherwise). Shaders square with `d * d`, never
+  `pow(x, 2.0)` (shader_pow_2092).
+- Tests that assert today's exact pictures gate on `LAYERS.on(...)` and assert the layer's own picture instead
+  (hit_recipe_check, death_variety_1586_check show the pattern).
+- Bench: `look_moments_layer_split.json` rows plus `tools/clip.sh`; on the PC use `look_moments_layer_split_pc.json`.
+
 ## Next, if Ryan picks it
 
 Lower the Sunward spark brightness, give the heavy hit core more punch, then a PC frame-time check with the switch on,

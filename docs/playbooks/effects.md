@@ -62,6 +62,10 @@ effect: a weapon hit, a shield response, a trail, a death.
   switch-on PR, and only after a PC frame-time check with every layer on passes. Method and costs:
   contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types
   runs on the PC queue so each layer agent gets GPU clips.
+- **Weapon effects are layered too (R486, Ryan, Nov 30 2026).** Every weapon effect is built the same way: muzzle flash,
+  projectile or beam body, trail, impact, and the shield response, each with its own layer agent and close clip, then a
+  combined pass in a crowded fight. Lasers, macro shells, missiles, torpedoes, lances and gauss all follow it, inside the
+  flash counter and the flame cap.
 
 ## 2. Inputs
 
