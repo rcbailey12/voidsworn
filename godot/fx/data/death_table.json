@@ -7,7 +7,8 @@
     "size = sizes[class_size[hull cls]]; small sizes take the row's small archetype, squadrons take wing_pop",
     "faction = factions[victim faction]: its cause override first, then its tag swaps, then its palette for every colour",
     "extras = every extra whose sizes, causes and factions include this death; an extra or overlay with needs_rooms applies only when the death names its rooms (rooms: the exported room boxes as {id, kind, opening}) and a room of a needed kind is there (in the opening piece when its in is opening); with no room data it is listed under candidates and adds nothing",
-    "cook-offs = one per distinct tagged source room (secondary_blasts), never one per extra or overlay, so no magazine blows twice",
+    "blasts = one per distinct source room (by id), on the first beat in blast_beats that applies and needs its kind: the reactor burst (a core in the opening piece), then the pre-break chain (a magazine or core in the opening piece), then the later cook-off (any other magazine or core); a beat with no room of its own is dropped, so no room blows twice",
+    "rooms come from the exporter's room records through roomsFromExport in the validator: id = name, kind = role, opening = the room's segment is in the piece that opens",
     "the weapon's drop list removes those tags from the final set (after extras and overlays, before faction swaps); an extra or overlay whose every tag is dropped is left out",
     "which line opens: a breach opened in the fight on a legal joint, then weapon fit, then the most damaged rules section, then the lowest joint id",
     "seed only from replay data (unit id, round, hit stamp); never more than three main pieces"
@@ -28,7 +29,8 @@
     "flagship": {"small": false, "break_lines": 3, "main_pieces_max": 3, "chain_blasts": true},
     "squadron": {"small": true, "break_lines": 0, "main_pieces_max": 0, "chain_blasts": false}
   },
-  "room_kinds": ["magazine", "reactor", "core", "engine", "crew", "hangar"],
+  "room_kinds": ["magazine", "core", "engine", "crew", "hangar", "other"],
+  "blast_beats": [["overlays", "reactor"], ["extras", "chain_blasts_down_spine"], ["extras", "secondary_blasts"]],
   "small_archetypes": ["torch", "snap", "roll", "pop", "none"],
   "causes": {
     "blast": {"where": "nearest_damaged_section", "face": "torn", "parting": "along_shot_line_slow_turn", "small": "pop", "tags": ["glints", "shrapnel", "hot_glow"], "colours": ["rim", "spark"], "never": []},
@@ -40,7 +42,7 @@
     "tidal": {"where": "nearest_well_line", "face": "torn_stretched", "parting": "stream_to_star_curve", "small": "none", "tags": ["stream_to_star"], "colours": ["rim"], "never": []}
   },
   "overlays": {
-    "reactor": {"what": "the piece that opens holds a reactor room: hardest burst, hero slot inside the three-a-second flash limit, softer fallback when full", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark", "melt"], "needs_rooms": ["reactor", "core"], "in": "opening", "tags": ["big_flash"], "colours": ["light"]}
+    "reactor": {"what": "the piece that opens holds a reactor room: hardest burst, hero slot inside the three-a-second flash limit, softer fallback when full", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark", "melt"], "needs_rooms": ["core"], "in": "opening", "tags": ["big_flash"], "colours": ["light"]}
   },
   "view_causes": {"ram": "big", "board": "dark"},
   "weapons": {
@@ -83,9 +85,9 @@
     "chorus": {"palette": "damage_glow", "break_style": "rupture", "joints": "sacs burst, then the body tears", "style_tags": ["flesh_strands", "bone_shards"], "escape_pods": false, "never": ["shrapnel", "glints", "molten", "ember", "melted_flaps", "hot_glow", "patch_plates"], "hue": {"forbid": []}, "swap": {"shrapnel": "bone_shards", "glints": "flesh_strands", "hot_glow": "seared_tissue", "melted_flaps": "torn_veins"}, "cause_overrides": {"melt": {"where": "chorus_own_rupture", "face": "seared"}}}
   },
   "extras": {
-    "pieces_still_dying": {"plan": "11.4 idea 4", "what": "inside lights flicker out room by room, air vents from open rooms, cut conduits glint, then dark scars", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["melt", "dark"], "needs_rooms": ["magazine", "reactor", "core", "engine", "crew", "hangar"], "in": "any", "tags": ["vent_gas", "lights_die"]},
-    "secondary_blasts": {"plan": "11.4 idea 5", "what": "a piece holding a magazine or reactor room cooks off a beat later, one per tagged source, inside RULEBOOK 6.2", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark"], "needs_rooms": ["magazine", "reactor", "core"], "in": "any", "tags": ["cook_off"]},
-    "chain_blasts_down_spine": {"plan": "11.7", "what": "before the break, blasts walk along the spine through magazine and reactor pieces, inside 2337's pre-break heel", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark", "melt", "tidal"], "needs_rooms": ["magazine", "reactor", "core"], "in": "any", "tags": ["chain_blasts"]},
+    "pieces_still_dying": {"plan": "11.4 idea 4", "what": "inside lights flicker out room by room, air vents from open rooms, cut conduits glint, then dark scars", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["melt", "dark"], "needs_rooms": ["magazine", "core", "engine", "crew", "hangar"], "in": "any", "tags": ["vent_gas", "lights_die"]},
+    "secondary_blasts": {"plan": "11.4 idea 5", "what": "a piece holding a magazine or reactor room cooks off a beat later, one per tagged source, inside RULEBOOK 6.2", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark"], "needs_rooms": ["magazine", "core"], "in": "any", "tags": ["cook_off"]},
+    "chain_blasts_down_spine": {"plan": "11.7", "what": "before the break, blasts walk along the spine through magazine and reactor pieces, inside 2337's pre-break heel", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark", "melt", "tidal"], "needs_rooms": ["magazine", "core"], "in": "opening", "tags": ["chain_blasts"]},
     "faction_break_style": {"plan": "11.4 idea 6", "what": "where it breaks follows the faction joints line; the faction matter follows R367", "sizes": ["frigate", "destroyer", "cruiser", "capital", "flagship"], "not_causes": ["dark"], "tags": []},
     "weight": {"plan": "11.4 idea 7", "what": "spin and push from piece mass and blast point; settle about 0.5 L apart, stop spinning within about 5 s (R393); no drift, no shrink, no slide (1236)", "sizes": ["frigate", "destroyer", "cruiser", "capital", "flagship"], "not_causes": [], "tags": []},
     "edge_cooling": {"plan": "11.7", "what": "joint faces cool from 2337's clamped peak to charred, a faint ember on the cut for a few turns, then a dark scar", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["melt", "dark"], "tags": ["hot_glow"]},

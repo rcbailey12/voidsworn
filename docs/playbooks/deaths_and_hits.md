@@ -211,7 +211,11 @@ check. Board picks where section 11 left a choice open:
 - Room-gated looks (review of PR 2416): the reactor burst needs a reactor or core room in the piece that opens; cook-offs,
   spine chain blasts, still-dying pieces and escape pods need a room of their kind (from the exported room boxes). With no
   room data the picker lists them as candidates and adds nothing; cook-offs come one per distinct source room, and no cause
-  row adds a cook-off by itself. A weapon's drop list (ion: no hot glow, no melted flaps) applies to the final look, so
+  row adds a cook-off by itself. Rooms come from the exporter's records (tools/recipe/destruct_v2.py) through
+  `roomsFromExport`: id is the room name, kind is its canonical role (a reactor is `core`), opening means its owner segment
+  is in the piece the chosen split opens. Each source room blasts once, on the first beat that fits: the reactor burst (a
+  core in the opening piece), then the pre-break spine chain (a magazine or core in the opening piece), then the later
+  cook-off (every other magazine or core). A beat with no room of its own does not fire. A weapon's drop list (ion: no hot glow, no melted flaps) applies to the final look, so
   edge cooling never brings the glow back on an ion kill.
 
 ### A wreck that blocks its hex (issue 1236; Ryan, Nov 22)

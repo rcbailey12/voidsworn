@@ -49,23 +49,52 @@ const pick = (o) => T.resolve(base, ctx, Object.assign({ weapon: 'battery', cls:
 const GATED = ['reactor', 'secondary_blasts', 'chain_blasts_down_spine', 'pieces_still_dying', 'escape_pods'];
 check('no_room_data_keeps_gated_looks_as_candidates', () => { const r = pick({});
   return r.overlays.length === 0 && !r.tags.includes('big_flash') && !r.tags.includes('cook_off') && !r.tags.includes('chain_blasts')
-    && r.cook_off_sources.length === 0 && GATED.every(k => r.candidates.includes(k)); });
+    && r.blasts.length === 0 && GATED.every(k => r.candidates.includes(k)); });
 check('known_empty_rooms_apply_nothing_gated', () => { const r = pick({ rooms: [] });
   return r.overlays.length === 0 && r.candidates.length === 0 && !r.tags.includes('cook_off') && GATED.every(k => !r.extras.includes(k)); });
-check('one_magazine_one_cook_off_no_reactor_burst', () => { const r = pick({ rooms: [{ id: 'm1', kind: 'magazine', opening: false }] });
-  return r.overlays.length === 0 && !r.tags.includes('big_flash') && r.tags.includes('cook_off') && JSON.stringify(r.cook_off_sources) === '["m1"]'; });
-check('reactor_off_the_opening_piece_is_no_burst', () => { const r = pick({ rooms: [{ id: 'r1', kind: 'reactor', opening: false }] });
-  return r.overlays.length === 0 && !r.tags.includes('big_flash') && JSON.stringify(r.cook_off_sources) === '["r1"]'; });
-check('reactor_in_opening_piece_bursts_once_per_source', () => { const r = pick({ rooms: [{ id: 'r1', kind: 'reactor', opening: true }, { id: 'r1', kind: 'reactor', opening: true }, { id: 'm2', kind: 'magazine', opening: false }] });
-  return JSON.stringify(r.overlays) === '["reactor"]' && r.tags.includes('big_flash') && JSON.stringify(r.cook_off_sources) === '["m2","r1"]'; });
+check('one_magazine_off_the_break_one_later_cook_off', () => { const r = pick({ rooms: [{ id: 'm1', kind: 'magazine', opening: false }] });
+  return r.overlays.length === 0 && !r.tags.includes('big_flash') && !r.tags.includes('chain_blasts') && r.tags.includes('cook_off')
+    && !r.extras.includes('chain_blasts_down_spine') && JSON.stringify(r.blasts) === '[{"id":"m1","kind":"magazine","beat":"secondary_blasts"}]'; });
+check('core_off_the_opening_piece_is_no_burst', () => { const r = pick({ rooms: [{ id: 'r1', kind: 'core', opening: false }] });
+  return r.overlays.length === 0 && !r.tags.includes('big_flash') && JSON.stringify(r.blasts.map(x => x.beat)) === '["secondary_blasts"]'; });
+// Artoo follow-up @ 1d7a1ee8: a source that could feed the reactor burst, the pre-break chain and the later cook-off fires once.
+check('one_blast_per_source_across_all_beats', () => { const r = pick({ rooms: [
+    { id: 'r1', kind: 'core', opening: true }, { id: 'r1', kind: 'core', opening: true },
+    { id: 'm1', kind: 'magazine', opening: true }, { id: 'm2', kind: 'magazine', opening: false }] });
+  const ids = r.blasts.map(x => x.id);
+  return ids.length === new Set(ids).size && JSON.stringify(r.blasts) === JSON.stringify([
+    { id: 'm1', kind: 'magazine', beat: 'chain_blasts_down_spine' }, { id: 'm2', kind: 'magazine', beat: 'secondary_blasts' },
+    { id: 'r1', kind: 'core', beat: 'reactor' }])
+    && JSON.stringify(r.overlays) === '["reactor"]' && ['big_flash', 'chain_blasts', 'cook_off'].every(t => r.tags.includes(t)); });
+check('lone_opening_core_is_the_burst_only', () => { const r = pick({ rooms: [{ id: 'r1', kind: 'core', opening: true }] });
+  return r.blasts.length === 1 && r.blasts[0].beat === 'reactor' && !r.extras.includes('chain_blasts_down_spine') && !r.extras.includes('secondary_blasts') && !r.tags.includes('cook_off'); });
+// Rooms exactly as tools/recipe/destruct_v2.py writes them (PR 2407 @ 5a6ea24b: name, kind, role, lo, hi, segment, spans),
+// through the adapter. ecore maps to core and bridge to crew in the exporter; opening = owner segment in the opened piece.
+const EXPORTED = [
+  { name: 'in_core_aft', kind: 'ecore', role: 'core', lo: [-0.3, -0.05, -0.08], hi: [-0.1, 0.05, 0.08], segment: 2, spans: [1, 2] },
+  { name: 'in_mag_port', kind: 'magazine', role: 'magazine', lo: [0.1, -0.04, -0.1], hi: [0.2, 0.04, -0.02], segment: 1, spans: [1] },
+  { name: 'in_mag_stbd', kind: 'magazine', role: 'magazine', lo: [0.1, -0.04, 0.02], hi: [0.2, 0.04, 0.1], segment: 0, spans: [0] },
+  { name: 'in_bridge', kind: 'bridge', role: 'crew', lo: [0.3, 0.02, -0.03], hi: [0.36, 0.06, 0.03], segment: 0, spans: [0] },
+  { name: 'in_store', kind: 'store', role: 'other', lo: [0, -0.02, -0.02], hi: [0.04, 0.02, 0.02], segment: 1, spans: [1] }];
+check('exporter_records_through_the_adapter', () => {
+  const rooms = T.roomsFromExport(EXPORTED, [2]);
+  if (JSON.stringify(rooms.map(r => [r.id, r.kind, r.opening])) !== JSON.stringify([['in_core_aft', 'core', true], ['in_mag_port', 'magazine', false],
+    ['in_mag_stbd', 'magazine', false], ['in_bridge', 'crew', false], ['in_store', 'other', false]])) return false;
+  const r = pick({ weapon: 'torp', rooms });
+  return JSON.stringify(r.blasts.map(x => x.id + ':' + x.beat)) === '["in_core_aft:reactor","in_mag_port:secondary_blasts","in_mag_stbd:secondary_blasts"]'
+    && r.extras.includes('escape_pods') && r.extras.includes('pieces_still_dying') && !r.extras.includes('chain_blasts_down_spine');
+});
+check('adapter_opening_follows_the_chosen_split', () => { const r = pick({ weapon: 'torp', rooms: T.roomsFromExport(EXPORTED, [0]) });
+  return r.overlays.length === 0 && JSON.stringify(r.blasts.map(x => x.id + ':' + x.beat)) === '["in_core_aft:secondary_blasts","in_mag_port:secondary_blasts","in_mag_stbd:chain_blasts_down_spine"]'; });
+check('adapter_refuses_a_nameless_room', () => { try { T.roomsFromExport([{ kind: 'magazine', role: 'magazine', segment: 0 }], [0]); return false; } catch (e) { return true; } });
 check('big_kill_without_rooms_has_no_cook_off', () => !pick({ weapon: 'torp', rooms: [] }).tags.includes('cook_off'));
 check('melt_cook_off_needs_a_source', () => !pick({ weapon: 'tendril', faction: 'voidsworn', rooms: [] }).tags.includes('cook_off')
-  && pick({ weapon: 'tendril', faction: 'voidsworn', rooms: [{ id: 'm1', kind: 'magazine' }] }).tags.includes('cook_off'));
-check('ion_final_tags_stay_cold', () => ['voidsworn', 'corsair', 'deathless'].every(f => [undefined, [], [{ id: 'r1', kind: 'reactor', opening: true }]].every(rooms => {
+  && pick({ weapon: 'tendril', faction: 'voidsworn', rooms: [{ id: 'm1', kind: 'magazine', opening: false }] }).tags.includes('cook_off'));
+check('ion_final_tags_stay_cold', () => ['voidsworn', 'corsair', 'deathless'].every(f => [undefined, [], [{ id: 'r1', kind: 'core', opening: true }]].every(rooms => {
   const r = T.resolve(base, ctx, { weapon: 'ion', cls: 'Cruiser', faction: f, rooms });
   return r.face === 'cold_scar_lights_first' && !r.tags.includes('hot_glow') && !r.tags.includes('melted_flaps') && r.tags.includes('lights_die') && !r.extras.includes('edge_cooling') && !r.candidates.includes('edge_cooling'); })));
 check('lance_keeps_edge_cooling', () => { const r = T.resolve(base, ctx, { weapon: 'lance', cls: 'Cruiser', faction: 'voidsworn', rooms: [] }); return r.tags.includes('hot_glow') && r.extras.includes('edge_cooling'); });
-check('unknown_room_kind_fails', () => { const t = copy(); t.overlays.reactor.needs_rooms = ['warp_core']; return failsWith(t, 'room_unknown'); });
+check('unknown_room_kind_fails', () => { const t = copy(); t.overlays.reactor.needs_rooms = ['reactor']; return failsWith(t, 'room_unknown'); });
 check('gated_never_breach_is_caught', () => { const t = copy(); t.extras.secondary_blasts.tags.push('fire'); return failsWith(t, 'never_breach'); });
 
 console.log(pass + fail + ' tests, ' + pass + ' pass, ' + fail + ' fail');

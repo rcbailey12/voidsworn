@@ -57,6 +57,18 @@ function paletteColour(fac, key, ctx, table) {
   return p ? p[key] : undefined;
 }
 
+// The room adapter: the exporter's room records (tools/recipe/destruct_v2.py, payload rooms: {name, kind, role, lo, hi,
+// segment, spans}) to the picker's {id, kind, opening}. id is the exported name (stable per ship), kind is the canonical role
+// (authored kinds such as ecore or bridge are already mapped there), opening is true when the room's owner segment (its
+// centre) is one of openingSegments, the segments of the piece the chosen split opens.
+function roomsFromExport(rows, openingSegments) {
+  const open = new Set((openingSegments || []).map(Number));
+  return (rows || []).map(r => {
+    if (!r || !r.name || !r.role) throw new Error('room record without a name or role: ' + JSON.stringify(r));
+    return { id: String(r.name), kind: String(r.role), opening: open.has(Number(r.segment)) };
+  });
+}
+
 // Does this death's room data satisfy an entry's needs_rooms? rooms undefined means unknown (the entry is a candidate);
 // an array (possibly empty) is the exported room boxes as {id, kind, opening}. Returns the matching rooms, or null.
 function roomsFor(e, rooms) {
@@ -75,7 +87,6 @@ function resolve(table, ctx, { weapon = '', cls, faction, cause = null, rooms })
   const size = table.sizes[sizeKey];
   const F = table.factions[faction];
   const ov = (F.cause_overrides || {})[c] || {};
-  let tags = new Set([...row.tags, ...(wp.cause === c ? wp.adds || [] : [])]);
   const drop = new Set(wp.cause === c ? wp.drop || [] : []);
   const candidates = [];
   const pick = (group, applies) => Object.entries(table[group]).filter(([k, e]) => {
@@ -86,14 +97,32 @@ function resolve(table, ctx, { weapon = '', cls, faction, cause = null, rooms })
     return !e.needs_rooms || m.length > 0;
   }).map(([k]) => k);
   let face = ov.face || (wp.cause === c && wp.face) || row.face;
-  if (c !== 'dark' && c !== 'melt') for (const t of F.style_tags) tags.add(t);
   const extras = pick('extras', e => e.sizes.includes(sizeKey) && !e.not_causes.includes(c) && (!e.factions || e.factions.includes(faction)));
-  for (const k of extras) for (const t of table.extras[k].tags) tags.add(t);
   const overlays = pick('overlays', o => o.sizes.includes(sizeKey) && !o.not_causes.includes(c));
+  // One blast per source room, shared across every beat that could fire it (plan 11.4 idea 5: no magazine blows twice).
+  // Each distinct room id gets the first beat in table.blast_beats whose entry applies and needs that room; an entry left
+  // with no room of its own is dropped, so it never fires empty.
+  const blasts = [];
+  if (Array.isArray(rooms)) {
+    const live = { extras, overlays };
+    const byId = new Map();
+    for (const r of rooms) if (!byId.has(r.id)) byId.set(r.id, r);
+    for (const r of [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+      for (const [group, k] of table.blast_beats) {
+        const e = table[group][k];
+        if (live[group].includes(k) && roomsFor(e, [r]).length) { blasts.push({ id: r.id, kind: r.kind, beat: k }); break; }
+      }
+    }
+    for (const [group, k] of table.blast_beats) {
+      const i = live[group].indexOf(k);
+      if (i >= 0 && !blasts.some(b => b.beat === k)) live[group].splice(i, 1);
+    }
+  }
+  let tags = new Set([...row.tags, ...(wp.cause === c ? wp.adds || [] : [])]);
+  if (c !== 'dark' && c !== 'melt') for (const t of F.style_tags) tags.add(t);
+  for (const k of extras) for (const t of table.extras[k].tags) tags.add(t);
   for (const k of overlays) for (const t of table.overlays[k].tags) tags.add(t);
   for (const d of drop) tags.delete(d);
-  // one cook-off per distinct tagged source room, however many entries name it (plan 11.4 idea 5)
-  const cookOffSources = extras.includes('secondary_blasts') ? [...new Set(roomsFor(table.extras.secondary_blasts, rooms).map(r => r.id))].sort() : [];
   if (sizeKey === 'squadron') tags = new Set(['wing_pop']);
   tags = new Set([...tags].map(t => F.swap[t] || t));
   const colourKeys = [...row.colours, ...overlays.flatMap(k => table.overlays[k].colours), ...(ov.colours || [])];
@@ -102,7 +131,7 @@ function resolve(table, ctx, { weapon = '', cls, faction, cause = null, rooms })
     cause: c, size: sizeKey, where: ov.where || row.where, face, parting: row.parting,
     small: size.small ? (sizeKey === 'squadron' ? 'wing_pop' : row.small) : null,
     break_lines: size.break_lines, main_pieces_max: size.main_pieces_max, break_style: F.break_style,
-    tags: [...tags].sort(), extras, overlays, candidates: candidates.sort(), cook_off_sources: cookOffSources, colours,
+    tags: [...tags].sort(), extras, overlays, candidates: candidates.sort(), blasts, colours,
   };
 }
 
@@ -170,6 +199,7 @@ function validate(table, ctx) {
     if (e.needs_rooms && !['any', 'opening'].includes(e.in)) err('room_unknown', group + ' ' + k + ': in must be any or opening');
   }
   if (table.extras.secondary_blasts && !(table.extras.secondary_blasts.needs_rooms || []).length) err('room_unknown', 'secondary_blasts must name its source room kinds (one cook-off per tagged source)');
+  for (const [group, k] of table.blast_beats || []) if (!(table[group] || {})[k] || !table[group][k].needs_rooms) err('room_unknown', 'blast beat ' + group + '.' + k + ' is not a room-gated entry');
   if (errs.length) return errs;
 
   // every weapon x size x faction (and every cause the rules can override with), with no room data and with every room
@@ -194,7 +224,7 @@ function validate(table, ctx) {
   return errs;
 }
 
-module.exports = { loadContext, loadTable, validate, resolve, rulesCause, hueBreach };
+module.exports = { loadContext, loadTable, validate, resolve, roomsFromExport, rulesCause, hueBreach };
 
 if (require.main === module) {
   const errs = validate(loadTable(), loadContext());
