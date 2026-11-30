@@ -158,6 +158,20 @@ func _run() -> void:
 		_ship("voidsworn", "Carrier", -1, 0, 0)
 		_ship("voidsworn", "Destroyer", -1, 1, 5)
 		_ship("voidsworn", "Frigate", 0, 1, 1)
+	elif scene == "ladder":
+		# one Directorate ship of each class on one row, every second hex, all nose up the screen, so perspective treats
+		# them alike (Ryan, Nov 30: "powerful and distinct")
+		var lad := [["Frigate", -4], ["Destroyer", -2], ["Cruiser", 0], ["Battleship", 2], ["Super-dreadnought", 4]]
+		var lc := []
+		for e in lad:
+			lc.append([e[1], 0])
+		_hexes(lc, [])
+		for e in lad:
+			var sv := _ship("hegemony", e[0], e[1], 0, 0)
+			sv.snap_to(battle.board.hex_world(e[1], 0), deg_to_rad(90.0))
+			sv.set_band(0.0)
+			print("LADDER %s %.2f" % [e[0], sv.L])
+		target = Vector3.ZERO
 	else:
 		_hexes(cells, [])
 		_ship("hegemony", "Super-dreadnought", 0, 0, 0)
@@ -175,6 +189,9 @@ func _run() -> void:
 	cam.current = true
 	for i in 8:
 		await process_frame
+	for sv in battle.views.values():
+		var lp := cam.unproject_position((sv as SV).global_position)
+		print("LABEL %s %d %d %.2f" % [(sv as SV).u.cls, int(lp.x), int(lp.y), (sv as SV).L])
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
 	img.save_png(out)

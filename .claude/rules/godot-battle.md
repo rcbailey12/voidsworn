@@ -167,7 +167,10 @@ wing band, on the effect clock and off under Reduce motion. Its hex, orders and 
 shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
 
 7.10a **Big ships grow less on the board (size curve).** Small ships keep their drawn size; the drawn length grows more
-slowly with class, so a cruiser fits its own hex and the largest flagships reach about one and a half hexes. Ships in
+slowly with class, so a cruiser fits its own hex and a battleship about 1.15 hexes, then the top tier (dreadnought,
+super-dreadnought, battle-barge, bio-titan, ark, tomb-ark) jumps to 1.65 to 1.85 hexes: each class step draws at least 15
+percent bigger and the top tier at least 1.45 battleships, so flagships read powerful and distinct (Ryan, Nov 30 2026:
+"they should feel powerful and distinct"; godot/render/test/size_law_check.gd holds the ladder). Ships in
 neighbouring hexes turn their overhang away from each other at rest, and a station keeps a clear ring of hexes around
 it. One size law for every hull, station, wreck and backlog ship (godot/render/hull_table.gd); height bands (7.10) stay as
 a second aid, never the fix. Rules unchanged (7.4). Why: every hull drew at 1.6 times its class length (cruisers longer

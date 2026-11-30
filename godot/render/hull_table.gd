@@ -26,8 +26,10 @@ const HI_FILES := {"V1b_r_23": ["V1b_r_23.glb"], "H4_11": ["H4_11.glb"], "C19_51
 
 # The one size law (RULEBOOK 7.10a, R491, issue 2471): how long a hull draws on the board, from its class length.
 # Small hulls draw SHIP_K times their class length (owner read of the first Godot shots, Oct 26: a frigate should fill
-# most of its hex). Past the knee the drawn length grows more slowly: a cruiser fits its own hex, a battleship reaches
-# about 1.25 hexes and the largest flagships about 1.5 (Ryan, Nov 30: "your pick makes sense for big ships"). Before it,
+# most of its hex). Past the knee the drawn length grows more slowly: a cruiser fits its own hex and a battleship reaches
+# about 1.15 hexes (Ryan, Nov 30: "your pick makes sense for big ships"). Then the top tier jumps: every class step is at
+# least 15 percent bigger and the top tier at least 1.45 battleships, 1.65 to 1.85 hexes (Ryan, Nov 30: "they should feel
+# powerful and distinct"; size_law_check holds the ladder). Before it,
 # every hull drew at SHIP_K times its class length, so a dreadnought spanned about 2.5 hexes and neighbours overlapped.
 # Everything that sizes a ship reads drawn() or drawn_length(): ShipView, the battle lineup, effects (through ShipView.L),
 # the campaign podium, the bench and the checks. No other copy of the law may exist (R490).
@@ -35,8 +37,7 @@ const SHIP_K := 1.6
 const SQUADRON_K := 1.5
 const HEX_ACROSS := 17.3205   # HEX_S * sqrt(3): one hex, flat side to flat side, the distance between neighbours
 # [class length, drawn length]: straight lines between the points; SHIP_K up to the knee, the last slope past the end
-const SIZE_CURVE := [[0.0, 0.0], [9.5, 15.2], [14.5, 1.0 * HEX_ACROSS], [21.0, 1.25 * HEX_ACROSS],
-	[26.0, 1.45 * HEX_ACROSS], [31.0, 1.55 * HEX_ACROSS]]
+const SIZE_CURVE := [[0.0, 0.0], [9.5, 15.0], [14.5, 17.3], [21.0, 20.0], [26.0, 29.0], [31.0, 32.0]]
 const CLS_LEN := {"Squadron": 1.6, "Transport": 11.0, "Frigate": 6.5, "Destroyer": 9.5, "Cruiser": 14.5, "Carrier": 16.5, "Battleship": 21.0,
 	"Dreadnought": 27.0, "Super-dreadnought": 31.0, "Battle-barge": 26.0, "Bio-titan": 28.0, "Ark": 26.0, "Tomb-ark": 28.0}
 # R229: A17's approved claw-tip-to-stern length is 14.6 (its sheet and installed manifest).

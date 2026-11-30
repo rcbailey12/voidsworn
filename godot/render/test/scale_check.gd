@@ -47,6 +47,7 @@ const KNOWN := {
 	"station (5+ hexes)": "issue 373 (station T2, PR 700)",
 	"map station node": "issue 373 (the station on the sector map, R249)",
 	"asteroid field biggest rock": "issue 369 (board planet and rocks)",
+	"death core flash Carrier": "issue 2419 (layered effects: size the core flash from the drawn hull, not the band; R491 drew carriers smaller)",
 }
 
 
@@ -92,14 +93,15 @@ func _run() -> void:
 		var lo := 0.4 * across_corner
 		var hi := 5.0 * across_corner
 		row("ship %s" % c, float(drawn[c]), lo, hi, "a class length in hexes; capitals overhang their hex")
-	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; battleships about 1.25 hexes; the
-	# largest flagships about 1.5 hexes (one hex is across_flat, the distance between neighbouring hex centres)
+	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; a battleship about 1.15 hexes; the top
+	# tier 1.65 to 1.85 hexes, so it reads clearly bigger (Ryan, Nov 30: "powerful and distinct"; the ladder rows are in
+	# size_law_check). One hex is across_flat, the distance between neighbouring hex centres.
 	for c in ["Frigate", "Destroyer"]:
 		row("size law %s keeps its size" % c, float(drawn[c]) / (float(HT.CLS_LEN[c]) * float(HT.SHIP_K)), 0.95, 1.0, "small hulls draw as before")
 	row("size law Cruiser in hexes", float(drawn["Cruiser"]) / across_flat, 0.9, 1.01, "a cruiser fits its own hex")
-	row("size law Battleship in hexes", float(drawn["Battleship"]) / across_flat, 1.15, 1.35, "about 1.25 hexes")
+	row("size law Battleship in hexes", float(drawn["Battleship"]) / across_flat, 1.1, 1.25, "about 1.15 hexes")
 	for c in ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]:
-		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, 1.4, 1.6, "the largest flagships about 1.5 hexes")
+		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, 1.6, 1.9, "the top tier 1.65 to 1.85 hexes")
 	for code in HT.HULL_LEN:
 		row("ship hull %s" % code, HT.drawn(float(HT.HULL_LEN[code])), 0.4 * across_corner,
 			5.0 * across_corner, "approved hull length; its export must match below")

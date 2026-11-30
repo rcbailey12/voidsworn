@@ -10,7 +10,7 @@ const ALT_BAND := preload("res://render/altitude_band.gd")
 
 const TWIST_MAX := 30.0     # degrees the drawn hull may turn off its rules facing (half a hex side)
 const TWIST_STEP := 5.0
-const SLIDE_MAX := 5.0      # world units the drawn hull may slide off its hex centre (the hex's inner radius is 8.66);
+const SLIDE_MAX := 8.0      # world units the drawn hull may slide off its hex centre (the hex's inner radius is 8.66);
                             # past SLIDE_FAR it is a last resort (a flagship beside a station needs it)
 const SLIDE_STEP := 1.0
 const SLIDE_FAR := 3.0      # slides past this cost FAR_COST more a unit, so they come after every turn

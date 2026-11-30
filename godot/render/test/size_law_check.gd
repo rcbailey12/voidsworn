@@ -7,6 +7,7 @@ extends SceneTree
 #   2. crowds: each faction's flagship with all six neighbours filled from its own line, 12 seeded rolls each
 #   3. stations: every class beside a station hex, all 6 facings (the station keeps a clear ring)
 #   4. small things: strike craft and board wrecks fit inside one hex
+#   5. the class ladder: each class step draws at least 15 percent bigger; the top tier at least 1.45 battleships
 #
 # Hulls: the real installed hull when the PC build has it, else a box of its measured shape
 # (render/test/fixtures/hull_footprints.json, from the installed glbs). Prints one line per row and a SIZE_LAW_CHECK
@@ -165,6 +166,46 @@ func _small() -> void:
 	_row("hold beacon follows the law", is_equal_approx(BOARD.BEACON_LEN, HT.drawn(BOARD.BEACON_SRC_LEN)), "%.2f" % BOARD.BEACON_LEN)
 
 
+# Ryan, Nov 30 21:33 UTC: "make sure the super-dread, the battle barge, etc don't end up being too muddied with other
+# classes in size. they should feel powerful and distinct". Each step up the ladder draws at least STEP bigger, the top
+# tier at least TOP_OVER_BB times a battleship, and a carrier sits between a cruiser and a battleship.
+const STEP := 1.15
+const TOP_OVER_BB := 1.45
+const LADDER := ["Frigate", "Destroyer", "Cruiser", "Battleship", "TOP"]
+const TOP := ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
+
+
+func _ladder() -> void:
+	var bb := HT.drawn(float(HT.CLS_LEN["Battleship"]))
+	var cr := HT.drawn(float(HT.CLS_LEN["Cruiser"]))
+	var low_top := INF
+	for c in TOP:
+		low_top = minf(low_top, HT.drawn(float(HT.CLS_LEN[c])))
+	_row("ladder top tier over a battleship", low_top >= TOP_OVER_BB * bb - 0.01,
+		"smallest top-tier ship %.2f is %.2f battleships (want %.2f)" % [low_top, low_top / bb, TOP_OVER_BB])
+	var carrier := HT.drawn(float(HT.CLS_LEN["Carrier"]))
+	_row("ladder carrier between cruiser and battleship", carrier > cr and carrier < bb, "%.2f < %.2f < %.2f" % [cr, carrier, bb])
+	for fac in FACS:
+		var have := {}
+		for cls in _classes(fac):
+			var key: String = "TOP" if cls in TOP else cls
+			have[key] = HT.drawn_length(HT.code_for(fac, cls), cls)
+		var prev := ""
+		var ok := true
+		var parts: Array = []
+		for step in LADDER:
+			if not have.has(step):
+				continue
+			if prev != "":
+				var r: float = float(have[step]) / float(have[prev])
+				ok = ok and r >= STEP - 0.005
+				parts.append("%s x%.2f" % [step.to_lower(), r])
+			else:
+				parts.append("%s %.1f" % [step.to_lower(), float(have[step])])
+			prev = step
+		_row("ladder %s" % fac, ok, ", ".join(parts))
+
+
 func _run() -> void:
 	if FileAccess.file_exists(FOOT):
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(FOOT))
@@ -178,6 +219,7 @@ func _run() -> void:
 	_crowds()
 	_stations()
 	_small()
+	_ladder()
 	battle.board.free()
 	battle.free()
 	world.free()
