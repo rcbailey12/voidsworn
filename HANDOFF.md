@@ -1,34 +1,45 @@
-# Voidsworn (Embers of the Hollow Sun): handoff (updated Nov 24, 2026; status lines refreshed for issue 1506)
+# Voidsworn: start page (the only required startup read)
 
-## 0. Status (section 0 checked Nov 24, 2026; read this first)
+## 0. Start here (true at main d4955e08, Nov 30 2026 00:25 UTC)
 
-**What to trust.** docs/RULEBOOK.md for rules (0.10: only Ryan's quoted words make a rule; one-day Board choices are notes in
-LOOP.md). contrib/opus/LOOP.md for status: "The seats", "Known traps" and the newest LATEST lines. The newest rulings are the
-FINDINGS rows from R236 on (its last row is always the newest; this file names no range top, so a ruling landing on main never
-makes it stale). The Nov 14 hand-over is in docs/archive/HANDOFF_0_2026-11-14.md; nothing under docs/archive/ is followed.
+**Read next, only what your job needs.** docs/RULEBOOK.md wins on rules; read only the section for your area
+(.claude/rules/ holds sections 3.5 to 9). contrib/opus/LOOP.md "The seats" for who does what. Look up a ruling with
+`grep "| R4" contrib/opus/FINDINGS.md`, never by reading the whole file. Nothing under docs/archive/ is followed.
 
-**The Board.** One Claude thread in the Claude Code Project, Opus 5.5 at high effort (no Fable advisor visible there, Nov 16).
-The Board routes Blender builds and paint stacks to the Opus API arm by default (R449). Ryan brought some Opus Project
-helpers back for closeout work (R463). Each helper works one issue on its own branch and never merges (RULEBOOK 2.2).
-See LOOP.md "The seats" for live assignments. Codex is on the Pro
-plan (R264), local only, six lanes on the PC (R268, R301, issue 2057): main (tools build_b, repo
-board\repo, mirror repo-mirror.git; GPU jobs), lane B (build_c, board_b\repo, repo-mirror-b.git; Godot UI), lane C (build_d,
-board_c\repo, repo-mirror-c.git; code-only), lane D (build_e, board_d\repo; code-only, R301), lanes E and F (build_f and build_g,
-board_e and board_f, repo-mirror-e.git and repo-mirror-f.git; code-only, issue 2057, live Nov 25). No Codex cloud: its model cannot be pinned (R268). DeepSeek takes code, mid-size
-included. Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan cancelled it Nov 15). Muse does written design,
-research and outside review. Codex makes concept and mock pictures (R451). Sound and anything important goes to Neon
-(Ryan, Nov 19; Neon's own accounts R363, started by
-the Board through T3 Code on the PC, R428). GPU work is sized to the job and the 5080 (R293). Every PC write is read back
-before it is relied on (LOOP Known traps).
+**Goal now.** Close out for the playtest exe (R465, R466): land the agreed fixes, build the exe from a finished main,
+verify it launches on Ryan's PC, tell him what is in and what was left out. Then a fresh Board (R480) and one cohesive
+post-playtest plan (contrib/opus/plans/ship_exteriors_plan.md, section 11 damage language, R473).
 
-**Artoo.** Ryan's ChatGPT dot is an independent technical reviewer (R295, RULEBOOK 2.7): it comments by itself on PRs and
-issues (general sweeps on issue 906), on merge issues, bugs and technical problems only, never design or taste, each comment
-marked "Artoo (technical review):" and naming the commit it read. The Board checks each finding against live main and replies.
+**Board.** One Opus thread owns merges (RULEBOOK 2.1). It swaps itself for a fresh thread at each milestone or about
+every 12 hours (R480), rewriting this page with the main sha first. Small review fixes and clashing main merges go
+straight onto the job branch (R475). Reviews are a verdict line plus blockers (R479), by Artoo plus whichever of Neon or
+an Opus review thread is free (R477).
 
-**Running now.** GitHub itself is the record of what is open and who has it (open issues and their labels; check it live
-before dispatch, RULEBOOK 0.10). LOOP's newest LATEST line says what runs on the PC.
+**PC lanes** (Codex, code only except A; bats in /mnt/project-files/board/closeout_1129/pc/, log
+pc_queue_todo.md there):
+- A (build_b): 2380 runner hands main clashes to the agent, tables one entry per line; then 2385 failed runs post why.
+- B (build_c): 2386 pre-flight check for GPU jobs.
+- C (build_d): 2338 run 2 (hit readability).
+- D (build_e): 2363 run 2 (multi-kill deaths together).
+- E (build_f): 2375 delivered (PR 2382).
+- F (build_g): 2383 PR checks path-filtered.
+- DeepSeek: 2378 fonts, then 2379 LUT tests, then 2384 stale lines.
+- ROLL_2347.bat refreshes each lane's tools as it goes idle. Still to do in one quiet window: the watcher swap and the
+  Mission Control deploy (PR 2347 rollout steps 4 and 5).
 
-**Next in the queue.** Everything else queued or running is in LOOP's newest LATEST line and the open issues on GitHub.
+**Open PRs.**
+- 2362 (2338): waits on run 2; combine with main second (clashes with merged 2370 in fx_weapons.gd, rules.gd).
+- 2357 (2336 frame spikes): Neon solo bench plus 6 picture pairs running; merge after.
+- 2372 (2363): waits on run 2.
+- 2382 (2375 death ring and lean): needs review, then three capital clips for Ryan.
+- 2371 (Muse 2365 research): run 2 brief posted (per-faction death cores, six fixes).
+- 2381 (the workflow audit rulings, newest FINDINGS rows): merge when green.
+- 2367 draft report only; 1725 Picket H7 parked.
 
-**Ryan's open picks.** FL5 The Manifest and CR4 The Honours Board are settled as the fleet and Career directions (R285, R286;
-builds 868, 869). Effects round 3 (815), the 368 storm look (717) and the shield hit (855) are closed.
+**Sound.** Wave H takes are made (231, voidsworn_test\sound_waveh\out). Next: Neon ear check, then a listening page
+for Ryan, then wiring (issue 2366 stays open).
+
+**Waits on Ryan.** Nothing blocking. He sees: the 2382 death clips, the Wave H listening page, then the exe.
+
+**After the exe.** Music for three factions, the map and bosses; admiral portraits; idle motion redo (R474); damage
+effects rebuild (R473); the six deferred ship rebuilds.
