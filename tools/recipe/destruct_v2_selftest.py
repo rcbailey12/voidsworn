@@ -181,6 +181,10 @@ def main():
                         if n: rg['ranges'].append([sv, t0, n]); t0 += n
                     order = np.argsort(ts, kind='stable'); pr['indices'] = W.add(keep.reshape(-1, 3)[order].reshape(-1), 5125, 'SCALAR', 34963)
             return D2.compact(g, bytes(W.blob))
+        def room_wrong_seg(g, blob):  # Artoo on PR 2407: another valid segment stamped on a room, the box unmoved
+            v2 = root_con(g)['v2']; r = v2['rooms'][0]; r['segment'] = (int(r['segment']) + 1) % len(v2['segments'])
+        def room_wrong_spans(g, blob):
+            v2 = root_con(g)['v2']; r = v2['rooms'][0]; r['spans'] = sorted(set(r.get('spans') or []) | {(int(r['segment']) + 1) % len(v2['segments'])})
         def no_v2(g, blob): root_con(g).pop('v2')
         case('missing_label', sj_on, drop_label, 'have no segment label')
         case('mixed_label', sj_on, mix_label, 'mix two segment labels')
@@ -190,6 +194,8 @@ def main():
         case('joint_dropped', sj_on, drop_joint, 'joint 0 (v1 seam 0) should part segments')
         case('legal_disallowed', sj_on, bad_legal, 'the legal list allows [[2]]')
         case('room_under_hole', sj_on, room_open, 'reach open space')
+        case('room_wrong_segment', sj_on, room_wrong_seg, 'but its centre lies in segment')
+        case('room_wrong_spans', sj_on, room_wrong_spans, 'but its corners lie in')
         case('switch_no_v2', sj_on, no_v2, 'has no voidsworn_destruct.v2')
         case('v2_no_switch', sj_off, lambda g, b: None, 'does not switch it on')
         print('PASS destruct v2: the payload and its check are proved on the fixture ship' if not bad else f'FAIL {bad} case(s) did not behave')

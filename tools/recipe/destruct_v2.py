@@ -642,6 +642,17 @@ def validate(g, blob, code, switch):
             if not (a < b).all() or not r.get('kind') or not 0 <= int(r.get('segment', -1)) < nseg:
                 probs.append(f'destruct v2: room {r.get("name")} is malformed (box, kind or segment)'); continue
             c = (a + b) / 2
+            # Artoo on PR 2407: ownership is recomputed from the box and the seams, so a room stamped with another valid
+            # segment (a magazine on the wrong wreck piece) fails here, before any game reader trusts it
+            if seams and all('bits' in sg for sg in segs):
+                sig_id = {tuple(int(v) for v in sg['bits']): int(sg['id']) for sg in segs}
+                corners = np.array([[x, y, z] for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2])])
+                want_seg = sig_id.get(tuple(int(v) for v in signature([c], seams)[0]), -1)
+                want_spans = sorted({sig_id.get(tuple(int(v) for v in bb), -1) for bb in signature(corners, seams)} - {-1})
+                if int(r.get('segment', -1)) != want_seg:
+                    probs.append(f'destruct v2: room {r["name"]} says segment {r.get("segment")}, but its centre lies in segment {want_seg}')
+                if sorted(int(v) for v in (r.get('spans') or [])) != want_spans:
+                    probs.append(f'destruct v2: room {r["name"]} spans {r.get("spans")}, but its corners lie in {want_spans}')
             if (a < hlo - tol).any() or (b > hhi + tol).any(): probs.append(f'destruct v2: room {r["name"]} reaches outside the hull\'s box'); continue
             # Artoo on PR 2407: the room's volume against the real shell, not a box: its centre and its corners (pulled 5
             # percent in, as a room touches the liner) must each see the hull's own skin along all six axis rays, so a room
