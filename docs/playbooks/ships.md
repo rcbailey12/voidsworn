@@ -692,6 +692,19 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
    calibrated to the single battle light rig, and that faction's READ albedo lift stops applying to those hulls. Order as
    the work lands: Eclipse (1422), Navy flagship H4_11 (1681), Glasswright flagship I8_37 (1682), Chorus (1683),
    Hullbreakers (1684), Sunward at its next fleet update. Never lift a single ship by hand to match.
+   Ship exteriors Wave 1 (issue 1778, plan contrib/opus/plans/ship_exteriors_plan.md) gives each stack a two-sided profile
+   and scale cues; the faction lines as they land (each until Ryan picks it from the pilot sheet):
+   - **Sunward** (issue 2410, Ryan's pick B): `AUTHORED_LOOK = True`, its paint written at the shown tone (the 1.45 READ lift
+     now only reaches the legacy A4 coat and the old inside fallback); body iron metal 0.55, worked iron (bands, rims,
+     bolts, brass machinery) 0.90 at roughness 0.22, bare worn edges 0.16, recessed fields 0.12 and soot 0 (coated, not
+     metal); never rust, never blue light. Scale cues: wide ember windows built as small lit pane clusters (`parts.slit`:
+     chamfered frame with corner bolts, dark reveal, worked-iron mullions, sill and brow, one dark pane in three or more),
+     a stencil hull number from the game code, hatch stencils and deck-edge frost ticks, all under the 6 percent frost cap
+     (`stack.frost_share`). Pilot V16_37.
+   - **Chorus** (issue 2410, stack only; ships rebuilt in 1291): metal 0 everywhere; its split is wet against dry: wet
+     crevices (roughness about 0.14, darker) at the scute roots, the deep contact shadows and in the pores, against dry
+     chalky horn. Scale cues: fine keratin ridges along the growth and sparse pores on the horn, in the normal map and the
+     colour. Never round lit windows or glowing slits, never red or magenta flesh on the hull. Stack proof on B20_11.
 4. **Hard points and turrets.** Every new destroyer and larger carries `hp_rcs` and `hp_board`, and articulated turrets
    where the faction uses them (HARDPOINTS.md). Known gaps: V16_37 (next Sunward update), D20_23 (inside 1422).
 
