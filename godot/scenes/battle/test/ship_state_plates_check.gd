@@ -205,22 +205,35 @@ func _round_three(b) -> void:
 
 
 func _check_forced_crossing(b, pair: Array[String]) -> void:
-	# The size law (R491) cleared this formation's crossings, so draw the packed pair at dreadnought length for one pass:
-	# their footprints must cross, and the battle's own suppression must still hide one so no visible marks cross.
+	# The size law (R491, R496) cleared this formation's crossings, so draw the packed pair at dreadnought length for one
+	# pass, with nothing selected or aimed so only two ordinary footprints meet: they must cross, the battle's own
+	# arbitration must hide exactly one, and both must come back once the pair is drawn at its real length again.
 	var a: ShipView = b.views[pair[0]]
 	var c: ShipView = b.views[pair[1]]
+	var keep_sel: String = b.sel
+	var keep_target: String = b.target
+	b.select("")
+	b.target = ""
+	for v: ShipView in b.views.values():
+		v.set_selected(false)
+	b._board_marks(true)
+	_check(not a.has_highlight() and not c.has_highlight() and a.marker.visible and c.marker.visible,
+		"unselected, both footprints show before the forced crossing")
 	var keep := [a.L, c.L]
 	var big := HullTable.drawn_length("", "Dreadnought")
 	a.L = big
 	c.L = big
 	_check(_crosses(a, false, c, false), "a dreadnought-length pair on neighbouring hexes has crossing footprints")
 	b._board_marks(true)
-	_check(_visible_crossings(b) == 0 and not (a.marker.visible and c.marker.visible),
-		"footprint suppression hides one of the crossing pair")
+	_check(int(a.marker.visible) + int(c.marker.visible) == 1 and _visible_crossings(b) == 0,
+		"footprint arbitration hides exactly one of two crossing ordinary footprints")
 	a.L = keep[0]
 	c.L = keep[1]
 	b._board_marks(true)
-	_check(_visible_crossings(b) == 0, "the pair's marks come back clear at their real length")
+	_check(a.marker.visible and c.marker.visible and _visible_crossings(b) == 0, "both footprints come back at their real length")
+	b.select(keep_sel)
+	b.target = keep_target
+	b._board_marks(true)
 
 
 func _check_rail(layer: PlateLayer, vs: Vector2) -> void:

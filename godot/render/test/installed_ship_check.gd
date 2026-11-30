@@ -88,7 +88,8 @@ func _run() -> void:
 			for at in spots:
 				check(at.distance_to(craft.position) > 0.5 * HT.craft_length(), "two %s wing craft draw on the same spot" % code)
 			spots.append(craft.position)
-		check(sv.hull.craft.size() >= 3, "a %s wing has %d craft, not 3 or more" % [code, sv.hull.craft.size()])
+		var want_n := 6 if str(source_row["faction"]) == "chorus" else 3   # ShipView: a Chorus swarm of six, three elsewhere
+		check(sv.hull.craft.size() == want_n, "a %s wing has %d craft, not %d" % [code, sv.hull.craft.size(), want_n])
 	var have := {}
 	for n in sv.find_children("*", "", true, false):
 		have[str(n.name)] = true

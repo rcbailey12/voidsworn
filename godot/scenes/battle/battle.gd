@@ -80,6 +80,7 @@ const MOVE_CRUISE := 0.8      # a hull cruises a hex in this share of its hex ti
 # battleship up changes. Cinematic flown moves only.
 const ALT_BAND := preload("res://render/altitude_band.gd")   # issue 1582
 const REST_POSE := preload("res://render/rest_pose.gd")   # issue 2471: the drawn rest pose (RULEBOOK 7.10a)
+const BLOCKERS := preload("res://world/blocker_visuals.gd")   # issue 2471: its solid-hex inventory
 const MOVE_ESCORT_PACE := 1.14
 const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
@@ -3277,15 +3278,13 @@ func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
 
 
 # Issue 2471 (RULEBOOK 7.10a): the plane obstacles a hull's rest pose must clear: every other hull at its drawn rest pose
-# and every station hex (a station keeps a clear ring). Strike wings patrol above the ships and are left out.
+# (soft) and every solid hex (hard: map holes and every BLOCKING terrain cell, read through the board's own blocker
+# inventory, world/blocker_visuals.gd solid_cells). Strike wings patrol above the ships and are left out.
 func _rest_obstacles(sv: ShipView) -> Array:
 	var boxes := _hull_obstacles(sv)
 	if is_instance_valid(board):
-		var terrain: Dictionary = V.get("terrain", {})
-		for key in terrain:
-			if str(terrain[key]) == "station":
-				var qr: PackedStringArray = str(key).split(",")
-				boxes.append(REST_POSE.station_box(board.hex_world(int(qr[0]), int(qr[1]))))
+		for cell: Vector2i in BLOCKERS.solid_cells(V, TBL.get("BLOCKING", {})):
+			boxes.append_array(REST_POSE.solid_hex_boxes(board.hex_world(cell.x, cell.y)))
 	return boxes
 
 
@@ -3298,31 +3297,63 @@ func _solve_rest(u: Dictionary, sv: ShipView, pos: Vector3, yaw: float) -> Dicti
 	return REST_POSE.solve(Vector3(at.x, 0.0, at.z), yaw, _flight_half(sv, 0.0), _rest_obstacles(sv))
 
 
-# Issue 2471: two hulls share the room. Each idle neighbour whose drawn hull sits too close to this one's rest pose solves
-# its own rest pose again (it eases there; its rules root and band stay). A turn on both sides clears far more than one.
+# Issue 2471: hulls share the room. Every idle hull near this one whose drawn hull sits too close solves its own rest pose
+# again (it eases there; its rules root and band stay), and takes the new pose when it leaves that hull more room on the
+# plane than its old one without reaching into a solid hex. A few passes let a crowd settle: a turn on every side clears
+# far more than one hull turning alone. Small crowds only, so it stays cheap.
+const SETTLE_PASSES := 4
+const HEX_REACH := 17.33   # one neighbour step
+
+
 func _nudge_neighbours(sv: ShipView) -> void:
 	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty():
 		return
-	var half := _flight_half(sv, 0.0)
+	for pass_i in SETTLE_PASSES:
+		var moved := false
+		for id in _rest_crowd(sv):
+			var other := views[id] as ShipView
+			var now := _rest_score(other)
+			if now[0] >= REST_POSE.MARGIN and now[1] >= 0.0:
+				continue
+			var r := _solve_rest(VU.get(id, {}), other, other.position, other.cur_yaw)
+			var after := [float(r.get("gap", INF)), float(r.get("solid_gap", INF))]
+			if after[1] >= 0.0 and (now[1] < 0.0 or after[0] > now[0] + 0.05):
+				other.set_rest(float(r["yaw"]), r["shift"])   # the target pose; the view eases there
+				moved = true
+		if not moved:
+			return
+
+
+# The idle hulls within reach of sv's drawn hull, sv itself included.
+func _rest_crowd(sv: ShipView) -> Array:
+	var out: Array = []
+	var reach := 2.0 * Vector2(sv.flight_half.x, sv.flight_half.z).length() + 2.0 * REST_POSE.SLIDE_MAX + HEX_REACH
 	for id in views:
 		var other := views[id] as ShipView
-		if not is_instance_valid(other) or other == sv or other.dead or other.busy() or not other.visible \
+		if not is_instance_valid(other) or other.dead or (other != sv and other.busy()) or not other.visible \
 				or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
 			continue
-		var gap := ALT_BAND.flat_gap(sv.rest_position(), half, sv.rest_heading(), other.rest_position(),
-			_flight_half(other, 0.0), other.rest_heading())
-		if gap >= REST_POSE.MARGIN:
-			continue
-		var r := _solve_rest(VU.get(id, {}), other, other.position, other.cur_yaw)
-		if float(r.get("gap", INF)) >= REST_POSE.MARGIN:   # only a pose that clears everything; else keep its own
-			other.set_rest(float(r["yaw"]), r["shift"])
+		if other.position.distance_to(sv.position) <= reach:
+			out.append(id)
+	return out
+
+
+# A hull's worst plane gap at its current rest pose: [to other hulls, to solid hexes].
+func _rest_score(sv: ShipView) -> Array:
+	var half := _flight_half(sv, 0.0)
+	var hulls: Array = []
+	var solids: Array = []
+	for box in _rest_obstacles(sv):
+		(solids if bool(box.get("solid", false)) else hulls).append(box)
+	return [REST_POSE.worst_gap(sv.rest_position(), half, sv.rest_heading(), hulls),
+		REST_POSE.worst_gap(sv.rest_position(), half, sv.rest_heading(), solids)]
 
 
 func _set_rest_band(u: Dictionary, sv: ShipView) -> void:
 	var y := ALT_BAND.height(u)
 	var rest := _solve_rest(u, sv, sv.position, sv.cur_yaw)
 	sv.set_rest(float(rest["yaw"]), rest["shift"])
-	if float(rest.get("gap", INF)) < REST_POSE.MARGIN:
+	if float(rest.get("gap", INF)) < REST_POSE.MARGIN or float(rest.get("solid_gap", INF)) < 0.0:
 		# not clear on its own: let the idle neighbours turn too, then take the room they leave
 		_nudge_neighbours(sv)
 		rest = _solve_rest(u, sv, sv.position, sv.cur_yaw)
