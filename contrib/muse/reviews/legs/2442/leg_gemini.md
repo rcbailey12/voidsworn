@@ -1,7 +1,7 @@
 # Leg: issue 2442, per-detail and per-layer agent plans
 
-Reviewer: Gemini Hydrogen (Flash seat; Flash NOT listed in the picker, Hydrogen substituted per Ryan's Nov 29 ruling, recorded as Hydrogen, never as Flash). Chat: https://gemini.google.com/app/5864665d9755ad58
-Gate: Hydrogen verified selected in the picker before submitting, header still showed Hydrogen after generation. Gemini's own gate text in its reply also names Hydrogen, not Flash. Signed in as Ryan Bailey, Pro (rcbailey12@gmail.com).
+Reviewer: Gemini Hydrogen (Flash seat; Flash NOT listed in the picker, Hydrogen substituted per Ryan's Nov 29 ruling, recorded as Hydrogen, never as Flash). Chat: link kept in the private review record (removed for the public repo, Artoo on PR 2450).
+Gate: Hydrogen verified selected in the picker before submitting, header still showed Hydrogen after generation. Gemini's own gate text in its reply also names Hydrogen, not Flash. Signed in on the owner account.
 Pack coverage: all six files confirmed read by name (01 ship_exteriors_plan section 13, 02 layered_effects_plan whole file, 03 effects.md section 1, 04 ships.md section 3, 05 FINDINGS R485-R487, 06 NOTES.md 2419). Brief and all six files pasted verbatim, one per message, in order 01, 02, 06, 03, 04, 05. No other review read.
 Capture gap: Gemini generated a leg spontaneously immediately after file 6 was pasted, before the step 4 prompt was sent. That first leg had the same verdict, REQUEST CHANGES, and the same four blockers in slightly different wording. After the step 4 prompt, Gemini generated a second leg. The leg below is the second leg, produced in direct response to step 4, verbatim. Wording otherwise verbatim; no em dashes in the leg text.
 

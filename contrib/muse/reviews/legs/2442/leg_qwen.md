@@ -1,7 +1,7 @@
 # Leg: issue 2442, per-detail and per-layer agent plans
 
 Reviewer: Qwen (gate model Qwen4-Max). SEAT EMPTY: daily limit hit, no leg produced, no substitution.
-Chat: https://chat.qwen.ai/c/53a45536-5cc9-4a53-8f6d-24ab90f91e9b
+ Chat: link kept in the private review record (removed for the public repo, Artoo on PR 2450).
 Gate: Qwen4-Max verified in the model selector and header before submitting; header still showed Qwen4-Max after submitting, but no generation occurred.
 Daily-limit notice, verbatim, as shown under the sent brief: "You've reached today's Qwen4-Max limit. Upgrade your membership or switch to another model above to continue." with Upgrade and Select Mode controls.
 Pack coverage: 0 of 6 files. Only the leg brief was sent as the first message in the new chat; none of the six pack files were pasted, so the model confirmed reading none of them.
