@@ -8,6 +8,7 @@ extends RefCounted
 # the wrecks drift, tumble and cool. No worker wait blocks a death frame.
 
 const SH := preload("res://fx/fx_shaders.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419 layer-split switch, off by default
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
@@ -3723,6 +3724,8 @@ static func _death_rng(s) -> RandomNumberGenerator:
 static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int) -> void:
 	if dsmoke(src) < 0.02: return   # R367: a faction whose death has no smoke (the Glasswrights)
 	if not p.is_finite(): return
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: the blast's soot as expanding gas (the pictures keep the fire)
+	if LY != null: LY.blast_soot(fx, src, p, n, px * STAGING_UNITS_PER_PIXEL, life, delay)
 	var r := _death_rng(src)
 	var count := r.randi_range(lo, hi)
 	var side := Vector3(r.randf_range(-1.0, 1.0), 0.0, r.randf_range(-1.0, 1.0))
@@ -3745,6 +3748,11 @@ static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float
 
 static func _smoke_one(fx, src, p: Vector3, px: float, life: float, frame, vel: Vector3, look: Dictionary) -> void:
 	if dsmoke(src) < 0.02: return   # a death with no smoke (the Glasswrights, R398 acid)
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: the picture keeps its fire, the layer's gas replaces its baked smoke
+	if LY != null and not LY.NO_SMOKE.has(String(src.faction)):
+		var mi = _pic(fx, src, p, "weapons/impact/impact_", px, life, 0.80, 2.0, false, "impact", frame, vel, look)
+		if mi != null and mi.material_override is ShaderMaterial: (mi.material_override as ShaderMaterial).set_shader_parameter("fac_smoke", 0.0)
+		return
 	_pic(fx, src, p, "weapons/impact/impact_", px, life, 0.80, 2.0, false, "impact", frame, vel, look)
 
 
@@ -3773,6 +3781,8 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var story: bool = fx.death_story
 	# pass 5 (Ryan: no haze at the split): no body puff either; the chain blasts' small puffs are the smoke
 	if not story and not melting(s): _smoke_clump(fx, s, p, (away_w + Vector3.UP * 0.5).normalized(), body_px, 2.0 if capital else 1.6, frame, 0.12, 3, 3)
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends
+	if LY != null and not melting(s) and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
 	if fx.quality != "low":
 		# pass 5: no gas veil on a strained death (Ryan: no haze at the split); the sparks below stay
 		if not story and not melting(s):
