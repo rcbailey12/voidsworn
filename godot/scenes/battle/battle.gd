@@ -3739,10 +3739,14 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	fired_in_act[a_id] = nf + 1
 	var sp := speed * vk
 	var hits: Array = []
+	var shield_short: Dictionary = {}
 	var sys_txt := ""
 	for g in grp:
 		if g["t"] == "hit":
-			hits.append(g)
+			if g.get("shield_short", false):
+				shield_short = g
+			else:
+				hits.append(g)
 		elif g["t"] == "system":
 			sys_txt = str(g["text"])
 	var col: Color = FLOOK.weapon(fac)
@@ -3751,6 +3755,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	var shield_col: Color = FLOOK.shield(str(VU.get(t_id, {}).get("fac", "hegemony")))
 	var total := 0.0
 	var fx_start := -1.0
+	var short_at := 0.0
 	var hi := 0
 	# the browser's own length for this volley (fx3d.js timing), the cap for a paced wait
 	var btot := (0.32 + n * 0.25 + 0.15) if fam in ["lance", "ion"] else ((0.32 + n * 0.12 + 0.84) if fam == "torp" else (n * 0.07 + 0.49))
@@ -3762,7 +3767,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	land["break_k"] = section_break_hit(grp, int(land["break_k"]))
 	var hit_index := -1
 	for g in grp:
-		if g["t"] == "hit":
+		if g["t"] == "hit" and not g.get("shield_short", false):
 			hit_index += 1
 		elif g["t"] == "shield_down":
 			land["downs"].append(g)
@@ -3847,6 +3852,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		# issue 1211: the fx gives one arrival per SHOT (misses too); each hit lands on its own shot's arrival, on the
 		# effect clock (hit pause slows it), with its sound, its HP drop, its number and any shield break it causes
 		var arr := hit_arrivals(shots, imp, hits.size())
+		if not shield_short.is_empty():
+			short_at = (0.3 if arr.is_empty() else float(arr.max())) + WEAPON_FX.BREAK_HULL_BEAT
 		for k in hits.size():
 			var at: float = float(arr[k])
 			var h: Dictionary = hits[k]
@@ -3890,7 +3897,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			if shots[i] and hi < hits.size():
 				_schedule_impact(t_id, hits[hi], dl + 0.24 * sp, L, shield_col, fam, hi, land, fac, wid)
 				hi += 1
-	var hold := total * sp
+	# A short lands after the shield break even when the volley is hurried, before its death can start.
+	var hold := maxf(total * sp, short_at)
 	var capture_at := 0.0
 	var reached_capture := true
 	if shots_dir != "" and fire_shots < 4 and bot:
@@ -3905,9 +3913,13 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		await _wait_volley(fx_start, hold, capture_at)
 	if _stale(gen):
 		return
+	if not shield_short.is_empty():
+		if _volley_display_current(land):
+			_apply_hit(shield_short)
+		_standalone_hit_impact(shield_short, false)
 	# the log line and the floating numbers (battle.js fireWeapon)
 	var sh_sum := 0.0
-	var hull_sum := 0.0
+	var hull_sum := float(shield_short.get("hull", 0.0))
 	var crits := 0
 	for h in hits:
 		sh_sum += float(h["shield"])

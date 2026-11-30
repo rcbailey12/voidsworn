@@ -6,6 +6,7 @@ const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
 const SOURCE := Vector3(-26, 0, 0)
 const TARGET := Vector3(26, 0, 0)
 
@@ -52,6 +53,10 @@ func _rows(key: String, off: int, kind: int) -> Array[PackedFloat32Array]:
 
 func _position(row: PackedFloat32Array) -> Vector3:
 	return Vector3(row[4], row[5], row[6])
+
+
+func _tint(row: PackedFloat32Array) -> Vector3:
+	return Vector3(row[12], row[13], row[14])
 
 
 func _staging_diameter(row: PackedFloat32Array, age: float, scales_floor: bool) -> float:
@@ -137,23 +142,58 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 	await _release()
 
 
+func _add_ship(id: String, at: Vector3, faction: String, shielded: bool) -> void:
+	var ship := Node3D.new()
+	world.add_child(ship)
+	ship.position = at
+	var mesh := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(12, 3, 4)
+	box.subdivide_width = 11
+	box.subdivide_depth = 3
+	mesh.mesh = box
+	ship.add_child(mesh)
+	fx.add_ship(id, ship, {"faction": faction, "cls": "Cruiser", "size": 1.0,
+		"meshes": [mesh], "shielded": shielded})
+
+
+func _shield_flares(weapon: String, faction: String) -> void:
+	_setup(false)
+	var thorn := weapon == "tendril"
+	var attacker := "chorus" if thorn else "voidsworn"
+	_add_ship("A", SOURCE, attacker, false)
+	_add_ship("T", TARGET, faction, true)
+	var result := fx.volley("A", "bio" if thorn else "lance", "T", {"weapon_id": weapon, "shots": [true],
+		"hits": [{"shield": 5, "hull": 0, "section": "mid"}]})
+	var tag := "%s into %s" % [weapon, faction]
+	if result.get("points", []).size() != 1 or not result.hit_pts[0].is_finite():
+		_check(false, tag + " reached the shield")
+		await _release()
+		return
+	var p: Vector3 = result.points[0]
+	var muzzle: Vector3 = result.muzzles[0].p
+	var contact: Color = Color.WHITE if faction == "hegemony" else SH.shield_contact_color(faction, FLOOK.shield(faction))
+	var expected := Vector3(contact.r, contact.g, contact.b)
+	var power: Color = FLOOK.weapon(attacker)
+	var firing := Vector3(power.r, power.g, power.b).normalized()
+	var muzzle_ok := false
+	for row in _rows("smk" if thorn else "spr", 18, 15 if thorn else 13):
+		if _position(row).is_equal_approx(muzzle) and _tint(row).normalized().is_equal_approx(firing):
+			muzzle_ok = true
+	_check(muzzle_ok, tag + " keeps the firing colour at the muzzle")
+	for kind in ([0] if thorn else [13, 18]):
+		var ends := _rows("spr", 18, kind).filter(func(row): return _position(row).is_equal_approx(p))
+		_check(not ends.is_empty() and ends.all(func(row): return _tint(row).is_equal_approx(expected)),
+			"%s: shield flare %d uses the shield contact tint" % [tag, kind])
+	await _release()
+
+
 func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 	var old_v2 := OS.get_environment("VS_WOUNDS_V2")
 	OS.set_environment("VS_WOUNDS_V2", "1" if v2 else "0")
 	_setup(false)
-	for a in [["A", SOURCE, "deathless"], ["T", TARGET, faction]]:
-		var ship := Node3D.new()
-		world.add_child(ship)
-		ship.position = a[1]
-		var mesh := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(12, 3, 4)
-		box.subdivide_width = 11
-		box.subdivide_depth = 3
-		mesh.mesh = box
-		ship.add_child(mesh)
-		fx.add_ship(a[0], ship, {"faction": a[2], "cls": "Cruiser", "size": 1.0,
-			"meshes": [mesh], "shielded": a[0] == "T" and absorbed})
+	_add_ship("A", SOURCE, "deathless", false)
+	_add_ship("T", TARGET, faction, absorbed)
 	var target = fx.ship("T")
 	fx.dstate["hit_logging"] = true
 	var result := fx.volley("A", "lance", "T", {"weapon_id": "nlance", "shots": [true],
@@ -205,6 +245,9 @@ func _run() -> void:
 		await _beam("ion", "hegemony", SH.RIB_ION, 3, calm)
 		await _beam("pulsar", "ithar", SH.RIB_PULSAR, 0, calm)
 		await _beam("turret", "ithar", SH.RIB_NEEDLE, 0, calm)
+	for faction in ["hegemony", "corsair"]:
+		await _shield_flares("lance", faction)
+		await _shield_flares("tendril", faction)
 	await _null_contact(false)
 	await _null_contact(true)
 	await _null_contact(false, "chorus")

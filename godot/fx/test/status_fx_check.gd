@@ -203,6 +203,8 @@ func _check_armor_share(api: API, attacker: Dictionary, target: Dictionary) -> v
 		var hits := api.take_events().filter(func(e): return e.t == "hit")
 		check(hits.size() == 1 and hits[0].get("armorFraction") == case[2] and result.hull == case[3],
 			"armour share matches plate mitigation apart from brace (quad %d, armour pierce %.1f)" % [case[0], case[1]])
+		check(hits.size() == 1 and hits[0].get("hit_stamp", -1) == result.combat_event.timestamp,
+			"the same armoured hit carries the combat record stamp")
 	target.shp = target.shMax
 	api.R.syncShields(target)
 	api.R.applyHit(attacker, {}, target, 2.0, 0)
@@ -315,14 +317,22 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 			"bioplasma splash uses the hull's flash palette on " + ship.faction)
 		var puffs := 0
 		var puff_colour := true
+		var cooling_cards := 0
 		for node in fx.get_children():
-			if node is MeshInstance3D and str(node.name).contains("fx_weapon_vent") and node.material_override is ShaderMaterial:
-				var born := float(node.material_override.get_shader_parameter("born"))
-				if born >= impact_at - 0.001 and born <= impact_at + 0.021:
+			var is_cool := str(node.name).contains("fx_weapon_cool")
+			var is_vent := str(node.name).contains("fx_weapon_vent")
+			if (is_cool or is_vent) and node is MeshInstance3D and node.material_override is ShaderMaterial:
+				var mat: ShaderMaterial = node.material_override
+				var born := float(mat.get_shader_parameter("born"))
+				if is_cool and absf(born - impact_at - 0.12) < 0.001:
+					cooling_cards += 1
+				if is_vent and born >= impact_at - 0.001 and born <= impact_at + 0.021:
 					puffs += 1
-					puff_colour = puff_colour and _same_hue(node.material_override.get_shader_parameter("weapon_tint"), contact)
+					puff_colour = puff_colour and _same_hue(mat.get_shader_parameter("weapon_tint"), contact)
 		check(puffs > 0 and puff_colour if allow_vapour else puffs == 0,
 			"bioplasma pressure puff keeps the contact palette or stays absent on " + ship.faction)
+		check(cooling_cards == (1 if allow_vapour else 0),
+			"bioplasma cooling gas cards on %s: %d, expected %d" % [ship.faction, cooling_cards, int(allow_vapour)])
 		if ship == eclipse:
 			check(not eclipse._marks.is_empty() and eclipse._marks.back().wound_kind == 3,
 				"the lingering bioplasma scar uses the Eclipse wound kind")

@@ -311,19 +311,23 @@ One ladder, each step plainly bigger than the last at the battle camera: las, ma
 
 **R466, three reads at camera 170.** A shield takes the hit in a brighter, whiter flash and crackle within its palette. Its
 rim and travelling ripple keep the faction colour. The Directorate gets crisp white, never amber. Eclipse contact is
-violet-white. A shot that reaches armour glances only when plate absorbed at least half the remaining damage, no hull
-damage landed and the hit did not kill. A glance barely shakes the hull and leaves no crater glow, soot or scar. Metal
+violet-white. A beam's shield-end flare and the Acid Thorn's shield pop take the shield's own contact colour. The muzzle
+keeps the firing colour. A shot that reaches armour glances only when plate absorbed at least half the remaining damage,
+no hull damage landed and the hit did not kill. A glance barely shakes the hull and leaves no crater glow, soot or scar. Metal
 throws a narrow spark fan, glass skips unheated chips and Chorus sheds tissue, not metal. A partial shield hit can ripple
 before the glance. The share comes from the same effective armour the rules used, after shields and before brace.
 The glance plays the usual material contact at half gain, a light skip on metal only, and no heavy tail.
+A shield short that reaches the hull plays after the shot that broke the shield, as a separate hull contact with its own
+damage and hit stamp. If the short kills, its contact goes to the death effect. It does not take another volley shot.
 
 A penetrating shot keeps its weapon's own hot impact and scar. The hot core sits clear of the plate and sheds its dark
 atlas edges. Reduce Flashing softens the rise and fall of the lifted core as well as the flash. Metal soot peels away behind
 the sparks. One short afterbeat points out of the strike with a quiet breach vent cue, then the wound's edge cools over about
 2.5 seconds. The rim and afterbeat keep the damage colour, including acid, plasma, ion and prism. Acid and glass use light
-in place of the new gas cone. Glasswrights and Chorus acid give off no impact vapour. The same gun leaves a larger wound when it deals
-more hull damage, within the existing mark and cutout limits. Fixed macro mouths glint for 0.11 s before firing. The gauss
-far-side sparks and chips reach about 30 percent farther without changing the slug's flight.
+in place of the new gas cone. Glasswrights and Chorus acid give off no impact vapour, including the bioplasma cooling gas card.
+The same gun leaves a larger wound when it deals more hull damage, within the existing mark and cutout limits. Fixed macro
+mouths glint for 0.11 s before firing. The gauss far-side sparks and chips reach about 30 percent farther without changing
+the slug's flight.
 
 For the Board's c170 sheet, use the six matched shots in `godot/bench/look_moments_hits_2338.json`. The penetration
 rows also sample the vent and the end of the cooling edge. Shoot after checks and review pass (R407).

@@ -4411,6 +4411,11 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 			if jt(ar) and not jt(t.get("dead")):
 				var arc_hit := _combat_hull(t, float(ar), origin)
 				if t["hp"] <= 0 and fatal.is_empty(): fatal = arc_hit
+				# The electrical short is a hull contact after the volley, not one of its shots.
+				if float(arc_hit["hull_applied"]) > 0.0:
+					emit({"t": "hit", "unit": _uid(u), "target": t["id"], "quad": quad, "shield": 0,
+						"hull": arc_hit["hull_applied"], "crit": false, "hit_stamp": arc_hit["timestamp"],
+						"shield_short": true, "float": false})
 				res.hull += ar; u["dealt"] = u["dealt"] + ar; boonFx(t, "s_arc", "−" + ns(ar), -56)
 	if res.hull > 0: flt(t, "−" + ns(res.hull) + " hull", "#ffd27a" if res.crits else "#ffae42", 0)
 	if res.hits == 0: flt(t, "Miss", "#9a9384", 0)

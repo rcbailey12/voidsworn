@@ -101,8 +101,8 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 		if sx != null:
 			sx.play("hit_thorn_crumble", {"pos": p}))
 	var FXW = _fxw()
-	# Keep the hull's strike palette from PR 1904. The shield gets a smaller bone-coloured pop.
-	var tint: Color = BONE.lerp(col, 0.3) if shield else FXW._impact_color(
+	# Keep the hull's strike palette from PR 1904. The smaller shield pop takes the shield's own tint.
+	var tint: Color = FXW._shield_contact_color(target) if shield else FXW._impact_color(
 		FXW._impact_response(target), target, Color(1.0, 0.95, 0.82))
 	fx.spr(p, T, 0.10, tint, 1.9 if shield else 6.0, 0.6 * k, 1.4 * k, 0)
 	for j in (3 if shield else 4):
