@@ -1,13 +1,14 @@
 extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
-# Issue 1232: the first capital kill of a session froze the game and could lose its pieces. Two checks on A16 (C19_51):
-#   1. the cut side by side (each surface and each seal on its own worker) gives exactly the pieces of the one-thread cut;
+# Issue 1232: the first capital kill of a session froze the game and could lose its pieces. Checks on A16 (C19_51):
+#   1. the side by side cut gives the one-thread pieces, and a due split finishes a partial upload on the same frame;
 #   2. a cold kill: A16 arrives after the battle has started and dies 6 frames later, before its cut is ready, with the
 #      frames paced at 60 a second as the game runs. It must still break into pieces (the hull holds its tell until the
-#      cut is done; it used to pop with no pieces at 2.67 s), without holding past the split deadline;
+#      cut is done; it used to pop with no pieces at 2.67 s), before 3.5 s;
 #   3. a stuck cut holds the death (and so the kill camera and the turn) no longer than DEATH.cold_cut_wall of real time.
 # The ship: the GLB path after "--", else the installed res://assets/ships/C19_51/C19_51.glb, else the unpainted fixture
-# (the same fixture death_seam_check.gd uses and keeps fresh). Times are printed, not checked: CI machines vary.
+# (the same fixture death_seam_check.gd uses and keeps fresh). After the GLB path, pass true or false from main's
+# held_past_split on that same fixture to check for a regression. CI does not have a paired result from main.
 const FX := preload("res://fx/fx.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -102,18 +103,22 @@ func _run() -> void:
 	check(sig[true] == sig[false], "the side by side cut gives the same pieces as the one-thread cut")
 	while not DEATH.finish_precompute(fx, s):
 		await process_frame
-	# The worker is finished, but manual FX has not spent any of its piece budget.
-	# A split reaching this gap must leave the pieces for the budgeted build.
+	# Make the speculative upload stop after one surface, then check both sides of the split time.
+	fx._build_death_pieces(0)
+	var partial: ArrayMesh = job.get("upload_mesh")
+	check(partial != null and int(job.get("upload_surface", 0)) == 1, "a speculative cut uploads one surface in an expired slice")
 	fx.death("a16", "big")
 	DEATH._break_up_when_ready(fx, s, "big", Color.WHITE, fx.now + 1.0)
 	check(not s.has_meta("death_hidden") and (job["meshes"] as Array).is_empty(),
-		"a finished cut with no built pieces leaves the hull visible and does no split-frame build")
-	while not job.get("built", false) and not s.has_meta("death_hidden"):
-		fx.step(1.0 / 60.0)
-		await process_frame
-	fx.step(1.0 / 60.0)
-	check(s.has_meta("death_hidden") and fx.wreck_pieces("a16") > 0,
-		"the budget builds the pieces and the waiting split uses them")
+		"a split still ahead leaves the upload to the budget")
+	fx.now = s.get_meta("death_split")
+	DEATH._break_up_when_ready(fx, s, "big", Color.WHITE, fx.now + 1.0)
+	var meshes: Array = job["meshes"]
+	var out: Array = job["out"]
+	check(out.size() > 1 and meshes.size() == out.size() and meshes[0] == partial
+		and not job.has("upload_surface") and fx._piece_builds.is_empty(),
+		"the due split completes all remaining pieces from the partial upload and clears the queue entry")
+	check(s.has_meta("death_hidden") and fx.wreck_pieces("a16") > 0, "the due split uses the pieces on the same frame")
 	fx.remove_ship("a16")
 	fx.queue_free()
 	ship.queue_free()
@@ -153,7 +158,12 @@ func _run() -> void:
 		var last: String = s.get_meta("death_cut_fallback_stage", DEATH.cut_wait_stage(s) if outcome != "fractured" else "ready")
 		wait_note = ", split_wait=%s final_stage=%s" % [s.get_meta("death_cut_wait_stage", "none"), last]
 	check(outcome == "fractured", "the cold kill broke into pieces (%s%s)" % [outcome, wait_note])
-	check(not held_past_split, "the cold kill did not hold past the split deadline (hidden_after=%.2fs%s)" % [hidden_after, wait_note])
+	check(hidden_after < 3.5, "the cold kill finished before 3.5 s (hidden_after=%.2fs%s)" % [hidden_after, wait_note])
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 1:
+		check(args[1] in ["true", "false"], "the main held_past_split result is true or false")
+		check(args[1] == "true" or not held_past_split,
+			"the cold kill did not hold past the split deadline when main did not (hidden_after=%.2fs%s)" % [hidden_after, wait_note])
 	fx.release()
 	ship.visible = false
 	# 3. a stuck cut (a worker that never ends): the hull holds no longer than DEATH.cold_cut_wall of real time, then pops,

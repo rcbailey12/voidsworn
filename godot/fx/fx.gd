@@ -1787,6 +1787,17 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 		queue_death_pieces(ship, job)
 
 
+func finish_death_pieces_now(ship: SHIP, job: Dictionary) -> void:
+	if not DEATH.build_pieces(self, ship, job, -1):
+		return
+	for i in _piece_builds.size():
+		var entry: Array = _piece_builds[i]
+		if entry[0] == ship and is_same(entry[1], job):
+			_piece_builds.remove_at(i)
+			break
+	count_install("death pieces")
+
+
 func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3Array, bob: Vector3) -> void:
 	# Only the triangle field runs on the worker. Normal generation, uploads
 	# and the posed hit collider stay on the main thread under the cover.

@@ -1901,9 +1901,8 @@ static func finish_precompute(fx, s) -> bool:
 	return true
 
 
-# Issue 600 (R118): the pieces' materials and colliders are built a few at a time within a main-thread budget each
-# frame, never all in one frame (on A16, 16 pieces cost 40 to 60 ms together). A cut is ready for the split only
-# once its meshes, materials and shapes are built.
+# Issue 600 (R118): build pieces a few at a time within a main-thread budget while the split is still ahead.
+# Once the split is due, a negative deadline finishes the remaining meshes, materials and shapes on this frame.
 static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	if s.has_meta("death_hidden") or fx.ships.get(s.id) != s:
 		return true
@@ -1911,7 +1910,8 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	var meshes: Array = job["meshes"]
 	var lods: Array = job.get("lods", [])
 	var pieces: Array = job.get("out", []) if job.get("out") != null else []
-	var slice_surfaces := not bool(job.get("death_priority", false))
+	var budgeted := deadline >= 0
+	var slice_surfaces := budgeted and not bool(job.get("death_priority", false))
 	while meshes.size() < pieces.size():
 		var i := meshes.size()
 		var pc: Dictionary = pieces[i]
@@ -1946,7 +1946,7 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 			var shape_start := Time.get_ticks_usec()
 			pc["shape"] = safe_convex(pc["hull"])
 			fx.pend("piece_shape", shape_start)
-		if Time.get_ticks_usec() >= deadline: break
+		if budgeted and Time.get_ticks_usec() >= deadline: break
 	job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
 	fx.pend("piece_meshes", t0)
 	job["built"] = meshes.size() == pieces.size()
@@ -1959,7 +1959,7 @@ static func _piece_mesh(pc: Dictionary, weathered := false, fx = null) -> ArrayM
 	return _piece_materials(_piece_geometry(pc), pc, weathered, fx)
 
 
-# The renderer only sees this step on the main thread, after the cut has been joined.
+# The renderer only sees this step on the main thread, after the worker publishes the base cut.
 static func _piece_surface_count(pc: Dictionary) -> int:
 	return (pc["surfs"] as Array).size() + int(pc.has("cap"))
 
@@ -3504,8 +3504,8 @@ static func _update_dying(fx, s) -> void:
 		if is_instance_valid(pose["mi"]): (pose["mi"] as Node3D).global_transform = s.root.global_transform * motion * (pose["pose"] as Transform3D)
 
 
-# A worker or budgeted piece build never blocks the split frame. Use a built previous cut only if it has the same
-# damage. Otherwise the hull holds its tell until its own cut is ready: issue 1232, a capital
+# Never join an unfinished worker on the split frame. If the base cut is ready, finish its upload when the split is
+# due. Use a built previous cut only if it has the same damage. Otherwise the hull holds its tell: issue 1232, a capital
 # killed before its first cut was ready (A16's cut ran 5.4 s on the PC against a 2.67 s death) popped with no pieces.
 # The wait is capped: a cut still running cold_cut_wall seconds of real time after the death ends in the no-pieces pop, so
 # the kill camera and the turn (both wait for the core flash) never hold longer than that (Board on PR 1240: well under the
@@ -3537,10 +3537,15 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var prev: Dictionary = s.get_meta("cut_prev", {})
 	var prev_ready: bool = s.cut_matches_damage(prev) and prev.get("built", false)
-	if worker_done and s.cut_matches_damage(job) and job.get("built", false):
-		fx.pend("split:collect_cut", t0)
-		_break_up(fx, s, cause, tint, job)
-		return
+	var current_ready: bool = worker_done and s.cut_matches_damage(job)
+	var split_due: bool = fx.now >= float(s.get_meta("death_split", INF))
+	if current_ready:
+		if split_due and not job.get("built", false) and job.get("out") is Array:
+			fx.finish_death_pieces_now(s, job)
+		if job.get("built", false):
+			fx.pend("split:collect_cut", t0)
+			_break_up(fx, s, cause, tint, job)
+			return
 	if not worker_done and prev_ready:
 		fx.discard_ship_cut(s)
 		fx.pend("split:collect_cut", t0)
@@ -3549,14 +3554,15 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	if not job.is_empty() or s.damage_pending():
 		var waited := float(Time.get_ticks_usec() - int(s.get_meta("death_wall_usec", Time.get_ticks_usec()))) / 1e6
 		if fx.now < deadline or waited < cold_cut_wall:
-			if worker_done and s.cut_matches_damage(job):
+			if current_ready:
 				job["death_priority"] = true
 				fx.prioritize_death_pieces(s, job)
 			if fx.now >= deadline and not s.has_meta("death_cut_wait"):
 				s.set_meta("death_cut_wait", fx.now)
 				s.set_meta("death_cut_wait_stage", cut_wait_stage(s))
 				fx.notes.append("cut wait %s" % str(s.id))
-			var step := 0.000001 if worker_done else 0.05
+			# Once the split is due, use the first frame that sees the finished cut.
+			var step := 0.000001 if worker_done or split_due else 0.05
 			fx.later(minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step, func l_break_up() -> void: _break_up_when_ready(fx, s, cause, tint, deadline))
 			return
 	s.set_meta("death_cut_fallback_stage", cut_wait_stage(s))
