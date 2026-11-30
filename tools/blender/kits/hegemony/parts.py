@@ -797,7 +797,8 @@ def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006, panes=None):
         for k in range(1, n):
             y = -w / 2 + w * k / n
             p.add('mullion', 'mount', 'htrim', block(pane, depth * 0.5, mw / 2, h / 2, 0, yo=y))
-        p.add('visor', 'mount', 'hmetal', block(depth * 0.85, depth * 1.08, w / 2 + fr, fr * 0.25, 0, zo=h / 2 + fr * 0.75))
+        # the visor starts at the frame's face: buried inside it, its top and end faces lay on the frame's (z-fighting)
+        p.add('visor', 'mount', 'hmetal', block(depth, depth * 1.08, w / 2 + fr, fr * 0.25, 0, zo=h / 2 + fr * 0.75))
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
     return p

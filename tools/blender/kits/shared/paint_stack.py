@@ -1184,6 +1184,9 @@ def run(S, out, cell, res, parts_res, samples, textures_dir=None):
     if getattr(S, 'AUTHORED_LOOK', False):
         for material in (HM, PM):
             material['authored_look'] = 1
+            # issue 2408: the stack's game values for an authored surface (look.gd reads rim, rim_tint and ao_light from the
+            # glTF extras), set here so they never depend on another bake step running
+            for k, v in getattr(S, 'AUTHORED_EXTRAS', {}).items(): material[k] = v
     # issue 601: these surfaces carry the stack's own roughness; the game gives them the soft rim light (godot/render/look.gd RIM
     # soft), not the full specular that flared white on them at the close cameras. glTF writes it as the material's extras.
     if getattr(S, 'SOFT_RIM', True):

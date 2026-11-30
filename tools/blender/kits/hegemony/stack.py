@@ -42,7 +42,8 @@ AUTHORED_LOOK = True
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # The game values the READ row used to set, written into the authored materials' glTF extras (look.gd reads rim, rim_tint and
-# ao_light from them on an authored surface), so the rim stays what it was. See authored_extras() below.
+# ao_light from them on an authored surface), so the rim stays what it was.
+# shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
 AUTHORED_EXTRAS = dict(rim=.08, rim_tint=.20, ao_light=.55)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
@@ -222,22 +223,6 @@ def legacy_panel_colour(c, colour):
     BARE = _LEGACY_CAP_LIN
     GRIME = RUST = RUST_DARK = _legacy_lin(CONCEPT['hull_shade'][0])
     return colour
-
-
-def authored_extras(*_):
-    """issue 2408: write AUTHORED_EXTRAS onto every material the shared bake marked authored_look (the hull and parts atlases),
-    so the glTF extras carry them to look.gd. The shared stack marks the materials but writes no game values of its own (and
-    tools/blender/kits/shared/ is out of this job's scope, so the stack does it). The shared bake marks the hull and parts
-    materials and then bakes the engine glow, which calls engine_glow_nodes below; that calls this, so the marks are on the
-    materials before bake_sheet.py saves CELL.blend, which stage 7 exports. (A save handler was tried first: a Python handler
-    left in bpy.app.handlers kept the bpy process from exiting after the bake, so it is not used.) The clean home is one line
-    in shared/paint_stack.py where it sets authored_look (copy S.AUTHORED_EXTRAS); the PR proposes it. A material that already
-    carries a value keeps it."""
-    for m in bpy.data.materials:
-        if m.get('authored_look') == 1:
-            for k, v in AUTHORED_EXTRAS.items():
-                if k not in m.keys(): m[k] = v
-
 
 
 def _zone_of(nt):
@@ -495,7 +480,6 @@ def glow_vertex(o):
 
 def engine_glow_nodes(nt, r, e, d, a, tc, H):
     """One exportable map: original engine/strip light, graded ion lens and dimmer blue field contacts (R304)."""
-    if AUTHORED_LOOK: authored_extras()      # issue 2408: the authored materials exist by now (see authored_extras)
     from paint_stack import _throat_glow
     node, math_, ramp, mixc, mulc = (H[k] for k in ('node', 'math_', 'ramp', 'mixc', 'mulc'))
     original = _throat_glow(nt, ENGINE_GLOW, r, e, d, a, tc, H['noise'])

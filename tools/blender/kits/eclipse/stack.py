@@ -52,7 +52,8 @@ GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # The game material values the READ row used to set, written into the authored materials' glTF extras (look.gd reads rim,
 # rim_tint and ao_light from them on an authored surface). The dark Eclipse keeps its outline on the darkest sky through this
-# rim (R227); without it the authored default (0.08, 0.15) would drop the outline. See authored_extras() below.
+# rim (R227); without it the authored default (0.08, 0.15) would drop the outline.
+# shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
 AUTHORED_EXTRAS = dict(rim=.40, rim_tint=.50, ao_light=.40)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
@@ -219,21 +220,6 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', fine, H['depth']))
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
-def authored_extras(*_):
-    """issue 2408: write AUTHORED_EXTRAS onto every material the shared bake marked authored_look (the hull and parts atlases),
-    so the glTF extras carry them to look.gd. The shared stack marks the materials but writes no game values of its own (and
-    tools/blender/kits/shared/ is out of this job's scope, so the stack does it). The shared bake marks the hull and parts
-    materials and then bakes the engine glow, which calls engine_glow_nodes below; that calls this, so the marks are on the
-    materials before bake_sheet.py saves CELL.blend, which stage 7 exports. (A save handler was tried first: a Python handler
-    left in bpy.app.handlers kept the bpy process from exiting after the bake, so it is not used.) The clean home is one line
-    in shared/paint_stack.py where it sets authored_look (copy S.AUTHORED_EXTRAS); the PR proposes it. A material that already
-    carries a value keeps it."""
-    for m in bpy.data.materials:
-        if m.get('authored_look') == 1:
-            for k, v in AUTHORED_EXTRAS.items():
-                if k not in m.keys(): m[k] = v
-
-
 
 # the hairline joints inside each monolith plate (issue 2408): divisions per panel cell along (x, beam, z), width in ship lengths
 # (under half the panel seam), depth their share of the panel seam's darkening and relief
@@ -340,7 +326,6 @@ ENGINE_GLOW = dict(zones=('corona',), kind='engine', disc=('corona',), plug=(), 
 
 def engine_glow_nodes(nt, r, e, d, a, tc, H):
     """the emission colour of every light on the map (H: the shared node helpers, and kind: 0 engine ring, 1 corona line, 2 core)"""
-    if AUTHORED_LOOK: authored_extras()      # issue 2408: the authored materials exist by now (see authored_extras)
     E = ENGINE_GLOW; f = faction_look()
     eng = [float(c) for c in f['engine']]; acc = [float(c) for c in (f.get('accent') or f['engine'])]
     pale = [c + (1 - c) * E['pale'] for c in eng]
