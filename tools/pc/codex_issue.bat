@@ -158,7 +158,7 @@ set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not commit." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 set "CX=%ERRORLEVEL%"
 goto :ran
 :testagent
@@ -183,17 +183,14 @@ powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 
 if errorlevel 9 if not errorlevel 10 goto :limit
 :publishwork
 move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
+%COMMON% check-conflicts "%R%" "%O%"
+if errorlevel 1 goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
 rem A run that did not end cleanly is PARTIAL. Only a clean usage-limit checkpoint gets a draft.
 set "PB=%BR%"
 set "PARTIAL="
 if not "%CX%"=="0" set "PARTIAL=codex exit %CX%"
 if "%CX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
-git rev-parse -q --verify MERGE_HEAD > nul 2>&1
-if not errorlevel 1 (
-  set "PARTIAL=Codex left a merge unfinished"
-  set "USAGE_LIMIT="
-)
 if defined USAGE_LIMIT set "PARTIAL=usage limit"
 if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
@@ -204,6 +201,8 @@ if not defined PARTIAL (
   if errorlevel 1 goto :guardfail
 )
 git add -A
+if errorlevel 1 goto :guardfail
+%COMMON% check-conflicts "%R%" "%O%" staged
 if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail

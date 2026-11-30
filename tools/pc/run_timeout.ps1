@@ -683,6 +683,9 @@ if ($watch) {
 $w0 = Get-Date; $said = $false
 # Codex jobs are light (one model session, small node scripts) and do not touch the game's log: they run during play.
 $noWait = ($Exe -match 'codex(\.cmd|\.exe)?$') -or ($env:PC_RUNNER_TEST -eq '1')
+# The isolated capture probe only reads resource metadata (and repairs its checkout). It never opens the game.
+if ($argLine -match '(?:^|\s)--headless\s' -and
+    $argLine -match '(?:^|\s)--script\s+(?:"[^"\r\n]*[\\/]capture_hulls\.gd"|[^\s"]*[\\/]capture_hulls\.gd)(?:\s|$)') { $noWait = $true }
 while ((-not $noWait) -and (Test-RyanPlaying) -and ((Get-Date) - $w0).TotalHours -lt 8) {
   if (-not $said) { Write-Output "run_timeout: the game is open, waiting until it closes"; "$(Get-Date -Format s) WAIT game open: $Exe" | Out-File $log -Append -Encoding utf8; $said = $true }
   Start-Sleep -Seconds 20

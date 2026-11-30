@@ -16,21 +16,27 @@ $Full = [IO.Path]::GetFullPath($Full)
 $Review = [IO.Path]::GetFullPath($Review)
 $game = Join-Path $Install 'Voidsworn.console.exe'
 $pack = Join-Path $Install 'Voidsworn.pck'
-foreach ($file in @($game, $pack)) {
-  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed game file: $file" }
+$tmo = Join-Path $repo 'tools\pc\tmo.bat'
+. (Join-Path $repo 'tools\pc\capture_preflight.ps1') -Library
+try {
+  if (-not [IO.File]::Exists($game)) { throw "missing installed game at $game; export the game again" }
+  $needs = Invoke-CapturePreflight -Gpu -Video -Pack $pack -Probe (Join-Path $repo 'godot\bench\capture_hulls.gd') -Tmo $tmo
+} catch {
+  [Console]::WriteLine('Capture stopped: ' + ($_.Exception.Message -replace '[\r\n]+', ' '))
+  exit 2
 }
 if (Test-Path -LiteralPath $Full) { throw "Choose a new full recording folder: $Full" }
 New-Item -ItemType Directory -Path $Full | Out-Null
 $go = Join-Path $pc 'gpu_go.txt'
 $python = (Get-Content -LiteralPath (Join-Path $pc 'python_path.txt') -TotalCount 1).Trim()
 $compose = Join-Path $PSScriptRoot 'compose.py'
+$env:FFMPEG = $needs.Ffmpeg
 & $python -B $compose --check
 if ($LASTEXITCODE) { throw 'The recording encoder did not pass its preflight' }
 
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $buildHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pack).Hash.ToLowerInvariant()
 $temp = Join-Path $env:TEMP ('voidsworn-player-path-' + [guid]::NewGuid())
-$tmo = Join-Path $repo 'tools\pc\tmo.bat'
 $keepAppData = $env:APPDATA
 $keepLocalAppData = $env:LOCALAPPDATA
 $gameOverrides = @(Get-ChildItem Env:VS_*)

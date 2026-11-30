@@ -896,6 +896,24 @@ Assert ($parents.Count -eq 3 -and $parents[1] -eq '${clean}' -and $parents[2] -e
 $resume = [IO.File]::ReadAllText((Join-Path $out 'resume.txt'))
 Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('merged origin/main')) "agent is told: $resume"
 Pass 'a rerun checks out the branch''s earlier tip and merges main on top'
+# Base: main is already the pending merge. Prep must leave its index alone and put step one first.
+& $script:git -C $upstream update-ref refs/heads/work/issue-801 '${conflict}'
+$clashRepo = Join-Path $root 'continue-clash/repo'
+Init 'continue-clash' 'work/issue-801'
+Shared @('checkout',$clashRepo,$out,'work/issue-801','')
+$bodyFile = Join-Path $out 'issue_body.txt'; Put $bodyFile 'Base: main'
+Shared @('base',$clashRepo,$out,$bodyFile)
+$resume = [IO.File]::ReadAllText((Join-Path $out 'resume.txt'))
+Assert ($resume.StartsWith('Step one: main was merged into this branch and these files clash: shared.txt.')) 'main clash starts with step one'
+Assert ((& $script:git -C $clashRepo diff --name-only --diff-filter=U) -eq 'shared.txt') 'Base did not overwrite pending merge'
+& $common check-conflicts $clashRepo $out
+Assert ($LASTEXITCODE -eq 13) 'unfinished merge stops publication'
+$state = Get-Content (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+Assert ($state.status -eq 'failed' -and $state.reason.Contains('nothing pushed')) 'clear unresolved merge status'
+Assert ((& $script:git -C $upstream rev-parse refs/heads/work/issue-801) -eq '${conflict}') 'upstream is unchanged'
+Pass 'main merge conflict survives Base: main and blocks publication until resolved'
+# Use the previous clean checkout and its own run logs for the publishing probes below.
+$out = Join-Path $root 'continue-tip'
 # The commit step needs Windows PowerShell by name; on Linux point that name at pwsh.
 if ($PSVersionTable.Platform -eq 'Unix') {
   $shim = Join-Path $root 'shim'; $null = New-Item -ItemType Directory -Force -Path $shim
