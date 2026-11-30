@@ -391,16 +391,19 @@ WEAPONS = {
         name='Heavy sear broadside', rules='data.js hbattery: 5 shots, 7 damage, range 5 (k battery); FAC_WTRAIT las: +4 aim, half the long-range falloff',
         lore='Lore 2.5 and 2.7: heavy broadside decks, old manual gun decks; broadsides hit 40% harder after moving. Battle look: macro shells.',
         design=('A heavy short gun in an old manual gun deck: a deep round armoured port standing out of the flank (a forged '
-                'collar with a rolled lip and a ring of rivets on its square surround), a ball mantlet set back in the port, a '
-                'finned heat jacket (the sear rounds leave the bore white hot), a flared muzzle with a dark bore glowing ember '
-                'deep inside. One gun per port; the crews work it from the gallery behind (the INSIDE).')),
+                'collar with a chamfered rolled lip, a counterbored mouth and a ring of rivets on its square surround), a ball '
+                'mantlet set back in the port with a bolted face flange, a heat jacket cut with grooves under chamfered cooling '
+                'rings (the sear rounds leave the bore white hot), a stepped barrel with forged bands, a flared muzzle crown with a '
+                'counterbored face and a deep dark bore glowing ember only at its back. One gun per port; the crews work it from '
+                'the gallery behind (the INSIDE).')),
     'turret': dict(
         name='Sear turret', rules='data.js turret: 2 shots, 8 damage, range 5 (k battery); FAC_WTRAIT las',
         lore='Lore 2.11: the Sear turret. Battle look: las (a beam).',
         design=('A low faceted forged dome on a flush riveted ring (S8\'s low round turrets, never a battleship\'s box turret on a '
                 'tall barbette): a twelve-sided drum with a banded, riveted skirt stepping in to a faceted crown and a hatch, one '
                 'short heavy focusing emitter out of a block mantlet (a jacket with cooling rings, a lens collar, an ember lens deep '
-                'in the bore), and a radiator bustle with ember fins behind: a las weapon sheds its heat like the ship\'s spires.')),
+                'in the bore), and a radiator bustle with ember fins behind: a las weapon sheds its heat like the ship\'s spires. '
+                'The mantlet carries a bolted face plate; the emitter has a grooved jacket and a counterbored focusing crown.')),
     'battery': dict(
         name='Sear battery', rules='data.js battery: 4 shots, 6 damage, range 5 (k battery); FAC_WTRAIT las: +4 aim',
         lore='Lore 2.5: broadside gun decks, old manual gun decks. Battle look: macro shells (the lighter broadside of the cruisers).',
@@ -411,14 +414,16 @@ WEAPONS = {
         name='Oath lance', rules='data.js lance: 1 shot, 20 damage, range 7, pierce 0.6 (k lance), arc F',
         lore='The fleet\'s signature weapon (designs.md, Vigil): one emitter fed by an armoured power trunk along the centre ridge.',
         design=('One emitter set into the spearhead\'s point (issue 1157, R331 brief): the blade\'s facets run into a forged '
-                'octagonal muzzle collar with a rolled lip; a deep dark bore with focusing rings, and only a small ember lens '
-                'at the back of the bore (never a big glowing disc); behind it a banded capacitor housing and stepped breech '
-                'collars sunk into the bow. Fixed forward.')),
+                'muzzle collar with a chamfered rolled lip, a counterbored face and a ring of face bolts, two riveted forged '
+                'straps round the point; a deep dark bore with iron focusing rings stepping in, and only a small ember lens and '
+                'a thin hot ring at the back of the bore (never a big glowing disc); behind it a capacitor housing and stepped '
+                'breech collars sunk into the bow. Fixed forward.')),
     'flak': dict(
         name='Spark flak', rules='data.js flak: 3 shots, 3 damage, range 2, point defence (vs squadrons x3)',
         lore='Lore 2.11: Spark flak. Battle look: flak (a spread of airbursts).',
-        design=('A squat forged drum turret, two short barrels in slotted cooling sleeves ending in squared muzzle brakes, an '
-                'ammunition drum on each cheek (the spark shells), elevating high (to 60) for craft. Twin: two barrels.')),
+        design=('A squat forged drum turret, two short barrels in grooved cooling sleeves ending in squared muzzle brakes (two '
+                'baffles, dark side ports, an open square mouth), a bolted ammunition drum on each cheek (the spark shells), '
+                'elevating high (to 60) for craft. Twin: two barrels.')),
     'autocannon': dict(
         name='Sear repeater', rules='data.js autocannon: 3 shots, 5 damage, range 4 (k battery); FAC_WTRAIT las: +4 aim',
         lore='Lore 2.5: unaugmented crews work their guns by hand; the frigate is built round its bow gun. Battle look: battery.',
@@ -539,32 +544,75 @@ def torpedo_pair(r, depth, gap, s=1.0, cowl=False):
     return p
 
 
-def _barrel(p, tag, x0, L, cal, E, seg=14, jacket=0.5, fins=None, lens=True, brake=False):
-    """one Sunward barrel along +X from x0 under the elevation frame E: a thick heat jacket with cooling fins (rings at the hull's
-    plate pitch), a slimmer tube with bands, a flared focusing muzzle (or a squared brake), a dark bore with an ember glow deep in
-    it (the sear rounds leave the bore hot). Returns the muzzle point in the part frame."""
+def _cband(x, r, w, t, n, phase=0.0, axis='X', sink=None):
+    """a forged band with chamfered edges round a cylinder of radius r at station x (width w, standing t proud): the guns'
+    cooling rings and clamp bands (issue 2437: plain square bands read as low-poly tubes at the close view). Three faces (the
+    two chamfers and the crown; the inside sits in the iron), so it costs less than a square ring_band."""
+    c = min(w * 0.3, t * 0.9)
+    ri = r - (t * 0.3 if sink is None else sink)
+    return revolve([(x - w / 2, ri), (x - w / 2 + c, r + t), (x + w / 2 - c, r + t), (x + w / 2, ri)], n, phase=phase, axis=axis)
+
+
+def _barrel(p, tag, x0, L, cal, E, seg=16, jacket=0.5, fins=None, lens=True, brake=False, slots=0):
+    """one Sunward barrel along +X from x0 under the elevation frame E: a thick forged heat jacket with chamfered ends, chamfered
+    cooling rings and dark heat slots between them; a stepped barrel (a reinforce, a chamfered step, the chase) with forged
+    bands; a flared muzzle crown with a rolled lip and a counterbored face (or, brake=True, a squared muzzle brake of two
+    baffles with dark side ports); a deep dark bore with the ember glow only at its back (the sear rounds leave the bore hot).
+    Returns the muzzle point in the part frame (the same point as before issue 2437: the barrel's end)."""
+    ph = math.pi / seg
     xj = x0 + L * jacket
-    p.add('%sjacket' % tag, 'body', 'siron2', moved(revolve([(x0, cal * 1.55), (xj, cal * 1.55), (xj + cal * 0.5, cal * 1.05), (xj + cal * 0.5, 0.001)],
-                                                             seg, cap0=True, phase=math.pi / seg), E))
-    nf = fins if fins is not None else 3
-    for i in range(nf):
-        x = x0 + cal * 0.6 + (xj - x0 - cal * 1.2) * (i + 0.5) / nf
-        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 1.55, cal * 0.6, cal * 0.22, seg), E))
     xe = x0 + L
-    p.add('%sbarrel' % tag, 'body', 'siron', moved(revolve([(xj, cal * 1.0), (xe - cal * 1.2, cal * 0.92)], seg, phase=math.pi / seg), E))
-    for i, f in enumerate((0.25, 0.6)):
-        x = xj + (xe - cal * 1.2 - xj) * f
-        p.add('%sbband%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 0.95, cal * 0.4, cal * 0.18, seg), E))
-    if brake:
-        p.add('%smuzzle' % tag, 'body', 'siron2', moved(block(xe - cal * 1.4, xe, cal * 1.12, cal * 1.05, cal * 0.3), E))
-        for s in (1, -1):
-            p.add('%sslot%d' % (tag, s > 0), 'body', 'dark', moved(block(xe - cal * 1.1, xe - cal * 0.4, cal * 0.1, cal * 0.7, 0, yo=s * cal * 1.1), E))
+    rj = cal * 1.55
+    front = revolve([(xj - cal * 0.18, rj), (xj, rj * 0.9), (xj + cal * 0.45, cal * 1.08), (xj + cal * 0.45, 0.001)], seg, phase=ph)
+    if slots:
+        # the slotted heat jacket: `slots` real grooves cut along it (each land a shallow arc, each groove a dark-shadowed cut with
+        # square walls), clamped by the cooling rings, stopping at a solid front collar (the sear rounds leave the bore white hot)
+        sec = []
+        dA = 2 * math.pi / slots
+        for k in range(slots):
+            t0 = k * dA - dA * 0.32
+            for (aa, rr_) in ((t0, rj), (t0 + dA * 0.32, rj), (t0 + dA * 0.64, rj), (t0 + dA * 0.64, rj - cal * 0.14), (t0 + dA, rj - cal * 0.14)):
+                sec.append((rr_ * math.cos(aa), rr_ * math.sin(aa)))
+        body = _xsec([(x0, sec), (xj - cal * 0.18, sec)])
     else:
-        p.add('%smuzzle' % tag, 'body', 'sworn', moved(revolve([(xe - cal * 1.2, cal * 0.92), (xe - cal * 0.9, cal * 1.35), (xe, cal * 1.45),
-                                                                (xe, cal * 0.62), (xe - cal * 2.0, cal * 0.62)], seg, phase=math.pi / seg), E))
-    p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xe - cal * 2.0, 0.001), (xe - cal * 2.0, cal * 0.63)], seg), E))
-    if lens:
-        p.add('%slens' % tag, 'body', 'embar', moved(revolve([(xe - cal * 1.9, cal * 0.5), (xe - cal * 1.85, 0.001)], seg, cap0=True), E))
+        body = revolve([(x0, rj), (xj - cal * 0.18, rj)], seg, cap0=True, phase=ph)
+    p.add('%sjacket' % tag, 'body', 'siron2', moved(_join([body, front]), E))
+    nf = fins if fins is not None else 3
+    fx = [x0 + cal * 0.6 + (xj - x0 - cal * 1.2) * (i + 0.5) / nf for i in range(nf)]
+    fw = min(cal * 0.5, (xj - x0 - cal * 1.2) / nf * 0.55) if slots else cal * 0.5   # leave the grooves showing between the rings
+    for i, x in enumerate(fx):
+        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(_cband(x, rj, fw, cal * 0.2, seg, ph, sink=cal * 0.16), E))
+    xa = xj + cal * 0.45
+    xm = xe - cal * 1.3
+    xs_ = xa + (xm - xa) * 0.45
+    p.add('%sbarrel' % tag, 'body', 'siron', moved(revolve([(xa, cal * 1.08), (xs_, cal * 1.04), (xs_ + cal * 0.12, cal * 0.95), (xm, cal * 0.9)],
+                                                            seg, phase=ph), E))
+    p.add('%sbband0' % tag, 'body', 'sworn', moved(_cband(xs_, cal * 1.04, cal * 0.36, cal * 0.13, seg, ph), E))
+    p.add('%sbband1' % tag, 'body', 'sworn', moved(_cband(xs_ + (xm - xs_) * 0.62, cal * 0.92, cal * 0.3, cal * 0.12, seg, ph), E))
+    if brake:
+        # the squared brake: a core block between two forged baffles, dark side ports between them, the bore dark in its face
+        # (issue 2437) the front baffle is a square frame round an open mouth, the bore dark at the back of it, so the brake reads
+        # as a brake and not as a capped block
+        xf = xe - cal * 0.34
+        hi, ho, vo = cal * 0.6, cal * 1.12, cal * 1.05
+        p.add('%smuzzle' % tag, 'body', 'siron2', moved(_join([block(xm, xf, cal * 0.86, cal * 0.86, cal * 0.2),
+                                                                block(xm, xm + cal * 0.3, ho, vo, cal * 0.3),
+                                                                block(xf, xe, ho, (vo - hi) / 2, 0, zo=(vo + hi) / 2),
+                                                                block(xf, xe, ho, (vo - hi) / 2, 0, zo=-(vo + hi) / 2),
+                                                                block(xf, xe, (ho - hi) / 2, hi, 0, yo=(ho + hi) / 2),
+                                                                block(xf, xe, (ho - hi) / 2, hi, 0, yo=-(ho + hi) / 2)]), E))
+        for s in (1, -1):
+            p.add('%sslot%d' % (tag, s > 0), 'body', 'dark', moved(block(xm + cal * 0.4, xf - cal * 0.08, cal * 0.14, cal * 0.68, 0, yo=s * cal * 0.8), E))
+        p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xf + cal * 0.004, 0.001), (xf + cal * 0.004, cal * 0.5)], seg), E))
+    else:
+        p.add('%smuzzle' % tag, 'body', 'sworn', moved(revolve([(xm - cal * 0.05, cal * 0.9), (xm + cal * 0.3, cal * 1.18), (xe - cal * 0.3, cal * 1.3),
+                                                                (xe - cal * 0.08, cal * 1.46), (xe, cal * 1.38), (xe, cal * 0.84), (xe - cal * 0.14, cal * 0.72),
+                                                                (xe - cal * 0.5, cal * 0.72), (xe - cal * 0.55, cal * 0.6)], seg, phase=ph), E))
+        db = min(cal * 3.2, L * 0.45)
+        p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xe - cal * 0.55, cal * 0.6), (xe - db, cal * 0.6), (xe - db, 0.001)], seg, phase=ph), E))
+        if lens:
+            p.add('%slens' % tag, 'body', 'embar', moved(revolve([(xe - db + cal * 0.01, cal * 0.4), (xe - db + cal * 0.1, cal * 0.3),
+                                                                   (xe - db + cal * 0.16, 0.001)], seg, phase=ph), E))
     return Vector((xe, 0, 0))
 
 
@@ -583,28 +631,39 @@ def _broadside(p, barrels, cal, blen, s, pitch, variant):
         a = 2 * math.pi * (i + 0.5) / 12
         st.append(_stud((sq * 0.82 * math.cos(a) * 1.12, sq * 0.82 * math.sin(a) * 1.12, 0.07 * s), (0, 0, 1), 0.028 * s))
     p.add('surroundstud', 'mount', 'sworn', _join(st))
-    # the port: a deep round collar standing out of the flank with a rolled lip, its dark throat behind the ball
+    # the port: a deep round forged collar standing out of the flank, a chamfered rolled lip, a counterbored mouth stepping in to
+    # its dark throat behind the ball
     zt = 0.42 * s
-    p.add('port', 'mount', 'siron', _zrev([(-0.1 * s, R), (zt - 0.06 * s, R), (zt, R * 1.08), (zt + 0.04 * s, R * 1.08), (zt + 0.04 * s, R * 0.8),
-                                          (0.04 * s, R * 0.8)], 20, closed=True, phase=math.pi / 20))
-    p.add('portband', 'mount', 'sworn', _zrev([(zt * 0.45, R * 0.99), (zt * 0.45, R * 1.05), (zt * 0.6, R * 1.05), (zt * 0.6, R * 0.99)], 20, closed=True))
-    p.add('portstud', 'mount', 'sworn', _ring_studs(zt * 0.25, R * 1.0, 10, 0.026 * s))
+    n = 24
+    p.add('port', 'mount', 'siron', _zrev([(-0.1 * s, R), (zt - 0.07 * s, R), (zt - 0.04 * s, R * 1.07), (zt + 0.005 * s, R * 1.1), (zt + 0.03 * s, R * 1.07),
+                                          (zt + 0.04 * s, R * 1.0), (zt + 0.04 * s, R * 0.9), (zt + 0.025 * s, R * 0.87), (zt - 0.03 * s, R * 0.87),
+                                          (zt - 0.04 * s, R * 0.8), (0.04 * s, R * 0.8)], n, closed=True, phase=math.pi / n))
+    p.add('portband', 'mount', 'sworn', _cband(zt * 0.52, R, 0.07 * s, 0.03 * s, n, math.pi / n, axis='Z'))
+    # seated rivets: on the collar's flat faces (the face middles of the 24-gon), sunk a little, never standing off the iron
+    p.add('portstud', 'mount', 'sworn', _ring_studs(zt * 0.22, R * math.cos(math.pi / n) - 0.003 * s, 12, 0.026 * s))
     p.add('throat', 'mount', 'dark', _zrev([(0.05 * s, R * 0.8), (0.05 * s, 0.001)], 20))
     mr = 0.27 * s
     trunnion = Vector((0, 0, 0.05 * s + mr + 0.04 * s))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     ball = []
-    k = 10
+    k = 8
     for i in range(k + 1):
         a = -math.pi / 2 + math.pi * i / k
         ball.append((mr * math.sin(a), max(0.001, mr * math.cos(a))))
     p.add('mantlet', 'body', 'siron2', moved(revolve(ball, 18), E))
-    p.add('mantletcollar', 'body', 'sworn', moved(ring_band(mr * 0.55, mr * 0.84, mr * 0.3, mr * 0.12, 18), E))
+    # the ball's bolted face flange round the barrel root: chamfered, a ring of seated bolts on its face
+    rf = mr * 0.9
+    p.add('mantletcollar', 'body', 'sworn', moved(revolve([(mr * 0.42, mr * 0.8), (mr * 0.42, rf), (mr * 0.58, mr * 0.96), (mr * 0.7, mr * 0.96),
+                                                          (mr * 0.74, rf), (mr * 0.74, cal * 1.3)], 18, phase=math.pi / 18), E))
+    rb = (cal * 1.55 + rf) / 2
+    if rf - cal * 1.55 > 0.03 * s:
+        p.add('mantletbolt', 'body', 'sworn', moved(_join([_stud((mr * 0.74 - 0.002 * s, rb * math.cos(a), rb * math.sin(a)), (1, 0, 0), 0.016 * s)
+                                                           for a in [2 * math.pi * (i + 0.5) / 8 for i in range(8)]]), E))
     muzzles = []
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.4
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48)
+        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48, slots=8)
         muzzles.append(P(T @ mz))
     reach = mr * 0.6 + blen
     return trunnion, muzzles, reach, R * 1.1, E
@@ -617,17 +676,15 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     rr = 0.5 * s
     p.add('ring', 'mount', 'siron2', _zrev([(-0.3 * s, rr * 1.06), (0.08 * s, rr * 1.06), (0.08 * s, rr * 0.95), (0.11 * s, rr * 0.92),
                                            (0.11 * s, 0.001)], 16, cap0=True, phase=math.pi / 16))
-    p.add('ringband', 'mount', 'sworn', _zrev([(-0.04 * s, rr * 1.05), (-0.04 * s, rr * 1.11), (0.05 * s, rr * 1.11), (0.05 * s, rr * 1.05)], 16, closed=True,
-                                             phase=math.pi / 16))
+    p.add('ringband', 'mount', 'sworn', _cband(0.005 * s, rr * 1.06, 0.09 * s, 0.05 * rr, 16, math.pi / 16, axis='Z'))
     p.add('ringstud', 'mount', 'sworn', _ring_studs(0.08 * s, rr * 1.0, 16, 0.026 * s, out=False))
     z0 = 0.11 * s
     R = 0.46 * s
     # the dome: a twelve-sided forged drum stepping in to a faceted crown (two plate courses), a flat hatch on top
     p.add('housing', 'body', 'siron', _zrev([(z0, R), (z0 + 0.13 * s, R), (z0 + 0.15 * s, R * 0.96), (z0 + 0.27 * s, R * 0.8), (z0 + 0.36 * s, R * 0.5),
                                             (z0 + 0.38 * s, 0.001)], 12, phase=math.pi / 12))
-    p.add('housingband', 'body', 'siron2', _zrev([(z0 + 0.04 * s, R * 0.995), (z0 + 0.04 * s, R * 1.035), (z0 + 0.1 * s, R * 1.035), (z0 + 0.1 * s, R * 0.995)],
-                                                12, closed=True, phase=math.pi / 12))
-    p.add('housingstud', 'body', 'sworn', _ring_studs(z0 + 0.07 * s, R * 1.035, 12, 0.022 * s, phase=math.pi / 12))
+    p.add('housingband', 'body', 'siron2', _cband(z0 + 0.07 * s, R, 0.06 * s, 0.035 * R, 12, math.pi / 12, axis='Z'))
+    p.add('housingstud', 'body', 'sworn', _ring_studs(z0 + 0.07 * s, R * 1.03, 12, 0.022 * s, phase=math.pi / 12))
     p.add('roof', 'body', 'siron2', _zrev([(z0 + 0.36 * s, R * 0.36), (z0 + 0.42 * s, R * 0.34), (z0 + 0.42 * s, 0.001)], 8, phase=math.pi / 8))
     p.add('sight', 'body', 'dark', block(R * 0.05, R * 0.28, R * 0.18, 0.018 * s, 0, zo=z0 + 0.33 * s))
     # the bustle: a radiator block behind the dome, vertical fins with ember slats between (a las weapon sheds its heat)
@@ -641,14 +698,19 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     mw = R * 0.9 + 0.1 * s * (barrels - 1)
     p.add('mantlet', 'body', 'siron2', moved(block(-0.12 * s, 0.13 * s, mw / 2, 0.12 * s, 0.04 * s), E))
+    # the mantlet's forged face plate, chamfered, bolted at its corners
+    p.add('mantletface', 'body', 'siron', moved(block(0.13 * s, 0.155 * s, mw / 2 * 0.86, 0.1 * s, 0.03 * s), E))
+    p.add('mantletbolt', 'body', 'sworn', moved(_join([_stud((0.155 * s - 0.001 * s, sy * mw / 2 * 0.68, sz * 0.075 * s), (1, 0, 0), 0.014 * s)
+                                                       for sy in (1, -1) for sz in (1, -1)]), E))
     for sgn in (1, -1):
         p.add('trunnion%d' % (sgn > 0), 'body', 'sworn', moved(rod((0, sgn * mw / 2, 0), (0, sgn * (mw / 2 + 0.04 * s), 0), 0.07 * s, 10), E))
     muzzles = []
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.6
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, 0.12 * s, blen, cal, T, jacket=0.42)
-        p.add('b%d_collar' % i, 'body', 'siron2', moved(ring_band(0.12 * s + blen * 0.8, cal * 0.95, cal * 0.6, cal * 0.38, 14), T))
+        mz = _barrel(p, 'b%d_' % i, 0.12 * s, blen, cal, T, jacket=0.42, slots=8)
+        # the lens collar: a heavy chamfered ring at the root of the focusing crown
+        p.add('b%d_collar' % i, 'body', 'siron2', moved(_cband(0.12 * s + blen - cal * 1.45, cal * 0.9, cal * 0.4, cal * 0.34, 16, math.pi / 16), T))
         muzzles.append(P(T @ mz))
     return trunnion, muzzles, 0.12 * s + blen + trunnion.x, max(rr * 1.11, R * 1.35), E
 
@@ -661,23 +723,25 @@ def _spark_flak(p, barrels, cal, blen, s, pitch, variant):
     p.add('ringstud', 'mount', 'sworn', _ring_studs(0.1 * s, rr * 1.0, 12, 0.026 * s, out=False))
     z0 = 0.14 * s
     p.add('housing', 'body', 'siron', _zrev([(z0, rr * 0.92), (z0 + 0.22 * s, rr * 0.92), (z0 + 0.3 * s, rr * 0.74), (z0 + 0.3 * s, 0.001)], 8, phase=math.pi / 8))
-    p.add('housingband', 'body', 'sworn', _zrev([(z0 + 0.08 * s, rr * 0.91), (z0 + 0.08 * s, rr * 0.97), (z0 + 0.13 * s, rr * 0.97), (z0 + 0.13 * s, rr * 0.91)],
-                                               8, closed=True, phase=math.pi / 8))
+    p.add('housingband', 'body', 'sworn', _cband(z0 + 0.105 * s, rr * 0.92, 0.05 * s, 0.05 * rr, 8, math.pi / 8, axis='Z'))
     zc = z0 + 0.2 * s
     trunnion = Vector((0.06 * s, 0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
-    # the cradle (mantlet) and the ammunition drums on both cheeks
+    # the cradle (mantlet) and the ammunition drums on both cheeks, each drum's face bolted
     gap = cal * 3.2 * max(1, barrels - 1)
     p.add('mantlet', 'body', 'siron2', moved(block(-0.16 * s, 0.1 * s, gap / 2 + cal * 1.2, 0.09 * s, 0.03 * s), E))
     for sgn in (1, -1):
         y = sgn * (gap / 2 + cal * 1.2 + 0.07 * s)
         p.add('drum%d' % (sgn > 0), 'body', 'siron', moved(rod((-0.1 * s, y, 0), (-0.1 * s, y + sgn * 0.11 * s, 0), 0.13 * s, 12), E))
         p.add('drumband%d' % (sgn > 0), 'body', 'sworn', moved(rod((-0.1 * s, y + sgn * 0.045 * s, 0), (-0.1 * s, y + sgn * 0.065 * s, 0), 0.138 * s, 12), E))
+        ye = y + sgn * 0.11 * s
+        p.add('drumbolt%d' % (sgn > 0), 'body', 'sworn', moved(_join([_stud((-0.1 * s + 0.085 * s * math.cos(a), ye - sgn * 0.001 * s, 0.085 * s * math.sin(a)),
+                                                                            (0, sgn, 0), 0.016 * s) for a in [2 * math.pi * i / 6 for i in range(6)]]), E))
     muzzles = []
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.2
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, 0.08 * s, blen, cal, T, jacket=0.55, fins=2, lens=False, brake=True)
+        mz = _barrel(p, 'b%d_' % i, 0.08 * s, blen, cal, T, seg=12, jacket=0.55, fins=2, lens=False, brake=True, slots=6)
         muzzles.append(P(T @ mz))
     return trunnion, muzzles, 0.08 * s + blen + trunnion.x, rr * 1.08, E
 
@@ -825,11 +889,17 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
               revolve([(a, rr * 0.7), (a, rr), (b - 0.03, rr), (b - 0.01, rr * 0.94), (b - 0.01, rr * 0.7)], seg, closed=True, phase=ph))
     # the capacitor housing: an octagonal column with forged bands and studs, the power trunk's feed
     hr = 'mount' if point else 'body'   # with a point the housing sits inside the bow, behind the point's collar
-    p.add('housing', hr, 'siron', revolve([(xs[3], r * 1.16), (xc, r * 1.16)], seg, cap0=True, cap1=True, phase=ph))
-    for i in range(3):
-        x = xs[3] + (xc - xs[3]) * (i + 0.5) / 3
-        p.add('band%d' % i, hr, 'sworn', ring_band(x, r * 1.16, r * 0.28, r * 0.09, seg))
-        p.add('bandstud%d' % i, hr, 'sworn', _x_studs(x, r * 1.25, seg, r * 0.07, phase=ph))
+    # (issue 2437) with a point the housing stops where the point's diamond collar starts: past it the octagonal housing and its
+    # bands broke out through the collar's facets as stray ribs, and their rivets floated in the air; the bands then ride the
+    # collar as forged straps (below)
+    xh = min(xc, max(point[0], xs[3] + 0.02)) if point else xc
+    p.add('housing', hr, 'siron', revolve([(xs[3], r * 1.16), (xh, r * 1.16)], seg, cap0=True, cap1=True, phase=ph))
+    if not point:
+        for i in range(3):
+            x = xs[3] + (xc - xs[3]) * (i + 0.5) / 3
+            p.add('band%d' % i, hr, 'sworn', _cband(x, r * 1.16, r * 0.28, r * 0.09, seg, ph))
+            # seated rivets: on the band's flat faces (the octagon's face middles), sunk a little into the iron
+            p.add('bandstud%d' % i, hr, 'sworn', _x_studs(x, (r * 1.16 + r * 0.09) * math.cos(ph) - r * 0.01, seg, r * 0.07))
     # the muzzle collar: the point of the blade; outer octagon, rolled lip at the face, the bore wall inside
     if point:
         # point = (x0, half-width, height share): the spearhead's own diamond section from x0 converging on the muzzle face, so
@@ -842,10 +912,36 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
         xr = length - 0.6 * r
         p.add('collar', 'mount', 'siron2', _xsec([(x0, _diamond(w0, 16, hz)), (xr + 0.02, _diamond(r * 1.3, 16, hz)),
                                                  (xr + 0.02, _circle(r * 0.74)), (length - dp + 0.02, _circle(r * 0.74))]))
-        p.add('lip', 'body', 'sworn', revolve([(xr, r * 0.74), (xr, r * 1.16), (length - 0.12 * r, r * 1.16), (length - 0.04 * r, r * 1.26), (length, r * 1.26),
-                                              (length, r * 0.74)], 24, closed=True))
-        p.add('lipband', 'body', 'siron2', ring_band(xr + 0.22 * r, r * 1.16, 0.12 * r, 0.05 * r, 24))
-        p.add('lipstud', 'body', 'sworn', _x_studs(xr + 0.38 * r, r * 1.17, 12, 0.045 * r))
+        # two forged straps round the diamond collar (the housing's bands, issue 2437), rivets seated on their flat faces
+        xq = xr + 0.02
+        t = r * 0.07
+
+        def wat(xx):
+            return w0 + (r * 1.3 - w0) * (xx - x0) / (xq - x0)
+        for i, f in enumerate((0.3, 0.68)):
+            x = x0 + (xq - x0) * f
+            hw_ = r * 0.13
+            p.add('band%d' % i, 'mount', 'sworn', _xsec([(x - hw_, _diamond(wat(x - hw_) - t * 0.5, 16, hz)), (x - hw_, _diamond(wat(x - hw_) + t, 16, hz)),
+                                                         (x + hw_, _diamond(wat(x + hw_) + t, 16, hz)), (x + hw_, _diamond(wat(x + hw_) - t * 0.5, 16, hz))]))
+            pts = _diamond(wat(x) + t, 16, hz)
+            st = []
+            for j in range(0, 16, 2):
+                (ya, za), (yb, zb) = pts[j], pts[(j + 1) % 16]
+                my, mz = (ya + yb) / 2, (za + zb) / 2
+                ny, nz = (zb - za), -(yb - ya)
+                if ny * my + nz * mz < 0:
+                    ny, nz = -ny, -nz
+                k = math.hypot(ny, nz) or 1.0
+                ny, nz = ny / k, nz / k
+                st.append(_stud((x, my - ny * r * 0.01, mz - nz * r * 0.01), (0, ny, nz), r * 0.05))
+            p.add('bandstud%d' % i, 'mount', 'sworn', _join(st))
+        # the muzzle ring: a rolled lip with a chamfered crown, the face counterbored in to the bore, a ring of face bolts
+        p.add('lip', 'body', 'sworn', revolve([(xr, r * 0.74), (xr, r * 1.16), (length - 0.16 * r, r * 1.16), (length - 0.1 * r, r * 1.22), (length - 0.03 * r, r * 1.27),
+                                              (length, r * 1.21), (length, r * 0.92), (length - 0.05 * r, r * 0.8), (length - 0.05 * r, r * 0.74)], 32, closed=True))
+        p.add('lipband', 'body', 'siron2', _cband(xr + 0.22 * r, r * 1.16, 0.12 * r, 0.05 * r, 32))
+        p.add('lipstud', 'body', 'sworn', _x_studs(xr + 0.38 * r, r * 1.16 * math.cos(math.pi / 32) - 0.005 * r, 12, 0.045 * r))
+        p.add('lipbolt', 'body', 'sworn', _join([_stud((length - 0.002 * r, r * 1.06 * math.cos(a), r * 1.06 * math.sin(a)), (1, 0, 0), 0.04 * r)
+                                                 for a in [2 * math.pi * (i + 0.5) / 12 for i in range(12)]]))
     else:
         p.add('collar', 'body', 'siron2', revolve([(xc, r * 1.55), (length - 0.25 * r, r * 1.02), (length, r * 1.1), (length + 0.03 * r, r * 1.0), (length + 0.03 * r, r * 0.62),
                                                    (xc + 0.04, r * 0.62)], seg, closed=True, phase=ph))
@@ -854,13 +950,17 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
     # the bore: a dark liner stepping in, two focusing rings, the small ember lens at the back
     xb = length - dp
     q = 1.2 if point else 1.0   # the pointed muzzle's bore fills its forged ring
-    p.add('bore', 'mount', 'dark', revolve([(length + 0.01 * r, r * 0.6 * q), (xb, r * 0.6 * q), (xb, 0.001)], 16, phase=ph))
-    for i, f in enumerate((0.35, 0.7)):
-        x = length - dp * f
-        p.add('focus%d' % i, 'body', 'embar' if i == 0 else 'sworn', revolve([(x - 0.05 * r, r * 0.6 * q), (x - 0.05 * r, r * 0.46 * q), (x + 0.05 * r, r * 0.46 * q),
-                                                                              (x + 0.05 * r, r * 0.6 * q)], 16, closed=True))
-    p.add('lens', 'body', 'embar', revolve([(xb + 0.005, r * 0.4 * q), (xb + 0.05 * r, r * 0.32 * q), (xb + 0.09 * r, 0.001)], 16, cap0=True))
-    tip = xb + 0.06 * r
+    # (issue 2437) the bore runs deeper than the fit's muzzle point, dark iron focusing rings stepping in down it, and the ember
+    # sits only at its back (a small lens and a thin hot ring before it): before, a big ember ring near the mouth lit the whole bore
+    xbv = length - dp * 1.7
+    p.add('bore', 'mount', 'dark', revolve([(length + 0.01 * r, r * 0.6 * q), (xbv, r * 0.6 * q), (xbv, 0.001)], 16, phase=ph))
+    for i, f in enumerate((0.22, 0.48, 0.74)):
+        x = length - dp * 1.7 * f
+        ri = r * q * (0.5 - 0.04 * i)
+        p.add('focus%d' % i, 'mount', 'sworn', revolve([(x - 0.05 * r, r * 0.6 * q), (x - 0.05 * r, ri), (x + 0.05 * r, ri), (x + 0.05 * r, r * 0.6 * q)], 16, closed=True))
+    p.add('focusglow', 'mount', 'embar', ring_band(xbv + 0.14 * r, r * 0.6 * q, 0.06 * r, -0.08 * r, 16))
+    p.add('lens', 'mount', 'embar', revolve([(xbv + 0.005, r * 0.34 * q), (xbv + 0.05 * r, r * 0.27 * q), (xbv + 0.09 * r, 0.001)], 16, cap0=True))
+    tip = xb + 0.06 * r   # the fit's muzzle point stays where it was (the lane, the fire point and the checks read it)
     p.fit = dict(muzzles=[P((tip, 0, 0))], lane_from=P((length + 0.05, 0, 0)), pivot=P((length - 0.05, 0, 0)), trunnion=P((length - 0.05, 0, 0)),
                  reach=0.1, aim=D((1, 0, 0)), up=D((0, 0, 1)), mount='spinal', radius=r * 1.2, bore=r * 0.6 * q)
     return p
