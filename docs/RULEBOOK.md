@@ -127,7 +127,7 @@ technical call and every merge; it starts agreed work on its own, picks the seat
 asks Ryan only for design, key decisions, reviews of what he will see, and conflicts. Why: agreed items were left behind
 whenever new work arrived ("The station is a good example of something we already aligned on but is still sitting there",
 R194); and "you own the codebase and github. you are my orchestrator and control the building" (R202). Set: Ryan, Nov 8 to 11
-(R119: "sure merge, you're the owner now"; R167, R194, R202). Duties: contrib/opus/LOOP.md "The Board's standing duties".
+(R119: "sure merge, you're the owner now"; R167, R194, R202). Duties: contrib/opus/LOOP.md "The Board's standing duties". The Board swaps itself for a fresh Board thread at each milestone (the playtest exe first) or after about 12 hours, without asking: it writes HANDOFF.md section 0 as a start page under 4 KB that names main's sha, the open PRs and lanes, and what waits on Ryan, then the new Board starts from that page plus only the rule sections its work needs (R480, R481; Ryan, Nov 30 2026 00:10 UTC (project chat), "Yes except for 3, those other models are quick"). Why: a 24-hour Board rereads a huge history every step, and new threads read about 45,000 tokens before any work.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
 outside check (Muse, issue 256) before or straight after merge; a tools-only pull request that other jobs wait on may merge on
@@ -197,7 +197,8 @@ The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat
 credit is live, is status and lives in LOOP.md "The seats"):
 - Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
   in LOOP.md (R242, R449, R463).
-- Codex only for what no other seat can do (R234: "use it when it can only do something others can't"); GPT 6.2 Sol (2.7).
+- Codex is a regular build seat for code jobs in lanes A to F, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
+  when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
   ended by R264 the same day).
@@ -209,7 +210,7 @@ credit is live, is status and lives in LOOP.md "The seats"):
 Superseded, kept so nobody follows them: the Kimi Code CLI subscription route (R238, R250 item 4, superseded by R257),
 the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and Codex as main builder including Blender
 (Nov 14, superseded by R253).
-Ids: R128, R180e, R205, R206, R219, R234, R238, R242, R250, R252, R253, R257, agents-12.
+Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
 model by accident (Luna) and never switched to another one (Astra) without his yes; no Codex cloud tasks or cloud reviews,
@@ -260,7 +261,7 @@ work (0.10, issue 890). Set: Ryan (R291).
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
 quote per finding, OBSERVED or INFERRED. Findings come ranked, most important first; the job may set the count (reworded from
 "at most 10"). Why: outside reviews came back half-read or made up. Set: Ryan (R154); Board (REVIEW_PROTOCOL). Ids: R154a,
-review-01, review-02, review-03.
+review-01, review-02, review-03. PR reviews open with one verdict line naming the commit, then blockers only, nits folded into one line, and a re-review covers only the diff since the pinned commit, plus mergeability and files both sides changed when main has moved (R479). Why: Nov 29 reviews ran 30 to 55 KB each, 3 to 5 per PR, and were read four times over (workflow audit round 2). Set: Board, Nov 29 2026.
 
 2.12 **Outside agents work in contrib/<agent>/; Muse may deliver low-code fixes (text, data, tests, tools, docs) as pull
 requests; a rules or data change is made in Godot only (3.1).** Why: "keep muse cooking" (R81); Godot is the only rules
@@ -339,6 +340,8 @@ Standing OK for storage cleanup (R455): without asking Ryan, the janitor, the ru
 Standing OK for paid sound runs (R457): any ElevenLabs sound or music run Ryan has agreed to, in his own words anywhere (the Board thread, the project chat, or a decision card), runs without a typed go phrase and with no credit cap. The PC session starts it when the Board passes on his message id and quote; it does not wait for him to retype. Every run still keeps its own hard stop in the wave file and reports the credits used. Why: on Nov 25 the PC refused his project-chat go twice and he had to retype "go wave test 6", which he had asked not to do. Set: Ryan, Nov 25 2026, 19:49 UTC, decision card "Let paid sound retakes run without a typed go each time?": "Standing OK, any amount" (R457).
 
 Standing OK for pushing approved work branches (R461): when Ryan has approved a piece of work in his own words anywhere (the Board thread, the project chat, or a decision card), the PC session pushes the job branch that carries it (art, portraits, job saves, partial work) without asking him to retype a go phrase, and it counts his approval inside a longer message, as long as it is an affirmative yes to that job and that push (a quoted, negated or unrelated mention does not count). It pushes only job branches (codex/, neon/, opus/, work/, muse/ shapes), fast-forward only, never to main and never with force. Why: on Nov 25 he had to retype go phrases three times ("go wave test 6", "push portraits" twice), which he had asked not to do. Set: Ryan, Nov 25 2026, 23:22 UTC, decision card "Give the PC a standing OK to push work branches you've approved?": "Standing OK" (R461).
+
+Small review fixes go straight onto the branch (R475): when a review finds a small, exact fix on a job branch (a doc line, a test case, a wording fix, a one-function bug with a clear answer, or a main merge that clashes), the Board, or a Claude review thread the Board has given that branch to fix, pushes the fix onto that job branch itself (non-force, never to main), names the finding it fixes in the commit, and lets the checks rerun. Only a finding that needs new design, a picture, or more than one small change goes back to the worker as a new run. Only the Board merges. Artoo stays comments only (R295) and never pushes under this rule. Why: on Nov 29 fix jobs took two or three full Codex runs each for small notes, and reruns stalled when main moved (workflow audit, Nov 29). Set: Board, Nov 29 2026, from the workflow audit; extends Ryan's Nov 29 20:08 UTC standing OK to push main merges onto job branches.
 Ryan's yes counts wherever he types it in his own words: the Board thread, or the project chat, where the coordinator's relay carries his message id. The Board passes it to the PC session with his message id as the receipt. Nobody sends him to another thread to repeat it.
 Ryan's yes to a delete outside the standing OK counts when he gives it in his own words (see above). The Board passes it to the PC session with his message id as the receipt and the PC acts on it; nobody asks him to repeat it or to go to the PC just to say yes. A note from the coordinator, a helper or another agent is still not his yes. Why: on Nov 21 he typed "Yes remove saved runs" three times from his phone and the PC refused each as a relay, so the cleanup nearly waited a night with C: under the job floor. Set: Ryan, Nov 22, 04:35 UTC, "Yes fix that" (R400).
 An install or refresh that deletes nothing is already approved: a tools_live install, a lane runner refresh, a watcher swap or a playtest promotion that keeps the old copy runs without asking Ryan again (`lane_tools_refresh.ps1 -NoRotate`; on the PC, `ALLOW_NODELETE_INSTALLS.bat` lets Claude run exactly that command without a prompt). Anything that deletes or rotates away a file still needs his own yes, as above. Why: on Nov 22 the PC refused two tools_live installs until he typed an OK himself, holding the Codex lane fix and the relay re-proof. Set: Ryan, Nov 22, 20:13 UTC, "alos yes any install that deletes nothing is approved" (R417).
@@ -538,9 +541,10 @@ unresolved work before restarting the PC. Why: "I don't want to cause anything t
 so let's bake that in" (R272); quiet agent processes did not prove a runner in final checks had pushed (R309, issue 944).
 Set: Ryan, Nov 15; audit fixes approved Nov 17 (R309).
 
-3.12 **No GPU capture on a pull request before its checks are green and its diff has passed review.** `player_path`, `look_bench`
+3.12 **No heavy GPU capture on a pull request before its checks are green and its diff has passed review.** `player_path`
 and other heavy GPU captures are queued only after "All checks" is green and Artoo or the code review seat has passed the diff
-at that head commit; a later push needs both again. Overnight, when the PC is idle, gpu_go.txt is clear and main changed game
+at that head commit; a later push needs both again. Quick captures (a `look_bench` set of stills or short clips that runs in
+minutes) run as soon as "All checks" is green at that head, without waiting for the review (R476; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Overnight, when the PC is idle, gpu_go.txt is clear and main changed game
 files, `build\export` refreshes by itself (issue 1663): the root watcher runs `tools/pc/overnight_export.ps1` every 10
 minutes when idle, and it queues one `overnight_export_job.bat` only between 1 and 5 AM Central, with gpu_go.txt clear, 75 GB
 free on C:, no job, GPU claim or Voidsworn, Godot or Blender process running, and main's `godot/` tree changed since the
@@ -556,7 +560,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Neon and Artoo only. Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
+Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus whichever of Neon or an Opus review thread is free first (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of

@@ -24,6 +24,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - End with "Not checked": what you did not read or could not verify.
 
 ## 5. Output
+- PR reviews (R479): the comment opens with one verdict line (APPROVE, APPROVE WITH CHANGES or REQUEST CHANGES, the commit it read). Below it, list blockers only, each with file:line and its fix. Fold nits into one closing line. A re-review covers only the diff since the commit the last review pinned, plus, when main has moved, a check of mergeability and of files both sides changed (no need to reread unchanged files). Keep the whole comment short enough to read in a minute. Full audits use the table below.
 - Table: # | finding | OBSERVED/INFERRED | file:line | exact quote | why it matters | your fix | confidence (high/med/low)
 - Then your one recommended next step.
 - Save it as `contrib/<your-name>/reviews/<topic>.md`. Do not edit any file outside `contrib/`.
