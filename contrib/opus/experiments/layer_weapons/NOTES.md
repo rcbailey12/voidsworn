@@ -40,7 +40,7 @@ Lead's notes after the merge:
 
 - `sheets/LW_<weapon>_<layer>_c26__before_after.jpg`: today (top) against the layer on (bottom), four moments, camera 26.
 - `sheets/LW_<weapon>_wide_c170__before_after.jpg`: the battle camera, today against muzzle and impact on.
-- `before/` (r0, today), `layers/<layer>/` each agent's final close clips (960x540), `after/` the camera 170 clips.
+- The clips (before, layers, after) moved to the relay: see CLIPS.md.
 - All cloud renders on the software renderer (Forward+ on lavapipe), old `hulls_hi` stand-in hulls (grey, no paint),
   environment quality high. Stage: layer built and cloud rendered; not in the game, not seen by Ryan.
 
