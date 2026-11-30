@@ -13,7 +13,7 @@ post-playtest plan (contrib/opus/plans/ship_exteriors_plan.md, section 11 damage
 **Board.** One Opus thread owns merges (RULEBOOK 2.1). It swaps itself for a fresh thread at each milestone or about
 every 12 hours (R480), rewriting this page with the main sha first. Small review fixes and clashing main merges go
 straight onto the job branch (R475). Reviews are a verdict line plus blockers (R479). Later effects and exteriors PRs
-of a kind already reviewed get Artoo plus whichever of Neon or an Opus review thread is free (R477); the first of each
+of a kind already reviewed get Artoo plus whichever of Neon, an Opus review thread or a Codex Astra job is free (R477, R483); the first of each
 kind still gets all four outside seats (R469).
 
 **PC lanes** (Codex, code only except A; bats in /mnt/project-files/board/closeout_1129/pc/, log
