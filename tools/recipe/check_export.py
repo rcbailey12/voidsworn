@@ -23,6 +23,11 @@
 #     bytes, not its name, or a stage 5 source normal or ORM map (src=JOB) is (issue 2391; tools/recipe/lossless_maps.py). O1_37
 #     is the one named exception (lossless_maps.json): reported, never failed.
 #   - the authored interior/seams record or real room geometry is missing (a liner alone is not a room).
+#   - destruct v2 (issue 2404; only when the export carries voidsworn_destruct.v2 or the ship json sets destruct_v2, the
+#     per-ship switch, off for every ship): the switch and the payload disagree; a ship mesh triangle has no segment label
+#     (TEXCOORD_2) or mixes two; the index ranges disagree with the labels; a machine is split across segments; a joint face
+#     is missing, not hidden, unpaired, or its partner covers another wall or faces the same way; the legal joint list lacks
+#     "none open"; a room box is malformed or sits outside the hull. A v1-only ship is checked exactly as before.
 #   - an Interior Kit V2 export (issue 1743: voidsworn_destruct.interior_kit 2) has a room surface without interior UVs, a painted
 #     room material without the shared trim maps (base colour, ORM, normal, occlusion), or a room off the faction's interior
 #     table in godot/fx/faction_looks.json (R420); interior triangles over INTERIOR_SHARE_MAX of the ship are reported only (rule 3.9).
@@ -43,6 +48,7 @@ BREACH_CLEAR = .030; BREACH_SECTIONS = ('prow', 'mid', 'eng'); WEAPON_EXTRAS = (
 
 from glb_io import read_glb  # noqa: E402 (one copy, shared with stage 7)
 import lossless_maps as LOSSLESS  # noqa: E402 (issue 2391: normal and ORM maps stored lossless)
+import destruct_v2 as DESTRUCT_V2  # noqa: E402 (issue 2404: the v2 payload's check)
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)
@@ -372,6 +378,12 @@ def main():
         if n.shape != (3,): continue
         distances = (T.reshape(-1, 3) - p) @ n
         if distances.min() >= 0 or distances.max() <= 0: probs.append('authored break seam does not cross the hull')
+    # issue 2404: the destruct v2 payload (segment labels, joint faces, room boxes; tools/recipe/destruct_v2.py), checked only
+    # when the export carries it or the ship json switches it on (destruct_v2, off for every ship until the 11.6 proof)
+    if not wing:
+        v2_probs, v2_notes = DESTRUCT_V2.validate(g, blob, code, bool(ship.get('destruct_v2')))
+        probs.extend(v2_probs); notes.extend(v2_notes)
+    elif contract.get('v2') is not None or ship.get('destruct_v2'): probs.append('destruct v2 on a strike craft wing (wings carry no destruction contract)')
     notes.append(f'{len(T)} triangles ({len(PT)} on part surfaces), box x {lo[0]:.3f} to {hi[0]:.3f}, y {lo[1]:.3f} to {hi[1]:.3f}, z {lo[2]:.3f} to {hi[2]:.3f}')
     notes.append(f'ship length {LEN:.4f}: off-mesh limit {TOL_FRAC} of it, {TOL:.4f}; breach clearance at least {BREACH_CLEAR}')
     kids = set(nodes[root].get('children', [])); hps = [(i, n) for i, n in enumerate(nodes) if str(n.get('name', '')).startswith('hp_')]
