@@ -302,7 +302,7 @@ var _dark_interiors := {}
 var _wreck_interiors := {}
 const WRECK_SOOT := 0.33   # issue 1077: a strained wreck's insides, a third as bright
 var defer_initial_cuts := false
-var cut_abort := DEATH.CutAbort.new()
+var cut_abort := DEATH.CutAbort.new()   # shared by this battle's cuts and shield skins
 # issue 1434 (LOAD13: the title backdrop built hull damage and death piece shaders in one 7.7 s frame): the title backdrop
 # never fights, so a passive fx cuts no hull for a death and builds no damage surfaces
 var passive := false
@@ -313,6 +313,8 @@ var _piece_builds: Array = []
 var _shield_jobs := {}
 const LOAD_PIECE_BUDGET := 16000  # microseconds per frame while the cover is up
 const LOAD_CUT_LIMIT := 8
+const LOAD_WORKER_LIMIT_MS := 25_000
+const WORKER_DRAIN_MS := 2_000
 
 
 static func register_globals() -> void:
@@ -364,12 +366,19 @@ static var _reaping := false
 static var _exit_hooked := false
 
 
-# Drop everything that holds GPU resources, so it is freed while the rendering server still exists. Background cut
-# tasks are waited for first: an unawaited WorkerThreadPool task keeps its job (hull materials and textures) alive
-# until the process ends, after the rendering server is gone (G2: "RenderingServer is null" at exit, a crash risk).
-# wait false (issue 1435, the scene change): finished jobs are reaped now, the rest are retired and reaped later.
+# Only explicit drains may wait, using one deadline for the entire batch. Never pass an unfinished task to Godot's
+# blocking join. The reaper keeps the inputs alive if a task misses the deadline.
+static func worker_ready_before(tid: int, deadline_ms: int) -> bool:
+	while not WorkerThreadPool.is_task_completed(tid):
+		if Time.get_ticks_msec() >= deadline_ms:
+			return false
+		OS.delay_usec(1000)
+	return true
+
+
 func release(wait := true) -> void:
 	var t_rel := Time.get_ticks_usec()
+	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
 	closed = true
 	cut_abort.cancel()
 	attach_report(true)
@@ -377,29 +386,25 @@ func release(wait := true) -> void:
 	var tids: Array = []
 	var keep: Array = []
 	for tid in _death_cut_tasks.keys():
-		if wait or WorkerThreadPool.is_task_completed(tid):
-			join_death_cut(tid)
-		else:
+		if not join_death_cut(tid, deadline):
 			tids.append(tid)
 	_death_cut_tasks.clear()
 	for job in _shield_jobs.values():
-		if wait or WorkerThreadPool.is_task_completed(job["task"]):
+		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
 		else:
 			tids.append(job["task"])
-			keep.append(job)
 	_shield_jobs.clear()
 	for id in ships:
 		var s = ships[id]
 		_clear_thrust_spark_sink(s.root)
 		s.clear_rift_pose()
 		s.end_brownout()
-		if not wait and s._dmg_task >= 0 and not WorkerThreadPool.is_task_completed(s._dmg_task):
+		s.cancel_damage()
+		if not s.wait_damage(self, deadline):
 			tids.append(s._dmg_task)
 			keep.append(s._dmg_job)
 			s._dmg_task = -1
-		else:
-			s.wait_damage()
 		if s.has_meta("cut_job"):
 			keep.append(s.get_meta("cut_job"))
 		if s.has_meta("cut_prev"):
@@ -423,12 +428,14 @@ func release(wait := true) -> void:
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
 	_piece_builds.clear()
+	_damage_ready.clear()
 	_later.clear()
 	event_paths.clear()
 	_core_at.clear()
 	_lev.clear()
 	_lsrc.clear()
 	_shaders.clear()
+	WEAP.release_projectiles(self)
 	dstate.clear()
 	pools.clear()
 	_live_ids.erase(get_instance_id())
@@ -440,7 +447,7 @@ static func _retire(tids: Array, keep: Array) -> void:
 	_retired.append({"tids": tids, "keep": keep})
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
-		drain_retired()
+		reap_retired()
 		return
 	if not _reaping:
 		_reaping = true
@@ -449,7 +456,7 @@ static func _retire(tids: Array, keep: Array) -> void:
 	# the tree after every node under it, so this runs after the last fx has retired its jobs)
 	if not _exit_hooked and tree.root != null:
 		_exit_hooked = true
-		tree.root.tree_exiting.connect(drain_retired)
+		tree.root.tree_exiting.connect(_exit_retired)
 
 
 # Each frame while any are retired: wait for the finished ones (no wait: they are done), keep the rest.
@@ -471,21 +478,29 @@ static func reap_retired() -> void:
 			tree.process_frame.disconnect(reap_retired)
 
 
-# Wait for every retired job now (quit: before the rendering server goes).
+# Quit: every retired job must end here, before the engine tears down. Godot cannot abandon a WorkerThreadPool task: one
+# still queued or running after this keeps the process alive forever once the script languages are gone (issue 2336,
+# the CI death_kill_check hang, "21 jobs still running at the drain deadline"; fx/test/quit_retired_2336_check.gd).
+# Retired cuts, shield skins and wounds stop on their abort tokens, so this is normally short. Past the deadline it
+# only warns and keeps waiting, still servicing the renderer for a wound worker inside a mesh upload.
 static func drain_retired() -> void:
 	var n := retired_count()
+	if n == 0:
+		return
 	var t0 := Time.get_ticks_usec()
-	for e in _retired:
-		for tid in e["tids"]:
-			WorkerThreadPool.wait_for_task_completion(tid)
-	_retired.clear()
-	if n > 0:
-		print("[fx] drained %d retired jobs before quit in %.0f ms" % [n, float(Time.get_ticks_usec() - t0) / 1000.0])
-	if _reaping:
-		_reaping = false
-		var tree := Engine.get_main_loop() as SceneTree
-		if tree != null and tree.process_frame.is_connected(reap_retired):
-			tree.process_frame.disconnect(reap_retired)
+	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS
+	var warned := false
+	while true:
+		reap_retired()
+		if _retired.is_empty():
+			break
+		if not warned and Time.get_ticks_msec() >= deadline:
+			warned = true
+			push_warning("[fx] %d retired jobs still running at the drain deadline; waiting for them before quit" % retired_count())
+		# A wound worker may have already entered a mesh upload. Quit no longer draws frames to service it.
+		RenderingServer.force_sync()
+		OS.delay_usec(1000)
+	print("[fx] drained %d retired jobs before quit in %.0f ms" % [n, float(Time.get_ticks_usec() - t0) / 1000.0])
 
 
 static func retired_count() -> int:
@@ -495,14 +510,19 @@ static func retired_count() -> int:
 	return n
 
 
+static func _exit_retired() -> void:
+	drain_retired()
+	_retired.clear()
+
+
 # For a clean quit (G2's main.quit_clean calls it): release every live fx node's resources now.
 static func clear_static() -> void:
-	drain_retired()   # issue 1435: every retired job ends here, before the rendering server goes
-	_retired.clear()
 	for iid in _live_ids.duplicate():
 		var n = instance_from_id(iid)
 		if n != null and is_instance_valid(n):
-			n.release()
+			n.release(false)
+	if not _retired.is_empty():
+		drain_retired()
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
 
@@ -654,6 +674,7 @@ static func _eased(a: float, b: float, t: float) -> float:
 
 
 func step(delta: float) -> void:
+	var frame_start := Time.get_ticks_usec()
 	step_count += 1
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
 	var base := 1.0
@@ -682,7 +703,7 @@ func step(delta: float) -> void:
 	RenderingServer.global_shader_parameter_set(&"scene_t", now)
 	var t0 := Time.get_ticks_usec()
 	_run_later()
-	_build_death_pieces()
+	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
 	_gate_physics()
 	t0 = pend("later", t0)
 	_update_feel()
@@ -701,6 +722,7 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	pend("frame_cpu", frame_start)
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
@@ -1774,6 +1796,29 @@ func queue_death_pieces(ship: SHIP, job: Dictionary) -> void:
 		_piece_builds.append([ship, job])
 
 
+func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
+	for i in _piece_builds.size():
+		var entry: Array = _piece_builds[i]
+		if entry[0] == ship and is_same(entry[1], job):
+			if i > 0:
+				_piece_builds.push_front(_piece_builds.pop_at(i))
+			return
+	# A death with base geometry needs an actual queue entry, not just a priority flag.
+	if job.get("out") != null and job.has("meshes") and not job.get("built", false):
+		queue_death_pieces(ship, job)
+
+
+func finish_death_pieces_now(ship: SHIP, job: Dictionary) -> void:
+	if not DEATH.build_pieces(self, ship, job, -1):
+		return
+	for i in _piece_builds.size():
+		var entry: Array = _piece_builds[i]
+		if entry[0] == ship and is_same(entry[1], job):
+			_piece_builds.remove_at(i)
+			break
+	count_install("death pieces")
+
+
 func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3Array, bob: Vector3) -> void:
 	# Only the triangle field runs on the worker. Normal generation, uploads
 	# and the posed hit collider stay on the main thread under the cover.
@@ -1781,14 +1826,14 @@ func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3A
 		return
 	if not _shield_jobs.has(key):
 		var result := []
-		var task := WorkerThreadPool.add_task(_shield_work(box, faces, result))
+		var task := WorkerThreadPool.add_task(_shield_work(box, faces, result, cut_abort), false, "shield skin")
 		_shield_jobs[key] = {"task": task, "result": result, "ships": []}
 	_shield_jobs[key]["ships"].append([ship, bob])
 
 
 # A static lambda: it holds no reference to this fx, so a job retired by release(false) runs the same after the fx is gone.
-static func _shield_work(box: AABB, faces: PackedVector3Array, result: Array) -> Callable:
-	return func() -> void: result.append(SHIP.bake_shield_geometry(box, faces))
+static func _shield_work(box: AABB, faces: PackedVector3Array, result: Array, abort: DEATH.CutAbort) -> Callable:
+	return func() -> void: result.append(SHIP.bake_shield_geometry(box, faces, abort))
 
 
 func _finish_shield_skins() -> void:
@@ -1810,10 +1855,77 @@ func _finish_shield_skins() -> void:
 			return
 
 
-func _build_death_pieces() -> void:
+# Live mesh work shares the tail of the timer budget. An indivisible install may
+# run over, so alternate first pick when both queues need frames. Timed hits,
+# shield breaks and death cues still run on their due step.
+const LIVE_MESH_BUDGET := 1500   # microseconds, soft budget on the main thread
+const DYING_PIECE_BUDGET := 4000  # microseconds, the per-piece budget on main before issue 2336
+var _damage_ready: Array = []
+var _pieces_first := false
+
+
+func queue_damage_apply(ship: SHIP, task: int) -> void:
+	_damage_ready.append([ship, task])
+
+
+func _apply_one_ready_damage() -> void:
+	while not _damage_ready.is_empty():
+		var entry: Array = _damage_ready.pop_front()
+		var ship: SHIP = entry[0]
+		# A capture or a death may already have flushed this worker result.
+		if not ship.gone and ship._dmg_task == int(entry[1]):
+			ship.flush_damage(self)
+			return
+
+
+func _step_mesh_work(deadline: int) -> void:
+	# The ship may have died after its completed wound was queued. Its death
+	# cut needs the new geometry now, even if the live queue is out of budget.
+	for i in range(_damage_ready.size() - 1, -1, -1):
+		var entry: Array = _damage_ready[i]
+		var ship: SHIP = entry[0]
+		if ship.dead:
+			_damage_ready.remove_at(i)
+			if not ship.gone and ship._dmg_task == int(entry[1]):
+				ship.flush_damage(self)
+	if defer_initial_cuts:
+		_apply_one_ready_damage()
+		_build_death_pieces()
+		return
+	if _dying_pieces_first():
+		_build_death_pieces()
+		if Time.get_ticks_usec() < deadline:
+			_apply_one_ready_damage()
+		return
+	var both := not _damage_ready.is_empty() and not _piece_builds.is_empty()
+	if both and _pieces_first:
+		_pieces_first = false
+		_build_death_pieces(deadline)
+		if Time.get_ticks_usec() < deadline:
+			_apply_one_ready_damage()
+	else:
+		if both:
+			_pieces_first = true
+		var had_damage := not _damage_ready.is_empty()
+		_apply_one_ready_damage()
+		if not had_damage or Time.get_ticks_usec() < deadline:
+			_build_death_pieces(deadline)
+
+
+func _dying_pieces_first() -> bool:
+	return not _piece_builds.is_empty() and bool(_piece_builds[0][1].get("death_priority", false))
+
+
+func _build_death_pieces(deadline := -1) -> void:
 	if _piece_builds.is_empty():
 		return
-	var deadline := Time.get_ticks_usec() + (LOAD_PIECE_BUDGET if defer_initial_cuts else DEATH.PREBUILD_BUDGET)
+	# Build whole pieces during the tell, with the former budget only for the
+	# dying ship. Speculative installs still use the shared, sliced budget.
+	var dying := not defer_initial_cuts and _dying_pieces_first()
+	if dying:
+		deadline = Time.get_ticks_usec() + DYING_PIECE_BUDGET
+	elif deadline < 0:
+		deadline = Time.get_ticks_usec() + (LOAD_PIECE_BUDGET if defer_initial_cuts else LIVE_MESH_BUDGET)
 	# issue 1434 (LOAD22 cold s25: 83 pipelines in one 6.9 s draw): each piece's new materials make its pipelines, so under
 	# the load cover a frame builds a few pieces (a call past its deadline builds one), not a time budget's worth
 	var calls := warmup_batch * 2 if defer_initial_cuts and warmup_batch > 0 else -1
@@ -1830,7 +1942,7 @@ func _build_death_pieces() -> void:
 			return
 		_piece_builds.pop_front()
 		count_install("death pieces")
-		if Time.get_ticks_usec() >= deadline:
+		if dying or Time.get_ticks_usec() >= deadline:
 			return
 
 
@@ -1844,9 +1956,9 @@ func _parked() -> bool:
 	return closed or not is_inside_tree() or not can_process()
 
 
-func prepare_battle_hulls() -> void:
+func prepare_battle_hulls() -> bool:
 	if _parked():
-		return
+		return false
 	HULL.pause_late_watch()
 	_warm_hull_adapters()
 	var pending: Array[SHIP] = []
@@ -1862,7 +1974,7 @@ func prepare_battle_hulls() -> void:
 			pend("prep:shield", t_s)
 			if Time.get_ticks_usec() >= deadline:
 				await get_tree().process_frame
-				if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	for value in ships.values():
 		var ship: SHIP = value
@@ -1888,15 +2000,18 @@ func prepare_battle_hulls() -> void:
 		if Time.get_ticks_usec() >= deadline:
 			await get_tree().process_frame
 			if _parked():
-				return
+				return false
 			deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	# Limit simultaneous cuts so the hull workers and renderer can make progress
 	# together while the loading cover is up.
 	var cut_limit := clampi(OS.get_processor_count() / 2, 1, LOAD_CUT_LIMIT)
 	var active: Array[SHIP] = []
 	var shared_cuts := {}
+	var worker_deadline := Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS
 	prep_step = "cuts"
 	while not pending.is_empty() or not active.is_empty():
+		if Time.get_ticks_msec() >= worker_deadline:
+			return false
 		while active.size() < cut_limit and not pending.is_empty():
 			var ship: SHIP = pending.pop_front()
 			DEATH.precompute(self, ship, "blast", true, shared_cuts)
@@ -1912,16 +2027,19 @@ func prepare_battle_hulls() -> void:
 		_finish_shield_skins()
 		await get_tree().process_frame
 		if _parked():
-			return
+			return false
 	shared_cuts.clear()
 	prep_step = "shield skins and pieces"
 	while not _piece_builds.is_empty() or not _shield_jobs.is_empty():
+		if Time.get_ticks_msec() >= worker_deadline:
+			return false
 		_finish_shield_skins()
 		await get_tree().process_frame
 		if _parked():
-			return
+			return false
 	defer_initial_cuts = false
 	prep_step = ""
+	return true
 
 
 # A cut belongs to this session until joined, even after it loses its ship or its result is discarded.
@@ -1937,27 +2055,26 @@ func submit_death_cut(work: Callable) -> int:
 	return tid
 
 
-func join_death_cut(tid: int) -> void:
-	if _death_cut_tasks.has(tid) and WorkerThreadPool.wait_for_task_completion(tid) == OK:
+func join_death_cut(tid: int, deadline := -1) -> bool:
+	if not _death_cut_tasks.has(tid):
+		return true
+	if deadline < 0:
+		deadline = Time.get_ticks_msec() + WORKER_DRAIN_MS
+	if worker_ready_before(tid, deadline) and WorkerThreadPool.wait_for_task_completion(tid) == OK:
 		_death_cut_tasks.erase(tid)
+		return true
+	return false
 
 
 func finish_death_cut(tid: int) -> bool:
 	# A ship that shares the cut may already have joined it.
-	if not _death_cut_tasks.has(tid):
-		return true
-	if not WorkerThreadPool.is_task_completed(tid):
-		return false
-	join_death_cut(tid)
-	return true
+	return join_death_cut(tid, 0)
 
 
 func collect_death_cut(tid: int) -> void:
 	if not _death_cut_tasks.has(tid):
 		return
-	if WorkerThreadPool.is_task_completed(tid):
-		join_death_cut(tid)
-	else:
+	if not join_death_cut(tid, 0):
 		later(now + 0.25, collect_death_cut.bind(tid))
 
 
@@ -2064,18 +2181,20 @@ func attach_report(say := false, only := "") -> Dictionary:
 	return out
 
 
-func remove_ship(id: String, wait_for_damage := true) -> void:
+func remove_ship(id: String, wait_for_damage := false) -> void:
 	if not ships.has(id):
 		return
 	attach_report(true, id)
 	var s: SHIP = ships[id]
 	_clear_thrust_spark_sink(s.root)
-	if not wait_for_damage and s._dmg_task >= 0:
+	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait_for_damage else 0
+	s.cancel_damage()
+	if not s.wait_damage(self, deadline):
 		# The reaper holds the inputs and result holder until the worker ends. The old damage poll becomes a no-op.
 		_retire([s._dmg_task], [s._dmg_job])
 		s._dmg_task = -1
 		s._dmg_job = {}
-	s.teardown(self, wait_for_damage)
+	s.teardown(self)
 	ships.erase(id)
 
 
@@ -2475,7 +2594,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	box.size = Vector3.ONE * 2.0
 	var mats: Array = [mat(SH.SHIELD, 2), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
 		mat(SH.RIBBON, 1), mat(SH.ECLIPSE_ARC, 0), pools["nlance"].mi.material_override,
-		mat(SH.NULL_SLUG, 1), mat(SH.TRAIL, 1), mat(DEATH.SLAG, 0)]
+		mat(SH.NULL_SLUG, 1), mat(DEATH.SLAG, 0)]
+	var ship_trail := SHIP.trail_instance(self)
+	ship_trail.top_level = true
+	SHIP._trail_upload(ship_trail.material_override, [[at, now, 0.0], [at + Vector3.RIGHT, now, 0.0]])
+	(ship_trail.material_override as ShaderMaterial).set_shader_parameter("trail_clock", now)
+	tmp.add_child(ship_trail)
 	mats.append(mat(SPECIAL.GHOST, -2))
 	mats.append(DAMAGE_PLUME.material(self))
 	# Warm the PBR fallbacks for late arrivals and generated pieces as well as the
@@ -2686,6 +2810,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 						tmp.queue_free()
 					return
 		_free_warm_parked()   # a parent gone meanwhile left its mesh out of the tree: free it here
+	await WEAP.warm_projectile_stock(self)
+	if _parked():
+		if is_instance_valid(tmp):
+			tmp.queue_free()
+		return
 	for i in frames:
 		await RenderingServer.frame_post_draw
 		if _parked():

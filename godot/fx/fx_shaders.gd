@@ -1756,6 +1756,27 @@ void fragment() {
 }
 """
 
+# Ship exhaust keeps TRAIL's nozzle anchor, age, taper, tint and opacity.
+# Only the vertex inputs change: a fixed index strip reads world-space history.
+static func ship_trail_code(points: int) -> String:
+	var c: String = TRAIL.replace("uniform float trail_elapsed = 0.0;",
+		"uniform vec4 pts[%d];\nuniform float levels[%d];\nuniform int count = 0;\nuniform float life = 2.6;\nuniform float trail_clock = 0.0;\nuniform vec3 eng;\nuniform vec3 widths;" % [points, points])
+	c = c.replace("""	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wd = snorm((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float s = clamp(UV.x + trail_elapsed, 0.0, 1.0);
+	float w = mix(CUSTOM1.x, CUSTOM1.y, s);
+	float along = use_strip_taper > 0.5 ? CUSTOM1.w : s;""", """	int n = max(count, 2);
+	int k = min(int(VERTEX.x + 0.5), n - 1);
+	vec3 wp = pts[k].xyz;
+	vec3 wd = snorm(pts[min(k + 1, n - 1)].xyz - pts[max(k - 1, 0)].xyz);
+	float s = clamp((trail_clock - pts[k].w) / life, 0.0, 1.0);
+	float w = mix(widths.x, widths.y, s);
+	float along = float(k) / float(n - 1);""")
+	c = c.replace("CUSTOM1.x", "widths.x").replace("CUSTOM1.z", "widths.z").replace("vCol = CUSTOM0;", "vCol = vec4(eng, levels[k]);")
+	assert(c.contains("vCol = vec4(eng, levels[k]);") and not c.contains("CUSTOM1") and not c.contains("trail_elapsed"))
+	return c
+
+
 # Issue 1558 item 8: a kit torpedo/rocket trail. Same look as TRAIL, but the strip is one shared fixed mesh (point i
 # in VERTEX.x, side in UV.y) and its samples come in the `pts` array (xyz world position, w birth time), so a moving
 # round only uploads a small uniform each frame instead of building a new ArrayMesh. Samples past `count` collapse

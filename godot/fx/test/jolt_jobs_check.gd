@@ -104,7 +104,12 @@ func _run() -> void:
 		"loading and live cuts share one lane budget")
 	for count: int in [first_cut, second_cut, live_cut]:
 		if count > 0:
-			DEATH._run_cut_group(func(_i: int) -> void: pass, count, count, "jolt check")
+			var tid := WorkerThreadPool.add_task(
+				func() -> void: DEATH._run_cut_batch(func(_i: int) -> void: pass, count, count, "jolt check"))
+			while not WorkerThreadPool.is_task_completed(tid):
+				await process_frame
+			WorkerThreadPool.wait_for_task_completion(tid)
+	check(DEATH._lanes_in_use == 0, "all cut batches return their reserved lanes")
 
 	var world := Node3D.new()
 	root.add_child(world)

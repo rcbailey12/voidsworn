@@ -17,6 +17,7 @@ const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 
 const TRAIL_PTS := 96
+const SHIELD_CONTACT_GRID := 9
 const TRAIL_LIFE := 2.6
 const TRAIL_COLD_AGE := 3.5   # issue 1581: a moving ship with its drive cold (braking, a slide) ages its trail this much faster
 const IDLE_GLOW := 0.3                    # engine glow of a parked ship, as a share of cruise (r12)
@@ -96,12 +97,13 @@ var _cap_seen := false       # the capability step has run once (its first run s
 var _gen_loud_at := -99.0    # when the generator's loud first crackle played
 var _trails: Array = []    # per nozzle: {mi, hist: Array of [pos, t, level], seed, r}
 var _trail_extra := 0.0    # issue 1581: extra age the trails carry (they age faster while the drive is cold under way)
-static var _trail_indices: Dictionary = {}   # not GPU: index arrays (PackedInt32Array)
+static var _ship_trail_code := ""
 var _last_pos = Vector3.INF
 var _moving = 0.0
 var _shield_mi: MeshInstance3D = null
 var _shield_mat: ShaderMaterial = null
 var _shield_tm: TriangleMesh = null
+var _shield_contacts: Array = []
 var _shield_pose := Transform3D.IDENTITY
 # Keep enough recent hulls for a fleet without retaining every asset or pose used in a run.
 const SHIELD_SKIN_CACHE_LIMIT := 48
@@ -237,7 +239,7 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array) -> Dictionary:
 	var meshes := parts if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
-	return {"analysis": analysis, "meshes": meshes, "geometry": analysis.begin_geometry(r, meshes)}
+	return {"analysis": analysis, "meshes": meshes, "geometry": analysis.begin_geometry(r, meshes, hash(sid))}
 
 
 func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
@@ -272,6 +274,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	_seed = hash(sid)
 	var t_a := Time.get_ticks_usec()   # issue 1289: an arriving ship's parts, named in fx.prof (the arrival bench reads them)
 	hull.analyse(root, meshes, _seed, prepared.get("geometry", {}))
+	_group_interior_rooms()
 	t_a = fx.pend("add:analyse", t_a)
 	# issue 370: ShipView's movement jets (braking, side, turning) ask the same attach point service
 	if "attach" in root:
@@ -311,6 +314,36 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	_last_pos = root.global_position
 	if idle_on:
 		_idle_refresh(fx)
+
+
+# Keep rooms with the hull part that moves them, but out of the shadow pass.
+# ShipView splits mixed imports before analysis. Keep the contact shadows
+# on any mixed fixture or other non-ShipView mesh handed to FX directly.
+func _group_interior_rooms() -> void:
+	var rooms := {}
+	for part in meshes:
+		var mi := part as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var inside := true
+		for si in mi.mesh.get_surface_count():
+			if not HULL.interior_material(mi.mesh.surface_get_material(si)):
+				inside = false
+				break
+		if not inside:
+			continue
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var parent := mi.get_parent()
+		if parent == null or mi.top_level or mi.skin != null or mi.has_meta("interior_partition") or parent.has_meta("interior_rooms"):
+			continue
+		var group: Node3D = rooms.get(parent)
+		if group == null:
+			group = Node3D.new()
+			group.name = "interior_rooms"
+			group.set_meta("interior_rooms", true)
+			rooms[parent] = group
+			parent.add_child(group)
+		mi.reparent(group, false)
 
 
 # Issue 1685: build (or rebuild) the faction's idle motion batch. Squadrons have none (a wing is craft, not a hull). Reduce
@@ -401,7 +434,7 @@ func hide_live_hull() -> void:
 		view.clear_rcs_puffs()
 
 
-func teardown(fx, wait_for_damage := true) -> void:
+func teardown(fx) -> void:
 	clear_rift_pose()
 	gone = true
 	end_brownout()
@@ -409,8 +442,6 @@ func teardown(fx, wait_for_damage := true) -> void:
 		root.set("fx_clock", null)
 	_hide_attachments()
 	fx.discard_ship_cut(self)
-	if wait_for_damage:
-		wait_damage()
 	BREACH.clear_nodes(self)
 	for t in _trails:
 		if is_instance_valid(t["mi"]):
@@ -597,19 +628,36 @@ func _build_drive_sparks(fx, holder: Node3D, batch: POOLS.Batch) -> ShaderMateri
 
 func _build_trails(fx) -> void:
 	for nz in hull.nozzles:
-		var mi = MeshInstance3D.new()
+		var mi := trail_instance(fx)
 		mi.name = "fx_trail_%s" % id
 		mi.top_level = true
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var mat: ShaderMaterial = fx.mat(SH.TRAIL, 1)
+		mi.hide()
+		var mat := mi.material_override as ShaderMaterial
 		var ember: Color = fac.damage_glow if faction == "deathless" else Color(1.0, 0.5, 0.15)
 		mat.set_shader_parameter("trail_ember", Vector3(ember.r, ember.g, ember.b))
-		mi.material_override = mat
-		mi.extra_cull_margin = 16384.0
+		var eng: Color = fac["engine"]
+		mat.set_shader_parameter("eng", Vector3(eng.r, eng.g, eng.b))
+		mat.set_shader_parameter("use_strip_taper", 1.0)
+		var r: float = nz["r"]
+		mat.set_shader_parameter("widths", Vector3(r * 1.25, r * 0.18 * clampf(scale_k(), 0.7, 1.3), fx.rng.randf()))
 		fx.add_child(mi)
 		mi.global_transform = Transform3D.IDENTITY
-		_trails.append({"mi": mi, "hist": [], "seed": fx.rng.randf(), "r": nz["r"], "p": nz["p"],
-			"d": nz.get("d", Vector3(-1, 0, 0)), "style": -1})
+		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1,
+			"uniforms": TrailUniforms.new()})
+
+
+# The main warm-up also draws this exact mesh and shader format under its cover.
+static func trail_instance(fx) -> MeshInstance3D:
+	if _ship_trail_code.is_empty():
+		_ship_trail_code = SH.ship_trail_code(TRAIL_PTS)
+	var mi := MeshInstance3D.new()
+	mi.mesh = POOLS.trail_strip(fx, TRAIL_PTS)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 16384.0
+	var mat: ShaderMaterial = fx.mat(_ship_trail_code, 1, "", "ship trail")
+	mat.set_shader_parameter("life", TRAIL_LIFE)
+	mi.material_override = mat
+	return mi
 
 
 # Call after the root snaps so the next FX step does not treat the jump as thrust.
@@ -752,7 +800,6 @@ func _update_trails(fx, _moved: bool) -> bool:
 	var flaring: bool = dead and not _death_draining and not death_big and fx.now < float(get_meta("death_flare_until", -1.0)) and has_meta("death_motion")
 	if flaring:   # the same pose fx_death._small_pose gives the dying hull
 		xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
-	var eng: Color = fac["engine"]
 	var lvl = clampf(_eng_cur, 0.0, 2.0)
 	var style: int = 1 if eng_soot else int(fac["trail"])
 	# Let old exhaust cool in place, without sampling or anchoring to the pinched or hidden hull.
@@ -787,10 +834,8 @@ func _update_trails(fx, _moved: bool) -> bool:
 		visible_tail = true
 		var mat := mi.material_override as ShaderMaterial
 		if changed:
-			t["mesh_time"] = _tclock
-			_trail_mesh(fx, t, eng)
-		mat.set_shader_parameter("trail_elapsed", (_tclock - float(t["mesh_time"])) / TRAIL_LIFE)
-		mat.set_shader_parameter("use_strip_taper", 1.0)
+			_trail_upload(mat, hist, t["uniforms"])
+		mat.set_shader_parameter("trail_clock", _tclock)
 		mat.set_shader_parameter("anchor_head", 1.0 if (active_burn and not dead_nozzles.has(ti)) else 0.0)
 		mat.set_shader_parameter("head_world", start)
 		mat.set_shader_parameter("head_dir", back_dir)
@@ -800,52 +845,27 @@ func _update_trails(fx, _moved: bool) -> bool:
 	return visible_tail
 
 
-func _trail_mesh(fx, t: Dictionary, eng: Color) -> void:
-	var _tclock: float = fx.now + _trail_extra
-	var hist: Array = t["hist"]
-	var mi: MeshInstance3D = t["mi"]
-	var n := hist.size()
-	var verts = PackedVector3Array()
-	var nrm = PackedVector3Array()
-	var uv = PackedVector2Array()
-	var c0 = PackedFloat32Array()
-	var c1 = PackedFloat32Array()
-	var r: float = t["r"]
-	# Issue 2042 item 2: start at nozzle width and taper cleanly down to a slender tail (never a wide rectangle).
-	var w0 := r * 1.25
-	var w1 := r * 0.18 * clampf(scale_k(), 0.7, 1.3)
-	var denom := maxf(float(n - 1), 1.0)
-	for i in n:
-		var d = (hist[mini(i + 1, n - 1)][0] - hist[maxi(i - 1, 0)][0]).normalized()
-		var along := float(i) / denom
-		for sd in [-0.5, 0.5]:
-			verts.append(hist[i][0])
-			nrm.append(d)
-			uv.append(Vector2(clampf((_tclock - float(hist[i][1])) / TRAIL_LIFE, 0.0, 1.0), sd))
-			c0.append_array([eng.r, eng.g, eng.b, 0.34 * clampf(float(hist[i][2]), 0.0, 1.5)])
-			c1.append_array([w0, w1, float(t["seed"]), along])
-	if not _trail_indices.has(n):
-		var idx := PackedInt32Array()
-		for i in n - 1:
-			var q := i * 2
-			idx.append_array(PackedInt32Array([q, q + 1, q + 3, q, q + 3, q + 2]))
-		_trail_indices[n] = idx
-	var arr = []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = nrm
-	arr[Mesh.ARRAY_TEX_UV] = uv
-	arr[Mesh.ARRAY_CUSTOM0] = c0
-	arr[Mesh.ARRAY_CUSTOM1] = c1
-	arr[Mesh.ARRAY_INDEX] = _trail_indices[n]
-	var fl = (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
-	var am: ArrayMesh = mi.mesh
-	if am == null:
-		am = ArrayMesh.new()
-		mi.mesh = am
-	am.clear_surfaces()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, fl)
-	am.custom_aabb = POOLS.BIG
+class TrailUniforms:
+	var pts := PackedVector4Array()
+	var levels := PackedFloat32Array()
+
+	func _init() -> void:
+		pts.resize(TRAIL_PTS)
+		levels.resize(TRAIL_PTS)
+
+
+static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms = null) -> void:
+	if data == null:
+		data = TrailUniforms.new()
+	var count := mini(hist.size(), TRAIL_PTS)
+	for i in count:
+		var sample: Array = hist[i]
+		var p: Vector3 = sample[0]
+		data.pts[i] = Vector4(p.x, p.y, p.z, float(sample[1]))
+		data.levels[i] = 0.34 * clampf(float(sample[2]), 0.0, 1.5)
+	mat.set_shader_parameter("pts", data.pts)
+	mat.set_shader_parameter("levels", data.levels)
+	mat.set_shader_parameter("count", count)
 
 
 # ---------------------------------------------------------------- shields
@@ -977,15 +997,18 @@ func _shield_skin(fx = null) -> ArrayMesh:
 # Both are read only after this: the shield draws the mesh with its own material and hit tests read the collider.
 func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
 	var off := bob - hull.shield_centre()
-	var pk := "%s|%.3f|%.3f|%.3f" % [key, off.x, off.y, off.z]
+	var pk := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, off.x, off.y, off.z]
 	var poses = fx.get("shield_poses") if fx != null else null
 	if poses is Dictionary and (poses as Dictionary).has(pk):
 		var e: Array = poses[pk]
 		_shield_tm = e[1]
+		_shield_contacts = e[2]
 		return e[0]
+	var t0 := Time.get_ticks_usec()
 	var skin := _pose_shield_skin(arrays, bob)
 	if poses is Dictionary:
-		poses[pk] = [skin, _shield_tm]
+		poses[pk] = [skin, _shield_tm, _shield_contacts]
+		fx.pend("shield_pose", t0)
 	return skin
 
 
@@ -1019,6 +1042,7 @@ func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
 	_shield_tm = TriangleMesh.new()
 	_shield_tm.create_from_faces(skin.get_faces())
+	_cache_shield_contacts(skin.get_aabb(), posed[Mesh.ARRAY_VERTEX], posed[Mesh.ARRAY_NORMAL])
 	return skin
 
 
@@ -1026,10 +1050,12 @@ static func _bake_shield_skin(box: AABB, faces: PackedVector3Array) -> Array:
 	return finish_shield_geometry(bake_shield_geometry(box, faces))
 
 
-static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
+static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DEATH.CutAbort = null) -> Array:
 	# R303: offset sampled hull surfaces, rather than stretching a sphere from the
 	# core. Uniform cells along the whole hull preserve waists and open ring holes.
 	# Only the outside of the offset volume is meshed, never interior armour skins.
+	if abort != null and abort.cancelled():
+		return []
 	var surface := TriangleMesh.new()
 	if not surface.create_from_faces(faces):
 		return []
@@ -1054,6 +1080,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 		var direction := Vector3.ZERO
 		direction[axis] = 1.0
 		for a in size[u]:
+			if abort != null and abort.cancelled():
+				return []
 			for b in size[v]:
 				var start := origin
 				start[u] += a * step
@@ -1073,6 +1101,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 	# sealed cavities. A ring's through-hole remains connected to outside space.
 	var threshold := (gap / step) * (gap / step)
 	for i in field.size():
+		if (i & 1023) == 0 and abort != null and abort.cancelled():
+			return []
 		var value := field[i] - threshold
 		# Keep crossings away from exact grid corners, where float rounding can
 		# collapse distinct edge vertices into zero-area triangles.
@@ -1083,6 +1113,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 	outside[0] = 1
 	var head := 0
 	while head < queue.size():
+		if (head & 1023) == 0 and abort != null and abort.cancelled():
+			return []
 		var i := queue[head]
 		head += 1
 		var cell := Vector3i(i % size.x, (i / size.x) % size.y, i / stride.z)
@@ -1094,6 +1126,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 					outside[j] = 1
 					queue.append(j)
 	for i in field.size():
+		if (i & 1023) == 0 and abort != null and abort.cancelled():
+			return []
 		if outside[i] == 0 and field[i] > 0.0: field[i] = -threshold
 	# Marching tetrahedra share every edge vertex, including cell diagonals. This
 	# removes the ambiguous saddle faces that can leave seams at thin hull details.
@@ -1106,6 +1140,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 	var shared := {}
 	var quad := PackedInt32Array([0, 0, 0, 0])
 	for z in range(size.z - 1):
+		if abort != null and abort.cancelled():
+			return []
 		for y in range(size.y - 1):
 			var start := y * row + z * plane
 			for x in range(size.x - 1):
@@ -1213,14 +1249,119 @@ static func _shield_sample(field: PackedFloat32Array, size: Vector3i, stride: Ve
 				field[i] = minf(field[i], Vector3(x,y,z).distance_squared_to(p))
 
 
+# Six small entry maps for the actual fitted skin, holes included (R303).
+# Only the first surface from each direction is kept. Rays are bounded per
+# shared pose, not per hull sample or shot, and holes leave empty cells.
+func _cache_shield_contacts(bounds: AABB, vertices: PackedVector3Array, vertex_normals: PackedVector3Array) -> void:
+	_shield_contacts = []
+	var spacing := bounds.size[bounds.get_longest_axis_index()] / float(SHIELD_CONTACT_GRID)
+	if spacing <= 0.0:
+		return
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		var nu := clampi(ceili(bounds.size[u] / spacing), 5, SHIELD_CONTACT_GRID)
+		var nv := clampi(ceili(bounds.size[v] / spacing), 5, SHIELD_CONTACT_GRID)
+		var cell := Vector2(bounds.size[u] / nu, bounds.size[v] / nv)
+		for side in 2:
+			var outward := Vector3.ZERO
+			outward[axis] = 1.0 if side == 0 else -1.0
+			var origin := bounds.get_center()
+			origin[axis] = bounds.end[axis] + spacing if side == 0 else bounds.position[axis] - spacing
+			var points := PackedVector3Array()
+			var normals := PackedVector3Array()
+			for i in nu:
+				origin[u] = bounds.position[u] + (float(i) + 0.5) * bounds.size[u] / nu
+				for j in nv:
+					origin[v] = bounds.position[v] + (float(j) + 0.5) * bounds.size[v] / nv
+					var h := _shield_tm.intersect_ray(origin, -outward)
+					if not h.is_empty():
+						points.append(h["position"])
+						var n: Vector3 = h["normal"]
+						normals.append(n if n.dot(outward) >= 0.0 else -n)
+			if points.is_empty() and not vertices.is_empty():
+				# Very thin skins can fall between the grid cells. Keep a
+				# point on the actual mesh rather than inventing an egg hit.
+				var tip := 0
+				for i in range(1, vertices.size()):
+					if vertices[i].dot(outward) > vertices[tip].dot(outward):
+						tip = i
+				points.append(vertices[tip])
+				normals.append(vertex_normals[tip] if tip < vertex_normals.size() else outward)
+			_shield_contacts.append([points, normals, 0.35 * cell.length_squared()])
+
+
+# Keep the entry on the shooter's side, close to the incoming line. In a hole
+# or at grazing incidence, fall back to the closest rim in the entry map.
+func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
+	if _shield_contacts.is_empty():
+		return shield_point(from_world, hp["p"], false)
+	var frame := xf()
+	var centre: Vector3 = hull.shield_centre()
+	var source := frame.affine_inverse() * from_world - centre
+	var aim: Vector3 = hp["p"] - centre
+	var toward := (source - aim).normalized()
+	if toward.is_zero_approx():
+		toward = source.normalized() if not source.is_zero_approx() else Vector3.UP
+	var abs_toward := toward.abs()
+	var primary := abs_toward.max_axis_index()
+	var strong := abs_toward[primary]
+	var lp := Vector3.INF
+	var n := Vector3.ZERO
+	var best := INF
+	var line_dist := INF
+	var rim := Vector3.INF
+	var rim_n := Vector3.ZERO
+	var rim_dist := INF
+	var rim_faces_shot := false
+	for j in 3:
+		var axis := (primary + j) % 3
+		if absf(toward[axis]) < strong * 0.55:
+			continue
+		var entry: Array = _shield_contacts[axis * 2 + (0 if toward[axis] >= 0.0 else 1)]
+		var points: PackedVector3Array = entry[0]
+		var normals: PackedVector3Array = entry[1]
+		for i in points.size():
+			var p := points[i]
+			var pn := normals[i]
+			var delta := p - aim
+			var depth := delta.dot(toward)
+			var from_p := source - p
+			var faces_shot := pn.dot(from_p) > 0.0
+			if depth < 0.0 or not faces_shot or from_p.dot(toward) <= 0.0:
+				if not lp.is_finite():
+					var d2 := from_p.length_squared()
+					if (faces_shot and not rim_faces_shot) or (faces_shot == rim_faces_shot and d2 < rim_dist):
+						rim_dist = d2
+						rim = p
+						rim_n = pn
+						rim_faces_shot = faces_shot
+				continue
+			var d2 := (delta - toward * depth).length_squared()
+			var score := d2 - depth * 0.12
+			if score < best:
+				best = score
+				line_dist = d2
+				lp = p
+				n = pn
+		if j == 0 and line_dist <= float(entry[2]):
+			break   # inside one primary grid cell, so no need to scan an oblique map
+	if not lp.is_finite():
+		lp = rim
+		n = rim_n
+	if not lp.is_finite():
+		return shield_point(from_world, hp["p"], false)
+	return {"p": frame * (lp + centre), "n": (frame.basis * n).normalized(), "local": lp}
+
+
 # Where a shot from `from_world` meets the bubble (world point and outward normal).
-func shield_point(from_world: Vector3, aim_local := Vector3.INF) -> Dictionary:
+func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) -> Dictionary:
 	var inv = xf().affine_inverse()
 	var rad = hull.shield_radii()
 	var o = (inv * from_world) - hull.shield_centre()
 	var tgt = (aim_local - hull.shield_centre()) if aim_local != Vector3.INF else Vector3.ZERO
 	var d = (tgt - o).normalized()
-	if _shield_tm != null:
+	if exact and _shield_tm != null:
 		var hit := _shield_tm.intersect_ray(o, d)
 		if hit.is_empty():
 			# A ray at the centre can pass through a ring hole. Aim at real hull
@@ -2513,7 +2654,10 @@ func _dmg_poll(fx) -> void:
 	if not WorkerThreadPool.is_task_completed(_dmg_task):
 		fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
 		return
-	flush_damage(fx)
+	if dead:
+		flush_damage(fx)
+	else:
+		fx.queue_damage_apply(self, _dmg_task)
 
 
 # Finish a pending hull rebuild now (waits for the worker): the gallery calls it before a still, so the still shows the
@@ -2522,7 +2666,9 @@ func flush_damage(fx) -> void:
 	if _dmg_task < 0:
 		return
 	var work: BREACH.RebuildWork = _dmg_job["work"]
-	wait_damage()
+	if not wait_damage(fx, Time.get_ticks_msec() + fx.WORKER_DRAIN_MS):
+		push_warning("[fx] damage rebuild still running at the flush deadline: " + id)
+		return
 	if gone or (dead and (get_meta("death_hulk", true) or has_meta("death_hidden"))):
 		return
 	_dmg_surface_cache = work.surface_cache
@@ -2760,11 +2906,21 @@ func cut_matches_damage(job: Dictionary) -> bool:
 	return not damage_pending() and not job.is_empty() and int(job.get("damage_revision", 0)) == damage_revision
 
 
-func wait_damage() -> void:
+func cancel_damage() -> void:
 	if _dmg_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_dmg_task)
-		_dmg_task = -1
-		_dmg_job.erase("work")
+		var work: BREACH.RebuildWork = _dmg_job["work"]
+		work.cancel.stop()
+
+
+func wait_damage(fx, deadline: int) -> bool:
+	if _dmg_task < 0:
+		return true
+	if not fx.worker_ready_before(_dmg_task, deadline):
+		return false
+	WorkerThreadPool.wait_for_task_completion(_dmg_task)
+	_dmg_task = -1
+	_dmg_job.erase("work")
+	return true
 
 
 func _build_section(fx, i: int, up: bool) -> void:
