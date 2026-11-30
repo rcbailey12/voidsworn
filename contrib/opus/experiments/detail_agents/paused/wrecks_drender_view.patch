@@ -1,0 +1,39 @@
+diff --git a/contrib/opus/experiments/detail_agents/tools/drender.py b/contrib/opus/experiments/detail_agents/tools/drender.py
+index ba787768..400cd819 100644
+--- a/contrib/opus/experiments/detail_agents/tools/drender.py
++++ b/contrib/opus/experiments/detail_agents/tools/drender.py
+@@ -217,7 +217,7 @@ def wrecks():
+                 m2 = bpy.data.meshes.new('wk'); bm.to_mesh(m2); bm.free()
+                 for mat in me.materials:
+                     m2.materials.append(mat)
+-                ob = bpy.data.objects.new('wk', m2); sc.collection.objects.link(ob)
++                ob = bpy.data.objects.new('wk', m2); sc.collection.objects.link(ob); ob['wk_side'] = side
+                 ob.location.x = 0.0 if side > 0 else -L * 0.09
+                 if side < 0:
+                     ob.rotation_euler = (0.0, math.radians(-4), math.radians(5))
+@@ -225,11 +225,20 @@ def wrecks():
+             bpy.data.meshes.remove(me)
+         for o in srcs:
+             o.hide_render = True
+-        cam = look(200, 22, L * 0.24, Vector((x - L * 0.01, 0, 0)))
+-        sc.camera = cam; sc.render.resolution_x, sc.render.resolution_y = (1280, 680)
+-        raw = os.path.join(OUT, '_raw_wreck_%d.png' % bi); sc.render.filepath = raw
+-        bpy.ops.render.render(write_still=True)
+-        out.append(caption(raw, 'break_%s' % b['name'], 'wrecks: break %s at x %.2f, forward piece face' % (b['name'], x), 'plane cut preview, the game cuts the ragged path'))
++        # each open face alone (the other piece hidden: the aft piece stood between the camera and the forward face, so the
++        # first version of this view showed the aft piece's plating instead of the break; wrecks agent, issue 2437)
++        lo_, hi_ = bbox(OUTSIDE); zc = (lo_.z + hi_.z) / 2
++        for tag, keep, az, tx in (('break', 1, 205, x - L * 0.005), ('aftface', -1, 25, x - L * 0.095)):
++            for ob in made:
++                ob.hide_render = ob['wk_side'] != keep
++            cam = look(az, 18, L * 0.2, Vector((tx, 0, zc)))
++            sc.camera = cam; sc.render.resolution_x, sc.render.resolution_y = (1280, 680)
++            raw = os.path.join(OUT, '_raw_wreck_%s_%d.png' % (tag, bi)); sc.render.filepath = raw
++            bpy.ops.render.render(write_still=True)
++            out.append(caption(raw, '%s_%s' % (tag, b['name']), 'wrecks: break %s at x %.2f, %s piece face alone' % (b['name'], x, 'forward' if keep > 0 else 'aft'),
++                               'plane cut preview, the game cuts the ragged path'))
++        for ob in made:
++            ob.hide_render = False
+         cam2 = look(150, 30, L * 0.75, Vector((x - L * 0.05, 0, 0)))
+         sc.camera = cam2; raw = os.path.join(OUT, '_raw_wreck2_%d.png' % bi); sc.render.filepath = raw
+         bpy.ops.render.render(write_still=True)
