@@ -22,19 +22,6 @@ var toast_lbl: Label
 var _toast_t := 0.0
 
 
-func _font(n: String) -> FontFile:
-	# the imported font when the project has been imported or exported, else the raw file
-	var p := "res://ui/battle/fonts/" + n
-	if GS._imported_ok(p):   # issue 1518: not the battle HUD's copy, which loaded the HUD script with the title
-		var r = load(p)
-		if r is FontFile:
-			return r
-	var f := FontFile.new()
-	if FileAccess.file_exists(p):
-		f.data = FileAccess.get_file_as_bytes(p)
-	return f
-
-
 func s(v: float) -> int:
 	return int(round(v * k))
 
