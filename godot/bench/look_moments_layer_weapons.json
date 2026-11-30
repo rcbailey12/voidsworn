@@ -832,6 +832,35 @@
     "Cruiser"
    ],
    "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "shield",
+   "shots": 1,
+   "clip": true,
+   "key": 8,
+   "group": "layer weapons",
+   "id": "lw_torp_shield_close_crit",
+   "label": "Sunward torpedo on a Directorate shield, close, critical hit (heavy severity, same weapon as lw_torp_shield_close)",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.25,
+     54
+    ]
+   ],
+   "crit": true
+  },
+  {
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
    "kind": "battery",
    "weapon": "hbattery",
    "on": "shield",

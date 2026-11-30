@@ -63,7 +63,7 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	if torp:
 		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * (0.65 if lk == "rockets" else 1.0)
 		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * (0.65 if lk == "rockets" else 1.0)
-	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking)
+	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
 	# The failure path keeps today's response.
@@ -78,7 +78,7 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the
 # baked branching arc instead of the flare sprite and ribbons. Returns whether the flash was granted.
 static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: float, dir: Vector3, k: float,
-		spec: Dictionary, spread: float, col: Color, px: float, torp: bool, hero: bool, breaking: bool) -> bool:
+		spec: Dictionary, spread: float, col: Color, px: float, torp: bool, hero: bool, breaking: bool, hd: Dictionary) -> bool:
 	var centre := p + n * LIFT * k
 	var booked: bool = fx.flash_at(centre, T, 2.0 * k, SH.flash_sprite_floor(13, px), 0.30, not torp, hero)
 	var heat := 1.6 if booked else SOFT
@@ -88,7 +88,6 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	if Tg != null and Tg.get("hull") != null and Tg.hull.has_method("shield_radii"):
 		var rad: Vector3 = Tg.hull.shield_radii()
 		reach = minf(reach, rad.length() * 0.72 * float(spec["reach"]))
-	var hd := {"shield": 1.0, "crit": breaking}
 	var size: float = reach / TREE_SHARE * WT.size(lk, w, hd)
 	# +Y of the bake on the normal; the gauss tree leans along the slug's travel over the skin
 	var axis := n
@@ -104,3 +103,10 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 		px / TREE_SHARE, Tg)
 	return booked
 
+
+# The real hit result (shield, hull, crit, killed) that fx_weapons._impact hands over in tg["hd"] when this layer is on,
+# so the arc's size follows the same severity (graze, solid, heavy, kill) as the sound (R493, Astra on PR 2472). A caller
+# with no hit (the shield_flash_booking fixture) gets a plain solid shield hit.
+static func _hit_of(tg: Dictionary) -> Dictionary:
+	var hd = tg.get("hd")
+	return hd if hd is Dictionary else {"shield": 1.0}
