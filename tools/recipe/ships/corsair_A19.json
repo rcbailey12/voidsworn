@@ -12,6 +12,8 @@
  "hull": "sheet_hull",
  "tune": "",
  "bake": "stack",
+ "diet": 1,
+ "diet_note": "issue 2411: stage 5 deletes the buried outside faces (tools/blender/kits/shared/diet.py) before the paint; the triangle report is contrib/opus/reviews/triangle_diet_2411.md",
  "cell": "A19",
  "outline_gate": 0.9,
  "outline_third_slack": 5.0,

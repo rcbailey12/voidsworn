@@ -3,6 +3,7 @@
 # and into the unpainted route ("none") when it has none yet.
 #   1. builds the sheet through the same hull module stage 4 audited (sheet_hull: the sheet and its build contract), so the
 #      painted ship is the audited ship, no second copy of its design;
+#   1b. (issue 2411) when the ship json says "diet": 1, deletes the buried outside faces (kits/shared/diet.py);
 #   2. paints it with the faction stack (tools/blender/kits/shared/paint_stack.py: masks baked from the ship's own geometry,
 #      procedural layers, the faction's trim sheet and decals; colours sampled from the concept, never the concept projected);
 #   3. measures the paint's detail density beside the mesh's, per part type against the hull (R224; tools/recipe/density.py);
@@ -41,6 +42,11 @@ def main():
     if S is None:
         raise SystemExit(f'bake_sheet: the {kit!r} kit has no paint stack (tools/blender/kits/{kit}/stack.py); stage 5 takes the unpainted route for it')
     hull, _, parts, _, notes, _ = SH.build_geometry()
+    # issue 2411: the shared triangle diet (kits/shared/diet.py) on ships that opt in, before the paint lays out the atlases
+    diet = None
+    if ship.get('diet'):
+        import diet as DIET
+        diet = DIET.run(cell=CELL, save=False)
     t_geo = time.time() - t0
     import paint_stack as PS, density, common as C
     info = PS.run(S, OUT, CELL, RES, PRES, SAMPLES, textures_dir=os.path.join(OUT, 'textures'))
@@ -51,7 +57,7 @@ def main():
     rep = C.report([o for o in objs if o.get('role') != 'interior'])
     meta = dict(cell=CELL, route=f'build sheet {ship.get("sheet")} + the {kit} paint stack (kits/{kit}/stack.py, kits/shared/paint_stack.py)',
                 build_seconds=round(time.time() - t0, 1), geometry_seconds=round(t_geo, 1), res=RES, parts_res=PRES, samples=SAMPLES,
-                paint=info, density=dens['summary'], contract=SH.RECORD, **rep)
+                paint=info, density=dens['summary'], contract=SH.RECORD, diet=diet, **rep)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, f'{CELL}.blend'))
     json.dump(meta, open(os.path.join(OUT, f'{CELL}.json'), 'w'), indent=1, default=str)
     print('[209]', CELL, json.dumps(meta, default=str)[:2000], flush=True)
