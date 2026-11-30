@@ -17,10 +17,12 @@ extends RefCounted
 
 const SH := preload("res://fx/fx_shaders.gd")
 const SPR_DEATH_CORE := 24
-const RING_SHARE := 0.5       # the death front ring's world size up close (its pixel floor keeps 170)
+const RING_SHARE := 0.5       # the death front ring's world size (its pixel floor keeps 170)
+const RING_NEAR := 100.0      # r2: no front ring when the camera is nearer than this (the 26 and 60 cameras)
 const CLOSE_SHARE := 0.42     # share of the battle-camera world extent the card keeps (the pixel floor keeps 170)
-const PIN_LIFE := 0.09        # seconds: inside the 0.25 s full-heat cap with room to spare
-const PIN_I := 5.0
+const PIN_LIFE := 0.11        # seconds: inside the 0.25 s full-heat cap with room to spare
+const PIN_I := 6.0
+const PIN_SHARE := 0.34       # the pinpoint's size as a share of the drawn card up close
 const PIN_WHITE := 0.82       # how far the pinpoint's tint is pulled to white
 const KISS_PEAK := 7.6        # under fx.FLASH_LIGHT (8.0)
 const KISS_LIFE := 0.16
@@ -34,6 +36,27 @@ static func _white(c: Color, k: float) -> Color:
 
 # The shared part: tighten the card, then the pinpoint and the kiss. `extent` is the card's world extent as the caller
 # set it (before the size divisor); `n` the plate's outward normal (UP when unknown); `bright` the parent's permit.
+static func _to_cam(fx, p: Vector3) -> Vector3:
+	if fx.camera == null or not is_instance_valid(fx.camera):
+		return Vector3.UP
+	var d: Vector3 = fx.camera.global_position - p
+	return d.normalized() if d.length() > 1e-3 else Vector3.UP
+
+
+static func _cam_dist(fx, p: Vector3) -> float:
+	if fx.camera == null or not is_instance_valid(fx.camera):
+		return INF
+	return fx.camera.global_position.distance_to(p) / maxf(fx.unit, 1e-4)
+
+
+# r2: the pinpoint and the card sit a little toward the camera, along the line of sight, so they are drawn where the
+# flash is (same screen spot) but are not buried in the plating or the torn wreck (r1: the death core's pinpoint and
+# the Glasswright card were hidden inside the hull). The shift is capped well short of the camera.
+static func _toward(fx, p: Vector3, d: float) -> Vector3:
+	var dist: float = _cam_dist(fx, p) * maxf(fx.unit, 1e-4)
+	return p + _to_cam(fx, p) * minf(d, dist * 0.25)
+
+
 static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: float, divisor: float, px: float, t: float,
 		col: Color, bright: bool, vel := Vector3.ZERO) -> void:
 	if mat != null:
@@ -44,25 +67,29 @@ static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: floa
 	var u: float = maxf(fx.unit, 1e-4)
 	var on_plate: Vector3 = p + n * drawn * KISS_LIFT
 	if bright and not fx.reduce_flashing:
-		# the pinpoint: a quarter of the drawn card up close, its pixel floor a fifth of the card's at the battle camera
-		var s: float = drawn * 0.26 / u
-		fx._emit_spr(on_plate, t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.7, SPR_DEATH_CORE, vel,
-			0.0, 0.0, 0.0, maxf(px * 0.2, 1.0))
-	fx.light(on_plate, t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0 if bright else 3, maxf(drawn * KISS_REACH / u, 3.0))
+		# the pinpoint: a third of the drawn card up close, its pixel floor a fifth of the card's at the battle camera
+		var s: float = drawn * PIN_SHARE / u
+		fx._emit_spr(_toward(fx, on_plate, drawn * 0.7), t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.75,
+			SPR_DEATH_CORE, vel, 0.0, 0.0, 0.0, maxf(px * 0.2, 1.0))
+	fx.light(_toward(fx, on_plate, drawn * 0.2), t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0 if bright else 3,
+		maxf(drawn * KISS_REACH / u, 3.0))
 
 
 # fx_death._core_flash_inner, the staged core (cruiser and capital deaths, small staged deaths): the card is `flash`.
 static func death_core(fx, flash: MeshInstance3D, p: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
 	var mat := flash.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
+	# r2: the card in front of the torn wreck, along the line of sight (r1: the Glasswright card was hidden in the hull)
+	flash.global_position = _toward(fx, p, extent * CLOSE_SHARE / maxf(divisor, 0.5) * 0.5)
 	_dress(fx, mat, p, Vector3.UP, extent, divisor, px, fx.now, col, not soft)
 
 
 # fx_death._core_flash_inner, the broad dim front ring round the staged core. Up close it drew a grey, smoke-like ring
 # over the whole frame about half a second after the flash (on the Glasswrights, who have no smoke). Its world size is
-# halved (its pixel floor keeps the battle camera's ring); a death with no smoke (Glasswright, acid) draws none.
+# halved (its pixel floor keeps the battle camera's ring); a death with no smoke (Glasswright, acid) draws none, and r2
+# draws none up close (r1: even halved it read as a grey smoke arc at camera 26); it exists for the battle camera.
 static func death_ring(fx, p: Vector3, life: float, col: Color, size: float, px: float, seed_value: float, smoke: float) -> void:
-	if smoke < 0.02:
+	if smoke < 0.02 or _cam_dist(fx, p) < RING_NEAR:
 		return
 	fx.ring(p, Vector3.UP, fx.now, life, col, 0.26, size * 0.22 * RING_SHARE, size * RING_SHARE,
 		SH.RING_DEATH_FRONT, 0.0, 0.0, px, seed_value)
