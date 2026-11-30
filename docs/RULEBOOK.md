@@ -270,7 +270,7 @@ work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
 (2.17). The issue body carries that trace before any build run; Astra and Muse review each such fix against it (Neon
-dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). Why: "the
+dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). No model family reviews its own build: a Claude or Opus build gets a Codex Astra review, a Codex build gets a Claude review thread; Muse and Artoo read either (R501; Ryan, Nov 30 2026 22:36 UTC: "assuming codex reviews Claude work and vice versa?"). Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
 2026, playtest batch 2). Set: Ryan (R490).
