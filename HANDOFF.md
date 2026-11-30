@@ -1,35 +1,29 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main fa66e921, Nov 30 2026 18:20 UTC; Board swap per R480)
+## 0. Start here (true at main 3c1412b1, Nov 30 2026 22:25 UTC)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: `grep "| R4" contrib/opus/FINDINGS.md`. Nothing under docs/archive/ is followed. Order of all open
-work: contrib/opus/plans/backlog_path.md. **Board:** one Opus thread merges (2.1), swaps at milestones or ~12 h (R480).
-Read review verdicts before any merge. Pushes to claude/ branches start checks by themselves: reuse that run; start one
-by hand only if none appears in 90 s, and record why (Ryan, Nov 30).
+seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; the Nov 30 playtest rulings are the newest rows. Nothing under
+docs/archive/ is followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0
+and 0a (R498).** Check 0a before queuing or briefing any job: one owner per area, later jobs base on the owner's PR,
+no work on anything the roadmap replaces, hot files merge in the 0a order. **Board:** one Opus thread merges (2.1),
+swaps at milestones or ~12 h (R480). Read review verdicts before any merge. Reviews go on the PR as comments, no
+record PRs (R499); reviewers are Astra and Muse, Neon is dark.
 
-**1. Playtest exe: LIVE** at main bb6eda9f (Ryan's go 16:32 UTC), without 2357 and 2444; V16_37 included by its
-publish receipt. Smoke try 3 passed (2 runs, 0 errors, 0 softlocks), promoted 17:59 UTC (old build kept as
-build\export-previous-pt1130), title and battle captures pass at 1080p and 4K (shots\g2_pt_bb6eda9_1130). Ryan is told.
-Smoke limits assume a quiet PC (900 s job ceiling, 600 s --run-timeout): fix under 2340. Next exe: 2357 and 2444.
+**1. Roadmap** (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda): phase 0 playtest fixes, 1 Blender effects (damage
+foundation 2503 first), 2 ship exteriors and new ships, 3 board and screens, 4 sound, music, portraits. Next full
+playtest exe only after phases 0 to 4 (R495); one bug-only smoke exe after phase 0 merges (Ryan OK).
 
-**2. Workflow round 2** (Ryan approved 18:13 UTC; plan board/workflow_reviews_1130/workflow_plan.html). Do now:
-- Item 2: build\tools refresh fails "access denied" since Nov 27 (last good install Nov 26 12:55 UTC). Find the lock on
-  a quiet PC, one Codex fix plus test under 2340; then list main-queue jobs since Nov 26 that ran on old tools and
-  re-check proofs that matter; every job logs the tools version it used.
-- Items 3 and 4, one docs PR: CLAUDE.md and AGENTS.md point new threads at this section, then only the rule section
-  the job needs (keep safety lines in AGENTS.md); fold in 2384's five edits; archive LOOP.md's Nov 14 to 26 seat
-  history; LOOP duty 10: no backstop, check-ins only while a PC result is due, spaced out. Big logs and picture batches
-  go through a short-lived helper that returns a summary.
-- Item 8 timing half: stamp each finishing step in the PC runner (with the selector skip, full-check fallback).
-- Trial: item 7 (docs-only main skip, must pass the cancelled-merge replay) and item 5 (medium effort on 10 jobs).
-  Item 6 after item 2. Items 9 and 10 wait a week. Item 11: Ryan sees the relay dry-run list before any delete.
+**2. Phase 0 merge order** (0a): 2470 (after Astra r4), 2473, 2462, 2481, 2502, 2501 (two-hex ships, own PR),
+then 2467 before 2446, 2357 before 2494, 2489 after its weight-table round, 2461 last. Board pictures wait for 2481
+(top tier also for 2501); bakes don't wait.
 
-**3. PC queue** (pc_queue_todo.md): ring proof opus2438ring/occl for PR 2444; pair runs opus2419pair/pair2 are
-diagnostic only, the acceptance pair runs on main after 2444 and 2451 merge (layered_effects_plan.md step 1). 2357:
-review 7cfdb97d, Windows quit check with a held sky read (Artoo 7284572813), look bench and RTX 5080 bench, merge; no
-Codex reruns. Quiet GPU: publish H10_23 and D21_23, rerun the V16_37 readback, then write its manifest row. Retry the
-kept_pictures relay; rerun 1412. Codex lane B runs 2302; 2425 waits for 2357 (both edit fx_death.gd).
+**3. PC queue** (RC session on Ryan's PC): GPU solo order BENCH5080, BAKE3, PUBLISH_H10_23, PUBLISH_D21_23,
+OPUS2432_C14S_REBAKE, OPUS2447_I15_PILOT, OPUS2419_STEP1b last. LB2462_WRECKFIELD held until 2481 merges (re-pin to
+the combined head). Codex lanes: A 2475 done, B 2465 run 2, C 2302, D 2476, F 2340; next 2477, 2479, 2488, 2491,
+2496, 2504. Lane tools refreshed Nov 30 on every lane.
 
-**4. Open PRs:** 2451, 2450, 2448, 2447, 2446, 2432, 2444, 2357; 1725 parked. **Disk:** 326 GB free; never Videos.
-**Waits on Ryan:** Wave H round 2 picks, Chorus pilot B sheets; after the playtest 1940, 1941.
+**4. Open PRs:** 2502 2498 2495 2494 2493 2492 2489 2482 2481 2474 2473 2470 2467 2462 2461 2452 2447 2446 2432 2357.
+1725 closed (1412 rebuild reuses its sheets). **Waits on Ryan:** Wave H round 2 picks, Chorus flesh options, sky
+looks, Sunward per-detail look (2446, then station 2486), Bastion and Hearth concepts (2483), evening pick sheet
+items in /mnt/project-files/board/picks_1130/.
