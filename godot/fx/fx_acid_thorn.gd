@@ -112,16 +112,20 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 		fx.spr(p, T, 0.42, ACID.lerp(col, 0.28), 0.9, 0.25 * k, 0.12 * k, 15, v * speed * 0.7, 0.6)
 	if not shield:
 		var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-		_pool(fx, p, n, t1, n.cross(t1).normalized(), T + 0.2, col, k, 1.1, 5)
+		_pool(fx, p, n, t1, n.cross(t1).normalized(), T + 0.2, col, k, 1.1, 5,
+			target == null or target.acid_vapour_allowed())
 
 
 # The acid at work: small bubbles popping on the etched mark for a while, with thin grey fumes. The shared acid mark
 # (fx_breach S_ACID, a dark etched burn) is the acid itself.
-static func _pool(fx, p: Vector3, n: Vector3, t1: Vector3, t2: Vector3, T: float, col: Color, k: float, size: float, bubbles: int) -> void:
+static func _pool(fx, p: Vector3, n: Vector3, t1: Vector3, t2: Vector3, T: float, col: Color, k: float, size: float, bubbles: int,
+		vapour: bool) -> void:
 	for j in bubbles:
 		var off: Vector3 = (t1 * fx.rng.randf_range(-1.0, 1.0) + t2 * fx.rng.randf_range(-1.0, 1.0)) * size * 0.6 * k
 		var at: float = T + fx.rng.randf_range(0.1, 2.6)
 		fx.spr(p + off + n * 0.15 * k, at, 0.35, ACID.lerp(col, 0.3), 0.6, 0.06 * k, 0.2 * k, 15, n * 0.6 * k, 0.5)
+	if not vapour:
+		return
 	for j in 3:
 		fx.spr(p + n * 0.5 * k, T + 0.3 + j * 0.7, 1.6, Color(0.34, 0.33, 0.3), 0.35, 0.4 * k, 1.4 * k, 20, n * 1.2 * k, 0.4)
 

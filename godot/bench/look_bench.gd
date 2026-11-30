@@ -646,6 +646,7 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	if row.has("armor_fraction"):
 		for hit in hits:
 			hit["armorFraction"] = float(row["armor_fraction"])
+			hit["hull"] = float(row.get("hull_damage", hit["hull"]))
 	var res: Dictionary = fx.volley("A", kind, "T", {"weapon_id": wid, "shots": shots, "slot": int(row.get("slot", -1)),
 		"hits": hits, "pd": pd})
 	WEAP._old_casing = old_casing

@@ -3753,7 +3753,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		var hl: Array = []
 		for h in hits:
 			hl.append({"shield": h["shield"], "hull": h["hull"], "section": h.get("section", ""), "crit": h["crit"],
-				"shieldFraction": h.get("shieldFraction", -1.0), "armorFraction": h.get("armorFraction", 0.0)})
+				"shieldFraction": h.get("shieldFraction", -1.0), "armorFraction": h.get("armorFraction", 0.0),
+				"killed": h.get("killed", false)})
 		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
 		land["pts"] = r.get("hit_pts", [])   # issue 1239: each hit's shield point, so the failure aims at the breaking shot
@@ -3791,8 +3792,11 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var kk := k
 			_at_fx(at, func() -> void:
 				_land_hit(t_id, h, kk, land)
-				var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0
-				sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx, fac, wid, shield_only))
+				if WEAPON_FX.armor_glance(h):
+					sfx.armor_glance(fam, tfac, _pos(t_id), _at_fx, fac, wid)
+				else:
+					var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0 and not bool(h.get("killed", false))
+					sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx, fac, wid, shield_only))
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
 		sfx.lance(fam == "ion", fac, from, -1.0, Callable(), [], wid)
@@ -4102,7 +4106,9 @@ func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: C
 		if sv == null:
 			return
 		var p: Vector3 = sv.visual_position() + Vector3(randf_range(-0.3, 0.3) * L, 1.0, randf_range(-0.12, 0.12) * L)
-		if float(h["shield"]) > 0 and float(h["hull"]) <= 0:
+		if WEAPON_FX.armor_glance(h):
+			sfx.armor_glance(fam, tfac, p, _at_fx, afac, wid)
+		elif float(h["shield"]) > 0 and float(h["hull"]) <= 0:
 			fx.shield(sv, L, int(h["quad"]), shield_col)
 			_flash(p, 4.0 + L * 0.25, shield_col, 0.25, 0.0, false)
 			sfx.impact(fam, tfac, p, false, _at_fx, afac, wid, true)
@@ -4192,13 +4198,15 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 		return
 	var p: Vector3 = sv.visual_position()
 	var fac := str(VU.get(t_id, {}).get("fac", "hegemony"))
-	var hull_hit := float(h["hull"]) > 0.0
+	var hull_hit := float(h["hull"]) > 0.0 or bool(h.get("killed", false))
 	if gfx != null and gfx.has_method("standalone_hit"):
 		var from := _pos(h.get("unit")) if is_instance_valid(views.get(h.get("unit"))) else Vector3.INF
 		gfx.standalone_hit(str(t_id), h, from, breaking)
 	elif hull_hit:
 		_flash(p + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, FLOOK.of(fac).damage_glow, 0.3)
-	if not hull_hit and float(h["shield"]) > 0.0:
+	if WEAPON_FX.armor_glance(h):
+		sfx.armor_glance("ion" if bool(h.get("regenLock", false)) else "shell", fac, p, _at_fx)
+	elif not hull_hit and float(h["shield"]) > 0.0:
 		sfx.shield(p, false, fac)
 	elif hull_hit:
 		sfx.hit(p, bool(h["crit"]))

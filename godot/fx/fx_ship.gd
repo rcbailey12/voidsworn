@@ -875,7 +875,7 @@ func _build_shield(fx) -> void:
 	_shield_mat = fx.mat(SH.SHIELD, 2)
 	_shield_mat.set_shader_parameter("fitted_shape", _shield_tm != null)
 	_shield_mat.set_shader_parameter("col", Vector3(sc.r, sc.g, sc.b) * 2.2)
-	var contact := SH.shield_contact_color(sc)
+	var contact := SH.shield_contact_color(faction, sc)
 	_shield_mat.set_shader_parameter("contact_col", Vector3(contact.r, contact.g, contact.b) * 2.2)
 	_shield_mat.set_shader_parameter("rad", hull.shield_radii())
 	_shield_mat.set_shader_parameter("style", int(fac["shield_style"]))
@@ -2048,7 +2048,7 @@ func _emit_acid(fx) -> void:
 		start = spot[1]
 		if spot.size() > 2: n = spot[2]
 	var remaining: float = start + ACID_MIST_LIFE - fx.now
-	if remaining > ACID_MIST_TAIL:
+	if remaining > ACID_MIST_TAIL and acid_vapour_allowed():
 		_emit_acid_mist(fx, p, n, remaining)
 	if _sizzle_count < ACID_SIZZLE_GAINS.size() and fx.now >= _sizzle_next:
 		_sizzle_next = fx.now + fx.rng.randf_range(1.7, 2.8)
@@ -2092,6 +2092,10 @@ func _emit_acid_mist(fx, p: Vector3, n: Vector3, remaining: float) -> void:
 # the mist and the etched mark only.
 func _acid_colour() -> Color:
 	return fac["damage_glow"] if faction == "deathless" else Color(0.5, 0.9, 0.2)
+
+
+func acid_vapour_allowed() -> bool:
+	return faction != "ithar" and faction != "chorus"
 
 
 func acid_colour() -> Color:

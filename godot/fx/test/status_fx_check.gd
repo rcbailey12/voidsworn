@@ -184,7 +184,7 @@ func _run() -> void:
 	s.shield_hit(fx, Vector3.RIGHT, fx.now, 1.0, 5.0, 0.5, 0.0)
 	check(s._hitw[s._hit_i].w == 0.0, "an empty pool leaves the collapse unstrained")
 	_check_bio_palettes(fx.ship(attacker.id), s, world, box)
-	_check_contact_mist_window(_add_test_hull("mist_target", "chorus", Vector3(8, 4, -14), world, box))
+	_check_contact_mist_window(_add_test_hull("mist_target", "corsair", Vector3(8, 4, -14), world, box))
 	_check_armor_share(api, attacker, target)
 	world.free()
 	print("status_fx_check: %d failures" % failures)
@@ -234,7 +234,8 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 	check(FX.SpriteKind.BIO_CONTACT_GLOB == 29 and FX.SMOKY.has(FX.SpriteKind.BIO_CONTACT_GLOB), "the bio contact glob is registry kind 29 (fx.SpriteKind) in the smoke pool")
 	for ship in targets:
 		var expected := ship.acid_colour()
-		var flash: Color = eclipse.fac.accent if ship == eclipse else expected
+		var flash: Color = expected.lerp(Color.WHITE, 0.60) if ship == eclipse else expected
+		var allow_vapour: bool = ship.faction not in ["ithar", "chorus"]
 		var flash_rgb := Vector3(flash.r, flash.g, flash.b)
 		if ship != eclipse:
 			var no_lime := expected.g < 0.14 and expected.r < 0.14 and expected.b < 0.14
@@ -283,7 +284,8 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 				var flight := Vector3(bright.pending[offset + 12], bright.pending[offset + 13], bright.pending[offset + 14])
 				glob_ok = glob_ok or _same_hue(flight, Vector3(green.r, green.g, green.b))
 		check(glob_ok, "Chorus retains its green flight glob toward " + ship.faction)
-		check(drops == 8 and fumes > 0 and colours_ok, "bioplasma droplets and fume use the contact palette on " + ship.faction)
+		check(drops == 8 and (fumes > 0 if allow_vapour else fumes == 0) and colours_ok,
+			"bioplasma droplets keep the contact palette and only allowed hulls carry fume on " + ship.faction)
 		check(dim and short_lived, "contact droplets and fume are dim and gone within two seconds on " + ship.faction)
 		var contact_streaks := 0
 		for offset in range(0, streaks.pending.size(), POOLS.STRIDE * streaks.vpp):
@@ -292,14 +294,9 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 		check(not fx.spr_kinds.has(19) and contact_streaks == 0, "bioplasma contact emits no warm vent sparks on " + ship.faction)
 		var light: Color = fx._lev.back()[4]
 		check(_same_hue(Vector3(light.r, light.g, light.b), flash_rgb), "bioplasma impact light uses the hull's flash palette on " + ship.faction)
+		fx.step(float(volley.impacts[0]) + 0.26)
 		var heat_pools: Dictionary = fx.dstate.get("heat_pools", {})
-		var pool: POOLS.Pool = heat_pools.get(ship.id)
-		var before: int = pool.emitted if pool != null else 0
-		fx.step(float(volley.impacts[0]) + 0.15)
-		# The delayed penetration vent shares the heat pool, but there must be no new heat spot on contact.
-		pool = fx.dstate.get("heat_pools", {}).get(ship.id)
-		check((pool.emitted if pool != null else 0) == before and not fx.spr_kinds.has(21),
-			"bioplasma leaves no orange heat spot on " + ship.faction)
+		check(not heat_pools.has(ship.id) and not fx.spr_kinds.has(21), "bioplasma leaves no orange heat spot on " + ship.faction)
 		ship.flush_damage(fx)
 		var mark_colour: Variant = null
 		for node in ship._hole_nodes:
@@ -316,9 +313,16 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 				splash = node
 		check(splash != null and _same_hue(splash.material_override.get_shader_parameter("weapon_tint"), flash_rgb),
 			"bioplasma splash uses the hull's flash palette on " + ship.faction)
-		var vent := fx.get_node_or_null("fx_weapon_vent") as MeshInstance3D
-		check(vent != null and _same_hue(vent.material_override.get_shader_parameter("weapon_tint"), contact),
-			"bioplasma pressure puff uses the contact palette on " + ship.faction)
+		var puffs := 0
+		var puff_colour := true
+		for node in fx.get_children():
+			if node is MeshInstance3D and str(node.name).contains("fx_weapon_vent") and node.material_override is ShaderMaterial:
+				var born := float(node.material_override.get_shader_parameter("born"))
+				if born >= impact_at - 0.001 and born <= impact_at + 0.021:
+					puffs += 1
+					puff_colour = puff_colour and _same_hue(node.material_override.get_shader_parameter("weapon_tint"), contact)
+		check(puffs > 0 and puff_colour if allow_vapour else puffs == 0,
+			"bioplasma pressure puff keeps the contact palette or stays absent on " + ship.faction)
 		if ship == eclipse:
 			check(not eclipse._marks.is_empty() and eclipse._marks.back().wound_kind == 3,
 				"the lingering bioplasma scar uses the Eclipse wound kind")
@@ -370,6 +374,9 @@ func _check_mist_submission(ship: SHIP, expected: Vector3) -> void:
 	# Emit through the status path and inspect the submitted particles before the frame flush.
 	ship._emit_acid(fx)
 	var mist := ship._acid_mist
+	if ship.faction in ["ithar", "chorus"]:
+		check(mist == null, "no acid status vapour on " + ship.faction)
+		return
 	var eclipse: bool = ship.faction == "deathless"
 	var expected_count := 1 if eclipse else 2
 	check(mist != null and mist.n_pending == expected_count, "status mist produces its local puffs on " + ship.faction)
