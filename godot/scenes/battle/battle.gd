@@ -39,6 +39,7 @@ const Backdrop := preload("res://render/backdrop.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const LOOK := preload("res://render/look.gd")
 const WORLD_SKY := preload("res://world/world_sky.gd")
+const SKY_READ := preload("res://render/sky_read.gd")
 const BattleLens := preload("res://fx/battle_lens.gd")
 const LIVING := preload("res://world/world_living.gd")
 
@@ -367,39 +368,30 @@ func _args() -> void:
 
 # issue 1518 (LOAD25 cold: a close during the battle's first frame waited on its 0.7 s world setup, most of it the 8K
 # sky): the game starts reading the sky on a worker when it starts (main.gd), and the battle only collects it
-static var _sky_pending := ""
-static var _sky_retired: Array[String] = []   # not GPU: resource paths only, no textures held here
-
-
 static func prefetch_sky() -> void:
-	var sky_res := str(ShipView.manifest().get("sky", ""))
-	if (sky_res == "" or _sky_pending != "" or sky_res in _sky_retired
-			or ResourceLoader.has_cached(sky_res) or not ResourceLoader.exists(sky_res)):
-		return
-	if ResourceLoader.load_threaded_request(sky_res) == OK:
-		_sky_pending = sky_res
+	SKY_READ.prefetch(str(ShipView.manifest().get("sky", "")), Engine.get_main_loop() as SceneTree)
 
 
 # true once the prefetched sky is read (or none was asked for)
 static func sky_ready() -> bool:
-	return _sky_pending == "" or not _still_reading(_sky_pending)
+	return not SKY_READ.pending() or not _still_reading()
 
 
 static var hold_sky := false   # prefetch_wait_check only: the sky read counts as still running
 
 
-static func _still_reading(p: String) -> bool:
-	return hold_sky or ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
+static func _still_reading() -> bool:
+	return hold_sky or SKY_READ.reading()
 
 
 var _sky_late: Array = []   # [sky material, path] while the prefetched sky is still being read (Artoo on PR 1445)
 
 
 # the sky now if it can be had without waiting on a worker; null while the prefetch still reads it
-static func _sky_texture_now(p: String) -> Resource:
-	if _sky_pending == p and _still_reading(p):
+static func _sky_texture_now(p: String) -> Texture2D:
+	if SKY_READ.pending(p) and _still_reading():
 		return null
-	return _sky_texture(p)
+	return SKY_READ.texture_now(p)
 
 
 # the battle's start waits here, a frame at a time, for a sky still being read; false when the build was stopped
@@ -407,9 +399,9 @@ func _sky_wait(gen: int) -> bool:
 	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 	while not _sky_late.is_empty():
 		var p: String = _sky_late[1]
-		if _sky_pending == p and _still_reading(p):
+		if SKY_READ.pending(p) and _still_reading():
 			if Time.get_ticks_msec() >= deadline:
-				_retire_sky_pending(get_tree())
+				SKY_READ.retire(get_tree())
 				_sky_late.clear()
 				_load_worker_timeout("sky load " + p)
 				return false
@@ -417,46 +409,13 @@ func _sky_wait(gen: int) -> bool:
 			if gen != _build_gen or not is_inside_tree():
 				return false
 			continue
-		(_sky_late[0] as ShaderMaterial).set_shader_parameter("pano", _sky_texture(p))
+		(_sky_late[0] as ShaderMaterial).set_shader_parameter("pano", SKY_READ.texture_now(p))
 		_sky_late = []
 	return true
 
 
-static func _sky_texture(p: String) -> Resource:
-	if p in _sky_retired:
-		return null   # a synchronous load of the same path would join the retired read
-	if _sky_pending == p:
-		_sky_pending = ""
-		return ResourceLoader.load_threaded_get(p)   # waits only for what the worker has not read yet
-	return load(p)
-
-
-# Issue 2336: the timed-out read belongs to the loader until it finishes, not to the next battle.
-static func _retire_sky_pending(tree: SceneTree) -> void:
-	_sky_retired.append(_sky_pending)
-	_sky_pending = ""
-	if not tree.process_frame.is_connected(_reap_retired_skies):
-		tree.process_frame.connect(_reap_retired_skies)
-
-
-static func _reap_retired_skies() -> void:
-	for i in range(_sky_retired.size() - 1, -1, -1):
-		var p := _sky_retired[i]
-		var status := ResourceLoader.load_threaded_get_status(p)
-		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			continue
-		if status != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			ResourceLoader.load_threaded_get(p)
-		_sky_retired.remove_at(i)
-	if _sky_retired.is_empty():
-		var tree := Engine.get_main_loop() as SceneTree
-		tree.process_frame.disconnect(_reap_retired_skies)
-
-
 static func drop_sky_pending() -> void:
-	if _sky_pending != "" and ResourceLoader.load_threaded_get_status(_sky_pending) == ResourceLoader.THREAD_LOAD_LOADED:
-		ResourceLoader.load_threaded_get(_sky_pending)
-	_sky_pending = ""
+	SKY_READ.clear_static()
 
 
 var _bw_us := {}   # issue 1518: _build_world's parts (the [load] battle scene ready line)
@@ -467,7 +426,7 @@ func _build_world() -> void:
 	env = Environment.new()
 	var man := ShipView.manifest()
 	var sky_res := str(man.get("sky", ""))
-	if sky_res != "" and sky_res not in _sky_retired and ResourceLoader.exists(sky_res):
+	if sky_res != "" and not SKY_READ.retired(sky_res) and ResourceLoader.exists(sky_res):
 		# the dead-star sky (A3), mipmapped so the 8K star field does not alias into speckle, and kept dim and subtle
 		var pano := ShaderMaterial.new()
 		pano.shader = SKEEP.of(WORLD_SKY.PANORAMA_SKY)   # issue 1780: kept for the session, not compiled per battle
@@ -477,7 +436,7 @@ func _build_world() -> void:
 		_bw_us["sky read"] = Time.get_ticks_usec() - tw
 		tw = Time.get_ticks_usec()
 		pano.set_shader_parameter("pano", sky_tex)
-		if sky_tex == null and _sky_pending == sky_res:
+		if sky_tex == null and SKY_READ.pending(sky_res):
 			_sky_late = [pano, sky_res]   # still being read: _begin waits for it a frame at a time, under the cover
 		if LOOK.fleet_lighting_enabled():
 			pano.set_shader_parameter("sun_dir", -LOOK.KEY_DIR.normalized())

@@ -6,6 +6,7 @@ const MAIN := preload("res://main/main.gd")
 const TITLE := preload("res://main/title.gd")
 const SV := preload("res://render/ship_view.gd")
 const HULL_TABLE := preload("res://render/hull_table.gd")
+const SKY_READ := preload("res://render/sky_read.gd")
 const HULL_FIXTURE := "res://render/test/fixtures/T560_fx/T560_fx.glb"
 const SKY := "user://retry.held_sky"
 const HULL := "user://sky_retry_hull.scn"
@@ -14,6 +15,7 @@ const RETRY_MS := 10_000
 
 
 class HeldSkyLoader extends ResourceFormatLoader:
+	var entered := Semaphore.new()
 	var release := Semaphore.new()
 	var texture := GradientTexture2D.new()
 
@@ -24,7 +26,11 @@ class HeldSkyLoader extends ResourceFormatLoader:
 		return path == SKY
 
 	func _load(_path: String, _original_path: String, _sub_threads: bool, _cache_mode: int) -> Variant:
-		release.wait()
+		entered.post()
+		# A broken test must not leave Godot waiting forever on the fixture at shutdown.
+		var deadline := Time.get_ticks_msec() + 32_000
+		while not release.try_wait() and Time.get_ticks_msec() < deadline:
+			OS.delay_msec(5)
 		return texture
 
 
@@ -74,12 +80,12 @@ func _run() -> void:
 	root.add_child(main)
 	for i in 2:
 		await process_frame
-	var error := await _retry_from_title(main)
+	var error := await _retry_from_title(main, loader)
 	loader.release.post()
 	if error.is_empty():
 		# Only the game's frame reaper may collect the request.
 		var deadline := Time.get_ticks_msec() + 3_000
-		while ResourceLoader.load_threaded_get_status(SKY) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		while SKY_READ.retired(SKY):
 			if Time.get_ticks_msec() >= deadline:
 				error = "released sky request was not reaped"
 				break
@@ -105,10 +111,15 @@ func _pack_hull() -> bool:
 	return ok
 
 
-func _retry_from_title(main: MAIN) -> String:
+func _retry_from_title(main: MAIN, loader: HeldSkyLoader) -> String:
 	if not is_instance_valid(main.title):
 		return "first title did not open"
-	if ResourceLoader.load_threaded_get_status(SKY) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	var read_deadline := Time.get_ticks_msec() + 2_000
+	while not loader.entered.try_wait():
+		if Time.get_ticks_msec() >= read_deadline:
+			return "sky read did not enter the held loader"
+		await process_frame
+	if not SKY_READ.reading():
 		return "sky read was not held in progress"
 	main.quick_battle_from_title()
 	var first := main.battle as BATTLE
@@ -140,10 +151,11 @@ func _retry_from_title(main: MAIN) -> String:
 	while (second.warming or second.busy) and second.errors.is_empty() and Time.get_ticks_msec() < deadline:
 		await process_frame
 	if Time.get_ticks_msec() >= deadline or second.warming or second.busy or not second.errors.is_empty() or second.views.is_empty():
-		return "same-sky retry did not load in %d ms: phase=%s, errors=%s" % [RETRY_MS, second.load_phase, second.errors]
+		return "same-sky retry did not load in %d ms: phase=%s, hull reads=%d, views=%d, errors=%s" % [
+			RETRY_MS, second.load_phase, second.hull_reads_done(), second.views.size(), second.errors]
 	if second.world == null or second.world._pano != null:
 		return "same-sky retry did not select the fallback sky"
-	if ResourceLoader.load_threaded_get_status(SKY) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if not SKY_READ.retired(SKY) or not SKY_READ.reading():
 		return "first sky request stopped being pending before the retry loaded"
 	print("SKY_RETRY same-sky battle loaded in %d ms with the first read still pending" % (Time.get_ticks_msec() - retry_start))
 	second._on_action("to_title", null)

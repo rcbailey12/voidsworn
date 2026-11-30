@@ -302,7 +302,7 @@ var _dark_interiors := {}
 var _wreck_interiors := {}
 const WRECK_SOOT := 0.33   # issue 1077: a strained wreck's insides, a third as bright
 var defer_initial_cuts := false
-var cut_abort := DEATH.CutAbort.new()
+var cut_abort := DEATH.CutAbort.new()   # shared by this battle's cuts and shield skins
 # issue 1434 (LOAD13: the title backdrop built hull damage and death piece shaders in one 7.7 s frame): the title backdrop
 # never fights, so a passive fx cuts no hull for a death and builds no damage surfaces
 var passive := false
@@ -394,13 +394,13 @@ func release(wait := true) -> void:
 			WorkerThreadPool.wait_for_task_completion(job["task"])
 		else:
 			tids.append(job["task"])
-			keep.append(job)
 	_shield_jobs.clear()
 	for id in ships:
 		var s = ships[id]
 		_clear_thrust_spark_sink(s.root)
 		s.clear_rift_pose()
 		s.end_brownout()
+		s.cancel_damage()
 		if not s.wait_damage(self, deadline):
 			tids.append(s._dmg_task)
 			keep.append(s._dmg_job)
@@ -489,6 +489,8 @@ static func drain_retired() -> void:
 		reap_retired()
 		if _retired.is_empty() or Time.get_ticks_msec() >= deadline:
 			break
+		# A wound worker may have already entered a mesh upload. Quit no longer draws frames to service it.
+		RenderingServer.force_sync()
 		OS.delay_usec(1000)
 	print("[fx] drained %d of %d retired jobs before quit in %.0f ms" % [
 		n - retired_count(), n, float(Time.get_ticks_usec() - t0) / 1000.0])
@@ -1821,14 +1823,14 @@ func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3A
 		return
 	if not _shield_jobs.has(key):
 		var result := []
-		var task := WorkerThreadPool.add_task(_shield_work(box, faces, result))
+		var task := WorkerThreadPool.add_task(_shield_work(box, faces, result, cut_abort), false, "shield skin")
 		_shield_jobs[key] = {"task": task, "result": result, "ships": []}
 	_shield_jobs[key]["ships"].append([ship, bob])
 
 
 # A static lambda: it holds no reference to this fx, so a job retired by release(false) runs the same after the fx is gone.
-static func _shield_work(box: AABB, faces: PackedVector3Array, result: Array) -> Callable:
-	return func() -> void: result.append(SHIP.bake_shield_geometry(box, faces))
+static func _shield_work(box: AABB, faces: PackedVector3Array, result: Array, abort: DEATH.CutAbort) -> Callable:
+	return func() -> void: result.append(SHIP.bake_shield_geometry(box, faces, abort))
 
 
 func _finish_shield_skins() -> void:
@@ -2183,6 +2185,7 @@ func remove_ship(id: String, wait_for_damage := false) -> void:
 	var s: SHIP = ships[id]
 	_clear_thrust_spark_sink(s.root)
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait_for_damage else 0
+	s.cancel_damage()
 	if not s.wait_damage(self, deadline):
 		# The reaper holds the inputs and result holder until the worker ends. The old damage poll becomes a no-op.
 		_retire([s._dmg_task], [s._dmg_job])

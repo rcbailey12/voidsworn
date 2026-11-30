@@ -1050,10 +1050,12 @@ static func _bake_shield_skin(box: AABB, faces: PackedVector3Array) -> Array:
 	return finish_shield_geometry(bake_shield_geometry(box, faces))
 
 
-static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
+static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DEATH.CutAbort = null) -> Array:
 	# R303: offset sampled hull surfaces, rather than stretching a sphere from the
 	# core. Uniform cells along the whole hull preserve waists and open ring holes.
 	# Only the outside of the offset volume is meshed, never interior armour skins.
+	if abort != null and abort.cancelled():
+		return []
 	var surface := TriangleMesh.new()
 	if not surface.create_from_faces(faces):
 		return []
@@ -1078,6 +1080,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 		var direction := Vector3.ZERO
 		direction[axis] = 1.0
 		for a in size[u]:
+			if abort != null and abort.cancelled():
+				return []
 			for b in size[v]:
 				var start := origin
 				start[u] += a * step
@@ -1097,6 +1101,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 	# sealed cavities. A ring's through-hole remains connected to outside space.
 	var threshold := (gap / step) * (gap / step)
 	for i in field.size():
+		if (i & 1023) == 0 and abort != null and abort.cancelled():
+			return []
 		var value := field[i] - threshold
 		# Keep crossings away from exact grid corners, where float rounding can
 		# collapse distinct edge vertices into zero-area triangles.
@@ -1107,6 +1113,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 	outside[0] = 1
 	var head := 0
 	while head < queue.size():
+		if (head & 1023) == 0 and abort != null and abort.cancelled():
+			return []
 		var i := queue[head]
 		head += 1
 		var cell := Vector3i(i % size.x, (i / size.x) % size.y, i / stride.z)
@@ -1118,6 +1126,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 					outside[j] = 1
 					queue.append(j)
 	for i in field.size():
+		if (i & 1023) == 0 and abort != null and abort.cancelled():
+			return []
 		if outside[i] == 0 and field[i] > 0.0: field[i] = -threshold
 	# Marching tetrahedra share every edge vertex, including cell diagonals. This
 	# removes the ambiguous saddle faces that can leave seams at thin hull details.
@@ -1130,6 +1140,8 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array) -> Array:
 	var shared := {}
 	var quad := PackedInt32Array([0, 0, 0, 0])
 	for z in range(size.z - 1):
+		if abort != null and abort.cancelled():
+			return []
 		for y in range(size.y - 1):
 			var start := y * row + z * plane
 			for x in range(size.x - 1):
@@ -2892,6 +2904,12 @@ func damage_pending() -> bool:
 
 func cut_matches_damage(job: Dictionary) -> bool:
 	return not damage_pending() and not job.is_empty() and int(job.get("damage_revision", 0)) == damage_revision
+
+
+func cancel_damage() -> void:
+	if _dmg_task >= 0:
+		var work: BREACH.RebuildWork = _dmg_job["work"]
+		work.cancel.stop()
 
 
 func wait_damage(fx, deadline: int) -> bool:

@@ -5,6 +5,7 @@ const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
+const SKY_READ := preload("res://render/sky_read.gd")
 
 const T_GILT := Color("#d0a64b")  # The title wordmark keeps its original gold.
 static var _sky_manifest_path := "res://gen/manifest.json"
@@ -70,9 +71,8 @@ func _build() -> void:
 	var man = JSON.parse_string(FileAccess.get_file_as_string(_sky_manifest_path)) if FileAccess.file_exists(_sky_manifest_path) else {}
 	var sky_path := str(man.get("sky", "")) if man is Dictionary else ""
 	# Issue 2336: returning to title must not join the battle's retired panorama read.
-	if (sky_path != "" and ResourceLoader.load_threaded_get_status(sky_path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS
-			and ResourceLoader.exists(sky_path)):
-		bg.texture = load(sky_path)
+	bg.texture = SKY_READ.texture_now(sky_path)
+	if bg.texture != null:
 		bg.modulate = Color(0.55, 0.55, 0.6)
 	root.add_child(bg)
 	var shade := ColorRect.new()
