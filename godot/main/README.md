@@ -121,7 +121,7 @@ Every battle result (and each bot-run battle line) carries `pace`: the enemy's s
 
 ## Name and type faces
 
-`godot/ui/battle/brand.gd` holds the game's name (`TITLE`), the title-screen line (`TAGLINE`) and the faces for every G2 screen: Michroma for headers (title logo, "Round 1", banners, end card, menus), Oxanium small caps for section heads, Barlow Semi Condensed for body text, the same faces as G3's campaign map (lore round 5: the blackletter is retired). The game is "Embers of the Hollow Sun" (lore round 8, Oct 27); renaming it is a one-line change there; the title fits any length on one line and the window title follows.
+`godot/ui/battle/brand.gd` holds the game's name (`TITLE`), the title-screen line (`TAGLINE`) and the faces for every G2 screen: Michroma for the wordmark, Big Shoulders Display for headings and section heads, Barlow for body text and Azeret Mono for figures, the same faces as G3's campaign map (lore round 5: the blackletter is retired). The game is "Embers of the Hollow Sun" (lore round 8, Oct 27); renaming it is a one-line change there; the title fits any length on one line and the window title follows.
 
 ## Vetoable calls (G2, Oct 27)
 

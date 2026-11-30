@@ -120,14 +120,23 @@ function Test-PauseJob($Job, $Deadline) {
       throw 'run_commit.txt, confirmed_commit.txt and status commit do not agree'
     }
     $ref = "refs/heads/$($s.branch)"
-    if ($s.status -eq 'partial') { $ref += '-partial' }
+    if ($s.status -eq 'partial') {
+      if ($s.checkpoint_branch) {
+        if ($s.checkpoint_branch -cne "$($s.branch)-partial") { throw 'invalid checkpoint branch' }
+        $ref = "refs/heads/$($s.checkpoint_branch)"
+      } elseif ($s.reason -ne 'usage limit' -or $s.branch -cnotmatch '^codex/issue-[0-9]+$') {
+        $ref += '-partial'
+      }
+      # The first R466 runner saved usage limits on the delivery branch. Older status files have no checkpoint_branch.
+    }
     $remote = Invoke-PauseGit $ref $Deadline
     if ($remote.Trim() -notmatch ('^' + [regex]::Escape($commit) + '\s+' + [regex]::Escape($ref) + '$')) {
       throw 'GitHub branch does not hold the confirmed commit'
     }
     # A rerun must not replace the metadata while the network check is in flight.
     $after = Read-PauseState (Join-Path $Job.Out 'status.json')
-    if (-not $after -or $after.run -ne $s.run -or $after.status -ne $s.status -or $after.commit -ne $commit) {
+    if (-not $after -or $after.run -ne $s.run -or $after.status -ne $s.status -or $after.commit -ne $commit -or
+        $after.branch -cne $s.branch -or $after.checkpoint_branch -cne $s.checkpoint_branch -or $after.reason -ne $s.reason) {
       throw 'runner changed during GitHub verification'
     }
     $word = if ($s.status -eq 'checked_push') { 'done' } else { 'checkpoint verified' }
@@ -221,7 +230,8 @@ foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','w
       try {
         $s = Read-PauseState (Join-Path $j.Out 'status.json')
         $changed = -not $s -or $s.run -ne $result.State.run -or $s.status -ne $result.State.status -or
-          $s.branch -ne $result.State.branch -or $s.commit -ne $result.Commit -or
+          $s.branch -cne $result.State.branch -or $s.checkpoint_branch -cne $result.State.checkpoint_branch -or
+          $s.reason -ne $result.State.reason -or $s.commit -ne $result.Commit -or
           (Read-PauseText (Join-Path $j.Out 'run_commit.txt')) -ne $result.Commit -or
           (Read-PauseText (Join-Path $j.Out 'confirmed_commit.txt')) -ne $result.Commit
       } catch { $changed = $true }

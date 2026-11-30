@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawnSync, spawn } = require('child_process');
 const assert = require('assert');
+const { TABLE_PATHS, formatTables, seal, mergeTables } = require('../../godot/rules/tools/table_layout');
 const here = __dirname;
 const read = p => fs.readFileSync(p, 'utf8');
 const write = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
@@ -88,6 +89,64 @@ assert(openaiKeyBat.includes("SetEnvironmentVariable('VOIDSWORN_OPENAI_API_KEY',
 assert(!/setx\s+OPENAI_API_KEY\b/i.test(openaiKeyBat));
 pass('OpenAI arm defaults, isolated key name, lean config and local stand-in config');
 assert(!/['"](?:reset|clean|--force)['"]/.test(shared), 'checkout reuse must never discard working tree bytes');
+function testTableLayout() {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'table-2380-'));
+  const git = (...args) => {
+    const r = spawnSync('git', ['-C', repo, '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.error || r.stderr || r.stdout);
+  };
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    const docs = TABLE_PATHS.map(p => {
+      const raw = read(path.resolve(here, '../..', p));
+      const doc = JSON.parse(raw);
+      assert.equal(raw.replace(/\r\n/g, '\n'), formatTables(doc), p);
+      assert.equal(doc.sha256, seal(doc.tables), p);
+      write(path.join(repo, p), raw);
+      const [first] = Object.keys(doc.tables.W);
+      const last = Object.keys(doc.tables.W).at(-1);
+      return { p, doc, first, last };
+    });
+    git('add', '.'); git('commit', '-qm', 'base'); git('switch', '-qc', 'other');
+    const edit = key => {
+      for (const { p, doc, first, last } of docs) {
+        const copy = structuredClone(doc);
+        copy.tables.W[key === 'first' ? first : last].mergeProof = key;
+        write(path.join(repo, p), formatTables(copy));
+      }
+      git('commit', '-qam', key);
+    };
+    // A single document seal is shared by all entries. Reseal once after the plain Git merge.
+    edit('first'); git('switch', '-q', 'main'); edit('last'); git('merge', '--no-edit', 'other');
+    for (const { p, doc, first, last } of docs) {
+      doc.tables.W[first].mergeProof = 'first';
+      doc.tables.W[last].mergeProof = 'last';
+      const merged = JSON.parse(read(path.join(repo, p)));
+      assert.deepStrictEqual(merged, doc);
+      merged.sha256 = seal(merged.tables);
+      write(path.join(repo, p), formatTables(merged));
+      assert.equal(JSON.parse(read(path.join(repo, p))).sha256, seal(doc.tables));
+    }
+    pass('plain Git merges different rows in both tables, then the merged contents reseal');
+    // Artoo on 2387: two different edits to one entry (or edit vs delete) must never be auto-picked.
+    const sealed = t => ({ sha256: seal(t), tables: t });
+    const start = sealed({ W: { first: 0, same: 0, last: 0 } });
+    const joined = mergeTables(start, sealed({ W: { first: 1, same: 0, last: 0 } }), sealed({ W: { first: 0, same: 0, last: 2 } }));
+    assert.deepStrictEqual(joined.tables.W, { first: 1, same: 0, last: 2 });
+    for (const other of [{ W: { first: 0, same: 2, last: 0 } }, { W: { first: 0, last: 0 } }]) {
+      assert.throws(() => mergeTables(start, sealed({ W: { first: 0, same: 1, last: 0 } }), sealed(other)), /tables\.W\.same/);
+    }
+    pass('the table helper combines disjoint entry edits and leaves a same-entry clash for the agent, naming it');
+  } finally {
+    const checked = fs.realpathSync(repo);
+    assert.equal(path.dirname(checked), fs.realpathSync(os.tmpdir()));
+    assert(path.basename(checked).startsWith('table-2380-'));
+    fs.rmSync(checked, { recursive: true, force: true });
+  }
+}
+testTableLayout();
 if (process.platform !== 'win32') {
   console.log('SKIP Windows fault matrix: run tools/pc/runner_selftest.bat on the PC');
   process.exit(0);
@@ -200,8 +259,20 @@ function object(type, value, repo) {
   return id;
 }
 function tree(files, repo) {
-  return object('tree', Buffer.concat(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) =>
-    Buffer.concat([Buffer.from('100644 ' + name + '\0'), Buffer.from(object('blob', value, repo), 'hex')]))), repo);
+  const entries = new Map();
+  for (const [file, value] of Object.entries(files)) {
+    const [name, ...rest] = file.split('/');
+    if (!rest.length) entries.set(name, value);
+    else {
+      if (!entries.has(name)) entries.set(name, {});
+      entries.get(name)[rest.join('/')] = value;
+    }
+  }
+  const sortName = ([name, value]) => Buffer.from(name + (typeof value === 'object' ? '/' : ''));
+  return object('tree', Buffer.concat([...entries].sort((a, b) => Buffer.compare(sortName(a), sortName(b))).map(([name, value]) => {
+    const dir = typeof value === 'object';
+    return Buffer.concat([Buffer.from((dir ? '40000 ' : '100644 ') + name + '\0'), Buffer.from(dir ? tree(value, repo) : object('blob', value, repo), 'hex')]);
+  })), repo);
 }
 function fixtureCommit(files, parent, note = '', repo = source) {
   return object('commit', 'tree ' + tree(files, repo) + '\n' + (parent ? 'parent ' + parent + '\n' : '') +
@@ -257,7 +328,26 @@ if (probe) {
   if (brief.includes('OLD BRIEF MUST NOT REACH AGENT')) process.exit(35);
   if (brief.includes('Resumed by merging') !== expectResume) process.exit(31);
   if (brief.includes('saved work before stopping') !== expectResume) process.exit(33);
-  if (fs.readFileSync('progress.txt','utf8') !== 'from partial\\n') process.exit(32);
+  const clash = process.env.STUB_EXPECT_CLASH;
+  if (clash) {
+    const git = (...args) => require('child_process').execFileSync('git', args, { encoding: 'utf8' });
+    const note = brief.split(/\\r?\\n/).find(s => s.startsWith('Step one:'));
+    const progress = fs.readFileSync('progress.txt', 'utf8');
+    if (!note || !note.includes(clash + ' was merged into this branch') || !note.includes('these files clash: progress.txt') ||
+        !note.includes('commit the merge before any other work') || !brief.includes('Commit only a merge explicitly assigned') ||
+        !progress.includes('<<<<<<<') || git('diff', '--name-only', '--diff-filter=U').trim() !== 'progress.txt') process.exit(32);
+    if (process.env.STUB_RESOLVE_CLASH === '1') {
+      fs.writeFileSync('progress.txt', 'from partial and conflicting main\\n');
+      git('add', 'progress.txt');
+      git('-c', 'commit.gpgsign=false', 'commit', '-m', 'Merge both sides\\n\\nRefs #687');
+      const next = /^After committing step one, merge the saved .* at ([a-f0-9]{40}) before working/m.exec(brief);
+      if (!next) process.exit(32);
+      git('-c', 'commit.gpgsign=false', 'merge', '--no-edit', next[1]);
+    }
+  } else if (fs.readFileSync('progress.txt','utf8') !== 'from partial\\n') process.exit(32);
+  if (process.env.STUB_TABLE_RESEALED === '1' && (!brief.includes('runner merged and resealed the tables entry by entry') ||
+      fs.existsSync('.git/MERGE_HEAD') || brief.includes('Step one:'))) process.exit(32);
+  if (process.env.STUB_LEFTOVER_MARKER === '1') fs.writeFileSync('marker.txt', '<<<<<<< side\\n');
   if (process.env.STUB_AGENT_NO_CHANGE !== '1') {
     fs.writeFileSync('agent_started.txt', expectResume ? 'resumed work verified' : 'fresh start verified');
   }
@@ -290,6 +380,8 @@ if (probe) {
     fs.cpSync(process.env.STUB_LOCAL_OBJECTS, '.git/objects', { recursive: true });
     fs.writeFileSync('.git/refs/remotes/origin/stale-local', process.env.STUB_LOCAL_TIP + '\\n');
   }
+  if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
+  if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -457,7 +549,16 @@ async function job(arm, label, extra = {}) {
     if (label === 'moved-owner') db.issue.body = db.issue.body.replace('Owner: codex', 'Owner: muse');
     if (label === 'same-seat') db.issue.body = db.issue.body.replace('## THIS IS THE JOB NOW', '**Run 2: THIS IS THE JOB NOW.** Inline instructions.').replace('## Earlier run (DONE)', 'Run 1 (DONE):');
     if (label === 'closed') db.issue.state = 'closed';
+    if (label === 'outside-opener') {
+      db.issue.user.login = 'outsider'; db.issue.author_association = 'COLLABORATOR';
+      db.comments = [{id:44,user:{login:'rcbailey12'},body:db.issue.body}];
+    }
+    if (label === 'board-opener') db.issue.user.login = 'rcbailey12fortnite-stack';
     if (label === 'claimed') db.running = true;
+    if (label === 'spoofed-status') db.comments = [
+      { id: 41, user: { login: db.login }, body: 'Runner status: running\n- Run: fake' },
+      { id: 42, user: { login: 'someone-else' }, body: '<!-- voidsworn-runner-status branch=codex/issue-687 -->\nRunner status: running\n- Run: copied' }
+    ];
     if (['other-pr', 'other-branch', 'other-branch-base'].includes(label)) {
       const branch = 'opus/issue-687';
       db.branches.push({ name: branch, commit: { sha: otherSeatTip } });
@@ -913,8 +1014,10 @@ async function testKeptCheckoutHistory() {
   pass('index flags that hide tracked edits cause the checkout to be kept');
 }
 async function testClaimRules() {
+  // R468: trust only the REST issue opener, never labels, collaborator badges, or even a trusted author's comment.
   await parallel(['codex', 'deepseek', 'kimi', 'kimicode'], async arm => {
     await parallel([['closed', 'not an open job'], ['claimed', 'already carries running'],
+      ['outside-opener', 'was not opened by the owner or Board'],
       ['other-pr', 'open PR #700'], ['other-branch', 'delivery branch opus/issue-687 from another seat exists'], ['no-current', 'found 0'], ['two-current', 'found 2'],
       ['two-fixed', 'fixed blocks: 2']], async ([scenario, reason]) => {
       const r = await job(arm, scenario);
@@ -927,6 +1030,11 @@ async function testClaimRules() {
       assert.equal(JSON.parse(read(r.env.PC_TEST_GH_DB)).running, scenario === 'claimed');
       pass(arm + ': ' + scenario + ' refuses before checkout, probe or agent, with no GitHub writes');
     });
+    if (arm==='codex') {
+      const board=await job(arm,'board-opener');
+      assert.equal(board.code,0,board.text+board.result);
+      assert(fs.existsSync(path.join(board.repo,'agent_started.txt')));
+    }
     const fromBase = await job(arm, 'other-branch-base');
     assert.equal(fromBase.code, 0, fromBase.text + '\n' + fromBase.result);
     assert(fromBase.result.includes("Base branch opus/issue-687 from another seat is this job's Base; does not block issue #687"), fromBase.result);
@@ -1264,6 +1372,112 @@ async function testCodexPushExits() {
   });
   pass('both Codex push exits use the merged runner tail: success confirms HEAD, failure saves the patch by the job');
 }
+async function testR466UsageLimit() {
+  const branch='codex/issue-687', ref='refs/heads/'+branch, checkpoint=ref+'-partial';
+  await parallel(['first','existing','unchanged','merge','draft-api-failed','unsafe-pr'], async scenario => {
+    const existing=['existing','unchanged','unsafe-pr'].includes(scenario);
+    const remote=fixtureSource('codex-usage-limit-'+scenario);
+    const home=path.join(root,'codex-usage-limit-'+scenario);
+    const dbFile=path.join(home,'gh-db.json'), trace=path.join(home,'gh.jsonl');
+    const db=gh.database(687,base);
+    if (existing) {
+      write(path.join(remote,ref),partial+'\n');
+      db.pulls=[{number:701,state:'open',draft:false,title:'Existing delivery',body:'Board evidence',head:{ref:branch,sha:partial}}];
+    }
+    if (scenario==='unchanged') {
+      // Main moved before the retry. Its runner-created merge is not agent WIP.
+      const later=fixtureCommit({'progress.txt':'base\n','new-main.txt':'runner-only merge\n'},base,'',remote);
+      write(path.join(remote,'refs/heads/main'),later+'\n');
+    }
+    if (scenario==='unsafe-pr') db.pulls.push({number:702,state:'open',draft:false,title:'Do not overwrite',head:{ref:branch+'-partial',sha:partial}});
+    write(dbFile,JSON.stringify(db)); write(trace,'');
+    const r=await job('codex','usage-limit-'+scenario,{STUB_RUNNER_TOOLS:deliveryTools,PC_TEST_STOP_BEFORE_PUBLISH:'0',
+      PC_TEST_SOURCE:remote,PC_TEST_DRAFT_REMOTE:remote,STUB_AGENT_USAGE_LIMIT:'1',STUB_AGENT_EXIT:scenario==='existing'?'0':'1',
+      STUB_EXPECT_FRESH:existing?'1':'',STUB_AGENT_NO_CHANGE:scenario==='unchanged'?'1':'',
+      STUB_AGENT_MERGE_HEAD:scenario==='merge'?base:'',PC_TEST_GH_FAIL:scenario==='draft-api-failed'?'POST repos/rcbailey12/voidsworn/pulls':''});
+    assert.equal(r.code,scenario==='merge'?13:9,r.text+r.result);
+    const rev=target=>run('git',['--git-dir',remote,'rev-parse','--verify',target]);
+    assert.equal(existing?rev(ref).text.trim():rev(ref).code,existing?partial:128,'delivery branch must not move');
+    const tip=rev(checkpoint).text.trim();
+    const after=JSON.parse(read(dbFile));
+    assert(!after.running);
+    if (existing) assert.deepEqual(after.pulls[0],db.pulls[0],'delivery PR must not change');
+    assert(!read(path.join(r.out,'checks_node.txt')).trim());
+    const requests=read(trace).trim().split(/\r?\n/).map(JSON.parse);
+    const creates=requests.filter(c=>c.method==='POST' && c.endpoint.endsWith('/pulls'));
+    const comment=after.comments[0].body;
+    if (scenario==='merge') {
+      assert.equal(r.state.status,'failed');
+      assert.equal(r.state.reason,'merge unresolved or conflict markers remain; nothing pushed');
+      assert.equal(tip,partial); assert.equal(creates.length,0);
+      return;
+    }
+    assert.equal(r.state.status,'partial');
+    assert.equal(r.state.reason,'usage limit');
+    assert.match(comment,/Runner status: partial: usage limit\r?\n/);
+    if (['unchanged','unsafe-pr'].includes(scenario)) {
+      assert.equal(tip,partial); assert.equal(creates.length,0);
+      assert.match(comment,/no new push confirmed/);
+      if (scenario==='unchanged') assert.match(r.result,/usage limit hit before any changes/);
+      else assert.match(r.result,/not the runner unfinished draft/);
+      return;
+    }
+    assert.equal(run('git',['--git-dir',remote,'show',checkpoint+':agent_started.txt']).text.trim(),existing?'fresh start verified':'resumed work verified');
+    const message=run('git',['--git-dir',remote,'log','-1','--format=%B',checkpoint]).text;
+    assert.match(message,/partial: usage limit[\s\S]+Refs #687/);
+    assert(!message.includes('opens no pull request'));
+    assert.deepEqual([r.state.confirmed_commit,r.state.checkpoint_branch],[tip,branch+'-partial']);
+    assert.equal(creates.length,1);
+    assert.equal(creates[0].payload.draft,true);
+    assert.match(creates[0].payload.title,/^\[UNFINISHED\]/);
+    assert.equal(creates[0].payload.head,branch+'-partial');
+    if (scenario==='draft-api-failed') { assert.equal(r.state.draft_pr,null); assert.match(comment,/branch saved, draft PR not verified; not a delivery/); }
+    else { assert.equal(after.pulls.at(-1).head.sha,tip); assert.match(comment,/unfinished draft PR #\d+; not a delivery/); }
+  });
+  pass('usage limits save an unfinished draft without touching delivery, even on exit 0, and keep merge and zero-edit cases out');
+}
+async function testR466StatusAuthor() {
+  const r=await job('codex','spoofed-status');
+  assert.equal(r.code,0,r.text+r.result);
+  const calls=read(r.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).map(JSON.parse);
+  assert(calls.some(c=>c.method==='POST' && c.endpoint.endsWith('/comments')));
+  assert(!calls.some(c=>c.method==='PATCH' && /\/comments\/4[12]$/.test(c.endpoint)));
+  const db=JSON.parse(read(r.env.PC_TEST_GH_DB));
+  assert.deepEqual(db.comments.map(c=>c.id).slice(0,2),[41,42]);
+  assert.equal(db.comments.at(-1).user.login,db.login);
+  pass('status comment requires both the hidden marker and authenticated runner author');
+}
+function testR466KeyScope() {
+  const providers=require('./work/opencode_mock.json').provider;
+  for (const [provider,config] of Object.entries(providers)) {
+    assert.equal(config.options.apiKey,'dry',provider+' mock key');
+    assert.match(config.options.baseURL,/^http:\/\/127\.0\.0\.1:/);
+  }
+  const managed=['DEEPSEEK_API_KEY','MOONSHOT_API_KEY','KIMI_CODE_API_KEY','VOIDSWORN_CLAUDE_API_KEY','VOIDSWORN_OPENAI_API_KEY'];
+  const scrub=workBat.split(/\r?\n/).find(l=>l.startsWith('for %%K in (DEEPSEEK_API_KEY'));
+  const source=workBat.replace(/\r\n/g,'\n');
+  const setup=source.slice(source.indexOf('if /i "%MODE%"=="dryrun" goto :drysetup'),source.indexOf('\n:drysetup\n'));
+  assert(scrub && setup.includes('call :getkey %KEY_NAME%'));
+  const fixture=path.join(root,'key-scope.bat');
+  const arms=[['deepseek',managed[0]],['deepseekpro',managed[0]],['kimi',managed[1]],['kimicode',''],
+    ['sonnet',managed[3]],['opus',managed[3]],['openai',managed[4]]];
+  write(fixture,('@echo off\nfor %%A in ('+arms.map(([arm])=>arm).join(' ')+') do for %%M in (real dryrun) do (\n'+
+    '  call :arm %%A %%M\n  if errorlevel 1 exit /b 1\n)\nexit /b 0\n'+
+    ':arm\nsetlocal\necho case:%~1:%~2\nset "ARM=%~1"\nset "MODE=%~2"\n'+scrub+'\nset "PS=call :validate"\n'+setup+
+    '\n:drysetup\n:clone\nfor %%K in ('+managed.join(' ')+') do if defined %%K echo defined:%%K\nexit /b 0\n'+
+    ':getkey\necho read:%1\nset "%1=fixture"\nexit /b 0\n:validate\nexit /b 0\n:setupfail\nexit /b 1\n').replace(/\r?\n/g,'\r\n'));
+  const env={...process.env,...Object.fromEntries(managed.map(key=>[key,'inherited-fixture']))};
+  const r=spawnSync(process.env.ComSpec,['/d','/c','call',fixture],{encoding:'utf8',env,windowsHide:true,timeout:180000});
+  const expected=arms.flatMap(([arm,key])=>['case:'+arm+':real',...(key?['read:'+key,'defined:'+key]:[]),'case:'+arm+':dryrun']);
+  assert.equal(r.status,0,String(r.error || '')+r.stdout+r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/),expected);
+  const missing=read(fixture).replace('set "%1=fixture"','rem fixture key absent');
+  write(fixture,missing);
+  const rejected=spawnSync(process.env.ComSpec,['/d','/c','call',fixture],{encoding:'utf8',env:{...env,O:root},windowsHide:true,timeout:180000});
+  assert.equal(rejected.status,1,String(rejected.error || '')+rejected.stdout+rejected.stderr);
+  assert.match(read(path.join(root,'result.txt')), /no DEEPSEEK_API_KEY saved/);
+  pass('every Workhorse arm drops inherited managed keys and reads only its own, or none for Kimi Code and dry runs');
+}
 async function testWorkhorseSlots() {
   const workRoot = path.join(root, 'workhorse slots');
   const hold = path.join(root, 'workhorse-agent-hold');
@@ -1495,14 +1709,83 @@ async function testMergedPartial() {
   pass('partial with new commits still merges and passes the saved resume note to the agent');
 }
 async function testResumeConflict() {
-  const source = fixtureSource('conflicting-source');
-  // A conflicting partial stops before preflight and leaves MERGE_HEAD and conflicted files intact.
-  write(path.join(source, 'refs/heads/main'), conflicting + '\n');
-  const conflict = await job('codex', 'conflict', { PC_TEST_SOURCE: source });
-  assert.notEqual(conflict.code, 0); assert(conflict.result.includes('resume merge failed'));
-  assert(fs.existsSync(path.join(conflict.repo, '.git/MERGE_HEAD'))); assert(!fs.existsSync(conflict.env.PC_TEST_TRACE));
-  write(path.join(source, 'refs/heads/main'), base + '\n');
-  pass('resume conflict keeps the checkout and stops before model use');
+  const branch = 'codex/issue-687';
+  const remote = fixtureSource('conflicting-source');
+  write(path.join(remote, 'refs/heads/main'), conflicting + '\n');
+  write(path.join(remote, 'refs/heads', branch), partial + '\n');
+  const checkpoint = fixtureCommit({ 'progress.txt': 'from partial\n', 'checkpoint.txt': 'saved work\n' }, partial, '', remote);
+  write(path.join(remote, 'refs/heads', branch + '-partial'), checkpoint + '\n');
+  const ref = name => run('git', ['--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/' + name]).text.trim();
+  const opts = { PC_TEST_SOURCE: remote, STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
+    STUB_EXPECT_CLASH: 'main', STUB_EXPECT_FRESH: '1' };
+  const stopped = await job('codex', 'main-clash-unresolved', opts);
+  assert.equal(stopped.code, 13, stopped.text + stopped.result);
+  assert.match(read(path.join(stopped.out, 'resume.txt')), /^Step one: main was merged into this branch and these files clash: progress\.txt\./);
+  assert.equal(read(path.join(stopped.repo, 'agent_started.txt')), 'fresh start verified');
+  assert.equal(read(path.join(stopped.repo, '.git/MERGE_HEAD')).trim(), conflicting);
+  assert.equal(stopped.state.status, 'failed');
+  assert.match(stopped.state.reason, /merge unresolved.*nothing pushed/);
+  assert.equal(ref(branch), partial);
+  assert.equal(ref(branch + '-partial'), checkpoint);
+  pass('main clash reaches the agent with step one and fails without pushing if left unresolved');
+
+  const resolved = await job('codex', 'main-clash-resolved', { ...opts, STUB_RESOLVE_CLASH: '1' });
+  assert.equal(resolved.code, 0, resolved.text + resolved.result);
+  assert.equal(resolved.state.status, 'checked_push');
+  assert.equal(run('git', ['--git-dir', remote, 'show', ref(branch) + ':progress.txt']).text.trim(), 'from partial and conflicting main');
+  assert.equal(run('git', ['--git-dir', remote, 'show', ref(branch) + ':checkpoint.txt']).text.trim(), 'saved work');
+  pass('agent can resolve main and then merge the pending checkpoint before normal delivery');
+
+  const partialRemote = fixtureSource('partial-clash-source');
+  write(path.join(partialRemote, 'refs/heads/main'), conflicting + '\n');
+  const pending = await job('codex', 'partial-clash-unresolved', { ...opts, PC_TEST_SOURCE: partialRemote,
+    STUB_EXPECT_CLASH: 'the saved -partial branch', STUB_EXPECT_FRESH: '' });
+  assert.equal(pending.code, 13, pending.text + pending.result);
+  assert.match(read(path.join(pending.out, 'resume.txt')), /^Step one: the saved -partial branch was merged into this branch/);
+  assert.equal(read(path.join(pending.repo, 'agent_started.txt')), 'resumed work verified');
+  assert.equal(read(path.join(pending.repo, '.git/MERGE_HEAD')).trim(), partial);
+  assert.equal(pending.state.status, 'failed');
+  assert.equal(run('git', ['--git-dir', partialRemote, 'rev-parse', '--verify', 'refs/heads/' + branch]).code, 128);
+  pass('partial clash reaches the agent intact and does not push an unresolved checkpoint');
+
+  const markerRemote = fixtureSource('marker-source');
+  const marker = await job('codex', 'leftover-marker', { PC_TEST_SOURCE: markerRemote, STUB_RUNNER_TOOLS: deliveryTools,
+    PC_TEST_STOP_BEFORE_PUBLISH: '0', STUB_LEFTOVER_MARKER: '1', STUB_AGENT_EXIT: '1' });
+  assert.equal(marker.code, 13, marker.text + marker.result);
+  assert.match(marker.result, /marker\.txt:1: leftover conflict marker/);
+  assert.equal(marker.state.status, 'failed');
+  assert.equal(marker.state.reason, 'merge unresolved or conflict markers remain; nothing pushed');
+  assert.equal(read(path.join(marker.out, 'partial.txt')).trim(), '');
+  assert.equal(run('git', ['--git-dir', markerRemote, 'rev-parse', '--verify', 'refs/heads/' + branch]).code, 128);
+  pass('a leftover marker in a newly staged file blocks delivery even without MERGE_HEAD');
+}
+async function testTableConflict() {
+  const remote = fixtureSource('table-clash-source');
+  const branch = 'codex/issue-687', shared = { 'progress.txt': 'from partial\n',
+    'godot/rules/tools/table_layout.js': read(path.resolve(here, '../../godot/rules/tools/table_layout.js')) };
+  const withTables = (tables, parent) => {
+    const raw = formatTables({ sha256: seal(tables), tables });
+    return fixtureCommit({ ...shared, ...Object.fromEntries(TABLE_PATHS.map(p => [p, raw])) }, parent, '', remote);
+  };
+  const start = withTables({ W: { first: 0, same: 0, last: 0 } }, base);
+  const main = withTables({ W: { first: 1, same: 1, last: 0 }, NEW: { a: 1 } }, start);
+  const ours = withTables({ W: { first: 0, same: 0, last: 2 }, NEW: { b: 2 } }, start);
+  write(path.join(remote, 'refs/heads/main'), main + '\n');
+  write(path.join(remote, 'refs/heads', branch), ours + '\n');
+  fs.unlinkSync(path.join(remote, 'refs/heads', branch + '-partial'));
+  const r = await job('codex', 'table-clash', { PC_TEST_SOURCE: remote, STUB_EXPECT_FRESH: '1', STUB_TABLE_RESEALED: '1' });
+  assert.equal(r.code, 0, r.text + r.result);
+  assert.equal(read(path.join(r.repo, 'agent_started.txt')), 'fresh start verified');
+  assert.deepStrictEqual(run('git', ['-C', r.repo, 'rev-list', '--parents', '-n', '1', 'HEAD']).text.trim().split(' ').slice(1), [ours, main]);
+  for (const p of TABLE_PATHS) {
+    const raw = read(path.join(r.repo, p));
+    const doc = JSON.parse(raw);
+    assert.deepStrictEqual(doc.tables.W, { first: 1, same: 1, last: 2 });
+    assert.deepStrictEqual(doc.tables.NEW, { a: 1, b: 2 });
+    assert.equal(doc.sha256, seal(doc.tables));
+    assert.equal(raw, formatTables(doc));
+  }
+  pass('tables-only clash with disjoint entry edits is merged and resealed before the agent');
 }
 async function testChainRelease() {
   const stateOut = path.join(root, 'states'); fs.mkdirSync(stateOut); write(path.join(stateOut, 'result.txt'), '');
@@ -1690,9 +1973,12 @@ async function testRunnerStartChecks() {
   pass('a run whose tools folder drifts from the Board hashes still starts and warns');
 }
 (async () => { try {
-  testLaneRouting();
+  testR466KeyScope();
+  if (!process.argv.includes('--r466')) testLaneRouting();
   shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools]);
+  if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
   await testWorkhorseSlots();
@@ -1702,8 +1988,8 @@ async function testRunnerStartChecks() {
     testAccounting, testAccountingFaults,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testResumeAndFailures, testGitRetries,
-    testHeldCheckout, testMergedPartial, testResumeConflict, testChainRelease, testProbeTimeout,
+    testClaimRules, testClaimFailures, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
+    testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout,
     testMirrorAndConfirmation, testRunnerStartChecks
   ], check => check());
   shell.assertHealthy();

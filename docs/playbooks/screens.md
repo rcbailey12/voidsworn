@@ -253,8 +253,8 @@ merge of main into a map branch, keeps the double-click fly.
 
 Ryan picked these from the Council triage sheet on Nov 23 2026 (board/review_1123/council/PICKS.md).
 - **Fonts (C28).** Four faces, one job each: Big Shoulders Display for headers, Barlow for body text, Azeret Mono for
-  numbers, Michroma for the wordmark only. Oxanium, Chakra Petch and Barlow Semi Condensed leave the screens as each one is
-  next touched. "VICTORY" and every other card title use one face.
+  numbers, Michroma for the wordmark only. Oxanium, Chakra Petch and Barlow Semi Condensed no longer ship (issue
+  2378). "VICTORY" and every other card title use one face.
 - **Title (C4).** The title backdrop frames the Hollow Sun, not a ship. The gold wordmark stays (R327).
 - **Flagship pick (C37 A, issue 1406).** Three-quarter key light, a slow turn, a hull that reads about twice as large, lit
   engines and dark fins (R347, R360), over the live Hollow Sun. Reuse the battle world's core, disc and lens, not a painted

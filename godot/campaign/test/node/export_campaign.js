@@ -5,7 +5,8 @@
 //   CMD_TEXT[cmd id][faction] = cmdDesc(cmd, 0, faction)   (the admiral screen's Command line)
 //   node export_campaign.js [out.json]
 'use strict';
-const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const fs = require('fs'), path = require('path');
+const { formatTables, seal } = require('../../../rules/tools/table_layout');
 const env = require('./env.js');
 env.load('globalThis.__E={cmdDesc,altCommand,RUN_FACTIONS};');
 const out = {}, skipped = [], dropped = [];
@@ -28,9 +29,6 @@ out.BOON_FX = {}; out.BOON_D = {};
 for (const id of Object.keys(BOONS)) { out.BOON_FX[id] = RARITY.map(R => enc(BOONS[id].fx(R.m), 'BOON_FX')); out.BOON_D[id] = RARITY.map(R => BOONS[id].d(R.m)); }
 out.CMD_TEXT = {};
 for (const id of Object.keys(ADMIRALS)) { const cs = [ADMIRALS[id].cmd, __E.altCommand(id)].filter(Boolean); for (const c of cs) { out.CMD_TEXT[c.id] = out.CMD_TEXT[c.id] || {}; for (const f of __E.RUN_FACTIONS) out.CMD_TEXT[c.id][f] = __E.cmdDesc(c, 0, f); } }
-const canon = v => { if (v === null || v === undefined) return 'null'; if (typeof v === 'boolean') return String(v); if (typeof v === 'number') return Number.isInteger(v) ? String(v) : '"d:' + (b => (b.writeDoubleBE(v), b.toString('hex')))(Buffer.alloc(8)) + '"';
-  if (typeof v === 'string') return v.startsWith('#d:') ? '"d:' + v.slice(3) + '"' : JSON.stringify(v); if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
-  return '{' + Object.keys(v).filter(k => v[k] !== null && v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}'; };
 // Fail loudly when a table the campaign reads is missing: the campaign's own REQUIRED_TABLES list plus every TB table its scripts read.
 const G = path.resolve(__dirname, '..', '..', '..'), need = new Set();
 const gdFiles = ['campaign', 'ui/campaign', 'scenes/campaign'].flatMap(d => { const dir = path.join(G, d); return fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.gd')).map(f => path.join(dir, f)) : []; });
@@ -39,9 +37,10 @@ for (const f of gdFiles) { const s = fs.readFileSync(f, 'utf8'); let m; const re
 if (!need.size) { console.error('export_campaign: found no campaign scripts under ' + G + ' to check the tables against'); process.exit(2); }
 const missing = [...need].filter(n => out[n] === undefined).sort();
 if (missing.length) { console.error('export_campaign: FAIL, the oracle has no table for: ' + missing.join(', ') + ' (the campaign reads them; nothing written)'); process.exit(1); }
-const sum = crypto.createHash('sha256').update(canon(out)).digest('hex');
+const tables = JSON.parse(JSON.stringify(out));
+const sum = seal(tables);
 const dest = process.argv[2] || path.resolve(__dirname, '..', '..', 'data', 'campaign_tables.json');
-fs.writeFileSync(dest, JSON.stringify({ sha256: sum, source: 'repo root', tables: out }));
+fs.writeFileSync(dest, formatTables({ sha256: sum, source: 'repo root', tables }));
 const fnFields = [...new Set(dropped.map(p => p.replace(/\[\d+\]/g, '[]').replace(/^(\w+)\.\w+\./, '$1.*.')))];
 console.log('exported', Object.keys(out).length, 'tables, sha256', sum.slice(0, 16));
 console.log('  skipped (state or code):', skipped.join(' '));

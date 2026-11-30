@@ -19,7 +19,39 @@ func _check(ok: bool, detail: String) -> void:
 		printerr("FAIL: " + detail)
 
 
+func _check_post_fx_flags() -> void:
+	var windowed := func() -> String: return "Windows"
+	var forward_plus := func() -> String: return "forward_plus"
+	var mobile := func() -> String: return "mobile"
+	var compatibility := func() -> String: return "gl_compatibility"
+	OS.unset_environment("VS_BATTLE_LUT")
+	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "LUT defaults on in Forward+")
+	_check(not Look.post_fx_enabled("LUT"), "LUT defaults off in headless")
+	_check(not Look.post_fx_enabled("LUT", windowed, mobile), "LUT defaults off in Mobile")
+	OS.set_environment("VS_BATTLE_LUT", "0")
+	_check(not Look.post_fx_enabled("LUT", windowed, forward_plus), "VS_BATTLE_LUT=0 turns off the grade")
+	OS.set_environment("VS_BATTLE_LUT", "other")
+	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "only 0 turns off the Forward+ grade")
+
+	for flag in ["DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
+		var variable := "VS_BATTLE_" + str(flag)
+		OS.unset_environment(variable)
+		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
+		OS.set_environment(variable, "0")
+		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at 0")
+		OS.set_environment(variable, "other")
+		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
+
+	for flag in ["LUT", "DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
+		OS.set_environment("VS_BATTLE_" + flag, "1")
+		_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns on at 1 in Forward+")
+		_check(not Look.post_fx_enabled(flag, windowed, mobile), flag + " stays off in Mobile")
+		_check(not Look.post_fx_enabled(flag, windowed, compatibility), flag + " stays off in Compatibility")
+		_check(not Look.post_fx_enabled(flag), flag + " stays off in headless")
+
+
 func _run() -> void:
+	_check_post_fx_flags()
 	var textures := {}
 	for region in WorldSky.REGION:
 		var lut := Look.battle_lut(region)
@@ -47,14 +79,11 @@ func _run() -> void:
 	_check(not surface.is_empty() and is_equal_approx(surface["position"].y, 6.5) and surface["normal"].is_equal_approx(Vector3.UP),
 		"a mark attaches on the real transformed surface")
 
-	for flag in ["LUT", "DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
-		OS.set_environment("VS_BATTLE_" + flag, "1")
-		_check(not Look.post_fx_enabled(flag), flag + " stays off without a Forward+ display")
 	var b = Battle.instantiate()
 	b.external = true
 	root.add_child(b)
 	_check(not b.env.adjustment_enabled and not b.env.ssr_enabled and b._battle_lens == null,
-		"the normal battle starts with today's Environment and no compositor")
+		"the headless battle starts without a grade, SSR or compositor")
 	var rig := b.cam as Camera3D
 	_check(rig.attributes == null, "tactical camera has no DoF resource on entry")
 	rig.r = 170.0

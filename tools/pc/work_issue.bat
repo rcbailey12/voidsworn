@@ -11,8 +11,7 @@ rem committed and pushed, and GitHub opens the PR (auto_pr) and runs the checks.
 rem dryrun: a free stand-in model (work\mock_llm.js) instead of the real one, and "git push --dry-run" instead of a push.
 rem After the agent stops the runner runs the standing checks and parity itself and pastes their rows into the commit text
 rem (#356): each check has its own time limit, a timeout is printed as a timeout, and a failed check never stops the push.
-rem Keys: DEEPSEEK_API_KEY and MOONSHOT_API_KEY, saved by work_setup.bat as user settings; read from the registry here, so a
-rem window that was open before setup (the watcher) still finds them.
+rem Read only the chosen arm's key from the registry, so a watcher opened before key setup still finds it.
 rem
 rem Runner 2 (issue 377, Opus, Nov 12 2026):
 rem  (a) An agent exit code that is not 0 (stall or ceiling gives 124), or a merge the agent left unfinished, makes a PARTIAL run:
@@ -47,6 +46,8 @@ rem WORK_SKIP_CHECKS=1 skips the runner checks; WORK_DRY_SPARSE lists the only f
 rem WORK_TEST_FAULT=skipcommit leaves the change uncommitted, as the issue 541 run did. WORK_ROOT moves the run folders and slots.
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
+rem Do not pass keys from the watcher's environment to the lock holder, probes or agent.
+for %%K in (DEEPSEEK_API_KEY MOONSHOT_API_KEY KIMI_CODE_API_KEY VOIDSWORN_CLAUDE_API_KEY VOIDSWORN_OPENAI_API_KEY) do set "%%K="
 set "N=%~1"
 set "ARM=%~2"
 set "MODE=%~3"
@@ -242,33 +243,25 @@ rem deepseek arms too (Ryan, Nov 12: "$20 at DeepSeek API in like a week ... not
 if /i "%ARM%"=="deepseek" set "OPENCODE_CONFIG=%T%work\opencode_lean.json"
 if /i "%ARM%"=="deepseekpro" set "OPENCODE_CONFIG=%T%work\opencode_lean.json"
 if /i "%MODE%"=="dryrun" goto :drysetup
-rem OpenAI reads only this user setting, cleared first so an inherited value cannot override the saved key.
-if /i "%ARM%"=="openai" goto :openaikey
-call :getkey DEEPSEEK_API_KEY
-call :getkey MOONSHOT_API_KEY
-call :getkey KIMI_CODE_API_KEY
-call :getkey VOIDSWORN_CLAUDE_API_KEY
-if /i "%ARM%"=="sonnet" if not defined VOIDSWORN_CLAUDE_API_KEY (echo no Claude API key saved: run CLAUDE_API_KEY.bat >> "%O%\result.txt" & goto :setupfail)
-if /i "%ARM%"=="sonnet" goto :clone
-if /i "%ARM%"=="opus" if not defined VOIDSWORN_CLAUDE_API_KEY (echo no Claude API key saved: run CLAUDE_API_KEY.bat >> "%O%\result.txt" & goto :setupfail)
-if /i "%ARM%"=="opus" goto :clone
+rem Kimi Code uses its CLI login, not the old KIMI_CODE_API_KEY. The dry config needs no registry keys.
 if /i "%ARM%"=="kimicode" goto :clone
-if /i not "%ARM%"=="kimi" if not defined DEEPSEEK_API_KEY (echo no DeepSeek key saved: run WORKHORSE_SETUP.bat >> "%O%\result.txt" & goto :setupfail)
-if /i "%ARM%"=="kimi" if not defined MOONSHOT_API_KEY (echo no Moonshot key saved: run WORKHORSE_SETUP.bat >> "%O%\result.txt" & goto :setupfail)
-goto :clone
-:openaikey
-set "VOIDSWORN_OPENAI_API_KEY="
-call :getkey VOIDSWORN_OPENAI_API_KEY
-%PS% openai-key "%O%"
-if errorlevel 1 goto :setupfail
+set "KEY_NAME=DEEPSEEK_API_KEY"
+set "KEY_SETUP=WORKHORSE_SETUP.bat"
+if /i "%ARM%"=="kimi" set "KEY_NAME=MOONSHOT_API_KEY"
+if /i "%ARM%"=="sonnet" set "KEY_NAME=VOIDSWORN_CLAUDE_API_KEY"
+if /i "%ARM%"=="opus" set "KEY_NAME=VOIDSWORN_CLAUDE_API_KEY"
+if /i "%ARM%"=="openai" set "KEY_NAME=VOIDSWORN_OPENAI_API_KEY"
+if /i "%KEY_NAME%"=="VOIDSWORN_CLAUDE_API_KEY" set "KEY_SETUP=CLAUDE_API_KEY.bat"
+if /i "%ARM%"=="openai" set "KEY_SETUP=OPENAI_API_KEY.bat"
+call :getkey %KEY_NAME%
+if not defined %KEY_NAME% (echo no %KEY_NAME% saved: run %KEY_SETUP% >> "%O%\result.txt" & goto :setupfail)
+if /i "%ARM%"=="openai" (
+  %PS% openai-key "%O%"
+  if errorlevel 1 goto :setupfail
+)
 goto :clone
 :drysetup
 if "%PC_RUNNER_TEST%"=="1" goto :clone
-set "DEEPSEEK_API_KEY=dry"
-set "MOONSHOT_API_KEY=dry"
-set "KIMI_CODE_API_KEY=dry"
-set "VOIDSWORN_CLAUDE_API_KEY=dry"
-set "VOIDSWORN_OPENAI_API_KEY=dry"
 set "OPENCODE_CONFIG=%T%work\opencode_mock.json"
 powershell -NoProfile -Command "$dq=[char]34; Start-Process -WindowStyle Hidden -FilePath 'C:\Program Files\nodejs\node.exe' -ArgumentList ($dq+$env:T+'work\mock_llm.js'+$dq+' 8765 '+$dq+$env:O+'\mock_log.txt'+$dq+' '+$env:WORK_DRY_SCENARIO)"
 rem wait until the stand-in is listening (an earlier one may still hold the port for a few seconds)
@@ -321,6 +314,8 @@ if errorlevel 1 goto :probefail
 :ready
 rem Only capture jobs copy the ship files: the launcher sets WORK_SHIPS=1 (Board, Nov 10).
 if defined WORK_SHIPS call "%T%get_ship_files.bat" "%VT%\build\godot" "%R%" "%R%\WORK_TASK.md" >> "%O%\ship_files.txt" 2>&1
+%PS% mark-pre-agent "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 1 goto :guardfail
 if /i "%MODE%"=="dryrun" (echo dry> "%O%\balance_before.txt") else (%PS% balance %ARM% "%O%\balance_before.txt" > nul)
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_start.txt"
 echo agent running %time% >> "%O%\result.txt"
@@ -351,7 +346,7 @@ exit /b 0
 :kimiagent
 echo harness: Kimi Code CLI %KIMIEXE% -m %KMODEL% >> "%O%\result.txt"
 echo kimi-cli %KMODEL%> "%O%\model.txt"
-call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not commit and do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
 > "%O%\exit.txt" echo %ERRORLEVEL%
 goto :agent_end
 :testagent
@@ -363,7 +358,7 @@ goto :agent_end
 > "%O%\exit.txt" echo %ERRORLEVEL%
 goto :agent_end
 :agent_oc
-call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not commit and do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
 > "%O%\exit.txt" echo %ERRORLEVEL%
 :agent_end
 set "TMO_REPO="
@@ -376,13 +371,13 @@ copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_agent_end.txt"
 set /p OCX=<"%O%\exit.txt"
 echo opencode exit %OCX% at %time% >> "%O%\result.txt"
+%COMMON% check-conflicts "%R%" "%O%"
+if errorlevel 1 goto :guardfail
 rem (a) A run that did not end cleanly is PARTIAL: its own branch, no pull request (issue 377).
 set "PB=%BR%"
 set "PARTIAL="
 if not "%OCX%"=="0" set "PARTIAL=agent exit %OCX%"
 if "%OCX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
-git rev-parse -q --verify MERGE_HEAD > nul 2>&1
-if not errorlevel 1 set "PARTIAL=the agent left a merge unfinished"
 if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
 if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
@@ -410,6 +405,9 @@ if not defined PARTIAL (
 rem #357 / R144: a capture run can re-save tracked .import files; restore them before the commit.
 for /f "usebackq delims=" %%F in (`git ls-files "*.import"`) do git checkout -q -- "%%F"
 git add -A
+if errorlevel 1 goto :guardfail
+%COMMON% check-conflicts "%R%" "%O%" staged
+if errorlevel 1 goto :guardfail
 rem (b) The refuse list and the Deliver to warning (issue 377).
 %PS% guard %N% %ARM% "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail

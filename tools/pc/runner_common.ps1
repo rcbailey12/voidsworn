@@ -6,8 +6,11 @@
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
+# queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
+# usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
 # space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
 #   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
+# capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
 # hashcheck <out> <tools dir> <hash file> [strict|strict-runner]: warn in result.txt when the running copies differ. With strict
 #   (issue 1194), a differing or missing watchdog, slot or step helper file (tmo.bat, run_timeout.ps1, gpu_slots.js,
@@ -17,11 +20,13 @@
 # model <out> <resolved> <default>: stamp the resolved model into status.json and result.txt, and warn when it
 #   differs from the arm default, whatever the provider.
 # base <repo> <out> <issue body file>: parse the optional Base line, fetch and commit its merge before the agent.
+# check-conflicts <repo> <out>: keep unfinished merges or conflict markers out of both delivery and checkpoint pushes.
 # announce <out> <issue> <seat> <repo> <ceiling seconds> <resume command> <push mode> [assignment branch]: validate and claim.
 # board-dryrun <out>: list ACCEPT or REFUSE for every open codex, muse or opus issue, without claims or agent calls.
 # Test claims require PC_TEST_GH and PC_TEST_GH_DB; real dry runs validate read-only. Linux probes use pwsh and real git.
 # Public runner diagnostics are built from fixed text. Keep exceptions, reports from interrupted agents,
 # raw check details, and resume tails in the local run folder. Never interpolate an arbitrary log line.
+$mergeFailure = 'merge unresolved or conflict markers remain; nothing pushed'
 function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
@@ -31,6 +36,11 @@ function Public-RunnerText($status, $reason, $code, $folder) {
       return 'dry/test push or checks did not pass; chain stays stopped'
     }
     'no_changes' { return 'no changes pushed' }
+    'failed' {
+      if ($reason -eq $mergeFailure) { return $reason }
+      if ($code -match '\A-?[0-9]{1,10}\z') { return "runner exit $code; see the local run folder" }
+      return 'runner failed; see the local run folder'
+    }
     'partial' {
       switch -Exact ($reason) {
         'CEILING' { return 'CEILING' }
@@ -95,13 +105,17 @@ function Log($line) {
   try { Add-Content -LiteralPath (Join-Path $script:out 'result.txt') -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
   Write-Host $line
 }
-function State($status, $reason, $confirmed = '') {
+function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null) {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
   $s.status = $status; $s.reason = $reason
   $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
   $s.commit = Read (Join-Path $script:out 'run_commit.txt')
   $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
+  if ($checkpoint) {
+    $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue $checkpoint -Force
+    $s | Add-Member -NotePropertyName draft_pr -NotePropertyValue $draftPr -Force
+  }
   Save-State $s
 }
 function Save-State($s) {
@@ -142,6 +156,54 @@ function Must-Git([string[]]$words) {
     $lines | ForEach-Object { Write-Host $_ }
     throw "git $($words[0]) failed (exit $script:gitExit)"
   }
+}
+function Merge-Conflicts($repo) {
+  $files = @(Git @('-C',$repo,'-c','core.quotepath=false','diff','--name-only','--diff-filter=U'))
+  if ($gitExit -ne 0) { throw 'could not list unmerged paths; see git_log.txt' }
+  return $files
+}
+function Merge-Pending($repo) {
+  $null = Git @('-C',$repo,'rev-parse','--verify','--quiet','MERGE_HEAD')
+  if ($gitExit -notin @(0,1)) { throw 'could not read merge state; see git_log.txt' }
+  return $gitExit -eq 0
+}
+function Require-MergeTip($tip) {
+  $file = Join-Path $out 'resume_merge_tips.txt'
+  Put $file ((Read $file) + "`n$tip")
+}
+function Resolve-RunnerConflict($repo, $from, $tip, $priority) {
+  $files = @(Merge-Conflicts $repo)
+  if (-not $files.Count -or -not (Merge-Pending $repo)) { throw "$from merge failed without a resumable conflict; no agent started (see git_log.txt)" }
+  $tables = @('godot/rules/data/tables.json','godot/campaign/data/campaign_tables.json')
+  $helper = Join-Path $repo 'godot/rules/tools/table_layout.js'
+  if (-not @($files | Where-Object { $_ -cnotin $tables }).Count -and (Test-Path -LiteralPath $helper -PathType Leaf) -and (Get-Command node -CommandType Application -ErrorAction SilentlyContinue)) {
+    $stages = @(Git (@('-C',$repo,'ls-files','-u','--') + $files))
+    if ($gitExit -eq 0 -and $stages.Count -eq (3 * $files.Count) -and -not @($stages | Where-Object { $_ -notmatch '^100(644|755) ' }).Count) {
+      Push-Location $repo
+      try {
+        $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $lines = @(& node $helper merge $priority @files 2>&1); $code = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $ea }
+        Write-GitLog $lines
+      } finally { Pop-Location }
+      if ($code -eq 0) {
+        Must-Git (@('-C',$repo,'add','--') + $files)
+        Must-Git @('-C',$repo,'-c','commit.gpgsign=false','commit','--no-edit','--no-gpg-sign')
+        $note = "The runner merged and resealed the tables entry by entry ($($files -join ', ')); only entries changed on one side, or changed the same way on both, were combined. The merge is committed."
+        Log $note
+        return $note
+      }
+      $tableClash = @($lines | ForEach-Object { "$_" } | Where-Object { $_ -like 'Table merge left for the agent:*' }) | Select-Object -First 1
+    }
+  }
+  $context = if ($priority -eq 'theirs') { 'main was merged into this branch' } else { 'the saved -partial branch was merged into this branch' }
+  $sides = if ($priority -eq 'theirs') { "main's change and this branch's change" } else { "this branch's change and the saved work" }
+  $note = "Step one: $context and these files clash: $($files -join ', '). Resolve every clash keeping both sides' intent ($sides), then commit the merge before any other work."
+  if ($tableClash) { $note += " $tableClash." }
+  Require-MergeTip $tip
+  $file = Join-Path $out 'resume.txt'
+  Put $file ("$note`nStage only the resolutions, not the generated task file. Do not push.`n$(Read $file)".Trim())
+  Log "merge conflicts kept for the agent: $($files -join ', ')"
 }
 function Retry-Git($label, [string[]]$words) {
   $delay = 120
@@ -611,6 +673,50 @@ function Assert-PlainDirectory($directory) {
       throw "directory is missing or linked: $($dir.FullName)"
     }
   }
+}
+function Recover-Queue($queue) {
+  # The watcher holds its queue lock before calling this. Every running child cmd
+  # inherits the redirected stdout/stderr log, even if its watcher is killed.
+  # An exclusive open of that log proves that no such child still holds it.
+  $root = Get-Item -LiteralPath $queue -Force
+  Assert-PlainDirectory $root
+  if ($root.Name -notin @('queue', 'queue_b')) { throw 'queue recovery requires queue or queue_b' }
+  foreach ($name in @('running', 'failed', 'logs')) {
+    Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $root.FullName $name) -Force)
+  }
+  $jobs = @(Get-ChildItem -LiteralPath (Join-Path $root.FullName 'running') -File -Force -Filter '*.bat' |
+    Where-Object { $_.Extension -eq '.bat' })
+  if (-not $jobs.Count) { return $true }
+  $clear = $true
+  foreach ($job in $jobs) {
+    if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      Write-Host "queue recovery kept $($job.Name): running entry is linked"
+      $clear = $false
+      continue
+    }
+    $logPath = Join-Path $root.FullName "logs/$($job.Name).log"
+    $log = Get-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+    if ($log -and ($log -isnot [IO.FileInfo] -or ($log.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      Write-Host "queue recovery kept $($job.Name): log is not a plain file"
+      $clear = $false
+      continue
+    }
+    try { $logStream = [IO.File]::Open($logPath, 'OpenOrCreate', 'Write', 'None') }
+    catch [IO.IOException] { $clear = $false; continue }
+    try {
+      $target = Join-Path $root.FullName "failed/$($job.Name)"
+      if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath (Join-Path $root.FullName $job.Name))) {
+        $target = Join-Path $root.FullName "failed/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
+      }
+      [IO.File]::Move($job.FullName, $target)
+      $line = "[$([DateTime]::Now.ToString('s'))] interrupted: no live job process; moved running/$($job.Name) to failed/$(Split-Path -Leaf $target)"
+      $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
+      $bytes = $utf8.GetBytes($line + [Environment]::NewLine)
+      $logStream.Write($bytes, 0, $bytes.Length)
+      Write-Host $line
+    } finally { $logStream.Dispose() }
+  }
+  return $clear
 }
 function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
@@ -1302,7 +1408,8 @@ function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
     if (-not $command) { throw 'GitHub CLI gh is missing; install it and run gh auth login before starting PC jobs' }
     if ($command.CommandType -eq 'Application') { $exe = $command.Source }
     if ($script:ghExeLogged -ne $exe) { Log "GitHub CLI: $exe"; $script:ghExeLogged = $exe }
-    $words = @('api','--method',$method,"repos/rcbailey12/voidsworn/$endpoint")
+    $route = if ($endpoint -ceq 'user' -and $method -eq 'GET') { 'user' } else { "repos/rcbailey12/voidsworn/$endpoint" }
+    $words = @('api','--method',$method,$route)
     if ($pages) { $words += @('--paginate','--slurp') }
     if ($null -ne $payload) {
       $file = Join-Path $out 'github_payload.json'
@@ -1322,7 +1429,18 @@ function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Status-Body($s, $label, $code) {
   $g = $s.github
   $branch = $s.branch
-  if ($label -eq 'partial') { $branch += '-partial' }
+  $checkpoint = ''
+  if ($label -eq 'partial') {
+    if ($s.reason -eq 'usage limit') {
+      $label = 'partial: usage limit'
+      if ($s.checkpoint_branch) {
+        $branch = $s.checkpoint_branch
+        $checkpoint = if ($s.draft_pr) { "`n- Checkpoint: unfinished draft PR #$($s.draft_pr); not a delivery" }
+          else { "`n- Checkpoint: branch saved, draft PR not verified; not a delivery" }
+      } else { $checkpoint = "`n- Checkpoint: no new push confirmed; not a delivery" }
+    }
+    else { $branch += '-partial' }
+  }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
   return @"
@@ -1338,7 +1456,7 @@ Runner status: $label
 - Last commit: $commit
 - How to resume: $($g.resume)
 - Finished (UTC): $($s.finished)
-- Result: $reason
+- Result: $reason$checkpoint
 "@
 }
 function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
@@ -1350,6 +1468,31 @@ function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Gh-Pages($endpoint) {
   $pages = Require-Gh 'GET' $endpoint $null $true
   foreach ($page in $pages) { foreach ($item in $page) { $item } }
+}
+function Usage-Draft($branch, $commit = '') {
+  if ($branch -cnotmatch '\Acodex/issue-([1-9][0-9]*)-partial\z') { throw 'invalid Codex checkpoint branch' }
+  $issue = $Matches[1]
+  $title = "[UNFINISHED] Issue $issue (Codex checkpoint)"
+  $repo = 'rcbailey12/voidsworn'
+  $head = [uri]::EscapeDataString("rcbailey12:$branch")
+  $pulls = @(Gh-Pages "pulls?state=open&head=$head&per_page=100")
+  if ($pulls.Count -gt 1) { throw 'multiple open checkpoint pull requests; Board review needed' }
+  $pr = $pulls | Select-Object -First 1
+  $isCheckpoint = {
+    param($p)
+    $p.number -gt 0 -and $p.state -ceq 'open' -and $p.draft -eq $true -and $p.title -ceq $title -and
+      $p.head.ref -ceq $branch -and $p.head.repo.full_name -ceq $repo -and $p.base.ref -ceq 'main' -and $p.base.repo.full_name -ceq $repo
+  }
+  if ($pr -and -not (& $isCheckpoint $pr)) { throw 'checkpoint branch has an open PR that is not the runner unfinished draft; Board review needed' }
+  if (-not $commit) { return } # Pre-push: a normal PR must never get this checkpoint as its head.
+  if (-not $pr) {
+    $pr = Require-Gh 'POST' 'pulls' @{
+      base = 'main'; head = $branch; title = $title; draft = $true
+      body = "Unfinished Codex checkpoint after a usage limit. Runner checks were skipped. Do not mark ready or merge. The next job resumes this branch and delivers separately.`n`nRefs #$issue"
+    }
+  }
+  if (-not (& $isCheckpoint $pr) -or $pr.head.sha -cne $commit) { throw 'unfinished draft PR could not be verified at the saved commit' }
+  return $pr.number
 }
 function Current-Body($body, $prefix, [ref]$assignment) {
   # A marker is a line, not a heading or an occurrence: bold and plain run lines work too.
@@ -1423,6 +1566,11 @@ function Find-BaseLines($body) {
 }
 function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$seat/issue-$issue") {
   if ($i.state -ne 'open' -or $i.pull_request) { throw "job refused: issue #$issue is not an open job (state: $($i.state)); no agent started" }
+  # R468: the issue opener must be Ryan or the Board. REST does not identify the last body editor.
+  # Labels, author association, and comments do not establish who opened the issue.
+  if ($i.user.login -notin @('rcbailey12','rcbailey12fortnite-stack')) {
+    throw "job refused: issue #$issue was not opened by the owner or Board; no agent started"
+  }
   if (@($i.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count) { throw "job refused: issue #$issue already carries running; another run owns the claim; no agent started" }
   $prefix = $seat
   $owners = @($seat)
@@ -1503,12 +1651,16 @@ function Save-ClaimReceipt($issue, $receipt) {
   if (Test-Path -LiteralPath $path) { [IO.File]::Replace($tmp, $path, [NullString]::Value) }
   else { [IO.File]::Move($tmp, $path) }
 }
-function Test-ClaimComment($comment, $receipt) {
+function Test-RunnerComment($comment, $author, $branch) {
+  $first = ([string]$comment.body -split '\r?\n', 2)[0]
+  return ($author -and $comment.user.login -eq $author -and $first -ceq "<!-- voidsworn-runner-status branch=$branch -->")
+}
+function Test-ClaimComment($comment, $receipt, $author) {
   $lines = [string]$comment.body -split '\r?\n'
-  return ($comment.id -eq $receipt.comment -and $lines[0] -ceq "<!-- voidsworn-runner-status branch=$($receipt.branch) -->" -and
+  return ($comment.id -eq $receipt.comment -and (Test-RunnerComment $comment $author $receipt.branch) -and
     $lines -ccontains "- Run: $($receipt.run)")
 }
-function Find-DeadClaim($issue, $state, $comments) {
+function Find-DeadClaim($issue, $state, $comments, $author) {
   # The caller holds the same exclusive issue lock the runner and its child processes hold for the whole run.
   # A public comment alone is not ownership proof: it must also match this PC's receipt for the same issue and branch.
   $receipt = Read-ClaimReceipt $issue
@@ -1516,12 +1668,13 @@ function Find-DeadClaim($issue, $state, $comments) {
   if ($null -eq $receipt -and $state.prior_claim.issue -eq $issue) { $receipt = $state.prior_claim }
   if ($null -eq $receipt -or $receipt.branch -cne $state.branch -or $receipt.run -cnotmatch '\A[0-9a-f]{32}\z' -or
       $receipt.comment -notmatch '\A[1-9][0-9]*\z') { return $null }
-  $mine = @($comments | Where-Object { Test-ClaimComment $_ $receipt })
+  $mine = @($comments | Where-Object { Test-ClaimComment $_ $receipt $author })
   if ($mine.Count -ne 1 -or @($comments | Where-Object {
-    $_.id -ne $receipt.comment -and $_.body -cmatch '(?m)^Runner status: running\r?$'
+    $_.id -ne $receipt.comment -and $_.user.login -eq $author -and
+      $_.body -cmatch '\A<!-- voidsworn-runner-status branch=[^\r\n]+ -->\r?\nRunner status: running\r?\n'
   }).Count) { return $null }
   $current = Require-Gh 'GET' "issues/comments/$($receipt.comment)"
-  if (-not (Test-ClaimComment $current $receipt)) { return $null }
+  if (-not (Test-ClaimComment $current $receipt $author)) { return $null }
   return $receipt
 }
 function Archive-CodexRecord($folder) {
@@ -1588,7 +1741,8 @@ function End-Announcement($s) {
     $raw = Invoke-Gh 'GET' "issues/comments/$($g.comment)"
     if (-not $ghOK) { return }
     $comment = ConvertFrom-Json $raw
-    if (-not ([string]$comment.body).Contains("- Run: $($s.run)")) { Log 'GitHub finish skipped: status comment belongs to another run'; return }
+    $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
+    if (-not (Test-ClaimComment $comment $receipt $g.author)) { Log 'GitHub finish skipped: status comment belongs to another author or run'; return }
     $label = 'failed'
     if ($s.status -eq 'checked_push') { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
@@ -1604,7 +1758,16 @@ function End-Announcement($s) {
   } catch { Log "WARNING: GitHub final status failed: $($_.Exception.Message)" }
 }
 try {
-  if ($mode -eq 'init') {
+  if ($mode -eq 'queue-recover') {
+    if (Recover-Queue $args[1]) { exit 0 }
+    exit 14
+  }
+  elseif ($mode -eq 'usage-draft-check') {
+    $script:out = $args[1]
+    try { Usage-Draft $args[2]; exit 0 }
+    catch { Log "checkpoint push stopped, local work kept: $($_.Exception.Message)"; exit 14 }
+  }
+  elseif ($mode -eq 'init') {
     $script:out = $args[1]
     if ($args[3] -eq 'archive-codex') { Archive-CodexRecord $out }
     $s = @{ run = [guid]::NewGuid().ToString('N'); branch = $args[2]; status = 'running'; reason = ''; commit = ''; started = [DateTime]::UtcNow.ToString('o'); finished = '' }
@@ -1624,7 +1787,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt','resume_merge_tips.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -1798,8 +1961,12 @@ try {
       $null = Git @('-C',$repo,'merge-base','--is-ancestor','refs/remotes/origin/main','HEAD')
       if ($gitExit -eq 1) {
         $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",'refs/remotes/origin/main')
-        if ($gitExit -ne 0) { throw "main merge into the earlier tip of $br failed; checkout and conflict kept; no agent started (see git_log.txt)" }
-        $note += ' The runner merged origin/main on top and committed the merge.'
+        if ($gitExit -eq 0) { $note += ' The runner merged origin/main on top and committed the merge.' }
+        else {
+          $mainTip = @(Git @('-C',$repo,'rev-parse','refs/remotes/origin/main'))[0]
+          $resolved = Resolve-RunnerConflict $repo 'main' $mainTip 'theirs'
+          if ($resolved) { $note += " $resolved" }
+        }
       } elseif ($gitExit -ne 0) { throw "could not tell whether main is in the earlier tip of $br; no agent started" }
       $resume = Read (Join-Path $out 'resume.txt')
       Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
@@ -1813,11 +1980,17 @@ try {
         Log "skipping $br-partial at $($tip[0]): already in HEAD"
         exit 0
       }
-      Log "resuming $br-partial at $($tip[0])"
-      # Full mirror history makes the merge base available. A conflict stays on disk and stops before the model.
-      $null = Git @('-C',$repo,'merge','--no-edit',$partial)
-      if ($gitExit -ne 0) { throw "resume merge failed for $br-partial; checkout and conflict kept; no agent started" }
-      $resume = "Resumed by merging $br-partial ($($tip[0])). Inspect and finish this work; do not restart it from main."
+      if ($gitExit -ne 1) { throw "could not tell whether $br-partial is in HEAD; no agent started" }
+      if (Merge-Pending $repo) {
+        Require-MergeTip $tip[0]
+        $resume = "After committing step one, merge the saved $br-partial at $($tip[0]) before working on the brief. Resolve and commit any clash before continuing."
+      } else {
+        Log "resuming $br-partial at $($tip[0])"
+        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-edit','--no-gpg-sign',$partial)
+        $resolved = if ($gitExit -ne 0) { Resolve-RunnerConflict $repo "$br-partial" $tip[0] 'ours' }
+        $resume = "Resumed by merging $br-partial ($($tip[0])). Inspect and finish this work; do not restart it from main."
+        if ($resolved) { $resume += " $resolved" }
+      }
       $message = (Git @('-C',$repo,'log','-1','--format=%B',$partial)) -join "`n"
       $note = [regex]::Match($message, '(?ms)^## Runner resume note \(issue 818\)\r?\n.*?^## End runner resume note')
       if ($note.Success) { $resume += "`n`n" + $note.Value }
@@ -1838,6 +2011,16 @@ try {
     Log "Base: fetching and merging origin/$base before the agent"
     Retry-Git 'Base fetch' @('-C',$repo,'fetch','--no-tags','origin',"+refs/heads/${base}:refs/remotes/origin/$base")
     $tip = @(Git @('-C',$repo,'rev-parse',"refs/remotes/origin/$base"))[0]
+    if (Merge-Pending $repo) {
+      $known = (Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+'
+      $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
+      if ($gitExit -eq 0 -or $tip -in $known) { exit 0 }
+      if ($gitExit -ne 1) { throw "could not check origin/$base before the agent; see git_log.txt" }
+      Require-MergeTip $tip
+      $file = Join-Path $out 'resume.txt'
+      Put $file ("$(Read $file)`nAfter the resume merges above, merge the requested Base origin/$base at $tip before working on the brief. Resolve and commit any clash before continuing.".Trim())
+      exit 0
+    }
     # --no-ff makes the runner commit a real merge even when a fast-forward is possible. No editor or signing prompt.
     $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner Base: origin/$base", "refs/remotes/origin/$base")
     if ($gitExit -ne 0) { throw "Base merge failed for origin/$base; checkout and conflict kept; no agent started (see git_log.txt)" }
@@ -1845,6 +2028,35 @@ try {
     $resume = Read (Join-Path $out 'resume.txt')
     Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
     Log $note
+  }
+  elseif ($mode -eq 'check-conflicts') {
+    $repo = $args[1]; $script:out = $args[2]
+    $files = @(Merge-Conflicts $repo)
+    $blocked = (Merge-Pending $repo) -or $files.Count -gt 0
+    if ($blocked) { Log "unfinished merge; unmerged paths: $($files -join ', ')" }
+    foreach ($tip in @((Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+' | Where-Object { $_ })) {
+      if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'invalid pending merge pin; nothing pushed' }
+      $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
+      if ($gitExit -eq 1) { Log "required merge $tip is not in HEAD"; $blocked = $true }
+      elseif ($gitExit -ne 0) { throw 'could not verify the pending merge; nothing pushed' }
+    }
+    if (-not $blocked) {
+      $head = Read (Join-Path $out 'pre_agent_head.txt')
+      if ($head -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'missing pre-agent HEAD; nothing pushed' }
+      $env:LC_ALL = 'C'
+      $words = @('-C',$repo,'diff','--check',$head,'--')
+      if ($args[3] -eq 'staged') { $words = @('-C',$repo,'diff','--cached','--check',$head,'--') }
+      $lines = @(Git $words)
+      if ($gitExit -notin @(0,2)) { throw 'could not check for conflict markers; nothing pushed (see git_log.txt)' }
+      $markers = @($lines | Where-Object { $_ -match ':[0-9]+: leftover conflict marker' })
+      if ($markers.Count) { $markers | ForEach-Object { Log $_ }; $blocked = $true }
+    }
+    if ($blocked) {
+      Log $mergeFailure
+      State 'failed' $mergeFailure
+      exit 13
+    }
+    exit 0
   }
   elseif ($mode -eq 'board-dryrun') {
     $script:out = $args[1]
@@ -1887,11 +2099,16 @@ try {
       if (-not $launchBranch) { $launchBranch = $s.branch }
       $comments = $null
       $stale = $null
+      $author = ''
+      if ($canClaim) {
+        $author = (Require-Gh 'GET' 'user').login
+        if (-not $author) { throw 'cannot verify the runner GitHub login; no agent started' }
+      }
       if (@($i.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count) {
         # A lock held only for this announce step does not prove the old agent has stopped.
         if ($canClaim -and $holdsRunLock) {
           $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
-          $stale = Find-DeadClaim $issue $s $comments
+          $stale = Find-DeadClaim $issue $s $comments $author
         }
         if (-not $stale) { throw "job refused: issue #$issue already carries running; another run owns the claim; no agent started" }
         # Validate the new assignment before changing the stale claim. Keep every other label intact.
@@ -1917,13 +2134,13 @@ try {
       }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
         started = [DateTime]::UtcNow.ToString('o'); ceiling = $args[5]; resume = $args[6]; comment = 0;
-        start_commit = $head; claimed = $false; marker = "<!-- voidsworn-runner-status branch=$($s.branch) -->" }
+        start_commit = $head; claimed = $false; author = $author; marker = "<!-- voidsworn-runner-status branch=$($s.branch) -->" }
       $s | Add-Member -NotePropertyName github -NotePropertyValue $g -Force
       Save-State $s
       if ($stale) {
         # Re-read under the lock after validation. A comment replaced by another run is not ours to clear.
         $comments = @(Gh-Pages "issues/$issue/comments?per_page=100")
-        $checked = Find-DeadClaim $issue $s $comments
+        $checked = Find-DeadClaim $issue $s $comments $author
         if (-not $checked -or $checked.run -cne $stale.run -or $checked.comment -ne $stale.comment) {
           throw 'job refused: stale claim changed during validation; no agent started'
         }
@@ -1938,7 +2155,7 @@ try {
       $g.claimed = $true
       # Reuse this branch's comment on retries instead of adding a new comment every run.
       try {
-        foreach ($comment in $comments) { if (([string]$comment.body).StartsWith($g.marker)) { $g.comment = $comment.id } }
+        foreach ($comment in $comments) { if (Test-RunnerComment $comment $author $s.branch) { $g.comment = $comment.id } }
         $payload = @{ body = (Status-Body $s 'running' '') }
         if ($g.comment) { $null = Require-Gh 'PATCH' "issues/comments/$($g.comment)" $payload }
         else { $reply = Require-Gh 'POST' "issues/$issue/comments" $payload; $g.comment = $reply.id }
@@ -1946,8 +2163,9 @@ try {
         if ($holdsRunLock) { Save-ClaimReceipt $issue @{ run = $s.run; branch = $s.branch; comment = $g.comment } }
         $claimedIssue = Require-Gh 'GET' "issues/$issue"
         $claimedComment = Require-Gh 'GET' "issues/comments/$($g.comment)"
+        $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
         if (-not @($claimedIssue.labels | Where-Object { $_.name -eq 'running' -or $_ -eq 'running' }).Count -or
-          -not ([string]$claimedComment.body).StartsWith($g.marker) -or -not ([string]$claimedComment.body).Contains("- Run: $($s.run)")) {
+          -not (Test-ClaimComment $claimedComment $receipt $author)) {
           throw 'claim did not land: running label and owned status comment must read back; no agent started'
         }
         Save-State $s
@@ -2041,7 +2259,7 @@ try {
     }
     Log "preflight passed: $kind $model"
   }
-  elseif ($mode -eq 'space') {
+  elseif ($mode -in @('space', 'capture-space')) {
     # Issue 722 (audit 706 finding 7): never start a run the disk cannot hold. Runs before the chain wait, so a
     # low disk also fails a chained child closed instead of burning a wait.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
@@ -2058,13 +2276,20 @@ try {
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
     $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
     if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-    if (-not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
+    if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
       Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
       try { & (Join-Path $PSScriptRoot 'janitor.ps1') --low-space }
       catch { Log "janitor could not start: $($_.Exception.Message)" }
       $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
     }
     $freeGB = [math]::Round($free / 1GB, 1)
+    if ($mode -eq 'capture-space') {
+      if ($free -lt ($floor * 1GB)) {
+        Write-Output "C: has $freeGB GB free; free space to reach the runner floor of $floor GB"
+        exit 14
+      }
+      exit 0
+    }
     if ($free -lt ($floor * 1GB)) {
       $why = "refusing to start: drive $root has $freeGB GB free, below the min_free_gb=$floor floor"
       Log $why
@@ -2308,9 +2533,12 @@ try {
           # Issue 1352: first hit wins; a candidate counts only if "<exe> -version" exits 0. Settings and the PC's usual
           # place first, then PATH, then imageio_ffmpeg's own answer from each candidate Python, then its binaries folder.
           $tries = @()
+          $tries += , @($env:FFMPEG, 'FFMPEG')
           $tries += , @($env:FFMPEG_EXE, 'FFMPEG_EXE')
           $tries += , @((Join-Path $vt 'ffmpeg\bin\ffmpeg.exe'), 'voidsworn_test\ffmpeg\bin')
           foreach ($cmd in @(Get-Command -Name 'ffmpeg' -All -CommandType Application -ErrorAction SilentlyContinue)) { $tries += , @($cmd.Source, 'PATH') }
+          . (Join-Path $PSScriptRoot 'capture_preflight.ps1') -Library
+          $tries += , @((Find-WinGetFfmpeg), 'WinGet')
           foreach ($pair in $tries) {
             if (-not $pair[0] -or -not (Test-Path -LiteralPath $pair[0] -PathType Leaf)) { continue }
             $full = (Get-Item -LiteralPath $pair[0]).FullName
@@ -2421,8 +2649,13 @@ try {
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
+    $checkpoint = ''; $draftPr = $null
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
-    if ($code -eq '0' -and -not $partial) {
+    if ($old.status -eq 'failed' -and $reason -eq $mergeFailure) {
+      # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
+      Put (Join-Path $out 'partial.txt') ''
+    }
+    elseif ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
       $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
       if ($push -eq 'real' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
@@ -2432,10 +2665,22 @@ try {
       }
       else { $status = 'unverified'; $reason = 'dry/test push or checks did not pass; chain stays stopped' }
     }
-    elseif ($partial) { $status = 'partial'; $reason = $partial }
+    elseif ($partial) {
+      $status = 'partial'; $reason = $partial
+      if ($code -eq '9' -and $partial -eq 'usage limit' -and $push -eq 'real') {
+        $commit = Read (Join-Path $out 'run_commit.txt')
+        $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
+        if ($old.branch -cmatch '\Acodex/issue-[1-9][0-9]*\z' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
+          $confirmedPush = $confirmed
+          $checkpoint = "$($old.branch)-partial"
+          try { $draftPr = Usage-Draft $checkpoint $confirmed; Log "unfinished checkpoint saved in draft PR #$draftPr" }
+          catch { Log "WARNING: checkpoint push confirmed, draft PR not verified: $($_.Exception.Message)" }
+        }
+      }
+    }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
     Log "runner status: $status ($reason)"
-    State $status $reason $confirmedPush
+    State $status $reason $confirmedPush $checkpoint $draftPr
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     End-Announcement $s
@@ -2460,6 +2705,10 @@ try {
   }
   else { throw "unknown runner step $mode" }
 } catch {
+  if ($mode -eq 'capture-space') {
+    Write-Output 'cannot check C: free space; check the drive and work217\runner_settings.txt'
+    exit 14
+  }
   if ($script:out) {
     Log $_.Exception.Message
     if (Test-Path (Join-Path $out 'status.json')) {
