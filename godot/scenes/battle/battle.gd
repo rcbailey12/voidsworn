@@ -79,6 +79,7 @@ const MOVE_CRUISE := 0.8      # a hull cruises a hex in this share of its hex ti
 # weight by up to 30 percent (about 123 to 95 degrees a second), easing to nothing at battleship size, so nothing from a
 # battleship up changes. Cinematic flown moves only.
 const ALT_BAND := preload("res://render/altitude_band.gd")   # issue 1582
+const REST_POSE := preload("res://render/rest_pose.gd")   # issue 2471: the drawn rest pose (RULEBOOK 7.10a)
 const MOVE_ESCORT_PACE := 1.14
 const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
@@ -3139,6 +3140,8 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
 	burns_live -= 1
+	if not charge and not sv.dead:
+		_nudge_neighbours(sv)   # issue 2471: idle neighbours share the room (their drawn hulls ease aside)
 	if _side(id) == "enemy" and movement != "segments":
 		move_s_round[int(V.get("round", 0))] = float(move_s_round.get(int(V.get("round", 0)), 0.0)) + game_t - t_move
 
@@ -3263,17 +3266,66 @@ func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
 		var other := views[id] as ShipView
 		if not is_instance_valid(other) or other == sv or other.dead or not other.visible or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
 			continue
-		boxes.append({"pos": other.visual_position() + Vector3.UP * other.elev, "yaw": other.cur_yaw,
+		# issue 2471: each hull where it is drawn at rest (its rest pose), not its rules root
+		boxes.append({"pos": other.rest_position() + Vector3.UP * other.elev, "yaw": other.rest_heading(),
 			"half": _flight_half(other, 0.0), "ram_target": id == ram_target})
 	return boxes
 
 
+# Issue 2471 (RULEBOOK 7.10a): the plane obstacles a hull's rest pose must clear: every other hull at its drawn rest pose
+# and every station hex (a station keeps a clear ring). Strike wings patrol above the ships and are left out.
+func _rest_obstacles(sv: ShipView) -> Array:
+	var boxes := _hull_obstacles(sv)
+	if is_instance_valid(board):
+		var terrain: Dictionary = V.get("terrain", {})
+		for key in terrain:
+			if str(terrain[key]) == "station":
+				var qr: PackedStringArray = str(key).split(",")
+				boxes.append(REST_POSE.station_box(board.hex_world(int(qr[0]), int(qr[1]))))
+	return boxes
+
+
+# Issue 2471: the rest pose for a hull standing at pos with the rules facing yaw (its drawn twist and slide).
+func _solve_rest(u: Dictionary, sv: ShipView, pos: Vector3, yaw: float) -> Dictionary:
+	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty() or bool(u.get("squadron", false)):
+		return {"yaw": 0.0, "shift": Vector3.ZERO}
+	return REST_POSE.solve(Vector3(pos.x, 0.0, pos.z), yaw, _flight_half(sv, 0.0), _rest_obstacles(sv))
+
+
+# Issue 2471: two hulls share the room. Each idle neighbour whose drawn hull sits too close to this one's rest pose solves
+# its own rest pose again (it eases there; its rules root and band stay). A turn on both sides clears far more than one.
+func _nudge_neighbours(sv: ShipView) -> void:
+	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty():
+		return
+	var half := _flight_half(sv, 0.0)
+	for id in views:
+		var other := views[id] as ShipView
+		if not is_instance_valid(other) or other == sv or other.dead or other.busy() or not other.visible \
+				or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
+			continue
+		var gap := ALT_BAND.flat_gap(sv.rest_position(), half, sv.rest_heading(), other.rest_position(),
+			_flight_half(other, 0.0), other.rest_heading())
+		if gap >= REST_POSE.MARGIN:
+			continue
+		var r := _solve_rest(VU.get(id, {}), other, other.position, other.cur_yaw)
+		if float(r.get("gap", INF)) >= REST_POSE.MARGIN:   # only a pose that clears everything; else keep its own
+			other.set_rest(float(r["yaw"]), r["shift"])
+
+
 func _set_rest_band(u: Dictionary, sv: ShipView) -> void:
 	var y := ALT_BAND.height(u)
+	var rest := _solve_rest(u, sv, sv.position, sv.cur_yaw)
+	sv.set_rest(float(rest["yaw"]), rest["shift"])
+	if float(rest.get("gap", INF)) < REST_POSE.MARGIN:
+		# not clear on its own: let the idle neighbours turn too, then take the room they leave
+		_nudge_neighbours(sv)
+		rest = _solve_rest(u, sv, sv.position, sv.cur_yaw)
+		sv.set_rest(float(rest["yaw"]), rest["shift"])
 	if not title_backdrop and sv.flight_half != Vector3.ZERO:
 		var half := _flight_half(sv, _bank_limit(u))
 		var obstacles := _flight_obstacles(sv, [], half) if is_instance_valid(board) else _hull_obstacles(sv)
-		y = ALT_BAND.resting_band(sv.position, sv.cur_yaw, half, sv.hull_lift, y, obstacles, str(u.get("cls", "")) in ALT_BAND.PLANE)
+		var at := sv.position + sv.rest_offset()
+		y = ALT_BAND.resting_band(at, sv.rest_heading(), half, sv.hull_lift, y, obstacles, str(u.get("cls", "")) in ALT_BAND.PLANE)
 	sv.set_band(y)
 
 
@@ -3351,14 +3403,18 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 	var unit_s := pace * MOVE_CRUISE * (_slide_pace(sk) if jets_only else 1.0) * (0.72 if charge else 1.0) / 1000.0
 	var obstacles := _flight_obstacles(sv, steps, half, ram_target)
 	var end_band := sv.band_y if charge else ALT_BAND.height(u)
+	var end := sv.position
+	for step in steps:
+		if step["kind"] == "move":
+			end = step["p"]
+	var end_yaw := ShipView.yaw_of(path[-1]["f"])
+	# issue 2471: the drawn rest pose at the end hex, solved before the band so the band sees where the hull is drawn
+	var rest := {"yaw": 0.0, "shift": Vector3.ZERO} if charge else _solve_rest(u, sv, end, end_yaw)
 	if not charge and not obstacles.is_empty():
-		var end := sv.position
-		for step in steps:
-			if step["kind"] == "move":
-				end = step["p"]
-		var yaw := ShipView.yaw_of(path[-1]["f"])
-		end_band = ALT_BAND.resting_band(end, yaw, half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
+		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * (rest["shift"] as Vector3)
+		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
 	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
+		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"],
 		"mass": sk, "cap": MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
 		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
 		"obstacles": obstacles, "charge": charge, "wing": wing}}
@@ -5470,7 +5526,9 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 		points[i] += Vector3.UP * sv.band_y
 	if _flight_previews.size() >= PREVIEW_CACHE_SIZE:
 		_flight_previews.erase(_flight_previews.keys()[0])
-	var preview := {"key": key, "points": points, "end_band": end_band}
+	var opts: Dictionary = data.get("opts", {})
+	var preview := {"key": key, "points": points, "end_band": end_band,
+		"rest_yaw": float(opts.get("rest_yaw", 0.0)), "rest_shift": opts.get("rest_shift", Vector3.ZERO)}
 	_flight_previews[signature] = preview
 	return preview
 
@@ -5577,7 +5635,9 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 	ghost.rotation.y = ShipView.yaw_of(st.f)
 	if is_instance_valid(ghost_hull):
 		var end_band := float(preview.get("end_band", sv.band_y))
-		ghost_hull.transform = Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
+		# issue 2471: the ghost stands in the drawn rest pose the hull will settle into at that hex
+		var rest := Transform3D(Basis(Vector3.UP, float(preview.get("rest_yaw", 0.0))), preview.get("rest_shift", Vector3.ZERO))
+		ghost_hull.transform = rest * Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
 
 
 func _ghost_clear() -> void:

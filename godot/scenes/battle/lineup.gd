@@ -57,7 +57,7 @@ func _ready() -> void:
 		var rowL := 0.0
 		for e in rows[fac]:
 			var cls: String = e[2]
-			var L: float = HT.CLS_LEN.get(cls, 3.0) * HT.SHIP_K
+			var L: float = HT.drawn(HT.CLS_LEN.get(cls, 3.0))
 			if fac == "obj":
 				L = 46.0
 			var sv = ShipView.new()

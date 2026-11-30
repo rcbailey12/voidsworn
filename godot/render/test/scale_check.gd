@@ -6,7 +6,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # target range. It is the drift guard for issues 368 (terrain), 369 (planet and rocks) and 373 (station).
 #
 # Live sources, by object:
-#   ships       render/hull_table.gd CLS_LEN, SHIP_K, SQUADRON_K; the glb manifest's length_world; ship_view's draw rule
+#   ships       render/hull_table.gd CLS_LEN and the size law (drawn, SIZE_CURVE, R491); the glb manifest's length_world
 #   station     render/board.gd STATION_* (the board), and ui/campaign/map3d.gd SHIPYARD_LEN (the map)
 #   terrain     world/world_living.gd GAS_*, DEBRIS_ROCK_*; world/world.gd BLOCKER_*; world/rocks/rocks.json ext
 #   planet      render/board.gd PLANET_R_DEFAULT, PLANET_EDGE_K and the planetEdge rule
@@ -88,12 +88,20 @@ func _run() -> void:
 
 	var drawn := {}
 	for c in CLASSES:
-		drawn[c] = float(HT.CLS_LEN[c]) * float(HT.SHIP_K)
+		drawn[c] = HT.drawn(float(HT.CLS_LEN[c]))
 		var lo := 0.4 * across_corner
 		var hi := 5.0 * across_corner
 		row("ship %s" % c, float(drawn[c]), lo, hi, "a class length in hexes; capitals overhang their hex")
+	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; battleships about 1.25 hexes; the
+	# largest flagships about 1.5 hexes (one hex is across_flat, the distance between neighbouring hex centres)
+	for c in ["Frigate", "Destroyer"]:
+		row("size law %s keeps its size" % c, float(drawn[c]) / (float(HT.CLS_LEN[c]) * float(HT.SHIP_K)), 0.95, 1.0, "small hulls draw as before")
+	row("size law Cruiser in hexes", float(drawn["Cruiser"]) / across_flat, 0.9, 1.01, "a cruiser fits its own hex")
+	row("size law Battleship in hexes", float(drawn["Battleship"]) / across_flat, 1.15, 1.35, "about 1.25 hexes")
+	for c in ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]:
+		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, 1.4, 1.6, "the largest flagships about 1.5 hexes")
 	for code in HT.HULL_LEN:
-		row("ship hull %s" % code, float(HT.HULL_LEN[code]) * float(HT.SHIP_K), 0.4 * across_corner,
+		row("ship hull %s" % code, HT.drawn(float(HT.HULL_LEN[code])), 0.4 * across_corner,
 			5.0 * across_corner, "approved hull length; its export must match below")
 
 	# Every hull must exist in the manifest at the length ShipView uses, including approved hull overrides.
@@ -133,7 +141,7 @@ func _run() -> void:
 		print("[scale] %-34s %d step(s) out of order  FAIL" % ["ship ladder", ladder_bad])
 
 	# fighters and bombers: each craft is a Squadron's length times SQUADRON_K
-	var craft := float(HT.CLS_LEN["Squadron"]) * float(HT.SHIP_K) * float(HT.SQUADRON_K)
+	var craft := HT.craft_length()
 	row("fighter / bomber", craft, 2.0, 6.0, "tiny beside a frigate (%.2f)" % (0.5 * float(drawn["Frigate"])))
 	row("fighter / bomber vs frigate", craft / float(drawn["Frigate"]), 0.0, 0.5, "a wing craft is under half a frigate's length")
 
