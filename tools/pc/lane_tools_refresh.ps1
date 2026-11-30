@@ -351,8 +351,9 @@ try {
   if ($tree -notmatch '^[0-9a-f]{40}$') { throw 'invalid origin/main tools tree' }
   # Nov 30 2026 (exit 14 on every Codex run): git archive of the tools subtree never sees the root .gitattributes, so
   # .bat and .cmd files came out LF. cmd mis-jumps labels in LF batch files (codex_issue.bat fell into :probefail
-  # after the agent). Snapshots are now CRLF-normalised and keyed '-crlf' so an old LF snapshot is never reused.
-  $snapshot = Join-Path $sourceRoot "$tree-crlf"
+  # after the agent). Snapshots are now CRLF-normalised and keyed '-crlf2' so an old snapshot is never reused
+  # (a first '-crlf' revision rewrote every file on 5.1).
+  $snapshot = Join-Path $sourceRoot "$tree-crlf2"
   if (-not (Test-Path -LiteralPath $snapshot)) {
     # Git archive fetches missing blobs for this tree in one batch from the promisor remote.
     $export = Join-Path $sourceRoot "export-$([guid]::NewGuid().ToString('N'))"
@@ -360,7 +361,8 @@ try {
     $null = Invoke-SourceGit 'archive main tools' ($gitRepo + @('archive', '--format=zip', "--output=$archive", $tree))
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $export)
-    foreach ($bat in @(Get-ChildItem -LiteralPath $export -Recurse -File -Include '*.bat','*.cmd')) {
+    # Windows PowerShell 5.1 ignores -Include with -LiteralPath (Artoo, PR 2423): filter by extension, or binaries change.
+    foreach ($bat in @(Get-ChildItem -LiteralPath $export -Recurse -File | Where-Object { $_.Extension -in @('.bat', '.cmd') })) {
       $bytes = [IO.File]::ReadAllBytes($bat.FullName)
       $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
       $crlf = ($text -replace "`r`n", "`n") -replace "`n", "`r`n"
