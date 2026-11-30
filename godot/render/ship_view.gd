@@ -4,7 +4,7 @@ extends Node3D
 
 # the ring under the ship that is up: the Hollow Sun's ember, the battle screen's one accent (#ff8a3a, glass_shell.gd
 # MAP_EMBER; issue 271 step 2, lime retired by R191)
-const EMBER := Color(1.0, 0.541, 0.227)
+const EMBER: Color = LINE_STYLE.ROLE["select"]   # issue 2464: the "select" line style role
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: the one source for faction colours
 const ATTACH := preload("res://fx/fx_hull.gd")
@@ -616,8 +616,6 @@ var _drop_hover := false
 const DROP_MIN := 0.9         # a hull closer to the plane than this draws no line (capitals on the plane)
 const DROP_A := [0.43, 1.0]   # the line's strength at rest and when hovered or selected, times its line style role's
 const DROP_QW := 3.0          # the quad the line is drawn on (world units); the line inside it takes the shared width
-const DROP_MAX_PX := 3.0      # issue 2464: the line is never wider than this on screen (before the hover widening)
-const DROP_DOT_PX := 7.0      # and the anchor dot's radius never more than this, so zoomed in it stays a dot, not a disc
 
 
 # issue 1582: Sunward radiators pulse while the drive burns; other factions hold steady (1.0)
@@ -650,15 +648,8 @@ func _make_drop() -> void:
 	# the line takes the one line style (render/line_style.gd, R362): its role colour, core width and pixel floor
 	var lm := LINE_STYLE.quad_material()
 	lm.set_shader_parameter("qw", DROP_QW)
-	lm.set_shader_parameter("max_px", DROP_MAX_PX)
+	lm.set_shader_parameter("max_px", LINE_STYLE.DROP_MAX_PX)   # issue 2464: the pixel ceiling holds after hover too
 	lm.set_shader_parameter("col", _drop_col(DROP_A[0]))
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	m.albedo_color = _drop_col(DROP_A[0])
 	drop = MeshInstance3D.new()
 	drop.name = "fx_drop"   # fx_* keeps G4's mesh walk off it
 	var q := QuadMesh.new()
@@ -669,14 +660,9 @@ func _make_drop() -> void:
 	add_child(drop)
 	drop_dot = MeshInstance3D.new()
 	drop_dot.name = "fx_drop_dot"
-	var c := CylinderMesh.new()
-	c.top_radius = 0.55
-	c.bottom_radius = 0.55
-	c.height = 0.04
-	c.radial_segments = 16
-	c.rings = 1
-	drop_dot.mesh = c
-	drop_dot.material_override = m
+	# issue 2464 (RC9): the dot is the line style's anchor dot (DOT_R, held to DOT_MAX_PX on screen, hover included)
+	drop_dot.mesh = LINE_STYLE.dot_mesh()
+	drop_dot.material_override = LINE_STYLE.dot_material(_drop_col(DROP_A[0]))
 	drop_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(drop_dot)
 
@@ -714,7 +700,9 @@ func _draw_drop() -> void:
 	var lm := drop.material_override as ShaderMaterial
 	lm.set_shader_parameter("col", col)
 	lm.set_shader_parameter("wide", 1.0 + drop_hot * 0.6)
-	(drop_dot.material_override as StandardMaterial3D).albedo_color = col
+	var dm := drop_dot.material_override as ShaderMaterial
+	dm.set_shader_parameter("col", col)
+	dm.set_shader_parameter("grow", 1.0 + drop_hot * 0.5)
 	# the root yaws with the ship; undo it so the quad's face can turn to the camera about the vertical
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	var yaw := 0.0
@@ -733,20 +721,12 @@ func _draw_drop() -> void:
 			side = along.cross(Vector3.RIGHT).normalized()
 		var face := side.cross(along).normalized()
 		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
-	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5) * _dot_scale(cam, Vector3(0, plane, 0))), Vector3(0, plane, 0))
+	drop_dot.transform = Transform3D(Basis.IDENTITY, Vector3(0, plane, 0))
 
 
-# issue 2464: the anchor dot keeps its 0.55 world radius at the battle camera, but up close it shrinks to DROP_DOT_PX
-# screen pixels, so a zoomed-in view never shows a big violet disc under a raised hull
-func _dot_scale(cam: Camera3D, local_at: Vector3) -> float:
-	if cam == null or not is_inside_tree():
-		return 1.0
-	var vh := float(get_viewport().get_visible_rect().size.y)
-	if vh <= 0.0:
-		return 1.0
-	var d := cam.global_position.distance_to(to_global(local_at))
-	var wpp := 2.0 * d * tan(deg_to_rad(cam.fov) * 0.5) / vh if cam.projection == Camera3D.PROJECTION_PERSPECTIVE else cam.size / vh
-	return clampf(DROP_DOT_PX * wpp / 0.55, 0.05, 1.0)
+# the anchor dot's colour and strength now (for the checks)
+func drop_dot_color() -> Color:
+	return LINE_STYLE.mark_col(drop_dot.material_override) if drop_dot != null else Color(0, 0, 0, 0)
 
 
 func _rel(n: Node3D) -> Transform3D:

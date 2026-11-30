@@ -114,7 +114,7 @@ func _check_words(b: TestBattle, ship: Dictionary, foe: Dictionary) -> bool:
 	var terrain: Dictionary = b.api.R.B["terrain"]
 	b.api.R.B["terrain"] = {"3,6": "rock", "4,6": "rock"}
 	var blocked: bool = b._blocker_text(b.VU[foe.id]) == "Blocked by 2 marked asteroids." \
-		and b.api.entry_reason(ship.id, 3, 6) == "Blocked by the asteroids on this hex."
+		and b.api.entry_reason(ship.id, 3, 6) == "Blocked by the asteroid on this hex."
 	b.api.R.B["terrain"] = terrain
 	if not blocked: printerr("FAIL: Council 29: blockers are named and counted without hex numbers")
 	b.V = b.api.view()

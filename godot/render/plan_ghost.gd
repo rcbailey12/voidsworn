@@ -5,7 +5,8 @@
 #
 # This ghost is two passes on the same meshes, both cheap enough for every class:
 # 1. a depth-only pass (draws nothing, writes depth), so only the hull's nearest surface shows and its inner parts never
-#    stack up into a milky fill;
+#    stack up into a milky fill; both passes draw after every other see-through thing, so the depth they write cuts
+#    nothing else out;
 # 2. the look: a faction-neutral pale blue whose strength follows the surface (faint where it faces the camera, bright at
 #    the silhouette and along panel edges that turn away, plus a fixed key light for form), so the hull's real outline,
 #    guns and fins read from camera 170 and its facing shows in its own shape.
@@ -48,9 +49,14 @@ const SKEEP := preload("res://render/shader_keep.gd")   # issue 1780: one compil
 static func material() -> ShaderMaterial:
 	var depth := ShaderMaterial.new()
 	depth.shader = SKEEP.of(DEPTH_SHADER)
-	depth.render_priority = -1   # every depth pass of the ghost lands before its looks, whatever their distance sort
+	# Artoo on PR 2473: the depth pass writes scene depth, so it must come after every other see-through draw, or a shield,
+	# marker or hex fill behind the ghost would be cut out of its silhouette. The two passes draw last of all transparent
+	# things (126 then 127, the top of the range): what is already drawn stays whole, and only the ghost's own look tests
+	# against the depth it wrote. Opaque hulls still hide it as before.
+	depth.render_priority = 126
 	var look := ShaderMaterial.new()
 	look.shader = SKEEP.of(LOOK_SHADER)
+	look.render_priority = 127
 	var c := LINE_STYLE.col("ghost")
 	look.set_shader_parameter("tint", Vector3(c.r, c.g, c.b))
 	look.set_shader_parameter("rim", c.a)

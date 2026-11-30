@@ -6,6 +6,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const PG := preload("res://render/plan_ghost.gd")
 const LS := preload("res://render/line_style.gd")
 const SV := preload("res://render/ship_view.gd")
+const TW := preload("res://rules/terrain_words.gd")
 var fails := 0
 var checks := 0
 
@@ -68,6 +69,9 @@ func _ghost() -> void:
 			check(code.find("VERTEX") < 0, "no ghost pass moves vertices")
 		p = p.next_pass
 	check(mat.next_pass != null and mat.render_priority < (mat.next_pass as ShaderMaterial).render_priority, "the depth pass draws before the look")
+	# Artoo on PR 2473: the depth the ghost writes must not cut holes in see-through things behind it, so both passes
+	# draw after every default-priority transparent draw
+	check(mat.render_priority > 0 and (mat.next_pass as ShaderMaterial).render_priority <= 127, "the ghost draws after the other see-through things (%d)" % mat.render_priority)
 	var bsrc := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
 	check(bsrc.find("PLAN_GHOST.copy_hull(") >= 0 and bsrc.find("grow_amount") < 0, "the battle draws its ghost through plan_ghost.gd, with no grow shell")
 	g.free()
@@ -87,8 +91,15 @@ func _words() -> void:
 		check(words.find("burning") < 0, str(k) + " never says burning")
 	var bsrc := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
 	check(bsrc.find('"Blocks movement and line of fire."]') < 0, "the terrain key takes the blockers' words from the table")
+	check(bsrc.find('"hulk": "wreck"') < 0 and bsrc.find("blocking movement and line of fire") < 0, "the firing tooltip and the wreck log carry no copy of the words")
 	var asrc := FileAccess.get_file_as_string("res://rules/battle_api.gd")
-	check(asrc.find('"hulk": "wreck"') < 0 and asrc.find("TERRAIN_INFO") >= 0, "the blocked line names the blocker from the table")
+	check(asrc.find('"hulk": "wreck"') < 0 and asrc.find("TERRAIN_WORDS.noun(") >= 0, "the blocked line names the blocker through the lookup")
+	# singular and plural from the one table; a solid hole's "asteroid" resolves to the rock entry
+	var tb: Dictionary = doc["tables"]
+	check(TW.noun(tb, "rock", 1) == "asteroid" and TW.noun(tb, "rock", 2) == "asteroids", "one rock hex is an asteroid, two are asteroids")
+	check(TW.noun(tb, "asteroid", 1) == "asteroid" and TW.noun(tb, "hulk", 3) == "wrecks", "a solid hole and a wreck take the table's nouns")
+	check(TW.noun(tb, "comet", 1) == "comet" and TW.noun(tb, "comet", 2) == "comets", "a kind the table lacks keeps its own word")
+	check(TW.does(tb, "hulk") == str(info["hulk"]["fx"]), "the log reads what a wreck does from the table")
 
 
 func _marks() -> void:
@@ -96,7 +107,7 @@ func _marks() -> void:
 	for m in [LS.mark_ring(8.0), LS.mark_broken_hex(8.0)]:
 		check(m is ArrayMesh and (m as ArrayMesh).get_surface_count() == 1, "the marker builders make one band mesh")
 	var mat := LS.mark_material(LS.col("ghost_ring"))
-	check(mat.shader.code.find("LS_CORE_PX") >= 0 and mat.shader.code.find("MARK_MAX_PX") >= 0, "a marker keeps the pixel floor and ceiling")
+	check(mat.shader.code.find("LS_CORE_PX") >= 0 and mat.shader.code.find("LS_CORE_MAX_PX") >= 0, "a marker keeps the pixel floor and the shared ceiling")
 	check(LS.mark_col(mat).is_equal_approx(LS.col("ghost_ring")), "a marker shows its role colour")
 	var ssrc := FileAccess.get_file_as_string("res://render/ship_view.gd")
 	check(ssrc.find("TorusMesh") < 0 and ssrc.find('LINE_STYLE.col("footprint_ally"') >= 0, "the ship's rings use the marker law and roles, not their own torus and colours")
@@ -105,31 +116,29 @@ func _marks() -> void:
 	check(bsrc.find("sv._footprint_radius()") >= 0, "the ghost ring takes the ship's own footprint size")
 	var gsrc := FileAccess.get_file_as_string("res://render/plan_ghost.gd")
 	check(gsrc.find('LINE_STYLE.col("ghost")') >= 0, "the ghost hull's colour is the ghost role")
+	# Codex sol review: selection and aim rings are roles; the hex rings (targets, move hexes, grid) take the ceiling
+	check(SV.EMBER == LS.col("select") and BATTLE_AIM() == LS.col("aim"), "the selection and aim ring colours are line style roles")
+	check(bsrc.find('LS.col("select_enemy")') >= 0 and bsrc.find("Color(0.79, 0.64, 1.0)") < 0, "an enemy's activation ring is a role")
+	var brd := FileAccess.get_file_as_string("res://render/board.gd")
+	check(brd.find("ls_core_w_capped(px)") >= 0, "the hex rings (targets included) keep the shared pixel ceiling")
 
 
+func BATTLE_AIM() -> Color:
+	return load("res://scenes/battle/battle.gd").AIM_RING
+
+
+# the caps hold after hover: the shaders apply the hover widening or growth first, then the pixel ceiling
 func _drop() -> void:
 	check(LS.QUAD_SHADER.find("max_px") >= 0, "the line quad has a screen-width ceiling")
-	check(SV.DROP_MAX_PX > 0.0 and SV.DROP_MAX_PX <= 4.0, "the drop-line is capped at a few pixels")
-	var cam := Camera3D.new()
-	cam.fov = 45.0
-	root.add_child(cam)
-	cam.make_current()
-	var sv = SV.new()
-	sv.process_mode = Node.PROCESS_MODE_DISABLED
-	root.add_child(sv)
-	root.size = Vector2i(1920, 1080)
-	var vh := float(root.get_visible_rect().size.y)
-	# far: the battle camera; near: zoomed in beside a raised hull
-	cam.position = Vector3(0, 90, 140)
-	var far: float = sv._dot_scale(cam, Vector3.ZERO)
-	cam.position = Vector3(0, 4, 8)
-	var near: float = sv._dot_scale(cam, Vector3.ZERO)
-	var wpp := 2.0 * Vector3(0, 4, 8).length() * tan(deg_to_rad(45.0) * 0.5) / vh
-	check(vh > 0.0, "the check has a viewport (%d px tall)" % int(vh))
-	check(is_equal_approx(far, 1.0), "the anchor dot keeps its size at the battle camera (%.2f)" % far)
-	check(near < 1.0 and absf(near * 0.55 / wpp - SV.DROP_DOT_PX) < 0.5, "up close the dot shrinks to its pixel size (%.2f, %.1f px)" % [near, near * 0.55 / wpp])
-	sv.free()
-	cam.free()
+	check(LS.DROP_MAX_PX > 0.0 and LS.DROP_MAX_PX <= 4.0 and LS.DOT_MAX_PX <= 8.0, "the drop-line and its dot are capped at a few pixels")
+	var q := LS.QUAD_SHADER
+	check(q.find("float w = w0 * wide;") >= 0 and q.find("float w = w0 * wide;") < q.find("w = min(w, max(max_px"), "the drop-line's ceiling applies after the hover widening")
+	var d := LS.DOT_SHADER
+	check(d.find("min(DOT_R * grow, DOT_MAX_PX * fw)") >= 0, "the dot's ceiling applies after the hover growth")
+	var ssrc := FileAccess.get_file_as_string("res://render/ship_view.gd")
+	var mk := ssrc.substr(ssrc.find("func _make_drop"), ssrc.find("func _drop_col") - ssrc.find("func _make_drop"))
+	check(mk.find("LINE_STYLE.dot_material(") >= 0 and mk.find("StandardMaterial3D") < 0, "the dot is the line style's, with no material of its own")
+	check(ssrc.find('set_shader_parameter("grow"') >= 0 and ssrc.find("drop_hot * 0.5) *") < 0, "hover grows the dot inside the shader, not by scaling the node past its cap")
 
 
 func _run() -> void:

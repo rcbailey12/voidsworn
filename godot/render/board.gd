@@ -173,10 +173,10 @@ void vertex() {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
 		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
-		float w = ls_core_w(px);
+		float w = ls_core_w_capped(px);   // issue 2464: and never wider than the shared pixel ceiling up close
 		vec2 dir = normalize(VERTEX.xz);
 		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
-		thin = ls_dim(w);
+		thin = ls_dim(max(w, LS_CORE_W));
 	}
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (well.w > 0.0 && style < 0.5) {

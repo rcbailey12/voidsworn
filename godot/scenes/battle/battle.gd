@@ -151,7 +151,7 @@ var floats: Array = []
 var ended := false
 var fired_in_act := {}     # unit id -> weapons fired this activation (volley pace)
 var aim := {}              # issue 1211: the enemy volley playing now, {"a": attacker id, "t": target id}; its target is ringed and named
-const AIM_RING := Color("#ff4433")
+const AIM_RING: Color = Board.LS.ROLE["aim"]   # issue 2464: the "aim" line style role (#ff4433)
 const FLOAT_LANE_SHIELD := -26.0   # a ship's shield number sits one line above its hull number (issue 1211)   # the target ring under an enemy volley (glass_shell ALERT: danger)
 var tips := {}
 var tips_off := false
@@ -2681,7 +2681,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if views.has(e["unit"]):
 					for sv in views.values():
 						sv.set_selected(false)
-					views[e["unit"]].set_selected(true, Color(0.79, 0.64, 1.0))
+					views[e["unit"]].set_selected(true, Board.LS.col("select_enemy"))
 					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
 		"move":
@@ -2885,7 +2885,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			wrecked[e["unit"]] = Vector2i(int(e["q"]), int(e["r"]))
 			if gfx != null and gfx.has_method("anchor_wreck"):
 				gfx.anchor_wreck(str(e["unit"]), board.hex_world(int(e["q"]), int(e["r"])), board.HS * WRECK_LEASH_K)
-			_log("The wreck of %s breaks into tumbling wreckage, blocking movement and line of fire." % _name(e["unit"]), "x")
+			_log(("The wreck of %s breaks into tumbling wreckage. %s" % [_name(e["unit"]), TERRAIN_WORDS.does(TBL, "hulk")]).strip_edges(), "x")   # issue 2464: the table's words
 		"death":
 			_comms_kill(e, batch_view)
 			await _play_death(e, batch_view)
@@ -5515,6 +5515,7 @@ func _path_mesh(samples: PackedVector3Array) -> ArrayMesh:
 # Issue 1589 (Ryan's pick 3b): a bright edge, so the plan reads as the ship's stand-in from the battle camera. Issue 2464:
 # the edge is drawn by the surface (render/plan_ghost.gd), not a grown shell, so the ghost keeps the hull's own shape.
 const PLAN_GHOST := preload("res://render/plan_ghost.gd")
+const TERRAIN_WORDS := preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): the one terrain words lookup
 
 
 func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
@@ -7147,18 +7148,20 @@ func _shot_blockers(t: Dictionary) -> Array:
 
 func _blocker_text(t: Dictionary) -> String:
 	# Council 29 (issue 1401): the board shows no hex numbers, so name the outlined blockers by kind and count, not "at 9,10"
+	# issue 2464 (RC10): counted by kind, named through the one terrain words lookup (singular and plural from the table)
 	var counts := {}
 	var order: Array = []
 	for h in _shot_blockers(t):
-		var label: String = {"rock": "asteroid", "hulk": "wreck", "deadstar": api.R.dead_star_name(api.R.RUN, true)}.get(h.kind, h.kind)
-		if not counts.has(label):
-			counts[label] = 0
-			order.append(label)
-		counts[label] = int(counts[label]) + 1
+		var kind := str(h.kind)
+		if not counts.has(kind):
+			counts[kind] = 0
+			order.append(kind)
+		counts[kind] = int(counts[kind]) + 1
 	var names := PackedStringArray()
-	for label in order:
-		var n := int(counts[label])
-		names.append(("the marked %s" % label) if n == 1 else ("%d marked %ss" % [n, label]))
+	for kind in order:
+		var n := int(counts[kind])
+		var word: String = api.R.dead_star_name(api.R.RUN, true) if kind == "deadstar" else TERRAIN_WORDS.noun(TBL, kind, n)
+		names.append(("the marked %s" % word) if n == 1 else ("%d marked %s" % [n, word]))
 	return "Blocked by %s." % " and ".join(names) if not names.is_empty() else "Line of sight is blocked."
 
 

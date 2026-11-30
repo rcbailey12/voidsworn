@@ -179,7 +179,7 @@ func _overlay_checks() -> void:
 	ship.set_marker(true)
 	ship.set_selected(true)
 	ship.set_band(3.0)
-	var drop_alpha := (ship.drop_dot.material_override as StandardMaterial3D).albedo_color.a
+	var drop_alpha := ship.drop_dot_color().a
 	var ring_mat := ship.ring.material_override as ShaderMaterial
 	_check(_mark_alpha_blend(ring_mat) and ship.drop.visible, "the board starts with alpha rings and a visible drop-line")
 	var blockers := Node3D.new()
@@ -192,7 +192,7 @@ func _overlay_checks() -> void:
 	_check(is_equal_approx(battle.hud.plates_root.modulate.a, 0.5), "ship names fade during the cut")
 	var drop_col: Color = ship.drop.material_override.get_shader_parameter("col")
 	_check(ship.drop.visible and ship.drop_dot.visible and is_equal_approx(drop_col.a, drop_alpha * 0.5)
-		and is_equal_approx(ship.drop_dot.material_override.albedo_color.a, drop_alpha * 0.5), "drop-line and dot fade together")
+		and is_equal_approx(ship.drop_dot_color().a, drop_alpha * 0.5), "drop-line and dot fade together")
 	battle._step_cut_overlays(0.10)
 	battle.hud.show_tip("blocked", Vector2.ZERO)
 	_check(battle.board.cut_overlay_alpha == 0.0 and not battle.hud.tip.visible, "grid and hover text stay out during the cut")
@@ -205,7 +205,7 @@ func _overlay_checks() -> void:
 	_check(battle.board.cut_overlay_alpha == 1.0 and battle.hud.plates_root.modulate.a == 1.0 and not ship.ring.visible
 		and is_equal_approx(ship.marker_color().a, 0.85), "board state restores without reviving dead rings")
 	_check(ship.drop.visible and ship.drop_dot.visible and blockers.visible
-		and is_equal_approx(ship.drop_dot.material_override.albedo_color.a, drop_alpha), "the board brings back the live drop and blocker overlays")
+		and is_equal_approx(ship.drop_dot_color().a, drop_alpha), "the board brings back the live drop and blocker overlays")
 	_check(ship.ring.material_override == ring_mat and _mark_alpha_blend(ring_mat), "the ring stays on the same pipeline after the cut")
 	battle.queue_free()
 	await process_frame
@@ -313,4 +313,3 @@ func _check_impact_fallbacks(battle) -> void:
 	attacker.global_position = original
 	battle.views.erase("blocker")
 	blocker.free()
-
