@@ -11,6 +11,8 @@
 #   machine_split  the machine's triangles relabelled to another segment          must FAIL (machine is split)
 #   joint_dropped  a whole joint removed: both faces and its pair (Artoo)         must FAIL (joint re-derived from the seams)
 #   legal_disallowed a joint set that leaves a sliver piece listed as legal         must FAIL (legal sets re-derived)
+#   limits_lowered the same set listed, with the payload's min_piece, max_pieces    must FAIL (the check uses its own fixed
+#                  and segment extents changed to allow it                          limits and the labelled triangles' extents)
 #   room_under_hole a room inside the hull's box under a hole cut in the deck      must FAIL (a ray from it reaches open space)
 #   switch_no_v2   the switch on, no v2 in the export                             must FAIL (switch and payload disagree)
 #   v2_no_switch   v2 in the export, the switch off                               must FAIL (switch and payload disagree)
@@ -165,6 +167,9 @@ def main():
                 g['nodes'][0]['children'].remove(i); g['nodes'][i] = dict(name='x_removed')
             v2['joints'][0]['pairs'] = []
         def bad_legal(g, blob): root_con(g)['v2']['legal'].append([2])      # opens the bow sliver
+        def lowered_limits(g, blob):      # Artoo on 8b1155bb: the payload lowers its own limits and stretches its extents too
+            v2 = root_con(g)['v2']; v2['legal'].append([2]); v2['min_piece'] = 0.01; v2['max_pieces'] = 9
+            for sg in v2['segments']: sg['x'] = [-1.0, 1.0]
         def room_open(g, blob):       # Artoo on PR 2407: a room inside the hull's box, under a hole cut in the deck above it
             r = root_con(g)['v2']['rooms'][0]; a, b = np.array(r['lo']), np.array(r['hi'])
             pr = g['meshes'][g['nodes'][0]['mesh']]['primitives'][0]
@@ -189,6 +194,7 @@ def main():
         case('machine_split', sj_on, split_machine, 'is split')
         case('joint_dropped', sj_on, drop_joint, 'joint 0 (v1 seam 0) should part segments')
         case('legal_disallowed', sj_on, bad_legal, 'the legal list allows [[2]]')
+        case('limits_lowered', sj_on, lowered_limits, 'the legal list allows [[2]]')
         case('room_under_hole', sj_on, room_open, 'reach open space')
         case('switch_no_v2', sj_on, no_v2, 'has no voidsworn_destruct.v2')
         case('v2_no_switch', sj_off, lambda g, b: None, 'does not switch it on')
