@@ -115,6 +115,18 @@ if ([IO.File]::ReadAllText((Join-Path $project 'gen\sentinel.txt')) -ne 'keep th
   throw 'repair changed unrelated checkout content'
 }
 Check 'ready bench starts with no shared copy needed' '' { & $ps5 -NoProfile -File $preflight @checks -Shared $empty }
+# Artoo on 2394: an existing local hull with no row must match the shared bytes before it borrows the shared row.
+$stale = Join-Path $fixture 'stale project'
+foreach ($f in 'render\hull_table.gd', 'bench\look_moments.json') { Put (Join-Path $stale $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }
+Put (Join-Path $stale 'gen\manifest.json') '{}'
+Put (Join-Path $stale 'gen\target.tscn') ($scene -replace 'SphereMesh', 'BoxMesh')
+Check 'older local hull is named and never claimed' '^Capture stopped: local hulls differ from the shared build target.*nothing was overwritten' {
+  & $ps5 -NoProfile -File $preflight -Gpu -Project $stale -Probe $probe -Tmo $tmo -Shared $shared
+}
+if (-not [IO.File]::ReadAllText((Join-Path $stale 'gen\target.tscn')).Contains('BoxMesh') -or
+    [IO.File]::ReadAllText((Join-Path $stale 'gen\manifest.json')) -ne '{}') {
+  throw 'a differing local hull was overwritten or given the shared row'
+}
 Check 'unreadable player pack says to export it again' '^Capture stopped: cannot read the installed game pack.*re-export' {
   & $ps5 -NoProfile -File $preflight -Gpu -Pack (Join-Path $install 'Voidsworn.pck') -Probe $probe -Tmo $tmo
 }

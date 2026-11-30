@@ -77,7 +77,10 @@ func _initialize() -> void:
 			_finish("missing or unreadable bench moments; restore " + rows)
 			return
 		codes = needed(table, cfg, input[4], input[5].split(",", false) if input.size() > 5 else PackedStringArray())
-		_repair(man, manifest_path, prefix, input[2], codes)
+		var clash := _repair(man, manifest_path, prefix, input[2], codes)
+		if not clash.is_empty():
+			_finish("local hulls differ from the shared build " + ", ".join(clash) + "; restore or rebuild them, nothing was overwritten")
+			return
 		man = read_manifest(manifest_path)
 	var missing := PackedStringArray()
 	for code in codes:
@@ -90,9 +93,12 @@ func _initialize() -> void:
 		_finish("")
 
 
-func _repair(man: Dictionary, manifest_path: String, target: String, source: String, codes: Array) -> void:
+# Returns the codes whose local file exists but differs from the shared build. Those are never
+# overwritten or given the shared row, so an older hull cannot pass under the shared metadata.
+func _repair(man: Dictionary, manifest_path: String, target: String, source: String, codes: Array) -> PackedStringArray:
 	var shared := read_manifest(source.path_join(MANIFEST.trim_prefix("res://")))
 	var changed := false
+	var clash := PackedStringArray()
 	for code in codes:
 		if not built_section(man, code, target).is_empty():
 			continue
@@ -105,6 +111,9 @@ func _repair(man: Dictionary, manifest_path: String, target: String, source: Str
 		var local := FileAccess.open(dest, FileAccess.READ)
 		var exists := local != null and local.get_length() > 0
 		local = null
+		if exists and FileAccess.get_sha256(dest) != FileAccess.get_sha256(source.path_join(rel)):
+			clash.append("%s (%s)" % [code, rel])
+			continue
 		if not exists:
 			if DirAccess.make_dir_recursive_absolute(dest.get_base_dir()) != OK:
 				continue
@@ -114,7 +123,7 @@ func _repair(man: Dictionary, manifest_path: String, target: String, source: Str
 			man[section] = {}
 		man[section][code] = row
 		changed = true
-	if changed:
+	if changed and clash.is_empty():
 		# Keep the rest of the shared manifest when seeding a fresh cache (rocks,
 		# damage, etc.). In a partial cache, keep its existing entries as well.
 		for key in shared:
@@ -125,6 +134,7 @@ func _repair(man: Dictionary, manifest_path: String, target: String, source: Str
 		var file := FileAccess.open(manifest_path, FileAccess.WRITE)
 		if file != null:
 			file.store_string(JSON.stringify(man, "\t"))
+	return clash
 
 
 func _finish(problem: String) -> void:
