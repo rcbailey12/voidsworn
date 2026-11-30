@@ -1,0 +1,372 @@
+# Issue 2463 D1 (playtest Nov 30): "turn doesnt end when you have an open weapon to fire but you can't turn or do anything
+# with it". Shot b2_12: no move left, two guns fired, one gun Ready with no enemy in its arc, Focus fire still offered.
+#   godot --headless --path godot --script res://scenes/battle/test/nothing_left_2463_test.gd
+# The acting ship has fired (so no brace, no move, no turn: 7.9) and every enemy is out of reach:
+#   1. Focus fire or Blood frenzy ready: nothing left, and the ship ends on its own after the toast;
+#   2. a gun that can still hit someone keeps it open, Focus fire or not;
+#   3. every ability in the game, with a useful and a useless case where it has one, against the shared rules answer
+#      (rules.gd abilityUseful and canStillAct): the auto end and the End ship step agree with it;
+#   4. Brace keeps an unfired ship open; botAbility reads the same answer;
+#   5. an admiral tree move bonus keeps a spent ship open; 6. a ship boxed in by rock with movement left has no move;
+#   6 also: Overburn in that box is no use; a legal pivot that brings a ready gun to bear keeps a ship open; the bot taking
+#      over mid-battle turns the person's handoff off;
+#   7. through the public fire(): a person's last shot leaves Shield surge on offer; spent, the toast then the end.
+extends SceneTree
+@warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
+
+const Battle := preload("res://scenes/battle/battle.gd")
+const API := preload("res://rules/battle_api.gd")
+const Sfx := preload("res://audio/sfx.gd")
+
+class TestHud extends "res://ui/battle/hud.gd":
+	var toasts := []
+	func _ready() -> void:
+		pass
+	func toast(text: String) -> void:
+		toasts.append(text)
+
+class TestBattle extends Battle:
+	var ended_how := ""
+	var act_id := ""
+	func _ready() -> void:
+		pass
+	func _process(_dt: float) -> void:
+		pass
+	func _refresh_ui() -> void:
+		pass
+	func _can_act() -> bool:
+		return true
+	func _active_id() -> String:
+		return act_id
+	func _end_ship(how: String) -> void:
+		ended_how = how
+
+var fails := 0
+var api
+var b
+var ship: Dictionary
+
+
+func check(ok: bool, message: String) -> void:
+	print(("PASS  " if ok else "FAIL  ") + message)
+	if not ok: fails += 1
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+# s1 with the first player ship acting, out of moves, one gun fired, every enemy far off its bow
+func _setup(ab: String) -> void:
+	api.new_battle_scenario("s1")
+	ship = api.R.alive("player")[0]
+	ship["ab"] = ab
+	ship["abCd"] = 0
+	ship["mp"] = 0
+	ship["turnsLeft"] = 0
+	ship["postFire"] = true
+	var fired := false
+	for w in ship["weapons"]:
+		if w["k"] != "flak" and not fired:
+			w["fired"] = true
+			fired = true
+	var q := 30
+	for e in api.R.alive("enemy"):
+		e["q"] = q; e["r"] = -20
+		q += 2
+	api.R.B["activeUnit"] = ship
+	api.version += 1
+	b.V = api.view()
+	b._index_view()
+	b.act_id = str(ship["id"])
+	b.sel = b.act_id
+
+
+func R0():
+	return api.R
+
+
+func _any_gun_can() -> bool:
+	for w in b._ui(b.act_id).get("weapons", []):
+		for t in w.get("targets", []):
+			if t.get("can", false): return true
+	return false
+
+
+func _run() -> void:
+	api = API.new()
+	var error: String = api.load_rules()
+	if error != "":
+		printerr("FAIL: ", error)
+		quit(1)
+		return
+	b = TestBattle.new()
+	b.hud = TestHud.new()
+	b.sfx = Sfx.new()
+	b.api = api
+	root.add_child(b)
+	# 1. Focus fire and Blood frenzy with nothing to shoot
+	for ab in ["focus", "frenzy"]:
+		_setup(ab)
+		var ui: Dictionary = b._ui(b.act_id)
+		check(bool(ui.get("ability", {}).get("ready", false)), "%s: the rules still call the ability ready" % ab)
+		check(not _any_gun_can() and not bool(ui.get("orders", {}).get("brace", false)) and int(b.VU[b.act_id].get("moveLeft", 0)) == 0,
+			"%s: no gun can hit anyone, no brace, no move (the b2_12 state)" % ab)
+		check(b._nothing_left(b.act_id), "%s: the ship has nothing left to do" % ab)
+		b.ended_how = ""
+		b.hud.toasts.clear()
+		await b._auto_end(b.act_id)
+		check(b.hud.toasts.size() == 1 and b.ended_how == "nothing_left", "%s: it ends on its own after the toast (%s)" % [ab, b.ended_how])
+	# 2. a gun that bears keeps the ship open
+	_setup("focus")
+	var e0: Dictionary = api.R.alive("enemy")[0]
+	var bears := false
+	for dq in range(-8, 9):
+		for dr in range(-8, 9):
+			e0["q"] = int(ship["q"]) + dq; e0["r"] = int(ship["r"]) + dr
+			api.version += 1
+			b.V = api.view(); b._index_view()
+			if _any_gun_can():
+				bears = true
+				break
+		if bears: break
+	check(bears and not b._nothing_left(b.act_id), "a gun that can still hit an enemy keeps the ship open")
+	# Focus fire and Blood frenzy are useful once a gun can hit (Astra on PR 2470)
+	check(bears and R0().abilityUseful(ship), "focus: useful while a gun can hit an enemy")
+	ship["ab"] = "frenzy"
+	check(bears and R0().abilityUseful(ship), "frenzy: useful while a gun can hit an enemy")
+	# 3. every ability in the game (rules ABILITIES), in the spent state, against the shared rules answer
+	#    (rules.gd abilityUseful / canStillAct, issue 2463 R490). [ability, setup, expected useful, why]
+	var R = api.R
+	var cases := [
+		["evasive", "", false, "after firing with no move left the rules refuse it (canAbility)"],
+		["phase", "", false, "after firing with no move left the rules refuse it"],
+		["overburn", "", false, "after firing with no move left the rules refuse it"],
+		["focus", "", false, "only boosts guns, and no gun can hit"],
+		["frenzy", "", false, "only boosts guns, and no gun can hit"],
+		["launch", "", false, "wings come back at turn start, never by hand"],
+		["ionpulse", "", false, "no shielded enemy within 4"],
+		["ionpulse", "near_shielded", true, "a shielded enemy within 4"],
+		["nova", "", false, "no enemy inside any blast"],
+		["nova", "enemy_on_hex", true, "an enemy on a marked hex"],
+		["nova", "mixed_blast", true, "the only blast with an enemy also takes an ally: legal, the player's call"],
+		["evasive", "post_moves", true, "a post-fire move budget left (Glasswright)"],
+		["phase", "post_moves", true, "a post-fire move budget left (Glasswright)"],
+		["overburn", "post_moves", true, "a post-fire move budget left (Glasswright)"],
+		["reload", "", false, "every tube loaded"],
+		["blink", "cooldown", false, "on cooldown"],
+		["surge", "", false, "shields already full and online (Artoo on PR 2470)"],
+		["surge", "hurt_shield", true, "shields below full"],
+		["surge", "shield_offline", true, "shields knocked offline"],
+		["regrow", "", false, "hull already full"],
+		["regrow", "hurt_hull", true, "hull below full"],
+		["reclaim", "", false, "no hurt ship within 3"],
+		["reclaim", "hurt_hull", true, "its own hull is hurt"],
+		["reload", "torp_fired", true, "a tube is empty: Reload cuts its wait"],
+		["blink", "", true, "a hex to jump to"],
+	]
+	var seen := {}
+	for c in cases:
+		var ab: String = c[0]
+		seen[ab] = true
+		_setup(ab)
+		match str(c[1]):
+			"near_shielded":
+				var e: Dictionary = R.alive("enemy")[0]
+				e["q"] = int(ship["q"]) + 3; e["r"] = int(ship["r"])
+				if float(R.z0(e.get("shMax"))) <= 0.0: e["shMax"] = 30
+				e["shp"] = e["shMax"]
+			"enemy_on_hex":
+				var hx: Array = R.novaTargets(ship)
+				var e: Dictionary = R.alive("enemy")[0]
+				for h in hx:
+					if not R.alive("player").any(func(t): return R.hdist(t, h) <= 1):
+						e["q"] = int(h.q); e["r"] = int(h.r)
+						break
+			"mixed_blast":
+				var hx2: Array = R.novaTargets(ship)
+				var foes2: Array = R.alive("enemy")
+				var ally: Dictionary = R.alive("player")[1] if R.alive("player").size() > 1 else {}
+				if hx2.size() > 0 and not ally.is_empty():
+					var h0 = hx2[hx2.size() - 1]
+					foes2[0]["q"] = int(h0.q); foes2[0]["r"] = int(h0.r)
+					ally["q"] = int(h0.q); ally["r"] = int(h0.r)   # stacked for the test: every blast that takes the enemy takes the ally
+			"post_moves":
+				ship["mp"] = 2; ship["postMp"] = 2
+			"cooldown":
+				ship["abCd"] = 2
+			"hurt_shield":
+				ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = float(ship["shMax"]) - 10.0
+			"shield_offline":
+				ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = ship["shMax"]; ship["st"]["shieldOff"] = 2
+			"hurt_hull":
+				ship["hp"] = int(ship["maxHp"]) - 20
+			"torp_fired":
+				var has_torp := false
+				for w in ship["weapons"]:
+					if w["k"] == "torp":
+						w["fired"] = true; has_torp = true
+				if not has_torp:
+					ship["weapons"].append({"k": "torp", "fired": true, "cdLeft": 2, "r": 8, "arc": "F", "n": 1, "dmg": 30, "off": 0})
+			_:
+				if ab == "reload":
+					for w in ship["weapons"]:
+						if w["k"] == "torp": w["fired"] = false; w["cdLeft"] = 0
+					for w in ship["weapons"]:   # a gun other than a tube has fired, so Brace is gone as in the b2_12 state
+						if w["k"] not in ["torp", "flak"]:
+							w["fired"] = true
+							break
+				if ab == "surge":
+					ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = ship["shMax"]; ship["st"]["shieldOff"] = 0
+		api.version += 1
+		b.V = api.view(); b._index_view()
+		var useful: bool = R.abilityUseful(ship)
+		var ui: Dictionary = b._ui(b.act_id)
+		check(useful == bool(c[2]) and bool(ui.get("ability", {}).get("useful", not useful)) == useful,
+			"%s %s: useful now %s (%s)" % [ab, str(c[1]) if str(c[1]) != "" else "spent", str(useful), c[3]])
+		var moves: bool = R.postFireMp(ship) > 0
+		check(b._nothing_left(b.act_id) == (not useful and not moves), "%s %s: the auto end agrees (nothing left %s)" % [ab, str(c[1]), str(not useful and not moves)])
+		var card: Dictionary = b._card_info()
+		var steps: Array = card.get("steps", [])
+		check(steps.size() == 3 and str(steps[2].get("st", "")) == ("now" if not useful and not moves else "todo"),
+			"%s %s: the End ship step lights from the same answer (%s)" % [ab, str(c[1]), str(steps[2].get("st", "")) if steps.size() == 3 else "no card"])
+		if str(c[1]) == "mixed_blast":
+			check(R.botAbility(ship, true) == null, "nova mixed_blast: the bot declines (it never hits its own ships)")
+	for ab in R.ABILITIES.keys():
+		check(seen.has(ab), "the verdict table covers %s" % ab)
+	# 4. brace: a ship that has not fired still has Brace, so it stays open; the AI reads the same answer
+	_setup("focus")
+	for w in ship["weapons"]: w["fired"] = false
+	ship["postFire"] = false
+	api.version += 1
+	b.V = api.view(); b._index_view()
+	check(R.canOrder(ship, "brace") and not b._nothing_left(b.act_id), "unfired with Brace on offer: the ship stays open")
+	_setup("focus")
+	check(R.botAbility(ship, true) == null, "the player test policy (botAbility) skips a useless Focus fire")
+	# 5. an admiral tree move bonus (Hullbreakers Loose Pack, +1 movement) still moves a ship with 0 post-fire movement
+	_setup("focus")
+	var had_tree = R.B.get("tree")
+	R.B["tree"] = [{"k": "loosePack"}]
+	api.version += 1
+	b.V = api.view(); b._index_view()
+	check(R.postFireMp(ship) == 0 and R.canStillAct(ship) and not b._nothing_left(b.act_id), "Loose Pack's extra hex keeps a spent ship open (computeReach counts it)")
+	R.B["tree"] = had_tree
+	# 6. boxed in: movement left but no other hex to reach is no move (Astra on PR 2470)
+	_setup("focus")
+	ship["mp"] = 2; ship["postMp"] = 2
+	var block_t = null
+	for k in R.BLOCKING.keys():
+		if R.jt(R.BLOCKING[k]): block_t = k; break
+	var had_terrain: Dictionary = R.B["terrain"].duplicate()
+	for dq in range(-3, 4):
+		for dr in range(-3, 4):
+			var hq := int(ship["q"]) + dq; var hr := int(ship["r"]) + dr
+			if (dq != 0 or dr != 0) and R.hdist(ship, {"q": hq, "r": hr}) <= 2: R.B["terrain"][R.hkey(hq, hr)] = block_t
+	api.version += 1
+	b.V = api.view(); b._index_view()
+	check(block_t != null and R.postFireMp(ship) > 0 and not R.canStillAct(ship) and b._nothing_left(b.act_id),
+		"boxed in by rock with movement left: nothing left (postFireMp %d)" % R.postFireMp(ship))
+	# Overburn in the same box: three more points still reach nowhere, so it is no use (Astra round 3)
+	ship["ab"] = "overburn"
+	check(R.canAbility(ship) and not R.abilityUseful(ship) and int(ship["mp"]) == 2 and int(ship["postMp"]) == 2,
+		"boxed in: Overburn opens no hex and no ram, so it is not useful (and the query leaves movement at 2)")
+	R.B["terrain"] = had_terrain
+	api.version += 1
+	b.V = api.view(); b._index_view()
+	check(R.abilityUseful(ship), "out of the box: Overburn is useful again")
+	# 6b. a legal pivot that brings a ready gun to bear counts (Astra round 3)
+	_setup("focus")
+	ship["mp"] = 1; ship["postMp"] = 1; ship["turnsLeft"] = 1
+	var gi := -1
+	var foe: Dictionary = R.alive("enemy")[0]
+	var found := false
+	var f0 = ship["facing"]
+	for i in ship["weapons"].size():
+		var w: Dictionary = ship["weapons"][i]
+		if w["k"] in ["flak", "torp"]: continue
+		var was_fired = w.get("fired", false)
+		var was_arc = w["arc"]
+		w["fired"] = false
+		if w["arc"] == "T": w["arc"] = "F"   # a fixed bow gun for the test: an all-round turret never needs a pivot
+		for dq in range(-8, 9):
+			for dr in range(-8, 9):
+				foe["q"] = int(ship["q"]) + dq; foe["r"] = int(ship["r"]) + dr
+				if R.hdist(ship, foe) < 2 or R.canFire(ship, w, foe): continue
+				for d in [1, 5]:
+					ship["facing"] = (int(f0) + d) % 6
+					if R.canFire(ship, w, foe): found = true
+					ship["facing"] = f0
+					if found: break
+				if found: break
+			if found: break
+		if found: gi = i; break
+		w["fired"] = was_fired; w["arc"] = was_arc
+	for i in ship["weapons"].size():   # only that gun is ready
+		if i != gi: ship["weapons"][i]["fired"] = true
+	for k in range(-2, 3):
+		for j in range(-2, 3):
+			var hq := int(ship["q"]) + k; var hr := int(ship["r"]) + j
+			if R.hdist(ship, {"q": hq, "r": hr}) == 1 and not (hq == int(foe["q"]) and hr == int(foe["r"])):
+				R.B["terrain"][R.hkey(hq, hr)] = block_t
+				if not R.los(ship, foe):   # rock on the line of fire: an ally holds that hex instead (a ship cannot end there)
+					R.B["terrain"].erase(R.hkey(hq, hr))
+					for a in R.alive("player"):
+						if not is_same(a, ship) and R.hdist(a, ship) > 1: a["q"] = hq; a["r"] = hr; break
+	var moved_somewhere := false
+	for st in R.computeReach(ship, true).states:
+		if int(st.q) != int(ship["q"]) or int(st.r) != int(ship["r"]): moved_somewhere = true
+	check(not moved_somewhere, "the box leaves no other hex to move to")
+	check(found and R.canRotate(ship) and R.canStillAct(ship), "a pivot that brings a ready gun to bear keeps the ship open (gun %d found %s rot %s fac %s)" % [gi, str(found), str(R.canRotate(ship)), str(ship.get("fac"))])
+	ship["turnsLeft"] = 0; ship["mp"] = 0; ship["postMp"] = 0
+	check(not R.canRotate(ship) and not R.canStillAct(ship), "with no pivot left the same ship has nothing left")
+	R.B["terrain"] = had_terrain
+	# 6c. the battle follows its current controller: a capture that hands play to the bot turns the person's handoff off
+	b.bot = false
+	check(api.human_handoff, "a person playing: the scene hands over a spent ship")
+	b.bot = true
+	check(not api.human_handoff, "the bot takes over mid-battle: the rules' own end applies")
+	b.bot = false
+	# 7. through the public fire(): a person's last shot never ends the ship under them while Shield surge is useful; once
+	#    it is spent, the scene hands it over with its toast (Astra on PR 2470: battle_api _after_act)
+	for useful_surge in [true, false]:
+		for handoff in [false, true]:
+			_setup("surge")
+			ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["st"]["shieldOff"] = 0
+			ship["shp"] = float(ship["shMax"]) - 10.0 if useful_surge else float(ship["shMax"])
+			var wi := -1
+			for i in ship["weapons"].size():
+				var w: Dictionary = ship["weapons"][i]
+				w["fired"] = true
+				if wi < 0 and w["k"] not in ["flak", "torp"]: wi = i
+			ship["weapons"][wi]["fired"] = false; ship["weapons"][wi]["cdLeft"] = 0
+			var tgt: Dictionary = R.alive("enemy")[0]
+			var can := false
+			for dq in range(-8, 9):
+				for dr in range(-8, 9):
+					tgt["q"] = int(ship["q"]) + dq; tgt["r"] = int(ship["r"]) + dr
+					if R.canFire(ship, ship["weapons"][wi], tgt): can = true; break
+				if can: break
+			tgt["hp"] = 100000; tgt["maxHp"] = 100000
+			api.human_handoff = handoff
+			var tag := "%s, %s" % ["surge useful" if useful_surge else "spent", "person" if handoff else "bot"]
+			var shot: bool = can and api.fire(str(ship["id"]), wi, str(tgt["id"]))
+			check(shot, "fire() %s: the last gun fires" % tag)
+			var still: bool = is_same(R.B.get("activeUnit"), ship) and not R.jt(ship.get("activated"))
+			if not handoff:
+				check(not still, "fire() %s: the bot path still ends on the rules' own test (saved results unchanged)" % tag)
+				continue
+			check(still, "fire() %s: the rules leave a person's ship to the scene" % tag)
+			api.version += 1
+			b.V = api.view(); b._index_view()
+			if useful_surge:
+				check(not b._nothing_left(b.act_id), "fire() %s: Shield surge is still useful, so the ship stays open" % tag)
+			else:
+				check(b._nothing_left(b.act_id), "fire() %s: nothing left" % tag)
+				b.ended_how = ""
+				b.hud.toasts.clear()
+				await b._auto_end(b.act_id)
+				check(b.hud.toasts.size() == 1 and b.ended_how == "nothing_left", "fire() %s: the toast, then the ship ends (%s)" % [tag, b.ended_how])
+			api.human_handoff = false
+	b.queue_free()
+	print("NOTHING_LEFT_2463 fails=%d" % fails)
+	quit(1 if fails else 0)

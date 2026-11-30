@@ -8107,16 +8107,100 @@ func botAbility(u, after_move: bool) -> Variant:
 	if not canAbility(u): return null
 	var ab: String = u["ab"]
 	if (ab in ["ionpulse", "nova", "focus", "frenzy"]) != after_move: return null
-	var foes := alive("enemy" if u["side"] == "player" else "player")
-	if ab == "surge" and z0(u.get("shp")) >= z0(u.get("shMax")): return null
-	if ab in ["focus", "frenzy"] and not u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t))): return null
-	if ab == "nova":
-		var allies := alive(u["side"])
-		for h in novaTargets(u):
-			if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return {"hex": h}
-		return null
+	if not abilityUseful(u): return null
+	if ab == "nova":   # the bot never hits its own ships (the player may: a mixed blast is legal and stays useful)
+		var h = novaHex(u)
+		return null if h == null else {"hex": h}
 	return {}
 
+# Issue 2463 (R490, RULEBOOK 2.10): the one answer to "would pressing this ship's ability do something now". The battle
+# screen's auto end and its End ship step (battle.gd _nothing_left through battle_api ui_info "can_act"), the player test
+# policies (botAbility) and the enemy AI's Focus fire and Blood frenzy all read it. canAbility already says when an
+# ability is allowed at all and checks its own use for Reload, Regrow, Reclaim, Ion pulse, Blink, Launch and the
+# post-fire moves of Evasive, Fold skip and Overburn. On top of that: Focus fire and Blood frenzy only boost guns, so a gun
+# must be able to hit an enemy; a nova needs a marked hex with an enemy inside the blast (an ally in it too is the player's
+# call: "Hits friends too"; only the bot's pick, novaHex, refuses that); Shield surge needs a shield below full or shields
+# knocked offline (not burnt out: canAbility). A query only: it changes no battle state. The enemy AI gates every ability
+# on it (aiAbilities, and aiUnit's nova) under its own tactical conditions, which already implied it.
+func abilityUseful(u) -> bool:
+	if not canAbility(u): return false
+	var ab: String = u["ab"]
+	if ab == "surge": return z0(u.get("shMax")) > 0 and (z0(u.get("shp")) < z0(u.get("shMax")) or (jt(u.get("st")) and z0(u["st"].get("shieldOff")) > 0))
+	if ab in ["focus", "frenzy"]:
+		var foes := alive("enemy" if u["side"] == "player" else "player")
+		return u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t)))
+	if ab == "nova":
+		var foes := alive("enemy" if u["side"] == "player" else "player")
+		for h in novaTargets(u):
+			if foes.any(func(t): return hdist(t, h) <= 1): return true
+		return false
+	if ab == "overburn": return _overburnOpens(u)
+	return true
+
+# Overburn only adds movement and ram weight: useful when the extra three points reach a different hex or a ram target
+# (Astra round 3: in a rock box it raised movement from 2 to 5 with nowhere to go). A query: the unit is restored.
+func _overburnOpens(u) -> bool:
+	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
+	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
+	u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5
+	var opens := ramInfo(u) != null
+	if not opens:
+		for st in computeReach(u, true).states:
+			if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): opens = true; break
+	for k in keep:
+		if keep[k] == null: u.erase(k)
+		else: u[k] = keep[k]
+	return opens
+
+# the first nova hex whose blast takes an enemy and no ally, or null
+func novaHex(u) -> Variant:
+	var foes := alive("enemy" if u["side"] == "player" else "player")
+	var allies := alive(u["side"])
+	for h in novaTargets(u):
+		if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return h
+	return null
+
+# Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
+# and the admiral tree's move bonuses counted: computeReach is the one source), a gun that can hit an enemy, a useful
+# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place counts only when it brings a ready gun to
+# bear (Astra round 3); a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only: the
+# facing it tries is put back. The enemy asks it after its volley (aiAfterFire), so both sides share one answer (R490).
+# Not the same as battle_api _done_raw, which is the rules' own end of an alternating activation (the browser twin's
+# isDoneRaw, tied to the saved results): that one ends it with no move and no gun, before abilities or Brace are counted.
+func canStillAct(u) -> bool:
+	if u == null or jt(u.get("dead")): return false
+	# a reachable other hex, whatever the budget: a boxed-in ship with movement left has no move (Astra on PR 2470), and at
+	# 0 movement only a tree bonus (loosePack, standardForward, razorPrey, allScars) moves it
+	var facings := [int(u["facing"])]
+	for st in computeReach(u, true).states:
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
+		if not facings.has(int(st.f)): facings.append(int(st.f))
+	# a legal pivot that brings a ready gun to bear counts (Astra round 3: a boxed-in Glasswright with a post-fire point);
+	# a tree free turn (Cut and Turn and the like) pivots one step at 0 movement
+	if canRotate(u):
+		for d in [1, 5]:
+			var f2: int = (int(u["facing"]) + int(d)) % 6
+			if not facings.has(f2): facings.append(f2)
+	var foes := alive("enemy" if u["side"] == "player" else "player")
+	var f0 = u["facing"]
+	var bears := false
+	for f in facings:
+		u["facing"] = f
+		for w in u["weapons"]:
+			for t in foes:
+				if canFire(u, w, t): bears = true; break
+			if bears: break
+		if bears: break
+	u["facing"] = f0
+	if bears: return true
+	if abilityUseful(u): return true
+	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
+	for o in ORDERS:
+		if canOrder(u, o): return true
+	return false
+
+# Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
+# already implied it, so the enemy's choices and the saved results are unchanged.
 func aiAbilities(u, live: Callable, mode) -> bool:
 	var foes = alive("player")
 	if foes.size() == 0 or jt(u.get("dead")): return live.call()
@@ -8125,18 +8209,11 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 	for f in foes:
 		if jt(f.get("isSq")): continue
 		if nearF == null or hdist(u, f) < hdist(u, nearF): nearF = f
-	if pre and u.get("ab") == "surge" and canAbility(u) and nearF != null and hdist(u, nearF) <= 8 and float(z0(u.get("shp"))) < float(u["shMax"]) * 0.5:
+	if pre and u.get("ab") == "surge" and abilityUseful(u) and nearF != null and hdist(u, nearF) <= 8 and float(z0(u.get("shp"))) < float(u["shMax"]) * 0.5:
 		useAbility(u)
 		if not live.call(): return false
-	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and canAbility(u):
-		var any = false
-		for w in u["weapons"]:
-			if not weaponReady(w): continue
-			for f in foes:
-				if canFire(u, w, f): any = true; break
-			if any: break
-		if any: useAbility(u)
-	if u.get("ab") == "phase" and canAbility(u):   # issue 1649: Fold skip once committed, or early when hurt
+	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and abilityUseful(u): useAbility(u)   # issue 2463: the shared answer
+	if u.get("ab") == "phase" and abilityUseful(u):   # issue 1649: Fold skip once committed, or early when hurt
 		var fgo = false
 		if pre:
 			if u["hp"] < u["maxHp"] * 0.5:
@@ -8144,12 +8221,12 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 					if hdist(u, f) <= 5: fgo = true; break
 		elif aim: fgo = foldThreat(u, foes)
 		if fgo: useAbility(u)
-	if pre and u.get("ab") == "evasive" and canAbility(u):
+	if pre and u.get("ab") == "evasive" and abilityUseful(u):
 		var any = false
 		for f in foes:
 			if hdist(u, f) <= 5: any = true; break
 		if any: useAbility(u)
-	if u.get("ab") == "reload" and canAbility(u):
+	if u.get("ab") == "reload" and abilityUseful(u):
 		var go = false
 		if pre:
 			for f in foes:
@@ -8163,21 +8240,21 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 		if go:
 			useAbility(u)
 			if not live.call(): return false
-	if pre and u.get("ab") == "regrow" and canAbility(u) and u["hp"] < u["maxHp"] * 0.6: useAbility(u)
-	if pre and u.get("ab") == "reclaim" and canAbility(u):
+	if pre and u.get("ab") == "regrow" and abilityUseful(u) and u["hp"] < u["maxHp"] * 0.6: useAbility(u)
+	if pre and u.get("ab") == "reclaim" and abilityUseful(u):
 		var any = false
 		for x in alive("enemy"):
 			if not jt(x.get("isSq")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"] * 0.6: any = true; break
 		if any: useAbility(u)
 	# Issue 1447: judge the real R246 pools (shp), not the four per-side catches (about 2.35 x the pool), and also check from the
 	# committed destination before firing, so a ship that moves into range 4 pulses that turn.
-	if (pre or aim) and u.get("ab") == "ionpulse" and canAbility(u):
+	if (pre or aim) and u.get("ab") == "ionpulse" and abilityUseful(u):
 		var tot = 0.0
 		for t in foes:
 			if not jt(t.get("isSq")) and hdist(t, u) <= 4: tot += float(z0(t.get("shp")))
 		if tot >= 30: useAbility(u)
-	if pre and u.get("ab") == "overburn" and canAbility(u) and nearF != null and hdist(u, nearF) > (u["speed"] if jt(u.get("speed")) else 2) + 1: useAbility(u)
-	if u.get("ab") == "blink" and canAbility(u) and nearF != null:
+	if pre and u.get("ab") == "overburn" and abilityUseful(u) and nearF != null and hdist(u, nearF) > (u["speed"] if jt(u.get("speed")) else 2) + 1: useAbility(u)
+	if u.get("ab") == "blink" and abilityUseful(u) and nearF != null:
 		var go = false
 		if pre:
 			if u["hp"] < u["maxHp"] * 0.35 and evalThreat(u, foes) > u["hp"] * 0.3: go = true
@@ -8195,7 +8272,10 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 			useAbility(u)
 			if not live.call(): return false
 	return live.call()
+# Issue 2463 (R490, Board on PR 2470): after its volley the enemy asks the one shared question, canStillAct, before it looks
+# for a ram, a Glasswright fade or an escape ability; what it then does stays its own tactics.
 func aiAfterFire(u, live: Callable, runner) -> bool:
+	if not jt(u.get("dead")) and not canStillAct(u): return not jt(B.get("over"))
 	if not jt(u.get("isSq")) and not jt(runner) and not jt(u.get("dead")): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return false
 	if not jt(u.get("isSq")) and not jt(runner) and canFade(u):
@@ -8341,7 +8421,7 @@ func aiUnit(u) -> void:
 		B["aiActive"] = null; u["activated"] = true; return
 	var fired = vctx.result
 	if not vctx.started:
-		if u.get("ab") == "nova" and canAbility(u):
+		if u.get("ab") == "nova" and abilityUseful(u):   # issue 2463: the shared verdict (a blast worth 40 needs a target in it)
 			var bh = null; var bv = 0.0
 			for h in novaTargets(u):
 				var v = 0.0
