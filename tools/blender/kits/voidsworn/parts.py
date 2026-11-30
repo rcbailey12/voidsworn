@@ -271,11 +271,64 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
 
 
 # ---------------------------------------------------------------------------------------------------- engine
+def _vane(x0, x1, r0a, r1a, r0b, r1b, th, a):
+    """one thin radial vane in the bell (about the local X axis) at angle a: from radius r0 to r1, x0 end (a) to x1 end (b)"""
+    c, s = math.cos(a), math.sin(a); nx, ny = -s * th / 2, c * th / 2
+    V = []
+    for (x, r0, r1) in ((x0, r0a, r1a), (x1, r0b, r1b)):
+        for (rr, sg) in ((r0, -1), (r1, -1), (r1, 1), (r0, 1)):
+            V.append((x, rr * c + sg * nx, rr * s + sg * ny))
+    F = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
+    return V, F
+
+
+def _bell_inside(p, r, bl, rt, t, seg, ph, ro, ribs=2, vanes=4, bands=2, dark_lip=0.22, steps=(3, 6), simple=False):
+    """the inside of a Sunward bell, every size from the bell radius r (R308: one look scaled to the bell): the first share of
+    the inner wall dark scorched iron (the lip stays dark), then the ember lining with dark cooling ribs that step down into
+    the bell (concentric rings that show its depth), a dark throat collar, and the plug cone glowing hottest (never black),
+    banded with ember heat rings and held on thin dark vanes. ro(x) is the bell's outer radius at depth x."""
+    ri = lambda x: max(rt * 0.8, ro(x) - t * 1.3)
+    xd = bl * dark_lip; xe = bl * 0.875
+    n, m = steps
+    p.add('liplining', 'body', 'siron2', revolve([(xd * i / n - t * 0.06, ri(xd * i / n) - t * 0.05) for i in range(n + 1)], seg, phase=ph))
+    p.add('lining', 'body', 'ember', revolve([(xd + (xe - xd) * i / m - t * 0.06, ri(xd + (xe - xd) * i / m) - t * 0.05) for i in range(m + 1)], seg, phase=ph))
+    w = t * 0.32
+    for i in range(ribs):
+        x = bl * (0.36 + 0.42 * i / max(1, ribs - 1)) if ribs > 1 else bl * 0.5
+        a, b = ri(x - w), ri(x + w)
+        p.add('liningrib%d' % i, 'body', 'siron2', revolve([(x - w, a - t * 0.04), (x - w, a - t * 0.42), (x + w, b - t * 0.42), (x + w, b - t * 0.04)],
+                                                          seg, closed=True, phase=ph))
+    # the throat: a dark collar where the bell narrows, the hot throat disc behind it
+    p.add('throatcollar', 'body', 'siron2', revolve([(bl * 0.84, rt * 0.8), (bl * 0.84, rt * 0.7), (bl * 0.91, rt * 0.68), (bl * 0.91, rt * 0.8)],
+                                                    seg, closed=True, phase=ph))
+    p.add('throat', 'body', 'glow', revolve([(bl * 0.92, rt * 0.82), (bl * 0.98, 0.001)], seg, cap0=False))
+    # the plug: a stepped cone, hottest, its point toward the exit
+    prof = [(bl * 0.9, rt * 0.62), (bl * 0.72, rt * 0.56), (bl * 0.5, rt * 0.42), (bl * 0.32, rt * 0.24), (bl * 0.22, rt * 0.08), (bl * 0.19, 0.001)]
+    if simple:   # a craft: the same stepped cone in fewer rings
+        prof = [(bl * 0.9, rt * 0.62), (bl * 0.6, rt * 0.5), (bl * 0.3, rt * 0.2), (bl * 0.2, 0.001)]
+    p.add('plug', 'body', 'glow', revolve(prof, seg, phase=ph))
+    def pr(x):
+        for (xa, ra), (xb, rb) in zip(prof, prof[1:]):
+            if xb <= x <= xa:
+                return rb + (ra - rb) * (x - xb) / (xa - xb)
+        return 0.001
+    for i in range(bands):
+        x = bl * (0.66 - 0.24 * i / max(1, bands - 1)) if bands > 1 else bl * 0.6
+        hw = t * 0.22; rr = pr(x)
+        p.add('plugband%d' % i, 'body', 'ember', revolve([(x - hw, pr(x - hw) - t * 0.02), (x, rr + t * 0.16), (x + hw, pr(x + hw) - t * 0.02)],
+                                                         seg, closed=True, phase=ph))
+    for i in range(vanes):
+        a = 2 * math.pi * (i + 0.5) / vanes
+        xa, xb = bl * 0.7, bl * 0.86
+        p.add('plugvane%d' % i, 'body', 'siron2', _vane(xa, xb, pr(xa) * 0.95, ri(xa) - t * 0.02, pr(xb) * 0.95, rt * 0.7, t * 0.28, a))
+
+
 def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings=3, struts=8, nose='flat', seg=28, craft=False):
     """the Sunward engine (S8: big riveted drums behind deep bells); exhaust leaves along -X; origin at the centre of the bell's
-    exit plane. bell: deep, a thick rolled lip, stiffener rings on its back laid at the hull's plate pitch (R224); inside it an
-    ember lining, a hot throat and a glowing plug cone (Hullbreaker R228 lesson, held here: the plug glows hottest, never black;
-    the paint stack varies the glow later). housing: a 16-sided drum of forged plates in ordered courses, riveted bands round
+    exit plane. bell: deep, a thick rolled dark lip with a riveted hoop, stiffener rings on its back laid at the hull's plate
+    pitch (R224); inside it (_bell_inside, issue 2437) a dark scorched band at the lip, an ember lining with dark cooling ribs,
+    a dark throat collar, the hot throat and a stepped plug cone on thin vanes with ember heat rings (Hullbreaker R228 lesson,
+    held here: the plug glows hottest, never black; the paint stack varies the glow later). housing: a 16-sided drum of forged plates in ordered courses, riveted bands round
     it and a heavy mount collar at its front (deep-set: the collar and drum sit in the stern armour). craft=True (issue 769):
     a squadron craft's drive instead, craft_drive below (the sheet kit's K.engine passes it through kw)."""
     if craft:
@@ -287,17 +340,20 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     rt = r_exit * throat
     k = 8
     outer = [(bl - bl * i / k, rt + (r_exit - rt) * (i / k) ** 1.5) for i in range(k + 1)]
-    lip = [(-t * 0.6, r_exit + t * 1.2), (-t * 0.6, r_exit - t * 0.5)]
+    # the lip: a heavy rolled lip, dark iron (it stays dark: the glow lives deep inside), its outer edge the bell's widest point
+    lip = [(-t * 0.25, r_exit + t * 1.2), (-t * 0.6, r_exit + t * 0.9), (-t * 0.6, r_exit - t * 0.25), (-t * 0.3, r_exit - t * 0.5)]
     inner = [(x, max(rt * 0.8, r - t * 1.3)) for (x, r) in reversed(outer)]
     p.add('bell', 'body', 'siron', revolve(outer + lip + inner[1:], seg, closed=True, phase=math.pi / seg))
-    p.add('lining', 'body', 'ember', revolve([(x - 0.004, max(rt * 0.78, r - t * 1.35)) for (x, r) in outer[::-1][:-1]], seg, phase=math.pi / seg))
+    ro = lambda x: rt + (r_exit - rt) * (1 - min(max(x, 0.0), bl) / bl) ** 1.5
+    _bell_inside(p, r_exit, bl, rt, t, seg, math.pi / seg, ro)
+    # the lip hoop: a forged band round the back of the lip, riveted (the bell is riveted to its lip ring)
+    p.add('liphoop', 'body', 'siron', revolve([(-t * 0.1, r_exit + t * 0.6), (-t * 0.1, r_exit + t * 1.05), (t * 2.2, r_exit + t * 1.05),
+                                               (t * 2.2, ro(t * 2.2) - t * 0.2)], seg, closed=True, phase=math.pi / seg))
     nr = max(2, int(round(bl / 0.14)))
     for i in range(nr):
         u = (i + 0.7) / (nr + 0.4); x = bl * (1 - u); rr = rt + (r_exit - rt) * (1 - x / bl) ** 1.5
         p.add('bellring%d' % i, 'body', 'sworn', revolve([(x + 0.035, rr - 0.005), (x + 0.035, rr + t * 0.75), (x - 0.035, rr + t * 0.75), (x - 0.035, rr - 0.005)],
                                                           seg, closed=True, phase=math.pi / seg))
-    p.add('throat', 'body', 'glow', revolve([(bl * 0.92, rt * 0.82), (bl * 0.98, 0.001)], seg, cap0=False))
-    p.add('plug', 'body', 'glow', revolve([(bl * 0.9, rt * 0.62), (bl * 0.55, rt * 0.42), (bl * 0.18, 0.001)], seg, cap0=True))
     # the drum housing: 16 flats, forged plate courses, riveted bands, a mount collar
     xf = bl + body_len
     ph = math.pi / 16
@@ -314,7 +370,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
                                                (xf - br * 0.1, br * 0.98)], 16, closed=True, phase=ph))
     p.add('collarstud', 'mount', 'sworn', _x_studs(xf - br * 0.26, br * 1.14, 32, 0.028, phase=ph))
     # rivet rows round the lip of the bell (the forged bell is riveted to its lip ring)
-    p.add('lipstud', 'body', 'sworn', _x_studs(t * 1.4, r_exit + t * 1.05, 40, 0.024))
+    p.add('lipstud', 'body', 'sworn', _x_studs(t * 0.95, r_exit + t * 1.05, 32, min(0.024, t * 0.3)))
     for i in range(struts):
         a = 2 * math.pi * (i + 0.5) / struts
         c, s = math.cos(a), math.sin(a)
@@ -1047,9 +1103,12 @@ def thruster(r=0.3, nozzles=2):
     p.add('block', 'mount', 'siron2', block(-r, r, r * 0.7, r * 0.36, r * 0.14, zo=r * 0.2))
     for i in range(nozzles):
         y = (i - (nozzles - 1) / 2) * r * 0.75
-        p.add('nozzle%d' % i, 'body', 'sworn', moved(_zrev([(0.0, r * 0.3), (r * 0.42, r * 0.3), (r * 0.5, r * 0.34), (r * 0.5, r * 0.22), (r * 0.12, r * 0.2)],
-                                                          12, closed=True), Matrix.Translation((0, y, r * 0.5))))
-        p.add('nozzlebore%d' % i, 'body', 'dark', moved(_zrev([(r * 0.14, r * 0.21), (r * 0.14, 0.001)], 12), Matrix.Translation((0, y, r * 0.5))))
+        # a forged foot flange on the block, the barrel, a flared mouth with a rolled lip, then the bore narrowing to a throat
+        # (the lit inner wall shows the depth) with a small ember glint at the bottom (banked, like the guns' bores; never a flame)
+        p.add('nozzle%d' % i, 'body', 'sworn', moved(_zrev([(0.0, r * 0.4), (r * 0.12, r * 0.4), (r * 0.15, r * 0.29), (r * 0.38, r * 0.29),
+                                                            (r * 0.5, r * 0.36), (r * 0.54, r * 0.33), (r * 0.52, r * 0.25), (r * 0.18, r * 0.13)],
+                                                           12, closed=True), Matrix.Translation((0, y, r * 0.5))))
+        p.add('nozzlebore%d' % i, 'body', 'embar', moved(_zrev([(r * 0.19, r * 0.14), (r * 0.19, 0.001)], 12), Matrix.Translation((0, y, r * 0.5))))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
     p.fit = dict(out=D((0, 0, 1)))
@@ -1217,12 +1276,13 @@ def craft_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, reces
     inner = [(x, max(rt * 0.8, rr - t * 1.3)) for (x, rr) in reversed(outer)]
     seg = 20
     p.add('bell', 'body', 'siron', revolve(outer + lip + inner[1:], seg, closed=True, phase=math.pi / seg))
-    p.add('lining', 'body', 'ember', revolve([(x - r * 0.01, max(rt * 0.78, rr - t * 1.35)) for (x, rr) in outer[::-1][:-1]], seg, phase=math.pi / seg))
-    xr = bl * 0.45; rr_ = rt + (r - rt) * (1 - xr / bl) ** 1.5
+    # the same bell inside as the capital drives scaled to this bell (R308), kept bold for the craft's size: a dark lip band,
+    # the ember lining with one cooling rib, the dark throat collar, the plug glowing hottest with one ember heat ring, no vanes
+    ro = lambda x: rt + (r - rt) * (1 - min(max(x, 0.0), bl) / bl) ** 1.5
+    _bell_inside(p, r, bl, rt, t, seg, math.pi / seg, ro, ribs=1, vanes=0, bands=1, dark_lip=0.25, steps=(1, 4), simple=True)
+    xr = bl * 0.45; rr_ = ro(xr)
     p.add('bellring0', 'body', 'sworn', revolve([(xr + t * 0.6, rr_ - t * 0.1), (xr + t * 0.6, rr_ + t * 0.7), (xr - t * 0.6, rr_ + t * 0.7), (xr - t * 0.6, rr_ - t * 0.1)],
                                                seg, closed=True, phase=math.pi / seg))
-    p.add('throat', 'body', 'glow', revolve([(bl * 0.92, rt * 0.82), (bl * 0.98, 0.0001)], seg, cap0=False))
-    p.add('plug', 'body', 'glow', revolve([(bl * 0.9, rt * 0.62), (bl * 0.55, rt * 0.42), (bl * 0.2, 0.0001)], seg, cap0=True))
     cr = cowl_r or r * 1.5
     rb = r + t * 1.6
     xa = -r * recess
