@@ -1,4 +1,5 @@
 extends RefCounted
+const A4P := preload("res://assets/ships/a4_props.gd")   # the large station size (issue 2471: one place for sizes)
 # What the renderer needs to know about the game's hulls, taken from ships3d.js: which mesh each faction and class uses
 # (AI_HULLS), how long each class is on the board (CLS_LEN), and the hull finish the A2 test
 # used (base colour, metal, roughness per faction). The hex is HEX_S = 10 (corner radius), as in the game.
@@ -87,6 +88,44 @@ static func wing_reach() -> float:
 # smaller until it fits (render/squadron_wing.gd max_span), so every faction's wing sits below a frigate.
 static func wing_span() -> float:
 	return drawn(float(CLS_LEN["Frigate"])) * WING_SPAN_K
+
+
+# Issue 2471 (R490: no second copy of the law): the board's other objects through the same helpers. A board wreck and the
+# hold beacon go through drawn(); a station is fitted to its own hexes, so its length is its footprint size, kept here.
+const BEACON_SRC_LEN := 7.5        # O3_11's length_world
+const HULK_SRC_LEN := 7.0          # a board wreck draws about 11, most of a destroyer
+const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex (the O1_37 fallback; T2 is fitted to its hexes)
+const STATION_PER_HEX := 4.0
+const STATION_BIG_HEXES := 5
+const STATION_BIG_LEN := A4P.LARGE_STATION_SIZE   # a cluster of 5 or more station hexes
+const CRAFT_CODES := ["S1_51", "S2_23", "B23_51"]
+
+
+static func beacon_length() -> float:
+	return drawn(BEACON_SRC_LEN)
+
+
+static func hulk_length() -> float:
+	return drawn(HULK_SRC_LEN)
+
+
+static func station_length(hexes: int) -> float:
+	return STATION_BIG_LEN if hexes >= STATION_BIG_HEXES else STATION_BASE_LEN + STATION_PER_HEX * hexes
+
+
+# The drawn length of a non-ship object by its code (craft, station, transport, beacon), or -1 when the code is none of
+# them (a hull: use drawn_length).
+static func object_length(code: String) -> float:
+	if code in CRAFT_CODES:
+		return craft_length()
+	match code:
+		"O1_37":
+			return station_length(STATION_BIG_HEXES)
+		"O2_37":
+			return drawn(float(CLS_LEN["Transport"]))
+		"O3_11":
+			return beacon_length()
+	return -1.0
 
 # hull base colour (sRGB hex), metal, roughness per faction (the A2 test's finish)
 const FINISH := {

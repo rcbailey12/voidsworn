@@ -74,7 +74,7 @@ check(has(spec, 'plus or minus 0.025') && has(spec, '`sin(gas_time * 0.785398 + 
 check(has(spec, 'Shipped play never sets it.'), 'nebula_motion_spec.md section 2 states the flat-rate variant is off in play');
 check(has(spec, 'a patch burst waits 2.2 to 6.5 s') && has(liv, 'burst.next = now + rng.randf_range(2.2, 6.5)'), 'nebula_motion_spec.md section 4 states the patch burst cadence');
 check(has(spec, 'fades linearly over 0.45 s (`tick` decays by dt / 0.45)'), 'nebula_motion_spec.md section 4 states the shield-tick flare');
-check(has(rec, 'rocks 5.6, wrecks 7.6, plain path 3.9'), 'environment_reconciliation.md section 2 states the AS18 piece sizes');
+check(has(rec, 'wreck bits 2.8 (issue 2459') && has(rec, 'wrecks 7.6, plain path 3.9'), 'environment_reconciliation.md section 2 states the AS18 piece sizes');
 check(has(rec, 'VS_TUMBLE=periods'), 'environment_reconciliation.md states the periods capture variant');
 check(has(rec, '| Debris rocks, both paths | yes, in ROCK_SHADER |'), 'environment_reconciliation.md section 1 states rocks turn by default');
 check(has(rec, 'reports the largest measured backdrop rock angle'), 'environment_reconciliation.md section 7 states R191 reporting');
@@ -86,14 +86,16 @@ check(has(rec, '**Figures of record: nebula alpha 0.075, debris 0.065, ion storm
 const CAP = 8.66;
 // Issue 710 gave both debris formulas named constants (docs/playbooks/scale.md); the largest piece is the scale range's
 // top at the library's 2.0-unit rock length. Read the constants, so the two paths cannot drift from this check.
-const livingMax = parseFloat((/const DEBRIS_ROCK_MAX := ([\d.]+)/.exec(liv) || [])[1]);
+// issue 2459: the living field's small scatter is wreck kit pieces (WRECK_BIT_MAX times the kit's largest radius, doubled)
+const livingMax = parseFloat((/const WRECK_BIT_MAX := ([\d.]+)/.exec(liv) || [])[1]);
 const plainMax = parseFloat((/const DEBRIS_FIELD_SCALE_MAX := ([\d.]+)/.exec(world) || [])[1]);
-const living = Number.isFinite(livingMax) ? livingMax * 2.0 : NaN;
+const kitRadius = Math.max(...JSON.parse(read('godot/world/wreckage/kit.json')).pieces.map(p => p.radius));
+const living = Number.isFinite(livingMax) ? livingMax * 2.0 * kitRadius : NaN;
 const plain = Number.isFinite(plainMax) ? plainMax * 2.0 : NaN;
 const hero = /rng\.randf_range\(1\.3, 2\.6\) if i > 0 else rng\.randf_range\(2\.6, 3\.8\)/.test(liv) ? 3.8 * 2.0 * Math.max(...JSON.parse(read('godot/world/wreckage/kit.json')).pieces.map(p => p.radius)) : NaN;
 const ext = Math.max(...JSON.parse(read('godot/world/rocks/rocks.json')).rocks.map(r => Math.max(...r.ext)));
 check(ext === 2.0, `library rocks are 2.0 units long at scale 1 (got ${ext}); the AS16 table assumes it`);
-for (const [name, v] of [['living debris rock', living], ['plain debris rock', plain], ['hero wreck piece', hero]])
+for (const [name, v] of [['living debris wreck bit', living], ['plain debris rock', plain], ['hero wreck piece', hero]])
   check(v <= CAP, `${name} largest length ${v} is within the AS18 cap ${CAP} (reconciliation section 3; if the formula changed, update this check and section 2)`);
 // 5. BD16: zone tints of record (section 4)
 const zt = /const ZONE_TINT := \{"neb": Color\(LS\.ROLE\["edge_neb"\], ([\d.]+)\), "debris": Color\(0\.83, 0\.75, 0\.53, ([\d.]+)\), "storm": Color\(1\.0, 0\.91, 0\.4, ([\d.]+)\)\}/.exec(board);

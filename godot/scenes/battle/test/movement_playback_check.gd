@@ -470,7 +470,28 @@ func _guard_transitions() -> void:
 		frames += 1
 	cu.q = 2
 	_check(worst < 0.01, "a carrier flying past the wing to a hex further away leaves it on its hex (worst %.2f off)" % worst)
-	carrier.snap_to(battle.board.hex_world(1, 0), carrier.cur_yaw)
+	# Artoo on PR 2502: a carrier flying in from far away to end next to the wing must not start the orbit while it is
+	# still hexes off; the wing stays on its hex until the carrier has arrived
+	carrier.snap_to(battle.board.hex_world(2, 1), carrier.cur_yaw)
+	cu.q = 2
+	cu.r = 1
+	fx.now += DT
+	wing._step_motion(DT)
+	data = battle._glide_plan_data(carrier, cu, [{"q": 2, "r": 0, "f": 3}, {"q": 3, "r": -1, "f": 3}, {"q": 2, "r": -1, "f": 3}, {"q": 1, "r": 0, "f": 3}], false)
+	carrier.play_glide(data.steps, data.unit_s, data.opts)
+	worst = 0.0
+	frames = 0
+	while carrier.burning() and frames < 900:
+		fx.now += DT
+		carrier._step_motion(DT)
+		wing._step_motion(DT)
+		var cd: Vector3 = carrier.global_position - wing.global_position
+		if Vector2(cd.x, cd.z).length() >= SV.GUARD_REACH:
+			worst = maxf(worst, off.call())
+		frames += 1
+	cu.q = 1
+	cu.r = 0
+	_check(worst < 0.01, "a carrier flying in from afar leaves the wing on its hex until it arrives (worst %.2f off)" % worst)
 	for i in 90:
 		fx.now += DT
 		wing._step_motion(DT)

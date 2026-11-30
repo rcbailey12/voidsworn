@@ -71,6 +71,7 @@ var rest_shift := Vector3.ZERO
 var _rest_y := 0.0
 var _rest_s := Vector3.ZERO
 var _rest_seen := false
+var _rest_followers: Array = []   # issue 2471: [node, its transform under hull_pivot with no rest pose] (the fx debris collider)
 const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
 var a4 := false              # an A4 kit ship (not mirrored)
 var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thrust_profile.gd), set in setup
@@ -621,6 +622,26 @@ func _rest_xf() -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, _rest_y), _rest_s)
 
 
+# Issue 2471: a node under hull_pivot that must stay registered to the drawn hull (fx's debris collider) takes the same
+# rest pose change as the hull: its transform with no rest pose is kept, and every hull write sets rest * that.
+func follow_rest(n: Node3D) -> void:
+	if n == null or n.get_parent() != hull_pivot:
+		return
+	_rest_followers.append([n, _rest_xf().affine_inverse() * n.transform])
+
+
+func _sync_rest_followers() -> void:
+	if _rest_followers.is_empty():
+		return
+	var xf := _rest_xf()
+	for i in range(_rest_followers.size() - 1, -1, -1):
+		var f: Array = _rest_followers[i]
+		if not is_instance_valid(f[0]) or (f[0] as Node).get_parent() != hull_pivot:
+			_rest_followers.remove_at(i)
+			continue
+		(f[0] as Node3D).transform = xf * (f[1] as Transform3D)
+
+
 func _ease_rest(dt: float) -> void:
 	if busy() and glide:
 		var r := _gl_rest_at(_gl_base_time(gl_p))
@@ -638,6 +659,7 @@ func _apply_rest_now() -> void:
 	if hull == null or not squad_kind.is_empty():
 		return
 	hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base)
+	_sync_rest_followers()
 
 
 func hold_wing_orbit(until: float) -> void:
@@ -656,8 +678,9 @@ func settled_hex_position() -> Vector3:
 	return par.global_transform * at if par != null else at
 
 
-# Issue 2499: the wing's hex sits next to its carrier's, judged on the hexes they settle on (the playback hexes), so a
-# carrier flying past a wing, or one leaving for a hex further away, never pulls the wing into an orbit.
+# Issue 2499: the wing's hex sits next to its carrier's, both where the views are now and on the hexes they settle on (the
+# playback hexes), so a carrier flying past a wing, leaving for a hex further away, or still flying in from afar (Artoo on
+# PR 2502) never pulls the wing into an orbit; the orbit blends in once the carrier has arrived.
 func guarding_carrier() -> bool:
 	if not is_instance_valid(guard_carrier):
 		return false
@@ -665,7 +688,8 @@ func guarding_carrier() -> bool:
 	var theirs: Vector3 = guard_carrier.settled_hex_position()
 	if mine == Vector3.INF or theirs == Vector3.INF:
 		return false
-	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() < GUARD_REACH
+	var now: Vector3 = guard_carrier.global_position - global_position
+	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() < GUARD_REACH and Vector2(now.x, now.z).length() < GUARD_REACH
 
 
 func _step_guard_orbit(dt: float) -> void:
@@ -2807,9 +2831,11 @@ func _step_motion(dt: float) -> void:
 			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
 			var centre := Vector3.UP * (hull_lift + band_y)
 			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
+			_sync_rest_followers()
 		elif squad_kind.is_empty():
 			# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
 			hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
+			_sync_rest_followers()
 		else:
 			hull.position = hull_base + bob + _guard_local_offset
 	if not puffs.is_empty():
