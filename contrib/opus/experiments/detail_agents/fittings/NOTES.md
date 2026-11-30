@@ -20,23 +20,27 @@ view set in the shared drender.py. `craft_spire` is unchanged (see below).
   gusset now stands on a forged foot pad on the root block, bolted down on both sides.
 - **Forged cap.** It used to be one plain wedge, and the core and the fore post stood up through it on the swept (blade and
   raked) caps: an ember wedge and an iron stub poked out of the cap. The cap is now built in three courses inside the old
-  cap's outline: a riveted skirt, a recessed waist with an ember heat vent and two louvre bars on each face, and a crown
-  whose top is an ember grille between two forged end blocks with a cross bar over the middle. The column now ends inside
-  the cap.
+  cap's outline: a riveted skirt, a recessed waist with an ember heat vent and two louvre bars on each face, a thin iron
+  crown band, and on top an ember grille between two forged end blocks. The grille's sloped sides follow the old cap's own
+  slope. On the swept caps (blade, raked) the whole sloped top is lit end to end; the flat caps (stepped, twin) keep one
+  cross bar over the middle. The column now ends inside the cap.
 - **Crown grille: why.** Before, the cap tops glowed only because the core poked through the cap. That glow was the
   brightest ember signal on the spire line at the battle camera. My first pass removed it, and the camera 26 crop showed
   the spires going dull. The crown grille puts the glow back on purpose (see `voidsworn_S10_fittings_cam26_spires_pair.jpg`).
+- **Crown revision (lead review, R360 brighter ember).** The first crown grille read smaller and dimmer than before at
+  camera 26, so the grille was widened to the old cap's slope and the middle bar dropped on the swept caps. Lit ember pixels
+  in the camera 26 spire crop: before 155, now 191, and brighter in total.
 - **craft_spire: unchanged.** It is 0.035 units tall on SF3, well below a pixel at any game camera, so detail added there
   would be triangles nobody sees. SF3 builds clean.
 
-## The one outline change, for the Board or the combined pass to decide
+## The one outline change (accepted by the lead: keep `_SPIRE_TOP_UNDER_CAP = True`)
 
 - **From above: unchanged, exactly.** Checked with a silhouette raster of every radiator triangle on S10: 0 pixels added
   or removed.
 - **Spire boxes: unchanged.** All five S10 spires have identical bounding boxes to the millimetre.
 - **From the side: one difference.** On the blade and raked profiles (S10's R1, R2, R4 and R5), the old side outline was
   flat-topped because the core and fore post stood up to full height through the swept cap. With the column ending inside
-  the cap, the side outline now follows the cap's designed sweep: 28,856 of 754,727 side-view pixels (3.8 percent) are
+  the cap, the side outline now follows the cap's designed sweep: 29,404 of 754,727 side-view pixels (3.9 percent) are
   gone, all in the fore-top corner above the swept caps.
 - **No sizes moved.** No height, width, count or position changed.
 - **To undo it,** set `_SPIRE_TOP_UNDER_CAP = False` in parts.py. The cap detail stays, but the ember wedge and stub come
@@ -48,11 +52,11 @@ view set in the shared drender.py. `craft_spire` is unchanged (see below).
 
 | sheet | before (2d2ba747) | after | change |
 |---|---|---|---|
-| voidsworn_S10 | 3900 | 5108 | +31.0% |
-| voidsworn_S11 | 2612 | 3680 | +40.9% |
-| voidsworn_S8 | 4896 | 6556 | +33.9% |
-| voidsworn_S9 | 1756 | 2432 | +38.5% |
-| voidsworn_S9O | no before build in merged3 | 3720 | |
+| voidsworn_S10 | 3900 | 5072 | +30.1% |
+| voidsworn_S11 | 2612 | 3656 | +40.0% |
+| voidsworn_S8 | 4896 | 6508 | +32.9% |
+| voidsworn_S9 | 1756 | 2408 | +37.1% |
+| voidsworn_S9O | no before build in merged3 | 3696 | |
 | voidsworn_SF3 | 276 | 276 | 0 (craft_spire unchanged) |
 | voidsworn_SB4 | no spires | | |
 
@@ -62,9 +66,11 @@ drop the waist louvre bars (24 triangles a cap) or one strap per post.
 
 ## Rounds
 
-- **Builds:** 4 S10 builds while iterating, then 2 final builds of all seven sheets (the last one after the crown
-  end-block fix that restored the exact boxes).
-- **Renders:** 4 rounds of the fittings views at samples=12 and 2 game-view rounds, then the finals at samples=16.
+- **Builds:** 4 S10 builds while iterating, then 2 final builds of all seven sheets (the second after the crown
+  end-block fix that restored the exact boxes), then one more S10 round and a third rebuild of all seven for the crown
+  revision.
+- **Renders:** 4 rounds of the fittings views at samples=12 and 2 game-view rounds, then the finals at samples=16, and the
+  crown revision's S10 (fittings and game) and S11 (fittings) finals at samples=16.
 
 ## Final check (all seven sheets, final parts.py)
 

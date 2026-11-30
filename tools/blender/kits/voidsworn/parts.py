@@ -1118,16 +1118,18 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             V = [(a0, -hy0, zz(a0, dz0)), (b0, -hy0, zz(b0, dz0)), (b0, hy0, zz(b0, dz0)), (a0, hy0, zz(a0, dz0)),
                  (a1, -hy1, zz(a1, dz1)), (b1, -hy1, zz(b1, dz1)), (b1, hy1, zz(b1, dz1)), (a1, hy1, zz(a1, dz1))]
             return V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-        p.add('cap%d' % ci, 'body', 'sworn', _join([course(-0.14, -0.085), course(-0.04, 0.0)]))
-        # the crown's heat vent: the crown's top course is an ember grille between two forged end blocks (they carry the old
-        # cap's top corners, so the outline is unchanged) with a cross bar over its middle, so the cap still glows from above at
-        # the battle camera (before, that glow came from the core standing up through the cap by accident)
-        cy = env(0.0)[1] * 0.86
+        p.add('cap%d' % ci, 'body', 'sworn', _join([course(-0.14, -0.085), course(-0.04, -0.025)]))
+        # the crown's heat vent: above a thin iron crown band, the whole top of the cap between two forged end blocks is an
+        # ember grille whose sloped sides follow the old cap's own slope (the end blocks carry the old cap's top corners, so the
+        # outline is unchanged). The lit crown is the "burning spires" read at the battle camera (R360 brighter ember), as
+        # large as the old cap-top glow, which came from the core standing up through the cap by accident. The flat caps
+        # (stepped, twin) keep a cross bar over the middle; the swept caps (blade, raked) leave their sloped top lit end to end.
         ey = env(0.04)[1] + 0.006
-        p.add('capcrown%d' % ci, 'body', 'embar', course(-0.01, 0.034, cy, cy, x0=xa + 0.02, x1=xb - 0.02))
+        p.add('capcrown%d' % ci, 'body', 'embar', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
         xm = (xa + xb) / 2
-        cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01),
-              course(-0.005, 0.04, ey, ey, x0=xm - 0.018, x1=xm + 0.018)]
+        cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01)]
+        if profile in (1, 2):
+            cb.append(course(-0.005, 0.04, ey, ey, x0=xm - 0.018, x1=xm + 0.018))
         p.add('capbar%d' % ci, 'body', 'sworn', _join(cb))
         wy = th * 0.82
         p.add('capwaist%d' % ci, 'body', 'siron', course(-0.09, -0.035, wy, wy, 0.0))
