@@ -40,28 +40,34 @@ function canonical(v) {
 const seal = tables => crypto.createHash('sha256').update(canonical(tables)).digest('hex');
 
 // Missing members use undefined, so a deletion and an explicit JSON null are distinct.
-const pick = (base, main, other) => equal(base, main) ? other : main;
-function mergeKeys(base, main, other, merge = pick) {
+// Only disjoint or identical edits combine. Two different edits to one entry (edit vs delete included) are left for the
+// agent with the entry named, so a fresh seal never certifies a merge that dropped one side's work (issue 2380, Artoo).
+const pick = (base, main, other, where) => {
+  if (equal(base, main)) return other;
+  if (equal(base, other) || equal(main, other)) return main;
+  throw new Error(`both sides changed ${where} differently`);
+};
+function mergeKeys(base, main, other, merge = pick, where = 'tables') {
   const keys = new Set([...Object.keys(main), ...Object.keys(other)]);
   const get = (doc, k) => Object.hasOwn(doc, k) ? doc[k] : undefined;
   return Object.fromEntries([...keys].flatMap(k => {
-    const value = merge(get(base, k), get(main, k), get(other, k));
+    const value = merge(get(base, k), get(main, k), get(other, k), `${where}.${k}`);
     return value === undefined ? [] : [[k, value]];
   }));
 }
 
-function mergeTable(base, main, other) {
+function mergeTable(base, main, other, where) {
   if (equal(base, main)) return other;
   if (equal(base, other) || equal(main, other)) return main;
-  if ((base === undefined || object(base)) && object(main) && object(other)) return mergeKeys(base ?? {}, main, other);
+  if ((base === undefined || object(base)) && object(main) && object(other)) return mergeKeys(base ?? {}, main, other, pick, where);
   if ([base, main, other].every(Array.isArray)) {
-    if (base.length !== main.length || base.length !== other.length) throw new Error('both sides edited an array and its length changed');
+    if (base.length !== main.length || base.length !== other.length) throw new Error(`both sides edited ${where} and its length changed`);
     // An insert paired with a delete can keep the length but shift positions. Defer a detected move.
     const moved = side => side.some((row, i) => !equal(row, base[i]) && base.some((old, j) => i !== j && equal(row, old)));
-    if (moved(main) || moved(other)) throw new Error('both sides edited an array and entries moved');
-    return main.map((row, i) => pick(base[i], row, other[i]));
+    if (moved(main) || moved(other)) throw new Error(`both sides edited ${where} and entries moved`);
+    return main.map((row, i) => pick(base[i], row, other[i], `${where}[${i}]`));
   }
-  return main;
+  throw new Error(`both sides changed ${where} differently`);
 }
 
 function mergeTables(base, main, other) {
@@ -70,13 +76,7 @@ function mergeTables(base, main, other) {
   }
   const tables = mergeKeys(base.tables, main.tables, other.tables, mergeTable);
   const metadata = ({ tables, sha256, ...rest }) => rest;
-  const mergeMetadata = (before, fromMain, fromOther) => {
-    if (!equal(before, fromMain) && !equal(before, fromOther) && !equal(fromMain, fromOther)) {
-      throw new Error('both sides edited the same table metadata');
-    }
-    return pick(before, fromMain, fromOther);
-  };
-  return { sha256: seal(tables), ...mergeKeys(metadata(base), metadata(main), metadata(other), mergeMetadata), tables };
+  return { sha256: seal(tables), ...mergeKeys(metadata(base), metadata(main), metadata(other), pick, 'metadata'), tables };
 }
 
 if (require.main === module) {
@@ -98,4 +98,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { TABLE_PATHS, formatTables, seal };
+module.exports = { TABLE_PATHS, formatTables, seal, mergeTables };

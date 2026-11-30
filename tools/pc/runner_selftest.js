@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawnSync, spawn } = require('child_process');
 const assert = require('assert');
-const { TABLE_PATHS, formatTables, seal } = require('../../godot/rules/tools/table_layout');
+const { TABLE_PATHS, formatTables, seal, mergeTables } = require('../../godot/rules/tools/table_layout');
 const here = __dirname;
 const read = p => fs.readFileSync(p, 'utf8');
 const write = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
@@ -130,6 +130,15 @@ function testTableLayout() {
       assert.equal(JSON.parse(read(path.join(repo, p))).sha256, seal(doc.tables));
     }
     pass('plain Git merges different rows in both tables, then the merged contents reseal');
+    // Artoo on 2387: two different edits to one entry (or edit vs delete) must never be auto-picked.
+    const sealed = t => ({ sha256: seal(t), tables: t });
+    const start = sealed({ W: { first: 0, same: 0, last: 0 } });
+    const joined = mergeTables(start, sealed({ W: { first: 1, same: 0, last: 0 } }), sealed({ W: { first: 0, same: 0, last: 2 } }));
+    assert.deepStrictEqual(joined.tables.W, { first: 1, same: 0, last: 2 });
+    for (const other of [{ W: { first: 0, same: 2, last: 0 } }, { W: { first: 0, last: 0 } }]) {
+      assert.throws(() => mergeTables(start, sealed({ W: { first: 0, same: 1, last: 0 } }), sealed(other)), /tables\.W\.same/);
+    }
+    pass('the table helper combines disjoint entry edits and leaves a same-entry clash for the agent, naming it');
   } finally {
     const checked = fs.realpathSync(repo);
     assert.equal(path.dirname(checked), fs.realpathSync(os.tmpdir()));
@@ -1760,7 +1769,7 @@ async function testTableConflict() {
   };
   const start = withTables({ W: { first: 0, same: 0, last: 0 } }, base);
   const main = withTables({ W: { first: 1, same: 1, last: 0 }, NEW: { a: 1 } }, start);
-  const ours = withTables({ W: { first: 0, same: 2, last: 2 }, NEW: { b: 2 } }, start);
+  const ours = withTables({ W: { first: 0, same: 0, last: 2 }, NEW: { b: 2 } }, start);
   write(path.join(remote, 'refs/heads/main'), main + '\n');
   write(path.join(remote, 'refs/heads', branch), ours + '\n');
   fs.unlinkSync(path.join(remote, 'refs/heads', branch + '-partial'));
@@ -1776,7 +1785,7 @@ async function testTableConflict() {
     assert.equal(doc.sha256, seal(doc.tables));
     assert.equal(raw, formatTables(doc));
   }
-  pass('tables-only clash is merged and resealed before the agent, with main winning shared entries');
+  pass('tables-only clash with disjoint entry edits is merged and resealed before the agent');
 }
 async function testChainRelease() {
   const stateOut = path.join(root, 'states'); fs.mkdirSync(stateOut); write(path.join(stateOut, 'result.txt'), '');

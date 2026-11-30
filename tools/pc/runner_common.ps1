@@ -188,15 +188,17 @@ function Resolve-RunnerConflict($repo, $from, $tip, $priority) {
       if ($code -eq 0) {
         Must-Git (@('-C',$repo,'add','--') + $files)
         Must-Git @('-C',$repo,'-c','commit.gpgsign=false','commit','--no-edit','--no-gpg-sign')
-        $note = "The runner merged and resealed the tables entry by entry ($($files -join ', ')); the main side won on shared entries. The merge is committed."
+        $note = "The runner merged and resealed the tables entry by entry ($($files -join ', ')); only entries changed on one side, or changed the same way on both, were combined. The merge is committed."
         Log $note
         return $note
       }
+      $tableClash = @($lines | ForEach-Object { "$_" } | Where-Object { $_ -like 'Table merge left for the agent:*' }) | Select-Object -First 1
     }
   }
   $context = if ($priority -eq 'theirs') { 'main was merged into this branch' } else { 'the saved -partial branch was merged into this branch' }
   $sides = if ($priority -eq 'theirs') { "main's change and this branch's change" } else { "this branch's change and the saved work" }
   $note = "Step one: $context and these files clash: $($files -join ', '). Resolve every clash keeping both sides' intent ($sides), then commit the merge before any other work."
+  if ($tableClash) { $note += " $tableClash." }
   Require-MergeTip $tip
   $file = Join-Path $out 'resume.txt'
   Put $file ("$note`nStage only the resolutions, not the generated task file. Do not push.`n$(Read $file)".Trim())
