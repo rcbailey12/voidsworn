@@ -64,6 +64,9 @@ var rest_yaw := 0.0
 var rest_shift := Vector3.ZERO
 var _rest_y := 0.0
 var _rest_s := Vector3.ZERO
+# R497 (issue 2501): a two-hex ship's rules root is its stern hex (its pivot); the drawn hull sits half a hex forward along
+# the keel so it covers its stern and bow hexes, and every turn swings it around the stern as the rules do. Zero otherwise.
+var foot_shift := Vector3.ZERO
 var _rest_seen := false
 const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
 var a4 := false              # an A4 kit ship (not mirrored)
@@ -350,6 +353,8 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	L = HT.drawn_length(code, cls)
 	if u.has("code"):
 		L = float(u.get("L", L))
+	# R497: only a battle unit carries two_hex (the rules view); podiums, benches and backdrops keep the hull centred
+	foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if bool(u.get("two_hex", false)) else Vector3.ZERO
 	bob_seed = randf() * 10.0
 	hull = Node3D.new()
 	hull.name = "hull"
@@ -581,7 +586,7 @@ func _fit() -> void:
 # The ship's visual centre in the board's frame, for camera targets, labels and fallback effects.
 # Keep the rules root on its hex so a flown path, revive or hit reaction cannot reset the lift.
 func visual_position() -> Vector3:
-	return position + Vector3.UP * (hull_lift + band_y) + basis * (_guard_local_offset + _rest_s)
+	return position + Vector3.UP * (hull_lift + band_y) + basis * (_guard_local_offset + _rest_s + foot_shift)
 
 
 # Issue 2471: set the drawn hull's rest pose. The first one on a ship lands at once (setup, before its effects are keyed);
@@ -598,7 +603,7 @@ func set_rest(yaw: float, shift: Vector3) -> void:
 
 # The drawn hull's settled offset from the rules root in the board frame, and its settled drawn yaw.
 func rest_offset() -> Vector3:
-	return Basis(Vector3.UP, cur_yaw) * rest_shift
+	return Basis(Vector3.UP, cur_yaw) * (rest_shift + foot_shift)
 
 
 func rest_position() -> Vector3:
@@ -610,7 +615,7 @@ func rest_heading() -> float:
 
 
 func _rest_xf() -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, _rest_y), _rest_s)
+	return Transform3D(Basis(Vector3.UP, _rest_y), _rest_s + foot_shift)
 
 
 func _ease_rest(dt: float) -> void:
@@ -777,7 +782,7 @@ func _draw_drop() -> void:
 		yaw = atan2(to_cam.x, to_cam.z) - rotation.y
 	# the quad's own height axis stretches (not the parent's x), so it never shears with heading (Fable, PR 1874 item 10)
 	if _guard_local_offset.is_zero_approx():
-		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(0, plane + h * 0.5, 0))
+		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(foot_shift.x, plane + h * 0.5, 0))   # R497: under the footprint centre
 	else:
 		var foot := Vector3(0, plane, 0)
 		var along := top - foot
@@ -787,7 +792,7 @@ func _draw_drop() -> void:
 			side = along.cross(Vector3.RIGHT).normalized()
 		var face := side.cross(along).normalized()
 		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
-	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(0, plane, 0))
+	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(foot_shift.x if _guard_local_offset.is_zero_approx() else 0.0, plane, 0))
 
 
 func _rel(n: Node3D) -> Transform3D:
@@ -871,7 +876,7 @@ func _ring() -> void:
 	m.albedo_color = EMBER
 	m.emission_enabled = true
 	ring.material_override = m
-	ring.position.y = hull_lift - 0.3
+	ring.position = Vector3(foot_shift.x, hull_lift - 0.3, 0.0)   # R497: centred on a two-hex ship's whole footprint
 	ring.visible = false
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
@@ -898,7 +903,9 @@ func set_marker(friend: bool) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r0 := _footprint_radius()
 	var w := 0.5
-	if friend:
+	if foot_shift.x > 0.0:
+		_two_hex_marker(st, friend, w)
+	elif friend:
 		for i in 48:
 			var a0 := TAU * i / 48.0
 			var a1 := TAU * (i + 1) / 48.0
@@ -927,6 +934,47 @@ func set_marker(friend: bool) -> void:
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.position.y = hull_lift - 0.25
 	add_child(marker)
+
+
+# R497 (issue 2501): a two-hex ship's footprint covers its stern hex (the root) and its bow hex (one hex along +x): yours is
+# a mint capsule around both hex centres, an enemy's the two hexes' outline with each side broken in the middle (the
+# shared side left out), the same marker law as every other ship (PR 2473).
+func _two_hex_marker(st: SurfaceTool, friend: bool, w: float) -> void:
+	var len := HT.HEX_ACROSS
+	if friend:
+		var r0 := 7.4
+		var pts: Array = []
+		for i in 25:   # stern half circle, then bow half circle
+			var a := PI * 0.5 + PI * i / 24.0
+			pts.append(Vector3(cos(a), 0, sin(a)))
+		for i in 25:
+			var a := -PI * 0.5 + PI * i / 24.0
+			pts.append(Vector3(cos(a), 0, sin(a)))
+		for i in pts.size():
+			var j := (i + 1) % pts.size()
+			var c0 := Vector3(len, 0, 0) if i >= 25 else Vector3.ZERO
+			var c1 := Vector3(len, 0, 0) if j >= 25 else Vector3.ZERO
+			var p0: Vector3 = pts[i]
+			var p1: Vector3 = pts[j]
+			for v in [c0 + p0 * r0, c1 + p1 * r0, c1 + p1 * (r0 - w), c0 + p0 * r0, c1 + p1 * (r0 - w), c0 + p0 * (r0 - w)]:
+				st.add_vertex(v)
+		return
+	var r0 := _footprint_radius_one() + 0.6
+	for hex in [[Vector3.ZERO, 5], [Vector3(len, 0, 0), 2]]:
+		for i in 6:
+			if i == int(hex[1]):
+				continue
+			var a := Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0)))
+			var b := Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0)))
+			for seg in [[0.0, 0.38], [0.62, 1.0]]:
+				var p0: Vector3 = a.lerp(b, seg[0])
+				var p1: Vector3 = a.lerp(b, seg[1])
+				for v in [hex[0] + p0 * r0, hex[0] + p1 * r0, hex[0] + p1 * (r0 - w), hex[0] + p0 * r0, hex[0] + p1 * (r0 - w), hex[0] + p0 * (r0 - w)]:
+					st.add_vertex(v)
+
+
+func _footprint_radius_one() -> float:   # one hex's footprint radius (a cruiser fills its own hex)
+	return 7.4 + 1.25
 
 
 func _color_marker(mat: StandardMaterial3D) -> void:

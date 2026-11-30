@@ -1,0 +1,83 @@
+Saved Godot results: changed battles
+Later differences count changed records after the first, aligned by turn index.
+FAIL battle s2
+  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
+  state.units[4].q: 15 -> 14
+  later changed records: 170; total records: 171 -> 167
+FAIL battle s9
+  turn 0, round 1, after tick player; unit x06 (player penitent)
+  state.units[1].r: 2 -> 5
+  later changed records: 441; total records: 382 -> 442
+FAIL battle s24
+  turn 0, round 1, after tick player; unit x015 (enemy h_picket)
+  state.units[8].q: 19 -> 17
+  later changed records: 563; total records: 564 -> 564
+FAIL battle t_casttwice
+  turn 24, round 2, after fire x03; unit x03 (player i_carrier)
+  state.units[0].q: 10 -> 9
+  later changed records: 92; total records: 117 -> 94
+FAIL battle t_flakskip
+  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
+  state.units[2].r: 11 -> 10
+  later changed records: 110; total records: 111 -> 92
+FAIL battle t_angles
+  turn 0, round 1, after tick player; unit none (battle state)
+  record.rng: 2192515305 -> 360949492
+  later changed records: 78; total records: 79 -> 79
+FAIL battle t_glasscorrected
+  turn 8, round 1, after fire x05; unit x05 (enemy h_boss)
+  state.units[2].aiLastT: <missing> -> "@x03"
+  later changed records: 97; total records: 106 -> 101
+FAIL battle t_heg_secondvolley
+  turn 26, round 2, after fire x07; unit x07 (enemy h_boss)
+  state.units[3].aiLastT: "@x04" -> "@x08"
+  later changed records: 111; total records: 138 -> 120
+FAIL battle t_heg_totalinterdiction
+  turn 0, round 1, after tick player; unit none (battle state)
+  record.rng: 1368858051 -> 2000693721
+  later changed records: 146; total records: 124 -> 147
+FAIL battle t_heg_sevenbreach
+  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
+  state.units[4].q: 17 -> 18
+  later changed records: 109; total records: 110 -> 105
+FAIL battle t_heg_fullgroup
+  turn 34, round 3, after fire x03; unit x05 (player bomber)
+  state.units[3].hexMoved: 4 -> 5
+  later changed records: 93; total records: 119 -> 128
+FAIL battle t7a_flightpaths
+  turn 10, round 1, after death x08; unit x03 (player i_carrier)
+  state.units[0].crew: 36 -> 35
+  later changed records: 83; total records: 93 -> 94
+FAIL battle t7a_replay
+  turn 24, round 2, after fire x03; unit x03 (player i_carrier)
+  state.units[0].hexMoved: 4 -> 5
+  later changed records: 79; total records: 104 -> 73
+FAIL battle t7a_starlings
+  turn 16, round 1, after end activation; unit x04 (player i_wisp)
+  state.units[1].dealt: 4 -> 8
+  later changed records: 86; total records: 103 -> 87
+FAIL battle t7a_flightcast
+  turn 0, round 1, after tick player; unit none (battle state)
+  record.rng: 1335855985 -> 3799257468
+  later changed records: 98; total records: 99 -> 93
+FAIL battle t7a_forgeahead
+  turn 0, round 1, after tick player; unit none (battle state)
+  record.rng: 2535586129 -> 704020316
+  later changed records: 120; total records: 121 -> 104
+FAIL battle s1480
+  turn 0, round 1, after tick player; unit x012 (enemy h_vanguard)
+  state.units[6].q: 17 -> 16
+  later changed records: 236; total records: 237 -> 216
+FAIL battle r1653_mirror
+  turn 0, round 1, after tick player; unit x011 (enemy h_picket)
+  state.units[6].q: 17 -> 18
+  later changed records: 162; total records: 163 -> 138
+FAIL battle t7a_flightcast_m3
+  turn 0, round 1, after tick player; unit none (battle state)
+  record.rng: 1335855985 -> 3799257468
+  later changed records: 92; total records: 75 -> 93
+FAIL battle t7a_forgeahead_m3
+  turn 0, round 1, after tick player; unit none (battle state)
+  record.rng: 2535586129 -> 704020316
+  later changed records: 116; total records: 117 -> 99
+FAIL: saved Godot results; 379 battles checked, 20 changed, 0 other files changed, 20 failures; 25.709 s

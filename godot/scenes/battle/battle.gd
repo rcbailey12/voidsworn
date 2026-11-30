@@ -3293,7 +3293,9 @@ func _rest_obstacles(sv: ShipView) -> Array:
 func _solve_rest(u: Dictionary, sv: ShipView, pos: Vector3, yaw: float) -> Dictionary:
 	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty() or bool(u.get("squadron", false)):
 		return {"yaw": 0.0, "shift": Vector3.ZERO}
-	return REST_POSE.solve(Vector3(pos.x, 0.0, pos.z), yaw, _flight_half(sv, 0.0), _rest_obstacles(sv))
+	# R497: a two-hex hull is centred half a hex ahead of its stern (its rules root); it twists or slides from there
+	var at := pos + Basis(Vector3.UP, yaw) * sv.foot_shift
+	return REST_POSE.solve(Vector3(at.x, 0.0, at.z), yaw, _flight_half(sv, 0.0), _rest_obstacles(sv))
 
 
 # Issue 2471: two hulls share the room. Each idle neighbour whose drawn hull sits too close to this one's rest pose solves
@@ -5371,7 +5373,8 @@ func _overlay() -> void:
 		board.set_outline(out if reach_map.size() > 0 else {})
 		for tid in _red_ring_targets():
 			var e: Dictionary = VU[tid]
-			rings[board.key(e["q"], e["r"])] = TARGET_RING
+			for h in e.get("foot", [e]):   # R497: both hexes of a two-hex target
+				rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_RING
 	else:
 		board.set_outline({})
 	if ability_mode:
@@ -5631,7 +5634,7 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		rm.albedo_color = Color(0.6, 0.85, 1.0)
 		ring.material_override = rm
-		ring.position.y = -0.3
+		ring.position = Vector3(sv.foot_shift.x, -0.3, 0.0)   # R497: around a two-hex ship's whole footprint
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ghost.add_child(ring)
 	ghost.visible = true
@@ -5640,7 +5643,7 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 	if is_instance_valid(ghost_hull):
 		var end_band := float(preview.get("end_band", sv.band_y))
 		# issue 2471: the ghost stands in the drawn rest pose the hull will settle into at that hex
-		var rest := Transform3D(Basis(Vector3.UP, float(preview.get("rest_yaw", 0.0))), preview.get("rest_shift", Vector3.ZERO))
+		var rest := Transform3D(Basis(Vector3.UP, float(preview.get("rest_yaw", 0.0))), preview.get("rest_shift", Vector3.ZERO) + sv.foot_shift)   # R497: a two-hex hull sits forward of its stern hex
 		ghost_hull.transform = rest * Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
 
 
@@ -6086,6 +6089,11 @@ func _unit_at(q: int, r: int) -> Dictionary:
 	for u in V.get("units", []):
 		if not u["dead"] and int(u["q"]) == q and int(u["r"]) == r:
 			return u
+	for u in V.get("units", []):   # R497: a two-hex ship is picked, aimed at and shot from either of its hexes
+		if not u["dead"] and bool(u.get("two_hex", false)):
+			for h in u.get("foot", []):
+				if int(h["q"]) == q and int(h["r"]) == r:
+					return u
 	return {}
 
 
@@ -6323,7 +6331,7 @@ func _rotate(d: int) -> void:
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
 		if rot != 0 and not _turns_ok(rot):
-			hud.toast("No turn left this activation." if absi(rot) == 1 else "It cannot turn that far in place this activation (it would stop at the middle heading).")
+			hud.toast("No room to turn: the bow would swing into a ship, terrain or the edge." if _turn_no_room else "No turn left this activation." if absi(rot) == 1 else "It cannot turn that far in place this activation (it would stop at the middle heading).")
 			return
 		_plan_step()
 		plan = null if rot == 0 else {"q": int(u["q"]), "r": int(u["r"]), "f": posmod(int(u["facing"]) + rot, 6), "cost": 0, "t": absi(rot), "path": [], "rot": rot}
@@ -6359,7 +6367,11 @@ func _rotate(d: int) -> void:
 # skill's free turn, a free pivot, else movement and a turn charge). Each step is its own rotate at the commit, and the rules end the activation after a step that leaves the
 # ship with no movement and no gun on an enemy (battle_api _done_raw), so a middle heading like that cannot be planned
 # through (Codex on PR 1643, run 2). Read only: the copy is thrown away.
+var _turn_no_room := false   # R497: set when the last _turns_ok refusal was a two-hex ship's bow with no room to swing
+
+
 func _turns_ok(rot: int) -> bool:
+	_turn_no_room = false
 	var n := absi(rot)
 	if not _api_join():
 		return false
@@ -6370,6 +6382,9 @@ func _turns_ok(rot: int) -> bool:
 	var v = R.dup(ru)
 	for k in n:
 		if not R.canRotate(v):
+			return false
+		if not R.turnRoom(v, signi(rot)):   # R497: a two-hex ship's bow needs room for each step
+			_turn_no_room = true
 			return false
 		R.spendTurn(v)   # the rules' own charge for one turn: Thorne's rider turn, a skill's free turn, a free pivot, else movement and a turn (Artoo on PR 1876)
 		v["facing"] = posmod(int(v["facing"]) + signi(rot), 6)

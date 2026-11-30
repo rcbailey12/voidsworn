@@ -177,6 +177,23 @@ a second aid, never the fix. Rules unchanged (7.4). Why: every hull drew at 1.6 
 than a hex, dreadnoughts about 2.5 hexes), so neighbouring big ships always overlapped: "ships can get cluttered and
 smushed together, especially when big capitals or around stations" (Nov 30 playtest); he picked option A, "your pick makes
 sense for big ships, let's see how it plays". Set: Ryan, Nov 30 2026 (R491), replacing the Oct 26 SHIP_K 1.6 framing.
+Since R497 the top tier covers two hexes in the rules and draws exactly two hexes long (7.10b), above this curve.
+
+7.10b **Top-tier ships take two hexes, and draw exactly that long.** Every dreadnought, super-dreadnought, battle-barge,
+bio-titan, ark and tomb-ark, player or enemy, bosses included, covers two hexes in a line along its facing: its stern hex
+(its pivot and position) and its bow hex. Moving moves both, and both must be open (the bow may cross a friendly ship
+mid-move, never terrain, the board edge or an enemy); turning swings the bow around the stern, and a turn with no room for
+the bow is refused with a message, never silently. Distances (range, adjacency, ramming, boarding, auras) run between
+nearest hexes; bearings (firing arcs, shield sides, rear hits) between ship centres; a sight line is clear if any hex of
+one sees any hex of the other; either hex can be clicked and shot, and a shot hits the ship once. Ships do not block sight
+(as before). The bow rams. Deployment, reinforcements, legion rises, skill moves and restored states all place both hexes
+(one shared placement fix: same pivot and facing if it fits, else the nearest pivot with the same facing, else any
+facing). The hull draws two hexes long (render/hull_table.gd TWO_HEX_LEN) centred on its two hexes; the footprint marker,
+selection ring, plan ghost and drop-line use the same footprint. One list (rules.gd TWO_HEX_CLS) and one footprint rule
+(footOf, footFits, settleFoot) serve every faction and backlog ship (R490). This changes the rules on purpose (7.4 and 3.1:
+saved results regenerate with the changed-battle list). Why: "for the top ships, should we just commit those two being 2
+hexes and have size match? that makes those super ships distinct"; "i think we commit to everything now in one pass".
+Set: Ryan, Nov 30 2026 (R497, issue 2501), on top of 7.10a's ladder (the top tier now draws a full two hexes).
 
 ## 8. Battle sound
 

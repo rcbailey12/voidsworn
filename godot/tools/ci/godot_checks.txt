@@ -94,6 +94,7 @@ headless|campaign/test/beat3_paths_test.gd|-|-|issue 1990: every faction's beat 
 headless|campaign/test/tree_handoff_test.gd|step:Tree hand-off (campaign picks reach the battle)|-|already its own step (issue 335)
 headless|rules/test/api_smoke.gd|-|-|plays scenario s1 through the rules API the battle scene uses, to its end
 headless|rules/test/undo_test.gd|-|-|issue 1450: undo a move before firing: the whole state and dice come back, a free or pivot turn comes back, battles with every move undone and redone end identical, and undo is refused after a shot, fire on the move, ram, boarding, ability, order, Command, the ship ending, the enemy phase or any other change
+headless|rules/test/two_hex_2501_test.gd|-|-|issue 2501 (R497): top-tier ships cover two hexes: footprint and picking, reach and the bow, turns refused out loud, range, sight and targeting from and at either hex, ramming with the bow, boarding contact, deployment of every top hull, the shared placement fix
 headless|rules/test/arrival_preview_test.gd|-|-|issue 1289: the rules name the reinforcement hull at battle start without changing the battle, and the ship that arrives is that hull
 headless|rules/test/safety/ruled_numbers_test.gd|-|-|issue 979: 15 independent rules values with FINDINGS references, no browser fixtures; also run by the rules safety net
 headless|rules/test/effect_caps_test.gd|-|res://rules/test/effect_caps_cases.json|effect cap sums and derives match the saved cases

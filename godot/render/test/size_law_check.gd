@@ -61,7 +61,7 @@ func _classes(fac: String) -> Array:
 func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 	_n += 1
 	var u := {"id": "s%d" % _n, "fac": fac, "cls": cls, "q": q, "r": r, "facing": facing, "size": 0.9,
-		"side": "player", "dead": false, "squadron": false}
+		"side": "player", "dead": false, "squadron": false, "two_hex": HT.two_hex(cls)}
 	var sv := SV.new()
 	world.add_child(sv)
 	var at: Vector3 = battle.board.hex_world(q, r)
@@ -78,6 +78,7 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 		sv.fac = fac
 		sv.tp = THRUST.of(fac)
 		sv.L = HT.drawn_length(code, cls)
+		sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if HT.two_hex(cls) else Vector3.ZERO
 		sv.hull = Node3D.new()
 		sv.add_child(sv.hull)
 		var mesh := BoxMesh.new()
@@ -111,6 +112,25 @@ func _clear_up() -> void:
 	battle.VU.clear()
 
 
+# R497 (issue 2501): the hexes a ship covers in the rules: its own, plus the bow hex for a two-hex class. Placements the
+# rules forbid (a ship on another's bow hex) are skipped, as a battle never makes them.
+const DIRS := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+
+
+func _foot(cls: String, q: int, r: int, f: int) -> Array:
+	var out := ["%d,%d" % [q, r]]
+	if HT.two_hex(cls):
+		out.append("%d,%d" % [q + int(DIRS[f][0]), r + int(DIRS[f][1])])
+	return out
+
+
+func _clash(a: Array, b: Array) -> bool:
+	for k in a:
+		if k in b:
+			return true
+	return false
+
+
 func _pairs() -> void:
 	for fac in FACS:
 		for cls in _classes(fac):
@@ -119,6 +139,8 @@ func _pairs() -> void:
 			var banded := 0
 			for f1 in 6:
 				for f2 in 6:
+					if _clash(_foot(cls, 0, 0, f1), _foot(cls, 1, 0, f2)):
+						continue
 					var a := _ship(fac, cls, 0, 0, f1)
 					var b := _ship(fac, cls, 1, 0, f2)
 					worst = minf(worst, _clear(a, b))
@@ -136,9 +158,17 @@ func _crowds() -> void:
 		var line := _classes(fac)
 		var worst := INF
 		for roll in 12:
-			var ships: Array = [_ship(fac, FLAGSHIP[fac], 0, 0, rng.randi() % 6)]
+			var f0 := rng.randi() % 6
+			var ships: Array = [_ship(fac, FLAGSHIP[fac], 0, 0, f0)]
+			var taken: Array = _foot(FLAGSHIP[fac], 0, 0, f0)
 			for d in NB:
-				ships.append(_ship(fac, line[rng.randi() % line.size()], int(d[0]), int(d[1]), rng.randi() % 6))
+				var cls: String = line[rng.randi() % line.size()]
+				var f := rng.randi() % 6
+				var foot := _foot(cls, int(d[0]), int(d[1]), f)
+				if _clash(foot, taken):
+					continue
+				taken.append_array(foot)
+				ships.append(_ship(fac, cls, int(d[0]), int(d[1]), f))
 			for i in ships.size():
 				for j in range(i + 1, ships.size()):
 					worst = minf(worst, _clear(ships[i], ships[j]))
@@ -153,6 +183,8 @@ func _stations() -> void:
 		for cls in _classes(fac):
 			var worst := INF
 			for f in 6:
+				if _clash(_foot(cls, 1, 0, f), ["0,0"]):
+					continue
 				var sv := _ship(fac, cls, 1, 0, f)
 				worst = minf(worst, ALT.flat_gap(sv.rest_position(), sv.flight_half, sv.rest_heading(), box["pos"], box["half"], 0.0))
 				_clear_up()
@@ -181,7 +213,7 @@ func _ladder() -> void:
 	var cr := HT.drawn(float(HT.CLS_LEN["Cruiser"]))
 	var low_top := INF
 	for c in TOP:
-		low_top = minf(low_top, HT.drawn(float(HT.CLS_LEN[c])))
+		low_top = minf(low_top, HT.drawn_length("", c))
 	_row("ladder top tier over a battleship", low_top >= TOP_OVER_BB * bb - 0.01,
 		"smallest top-tier ship %.2f is %.2f battleships (want %.2f)" % [low_top, low_top / bb, TOP_OVER_BB])
 	var carrier := HT.drawn(float(HT.CLS_LEN["Carrier"]))
