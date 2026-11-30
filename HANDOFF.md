@@ -35,6 +35,10 @@ voidsworn_test\<job>\out_*; relay branch pc-out-<job>):
 - Tonight: retry the kept_pictures_1129 relay in small batches (batch 4 got HTTP 500); rerun 1412 Picket and Cordon on
   a quiet PC with the V2 Directorate stack.
 
+**First job.** Codex lanes are idle (B and F just finished): fill them from backlog_path.md. Open PRs to review: 2451
+(flash refusal), 2450 (Muse plan review), 2448 (Astra plan review), 2447 (Glasswright shell), 2446 (Sunward detail
+pilot), 2432 (Corsair slits), 2444 (ring), 2357 (frame spikes); 1725 parked. Ryan's exe pick: Board recommends 2357 first.
+
 **Disk.** C: 326 GB free (35 this morning). Next: the pictures relay retry, then the finished neon-review-* T3 worktrees
 once a day old (about 66 GB). Never Videos or Ryan's own files.
 
