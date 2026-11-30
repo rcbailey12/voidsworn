@@ -13,6 +13,20 @@ This page is how to write that bat so the Board accepts it first time (issue 130
    `set "JW_STEP=<name>" & set "JW_EXPECT=<output>" & call "%JW%" run <seconds> "%JW_GODOT%" ...`
 4. Send the path to the Board. Once the Board has queued a bat, it is never edited: a change ships under a new name.
 
+## Capture preflight (issue 2386)
+
+Start video jobs with `job_wrap init` and list `ffmpeg`. Set `LB_VIDEO=1` before calling `look_bench.bat` when a
+later step will encode its frames, stop if the bench returns non-zero, and read `JW_FFMPEG` from the bench output's
+`tools.cmd`. Stills do not need ffmpeg. The check looks on PATH and in the WinGet Gyan.FFmpeg install, as well as the
+PC's explicit ffmpeg settings. It installs nothing. For other Godot still jobs, set `JW_CAPTURE_FIRST=1` before
+`job_wrap init`. The disk check uses C: and the runner's `min_free_gb` setting.
+
+The look bench checks GPU clearance and its pinned Godot before checkout. Once the pins are local, it checks the
+selected rows on both before import or capture, copying missing generated hulls from `LB_SHIPS` and checking again.
+`player_path` checks the installed pack before recording. Loose hull files cannot fix a pack, so re-export it if
+the check names a missing hull. The watchdog still controls GPU admission. Run the fake-folder check in Windows
+PowerShell with `powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/capture_preflight_selftest.ps1`.
+
 ## What the head does for you
 
 `tools/pc/jobs/opus_job_head.bat`, called from the installed main copy in `tools_live` (it refuses to run from
@@ -22,7 +36,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   (the tools_live watchdog with its strict hash check, the GPU label, the tool preflight); the path and sha256 of
   `tmo.bat` and `run_timeout.ps1` in `status.txt` (fail closed when either is missing); the watchdog's throwaway Godot
   profile kept on (issue 1228); Ryan's real `battle_opts.json` and `board_look.cfg` hashed.
-- Tool preflight lookup (issue 1352): `ffmpeg` is `FFMPEG_EXE`, `voidsworn_test\ffmpeg\bin`, PATH, then `imageio_ffmpeg` asked from each candidate Python, then `site-packages\imageio_ffmpeg\binaries`; `pil` is `PIL_PYTHON`, ComfyUI's Python, `py -0p` (newest first), then `python` on PATH, skipping the WindowsApps stub; each probe has one 20 s deadline covering its exit and its output pipes (a probe that misses it has its process tree stopped and the next candidate is tried), `preflight.txt` names the source that won, and `tools.cmd` keeps non-ASCII paths intact (UTF-8 between two `chcp` lines, only when a path needs it).
+- Tool preflight lookup (issue 1352): `ffmpeg` is `FFMPEG`, `FFMPEG_EXE`, `voidsworn_test\ffmpeg\bin`, PATH, WinGet, then `imageio_ffmpeg` asked from each candidate Python, then `site-packages\imageio_ffmpeg\binaries`; `pil` is `PIL_PYTHON`, ComfyUI's Python, `py -0p` (newest first), then `python` on PATH, skipping the WindowsApps stub; each probe has one 20 s deadline covering its exit and its output pipes (a probe that misses it has its process tree stopped and the next candidate is tried), `preflight.txt` names the source that won, and `tools.cmd` keeps non-ASCII paths intact (UTF-8 between two `chcp` lines, only when a path needs it).
 - `checkout <name> <sha>`: a fresh checkout of that exact commit inside the attempt folder, from the shared
   `repo-mirror.git`; HEAD must equal the pin. With `OJ_SLOTS=1` (issue 1659, Ryan Nov 22; the template sets it to 1 since the Windows slot proofs passed, Board Nov 23; a bat sets 0 to opt out) it
   resets a warm slot instead: `voidsworn_test\slots\slot_gpu_1`, `slot_gpu_2` (`OJ_SLOT_KIND=gpu`) or `slot_cpu` (`cpu`),

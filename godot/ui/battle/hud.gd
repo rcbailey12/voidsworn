@@ -50,8 +50,8 @@ const LOG_VIEW_MAX := 200
 var font: Font                      # sentences: Barlow Regular (the orders sheet, R176)
 var font_semi: Font                 # buttons, short labels: Barlow Medium
 var font_name: Font                 # names in capitals: Big Shoulders Display (banner, menu and end card titles)
-var font_goth: Font                 # display (banner, end card): Chakra Petch Bold, tracked caps
-var font_caps: Font                 # section heads and tags: Chakra Petch Bold, tracked caps
+var font_goth: Font                 # display (banner, end card): Big Shoulders Display, tracked caps
+var font_caps: Font                 # section heads and tags: Big Shoulders Display, tracked caps
 var font_num: Font                  # numbers that decide something (odds, damage, hull, keys): Azeret Mono
 var font_num_b: Font                # the same, bold
 var font_act: Font                  # the finish button's caps label
