@@ -7,9 +7,11 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
 const FXDeath := preload("res://fx/fx_death.gd")
+const FX := preload("res://fx/fx.gd")
 var fails: Array = []
 var heard: Array = []
 var heard_at: Dictionary = {}
+var heard_gain: Dictionary = {}
 var s: Node
 
 class FakeShip extends RefCounted:
@@ -54,8 +56,9 @@ func _run() -> void:
 	s = Sfx.new()
 	root.add_child(s)
 	await process_frame
-	s.cue_started.connect(func(n, _o):
+	s.cue_started.connect(func(n, opts):
 		heard.append(n)
+		heard_gain[n] = float(opts.get("gain", 1.0))
 		heard_at[n] = s._now())
 
 	# (6) weapon shots stay dry: no gun cue gains a delayed tail layer.
@@ -81,6 +84,7 @@ func _run() -> void:
 	await create_timer(0.03).timeout
 	var hl := _len("hit_heavy")
 	_ok(hl >= 2.4, "capital (heavy) hull hit carries a tail (length %.2f s, needs 2.4)" % hl)
+	await _hit_tier_audio()
 
 	# (5) death cues vary a little in pitch each time, reproducibly under a seed.
 	s.stop_all()
@@ -189,6 +193,58 @@ func _run() -> void:
 	await create_timer(0.15).timeout
 	print("SOUND WEIGHT CHECK ", "PASS" if fails.is_empty() else "FAIL (%d)" % fails.size())
 	quit(0 if fails.is_empty() else 1)
+
+func _hit_tier_audio() -> void:
+	for row in [["hegemony", "hit_rail"], ["chorus", "hit_wet"], ["ithar", "hit_glass"], ["deathless", "hit_obsidian"]]:
+		s.stop_all()
+		s.last.clear()
+		heard.clear()
+		heard_gain.clear()
+		var skips: Array[Callable] = []
+		s.armor_glance("gauss", row[0], Vector3.ZERO,
+			func(_at: float, fn: Callable) -> void: skips.append(fn))
+		for skip in skips:
+			skip.call()
+		await create_timer(0.03).timeout
+		_ok(heard.has(row[1]) and is_equal_approx(float(heard_gain.get(row[1], 0.0)), 0.5),
+			"%s glance uses %s at half gain" % [row[0], row[1]])
+		_ok(not heard.has("hit_heavy") and heard.has("patter_hull") == (row[0] == "hegemony"),
+			"%s glance has no heavy tail, with skip only on metal" % row[0])
+
+	var fx := FX.new()
+	root.add_child(fx)
+	fx.manual = true
+	fx.setup({"sfx": s, "quality": "max"})
+	var body := Node3D.new()
+	root.add_child(body)
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(12, 3, 4)
+	mi.mesh = mesh
+	body.add_child(mi)
+	fx.add_ship("T", body, {"faction": "voidsworn", "cls": "Cruiser", "meshes": [mi], "size": 1.0})
+	fx.dstate["hit_logging"] = true
+	for hit in [{"hull": 0, "shield": 8}, {"hull": 0, "shield": 0, "armorFraction": 0.6},
+			{"hull": 9, "shield": 0, "armorFraction": 0.6}]:
+		s.stop_all()
+		s.last.clear()
+		heard.clear()
+		fx.dstate["hit_log"] = []
+		fx.standalone_hit("T", hit, Vector3.BACK * 50.0, false)
+		fx.step(0.06)
+		_ok(not heard.has("dmg_breach_vent"), "the vent cue does not play on contact")
+		fx.step(0.12)
+		await create_timer(0.03).timeout
+		var vents: Array = fx.dstate["hit_log"].filter(func(e): return e.what == "vent")
+		var expected: int = 1 if hit.hull > 0 else 0
+		_ok(heard.count("dmg_breach_vent") == expected and vents.size() == expected,
+			"one vent cue with its afterbeat on penetration only (shield %d, hull %d)" % [hit.shield, hit.hull])
+		if expected == 1:
+			_ok(float(heard_gain.get("dmg_breach_vent", 1.0)) < 0.5, "the afterbeat cue stays quiet")
+	fx.release()
+	fx.free()
+	body.free()
+
 
 # The charge cue starts first, then the shot after a short lead.
 func _charge_check(charge: String, shot: String, fire: Callable) -> void:
