@@ -2558,10 +2558,13 @@ func _cut_refresh(fx) -> void:
 		return
 	if not has_meta("cut_job") and not has_meta("cut_after_damage"):
 		return
-	if fx.now - _cut_t < CUT_REFRESH:
+	# One due time for both tests: "now - t < 6" can hold while "t + 6 <= now" also holds after rounding, and then
+	# fx.later runs the retry at once, which recursed until the stack overflowed (CI, PR 2423, Nov 30).
+	var due := _cut_t + CUT_REFRESH
+	if fx.now < due:
 		if not _cut_pending:
 			_cut_pending = true
-			fx.later(_cut_t + CUT_REFRESH, func l_cut_refresh() -> void:
+			fx.later(due, func l_cut_refresh() -> void:
 				_cut_pending = false
 				_cut_refresh(fx))
 		return
