@@ -155,6 +155,18 @@ const [safeCwd, safeArgs] = read(probeMarker).split(/\r?\n/);
 assert.equal(safeCwd.toLowerCase(), release.toLowerCase());
 assert.equal(safeArgs, '--rendering-method|gl_compatibility|--headless|two words');
 console.log('PASS: the shipped safe launcher runs the adjacent EXE from an export-only folder and passes gl_compatibility');
+// Nov 30 playtest (Artoo on PR 2457): the normal launcher runs the same EXE from its own folder with the caller's quoted
+// arguments and never adds a renderer flag, so the game starts in the project's default renderer (Forward+).
+fs.rmSync(probeMarker, { force: true });
+const playPlayed = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${path.join(release, playName)}" --headless "two words"`], {
+  cwd: root, windowsVerbatimArguments: true, windowsHide: true, timeout: 10000, encoding: 'utf8',
+  env: { ...process.env, SAFE_MARKER: probeMarker },
+});
+assert.equal(playPlayed.status, 23, `${playPlayed.error || ''}\n${playPlayed.stdout}\n${playPlayed.stderr}`);
+const [playCwd, playArgs] = read(probeMarker).split(/\r?\n/);
+assert.equal(playCwd.toLowerCase(), release.toLowerCase());
+assert.equal(playArgs, '--headless|two words');
+console.log('PASS: the shipped normal launcher runs the adjacent EXE from an export-only folder with no renderer flag');
 
 // Try the real Play launcher with a harmless executable in the promoted folder.
 const play = path.join(build, 'tools/pc/play_godot.bat');
