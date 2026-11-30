@@ -2,8 +2,67 @@
 # A16/A17 establish the character: mixed sizes, real thickness and stacked laps.
 # The issue 633 courses and the shallow craft slabs lost that character.
 import math
+import os
+import importlib.util
 from types import MethodType
 from mathutils import Vector
+
+_SLITS = None
+
+
+def slit_rule():
+    """the salvaged slit rule (SLITS), from its one home in the faction's paint stack (loaded by file path: another kit's
+    module may already be imported under the same name)"""
+    global _SLITS
+    if _SLITS is None:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack.py')
+        sp = importlib.util.spec_from_file_location('hullbreakers_stack_slits', p)
+        m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+        _SLITS = m.SLITS
+    return _SLITS
+
+
+def _slab(c, n, u, v, w0, h0, w1, h1, d0, d1):
+    """a bevelled block on a surface frame (n out, u along, v up): its base w0 by h0 at depth d0, its top w1 by h1 at d1"""
+    V = []
+    for (w, h, d) in ((w0, h0, d0), (w1, h1, d1)):
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            V.append(tuple(c + u * (a * w / 2) + v * (b * h / 2) + n * d))
+    F = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return V, F
+
+
+def salvaged_slit(c, n, u, v, L, H, f, d, lit):
+    """one salvaged slit (issue 2409, R472): a framed housing of four bevelled bars, a dark back wall sunk in it, a narrow lens
+    set deep in the recess and a small brow plate over it. Returns {material: (verts, faces)}."""
+    out = {}
+
+    def add(k, VF):
+        V, F = VF; bv, bf = out.setdefault(k, ([], [])); o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in q) for q in F)
+    bev = f * .35
+    for sgn in (-1, 1):       # the long bars above and below, the short bars at the ends: each bevelled (narrower on top)
+        add('slit_frame', _slab(c + v * (sgn * (H + f) / 2), n, u, v, L + 2 * f, f, L + 2 * f - 2 * bev, f - bev, -.004, d))
+        add('slit_frame', _slab(c + u * (sgn * (L + f) / 2), n, u, v, f, H, f - bev, H, -.004, d))
+    add('dark', _slab(c, n, u, v, L, H, L, H, -.004, d * .18))                             # the recess's dark back wall
+    add(lit or 'dark', _slab(c, n, u, v, L * .86, H * .42, L * .84, H * .38, d * .18, d * .34))     # the lens, deep in it
+    add('slit_frame', _slab(c + v * (H / 2 + f * 1.1) + n * d, n, u, v, L + 2.6 * f, f * 1.2, L + 2.2 * f, f * .8, -.002, d * .55))
+    return out
+
+
+def _slit_mat(name):
+    """the sheet's review material for a slit zone (the bake repaints it: slit_frame is a stack zone, slit_a to c are glows)"""
+    import bpy
+    if bpy.data.materials.get(name) is not None or name == 'dark':
+        return
+    SR = slit_rule(); m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes.get('Principled BSDF')
+    if name in SR['tints']:
+        rgb = tuple((c / 255.0) ** 2.2 for c in SR['tints'][name][0])
+        b.inputs['Base Color'].default_value = (*[x * .05 for x in rgb], 1)
+        b.inputs['Emission Color'].default_value = (*rgb, 1); b.inputs['Emission Strength'].default_value = SR['tints'][name][1]
+        m.diffuse_color = (*rgb, 1)
+    else:
+        b.inputs['Base Color'].default_value = (.10, .10, .105, 1); b.inputs['Metallic'].default_value = .8
+        m.diffuse_color = (.10, .10, .105, 1)
 
 
 def install(K, HP):
@@ -27,6 +86,8 @@ def patchwork(K, HP, name, rings, spec):
     n = len(rings[0]); R = [[Vector(v) for v in r] for r in rings]
     cen = [sum(r, Vector()) / n for r in R]
     buckets = {k: ([], []) for k in names}
+    slit_buckets = {}
+    srnd = random.Random(spec.get('seed', 1) * 7919 + 2409)
     RV, RF = [], []
     kept = 0
     stats = dict(name=name, areas=[], angles=[], welded_edges=0, stacked=0, kept=0)
@@ -153,6 +214,27 @@ def patchwork(K, HP, name, rings, spec):
                     bv_, bf_ = buckets.get('iron', buckets[k]); off_ = len(bv_)
                     bv_.extend(vv_); bf_.extend(tuple(v + off_ for v in f) for f in ff_)
                 stats['welded_edges'] += 1
+            # Wave 1 scale cue (issue 2409, R472): now and then a flank plate carries a salvaged slit. Its own random stream, so
+            # the plates themselves come out exactly as before.
+            SR = slit_rule()
+            if r_stack >= spec.get('stack', 0.45) and abs(nrm.z) < SR['flank_nz'] and getattr(K, '_slit_count', 0) < SR['most']:
+                if srnd.random() < SR['share']:
+                    Ls = srnd.uniform(*SR['length']); Hs = srnd.uniform(*SR['height']); fs = srnd.uniform(*SR['frame'])
+                    ds = srnd.uniform(*SR['depth'])
+                    if Ls + 2.6 * fs < 1.8 * hs and Hs + 4 * fs < 1.7 * hw:
+                        ua = (bot[1] - bot[0]); ua = (ua - nrm * ua.dot(nrm)).normalized()
+                        ta = math.radians(srnd.uniform(-SR['tilt'], SR['tilt']))
+                        va = nrm.cross(ua).normalized()
+                        ua, va = ua * math.cos(ta) + va * math.sin(ta), va * math.cos(ta) - ua * math.sin(ta)
+                        if va.z < 0: va = -va; ua = -ua
+                        top = sum(bot, Vector()) / 4 + nrm * t + ua * srnd.uniform(-.2, .2) * hs
+                        tints = sorted(SR['tints'])
+                        lit = None if srnd.random() < SR['dead'] else tints[srnd.randrange(len(tints))]
+                        for k_s, (V_s, F_s) in salvaged_slit(top, nrm, ua, va, Ls, Hs, fs, ds, lit).items():
+                            sb = slit_buckets.setdefault(k_s, ([], [])); o_s = len(sb[0]); sb[0].extend(V_s)
+                            sb[1].extend(tuple(x + o_s for x in q) for q in F_s)
+                        K._slit_count = getattr(K, '_slit_count', 0) + 1
+                        stats['slits'] = stats.get('slits', 0) + 1
             if r_stack < spec.get('stack', 0.45):
                 stats['stacked'] += 1
                 # a smaller patch bolted over part of this plate, a second thickness step
@@ -167,6 +249,10 @@ def patchwork(K, HP, name, rings, spec):
             K._obj('%s_plates_%s' % (name, k), V, Fc, k, grp='hull')
     if RV:
         K._obj('%s_rivets' % name, RV, RF, 'iron', grp='hull')
+    for k, (V, Fc) in slit_buckets.items():
+        if V:
+            _slit_mat(k)
+            K._obj('%s_slits_%s' % (name, k), V, Fc, k, grp='hull')
     for iid in ([spec['inv']] if isinstance(spec.get('inv'), str) else spec.get('inv', [])):
         K.built.append(dict(id=name + '_plates', kind='plate', inv=[iid], shaped=True, detailed=kept > 0, subs=['slab', 'step', 'bevel', 'rivet']))
     stats['kept'] = kept

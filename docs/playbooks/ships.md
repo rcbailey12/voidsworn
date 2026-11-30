@@ -97,6 +97,16 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    live in `CONCEPT_REGISTERS` in the stack: saturated brick rust, brighter worn metal and the concept's violet strength.
    Near-white is exposed metal and small scrapes; R274's larger grey trophy plates remain dark salvaged metal, at R252 size.
    Plate geometry and tiling scale are unchanged in this run; report the painted-output plate measure for review.
+   **Hullbreaker V2 stack** (ship exteriors Wave 1, issue 2409; plan contrib/opus/plans/ship_exteriors_plan.md; R472 call F):
+   a two-sided split, oily bare salvage iron (iron and steel plates, welds, rivets, edging, grey trophy metal: metal 0.80 to
+   0.95, rough 0.30 to 0.45) against matte coats and crusts (red and blood paint, soot, violet trophy paint, recesses, the
+   sooted engine bells: metal 0.02 to 0.10, rough 0.74 to 0.92), never the old 0.40 middle; the rust layer takes the metal out
+   where it gathers. The bake is authored_look with the READ battle lift (1.25) baked into the paint (`stack.LIFT`), so a
+   rebaked hull keeps today's brightness and unrebaked hulls keep the READ row. Violet trophy paint is deep, never pastel lilac
+   (`stack.VIOLET` value cap and saturation floor). Scale cues: sharper plate seams (`panel_relief`), a small stern hull
+   number under the decal rules, and dim mismatched salvaged slits cut into a few flank plates by `kits/hullbreakers/plating.py`
+   (framed bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), each lens
+   under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
    **The Glasswright finish** (R337, Ryan Nov 18 and 19 2026: "glass like, so almost reflective", restart CD5 from the concept;
    issue 1183), set in `tools/blender/kits/ithar/` for every Glasswright sheet ship, never on one ship (R333): opaque,
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
@@ -110,6 +120,13 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
+   **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
+   two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.86, its base lifted
+   by `PEARL_LIFT` to keep I8_37's warm white; silver and lead 1.0) and the stones, drive gems and smoked lining genuinely not
+   (0.0). The scale cue is fine prism etching cut into the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
+   triangular prism facets round every ribbon at a fixed pitch along the ship, each band framed by a bevelled groove, in the
+   normal relief with a hair of colour and roughness, so it reads as cut nacre at camera 26 and stays below a pixel, with no
+   sparkle, at camera 170. The lance stays smooth.
    **The Eclipse paint** (issue 642, set in `tools/blender/kits/eclipse/stack.py` for every Eclipse sheet ship, never on one
    ship; factions.md Eclipse and Ryan's rulings): a black shade with a thin ring of violet-white fire at its edge; all violet, no green on the hull (Ryan, Nov 20 2026,
    issue 1419, replacing the green corona of Nov 10 and R237; the installed E11 to E14 keep the green until the stack is
