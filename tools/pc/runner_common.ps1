@@ -19,11 +19,13 @@
 # model <out> <resolved> <default>: stamp the resolved model into status.json and result.txt, and warn when it
 #   differs from the arm default, whatever the provider.
 # base <repo> <out> <issue body file>: parse the optional Base line, fetch and commit its merge before the agent.
+# check-conflicts <repo> <out>: keep unfinished merges or conflict markers out of both delivery and checkpoint pushes.
 # announce <out> <issue> <seat> <repo> <ceiling seconds> <resume command> <push mode> [assignment branch]: validate and claim.
 # board-dryrun <out>: list ACCEPT or REFUSE for every open codex, muse or opus issue, without claims or agent calls.
 # Test claims require PC_TEST_GH and PC_TEST_GH_DB; real dry runs validate read-only. Linux probes use pwsh and real git.
 # Public runner diagnostics are built from fixed text. Keep exceptions, reports from interrupted agents,
 # raw check details, and resume tails in the local run folder. Never interpolate an arbitrary log line.
+$mergeFailure = 'merge unresolved or conflict markers remain; nothing pushed'
 function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
@@ -33,6 +35,11 @@ function Public-RunnerText($status, $reason, $code, $folder) {
       return 'dry/test push or checks did not pass; chain stays stopped'
     }
     'no_changes' { return 'no changes pushed' }
+    'failed' {
+      if ($reason -eq $mergeFailure) { return $reason }
+      if ($code -match '\A-?[0-9]{1,10}\z') { return "runner exit $code; see the local run folder" }
+      return 'runner failed; see the local run folder'
+    }
     'partial' {
       switch -Exact ($reason) {
         'CEILING' { return 'CEILING' }
@@ -148,6 +155,54 @@ function Must-Git([string[]]$words) {
     $lines | ForEach-Object { Write-Host $_ }
     throw "git $($words[0]) failed (exit $script:gitExit)"
   }
+}
+function Merge-Conflicts($repo) {
+  $files = @(Git @('-C',$repo,'-c','core.quotepath=false','diff','--name-only','--diff-filter=U'))
+  if ($gitExit -ne 0) { throw 'could not list unmerged paths; see git_log.txt' }
+  return $files
+}
+function Merge-Pending($repo) {
+  $null = Git @('-C',$repo,'rev-parse','--verify','--quiet','MERGE_HEAD')
+  if ($gitExit -notin @(0,1)) { throw 'could not read merge state; see git_log.txt' }
+  return $gitExit -eq 0
+}
+function Require-MergeTip($tip) {
+  $file = Join-Path $out 'resume_merge_tips.txt'
+  Put $file ((Read $file) + "`n$tip")
+}
+function Resolve-RunnerConflict($repo, $from, $tip, $priority) {
+  $files = @(Merge-Conflicts $repo)
+  if (-not $files.Count -or -not (Merge-Pending $repo)) { throw "$from merge failed without a resumable conflict; no agent started (see git_log.txt)" }
+  $tables = @('godot/rules/data/tables.json','godot/campaign/data/campaign_tables.json')
+  $helper = Join-Path $repo 'godot/rules/tools/table_layout.js'
+  if (-not @($files | Where-Object { $_ -cnotin $tables }).Count -and (Test-Path -LiteralPath $helper -PathType Leaf) -and (Get-Command node -CommandType Application -ErrorAction SilentlyContinue)) {
+    $stages = @(Git (@('-C',$repo,'ls-files','-u','--') + $files))
+    if ($gitExit -eq 0 -and $stages.Count -eq (3 * $files.Count) -and -not @($stages | Where-Object { $_ -notmatch '^100(644|755) ' }).Count) {
+      Push-Location $repo
+      try {
+        $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $lines = @(& node $helper merge $priority @files 2>&1); $code = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $ea }
+        Write-GitLog $lines
+      } finally { Pop-Location }
+      if ($code -eq 0) {
+        Must-Git (@('-C',$repo,'add','--') + $files)
+        Must-Git @('-C',$repo,'-c','commit.gpgsign=false','commit','--no-edit','--no-gpg-sign')
+        $note = "The runner merged and resealed the tables entry by entry ($($files -join ', ')); only entries changed on one side, or changed the same way on both, were combined. The merge is committed."
+        Log $note
+        return $note
+      }
+      $tableClash = @($lines | ForEach-Object { "$_" } | Where-Object { $_ -like 'Table merge left for the agent:*' }) | Select-Object -First 1
+    }
+  }
+  $context = if ($priority -eq 'theirs') { 'main was merged into this branch' } else { 'the saved -partial branch was merged into this branch' }
+  $sides = if ($priority -eq 'theirs') { "main's change and this branch's change" } else { "this branch's change and the saved work" }
+  $note = "Step one: $context and these files clash: $($files -join ', '). Resolve every clash keeping both sides' intent ($sides), then commit the merge before any other work."
+  if ($tableClash) { $note += " $tableClash." }
+  Require-MergeTip $tip
+  $file = Join-Path $out 'resume.txt'
+  Put $file ("$note`nStage only the resolutions, not the generated task file. Do not push.`n$(Read $file)".Trim())
+  Log "merge conflicts kept for the agent: $($files -join ', ')"
 }
 function Retry-Git($label, [string[]]$words) {
   $delay = 120
@@ -1731,7 +1786,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt','resume_merge_tips.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -1905,8 +1960,12 @@ try {
       $null = Git @('-C',$repo,'merge-base','--is-ancestor','refs/remotes/origin/main','HEAD')
       if ($gitExit -eq 1) {
         $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",'refs/remotes/origin/main')
-        if ($gitExit -ne 0) { throw "main merge into the earlier tip of $br failed; checkout and conflict kept; no agent started (see git_log.txt)" }
-        $note += ' The runner merged origin/main on top and committed the merge.'
+        if ($gitExit -eq 0) { $note += ' The runner merged origin/main on top and committed the merge.' }
+        else {
+          $mainTip = @(Git @('-C',$repo,'rev-parse','refs/remotes/origin/main'))[0]
+          $resolved = Resolve-RunnerConflict $repo 'main' $mainTip 'theirs'
+          if ($resolved) { $note += " $resolved" }
+        }
       } elseif ($gitExit -ne 0) { throw "could not tell whether main is in the earlier tip of $br; no agent started" }
       $resume = Read (Join-Path $out 'resume.txt')
       Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
@@ -1920,11 +1979,17 @@ try {
         Log "skipping $br-partial at $($tip[0]): already in HEAD"
         exit 0
       }
-      Log "resuming $br-partial at $($tip[0])"
-      # Full mirror history makes the merge base available. A conflict stays on disk and stops before the model.
-      $null = Git @('-C',$repo,'merge','--no-edit',$partial)
-      if ($gitExit -ne 0) { throw "resume merge failed for $br-partial; checkout and conflict kept; no agent started" }
-      $resume = "Resumed by merging $br-partial ($($tip[0])). Inspect and finish this work; do not restart it from main."
+      if ($gitExit -ne 1) { throw "could not tell whether $br-partial is in HEAD; no agent started" }
+      if (Merge-Pending $repo) {
+        Require-MergeTip $tip[0]
+        $resume = "After committing step one, merge the saved $br-partial at $($tip[0]) before working on the brief. Resolve and commit any clash before continuing."
+      } else {
+        Log "resuming $br-partial at $($tip[0])"
+        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-edit','--no-gpg-sign',$partial)
+        $resolved = if ($gitExit -ne 0) { Resolve-RunnerConflict $repo "$br-partial" $tip[0] 'ours' }
+        $resume = "Resumed by merging $br-partial ($($tip[0])). Inspect and finish this work; do not restart it from main."
+        if ($resolved) { $resume += " $resolved" }
+      }
       $message = (Git @('-C',$repo,'log','-1','--format=%B',$partial)) -join "`n"
       $note = [regex]::Match($message, '(?ms)^## Runner resume note \(issue 818\)\r?\n.*?^## End runner resume note')
       if ($note.Success) { $resume += "`n`n" + $note.Value }
@@ -1945,6 +2010,16 @@ try {
     Log "Base: fetching and merging origin/$base before the agent"
     Retry-Git 'Base fetch' @('-C',$repo,'fetch','--no-tags','origin',"+refs/heads/${base}:refs/remotes/origin/$base")
     $tip = @(Git @('-C',$repo,'rev-parse',"refs/remotes/origin/$base"))[0]
+    if (Merge-Pending $repo) {
+      $known = (Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+'
+      $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
+      if ($gitExit -eq 0 -or $tip -in $known) { exit 0 }
+      if ($gitExit -ne 1) { throw "could not check origin/$base before the agent; see git_log.txt" }
+      Require-MergeTip $tip
+      $file = Join-Path $out 'resume.txt'
+      Put $file ("$(Read $file)`nAfter the resume merges above, merge the requested Base origin/$base at $tip before working on the brief. Resolve and commit any clash before continuing.".Trim())
+      exit 0
+    }
     # --no-ff makes the runner commit a real merge even when a fast-forward is possible. No editor or signing prompt.
     $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner Base: origin/$base", "refs/remotes/origin/$base")
     if ($gitExit -ne 0) { throw "Base merge failed for origin/$base; checkout and conflict kept; no agent started (see git_log.txt)" }
@@ -1952,6 +2027,35 @@ try {
     $resume = Read (Join-Path $out 'resume.txt')
     Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
     Log $note
+  }
+  elseif ($mode -eq 'check-conflicts') {
+    $repo = $args[1]; $script:out = $args[2]
+    $files = @(Merge-Conflicts $repo)
+    $blocked = (Merge-Pending $repo) -or $files.Count -gt 0
+    if ($blocked) { Log "unfinished merge; unmerged paths: $($files -join ', ')" }
+    foreach ($tip in @((Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+' | Where-Object { $_ })) {
+      if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'invalid pending merge pin; nothing pushed' }
+      $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
+      if ($gitExit -eq 1) { Log "required merge $tip is not in HEAD"; $blocked = $true }
+      elseif ($gitExit -ne 0) { throw 'could not verify the pending merge; nothing pushed' }
+    }
+    if (-not $blocked) {
+      $head = Read (Join-Path $out 'pre_agent_head.txt')
+      if ($head -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'missing pre-agent HEAD; nothing pushed' }
+      $env:LC_ALL = 'C'
+      $words = @('-C',$repo,'diff','--check',$head,'--')
+      if ($args[3] -eq 'staged') { $words = @('-C',$repo,'diff','--cached','--check',$head,'--') }
+      $lines = @(Git $words)
+      if ($gitExit -notin @(0,2)) { throw 'could not check for conflict markers; nothing pushed (see git_log.txt)' }
+      $markers = @($lines | Where-Object { $_ -match ':[0-9]+: leftover conflict marker' })
+      if ($markers.Count) { $markers | ForEach-Object { Log $_ }; $blocked = $true }
+    }
+    if ($blocked) {
+      Log $mergeFailure
+      State 'failed' $mergeFailure
+      exit 13
+    }
+    exit 0
   }
   elseif ($mode -eq 'board-dryrun') {
     $script:out = $args[1]
@@ -2536,7 +2640,11 @@ try {
     $confirmedPush = ''
     $checkpoint = ''; $draftPr = $null
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
-    if ($code -eq '0' -and -not $partial) {
+    if ($old.status -eq 'failed' -and $reason -eq $mergeFailure) {
+      # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
+      Put (Join-Path $out 'partial.txt') ''
+    }
+    elseif ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
       $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
       if ($push -eq 'real' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
