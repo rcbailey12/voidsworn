@@ -7,6 +7,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer draws its own graded throw and threads
 var failures := 0
 
 
@@ -76,6 +77,14 @@ func _check_bursts(fx) -> void:
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true)
 	_check(fx.rng.state == legacy_rng.state, "Later effects keep their seeded random sequence")
 	var macro_pieces: int = pool.emitted
+	if LAYERS.on("impact"):
+		# issue 2436: the impact layer throws the 2419 graded debris (fx/layers/debris.gd) in place of today's recipe; the
+		# piece counts, packing and lead-piece rules below are today's recipe, so check the layer's own throw instead
+		_check(macro_pieces > 0, "impact layer: a macro hit throws pieces into the fragment pool")
+		var glass_before: int = pool.emitted
+		WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "ithar", true)
+		_check(pool.emitted > glass_before, "impact layer: a Glasswright hit throws pieces too")
+		return
 	_check(macro_pieces > 7, "Macro adds fragments over the seven-piece burst")
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "ithar", true)
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "corsair")
@@ -113,6 +122,17 @@ func _check_sparks(fx) -> void:
 	var streaks: POOLS.Pool = fx.pools["stk"]
 	var glow: POOLS.Pool = fx.pools["spr"]
 	var glow_before: int = glow.emitted
+	if LAYERS.on("impact"):
+		# issue 2436: the impact layer draws hull sparks as curved threads in the layer spark pool (fx.pools["lsp"]);
+		# shield sprays stay on today's analytic streak
+		var s0: int = streaks.emitted
+		WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shell")
+		_check(fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0 and streaks.emitted == s0 and glow.emitted == glow_before,
+			"impact layer: hull sparks are threads in the layer pool, with no streak or sprite copy")
+		WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shield")
+		if not LAYERS.on("sparks"):   # the 2419 sparks layer, when on, draws the shield spray its own way
+			_check(streaks.emitted == s0 + 6 and glow.emitted == glow_before, "impact layer: the shield spray keeps today's streak")
+		return
 	WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shell")
 	_check(streaks.emitted == 6 and glow.emitted == glow_before, "Each hull spark uses one analytic streak")
 	var stride: int = POOLS.STRIDE * streaks.vpp

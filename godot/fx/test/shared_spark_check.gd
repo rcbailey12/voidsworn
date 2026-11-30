@@ -4,6 +4,7 @@ extends SceneTree
 const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer throws hull sparks into its own pool
 
 var failures := 0
 var checks := 0
@@ -165,5 +166,15 @@ func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	fx.rng.seed = 2018
 	var before: int = pool.emitted
 	var start: int = pool.pending.size()
+	if LAYERS.on("impact"):
+		# issue 2436: hull sparks are threads in fx.pools["lsp"], packed like a streak (POOLS.pack: life at 11, width at 17)
+		var lp = fx.pools["lsp"] if fx.pools.has("lsp") else null
+		var lb: int = int(lp.emitted) if lp != null else 0
+		var ls: int = lp.pending.size() if lp != null else 0
+		WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
+		lp = fx.pools["lsp"] if fx.pools.has("lsp") else null
+		if lp == null or int(lp.emitted) == lb:
+			return Vector3.ZERO
+		return Vector3(int(lp.emitted) - lb, lp.pending[ls + 17], lp.pending[ls + 11])
 	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
 	return Vector3(pool.emitted - before, pool.pending[start + 17], pool.pending[start + 11])

@@ -78,6 +78,7 @@ static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 			var d: Vector3 = SP._outward(n, SP._cone(r, axis, cone), 0.15)
 			var v: Vector3 = d * sp * slow * lerpf(0.16, 1.0, pow(f, 1.8))
 			var life: float = lerpf(W.SPARK_LIFE.x, W.SPARK_LIFE.y, clampf(0.4 * r.randf() + 0.6 * f, 0.0, 1.0))
+			life *= clampf(0.85 + 0.15 * scale, 0.85, 1.3)   # a heavier hit's threads cool longer (shared_spark_check)
 			var drag: float = lerpf(3.0, 1.6, f) * r.randf_range(0.85, 1.15)
 			# r2: every thread visibly bends (r1's 0.8 to 2.6 rad/s read as straight needles); fast threads keep short
 			# tails so none draws a long straight line, slow ones curl as they die
@@ -103,6 +104,11 @@ static func debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 	if response.debris == "drop" or fam == "glance":
 		return false
 	DB.hit_debris(fx, W, p, n, axis, T, k, count, speed, size, heat, fam, faction, macro, target, response)
+	# keep the effects stream where today's throw leaves it (ten draws a piece of the original count), so the effects
+	# after this hit draw the same numbers with the layer on or off (hit_fragments_check)
+	var original: int = W._amount(fx, int(ceil(count * 1.75))) if fx.quality != "low" else mini(count, 3)
+	for i in maxi(original, 0) * 10:
+		fx.rng.randf()
 	return true
 
 

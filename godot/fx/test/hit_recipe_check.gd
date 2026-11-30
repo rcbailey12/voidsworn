@@ -365,7 +365,7 @@ func _substance_hits() -> void:
 					label + ": impact sparks and embers take the Eclipse damage glow with no soot")
 			else:
 				# issue 2419: with the sparks layer on, its embers are drawn in its own pool (fx.pools["lsp"]), not as kind 19
-				var embers := kinds.has(19) or (LAYERS.on("sparks") and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
+				var embers := kinds.has(19) or ((LAYERS.on("sparks") or LAYERS.on("impact")) and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
 				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and embers)),
 					label + ": metal keeps its plates, soot and embers")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
@@ -406,7 +406,7 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 	var expected := Vector3(glow.r, glow.g, glow.b)
 	var pools := [streaks, sprites]
 	var thrown: int = streaks.emitted
-	if LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer throws into its own pool
+	if (LAYERS.on("sparks") or LAYERS.on("impact")) and fx.pools.has("lsp"):   # issues 2419, 2436: the sparks and impact layers throw into their own pool
 		pools.append(fx.pools["lsp"])
 		thrown += int(fx.pools["lsp"].emitted)
 	if thrown == 0:
