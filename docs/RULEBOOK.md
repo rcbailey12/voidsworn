@@ -131,8 +131,9 @@ R194); and "you own the codebase and github. you are my orchestrator and control
 Before the playtest exe, post-playtest plan work that can land in about 12 hours (by about Nov 30 2026 16:00 UTC) lands first and goes into the exe, narrowing R465 for that window. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, work that would be half done at the cutoff waits for after the playtest (no partial feature ships in the exe), a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
-outside check (Muse, issue 256) before or straight after merge; a tools-only pull request that other jobs wait on may merge on
-the Board's diff review while Muse is idle, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
+independent outside check by another seat before or straight after merge (effects and exteriors PRs follow the narrower
+rotation in 3.13, R477); a tools-only pull request that other jobs wait on may merge on the Board's diff review while no
+outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
 Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first. Ids: agents-13, claude-04, R132c, R162b, R452.
 
 2.3 **Review every pull request by its diff, never its title, then sweep its impact** (every caller, saves and old profiles,
@@ -264,6 +265,18 @@ a global fix covers them. Why: "I don't want to overly respond to one time issue
 underlying issue so it doesn't happen for future threads or work streams. Global fixes" (Ryan, Nov 16). Example: stale
 status lines in HANDOFF and LOOP were hand-fixed again and again until GitHub itself became the one live record of open
 work (0.10, issue 890). Set: Ryan (R291).
+Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
+sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
+(2.17). The issue body carries that trace before any build run; Astra and Neon review each such fix against it. Why: "the
+biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
+same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
+2026, playtest batch 2). Set: Ryan (R490).
+Each trace runs one chain: what Ryan saw, the cause, the proven stronger method (for art: Blender assets, baked sims and
+ElevenLabs files built by per-layer and per-detail agents; for logic and screens: one shared law plus an automatic check),
+applied to everything it reaches. Why: "the effects and issues look wrong and simple -> they're code-based -> we know blender
+and baked simulations are significantly stronger -> use those globally for all effects and detail -> we know the multi-agent
+layer approach gives us much more detail and higher fidelity/consistency -> we use that approach within blender, etc." (Ryan,
+Nov 30 2026 19:54 UTC). Set: Ryan (R492).
 
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
 quote per finding, OBSERVED or INFERRED. Findings come ranked, most important first; the job may set the count (reworded from
@@ -627,7 +640,7 @@ See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a), and 6.9a, 6.9b and 8.5a for authored effects and sound.
 
 ## 8. Battle sound
 
