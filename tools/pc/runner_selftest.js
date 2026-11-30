@@ -387,6 +387,7 @@ if (probe) {
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
+  if (process.env.STUB_PARK_SCRATCH === '1') fs.renameSync(process.env.TEMP, process.env.TEMP + '.parked');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -451,7 +452,7 @@ const defaults = {
   PC_WAIT_FOR: '', PC_WAIT_RUN: '', PC_WAIT_SECONDS: '2', STUB_GIT_FAULT: '', STUB_AUTH_FAIL: '',
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
-  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '',
+  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '', STUB_PARK_SCRATCH: '',
   // Issue 722: about 68 GB fake free space, above the 60 GB floor, so fixture runs pass the space check on any host;
   // the dedicated floor tests force 100 MB instead. Settings and hashes fixtures stay unset unless a test names them.
   PC_TEST_SPACE_FREE_MB: '70000', PC_TEST_SETTINGS: '', PC_TEST_HASHES: '',
@@ -500,11 +501,18 @@ function fixtureTools(name, scenario = '') {
 }
 write(path.join(root, 'watchdog.js'), `
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { spawnSync } = require('child_process');
 const { COMSPEC, CODEX_TEST_AGENT, WORK_TEST_AGENT, STUB_WATCHDOG_ARGS } = process.env;
 const [, quotedExe, bareExe, args] = /^\\d+ (?:"([^"]+)"|(\\S+)) (.*)$/.exec(STUB_WATCHDOG_ARGS);
 const exe = quotedExe || bareExe;
-if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
+if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') {
+  const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
+  assert(TEMP && TEMP === TMP && TEMP === TMPDIR && TEMP === PC_RUN_SCRATCH);
+  fs.writeFileSync(path.join(TEMP, 'standing-checks.txt'), 'writable');
+  process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
+}
 if (args === '/c tools\\\\pc\\\\parity.bat nopause') process.exit(0);
 let cmd;
 if (exe.toLowerCase() === COMSPEC.toLowerCase()) {
@@ -1372,11 +1380,13 @@ async function testNoEditRerun() {
     const options = { CODEX_TEST_ROOT: path.join(root, 'no-edit-' + arm), STUB_RUNNER_TOOLS: deliveryTools,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_AGENT_NO_CHANGE: '1',
       STUB_EXPECT_FRESH: '1', PC_TEST_SOURCE: remote };
-    const delivered = await job(arm, 'same-seat', options);
+    const delivered = await job(arm, 'same-seat', { ...options, STUB_PARK_SCRATCH: '1' });
     assert.equal(delivered.code, 0, delivered.text + delivered.result);
     assert.match(read(path.join(delivered.out, 'resume.txt')), /Continued from the earlier tip.*merged origin\/main/s);
     assert.equal(delivered.state.status, 'checked_push', delivered.result);
     assert.match(delivered.result, /checks: node exit 0, parity exit 0/);
+    assert.match(delivered.result, /run scratch restored before checks/);
+    assert.equal(read(path.join(delivered.state.scratch.path + '.parked', 'agent-scratch.txt')), 'owned by the fixture');
     assert.equal(read(path.join(delivered.out, 'diffstat.txt')).trim(), '', 'no agent edits were staged');
     const pushed = run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim();
     assert.equal(read(path.join(delivered.out, 'confirmed_commit.txt')).trim(), pushed);
@@ -1388,7 +1398,7 @@ async function testNoEditRerun() {
     const unchanged = await job(arm, 'same-seat', options);
     assert.equal(unchanged.code, 7, unchanged.text + unchanged.result);
     assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), pushed);
-    pass(arm + ': no-edit rerun delivers the runner merge and runs both checks; another unchanged rerun exits 7');
+    pass(arm + ': no-edit rerun restores writable check scratch and delivers the runner merge; another unchanged rerun exits 7');
   });
   // Brief-unreadable / zero-command Codex abort on a runner merge must NEVER publish an empty checkpoint or overwrite PR body.
   for (const mode of ['codex-1223', 'zero-exec']) {

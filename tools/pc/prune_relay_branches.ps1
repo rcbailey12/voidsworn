@@ -39,9 +39,8 @@ Set-PCGitNonInteractive
 $net = @(PCGitNetworkOptions)
 $days = 3
 function Run-Git {
-  $ErrorActionPreference = 'Continue'
-  $out = & $gitExe @net @args 2>&1 | ForEach-Object { "$_" }
-  if ($LASTEXITCODE -ne 0) { throw ('git failed: ' + ($args -join ' ') + ': ' + ($out -join ' ')) }; $out }
+  Invoke-CheckedPCGit $gitExe ($net + $args)
+}
 . (Join-Path $PSScriptRoot 'relay_branch_proof.ps1')
 if ($Mode -and $Mode -notin @('live', 'audit', 'audit-cached')) { throw "unknown mode: $Mode" }
 $legacyPattern = 'refs/heads/board/pc-out-*'

@@ -53,12 +53,20 @@ try {
   write(path.join(vt, 'opusbusy', 'out_1', 'new', 'x.txt'), 'checkout');
   write(path.join(vt, 'opusbusy', 'out_1', 'relay_branch.txt'), 'board/pc-out-named out_1\r\n');
   const before = branches();
+  // Native Git trace writes to stderr even when ls-remote and ls-tree succeed. It must never become a data row.
+  env.GIT_TRACE = '1';
   const audit = run('audit');
+  delete env.GIT_TRACE;
   assert.equal(audit.status, 0, audit.out);
   assert.match(audit.out, /relay covered board\/pc-out-stale .*all tip paths/);
   assert.match(audit.out, /relay covered board\/pc-out-queuelate .*identical tip/);
   assert.match(audit.out, /relay only-here board\/pc-out-only-here[\s\S]*missing board_pc-out-only-here\.txt/);
   assert.match(audit.out, /relay unverified board\/pc-out-no-copy .*no pc-out-no-copy on relay/);
+  env.PC_TEST_SOURCE = path.join(tmp, 'missing.git');
+  const failedRead = run('audit');
+  env.PC_TEST_SOURCE = source;
+  assert.notEqual(failedRead.status, 0);
+  assert.match(failedRead.out, /git failed:[\s\S]*does not appear to be a git repository/);
   assert.match(run('audit-cached').out, /CACHE ONLY \(not live proof\)/);
   assert(!fs.readdirSync(path.join(vt, 'prune')).some(f => /^prune_/.test(f)), 'audit writes no lists');
   let r = run();
@@ -95,5 +103,5 @@ try {
   const after = branches();
   assert(!after.includes('board/pc-out-stale') && after.includes('board/pin-stale') && after.includes('board/pin-keep') && after.includes('board/pin-keeplate') && after.includes('board/pin-atprompt') && after.includes('board/pc-out-queuelate') && after.includes('board/pc-out-opusbusy') && after.includes('main'), 'after: ' + after);
   assert(fs.existsSync(path.join(vt, 'opusbusy', 'out_1', 'new', 'x.txt')), 'nothing on the PC is touched');
-  console.log('PASS: prune_relay_branches lists only stale relay and pin branches, a dry run deletes nothing, live deletes only unmoved listed branches that still pass every keep rule');
+  console.log('PASS: prune_relay_branches reads Git stdout only, keeps failure diagnostics, and deletes only unmoved listed branches that still pass every keep rule');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

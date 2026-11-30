@@ -4,6 +4,7 @@
 # look-bench-checkout <pins file>: prepare LB_HOME's tool and write the two exact game pins.
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
+# checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
@@ -91,6 +92,20 @@ function Remove-RunnerLiteral([string]$line, [string]$sensitive) {
   if ($sensitive) { return $line.Replace($sensitive, '[redacted]') }
   return $line
 }
+function Get-PCGitOutput([string]$exe, [string[]]$words) {
+  # Keep native stderr as diagnostics. PowerShell 5.1 raises it as non-terminating errors.
+  $ErrorActionPreference = 'Continue'
+  $PSNativeCommandUseErrorActionPreference = $false
+  $stderr = @(. { $stdout = @(& $exe @words); $code = $LASTEXITCODE } 2>&1)
+  if ($null -eq $code -or @($stderr | Where-Object { $_.Exception -is [Management.Automation.CommandNotFoundException] }).Count) { $code = 127 }
+  return @{ Stdout = $stdout; Stderr = @($stderr | ForEach-Object { [string]$_ }); Code = $code }
+}
+function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
+  $result = Get-PCGitOutput $exe $words
+  if ($result.Code -ne 0) { throw ('git failed: ' + ($words -join ' ') + ': ' + (($result.Stderr + $result.Stdout) -join ' ')) }
+  $result.Stderr | ForEach-Object { Write-Verbose $_ }
+  $result.Stdout
+}
 if ($args[0] -eq 'publication-library') { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
@@ -131,15 +146,15 @@ function Save-State($s) {
   [IO.File]::Replace($tmp, $p, "$tmp.previous")
 }
 function Git([string[]]$words) {
-  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   # 'git.exe', never 'git': PowerShell finds this Git function before the program, so 'git' called itself until the
   # call depth overflowed (first live run, Nov 15). The test stub path never hit it.
   $exe = 'git.exe'; if ($PSVersionTable.Platform -eq 'Unix') { $exe = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source }
   if ($test -and $env:PC_TEST_GIT) { $exe = $env:PC_TEST_GIT }
-  $lines = @(& $exe @words 2>&1); $script:gitExit = $LASTEXITCODE
-  $ErrorActionPreference = $ea
-  Write-GitLog $lines
-  return @($lines | ForEach-Object { [string]$_ })
+  $result = Get-PCGitOutput $exe $words
+  $script:gitExit = $result.Code
+  $script:gitStderr = $result.Stderr
+  Write-GitLog ($result.Stdout + $result.Stderr)
+  return $result.Stdout
 }
 function Write-GitLog($lines) {
   # Writing the log must never fail the job (Nov 16: four starts died when another process briefly held git_log.txt,
@@ -426,7 +441,7 @@ function Test-SharedBuildCopy($repo, $path, $allowSuperseded = $false) {
 function Get-RepoCleanupStatus($repo) {
   $status = @(Read-CleanupGit @('-C',$repo,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
   if ($gitExit -ne 0) {
-    $detail = $status | Select-Object -First 1
+    $detail = ($gitStderr + $status) | Select-Object -First 1
     throw "working tree status not verified (Git exit ${gitExit}: $detail)"
   }
   return $status
@@ -570,7 +585,7 @@ function Get-RepoCleanupState($repo, $mirror, $patterns = @(), $allowWork = $fal
   Assert-NoGitLocalState $repo
   Assert-NoLiveWorktree $repo
   $top = @(Read-CleanupGit @('-C',$repo,'rev-parse','--show-toplevel'))
-  if ($gitExit -ne 0) { throw "checkout root not verified (Git exit ${gitExit}: $($top[0]))" }
+  if ($gitExit -ne 0) { throw "checkout root not verified (Git exit ${gitExit}: $(($gitStderr + $top) | Select-Object -First 1))" }
   if ([IO.Path]::GetFullPath($top[0]) -ne [IO.Path]::GetFullPath($repo)) { throw 'checkout root not verified' }
   # Removal accepts any runner-managed profile (issue 1186); any other sparse checkout is kept.
   # Issue 1739: the profile is per issue (a Brief or Deliver to line can opt a folder back in), and an agent can turn
@@ -871,6 +886,14 @@ function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
   if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
       [string]$dir.CreationTimeUtc.Ticks -ne $record.created) { throw 'recorded directory was replaced' }
   return $dir
+}
+function Test-ChecksScratch($path) {
+  $dir = Get-Item -LiteralPath $path -Force
+  Assert-PlainDirectory $dir
+  # Create and write a new file with delete-on-close. The probe cannot overwrite an existing file.
+  $probe = [IO.FileStream]::new((Join-Path $dir.FullName ('.checks-probe-' + [guid]::NewGuid().ToString('N'))),
+    [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+  try { $probe.WriteByte(0); $probe.Flush() } finally { $probe.Dispose() }
 }
 function Remove-CleanupDirectory($dir, $pcRoot = '') {
   Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
@@ -1962,6 +1985,28 @@ try {
     Log "run scratch created: $($dir.FullName)"
     if ($repo) { Write-RunProfileRedirects $repo $dir.FullName }
   }
+  elseif ($mode -eq 'checks-scratch') {
+    if ($env:PC_RUN_SCRATCH) {
+      $script:out = $args[1]
+      $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+      if ($s.status -ne 'running' -or -not $s.scratch) { throw 'no scratch recorded for the running job' }
+      $path = $env:PC_RUN_SCRATCH
+      $dir = Get-OwnedScratch $s.scratch $path
+      if (-not $dir) {
+        Assert-PlainDirectory (Get-Item -LiteralPath $env:PC_RUN_TEMP -Force)
+        $dir = New-Item -ItemType Directory -Path $path
+        $s.scratch.token = [guid]::NewGuid().ToString('N')
+        $s.scratch.created = [string]$dir.CreationTimeUtc.Ticks
+        Put (Join-Path $dir.FullName $scratchOwnerFile) $s.scratch.token
+        Save-State $s
+        Log "run scratch restored before checks: $path"
+      }
+      Test-ChecksScratch $path
+    } else {
+      # The manual Codex checks entry point does not own a run folder.
+      Test-ChecksScratch ([IO.Path]::GetTempPath())
+    }
+  }
   elseif ($mode -eq 'wait') {
     $script:out = $args[1]
     if (-not $env:PC_WAIT_FOR) { exit 0 }
@@ -2871,6 +2916,10 @@ try {
   else { throw "unknown runner step $mode" }
 } catch {
   $why = $_.Exception.Message
+  if ($mode -eq 'checks-scratch') {
+    Write-Output "checks not started: TEMP scratch is not usable ($why)"
+    exit 14
+  }
   if ($mode -eq 'capture-space') {
     Write-Output 'cannot check C: free space; check the drive and work217\runner_settings.txt'
     exit 14

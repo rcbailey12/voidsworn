@@ -379,6 +379,8 @@ copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_agent_end.txt"
 set /p OCX=<"%O%\exit.txt"
 echo opencode exit %OCX% at %time% >> "%O%\result.txt"
+rem Restore missing scratch before post-agent Git steps can create a spool there.
+if "%OCX%"=="0" if not exist "%PC_RUN_SCRATCH%\" call :prepare_check_scratch
 %COMMON% check-conflicts "%R%" "%O%"
 if errorlevel 1 goto :guardfail
 rem (a) A run that did not end cleanly is PARTIAL: its own branch, no pull request (issue 377).
@@ -432,10 +434,21 @@ if /i "%MODE%"=="dryrun" if "%WORK_SKIP_CHECKS%"=="1" (> "%O%\checks.txt" echo r
 rem Runner checks (#356): after the agent stops, run the checks ourselves and keep their rows for the commit text.
 rem Each check has its own time limit through tmo.bat. A timeout is written as a timeout, and a failed check never
 rem stops the push: the FAIL rows ride in the text and every byte of the run is kept.
-call "%T%tmo.bat" %CHECK_CAP% "%NODE%" contrib\opus\tools\run_all_checks.js > "%O%\checks_node.txt" 2>&1
+call :prepare_check_scratch > "%O%\checks_node.txt" 2>&1
+if errorlevel 1 (
+  set "NODE_EXIT=14"
+  set "PARITY_EXIT=14"
+  > "%O%\checks_parity.txt" echo parity not started: TEMP scratch is not usable
+  goto :check_receipt
+)
+set "TEMP=%PC_RUN_SCRATCH%"
+set "TMP=%PC_RUN_SCRATCH%"
+set "TMPDIR=%PC_RUN_SCRATCH%"
+call "%T%tmo.bat" %CHECK_CAP% "%NODE%" contrib\opus\tools\run_all_checks.js >> "%O%\checks_node.txt" 2>&1
 set "NODE_EXIT=%ERRORLEVEL%"
 call "%T%tmo.bat" %PARITY_CAP% "%COMSPEC%" /c tools\pc\parity.bat nopause > "%O%\checks_parity.txt" 2>&1
 set "PARITY_EXIT=%ERRORLEVEL%"
+:check_receipt
 > "%O%\checks.txt" echo ## node contrib/opus/tools/run_all_checks.js ^(limit %CHECK_CAP% s^)
 if "%NODE_EXIT%"=="124" (echo TIMEOUT: node contrib/opus/tools/run_all_checks.js hit its %CHECK_CAP% s limit >> "%O%\checks.txt") else (echo exit %NODE_EXIT% >> "%O%\checks.txt")
 type "%O%\checks_node.txt" >> "%O%\checks.txt"
@@ -461,6 +474,15 @@ powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_pushed.txt
 %PS% stats %N% %ARM% "%O%" > nul
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 goto :finish
+
+:prepare_check_scratch
+setlocal
+rem Windows PowerShell can create its TEMP on startup. Give the helper the existing parent instead.
+set "TEMP=%PC_RUN_TEMP%"
+set "TMP=%PC_RUN_TEMP%"
+set "TMPDIR=%PC_RUN_TEMP%"
+%COMMON% checks-scratch "%O%"
+endlocal & exit /b %ERRORLEVEL%
 
 :getkey
 for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v %1 2^>nul ^| findstr /c:"REG_"') do set "%1=%%b"
