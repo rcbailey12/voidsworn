@@ -221,7 +221,7 @@ the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
-model by accident (Luna) and never switched to another one without his yes (Codex review jobs run gpt-6.2-astra by his yes, R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
+model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
 because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to ten local lanes on the PC, one job per lane. Lanes C to J are code only, with no GPU work (R268, R301, issues 2057 and 2389).
 Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to J also wait while a solo GPU bench holds
@@ -270,7 +270,7 @@ work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
 (2.17). The issue body carries that trace before any build run; Astra and Muse review each such fix against it (Neon
-dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). Why: "the
+dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). No model family reviews its own build: a Claude or Opus build gets a Codex review (sol for code, Astra for plans, R502), a Codex build gets a Claude review thread; Muse and Artoo read either (R501; Ryan, Nov 30 2026 22:36 UTC: "assuming codex reviews Claude work and vice versa?"). Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
 2026, playtest batch 2). Set: Ryan (R490).
@@ -588,7 +588,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get the outside seats (Astra, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus whichever of an Opus review thread or a Codex Astra review job (gpt-6.2-astra, R483) is free first; Neon is out of these routes (Ryan, Nov 30 2026: "we'll have to go back to just Astra and muse") (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
+Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get the outside seats (Astra, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus the other model family's reviewer (R501: a Codex review job, gpt-6.2-sol for code and gpt-6.2-astra for plans, R502, for a Claude or Opus build; an Opus review thread for a Codex build); Neon is out of these routes (Ryan, Nov 30 2026: "we'll have to go back to just Astra and muse") (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
