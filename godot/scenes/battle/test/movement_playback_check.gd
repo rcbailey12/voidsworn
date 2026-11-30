@@ -45,7 +45,7 @@ func _ship(u: Dictionary) -> Node3D:
 		sv.code = HT.code_for(u.fac, u.cls)
 		sv.fac = u.fac
 		sv.tp = THRUST.of(u.fac)
-		sv.L = HT.length_for(sv.code, u.cls) * HT.SHIP_K
+		sv.L = HT.drawn_length(sv.code, u.cls)
 		sv.hull = Node3D.new()
 		sv.add_child(sv.hull)
 		var mesh := BoxMesh.new()
@@ -290,8 +290,11 @@ func _carrier_rest_band() -> void:
 	carrier.snap_to(battle.board.hex_world(3, 0), 0.0)
 	battle._set_rest_band(u, carrier)
 	var shift := absf(carrier.band_y - ALT.height(u))
-	_check(is_equal_approx(carrier.band_y, float(preview.end_band)) and shift > 0.0 and shift < ALT.CAPITAL_STEP,
-		"Carrier spawn and flight use the same line-ship band separation")
+	# issue 2471: a rest pose (drawn turn or slide) may clear the neighbour first; the band only splits what it cannot
+	var posed := absf(carrier.rest_yaw) > 0.001 or carrier.rest_shift != Vector3.ZERO
+	_check(is_equal_approx(carrier.band_y, float(preview.end_band)) and shift < ALT.CAPITAL_STEP and (shift > 0.0 or posed)
+		and is_equal_approx(carrier.rest_yaw, float(preview.rest_yaw)) and carrier.rest_shift.is_equal_approx(preview.rest_shift),
+		"Carrier spawn and flight use the same rest pose and line-ship band separation")
 	battle.views.clear()
 	battle.VU.clear()
 	carrier.free()
@@ -310,7 +313,8 @@ func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) 
 func _stern_sweep() -> void:
 	var u := _unit("pivot", "Dreadnought", 0, 0, 5, 1.18)
 	var mover = _ship(u)
-	var peer = _ship(_unit("peer", "Battleship", -2, 0, 3, 0.97))
+	# issue 2471: the size law draws a dreadnought about 1.5 hexes, so the peer stands one hex off (two hexes clear it now)
+	var peer = _ship(_unit("peer", "Battleship", -1, 0, 3, 0.97))
 	var boxes: Array = battle._hull_obstacles(mover)
 	var half: Vector3 = mover.flight_half
 	_check(_box_gap(mover.visual_position(), half, 0.0, boxes[0]) < 0.0, "stern fixture would clip in the middle without lift")
@@ -320,7 +324,12 @@ func _stern_sweep() -> void:
 	_check(result.gap[0] > 0.0 and result.bank == 0.0 and result.lift > 0.0, "turn-in-place clearance lifts the whole stern sweep without banking")
 	mover.snap_to(battle.board.hex_world(0, 0), 0.0)
 	var on_axis = _ship(_unit("on_axis", "Dreadnought", 1, 0, 4, 1.18))
-	_check(absf(mover.band_y - on_axis.band_y) >= ALT.CAPITAL_STEP, "fitted colocating capital envelopes get separate rest bands")
+	# issue 2471 (RULEBOOK 7.10a): neighbouring capitals first turn or slide their drawn hulls apart; only what that cannot
+	# clear takes separate bands. Either way the two drawn hulls must not overlap at rest.
+	var cap_gap := ALT.flat_gap(mover.rest_position(), mover.flight_half, mover.rest_heading(), on_axis.rest_position(),
+		on_axis.flight_half, on_axis.rest_heading())
+	_check(cap_gap >= ALT.SIDE_MARGIN or absf(mover.band_y - on_axis.band_y) >= ALT.CAPITAL_STEP,
+		"fitted neighbouring capitals clear at rest (plane gap %.2f, bands %.2f / %.2f)" % [cap_gap, mover.band_y, on_axis.band_y])
 	battle.views.clear()
 	battle.VU.clear()
 	for ship in [mover, peer, on_axis]:
@@ -428,7 +437,8 @@ func _dive() -> void:
 
 func _wing_and_camera() -> void:
 	var wing: Node3D
-	var carrier := _ship(_unit("guard_carrier", "Carrier", -2, 0, 0, 0.78))
+	# issue 2499: the carrier sits next to the wing's launch hex, as a launch puts it
+	var carrier := _ship(_unit("guard_carrier", "Carrier", -1, 0, 0, 0.78))
 	var fx := FX.new()
 	fx.manual = true
 	world.add_child(fx)
@@ -447,7 +457,11 @@ func _wing_and_camera() -> void:
 		for i in 45:
 			fx.now += DT
 			wing._step_motion(DT)
-		_check(wing._guard_mix > 0.99, kind + " resumes the guard orbit at arrival")
+		# issue 2499: the wing flew three hexes from its carrier, so it draws on its own hex (no rubber band back home)
+		_check(wing._guard_mix < 0.01, kind + " stays with its hex once it has flown away from its carrier")
+		var hexw: Vector3 = battle.board.hex_world(3, 3)
+		var vis: Vector3 = wing.visual_position()
+		_check(Vector2(vis.x - hexw.x, vis.z - hexw.z).length() < 0.5, kind + " draws over its rules hex after the move (%.2f off)" % Vector2(vis.x - hexw.x, vis.z - hexw.z).length())
 		_check(result.stops == 0 and result.preview <= 0.5 and wing.band_y == ALT.WING and wing.squad_kind == kind,
 			kind + " glides and stays in its wing band")
 	var camera := CAM.new()

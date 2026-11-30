@@ -1,5 +1,5 @@
 # Issues 1309 and 1355: the one way a check hands a loaded ship to fx. The game roots fx at ShipView, an unscaled node in
-# world units with the hull under it scaled so its length along x is HT.length_for(code, cls) * SHIP_K (render/ship_view.gd
+# world units with the hull under it scaled so its length along x is HT.drawn_length(code, cls) (render/ship_view.gd
 # setup and fit). A check does the same, at the same length. Rooted at the glb scene itself, the analysis ran in the file's
 # own frame (an export7 ship is about one unit long), where Godot's TriangleMesh hit test misses the small triangles:
 # CD5 r5d's optic seat read as clear and its inside triangles as outside the ship.
@@ -18,9 +18,9 @@ static func code_and_class(scene: Node3D) -> Array:
 	return ["", ""]
 
 
-# The length ShipView draws a ship at: its own hull length (HULL_LEN, e.g. C15s_23) or its class length, times SHIP_K.
+# The length ShipView draws a ship at: its own hull length (HULL_LEN, e.g. C15s_23) or its class length, through the size law (HT.drawn).
 static func game_length(code: String, cls: String) -> float:
-	return HT.length_for(code, cls) * HT.SHIP_K
+	return HT.drawn_length(code, cls)
 
 
 # Puts scene under a new unscaled node in world (or under holder, when given) and scales scene so its length along x is

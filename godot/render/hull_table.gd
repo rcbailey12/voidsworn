@@ -24,10 +24,26 @@ const HULL_LIFT := {"D20_23": 5.15}
 const HI_FILES := {"V1b_r_23": ["V1b_r_23.glb"], "H4_11": ["H4_11.glb"], "C19_51": ["C19_51_shell.glb", "C19_51_kit.glb"],
 	"B16_23": ["B16_23.glb"], "I8_37": ["I8_37.glb"], "D22_23": ["D22_23.glb"]}
 
-# Ships draw SHIP_K times their class length on the board (owner read of the first Godot shots, Oct 26: a frigate should
-# fill most of its hex and capitals overhang, as the browser game's framing shows them)
+# The one size law (RULEBOOK 7.10a, R491, issue 2471): how long a hull draws on the board, from its class length.
+# Small hulls draw SHIP_K times their class length (owner read of the first Godot shots, Oct 26: a frigate should fill
+# most of its hex). Past the knee the drawn length grows more slowly: a cruiser fits its own hex and a battleship reaches
+# about 1.15 hexes (Ryan, Nov 30: "your pick makes sense for big ships"). Then the top tier jumps: every class step is at
+# least 15 percent bigger and the top tier at least 1.45 battleships, 1.65 to 1.85 hexes (Ryan, Nov 30: "they should feel
+# powerful and distinct"; size_law_check holds the ladder). Before it,
+# every hull drew at SHIP_K times its class length, so a dreadnought spanned about 2.5 hexes and neighbours overlapped.
+# Everything that sizes a ship reads drawn() or drawn_length(): ShipView, the battle lineup, effects (through ShipView.L),
+# the campaign podium, the bench and the checks. No other copy of the law may exist (R490).
 const SHIP_K := 1.6
-const SQUADRON_K := 1.5
+# Issue 2499 (Ryan, Nov 30 playtest: "the squadrons look a bit too large now, especially if we're shrinking other ships"):
+# one craft draws under a quarter of a frigate's length (2.27, was 3.79), so a three-craft wing's formation spans under
+# 0.9 of a frigate (size_law_check), and a battle wing's craft patrol within WING_REACH_K of
+# a frigate's drawn length from their hex centre (was half a hex, 8.66), so the wing's three craft fly in about a
+# frigate's length instead of filling the hex. 0.6 is the tightest that keeps the patrol pockets apart (formation_check).
+const SQUADRON_K := 0.9
+const WING_REACH_K := 0.6
+const HEX_ACROSS := 17.3205   # HEX_S * sqrt(3): one hex, flat side to flat side, the distance between neighbours
+# [class length, drawn length]: straight lines between the points; SHIP_K up to the knee, the last slope past the end
+const SIZE_CURVE := [[0.0, 0.0], [9.5, 15.0], [14.5, 17.3], [21.0, 20.0], [26.0, 29.0], [31.0, 32.0]]
 const CLS_LEN := {"Squadron": 1.6, "Transport": 11.0, "Frigate": 6.5, "Destroyer": 9.5, "Cruiser": 14.5, "Carrier": 16.5, "Battleship": 21.0,
 	"Dreadnought": 27.0, "Super-dreadnought": 31.0, "Battle-barge": 26.0, "Bio-titan": 28.0, "Ark": 26.0, "Tomb-ark": 28.0}
 # R229: A17's approved claw-tip-to-stern length is 14.6 (its sheet and installed manifest).
@@ -37,6 +53,32 @@ const HULL_LEN := {"C15s_23": 14.6}
 
 static func length_for(code: String, cls: String) -> float:
 	return float(HULL_LEN.get(code, CLS_LEN.get(cls, 10.0)))
+
+
+# The size law: a class (or hull) length in game units to the length it draws on the board, in world units.
+static func drawn(length: float) -> float:
+	for i in range(1, SIZE_CURVE.size()):
+		var a: Array = SIZE_CURVE[i - 1]
+		var b: Array = SIZE_CURVE[i]
+		if length <= float(b[0]) or i == SIZE_CURVE.size() - 1:
+			return lerpf(float(a[1]), float(b[1]), (length - float(a[0])) / (float(b[0]) - float(a[0])))
+	return length * SHIP_K
+
+
+# The drawn length of a hull on the board (its own HULL_LEN, else its class length, through the size law).
+static func drawn_length(code: String, cls: String) -> float:
+	return drawn(length_for(code, cls))
+
+
+# One strike craft's drawn length.
+static func craft_length() -> float:
+	return drawn(float(CLS_LEN["Squadron"])) * SQUADRON_K
+
+
+# Issue 2499: how far a battle wing's craft may reach from their hex centre while they patrol (render/squadron_wing.gd
+# patrol_limit): 6.16 units, against a frigate's 10.26 and a hex's 8.66.
+static func wing_reach() -> float:
+	return drawn(float(CLS_LEN["Frigate"])) * WING_REACH_K
 
 # hull base colour (sRGB hex), metal, roughness per faction (the A2 test's finish)
 const FINISH := {

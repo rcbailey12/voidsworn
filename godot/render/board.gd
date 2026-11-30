@@ -1322,7 +1322,8 @@ func _put_station(station: Node3D) -> void:
 # reads as the relay the fleets fight over. Picture only: the rules place nothing there and ships still end their moves on
 # the hex above it. It sits below the board plane (its top under the grid), so a ship holding the hex floats over it, and its
 # lens is turned toward the player's side of the board and tipped up, so the blue rings read from the battle camera.
-const BEACON_LEN := 12.0      # O3's length_world 7.5 times the board's ship scale (hull_table SHIP_K 1.6)
+const BEACON_SRC_LEN := 7.5   # O3's length_world
+static var BEACON_LEN: float = HT.drawn(BEACON_SRC_LEN)   # through the one size law (12, below its knee; issue 2471)
 const BEACON_TOP := -0.6      # the highest point of the beacon, just under the grid
 const BEACON_TILT := 35.0     # degrees the lens is tipped up from level
 # Ryan's 1536B look (Nov 22, "Lift it onto the hex"): under the grid, the beacon slid to the near edge of its hex from the

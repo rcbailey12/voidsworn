@@ -163,11 +163,19 @@ blue-white, Hullbreaker amber overburn with grit, Glasswright prismatic glints, 
 Eclipse violet null ripples. A look only: no rules, arcs, clicks or parity change (7.4). Why: Ryan approved the
 movement stage 2 scope on Nov 21 2026 (issue 1582); "keep them flat" Nov 23 for torpedoes. Set: Ryan (issue 1582).
 On Nov 26 Ryan kept two movement extras (issue 2249): an idle wing with no live target circles its own carrier at the
-wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. A ship that
+wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. It circles only
+while its hex is next to its carrier's; a wing flown further away draws over its own hex, where it is clicked and shot
+(Ryan, Nov 30 2026 playtest: "a purple hex that you can click on and shoot at but the squadrons are still back near their
+other ship", issue 2499). A strike craft draws under a quarter of a frigate's length and a wing's craft patrol within 0.6 of a
+frigate's length of their hex centre (godot/render/hull_table.gd craft_length, wing_reach; "the squadrons look a bit too
+large now"). A ship that
 shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
 
 7.10a **Big ships grow less on the board (size curve).** Small ships keep their drawn size; the drawn length grows more
-slowly with class, so a cruiser fits its own hex and the largest flagships reach about one and a half hexes. Ships in
+slowly with class, so a cruiser fits its own hex and a battleship about 1.15 hexes, then the top tier (dreadnought,
+super-dreadnought, battle-barge, bio-titan, ark, tomb-ark) jumps to 1.65 to 1.85 hexes: each class step draws at least 15
+percent bigger and the top tier at least 1.45 battleships, so flagships read powerful and distinct (Ryan, Nov 30 2026:
+"they should feel powerful and distinct"; godot/render/test/size_law_check.gd holds the ladder). Ships in
 neighbouring hexes turn their overhang away from each other at rest, and a station keeps a clear ring of hexes around
 it. One size law for every hull, station, wreck and backlog ship (godot/render/hull_table.gd); height bands (7.10) stay as
 a second aid, never the fix. Rules unchanged (7.4). Why: every hull drew at 1.6 times its class length (cruisers longer

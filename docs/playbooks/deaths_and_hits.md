@@ -480,7 +480,7 @@ own colour. Las and prism still leave no smoke; ion still throws no molten metal
 neighbour light stay in place. The change and its measured cost are in contrib/opus/reviews/hits2_report.md.
 
 Until issue 710's scale table lands, the sizes used are the displayed class lengths in render/hull_table.gd
-(CLS_LEN times SHIP_K 1.6), the hex width 17.32, and the gun and target bands above. Matter also follows the square
+(the size law, HT.drawn_length; RULEBOOK 7.10a), the hex width 17.32, and the gun and target bands above. Matter also follows the square
 root of the firing gun's band and the existing target geometry scale; rockets retain their smaller recipe. Do not
 invent a separate metres-per-hex value in an effects job. Reconcile these tuning values with the shared table when
 710 lands, using the before and after pictures.

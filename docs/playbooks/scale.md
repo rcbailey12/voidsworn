@@ -10,7 +10,19 @@ their hex." This file is the single table every board object is sized against. T
 
 - One board unit is one world unit. `HEX_S = 10` is the corner radius (godot/render/hull_table.gd).
 - A hex is 20.00 across its corners and 17.32 across its flats. A ship is drawn at its hull length (hull table
-  `length_for`: `HULL_LEN` when present, else `CLS_LEN`) times `SHIP_K = 1.6`; a wing craft adds `SQUADRON_K = 1.5`.
+  `length_for`: `HULL_LEN` when present, else `CLS_LEN`) through the one size law, `HT.drawn()` (RULEBOOK 7.10a, R491,
+  issue 2471): straight lines between the `SIZE_CURVE` points, so a frigate (10.26) and a destroyer (15.00) keep about
+  their old `SHIP_K = 1.6` size, a cruiser fits its own hex (17.30), a battleship reaches about 1.15 hexes (20.00) and the
+  top tier (dreadnought, super-dreadnought, battle-barge, bio-titan, ark, tomb-ark) jumps to 1.67 to 1.85 hexes (29.0 to
+  32.0). Each class step draws at least 15 percent bigger and the top tier at least 1.45 battleships, so flagships read
+  powerful and distinct (Ryan, Nov 30: "they should feel powerful and distinct"); size_law_check holds this ladder. A wing
+  craft is `SQUADRON_K = 0.9` times the law (`HT.craft_length()`, 2.27, under a quarter of a frigate, so a three-craft
+  wing's formation spans under 0.9 of a frigate) and a battle wing's craft patrol within
+  `HT.wing_reach()` (0.6 of a frigate's length) of their hex centre (issue 2499). Nothing else may multiply by `SHIP_K` (R490).
+- At rest a crowded hull turns its drawn hull up to 30 degrees or slides it inside its hex, up to 8 units for a flagship
+  beside a station (godot/render/rest_pose.gd);
+  the rules root, arcs and picking never move. godot/render/test/size_law_check.gd proves no two hulls overlap at rest
+  and no hull reaches into a station hex.
 - The glb manifest (godot/assets/ships/manifest.json) carries each hull's `length_world`. The check proves every hull's
   `length_world` equals its hull-table length, so the table and the glbs agree and the drawn length below is the real one.
   A17 (`C15s_23`) is 14.6, claw tip to stern, as approved in R229 and recorded in its build sheet; other cruisers keep 14.5.
@@ -24,54 +36,54 @@ live constants and the glbs, not estimated). "Target" is the R247 range the chec
 
 | Kind | Object | Today | Target | Why |
 |---|---|---|---|---|
-| Ship | Transport | 17.60 | 8.00 to 100.00 | a class length; transports sit between a destroyer and a cruiser |
-| Ship | Frigate | 10.40 | 8.00 to 100.00 | fills most of its hex, the baseline small hull |
-| Ship | Destroyer | 15.20 | 8.00 to 100.00 | a third longer than a frigate |
-| Ship | Cruiser | 23.20 | 8.00 to 100.00 | overhangs its hex, the first capital frame |
-| Ship | A17 Hullbreaker cruiser | 23.36 | 8.00 to 100.00 | R229's approved claw-tip-to-stern length, matching the installed export |
-| Ship | Carrier | 26.40 | 8.00 to 100.00 | a cruiser's hull with a flight deck |
-| Ship | Battleship | 33.60 | 8.00 to 100.00 | a capital that clearly outweighs a cruiser |
-| Ship | Dreadnought | 43.20 | 8.00 to 100.00 | a heavy capital, the largest common line |
-| Ship | Super-dreadnought | 49.60 | 8.00 to 100.00 | the biggest class; every other size is checked against it |
-| Ship | Battle-barge | 41.60 | 8.00 to 100.00 | a dreadnought-weight barge |
-| Ship | Bio-titan | 44.80 | 8.00 to 100.00 | a living capital at dreadnought weight |
-| Ship | Ark | 41.60 | 8.00 to 100.00 | a carrier-weight ark |
-| Ship | Tomb-ark | 44.80 | 8.00 to 100.00 | a dreadnought-weight tomb-ark |
-| Squadron | Fighter | 3.84 | 2.00 to 6.00 | tiny beside a frigate (under half its length, 5.20) |
-| Squadron | Bomber | 3.84 | 2.00 to 6.00 | same wing frame as a fighter, only its load differs |
+| Ship | Transport | 15.69 | 8.00 to 100.00 | a class length; transports sit between a destroyer and a cruiser |
+| Ship | Frigate | 10.26 | 8.00 to 100.00 | fills most of its hex, the baseline small hull |
+| Ship | Destroyer | 15.00 | 8.00 to 100.00 | a third longer than a frigate |
+| Ship | Cruiser | 17.30 | 8.00 to 100.00 | fits its own hex (R491), the first capital frame |
+| Ship | A17 Hullbreaker cruiser | 17.34 | 8.00 to 100.00 | R229's approved claw-tip-to-stern length, matching the installed export |
+| Ship | Carrier | 18.13 | 8.00 to 100.00 | a cruiser's hull with a flight deck |
+| Ship | Battleship | 20.00 | 8.00 to 100.00 | a capital that clearly outweighs a cruiser |
+| Ship | Dreadnought | 29.60 | 8.00 to 100.00 | a heavy capital, the largest common line |
+| Ship | Super-dreadnought | 32.00 | 8.00 to 100.00 | the biggest class; every other size is checked against it |
+| Ship | Battle-barge | 29.00 | 8.00 to 100.00 | a dreadnought-weight barge |
+| Ship | Bio-titan | 30.20 | 8.00 to 100.00 | a living capital at dreadnought weight |
+| Ship | Ark | 29.00 | 8.00 to 100.00 | a carrier-weight ark |
+| Ship | Tomb-ark | 30.20 | 8.00 to 100.00 | a dreadnought-weight tomb-ark |
+| Squadron | Fighter | 2.27 | 2.00 to 6.00 | tiny beside a frigate (under a quarter of its length; issue 2499, was 3.79) |
+| Squadron | Bomber | 2.27 | 2.00 to 6.00 | same wing frame as a fighter, only its load differs |
 | Outpost | Station outpost, one hex (a station hole) or the 3-hex teaching spot | fitted | inside its own hexes | a different, smaller kind of station from the same kit, sized to fit its hexes, so it may be smaller than a cruiser (Ryan, Nov 24 2026, issue 1791; replaces "must dwarf every ship class" for these spots) |
-| Station | Station, five or more hexes | 46.00 | 99.20 to 297.60 | the big cluster must dwarf the fleet too |
-| Terrain | Nebula, one-hex cloud | 83.00 | 74.40 to 297.60 | much larger than any ship and spilling past its hex |
-| Terrain | Nebula, tying veil | 138.00 | 20.00 to 297.60 | the faint high veil still spans more than a hex |
-| Terrain | Ion storm, one-hex cloud | 83.00 | 74.40 to 297.60 | a dark vast mass, not a puff the size of a frigate |
-| Terrain | Asteroid field, biggest rock | 15.20 | 20.80 to 83.20 | the biggest rock dwarfs a frigate |
-| Terrain | Debris, biggest piece | 5.60 | 1.00 to 10.40 | rubble and torn plate stay smaller than the smallest hull |
-| Terrain | Board planet, diameter | 100.00 | 80.00 to 992.00 | a world cap reads bigger than the fleet beside it |
-| Wreck | Board hulk | 11.00 | 7.60 to 18.24 | a wreck keeps half to all of the destroyer hull it was |
-| Explosion | Death core flash, Transport | 28.17 | 5.28 to 52.80 | sized to its ship (small band) |
-| Explosion | Death core flash, Frigate | 28.17 | 3.12 to 31.20 | sized to its ship (small band) |
-| Explosion | Death core flash, Destroyer | 33.25 | 4.56 to 45.60 | sized to its ship (destroyer band, issue 463) |
-| Explosion | Death core flash, Cruiser | 39.38 | 6.96 to 69.60 | sized to its ship (cruiser band) |
-| Explosion | Death core flash, Carrier | 55.16 | 7.92 to 79.20 | sized to its ship (capital band) |
-| Explosion | Death core flash, Battleship | 55.16 | 10.08 to 100.80 | sized to its ship (capital band) |
-| Explosion | Death core flash, Dreadnought | 55.16 | 12.96 to 129.60 | sized to its ship (capital band) |
-| Explosion | Death core flash, Super-dreadnought | 55.16 | 14.88 to 148.80 | sized to its ship (capital band) |
-| Explosion | Death core flash, Battle-barge | 55.16 | 12.48 to 124.80 | sized to its ship (capital band) |
-| Explosion | Death core flash, Bio-titan | 55.16 | 13.44 to 134.40 | sized to its ship (capital band) |
-| Explosion | Death core flash, Ark | 55.16 | 12.48 to 124.80 | sized to its ship (capital band) |
-| Explosion | Death core flash, Tomb-ark | 55.16 | 13.44 to 134.40 | sized to its ship (capital band) |
-| Explosion | Big hit blast, Transport | 10.20 | 3.52 to 35.20 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Frigate | 10.20 | 2.08 to 20.80 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Destroyer | 10.20 | 3.04 to 30.40 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Cruiser | 11.60 | 4.64 to 46.40 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Carrier | 13.20 | 5.28 to 52.80 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Battleship | 16.80 | 6.72 to 67.20 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Dreadnought | 21.60 | 8.64 to 86.40 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Super-dreadnought | 24.80 | 9.92 to 99.20 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Battle-barge | 20.80 | 8.32 to 83.20 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Bio-titan | 22.40 | 8.96 to 89.60 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Ark | 20.80 | 8.32 to 83.20 | a torpedo's ring and dust, sized to its ship |
-| Explosion | Big hit blast, Tomb-ark | 22.40 | 8.96 to 89.60 | a torpedo's ring and dust, sized to its ship |
+| Station | Station, five or more hexes | 46.00 | 64.00 to 192.00 | the big cluster must dwarf the fleet too |
+| Terrain | Nebula, one-hex cloud | 83.00 | 48.00 to 192.00 | much larger than any ship and spilling past its hex |
+| Terrain | Nebula, tying veil | 138.00 | 20.00 to 192.00 | the faint high veil still spans more than a hex |
+| Terrain | Ion storm, one-hex cloud | 83.00 | 48.00 to 192.00 | a dark vast mass, not a puff the size of a frigate |
+| Terrain | Asteroid field, biggest rock | 15.20 | 20.53 to 82.11 | the biggest rock dwarfs a frigate |
+| Terrain | Debris, biggest piece | 5.60 | 1.00 to 10.26 | rubble and torn plate stay smaller than the smallest hull |
+| Terrain | Board planet, diameter | 100.00 | 80.00 to 640.00 | a world cap reads bigger than the fleet beside it |
+| Wreck | Board hulk | 11.00 | 7.50 to 18.00 | a wreck keeps half to all of the destroyer hull it was |
+| Explosion | Death core flash, Transport | 28.17 | 4.71 to 47.07 | sized to its ship (small band) |
+| Explosion | Death core flash, Frigate | 28.17 | 3.08 to 30.79 | sized to its ship (small band) |
+| Explosion | Death core flash, Destroyer | 33.25 | 4.50 to 45.00 | sized to its ship (destroyer band, issue 463) |
+| Explosion | Death core flash, Cruiser | 39.38 | 5.19 to 51.90 | sized to its ship (cruiser band) |
+| Explosion | Death core flash, Carrier | 55.16 | 5.44 to 54.39 | sized to its ship (capital band) |
+| Explosion | Death core flash, Battleship | 55.16 | 6.00 to 60.00 | sized to its ship (capital band) |
+| Explosion | Death core flash, Dreadnought | 55.16 | 8.88 to 88.80 | sized to its ship (capital band) |
+| Explosion | Death core flash, Super-dreadnought | 55.16 | 9.60 to 96.00 | sized to its ship (capital band) |
+| Explosion | Death core flash, Battle-barge | 55.16 | 8.70 to 87.00 | sized to its ship (capital band) |
+| Explosion | Death core flash, Bio-titan | 55.16 | 9.06 to 90.60 | sized to its ship (capital band) |
+| Explosion | Death core flash, Ark | 55.16 | 8.70 to 87.00 | sized to its ship (capital band) |
+| Explosion | Death core flash, Tomb-ark | 55.16 | 9.06 to 90.60 | sized to its ship (capital band) |
+| Explosion | Big hit blast, Transport | 5.95 | 3.14 to 31.38 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Frigate | 5.95 | 2.05 to 20.53 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Destroyer | 5.95 | 3.00 to 30.00 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Cruiser | 5.95 | 3.46 to 34.60 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Carrier | 5.95 | 3.63 to 36.26 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Battleship | 5.95 | 4.00 to 40.00 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Dreadnought | 8.63 | 5.92 to 59.20 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Super-dreadnought | 9.33 | 6.40 to 64.00 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Battle-barge | 8.46 | 5.80 to 58.00 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Bio-titan | 8.81 | 6.04 to 60.40 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Ark | 8.46 | 5.80 to 58.00 | a torpedo's ring and dust, sized to its ship |
+| Explosion | Big hit blast, Tomb-ark | 8.81 | 6.04 to 60.40 | a torpedo's ring and dust, sized to its ship |
 | Map | Fleet marker, flagship | 8.50 | 1.30 to 4.00 times its escort (4.60) | the flagship reads bigger than an escort |
 | Map | Station node, shipyard | 6.40 | 12.75 to 51.00 | a station node must be larger than the fleet marker |
 | Map | Nebula region | 66.00 | 4.80 to 200.00 | a nebula region is much larger than a stop's ring |
@@ -79,7 +91,7 @@ live constants and the glbs, not estimated). "Target" is the R247 range the chec
 
 How today's values are read (the check reads the same constants):
 
-- Ships: `length_for(code, class) * SHIP_K`; fighters and bombers `CLS_LEN["Squadron"] * SHIP_K * SQUADRON_K`
+- Ships: `drawn_length(code, class)` (the size law); fighters and bombers `craft_length()`
   (godot/render/hull_table.gd, godot/render/ship_view.gd).
 - Station: `STATION_BIG_LEN` (godot/render/board.gd), station_T2 at unit scale on the big cluster.
 - Outpost: `station_outpost` on any cluster under 19 hexes and on every station hole, fitted inside its own hexes at its
@@ -109,9 +121,10 @@ naming its job), so the check stays green and guards every other row; every othe
 
 | Object | Today | Target | Waiting on |
 |---|---|---|---|
-| Station, five or more hexes | 46.00 | 99.20 to 297.60 | issue 373 (the station) |
-| Asteroid field, biggest rock | 15.20 | 20.80 to 83.20 | issue 369 (planet and rocks) |
+| Station, five or more hexes | 46.00 | 64.00 to 192.00 | issue 373 (the station) |
+| Asteroid field, biggest rock | 15.20 | 20.53 to 82.11 | issue 369 (planet and rocks) |
 | Map station node, shipyard | 6.40 | 12.75 to 51.00 | issue 373 (the station) |
+| Death core flash, Carrier | 55.16 | 5.44 to 54.39 | issue 2419 (size the core flash from the drawn hull; R491 drew carriers smaller) |
 
 When issue 368, 369 or 373 lands, it changes the live size in the code named in section 2 (never a copy of the table) and
 this check's row turns PASS; the same change deletes the row's line from KNOWN in scale_check.gd (a KNOWN row that passes

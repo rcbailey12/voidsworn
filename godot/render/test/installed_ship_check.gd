@@ -13,6 +13,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const BA := preload("res://render/build_assets.gd")
 const SV := preload("res://render/ship_view.gd")
 const WING := preload("res://render/squadron_wing.gd")
+const HT := preload("res://render/hull_table.gd")
 
 var fails: Array = []
 
@@ -77,8 +78,17 @@ func _run() -> void:
 		WING.ship_manifest_path = source_manifest_path
 		WING.ship_cache_dir = str(e["res"]).get_base_dir()
 		sv.setup({"id": "readback", "fac": source_row["faction"], "cls": "Squadron", "facing": 0, "tpl": role, "squadron": true}, Vector3.ZERO)
+		# issue 2499 (Ryan: "1 squadron/bomber shows up, the rest are invisible"): every copy of the installed model draws,
+		# with its own meshes, at its own place in the wing
+		var spots: Array[Vector3] = []
 		for craft: Node3D in sv.hull.craft:
 			check(craft.has_node(NodePath(code)), "wing craft drew another model in place of %s" % code)
+			var parts := craft.find_children("*", "MeshInstance3D", true, false).filter(func(m): return (m as MeshInstance3D).mesh != null and (m as Node3D).is_visible_in_tree())
+			check(craft.is_visible_in_tree() and not parts.is_empty(), "a %s wing craft draws no visible mesh" % code)
+			for at in spots:
+				check(at.distance_to(craft.position) > 0.5 * HT.craft_length(), "two %s wing craft draw on the same spot" % code)
+			spots.append(craft.position)
+		check(sv.hull.craft.size() >= 3, "a %s wing has %d craft, not 3 or more" % [code, sv.hull.craft.size()])
 	var have := {}
 	for n in sv.find_children("*", "", true, false):
 		have[str(n.name)] = true
