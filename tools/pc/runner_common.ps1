@@ -37,7 +37,7 @@ function Public-RunnerText($status, $reason, $code, $folder) {
     }
     'no_changes' { return 'no changes pushed' }
     'failed' {
-      if ($reason -eq $mergeFailure) { return $reason }
+      if ($reason -eq $mergeFailure) { return $mergeFailure }
       if ($code -match '\A-?[0-9]{1,10}\z') { return "runner exit $code; see the local run folder" }
       return 'runner failed; see the local run folder'
     }
@@ -1475,7 +1475,7 @@ function Invoke-Gh($method, $endpoint, $payload = $null, $pages = $false) {
     return ($lines -join "`n")
   } catch { $script:ghError = $_.Exception.Message; Log "WARNING: GitHub status $method $endpoint failed: $script:ghError"; return '' }
 }
-function Status-Body($s, $label, $code, $failure = '') {
+function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
   $g = $s.github
   $branch = $s.branch
   $checkpoint = ''
@@ -1492,7 +1492,20 @@ function Status-Body($s, $label, $code, $failure = '') {
   }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
-  if ($failure) { $failure = "`n`n$failure" }
+  $failure = ''
+  # Accept only known step and log names and a numeric exit. Never read the state's local failure_detail.
+  if ($diagnostic) {
+    $step = $diagnostic.step
+    if ($step -cnotin @('runner','init','announce','checkout','base','fetch','preflight','space','hashcheck','scratch',
+        'model','effort','check-conflicts','usage-draft-check','setup','prepare brief','agent','agent setup',
+        'spend accounting','standing checks','parity','delivery guard','commit','push','confirm push','delivery verification',
+        'finish')) { $step = 'runner' }
+    $log = $diagnostic.log
+    if ($log -cnotmatch '\A(?:result|log|stderr|preflight_log|git_log|push|checks_node|checks_parity)\.txt\z') { $log = 'result.txt' }
+    $exitCode = $diagnostic.exitCode
+    if ($exitCode -notmatch '\A-?[0-9]{1,10}\z') { $exitCode = 14 }
+    $failure = "`n- Failed step: $step (exit $exitCode)`n- Log: $log"
+  }
   return @"
 $($g.marker)
 Runner status: $label
@@ -1783,7 +1796,7 @@ function Runner-HashFiles {
     'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 if ($mode -eq 'cleanup-library') { return }
-function End-Announcement($s, $code = '', $failure = '', [switch]$KeepComment) {
+function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
   if (-not $s.github -or -not $s.github.claimed) { return }
   try {
     $g = $s.github
@@ -1797,7 +1810,7 @@ function End-Announcement($s, $code = '', $failure = '', [switch]$KeepComment) {
     if ($s.status -eq 'checked_push') { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
     if ($s.status -eq 'partial') { $label = 'partial' }
-    if ($g.comment -and -not $KeepComment) { $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = (Status-Body $s $label $code $failure) } }
+    if ($g.comment -and -not $KeepComment) { $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = (Status-Body $s $label $code $diagnostic) } }
     # Clearing the owned label must still be attempted when editing the comment fails.
     $null = Invoke-Gh 'DELETE' "issues/$($g.issue)/labels/running"
     if ($ghOK) {
@@ -1835,13 +1848,14 @@ function Protect-RunnerTail($lines) {
   }
 }
 function Write-RunnerFailure($step, $exitCode, $logs) {
+  $log = 'result.txt'
   try {
     $lines = @()
     foreach ($name in (@($logs) + 'result.txt') | Where-Object { $_ } | Select-Object -Unique) {
       $file = Get-Item -LiteralPath (Join-Path $out $name) -Force -ErrorAction SilentlyContinue
       if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
       $lines = @(Get-Content -LiteralPath $file.FullName -Tail 20)
-      if ($lines -join '') { break }
+      if ($lines -join '') { $log = $name; break }
     }
     $tail = (Protect-RunnerTail $lines) -join "`n"
     if (-not $tail) { $tail = '[no log lines available]' }
@@ -1852,14 +1866,14 @@ function Write-RunnerFailure($step, $exitCode, $logs) {
   $block = "Failed step: $step (exit $exitCode)`n${fence}text`n$tail`n$fence"
   # Save the very same block even when GitHub cannot be reached or the run stopped before it owned a claim.
   Log $block
-  return $block
+  return @{ detail = $block; diagnostic = @{ step = $step; exitCode = $exitCode; log = $log } }
 }
 function Report-RunnerFailure($step, $exitCode, $reason, $log = 'result.txt') {
   $failure = Write-RunnerFailure $step $exitCode $log
-  State 'failed' $reason '' '' $null $failure
-  End-Announcement (Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json) 14 $failure
+  State 'failed' $reason '' '' $null $failure.detail
+  End-Announcement (Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json) 14 $failure.diagnostic
 }
-function Finished-RunFailure($status, $partial, $code) {
+function Finished-RunFailure($status, $partial, $code, $branch) {
   $step = 'runner'; $log = 'result.txt'; $exitCode = $code
   $pushExit = Read (Join-Path $out 'push_exit.txt')
   if ($code -eq '8') {
@@ -1867,7 +1881,8 @@ function Finished-RunFailure($status, $partial, $code) {
     if ($pushExit -match '\A-?[0-9]{1,10}\z') { $exitCode = $pushExit }
   } elseif ($status -eq 'partial' -and $code -in @('0','7','9')) {
     $step = 'agent'; $log = @('log.txt', 'stderr.txt')
-    $agentExit = if ($env:CX -match '\A-?[0-9]{1,10}\z') { $env:CX } else { Read (Join-Path $out 'exit.txt') }
+    # A work arm nested under Codex checks can inherit CX from the enclosing run.
+    $agentExit = if ($branch -clike 'codex/*') { $env:CX } else { Read (Join-Path $out 'exit.txt') }
     if ($agentExit -match '\A-?[0-9]{1,10}\z') { $exitCode = $agentExit }
     if ($partial -eq 'spend accounting unknown') { $step = 'spend accounting'; $log = 'result.txt'; $exitCode = 3 }
     if ($partial -eq 'usage limit' -and $exitCode -eq '0') { $exitCode = $code }
@@ -1876,7 +1891,7 @@ function Finished-RunFailure($status, $partial, $code) {
       $step = 'standing checks'; $log = 'checks_node.txt'; $exitCode = $env:NODE_EXIT
     } elseif ($env:PARITY_EXIT -match '\A-?[0-9]{1,10}\z' -and $env:PARITY_EXIT -ne '0') {
       $step = 'parity'; $log = 'checks_parity.txt'; $exitCode = $env:PARITY_EXIT
-    } else { return '' }
+    } else { return $null }
   } else {
     switch ($code) {
       '3' { $step = 'setup' }
@@ -2822,13 +2837,13 @@ try {
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
     Log "runner status: $status ($reason)"
     $alreadyReported = $old.status -eq 'failed' -and $old.failure_detail
-    $failure = if (-not $alreadyReported -and $status -in @('failed','partial','unverified')) { Finished-RunFailure $status $partial $code } else { '' }
-    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure })
+    $failure = if (-not $alreadyReported -and $status -in @('failed','partial','unverified')) { Finished-RunFailure $status $partial $code $old.branch }
+    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail })
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     # Preflight can record and announce a failure before the batch reaches finish. Do not replace that comment
     # or send a previously serialized log string back to GitHub. Still try to release an owned label.
-    End-Announcement $s $code $failure -KeepComment:$alreadyReported
+    End-Announcement $s $code $failure.diagnostic -KeepComment:$alreadyReported
     if ($push -eq 'real') {
       try {
         if (Cleanup-Paused) { Log 'run cleanup skipped during the PC pause' }

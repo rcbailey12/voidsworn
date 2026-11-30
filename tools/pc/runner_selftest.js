@@ -386,6 +386,7 @@ if (probe) {
   }
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
+  if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -450,7 +451,7 @@ const defaults = {
   PC_WAIT_FOR: '', PC_WAIT_RUN: '', PC_WAIT_SECONDS: '2', STUB_GIT_FAULT: '', STUB_AUTH_FAIL: '',
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
-  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '',
+  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '',
   // Issue 722: about 68 GB fake free space, above the 60 GB floor, so fixture runs pass the space check on any host;
   // the dedicated floor tests force 100 MB instead. Settings and hashes fixtures stay unset unless a test names them.
   PC_TEST_SPACE_FREE_MB: '70000', PC_TEST_SETTINGS: '', PC_TEST_HASHES: '',
@@ -1112,15 +1113,34 @@ async function testFailureReports() {
       assert.match(db.comments[0].body, /Runner status: running/);
     } else {
       assert.match(db.comments[0].body, /Runner status: failed/);
-      assert(db.comments[0].body.replace(/\r\n/g, '\n').includes(block), db.comments[0].body);
+      assert.equal(db.comments[0].body.replace(/\r\n/g, '\n').split('- Result: ')[1].trimEnd(),
+        'runner exit 14; see the local run folder\n- Failed step: preflight (exit 37)\n- Log: preflight_log.txt');
     }
   });
+  const marker = 'PRIVATE_MARKER_2385';
+  for (const arm of ['codex', 'deepseek']) {
+    const failed = await job(arm, 'private-agent-log', {
+      PC_TEST_STOP_BEFORE_PUBLISH: '0', STUB_AGENT_EXIT: '37', STUB_AGENT_LOG: marker,
+      CX: '0' // A work-arm fixture can inherit this from the Codex runner that started the standing checks.
+    });
+    assert.equal(failed.state.status, 'partial', failed.result);
+    assert.match(read(path.join(failed.out, 'log.txt')), new RegExp(marker));
+    assert.match(failed.state.failure_detail, /Failed step: agent \(exit 37\)[\s\S]*PRIVATE_MARKER_2385/);
+    assert(failed.result.replace(/\r\n/g, '\n').includes(failed.state.failure_detail));
+    const db = JSON.parse(read(failed.env.PC_TEST_GH_DB));
+    assert.equal(db.running, false);
+    assert.equal(db.comments.length, 1);
+    const body = db.comments[0].body.replace(/\r\n/g, '\n');
+    assert.doesNotMatch(body, new RegExp(marker));
+    assert.equal(body.split('- Result: ')[1].trimEnd(),
+      'agent exit 37\n- Failed step: agent (exit 37)\n- Log: log.txt');
+  }
   const clean = await job('codex', 'success-with-log');
   assert.equal(clean.code, 0, clean.text + clean.result);
   assert(fs.existsSync(path.join(clean.out, 'log.txt')));
   assert(!clean.result.includes('Failed step:'));
   assert(!JSON.parse(read(clean.env.PC_TEST_GH_DB)).comments[0].body.includes('Failed step:'));
-  pass('Codex and work-arm failures edit one comment and save the same redacted 20-line tail; reporting errors and passes keep their result');
+  pass('Codex and work-arm failures edit one comment with fixed diagnostics, save redacted tails locally, and keep passes unchanged');
 }
 async function testFinishReleasesClaimBeforeCleanup() {
   const home = path.join(root, 'finish-claim');
@@ -1414,6 +1434,9 @@ async function testCodexPushExits() {
       assert.equal(r.state.status, 'failed', r.result);
       assert.match(read(path.join(r.out, 'push.txt')), /fixture-rejected-push/);
       assert.match(r.state.failure_detail, /Failed step: push \(exit 1\)[\s\S]*fixture-rejected-push/);
+      const body = JSON.parse(read(r.env.PC_TEST_GH_DB)).comments[0].body;
+      assert.match(body, /Failed step: push \(exit 1\)\r?\n- Log: push\.txt/);
+      assert.doesNotMatch(body, /fixture-rejected-push/);
       assert.match(read(patch), /\+resumed work verified/);
       assert(fs.existsSync(path.join(r.repo, 'agent_started.txt')), 'failed push keeps the checkout');
     } else {
@@ -1716,7 +1739,7 @@ async function testHeldCheckout() {
   const remote = fixtureSource('self-held-merge-source');
   write(path.join(remote, 'refs/heads/main'), conflicting + '\n');
   const leftover = await job('codex', 'self-held-merge', { CODEX_TEST_ROOT: selfHome, PC_TEST_SOURCE: remote });
-  assert.equal(leftover.code, 14, leftover.text + leftover.result);
+  assert.equal(leftover.code, 13, leftover.text + leftover.result); // The delivery guard keeps the unresolved merge.
   assert(fs.existsSync(path.join(leftover.repo, '.git/MERGE_HEAD')));
   write(path.join(leftover.repo, 'progress.txt'), 'manual conflict resolution\n');
   write(path.join(leftover.repo, 'keep.txt'), 'untracked work\n');
