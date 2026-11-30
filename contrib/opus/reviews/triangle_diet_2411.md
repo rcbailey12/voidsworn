@@ -65,8 +65,10 @@ move), objects with a live modifier. Kept faces keep their shading: on smooth ob
 custom normals (without that, I15_11's ribbon edges shaded a little differently at camera 26).
 
 It runs in stage 5 (`tools/blender/r209/bake_sheet.py`, right after the sheet is built, before the paint) for ships whose
-recipe json says `"diet": 1`. Opted in here: `corsair_A19.json` (C14s_23) and `ithar_GP1.json` (I15_11), the two pilots, so
-neither pilot is baked twice. The A16 death seam fixture (`godot/fx/test/fixtures`) does not opt in, so its record holds;
+recipe json says `"diet": 1`. The two pilots (`corsair_A19.json`, C14s_23, and `ithar_GP1.json`, I15_11) are held at `"diet": 0`
+after review (PR 2424): the game's death cut seals every boundary loop it finds, so each part that loses its underside gets
+capped as a hole at every death, and the cover test must require one common solid (Artoo). Turn them on after that fix and a
+cut timing proof. The A16 death seam fixture (`godot/fx/test/fixtures`) does not opt in, so its record holds;
 turning the diet on for C19_51 means rebaking that fixture (Board).
 
 ## Before and after (cloud quick builds)
