@@ -82,9 +82,12 @@ def place_slits(K):
     at most SLITS['most'] are kept, in the plater's own random order. Each kept slit is one group of hull objects."""
     import bpy
     SR = slit_rule(); cands = getattr(K, '_slit_cands', [])
-    K._slit_cands = []          # finish may run twice (a sheet that calls it itself, then variants.build): place once
     if not cands:
         return
+    # finish may run twice (A19 calls it itself, then places its breach points, then variants.build calls it again): each
+    # call takes the last call's slits away and places them again against the ship as it stands now, points included
+    for o in [o for o in bpy.data.objects if o.name.startswith('hull_slits_')]:
+        bpy.data.objects.remove(o, do_unlink=True)
     import random
     cands = list(cands); random.Random(2409).shuffle(cands)      # spread over the ship, not the first faces plated
     bpy.context.view_layer.update(); sc = bpy.context.scene; dg = bpy.context.evaluated_depsgraph_get()
