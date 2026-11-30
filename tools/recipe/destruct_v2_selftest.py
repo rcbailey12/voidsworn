@@ -1,6 +1,6 @@
 # Ship recipe, stage 7: prove the destruct v2 payload and its check (issue 2404) without Blender or the PC. It builds the
 # contract selftest's small ship (tools/recipe/contract_selftest.py: the real C15s_23 ship json and its Godot weapon list), gives
-# it a finely cut box hull, a liner, two rooms, a machine and two transverse seams, writes v2 into it with the same code stage 7
+# it a finely cut box hull, a liner, two rooms, a machine and three transverse seams, writes v2 into it with the same code stage 7
 # runs (destruct_v2.apply), and runs check_export.py on each copy:
 #   v1_only        the ship as today, switch off, no v2                          must PASS (checked exactly as before)
 #   good_v2        v2 written, switch on                                          must PASS
@@ -9,10 +9,13 @@
 #   unpaired_joint one joint face node removed from the glb and the payload       must FAIL (unpaired)
 #   room_outside   a room box moved past the bow                                  must FAIL (outside the hull)
 #   machine_split  the machine's triangles relabelled to another segment          must FAIL (machine is split)
+#   joint_dropped  a whole joint removed: both faces and its pair (Artoo)         must FAIL (joint re-derived from the seams)
+#   legal_disallowed a joint set that leaves a sliver piece listed as legal         must FAIL (legal sets re-derived)
+#   room_under_hole a room inside the hull's box under a hole cut in the deck      must FAIL (a ray from it reaches open space)
 #   switch_no_v2   the switch on, no v2 in the export                             must FAIL (switch and payload disagree)
 #   v2_no_switch   v2 in the export, the switch off                               must FAIL (switch and payload disagree)
-# It also checks the payload itself: three segments bow first, two joints with one pair each, all four joint combinations
-# legal, the machine and both rooms owned by the right segment, and a level (longitudinal) seam splitting only inside its span.
+# It also checks the payload itself: four segments bow first, three joints with one pair each, the four joint sets that
+# never open the bow sliver legal, the machine and both rooms owned by the right segment, and a level (longitudinal) seam splitting only inside its span.
 # usage: python destruct_v2_selftest.py        (exit 0 when every case behaves; SKIP and exit 0 when numpy is not installed)
 import os, sys, json, struct, shutil, tempfile, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -23,7 +26,8 @@ except ImportError:
 import contract_selftest as CS, check_export as CE, destruct_v2 as D2
 
 SHIPJ = os.path.join(HERE, 'ships', 'C15s_23.json')
-SEAMS = [dict(p=[.15, 0, 0], n=[1, 0, 0]), dict(p=[-.2, 0, 0], n=[1, 0, 0], path=[[-.22, -.25], [-.18, .25]])]
+SEAMS = [dict(p=[.15, 0, 0], n=[1, 0, 0]), dict(p=[-.2, 0, 0], n=[1, 0, 0], path=[[-.22, -.25], [-.18, .25]]),
+         dict(p=[.42, 0, 0], n=[1, 0, 0])]      # the third leaves a bow sliver under 0.15 of the length: opening it is never legal
 ROOMS = [dict(name='mag_fwd', kind='magazine', lo=[.25, -.05, -.1], hi=[.4, .05, .1]),
          dict(name='core', kind='core.001', lo=[-.1, -.05, -.08], hi=[.05, .05, .08])]
 
@@ -116,15 +120,15 @@ def main():
         g, blob = CE.read_glb(os.path.join(good, code + '.glb'))
         blob, v2 = D2.apply(g, blob, code, ROOMS); put(good, code, g, blob)
         rc, txt = check(sj_on, good)
-        say(rc == 0 and 'destruct v2: 3 segments' in txt, 'good_v2: v2 written, the switch on, passes', txt)
+        say(rc == 0 and 'destruct v2: 4 segments' in txt, 'good_v2: v2 written, the switch on, passes', txt)
         segs = v2['segments']
-        say(len(segs) == 3 and segs[0]['x'][1] > segs[1]['x'][1] > segs[2]['x'][1], 'three segments, bow first')
-        say([j['pairs'] for j in v2['joints']] == [[[0, 1]], [[1, 2]]], f'two joints, one pair each ({[j["pairs"] for j in v2["joints"]]})')
-        say(sorted(map(tuple, v2['legal'])) == [(), (0,), (0, 1), (1,)], f'all four joint combinations legal ({v2["legal"]})')
-        say(len(v2['joint_faces']) == 4, f'four joint faces, two per joint ({len(v2["joint_faces"])})')
-        say(v2['owners']['machines'] == {'gun_deck': 1}, f'the machine rides with the middle piece ({v2["owners"]["machines"]})')
+        say(len(segs) == 4 and all(segs[k]['x'][1] > segs[k + 1]['x'][1] for k in range(3)), 'four segments, bow first')
+        say([j['pairs'] for j in v2['joints']] == [[[1, 2]], [[2, 3]], [[0, 1]]], f'three joints, one pair each ({[j["pairs"] for j in v2["joints"]]})')
+        say(sorted(map(tuple, v2['legal'])) == [(), (0,), (0, 1), (1,)], f'four legal joint sets, none opening the sliver joint ({v2["legal"]})')
+        say(len(v2['joint_faces']) == 6, f'six joint faces, two per joint ({len(v2["joint_faces"])})')
+        say(v2['owners']['machines'] == {'gun_deck': 2}, f'the machine rides with the middle piece ({v2["owners"]["machines"]})')
         rr = {r['name']: (r['role'], r['segment']) for r in v2['rooms']}
-        say(rr == {'mag_fwd': ('magazine', 0), 'core': ('core', 1)}, f'rooms: kind, role and segment ({rr})')
+        say(rr == {'mag_fwd': ('magazine', 1), 'core': ('core', 2)}, f'rooms: kind, role and segment ({rr})')
         say(abs(sum(s['mass'] for s in segs) - 1) < 1e-3, 'masses add up to 1')
         say(all(n.startswith(('turret_', 'door_')) for n in {**v2['owners']['turrets'], **v2['owners']['doors']}), 'turret owners recorded')
 
@@ -154,12 +158,38 @@ def main():
             for r in root_con(g)['v2']['ranges']:
                 if r['surface'] == code + '_parts': n = sum(c for _, _, c in r['ranges']); r['ranges'] = [[0, 0, n]]
             return bytes(b)
+        def drop_joint(g, blob):     # Artoo on PR 2407: a whole joint gone, both faces and its pair, the payload consistent
+            v2 = root_con(g)['v2']
+            for f in [f for f in v2['joint_faces'] if f['joint'] == 0]:
+                v2['joint_faces'].remove(f); i = next(i for i, n in enumerate(g['nodes']) if n.get('name') == f['node'])
+                g['nodes'][0]['children'].remove(i); g['nodes'][i] = dict(name='x_removed')
+            v2['joints'][0]['pairs'] = []
+        def bad_legal(g, blob): root_con(g)['v2']['legal'].append([2])      # opens the bow sliver
+        def room_open(g, blob):       # Artoo on PR 2407: a room inside the hull's box, under a hole cut in the deck above it
+            r = root_con(g)['v2']['rooms'][0]; a, b = np.array(r['lo']), np.array(r['hi'])
+            pr = g['meshes'][g['nodes'][0]['mesh']]['primitives'][0]
+            P = D2.read(g, blob, pr['attributes']['POSITION']); I = D2.read(g, blob, pr['indices']).reshape(-1, 3); T = P[I]
+            C = T.mean(1); hole = (C[:, 1] > .079) & (C[:, 0] > a[0] - .05) & (C[:, 0] < b[0] + .05) & (C[:, 2] > a[2] - .05) & (C[:, 2] < b[2] + .05)
+            keep = I[~hole].reshape(-1).astype(np.uint32); W = D2.Writer(g, blob)
+            pr['indices'] = W.add(keep, 5125, 'SCALAR', 34963)
+            for rg in root_con(g)['v2']['ranges']:      # the ranges follow, so the hole is the only problem
+                if rg['surface'] == code + '_hull':
+                    ts = np.round(D2.read(g, blob, pr['attributes']['TEXCOORD_2'])[:, 0][keep.reshape(-1, 3)[:, 0]]).astype(int)
+                    rg['ranges'] = []; t0 = 0
+                    for sv in range(4):
+                        n = int((ts == sv).sum())
+                        if n: rg['ranges'].append([sv, t0, n]); t0 += n
+                    order = np.argsort(ts, kind='stable'); pr['indices'] = W.add(keep.reshape(-1, 3)[order].reshape(-1), 5125, 'SCALAR', 34963)
+            return D2.compact(g, bytes(W.blob))
         def no_v2(g, blob): root_con(g).pop('v2')
         case('missing_label', sj_on, drop_label, 'have no segment label')
         case('mixed_label', sj_on, mix_label, 'mix two segment labels')
         case('unpaired_joint', sj_on, unpair, 'is unpaired')
         case('room_outside', sj_on, room_out, 'outside the hull')
         case('machine_split', sj_on, split_machine, 'is split')
+        case('joint_dropped', sj_on, drop_joint, 'joint 0 (v1 seam 0) should part segments')
+        case('legal_disallowed', sj_on, bad_legal, 'the legal list allows [[2]]')
+        case('room_under_hole', sj_on, room_open, 'reach open space')
         case('switch_no_v2', sj_on, no_v2, 'has no voidsworn_destruct.v2')
         case('v2_no_switch', sj_off, lambda g, b: None, 'does not switch it on')
         print('PASS destruct v2: the payload and its check are proved on the fixture ship' if not bad else f'FAIL {bad} case(s) did not behave')

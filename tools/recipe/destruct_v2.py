@@ -149,6 +149,41 @@ def tri_bits(T, seams):
     return np.where(known > 0, (2 * ones > known) | ((2 * ones == known) & (cb == 1)), cb).astype(np.int8)
 
 
+def joint_of_pairs(bits):
+    """(a, b) -> joint for every pair of segments whose side bits differ in exactly one seam (bits: one row per segment)"""
+    out = {}
+    for a in range(len(bits)):
+        for b in range(a + 1, len(bits)):
+            diff = [j for j in range(len(bits[a])) if bits[a][j] != bits[b][j]]
+            if len(diff) == 1: out[(a, b)] = diff[0]
+    return out
+
+
+def touching_pairs(edge_segs):
+    """the segment pairs that share a label edge"""
+    return {tuple(sorted(s)) for s in edge_segs.values() if len(s) == 2}
+
+
+def legal_sets(nseams, nseg, pair_joint, touching, xr, length):
+    """every set of open joints that leaves at most MAX_PIECES pieces, each at least MIN_PIECE of the length (xr: each
+    segment's [x min, x max]); segments across a closed joint stay one body"""
+    legal = []
+    for mask in range(1 << nseams):
+        opened = [j for j in range(nseams) if mask >> j & 1]
+        parent = list(range(nseg))
+        def find(x):
+            while parent[x] != x: parent[x] = parent[parent[x]]; x = parent[x]
+            return x
+        for (a, b), j in pair_joint.items():
+            if j not in opened and (a, b) in touching: parent[find(a)] = find(b)
+        pieces = {}
+        for s in range(nseg): pieces.setdefault(find(s), []).append(s)
+        if len(pieces) > MAX_PIECES: continue
+        if any(max(xr[s][1] for s in ps) - min(xr[s][0] for s in ps) < MIN_PIECE * length for ps in pieces.values()): continue
+        legal.append(opened)
+    return legal
+
+
 def kind_of(seam): return 'longitudinal' if 'span' in seam else 'transverse'
 
 
@@ -273,12 +308,8 @@ def apply(g, blob, code, rooms=(), length=None):
                 edge_segs.setdefault((int(e0), int(e1)), set()).add(int(s))
                 if p['name'] == code + '_hull': hull_edge_segs.setdefault((int(e0), int(e1)), set()).add(int(s))
     nseg = len(order)
-    pair_joint = {}
-    for a in range(nseg):
-        for b in range(a + 1, nseg):
-            diff = [j for j in range(len(seams)) if order[a][j] != order[b][j]]
-            if len(diff) == 1: pair_joint[(a, b)] = diff[0]
-    touching = {tuple(sorted(s)) for s in edge_segs.values() if len(s) == 2}
+    pair_joint = joint_of_pairs(order)
+    touching = touching_pairs(edge_segs)
     joints = [dict(id=j, seam=j, kind=kind_of(s), pairs=[list(ab) for ab, jj in sorted(pair_joint.items()) if jj == j and ab in touching])
               for j, s in enumerate(seams)]
 
@@ -388,21 +419,7 @@ def apply(g, blob, code, rooms=(), length=None):
                              triangles=int(m.sum()), x=[round(float(X[:, 0].min()), 5), round(float(X[:, 0].max()), 5)]))
 
     # legal joint combinations
-    legal = []
-    for mask in range(1 << len(seams)):
-        opened = [j for j in range(len(seams)) if mask >> j & 1]
-        parent = list(range(nseg))
-        def find(x):
-            while parent[x] != x: parent[x] = parent[parent[x]]; x = parent[x]
-            return x
-        for (a, b), j in pair_joint.items():
-            if j not in opened and (a, b) in touching: parent[find(a)] = find(b)
-        pieces = {}
-        for s in range(nseg): pieces.setdefault(find(s), []).append(s)
-        if len(pieces) > MAX_PIECES: continue
-        if any(max(seg_rows[s]['x'][1] for s in ps) - min(seg_rows[s]['x'][0] for s in ps) < MIN_PIECE * (hi[0] - lo[0]) for ps in pieces.values()):
-            continue
-        legal.append(opened)
+    legal = legal_sets(len(seams), nseg, pair_joint, touching, [r['x'] for r in seg_rows], hi[0] - lo[0])
 
     # owners and rooms
     def centre(a, b): return [(np.array(a, float) + np.array(b, float)) / 2]
@@ -446,6 +463,23 @@ def _world(g):
     return out
 
 
+def unenclosed(T, p):
+    """the axis directions (of +x, -x, +y, -y, +z, -z) in which a ray from p meets no triangle of T (N x 3 x 3)"""
+    out = []
+    for ax in range(3):
+        u, v = [k for k in range(3) if k != ax]
+        A, B, C = T[:, 0], T[:, 1], T[:, 2]
+        d = (B[:, u] - A[:, u]) * (C[:, v] - A[:, v]) - (C[:, u] - A[:, u]) * (B[:, v] - A[:, v])
+        ok = np.abs(d) > 1e-14; dd = np.where(ok, d, 1)
+        w1 = ((p[u] - A[:, u]) * (C[:, v] - A[:, v]) - (C[:, u] - A[:, u]) * (p[v] - A[:, v])) / dd
+        w2 = ((B[:, u] - A[:, u]) * (p[v] - A[:, v]) - (p[u] - A[:, u]) * (B[:, v] - A[:, v])) / dd
+        hit = ok & (w1 >= 0) & (w2 >= 0) & (w1 + w2 <= 1)
+        at = A[hit, ax] + w1[hit] * (B[hit, ax] - A[hit, ax]) + w2[hit] * (C[hit, ax] - A[hit, ax])
+        for sgn, nm in ((1, '+'), (-1, '-')):
+            if not ((at - p[ax]) * sgn > 0).any(): out.append(nm + 'xyz'[ax])
+    return out
+
+
 def sidecar(payload, code):
     """the committed per-ship record (plan 11.2 item 6): joints, segments, rooms and owners, without the index ranges"""
     return json.dumps(dict(code=code, **{k: v for k, v in payload.items() if k != 'ranges'}), indent=1)
@@ -472,7 +506,7 @@ def validate(g, blob, code, switch):
     # labels: every vertex of every ship mesh triangle, one segment per triangle, ranges agreeing
     mesh = g['meshes'][nodes[root]['mesh']]; rng = {r.get('surface'): r.get('ranges') for r in v2.get('ranges', [])}
     tri_total = 0; unlabelled = 0; mixed = 0; bad_id = 0; range_bad = []
-    seg_tris = {}; seg_parts = {}
+    seg_tris = {}; seg_parts = {}; weld = {}; edge_segs = {}; labelled = []
     for pr in mesh['primitives']:
         name = mats[pr['material']].get('name', '') if 'material' in pr else ''
         P = read(g, blob, pr['attributes']['POSITION']).astype(np.float64)
@@ -485,6 +519,12 @@ def validate(g, blob, code, switch):
         bad_id += int(((tl < 0) | (tl > nseg - 1) | (np.abs(tl - np.round(tl)) > 1e-4)).any(1).sum())
         mixed += int((np.abs(tl - tl[:, :1]) > 1e-4).any(1).sum())
         ts = np.round(tl[:, 0]).astype(np.int64)
+        Wd = np.array([weld.setdefault(k, len(weld)) for k in map(tuple, np.round(P, 6))], np.int64)
+        for k in range(3):
+            ea, eb = Wd[I[:, k]], Wd[I[:, (k + 1) % 3]]
+            for e0, e1, sv in zip(np.minimum(ea, eb), np.maximum(ea, eb), ts):
+                edge_segs.setdefault((int(e0), int(e1)), set()).add(int(sv))
+        labelled.append((P[I], ts, name))
         for s in range(nseg):
             seg_tris.setdefault(s, []).append(P[I[ts == s]])
             if name != code + '_hull' and name not in set(con.get('interior_materials') or []): seg_parts.setdefault(s, []).append(P[I[ts == s]])
@@ -547,19 +587,52 @@ def validate(g, blob, code, switch):
         if j < len(seams):
             nv = np.array(seams[j]['n'], float)
             if np.sign((fa @ nv).sum()) == np.sign((fb @ nv).sum()): probs.append(f'destruct v2: joint faces {nm} and {part[0]} face the same way')
-    for jt in v2.get('joints') or []:
-        for a, b in jt.get('pairs') or []:
-            if (jt['id'], a, b) not in listed or (jt['id'], b, a) not in listed:
-                probs.append(f'destruct v2: joint {jt["id"]} between segments {a} and {b} has no joint face pair')
-    # legal combinations
+    # Artoo on PR 2407: the joints, their face pairs and the legal sets are derived again from the v1 seams and the labelled
+    # mesh, never taken from the payload's own lists, so a joint dropped whole (faces, pair and all) still fails
+    bits = [list(sg.get('bits') or []) for sg in segs]
     legal = v2.get('legal')
-    if not isinstance(legal, list) or [] not in legal: probs.append('destruct v2: the legal joint list does not include "no joint open"')
-    else:
-        nj = len(v2.get('joints') or [])
-        if any(not all(isinstance(j, int) and 0 <= j < nj for j in c) for c in legal): probs.append('destruct v2: a legal combination names a joint that does not exist')
+    if any(len(b) != len(seams) for b in bits) or len({tuple(b) for b in bits}) != nseg:
+        probs.append('destruct v2: segment side bits do not match the v1 seams')
+    elif not unlabelled and not bad_id:
+        # the labels sit on their segment's side of every seam (a machine's part triangles may ride across)
+        wrong = 0
+        for T, ts, name in labelled:
+            tb = tri_bits(T, seams); want = np.array(bits, np.int8)[ts]
+            off = (tb != want).any(1)
+            if off.any() and name != code + '_hull' and name not in set(con.get('interior_materials') or []):
+                held = np.zeros(len(T), bool)
+                for m in con.get('machines', []):
+                    a, b = np.array(m['lo'], float) - MACHINE_EPS, np.array(m['hi'], float) + MACHINE_EPS
+                    held |= np.all((T >= a) & (T <= b), axis=(1, 2))
+                off &= ~held
+            wrong += int(off.sum())
+        if wrong: probs.append(f'destruct v2: {wrong} triangles are labelled with a segment on the other side of a seam')
+        pair_joint = joint_of_pairs(bits); touching = touching_pairs(edge_segs)
+        want_pairs = {j: sorted([list(ab) for ab, jj in pair_joint.items() if jj == j and ab in touching]) for j in range(len(seams))}
+        got = {jt.get('id'): sorted(jt.get('pairs') or []) for jt in v2.get('joints') or []}
+        for j in range(len(seams)):
+            if got.get(j) != want_pairs[j]:
+                probs.append(f'destruct v2: joint {j} (v1 seam {j}) should part segments {want_pairs[j]}, the payload lists {got.get(j)}')
+            for a, b in want_pairs[j]:
+                if (j, a, b) not in listed or (j, b, a) not in listed:
+                    probs.append(f'destruct v2: joint {j} between segments {a} and {b} has no joint face pair')
+        xr = []
+        for s in range(nseg):
+            X = np.concatenate([t.reshape(-1, 3) for t in seg_tris.get(s, []) if len(t)] or [np.zeros((1, 3))])
+            xr.append([float(X[:, 0].min()), float(X[:, 0].max())])
+        allx = np.concatenate([t.reshape(-1, 3)[:, 0] for t, _, _ in labelled])
+        want_legal = {tuple(c) for c in legal_sets(len(seams), nseg, pair_joint, touching, xr, float(allx.max() - allx.min()))}
+        got_legal = {tuple(c) for c in legal} if isinstance(legal, list) else set()
+        if () not in got_legal: probs.append('destruct v2: the legal joint list does not include "no joint open"')
+        extra = sorted(got_legal - want_legal); miss = sorted(want_legal - got_legal)
+        if extra: probs.append(f'destruct v2: the legal list allows {[list(c) for c in extra]}, which leave more than {MAX_PIECES} pieces or a piece under {MIN_PIECE} of the length')
+        if miss: probs.append(f'destruct v2: the legal list misses {[list(c) for c in miss]}')
     # rooms sit inside the hull
     hull = next((pr for pr in mesh['primitives'] if 'material' in pr and mats[pr['material']].get('name') == code + '_hull'), None)
     HP = read(g, blob, hull['attributes']['POSITION']).astype(np.float64) if hull else None
+    if hull is not None:
+        HI = read(g, blob, hull['indices']).reshape(-1, 3).astype(np.int64) if 'indices' in hull else np.arange(len(HP)).reshape(-1, 3)
+        HT = HP[HI]
     rooms = v2.get('rooms') or []
     if not rooms: probs.append('destruct v2: no room boxes (a death needs to know what each piece holds)')
     if HP is not None:
@@ -570,9 +643,12 @@ def validate(g, blob, code, switch):
                 probs.append(f'destruct v2: room {r.get("name")} is malformed (box, kind or segment)'); continue
             c = (a + b) / 2
             if (a < hlo - tol).any() or (b > hhi + tol).any(): probs.append(f'destruct v2: room {r["name"]} reaches outside the hull\'s box'); continue
-            near = HP[np.abs(HP[:, 0] - c[0]) < max(.03 * Lx, 1e-6)]
-            if not len(near) or not (near[:, 1].min() - tol <= c[1] <= near[:, 1].max() + tol and near[:, 2].min() - tol <= c[2] <= near[:, 2].max() + tol):
-                probs.append(f'destruct v2: room {r["name"]} sits outside the hull at its station')
+            # Artoo on PR 2407: the room's volume against the real shell, not a box: its centre and its corners (pulled 5
+            # percent in, as a room touches the liner) must each see the hull's own skin along all six axis rays, so a room
+            # under an opening or past a taper fails
+            pts = [c] + [c + .95 * (np.array(q) - c) for q in ((x, y, z) for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2]))]
+            open_dirs = [d for q in pts for d in unenclosed(HT, q)]
+            if open_dirs: probs.append(f'destruct v2: room {r["name"]} sits outside the hull: {len(open_dirs)} of its 54 rays from centre and corners reach open space ({open_dirs[0]})')
     notes.append(f'destruct v2: {nseg} segments, {len(v2.get("joints") or [])} joints, {len(faces)} joint faces, {len(rooms)} rooms, '
                  f'{len(legal or [])} legal joint combinations, {tri_total} labelled triangles')
     return probs, notes
