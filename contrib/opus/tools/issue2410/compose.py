@@ -27,12 +27,17 @@ def bbox(im, pad):
     return max(0, xs.min() - pad), max(0, ys.min() - pad), min(im.width, xs.max() + pad), min(im.height, ys.max() + pad)
 
 
+def _pad(im, w):
+    c = Image.new('RGB', (w, im.height), BG); c.paste(im, ((w - im.width) // 2, 0)); return c
+
+
 def sheet(tiles, title, sub, path, sources=()):
     # room under the tiles for the provenance strip (picture_provenance.py stamps the bottom left corner)
-    W = max(900, max(t[0].width for t in tiles) * 2 + 18); H = 86 + max(t[0].height for t in tiles) + 90
+    W = max(900, max(max(t[0].width, 440) for t in tiles) * 2 + 18); H = 86 + max(t[0].height for t in tiles) + 130
     img = Image.new('RGB', (W, H), BG); d = ImageDraw.Draw(img)
     d.text((10, 8), title, fill=FG, font=font(19)); d.text((10, 36), sub, fill=DIM, font=font(13))
     x = 6
+    tiles = [(im if im.width >= 440 else _pad(im, 440), lab) for im, lab in tiles]
     for im, lab in tiles:
         img.paste(im, (x, 86)); d.text((x + 4, 66), lab, fill=FG, font=font(14)); x += im.width + 6
     assert img.height <= 720, img.height
