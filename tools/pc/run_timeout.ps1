@@ -485,14 +485,24 @@ function Protect-GpuStepClaim($Job, $Log) {
     Start-Sleep -Seconds 1
   }
 }
+function Copy-GodotExportTemplates($Profile, $Templates) {
+  $destination = Join-Path $Profile ('Godot\export_templates\' + (Split-Path -Leaf $Templates))
+  $null = New-Item -ItemType Directory -Path $destination -Force
+  foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_console.exe')) {
+    Copy-Item -LiteralPath (Join-Path $Templates $name) -Destination $destination
+  }
+}
 function New-GodotProfile($Target, $Arguments) {
-  if ($env:PC_REAL_PROFILE -ceq '1') { return }
   # PC_STEP_PROFILE_ANY=1 (the PC daemon, issue 1662): every target gets the throwaway profile, Blender too.
   if (-not $script:profileAny -and [IO.Path]::GetFileName($Target) -notmatch '^(Godot|Voidsworn)(.*\.exe)?$') {
     # A caller can override the engine path and rename the Windows executable.
     $app = Get-Command -Name $Target -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $app -or $app.FileVersionInfo.FileDescription -notlike 'Godot Engine*') { return }
   }
+  # Warm-cache and capture jobs can supply their own profile. Never accept Ryan's roaming profile for a job.
+  $playerAppData = [Environment]::GetFolderPath('ApplicationData')
+  if ($env:PC_REAL_PROFILE -ceq '1' -and $env:APPDATA -and $playerAppData -and
+      [IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\','/') -ne $playerAppData.TrimEnd('\','/')) { return }
   $scratch = $env:PC_RUN_SCRATCH
   if ($scratch) {
     $owner = Join-Path $scratch '.voidsworn-run-owner'
@@ -512,14 +522,22 @@ function New-GodotProfile($Target, $Arguments) {
   Set-StepRec profile ($profile)
   if ($env:PC_GODOT_EXPORT_TEMPLATES -and $Arguments -match '(?:^|\s)--export-release\s') {
     # Exporting needs these shared tools, but does not need the player's user data.
-    $templates = $env:PC_GODOT_EXPORT_TEMPLATES
-    $destination = Join-Path $profile ('Godot\export_templates\' + (Split-Path -Leaf $templates))
-    $null = New-Item -ItemType Directory -Path $destination -Force
-    foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_console.exe')) {
-      Copy-Item -LiteralPath (Join-Path $templates $name) -Destination $destination
-    }
+    Copy-GodotExportTemplates $profile $env:PC_GODOT_EXPORT_TEMPLATES
+  } elseif ($env:APPDATA -and $Arguments -match '(?:^|\s)--export-release\s') {
+    # A wrapped export inside an agent run must also see the templates staged in the agent's profile.
+    Copy-InstalledGodotExportTemplates $profile $env:APPDATA
   }
   return $profile
+}
+function Copy-InstalledGodotExportTemplates($Profile, $AppData) {
+  $root = Join-Path $AppData 'Godot\export_templates'
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) { return }
+  foreach ($version in (Get-ChildItem -LiteralPath $root -Directory)) {
+    if ((Test-Path -LiteralPath (Join-Path $version.FullName 'windows_release_x86_64.exe') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $version.FullName 'windows_release_x86_64_console.exe') -PathType Leaf)) {
+      Copy-GodotExportTemplates $Profile $version.FullName
+    }
+  }
 }
 function Get-ScratchParent {
   # PC_STEP_SCRATCH_PARENT (the PC daemon, issue 1662): the profile and child logs live in a plain folder the caller

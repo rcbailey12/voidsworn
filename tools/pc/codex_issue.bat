@@ -21,6 +21,7 @@ rem work/ or opus/), CODEX_TEST_SPARSE lists the only folders a lean test clone 
 rem From a lane checkout, "checks <existing output folder>" runs just the production check step.
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
+if /i "%~1"=="agent-profile" goto :agent_profile
 rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
 if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
 set "N=%~1"
@@ -166,19 +167,15 @@ set "TMO_ERR_LOG="
 set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
-if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
-set "CX=%ERRORLEVEL%"
-goto :ran
-:testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1
-set "CX=%ERRORLEVEL%"
-:ran
+%COMMON% agent-run "%O%" codex_issue.bat
+set "AGENT_GUARD_EXIT=%ERRORLEVEL%"
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
 set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_COMPLETE_FILE="
+if not "%AGENT_GUARD_EXIT%"=="0" goto :probefail
+set /p CX=<"%O%\exit.txt" || goto :probefail
 echo codex exit %CX% >> "%O%\result.txt"
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
@@ -314,6 +311,18 @@ if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" powershell -NoProfile -Co
 popd
 exit /b 9
 
+:agent_profile
+rem This child is launched by agent-run with private APPDATA and LOCALAPPDATA.
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
+call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+exit /b %ERRORLEVEL%
+:testagent
+call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1
+exit /b %ERRORLEVEL%
+
 :scratch_handoff
 if not "%PUSHMODE%"=="real" exit /b 0
 if "%PC_RUNNER_TEST%"=="1" exit /b 0
@@ -344,6 +353,8 @@ exit /b %ERRORLEVEL%
 
 :checks
 setlocal
+if defined PC_RUN_SCRATCH if exist "%PC_RUN_SCRATCH%\agent-profile\" set "APPDATA=%PC_RUN_SCRATCH%\agent-profile"
+if defined PC_RUN_SCRATCH if exist "%PC_RUN_SCRATCH%\agent-profile\" set "LOCALAPPDATA=%APPDATA%"
 set "CHECKS_OK=0"
 set "CHECKS_EXIT=1"
 rem Issue 1739: lane D hit the 3600 s total cap with checks still advancing. The suite also buffers a row's
