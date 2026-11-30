@@ -62,7 +62,7 @@ SUBPARTS = {
     'hatchbox': ['frame', 'lid', 'rib'],
     'vent': ['frame', 'slat'],
     'lamp': ['housing', 'lens'],
-    'slit': ['frame', 'glass'],
+    'slit': ['frame', 'glass', 'reveal', 'brow'],
     'thruster': ['block', 'nozzle'],
     'plate': ['slab', 'step', 'bevel', 'rivet'],
     'hull': ['facet', 'step', 'chamfer'],
@@ -999,14 +999,39 @@ def lamp(r=0.08, hood=True):
     return p
 
 
-def slit(w, h, depth=0.08, fr=0.045):
-    """an armoured ember window slit (local +Z out; factions.md: ember windows): a forged frame round a recessed glowing pane,
-    never a round porthole"""
+def slit(w, h, depth=0.08, fr=0.045, panes=None):
+    """an armoured ember window (local +Z out; factions.md: ember windows), never a round porthole. Ship exteriors Wave 1 step 2
+    (issue 2410), scale cue 1 (lit window clusters, Ryan's pick B, plan section 8 item 1): a wide opening is a small cluster of
+    lit panes, not one bar of light, so the eye reads crew-sized windows on a huge hull. Built at the hull's detail level (the
+    acceptance bar, "not just lego pieces"): a chamfered forged frame with a bolt at each corner, a deep dark reveal (jambs and a
+    head) stepping in to the glass, worked-iron mullions standing out of the recess between the panes, a sill ledge under it
+    and the brow hood over it. Each pane is its own recessed light; on a cluster of three or more one pane is dark (a cabin
+    with its lamp out), so no cluster reads as a uniform strip. A narrow opening (w under 1.8 h) stays one pane, as before.
+    Same footprint and depth as the old slit, so the sheets that place it (bridge slits, gallery slits) need no change."""
     p = Part('slit')
+    n = panes if panes is not None else (1 if w < 1.8 * h else max(2, min(4, int(round(w / (h * 0.9))))))
+    ch = fr * 0.3
     for (yo, zo, hw, hh) in ((0, h / 2 + fr / 2, w / 2 + fr, fr / 2), (0, -h / 2 - fr / 2, w / 2 + fr, fr / 2), (w / 2 + fr / 2, 0, fr / 2, h / 2), (-w / 2 - fr / 2, 0, fr / 2, h / 2)):
-        p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
-    p.add('glass', 'body', 'glow', block(min(0.006, depth * 0.075), depth * 0.3, w / 2, h / 2, 0))   # recessed on a small slit too (issue 769)
+        p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, ch * (hh / max(hw, hh)), yo=yo, zo=zo))
+    # the reveal: thin dark jambs and a head lining the opening from the glass to the frame's face (the recess depth). No bottom
+    # jamb: from the battle camera's 34 degrees the brow shades the top of the opening, so the bottom of the glass is what reads
+    rv = min(fr * 0.22, h * 0.12)
+    for (yo, zo, hw, hh) in ((0, h / 2 - rv / 2, w / 2, rv / 2), (w / 2 - rv / 2, 0, rv / 2, h / 2), (-w / 2 + rv / 2, 0, rv / 2, h / 2)):
+        p.add('reveal', 'body', 'dark', block(depth * 0.55, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
+    gw = (w - 2 * rv) / n; mw = min(fr * 0.42, gw * 0.18) if n > 1 else 0.0
+    dark = n - 1 if n >= 3 else -1
+    for i in range(n):
+        yc = -w / 2 + rv + gw * (i + 0.5)
+        mat = 'dark' if i == dark else 'glow'
+        # the glass sits a little over halfway out of the recess, so a band of it shows under the brow at the battle camera
+        p.add('glass%d' % i, 'body', mat, block(depth * 0.25, depth * 0.55, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
+        if i < n - 1:
+            ym = -w / 2 + rv + gw * (i + 1)
+            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.25, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
+    p.add('sill', 'body', 'sworn', block(depth * 0.7, depth * 1.15, w / 2 + fr * 0.6, min(0.010, fr * 0.22), 0, zo=-h / 2 - fr * 1.05))
     p.add('brow', 'body', 'sworn', block(depth * 0.6, depth * 1.2, w / 2 + fr, min(0.012, fr * 0.27), 0, zo=h / 2 + fr))
+    br = min(fr * 0.28, 0.02)
+    p.add('bolts', 'body', 'sworn', _join([_stud((depth, sy * (w / 2 + fr / 2), sz * (h / 2 + fr / 2)), (1, 0, 0), br) for sy in (1, -1) for sz in (1, -1)]))
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
     return p

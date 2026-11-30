@@ -173,6 +173,20 @@ class Slots {
     try { return await this.identify(pids, legacyPids); }
     catch { return null; } // An error or timeout provides no evidence that a process is gone.
   }
+  async soloBusy() {
+    const raw = this.readText('gpu_solo');
+    if (!raw) return false; // Release leaves an empty file, and shared slots alone do not block.
+    const solo = parseClaim(raw);
+    if (!solo) return true; // An unreadable claim is not permission to start.
+    // A live child in any copy keeps the token live, even after its watchdog exits.
+    const copies = this.snapshot(solo.token);
+    const owners = [...processes(solo), ...[...copies.values()].flatMap(({ item }) => processes(item))];
+    const pids = [], legacyPids = [];
+    for (const owner of owners) (legacyIdentity(owner) ? legacyPids : pids).push(owner.pid);
+    const identities = await this.lookup(pids, legacyPids);
+    if (!identities || raw !== this.readText('gpu_solo') || !sameClaims(copies, this.snapshot(solo.token))) return true;
+    return owners.some(owner => matches(owner, identities));
+  }
   archive(name) {
     const archive = `gpu_slot_corrupt_${Date.now()}_${crypto.randomUUID()}`;
     fs.renameSync(path.join(this.root, name), path.join(this.root, archive));
@@ -340,10 +354,10 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '') {
   return resources.some(measures) ? 'solo' : 'shared';
 }
 
-// Lanes C to F are code only (R268, R301, issue 2057). The runner flag or the working folder is enough (issue 947).
+// Lanes C to J are code only (R268, R301, issues 2057 and 2389). The runner flag or the working folder is enough (issue 947).
 function codeOnlyLane(flag, cwd) {
-  if (/^[C-F]$/.test(flag)) return flag;
-  const m = /(?:^|[\\/])board_([c-f])(?:[\\/]|$)/i.exec(cwd || '');
+  if (/^[C-J]$/.test(flag)) return flag;
+  const m = /(?:^|[\\/])board_([c-j])(?:[\\/]|$)/i.exec(cwd || '');
   return m ? m[1].toUpperCase() : '';
 }
 
@@ -358,6 +372,7 @@ async function main() {
   }
   if (!root) throw new Error('GPU root is required');
   const slots = new Slots(root);
+  if (action === 'solo-busy') { console.log(await slots.soloBusy() ? 'busy' : 'clear'); return; }
   if (action === 'release') { await slots.release(issue); return; }
   if (action === 'track' || action === 'orphan') {
     const identities = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));

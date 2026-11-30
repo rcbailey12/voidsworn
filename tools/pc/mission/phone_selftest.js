@@ -151,13 +151,17 @@ async function test(check, base, root) {
     assert.deepEqual(phone.matchingPublishers(processes,target).map(p=>p.ProcessId),[123]);
   });
 
-  let schema=1;
+  let schema=1, laneCount=5;
   let boot;
   const probeServer=http.createServer((req,res)=>res.end(JSON.stringify(boot ??
-    {schemaVersion:schema,lanes:Array.from({length:5},()=>({})),build:{id:'test'}})));
+    {schemaVersion:schema,lanes:Array.from({length:laneCount},()=>({})),build:{id:'test'}})));
   await new Promise(resolve=>probeServer.listen(0,'127.0.0.1',resolve));
   try {
     for(schema of [1,2])assert.equal((await phone.probe({},'http://127.0.0.1:'+probeServer.address().port)).schemaVersion,schema);
+    for (laneCount of [8,12]) assert.equal((await phone.probe({},'http://127.0.0.1:'+probeServer.address().port)).lanes.length,laneCount);
+    laneCount=11;
+    await assert.rejects(phone.probe({},'http://127.0.0.1:'+probeServer.address().port),/another page/);
+    laneCount=5;
     schema=3;await assert.rejects(phone.probe({},'http://127.0.0.1:'+probeServer.address().port),/another page/);
     boot = starting();
     assert.equal((await phone.probe({},'http://127.0.0.1:'+probeServer.address().port)).state,'starting');

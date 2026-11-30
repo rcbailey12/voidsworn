@@ -174,6 +174,14 @@ echo %R%| findstr /i /c:"board_e" >nul
 if not errorlevel 1 set "PC_GPU_LANE=E"
 echo %R%| findstr /i /c:"board_f" >nul
 if not errorlevel 1 set "PC_GPU_LANE=F"
+echo %R%| findstr /i /c:"board_g" >nul
+if not errorlevel 1 set "PC_GPU_LANE=G"
+echo %R%| findstr /i /c:"board_h" >nul
+if not errorlevel 1 set "PC_GPU_LANE=H"
+echo %R%| findstr /i /c:"board_i" >nul
+if not errorlevel 1 set "PC_GPU_LANE=I"
+echo %R%| findstr /i /c:"board_j" >nul
+if not errorlevel 1 set "PC_GPU_LANE=J"
 mkdir "%O%"
 echo %A%> "%WORK_ROOT%\%K%\latest.txt"
 echo started %date% %time% (%MODE%) > "%O%\result.txt"
