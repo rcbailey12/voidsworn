@@ -1,46 +1,35 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main d4955e08, Nov 30 2026 00:25 UTC)
+## 0. Start here (true at main fa66e921, Nov 30 2026 18:20 UTC; Board swap per R480)
 
-**Read next, only what your job needs.** docs/RULEBOOK.md wins on rules; read only the section for your area
-(.claude/rules/ holds sections 3.5 to 9). contrib/opus/LOOP.md "The seats" for who does what. Look up a ruling with
-`grep "| R4" contrib/opus/FINDINGS.md`, never by reading the whole file. Nothing under docs/archive/ is followed.
+**Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
+seats". Rulings: `grep "| R4" contrib/opus/FINDINGS.md`. Nothing under docs/archive/ is followed. Order of all open
+work: contrib/opus/plans/backlog_path.md. **Board:** one Opus thread merges (2.1), swaps at milestones or ~12 h (R480).
+Read review verdicts before any merge. Pushes to claude/ branches start checks by themselves: reuse that run; start one
+by hand only if none appears in 90 s, and record why (Ryan, Nov 30).
 
-**Goal now.** Close out for the playtest exe (R465, R466; R484 lets post-playtest plan work that lands by about Nov 30 16:00 UTC go in): land the agreed fixes, build the exe from a finished main,
-verify it launches on Ryan's PC, tell him what is in and what was left out. Then a fresh Board (R480) and one cohesive
-post-playtest plan (contrib/opus/plans/ship_exteriors_plan.md, section 11 damage language, R473).
+**1. Playtest exe: LIVE** at main bb6eda9f (Ryan's go 16:32 UTC), without 2357 and 2444; V16_37 included by its
+publish receipt. Smoke try 3 passed (2 runs, 0 errors, 0 softlocks), promoted 17:59 UTC (old build kept as
+build\export-previous-pt1130), title and battle captures pass at 1080p and 4K (shots\g2_pt_bb6eda9_1130). Ryan is told.
+Smoke limits assume a quiet PC (900 s job ceiling, 600 s --run-timeout): fix under 2340. Next exe: 2357 and 2444.
 
-**Board.** One Opus thread owns merges (RULEBOOK 2.1). It swaps itself for a fresh thread at each milestone or about
-every 12 hours (R480), rewriting this page with the main sha first. Small review fixes and clashing main merges go
-straight onto the job branch (R475). Reviews are a verdict line plus blockers (R479). Later effects and exteriors PRs
-of a kind already reviewed get Artoo plus whichever of Neon, an Opus review thread or a Codex Astra job is free (R477, R483); the first of each
-kind still gets all four outside seats (R469).
+**2. Workflow round 2** (Ryan approved 18:13 UTC; plan board/workflow_reviews_1130/workflow_plan.html). Do now:
+- Item 2: build\tools refresh fails "access denied" since Nov 27 (last good install Nov 26 12:55 UTC). Find the lock on
+  a quiet PC, one Codex fix plus test under 2340; then list main-queue jobs since Nov 26 that ran on old tools and
+  re-check proofs that matter; every job logs the tools version it used.
+- Items 3 and 4, one docs PR: CLAUDE.md and AGENTS.md point new threads at this section, then only the rule section
+  the job needs (keep safety lines in AGENTS.md); fold in 2384's five edits; archive LOOP.md's Nov 14 to 26 seat
+  history; LOOP duty 10: no backstop, check-ins only while a PC result is due, spaced out. Big logs and picture batches
+  go through a short-lived helper that returns a summary.
+- Item 8 timing half: stamp each finishing step in the PC runner (with the selector skip, full-check fallback).
+- Trial: item 7 (docs-only main skip, must pass the cancelled-merge replay) and item 5 (medium effort on 10 jobs).
+  Item 6 after item 2. Items 9 and 10 wait a week. Item 11: Ryan sees the relay dry-run list before any delete.
 
-**PC lanes** (Codex, code only except A; bats in /mnt/project-files/board/closeout_1129/pc/, log
-pc_queue_todo.md there):
-- A (build_b): 2380 runner hands main clashes to the agent, tables one entry per line; then 2385 failed runs post why.
-- B (build_c): 2386 pre-flight check for GPU jobs.
-- C (build_d): 2338 run 2 (hit readability).
-- D (build_e): 2363 run 2 (multi-kill deaths together).
-- E (build_f): 2375 delivered (PR 2382).
-- F (build_g): 2383 PR checks path-filtered.
-- DeepSeek: 2378 fonts, then 2379 LUT tests, then 2384 stale lines.
-- ROLL_2347.bat refreshes each lane's tools as it goes idle. Still to do in one quiet window: the watcher swap (PR 2347
-  rollout step 4). Mission Control is parked: do not deploy it as part of this rollout.
+**3. PC queue** (pc_queue_todo.md): ring proof opus2438ring/occl for PR 2444; pair runs opus2419pair/pair2 are
+diagnostic only, the acceptance pair runs on main after 2444 and 2451 merge (layered_effects_plan.md step 1). 2357:
+review 7cfdb97d, Windows quit check with a held sky read (Artoo 7284572813), look bench and RTX 5080 bench, merge; no
+Codex reruns. Quiet GPU: publish H10_23 and D21_23, rerun the V16_37 readback, then write its manifest row. Retry the
+kept_pictures relay; rerun 1412. Codex lane B runs 2302; 2425 waits for 2357 (both edit fx_death.gd).
 
-**Open PRs.**
-- 2362 (2338): waits on run 2; combine with main second (clashes with merged 2370 in fx_weapons.gd, rules.gd).
-- 2357 (2336 frame spikes): Neon solo bench plus 6 picture pairs running; merge after.
-- 2372 (2363): waits on run 2.
-- 2382 (2375 death ring and lean): needs review, then three capital clips for Ryan.
-- 2371 (Muse 2365 research): run 2 brief posted (per-faction death cores, six fixes).
-- 2381 (the workflow audit rulings, newest FINDINGS rows): merge when green.
-- 2367 draft report only; 1725 Picket H7 parked.
-
-**Sound.** Wave H takes are made (231, voidsworn_test\sound_waveh\out). Next: Neon ear check, then a listening page
-for Ryan, then wiring (issue 2366 stays open).
-
-**Waits on Ryan.** Nothing blocking. He sees: the 2382 death clips, the Wave H listening page, then the exe.
-
-**After the exe.** Music for three factions, the map and bosses; admiral portraits; idle motion redo (R474); damage
-effects rebuild (R473); the six deferred ship rebuilds.
+**4. Open PRs:** 2451, 2450, 2448, 2447, 2446, 2432, 2444, 2357; 1725 parked. **Disk:** 326 GB free; never Videos.
+**Waits on Ryan:** Wave H round 2 picks, Chorus pilot B sheets; after the playtest 1940, 1941.
