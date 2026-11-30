@@ -353,11 +353,12 @@ func _wreck_lods() -> void:
 	var original: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 	_check(not levels.is_empty() and (levels.values()[0] as PackedInt32Array).size() < original.size(),
 		"dense indexed wreck geometry offers a reduced-distance level")
-	var mesh := DEATH._piece_geometry({"surfs": [{"arrays": arrays}]}, true)
+	var mesh := DEATH._piece_geometry({"surfs": [{"arrays": arrays}]}, [levels])
 	_check(mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX] == original, "wreck keeps its full geometry for near views and contact")
 	var rim := DEATH._open_edges(original)
-	var capped := DEATH._piece_geometry({"surfs": [{"arrays": arrays}], "cap": arrays}, true)
-	for reduced in DEATH._wreck_lods(arrays, true).values():
+	var capped_levels := DEATH._wreck_lods(arrays, true)
+	var capped := DEATH._piece_geometry({"surfs": [{"arrays": arrays}], "cap": arrays}, [capped_levels])
+	for reduced in capped_levels.values():
 		_check(DEATH._open_edges(reduced) == rim, "a reduced wreck skin cannot change the edge that meets its cap")
 	_check(capped.get_surface_count() == 2 and capped.surface_get_arrays(1)[Mesh.ARRAY_INDEX] == original,
 		"the cut cap keeps its full geometry")

@@ -1668,7 +1668,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			surfs.append(sd)
 	var inputs := {"seeds": seeds, "surfs": surfs, "cause": layout["cause"], "organic": s.faction == "chorus", "faction": s.faction, "L": s.hull.L,
 		"cap_kind": CAP_GLASS if s.faction == "ithar" else (CAP_FLESH if s.faction == "chorus" else CAP_METAL),
-		"mesh_on_worker": DisplayServer.get_name() != "headless", "plan": layout["plan"], "authored": s.hull.authored,
+		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
 	var cut: CutWork
@@ -1719,7 +1719,7 @@ class CutWork extends RefCounted:
 	var inputs: Dictionary
 	# Read the worker's results only after joining the task.
 	var pieces: Array
-	var geo: Array
+	var lods: Array
 	var cut_usec := 0
 	var hulls_usec := 0
 	var mesh_usec := 0
@@ -1759,14 +1759,21 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if abort.cancelled():
 				return
 			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, job["plan"], i)
-	# Issue 220: upload geometry on the worker; the piece's materials are set on the main thread.
-	if bool(job["mesh_on_worker"]):
-		var tm := Time.get_ticks_usec()
-		for pc in pieces:
+	# Issue 2336: workers only prepare index arrays. A mesh upload can make
+	# the worker depend on the renderer while another battle is being built.
+	var tm := Time.get_ticks_usec()
+	var lods: Array = []
+	for pc in pieces:
+		var levels: Array[Dictionary] = []
+		for sd in pc["surfs"]:
 			if abort.cancelled():
 				return
-			work.geo.append(_piece_geometry(pc, true))
-		work.mesh_usec = Time.get_ticks_usec() - tm
+			levels.append(_wreck_lods(sd["arrays"], pc.has("cap"), abort))
+		lods.append(levels)
+	if abort.cancelled():
+		return
+	work.mesh_usec = Time.get_ticks_usec() - tm
+	work.lods = lods
 	work.pieces = pieces
 
 
@@ -1798,8 +1805,7 @@ static func finish_precompute(fx, s) -> bool:
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
 		job["mesh_usec"] = cut.mesh_usec
-		job["geo"] = cut.geo
-		cut.geo = []  # ArrayMesh receives this ship's materials, so only one ship takes the worker's upload.
+		job["lods"] = cut.lods  # immutable index arrays can also be shared by ships with identical cuts
 	if not job.has("meshes"):
 		job["meshes"] = []
 		fx.queue_death_pieces(s, job)
@@ -1814,24 +1820,35 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 		return true
 	var t0 := Time.get_ticks_usec()
 	var meshes: Array = job["meshes"]
-	var geo: Array = job.get("geo", [])
+	var lods: Array = job.get("lods", [])
 	var pieces: Array = job.get("out", []) if job.get("out") != null else []
 	while meshes.size() < pieces.size():
 		var i := meshes.size()
 		var pc: Dictionary = pieces[i]
+		var mesh: ArrayMesh = job.get("upload_mesh")
+		if mesh == null:
+			mesh = ArrayMesh.new()
+		var first := int(job.get("upload_surface", 0))
+		var levels: Array = lods[i] if i < lods.size() else []
+		for si in range(first, _piece_surface_count(pc)):
+			var upload_start := Time.get_ticks_usec()
+			_upload_piece_surface(mesh, pc, si, levels)
+			fx.pend("piece_mesh_upload", upload_start)
+			if Time.get_ticks_usec() >= deadline:
+				# The next slice resumes this piece without uploading any surface twice.
+				job["upload_mesh"] = mesh
+				job["upload_surface"] = si + 1
+				job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
+				fx.pend("piece_meshes", t0)
+				return false
+		job.erase("upload_mesh")
+		job.erase("upload_surface")
 		pc["dstyle"] = dstyle(s)
 		var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
 		# Heat only changes the seam. These cold faces take the darker finish of their own scorched hull.
 		if s.faction in ["deathless", "corsair"]:
 			paint = BREACH.wound_col(s.fac.get("wound", {}), "scorch_col", paint)
 		pc["scorch_tint"] = paint
-		var mesh: ArrayMesh
-		if i < geo.size():
-			mesh = geo[i]
-		else:
-			var upload_start := Time.get_ticks_usec()
-			mesh = _piece_geometry(pc)
-			fx.pend("piece_mesh_upload", upload_start)
 		var material_start := Time.get_ticks_usec()
 		meshes.append(_piece_materials(mesh, pc, false, fx))
 		fx.pend("piece_materials", material_start)
@@ -1852,29 +1869,42 @@ static func _piece_mesh(pc: Dictionary, weathered := false, fx = null) -> ArrayM
 	return _piece_materials(_piece_geometry(pc), pc, weathered, fx)
 
 
-# The piece's surfaces, no materials (safe on a worker thread: no shaders or static caches are touched).
-static func _piece_geometry(pc: Dictionary, lods := false) -> ArrayMesh:
-	var am = ArrayMesh.new()
-	for sd in pc["surfs"]:
+# The renderer only sees this step on the main thread, after the cut has been joined.
+static func _piece_surface_count(pc: Dictionary) -> int:
+	return (pc["surfs"] as Array).size() + int(pc.has("cap"))
+
+
+static func _upload_piece_surface(am: ArrayMesh, pc: Dictionary, si: int, lods: Array) -> void:
+	var surfs: Array = pc["surfs"]
+	if si < surfs.size():
+		var sd: Dictionary = surfs[si]
 		var arrays: Array = sd["arrays"]
 		var flags := int(sd.get("fmt", 0)) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
-		var levels := _wreck_lods(arrays, pc.has("cap")) if lods else {}
+		var levels: Dictionary = lods[si] if si < lods.size() else {}
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], levels, flags)
-	if pc.has("cap"):
+	else:
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, pc["cap"])
+
+
+static func _piece_geometry(pc: Dictionary, lods: Array = []) -> ArrayMesh:
+	var am := ArrayMesh.new()
+	for si in _piece_surface_count(pc):
+		_upload_piece_surface(am, pc, si, lods)
 	return am
 
 
 # Use native screen-error LODs for dense wreck surfaces. Keep their full base
 # arrays (used by contact and close shots), their torn caps and their shadows.
 # Only the cut worker does the optional simplification, never the split frame.
-static func _wreck_lods(arrays: Array, keep_rim := false) -> Dictionary:
+static func _wreck_lods(arrays: Array, keep_rim := false, abort: CutAbort = null) -> Dictionary:
 	var indices = arrays[Mesh.ARRAY_INDEX]
 	if not indices is PackedInt32Array or indices.size() < 768:
 		return {}
 	var importer := ImporterMesh.new()
 	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	importer.generate_lods(60.0, 25.0, [])
+	if abort != null and abort.cancelled():
+		return {}
 	# generate_lods can split hard edges. Only borrow its indices when they
 	# still refer to this piece's original vertex order.
 	if importer.get_surface_arrays(0)[Mesh.ARRAY_VERTEX] != arrays[Mesh.ARRAY_VERTEX]:
@@ -1882,6 +1912,8 @@ static func _wreck_lods(arrays: Array, keep_rim := false) -> Dictionary:
 	var levels := {}
 	var rim := _open_edges(indices) if keep_rim else {}
 	for i in importer.get_surface_lod_count(0):
+		if abort != null and abort.cancelled():
+			return {}
 		var level := importer.get_surface_lod_indices(0, i)
 		# The cap stays at full detail. An LOD must keep the same open edges
 		# against it, or simplification can leave a crack at the torn rim.

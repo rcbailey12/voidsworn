@@ -998,8 +998,7 @@ func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true) 
 			if threaded:
 				var cancel := GeometryCancel.new()
 				work["cancel"] = cancel
-				work["tid"] = WorkerThreadPool.add_task(
-					func() -> void: result[0] = _build_sample_set(bounds, collider, seed_v, cancel), false, "hull samples")
+				work["tid"] = _queue_samples(bounds, collider, seed_v, result, cancel)
 			else:
 				result[0] = _build_sample_set(bounds, collider, seed_v)
 			return work
@@ -1091,6 +1090,12 @@ static func _geometry_surfaces(mesh: Mesh, was_mixed := false) -> Array:
 
 static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
 	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), false, "hull geometry")
+
+
+static func _queue_samples(bounds: AABB, collider: TriangleMesh, seed_v: int, out: Array, cancel: GeometryCancel) -> int:
+	# The battle can abandon the registration while this runs. The task must not hold its analyser or scene.
+	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_sample_set(bounds, collider, seed_v, cancel),
+		false, "hull samples")
 
 
 static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) -> Dictionary:
