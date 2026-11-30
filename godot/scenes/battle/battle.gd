@@ -5511,10 +5511,10 @@ func _path_mesh(samples: PackedVector3Array) -> ArrayMesh:
 		Board.LS.strip_into(line, a, b, -side, -side, "path", Color(0, 0, 0, -1), true)
 	return line.commit()
 
-# the planned position: a see-through blue copy of the ship's hull standing on the planned hex, facing the planned way.
-# Issue 1589 (Ryan's pick 3b): a bright outline around it, so the plan reads as the ship's stand-in from the battle camera.
-const GHOST_COL := Color(0.45, 0.78, 1.0, 0.30)
-const GHOST_EDGE := Color(0.72, 0.92, 1.0, 0.95)
+# the planned position: a see-through copy of the ship's own hull standing on the planned hex, facing the planned way.
+# Issue 1589 (Ryan's pick 3b): a bright edge, so the plan reads as the ship's stand-in from the battle camera. Issue 2464:
+# the edge is drawn by the surface (render/plan_ghost.gd), not a grown shell, so the ghost keeps the hull's own shape.
+const PLAN_GHOST := preload("res://render/plan_ghost.gd")
 
 
 func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
@@ -5527,35 +5527,10 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 		ghost.name = "PlanGhost"
 		add_child(ghost)
 		ghost_for = str(u["id"])
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.albedo_color = GHOST_COL
-		m.cull_mode = BaseMaterial3D.CULL_BACK
-		m.no_depth_test = false
-		# the outline: the same hull pushed out a little along its normals, drawn back faces only (an inverted shell)
-		var edge := StandardMaterial3D.new()
-		edge.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		edge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		edge.albedo_color = GHOST_EDGE
-		edge.cull_mode = BaseMaterial3D.CULL_FRONT
-		edge.grow = true
-		edge.grow_amount = clampf(float(sv.L) * 0.012, 0.18, 0.6)
-		m.next_pass = edge
 		if sv.hull != null:
-			var h: Node3D = sv.hull.duplicate(0)
+			var h := PLAN_GHOST.copy_hull(sv.hull, PLAN_GHOST.material())
 			ghost.add_child(h)
 			ghost_hull = h
-			for n in h.find_children("*", "", true, false):
-				if n is GeometryInstance3D and not (n is MeshInstance3D):
-					n.queue_free()
-				elif n is MeshInstance3D:
-					(n as MeshInstance3D).material_override = m
-					(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					for i in (n as MeshInstance3D).get_surface_override_material_count():
-						(n as MeshInstance3D).set_surface_override_material(i, null)
-				elif n is Light3D or n is GPUParticles3D or n is CPUParticles3D or n is Decal:
-					n.queue_free()
 		# a footprint ring under the ghost in the same blue
 		var ring := MeshInstance3D.new()
 		var tm := TorusMesh.new()

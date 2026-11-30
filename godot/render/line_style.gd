@@ -153,19 +153,23 @@ void fragment() {
 
 # issue 1582: a straight line drawn on its own quad (the drop-line under an off-plane hull). UV.x runs across the quad,
 # qw world units wide; the line sits in the middle at the shared core width with its pixel floor and widen-dim, so it
-# never breaks up when zoomed out. col is the role's colour and strength, wide a hover widening (1 = normal).
+# never breaks up when zoomed out. col is the role's colour and strength, wide a hover widening (1 = normal). max_px caps
+# the core's width on screen (issue 2464: zoomed in on a raised Chorus hull the drop-line read as a tall violet pillar).
 const QUAD_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 uniform vec4 col = vec4(1.0);
 uniform float qw = 3.0;
 uniform float wide = 1.0;
+uniform float max_px = 0.0;   // issue 2464: a screen-width ceiling in pixels (0 = none), so a line seen up close stays a line
 """ + GLSL + """
 void fragment() {
 	float x = abs(UV.x - 0.5) * qw;
 	float fw = max(fwidth(x), 0.0001);
-	float w = ls_core_w(fw) * wide;
-	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(w / wide);
+	float w0 = ls_core_w(fw);
+	if (max_px > 0.0) { w0 = min(w0, max_px * fw); }
+	float w = w0 * wide;
+	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(max(w0, LS_CORE_W));
 	ALBEDO = col.rgb * col.a * l;
 }
 """

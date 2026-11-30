@@ -1,5 +1,5 @@
 {
-  "sha256": "0fb1f2b97e3f3956323d4a0c00ef1fb9797f03889a5a997acf8242f2f6acef18",
+  "sha256": "b2ee76fac626aac13780cf6c62781d483e3045469466e3b9a52ec70fe166e82f",
   "source": "repo root",
   "tables": {
     "W": {
@@ -1323,7 +1323,7 @@
     },
     "TERRAIN_INFO": {
       "rock": {"n":"Asteroids","col":"#bda088","fx":"Blocks movement and line of fire."},
-      "hulk": {"n":"Wreck","col":"#bda088","fx":"A burning hulk. Blocks movement and line of fire."},
+      "hulk": {"n":"Wreck","col":"#bda088","fx":"A dead hulk. Blocks movement and line of fire."},
       "station": {"n":"Station","col":"#9a948a","fx":"Blocks movement and line of fire."},
       "planet": {"n":"Planet","col":"#9a948a","fx":"Blocks movement and line of fire."},
       "neb": {"n":"Nebula","col":"#b07cff","fx":"Ships inside are 15 points harder to hit."},

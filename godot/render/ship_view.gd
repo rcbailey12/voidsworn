@@ -616,6 +616,8 @@ var _drop_hover := false
 const DROP_MIN := 0.9         # a hull closer to the plane than this draws no line (capitals on the plane)
 const DROP_A := [0.43, 1.0]   # the line's strength at rest and when hovered or selected, times its line style role's
 const DROP_QW := 3.0          # the quad the line is drawn on (world units); the line inside it takes the shared width
+const DROP_MAX_PX := 3.0      # issue 2464: the line is never wider than this on screen (before the hover widening)
+const DROP_DOT_PX := 7.0      # and the anchor dot's radius never more than this, so zoomed in it stays a dot, not a disc
 
 
 # issue 1582: Sunward radiators pulse while the drive burns; other factions hold steady (1.0)
@@ -648,6 +650,7 @@ func _make_drop() -> void:
 	# the line takes the one line style (render/line_style.gd, R362): its role colour, core width and pixel floor
 	var lm := LINE_STYLE.quad_material()
 	lm.set_shader_parameter("qw", DROP_QW)
+	lm.set_shader_parameter("max_px", DROP_MAX_PX)
 	lm.set_shader_parameter("col", _drop_col(DROP_A[0]))
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -730,7 +733,20 @@ func _draw_drop() -> void:
 			side = along.cross(Vector3.RIGHT).normalized()
 		var face := side.cross(along).normalized()
 		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
-	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(0, plane, 0))
+	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5) * _dot_scale(cam, Vector3(0, plane, 0))), Vector3(0, plane, 0))
+
+
+# issue 2464: the anchor dot keeps its 0.55 world radius at the battle camera, but up close it shrinks to DROP_DOT_PX
+# screen pixels, so a zoomed-in view never shows a big violet disc under a raised hull
+func _dot_scale(cam: Camera3D, local_at: Vector3) -> float:
+	if cam == null or not is_inside_tree():
+		return 1.0
+	var vh := float(get_viewport().get_visible_rect().size.y)
+	if vh <= 0.0:
+		return 1.0
+	var d := cam.global_position.distance_to(to_global(local_at))
+	var wpp := 2.0 * d * tan(deg_to_rad(cam.fov) * 0.5) / vh if cam.projection == Camera3D.PROJECTION_PERSPECTIVE else cam.size / vh
+	return clampf(DROP_DOT_PX * wpp / 0.55, 0.05, 1.0)
 
 
 func _rel(n: Node3D) -> Transform3D:
