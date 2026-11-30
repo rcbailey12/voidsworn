@@ -64,7 +64,7 @@ runs in GitHub's checks on the PR. Bench tooling added: `look_bench.gd --env-qua
 The sparks layer burns warm tints at about 0.68x brightness and keeps gold in the hot head. The core layer gives a heavy
 (non-energy) staged hit 1.7x brightness at full heat and a 1.25x larger body. The flash layer drops the four straight
 prism shafts at the Glasswright split. R487 (Ryan, Nov 30): the grey death front ring is dropped for Glasswrights
-on today's path too (switch off), with its one random draw kept. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top, r3 bottom); clips: `after_r3/`.
+on today's path too (switch off); the ring takes its seed from the position, so dropping it draws no random number. Sheets: `sheets/*__r1_vs_r3.jpg` (r1 top, r3 bottom); clips: `after_r3/`.
 What it looks like: the shafts are gone; the heavy hit core is larger and brighter in its first 0.4 s; the Sunward sparks
 are a little warmer, though the tear still reads mostly white at 0.8 s.
 

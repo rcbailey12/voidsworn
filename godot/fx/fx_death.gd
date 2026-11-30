@@ -4885,8 +4885,6 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			else:
 				fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
 				SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
-		elif LAYERS.mod("flash") == null:
-			fx.rng.randf()   # R487: the dropped ring's one random draw, so the rest of a Glasswright death is unchanged
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
 		if soft:
