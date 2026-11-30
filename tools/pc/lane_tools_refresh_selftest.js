@@ -22,6 +22,9 @@ assert.match(versions, /if \(\$null -eq \$commands\) \{[^\n]*return \}/, 'unknow
 assert.match(versions, /TotalHours -lt 24\) \{ continue \}/, 'a version replaced within a day stays');
 assert.match(versions, /IndexOf\(\$old\.FullName[\s\S]*?continue[\s\S]*?Remove-Item/, 'a version a running process names stays');
 assert.match(versions, /if \(\$old\.Name -eq \$Current\) \{ continue \}/, 'the current version stays');
+// Nov 30 2026: archived .bat and .cmd files are made CRLF before the snapshot is saved, under a new snapshot key.
+assert.match(script, /ExtractToDirectory\(\$archive, \$export\)\n    foreach \(\$bat in @\(Get-ChildItem -LiteralPath \$export -Recurse -File -Include '\*\.bat','\*\.cmd'\)\)/, 'lane .bat files are CRLF');
+assert.match(script, /\$snapshot = Join-Path \$sourceRoot "\$tree-crlf"/, 'an old LF snapshot is never reused');
 assert.doesNotMatch(script, /three dated backups/, 'a fourth backup no longer stops the refresh');
 assert.match(script, /'work217', 'build', 'tools_live'\)\]/, 'build and tools_live are refreshable');
 const builds = /\[ValidateSet\(([^\n]+)\)\]/.exec(script)[1];
