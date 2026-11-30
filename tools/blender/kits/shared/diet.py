@@ -10,7 +10,8 @@
 # insides do not hide anything either. Kept faces keep their shading (their corner normals are set back as custom normals).
 # A face counts as inside a solid when points just in front of it (its corners pulled 10 percent toward its centre, and the
 # centre, each nudged NUDGE of the length along its normal) all lie inside one other object's closed skin: an odd number of
-# that object's faces crossed along all six axes. A point in the gap between two solids, behind an open sheet or outside
+# that object's faces crossed along all six axes, and the same object for every point (issue 2425: two plates each covering
+# part of a face leave the rest of it exposed, so that face is kept; common_cover). A point in the gap between two solids, behind an open sheet or outside
 # everything fails at least one axis, so the test only ever keeps faces it is unsure of. Second guard: any face a battle view
 # ray reaches (tri_report.py's views, at the camera 26 pixel size) is kept whatever the parity says. The face's own object is never the
 # solid (a weld bead's cap inside the next bead of the same object is kept: unsure, so kept).
@@ -30,6 +31,31 @@ AXES = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 def moving(o):
     """objects that move in game: turret turn pieces and door lobes (export7 cuts them out as their own nodes)"""
     return bool(o.get('door_lobe')) or str(o.get('role', '')) == 'turn' or str(o.get('turret', '')) in ('1', 'True')
+
+
+def covering(axis_counts):
+    """the objects whose closed skin holds one point: odd along every one of the six axes. axis_counts holds, per axis,
+    {object: faces crossed}, or None where a ray got lost; returns a set (empty when nothing holds the point)"""
+    odd = None
+    for n in axis_counts:
+        if n is None:
+            return set()
+        o = {k for k, c in n.items() if c % 2}
+        odd = o if odd is None else odd & o
+        if not odd:
+            return set()
+    return odd or set()
+
+
+def common_cover(samples):
+    """issue 2425 (Artoo on PR 2424): a face is buried only when ONE solid holds every test point in front of it. samples
+    holds the covering() set of each point; two plates each covering part of the face leave part of it exposed, so keep it"""
+    common = None
+    for c in samples:
+        common = set(c) if common is None else common & c
+        if not common:
+            return set()
+    return common or set()
 
 
 def is_inside(o):
@@ -77,18 +103,9 @@ def run(dry=False, cell=None, save=True, kills=None):
             p = loc + d * step
         return None
 
-    def inside_solid(p, skip):
-        # inside another object's closed skin: an odd count of its faces crossed along all six axes
-        odd = None
-        for d in axes:
-            n = crossings(p, d, skip)
-            if n is None:
-                return False
-            o = {k for k, c in n.items() if c % 2}
-            odd = o if odd is None else odd & o
-            if not odd:
-                return False
-        return True
+    def solids_at(p, skip):
+        # the other objects whose closed skin holds p: an odd count of its faces crossed along all six axes
+        return covering(crossings(p, d, skip) for d in axes)
 
     # second guard: the battle camera's own rays (tools/recipe/tri_report.py: every tilt the rig allows, all the way round, at
     # the camera 26 pixel size) over everything that renders, insides and moving parts included; a face any ray hits is kept
@@ -128,7 +145,7 @@ def run(dry=False, cell=None, save=True, kills=None):
             if i is None or dist > PRE * length:
                 continue
             pts = [c] + [(M @ me.vertices[k].co).lerp(c, 0.1) for k in p.vertices]
-            if all(inside_solid(q + n * (NUDGE * length), me_i) for q in pts):
+            if common_cover(solids_at(q + n * (NUDGE * length), me_i) for q in pts):
                 if (o.name, p.index) in seen:
                     kept_seen += 1; continue
                 kill.append(p.index)

@@ -66,9 +66,10 @@ custom normals (without that, I15_11's ribbon edges shaded a little differently 
 
 It runs in stage 5 (`tools/blender/r209/bake_sheet.py`, right after the sheet is built, before the paint) for ships whose
 recipe json says `"diet": 1`. The two pilots (`corsair_A19.json`, C14s_23, and `ithar_GP1.json`, I15_11) are held at `"diet": 0`
-after review (PR 2424): the game's death cut seals every boundary loop it finds, so each part that loses its underside gets
-capped as a hole at every death, and the cover test must require one common solid (Artoo). Turn them on after that fix and a
-cut timing proof. The A16 death seam fixture (`godot/fx/test/fixtures`) does not opt in, so its record holds;
+after review (PR 2424); issue 2425 fixed both blockers: the game's death cut now caps only loops the cut made (a tear
+edge borders two pieces, a rim the mesh already had borders one, `godot/fx/test/cut_rim_2425_check.gd`), and the cover test
+requires one common solid (`common_cover`, Artoo). They go to `"diet": 1` in the PC job that re-exports them, times
+their cut and takes the look_bench pictures (issue 2425). The A16 death seam fixture (`godot/fx/test/fixtures`) does not opt in, so its record holds;
 turning the diet on for C19_51 means rebaking that fixture (Board).
 
 ## Before and after (cloud quick builds)

@@ -92,5 +92,19 @@ check('summary totals add up', t['tris'] == sum(t[k] for k in TR.LABELS) == 24, 
 check('summary buried kind', rep['kinds']['hull:core']['buried'] == 12, str(rep['kinds']['hull:core']))
 check('markdown renders', '| hull:core |' in TR.markdown(rep))
 
+# issue 2425 (Artoo on PR 2424): the diet deletes a face only when ONE solid holds every test point in front of it
+sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'blender', 'kits', 'shared')))
+import diet as DIET  # noqa: E402
+
+six = lambda d: [dict(d) for _ in range(6)]  # noqa: E731
+check('diet: one solid along all six axes covers', DIET.covering(six({3: 1})) == {3})
+check('diet: an even count does not cover', DIET.covering(six({3: 2})) == set())
+check('diet: a lost ray does not cover', DIET.covering(six({3: 1})[:5] + [None]) == set())
+check('diet: the same solid under every point buries the face', bool(DIET.common_cover([{3}, {3, 4}, {3}, {3}, {3}])))
+# split cover: plate 3 holds the centre and two corners, plate 4 the other two; no one plate holds the face
+check('diet: split cover keeps the face', DIET.common_cover([{3}, {3}, {3}, {4}, {4}]) == set())
+check('diet: split cover through covering() keeps the face',
+      DIET.common_cover([DIET.covering(six({3: 1, 4: 2})), DIET.covering(six({4: 1}))]) == set())
+
 print('tri_report selftest: ' + ('PASS' if not bad else 'FAIL ' + ', '.join(bad)))
 sys.exit(1 if bad else 0)
