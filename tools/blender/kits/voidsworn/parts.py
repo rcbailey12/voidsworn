@@ -1013,19 +1013,21 @@ def slit(w, h, depth=0.08, fr=0.045, panes=None):
     ch = fr * 0.3
     for (yo, zo, hw, hh) in ((0, h / 2 + fr / 2, w / 2 + fr, fr / 2), (0, -h / 2 - fr / 2, w / 2 + fr, fr / 2), (w / 2 + fr / 2, 0, fr / 2, h / 2), (-w / 2 - fr / 2, 0, fr / 2, h / 2)):
         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, ch * (hh / max(hw, hh)), yo=yo, zo=zo))
-    # the reveal: thin dark jambs and head lining the opening from just above the glass to the frame's face (the recess depth)
+    # the reveal: thin dark jambs and a head lining the opening from the glass to the frame's face (the recess depth). No bottom
+    # jamb: from the battle camera's 34 degrees the brow shades the top of the opening, so the bottom of the glass is what reads
     rv = min(fr * 0.22, h * 0.12)
-    for (yo, zo, hw, hh) in ((0, h / 2 - rv / 2, w / 2, rv / 2), (0, -h / 2 + rv / 2, w / 2, rv / 2), (w / 2 - rv / 2, 0, rv / 2, h / 2 - rv), (-w / 2 + rv / 2, 0, rv / 2, h / 2 - rv)):
-        p.add('reveal', 'body', 'dark', block(depth * 0.3, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
+    for (yo, zo, hw, hh) in ((0, h / 2 - rv / 2, w / 2, rv / 2), (w / 2 - rv / 2, 0, rv / 2, h / 2), (-w / 2 + rv / 2, 0, rv / 2, h / 2)):
+        p.add('reveal', 'body', 'dark', block(depth * 0.55, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
     gw = (w - 2 * rv) / n; mw = min(fr * 0.42, gw * 0.18) if n > 1 else 0.0
     dark = n - 1 if n >= 3 else -1
     for i in range(n):
         yc = -w / 2 + rv + gw * (i + 0.5)
         mat = 'dark' if i == dark else 'glow'
-        p.add('glass%d' % i, 'body', mat, block(min(0.006, depth * 0.075), depth * 0.3, max(gw / 2 - mw / 2, gw * 0.3), h / 2 - rv, 0, yo=yc))
+        # the glass sits a little over halfway out of the recess, so a band of it shows under the brow at the battle camera
+        p.add('glass%d' % i, 'body', mat, block(depth * 0.25, depth * 0.55, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
         if i < n - 1:
             ym = -w / 2 + rv + gw * (i + 1)
-            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.12, depth * 0.95, mw / 2, h / 2 - rv, mw * 0.25, yo=ym))
+            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.25, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
     p.add('sill', 'body', 'sworn', block(depth * 0.7, depth * 1.15, w / 2 + fr * 0.6, min(0.010, fr * 0.22), 0, zo=-h / 2 - fr * 1.05))
     p.add('brow', 'body', 'sworn', block(depth * 0.6, depth * 1.2, w / 2 + fr, min(0.012, fr * 0.27), 0, zo=h / 2 + fr))
     br = min(fr * 0.28, 0.02)

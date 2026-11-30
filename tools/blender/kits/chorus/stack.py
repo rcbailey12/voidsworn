@@ -57,8 +57,8 @@ GLOW_HULL = ('bile', 'bilewet', 'membrane', 'veilroot')
 
 
 WET = dict(rough=.14, tone=.55)     # a wet crevice: near-mirror wet roughness, the colour darkened toward the zone's shade
-KERATIN = dict(scale=150.0, stretch=(.10, 1.0, 1.0), lo=.80, hi=.97, lift=.16, dark=.20)   # fine keratin ridges along the horn
-PORE = dict(scale=150.0, lo=.035, hi=.085, gate=(.40, .60), depth=-.30, dark=.65)   # sparse breathing pores in the horn
+KERATIN = dict(scale=110.0, stretch=(.10, 1.0, 1.0), lo=.84, hi=.97, lift=.18, dark=.10)   # fine keratin ridges along the horn
+PORE = dict(scale=90.0, lo=.08, hi=.17, gate=(.38, .58), depth=-.40, dark=.80)   # sparse breathing pores in the horn
 
 
 def _wet(nt, col, shade, rough, wet):

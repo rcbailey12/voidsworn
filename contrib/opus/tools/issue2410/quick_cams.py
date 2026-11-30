@@ -2,7 +2,9 @@
 the closest camera (26), under the game's key and fill light (the paint_sheet.py rig), with the faction's look.gd READ lift put
 on every map that is not authored (as godot/render/look.gd does), interiors hidden. A sandbox preview of the pixel size: the
 real pilot sheet is the PC look bench with the V2 Godot look (tools/recipe/pilot_sheet.py).
-usage: V/bin/python quick_cams.py CELL.blend OUT_DIR FACTION [samples=24]"""
+usage: V/bin/python quick_cams.py CELL.blend OUT_DIR FACTION [samples=24] [close=x,y,z] [close_dist=4]
+  close: a point in the recipe frame (the ship one unit long) for a third, close look at the same pitch (cue check, not a game
+  camera); close_dist its distance in game units"""
 import json, math, os, re, sys
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -49,15 +51,18 @@ for o in sc.objects:
     if o.type == 'MESH' and o.get('role') == 'interior': o.hide_render = True
 Lw = float(sc.get('r209_length_world', 0) or 0) or 1.0
 shots = {}
-for name, dist_g, res in (('cam170', 170.0, (640, 360)), ('cam26', 26.0, (1440, 810))):
+views = [('cam170', 170.0, (640, 360), Vector()), ('cam26', 26.0, (1920, 1080), Vector())]
+if 'close' in kw:
+    views.append(('close', float(kw.get('close_dist', 4)), (1280, 720), Vector([float(v) for v in kw['close'].split(',')])))
+for name, dist_g, res, tgt in views:
     b_ = 0.98; dist = dist_g / Lw
     c = bpy.data.cameras.new(name); o2 = bpy.data.objects.new(name, c); sc.collection.objects.link(o2)
-    o2.location = Vector((0, -math.sin(b_) * dist, math.cos(b_) * dist)); o2.rotation_euler = (-o2.location).to_track_quat('-Z', 'Y').to_euler()
+    o2.location = tgt + Vector((0, -math.sin(b_) * dist, math.cos(b_) * dist)); o2.rotation_euler = (tgt - o2.location).to_track_quat('-Z', 'Y').to_euler()
     # camera_rig.gd fov 45 vertical on a 1920 x 1080 screen; cam170 is its middle 640 x 360 at true pixels, cam26 the whole
-    # screen at 0.75 scale
+    # screen at true pixels
     c.sensor_fit = 'VERTICAL'
     c.angle_y = 2 * math.atan(math.tan(math.radians(22.5)) * (360 / 1080 if name == 'cam170' else 1.0))
-    c.clip_start = .01; c.clip_end = dist * 3
+    c.clip_start = min(.01, dist * .05); c.clip_end = dist * 3 + 2
     sc.camera = o2; sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100
     p = os.path.join(OUT, name + '.png'); sc.render.filepath = p; bpy.ops.render.render(write_still=True)
     stamp_file(p, 'paint proof', new_render=True); shots[name] = p; print('[2410] shot', name, flush=True)
