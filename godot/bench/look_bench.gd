@@ -42,6 +42,7 @@ extends Node
 
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const LSPLIT := preload("res://fx/fx_layers.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -253,6 +254,8 @@ func _pipelines() -> int:
 
 
 func _save_report() -> void:
+	# issue 2419 step 1: which effect layers this run drew with (VS_LAYER_SPLIT), so an off and an on run can be told apart
+	report["layer_split"] = LSPLIT.LAYERS.filter(func(l): return LSPLIT.on(l))
 	var fo := FileAccess.open(out.path_join("bench.json"), FileAccess.WRITE)
 	if fo != null:
 		fo.store_string(JSON.stringify(report, " ") + "\n")
