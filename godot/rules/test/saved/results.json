@@ -1473,11 +1473,11 @@
       "scenario_sha256": "7db575dad06287dde8c86ac50750682866b882587555b3fcbb69710d08c08bbd"
     },
     "t_heg_totalinterdiction": {
-      "sha256": "fc562176b10f70a93f09275b7e0d2136259ec928ebbb675b54b6231f483090d1",
-      "bytes": 5553854,
+      "sha256": "40ceb0dfa084b62ae1512663393edc2a13df02886718e8368825c6caca9da74e",
+      "bytes": 4324845,
       "archive": "t_heg_totalinterdiction.jsonl.br",
-      "records": 141,
-      "scenario_sha256": "14c9afbf28d57f43e05bab867b424c785fb63b4dbd66fd6c97012bdac9baceb3"
+      "records": 119,
+      "scenario_sha256": "72810cfb4648a33bd9c903cabd9515d5ed0f959c6bdfca9bbd174907ffa24180"
     },
     "t_heg_sevenbreach": {
       "sha256": "1c7743a7a27716fc1ddcf28e45a2fe8b1940523951493ca34571aeaefd80faa1",
