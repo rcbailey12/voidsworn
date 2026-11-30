@@ -1,6 +1,8 @@
 extends Node
 signal cue_started(name: String, options: Dictionary)
 const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _imported_ok from the light kit, not the battle HUD
+const Weight := preload("res://fx/weapon_weight.gd")
+const WeaponMix := preload("res://audio/weapon_mix.gd")
 # The game's sound (sfx.js) in Godot: the same cue table (cues.json, rendered from sfx.js by build/render_synth.js), the
 # same recorded clips (clips/, converted from sfx_data.js) and the same synth takes (synth/, rendered offline from the
 # game's own synth code). A cue plays its recorded layers (round robin, pitch jitter, rate and delay per layer) plus its
@@ -130,6 +132,12 @@ static func _load_catalog(prefix: String, late: Array) -> Array:
 			for L in _cue_data[k]["layers"]:
 				if L.has("s"):
 					want[L["s"]] = true
+			for variant in _cue_data[k].get("variants", {}).values():
+				for layer in variant.get("layers", []):
+					if layer.has("s"):
+						want[layer["s"]] = true
+			if WeaponMix.group(k) != "":
+				want[WeaponMix.BODY_SET] = true
 	for k in _clip_index:
 		if prefix != "" and not want.has(k):
 			continue
@@ -501,11 +509,22 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 	return out
 
 
-func _mixed_layers(name: String, cue: Dictionary, variant: String) -> Array:
+func _mix_band(name: String, variant: String, force: float) -> int:
+	if force <= 0.0 or (WeaponMix.group(name) == "fire" and variant != ""):
+		return WeaponMix.reference_band(name, variant)
+	return Weight.band(force)
+
+
+func _mixed_layers(name: String, cue: Dictionary, variant: String, force := 0.0) -> Array:
 	# Issue 2465: each measured take is a whole layered cue, not one trim applied to every random combination.
 	var mix: Dictionary = cue.get("take_gain_db", {})
-	var key := variant if mix.has(variant) else ""
-	var trims: Array = mix.get(key, [])
+	var key := variant if cue.get("variants", {}).has(variant) else ""
+	if not mix.has(key):
+		return _layers(name, cue, variant)
+	var band := _mix_band(name, key, force)
+	if not mix[key].has(str(band)):
+		band = WeaponMix.reference_band(name, key)
+	var trims: Array = mix[key].get(str(band), [])
 	if not legacy and not trims.is_empty():
 		var roll_key := name + ":mix:" + key
 		var previous := int(rr.get(roll_key, -1))
@@ -517,6 +536,16 @@ func _mixed_layers(name: String, cue: Dictionary, variant: String) -> Array:
 			var layers := _layers(name, cue, variant, take)
 			if layers.is_empty():
 				continue
+			var shape := WeaponMix.profile(name, band)
+			if float(shape.body) > 0.0:
+				var top := 0.0
+				for layer in layers:
+					top = maxf(top, float(layer.g))
+				var body := {"g": top * float(shape.body), "r": WeaponMix.BODY_RATE, "d": WeaponMix.BODY_DELAY, "pj": 0.0,
+					"span": float(shape.duration)}
+				if not _take_layer(_clip_index.get(WeaponMix.BODY_SET, []), "res://audio/clips/", take, body):
+					continue
+				layers.append(body)
 			rr[roll_key] = take
 			var trim := db_to_linear(float(trims[take]))
 			for layer in layers:
@@ -594,7 +623,7 @@ func _weakest(list: Array, now: float, focus) -> int:
 func _follow_camera(now: float, elapsed: float) -> void:
 	if cam == null:
 		return
-	for v in active:
+	for v in active + by_cue.get("engine", []):
 		if not bool(v.follow) or now >= float(v.fade_at):
 			continue
 		var target := _near_factor(v.pos)
@@ -604,7 +633,7 @@ func _follow_camera(now: float, elapsed: float) -> void:
 		v.dk = dk
 		for i in v.players.size():
 			var p = v.players[i]
-			if is_instance_valid(p):
+			if is_instance_valid(p) and now < float(v.layer_fade_at[i]):
 				p.volume_db = linear_to_db(maxf(float(v.base[i]) * dk, 1e-5))
 
 
@@ -717,7 +746,9 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		if pos is Vector3 and in_place < _place_of(list[vi].pos, focus):
 			return false
 		_steal(list[vi])
-	if active.size() >= max_voices:
+	# Engine loops use only the engine cue's own budget, never the one-shot pool.
+	var engine := name == "engine"
+	if not engine and active.size() >= max_voices:
 		var pri := int(cue["pri"])
 		var vi := -1
 		var vw := 0.0
@@ -735,7 +766,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		_steal(active[vi])
 	# A scheduled or refused weapon sound cannot consume a take. Roll when the voice actually starts.
 	if lay.is_empty():
-		lay = _mixed_layers(name, cue, str(o.get("variant", "")))
+		lay = _mixed_layers(name, cue, str(o.get("variant", "")), float(o.get("weight", 0.0)))
 		if lay.is_empty():
 			return false
 	# Only shots that pass the voice caps count toward the salvo or schedule its tail.
@@ -748,14 +779,14 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		gain *= maxf(0.42, 1.0 / sqrt(1.0 + 0.3 * (sv.n - 1)))
 		if sv.n == 4 and now - tail_t > 1.1:
 			tail_t = now
-			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": pos})
+			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": pos, "weight": o.get("weight", 0.0)})
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
 	var in_gl := gain * top_layer
 	var u := randf() * 2.0 - 1.0
 	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
-		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "follow": false, "fade_at": INF}
+		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [], "follow": false, "fade_at": INF}
 	var dur := 0.0
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
 	var limit := float(o.get("duration", cue.get("duration", 0.0)))
@@ -788,6 +819,9 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			p2.bus = "death" if o.get("death", false) else cue["bus"]
 			p = p2
 		add_child(p)
+		var start := t + float(L.d) - now
+		var body_span := float(L.get("span", 0.0))
+		var layer_fade_at := INF
 		if o.has("anchor"):
 			var level: float = p.volume_db
 			p.volume_db = level - 24.0
@@ -798,7 +832,13 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			envelope.tween_property(p, "volume_db", -80.0, 0.06)
 			if L.has("end_rate"):
 				p.create_tween().tween_property(p, "pitch_scale", float(L.end_rate), limit)
-		var start := t + float(L.d) - now
+		elif body_span > 0.0:
+			var hold := start + body_span - WeaponMix.BODY_FADE
+			layer_fade_at = now + hold
+			var envelope := p.create_tween()
+			envelope.tween_interval(hold)
+			envelope.tween_property(p, "volume_db", p.volume_db - 60.0, WeaponMix.BODY_FADE)
+			envelope.tween_callback(p.stop)
 		if start <= 0.01:
 			p.call("play")
 		else:
@@ -807,7 +847,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			get_tree().create_timer(start, false, false, true).timeout.connect(_play_pending.bind(weakref(p), v))
 		v.players.append(p)
 		v.base.append(gain * float(L.g))
-		dur = maxf(dur, float(L.d) + st.get_length() / rate)
+		v.layer_fade_at.append(layer_fade_at)
+		dur = maxf(dur, float(L.d) + (body_span if body_span > 0.0 else st.get_length() / rate))
 	if limit > 0.0:
 		dur = limit
 		v.fade_at = t + maxf(0.0, limit - 0.06)   # the voice's own fade-out takes the level from here
@@ -818,7 +859,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		v.end = INF  # the move, not a wall-clock estimate, stops its loop
 	list.append(v)
 	by_cue[name] = list
-	active.append(v)
+	if not engine:
+		active.append(v)
 	if float(cue["duck"]) > 0.0:
 		_ambient_duck = maxf(_ambient_duck, float(cue["duck"]))
 		_ambient_duck_until = now + 0.5
@@ -828,15 +870,14 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 
 func _play_pending(player: WeakRef, voice: Dictionary) -> void:
 	var p = player.get_ref()
-	if is_instance_valid(p) and active.has(voice):
+	if is_instance_valid(p) and (by_cue.get(voice.name, []) as Array).has(voice):
 		p.call("play")
 
 
 func _process(delta: float) -> void:
 	if not _late.is_empty():
 		_collect_late()
-	for i in range(active.size() - 1, -1, -1):
-		var v: Dictionary = active[i]
+	for v in by_cue.get("engine", []).duplicate():
 		if not v.has("anchor"):
 			continue
 		var anchor: Callable = v["anchor"]
@@ -876,7 +917,7 @@ func death_beat(enabled: bool) -> void:
 func stop_tag(tag: String, cancel_pending := true) -> void:
 	if cancel_pending:
 		_cancelled_tags[tag] = true
-	for v in active.duplicate():
+	for v in active + by_cue.get("engine", []):
 		if v.get("tag") == tag:
 			if not cancel_pending:
 				_steal(v)
@@ -904,8 +945,13 @@ func _steal(v: Dictionary) -> void:
 
 
 func _reap(now: float) -> void:
-	for i in range(active.size() - 1, -1, -1):
-		var v: Dictionary = active[i]
+	_reap_voices(active, now)
+	_reap_voices(by_cue.get("engine", []), now)
+
+
+func _reap_voices(voices: Array, now: float) -> void:
+	for i in range(voices.size() - 1, -1, -1):
+		var v: Dictionary = voices[i]
 		if v.end < now:
 			_drop(v)
 			for p in v.players:
@@ -924,7 +970,7 @@ func stop_all() -> void:
 	_quiet_until = 0.0
 	death_beat(false)
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
-	for v in active.duplicate():
+	for v in active + by_cue.get("engine", []):
 		_steal(v)
 	for player in _terrain_beds.values():
 		player.queue_free()
@@ -941,7 +987,8 @@ func move_engine(tag: String, anchor: Callable, fac: String, size: float, jets_o
 	if jets_only:
 		play("puff", {"pos": pos, "gain": gain})
 		gain *= 0.62
-	play("engine", {"pos": pos, "anchor": anchor, "rate": float(ENGINE_RATES.get(fac, 1.0)), "gain": gain, "tag": tag})
+	var variant := fac if cues.get("engine", {}).get("variants", {}).has(fac) else ("pack" if _roll(2, "engine:" + fac) == 1 else "")
+	play("engine", {"pos": pos, "anchor": anchor, "rate": float(ENGINE_RATES.get(fac, 1.0)), "gain": gain, "tag": tag, "variant": variant})
 
 
 # Issue 1752 Gate 2: a weapon's own recorded sound is a variant of the cue its family plays, named "faction.weapon_id"
@@ -956,20 +1003,21 @@ func weapon_variant(name: String, fac: String, wid: String) -> String:
 
 
 func gun(k: String, sq: bool, style, pos = null, delay := 0.0, fac := "", wid := "") -> void:
+	var force := Weight.fire(wid) if wid != "" else 0.0
 	if sq:
-		play("gun_sq", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_sq", fac, wid)})
+		play("gun_sq", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_sq", fac, wid), "weight": force})
 		return
 	if k == "flak":
-		play("gun_flak", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_flak", fac, wid)})
+		play("gun_flak", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_flak", fac, wid), "weight": force})
 		return
 	if style == "twin":
 		var variant := weapon_variant("gun_shell", fac, wid)
-		play("gun_shell", {"pos": pos, "gain": 0.8, "delay": delay, "variant": variant})
-		play("gun_shell", {"pos": pos, "gain": 0.6, "delay": delay + 0.05, "variant": variant})
+		play("gun_shell", {"pos": pos, "gain": 0.8, "delay": delay, "variant": variant, "weight": force})
+		play("gun_shell", {"pos": pos, "gain": 0.6, "delay": delay + 0.05, "variant": variant, "weight": force})
 		return
 	var n := "gun_" + (str(style) if style != null else "shell")
 	n = n if cues.has(n) else "gun_shell"
-	play(n, {"pos": pos, "delay": delay, "variant": weapon_variant(n, fac, wid)})
+	play(n, {"pos": pos, "delay": delay, "variant": weapon_variant(n, fac, wid), "weight": force})
 
 
 # Issue 771: the lance and the torpedo charge briefly before the shot. Guns stay dry.
@@ -988,18 +1036,19 @@ func _charge_lead(charge: String, cv: String) -> float:
 func _charged(shot: String, charge: String, pos, fire_at := -1.0, sched := Callable(), fac := "", wid := "") -> void:
 	var has_charge := not legacy and cues.has(charge)
 	var sv := weapon_variant(shot, fac, wid)
+	var force := Weight.fire(wid) if wid != "" else 0.0
 	var cv := weapon_variant(charge, fac, wid)
 	var lead := _charge_lead(charge, cv)
 	if fire_at >= 0.0 and sched.is_valid():
 		if has_charge:
 			sched.call(maxf(fire_at - lead, 0.0), func() -> void: play(charge, {"pos": pos, "variant": cv}))
-		sched.call(fire_at, func() -> void: play(shot, {"pos": pos, "variant": sv}))
+		sched.call(fire_at, func() -> void: play(shot, {"pos": pos, "variant": sv, "weight": force}))
 		return
 	if not has_charge:
-		play(shot, {"pos": pos, "variant": sv})
+		play(shot, {"pos": pos, "variant": sv, "weight": force})
 		return
 	play(charge, {"pos": pos, "variant": cv})
-	play(shot, {"pos": pos, "delay": lead, "variant": sv})
+	play(shot, {"pos": pos, "delay": lead, "variant": sv, "weight": force})
 
 
 func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callable(), fires := [], wid := "") -> void:
@@ -1009,18 +1058,19 @@ func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callabl
 		return
 	# one shot cue per fire time (the null lance), the charge leading the first; on the effect clock when sched is given
 	var sv := weapon_variant(shot, fac, wid)
+	var force := Weight.fire(wid) if wid != "" else 0.0
 	var cv := weapon_variant("lance_charge", fac, wid)
 	var lead := _charge_lead("lance_charge", cv)
 	if sched.is_valid():
 		if not legacy:
 			sched.call(maxf(float(fires.min()) - lead, 0.0), func() -> void: play("lance_charge", {"pos": pos, "variant": cv}))
 		for t in fires:
-			sched.call(float(t), func() -> void: play(shot, {"pos": pos, "variant": sv}))
+			sched.call(float(t), func() -> void: play(shot, {"pos": pos, "variant": sv, "weight": force}))
 		return
 	if not legacy:
 		play("lance_charge", {"pos": pos, "delay": maxf(float(fires.min()) - lead, 0.0), "variant": cv})
 	for t in fires:
-		play(shot, {"pos": pos, "delay": float(t), "variant": sv})
+		play(shot, {"pos": pos, "delay": float(t), "variant": sv, "weight": force})
 
 
 # Issue 1752: the Eclipse null cannon's capacitor charge, once per volley, ending on its first shot (its cue's "lead"
@@ -1052,7 +1102,8 @@ func death_tail(pos = null, variant := "") -> void:
 
 
 func hit(pos = null, heavy := false) -> void:
-	play("hit_heavy" if heavy else "hit", {"pos": pos})
+	var tier := Weight.Severity.HEAVY if heavy else Weight.Severity.SOLID
+	play(impact_cue("", "", tier), {"pos": pos, "weight": Weight.hit(Weight.FALLBACK_FORCE, tier)})
 
 
 # The struck material takes priority over the weapon family. Glass and tissue
@@ -1066,10 +1117,10 @@ const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: 
 
 
 # Issue 1752: shooter is the firing ship's faction. A Chorus shot on a metal hull (no target material cue) is acid.
-func impact_cue(fam: String, target_fac: String, heavy := false, shooter := "") -> String:
+func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, shooter := "") -> String:
 	if HIT_BY_TARGET.has(target_fac):
 		return str(HIT_BY_TARGET[target_fac])
-	if heavy:
+	if Weight.has_heavy_contact(tier):
 		return "hit_heavy"
 	# Issue 1752: a Chorus shot on a metal hull eats in (a critical keeps hit_heavy)
 	if shooter == "chorus" and cues.has("hit_acid"):
@@ -1078,38 +1129,40 @@ func impact_cue(fam: String, target_fac: String, heavy := false, shooter := "") 
 
 
 func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
-	var name := impact_cue(fam, target_fac, false, shooter)
+	var name := impact_cue(fam, target_fac, Weight.Severity.GRAZE, shooter)
+	var force := Weight.hit(Weight.fire(wid), Weight.Severity.GRAZE)
 	var variant := weapon_variant(name, shooter, wid) if name == "hit_acid" else ""
-	play(name, {"pos": pos, "gain": 0.5, "variant": variant})
+	play(name, {"pos": pos, "gain": 0.5, "variant": variant, "weight": force})
 	if not HIT_BY_TARGET.has(target_fac):
-		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30}))
+		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30, "weight": force}))
 
 
-func impact(fam: String, target_fac: String, pos, heavy: bool, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
-	var name := "shield" if shield_only else impact_cue(fam, target_fac, heavy, shooter)
+func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
+	var name := "shield" if shield_only else impact_cue(fam, target_fac, tier, shooter)
+	var force := Weight.hit(Weight.fire(wid), tier)
 	var bite := weapon_variant("hit_acid", shooter, wid)
 	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
 	# and tuck the thorn bite underneath it.
 	if shield_only:
-		shield(pos, false, target_fac)
+		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():
-		play(name, {"pos": pos})
+		play(name, {"pos": pos, "weight": force})
 	if not bite.is_empty():
-		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5})
+		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5, "weight": force})
 	if shield_only:
 		return
-	if heavy and HIT_BY_TARGET.has(target_fac):
+	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(target_fac):
 		# Issue 1238 (F5.4): the heavy tail under a Chorus or Glasswright hit keeps the target's material (its variant)
-		sched.call(CRIT_BEAT, func() -> void: play("hit_heavy", {"pos": pos, "gain": 0.55, "variant": target_fac}))
-	elif heavy and shooter != "chorus" and fam in ["shell", "rail", "gauss"]:
-		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.42}))
+		sched.call(CRIT_BEAT, func() -> void: play("hit_heavy", {"pos": pos, "gain": 0.55, "variant": target_fac, "weight": force}))
+	elif Weight.has_heavy_contact(tier) and shooter != "chorus" and fam in ["shell", "rail", "gauss"]:
+		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.42, "weight": force}))
 
 
 # Issue 1752: fac is the shielded ship's faction (the Glasswright prismatic barrier has its own break).
-func shield(pos = null, big := false, fac := "") -> void:
-	play("shield_break" if big else "shield", {"pos": pos, "variant": fac})
+func shield(pos = null, big := false, fac := "", force := 0.0) -> void:
+	play("shield_break" if big else "shield", {"pos": pos, "variant": fac, "weight": force})
 	if big and not HIT_BY_TARGET.has(fac):
-		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35})
+		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
 
 
 # Issue 2366: a pool below one point is down. Only the transition back online sounds, not every refill.

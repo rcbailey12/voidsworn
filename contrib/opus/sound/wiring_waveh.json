@@ -861,6 +861,72 @@
    "variants": [
     "deathless"
    ]
+  },
+  {
+   "id": "ship_engine_sunward_waveh",
+   "group": "Wave H engines",
+   "takes": 3,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "ship_engine_hullbreaker_waveh",
+   "group": "Wave H engines",
+   "takes": 3,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "ship_engine_glasswright_waveh",
+   "group": "Wave H engines",
+   "takes": 3,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "ship_engine_eclipse_waveh",
+   "group": "Wave H engines",
+   "takes": 3,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "ship_engine_chorus_waveh",
+   "group": "Wave H engines",
+   "takes": 3,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "ship_engine_directorate_waveh",
+   "group": "Wave H engines",
+   "takes": 3,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "hegemony"
+   ]
   }
  ]
 }

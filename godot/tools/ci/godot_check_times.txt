@@ -290,6 +290,7 @@ volley_preview_test 53
 volley_voice_check 19
 wave_1a_check 3
 weapon_layers_check 3
+weapon_weight_check 1
 wing_cancel_test 3
 wounds_v2_check 14
 wreck_contact_check 27

@@ -1,91 +1,212 @@
 # Issue 2465 weapon loudness
 
-Weapon loudness PASS. 299 takes across 73 cue routes. 289 takes outside 3 LU before, 0 failed after. Worst after 2.8 LU, highest peak -1.1 dBTP.
+Corona arc reads as the heavier shot on the meter. Every nominal arc take is at least **4.0 LU** above every nominal Lance array take. Run 1 gave both the same -26.5 LUFS target. The arc now adds a stronger and longer low body from a recorded keeper.
 
-Dry mono cue renders at Volume 0.8 and Effects 1.0, before spatial falloff, reverb, master dynamics and other sources. The renderer uses each cue's layer delays, relative gains and playback rates, with silence padding to 400 ms only when needed. FFmpeg EBU R128 reports integrated loudness in LUFS and oversampled true peak in dBTP. Positional gain, salvo thinning and deliberately soft follow-up hits still apply in battle.
+| Shot | Target LUFS | Measured LUFS | Low layer relative to strongest source layer | Low layer window |
+| --- | ---: | --- | ---: | ---: |
+| Corona arc | -23.0 | -23.0 to -23.0 | 44% | 0.56 s |
+| Lance array | -27.0 | -27.0 to -27.0 | 14% | 0.22 s |
+| Flak battery | -30.0 | -30.0 to -30.0 | 0% | 0 s |
 
-Before and after are paired by take number at nominal pitch. Each after take and both ends of its existing pitch jitter must land within 3 LU of target and at or below -1 dBTP. All numbered source takes referenced by a route are retained. If that route had fewer than four choices, the short sets repeat with small fixed pitch offsets so there are four distinct mixes. Charges, miss pass-bys, craft deployment, death and ambience are outside the fire/contact pass.
+Weapon loudness PASS. 299 takes across 73 cue routes, 769 take/profile pairs across 188 profiles. 0 failures, worst error 2.6 LU, highest peak -1.0 dBTP.
 
-| Cue | Group | Target LUFS | Before per take | After per take | Worst error LU | Highest dBTP |
-| --- | --- | ---: | --- | --- | ---: | ---: |
-| gun_shell | Heavy gun fire | -27.0 | -36.9, -37.0, -36.3, -37.8 | -27.0, -27.0, -27.0, -27.0 | 0.9 | -5.2 |
-| gun_shell / voidsworn.hbattery | Heavy gun fire | -27.0 | -37.2, -35.4, -37.2, -35.4 | -27.0, -27.0, -27.0, -27.0 | 0.9 | -10.9 |
-| gun_shell / voidsworn.battery | Heavy gun fire | -27.0 | -37.6, -37.6, -37.6, -37.6 | -27.0, -27.0, -27.0, -27.0 | 0.6 | -11.0 |
-| gun_flak | Light fire | -29.0 | -49.9, -50.3, -53.3, -49.9 | -29.0, -29.0, -29.0, -29.0 | 0.7 | -3.4 |
-| gun_flak / voidsworn.flak | Light fire | -29.0 | -38.2, -37.1, -38.2, -37.1 | -29.0, -29.0, -29.0, -29.0 | 1.7 | -11.5 |
-| gun_flak / corsair.flak | Light fire | -29.0 | -38.2, -37.1, -38.2, -37.1 | -29.0, -29.0, -29.0, -29.0 | 1.7 | -11.5 |
-| gun_flak / hegemony.flak | Light fire | -29.0 | -36.5, -34.2, -36.5, -34.2 | -29.0, -29.0, -29.0, -29.0 | 2.4 | -8.8 |
-| gun_flak / chorus.spores | Light fire | -29.0 | -40.9, -38.7, -40.9, -38.7 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -10.3 |
-| gun_flak / deathless.gsentry | Light fire | -29.0 | -40.0, -40.0, -40.0, -40.0 | -30.3, -30.4, -30.8, -30.3 | 2.1 | -1.1 |
-| gun_flak / deathless.flak | Light fire | -29.0 | -38.3, -38.3, -38.3, -38.3 | -29.0, -29.0, -29.0, -29.0 | 1.0 | -9.5 |
-| gun_flak / ithar.flak | Light fire | -29.0 | -32.2, -30.6, -32.2, -30.6 | -29.0, -29.0, -29.0, -29.0 | 2.4 | -12.2 |
-| gun_sq | Light fire | -29.0 | -37.6, -43.8, -38.7, -38.2, -43.3 | -29.0, -29.0, -29.0, -29.0, -29.0 | 0.4 | -7.7 |
-| gun_sq / guns | Light fire | -29.0 | -38.3, -36.1, -36.8, -38.3 | -29.0, -29.0, -29.0, -29.0 | 1.1 | -12.5 |
-| gun_sq / bombs | Light fire | -29.0 | -34.8, -34.8, -34.8, -34.8 | -29.0, -29.0, -29.0, -29.0 | 2.6 | -12.3 |
-| gun_sq / chorus.sporeb | Light fire | -29.0 | -39.1, -41.2, -39.1, -41.2 | -29.0, -29.0, -29.0, -29.0 | 1.3 | -4.8 |
-| gun_las | Gun fire | -28.0 | -36.6, -34.3, -35.5, -36.2, -35.2 | -28.0, -28.0, -28.0, -28.0, -28.0 | 1.1 | -7.9 |
-| gun_las / voidsworn.autocannon | Gun fire | -28.0 | -39.3, -41.0, -42.1, -39.3 | -28.0, -28.0, -28.0, -28.0 | 2.0 | -9.3 |
-| gun_las / voidsworn.turret | Gun fire | -28.0 | -40.7, -39.5, -40.7, -39.5 | -28.0, -28.0, -28.0, -28.0 | 2.6 | -6.6 |
-| gun_plasma | Gun fire | -28.0 | -40.7, -38.9, -39.6, -40.5, -39.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 1.1 | -12.0 |
-| gun_plasma / hegemony.laser | Gun fire | -28.0 | -38.9, -32.9, -38.9, -32.9 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -8.2 |
-| gun_plasma / hegemony.turbo | Gun fire | -28.0 | -36.8, -37.6, -34.5, -36.8 | -28.0, -28.0, -28.0, -28.0 | 0.4 | -12.4 |
-| gun_plasma / hegemony.hturbo | Gun fire | -28.0 | -37.7, -35.2, -37.7, -35.2 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -12.4 |
-| gun_tracer | Gun fire | -28.0 | -49.2, -56.6, -49.2, -56.6 | -28.0, -29.3, -28.0, -29.0 | 1.9 | -1.1 |
-| gun_tracer / corsair.autocannon | Gun fire | -28.0 | -36.2, -42.4, -36.2, -42.4 | -28.0, -28.0, -28.0, -28.0 | 2.6 | -5.0 |
-| gun_tracer / corsair.turret | Gun fire | -28.0 | -36.2, -42.4, -36.2, -42.4 | -28.0, -28.0, -28.0, -28.0 | 2.6 | -5.0 |
-| gun_tracer / corsair.scatter | Gun fire | -28.0 | -35.0, -33.6, -35.0, -33.6 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -14.0 |
-| gun_spine | Gun fire | -28.0 | -51.0, -52.3, -51.0, -52.3 | -28.0, -28.0, -28.0, -28.0 | 2.0 | -3.6 |
-| gun_spine / chorus.bioplasma | Gun fire | -28.0 | -41.6, -36.8, -41.6, -36.8 | -28.0, -28.0, -28.0, -28.0 | 0.7 | -5.8 |
-| gun_spine / chorus.tendril | Gun fire | -28.0 | -38.1, -38.1, -38.1, -38.1 | -28.0, -28.0, -28.0, -28.0 | 1.5 | -4.8 |
-| gun_needle | Gun fire | -28.0 | -34.0, -39.2, -34.8, -34.4, -37.8 | -28.0, -28.0, -28.0, -28.0, -28.0 | 0.2 | -6.9 |
-| gun_needle / ithar.shard | Gun fire | -28.0 | -38.2, -38.8, -38.2, -38.8 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -9.7 |
-| gun_needle / ithar.turret | Gun fire | -28.0 | -39.6, -38.3, -37.5, -39.6 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -9.2 |
-| gun_rail | Heavy gun fire | -27.0 | -40.3, -39.7, -40.2, -39.7 | -27.0, -27.0, -27.7, -27.0 | 0.7 | -5.6 |
-| gun_rail / deathless.gauss | Heavy gun fire | -27.0 | -38.1, -35.0, -38.1, -35.0 | -27.0, -27.0, -27.0, -27.0 | 0.8 | -10.1 |
-| gun_glob | Gun fire | -28.0 | -52.4, -49.5, -51.7, -49.9 | -29.3, -28.0, -28.0, -28.0 | 1.9 | -1.1 |
-| salvo_tail | Follow-through | -34.0 | -38.5, -38.9, -37.8, -38.2 | -34.0, -34.0, -34.0, -34.0 | 0.9 | -14.0 |
-| lance | Lance fire | -26.5 | -41.5, -39.2, -38.1, -40.7, -39.2 | -26.5, -26.5, -26.5, -26.5, -27.3 | 0.8 | -5.4 |
-| lance / voidsworn.lance | Lance fire | -26.5 | -34.2, -34.2, -34.2, -34.2 | -26.5, -26.5, -26.5, -26.5 | 0.6 | -12.6 |
-| lance_ion | Lance fire | -26.5 | -38.5, -38.6, -38.6, -38.5 | -26.5, -26.5, -26.5, -26.5 | 0.8 | -9.5 |
-| lance_ion / hegemony.ion | Lance fire | -26.5 | -34.9, -34.9, -34.9, -34.9 | -26.5, -26.5, -26.5, -26.5 | 0.3 | -9.3 |
-| lance_dark | Lance fire | -26.5 | -49.0, -47.7, -45.9, -48.0, -47.5 | -26.5, -26.5, -27.1, -26.8, -26.8 | 0.6 | -4.7 |
-| lance_dark / deathless.nlance | Lance fire | -26.5 | -34.6, -34.6, -34.6, -34.6 | -26.5, -26.5, -26.5, -26.5 | 0.3 | -14.5 |
-| lance_dark / deathless.doom | Lance fire | -26.5 | -31.8, -31.8, -31.8, -31.8 | -26.5, -26.5, -26.5, -26.5 | 0.6 | -13.4 |
-| lance_choir | Lance fire | -26.5 | -47.3, -48.2, -46.0, -47.6, -50.1 | -26.5, -26.4, -26.5, -26.5, -26.5 | 0.4 | -1.6 |
-| lance_choir / ithar.pulsar | Lance fire | -26.5 | -34.3, -34.3, -34.3, -34.3 | -26.5, -26.5, -26.5, -26.5 | 0.7 | -11.8 |
-| torp | Torpedo fire | -26.0 | -37.7, -37.6, -37.7, -37.6 | -26.0, -26.0, -26.0, -26.0 | 0.2 | -7.5 |
-| torp_rocket | Torpedo fire | -26.0 | -45.9, -48.3, -51.7, -46.4 | -26.0, -26.0, -28.0, -27.2 | 2.0 | -1.1 |
-| torp_rocket / corsair.torp | Torpedo fire | -26.0 | -42.7, -42.7, -42.7, -42.7 | -26.0, -26.0, -26.0, -26.0 | 0.3 | -2.9 |
-| torp_rocket / corsair.htorp | Torpedo fire | -26.0 | -42.7, -42.7, -42.7, -42.7 | -26.0, -26.0, -26.0, -26.0 | 0.3 | -2.9 |
-| torp_sac | Torpedo fire | -26.0 | -44.5, -48.4, -50.0, -43.9 | -26.0, -26.4, -28.2, -26.0 | 2.8 | -1.1 |
-| torp_star | Torpedo fire | -26.0 | -42.7, -42.7, -42.8, -42.7 | -26.0, -26.0, -26.0, -26.0 | 0.3 | -9.3 |
-| torp_star / ithar.startorp | Torpedo fire | -26.0 | -32.4, -32.4, -32.4, -32.4 | -26.0, -26.0, -26.0, -26.5 | 0.5 | -15.6 |
-| torp_heavy | Torpedo fire | -26.0 | -36.3, -36.3, -36.2, -36.3 | -26.0, -26.0, -26.0, -26.0 | 0.1 | -9.1 |
-| torp_heavy / voidsworn.torp | Torpedo fire | -26.0 | -36.2, -36.2, -36.2, -36.2 | -26.0, -26.0, -26.0, -26.0 | 0.4 | -12.4 |
-| hit | Hull hits | -28.0 | -32.8, -31.4, -32.8, -31.4 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -8.7 |
-| hit_heavy | Heavy hits and breaks | -25.0 | -36.8, -37.7, -34.3, -35.1 | -25.0, -25.0, -25.0, -25.0 | 0.4 | -3.7 |
-| hit_heavy / chorus | Heavy hits and breaks | -25.0 | -37.4, -39.1, -38.4, -33.6 | -25.9, -25.0, -25.0, -25.7 | 0.9 | -1.1 |
-| hit_heavy / ithar | Heavy hits and breaks | -25.0 | -34.7, -35.8, -38.4, -32.5 | -25.0, -25.0, -25.0, -25.0 | 0.5 | -3.5 |
-| hit_las | Hull hits | -28.0 | -34.4, -31.5, -34.4, -31.5 | -28.0, -28.0, -28.0, -28.0 | 2.1 | -8.1 |
-| hit_plasma | Hull hits | -28.0 | -33.8, -36.1, -33.8, -36.1 | -28.0, -28.0, -28.0, -28.0 | 1.6 | -7.8 |
-| hit_rail | Hull hits | -28.0 | -33.5, -33.5, -33.5, -33.5 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -12.4 |
-| hit_wet | Hull hits | -28.0 | -36.9, -38.5, -34.0, -33.6 | -28.0, -28.0, -28.0, -28.0 | 1.3 | -3.9 |
-| hit_glass | Hull hits | -28.0 | -36.8, -34.4, -34.1, -36.8 | -28.0, -28.0, -28.0, -28.0 | 0.4 | -4.3 |
-| hit_ion | Hull hits | -28.0 | -33.7, -33.1, -33.7, -33.1 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -10.3 |
-| shield | Shield blocks | -31.0 | -39.9, -35.3, -39.9, -35.3 | -31.0, -31.0, -31.0, -31.0 | 1.1 | -14.6 |
-| patter_hull | Follow-through | -34.0 | -53.4, -53.4, -53.4, -53.4 | -34.0, -34.0, -34.0, -34.0 | 0.3 | -20.5 |
-| patter_shield | Follow-through | -34.0 | -62.2, -62.2, -62.2, -62.2 | -35.1, -35.1, -34.0, -35.1 | 1.4 | -14.6 |
-| shield_break | Heavy hits and breaks | -25.0 | -25.3, -25.3, -25.3, -25.3 | -25.0, -25.0, -25.0, -25.0 | 0.3 | -8.3 |
-| shield_break / ithar | Heavy hits and breaks | -25.0 | -24.9, -24.9, -24.9, -24.9 | -25.0, -25.0, -25.0, -25.0 | 0.6 | -10.1 |
-| hit_obsidian | Hull hits | -28.0 | -35.0, -36.8, -35.0, -36.8 | -28.0, -28.0, -28.0, -28.0 | 0.4 | -4.5 |
-| hit_acid | Hull hits | -28.0 | -34.0, -34.0, -34.0, -34.0 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -9.2 |
-| hit_acid / chorus.tendril | Hull hits | -28.0 | -33.5, -33.5, -33.5, -33.5 | -28.0, -28.0, -28.0, -28.0 | 0.7 | -8.1 |
-| hit_thorn_crumble | Follow-through | -34.0 | -43.3, -43.3, -43.3, -43.3 | -34.0, -34.0, -34.0, -34.0 | 0.4 | -9.2 |
+The shared weight reads kind, damage, shots and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.
 
-## Movement audio
+Dry mono renders use the runtime cue profiles, per-take trims, layer delays, pitch rates and low body, at Volume 0.8 and Effects 1.0. The meter pads clips shorter than 400 ms to one integration window. FFmpeg EBU R128 checks nominal pitch and both jitter extremes against 3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.
 
-The old move hook skipped very small hulls and used only a quiet puff on slides and turns. A full drive voice was around -46 LUFS before position loss at the reported volume. The new loop uses the same checked-in low hum with steady faction pitch, lower thrust for jets-only moves, and a short jet puff on those moves. It follows the ship and fades out when movement ends. Godot's audio check exercises starts, tracking and stops through the battle move hook for 36 faction/class pairs.
+Movement loops use a separate 24-voice allowance. The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. Hull size, maneuver thrust, faction pitch and camera distance still shape the movement bed. Faction-specific new recordings are staged for Wave H only.
 
 ## Reproduce
 
-`node godot/audio/test/weapon_loudness.js --report board/issue-2465-loudness.md` with FFmpeg on PATH or set in FFMPEG_EXE. Omit `--report` to print the table without writing any files.
+`node godot/audio/test/weapon_loudness.js --report board/issue-2465-loudness.md`. FFmpeg must be on PATH or in `FFMPEG_EXE`. Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.
+
+| Cue | Weight band | Target LUFS | Nominal LUFS per take | Worst error LU | Highest dBTP |
+| --- | ---: | ---: | --- | ---: | ---: |
+| gun_flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.7 | -4.4 |
+| gun_flak / voidsworn.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.7 | -12.5 |
+| gun_flak / corsair.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.7 | -12.5 |
+| gun_flak / hegemony.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 2.4 | -9.8 |
+| gun_flak / chorus.spores | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.4 | -11.3 |
+| gun_flak / deathless.gsentry | 0 | -30.0 | -30.4, -30.5, -30.9, -30.4 | 1.2 | -1.2 |
+| gun_flak / deathless.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.0 | -10.5 |
+| gun_flak / ithar.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 2.4 | -13.2 |
+| gun_glob | 2 | -28.0 | -29.3, -28.0, -28.0, -28.0 | 2.0 | -1.2 |
+| gun_las | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0, -29.0 | 1.1 | -8.9 |
+| gun_las | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 1.1 | -7.9 |
+| gun_las / voidsworn.autocannon | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.0 | -10.3 |
+| gun_las / voidsworn.turret | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.5 | -7.6 |
+| gun_needle | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0, -29.0 | 0.2 | -7.9 |
+| gun_needle | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 0.2 | -6.9 |
+| gun_needle / ithar.shard | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -10.7 |
+| gun_needle / ithar.turret | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -10.2 |
+| gun_plasma | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0, -29.0 | 1.1 | -13.0 |
+| gun_plasma | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 1.1 | -12.0 |
+| gun_plasma / hegemony.laser | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -9.2 |
+| gun_plasma / hegemony.turbo | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -13.4 |
+| gun_plasma / hegemony.hturbo | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -12.2 |
+| gun_rail | 1 | -29.0 | -29.0, -29.0, -29.7, -29.0 | 0.7 | -7.6 |
+| gun_rail | 3 | -27.0 | -27.0, -27.0, -27.6, -27.0 | 0.6 | -5.7 |
+| gun_rail / deathless.gauss | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -12.1 |
+| gun_shell | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -7.2 |
+| gun_shell | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -6.2 |
+| gun_shell / voidsworn.hbattery | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -11.9 |
+| gun_shell / voidsworn.battery | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.6 | -13.0 |
+| gun_spine | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 2.1 | -3.6 |
+| gun_spine / chorus.bioplasma | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.7 | -5.8 |
+| gun_spine / chorus.tendril | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 1.5 | -4.8 |
+| gun_sq | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0, -30.0 | 0.4 | -8.7 |
+| gun_sq | 2 | -28.0 | -28.0, -28.0, -28.0, -28.1, -28.0 | 0.4 | -6.7 |
+| gun_sq / guns | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.1 | -13.5 |
+| gun_sq / bombs | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 2.6 | -11.3 |
+| gun_sq / chorus.sporeb | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 1.3 | -3.8 |
+| gun_tracer | 1 | -29.0 | -29.0, -29.4, -29.0, -29.0 | 1.0 | -1.1 |
+| gun_tracer | 2 | -28.0 | -28.0, -29.4, -28.0, -28.8 | 1.9 | -1.0 |
+| gun_tracer / corsair.autocannon | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.6 | -6.0 |
+| gun_tracer / corsair.turret | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.6 | -6.0 |
+| gun_tracer / corsair.scatter | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -15.0 |
+| hit | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.5 | -10.7 |
+| hit | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.5 | -9.7 |
+| hit | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -8.7 |
+| hit | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.6 | -7.7 |
+| hit | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 1.6 | -6.0 |
+| hit | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 1.2 | -4.0 |
+| hit_acid | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.8 | -11.2 |
+| hit_acid | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -10.2 |
+| hit_acid | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -9.2 |
+| hit_acid | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.9 | -8.3 |
+| hit_acid | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.9 | -6.8 |
+| hit_acid | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.3 | -4.2 |
+| hit_acid / chorus.tendril | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.7 | -10.1 |
+| hit_acid / chorus.tendril | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.7 | -9.1 |
+| hit_acid / chorus.tendril | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.7 | -8.1 |
+| hit_acid / chorus.tendril | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.6 | -7.2 |
+| hit_acid / chorus.tendril | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.6 | -5.4 |
+| hit_acid / chorus.tendril | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.6 | -3.0 |
+| hit_glass | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.4 | -6.3 |
+| hit_glass | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -5.3 |
+| hit_glass | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.4 | -4.3 |
+| hit_glass | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.5 | -3.4 |
+| hit_glass | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.5 | -1.6 |
+| hit_glass | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 1.1 | -1.3 |
+| hit_heavy | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.4 | -8.7 |
+| hit_heavy | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -7.7 |
+| hit_heavy | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.4 | -6.7 |
+| hit_heavy | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.4 | -5.7 |
+| hit_heavy | 4 | -25.0 | -25.5, -25.0, -25.5, -25.5 | 0.9 | -3.3 |
+| hit_heavy | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.5 | -1.6 |
+| hit_heavy / chorus | 0 | -30.0 | -30.7, -30.0, -30.0, -30.7 | 0.7 | -5.9 |
+| hit_heavy / chorus | 1 | -29.0 | -29.7, -29.0, -29.0, -29.7 | 0.7 | -4.9 |
+| hit_heavy / chorus | 2 | -28.0 | -28.7, -28.0, -28.0, -28.7 | 0.7 | -3.9 |
+| hit_heavy / chorus | 3 | -27.0 | -27.6, -27.0, -27.0, -27.8 | 0.8 | -2.8 |
+| hit_heavy / chorus | 4 | -25.0 | -25.6, -25.0, -25.0, -25.7 | 0.7 | -1.0 |
+| hit_heavy / chorus | 5 | -23.0 | -24.2, -23.0, -23.0, -23.0 | 1.7 | -1.1 |
+| hit_heavy / ithar | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.5 | -8.5 |
+| hit_heavy / ithar | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.5 | -7.5 |
+| hit_heavy / ithar | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -6.4 |
+| hit_heavy / ithar | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.4 | -5.5 |
+| hit_heavy / ithar | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.4 | -3.6 |
+| hit_heavy / ithar | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.8 | -2.4 |
+| hit_ion | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.9 | -12.3 |
+| hit_ion | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -11.3 |
+| hit_ion | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -10.0 |
+| hit_ion | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 1.0 | -8.8 |
+| hit_ion | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 1.1 | -6.8 |
+| hit_ion | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 1.3 | -3.8 |
+| hit_las | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 2.1 | -10.1 |
+| hit_las | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.1 | -9.1 |
+| hit_las | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 2.0 | -8.2 |
+| hit_las | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 1.9 | -7.3 |
+| hit_las | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 1.7 | -5.9 |
+| hit_las | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -5.6 |
+| hit_obsidian | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.4 | -6.5 |
+| hit_obsidian | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -5.5 |
+| hit_obsidian | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.4 | -4.5 |
+| hit_obsidian | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.5 | -3.8 |
+| hit_obsidian | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.6 | -1.2 |
+| hit_obsidian | 5 | -23.0 | -23.0, -23.5, -23.0, -23.4 | 0.9 | -1.0 |
+| hit_plasma | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.6 | -9.8 |
+| hit_plasma | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 1.6 | -8.8 |
+| hit_plasma | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 1.6 | -7.9 |
+| hit_plasma | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 1.7 | -7.0 |
+| hit_plasma | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.9 | -5.6 |
+| hit_plasma | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 1.1 | -3.2 |
+| hit_rail | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.8 | -14.4 |
+| hit_rail | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -13.4 |
+| hit_rail | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -12.1 |
+| hit_rail | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.6 | -10.0 |
+| hit_rail | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.7 | -7.2 |
+| hit_rail | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 1.1 | -4.3 |
+| hit_thorn_crumble | 0 | -36.0 | -36.0, -36.0, -36.0, -36.0 | 0.4 | -11.2 |
+| hit_thorn_crumble | 1 | -35.0 | -35.0, -35.0, -35.0, -35.0 | 0.4 | -10.2 |
+| hit_thorn_crumble | 2 | -34.0 | -34.0, -34.0, -34.0, -34.0 | 0.4 | -9.2 |
+| hit_thorn_crumble | 3 | -33.0 | -33.0, -33.0, -33.0, -33.0 | 0.4 | -8.2 |
+| hit_thorn_crumble | 4 | -31.0 | -31.0, -31.0, -31.0, -31.0 | 0.4 | -6.2 |
+| hit_thorn_crumble | 5 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -4.2 |
+| hit_wet | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.3 | -5.9 |
+| hit_wet | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 1.3 | -4.9 |
+| hit_wet | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 1.3 | -3.9 |
+| hit_wet | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 1.2 | -3.1 |
+| hit_wet | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.9 | -2.1 |
+| hit_wet | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.5 | -2.2 |
+| lance | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.8 | 0.8 | -7.0 |
+| lance | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0, -27.8 | 0.8 | -5.9 |
+| lance | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0, -23.0 | 1.0 | -2.7 |
+| lance / voidsworn.lance | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.5 | -12.7 |
+| lance_choir | 2 | -28.0 | -28.0, -27.9, -28.0, -28.0, -28.0 | 2.5 | -3.1 |
+| lance_choir | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0, -27.0 | 0.4 | -2.3 |
+| lance_choir | 5 | -23.0 | -24.5, -24.7, -23.9, -24.4, -24.7 | 2.5 | -1.1 |
+| lance_choir / ithar.pulsar | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.7 | -13.3 |
+| lance_dark | 2 | -28.0 | -28.0, -28.0, -28.6, -28.3, -28.3 | 0.6 | -6.2 |
+| lance_dark | 3 | -27.0 | -27.0, -27.0, -27.5, -27.3, -27.0 | 0.5 | -5.3 |
+| lance_dark | 5 | -23.0 | -23.3, -23.3, -23.5, -23.0, -23.0 | 0.7 | -2.4 |
+| lance_dark / deathless.nlance | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.3 | -14.9 |
+| lance_dark / deathless.doom | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -8.8 |
+| lance_ion | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.8 | -11.0 |
+| lance_ion | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.8 | -9.9 |
+| lance_ion | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.6 | -5.5 |
+| lance_ion / hegemony.ion | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.3 | -10.8 |
+| patter_hull | 0 | -36.0 | -36.0, -36.0, -36.0, -36.0 | 0.3 | -22.5 |
+| patter_hull | 1 | -35.0 | -35.0, -35.0, -35.0, -35.0 | 0.3 | -21.5 |
+| patter_hull | 2 | -34.0 | -34.0, -34.0, -34.0, -34.0 | 0.3 | -20.5 |
+| patter_hull | 3 | -33.0 | -33.0, -33.0, -33.0, -33.0 | 0.3 | -19.5 |
+| patter_hull | 4 | -31.0 | -31.0, -31.0, -31.0, -31.0 | 0.3 | -17.5 |
+| patter_hull | 5 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.3 | -15.5 |
+| patter_shield | 0 | -36.0 | -37.1, -37.1, -36.0, -37.1 | 1.4 | -16.6 |
+| patter_shield | 1 | -35.0 | -36.1, -36.1, -35.0, -36.1 | 1.4 | -15.6 |
+| patter_shield | 2 | -34.0 | -35.1, -35.1, -34.0, -35.1 | 1.4 | -14.6 |
+| patter_shield | 3 | -33.0 | -34.1, -34.1, -33.0, -34.1 | 1.4 | -13.6 |
+| patter_shield | 4 | -31.0 | -32.1, -32.1, -31.0, -32.1 | 1.4 | -11.6 |
+| patter_shield | 5 | -29.0 | -30.1, -30.1, -29.0, -30.1 | 1.4 | -9.6 |
+| salvo_tail | 0 | -36.0 | -36.0, -36.0, -36.0, -36.0 | 0.9 | -16.0 |
+| salvo_tail | 1 | -35.0 | -35.0, -35.0, -35.0, -35.0 | 0.9 | -15.0 |
+| salvo_tail | 2 | -34.0 | -34.0, -34.0, -34.0, -34.0 | 0.9 | -14.0 |
+| salvo_tail | 3 | -33.0 | -33.0, -33.0, -33.0, -33.0 | 0.9 | -13.0 |
+| salvo_tail | 4 | -31.0 | -31.0, -31.0, -31.0, -31.0 | 0.9 | -11.0 |
+| salvo_tail | 5 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -9.0 |
+| shield | 0 | -33.0 | -33.0, -33.0, -33.0, -33.0 | 1.1 | -16.6 |
+| shield | 1 | -32.0 | -32.0, -32.0, -32.0, -32.0 | 1.1 | -15.6 |
+| shield | 2 | -31.0 | -31.0, -31.0, -31.0, -31.0 | 1.1 | -14.6 |
+| shield | 3 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.0 | -13.0 |
+| shield | 4 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 1.0 | -10.7 |
+| shield | 5 | -26.0 | -26.0, -26.0, -26.0, -26.0 | 1.0 | -8.5 |
+| shield_break | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.3 | -13.3 |
+| shield_break | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.3 | -12.3 |
+| shield_break | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.3 | -11.2 |
+| shield_break | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.3 | -10.1 |
+| shield_break | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.3 | -7.8 |
+| shield_break | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -5.6 |
+| shield_break / ithar | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.6 | -15.1 |
+| shield_break / ithar | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.6 | -14.1 |
+| shield_break / ithar | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.6 | -13.1 |
+| shield_break / ithar | 3 | -27.0 | -27.0, -27.0, -27.0, -27.0 | 0.5 | -12.0 |
+| shield_break / ithar | 4 | -25.0 | -25.0, -25.0, -25.0, -25.0 | 0.5 | -9.7 |
+| shield_break / ithar | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.6 | -7.5 |
+| torp | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.2 | -4.9 |
+| torp_heavy | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.2 | -4.9 |
+| torp_heavy / voidsworn.torp | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.3 | -7.5 |
+| torp_rocket | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -1.4 |
+| torp_rocket / corsair.torp | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -1.4 |
+| torp_rocket / corsair.htorp | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -1.4 |
+| torp_sac | 5 | -23.0 | -23.0, -23.9, -25.1, -23.0 | 2.4 | -1.1 |
+| torp_star | 5 | -23.0 | -23.0, -23.0, -23.0, -23.0 | 0.4 | -7.1 |
+| torp_star / ithar.startorp | 5 | -23.0 | -23.0, -23.0, -23.0, -23.5 | 0.5 | -10.2 |

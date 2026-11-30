@@ -97,12 +97,14 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 
 ## Wave H (issue 2366, staged only)
 
-- [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 77 rows, three candidates each.
+- [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 83 rows, three candidates each.
   The new audio does not ship until Neon ear-reviews it and Ryan picks from the listening page. The only live change
   here is `shd_raise` when a ship's shield pool returns from empty, not on routine top-ups or the first load.
-- `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 231 takes and an estimate of 11,784 credits. The launcher
-  reads the hard stop from `max_credits` in the plan. The Board can run `sound_waveh.bat --live <output-folder>` with
-  Ryan's standing approval under R457. Choose a fresh folder for the first run and reuse that same folder to resume.
+- `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 249 takes and an estimate of 16,104 credits. The launcher
+  reads the hard stop from `max_credits`, still 11,784 credits for the original 77 rows. The six engine rows are staged
+  at the end for issue 2465, with a separate estimate of 4,320 credits. No generation or increase to the cap here.
+- Master the six loops at a steady level and check their wrap points. After Ryan picks at least two takes per faction,
+  wire them as per-faction `engine` variants. Movement already selects a faction variant when supplied.
 - Master before wiring. Use the Gate 3 `wire_rows` and `page` helpers on a scratch copy with the current cue and clip
   tables, passing this plan's `wires` instead of the Wave F file hardcoded by the Gate 3 command. Candidate counts are
   for preview. Use only approved takes and adjust counts on the final mastering and wiring pass. Append rows keep the

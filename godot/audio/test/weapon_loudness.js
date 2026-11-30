@@ -1,4 +1,5 @@
 // Headless dry cue audit for issue 2465. Set FFMPEG_EXE if ffmpeg is not on PATH.
+// Set GODOT_EXE to the Godot console binary if it is not in the PC bundle.
 // node godot/audio/test/weapon_loudness.js [--write-mix] [--report board/issue-2465-loudness.md]
 "use strict";
 
@@ -20,31 +21,37 @@ const sr = 48000;
 const minFrames = sr * 0.4; // one full BS.1770 integration window
 const peakCeiling = -1;
 const ffmpeg = process.env.FFMPEG_EXE || "ffmpeg";
+const bundle = path.join(os.homedir(), "Downloads", "voidsworn_test", "godot", "Godot_v4.7.2-stable_win64_console.exe");
+const godot = process.env.GODOT_EXE || (fs.existsSync(bundle) ? bundle : "godot");
 const write = process.argv.includes("--write-mix");
 const reportAt = process.argv.indexOf("--report");
 const decodeCache = new Map();
 const meterCache = new Map();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "weapon-loudness-"));
-const [rawIn, rawOut, meterLog] = ["input.f32", "output.f32", "meter.txt"].map(f => path.join(scratch, f));
+const [rawIn, rawOut, meterLog, planOut, godotLog] = ["input.f32", "output.f32", "meter.txt", "plan.json", "godot.txt"].map(f => path.join(scratch, f));
 process.on("exit", () => {
-  for (const file of [rawIn, rawOut, meterLog]) if (fs.existsSync(file)) fs.unlinkSync(file);
+  for (const file of [rawIn, rawOut, meterLog, planOut, godotLog]) if (fs.existsSync(file)) fs.unlinkSync(file);
   fs.rmdirSync(scratch);
 });
 
-// Keep anti-craft fire, secondary hit debris and shield blocks below the core cues.
-// The heavier fire and hit groups sit one step above their ordinary counterparts.
-function group(name) {
-  if (/^gun_(flak|sq)$/.test(name)) return ["Light fire", -29];
-  if (/^gun_(shell|rail)$/.test(name)) return ["Heavy gun fire", -27];
-  if (/^gun_/.test(name)) return ["Gun fire", -28];
-  if (/^lance/.test(name) && name !== "lance_charge") return ["Lance fire", -26.5];
-  if (/^torp/.test(name) && name !== "torp_charge") return ["Torpedo fire", -26];
-  if (name === "hit_heavy" || name === "shield_break") return ["Heavy hits and breaks", -25];
-  if (name === "shield") return ["Shield blocks", -31];
-  if (name === "salvo_tail" || /^patter_/.test(name) || name === "hit_thorn_crumble") return ["Follow-through", -34];
-  if (/^hit($|_)/.test(name)) return ["Hull hits", -28];
-  return null;
+function readPlan() {
+  const fd = fs.openSync(meterLog, "w");
+  let run;
+  try {
+    run = spawnSync(godot, ["--headless", "--path", path.dirname(audio), "--log-file", godotLog,
+      "--script", "res://fx/test/weapon_weight_check.gd", "--", "--mix-plan", planOut],
+    { stdio: ["ignore", fd, fd], windowsHide: true, timeout: 20000 });
+  } finally { fs.closeSync(fd); }
+  const log = fs.readFileSync(meterLog, "utf8");
+  // This local-only check has no TLS dependency. The Windows sandbox can block the OS store.
+  const errors = log.replace(/^ERROR: Failed to read the root certificate store\./m, "");
+  if (run.error || run.status !== 0 || /ERROR:/.test(errors) || !log.includes("WEAPON WEIGHT CHECK PASS")) {
+    throw new Error(run.error || log);
+  }
+  return JSON.parse(fs.readFileSync(planOut, "utf8"));
 }
+
+const mixPlan = readPlan();
 
 function ff(args, input) {
   // The Windows PC runner lets child processes inherit file handles, not anonymous pipes.
@@ -93,35 +100,46 @@ function route(cue, variant) {
 function writeMix() {
   // Keep unrelated cue text intact and keep each take row on one line.
   const text = cueText.replace(/^ "([^"]+)": \{[\s\S]*?^ \}(?=,?$)/gm, (block, name) => {
-    if (!group(name)) return block;
+    if (!mixPlan.routes[name]) return block;
     const clean = block.replace(/,\n  "take_gain_db": \{[\s\S]*?\n  \}(?=\n \}$)/, "");
-    const rows = Object.entries(cues[name].take_gain_db).map(([id, gains]) =>
-      `   ${JSON.stringify(id)}: [${gains.join(", ")}]`);
+    const rows = Object.entries(cues[name].take_gain_db).map(([id, bands]) => {
+      const bandRows = Object.entries(bands).map(([band, gains]) => `    "${band}": [${gains.join(", ")}]`);
+      return `   ${JSON.stringify(id)}: {\n${bandRows.join(",\n")}\n   }`;
+    });
     return clean.replace(/\n \}$/, `,\n  "take_gain_db": {\n${rows.join(",\n")}\n  }\n }`);
   });
   if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(cues)) throw new Error("Cue trim write did not round trip");
   fs.writeFileSync(cuePath, text);
 }
 
-function render(layers, gain, duration, take, reprises, pitch, trim = 0) {
+function render(layers, gain, duration, take, reprises, pitch, trim = 0, shape = null) {
+  if (shape?.body > 0) {
+    const g = Math.max(...layers.map(l => l.g)) * shape.body;
+    layers = [...layers, { files: clipIndex[mixPlan.body_set].map(f => `clips/${f}`), g,
+      r: mixPlan.body_rate, d: mixPlan.body_delay, pj: 0, span: shape.duration }];
+  }
   const plan = layers.map(l => {
     const file = l.files[take % l.files.length];
     const rate = Math.max(0.25, l.r * (reprises ? reprise[Math.floor(take / l.files.length) % reprise.length] : 1) * (1 + pitch * l.pj));
-    return { file, rate, at: Math.round(l.d * sr), g: l.g * gain * 10 ** (trim / 20) };
+    return { file, rate, at: Math.round(l.d * sr), g: l.g * gain * 10 ** (trim / 20), span: l.span ?? 0 };
   });
   const key = JSON.stringify([duration, plan]);
   if (meterCache.has(key)) return meterCache.get(key);
   for (const l of plan) l.pcm = decode(l.file);
   const frames = Math.max(minFrames, duration ? Math.ceil(sr * duration) :
-    Math.max(...plan.map(l => l.at + Math.ceil(l.pcm.length / l.rate))));
+    Math.max(...plan.map(l => l.at + Math.ceil(l.span ? l.span * sr : l.pcm.length / l.rate))));
   const mix = new Float32Array(frames);
   const end = duration ? Math.round(duration * sr) : frames;
   const fade = 0.06 * sr; // sfx.gd interpolates the ending envelope in dB
   for (const l of plan) {
-    for (let i = l.at, x = 0; i < end && x < l.pcm.length; i++, x += l.rate) {
+    const stop = l.span ? Math.min(end, l.at + Math.round(l.span * sr)) : end;
+    const layerFade = l.span ? mixPlan.body_fade * sr : fade;
+    const fading = duration || l.span;
+    const fadeDb = l.span ? -60 : -80;
+    for (let i = l.at, x = 0; i < stop && x < l.pcm.length; i++, x += l.rate) {
       const k = Math.floor(x);
       const a = l.pcm[k], b = l.pcm[k + 1] ?? 0;
-      const envelope = duration && i > end - fade ? 10 ** (-4 * (1 - (end - i) / fade)) : 1;
+      const envelope = fading && i > stop - layerFade ? 10 ** (fadeDb / 20 * (1 - (stop - i) / layerFade)) : 1;
       mix[i] += (a + (b - a) * (x - k)) * l.g * envelope;
     }
   }
@@ -135,91 +153,125 @@ function render(layers, gain, duration, take, reprises, pitch, trim = 0) {
   return levels;
 }
 
-const lines = [
-  "# Issue 2465 weapon loudness",
-  "",
-  "Dry mono cue renders at Volume 0.8 and Effects 1.0, before spatial falloff, reverb, master dynamics and other sources. " +
-    "The renderer uses each cue's layer delays, relative gains and playback rates, with silence padding to 400 ms only when needed. " +
-    "FFmpeg EBU R128 reports integrated loudness in LUFS and oversampled true peak in dBTP. Positional gain, salvo thinning " +
-    "and deliberately soft follow-up hits still apply in battle.",
-  "",
-  "Before and after are paired by take number at nominal pitch. Each after take and both ends of its existing pitch jitter " +
-    "must land within 3 LU of target and at or below -1 dBTP. All numbered source takes referenced by a route are retained. " +
-    "If that route had fewer than four choices, the short sets repeat with small fixed pitch offsets so there are four distinct mixes. " +
-    "Charges, miss pass-bys, craft deployment, death and ambience are outside the fire/contact pass.",
-  "",
-  "| Cue | Group | Target LUFS | Before per take | After per take | Worst error LU | Highest dBTP |",
-  "| --- | --- | ---: | --- | --- | ---: | ---: |",
-];
-let failures = 0, total = 0, routes = 0, worst = 0, topPeak = -Infinity, beforeMisses = 0;
+const rows = [];
+const comparison = {};
+let failures = 0, total = 0, authoredTakes = 0, routes = 0, profiles = 0, worst = 0, topPeak = -Infinity;
 const fmt = x => x.toFixed(1);
+const rounded = db => Math.round(db * 100) / 100;
 
-for (const [name, cue] of Object.entries(cues)) {
-  const targetGroup = group(name);
-  if (!targetGroup) continue;
-  const [label, target] = targetGroup;
+for (const [name, plan] of Object.entries(mixPlan.routes)) {
+  const cue = cues[name];
   const newGains = {};
   for (const [id, variant] of [["", null], ...Object.entries(cue.variants ?? {})]) {
     const layers = route(cue, variant);
     const count = Math.max(4, ...layers.map(l => l.files.length));
     const gain = cue.g * busGain[cue.bus] * sfxGain;
     const duration = variant?.duration ?? cue.duration ?? 0;
-    const gains = [], before = [], after = [];
-    let routeError = 0, routePeak = -Infinity;
-    const current = cue.take_gain_db?.[id];
-    if (!write && current?.length !== count) throw new Error(`${name}:${id} needs ${count} take trims`);
-    for (let take = 0; take < count; take++) {
-      const baseline = render(layers, gain, duration, take, false, 0).loudness;
-      const nominal = render(layers, gain, duration, take, true, 0);
-      const edge = [-1, 1].map(p => render(layers, gain, duration, take, true, p));
-      const maxPeak = Math.max(nominal.peak, ...edge.map(x => x.peak));
-      const rounded = db => Math.round(db * 100) / 100;
-      let trim = write ? rounded(Math.min(target - nominal.loudness, peakCeiling - 0.1 - maxPeak)) : current[take];
-      const measureTake = () => [-1, 0, 1].map(p => render(layers, gain, duration, take, true, p, trim));
-      let measured = measureTake();
-      // The absolute EBU gate can let in new blocks after a big boost. Use the measured
-      // result to center an outlying take, as long as its peaks still have headroom.
-      if (write && measured.some(x => Math.abs(x.loudness - target) > 3)) {
-        const lv = measured.map(x => x.loudness);
-        const shift = Math.min(target - (Math.min(...lv) + Math.max(...lv)) / 2,
-          peakCeiling - 0.1 - Math.max(...measured.map(x => x.peak)));
-        trim = rounded(trim + shift);
-        measured = measureTake();
-      }
-      const error = Math.max(...measured.map(x => Math.abs(x.loudness - target)));
-      const peak = Math.max(...measured.map(x => x.peak));
-      if (error > 3.00001 || peak > peakCeiling) failures++;
-      routeError = Math.max(error, routeError);
-      routePeak = Math.max(peak, routePeak);
-      beforeMisses += Number(Math.abs(baseline - target) > 3);
-      total++;
-      gains.push(trim);
-      before.push(fmt(baseline));
-      after.push(fmt(measured[1].loudness));
+    const policy = plan.variants[id];
+    const baked = cue.take_gain_db?.[id];
+    const bands = Object.keys(policy.profiles);
+    if (!write && JSON.stringify(Object.keys(baked ?? {})) !== JSON.stringify(bands)) {
+      throw new Error(name + ":" + id + " has stale weight bands. Run --write-mix.");
     }
-    newGains[id] = gains;
+    const results = {};
+    newGains[id] = {};
+    for (const [band, shape] of Object.entries(policy.profiles)) {
+      const gains = [], after = [];
+      const { target } = shape;
+      let error = 0, highPeak = -Infinity;
+      const current = baked?.[band];
+      if (!write && current?.length !== count) throw new Error([name, id, band].join(":") + " needs " + count + " take trims");
+      for (let take = 0; take < count; take++) {
+        let trim = current?.[take];
+        if (write) {
+          const nominal = render(layers, gain, duration, take, true, 0, 0, shape);
+          trim = rounded(Math.min(target - nominal.loudness, peakCeiling - 0.2 - nominal.peak));
+        }
+        const measureTake = () => [-1, 0, 1].map(p => render(layers, gain, duration, take, true, p, trim, shape));
+        let measured = measureTake();
+        if (write && measured.some(x => Math.abs(x.loudness - target) > 3 || x.peak > peakCeiling)) {
+          const lv = measured.map(x => x.loudness);
+          const shift = Math.min(target - (Math.min(...lv) + Math.max(...lv)) / 2,
+            peakCeiling - 0.1 - Math.max(...measured.map(x => x.peak)));
+          trim = rounded(trim + shift);
+          measured = measureTake();
+        }
+        const err = Math.max(...measured.map(x => Math.abs(x.loudness - target)));
+        const peak = Math.max(...measured.map(x => x.peak));
+        if (err > 3.00001 || peak > peakCeiling) {
+          console.error("FAIL %s/%s band %s take %d: %s LU off, %s dBTP", name, id || "base", band, take + 1, fmt(err), fmt(peak));
+          failures++;
+        }
+        error = Math.max(error, err);
+        highPeak = Math.max(highPeak, peak);
+        total++;
+        gains.push(trim);
+        after.push(measured[1].loudness);
+      }
+      newGains[id][band] = gains;
+      profiles++;
+      worst = Math.max(worst, error);
+      topPeak = Math.max(topPeak, highPeak);
+      results[band] = { shape, after };
+      rows.push("| " + [name + (id ? " / " + id : ""), band, fmt(target), after.map(fmt).join(", "), fmt(error), fmt(highPeak)].join(" | ") + " |");
+    }
     routes++;
-    worst = Math.max(worst, routeError);
-    topPeak = Math.max(topPeak, routePeak);
-    lines.push(`| ${name}${id ? ` / ${id}` : ""} | ${label} | ${fmt(target)} | ${before.join(", ")} | ${after.join(", ")} | ${fmt(routeError)} | ${fmt(routePeak)} |`);
+    authoredTakes += count;
+    (comparison[id] ??= {})[name] = results[policy.reference];
   }
   if (write) cue.take_gain_db = newGains;
+  if (write) console.log("Measured " + name);
 }
 
-const summary = `Weapon loudness ${failures ? "FAIL" : "PASS"}. ${total} takes across ${routes} cue routes. ` +
-  `${beforeMisses} takes outside 3 LU before, ${failures} failed after. Worst after ${fmt(worst)} LU, highest peak ${fmt(topPeak)} dBTP.`;
-lines.splice(2, 0, summary, "");
-lines.push("", "## Movement audio", "",
-  "The old move hook skipped very small hulls and used only a quiet puff on slides and turns. " +
-  "A full drive voice was around -46 LUFS before position loss at the reported volume. " +
-  "The new loop uses the same checked-in low hum with steady faction pitch, lower thrust for jets-only moves, " +
-  "and a short jet puff on those moves. It follows the ship and fades out when movement ends. " +
-  "Godot's audio check exercises starts, tracking and stops through the battle move hook for 36 faction/class pairs.",
-  "", "## Reproduce", "",
-  "`node godot/audio/test/weapon_loudness.js --report board/issue-2465-loudness.md` " +
-    "with FFmpeg on PATH or set in FFMPEG_EXE. Omit `--report` to print the table without writing any files.");
+const arc = comparison["deathless.doom"].lance_dark;
+const lance = comparison["voidsworn.lance"].lance;
+const flak = comparison["voidsworn.flak"].gun_flak;
+const separation = Math.min(...arc.after) - Math.max(...lance.after);
+if (separation < 3) {
+  failures++;
+  console.error("FAIL Corona arc needs at least 3 LU over Lance array, measured " + fmt(separation) + " LU");
+}
+const summary = "Weapon loudness " + (failures ? "FAIL" : "PASS") + ". " + authoredTakes + " takes across " + routes +
+  " cue routes, " + total + " take/profile pairs across " + profiles + " profiles. " + failures +
+  " failures, worst error " + fmt(worst) + " LU, highest peak " + fmt(topPeak) + " dBTP.";
+const range = xs => fmt(Math.min(...xs)) + " to " + fmt(Math.max(...xs));
+const lines = [
+  "# Issue 2465 weapon loudness",
+  "",
+  "Corona arc reads as the heavier shot on the meter. Every nominal arc take is at least **" + fmt(separation) +
+    " LU** above every nominal Lance array take. Run 1 gave both the same -26.5 LUFS target. The arc now adds a stronger and longer low body from a recorded keeper.",
+  "",
+  "| Shot | Target LUFS | Measured LUFS | Low layer relative to strongest source layer | Low layer window |",
+  "| --- | ---: | --- | ---: | ---: |",
+  ...[["Corona arc", arc], ["Lance array", lance], ["Flak battery", flak]].map(([name, r]) =>
+    "| " + [name, fmt(r.shape.target), range(r.after), Math.round(r.shape.body * 100) + "%", (r.shape.body ? r.shape.duration : 0) + " s"].join(" | ") + " |"),
+  "",
+  summary,
+  "",
+  "The shared weight reads kind, damage, shots and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. " +
+    "Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. " +
+    "Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. " +
+    "Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.",
+  "",
+  "Dry mono renders use the runtime cue profiles, per-take trims, layer delays, pitch rates and low body, at Volume 0.8 and Effects 1.0. " +
+    "The meter pads clips shorter than 400 ms to one integration window. FFmpeg EBU R128 checks nominal pitch and both jitter extremes against " +
+    "3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. " +
+    "Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.",
+  "",
+  "Movement loops use a separate 24-voice allowance. The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. " +
+    "Hull size, maneuver thrust, faction pitch and camera distance still shape the movement bed. Faction-specific new recordings are staged for Wave H only.",
+  "",
+  "## Reproduce",
+  "",
+  "`node godot/audio/test/weapon_loudness.js --report board/issue-2465-loudness.md`. FFmpeg must be on PATH or in `FFMPEG_EXE`. " +
+    "Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.",
+  "",
+  "| Cue | Weight band | Target LUFS | Nominal LUFS per take | Worst error LU | Highest dBTP |",
+  "| --- | ---: | ---: | --- | ---: | ---: |",
+  ...rows,
+];
 console.log(summary);
-for (const line of lines.slice(8)) console.log(line);
+for (const row of rows) console.log(row);
 if (write && !failures) writeMix();
 if (reportAt >= 0) {
   const report = process.argv[reportAt + 1];
