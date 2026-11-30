@@ -224,20 +224,20 @@ def legacy_panel_colour(c, colour):
     return colour
 
 
-@bpy.app.handlers.persistent      # kept across the file loads of the build (a plain handler is dropped on load)
 def authored_extras(*_):
     """issue 2408: write AUTHORED_EXTRAS onto every material the shared bake marked authored_look (the hull and parts atlases),
     so the glTF extras carry them to look.gd. The shared stack marks the materials but writes no game values of its own (and
-    tools/blender/kits/shared/ is out of this job's scope, so the stack does it): it runs as a save handler, just before
-    bake_sheet.py saves CELL.blend, which is what stage 7 exports. A material that already carries a value keeps it."""
+    tools/blender/kits/shared/ is out of this job's scope, so the stack does it). The shared bake marks the hull and parts
+    materials and then bakes the engine glow, which calls engine_glow_nodes below; that calls this, so the marks are on the
+    materials before bake_sheet.py saves CELL.blend, which stage 7 exports. (A save handler was tried first: a Python handler
+    left in bpy.app.handlers kept the bpy process from exiting after the bake, so it is not used.) The clean home is one line
+    in shared/paint_stack.py where it sets authored_look (copy S.AUTHORED_EXTRAS); the PR proposes it. A material that already
+    carries a value keeps it."""
     for m in bpy.data.materials:
         if m.get('authored_look') == 1:
             for k, v in AUTHORED_EXTRAS.items():
                 if k not in m.keys(): m[k] = v
 
-
-if AUTHORED_LOOK and authored_extras not in bpy.app.handlers.save_pre:
-    bpy.app.handlers.save_pre.append(authored_extras)
 
 
 def _zone_of(nt):
@@ -495,6 +495,7 @@ def glow_vertex(o):
 
 def engine_glow_nodes(nt, r, e, d, a, tc, H):
     """One exportable map: original engine/strip light, graded ion lens and dimmer blue field contacts (R304)."""
+    if AUTHORED_LOOK: authored_extras()      # issue 2408: the authored materials exist by now (see authored_extras)
     from paint_stack import _throat_glow
     node, math_, ramp, mixc, mulc = (H[k] for k in ('node', 'math_', 'ramp', 'mixc', 'mulc'))
     original = _throat_glow(nt, ENGINE_GLOW, r, e, d, a, tc, H['noise'])
@@ -545,7 +546,7 @@ def emissive_audit(job_dir, cell):
 # ------------------------------------------------------------------------------------------------------------ insides
 # An inside seen from outside reads as the dark inner liner (R99 Q1): hegemony.md's liner, dark with a faint cold tint, a faint
 # tint per room so a broken ship's spaces are not all one; the core and the blue emergency strips keep their light, in blue.
-INSIDE_BASE = lin(CONCEPT['liner'][1])
+INSIDE_BASE = _legacy_lin(CONCEPT['liner'][1])   # issue 2408: the untrimmed inside fallback is not authored; the game still lifts it
 INSIDE_TINT = .18
 # Interior Kit V2 (issue 1743, R416 Layer 3) under R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 3):
 # cool brushed clinical steel-slate, cleaner, cooler and a little lighter than Sunward and the Hullbreakers, never chalk-white

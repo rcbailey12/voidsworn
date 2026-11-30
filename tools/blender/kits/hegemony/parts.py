@@ -791,11 +791,13 @@ def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006, panes=None):
     p.add('glass', 'body', 'hwin', block(pane, depth * 0.3, w / 2, h / 2, 0))
     n = panes if panes is not None else max(1, int(round(w / (h * 1.4))))
     if n > 1:
-        mw = max(fr * 0.45, w * 0.035)        # a mullion, under half the frame: the frame stays the strongest line
+        # r2 (cloud paint proof, camera 26): mullions as deep as the frame and a visor standing 0.3 depth proud hid the lit
+        # panes from the high battle camera; now thin mullions set back to half the frame's depth and a visor only a lip
+        mw = max(fr * 0.3, w * 0.02)          # a mullion, under a third of the frame: the frame stays the strongest line
         for k in range(1, n):
             y = -w / 2 + w * k / n
-            p.add('mullion', 'mount', 'htrim', block(pane, depth * 0.8, mw / 2, h / 2, 0, yo=y))
-        p.add('visor', 'mount', 'hmetal', block(depth * 0.55, depth * 1.3, w / 2 + fr, fr * 0.32, 0, zo=h / 2 + fr * 0.8))
+            p.add('mullion', 'mount', 'htrim', block(pane, depth * 0.5, mw / 2, h / 2, 0, yo=y))
+        p.add('visor', 'mount', 'hmetal', block(depth * 0.85, depth * 1.08, w / 2 + fr, fr * 0.25, 0, zo=h / 2 + fr * 0.75))
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
     return p
