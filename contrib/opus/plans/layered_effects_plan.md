@@ -25,9 +25,9 @@ and the flame cap. No random straight-line sparks (Ryan, Nov 29).
 | Step | What | Who | Done when |
 |---|---|---|---|
 | 0 | Layers on main, off by default (2428, 2434) | 2419 thread | merged |
-| 1 | PC frame-time check with every layer on, crowded battle | Board, PC GPU solo | p99 frame time no worse than off by more than 1 ms; no new spike over 33 ms |
-| 2 | Real-hull look check of the PC after clips (relay pc-out-opus2419after) | 2419 thread | no layer breaks on real wreck kits |
-| 3 | Switch-on PR: the layers become the default | 2419 thread | all checks green with the default on; look bench at 170 and 26 matches the after clips |
+| 1 | One paired PC run at the same candidate commit (main after 2434 or later), switch off vs all, the switch the only difference: frame time in a crowded battle (GPU solo) plus real-hull look clips | Board, PC GPU solo | p99 frame time no worse than off by more than 1 ms; no new spike over 33 ms; clips saved to the relay |
+| 2 | Real-hull look check of the step 1 clips. The earlier pc-out-opus2419after clips are pinned to 59aff39e (round 1, before the round 3 core, sparks and shafts) and only diagnose round 1 | 2419 thread | no layer breaks on real wreck kits |
+| 3 | Switch-on PR: the layers become the default | 2419 thread | all checks green with the default on; look bench at 170 and 26 matches the step 1 clips |
 | 4 | Deaths for Eclipse, Chorus, Directorate and Hullbreakers, one faction per run | one lead plus layer agents per faction | before and after clips per faction; Ryan picks per faction |
 | 5 | Weapon effects: muzzle, body, trail, impact, shield response for las, macro, missile, torpedo, lance and gauss | issue 2436 | before and after clips per weapon; Ryan picks |
 | 6 | Small-craft and station effects | later job | same |
