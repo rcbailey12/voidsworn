@@ -25,7 +25,7 @@ rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node
 set "TOOLS=godot blender pil"
 rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: opus/issue-2436 with the three reworked layers. The job fails
 rem closed while it is all zeros.
-set "PIN_NEW=0000000000000000000000000000000000000000"
+set "PIN_NEW=d0927129a23839d1396fef6ff6cf85b4f8759f23"
 set "PIN_OLD="
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
