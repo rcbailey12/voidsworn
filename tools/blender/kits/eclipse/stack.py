@@ -20,6 +20,8 @@
 # grey in the game (the first lift pass "turned the Eclipse lavender", look.gd's note). So every colour below is the tone the
 # ship must SHOW under the game's light at the lift, and lin() divides it by the light gain and by the lift, read from look.gd
 # (its one home), never copied here. Unpainted, E11 and E12 rendered glowing white in the game (bake none plus the lift).
+# Issue 2408 (ship exteriors Wave 1): the stack is now an authored look, so the game no longer applies the lift to its hulls and
+# lin() divides by the light gain only; the lift is read for the legacy A4 recoat alone (GAME_LIFT below).
 #
 # Where each colour zone sits on a ship is the build sheet's decision (its materials shade, shade2, violet, mauve, lilac, gunv,
 # steel, iron, dark; glow zones corona, ecore, lens: tools/blender/build_sheets/kit.py MATS); this file says what each is made of.
@@ -37,7 +39,21 @@ FACTION = 'deathless'
 
 
 battle_lift = partial(battle_lift, FACTION)
-LIFT = battle_lift()
+# Ship exteriors Wave 1 (issue 2408, plan contrib/opus/plans/ship_exteriors_plan.md Wave 1 step 3; R411 item 3, RULEBOOK 5.18):
+# the Eclipse stack is an authored look. Its baked materials carry authored_look = 1, so godot/render/look.gd keeps their values
+# and no longer multiplies them by the READ deathless row (lift 2.2, metal 0.7). The calibration moves into the bake: every
+# colour below is still the tone the plate must SHOW, but lin() no longer divides it by the 2.2 lift, so the albedo itself is
+# 2.2 times the old baked one and the hull shows exactly what PR 2316's brightness fix showed (Muse: recalibrate before the
+# lift retires, so that fix is not undone). The READ row stays in look.gd for every installed Eclipse hull not yet rebaked.
+# GAME_LIFT is that row's lift: the legacy A4 recoat (bake_existing_atlas) writes images into hulls that are NOT authored, so
+# the game still lifts them, and its colours keep dividing by it (legacy_panel_colour below swaps them in).
+AUTHORED_LOOK = True
+GAME_LIFT = battle_lift()
+LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
+# The game material values the READ row used to set, written into the authored materials' glTF extras (look.gd reads rim,
+# rim_tint and ao_light from them on an authored surface). The dark Eclipse keeps its outline on the darkest sky through this
+# rim (R227); without it the authored default (0.08, 0.15) would drop the outline. See authored_extras() below.
+AUTHORED_EXTRAS = dict(rim=.40, rim_tint=.50, ao_light=.40)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from the accepted concepts contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg (box x 40 to 1900,
@@ -72,6 +88,7 @@ CONCEPT = dict(
 SAT = 2.6
 
 
+_legacy_lin = partial(lin, lift=GAME_LIFT, saturation=SAT)
 lin = partial(lin, lift=LIFT, saturation=SAT)
 
 
@@ -85,7 +102,7 @@ LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0014, edge_gain=24.0,
     # The authored bands carry colour. Fine grain mainly changes the sheen of the coat.
     side_dark=.18, grain_scale=260.0, mottle_scale=40.0, grain=.015, mottle_range=.05,
-    rough=.36, metal=.40, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70, red_tone=0.0,
+    rough=.36, metal=.22, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70, red_tone=0.0,
     rough_floor=.30, bare_roughness=.22, rough_grain=.10, coat_roughness=.15,
     cavity_roughness=.20, scuff_roughness=.24, recess_streaks=1.25,
     # R243: mechanically aligned panels with recessed seams and shallow relief, all in one ship coordinate frame.
@@ -106,18 +123,23 @@ LAYERS = dict(
     mirror=True,
 )
 # pass 2: the shade plates, the body behind them and the machinery differ in finish, not only colour: the shades a matte heat
-# shield, the body a satin metal, the machines (guns, engines, saddles, rails) a brighter worked metal
+# shield, the body a satin metal, the machines (guns, engines, saddles, rails) a brighter worked metal.
+# Wave 1 step 1 (issue 2408, the two-sided PBR split; plan starting target "satin violet composite 0.15 to 0.35 with dark metal
+# bus channels"): every zone used to sit near the 0.4 middle (and the game cut it by READ metal 0.7). Now the coated plates are
+# genuinely not metal (a satin composite, 0.15 to 0.32) and the machinery, rails and fasteners, the dark bus channels the plates
+# are hung on, are genuinely metal (0.86 to 0.92). Bare worn edges reach about 0.9 and over through the shared wear layer
+# (metal + wear x (1 - metal)). These are final values: an authored surface skips the READ metal factor.
 ZONES = dict(
-    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.47, metal=.17),
-    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.41, metal=.24),
-    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.33, metal=.42, rivets=1),
-    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.35, metal=.40),
-    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.38, metal=.35),
-    gunv=dict(rust=0, metal=.64, rough=.28, wear=1.42, handling_wear=.45),
-    steel=dict(rust=0, metal=.75, rough=.24, wear=1.40, handling_wear=.55),
-    iron=dict(rust=0, metal=.60, rough=.32, rivets=0, scuff=.05, handling_wear=.40),
-    dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.1, rough=.92),
-    bell=dict(base='gunv', rust=0, metal=.35, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte
+    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
+    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
+    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32, rivets=1),
+    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
+    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
+    gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
+    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
+    iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
+    dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
+    bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
 )
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
              dark='grime', bell='gunv')
@@ -149,6 +171,11 @@ def legacy_panel_colour(c, colour):
     """Pull ordinary violet faces towards one base while keeping dark joints and brighter livery bands."""
     from paint_stack import node, math_, mixc, ramp
 
+    # issue 2408: an A4 recoat is not an authored surface, so the game still lifts it by GAME_LIFT; its wear and grime tones
+    # divide by that lift, as before the authored look. Only bake_existing_atlas calls this (one legacy ship per process).
+    global BARE, GRIME, RUST, RUST_DARK
+    BARE = _legacy_lin(CONCEPT['bare'][1])
+    GRIME = RUST = RUST_DARK = _legacy_lin(CONCEPT['grime'][0])
     nt = c.nt
     luma = node(nt, 'ShaderNodeRGBToBW')
     nt.links.new(colour, luma.inputs[0])
@@ -177,7 +204,41 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         v = math_(nt, 'MULTIPLY', axis, div)
         f = math_(nt, 'FRACT', v)
         lines.append((math_(nt, 'DIVIDE', math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size), div), k))
-    return col, math_(nt, 'MULTIPLY', _seams(c, SimpleNamespace(LAYERS=LAYERS), lines), amount, clamp=True)
+    seam = _seams(c, SimpleNamespace(LAYERS=LAYERS), lines)
+    # Wave 1 step 2, the Eclipse scale cue (issue 2408; plan section 8 item 1, the alien versions: "Eclipse hairline seams";
+    # cue 5, a smaller panel tier between the big plates): each monolith plate is cut by hairline joints, much finer than the
+    # panel seams and shallower (HAIRLINE), on the same mirrored ship-frame lattice, so the eye reads machined slabs metres
+    # across, not one smooth panel. No windows, lights or greebles: the Eclipse Never list (factions.md) keeps the hull dark.
+    H = HAIRLINE; hair = []
+    for k, (axis, size, n) in enumerate(zip(xyz.outputs, cell, H['divisions'])):
+        if n <= 1: continue
+        f = math_(nt, 'FRACT', math_(nt, 'MULTIPLY', axis, float(n)))
+        hair.append((math_(nt, 'DIVIDE', math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size), float(n)), k))
+    if hair:
+        fine = _seams(c, SimpleNamespace(LAYERS=dict(LAYERS, patch_seam=H['width'])), hair)
+        seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', fine, H['depth']))
+    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+
+@bpy.app.handlers.persistent      # kept across the file loads of the build (a plain handler is dropped on load)
+def authored_extras(*_):
+    """issue 2408: write AUTHORED_EXTRAS onto every material the shared bake marked authored_look (the hull and parts atlases),
+    so the glTF extras carry them to look.gd. The shared stack marks the materials but writes no game values of its own (and
+    tools/blender/kits/shared/ is out of this job's scope, so the stack does it): it runs as a save handler, just before
+    bake_sheet.py saves CELL.blend, which is what stage 7 exports. A material that already carries a value keeps it."""
+    for m in bpy.data.materials:
+        if m.get('authored_look') == 1:
+            for k, v in AUTHORED_EXTRAS.items():
+                if k not in m.keys(): m[k] = v
+
+
+if AUTHORED_LOOK and authored_extras not in bpy.app.handlers.save_pre:
+    bpy.app.handlers.save_pre.append(authored_extras)
+
+
+# the hairline joints inside each monolith plate (issue 2408): divisions per panel cell along (x, beam, z), width in ship lengths
+# (under half the panel seam), depth their share of the panel seam's darkening and relief
+HAIRLINE = dict(divisions=(3, 1, 2), width=.0008, depth=.55)
+
 
 # ------------------------------------------------------------------------------------------------------------ the light
 # Every light shares one emission map (shared/paint_stack.bake_engine_glow, the export's

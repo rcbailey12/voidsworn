@@ -31,7 +31,19 @@ FACTION = 'hegemony'
 
 
 battle_lift = partial(battle_lift, FACTION)
-LIFT = battle_lift()
+# Ship exteriors Wave 1 (issue 2408, plan contrib/opus/plans/ship_exteriors_plan.md Wave 1 step 3; R411 item 3, RULEBOOK 5.18):
+# the Directorate stack is an authored look. Its baked materials carry authored_look = 1, so godot/render/look.gd keeps their
+# values and no longer multiplies the albedo by the READ hegemony lift (0.4). Every colour below is still the tone the plate
+# must SHOW; lin() and the cap simply stop dividing by the lift, so the baked albedo is 0.4 times the old one and the hull shows
+# what it showed before. The READ row stays in look.gd for every installed Directorate hull not yet rebaked. GAME_LIFT is that
+# row's lift: the legacy A4 recoat (bake_existing_atlas) writes images into hulls that are NOT authored, so the game still lifts
+# them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
+AUTHORED_LOOK = True
+GAME_LIFT = battle_lift()
+LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
+# The game values the READ row used to set, written into the authored materials' glTF extras (look.gd reads rim, rim_tint and
+# ao_light from them on an authored surface), so the rim stays what it was. See authored_extras() below.
+AUTHORED_EXTRAS = dict(rim=.08, rim_tint=.20, ao_light=.55)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # hegemony.md section 2: sampled from H10 (contrib/muse/design/concept_round7_2026_11/hegemony_H10_sheet.jpg) by the chair,
@@ -64,6 +76,7 @@ IMPLANT = ((87, 182, 229), (189, 241, 253))
 SAT = 1.3
 
 
+_legacy_lin = partial(lin, lift=GAME_LIFT, saturation=SAT)
 lin = partial(lin, lift=LIFT, saturation=SAT)
 
 
@@ -93,6 +106,7 @@ def pair(k):
 
 # the value cap as an albedo (no hue boost: the cap is the tone itself): every slice, the wear and the scuffs are held under it
 CAP_LIN = tuple(c / (LIGHT_GAIN * LIFT) for c in lin_raw(CAP))
+_LEGACY_CAP_LIN = tuple(c / (LIGHT_GAIN * GAME_LIFT) for c in lin_raw(CAP))
 
 
 def slice_(k, at, var):
@@ -112,7 +126,7 @@ TONE_AT = 1.0
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0020, edge_gain=26.0,
     side_dark=.08, grain_scale=260.0, mottle_scale=40.0, grain=.38,
-    rough=.34, metal=.48, wear=.45, grime=.30, ao_dark=.88, red_tone=0.0,
+    rough=.34, metal=.16, wear=.45, grime=.30, ao_dark=.88, red_tone=0.0,
     parts_ao_dark=.76, recess_streaks=1.5,
     rough_floor=.25, bare_roughness=.19, rough_grain=.12, coat_roughness=.20,
     cavity_roughness=.22, scuff_roughness=.30, mottle_range=.07, plate_tone_range=.08,
@@ -151,13 +165,19 @@ LAYERS = dict(
 # module_panels slabs carry their own gaps and the bands keep their own joints.
 LEGACY_FINISH_ZONE = 'hgrey'  # Existing A4 atlas supplies its own paint colours and seams.
 LEGACY_ALBEDO_BLEND = .45     # A4 already has painted shadows. Keep the second pass light enough for adjacent fittings.
+LEGACY_COAT = dict(metal=.48)   # issue 2408: an A4 recoat keeps its old metal (it is not part of the authored split)
+# Wave 1 step 1 (issue 2408, the two-sided PBR split; plan starting target "satin coat metal 0.10 to 0.20 with bare titanium
+# edges 0.90"): every plate zone used to sit at 0.30 to 0.48 and the trim at 0.62 to 0.72. Now the painted modules are a satin
+# coat, genuinely not metal (0.10 to 0.16), and the machined trim bands, rails and fittings are bare titanium (0.88 to 0.92); the
+# worn edges reach about 0.9 and over through the shared wear layer (metal + wear x (1 - metal)), at the cap tone. An authored
+# surface skips the READ metal factor, so these are the game's values.
 _Z = dict(
-    hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.30, metal=.48, wear=1.05, grid='big', grid_seam=1.0),   # issue 1413 round 3: .35 to .70, the plating seams read (Ryan, Nov 21: no clay)
-    hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.48, metal=.48, wear=1.05, grid='small', grid_seam=1.0),
-    hgrey2=dict(rust=0, grime=.52, patchwork=1.0, rough=.54, metal=.30, wear=.30, grid='small', grid_seam=.60),
-    htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.25, metal=.62, wear=1.32, grid=None, handling_wear=.45),
-    hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.72, wear=1.23, handling_wear=.65),
-    dark=dict(rust=0, grime=.20, patchwork=0, rough=.80, metal=.20, wear=.10, scuff=.03),
+    hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.32, metal=.16, wear=1.05, grid='big', grid_seam=1.0),   # issue 1413 round 3: .35 to .70, the plating seams read (Ryan, Nov 21: no clay)
+    hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.46, metal=.14, wear=1.05, grid='small', grid_seam=1.0),
+    hgrey2=dict(rust=0, grime=.52, patchwork=1.0, rough=.54, metal=.10, wear=.30, grid='small', grid_seam=.60),
+    htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.24, metal=.88, wear=1.32, grid=None, handling_wear=.45),
+    hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.92, wear=1.23, handling_wear=.65),
+    dark=dict(rust=0, grime=.20, patchwork=0, rough=.80, metal=.08, wear=.10, scuff=.03),
 )
 _BASE = dict(hgrey='hull', hpanel='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim', dark='hull_shade')
 _AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80, dark=.15)
@@ -170,7 +190,7 @@ for _kind in ('engine', 'thruster'):
         _nz = f'nozzle_{_zn}'
         _recess = _zn == 'hgrey2'
         ZONES[_nz] = dict(rust=0, grime=.52 if _recess else .32, patchwork=0,
-                          rough=.56 if _recess else .32, metal=.34 if _recess else .60,
+                          rough=.56 if _recess else .32, metal=.12 if _recess else .85,   # issue 2408: matte coat in the recess, bare titanium housing
                           wear=.32 if _recess else 1.10, handling_wear=0 if _recess else .38)
         _BASE[_nz] = 'nozzle'; _AT[_nz] = .45 if _zn == 'hgrey2' else TONE_AT
         ZONE_BY_KIND[(_kind, _zn)] = _nz
@@ -193,6 +213,31 @@ PART_DUTY_TONES = {
 BARE = CAP_LIN                                 # the wear tone: dulled pale edges at the value cap, never past it
 GRIME = lin(CONCEPT['hull_shade'][0])          # grime and the nozzles' light soot: the deep shadow tone
 RUST = RUST_DARK = GRIME                       # read by the shared rust layer only where a zone has rust, and no Hegemony zone has
+
+
+def legacy_panel_colour(c, colour):
+    """issue 2408: an A4 recoat (shared bake_existing_atlas, one legacy ship per process) is not an authored surface, so the game
+    still lifts it by GAME_LIFT; its wear and grime tones divide by that lift, as before the authored look. The colour is kept."""
+    global BARE, GRIME, RUST, RUST_DARK
+    BARE = _LEGACY_CAP_LIN
+    GRIME = RUST = RUST_DARK = _legacy_lin(CONCEPT['hull_shade'][0])
+    return colour
+
+
+@bpy.app.handlers.persistent      # kept across the file loads of the build (a plain handler is dropped on load)
+def authored_extras(*_):
+    """issue 2408: write AUTHORED_EXTRAS onto every material the shared bake marked authored_look (the hull and parts atlases),
+    so the glTF extras carry them to look.gd. The shared stack marks the materials but writes no game values of its own (and
+    tools/blender/kits/shared/ is out of this job's scope, so the stack does it): it runs as a save handler, just before
+    bake_sheet.py saves CELL.blend, which is what stage 7 exports. A material that already carries a value keeps it."""
+    for m in bpy.data.materials:
+        if m.get('authored_look') == 1:
+            for k, v in AUTHORED_EXTRAS.items():
+                if k not in m.keys(): m[k] = v
+
+
+if AUTHORED_LOOK and authored_extras not in bpy.app.handlers.save_pre:
+    bpy.app.handlers.save_pre.append(authored_extras)
 
 
 def _zone_of(nt):

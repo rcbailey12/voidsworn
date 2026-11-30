@@ -776,13 +776,26 @@ def lamp(r=0.08, hood=True):
     return p
 
 
-def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006):
-    """a blue-white window slit (local +Z out; lore 3.3: blue-white windows): a machined frame round a recessed pane. fr, the
-    frame's width, back and pane its setbacks (issue 793: a craft passes smaller ones; the defaults keep every capital sheet as it was)"""
+def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006, panes=None):
+    """a blue-white window cluster (local +Z out; lore 3.3: blue-white windows): a machined frame round a recessed pane. fr, the
+    frame's width, back and pane its setbacks (issue 793: a craft passes smaller ones; the defaults keep every capital sheet as it was).
+    Issue 2408 (ship exteriors Wave 1, scale cue 1, lit window clusters; Ryan Nov 29 2026: "well detailed and not just lego
+    pieces"): the same footprint is now a cluster of panes, not one lit bar. Machined mullions stand in front of the pane and split
+    it into `panes` windows (default one per 1.4 heights of width: a 0.4 by 0.09 slit is three windows, a craft's short slit stays
+    one), and a thin visor lip over the top frame throws a shadow line on the glass, so each window reads framed and set in at
+    camera 26 and the row of small lights gives the hull a size at camera 170. Grouped by the sheets at the crew blocks only,
+    never a row along the side (RULEBOOK 4.1)."""
     p = Part('slit')
     for (yo, zo, hw, hh) in ((0, h / 2 + fr / 2, w / 2 + fr, fr / 2), (0, -h / 2 - fr / 2, w / 2 + fr, fr / 2), (w / 2 + fr / 2, 0, fr / 2, h / 2), (-w / 2 - fr / 2, 0, fr / 2, h / 2)):
         p.add('frame', 'mount', 'htrim', block(-back, depth, hw, hh, 0, yo=yo, zo=zo))
     p.add('glass', 'body', 'hwin', block(pane, depth * 0.3, w / 2, h / 2, 0))
+    n = panes if panes is not None else max(1, int(round(w / (h * 1.4))))
+    if n > 1:
+        mw = max(fr * 0.45, w * 0.035)        # a mullion, under half the frame: the frame stays the strongest line
+        for k in range(1, n):
+            y = -w / 2 + w * k / n
+            p.add('mullion', 'mount', 'htrim', block(pane, depth * 0.8, mw / 2, h / 2, 0, yo=y))
+        p.add('visor', 'mount', 'hmetal', block(depth * 0.55, depth * 1.3, w / 2 + fr, fr * 0.32, 0, zo=h / 2 + fr * 0.8))
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
     return p

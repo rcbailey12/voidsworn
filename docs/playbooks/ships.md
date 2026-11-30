@@ -114,8 +114,15 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    ship; factions.md Eclipse and Ryan's rulings): a black shade with a thin ring of violet-white fire at its edge; all violet, no green on the hull (Ryan, Nov 20 2026,
    issue 1419, replacing the green corona of Nov 10 and R237; the installed E11 to E14 keep the green until the stack is
    repainted and rebaked, contrib/opus/plans/eclipse_1419.md). (1) Dark
-   violet-black plates judged under the game's Eclipse battle lift 2.2 (R227): the stack's colours are the tones to show at the
-   lift, divided by it (read from look.gd), never lavender or grey; (2) separation by structure, not noise (Ryan, Nov 13 2026
+   violet-black plates, never lavender or grey: the stack's colours are the tones to show in the game. Since ship exteriors
+   Wave 1 (issue 2408, R411 item 3) the stack is an authored look: its materials carry authored_look, the game's READ lift 2.2
+   and metal 0.7 no longer apply to them, and the bake carries the old lift itself (lin() stops dividing by it), so a rebaked
+   hull shows what PR 2316's brightness fix showed; the stack writes the old READ rim (0.40, tint 0.50) and ao_light (0.40)
+   into the authored extras so the dark hull keeps its outline (R227). Installed Eclipse hulls not yet rebaked keep the READ
+   row. The two-sided PBR split (Wave 1 step 1): the coated plates are a satin composite, not metal (metallic 0.15 to 0.32),
+   the machinery, rails and fasteners are the dark metal bus channels (0.86 to 0.92), worn edges reach bare metal. The scale
+   cue is the alien one (Ryan, Nov 29 2026, plan section 8 item 1): hairline joints cut each monolith plate (`HAIRLINE`, under
+   half the panel seam's width), never windows, lamps or greebles; (2) separation by structure, not noise (Ryan, Nov 13 2026
    11:06 CST, on the first E11 picture: "Not a ton of details elsewhere, it looks like grainy paint almost. Everything kind of
    blends together"): clear value steps between big calm panels and plate families (near-black heat-shield plates most, deep
    violet, a lighter dusk violet, a few mauve and cool dark gunmetal plates, rare pale plates on small plates only), dark seams
@@ -144,6 +151,17 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    (E13's layer lines and panel rows, the kit's plate_slab fasteners and housing panels). Measured on a top view with the port
    half mirrored onto the starboard (tools/blender/build_sheets/studies/mirror_check.py), reported, not a bar (RULEBOOK 0.4).
    Each engine ring shares the ship's normalized pattern (R308).
+   **The Directorate paint** (issue 780, set in `tools/blender/kits/hegemony/stack.py` for every Directorate sheet ship;
+   contrib/muse/design/paint_direction_2026_11/hegemony.md, Ryan's swatch rulings Nov 14 2026): the even grid, the module
+   band as structure, the #626d7d value cap, stencils and the hull number, never rust or warm light. Since ship exteriors
+   Wave 1 (issue 2408, R411 item 3) it is an authored look: its materials carry authored_look, the READ lift 0.4 no longer
+   applies to them and the bake carries it (the hull shows what it showed before); the stack writes the old READ rim (0.08,
+   tint 0.20) and ao_light (0.55) into the authored extras. The two-sided PBR split (Wave 1 step 1): the painted modules are a
+   satin coat, not metal (metallic 0.10 to 0.16), the trim bands, rails, fittings and nozzle housings are bare titanium (0.85
+   to 0.92), worn edges reach bare metal at the cap tone. The scale cue (Ryan, Nov 29 2026, call F, R472): the kit's window
+   (`kits/hegemony/parts.py` slit) is a lit window cluster, panes split by machined mullions under a visor lip in the same
+   footprint, grouped by the sheets at the crew blocks, never a row along the side (RULEBOOK 4.1); no uniform greeble carpets.
+   An A4 recoat is not authored: it keeps its old metal (`LEGACY_COAT`) and lift-divided wear and grime tones.
    **New finishes keep their own look in the game** (R329, the Board, Nov 19 2026, on an outside review of the Glasswright and
    Chorus builds): a new no-wear paint stack sets AUTHORED_LOOK, the export writes the glTF extra authored_look, and look.gd
    keeps that material's albedo, emission, metallic and specular as painted (factor 1.0) instead of the old A4 calibration; the
@@ -666,7 +684,9 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
 3. **One authored look per faction.** When a faction is next baked or repainted, its stack writes `authored_look = 1`
    calibrated to the single battle light rig, and that faction's READ albedo lift stops applying to those hulls. Order as
    the work lands: Eclipse (1422), Navy flagship H4_11 (1681), Glasswright flagship I8_37 (1682), Chorus (1683),
-   Hullbreakers (1684), Sunward at its next fleet update. Never lift a single ship by hand to match.
+   Hullbreakers (1684), Sunward at its next fleet update. Never lift a single ship by hand to match. The Eclipse and
+   Directorate stacks set it in ship exteriors Wave 1 (issue 2408); each faction's READ row stays until no installed hull of
+   that faction is left unrebaked.
 4. **Hard points and turrets.** Every new destroyer and larger carries `hp_rcs` and `hp_board`, and articulated turrets
    where the faction uses them (HARDPOINTS.md). Known gaps: V16_37 (next Sunward update), D20_23 (inside 1422).
 
