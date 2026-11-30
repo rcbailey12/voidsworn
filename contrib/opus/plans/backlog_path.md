@@ -27,7 +27,7 @@ in render/ship_view.gd and the plan ghost), and 2462 before 2471 (both place sta
 |---|---|---|
 | 2463 / PR 2470 | RC11: one "can this ship still act" answer for auto end, HUD and AI (rules.gd botAbility); modal_focus.gd layer order plus one overlay-stack test | widening asked 19:37 UTC |
 | 2464 | RC9, RC10: ghost as a shaded copy; drop-line, ghost and rings under line_style.gd's width and colour law; terrain words | widen to the marker sweep; the duplicate terrain table (rules tables.json and campaign_tables.json) becomes one |
-| 2465 | RC12: loudness target per cue group and one library check; engines on their own bus, per-faction table keyed like fx/thrust_profile.gd | Wave H (2366) builds on its targets, never a second leveling |
+| 2465 | RC12: one weapon weight curve (weapon damage, shots, kind, role, times hit tier graze, solid, heavy, kill) in godot/fx/weapon_weight.gd, read by audio/sfx.gd and fx/fx_weapons.gd; a library check against the curve (Ryan 19:57 UTC: not one loudness); engines on their own bus, per-faction table keyed like fx/thrust_profile.gd | body to change from flat targets to the curve; Wave H (2366) and layered effects steps 4 to 6 read the same table, never a second scale |
 | 2466 | Log errors and the first battle hitch | uses the layer shader warm-up of layered effects step 0b and parked 1542; no third warm-up |
 | 2458 | Tests and PC jobs out of the player's user folder | part of the 2340 runner lane (same PC harness) |
 | 2459 / PR 2462 | RC6: one station or hulk per hole | keep; its new debris_scatter moves to the 1362 kit pieces when they land (see section 2) |
@@ -48,6 +48,8 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   (2 or 3 flesh options for Ryan), then a Chorus `death` and `wound` palette in fx/faction_looks.json and one organic recipe
   replacing the scattered `faction == "chorus"` branches; deaths_and_hits.md lines 215 and 289 rewritten to his pick. Runs
   beside Chorus paint pilot B (section 2). The full list of code-made effects by faction is in the root cause map, RC8.
+  Step 5 sizes every weapon's layers (size, layer count, flash, debris) from the weapon weight curve of 2465 (RC12), so a
+  Corona arc lands bigger and heavier than a small lance, inside the flash counter.
 - **Size law (RC5, 2471, R491):** effect sizes come from a ship's L, so they follow 2471 with no change of their own; the
   step 1 paired run and the look_bench baselines are re-shot once after 2471 merges, not per effect.
 
@@ -107,7 +109,7 @@ view and option A for size (R491) on Nov 30 19:32 to 19:38 UTC.
 ## 4. Standing lanes (no end date)
 
 256 (outside check), 906 (Artoo sweep), 2251 (Neon review lane), 2340 (PC runner fixes; 2458 belongs here), 2366 (Sound
-Wave H, round 2 screened; builds on 2465's loudness targets and engine table), 2379, 2384 (DeepSeek clean-ups).
+Wave H, round 2 screened; builds on 2465's weapon weight curve and engine table), 2379, 2384 (DeepSeek clean-ups).
 
 ## 5. Reviews of the plans (Ryan, Nov 30 14:26 UTC)
 

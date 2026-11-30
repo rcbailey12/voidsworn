@@ -250,19 +250,42 @@ Fix place: one "can this ship still act" function read by auto end, HUD and AI; 
 (done in PR 2470); one test walking every overlay stack. The Board already asked PR 2470 for both.
 Owner: 2463 / PR 2470 (widening requested 19:37 UTC).
 
-### RC12. Sound has no loudness standard and engines share the impacts bus
-Notes: b2-1 (no engine sounds, weapons quiet or uneven).
-Intent: a battle sounds full and consistent every time for every ship.
-Cause (checked in data, lead on runtime): cue gains are hand set per cue and per variant (`godot/audio/cues.json`, e.g.
-gun_shell 0.42 with variant layers at 0.62), never measured against a target. The engine cue plays only for a main-drive
-move (`battle.gd:3087` to `:3093`; slides and turns get a "puff"), sits on the "impacts" bus with max 2 voices and gain
-0.26 (cues.json "engine"), so hits likely steal its voices (`audio/sfx.gd:485` audibility). One engine loop for all six
-factions while each faction has its own thrust look (`fx/thrust_profile.gd`).
-Reach: every weapon, hit, death, shield and UI cue; strike craft; stations; Sound Wave H (2366) and music gaps; every new
-weapon in layered effects step 5.
-Fix place: as issue 2465's body already says: one loudness target per cue group, one check over the whole library; engines
-on their own bus with per-faction variants from one table keyed like thrust_profile.
-Owner: 2465 (Codex, running). Its body already carries the reach; nothing to change.
+### RC12. Sound and effects do not scale with what a weapon does in the game
+Notes: b2-1 (no engine sounds, weapons quiet or uneven); Ryan 19:57 UTC: "all at one loudness sounds odd ... sound should go
+based on the type of effect and detail. same with weapon effects, we should scale them based on level of damage, the type of
+weapon ... corona arc should be bigger, punchier, heavier ... a smaller lance might be a bit quieter (though still
+audible), less effects ... consistent and cohesive together while also scaling based on how they belong and act in game."
+Intent: one curve, not uniform: a heavy weapon and a heavy hit look and sound heavy, a light one lighter but still clear,
+and every faction follows the same curve.
+Cause (checked in code and data, lead on runtime):
+- Neither sound nor effects read what a weapon does. Weapon damage, shots and kind live in the rules table
+  (`godot/rules/data/tables.json` "W", lines 30 to 53: Corona arc `doom` 40 damage, 1 shot; Lance array 20; Null lance
+  3 x 15; Autocannon 3 x 5). Effect size comes from the firing ship's size (`godot/fx/fx_weapons.gd:255` to `:256`,
+  `A.scale_k()`) times per-look constants (`:454` variation size); sound gain is hand set per cue and per variant
+  (`godot/audio/cues.json`, gun_shell 0.42 with variant layers at 0.62). So a Corona arc and a small lance can land at
+  the same size and loudness, and two weapons of one class can differ by chance.
+- Hit severity is half there: only a glance tier exists (`fx_weapons.gd` armor_glance, read at `scenes/battle/battle.gd:3863`,
+  `:4182`, `:4282`; Ryan's 2338 picks: big hits and kills never glance, glances lighter). Solid, heavy and kill hits share
+  one scale.
+- Engines: the cue plays only for a main-drive move (`battle.gd:3087` to `:3093`), sits on the "impacts" bus with max 2 voices
+  and gain 0.26 (cues.json "engine"), so hits likely steal its voices (`audio/sfx.gd:485` audibility); one engine loop for
+  six factions while each has its own thrust look (`fx/thrust_profile.gd`).
+Reach: every weapon of every faction (fire, flight, impact, shield response), every hit tier, every death (deaths already
+scale by size class), engines by class, strike craft, stations; Sound Wave H (2366); layered effects steps 4 to 6 (layer
+count, flash and debris per weapon); the flash counter (RULEBOOK 6.2), which must still cap the heaviest weapons.
+Fix place: one weapon weight table, read by both audio/sfx.gd and fx/fx_weapons.gd (and the effect layers): a weight per
+weapon worked from the rules data (damage times shots, kind, role such as lance or flak), times a hit tier (graze, solid,
+heavy, kill) from the hit result, on one shared curve. The weight sets sound (loudness, low end, tail length, layer count)
+and effects (size, layer count, flash, debris) together; per-faction sound and look stay as the variant, and four takes
+per cue (8.4) stay. Home: a new `godot/fx/weapon_weight.gd` beside faction_look.gd, generated from tables.json so a rules
+change moves it, plus a check that every weapon in tables.json has a weight and that sound and effect read the same one.
+The library check of 2465 measures each cue against its weight on the curve, not against one flat target. Build on what
+exists: the sound plan's size words per tier (`contrib/opus/plans/cohesive_audio_v2.md:33`: light for point defence and
+craft, mid for guns, heavy for lances and torpedoes, colossal for Doom and deaths) and its per-band body test (`:67`) become
+the curve's steps, so the prompts, the mix and the effects use one ladder.
+Owner: 2465 (Codex, running) needs its body changed from "one loudness target per group" to the weight curve; Wave H (2366)
+and layered effects steps 4 to 6 read the same table. Engines: own bus, per-faction table keyed like thrust_profile, size
+by class through the same curve.
 
 ### Telemetry items (b1-11)
 - Tests write into the player's user folder (A2, issue 2458, Codex running): reach is every PC job that opens user://
@@ -332,11 +355,14 @@ line and Help entry. Built: small job.
 places. Stronger method: one "can this ship act" function for HUD, auto end and AI, one modal order, plus a test walking
 every ability and every overlay stack. Globally: every ability of every faction and every overlay. Built: PR 2470 widened.
 
-**RC12 sound.** Symptom: no engines, quiet uneven weapons. Cause: hand-set gains, engines sharing the hits bus, one engine
-loop for six factions. Stronger method: authored sound files per faction (ElevenLabs and licensed sources, as the 65
-approved keepers were made) on one loudness target per cue group, plus a check over the whole library. Globally: every
-weapon, hit, death, shield, engine, craft and UI cue. Built: one agent per cue family (engines, weapons, hits, deaths) under
-one mix lead (2465, then Wave H).
+**RC12 sound and weapon weight.** Symptom: no engines, quiet uneven weapons; a Corona arc no heavier than a small lance.
+Cause: sound gains hand set, effect size from the firing ship, neither reads the weapon's damage or the hit's severity.
+Stronger method: authored sound files per faction (ElevenLabs and licensed sources, as the 65 approved keepers were made)
+and authored effect layers (RC8), both scaled by one weapon weight curve (weapon damage, shots, kind and role, times hit tier
+graze, solid, heavy, kill) in one table read by sound and effects, plus a check that every weapon has a weight and every cue
+sits on the curve. Varied, not uniform: heavier weapons are louder, lower, longer and bigger; light ones stay audible.
+Globally: every weapon, hit tier, engine, craft and station of every faction. Built: one agent per cue family and per
+effect layer, all reading the one curve, under one mix and look lead (2465, then Wave H and layered effects steps 4 to 6).
 
 ## 2. One row per note
 
@@ -412,7 +438,7 @@ Wave H; the unblockers in section 0 with their merge order. No separate playtest
 ## 6. Not checked
 
 - No render or run was made (read-only job). The E11 stern feathers as the merged back panels, engine voice stealing, and
-  the Sunward paint generations per hull are leads from code and shots; the DRESS sweep, 2465's loudness pass and Wave 0's
+  the Sunward paint generations per hull are leads from code and shots; the DRESS sweep, 2465's weight curve check and Wave 0's
   PC manifest read confirm them.
 - The rock chips around single-hex hulks from kills were not traced past `rules.gd:4735`.
 - Shots were read at reduced size.
