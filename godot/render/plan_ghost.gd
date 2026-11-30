@@ -11,7 +11,7 @@
 #    guns and fins read from camera 170 and its facing shows in its own shape.
 # Nothing here depends on the hull's scale, so a frigate and a capital get the same line weight.
 
-const TINT := Color(0.45, 0.78, 1.0)
+const LINE_STYLE := preload("res://render/line_style.gd")   # issue 2464 (RC9): the ghost's colour is the "ghost" role
 
 const DEPTH_SHADER := """
 shader_type spatial;
@@ -25,9 +25,9 @@ void fragment() {
 const LOOK_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-uniform vec3 tint = vec3(0.45, 0.78, 1.0);
+uniform vec3 tint = vec3(1.0);
 uniform float body = 0.05;   // strength where the hull faces the camera
-uniform float rim = 0.6;     // strength at the silhouette
+uniform float rim = 1.0;     // strength at the silhouette (the role's strength)
 uniform float fade = 1.0;
 void fragment() {
 	// abs: the view mirrors most hulls in z, which can turn their normals inward; either side reads the same
@@ -57,7 +57,9 @@ static func material() -> ShaderMaterial:
 	depth.render_priority = -1   # every depth pass of the ghost lands before its looks, whatever their distance sort
 	var look := ShaderMaterial.new()
 	look.shader = _look_shader
-	look.set_shader_parameter("tint", Vector3(TINT.r, TINT.g, TINT.b))
+	var c := LINE_STYLE.col("ghost")
+	look.set_shader_parameter("tint", Vector3(c.r, c.g, c.b))
+	look.set_shader_parameter("rim", c.a)
 	depth.next_pass = look
 	return depth
 

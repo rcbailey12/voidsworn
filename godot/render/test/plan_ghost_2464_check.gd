@@ -75,12 +75,36 @@ func _ghost() -> void:
 
 
 func _words() -> void:
-	for path in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
-		var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
-		var info: Dictionary = doc["tables"]["TERRAIN_INFO"]
-		check(str(info["hulk"]["fx"]).to_lower().find("burn") < 0, path + ": the wreck's words match its look (no burning)")
-		for k in info:
-			check(str(info[k]["fx"]).to_lower().find("burn") < 0, path + ": " + str(k) + " claims no fire")
+	# RC10: one terrain words table, the rules one; the campaign file carries no copy
+	var camp: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	check(not camp["tables"].has("TERRAIN_INFO"), "the campaign table file has no second copy of the terrain words")
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	var info: Dictionary = doc["tables"]["TERRAIN_INFO"]
+	check(str(info["hulk"].get("look", "")) != "", "the wreck says what it looks like")
+	for k in info:
+		var words := (str(info[k].get("look", "")) + " " + str(info[k]["fx"])).to_lower()
+		check(words.find("burn") < 0 and words.find("fire.") < 0 or words.find("line of fire") >= 0, str(k) + " claims no fire")
+		check(words.find("burning") < 0, str(k) + " never says burning")
+	var bsrc := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
+	check(bsrc.find('"Blocks movement and line of fire."]') < 0, "the terrain key takes the blockers' words from the table")
+	var asrc := FileAccess.get_file_as_string("res://rules/battle_api.gd")
+	check(asrc.find('"hulk": "wreck"') < 0 and asrc.find("TERRAIN_INFO") >= 0, "the blocked line names the blocker from the table")
+
+
+func _marks() -> void:
+	# RC9: the footprint, the selection ring and the ghost ring are bands on the shared marker law
+	for m in [LS.mark_ring(8.0), LS.mark_broken_hex(8.0)]:
+		check(m is ArrayMesh and (m as ArrayMesh).get_surface_count() == 1, "the marker builders make one band mesh")
+	var mat := LS.mark_material(LS.col("ghost_ring"))
+	check(mat.shader.code.find("LS_CORE_PX") >= 0 and mat.shader.code.find("MARK_MAX_PX") >= 0, "a marker keeps the pixel floor and ceiling")
+	check(LS.mark_col(mat).is_equal_approx(LS.col("ghost_ring")), "a marker shows its role colour")
+	var ssrc := FileAccess.get_file_as_string("res://render/ship_view.gd")
+	check(ssrc.find("TorusMesh") < 0 and ssrc.find('LINE_STYLE.col("footprint_ally"') >= 0, "the ship's rings use the marker law and roles, not their own torus and colours")
+	var bsrc := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
+	check(bsrc.find("TorusMesh") < 0 and bsrc.find('LS.col("ghost_ring")') >= 0 and bsrc.find("GHOST_COL") < 0, "the ghost ring uses the marker law and its role")
+	check(bsrc.find("sv._footprint_radius()") >= 0, "the ghost ring takes the ship's own footprint size")
+	var gsrc := FileAccess.get_file_as_string("res://render/plan_ghost.gd")
+	check(gsrc.find('LINE_STYLE.col("ghost")') >= 0, "the ghost hull's colour is the ghost role")
 
 
 func _drop() -> void:
@@ -111,6 +135,7 @@ func _drop() -> void:
 func _run() -> void:
 	_ghost()
 	_words()
+	_marks()
 	_drop()
 	if fails == 0:
 		print("plan ghost 2464: PASS (%d checks)" % checks)

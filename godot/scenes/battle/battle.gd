@@ -5531,19 +5531,12 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 			var h := PLAN_GHOST.copy_hull(sv.hull, PLAN_GHOST.material())
 			ghost.add_child(h)
 			ghost_hull = h
-		# a footprint ring under the ghost in the same blue
+		# a footprint ring under the ghost: the ghost_ring role on the shared marker law (issue 2464, RC9), the size of the
+		# ship's own footprint (ShipView, from hull_table's length), never a copy of the size law
 		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		var rr := maxf(8.0, float(sv.L) * 0.52)
-		tm.inner_radius = rr
-		tm.outer_radius = rr + 0.5
-		tm.rings = 48
-		tm.ring_segments = 4
-		ring.mesh = tm
-		var rm := StandardMaterial3D.new()
-		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rm.albedo_color = Color(0.6, 0.85, 1.0)
-		ring.material_override = rm
+		ring.name = "fx_ghost_ring"
+		ring.mesh = Board.LS.mark_ring(sv._footprint_radius() - 0.25, 48)   # the same footprint as the ship's own
+		ring.material_override = Board.LS.mark_material(Board.LS.col("ghost_ring"))
 		ring.position.y = -0.3
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ghost.add_child(ring)
@@ -7225,7 +7218,9 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 	if terr != "":
 		var info = TBL.get("TERRAIN_INFO", {}).get(terr, {})
 		if info is Dictionary and not info.is_empty():
-			var text := "[b]%s[/b]\n%s" % [str(info.get("n", terr)), str(info.get("fx", info.get("d", "")))]
+			# issue 2464 (RC10): one terrain words table (rules TERRAIN_INFO): what it looks like, then what it does
+			var words := (str(info.get("look", "")) + " " + str(info.get("fx", info.get("d", "")))).strip_edges()
+			var text := "[b]%s[/b]\n%s" % [str(info.get("n", terr)), words]
 			if TBL.get("BLOCKING", {}).get(terr, false) or not s.is_empty():
 				text += "\n" + api.entry_reason(sel, hover.x, hover.y)
 			return text
@@ -7234,7 +7229,7 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 
 
 # the terrain legend (ui3d.js refreshLegend): the encounter, the zones and the terrain kinds on this board; blockers share
-# one row ("Asteroids, Station: Blocks movement and line of fire.")
+# one row ("Asteroids, Station: Blocks movement and line of fire.", the blockers' shared fx words from TERRAIN_INFO)
 func _legend() -> void:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var BL: Dictionary = TBL.get("BLOCKING", {})
@@ -7252,6 +7247,7 @@ func _legend() -> void:
 		rows.append(["Relay (gold hex)", RELAY_COL, RELAY_RULE])   # Council item 23 (issue 1403)
 	var blockers: Array = []
 	var block_col := ""
+	var block_fx := ""
 	for k in TI.keys():
 		if not present.has(k):
 			continue
@@ -7260,11 +7256,12 @@ func _legend() -> void:
 			blockers.append(str(info.get("n", k)))
 			if block_col == "":
 				block_col = str(info.get("col", "#bda088"))
+				block_fx = str(info.get("fx", ""))   # issue 2464 (RC10): the blockers' shared words come from the table
 			continue
 		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
 		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
 	if not blockers.is_empty():
-		rows.insert(rows.size(), [", ".join(blockers), block_col, "Blocks movement and line of fire."])
+		rows.insert(rows.size(), [", ".join(blockers), block_col, block_fx])
 	var o = V.get("obj")
 	var E = TBL.get("ENCOUNTERS", {}).get(str(o.get("type")) if o is Dictionary else "rout", null)
 	var title := str(E.get("n", "")) if E is Dictionary else ""

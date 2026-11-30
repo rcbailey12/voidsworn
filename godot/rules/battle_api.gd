@@ -1254,12 +1254,22 @@ func _blocker_kind(q: int, r: int) -> String:
 			if int(cell[0]) == q and int(cell[1]) == r: return str(hole.get("kind", "asteroid"))
 	return "obstacle"
 
+# issue 2464 (RC10): a blocker's word comes from the one terrain words table (TERRAIN_INFO "n"), so the tooltip, the
+# terrain key and this line name the same thing; the dead star keeps its run name, an unknown kind its own word
+func _blocker_word(kind: String) -> String:
+	if kind == "deadstar":
+		return R.dead_star_name(R.RUN, true)
+	var info = R.TB.get("TERRAIN_INFO", {}).get(kind, null)
+	if info is Dictionary and info.has("n"):
+		return str(info["n"]).to_lower()
+	return kind
+
 func entry_reason(id: String, q: int, r: int) -> String:
 	_enter()
 	var why := ""
 	var u = unit(id)
 	if (R.SOLID != null and R.SOLID.has(R.hkey(q, r))) or R.blocks(R.terr(q, r)):
-		why = "Blocked by the %s on this hex." % [{"rock": "asteroid", "hulk": "wreck", "deadstar": R.dead_star_name(R.RUN, true)}.get(_blocker_kind(q, r), _blocker_kind(q, r))]   # Council 29 (issue 1401): no hex numbers on the board
+		why = "Blocked by the %s on this hex." % [_blocker_word(_blocker_kind(q, r))]   # Council 29 (issue 1401): no hex numbers on the board
 	elif not R.onBoard(q, r):
 		why = "Outside the playable area."
 	elif u != null:

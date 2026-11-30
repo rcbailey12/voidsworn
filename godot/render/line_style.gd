@@ -74,6 +74,13 @@ const ROLE := {
 	"drop_ally": Color(0.32, 0.94, 0.77, 0.75),
 	"drop_enemy": Color(0.62, 0.22, 1.0, 0.75),
 	"drop_neutral": Color(0.8, 0.85, 0.9, 0.75),
+	# issue 2464 (RC9): the mesh-built board markers take their colours here too. The footprint under every ship (yours a
+	# mint ring, the enemy's a broken violet hex, the HUD's FRIEND mint per R149), and the move-planning ghost: its hull
+	# tint (strength = its silhouette) and the ring under it
+	"footprint_ally": Color(0.32, 0.94, 0.77, 0.85),
+	"footprint_enemy": Color(0.62, 0.22, 1.0, 0.9),
+	"ghost": Color(0.45, 0.78, 1.0, 0.6),
+	"ghost_ring": Color(0.6, 0.85, 1.0, 1.0),
 	# storm lightning (issue 1360 colours its baked bolts with these; the old ribbon too): hot channel, cyan skirt, cool
 	# cyan-white corona (HDR values)
 	"bolt_core": Color(2.2, 2.1, 2.4, 1.0),
@@ -165,7 +172,7 @@ uniform float max_px = 0.0;   // issue 2464: a screen-width ceiling in pixels (0
 """ + GLSL + """
 void fragment() {
 	float x = abs(UV.x - 0.5) * qw;
-	float fw = max(fwidth(x), 0.0001);
+	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
 	float w0 = ls_core_w(fw);
 	if (max_px > 0.0) { w0 = min(w0, max_px * fw); }
 	float w = w0 * wide;
@@ -173,6 +180,101 @@ void fragment() {
 	ALBEDO = col.rgb * col.a * l;
 }
 """
+
+
+# issue 2464 (RC9): the flat band markers on the board (the footprint ring or broken hex under a ship, its selection ring,
+# the ring under the plan ghost). One law with the lines: MARK_W world units wide up close, never thinner than CORE_PX
+# screen pixels further out and dimmed in step when the floor widens it (WIDEN_DIM), never wider than MARK_MAX_PX up close.
+# The band's mesh carries UV.x 0 to 1 across a band qw wide (mark_band_into); col is the colour and strength (alpha
+# blended, as the markers always were), fade the board-mark and cut-overlay fades.
+const MARK_W := 0.5
+const MARK_MAX_PX := 6.0
+const MARK_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 col = vec4(1.0);
+uniform float qw = 1.0;
+uniform float fade = 1.0;
+""" + GLSL + """
+const float MARK_W = %s;
+const float MARK_MAX_PX = %s;
+void fragment() {
+	float x = abs(UV.x - 0.5) * qw;
+	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
+	float w = min(max(MARK_W, LS_CORE_PX * fw), max(MARK_MAX_PX * fw, LS_CORE_PX * fw));
+	float l = 1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x);
+	ALBEDO = col.rgb;
+	ALPHA = col.a * fade * l * mix(1.0, MARK_W / max(w, MARK_W), LS_WIDEN_DIM);
+}
+""" % [MARK_W, MARK_MAX_PX]
+
+# the room a band mesh gives its line: MARK_W plus the anti-aliased edge and the pixel floor at the battle camera (kept
+# narrow: a band mesh counts in the bounds the campaign map measures fleets by)
+const MARK_QW := 1.2
+
+
+static func mark_material(c: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = SKEEP.of(MARK_SHADER)
+	m.set_shader_parameter("qw", MARK_QW)
+	m.set_shader_parameter("col", c)
+	return m
+
+
+# the colour and strength a marker material shows now (col times its fade), for the HUD code and the checks
+static func mark_col(m: Material) -> Color:
+	if m is ShaderMaterial:
+		var c: Color = (m as ShaderMaterial).get_shader_parameter("col")
+		var f = (m as ShaderMaterial).get_shader_parameter("fade")
+		return Color(c, c.a * (1.0 if f == null else float(f)))
+	if m is BaseMaterial3D:
+		return (m as BaseMaterial3D).albedo_color
+	return Color(1, 1, 1, 1)
+
+
+# one band segment from a to b (the line's middle, in the board plane) into a SurfaceTool, MARK_QW wide, UV.x across it
+static func mark_band_into(st: SurfaceTool, a: Vector3, b: Vector3) -> void:
+	var side := (b - a).cross(Vector3.UP).normalized() * (MARK_QW * 0.5)
+	var p := [a - side, b - side, b + side, a + side]
+	var u := [0.0, 0.0, 1.0, 1.0]
+	for i in [0, 1, 2, 0, 2, 3]:
+		st.set_uv(Vector2(u[i], 0.0))
+		st.add_vertex(p[i])
+
+
+# a closed ring of radius r (the band's middle) as a band mesh
+static func mark_ring(r: float, segs := 64) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in segs:
+		var a0 := TAU * i / float(segs)
+		var a1 := TAU * (i + 1) / float(segs)
+		_mark_arc(st, r, a0, a1)
+	return st.commit()
+
+
+# a ring band piece between two angles: the quad's inner and outer edges follow the circle, so the ring has no seams
+static func _mark_arc(st: SurfaceTool, r: float, a0: float, a1: float) -> void:
+	var h := MARK_QW * 0.5
+	var d0 := Vector3(cos(a0), 0, sin(a0))
+	var d1 := Vector3(cos(a1), 0, sin(a1))
+	var p := [d0 * (r - h), d1 * (r - h), d1 * (r + h), d0 * (r + h)]
+	var u := [0.0, 0.0, 1.0, 1.0]
+	for i in [0, 1, 2, 0, 2, 3]:
+		st.set_uv(Vector2(u[i], 0.0))
+		st.add_vertex(p[i])
+
+
+# the enemy footprint: a hex of corner radius r with each side broken in the middle, as a band mesh
+static func mark_broken_hex(r: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 6:
+		var a := Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0))) * r
+		var b := Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0))) * r
+		for seg in [[0.0, 0.38], [0.62, 1.0]]:
+			mark_band_into(st, a.lerp(b, seg[0]), a.lerp(b, seg[1]))
+	return st.commit()
 
 
 static func quad_material() -> ShaderMaterial:

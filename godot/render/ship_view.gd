@@ -817,19 +817,9 @@ func _footprint_radius() -> float:
 func _ring() -> void:
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
-	var tm := TorusMesh.new()
-	var rr := _highlight_inner_radius()
-	tm.inner_radius = rr
-	tm.outer_radius = rr + 0.6
-	tm.rings = 64
-	tm.ring_segments = 6
-	ring.mesh = tm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = EMBER
-	m.emission_enabled = true
-	ring.material_override = m
+	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
+	ring.mesh = LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
+	ring.material_override = LINE_STYLE.mark_material(EMBER)
 	ring.position.y = hull_lift - 0.3
 	ring.visible = false
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -853,34 +843,10 @@ func set_marker(friend: bool) -> void:
 		marker.queue_free()
 	marker = MeshInstance3D.new()
 	marker.name = "fx_marker"
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# issue 2464 (RC9): the band's shape here, its width and colour from the shared marker law (render/line_style.gd)
 	var r0 := _footprint_radius()
-	var w := 0.5
-	if friend:
-		for i in 48:
-			var a0 := TAU * i / 48.0
-			var a1 := TAU * (i + 1) / 48.0
-			var p0 := Vector3(cos(a0), 0, sin(a0))
-			var p1 := Vector3(cos(a1), 0, sin(a1))
-			for v in [p0 * r0, p1 * r0, p1 * (r0 - w), p0 * r0, p1 * (r0 - w), p0 * (r0 - w)]:
-				st.add_vertex(v)
-	else:
-		# a hex outline with each side broken in the middle
-		for i in 6:
-			var a := Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0)))
-			var b := Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0)))
-			for seg in [[0.0, 0.38], [0.62, 1.0]]:
-				var p0: Vector3 = a.lerp(b, seg[0])
-				var p1: Vector3 = a.lerp(b, seg[1])
-				for v in [p0 * (r0 + 0.6), p1 * (r0 + 0.6), p1 * (r0 + 0.6 - w), p0 * (r0 + 0.6), p1 * (r0 + 0.6 - w), p0 * (r0 + 0.6 - w)]:
-					st.add_vertex(v)
-	marker.mesh = st.commit()
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# your ring is the HUD's FRIEND mint (glass_shell.gd, R149: moved off green so it never reads as the lime accent)
+	marker.mesh = LINE_STYLE.mark_ring(r0 - 0.25, 48) if friend else LINE_STYLE.mark_broken_hex(r0 + 0.35)
+	var m := LINE_STYLE.mark_material(Color.WHITE)
 	_color_marker(m)
 	marker.material_override = m
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -888,16 +854,25 @@ func set_marker(friend: bool) -> void:
 	add_child(marker)
 
 
-func _color_marker(mat: StandardMaterial3D) -> void:
-	var col := Color(0.32, 0.94, 0.77, 0.85) if marker_friend == 1 else Color(0.62, 0.22, 1.0, 0.9)
+func _color_marker(mat: ShaderMaterial) -> void:
+	var col := LINE_STYLE.col("footprint_ally" if marker_friend == 1 else "footprint_enemy")
 	col.a *= _cut_overlay_alpha * _board_mark_alpha
-	mat.albedo_color = col
+	mat.set_shader_parameter("col", col)
 
 
-func _color_ring(mat: StandardMaterial3D) -> void:
+func _color_ring(mat: ShaderMaterial) -> void:
 	var col := _ring_col
 	col.a *= _cut_overlay_alpha * _board_mark_alpha
-	mat.albedo_color = col
+	mat.set_shader_parameter("col", col)
+
+
+# the colour and strength the footprint and the selection ring show now (for the battle and the checks)
+func marker_color() -> Color:
+	return LINE_STYLE.mark_col(marker.material_override) if marker != null else Color(0, 0, 0, 0)
+
+
+func ring_color() -> Color:
+	return LINE_STYLE.mark_col(ring.material_override) if ring != null else Color(0, 0, 0, 0)
 
 
 func set_cut_overlay_alpha(alpha: float) -> void:
@@ -922,7 +897,7 @@ func step_board_mark_alpha(now: float, zoom_alpha: float) -> void:
 	var alpha := zoom_alpha * death_alpha
 	if alpha != _board_mark_alpha:
 		_board_mark_alpha = alpha
-		if ring != null and ring.material_override is StandardMaterial3D:
+		if ring != null and ring.material_override is ShaderMaterial:
 			_color_ring(ring.material_override)
 		if marker != null:
 			_color_marker(marker.material_override)
@@ -1045,7 +1020,7 @@ func set_mark_visibility(footprint: bool, highlight: bool) -> void:
 
 func mark_radius(highlight: bool) -> float:
 	var mark := ring if highlight else marker
-	var radius := (ring.mesh as TorusMesh).outer_radius if highlight else _footprint_radius()
+	var radius := _highlight_inner_radius() + 0.6 if highlight else _footprint_radius()   # the ring band's outer edge (issue 2464)
 	var basis := mark.global_basis
 	return radius * maxf(basis.x.length(), basis.z.length())
 
