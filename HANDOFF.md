@@ -3,7 +3,7 @@
 ## 0. Start here (true at main 3c1412b1, Nov 30 2026 22:25 UTC)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names (R490 to R500 are the Nov 30 playtest rulings). Nothing under
+seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; the Nov 30 playtest rulings are the newest rows. Nothing under
 docs/archive/ is followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0
 and 0a (R498).** Check 0a before queuing or briefing any job: one owner per area, later jobs base on the owner's PR,
 no work on anything the roadmap replaces, hot files merge in the 0a order. **Board:** one Opus thread merges (2.1),
