@@ -49,9 +49,10 @@ static func _cam_dist(fx, p: Vector3) -> float:
 	return fx.camera.global_position.distance_to(p) / maxf(fx.unit, 1e-4)
 
 
-# r2: the pinpoint and the card sit a little toward the camera, along the line of sight, so they are drawn where the
-# flash is (same screen spot) but are not buried in the plating or the torn wreck (r1: the death core's pinpoint and
-# the Glasswright card were hidden inside the hull). The shift is capped well short of the camera.
+# r2: the pinpoint sits a little toward the camera, along the line of sight, so it is drawn where the
+# flash is (same screen spot) but is not buried in the plating or the torn wreck (r1: the death core's pinpoint was
+# hidden inside the hull). The shift is capped well short of the camera. r2 also moved the death core's card this way;
+# it then covered the whole wreck in warm haze up close, so r3 leaves the card where it was.
 static func _toward(fx, p: Vector3, d: float) -> Vector3:
 	var dist: float = _cam_dist(fx, p) * maxf(fx.unit, 1e-4)
 	return p + _to_cam(fx, p) * minf(d, dist * 0.25)
@@ -82,8 +83,6 @@ static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: floa
 static func death_core(fx, flash: MeshInstance3D, p: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
 	var mat := flash.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
-	# r2: the card in front of the torn wreck, along the line of sight (r1: the Glasswright card was hidden in the hull)
-	flash.global_position = _toward(fx, p, extent * CLOSE_SHARE / maxf(divisor, 0.5) * 0.5)
 	_dress(fx, mat, p, Vector3.UP, extent, divisor, px, fx.now, col, not soft)
 
 
@@ -98,11 +97,12 @@ static func death_ring(fx, p: Vector3, life: float, col: Color, size: float, px:
 		SH.RING_DEATH_FRONT, 0.0, 0.0, px, seed_value)
 
 
-# fx_death._blast_inner: a chain blast or cook-off on the plating (normal n).
+# fx_death._blast_inner: a chain blast or cook-off on the plating (normal n). r3: its card keeps today's size; the
+# tight card hid the Glasswright chain blasts' soft prism glow inside the hull (r1, r2). Pinpoint and kiss only.
 static func blast(fx, pic: MeshInstance3D, p: Vector3, n: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
 	var mat := pic.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
-	_dress(fx, mat, p, n, extent, divisor, px, fx.now, col, not soft)
+	_dress(fx, null, p, n, extent, divisor, px, fx.now, col, not soft)
 
 
 # fx_weapons._staged_hit, the flash picture (not the fire body): a torpedo or heavy hit. The card floated up to 1.1 k off
