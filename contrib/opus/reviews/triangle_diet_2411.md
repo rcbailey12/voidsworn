@@ -65,11 +65,11 @@ move), objects with a live modifier. Kept faces keep their shading: on smooth ob
 custom normals (without that, I15_11's ribbon edges shaded a little differently at camera 26).
 
 It runs in stage 5 (`tools/blender/r209/bake_sheet.py`, right after the sheet is built, before the paint) for ships whose
-recipe json says `"diet": 1`. The two pilots (`corsair_A19.json`, C14s_23, and `ithar_GP1.json`, I15_11) were held at `"diet": 0`
-after review (PR 2424) and are on again since issue 2425: the game's death cut now caps only loops the cut made (a tear
+recipe json says `"diet": 1`. The two pilots (`corsair_A19.json`, C14s_23, and `ithar_GP1.json`, I15_11) are held at `"diet": 0`
+after review (PR 2424); issue 2425 fixed both blockers: the game's death cut now caps only loops the cut made (a tear
 edge borders two pieces, a rim the mesh already had borders one, `godot/fx/test/cut_rim_2425_check.gd`), and the cover test
-requires one common solid (`common_cover`, Artoo). Their dieted re-export, cut timing and look_bench pictures are the PC
-step of issue 2425. The A16 death seam fixture (`godot/fx/test/fixtures`) does not opt in, so its record holds;
+requires one common solid (`common_cover`, Artoo). They go to `"diet": 1` in the PC job that re-exports them, times
+their cut and takes the look_bench pictures (issue 2425). The A16 death seam fixture (`godot/fx/test/fixtures`) does not opt in, so its record holds;
 turning the diet on for C19_51 means rebaking that fixture (Board).
 
 ## Before and after (cloud quick builds)

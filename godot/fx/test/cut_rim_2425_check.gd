@@ -101,5 +101,13 @@ func _run() -> void:
 			_check(o["loops"] <= c["loops"], "open plates add no cap loops over closed ones (%d vs %d)" % [o["loops"], c["loops"]])
 			_check(o["rims"] > 0, "the open plates away from the tear stay uncapped (%d rims)" % o["rims"])
 	DEATH.cut_serial = false
+	# the worker lanes: a parallel cut hands back exactly what it reserved (Artoo on PR 2427: the two seal passes once
+	# returned one reservation twice, leaving the shared count below zero)
+	var before := DEATH._lanes_in_use
+	var par := DEATH._cut(_job(true, two))
+	var c2 := _count(par)
+	_check(DEATH.cut_lanes(2) == 0 or DEATH._lanes_in_use == before,
+		"a parallel cut leaves the lane count where it was (%d, budget %d)" % [DEATH._lanes_in_use, DEATH.cut_lanes(2)])
+	_check(c2["loops"] == 18 and c2["rims"] == 312, "the parallel cut caps the same loops as the serial one (%d, %d rims)" % [c2["loops"], c2["rims"]])
 	print("cut_rim_2425_check: %d failures" % failures)
 	quit(1 if failures else 0)

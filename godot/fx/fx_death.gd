@@ -2209,6 +2209,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false) 
 	else:
 		_run_cut_group(func(i: int) -> void: _seal_edges(pieces[i], abort), pieces.size(), lanes, "death cut edges")
 	if abort != null and abort.cancelled(): return []
+	# _run_cut_group handed the lanes back, so the loops reserve their own (Artoo on PR 2427)
+	lanes = 0 if pieces.size() < 2 or cut_serial else _reserve_cut_lanes(pieces.size(), share_lanes)
 	var sides := {}
 	for pc in pieces:
 		var seal: Dictionary = pc.get("_seal", {})
