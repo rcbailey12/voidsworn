@@ -91,6 +91,23 @@ show where damage landed. Shield coverage may shape the effect in space (6.11), 
 Why: Ryan wanted clearer ship state without bringing back shield facings. Set: Ryan, Nov 24 (R450), "specifically don't go
 back to the shield facing stuff".
 
+6.9a **Authored, not code-drawn.** Every effect in space (weapon fire, trails, hits, deaths, shields, engines, debris,
+wreck and station dressing) is built from authored assets: Blender meshes and textures, baked sims or flipbooks, on the
+layered effects path, made by per-layer and per-detail agents. Plain code shapes (untextured spheres, quads or particles
+with no authored texture, flipbook or mesh) retire from what the player sees. Code stays for board and interface drawing
+(hexes, lines, rings, plates, text) and for moving, timing and placing authored layers. Sounds follow 8.5a. Why: "it's
+literally just a green ball/blob with no detail, texture, anything. it all goes back to what we're seeing with effects where
+it's code-based" and "we need to remove most of the code-generated visuals and sounds. it's so distinct compared to blender
+and elevenlabs sound." Set: Ryan, Nov 30 2026 (R492).
+
+6.9b **One weight scale sets how big a weapon looks and sounds.** Each weapon's weight comes from its type, damage and role
+in the Godot weapon data, and each hit's from its severity (graze, solid, heavy, kill). One shared table turns that weight
+into the effect's size, layer count, flash and debris and the cue's loudness, low end and tail, so a heavy hitter lands
+bigger and heavier and a light gun stays quieter but audible. Variation across takes stays (8.4). Why: "all at one loudness
+sounds odd ... corona arc should be bigger, punchier, heavier weapon effects and VFX because it does a ton of damage. a
+smaller lance might be a bit quieter(though still audible), less effects, etc. everything should be consistent and cohesive
+together while also scaling based on how they belong and act in game." Set: Ryan, Nov 30 2026 (R493).
+
 ## 7. Movement
 
 7.1 **Movement is never sudden, jerky or stop-start, and feels like space**: thrusters fire wherever a ship would need them
@@ -178,3 +195,8 @@ fired (audit item 8). Set: Ryan's go (R193); built in issue 506.
 8.5 **Free and licensed sources only; music from free licensed tracks first; in battle brass and tactical percussion, a synth
 drone on the map.** Why: money and licences (3.8); his picks of Muse's decision pack ("For muse picks, agreed on all counts",
 R37). Set: Ryan (R37, R40). Ids: R37b, R40a, sound-05.
+
+8.5a **Recorded or generated sound files only; no code-synthesized cues.** Every cue the player hears is a mastered file
+(ElevenLabs generations, licensed or free recordings) with its takes (8.4), scaled by the weight table (6.9b); oscillator
+or noise cues built in code are replaced and removed. Why: Ryan, Nov 30 2026: "we need to remove most of the code-generated
+visuals and sounds. it's so distinct compared to blender and elevenlabs sound." Set: Ryan (R492).

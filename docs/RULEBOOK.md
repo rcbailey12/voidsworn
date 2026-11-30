@@ -271,6 +271,12 @@ sound, effect and screen the same cause reaches (backlog ships and effects inclu
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
 2026, playtest batch 2). Set: Ryan (R490).
+Each trace runs one chain: what Ryan saw, the cause, the proven stronger method (for art: Blender assets, baked sims and
+ElevenLabs files built by per-layer and per-detail agents; for logic and screens: one shared law plus an automatic check),
+applied to everything it reaches. Why: "the effects and issues look wrong and simple -> they're code-based -> we know blender
+and baked simulations are significantly stronger -> use those globally for all effects and detail -> we know the multi-agent
+layer approach gives us much more detail and higher fidelity/consistency -> we use that approach within blender, etc." (Ryan,
+Nov 30 2026 19:54 UTC). Set: Ryan (R492).
 
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
 quote per finding, OBSERVED or INFERRED. Findings come ranked, most important first; the job may set the count (reworded from
@@ -634,7 +640,7 @@ See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a), and 6.9a, 6.9b and 8.5a for authored effects and sound.
 
 ## 8. Battle sound
 
