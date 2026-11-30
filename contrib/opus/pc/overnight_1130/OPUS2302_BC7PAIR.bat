@@ -35,7 +35,7 @@ set "LABEL=2302"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot"
 rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: main 140eaec5 plus the probe (see above).
-set "PIN_NEW=@@PIN_NEW@@"
+set "PIN_NEW=9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e"
 set "PIN_OLD="
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
