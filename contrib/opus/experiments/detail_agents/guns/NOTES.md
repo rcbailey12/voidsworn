@@ -175,3 +175,63 @@ CROSS, ARC, SENSOR, SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
   stay.
 - The S11 sheet's feature text still says "deck cowls" (in torpedo_tubes and its change note). The sheet is not this agent's
   file, so it needs a wording fix to say "deck casemate".
+
+## Round 3: smaller, seamless torpedo casemate
+
+Ryan on round 2: "Can we make it a bit more seamless and not quite as large? I don't think our torpedoes are that large." The game
+draws the torp round at half size (godot/fx/fx_weapons.gd ROUND_SIZE torp 0.5).
+
+**Sheet changes** (`tools/blender/build_sheets/ships/voidsworn_S11.py`, as the coordinator allowed):
+- TUBE_R: 0.15 to 0.095 (63 percent).
+- TUBE_Z: 0.47 to 0.34. The bores now sit just clear of the deck.
+- TUBE_X: 2.62 to 2.642, so the muzzles stay at x 2.68 (the smaller collar stands out 0.4 TUBE_R). The muzzles are now
+  (2.68, plus or minus 0.36, 0.34): the same x and y, z 0.13 lower.
+- The "deck cowls" wording now says "deck casemate". This covers the comment lines, the feature text, the armour and break
+  notes, and the change note. The internal mark id `tube_cowls` is kept.
+
+**Kit change:** `_torpedo_casemate` is rewritten, with a new helper `_holeplate`.
+- **Mouths:** the bores are cut flush through a vertical armour face (a real hole: the face is a rectangle joined radially to
+  the bore circle, and the bore sleeve runs back from it). Each mouth has only a thin forged collar standing 0.14 R proud and a
+  ring of 8 small rivets in the face. No round bosses.
+- **Housing height and length:** the top is flat and no higher than the bores need (1.1 R over their centres, about 0.1 world
+  units). The flat roof over the bores is short (1.9 R). Behind it, one long shallow back slope runs into the deck, tapering
+  in plan to 70 percent width.
+- **Sides:** sloped cheeks fall from the top edges into the deck, so the housing is a low swelling of the deck armour, not a
+  part set on top.
+- **Ridge and ribs:** the ridge strap is gone. Only a flush spine rib (0.035 R proud) with three rivets runs down the back slope.
+- **Bores and footprint:** each bore is dark, with two loading rings and the next torpedo's nose seated inside with its ember
+  fuse band. The footprint follows TUBE_R, so the whole launcher shrank with the bore.
+
+**Triangles:**
+
+| S11 | before (cones, 37e8e158) | round 2 (e713b558) | round 3 |
+|---|---|---|---|
+| bow_launcher | 3800 | 3398 | 2282 |
+| outside total | 55202 | 54458 | 53774 |
+
+**Rounds:**
+- 4 S11 builds and 3 render rounds at samples 12:
+  - r1 was flat and too wide, with a deep face block.
+  - r2 was narrower, with a tapered back and a shorter face block.
+  - r3 tried leaning the face back above the bores as a glacis. The collars then stood out as hoods, and the sleeves showed
+    shading stripes, so it was reverted to r2.
+- Final: a small trim of the face block (1.25 R by 1.1 R round each bore), then the finals at samples 16.
+
+**Pictures:**
+- voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg (after round 3).
+- The `_pair` files compare 37e8e158 (the original cones) with round 3.
+- The `_round2_vs_round3_pair` files compare e713b558 with round 3.
+
+**Fit (all seven sheets, final):** S10, S11, S8, S9, S9O, SF3 and SB4 all have CLASH, MOUNT, STRUT, DRESS, CROSS, ARC, SENSOR,
+SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
+
+**Still weak:**
+- At camera 26 the launcher now reads as a low step in the deck armour. The two mouths are nearly invisible at that distance, so
+  it no longer says "torpedo tubes" from the battle camera. A paint cue (a dark mouth recess or a frost-white rim) would bring the
+  mouths back without adding size.
+- Close up, the face is still a plain vertical rectangle with sharp edges.
+- The cheeks are flat planes; they do not follow the hull's curved upper facets exactly, so the sides read as added planes
+  rather than truly grown out of the deck.
+- The mouths sit at y 0.36, past the flat deck (half-width 0.33 there), so the casemate has to span the deck edge. Moving the
+  bores in toward the centreline (TUBE_Y about 0.26) would let it sit wholly on the flat deck. That is the one change that would
+  make it truly seamless, and it moves the muzzles' y, so it is Ryan's call.
