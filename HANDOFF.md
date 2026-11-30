@@ -5,7 +5,7 @@
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
 seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; the Nov 30 playtest
 rulings are the newest rows. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
-contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** **Board:** one Opus thread merges (2.1), swaps at milestones
+contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job: one owner per area, no work on what the roadmap replaces. **Board:** one Opus thread merges (2.1), swaps at milestones
 or ~12 h (R480). Read review verdicts before any merge. Reviews: no model family reviews its own build (R501); Codex code
 reviews run gpt-6.2-sol, plan reviews gpt-6.2-astra (R502); every review is a PR comment (R499). Neon is dark.
 
