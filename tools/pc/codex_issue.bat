@@ -36,7 +36,8 @@ rem %TPC% is %TP% without its trailing backslash, for passing the tools folder a
 rem cmd merges "%TP%" with the next quoted argument because of the backslash before the quote).
 set "TPC=%TP:~0,-1%"
 rem Issue 947: each lane runs its own tools copy and its own board folder (build_b main: board, build_c lane B: board_b,
-rem build_d lane C: board_c, build_e lane D: board_d, build_f lane E: board_e, build_g lane F: board_f).
+rem build_d lane C: board_c, build_e lane D: board_d, build_f lane E: board_e, build_g lane F: board_f,
+rem build_h lane G: board_g, build_i lane H: board_h, build_j lane I: board_i, build_k lane J: board_j).
 rem The folder comes from where this file sits, so one runner file serves every lane. On Nov 17 a single
 rem hard-coded board\repo sent lanes C and D at the main chain's live checkout.
 for %%I in ("%TP%..\..") do set "LANEDIR=%%~fI"
@@ -48,7 +49,11 @@ if /i "%LANEDIR%"=="build_d" set "BOARD=board_c"
 if /i "%LANEDIR%"=="build_e" set "BOARD=board_d"
 if /i "%LANEDIR%"=="build_f" set "BOARD=board_e"
 if /i "%LANEDIR%"=="build_g" set "BOARD=board_f"
-if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_g^); no agent started & exit /b 2)
+if /i "%LANEDIR%"=="build_h" set "BOARD=board_g"
+if /i "%LANEDIR%"=="build_i" set "BOARD=board_h"
+if /i "%LANEDIR%"=="build_j" set "BOARD=board_i"
+if /i "%LANEDIR%"=="build_k" set "BOARD=board_j"
+if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_k^); no agent started & exit /b 2)
 set "R=%ROOT%\%BOARD%\repo"
 set "O=%ROOT%\%BOARD%\issue-%N%"
 set "ASSIGNED_BRANCH=codex/issue-%N%"
@@ -62,6 +67,10 @@ if /i "%BOARD%"=="board_c" set "PC_GPU_LANE=C"
 if /i "%BOARD%"=="board_d" set "PC_GPU_LANE=D"
 if /i "%BOARD%"=="board_e" set "PC_GPU_LANE=E"
 if /i "%BOARD%"=="board_f" set "PC_GPU_LANE=F"
+if /i "%BOARD%"=="board_g" set "PC_GPU_LANE=G"
+if /i "%BOARD%"=="board_h" set "PC_GPU_LANE=H"
+if /i "%BOARD%"=="board_i" set "PC_GPU_LANE=I"
+if /i "%BOARD%"=="board_j" set "PC_GPU_LANE=J"
 if not defined CODEX_TEST_ROOT goto :setup
 set "B=%CODEX_TEST_ROOT%"
 set "R=%CODEX_TEST_ROOT%\repo"

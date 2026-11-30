@@ -4,6 +4,41 @@
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
+  $bytes = & node.exe -p "require('node:os').freemem()"
+  if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
+  if ([long]$bytes -lt 6GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 6 GB)" }
+  if ($Lane -match '^[G-J]$') {
+    $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
+    if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
+    if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
+  }
+}
+function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
+  $logged = $false
+  while ($reason = Get-CodexStartHold $Lane $PcRoot) {
+    if (-not $logged) {
+      Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
+      $logged = $true
+    }
+    Start-Sleep -Seconds 60
+  }
+}
+function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
+  if ($Lane -notmatch '^[G-J]$') { return }
+  $live = Join-Path $PcRoot 'tools_live'
+  if (-not (Test-Path -LiteralPath $live)) { return }
+  $pointer = Join-Path $live 'current.txt'
+  $version = if (Test-Path -LiteralPath $pointer -PathType Leaf) { [IO.File]::ReadAllText($pointer).Trim() }
+  if ($version -match '^[0-9a-f]{12}$') {
+    $helper = Join-Path $live "$version/pc/gpu_slots.js"
+    if (Test-Path -LiteralPath $helper -PathType Leaf) {
+      $flag = & node.exe -p "require(process.argv[1]).codeOnlyLane(process.argv[2], '')" $helper $Lane
+      if ($LASTEXITCODE -eq 0 -and $flag -ceq $Lane) { return }
+    }
+  }
+  throw "tools_live does not refuse GPU work for lane $Lane. Refresh tools_live from main before starting this lane."
+}
 $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
@@ -23,6 +58,13 @@ if ($mode -eq 'run') {
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
+      $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+      Wait-CodexLaneStart $lane $pcRoot
+      Assert-CodexGpuRefusal $lane $pcRoot
+    }
     exit (Invoke-LockedRunner $start $n)
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
@@ -118,7 +160,7 @@ Rules:
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lanes C to F are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Lanes C to J are code only. Never launch GPU executables directly.
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
 - Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
   runner can copy them into docs/shots/issue-$n-codex and rewrite the links before publishing.
