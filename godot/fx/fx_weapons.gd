@@ -27,14 +27,12 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
 const HULL := preload("res://fx/fx_hull.gd")
 const SH := preload("res://fx/fx_shaders.gd")
-const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419 layer-split switch, off by default
 const DEATH := preload("res://fx/fx_death.gd")
 const WING := preload("res://render/squadron_wing.gd")
 const CRAFT := preload("res://render/squadron_craft.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const THORN := preload("res://fx/fx_acid_thorn.gd")   # issue 1877: Acid Thorns, the Chorus close-in weapon
 const SPECIAL := preload("res://fx/fx_special.gd")
-const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 
 const LOOK_BY_ID := {
 	"battery": "macro", "hbattery": "macro", "autocannon": "auto", "turret": "las", "laser": "plasma_cannon", "turbo": "plasma",

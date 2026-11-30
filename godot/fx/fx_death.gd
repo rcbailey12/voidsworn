@@ -17,9 +17,7 @@ const FLOOK_W := preload("res://fx/faction_look.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader per code for the session
-const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
-const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -3793,11 +3791,11 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 		var axis_w: Vector3 = (s.xf().basis * (gm[3] as Vector3)).normalized() if gm.size() >= 4 else s.xf().basis.x
 		var away: Vector3 = (s.xf().basis * (gm[0] as Vector3)).normalized() if gm.size() >= 4 else Vector3.FORWARD
 		var L: float = s.hull.L
-		var LY = LAYERS.mod("sparks")
-		if LY != null:   # issue 2419: curved core sparks and embers (fx/layers/sparks.gd); today's draws are burned
-			LY.core_sparks(fx, s, p, capital, cause, away, axis_w)
-			LY.burn(fx, (22 if capital else 16) * 5)
-		for j in (0 if LY != null else (22 if capital else 16)):
+		var LYS = LAYERS.mod("sparks")
+		if LYS != null:   # issue 2419: curved core sparks and embers (fx/layers/sparks.gd); today's draws are burned
+			LYS.core_sparks(fx, s, p, capital, cause, away, axis_w)
+			LYS.burn(fx, (22 if capital else 16) * 5)
+		for j in (0 if LYS != null else (22 if capital else 16)):
 			var d: Vector3
 			if cause == "big" or cause == "ram":   # shrapnel in a cone away from the impact (deaths_and_hits.md)
 				d = fx.rcone(away, 0.55)
