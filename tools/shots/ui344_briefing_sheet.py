@@ -23,9 +23,9 @@ def main():
     src, root = sys.argv[1], sys.argv[2]
     out = os.path.join(root, "docs", "shots", "ui_redesign", "briefing")
     fdir = os.path.join(root, "godot", "ui", "theme", "fonts")
-    head = ImageFont.truetype(os.path.join(fdir, "ChakraPetch-Bold.ttf"), 44)
-    cap = ImageFont.truetype(os.path.join(fdir, "ChakraPetch-SemiBold.ttf"), 30)
-    small = ImageFont.truetype(os.path.join(fdir, "ChakraPetch-Regular.ttf"), 24)
+    head = ImageFont.truetype(os.path.join(fdir, "Barlow-Medium.ttf"), 44)
+    cap = ImageFont.truetype(os.path.join(fdir, "Barlow-Medium.ttf"), 30)
+    small = ImageFont.truetype(os.path.join(fdir, "Barlow-Regular.ttf"), 24)
     have = {}
     for res in ("1080", "1440"):
         os.makedirs(os.path.join(out, res), exist_ok=True)
