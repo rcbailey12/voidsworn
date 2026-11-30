@@ -52,6 +52,15 @@ effect: a weapon hit, a shield response, a trail, a death.
 - Directions researched for the remaining options sheets (contrib/muse/design/look_references_2026_11/synthesis.md): sky
   Regional Colour Calmed, True Dark One Band, Planet Limb. Trails and beams are being built (issues 367, 800, 815).
 
+- **Layered effects are the method and the default (R485, Ryan, Nov 30 2026: "Layered effects seems significantly
+  better, let's ensure we're using that and scaling that").** A death or big hit is built by one agent per layer (flash,
+  core, debris, smoke, sparks, scorch), each judging its own layer in its own close clip, then one combined pass judges
+  them together at cameras 170 and 26 in a crowded battle. A layer a faction does not have stays absent (no smoke or flame
+  on Glasswright, Eclipse or Chorus). The layers live in `godot/fx/layers/` behind `VS_LAYER_SPLIT` until the switch-on
+  PR makes them the default; that PR needs a PC frame-time check with every layer on. Method and costs:
+  contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types
+  runs on the PC queue so each layer agent gets GPU clips.
+
 ## 2. Inputs
 
 - The look bench (godot/bench/, tools/pc/jobs/look_bench.bat, baseline docs/shots/look_bench/). For a death or a deep wound:
@@ -72,6 +81,7 @@ effect: a weapon hit, a shield response, a trail, a death.
 5. Measure on the strip at camera 170: the flash's widest lit extent in pixels and how many frames it lasts. Put the
    numbers beside the table's in the report.
 6. Make the before and after strip, camera 170 first. That strip is the one image for Ryan.
+   For a death or big hit, steps 3 to 6 run per layer first (R485), then once for the combined effect.
 7. Write what changed into this playbook if it taught anything (a new trap, a new moment).
 
 ### Shared effect kind IDs
