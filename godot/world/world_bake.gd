@@ -188,6 +188,7 @@ static func clear_static() -> void:
 	# Stop even if the service has not attached. Its deferred add will skip the freed node.
 	_stop_worker()
 	_old_swept = false
+	_bc7_encoder_available = null
 	_textures.clear()
 	_cache.clear()
 	_pins.clear()
@@ -441,6 +442,10 @@ func _use_bc7(colour: bool, size: Vector2i) -> bool:
 
 
 func _supports_bc7() -> bool:
+	return bc7_available()
+
+
+static func bc7_available() -> bool:
 	var rd := RenderingServer.get_rendering_device()
 	return rd != null and rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_BC7_UNORM_BLOCK, RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT) \
 		and rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_BC7_SRGB_BLOCK, RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT) \
@@ -452,7 +457,12 @@ static func _has_bc7_encoder() -> bool:
 	# Probe one block once so those builds keep the original keys and reuse the lossless disk cache.
 	if _bc7_encoder_available == null:
 		var probe := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
-		_bc7_encoder_available = probe.compress(Image.COMPRESS_BPTC) == OK and probe.get_format() == Image.FORMAT_BPTC_RGBA
+		# Image.compress logs an engine error if the optional encoder is absent.
+		var print_errors := Engine.print_error_messages
+		Engine.print_error_messages = false
+		var error := probe.compress(Image.COMPRESS_BPTC)
+		Engine.print_error_messages = print_errors
+		_bc7_encoder_available = error == OK and probe.get_format() == Image.FORMAT_BPTC_RGBA
 	return bool(_bc7_encoder_available)
 
 

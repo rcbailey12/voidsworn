@@ -9,6 +9,7 @@ const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared 
 const T_GILT := Color("#d0a64b")  # The title wordmark keeps its original gold.
 
 var main: Node
+var world_bc7_available := false
 var k := 1.0
 var root: Control
 var menu: VBoxContainer
@@ -549,6 +550,14 @@ func _toggle(t: String, key: String) -> Control:
 
 
 func _choice(t: String, key: String, opts: Array) -> Control:
+	if key == "world_bc7" and not world_bc7_available:
+		var off := _button("Off")
+		off.set_meta("setting_key", key)
+		off.disabled = true
+		off.focus_mode = Control.FOCUS_NONE
+		off.mouse_default_cursor_shape = Control.CURSOR_ARROW
+		off.tooltip_text = "BC7 is not available in this build or on this graphics device."
+		return Kit.row(t, off, k, _ctrl_w)
 	if not main.settings.has(key):
 		main.settings[key] = opts[0][0]   # a settings file from before this row reads as the list's first value
 	var label_of := func() -> String:

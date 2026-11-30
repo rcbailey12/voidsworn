@@ -196,7 +196,9 @@ func _disk() -> void:
 
 
 func _compression() -> void:
-	_check(BAKE._has_bc7_encoder(), "this headless engine build has the BC7 encoder")
+	if not BAKE._has_bc7_encoder():
+		print("  SKIP: fresh BC7 colour bake and compressed cache checks need a build with a BC7 encoder")
+		return
 	var svc := GateBake.new()
 	svc.name = "WorldBakes"
 	root.add_child(svc)
@@ -275,6 +277,7 @@ func _compression() -> void:
 	_check(svc.written == 2 and FileAccess.file_exists(bc7_board_path) and FileAccess.file_exists(bc7_colour_path),
 		"the worker writes separate authored and atomic mixed-format board entries")
 	BAKE.clear_static()
+	_check(BAKE._bc7_encoder_available == null, "clear_static resets the BC7 encoder probe")
 	svc.mock_board_key = ""
 	BAKE.touch(folder, board_on, 1.0)
 	BAKE.touch(folder, colour_on, 1.0)
@@ -294,6 +297,14 @@ func _compression() -> void:
 	var pruned := BAKE.prune(folder, 1, {}, "")
 	_check(pruned.after == 0 and bc7_board_path.get_file() in pruned.removed and bc7_colour_path.get_file() in pruned.removed,
 		"BC7 files count toward the disk cap and are pruned when unheld")
+	# Feed a fresh raster colour map to the real worker path, with no disk entry to load.
+	svc.add_to_group("battle_loading")
+	var fresh_key := BAKE.cache_key("bc7-fresh-raster", "", {}, SMALL)
+	svc._request(fresh_key, {"size": SMALL, "folder": folder, "bc7": svc._use_bc7(true, SMALL),
+		"raster_maps": fixture[0]}, false)
+	var fresh := await svc.result(fresh_key)
+	_check(fresh != null and fresh.get_format() == Image.FORMAT_BPTC_RGBA and fresh.has_mipmaps(),
+		"freshly baked raster colour is FORMAT_BPTC_RGBA with mips")
 	BAKE.bc7_enabled = false
 	BAKE.clear_static()
 	svc.queue_free()
