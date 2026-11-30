@@ -743,6 +743,12 @@ main fails the run. Why: docs-only review pushes ran 45 runner-minutes of Godot 
 Real-hull coverage is reported as skipped when the hulls are absent. Once the Board applies the R466 workflow patch, each run
 pins main once, keeps the rules safety net on PR heads and main, and fails `All checks` on branches without proof of the exact
 open PR head. The rollout and proof are in [issue 2341's hand-off](ci/checks_trust_2341.md).
+On a job branch the "What changed" job also picks the slow checks from the merge-base diff (tools/ci/select_checks.js
+lists every input): the rules safety net and the Godot rules job run only when godot/rules/, godot/campaign/ or another
+file they read changes (Godot game shard 1 then runs the campaign read checks), and the PC tool tests and naming lint rows
+run only when their own inputs change. Main, a hand run without a base, a non-main base and any change to .github/ or the
+selection run everything; each skip prints its reason, and `All checks` accepts a skipped job only when that plan said
+so. Why: only 21 of 83 merges Nov 27 to 29 touched the rules, yet every PR paid 11 to 14 minutes (issue 2383).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is

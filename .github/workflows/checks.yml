@@ -48,13 +48,19 @@ jobs:
   # Issue 1487 (audit GH-03): a push that changes only writing and pictures (tools/ci/docs_only.js says exactly which files
   # count) skips the four Godot jobs; the standing checks always run. Any other file, a failed lookup or a run started by
   # hand runs every check. "All checks" at the end always reports one pass or fail mark, skipped jobs included.
+  # Issue 2383: this job is also the one place that picks the slow checks a pull request needs (tools/ci/select_checks.js
+  # lists their inputs): the two rules jobs run only when a rules input changes, and the PC tool tests and naming lint rows
+  # of the standing checks only when their own inputs change. Main, a hand run without a base, a non-main base, a change
+  # to .github/ or to the selection itself run everything. Each skip and its reason is printed in the run summary.
   changes:
-    name: What changed (docs-only and zero-ahead pushes skip the Godot jobs)
+    name: What changed (picks the checks this push needs)
     if: ${{ !github.event.deleted }}   # a branch deletion is a push too: nothing to test
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       godot: ${{ steps.classify.outputs.godot }}
+      rules: ${{ steps.classify.outputs.rules }}
+      skip_rows: ${{ steps.classify.outputs.skip_rows }}
       main_sha: ${{ steps.classify.outputs.main_sha }}
       pr_head_sha: ${{ steps.classify.outputs.pr_head_sha }}
     steps:
@@ -72,16 +78,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node tools/ci/docs_only.js --self-test
+          node tools/ci/select_checks.js --self-test
           say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           godot() { echo "godot=$1" >> "$GITHUB_OUTPUT"; }
           output() { echo "$1" >> "$GITHUB_OUTPUT"; }
           pin_main() { output "main_sha=$pin"; say "Pinned main $pin"; }
+          everything() { output rules=true; output skip_rows=; }
           # The reusable workflow on main checks the pushed tree even when main has moved by the time this job starts.
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             pin=$GITHUB_SHA
             pin_main
             output pr_head_sha=
             say "Running on main: every check runs."
+            everything
             godot true
             exit 0
           fi
@@ -115,28 +124,31 @@ jobs:
           assess_pr "$RUNNER_TEMP/merged-changes.z"
           cat "$verdict" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = workflow_dispatch ] && [ -z "$BASE" ]; then
-            say "Started by hand with no base: every eligible check runs."; godot true; exit 0
+            say "Started by hand with no base: every eligible check runs."; everything; godot true; exit 0
           fi
           base=$pin
           # Artoo on PR 2373: a skip decision from any base other than main would not describe the merged tree the
           # verdict tests, so a non-main base never waives the Godot jobs.
           if [ -n "$BASE" ] && [ "$BASE" != main ]; then
-            say "Base $BASE is not main: every check runs."; godot true; exit 0
+            say "Base $BASE is not main: every check runs."; everything; godot true; exit 0
           fi
           if [ -z "$(git rev-list -1 "$base"..HEAD)" ]; then
-            say "Nothing ahead of the comparison base: the Godot jobs are skipped."; godot false; exit 0
+            say "Nothing ahead of the comparison base: the Godot jobs are skipped."; output rules=false; output skip_rows=; godot false; exit 0
           fi
           if git diff --name-only --no-renames "$base"...HEAD > "$RUNNER_TEMP/changed.txt"; then
             node tools/ci/docs_only.js "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/verdict.txt"
             cat "$RUNNER_TEMP/verdict.txt"
           else
-            say "Could not compare with the base: every check runs."; godot true; exit 0
+            say "Could not compare with the base: every check runs."; everything; godot true; exit 0
           fi
+          node tools/ci/select_checks.js "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/selection.txt"
+          grep -E '^(rules|skip_rows)=' "$RUNNER_TEMP/selection.txt" >> "$GITHUB_OUTPUT"
+          sed -n 's/^why: //p' "$RUNNER_TEMP/selection.txt" | tee -a "$GITHUB_STEP_SUMMARY"
           if grep -qx 'docs_only=true' "$RUNNER_TEMP/verdict.txt"; then
             say "Docs-only change: the Godot jobs are skipped. $(sed -n 2p "$RUNNER_TEMP/verdict.txt")"
             godot false
           else
-            say "Code changed: every check runs. $(sed -n 2p "$RUNNER_TEMP/verdict.txt")"
+            say "Code changed: the Godot game checks run. $(sed -n 2p "$RUNNER_TEMP/verdict.txt")"
             godot true
           fi
   standing-checks:
@@ -179,12 +191,16 @@ jobs:
         env:
           PIN: ${{ needs.changes.outputs.main_sha }}
         run: node contrib/opus/tools/check_em_dashes.js "$PIN...HEAD"
+      # Issue 2383: rows the changes job found not needed print "SKIP: ... not needed" with the reason; only the rows
+      # tools/ci/select_checks.js names can be skipped this way, and on main the list is always empty.
       - name: Run all standing checks
-        run: node contrib/opus/tools/run_all_checks.js --jobs 4   # issue 1489: four rows at once, same table
+        env:
+          SKIP_ROWS: ${{ needs.changes.outputs.skip_rows }}
+        run: node contrib/opus/tools/run_all_checks.js --jobs 4 --skip-rows "$SKIP_ROWS"   # issue 1489: four rows at once, same table
   godot-parity:
     name: Godot rules (saved results)
     needs: changes
-    if: needs.changes.outputs.godot == 'true'
+    if: needs.changes.outputs.godot == 'true' && needs.changes.outputs.rules == 'true'   # issue 2383: rules inputs only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -242,7 +258,7 @@ jobs:
   rules-safety:
     name: Rules safety net (Godot only)
     needs: changes
-    if: ${{ needs.changes.outputs.godot == 'true' && (github.ref == 'refs/heads/main' || needs.changes.outputs.pr_head_sha == github.sha) }}
+    if: ${{ needs.changes.outputs.godot == 'true' && needs.changes.outputs.rules == 'true' && (github.ref == 'refs/heads/main' || needs.changes.outputs.pr_head_sha == github.sha) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -357,6 +373,20 @@ jobs:
           { echo '### Bot battle'; echo '```'; grep '^bot battle:' "$RUNNER_TEMP/bot_battle.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if grep -qE 'SCRIPT ERROR|unknown event' "$RUNNER_TEMP/bot_battle.log"; then echo "SCRIPT ERROR or unknown event lines above"; exit 1; fi
           exit $code
+      # Issue 2383: the campaign checks in the rules job also run two read checks that load the campaign UI and the battle
+      # script, so most game files can break them. When the rules jobs are skipped, shard 1 runs the same two here, with
+      # the same pass rule as godot/campaign/test/run_campaign_checks.sh (exit 0 and the PASS line).
+      - name: Campaign read checks (rules jobs skipped, shard 1)
+        if: ${{ !cancelled() && steps.load.outcome == 'success' && matrix.shard == 1 && needs.changes.outputs.rules != 'true' }}
+        run: |
+          bad=0
+          for check in nem_read_test:'Nemesis read: PASS' map_readonly_test:'Map read-only: PASS'; do
+            name=${check%%:*}; pass=${check#*:}
+            code=0; timeout -k 10 300 "$GODOT" --headless --path godot --script "res://campaign/test/$name.gd" > "$RUNNER_TEMP/$name.log" 2>&1 || code=$?
+            if [ $code -eq 0 ] && grep -E "^$pass" "$RUNNER_TEMP/$name.log"; then echo "$pass" >> "$GITHUB_STEP_SUMMARY"
+            else echo "FAIL: $name, exit $code" | tee -a "$GITHUB_STEP_SUMMARY"; grep -E '^FAIL|SCRIPT ERROR' "$RUNNER_TEMP/$name.log" | head -8; bad=1; fi
+          done
+          exit $bad
   # (d) the A16 death seam (issue 600) on its own job, so a stale fixture record never fails a branch by itself (issue 1174).
   # The record (tools/recipe/sheet_fixture_hash.py) hashes shared kit files (kit.py, export7.py, contract.py, variants.py,
   # gamedata.py, shared hardpoints.py and turrets.py), so every shared kit fix (R333) used to fail here until someone rebaked
@@ -440,14 +470,16 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           GODOT: ${{ needs.changes.outputs.godot }}
+          RULES: ${{ needs.changes.outputs.rules }}
           PR_HEAD_SHA: ${{ needs.changes.outputs.pr_head_sha }}
           MAIN_SHA: ${{ needs.changes.outputs.main_sha }}
         run: |
           node <<'NODE'
           const fs = require("node:fs");
-          const { RESULTS, GODOT, PR_HEAD_SHA, MAIN_SHA, GITHUB_REF, GITHUB_SHA, GITHUB_STEP_SUMMARY } = process.env;
+          const { RESULTS, GODOT, RULES, PR_HEAD_SHA, MAIN_SHA, GITHUB_REF, GITHUB_SHA, GITHUB_STEP_SUMMARY } = process.env;
           const results = JSON.parse(RESULTS);
           const godotJobs = ["godot-parity", "rules-safety", "godot-game", "a16-fixture"];
+          const rulesJobs = ["godot-parity", "rules-safety"];   // issue 2383: skipped when no rules input changed
           const isMain = GITHUB_REF === "refs/heads/main";
           const report = line => {
             console.log(line);
@@ -464,7 +496,8 @@ jobs:
               "). Open the PR and dispatch checks on its current head. This run cannot pass All checks.");
             process.exit(1);
           }
-          if (isMain ? GODOT !== "true" || MAIN_SHA !== GITHUB_SHA : !["true", "false"].includes(GODOT)) {
+          const plan = ["true", "false"];
+          if (isMain ? GODOT !== "true" || RULES !== "true" || MAIN_SHA !== GITHUB_SHA : !plan.includes(GODOT) || !plan.includes(RULES)) {
             report("::error::Missing or invalid check plan for this commit.");
             process.exit(1);
           }
@@ -472,8 +505,12 @@ jobs:
           jobs.delete("changes");
           const bad = [...jobs].filter(job => {
             const result = results[job]?.result;
-            return result !== "success" && !(result === "skipped" && GODOT === "false" && godotJobs.includes(job));
+            const planned = (GODOT === "false" && godotJobs.includes(job)) || (RULES === "false" && rulesJobs.includes(job));
+            return result !== "success" && !(result === "skipped" && planned);
           });
+          for (const job of rulesJobs) {
+            if (RULES === "false" && GODOT === "true" && results[job]?.result === "skipped") report(job + ": skipped by plan, no rules input changed");
+          }
           if (bad.length) {
             report("::error::Jobs failed, were cancelled, or were unexpectedly skipped: " + bad.join(", "));
             process.exit(1);

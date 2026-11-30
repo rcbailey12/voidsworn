@@ -9,7 +9,8 @@
 // suite itself, not inside this test (a nested full run would take minutes).
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { buildChecks, fastSelected, ROOT } = require('./run_all_checks.js');
+const { buildChecks, fastSelected, selectionSkips, ROOT } = require('./run_all_checks.js');
+const { ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
 
 const failures = [];
 function check(label, ok) {
@@ -48,6 +49,28 @@ function cliProbe(only) {
 }
 const slowProbe = cliProbe('r1_tests');
 check('CLI: --fast --only r1_tests prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
+
+// Issue 2383: the changes job's --skip-rows list names only real, non-gate rows from tools/ci/select_checks.js.
+for (const name of ROW_GROUPS.flatMap(g => g.rows)) {
+  const row = checks.find(c => c.name === name);
+  check('selection row exists and is not a gate: ' + name, Boolean(row) && !row.gate);
+}
+const skips = selectionSkips(checks, 'naming_lint_game, r1_tests');
+check('selectionSkips gives each named row its reason', skips.size === 2 && /^SKIP: naming lint not needed: /.test(skips.get('naming_lint_game')));
+check('an empty --skip-rows list skips nothing', selectionSkips(checks, '').size === 0);
+const refused = name => { try { selectionSkips(checks, name); return false; } catch (e) { return true; } };
+check('a row the selection never skips is refused', refused('b1_tests'));
+check('an unknown row is refused', refused('no_such_row'));
+check('a gate row is refused', (() => { try { selectionSkips([{ name: 'naming_lint_game', gate: true }], 'naming_lint_game'); return false; } catch (e) { return true; } })());
+function cliRun(args) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), ...args],
+    { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
+  return { status: r.status, output: (r.stdout || '') + (r.stderr || '') };
+}
+const skipProbe = cliRun(['--only', 'naming_lint_game', '--skip-rows', 'naming_lint_game']);
+check('CLI: a selection skip prints its reason and passes', skipProbe.status === 0 && /^SKIP: naming_lint_game .*naming lint not needed/m.test(skipProbe.output));
+const badProbe = cliRun(['--only', 'b1_tests', '--skip-rows', 'b1_tests']);
+check('CLI: a skip outside the selection fails before any row runs', badProbe.status === 1 && !/Running b1_tests/.test(badProbe.output));
 
 if (failures.length) {
   console.log('FAIL: fast selection broken: ' + failures.join('; '));

@@ -76,7 +76,7 @@ try {
   fs.mkdirSync(at('repo/.github/workflows'), { recursive: true });
   fs.mkdirSync(at('repo/tools/ci'), { recursive: true });
   fs.writeFileSync(workflow, checks);
-  for (const file of ['docs_only.js', 'pr_checks.js']) fs.copyFileSync(path.join(root, 'tools/ci', file), at('repo/tools/ci/' + file));
+  for (const file of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) fs.copyFileSync(path.join(root, 'tools/ci', file), at('repo/tools/ci/' + file));
   assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
   for (const ext of ['wav', 'ogg', 'mp3']) assert.ok(cache.includes("      - 'godot/**/*." + ext + "'"), 'missing cache trigger for ' + ext);
@@ -98,7 +98,7 @@ try {
   fs.writeFileSync(at('prs.json'), JSON.stringify([{ ...pr, body: 'Rules change: one changed battle is explained' }]));
   r = run(classify);
   assert.equal(r.status, 0, r.log);
-  assert.equal(read(output), 'main_sha=' + pin + '\npr_head_sha=' + head + '\ngodot=true\n');
+  assert.equal(read(output), 'main_sha=' + pin + '\npr_head_sha=' + head + '\nrules=true\nskip_rows=\ngodot=true\n');
   assert.match(read(summary), new RegExp('Pinned main ' + pin));
   assert.equal(read(trace).match(/^fetch /gm).length, 1);
   assert.equal(read(calls).trim(), '1');
@@ -123,7 +123,7 @@ try {
   assert.equal(read(trace).match(/^gh /gm).length, 1);
   r = run(classify, { GITHUB_REF: 'refs/heads/main', BASE: 'a-requested-base' });
   assert.equal(r.status, 0, r.log);
-  assert.equal(read(output), 'main_sha=' + head + '\npr_head_sha=\ngodot=true\n');
+  assert.equal(read(output), 'main_sha=' + head + '\npr_head_sha=\nrules=true\nskip_rows=\ngodot=true\n');
   assert.equal(read(trace), '');
   console.log('Patched changes: exact head after 3 polls, stale head rejected after 12, API failure propagated, main runs all checks');
 
@@ -139,7 +139,7 @@ try {
   const docs = Object.fromEntries(godot.map(job => [job, 'skipped']));
   function verdict(label, patch, extra, status, message) {
     const results = Object.fromEntries(Object.entries({ ...all, ...patch }).map(([job, result]) => [job, { result }]));
-    const outcome = run(gate, { RESULTS: JSON.stringify(results), GODOT: 'true', PR_HEAD_SHA: head, MAIN_SHA: pin, ...extra });
+    const outcome = run(gate, { RESULTS: JSON.stringify(results), GODOT: 'true', RULES: 'true', PR_HEAD_SHA: head, MAIN_SHA: pin, ...extra });
     assert.equal(outcome.status, status, label + '\n' + outcome.log);
     assert.match(outcome.log, message, label);
     assert.match(read(summary), message, label);
@@ -161,7 +161,15 @@ try {
   verdict('failed Godot on a docs plan', { ...docs, 'godot-game': 'failure' }, { GODOT: 'false' }, 1, /unexpectedly skipped: godot-game/);
   verdict('skipped standing on a docs plan', { ...docs, 'standing-checks': 'skipped' }, { GODOT: 'false' }, 1, /unexpectedly skipped: standing-checks/);
   verdict('docs-only on main is invalid', docs, { ...main, GODOT: 'false' }, 1, /invalid check plan/);
-  console.log('Patched All checks: 15 verdict cases pass, including a failed new dependency, orphan and wrong-head failures');
+  // Issue 2383: the two rules jobs may be skipped only when the plan says no rules input changed.
+  const rules = { 'godot-parity': 'skipped', 'rules-safety': 'skipped' };
+  verdict('rules jobs skipped by plan', rules, { RULES: 'false' }, 0, /^rules-safety: skipped by plan, no rules input changed$/m);
+  verdict('rules jobs skipped without a plan', rules, {}, 1, /unexpectedly skipped: godot-parity, rules-safety/);
+  verdict('rules plan missing', {}, { RULES: '' }, 1, /invalid check plan/);
+  verdict('rules skipped on main is invalid', rules, { ...main, RULES: 'false' }, 1, /invalid check plan/);
+  verdict('game skipped on a rules-skip plan', { ...rules, 'godot-game': 'skipped' }, { RULES: 'false' }, 1, /unexpectedly skipped: godot-game/);
+  verdict('failed parity on a rules-skip plan', { 'godot-parity': 'failure' }, { RULES: 'false' }, 1, /unexpectedly skipped: godot-parity/);
+  console.log('Patched All checks: 21 verdict cases pass, including a failed new dependency, orphan, wrong-head and rules-plan failures');
 
   const merge = runBlock(texts.get('merge-main/action.yml'), '- name: Merge main in', 8);
   r = run(merge, { PINNED_MAIN: '' });
