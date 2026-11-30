@@ -456,6 +456,13 @@ global learning and shaping the approach". So the method, for every ship of ever
   ends of every truss strut (K.strut, any faction) inside a hull mesh or within 4 cm of its surface; the MOUNT test alone
   passed a strut fixed at one end and hanging in an open bay at the other. On an open section, land the end on the flange or
   wall that is actually there at that point, and give way to bay dressing rather than run through it.
+- Every piece sits on something (issue 2460 round 2, the playtest root cause map RC7: "if one ship has this issue, i'm
+  betting others do"). The fit check's DRESS test (clash.py check 2c) joins every mesh, dressing included, into a touch
+  graph (overlapping, or within the MOUNT test's 5 cm) and fails any piece or cluster that does not reach the main hull; a
+  part's piece held wholly inside its own housing (a gland in a throat) belongs to it. Dressing laid over the hull (blades,
+  shingles, panels) registers keep-outs so no hull plate is laid under it, and overlapping rows ride on each other instead of
+  passing through. Surface parts take their roll from the ship's axes, never an arbitrary perpendicular: a square part at 45
+  degrees to every hull line reads as stuck on (the Archive-ship's thrusters).
 - Weapons carry the hull's detail density, measured (R224: Ryan on the Eclipse weapons, "They also just look smoother and
   less detailed, maybe slightly less poly than the rest of the ship"). The fit check reports, per part type, triangles
   per square unit of surface and edge features (seams, steps, bevels, greebles) per square unit against the hull's own; a

@@ -194,7 +194,30 @@ def build(K):
     import kit as kk
     nf = 0
     # issue 618: the last row ends at the hull's end (was 0.6 past the old end), so the stacked nozzles stand clear behind the feathers
-    for row, (x0, lift0, lift1, L) in enumerate(((-8.2, 0.02, 0.06, 2.0), (-9.4, 0.03, 0.08, 2.0), (-10.6, 0.04, 0.12, 0.8))):
+    # issue 2460 round 2 (Ryan's Nov 30 playtest, the Archive-ship: "back paneling merged"): the blades crossed each other (64
+    # blade-on-blade crossings) and the hull plating poked up through them. Now they shingle: each blade is at most 86 percent
+    # of its row's spacing round the hull, so neighbours never meet; each aft row's roots ride on the tails of the row ahead
+    # (lift from that row's top), so rows overlap without crossing; and no hull plate is laid under a blade (keep-outs).
+    def perim(x):
+        s_ = kk.sec_at(HULL, x); ring_ = kk._round_sec(s_[1], s_[2], s_[3], s_[4], 0.0, 96, *PEXP)
+        return sum(math.hypot(ring_[i][0] - ring_[i - 1][0], ring_[i][1] - ring_[i - 1][1]) for i in range(96))
+    ROWS = [(-8.2, 2.0), (-9.4, 2.0), (-10.6, 0.8)]
+    TH0, RISE, CLEAR = 0.08, 0.04, 0.012
+
+    def row_top(r, x):
+        """the top of row r's blades at station x (lift plus thickness), or 0 where the row is not"""
+        if r < 0:
+            return 0.0
+        x0_, L_ = ROWS[r]; f_ = (x0_ - x) / L_
+        if f_ < 0 or f_ > 1:
+            return 0.0
+        return lifts[r][0] + (lifts[r][1] - lifts[r][0]) * f_ * f_ + TH0 * (1 - 0.5 * f_)
+    lifts = []
+    for row, (x0, L) in enumerate(ROWS):
+        l0 = max(0.02, row_top(row - 1, x0) + CLEAR)
+        lifts.append((l0, l0 + RISE))
+    for row, (x0, L) in enumerate(ROWS):
+        lift0, lift1 = lifts[row]
         for k in range(12):
             a = math.radians(15 + 30 * k + (15 if row == 1 else 0))
             sec = []
@@ -207,8 +230,9 @@ def build(K):
                 best = min(range(96), key=lambda i: abs(math.atan2(ring[i][1] - zc, ring[i][0]) - math.atan2(math.sin(a), math.cos(a))))
                 p0 = Vector((x, ring[best][0], ring[best][1])); p1 = Vector((x, ring[(best + 1) % 96][0], ring[(best + 1) % 96][1]))
                 tang = (p1 - p0).normalized(); nrm = Vector((0, p0.y, p0.z - zc)).normalized()
-                w = 1.04 * (1 - f) + 0.34 * f; lift = lift0 + (lift1 - lift0) * f * f; th = 0.08 * (1 - 0.5 * f)
+                w = min(1.04 * (1 - f) + 0.34 * f, 0.86 * perim(x) / 12); lift = lift0 + (lift1 - lift0) * f * f; th = TH0 * (1 - 0.5 * f)
                 c = p0 + nrm * lift
+                K.keepouts.append((p0.copy(), w / 2))   # no hull plate under the blade
                 sec.append([c - tang * w / 2, c + tang * w / 2, c + tang * w / 2 * 0.92 + nrm * th, c - tang * w / 2 * 0.92 + nrm * th])
             ob = K.loft_rings('E11_feather_%d_%d' % (row, k), sec, ['violet', 'mauve', 'shade2'][(row + k) % 3])
             # the thickness step: a narrower second plate on each blade's root half
@@ -341,5 +365,8 @@ def build(K):
 
     K.change('The crescent band is 1.65 wide at its sides', 'the plan of record (the 8c sheet\'s top view) gives 1.3, the beauty reads broader; the band sits between the two so the beauty\'s fat brim reads without losing the plan')
     # ---------- the fit report's fix column: every finding on the first full layout (/tmp before/deathless_E11_fit.json, kept in fit_report.md) ----------
+    K.fix('Stern feathers crossing each other and pierced by the hull plating (issue 2460 round 2, Ryan\'s Nov 30 playtest: the back panelling read as merged)',
+          'blades narrowed to 86 percent of their row\'s spacing so neighbours never meet; each aft row rides on the row ahead; no hull plate laid under a blade (64 blade crossings and 110 plate piercings before, 17 resting contacts after)')
+    K.fix('Thrusters Q1 and Q2 sat at 45 degrees to every hull line (the playtest\'s "diagonal pieces stuck on")', 'kit.py thruster: the quad\'s long axis now runs along the ship on every hull (was an arbitrary roll)')
     K.fix('F1 (aft flak twin) intersecting HB1 (the deck housing), and sweeping through it from bearing -30 to 30', 'the housing made shorter (0.5) and moved forward to 4.6 aft of amidships; the twin moved aft to 6.4, so its barrels clear the housing at every bearing')
     K.fix('T1 (fore twin) firing aft blocked by T2\'s plinth at bearings 175 and -175', 'T2 moved aft (to 57 percent) and T1 raised on a low round drum, so T1\'s highest line passes over T2\'s muzzles; both twins carry 2.0 barrels')

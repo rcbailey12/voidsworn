@@ -903,7 +903,13 @@ class Kit:
 
     def thruster(self, fid, pos, normal, src='designed', note='', inv=(), r=0.35):
         p = Vector(pos); n = Vector(normal).normalized()
-        part = self.emit(fid, HP.thruster(r), HP.frame(p, n.orthogonal(), n), inv)
+        # issue 2460 round 2 (Ryan's Nov 30 playtest, the Archive-ship's "diagonal pieces stuck on"): the quad's roll came from
+        # n.orthogonal(), an arbitrary direction, so on a slanted face it sat at 45 degrees to every hull line. Its long axis now
+        # runs along the ship (local +X across the girth, n x ship +X), or across the beam on a face that looks fore or aft.
+        g = n.cross(Vector((1.0, 0.0, 0.0)))
+        if g.length < 0.3:
+            g = n.cross(Vector((0.0, 0.0, 1.0)))
+        part = self.emit(fid, HP.thruster(r), HP.frame(p, g.normalized(), n), inv)
         self.fitdata.append(dict(id=fid, kind='thruster', cones=[dict(apex=tuple(p + n * 0.3 * r / 0.35), dir=tuple(n), r0=0.25 * r / 0.35, half=20.0,
                                                                   length=1.2 * max(0.6, r / 0.35))]))
         self.features.append(dict(id=fid, kind='thruster', what='attitude thruster quad', count=1, pos=tuple(p),

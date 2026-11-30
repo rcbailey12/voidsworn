@@ -6,6 +6,7 @@
 #   2. MOUNT    every part touches the hull through a mount piece (or sits on another part where the sheet says so).
 #   2b. STRUT   (issue 2460) every truss strut ends on hull metal at both ends: each end point inside a hull mesh or within
 #               4 cm of its surface. MOUNT alone passed struts whose outer end hung in an arc's open bay.
+#   2c. DRESS   (RC7) every piece, dressing included, reaches the main hull through pieces that touch (overlap or within 5 cm, the MOUNT test's reach).
 #   3. ARC      every gun, at every bearing of its data.js slot arc (core.js inArc: F 60 either side of the bow, P and S 30 to
 #               150 off the bow, T all round), has a clear line at some elevation it can reach (deck and belly turrets 0 to 30
 #               degrees off the mount plane, casemates -10 to +20), out to 60 percent of the ship's length. A hit inside the
@@ -36,6 +37,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 ARCS = {'F': (-60.0, 60.0), 'P': (30.0, 150.0), 'S': (-150.0, -30.0), 'T': (-180.0, 180.0), 'R': (120.0, 240.0)}
+DRESS_TOL = 0.05                               # RC7: pieces this close touch (check 2c; the MOUNT test's reach)
 STRUT_TOL = 0.04                               # issue 2460: a strut end must sit within this of hull metal (check 2b)
 SENSOR_KINDS = ('dish', 'antenna', 'mast')     # R240: the part kinds no gun may sit behind or aim through (check 3c)
 
@@ -176,6 +178,59 @@ def run(K, out, code, length, verbose=True):
                 add('STRUT', f['id'], 'hull', q, 'strut %s touches nothing: nearest hull %s' % (
                     tag, 'none near' if best is None else '%s, %.2f away' % (best[1], best[0])))
         struts.append(dict(id=f['id'], ends=ends))
+
+    # ---- 2c. dressing (RC7, issue 2460 round 2: "every piece of every ship sits on something"). Dressing (plates, blades,
+    # frames, pipes, tanks, lights laid as hull) counts as hull above, so nothing tested that it touches anything. Every mesh,
+    # hull or part, joins a touch graph (meshes overlap, or a vertex lies within DRESS_TOL of the other's surface); every
+    # piece must reach the main hull (the largest hull mass) through it. A piece or cluster that reaches nothing floats. A
+    # part's piece held wholly inside another piece of the same part (inside its box) belongs to it.
+    def touching(a, b):
+        if any(a['lo'][k] > b['hi'][k] + DRESS_TOL or b['lo'][k] > a['hi'][k] + DRESS_TOL for k in range(3)):
+            return False
+        if a['bvh'].overlap(b['bvh']):
+            return True
+        for x, y in ((a, b), (b, a)):
+            step = max(1, len(x['V']) // 300)
+            for v in x['V'][::step]:
+                if any(v[k] < y['lo'][k] - DRESS_TOL or v[k] > y['hi'][k] + DRESS_TOL for k in range(3)):
+                    continue
+                hit = y['bvh'].find_nearest(v, DRESS_TOL)
+                if hit[0] is not None:
+                    return True
+        return False
+    def enclosed(a, b):
+        # a piece held inside its own part's housing (a gland deep in a throat, a core in its cage): part of that part
+        return a['grp'] != 'hull' and a['grp'] == b['grp'] and all(b['lo'][k] <= a['lo'][k] and a['hi'][k] <= b['hi'][k] for k in range(3))
+    par = list(range(len(rec)))
+
+    def root(i):
+        while par[i] != i:
+            par[i] = par[par[i]]; i = par[i]
+        return i
+    order = sorted(range(len(rec)), key=lambda i: rec[i]['lo'].x)
+    for ii, i in enumerate(order):
+        a = rec[i]
+        for j in order[ii + 1:]:
+            b = rec[j]
+            if b['lo'].x > a['hi'].x + DRESS_TOL:
+                break
+            if root(i) != root(j) and (touching(a, b) or enclosed(a, b) or enclosed(b, a)):
+                par[root(i)] = root(j)
+    vol = lambda r: (r['hi'] - r['lo']).x * (r['hi'] - r['lo']).y * (r['hi'] - r['lo']).z
+    main = max((i for i, r in enumerate(rec) if r['grp'] == 'hull'), key=lambda i: vol(rec[i]), default=None)
+    floats = {}
+    if main is not None:
+        for i, r in enumerate(rec):
+            if root(i) != root(main):
+                floats.setdefault(root(i), []).append(r)
+    dress = []
+    for cl in floats.values():
+        cl.sort(key=lambda r: -vol(r))
+        names = [r['name'] for r in cl]
+        lo = Vector([min(r['lo'][k] for r in cl) for k in range(3)]); hi = Vector([max(r['hi'][k] for r in cl) for k in range(3)])
+        dress.append(dict(pieces=names, lo=list(lo), hi=list(hi)))
+        add('DRESS', cl[0]['grp'] if cl[0]['grp'] != 'hull' else cl[0]['name'], 'hull', (lo + hi) / 2,
+            'floats: %d piece%s touching nothing that reaches the hull (%s%s)' % (len(cl), '' if len(cl) == 1 else 's', ', '.join(names[:4]), ', ...' if len(cl) > 4 else ''))
 
     def cast(o, d, L, own):
         """first hit along a ray that is not the part itself: (distance, group, object name) or None"""
@@ -496,9 +551,9 @@ def run(K, out, code, length, verbose=True):
                 else:
                     sec.append([b_, b_])
             c['detail'] += '; blocked bearings ' + ', '.join('%d to %d' % (a_, b_) if a_ != b_ else '%d' % a_ for a_, b_ in sec)
-    res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'STRUT', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
-               tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes), struts=len(struts)),
-               arcs=arcs, struts=struts, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow])
+    res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
+               tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes), struts=len(struts), dress_floats=len(dress)),
+               arcs=arcs, struts=struts, dress=dress, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow])
     json.dump(res, open(os.path.join(out, code + '_fit.json'), 'w'), indent=1, default=lambda v: list(v) if hasattr(v, '__iter__') else str(v))
     if verbose:
         print('FIT', code, res['counts'], res['tested'])
