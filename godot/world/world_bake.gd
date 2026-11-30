@@ -48,13 +48,16 @@ var _failed_shaders := {}
 var _worker_no_device := false
 var _worker_failed_shaders := {}
 
-# Issue 1434: encoding and pruning must wait until the loading cover lifts.
+# Issue 1434: disk writes and pruning must wait until the loading cover lifts.
 # work_stage (0 idle, 1 read, 2 compute, 3 save, 4 prune, 5 mips) is for the load bench.
 static var work_stage := 0
+static var bc7_enabled := false   # sampled on main when queuing a request, never read by the worker
+static var _bc7_encoder_available: Variant = null
 var written := 0
 var write_failed := 0
 const SAVE_JOB := "#save"
 const BOARD_SUFFIX := ".bake"
+const BC7_SUFFIX := ".bc7"
 const BOARD_FORMATS := [Image.FORMAT_RGBA8, Image.FORMAT_RGBA8, Image.FORMAT_RF]
 
 # Issue 1765: a battle opened as the main scene builds its world and board inside its own _ready, while the root is
@@ -273,20 +276,26 @@ func authored(path: String, size: Vector2i, split_relief := false, urgent := fal
 
 # Queues an authored map without waiting; returns its key for result(). A caller with several maps requests them all
 # first, so nothing else can slip in between them (Artoo, PR 1776).
-static func authored_key(path: String, size: Vector2i, split_relief := false) -> String:
-	return (path + "|" + str(FileAccess.get_modified_time(path)) + "|" + str(size) + "|" + str(split_relief)).sha256_text()
+static func authored_key(path: String, size: Vector2i, split_relief := false, bc7 := false) -> String:
+	var key := (path + "|" + str(FileAccess.get_modified_time(path)) + "|" + str(size) + "|" + str(split_relief)).sha256_text()
+	return _format_key(key, bc7 and not split_relief)
 
 # Issue 1434 (Artoo on 002e143f): whether an authored map's texture is still made and held, asked without starting a
 # request or a pin (a trim drops the image and its texture together).
 static func authored_texture_resident(path: String, size: Vector2i, split_relief := false) -> bool:
-	var entry: Variant = _cache.get(authored_key(path, size, split_relief))
+	var owner := _find_service(Engine.get_main_loop() as SceneTree)
+	if owner == null: return false
+	var bc7: bool = owner._use_bc7(not split_relief, size)
+	var entry: Variant = _cache.get(authored_key(path, size, split_relief, bc7))
 	if entry is RockyRelief:
 		return entry.height != null and entry.masks != null and _textures.has(entry.height.get_instance_id()) and _textures.has(entry.masks.get_instance_id())
 	return entry is Image and _textures.has((entry as Image).get_instance_id())
 
 func request_authored(path: String, size: Vector2i, split_relief := false, urgent := false) -> String:
-	var key := authored_key(path, size, split_relief)
-	_owner()._request(key, {"path": path, "size": size, "split_relief": split_relief}, urgent)
+	var owner := _owner()
+	var bc7: bool = owner._use_bc7(not split_relief, size)
+	var key := authored_key(path, size, split_relief, bc7)
+	owner._request(key, {"path": path, "size": size, "split_relief": split_relief, "bc7": bc7, "folder": _folder()}, urgent)
 	return key
 
 
@@ -300,15 +309,18 @@ func relief_result(key: String) -> RockyRelief:
 
 
 func board_maps(key: String, code: String, params: Dictionary, size: Vector2i) -> Array:
-	key = board_key(key, code, params, size)
 	var owner := _owner()
-	owner._request(key, owner._bake_job(code, params, size, true), true)
+	var bc7: bool = owner._use_bc7(true, size)
+	key = board_key(key, code, params, size, bc7)
+	var work: Dictionary = owner._bake_job(code, params, size, true)
+	work["bc7"] = bc7
+	owner._request(key, work, true)
 	var maps: Variant = await owner._result(key)
 	return maps if maps is Array else []
 
 
-static func board_key(key: String, code: String, params: Dictionary, size: Vector2i) -> String:
-	return cache_key(key + "|board_rf1", code + BOARD_OUTPUTS, params, size)
+static func board_key(key: String, code: String, params: Dictionary, size: Vector2i, bc7 := false) -> String:
+	return _format_key(cache_key(key + "|board_rf1", code + BOARD_OUTPUTS, params, size), bc7)
 
 
 # Read the value before releasing the pin. A trim can evict the just-collected
@@ -394,10 +406,13 @@ func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips:
 
 
 func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false) -> String:
-	key = cache_key(key, code, params, size)
 	var owner := _owner()
+	# World._load_planet names the backdrop albedo pass planet|...|a. Leave packed data and all sky keys alone.
+	var bc7: bool = owner._use_bc7(not half_mips and key.begins_with("planet|") and key.ends_with("|a"), size)
+	key = _format_key(cache_key(key, code, params, size), bc7)
 	var work: Dictionary = owner._bake_job(code, params, size, false)   # the owner holds the recovery state
 	work["half_mips"] = half_mips
+	work["bc7"] = bc7
 	owner._request(key, work, urgent)
 	return key
 
@@ -414,6 +429,31 @@ func _bake_job(code: String, params: Dictionary, size: Vector2i, board: bool) ->
 
 func _display_renderer() -> String:
 	return "" if DisplayServer.get_name() == "headless" else RenderingServer.get_current_rendering_method()
+
+
+static func _format_key(key: String, bc7: bool) -> String:
+	return (key + "|bc7").sha256_text() if bc7 else key
+
+
+func _use_bc7(colour: bool, size: Vector2i) -> bool:
+	# The compressor can pad the base level to whole blocks. Keep the requested dimensions instead.
+	return bc7_enabled and colour and size.x > 0 and size.y > 0 and size.x % 4 == 0 and size.y % 4 == 0 and _supports_bc7()
+
+
+func _supports_bc7() -> bool:
+	var rd := RenderingServer.get_rendering_device()
+	return rd != null and rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_BC7_UNORM_BLOCK, RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT) \
+		and rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_BC7_SRGB_BLOCK, RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT) \
+		and _has_bc7_encoder()
+
+
+static func _has_bc7_encoder() -> bool:
+	# Stock Windows export templates omit the BC7 encoder even on GPUs that can sample BC7.
+	# Probe one block once so those builds keep the original keys and reuse the lossless disk cache.
+	if _bc7_encoder_available == null:
+		var probe := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+		_bc7_encoder_available = probe.compress(Image.COMPRESS_BPTC) == OK and probe.get_format() == Image.FORMAT_BPTC_RGBA
+	return bool(_bc7_encoder_available)
 
 
 # The worker calls this to make its one local device (a test replaces it).
@@ -588,6 +628,17 @@ static func _folder() -> String:
 	return OS.get_environment("VS_WORLD_CACHE") if OS.has_environment("VS_WORLD_CACHE") else CACHE_DIR
 
 func _work(work: Dictionary) -> Dictionary:
+	var bc7: bool = work.get("bc7", false)
+	var board: bool = work.get("board", false)
+	var half_mips: bool = work.get("half_mips", false)
+	if bc7 and not work.has("raster_maps"):
+		work_stage = 1
+		var path: String = work.folder.path_join(work.key + BC7_SUFFIX)
+		if FileAccess.file_exists(path):
+			var hit: Variant = _load_board(path, work.size, true) if board else _load_bc7(path, work.size)
+			if hit != null:
+				touch(work.folder, work.key)
+				return {"maps": hit, "source": "loaded BC7"}
 	if work.has("path"):
 		work_stage = 1
 		var img: Image
@@ -601,28 +652,27 @@ func _work(work: Dictionary) -> Dictionary:
 		work_stage = 5
 		if work.get("split_relief", false):
 			return {"maps": split_rocky_relief(img), "source": "authored"}
-		img.generate_mipmaps()
-		return {"maps": img, "source": "authored"}
+		return _mip_result(img, "authored", {}, false, bc7)
 	if work.has("raster_maps"):
 		var maps: Variant = work.raster_maps
-		if maps != null and work.board: maps[2] = height_float(maps[2])
-		return _mip_result(maps, "baked", {}, work.get("half_mips", false))
+		if maps != null and board: maps[2] = height_float(maps[2])
+		return _mip_result(maps, "baked", {}, half_mips, bc7)
 	# Capture the folder at enqueue, so later VS_WORLD_CACHE changes cannot move a deferred write.
 	work_stage = 1
-	var path: String = work.folder.path_join(work.key + (BOARD_SUFFIX if work.board else ".png"))
-	var loaded: Variant
-	if FileAccess.file_exists(path):
-		loaded = _load_board(path, work.size) if work.board else _load_png(path, work.size)
-	if loaded != null:
-		touch(work.folder, work.key)
-		return _mip_result(loaded, "loaded", {}, work.get("half_mips", false))
+	if not bc7:
+		var path: String = work.folder.path_join(work.key + (BOARD_SUFFIX if board else ".png"))
+		if FileAccess.file_exists(path):
+			var loaded: Variant = _load_board(path, work.size) if board else _load_png(path, work.size)
+			if loaded != null:
+				touch(work.folder, work.key)
+				return _mip_result(loaded, "loaded", {}, half_mips)
 	# Issue 1436: a device or shader variant that already failed goes straight to raster.
 	var compute: bool = work.get("compute", false) and not _worker_no_device and not _worker_failed_shaders.has(_shader_variant(work))
 	if compute:
 		work_stage = 2
-		var output := _compute(work.code, work.params, work.size, work.board)
+		var output := _compute(work.code, work.params, work.size, board)
 		if output.has("maps"):
-			return _mip_result(output.maps, "baked", output.stages, work.get("half_mips", false))
+			return _mip_result(output.maps, "baked", output.stages, half_mips, bc7)
 		match output.get("failure", ""):
 			"device": _worker_no_device = true
 			"shader": _worker_failed_shaders[_shader_variant(work)] = true
@@ -633,12 +683,12 @@ func _work(work: Dictionary) -> Dictionary:
 	return {"canvas": work.get("canvas", false)}
 
 
-static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_mips: bool) -> Dictionary:
+static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_mips: bool, bc7 := false) -> Dictionary:
 	if maps == null: return {}
 	work_stage = 5
 	var t := Time.get_ticks_usec()
 	var result := {"maps": maps, "source": source, "stages": stages}
-	if source == "baked":
+	if source == "baked" and not bc7:
 		# PNG encodes the base level. Only the legacy packed-height map needs an unconverted copy.
 		result["save"] = maps.duplicate() if half_mips else maps
 	if half_mips:
@@ -647,7 +697,41 @@ static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_
 	for img in (maps if maps is Array else [maps]):
 		if not img.has_mipmaps(): img.generate_mipmaps()
 	stages["mips"] = (Time.get_ticks_usec() - t) / 1000
+	if bc7:
+		# Only board albedo + ocean alpha. Board B packs relief and masks, and H is float height.
+		var colour := _compress_bc7(maps[0] if maps is Array else maps, stages)
+		if colour != null:
+			if maps is Array: maps[0] = colour
+			else: result.maps = colour
+			result["save"] = result.maps
 	return result
+
+
+static func _compress_bc7(img: Image, stages: Dictionary) -> Image:
+	if img.get_format() not in [Image.FORMAT_RGBA8, Image.FORMAT_RGB8]: return null
+	var colour := img.duplicate() as Image
+	var t := Time.get_ticks_usec()
+	var error := colour.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC)
+	stages["bc7_encode"] = (Time.get_ticks_usec() - t) / 1000
+	if error != OK or colour.get_format() != Image.FORMAT_BPTC_RGBA or colour.get_size() != img.get_size(): return null
+	if colour.get_mipmap_count() != img.get_mipmap_count() or colour.get_data_size() != _bc7_map_bytes(img.get_size()): return null
+	return colour
+
+
+static func _load_bc7(path: String, size: Vector2i) -> Image:
+	var bytes := _bc7_map_bytes(size)
+	if FileAccess.get_size(path) != bytes: return null
+	var data := FileAccess.get_file_as_bytes(path)
+	if data.size() != bytes: return null
+	return Image.create_from_data(size.x, size.y, true, Image.FORMAT_BPTC_RGBA, data)
+
+
+static func _bc7_map_bytes(size: Vector2i) -> int:
+	var bytes := 16   # the final 1x1 mip still needs one 4x4 block
+	while size != Vector2i.ONE:
+		bytes += 16 * ((size.x + 3) >> 2) * ((size.y + 3) >> 2)
+		size = (size / 2).max(Vector2i.ONE)
+	return bytes
 
 
 static func _load_png(path: String, size: Vector2i) -> Image:
@@ -657,15 +741,18 @@ static func _load_png(path: String, size: Vector2i) -> Image:
 
 # One atomic board entry, with three native image buffers including their mips.
 # A warm battle reads them directly: no PNG decode, pixel conversion or mip build.
-static func _load_board(path: String, size: Vector2i) -> Variant:
+static func _load_board(path: String, size: Vector2i, bc7 := false) -> Variant:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null: return null
 	var bytes := _board_map_bytes(size)
-	if f.get_length() != bytes * BOARD_FORMATS.size(): return null
+	var colour_bytes := _bc7_map_bytes(size) if bc7 else bytes
+	if f.get_length() != colour_bytes + bytes * (BOARD_FORMATS.size() - 1): return null
 	var maps: Array[Image] = []
-	for format in BOARD_FORMATS:
-		var data := f.get_buffer(bytes)
-		if data.size() != bytes: return null
+	for i in BOARD_FORMATS.size():
+		var format: Image.Format = Image.FORMAT_BPTC_RGBA if bc7 and i == 0 else BOARD_FORMATS[i]
+		var length := colour_bytes if i == 0 else bytes
+		var data := f.get_buffer(length)
+		if data.size() != length: return null
 		maps.append(Image.create_from_data(size.x, size.y, true, format, data))
 	return maps
 
@@ -680,12 +767,14 @@ static func _board_map_bytes(size: Vector2i) -> int:
 
 static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictionary, folder: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(folder) != OK: return false
-	var path := folder.path_join(key + (BOARD_SUFFIX if maps is Array else ".png"))
+	var first: Image = maps[0] if maps is Array else maps
+	var bc7 := first.get_format() == Image.FORMAT_BPTC_RGBA
+	var path := folder.path_join(key + (BC7_SUFFIX if bc7 else (BOARD_SUFFIX if maps is Array else ".png")))
 	work_stage = 3
 	var t := Time.get_ticks_usec()
 	stages["save_began"] = Time.get_ticks_msec()
 	var tmp := path + ".tmp"
-	var stored: bool = _store_board(tmp, maps) if maps is Array else maps.save_png(tmp) == OK
+	var stored: bool = _store_maps(tmp, maps if maps is Array else [maps]) if maps is Array or bc7 else maps.save_png(tmp) == OK
 	var ok := stored and DirAccess.rename_absolute(tmp, path) == OK
 	stages["save"] = (Time.get_ticks_usec() - t) / 1000
 	if ok:
@@ -697,7 +786,7 @@ static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictiona
 	return ok
 
 
-static func _store_board(path: String, maps: Array) -> bool:
+static func _store_maps(path: String, maps: Array) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null: return false
 	for img: Image in maps:
@@ -803,7 +892,7 @@ static func touch(folder: String, key: String, now: float = -1.0) -> void:
 	_write_used(folder, used)
 
 # Removes stale .tmp files, then least recently used maps until the folder is under cap. Only names the game writes
-# (<64 hex>.png, its .tmp, used.json's .tmp) are ever removed. `keep` (keys the running game holds) and `fresh` (the
+# (64 hex digits with .png, .bake or .bc7, their .tmp files, used.json's .tmp) are removed. `keep` and `fresh` (the
 # map just saved) are never removed. Returns what it did, for logs and the check.
 static func prune(folder: String, cap: int, keep: Dictionary, fresh: String, now: float = -1.0) -> Dictionary:
 	if now < 0.0: now = Time.get_unix_time_from_system()
@@ -819,7 +908,7 @@ static func prune(folder: String, cap: int, keep: Dictionary, fresh: String, now
 			if now - FileAccess.get_modified_time(path) > TMP_MAX_AGE and DirAccess.remove_absolute(path) == OK:
 				removed.append(name)
 			continue
-		if not (name.ends_with(".png") or name.ends_with(BOARD_SUFFIX)): continue
+		if name == USED_INDEX: continue
 		var key := name.get_basename()
 		var size := FileAccess.get_size(path)
 		var stamp: float = float(used.get(key, maxi(FileAccess.get_modified_time(path), FileAccess.get_access_time(path))))
@@ -845,14 +934,14 @@ static func prune(folder: String, cap: int, keep: Dictionary, fresh: String, now
 
 # Issue 1265 (Board, Nov 20: the PC held 0.15 GB of v2 never read again): bake folders of older cache versions under
 # the game's own cache root (user://world_bakes/v1 .. v<N-1>) are cleared once per run. Never for a VS_WORLD_CACHE
-# override (Artoo on PR 1295: its neighbours are not the game's). Only names the game writes go: <64 hex>.png, that
-# plus .tmp, and used.json; then the folder if it is empty. Anything else stays.
+# override (Artoo on PR 1295: its neighbours are not the game's). Only cache names written by that version go, then
+# the folder if it is empty. Anything else stays.
 static var _old_swept := false
 
 static func _bake_name(f: String) -> bool:
 	if f == USED_INDEX or f == USED_INDEX + ".tmp": return true
 	var name := f.trim_suffix(".tmp")
-	if not (name.ends_with(".png") or name.ends_with(BOARD_SUFFIX)): return false
+	if not (name.ends_with(".png") or name.ends_with(BOARD_SUFFIX) or name.ends_with(BC7_SUFFIX)): return false
 	var key := name.get_basename()
 	if key.length() != 64: return false
 	for c in key:
@@ -869,7 +958,8 @@ static func _sweep_old_versions(folder: String, owned: bool) -> Array:
 		var old := parent.path_join("v%d" % n)
 		if not DirAccess.dir_exists_absolute(old): continue
 		for f in DirAccess.get_files_at(old):
-			if n < 3 and f.trim_suffix(".tmp").ends_with(BOARD_SUFFIX): continue   # those versions only wrote PNG
+			var name_on_disk := f.trim_suffix(".tmp")
+			if n < 3 and (name_on_disk.ends_with(BOARD_SUFFIX) or name_on_disk.ends_with(BC7_SUFFIX)): continue
 			if _bake_name(f) and DirAccess.remove_absolute(old.path_join(f)) == OK: removed.append("v%d/%s" % [n, f])
 		if DirAccess.get_files_at(old).is_empty() and DirAccess.get_directories_at(old).is_empty():
 			DirAccess.remove_absolute(old)

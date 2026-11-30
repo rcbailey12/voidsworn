@@ -101,6 +101,23 @@ func _run() -> void:
 		back.free()
 	print(("PASS" if drag_ok else "FAIL") + ": a volume drag saves once when it ends, a key step saves at once (issue 1559 item 23)")
 	ok = ok and drag_ok
+	# Issue 2302: old settings default to Off, both choices save once, and the worker preference follows them.
+	var compression := _row_button(main.title.settings_panel, "World texture compression")
+	var bc7_ok := compression != null and compression.text == "Off" and not Main.WORLD_BAKE.bc7_enabled
+	if bc7_ok:
+		var saves_before := main.saves
+		compression.pressed.emit()
+		var restored := Main.new()
+		restored._load_settings()
+		bc7_ok = compression.text == "BC7" and main.saves == saves_before + 1 and Main.WORLD_BAKE.bc7_enabled
+		bc7_ok = bc7_ok and restored.settings.get("world_bc7", false) == true
+		restored.free()
+		compression.pressed.emit()
+		var saved := Main._read_settings_file(Main.SETTINGS_PATH) as Dictionary
+		bc7_ok = bc7_ok and compression.text == "Off" and main.saves == saves_before + 2 and not Main.WORLD_BAKE.bc7_enabled
+		bc7_ok = bc7_ok and saved.get("world_bc7", true) == false
+	print(("PASS" if bc7_ok else "FAIL") + ": World texture compression defaults to Off and saves and applies both choices")
+	ok = ok and bc7_ok
 	# Issue 2161 follow-up: a settings write that cannot reach the disk keeps the old file, says so on screen, and a
 	# damaged file falls back to the last good copy
 	var before_fail := FileAccess.get_file_as_string(Main.SETTINGS_PATH)

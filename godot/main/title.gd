@@ -290,7 +290,7 @@ func _dialog_box() -> StyleBoxFlat:
 const SETTINGS_LAYOUT := [   # [section, column, rows]
 	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
 	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
-	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
+	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "World texture compression", "world_bc7"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
 	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"]]],
 ]
 const SETTINGS_CHOICES := {
@@ -301,6 +301,7 @@ const SETTINGS_CHOICES := {
 	"shake": [[1.0, "Full"], [0.5, "Reduced"], [0.0, "Off"]],
 	"cine": [["key", "Key moments"], ["all", "Every attack"], ["off", "Off"]],
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
+	"world_bc7": [[false, "Off"], [true, "BC7"]],
 	# issue 1437: performance options, today's game first (full scale, no cap)
 	"render_scale": [[1.0, "100%"], [0.85, "85%"], [0.7, "70%"]],
 	# issue 1780: today's default first; TAA was its own toggle; FSR 2.2 draws the battle with its own temporal AA
