@@ -269,7 +269,9 @@ func _shield_short(api: API, hp: int) -> void:
 	var fx: RecordingFX = battle.gfx
 	var target = fx.ship(tid)
 	var playback := events.filter(func(e): return e.t in ["fire", "hit", "death", "shield_down", "section_down"])
+	battle.music_hits = 0
 	await battle._play_batch({"events": playback, "view": api.view()})
+	_check(battle.music_hits == 1, label + ": the music counts one shot, not the short")
 	_check(fx.contacts.size() == 1 and fx.volley_hits.size() == 1 and fx.volley_hits[0].hull == 0,
 		label + ": FX gets just the one projectile with its original damage")
 	_check(fx.standalone_at > fx.volley_arrival and fx.standalone_contacts.get(tid) is Vector3,

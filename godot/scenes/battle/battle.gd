@@ -2321,7 +2321,7 @@ func _play_batch(bt: Dictionary) -> void:
 			# issue 1448 (Artoo): a volley's hits are grouped here and never reach _play_event, so they are counted for the
 			# music now, in batch order, before any delayed impact can land after the next round's reset
 			for g in grp:
-				if g["t"] == "hit":
+				if g["t"] == "hit" and not g.get("shield_short", false):
 					music_hits += 1
 			_voice_event(e)
 			for g in grp:
