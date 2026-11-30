@@ -66,8 +66,52 @@ def _slit_mat(name):
 
 
 def install(K, HP):
-    """Select this plater on one sheet instance, without changing the shared kit."""
+    """Select this plater on one sheet instance, without changing the shared kit. Its finish also places the salvaged slits."""
     K._plates = MethodType(lambda self, name, rings, spec: patchwork(self, HP, name, rings, spec), K)
+    base_finish = K.finish
+
+    def finish(self):
+        base_finish()
+        place_slits(self)
+    K.finish = MethodType(finish, K)
+
+
+def place_slits(K):
+    """Build the salvaged slit candidates the plater kept, once every plate, part and trophy patch stands (issue 2409): a slit
+    whose face is covered by anything (a later plate's lap, a trophy patch, a part) is dropped, never built under the skin, and
+    at most SLITS['most'] are kept, in the plater's own random order. Each kept slit is one group of hull objects."""
+    import bpy
+    SR = slit_rule(); cands = getattr(K, '_slit_cands', [])
+    K._slit_cands = []          # finish may run twice (a sheet that calls it itself, then variants.build): place once
+    if not cands:
+        return
+    import random
+    cands = list(cands); random.Random(2409).shuffle(cands)      # spread over the ship, not the first faces plated
+    bpy.context.view_layer.update(); sc = bpy.context.scene; dg = bpy.context.evaluated_depsgraph_get()
+    kept, buckets = [], {}
+    for (name, top, n, u, v, L, H, f, d, lit) in cands:
+        if len(kept) >= SR['most']:
+            break
+        if any((top - k).length < SR['spacing'] for k in kept):
+            continue
+        clear = True
+        for a, b in ((0, 0), (-1, -1), (1, -1), (1, 1), (-1, 1), (0, 1.6), (-.5, 0), (.5, 0)):
+            q = top + u * (a * (L / 2 + f)) + v * (b * (H / 2 + f)) + n * .0015
+            hit = sc.ray_cast(dg, q, n, distance=3.0)
+            if hit[0]:
+                clear = False; break
+        if not clear:
+            continue
+        kept.append(top)
+        for k_s, (V_s, F_s) in salvaged_slit(top, n, u, v, L, H, f, d, lit).items():
+            sb = buckets.setdefault(k_s, ([], [])); o_s = len(sb[0]); sb[0].extend(V_s)
+            sb[1].extend(tuple(x + o_s for x in q) for q in F_s)
+    for k, (V, Fc) in buckets.items():
+        if V:
+            _slit_mat(k)
+            K._obj('hull_slits_%s' % k, V, Fc, k, grp='hull')
+    K.slit_report = dict(candidates=len(cands), kept=len(kept), lit={k: len(v[0]) // 8 for k, v in buckets.items() if k in SR['tints']})
+    print('[2409] salvaged slits', K.slit_report, flush=True)
 
 
 def patchwork(K, HP, name, rings, spec):
@@ -86,7 +130,6 @@ def patchwork(K, HP, name, rings, spec):
     n = len(rings[0]); R = [[Vector(v) for v in r] for r in rings]
     cen = [sum(r, Vector()) / n for r in R]
     buckets = {k: ([], []) for k in names}
-    slit_buckets = {}
     srnd = random.Random(spec.get('seed', 1) * 7919 + 2409)
     RV, RF = [], []
     kept = 0
@@ -217,7 +260,7 @@ def patchwork(K, HP, name, rings, spec):
             # Wave 1 scale cue (issue 2409, R472): now and then a flank plate carries a salvaged slit. Its own random stream, so
             # the plates themselves come out exactly as before.
             SR = slit_rule()
-            if r_stack >= spec.get('stack', 0.45) and abs(nrm.z) < SR['flank_nz'] and getattr(K, '_slit_count', 0) < SR['most']:
+            if r_stack >= spec.get('stack', 0.45) and abs(nrm.z) < SR['flank_nz']:
                 if srnd.random() < SR['share']:
                     Ls = srnd.uniform(*SR['length']); Hs = srnd.uniform(*SR['height']); fs = srnd.uniform(*SR['frame'])
                     ds = srnd.uniform(*SR['depth'])
@@ -230,11 +273,9 @@ def patchwork(K, HP, name, rings, spec):
                         top = sum(bot, Vector()) / 4 + nrm * t + ua * srnd.uniform(-.2, .2) * hs
                         tints = sorted(SR['tints'])
                         lit = None if srnd.random() < SR['dead'] else tints[srnd.randrange(len(tints))]
-                        for k_s, (V_s, F_s) in salvaged_slit(top, nrm, ua, va, Ls, Hs, fs, ds, lit).items():
-                            sb = slit_buckets.setdefault(k_s, ([], [])); o_s = len(sb[0]); sb[0].extend(V_s)
-                            sb[1].extend(tuple(x + o_s for x in q) for q in F_s)
-                        K._slit_count = getattr(K, '_slit_count', 0) + 1
-                        stats['slits'] = stats.get('slits', 0) + 1
+                        # a candidate only: K.finish places it once the whole ship stands (place_slits), if nothing covers it
+                        K._slit_cands = getattr(K, '_slit_cands', []) + [(name, top, nrm, ua, va, Ls, Hs, fs, ds, lit)]
+                        stats['slit_candidates'] = stats.get('slit_candidates', 0) + 1
             if r_stack < spec.get('stack', 0.45):
                 stats['stacked'] += 1
                 # a smaller patch bolted over part of this plate, a second thickness step
@@ -249,10 +290,6 @@ def patchwork(K, HP, name, rings, spec):
             K._obj('%s_plates_%s' % (name, k), V, Fc, k, grp='hull')
     if RV:
         K._obj('%s_rivets' % name, RV, RF, 'iron', grp='hull')
-    for k, (V, Fc) in slit_buckets.items():
-        if V:
-            _slit_mat(k)
-            K._obj('%s_slits_%s' % (name, k), V, Fc, k, grp='hull')
     for iid in ([spec['inv']] if isinstance(spec.get('inv'), str) else spec.get('inv', [])):
         K.built.append(dict(id=name + '_plates', kind='plate', inv=[iid], shaped=True, detailed=kept > 0, subs=['slab', 'step', 'bevel', 'rivet']))
     stats['kept'] = kept

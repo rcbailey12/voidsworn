@@ -251,7 +251,7 @@ CONCEPT_REGISTERS = {
 # stolen violet paint, never a pastel. Every violet tone the stack paints (the lilac and violet zones, the violet trophy family,
 # the per-ship registers) is held under VIOLET's value cap and over its saturation floor (HSV of the sRGB show-tone), keeping
 # its hue. Most registers already sat inside it; A19's (134, 109, 166) and the old trophy violet (116, 110, 142) did not.
-VIOLET = dict(value_max=.46, sat_min=.40)
+VIOLET = dict(value_max=.40, sat_min=.48)
 
 
 def deep_violet(rgb, k=1.0):
@@ -544,9 +544,10 @@ LAMP_STRENGTH = .9          # linear red channel 0.80 x 0.9 = 0.72: lit, under t
 SLITS = dict(cap=.32, tints=dict(slit_a=((214, 120, 52), .34),     # dim salvage amber
                                  slit_b=((170, 46, 24), .40),      # dull red, an old warship's battle lamp
                                  slit_c=((150, 138, 96), .26)),    # a tired yellow-white work lamp, the dimmest
-             # the plater (plating.py): share of flank plates that carry one, the ship's most, and the dead share
-             share=.18, most=16, dead=.30, length=(.10, .24), height=(.022, .040), frame=(.010, .016), depth=(.012, .022),
-             tilt=6.0, flank_nz=.45)
+             # the plater (plating.py): share of flank plates offered one, the ship's most, the dead share, sizes in world units,
+             # and the least spacing between two (world units); a slit anything covers is never built (plating.place_slits)
+             share=1.0, most=14, dead=.30, length=(.10, .24), height=(.022, .040), frame=(.010, .016), depth=(.012, .022),
+             tilt=6.0, flank_nz=.45, spacing=.45)
 
 
 def slit_brightness(zone):

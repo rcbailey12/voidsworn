@@ -102,11 +102,13 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    0.95, rough 0.30 to 0.45) against matte coats and crusts (red and blood paint, soot, violet trophy paint, recesses, the
    sooted engine bells: metal 0.02 to 0.10, rough 0.74 to 0.92), never the old 0.40 middle; the rust layer takes the metal out
    where it gathers. The bake is authored_look with the READ battle lift (1.25) baked into the paint (`stack.LIFT`), so a
-   rebaked hull keeps today's brightness and unrebaked hulls keep the READ row. Violet trophy paint is deep, never pastel lilac
-   (`stack.VIOLET` value cap and saturation floor). Scale cues: sharper plate seams (`panel_relief`), a small stern hull
-   number under the decal rules, and dim mismatched salvaged slits cut into a few flank plates by `kits/hullbreakers/plating.py`
-   (framed bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), each lens
-   under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
+   rebaked hull keeps today's brightness and unrebaked hulls keep the READ row. Violet trophy paint is deep, never pastel
+   lilac. Scale cues: sharper plate seams (`panel_relief`), a small stern hull
+   number under the decal rules, and dim mismatched salvaged slits on flank plates by `kits/hullbreakers/plating.py` (framed
+   bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), placed once the
+   whole ship stands and only where nothing covers them (`plating.place_slits`, at most `stack.SLITS` most, spaced apart),
+   each lens under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
+   Violet trophy paint is held deep by `stack.VIOLET` (value cap 0.40, saturation floor 0.48, the pair scaled together).
    **The Glasswright finish** (R337, Ryan Nov 18 and 19 2026: "glass like, so almost reflective", restart CD5 from the concept;
    issue 1183), set in `tools/blender/kits/ithar/` for every Glasswright sheet ship, never on one ship (R333): opaque,
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
