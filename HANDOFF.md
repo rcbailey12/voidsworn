@@ -18,12 +18,14 @@ voidsworn_test\<job>\out_*; relay branch pc-out-<job>):
 - opus2357deaths8: 2357 deaths trace; branch side 5/5 with no hang, main side running.
 - opus2438ring (PR 2444 at 62e28e8f vs main) and opus2438occl (457eb902, occluded Sunward row): the ring edge proof.
   Send c170 frames 50 to 70 to the 2419 session (session_01TX7Q22Nd71MBgU7FCD1bEE); merge 2444 if clean.
-- opus2419pair (1c2a4690, step 0b): layered effects off vs all, scene_gate base,deaths,res_2160 x3 plus look clips.
-  Gate: 1080p p99 within 1 ms of off, no new spike over 33 ms, 4K median 12.5 ms or less, late_shaders 0, no hang.
-  On a pass, the switch-on PR (plan step 3).
+- opus2419pair (1c2a4690, step 0b): DIAGNOSTIC timing only, layered effects off vs all (scene_gate base,deaths,res_2160
+  x3, look clips). Not a switch-on sign-off: Astra (PR 2448) and Artoo 7282998657 found the death core and its lobes stay
+  bright when the parent flash is refused (fx_death.gd ~3970 never passes the refusal to layers/core.gd ~243). Before
+  switch-on: the 2419 session threads the refusal into all three core layers, adds a check that forces a full flash
+  budget, then one fresh paired run on that commit.
 - Codex lane B: 2336 run 10 finishing. Then HOLD (Ryan 15:39 UTC): no more Codex runs on 2357; an Opus thread finds the
   quit hang's cause first (the issue 2336 body has the run history and log paths).
-- Codex lane F: Astra 2441 reviews the plans; Muse 2442 pending. Fold both into the plans.
+- Astra 2441 review delivered as PR 2448 (contrib only); Muse 2442 pending. Fold both into the plans.
 - roll_tl_1515: tools_live refresh for the 2439 publish fix. Then, on a quiet GPU, publish H10_23 and D21_23 (job dirs
   opus1130p_*, commit 05f0ebc2, glb shas in their export json) and rerun the V16_37 publish (installed and sealed;
   only the final readback was skipped on a GPU timeout).
