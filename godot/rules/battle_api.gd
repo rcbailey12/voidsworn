@@ -693,7 +693,9 @@ func _ui_info_raw(id: String) -> Dictionary:
 	elif u.get("ab") == "blink": hx = R.blinkHexes(u)
 	var hs := []
 	for h in hx: hs.append({"q": int(h.q), "r": int(h.r)})
-	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs}
+	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs,
+		"useful": R.abilityUseful(u) if not R.jt(u.get("dead")) else false}   # issue 2463: would pressing it do something now
+	o["can_act"] = R.canStillAct(u)   # issue 2463: the one "this ship can still do something" answer (rules.gd canStillAct)
 	var ws := []
 	var foes := []
 	for t in R.alive("enemy" if u["side"] == "player" else "player"): foes.append(t)

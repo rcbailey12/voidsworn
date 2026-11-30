@@ -175,6 +175,10 @@ func _on_focus(c: Control) -> void:
 	if _inside(c):
 		_last = weakref(c)
 		return
+	# Issue 2463: a control drawn above this overlay (a tip card on a higher CanvasLayer) is not behind it; pulling the
+	# keyboard back would cancel its click, as the intro did to the rename dialog.
+	if c != null and is_instance_valid(panel) and _layer_of(c) > _layer_of(panel):
+		return
 	if _is_top():
 		_take.call_deferred()
 

@@ -186,6 +186,7 @@ nose_first_check 6
 nothing_left_2463_test 3
 onboarding_test 5
 opening_exit_1826_check 23
+overlay_walk_2463_test 12
 parked_thrusters_check 2
 pixel_scale_check 1
 plan_commit_check 53
@@ -206,7 +207,6 @@ rcs_cone_jet_check 2
 refit_block_2029_test 1
 release_recovery_check 9
 relic_trade_1449 5
-rename_trap_2463_test 6
 retire_scene_check 2
 retreat_nemesis_1480 2
 reward_flow_test 6

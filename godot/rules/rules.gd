@@ -8107,15 +8107,50 @@ func botAbility(u, after_move: bool) -> Variant:
 	if not canAbility(u): return null
 	var ab: String = u["ab"]
 	if (ab in ["ionpulse", "nova", "focus", "frenzy"]) != after_move: return null
-	var foes := alive("enemy" if u["side"] == "player" else "player")
-	if ab == "surge" and z0(u.get("shp")) >= z0(u.get("shMax")): return null
-	if ab in ["focus", "frenzy"] and not u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t))): return null
-	if ab == "nova":
-		var allies := alive(u["side"])
-		for h in novaTargets(u):
-			if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return {"hex": h}
-		return null
+	if not abilityUseful(u): return null
+	if ab == "nova": return {"hex": novaHex(u)}
 	return {}
+
+# Issue 2463 (R490, RULEBOOK 2.10): the one answer to "would pressing this ship's ability do something now". The battle
+# screen's auto end and its End ship step (battle.gd _nothing_left through battle_api ui_info "can_act"), the player test
+# policies (botAbility) and the enemy AI's Focus fire and Blood frenzy all read it. canAbility already says when an
+# ability is allowed at all and checks its own use for Reload, Regrow, Reclaim, Ion pulse, Blink, Launch and the
+# post-fire moves of Evasive, Fold skip and Overburn. On top of that: Focus fire and Blood frenzy only boost guns, so a gun
+# must be able to hit an enemy; a nova needs a marked hex with an enemy and no ally inside the blast; Shield surge needs a
+# shield below full or shields knocked offline (not burnt out: canAbility). A query only: it changes no battle state.
+func abilityUseful(u) -> bool:
+	if not canAbility(u): return false
+	var ab: String = u["ab"]
+	if ab == "surge": return z0(u.get("shp")) < z0(u.get("shMax")) or (jt(u.get("st")) and z0(u["st"].get("shieldOff")) > 0)
+	if ab in ["focus", "frenzy"]:
+		var foes := alive("enemy" if u["side"] == "player" else "player")
+		return u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t)))
+	if ab == "nova": return novaHex(u) != null
+	return true
+
+# the first nova hex whose blast takes an enemy and no ally, or null
+func novaHex(u) -> Variant:
+	var foes := alive("enemy" if u["side"] == "player" else "player")
+	var allies := alive(u["side"])
+	for h in novaTargets(u):
+		if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return h
+	return null
+
+# Issue 2463: true while the acting ship can still do something this activation: a move left (post-fire moves counted),
+# a gun that can hit an enemy, a useful ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place is
+# not counted (vetoable, docs/shots/f1 README): a ship with only a turn left hands over. A query only.
+func canStillAct(u) -> bool:
+	if u == null or jt(u.get("dead")): return false
+	if postFireMp(u) > 0: return true
+	var foes := alive("enemy" if u["side"] == "player" else "player")
+	for w in u["weapons"]:
+		for t in foes:
+			if canFire(u, w, t): return true
+	if abilityUseful(u): return true
+	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
+	for o in ORDERS:
+		if canOrder(u, o): return true
+	return false
 
 func aiAbilities(u, live: Callable, mode) -> bool:
 	var foes = alive("player")
@@ -8128,14 +8163,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 	if pre and u.get("ab") == "surge" and canAbility(u) and nearF != null and hdist(u, nearF) <= 8 and float(z0(u.get("shp"))) < float(u["shMax"]) * 0.5:
 		useAbility(u)
 		if not live.call(): return false
-	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and canAbility(u):
-		var any = false
-		for w in u["weapons"]:
-			if not weaponReady(w): continue
-			for f in foes:
-				if canFire(u, w, f): any = true; break
-			if any: break
-		if any: useAbility(u)
+	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and abilityUseful(u): useAbility(u)   # issue 2463: the shared answer
 	if u.get("ab") == "phase" and canAbility(u):   # issue 1649: Fold skip once committed, or early when hurt
 		var fgo = false
 		if pre:

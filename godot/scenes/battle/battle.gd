@@ -6963,52 +6963,17 @@ func _hand_over() -> void:
 		sfx.turn("player")
 
 
-# true when the acting ship cannot do anything more this round: no movement left, no gun that can fire at any enemy,
-# no ability, boarding or ram, and no brace (turning in place is not counted: see docs/shots/f1 README, vetoable)
+# true when the acting ship cannot do anything more this round. Issue 2463 (R490): the answer is the rules' one,
+# canStillAct through ui_info "can_act" (moves left, a gun that can hit, a useful ability, boarding, ram, Brace), shared
+# with the End ship step below and the AI. Turning in place is not counted (docs/shots/f1 README, vetoable).
 func _nothing_left(id: String) -> bool:
 	var u: Dictionary = VU.get(id, {})
 	if u.is_empty() or u["dead"] or not u["active"]:
 		return false
-	if int(u.get("moveLeft", 0)) > 0:
-		return false
 	var ui := _ui(id)
-	if ui.is_empty():
+	if ui.is_empty() or not ui.has("can_act"):
 		return false
-	for w in ui.get("weapons", []):
-		for t in w.get("targets", []):
-			if t.get("can", false):
-				return false
-	if _ability_useful(u, ui):
-		return false
-	if not (ui.get("board", []) as Array).is_empty() or ui.get("ram") != null:
-		return false
-	if bool(ui.get("orders", {}).get("brace", false)):
-		return false
-	return true
-
-
-# Issue 2463 (playtest Nov 30, D1): a ready ability keeps the ship open only if it can do something now. Focus fire and
-# Blood frenzy only boost guns, so with no gun able to hit anyone they do nothing (rules.gd botAbility makes the same
-# call); a nova needs an enemy within a blast of one of its hexes. Every other ability is already worth pressing when
-# the rules say it is ready (canAbility checks its own use: moves left after firing, hull to regrow, ships in reach).
-# A screen fact only: the rules, 7.9 and 9.17a are untouched; the player can still use any ready ability by hand first.
-func _ability_useful(u: Dictionary, ui: Dictionary) -> bool:
-	var ab: Dictionary = ui.get("ability", {}) if ui.get("ability") is Dictionary else {}
-	if not bool(ab.get("ready", false)):
-		return false
-	var kind := str(ab.get("id", ""))
-	if kind in ["focus", "frenzy"]:
-		return false   # the caller already found no gun that can fire at any enemy
-	if kind == "nova":
-		for h in ab.get("hexes", []):
-			for id in VU:
-				var t: Dictionary = VU[id]
-				if t["dead"] or t.get("side") == u.get("side") or not t.has("q"):
-					continue
-				if hex_distance(t, h) <= 1:
-					return true
-		return false
-	return true
+	return not bool(ui["can_act"])
 
 
 func _auto_end(id: String) -> void:
@@ -8020,6 +7985,7 @@ func _card_info() -> Dictionary:
 			ready += 1
 	var bear := _red_ring_guns()
 	var nothing := _nothing_left(id)
+	var spent := not bool(ui.get("can_act", true))   # issue 2463: End ship lights from the same answer as the auto end
 	var braced: bool = u["braced"]
 	var can_brace := bool(ui.get("orders", {}).get("brace", false))
 	var mv_st := "now"
@@ -8037,11 +8003,11 @@ func _card_info() -> Dictionary:
 	elif fired:
 		mv_st = "now" if mleft > 0 else ("done" if moved else "off")
 		fi_st = "now" if bear > 0 else "done"
-		en_st = "now" if bear == 0 and mleft == 0 else "todo"
+		en_st = "now" if spent else "todo"
 	elif mleft <= 0:
 		mv_st = "done" if moved else "off"
 		fi_st = "now" if bear > 0 else "off"
-		en_st = "now" if bear == 0 else "todo"
+		en_st = "now" if spent else "todo"
 	var steps := [
 		{"n": 1, "label": "Move", "detail": "%d of %d left" % [maxi(mleft, 0), maxi(speed_v, mleft)] if not fired or mleft > 0 else ("moved" if moved else "held"), "st": mv_st},
 		{"n": 2, "label": "Fire", "detail": ("braced" if braced else ("%d of %d guns ready" % [ready, guns] + (", %d can fire now" % bear if ready > 0 else ""))), "st": fi_st},

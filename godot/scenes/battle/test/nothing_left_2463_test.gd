@@ -4,8 +4,9 @@
 # The acting ship has fired (so no brace, no move, no turn: 7.9) and every enemy is out of reach:
 #   1. Focus fire or Blood frenzy ready: nothing left, and the ship ends on its own after the toast;
 #   2. a gun that can still hit someone keeps it open, Focus fire or not;
-#   3. a nova keeps it open only with an enemy inside a blast; a self ability the rules call ready (Regrow on a hurt hull)
-#      keeps it open.
+#   3. every ability in the game, with a useful and a useless case where it has one, against the shared rules answer
+#      (rules.gd abilityUseful and canStillAct): the auto end and the End ship step agree with it;
+#   4. Brace keeps an unfired ship open; botAbility reads the same answer.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 
@@ -122,23 +123,82 @@ func _run() -> void:
 				break
 		if bears: break
 	check(bears and not b._nothing_left(b.act_id), "a gun that can still hit an enemy keeps the ship open")
-	# 3. nova: open only with an enemy in a blast; Regrow on a hurt hull stays open
-	_setup("nova")
-	var hexes: Array = b._ui(b.act_id).get("ability", {}).get("hexes", [])
-	check(b._nothing_left(b.act_id), "nova with every enemy out of every blast: nothing left")
-	if hexes.size() > 0:
-		e0 = api.R.alive("enemy")[0]
-		e0["q"] = int(hexes[0]["q"]); e0["r"] = int(hexes[0]["r"])
+	# 3. every ability in the game (rules ABILITIES), in the spent state, against the shared rules answer
+	#    (rules.gd abilityUseful / canStillAct, issue 2463 R490). [ability, setup, expected useful, why]
+	var R = api.R
+	var cases := [
+		["evasive", "", false, "after firing with no move left the rules refuse it (canAbility)"],
+		["phase", "", false, "after firing with no move left the rules refuse it"],
+		["overburn", "", false, "after firing with no move left the rules refuse it"],
+		["focus", "", false, "only boosts guns, and no gun can hit"],
+		["frenzy", "", false, "only boosts guns, and no gun can hit"],
+		["launch", "", false, "wings come back at turn start, never by hand"],
+		["ionpulse", "", false, "no shielded enemy within 4"],
+		["ionpulse", "near_shielded", true, "a shielded enemy within 4"],
+		["nova", "", false, "no enemy inside any blast"],
+		["nova", "enemy_on_hex", true, "an enemy on a marked hex"],
+		["surge", "", false, "shields already full and online (Artoo on PR 2470)"],
+		["surge", "hurt_shield", true, "shields below full"],
+		["surge", "shield_offline", true, "shields knocked offline"],
+		["regrow", "", false, "hull already full"],
+		["regrow", "hurt_hull", true, "hull below full"],
+		["reclaim", "", false, "no hurt ship within 3"],
+		["reclaim", "hurt_hull", true, "its own hull is hurt"],
+		["reload", "torp_fired", true, "a tube is empty: Reload cuts its wait"],
+		["blink", "", true, "a hex to jump to"],
+	]
+	var seen := {}
+	for c in cases:
+		var ab: String = c[0]
+		seen[ab] = true
+		_setup(ab)
+		match str(c[1]):
+			"near_shielded":
+				var e: Dictionary = R.alive("enemy")[0]
+				e["q"] = int(ship["q"]) + 3; e["r"] = int(ship["r"])
+				if float(R.z0(e.get("shMax"))) <= 0.0: e["shMax"] = 30
+				e["shp"] = e["shMax"]
+			"enemy_on_hex":
+				var hx: Array = R.novaTargets(ship)
+				var e: Dictionary = R.alive("enemy")[0]
+				for h in hx:
+					if not R.alive("player").any(func(t): return R.hdist(t, h) <= 1):
+						e["q"] = int(h.q); e["r"] = int(h.r)
+						break
+			"hurt_shield":
+				ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = float(ship["shMax"]) - 10.0
+			"shield_offline":
+				ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = ship["shMax"]; ship["st"]["shieldOff"] = 2
+			"hurt_hull":
+				ship["hp"] = int(ship["maxHp"]) - 20
+			"torp_fired":
+				var has_torp := false
+				for w in ship["weapons"]:
+					if w["k"] == "torp":
+						w["fired"] = true; has_torp = true
+				if not has_torp:
+					ship["weapons"].append({"k": "torp", "fired": true, "cdLeft": 2, "r": 8, "arc": "F", "n": 1, "dmg": 30, "off": 0})
+			_:
+				if ab == "surge":
+					ship["shMax"] = max(float(R.z0(ship.get("shMax"))), 40.0); ship["shp"] = ship["shMax"]; ship["st"]["shieldOff"] = 0
 		api.version += 1
 		b.V = api.view(); b._index_view()
-		check(not b._nothing_left(b.act_id), "nova with an enemy on a marked hex keeps the ship open")
-	else:
-		check(false, "nova marked no hexes in this setup")
-	_setup("regrow")
-	ship["hp"] = int(ship["maxHp"]) - 20
+		var useful: bool = R.abilityUseful(ship)
+		var ui: Dictionary = b._ui(b.act_id)
+		check(useful == bool(c[2]) and bool(ui.get("ability", {}).get("useful", not useful)) == useful,
+			"%s %s: useful now %s (%s)" % [ab, str(c[1]) if str(c[1]) != "" else "spent", str(useful), c[3]])
+		check(b._nothing_left(b.act_id) == (not useful), "%s %s: the auto end and the End ship step agree (nothing left %s)" % [ab, str(c[1]), str(not useful)])
+	for ab in R.ABILITIES.keys():
+		check(seen.has(ab), "the verdict table covers %s" % ab)
+	# 4. brace: a ship that has not fired still has Brace, so it stays open; the AI reads the same answer
+	_setup("focus")
+	for w in ship["weapons"]: w["fired"] = false
+	ship["postFire"] = false
 	api.version += 1
 	b.V = api.view(); b._index_view()
-	check(not b._nothing_left(b.act_id), "Regrow on a hurt hull keeps the ship open")
+	check(R.canOrder(ship, "brace") and not b._nothing_left(b.act_id), "unfired with Brace on offer: the ship stays open")
+	_setup("focus")
+	check(R.botAbility(ship, true) == null, "the player test policy (botAbility) skips a useless Focus fire")
 	b.queue_free()
 	print("NOTHING_LEFT_2463 fails=%d" % fails)
 	quit(1 if fails else 0)
