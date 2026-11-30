@@ -43,8 +43,10 @@ if ($mode -eq 'run') {
   $slotLock = $null
   try {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
-    $full = [IO.Path]::GetFullPath($slotRepo)
+    $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
+    Release-RunnerCheckoutDirectory $full
+    $start.WorkingDirectory = [IO.Path]::GetDirectoryName($full)
     try { $slotLock = Open-HeldLock "$full.checkout.lock" }
     catch [IO.IOException] { Write-Host 'job refused: workhorse slot busy or slot lock unavailable; no agent started'; exit 14 }
     exit (Invoke-LockedRunner $start $issue)
@@ -234,9 +236,9 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
             if ($event.sessionID -cne $session) { $lastError = $null }
           } else {
             if ($env:VOIDSWORN_OPENAI_API_KEY -and $env:VOIDSWORN_OPENAI_API_KEY -ne 'dry') {
-              $line = $line.Replace($env:VOIDSWORN_OPENAI_API_KEY, '[redacted]')
+              $line = Remove-RunnerLiteral $line $env:VOIDSWORN_OPENAI_API_KEY
             }
-            $line = $line.Replace($taskPrompt, '[redacted]').Replace($continuePrompt, '[redacted]')
+            $line = Remove-RunnerLiteral (Remove-RunnerLiteral $line $taskPrompt) $continuePrompt
           }
           $log.WriteLine($line)
         }
@@ -264,6 +266,7 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
 }
 
 if ($mode -eq 'openai-agent') {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
   try { exit (OpenAI-Agent $args[1] $args[2] $args[3] $args[4] $args[5] $args[6]) }
   catch {
     Add-Content -LiteralPath (Join-Path $args[1] 'result.txt') -Value 'OpenCode runner failed while running the agent' -Encoding UTF8
