@@ -113,6 +113,14 @@ def check_receipts(root):
             rc, out = run('receipt', job, code, commit, glb, rec)
             assert rc == 1, out
             ok(f'{receipt} refuses a pin ok of another commit')
+            res.write_text(text.rstrip('\n') + '\npin ok ' + commit + '\npin ok ' + commit + '\n', encoding='utf-8')
+            rc, out = run('receipt', job, code, commit, glb, rec)
+            assert rc == 0 and 'SHIP=' in out, out
+            ok(f'{receipt} passes with the same "pin ok" repeated by pilot reruns')
+            res.write_text(text.rstrip('\n') + '\npin ok ' + 'f' * 40 + '\npin ok ' + commit + '\n', encoding='utf-8')
+            rc, out = run('receipt', job, code, commit, glb, rec)
+            assert rc == 1, out
+            ok(f'{receipt} still refuses a repeated tail with another commit in it')
         res.write_text(text.replace('done PASS', 'done FAILED: shots'), encoding='utf-8')
         rc, out = run('receipt', job, code, commit, glb, rec)
         assert rc == 1, out

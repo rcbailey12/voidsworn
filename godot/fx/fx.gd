@@ -2567,6 +2567,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	spark(at, T, 0.5, "ithar", 0.02, 0.06, 0.1, Vector3.RIGHT)
 	for k in [0, 1, 2, 3, 4, SH.RING_HARMONIC]:
 		ring(at, Vector3.UP, T, 0.5, c, 0.02, 0.5, 1.0, k)
+	# issue 2419 r4: a layer that is on draws one faint particle in its own pool, so its pipeline is built under the cover
+	for lname in FX_LAYERS.LAYERS:
+		var LW = FX_LAYERS.mod(lname)
+		if LW != null and LW.has_method("warm"): LW.warm(self, at, T)
 	for k in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, SH.RIB_NULL_LANCE]:
 		rib(at, Vector3(1, 0, 0), 2.0, T, 0.5, c, 0.02, 0.2, 0.2, k)
 	shd(at, T, 0.5, Vector3.ZERO, 0.2, 1.0)
@@ -2627,6 +2631,9 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
+	for lname in FX_LAYERS.LAYERS:   # issue 2419 r4: the layers' own picture and plate materials, when on
+		var LW = FX_LAYERS.mod(lname)
+		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
 	# shader: their first launch or hit compiled them mid-fight (a 53 ms frame with 3 surface pipelines at the gate scene)
 	mats.append_array([mat(WEAP.DRIVE, 1), mat(WEAP.STAR_BODY), mat(SH.ORDNANCE_CORONA, 1, "", "star corona")])

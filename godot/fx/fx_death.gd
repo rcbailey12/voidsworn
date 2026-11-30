@@ -4189,8 +4189,8 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	# Capitals vent at the exposed faces instead of drawing any gas body around their core.
 	var core_smoke := not capital and not story and not melting(s)
 	if core_smoke: _smoke_clump(fx, s, p, (away_w + Vector3.UP * 0.5).normalized(), 260.0, 1.6, frame, 0.12, 3, 3)
-	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375)
-	if LY != null and not capital and not melting(s) and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
+	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375; r4: none under the strain story, issue 1077)
+	if LY != null and not capital and not story and not melting(s) and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
 	if fx.quality != "low":
 		if core_smoke:
 			# Issue 1558 item 2: the veil is spawned 0.45 s late (light first, then matter). Moving `born` ahead after the
@@ -5061,6 +5061,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	# Book the floor with that bloom margin, without changing the card's size or the soft variant.
 	var booked_px := maxf(px, read_px * scale * bright_divisor) if staged else px
 	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
+	if src != null and LAYERS.on("core"):   # issue 2419 r5: the core layer's body and lobes follow this booking (off: nothing)
+		src.set_meta("ls_core_refused", not allowed)
 	if staged:
 		var soft: bool = fx.reduce_flashing or not allowed
 		var life: float = float(row[2] if soft else row[1])
@@ -5082,7 +5084,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		if shrink:
 			# No camera-facing circle or baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
-		else:
+		elif src == null or src.faction != "ithar":   # R487 (Ryan, Nov 30): no grey death front ring on Glasswrights
 			var ring_px: float = read_px * 1.45
 			var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
 			var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
