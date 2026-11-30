@@ -8,5 +8,6 @@ rem The exported game has no script name for the GPU gate to label its claim (ex
 if not defined PC_GPU_ISSUE if not defined JOB_DIR set "PC_GPU_ISSUE=player_path"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\..\..\contrib\codex\player_path_1119\run.ps1" %*
 set "RESULT=%ERRORLEVEL%"
-if "%~1"=="" pause
+rem A missing prerequisite must return immediately even when no install argument was given.
+if "%~1"=="" if not "%RESULT%"=="2" pause
 exit /b %RESULT%

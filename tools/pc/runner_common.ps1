@@ -10,6 +10,7 @@
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
 # space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
 #   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
+# capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
 # hashcheck <out> <tools dir> <hash file> [strict|strict-runner]: warn in result.txt when the running copies differ. With strict
 #   (issue 1194), a differing or missing watchdog, slot or step helper file (tmo.bat, run_timeout.ps1, gpu_slots.js,
@@ -2154,7 +2155,7 @@ try {
     }
     Log "preflight passed: $kind $model"
   }
-  elseif ($mode -eq 'space') {
+  elseif ($mode -in @('space', 'capture-space')) {
     # Issue 722 (audit 706 finding 7): never start a run the disk cannot hold. Runs before the chain wait, so a
     # low disk also fails a chained child closed instead of burning a wait.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
@@ -2171,13 +2172,20 @@ try {
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
     $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
     if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-    if (-not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
+    if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
       Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
       try { & (Join-Path $PSScriptRoot 'janitor.ps1') --low-space }
       catch { Log "janitor could not start: $($_.Exception.Message)" }
       $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
     }
     $freeGB = [math]::Round($free / 1GB, 1)
+    if ($mode -eq 'capture-space') {
+      if ($free -lt ($floor * 1GB)) {
+        Write-Output "C: has $freeGB GB free; free space to reach the runner floor of $floor GB"
+        exit 14
+      }
+      exit 0
+    }
     if ($free -lt ($floor * 1GB)) {
       $why = "refusing to start: drive $root has $freeGB GB free, below the min_free_gb=$floor floor"
       Log $why
@@ -2421,9 +2429,12 @@ try {
           # Issue 1352: first hit wins; a candidate counts only if "<exe> -version" exits 0. Settings and the PC's usual
           # place first, then PATH, then imageio_ffmpeg's own answer from each candidate Python, then its binaries folder.
           $tries = @()
+          $tries += , @($env:FFMPEG, 'FFMPEG')
           $tries += , @($env:FFMPEG_EXE, 'FFMPEG_EXE')
           $tries += , @((Join-Path $vt 'ffmpeg\bin\ffmpeg.exe'), 'voidsworn_test\ffmpeg\bin')
           foreach ($cmd in @(Get-Command -Name 'ffmpeg' -All -CommandType Application -ErrorAction SilentlyContinue)) { $tries += , @($cmd.Source, 'PATH') }
+          . (Join-Path $PSScriptRoot 'capture_preflight.ps1') -Library
+          $tries += , @((Find-WinGetFfmpeg), 'WinGet')
           foreach ($pair in $tries) {
             if (-not $pair[0] -or -not (Test-Path -LiteralPath $pair[0] -PathType Leaf)) { continue }
             $full = (Get-Item -LiteralPath $pair[0]).FullName
@@ -2586,6 +2597,10 @@ try {
   }
   else { throw "unknown runner step $mode" }
 } catch {
+  if ($mode -eq 'capture-space') {
+    Write-Output 'cannot check C: free space; check the drive and work217\runner_settings.txt'
+    exit 14
+  }
   if ($script:out) {
     Log $_.Exception.Message
     if (Test-Path (Join-Path $out 'status.json')) {
