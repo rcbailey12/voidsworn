@@ -4638,8 +4638,12 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var ring_col := dcol(src, "light", tint)
 		var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
 		var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
-		fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
-			SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
+		var LYR = LAYERS.mod("flash")
+		if LYR != null:
+			LYR.death_ring(fx, p, CORE_RING_S, ring_col, ring_size, ring_px, ring_seed, dsmoke(src))
+		else:
+			fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
+				SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
 		if soft:

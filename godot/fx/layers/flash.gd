@@ -15,7 +15,9 @@
 # or refused parent gets no pinpoint at all. Quality "low" keeps only the tight card (no extra sprite or light).
 extends RefCounted
 
+const SH := preload("res://fx/fx_shaders.gd")
 const SPR_DEATH_CORE := 24
+const RING_SHARE := 0.5       # the death front ring's world size up close (its pixel floor keeps 170)
 const CLOSE_SHARE := 0.42     # share of the battle-camera world extent the card keeps (the pixel floor keeps 170)
 const PIN_LIFE := 0.09        # seconds: inside the 0.25 s full-heat cap with room to spare
 const PIN_I := 5.0
@@ -54,6 +56,16 @@ static func death_core(fx, flash: MeshInstance3D, p: Vector3, px: float, divisor
 	var mat := flash.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
 	_dress(fx, mat, p, Vector3.UP, extent, divisor, px, fx.now, col, not soft)
+
+
+# fx_death._core_flash_inner, the broad dim front ring round the staged core. Up close it drew a grey, smoke-like ring
+# over the whole frame about half a second after the flash (on the Glasswrights, who have no smoke). Its world size is
+# halved (its pixel floor keeps the battle camera's ring); a death with no smoke (Glasswright, acid) draws none.
+static func death_ring(fx, p: Vector3, life: float, col: Color, size: float, px: float, seed_value: float, smoke: float) -> void:
+	if smoke < 0.02:
+		return
+	fx.ring(p, Vector3.UP, fx.now, life, col, 0.26, size * 0.22 * RING_SHARE, size * RING_SHARE,
+		SH.RING_DEATH_FRONT, 0.0, 0.0, px, seed_value)
 
 
 # fx_death._blast_inner: a chain blast or cook-off on the plating (normal n).
