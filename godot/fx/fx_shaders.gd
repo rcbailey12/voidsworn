@@ -2106,6 +2106,12 @@ uniform bool fitted_shape = false;
 uniform int style = 0;
 uniform vec4 hits[6];
 uniform vec4 hitw[6];
+// issue 2436, the shield layer (fx/layers/shield.gd) only: a hit's energy crackle on the bubble. x = filament count
+// (0 = none, so with the layer off every slot is empty and the shield draws today's pixels), y = reach as a share of the
+// ripple's spread, z = life, w = the hit's start time (a slot another hit took since draws none). hitd: the shot's
+// direction in the shield frame (xyz) and how far the filaments lean along it (w).
+uniform vec4 hitk[6];
+uniform vec4 hitd[6];
 uniform vec2 ion_arc = vec2(-100.0, 0.0); // start time and azimuth in the shield's frame
 uniform float brk_t = -100.0;
 uniform vec3 brk_dir = vec3(1.0, 0.0, 0.0);
@@ -2158,9 +2164,66 @@ vec2 vor3(vec3 x) {
 	}
 	return vec2(sqrt(d2) - sqrt(d1), id);
 }
+// issue 2436 (shield layer): jagged filaments that run out over the bubble from a contact, drawn on the shield's own
+// surface (fitted skin or egg), so they never float off it; x = the hot line, y = its sheath.
+vec2 sh_arcs(vec3 lp, vec3 hp, vec4 k, vec4 kd, float spread, float age, float wpx) {
+	if (age > k.z) { return vec2(0.0); }
+	vec3 hn = snorm(hp / (rad * rad));
+	vec3 v = lp - hp;
+	float lift = dot(v, hn);
+	vec3 tv = v - hn * lift;
+	float r = length(tv);
+	float reach = k.y * spread;
+	// only the skin round the contact (r3: a tighter mask, 0.3 and 0.6, cut most filaments on a fitted skin)
+	if (r > reach * 1.05 || abs(lift) > reach * 0.45 || dot(snorm(lp / rad), snorm(hp / rad)) < 0.35) { return vec2(0.0); }
+	vec3 ax = kd.xyz - hn * dot(kd.xyz, hn);
+	vec3 t1 = dot(ax, ax) > 1e-4 ? snorm(ax) : snorm(cross(hn, abs(hn.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	vec3 t2 = cross(hn, t1);
+	float ang = atan(dot(tv, t2), dot(tv, t1));
+	ang = ang < 0.0 ? ang + 6.2831853 : ang;
+	float N = k.x;
+	float seed = fract(k.w * 0.6180339 + hp.x * 0.37 + hp.z * 0.21);
+	float sec = ang / 6.2831853 * N;
+	float b = floor(sec + 0.5);
+	float local = sec - b;
+	float bi = mod(b, N);
+	// each filament's own heading, length and timing
+	float jit = (h21(vec2(bi, seed * 91.0)) - 0.5) * 0.45;
+	float base_ang = (bi + jit) / N * 6.2831853;
+	float lean = mix(1.0, mix(0.35, 1.0, abs(cos(base_ang))), clamp(kd.w, 0.0, 1.0));
+	float len = reach * mix(0.6, 1.0, h21(vec2(bi + 3.1, seed * 57.0))) * lean;
+	float delay = h21(vec2(bi + 7.7, seed * 13.0)) * 0.05;
+	float a = age - delay;
+	if (a <= 0.0) { return vec2(0.0); }
+	// the strike runs out fast (most of its length in the first tenth of a second), then holds and fades
+	float grow = len * (1.0 - exp(-a * 26.0));
+	float strike = floor(a / mix(0.055, 0.23, fx_calm));
+	float rn = r / max(reach, 1e-3);
+	// a jagged path: two octaves of noise along the filament, re-struck every few frames, straight at the root
+	float jag = (vnoise(vec2(rn * 9.0 + bi * 5.3, seed * 40.0 + strike * 3.1)) - 0.5) * 0.9
+		+ (vnoise(vec2(rn * 19.0 + bi * 2.9, seed * 23.0 + strike * 1.7)) - 0.5) * 0.35;
+	float y = jag * reach * 0.24 * smoothstep(0.0, 0.10, rn);   // (r2: 0.16 read as straight bars over a flat deck)
+	float lat = (local - jit) / N * 6.2831853 * r;
+	float w = max(reach * 0.008, wpx * 1.0);
+	float dist = abs(lat - y);
+	// one fork leaves each filament part way out and bends away from it
+	float r0 = len * mix(0.35, 0.6, h21(vec2(bi + 1.3, seed * 7.0)));
+	float fs = h21(vec2(bi + 9.1, seed * 3.0)) > 0.5 ? 1.0 : -1.0;
+	float fork_lat = y + fs * max(r - r0, 0.0) * 0.75;
+	float fdist = abs(lat - fork_lat);
+	float fork_on = step(r0, r) * (1.0 - smoothstep(r0 + len * 0.22, r0 + len * 0.35, r));
+	float tip = 1.0 - smoothstep(grow * 0.55, grow, r);
+	float root = smoothstep(0.0, w * 4.0, r);
+	float flick = mix(0.55 + 0.45 * h21(vec2(strike, bi + seed * 11.0)), 0.85, fx_calm);
+	float fade = spow(1.0 - age / k.z, 1.6) * smoothstep(0.0, 0.02, a) * flick * tip * root;
+	float line = exp(-dist * dist / (w * w)) + 0.6 * fork_on * exp(-fdist * fdist / (w * w * 0.5));
+	float sheath = exp(-dist * dist / (w * w * 14.0)) + 0.4 * fork_on * exp(-fdist * fdist / (w * w * 8.0));
+	return vec2(line, sheath) * fade;
+}
 void fragment() {
 	vec3 lp = vL * rad;
 	float I = 0.0;
+	vec2 arc = vec2(0.0);
 	float contact = 0.0;
 	float maxR = length(rad);
 	float web = 0.0;
@@ -2205,6 +2268,9 @@ void fragment() {
 			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 28.0), 2.0);
 			float side = smoothstep(0.45, 0.8, dot(snorm(vL), snorm(h.xyz / rad)));
 			strain = max(strain, side * mask * fade * mix(beat, 0.55, fx_calm));
+		}
+		if (hitk[i].x > 0.5 && abs(hitk[i].w - h.w) < 0.001) {
+			arc += sh_arcs(lp, h.xyz, hitk[i], hitd[i], spread, age, wpx) * s_cap;
 		}
 		// shear look: each hit briefly lights the crack network round it, so the hit already shows how this shield fails
 		web += mask * (1.0 - f) * (1.0 - f) * S;
@@ -2415,10 +2481,13 @@ void fragment() {
 		ion = (1.0 - smoothstep(0.0, width * 1.5, abs(line))) * smoothstep(0.50, 0.76, dot(un.xz, axis));
 		ion *= smoothstep(0.0, 0.07, ia) * (1.0 - smoothstep(0.23, 0.45, ia)) * 0.85;
 	}
-	if (total + contact + ion < 0.002) { discard; }
+	if (breaking) { arc = vec2(0.0); }
+	float arc_i = arc.x * mix(3.0, 1.4, fx_calm) + arc.y * 0.32;
+	if (total + contact + ion + arc_i < 0.002) { discard; }
 	// the shear's running crack and the collapse's band burn toward white (zero in today's look)
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));
-	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.52, 0.73, 1.0) * ion) * fx_gain, 0.0, 512.0);
+	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.52, 0.73, 1.0) * ion
+		+ mix(col, contact_col, 0.8) * arc.x * mix(3.0, 1.4, fx_calm) + col * arc.y * 0.32) * fx_gain, 0.0, 512.0);
 }
 """
 
