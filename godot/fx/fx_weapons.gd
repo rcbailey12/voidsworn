@@ -2873,6 +2873,10 @@ static func _shield_contact_color(target) -> Color:
 
 
 static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Vector3, k: float, sustain: float, torp: bool, beam: bool, bio: bool, light: bool, col := Color.WHITE, fraction := -1.0, hero_torp := false) -> void:
+	var LY = LAYERS.mod("shield")
+	if LY != null and LY.owns(lk, torp, beam, light):
+		LY.impact(fx, lk, w, Tg, tg, T, dir, k, torp, light, fraction, hero_torp)
+		return
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var core := _shield_contact_color(Tg)
