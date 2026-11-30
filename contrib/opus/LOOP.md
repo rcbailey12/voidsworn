@@ -107,6 +107,7 @@ Older summaries and LATEST lines: docs/archive/loop/ and contrib/opus/LOOP_LOG.m
 
 Newest first; roll with contrib/opus/tools/loop_roll.js once there are about 15.
 
+- LATEST Nov 30 16:00 UTC (Board swap, R480): merged 2428, 2433, 2434, 2435, 2439, 2445 (layered effects step 0b, off by default), 2421, 2367, 2371 (research, corrected after merge). Rulings R485 to R487 landed. Backlog in one path (backlog_path.md). 2357 on hold for an Opus diagnosis; 2444 waits on the PC ring proof. HANDOFF section 0 has the queue.
 - LATEST Nov 25 19:10 UTC (Board): merged 2135 (Wounds V2 on by default, Ryan's card; 1997 with it; follow-up 2175), 2182 (Glasswright test5 staging), 2128 (2032 big moments), 2133 (2043 Build B). Combined main into 2022 (ours in fx_death slag) and 2047 (main's R416 in fx_shaders); CI rerunning. Test5 ran (drums and split pass, fades out at the end; Ryan listening). 1519 CLOSE5 PASS (119 and 79 ms). PROOF_D PASS. GAS4 PASS. IDLE1685B failed (partial on pc-out-opus1685idle). Duet ways-of-working queued as 2178, 2179, 2180, 2181 (evidence board/duet-wow-1125); Duet code review as 2170, 2171, 2172; registry 2176; shard path 2174. Playtest held until the effects land (Ryan). 1897 r4 (Anuket) waits on Ryan's 'push portraits'.
 
 ## Waiting on Ryan

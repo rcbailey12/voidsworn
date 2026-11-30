@@ -6,14 +6,14 @@ under the plan that owns it. A new job is added here when it is filed. Plans win
 
 ## 0. Now: the playtest exe (R484, R319)
 
-Lands into the exe if it is merged by about 16:00 UTC Nov 30; the exe is built only when Ryan asks.
+Ryan asked for the exe at 16:32 UTC Nov 30: it builds from main bb6eda9f. 2357 and 2444 follow in a later exe.
 
 | Item | What | State |
 |---|---|---|
-| 2336 / PR 2357 | Battle frame spikes (volley raycasts, trail rebuilds, projectile pooling) | Codex run 9; must clear the death_kill quit hang |
-| 2438 / PR 2444 | Death front ring: none on Glasswrights, clean lower edge | checks, then one PC look bench |
+| 2336 / PR 2357 | Battle frame spikes (volley raycasts, trail rebuilds, projectile pooling) | HOLD on Codex runs (Ryan 15:39 UTC); Opus diagnosis 7cfdb97d in review, then the Windows quit check |
+| 2438 / PR 2444 | Death front ring: none on Glasswrights, clean lower edge | green; PC ring proof running |
 | 1502 | Sky banding | running |
-| 2439 | publish_ship repeated "pin ok" fix (unblocks the Directorate and Eclipse paint publishes) | checks |
+| 2439 | publish_ship repeated "pin ok" fix (unblocks the Directorate and Eclipse paint publishes) | merged 9adc6c7e; publishes wait for a quiet GPU |
 
 ## 1. Effects: contrib/opus/plans/layered_effects_plan.md (track 1 of PROGRAM.md)
 
