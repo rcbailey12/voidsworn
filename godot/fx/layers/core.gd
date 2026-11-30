@@ -1,0 +1,264 @@
+extends RefCounted
+# Issue 2419, layer-split effects experiment: the CORE layer (the fireball or hot core glow after the flash).
+#
+# Loaded only when VS_LAYER_SPLIT includes "core" (fx/fx_layers.gd). Two call sites, both gated:
+#   fx_death.gd _big_core: big_core() adds the hot body under the core flash (today a strained death draws none).
+#   fx_weapons.gd _staged_hit: hit_body() draws the torpedo or shell fire body in place of the baked impact picture.
+#
+# The body is one procedural billboard (CORE_BODY below) per lobe, on the shared picture pool (fx.picture), with no
+# texture: a domain-warped noise ball that blooms in about 0.08 s, holds full heat at most 0.22 s, cools from white through
+# the faction's fire and fire_mid to a dull ember from the outside in, and snuffs out by eroding into holes, gone by 0.66 s
+# (inside the 0.70 s flame cap). Colours come from faction_looks.json through fx_death.dstyle. No flame for the
+# Glasswrights (a white core of stored light with a rainbow fringe, faceted like broken glass) or Eclipse (a violet-white
+# core that gutters and snaps inward). The Chorus and acid melts get nothing. Its own random seed (a hash of the point),
+# so it never moves fx.rng. Reduce flashing: lower peak, slower rise (live through fx_calm, and at spawn).
+
+const SH := preload("res://fx/fx_shaders.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+
+const FLAME := 0.0
+const GLASS := 1.0
+const GUTTER := 2.0
+
+const DEATH_LIFE := 0.66        # flame cap 0.70
+const HEAT_HOLD := 0.20         # full heat cap 0.25
+const DEATH_PX := {"cruiser": 250.0, "capital": 300.0}
+
+const CORE_BODY := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_mix;
+""" + SH.COMMON + """
+uniform float born = 0.0;
+uniform float lifetime = 0.66;
+uniform float heat_hold = 0.20;
+uniform float extent = 1.0;
+uniform float min_pixels = 0.0;
+uniform float intensity = 3.8;
+uniform float calm_intensity = 1.0;
+uniform float soft_flash = 0.0;
+uniform float mode = 0.0;
+uniform float seed = 0.0;
+uniform float soot = 0.2;
+uniform vec3 velocity = vec3(0.0);
+uniform vec3 push_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 hot_col = vec3(1.0, 0.9, 0.7);
+uniform vec3 mid_col = vec3(1.0, 0.48, 0.12);
+uniform vec3 ember_col = vec3(0.45, 0.08, 0.02);
+varying float elapsed;
+varying vec2 push2;
+void vertex() {
+	elapsed = max(scene_t - born, 0.0);
+	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
+	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
+	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
+	vec3 pd = (VIEW_MATRIX * vec4(push_dir, 0.0)).xyz;
+	push2 = length(pd.xy) > 0.05 ? normalize(pd.xy) * min(length(pd.xy) / max(length(pd), 1e-3), 1.0) : vec2(0.0);
+	float sp = seed * 6.2831853;
+	vec2 local = vec2(VERTEX.x * cos(sp) - VERTEX.y * sin(sp), VERTEX.x * sin(sp) + VERTEX.y * cos(sp));
+	// keep push2 in the picture's own (turned) frame
+	push2 = vec2(push2.x * cos(sp) + push2.y * sin(sp), -push2.x * sin(sp) + push2.y * cos(sp));
+	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(local * size, 0.0), 1.0);
+}
+vec3 ramp(float h, float calm) {
+	// cold ember -> faction mid -> faction hot -> near white
+	vec3 c = mix(ember_col * 0.35, ember_col, smoothstep(0.0, 0.22, h));
+	c = mix(c, mid_col, smoothstep(0.18, 0.50, h));
+	c = mix(c, hot_col, smoothstep(0.46, 0.78, h));
+	c = mix(c, vec3(1.0, 0.98, 0.95), smoothstep(0.80, 1.05, h) * (1.0 - 0.5 * calm));
+	return c;
+}
+vec2 cell2(vec2 p) {
+	// distance to the nearest and second nearest cell point: the facets of broken glass
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	float d1 = 8.0; float d2 = 8.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec2 o = vec2(h21(i + g + seed * 7.0), h21(i + g + 3.1 + seed * 7.0));
+			float d = length(g + o - f);
+			if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+		}
+	}
+	return vec2(d1, d2);
+}
+void fragment() {
+	float t = elapsed;
+	float age = t / max(lifetime, 0.001);
+	if (age >= 1.0) { discard; }
+	float calm = max(soft_flash, step(0.001, calm_intensity) * fx_calm);
+	float power = mix(intensity, min(intensity, calm_intensity), calm) / 3.8;
+	vec2 c = (UV - 0.5) * 2.0;
+	vec3 col = vec3(0.0);
+	float alpha = 0.0;
+	if (mode < 0.5) {
+		// FLAME: a hot ball that blooms fast, rolls outward, cools from the rim in and burns out into holes
+		float rise = mix(0.075, 0.16, calm);
+		float grow = mix(0.30, 1.0, 1.0 - exp(-t / rise));
+		grow *= 1.0 + 0.10 * age;
+		vec2 q = c - push2 * 0.20 * grow;
+		float r = length(q);
+		vec2 dir = q / max(r, 1e-3);
+		vec2 sp = q * 2.4 + vec2(seed * 31.0, seed * 17.0);
+		vec2 w = vec2(fbm(sp + vec2(0.0, t * 1.6)), fbm(sp + vec2(5.2, 1.3) - t * 1.3)) - 0.5;
+		float n = fbm(sp * 1.35 + w * 2.0 - dir * t * 2.6);
+		float n2 = vnoise(q * 8.0 + w * 4.0 + seed * 11.0);
+		float lobe = 0.80 + 0.46 * (n - 0.5) * 2.0 * 0.5 + 0.16 * dot(dir, push2);
+		float rad = 0.74 * grow * lobe;
+		float inner = clamp(1.0 - r / max(rad, 1e-3), 0.0, 1.0);
+		float dens = smoothstep(0.0, 0.16, inner);
+		// full heat for heat_hold, then a fast fall; the centre and the dense pockets stay hot longest
+		float H = t < heat_hold ? 1.0 : exp(-(t - heat_hold) / max((lifetime - heat_hold) * 0.34, 0.01));
+		float cool_edge = smoothstep(0.0, 1.0, (t - heat_hold * 0.5) / max(lifetime - heat_hold * 0.5, 0.01));
+		float rid = 1.0 - abs(2.0 * fbm(q * 4.5 + w * 2.5 + seed * 5.0 - dir * t * 1.5) - 1.0);
+		float heat = H * (0.12 + 0.78 * pow(inner, mix(0.8, 1.6, cool_edge)) + 0.65 * (n - 0.5) + 0.30 * (n2 - 0.5) + 0.38 * (rid * rid - 0.35));
+		heat = clamp(heat, 0.0, 1.15);
+		// snuff out: the cool parts erode into holes
+		float erode = smoothstep(0.30, 0.98, age);
+		float body = n * 0.65 + n2 * 0.35 + inner * 0.25;
+		dens *= smoothstep(erode * 0.95, erode * 0.95 + 0.18, body);
+		col = ramp(heat, calm);
+		float glow = mix(0.35, 1.7, heat * heat) * power;
+		col *= glow * fx_gain;
+		alpha = dens * clamp(heat * 2.4 + soot * 0.55 * (1.0 - erode), 0.0, 1.0);
+		// a cooled shell darkens toward soot only as far as the faction keeps smoke
+		col = mix(col, vec3(0.05, 0.045, 0.045), soot * (1.0 - smoothstep(0.05, 0.35, heat)) * 0.8);
+	} else if (mode < 1.5) {
+		// GLASS: no flame. A white core of stored light seen through broken glass, a rainbow fringe running out
+		float r = length(c);
+		float ang = atan(c.y, c.x);
+		float rise = mix(0.05, 0.14, calm);
+		float grow = 1.0 - exp(-t / rise);
+		float fade = 1.0 - smoothstep(0.30, 1.0, age);
+		vec2 f = cell2(vec2(ang * 1.6, r * 3.2 - t * 1.2) + seed * 5.0);
+		float facet = 0.75 + 0.25 * smoothstep(0.0, 0.06, f.y - f.x);   // faint seams between the panes
+		float pane = 0.65 + 0.35 * h21(floor(vec2(ang * 1.6, r * 3.2) + seed * 5.0));
+		float cs = mix(0.05, 0.30, grow) * (1.0 - 0.45 * smoothstep(0.35, 1.0, age));
+		float core = exp(-(r * r) / (cs * cs));
+		float jag = 0.88 + 0.24 * h21(floor(vec2(ang * 2.2, 0.0) + seed * 9.0));   // each shard of the edge its own reach
+		float rr = (mix(0.10, 0.70, grow) + 0.08 * age) * jag;
+		float wdt = 0.06 + 0.05 * age;
+		// dispersion: each channel's ring sits at a slightly different radius
+		vec3 ring = vec3(exp(-pow((r - rr * 1.06) / wdt, 2.0)), exp(-pow((r - rr) / wdt, 2.0)), exp(-pow((r - rr * 0.94) / wdt, 2.0)));
+		vec3 bow = 0.55 + 0.45 * cos(6.2831853 * (ang / 6.2831853 + r * 0.8 + vec3(0.0, 0.33, 0.67)));
+		vec3 fringe = ring * mix(vec3(1.0), bow, 0.8) * facet * pane;
+		float glow_in = smoothstep(rr, rr * 0.2, r) * (0.55 + 0.45 * pane) * facet;
+		col = vec3(1.0) * core * 1.8 + fringe * 1.1 + mix(mid_col, hot_col, 0.6) * glow_in * 0.55;
+		col *= fade * fade * power * fx_gain;
+		alpha = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);
+	} else {
+		// GUTTER (Eclipse): a violet-white core that flickers, then snaps inward and is out
+		float r = length(c);
+		float flick_v = flick(0.65 + 0.35 * vnoise(vec2(t * 38.0, seed * 9.0)), t, seed);
+		float sz = mix(0.10, 0.42, 1.0 - exp(-t / 0.06)) * (1.0 - 0.85 * smoothstep(0.25, 0.85, age));
+		float core = exp(-(r * r) / max(sz * sz, 1e-4));
+		float rim = exp(-pow((r - sz * 1.3) / max(sz * 0.5, 0.01), 2.0));
+		col = (vec3(1.0) * core * 2.4 + hot_col * core * 1.2 + mid_col * rim * 1.4) * flick_v * power * fx_gain;
+		col *= 1.0 - smoothstep(0.85, 1.0, age);
+		alpha = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);
+	}
+	ALBEDO = col;
+	ALPHA = clamp(alpha, 0.0, 1.0);
+}
+"""
+
+
+static func _mode(src) -> float:
+	match DEATH.boom_style(src):
+		"shatter": return GLASS
+		"peel": return GUTTER
+	return FLAME
+
+
+static func _seed(p: Vector3) -> float:
+	return fposmod(p.dot(Vector3(0.1731, 0.3713, 0.2271)) * 7.13, 1.0)
+
+
+static func _material(fx) -> ShaderMaterial:
+	return fx.mat(CORE_BODY, 1, "", "mat core body (layer split)")
+
+
+# One body picture. `col_src` picks the colours (a ship, or null for the shared orange fire).
+static func _body(fx, src, p: Vector3, at: float, life: float, world: float, floor_px: float, node_name: String, mode: float, push: Vector3,
+		hot: Color, mid: Color, soot: float, soft: bool, power: float, frame = null, velocity := Vector3.ZERO, seed_off := 0.0) -> MeshInstance3D:
+	var mi: MeshInstance3D = fx.picture("core_body", func() -> ShaderMaterial: return _material(fx), node_name)
+	mi.set_meta("fx_picture_kind", "core")
+	mi.set_meta("gas_root", p)
+	if frame is Transform3D: mi.set_meta("spawn_frame", frame)
+	mi.extra_cull_margin = 100.0
+	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("born", at)
+	m.set_shader_parameter("lifetime", life)
+	m.set_shader_parameter("heat_hold", minf(HEAT_HOLD, life * 0.34))
+	m.set_shader_parameter("extent", world)
+	m.set_shader_parameter("min_pixels", floor_px)
+	m.set_shader_parameter("intensity", power)
+	m.set_shader_parameter("calm_intensity", 1.0)
+	m.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
+	m.set_shader_parameter("mode", mode)
+	m.set_shader_parameter("seed", fposmod(_seed(p) + seed_off, 1.0))
+	m.set_shader_parameter("soot", soot)
+	m.set_shader_parameter("velocity", velocity)
+	m.set_shader_parameter("push_dir", push.normalized() if push.length() > 0.01 else Vector3.UP)
+	m.set_shader_parameter("hot_col", Vector3(hot.r, hot.g, hot.b))
+	m.set_shader_parameter("mid_col", Vector3(mid.r, mid.g, mid.b))
+	var warm := mid.r > mid.b
+	var ember := Color(mid.r * 0.45, mid.g * 0.22, mid.b * 0.30) if (mode == FLAME and warm) else mid * 0.35
+	m.set_shader_parameter("ember_col", Vector3(ember.r, ember.g, ember.b))
+	mi.global_position = p
+	fx.record_spawn(src, p, false, frame)
+	fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+	return mi
+
+
+static func _colours(src, fallback_hot: Color, fallback_mid: Color) -> Array:
+	var st: Dictionary = DEATH.dstyle(src) if src != null else {}
+	var hot = st.get("fire")
+	var mid = st.get("fire_mid")
+	return [hot if hot is Color else fallback_hot, mid if mid is Color else fallback_mid]
+
+
+# The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above
+# low quality, two smaller lobes a beat later along the break, so the body is lopsided and never one round puff.
+static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3) -> void:
+	if s == null or s.faction == "chorus" or DEATH.melting(s): return
+	var mode := _mode(s)
+	var cols := _colours(s, Color(1.0, 0.85, 0.6), Color(1.0, 0.45, 0.12))
+	var soot: float = clampf(DEATH.dsmoke(s), 0.0, 1.0) if mode == FLAME else 0.0
+	var soft: bool = fx.reduce_flashing
+	# sized by the hull up close (a ball about half the hull long), with a pixel floor so it still reads at camera 170
+	var L: float = s.hull.L
+	var world: float = L * (0.80 if tier == "capital" else 0.72)
+	var floor_px: float = float(DEATH_PX.get(tier, 250.0)) * 0.5
+	var vel: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
+	var push := (away_w + Vector3.UP * 0.35).normalized()
+	_body(fx, s, p, fx.now + 0.03, DEATH_LIFE, world, floor_px, "fx_core_body", mode, push, cols[0], cols[1], soot, soft, 3.8 if not soft else 1.0, frame, vel)
+	if fx.quality == "low": return
+	var gm: Array = s.get_meta("death_grow", [])
+	var axis_w: Vector3 = (s.xf().basis * (gm[3] as Vector3)).normalized() if gm.size() >= 4 else s.xf().basis.x
+	for j in 2:
+		var sgn := -1.0 if j == 0 else 1.0
+		var off: Vector3 = axis_w * sgn * L * 0.07 + push * L * 0.03
+		var q: Vector3 = p + off
+		_body(fx, s, q, fx.now + 0.07 + 0.05 * j, DEATH_LIFE - 0.14, world * (0.50 - 0.08 * j), floor_px * 0.5, "fx_core_lobe", mode,
+			(push + axis_w * sgn * 0.8).normalized(), cols[0], cols[1], soot, soft, (3.0 if not soft else 0.9), frame, vel, 0.37 * (j + 1))
+
+
+# The fire body of a staged hit (torpedo, shell), in place of the baked impact picture: the same pool name
+# (fx_staged_body), clock, size and intensity values, so the hit recipe checks read it the same way.
+static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
+		contact: Color, energy: bool) -> void:
+	var mode := _mode(src) if src != null else FLAME
+	if mode == GUTTER: mode = FLAME   # an Eclipse hull hit keeps a small fire body (hit_recipe_check: deathless has one)
+	var cols := _colours(src, Color(1.0, 0.82, 0.55), Color(1.0, 0.42, 0.10))
+	if src != null and src.faction == "hegemony":
+		cols = [Color(0.88, 0.94, 1.0).lerp(contact, 0.2), contact.lerp(Color(0.36, 0.6, 1.0), 0.5)]
+	var soot: float = (clampf(DEATH.dsmoke(src), 0.0, 1.0) if src != null else 0.4) if mode == FLAME else 0.0
+	var life: float = minf(duration, 0.66)
+	if energy: life = minf(duration, 0.36)
+	var world: float = body_px * DEATH.STAGING_UNITS_PER_PIXEL * 1.1
+	if src != null: world = minf(world, float(src.hull.L) * 0.42)
+	var mi := _body(fx, src, centre, at, life, world, body_px * 0.8, "fx_staged_body", mode, n, cols[0], cols[1], soot, soft, power)
+	# the checks read the clock and power the baked body would have had
+	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
