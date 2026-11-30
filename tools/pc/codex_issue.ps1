@@ -156,7 +156,8 @@ $body
     if (Test-Path -LiteralPath $p) { $partial = [IO.File]::ReadAllText($p).Trim(); if ($partial) { break } }
   }
   $checks = if ($partial) { 'SKIP: runner checks (partial run)' } else { Public-RunnerText 'checks' '' '' $out }
-  if ($partial) { $branch += '-partial'; $last = 'Stop reason: ' + (Public-RunnerText 'partial' $partial) }
+  if ($partial -eq 'usage limit') { $branch += '-partial'; $last = 'partial: usage limit (unfinished checkpoint)' }
+  elseif ($partial) { $branch += '-partial'; $last = 'Stop reason: ' + (Public-RunnerText 'partial' $partial) }
   $msg = "Codex (issue #$n): $title`n`n$last`n`nRunner checks:`n$checks`n`nRefs #$n`n"
   $msg = Rewrite-ReportPaths $msg $repo $branch (Profile-Root)
   [IO.File]::WriteAllText((Join-Path $out 'commit.txt'), $msg, $utf8)

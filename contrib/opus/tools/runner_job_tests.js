@@ -163,6 +163,51 @@ Finish '0' 'STALLED after 30 min'
 $end = @(Calls | Where-Object { $_.method -eq 'PATCH' })[-1]
 Assert ($end.payload.body.Contains('Runner status: partial') -and $end.payload.body.Contains('Branch: codex/issue-846-partial') -and $end.payload.body.Contains('STALLED after 30 min')) 'partial branch and reason'
 Pass 'retry reuses one paginated comment; partial names its branch and stop reason'
+foreach ($case in @('first','existing-draft','ready-checkpoint')) {
+  Init ("usage-" + $case)
+  $db = Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
+  $db.checkpointTip = 'b' * 40
+  $repoName = @{ full_name = 'rcbailey12/voidsworn' }
+  if ($case -ne 'first') {
+    $db.pulls = @(@{ number = 750; state = 'open'; draft = $false; title = 'Delivery'; body = 'Board evidence'
+      head = @{ ref = 'codex/issue-846'; sha = ('a' * 40); repo = $repoName }; base = @{ ref = 'main'; repo = $repoName } },
+      @{ number = 751; state = 'open'; draft = ($case -eq 'existing-draft'); title = '[UNFINISHED] Issue 846 (Codex checkpoint)'
+        head = @{ ref = 'codex/issue-846-partial'; sha = ('b' * 40); repo = $repoName }; base = @{ ref = 'main'; repo = $repoName } })
+  }
+  Put $env:PC_TEST_GH_DB ($db | ConvertTo-Json -Depth 12)
+  Announce
+  & $common usage-draft-check $out 'codex/issue-846-partial'
+  if ($case -eq 'ready-checkpoint') {
+    Assert ($LASTEXITCODE -eq 14) 'never push over a ready checkpoint PR'
+    Finish '9' 'usage limit'
+  } else {
+    Assert ($LASTEXITCODE -eq 0) 'safe checkpoint path refused'
+    Put (Join-Path $out 'run_commit.txt') ('b' * 40); Put (Join-Path $out 'confirmed_commit.txt') ('b' * 40)
+    Finish '9' 'usage limit'
+    $s = Get-Content (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+    Assert ($s.status -eq 'partial' -and $s.confirmed_commit -eq ('b' * 40) -and $s.checkpoint_branch -eq 'codex/issue-846-partial') 'checkpoint receipt incomplete'
+    Assert ($s.draft_pr -eq $(if ($case -eq 'first') { 770 } else { 751 })) 'draft not verified'
+    Wait-After 14
+  }
+  $creates = @(Calls | Where-Object { $_.method -eq 'POST' -and $_.endpoint -match '/pulls$' })
+  if ($case -eq 'first') {
+    Assert ($creates.Count -eq 1 -and $creates[0].payload.draft -and $creates[0].payload.head -eq 'codex/issue-846-partial') 'first checkpoint must only open a draft'
+  } else { Assert ($creates.Count -eq 0) 'existing PR must not be recreated' }
+  Assert (@(Calls | Where-Object { $_.method -eq 'PATCH' -and $_.endpoint -match '/pulls/' }).Count -eq 0) 'must not touch delivery PR'
+  Pass ("usage-limit draft: " + $case)
+}
+$queue = Join-Path $root 'queue'
+foreach ($dir in @('running','failed','logs')) { $null = New-Item -ItemType Directory -Path (Join-Path $queue $dir) -Force }
+$kept = Join-Path $root 'not-a-queue-job.bat'
+Put $kept 'outside'; Put (Join-Path $queue 'failed/dead.bat') 'old failure'; Put (Join-Path $queue 'running/dead.bat') 'interrupted'
+Put (Join-Path $queue 'running/keep.txt') 'not a job'
+Shared @('queue-recover',$queue)
+$moved = @(Get-ChildItem -LiteralPath (Join-Path $queue 'failed') -Filter 'dead.interrupted-*.bat')
+Assert ($moved.Count -eq 1 -and [IO.File]::ReadAllText($moved[0].FullName) -eq 'interrupted') 'abandoned job must move without overwriting'
+Assert ([IO.File]::ReadAllText((Join-Path $queue 'failed/dead.bat')) -eq 'old failure') 'original failed copy must survive'
+Assert ([IO.File]::ReadAllText((Join-Path $queue 'logs/dead.bat.log')).Contains('interrupted: no live job process')) 'missing recovery log'
+Assert ([IO.File]::ReadAllText($kept) -eq 'outside' -and (Test-Path -LiteralPath (Join-Path $queue 'running/keep.txt'))) 'recovery must stay inside its own job paths'
+Pass 'queue recovery logs the abandoned job and keeps unrelated files and existing failed copies'
 Init 'failed'; Announce; Finish '8'
 $end = @(Calls | Where-Object { $_.method -eq 'PATCH' })[-1]
 Assert ($end.payload.body.Contains('Runner status: failed') -and $end.payload.body.Contains('runner exit 8')) 'failed comment'
@@ -336,12 +381,18 @@ try {
   Remove-Item Function:\\Invoke-RestMethod
 }
 # The job checks exercise the shared start contract on every CI host; runner_selftest also drives real Windows .bat files.
-foreach ($case in @('closed','running','pr','linked-pr','branch','other-partial','missing','duplicate','empty','run-label-only','run-label-before-history','missing-field','missing-effort','quoted-marker','two-fixed','earlier-run','old-numbered-run')) {
+foreach ($case in @('closed','running','pr','linked-pr','branch','other-partial','missing','duplicate','empty','run-label-only','run-label-before-history','missing-field','missing-effort','quoted-marker','two-fixed','earlier-run','old-numbered-run','outside-opener','missing-opener')) {
   Init ("refuse-" + $case)
   $db = Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
   switch ($case) {
     'closed' { $db.issue.state = 'closed' }
     'running' { $db.running = $true }
+    'outside-opener' {
+      $db.issue.user.login = 'rcbailey12-lookalike'
+      $db.issue | Add-Member -NotePropertyName author_association -NotePropertyValue 'COLLABORATOR'
+      $db.comments = @(@{id=99; user=@{login='rcbailey12'}; body=$db.issue.body})
+    }
+    'missing-opener' { $db.issue.user = $null }
     'pr' { $db.pulls = @(@{ number = 999; head = @{ ref = 'work/issue-846-deepseek' } }) }
     'linked-pr' { $db.pulls = @(@{ number = 999; title = 'Other branch'; body = 'Refs #846'; head = @{ ref = 'review/another-seat' } }) }
     'branch' { $db.branches += @(@{ name = 'opus/issue-846' }) }
@@ -377,10 +428,17 @@ foreach ($case in @('closed','running','pr','linked-pr','branch','other-partial'
   $s = Get-Content (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
   Assert ($s.status -eq 'failed' -and $s.reason.Contains('no agent started')) "clear refusal $case"
   if ($case -like 'run-label-*') { Assert ($s.reason.Contains('current instruction refused: the current block is empty')) 'a run label is not instruction content' }
+  if ($case -like '*-opener') { Assert ($s.reason.Contains('not opened by the owner or Board')) 'trusted opener rule refused' }
   Finish '14'
   Assert (@(Calls | Where-Object { $_.method -ne 'GET' }).Count -eq 0) "refusal cannot mutate GitHub: $case"
   Pass ("job refused without writes: " + $case)
 }
+Init 'board-opener'
+$db = Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
+$db.issue.user.login = 'rcbailey12fortnite-stack'
+Put $env:PC_TEST_GH_DB ($db | ConvertTo-Json -Depth 12)
+Announce; Finish '8'
+Pass 'R468 accepts the Board identity as opener even when the runner authenticates separately'
 # Issue 969: compare the other seat's tip to main, not a branch name that could move.
 foreach ($status in @('behind','identical','ahead','diverged','unknown','missing','read-failure','open-pr','mixed')) {
   Init ('other-seat-compare-' + $status)

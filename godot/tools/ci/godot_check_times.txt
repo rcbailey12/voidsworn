@@ -192,7 +192,7 @@ planet_v2_check 15
 player_path_map_ready_check 2
 playtest_batch1_check 4
 playtest_batch3_check 3
-playtest_combined_check 205
+playtest_combined_check 255
 playtest_switch_test 2
 playtest_switch_test 1
 portraits_check 6

@@ -73,6 +73,9 @@ var failures := 0
 var mode := ""
 
 
+var press_skip := true
+
+
 func _init() -> void:
 	GUARD.arm(self, "playtest_combined_check")
 	_run.call_deferred()
@@ -234,7 +237,7 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 				started[id] = battle.game_t - start
 		if not battle.cine_saved.is_empty():
 			faded = faded or not observer.ring.visible or ring_mat.albedo_color.a < full - 0.01
-			if not skipped and faded and battle.kill_hold_until > 0.0:
+			if press_skip and not skipped and faded and battle.kill_hold_until > 0.0:
 				var key := InputEventKey.new()
 				key.keycode = KEY_K
 				key.pressed = true
@@ -251,8 +254,9 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 	var span := float(started.get(ids[-1], INF)) - float(started.get(ids[0], 0.0))
 	_check(started.size() == ids.size() and span < 1.0,
 		"first to third death playback starts inside 1000 ms (observed %.0f ms)" % (span * 1000.0))
-	_check(skipped and cuts[0] > 0 and cuts[0] == cuts[1] and cuts[2] == 0 and not battle.busy and
-		battle.cine_saved.is_empty() and battle.kill_hold_until < 0.0, "kill camera releases and the batch returns control")
+	_check(skipped == press_skip and cuts[0] > 0 and cuts[0] == cuts[1] and cuts[2] == 0 and not battle.busy and
+		battle.cine_saved.is_empty() and battle.kill_hold_until < 0.0, "kill camera releases and the batch returns control" +
+		("" if press_skip else " with no key pressed (cuts %d opened, %d closed)" % [cuts[0], cuts[1]]))
 	_check(faded and observer.ring.visible and is_equal_approx(ring_mat.albedo_color.a, full),
 		"the live ring fades and returns (faded %s, visible %s, alpha %.3f of %.3f, camera %.1f)" %
 		[faded, observer.ring.visible, ring_mat.albedo_color.a, full, battle.cam._cr])
@@ -354,8 +358,11 @@ func _play(calm: bool, soft: bool) -> void:
 
 func _run() -> void:
 	Engine.max_fps = 120
-	for opts in [[false, false], [true, false], [false, true], [true, true]]:
-		mode = "motion=%s flashing=%s" % ["reduced" if opts[0] else "normal", "reduced" if opts[1] else "normal"]
+	# The fifth run presses no key (Artoo on PR 2372): the group hold must release by itself and the batch go on.
+	for opts in [[false, false, true], [true, false, true], [false, true, true], [true, true, true], [false, false, false]]:
+		mode = "motion=%s flashing=%s%s" % ["reduced" if opts[0] else "normal", "reduced" if opts[1] else "normal",
+			"" if opts[2] else " no-skip"]
+		press_skip = opts[2]
 		seed(SEED)
 		await _play(opts[0], opts[1])
 	print("PLAYTEST_COMBINED %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])

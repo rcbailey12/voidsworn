@@ -1,0 +1,866 @@
+{
+ "made_for": "issue 2366, Sound Wave H",
+ "stage": "Candidates only. Takes is the staged candidate count, not a final keeper count.",
+ "wires": [
+  {
+   "id": "wreck_metal_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Metal fallback. Replaces the scrape and wreckSettle layers and synth fallback.",
+   "today": "wreck",
+   "cue": "wreck"
+  },
+  {
+   "id": "wreck_glass_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old Glasswright glass layers.",
+   "today": "wreck",
+   "cue": "wreck",
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "wreck_bio_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old Chorus tissue layers.",
+   "today": "wreck",
+   "cue": "wreck",
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "salvo_tail_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces boomLow, salvoBoom and the synth fallback. A tail only, not another shot.",
+   "today": "salvo_tail",
+   "cue": "salvo_tail"
+  },
+  {
+   "id": "lance_charge_sunward_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old charge for the Oath lance without changing charge timing.",
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "voidsworn.lance"
+   ]
+  },
+  {
+   "id": "lance_charge_directorate_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old charge for the Directorate ion cannon.",
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "hegemony.ion"
+   ]
+  },
+  {
+   "id": "lance_charge_glasswright_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old charge for the Glasswright prism lance.",
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "ithar.pulsar"
+   ]
+  },
+  {
+   "id": "torp_charge_rocket_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old charge for the Rattle-rocket pod.",
+   "today": "torp_charge",
+   "cue": "torp_charge",
+   "variants": [
+    "corsair.torp"
+   ]
+  },
+  {
+   "id": "torp_charge_heavy_rocket_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old charge for the Heavy rocket pod.",
+   "today": "torp_charge",
+   "cue": "torp_charge",
+   "variants": [
+    "corsair.htorp"
+   ]
+  },
+  {
+   "id": "torp_charge_star_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old charge for the Star torpedo.",
+   "today": "torp_charge",
+   "cue": "torp_charge",
+   "variants": [
+    "ithar.startorp"
+   ]
+  },
+  {
+   "id": "hit_heavy_bio_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old Chorus heavy-hit tail.",
+   "today": "hit_heavy",
+   "cue": "hit_heavy",
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "hit_heavy_glass_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old Glasswright heavy-hit tail.",
+   "today": "hit_heavy",
+   "cue": "hit_heavy",
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "shd_break_energy_waveh_more",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Keep the recorded collapse, add takes, then remove the old shieldShimmer and debris tails from the base only once at least two recorded takes are indexed.",
+   "today": "shield_break",
+   "cue": "shield_break",
+   "append": "shd_break_energy",
+   "match_rms": true,
+   "remove_layers_after_append": [
+    "shieldShimmer",
+    "debris"
+   ]
+  },
+  {
+   "id": "death_bed_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Replaces the old ambient loop under deaths. Retain the current per-death duration and fade.",
+   "today": "death_bed",
+   "cue": "death_bed"
+  },
+  {
+   "id": "hit_glance_metal_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "New armor glance fallback for issue 2338. Reference is the current generic hull hit.",
+   "today": "hit",
+   "cue": "hit_glance",
+   "template": "hit",
+   "reference": true
+  },
+  {
+   "id": "hit_glance_glass_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Glasswright armor glance. Reference is the current glass hull hit.",
+   "today": "hit_glass",
+   "cue": "hit_glance",
+   "variants": [
+    "ithar"
+   ],
+   "reference": true
+  },
+  {
+   "id": "hit_glance_bio_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Chorus armor glance. Reference is the current bio hull hit.",
+   "today": "hit_wet",
+   "cue": "hit_glance",
+   "variants": [
+    "chorus"
+   ],
+   "reference": true
+  },
+  {
+   "id": "hit_glance_obsidian_waveh",
+   "group": "Wave H replacements",
+   "takes": 3,
+   "note": "Eclipse armor glance. Reference is the current obsidian hull hit.",
+   "today": "hit_obsidian",
+   "cue": "hit_glance",
+   "variants": [
+    "deathless"
+   ],
+   "reference": true
+  },
+  {
+   "id": "boom_small_metal_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved boom_small_metal keeper. Keep the original take and cue mix.",
+   "today": "boom_s",
+   "cue": "boom_s",
+   "append": "boom_small_metal",
+   "match_rms": true
+  },
+  {
+   "id": "boom_medium_metal_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved boom_medium_metal keeper. Keep the original take and cue mix.",
+   "today": "boom_m",
+   "cue": "boom_m",
+   "append": "boom_medium_metal",
+   "match_rms": true
+  },
+  {
+   "id": "death_metal_break_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved death_metal_break keeper. Keep the original take and cue mix.",
+   "today": "boom_l",
+   "cue": "boom_l",
+   "append": "death_metal_break",
+   "match_rms": true
+  },
+  {
+   "id": "boom_pop_metal_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved boom_pop_metal keeper. Keep the original take and cue mix.",
+   "today": "pop",
+   "cue": "pop",
+   "append": "boom_pop_metal",
+   "match_rms": true
+  },
+  {
+   "id": "death_metal_crack_f3_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved death_metal_crack_f3 keeper. Keep the original take and cue mix.",
+   "today": "death_crack",
+   "cue": "death_crack",
+   "append": "death_metal_crack_f3",
+   "match_rms": true
+  },
+  {
+   "id": "death_sunward_magazine_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved death_sunward_magazine keeper. Keep the original take and cue mix.",
+   "today": "death_magazine",
+   "cue": "death_magazine",
+   "append": "death_sunward_magazine",
+   "match_rms": true
+  },
+  {
+   "id": "imp_gauss_slug_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved imp_gauss_slug keeper. Keep the original take and cue mix.",
+   "today": "hit_rail",
+   "cue": "hit_rail",
+   "append": "imp_gauss_slug",
+   "match_rms": true
+  },
+  {
+   "id": "imp_patter_hull_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved imp_patter_hull keeper. Keep the original take and cue mix.",
+   "today": "patter_hull",
+   "cue": "patter_hull",
+   "append": "imp_patter_hull",
+   "match_rms": true
+  },
+  {
+   "id": "wep_sunward_battery_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on voidsworn.battery. Keep its timing and mix.",
+   "today": "gun_shell",
+   "cue": "gun_shell",
+   "variants": [
+    "voidsworn.battery"
+   ],
+   "append": "wep_sunward_battery",
+   "match_rms": true
+  },
+  {
+   "id": "wep_sunward_lance_beam_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on voidsworn.lance. Keep its timing and mix.",
+   "today": "lance",
+   "cue": "lance",
+   "variants": [
+    "voidsworn.lance"
+   ],
+   "append": "wep_sunward_lance_beam",
+   "match_rms": true
+  },
+  {
+   "id": "wep_sunward_torp_launch_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on voidsworn.torp. Keep its timing and mix.",
+   "today": "torp_heavy",
+   "cue": "torp_heavy",
+   "variants": [
+    "voidsworn.torp"
+   ],
+   "append": "wep_sunward_torp_launch",
+   "match_rms": true
+  },
+  {
+   "id": "wep_hullbreaker_rockets_b_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on corsair.torp and corsair.htorp. Keep its timing and mix.",
+   "today": "torp_rocket",
+   "cue": "torp_rocket",
+   "variants": [
+    "corsair.torp",
+    "corsair.htorp"
+   ],
+   "append": "wep_hullbreaker_rockets_b",
+   "match_rms": true
+  },
+  {
+   "id": "wep_ithar_startorp_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on ithar.startorp. Keep its timing and mix.",
+   "today": "torp_star",
+   "cue": "torp_star",
+   "variants": [
+    "ithar.startorp"
+   ],
+   "append": "wep_ithar_startorp",
+   "match_rms": true
+  },
+  {
+   "id": "wep_ithar_pulsar_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on ithar.pulsar. Keep its timing and mix.",
+   "today": "lance_choir",
+   "cue": "lance_choir",
+   "variants": [
+    "ithar.pulsar"
+   ],
+   "append": "wep_ithar_pulsar",
+   "match_rms": true
+  },
+  {
+   "id": "wep_eclipse_nlance_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on deathless.nlance. Keep its timing and mix.",
+   "today": "lance_dark",
+   "cue": "lance_dark",
+   "variants": [
+    "deathless.nlance"
+   ],
+   "append": "wep_eclipse_nlance",
+   "match_rms": true
+  },
+  {
+   "id": "wep_eclipse_doom_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on deathless.doom. Keep its timing and mix.",
+   "today": "lance_dark",
+   "cue": "lance_dark",
+   "variants": [
+    "deathless.doom"
+   ],
+   "append": "wep_eclipse_doom",
+   "match_rms": true
+  },
+  {
+   "id": "wep_eclipse_doom_charge_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on deathless.doom. Keep its timing and mix.",
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "deathless.doom"
+   ],
+   "append": "wep_eclipse_doom_charge",
+   "match_rms": true
+  },
+  {
+   "id": "wep_chorus_thorn_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on chorus.tendril. Keep its timing and mix.",
+   "today": "gun_spine",
+   "cue": "gun_spine",
+   "variants": [
+    "chorus.tendril"
+   ],
+   "append": "wep_chorus_thorn",
+   "match_rms": true
+  },
+  {
+   "id": "wep_directorate_ion_beam_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on hegemony.ion. Keep its timing and mix.",
+   "today": "lance_ion",
+   "cue": "lance_ion",
+   "variants": [
+    "hegemony.ion"
+   ],
+   "append": "wep_directorate_ion_beam",
+   "match_rms": true
+  },
+  {
+   "id": "wep_craft_bombs_waveh_more",
+   "group": "Wave H variety",
+   "takes": 3,
+   "note": "Match the approved keeper on bombs. Keep its timing and mix.",
+   "today": "gun_sq",
+   "cue": "gun_sq",
+   "variants": [
+    "bombs"
+   ],
+   "append": "wep_craft_bombs",
+   "match_rms": true
+  },
+  {
+   "id": "death_tail_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_tail on this faction only.",
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_tail_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_tail on this faction only.",
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_tail_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_tail on this faction only.",
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "death_tail_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_tail on this faction only.",
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_vent_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_vent_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_vent_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "death_vent_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_run_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_run on this faction only.",
+   "today": "death_run",
+   "cue": "death_run",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_run_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_run on this faction only.",
+   "today": "death_run",
+   "cue": "death_run",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_run_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_run on this faction only.",
+   "today": "death_run",
+   "cue": "death_run",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "death_run_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_run on this faction only.",
+   "today": "death_run",
+   "cue": "death_run",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "chunk_cool_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic chunk_cool on this faction only.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "chunk_cool_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic chunk_cool on this faction only.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "chunk_cool_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic chunk_cool on this faction only.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "chunk_cool_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic chunk_cool on this faction only.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "hulk_vent_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic hulk_vent on this faction only.",
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "hulk_vent_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic hulk_vent on this faction only.",
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "hulk_vent_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic hulk_vent on this faction only.",
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "hulk_vent_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic hulk_vent on this faction only.",
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "boom_s_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_s on this faction only.",
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "boom_s_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_s on this faction only.",
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "boom_s_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_s on this faction only.",
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "boom_s_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_s on this faction only.",
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "boom_l_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_l on this faction only.",
+   "today": "boom_l",
+   "cue": "boom_l",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "boom_l_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_l on this faction only.",
+   "today": "boom_l",
+   "cue": "boom_l",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "boom_l_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_l on this faction only.",
+   "today": "boom_l",
+   "cue": "boom_l",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "boom_l_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_l on this faction only.",
+   "today": "boom_l",
+   "cue": "boom_l",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_crack_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_crack on this faction only.",
+   "today": "death_crack",
+   "cue": "death_crack",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_crack_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_crack on this faction only.",
+   "today": "death_crack",
+   "cue": "death_crack",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_powerdown_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_powerdown on this faction only.",
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_powerdown on this faction only.",
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "death_powerdown_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_powerdown on this faction only.",
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "shield_hit_sunward_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Faction shield hit replaces the generic absorption sound.",
+   "today": "shield",
+   "cue": "shield",
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "shield_hit_directorate_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Faction shield hit replaces the generic absorption sound.",
+   "today": "shield",
+   "cue": "shield",
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "shield_hit_hullbreaker_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Faction shield hit replaces the generic absorption sound.",
+   "today": "shield",
+   "cue": "shield",
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "shield_hit_glasswright_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Faction shield hit replaces the generic absorption sound.",
+   "today": "shield",
+   "cue": "shield",
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "shield_hit_chorus_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Faction shield hit replaces the generic absorption sound.",
+   "today": "shield",
+   "cue": "shield",
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "shield_hit_eclipse_waveh",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Faction shield hit replaces the generic absorption sound.",
+   "today": "shield",
+   "cue": "shield",
+   "variants": [
+    "deathless"
+   ]
+  }
+ ]
+}

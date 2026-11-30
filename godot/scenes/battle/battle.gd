@@ -2257,6 +2257,7 @@ var _deaths_left := 0         # issue 1238: death events still to play in this b
 # Foreground actions begin a new resolution. Hits, round ticks and wreck anchors belong to the current one.
 const DEATH_GROUP_BOUNDARIES := ["fire", "round", "side", "activation", "move", "ram", "board", "ability",
 	"blink", "command", "command_warning", "order", "risen", "fled"]
+var _death_hits := {}        # this batch only: exact hit by int stamp, or last hull hit by String target id
 
 
 func _play_batch(bt: Dictionary) -> void:
@@ -2265,6 +2266,7 @@ func _play_batch(bt: Dictionary) -> void:
 	_view_cause = view_causes(evs)
 	var enemy := false
 	dying.clear()
+	_death_hits.clear()
 	_deaths_left = 0
 	var death_group_ends := {}
 	var last_death := -1
@@ -2401,6 +2403,15 @@ func _play_batch(bt: Dictionary) -> void:
 				kinds_b[str(e2["t"])] = int(kinds_b.get(str(e2["t"]), 0)) + 1
 			print("[pace] round %d batch %.2f s speed %.2f events %s" % [rk, game_t - t_batch, speed, JSON.stringify(kinds_b)])
 	speed = user_speed
+	_death_hits.clear()
+	# Issue 2366: the batch view brings recovered shields back online. Read the displayed pool before _sync replaces it.
+	if sfx != null:
+		for u in bt["view"].get("units", []):
+			var id: String = u["id"]
+			if not disp.has(id) or not is_instance_valid(views.get(id)) \
+				or u.get("dead", false) or u.get("fled", false) or u.get("shieldOff", false):
+				continue
+			sfx.shield_recovery(_pos(id), float(disp[id]["shp"]), float(_z0(u.get("shp"))))
 
 
 func _pos(id) -> Vector3:
@@ -2773,9 +2784,22 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			# the rammer's bow, the biggest shove and the zoom punch. The generic pop stays only when the fx layer drew nothing.
 			var rammed := false
 			if gfx != null and gfx.has_method("volley"):
+				var target_id := str(e["target"])
+				var rammer_id := str(e["unit"])
+				var target_fx = gfx.ship(target_id) if dying.has(target_id) and gfx.has_method("ship") else null
+				var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 				var rr: Dictionary = gfx.volley(str(e["unit"]), "torp", str(e["target"]), {"weapon_id": "ram", "shots": [true],
 					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false}]})
 				rammed = not (rr.get("impacts", []) as Array).is_empty()
+				if rammed:
+					var points: Array = rr.get("points", [])
+					if target_fx != null and not points.is_empty():
+						_remember_death_hit({"unit": rammer_id, "target": target_id, "hull": e["dmg"],
+							"hit_stamp": e.get("hit_stamp")}, "", hull_inverse * points[0])
+					var rammer_fx = gfx.ship(rammer_id) if dying.has(rammer_id) and gfx.has_method("ship") else null
+					if rammer_fx != null:
+						_remember_death_hit({"unit": target_id, "target": rammer_id, "hull": e["recoil"],
+							"hit_stamp": e.get("recoil_stamp")}, "", rammer_fx.hull.bow)
 			if not rammed:
 				_flash(_pos(e["target"]) + Vector3(0, 2, 0), 30.0, Color(1, 0.7, 0.4), 0.6)
 			_log("%s rams %s at full speed: %d to its %s, %d back to the ram." % [_name(e["unit"]), _name(e["target"]), int(e["dmg"]), SEC_NAME.get(str(e["section"]), str(e["section"])), int(e["recoil"])], _who(e["unit"]))
@@ -3774,12 +3798,25 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 					_at_fx(at, func() -> void: _snap("tp_%s_%02d" % [tag, fi]))
 	if gfx != null and gfx.has_method("volley"):
 		fx_start = float(gfx.now)
+		var target_dies := dying.has(str(t_id))
+		var target_fx = gfx.ship(str(t_id)) if target_dies and gfx.has_method("ship") else null
+		var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 		var hl: Array = []
 		for h in hits:
 			hl.append({"shield": h["shield"], "hull": h["hull"], "section": h.get("section", ""), "crit": h["crit"],
 				"shieldFraction": h.get("shieldFraction", -1.0)})
 		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
+		if target_dies:
+			# FX points include misses. Pair each landed shot with its hit, in the hull frame used to aim it.
+			var points: Array = r.get("points", [])
+			var k := 0
+			for i in shots.size():
+				if not shots[i] or k >= hits.size():
+					continue
+				var contact = hull_inverse * points[i] if target_fx != null and i < points.size() else null
+				_remember_death_hit(hits[k], wid, contact)
+				k += 1
 		land["pts"] = r.get("hit_pts", [])   # issue 1239: each hit's shield point, so the failure aims at the breaking shot
 		# issue 1211: lance and torpedo cues on the effect's own fire times, on the effect clock (they played at 0 before)
 		var fires: Array = r.get("fires", [])
@@ -4219,7 +4256,9 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 	var hull_hit := float(h["hull"]) > 0.0
 	if gfx != null and gfx.has_method("standalone_hit"):
 		var from := _pos(h.get("unit")) if is_instance_valid(views.get(h.get("unit"))) else Vector3.INF
-		gfx.standalone_hit(str(t_id), h, from, breaking)
+		var contact = gfx.standalone_hit(str(t_id), h, from, breaking)
+		if hull_hit and dying.has(str(t_id)):
+			_remember_death_hit(h, str(h.get("weapon", "")), contact)
 	elif hull_hit:
 		_flash(p + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, FLOOK.of(fac).damage_glow, 0.3)
 	if not hull_hit and float(h["shield"]) > 0.0:
@@ -4516,6 +4555,15 @@ func _kill_cut_holding() -> bool:
 	return kill_hold_until >= 0.0 and not ended
 
 
+func _remember_death_hit(hit: Dictionary, weapon: String, contact: Variant) -> void:
+	if float(hit["hull"]) <= 0.0:
+		return
+	var data := {"weapon": weapon, "by": hit.get("unit"), "contact": contact}
+	_death_hits[str(hit["target"])] = data
+	if hit.get("hit_stamp") != null:
+		_death_hits[hit["hit_stamp"]] = data
+
+
 func _play_death(e: Dictionary, batch_view := {}) -> void:
 	var gen := _gen
 	_deaths_left = maxi(_deaths_left - 1, 0)
@@ -4549,7 +4597,17 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 			gfx.kill_slowmo = slow and not reduce_motion
 		if bool(e.get("pd_craft", false)):
 			gfx.pd_flak(str(e["by"]), sv.hull.global_position if is_instance_valid(sv.hull) else sv.global_position)
-		var t: float = float(gfx.death(str(id), cause))
+		# A stamped death only takes its own contact. An unstamped no-weapon death cannot borrow the last hit.
+		var hit: Dictionary = {}
+		var weapon = e.get("weapon")
+		var stamp = e.get("hit_stamp")
+		if stamp != null:
+			hit = _death_hits.get(stamp, {})
+		elif weapon != null and weapon != "" and e.get("by") != null:
+			hit = _death_hits.get(str(id), {})
+		var kill := {"weapon": weapon if weapon != null else hit.get("weapon", ""), "by": e.get("by", hit.get("by")),
+			"contact": e.get("contact", hit.get("contact"))}
+		var t: float = float(gfx.death(str(id), cause, kill))
 		# Fx also checks this switch when the core actually goes off. Only the focus ship
 		# armed its slow beat at death start, but later starts must not disable that beat.
 		if "kill_slowmo" in gfx:

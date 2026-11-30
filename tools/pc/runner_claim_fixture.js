@@ -15,13 +15,41 @@ $call = @{ words = $words; method = $method; endpoint = $endpoint; payload = $pa
 Add-Content -LiteralPath $env:PC_TEST_GH_TRACE -Value ($call | ConvertTo-Json -Depth 12 -Compress)
 if ($env:PC_TEST_GH_FAIL -eq '*' -or $env:PC_TEST_GH_FAIL -eq $method -or $env:PC_TEST_GH_FAIL -eq "$method $endpoint") { Write-Output 'fake gh failure'; exit 55 }
 $db = Get-Content -LiteralPath $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
-if ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
+function Checkpoint-Tip($branch) {
+  if ($env:PC_TEST_DRAFT_REMOTE) {
+    # The fake REST script runs in runner_common's scope, which also defines a Git function.
+    $gitExe = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+    $tip = & $gitExe --git-dir $env:PC_TEST_DRAFT_REMOTE rev-parse --verify "refs/heads/$branch" 2>$null
+    if ($LASTEXITCODE -eq 0) { return $tip }
+  }
+  return $db.checkpointTip
+}
+if ($endpoint -eq 'user' -and $method -eq 'GET') {
+  @{ login = $db.login } | ConvertTo-Json -Compress
+} elseif ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
   $db.issue.labels = if ($db.running) { @(@{ name = 'running' }) } else { @() }
   $db.issue | ConvertTo-Json -Depth 12 -Compress
 } elseif ($endpoint -match '/(pulls|branches|issues)\\?') {
   if (-not ($words -contains '--paginate') -or -not ($words -contains '--slurp')) { throw 'Must read every page' }
   $items = if ($endpoint -match '/pulls\\?') { @($db.pulls) } elseif ($endpoint -match '/branches\\?') { @($db.branches) } else { @($db.issues) }
+  if ($endpoint -match '[?&]head=([^&]+)') {
+    $ref = [uri]::UnescapeDataString($Matches[1]).Split(':')[1]
+    $items = @($items | Where-Object { $_.head.ref -ceq $ref -and $_.state -eq 'open' })
+    foreach ($item in $items) {
+      $tip = Checkpoint-Tip $ref
+      if ($tip) { $item.head.sha = $tip }
+    }
+  }
   Write-Output ('[[],' + (ConvertTo-Json -InputObject @($items) -Depth 12 -Compress) + ']')
+} elseif ($endpoint -eq 'repos/rcbailey12/voidsworn/pulls' -and $method -eq 'POST') {
+  if ($payload.draft -ne $true -or $payload.head -notmatch '^codex/issue-[0-9]+-partial$') { throw 'Expected a draft on a checkpoint ref' }
+  $tip = Checkpoint-Tip $payload.head
+  if (-not $tip) { throw 'Cannot open a PR before the checkpoint ref exists' }
+  $repo = @{ full_name = 'rcbailey12/voidsworn' }
+  $pr = @{ number = 770 + @($db.pulls).Count; state = 'open'; draft = $true; title = $payload.title; body = $payload.body
+    head = @{ ref = $payload.head; sha = $tip; repo = $repo }; base = @{ ref = $payload.base; repo = $repo } }
+  $db.pulls = @($db.pulls) + @($pr)
+  $pr | ConvertTo-Json -Depth 12 -Compress
 } elseif ($endpoint -match '/compare/main\\.\\.\\.([0-9a-f]{40,64})$' -and $method -eq 'GET') {
   $answer = $db.comparisons.PSObject.Properties[$Matches[1]]
   if (-not $answer) { throw 'No compare answer for branch tip' }
@@ -40,7 +68,7 @@ if ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
   Write-Output ('[[{"id":1,"body":"unrelated"}],' + (ConvertTo-Json -InputObject @($db.comments) -Depth 12 -Compress) + ']')
 } elseif ($endpoint -match '/comments$' -and $method -eq 'POST') {
   $id = 77 + @($db.comments).Count
-  $comment = @{ id = $id; body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
+  $comment = @{ id = $id; user = @{ login = $db.login }; body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
   $db.comments = @($db.comments) + @($comment)
   $comment | ConvertTo-Json -Compress
 } elseif ($endpoint -match '/issues/comments/([0-9]+)$') {
@@ -56,15 +84,18 @@ if ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
       Start-Sleep -Milliseconds 25
     }
   }
-  if ($method -eq 'PATCH') { $comment.body = $payload.body }
+  if ($method -eq 'PATCH') {
+    if ($comment.user.login -ne $db.login) { throw 'Cannot edit a different account''s comment' }
+    $comment.body = $payload.body
+  }
   $comment | ConvertTo-Json -Compress
 } else { throw "Unexpected REST call: $method $endpoint" }
 [IO.File]::WriteAllText($env:PC_TEST_GH_DB, ($db | ConvertTo-Json -Depth 12))
 exit 0
 `);
   return { fake, database(number, sha = '', extra = {}) {
-    return { label: false, running: false, comments: [], pulls: [], comparisons: {}, branches: [{ name: 'main', commit: { sha } }],
-      issue: { number, title: 'Stub runner job', state: 'open', labels: [],
+    return { login: 'fixture-runner', label: false, running: false, comments: [], pulls: [], comparisons: {}, checkpointTip: '', branches: [{ name: 'main', commit: { sha } }],
+      issue: { number, title: 'Stub runner job', state: 'open', labels: [], user: { login: 'rcbailey12' },
         body: `Owner: codex\nBrief: below\nDeliver to: tools/pc/\nBranch: codex/issue-${number}\nEffort (Codex): high\nDone when: stub finishes\n\n## THIS IS THE JOB NOW\nFinish the current fixture job.\n\n## Earlier run (DONE)\nOLD BRIEF MUST NOT REACH AGENT\n` }, ...extra };
   } };
 };
