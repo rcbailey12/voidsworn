@@ -474,14 +474,36 @@ func _flash_run() -> void:
 		"shots": shot_steps, "build_ms": build_ms,
 		"layer_split": LSPLIT.LAYERS.filter(func(l): return LSPLIT.on(l)),
 		"core_layer": {"pictures": core_w["seen"].size(), "soft": core_w["soft"], "max_lifetime_s": snappedf(core_w["max_life"], 0.001),
-			"max_heat_hold_s": snappedf(core_w["max_heat_hold"], 0.001), "max_age_drawn_s": snappedf(core_w["max_age_drawn"], 0.001),
-			"pass": bool(core_w["max_life"] <= 0.70 and core_w["max_heat_hold"] <= 0.25)}}
+			"max_heat_hold_s": snappedf(core_w["max_heat_hold"], 0.001), "max_age_drawn_s": snappedf(core_w["max_age_drawn"], 0.001)}}
+	# Issue 2419 step 1 (Artoo on PR 2480): one verdict over every gate of the fixture, not the screen counters alone.
+	rep["verdict"] = flash_verdict(bool(rep["pass"]), eff_max, LSPLIT.on("core"), rep["core_layer"])
 	var ff := FileAccess.open(out.path_join("flash.json"), FileAccess.WRITE)
 	ff.store_string(JSON.stringify(rep, "  ") + "\n")
 	ff.close()
 	print("[flash] mean_max_per_s %d block_max_per_s %d counted %d refused %d PASS %s float_px %d" % [stats["mean_max"], stats["block_max"], int(fx.flash_log.size()), int(fx._refused.size()), str(rep["pass"]), float_px])
 	print("[flash] layers %s effect_flashes_max_per_s %d core %s" % [str(rep["layer_split"]), eff_max, JSON.stringify(rep["core_layer"])])
+	print("[flash] VERDICT %s %s" % ["PASS" if rep["verdict"]["pass"] else "FAIL", JSON.stringify(rep["verdict"])])
 	print("[scene_gate] FLASH DONE")
+
+
+# The fixture's whole verdict: the screen counters (WCAG 2.3.1), the effect system's own flashes in any rolling second
+# (at most FLASH_CAP, summed over every layer), and with the core layer on at least one core picture seen, each gone by
+# 0.70 s and out of full heat by 0.25 s (RULEBOOK 6.4). With the core layer off the core gate is "n/a". Static, so
+# bench/test/flash_verdict_check.gd can feed it an empty watch.
+static func flash_verdict(screen_pass: bool, effect_max_per_s: int, core_on: bool, core: Dictionary) -> Dictionary:
+	var effect_ok := effect_max_per_s <= 3
+	var core_gate = "n/a"
+	if core_on:
+		if int(core.get("pictures", 0)) < 1:
+			core_gate = "FAIL: no core picture seen"
+		elif float(core.get("max_lifetime_s", 99.0)) > 0.70:
+			core_gate = "FAIL: a core lives %.3f s (cap 0.70)" % float(core["max_lifetime_s"])
+		elif float(core.get("max_heat_hold_s", 99.0)) > 0.25:
+			core_gate = "FAIL: full heat held %.3f s (cap 0.25)" % float(core["max_heat_hold_s"])
+		else:
+			core_gate = "PASS"
+	return {"pass": screen_pass and effect_ok and (core_gate == "n/a" or core_gate == "PASS"), "screen": screen_pass,
+		"effect_max_per_s": effect_max_per_s, "effect_ok": effect_ok, "core": core_gate}
 
 
 # One step of the core watch: each visible core picture, once per birth (pooled pictures are reused).
