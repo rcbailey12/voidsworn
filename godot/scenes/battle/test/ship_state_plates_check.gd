@@ -8,6 +8,7 @@ const ShipView = preload("res://render/ship_view.gd")
 const Sections = preload("res://ui/battle/ship_section_state.gd")
 const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
 const Plate = preload("res://ui/battle/ship_plate.gd")
+const HullTable = preload("res://render/hull_table.gd")
 
 var fails := 0
 const TRACE := "docs/shots/player_path_1119/seed-10.jsonl"
@@ -196,10 +197,30 @@ func _round_three(b) -> void:
 			_check(layer._target.has_area() and not (b.views[id] as ShipView).marker.visible, "the targeted destroyer has brackets in place of its footprint")
 			b.target = ""
 			break
+	_check_forced_crossing(b, pair)
 	_check_rail(layer, vs)
 	_check_losses(b)
 	await _check_playback(b, vs)
 	quit(1 if fails else 0)
+
+
+func _check_forced_crossing(b, pair: Array[String]) -> void:
+	# The size law (R491) cleared this formation's crossings, so draw the packed pair at dreadnought length for one pass:
+	# their footprints must cross, and the battle's own suppression must still hide one so no visible marks cross.
+	var a: ShipView = b.views[pair[0]]
+	var c: ShipView = b.views[pair[1]]
+	var keep := [a.L, c.L]
+	var big := HullTable.drawn_length("", "Dreadnought")
+	a.L = big
+	c.L = big
+	_check(_crosses(a, false, c, false), "a dreadnought-length pair on neighbouring hexes has crossing footprints")
+	b._board_marks(true)
+	_check(_visible_crossings(b) == 0 and not (a.marker.visible and c.marker.visible),
+		"footprint suppression hides one of the crossing pair")
+	a.L = keep[0]
+	c.L = keep[1]
+	b._board_marks(true)
+	_check(_visible_crossings(b) == 0, "the pair's marks come back clear at their real length")
 
 
 func _check_rail(layer: PlateLayer, vs: Vector2) -> void:
