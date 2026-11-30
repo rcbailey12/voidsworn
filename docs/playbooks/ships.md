@@ -507,7 +507,29 @@ we don't run into the issues of before with just empty looking husks". What he w
   triplanar PBR interior shader and breach-mouth 3D dressing without waiting on rebakes; (3) **Exact hardpoint/slot tags:**
   keep weapon hard points (`hp_w<slot>_*`), turning turret nodes (`turret_*`), engine nozzles (`hp_eng_*`) and bay doors
   (`door_*`) accurately tagged by slot and section, because live capability-loss damage reads those exact nodes when weapons,
-  engines or shield generators go offline.
+  engines or shield generators go offline. (4) **Destruct v2, pre-labelled break pieces (issue 2404; plan section 11.2;
+  `tools/recipe/destruct_v2.py`):** written only for a ship whose ship json sets `"destruct_v2": true`; the switch is off for
+  every ship until the 11.6 proof slice on Ryan's PC, and a ship without it exports byte for byte as before. Stage 7 then cuts
+  every triangle a seam crosses along the seam (a machine's part triangles stay whole), labels each triangle with its segment
+  (one side bit per v1 seam; a machine's part triangles take its box centre's segment, RULEBOOK 5.17) and writes, beside the
+  untouched v1 record, `voidsworn_destruct.v2` (version 2; fx_hull.gd still reads version 1, so the game breaks the ship the old
+  way until the label split lands): `label` (the per-vertex segment in `TEXCOORD_2`, which Godot 4.7 imports as `CUSTOM0`
+  red; a vertex two segments share is split), `ranges` (per surface, `[segment, first triangle, count]`, triangles sorted by
+  segment), `segments` (id, side bits, rules sections, side, rough mass as a share of surface area, triangle count, x
+  extent), `joints` (one per v1 seam, with the segment pairs it parts), `legal` (every set of open joints that leaves at most 3
+  main pieces, each at least 0.15 of the length), `joint_faces` (one hidden child node `joint_<j>_s<a>_s<b>` per joint side:
+  the torn wall from the hull's label edge to the nearest liner point, at most 0.04 of the length deep, material
+  `<CODE>_joint`, hidden by `KHR_node_visibility`, which Godot imports as `visible = false`; each has a partner with the same
+  points facing the other way), `rooms` (each `in_<name>` room the sheet placed: kind from its zone material, role magazine,
+  core, engine, crew, hangar or other, box, segment of its centre, segments it spans) and `owners` (the segment of each machine,
+  turret node and door node). Stage 7 also writes `<CODE>_destruct_v2.json`, the same record without the ranges, to commit
+  beside the ship. `check_export.py` checks v2 when present (or switched on): every ship triangle labelled, no triangle mixing
+  two labels and each on its segment's side of every seam, ranges agreeing, no machine split, every joint face hidden and
+  paired, and the joints, their face pairs and the legal sets derived again from the v1 seams and the labelled mesh (never
+  taken from the payload's own lists); every room's centre and corners see the hull's own skin along all six axis rays (a
+  room under an opening or past a taper fails); a v1-only ship is checked as before (`destruct_v2_selftest.py`, row `destruct_v2_tests`; `check_export_selftest.py`
+  v2_no_label and v2_unpaired on a real v2 export). Shapes the plan left open were picked as the simplest: the joint face is
+  the wall strip only (decks and rooms tear by their labels), and mass is a surface share.
 
 ## 3. Steps
 
