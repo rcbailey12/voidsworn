@@ -2,13 +2,124 @@
 # A16/A17 establish the character: mixed sizes, real thickness and stacked laps.
 # The issue 633 courses and the shallow craft slabs lost that character.
 import math
+import os
+import importlib.util
 from types import MethodType
 from mathutils import Vector
 
+_SLITS = None
+
+
+def slit_rule():
+    """the salvaged slit rule (SLITS), from its one home in the faction's paint stack (loaded by file path: another kit's
+    module may already be imported under the same name)"""
+    global _SLITS
+    if _SLITS is None:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack.py')
+        sp = importlib.util.spec_from_file_location('hullbreakers_stack_slits', p)
+        m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+        _SLITS = m.SLITS
+    return _SLITS
+
+
+def _slab(c, n, u, v, w0, h0, w1, h1, d0, d1):
+    """a bevelled block on a surface frame (n out, u along, v up): its base w0 by h0 at depth d0, its top w1 by h1 at d1"""
+    V = []
+    for (w, h, d) in ((w0, h0, d0), (w1, h1, d1)):
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            V.append(tuple(c + u * (a * w / 2) + v * (b * h / 2) + n * d))
+    F = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return V, F
+
+
+def salvaged_slit(c, n, u, v, L, H, f, d, lit):
+    """one salvaged slit (issue 2409, R472): a framed housing of four bevelled bars, a dark back wall sunk in it, a narrow lens
+    set deep in the recess and a small brow plate over it. Returns {material: (verts, faces)}."""
+    out = {}
+
+    def add(k, VF):
+        V, F = VF; bv, bf = out.setdefault(k, ([], [])); o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in q) for q in F)
+    bev = f * .35
+    for sgn in (-1, 1):       # the long bars above and below, the short bars at the ends: each bevelled (narrower on top)
+        add('slit_frame', _slab(c + v * (sgn * (H + f) / 2), n, u, v, L + 2 * f, f, L + 2 * f - 2 * bev, f - bev, -.004, d))
+        add('slit_frame', _slab(c + u * (sgn * (L + f) / 2), n, u, v, f, H, f - bev, H, -.004, d))
+    add('dark', _slab(c, n, u, v, L, H, L, H, -.004, d * .18))                             # the recess's dark back wall
+    add(lit or 'dark', _slab(c, n, u, v, L * .86, H * .42, L * .84, H * .38, d * .18, d * .34))     # the lens, deep in it
+    add('slit_frame', _slab(c + v * (H / 2 + f * 1.1) + n * d, n, u, v, L + 2.6 * f, f * 1.2, L + 2.2 * f, f * .8, -.002, d * .55))
+    return out
+
+
+def _slit_mat(name):
+    """the sheet's review material for a slit zone (the bake repaints it: slit_frame is a stack zone, slit_a to c are glows)"""
+    import bpy
+    if bpy.data.materials.get(name) is not None or name == 'dark':
+        return
+    SR = slit_rule(); m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes.get('Principled BSDF')
+    if name in SR['tints']:
+        rgb = tuple((c / 255.0) ** 2.2 for c in SR['tints'][name][0])
+        b.inputs['Base Color'].default_value = (*[x * .05 for x in rgb], 1)
+        b.inputs['Emission Color'].default_value = (*rgb, 1); b.inputs['Emission Strength'].default_value = SR['tints'][name][1]
+        m.diffuse_color = (*rgb, 1)
+    else:
+        b.inputs['Base Color'].default_value = (.10, .10, .105, 1); b.inputs['Metallic'].default_value = .8
+        m.diffuse_color = (.10, .10, .105, 1)
+
 
 def install(K, HP):
-    """Select this plater on one sheet instance, without changing the shared kit."""
+    """Select this plater on one sheet instance, without changing the shared kit. Its finish also places the salvaged slits."""
     K._plates = MethodType(lambda self, name, rings, spec: patchwork(self, HP, name, rings, spec), K)
+    base_finish = K.finish
+
+    def finish(self):
+        base_finish()
+        place_slits(self)
+    K.finish = MethodType(finish, K)
+
+
+def place_slits(K):
+    """Build the salvaged slit candidates the plater kept, once every plate, part and trophy patch stands (issue 2409): a slit
+    whose face is covered by anything (a later plate's lap, a trophy patch, a part) is dropped, never built under the skin, and
+    at most SLITS['most'] are kept, in the plater's own random order. Each kept slit is one group of hull objects."""
+    import bpy
+    SR = slit_rule(); cands = getattr(K, '_slit_cands', [])
+    if not cands:
+        return
+    # finish may run twice (A19 calls it itself, then places its breach points, then variants.build calls it again): each
+    # call takes the last call's slits away and places them again against the ship as it stands now, points included
+    for o in [o for o in bpy.data.objects if o.name.startswith('hull_slits_')]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    import random
+    cands = list(cands); random.Random(2409).shuffle(cands)      # spread over the ship, not the first faces plated
+    bpy.context.view_layer.update(); sc = bpy.context.scene; dg = bpy.context.evaluated_depsgraph_get()
+    kept, buckets = [], {}
+    for (name, top, n, u, v, L, H, f, d, lit) in cands:
+        if len(kept) >= SR['most']:
+            break
+        if any((top - k).length < SR['spacing'] for k in kept):
+            continue
+        # clear of the sheet's breach, RCS and boarding points, as the running lights are (the export check wants every part
+        # well off a breach anchor): SR['clear_points'] of the ship's length from the slit's nearest edge
+        if any((top - Vector(p['pos'])).length < SR['clear_points'] * K.length + L / 2 + f
+               for p in getattr(K, 'points', []) if p['kind'] in ('breach', 'rcs', 'board')):
+            continue
+        clear = True
+        for a, b in ((0, 0), (-1, -1), (1, -1), (1, 1), (-1, 1), (0, 1.6), (-.5, 0), (.5, 0)):
+            q = top + u * (a * (L / 2 + f)) + v * (b * (H / 2 + f)) + n * .0015
+            hit = sc.ray_cast(dg, q, n, distance=3.0)
+            if hit[0]:
+                clear = False; break
+        if not clear:
+            continue
+        kept.append(top)
+        for k_s, (V_s, F_s) in salvaged_slit(top, n, u, v, L, H, f, d, lit).items():
+            sb = buckets.setdefault(k_s, ([], [])); o_s = len(sb[0]); sb[0].extend(V_s)
+            sb[1].extend(tuple(x + o_s for x in q) for q in F_s)
+    for k, (V, Fc) in buckets.items():
+        if V:
+            _slit_mat(k)
+            K._obj('hull_slits_%s' % k, V, Fc, k, grp='hull')
+    K.slit_report = dict(candidates=len(cands), kept=len(kept), lit={k: len(v[0]) // 8 for k, v in buckets.items() if k in SR['tints']})
+    print('[2409] salvaged slits', K.slit_report, flush=True)
 
 
 def patchwork(K, HP, name, rings, spec):
@@ -27,6 +138,7 @@ def patchwork(K, HP, name, rings, spec):
     n = len(rings[0]); R = [[Vector(v) for v in r] for r in rings]
     cen = [sum(r, Vector()) / n for r in R]
     buckets = {k: ([], []) for k in names}
+    srnd = random.Random(spec.get('seed', 1) * 7919 + 2409)
     RV, RF = [], []
     kept = 0
     stats = dict(name=name, areas=[], angles=[], welded_edges=0, stacked=0, kept=0)
@@ -153,6 +265,25 @@ def patchwork(K, HP, name, rings, spec):
                     bv_, bf_ = buckets.get('iron', buckets[k]); off_ = len(bv_)
                     bv_.extend(vv_); bf_.extend(tuple(v + off_ for v in f) for f in ff_)
                 stats['welded_edges'] += 1
+            # Wave 1 scale cue (issue 2409, R472): now and then a flank plate carries a salvaged slit. Its own random stream, so
+            # the plates themselves come out exactly as before.
+            SR = slit_rule()
+            if r_stack >= spec.get('stack', 0.45) and abs(nrm.z) < SR['flank_nz']:
+                if srnd.random() < SR['share']:
+                    Ls = srnd.uniform(*SR['length']); Hs = srnd.uniform(*SR['height']); fs = srnd.uniform(*SR['frame'])
+                    ds = srnd.uniform(*SR['depth'])
+                    if Ls + 2.6 * fs < 1.8 * hs and Hs + 4 * fs < 1.7 * hw:
+                        ua = (bot[1] - bot[0]); ua = (ua - nrm * ua.dot(nrm)).normalized()
+                        ta = math.radians(srnd.uniform(-SR['tilt'], SR['tilt']))
+                        va = nrm.cross(ua).normalized()
+                        ua, va = ua * math.cos(ta) + va * math.sin(ta), va * math.cos(ta) - ua * math.sin(ta)
+                        if va.z < 0: va = -va; ua = -ua
+                        top = sum(bot, Vector()) / 4 + nrm * t + ua * srnd.uniform(-.2, .2) * hs
+                        tints = sorted(SR['tints'])
+                        lit = None if srnd.random() < SR['dead'] else tints[srnd.randrange(len(tints))]
+                        # a candidate only: K.finish places it once the whole ship stands (place_slits), if nothing covers it
+                        K._slit_cands = getattr(K, '_slit_cands', []) + [(name, top, nrm, ua, va, Ls, Hs, fs, ds, lit)]
+                        stats['slit_candidates'] = stats.get('slit_candidates', 0) + 1
             if r_stack < spec.get('stack', 0.45):
                 stats['stacked'] += 1
                 # a smaller patch bolted over part of this plate, a second thickness step

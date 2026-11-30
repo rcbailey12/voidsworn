@@ -184,9 +184,9 @@ def build(K):
     # ---------------- the scatter battery: data.js scatter S, all on the starboard side ----------------
     # R241 (issue 676): the scatter S slot (5 shots) shows its two matched spine turrets only; the three flank casemates S1 to S3
     # are cut (mixed barrels and sizes and fixed beside turning turrets)
-    K.gun('S4', (1.12, -0.05, 0.58), -35, 4, barrels=2, cal=0.062, blen=0.72, size=0.62, slot='S', weapon='scatter', inv='deck_turrets',
+    K.gun('S4', (1.12, -0.05, 0.58), -35, 4, barrels=2, cal=0.062, blen=0.72, size=0.62, slot='T', weapon='scatter', inv='deck_turrets',
           note='fore spine turret, resting to starboard')
-    K.gun('S5', (-1.85, -0.05, 0.6), -40, 4, barrels=2, cal=0.06, blen=0.7, size=0.6, slot='S', weapon='scatter', inv='deck_turrets', variant=1,
+    K.gun('S5', (-1.85, -0.05, 0.6), -40, 4, barrels=2, cal=0.06, blen=0.7, size=0.6, slot='T', weapon='scatter', inv='deck_turrets', variant=1,
           note='aft spine turret')
     # ---------------- engines: three bells in the stern block, the centre the largest ----------------
     for (fid, y, z, r, nm) in ENG:
