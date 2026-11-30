@@ -1,7 +1,8 @@
 # Issue 2419: the layer-split effects experiment switch. OFF by default, so the game and the playtest exe are unchanged.
 #
 # Each death and hit layer (flash, core, debris, smoke, sparks, scorch; issue 2436 adds the weapon layers below) was
-# reworked by its own agent, judged in its own close-up clip; the layer code lives in fx/layers/<layer>.gd and the existing effects call into it only when its layer is on.
+# reworked by its own agent, judged in its own close-up clip; the layer code lives in fx/layers/<layer>.gd and the
+# existing effects call into it only when its layer is on.
 #
 # Turn layers on for a run with the environment variable VS_LAYER_SPLIT: "all", or a comma list such as "flash,core".
 # The project setting rendering/effects/layer_split (a string, default "") does the same; it is not written to

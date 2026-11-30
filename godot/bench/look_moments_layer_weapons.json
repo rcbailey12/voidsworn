@@ -1,5 +1,5 @@
 {
- "about": "Issue 2436: layered weapon effects. Five weapons (las, macro shell, torpedo, lance beam, gauss) on a hull and three on a Directorate shield, as clips (every second 1/60 s frame saved, 30 fps) on the cloud software renderer. _wide rows at camera 170, _close/_muzzle/_flight/_shield_close at camera 26. Run with VS_LAYER_SPLIT unset (today) or set (after). --only picks rows.",
+ "about": "Issue 2436: layered weapon effects. Heavy families torp, rockets, macro, lance and gauss plus las (the light combined pass) on a hull, and las, torp, macro and gauss on a Directorate shield (issue 2436 after Neon 2443), as clips (every second 1/60 s frame saved, 30 fps) on the cloud software renderer. _wide rows at camera 170, _close/_muzzle/_flight/_shield_close at camera 26. Run with VS_LAYER_SPLIT unset (today) or set (after). --only picks rows.",
  "cameras": [
   170,
   26
@@ -292,6 +292,39 @@
   },
   {
    "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "hull",
+   "shots": 1,
+   "clip": true,
+   "key": 8,
+   "group": "layer weapons",
+   "id": "lw_rockets_wide",
+   "label": "Ashfall rockets (missiles) on a hull, battle view",
+   "focus": "pair",
+   "windows": [
+    [
+     "release",
+     -0.15,
+     24
+    ],
+    [
+     "impact",
+     -0.3,
+     57
+    ]
+   ]
+  },
+  {
+   "att": [
     "voidsworn",
     "Cruiser"
    ],
@@ -309,6 +342,34 @@
    "group": "layer weapons",
    "id": "lw_torp_close",
    "label": "Sunward torpedo on a hull, close on the hit",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.25,
+     66
+    ]
+   ]
+  },
+  {
+   "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "hull",
+   "shots": 1,
+   "clip": true,
+   "key": 8,
+   "group": "layer weapons",
+   "id": "lw_rockets_close",
+   "label": "Ashfall rockets (missiles) on a hull, close on the hit",
    "focus": "target",
    "windows": [
     [
@@ -349,6 +410,35 @@
   },
   {
    "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "hull",
+   "shots": 1,
+   "clip": true,
+   "key": 8,
+   "group": "layer weapons",
+   "id": "lw_rockets_muzzle",
+   "label": "Ashfall rockets (missiles), close on the muzzle",
+   "focus": "attacker",
+   "shot_focus": "muzzle",
+   "windows": [
+    [
+     "release",
+     -0.08,
+     24
+    ]
+   ]
+  },
+  {
+   "att": [
     "voidsworn",
     "Cruiser"
    ],
@@ -366,6 +456,35 @@
    "group": "layer weapons",
    "id": "lw_torp_flight",
    "label": "Sunward torpedo, close on the round in flight",
+   "focus": "pair",
+   "shot_focus": "ordnance",
+   "windows": [
+    [
+     "flight",
+     -0.35,
+     21
+    ]
+   ]
+  },
+  {
+   "att": [
+    "corsair",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "torp",
+   "weapon": "torp",
+   "on": "hull",
+   "shots": 1,
+   "clip": true,
+   "key": 8,
+   "group": "layer weapons",
+   "id": "lw_rockets_flight",
+   "label": "Ashfall rockets (missiles), close on the round in flight",
    "focus": "pair",
    "shot_focus": "ordnance",
    "windows": [
@@ -694,6 +813,34 @@
    "group": "layer weapons",
    "id": "lw_torp_shield_close",
    "label": "Sunward torpedo on a Directorate shield, close",
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.25,
+     54
+    ]
+   ]
+  },
+  {
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "on": "shield",
+   "shots": 1,
+   "clip": true,
+   "key": 8,
+   "group": "layer weapons",
+   "id": "lw_macro_shield_close",
+   "label": "Sunward macro shell on a Directorate shield, close",
    "focus": "target",
    "windows": [
     [

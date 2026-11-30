@@ -5,10 +5,11 @@ time, each in its own checkout. This is the method of issue 2419 (PR 2428), whic
 made the standard for every effect (R485, R486): one agent doing a whole effect gets the shape right and the parts coarse;
 your job is to make your one layer look excellent up close, judged in your own close clips, without touching the others.
 
-The five weapons: **las** (Sunward turret bolt), **macro** shell (Sunward heavy battery), **torp**edo (Sunward torpedo, a
-missile with an engine), **lance** beam (Sunward), **gauss** (Eclipse rail slug). Lasers, missiles, torpedoes, beams and
-gauss all count; anything you build should work for the other weapons of the same family where it can (the "las" code path
-serves every energy bolt; "torp" serves rockets and star torpedoes; the lance branch serves ion, pulsar and doom beams).
+The weapons are the heavy families of the plan (contrib/opus/plans/layered_effects_plan.md step 5, Neon review 2443),
+named by their look in fx_weapons.gd: **torp** (Sunward torpedo), **rockets** (Ashfall missiles), **macro** shell (Sunward
+heavy battery), **lance** beam (Sunward) and **gauss** (Eclipse rail slug). Build so the rest of each family picks it up where
+it can: the torp code path also serves star torpedoes; the lance branch serves ion, pulsar and doom beams. **las** is a
+light family: the lead gives it one combined pass after your branches merge, so do not tune for it, but do not break it.
 
 ## Where you work
 
@@ -21,11 +22,12 @@ serves every energy bolt; "torp" serves rockets and star torpedoes; the lance br
 - Render clips (Forward+ on the lavapipe software renderer):
   `bash {DIR}/contrib/opus/experiments/layer_weapons/tools/wclip.sh {DIR}/godot <row[,row...]> <cam> <layers> <outdir> <label> [WxH]`
   - Rows (godot/bench/look_moments_layer_weapons.json): `lw_<w>_muzzle`, `lw_<w>_flight`, `lw_<w>_close` (camera 26) and
-    `lw_<w>_wide` (camera 170) for w in las, macro, torp, lance, gauss; `lw_las_shield_close`, `lw_torp_shield_close`,
-    `lw_gauss_shield_close` (camera 26) and `lw_las_shield_wide` (camera 170). Comma-list rows in one call: they share the
+    `lw_<w>_wide` (camera 170) for w in torp, rockets, macro, lance, gauss (and las, the lead's); `lw_torp_shield_close`,
+    `lw_macro_shield_close`, `lw_gauss_shield_close`, `lw_las_shield_close` (camera 26) and `lw_las_shield_wide` (camera 170). Comma-list rows in one call: they share the
     scene setup (several minutes).
-  - layers: `""` renders today's game. For your layer use `"{BASE},{LAYER}"`: the six death and hit layers from 2428 are
-    on in every after (they are the default to be, R485), plus yours.
+  - layers: `""` renders today's game; `"{LAYER}"` renders with only your layer on. Leave the six 2419 death and hit
+    layers off in your renders: Neon's review found bugs in them (a warm smoke underglow, a gold debris tint, stray flash
+    lights) that another thread is fixing now, so do not build on those parts.
   - WxH: use `640x360` while iterating (about twice as fast); your final render is `960x540`.
   - It writes `<row>__c<cam>__<tag>_<label>.mp4` and a contact sheet `.jpg`. LOOK at the jpg with the Read tool every
     time; for one exact frame, `ffmpeg -ss <sec> -i X.mp4 -frames:v 1 f.png` and Read it.
@@ -77,7 +79,8 @@ if LY != null:
 - Hits must read at camera 170 (R208): subtle is a fail. Big hits and kills never read as a glance (R476).
 - Torpedoes fly flat (no climbing or diving arcs between heights).
 - Shields: one shield pool; the resting look is Rim and Gap; a shield hit makes no smoke, only an energy crackle (R271);
-  impact ripples use the shield shader's hits array, never a separate flat ring; **shield failure stays the clean 1.23 s
+  the shield response uses the existing shield contact point and hits list only, with no extra raycasts and no extra lights
+  per shot; impact ripples use the shield shader's hits array, never a separate flat ring; **shield failure stays the clean 1.23 s
   collapse** (fx_ship.gd `_break_collapse`): do not touch it.
 - No em dashes anywhere (code comments and notes included).
 
