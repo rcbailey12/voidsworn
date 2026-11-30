@@ -40,7 +40,8 @@ var bvh_ranges: Array = []         # The BVH's face ranges, with original geomet
 var authored := false
 var seams: Array = []             # version 1, transformed into this hull analysis frame
 var machines: Array = []          # issue 600: {name, kind, box (AABB)} from the export, in this hull analysis frame
-var _rng = RandomNumberGenerator.new()
+var _rng := RandomNumberGenerator.new()
+var _contact_rng := RandomNumberGenerator.new()  # secondary contacts do not advance the weapon aim stream
 var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is port
 # the attach point service (issue 370)
 var code := ""                     # the hull's code (ShipView.code), for the log lines
@@ -53,9 +54,10 @@ var attach_counts := {}            # point type -> {"hp", "ray", "centre", "skip
 var _attach_logged := {}
 var _gun_turn := {}                # per slot: the rotating first point (HARDPOINTS.md "When shots outnumber points" 2)
 
-# LOAD38: keep only seed-free geometry across battles and title backdrops. Mesh references
-# keep the key's resource identities alive. Bound the cache so old installed kits can age out.
+# LOAD38: share seed-free geometry and immutable sample sets across loads. Mesh
+# references keep key identities alive. Both caches are bounded.
 const GEO_LIMIT := 32
+const SAMPLE_SEED_LIMIT := 8
 static var _hull_geometry := {}
 static var _render_partitions := {}
 
@@ -788,6 +790,9 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 	for j in inside.size():
 		room.set_surface_override_material(j, overrides[inside[j]])
 	mi.add_child(room)
+	# Rendering is split, but collision still sees the original mixed mesh's
+	# bounds and unsnapped exterior arrays.
+	mi.set_meta("room_partition_bounds", src.get_aabb())
 
 
 func _authored(root: Node3D) -> void:
@@ -852,7 +857,7 @@ static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames
 		var xf: Transform3D = frames.get(mi, inv * mi.global_transform)
 		var identity := xf.is_equal_approx(Transform3D.IDENTITY)
 		var f := PackedVector3Array()
-		var has_inside := false
+		var has_inside := mi.has_meta("room_partition_bounds")
 		for si in mesh.get_surface_count():
 			if interior_material(mesh.surface_get_material(si)):
 				has_inside = true
@@ -914,9 +919,12 @@ static func face_corners(triangle: int, strip: bool) -> Vector3i:
 
 
 func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
-	var pending := begin_geometry(root, meshes, false) if build.is_empty() else build
+	var pending := begin_geometry(root, meshes, seed_v, false) if build.is_empty() else build
 	var geo := _join_geometry(pending)
+	var samples: Dictionary = geo["sample_sets"][seed_v]
 	_rng.seed = seed_v
+	_rng.state = samples["aim_state"]
+	_contact_rng.seed = seed_v
 	tm = geo["tm"]
 	tri_count = (geo["faces"] as PackedVector3Array).size() / 3
 	bvh_ranges.clear()
@@ -930,13 +938,13 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 		var paint := mi.get_active_material(si) as BaseMaterial3D
 		e["paint"] = paint if paint != null else mi.mesh.surface_get_material(si) as BaseMaterial3D
 		bvh_ranges.append(e)
-	sp = geo["sample_points"]
-	sn = geo["sample_normals"]
-	ssec = geo["sample_sections"]
-	_sample_dirs = geo["sample_dirs"]
-	_section_samples = geo["section_samples"]
-	bow = geo["bow"]
-	mounts = (geo["mounts"] as Dictionary).duplicate(true)
+	sp = samples["points"]
+	sn = samples["normals"]
+	ssec = samples["sections"]
+	_sample_dirs = samples["dirs"]
+	_section_samples = samples["section_samples"]
+	bow = samples["bow"]
+	mounts = (samples["mounts"] as Dictionary).duplicate(true)
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
 	_find_core(geo["faces"], geo)
@@ -946,7 +954,7 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 
 # LOAD39: only the main thread sees the ship or its resources. On a miss it snapshots
 # the packed arrays and mount pose. Direct callers use the same geometry pass inline.
-func begin_geometry(root: Node3D, meshes: Array, threaded := true) -> Dictionary:
+func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true) -> Dictionary:
 	if code == "" and root.get("code") != null:
 		code = str(root.get("code"))
 	_authored(root)   # mark interior materials before taking the outside geometry
@@ -957,7 +965,9 @@ func begin_geometry(root: Node3D, meshes: Array, threaded := true) -> Dictionary
 		var mi = m as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
-		var bb = (inv * mi.global_transform) * mi.mesh.get_aabb()
+		if mi.has_meta("interior_partition") and meshes.has(mi.get_parent()):
+			continue
+		var bb = (inv * mi.global_transform) * mi.get_meta("room_partition_bounds", mi.mesh.get_aabb())
 		box = bb if first else box.merge(bb)
 		first = false
 	if first:
@@ -976,9 +986,26 @@ func begin_geometry(root: Node3D, meshes: Array, threaded := true) -> Dictionary
 		if (cached["turrets"] as Array).size() == turrets.size() and core_ready:
 			_hull_geometry.erase(key)
 			_hull_geometry[key] = cached
-			return {"geo": cached, "tid": -1}
+			if cached["sample_sets"].has(seed_v):
+				return {"geo": cached, "tid": -1}
+			# Reuse the expensive BVH, but each ship id gets its original
+			# sample cloud, gun fallbacks and post-sampling RNG position.
+			var work := {"geo": cached, "seed": seed_v, "tid": -1}
+			var bounds: AABB = box
+			var collider: TriangleMesh = cached["tm"]
+			var result := [{}]
+			work["samples"] = result
+			if threaded:
+				var cancel := GeometryCancel.new()
+				work["cancel"] = cancel
+				work["tid"] = WorkerThreadPool.add_task(
+					func() -> void: result[0] = _build_sample_set(bounds, collider, seed_v, cancel), false, "hull samples")
+			else:
+				result[0] = _build_sample_set(bounds, collider, seed_v)
+			return work
 	var resources: Array[Mesh] = []
 	var input := _geometry_input(root, meshes, inv, resources)
+	input["sample_seed"] = seed_v
 	var build := {"key": key, "resources": resources, "tid": -1}
 	if threaded:
 		var cancel := GeometryCancel.new()
@@ -995,6 +1022,13 @@ func _join_geometry(build: Dictionary) -> Dictionary:
 	var tid := int(build["tid"])
 	if tid >= 0:
 		WorkerThreadPool.wait_for_task_completion(tid)   # the sliced caller has already polled for completion
+	if build.has("samples"):
+		var cached: Dictionary = build["geo"]
+		var sets: Dictionary = cached["sample_sets"]
+		if not sets.has(build["seed"]) and sets.size() >= SAMPLE_SEED_LIMIT:
+			sets.erase(sets.keys()[0])
+		sets[build["seed"]] = build["samples"][0]
+		return cached
 	var geo: Dictionary = build["result"][0] if tid >= 0 else build["geo"]
 	var key: Array = build.get("key", [])
 	if key.is_empty():
@@ -1020,7 +1054,7 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		var xf := inv * mi.global_transform
 		var turning := not turrets.is_empty() and _turret_above(mi, root) >= 0
 		has_turning_mesh = has_turning_mesh or turning
-		parts.append([i, xf, _geometry_surfaces(mesh), turning])
+		parts.append([i, xf, _geometry_surfaces(mesh, mi.has_meta("room_partition_bounds")), turning])
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
@@ -1033,7 +1067,7 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		"need_fixed_bvh": has_turning_mesh, "need_core": points["core"].is_empty(), "code": code, "stb_z": stb_z}
 
 
-static func _geometry_surfaces(mesh: Mesh) -> Array:
+static func _geometry_surfaces(mesh: Mesh, was_mixed := false) -> Array:
 	var array_mesh := mesh as ArrayMesh
 	var inside := {}
 	for si in mesh.get_surface_count():
@@ -1051,7 +1085,7 @@ static func _geometry_surfaces(mesh: Mesh) -> Array:
 		if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
 			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 			surfaces.append([si if array_mesh != null else -1, arrays[Mesh.ARRAY_VERTEX], indices,
-				primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty()])
+				primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty() and not was_mixed])
 	return surfaces
 
 
@@ -1124,13 +1158,10 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 	scratch.tm = _make_bvh(faces)
 	if cancel != null and cancel.stopped():
 		return {}
-	scratch._rng.seed = hash(scratch.code)
-	scratch._samples(900, cancel)
+	var sample_seed: int = input["sample_seed"]
+	var samples := _build_sample_set(scratch.box, scratch.tm, sample_seed, cancel)
 	if cancel != null and cancel.stopped():
 		return {}
-	scratch._find_bow()
-	for side in ["port", "stb", "top"]:
-		scratch.mounts[side] = scratch._mount_row(side)
 	scratch._find_nozzles()
 	scratch.turrets = input["turrets"]
 	scratch.points = {"gun": input["muzzles"]}
@@ -1142,12 +1173,30 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 	if cancel != null and cancel.stopped():
 		return {}
 	var geo := {"faces": faces, "tm": scratch.tm, "ranges": ranges, "nozzles": scratch.nozzles, "turrets": reach}
-	geo.merge({"sample_points": scratch.sp, "sample_normals": scratch.sn, "sample_sections": scratch.ssec,
-		"sample_dirs": scratch._sample_dirs, "section_samples": scratch._section_samples,
-		"bow": scratch.bow, "mounts": scratch.mounts})
+	geo["sample_sets"] = {sample_seed: samples}
 	if input["need_core"] and faces.size() >= 3:
 		geo["fallback_core"] = scratch._volume_center(faces)
 	return geo
+
+
+static func _build_sample_set(bounds: AABB, collider: TriangleMesh, seed_v: int, cancel: GeometryCancel = null) -> Dictionary:
+	var scratch = new()
+	scratch.box = bounds
+	scratch.c = bounds.get_center()
+	scratch.L = maxf(bounds.size.x, 0.1)
+	scratch.H = maxf(bounds.size.y, 0.05)
+	scratch.W = maxf(bounds.size.z, 0.05)
+	scratch.tm = collider
+	scratch._rng.seed = seed_v
+	scratch._samples(900, cancel)
+	if cancel != null and cancel.stopped():
+		return {}
+	scratch._find_bow()
+	for side in ["port", "stb", "top"]:
+		scratch.mounts[side] = scratch._mount_row(side)
+	return {"points": scratch.sp, "normals": scratch.sn, "sections": scratch.ssec, "dirs": scratch._sample_dirs,
+		"section_samples": scratch._section_samples, "bow": scratch.bow, "mounts": scratch.mounts,
+		"aim_state": scratch._rng.state}
 
 
 static func _make_bvh(faces: PackedVector3Array) -> TriangleMesh:
@@ -1207,7 +1256,7 @@ func ray(from: Vector3, dir: Vector3) -> Dictionary:
 func _samples(n: int, cancel: GeometryCancel = null) -> void:
 	var diag = box.size.length() * 1.5 + 2.0
 	var tries = 0
-	while tm != null and sp.size() < n and tries < n * 3:
+	while sp.size() < n and tries < n * 3:
 		if (tries & 63) == 0 and cancel != null and cancel.stopped():
 			return
 		tries += 1
@@ -1423,31 +1472,42 @@ func hit_point(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO) ->
 
 # Routine fire chooses real plating from the cached section. Prefer points first seen
 # from the approach side and keep close shots in the same patch of plating.
-func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF) -> Dictionary:
+func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF,
+		volley_aim := false, hero := false) -> Dictionary:
 	if sp.is_empty():
 		return {"p": c, "n": (from - c).normalized()}
 	var section := PackedInt32Array()
 	if sec >= 0 and sec < _section_samples.size():
 		section = _section_samples[sec]
-	var count: int = sp.size() if section.is_empty() else section.size()
+	var whole_cloud := hero or section.is_empty()
+	var count: int = sp.size() if whole_cloud else section.size()
 	var incoming: Vector3 = (from - c).normalized()
 	var want := quad_dir(quad) if quad >= 0 else incoming
 	var best := 0
 	var score := -INF
 	var reach := maxf(box.size.dot(incoming.abs()) * 0.5, 0.001)
 	var clustered := near.is_finite()
+	var patch_radius_sq := maxf(L * L * 0.01, 0.001)
+	# A primary hit uses the same 24 pairs of aim draws as hit_point().
+	# PD, needle crawl and gun fallback never shift that sequence.
+	var rng := _rng if volley_aim else _contact_rng
 	for k in 24:
-		var j := int(_rng.randi() % count)
-		var i := j if section.is_empty() else section[j]
+		var j := int(rng.randi() % count)
+		var i := j if whole_cloud else section[j]
 		var p: Vector3 = sp[i]
 		var n: Vector3 = sn[i]
 		var approach := (from - p).normalized()
-		var s := n.dot(want) + n.dot(incoming) * 0.65 + maxf(n.dot(view), -0.2) * 0.6
-		s += (p - c).dot(incoming) / reach + _rng.randf() * 0.5
 		var entry: Vector3 = _sample_dirs[i] if i < _sample_dirs.size() else n
-		s += entry.dot(approach) * 0.8
+		var s := n.dot(want) + rng.randf() * 0.5 + maxf(n.dot(view), -0.2) * 0.6
+		if hero:
+			# Keep the old heavy shot's aim bias. Pushing these few shots
+			# to the closest rim can put the full flash behind the ship.
+			if sec >= 0 and ssec[i] != sec:
+				s -= 2.0
+		else:
+			s += n.dot(incoming) * 0.65 + (p - c).dot(incoming) / reach + entry.dot(approach) * 0.8
 		if clustered:
-			s -= minf(p.distance_squared_to(near) / maxf(L * L * 0.01, 0.001), 4.0)
+			s -= minf(p.distance_squared_to(near) / patch_radius_sq, 4.0)
 		# A sample shot from the other side of a hollow hull can be hidden by
 		# its near rim. Prefer first-entry samples from this approach before
 		# taking view, clumping or the rolled facing into account.

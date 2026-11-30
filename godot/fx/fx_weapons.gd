@@ -318,7 +318,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				pd_left -= 1
 		var m: Dictionary = mounts[i % mounts.size()]
 		var from: Vector3 = m["p"]
-		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact)
+		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact, hero_torp)
 		tgt["gk"] = gk
 		tgt["tk"] = tk
 		shot_pts.append(tgt["p"])
@@ -374,7 +374,7 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 # Where a shot ends: the shield bubble, the hull (section, facing), or past the target for a miss.
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
-		force_shield := false, exact := false) -> Dictionary:
+		force_shield := false, exact := false, hero := false) -> Dictionary:
 	if Tg == null:
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}
@@ -437,21 +437,24 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 		view = (inv.basis * (fx.camera.global_position - to_c)).normalized()
 	var local_from := inv * from
 	var clumped := bool(variation.get("clump", false)) and clusters.has(sec)
-	var hp: Dictionary = Tg.hull.hit_point(local_from, sec, quad, view) if exact else (clusters[sec] if clumped else Tg.hull.sampled_hit(local_from, sec, quad, view))
+	var hp: Dictionary = Tg.hull.hit_point(local_from, sec, quad, view) if exact else {}
+	var near := Vector3.INF
 	if rhythm != null:
-		# Scatter stays on real plating. Hero beams keep the original first-surface ray.
+		# Scatter stays on real plating. Exact shots keep the original first-surface ray.
 		var anchor: Dictionary = clusters[sec] if clumped else hp
 		var offset := Vector3(rhythm.randf_range(-0.06, 0.06) * Tg.hull.L,
 			rhythm.randf_range(-0.16, 0.16) * Tg.hull.H, rhythm.randf_range(-0.06, 0.06) * Tg.hull.W)
-		var normal: Vector3 = anchor["n"]
-		offset = (offset - normal * offset.dot(normal)) * float(variation.get("spread", 1.0))
-		var near: Vector3 = (anchor["p"] as Vector3) + offset
+		if not anchor.is_empty():
+			var normal: Vector3 = anchor["n"]
+			offset = (offset - normal * offset.dot(normal)) * float(variation.get("spread", 1.0))
+			near = (anchor["p"] as Vector3) + offset
 		if exact:
 			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
-		elif clumped:
-			hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near)
+	if not exact:
+		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero)
+	if rhythm != null:
 		clusters[sec] = hp
 	if on_shield:
 		var sp: Dictionary = Tg.shield_point(from, hp["p"]) if exact else Tg.sampled_shield_point(from, hp)
