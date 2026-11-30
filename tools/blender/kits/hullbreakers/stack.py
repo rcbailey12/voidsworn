@@ -548,7 +548,7 @@ SLITS = dict(cap=.32, tints=dict(slit_a=((214, 120, 52), .34),     # dim salvage
              # the plater (plating.py): share of flank plates offered one, the ship's most, the dead share, sizes in world units,
              # and the least spacing between two (world units); a slit anything covers is never built (plating.place_slits)
              share=1.0, most=14, dead=.30, length=(.10, .24), height=(.022, .040), frame=(.010, .016), depth=(.012, .022),
-             tilt=6.0, flank_nz=.45, spacing=.45)
+             tilt=6.0, flank_nz=.45, spacing=.45, clear_points=.05)
 
 
 def slit_brightness(zone):

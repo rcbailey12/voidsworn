@@ -94,6 +94,11 @@ def place_slits(K):
             break
         if any((top - k).length < SR['spacing'] for k in kept):
             continue
+        # clear of the sheet's breach, RCS and boarding points, as the running lights are (the export check wants every part
+        # well off a breach anchor): SR['clear_points'] of the ship's length from the slit's nearest edge
+        if any((top - Vector(p['pos'])).length < SR['clear_points'] * K.length + L / 2 + f
+               for p in getattr(K, 'points', []) if p['kind'] in ('breach', 'rcs', 'board')):
+            continue
         clear = True
         for a, b in ((0, 0), (-1, -1), (1, -1), (1, 1), (-1, 1), (0, 1.6), (-.5, 0), (.5, 0)):
             q = top + u * (a * (L / 2 + f)) + v * (b * (H / 2 + f)) + n * .0015
