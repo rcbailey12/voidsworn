@@ -26,6 +26,7 @@ const DB := preload("res://fx/layers/debris.gd")
 
 const NO_SMOKE := {"ithar": true, "deathless": true, "chorus": true}
 const TICK := 38            # SH.TICK_EMBER: a coloured cooling glow with a sharp core (kind 21 is always orange)
+const LIFT := 0.45          # world units (times k) a glow sits off the plate, clear of the soft depth fade
 const CORE_LIFE := 0.22     # seconds the contact core holds (full heat cap 0.25)
 const WASH_GAS := {"hegemony": Color(0.30, 0.35, 0.42), "corsair": Color(0.26, 0.23, 0.21), "voidsworn": Color(0.34, 0.31, 0.28)}
 
@@ -65,8 +66,8 @@ static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 		var power: float = 1.8 * clampf(scale, 0.8, 1.25) * (0.72 if faction == "voidsworn" else 1.0)
 		if fx.reduce_flashing:
 			power *= 0.7
-		var cone := 0.42
-		var slow := 1.0
+		var cone := 0.6
+		var slow := 0.85
 		var wide := 1.0
 		match fam:
 			"torp": cone = 0.95
@@ -75,13 +76,14 @@ static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 		for j in n_pts:
 			var f := r.randf()
 			var d: Vector3 = SP._outward(n, SP._cone(r, axis, cone), 0.15)
-			var v: Vector3 = d * sp * slow * lerpf(0.16, 1.0, pow(f, 1.6))
+			var v: Vector3 = d * sp * slow * lerpf(0.16, 1.0, pow(f, 1.8))
 			var life: float = lerpf(W.SPARK_LIFE.x, W.SPARK_LIFE.y, clampf(0.4 * r.randf() + 0.6 * f, 0.0, 1.0))
 			var drag: float = lerpf(3.0, 1.6, f) * r.randf_range(0.85, 1.15)
-			# a gentle bend: fast threads nearly straight, slow ones curl as they die (never a squiggle)
-			var curl: float = lerpf(2.6, 0.8, f) * (1.0 if r.randf() < 0.5 else -1.0) * r.randf_range(0.7, 1.2)
-			var shutter: float = lerpf(0.10, 0.22, f) * r.randf_range(0.85, 1.15)
-			var i: float = power * lerpf(0.6, 1.15, f) * (1.2 if f > 0.8 else 1.0)
+			# r2: every thread visibly bends (r1's 0.8 to 2.6 rad/s read as straight needles); fast threads keep short
+			# tails so none draws a long straight line, slow ones curl as they die
+			var curl: float = lerpf(6.0, 3.2, f) * (1.0 if r.randf() < 0.5 else -1.0) * r.randf_range(0.8, 1.2)
+			var shutter: float = lerpf(0.20, 0.13, f) * r.randf_range(0.85, 1.15)
+			var i: float = power * lerpf(0.65, 1.05, f)
 			SP.emit(fx, p, T + r.randf() * 0.035, life, tint, i, v, shutter, w * wide * lerpf(0.7, 1.2, f), drag, curl,
 				SP._curl_axis(r, v), SP.STREAK, r.randf())
 			out.append([v, life])
@@ -134,7 +136,13 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 		return false
 	var life: float = float(W.HEAT_LIFE.get(fam, 2.0))
 	W._note(fx, "heat", fam, Vector3.ZERO, Vector3.UP, life, px)
+	# r2: lifted clear of the plate (r1 sat half inside the hull and barely showed), bigger and brighter
+	# (the hit pool's sprites fade softly into the plate behind them). _heat_spot has no normal: lift away from the
+	# hull's centre, which is outward on any plate a shot can reach.
+	var c: Vector3 = src.hull.c
 	var lp: Vector3 = src.xf().affine_inverse() * p
+	var out: Vector3 = lp - c
+	lp += (out.normalized() if out.length() > 1e-3 else Vector3.UP) * LIFT * k
 	var metal: bool = response.get("hot_plate", false)
 	var glow: Color = Color(1, 0.5, 0.15) if metal else src.fac.damage_glow
 	var hot: Color = Color(1.0, 0.86, 0.62) if metal else glow.lerp(Color.WHITE, 0.6)
@@ -145,9 +153,9 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 	if metal:
 		spots.append([T + 0.04, life, glow, i, size * k * u, size * k * u * 0.8, 21, px])
 	else:
-		spots.append([T + 0.04, life * 0.85, glow, i * 0.75 * calm, size * k * u * 1.05, size * k * u * 0.9, TICK, px])
+		spots.append([T + 0.04, life * 0.85, glow, i * 1.2 * calm, size * k * u * 1.5, size * k * u * 1.2, TICK, px * 1.3])
 	# the white-hot core: smaller, brighter, gone in about a third of the time
-	spots.append([T + 0.02, maxf(0.5, life * 0.3), hot, 2.2 * calm, size * k * u * 0.42, size * k * u * 0.30, TICK, px * 0.5])
+	spots.append([T + 0.02, maxf(0.5, life * 0.3), hot, 3.4 * calm, size * k * u * 0.6, size * k * u * 0.4, TICK, px * 0.6])
 	_hull_glow(fx, W, src, lp, T + 0.02, spots)
 	return true
 
@@ -186,9 +194,9 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var rk := 0.65 if lk == "rockets" else 1.0
 	# 1. the hot core on the plate: a sharp white point that sits under the flash and outlasts it a beat
 	if fam != "lance":
-		var s: float = (1.25 * rk if torp else (0.8 if lk == "gauss" else 0.7)) * k
+		var s: float = (1.8 * rk if torp else (1.1 if lk == "gauss" else 1.0)) * k
 		var cpx: float = (22.0 * rk if torp else 12.0) * float(tg.get("tk", 1.0))
-		_core(fx, W, Tg, p + n * 0.1 * k, T + 0.01, glow, calm, s, cpx)
+		_core(fx, W, Tg, p + n * LIFT * k, T + 0.01, glow, calm, s, cpx)
 	if torp:
 		_wash(fx, W, Tg, p, n, T, k * rk, dir)
 	elif lk == "gauss":
@@ -226,7 +234,7 @@ static func _gauss_exit(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float, d
 	if far.is_empty():
 		return
 	var xp: Vector3 = Tg.to_world(far["p"]); var xn: Vector3 = Tg.dir_world(far["n"])
-	_core(fx, W, Tg, xp + xn * 0.1 * k, T + 0.05, glow, calm, 0.7 * k, 10.0)
+	_core(fx, W, Tg, xp + xn * LIFT * k, T + 0.05, glow, calm, 1.0 * k, 10.0)
 	heat_spot(fx, W, xp + xn * 0.12 * k, T + 0.04, k, 0.65, "shell", 6.0, 2.0, Tg)
 
 
@@ -235,4 +243,4 @@ static func _core(fx, W, Tg, p: Vector3, at: float, glow: Color, calm: float, s:
 	var lp: Vector3 = Tg.xf().affine_inverse() * p
 	var u: float = fx.unit
 	_hull_glow(fx, W, Tg, lp, at, [[at, CORE_LIFE * (1.6 if fx.reduce_flashing else 1.0), glow.lerp(Color.WHITE, 0.7),
-		3.2 * calm, s * u, s * u * 0.7, TICK, px]])
+		4.0 * calm, s * u, s * u * 0.7, TICK, px]])
