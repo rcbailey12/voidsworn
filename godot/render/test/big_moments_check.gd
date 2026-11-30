@@ -118,7 +118,7 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 		fx.now = 0.20 * i
 		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, bands[i])
 	_check(fx.flash_log.size() == 3, "two routine cores plus one hero core, never a fourth bright core")
-	_check(rings.emitted == 4, "one soft front per core even if the bright request is refused")
+	_check(rings.emitted == 2, "only the small cores emit a circular front, even when a capital core softens")
 	var cards := _core_cards(fx)
 	_check(cards.size() == 4, "the fourth core has a soft picture")
 	for i in cards.size():
@@ -129,6 +129,8 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 		var expected_floor := float(DEATH.CORE_READ_PX[bands[i]]) * (DEATH.REACTOR_FLASH_SCALE if bands[i] == "capital" else 1.0)
 		_check(is_equal_approx(floor_px, expected_floor) and life <= 0.70, "post-calibration core floor and flame cap")
 		_check(bright == (i < 3) and (not bright or life <= 0.25), "refusal softens the core, bright phase stays short")
+		_check(float(mat.get_shader_parameter("fac_smoke")) == (0.0 if bands[i] == "capital" else 1.0),
+			"the capital core picture keeps the hot cell without its baked soot")
 	for band in DEATH.CORE_READ_PX:
 		fx.now += 1.0
 		var first: int = fx.flash_area_log.size()
@@ -141,19 +143,19 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 		var expected: float = fx._flash_disc(p, extent, maxf(px, read_px * divisor))[2]
 		_check(fx.flash_area_log[first][6] == 1 and is_equal_approx(float(fx.flash_area_log[first][3]), expected),
 			"M1: the %s bright core books its full screen diameter, including bloom on the read floor" % band)
-	# One instance uses five packed vec4s. Verify the new ring is the sub-flash, bounded kind with a screen floor.
+	# One instance uses five packed vec4s. The smaller-tier front remains bounded with a screen floor.
 	_check(rings.pending.size() >= 20 and is_equal_approx(rings.pending[11], DEATH.CORE_RING_S)
 		and rings.pending[15] <= 0.30 and rings.pending[18] == SH.RING_DEATH_FRONT
 		and rings.pending[3] > float(DEATH.CORE_READ_PX["small"]),
-		"the core emits a short, low-contrast screen-sized front")
+		"the small core emits a short, low-contrast screen-sized front")
 	fx.reduce_flashing = true
 	fx.now += 1.0
 	var counted := fx.flash_log.size()
 	var ring_count: int = rings.emitted
 	DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, "capital")
 	cards = _core_cards(fx)
-	_check(fx.flash_log.size() == counted and rings.emitted == ring_count + 1 and cards.back().get_shader_parameter("soft_flash") == 1.0,
-		"reduce flashing keeps the soft read without counting an extra flash")
+	_check(fx.flash_log.size() == counted and rings.emitted == ring_count and cards.back().get_shader_parameter("soft_flash") == 1.0,
+		"reduce flashing keeps the soft capital core without a ring or an extra counted flash")
 	FX.clear_static()
 
 

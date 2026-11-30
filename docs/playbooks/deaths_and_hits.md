@@ -87,17 +87,20 @@ pigments and seam cooling on the actual wreck pieces.
 
 ### Flagship death staging (R466, issue 2337)
 
-- **Tell.** A capital heels about 10 degrees, dips its bow about 5 degrees and sags before it breaks. Each chain blast
-  can send a brief, damped lurch through the hull at 19 to 24 rad/s. There is no steady buzz. Reduce motion takes out
-  the capital's added movement. Cook-off blasts follow the drawn hull. The wreck starts in that same pose and still
-  settles where it broke.
+- **Tell.** A capital tips away from the killing contact when known, or the last hit when the kill has no contact. With
+  no usable side it picks a seeded direction. Roll and pitch vary up to 10 and 5 degrees respectively. The FX seed,
+  ship ID, cause, attacker and weapon seed the lean and the split gas, so playback time does not change their rolls
+  (issue 2375). The hull still sags, and each chain blast can send a brief, damped lurch at 19 to 24 rad/s.
+  There is no steady buzz. Reduce Motion takes out the capital's added movement. Cook-off blasts follow the drawn hull.
+  The wreck starts in that same pose and still settles where it broke.
 - **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and drops faster
   within the same three-second cooling window. Wider, more widely spaced deck and bulkhead bands target four to six deck
   levels at camera 170. The shader exposes peak heat and cooling power so future face masks can tune them separately.
   Pearl glass, torn flesh and each faction's existing death and acid beats keep their own treatment.
 - **Reactor.** Capital core cards are 42 percent of their old size at intensity 1.8. A cruiser flagship keeps its cruiser
-  card size and gets flash priority. The larger, faint front and faction light still mark the break. Soft core cards,
-  chain blasts and secondaries fade their opacity instead of laying a dark card across the ship.
+  card size and gets flash priority. Capital cores keep the faction light and hot flash, without the circular front or
+  the baked soot around it. Soft core cards, chain blasts and secondaries fade their opacity instead of laying a dark
+  card across the ship.
 - **Flash counter.** Routine flashes that would count yield once two rolling-second slots are spent. The third is for a
   capital or flagship core, a shield break or a heavy torpedo (`htorp` or `startorp`). Ordinary Hullbreaker rockets
   stay routine. A permitted hero flash keeps its event light even if a nearby routine flash just yielded. Small
@@ -133,7 +136,11 @@ The cruiser's death, longer and heavier:
 - The tell runs to about 2.0 s. Lights die deck by deck. Five chain blasts walk the break line as the hull lists, dips
   and lurches. The camera does not shake with the hull.
 - The core flash stages for 0.22 s, with a card at 42 percent of the original 423 px target. It lights hulls within
-  about three hexes. The body is 380 px for about 4.5 s where the gas body is used.
+  about three hexes. There is no ship-wide smoke body or core shock ring (issue 2375). Unequal, narrow wisps vent from the
+  torn faces into and along the break, following their own sections as they move. A staged joint waits for its own
+  section release, and a glued joint vents only if it snaps. Each wisp returns to the shared picture pool when it fades
+  or its wreck is cleared. Glasswrights have no smoke, Chorus keep their rupture, and acid kills carry no vapour or soot.
+  Eclipse gas stays violet.
 - It breaks into three pieces along its authored lines: two halves and one more (a spire line, a module, a shade band: the
   faction's sheet says which).
 - Ten secondaries. Coals cool for about 14 s. The pieces part and settle where they broke.
@@ -145,8 +152,9 @@ Installed (issue 1077, on by default since Ryan's yes on pass 6, Nov 20 2026; `r
 (fx_death.gd `_strain_begin`), on the fracture plan's break lines (the authored seams on a new build): the plating along
 each line bulges and ripples, hairline cracks light along a ragged line that steps across the plates (never a straight
 cut, Ryan on pass 4B), and the hull groans between the chain blasts (sparks, a small plate, a jolt). Smoke is light: one
-small puff per blast, no smoke body or gas veil at the core and no puff where the pieces part (Ryan on pass 4B: "way too
-much smoke"; pass 5: no haze at the split). A strained death breaks on one crack: a capital splits in two like a cruiser,
+small puff per blast, no smoke body or gas veil at the core (Ryan on pass 4B: "way too much smoke"; pass 5: no haze at
+the split). The capital's narrow wisps are tied to open faces instead of covering the wreck. A strained death breaks on
+one crack: a capital splits in two like a cruiser,
 and on an authored hull only the crosswise joint nearest the core breaks, with no lengthwise joints (fx_death.gd
 `fracture_plan`, Ryan on pass 5; a lengthwise joint's plane would cut its now longer parent where no joint was built, S8 and S9). After the split the pieces part by about a fifth of the length and settle, fragments slow,
 and a warm light sits in each gap; the torn insides are sooted (fx.gd `wreck_interior`), since the grouped wreck keeps them
