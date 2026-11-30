@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { assess, savedResultsChanged, hasRulesChange } = require('../../../tools/ci/pr_checks.js');
+const { selectChecks } = require('./run_all_checks.js');
 const repo = 'test/game', branch = 'codex/issue-2341', sha = '1'.repeat(40);
 const pull = { number: 7, state: 'open', base: { ref: 'main', repo: { full_name: repo } }, head: { ref: branch, sha, repo: { full_name: repo } } };
 const paths = ['godot/rules/test/saved/results.json'];
@@ -18,4 +19,33 @@ for (const p of [{ ...pull, state: 'closed' }, { ...pull, head: { ...pull.head, 
   assert.equal(assess([p], repo, branch, sha, []).prHeadSha, '');
 }
 assert.throws(() => assess({ message: 'API unavailable' }, repo, branch, sha, []), /did not return/);
-console.log('PASS: exact open PR heads and required rules notes for saved result changes');
+
+for (const [label, changed, rules, pc_tools, naming] of [
+  ['FX-only PR', ['godot/fx/fx_weapons.gd'], false, false, true],
+  ['sound-only PR', ['godot/audio/cues.json'], false, false, true],
+  ['battle tables PR', ['godot/rules/data/tables.json'], true, false, true],
+  ['campaign tables PR', ['godot/campaign/data/campaign_tables.json'], true, false, true],
+  ['tools/pc PR', ['tools/pc/runner_common.ps1'], false, true, false],
+  ['Opus tools PR', ['contrib/opus/tools/runner_cleanup_tests.js'], false, true, false],
+  ['recipe PR', ['tools/recipe/stage5_fail_selftest.js'], false, true, false],
+  ['workflow PR', ['.github/workflows/checks.yml'], true, true, true],
+  ['action change', ['.github/actions/setup-godot/action.yml'], true, true, true],
+  ['selector change', ['contrib/opus/tools/run_all_checks.js'], true, true, true],
+  ['main or full run', null, true, true, true],
+  ['no changes', [], false, false, false],
+  ['review docs', ['docs/RULEBOOK.md'], false, false, false],
+  ['rename text', ['contrib/opus/compute/rename_map_final.md'], false, false, true],
+  ['lore vocabulary', ['contrib/opus/compute/lore_bible_r8.md'], false, false, true],
+  ['old game text', ['ui3d.js'], false, false, true],
+  ['not tool or rules paths', ['tools/pc-other/a.js', 'godot/rules-notes.txt'], false, false, true],
+]) {
+  const { plan, messages } = selectChecks(changed);
+  assert.deepEqual(plan, { rules, pc_tools, naming }, label);
+  assert.ok(messages.every(line => /^(RUN|SKIP): .+ \| .+/.test(line)), label);
+}
+for (const dependency of ['godot/project.godot', 'godot/build_info.json', 'godot/tools/ci/check_guard.gd',
+  'godot/story/data/voices.json', 'godot/scenes/battle/battle.gd', 'godot/ui/campaign/map_intel.gd',
+  'godot/ui/campaign/map3d_props.gd', 'godot/render/hull_table.gd']) {
+  assert.equal(selectChecks([dependency]).plan.rules, true, dependency);
+}
+console.log('PASS: exact PR heads, saved-result notes and rules, PC tool and naming path fixtures');

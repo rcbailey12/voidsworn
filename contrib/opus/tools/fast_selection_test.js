@@ -9,7 +9,7 @@
 // suite itself, not inside this test (a nested full run would take minutes).
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { buildChecks, fastSelected, ROOT } = require('./run_all_checks.js');
+const { buildChecks, fastSelected, plannedSkip, selectChecks, ROOT } = require('./run_all_checks.js');
 
 const failures = [];
 function check(label, ok) {
@@ -41,13 +41,27 @@ const mustSkip = ['r1_tests', 'tree_effects_test', 'naming_lint_game',
   'picture_provenance_tests', 'runner_job_tests', 'runner_selftest', 'stage5_fail_selftest'];
 for (const n of mustSkip) check('skipped under --fast: ' + n, names.includes(n) && !selected.has(n));
 
-function cliProbe(only) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), '--fast', '--only', only],
+function cliProbe(...args) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), ...args],
     { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
   return { status: r.status, output: (r.stdout || '') + (r.stderr || '') };
 }
-const slowProbe = cliProbe('r1_tests');
+const slowProbe = cliProbe('--fast', '--only', 'r1_tests');
 check('CLI: --fast --only r1_tests prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
+
+const skippedBy = changed => checks.filter(c => plannedSkip(c, selectChecks(changed).plan)).map(c => c.name).sort();
+const pcRows = ['janitor_free_space_1739_tests', 'janitor_r455_tests', 'opus_job_head_tests', 'opus_job_slots_tests',
+  'r1_tests', 'runner_cleanup_tests', 'runner_job_tests'];
+check('FX skips only the named PC rows', JSON.stringify(skippedBy(['godot/fx/fx.gd'])) === JSON.stringify(pcRows));
+check('PC change skips only the naming lint', JSON.stringify(skippedBy(['tools/pc/tmo.bat'])) === '["naming_lint_game"]');
+check('main and a plain local run waive no rows', !skippedBy(null).length && !checks.some(c => plannedSkip(c)));
+const planned = cliProbe('--ci-plan', 'false', 'true', '--only', 'r1_tests');
+check('CLI prints the planned skip and never starts the row', planned.status === 0 &&
+  /SKIP: r1_tests .*plan found no changes in tools\/pc\//.test(planned.output) && !planned.output.includes('Running r1_tests'));
+const invalid = cliProbe('--ci-plan', '', 'true', '--only', 'r1_tests');
+check('CLI rejects missing plan fields', invalid.status === 1 && invalid.output.includes('Invalid CI standing checks plan'));
+const mixed = cliProbe('--ci-plan', 'true', 'true', '--fast', '--only', 'r1_tests');
+check('CLI does not allow fast mode to bypass a full CI plan', mixed.status === 1 && mixed.output.includes('cannot be combined'));
 
 if (failures.length) {
   console.log('FAIL: fast selection broken: ' + failures.join('; '));

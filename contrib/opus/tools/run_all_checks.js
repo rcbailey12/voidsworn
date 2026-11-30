@@ -6,6 +6,7 @@
 //   KNOWN only failures that sit on the baseline list, with the count
 //   FAIL  anything else
 //   SKIP  the check could not run on this machine (optional dependency)
+//         or the caller explicitly selected a smaller set of checks
 // A PASS row never carries a failure count or a CHECK count.
 // A listed id that passes (or no longer runs) is an error until it is taken
 // off the list. The pack CHECK count has a ceiling in checks_baseline.json.
@@ -13,6 +14,73 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../../..');
+
+// Issue 2383: What changed passes the plan into CI. A plain local run still runs every row.
+const PC_TOOL_ROWS = new Set([
+  'opus_job_head_tests', 'runner_cleanup_tests', 'r1_tests', 'opus_job_slots_tests',
+  'janitor_r455_tests', 'janitor_free_space_1739_tests', 'runner_job_tests',
+]);
+const PC_TOOL_DIRS = ['tools/pc/', 'contrib/opus/tools/', 'tools/recipe/'];
+const RULES_INPUTS = [
+  'godot/rules/', 'godot/campaign/', // includes both tables, the harnesses, fixtures and saved results
+  'godot/project.godot', 'godot/build_info.json', 'godot/tools/ci/check_guard.gd',
+  'godot/story/', 'godot/portraits/', 'godot/scenes/battle/battle.gd', // Nemesis read, story and captain data
+  // Map read-only builds the real map, its stop fleets, rail and region scenery. The game job
+  // still checks shared visual code that these scripts only pull in to load or draw.
+  'godot/ui/campaign/', 'godot/ui/theme/glass_shell.gd', 'godot/world/',
+  'godot/render/hull_table.gd', 'godot/render/ship_view.gd', 'godot/render/stage_in.gd',
+  'godot/assets/ships/',
+];
+const NAMING_INPUTS = [
+  'godot/', 'data.js', 'core.js', 'battle.js', 'campaign_meta.js', 'campaign_run.js',
+  'campaign3d.js', 'ui3d.js', 'main3d.js', 'head.html',
+  'contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r8.md',
+  'contrib/opus/tools/naming_lint_game.js', 'contrib/opus/tools/naming_lint_allow.json',
+  'contrib/opus/tools/checks_baseline.json',
+];
+const FULL_CHECK_INPUTS = [
+  '.github/', 'tools/ci/docs_only.js', 'tools/ci/pr_checks.js',
+  ...['run_all_checks.js', 'workflow_config_tests.js', 'pr_checks_tests.js', 'fast_selection_test.js',
+    'checks_truth_tests.js', 'workflow_trust_tests.js', 'workflow_patch_fixture.js'].map(f => 'contrib/opus/tools/' + f),
+];
+const matches = (file, inputs) => inputs.some(input => input.endsWith('/') ? file.startsWith(input) : file === input);
+
+function selectChecks(paths) {
+  const full = paths?.find(file => matches(file, FULL_CHECK_INPUTS));
+  const reason = paths === null ? 'Full run or no reliable comparison' : full ?
+    'Selection or workflow input changed: ' + JSON.stringify(full) : '';
+  const plan = {}, messages = [];
+  for (const [key, labels, inputs] of [
+    ['rules', ['Godot rules', 'Rules safety net'], RULES_INPUTS],
+    ['pc_tools', ['PC tool test rows'], PC_TOOL_DIRS],
+    ['naming', ['Naming lint'], NAMING_INPUTS],
+  ]) {
+    const changed = paths?.find(file => matches(file, inputs));
+    plan[key] = Boolean(reason || changed);
+    const why = reason || (changed ? 'Changed ' + JSON.stringify(changed) : 'No matching input changed');
+    for (const label of labels) messages.push((plan[key] ? 'RUN: ' : 'SKIP: ') + label + ' | ' + why);
+  }
+  return { plan, messages };
+}
+
+function classifyPathFile(file) {
+  if (file === undefined) return selectChecks(null);
+  const raw = fs.readFileSync(file, 'utf8');
+  if (raw && !raw.endsWith('\0')) throw new Error('Expected NUL-delimited changed paths');
+  return selectChecks(raw.split('\0').filter(Boolean));
+}
+
+function readStandingPlan(pcTools, naming) {
+  if (![pcTools, naming].every(flag => flag === 'true' || flag === 'false')) throw new Error('Invalid CI standing checks plan');
+  return { pc_tools: pcTools === 'true', naming: naming === 'true' };
+}
+
+function plannedSkip(check, plan) {
+  if (!plan || check.gate) return '';
+  if (check.kind === 'naming' && !plan.naming) return 'SKIP: plan found no game or naming input changes';
+  if (PC_TOOL_ROWS.has(check.name) && !plan.pc_tools) return 'SKIP: plan found no changes in ' + PC_TOOL_DIRS.join(', ');
+  return '';
+}
 
 // Issue 357: the rules math targets V8 in Node 22; another major gives a false parity failure.
 if (require.main === module && process.versions.node.split('.')[0] !== '22') {
@@ -318,24 +386,36 @@ async function execute(c, baseline) {
 // so a PC run reads its log live row by row as before (issue 962).
 async function main() {
   const args = process.argv.slice(2);
-  let only, jobs = 1;
+  if (args[0] === '--plan' && args.length <= 2) {
+    const { plan, messages } = classifyPathFile(args[1]);
+    for (const [key, run] of Object.entries(plan)) console.log(key + '=' + run);
+    for (const message of messages) console.error(message);
+    return;
+  }
+  let only, jobs = 1, plan;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--only' && args[i + 1] && !args[i + 1].startsWith('--')) only = args[++i];
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
-    else if (!['--json', '--fast'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--only <name>] [--jobs <1-99>]'); process.exit(1); }
+    else if (args[i] === '--ci-plan' && !plan) {
+      plan = readStandingPlan(args[i + 1], args[i + 2]);
+      i += 2;
+    } else if (!['--json', '--fast'].includes(args[i])) {
+      throw new Error('Usage: node run_all_checks.js [--json] [--fast] [--only <name>] [--jobs <1-99>] [--ci-plan <pc_tools> <naming>] or --plan [changed-paths.z]');
+    }
   }
+  if (plan && args.includes('--fast')) throw new Error('--ci-plan cannot be combined with --fast');
   const baseline = readBaseline();
   const checks = buildChecks();
   if (only && !checks.some(c => c.name === only || c.file === only)) { console.error('Unknown check: ' + only + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
   const selected = checks.filter(c => !only || c.name === only || c.file === only);
   const report = new Array(selected.length);
   const runOne = async (c, i) => {
+    const skip = plannedSkip(c, plan);
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
-    if (args.includes('--fast') && !c.fast && !c.gate) {
-      const row = { check: c.name, result: 'SKIP', seconds: 0, detail: 'SKIP: fast', output: '' };
+    if (skip || (args.includes('--fast') && !c.fast && !c.gate)) {
+      const row = { check: c.name, result: 'SKIP', seconds: 0, detail: skip || 'SKIP: fast', output: '' };
       report[i] = row;
-      console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
       printRow(row);
       return;
     }
@@ -376,4 +456,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { rowEnv, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
+module.exports = { rowEnv, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed, selectChecks, readStandingPlan, plannedSkip };

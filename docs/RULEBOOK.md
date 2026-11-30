@@ -739,6 +739,13 @@ main fails the run. Why: docs-only review pushes ran 45 runner-minutes of Godot 
 Real-hull coverage is reported as skipped when the hulls are absent. Once the Board applies the R466 workflow patch, each run
 pins main once, keeps the rules safety net on PR heads and main, and fails `All checks` on branches without proof of the exact
 open PR head. The rollout and proof are in [issue 2341's hand-off](ci/checks_trust_2341.md).
+Once the Board applies issue 2383's workflow wiring, What changed uses the diff against the merge base with pinned main and
+the paths the merged tree would actually change (in case main moved a file the branch edited).
+Its rules-input list in `contrib/opus/tools/run_all_checks.js` covers both tables, the saved results and the other files the
+rules jobs exercise. Only changes to those inputs need both rules jobs. The named slow PC rows need changes under
+`tools/pc/`, `contrib/opus/tools/` or `tools/recipe/`. The naming lint needs game or naming inputs to change.
+Runs on main, scheduled runs, workflow or selector changes, and unreliable comparisons run every check. What changed lists
+the reasons, and `All checks` accepts a skipped job only when the plan waived it. A plain local standing-check run stays full.
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is

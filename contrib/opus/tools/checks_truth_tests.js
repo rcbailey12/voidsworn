@@ -9,6 +9,8 @@ const {
   classifyGeneric,
   verdictLine,
   exitCodeFor,
+  plannedSkip,
+  readStandingPlan,
 } = require('./run_all_checks.js');
 
 const baseline = {
@@ -98,6 +100,18 @@ function findsOutput(passIds, failIds) {
   const withFail = rows.concat([{ result: 'FAIL' }]);
   check('exit code is 0 for PASS, KNOWN and SKIP', exitCodeFor(rows) === 0, String(exitCodeFor(rows)));
   check('exit code is 1 for FAIL', exitCodeFor(withFail) === 1, String(exitCodeFor(withFail)));
+}
+
+{
+  const all = readStandingPlan('true', 'true');
+  const lean = readStandingPlan('false', 'false');
+  const runner = { name: 'runner_job_tests', kind: 'normal' };
+  const naming = { name: 'naming_lint_game', kind: 'naming' };
+  check('CI waives only rows excluded by its plan', !plannedSkip(runner, all) && !plannedSkip(naming, all) &&
+    /^SKIP: plan/.test(plannedSkip(runner, lean)) && /^SKIP: plan/.test(plannedSkip(naming, lean)) &&
+    !plannedSkip({ name: 'other_test', kind: 'normal' }, lean));
+  check('a plan cannot waive a gating row', !plannedSkip({ ...runner, gate: true }, lean) &&
+    !plannedSkip({ ...naming, gate: true }, lean));
 }
 
 console.log('---');
