@@ -360,3 +360,4 @@ headless|fx/test/main_plume_kit_check.gd|-|-|issue 2042 item 3: main engine plum
 headless|render/test/craft_trail_unify_check.gd|-|-|issue 2042 item 4: squadron_wing.gd unified directly with SH.CRAFT_TRAIL (no flat fallback), live stern head_world tracking, and per-faction life/style
 headless|main/test/export_ship_check_test.gd|-|-|issue 1438: the export ship check passes a complete package and fails a missing damage scene, a lost texture, an unpainted ship, a non-mesh row and a shipped source GLB
 headless|fx/test/shared_spark_check.gd|-|-|issue 2018: shared spark packing, faction palette, quiet shield blocks and no low-res spark sprites
+gpu|fx/test/weapon_layer_atlas_check.gd|-|-|issue 2436 (R492): every weapon layer recipe kind has its packed flipbook atlas and every kind a layer draws comes from a recipe; the atlases bake on the PC GPU (contrib/opus/pc/2436), so this runs there until they are committed, then moves to headless
