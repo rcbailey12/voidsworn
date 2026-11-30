@@ -160,6 +160,17 @@ def windows():
         out.append(caption(shot(frame(group(w, gid), 70, 20, pad=3.5), 'slit_close'), 'slit_close', 'windows: one slit, close'))
     if lp:
         out.append(caption(shot(frame(port_first(lp) or lp, 70, 30, pad=0.9), 'lamps_side'), 'lamps_side', 'windows: running lights, port'))
+        # windows agent (issue 2437): one lamp close, and the lift head with its nearest hatch, so the family's own detail shows
+        lgid = sorted({o.get('grp') for o in (port_first(lp) or lp)})[0]
+        out.append(caption(shot(frame(group(lp, lgid), 70, 30, pad=6.0), 'lamp_close'), 'lamp_close', 'windows: one running light, close'))
+    hb = objs_of({'hatchbox'}); ht = objs_of({'hatch'})
+    if hb or ht:
+        tgt = group(hb, sorted({o.get('grp') for o in hb})[0]) if hb else []
+        if ht:   # the hatch nearest the lift head (or the first hatch when the hull has no lift head)
+            c0 = sum(((o.matrix_world @ Vector(o.bound_box[0])) for o in tgt), Vector()) / max(len(tgt), 1) if tgt else None
+            hg = sorted({o.get('grp') for o in ht}, key=lambda g: ((group(ht, g)[0].matrix_world @ Vector(group(ht, g)[0].bound_box[0])) - c0).length if c0 is not None else 0)[0]
+            tgt = tgt + group(ht, hg)
+        out.append(caption(shot(frame(tgt, 60, 38, pad=1.5), 'hatch_close'), 'hatch_close', 'windows: lift head and deck hatch, close'))
     return out
 
 

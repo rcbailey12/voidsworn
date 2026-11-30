@@ -1097,15 +1097,47 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
 
 
 # ---------------------------------------------------------------------------------------------------- small parts
+def _wbox(x0, x1, y0, y1, z0, z1):
+    """a plain six-sided box (12 triangles): the windows family's small forged bits (dogs, lips, bars), cheaper than block()"""
+    V = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+    F = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return V, F
+
+
+def _wslab(xz, y0, y1):
+    """a convex outline in the x-z plane [(x, z), ...] (counter-clockwise seen from -y) pushed across y from y0 to y1"""
+    n = len(xz)
+    V = [(x, y0, z) for (x, z) in xz] + [(x, y1, z) for (x, z) in xz]
+    F = [tuple(range(n)), tuple(range(n, 2 * n))[::-1]]
+    F += [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)]
+    return V, F
+
+
 def hatch(w, h, round_=True, wheel=False):
-    """a forged round hatch (local +Z out): a raised rim with studs, a door set proud with a seam, a hinge pair"""
+    """a forged round hatch (local +Z out): a raised rim with studs, a door set proud with a seam, a hinge pair. Detail pass
+    (issue 2437, R486, windows family): the door is forged in two steps (an outer ring, a raised centre boss) with a crossed
+    pair of dog bars and a hub, and four clamp dogs bite over the rim between the studs, so it reads as a pressure door at the
+    hull's detail level, not a plain disc"""
     p = Part('hatch')
     r = w / 2
     p.add('rim', 'mount', 'siron2', _zrev([(-0.03, r * 1.22), (0.06, r * 1.22), (0.06, r * 1.02), (-0.03, r * 1.02)], 16, closed=True))
     p.add('rimstud', 'mount', 'sworn', _ring_studs(0.06, r * 1.12, 8, 0.022, out=False))
     p.add('seam', 'body', 'dark', _zrev([(0.0, r * 1.02), (0.0, r * 0.97)], 16))
-    p.add('door', 'body', 'siron', _zrev([(0.01, r * 0.96), (0.05, r * 0.96), (0.075, r * 0.78), (0.075, 0.001)], 16))
-    p.add('doorbar', 'body', 'sworn', block(-r * 0.7, r * 0.7, r * 0.1, 0.012, 0.0, zo=0.088))
+    # the door: an outer forged ring, a step, a raised centre boss (two steps where the old door had one)
+    p.add('door', 'body', 'siron', _zrev([(0.01, r * 0.96), (0.05, r * 0.96), (0.068, r * 0.84), (0.068, r * 0.6), (0.09, r * 0.5),
+                                          (0.09, 0.001)], 16))
+    bt = min(0.012, r * 0.09)
+    p.add('doorbar', 'body', 'sworn', _wbox(-r * 0.74, r * 0.74, -r * 0.09, r * 0.09, 0.062, 0.09 + bt))
+    p.add('doorbar2', 'body', 'sworn', _wbox(-r * 0.09, r * 0.09, -r * 0.74, r * 0.74, 0.062, 0.09 + bt))
+    p.add('doorhub', 'body', 'sworn', _stud((0, 0, 0.09 + bt), (0, 0, 1), r * 0.2))
+    # four clamp dogs at 45 degrees, between the rim studs, lying over the seam from the rim onto the door's outer ring
+    dogs = []
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        V, F = _wbox(r * 0.86, r * 1.14, -r * 0.07, r * 0.07, 0.05, 0.08)
+        ca, sa = math.cos(a), math.sin(a)
+        dogs.append(([(x * ca - y * sa, x * sa + y * ca, z) for (x, y, z) in V], F))
+    p.add('seamdog', 'body', 'sworn', _join(dogs))
     for s in (1, -1):
         p.add('hinge%d' % (s > 0), 'body', 'sworn', rod((-r * 0.95, s * r * 0.45, 0.06), (-r * 0.95, s * r * 0.15, 0.06), 0.04, 6))
     return p
@@ -1113,17 +1145,37 @@ def hatch(w, h, round_=True, wheel=False):
 
 def hatchbox(w, l, h, fins=0):
     """an armoured deck housing (a lift head or a heat exchanger cover): a chamfered frame block, an inset lid with a stacked
-    plate, side ribs; origin on the deck, +X forward"""
+    plate, side ribs; origin on the deck, +X forward. Detail pass (issue 2437, R486, windows family): the lid is two armoured
+    leaves meeting on a dark centre seam (a lift head opens), each leaf with a lifting lug; a rivet line runs round the lid's
+    edge and down each rib, so it carries the hull's plate-and-rivet detail"""
     p = Part('hatchbox')
     p.add('frame', 'mount', 'siron2', block(-l / 2, l / 2, w / 2, h / 2, h * 0.3, zo=h / 2 - 0.05, taper=0.9, ztaper=0.9))
     p.add('lid', 'body', 'siron', block(-l * 0.38, l * 0.32, w * 0.36, 0.035, 0.03, zo=h * 0.93))
     p.add('lid2', 'body', 'siron2', block(-l * 0.26, l * 0.18, w * 0.24, 0.03, 0.02, zo=h * 0.99))
     p.add('lidseam', 'body', 'dark', block(-l * 0.4, l * 0.34, w * 0.38, 0.015, 0.02, zo=h * 0.9))
+    zt = h * 0.99 + 0.03   # the top of the stacked plate
+    xc = -l * 0.04         # the lid's middle along x
+    p.add('leafseam', 'body', 'dark', _wbox(xc - 0.008, xc + 0.008, -w * 0.25, w * 0.25, zt - 0.004, zt + 0.003))
+    for s in (1, -1):
+        xl = xc + s * l * 0.11
+        p.add('liftlug%d' % (s > 0), 'body', 'sworn', _wbox(xl - 0.022, xl + 0.022, -w * 0.08, w * 0.08, zt, zt + 0.022))
+    # the rivet line round the lid's edge (on the siron lid plate, outside the stacked plate)
+    zl = h * 0.93 + 0.035
+    st = []
+    nx = max(3, int(round(l * 0.7 / 0.07)))
+    for i in range(nx):
+        x = -l * 0.34 + (l * 0.62) * i / (nx - 1)
+        for s in (1, -1):
+            st.append(_stud((x, s * w * 0.31, zl), (0, 0, 1), 0.014))
+    p.add('lidrivet', 'body', 'sworn', _join(st))
     for i in range(3):
         x = -l * 0.32 + l * 0.32 * i
         for s in (1, -1):
             p.add('rib%d%d' % (i, s > 0), 'body', 'sworn', block(x - 0.035, x + 0.035, 0.03, h * 0.32, 0.0, yo=s * (w / 2 + 0.0), zo=h * 0.48))
+            p.add('ribrivet%d%d' % (i, s > 0), 'body', 'sworn', _join([_stud((x, s * (w / 2 + 0.03), h * (0.34 + 0.26 * k)), (0, s, 0), 0.011)
+                                                                       for k in range(2)]))
     return p
+
 
 
 def vent(w, h, slats=5, depth=0.1, fr=0.05):
@@ -1146,48 +1198,92 @@ def vent(w, h, slats=5, depth=0.1, fr=0.05):
 
 def lamp(r=0.08, hood=True):
     """a frost-white running point (local +Z out; paint direction sunward.md 5: small frost points on the blade's edge): a
-    low forged housing with a hood and a small round lens"""
+    low forged housing with a hood and a small round lens. Detail pass (issue 2437, R486, windows family): the housing is a
+    chamfered forged pad; the lens sits in a worked-iron bezel ring and stands as a crisp domed
+    point (a little taller, so it catches the battle camera's 34 degrees and its brightness carries it, not its size); the
+    hood is a low forged cowl on the up-hull side (local +X) with a short lip, below the lens's crown, so the point stays in
+    sight from the battle camera on every facet. Same
+    footprint as before (the pad 3.2 r by 2.4 r)"""
     p = Part('lamp')
     p.add('housing', 'mount', 'siron2', block(-r * 1.6, r * 1.6, r * 1.2, r * 0.35, r * 0.15, zo=r * 0.2))
-    p.add('lens', 'body', 'frost', _zrev([(r * 0.5, r * 0.55), (r * 0.75, r * 0.45), (r * 0.82, 0.001)], 10))
+    p.add('bezel', 'body', 'sworn', _zrev([(r * 0.66, r * 0.8), (r * 0.66, r * 0.6)], 10))
+    p.add('lens', 'body', 'frost', _zrev([(r * 0.5, r * 0.56), (r * 0.78, r * 0.55), (r * 0.92, r * 0.37), (r * 1.0, 0.001)], 10))
     if hood:
-        p.add('hood', 'body', 'sworn', block(r * 0.4, r * 1.0, r * 1.0, r * 0.05, 0, zo=r * 0.95))
+        # the cowl: a half ring round the +X side of the lens, rising from the pad, with a short flat peak over its top
+        n = 4
+        arc = [-math.pi / 2 + math.pi * i / (n - 1) for i in range(n)]
+        ri, ro, z0, z1 = r * 0.82, r * 0.98, r * 0.5, r * 0.92
+        V = []
+        for a_ in arc:
+            c_, s_ = math.cos(a_), math.sin(a_)
+            V += [(ro * c_, ro * s_, z0), (ro * c_, ro * s_, z1), (ri * c_, ri * s_, z1), (ri * c_, ri * s_, z0)]
+        F = []
+        for i in range(n - 1):
+            o, q = 4 * i, 4 * (i + 1)
+            F += [(o + k, q + k, q + (k + 1) % 4, o + (k + 1) % 4) for k in range(4)]
+        F += [(0, 1, 2, 3), (4 * (n - 1) + 3, 4 * (n - 1) + 2, 4 * (n - 1) + 1, 4 * (n - 1))]
+        p.add('hood', 'mount', 'sworn', (V, F))   # mount: the cowl is the housing's own, rising from the pad (it may meet a hull lip, S11)
+        p.add('hoodpeak', 'body', 'sworn', _wbox(r * 0.72, r * 1.0, -r * 0.9, r * 0.9, r * 0.92, r * 1.0))
     return p
 
 
 def slit(w, h, depth=0.08, fr=0.045, panes=None):
-    """an armoured ember window (local +Z out; factions.md: ember windows), never a round porthole. Ship exteriors Wave 1 step 2
-    (issue 2410), scale cue 1 (lit window clusters, Ryan's pick B, plan section 8 item 1): a wide opening is a small cluster of
-    lit panes, not one bar of light, so the eye reads crew-sized windows on a huge hull. Built at the hull's detail level (the
-    acceptance bar, "not just lego pieces"): a chamfered forged frame with a bolt at each corner, a deep dark reveal (jambs and a
-    head) stepping in to the glass, worked-iron mullions standing out of the recess between the panes, a sill ledge under it
-    and the brow hood over it. Each pane is its own recessed light; on a cluster of three or more one pane is dark (a cabin
-    with its lamp out), so no cluster reads as a uniform strip. A narrow opening (w under 1.8 h) stays one pane, as before.
-    Same footprint and depth as the old slit, so the sheets that place it (bridge slits, gallery slits) need no change."""
+    """an armoured ember vision slit (local +Z out; factions.md: ember windows; RULEBOOK 4.1: never a round porthole, never a
+    porthole row). Ship exteriors Wave 1 step 2 (issue 2410), scale cue 1 (lit window clusters, Ryan's pick B, plan section 8
+    item 1): a wide opening is a small cluster of lit panes, not one bar of light, so the eye reads crew-sized windows on a
+    huge hull; on a cluster of three or more one pane is dark (a cabin with its lamp out). A narrow opening (w under 1.8 h)
+    stays one pane. Detail pass (issue 2437, R486, windows family): a deep armoured vision slit in a forged frame. The frame
+    is stepped (a chamfered outer frame and a raised inner lip round the opening), bolted at the corners with a rivet line
+    under the opening; the dark reveal steps in to the lit panes, set back behind worked-iron mullion bars and one armour bar
+    across the opening; over it an armoured shutter leaf stands half raised on two hinge knuckles (the old flat brow, now a
+    forged visor sloping out and down between them), a sill ledge under it. Same footprint and depth as before (the frame's outer edge,
+    the visor's reach), so the sheets that place it (bridge slits, gallery slits) need no change."""
     p = Part('slit')
     n = panes if panes is not None else (1 if w < 1.8 * h else max(2, min(4, int(round(w / (h * 0.9))))))
     ch = fr * 0.3
-    for (yo, zo, hw, hh) in ((0, h / 2 + fr / 2, w / 2 + fr, fr / 2), (0, -h / 2 - fr / 2, w / 2 + fr, fr / 2), (w / 2 + fr / 2, 0, fr / 2, h / 2), (-w / 2 - fr / 2, 0, fr / 2, h / 2)):
-        p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, ch * (hh / max(hw, hh)), yo=yo, zo=zo))
+    # the stepped frame: the chamfered outer frame stands to 0.82 of the depth, an inner lip (0.4 of the frame width) to the full
+    # (the side posts run the full height with square corners; the head and foot span between them, chamfered on their long
+    # edges, so no two frame pieces overlap at a corner)
+    for (yo, zo, hw, hh, c_) in ((0, h / 2 + fr / 2, w / 2, fr / 2, ch * 0.5), (0, -h / 2 - fr / 2, w / 2, fr / 2, ch * 0.5),
+                                 (w / 2 + fr / 2, 0, fr / 2, h / 2 + fr, 0.0), (-w / 2 - fr / 2, 0, fr / 2, h / 2 + fr, 0.0)):
+        p.add('frame', 'mount', 'siron2', block(-0.02, depth * 0.82, hw, hh, c_, yo=yo, zo=zo))
+    li = fr * 0.4
+    for (y0, y1, z0, z1) in ((-w / 2 - li, w / 2 + li, h / 2, h / 2 + li), (-w / 2 - li, w / 2 + li, -h / 2 - li, -h / 2),
+                             (w / 2, w / 2 + li, -h / 2, h / 2), (-w / 2 - li, -w / 2, -h / 2, h / 2)):
+        p.add('framelip', 'body', 'siron2', _wbox(depth * 0.5, depth, y0, y1, z0, z1))
     # the reveal: thin dark jambs and a head lining the opening from the glass to the frame's face (the recess depth). No bottom
-    # jamb: from the battle camera's 34 degrees the brow shades the top of the opening, so the bottom of the glass is what reads
+    # jamb: from the battle camera's 34 degrees the visor shades the top of the opening, so the bottom of the glass is what reads
     rv = min(fr * 0.22, h * 0.12)
     for (yo, zo, hw, hh) in ((0, h / 2 - rv / 2, w / 2, rv / 2), (w / 2 - rv / 2, 0, rv / 2, h / 2), (-w / 2 + rv / 2, 0, rv / 2, h / 2)):
-        p.add('reveal', 'body', 'dark', block(depth * 0.55, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
+        p.add('reveal', 'body', 'dark', block(depth * 0.5, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
     gw = (w - 2 * rv) / n; mw = min(fr * 0.42, gw * 0.18) if n > 1 else 0.0
     dark = n - 1 if n >= 3 else -1
     for i in range(n):
         yc = -w / 2 + rv + gw * (i + 0.5)
         mat = 'dark' if i == dark else 'glow'
-        # the glass sits a little over halfway out of the recess, so a band of it shows under the brow at the battle camera
-        p.add('glass%d' % i, 'body', mat, block(depth * 0.25, depth * 0.55, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
+        # the glass sits back to half the depth, so a band of it still shows under the visor at the battle camera
+        p.add('glass%d' % i, 'body', mat, block(depth * 0.2, depth * 0.5, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
         if i < n - 1:
             ym = -w / 2 + rv + gw * (i + 1)
-            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.25, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
+            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.2, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
+    # one armour bar across the opening, in front of the glass, a little above the middle (the band under it keeps its light)
+    bh = max(h * 0.07, 0.0015)
+    p.add('bar', 'body', 'sworn', _wbox(depth * 0.6, depth * 0.86, -w / 2, w / 2, h * 0.16 - bh, h * 0.16 + bh))
     p.add('sill', 'body', 'sworn', block(depth * 0.7, depth * 1.15, w / 2 + fr * 0.6, min(0.010, fr * 0.22), 0, zo=-h / 2 - fr * 1.05))
-    p.add('brow', 'body', 'sworn', block(depth * 0.6, depth * 1.2, w / 2 + fr, min(0.012, fr * 0.27), 0, zo=h / 2 + fr))
-    br = min(fr * 0.28, 0.02)
-    p.add('bolts', 'body', 'sworn', _join([_stud((depth, sy * (w / 2 + fr / 2), sz * (h / 2 + fr / 2)), (1, 0, 0), br) for sy in (1, -1) for sz in (1, -1)]))
+    # the shutter leaf (was the flat brow): hinged on the top frame, raised and sloping out and down; its lower edge stays above
+    # the opening's top, so it shades the pane from above without hiding it from the side
+    zh = h / 2 + fr
+    p.add('brow', 'body', 'sworn', _wslab([(depth * 0.78, zh + fr * 0.05), (depth * 0.78, zh - fr * 0.3), (depth * 1.12, zh - fr * 0.6),
+                                           (depth * 1.12, zh - fr * 0.42)], -w / 2 - fr * 0.6, w / 2 + fr * 0.6))
+    kr = min(fr * 0.2, depth * 0.12)
+    for s in (1, -1):
+        p.add('hinge%d' % (s > 0), 'body', 'sworn', rod((depth * 0.84, s * (w / 2 + fr * 0.98), zh - fr * 0.12),
+                                                        (depth * 0.84, s * (w / 2 + fr * 0.6), zh - fr * 0.12), kr, 6))
+    br = min(fr * 0.22, 0.016)
+    st = [_stud((depth * 0.82, sy * (w / 2 + fr * 0.72), sz * (h / 2 + fr * 0.72)), (1, 0, 0), br) for sy in (1, -1) for sz in (1, -1)]
+    nr = max(1, int(round(w / (fr * 1.6))))
+    st += [_stud((depth * 0.82, -w / 2 + w * (i + 0.5) / nr, -h / 2 - fr * 0.7), (1, 0, 0), br * 0.8) for i in range(nr)]
+    p.add('bolts', 'body', 'sworn', _join(st))
     # built with the block axis out of the hull: pre-turn x = out, y = across, z = up the hull; the turn takes z to local +X,
     # the up the hull axis the kit's _surface_part gives (issue 2429: it took z to -X, so the brow hung under the window and the
     # sill sat over it on every Sunward ship). y flips with it so the turn stays a rotation, never a mirror.
