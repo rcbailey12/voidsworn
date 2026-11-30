@@ -2254,6 +2254,9 @@ func _player_pending() -> int:
 
 var dying := {}               # units that die in the batch being played (their killing volley waits for its impacts)
 var _deaths_left := 0         # issue 1238: death events still to play in this batch, so several kills overlap
+# Foreground actions begin a new resolution. Hits, round ticks and wreck anchors belong to the current one.
+const DEATH_GROUP_BOUNDARIES := ["fire", "round", "side", "activation", "move", "ram", "board", "ability",
+	"blink", "command", "command_warning", "order", "risen", "fled"]
 var _death_hits := {}        # this batch only: exact hit by int stamp, or last hull hit by String target id
 
 
@@ -2265,15 +2268,24 @@ func _play_batch(bt: Dictionary) -> void:
 	dying.clear()
 	_death_hits.clear()
 	_deaths_left = 0
+	var death_group_ends := {}
+	var last_death := -1
 	var wings := {}
-	for e in evs:
+	for index in evs.size():
+		var e: Dictionary = evs[index]
+		if last_death >= 0 and e["t"] in DEATH_GROUP_BOUNDARIES:
+			death_group_ends[last_death] = true
+			last_death = -1
 		if e["t"] == "activation" and e["side"] == "enemy":
 			enemy = true
 		if e["t"] == "death" and e.get("unit") != null:
 			dying[str(e["unit"])] = true
 			_deaths_left += 1
+			last_death = index
 		if e["t"] == "wing":
 			wings[str(e["unit"])] = true
+	if last_death >= 0:
+		death_group_ends[last_death] = true
 	# F1: reinforcements are ships that appear in the next view without a launch (the rules' mid-battle event, R42's
 	# Nemesis reinforcements): they get a banner, a camera nudge and a pulse when their round begins
 	var arrivals: Array = []
@@ -2292,6 +2304,7 @@ func _play_batch(bt: Dictionary) -> void:
 	var base_speed := speed
 	var i := 0
 	var pre := {}   # F1: event indexes already played (your wings' moves, flown together)
+	var death_group: Array[Dictionary] = []
 	while i < evs.size():
 		var e: Dictionary = evs[i]
 		if pre.has(i):
@@ -2325,6 +2338,12 @@ func _play_batch(bt: Dictionary) -> void:
 			i = j
 			continue
 		var te := game_t
+		if e["t"] == "death":
+			death_group.append(e)
+			# Let the resolution's hits and wreck anchors land before starting the overlapping death tells.
+			if not death_group_ends.has(i):
+				i += 1
+				continue
 		if e["t"] == "move":
 			# issue 1581: a Burn and fire (the move, then its volley) hands the volley's target to the move, so the guns
 			# turn while the hull brakes
@@ -2337,7 +2356,12 @@ func _play_batch(bt: Dictionary) -> void:
 						"wid": str(e2.get("weapon_id", "")), "n": maxi((e2.get("shots", []) as Array).size(), 1)}
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
-		await _play_event(e, bt["view"], breaking_hit)
+		if e["t"] == "death" and death_group.size() > 1:
+			await _play_death_group(death_group, bt["view"])
+		else:
+			await _play_event(e, bt["view"], breaking_hit)
+		if e["t"] == "death":
+			death_group.clear()
 		if _stale(gen):
 			return
 		_tip_completed(e)
@@ -4313,42 +4337,72 @@ func _cut_blockers(target_id) -> Array:
 	return blockers
 
 
-# Keep the kill hold and slow beat. Frame only the dying hull and avoid a quarter blocked by another ship.
-func _kill_frame(id, by = null) -> void:
+# Keep the kill hold and slow beat. Avoid a quarter blocked by another ship.
+func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> void:
 	var sv = views.get(id)
 	if sv == null:
 		return
 	var cap: bool = float(VU.get(id, {}).get("size", 0.6)) > 0.8 or bool(VU.get(id, {}).get("flagship", false))
 	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, cap, _cut_blockers(id), reduce_motion, sv.cur_yaw)
+	if not group.is_empty():
+		# Bias the frame to the focus hull, but pull back enough to keep the other deaths in view.
+		var center: Vector3 = pose["t"]
+		var others: Array[ShipView] = []
+		for e in group:
+			var other: ShipView = views.get(e["unit"])
+			if is_instance_valid(other) and other != sv:
+				center += other.visual_position()
+				others.append(other)
+		if not others.is_empty():
+			center = (center / (others.size() + 1)).lerp(sv.visual_position(), 0.25)
+			others.append(sv)
+			var extent := 0.0
+			for other in others:
+				extent = maxf(extent, center.distance_to(other.visual_position()) + other.L * 0.6)
+			var aspect := get_viewport().get_visible_rect().size.aspect()
+			var edge := tan(deg_to_rad(cam.fov) * 0.5) * minf(aspect, 1.0) * 0.8
+			pose["t"] = center
+			pose["r"] = maxf(float(pose["r"]), extent / sin(atan(edge)))
 	_cut_plate_attacker = str(by) if by != null else ""
 	_cut_plate_target = str(id)
 	_cine_enter(pose, true)
-	if _death_dof and not reduce_motion and float(pose["r"]) < CamRig.DOF_CLOSE_LIMIT:
+	if group.is_empty() and _death_dof and not reduce_motion and float(pose["r"]) < CamRig.DOF_CLOSE_LIMIT:
 		cam.set_close_dof(true, float(sv.L))
 
 
-func _kill_hold(core_id := "") -> void:
+func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 	var hold := 1.6 * speed
 	_kill_hold_n += 1
 	var n := _kill_hold_n
 	if core_id != "" and not skip:
 		var dying_ship = gfx.ship(core_id)
-		if dying_ship != null and dying_ship.death_core_pending:
+		var focus_has_core: bool = dying_ship != null and dying_ship.death_core_pending
+		if focus_has_core or _group_core_pending(group_ids):
 			# Wait on the FX clock, including any cut delay, then keep the same real-time tail.
 			kill_hold_until = INF
-			while is_inside_tree() and n == _kill_hold_n and gfx.ship(core_id) == dying_ship and dying_ship.death_core_pending:
+			while is_inside_tree() and n == _kill_hold_n and (
+					(focus_has_core and gfx.ship(core_id) == dying_ship and dying_ship.death_core_pending) or _group_core_pending(group_ids)):
 				await get_tree().process_frame
 			if not is_inside_tree() or n != _kill_hold_n:
 				return
-			if gfx.ship(core_id) != dying_ship or gfx.death_core_at(core_id) < 0.0:
-				_kill_let_go()
-				return
-			var tail := KILL_CAPITAL_AFTER if dying_ship.death_tier == "capital" or dying_ship.flagship else KILL_AFTER
-			hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
+			if focus_has_core:
+				if gfx.ship(core_id) != dying_ship or gfx.death_core_at(core_id) < 0.0:
+					_kill_let_go()
+					return
+				var tail := KILL_CAPITAL_AFTER if dying_ship.death_tier == "capital" or dying_ship.flagship else KILL_AFTER
+				hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
 	kill_hold_until = game_t + hold
 	get_tree().create_timer(hold).timeout.connect(func() -> void:
 		if n == _kill_hold_n:
 			_kill_let_go())
+
+
+func _group_core_pending(ids: Array[String]) -> bool:
+	for id in ids:
+		var ship = gfx.ship(id)
+		if ship != null and ship.death_core_pending:
+			return true
+	return false
 
 
 func _kill_let_go() -> void:
@@ -4414,6 +4468,93 @@ func view_cause(cause: String, id: String) -> String:
 	return cause
 
 
+const DEATH_STAGGER_S := 0.22
+const DEATH_STAGGER_SPAN_S := 0.66
+const DEATH_MIN_STAGGER_S := 0.14
+
+
+func _death_group_focus(group: Array[Dictionary]) -> Dictionary:
+	var focus := {}
+	var best := -INF
+	var best_flag := false
+	for e in group:
+		var id: String = e["unit"]
+		var sv: ShipView = views.get(id)
+		if not is_instance_valid(sv):
+			continue
+		var flag := bool(VU.get(id, {}).get("flagship", false))
+		if not flag and _side(id) == "player" and api != null and api.has_method("unit"):
+			var raw = api.unit(id)
+			flag = raw is Dictionary and _jt(raw.get("pflag"))
+		if (flag and not best_flag) or (flag == best_flag and sv.L > best):
+			focus = e
+			best = sv.L
+			best_flag = flag
+	return focus
+
+
+func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void:
+	var gen := _gen
+	var focus := _death_group_focus(group)
+	var focus_id := str(focus.get("unit", ""))
+	var cined := _open_kill_cut(focus, group)
+	if cined:
+		# Let the skip key release the cut even before the focus hull's tell has started.
+		kill_hold_until = INF
+	var hold_n := _kill_hold_n
+	var ids: Array[String] = []
+	# Start the tells in event order, not at the same instant. Each retains its own core timing
+	# and goes through the regular flash booking (including the hero reserve and soft fallback).
+	var stagger := minf(DEATH_STAGGER_S, DEATH_STAGGER_SPAN_S / (group.size() - 1))
+	var started_at := Time.get_ticks_usec() / 1000000.0
+	var ready_at := started_at
+	var next_at := started_at
+	for i in group.size():
+		if i > 0:
+			# A late frame can shorten the next gap, but cannot start two tells on the same frame.
+			var at := maxf(started_at + i * stagger, next_at)
+			while true:
+				await get_tree().process_frame
+				if _stale(gen):
+					return
+				if Time.get_ticks_usec() / 1000000.0 >= at:
+					break
+		var e := group[i]
+		var id: String = e["unit"]
+		ids.append(id)
+		_voice_event(e)
+		_comms_kill(e, batch_view)
+		_deaths_left = maxi(_deaths_left - 1, 0)
+		var slow := id == focus_id and (not cined or hold_n == _kill_hold_n)
+		var launched_at := Time.get_ticks_usec() / 1000000.0
+		next_at = launched_at + minf(DEATH_MIN_STAGGER_S, stagger)
+		ready_at = maxf(ready_at, launched_at + _start_death(e, batch_view, slow))
+		if wrecked.has(id):
+			_lay_wreck(id)
+	if cined and hold_n == _kill_hold_n:
+		if gfx != null and gfx.has_method("death"):
+			_kill_hold(focus_id, ids)
+		else:
+			_kill_hold()
+	while not _stale(gen) and (Time.get_ticks_usec() / 1000000.0 < ready_at or (cined and _kill_cut_holding())):
+		await get_tree().process_frame
+
+
+func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
+	var id = e.get("unit")
+	if id == null or not is_instance_valid(views.get(id)) or not cine_saved.is_empty() or kill_hold_until >= 0.0:
+		return false
+	if not _cine_wants("kill", e.get("by"), id):
+		return false
+	_kill_frame(id, e.get("by"), group)
+	recording_cue.emit("cut_start", "kill: %s" % _name(id))
+	return true
+
+
+func _kill_cut_holding() -> bool:
+	return kill_hold_until >= 0.0 and not ended
+
+
 func _remember_death_hit(hit: Dictionary, weapon: String, contact: Variant) -> void:
 	if float(hit["hull"]) <= 0.0:
 		return
@@ -4425,20 +4566,27 @@ func _remember_death_hit(hit: Dictionary, weapon: String, contact: Variant) -> v
 
 func _play_death(e: Dictionary, batch_view := {}) -> void:
 	var gen := _gen
+	_deaths_left = maxi(_deaths_left - 1, 0)
+	var cined := _open_kill_cut(e)
+	var hold := _start_death(e, batch_view, true)
+	if cined:
+		_kill_hold(str(e["unit"]) if gfx != null and gfx.has_method("death") else "")
+	if hold > 0.0:
+		await get_tree().create_timer(hold).timeout
+	# A single death keeps its original handoff. A group waits only after all its tells start.
+	while not _stale(gen) and cined and _kill_cut_holding():
+		await get_tree().process_frame
+
+
+func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	var id = e["unit"]
 	var sv = views.get(id)
-	_deaths_left = maxi(_deaths_left - 1, 0)
-	var cined := false
-	if sv != null and _cine_wants("kill", e.get("by"), id) and cine_saved.is_empty():
-		_kill_frame(id, e.get("by"))
-		recording_cue.emit("cut_start", "kill: %s" % _name(id))
-		cined = true
 	var cause := view_cause(str(e.get("cause", "blast")), str(id))
 	var friend := _side(id) == "player"
 	var sq := bool(VU.get(id, {}).get("squadron", false))
 	_log("%s %s." % [_name(id), "is shot down" if sq else "is destroyed"], "e" if friend else "p")
 	if sv == null:
-		return
+		return 0.0
 	if disp.has(id):
 		disp[id]["hp"] = 0.0
 	var L: float = sv.L
@@ -4446,7 +4594,7 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 	var big := L >= 14.0
 	if gfx != null and gfx.has_method("death"):
 		if "kill_slowmo" in gfx:
-			gfx.kill_slowmo = not reduce_motion
+			gfx.kill_slowmo = slow and not reduce_motion
 		if bool(e.get("pd_craft", false)):
 			gfx.pd_flak(str(e["by"]), sv.hull.global_position if is_instance_valid(sv.hull) else sv.global_position)
 		# A stamped death only takes its own contact. An unstamped no-weapon death cannot borrow the last hit.
@@ -4460,13 +4608,15 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 		var kill := {"weapon": weapon if weapon != null else hit.get("weapon", ""), "by": e.get("by", hit.get("by")),
 			"contact": e.get("contact", hit.get("contact"))}
 		var t: float = float(gfx.death(str(id), cause, kill))
+		# Fx also checks this switch when the core actually goes off. Only the focus ship
+		# armed its slow beat at death start, but later starts must not disable that beat.
+		if "kill_slowmo" in gfx:
+			gfx.kill_slowmo = not reduce_motion
 		var unit: Dictionary = VU.get(id, {})
 		if not skip and (float(unit.get("size", 0.0)) > 0.8 or bool(unit.get("flagship", false))) and cause not in ["dark", "hulk", "board"]:
 			_track_capital_shockwave(str(id), p, L)
 		if skip and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
-		if cined:
-			_kill_hold(str(id))
 		death_audio.fx = gfx
 		death_audio.watch(str(id), p)
 		sv.start_board_mark_death_fade(game_t)
@@ -4481,19 +4631,11 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 		# hurry) and a big hull always gets 0.8 s; G4's effect plays on either way
 		var pk := clampf(speed, 0.25 if skip else 0.5, 1.0)
 		var floor_k := clampf(speed / 0.35, 0.35, 1.0)   # under the round budget a big hull's hold shrinks too
-		# Issue 1238 (Board): when more kills follow in the same batch, this one waits only its floor and the next death
-		# starts while it plays, so three capitals dying in one volley overlap instead of stacking their full holds;
-		# the last death of the batch keeps its whole hold.
+		# Issue 1238: the last death of a batch keeps its whole beat. The group takes the max, not the sum.
 		var hold := (0.8 if big else 0.3) * floor_k
 		if _deaths_left == 0:
 			hold = maxf(hold, t * 0.6 * minf(pk, floor_k))
-		await get_tree().create_timer(hold).timeout
-		# issue 521: the next event waits while a kill cut-in still holds (a key or a click lets it go)
-		while not _stale(gen) and kill_hold_until > 0.0 and game_t < kill_hold_until and not ended:
-			await get_tree().process_frame
-		return
-	if cined:
-		_kill_hold()
+		return hold
 	_flash(p, 14.0 + L * 1.6, Color(1.0, 0.65, 0.3), 0.9)
 	_flash(p + Vector3(L * 0.25, 1, 0), 8.0 + L * 0.8, Color(1.0, 0.85, 0.6), 0.5, 0.15 * speed)
 	_flash(p - Vector3(L * 0.25, 0, 1), 8.0 + L * 0.8, Color(1.0, 0.5, 0.2), 0.6, 0.3 * speed)
@@ -4505,9 +4647,12 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 	sv.die(wrecked.has(id))
 	_retire_dead_plate(str(id), sv)
 	var dk := _enemy_pace_k() if not friend else 1.0
-	await wait((0.68 if not sq else 0.25) * 1000.0 * maxf(0.4, dk))
-	if not _stale(gen) and is_instance_valid(sv) and sv.dead and not wrecked.has(id):
-		_park_dead_view(sv)
+	var hold := (0.68 if not sq else 0.25) * maxf(0.4, dk) * speed
+	var gen := _gen
+	get_tree().create_timer(hold).timeout.connect(func() -> void:
+		if not _stale(gen) and is_instance_valid(sv) and sv.dead and not wrecked.has(id):
+			_park_dead_view(sv))
+	return hold
 
 
 func _death_can_rise(id: String, unit: Dictionary, batch_view: Dictionary) -> bool:

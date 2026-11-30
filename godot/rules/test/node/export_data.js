@@ -6,7 +6,8 @@
 // The file also carries a SHA-256 of the canonical form of the tables, which the Godot loader recomputes before any battle runs.
 //   node export_data.js <out.json>
 'use strict';
-const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const { formatTables, seal } = require('../../tools/table_layout');
 // the rules oracle: the root game files (VS_ORACLE overrides, for a build tree whose game files sit elsewhere)
 const ROOT = process.env.VS_ORACLE ? path.resolve(process.env.VS_ORACLE) : path.resolve(__dirname, '..', '..', '..', '..');
 global.window = {}; global.document = undefined; global.performance = { now: () => 0 };
@@ -47,10 +48,7 @@ if (missing.length || extraMissing.length) {
   console.error('Nothing written. Rename the table in godot/rules/*.gd too, or bring it back in the JS.');
   process.exit(1);
 }
-// canonical text of the tables, the same rules as the golden state (sorted keys, integers plain, other numbers as their hex double)
-const canon = v => { if (v === null || v === undefined) return 'null'; if (typeof v === 'boolean') return String(v); if (typeof v === 'number') return Number.isInteger(v) ? String(v) : '"d:' + (b => (b.writeDoubleBE(v), b.toString('hex')))(Buffer.alloc(8)) + '"';
-  if (typeof v === 'string') return v.startsWith('#d:') ? '"d:' + v.slice(3) + '"' : JSON.stringify(v); if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
-  return '{' + Object.keys(v).filter(k => v[k] !== null && v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}'; };
-const sum = crypto.createHash('sha256').update(canon(out)).digest('hex');
-fs.writeFileSync(process.argv[2], JSON.stringify({ sha256: sum, required: required.filter(n => !OPTIONAL.includes(n)), tables: out }));
+const tables = JSON.parse(JSON.stringify(out));
+const sum = seal(tables);
+fs.writeFileSync(process.argv[2], formatTables({ sha256: sum, required: required.filter(n => !OPTIONAL.includes(n)), tables }));
 console.log('exported', Object.keys(out).length, 'tables (' + required.length + ' read by the port, all present), sha256', sum.slice(0, 16), '| skipped (code, not data):', skipped.join(' '));

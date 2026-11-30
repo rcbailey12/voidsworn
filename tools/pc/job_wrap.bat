@@ -23,6 +23,7 @@ rem init moves an older done.txt to done_previous.txt (nothing is deleted), refr
 rem failed refresh keeps the installed version), stops when the watchdog or slot files differ from that version's hashes,
 rem and runs the tool preflight before the job clones or claims the GPU. Exit 2: a missing tool; exit 1: any other stop.
 rem The preflight sets JW_GODOT, JW_BLENDER, JW_FFMPEG, JW_NODE and JW_PIL (a Python with Pillow) to what it found.
+rem List ffmpeg for a video job, or set JW_CAPTURE_FIRST=1 for Godot stills: check capture needs before tools refresh.
 rem Test settings: JW_TOOLS (a pc folder) and JW_HASHES replace tools_live; JW_NO_REFRESH=1 skips the refresh;
 rem JW_NO_JANITOR=1 skips the after-job cleanup that end starts (janitor.ps1 --after-job, issue 1180).
 if /i "%~1"=="init" goto jw_init
@@ -56,6 +57,23 @@ set "JW_FAILED=GPU label"
 goto jw_init_fail
 :jw_label_ok
 set "PC_GPU_ISSUE=%~3"
+set "JW_CAPTURE_VIDEO="
+set "JW_CAPTURE_GPU="
+set "JW_CAPTURE_FLAGS="
+for %%T in (%~4) do (
+  if /i "%%~T"=="ffmpeg" set "JW_CAPTURE_VIDEO=1"
+  if /i "%%~T"=="godot" set "JW_CAPTURE_GPU=-Gpu"
+)
+if "%JW_CAPTURE_FIRST%"=="1" set "JW_CAPTURE_FLAGS=-Gpu"
+if defined JW_CAPTURE_VIDEO set "JW_CAPTURE_FLAGS=-Video %JW_CAPTURE_GPU%"
+if defined JW_CAPTURE_FLAGS (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0capture_preflight.ps1" %JW_CAPTURE_FLAGS%
+  if errorlevel 1 (
+    set "JW_FAILED=capture preflight"
+    set "JW_RC=2"
+    goto jw_init_fail
+  )
+)
 if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=3600"
 set "JW_VT=%USERPROFILE%\Downloads\voidsworn_test"
 if defined JW_TOOLS goto jw_tools_set

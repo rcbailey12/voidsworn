@@ -519,7 +519,7 @@ we don't run into the issues of before with just empty looking husks". What he w
 | D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Board-assigned Blender builder (RULEBOOK 2.6); Board checks beside the concept, Ryan looks |
 | E | Recipe stages 1 to 7 on the PC, one ship at a time | tools/recipe/1_concept_in.bat to 7_export.bat; ship file tools/recipe/ships/SHIP.json from _template.json, naming the build sheet ("sheet", hull module sheet_hull; worked example corsair_A16.json) | Board-assigned Blender builder (RULEBOOK 2.6) |
 | F | Blob sweep: nine cells, bow, midship, stern from top, side and below, beside the concept views | docs/ship_pipeline/BLOB_SWEEP.md | Assigned builder or Codex renders, Board looks, Ryan's eye decides |
-| G | The ship in the game on the look bench, battle camera first | tools/pc/jobs/look_bench.bat | Codex |
+| G | The ship in the game on the look bench, battle camera first; ship exteriors before and after per faction at cameras 170 (true pixels) and 26, V2 look on, every tile labelled code, revision and the stage its stamp proves, stills from another commit refused (issue 2398) | tools/pc/jobs/look_bench.bat; tools/recipe/pilot_sheet.bat AFTER BEFORE (tools/recipe/pilot_sheet.py) | Codex |
 | H | Ryan sees one image: the ship at the battle camera beside its concept | | Board |
 | I | Only after Ryan's yes: publish the checked build into build\godot (section 0, rule 15) | tools/pc/jobs/publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA | Board queues it |
 
@@ -655,7 +655,10 @@ A build brief, sheet or PR for any ship follows all four; a ship that cannot say
 
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from
-   `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7).
+   `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
+   export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
+   manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception
+   (`tools/recipe/lossless_maps.py`, `lossless_maps.json`; issue 2391).
 2. **AO light and LODs.** Every hull's material gets a calibrated `ao_light_affect` from its faction's look.gd READ row
    (0.35 to 0.55, Glasswrights 0.2), never Godot's 0.0, and the importer generates Godot mesh LODs for far cameras
    (issues 1678, 1679). Fleet lighting (that AO light plus the sky reflection gradient) is on by default for every ship

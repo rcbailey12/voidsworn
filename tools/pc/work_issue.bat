@@ -322,6 +322,8 @@ if errorlevel 1 goto :probefail
 :ready
 rem Only capture jobs copy the ship files: the launcher sets WORK_SHIPS=1 (Board, Nov 10).
 if defined WORK_SHIPS call "%T%get_ship_files.bat" "%VT%\build\godot" "%R%" "%R%\WORK_TASK.md" >> "%O%\ship_files.txt" 2>&1
+%PS% mark-pre-agent "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 1 goto :guardfail
 if /i "%MODE%"=="dryrun" (echo dry> "%O%\balance_before.txt") else (%PS% balance %ARM% "%O%\balance_before.txt" > nul)
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_start.txt"
 echo agent running %time% >> "%O%\result.txt"
@@ -352,7 +354,7 @@ exit /b 0
 :kimiagent
 echo harness: Kimi Code CLI %KIMIEXE% -m %KMODEL% >> "%O%\result.txt"
 echo kimi-cli %KMODEL%> "%O%\model.txt"
-call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not commit and do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
 > "%O%\exit.txt" echo %ERRORLEVEL%
 goto :agent_end
 :testagent
@@ -364,7 +366,7 @@ goto :agent_end
 > "%O%\exit.txt" echo %ERRORLEVEL%
 goto :agent_end
 :agent_oc
-call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not commit and do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
 > "%O%\exit.txt" echo %ERRORLEVEL%
 :agent_end
 set "TMO_REPO="
@@ -377,13 +379,13 @@ copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_agent_end.txt"
 set /p OCX=<"%O%\exit.txt"
 echo opencode exit %OCX% at %time% >> "%O%\result.txt"
+%COMMON% check-conflicts "%R%" "%O%"
+if errorlevel 1 goto :guardfail
 rem (a) A run that did not end cleanly is PARTIAL: its own branch, no pull request (issue 377).
 set "PB=%BR%"
 set "PARTIAL="
 if not "%OCX%"=="0" set "PARTIAL=agent exit %OCX%"
 if "%OCX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
-git rev-parse -q --verify MERGE_HEAD > nul 2>&1
-if not errorlevel 1 set "PARTIAL=the agent left a merge unfinished"
 if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
 if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
@@ -411,6 +413,9 @@ if not defined PARTIAL (
 rem #357 / R144: a capture run can re-save tracked .import files; restore them before the commit.
 for /f "usebackq delims=" %%F in (`git ls-files "*.import"`) do git checkout -q -- "%%F"
 git add -A
+if errorlevel 1 goto :guardfail
+%COMMON% check-conflicts "%R%" "%O%" staged
+if errorlevel 1 goto :guardfail
 rem (b) The refuse list and the Deliver to warning (issue 377).
 %PS% guard %N% %ARM% "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail

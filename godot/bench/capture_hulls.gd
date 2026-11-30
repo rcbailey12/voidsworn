@@ -1,0 +1,142 @@
+extends SceneTree
+# Issue 2386. The bench and the CPU-only capture probe use this same pre-draw lookup.
+const MANIFEST := "res://gen/manifest.json"
+const SECTIONS := ["ships", "hi", "hulls"]
+
+
+static func read_manifest(path: String) -> Dictionary:
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	return data if data is Dictionary else {}
+
+
+static func built_section(man: Dictionary, code: String, prefix := "res://") -> String:
+	for section in SECTIONS:
+		var entries = man.get(section, {})
+		var row = entries.get(code, {}) if entries is Dictionary else {}
+		var path := str(row.get("res", "")) if row is Dictionary else ""
+		if not path.begins_with("res://gen/") or path.contains(".."):
+			continue
+		var full := prefix.path_join(path.trim_prefix("res://"))
+		if ResourceLoader.exists(full):
+			var file := FileAccess.open(full, FileAccess.READ)
+			if file != null and file.get_length() > 0:
+				return section
+	return ""
+
+
+static func needed(table: Dictionary, cfg: Dictionary, part: String, only: PackedStringArray) -> Array:
+	if part in ["fleet", "props"]:
+		return table.values()
+	var codes := {table.get("voidsworn|Frigate", "voidsworn|Frigate"): true} # the warm-up ship
+	if part == "all":
+		for code in table.values():
+			codes[code] = true
+	for row in cfg.get("rows", []):
+		if not only.is_empty() and not only.has(str(row.get("id", ""))):
+			continue
+		var near: Array = row.get("near", [])
+		for spec in [row.get("att", ["voidsworn", "Cruiser"]), row.get("tgt", ["deathless", "Cruiser"]), near if near.size() >= 4 else []]:
+			if spec.size() >= 2 and spec[1] != "Squadron": # wings have their own procedural fallback
+				var key := "%s|%s" % [spec[0], spec[1]]
+				codes[table.get(key, key)] = true
+	return codes.keys()
+
+
+func _initialize() -> void:
+	var input := OS.get_cmdline_user_args()
+	var kind := input[0]
+	var target := input[1]
+	var packed := kind == "pack"
+	if packed and not ProjectSettings.load_resource_pack(target):
+		_finish("cannot read the installed game pack; re-export the game")
+		return
+	var prefix := "res://" if packed else target
+	var table_script := load(prefix.path_join("render/hull_table.gd")) as Script
+	if table_script == null:
+		_finish("missing hull table; restore the pinned game files")
+		return
+	var table: Dictionary = table_script.get_script_constant_map()["AI_HULLS"]
+	var manifest_path := prefix.path_join(MANIFEST.trim_prefix("res://"))
+	var man := read_manifest(manifest_path)
+	var codes: Array
+	if packed:
+		# The path starts with Sunward, Directorate and Hullbreakers. Any of their
+		# classes and installed variants can be selected by the generated roster.
+		codes = []
+		for key in table:
+			if key.get_slice("|", 0) in ["voidsworn", "hegemony", "corsair"]:
+				codes.append(table[key])
+		var ships = man.get("ships", {})
+		for code in ships if ships is Dictionary else {}:
+			if code.get_slice("_", 0) in ["voidsworn", "hegemony", "corsair"]:
+				codes.append(code)
+	else:
+		var rows := input[3] if input.size() > 3 else ""
+		var cfg := read_manifest(rows)
+		if not cfg.get("rows") is Array:
+			_finish("missing or unreadable bench moments; restore " + rows)
+			return
+		codes = needed(table, cfg, input[4], input[5].split(",", false) if input.size() > 5 else PackedStringArray())
+		var clash := _repair(man, manifest_path, prefix, input[2], codes)
+		if not clash.is_empty():
+			_finish("local hulls differ from the shared build " + ", ".join(clash) + "; restore or rebuild them, nothing was overwritten")
+			return
+		man = read_manifest(manifest_path)
+	var missing := PackedStringArray()
+	for code in codes:
+		if built_section(man, code, prefix).is_empty():
+			missing.append(code)
+	if not missing.is_empty():
+		var fix := "re-export with the built hulls in the game pack" if packed else "restore the built hulls in " + input[2] + " and retry"
+		_finish("missing real hulls " + ", ".join(missing) + "; " + fix)
+	else:
+		_finish("")
+
+
+# Returns the codes whose local file exists but differs from the shared build. Those are never
+# overwritten or given the shared row, so an older hull cannot pass under the shared metadata.
+func _repair(man: Dictionary, manifest_path: String, target: String, source: String, codes: Array) -> PackedStringArray:
+	var shared := read_manifest(source.path_join(MANIFEST.trim_prefix("res://")))
+	var changed := false
+	var clash := PackedStringArray()
+	for code in codes:
+		if not built_section(man, code, target).is_empty():
+			continue
+		var section := built_section(shared, code, source)
+		if section.is_empty():
+			continue
+		var row: Dictionary = shared[section][code]
+		var rel := str(row["res"]).trim_prefix("res://")
+		var dest := target.path_join(rel)
+		var local := FileAccess.open(dest, FileAccess.READ)
+		var exists := local != null and local.get_length() > 0
+		local = null
+		if exists and FileAccess.get_sha256(dest) != FileAccess.get_sha256(source.path_join(rel)):
+			clash.append("%s (%s)" % [code, rel])
+			continue
+		if not exists:
+			if DirAccess.make_dir_recursive_absolute(dest.get_base_dir()) != OK:
+				continue
+			if DirAccess.copy_absolute(source.path_join(rel), dest) != OK:
+				continue
+		if not man.get(section) is Dictionary:
+			man[section] = {}
+		man[section][code] = row
+		changed = true
+	if changed and clash.is_empty():
+		# Keep the rest of the shared manifest when seeding a fresh cache (rocks,
+		# damage, etc.). In a partial cache, keep its existing entries as well.
+		for key in shared:
+			if not man.has(key):
+				man[key] = shared[key]
+			elif shared[key] is Dictionary and man[key] is Dictionary:
+				man[key].merge(shared[key], false)
+		var file := FileAccess.open(manifest_path, FileAccess.WRITE)
+		if file != null:
+			file.store_string(JSON.stringify(man, "\t"))
+	return clash
+
+
+func _finish(problem: String) -> void:
+	print("CAPTURE_PREFLIGHT " + ("OK" if problem.is_empty() else problem.replace("\r", " ").replace("\n", " ")))
+	quit(0 if problem.is_empty() else 2)

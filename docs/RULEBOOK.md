@@ -158,8 +158,12 @@ No seat downloads, opens or runs a file or link from an account outside the proj
 PC runners only accept issues opened by `rcbailey12` or `rcbailey12fortnite-stack`. A label or comment cannot vouch for another opener. GitHub's issue REST response identifies the opener, not the last body editor (issue 2340).
 When the Board needs Ryan's answer on a job, it adds the `ryan` label and one issue-body line `Ask Ryan: <one question> | Picture: <link>`, then removes both when he answers; Mission Control reads only this marker so it cannot mistake a dispatch lock for a question (Ryan, Nov 17, issue 951).
 The PC runner merges `origin/<branch>` from the optional Base line and commits that merge before starting the agent;
-a conflict stops before the agent with the checkout kept. Briefs name Base instead of asking an agent to merge while
-also forbidding commits. The runner sets the running label and one status comment per job branch (edited in place on
+a clash in that separate Base merge still stops before the agent with the checkout kept. On a rerun, a clash while merging
+main into the earlier tip or merging a saved `-partial` starts the agent with the merge in progress. The resume note starts
+with the clashing files and tells the agent to resolve and commit that merge first, then merge any remaining pinned resume
+or Base refs in order. If only the two rules table files clash, the runner can merge their entries and reseal them itself
+when the two sides changed different entries; two different edits to the same entry go to the agent, named in the note. An unfinished merge, missing required merge, or leftover conflict marker fails
+the run without a push (issue 2380). The runner sets the running label and one status comment per job branch (edited in place on
 retries and at the end), naming seat, machine, lane folder, branch, start time, ceiling, last commit and how to resume.
 Before checkout or model calls, every PC runner refuses closed or running jobs and a delivery branch or open PR for the job from another seat prefix (same-prefix reruns are allowed); a body with exactly one fixed block and no run history needs no marker and is passed whole, otherwise exactly one line outside code fences containing `THIS IS THE JOB NOW` in heading, bold or plain form selects the fixed block plus that run; Effort (Codex) is required only for Codex, and the label and status comment must be set and read back before work, while later reporting failures are logged without changing the result (R291, issue 888). It clears its own running claim at the end. Why: merge-left partials
 on 800, 815 and 44, and jobs with no visible running seat. Set: Ryan R270, issue 846 (788 step 3).
@@ -316,7 +320,9 @@ even when the combine succeeds. Set: Board, issue 2339 (R466 closeout).
 rules (data.js, core.js, battle.js and the campaign files at the repo root) are retired: frozen history that no rules change
 touches and the game never reads. A rules or campaign change edits the Godot files and the table files
 (`godot/rules/data/tables.json`, `godot/campaign/data/campaign_tables.json`; reseal their checksums with
-`godot --headless --path godot --script res://rules/tools/reseal_tables.gd`). CI compares every battle, the 30 seeded campaign
+`godot --headless --path godot --script res://rules/tools/reseal_tables.gd`). Keep each table and each of its top-level entries
+on separate lines in authored order. If you merge independent table edits with plain Git, reseal once after the merge
+(issue 2380). CI compares every battle, the 30 seeded campaign
 runs and the Nemesis scenarios byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
 net; a pull request that changes them updates the saved results in the same pull request (`godot/rules/test/saved/README.md`,
 `node godot/campaign/test/node/saved_campaign.js update`) and says why each changed battle or run moved. The ship pipeline reads
@@ -745,6 +751,13 @@ main fails the run. Why: docs-only review pushes ran 45 runner-minutes of Godot 
 Real-hull coverage is reported as skipped when the hulls are absent. Once the Board applies the R466 workflow patch, each run
 pins main once, keeps the rules safety net on PR heads and main, and fails `All checks` on branches without proof of the exact
 open PR head. The rollout and proof are in [issue 2341's hand-off](ci/checks_trust_2341.md).
+On a job branch the "What changed" job also picks the slow checks from the merge-base diff plus the paths the merged
+tree changes (tools/ci/select_checks.js
+lists every input): the rules safety net and the Godot rules job run only when godot/rules/, godot/campaign/ or another
+file they read changes (Godot game shard 1 then runs the campaign read checks), and the PC tool tests and naming lint rows
+run only when their own inputs change. Main, a hand run without a base, a non-main base and any change to .github/ or the
+selection run everything; each skip prints its reason, and `All checks` accepts a skipped job only when that plan said
+so. Why: only 21 of 83 merges Nov 27 to 29 touched the rules, yet every PR paid 11 to 14 minutes (issue 2383).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is
