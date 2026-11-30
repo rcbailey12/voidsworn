@@ -55,9 +55,11 @@ effect: a weapon hit, a shield response, a trail, a death.
 - **Layered effects are the method and the default (R485, Ryan, Nov 30 2026: "Layered effects seems significantly
   better, let's ensure we're using that and scaling that").** A death or big hit is built by one agent per layer (flash,
   core, debris, smoke, sparks, scorch), each judging its own layer in its own close clip, then one combined pass judges
-  them together at cameras 170 and 26 in a crowded battle. A layer a faction does not have stays absent (no smoke or flame
-  on Glasswright, Eclipse or Chorus). The layers live in `godot/fx/layers/` behind `VS_LAYER_SPLIT` until the switch-on
-  PR makes them the default; that PR needs a PC frame-time check with every layer on. Method and costs:
+  them together at cameras 170 and 26 in a crowded battle. Each layer follows the faction's own rules in
+  deaths_and_hits.md ("How each faction dies", "The hits, upgraded"): skip a layer only where those rules forbid it (for
+  example no smoke on Glasswright), and keep each faction's own cue in its layer (Eclipse's violet-white fire, Chorus
+  acid fume). The layers live in `godot/fx/layers/` behind `VS_LAYER_SPLIT`; they become the runtime default only in the
+  switch-on PR, and only after a PC frame-time check with every layer on passes. Method and costs:
   contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types
   runs on the PC queue so each layer agent gets GPU clips.
 
