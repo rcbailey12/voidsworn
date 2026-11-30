@@ -1,0 +1,38 @@
+{
+  "source_commit": "d1b652689093e9fda59a001a22b7baedb7a4e5a7",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "D21_23_c170.jpg",
+  "date": "2026-11-30T06:53:57Z",
+  "sources": [
+    {
+      "source_commit": "d1b652689093e9fda59a001a22b7baedb7a4e5a7",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    482,
+    432,
+    580
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "d55d58adc7d659d43370116110c3dbf4f4245ca50a43ff87aabde14408f87d91"
+  ],
+  "stamp_template_sha256": "7aee749843abebeeb65530e3a33d2b99e2bc0f1956d1b5c9ccd0040d6e1da16d",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPUlEQVR4nO3UMQHAIBDAwC8CYKh/ryzx0A53CjLl2ecdAGbW1wEAf2GIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAXIBKvQA9C9pLJYAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "e265f73a38e9a33f91078a49bc9e2a34e65a74f7cfa8b7e038b226eabeda77b0"
+}

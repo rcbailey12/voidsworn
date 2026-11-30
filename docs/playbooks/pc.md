@@ -183,6 +183,32 @@ with idle lanes drops cached pull refs and legacy copies proven elsewhere.
 Mirrored legacy heads also have to be gone from the game repo first. The compactor
 never deletes an upstream branch.
 
+### Codex lanes
+
+| Lane | Tools folder | Board folder | Git mirror | Work |
+|---|---|---|---|---|
+| A | `build_b` | `board` | `repo-mirror.git` | Main, including GPU |
+| B | `build_c` | `board_b` | `repo-mirror.git` | Godot UI and light GPU captures |
+| C | `build_d` | `board_c` | `repo-mirror.git` | Code only |
+| D | `build_e` | `board_d` | `repo-mirror.git` | Code only |
+| E | `build_f` | `board_e` | `repo-mirror-e.git` | Code only |
+| F | `build_g` | `board_f` | `repo-mirror-f.git` | Code only |
+| G | `build_h` | `board_g` | `repo-mirror-g.git` | Code only |
+| H | `build_i` | `board_h` | `repo-mirror-h.git` | Code only |
+| I | `build_j` | `board_i` | `repo-mirror-i.git` | Code only |
+| J | `build_k` | `board_j` | `repo-mirror-j.git` | Code only |
+
+After issue 2389 merges, double-click `tools\pc\lane_setup_g_to_j.bat` from the updated checkout.
+It needs at least 150 GB free on C:, reports free RAM, and seeds the new
+mirrors and sparse checkouts from the local `repo-mirror.git`. It keeps
+existing lane folders, mirrors and checkouts in place. Refresh `tools_live`
+from main with `lane_tools_refresh.ps1 -Build tools_live -NoRotate` before
+dispatching G to J so the canonical watchdog refuses GPU work there too.
+
+Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
+G to J also wait while a solo GPU claim is active or pending. A lane that
+waits logs once and checks again every 60 seconds.
+
 Refresh each Codex lane's tools before the next job. The launcher refuses to
 claim an issue if the lane's `runner_hashes.txt` is missing, incomplete or no
 longer matches. Lane refresh writes the manifest. The separate tools_live

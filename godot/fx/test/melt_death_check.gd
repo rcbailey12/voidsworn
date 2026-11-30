@@ -14,7 +14,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
-const HAZE := ["cool", "vent", "impact"]
+const HAZE := ["cool", "vent", "impact", "split_gas"]
 const POOLS := preload("res://fx/fx_pool.gd")
 const ACID_SPARK := Vector3(0.55, 0.65, 0.12)
 
@@ -67,6 +67,16 @@ func _run() -> void:
 	check(int(navy["arcs"]) >= 2, "a Navy cruiser killed by acid still throws its blue-white arcs across the break as it parts (%d bolts drawn)" % navy["arcs"])
 	var late := await _kill("hegemony", "Cruiser", "melt", 20.0)
 	check(late["spot_err"] < 0.01, "an acid burn tick kill 20 s after the volley still glows on the acid hit, not the later hit (off by %.3f)" % late["spot_err"])
+	var capital_acid := await _kill("deathless", "Dreadnought", "melt")
+	check(capital_acid["haze"] == 0 and capital_acid["flash"] > 0 and capital_acid["sooty_flash"] == 0,
+		"an acid-killed Eclipse capital keeps its flash but has no split gas or soot")
+	var capital_blast := await _kill("deathless", "Dreadnought", "blast")
+	check(capital_blast["split_gas"] > 0 and capital_blast["violet_gas"],
+		"a blast-killed Eclipse capital vents violet gas from its split")
+	var glass := await _kill("ithar", "Dreadnought", "blast")
+	check(glass["haze"] == 0 and glass["flash"] > 0, "a Glasswright capital has no smoke, even at the split")
+	var flesh := await _kill("chorus", "Dreadnought", "melt")
+	check(flesh["haze"] == 0 and flesh["flash"] == 0, "a Chorus acid death keeps its rupture, with no split gas or metal core")
 	var spots := await _acid_volley()
 	check(spots >= 1, "a spine volley's hull hits are kept as the target's acid spots (%d)" % spots)
 	print("MELT_DEATH %s, %d failures" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -119,7 +129,7 @@ func _kill(faction: String, cls: String, cause: String, acid_age := 0.0) -> Dict
 	var rim: Color = style.get("rim", Color.BLACK)
 	var res := {"style": str(style.get("style", "")), "strain": s.has_meta("death_strain"), "overlay": "none", "overlay_all": true,
 		"spot_err": INF, "radius_L": 0.0, "haze": 0, "hard": 0, "flash": 0, "green_flash": 0, "green_light": 0, "green_spark": 0,
-		"sooty_flash": 0, "violet_overlay": true, "violet_rim": rim.b > maxf(rim.r, rim.g)}
+		"sooty_flash": 0, "split_gas": 0, "violet_gas": true, "violet_overlay": true, "violet_rim": rim.b > maxf(rim.r, rim.g)}
 	var first := true
 	for mm in s.meshes:
 		var ov = (mm as MeshInstance3D).material_overlay
@@ -157,6 +167,10 @@ func _kill(faction: String, cls: String, cause: String, acid_age := 0.0) -> Dict
 			seen[key] = true
 			var kind := str(mi.get_meta("fx_picture_kind", ""))
 			if kind in HAZE: res["haze"] += 1
+			if kind == "split_gas":
+				res["split_gas"] += 1
+				var col: Vector3 = mi.material_override.get_shader_parameter("colour_sheath")
+				res["violet_gas"] = res["violet_gas"] and col.z > maxf(col.x, col.y)
 			if kind == "flash":
 				res["flash"] += 1
 				if float(mi.material_override.get_shader_parameter("fac_smoke")) > 0.02: res["sooty_flash"] += 1

@@ -1,0 +1,98 @@
+{
+  "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+  "source_dirty": true,
+  "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+  "source_dirty_files": {
+    "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "B20_11_2410_cam26.jpg",
+  "date": "2026-11-30T04:23:18Z",
+  "sources": [
+    {
+      "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+      "source_dirty": true,
+      "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "bcf147fba1eea4c443b69c4e8289838c81bd52f9",
+      "source_dirty": true,
+      "source_diff_sha256": "832a0ac45e7fde9e16767f9bf27f795e065fbf74735620cf324826f0285e898e",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue2410/compose.py": "c09dcd5bfdf311c80e1b6cbe12b07621bd2431be",
+        "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8",
+        "tools/blender/kits/chorus/stack.py": "cf044ff09733a10671cf61986d1d130b936147a3",
+        "tools/blender/kits/voidsworn/parts.py": "d854ff4fe130ea4eb2d31872e0bfa8bad68e2e61"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "cam26.png",
+      "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+      "source_dirty": true,
+      "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+      "stage": "paint proof",
+      "date": "2026-11-30T04:17:11Z",
+      "image_sha256": "ad87647af42677b1052cfc3fe553718580315424d44daa1931ec7ec924e0d8a9",
+      "sources": [
+        {
+          "source_commit": "6f70d35907b44a1483b1beafef8ee663483aae31",
+          "source_dirty": true,
+          "source_diff_sha256": "dad781052089dfb940e4c8d0d4e370fdc8b991a0a1f14cc2b416d901578c6071",
+          "source_dirty_files": {
+            "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "cam26.png",
+      "source_commit": "bcf147fba1eea4c443b69c4e8289838c81bd52f9",
+      "source_dirty": true,
+      "source_diff_sha256": "832a0ac45e7fde9e16767f9bf27f795e065fbf74735620cf324826f0285e898e",
+      "stage": "paint proof",
+      "date": "2026-11-30T04:21:58Z",
+      "image_sha256": "6e670fcfda12d2f07d8a8c46379dab4e214164e2d27d2ab8da7870039af9e990",
+      "sources": [
+        {
+          "source_commit": "bcf147fba1eea4c443b69c4e8289838c81bd52f9",
+          "source_dirty": true,
+          "source_diff_sha256": "832a0ac45e7fde9e16767f9bf27f795e065fbf74735620cf324826f0285e898e",
+          "source_dirty_files": {
+            "contrib/opus/tools/issue2410/compose.py": "c09dcd5bfdf311c80e1b6cbe12b07621bd2431be",
+            "contrib/opus/tools/issue2410/quick_cams.py": "ca5882c3fa823585141b8a5ee66a0ef1ab7c9ef8",
+            "tools/blender/kits/chorus/stack.py": "cf044ff09733a10671cf61986d1d130b936147a3",
+            "tools/blender/kits/voidsworn/parts.py": "d854ff4fe130ea4eb2d31872e0bfa8bad68e2e61"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    327,
+    564,
+    451
+  ],
+  "strip_size": [
+    564,
+    124
+  ],
+  "strip_sha256": [
+    "05858358fc4f3c965145417cc8cee67e14c27cbead50524d7161eee2e49e3d70"
+  ],
+  "stamp_template_sha256": "4567b942a89ab94407ee2df7f652f8a69e3b60a207a9d92e47a4d03a42a27548",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAAB8CAIAAADxfb18AAAB8klEQVR4nO3VMRHAIADAwFIBcId/sewYIMO/gmwZc+0PAEr+1wEAcDMnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYCcAxf3ASeAYjblAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "b8869fa58f781366fa41560ac72eff64db0e98638486cbbf88eec6e7b11e9601"
+}

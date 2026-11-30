@@ -86,7 +86,7 @@ func _scene(scene: String, variant: String, times: Array, d: float, label: Strin
 		else:
 			var piece := Node3D.new()
 			world.add_child(piece)
-			fx.later(fx.now + DEATH.CORE_VEIL_DELAY, DEATH._core_gas_veil.bind(fx, _stand_in(), weakref(piece), Vector3.ZERO, true, Vector3.ZERO))
+			fx.later(fx.now + DEATH.CORE_VEIL_DELAY, DEATH._core_gas_veil.bind(fx, _stand_in(), weakref(piece), Vector3.ZERO, Vector3.ZERO))
 	var start: float = fx.now
 	for t in times:
 		while fx.now < start + float(t):

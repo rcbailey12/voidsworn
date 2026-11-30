@@ -365,6 +365,7 @@ shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + WEAPON_MASKS.SPRITE + ("\nconst int SPR_NOVA_LEGACY = %d;\n" % SPR_NOVA_LEGACY) + """
 uniform float gate = 1.0;
+uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
@@ -551,6 +552,12 @@ void fragment() {
 		vec3 hot_c = mix(vCol.rgb, vec3(1.0), 0.55 * core_ax);
 		float calm_k = mix(1.0, 0.15, fx_calm);
 		add = (hot_c * core_ax * 2.4 + vCol.rgb * body * (0.35 + 0.65 * n2) * exp(-u * 1.9) * 0.85) * I * heat_fade * calm_k;
+		if (hit_vent) {
+			// A hit vents pressure and the hull's own light, not another explosion or a dark smoke cap.
+			alpha *= 0.36;
+			base = vCol.rgb * 0.55;
+			add = vCol.rgb * body * (0.35 + 0.65 * n2) * exp(-u * 1.7) * gas_fade * I * calm_k;
+		}
 	} else if (k == 7 || k == 20) {
 		float n = fbm(p * 1.6 + vec2(seed * 9.1, seed * 4.3) + vec2(0.0, -age * 1.4));
 		float dens = (1.0 - r) * 1.1 + (n - 0.5) * 1.3;
@@ -2081,11 +2088,19 @@ static func hit_fragment_code(slots: int) -> String:
 # ripple rings out from the impact; a fresnel rim lights near the hit. style: 0 Voidsworn (gold veil, crackling),
 # 1 Hegemony (clean hex lattice), 2 Corsair (patchy, flickering), 3 Ithar (smooth prismatic veil).
 # Break (brk_t, brk_dir): that facing flares, then tears away.
+static func shield_contact_color(faction: String, rim: Color) -> Color:
+	match faction:
+		"hegemony", "voidsworn": return Color.WHITE
+		"deathless": return Color(0.91, 0.82, 1.0)
+	return rim.lerp(Color.WHITE, 0.85)
+
+
 const SHIELD := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform vec3 col = vec3(1.0);
+uniform vec3 contact_col = vec3(1.0);
 uniform vec3 rad = vec3(1.0);
 uniform bool fitted_shape = false;
 uniform int style = 0;
@@ -2146,6 +2161,7 @@ vec2 vor3(vec3 x) {
 void fragment() {
 	vec3 lp = vL * rad;
 	float I = 0.0;
+	float contact = 0.0;
 	float maxR = length(rad);
 	float web = 0.0;
 	float strain = 0.0;
@@ -2182,7 +2198,8 @@ void fragment() {
 		float hemi = smoothstep(-0.35, 0.65, dot(snorm(vL), snorm(h.xyz / rad)));
 		float glow_all = (1.0 - ga) * (1.0 - ga) * smoothstep(0.0, 0.04, age) * (0.025 + 0.045 * far) * (0.35 + 0.65 * hemi) * mix(1.0, 0.5, fx_calm);
 		float ripple_fade = pow(1.0 - f, 1.3) * smoothstep(0.0, 0.025, age);
-		I += core * fade * s_cap + rg * mask * (0.65 + 0.35 * s_cap) * ripple_fade * s_cap + glow_all * min(S, 1.3);
+		contact += core * fade * s_cap * (1.0 - smoothstep(0.07, 0.18, age));
+		I += rg * mask * (0.65 + 0.35 * s_cap) * ripple_fade * s_cap + glow_all * min(S, 1.3);
 		if (hitw[i].w > 0.5) {
 			// Two uneven surges on the edge near this contact. A single soft lift under reduce flashing.
 			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 28.0), 2.0);
@@ -2337,6 +2354,7 @@ void fragment() {
 		// what is left of the field stays faintly visible until the failure reaches it
 		add += alive * 0.28 * pat * (0.3 + 0.7 * fres);
 		total = total * alive + add * life * (0.55 + 0.45 * fres);
+		contact *= alive;
 	} else if (breaking) {
 		vec3 un = normalize(vL);
 		float facing = dot(un, normalize(brk_dir));
@@ -2382,6 +2400,7 @@ void fragment() {
 		// what is left of the veil stays faintly visible, so the break reads as the bubble coming apart
 		if (style != 2) { add += alive * 0.3 * pat * (0.3 + 0.7 * fres); }
 		total = total * alive + add * life * (0.55 + 0.45 * fres);
+		contact *= alive;
 	}
 	float ion = 0.0;
 	float ia = scene_t - ion_arc.x;
@@ -2396,10 +2415,10 @@ void fragment() {
 		ion = (1.0 - smoothstep(0.0, width * 1.5, abs(line))) * smoothstep(0.50, 0.76, dot(un.xz, axis));
 		ion *= smoothstep(0.0, 0.07, ia) * (1.0 - smoothstep(0.23, 0.45, ia)) * 0.85;
 	}
-	if (total + ion < 0.002) { discard; }
+	if (total + contact + ion < 0.002) { discard; }
 	// the shear's running crack and the collapse's band burn toward white (zero in today's look)
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));
-	ALBEDO = clamp((C * total + vec3(0.52, 0.73, 1.0) * ion) * fx_gain, 0.0, 512.0);
+	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.52, 0.73, 1.0) * ion) * fx_gain, 0.0, 512.0);
 }
 """
 
@@ -2579,6 +2598,20 @@ void fragment() {
 # pockets that set dark and glassy, spall rings and radial cracks round a gauss exit, flak pockmarks and scratches,
 # acid etching that bubbles and glows faintly, branching electrical burns that crackle and die (ion), scraped bare
 # metal (ram). Same vertex data as HOLE plus CUSTOM3 (slot direction, half length).
+const PLASMA_DAMAGE := Color(0.35, 0.65, 1.0)
+const ION_DAMAGE := Color(0.45, 0.65, 1.0)
+const PRISM_DAMAGE := Color(0.8, 0.9, 1.0)
+const MARK_STATUS_TINTS := """
+const vec3 plasma_damage = vec3(%.3f, %.3f, %.3f);
+const vec3 ion_damage = vec3(%.3f, %.3f, %.3f);
+const vec3 prism_damage = vec3(%.3f, %.3f, %.3f);
+""" % [
+	PLASMA_DAMAGE.r, PLASMA_DAMAGE.g, PLASMA_DAMAGE.b,
+	ION_DAMAGE.r, ION_DAMAGE.g, ION_DAMAGE.b,
+	PRISM_DAMAGE.r, PRISM_DAMAGE.g, PRISM_DAMAGE.b,
+]
+
+
 const MARK := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
@@ -2621,6 +2654,7 @@ uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform vec3 weapon = vec3(1.0, 0.6, 0.3);
 uniform vec3 acid_tint = vec3(0.09, 0.08, 0.06);
+""" + MARK_STATUS_TINTS + """
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
 uniform vec3 v2_scorch_col = vec3(0.1);
 uniform vec3 v2_rim_metal = vec3(0.6);
@@ -2689,6 +2723,7 @@ void fragment() {
 	vec3 em = vec3(0.0);
 	float rough = 0.85;
 	float hd = u;
+	float material_edge = -1.0;
 	bool null_fallback = style == 18 && wound_v2 < 0;
 	if (null_fallback) {
 		// Build F: with V2 off, a single violet trench, without the target's legacy burn or soot halo.
@@ -2744,6 +2779,7 @@ void fragment() {
 		// otherwise a neutral umber); the shape and the short decay are 1877's.
 		float craze = 1.0 - smoothstep(0.0, 0.06, abs(fbm(q / R * 9.0 + seed * 1.3) - 0.5));
 		float rimp = smoothstep(0.5, 0.6, etch) * (1.0 - pits);
+		material_edge = rimp * fall;
 		a = fall * (0.55 + 0.45 * max(pits, craze * 0.8));
 		alb = acid_tint * mix(0.38, 0.045, max(pits, craze * 0.7));
 		rough = mix(0.85, 0.35, wet * smoothstep(1.0, 0.4, ue) * pits);
@@ -2788,6 +2824,7 @@ void fragment() {
 		vec2 vc = v2cells(q / R * 3.2 + seed);
 		float cell = (1.0 - smoothstep(0.0, 0.06, vc.x)) * (1.0 - smoothstep(0.5, 1.1, u));
 		float fall = 1.0 - smoothstep(0.9, 1.6, u);
+		material_edge = max(cr * fall, cell) * 0.75;
 		a = max(cr * fall, cell * 0.7);
 		alb = mix(vec3(0.22, 0.25, 0.3), vec3(0.75, 0.82, 0.9), max(cr, cell));
 		rough = 0.1;
@@ -2997,14 +3034,14 @@ void fragment() {
 		float scl = 6.0;
 		float sk = 1.0;
 		if (style == 1) { sc = vec3(1.0, 0.48, 0.14); scl = 5.0; }
-		else if (style == 3) { sc = vec3(0.35, 0.65, 1.0); scl = 6.0; }
+		else if (style == 3) { sc = plasma_damage; scl = 6.0; }
 		else if (style == 8) { sc = acid_tint * 4.0; scl = 2.5; sk = 0.45; }
-		else if (style == 9) { sc = vec3(0.45, 0.65, 1.0); scl = 6.0; sk = 1.3; }
+		else if (style == 9) { sc = ion_damage; scl = 6.0; sk = 1.3; }
 		else if (style == 7) { sk = 1.0; scl = 6.0; }
 		else if (style == 6 || style == 11) { scl = 9.0; sk = 1.2; }
 		else if (style == 10) { sc = vec3(1.0, 0.55, 0.25); scl = 5.0; sk = 1.1; }
 		else if (style == 12 || style == 13) { sk = 0.0; }
-		else if (style == 16) { sc = vec3(0.8, 0.9, 1.0); scl = 3.0; }
+		else if (style == 16) { sc = prism_damage; scl = 3.0; }
 		else if (style == 17) { sc = vec3(1.0, 0.85, 0.5); scl = 5.0; }
 		else if (style == 18) { sc = vec3(0.6, 0.45, 1.0); scl = 4.0; }
 		// ... and a dim glow that lingers for most of a minute, so a hit ship still shows its hits from the battle camera
@@ -3090,6 +3127,7 @@ void fragment() {
 			float plane = (1.0 - smoothstep(0.0, 0.05, vc.x)) * (1.0 - smoothstep(0.6, 1.2, u));
 			float gone = step(0.8, vc.y) * (1.0 - smoothstep(0.2, 0.7, u));
 			float m = max(max(cr, plane), gone * 0.8);
+			material_edge = max(cr, plane) * 0.75;
 			alb = mix(v2_rim_metal * 0.55, vec3(0.9, 0.94, 1.0), max(cr, plane));
 			// Show the fracture lines, not a translucent frosted sheet across the recessed pearl.
 			a *= m * m;
@@ -3102,6 +3140,7 @@ void fragment() {
 			st += (n1 - 0.5) * 0.13;
 			float step3 = floor(st * 3.0);
 			float lip = smoothstep(0.68, 0.76, st) * (1.0 - smoothstep(0.79, 0.89, st));
+			material_edge = lip;
 			alb = v2_interior_lift * mix(0.36, 0.70, clamp(step3 / 2.0, 0.0, 1.0));
 			a *= 1.0 - smoothstep(0.82, 0.94, st);
 			rough = 0.68;
@@ -3121,6 +3160,25 @@ void fragment() {
 			float reboot = smoothstep(panel * 0.3, panel * 0.3 + 0.5, age);
 			em += glow * ridge * reboot * 0.05;
 		}
+	}
+	// R466: the glow at a fresh weapon wound's edge fades after 2.5 s. It rides the scar on actual hull geometry.
+	// Section damage, boarding hatches and dents leave their own cues unchanged.
+	if (age < 2.5 && ((style >= 1 && style <= 9) || style >= 16)) {
+		vec2 along = vec2(dot(vE.xyz, t1), dot(vE.xyz, t2));
+		float cut = length(q - along * clamp(dot(q, along), -vE.w, vE.w)) / R;
+		float edge_at = (vE.w > 0.0 ? cut : u) + (n1 - 0.5) * 0.32;
+		float width = clamp(fwidth(edge_at) * 0.8, 0.11, 0.32);
+		float edge = 1.0 - smoothstep(width * 0.35, width, abs(edge_at - 0.85));
+		if (material_edge >= 0.0) { edge = material_edge; }
+		float cool = smoothstep(0.0, 0.24, age) * (1.0 - smoothstep(0.45, 2.5, age));
+		vec3 edge_glow = glow;
+		if (style == 8) { edge_glow = acid_tint * 4.0; }
+		else if (wound_kind == 3) { edge_glow = vec3(0.72, 0.5, 1.0); }
+		else if (style == 3) { edge_glow = plasma_damage; }
+		else if (style == 9) { edge_glow = ion_damage; }
+		else if (style == 16) { edge_glow = prism_damage; }
+		else if (style == 18) { edge_glow = vec3(0.62, 0.5, 1.0); }
+		em += edge_glow * edge * cool * smoothstep(0.27, 0.59, n1) * 1.45;
 	}
 	ALBEDO = alb;
 	ALPHA = clamp(a, 0.0, 1.0);
