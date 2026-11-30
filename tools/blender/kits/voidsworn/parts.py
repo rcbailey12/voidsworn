@@ -1032,8 +1032,11 @@ def slit(w, h, depth=0.08, fr=0.045, panes=None):
     p.add('brow', 'body', 'sworn', block(depth * 0.6, depth * 1.2, w / 2 + fr, min(0.012, fr * 0.27), 0, zo=h / 2 + fr))
     br = min(fr * 0.28, 0.02)
     p.add('bolts', 'body', 'sworn', _join([_stud((depth, sy * (w / 2 + fr / 2), sz * (h / 2 + fr / 2)), (1, 0, 0), br) for sy in (1, -1) for sz in (1, -1)]))
+    # built with the block axis out of the hull: pre-turn x = out, y = across, z = up the hull; the turn takes z to local +X,
+    # the up the hull axis the kit's _surface_part gives (issue 2429: it took z to -X, so the brow hung under the window and the
+    # sill sat over it on every Sunward ship). y flips with it so the turn stays a rotation, never a mirror.
     for c in p.comps:
-        c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
+        c['verts'] = [Vector((v.z, -v.y, v.x)) for v in c['verts']]
     return p
 
 
