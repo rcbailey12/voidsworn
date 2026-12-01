@@ -256,6 +256,18 @@ func _sol_review() -> void:
 	s["q"] = 13; s["r"] = 8
 	_check(not R._swapFits(b, s), "Rotation: a swap that puts the small ship on the new bow is refused")
 	R.B["units"].erase(s)
+	# Artoo on 2c3a643e: a third two-hex ship whose bow is where the swapped bow would go refuses the swap, whatever the unit order
+	s["q"] = 13; s["r"] = 7
+	var third = {"q": 14, "r": 7, "facing": 4, "cls": "Super-dreadnought", "id": "bow_test", "side": "enemy"}
+	var orders := []
+	for order in [[s, third], [third, s]]:
+		R.B["units"].append_array(order)
+		b["facing"] = 5   # after the swap the pivot is 13,7 and the bow is 14,6
+		third["q"] = 14; third["r"] = 7; third["facing"] = 4   # third's bow at 14,6
+		orders.append(R._swapFits(b, s))
+		R.B["units"].erase(s); R.B["units"].erase(third)
+	_check(orders == [false, false], "Rotation: a swapped bow onto a third ship's bow is refused in both unit orders %s" % [orders])
+	b["facing"] = 3
 	# 6. a two-hex carrier launches beside either hex: rocks round the stern, open water beside the bow
 	p["q"] = 2; p["r"] = 12
 	var t := {}

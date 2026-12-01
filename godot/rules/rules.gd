@@ -5662,13 +5662,21 @@ func treeRotSwap(u) -> void:
 	if best != null:
 		var q = u["q"]; var r = u["r"]; u["q"] = best["q"]; u["r"] = best["r"]; best["q"] = q; best["r"] = r
 		u["treeRotUsed"] = 1; best["treeRotUsed"] = 1; treeFx(best, "rotation", "the line rotates")
+# Both proposed footprints of a swap, checked together: on the board, off blocking terrain, clear of each other, and clear of
+# every hex of every other ship (all hexes, not occMap's one entry per hex, so the order of units never matters).
 func _swapFits(a, b) -> bool:
-	var aq = a["q"]; var ar = a["r"]
-	a["q"] = b["q"]; a["r"] = b["r"]; b["q"] = aq; b["r"] = ar
-	var occ = occMap()
-	var ok: bool = footFits(a, a["q"], a["r"], a["facing"], occ) and footFits(b, b["q"], b["r"], b["facing"], occ)
-	b["q"] = a["q"]; b["r"] = a["r"]; a["q"] = aq; a["r"] = ar
-	return ok
+	var fa: Array = footAt(b["q"], b["r"], z0(a.get("facing"))) if _fp2(a) else [{"q": float(b["q"]), "r": float(b["r"])}]
+	var fb: Array = footAt(a["q"], a["r"], z0(b.get("facing"))) if _fp2(b) else [{"q": float(a["q"]), "r": float(a["r"])}]
+	var want := {}
+	for h in fa + fb:
+		var k = hkey(h.q, h.r)
+		if want.has(k) or not onBoard(h.q, h.r) or blocks(terr(h.q, h.r)): return false
+		want[k] = 1
+	for o in B["units"]:
+		if is_same(o, a) or is_same(o, b) or jt(o.get("dead")) or jt(o.get("treeOff")): continue
+		for h in footOf(o):
+			if want.has(hkey(h.q, h.r)): return false
+	return true
 func treeDrillMove() -> void:
 	var wl = []
 	for x in alive("player"):
