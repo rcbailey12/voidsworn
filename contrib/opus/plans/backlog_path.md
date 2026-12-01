@@ -136,10 +136,18 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   Corona arc lands bigger and heavier than a small lance, inside the flash counter.
 - **Size law (RC5, PR 2481, R491):** effect sizes come from a ship's L, so they follow PR 2481 with no change of their own;
   the step 1 paired run and the look_bench baselines are taken once after PR 2481 and 2501 both merge, not per effect. Earlier runs are diagnostics only; bakes do not wait.
+- **Ryan's picks of Dec 1 (R506):** the Chorus hit and death look is CH-DEATH-C (torn crimson-umber tissue, yellow-green
+  ichor jets, bone showing, no glowing balls). That settles the B7 flesh choice above; the step 4 Chorus build uses it and
+  still waits on the damage foundation.
 
 ## 2. Ships: contrib/opus/plans/ship_exteriors_plan.md (track 2)
 
 1778 is the tracker. Waves in order, with the agent approach of section 13:
+- **Ryan's picks of Dec 1 (R509, R511, R507, R510):** contrast first: each faction gets one contrast pilot repaint judged in
+  the real game at camera 170 and in close-up equally (issue 2569), before per-detail agents roll out past Sunward; PR 2446
+  (Sunward per-detail kit) has landed. Each faction is then rebaked once, when its per-detail kit lands, carrying every
+  pending exterior fix (2460's fit check recipes, the damage foundation, the contrast pick, the kit); no partial rebakes,
+  and 2460 no longer runs on its own. Hearth (V18_51) is shape D with the G armoured cowl, in Sunward fin style (2483).
 - **Wave 0** (fallbacks, tools): 2392 (Chorus fallback colour), 2425 (diet death-cut caps), 2302 (optional BC7 bake).
   Added (RC7, playtest b1-7, b2-12): DRESS in tools/blender/build_sheets/clash.py (PR 2467 round 2: every piece joins the
   hull's touch graph), run by build.py on every sheet, swept over all 41 build sheets, before any Wave 1 or 2 rebake so every
