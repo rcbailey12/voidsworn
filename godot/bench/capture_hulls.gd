@@ -48,10 +48,12 @@ static func needed(table: Dictionary, cfg: Dictionary, part: String, only: Packe
 # "hull preflight" on main 397eb53e). Pinned checkouts only: pack mode still loads the script (Artoo, PR 2551).
 static func read_ai_hulls(path: String) -> Dictionary:
 	var text := FileAccess.get_file_as_string(path)
-	var start := text.find("const AI_HULLS := {")
-	if start < 0:
+	# Match the declaration by tokens (any spacing, optional Dictionary type), not one exact spelling (Codex sol, PR 2551).
+	var decl := RegEx.create_from_string("(?m)^\\s*const\\s+AI_HULLS\\s*(?::\\s*Dictionary(?:\\[[^\\]]*\\])?\\s*)?:?=\\s*\\{")
+	var found := decl.search(text)
+	if found == null:
 		return {}
-	var open := text.find("{", start)
+	var open := found.get_end() - 1
 	# Match the declaration's own closing brace on any line layout, skipping braces inside quoted strings (Codex sol, PR 2551).
 	var depth := 0
 	var close := -1
@@ -66,6 +68,11 @@ static func read_ai_hulls(path: String) -> Dictionary:
 				quote = ""
 		elif ch == "\"" or ch == "'":
 			quote = ch
+		elif ch == "#":
+			var eol := text.find("\n", i)
+			if eol < 0:
+				break
+			i = eol
 		elif ch == "{":
 			depth += 1
 		elif ch == "}":
@@ -77,10 +84,39 @@ static func read_ai_hulls(path: String) -> Dictionary:
 	if close < 0:
 		return {}
 	var expr := Expression.new()
-	if expr.parse(text.substr(open, close + 1 - open)) != OK:
+	if expr.parse(strip_comments(text.substr(open, close + 1 - open))) != OK:
 		return {}
 	var value = expr.execute()
 	return value if value is Dictionary and not expr.has_execute_failed() else {}
+
+
+# Drop # comments outside quoted strings so Expression sees only the literal.
+static func strip_comments(src: String) -> String:
+	var out := ""
+	var quote := ""
+	var i := 0
+	while i < src.length():
+		var ch := src[i]
+		if quote != "":
+			out += ch
+			if ch == "\\" and i + 1 < src.length():
+				i += 1
+				out += src[i]
+			elif ch == quote:
+				quote = ""
+		elif ch == "\"" or ch == "'":
+			quote = ch
+			out += ch
+		elif ch == "#":
+			var eol := src.find("\n", i)
+			if eol < 0:
+				break
+			i = eol
+			continue
+		else:
+			out += ch
+		i += 1
+	return out
 
 
 # Every key is "faction|Class" and every value a non-empty hull code; anything else fails closed as a missing table.
