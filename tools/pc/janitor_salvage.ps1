@@ -81,9 +81,10 @@ function Save-SalvageBundle($scratch, $backup, $mirror, $state, $objectFormat) {
   $verify = Join-Path $scratch 'verify.git'
   $null = Salvage-Git @('init','--quiet','--bare',"--object-format=$objectFormat",$verify)
   Set-SalvageObjects $verify (Join-Path $mirror 'objects')
-  $null = Salvage-Git @('--git-dir',$verify,'bundle','unbundle',$bundle)
-  $null = Salvage-Git @('--git-dir',$verify,'update-ref','--stdin') $updates
-  $null = Salvage-Git @('--git-dir',$verify,'fsck','--connectivity-only','--no-reflogs')
+  # Windows Git can reject a long explicit GIT_DIR even with core.longpaths. Enter the bare verifier instead.
+  $null = Salvage-Git @('-C',$verify,'bundle','unbundle',$bundle)
+  $null = Salvage-Git @('-C',$verify,'update-ref','--stdin') $updates
+  $null = Salvage-Git @('-C',$verify,'fsck','--connectivity-only','--no-reflogs')
 }
 function Save-SalvageZip($repo, $backup, $state) {
   Add-Type -AssemblyName System.IO.Compression.FileSystem

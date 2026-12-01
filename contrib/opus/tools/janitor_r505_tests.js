@@ -1,0 +1,189 @@
+'use strict';
+// Run the real low-space pass and runner gate on isolated TEMP fixtures and a local Git origin.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).status !== 0) {
+  console.log('SKIP janitor_r505_tests: PowerShell is unavailable');
+  process.exit(0);
+}
+const tools = path.resolve(__dirname, '../../../tools/pc');
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r505-'));
+const profile = path.join(fixture, 'profile');
+const root = path.join(profile, 'Downloads', 'voidsworn_test');
+const temp = path.join(fixture, 'scratch');
+const mirror = path.join(root, 'repo-mirror.git');
+const remote = path.join(fixture, 'origin.git');
+const seed = path.join(fixture, 'seed');
+const old = new Date('2026-11-20T03:00:00Z');
+const recent = new Date('2026-12-01T12:40:00Z');
+const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror,
+  PC_RUN_TEMP: temp, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: '2026-12-01T13:00:00Z', PC_TEST_SPACE_FREE_MB: '34816',
+  PC_TEST_COMMAND_LINES: 'fixture', PC_TEST_SOURCE: remote, PC_TEST_RELAY_SOURCE: remote,
+  GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid',
+  GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
+function run(exe, args, extra = {}) {
+  const r = spawnSync(exe, args, { env: { ...env, ...extra }, cwd: fixture, encoding: 'utf8', timeout: 180000, windowsHide: true });
+  assert.equal(r.status, 0, `${args.join(' ')}: ${r.error ?? ''}\n${r.stderr}\n${r.stdout}`);
+  return r.stdout;
+}
+const git = (...args) => run('git', args).trim();
+const ps = (script, args, extra) => run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], extra);
+function put(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  return file;
+}
+function dateTree(file, time) {
+  if (fs.statSync(file).isDirectory()) for (const leaf of fs.readdirSync(file)) dateTree(path.join(file, leaf), time);
+  fs.utimesSync(file, time, time);
+}
+function clone(where) {
+  fs.mkdirSync(path.dirname(where), { recursive: true });
+  git('clone', '-q', '--no-hardlinks', remote, where);
+  return where;
+}
+const exists = fs.existsSync;
+try {
+  fs.mkdirSync(temp);
+  git('init', '-q', '-b', 'main', seed);
+  put(path.join(seed, 'tracked.txt'), 'original\n');
+  git('-C', seed, 'add', '.');
+  git('-C', seed, 'commit', '-qm', 'main');
+  git('clone', '-q', '--bare', seed, remote);
+  git('-C', seed, 'checkout', '-qb', 'codex/issue-102');
+  put(path.join(seed, 'docs/shots/issue-102-codex/shot.png'), 'published image');
+  git('-C', seed, 'add', '.');
+  git('-C', seed, 'commit', '-qm', 'published');
+  git('-C', seed, 'push', '-q', remote, 'codex/issue-102');
+  const commit = git('-C', seed, 'rev-parse', 'HEAD');
+  fs.mkdirSync(root, { recursive: true });
+  git('clone', '-q', '--mirror', remote, mirror);
+  const retiredMirror = path.join(root, 'repo-mirror-g.git');
+  git('clone', '-q', '--mirror', '--no-hardlinks', remote, retiredMirror);
+  const liveMirror = path.join(root, 'repo-mirror-h.git');
+  git('clone', '-q', '--mirror', '--no-hardlinks', remote, liveMirror);
+  const retired = clone(path.join(root, 'board_g/repo'));
+  const live = clone(path.join(root, 'board_h/repo'));
+  const marked = clone(path.join(root, 'board_d/repo-kept-50a2b06e'));
+  const kept = clone(path.join(root, 'board_d/repo-kept-fixture'));
+  put(path.join(kept, 'commit.txt'), 'unpublished commit\n');
+  git('-C', kept, 'add', 'commit.txt');
+  git('-C', kept, 'commit', '-qm', 'local');
+  const local = git('-C', kept, 'rev-parse', 'HEAD');
+  git('-C', kept, 'update-ref', '-d', 'refs/remotes/origin/HEAD');
+  put(path.join(kept, 'tracked.txt'), 'staged\n');
+  git('-C', kept, 'add', 'tracked.txt');
+  put(path.join(kept, 'tracked.txt'), 'unstaged\n');
+  put(path.join(kept, 'untracked.txt'), 'untracked\n');
+  const active = clone(path.join(root, 'board_h/repo-kept-running'));
+  const fresh = clone(path.join(root, 'board_d/repo-kept-recent'));
+  const slot = clone(path.join(root, 'work217/slot_kimi/repo'));
+  const bench = path.join(root, 'look_bench/issue-101');
+  put(path.join(bench, 'done.txt'), 'PASS\n');
+  put(path.join(bench, 'sheets/proof.png'), 'saved sheet');
+  const job = path.join(root, 'board/issue-102');
+  put(path.join(job, 'status.json'), JSON.stringify({ status: 'checked_push', branch: 'codex/issue-102', commit, finished: old }));
+  for (const name of ['bench','look-bench']) put(path.join(job, name, 'sheets', 'capture.png'), 'verified copy');
+  const shots = path.join(job, 'shots');
+  put(path.join(shots, 'shot.png'), 'published image');
+  const badShots = path.join(root, 'board_b/issue-102/shots');
+  put(path.join(path.dirname(badShots), 'status.json'), fs.readFileSync(path.join(job, 'status.json')));
+  put(path.join(badShots, 'shot.png'), 'not the published image');
+  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_h\n');
+  put(path.join(root, 'janitor_keep.txt'), marked + '\n');
+  dateTree(root, old);
+  // Keep this eligible copy the newest among the old copies. A recent child with an old directory still keeps its checkout.
+  dateTree(kept, new Date('2026-12-01T11:00:00Z'));
+  fs.utimesSync(path.join(fresh, 'tracked.txt'), recent, recent);
+  const blocked = { PC_TEST_COMMAND_LINES: `agent "${active}"\npowershell.exe -File "C:\\tools\\codex_issue.ps1" run 103 "${path.join(root, 'board_d/repo')}"` };
+  const alert = path.join(root, 'board/ALERT_disk.txt');
+  const dry = ps(path.join(tools, 'janitor.ps1'), ['--dry-run'], blocked);
+  for (const kind of ['kept checkout','look bench home','lane capture','retired checkout','retired mirror','old shots','idle slot']) {
+    assert.match(dry, new RegExp(`deep ${kind} would remove`));
+  }
+  assert(!exists(alert));
+  assert(!fs.readdirSync(path.join(root, 'board')).some(n => n.startsWith('kept_saves_')));
+  const log = ps(path.join(tools, 'janitor.ps1'), ['--low-space'], blocked);
+  for (const dir of [kept, bench, path.join(job, 'bench'), path.join(job, 'look-bench'), retired, retiredMirror, shots, slot]) {
+    assert(!exists(dir), `should remove ${dir}\n${log}`);
+  }
+  for (const dir of [marked, live, liveMirror, mirror, active, fresh, badShots]) assert(exists(dir), `must keep ${dir}`);
+  assert(log.indexOf('deep retired mirror removed') < log.indexOf('deep old shots removed'), 'larger candidates must go first');
+  const saves = path.join(root, 'board/kept_saves_20261201');
+  const backup = path.join(saves, fs.readdirSync(saves).find(n => n.startsWith('board_d_repo-kept-fixture_')));
+  for (const name of ['salvage.patch','salvage-index.patch','untracked.zip','salvage.bundle']) {
+    assert(exists(path.join(backup, name)), `missing verified backup ${name}: ${fs.readdirSync(backup)}`);
+  }
+  assert.match(git('bundle', 'list-heads', path.join(backup, 'salvage.bundle')), new RegExp(local));
+  const shelves = path.join(root, 'board/kept_sheets_20261201');
+  const sheet = fs.readdirSync(shelves).find(n => n.startsWith('look_bench_issue-101_'));
+  assert.equal(fs.readFileSync(path.join(shelves, sheet, 'proof.png'), 'utf8'), 'saved sheet');
+  const detail = fs.readFileSync(alert, 'utf8');
+  assert.match(detail, /34\.0 GB free/);
+  assert.match(detail, /on the Board keep list/);
+  assert.match(detail, /picture or sidecar not proven/);
+  assert.equal(log.match(/^ALERT_disk:/gm).length, 1);
+  const atTarget = clone(path.join(root, 'board_d/repo-kept-above-target'));
+  dateTree(atTarget, old);
+  ps(path.join(tools, 'janitor.ps1'), ['--low-space'], { PC_TEST_SPACE_FREE_MB: '409600' });
+  assert(exists(atTarget), 'target already reached, no removal');
+  assert(!exists(alert), 'recovery clears the alert');
+
+  // An omitted but held lane is not retired by the old active queue's inventory.
+  const held = clone(path.join(root, 'board_e/repo'));
+  const retiredByQueue = clone(path.join(root, 'board_j/repo'));
+  dateTree(held, old);
+  dateTree(retiredByQueue, old);
+  fs.unlinkSync(path.join(root, 'board/live_lanes.txt'));
+  const queue = put(path.join(root, 'board/lane_queue_1201.ps1'), [
+    "# Lane E held; J out of service (mirrors).",
+    "$lanes = @(@('A','build_b','board'), @('H','build_i','board_h'))",
+  ].join('\n'));
+  const queueDry = ps(path.join(tools, 'janitor.ps1'), ['--dry-run'], { PC_TEST_COMMAND_LINES: `powershell.exe -File "${queue}"` });
+  assert(queueDry.includes(`deep retired checkout would remove: ${retiredByQueue}`), queueDry);
+  assert(!queueDry.includes(`deep retired checkout would remove: ${held}`), queueDry);
+
+  // A failed archive must not leave a missing source even on an admitted emergency pass.
+  put(path.join(atTarget, 'never-lose.txt'), 'only on disk\n');
+  dateTree(atTarget, old);
+  put(path.join(root, 'board/kept_saves_20261202'), 'not a directory');
+  const failedSave = ps(path.join(tools, 'janitor.ps1'), ['--low-space'], {
+    PC_TEST_JANITOR_NOW: '2026-12-02T13:00:00Z', PC_TEST_COMMAND_LINES: `powershell.exe -File "${queue}"`,
+  });
+  assert(failedSave.includes(`deep kept checkout kept: ${atTarget} (directory is missing or linked:`), failedSave);
+  assert(exists(path.join(atTarget, 'never-lose.txt')));
+  ps(path.join(tools, 'janitor.ps1'), ['--low-space'], { PC_TEST_SPACE_FREE_MB: '409600' });
+
+  // A runner with a stub janitor and simulated readings takes the real blocking path repeatedly, then resumes.
+  const runner = path.join(fixture, 'runner', 'runner_common.ps1');
+  put(runner, fs.readFileSync(path.join(tools, 'runner_common.ps1')));
+  put(path.join(path.dirname(runner), 'janitor.ps1'),
+    'Write-Host "fixture janitor $args"; if (Test-Path -LiteralPath $env:R505_ALERT) { Write-Host "alert visible while waiting" }; exit 0\n');
+  const out = path.join(root, 'board/issue-1');
+  put(path.join(out, 'result.txt'), '');
+  const settings = put(path.join(root, 'work217/runner_settings.txt'), 'min_free_gb=60\njanitor_free_gb=150\n');
+  const wait = ps(runner, ['space', out, settings, root, 'real'], {
+    PC_TEST_SPACE_SEQUENCE_MB: '34816,34816,35840,35840,65536', R505_ALERT: alert,
+  });
+  assert.equal((wait.match(/fixture janitor --low-space/g) || []).length, 2, wait);
+  assert.match(wait, /rechecking in 10 minutes/);
+  assert.match(wait, /alert visible while waiting/);
+  assert.match(wait, /disk space recovered; starting the waiting job/);
+  assert(!exists(alert));
+  assert(!exists(path.join(out, 'status.json')), 'the disk wait did not fail the job');
+  assert.match(ps(runner, ['space', out, settings, root, 'real'], { PC_TEST_SPACE_SEQUENCE_MB: '100000,100000' }),
+    /below janitor_free_gb=400; starting cleanup in the background/);
+  for (const [file, lock] of [['codex_issue.ps1', '$lock = [IO.File]::Open'], ['work_issue.ps1', '$slotLock = Open-HeldLock']]) {
+    const source = fs.readFileSync(path.join(tools, file), 'utf8');
+    const waitAt = source.indexOf('Wait-PcDiskBeforeCheckout');
+    assert(waitAt >= 0 && waitAt < source.indexOf(lock), `${file} must wait before taking the checkout lock`);
+  }
+  console.log('PASS janitor_r505_tests: all deep kinds, preservation, age and activity guards, biggest first, target, alert, wait and resume');
+} finally {
+  // The last probe starts a real background PowerShell. Give it time to release its Windows directory handle.
+  fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
+}

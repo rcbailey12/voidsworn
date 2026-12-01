@@ -50,8 +50,10 @@ if ($mode -eq 'run') {
   $lock = $null
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
-    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    if ($env:PC_RUNNER_TEST -ne '1') { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
     # lane_tools_refresh.ps1 opens the same file, also without sharing.
@@ -68,7 +70,6 @@ if ($mode -eq 'run') {
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
       $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
-      $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
     }
