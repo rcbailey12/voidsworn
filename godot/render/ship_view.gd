@@ -100,9 +100,8 @@ static func manifest() -> Dictionary:
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
-	drain_build()   # issue 1434: retired hull loads and worker instances end before the rendering server goes
-	_retired_loads.clear()
-	_retired_insts.clear()
+	if not _retired_loads.is_empty() or not _retired_insts.is_empty():
+		drain_build()
 	_manifest = null
 	_look_cache.clear()
 	_shader_keep.clear()
@@ -118,7 +117,7 @@ static func clear_static() -> void:
 # Issue 1434 (Artoo on PR 1445): a battle that leaves mid-build (the title backdrop when the player clicks) must not wait
 # on the main thread for its hull loads and worker instances still running. It hands them here: each frame the finished
 # ones are collected (a threaded load is got, a worker task is waited for, which is instant once it is complete, and its
-# instance is freed), and a quit drains the rest before the rendering server goes (clear_static, and the root's exit).
+# instance is freed). Quit gives the remaining work a bounded drain before the rendering server goes.
 static var _retired_loads: Array = []   # resource paths whose threaded load still runs
 static var _retired_insts: Array = []   # {"tid", "out": [instance]}
 static var _reaping := false
@@ -139,7 +138,7 @@ static func retire_build(paths: Array, insts: Array) -> void:
 		tree.process_frame.connect(reap_build)
 	if not _exit_hooked and tree.root != null:
 		_exit_hooked = true
-		tree.root.tree_exiting.connect(drain_build)
+		tree.root.tree_exiting.connect(_exit_build)
 
 
 static func _free_inst(e: Dictionary) -> void:
@@ -165,31 +164,31 @@ static func reap_build() -> void:
 			tree.process_frame.disconnect(reap_build)
 
 
-# everything retired, now (quit)
 static func drain_build() -> void:
+	var n := retired_build_count()
+	if n == 0:
+		return
 	var t0 := Time.get_ticks_usec()
-	var loads := _retired_loads.size()
-	var jobs := _retired_insts.size()
-	for p in _retired_loads:
-		ResourceLoader.load_threaded_get(p)
-	_retired_loads.clear()
-	var t1 := Time.get_ticks_usec()
-	for e in _retired_insts:
-		WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
-		_free_inst(e)
-	_retired_insts.clear()
-	if loads + jobs > 0:
-		print("[load] quit joined %d reads in %.1f ms and %d build tasks in %.1f ms" % [
-			loads, (t1 - t0) / 1000.0, jobs, (Time.get_ticks_usec() - t1) / 1000.0])
-	if _reaping:
-		_reaping = false
-		var tree := Engine.get_main_loop() as SceneTree
-		if tree != null and tree.process_frame.is_connected(reap_build):
-			tree.process_frame.disconnect(reap_build)
+	var deadline := Time.get_ticks_msec() + 2000
+	while true:
+		reap_build()
+		if retired_build_count() == 0 or Time.get_ticks_msec() >= deadline:
+			break
+		OS.delay_usec(1000)
+	print("[load] quit joined %d of %d retired build jobs in %.1f ms" % [
+		n - retired_build_count(), n, (Time.get_ticks_usec() - t0) / 1000.0])
+	if retired_build_count() > 0:
+		push_warning("[load] %d hull build jobs still running at the drain deadline" % retired_build_count())
 
 
 static func retired_build_count() -> int:
 	return _retired_loads.size() + _retired_insts.size()
+
+
+static func _exit_build() -> void:
+	drain_build()
+	_retired_loads.clear()
+	_retired_insts.clear()
 
 
 # issue 1204: battle.gd drops the per-hull look copies when a battle leaves the tree (keys are that battle's materials)
@@ -423,6 +422,8 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = am
 		hull.add_child(mi)
+	if made and hull_source != "hulls":
+		ATTACH.separate_imported_rooms(hull)
 	_collect(hull)
 	stage_us["inst"] = Time.get_ticks_usec() - t0
 	_end_pos = world_pos

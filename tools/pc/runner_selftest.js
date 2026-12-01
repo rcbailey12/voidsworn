@@ -58,12 +58,13 @@ assert(ghLookup.includes('GitHub CLI gh is missing; install it and run gh auth l
 pass('GitHub CLI lookup uses PATH, ProgramFiles, then LOCALAPPDATA and keeps the missing-tool refusal');
 const workBat = read(path.join(here, 'work_issue.bat'));
 const codexBat = read(path.join(here, 'codex_issue.bat'));
-const newLanes = [['E', 'build_f', 'board_e'], ['F', 'build_g', 'board_f'], ['G', 'build_h', 'board_g'], ['H', 'build_i', 'board_h'], ['I', 'build_j', 'board_i'], ['J', 'build_k', 'board_j']];
+const newLanes = [['E', 'build_f', 'board_e'], ['F', 'build_g', 'board_f'], ['G', 'build_h', 'board_g'], ['H', 'build_i', 'board_h'], ['I', 'build_j', 'board_i'], ['J', 'build_k', 'board_j'], ['K', 'build_l', 'board_k'], ['L', 'build_m', 'board_l']];
 for (const [lane, build, board] of newLanes) {
   assert(codexBat.includes(`if /i "%LANEDIR%"=="${build}" set "BOARD=${board}"`));
   assert(codexBat.includes(`if /i "%BOARD%"=="${board}" set "PC_GPU_LANE=${lane}"`));
+  assert(workBat.replace(/\r\n/g, '\n').includes(`echo %R%| findstr /i /c:"${board}" >nul\nif not errorlevel 1 set "PC_GPU_LANE=${lane}"`));
 }
-pass('Codex E to J use separate tools and boards and pass the code-only GPU flag');
+pass('Codex E to L use separate tools and boards and pass the code-only GPU flag');
 const lean = JSON.parse(read(path.join(here, 'work/opencode_lean.json')));
 const mock = JSON.parse(read(path.join(here, 'work/opencode_mock.json')));
 const openaiDefault = 'openai/gpt-6.2-sol';
@@ -1303,7 +1304,7 @@ function testLaneRouting() {
   const profile = path.join(root, 'lane-route');
   const pc = path.join(profile, 'Downloads', 'voidsworn_test');
   const env = { USERPROFILE: profile, CODEX_TEST_ROOT: '', CODEX_LOCKED_REPO: '', FIX_COMMON: path.join(here, 'runner_common.ps1') };
-  for (const [lane, build, board] of [...newLanes, ['', 'build_l', '']]) {
+  for (const [lane, build, board] of [...newLanes, ['', 'build_n', '']]) {
     const launchers = path.join(pc, build, 'tools', 'pc');
     const bat = path.join(launchers, 'codex_issue.bat');
     write(bat, codexBat.replace(/\r?\n/g, '\r\n'));
@@ -1316,7 +1317,7 @@ function testLaneRouting() {
     const result = run(process.env.COMSPEC, ['/d', '/s', '/c', `""${bat}" 687"`], env);
     if (!lane) {
       assert.equal(result.code, 2, result.text);
-      assert.match(result.text, /build_l, which is not a lane tools folder/);
+      assert.match(result.text, /build_n, which is not a lane tools folder/);
       continue;
     }
     assert.equal(result.code, 0, result.text);
@@ -1333,7 +1334,7 @@ function testLaneRouting() {
       assert(gpu.text.includes(`Lane ${lane} is code only; GPU work refused`), gpu.text);
     }
   }
-  pass('Windows launcher routes E to J to separate repos, outputs and mirrors, refuses GPU claims by flag or folder, and rejects an unknown tools folder');
+  pass('Windows launcher routes E to L to separate repos, outputs and mirrors, refuses GPU claims by flag or folder, and rejects an unknown tools folder');
 }
 async function testLaneOwnership() {
   const fixture = fs.mkdtempSync(path.join(root, 'lane-lock-'));
@@ -2238,6 +2239,7 @@ async function testRunnerStartChecks() {
 (async () => { try {
   testR466KeyScope();
   if (!process.argv.includes('--r466')) testLaneRouting();
+  if (process.argv.includes('--lane-routing')) return;
   shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools, canaryTools]);
   if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }

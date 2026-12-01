@@ -2,6 +2,9 @@
 # Maximum passing time per check from Nov 29 2026 GitHub Actions runs:
 # 46283112309, 46283148019, 46283233714, 46283672296.
 # The three new issue 2341 checks use the Windows headless fixture run until hosted timings exist.
+# The issue 2336 deaths restart check also uses paired Windows timings until hosted timings exist.
+# The issue 2336 cut lanes check uses a Windows headless timing until hosted timings exist.
+# The issue 2336 sky retry check uses a Windows headless timing until hosted timings exist.
 # Round 0 s up to 1 s. Individually managed step checks are not shard work.
 # To refresh, take the largest N from recent successful shard lines (name: PASS (N s)).
 aaa_ui_data_test 5
@@ -29,6 +32,10 @@ balance_sim_abilities_test 6
 balance_sim_refit_test 1
 balance_sim_run_test 31
 battle_cut_load_check 15
+battle_cut_lanes_2336_check 22
+battle_cut_frames_2336_check 6
+battle_deaths_2336_check 35
+quit_retired_2336_check 10
 battle_feedback_1481_check 20
 battle_log_cap_test 1
 battle_overlay_walk_2463_check 60
@@ -255,6 +262,7 @@ shipyard_gantry_test 5
 shipyard_repair_text_test 4
 showcase_quiet_check 23
 skill_target_picker_test 8
+sky_retry_2336_check 22
 small_death_vent_2048_check 5
 small_wreck_calm_check 5
 smoke_lifetime_check 2
@@ -293,6 +301,7 @@ volley_preview_test 53
 volley_voice_check 19
 wave_1a_check 3
 weapon_layers_check 3
+weapon_weight_check 1
 wing_cancel_test 3
 wounds_v2_check 14
 wreck_contact_check 27

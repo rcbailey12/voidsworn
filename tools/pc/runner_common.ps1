@@ -11,8 +11,8 @@
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
-# space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
-#   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
+# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
+#   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
 # capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
 # hashcheck <out> <tools dir> <hash file> [strict|strict-runner]: warn in result.txt when the running copies differ. With strict
@@ -652,6 +652,8 @@ function Repo-Mirror($lane = '') {
     'board_h' { 'repo-mirror-h.git' }
     'board_i' { 'repo-mirror-i.git' }
     'board_j' { 'repo-mirror-j.git' }
+    'board_k' { 'repo-mirror-k.git' }
+    'board_l' { 'repo-mirror-l.git' }
     default { 'repo-mirror.git' }
   }
   Join-Path (Join-Path $env:USERPROFILE 'Downloads\voidsworn_test') $name
@@ -664,6 +666,94 @@ function Cleanup-Paused($pcRoot = '') {
   $flag = Join-Path $pcRoot 'gpu_go.txt'
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
+}
+function Get-PcDiskSettings($file) {
+  $floor = 60; $target = 400
+  if (Test-Path -LiteralPath $file) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
+        $target = [int]$Matches[1]
+        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
+      }
+    }
+  }
+  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+}
+function Read-PcFreeBytes($drive) {
+  if ($test -and $script:spaceSequence) {
+    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
+    return [long]$mb * 1MB
+  }
+  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
+  return [long]$drive.AvailableFreeSpace
+}
+function Update-PcDiskAlert($pcRoot, $free, $floor, [string[]]$reasons = @(), [switch]$Fallback) {
+  $board = Join-Path $pcRoot 'board'
+  $path = Join-Path $board 'ALERT_disk.txt'
+  $pending = $null
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
+    $alertLock = Open-CleanupLock (Join-Path $board 'ALERT_disk.lock')
+    $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($existing -and ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw 'disk alert is not a plain file'
+    }
+    # Do not clear an alert on a stale reading from before another lane started a cleanup.
+    if (-not $test) { $free = (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))).AvailableFreeSpace }
+    if ($free -ge $floor * 1GB) {
+      if ($existing) { [IO.File]::Delete($path) }
+      return
+    }
+    if ($Fallback -and $existing) { return }
+    $line = 'ALERT_disk: {0:N1} GB free, below the {1} GB floor. See board/ALERT_disk.txt.' -f ($free / 1GB), $floor
+    $pending = Join-Path $board ("ALERT_disk." + [guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllLines($pending, [string[]]@($line; [DateTime]::UtcNow.ToString('o'); $reasons), $utf8)
+    if ($existing) { [IO.File]::Replace($pending, $path, [NullString]::Value) } else { [IO.File]::Move($pending, $path) }
+    Log $line
+  } catch { Log "disk alert could not be updated: $($_.Exception.Message)" }
+  finally {
+    if ($pending -and [IO.File]::Exists($pending)) {
+      try { [IO.File]::Delete($pending) } catch { Log 'could not remove the disk alert staging file' }
+    }
+    if ($alertLock) { $alertLock.Dispose() }
+  }
+}
+function Invoke-RunnerDiskJanitor([switch]$Background) {
+  $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
+  try {
+    if ($Background) {
+      # PR 2551: above the floor, the cleanup never holds the job's startup path.
+      $psExe = (Get-Process -Id $PID).Path
+      Start-Process -FilePath $psExe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Quote $janitorScript),'--low-space') -WorkingDirectory $PSHOME -WindowStyle Hidden
+    } else {
+      & $janitorScript --low-space | Out-Host
+      if ($LASTEXITCODE) { Log "janitor exited with code $LASTEXITCODE" }
+    }
+  } catch { Log "janitor could not start: $($_.Exception.Message)" }
+}
+function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
+  if ($free -ge $floor * 1GB) { return $free }
+  Log "drive $($drive.Name.TrimEnd('\')) is below the $floor GB floor; running blocking cleanup"
+  while ($free -lt $floor * 1GB) {
+    Invoke-RunnerDiskJanitor
+    $free = Read-PcFreeBytes $drive
+    if ($free -ge $floor * 1GB) { break }
+    Update-PcDiskAlert $pcRoot $free $floor @('Cleanup did not restore space. Check the queue log for a lock, pause, GPU deferral or janitor error.') -Fallback
+    Log 'waiting for disk space; rechecking in 10 minutes'
+    if (-not $script:spaceSequence) { Start-Sleep -Seconds 600 }
+    elseif ($script:spaceRead -ge $script:spaceSequence.Count) { throw 'fixture disk never recovered' }
+    $free = Read-PcFreeBytes $drive
+  }
+  Update-PcDiskAlert $pcRoot $free $floor
+  Log 'disk space recovered; starting the waiting job'
+  return $free
+}
+function Wait-PcDiskBeforeCheckout($pcRoot, $settings) {
+  $limits = Get-PcDiskSettings $settings
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))
+  # A waiting launcher is not a running job. Leave its lane and issue locks available to cleanup.
+  $null = Wait-PcDiskFloor $pcRoot $drive (Read-PcFreeBytes $drive) $limits.Floor
 }
 function Assert-PlainDirectory($directory) {
   for ($dir = $directory; $dir; $dir = $dir.Parent) {
@@ -720,7 +810,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -2342,7 +2432,7 @@ try {
     $jobBranches = $required + @($br, "$br-partial")
     $jobBranches = @($jobBranches | Select-Object -Unique)
     if ($args[4]) { $patterns = @($args[4] -split '\s+') }
-    elseif ($slot -match '\A(board_[c-j]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
+    elseif ($slot -match '\A(board_[c-l]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
       # Only the opening fixed block can opt a folder back in. Later prose and older runs never change the profile.
       $fixed = [regex]::Match($body, $fixedBlockPattern).Value
       $excluded = @(Code-CheckoutExclusions $fixed)
@@ -2601,7 +2691,7 @@ try {
       $board = Split-Path -Leaf (Split-Path -Parent $repo)
       $lane = switch -Regex ($board) {
         '^board$' { 'main' }
-        '^board_[b-j]$' { $board.Substring(6).ToUpperInvariant() }
+        '^board_[b-l]$' { $board.Substring(6).ToUpperInvariant() }
         default { 'other' }
       }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
@@ -2740,37 +2830,27 @@ try {
     Log "preflight passed: $kind $model"
   }
   elseif ($mode -in @('space', 'capture-space')) {
-    # Issue 722 (audit 706 finding 7): never start a run the disk cannot hold. Runs before the chain wait, so a
-    # low disk also fails a chained child closed instead of burning a wait.
+    # Run before the chain wait, fetch, claim or agent start.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
     if ($test -and $env:PC_TEST_SETTINGS) { $setf = $env:PC_TEST_SETTINGS }
-    $floor = 60; $janitorFloor = 400   # R505 (Ryan, Dec 1 2026): clean toward about 400 GB free
-    if (Test-Path -LiteralPath $setf) {
-      foreach ($l in [IO.File]::ReadAllLines($setf)) {
-        $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $floor = [int]$m.Groups[1].Value }
-        $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value; if ($janitorFloor -eq 150) { $janitorFloor = 400 } }   # R505: 150 was the old generated value
-      }
+    $limits = Get-PcDiskSettings $setf
+    $floor = $limits.Floor
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)))
+    $root = $drive.Name.TrimEnd('\')
+    $script:spaceSequence = if ($test -and $env:PC_TEST_SPACE_SEQUENCE_MB -match '^\d+(,\d+)+$') {
+      ,($env:PC_TEST_SPACE_SEQUENCE_MB -split ',')
     }
-    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
-    $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
-    if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-    if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
-      $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
-      if ($free -ge ($floor * 1GB)) {
-        # R505 (Codex sol, PR 2551): above the job floor the cleanup runs beside the job, never on its startup path.
-        Log "drive $root is below janitor_free_gb=$janitorFloor but above the $floor GB floor; starting cleanup in the background"
-        try {
-          $psExe = Join-Path $PSHOME 'powershell.exe'
-          Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $janitorScript), '--low-space') -WindowStyle Hidden | Out-Null
-        } catch { Log "janitor could not start: $($_.Exception.Message)" }
-      } else {
-        Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
-        try { & $janitorScript --low-space }
-        catch { Log "janitor could not start: $($_.Exception.Message)" }
-        $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+    $script:spaceRead = 0
+    $free = Read-PcFreeBytes $drive
+    if ($mode -eq 'space' -and $args[4] -eq 'real' -and (-not $test -or $script:spaceSequence)) {
+      if ($free -lt $floor * 1GB) {
+        $free = Wait-PcDiskFloor $pcRoot $drive $free $floor
+      } elseif ($free -lt $limits.Target * 1GB) {
+        Log "drive $root is below janitor_free_gb=$($limits.Target) but meets the $floor GB job floor; starting cleanup in the background"
+        Invoke-RunnerDiskJanitor -Background
       }
+      Update-PcDiskAlert $pcRoot $free $floor
     }
     $freeGB = [math]::Round($free / 1GB, 1)
     if ($mode -eq 'capture-space') {
@@ -3194,7 +3274,7 @@ try {
             $repo = [IO.Path]::GetFullPath($args[6])
             $board = Split-Path -Parent $repo
             $lane = Split-Path -Leaf $board
-            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-j])?\z' -and
+            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-l])?\z' -and
                 (Split-Path -Parent $board) -eq (Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'))) {
               Remove-OlderKeptRepos $board (Repo-Mirror $lane) -ownLane
             }
