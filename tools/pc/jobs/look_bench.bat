@@ -9,8 +9,8 @@ rem folder opens when it is done. Finished results at the default home are relay
 rem claim for each capture run and obeys gpu_go.txt. Frame-time measurements take solo.
 rem Settings a job may set first (all optional):
 rem   LB_HOME      the bench folder (default Downloads\voidsworn_test\look_bench)
-rem   LB_TOOL_REF  where the bench script itself comes from (default origin/main): the bench runs from that version on
-rem                every commit, so commits made before the bench existed can be benched too
+rem   LB_TOOL_REF  where the bench script comes from (default origin/main). Both game commits must have the hull table
+rem                functions it calls, even when they predate the bench itself.
 rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/look_moments_acid_thorn.json (issue 1877)
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
@@ -114,6 +114,13 @@ if not exist "%TOOL%\godot\bench\look_bench.gd" (
 for /f "usebackq tokens=1,2" %%A in ("%TEMP%\look_bench_pins.txt") do (
   set "AFTER_PIN=%%A"
   set "BEFORE_PIN=%%B"
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\look_bench_compat.ps1" -ToolScript "%TOOL%\godot\bench\look_bench.gd" -Repo "%R%" -After "%AFTER_PIN%" -Before "%BEFORE_PIN%" > "%TEMP%\look_bench_compat.txt" 2>&1
+if errorlevel 1 (
+  type "%TEMP%\look_bench_compat.txt"
+  type "%TEMP%\look_bench_compat.txt" >> "%ST%"
+  call "%JW%" fail "bench tool compatibility"
+  goto finish
 )
 
 set "RUN_A="
@@ -225,7 +232,7 @@ rem the PC-built hulls and the import cache a fresh clone lacks (copy only, neve
 if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%R%\godot\gen" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_gen.txt" 2>&1
 if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%R%\godot\assets\ships" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_ships.txt" 2>&1
 if not exist "%R%\godot\.godot" if exist "%LB_SHIPS%\.godot" robocopy "%LB_SHIPS%\.godot" "%R%\godot\.godot" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_cache.txt" 2>&1
-rem the bench itself comes from the tool checkout, so any commit can be benched
+rem the bench itself comes from the tool checkout, so compatible game commits use the same tool
 if not exist "%R%\godot\bench" mkdir "%R%\godot\bench"
 copy /y "%TOOL%\godot\bench\look_bench.gd" "%R%\godot\bench\look_bench.gd" > nul
 copy /y "%TOOL%\godot\bench\look_bench.tscn" "%R%\godot\bench\look_bench.tscn" > nul
@@ -237,12 +244,13 @@ copy /y "%TOOL%\godot\tools\picture_provenance.gd" "%R%\godot\tools\picture_prov
 set "PICTURE_STAMP_TOOL=%TOOL%\tools\picture_provenance.py"
 set "PICTURE_SOURCE_REPO=%R%"
 if not "%PRE%"=="" call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
-set "JW_STEP=import %SHA%" & call "%JW%" run 1800 "%G%" --headless --path "%R%\godot" --import > "%RUNDIR%\import.txt" 2>&1
-if errorlevel 1 exit /b 1
-echo imported %REF% %SHA% %date% %time% >> "%ST%"
-rem R276: tmo claims a shared slot for these stills; timing scripts claim solo automatically.
-set "JW_STEP=bench %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
+rem Godot can log a parse error and stay open. Let the installed watchdog stop the tree and keep the error in the log.
+set "LB_SAVED_FATAL_PATTERN=!TMO_FATAL_PATTERN!"
+set "TMO_FATAL_PATTERN=Parse Error|SCRIPT ERROR"
+if defined LB_SAVED_FATAL_PATTERN set "TMO_FATAL_PATTERN=!TMO_FATAL_PATTERN!|!LB_SAVED_FATAL_PATTERN!"
+call :run_bench_godot
 set "BX=%ERRORLEVEL%"
+set "TMO_FATAL_PATTERN=!LB_SAVED_FATAL_PATTERN!"
 if not "%BX%"=="0" exit /b 1
 echo bench exit %BX% %REF% %date% %time% >> "%ST%"
 rem put the checkout back as the commit has it (the bench files copied in are not part of it)
@@ -271,6 +279,14 @@ if defined LB_MOMENTS (
 )
 echo %SHA% > "%RUNDIR%\DONE.txt"
 exit /b 0
+
+:run_bench_godot
+set "JW_STEP=import %SHA%" & call "%JW%" run 1800 "%G%" --headless --path "%R%\godot" --import > "%RUNDIR%\import.txt" 2>&1
+if errorlevel 1 exit /b %ERRORLEVEL%
+echo imported %REF% %SHA% %date% %time% >> "%ST%"
+rem R276: tmo claims a shared slot for these stills; timing scripts claim solo automatically.
+set "JW_STEP=bench %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
+exit /b %ERRORLEVEL%
 
 :checkout
 git -C "%~1" checkout -f --detach "%~2"
