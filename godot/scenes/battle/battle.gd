@@ -151,7 +151,7 @@ var floats: Array = []
 var ended := false
 var fired_in_act := {}     # unit id -> weapons fired this activation (volley pace)
 var aim := {}              # issue 1211: the enemy volley playing now, {"a": attacker id, "t": target id}; its target is ringed and named
-const AIM_RING := Color("#ff4433")
+const AIM_RING: Color = Board.LS.ROLE["aim"]   # issue 2464: the "aim" line style role (#ff4433)
 const FLOAT_LANE_SHIELD := -26.0   # a ship's shield number sits one line above its hull number (issue 1211)   # the target ring under an enemy volley (glass_shell ALERT: danger)
 var tips := {}
 var tips_off := false
@@ -2685,7 +2685,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if views.has(e["unit"]):
 					for sv in views.values():
 						sv.set_selected(false)
-					views[e["unit"]].set_selected(true, Color(0.79, 0.64, 1.0))
+					views[e["unit"]].set_selected(true, Board.LS.col("select_enemy"))
 					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
 		"move":
@@ -2889,7 +2889,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			wrecked[e["unit"]] = Vector2i(int(e["q"]), int(e["r"]))
 			if gfx != null and gfx.has_method("anchor_wreck"):
 				gfx.anchor_wreck(str(e["unit"]), board.hex_world(int(e["q"]), int(e["r"])), board.HS * WRECK_LEASH_K)
-			_log("The wreck of %s breaks into tumbling wreckage, blocking movement and line of fire." % _name(e["unit"]), "x")
+			_log(TERRAIN_WORDS.wreck_line(TBL, _name(e["unit"])), "x")   # issue 2464: the table's words (the rules log shows the same)
 		"death":
 			_comms_kill(e, batch_view)
 			await _play_death(e, batch_view)
@@ -5515,10 +5515,11 @@ func _path_mesh(samples: PackedVector3Array) -> ArrayMesh:
 		Board.LS.strip_into(line, a, b, -side, -side, "path", Color(0, 0, 0, -1), true)
 	return line.commit()
 
-# the planned position: a see-through blue copy of the ship's hull standing on the planned hex, facing the planned way.
-# Issue 1589 (Ryan's pick 3b): a bright outline around it, so the plan reads as the ship's stand-in from the battle camera.
-const GHOST_COL := Color(0.45, 0.78, 1.0, 0.30)
-const GHOST_EDGE := Color(0.72, 0.92, 1.0, 0.95)
+# the planned position: a see-through copy of the ship's own hull standing on the planned hex, facing the planned way.
+# Issue 1589 (Ryan's pick 3b): a bright edge, so the plan reads as the ship's stand-in from the battle camera. Issue 2464:
+# the edge is drawn by the surface (render/plan_ghost.gd), not a grown shell, so the ghost keeps the hull's own shape.
+const PLAN_GHOST := preload("res://render/plan_ghost.gd")
+const TERRAIN_WORDS := preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): the one terrain words lookup
 
 
 func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
@@ -5531,48 +5532,16 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 		ghost.name = "PlanGhost"
 		add_child(ghost)
 		ghost_for = str(u["id"])
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.albedo_color = GHOST_COL
-		m.cull_mode = BaseMaterial3D.CULL_BACK
-		m.no_depth_test = false
-		# the outline: the same hull pushed out a little along its normals, drawn back faces only (an inverted shell)
-		var edge := StandardMaterial3D.new()
-		edge.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		edge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		edge.albedo_color = GHOST_EDGE
-		edge.cull_mode = BaseMaterial3D.CULL_FRONT
-		edge.grow = true
-		edge.grow_amount = clampf(float(sv.L) * 0.012, 0.18, 0.6)
-		m.next_pass = edge
 		if sv.hull != null:
-			var h: Node3D = sv.hull.duplicate(0)
+			var h := PLAN_GHOST.copy_hull(sv.hull, PLAN_GHOST.material())
 			ghost.add_child(h)
 			ghost_hull = h
-			for n in h.find_children("*", "", true, false):
-				if n is GeometryInstance3D and not (n is MeshInstance3D):
-					n.queue_free()
-				elif n is MeshInstance3D:
-					(n as MeshInstance3D).material_override = m
-					(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					for i in (n as MeshInstance3D).get_surface_override_material_count():
-						(n as MeshInstance3D).set_surface_override_material(i, null)
-				elif n is Light3D or n is GPUParticles3D or n is CPUParticles3D or n is Decal:
-					n.queue_free()
-		# a footprint ring under the ghost in the same blue
+		# a footprint ring under the ghost: the ghost_ring role on the shared marker law (issue 2464, RC9), the size of the
+		# ship's own footprint (ShipView, from hull_table's length), never a copy of the size law
 		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		var rr := maxf(8.0, float(sv.L) * 0.52)
-		tm.inner_radius = rr
-		tm.outer_radius = rr + 0.5
-		tm.rings = 48
-		tm.ring_segments = 4
-		ring.mesh = tm
-		var rm := StandardMaterial3D.new()
-		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rm.albedo_color = Color(0.6, 0.85, 1.0)
-		ring.material_override = rm
+		ring.name = "fx_ghost_ring"
+		ring.mesh = Board.LS.mark_ring(sv._footprint_radius() - 0.25, 48)   # the same footprint as the ship's own
+		ring.material_override = Board.LS.mark_material(Board.LS.col("ghost_ring"))
 		ring.position.y = -0.3
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ghost.add_child(ring)
@@ -7184,18 +7153,12 @@ func _shot_blockers(t: Dictionary) -> Array:
 
 func _blocker_text(t: Dictionary) -> String:
 	# Council 29 (issue 1401): the board shows no hex numbers, so name the outlined blockers by kind and count, not "at 9,10"
-	var counts := {}
-	var order: Array = []
+	# issue 2464 (RC10): counted after aliases resolve (a rock hex and an asteroid hole are both asteroids), named through
+	# the one terrain words lookup in the singular or plural
+	var kinds: Array = []
 	for h in _shot_blockers(t):
-		var label: String = {"rock": "asteroid", "hulk": "wreck", "deadstar": api.R.dead_star_name(api.R.RUN, true)}.get(h.kind, h.kind)
-		if not counts.has(label):
-			counts[label] = 0
-			order.append(label)
-		counts[label] = int(counts[label]) + 1
-	var names := PackedStringArray()
-	for label in order:
-		var n := int(counts[label])
-		names.append(("the marked %s" % label) if n == 1 else ("%d marked %ss" % [n, label]))
+		kinds.append(str(h.kind))
+	var names := TERRAIN_WORDS.marked(TBL, kinds, {"deadstar": api.R.dead_star_name(api.R.RUN, true)})
 	return "Blocked by %s." % " and ".join(names) if not names.is_empty() else "Line of sight is blocked."
 
 
@@ -7255,7 +7218,9 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 	if terr != "":
 		var info = TBL.get("TERRAIN_INFO", {}).get(terr, {})
 		if info is Dictionary and not info.is_empty():
-			var text := "[b]%s[/b]\n%s" % [str(info.get("n", terr)), str(info.get("fx", info.get("d", "")))]
+			# issue 2464 (RC10): one terrain words table (rules TERRAIN_INFO): what it looks like, then what it does
+			var words := (str(info.get("look", "")) + " " + str(info.get("fx", info.get("d", "")))).strip_edges()
+			var text := "[b]%s[/b]\n%s" % [str(info.get("n", terr)), words]
 			if TBL.get("BLOCKING", {}).get(terr, false) or not s.is_empty():
 				text += "\n" + api.entry_reason(sel, hover.x, hover.y)
 			return text
@@ -7264,7 +7229,7 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 
 
 # the terrain legend (ui3d.js refreshLegend): the encounter, the zones and the terrain kinds on this board; blockers share
-# one row ("Asteroids, Station: Blocks movement and line of fire.")
+# one row ("Asteroids, Station: Blocks movement and line of fire.", the blockers' shared fx words from TERRAIN_INFO)
 func _legend() -> void:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var BL: Dictionary = TBL.get("BLOCKING", {})
@@ -7282,6 +7247,7 @@ func _legend() -> void:
 		rows.append(["Relay (gold hex)", RELAY_COL, RELAY_RULE])   # Council item 23 (issue 1403)
 	var blockers: Array = []
 	var block_col := ""
+	var block_fx := ""
 	for k in TI.keys():
 		if not present.has(k):
 			continue
@@ -7290,11 +7256,12 @@ func _legend() -> void:
 			blockers.append(str(info.get("n", k)))
 			if block_col == "":
 				block_col = str(info.get("col", "#bda088"))
+				block_fx = str(info.get("fx", ""))   # issue 2464 (RC10): the blockers' shared words come from the table
 			continue
 		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
 		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
 	if not blockers.is_empty():
-		rows.insert(rows.size(), [", ".join(blockers), block_col, "Blocks movement and line of fire."])
+		rows.insert(rows.size(), [", ".join(blockers), block_col, block_fx])
 	var o = V.get("obj")
 	var E = TBL.get("ENCOUNTERS", {}).get(str(o.get("type")) if o is Dictionary else "rout", null)
 	var title := str(E.get("n", "")) if E is Dictionary else ""

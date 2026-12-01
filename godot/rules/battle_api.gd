@@ -11,6 +11,7 @@ extends RefCounted
 const JSM = preload("res://rules/jsm.gd")
 const RulesScript = preload("res://rules/rules.gd")
 const Snap = preload("res://rules/battle_snapshot.gd")
+const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): the one terrain words lookup
 
 var R                       # the rules (rules.gd); read-only for the game side, use view()
 var phase := "none"         # "deployment" | "player" | "enemy" | "over" | "none" | "halted" (hard stop, see below)
@@ -1273,12 +1274,19 @@ func _blocker_kind(q: int, r: int) -> String:
 			if int(cell[0]) == q and int(cell[1]) == r: return str(hole.get("kind", "asteroid"))
 	return "obstacle"
 
+# issue 2464 (RC10): a blocker's word comes from the one terrain words lookup (rules/terrain_words.gd), so the tooltip,
+# the terrain key, the firing tooltip and this line name the same thing; the dead star keeps its run name
+func _blocker_word(kind: String) -> String:
+	if kind == "deadstar":
+		return R.dead_star_name(R.RUN, true)
+	return TERRAIN_WORDS.noun(R.TB, kind, 1)
+
 func entry_reason(id: String, q: int, r: int) -> String:
 	_enter()
 	var why := ""
 	var u = unit(id)
 	if (R.SOLID != null and R.SOLID.has(R.hkey(q, r))) or R.blocks(R.terr(q, r)):
-		why = "Blocked by the %s on this hex." % [{"rock": "asteroid", "hulk": "wreck", "deadstar": R.dead_star_name(R.RUN, true)}.get(_blocker_kind(q, r), _blocker_kind(q, r))]   # Council 29 (issue 1401): no hex numbers on the board
+		why = "Blocked by the %s on this hex." % [_blocker_word(_blocker_kind(q, r))]   # Council 29 (issue 1401): no hex numbers on the board
 	elif not R.onBoard(q, r):
 		why = "Outside the playable area."
 	elif u != null:

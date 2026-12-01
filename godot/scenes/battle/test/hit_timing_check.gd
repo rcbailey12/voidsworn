@@ -37,7 +37,7 @@ class Probe extends "res://scenes/battle/battle.gd":
 		# the marker as the hit arrives (the last hit lets it go inside the call)
 		var sv = views.get(t_id)
 		var row := {"k": k, "now": float(gfx.now), "ring": sv != null and sv.ring.visible,
-			"col": (sv.ring.material_override as StandardMaterial3D).albedo_color if sv != null else Color.BLACK,
+			"col": sv.ring_color() if sv != null else Color.BLACK,
 			"aim": {"a": aim.get("a", ""), "t": aim.get("t", "")}, "lock0": bool(disp.get(t_id, {}).get("regenLock", false))}
 		super._land_hit(t_id, h, k, land)
 		row["hp"] = float(disp[t_id]["hp"])
@@ -203,7 +203,7 @@ func _run() -> void:
 		"A: a hit still landing after the volley lets go keeps the target marked (landed %d, aim %s)" % [int(r["lands_at_end"]), str(r["aim_after"])])
 	_check((r["aim_final"] as Dictionary).is_empty(), "A: the target marker clears once the volley's last hit has landed")
 	var ring = b.views[t].ring
-	_check(not ring.visible or not (ring.material_override as StandardMaterial3D).albedo_color.is_equal_approx(Battle.AIM_RING),
+	_check(not ring.visible or not b.views[t].ring_color().is_equal_approx(Battle.AIM_RING),
 		"A: the danger ring clears once the volley's last hit has landed")
 
 	# B: three hits, the second empties the shield

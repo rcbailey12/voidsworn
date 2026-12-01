@@ -117,6 +117,22 @@ func _check_words(b: TestBattle, ship: Dictionary, foe: Dictionary) -> bool:
 		and b.api.entry_reason(ship.id, 3, 6) == "Blocked by the asteroid on this hex."
 	b.api.R.B["terrain"] = terrain
 	if not blocked: printerr("FAIL: Council 29: blockers are named and counted without hex numbers")
+	# issue 2464 (Codex sol round 3): one rock hex and one real asteroid hole on the same line count together
+	var solid = b.api.R.SOLID
+	var map: Dictionary = b.api.R.B.get("map", {})
+	var holes = map.get("holes", null)
+	b.api.R.B["terrain"] = {"3,6": "rock"}
+	b.api.R.SOLID = {b.api.R.hkey(4, 6): true}
+	map["holes"] = [{"cells": [[4, 6]], "kind": "asteroid"}]
+	b.api.R.B["map"] = map
+	var mixed_text := b._blocker_text(b.VU[foe.id])
+	var mixed: bool = mixed_text == "Blocked by 2 marked asteroids." and b.api.entry_reason(ship.id, 4, 6) == "Blocked by the asteroid on this hex."
+	b.api.R.B["terrain"] = terrain
+	b.api.R.SOLID = solid
+	if holes == null: map.erase("holes")
+	else: map["holes"] = holes
+	if not mixed: printerr("FAIL: issue 2464: a rock hex and an asteroid hole read as 2 marked asteroids (got %s)" % mixed_text)
+	blocked = blocked and mixed
 	b.V = b.api.view()
 	b._index_view()
 	return clear_reason and blocked
