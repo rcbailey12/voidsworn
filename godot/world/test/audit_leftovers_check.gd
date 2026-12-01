@@ -51,7 +51,12 @@ func _wreck_kit() -> void:
 	_check(original.size() == LIVING.WRECK_NAMES.size(), "the complete kit still loads every piece")
 	for directory in [first, later]:
 		var meshes := LIVING._load_wreck_kit(directory)
-		_check(meshes.size() == 1 and meshes[0] is BoxMesh, "a kit gap selects the whole solid fallback")
+		# Astra on PR 2462 (R492): a gap stands in authored pieces, never a code-drawn box; the later gap keeps its intact
+		# first piece in every slot, the empty kit the rock library's scans
+		var boxes := meshes.filter(func(m): return m is PrimitiveMesh)
+		var kept_first: bool = directory != later or meshes.all(func(m): return m == meshes[0])
+		_check(meshes.size() == LIVING.WRECK_NAMES.size() and boxes.is_empty() and kept_first,
+			"a kit gap stands in authored pieces in every slot, no code-drawn box (%s)" % directory.get_file())
 		if meshes.is_empty(): continue
 		LIVING._wreck_mesh_cache = meshes
 		var blocker := BLOCKERS.new()

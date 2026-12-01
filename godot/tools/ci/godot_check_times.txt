@@ -31,6 +31,7 @@ balance_sim_run_test 31
 battle_cut_load_check 15
 battle_feedback_1481_check 20
 battle_log_cap_test 1
+battle_overlay_walk_2463_check 60
 battle_post_fx_check 4
 battle_reads_1446_check 19
 battle_recovery_2171_test 4
@@ -183,8 +184,10 @@ nemesis_clash_test 3
 nemesis_hail_check 10
 nemesis_teach_test 1
 nose_first_check 6
+nothing_left_2463_test 51
 onboarding_test 5
 opening_exit_1826_check 23
+overlay_walk_2463_test 25
 parked_thrusters_check 2
 pixel_scale_check 1
 plan_commit_check 53
@@ -193,8 +196,8 @@ player_path_map_ready_check 2
 playtest_batch1_check 4
 playtest_batch3_check 3
 playtest_combined_check 255
-playtest_switch_test 2
 playtest_switch_test 1
+playtest_switch_test 2
 portraits_check 6
 post_win_modal_count_test 5
 prefetch_wait_check 18
@@ -296,3 +299,4 @@ wreck_contact_check 27
 wreck_hex_check 35
 wreck_ledger_1402_test 5
 yard_repair_partial_2029_test 1
+plan_ghost_2464_check 3

@@ -644,6 +644,23 @@ hull (Ryan, Nov 19: cohesive via shared kits), judges its detail in its own clos
 the whole ship at cameras 170 and 26. The two-pass scale split (a kit-scale pass plus a close-up pass, issue 2418) is used
 only for hero ships and close-up work, not every ship.
 
+**Battle-camera contrast comes before per-detail rollout (R509, Ryan, Dec 1 2026).** Before the per-detail agents run on
+more factions, each faction gets one contrast pilot: a repaint of one installed hull whose large light and dark masses,
+bow focal accent and faction colour read at camera 170 at true pixel size, shown in the real game (look bench, full
+graphics, camera 170 and 26) beside today's paint. Ryan picks per faction; then the per-detail agents work inside that
+picked value layout. Close-ups count as much as camera 170: Ryan zooms in to look at ships, so every pilot is judged at
+both, and per-detail work stays in the plan for the close view. The Sunward per-detail pilot already in review (PR 2446)
+still lands. Why: Neon's Dec 1 audit
+(contrib/neon/reviews/audit_looks_sound_1201.md, part 1) showed the V2 paint pilots read almost the same as V1 at camera
+170 and the per-detail kit is too small to see there; Ryan picked "Battle-camera contrast first" (decision card, Dec 1
+14:38 UTC), and added: "I specifically do zoom in to look at ships so it's not just battle camera I care about" (14:40 UTC).
+
+**One rebake per faction carries every exterior fix (R511, Ryan, Dec 1 2026).** Fixes that change installed ships (fit check
+fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
+one. Each faction is rebaked once, when its per-detail kit lands, with every pending fix for its ships folded in; a
+separate partial rebake (such as the 21-ship 2460 list) is not run. Why: Ryan: "I'd rather be comprehensive at once with the
+fixes so we don't lose anything or cause conflicts" (Dec 1 15:46 UTC).
+
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
 The seven recipe stages, each a double-click file that stops with FAILED and a non-zero exit when it should:

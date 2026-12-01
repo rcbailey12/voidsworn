@@ -49,7 +49,7 @@ func _run() -> void:
 		"storm bolts, baked (issue 1360)": LIVING.BOLT_FLIP_SHADER}
 	for name in shaders:
 		_check(str(shaders[name]).contains("const float LS_CORE_PX"), "%s does not carry the shared line code" % name)
-	_check(BOARD.FILL_SHADER.contains("ls_line("), "the move hex rim does not draw through ls_line")
+	_check(BOARD.FILL_SHADER.contains("ls_line2("), "the move hex rim does not draw through the shared line (ls_line2)")
 	_check(BOARD.RING_SHADER.contains("ls_core_w(") and BOARD.RING_SHADER.contains("ls_dim("), "the grid does not use the shared width and fade")
 	for code in [LIVING.BOLT_SHADER, LIVING.BOLT_FLIP_SHADER]:
 		_check(code.contains("LS_BOLT_CORE") and code.contains("LS_BOLT_SKIRT") and code.contains("LS_BOLT_CORONA"), "the storm bolts keep their own colours")

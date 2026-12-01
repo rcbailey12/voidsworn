@@ -19,11 +19,10 @@ const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const HS := 10.0
 var HW := HS * sqrt(3.0)
 # The one scale table's board-side sizes (issue 710, R247; docs/playbooks/scale.md). All in world units, HEX_S = 10.
-const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex (the O1_37 fallback only; T2 is fitted to its hexes)
-const STATION_PER_HEX := 4.0
-const STATION_BIG_LEN := A4P.LARGE_STATION_SIZE  # a cluster of 5 or more station hexes
-const STATION_BIG_HEXES := 5
-const HULK_SCALE := 11.0           # a board wreck: the A4 hull scaled to this length
+# issue 2471 (R490): the sizes live in render/hull_table.gd with the one size law; these names stay for the board's readers
+const STATION_BIG_LEN := HT.STATION_BIG_LEN     # a cluster of 5 or more station hexes
+const STATION_BIG_HEXES := HT.STATION_BIG_HEXES
+static var HULK_SCALE: float = HT.hulk_length()   # a board wreck: the A4 hull scaled to this length (about 11)
 const PLANET_R_DEFAULT := 3.0      # the map's planet radius in hexes when it names none
 const PLANET_EDGE_K := 1.5         # planetEdge: R * 1.5 * HEX_S + HEX_S / 2
 
@@ -107,7 +106,7 @@ void fragment() {
 		// Every board look: a narrow lit edge and barely tinted space, no scanning blue plate. Issue 1374: the edge is the
 		// shared line (render/line_style.gd), a core just inside the hex edge and its glow band inward
 		float e = (1.0 - d) * 8.53 - 0.12;
-		float rim = ls_line(e, max(fwidth(e), 0.0001), 1.0);
+		float rim = ls_line2(e, ls_px(e), max(fwidth(e), 0.0001), 1.0);   // width from the true gradient (2464)
 		a = mix(0.012, 0.032, hot) + rim * mix(0.24, 0.5, hot);
 		c = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
 	}
@@ -173,7 +172,7 @@ void vertex() {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
 		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
-		float w = ls_core_w(px);
+		float w = ls_core_w(px);   // issue 2464: the shared width carries the pixel ceiling up close
 		vec2 dir = normalize(VERTEX.xz);
 		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
 		thin = ls_dim(w);
@@ -448,6 +447,14 @@ func _terrain_files() -> Array:
 		for code in ["H8_23", "V15_37", "C14s_23", "D20_23"]:
 			if ships.has(code):
 				out.append(str(ships[code]["res"]))
+	# issue 2459 (Neon on PR 2462): the one derelict of each multi-hex hulk hole, the same code blocker_visuals draws
+	var m0 = VW.get("map", {})
+	if m0 is Dictionary and m0.get("holes", []) is Array:
+		for h in m0.get("holes", []):
+			if h is Dictionary and str(h.get("kind", "")) == "hulk" and (h.get("cells", []) as Array).size() > 1:
+				var code := BV.hole_hulk_code(h["cells"], hex_world, WI, _battle_factions())
+				if ships.has(code):
+					out.append(str(ships[code]["res"]))
 	var spots := A4P.station_spots({"terrain": T, "map": VW.get("map", {})})
 	if spots != Vector2i.ZERO:
 		# the same station files the battle prefetches: T2 for the big cluster, the outpost for small ones and holes (1791)
@@ -1032,6 +1039,14 @@ func _terrain(warm_station := false) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(WI.get("seed", 1)) if WI.get("seed") != null else 1
 	var T: Dictionary = VW.get("terrain", {})
+	# Astra on PR 2462: a blocked hole's own renderer (world/blocker_visuals.gd) owns its hexes, so a terrain hulk, rock or
+	# debris roll that lands inside a hole draws nothing here (two hulks drew in one hole on a colossus graveyard)
+	var in_hole := {}
+	var holes = VW.get("map", {}).get("holes", []) if VW.get("map") is Dictionary else []
+	for h in (holes if holes is Array else []):
+		if h is Dictionary:
+			for cell in h.get("cells", []):
+				in_hole[key(int(cell[0]), int(cell[1]))] = true
 	for k in T:
 		var typ: String = T[k]
 		var qr: PackedStringArray = k.split(",")
@@ -1040,16 +1055,18 @@ func _terrain(warm_station := false) -> void:
 		var c := hex_world(q, r)
 		if ZONE_TINT.has(typ):
 			base_fill[k] = ZONE_TINT[typ]
+		if in_hole.has(k):
+			continue
 		match typ:
 			"rock":
 				if not props_world:
 					_rocks(c, rng, 3 + rng.randi() % 3, 2.5, 6.5)
 			"hulk":
-				_rocks(c, rng, 2, 1.5, 3.0)
+				_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6): torn pieces, never asteroids, round a hulk
 				_hulk(c, rng)
 			"debris":
 				if not props_world:
-					_rocks(c, rng, 5, 0.5, 1.4)
+					_wreck_bits(c, rng, 5, 0.5, 1.4)
 			"station":
 				pass
 	_planet()
@@ -1058,7 +1075,7 @@ func _terrain(warm_station := false) -> void:
 	# one station structure per cluster of station hexes (the game builds one across the cluster)
 	var seen := {}
 	for k in T:
-		if T[k] != "station" or seen.has(k):
+		if T[k] != "station" or seen.has(k) or in_hole.has(k):
 			continue
 		var stack := [k]
 		var cl: Array = []
@@ -1069,7 +1086,7 @@ func _terrain(warm_station := false) -> void:
 			var qr: PackedStringArray = cur.split(",")
 			for d in [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]:
 				var nk := key(int(qr[0]) + d[0], int(qr[1]) + d[1])
-				if T.get(nk, "") == "station" and not seen.has(nk):
+				if T.get(nk, "") == "station" and not seen.has(nk) and not in_hole.has(nk):
 					seen[nk] = true
 					stack.append(nk)
 		var cen := Vector3.ZERO
@@ -1083,7 +1100,7 @@ func _terrain(warm_station := false) -> void:
 		var clearance := HS
 		for p in centres:
 			clearance = maxf(clearance, cen.distance_to(p) + HS)
-		var size := STATION_BIG_LEN if cl.size() >= STATION_BIG_HEXES else STATION_BASE_LEN + STATION_PER_HEX * cl.size()
+		var size := HT.station_length(cl.size())
 		var teaching: bool = cl.size() == 3 and VW.get("map", {}).get("stationR", 0) == 1
 		var rel: Array = []
 		for p in centres:
@@ -1151,6 +1168,21 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 	for i in n:
 		var mi := MeshInstance3D.new()
 		mi.mesh = rock_meshes[rng.randi() % rock_meshes.size()]
+		var s := rng.randf_range(s0, s1)
+		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
+		props.add_child(mi)
+
+
+# Issue 2459 (RC6): the loose pieces round a hulk hex and on a debris hex come from the one wreck piece source
+# (world_living.gd wreck_pieces), with the same random draws as _rocks so the board's other props do not shift.
+func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float) -> void:
+	var pieces: Array = BV.LIVING.wreck_pieces()
+	for i in n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = pieces[rng.randi() % pieces.size()]
+		mi.material_override = BV.wreck_material()
+		mi.set_meta("wreck_bit", true)
 		var s := rng.randf_range(s0, s1)
 		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
 		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
@@ -1322,7 +1354,8 @@ func _put_station(station: Node3D) -> void:
 # reads as the relay the fleets fight over. Picture only: the rules place nothing there and ships still end their moves on
 # the hex above it. It sits below the board plane (its top under the grid), so a ship holding the hex floats over it, and its
 # lens is turned toward the player's side of the board and tipped up, so the blue rings read from the battle camera.
-const BEACON_LEN := 12.0      # O3's length_world 7.5 times the board's ship scale (hull_table SHIP_K 1.6)
+const BEACON_SRC_LEN := HT.BEACON_SRC_LEN   # O3's length_world
+static var BEACON_LEN: float = HT.beacon_length()   # through the one size law (below its knee; issue 2471)
 const BEACON_TOP := -0.6      # the highest point of the beacon, just under the grid
 const BEACON_TILT := 35.0     # degrees the lens is tipped up from level
 # Ryan's 1536B look (Nov 22, "Lift it onto the hex"): under the grid, the beacon slid to the near edge of its hex from the
@@ -1532,7 +1565,7 @@ func add_wreck(id: String, q: int, r: int, hull := false, fac := "") -> void:
 	rng.seed = hash("wreck|%s|%s" % [id, k])
 	var c := hex_world(q, r)
 	if fresh:
-		_rocks(c, rng, 2, 1.5, 3.0)
+		_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6, Neon on PR 2462): a kill's hulk gets torn pieces, not asteroids
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
 		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)
