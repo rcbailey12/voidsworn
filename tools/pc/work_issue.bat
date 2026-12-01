@@ -469,7 +469,7 @@ exit /b 0
 > "%SETF%" echo # Workhorse runner settings (issue 722). The runner only reads this file after creating it.
 >> "%SETF%" echo # min_free_gb: the run refuses to start when the drive holding Downloads\voidsworn_test has less free space than this (issue 722).
 >> "%SETF%" echo min_free_gb=60
->> "%SETF%" echo janitor_free_gb=150
+>> "%SETF%" echo janitor_free_gb=400
 >> "%SETF%" echo # OpenAI monthly estimate budget in USD. November 2026 starts with 94 left.
 >> "%SETF%" echo openai_budget_usd=94
 exit /b 0

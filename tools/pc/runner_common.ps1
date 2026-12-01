@@ -2425,23 +2425,33 @@ try {
     # low disk also fails a chained child closed instead of burning a wait.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
     if ($test -and $env:PC_TEST_SETTINGS) { $setf = $env:PC_TEST_SETTINGS }
-    $floor = 60; $janitorFloor = 150
+    $floor = 60; $janitorFloor = 400   # R505 (Ryan, Dec 1 2026): clean toward about 400 GB free
     if (Test-Path -LiteralPath $setf) {
       foreach ($l in [IO.File]::ReadAllLines($setf)) {
         $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
         if ($m.Success) { $floor = [int]$m.Groups[1].Value }
         $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value }
+        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value; if ($janitorFloor -eq 150) { $janitorFloor = 400 } }   # R505: 150 was the old generated value
       }
     }
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
     $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
     if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
     if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
-      Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
-      try { & (Join-Path $PSScriptRoot 'janitor.ps1') --low-space }
-      catch { Log "janitor could not start: $($_.Exception.Message)" }
-      $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+      $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
+      if ($free -ge ($floor * 1GB)) {
+        # R505 (Codex sol, PR 2551): above the job floor the cleanup runs beside the job, never on its startup path.
+        Log "drive $root is below janitor_free_gb=$janitorFloor but above the $floor GB floor; starting cleanup in the background"
+        try {
+          $psExe = Join-Path $PSHOME 'powershell.exe'
+          Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $janitorScript), '--low-space') -WindowStyle Hidden | Out-Null
+        } catch { Log "janitor could not start: $($_.Exception.Message)" }
+      } else {
+        Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
+        try { & $janitorScript --low-space }
+        catch { Log "janitor could not start: $($_.Exception.Message)" }
+        $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+      }
     }
     $freeGB = [math]::Round($free / 1GB, 1)
     if ($mode -eq 'capture-space') {
