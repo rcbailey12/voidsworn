@@ -632,7 +632,8 @@ func _shield_torp_check() -> void:
 	fx.dstate["hit_log"] = []
 	var n0: int = fx.flash_area_log.size()
 	fx.volley("A", "torp", "T", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 8, "hull": 0, "section": "mid", "crit": false}]})
-	var drawn_lit := await _arc_lit(fx, 2.5, "torp")
+	var torp_arc := await _arc_lit(fx, 2.5, "torp")
+	var drawn_lit: float = torp_arc["lit"]
 	var row_px := 0.0
 	for e in fx.dstate["hit_log"]:
 		if e["what"] == "flash" and e["fam"] == "shield":
@@ -646,7 +647,8 @@ func _shield_torp_check() -> void:
 		# Codex on PR 2461: the drawn arc's lit tree (its quad on screen, times the bake's measured lit share) stays inside
 		# the booked disc, so nothing lit reaches past the booking
 		print("  shield torpedo arc: drawn lit %.0f px, booked %.0f px" % [drawn_lit, booked])
-		_check(drawn_lit > 0.0 and drawn_lit <= booked, "shield layer: the drawn arc's lit tree fits inside its booking")
+		var torp_res := _arc_booking(fx, n0, torp_arc)
+		_check(drawn_lit > 0.0 and drawn_lit <= booked and drawn_lit <= torp_res, "shield layer: the drawn arc's lit tree fits inside its booking")
 	if LAYERS.on("shield"):
 		# issue 2436 (Astra on PR 2472, Codex on PR 2461): the same torpedo, a heavy shield hit (30 shield, the shared HEAVY
 		# tier) at the same camera, books and draws a bigger arc than the solid one above
@@ -661,15 +663,13 @@ func _shield_torp_check() -> void:
 		_check(heavy > booked * 1.05, "shield layer: a heavy hit from the same torpedo books a bigger arc than a solid one")
 		# Codex on PR 2461: a shell arc (a battery round) also draws inside its own booking
 		await _advance(fx, 1.5)
-		var h2: int = (fx.dstate["hit_log"] as Array).size()
+		var n2: int = fx.flash_area_log.size()
 		fx.volley("A", "battery", "T", {"weapon_id": "battery", "shots": [true], "hits": [{"shield": 6, "hull": 0, "section": "mid", "crit": false}]})
-		var shell_lit := await _arc_lit(fx, 1.5, "shell")
-		var shell_row := 0.0
-		for e in (fx.dstate["hit_log"] as Array).slice(h2):
-			if e["what"] == "flash" and e["fam"] == "shield":
-				shell_row = float(e["px"])
-		print("  shield shell arc: drawn lit %.0f px, row %.0f px" % [shell_lit, shell_row])
-		_check(shell_lit > 0.0 and shell_row > 0.0 and shell_lit <= floorf(shell_row), "shield layer: the drawn shell arc's lit tree fits inside its booked row")
+		var shell_arc := await _arc_lit(fx, 1.5, "shell")
+		var shell_res := _arc_booking(fx, n2, shell_arc)
+		print("  shield shell arc: drawn lit %.0f px, its booking %.0f px" % [float(shell_arc["lit"]), shell_res])
+		_check(float(shell_arc["lit"]) > 0.0 and shell_res > 0.0 and float(shell_arc["lit"]) <= shell_res,
+			"shield layer: the shell arc's own flash booking covers its drawn lit tree")
 	fx.release()
 	world.queue_free()
 	await process_frame
@@ -678,10 +678,11 @@ func _shield_torp_check() -> void:
 # issue 2436: step the effect clock and return the widest lit width (pixels at the flash counter's camera) any shield arc
 # picture of this piece (torp, shell or gauss) draws: its quad (the larger of its world size and its pixel floor, grown
 # 1.45 by the weapon shader) times the bake's measured lit share (shield.gd "lit")
-func _arc_lit(fx, seconds: float, piece: String) -> float:
+func _arc_lit(fx, seconds: float, piece: String) -> Dictionary:
 	var SHIELD = load("res://fx/layers/shield.gd")
 	var spec: Dictionary = {"torp": SHIELD.TORP, "shell": SHIELD.SHELL, "gauss": SHIELD.GAUSS}[piece]
 	var widest := 0.0
+	var at := {"lit": 0.0, "born": -1.0, "x": 0.0, "y": 0.0}
 	var end: float = fx.now + seconds
 	while fx.now < end:
 		fx.step(1.0 / 60.0)
@@ -695,9 +696,20 @@ func _arc_lit(fx, seconds: float, piece: String) -> float:
 				continue
 			var quad: PackedFloat64Array = fx._flash_disc(mi.global_position, float(m.get_shader_parameter("extent")) / float(fx.unit),
 				float(m.get_shader_parameter("min_pixels")))
-			if quad.size() == 3:
-				widest = maxf(widest, quad[2] * SHIELD.QUAD_GROW * float(spec["lit"]))
-	return widest
+			if quad.size() == 3 and quad[2] * SHIELD.QUAD_GROW * float(spec["lit"]) > widest:
+				widest = quad[2] * SHIELD.QUAD_GROW * float(spec["lit"])
+				at = {"lit": widest, "born": born, "x": quad[0], "y": quad[1]}
+	return at
+
+
+# Artoo on PR 2461: the flash counter's own reservation for that arc picture (same start, same screen centre), so a
+# missing or smaller booking fails; 0 when the counter holds none
+func _arc_booking(fx, from: int, arc: Dictionary) -> float:
+	var d := 0.0
+	for r in fx.flash_area_log.slice(from):
+		if absf(float(r[0]) - float(arc["born"])) < 0.002 and Vector2(float(r[1]) - float(arc["x"]), float(r[2]) - float(arc["y"])).length() < 2.0:
+			d = maxf(d, float(r[3]))
+	return d
 
 
 # issue 2436 run 2: the impact layer throws its baked chunk spray only when it does not keep today's hull fragments
