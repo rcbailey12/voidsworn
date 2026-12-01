@@ -180,7 +180,9 @@ def build(K):
             blk = []
             for t in [c - h * fr + 2 * h * fr * i / 6 for i in range(7)]:
                 blk.append([rp(x_front(r0) - 0.01, r0, t), rp(x_front(r1) - 0.01, r1, t), rp(x_front(r1) + hgt, r1 - 0.02, t), rp(x_front(r0) + hgt, r0 + 0.02, t)])
-            K.loft_rings(nm + '_layer%d' % j, blk, mat)
+            lay = K.loft_rings(nm + '_layer%d' % j, blk, mat)
+            if j == 2:
+                K.tie(lay, nm + '_layer1')   # the outer block's step, laid on it (the fit check's CROSS test)
         band = []
         for t in [c - h * 0.6 + 2 * h * 0.6 * i / 8 for i in range(9)]:
             band.append([rp(XR - 0.2, R_OUT - 0.01, t), rp(XR - 0.18, R_OUT + 0.05, t), rp(XR + 0.18, R_OUT + 0.05, t), rp(XR + 0.2, R_OUT - 0.01, t)])
