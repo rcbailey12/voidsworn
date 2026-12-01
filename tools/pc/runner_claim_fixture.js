@@ -41,6 +41,10 @@ if ($endpoint -eq 'user' -and $method -eq 'GET') {
     }
   }
   Write-Output ('[[],' + (ConvertTo-Json -InputObject @($items) -Depth 12 -Compress) + ']')
+} elseif ($endpoint -match '/pulls/([0-9]+)$' -and $method -eq 'GET') {
+  $pr = @($db.pulls | Where-Object { $_.number -eq $Matches[1] })[0]
+  if (-not $pr) { throw 'Unknown pull request' }
+  $pr | ConvertTo-Json -Depth 12 -Compress
 } elseif ($endpoint -eq 'repos/rcbailey12/voidsworn/pulls' -and $method -eq 'POST') {
   if ($payload.draft -ne $true -or $payload.head -notmatch '^codex/issue-[0-9]+-partial$') { throw 'Expected a draft on a checkpoint ref' }
   $tip = Checkpoint-Tip $payload.head
@@ -63,12 +67,15 @@ if ($endpoint -eq 'user' -and $method -eq 'GET') {
   $db.label = $true; Write-Output '{}'
 } elseif ($endpoint -match '/labels/running$' -and $method -eq 'DELETE') {
   $db.running = $false; Write-Output '{}'
-} elseif ($endpoint -match '/comments\\?') {
+} elseif ($endpoint -match '/issues/([0-9]+)/comments\\?') {
   if (-not ($words -contains '--paginate') -or -not ($words -contains '--slurp')) { throw 'Must find status beyond the first page' }
-  Write-Output ('[[{"id":1,"body":"unrelated"}],' + (ConvertTo-Json -InputObject @($db.comments) -Depth 12 -Compress) + ']')
-} elseif ($endpoint -match '/comments$' -and $method -eq 'POST') {
+  $issue = $Matches[1]
+  $comments = @($db.comments | Where-Object { $_.issue -eq $issue -or (-not $_.issue -and $issue -eq $db.issue.number) })
+  Write-Output ('[[{"id":1,"body":"unrelated"}],' + (ConvertTo-Json -InputObject $comments -Depth 12 -Compress) + ']')
+} elseif ($endpoint -match '/issues/([0-9]+)/comments$' -and $method -eq 'POST') {
   $id = 77 + @($db.comments).Count
-  $comment = @{ id = $id; user = @{ login = $db.login }; body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
+  $comment = @{ id = $id; issue = $Matches[1]; user = @{ login = $db.login }; created_at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
   $db.comments = @($db.comments) + @($comment)
   $comment | ConvertTo-Json -Compress
 } elseif ($endpoint -match '/issues/comments/([0-9]+)$') {

@@ -301,7 +301,6 @@ if defined PARTIAL (
 )
 %PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :brieffail
-call :scratch_handoff -RemoveScratch
 %COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "%R%" review-only
 if errorlevel 1 (popd & exit /b 14)
 popd
@@ -313,6 +312,7 @@ popd
 exit /b 6
 :probefail
 if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
+if exist "%R%\CODEX_TASK.md" move /y "%R%\CODEX_TASK.md" "%O%\CODEX_TASK.md" >> "%O%\result.txt" 2>&1
 %COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 14

@@ -531,6 +531,17 @@ if ($mode -eq 'prep') {
   & (Join-Path $PSScriptRoot 'runner_common.ps1') base $repo $out $bodyFile
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = Read-Txt (Join-Path $out 'resume.txt')
+  $evidence = if ($i.review) { $i.review.rules } else { @"
+- Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
+- Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
+  runner can copy them into docs/shots/issue-$n-$arm and rewrite the links before publishing.
+- Link pictures already in the checkout by repo-relative path, and keep every picture link relative.
+"@ }
+  $report = if ($i.review) { '- Finish with a short report naming the PR comment and the checks you ran.' } else { @"
+- Finish with a short report: what you changed (files), each check you ran and its result (paste the PASS or FAIL lines),
+  anything you skipped and why. Your report goes at the top of the pull request description; the runner runs the standing
+  checks and parity itself after you stop and adds their real rows under it, so write it for a reviewer.
+"@ }
   $task = @"
 # Workhorse job: issue #$n, "$($i.title)"
 
@@ -549,13 +560,8 @@ Rules:
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
   gpu_go.txt must say GPU cleared. Codex lanes C to J are code only. Never launch GPU executables directly.
-- Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
-- Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
-  runner can copy them into docs/shots/issue-$n-$arm and rewrite the links before publishing.
-- Link pictures already in the checkout by repo-relative path, and keep every picture link relative.
-- Finish with a short report: what you changed (files), each check you ran and its result (paste the PASS or FAIL lines),
-  anything you skipped and why. Your report goes at the top of the pull request description; the runner runs the standing
-  checks and parity itself after you stop and adds their real rows under it, so write it for a reviewer.
+$evidence
+$report
 
 Before you finish, check how your change reaches the rest of the game (the reviewer checks all five, so do it first):
 - Callers: search the whole repo for every function, constant and save field you changed or added, and check or fix each use.
@@ -579,12 +585,12 @@ How to run things on this PC (Windows 10; your shell is Git Bash):
 
 $($i.body)
 "@
-  [IO.File]::WriteAllText((Join-Path $repo 'WORK_TASK.md'), $task, $utf8)
   [IO.File]::WriteAllText((Join-Path $out 'title.txt'), [string]$i.title, $utf8)
   # The issue's "Deliver to" line: the guard step warns about changed files outside it (issue 377).
   $dl = ''
   if ([string]$i.body -match '(?im)^\s*Deliver to:\s*(.+?)\s*$') { $dl = $Matches[1] }
   [IO.File]::WriteAllText((Join-Path $out 'deliver_to.txt'), $dl, $utf8)
+  [IO.File]::WriteAllText((Join-Path $repo 'WORK_TASK.md'), $task, $utf8)
   Write-Host "issue #$n prepared for the $arm arm"
 }
 elseif ($mode -eq 'balance') {
@@ -782,10 +788,7 @@ elseif ($mode -eq 'review-no-change') {
     $repo = $args[1]; $out = $args[2]
     $snapshot = Read-Txt (Join-Path $out 'validated_issue.json')
     if (-not $snapshot) { throw 'missing validated issue' }
-    $body = ($snapshot | ConvertFrom-Json).body
-    if ($body -notmatch '(?im)^[ \t]*Deliver to:[ \t]*([^\r\n]+)') { exit 7 }
-    $delivery = $Matches[1]
-    if ($delivery -notmatch '(?i)\bcomment\b' -or $delivery -notmatch '(?i)\b(?:PR|pull request)\b|/pulls?/\d+') { exit 7 }
+    if (-not ($snapshot | ConvertFrom-Json).review) { exit 7 }
     $tip = Read-Txt (Join-Path $out 'pre_agent_head.txt')
     if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'missing pre-agent HEAD' }
     # Compare the staged tree to agent start, not to checkout start (which predates the runner's own merges).

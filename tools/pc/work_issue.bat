@@ -323,7 +323,7 @@ if errorlevel 1 goto :probefail
 rem Only capture jobs copy the ship files: the launcher sets WORK_SHIPS=1 (Board, Nov 10).
 if defined WORK_SHIPS call "%T%get_ship_files.bat" "%VT%\build\godot" "%R%" "%R%\WORK_TASK.md" >> "%O%\ship_files.txt" 2>&1
 %PS% mark-pre-agent "%R%" "%O%" >> "%O%\result.txt" 2>&1
-if errorlevel 1 goto :guardfail
+if errorlevel 1 goto :probefail
 if /i "%MODE%"=="dryrun" (echo dry> "%O%\balance_before.txt") else (%PS% balance %ARM% "%O%\balance_before.txt" > nul)
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_start.txt"
 echo agent running %time% >> "%O%\result.txt"
@@ -531,7 +531,7 @@ echo could not read the issue from GitHub >> "%O%\result.txt"
 set "RC=6"
 goto :finish
 :probefail
-if exist "%R%\WORK_TASK.md" move /y "%R%\WORK_TASK.md" "%O%\WORK_TASK.md" > nul
+if exist "%R%\WORK_TASK.md" move /y "%R%\WORK_TASK.md" "%O%\WORK_TASK.md" >> "%O%\result.txt" 2>&1
 set "RC=14"
 goto :finish
 :setupfail

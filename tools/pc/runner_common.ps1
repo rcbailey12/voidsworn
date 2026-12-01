@@ -5,7 +5,7 @@
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
-# finish <out> <exit> <partial> <push mode> <checks ok> [repo].
+# finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
@@ -32,6 +32,7 @@ function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
     'checked_push' { return 'non-partial push confirmed and runner checks passed' }
+    'review_delivered' { return 'PR comment confirmed on GitHub; no runner checks or push' }
     'unverified' {
       if ($reason -eq 'non-partial push confirmed but local checks did not pass') { return 'non-partial push confirmed but local checks did not pass' }
       return 'dry/test push or checks did not pass; chain stays stopped'
@@ -39,6 +40,7 @@ function Public-RunnerText($status, $reason, $code, $folder) {
     'no_changes' { return 'no changes pushed' }
     'failed' {
       if ($reason -eq $mergeFailure) { return $mergeFailure }
+      if ($reason -eq 'PR comment delivery not verified') { return $reason }
       if ($code -match '\A-?[0-9]{1,10}\z') { return "runner exit $code; see the local run folder" }
       return 'runner failed; see the local run folder'
     }
@@ -140,13 +142,14 @@ function Log($line) {
   try { Add-Content -LiteralPath (Join-Path $script:out 'result.txt') -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
   Write-Host $line
 }
-function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '') {
+function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '', $reviewComment = '') {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
   $s.status = $status; $s.reason = $reason
   $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
   $s.commit = Read (Join-Path $script:out 'run_commit.txt')
   $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
+  if ($reviewComment) { $s | Add-Member -NotePropertyName review_comment -NotePropertyValue $reviewComment -Force }
   if ($failure) { $s | Add-Member -NotePropertyName failure_detail -NotePropertyValue $failure -Force }
   if ($checkpoint) {
     $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue $checkpoint -Force
@@ -1674,6 +1677,7 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
     }
     else { $branch += '-partial' }
   }
+  if ($s.status -eq 'review_delivered') { $checkpoint = "`n- Review: $($s.review_comment)" }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
   $failure = ''
@@ -1720,6 +1724,45 @@ function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Gh-Pages($endpoint) {
   $pages = Require-Gh 'GET' $endpoint $null $true
   foreach ($page in $pages) { foreach ($item in $page) { $item } }
+}
+function Review-Delivery($body, $run) {
+  $line = [regex]::Match($body, '(?im)^[ \t]*Deliver to:[ \t]*([^\r\n]+)').Groups[1].Value
+  if ($line -notmatch '\bcomment\b' -or $line -notmatch '\b(?:PR|pull request)\b|/pulls?/\d+') { return }
+  $prs = @([regex]::Matches($line, '(?i)(?:\b(?:PR|pull request)\s*#?\s*|https://github\.com/rcbailey12/voidsworn/pulls?/)([1-9][0-9]*)\b') |
+    ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+  $pr = if ($prs.Count -eq 1) { $prs[0] }
+  $marker = "<!-- voidsworn-review-run: $run -->"
+  $post = if ($pr) { "- Use the runner's gh login and REST API to post one new top-level review comment on PR #$pr. Keep the requested verdict and add this exact line at the end: $marker" }
+    else { '- The runner cannot verify a review without one target PR number or URL in the Deliver to line.' }
+  @{
+    pr = $pr
+    rules = @"
+- For this PR-comment review, put screenshots, logs and temporary scripts in the per-run TEMP folder, never in the checkout. Point any capture output there explicitly.
+- Do not create a review file or ask the runner to copy review pictures into the checkout. Do not link local scratch files in the PR comment.
+$post
+"@
+  }
+}
+function Confirm-ReviewComment($s) {
+  $snapshot = (Read (Join-Path $out 'validated_issue.json')) | ConvertFrom-Json
+  $pr = $snapshot.review.pr
+  if ($snapshot.run -cne $s.run -or $s.run -cnotmatch '\A[0-9a-f]{32}\z' -or
+      $pr -notmatch '\A[1-9][0-9]*\z' -or -not $s.github.claimed -or -not $s.github.author) {
+    throw 'no claimed review run with a single validated target PR'
+  }
+  $target = Require-Gh 'GET' "pulls/$pr"
+  if ($target.number -ne $pr) { throw 'target pull request not confirmed' }
+  $marker = "<!-- voidsworn-review-run: $($s.run) -->"
+  # GitHub creation times have second precision. An edit of a comment from an earlier run does not count.
+  $since = ([DateTimeOffset]$s.github.started).ToUnixTimeSeconds()
+  $matchesForRun = @(Gh-Pages "issues/$pr/comments?per_page=100" | Where-Object {
+    $_.id -match '\A[1-9][0-9]*\z' -and $_.id -ne $s.github.comment -and
+      $_.user.login -ieq $s.github.author -and $_.created_at -and
+      ([DateTimeOffset]$_.created_at).ToUnixTimeSeconds() -ge $since -and
+      ($_.body -csplit '\r?\n') -ccontains $marker
+  })
+  if ($matchesForRun.Count -ne 1) { throw 'expected one new PR comment by this run' }
+  "https://github.com/rcbailey12/voidsworn/pull/$pr#issuecomment-$($matchesForRun[0].id)"
 }
 function Usage-Draft($branch, $commit = '') {
   if ($branch -cnotmatch '\Acodex/issue-([1-9][0-9]*)-partial\z') { throw 'invalid Codex checkpoint branch' }
@@ -1996,7 +2039,7 @@ function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switc
     $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
     if (-not (Test-ClaimComment $comment $receipt $g.author)) { Log 'GitHub finish skipped: status comment belongs to another author or run'; return }
     $label = 'failed'
-    if ($s.status -eq 'checked_push') { $label = 'finished' }
+    if ($s.status -in @('checked_push','review_delivered')) { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
     if ($s.status -eq 'partial') { $label = 'partial' }
     if ($g.comment -and -not $KeepComment) { $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = (Status-Body $s $label $code $diagnostic) } }
@@ -2500,7 +2543,10 @@ try {
       $body = Validate-Job $i $issue $args[3] $pulls $branches $launchBranch
       if ($null -eq $comments) { $comments = @(Gh-Pages "issues/$issue/comments?per_page=100") }
       # Snapshot exactly what was validated. Prep must never re-fetch a possibly changed or older brief.
-      Put (Join-Path $out 'validated_issue.json') (@{ number = $issue; title = $i.title; body = $body; run = $s.run } | ConvertTo-Json)
+      $snapshot = @{ number = $issue; title = $i.title; body = $body; run = $s.run }
+      $review = Review-Delivery $body $s.run
+      if ($review) { $snapshot.review = $review }
+      Put (Join-Path $out 'validated_issue.json') ($snapshot | ConvertTo-Json)
       $s | Add-Member -NotePropertyName instruction_run -NotePropertyValue $s.run -Force
       Save-State $s
       # Dry runs validate read-only. Only fixture tests may write to their fake GitHub.
@@ -3040,6 +3086,7 @@ try {
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
+    $reviewComment = ''; $reviewExit = 0
     $checkpoint = ''; $draftPr = $null
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
     if ($old.status -eq 'failed' -and $reason -eq $mergeFailure) {
@@ -3047,7 +3094,14 @@ try {
       Put (Join-Path $out 'partial.txt') ''
     }
     elseif ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only') {
-      $status = 'no_changes'; $reason = 'PR-comment review: no runner checks or push'
+      try {
+        $reviewComment = Confirm-ReviewComment $old
+        $status = 'review_delivered'; $reason = Public-RunnerText $status
+        Log "review confirmed: $reviewComment"
+      } catch {
+        $reason = 'PR comment delivery not verified'; $code = '15'; $reviewExit = 14
+        Log "${reason}: $($_.Exception.Message)"
+      }
     }
     elseif ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
@@ -3076,7 +3130,7 @@ try {
     Log "runner status: $status ($reason)"
     $alreadyReported = $old.status -eq 'failed' -and $old.failure_detail
     $failure = if (-not $alreadyReported -and $status -in @('failed','partial','unverified')) { Finished-RunFailure $status $partial $code $old.branch }
-    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail })
+    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail }) $reviewComment
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     # Preflight can record and announce a failure before the batch reaches finish. Do not replace that comment
@@ -3086,7 +3140,7 @@ try {
       try {
         if (Cleanup-Paused) { Log 'run cleanup skipped during the PC pause' }
         else {
-          Complete-RunScratch $old.scratch ($status -notin @('checked_push','no_changes'))
+          Complete-RunScratch $old.scratch ($status -notin @('checked_push','no_changes','review_delivered'))
           if ($args[6]) {
             $repo = [IO.Path]::GetFullPath($args[6])
             $board = Split-Path -Parent $repo
@@ -3099,7 +3153,7 @@ try {
         }
       } catch { Log "run cleanup stopped: $($_.Exception.Message)" }
     }
-    exit 0
+    exit $reviewExit
   }
   else { throw "unknown runner step $mode" }
 } catch {
