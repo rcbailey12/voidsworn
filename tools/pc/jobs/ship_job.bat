@@ -199,6 +199,16 @@ if defined FAILED goto collect
 git -C "%C%" checkout -q --no-overwrite-ignore -B shipjob FETCH_HEAD >> "%RES%" 2>&1
 if errorlevel 1 set "FAILED=checkout %BRANCH%"
 if defined FAILED goto collect
+rem (2460, Artoo and Codex sol on PR 2527) optional PIN: the exact commit the job must build. Checked right after the
+rem checkout, before any PAINT_BASE merge, the import or any stage, so a branch that moved builds nothing. A PIN names
+rem one exact commit, so it cannot be combined with a PAINT_BASE merge (a merge could land on the pin from another commit).
+if defined PIN if defined PAINT_BASE set "FAILED=pin: PIN %PIN% cannot be combined with PAINT_BASE %PAINT_BASE%; nothing was built"
+if defined FAILED goto collect
+set "PIN_HEAD="
+if defined PIN for /f %%H in ('git -C "%C%" rev-parse HEAD') do set "PIN_HEAD=%%H"
+if defined PIN if /i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: %BRANCH% checked out %PIN_HEAD%, not the pinned %PIN%; nothing was built"
+if defined FAILED goto collect
+if defined PIN echo pin %PIN% matches the checkout >> "%RES%"
 if not defined PAINT_BASE goto based
 git -C "%C%" -c "user.name=%JOB_DIR%" -c "user.email=%JOB_DIR%@localhost" merge -q --no-edit --no-overwrite-ignore refs/ship-job/paint-base >> "%RES%" 2>&1
 if errorlevel 1 set "FAILED=merge PAINT_BASE %PAINT_BASE%"
@@ -207,13 +217,6 @@ if defined FAILED goto collect
 echo merged %PAINT_BASE%: the pictures of this run are a PREVIEW of that paint stack >> "%RES%"
 :based
 git -C "%C%" log -1 --format=commit=%%H >> "%RES%" 2>&1
-rem (2460, Artoo on PR 2527) optional PIN: the exact commit the job must build. Checked here, after the checkout and
-rem before the import or any stage, so a branch that moved builds nothing.
-set "PIN_HEAD="
-if defined PIN for /f %%H in ('git -C "%C%" rev-parse HEAD') do set "PIN_HEAD=%%H"
-if defined PIN if /i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: %BRANCH% checked out %PIN_HEAD%, not the pinned %PIN%; nothing was built"
-if defined FAILED goto collect
-if defined PIN echo pin %PIN% matches the checkout >> "%RES%"
 rem (1194, Artoo on PR 1254) The recipe stages of a pinned commit run the clone's own tools\pc\tmo.bat. Copy the
 rem tools_live tmo.bat over it, so every nested Blender and Godot step hands off to the canonical watchdog too. The next
 rem run restores the file from the clone's commit before its checkout (above), only if its hash still matches the record.
