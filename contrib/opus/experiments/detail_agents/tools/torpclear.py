@@ -57,7 +57,7 @@ rnd = TS.Round(*TS.load_round('voidsworn'))
 sw = TS.Sweep(rnd, pieces, [(p, a) for p, a, _ in exits], model['cls'], model['model_length'], G)
 
 print('TORPCLEAR %s: model length %.3f drawn %.2f (S %.4f world per model unit), ka %.3f, ROUND_SIZE %.2f, push %.2f round lengths'
-      % (CODE, model['model_length'], TS.class_length(model['cls']) * G['SHIP_K'], sw.S, sw.ka, G['ROUND'], G['PUSH']))
+      % (CODE, model['model_length'], TS.drawn_length(model['cls']), sw.S, sw.ka, G['ROUND'], G['PUSH']))
 print('  torpedo glb: envelope radius %.4f (fin tips), tail %.4f behind its origin' % (rnd.R, rnd.tail))
 for (mz, ax, rh) in exits:
     print('  launch point (%.3f, %.3f, %.3f), bore radius %.4f' % (mz.x, mz.y, mz.z, rh))

@@ -5,7 +5,7 @@
 # fails when nonzero. torpclear.py prints the same sweep piece by piece; torpsweep_selftest.py plants a too-small bore.
 #
 # The battle scale, read from the game files so the test follows them:
-#   the hull is drawn CLS_LEN[class] x SHIP_K long (godot/render/hull_table.gd, render/ship_view.gd), so one model unit of the
+#   the hull is drawn at hull_table.gd drawn_length() (the SIZE_CURVE size law, PR 2481; two-hex classes) long, so one model unit of the
 #     sheet is S = that / the model's length in the world;
 #   the firing ship's ka = max(L / SCALE_K_DIV clamped, VIS_K_FIRE) (fx_ship.gd scale_k, fx_weapons.gd volley);
 #   each round pk = ka x the volley pulse size (plain 0.82 to 1.12, the accent 1.6: _volley_pattern), drawn at rk = pk x
@@ -107,6 +107,27 @@ def class_length(cls):
     txt = open(os.path.join(REPO, 'godot', 'render', 'hull_table.gd')).read()
     m = re.search(r'"%s": ([\d.]+)' % re.escape(cls), txt[txt.index('const CLS_LEN'):])
     return float(m.group(1)) if m else 10.0
+
+
+def drawn_length(cls, G=None):
+    """the length the game draws a class at, in world units: hull_table.gd drawn_length() (PR 2481 the size law SIZE_CURVE,
+    issue 2501 two-hex classes at HEX_ACROSS x 2); the old linear CLS_LEN x SHIP_K only where the curve is absent (Neon on PR 2446)"""
+    txt = open(os.path.join(REPO, 'godot', 'render', 'hull_table.gd')).read()
+    rp = os.path.join(REPO, 'godot', 'rules', 'rules.gd')
+    rules = open(rp).read() if os.path.exists(rp) else ''
+    m2 = re.search(r'const TWO_HEX_CLS := \{([^}]*)\}', rules)
+    if m2 and '"%s"' % cls in m2.group(1) and 'TWO_HEX_LEN' in txt:
+        return float(re.search(r'const HEX_ACROSS := ([\d.]+)', txt).group(1)) * 2.0
+    length = class_length(cls)
+    mc = re.search(r'const SIZE_CURVE := (\[\[.*?\]\])', txt)
+    if not mc:
+        return length * float(re.search(r'const SHIP_K := ([\d.]+)', txt).group(1))
+    pts = json.loads(mc.group(1))
+    for i in range(1, len(pts)):
+        a, b = pts[i - 1], pts[i]
+        if length <= b[0] or i == len(pts) - 1:
+            return a[1] + (b[1] - a[1]) * (length - a[0]) / (b[0] - a[0])
+    return length * float(re.search(r'const SHIP_K := ([\d.]+)', txt).group(1))
 
 
 # ------------------------------------------------------------------------------------------------- the round (read from its glb)
@@ -233,7 +254,7 @@ class Sweep:
         self.G = G or game()
         self.rnd = rnd
         self.points = [(Vector(p), Vector(a).normalized()) for p, a in points]
-        L = class_length(cls) * self.G['SHIP_K']
+        L = drawn_length(cls)
         self.S = L / float(model_length)                                   # world units per model unit
         self.ka = max(min(max(L / self.G['DIV'], self.G['KMIN']), self.G['KMAX']), self.G['VIS_K'])
         big = max(self.G['SIZES'])
