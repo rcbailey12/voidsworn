@@ -73,7 +73,8 @@ static func craft_length() -> float:
 # Issue 2471 (R490: no second copy of the law): the board's other objects through the same helpers. A board wreck and the
 # hold beacon go through drawn(); a station is fitted to its own hexes, so its length is its footprint size, kept here.
 const BEACON_SRC_LEN := 7.5        # O3_11's length_world
-const HULK_SRC_LEN := 7.0          # a board wreck draws about 11, most of a destroyer
+const HULK_FIT_SPAN := 14.0        # a one-hex board wreck, fitted: its widest plane extent (most of a destroyer)
+const HULK_FIT_INSET := 0.96       # a fitted wreck keeps inside this share of its hex's inner circle
 const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex (the O1_37 fallback; T2 is fitted to its hexes)
 const STATION_PER_HEX := 4.0
 const STATION_BIG_HEXES := 5
@@ -85,8 +86,22 @@ static func beacon_length() -> float:
 	return drawn(BEACON_SRC_LEN)
 
 
+# A one-hex board wreck's final length: blocker_visuals.gd fit_hulk scales the drawn derelict to it.
 static func hulk_length() -> float:
-	return drawn(HULK_SRC_LEN)
+	return HULK_FIT_SPAN
+
+
+# The radius a one-hex board wreck stays inside, round its hex centre on the plane.
+static func hulk_fit_radius() -> float:
+	return 0.5 * HEX_ACROSS * HULK_FIT_INSET
+
+
+# The longest a wreck in a multi-hex hulk hole may draw: the largest class's drawn length, never past a capital.
+static func hulk_hole_max_len() -> float:
+	var longest := 0.0
+	for c in CLS_LEN:
+		longest = maxf(longest, float(CLS_LEN[c]))
+	return drawn(longest)
 
 
 static func station_length(hexes: int) -> float:
