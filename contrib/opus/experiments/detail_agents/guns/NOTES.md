@@ -377,7 +377,7 @@ min(pulse, 1.12), so an accented torpedo is drawn at 1.12, never 1.6.
 - Until PR 2489 merges, an accented torpedo is still drawn larger than this bore.
 
 **Sweep:**
-- torpsweep.py now sweeps pulse 1.0 and 1.12 only, and its header says why (the cap, issue 2465).
+- torpsweep.py now sweeps pulse 1.0 and 1.12 only, and its header says why (the cap, issue 2465). **Superseded at the next commit:** the game applies the size twice (volley size x pulse size, up to 1.6 x 1.6), so the sweep now tests the product and only trusts a TORP_PULSE_CAP that the game uses in a min() on the drawn scale; the slide always runs the full raw travel.
 - The selftest uses the same sizes. The planted round 4 bore (0.082) still fails, because the 1.0 round's fins (0.098) are
   larger than it.
 
@@ -423,5 +423,5 @@ differences:
 - The `_pair` files compare the original cones with round 5b.
 
 **Fit (all seven sheets, final):**
-- S10, S11, S8, S9, S9O, SF3 and SB4 all have the 11 counts and TORP_SWEEP at 0, and weapon match PASS.
+- S10, S11, S8, S9, S9O, SF3 and SB4 all have the 11 counts and TORP_SWEEP at 0, and weapon match PASS. **S11's TORP_SWEEP 0 is with the game cap (TORP_PULSE_CAP 1.12 on the drawn scale) simulated;** on the pinned game without it, S11 fails TORP_SWEEP on purpose until issue 2465 (PR 2489) lands.
 - Outside totals: S10 93,308, S11 53,762.
