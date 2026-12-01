@@ -632,7 +632,7 @@ func _shield_torp_check() -> void:
 	fx.dstate["hit_log"] = []
 	var n0: int = fx.flash_area_log.size()
 	fx.volley("A", "torp", "T", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 8, "hull": 0, "section": "mid", "crit": false}]})
-	await _advance(fx, 2.5)
+	var drawn_lit := await _arc_lit(fx, 2.5)
 	var row_px := 0.0
 	for e in fx.dstate["hit_log"]:
 		if e["what"] == "flash" and e["fam"] == "shield":
@@ -642,6 +642,11 @@ func _shield_torp_check() -> void:
 		booked = maxf(booked, float(r[3]))
 	print("  shield torpedo: row %.0f px, booked %.0f px, limit disc %.0f px" % [row_px, booked, 2.0 * sqrt(fx.flash_limit_px2() / PI)])
 	_check(row_px > 0.0 and booked > 0.0 and booked <= row_px * 1.05 + 1.0, "a torpedo on a shield books at its row's size, not bigger")
+	if LAYERS.on("shield"):
+		# Codex on PR 2461: the drawn arc's lit tree (its quad on screen, times the bake's measured lit share) stays inside
+		# the booked disc, so nothing lit reaches past the booking
+		print("  shield torpedo arc: drawn lit %.0f px, booked %.0f px" % [drawn_lit, booked])
+		_check(drawn_lit > 0.0 and drawn_lit <= booked + 1.0, "shield layer: the drawn arc's lit tree fits inside its booking")
 	if LAYERS.on("shield"):
 		# issue 2436 (Astra on PR 2472, Codex on PR 2461): the same torpedo, a heavy shield hit (30 shield, the shared HEAVY
 		# tier) at the same camera, books and draws a bigger arc than the solid one above
@@ -657,6 +662,30 @@ func _shield_torp_check() -> void:
 	fx.release()
 	world.queue_free()
 	await process_frame
+
+
+# issue 2436: step the effect clock and return the widest lit width (pixels at the flash counter's camera) any torpedo
+# shield arc picture draws: its quad (the larger of its world size and its pixel floor, grown 1.45 by the weapon shader)
+# times the bake's measured lit share (shield.gd TORP "lit")
+func _arc_lit(fx, seconds: float) -> float:
+	var SHIELD = load("res://fx/layers/shield.gd")
+	var widest := 0.0
+	var end: float = fx.now + seconds
+	while fx.now < end:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		for mi in fx.find_children("fx_weapon_lw_shield_arc_torp*", "MeshInstance3D", true, false):
+			if not mi.visible or mi.material_override == null:
+				continue
+			var m: ShaderMaterial = mi.material_override
+			var born := float(m.get_shader_parameter("born"))
+			if fx.now < born or fx.now > born + float(m.get_shader_parameter("lifetime")):
+				continue
+			var quad: PackedFloat64Array = fx._flash_disc(mi.global_position, float(m.get_shader_parameter("extent")) / float(fx.unit),
+				float(m.get_shader_parameter("min_pixels")))
+			if quad.size() == 3:
+				widest = maxf(widest, quad[2] * SHIELD.QUAD_GROW * float(SHIELD.TORP["lit"]))
+	return widest
 
 
 # issue 2436 run 2: the impact layer throws its baked chunk spray only when it does not keep today's hull fragments

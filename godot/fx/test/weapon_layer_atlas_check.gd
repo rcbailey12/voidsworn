@@ -45,5 +45,40 @@ func _init() -> void:
 			if drawn == 0:
 				print("  FAIL layer %s draws no baked lw_ kind" % layer)
 				fails += 1
+	fails += _shield_lit()
 	print("WEAPON_LAYER_ATLAS %s: %d kinds, %d failures" % ["PASS" if fails == 0 else "FAIL", kinds.size(), fails])
 	quit(0 if fails == 0 else 1)
+
+
+# Codex on PR 2461: the shield arc's drawing floor comes from each bake's measured lit share (shield.gd "lit"), so the
+# drawn tree and its flash booking are one footprint. Re-measure it on the committed atlas: the widest texel with alpha
+# 13 of 255 or more, in any of the 16 cells, from the cell centre with the directional quad's 0.6 width, as a share of
+# the cell (every second texel, as the measurement was made).
+func _shield_lit() -> int:
+	var SHIELD = load("res://fx/layers/shield.gd")
+	var fails := 0
+	for spec in [SHIELD.TORP, SHIELD.SHELL, SHIELD.GAUSS]:
+		var kind: String = spec["kind"]
+		var img := Image.load_from_file(ProjectSettings.globalize_path("res://fx/atlases/weapons/%s/%s_color.png" % [kind, kind]))
+		if img == null or img.is_empty():
+			print("  FAIL cannot read the %s colour atlas" % kind)
+			fails += 1
+			continue
+		var c: int = img.get_width() / 4
+		var best := 0.0
+		for f in 16:
+			var ox: int = (f % 4) * c
+			var oy: int = (f / 4) * c
+			for y in range(0, c, 2):
+				for x in range(0, c, 2):
+					if img.get_pixel(ox + x, oy + y).a8 >= 13:
+						var dx := (x + 0.5) / c - 0.5
+						var dy := (y + 0.5) / c - 0.5
+						best = maxf(best, Vector2(dx * 0.6, dy).length())
+		var lit := 2.0 * best
+		if lit > float(spec["lit"]) + 0.01:
+			print("  FAIL %s lights %.3f of its cell, past shield.gd's lit %.3f: the arc would draw past its booking" % [kind, lit, float(spec["lit"])])
+			fails += 1
+		else:
+			print("  %s lit share %.3f (shield.gd %.3f)" % [kind, lit, float(spec["lit"])])
+	return fails

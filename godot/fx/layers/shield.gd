@@ -25,9 +25,13 @@ const BOOK := preload("res://fx/layers/book.gd")
 const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
 # how far it leans along the shot (gauss)
-const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0}
-const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0}
-const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55}
+const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0, "lit": 0.582}
+const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0, "lit": 0.427}
+const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55, "lit": 0.223}
+# "lit": the bake's widest lit extent (alpha 13 of 255 and up, any frame) as a share of its cell, measured on the committed
+# atlas with the directional quad's 0.6 width (weapon_layer_atlas_check holds these to the atlases). The drawn quad is
+# 1.45 times its size (fx_weapons._weapon_shader), so at the pixel floor the lit tree is lit * 1.45 of the floor.
+const QUAD_GROW := 1.45
 # the baked tree's farthest tip sits at this share of the drawn quad's size (shield.py: 1.75 of the 2.0 half tile, and
 # the weapon gas quad is 1.45 times its size)
 const TREE_SHARE := 0.63
@@ -103,11 +107,17 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 			axis = (n + along.normalized() * lean).normalized()
 	# book.draw sets the quad centre size * 0.42 along the axis; put the tree's root (the tile centre) on the contact
 	var at := centre - axis * size * 0.42
-	# the pixel floor keeps the tree as wide on screen as today's flare on the ladder
-	# Codex on PR 2461: book the arc's own bright envelope (its quad, centre and life), with today's flare pixel floor and
-	# refusals; refused or under Reduce Flashing it draws as the soft lift (BOOK.draw_flash, as fx.spr does)
-	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13, row_px / TREE_SHARE,
-		Tg, not torp, hero, row_px)
+	# Codex on PR 2461: one footprint. At the pixel floor the lit tree (its measured share of the quad, with the quad's 1.45
+	# growth) is exactly the booked row, so nothing lit reaches past the booking; refused or under Reduce Flashing it draws
+	# as the soft lift (BOOK.draw_flash)
+	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13,
+		floor_px(spec, row_px), Tg, not torp, hero, row_px)
+
+
+# The drawing pixel floor whose lit tree is the booked row wide on screen (the counter books whole pixels:
+# SH.flash_sprite_floor rounds the row down, so the floor starts from the same whole pixel).
+static func floor_px(spec: Dictionary, row_px: float) -> float:
+	return floorf(row_px) / (QUAD_GROW * float(spec["lit"]))
 
 
 # The real hit result (shield, hull, crit, killed) that fx_weapons._impact hands over in tg["hd"] when this layer is on,
