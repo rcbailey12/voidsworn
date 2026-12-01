@@ -11,10 +11,10 @@ FRAMES = 32          # simulated frames (30 per second); every second frame is r
 DOMAIN = 4.0
 
 
-def reset():
+def reset(frame_end=FRAMES):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
-    sc.frame_start = 1; sc.frame_end = FRAMES; sc.render.fps = 30; sc.gravity = (0, 0, 0)
+    sc.frame_start = 1; sc.frame_end = frame_end; sc.render.fps = 30; sc.gravity = (0, 0, 0)
     return sc
 
 
@@ -29,7 +29,7 @@ def domain(name, resolution, cache, dissolve, noise=False, vorticity=.3):
     ds.use_noise = noise
     if noise:
         ds.noise_scale = 2; ds.noise_strength = 1.4; ds.noise_pos_scale = 2.0; ds.noise_time_anim = .2
-    ds.cache_type = 'ALL'; ds.cache_directory = str(cache); ds.cache_frame_end = FRAMES
+    ds.cache_type = 'ALL'; ds.cache_directory = str(cache); ds.cache_frame_end = bpy.context.scene.frame_end
     return dom, ds
 
 
@@ -116,6 +116,7 @@ def bake(dom):
 
 def render_setup(sc, tile, cpu=False, samples=16):
     sc.render.engine = 'CYCLES'; sc.cycles.samples = samples; sc.cycles.use_denoising = not cpu
+    sc.cycles.device = 'CPU'
     names = ['CPU']
     if not cpu:
         prefs = bpy.context.preferences.addons['cycles'].preferences; prefs.compute_device_type = 'OPTIX'; prefs.get_devices()
@@ -133,10 +134,10 @@ def render_setup(sc, tile, cpu=False, samples=16):
     return names
 
 
-def world(sc, lit):
+def world(sc, lit, tint=(.10, .075, .15)):
     w = bpy.data.worlds.new('ambient'); w.use_nodes = True; bg = w.node_tree.nodes['Background']
     if lit:
-        bg.inputs[0].default_value = (.10, .075, .15, 1); bg.inputs[1].default_value = .35
+        bg.inputs[0].default_value = (*tint, 1); bg.inputs[1].default_value = .35
     else:
         bg.inputs[0].default_value = (0, 0, 0, 1); bg.inputs[1].default_value = 0
     sc.world = w
@@ -149,14 +150,37 @@ def key_light(sc):
     return light
 
 
-def smoke_material(dom, colour=(.30, .28, .34), density=4.0):
-    """Lit smoke only: absorbs and scatters, no emission."""
+def smoke_material(dom, colour=(.30, .28, .34), density=4.0, soft_bounds=False, glow=0):
+    """Lit smoke. A card can feather the gas near its fixed domain bounds."""
     mat = bpy.data.materials.new('route smoke'); mat.use_nodes = True; nt = mat.node_tree; nt.nodes.clear()
     out = nt.nodes.new('ShaderNodeOutputMaterial'); vol = nt.nodes.new('ShaderNodeVolumePrincipled')
     att = nt.nodes.new('ShaderNodeAttribute'); att.attribute_name = 'density'
     mul = nt.nodes.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'; mul.inputs[1].default_value = density
-    nt.links.new(att.outputs['Fac'], mul.inputs[0]); nt.links.new(mul.outputs[0], vol.inputs['Density'])
+    nt.links.new(att.outputs['Fac'], mul.inputs[0]); field = mul.outputs[0]
+    if soft_bounds:
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        split = nt.nodes.new('ShaderNodeSeparateXYZ'); nt.links.new(geo.outputs['Position'], split.inputs[0])
+        edges = []
+        for axis in ('X', 'Y'):
+            edge = nt.nodes.new('ShaderNodeMath'); edge.operation = 'ABSOLUTE'
+            nt.links.new(split.outputs[axis], edge.inputs[0]); edges.append(edge.outputs[0])
+        far = nt.nodes.new('ShaderNodeMath'); far.operation = 'MAXIMUM'
+        nt.links.new(edges[0], far.inputs[0]); nt.links.new(edges[1], far.inputs[1])
+        feather = nt.nodes.new('ShaderNodeMapRange'); feather.interpolation_type = 'SMOOTHSTEP'
+        nt.links.new(far.outputs[0], feather.inputs['Value'])
+        for name, value in {'From Min': DOMAIN * .36, 'From Max': DOMAIN * .48,
+                            'To Min': 1, 'To Max': 0}.items():
+            feather.inputs[name].default_value = value
+        bounded = nt.nodes.new('ShaderNodeMath'); bounded.operation = 'MULTIPLY'
+        nt.links.new(field, bounded.inputs[0]); nt.links.new(feather.outputs[0], bounded.inputs[1])
+        field = bounded.outputs[0]
+    nt.links.new(field, vol.inputs['Density'])
     vol.inputs['Color'].default_value = (*colour, 1); vol.inputs['Emission Strength'].default_value = 0
+    if glow:
+        emission = nt.nodes.new('ShaderNodeMath'); emission.operation = 'MULTIPLY'
+        emission.inputs[1].default_value = glow
+        nt.links.new(field, emission.inputs[0]); nt.links.new(emission.outputs[0], vol.inputs['Emission Strength'])
+        vol.inputs['Emission Color'].default_value = (*colour, 1)
     nt.links.new(vol.outputs[0], out.inputs['Volume'])
     dom.data.materials.clear(); dom.data.materials.append(mat)
     return mat
@@ -188,11 +212,13 @@ def fire_material(dom, density=1.0, strength=5.0):
     return mat
 
 
-def render_frames(sc, folder, prefix, transparent):
-    """16 cells: simulated frames 2, 4, ... 32. Returns wall-clock seconds."""
+def render_frames(sc, folder, prefix, transparent, frames=range(2, FRAMES + 1, 2), before_frame=None):
+    """16 cells by default: frames 2, 4, ... 32. Returns wall-clock seconds."""
     sc.render.film_transparent = transparent
     t = time.time()
-    for i in range(16):
-        sc.frame_set(2 + i * 2); sc.render.filepath = str(folder / ('%s_%02d.png' % (prefix, i)))
+    for i, frame in enumerate(frames):
+        sc.frame_set(frame); sc.render.filepath = str(folder / ('%s_%02d.png' % (prefix, i)))
+        if before_frame is not None:
+            before_frame(i)
         bpy.ops.render.render(write_still=True)
     return time.time() - t

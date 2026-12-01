@@ -1,0 +1,71 @@
+{
+  "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+  "source_dirty": true,
+  "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+  "source_dirty_files": {
+    "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+    "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+    "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+    "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+    "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "sunward_heavy_hit_smoke.png",
+  "date": "2026-12-01T05:32:30Z",
+  "sources": [
+    {
+      "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+      "source_dirty": true,
+      "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+      "source_dirty_files": {
+        "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+        "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+        "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+        "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+        "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    663,
+    282,
+    712
+  ],
+  "strip_size": [
+    282,
+    49
+  ],
+  "strip_sha256": [
+    "41baaaf20f00e2c9626d728f6ddab9b03a1391b34728e6f41c101ff60d413bd5"
+  ],
+  "stamp_template_sha256": "41baaaf20f00e2c9626d728f6ddab9b03a1391b34728e6f41c101ff60d413bd5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAAxCAIAAACKzfGsAAAAp0lEQVR4nO3VoREAIBADwQeHwNJ/qTRxcreAuJusc98AhZ2sAHKCkneCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycYCofinIAjjC/M08AAAAASUVORK5CYII="
+  ],
+  "image_sha256": "605d12d870f59710e3141ca604bd2b4dbcdf1fa02939e3d17e2f91bcf407c560",
+  "bake_stage": "bake",
+  "bake_mode": "smoke bake, not final",
+  "pilot": "sunward_heavy_hit",
+  "palette_sha256": "707b7fa3aa0061859712a6b2d8996f58aee939dd138cc05f1fca0696ed76e5c6",
+  "atlas_files": {
+    "color": {
+      "name": "sunward_heavy_hit_color.png",
+      "bytes": 325876,
+      "sha256": "2854f450cb49d66d36b3f6a4a39f8593ba2622cda57d898bfbbde79c5fc5e06e"
+    },
+    "flow": {
+      "name": "sunward_heavy_hit_flow.png",
+      "bytes": 365737,
+      "sha256": "ab87db00c1b62d883d16117aa3a994120313b02df9fb697373541da224b64f56"
+    },
+    "thickness": {
+      "name": "sunward_heavy_hit_thickness.png",
+      "bytes": 308287,
+      "sha256": "2c2dda64f5a0865b16cb4e986c2c60032f3da7311a9986f43281d9069a15905e"
+    }
+  }
+}

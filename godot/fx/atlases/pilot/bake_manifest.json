@@ -1,0 +1,286 @@
+{
+  "mode": "cpu-smoke",
+  "source": {
+    "mode": "cpu-smoke",
+    "blender": "4.5.14 LTS",
+    "palette_sha256": "707b7fa3aa0061859712a6b2d8996f58aee939dd138cc05f1fca0696ed76e5c6",
+    "camera": {
+      "projection": "orthographic",
+      "width": 4.0
+    },
+    "records": {
+      "sunward_death": {
+        "faction": "voidsworn",
+        "seed": 25331,
+        "pixels": 1536,
+        "seconds": 1.2,
+        "anchor": [
+          -0.48,
+          0
+        ],
+        "layers": [
+          "flash",
+          "core",
+          "debris",
+          "smoke",
+          "sparks",
+          "scorch"
+        ],
+        "origin_uv": [
+          0.38,
+          0.5
+        ],
+        "outward_uv": [
+          1,
+          0
+        ],
+        "simulation": {
+          "method": "CPU Mantaflow and keyframed metal",
+          "seconds": 0.73,
+          "grid": 32,
+          "noise": false,
+          "gravity": [
+            0,
+            0,
+            0
+          ],
+          "buoyancy": [
+            0,
+            0
+          ],
+          "vent_velocity_x": [
+            3.4,
+            4.0
+          ],
+          "smoke_share": 0.1
+        },
+        "simulation_frames": 16,
+        "render_frames": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "render_tile": 256,
+        "samples": 16,
+        "device": [
+          "CPU"
+        ],
+        "denoising": false,
+        "render_seconds": 12.03
+      },
+      "glasswright_death": {
+        "faction": "ithar",
+        "seed": 25332,
+        "pixels": 1536,
+        "seconds": 1.4,
+        "anchor": [
+          0,
+          0
+        ],
+        "layers": [
+          "flash",
+          "core",
+          "debris",
+          "sparks"
+        ],
+        "origin_uv": [
+          0.5,
+          0.5
+        ],
+        "outward_uv": null,
+        "simulation": {
+          "method": "Closed beveled Voronoi fracture and keyed outward tumble",
+          "shards": 25,
+          "smoke_share": 0,
+          "flame": false
+        },
+        "simulation_frames": 16,
+        "render_frames": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "render_tile": 256,
+        "samples": 16,
+        "device": [
+          "CPU"
+        ],
+        "denoising": false,
+        "render_seconds": 2.51
+      },
+      "sunward_heavy_hit": {
+        "faction": "voidsworn",
+        "seed": 25333,
+        "pixels": 1024,
+        "seconds": 1.28,
+        "anchor": [
+          -0.87,
+          0
+        ],
+        "layers": [
+          "flash",
+          "sparks",
+          "scorch"
+        ],
+        "origin_uv": [
+          0.2825,
+          0.5
+        ],
+        "outward_uv": [
+          1,
+          0
+        ],
+        "simulation": {
+          "method": "Curved drag paths and cooling torn-metal mesh",
+          "embers": 46,
+          "normal": [
+            1,
+            0,
+            0
+          ],
+          "smoke_share": 0
+        },
+        "simulation_frames": 16,
+        "render_frames": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "render_tile": 256,
+        "samples": 16,
+        "device": [
+          "CPU"
+        ],
+        "denoising": false,
+        "render_seconds": 1.71
+      }
+    }
+  },
+  "atlases": {
+    "sunward_death": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 255,
+      "nonempty_frames": 16,
+      "pixels": 1536,
+      "packed_cell": 384,
+      "files": {
+        "color": {
+          "name": "sunward_death_color.png",
+          "bytes": 602756,
+          "sha256": "19cd5be2cdbb69a50e6bc950f43df24c4121902f8507e3b357f3f6c12e28a786"
+        },
+        "flow": {
+          "name": "sunward_death_flow.png",
+          "bytes": 811422,
+          "sha256": "6da421816824c39cd3c45b23e4472a76e19a73882d8d461bf6aeed185764c5d1"
+        },
+        "thickness": {
+          "name": "sunward_death_thickness.png",
+          "bytes": 853616,
+          "sha256": "e0a10015861804b68f27020a31234b3c3e3252de144a59ed2a907bf9f01e8a30"
+        }
+      },
+      "total_bytes": 2267794
+    },
+    "glasswright_death": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 255,
+      "nonempty_frames": 16,
+      "pixels": 1536,
+      "packed_cell": 384,
+      "files": {
+        "color": {
+          "name": "glasswright_death_color.png",
+          "bytes": 872125,
+          "sha256": "e17e413c3bd6f71fb4fe7d65bddc0f85751152d2a16f4f35e690315ce754ce36"
+        },
+        "flow": {
+          "name": "glasswright_death_flow.png",
+          "bytes": 1499628,
+          "sha256": "42e64a1f5aab91c52bb9bcb27eaa7a17bcbb017318616116c5b368c7125d30f1"
+        },
+        "thickness": {
+          "name": "glasswright_death_thickness.png",
+          "bytes": 1019050,
+          "sha256": "ac3b3eb1916b62e9e01dc3996c758189244a3a3f5651c9090d0396dd776fa3d8"
+        }
+      },
+      "total_bytes": 3390803
+    },
+    "sunward_heavy_hit": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 255,
+      "nonempty_frames": 16,
+      "pixels": 1024,
+      "packed_cell": 256,
+      "files": {
+        "color": {
+          "name": "sunward_heavy_hit_color.png",
+          "bytes": 325876,
+          "sha256": "2854f450cb49d66d36b3f6a4a39f8593ba2622cda57d898bfbbde79c5fc5e06e"
+        },
+        "flow": {
+          "name": "sunward_heavy_hit_flow.png",
+          "bytes": 365737,
+          "sha256": "ab87db00c1b62d883d16117aa3a994120313b02df9fb697373541da224b64f56"
+        },
+        "thickness": {
+          "name": "sunward_heavy_hit_thickness.png",
+          "bytes": 308287,
+          "sha256": "2c2dda64f5a0865b16cb4e986c2c60032f3da7311a9986f43281d9069a15905e"
+        }
+      },
+      "total_bytes": 999900
+    }
+  },
+  "axes": "Sheet +U follows the tear or impact normal. +V is down.",
+  "layout": "RGBA color, motion RG forward and BA backward, thickness R depth G key B/A coverage"
+}

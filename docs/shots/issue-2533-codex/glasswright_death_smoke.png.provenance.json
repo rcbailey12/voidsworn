@@ -1,0 +1,71 @@
+{
+  "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+  "source_dirty": true,
+  "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+  "source_dirty_files": {
+    "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+    "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+    "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+    "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+    "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "glasswright_death_smoke.png",
+  "date": "2026-12-01T05:32:26Z",
+  "sources": [
+    {
+      "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+      "source_dirty": true,
+      "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+      "source_dirty_files": {
+        "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+        "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+        "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+        "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+        "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    663,
+    282,
+    712
+  ],
+  "strip_size": [
+    282,
+    49
+  ],
+  "strip_sha256": [
+    "b595cca3aa8b1b7f228256aa465b299b34a5ccedc742f65d728d6abda08cd2ba"
+  ],
+  "stamp_template_sha256": "b595cca3aa8b1b7f228256aa465b299b34a5ccedc742f65d728d6abda08cd2ba",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAAxCAIAAACKzfGsAAAAp0lEQVR4nO3VoREAIBADwQeHwNJ/qTRxcreAuJusc98AhZ2sAHKCkneCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycYCofinIAjjC/M08AAAAASUVORK5CYII="
+  ],
+  "image_sha256": "7aae82a80310055262f43265a376560cc555571b74c460a8f711726ab96503e0",
+  "bake_stage": "bake",
+  "bake_mode": "smoke bake, not final",
+  "pilot": "glasswright_death",
+  "palette_sha256": "707b7fa3aa0061859712a6b2d8996f58aee939dd138cc05f1fca0696ed76e5c6",
+  "atlas_files": {
+    "color": {
+      "name": "glasswright_death_color.png",
+      "bytes": 872125,
+      "sha256": "e17e413c3bd6f71fb4fe7d65bddc0f85751152d2a16f4f35e690315ce754ce36"
+    },
+    "flow": {
+      "name": "glasswright_death_flow.png",
+      "bytes": 1499628,
+      "sha256": "42e64a1f5aab91c52bb9bcb27eaa7a17bcbb017318616116c5b368c7125d30f1"
+    },
+    "thickness": {
+      "name": "glasswright_death_thickness.png",
+      "bytes": 1019050,
+      "sha256": "ac3b3eb1916b62e9e01dc3996c758189244a3a3f5651c9090d0396dd776fa3d8"
+    }
+  }
+}

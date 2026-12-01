@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/glasswright_death_flow.png-3d1a5ab75d489f239e75f4e0b1e950eb.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/glasswright_death_flow.png"
+dest_files=["res://.godot/imported/glasswright_death_flow.png-3d1a5ab75d489f239e75f4e0b1e950eb.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0
