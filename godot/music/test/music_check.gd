@@ -188,13 +188,43 @@ func _check_2485(m: Node) -> void:
 	_ok(calm.stream == m.call("_stream", "chorus_loop_a_calm", true) and hot.stream == m.call("_stream", "chorus_loop_a_full", true),
 		"boss pair fills both layers")
 	_ok(bed.stream == null, "boss pair plays without a legacy bed")
-	m.set("_map_loops", {"3": "glasswright_combo2_calm", "2": "missing_loop"})
+	m.set("_map_loops", {"3": "glasswright_combo2_calm"})
 	m.call("play_map", 3)
 	_step(m, 1.0)
 	_ok(String(m.call("state")["single"]) == "glasswright_combo2_calm", "map plays its map_loops entry")
-	m.call("play_map", 2)
-	_step(m, 1.0)
-	_ok(String(m.call("state")["single"]) != "missing_loop" and String(m.call("state")["single"]) != "",
-		"a missing map loop falls back to the legacy map track")
 	m.set("_stem_pairs", pairs)
 	m.set("_map_loops", loops)
+	_check_2485_missing_files()
+
+
+# Sol on PR 2517: the fallback with a real manifest entry whose OGG is absent, on a fresh player, so the shipped-pick
+# assertions above cannot hide it. One boss stem missing keeps the legacy boss theme and bed; one map OGG missing keeps
+# the legacy sector track.
+func _check_2485_missing_files() -> void:
+	var f: Node = Player.new()
+	root.add_child(f)
+	var man: Dictionary = f.get("man")
+	var tracks: Dictionary = man["tracks"]
+	var gone := {"file": "missing_2485_test.ogg", "gain_db": 0.0, "loop_from": 0.0, "sec": 10.0}
+	tracks["boss_gone_full"] = gone
+	tracks["map_gone"] = gone
+	var pairs: Dictionary = f.get("_stem_pairs")
+	pairs["boss"] = [String(pairs["boss"][0]), "boss_gone_full"]
+	(f.get("_map_loops") as Dictionary)["2"] = "map_gone"
+	f.call("play_battle", "voidsworn", "chorus", true)
+	_step(f, 3.0)
+	var hot: AudioStreamPlayer = f.get("_hot")
+	var bed: AudioStreamPlayer = f.get("_bed")
+	var boss_id := String(man.get("battle", {}).get("boss", ""))
+	_ok(not bool(f.get("_stem_pair")), "a boss pair with a missing file is not used")
+	_ok(hot.playing and hot.stream != null and hot.stream == f.call("_stream", boss_id, true), "missing boss file: the legacy boss theme plays")
+	_ok(bed.playing and bed.stream == f.call("_stream", "fac_chorus", true), "missing boss file: the Chorus legacy bed plays")
+	f.call("play_map", 2)
+	_step(f, 1.0)
+	var single := String(f.call("state")["single"])
+	var mp = f.get("_single")
+	_ok((man["map"]["2"] as Array).has(single) and mp is AudioStreamPlayer and (mp as AudioStreamPlayer).playing
+		and (mp as AudioStreamPlayer).stream == f.call("_stream", single, true),
+		"missing map file: sector 2 plays its legacy track (%s)" % single)
+	f.call("release")
+	f.free()
