@@ -109,58 +109,46 @@
    "pick": "painted/mott.webp",
    "alts": [
     "alts/mott_pre68.webp",
-    "alts/mott_p64alt1.webp"
+    "alts/mott_p64alt1.webp",
+    "alts/mott_pre2484.webp"
    ],
-   "source": "v64b/corsair_mott_nohorn_s11_00001_.png",
-   "crop": [
-    0.7,
-    0.35,
-    0.6
-   ],
-   "note": "R68: Mott in a hangar of salvage, sparks and a gutted hull (v64h5 s11)."
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Old Mott in the salvage hangar from the R68 identity; the R68 pick is kept as an alternate."
   },
   "vesh": {
    "faction": "corsair",
    "pick": "painted/vesh.webp",
    "alts": [
     "alts/vesh_pre68.webp",
-    "alts/vesh_p64alt1.webp"
+    "alts/vesh_p64alt1.webp",
+    "alts/vesh_pre2484.webp"
    ],
-   "source": "v64b/corsair_vesh_nohorn_s11_00001_.png",
-   "crop": [
-    0.69,
-    0.33,
-    0.6
-   ],
-   "note": "R68: Vesh at a forge bench welding with a blue arc (v64h5 s11)."
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Vesh the Collector at the forge from the R68 identity; the R68 pick is kept as an alternate."
   },
   "thorne": {
    "faction": "ithar",
    "pick": "painted/thorne.webp",
    "alts": [
-    "alts/thorne_r68.webp"
+    "alts/thorne_r68.webp",
+    "alts/thorne_pre2484.webp"
    ],
-   "source": "docs/shots/portraits/glasswright_species/round_4_loom/loom_face.jpg",
-   "crop": [
-    0.5,
-    0.375,
-    0.75
-   ],
-   "note": "Issue 1217 (Nov 19): the Loom body plan (R252, Muse round 4) replaces the R68 crystal-head painting, kept as alts/thorne_r68.webp. Framed crop of loom_face.jpg."
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Vell of the Third Mirror using the Nov 19 Loom identity; the Loom crop is kept as an alternate."
   },
   "mirelle": {
    "faction": "ithar",
    "pick": "painted/mirelle.webp",
    "alts": [
-    "alts/mirelle_r68.webp"
+    "alts/mirelle_r68.webp",
+    "alts/mirelle_pre2484.webp"
    ],
-   "source": "docs/shots/portraits/glasswright_species/round_4_loom/loom_elder.jpg",
-   "crop": [
-    0.5,
-    0.375,
-    0.75
-   ],
-   "note": "Issue 1217 (Nov 19): the Loom body plan (R252, Muse round 4) replaces the R68 crystal-head painting, kept as alts/mirelle_r68.webp. Framed crop of loom_elder.jpg."
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Brin of the Fourth Lens using the Nov 19 Loom identity; the Loom crop is kept as an alternate."
   },
   "vaelen": {
    "faction": "ithar",
@@ -196,6 +184,70 @@
    "source": "contrib/codex/portraits_v1/anuket.png",
    "crop": null,
    "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+  },
+  "thale": {
+   "faction": "voidsworn",
+   "pick": "painted/thale.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of High Admiral Oryn Thale at the shield regulator."
+  },
+  "vorn": {
+   "faction": "hegemony",
+   "pick": "painted/vorn.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Commodore Dace Vorn at the fire-control rangefinder."
+  },
+  "reyes": {
+   "faction": "hegemony",
+   "pick": "painted/reyes.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Fleet Marshal Corin Reyes in carrier approach control."
+  },
+  "razormaw": {
+   "faction": "chorus",
+   "pick": "painted/razormaw.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Red Undertow as a hunting node in the living propulsion vault."
+  },
+  "voice": {
+   "faction": "chorus",
+   "pick": "painted/voice.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Voice of the Deep as a Chorus relay node with sealed resonance sacs."
+  },
+  "sekhmar": {
+   "faction": "deathless",
+   "pick": "painted/sekhmar.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Umbra Vessane, Third-Housed, as a three-casing detachable Eclipse mind."
+  },
+  "khepra": {
+   "faction": "deathless",
+   "pick": "painted/khepra.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Seveth, Twice-Restored, as a detachable Eclipse mind in twice-rebuilt armor."
+  },
+  "malek": {
+   "faction": "voidsworn",
+   "pick": "painted/malek.webp",
+   "alts": [],
+   "source": "Codex ImageGen (issue 2484)",
+   "crop": null,
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Oath-Captain Torben Hark at his torpedo fire-control station."
   }
  },
  "nemesis": {
