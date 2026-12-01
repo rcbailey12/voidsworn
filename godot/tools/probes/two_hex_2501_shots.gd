@@ -1,4 +1,4 @@
-extends SceneTree
+extends "res://tools/probes/battle_shot_strip.gd"
 # Issue 2501 (R497, RULEBOOK 7.10b): pictures of a two-hex ship in the real battle scene, at the battle camera.
 #   MOV-2501  (default: your Sunward Dreadnought with a destroyer and a frigate)
 #             1 at rest, selected: hull two hexes long on its stern and bow hexes, the capsule footprint
@@ -15,42 +15,6 @@ extends SceneTree
 # usage (needs a window): godot --path godot --script res://tools/probes/two_hex_2501_shots.gd -- --out <folder>
 #   [--cam 170] [--stage "PC, installed in game"] [--seed 2501] [--target]
 
-var b
-const ShipViewS := preload("res://render/ship_view.gd")
-var out := ""
-var stage := ""
-var label: Label
-var failed := ""
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _arg(k: String, d := "") -> String:
-	var a := OS.get_cmdline_user_args()
-	var i := a.find("--" + k)
-	return a[i + 1] if i >= 0 and i + 1 < a.size() else d
-
-
-func _fail(why: String) -> void:
-	if failed == "":
-		failed = why
-	print("[two-hex-2501] FAIL ", why)
-
-
-func _idle() -> void:
-	var t0 := Time.get_ticks_msec()
-	while b.warming and Time.get_ticks_msec() - t0 < 600000:
-		await process_frame
-	while b.busy or b.warming or b._threat_busy or b.thinking or not b.batches.is_empty():
-		await process_frame
-		if Time.get_ticks_msec() - t0 > 120000:
-			break
-	for i in 4:
-		await process_frame
-
-
 func _sync() -> void:
 	b.api.version += 1
 	b.V = b.api.view()
@@ -64,32 +28,6 @@ func _sync() -> void:
 			b._set_rest_band(u, sv)
 	b.reach_map.clear()
 	b._refresh_ui()
-
-
-func _grab() -> Image:
-	await RenderingServer.frame_post_draw
-	var img: Image = root.get_viewport().get_texture().get_image()
-	img.resize(640, int(640.0 * img.get_height() / img.get_width()), Image.INTERPOLATE_LANCZOS)
-	return img
-
-
-func _save(code: String, frames: Array) -> void:
-	if frames.size() < 4:
-		_fail("%s: only %d frames" % [code, frames.size()]); return
-	var w: int = (frames[0] as Image).get_width()
-	var h: int = (frames[0] as Image).get_height()
-	var sheet := Image.create(w * 2, h * 2, false, (frames[0] as Image).get_format())
-	for i in 4:
-		sheet.blit_rect(frames[i], Rect2i(0, 0, w, h), Vector2i((i % 2) * w, (i / 2) * h))
-	if sheet.get_height() > 720:
-		sheet.resize(int(sheet.get_width() * 720.0 / sheet.get_height()), 720, Image.INTERPOLATE_LANCZOS)
-	var p := out.path_join("%s.jpg" % code)
-	preload("res://tools/picture_provenance.gd").save_jpg(sheet, p, 0.9, preload("res://tools/picture_provenance.gd").capture_stage())
-	print("[two-hex-2501] ", p)
-
-
-func _tag(code: String, what: String) -> void:
-	label.text = "%s   %s   (2501 r1, %s)" % [code, what, stage]
 
 
 func _two_hex(side: String) -> Variant:
@@ -142,7 +80,7 @@ func _move_strip() -> void:
 	var dir := 1 if R.turnRoom(me, 1) else -1
 	if not R.canRotate(me):
 		me["mp"] = max(1, me["mp"]); me["turnsLeft"] = max(1, me["turnsLeft"])   # a fixture turn: the picture shows the swing
-	b._cmd(func(): b.api.rotate(str(me["id"]), dir))
+	b._cmd(func(): return b.api.rotate(str(me["id"]), dir))
 	await _idle()
 	await create_timer(1.5).timeout
 	if int(me["facing"]) == f0:
@@ -209,11 +147,9 @@ func _target_strip() -> void:
 
 
 func _run() -> void:
-	out = _arg("out", "user://two_hex_2501")
+	_setup("2501 r1", "two_hex_2501")
 	stage = _arg("stage", "cloud, software renderer, no installed hulls")
-	DirAccess.make_dir_recursive_absolute(out)
-	var scene: PackedScene = load("res://scenes/battle/battle.tscn")
-	b = scene.instantiate()
+	b = BATTLE.instantiate()
 	var target := OS.get_cmdline_user_args().has("--target")
 	if target:
 		b.args["scenario"] = "s2"
@@ -222,13 +158,6 @@ func _run() -> void:
 	b.args["seed"] = int(_arg("seed", "2501"))
 	b.softlock_s = 3600.0   # a software renderer warms its shaders for minutes; the watchdog is for the game, not this probe
 	root.add_child(b)
-	var cl := CanvasLayer.new(); cl.layer = 120; root.add_child(cl)
-	label = Label.new(); label.position = Vector2(40, 14)
-	label.add_theme_font_size_override("font_size", 26)
-	label.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
-	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 6)
-	cl.add_child(label)
 	while b.api == null or b.V.is_empty():
 		await process_frame
 	await create_timer(2.5).timeout
@@ -239,5 +168,4 @@ func _run() -> void:
 	else:
 		await _move_strip()
 	await create_timer(1.0).timeout
-	print("[two-hex-2501] ", "PASS" if failed == "" else "FAILED: " + failed)
-	quit(0 if failed == "" else 1)
+	_finish()
