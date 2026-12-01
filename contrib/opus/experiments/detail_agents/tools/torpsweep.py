@@ -63,15 +63,28 @@ def game():
     for f in (FXW, 'godot/fx/weapon_weight.gd'):
         fp = os.path.join(REPO, f)
         if os.path.exists(fp):
-            txt = open(fp).read()
-            m = re.search(r'const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', txt)
-            if m and re.search(r'minf?\([^)\n]*TORP_PULSE_CAP', txt):
-                cap = float(m.group(1))
+            c = cap_from_text(open(fp).read())
+            if c is not None:
+                cap = c
     g['CAP'] = cap
     raw = (1.0, g['PULSE_MAX'] * g['PULSE_MAX'], g['ACCENT'] * g['ACCENT'])
     g['TRAVEL'] = max(raw)                                  # the slide is never capped
     g['SIZES'] = tuple(sorted({min(r, cap) for r in raw})) if cap is not None else raw
     return g
+
+
+def cap_from_text(txt):
+    """the drawn-scale cap a Godot file applies, or None. It counts only when the file declares TORP_PULSE_CAP and clamps the
+    PRODUCT of two size factors with it (min(a * b, TORP_PULSE_CAP)): a clamp on one factor (k * min(pulse, cap), where k already
+    carries the volley size) still lets 1.6 x 1.12 through (Codex sol on PR 2446 at b6bf64d1, PR 2489 at d634d7f6)"""
+    m = re.search(r'const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', txt)
+    if not m:
+        return None
+    prod = r'[A-Za-z_][\w.]*(?:\([^()]*\))?\s*\*\s*[A-Za-z_][\w.]*(?:\([^()]*\))?'
+    if re.search(r'minf?\(\s*' + prod + r'\s*,\s*TORP_PULSE_CAP\s*\)', txt) or \
+       re.search(r'minf?\(\s*TORP_PULSE_CAP\s*,\s*' + prod + r'\s*\)', txt):
+        return float(m.group(1))
+    return None
 
 
 def class_length(cls):
