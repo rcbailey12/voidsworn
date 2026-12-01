@@ -130,7 +130,7 @@ rem Optional fast tier (Ryan, Dec 1 2026, R514): CODEX_SERVICE_TIER=priority add
 set "CODEX_TIER_ARG="
 if defined CODEX_SERVICE_TIER if /i not "%CODEX_SERVICE_TIER%"=="priority" (echo refused: CODEX_SERVICE_TIER may only be priority>> "%O%\result.txt" & exit /b 2)
 if defined CODEX_SERVICE_TIER set "CODEX_TIER_ARG=-c service_tier=priority"
-if defined CODEX_SERVICE_TIER echo service_tier=priority>> "%O%\result.txt"
+if defined CODEX_SERVICE_TIER echo service_tier requested: priority (not proof Codex served it)>> "%O%\result.txt"
 %COMMON% announce "%O%" "%N%" codex "%R%" "%CODEX_CAP%" "codex_issue.bat %N%" "%PUSHMODE%" "%ASSIGNED_BRANCH%"
 if errorlevel 1 exit /b 14
 set "SPARSE="
