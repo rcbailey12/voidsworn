@@ -431,6 +431,17 @@ func _pinch_two_hex() -> void:
 	sv.foot_shift = Vector3.ZERO
 	var one_hex: Dictionary = battle._preview_flight(u, path, false)
 	_check(battle._preview_model.foot_shift == Vector3.ZERO and not is_same(one_hex, preview), "two-hex pinch: the same route flown as one hex gets its own preview")
+	# sol round 4: in segment mode the glide inputs (the steps) are the same with or without the offset, so only the offset
+	# in the cache key keeps the two-hex and one-hex previews apart
+	var was_mode: String = battle.movement
+	battle.movement = "segments"
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	var seg_two: Dictionary = battle._preview_flight(u, path, false)
+	sv.foot_shift = Vector3.ZERO
+	var seg_one: Dictionary = battle._preview_flight(u, path, false)
+	_check(not is_same(seg_one, seg_two) and battle._preview_model.foot_shift == Vector3.ZERO,
+		"two-hex pinch: in segment mode, the same steps flown as one hex still get their own preview")
+	battle.movement = was_mode
 	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
 	preview = battle._preview_flight(u, path, false)
 	var solids: Array = []
@@ -574,18 +585,26 @@ func _two_hex_fan_reach() -> void:
 			var reach_out := 0.0
 			for mi in root.get_children():
 				var verts: PackedVector3Array = (mi as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-				for v in verts:
-					var wv: Vector3 = (mi as MeshInstance3D).global_transform * v
-					var h: Vector2i = battle.board.world_hex(wv)
-					n += 1
-					if mini(battle._hex_steps(h, stern), battle._hex_steps(h, bow)) > int(c[2]):
-						bad += 1
-					var flat := Vector2(wv.x - centre.x, wv.z - centre.z)
-					for pair in [[far_in, "in"], [far_out, "out"]]:
-						var dir := Vector2((pair[0] as Vector3).x - centre.x, (pair[0] as Vector3).z - centre.z)
-						if absf(flat.angle_to(dir)) < deg_to_rad(2.0):
-							if pair[1] == "in": reach_in = maxf(reach_in, flat.length())
-							else: reach_out = maxf(reach_out, flat.length())
+				# sol round 4: sample between vertices too (each triangle's edges and middle), so a chord across a corner shows
+				var xf: Transform3D = (mi as MeshInstance3D).global_transform
+				for k in range(0, verts.size() - 2, 3):
+					var tri := [verts[k], verts[k + 1], verts[k + 2]]
+					var pts: Array = [(tri[0] + tri[1] + tri[2]) / 3.0]
+					for e in 3:
+						for j in 9:
+							pts.append((tri[e] as Vector3).lerp(tri[(e + 1) % 3], j / 8.0))
+					for pt in pts:
+						var wv: Vector3 = xf * pt
+						var h: Vector2i = battle.board.world_hex(wv)
+						n += 1
+						if mini(battle._hex_steps(h, stern), battle._hex_steps(h, bow)) > int(c[2]):
+							bad += 1
+						var flat := Vector2(wv.x - centre.x, wv.z - centre.z)
+						for pair in [[far_in, "in"], [far_out, "out"]]:
+							var dir := Vector2((pair[0] as Vector3).x - centre.x, (pair[0] as Vector3).z - centre.z)
+							if absf(flat.angle_to(dir)) < deg_to_rad(2.0):
+								if pair[1] == "in": reach_in = maxf(reach_in, flat.length())
+								else: reach_out = maxf(reach_out, flat.length())
 			var who := "enemy" if enemy else "player"
 			var d_in := Vector2(far_in.x - centre.x, far_in.z - centre.z).length()
 			var d_out := Vector2(far_out.x - centre.x, far_out.z - centre.z).length()

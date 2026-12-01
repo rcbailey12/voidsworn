@@ -5195,7 +5195,8 @@ func _fans(id: String, host: Node3D = null) -> void:
 		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
 			continue
 		var rad: float = float(w["range"]) * board.HW + 0.5
-		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the rim follows the legal hex cells
+		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the sides stop at the last legal hex
+		var cells := _cell_rim(_foot_x(id), int(w["range"]))     # R497: the rim runs along the legal cells' outer edges
 		var dk := "%s%d" % [arc, int(rad)]
 		if done.has(dk):
 			continue
@@ -5204,8 +5205,8 @@ func _fans(id: String, host: Node3D = null) -> void:
 		# F1: the edge only. Even a 4.5% fill washed half the board tan: it blends in linear light over a near-black board,
 		# which the tonemapper lifts to about a quarter brightness. --arc-fill brings the fill back for comparisons.
 		if args.has("arc-fill"):
-			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, reach))
-		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, 0.75, null, reach))
+			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, cells))
+		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, 0.75, null, reach, cells))
 
 
 # Issue 1446: the inspected enemy's gun arcs, one quiet bone outline per arc and range (line_style "arc_enemy", R362),
@@ -5252,7 +5253,7 @@ func _enemy_fans(id: String) -> void:
 		if done.has(dk):
 			continue
 		done[dk] = true
-		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep, _cell_reach(_foot_x(id), int(w["range"]))))   # R497: the rim follows the legal hex cells
+		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep, _cell_reach(_foot_x(id), int(w["range"])), _cell_rim(_foot_x(id), int(w["range"]))))   # R497: rim along the legal cells' edges
 
 
 # Issue 1446 (R246): the sides the rules have routed this ship's shield power to (a side that was struck since its own
@@ -5288,7 +5289,7 @@ static func _ready_next(w: Dictionary) -> bool:
 # facing, so one outline in the fan's own frame serves every two-hex ship, and each bearing's answer is kept too.
 # One-hex ships (foot 0) keep the plain range circle: an empty Callable.
 const _CELL_DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
-var _reach_edges := {}   # range -> PackedVector2Array of outline edges (pairs of ends), fan frame (x, z)
+var _reach_edges := {}   # range -> PackedVector2Array of outline edges (end, end, inward normal), fan frame (x, z)
 var _reach_memo := {}    # range -> {Vector3(bearing, start x, start z): distance}
 
 
@@ -5311,7 +5312,8 @@ func _cell_reach(foot: float, rng: int) -> Callable:
 
 
 # The outer edges of the cells within rng of a stern at (0,0) or a bow at (1,0), in the fan's frame. Each edge between a
-# legal cell and an illegal neighbour runs between the two corners it shares, a corner being the middle of three cells.
+# legal cell and an illegal neighbour runs between the two corners it shares, a corner being the middle of three cells;
+# the third entry of each triple points from the edge into its legal cell.
 func _cell_outline(rng: int) -> PackedVector2Array:
 	var ws: Vector3 = board.hex_world(0, 0)
 	var wb: Vector3 = board.hex_world(1, 0)
@@ -5332,7 +5334,60 @@ func _cell_outline(rng: int) -> PackedVector2Array:
 				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
 					var w: Vector3 = (c + board.hex_world(m.x, m.y)) / 3.0 - mid
 					out.append(Vector2(w.dot(ax), w.dot(az)))
+				var inward: Vector3 = board.hex_world(h.x, h.y) - board.hex_world(n.x, n.y)
+				out.append(Vector2(inward.dot(ax), inward.dot(az)).normalized())
 	return out
+
+
+# The outline a two-hex fan's rim is drawn along (empty for a one-hex ship, which keeps the range circle).
+func _cell_rim(foot: float, rng: int) -> PackedVector2Array:
+	if foot <= 0.0:
+		return PackedVector2Array()
+	_cell_reach(foot, rng)
+	return _reach_edges[rng]
+
+
+# The part of edge a-b inside the bearings lo to lo + span (radians, fan frame), or empty. Outline edges are short beside
+# the wedge, so an edge has at most one end outside it.
+static func _clip_wedge(a: Vector2, b: Vector2, lo: float, span: float) -> Array:
+	var fa := fposmod(atan2(a.y, a.x) - lo, TAU)
+	var fb := fposmod(atan2(b.y, b.x) - lo, TAU)
+	var ina := fa <= span
+	var inb := fb <= span
+	if ina and inb:
+		return [a, b]
+	if not ina and not inb:
+		return []
+	var f_out := fb if ina else fa
+	var phi := lo if f_out > (span + TAU) * 0.5 else lo + span
+	var dp := Vector2(cos(phi), sin(phi))
+	var ca := dp.cross(a)
+	var cb := dp.cross(b)
+	var cut := a + (b - a) * (ca / (ca - cb))
+	return [a, cut] if ina else [cut, b]
+
+
+# R497 (sol round 4 on PR 2508): a two-hex fan's rim runs along the clipped cell edges themselves, a stepped hex rim like
+# the move-range outline, never a chord across a corner. The stroke sits inside the legal cells (from a hair in to w in).
+func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, a0: float, a1: float, w: float, c: Color, keep) -> void:
+	var full := a1 - a0 >= 300.0
+	for i in range(0, cells.size(), 3):
+		var seg := [cells[i], cells[i + 1]] if full else _clip_wedge(cells[i], cells[i + 1], deg_to_rad(a0), deg_to_rad(a1 - a0))
+		if seg.is_empty():
+			continue
+		var nrm: Vector2 = cells[i + 2]
+		var p0: Vector2 = seg[0]
+		var p1: Vector2 = seg[1]
+		var mid := (p0 + p1) * 0.5
+		if keep != null and not bool(keep.call(Vector3(mid.x, 0.0, mid.y))):
+			continue   # issue 1446: this stretch of the rim lies off the board
+		var o0 := p0 + nrm * 0.05
+		var o1 := p1 + nrm * 0.05
+		var i0 := p0 + nrm * (w + 0.05)
+		var i1 := p1 + nrm * (w + 0.05)
+		for v in [o0, o1, i1, o0, i1, i0]:
+			st.set_color(c)
+			st.add_vertex(Vector3(v.x, 0.0, v.y))
 
 
 static func _cell_in(h: Vector2i, rng: int) -> bool:
@@ -5342,7 +5397,7 @@ static func _cell_in(h: Vector2i, rng: int) -> bool:
 # Where a ray from o along d first crosses the outline, pulled in a hair so the point stays on the legal cell.
 static func _ray_exit(edges: PackedVector2Array, o: Vector2, d: Vector2) -> float:
 	var best := INF
-	for i in range(0, edges.size(), 2):
+	for i in range(0, edges.size(), 3):
 		var e := edges[i + 1] - edges[i]
 		var den := d.cross(e)
 		if absf(den) < 0.000001:
@@ -5365,10 +5420,10 @@ static func _rim(t: float, rad: float, reach: Callable) -> float:
 	return reach.call(t, Vector3.ZERO) if reach.is_valid() else rad
 
 
-func _fan_mesh(a0: float, a1: float, rad: float, col: Color, reach := Callable()) -> MeshInstance3D:
+func _fan_mesh(a0: float, a1: float, rad: float, col: Color, cells := PackedVector2Array()) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 28 if not reach.is_valid() else 144   # R497: a cell-following rim needs finer steps
+	var n := 0 if not cells.is_empty() else 28   # R497: a two-hex fill fans out to its clipped cell edges instead (below)
 	if a1 - a0 < 300.0:   # the same range line as _fan_edge: half a hex past the arc's line at full range (issue 1589)
 		var da := rad_to_deg(asin(clampf(board.HW * 0.5 / rad, 0.0, 1.0)))
 		a0 -= da
@@ -5377,14 +5432,24 @@ func _fan_mesh(a0: float, a1: float, rad: float, col: Color, reach := Callable()
 		var t0 := deg_to_rad(lerpf(a0, a1, float(i) / n))
 		var t1 := deg_to_rad(lerpf(a0, a1, float(i + 1) / n))
 		# ship frame: bow +X, starboard +Z (relAng > 0 is starboard)
-		var p0 := Vector3(cos(t0), 0, sin(t0)) * _rim(t0, rad, reach)
-		var p1 := Vector3(cos(t1), 0, sin(t1)) * _rim(t1, rad, reach)
+		var p0 := Vector3(cos(t0), 0, sin(t0)) * rad
+		var p1 := Vector3(cos(t1), 0, sin(t1)) * rad
 		# F1: a faint fill (the old 0.16 washed half the board tan over the move hexes); the bright edge carries the shape
 		st.set_color(Color(col.r, col.g, col.b, 0.0))
 		st.add_vertex(Vector3.ZERO)
 		st.set_color(Color(col.r, col.g, col.b, 0.045))
 		st.add_vertex(p0)
 		st.add_vertex(p1)
+	var full := a1 - a0 >= 300.0
+	for i in range(0, cells.size(), 3):
+		var seg := [cells[i], cells[i + 1]] if full else _clip_wedge(cells[i], cells[i + 1], deg_to_rad(a0), deg_to_rad(a1 - a0))
+		if seg.is_empty():
+			continue
+		st.set_color(Color(col.r, col.g, col.b, 0.0))
+		st.add_vertex(Vector3.ZERO)
+		st.set_color(Color(col.r, col.g, col.b, 0.045))
+		for e in seg:
+			st.add_vertex(Vector3((e as Vector2).x, 0.0, (e as Vector2).y))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	var m := StandardMaterial3D.new()
@@ -5399,10 +5464,10 @@ func _fan_mesh(a0: float, a1: float, rad: float, col: Color, reach := Callable()
 
 
 # F1: the outline of a firing fan: a bright line along its range and its two sides, so arc and range read at a glance
-func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha := 0.75, keep = null, reach := Callable()) -> MeshInstance3D:
+func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha := 0.75, keep = null, reach := Callable(), cells := PackedVector2Array()) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 28 if not reach.is_valid() else 144   # R497: a cell-following rim needs finer steps
+	var n := 0 if not cells.is_empty() else 28   # R497: a two-hex rim follows its cell edges instead (below)
 	var c := Color(col.r, col.g, col.b, alpha)
 	var sides := [a0, a1]
 	if a1 - a0 < 300.0:   # the range line meets the sides half a hex outside the arc's line (below)
@@ -5421,6 +5486,8 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 		for v in [o0 * r0, o1 * r1, o1 * (r1 - w), o0 * r0, o1 * (r1 - w), o0 * (r0 - w)]:
 			st.set_color(c)
 			st.add_vertex(v)
+	if not cells.is_empty():
+		_cell_rim_tris(st, cells, a0, a1, w, c, keep)
 	if sides[1] - sides[0] < 300.0:
 		for a in sides:
 			var d := Vector3(cos(deg_to_rad(a)), 0, sin(deg_to_rad(a)))
