@@ -108,7 +108,7 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 # The plane gap between two hulls at their drawn rest poses. Height bands are not counted: the rest pose must clear on
 # the plane by itself (bands stay a second aid, RULEBOOK 7.10a).
 func _flat(a: SV, b: SV) -> float:
-	return ALT.flat_gap(a.rest_position(), a.flight_half, a.rest_heading(), b.rest_position(), b.flight_half, b.rest_heading())
+	return ALT.flat_gap(a.rest_position(), a.rest_half(), a.rest_heading(), b.rest_position(), b.rest_half(), b.rest_heading())
 
 
 # The height gap between two hulls (their bands), the second aid.
@@ -200,30 +200,59 @@ func _solid_gap(sv: SV) -> float:
 	var boxes: Array = []
 	for cell: Vector2i in BV.solid_cells(battle.V, battle.TBL.get("BLOCKING", {})):
 		boxes.append_array(REST.solid_hex_boxes(battle.board.hex_world(cell.x, cell.y)))
-	return REST.worst_gap(sv.rest_position(), sv.flight_half, sv.rest_heading(), boxes)
+	return REST.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), boxes)
+
+
+# The board's solid inventory must be exactly the cells a fixture expects, so a missing or extra cell fails here.
+func _cells_match(name: String, want: Array) -> bool:
+	var got: Array = BV.solid_cells(battle.V, battle.TBL.get("BLOCKING", {}))
+	var a: Array = []
+	for c: Vector2i in got:
+		a.append("%d,%d" % [c.x, c.y])
+	var b: Array = []
+	for c in want:
+		b.append("%d,%d" % [int(c[0]), int(c[1])])
+	a.sort()
+	b.sort()
+	var ok := a == b
+	if not ok:
+		_row("solid cells %s" % name, false, "board lists %s, fixture expects %s" % [a, b])
+	return ok
 
 
 # Solid hexes keep a clear ring: every class on every hex beside a solid hex, every facing, never reaches into it. The
 # solid hex comes the ways a battle has them: a station, rock, wreck or planet terrain cell, a one-hex map hole of each
-# kind, a two-hex station hole (a ship beside both of its hexes) and a station with a crowd of hulls round it.
+# kind, a two-hex station hole (a ship beside both of its hexes), a pinch between two solids, and a station with a crowd of
+# hulls round it. Each case names the solid cells it expects; the gap must be a real number, never INF.
 func _solids() -> void:
 	var cases := [
-		["station terrain", {"terrain": {"0,0": "station"}}, NB],
-		["rock terrain", {"terrain": {"0,0": "rock"}}, [NB[0], NB[2], NB[4]]],
-		["wreck terrain", {"terrain": {"0,0": "hulk"}}, [NB[1], NB[3], NB[5]]],
-		["planet terrain", {"terrain": {"0,0": "planet"}}, [NB[0], NB[3]]],
-		["station hole", {"map": {"holes": [{"kind": "station", "cells": [[0, 0]]}]}}, [NB[1], NB[4]]],
-		["hulk hole", {"map": {"holes": [{"kind": "hulk", "cells": [[0, 0]]}]}}, [NB[2], NB[5]]],
-		["asteroid hole", {"map": {"holes": [{"kind": "asteroid", "cells": [[0, 0]]}]}}, [NB[0]]],
-		["deadstar hole", {"map": {"holes": [{"kind": "deadstar", "cells": [[0, 0]]}]}}, [NB[3]]],
-		["two-hex station hole", {"map": {"holes": [{"kind": "station", "cells": [[0, 0], [1, -1]]}]}}, [[1, 0], [0, -1]]],
+		["station terrain", {"terrain": {"0,0": "station"}}, NB, [[0, 0]]],
+		["rock terrain", {"terrain": {"0,0": "rock"}}, [NB[0], NB[2], NB[4]], [[0, 0]]],
+		["wreck terrain", {"terrain": {"0,0": "hulk"}}, [NB[1], NB[3], NB[5]], [[0, 0]]],
+		["planet terrain", {"terrain": {"0,0": "planet"}}, [NB[0], NB[3]], [[0, 0]]],
+		["station hole", {"map": {"holes": [{"kind": "station", "cells": [[0, 0]]}]}}, [NB[1], NB[4]], [[0, 0]]],
+		["hulk hole", {"map": {"holes": [{"kind": "hulk", "cells": [[0, 0]]}]}}, [NB[2], NB[5]], [[0, 0]]],
+		["asteroid hole", {"map": {"holes": [{"kind": "asteroid", "cells": [[0, 0]]}]}}, [NB[0]], [[0, 0]]],
+		["deadstar hole", {"map": {"holes": [{"kind": "deadstar", "cells": [[0, 0]]}]}}, [NB[3]], [[0, 0]]],
+		["two-hex station hole", {"map": {"holes": [{"kind": "station", "cells": [[0, 0], [1, -1]]}]}}, [[1, 0], [0, -1]],
+			[[0, 0], [1, -1]]],
+		# The review's pinch (PR 2481 round 2): a ship at (0,0) with a station on one side and a rock on the other.
+		["station and rock pinch", {"terrain": {"1,0": "station", "0,-1": "rock"}}, [[0, 0]], [[1, 0], [0, -1]]],
+		# The last resort: solids on all six sides, so no turn or slide fits and the drawn hull must shrink in its hex.
+		["boxed in by six rocks", {"terrain": {"1,0": "rock", "1,-1": "rock", "0,-1": "rock", "-1,0": "rock",
+			"-1,1": "rock", "0,1": "rock"}}, [[0, 0]], NB],
 	]
 	for c in cases:
 		battle.V = c[1]
+		if not _cells_match(c[0], c[3]):
+			continue
 		var solid: Array = []
 		for cell: Vector2i in BV.solid_cells(battle.V, battle.TBL.get("BLOCKING", {})):
 			solid.append("%d,%d" % [cell.x, cell.y])
 		var worst := INF
+		var moved := 0
+		var shrunk := 0
+		var off_scale := 0
 		var n := 0
 		for fac in FACS:
 			for cls in _classes(fac):
@@ -233,13 +262,21 @@ func _solids() -> void:
 							continue   # R497: a two-hex bow never sits on a solid hex
 						var sv := _ship(fac, cls, int(d[0]), int(d[1]), f)
 						worst = minf(worst, _solid_gap(sv))
+						var at: Vector3 = battle.board.hex_world(int(d[0]), int(d[1]))
+						if sv.position.distance_to(at) > 0.0001 or int(sv.u.q) != int(d[0]) or int(sv.u.r) != int(d[1]):
+							moved += 1
+						shrunk += 1 if sv.rest_scale < 0.999 else 0
+						# The drawn hull carries the same scale the gap was measured at.
+						var want: float = sv.hull_basis.get_scale().abs().x * sv.rest_scale
+						off_scale += 1 if absf(sv.hull.transform.basis.get_scale().abs().x - want) > 0.001 * want else 0
 						n += 1
 						_clear_up()
-		_row("solid ring %s" % c[0], worst >= 0.0, "worst plane gap to a solid hex %.2f over %d hulls" % [worst, n])
-	# A station with a full ring round it: the faction's flagship and five more from its line. No hull reaches into the
-	# station hex, and hulls clear each other on the plane. The one allowance is the height band, the second aid (RULEBOOK
-	# 7.10, 7.10a): when two top-tier hulls are squeezed between the station and a third hull, they may split by band.
-	# Every such pair is counted and printed.
+		_row("solid ring %s" % c[0], worst >= 0.0 and is_finite(worst) and moved == 0 and off_scale == 0,
+			"worst plane gap to a solid hex %.2f over %d hulls; %d drawn smaller to fit (%d drawn at another scale); %d moved off their hex"
+			% [worst, n, shrunk, off_scale, moved])
+	# A station with a full ring round it: the faction's flagship and five more from its line, with no three top-tier
+	# hulls side by side round the ring (R497 puts the top tier on two hexes, so a ring of them cannot stand on six). No
+	# hull reaches into the station hex, and every two hulls clear each other on the plane; bands do not count.
 	battle.V = {"terrain": {"0,0": "station"}}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 24710
@@ -247,44 +284,59 @@ func _solids() -> void:
 		var line := _classes(fac)
 		var worst_solid := INF
 		var worst_pair := INF
-		var banded := 0
 		var bad := 0
-		for roll in 6:
+		var rolls := 0
+		var tries := 0
+		while rolls < 6 and tries < 200:
+			tries += 1
+			var picks: Array = [FLAGSHIP[fac]]
+			for k in 5:
+				picks.append(line[rng.randi() % line.size()])
+			if _three_top_in_a_row(picks):
+				continue
+			rolls += 1
 			var ships: Array = []
 			var taken: Array = ["0,0"]
-			for d in NB:
-				var cls: String = FLAGSHIP[fac] if ships.is_empty() else line[rng.randi() % line.size()]
+			for k in NB.size():
 				var f := rng.randi() % 6
-				var foot := _foot(cls, int(d[0]), int(d[1]), f)
+				var foot := _foot(picks[k], int(NB[k][0]), int(NB[k][1]), f)
 				if _clash(foot, taken):
 					continue   # R497: a two-hex ship's bow takes a ring hex, or would sit on the station
 				taken.append_array(foot)
-				ships.append(_ship(fac, cls, int(d[0]), int(d[1]), f))
+				ships.append(_ship(fac, picks[k], int(NB[k][0]), int(NB[k][1]), f))
 			for i in ships.size():
 				worst_solid = minf(worst_solid, _solid_gap(ships[i]))
 				for j in range(i + 1, ships.size()):
 					var g := _flat(ships[i], ships[j])
 					worst_pair = minf(worst_pair, g)
-					if g > 0.0:
-						continue
-					var both_top: bool = str(ships[i].u.cls) in TOP and str(ships[j].u.cls) in TOP
-					if both_top and _high(ships[i], ships[j]) > 0.0:
-						banded += 1
-					else:
+					if g <= 0.0:
 						bad += 1
+						if OS.has_environment("SIZE_DEBUG"):
+							print("  ring overlap %s %s(%d,%d f%d) %s(%d,%d f%d) %.2f" % [fac, ships[i].u.cls, ships[i].u.q,
+								ships[i].u.r, ships[i].u.facing, ships[j].u.cls, ships[j].u.q, ships[j].u.r, ships[j].u.facing, g])
 			_clear_up()
-		_row("station ring crowd %s" % fac, worst_solid >= 0.0 and bad == 0,
-			"worst gap to the station %.2f; worst plane gap between hulls %.2f; %d top-tier pairs split by bands, %d overlaps"
-			% [worst_solid, worst_pair, banded, bad])
+		_row("station ring crowd %s" % fac, rolls == 6 and worst_solid >= 0.0 and bad == 0,
+			"%d legal rolls; worst gap to the station %.2f; worst plane gap between hulls %.2f; %d overlaps"
+			% [rolls, worst_solid, worst_pair, bad])
 	battle.V = {}
+
+
+# Three top-tier hulls on neighbouring ring hexes (the ring wraps round).
+func _three_top_in_a_row(picks: Array) -> bool:
+	for k in picks.size():
+		var run := true
+		for m in 3:
+			run = run and str(picks[(k + m) % picks.size()]) in TOP
+		if run:
+			return true
+	return false
 
 
 func _small() -> void:
 	var across := HT.HEX_ACROSS
 	var inner := 0.5 * across
 	_row("strike craft fits its hex", HT.craft_length() < 0.5 * across, "%.2f long, hex %.2f" % [HT.craft_length(), across])
-	_row("board wreck length follows the law", is_equal_approx(float(BOARD.HULK_SCALE), HT.hulk_length()) and BOARD.HULK_SCALE <= across,
-		"%.2f long, hex %.2f" % [float(BOARD.HULK_SCALE), across])
+	_fitted_wrecks()
 	_row("hold beacon follows the law", is_equal_approx(BOARD.BEACON_LEN, HT.beacon_length()), "%.2f" % BOARD.BEACON_LEN)
 	_row("object sizes come from the law", is_equal_approx(HT.object_length("S1_51"), HT.craft_length())
 		and is_equal_approx(HT.object_length("O3_11"), HT.beacon_length()) and HT.object_length("V14_23") < 0.0,
@@ -300,6 +352,52 @@ func _small() -> void:
 		worst = maxf(worst, maxf(maxf(absf(box.position.x), absf(box.end.x)), maxf(absf(box.position.z), absf(box.end.z))))
 		wreck.free()
 	_row("fitted board wreck inside its hex", worst <= inner, "reaches %.2f from its centre over 12 seeds, hex %.2f" % [worst, inner])
+
+
+# A board wreck the way board.gd draws one (render/board.gd _place_hulk): the derelict at the shared wreck scale with a
+# random tilt and yaw, then BV.fit_hulk. Its fitted bounds must meet the size table's targets: never longer than
+# HT.hulk_length(), never past HT.hulk_fit_radius() from its hex centre, and at one of the two (not shrunk for nothing).
+# The multi-hex hole cap comes from the same table (world/test/hole_one_piece_check.gd measures the drawn hole).
+func _fitted_wrecks() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 24712
+	var shapes := [Vector3(1.0, 0.25, 0.35), Vector3(1.0, 0.6, 0.8), Vector3(0.6, 0.5, 0.6)]
+	var longest := 0.0
+	var reach := 0.0
+	var loose := 0
+	var n := 0
+	for shape: Vector3 in shapes:
+		for roll in 24:
+			var node := Node3D.new()
+			var mi := MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			mesh.size = shape
+			mi.mesh = mesh
+			node.add_child(mi)
+			world.add_child(node)
+			var c := Vector3(rng.randf_range(-40, 40), 0.0, rng.randf_range(-40, 40))
+			var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
+			node.transform = Transform3D(turn.scaled(Vector3.ONE * float(BOARD.HULK_SCALE)), c)
+			BV.fit_hulk(node, c)
+			var box := BV._bounds(node)
+			var span := maxf(box.size.x, box.size.z)
+			var far := 0.0
+			for corner in [Vector2(box.position.x, box.position.z), Vector2(box.end.x, box.position.z),
+					Vector2(box.position.x, box.end.z), Vector2(box.end.x, box.end.z)]:
+				far = maxf(far, (corner - Vector2(c.x, c.z)).length())
+			longest = maxf(longest, span)
+			reach = maxf(reach, far)
+			if span < HT.hulk_length() - 0.01 and far < HT.hulk_fit_radius() - 0.01:
+				loose += 1
+			n += 1
+			node.free()
+	_row("fitted board wreck meets the size table", longest <= HT.hulk_length() + 0.01
+		and reach <= HT.hulk_fit_radius() + 0.01 and reach < 0.5 * HT.HEX_ACROSS and loose == 0,
+		"%d wrecks: longest %.2f (table %.2f), farthest corner %.2f from its centre (table %.2f, hex %.2f), %d short of both"
+		% [n, longest, HT.hulk_length(), reach, HT.hulk_fit_radius(), 0.5 * HT.HEX_ACROSS, loose])
+	_row("wreck hole cap from the size table", is_equal_approx(BV.HULK_HOLE_MAX_LEN, HT.hulk_hole_max_len())
+		and BV.HULK_HOLE_MAX_LEN <= HT.drawn(float(HT.CLS_LEN["Super-dreadnought"])) + 0.01,
+		"%.2f, the largest class drawn" % BV.HULK_HOLE_MAX_LEN)
 
 
 # The fx debris collider sits under hull_pivot (fx.gd add_ship); a rest twist and slide must move it exactly as it moves

@@ -1042,7 +1042,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		if A.hull != null and A.hull.has_method("step"):
 			A.hull.patrol_limit = HT.wing_reach()   # issue 2499: the battle wing's own patrol reach
 			A.hull.patrol_target = 1.0
+			A.hull.max_span = HT.wing_span()   # issue 2499: and its span cap (the Chorus swarm draws its spores smaller)
 			A.hull.fit_formation()
+			A.hull.fit_span()
+			A.L = A.hull.length
 			A.hull.step(0.0)
 			for wk in 24:
 				A.hull.step(STEP)
