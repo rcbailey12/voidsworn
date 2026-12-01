@@ -350,6 +350,34 @@ func _pinch_flight() -> void:
 	_check(sv.position.distance_to(battle.board.hex_world(3, 0)) < 0.001, "pinch: the rules root stays on its hex")
 	_check(worst >= 0.0, "pinch: every frame of the approach clears each rock by plane or height (worst %.2f)" % worst)
 	print("movement playback: pinch scale %.3f, solid gap %.2f, worst approach gap to a rock %.2f" % [sv.rest_scale, solid_gap, worst])
+	# Codex round 3: a hull drawn smaller keeps its solved height. At a raised band with bob off, the drawn mesh's centre is
+	# where visual_position() says, and its box is the fitted box at the rest scale.
+	sv.calm = true
+	sv.set_band(6.0)
+	for i in 4:
+		sv._step_motion(DT)
+	var mi: MeshInstance3D = sv.meshes[0]
+	var box: AABB = mi.global_transform * mi.get_aabb()
+	var centre_off := box.get_center().distance_to(sv.visual_position())
+	var drawn_y := box.size.y * 0.5
+	_check(centre_off < 0.01 and absf(drawn_y - sv.rest_half().y) < 0.05 * sv.rest_half().y + 0.01,
+		"pinch: at band 6.00 and scale %.2f the drawn hull centres on its solved height (off %.3f, half height %.2f vs %.2f)"
+		% [sv.rest_scale, centre_off, drawn_y, sv.rest_half().y])
+	sv.set_band(float(preview.end_band))
+	sv.calm = false
+	for i in 4:
+		sv._step_motion(DT)
+	# Codex round 3: the departure preview leaves from the live eased rest pose (scale 0.85 here), not a full-size model.
+	var away := [{"q": 3, "r": 0, "f": 3, "rot": true}, {"q": 2, "r": 0, "f": 3}, {"q": 1, "r": 0, "f": 3}]
+	var leave: Dictionary = battle._preview_flight(u, away, false)
+	var start_k: float = battle._preview_model.gl_start_rest_scale
+	var live_k: float = sv._rest_k
+	var gone := _fly(sv, u, away, [])
+	_check(live_k < 0.999 and is_equal_approx(start_k, live_k),
+		"pinch: the departure preview starts at the live drawn scale (%.3f, ship %.3f)" % [start_k, live_k])
+	_check(float(gone.preview) <= 0.5, "pinch: the departure flies the previewed line (delta %.3f)" % float(gone.preview))
+	print("movement playback: pinch departure preview scale %.3f, preview delta %.3f, %d points" % [start_k, float(gone.preview),
+		(leave.points as PackedVector3Array).size()])
 	battle.V = {}
 	battle.TBL = {}
 	battle.views.clear()
@@ -397,6 +425,14 @@ func _pinch_two_hex() -> void:
 	battle._set_rest_band(u, sv)
 	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
 	var preview: Dictionary = battle._preview_flight(u, path, false)
+	# sol round 2 on PR 2508: the preview model flies with the same two-hex offset, and a one-hex flight of the same route
+	# is a different preview (the offset is in the cache key)
+	_check(battle._preview_model.foot_shift == sv.foot_shift, "two-hex pinch: the preview model carries the two-hex offset")
+	sv.foot_shift = Vector3.ZERO
+	var one_hex: Dictionary = battle._preview_flight(u, path, false)
+	_check(battle._preview_model.foot_shift == Vector3.ZERO and not is_same(one_hex, preview), "two-hex pinch: the same route flown as one hex gets its own preview")
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	preview = battle._preview_flight(u, path, false)
 	var solids: Array = []
 	for c in walls:
 		solids.append_array(battle.REST_POSE.solid_hex_boxes(battle.board.hex_world(int(c[0]), int(c[1]))))
@@ -411,16 +447,26 @@ func _pinch_two_hex() -> void:
 	sv.play_glide(data.steps, data.unit_s, data.opts)
 	var worst := INF
 	var frames := 0
+	var top_played := -INF
 	while (sv.burning() or frames < 240) and frames < 1200:
 		sv._step_motion(DT)
+		top_played = maxf(top_played, sv.position.y)
 		var at: Vector3 = sv.visual_position()
 		for box in boxes:
 			worst = minf(worst, _box_gap(at, sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
 		frames += 1
+	var played_band := sv.band_y
+	var top_preview := -INF
+	for pt in preview.points:
+		top_preview = maxf(top_preview, pt.y)
+	print("movement playback: two-hex pinch top preview %.2f, played %.2f" % [top_preview, top_played])
 	u.q = 3
 	u.r = 0
 	battle._set_rest_band(u, sv)
 	var settled: float = battle.REST_POSE.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), solids)
+	# sol round 2 on PR 2508: the preview flies the same drawn centre as playback, so they end on one band
+	_check(is_equal_approx(float(preview.end_band), played_band) and is_equal_approx(float(preview.end_band), sv.band_y),
+		"two-hex pinch: preview, glide end and spawn solve land on one band (%.2f / %.2f / %.2f)" % [float(preview.end_band), played_band, sv.band_y])
 	_check(ghost_gap >= 0.0, "two-hex pinch: the ghost keeps out of every rock hex (gap %.2f)" % ghost_gap)
 	_check(worst >= 0.0, "two-hex pinch: every frame of the flight clears each rock by plane or height (worst %.2f)" % worst)
 	_check(settled >= 0.0, "two-hex pinch: the settled hull keeps out of every rock hex (gap %.2f)" % settled)
@@ -432,6 +478,55 @@ func _pinch_two_hex() -> void:
 	battle.views.clear()
 	battle.VU.clear()
 	sv.free()
+
+
+# Sol round 2 on PR 2508: a two-hex hull pivoting in place sweeps its bow half a hex further than a one-hex hull, so the
+# flight's obstacle list must hold a hull two hexes off that the bow can reach.
+func _two_hex_pivot_obstacles() -> void:
+	var u := _unit("pivot_sd", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	u["two_hex"] = true
+	var sv: SV = _ship(u)
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	battle._set_rest_band(u, sv)
+	# the peer sits just past the bow hex: its box is beyond a one-hex hull's reach from the stern, inside the two-hex bow's
+	var peer: SV = _ship(_unit("pivot_peer", "Battleship", 2, 0, 3, 0.97))
+	var path := [{"q": 0, "r": 0, "f": 1, "rot": true}, {"q": 0, "r": 0, "f": 2, "rot": true}]
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var held := false
+	for box in data.opts.obstacles:
+		if (box["pos"] as Vector3).distance_to(peer.rest_position() + Vector3.UP * peer.elev) < 0.01: held = true
+	_check(held, "two-hex pivot: a hull two hexes off that the bow sweeps is in the flight's obstacles")
+	# every frame of the played pivot clears that hull by plane or height
+	var box := {"pos": peer.rest_position() + Vector3.UP * peer.elev, "yaw": peer.rest_heading(), "half": battle._flight_half(peer, 0.0, peer.rest_scale)}
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		worst = minf(worst, _box_gap(sv.visual_position(), sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	print("movement playback: two-hex pivot worst gap to the hull two hexes off %.2f" % worst)
+	_check(worst >= 0.0, "two-hex pivot: every frame clears the hull the bow sweeps past (worst %.2f)" % worst)
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+	peer.free()
+
+
+# Artoo on PR 2508 (531856d5): a two-hex ship's drawn gun reach follows the rule (range from the nearer hex). Stern 0,0,
+# bow 1,0, range 5: the hex 5 ahead of the bow is inside the rim, and a broadside hex 6 from both hexes is outside it.
+func _two_hex_fan_reach() -> void:
+	var rad: float = 5.0 * battle.board.HW + 0.5
+	var foot: float = HT.HEX_ACROSS * 0.5
+	var centre: Vector3 = (battle.board.hex_world(0, 0) + battle.board.hex_world(1, 0)) * 0.5
+	var to_ship := Basis(Vector3.UP, SV.yaw_of(0)).inverse()
+	var inside := func(q: int, r: int) -> bool:
+		var v: Vector3 = to_ship * (battle.board.hex_world(q, r) - centre)
+		return Vector2(v.x, v.z).length() <= battle._fan_reach(atan2(v.z, v.x), rad, foot)
+	_check(inside.call(6, 0), "two-hex fan: the hex five ahead of the bow is inside the forward rim")
+	_check(not inside.call(-3, 6), "two-hex fan: a broadside hex six from both hexes is outside the rim")
+	_check(inside.call(-2, 5) and inside.call(0, 5), "two-hex fan: broadside hexes five from a hex are inside the rim")
 
 
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
@@ -750,6 +845,8 @@ func _run() -> void:
 	_carrier_rest_band()
 	_pinch_flight()
 	_pinch_two_hex()
+	_two_hex_pivot_obstacles()
+	_two_hex_fan_reach()
 	_stern_sweep()
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()

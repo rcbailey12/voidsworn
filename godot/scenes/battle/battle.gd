@@ -3395,7 +3395,7 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := 
 		if step["kind"] == "move":
 			lo = lo.min(step["p"])
 			hi = hi.max(step["p"])
-	var radius := Vector2(half.x, half.z).length() + 1.0
+	var radius := Vector2(half.x, half.z).length() + 1.0 + sv.foot_shift.length()   # R497: a two-hex hull is drawn up to half a hex ahead of its stern, all round a pivot
 	var boxes: Array = []
 	for box in _hull_obstacles(sv, ram_target):
 		var ext: Vector3 = box["half"]
@@ -5195,6 +5195,7 @@ func _fans(id: String, host: Node3D = null) -> void:
 		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
 			continue
 		var rad: float = float(w["range"]) * board.HW + 0.5
+		var foot := _foot_x(id)   # R497: bearings from the footprint centre; reach from the nearer of the two hexes (_fan_reach)
 		var dk := "%s%d" % [arc, int(rad)]
 		if done.has(dk):
 			continue
@@ -5203,8 +5204,8 @@ func _fans(id: String, host: Node3D = null) -> void:
 		# F1: the edge only. Even a 4.5% fill washed half the board tan: it blends in linear light over a near-black board,
 		# which the tonemapper lifts to about a quarter brightness. --arc-fill brings the fill back for comparisons.
 		if args.has("arc-fill"):
-			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col))
-		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col))
+			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, foot))
+		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, 0.75, null, foot))
 
 
 # Issue 1446: the inspected enemy's gun arcs, one quiet bone outline per arc and range (line_style "arc_enemy", R362),
@@ -5251,7 +5252,7 @@ func _enemy_fans(id: String) -> void:
 		if done.has(dk):
 			continue
 		done[dk] = true
-		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep))
+		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep, _foot_x(id)))   # R497: reach from the two hexes
 
 
 # Issue 1446 (R246): the sides the rules have routed this ship's shield power to (a side that was struck since its own
@@ -5280,7 +5281,14 @@ static func _ready_next(w: Dictionary) -> bool:
 	return float(w["cd"] if w.get("cd") != null else 0) <= 1.0 and float(w["off"] if w.get("off") != null else 0) <= 1.0
 
 
-func _fan_mesh(a0: float, a1: float, rad: float, col: Color) -> MeshInstance3D:
+# R497 (Artoo on PR 2508): a two-hex ship's guns reach range hexes from the nearer of its stern and bow, so the drawn rim is
+# the outer edge of two range circles, one round each hex (foot = half a hex: each hex sits that far from the footprint
+# centre along the keel). t is the bearing in the ship frame (bow +X); foot 0 is the one-hex circle.
+static func _fan_reach(t: float, rad: float, foot: float) -> float:
+	return foot * absf(cos(t)) + sqrt(maxf(rad * rad - foot * foot * sin(t) * sin(t), 0.0))
+
+
+func _fan_mesh(a0: float, a1: float, rad: float, col: Color, foot := 0.0) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 28
@@ -5292,8 +5300,8 @@ func _fan_mesh(a0: float, a1: float, rad: float, col: Color) -> MeshInstance3D:
 		var t0 := deg_to_rad(lerpf(a0, a1, float(i) / n))
 		var t1 := deg_to_rad(lerpf(a0, a1, float(i + 1) / n))
 		# ship frame: bow +X, starboard +Z (relAng > 0 is starboard)
-		var p0 := Vector3(cos(t0), 0, sin(t0)) * rad
-		var p1 := Vector3(cos(t1), 0, sin(t1)) * rad
+		var p0 := Vector3(cos(t0), 0, sin(t0)) * _fan_reach(t0, rad, foot)
+		var p1 := Vector3(cos(t1), 0, sin(t1)) * _fan_reach(t1, rad, foot)
 		# F1: a faint fill (the old 0.16 washed half the board tan over the move hexes); the bright edge carries the shape
 		st.set_color(Color(col.r, col.g, col.b, 0.0))
 		st.add_vertex(Vector3.ZERO)
@@ -5314,7 +5322,7 @@ func _fan_mesh(a0: float, a1: float, rad: float, col: Color) -> MeshInstance3D:
 
 
 # F1: the outline of a firing fan: a bright line along its range and its two sides, so arc and range read at a glance
-func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha := 0.75, keep = null) -> MeshInstance3D:
+func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha := 0.75, keep = null, foot := 0.0) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 28
@@ -5327,11 +5335,13 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 	for i in n:
 		var t0 := deg_to_rad(lerpf(a0, a1, float(i) / n))
 		var t1 := deg_to_rad(lerpf(a0, a1, float(i + 1) / n))
+		var r0 := _fan_reach(t0, rad, foot)
+		var r1 := _fan_reach(t1, rad, foot)
 		var o0 := Vector3(cos(t0), 0, sin(t0))
 		var o1 := Vector3(cos(t1), 0, sin(t1))
-		if keep != null and not bool(keep.call((o0 + o1) * 0.5 * rad)):
+		if keep != null and not bool(keep.call((o0 * r0 + o1 * r1) * 0.5)):
 			continue   # issue 1446: this stretch of the rim lies off the board
-		for v in [o0 * rad, o1 * rad, o1 * (rad - w), o0 * rad, o1 * (rad - w), o0 * (rad - w)]:
+		for v in [o0 * r0, o1 * r1, o1 * (r1 - w), o0 * r0, o1 * (r1 - w), o0 * (r0 - w)]:
 			st.set_color(c)
 			st.add_vertex(v)
 	if sides[1] - sides[0] < 300.0:
@@ -5342,7 +5352,8 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 			# runs half a hex outside that line, along the far edge of the hexes on it, never through their middles
 			var out: Vector3 = Vector3(d.z, 0, -d.x) * (board.HW * 0.5) * (1.0 if a == sides[0] else -1.0)
 			var near: Vector3 = d * 6.0 + out
-			var reach_r := sqrt(maxf(rad * rad - board.HW * board.HW * 0.25, 1.0))
+			var side_r := _fan_reach(deg_to_rad(a), rad, foot)
+			var reach_r := sqrt(maxf(side_r * side_r - board.HW * board.HW * 0.25, 1.0))
 			if keep != null:   # issue 1446: stop the side where it leaves the board
 				var full := reach_r
 				reach_r = 6.0
@@ -5538,8 +5549,9 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 		data = _glide_plan_data(sv, u, path, charge, ram_target)
 	# The solver inputs include the actual nearby hull and rock boxes, not just a rules version.
 	# A pose, route, Reduce motion or obstacle change can't reuse a stale flight.
+	# issue 2471: the live eased rest pose too, since the glide leaves from where the hull is drawn
 	var key := [sv.get_instance_id(), sv.position, sv.cur_yaw, sv.band_y, sv.hull_lift, sv.L, sv.tp,
-		reduce_motion, segments, data]
+		sv._rest_y, sv._rest_s, sv._rest_k, sv.foot_shift, reduce_motion, segments, data]
 	var signature := hash(key)
 	var cached: Dictionary = _flight_previews.get(signature, {})
 	if cached.get("key") == key:
@@ -5552,6 +5564,10 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 	_preview_model.cur_yaw = sv.cur_yaw
 	_preview_model.L = sv.L
 	_preview_model.band_y = sv.band_y
+	_preview_model._rest_y = sv._rest_y
+	_preview_model._rest_s = sv._rest_s
+	_preview_model._rest_k = sv._rest_k
+	_preview_model.foot_shift = sv.foot_shift   # R497: the preview flies the same two-hex drawn centre as playback
 	var points := PackedVector3Array()
 	var end_band := sv.band_y
 	if segments:
@@ -5684,8 +5700,8 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 	if is_instance_valid(ghost_hull):
 		var end_band := float(preview.get("end_band", sv.band_y))
 		# issue 2471: the ghost stands in the drawn rest pose the hull will settle into at that hex
-		var rest := Transform3D(Basis(Vector3.UP, float(preview.get("rest_yaw", 0.0)))
-			* Basis.from_scale(Vector3.ONE * float(preview.get("rest_scale", 1.0))), preview.get("rest_shift", Vector3.ZERO) + sv.foot_shift)   # R497: a two-hex hull sits forward of its stern hex
+		var rest := ShipView.rest_xf(float(preview.get("rest_yaw", 0.0)), preview.get("rest_shift", Vector3.ZERO) + sv.foot_shift,
+			float(preview.get("rest_scale", 1.0)), sv.hull_lift + end_band)   # R497: a two-hex hull sits forward of its stern hex
 		ghost_hull.transform = rest * Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
 
 

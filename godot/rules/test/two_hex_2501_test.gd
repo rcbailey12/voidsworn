@@ -31,6 +31,7 @@ func _init() -> void:
 	_ram_and_board()
 	_settle()
 	_sol_review()
+	_sol_review_2()
 	print("two_hex_2501 failures: ", failures)
 	quit(int(failures > 0))
 
@@ -235,17 +236,13 @@ func _sol_review() -> void:
 	p["fx"]["chaser"] = true
 	b["hexMoved"] = 0
 	var mr = R.moveRules(b)
-	R.eval_begin()
-	var cells := {}
-	var guns = R._ai_threat_guns([p], b)
-	var v = R.dup(b)
-	R.evalThreatVet(v, guns, cells, mr, false, true)
-	v["facing"] = 0
-	var cached: float = R.evalThreatVet(v, guns, cells, mr, false, true)
-	R.eval_end()
-	var uncached: float = R.evalThreatVet(v, R._ai_threat_guns([p], b), {}, mr, false, true)
-	_check(absf(cached - uncached) < 1e-6, "turning in place scores the same threat cached and uncached (%.2f, %.2f)" % [cached, uncached])
+	p["q"] = 6; p["r"] = 8; p["facing"] = 1
+	var sw := _threat_turn(b, p, mr, false, 1, 4)   # Swivel only: the damage key (a shooter whose damage reads the bearing)
+	_check(absf(sw[0] - sw[1]) < 1e-6, "Swivel: turning in place scores the same threat cached and uncached (%.2f, %.2f)" % sw)
 	p["fx"].erase("chaser")
+	p["q"] = 7; p["r"] = 8; p["facing"] = 0
+	var le := _threat_turn(b, p, mr, true, 3, 0)    # line evasion only: the aim key
+	_check(absf(le[0] - le[1]) < 1e-6, "line evasion: turning in place scores the same threat cached and uncached (%.2f, %.2f)" % le)
 	# 4. the AI's ram score starts at the bow, as the ram itself does: a target already at the bow has no run-up
 	b["facing"] = 3; p["q"] = 10; p["r"] = 8
 	_check(R.ramInfo(b) == null and R.ramSetup(b, b, 4) == 0.0, "no ram score with the target already against the bow")
@@ -310,6 +307,69 @@ func _sol_review() -> void:
 	R.treeRoundStart()   # control: with the rocks gone it joins the line on two open hexes
 	_check(kept and not R.jt(a.get("treeOff")) and R.footFits(a, a["q"], a["r"], a["facing"]),
 		"a reserve with no room for both hexes stays in reserve, and joins once there is room")
+
+
+# The veteran threat to a two-hex ship after it turns in place from f0 to f1, with the scoring caches warmed at f0,
+# against the same score with no caches.
+func _threat_turn(b, p, mr, line_evade: bool, f0: int, f1: int) -> Array:
+	b["facing"] = f0
+	R.eval_begin()
+	var cells := {}
+	var guns = R._ai_threat_guns([p], b)
+	var v = R.dup(b)
+	R.evalThreatVet(v, guns, cells, mr, false, line_evade)
+	v["facing"] = f1
+	var cached: float = R.evalThreatVet(v, guns, cells, mr, false, line_evade)
+	R.eval_end()
+	var uncached: float = R.evalThreatVet(v, R._ai_threat_guns([p], b), {}, mr, false, line_evade)
+	return [cached, uncached]
+
+
+# Sol review round 2 on PR 2508 (2769acbd).
+func _sol_review_2() -> void:
+	# a pivot inside a planned route needs the room a direct turn needs: never pivots with the stern over a rock
+	_start(["harrow"])
+	_clear_board()
+	var b := _boss()
+	b["q"] = 12; b["r"] = 8; b["facing"] = 3; b["mp"] = 5; b["turnsLeft"] = 2; b["postFire"] = false; b["braced"] = false
+	for x in R.B["units"]:
+		if not is_same(x, b): x["q"] = 2; x["r"] = 2
+	R.B["terrain"] = {"13,8": "rock"}   # behind the stern: the stern can back over it, but may not pivot on it
+	R._ob.clear()
+	var reach: Dictionary = R.computeReach(b)
+	var bad := 0
+	var pivots := 0
+	for st in reach.states:
+		R.resolveReachRoute(reach, st)
+		for step in st.get("path", []):
+			if step.get("rot"):
+				pivots += 1
+				if not R.footFits(b, step.q, step.r, step.f): bad += 1
+	_check(pivots > 0 and bad == 0, "every pivot in a planned route has the room a direct turn needs (%d pivots, %d without room)" % [pivots, bad])
+	_clear_board()
+	# a reserve entering on two hexes never shares another ship's bow, whatever the unit order
+	_start(["ascendant", "harrow"], {"lineage": {"id": "vex", "picks": ["vex:B:0:1"], "capstone": null}})
+	var a = null
+	for x in R.B["units"]:
+		if x["side"] == "player" and R.hx2(x): a = x
+	var boss := _boss()
+	_clear_board()
+	a["treeOff"] = 1; a["treeReserve"] = 1
+	R.B["treeReserve"] = [a["id"]]
+	R.B["round"] = 2
+	var h = R.edgeHex("player")
+	var bow = R.footAt(h.q, h.r, a["facing"])[1]
+	boss["facing"] = 0; boss["q"] = bow.q - 1; boss["r"] = bow.r   # the boss's bow sits where the reserve's bow would enter
+	if boss["q"] == h.q and boss["r"] == h.r:
+		boss["facing"] = 3; boss["q"] = bow.q + 1
+	R.B["units"].erase(a); R.B["units"].insert(0, a)   # listed first, as in the review's repro
+	R.treeRoundStart()
+	var clash := false
+	for x in R.footOf(a):
+		for y in R.footOf(boss):
+			if int(x.q) == int(y.q) and int(x.r) == int(y.r): clash = true
+	_check(not R.jt(a.get("treeOff")) and not clash, "a reserve listed first never enters on another ship's bow")
+	_clear_board()
 
 
 func _ends(u) -> Dictionary:
