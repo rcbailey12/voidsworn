@@ -11,7 +11,7 @@ reviews run gpt-6.2-sol (R502); every review is a PR comment (R499). Neon is bac
 
 **This page does not copy the queue.** Live state is the open PRs (https://github.com/rcbailey12/voidsworn/pulls), each
 PR's newest Board comment, and the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda, phases 0 to 4; full playtest
-after phase 4, R495; one bug-only smoke exe after phase 0). A timing bench pass is never a visual sign-off: look pictures
+after phases 0 to 3 plus the sound milestone, R515; phase 4 lanes are not a gate; one bug-only smoke exe after phase 0 stays separate). A timing bench pass is never a visual sign-off: look pictures
 are judged separately at camera 170, camera 26 and a close view (R509).
 
 **Phase 0 merge order (battle.gd hot file, backlog_path 0a):** 2357, then 2494, then 2489, then 2446 (after its sol
