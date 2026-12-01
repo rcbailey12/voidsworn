@@ -84,6 +84,126 @@ func _setup(ab: String, scen := "s1", cmd := false) -> void:
 	b.sel = b.act_id
 
 
+# sol's round 11 bypass: a tree effect added beside AFTER_MOVE_FX through the treeHas wrapper, moving the ship one hex.
+class BypassRules extends "res://rules/rules.gd":
+	func treeAfterMove(u) -> void:
+		super(u)
+		if u != null and treeHas("firstLight"): u["q"] = int(u["q"]) + 1
+
+
+# Every skill key in the tree catalogue, flown by its own admiral. Returns "key: why" for each one that differs.
+func _turn_oracle_all(a) -> Array:
+	var out := []
+	for key in a.R.TREE_FX.keys():
+		var why := _turn_oracle(a, str(key))
+		if why != "": out.append(why)
+	return out
+
+
+# a saved copy of the battle back in play; the acting ship is the same dictionary as its row in units, as in a live battle
+func _restore(R, node: Array) -> void:
+	R.B = node[0].duplicate(true); R.rng.rng_s = node[1]; R.UID = node[2]; R.UNDO = null
+	var au = R.B.get("activeUnit")
+	if au is Dictionary:
+		for y in R.B["units"]:
+			if y["id"] == au["id"]: R.B["activeUnit"] = y; break
+
+
+func _board_key(R) -> String:
+	var parts := []
+	for y in R.B["units"]:
+		if not R.jt(y.get("dead")): parts.append("%s@%d,%d,%d/%s" % [str(y["id"]), int(y["q"]), int(y["r"]), int(y["facing"]), str([y.get("mp"), y.get("turnsLeft"), R.z0(y.get("treeFreeTurn")), R.jt(y.get("pivotUsed")), R.z0(y.get("postMp"))])])
+	parts.sort()
+	return ";".join(parts)
+
+
+# One skill: a battle with that skill's lineage and its admiral's Command given, the first warship with two turns and two
+# movement. The oracle plays every run of turns for real through api.rotate on a saved copy of the battle; the turn search
+# (_pivotStates) runs on the start. Both report the set of states (_board_key). "" when they match.
+func _turn_oracle(a, key: String) -> String:
+	var R = a.R
+	var parts := key.split(":")
+	var adm := parts[0]
+	var lin := {"id": adm, "picks": [], "capstone": null}
+	if parts[1] == "cap": lin["capstone"] = int(parts[2])
+	else: lin["picks"] = [key]
+	var A = R.ADMIRALS.get(adm)
+	if A == null: return key + ": no admiral"
+	var scen := {"sector": 1, "fac_player": A.get("fac", "voidsworn"), "obj": "rout", "shape": "open", "map": "open", "dep": "line",
+		"kind": "battle", "rounds": 6, "bot": "full", "seed": 4242, "admiral": adm, "fleet": A.get("start", []).duplicate(), "fac": "deathless",
+		"enemies": ["d_scythe_s"], "cmdRound": 1, "lineage": lin}
+	a.new_battle_scenario(scen)
+	if R.B == null or a.phase != "player": return key + ": no player phase"
+	var ship = null
+	for y in R.alive("player"):
+		if not R.jt(y.get("isSq")) and not R.jt(y.get("transport")): ship = y; break
+	if ship == null: return key + ": no warship"
+	var before: Array = ship.keys()
+	a.command()
+	# a once-a-battle mark the Command's own moves set (such as the mirror spent at the end of scatter) is taken off, so the
+	# turns can still trigger the effect
+	for k in ship.keys():
+		if str(k).begins_with("tree") and not before.has(k): ship.erase(k)
+	# a close fight, so position effects can fire: the ship mid-board, an ally at its stern (a swap) and one more beside it
+	# (a formation), an enemy two hexes off its bow quarter (a mirror or a best facing); everyone else well away
+	var f := int(ship["facing"])
+	ship["q"] = 0; ship["r"] = 10
+	var near := [[(f + 3) % 6, 1], [(f + 2) % 6, 1]]
+	var others := []
+	for y in R.alive("player"):
+		if not is_same(y, ship) and not R.jt(y.get("isSq")): others.append(y)
+	for i in others.size():
+		var o = others[i]
+		if i < near.size():
+			var dv = R.DIRS[near[i][0]]
+			o["q"] = int(dv[0]); o["r"] = 10 + int(dv[1])
+		else:
+			o["q"] = -30 + i; o["r"] = 20
+	var foe = null
+	for y in R.alive("enemy"):
+		if not R.jt(y.get("isSq")): foe = y; break
+	if foe != null:
+		var dv2 = R.DIRS[(f + 1) % 6]
+		foe["q"] = 2 * int(dv2[0]); foe["r"] = 10 + 2 * int(dv2[1])
+	for y in R.B["units"]:
+		R.B["terrain"].erase(R.hkey(int(y["q"]), int(y["r"])))
+	for k2 in range(-1, 2):
+		for j2 in range(-1, 2): R.B["terrain"].erase(R.hkey(k2, 10 + j2))
+	ship["turnsLeft"] = 2; ship["mp"] = 2; ship["postFire"] = false; ship["postMp"] = 0; ship["braced"] = false; ship["pivotUsed"] = false
+	var id := str(ship["id"])
+	var keep_h = a.human_handoff
+	a.human_handoff = true
+	# the turn search, on the start
+	var found := {}
+	R._pivotStates(ship, func(_x) -> bool:
+		found[_board_key(R)] = true
+		return false)
+	# the oracle: every run of real turns, from saved copies of the battle
+	var real := {}
+	var seen := {}
+	var queue: Array = [[R.B.duplicate(true), R.rng.rng_s, R.UID, 0]]
+	var n := 0
+	while not queue.is_empty() and n < 400:
+		var node: Array = queue.pop_back()
+		_restore(R, node)
+		real[_board_key(R)] = true
+		var whole := JSON.stringify(R.B)
+		if seen.has(whole): continue
+		seen[whole] = true
+		n += 1
+		var me = a.unit(id)
+		if me == null or not R.canRotate(me) or int(node[3]) >= 6: continue
+		for d in [1, -1]:
+			_restore(R, node)
+			a.rotate(id, d)
+			queue.append([R.B.duplicate(true), R.rng.rng_s, R.UID, int(node[3]) + 1])
+	a.human_handoff = keep_h
+	var fk := found.keys(); fk.sort()
+	var rk := real.keys(); rk.sort()
+	if fk != rk: return "%s: search %d boards, real %d" % [key, fk.size(), rk.size()]
+	return ""
+
+
 func R0():
 	return api.R
 
@@ -606,12 +726,22 @@ func _run() -> void:
 				await b._auto_end(b.act_id)
 				check(b.hud.toasts.size() == 1 and b.ended_how == "nothing_left", "fire() %s: the toast, then the ship ends (%s)" % [tag, b.ended_how])
 			api.human_handoff = false
-	# 8. Codex rounds 9 and 10: a turn is played for real only when the tree holds an after-move effect. treeAfterMove
+	# 8. Codex rounds 9 to 11: a turn is played for real only when the tree holds an after-move effect. treeAfterMove
 	#    dispatches from AFTER_MOVE_FX and the turn search reads the same table, so a new effect is one row, seen by both.
-	var src := FileAccess.get_file_as_string("res://rules/rules.gd")
-	var at := src.find("func treeAfterMove(")
-	var body := src.substr(at, src.find("\nfunc ", at + 10) - at)
-	check(body.count("treeSkill(") == 1 and body.count("treeHas(") == 0 and body.contains("AFTER_MOVE_FX"), "treeAfterMove only dispatches from AFTER_MOVE_FX")
+	#    The proof is behaviour, not source: for every skill in the admiral tree catalogue, flown with its own admiral and
+	#    lineage and that admiral's Command given, every run of real turns through the API (api.rotate) must reach the same
+	#    set of states (every ship's q, r, facing and turn budget) that the turn search reports. sol's bypass (a treeHas("firstLight")
+	#    helper beside the table that moves the ship) must fail it.
+	var bad := _turn_oracle_all(api)
+	check(bad.is_empty(), "turn oracle: every tree skill's real turns match the turn search (%d skills differ: %s)" % [bad.size(), str(bad.slice(0, 5))])
+	var byp = API.new()
+	byp.load_rules()
+	var RB = BypassRules.new()
+	check(RB.load_tables("res://rules/data/tables.json") == "", "bypass fixture: the tables load")
+	byp.R = RB
+	var miss := _turn_oracle(byp, "vaelen:C:0:1")
+	check(miss != "", "turn oracle: sol's bypass (a First Light helper beside the table that moves the ship) is caught (%s)" % miss)
+	check(_turn_oracle(api, "vaelen:C:0:1") == "", "turn oracle: the same First Light lineage passes on the real rules")
 	# sol's First Light case: a facing effect registered as one row turns the played search on and the search follows it
 	api.new_battle_scenario("t_firstlight")
 	var fl = null

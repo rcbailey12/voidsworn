@@ -184,7 +184,7 @@ nemesis_clash_test 3
 nemesis_hail_check 10
 nemesis_teach_test 1
 nose_first_check 6
-nothing_left_2463_test 40
+nothing_left_2463_test 50
 onboarding_test 5
 opening_exit_1826_check 23
 overlay_walk_2463_test 25
