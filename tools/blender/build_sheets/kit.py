@@ -178,7 +178,8 @@ class Kit:
         self.built = []         # every part built: id, kind, inv ids, shaped, detailed (the inventory ticks)
         self.fitdata = []       # arcs, exhaust cones and apertures for the fit check
         self.keepouts = []      # (centre, radius): no hull plate under a mount
-        self.xunits = {}        # object name -> (face's piece index, piece names[, piece units]): clash.py CROSS units through batching
+        self.xunits = {}        # object name -> (face's piece index, piece names, piece ties, piece paints): clash.py CROSS units
+        self.seats = {}         # part id -> the point the part was placed at: clash.py CROSS exempts only the hull piece there
         self.allow = []         # (grp a, grp b, why): touching on purpose (a part mounted on another part)
         self.fixes = []         # (clash, how it was fixed): the fit report's second column
         self._pending = []
@@ -671,6 +672,7 @@ class Kit:
         """place a kit part: transform it, write one object per (role, material), register it for the inventory ticks
         and its mount footprint as a plate keep-out"""
         part.transform(M)
+        self.seats[fid] = tuple(M.translation)
         groups = {}
         names = []
         doors = []
@@ -685,8 +687,9 @@ class Kit:
             o = len(V); V.extend(c['verts']); F.extend([tuple(x + o for x in f) for f in c['faces']])
             names.append(c['name'])
             # a piece the kit marks c['cross_ok'] (it wraps or pierces by design, the kit says why) is no crossing unit
-            xi, xn, xu = xs.setdefault(key, ([], [], []))
+            xi, xn, xu, xm = xs.setdefault(key, ([], [], [], []))
             xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else ('@' + c['tie'] if c.get('tie') else ''))
+            xm.append(c['mat'])
         piv = None
         if pivot is not None:
             # R219: a turret's turning pieces hang from a pivot empty at the ring centre (local +Z = the mount normal),
@@ -1084,8 +1087,9 @@ class Kit:
                 o = len(V); V.extend(c['verts']); F.extend([tuple(x + o for x in f) for f in c['faces']])
                 names.append(c['name'])
                 # each item (one scute, one blade with its own steps) stays one crossing unit through the merge
-                xi, xn, xu = xs.setdefault(c['mat'], ([], [], []))
+                xi, xn, xu, xm = xs.setdefault(c['mat'], ([], [], [], []))
                 xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else '%s#%d' % (name, k_))
+                xm.append(c['mat'])
         for m, (V, F) in groups.items():
             ob = self._obj('%s_%s' % (name, m), V, F, m, grp='hull', smooth=getattr(HP, 'SMOOTH', False))
             self.xunits[ob.name] = xs[m]

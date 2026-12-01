@@ -471,18 +471,23 @@ global learning and shaping the approach". So the method, for every ship of ever
 - Layered dressing never passes through itself (issue 2460 round 3, the root cause map: E11's stern blades touched, so DRESS
   passed them, but they crossed). The CROSS test (clash.py check 2d) is on by default, read from what the kit names a piece:
   blades, feathers, fins, vanes, shades, scutes, shingles, slabs, louvres, lappets, plates (a kit plate piece), layers and
-  steps fail when one unit's faces cross another's. Names are read by word, singular or plural, inside compound words; any
-  off word wins (blade_a_welds is a weld, a corona line is off) and paint words never count (shade2, the silver of gw_silver). Units survive
-  batching: K.emit and K.grown_hull record each face's kit piece (K.xunits), so two lappets merged into one part object stay
-  two units, the paint splits of one piece across a part's objects stay one, and each grown item (a blade with its own
-  steps) is one; a merged hull object without that record counts each mesh piece as a unit. A piece names its host
-  first and joins it (blade3_step joins blade3, plate_00_layer1 joins plate_00, layer0_plate joins layer0); every other
-  name is its own unit, kind included (blade3 and fin3, lappet0 and lappet2). Tie anything else by hand: K.tie(object,
-  host) or a kit piece's p.comps[-1]['tie'] = host; and K.no_cross(object, set, unit) ties pieces into a unit by hand. A part's mount is seated into the
-  hull by design, so it is not tested against hull pieces (MOUNT and CLASH test that seat); it is against other parts. Pieces that wrap, pierce or
-  inlay by design are off: rivets, studs, bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and
-  light strips, and the interiors; K.cross_ok(object, why) opts one object out, and a kit opts one piece out where it is
-  built with p.comps[-1]['cross_ok'] = why (a cooling ring cast round a barrel, a support arm rooted through a vane). The hull plating layers (plates and panels
+  steps fail when one piece's faces cross another's. Names are read by word, singular or plural, inside compound words; any
+  off word wins (blade_a_welds is a weld, a corona line is off), and a piece's own paint words never count (the silver of
+  star_fin0 painted gw_silver), while a piece named like a paint is still its kind (a shade named shade2). Pieces survive
+  batching: K.emit and K.grown_hull record each face's kit piece and paint (K.xunits), and every mesh island of a piece is
+  its own slab, so lappets merged into one part object, or slabs merged into one piece before the kit saw them, still fail
+  when they cross; a grown item (a blade with its own steps) is one piece. Two pieces may cross only when one is laid on
+  the other, directly or through the pieces between: a piece names its host first (blade3_step on blade3, plate_00_layer1
+  on plate_00, layer0_plate on layer0); every other name is its own piece, kind included (blade3 and fin3, lappet0 and
+  lappet2). Tie anything else by hand, one pair at a time: K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host
+  (E13's blade layers, E14's stepped block, an Eclipse halo arm to its own vane); K.no_cross(object, set, unit) groups
+  objects by hand. A part's mount is exempt only against its seat, the hull piece under the point the kit placed it at
+  (K.seats); a mount cutting any other hull piece fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
+  bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and light strips, and the interiors;
+  K.cross_ok(object, why) opts one object out, and a kit piece's p.comps[-1]['cross_ok'] = why opts one piece out. Fix
+  the clearance in the shared builder before reaching for either (sol round 3: the Sunward twin barrels now stand 3.6
+  calibres apart and each cooling ring is narrower than its pitch; claw armour is held back from every knuckle by its
+  reach times tan(half the bend)). The hull plating layers (plates and panels
   objects) are stacked and overlapped by design (R275, R292): their crossings are counted in the fit json, not failed. Lay
   overlapping rows aft first, bed each root in the hull and lift only the tail, by the measured height of the row behind (its
   step plates included) under the blade's footprint; size blades by the real distance to their neighbours, not by equal

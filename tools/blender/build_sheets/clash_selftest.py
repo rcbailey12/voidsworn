@@ -37,7 +37,7 @@ class FakeK:
         self.coll = bpy.data.collections.new('selftest')
         bpy.context.scene.collection.children.link(self.coll)
         self.features, self.fitdata, self.fixes, self.allow = [], [], [], []
-        self.xunits, self.masses = {}, []
+        self.xunits, self.masses, self.seats = {}, [], {}
 
     def obj(self, name, mesh, grp='hull', role=None, **props):
         me = bpy.data.meshes.new(name); me.from_pydata(mesh[0], [], mesh[1]); me.update()
@@ -47,13 +47,13 @@ class FakeK:
             ob[k] = v
         return ob
 
-    def batched(self, name, pieces, grp='hull', units=None, **kw):
+    def batched(self, name, pieces, grp='hull', units=None, paints=None, **kw):
         """several kit pieces merged into one object, the way K.emit and K.grown_hull batch them, with each face's piece kept"""
         V, F, ids = [], [], []
         for i, (_, m) in enumerate(pieces):
             o = len(V); V += list(m[0]); F += [tuple(j + o for j in q) for q in m[1]]; ids += [i] * len(m[1])
         ob = self.obj(name, (V, F), grp=grp, **kw)
-        self.xunits[name] = (ids, [n for n, _ in pieces]) + ((units,) if units else ())
+        self.xunits[name] = (ids, [n for n, _ in pieces], units or [''] * len(pieces), paints or [None] * len(pieces))
         return ob
 
     def hull(self):
@@ -212,6 +212,41 @@ def _(K):
 def _(K):
     K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
     K.batched('G1_mount_iron', [('plate', box((0, -0.2, 1.05), (0.4, 0.2, 1.2)))], grp='G1')
+    K.seats['G1'] = (0.2, 0, 1.1)
+
+
+@case('a part mount cutting through a hull blade that is not its seat fails (sol round 3)', dict(CROSS=1))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2)))], grp='G1')
+    K.seats['G1'] = (0.8, 0, 1.1)
+
+
+@case('a kit piece named like a paint (shade2, painted mauve) is still a shade (sol round 3)', dict(CROSS=1))
+def _(K):
+    bpy.data.materials.get('shade2') or bpy.data.materials.new('shade2')
+    K.hull()
+    K.obj('N1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='N1')
+    K.batched('N1_body_mauve', [('shade1', box((-0.5, -0.5, 1.2), (0.5, 0.5, 1.3))), ('shade2', box((0, -0.2, 1.25), (0.8, 0.2, 1.4)))],
+              grp='N1', role='body', paints=['mauve', 'mauve'])
+
+
+@case('two slabs merged into one kit piece before batching still fail when they cross (sol round 3)', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('housing_plate_violet', join(box((-0.5, -0.5, 1.2), (0.5, 0.5, 1.3)), box((0, -0.2, 1.25), (0.8, 0.2, 1.4))))],
+              grp='P1', role='body', paints=['violet'])
+
+
+@case('slabs merged into one piece and laid on their sleeve pass where they only meet the sleeve', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', box((-0.9, -0.5, 1.2), (0.9, 0.5, 1.3))),
+                                 ('layer0_plate_violet', join(box((-0.8, -0.4, 1.28), (-0.1, 0.4, 1.35)), box((0.1, -0.4, 1.28), (0.8, 0.4, 1.35))))],
+              grp='P1', role='body', paints=['violet', 'violet'])
 
 
 
@@ -229,6 +264,15 @@ def _(K):
     K.hull()
     K.obj('test_blade_crest', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
     K.obj('test_layer_crest', box((-0.8, -0.3, 1.05), (0.8, 0.3, 1.15)), xtie='test_blade_crest')
+
+
+
+@case('a step laid on a layer laid on a plate may reach the plate (E14)', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('test_plate_00', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_plate_00_layer1', box((-0.8, -0.4, 1.1), (0.8, 0.4, 1.2)))
+    K.obj('test_plate_00_layer2', box((-0.5, -0.3, 1.05), (0.5, 0.3, 1.3)), xtie='test_plate_00_layer1')
 
 
 bad = 0

@@ -87,6 +87,8 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
     revolve's) from x0 to x1, at the hull's own plate size in world units, so a big part carries the hull's detail density as
     a small one does: each plate a thin chamfered slab with a gap round it, its thickness varied plate to plate. skip: face
     indices to leave bare (a conduit runs there). One comp per material."""
+    if x1 - x0 < 0.05:
+        return   # issue 2460 (sol round 3): a span too short for a course; its plates came out inside out and crossing
     ap = r * math.cos(math.pi / n); fw = 2 * r * math.sin(math.pi / n)
     across = max(1, int(round(fw / size[0]))); along = max(1, int(round((x1 - x0) / size[1])))
     g = min(0.025, fw / across * 0.12, (x1 - x0) / along * 0.12)
@@ -189,7 +191,8 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
             c, s_ = math.cos(a), math.sin(a)
             p.add('vane_halo%d' % i, 'body', 'gunv', rod((xh + th * 2.2, (rb_ + t * 0.5) * c, (rb_ + t * 0.5) * s_),
                                                          (xh + th * 2.2, (halo + th * 1.2) * c, (halo + th * 1.2) * s_), th * 0.7, 6))
-            p.comps[-1]['cross_ok'] = 'a support arm rooted through the bell vanes into the housing (clash.py CROSS)'
+            # sol round 3: a paired exception only: the arm is rooted through its own vane (the one at its angle), tied to it
+            p.comps[-1]['tie'] = 'vane%d' % (int(round((i + 0.5) * struts / 4 - 0.5)) % struts)
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.1, front=P((xf, 0, 0)), body_r=br)
     return p
 
