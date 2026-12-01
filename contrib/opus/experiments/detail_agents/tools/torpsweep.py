@@ -10,6 +10,9 @@
 #   the firing ship's ka = max(L / SCALE_K_DIV clamped, VIS_K_FIRE) (fx_ship.gd scale_k, fx_weapons.gd volley);
 #   each round pk = ka x the volley pulse size (plain 0.82 to 1.12, the accent 1.6: _volley_pattern), drawn at rk = pk x
 #     ROUND_SIZE.torp; the body node is scaled rk x unit (fx_weapons.gd _projectile_body; unit 1.0 in battle.gd);
+#   the sweep runs pulse 1.0 and the plain maximum (1.12) only: the game caps a torpedo's drawn pulse at the plain range,
+#     min(pulse, 1.12), so an accented torpedo is drawn at 1.12, never 1.6. That cap lands in issue 2465 (PR 2489), not here; until it
+#     merges, an accented torpedo is drawn larger than the bore this test holds the launchers to;
 #   it starts with its origin on the hard point (the tube's exit) and slides LAUNCH_PUSH.torp x pk out along the launch direction
 #     (_launch, _launch_step), which for a tube pointing up past LAUNCH_MAX_RISE is tipped down to it (_launch_dir).
 # A touch is either the round's surface crossing a face (BVH overlap) or a point of a face inside the round's envelope (its
@@ -49,7 +52,7 @@ def game():
         KMIN=_gd('godot/fx/fx_ship.gd', r'const SCALE_K_MIN := ([\d.]+)'),
         KMAX=_gd('godot/fx/fx_ship.gd', r'const SCALE_K_MAX := ([\d.]+)'),
         SHIP_K=_gd('godot/render/hull_table.gd', r'const SHIP_K := ([\d.]+)'))
-    g['SIZES'] = (1.0, g['PULSE_MAX'], g['ACCENT'])
+    g['SIZES'] = (1.0, g['PULSE_MAX'])   # not the accent: the game caps a torpedo's pulse at the plain maximum (issue 2465, PR 2489)
     return g
 
 
@@ -241,7 +244,7 @@ def scene_pieces(bpy, code, fid):
 
 def gate(bpy, model, code, steps=32, log=print):
     """dbuild.py: the number of (torp launcher launch point, pulse size) pairs whose slide touches anything; 0 when there is no
-    torp launcher. Pulses: the plain 1.0 and the accent; the plain maximum is swept too."""
+    torp launcher. Pulses: 1.0 and the plain maximum (the game's torpedo cap, issue 2465)."""
     launchers = [f for f in model.get('features', []) if f.get('weapon') == 'torp' and f.get('muzzle')]
     if not launchers:
         return 0

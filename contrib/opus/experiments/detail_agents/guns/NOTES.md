@@ -296,6 +296,9 @@ SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
 
 ## Round 5: the bore holds the torpedo the game draws (Codex on PR 2446)
 
+Round 5b below supersedes this section's bore sizes and look, which were sized for the uncapped accent pulse (1.6). The
+analysis and the test still stand.
+
 Codex placed the checked-in Sunward torpedo at both launch points at battle scale: the accent round (pulse 1.6) cut both rims.
 The sweep here finds more than that: at round 4's bore (0.082) even the plain 1.0 round touched the rim, sleeve, loading
 rings, bore floor, seated nose, casemate and deck.
@@ -365,3 +368,60 @@ job: a call for the Board and Ryan.
 **Fit (all seven sheets, final):**
 - S10, S11, S8, S9, S9O, SF3 and SB4 all have the 11 counts plus TORP_SWEEP at 0, and weapon match PASS.
 - Outside totals: S10 93,308, S11 52,602.
+
+## Round 5b: the small casemate again, with the game's torpedo pulse capped at 1.12
+
+This is the variant the coordinator recommended to Ryan. The game will cap a torpedo's drawn pulse at the plain range,
+min(pulse, 1.12), so an accented torpedo is drawn at 1.12, never 1.6.
+- The cap is a godot/ change. It lands in issue 2465 (PR 2489); this branch does not touch godot/.
+- Until PR 2489 merges, an accented torpedo is still drawn larger than this bore.
+
+**Sweep:**
+- torpsweep.py now sweeps pulse 1.0 and 1.12 only, and its header says why (the cap, issue 2465).
+- The selftest uses the same sizes. The planted round 4 bore (0.082) still fails, because the 1.0 round's fins (0.098) are
+  larger than it.
+
+**Sheet:** the smallest bore that holds the 1.12 round with its tail inside the tube, keeping round 4's place and proportions:
+- TUBE_R: the bore is 0.116, 1.41 times round 4's 0.082 (round 5 had 0.165). The 1.12 round's fin tips reach 0.109.
+- TUBE_TAIL 0.32: the 1.12 round's tail sits 0.311 behind the muzzle at release. The bore floor is 0.505 behind the muzzle.
+- TUBE_Y 0.2 (round 4: 0.22). TUBE_Z 0.392 (round 4: 0.355). TUBE_X 2.668, so the muzzles stay at x 2.68. The run is 1.0
+  (round 4: 0.95).
+- TUBE_Z 0.38 failed the sweep: at release, the 1.12 round's fins touched the deck inside the bore (gap -0.007).
+- The kit is unchanged from round 5: R is the bore, the rim's inner radius is 1.025 R and its outer 1.12 R, and the fittings
+  sit behind the tail.
+
+**Clearances:** the closest approach to the round's envelope over the whole slide, in model units. The envelope is the fins
+swept all round, so it is conservative.
+
+| piece | pulse 1.0 | pulse 1.12 |
+|---|---|---|
+| rim | 0.020 | 0.0086 |
+| sleeve and casemate | 0.017 | 0.0057 |
+| loading rings | 0.064 | 0.033 |
+| bore floor | 0.227 | 0.194 |
+| seated nose | 0.079 | 0.046 |
+| hull | 0.019 | 0.0050 |
+
+The worst case, a slide tipped 20 degrees up, still touches the sleeve and the deck. The game never tips this level tube.
+
+**Triangles:**
+- bow_launcher: 2,504 (round 4: 2,216).
+- hull: 19,308.
+- S11 outside: 53,762 (53,714 at 256d57b6).
+
+**Look at camera 26:** close to round 4. It is the same low casemate in the same place, with slightly larger mouths. Two
+differences:
+- The front is about 0.07 taller than round 4's (crown at 0.534 against 0.461).
+- The flat crown runs a little further back before it fades, so from the beam it reads as a slightly firmer raised block,
+  where round 4 was a softer wedge.
+
+**Look close up:** two thin bright rims sit flush in a chamfered, raked face. The mouths are 1.4 times round 4's.
+
+**Pictures:**
+- voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg (round 5b).
+- The `_round4_vs_round5_pair` files compare round 4 with round 5b.
+- The `_pair` files compare the original cones with round 5b.
+
+**Fit (all seven sheets, final):**
+- S10, S11, S8, S9, S9O, SF3 and SB4 all have the 11 counts and TORP_SWEEP at 0, and weapon match PASS.
+- Outside totals: S10 93,308, S11 53,762.

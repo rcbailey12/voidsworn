@@ -6,8 +6,8 @@ Cloud Blender only (pip bpy 4.5.4 in a venv: `python3.11 -m venv V && V/bin/pip 
   `<outdir>/<code>.blend`, `<code>_model.json` and `<code>_tris.json` (triangles by part kind and inside material). It exits 1
   and saves no blend when any fit count is nonzero or missing or the weapon match fails (`fitgate.py`; proof:
   `python3 fitgate_selftest.py`). On a sheet with a torp launcher it also runs the torpedo sweep (`torpsweep.py`, Codex on
-  PR 2446): the round the game draws (`godot/fx/munition_bodies/<faction>_torp.glb`) at battle scale, at pulse 1.0, the plain
-  maximum and the 1.6 accent, slid out of every launch point along the game's launch direction; any touch of the launcher or
+  PR 2446): the round the game draws (`godot/fx/munition_bodies/<faction>_torp.glb`) at battle scale, at pulse 1.0 and the plain
+  maximum 1.12 (the game caps a torpedo's pulse there: issue 2465, PR 2489), slid out of every launch point along the game's launch direction; any touch of the launcher or
   the hull is counted in `fit_counts` as `TORP_SWEEP` and fails the gate. Proof: `V/bin/python torpsweep_selftest.py` (a
   planted round 4 bore fails, the sheet's bore passes).
 - `torpclear.py <voidsworn_S11.blend>`: the same sweep for the Harrow, printed piece by piece (rim, sleeve, loading rings, bore

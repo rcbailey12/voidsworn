@@ -61,17 +61,18 @@ BAND_Z = 0.005     # the broadside band's middle
 PL = dict(size=(0.24, 0.42), thick=(0.012, 0.024))
 UNIT = 0.55        # the kit plating's fixed sizes (smallest face, gaps, sink), scaled for a destroyer (forged_plates unit)
 RR = 0.015         # rivet head size on this hull's plates
-TUBE_X = 2.664     # the torpedo tubes' face, at the front of their deck casemate (station 22 percent, as the round 2 top view); the rims'
+TUBE_X = 2.668     # the torpedo tubes' face, at the front of their deck casemate (station 22 percent, as the round 2 top view); the rims'
                    # lips (the muzzles) stay at x 2.68 (the rim stands out 0.1 TUBE_R)
-TUBE_Y = 0.195     # the tubes' offset from the centreline (issue 2437 round 4: moved in from 0.36; round 5: 0.195, the two wider rims
-                   # a thin web apart, so the casemate still sits on the deck between the deck edges)
-TUBE_R = 0.165     # the bore (sleeve) radius. Issue 2437 round 5 (Codex on PR 2446: the accented torpedo clipped the rims): the game
+TUBE_Y = 0.2      # the tubes' offset from the centreline (issue 2437 round 4: moved in from 0.36, so the small casemate sits on the
+                   # flat deck, never bridging the deck edge)
+TUBE_R = 0.116     # the bore (sleeve) radius. Issue 2437 round 5 (Codex on PR 2446: the accented torpedo clipped the rims): the game
                    # draws the Sunward round (godot/fx/munition_bodies/voidsworn_torp.glb, fin tips at radius 0.417) at 0.75 x pulse x
-                   # ROUND_SIZE 0.5 world on this 15.2-long drawn hull, so the accent pulse (1.6) is 0.156 model units across its fins;
-                   # the bore clears it by 0.009 (round 4's bore was 0.082, which even the plain 1.0 round's fins, 0.098, clipped)
-TUBE_TAIL = 0.45   # how far behind the muzzle the accent round's tail sits when it is released (1.187 x 0.375 = 0.444): the loading
-                   # rings, the seated nose and the bore floor sit behind it (contrib/opus/experiments/detail_agents/tools/torpclear.py)
-TUBE_Z = 0.45      # the bores' centre height: the accent round slides out clear of the deck ahead of the muzzle (deck 0.25 there)
+                   # ROUND_SIZE 0.5 world on this 15.2-long drawn hull. With the game's torpedo pulse capped at the plain 1.12 (issue
+                   # 2465, PR 2489) the round reaches at most 0.109 model units out to its fin tips, which this bore clears (round 4's bore,
+                   # 0.082, was smaller than even the plain 1.0 round's fins, 0.098)
+TUBE_TAIL = 0.32   # how far behind the muzzle the 1.12 round's tail sits when it is released (1.187 x 0.262 = 0.311): the loading
+                   # rings, the seated nose and the bore floor sit behind it (contrib/opus/experiments/detail_agents/tools/torpsweep.py)
+TUBE_Z = 0.392    # the bores' centre height: just clear of the deck, and the round slides out clear of the deck ahead of the muzzle
 TURRET_X = 0.38    # the sear turret pair, station 46 percent
 TY = 0.62          # the turret tubs' offset: the deck edges
 SPINE_X = (-1.05, -3.95)   # the spine block: its forward face (the command slits) to its aft end
@@ -161,7 +162,7 @@ def torpedo_tubes(K, inv='tubes'):
     from mathutils import Vector
     HP = _k.HP
     p = Vector((TUBE_X, 0.0, TUBE_Z))
-    part = HP.torpedo_pair(TUBE_R, 1.3, 2 * TUBE_Y, s=0.6, cowl=True, tail=TUBE_TAIL)
+    part = HP.torpedo_pair(TUBE_R, 1.0, 2 * TUBE_Y, s=0.6, cowl=True, tail=TUBE_TAIL)
     part = K.emit('T1', part, HP.frame(p, (1, 0, 0), (0, 0, 1)), inv)
     for ob in K.coll.objects:
         if ob.get('grp') == 'T1' and ob.get('role') != 'mount':
@@ -499,7 +500,7 @@ def build(K):
     K.change('Four radiator spires, not the round 2 pictures\' five, at 0.66, 0.85, 0.76 and 0.58 over the spine block (tallest second from the front)',
              'designs.md\'s table (4 spires) outranks the picture; the final spire table (Board, Nov 19 15:30 UTC, after R331) gives the Harrow tallest 0.85; Ryan took round 2 with 4 small spires (R369)')
     K.change('The spires\' fins stand apart, so the ember shows as lit slats with dark iron between them, not as a whole lit tower', 'R331: the ember shows in the slats (the shared radiator glow=\'slats\', as S8, S9 and S10)')
-    K.change('The twin torpedo tubes sit in one low armoured casemate on the deck (station 22 percent, the bores 0.195 off the centreline; issue 2437, Ryan\'s playtest: the old teardrop cowls read as megaphones; round 5: each bore of radius 0.165, so the round the game draws, fins and all, slides out touching nothing, checked on every build by the torpedo sweep): a low swelling of the deck armour no wider than the two rims, chamfered all round, its face raked back, the two bores cut flush into it with thin bright forged rims, the crown fading into the deck over a long run with a flush rib, a deep bore and the next torpedo\'s nose seated inside; the bow is one long leaf taper with no step',
+    K.change('The twin torpedo tubes sit in one low armoured casemate on the deck (station 22 percent, the bores 0.2 off the centreline; issue 2437, Ryan\'s playtest: the old teardrop cowls read as megaphones; round 5: each bore of radius 0.116, so the round the game draws (its pulse capped at 1.12, issue 2465), fins and all, slides out touching nothing, checked on every build by the torpedo sweep): a low swelling of the deck armour no wider than the two rims, chamfered all round, its face raked back, the two bores cut flush into it with thin bright forged rims, the crown fading into the deck over a long run with a flush rib, a deep bore and the next torpedo\'s nose seated inside; the bow is one long leaf taper with no step',
              'the round 2 pictures Ryan took (R369) draw the tubes in deck cowls on a smooth taper; designs.md\'s cheek-plate tubes at station 10 percent would sit where the point is too narrow for two bores, and the raised casemate keeps the firing lanes clear over the falling bow (R241)')
     K.change('The widest hull (2.1) sits over the magazine section at 40 to 50 percent, then about 1.7 over the stern third',
              'the round 2 top view measures its widest at 46 percent; designs.md calls this the widened magazine section (20 to 45 percent); its line "widest at about 70 percent" is the family default the picture overrides')

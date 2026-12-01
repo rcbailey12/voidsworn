@@ -62,8 +62,8 @@ Cost: 4 finished agent runs, 3 partial runs, 1 lead run, 1 lead review round (th
 | whole outside | 80,668 to 93,356 (+15.7%) | 48,256 to 55,202 (+14.4%) |
 
 The rows above were measured at 0d731ef5. The pinned whole-outside totals now: S10 93,308 and S11 53,714 at 256d57b6 (main
-770659fe merged, the torpedo casemate of guns round 4); S10 93,308 and S11 52,602 after guns round 5 (the wider bores the
-drawn torpedo needs, guns/NOTES.md).
+770659fe merged, the torpedo casemate of guns round 4); S10 93,308 and S11 53,762 after guns round 5b (bores sized for the
+drawn torpedo with its pulse capped at 1.12, guns/NOTES.md).
 
 Insides unchanged. The battle-camera cost is not measured here: these are Blender triangle counts and pictures, not which
 Godot import LODs draw or what they cost (Artoo on PR 2446). The PC bake and the installed scene gate measure it (RECIPE.md);

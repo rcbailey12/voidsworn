@@ -33,7 +33,7 @@ def touches(R, tail, z):
     pts = [(Vector(e['pos'][1]) + O, e['axis'][1]) for e in part.fit['exits']]
     sw = TS.Sweep(rnd, {'launcher': (V, F), 'hull': DECK}, pts, 'Destroyer', 9.488, G)
     n = 0
-    for size in (1.0, G['ACCENT']):
+    for size in G['SIZES']:
         hit, _ = sw.run(size, steps=16)
         n += sum(len(h) for h in hit.values())
     return n
