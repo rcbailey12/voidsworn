@@ -32,6 +32,7 @@ const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_ga
 # the baked tree's farthest tip sits at this share of the drawn quad's size (shield.py: 1.75 of the 2.0 half tile, and
 # the weapon gas quad is 1.45 times its size)
 const TREE_SHARE := 0.63
+const ARC_K := 0.5      # arc reach against the wave 1 spread (run 2 look)
 const LIFT := 0.15     # how far outside the skin the arc is drawn, times k (the flare's old centre)
 
 
@@ -81,10 +82,12 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	var centre := p + n * LIFT * k
 	# reach over the skin: the spread's share, never past the ripple's own cap on this bubble (the SHIELD shader holds a
 	# ripple inside 0.72 of the shield's radius)
-	var reach: float = spread * float(spec["reach"]) * (0.85 if lk == "rockets" else 1.0)
+	# run 2 PC clips: the arcs ran off the bubble into space (sheets_run2/LW2_lw_torp_shield_close__c26); ARC_K holds
+	# them on the skin around the contact
+	var reach: float = spread * float(spec["reach"]) * (0.85 if lk == "rockets" else 1.0) * ARC_K
 	if Tg != null and Tg.get("hull") != null and Tg.hull.has_method("shield_radii"):
 		var rad: Vector3 = Tg.hull.shield_radii()
-		reach = minf(reach, rad.length() * 0.72 * float(spec["reach"]))
+		reach = minf(reach, rad.length() * 0.45 * float(spec["reach"]))
 	var size: float = reach / TREE_SHARE * WT.size(lk, w, hd)
 	# +Y of the bake on the normal; the gauss tree leans along the slug's travel over the skin
 	var axis := n

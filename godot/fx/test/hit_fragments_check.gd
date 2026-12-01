@@ -77,7 +77,7 @@ func _check_bursts(fx) -> void:
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true)
 	_check(fx.rng.state == legacy_rng.state, "Later effects keep their seeded random sequence")
 	var macro_pieces: int = pool.emitted
-	if LAYERS.on("impact"):
+	if _lw_debris():
 		# issue 2436 run 2: the impact layer throws its graded debris as a baked chunk spray (fx/layers/impact.gd, drawn
 		# through fx/layers/book.gd and logged in fx.dstate["impact_layer_log"]) in place of today's recipe; the piece
 		# counts, packing and lead-piece rules below are today's recipe, so check the layer's own throw instead
@@ -214,7 +214,7 @@ func _check_finish(fx) -> void:
 	_check(uv.is_equal_approx(Vector2(0.375, 0.375)), "The texture patch is centred on the hit triangle's UV")
 	var pool: FRAGMENTS.Pool = fx.pools["plate"]
 	var slot := pool.particles.size()
-	if LAYERS.on("impact"):
+	if _lw_debris():
 		# issue 2436 run 2: the impact layer's throw is a baked chunk spray tinted with the hull's fragment paint; it packs
 		# no struck UV or finish (today's recipe, checked with the layer off)
 		fx.dstate["impact_layer_log"] = []
@@ -278,3 +278,9 @@ func _run() -> void:
 		fx.free()
 	print("PASS hit fragment topology, target textures before and after a dent, and burst pool" if failures == 0 else "FAIL hit fragments: %d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+# issue 2436 run 2: the impact layer throws its baked chunk spray only when it does not keep today's hull fragments
+# (fx/layers/impact.gd KEEP_HULL_FRAGMENTS); with them kept, today's fragment rules apply with the layer on too.
+func _lw_debris() -> bool:
+	return LAYERS.on("impact") and not bool(load("res://fx/layers/impact.gd").KEEP_HULL_FRAGMENTS)

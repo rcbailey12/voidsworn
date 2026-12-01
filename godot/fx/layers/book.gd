@@ -58,9 +58,16 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		return draw(fx, kind, p, axis, T, size, life, col, strength, Vector3.ZERO, opacity, directional, px, src)
 	var seed: float = fx.rng.randf()
 	fx.record_spawn(src, p, true)
+	# Artoo and Neon on PR 2461: take the hit point and axis into the ship's frame now, as today's heat ring does
+	# (fx_weapons._heat_spot), so a ship that recoils or turns before the piece starts still gets it on the struck plate
+	var root_xf: Transform3D = src._dmg_root.global_transform if src._dmg_root.is_inside_tree() else src.xf()
+	var inv: Transform3D = root_xf.affine_inverse()
+	var lp: Vector3 = inv * (p + axis * size * 0.42 * directional)
+	var la: Vector3 = (inv.basis * axis).normalized()
 	fx.later(T, func l_wgas_attached() -> void:
 		if src.dead or src.gone or not is_instance_valid(src._dmg_root):
 			return
+		var now_axis: Vector3 = (src._dmg_root.global_transform.basis * la).normalized() if src._dmg_root.is_inside_tree() else axis
 		var mi := MeshInstance3D.new()
 		mi.name = "fx_weapon_" + kind
 		mi.mesh = fx.pictures().quad
@@ -74,7 +81,7 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("plasma", 1.0)
 		m.set_shader_parameter("hot", 1.0)
 		m.set_shader_parameter("directional", directional)
-		m.set_shader_parameter("tear_normal", axis)
+		m.set_shader_parameter("tear_normal", now_axis)
 		m.set_shader_parameter("velocity", Vector3.ZERO)
 		m.set_shader_parameter("min_pixels", px)
 		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
@@ -82,7 +89,7 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("spin", seed * TAU)
 		mi.material_override = m
 		src._dmg_root.add_child(mi)
-		mi.global_position = p + axis * size * 0.42 * directional
+		mi.position = lp
 		var ref := weakref(mi)
 		fx.later(T + life + 0.1, func l_wgas_attached_end() -> void:
 			var node = ref.get_ref()

@@ -366,7 +366,7 @@ func _substance_hits() -> void:
 			if faction == "ithar":
 				# issue 2436 run 2: with the impact layer on, glass throws the baked crystal slivers, not plate pieces
 				var shards: bool = _lw_has(fx, "lw_impact_shards") and not _lw_has(fx, "lw_impact_debris") \
-					if LAYERS.on("impact") else _glass_shards(plate)
+					if _lw_debris() else _glass_shards(plate)
 				_check(lamp.is_equal_approx(target.fac.damage_glow) and lamp.b >= lamp.g and lamp.g > lamp.r
 					and not kinds.has(27) and not kinds.has(19) and shards,
 					label + ": stored white light and unheated crystal shards")
@@ -384,7 +384,7 @@ func _substance_hits() -> void:
 				var plates := plate.emitted > 0
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
-					plates = plates or _lw_has(fx, "lw_impact_debris")
+					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
 				_check(plates and (look == "crit" or (kinds.has(27) and embers)),
 					label + ": metal keeps its plates, soot and embers")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
@@ -645,3 +645,9 @@ func _shield_torp_check() -> void:
 	fx.release()
 	world.queue_free()
 	await process_frame
+
+
+# issue 2436 run 2: the impact layer throws its baked chunk spray only when it does not keep today's hull fragments
+# (fx/layers/impact.gd KEEP_HULL_FRAGMENTS); with them kept, today's fragment rules apply with the layer on too.
+func _lw_debris() -> bool:
+	return LAYERS.on("impact") and not bool(load("res://fx/layers/impact.gd").KEEP_HULL_FRAGMENTS)

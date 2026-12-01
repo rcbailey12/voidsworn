@@ -79,8 +79,9 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 		BOOK.draw(fx, "lw_muzzle_tongue_macro", p, dir, t, 1.3 * sz, 0.10, col.lerp(Color.WHITE, 0.75), 3.0 * c,
 			dir * 5.0 * sz * u, 1.0, 1.0, px * 0.5)
 	# 5. a soft pressure hoop across the bore, just past the mouth
-	BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.6 * sz * u, dir, 2.4 * sz), dir, t, 2.4 * sz, 0.22,
-		col.lerp(Color.WHITE, 0.6), 1.6 * c, Vector3.ZERO, 0.8, 1.0, px * 0.6)
+	# (run 2 PC clips: at 2.4 the hoop read as a big ring beside the barrel; sheets_run2/LW2_lw_macro_muzzle__c26)
+	BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.6 * sz * u, dir, 1.3 * sz), dir, t, 1.3 * sz, 0.18,
+		col.lerp(Color.WHITE, 0.6), 1.2 * c, Vector3.ZERO, 0.5, 1.0, px * 0.4)
 	# 6. the barrel mouth glows and cools (heat, not flame: no light, no flash)
 	if dry:
 		BOOK.draw(fx, "lw_muzzle_heat", p, dir, t + 0.03, 0.8 * sz, 0.45, col, 1.1 * c, Vector3.ZERO, 1.0, 0.0)

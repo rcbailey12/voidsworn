@@ -30,6 +30,9 @@ const LIFT := 0.45          # world units (times k) a glow sits off the plate, c
 const CORE_LIFE := 0.22     # seconds the contact core holds (full heat cap 0.25)
 const WASH_GAS := {"hegemony": Color(0.30, 0.35, 0.42), "corsair": Color(0.26, 0.23, 0.21), "voidsworn": Color(0.34, 0.31, 0.28)}
 const LOG_CAP := 256
+const WOUND_K := 0.5        # wound glow size against today's heat ring (run 2 look)
+const WOUND_HEAT := 0.5     # and its heat
+const KEEP_HULL_FRAGMENTS := true   # run 2 look: today's real hull pieces, not the baked chunk spray
 const THREADS := {"torp": "lw_impact_threads_torp", "rockets": "lw_impact_threads_rockets",
 	"macro": "lw_impact_threads_macro", "lance": "lw_impact_threads_lance", "gauss": "lw_impact_threads_gauss"}
 
@@ -140,6 +143,11 @@ static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 
 static func debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
 		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary) -> bool:
+	# Run 2 PC clips (sheets_run2/LW2_lw_*_close__c26): today's thrown hull fragments (real meshes in the struck ship's
+	# paint, R362) read better than the baked chunk spray, so the layer keeps them and adds only its threads and glows.
+	# The baked lw_impact_debris and lw_impact_shards kinds stay baked for a later look.
+	if KEEP_HULL_FRAGMENTS:
+		return false
 	if response.debris == "drop" or fam == "glance":
 		return false
 	var st: int = fx.rng.state
@@ -212,8 +220,10 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 	var calm := 0.65 if fx.reduce_flashing else 1.0
 	var st: int = fx.rng.state
 	# the baked wound: its white-hot core shrinks in the first two fifths, the wide glow cools over the family's time
-	_draw(fx, "lw_impact_wound", p + wout * LIFT * k, wout, T + 0.03, size * k * 1.5 * _weight(fx, fam), life, glow,
-		(i if metal else i * 1.2) * calm, Vector3.ZERO, 1.0, 0.0, px * 1.3, src, true)
+	# run 2 PC clips: at 1.5x and full heat the wound read as a big white ball hanging off the plate for two seconds
+	# (sheets_run2/LW2_lw_torp_close__c26); now about a third the size and half the heat, in the hull's own glow
+	_draw(fx, "lw_impact_wound", p + wout * LIFT * 0.4 * k, wout, T + 0.03, size * k * WOUND_K * _weight(fx, fam), life,
+		glow, (i if metal else i * 1.2) * calm * WOUND_HEAT, Vector3.ZERO, 1.0, 0.0, px * 0.8, src, true)
 	fx.rng.state = st
 	return true
 
@@ -272,8 +282,8 @@ static func _wash(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float) -> void
 		var d: Vector3 = (tang + n * 0.32).normalized()
 		var v: Vector3 = d * r.randf_range(2.5, 4.0) * k * fx.unit
 		var life: float = r.randf_range(1.3, 2.0)
-		_draw(fx, "impact", p + n * 0.25 * k + tang * 0.4 * k, d, T + 0.05 + r.randf() * 0.05, 1.6 * k, life, gas,
-			0.35, v, 0.30 * thin, 1.0, 0.0, Tg)
+		_draw(fx, "impact", p + n * 0.25 * k + tang * 0.4 * k, d, T + 0.05 + r.randf() * 0.05, 1.0 * k, life, gas,
+			0.35, v, 0.15 * thin, 1.0, 0.0, Tg)
 		W._note(fx, "gas", "torp", v, n, life)
 
 
