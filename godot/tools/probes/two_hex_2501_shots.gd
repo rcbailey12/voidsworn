@@ -142,7 +142,7 @@ func _move_strip() -> void:
 	var dir := 1 if R.turnRoom(me, 1) else -1
 	if not R.canRotate(me):
 		me["mp"] = max(1, me["mp"]); me["turnsLeft"] = max(1, me["turnsLeft"])   # a fixture turn: the picture shows the swing
-	b._cmd(func(): b.api.rotate(str(me["id"]), dir))
+	b._cmd(func(): return b.api.rotate(str(me["id"]), dir))
 	await _idle()
 	await create_timer(1.5).timeout
 	if int(me["facing"]) == f0:
