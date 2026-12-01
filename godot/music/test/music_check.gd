@@ -222,6 +222,9 @@ func _check_2485_missing_files() -> void:
 	f.call("play_map", 2)
 	_step(f, 1.0)
 	var single := String(f.call("state")["single"])
-	_ok((man["map"]["2"] as Array).has(single), "missing map file: sector 2 plays its legacy track (%s)" % single)
+	var mp = f.get("_single")
+	_ok((man["map"]["2"] as Array).has(single) and mp is AudioStreamPlayer and (mp as AudioStreamPlayer).playing
+		and (mp as AudioStreamPlayer).stream == f.call("_stream", single, true),
+		"missing map file: sector 2 plays its legacy track (%s)" % single)
 	f.call("release")
 	f.free()
