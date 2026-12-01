@@ -150,8 +150,11 @@ void fragment() {
 		// paler and dimmer, so it reads as light caught in broken glass rather than a drawn ring.
 		float lit = smoothstep(0.40, 0.70, h21(vec2(floor(sa) + 3.0, seed * 7.0)));
 		vec3 fringe = ring * mix(vec3(1.0), bow, 0.5) * facet * pane * 0.45 * lit;
-		float glow_in = smoothstep(rr, rr * 0.2, r) * (0.55 + 0.45 * pane) * facet;
-		col = vec3(1.0) * core * 1.8 + fringe * 1.1 + mix(mid_col, hot_col, 0.6) * glow_in * 0.55;
+		// r4 (Neon on issue 2443): the inner glow read as a soft white fog sphere late in the core. It is now light caught in
+		// separate panes (a few bright shards, the rest faint), with a tighter edge, and it goes out early
+		float shard = smoothstep(0.62, 0.80, pane);
+		float glow_in = smoothstep(rr, rr * 0.55, r) * mix(0.12, 1.0, shard) * facet * (1.0 - smoothstep(0.15, 0.50, age));
+		col = vec3(1.0) * core * 1.8 + fringe * 1.1 + mix(mid_col, hot_col, 0.6) * glow_in * 0.50;
 		col *= fade * fade * power * fx_gain;
 		alpha = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);
 	} else {
@@ -181,6 +184,14 @@ static func _mode(src) -> float:
 
 static func _seed(p: Vector3) -> float:
 	return fposmod(p.dot(Vector3(0.1731, 0.3713, 0.2271)) * 7.13, 1.0)
+
+
+# issue 2419 r4: fx.warmup draws this material under the loading cover.
+static func warm_mats(fx) -> Array:
+	var m := _material(fx)
+	m.set_shader_parameter("born", fx.now)
+	m.set_shader_parameter("intensity", 0.01)
+	return [m]
 
 
 static func _material(fx) -> ShaderMaterial:
@@ -234,7 +245,9 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3) ->
 	var mode := _mode(s)
 	var cols := _colours(s, Color(1.0, 0.85, 0.6), Color(1.0, 0.45, 0.12))
 	var soot: float = clampf(DEATH.dsmoke(s), 0.0, 1.0) if mode == FLAME else 0.0
-	var soft: bool = fx.reduce_flashing
+	# r5 (Astra on PR 2448, Artoo 7282998657): a core whose parent flash was refused by the flash budget draws calm, body
+	# and both lobes, as a refused flash does (fx_death._core_flash_inner records the booking on the ship)
+	var soft: bool = fx.reduce_flashing or bool(s.get_meta("ls_core_refused", false))
 	# sized by the hull up close (a ball about half the hull long), with a pixel floor so it still reads at camera 170
 	var L: float = s.hull.L
 	var world: float = L * (0.80 if tier == "capital" else 0.72)
@@ -256,9 +269,10 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3) ->
 # The fire body of a staged hit (torpedo, shell), in place of the baked impact picture: the same pool name
 # (fx_staged_body), clock, size and intensity values, so the hit recipe checks read it the same way.
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
-		contact: Color, energy: bool) -> void:
+		contact: Color, energy: bool, flash_px := 0.0) -> void:
 	var mode := _mode(src) if src != null else FLAME
-	if mode == GUTTER: mode = FLAME   # an Eclipse hull hit keeps a small fire body (hit_recipe_check: deathless has one)
+	# r4 (Neon on issue 2443): an Eclipse hull hit keeps its body (hit_recipe_check expects one for deathless) but in its own
+	# guttering violet-white core, never flame (Eclipse never-list, deaths_and_hits.md)
 	var cols := _colours(src, Color(1.0, 0.82, 0.55), Color(1.0, 0.42, 0.10))
 	if src != null and src.faction == "hegemony":
 		cols = [Color(0.88, 0.94, 1.0).lerp(contact, 0.2), contact.lerp(Color(0.36, 0.6, 1.0), 0.5)]
@@ -267,12 +281,16 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	if energy: life = minf(duration, 0.36)
 	var world: float = body_px * DEATH.STAGING_UNITS_PER_PIXEL * 1.1
 	if src != null: world = minf(world, float(src.hull.L) * 0.42)
+	# r4 (Neon on issue 2443): the body stays inside the footprint its parent flash booked with fx.flash_at
+	var booked: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL if flash_px > 0.0 else INF
+	world = minf(world, booked)
 	var mi := _body(fx, src, centre, at, life, world, body_px * 0.8, "fx_staged_body", mode, n, cols[0], cols[1], soot, soft, power)
-	# the checks read the clock and power the baked body would have had
+	# the checks read the clock and power the baked body would have had. The punch (below) only brightens a booked, bright
+	# hit: a soft or refused one runs calm in the shader, where punch has no effect
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
 	# follow-up r3: a heavy (non-energy) hit's body lands harder: brighter at full heat and a little larger, still inside
 	# the flame cap (the clock and the checked intensity are unchanged)
 	if not energy and mode == FLAME:
 		m.set_shader_parameter("punch", 1.7)
-		m.set_shader_parameter("extent", world * 1.25)
+		m.set_shader_parameter("extent", minf(world * 1.25, booked))

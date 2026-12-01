@@ -17,6 +17,9 @@ def eclipse_arc_turret(size=0.86):
     for c in arc.comps:
         c['role'] = 'turn'
     base.extend(arc, 'arc_')
+    # issue 2460 round 3 (the fit check's DRESS test): with the cannon's yokes gone the projector hung 0.1 over its foot; a
+    # turning post from the foot's bearing ring up into the projector's block carries it
+    base.add('arc_post', 'turn', 'gunv', ep._zrev([(0.02, 0.14), (0.34, 0.12), (0.34, 0.001)], 16))
     base.type = 'corona_arc'
     base.fit = dict(arc.fit, pivot=ep.P((0, 0, 0.48)), reach=1.5, mount='turret')
     return base

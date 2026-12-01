@@ -7,6 +7,7 @@ clean = dict(fit_counts={k: 0 for k in fitgate.REQUIRED}, weapon_match=dict(resu
 cases = [
     ('clean', clean, True),
     ('one clash', dict(clean, fit_counts=dict(clean['fit_counts'], CLASH=2)), False),
+    ('new nonzero count', dict(clean, fit_counts=dict(clean['fit_counts'], NEWCHECK=1)), False),
     ('missing count', dict(clean, fit_counts={k: 0 for k in fitgate.REQUIRED if k != 'EXHAUST'}), False),
     ('no counts at all', dict(clean, fit_counts={}), False),
     ('weapon match failed', dict(clean, weapon_match=dict(result='FAIL')), False),

@@ -93,6 +93,8 @@ The one-page Board note, deployment files and free Windows proof are in tools/pc
 
 ## The tracks, in order
 
+The live order of every open job, placed once under its plan, is contrib/opus/plans/backlog_path.md (Nov 30 2026).
+
 ### 1. Battle effects (first)
 
 | Step | Job | Seat | Waits on |

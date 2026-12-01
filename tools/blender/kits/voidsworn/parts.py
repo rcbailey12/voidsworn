@@ -629,7 +629,7 @@ def _cband(x, r, w, t, n, phase=0.0, axis='X', sink=None):
     return revolve([(x - w / 2, ri), (x - w / 2 + c, r + t), (x + w / 2 - c, r + t), (x + w / 2, ri)], n, phase=phase, axis=axis)
 
 
-def _barrel(p, tag, x0, L, cal, E, seg=16, jacket=0.5, fins=None, lens=True, brake=False, slots=0):
+def _barrel(p, tag, x0, L, cal, E, seg=16, jacket=0.5, fins=None, lens=True, brake=False, slots=0, spread=None):
     """one Sunward barrel along +X from x0 under the elevation frame E: a thick forged heat jacket with chamfered ends, chamfered
     cooling rings and dark heat slots between them; a stepped barrel (a reinforce, a chamfered step, the chase) with forged
     bands; a flared muzzle crown with a rolled lip and a counterbored face (or, brake=True, a squared muzzle brake of two
@@ -655,9 +655,13 @@ def _barrel(p, tag, x0, L, cal, E, seg=16, jacket=0.5, fins=None, lens=True, bra
     p.add('%sjacket' % tag, 'body', 'siron2', moved(_join([body, front]), E))
     nf = fins if fins is not None else 3
     fx = [x0 + cal * 0.6 + (xj - x0 - cal * 1.2) * (i + 0.5) / nf for i in range(nf)]
-    fw = min(cal * 0.5, (xj - x0 - cal * 1.2) / nf * 0.55) if slots else cal * 0.5   # leave the grooves showing between the rings
+    pitch = (xj - x0 - cal * 1.2) / nf
+    fw = min(cal * 0.5, pitch * 0.55) if slots else min(cal * 0.5, pitch * 0.75)   # leave the grooves showing between the rings
+    # issue 2460: each ring clear of the next on its own jacket (width under the pitch) and of the neighbouring barrel's rings
+    # (spread: the distance between barrel axes; a ring stands no prouder than half of it, less the jacket)
+    ft = cal * 0.2 if spread is None else max(cal * 0.03, min(cal * 0.2, spread / 2 - rj - cal * 0.03))
     for i, x in enumerate(fx):
-        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(_cband(x, rj, fw, cal * 0.2, seg, ph, sink=cal * 0.16), E))
+        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(_cband(x, rj, fw, ft, seg, ph, sink=cal * 0.16), E))
     xa = xj + cal * 0.45
     xm = xe - cal * 1.3
     xs_ = xa + (xm - xa) * 0.45
@@ -739,7 +743,7 @@ def _broadside(p, barrels, cal, blen, s, pitch, variant):
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.4
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48, slots=8)
+        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48, slots=8, spread=cal * 3.4 if barrels > 1 else None)
         muzzles.append(P(T @ mz))
     reach = mr * 0.6 + blen
     return trunnion, muzzles, reach, R * 1.1, E
@@ -784,7 +788,7 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.6
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, 0.12 * s, blen, cal, T, jacket=0.42, slots=8)
+        mz = _barrel(p, 'b%d_' % i, 0.12 * s, blen, cal, T, jacket=0.42, slots=8, spread=cal * 3.6 if barrels > 1 else None)
         # the lens collar: a heavy chamfered ring at the root of the focusing crown
         p.add('b%d_collar' % i, 'body', 'siron2', moved(_cband(0.12 * s + blen - cal * 1.45, cal * 0.9, cal * 0.4, cal * 0.34, 16, math.pi / 16), T))
         muzzles.append(P(T @ mz))
@@ -803,8 +807,8 @@ def _spark_flak(p, barrels, cal, blen, s, pitch, variant):
     zc = z0 + 0.2 * s
     trunnion = Vector((0.06 * s, 0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
-    # the cradle (mantlet) and the ammunition drums on both cheeks, each drum's face bolted
-    gap = cal * 3.2 * max(1, barrels - 1)
+    # the cradle (mantlet) and the ammunition drums on both cheeks
+    gap = cal * 3.6 * max(1, barrels - 1)   # issue 2460: 3.6 calibres between barrels, so their cooling rings stand clear
     p.add('mantlet', 'body', 'siron2', moved(block(-0.16 * s, 0.1 * s, gap / 2 + cal * 1.2, 0.09 * s, 0.03 * s), E))
     for sgn in (1, -1):
         y = sgn * (gap / 2 + cal * 1.2 + 0.07 * s)
@@ -815,9 +819,9 @@ def _spark_flak(p, barrels, cal, blen, s, pitch, variant):
                                                                             (0, sgn, 0), 0.016 * s) for a in [2 * math.pi * i / 6 for i in range(6)]]), E))
     muzzles = []
     for i in range(barrels):
-        off = (i - (barrels - 1) / 2) * cal * 3.2
+        off = (i - (barrels - 1) / 2) * cal * 3.6
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, 0.08 * s, blen, cal, T, seg=12, jacket=0.55, fins=2, lens=False, brake=True, slots=6)
+        mz = _barrel(p, 'b%d_' % i, 0.08 * s, blen, cal, T, seg=12, jacket=0.55, fins=2, lens=False, brake=True, slots=6, spread=cal * 3.6 if barrels > 1 else None)
         muzzles.append(P(T @ mz))
     return trunnion, muzzles, 0.08 * s + blen + trunnion.x, rr * 1.08, E
 
@@ -1212,10 +1216,18 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         vx0, vx1 = xa + 0.05, xb - 0.05
         p.add('capvent%d' % ci, 'body', 'embar', course(-0.082, -0.043, wy + 0.006, wy + 0.006, x0=vx0, x1=vx1))
         lv = []
+        # issue 2460's CROSS test: on the swept caps the low end of the cap comes down over the top fins, so a louvre bar there
+        # would pass through a fin; such a bar is left out (the fin itself carries the face there)
+        nf_ = fins or (max(3, int((h - zr - 0.3) / pitch) + 1) if glow == 'slats' else max(5, int((h - zr - 0.3) / pitch)))
+        fz_ = [zr + 0.2 + i * (h - zr - 0.42) / max(1, nf_ - 1) for i in range(nf_)]
         for u in (1 / 3, 2 / 3):
             x = vx0 + (vx1 - vx0) * u
+            zl = [zc[0] + (zc[1] - zc[0]) * min(1.0, max(0.0, (xx - xa) / max(0.01, xb - xa))) for xx in (x - 0.014, x + 0.014)]
+            if any(min(zl) - 0.088 - 0.03 < f < max(zl) - 0.037 + 0.03 for f in fz_):
+                continue
             lv.append(course(-0.088, -0.037, wy + 0.022, wy + 0.022, x0=x - 0.014, x1=x + 0.014))
-        p.add('caplouvre%d' % ci, 'body', 'siron2', _join(lv))
+        if lv:
+            p.add('caplouvre%d' % ci, 'body', 'siron2', _join(lv))
         cs = []
         hy = env(-0.112)[1]
         for u in (0.2, 0.8):

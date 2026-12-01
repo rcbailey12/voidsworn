@@ -44,6 +44,7 @@ varying float vSize;
 varying float vThin;
 varying vec2 vSun;
 varying float vGlow;
+varying vec3 vGlowCol;   // r4: the faction death light (faction_looks.json), never a fixed warm tint
 #ifdef SOFT
 """ + SH.DEPTH + """
 #endif
@@ -51,7 +52,7 @@ void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
 	float a = scene_t - a0.w;
 	float life = max(a1.w, 1e-3);
-	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vDepth = 0.0; vSize = 1.0; vThin = 0.0; vSun = vec2(0.0); vGlow = 0.0;
+	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vDepth = 0.0; vSize = 1.0; vThin = 0.0; vSun = vec2(0.0); vGlow = 0.0; vGlowCol = vec3(0.0);
 	if (a < 0.0 || a >= life || a2.a <= 0.0) {
 		""" + SH.HIDE + """
 	} else {
@@ -86,6 +87,7 @@ void vertex() {
 		// the sun in the sprite's own frame (x along the motion)
 		vSun = vec2(dot(sun.xy, dx), dot(sun.xy, dy));
 		vGlow = floor(a3.w) / 100.0;
+		vGlowCol = vec3(floor(a4.x / 65536.0), floor(mod(a4.x, 65536.0) / 256.0), mod(a4.x, 256.0)) / 255.0;
 		vCol = a2;
 		vInfo = vec4(t, float(k), sd, a);
 	}
@@ -138,7 +140,7 @@ void fragment() {
 	vec3 add = vec3(0.0);
 	if (vGlow > 0.0) {
 		float warm = exp(-age / 0.09) * vGlow * mix(1.0, 0.35, fx_calm);
-		add = mix(gas, vec3(1.0, 0.62, 0.3), 0.8) * warm * m * smoothstep(0.2, 1.0, body);
+		add = mix(gas, vGlowCol, 0.8) * warm * m * smoothstep(0.2, 1.0, body);
 	}
 #ifdef SOFT
 	float scene_z = -scene_view_pos(SCREEN_UV, INV_PROJECTION_MATRIX).z;
@@ -165,7 +167,7 @@ static func _pool(fx):
 
 # One gas particle. s0 and s1 are world sizes (radius-ish, like fx.spr), glow the breach underglow (0 none).
 static func _puff(fx, r: RandomNumberGenerator, p: Vector3, t: float, life: float, col: Color, alpha: float, s0: float,
-		s1: float, style: int, vel: Vector3, drag: float, stretch: float, glow := 0.0) -> void:
+		s1: float, style: int, vel: Vector3, drag: float, stretch: float, glow := 0.0, glow_col := Color.BLACK) -> void:
 	var u: float = fx.unit
 	# checks only: the soot counts under the soot kind (27) it replaces, and the hit log sees the gas (hit_recipe_check)
 	if fx.spr_kinds != null:
@@ -175,7 +177,19 @@ static func _puff(fx, r: RandomNumberGenerator, p: Vector3, t: float, life: floa
 		(fx.dstate["hit_log"] as Array).append({"what": "gas", "fam": _log_fam, "v": vel, "n": _log_n, "life": life, "px": 0.0, "t": t})
 	var seed := minf(r.randf(), 0.999) + floorf(clampf(glow, 0.0, 9.0) * 100.0)
 	_pool(fx).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life), Vector4(col.r, col.g, col.b, alpha),
-		Vector4(s0 * u, s1 * u, style, seed), Vector4(0.0, 0.0, drag, stretch)))
+		Vector4(s0 * u, s1 * u, style, seed), Vector4(_rgb24(glow_col), 0.0, drag, stretch)))
+
+
+# r4: a colour packed exactly into one float (8 bits a channel, under 2^24), unpacked in the vertex shader.
+static func _rgb24(c: Color) -> float:
+	var q := func(v: float) -> int: return clampi(int(round(clampf(v, 0.0, 1.0) * 255.0)), 0, 255)
+	return float(q.call(c.r) * 65536 + q.call(c.g) * 256 + q.call(c.b))
+
+
+# issue 2419 r4: fx.warmup draws one faint puff (straight into the pool, so no check counter or hit log sees it).
+static func warm(fx, at: Vector3, T: float) -> void:
+	_pool(fx).emit(POOLS.pack(Vector4(at.x, at.y, at.z, T), Vector4(0.0, 0.0, 0.0, 0.5), Vector4(0.5, 0.5, 0.5, 0.01),
+		Vector4(0.1 * fx.unit, 0.2 * fx.unit, CLOUD, 0.5), Vector4(0.0, 0.0, 1.0, 1.0)))
 
 
 static func _rng(a, b) -> RandomNumberGenerator:
@@ -261,13 +275,13 @@ static func impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Colo
 	for j in jets:
 		var d := _cone(r, aim, 0.16)
 		_puff(fx, r, p, T + 0.06 + j * 0.05, (2.6 + r.randf() * 0.8) * life_k, gas * 0.8, base_a * 1.05,
-			0.30 * S, 1.25 * S, JET, d * S * (2.2 + r.randf() * 0.8) * u, 1.8, 2.1, 0.9)
+			0.30 * S, 1.25 * S, JET, d * S * (2.2 + r.randf() * 0.8) * u, 1.8, 2.1, 0.9, glow_col)
 	# 2. the expanding cloud: thin gas thrown out in a wide cone that spreads and hangs, thinning as it grows
 	for j in clouds:
 		var d := _cone(r, aim, 0.75)
 		_puff(fx, r, p + d * 0.1 * S * u, T + 0.10 + j * 0.06 + r.randf() * 0.05, (4.0 + r.randf() * 1.8) * life_k,
 			gas, base_a * 0.75, 0.45 * S, (1.9 + r.randf() * 0.7) * S, CLOUD, d * S * (1.0 + r.randf() * 1.1) * u,
-			1.1, 1.35, 0.5)
+			1.1, 1.35, 0.5, glow_col)
 	# 3. torn wisps: thin fast streamers that run ahead of the cloud and fray
 	for j in wisps:
 		var d := _cone(r, aim, 0.55)
@@ -297,11 +311,11 @@ static func blast_soot(fx, src, p: Vector3, n: Vector3, units: float, life: floa
 	for j in jets:
 		var d := _cone(r, nn, 0.25)
 		_puff(fx, r, p, T + 0.02, 2.4 + r.randf() * 0.8, gas * 0.75, a0, 0.25 * S, 1.1 * S, JET,
-			inherited + d * S * 2.4 * u, 1.7, 2.0, 0.7)
+			inherited + d * S * 2.4 * u, 1.7, 2.0, 0.7, cs[1])
 	for j in clouds:
 		var d := _cone(r, nn, 0.8)
 		_puff(fx, r, p + d * 0.1 * S, T + 0.06 + j * 0.08, 3.6 + r.randf() * 1.6, gas, a0 * 0.7, 0.4 * S,
-			(1.8 + r.randf() * 0.6) * S, CLOUD, inherited + d * S * (0.9 + r.randf()) * u, 1.0, 1.3, 0.3)
+			(1.8 + r.randf() * 0.6) * S, CLOUD, inherited + d * S * (0.9 + r.randf()) * u, 1.0, 1.3, 0.3, cs[1])
 	if fx.quality == "max":
 		for j in 2:
 			var d := _cone(r, nn, 0.6)
@@ -343,7 +357,7 @@ static func core_gas(fx, s, node_ref: WeakRef, local: Vector3, capital: bool) ->
 		var sp: float = S * r.randf_range(1.4, 2.4)
 		_puff(fx, r, p + d * S * 0.15, T + r.randf() * 0.10, r.randf_range(3.8, 5.4), gas, a0 * r.randf_range(0.55, 0.85),
 			0.35 * S, r.randf_range(1.6, 2.3) * S, JET if j % 2 == 0 else CLOUD, inherited + d * sp, 1.2,
-			1.8 if j % 2 == 0 else 1.3, 0.6)
+			1.8 if j % 2 == 0 else 1.3, 0.6, cs[1])
 	# the plume: denser soot that keeps leaking from the torn face and drifts away from the impact
 	for j in 3:
 		var d := _cone(r, away, 0.35)
