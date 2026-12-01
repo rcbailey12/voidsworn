@@ -460,13 +460,20 @@ def run(K, out, code, length, verbose=True):
             return None, 'the piece named %s has no mesh' % name
         return hit[0], None
 
+    # a K.no_cross member with no faces is a declaration that grants nothing: an error, never a silent drop
+    for pid in sorted(xgroup, key=pid_str):
+        if not pieces[pid]['isl']:
+            bad_decl(pid, 'no_cross ' + xgroup[pid][0], 'no_cross: the member has no mesh')
+
     # 1. each laid piece's host piece
     tie_host = {}        # laid pid -> (host pid, how)
     for pid, pc in pieces.items():
         if pid[0] == 'item':
             continue
         if pc['tie']:
-            q, err = one_exact([x for x in bypart.get(pc['grp'], ()) if x != pid], pc['tie'])
+            q, err = one_exact(bypart.get(pc['grp'], ()), pc['tie'])   # the laid piece counts too: ambiguity first
+            if err is None and q == pid:
+                q, err = None, 'the piece names itself'
             if err is None and not pc['isl']:
                 err = 'the laid piece has no mesh'
             if err:
@@ -523,7 +530,11 @@ def run(K, out, code, length, verbose=True):
     # seats: the part's own seat island for every mount piece, and each K.seat's island for the one piece its name resolves to
     hull_bvh = [(ri, r['bvh']) for ri, r in enumerate(rec) if r['grp'] == 'hull' and not r['name'].startswith('in_')]
     seat_isl = {}
-    for fid_, q in getattr(K, 'seats', {}).items():
+    placed = getattr(K, 'seats', {})
+    for fid_ in sorted(set(getattr(K, 'extra_seats', {})) - set(placed)):
+        for ent in K.extra_seats[fid_]:
+            bad_decl(fid_, 'seat on ' + ent[0], 'seat: part %s is not placed' % fid_)
+    for fid_, q in placed.items():
         q = Vector(q)
         mounts_ = [pid for pid in bypart.get(fid_, ()) if pieces[pid]['mount']]
         hits = [(h[3], ri, h[2]) for ri, b in hull_bvh for h in [b.find_nearest(q)] if h[0] is not None]

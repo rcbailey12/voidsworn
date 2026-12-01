@@ -469,6 +469,30 @@ def _(K):
     K.obj('cap', box((-0.2, -0.2, 3.0), (0.2, 0.2, 3.2)), grp='P1', role='body', xtie='plate')
 
 
+# sol run 8 on 83ef27f6
+@case('a hand tie to plate with plates in two paints is an error even when one of them is the laid piece (sol run 8)', dict(TIES=[], FAILS=[
+        'P1_body_iron (P1_body_iron/0:plate[iron]) | P1_body_violet (P1_body_violet/0:plate[violet])',
+        'P1_body_iron/0:plate[iron] | tie plate']))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_iron', [('plate', box((-0.9, -0.5, 1.2), (0.3, 0.5, 1.3)))], grp='P1', role='body', paints=['iron'], units=['@plate'])
+    K.batched('P1_body_violet', [('plate', box((0, -0.2, 1.15), (0.9, 0.2, 1.4)))], grp='P1', role='body', paints=['violet'])
+
+
+@case('a K.seat for a part that is not placed is an error (sol run 8)', dict(FAILS=['A2 | seat on test_blade_b']))
+def _(K):
+    K.hull(); K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
+    K.extra_seats['A2'] = [('test_blade_b', 'runs through it', ['plate'])]
+
+
+@case('a K.no_cross member with no faces is an error (sol run 8)', dict(FAILS=['E11_feather_0_1 | no_cross feathers']))
+def _(K):
+    K.hull()
+    K.obj('E11_feather_0_0', box((-1, -0.5, 1.0), (1, 0.5, 1.1)), nocross='feathers', nocross_unit='0')
+    K.obj('E11_feather_0_1', ([], []), nocross='feathers', nocross_unit='1')
+
+
 bad = 0
 for name, fn, want in CASES:
     K = FakeK(); fn(K)

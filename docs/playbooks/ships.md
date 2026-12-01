@@ -484,8 +484,9 @@ global learning and shaping the approach". So the method, for every ship of ever
   finds its host by its exact name anywhere in the part, whatever its paint (a K.no_cross object keeps its own name for
   this), and must name exactly one piece with mesh. Every declaration (a tie, a K.seat piece, a K.no_cross group) is checked
   against the part's full piece list, faceless pieces included, before any empty geometry is dropped: the exact matches are
-  counted first, then exactly one with mesh is required; none, several, an empty piece at either end or ties that run in a
-  circle are CROSS errors and grant nothing; an inferred tie never crosses a K.no_cross unit (only a hand tie can); an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
+  counted first (the laid piece itself included), then exactly one with mesh is required; none, several, a piece that
+  names itself, an empty piece at either end, an empty K.no_cross member, a K.seat for a part that is not placed or ties
+  that run in a circle are CROSS errors and grant nothing; an inferred tie never crosses a K.no_cross unit (only a hand tie can); an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
   layer0_plate_violet on layer0_violet) matches the name without its own paint and only when exactly one piece of the part
   has it; every other name is its own piece, kind included (blade3 and fin3, lappet0 and lappet2). The host island is the
   one the laid piece's islands cross most, so a step running from one slab of a split sleeve into the next fails. A laid
