@@ -10,6 +10,12 @@
 # setup (gpu): - | env:<NAME> (NAME is set to the output folder) | envpng:<NAME> (NAME is set to <output folder>\shot.png)
 #   | scene:<res path> (run that scene instead of --script) | compat (gl_compatibility renderer); several split by commas
 # args: what goes after "--"; {out} is the output folder (gpu), {repo} the clone root, {fixture} the fixture file; - for none
+headless|fx/test/battle_frame_2336_check.gd|-|-|R466: cached fire aim, exact hero rays, projectile reuse, sliced wounds, interior shadows and wreck LODs
+headless|fx/test/battle_rebuild_2336_check.gd|-|-|issue 2336: replace four battles with death cuts still running, cancel and reap them, then install worker LODs in main-thread slices
+headless|fx/test/battle_deaths_2336_check.gd|-|-|issue 2336: three sliced battle starts with real wrecks and teardown, each watched from another process with a 30 s limit
+headless|fx/test/battle_cut_lanes_2336_check.gd|-|-|issue 2336: speculative cuts and two fatal cuts in a wounded fleet stay under the pool's low-priority cap
+headless|fx/test/battle_cut_frames_2336_check.gd|-|-|issue 2336: time live wreck mesh uploads and post-cut ship FX per frame through four wound refreshes and two cold kills
+headless|fx/test/quit_retired_2336_check.gd|-|-|issue 2336: quit waits for every retired worker job, even one slower than the drain deadline, instead of hanging the process
 headless|fx/test/event_layers_2046_check.gd|-|-|issue 2046: layered turn-start ticks, storm contact at zero shield, six boarding looks, effect clock and release
 headless|world/test/hole_one_piece_check.gd|-|-|issue 2459: a station or hulk void hole draws one station or hulk sized to and inside the hole, debris on its other hexes, every hole hex still solid
 headless|world/test/storm_drain_check.gd|-|-|issue 1148: two shield drains keep independent cues through battle playback in Standard and Reduced Flashing
@@ -274,6 +280,7 @@ headless|main/test/finale_runs_check.gd|-|-|issue 1271: the dawn finale flag is 
 headless|main/test/retire_scene_check.gd|-|-|issue 1519: a battle left for the title is freed after the title draws in slices, children first and the battle node last, while it stays in the tree switched off; the title backdrop waits for it; leaving the title frees the rest at once, a close stops the slices, and a parked battle's world, board and fx waits stop in the tree
 headless|main/test/quit_route_check.gd|-|-|issue 1435: the window close and Alt-F4 run main.quit_clean once (auto accept off), leaving the battle does not wait for its cut, and every retired job drains before the process ends
 headless|main/test/prefetch_wait_check.gd|-|-|issue 1518 (Artoo on PR 1445): the sky and sound prefetch readiness tests never wait, and with a read held pending the test battle waits a frame at a time, a close in the wait is seen at once and no battle is built
+headless|main/test/sky_retry_2336_check.gd|-|--sliced-load --scenario s1 --no-tips --nofx|issue 2336: a real held sky read times out, returns to title, lets a second battle load on the fallback, then gets reaped
 headless|main/test/startup_close_check.gd|-|-|issue 1518: windowed launch waits for the first draw before requesting background reads or starting a battle, and a close before that draw cancels the launch
 gpu|main/test/quick_battle_shots_check.gd|-|--seed 4242 --shots "{out}" --fac hegemony --map belt --window 1280x720|issue 1978: seeded quick battle keeps the battle camera and HUD visible and saves fresh start and end frames; needs a window and built hulls
 headless|world/test/stop_sky_check.gd|-|-|issue 1272: 40 seeded campaigns through three sectors: rival, boss and wreck-field stops each change the sky from a plain stop, the anchor planet stays, vistas per campaign rise from 3 and more than eight planet looks appear; no stop means no change

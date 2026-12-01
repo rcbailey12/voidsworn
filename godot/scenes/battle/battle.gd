@@ -39,6 +39,7 @@ const Backdrop := preload("res://render/backdrop.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const LOOK := preload("res://render/look.gd")
 const WORLD_SKY := preload("res://world/world_sky.gd")
+const SKY_READ := preload("res://render/sky_read.gd")
 const BattleLens := preload("res://fx/battle_lens.gd")
 const LIVING := preload("res://world/world_living.gd")
 
@@ -372,67 +373,54 @@ func _args() -> void:
 
 # issue 1518 (LOAD25 cold: a close during the battle's first frame waited on its 0.7 s world setup, most of it the 8K
 # sky): the game starts reading the sky on a worker when it starts (main.gd), and the battle only collects it
-static var _sky_pending := ""
-
-
 static func prefetch_sky() -> void:
-	var sky_res := str(ShipView.manifest().get("sky", ""))
-	if sky_res == "" or _sky_pending != "" or ResourceLoader.has_cached(sky_res) or not ResourceLoader.exists(sky_res):
-		return
-	if ResourceLoader.load_threaded_request(sky_res) == OK:
-		_sky_pending = sky_res
+	SKY_READ.prefetch(str(ShipView.manifest().get("sky", "")), Engine.get_main_loop() as SceneTree)
 
 
 # true once the prefetched sky is read (or none was asked for)
 static func sky_ready() -> bool:
-	return _sky_pending == "" or not _still_reading(_sky_pending)
+	return not SKY_READ.pending() or not _still_reading()
 
 
 static var hold_sky := false   # prefetch_wait_check only: the sky read counts as still running
 
 
-static func _still_reading(p: String) -> bool:
-	return hold_sky or ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
+static func _still_reading() -> bool:
+	return hold_sky or SKY_READ.reading()
 
 
 var _sky_late: Array = []   # [sky material, path] while the prefetched sky is still being read (Artoo on PR 1445)
 
 
 # the sky now if it can be had without waiting on a worker; null while the prefetch still reads it
-static func _sky_texture_now(p: String) -> Resource:
-	if _sky_pending == p and _still_reading(p):
+static func _sky_texture_now(p: String) -> Texture2D:
+	if SKY_READ.pending(p) and _still_reading():
 		return null
-	return _sky_texture(p)
+	return SKY_READ.texture_now(p)
 
 
 # the battle's start waits here, a frame at a time, for a sky still being read; false when the build was stopped
 func _sky_wait(gen: int) -> bool:
+	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 	while not _sky_late.is_empty():
 		var p: String = _sky_late[1]
-		if _sky_pending == p and _still_reading(p):
-			if not _sliced() and not hold_sky:
-				pass   # a headless run has no frames to spare the wait for: it collects (waits) below
-			else:
-				await get_tree().process_frame
-				if gen != _build_gen or not is_inside_tree():
-					return false
-				continue
-		(_sky_late[0] as ShaderMaterial).set_shader_parameter("pano", _sky_texture(p))
+		if SKY_READ.pending(p) and _still_reading():
+			if Time.get_ticks_msec() >= deadline:
+				SKY_READ.retire(get_tree())
+				_sky_late.clear()
+				_load_worker_timeout("sky load " + p)
+				return false
+			await get_tree().process_frame
+			if gen != _build_gen or not is_inside_tree():
+				return false
+			continue
+		(_sky_late[0] as ShaderMaterial).set_shader_parameter("pano", SKY_READ.texture_now(p))
 		_sky_late = []
 	return true
 
 
-static func _sky_texture(p: String) -> Resource:
-	if _sky_pending == p:
-		_sky_pending = ""
-		return ResourceLoader.load_threaded_get(p)   # waits only for what the worker has not read yet
-	return load(p)
-
-
 static func drop_sky_pending() -> void:
-	if _sky_pending != "" and ResourceLoader.load_threaded_get_status(_sky_pending) == ResourceLoader.THREAD_LOAD_LOADED:
-		ResourceLoader.load_threaded_get(_sky_pending)
-	_sky_pending = ""
+	SKY_READ.clear_static()
 
 
 var _bw_us := {}   # issue 1518: _build_world's parts (the [load] battle scene ready line)
@@ -443,7 +431,7 @@ func _build_world() -> void:
 	env = Environment.new()
 	var man := ShipView.manifest()
 	var sky_res := str(man.get("sky", ""))
-	if sky_res != "" and ResourceLoader.exists(sky_res):
+	if sky_res != "" and not SKY_READ.retired(sky_res) and ResourceLoader.exists(sky_res):
 		# the dead-star sky (A3), mipmapped so the 8K star field does not alias into speckle, and kept dim and subtle
 		var pano := ShaderMaterial.new()
 		pano.shader = SKEEP.of(WORLD_SKY.PANORAMA_SKY)   # issue 1780: kept for the session, not compiled per battle
@@ -453,7 +441,7 @@ func _build_world() -> void:
 		_bw_us["sky read"] = Time.get_ticks_usec() - tw
 		tw = Time.get_ticks_usec()
 		pano.set_shader_parameter("pano", sky_tex)
-		if sky_tex == null and _sky_pending == sky_res:
+		if sky_tex == null and SKY_READ.pending(sky_res):
 			_sky_late = [pano, sky_res]   # still being read: _begin waits for it a frame at a time, under the cover
 		if LOOK.fleet_lighting_enabled():
 			pano.set_shader_parameter("sun_dir", -LOOK.KEY_DIR.normalized())
@@ -1312,8 +1300,11 @@ func _warmup(gen: int) -> void:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 		load_phase = "prepare_hulls"
-		await gfx.prepare_battle_hulls()
+		var prepared: bool = await gfx.prepare_battle_hulls()
 		if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		if not prepared:
+			_load_worker_timeout("effects prep: " + gfx.prep_step)
+			return
 		load_phase = "fx_warmup"
 		# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
 		var done := [false]
@@ -1424,12 +1415,13 @@ func _make_view_node(u: Dictionary) -> ShipView:
 # registration stay on the main thread, in that order, as _make_view does them. The log line names the stage that costs
 # most, so the next slice goes where the time is.
 const LOAD_SLICE_MS := 40.0
+const HULL_WORKER_LIMIT_MS := 15_000
 var load_stats := {}   # issue 1434: the last sliced build's timings (bench/load_1434.gd)
 var _preload := {}   # hull resource path -> the loaded resource (null while its threaded load runs)
 
 
 func _preload_hulls(v: Dictionary) -> void:
-	_drop_preload(false)
+	_drop_preload()
 	for u in v.get("units", []):
 		var p := ShipView.hull_path(u)
 		if p == "":
@@ -1451,15 +1443,12 @@ func hull_reads_done() -> int:
 	return n
 
 
-# every threaded request is collected once (an uncollected one keeps its resource alive to the end of the process), and
-# every worker instantiation is waited for; an instance never handed to a ship is freed. wait false (leaving the tree,
-# Artoo on PR 1445): what is still running is handed to ShipView.retire_build and collected over the next frames, so a
-# click that leaves the title never waits here for a hull load or a worker instance.
-func _drop_preload(wait := true) -> void:
+# Collect finished work once, including on a successful load. Hand anything still running to the frame reaper.
+func _drop_preload() -> void:
 	var loads: Array = []
 	for p in _preload:
 		if _preload[p] == null:
-			if wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 				ResourceLoader.load_threaded_get(p)
 			else:
 				loads.append(p)
@@ -1467,7 +1456,7 @@ func _drop_preload(wait := true) -> void:
 	var insts: Array = []
 	for k in _inst_tasks:
 		var e: Dictionary = _inst_tasks[k]
-		if wait or WorkerThreadPool.is_task_completed(int(e["tid"])):
+		if WorkerThreadPool.is_task_completed(int(e["tid"])):
 			WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
 			var n = e["out"][0]
 			if n != null and is_instance_valid(n) and (n as Node).get_parent() == null:
@@ -1477,6 +1466,19 @@ func _drop_preload(wait := true) -> void:
 	_inst_tasks.clear()
 	if not loads.is_empty() or not insts.is_empty():
 		ShipView.retire_build(loads, insts)
+
+
+func _load_worker_timeout(stage_name: String) -> void:
+	stop_build()
+	_drop_preload()
+	if gfx != null and gfx.has_method("release"):
+		gfx.set_process(false)
+		gfx.release(false)
+	var reason := "Battle worker timed out during " + stage_name + "."
+	if bot or showcase:
+		_stop_before_battle(reason)
+	else:
+		_show_recovery("The battle load stopped responding. You can return to the title.", reason)
 
 
 # Issue 1434, PC run 1 (OPUS1434_LOAD2): one ship's build still took up to 566 ms (V16_37 setup, about 520 ms in every
@@ -1553,9 +1555,13 @@ func _make_views_sliced(gen: int) -> bool:
 		if p == "":
 			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
 		var tw := Time.get_ticks_usec()
+		var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 		# the hull file, then its worker instance (the cover keeps drawing while either is still running)
 		while (_preload.has(p) and _preload[p] == null and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS) \
 				or (_inst_tasks.has(i) and not WorkerThreadPool.is_task_completed(int(_inst_tasks[i]["tid"]))):
+			if Time.get_ticks_msec() >= deadline:
+				_load_worker_timeout("hull load " + p)
+				return false
 			ok = await _ls_yield(gen, true)
 			if not ok:
 				return false
@@ -1638,12 +1644,16 @@ func _make_views_sliced(gen: int) -> bool:
 			var tid := int(_hull_analysis["geometry"]["tid"])
 			if tid >= 0:
 				var wait_at := Time.get_ticks_usec()
+				deadline = Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 				while true:
 					ok = await _ls_yield(gen, true)
 					if not ok:
 						return false
 					if WorkerThreadPool.is_task_completed(tid):
 						break
+					if Time.get_ticks_msec() >= deadline:
+						_load_worker_timeout("hull analysis " + sv.code)
+						return false
 				_ls["wait"] += Time.get_ticks_usec() - wait_at
 		var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
 		var tr := Time.get_ticks_usec()
@@ -2070,7 +2080,7 @@ func _exit_tree() -> void:
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
 	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty()
 	_retire_hull_analysis()
-	_drop_preload(false)   # issue 1434: a build stopped part way hands its running loads and instances on, no wait
+	_drop_preload()   # issue 1434: a build stopped part way hands its running loads and instances on, no wait
 	# exit synchronisation stays: drain both tasks, then clear the flags they own
 	retiring = true
 	_gen += 1

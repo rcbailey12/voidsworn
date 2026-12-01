@@ -72,11 +72,12 @@ func _run() -> void:
 	ship._update_trails(fx, true)
 	for i in ship._trails.size():
 		var trail: Dictionary = ship._trails[i]
-		var vertices: PackedVector3Array = trail.mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var points: PackedVector4Array = trail.mi.material_override.get_shader_parameter("pts")
 		for j in saved[i].size():
 			var old: Array = saved[i][j]
+			var sample := points[j + 1]
 			check(trail.hist[j + 1] == old, "turn keeps the emitted position, age and power")
-			check(vertices[(j + 1) * 2] == old[0], "ribbon vertices remain at their emitted world positions")
+			check(Vector3(sample.x, sample.y, sample.z) == old[0], "ribbon samples remain at their emitted world positions")
 	ship._eng_cur = 0.0
 	fx.now += 0.2
 	ship._update_trails(fx, false)

@@ -154,8 +154,10 @@ func _case(fx: FX, target, lk: String, route: String) -> void:
 		_check(fx.now < at, label + " remains on approach during the prior hit pause")
 	if breaking:
 		_check(fx.now > impact and target._mark_n == marks, label + " holds the hull hit until after the shield break")
+	var body_nodes: Array[Node3D] = []
 	for body in bodies:
 		var node: Node3D = body.get("node", body.get("mesh"))
+		body_nodes.append(node)
 		_check(is_instance_valid(node) and node.is_visible_in_tree(), label + " body still draws on approach")
 		if is_instance_valid(node):
 			_check(_front(body, node, p, lk) < 0.0, label + " the drawn front is still short of contact on approach")
@@ -181,9 +183,15 @@ func _case(fx: FX, target, lk: String, route: String) -> void:
 					break
 			_check(acid, label + " leaves the thorn acid etch at contact")
 	_check(target.root.global_transform.is_equal_approx(root_xf), label + " keeps the ship marker root flat")
-	for body in bodies:
-		var node: Node3D = body.get("node", body.get("mesh"))
-		_check(is_instance_valid(node) and not node.is_visible_in_tree() and node.is_queued_for_deletion(),
+	for i in bodies.size():
+		var body: Dictionary = bodies[i]
+		var node := body_nodes[i]
+		var retired := false
+		if is_instance_valid(node):
+			var pool: Dictionary = fx.dstate.get("projectile_pool", {})
+			retired = node.is_queued_for_deletion() or pool.get(node.get_meta("projectile_key"), []).has(node)
+		_check(retired and not node.is_visible_in_tree() and not bool(body.get("light", {}).get("on", false))
+			and not body.has("node") and not body.has("mesh"),
 			label + " hides the body and its attached drive/light immediately")
 		if is_instance_valid(node):
 			_check(absf(_front(body, node, p, lk)) < EPS, label + " nose ends on contact")

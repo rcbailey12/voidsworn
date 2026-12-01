@@ -71,8 +71,10 @@ func _run() -> void:
 		fails.append("the hull-hit thorn is not shown on approach")
 	fx.now = float(hit["t1"])
 	fx.step(0.0)
-	if hn.is_visible_in_tree() or not hn.is_queued_for_deletion() or _thorns().has(hit):
+	if hn.is_visible_in_tree() or hit.has("node") or _thorns().has(hit):
 		fails.append("the intact thorn stayed at the hull after contact")
+	if hit["light"]["on"]:
+		fails.append("the retired thorn left its live projectile light on")
 	# the missed thorn flew on past its aim point
 	# no jump where the flight ends and the pass-through begins (Artoo on PR 1904): one frame either side of t1
 	var mn := miss["node"] as Node3D
@@ -93,6 +95,9 @@ func _run() -> void:
 		var past: float = (mn.global_position - (miss["b"] as Vector3)).dot(miss["dir"])
 		if past <= 0.0:
 			fails.append("the missed thorn did not fly on past (%.2f)" % past)
+	fx.volley("chorus_0", "bio", "hegemony_0", {"weapon_id": "tendril", "shots": [true]})
+	if _thorns().size() != 2 or _thorns().back().node != hn:
+		fails.append("the next thorn did not reuse the retired body")
 	_end()
 
 
