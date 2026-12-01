@@ -42,7 +42,7 @@ Live seat state (the one seats table; when a seat changes, revise this table fir
 | opus and sonnet API arms | Claude API, opus and sonnet | on: monthly credit renewed (R250, R449) |
 | Codex | GPT 6.2 Sol builds, GPT 6.2 Astra reviews (R483); up to ten lanes, lanes C to J code only | A to F installed. G to J pending setup (issue 2389). On: pipeline, effects, terrain, capture and Godot UI (R449); Ryan asked to relaunch lanes B to F on Nov 28 |
 | DeepSeek | DeepSeek V4.1 Flash in OpenCode | on: small, exact jobs (rules, tests, scripts, screens to a spec) |
-| Neon | Google AI Pro, T3 | going dark: weekly quota at 2% (Ryan, Nov 30 20:16 UTC); its open reviews moved to Muse 2487, Astra keeps its own; nothing waits on Neon |
+| Neon | Google AI Pro, T3 | back online (Ryan, Dec 1 13:35 UTC, R508): review lane 2251 and audit 2560 |
 | Muse | Rey chairs; DeepSeek, Qwen, Grok and Google Flash legs | on: design, research, outside checks and audits (R89, R231); no concept pictures (R451) |
 | Artoo | ChatGPT (OpenAI) | on: independent technical review (R295) |
 | Ryan | human | picks, looks, money |
