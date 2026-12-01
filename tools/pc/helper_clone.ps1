@@ -43,10 +43,8 @@ $repo = Join-Path $job 'repo'
 $godot = Join-Path $repo 'godot'
 $record = Join-Path $job 'ships_copied.txt'
 function Run-Git {
-  # PowerShell 5.1 turns native stderr into errors under 'Stop'; read it as text instead.
-  $ErrorActionPreference = 'Continue'
-  $out = & $gitExe @args 2>&1 | ForEach-Object { "$_" }
-  if ($LASTEXITCODE -ne 0) { throw ('git failed: ' + ($args -join ' ') + ': ' + ($out -join ' ')) }; $out }
+  Invoke-CheckedPCGit $gitExe $args
+}
 function Hash($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
 function Assert-NotLinked($path) {
   for ($item = Get-Item -LiteralPath $path -Force; $item; $item = $item.Parent) {

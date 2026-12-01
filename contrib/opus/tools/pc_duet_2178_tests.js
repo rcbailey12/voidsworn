@@ -51,8 +51,8 @@ const until = async (condition, message, ms = 12000) => {
   }
 };
 const children = [];
-function start(file, cwd) {
-  const child = spawn(cmd, cmdArgs(file), { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'ignore'] });
+function start(file, cwd, extraEnv) {
+  const child = spawn(cmd, cmdArgs(file), { cwd, env: { ...env, ...extraEnv }, windowsHide: true, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'ignore'] });
   children.push(child);
   const probe = { child, output: '', stopped: false };
   child.stdout.on('data', chunk => { probe.output += chunk; });
@@ -60,13 +60,15 @@ function start(file, cwd) {
   return probe;
 }
 async function withWatchers(name, laneB, fixture) {
-  const dir = dirs(name), queue = path.join(dir, laneB ? 'queue_b' : 'queue');
+  const profile = dirs(name);
+  const dir = dirs(path.join(name, 'Downloads', 'voidsworn_test'));
+  const queue = path.join(dir, laneB ? 'queue_b' : 'queue');
   fs.mkdirSync(queue);
-  fs.mkdirSync(path.join(dir, laneB ? 'build_b' : 'build'));
+  copy(path.join(dir, laneB ? 'build_b' : 'build', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
   const offset = children.length;
-  try { await fixture(dir, queue, () => start(watcher, dir)); }
+  try { await fixture(dir, queue, () => start(watcher, dir, { USERPROFILE: profile })); }
   finally {
     for (const child of children.slice(offset)) {
       if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
