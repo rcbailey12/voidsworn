@@ -622,7 +622,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				var spd = (62.0 if lk == "torp" else (85.0 if lk == "rockets" else 55.0)) * fx.unit
 				var tt = dist / spd + 0.25
 				ti = tf + tt
-				ti = _launch(fx, lk, from, mn, to, tf, ti + hull_delay, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction, str(hd.get("pd_ship", "")), bool(hd.get("pd_cue", false)), contact)
+				ti = _launch(fx, lk, from, mn, to, tf, ti + hull_delay, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction, str(hd.get("pd_ship", "")), bool(hd.get("pd_cue", false)), contact, size)
 				tend = ti
 		"flak", "pflak", "spores", "mflak", "gflak", "gsentry":
 			var cadence := 0.19 if lk == "gsentry" else 0.12 if lk == "flak" else 0.07
@@ -1066,7 +1066,7 @@ static func _launch_dir(mn: Vector3, from: Vector3, to: Vector3) -> Vector3:
 	return d
 
 
-static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false, contact := false) -> float:
+static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false, contact := false, vsize := 1.0) -> float:
 	var eng: Color = fac["engine"]
 	var old := _old_launch   # the launch before this change, for before shots only
 	var ed := _launch_dir(mn, from, to)
@@ -1093,8 +1093,13 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var pk := k * pulse
 		var round_size := 1.0 if old else float(ROUND_SIZE.get(lk, 1.0))
 		var rk := pk * round_size
-		# R504: cap the drawn round for the small tubes. Leave the launch and hit weights alone.
-		var body_scale: float = k * min(pulse, TORP_PULSE_CAP) * round_size
+		# R504: cap the drawn torpedo for the small tubes. k already carries the volley's variation size (vsize, _shot), so the
+		# cap applies to the product of both sizes, the final drawn scale (Codex sol and Artoo on PRs 2446 and 2489). Torpedoes
+		# only; rockets, star rounds, the launch travel (pk) and the hit and sound weights stay as they are.
+		var body_scale: float = rk
+		if lk == "torp" and not old:
+			var vs := maxf(vsize, 0.001)
+			body_scale = (k / vs) * minf(vs * pulse, TORP_PULSE_CAP) * round_size
 		# rockets leave a rack: each one from its own cell, a little apart
 		var cell: Vector3 = Vector3.ZERO if old else fx.rdir() * (0.35 * k if lk == "rockets" else 0.0)   # old: no extra draw, main's seeded paths
 		cell -= ed * cell.dot(ed)
