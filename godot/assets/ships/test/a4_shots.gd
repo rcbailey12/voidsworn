@@ -149,8 +149,8 @@ func _len_of(fac: String, cls: String) -> float:
 	if fac == "obj":
 		return 46.0
 	if fac == "craft":
-		return HT.CLS_LEN["Squadron"] * HT.SHIP_K * 4.0
-	return HT.CLS_LEN.get(cls, 10.0) * HT.SHIP_K
+		return HT.drawn(HT.CLS_LEN["Squadron"]) * 4.0
+	return HT.drawn(HT.CLS_LEN.get(cls, 10.0))
 
 
 func _spawn(code: String, fac: String, cls: String, pos: Vector3, facing := 0, tpl := "") -> Node3D:

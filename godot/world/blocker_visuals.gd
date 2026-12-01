@@ -5,6 +5,9 @@ const WR := preload("res://world/world_rocks.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const LIVING := preload("res://world/world_living.gd")
 const WS := preload("res://world/world_shaders.gd")
+const HT := preload("res://render/hull_table.gd")
+# issue 2459 (Neon on PR 2462): a hole's one derelict is never longer than the longest drawn capital
+static var HULK_HOLE_MAX_LEN: float = HT.hulk_hole_max_len()   # issue 2471: the size table owns it (a capital at most)
 static var _wreck_mat: ShaderMaterial
 var visuals := {}   # hex key -> actual solid node, used by the coverage check
 
@@ -47,6 +50,24 @@ static func station_review_footprint(view: Dictionary, hw: Callable) -> Dictiona
 	var radius := origin.distance_to(neighbour) / sqrt(3.0)
 	return {"cells": cells, "centre": [centre.x, centre.y, centre.z], "hex_radius": radius}
 
+# Issue 2471: every solid hex on the board, the one inventory the drawn rest pose reads (render/rest_pose.gd). A cell is
+# solid when it belongs to a map hole (any kind: station, hulk, rock, moon, comet, deadstar) or its terrain kind is in
+# the rules' BLOCKING table (passed in, so this keeps no list of its own). Returns [Vector2i(q, r)], each cell once.
+static func solid_cells(view: Dictionary, blocking: Dictionary) -> Array:
+	var seen := {}
+	var map_v = view.get("map", {})
+	if map_v is Dictionary:
+		for hole in map_v.get("holes", []):
+			for cell in hole.get("cells", []):
+				seen[Vector2i(int(cell[0]), int(cell[1]))] = true
+	var terrain = view.get("terrain", {})
+	if terrain is Dictionary:
+		for key in terrain:
+			if bool(blocking.get(str(terrain[key]), false)):
+				var qr := str(key).split(",")
+				seen[Vector2i(int(qr[0]), int(qr[1]))] = true
+	return seen.keys()
+
 func build(view: Dictionary, hw: Callable) -> void:
 	var rng := RandomNumberGenerator.new()
 	# The board already has the world's seed and biome. Read them through the
@@ -60,7 +81,13 @@ func build(view: Dictionary, hw: Callable) -> void:
 	rock_mat.set_shader_parameter("amb", 0.65)
 	for hole in view.get("map", {}).get("holes", []):
 		var kind := str(hole.get("kind", "asteroid"))
-		for cell in hole.get("cells", []):
+		var cells: Array = hole.get("cells", [])
+		# issue 2459 (Ryan's Nov 30 playtest: one outpost repeated on every hex of a hole): a station or hulk hole of
+		# more than one hex draws ONE station or hulk, sized to the hole and kept inside it, with debris on its other hexes
+		if kind in ["station", "hulk"] and cells.size() > 1:
+			one_piece(hole, kind, hw, info, biome, board)
+			continue
+		for cell in cells:
 			var p: Vector3 = hw.call(int(cell[0]), int(cell[1]))
 			var key := "%d,%d" % [int(cell[0]), int(cell[1])]
 			rng.seed = hash("%s|%s|%s" % [str(info.get("seed", 1763)), kind, key])
@@ -97,6 +124,171 @@ func build(view: Dictionary, hw: Callable) -> void:
 			station_fallback(self, p)
 		visuals[key] = outline(self, p, Color(0.48, 0.30, 0.13), 0.25, kind != "station")
 
+# issue 2459: the hole's core, the hexes every step from its deepest hex (the one furthest from open space, ties to
+# the one nearest the hole's middle, then the lowest key). Returns {"centre": [q, r], "depth": rings to open space,
+# "core": [[q, r], ...] every hex within depth - 1 of the centre (all inside the hole, a full hexagon)}.
+static func hole_core(cells: Array, hw: Callable) -> Dictionary:
+	var inside := {}
+	for c in cells:
+		inside["%d,%d" % [int(c[0]), int(c[1])]] = [int(c[0]), int(c[1])]
+	var depth := A4P.hole_depths(cells)
+	var mid := Vector3.ZERO
+	for k in inside:
+		mid += hw.call(inside[k][0], inside[k][1])
+	mid /= float(maxi(inside.size(), 1))
+	var keys: Array = inside.keys()
+	keys.sort()
+	var best := ""
+	for k in keys:
+		if best == "" or int(depth.get(k, 1)) > int(depth.get(best, 1)):
+			best = k
+		elif int(depth.get(k, 1)) == int(depth.get(best, 1)):
+			var pk: Vector3 = hw.call(inside[k][0], inside[k][1])
+			var pb: Vector3 = hw.call(inside[best][0], inside[best][1])
+			if pk.distance_to(mid) < pb.distance_to(mid) - 1e-4:
+				best = k
+	var cq: int = inside[best][0]
+	var cr: int = inside[best][1]
+	var rings := int(depth.get(best, 1))
+	var core: Array = []
+	for k in keys:
+		var dq: int = inside[k][0] - cq
+		var dr: int = inside[k][1] - cr
+		if (absi(dq) + absi(dr) + absi(dq + dr)) / 2 <= rings - 1:
+			core.append(inside[k])
+	return {"centre": [cq, cr], "depth": rings, "core": core}
+
+
+# issue 2459: one station or one hulk for a whole hole, at its core's centre and inside its core; the hole's other
+# hexes get a loose debris scatter. Every hole hex still names a solid node in `visuals` (picking and flight boxes).
+func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, biome: Dictionary, board) -> Node3D:
+	var cells: Array = hole.get("cells", [])
+	var core := hole_core(cells, hw)
+	var cq: int = core["centre"][0]
+	var cr: int = core["centre"][1]
+	var c: Vector3 = hw.call(cq, cr)
+	var spacing: float = c.distance_to(hw.call(cq + 1, cr))
+	var hex_r := spacing / sqrt(3.0)
+	var safe_r := core_inner_radius(int(core["depth"]), spacing)
+	var rng := hole_rng(info, kind, cq, cr)
+	var piece: Node3D = null
+	if kind == "station":
+		var rel: Array = []
+		for cell in core["core"]:
+			var p: Vector3 = hw.call(int(cell[0]), int(cell[1]))
+			rel.append(Vector2(p.x - c.x, p.z - c.z))
+		var st := A4P.station(14.0, safe_r, str(biome.get("station", "")), false, rel, hex_r, rng.randf() * TAU, true)
+		if st != null:
+			add_child(st)
+			st.position = c + Vector3.UP * 3.0 * st.scale.x
+			if bool(st.get_meta("station_outpost", false)):
+				st.position = c + Vector3.UP * A4P.lift_outpost(st)
+			st.rotation.y = float(st.get_meta("station_bearing", 0.0))
+			piece = st
+		else:
+			piece = station_fallback(self, c)
+	else:
+		var hulk := A4P.hulk(A4P.pick_hulk(rng.randi(), battle_factions(board)))
+		if hulk == null:
+			hulk = hulk_fallback(self, c, rng)
+		else:
+			add_child(hulk)
+		hulk.name = "HoleHulk"
+		hulk.transform = Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.35, 0.35))), c)
+		fit_inside(hulk, c, safe_r * 0.96, HULK_HOLE_MAX_LEN)
+		piece = hulk
+	piece.set_meta("hole_piece", kind)
+	var in_core := {}
+	for cell in core["core"]:
+		in_core["%d,%d" % [int(cell[0]), int(cell[1])]] = true
+	for cell in cells:
+		var key := "%d,%d" % [int(cell[0]), int(cell[1])]
+		if in_core.has(key):
+			visuals[key] = piece
+			continue
+		var cell_rng := RandomNumberGenerator.new()
+		cell_rng.seed = hash("%s|%s|%s" % [str(info.get("seed", 1763)), kind, key])
+		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng)
+	return piece
+
+
+# The radius of the largest circle inside a core hexagon of `depth` rings (depth 1 is one hex): one hex's inner radius,
+# else the notch where two outer hexes meet, (1.5 * (depth - 1) + 0.5) corner radii from the centre (Neon on PR 2462).
+static func core_inner_radius(depth: int, spacing: float) -> float:
+	var hex_r := spacing / sqrt(3.0)
+	return 0.5 * spacing if depth <= 1 else (1.5 * float(depth - 1) + 0.5) * hex_r
+
+
+# the seeded stream of a hole's one piece; its first draw picks the hole's hulk (hole_hulk_code)
+static func hole_rng(info: Dictionary, kind: String, cq: int, cr: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%s|%s|one|%d,%d" % [str(info.get("seed", 1763)), kind, cq, cr])
+	return rng
+
+
+static func battle_factions(board) -> Array:
+	return board.call("_battle_factions") if board != null and board is Object and board.has_method("_battle_factions") else []
+
+
+# The hull code one_piece will draw for a multi-hex hulk hole, so the board can prefetch it (Neon on PR 2462).
+static func hole_hulk_code(cells: Array, hw: Callable, info: Dictionary, local: Array) -> String:
+	var core := hole_core(cells, hw)
+	return A4P.pick_hulk(hole_rng(info, "hulk", int(core["centre"][0]), int(core["centre"][1])).randi(), local)
+
+
+# Scale `node` (already placed and turned) about `centre` so its board footprint stays inside a circle of `radius` and
+# its long side under `max_len`, and stand its middle a little above the plane like the board's own hulks (fit_hulk).
+static func fit_inside(node: Node3D, centre: Vector3, radius: float, max_len := INF) -> void:
+	var bounds := _bounds(node)
+	if bounds.size == Vector3.ZERO:
+		return
+	var half := Vector2(bounds.size.x, bounds.size.z).length() * 0.5
+	var factor := minf(radius / maxf(half, 0.01), max_len / maxf(maxf(bounds.size.x, bounds.size.z), 0.01))
+	var relative := bounds.get_center() - node.global_position
+	node.scale *= factor
+	node.global_position = centre + Vector3.UP * 2.0 - relative * factor
+
+
+static func _bounds(node: Node3D) -> AABB:
+	var nodes: Array = [node]
+	var bounds := AABB()
+	var first := true
+	while not nodes.is_empty():
+		var part: Node = nodes.pop_back()
+		if part is MeshInstance3D and part.mesh != null:
+			var box: AABB = part.global_transform * part.mesh.get_aabb()
+			bounds = box if first else bounds.merge(box)
+			first = false
+		for child in part.get_children(): nodes.append(child)
+	return bounds
+
+
+# issue 2459: the loose wreck scatter round a hole's one station or hulk: five torn pieces from the debris field's kit,
+# smaller and sparser than a full derelict cluster, so the hex reads as debris and never as another copy of the piece.
+static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
+	var wreck_meshes := LIVING.wreck_pieces()
+	var n := Node3D.new()
+	n.name = "HoleDebris"
+	n.set_meta("hole_debris", true)
+	parent.add_child(n)
+	n.position = p
+	var phase := rng.randf() * TAU
+	for i in 5:
+		var angle := phase + i * TAU / 4.0 + rng.randf_range(-0.4, 0.4)
+		var off := Vector3(rng.randf_range(-1.2, 1.2), rng.randf_range(0.0, 2.0), rng.randf_range(-1.2, 1.2)) if i == 0 else Vector3(cos(angle) * rng.randf_range(3.6, 5.2), rng.randf_range(-0.5, 2.0), sin(angle) * rng.randf_range(3.6, 5.2))
+		var radius := rng.randf_range(3.0, 3.6) if i == 0 else rng.randf_range(1.6, 2.6)
+		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], wreck_material(), off, radius, rng)
+	return n
+
+
+static func wreck_material() -> ShaderMaterial:
+	if _wreck_mat == null:
+		# Solid blockers keep a fixed pose, including their shader geometry.
+		_wreck_mat = ShaderMaterial.new()
+		_wreck_mat.shader = preload("res://render/shader_keep.gd").of(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE).replace("TIME *", "0.0 *"))
+	return _wreck_mat
+
+
 static func solid_at(node: Node3D, p: Vector3) -> bool:
 	if node is MeshInstance3D and node.mesh != null:
 		var bounds: AABB = node.global_transform * node.mesh.get_aabb()
@@ -106,25 +298,21 @@ static func solid_at(node: Node3D, p: Vector3) -> bool:
 	return false
 
 static func station_fallback(parent: Node3D, p: Vector3) -> Node3D:
+	# Astra on PR 2462 (R492: no code-drawn shapes the player sees): with no station asset, or a station hex the station
+	# does not cover, the hex gets torn docking wreckage from the one wreck piece source, not two code cylinders
 	var node := Node3D.new()
 	node.name = "StationDock"
+	node.set_meta("station_dock", true)
 	parent.add_child(node)
 	node.position = p
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.28, 0.27, 0.22)
-	mat.metallic = 0.65
-	mat.roughness = 0.7
-	for tier in 2:
-		var mi := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = 5.0 if tier == 0 else 2.1
-		mesh.bottom_radius = 5.8 if tier == 0 else 2.5
-		mesh.height = 2.4 if tier == 0 else 3.0
-		mesh.radial_segments = 12
-		mi.mesh = mesh
-		mi.material_override = mat
-		node.add_child(mi)
-		mi.position.y = 1.2 if tier == 0 else 3.5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("dock|%.2f|%.2f" % [p.x, p.z])
+	var pieces := LIVING.wreck_pieces()
+	var phase := rng.randf() * TAU
+	for i in 4:
+		var angle := phase + i * TAU / 3.0
+		var off := Vector3(0, 1.6, 0) if i == 0 else Vector3(cos(angle) * 3.8, rng.randf_range(0.6, 2.2), sin(angle) * 3.8)
+		cluster_piece(node, pieces[rng.randi() % pieces.size()], wreck_material(), off, 4.2 if i == 0 else rng.randf_range(2.4, 3.0), rng)
 	return node
 
 static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true) -> Node3D:
@@ -194,13 +382,11 @@ static func cluster_piece(parent: Node3D, mesh: Mesh, mat: Material, off: Vector
 static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
 	# Also called by the board when its painted derelict is missing. Use the
 	# surrounding debris field's torn plates, ribs, trusses and deck sections.
-	var wreck_meshes := LIVING._shard_meshes()
-	if _wreck_mat == null:
-		# Solid blockers keep a fixed pose, including their shader geometry.
-		_wreck_mat = ShaderMaterial.new()
-		_wreck_mat.shader = preload("res://render/shader_keep.gd").of(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE).replace("TIME *", "0.0 *"))
+	var wreck_meshes := LIVING.wreck_pieces()
+	wreck_material()
 	var n := Node3D.new()
 	n.name = "SolidDerelict"
+	n.set_meta("solid_derelict", true)
 	parent.add_child(n)
 	n.position = p
 	var phase := rng.randf() * TAU
@@ -212,20 +398,7 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 	return n
 
 
+# A one-hex board wreck: its widest plane extent at the size table's wreck length, and never out of its own hex
+# (issue 2471: both targets live in render/hull_table.gd).
 static func fit_hulk(node: Node3D, centre: Vector3) -> void:
-	var nodes: Array = [node]
-	var bounds := AABB()
-	var first := true
-	while not nodes.is_empty():
-		var part: Node = nodes.pop_back()
-		if part is MeshInstance3D and part.mesh != null:
-			var box: AABB = part.global_transform * part.mesh.get_aabb()
-			bounds = box if first else bounds.merge(box)
-			first = false
-		for child in part.get_children(): nodes.append(child)
-	if first: return
-	var span := maxf(bounds.size.x, bounds.size.z)
-	var factor := 14.0 / maxf(span, 0.01)
-	var relative := bounds.get_center() - node.global_position
-	node.scale *= factor
-	node.global_position = centre + Vector3.UP * 2.0 - relative * factor
+	fit_inside(node, centre, HT.hulk_fit_radius(), HT.hulk_length())

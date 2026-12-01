@@ -54,13 +54,16 @@ PANEL = (0.26, 0.4)   # the even panel size (R243), across and along, world unit
 # the five plates (port side; the side plates are mirrored): inner edge and outer edge in plan as polylines (x, y) from the
 # root to a shared tip (straight machined edges with a kink at the broadest point, the concept's chevron blades), the height
 # of the inner and outer edge's top along x as (x, z) rows, and the thickness. The crest's "inner edge" is its half-width.
+# issue 2460 round 3 (the fit check's CROSS test): the outer plates' inner edges stood above the inner plates' bottoms where
+# they overlap, so the inner plate passed through the outer one and its layer; the outer plates now sit under (inner edge
+# 5 to 9 cm lower, outer edge 2 cm), as the fan's layered stack was drawn
 BLADES = {
     'crest': ([(-1.52, 0.11), (-0.9, 0.2), (0.6, 0.25), (2.82, 0.0)], None,
               [(-1.6, 0.38), (-0.95, 0.44), (-0.3, 0.38), (0.4, 0.3), (1.6, 0.26), (2.4, 0.19), (2.9, 0.12)], None, 0.08),
     'inner': ([(-1.76, 0.36), (-0.9, 0.38), (0.6, 0.4), (1.8, 0.52), (2.72, 0.82)], [(-1.84, 0.55), (-0.6, 0.9), (0.9, 1.1), (2.0, 1.2), (2.72, 0.82)],
               [(-1.9, 0.3), (-0.95, 0.34), (0.3, 0.22), (1.6, 0.17), (2.8, 0.1)], [(-1.9, 0.25), (0.3, 0.08), (1.6, 0.04), (2.8, 0.04)], 0.075),
     'outer': ([(-1.96, 0.42), (-0.6, 0.72), (0.9, 1.0), (2.32, 1.6)], [(-2.04, 0.55), (-0.6, 1.15), (0.7, 1.55), (1.7, 1.82), (2.32, 1.6)],
-              [(-2.1, 0.1), (-0.9, 0.12), (0.3, 0.04), (1.4, -0.02), (2.4, -0.05)], [(-2.1, 0.05), (0.3, -0.16), (1.4, -0.16), (2.4, -0.1)], 0.07),
+              [(-2.1, 0.1), (-0.9, 0.04), (0.3, -0.05), (1.4, -0.09), (2.4, -0.1)], [(-2.1, 0.05), (0.3, -0.18), (1.4, -0.18), (2.4, -0.12)], 0.07),
 }
 N_BLADE = 28
 
@@ -187,7 +190,7 @@ def build(K):
                 mid = (lo + hi) / 2; half = (hi - lo) * 0.28
                 up = Vector((0, 0, 0.03 if nm == 'crest' else 0.0))
                 lay.append([tuple(mid - half + up), tuple(mid + half + up), tuple(mid + half + up + Vector((0, 0, 0.04))), tuple(mid - half + up + Vector((0, 0, 0.04)))])
-            K.loft_rings('E13_layer_%s%s' % (nm, sn), lay, 'shade2')
+            K.tie(K.loft_rings('E13_layer_%s%s' % (nm, sn), lay, 'shade2'), 'E13_blade_%s%s' % (nm, sn))
             # the layer's corona on its outer top edge (ring point 2: lo to hi runs inner to outer on both sides, so the same
             # point on port and starboard; issue 783: starboard took point 1, the bottom edge, and its line sat low and outboard);
             # the crest's layer, on the spine, carries the line on both top edges (points 2 and 3), as the crest carries both rims

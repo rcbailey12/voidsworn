@@ -12,6 +12,7 @@ const PARITY_SIZE := Vector2i(256, 128)
 class GateBake extends BAKE:
 	var gate_key := ""
 	var mock_board_key := ""
+	var mock_bc7_support := false
 	var gate := Semaphore.new()
 	var entered := Semaphore.new()
 	var interrupt_strip := false
@@ -23,8 +24,11 @@ class GateBake extends BAKE:
 			while not _should_stop() and not gate.try_wait(): OS.delay_msec(1)
 			if _should_stop(): return {}
 		if work.key == mock_board_key:
-			return _mip_result(bake_fixture(work.size), "baked", {}, false)
+			return _mip_result(bake_fixture(work.size), "baked", {}, false, work.get("bc7", false))
 		return super._work(work)
+
+	func _supports_bc7() -> bool:
+		return mock_bc7_support
 
 	func _dispatch_strip(pipeline: RID, uniforms: RID, y: int, size: Vector2i) -> int:
 		var elapsed := super._dispatch_strip(pipeline, uniforms, y, size)
@@ -191,6 +195,124 @@ func _disk() -> void:
 	await process_frame
 
 
+func _compression() -> void:
+	if not BAKE._has_bc7_encoder():
+		print("  SKIP: fresh BC7 colour bake and compressed cache checks need a build with a BC7 encoder")
+		return
+	var svc := GateBake.new()
+	svc.name = "WorldBakes"
+	root.add_child(svc)
+	svc.add_to_group("battle_loading")
+	var authored := folder.path_join("authored_fixture.png")
+	var fixture := GateBake.bake_fixture(SMALL)
+	var fixture_file := FileAccess.open(authored, FileAccess.WRITE)
+	_check(fixture_file != null and fixture_file.store_buffer(fixture[0].save_png_to_buffer()), "wrote the authored fixture")
+	if fixture_file != null: fixture_file.close()
+	var spec := PLANET.board_job(1, 6)
+	var board_off := BAKE.board_key(spec.key, spec.code, spec.params, SMALL)
+	var board_on := BAKE.board_key(spec.key, spec.code, spec.params, SMALL, true)
+	var bc7_board_path := folder.path_join(board_on + BAKE.BC7_SUFFIX)
+	var colour_off := svc.request_authored(authored, SMALL)
+	var relief_off := svc.request_authored(authored, SMALL, true)
+	var backdrop := "planet|3|6|16|a"
+	var backdrop_off := svc.request_bake(backdrop, "", {}, SMALL, 32)
+	var packed_off := svc.request_bake("planet|3|6|16|b", "", {}, SMALL, 32)
+	var sky_off := svc.request_bake("sky|6|fixture|16", "", {}, SMALL, 32)
+	svc.mock_bc7_support = true
+	BAKE.bc7_enabled = true
+	var colour_on := svc.request_authored(authored, SMALL)
+	var backdrop_on := svc.request_bake(backdrop, "", {}, SMALL, 32)
+	var packed_on := svc.request_bake("planet|3|6|16|b", "", {}, SMALL, 32)
+	var sky_on := svc.request_bake("sky|6|fixture|16", "", {}, SMALL, 32)
+	var relief_on := svc.request_authored(authored, SMALL, true)
+	var bc7_colour_path := folder.path_join(colour_on + BAKE.BC7_SUFFIX)
+	_check(board_on != board_off and colour_on != colour_off and backdrop_on != backdrop_off,
+		"board, authored and backdrop albedo use distinct BC7 keys")
+	_check(relief_on == relief_off and packed_on == packed_off and sky_on == sky_off,
+		"RockyRelief, packed backdrop data and sky keep their keys")
+	svc.mock_bc7_support = false
+	_check(not svc._use_bc7(true, SMALL), "unsupported renderers keep the lossless path")
+	svc.mock_bc7_support = true
+	_check(not svc._use_bc7(true, Vector2i(15, 8)), "unaligned maps keep their dimensions on the lossless path")
+	BAKE.bc7_enabled = false
+	var colour_bc7 := await svc.result(colour_on)
+	var colour_plain := await svc.result(colour_off)
+	var relief := await svc.relief_result(relief_on)
+	await svc.relief_result(relief_off)
+	for key in [backdrop_off, backdrop_on, packed_off, packed_on, sky_off, sky_on]:
+		await svc.result(key)
+	_check(colour_bc7 != null and colour_bc7.get_format() == Image.FORMAT_BPTC_RGBA and colour_bc7.has_mipmaps()
+		and colour_plain != null and colour_plain.get_format() == Image.FORMAT_RGBA8,
+		"queued authored work honours its own mode even after the preference changes")
+	if colour_bc7 != null:
+		var decoded := colour_bc7.duplicate() as Image
+		_check(decoded.decompress() == OK and absf(decoded.get_pixel(0, 0).a - 0.8) < 0.02,
+			"BC7 albedo retains material alpha")
+		BAKE.bc7_enabled = true
+		var tex := BAKE.texture(colour_bc7) as ImageTexture
+		_check(tex != null and tex.get_format() == Image.FORMAT_BPTC_RGBA and BAKE.authored_texture_resident(authored, SMALL),
+			"the main-thread texture path receives BC7 and finds it resident")
+		BAKE.bc7_enabled = false
+		_check(not BAKE.authored_texture_resident(authored, SMALL), "the BC7 texture does not count as resident with compression off")
+	_check(relief != null and relief.height.get_format() == Image.FORMAT_RF and relief.masks.get_format() == Image.FORMAT_RG8,
+		"RockyRelief stays in its native height and mask formats")
+	var half := Image.create(SMALL.x, SMALL.y, true, Image.FORMAT_RGBAH)
+	half.fill(Color(1.5, 0.4, 0.2, 0.6))
+	var half_bytes := half.get_data()
+	var half_result := BAKE._mip_result(half, "loaded", {}, false, true)
+	_check(half_result.maps.get_format() == Image.FORMAT_RGBAH and half_result.maps.get_data() == half_bytes and not half_result.has("save"),
+		"the BC7 encoder does not touch half-float pixels")
+	BAKE.bc7_enabled = true
+	svc.mock_board_key = board_on
+	var maps := await svc.board_maps(spec.key, spec.code, spec.params, SMALL)
+	_check(maps.size() == 3 and maps[0].get_format() == Image.FORMAT_BPTC_RGBA and maps[0].has_mipmaps(), "board albedo arrives as BC7 with mips")
+	if maps.size() == 3:
+		for i in [1, 2]:
+			_check(maps[i].get_format() == BAKE.BOARD_FORMATS[i] and maps[i].get_data() == fixture[i].get_data(),
+				"board map %d stays byte-identical including mips" % i)
+	_check(not FileAccess.file_exists(bc7_board_path) and not FileAccess.file_exists(bc7_colour_path), "BC7 disk writes wait for the loading cover")
+	svc.remove_from_group("battle_loading")
+	var until := Time.get_ticks_msec() + 5000
+	while svc.written < 2 and Time.get_ticks_msec() < until: await process_frame
+	_check(svc.written == 2 and FileAccess.file_exists(bc7_board_path) and FileAccess.file_exists(bc7_colour_path),
+		"the worker writes separate authored and atomic mixed-format board entries")
+	BAKE.clear_static()
+	_check(BAKE._bc7_encoder_available == null, "clear_static resets the BC7 encoder probe")
+	svc.mock_board_key = ""
+	BAKE.touch(folder, board_on, 1.0)
+	BAKE.touch(folder, colour_on, 1.0)
+	var warm := await svc.board_maps(spec.key, spec.code, spec.params, SMALL)
+	var warm_colour := await svc.authored(authored, SMALL)
+	var used := BAKE._read_used(folder)
+	_check(float(used.get(board_on, 0)) > 1.0 and float(used.get(colour_on, 0)) > 1.0, "both BC7 disk hits refresh last use")
+	_check(warm_colour != null and colour_bc7 != null and warm_colour.get_format() == Image.FORMAT_BPTC_RGBA
+		and warm_colour.has_mipmaps() and warm_colour.get_data() == colour_bc7.get_data(), "warm authored BC7 preserves compressed bytes and mips")
+	_check(warm.size() == 3, "warm board loads the complete mixed-format entry")
+	if warm.size() == 3 and maps.size() == 3:
+		for i in 3:
+			_check(warm[i].get_format() == maps[i].get_format() and warm[i].get_data() == maps[i].get_data(),
+				"warm board map %d preserves format, bytes and mips" % i)
+	BAKE.prune(folder, 1, {board_on: true}, colour_on)
+	_check(FileAccess.file_exists(bc7_board_path) and FileAccess.file_exists(bc7_colour_path), "held and fresh BC7 entries survive prune")
+	var pruned := BAKE.prune(folder, 1, {}, "")
+	_check(pruned.after == 0 and bc7_board_path.get_file() in pruned.removed and bc7_colour_path.get_file() in pruned.removed,
+		"BC7 files count toward the disk cap and are pruned when unheld")
+	# Feed a fresh raster colour map to the real worker path, with no disk entry to load.
+	svc.add_to_group("battle_loading")
+	var fresh_key := BAKE.cache_key("bc7-fresh-raster", "", {}, SMALL)
+	svc._request(fresh_key, {"size": SMALL, "folder": folder, "bc7": svc._use_bc7(true, SMALL),
+		"raster_maps": fixture[0]}, false)
+	var fresh := await svc.result(fresh_key)
+	_check(fresh != null and fresh.get_format() == Image.FORMAT_BPTC_RGBA and fresh.has_mipmaps(),
+		"freshly baked raster colour is FORMAT_BPTC_RGBA with mips")
+	BAKE.bc7_enabled = false
+	BAKE.clear_static()
+	svc.queue_free()
+	DirAccess.remove_absolute(authored)
+	await process_frame
+	await process_frame
+
+
 func _gpu() -> void:
 	var svc := GateBake.new()
 	svc.name = "WorldBakes"
@@ -288,6 +410,7 @@ func _run() -> void:
 	await _early()
 	await _queue_and_close()
 	await _disk()
+	await _compression()
 	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "gl_compatibility":
 		await _gpu()
 	elif "--require-compute" in OS.get_cmdline_user_args():

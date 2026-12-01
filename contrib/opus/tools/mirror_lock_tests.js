@@ -136,14 +136,16 @@ async function main() {
   const laneRelays = () => git('-C', slot, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/board/pc-out-*');
   assert.match(mirrorRefs('refs/tags/'), /refs\/tags\/bench-tools/);
   assert.equal(mirrorRefs('refs/pull/'), '', 'legacy wildcard mirror config must not pull PR refs');
-  assert.equal(mirrorRefs('refs/heads/board/pc-out-*'), 'refs/heads/board/pc-out-2181');
+  assert.equal(mirrorRefs('refs/heads/board/pc-out-*'), '', 'the runner does not transfer relay heads into the mirror');
   assert.equal(laneRelays(), '', 'new lane clone and fetch exclude relay refs');
-  assert.equal(git('-C', slot, 'rev-parse', 'origin/unrelated'), after, 'normal lane refs still fetched');
-  assert.equal(git('-C', slot, 'rev-parse', 'bench-tools^{commit}'), tool, 'new lanes still have mirror tags');
+  assert.equal(git('-C', slot, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/unrelated', 'refs/tags'), '',
+    'the lane does not copy unrelated branches or tags already in the mirror');
+  git('--git-dir', mirror, 'update-ref', 'refs/heads/board/pc-out-2181', after);
   git('--git-dir', source, 'update-ref', 'refs/heads/board/pc-out-new', after);
   pass(await lane('storage').done);
+  assert.equal(mirrorRefs('refs/heads/board/pc-out-*'), 'refs/heads/board/pc-out-2181', 'keep legacy refs but do not fetch new relay refs');
   assert.equal(laneRelays(), '', 'reused lane excludes newly relayed refs');
-  assert.match(git('-C', slot, 'config', '--get-all', 'remote.origin.fetch'), /\^refs\/heads\/board\/pc-out-\*/);
+  assert.equal(git('-C', slot, 'config', '--get-all', 'remote.origin.fetch'), '+refs/heads/main:refs/remotes/origin/main');
 
   const hook = path.join(tmp, 'git-hook.js');
   const shim = path.join(tmp, windows ? 'fixture-git.cmd' : 'fixture-git');
@@ -157,11 +159,6 @@ async function main() {
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-// The Windows fixture .cmd strips an unquoted caret. The unshimmed lane tests above check the real refspec.
-if (process.platform === 'win32') {
-  const excluded = args.indexOf('refs/heads/board/pc-out-*');
-  if (excluded >= 0 && (args.includes('fetch') || args.includes('remote.origin.fetch'))) args[excluded] = '^' + args[excluded];
-}
 const gate = process.env.FETCH_GATE;
 if (args.includes('fetch') && (process.env.FETCH_KIND === 'writer' ? args[0] === '--git-dir' : args.some(x => x.endsWith(':refs/look-bench/after')))) {
   fs.writeFileSync(gate + '.entering', JSON.stringify({ args, pid: process.pid }));
@@ -256,7 +253,7 @@ process.exit(result.status ?? 99);
     assert.deepEqual(JSON.parse(read(mirror + '.lock.owner')), owner, 'writer still holds the recorded lock');
     for (const result of results) {
       assert.notEqual(result.code, 0, result.text);
-      assert(result.text.includes(`PID ${owner.pid}, job fixture/held-writer, command git fetch --prune origin, since ${owner.since}`), result.text);
+      assert(result.text.includes(`PID ${owner.pid}, job fixture/held-writer, command git fetch requested refs from origin, since ${owner.since}`), result.text);
     }
   } finally {
     write(writerGate + '.release');

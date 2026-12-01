@@ -42,6 +42,96 @@ static func needed(table: Dictionary, cfg: Dictionary, part: String, only: Packe
 	return codes.keys()
 
 
+# Dec 1 2026 (Board): read the AI_HULLS literal from the pinned hull table's text instead of loading the script. Since
+# PR 2481 hull_table.gd preloads res:// scripts (a4_props.gd, rules.gd); a pinned checkout loaded by path from outside its
+# own project cannot resolve them, so the script failed to compile and its constant map had no AI_HULLS (look bench
+# "hull preflight" on main 397eb53e). Pinned checkouts only: pack mode still loads the script (Artoo, PR 2551).
+static func read_ai_hulls(path: String) -> Dictionary:
+	var text := FileAccess.get_file_as_string(path)
+	# Match the declaration by tokens (any spacing, optional Dictionary type), not one exact spelling (Codex sol, PR 2551).
+	var decl := RegEx.create_from_string("(?m)^\\s*const\\s+AI_HULLS\\s*(?::\\s*Dictionary(?:\\[[^\\]]*\\])?\\s*)?:?=\\s*\\{")
+	var found := decl.search(text)
+	if found == null:
+		return {}
+	var open := found.get_end() - 1
+	# Match the declaration's own closing brace on any line layout, skipping braces inside quoted strings (Codex sol, PR 2551).
+	var depth := 0
+	var close := -1
+	var quote := ""
+	var i := open
+	while i < text.length():
+		var ch := text[i]
+		if quote != "":
+			if ch == "\\":
+				i += 1
+			elif ch == quote:
+				quote = ""
+		elif ch == "\"" or ch == "'":
+			quote = ch
+		elif ch == "#":
+			var eol := text.find("\n", i)
+			if eol < 0:
+				break
+			i = eol
+		elif ch == "{":
+			depth += 1
+		elif ch == "}":
+			depth -= 1
+			if depth == 0:
+				close = i
+				break
+		i += 1
+	if close < 0:
+		return {}
+	var expr := Expression.new()
+	if expr.parse(strip_comments(text.substr(open, close + 1 - open))) != OK:
+		return {}
+	var value = expr.execute()
+	return value if value is Dictionary and not expr.has_execute_failed() else {}
+
+
+# Drop # comments outside quoted strings so Expression sees only the literal.
+static func strip_comments(src: String) -> String:
+	var out := ""
+	var quote := ""
+	var i := 0
+	while i < src.length():
+		var ch := src[i]
+		if quote != "":
+			out += ch
+			if ch == "\\" and i + 1 < src.length():
+				i += 1
+				out += src[i]
+			elif ch == quote:
+				quote = ""
+		elif ch == "\"" or ch == "'":
+			quote = ch
+			out += ch
+		elif ch == "#":
+			var eol := src.find("\n", i)
+			if eol < 0:
+				break
+			i = eol
+			continue
+		else:
+			out += ch
+		i += 1
+	return out
+
+
+# Every key is "faction|Class" and every value a non-empty hull code; anything else fails closed as a missing table.
+static func valid_hulls(table) -> Dictionary:
+	if not table is Dictionary or table.is_empty():
+		return {}
+	for key in table:
+		var code = table[key]
+		if not key is String or key.get_slice_count("|") != 2 or key.get_slice("|", 0) == "" or key.get_slice("|", 1) == "":
+			return {}
+		if not code is String or code == "":
+			return {}
+	return table
+
+
 func _initialize() -> void:
 	var input := OS.get_cmdline_user_args()
 	var kind := input[0]
@@ -51,11 +141,19 @@ func _initialize() -> void:
 		_finish("cannot read the installed game pack; re-export the game")
 		return
 	var prefix := "res://" if packed else target
-	var table_script := load(prefix.path_join("render/hull_table.gd")) as Script
-	if table_script == null:
+	var table := {}
+	if packed:
+		# A packed game exports scripts as compiled tokens, not text; its mounted dependencies resolve, so load it.
+		var hull_script = load("res://render/hull_table.gd")
+		if hull_script is Script:
+			var found = hull_script.get_script_constant_map().get("AI_HULLS", {})
+			table = found if found is Dictionary else {}
+	else:
+		table = read_ai_hulls(prefix.path_join("render/hull_table.gd"))
+	table = valid_hulls(table)
+	if table.is_empty():
 		_finish("missing hull table; restore the pinned game files")
 		return
-	var table: Dictionary = table_script.get_script_constant_map()["AI_HULLS"]
 	var manifest_path := prefix.path_join(MANIFEST.trim_prefix("res://"))
 	var man := read_manifest(manifest_path)
 	var codes: Array
@@ -70,6 +168,9 @@ func _initialize() -> void:
 		for code in ships if ships is Dictionary else {}:
 			if code.get_slice("_", 0) in ["voidsworn", "hegemony", "corsair"]:
 				codes.append(code)
+		if codes.is_empty():
+			_finish("missing hull table; restore the pinned game files")   # no route faction in the pack roster
+			return
 	else:
 		var rows := input[3] if input.size() > 3 else ""
 		var cfg := read_manifest(rows)

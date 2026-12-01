@@ -103,7 +103,7 @@ func _hull_volleys() -> void:
 		var meshes: Array
 		if installed.is_empty() and hull.cls != "Squadron":
 			# Source-only CI exercises the real surface-ray fallback for each loadout.
-			shooter = _slab(world, VIEW.HT.length_for("", hull.cls) * VIEW.HT.SHIP_K)
+			shooter = _slab(world, VIEW.HT.drawn_length("", hull.cls))
 			meshes = [shooter]
 			fixtures += 1
 		else:

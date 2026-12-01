@@ -387,6 +387,7 @@ if (probe) {
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
+  if (process.env.STUB_PARK_SCRATCH === '1') fs.renameSync(process.env.TEMP, process.env.TEMP + '.parked');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -407,10 +408,8 @@ if (probe) {
 write(gitStub, '@echo off\r\n"' + process.execPath + '" "' + path.join(root, 'git.js') + '" %*\r\nexit /b %ERRORLEVEL%\r\n');
 write(path.join(root, 'git.js'), `
 const fs = require('fs'), path = require('path'), cp = require('child_process');
-const a = process.argv.slice(2), mode = process.env.STUB_GIT_FAULT || '';
-// cmd drops a bare caret as it passes arguments to this fault shim. The real runner calls git.exe directly.
-const excluded = a.indexOf('refs/heads/board/pc-out-*');
-if (excluded >= 0 && (a.includes('fetch') || a.includes('remote.origin.fetch'))) a[excluded] = '^' + a[excluded];
+// cmd's %* loses the caret in a peeled Git ref. Production passes these arguments to git.exe directly.
+const a = process.argv.slice(2).map(word => word.replace(/([^\\^])\{commit\}$/, '$1^{commit}')), mode = process.env.STUB_GIT_FAULT || '';
 // This hook runs after reuse eligibility, immediately before the real branch switch.
 if (a.includes('checkout') && a.includes('-B') && process.env.STUB_CHECKOUT_EDIT) {
   fs.writeFileSync(path.join(a[a.indexOf('-C') + 1], process.env.STUB_CHECKOUT_EDIT_PATH || 'progress.txt'), process.env.STUB_CHECKOUT_EDIT);
@@ -421,6 +420,12 @@ if (a.includes('status') && process.env.STUB_RECHECK_FAIL === '1' && fs.existsSy
 }
 // Fault and count the mirror transfer, not the separate local fetch into the lane checkout.
 const op = a[0] === '--git-dir' && a.includes('fetch') ? 'fetch' : a[0] === 'clone' ? 'clone' : '';
+if (op === 'fetch' && process.env.STUB_FETCH_TRACE) {
+  fs.appendFileSync(process.env.STUB_FETCH_TRACE, JSON.stringify(a) + '\\n');
+  for (const tip of (process.env.STUB_SEED_EXPECTED || '').split(' ').filter(Boolean)) {
+    if (cp.spawnSync(process.env.PC_REAL_GIT, ['--git-dir',a[1],'cat-file','-e',tip]).status !== 0) process.exit(58);
+  }
+}
 const hold = process.env.STUB_FETCH_HOLD;
 if (op === 'fetch' && hold) {
   fs.writeFileSync(hold + '.ready', 'fetch holds the mirror');
@@ -434,7 +439,15 @@ if (op && mode.startsWith(op)) {
   const counter = process.env.PC_TEST_COUNTER + '-' + op;
   const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter,'utf8')) + 1 : 1;
   fs.writeFileSync(counter,String(n));
-  if (mode.endsWith('dead') || n <= 2) {
+  if (mode === 'fetch-leftovers') {
+    const pack = path.join(a[1], 'objects', 'pack');
+    if (fs.existsSync(path.join(pack, 'tmp_pack_attempt' + (n-1)))) process.exit(57);
+    if (n <= 2) {
+      fs.writeFileSync(path.join(pack, 'tmp_pack_attempt' + n), 'fixture fetch debris');
+      if (n === 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000);
+      process.exit(55);
+    }
+  } else if (mode.endsWith('dead') || n <= 2) {
     if (op === 'clone') { fs.mkdirSync(a[a.length-1],{recursive:true}); fs.writeFileSync(path.join(a[a.length-1],'keep.txt'),'failed clone evidence'); }
     console.error('stub network drop'); process.exit(55);
   }
@@ -452,7 +465,7 @@ const defaults = {
   PC_WAIT_FOR: '', PC_WAIT_RUN: '', PC_WAIT_SECONDS: '2', STUB_GIT_FAULT: '', STUB_AUTH_FAIL: '',
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
-  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '',
+  STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '', STUB_PARK_SCRATCH: '',
   // Issue 722: about 68 GB fake free space, above the 60 GB floor, so fixture runs pass the space check on any host;
   // the dedicated floor tests force 100 MB instead. Settings and hashes fixtures stay unset unless a test names them.
   PC_TEST_SPACE_FREE_MB: '70000', PC_TEST_SETTINGS: '', PC_TEST_HASHES: '',
@@ -463,7 +476,7 @@ const defaults = {
 // Most scenarios need real Git only. Avoid a cmd + Node + Git process tree for every harmless Git call.
 // Keep the wrapper for every injected Git fault, late edit/status race and deliberate fetch hold.
 function gitEnvironment(env) {
-  return { ...env, PC_TEST_GIT: env.STUB_GIT_FAULT || env.STUB_CHECKOUT_EDIT || env.STUB_RECHECK_FAIL || env.STUB_FETCH_HOLD ? gitStub : gitPath };
+  return { ...env, PC_TEST_GIT: env.STUB_GIT_FAULT || env.STUB_CHECKOUT_EDIT || env.STUB_RECHECK_FAIL || env.STUB_FETCH_HOLD || env.STUB_FETCH_TRACE ? gitStub : gitPath };
 }
 // Copy the launchers and run their real helpers through the warm fixture shell.
 // Only the agent watchdog is replaced. Its preflight kill path and the separate
@@ -501,12 +514,18 @@ function fixtureTools(name, scenario = '') {
 }
 write(path.join(root, 'watchdog.js'), `
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { COMSPEC, CODEX_TEST_AGENT, WORK_TEST_AGENT, STUB_WATCHDOG_ARGS } = process.env;
 const [, quotedExe, bareExe, args] = /^\\d+ (?:"([^"]+)"|(\\S+)) (.*)$/.exec(STUB_WATCHDOG_ARGS);
 const exe = quotedExe || bareExe;
-if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
+if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') {
+  const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
+  assert(TEMP && TEMP === TMP && TEMP === TMPDIR && TEMP === PC_RUN_SCRATCH);
+  fs.writeFileSync(path.join(TEMP, 'standing-checks.txt'), 'writable');
+  process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
+}
 if (args === '/c tools\\\\pc\\\\parity.bat nopause') process.exit(0);
 assert.strictEqual(process.env.APPDATA, path.join(process.env.PC_RUN_SCRATCH, 'agent-profile'));
 assert.strictEqual(process.env.LOCALAPPDATA, process.env.APPDATA);
@@ -575,6 +594,9 @@ async function job(arm, label, extra = {}) {
       if (label !== 'other-branch') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
       if (label === 'other-pr') db.pulls = [{ number: 700, head: { ref: branch } }];
     }
+    if (label.startsWith('pr-comment-')) db.issue.body = db.issue.body
+      .replace(/^Deliver to:.*$/m, 'Deliver to: a review comment on PR 2502 (no record PR)')
+      .replace('Done when:', 'Base: opus/issue-687\nDone when:');
     if (label === 'no-effort') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '');
     if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0] + '\n\nFinish the new fixture job.\n';
     if (label === 'two-fixed') {
@@ -724,7 +746,7 @@ async function testOpenAIModels() {
 async function checkoutFixture(source, label, prepare = () => {}, expectedKeep = false, options = {}) {
   const home = path.join(root, 'reuse-' + label), repo = path.join(home, 'repo'), out = path.join(home, 'out');
   fs.mkdirSync(home, { recursive: true }); write(path.join(out, 'result.txt'), '');
-  assert.equal(run('git', ['clone', '-q', '-c', 'core.autocrlf=false', source, repo]).code, 0);
+  assert.equal(run('git', ['clone', '-q', '-c', 'core.autocrlf=false', '--single-branch', '--branch', 'main', '--no-tags', source, repo]).code, 0);
   const git = args => {
     const r = run('git', ['-C', repo, ...args]); assert.equal(r.code, 0, r.text); return r.text.trim();
   };
@@ -733,6 +755,11 @@ async function checkoutFixture(source, label, prepare = () => {}, expectedKeep =
   const oldGit = fs.statSync(path.join(repo, '.git'));
   assert.equal((await ps(['init', out, 'fixture/reuse'], defaults)).code, 0);
   const env = gitEnvironment({ ...defaults, PC_TEST_SOURCE: source, PC_TEST_MIRROR: path.join(home, 'mirror.git'), STUB_CHECKOUT_MARKER: path.join(home, 'switch-hook.txt'), ...options.env });
+  if (options.warm) {
+    assert.equal(run('git', ['clone', '-q', '--bare', '--single-branch', '--branch', 'main', source, env.PC_TEST_MIRROR]).code, 0);
+    // Simulate a mirror that previously fetched a published job. The new job need not refetch it.
+    assert.equal(run('git', ['--git-dir', env.PC_TEST_MIRROR, 'update-ref', 'refs/heads/fixture/old-pushed', partial]).code, 0);
+  }
   const r = await ps(['checkout', repo, out, 'fixture/reuse', ''], env);
   if (options.changed) {
     assert.equal(r.code, 14, r.text);
@@ -771,7 +798,7 @@ async function testCleanAndCacheReuse() {
       write(path.join(source, 'refs/heads/main'), refreshedMain + '\n');
       // These stand in for existing kept checkouts. Every byte must remain after the warning.
       for (let i = 0; i < 3; i++) write(path.join(path.dirname(repo), 'repo-kept-old-' + i, 'proof.txt'), 'preserved-' + i);
-    });
+    }, false, { warm: true });
   } finally { write(path.join(source, 'refs/heads/main'), base + '\n'); }
   assert.equal(read(path.join(clean.repo, 'upstream.txt')), 'fresh upstream\n');
   assert(clean.text.includes('WARNING:') && clean.text.includes('3 repo-kept-* copies'), clean.text);
@@ -818,7 +845,7 @@ async function testCleanAndCacheReuse() {
     git(['checkout', '-q', '-b', 'fixture/old-pushed', partial]);
     write(path.join(repo, '.git/info/exclude'), '__pycache__/\n*.pyc\n');
     for (const [name, bytes] of Object.entries(pythonCaches)) write(path.join(repo, name), bytes);
-  });
+  }, false, { warm: true });
   for (const [name, bytes] of Object.entries(pythonCaches)) assert.equal(read(path.join(python.repo, name)), bytes);
   pass('pushed checkout with only ignored Python caches reuses in place and preserves every cache byte');
 }
@@ -1376,11 +1403,13 @@ async function testNoEditRerun() {
     const options = { CODEX_TEST_ROOT: path.join(root, 'no-edit-' + arm), STUB_RUNNER_TOOLS: deliveryTools,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_AGENT_NO_CHANGE: '1',
       STUB_EXPECT_FRESH: '1', PC_TEST_SOURCE: remote };
-    const delivered = await job(arm, 'same-seat', options);
+    const delivered = await job(arm, 'same-seat', { ...options, STUB_PARK_SCRATCH: '1' });
     assert.equal(delivered.code, 0, delivered.text + delivered.result);
     assert.match(read(path.join(delivered.out, 'resume.txt')), /Continued from the earlier tip.*merged origin\/main/s);
     assert.equal(delivered.state.status, 'checked_push', delivered.result);
     assert.match(delivered.result, /checks: node exit 0, parity exit 0/);
+    assert.match(delivered.result, /run scratch restored before checks/);
+    assert.equal(read(path.join(delivered.state.scratch.path + '.parked', 'agent-scratch.txt')), 'owned by the fixture');
     assert.equal(read(path.join(delivered.out, 'diffstat.txt')).trim(), '', 'no agent edits were staged');
     const pushed = run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim();
     assert.equal(read(path.join(delivered.out, 'confirmed_commit.txt')).trim(), pushed);
@@ -1392,7 +1421,7 @@ async function testNoEditRerun() {
     const unchanged = await job(arm, 'same-seat', options);
     assert.equal(unchanged.code, 7, unchanged.text + unchanged.result);
     assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), pushed);
-    pass(arm + ': no-edit rerun delivers the runner merge and runs both checks; another unchanged rerun exits 7');
+    pass(arm + ': no-edit rerun restores writable check scratch and delivers the runner merge; another unchanged rerun exits 7');
   });
   // Brief-unreadable / zero-command Codex abort on a runner merge must NEVER publish an empty checkpoint or overwrite PR body.
   for (const mode of ['codex-1223', 'zero-exec']) {
@@ -1415,6 +1444,35 @@ async function testNoEditRerun() {
     assert.equal(fs.existsSync(path.join(refused.out, 'commit.txt')) ? read(path.join(refused.out, 'commit.txt')).trim() : '', '', 'PR description / commit message must not be generated');
     pass('codex brief-unreadable guard (' + mode + '): blocks merge-only empty delivery even on exit 0');
   }
+}
+async function testPRCommentDelivery() {
+  await parallel(['codex', 'deepseek'], async arm => {
+    const branch = arm === 'codex' ? 'codex/issue-687' : 'work/issue-687-deepseek';
+    for (const edited of [false, true]) {
+      const label = `pr-comment-${arm}-${edited}`;
+      const remote = fixtureSource(label);
+      const run = await job(arm, label, { STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
+        WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: remote, STUB_AGENT_NO_CHANGE: edited ? '0' : '1' });
+      assert.equal(run.code, 0, run.text + run.result);
+      assert.match(read(path.join(run.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')), /Base already merged by the runner: origin\/opus\/issue-687/);
+      assert(fs.existsSync(path.join(run.repo, 'other-seat.txt')), 'the runner really merged a Base before the agent');
+      const exists = file => fs.existsSync(path.join(run.out, file));
+      const tip = spawnSync('git', ['--git-dir', remote, 'rev-parse', '--verify', branch], { windowsHide: true });
+      if (edited) {
+        assert.equal(run.state.status, 'checked_push', run.result);
+        assert.match(run.result, /checks: node exit 0, parity exit 0/);
+        assert.equal(tip.status, 0, run.result);
+        assert(exists('confirmed_commit.txt'));
+      } else {
+        assert.equal(run.state.status, 'no_changes', run.result);
+        assert.match(run.result, /No runner checks, commit, or push/);
+        for (const file of ['checks_node.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
+        assert(!exists('push.txt'));
+        assert.notEqual(tip.status, 0, 'never publish a review branch containing only the runner merges');
+      }
+    }
+    pass(arm + ': comment-only review with a real Base merge skips checks and push, but edited review runs both');
+  });
 }
 async function testCodexPushExits() {
   const branch = 'refs/heads/codex/issue-687';
@@ -1714,6 +1772,51 @@ async function testGitRetries() {
     pass(fault + ': retry count and failed checkout preservation');
   });
 }
+async function testNarrowMirrorAndFetchCleanup() {
+  const remote = fixtureSource('job-refs-source');
+  const unrelated = fixtureCommit({ 'unrelated.txt': 'do not fetch' }, null, '', remote);
+  for (const ref of ['heads/other/unneeded', 'heads/board/pc-out-fixture', 'tags/unneeded']) {
+    write(path.join(remote, 'refs', ref), unrelated + '\n');
+  }
+  const jobTip = fixtureCommit({ 'progress.txt': 'base\n', 'earlier.txt': 'keep the job tip' }, base, '', remote);
+  write(path.join(remote, 'refs/heads/codex/issue-687'), jobTip + '\n');
+  const shared = fixtureSource('job-refs-local');
+  fs.cpSync(remote, shared, { recursive: true });
+  const trace = path.join(root, 'job-fetch-args.txt');
+  const narrow = await job('codex', 'other-branch-base', { CODEX_TEST_ROOT: path.join(root, 'codex-narrow-mirror-proof'),
+    PC_TEST_SOURCE: remote, PC_TEST_SEED_MIRROR: shared,
+    STUB_FETCH_TRACE: trace, STUB_SEED_EXPECTED: [base, otherSeatTip, jobTip, partial].join(' ') });
+  assert.equal(narrow.code, 0, narrow.text + narrow.result);
+  assert.match(narrow.result, /seeded lane mirror from local copy: main, opus\/issue-687, codex\/issue-687, codex\/issue-687-partial/);
+  const wanted = ['main', 'opus/issue-687', 'codex/issue-687', 'codex/issue-687-partial'];
+  const fetches = read(trace).trim().split(/\r?\n/).map(JSON.parse);
+  assert.equal(fetches.length, 1);
+  assert.deepEqual(fetches[0].slice(fetches[0].indexOf('origin') + 1), wanted.map(ref => `+refs/heads/${ref}:refs/heads/${ref}`));
+  for (const [args, namespace] of [[['--git-dir', narrow.env.PC_TEST_MIRROR], 'refs/heads'],
+    [['-C', narrow.repo], 'refs/remotes/origin']]) {
+    const listing = run('git', [...args, 'for-each-ref', '--format=%(refname)', namespace, 'refs/tags']);
+    assert.deepEqual(listing.text.trim().split(/\r?\n/).filter(ref => !ref.endsWith('/HEAD')).sort(),
+      wanted.map(ref => `${namespace}/${ref}`).sort());
+    assert.notEqual(run('git', [...args, 'cat-file', '-e', unrelated]).code, 0, 'unrelated branch, relay and tag objects must not be copied');
+  }
+  pass('lane mirror seeds and fetches only main, Base, job and resume refs, without relay, tag or unrelated objects');
+
+  const retryMirror = path.join(root, 'retry pack mirror.git');
+  assert.equal(run('git', ['init', '-q', '--bare', retryMirror]).code, 0);
+  assert.equal(run('git', ['--git-dir', retryMirror, 'config', 'remote.origin.url', source]).code, 0);
+  const pack = path.join(retryMirror, 'objects', 'pack');
+  for (const rel of ['tmp_pack_older', 'tmp_pack_dir/keep.txt', '../tmp_pack_outside']) write(path.join(pack, rel), 'keep');
+  const retried = await job('codex', 'temporary-packs', { PC_TEST_MIRROR: retryMirror,
+    STUB_GIT_FAULT: 'fetch-leftovers', PC_TEST_MIRROR_FETCH_SECONDS: '6' });
+  assert.equal(retried.code, 0, retried.text + retried.result);
+  assert.match(retried.result, /attempt 2\/3 failed \(timed out after 6 s\)/);
+  for (const n of [1, 2]) {
+    assert.match(retried.result, new RegExp(`removed failed fetch temporary pack tmp_pack_attempt${n}`));
+    assert(!fs.existsSync(path.join(pack, `tmp_pack_attempt${n}`)));
+  }
+  for (const rel of ['tmp_pack_older', 'tmp_pack_dir/keep.txt', '../tmp_pack_outside']) assert.equal(read(path.join(pack, rel)), 'keep');
+  pass('failed and timed-out fetch attempts remove only their own scratch packs before retrying');
+}
 async function testHeldCheckout() {
   // A previous agent's current directory pins repo on Windows. Run the real preservation path, then free it.
   async function holder(home) {
@@ -1969,8 +2072,12 @@ async function testMirrorAndConfirmation() {
   assert.equal((await ps(['init',confirmationOut,'fixture/pushed'],defaults)).code,0);
   const confirmationRepo = path.join(root,'concurrent-1','repo');
   write(path.join(source,'refs/heads/fixture/pushed'),partial + '\n');
+  // In production the checkout already owns the commit it just pushed. Load only that commit for this no-push fixture.
+  assert.equal(run('git', ['-C', confirmationRepo, 'fetch', '--no-tags', '--refmap=', 'origin', 'refs/heads/fixture/pushed']).code, 0);
   write(path.join(confirmationOut,'pre_commit.txt'),base); write(path.join(confirmationOut,'run_commit.txt'),partial);
-  write(path.join(confirmationOut,'diff_numstat.txt'),run('git',['-C',confirmationRepo,'diff','--numstat','--no-renames',base,partial]).text);
+  const diff = run('git', ['-C', confirmationRepo, 'diff', '--numstat', '--no-renames', base, partial]);
+  assert.equal(diff.code, 0, diff.text);
+  write(path.join(confirmationOut, 'diff_numstat.txt'), diff.text);
   const confirmed = await runScript('work_issue.ps1', ['confirm', confirmationRepo, confirmationOut, 'fixture/pushed', 'real'], defaults);
   assert.equal(confirmed.code,0,confirmed.text); assert.equal(read(path.join(confirmationOut,'confirmed_commit.txt')),partial);
   assert.equal((await ps(['finish',confirmationOut,'0','','real','1'],defaults)).code,0);
@@ -2080,6 +2187,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);
   console.log(profileTest.text.trim());
@@ -2094,7 +2202,7 @@ async function testRunnerStartChecks() {
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
     testClaimRules, testClaimFailures, testFailureReports, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout,
-    testMirrorAndConfirmation, testRunnerStartChecks
+    testMirrorAndConfirmation, testRunnerStartChecks, testNarrowMirrorAndFetchCleanup, testPRCommentDelivery
   ], check => check());
   shell.assertHealthy();
   const note = 'PASS runner687+722+860+985: ' + passed + ' checks, Windows entry points, local Git and stub agents only. Preservation commits and pushes use TEMP remotes only; no model usage.\nEvidence: ' + root + '\n';

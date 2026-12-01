@@ -91,6 +91,23 @@ show where damage landed. Shield coverage may shape the effect in space (6.11), 
 Why: Ryan wanted clearer ship state without bringing back shield facings. Set: Ryan, Nov 24 (R450), "specifically don't go
 back to the shield facing stuff".
 
+6.9a **Authored, not code-drawn.** Every effect in space (weapon fire, trails, hits, deaths, shields, engines, debris,
+wreck and station dressing) is built from authored assets: Blender meshes and textures, baked sims or flipbooks, on the
+layered effects path, made by per-layer and per-detail agents. Plain code shapes (untextured spheres, quads or particles
+with no authored texture, flipbook or mesh) retire from what the player sees. Code stays for board and interface drawing
+(hexes, lines, rings, plates, text) and for moving, timing and placing authored layers. Sounds follow 8.5a. Why: "it's
+literally just a green ball/blob with no detail, texture, anything. it all goes back to what we're seeing with effects where
+it's code-based" and "we need to remove most of the code-generated visuals and sounds. it's so distinct compared to blender
+and elevenlabs sound." Set: Ryan, Nov 30 2026 (R492).
+
+6.9b **One weight scale sets how big a weapon looks and sounds.** Each weapon's weight comes from its type, damage and role
+in the Godot weapon data, and each hit's from its severity (graze, solid, heavy, kill). One shared table turns that weight
+into the effect's size, layer count, flash and debris and the cue's loudness, low end and tail, so a heavy hitter lands
+bigger and heavier and a light gun stays quieter but audible. Variation across takes stays (8.4). Why: "all at one loudness
+sounds odd ... corona arc should be bigger, punchier, heavier weapon effects and VFX because it does a ton of damage. a
+smaller lance might be a bit quieter(though still audible), less effects, etc. everything should be consistent and cohesive
+together while also scaling based on how they belong and act in game." Set: Ryan, Nov 30 2026 (R493).
+
 ## 7. Movement
 
 7.1 **Movement is never sudden, jerky or stop-start, and feels like space**: thrusters fire wherever a ship would need them
@@ -146,8 +163,43 @@ blue-white, Hullbreaker amber overburn with grit, Glasswright prismatic glints, 
 Eclipse violet null ripples. A look only: no rules, arcs, clicks or parity change (7.4). Why: Ryan approved the
 movement stage 2 scope on Nov 21 2026 (issue 1582); "keep them flat" Nov 23 for torpedoes. Set: Ryan (issue 1582).
 On Nov 26 Ryan kept two movement extras (issue 2249): an idle wing with no live target circles its own carrier at the
-wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. A ship that
+wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. It circles only
+while its hex is next to its carrier's; a wing flown further away draws over its own hex, where it is clicked and shot
+(Ryan, Nov 30 2026 playtest: "a purple hex that you can click on and shoot at but the squadrons are still back near their
+other ship", issue 2499). A strike craft draws under a quarter of a frigate's length; a wing's travel formation spans under 0.9 of
+a frigate (the six-spore Chorus swarm draws its spores smaller to fit); and when it patrols its own hex, its craft stay
+within 0.6 of a frigate's length of the hex centre. That patrol reach is not the carrier orbit (godot/render/hull_table.gd
+craft_length, wing_span, wing_reach; "the squadrons look a bit too large now"). A ship that
 shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
+
+7.10a **Big ships grow less on the board (size curve).** Small ships keep their drawn size; the drawn length grows more
+slowly with class, so a cruiser fits its own hex and a battleship about 1.15 hexes, then the top tier (dreadnought,
+super-dreadnought, battle-barge, bio-titan, ark, tomb-ark) jumps to 1.65 to 1.85 hexes: each class step draws at least 15
+percent bigger and the top tier at least 1.45 battleships, so flagships read powerful and distinct (Ryan, Nov 30 2026:
+"they should feel powerful and distinct"; godot/render/test/size_law_check.gd holds the ladder). Ships in
+neighbouring hexes turn their overhang away from each other at rest, and a station keeps a clear ring of hexes around
+it. One size law for every hull, station, wreck and backlog ship (godot/render/hull_table.gd); height bands (7.10) stay as
+a second aid, never the fix. Rules unchanged (7.4). Why: every hull drew at 1.6 times its class length (cruisers longer
+than a hex, dreadnoughts about 2.5 hexes), so neighbouring big ships always overlapped: "ships can get cluttered and
+smushed together, especially when big capitals or around stations" (Nov 30 playtest); he picked option A, "your pick makes
+sense for big ships, let's see how it plays". Set: Ryan, Nov 30 2026 (R491), replacing the Oct 26 SHIP_K 1.6 framing.
+Since R497 the top tier covers two hexes in the rules and draws exactly two hexes long (7.10b), above this curve.
+
+7.10b **Top-tier ships take two hexes, and draw exactly that long.** Every dreadnought, super-dreadnought, battle-barge,
+bio-titan, ark and tomb-ark, player or enemy, bosses included, covers two hexes in a line along its facing: its stern hex
+(its pivot and position) and its bow hex. Moving moves both, and both must be open (the bow may cross a friendly ship
+mid-move, never terrain, the board edge or an enemy); turning swings the bow around the stern, and a turn with no room for
+the bow is refused with a message, never silently. Distances (range, adjacency, ramming, boarding, auras) run between
+nearest hexes; bearings (firing arcs, shield sides, rear hits) between ship centres; a sight line is clear if any hex of
+one sees any hex of the other; either hex can be clicked and shot, and a shot hits the ship once. Ships do not block sight
+(as before). The bow rams. Deployment, reinforcements, legion rises, skill moves and restored states all place both hexes
+(one shared placement fix: same pivot and facing if it fits, else the nearest pivot with the same facing, else any
+facing). The hull draws two hexes long (render/hull_table.gd TWO_HEX_LEN) centred on its two hexes; the footprint marker,
+selection ring, plan ghost and drop-line use the same footprint. One list (rules.gd TWO_HEX_CLS) and one footprint rule
+(footOf, footFits, settleFoot) serve every faction and backlog ship (R490). This changes the rules on purpose (7.4 and 3.1:
+saved results regenerate with the changed-battle list). Why: "for the top ships, should we just commit those two being 2
+hexes and have size match? that makes those super ships distinct"; "i think we commit to everything now in one pass".
+Set: Ryan, Nov 30 2026 (R497, issue 2501), on top of 7.10a's ladder (the top tier now draws a full two hexes).
 
 ## 8. Battle sound
 
@@ -169,3 +221,8 @@ fired (audit item 8). Set: Ryan's go (R193); built in issue 506.
 8.5 **Free and licensed sources only; music from free licensed tracks first; in battle brass and tactical percussion, a synth
 drone on the map.** Why: money and licences (3.8); his picks of Muse's decision pack ("For muse picks, agreed on all counts",
 R37). Set: Ryan (R37, R40). Ids: R37b, R40a, sound-05.
+
+8.5a **Recorded or generated sound files only; no code-synthesized cues.** Every cue the player hears is a mastered file
+(ElevenLabs generations, licensed or free recordings) with its takes (8.4), scaled by the weight table (6.9b); oscillator
+or noise cues built in code are replaced and removed. Why: Ryan, Nov 30 2026: "we need to remove most of the code-generated
+visuals and sounds. it's so distinct compared to blender and elevenlabs sound." Set: Ryan (R492).

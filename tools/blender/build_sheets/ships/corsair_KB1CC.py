@@ -149,7 +149,9 @@ def build(K):
                 v, f = revolve([(-mouth_depth*.71, r*.78), (-mouth_depth*.65, r*.48), (-mouth_depth*.61, .0001)], 24)
                 c.update(verts=[Vector(x) for x in v], faces=f)
             elif c['name'] == 'warheadband':
-                v, f = revolve([(-mouth_depth*.70, r*.78), (-mouth_depth*.70, r*.83), (-mouth_depth*.68, r*.83), (-mouth_depth*.68, r*.78)], 24, closed=True)
+                # issue 2460 round 3 (DRESS): the bomb hung free in the bore. The band is now its driving band: it grips the
+                # tapering warhead and runs out to the bore wall, so the bomb rides in the barrel
+                v, f = revolve([(-mouth_depth*.70, r*.6), (-mouth_depth*.70, r*.995), (-mouth_depth*.68, r*.995), (-mouth_depth*.68, r*.6)], 24, closed=True)
                 c.update(verts=[Vector(x) for x in v], faces=f)
             elif c['name'] == 'housing':
                 # A continuous hollow barrel, with no cap behind the short mouth.
@@ -340,12 +342,12 @@ def build(K):
         for j, yy in enumerate((-h*.30, h*.06, h*.32)):
             rr = U(.006 if j != 1 else .009)
             p.add('pipe', 'mount', 'steel' if j != 1 else 'iron',
-                  moved(revolve([(-w*.46, rr), (w*.45, rr)], 10, cap0=True, cap1=True), Matrix.Translation((0, yy, -d*.46))))
+                  moved(revolve([(-w/2, rr), (w/2, rr)], 10, cap0=True, cap1=True), Matrix.Translation((0, yy, -d*.46))))   # wall to wall (issue 2460 round 3)
             for xx in (-w*.30, w*.10, w*.32):
                 p.add('pipe_collar', 'mount', 'iron', moved(revolve([(xx-f*.25, rr*1.35), (xx+f*.25, rr*1.35)], 10, cap0=True, cap1=True), Matrix.Translation((0, yy, -d*.46))))
-        slab('hoist', 'soot', -w*.29, -w*.02, -h*.37, h*.36, -d*.9, -d*.16)
+        slab('hoist', 'soot', -w*.29, -w*.02, -h*.37, h*.36, -d, -d*.16)   # stands on the well's back (issue 2460 round 3)
         slab('hoistarm', 'iron', -w*.10, w*.21, -h*.14, h*.08, -d*.27, -d*.13)
-        slab('door', 'blood' if side > 0 else 'rust', w*.29, w*.48, -h*.47, h*.47, f, f*1.5)
+        slab('door', 'blood' if side > 0 else 'rust', w*.29, w/2+f*.5, -h*.47, h*.47, f, f*1.5)   # rests on the frame (issue 2460 round 3)
         for yy in (-h*.29, h*.29):
             slab('hinge', 'iron', w*.28, w*.34, yy-f/2, yy+f/2, f*1.5, f*2)
         pos = Vector((U(nc), side*U(yc), shoulder_top(side, yc, nc)))
