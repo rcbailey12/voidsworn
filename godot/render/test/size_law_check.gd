@@ -294,16 +294,28 @@ func _solids() -> void:
 				picks.append(line[rng.randi() % line.size()])
 			if _three_top_in_a_row(picks):
 				continue
+			# R497 (Codex sol on PR 2481): every ship's whole footprint is legal before the roll counts. Each ship draws facings
+			# until its footprint misses the station and the hexes already taken; a ring where some ship has no legal facing is
+			# thrown away, so every counted roll is a full ring of six a battle could make.
+			var taken: Array = ["0,0"]
+			var faces: Array = []
+			for k in NB.size():
+				var f := -1
+				for draw in 12:
+					var g := rng.randi() % 6
+					if not _clash(_foot(picks[k], int(NB[k][0]), int(NB[k][1]), g), taken):
+						f = g
+						break
+				if f < 0:
+					break
+				taken.append_array(_foot(picks[k], int(NB[k][0]), int(NB[k][1]), f))
+				faces.append(f)
+			if faces.size() < NB.size():
+				continue
 			rolls += 1
 			var ships: Array = []
-			var taken: Array = ["0,0"]
 			for k in NB.size():
-				var f := rng.randi() % 6
-				var foot := _foot(picks[k], int(NB[k][0]), int(NB[k][1]), f)
-				if _clash(foot, taken):
-					continue   # R497: a two-hex ship's bow takes a ring hex, or would sit on the station
-				taken.append_array(foot)
-				ships.append(_ship(fac, picks[k], int(NB[k][0]), int(NB[k][1]), f))
+				ships.append(_ship(fac, picks[k], int(NB[k][0]), int(NB[k][1]), int(faces[k])))
 			for i in ships.size():
 				worst_solid = minf(worst_solid, _solid_gap(ships[i]))
 				for j in range(i + 1, ships.size()):
