@@ -189,6 +189,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
             c, s_ = math.cos(a), math.sin(a)
             p.add('vane_halo%d' % i, 'body', 'gunv', rod((xh + th * 2.2, (rb_ + t * 0.5) * c, (rb_ + t * 0.5) * s_),
                                                          (xh + th * 2.2, (halo + th * 1.2) * c, (halo + th * 1.2) * s_), th * 0.7, 6))
+            p.comps[-1]['cross_ok'] = 'a support arm rooted through the bell vanes into the housing (clash.py CROSS)'
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.1, front=P((xf, 0, 0)), body_r=br)
     return p
 

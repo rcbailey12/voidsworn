@@ -497,6 +497,7 @@ def _barrel(p, tag, x0, L, cal, E, seg=14, jacket=0.5, fins=None, lens=True, bra
     for i in range(nf):
         x = x0 + cal * 0.6 + (xj - x0 - cal * 1.2) * (i + 0.5) / nf
         p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 1.55, cal * 0.6, cal * 0.22, seg), E))
+        p.comps[-1]['cross_ok'] = 'a cooling ring cast round the jacket, a band, not a blade (clash.py CROSS)'
     xe = x0 + L
     p.add('%sbarrel' % tag, 'body', 'siron', moved(revolve([(xj, cal * 1.0), (xe - cal * 1.2, cal * 0.92)], seg, phase=math.pi / seg), E))
     for i, f in enumerate((0.25, 0.6)):

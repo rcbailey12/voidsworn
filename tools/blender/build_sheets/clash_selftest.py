@@ -37,6 +37,7 @@ class FakeK:
         self.coll = bpy.data.collections.new('selftest')
         bpy.context.scene.collection.children.link(self.coll)
         self.features, self.fitdata, self.fixes, self.allow = [], [], [], []
+        self.xunits, self.masses = {}, []
 
     def obj(self, name, mesh, grp='hull', role=None, **props):
         me = bpy.data.meshes.new(name); me.from_pydata(mesh[0], [], mesh[1]); me.update()
@@ -44,6 +45,15 @@ class FakeK:
         ob['grp'] = grp; ob['role'] = role or ('hull' if grp == 'hull' else 'mount')
         for k, v in props.items():
             ob[k] = v
+        return ob
+
+    def batched(self, name, pieces, grp='hull', units=None, **kw):
+        """several kit pieces merged into one object, the way K.emit and K.grown_hull batch them, with each face's piece kept"""
+        V, F, ids = [], [], []
+        for i, (_, m) in enumerate(pieces):
+            o = len(V); V += list(m[0]); F += [tuple(j + o for j in q) for q in m[1]]; ids += [i] * len(m[1])
+        ob = self.obj(name, (V, F), grp=grp, **kw)
+        self.xunits[name] = (ids, [n for n, _ in pieces]) + ((units,) if units else ())
         return ob
 
     def hull(self):
@@ -143,6 +153,58 @@ def _(K):
     K.hull()
     K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
     K.obj('test_blade_a_rivets', box((0, -0.05, 0.95), (0.1, 0.05, 1.15)))
+
+
+# Astra round 2 on 6d81e6f2: the kind names are read by word, and kit pieces keep their unit through batching.
+@case('crossing shingles fail (plural and singular names)', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('test_roof_shingles_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_roof_shingle_b', box((0, -0.2, 0.95), (2, 0.2, 1.2)))
+
+
+@case('welds of two blades are off, even crossing', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('blade_a_welds', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('blade_b_welds', box((0, -0.2, 0.95), (2, 0.2, 1.2)))
+
+
+@case('two blades batched in one hull object crossing fail', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('test_blade_row', join(box((-1, -0.5, 1.0), (1, 0.5, 1.1)), box((0, -0.2, 0.95), (2, 0.2, 1.2))))
+
+
+@case('two lappets of one part batched by material crossing fail (C10 maw)', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('M1_mount_flesh', box((-1, -0.6, 1.0), (1, 0.6, 1.5)), grp='M1')
+    K.batched('M1_body_flesh', [('lip_lappet0', box((-0.5, -0.5, 1.5), (0.5, 0.5, 1.6))),
+                                ('lip_lappet2', box((0, -0.2, 1.45), (0.8, 0.2, 1.7)))], grp='M1', role='body')
+
+
+@case('a blade and its own step batched in one part pass', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('B1_mount_bone', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='B1')
+    K.batched('B1_body_bone', [('blade3', box((-0.5, -0.5, 1.2), (0.5, 0.5, 1.3))),
+                               ('blade3_step', box((0, -0.2, 1.25), (0.8, 0.2, 1.4)))], grp='B1', role='body')
+
+
+@case('a grown row: each item is one unit, its own pieces may cross, neighbours may not', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.batched('test_spines_bone', [('blade', box((-1, -0.5, 1.0), (-0.2, 0.5, 1.1))), ('collar', box((-0.8, -0.2, 0.95), (-0.4, 0.2, 1.2))),
+                                   ('blade', box((0, -0.5, 1.0), (0.8, 0.5, 1.1))), ('blade', box((0.5, -0.2, 0.95), (1.2, 0.2, 1.2)))],
+              units=['row#0', 'row#0', 'row#1', 'row#2'])
+
+
+
+@case('a part mount seated into a hull blade passes (the seat is MOUNT and CLASH business)', dict(CROSS=0))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.batched('G1_mount_iron', [('plate', box((0, -0.2, 1.05), (0.4, 0.2, 1.2)))], grp='G1')
 
 
 bad = 0

@@ -471,10 +471,17 @@ global learning and shaping the approach". So the method, for every ship of ever
 - Layered dressing never passes through itself (issue 2460 round 3, the root cause map: E11's stern blades touched, so DRESS
   passed them, but they crossed). The CROSS test (clash.py check 2d) is on by default, read from what the kit names a piece:
   blades, feathers, fins, vanes, shades, scutes, shingles, slabs, louvres, lappets, plates (a kit plate piece), layers and
-  steps fail when one unit's faces cross another's; a piece and the layers and steps laid on it are one unit (their names
-  differ only by those words), and K.no_cross(object, set, unit) ties pieces into a unit by hand. Pieces that wrap, pierce or
+  steps fail when one unit's faces cross another's. Names are read by word, singular or plural, inside compound words; any
+  off word wins (blade_a_welds is a weld) and paint words never count (shade2, the silver of gw_silver). Units survive
+  batching: K.emit and K.grown_hull record each face's kit piece (K.xunits), so two lappets merged into one part object stay
+  two units, the paint splits of one piece across a part's objects stay one, and each grown item (a blade with its own
+  steps) is one; a merged hull object without that record counts each mesh piece as a unit. A piece and the layers and
+  steps laid on it are one unit (blade3 and blade3_step; plate_00 and plate_00_layer1), other numbered pieces are not
+  (lappet0, lappet2), and K.no_cross(object, set, unit) ties pieces into a unit by hand. A part's mount is seated into the
+  hull by design, so it is not tested against hull pieces (MOUNT and CLASH test that seat); it is against other parts. Pieces that wrap, pierce or
   inlay by design are off: rivets, studs, bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and
-  light strips, and the interiors; K.cross_ok(object, why) opts one piece out. The hull plating layers (plates and panels
+  light strips, and the interiors; K.cross_ok(object, why) opts one object out, and a kit opts one piece out where it is
+  built with p.comps[-1]['cross_ok'] = why (a cooling ring cast round a barrel, a support arm rooted through a vane). The hull plating layers (plates and panels
   objects) are stacked and overlapped by design (R275, R292): their crossings are counted in the fit json, not failed. Lay
   overlapping rows aft first, bed each root in the hull and lift only the tail, by the measured height of the row behind (its
   step plates included) under the blade's footprint; size blades by the real distance to their neighbours, not by equal

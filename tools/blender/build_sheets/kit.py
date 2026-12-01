@@ -178,6 +178,7 @@ class Kit:
         self.built = []         # every part built: id, kind, inv ids, shaped, detailed (the inventory ticks)
         self.fitdata = []       # arcs, exhaust cones and apertures for the fit check
         self.keepouts = []      # (centre, radius): no hull plate under a mount
+        self.xunits = {}        # object name -> (face's piece index, piece names[, piece units]): clash.py CROSS units through batching
         self.allow = []         # (grp a, grp b, why): touching on purpose (a part mounted on another part)
         self.fixes = []         # (clash, how it was fixed): the fit report's second column
         self._pending = []
@@ -673,6 +674,7 @@ class Kit:
         groups = {}
         names = []
         doors = []
+        xs = {}
         for c in part.comps:
             if c['role'] == 'door':
                 doors.append(c)
@@ -682,6 +684,9 @@ class Kit:
             V, F = groups.setdefault(key, ([], []))
             o = len(V); V.extend(c['verts']); F.extend([tuple(x + o for x in f) for f in c['faces']])
             names.append(c['name'])
+            # a piece the kit marks c['cross_ok'] (it wraps or pierces by design, the kit says why) is no crossing unit
+            xi, xn, xu = xs.setdefault(key, ([], [], []))
+            xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else '')
         piv = None
         if pivot is not None:
             # R219: a turret's turning pieces hang from a pivot empty at the ring centre (local +Z = the mount normal),
@@ -704,6 +709,7 @@ class Kit:
                     ob['turret'] = 1 if pivot is not None else 0
                     if pivot is None:
                         ob['gun_fixed'] = 1
+            self.xunits[ob.name] = xs[(role, m)]
         R3 = M.to_3x3()
         for c in doors:
             # issue 1543: a door lobe is its own object (it turns on its hinge in the game), a body part of its organ, with its
@@ -1070,15 +1076,19 @@ class Kit:
     def grown_hull(self, name, items, inv=None, kind=None):
         """kit parts grown into the hull itself (a row of chitin scutes, bone blades): items = [(part, matrix)], merged by
         material into hull objects (structure: they tear with the hull, R226); registered for the inventory as one built item"""
-        groups = {}; names = []
-        for part, M in items:
+        groups = {}; names = []; xs = {}
+        for k_, (part, M) in enumerate(items):
             part.transform(M)
             for c in part.comps:
                 V, F = groups.setdefault(c['mat'], ([], []))
                 o = len(V); V.extend(c['verts']); F.extend([tuple(x + o for x in f) for f in c['faces']])
                 names.append(c['name'])
+                # each item (one scute, one blade with its own steps) stays one crossing unit through the merge
+                xi, xn, xu = xs.setdefault(c['mat'], ([], [], []))
+                xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else '%s#%d' % (name, k_))
         for m, (V, F) in groups.items():
-            self._obj('%s_%s' % (name, m), V, F, m, grp='hull', smooth=getattr(HP, 'SMOOTH', False))
+            ob = self._obj('%s_%s' % (name, m), V, F, m, grp='hull', smooth=getattr(HP, 'SMOOTH', False))
+            self.xunits[ob.name] = xs[m]
         if inv:
             typ = kind or (items[0][0].kind if items else 'hull')
             self.built.append(dict(id=name, kind=typ, type=typ, inv=[inv], shaped=True, detailed=HP.detail_ok(typ, names),

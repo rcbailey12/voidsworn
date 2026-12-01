@@ -45,12 +45,13 @@ ARCS = {'F': (-60.0, 60.0), 'P': (30.0, 150.0), 'S': (-150.0, -30.0), 'T': (-180
 DRESS_TOL = 0.05                               # RC7: pieces this close touch (check 2c; the MOUNT test's reach)
 TOL_K = 0.005                                  # both tolerances at most this fraction of the ship's length (craft)
 CONNECTOR_KINDS = ('strut', 'pipe', 'chain')    # two-ended connectors whose both ends must sit on metal (check 2b)
-CROSS_ON = {'layer', 'step', 'blade', 'feather', 'fin', 'fins', 'vane', 'shade', 'scute', 'shingle', 'slab', 'louvre',
-            'lappet', 'plate'}   # layered dressing kinds (check 2d), read from object names: a crossing between two fails
+CROSS_ON = {'layer', 'step', 'blade', 'feather', 'fin', 'vane', 'shade', 'scute', 'shingle', 'slab', 'scale', 'louvre', 'louver',
+            'lappet', 'plate'}   # layered dressing kinds (check 2d): a crossing between two units fails
 CROSS_REPORT = {'plates', 'panels'}   # the hull plating layers (K.finish): stacked and overlapped by design (R275, R292), so
                                       # their crossings are counted in the fit json, not failed (a fleet plating job of its own)
-CROSS_OFF = {'rivets', 'rivet', 'fasteners', 'fastener', 'strap', 'straps', 'band', 'bands', 'collar', 'studs', 'stud', 'clamp',
-             'bolt', 'bolts', 'weld', 'seam', 'bandseam', 'trim', 'corona', 'light', 'glow', 'socket', 'sockets'}   # wrap, pierce or inlay by design: never tested
+CROSS_OFF = {'rivet', 'fastener', 'strap', 'band', 'collar', 'stud', 'clamp', 'bolt', 'weld', 'seam', 'trim', 'corona', 'light',
+             'glow', 'socket'}   # wrap, pierce or inlay by design: never tested
+# names are matched by word, digits dropped, singular or plural, and inside compound words (lipstud, roofstep, bandseam)
 STRUT_TOL = 0.04                               # issue 2460: a strut end must sit within this of hull metal (check 2b)
 SENSOR_KINDS = ('dish', 'antenna', 'mast')     # R240: the part kinds no gun may sit behind or aim through (check 3c)
 
@@ -170,11 +171,11 @@ def run(K, out, code, length, verbose=True):
                 b0 = fr(v)
                 if a0 != b0:
                     par_[b0] = a0
-        groups = {}
+        fgroups = {}   # (Astra round 2: this once reused `groups`, the part list, and the report counted islands as parts)
         for fi, f in enumerate(r['F']):
-            groups.setdefault(fr(f[0]), []).append(fi)
+            fgroups.setdefault(fr(f[0]), []).append(fi)
         loc = [0] * len(r['F'])
-        for fs in groups.values():
+        for fs in fgroups.values():
             vs = sorted({v for fi in fs for v in r['F'][fi]})
             P_ = [r['V'][v] for v in vs]
             edges = {}
@@ -248,48 +249,124 @@ def run(K, out, code, length, verbose=True):
     # whose faces intersect, or with a vertex within tol_d of the other's surface. Every island must reach the main hull
     # island through it. A part's island that touches nothing but lies wholly inside a closed island of the same part (a gland
     # sealed in its throat) belongs to it; an island in an open or concave housing does not.
-    # 2d's layered kinds (read by name: the kit names dressing by what it is). On by default, so a new ship is covered without
-    # a sheet asking; the kinds that wrap or pierce by design are off. A sheet sets its own sets with K.no_cross (one unit per
-    # call, so a blade and its own step may touch) and opts a piece out with K.cross_ok.
+    # 2d's layered kinds, read from what the kit names each piece. On by default, so a new ship is covered without a sheet asking.
+    # A kit part's pieces keep their own names through batching (K.xunits: each face's component), so a lappet or a blade inside
+    # a merged part object is still its own unit; a merged hull object without them counts each mesh piece as a unit. K.no_cross
+    # ties pieces into one unit by hand (a blade and its own step); K.cross_ok opts a piece out.
     import re as _re
 
-    def layer_kind(r):
+    # a paint word in a name (shade2, mauve, the silver of gw_silver) is never a kind
+    mats = {m_.name.lower() for m_ in bpy.data.materials}
+    mats |= {w for m_ in list(mats) for w in m_.split('_') if len(w) >= 4 and w not in CROSS_ON | CROSS_OFF | CROSS_REPORT}
+
+    def word_kind(w):
+        w = w.lower()
+        if w in mats:
+            return None
+        w = _re.sub(r'\d+', '', w)
+        if not w:
+            return None
+        if w in CROSS_REPORT:
+            return 'report:' + w
+        stems = [w, w[:-1] if w.endswith('s') else w, w[:-2] if w.endswith('es') else w]
+        for st in stems:
+            if st in CROSS_OFF:
+                return 'off'
+        for st in stems:
+            if st in CROSS_ON:
+                return st
+        for k_ in sorted(CROSS_OFF, key=len, reverse=True):
+            if len(k_) >= 4 and any(st.endswith(k_) or st.startswith(k_) for st in stems):
+                return 'off'
+        for k_ in sorted(CROSS_ON, key=len, reverse=True):
+            if len(k_) >= 4 and any(st.endswith(k_) or st.startswith(k_) for st in stems):
+                return k_
+        return None
+
+    def name_kind(name):
+        ks = [word_kind(w) for w in _re.split(r'[_\s]+', name)]
+        if 'off' in ks:
+            return None
+        rep = [k_ for k_ in ks if k_ and k_.startswith('report:')]
+        if rep:
+            return rep[0][7:]
+        on = [k_ for k_ in ks if k_]
+        return on[0] if on else None
+
+    def stem_of(name, whole=True):
+        """the name a piece shares with what is laid on it: paint words dropped, layer and step words dropped (a plate and its
+        layers, a blade and its steps are one unit), any other kind word cut to its number (lappet0 and lappet2 stay two)"""
+        out = []
+        for w in _re.split(r'[_\s]+', name):
+            if w.lower() in mats:
+                continue
+            k_ = word_kind(w)
+            if k_ in ('layer', 'step'):
+                continue
+            if k_ and k_ != 'off':
+                w = ''.join(ch for ch in w if ch.isdigit())
+            if w:
+                out.append(w)
+        return '_'.join(out) or (name if whole else '')
+
+    xun = getattr(K, 'xunits', {})
+    fkind, funit = [], []   # per object: one value for every face, or a list per face
+    for ri, r in enumerate(rec):
         o = bpy.data.objects.get(r['name'])
         if o is not None and o.get('cross_ok'):
-            return None
+            fkind.append(None); funit.append(None); continue
         if o is not None and o.get('nocross'):
-            return 'set:' + o['nocross']
+            fkind.append('set:' + o['nocross']); funit.append('set:%s:%s' % (o['nocross'], o.get('nocross_unit'))); continue
+        xu = xun.get(r['name'])
+        if xu is not None and len(xu[0]) == len(r['F']):
+            ids, names = xu[0], xu[1]
+            given = xu[2] if len(xu) > 2 else [''] * len(names)
+            units = [u_ or stem_of(n, False) for u_, n in zip(given, names)]
+            kc = [None if u_ is None else name_kind(n) for u_, n in zip(given, names)]
+            # a unit is the part's (its body, mount and turning objects are one kit part), so a piece split by paint stays whole
+            fkind.append([kc[i] for i in ids]); funit.append(['c:%s:%s' % (r['grp'], units[i]) for i in ids]); continue
         if r['grp'] != 'hull' or r['name'].startswith('in_'):
-            return None
-        toks = set(_re.sub(r'\d+', ' ', r['name'].lower()).replace('_', ' ').split())
-        if toks & CROSS_OFF:
-            return None
-        hit = sorted(toks & CROSS_REPORT) or sorted(toks & CROSS_ON)
-        return hit[0] if hit else None
-    lkind = [layer_kind(r) for r in rec]
-    # a unit: a K.no_cross call; else the object's name without its layered-kind words, so a piece and the layers and steps laid
-    # on it are one unit (E14_plate_00 and E14_plate_00_layer1; E13_blade_inner_p and E13_layer_inner_p); the plating layers'
-    # unit is each mesh piece (one plates object holds hundreds of slabs)
-    def unit_of(r, lk):
-        if lk.startswith('set:'):
-            return bpy.data.objects[r['name']].get('nocross_unit')
-        if lk in CROSS_REPORT:
-            return None
-        parts_ = [t for t in r['name'].split('_') if _re.sub(r'\d+$', '', t.lower()) not in CROSS_ON]
-        return '_'.join(parts_)
-    lunit = [unit_of(r, lk) if lk else None for r, lk in zip(rec, lkind)]
-    xpairs = {}   # (island a, island b) -> (face pairs, a face) for islands of two different layered units
+            fkind.append(None); funit.append(None); continue
+        k_ = name_kind(r['name'])
+        fkind.append(k_)
+        if k_ is None:
+            funit.append(None)
+        elif k_ in CROSS_REPORT or len(set(fisl[ri])) > 1:
+            funit.append(['i:%d' % fisl[ri][fi] for fi in range(len(r['F']))])
+        else:
+            funit.append('o:' + stem_of(r['name']))
+
+    def fk(ri, f):
+        v = fkind[ri]
+        return v[f] if isinstance(v, list) else v
+
+    def fu(ri, f):
+        v = funit[ri]
+        return v[f] if isinstance(v, list) else v
+    xpairs = {}   # (unit a, unit b) -> [face pairs, (object, face), kind a, kind b, object a, object b, unit of a, unit of b]
+
+    def bedded(ri):
+        o = bpy.data.objects.get(rec[ri]['name'])
+        return o is not None and o.get('role') == 'mount' and rec[ri]['grp'] != 'hull'
 
     def note_cross(ri, rj, ov):
-        if not (lkind[ri] and lkind[rj]):
+        if fkind[ri] is None or fkind[rj] is None:
             return
+        if (rec[ri]['grp'] == 'hull' and bedded(rj)) or (rec[rj]['grp'] == 'hull' and bedded(ri)):
+            return   # a part's mount is seated into the hull by design (MOUNT and CLASH test that seat), not laid over it
         for fa, fb in ov:
-            ia, ib = fisl[ri][fa], fisl[rj][fb]
-            if ia == ib or (lunit[ri] is not None and lunit[ri] == lunit[rj]):
+            ka, kb = fk(ri, fa), fk(rj, fb)
+            if not (ka and kb):
                 continue
-            key = (min(ia, ib), max(ia, ib))
-            n_, f_ = xpairs.get(key, (0, (ri, fa)))
-            xpairs[key] = (n_ + 1, f_)
+            ua, ub = fu(ri, fa), fu(rj, fb)
+            if ua == ub:
+                continue
+            key = (ua, ub) if ua < ub else (ub, ua)
+            e = xpairs.get(key)
+            if e is None:
+                xpairs[key] = [1, (ri, fa), ka, kb, rec[ri]['name'], rec[rj]['name'], ua, ub]
+            else:
+                e[0] += 1
     par = list(range(len(isl)))
 
     def root(i):
@@ -433,24 +510,30 @@ def run(K, out, code, length, verbose=True):
 
     # ---- 2d. layered dressing (issue 2460 round 3, the root cause map: E11's overlapping stern blades touched, so DRESS passed
     # them, but they crossed). Layered dressing (CROSS_ON: blades, fins, steps, layers...) and every K.no_cross set is tested
-    # by unit (see lunit); two units' faces must not cross. A crossing with the hull plating layers (CROSS_REPORT) is counted in
+    # by unit (see 2c: one per kit piece through batching, or per mesh piece); two units' faces must not cross. A crossing with the hull plating layers (CROSS_REPORT) is counted in
     # the fit json, not failed. Pieces that wrap or pierce by design (CROSS_OFF) and the interiors are off.
     crosses = []
     kinds = {}
-    for ri, lk in enumerate(lkind):
-        if lk:
-            kinds.setdefault(lk, dict(objects=0, pieces=0, crossings=0, reported=0))
-            kinds[lk]['objects'] += 1; kinds[lk]['pieces'] += len(set(fisl[ri]))
-    for (ia, ib), (n_, (ri, fa)) in sorted(xpairs.items()):
-        ra, rb = rec[isl[ia]['r']], rec[isl[ib]['r']]
+    for ri in range(len(rec)):
+        if fkind[ri] is None:
+            continue
+        per = {}
+        for f in range(len(rec[ri]['F'])):
+            k_ = fk(ri, f)
+            if k_:
+                per.setdefault(k_, set()).add(fu(ri, f))
+        for k_, us in per.items():
+            e = kinds.setdefault(k_, dict(objects=0, pieces=0, crossings=0, reported=0))
+            e['objects'] += 1; e['pieces'] += len(us)
+    for key, (n_, (ri, fa), ka, kb, na, nb, ua, ub) in sorted(xpairs.items()):
         p = sum((rec[ri]['V'][v] for v in rec[ri]['F'][fa]), Vector()) / len(rec[ri]['F'][fa])
-        ka, kb = lkind[isl[ia]['r']], lkind[isl[ib]['r']]
         fail = ka not in CROSS_REPORT and kb not in CROSS_REPORT
         for k_ in {ka, kb}:
-            kinds[k_]['crossings' if fail else 'reported'] = kinds[k_].get('crossings' if fail else 'reported', 0) + 1
-        crosses.append(dict(kind=ka, other=kb, a=ra['name'], b=rb['name'], faces=n_, at=[round(c, 3) for c in p], fails=fail))
+            kinds[k_]['crossings' if fail else 'reported'] += 1
+        crosses.append(dict(kind=ka, other=kb, a=na, b=nb, units=list(key), faces=n_, at=[round(c, 3) for c in p], fails=fail))
         if fail:
-            add('CROSS', ra['name'], rb['name'], p, 'layered %s: a piece passes through a piece of %s (%d face pairs)' % (ka, rb['name'], n_))
+            add('CROSS', '%s (%s)' % (na, ua.split(':')[-1]), '%s (%s)' % (nb, ub.split(':')[-1]), p,
+                'layered %s and %s cross (%d face pairs)' % (ka, kb, n_))
 
     def cast(o, d, L, own):
         """first hit along a ray that is not the part itself: (distance, group, object name) or None"""

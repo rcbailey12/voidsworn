@@ -532,6 +532,7 @@ def claw(hinge_r, segs, w=0.45, fingers=3, ram=True):
         # arm segment: an octagonal box tapering along its length (local frame: X along the arm, Z = across, Y = sideways)
         p.add('arm%d' % i, 'body', 'steel', moved(prism([(0.0, octa(w * 0.5 * k0, th * k0, th * 0.35)), (L, octa(w * 0.5 * k1, th * k1, th * 0.3))]), M))
         p.add('armplate%d' % i, 'body', 'soot', moved(block(L * 0.15, L * 0.8, w * 0.52 * k1, th * 0.5, th * 0.15, zo=th * k0 * 0.55), M))
+        p.comps[-1]['cross_ok'] = 'segment armour lapped over the knuckle where the arm bends (clash.py CROSS)'
         if i < len(pts) - 1:
             p.add('joint%d' % i, 'body', 'iron', moved(revolve([(-w * 0.55, th * 1.1 * k1), (w * 0.55, th * 1.1 * k1)], 14, cap0=True, cap1=True),
                                                        Matrix.Translation(q) @ Matrix.Rotation(math.pi / 2, 4, 'Z')))
@@ -585,6 +586,7 @@ def claw_arm(segs, w=0.42, hook=1.0, fork=0.45, rivets=4):
         M = frame(a, d, (0, 0, 1) if abs(d.normalized().z) < 0.9 else (1, 0, 0))
         p.add('arm%d' % i, 'body', 'steel', moved(prism([(rh * 0.6, octa(w * 0.45 * k0, th * k0, th * 0.4)), (L - rh * 0.5, octa(w * 0.42 * k1, th * k1, th * 0.35))]), M))
         p.add('armplate%d' % i, 'body', 'soot', moved(block(L * 0.18, L * 0.78, w * 0.4 * k1, th * 0.22, th * 0.08, zo=th * k0 * 0.95), M))
+        p.comps[-1]['cross_ok'] = 'segment armour lapped over the knuckle where the arm bends (clash.py CROSS)'
         for j in range(rivets):
             x = L * (0.24 + 0.48 * j / max(1, rivets - 1))
             for s_ in (1, -1):
