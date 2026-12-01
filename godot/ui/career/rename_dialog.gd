@@ -185,8 +185,13 @@ func _close() -> void:
 	queue_free()
 
 
-func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and (e as InputEventKey).keycode == KEY_ESCAPE:
+# Issue 2463: Esc is read before the controls get it (_input, not _unhandled_input), because the name box eats the first
+# Esc while it is being typed in, which took one Esc per keystroke mode before the dialog closed. Only while this dialog
+# is the top overlay, so a screen opened over it keeps its own Esc.
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_ESCAPE:
+		if is_queued_for_deletion() or load("res://ui/theme/modal_focus.gd").top_panel() != self:
+			return
 		get_viewport().set_input_as_handled()
 		Kit.play("ui_cancel")
 		_close()

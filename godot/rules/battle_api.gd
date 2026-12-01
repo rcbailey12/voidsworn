@@ -11,6 +11,7 @@ extends RefCounted
 const JSM = preload("res://rules/jsm.gd")
 const RulesScript = preload("res://rules/rules.gd")
 const Snap = preload("res://rules/battle_snapshot.gd")
+const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): the one terrain words lookup
 
 var R                       # the rules (rules.gd); read-only for the game side, use view()
 var phase := "none"         # "deployment" | "player" | "enemy" | "over" | "none" | "halted" (hard stop, see below)
@@ -382,8 +383,18 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	if R.jt(B.get("over")):
 		_finish(); return
 	var a = B.get("activeUnit")
-	if R.jt(B.get("alt")) and a != null and (R.jt(a.get("dead")) or _done_raw(a)): end_activation()
-func _done_raw(u) -> bool: # ui3d.js isDoneRaw
+	if not R.jt(B.get("alt")) or a == null: return
+	if R.jt(a.get("dead")): end_activation(); return
+	# Issue 2463 (Astra on PR 2470): a ship a person plays is never ended under them by the rules' old test. The battle
+	# scene hands it over from the shared verdict (rules.gd canStillAct through ui_info "can_act"), with its "nothing left"
+	# toast, so a last shot never throws away a useful Shield surge, Brace or boarding. Bots and the saved-results driver
+	# keep _done_raw (human_handoff off), so every saved battle plays exactly as before (R405).
+	# Brace is the one order that ends the activation by itself.
+	if human_handoff and a.get("side") == "player" and not R.jt(a.get("braced")): return
+	if _done_raw(a): end_activation()
+# ui3d.js isDoneRaw: the rules' end of an alternating activation, tied byte for byte to the saved results (R405). The
+# battle screen's "nothing left" is a different, wider question (rules.gd canStillAct, issue 2463), read through ui_info.
+func _done_raw(u) -> bool:
 	if R.jt(u.get("dead")) or R.jt(u.get("braced")): return true
 	if u["mp"] > 0 or (u.has("warlordBoard") and not R.boardTargets(u).is_empty()): return false
 	for w in u["weapons"]:
@@ -528,6 +539,9 @@ func _i_undo(id: String) -> bool:
 	var u = unit(id)
 	if phase != "player" or u == null or u["side"] != "player" or R.jt(R.B.get("busy")): return false
 	return R.undoMove(u)
+# Issue 2463: true when a person plays the player side (the battle scene sets it), so the rules leave the hand-over to
+# the scene's shared "nothing left" verdict instead of _done_raw. Off for bots, sims and the saved-results driver.
+var human_handoff := false
 func set_undo(on: bool) -> void:   # new_battle turns undo on and a test scenario sets its own; the battle scene turns it on for --scenario too
 	_enter(); R.UNDO_ON = on; R.UNDO = null; _leave(true)
 func can_undo(id: String) -> bool:
@@ -693,7 +707,9 @@ func _ui_info_raw(id: String) -> Dictionary:
 	elif u.get("ab") == "blink": hx = R.blinkHexes(u)
 	var hs := []
 	for h in hx: hs.append({"q": int(h.q), "r": int(h.r)})
-	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs}
+	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs,
+		"useful": R.abilityUseful(u) if not R.jt(u.get("dead")) else false}   # issue 2463: would pressing it do something now
+	o["can_act"] = R.canStillAct(u)   # issue 2463: the one "this ship can still do something" answer (rules.gd canStillAct)
 	var ws := []
 	var foes := []
 	for t in R.alive("enemy" if u["side"] == "player" else "player"): foes.append(t)
@@ -880,7 +896,11 @@ func ai_activate(id: String) -> void:
 func _i_ai_activate(id: String) -> void:
 	var u = unit(id)
 	if u == null or u["side"] != "player" or phase != "player": return
+	# the AI plays this ship, so the rules' own end applies whoever started the battle (issue 2463, Astra round 3)
+	var handoff := human_handoff
+	human_handoff = false
 	_ai_activate(u)
+	human_handoff = handoff
 func _botObj(v) -> float:
 	var o = R.B.get("obj")
 	if o == null: return 0.0
@@ -1254,12 +1274,19 @@ func _blocker_kind(q: int, r: int) -> String:
 			if int(cell[0]) == q and int(cell[1]) == r: return str(hole.get("kind", "asteroid"))
 	return "obstacle"
 
+# issue 2464 (RC10): a blocker's word comes from the one terrain words lookup (rules/terrain_words.gd), so the tooltip,
+# the terrain key, the firing tooltip and this line name the same thing; the dead star keeps its run name
+func _blocker_word(kind: String) -> String:
+	if kind == "deadstar":
+		return R.dead_star_name(R.RUN, true)
+	return TERRAIN_WORDS.noun(R.TB, kind, 1)
+
 func entry_reason(id: String, q: int, r: int) -> String:
 	_enter()
 	var why := ""
 	var u = unit(id)
 	if (R.SOLID != null and R.SOLID.has(R.hkey(q, r))) or R.blocks(R.terr(q, r)):
-		why = "Blocked by the %s on this hex." % [{"rock": "asteroid", "hulk": "wreck", "deadstar": R.dead_star_name(R.RUN, true)}.get(_blocker_kind(q, r), _blocker_kind(q, r))]   # Council 29 (issue 1401): no hex numbers on the board
+		why = "Blocked by the %s on this hex." % [_blocker_word(_blocker_kind(q, r))]   # Council 29 (issue 1401): no hex numbers on the board
 	elif not R.onBoard(q, r):
 		why = "Outside the playable area."
 	elif u != null:

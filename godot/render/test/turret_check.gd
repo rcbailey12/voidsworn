@@ -27,7 +27,8 @@ const FX := preload("res://fx/fx.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const FIX := "res://render/test/fixtures/T560_fx/T560_fx.glb"
-const K := 23.2          # the Cruiser class length 14.5 times SHIP_K 1.6 (render/hull_table.gd): the size ShipView draws it at
+const HT := preload("res://render/hull_table.gd")
+static var K: float = HT.drawn(14.5)   # the Cruiser class length through the size law (render/hull_table.gd): the size ShipView draws it at
 const DT := 1.0 / 60.0
 const RANGE := 140.0
 

@@ -39,7 +39,7 @@ class BattleFixture extends "res://scenes/battle/battle.gd":
 		sv.fac = u.fac
 		sv.code = HT.code_for(u.fac, u.cls)
 		sv.tp = THRUST.of(u.fac)
-		sv.L = HT.length_for(sv.code, u.cls) * HT.SHIP_K
+		sv.L = HT.drawn_length(sv.code, u.cls)
 		sv.hull = Node3D.new()
 		sv.add_child(sv.hull)
 		var mesh := BoxMesh.new()
@@ -206,8 +206,7 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 	battle.cam.snap()
 	await process_frame
 	await process_frame
-	var ring_mat := observer.ring.material_override as StandardMaterial3D
-	var full := ring_mat.albedo_color.a
+	var full := observer.ring_color().a
 	_check(observer.ring.visible and full > 0.0, "observer ring is visible before the burst")
 	var cuts := [0, 0, 0]  # opened, closed, depth
 	var cut_watch := func(kind: String, detail: String) -> void:
@@ -236,7 +235,7 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 			if fx_ship != null and fx_ship.has_meta("death_start") and not started.has(id):
 				started[id] = battle.game_t - start
 		if not battle.cine_saved.is_empty():
-			faded = faded or not observer.ring.visible or ring_mat.albedo_color.a < full - 0.01
+			faded = faded or not observer.ring.visible or observer.ring_color().a < full - 0.01
 			if press_skip and not skipped and faded and battle.kill_hold_until > 0.0:
 				var key := InputEventKey.new()
 				key.keycode = KEY_K
@@ -257,9 +256,9 @@ func _kills(battle: BattleFixture, observer: SV, victims: Array, source: String)
 	_check(skipped == press_skip and cuts[0] > 0 and cuts[0] == cuts[1] and cuts[2] == 0 and not battle.busy and
 		battle.cine_saved.is_empty() and battle.kill_hold_until < 0.0, "kill camera releases and the batch returns control" +
 		("" if press_skip else " with no key pressed (cuts %d opened, %d closed)" % [cuts[0], cuts[1]]))
-	_check(faded and observer.ring.visible and is_equal_approx(ring_mat.albedo_color.a, full),
+	_check(faded and observer.ring.visible and is_equal_approx(observer.ring_color().a, full),
 		"the live ring fades and returns (faded %s, visible %s, alpha %.3f of %.3f, camera %.1f)" %
-		[faded, observer.ring.visible, ring_mat.albedo_color.a, full, battle.cam._cr])
+		[faded, observer.ring.visible, observer.ring_color().a, full, battle.cam._cr])
 	var peak := _flash_peak(battle.gfx.flash_log)
 	_check(peak <= 3, "rolling one-second flash budget never exceeds three (observed %d)" % peak)
 	_check(peak == 0 if battle.reduce_flashing else peak > 0, "flash tracking sees the active comfort setting")

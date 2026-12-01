@@ -227,7 +227,7 @@ def build(K):
         K.claw_arm(fi, (2.2, 0.34 * side, -0.72), [(2.6, 0.41 * side, -0.82), (2.88, 0.45 * side, -0.76)], w=0.22, hook=-1.0 if side > 0 else 1.0, fork=0.32,
                    inv='grabbers', housing=(1.9, 2.37, 0.34 * side - 0.15, 0.34 * side + 0.15, -0.8, -0.46),
                    note='%s grabber arm under the chin: pins a fleeing hull long enough for the pack to catch up' % ('port' if side > 0 else 'starboard'))
-    K.pipe('PH1', [(2.75, 0.0, -0.42), (2.35, 0.0, -0.53), (2.0, 0.0, -0.58)], r=0.03, inv='chin_pipes', note='the rams\' hydraulic feed')
+    K.pipe('PH1', [(2.75, 0.0, -0.42), (2.35, 0.0, -0.5), (2.0, 0.0, -0.52)], r=0.03, inv='chin_pipes', note='the rams\' hydraulic feed')
 
     # ---------------- the one gun: data.js autocannon T, on the gun block of the spine ----------------
     K.box('A18_barbette_T1', 0.18, 0.72, -0.25, 0.29, 0.6, 1.06, 'iron', ch=0.06)     # R240: lifts the autocannon over the dish and the antenna

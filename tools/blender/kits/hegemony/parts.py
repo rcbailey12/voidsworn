@@ -828,27 +828,36 @@ def thruster(r=0.3, nozzles=2):
 # shielded by the canyon walls: power trunks from the reactor to the ion cannon and the drives, the ion cannon's capacitor
 # banks, the reactor's heat exchangers. Every piece has a job (R221); the banks and exchangers are machines (MACHINES) and sit
 # whole inside one module; the trunks are structure and stop at a flanged coupling short of every module band.
-def pipe(pts, r=0.16, pitch=0.6):
+def pipe(pts, r=0.16, pitch=0.6, sunk=False):
     """an armoured power trunk along the world points pts (the sheet kit emits it with no transform): an eight-sided trunk,
-    trim collars at an even pitch, a flange at each end, saddles under it every ~1.2 down to the floor it lies on (the mount)"""
+    trim collars at an even pitch, a flange at each end, saddles under it every ~1.2 down to the floor it lies on (the mount).
+    sunk (issue 2460 round 3): both ends go down into the deck; the first and last legs are the mount (they pass into the hull)
+    with a deck collar where they enter it, and no end flanges"""
     p = Part('pipe')
     pts = [Vector(q) for q in pts]
+    nseg = len(pts) - 1
     for k, (a, b) in enumerate(zip(pts, pts[1:])):
         d = b - a; L = d.length
         if L < 1e-4:
             continue
         up = Vector((0, 0, 1)) if abs(d.normalized().z) < 0.9 else Vector((1, 0, 0))
         M = frame(a, d, up)
+        if sunk and k in (0, nseg - 1):
+            # the leg into the deck: the mount, with a deck collar 0.02 above its buried end (at the deck's face)
+            p.add('trunk%d' % k, 'mount', 'hgrey2', moved(revolve([(0, r), (L, r)], 8, cap0=True, cap1=True, phase=math.pi / 8), M))
+            x = 0.02 if k == 0 else L - 0.02
+            p.add('deckcollar%d' % k, 'mount', 'htrim', moved(revolve([(x - 0.05, r * 1.5), (x + 0.05, r * 1.5), (x + 0.05, r * 0.9), (x - 0.05, r * 0.9)], 8, closed=True, phase=math.pi / 8), M))
+            continue
         p.add('trunk%d' % k, 'body', 'hgrey2', moved(revolve([(0, r), (L, r)], 8, cap0=True, cap1=True, phase=math.pi / 8), M))
-        n = max(1, int(L / pitch))
+        n = 0 if sunk and k in (1, nseg - 2) else max(1, int(L / pitch))   # nor a collar on its short knees
         for i in range(n):
             x = L * (i + 0.5) / n
             p.add('collar%d_%d' % (k, i), 'body', 'htrim', moved(ring_band(x, r, 0.08, 0.035, 8), M))
-        ns = max(1, int(round(L / 1.2)))
+        ns = 0 if sunk and k in (1, nseg - 2) else max(1, int(round(L / 1.2)))   # no saddle on a sunk run's knees
         for i in range(ns):
             x = L * (i + 0.5) / ns
             p.add('saddle%d_%d' % (k, i), 'mount', 'hgrey2', moved(block(x - 0.07, x + 0.07, r * 0.9, r * 0.55 + 0.09, 0.02, zo=-r * 0.55 - 0.07), M))
-    for k, (q, d) in enumerate(((pts[0], pts[1] - pts[0]), (pts[-1], pts[-2] - pts[-1]))):
+    for k, (q, d) in enumerate(() if sunk else ((pts[0], pts[1] - pts[0]), (pts[-1], pts[-2] - pts[-1]))):
         M = frame(q, d, Vector((0, 0, 1)))
         p.add('flange%d' % k, 'body', 'hmetal', moved(revolve([(0.0, r * 1.45), (0.07, r * 1.45), (0.07, r * 0.4), (0.0, r * 0.4)], 8, closed=True, phase=math.pi / 8), M))
         p.add('flangecap%d' % k, 'body', 'hgrey2', moved(revolve([(-0.06, r * 1.2), (0.0, r * 1.2)], 8, cap0=True, phase=math.pi / 8), M))

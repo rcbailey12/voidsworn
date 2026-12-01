@@ -1986,6 +1986,9 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	DEATH.add_collider(self, s)
 	if s.hull_pivot != null and s.has_meta("collider"):
 		(s.get_meta("collider") as Node3D).reparent(s.hull_pivot)
+		# issue 2471: the drawn hull turns and slides at rest (render/rest_pose.gd); its collider takes the same change
+		if root.has_method("follow_rest"):
+			root.follow_rest(s.get_meta("collider"))
 	pend("add:collider", t_col)
 	if defer_initial_cuts:
 		return

@@ -57,9 +57,10 @@ func _ready() -> void:
 		var rowL := 0.0
 		for e in rows[fac]:
 			var cls: String = e[2]
-			var L: float = HT.CLS_LEN.get(cls, 3.0) * HT.SHIP_K
-			if fac == "obj":
-				L = 46.0
+			# issue 2471: the one size law, with each hull's own exception (HULL_LEN) and the objects' shared sizes
+			var L: float = HT.object_length(str(e[0])) if fac == "obj" else HT.drawn_length(str(e[0]), cls)
+			if L <= 0.0:
+				L = HT.station_length(HT.STATION_BIG_HEXES)
 			var sv = ShipView.new()
 			rn.add_child(sv)
 			var f2: String = fac if FLOOK.has(fac) else "hegemony"
