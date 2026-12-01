@@ -52,14 +52,48 @@ static func read_ai_hulls(path: String) -> Dictionary:
 	if start < 0:
 		return {}
 	var open := text.find("{", start)
-	var close := text.find("\n}", open)
+	# Match the declaration's own closing brace on any line layout, skipping braces inside quoted strings (Codex sol, PR 2551).
+	var depth := 0
+	var close := -1
+	var quote := ""
+	var i := open
+	while i < text.length():
+		var ch := text[i]
+		if quote != "":
+			if ch == "\\":
+				i += 1
+			elif ch == quote:
+				quote = ""
+		elif ch == "\"" or ch == "'":
+			quote = ch
+		elif ch == "{":
+			depth += 1
+		elif ch == "}":
+			depth -= 1
+			if depth == 0:
+				close = i
+				break
+		i += 1
 	if close < 0:
 		return {}
 	var expr := Expression.new()
-	if expr.parse(text.substr(open, close + 2 - open)) != OK:
+	if expr.parse(text.substr(open, close + 1 - open)) != OK:
 		return {}
 	var value = expr.execute()
 	return value if value is Dictionary and not expr.has_execute_failed() else {}
+
+
+# Every key is "faction|Class" and every value a non-empty hull code; anything else fails closed as a missing table.
+static func valid_hulls(table) -> Dictionary:
+	if not table is Dictionary or table.is_empty():
+		return {}
+	for key in table:
+		var code = table[key]
+		if not key is String or key.get_slice_count("|") != 2 or key.get_slice("|", 0) == "" or key.get_slice("|", 1) == "":
+			return {}
+		if not code is String or code == "":
+			return {}
+	return table
 
 
 func _initialize() -> void:
@@ -80,6 +114,7 @@ func _initialize() -> void:
 			table = found if found is Dictionary else {}
 	else:
 		table = read_ai_hulls(prefix.path_join("render/hull_table.gd"))
+	table = valid_hulls(table)
 	if table.is_empty():
 		_finish("missing hull table; restore the pinned game files")
 		return
@@ -97,6 +132,9 @@ func _initialize() -> void:
 		for code in ships if ships is Dictionary else {}:
 			if code.get_slice("_", 0) in ["voidsworn", "hegemony", "corsair"]:
 				codes.append(code)
+		if codes.is_empty():
+			_finish("missing hull table; restore the pinned game files")   # no route faction in the pack roster
+			return
 	else:
 		var rows := input[3] if input.size() > 3 else ""
 		var cfg := read_manifest(rows)

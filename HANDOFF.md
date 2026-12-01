@@ -7,7 +7,7 @@ seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue numbe
 rulings are the newest rows. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
 contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job: one owner per area, no work on what the roadmap replaces. **Board:** one Opus thread merges (2.1), swaps at milestones
 or ~12 h (R480). Read review verdicts before any merge. Reviews: no model family reviews its own build (R501); Codex code
-reviews run gpt-6.2-sol, plan reviews gpt-6.2-astra (R502); every review is a PR comment (R499). Neon is dark.
+reviews run gpt-6.2-sol, plan reviews gpt-6.2-astra (R502); every review is a PR comment (R499). Neon is back online (Ryan, Dec 1 2026, R508): review lane 2251 and the Dec 1 audit.
 
 **1. Roadmap** (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda): phases 0 to 4; next full playtest after phase 4 (R495),
 one bug-only smoke exe after phase 0 merges. Damage foundation 2503 is phase 1 item 1 (after 2357 and 2494).
