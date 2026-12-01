@@ -24,3 +24,33 @@ static func noun(tb: Dictionary, kind: String, n := 1) -> String:
 # what the kind does, in the table's words ("Blocks movement and line of fire.")
 static func does(tb: Dictionary, kind: String) -> String:
 	return str(_info(tb, kind).get("fx", ""))
+
+
+# the terrain code a kind counts as (a solid hole's "asteroid" is rock), so mixed blockers of one look count together
+static func canon(tb: Dictionary, kind: String) -> String:
+	return str(tb.get("TERRAIN_ALIAS", {}).get(kind, kind))
+
+
+# the firing tooltip's blocker list: kinds counted after their aliases resolve, in first-seen order, each named in the
+# singular or plural ("the marked asteroid", "2 marked asteroids"); special names a kind the table does not word itself
+# (the dead star's run name)
+static func marked(tb: Dictionary, kinds: Array, special := {}) -> PackedStringArray:
+	var counts := {}
+	var order: Array = []
+	for k in kinds:
+		var c := canon(tb, str(k))
+		if not counts.has(c):
+			counts[c] = 0
+			order.append(c)
+		counts[c] = int(counts[c]) + 1
+	var out := PackedStringArray()
+	for c in order:
+		var n := int(counts[c])
+		var word: String = str(special[c]) if special.has(c) else noun(tb, c, n)
+		out.append(("the marked %s" % word) if n == 1 else ("%d marked %s" % [n, word]))
+	return out
+
+
+# the line the log shows when a hull becomes a wreck: its name, then what a wreck does, in the table's words
+static func wreck_line(tb: Dictionary, ship_name: String) -> String:
+	return ("The wreck of %s breaks into tumbling wreckage. %s" % [ship_name, does(tb, "hulk")]).strip_edges()

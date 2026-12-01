@@ -100,6 +100,13 @@ func _words() -> void:
 	check(TW.noun(tb, "asteroid", 1) == "asteroid" and TW.noun(tb, "hulk", 3) == "wrecks", "a solid hole and a wreck take the table's nouns")
 	check(TW.noun(tb, "comet", 1) == "comet" and TW.noun(tb, "comet", 2) == "comets", "a kind the table lacks keeps its own word")
 	check(TW.does(tb, "hulk") == str(info["hulk"]["fx"]), "the log reads what a wreck does from the table")
+	# Codex sol round 2: a rock hex and an asteroid hole are the same thing on screen, so they count together
+	check(" and ".join(TW.marked(tb, ["rock", "asteroid"])) == "2 marked asteroids", "a rock hex and an asteroid hole read as 2 marked asteroids")
+	check(" and ".join(TW.marked(tb, ["rock"])) == "the marked asteroid", "one rock hex reads as the marked asteroid")
+	check(TW.marked(tb, ["hulk", "asteroid", "hulk"]) == PackedStringArray(["2 marked wrecks", "the marked asteroid"]), "mixed kinds keep their first-seen order")
+	check(TW.wreck_line(tb, "Vigil").find("blocking movement") < 0 and TW.wreck_line(tb, "Vigil").ends_with(str(info["hulk"]["fx"])), "the wreck line takes the table's words")
+	var rsrc := FileAccess.get_file_as_string("res://rules/rules.gd")
+	check(rsrc.find('"x", null, TERRAIN_WORDS.wreck_line(TB,') >= 0, "the rules wreck log shows the table's words and keeps its recorded text")
 
 
 func _marks() -> void:
@@ -120,7 +127,12 @@ func _marks() -> void:
 	check(SV.EMBER == LS.col("select") and BATTLE_AIM() == LS.col("aim"), "the selection and aim ring colours are line style roles")
 	check(bsrc.find('LS.col("select_enemy")') >= 0 and bsrc.find("Color(0.79, 0.64, 1.0)") < 0, "an enemy's activation ring is a role")
 	var brd := FileAccess.get_file_as_string("res://render/board.gd")
-	check(brd.find("ls_core_w_capped(px)") >= 0, "the hex rings (targets included) keep the shared pixel ceiling")
+	# Codex sol round 2: the ceiling is in the shared stroke itself, so the move rim, paths and terrain edges (ls_line), the
+	# hex rings and the grid all keep it
+	check(LS.GLSL.find("float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }") >= 0, "the shared stroke width carries the pixel ceiling")
+	var ls_line_body := LS.GLSL.substr(LS.GLSL.find("float ls_line("), 200)
+	check(ls_line_body.find("ls_core_w(fw)") >= 0, "ls_line (move rims, paths, terrain edges) draws with the capped width")
+	check(brd.find("ls_line(e,") >= 0 and brd.find("float w = ls_core_w(px);") >= 0, "the move rim and the hex rings draw through the shared stroke")
 
 
 func BATTLE_AIM() -> Color:
@@ -134,7 +146,8 @@ func _drop() -> void:
 	var q := LS.QUAD_SHADER
 	check(q.find("float w = w0 * wide;") >= 0 and q.find("float w = w0 * wide;") < q.find("w = min(w, max(max_px"), "the drop-line's ceiling applies after the hover widening")
 	var d := LS.DOT_SHADER
-	check(d.find("min(DOT_R * grow, DOT_MAX_PX * fw)") >= 0, "the dot's ceiling applies after the hover growth")
+	check(d.find("min(DOT_R * grow, DOT_MAX_PX * smin)") >= 0, "the dot's ceiling applies after the hover growth")
+	check(d.find("dFdx(p)") >= 0 and d.find("dFdy(p)") >= 0, "the dot's ceiling measures both screen axes (any orbit tilt)")
 	var ssrc := FileAccess.get_file_as_string("res://render/ship_view.gd")
 	var mk := ssrc.substr(ssrc.find("func _make_drop"), ssrc.find("func _drop_col") - ssrc.find("func _make_drop"))
 	check(mk.find("LINE_STYLE.dot_material(") >= 0 and mk.find("StandardMaterial3D") < 0, "the dot is the line style's, with no material of its own")

@@ -2885,7 +2885,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			wrecked[e["unit"]] = Vector2i(int(e["q"]), int(e["r"]))
 			if gfx != null and gfx.has_method("anchor_wreck"):
 				gfx.anchor_wreck(str(e["unit"]), board.hex_world(int(e["q"]), int(e["r"])), board.HS * WRECK_LEASH_K)
-			_log(("The wreck of %s breaks into tumbling wreckage. %s" % [_name(e["unit"]), TERRAIN_WORDS.does(TBL, "hulk")]).strip_edges(), "x")   # issue 2464: the table's words
+			_log(TERRAIN_WORDS.wreck_line(TBL, _name(e["unit"])), "x")   # issue 2464: the table's words (the rules log shows the same)
 		"death":
 			_comms_kill(e, batch_view)
 			await _play_death(e, batch_view)
@@ -7148,20 +7148,12 @@ func _shot_blockers(t: Dictionary) -> Array:
 
 func _blocker_text(t: Dictionary) -> String:
 	# Council 29 (issue 1401): the board shows no hex numbers, so name the outlined blockers by kind and count, not "at 9,10"
-	# issue 2464 (RC10): counted by kind, named through the one terrain words lookup (singular and plural from the table)
-	var counts := {}
-	var order: Array = []
+	# issue 2464 (RC10): counted after aliases resolve (a rock hex and an asteroid hole are both asteroids), named through
+	# the one terrain words lookup in the singular or plural
+	var kinds: Array = []
 	for h in _shot_blockers(t):
-		var kind := str(h.kind)
-		if not counts.has(kind):
-			counts[kind] = 0
-			order.append(kind)
-		counts[kind] = int(counts[kind]) + 1
-	var names := PackedStringArray()
-	for kind in order:
-		var n := int(counts[kind])
-		var word: String = api.R.dead_star_name(api.R.RUN, true) if kind == "deadstar" else TERRAIN_WORDS.noun(TBL, kind, n)
-		names.append(("the marked %s" % word) if n == 1 else ("%d marked %s" % [n, word]))
+		kinds.append(str(h.kind))
+	var names := TERRAIN_WORDS.marked(TBL, kinds, {"deadstar": api.R.dead_star_name(api.R.RUN, true)})
 	return "Blocked by %s." % " and ".join(names) if not names.is_empty() else "Line of sight is blocked."
 
 

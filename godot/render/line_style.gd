@@ -125,10 +125,11 @@ const float LS_GLOW_W = %s;
 const float LS_GLOW_K = %s;
 const float LS_WIDEN_DIM = %s;
 const float LS_BREATH = %s;
-float ls_core_w(float fw) { return max(LS_CORE_W, LS_CORE_PX * fw); }
-// issue 2464: the same width with the pixel ceiling (a line seen up close stays a line)
-float ls_core_w_capped(float fw) { return min(ls_core_w(fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
-float ls_dim(float w) { return mix(1.0, LS_CORE_W / w, LS_WIDEN_DIM); }
+// issue 2464: the shared stroke carries the pixel ceiling too (LS_CORE_MAX_PX), so every line drawn through it (move
+// rims, paths, terrain and hazard edges, the grid, the drop-line) stays a line up close; a line the ceiling narrows is
+// never brightened (ls_dim holds at 1 below CORE_W)
+float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
+float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_DIM); }
 float ls_line(float d, float fw, float g) {
 	float w = ls_core_w(fw);
 	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));
@@ -250,9 +251,17 @@ const float DOT_MAX_PX = %s;
 const float DOT_QW = %s;
 void fragment() {
 	vec2 p = (UV - vec2(0.5)) * DOT_QW;
-	float fw = max(fwidth(UV.x) * DOT_QW, 0.0001);
-	float r = max(min(DOT_R * grow, DOT_MAX_PX * fw), LS_CORE_PX * fw);
-	float l = 1.0 - smoothstep(r - 0.5 * fw, r + 0.5 * fw, length(p));
+	// Codex sol round 2: the cap holds on the whole projected disc, at any orbit tilt. J maps a screen pixel to world
+	// units on the plane; its smallest stretch (smin) is the most a world unit can grow on screen, along the least
+	// foreshortened axis, so a radius of DOT_MAX_PX * smin never spans more than DOT_MAX_PX pixels in any direction.
+	vec2 jx = dFdx(p);
+	vec2 jy = dFdy(p);
+	float aa = dot(jx, jx), bb = dot(jy, jy), ab = dot(jx, jy);
+	float tr = aa + bb;
+	float smin = sqrt(max(0.5 * (tr - sqrt(max(tr * tr - 4.0 * (aa * bb - ab * ab), 0.0))), 1e-10));
+	float fw = max(fwidth(length(p)), 0.0001);
+	float r = max(min(DOT_R * grow, DOT_MAX_PX * smin), LS_CORE_PX * smin);
+	float l = 1.0 - smoothstep(r - fw, r, length(p));   // the soft edge sits inside r, so the cap includes it
 	ALBEDO = col.rgb * col.a * l;
 }
 """ % [DOT_R, DOT_MAX_PX, DOT_QW]
