@@ -706,6 +706,8 @@ func _step_guard_orbit(dt: float) -> void:
 		_guard_world_offset = Vector3.ZERO
 	elif has_carrier and not flying and float(fx_clock.now) < _guard_attack_until:
 		pass   # let the dive leave the last drawn pose without also circling the carrier
+	elif has_carrier and not guard_has_target and not flying and _guard_mix <= 0.0 and guard_carrier.busy():
+		pass   # issue 2499 (Codex sol round 2): a new orbit starts only once the carrier has arrived; until then, its own hex
 	elif has_carrier and not guard_has_target and not flying:
 		_guard_mix = move_toward(_guard_mix, 1.0, dt * 1.6)
 		var angle := _guard_phase + float(fx_clock.now) * TAU / GUARD_ORBIT_PERIOD

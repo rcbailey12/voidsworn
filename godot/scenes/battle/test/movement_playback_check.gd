@@ -485,8 +485,7 @@ func _guard_transitions() -> void:
 		fx.now += DT
 		carrier._step_motion(DT)
 		wing._step_motion(DT)
-		var cd: Vector3 = carrier.global_position - wing.global_position
-		if Vector2(cd.x, cd.z).length() >= SV.GUARD_REACH:
+		if carrier.burning():   # every frame before arrival (Codex sol round 2), not only the far ones
 			worst = maxf(worst, off.call())
 		frames += 1
 	cu.q = 1

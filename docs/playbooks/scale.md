@@ -17,7 +17,8 @@ their hex." This file is the single table every board object is sized against. T
   32.0). Each class step draws at least 15 percent bigger and the top tier at least 1.45 battleships, so flagships read
   powerful and distinct (Ryan, Nov 30: "they should feel powerful and distinct"); size_law_check holds this ladder. A wing
   craft is `SQUADRON_K = 0.9` times the law (`HT.craft_length()`, 2.27, under a quarter of a frigate), and a wing's whole travel formation spans
-  under `HT.wing_span()` (0.9 of a frigate; the six-spore Chorus swarm draws its spores smaller, 1.34, to fit). While a
+  under `HT.wing_span()` (0.9 of a frigate; the six-spore Chorus swarm draws its spores smaller to fit: 1.34 for the
+  code-built fallback spore, 1.92 for the installed one, since the fit measures the real mesh). While a
   wing patrols its own hex, its craft stay within `HT.wing_reach()` (0.6 of a frigate's length) of the hex centre; that reach
   is not the carrier orbit (issue 2499). Nothing else may multiply by `SHIP_K` (R490).
 - At rest a crowded hull turns its drawn hull up to 30 degrees or slides it inside its hex, up to 8 units for a flagship
