@@ -606,17 +606,36 @@ func _run() -> void:
 				await b._auto_end(b.act_id)
 				check(b.hud.toasts.size() == 1 and b.ended_how == "nothing_left", "fire() %s: the toast, then the ship ends (%s)" % [tag, b.ended_how])
 			api.human_handoff = false
-	# 8. Codex round 9 (cost): a turn is played for real only when the tree holds a skill treeAfterMove reads. That list
-	#    must name every such skill, and with none in play the field search must see exactly what the played one sees.
+	# 8. Codex rounds 9 and 10: a turn is played for real only when the tree holds an after-move effect. treeAfterMove
+	#    dispatches from AFTER_MOVE_FX and the turn search reads the same table, so a new effect is one row, seen by both.
 	var src := FileAccess.get_file_as_string("res://rules/rules.gd")
 	var at := src.find("func treeAfterMove(")
 	var body := src.substr(at, src.find("\nfunc ", at + 10) - at)
-	var rx := RegEx.create_from_string("treeSkill\\(\"([A-Za-z]+)\"\\)")
-	var named := {}
-	for m in rx.search_all(body): named[m.get_string(1)] = true
-	check(named.size() >= 10, "after-move skills: treeAfterMove's source was read (%d skills)" % named.size())
-	for k in named:
-		check(R._AFTER_MOVE_SKILLS.has(k), "after-move skills: %s is in _AFTER_MOVE_SKILLS" % k)
+	check(body.count("treeSkill(") == 1 and body.count("treeHas(") == 0 and body.contains("AFTER_MOVE_FX"), "treeAfterMove only dispatches from AFTER_MOVE_FX")
+	# sol's First Light case: a facing effect registered as one row turns the played search on and the search follows it
+	api.new_battle_scenario("t_firstlight")
+	var fl = null
+	for y in R.alive("player"):
+		if not R.jt(y.get("isSq")): fl = y; break
+	fl["turnsLeft"] = 1; fl["mp"] = 1; fl["postFire"] = false; fl["braced"] = false; fl["treeFreeTurn"] = 0
+	var f0 := int(fl["facing"])
+	var heads := func() -> Array:
+		var hs := {}
+		R._pivotStates(fl, func(x) -> bool:
+			hs[int(x["facing"])] = true
+			return false)
+		var ks := hs.keys(); ks.sort(); return ks
+	var plain: Array = heads.call()
+	var want_plain := [f0, (f0 + 1) % 6, (f0 + 5) % 6]; want_plain.sort()
+	check(plain == want_plain, "First Light: one legal turn reaches %s with no after-move effect (%s)" % [str(want_plain), str(plain)])
+	R.B["tree"].append({"k": "firstLightTest", "n": 1})
+	R.AFTER_MOVE_FX.append(["firstLightTest", func(u, _s) -> void: u["facing"] = (int(u["facing"]) + 1) % 6])
+	check(R._turnsPlayTree(), "First Light: a registered facing effect turns the played search on")
+	var lit: Array = heads.call()
+	var want_lit := [f0, (f0 + 2) % 6]; want_lit.sort()
+	check(lit == want_lit, "First Light: the search sees the effect's headings %s (%s)" % [str(want_lit), str(lit)])
+	R.AFTER_MOVE_FX.pop_back()
+	R.B["tree"].pop_back()
 	for scen in ["t_hb_everyknife", "t_heg_widenet", "s1"]:
 		api.new_battle_scenario(scen)
 		check(not R._turnsPlayTree(), "%s: no after-move skill, so the field search runs" % scen)

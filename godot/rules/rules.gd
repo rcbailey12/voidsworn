@@ -6105,56 +6105,75 @@ func pickSkillHex(q: int, r: int) -> bool:
 			_finishBattleSetup(int(pending["enemyCount"]))
 			return true
 	return false
+# Every tree effect that a move or a turn in place can trigger, in the order they run. treeAfterMove dispatches from this table
+# and nothing else, and _turnsPlayTree reads the same table, so an effect a turn can trigger is always played for real in the
+# turn search (Codex round 10, issue 2463: one registration, no second list). Add a new after-move effect here as a row.
+# Each row: the skill key, then the handler, called with the ship and the skill when the tree holds that skill.
+var AFTER_MOVE_FX: Array = [
+	["mirrorTurns", _am_mirrorTurns], ["anglesRecorded", _am_anglesRecorded], ["lensRotates", _am_lensRotates],
+	["refraction", _am_refraction], ["silentArchive", _am_silentArchive], ["throatRed", _am_throatRed],
+	["loosePack", _am_loosePack], ["formation", _am_formation], ["eclFormation", _am_eclFormation],
+	["shadowPos", _am_shadowPos], ["columnStraight", _am_columnStraight], ["flagshipStandard", _am_flagshipStandard],
+	["overflow", _am_overflow], ["rotation", _am_rotation], ["drillRevision", _am_drillRevision]]
 func treeAfterMove(u) -> void:
 	if B == null or B.get("tree") == null or B["tree"].size() == 0 or u == null or jt(u.get("isSq")): return
-	if treeSkill("mirrorTurns") != null and cmdActive(u["side"], "surge") and not jt(u.get("treeMirrorUsed")):
+	for fx in AFTER_MOVE_FX:
+		var sk = treeSkill(fx[0])
+		if sk != null: fx[1].call(u, sk)
+func _am_mirrorTurns(u, _s) -> void:
+	if cmdActive(u["side"], "surge") and not jt(u.get("treeMirrorUsed")):
 		var f = treeBestFacing(u); u["treeMirrorUsed"] = 1
 		if f != null and f != int(u["facing"]): u["facing"] = f
 		treeFx(u, "mirrorTurns", "the mirror turns")
-	if treeSkill("anglesRecorded") != null and cmdActive(u["side"], "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
-		u["treeAngleUsed"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(treeSkill("anglesRecorded")["n"])); treeFx(u, "anglesRecorded", "a false angle holds")
-	var lrM = treeSkill("lensRotates")
-	if lrM != null and u["side"] == "player" and cmdActive(u["side"], "iron") and not jt(u.get("treeLensRot")) and u.get("treeWardFacing") != null and u["facing"] != u["treeWardFacing"]:
-		u["treeLensRot"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(lrM["n"])); treeFx(u, "lensRotates", "the lens turns")   # Brin T2b
-	if treeSkill("refraction") != null and cmdActive(u["side"], "surge") and u["mp"] <= 0:
+func _am_anglesRecorded(u, s) -> void:
+	if cmdActive(u["side"], "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
+		u["treeAngleUsed"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "anglesRecorded", "a false angle holds")
+func _am_lensRotates(u, s) -> void:   # Brin T2b
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and not jt(u.get("treeLensRot")) and u.get("treeWardFacing") != null and u["facing"] != u["treeWardFacing"]:
+		u["treeLensRot"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "lensRotates", "the lens turns")
+func _am_refraction(u, _s) -> void:
+	if cmdActive(u["side"], "surge") and u["mp"] <= 0:
 		u["treeDeep"] = 1; treeFx(u, "refraction", "the reflection cannot be found beyond range 6")
-	var saM = treeSkill("silentArchive")
-	if saM != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeSilentMark")):
+func _am_silentArchive(u, _s) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeSilentMark")):
 		for tS in alive("enemy"):
 			if not jt(tS.get("isSq")) and not inArc(tS, u, "F"): u["treeSilentMark"] = 1; treeFx(u, "silentArchive", "the archive hides the ship"); break
-	if treeSkill("throatRed") != null and cmdActive(u["side"], "surge"):
+func _am_throatRed(u, _s) -> void:   # Razormaw capstone 1
+	if cmdActive(u["side"], "surge"):
 		var adjT = false
 		for x in alive("enemy"):
 			if not jt(x.get("isSq")) and hdist(u, x) == 1: adjT = true; break
-		if adjT: u["treeRedNext"] = 1   # Razormaw capstone 1
-	if treeSkill("loosePack") != null and u["side"] == "player" and z0(u.get("hexMoved")) > 0 and not _friendlyNear2(u, u["q"], u["r"]):
-		treeFx(u, "loosePack", "the pack runs wide")   # Hullbreakers shared B1b
-	if u["side"] == "player":
-		if treeSkill("formation") != null:
-			var nearF = 0
-			for xF in alive("player"):
-				if not is_same(xF, u) and not jt(xF.get("isSq")) and hdist(xF, u) == 1: nearF += 1
-			if nearF >= 2: u["treeFormation"] = 1; treeFx(u, "formation", "the formation is filed")
-		var efE = treeSkill("eclFormation")
-		if efE != null and not jt(u.get("treeEclForm")):
-			var nearE = 0
-			for xE in alive("player"):
-				if not is_same(xE, u) and not jt(xE.get("isSq")) and hdist(xE, u) == 1: nearE += 1
-			if nearE >= 2: u["treeEclForm"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.get("ev", 45)), z0(u.get("evBuff")) + float(efE["n"])); treeFx(u, "eclFormation", "the formation holds")   # Eclipse shared B1a
-		var spE = treeSkill("shadowPos")
-		if spE != null and cmdActive(u["side"], "hunt") and not jt(u.get("treeShadowPos")) and treeInEnemyRear(u): u["treeShadowPos"] = 1; treeFx(u, "shadowPos", "flank vector held")   # Ostrel T2a
-		if cmdActive(u["side"], "iron"):
-			var cs = treeSkill("columnStraight")
-			if cs != null and treeInColumn(u):
-				if treeShieldOver(u, cs["n"]) > 0: treeFx(u, "columnStraight", "the column adds shield")
-			var fs = treeSkill("flagshipStandard")
-			if fs != null and treeInFlagLine(u):
-				if treeShieldOver(u, fs["n"]) > 0: treeFx(u, "flagshipStandard", "the flagship holds the line")
-			var ov = treeSkill("overflow")
-			if ov != null and z0(u.get("shMax")) > 0 and not jt(u.get("treeOverflowUsed")) and float(z0(u.get("shp"))) >= float(u["shMax"]):
-				u["treeOverflowUsed"] = 1; u["evBuff"] = min(45, z0(u.get("evBuff")) + int(ov["n"])); treeFx(u, "overflow", "the surplus becomes evasion")
-			if treeSkill("rotation") != null: treeRotSwap(u)
-	if u["side"] == "enemy" and treeSkill("drillRevision") != null and not jt(B.get("treeDrillUsed")):
+		if adjT: u["treeRedNext"] = 1
+func _am_loosePack(u, _s) -> void:   # Hullbreakers shared B1b
+	if u["side"] == "player" and z0(u.get("hexMoved")) > 0 and not _friendlyNear2(u, u["q"], u["r"]):
+		treeFx(u, "loosePack", "the pack runs wide")
+func _am_formation(u, _s) -> void:
+	if u["side"] != "player": return
+	var nearF = 0
+	for xF in alive("player"):
+		if not is_same(xF, u) and not jt(xF.get("isSq")) and hdist(xF, u) == 1: nearF += 1
+	if nearF >= 2: u["treeFormation"] = 1; treeFx(u, "formation", "the formation is filed")
+func _am_eclFormation(u, efE) -> void:   # Eclipse shared B1a
+	if u["side"] != "player" or jt(u.get("treeEclForm")): return
+	var nearE = 0
+	for xE in alive("player"):
+		if not is_same(xE, u) and not jt(xE.get("isSq")) and hdist(xE, u) == 1: nearE += 1
+	if nearE >= 2: u["treeEclForm"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.get("ev", 45)), z0(u.get("evBuff")) + float(efE["n"])); treeFx(u, "eclFormation", "the formation holds")
+func _am_shadowPos(u, _s) -> void:   # Ostrel T2a
+	if u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeShadowPos")) and treeInEnemyRear(u): u["treeShadowPos"] = 1; treeFx(u, "shadowPos", "flank vector held")
+func _am_columnStraight(u, cs) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and treeInColumn(u):
+		if treeShieldOver(u, cs["n"]) > 0: treeFx(u, "columnStraight", "the column adds shield")
+func _am_flagshipStandard(u, fs) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and treeInFlagLine(u):
+		if treeShieldOver(u, fs["n"]) > 0: treeFx(u, "flagshipStandard", "the flagship holds the line")
+func _am_overflow(u, ov) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and z0(u.get("shMax")) > 0 and not jt(u.get("treeOverflowUsed")) and float(z0(u.get("shp"))) >= float(u["shMax"]):
+		u["treeOverflowUsed"] = 1; u["evBuff"] = min(45, z0(u.get("evBuff")) + int(ov["n"])); treeFx(u, "overflow", "the surplus becomes evasion")
+func _am_rotation(u, _s) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron"): treeRotSwap(u)
+func _am_drillRevision(u, _s) -> void:
+	if u["side"] == "enemy" and not jt(B.get("treeDrillUsed")):
 		B["treeDrillUsed"] = 1; treeDrillMove()
 func treeDeepBlocks(u, t) -> bool:
 	var s = treeSkill("refraction")
@@ -8219,15 +8238,12 @@ func canStillAct(u) -> bool:
 # sees that copy as the battle. A query only: the live battle is never changed.
 const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
 const _PIVOT_DEPTH := 6
-# Every skill treeAfterMove reads. With none of them in play a turn in place only spends and faces (the field search below
-# is then exact), so only a tree that holds one pays for the played search (Codex round 9: cost). nothing_left_2463_test
-# reads treeAfterMove's source and fails if a skill there is missing from this list.
-const _AFTER_MOVE_SKILLS := ["mirrorTurns", "anglesRecorded", "lensRotates", "refraction", "silentArchive", "throatRed", "loosePack",
-	"formation", "eclFormation", "shadowPos", "columnStraight", "flagshipStandard", "overflow", "rotation", "drillRevision"]
+# With no after-move effect in play (AFTER_MOVE_FX, the table treeAfterMove dispatches from) a turn in place only spends
+# and faces, so the field search below is exact; only a tree that holds one pays for the played search (Codex rounds 9, 10).
 func _turnsPlayTree() -> bool:
 	if B.get("tree") == null or B["tree"].size() == 0: return false
-	for k in _AFTER_MOVE_SKILLS:
-		if treeSkill(k) != null: return true
+	for fx in AFTER_MOVE_FX:
+		if treeSkill(fx[0]) != null: return true
 	return false
 # visit(x) may return true to stop the search early (canStillAct stops at the first gun that bears).
 func _pivotStates(u, visit: Callable) -> void:
