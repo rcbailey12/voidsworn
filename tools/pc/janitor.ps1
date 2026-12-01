@@ -955,37 +955,48 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
   }
   if ($sheets) { Assert-PlainDirectory $sheets }
   if ($runsDir) { Assert-PlainDirectory $runsDir }
+  $plan = [pscustomobject]@{
+    RunsDir = $runsDir; Snapshot = $null; KeepParent = $false
+    RelayedRuns = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+  }
+  if ($runsDir -and -not $dryRun) { $plan.Snapshot = Measure-CleanupDirectory $runsDir -Snapshot }
+  $relayMirror = Join-Path $root 'relay-mirror.git'
+  $captureRelayed = $false
   if ($row.Kind -eq 'lane capture') {
     $state = Get-DeepFinishedJob $row
     try {
       $tree = Get-DeepPublishedTree $row $state $primary
       if (-not $sheets -and -not $tree.Count) { throw 'no pushed review pictures or local sheets' }
     } catch {
-      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Join-Path $root 'relay-mirror.git') $dryRun -RequireAllFiles
+      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" $relayMirror $dryRun -RequireAllFiles
+      $captureRelayed = $true
     }
   } else {
     if ((Read-DeepFile (Join-Path $dir.FullName 'done.txt')) -ne 'PASS') { throw 'look bench did not finish with PASS' }
-    if (-not $sheets) {
-      if (-not $runsDir -or -not @($runsDir.EnumerateDirectories()).Count) { throw 'no sheets or relay runs to prove' }
-      foreach ($run in $runsDir.EnumerateDirectories()) {
-        Assert-DirectRelayProof $run 'look-bench-runs' (Join-Path $root 'relay-mirror.git') $dryRun -RequireAllFiles
-      }
-    }
+    if (-not $sheets -and (-not $runsDir -or -not @($runsDir.EnumerateDirectories()).Count)) { throw 'no sheets or relay runs to prove' }
   }
-  # Do not treat unexpected output in the runs tree as disposable. Recognise generated look-bench runs by their receipt,
-  # when sheets or pushed review pictures are the durable result.
+  # A finished pin, local sheets and pushed pictures do not prove the bytes under runs/.
   if ($runsDir) {
     foreach ($run in $runsDir.EnumerateFileSystemInfos()) {
-      Assert-PlainDirectory $run
-      if ((Read-DeepFile (Join-Path $run.FullName 'DONE.txt')) -notmatch '\A[0-9a-f]{8}\z') {
-        throw "capture run has no completed pin: $($run.Name)"
+      try {
+        Assert-PlainDirectory $run
+        if ((Read-DeepFile (Join-Path $run.FullName 'DONE.txt')) -notmatch '\A[0-9a-f]{8}\z') {
+          throw 'capture run has no completed pin'
+        }
+        if (-not $captureRelayed) { Assert-DirectRelayProof $run 'look-bench-runs' $relayMirror $dryRun -RequireAllFiles }
+        $plan.RelayedRuns.Add($run)
+      } catch {
+        $plan.KeepParent = $true
+        Log "deep capture run kept: $($run.FullName) ($($_.Exception.Message))"
       }
     }
   }
+  if ($plan.KeepParent) { return $plan }
   foreach ($repo in ($entries | Where-Object { $_.Name -in @('tool','repo') })) {
     Save-DeepCheckout $repo $primary $dryRun
   }
   Save-DeepSheets $sheets $dryRun
+  return $plan
 }
 function Assert-DeepInactive($row, $processes) {
   if ($null -eq $processes) { throw 'running processes could not be checked' }
@@ -1022,6 +1033,7 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
   $dir = $row.Dir
   $locks = [Collections.Generic.List[System.IDisposable]]::new()
   $lease = $null
+  $capture = $null
   try {
     if (-not $dir.FullName.StartsWith($root.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
       throw 'target is outside the PC cleanup root'
@@ -1077,7 +1089,7 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
         if ($retiredLock) { $locks.Add($retiredLock) }
         Assert-RebuildableMirror $dir $primary
       }
-      { $_ -in @('look bench home','lane capture') } { Assert-DeepCapture $row $dryRun $primary }
+      { $_ -in @('look bench home','lane capture') } { $capture = Assert-DeepCapture $row $dryRun $primary }
       'old shots' {
         $state = Get-DeepFinishedJob $row
         if (-not $dryRun) { $locks.Add((Open-CleanupLock ($primary + '.lock'))) }
@@ -1097,6 +1109,22 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
       $script:boardKeep = Read-JanitorKeepList
       if (Get-BoardKeepReason $dir.FullName) { throw 'on the Board keep list' }
       if ($row.Kind -in @('retired mirror','retired checkout') -and $row.Lane -in @(Get-DeepLiveLanes)) { throw 'lane is live' }
+      if ($capture) {
+        if ($capture.RunsDir) { Assert-CleanupSnapshot $capture.RunsDir $capture.Snapshot }
+        elseif (Test-Path -LiteralPath (Join-Path $dir.FullName 'runs')) { throw 'capture gained a runs folder during proof' }
+      }
+    }
+    if ($capture -and $capture.KeepParent) {
+      foreach ($run in $capture.RelayedRuns) {
+        if (Test-DeepTarget) { break }
+        $runStats = Measure-CleanupDirectory $run
+        if (-not $dryRun) { Remove-CleanupDirectory $run }
+        Add-WouldFree $runStats
+        Log "deep capture run $(if ($dryRun) { 'would remove' } else { 'removed' }): $($run.FullName) ($(Format-CleanupSize $runStats))"
+      }
+      return
+    }
+    if (-not $dryRun) {
       if ($lease -and $row.Guard.FullName -eq $dir.FullName) { Remove-HelperFolder $dir $lease }
       else { Remove-CleanupDirectory $dir }
     }

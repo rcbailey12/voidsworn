@@ -56,6 +56,7 @@ try {
   git('clone', '-q', '--bare', seed, remote);
   git('-C', seed, 'checkout', '-qb', 'codex/issue-102');
   put(path.join(seed, 'docs/shots/issue-102-codex/shot.png'), 'published image');
+  put(path.join(seed, 'docs/shots/issue-102-codex/capture.png'), 'verified copy');
   git('-C', seed, 'add', '.');
   git('-C', seed, 'commit', '-qm', 'published');
   git('-C', seed, 'push', '-q', remote, 'codex/issue-102');
@@ -88,6 +89,28 @@ try {
   const job = path.join(root, 'board/issue-102');
   put(path.join(job, 'status.json'), JSON.stringify({ status: 'checked_push', branch: 'codex/issue-102', commit, finished: old }));
   for (const name of ['bench','look-bench']) put(path.join(job, name, 'sheets', 'capture.png'), 'verified copy');
+  // The relay can prove one run, but not a clip at the wrong path or one with changed bytes.
+  git('-C', seed, 'checkout', '-qb', 'pc-out-look-bench-runs');
+  for (const name of ['confirmed', 'missing', 'changed']) put(path.join(seed, name, 'DONE.txt'), '0123abcd\n');
+  put(path.join(seed, 'confirmed/moments/clip.mp4'), 'relayed clip');
+  put(path.join(seed, 'missing/moments/other.mp4'), 'same bytes, different path');
+  put(path.join(seed, 'changed/moments/clip.mp4'), 'original clip');
+  git('-C', seed, 'add', '.');
+  git('-C', seed, 'commit', '-qm', 'relayed runs');
+  git('-C', seed, 'push', '-q', remote, 'pc-out-look-bench-runs');
+  git('clone', '-q', '--mirror', remote, path.join(root, 'relay-mirror.git'));
+  const mixedBench = path.join(root, 'look_bench/issue-103');
+  put(path.join(mixedBench, 'done.txt'), 'PASS\n');
+  put(path.join(mixedBench, 'sheets/proof.png'), 'local sheet');
+  const mixedCapture = path.join(job, 'look-bench');
+  for (const capture of [mixedBench, mixedCapture, path.join(job, 'bench')]) {
+    put(path.join(capture, 'runs/confirmed/DONE.txt'), '0123abcd\n');
+    put(path.join(capture, 'runs/confirmed/moments/clip.mp4'), 'relayed clip');
+  }
+  put(path.join(mixedBench, 'runs/missing/DONE.txt'), '0123abcd\n');
+  const missingClip = put(path.join(mixedBench, 'runs/missing/moments/clip.mp4'), 'same bytes, different path');
+  put(path.join(mixedCapture, 'runs/changed/DONE.txt'), '0123abcd\n');
+  const changedClip = put(path.join(mixedCapture, 'runs/changed/moments/clip.mp4'), 'changed clip');
   const shots = path.join(job, 'shots');
   put(path.join(shots, 'shot.png'), 'published image');
   const badShots = path.join(root, 'board_b/issue-102/shots');
@@ -105,12 +128,26 @@ try {
   for (const kind of ['kept checkout','look bench home','lane capture','retired checkout','retired mirror','old shots','idle slot']) {
     assert.match(dry, new RegExp(`deep ${kind} would remove`));
   }
+  for (const capture of [mixedBench, mixedCapture]) {
+    const verified = path.join(capture, 'runs/confirmed');
+    assert(dry.includes(`deep capture run would remove: ${verified}`), dry);
+    assert(exists(verified), 'dry run did not remove the relayed run');
+  }
+  assert.match(dry, /unproven result stays local: moments\/clip\.mp4/);
+  assert.match(dry, /result differs on the relay: changed\/moments\/clip\.mp4/);
+  assert(!dry.includes(`deep look bench home would remove: ${mixedBench}`), dry);
+  assert(!dry.includes(`deep lane capture would remove: ${mixedCapture}`), dry);
   assert(!exists(alert));
   assert(!fs.readdirSync(path.join(root, 'board')).some(n => n.startsWith('kept_saves_')));
   const log = ps(path.join(tools, 'janitor.ps1'), ['--low-space'], blocked);
-  for (const dir of [kept, bench, path.join(job, 'bench'), path.join(job, 'look-bench'), retired, retiredMirror, shots, slot]) {
+  for (const dir of [kept, bench, path.join(job, 'bench'), retired, retiredMirror, shots, slot,
+    path.join(mixedBench, 'runs/confirmed'), path.join(mixedCapture, 'runs/confirmed')]) {
     assert(!exists(dir), `should remove ${dir}\n${log}`);
   }
+  assert.equal(fs.readFileSync(missingClip, 'utf8'), 'same bytes, different path');
+  assert.equal(fs.readFileSync(changedClip, 'utf8'), 'changed clip');
+  assert.equal(fs.readFileSync(path.join(mixedBench, 'sheets/proof.png'), 'utf8'), 'local sheet');
+  assert.equal(fs.readFileSync(path.join(mixedCapture, 'sheets/capture.png'), 'utf8'), 'verified copy');
   for (const dir of [marked, live, liveMirror, mirror, active, fresh, badShots]) assert(exists(dir), `must keep ${dir}`);
   assert(log.indexOf('deep retired mirror removed') < log.indexOf('deep old shots removed'), 'larger candidates must go first');
   const saves = path.join(root, 'board/kept_saves_20261201');
@@ -126,6 +163,7 @@ try {
   assert.match(detail, /34\.0 GB free/);
   assert.match(detail, /on the Board keep list/);
   assert.match(detail, /picture or sidecar not proven/);
+  assert.match(detail, /unproven result stays local: moments\/clip\.mp4/);
   assert.equal(log.match(/^ALERT_disk:/gm).length, 1);
   const atTarget = clone(path.join(root, 'board_d/repo-kept-above-target'));
   dateTree(atTarget, old);
@@ -176,7 +214,7 @@ try {
   assert(!exists(alert));
   assert(!exists(path.join(out, 'status.json')), 'the disk wait did not fail the job');
   assert.match(ps(runner, ['space', out, settings, root, 'real'], { PC_TEST_SPACE_SEQUENCE_MB: '100000,100000' }),
-    /below janitor_free_gb=400; starting cleanup in the background/);
+    /below janitor_free_gb=400 but meets the 60 GB job floor; starting cleanup in the background/);
   for (const [file, lock] of [['codex_issue.ps1', '$lock = [IO.File]::Open'], ['work_issue.ps1', '$slotLock = Open-HeldLock']]) {
     const source = fs.readFileSync(path.join(tools, file), 'utf8');
     const waitAt = source.indexOf('Wait-PcDiskBeforeCheckout');
