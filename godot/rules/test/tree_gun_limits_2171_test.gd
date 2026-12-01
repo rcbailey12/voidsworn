@@ -47,7 +47,7 @@ func _init() -> void:
 	check(r.inSync(u) and r.treeHas("secondVolley"), "Second Volley fixture is synced and has the skill")
 	check(not r.treeSecondVolleyOK(u, gun, t) and not r.treeExtraShot(u, u["weapons"].find(gun), t, {"forceArc": true}),
 		"both manual and forced Second Volley reject a bow shot astern")
-	t["q"] = 1; t["r"] = -2
+	t["q"] = 1; t["r"] = -2; t["facing"] = 0   # R497: the Super-dreadnought is two hexes; point its bow away so the footprint stays on a forward bearing
 	check(not r.inArc(u, t, gun["arc"]) and r.treeSecondVolleyOK(u, gun, t),
 		"Second Volley still reaches past the normal bow arc on a forward bearing")
 	gun["off"] = 2

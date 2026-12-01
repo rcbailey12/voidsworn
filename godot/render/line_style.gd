@@ -14,6 +14,14 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const CORE_W := 0.32
 const CORE_PX := 1.4
+# issue 2464 (RC9): the pixel ceilings, so nothing on the board grows into a bar or a pillar when the camera is close. Every
+# board line and band marker is at most CORE_MAX_PX wide on screen; the drop-line under a raised hull is thinner
+# (DROP_MAX_PX) and its anchor dot is DOT_R world units in radius, never more than DOT_MAX_PX across, soft edge included. Hover widening and growth
+# apply before the ceiling, so a hovered mark obeys it too.
+const CORE_MAX_PX := 6.0
+const DROP_MAX_PX := 3.0
+const DOT_R := 0.55
+const DOT_MAX_PX := 7.0
 const GLOW_W := 1.9
 const GLOW_K := 0.3
 const WIDEN_DIM := 0.6
@@ -74,6 +82,18 @@ const ROLE := {
 	"drop_ally": Color(0.32, 0.94, 0.77, 0.75),
 	"drop_enemy": Color(0.62, 0.22, 1.0, 0.75),
 	"drop_neutral": Color(0.8, 0.85, 0.9, 0.75),
+	# issue 2464 (RC9): the mesh-built board markers take their colours here too. The footprint under every ship (yours a
+	# mint ring, the enemy's a broken violet hex, the HUD's FRIEND mint per R149), and the move-planning ghost: its hull
+	# tint (strength = its silhouette) and the ring under it
+	"footprint_ally": Color(0.32, 0.94, 0.77, 0.85),
+	# the ring under a ship: the one that is up (ember, issue 271, R191), an enemy taking its activation (lilac), and the
+	# target of an enemy volley (glass_shell ALERT: danger, issue 1211)
+	"select": Color(1.0, 0.541, 0.227, 1.0),
+	"select_enemy": Color(0.79, 0.64, 1.0, 1.0),
+	"aim": Color(1.0, 0.2667, 0.2, 1.0),
+	"footprint_enemy": Color(0.62, 0.22, 1.0, 0.9),
+	"ghost": Color(0.45, 0.78, 1.0, 0.6),
+	"ghost_ring": Color(0.6, 0.85, 1.0, 1.0),
 	# storm lightning (issue 1360 colours its baked bolts with these; the old ribbon too): hot channel, cyan skirt, cool
 	# cyan-white corona (HDR values)
 	"bolt_core": Color(2.2, 2.1, 2.4, 1.0),
@@ -100,18 +120,27 @@ const GLSL := """
 // render/line_style.gd (issue 1374, R362): one width, glow and fade for every board line
 const float LS_CORE_W = %s;
 const float LS_CORE_PX = %s;
+const float LS_CORE_MAX_PX = %s;
 const float LS_GLOW_W = %s;
 const float LS_GLOW_K = %s;
 const float LS_WIDEN_DIM = %s;
 const float LS_BREATH = %s;
-float ls_core_w(float fw) { return max(LS_CORE_W, LS_CORE_PX * fw); }
-float ls_dim(float w) { return mix(1.0, LS_CORE_W / w, LS_WIDEN_DIM); }
-float ls_line(float d, float fw, float g) {
-	float w = ls_core_w(fw);
+// issue 2464: the shared stroke carries the pixel ceiling too (LS_CORE_MAX_PX), so every line drawn through it (move
+// rims, paths, terrain and hazard edges, the grid, the drop-line) stays a line up close; a line the ceiling narrows is
+// never brightened (ls_dim holds at 1 below CORE_W)
+float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
+float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_DIM); }
+// issue 2464 (Codex sol round 3): a width is set from the true screen gradient (ls_px: world units per pixel across the
+// line, Euclidean), which fwidth overstates by up to 1.41 on a diagonal; fwidth stays for the antialiased edge only
+float ls_px(float v) { return max(length(vec2(dFdx(v), dFdy(v))), 0.0001); }
+float ls_line2(float d, float px, float fw, float g) {
+	float w = ls_core_w(px);
+	// Codex sol round 4: the outer fade is centred on the width, so the core still overlaps the glow's start (no dark seam)
 	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));
 	float gl = g * LS_GLOW_K * clamp(1.0 - (d - w) / LS_GLOW_W, 0.0, 1.0) * step(w, d);
 	return max(core, gl) * ls_dim(w);
 }
+float ls_line(float d, float fw, float g) { return ls_line2(d, fw, fw, g); }
 float ls_breath(vec3 wp, float t) { return 1.0 - LS_BREATH + LS_BREATH * sin(t * 1.3 + wp.x * 0.05 + wp.z * 0.04); }
 const vec3 LS_MOVE_RIM = vec3(%s, %s, %s);
 const vec3 LS_MOVE_RIM_HOT = vec3(%s, %s, %s);
@@ -119,7 +148,7 @@ const vec3 LS_THREAT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORE = vec3(%s, %s, %s);
 const vec3 LS_BOLT_SKIRT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORONA = vec3(%s, %s, %s);
-""" % [CORE_W, CORE_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH,
+""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH,
 	ROLE["move_rim"].r, ROLE["move_rim"].g, ROLE["move_rim"].b,
 	ROLE["move_rim_hot"].r, ROLE["move_rim_hot"].g, ROLE["move_rim_hot"].b,
 	ROLE["threat"].r, ROLE["threat"].g, ROLE["threat"].b,
@@ -144,8 +173,9 @@ varying float vc;
 void vertex() { vcol = COLOR; vc = step(1.5, UV.y); vg = UV.y - 2.0 * vc; wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	float fw = max(fwidth(UV.x), 0.0001);
-	float d = UV.x + vc * 0.5 * ls_core_w(fw);
-	float l = ls_line(d, fw, vg);
+	float px = ls_px(UV.x);
+	float d = UV.x + vc * 0.5 * ls_core_w(px);
+	float l = ls_line2(d, px, fw, vg);
 	float sh = mix(1.0, ls_breath(wp, TIME), breath);
 	ALBEDO = vcol.rgb * vcol.a * gain * sh * l * cut_overlay_alpha;
 }
@@ -153,22 +183,166 @@ void fragment() {
 
 # issue 1582: a straight line drawn on its own quad (the drop-line under an off-plane hull). UV.x runs across the quad,
 # qw world units wide; the line sits in the middle at the shared core width with its pixel floor and widen-dim, so it
-# never breaks up when zoomed out. col is the role's colour and strength, wide a hover widening (1 = normal).
+# never breaks up when zoomed out. col is the role's colour and strength, wide a hover widening (1 = normal). max_px caps
+# the core's width on screen (issue 2464: zoomed in on a raised Chorus hull the drop-line read as a tall violet pillar).
 const QUAD_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 uniform vec4 col = vec4(1.0);
 uniform float qw = 3.0;
 uniform float wide = 1.0;
+uniform float max_px = 0.0;   // issue 2464: a screen-width ceiling in pixels (0 = none), after the hover widening
 """ + GLSL + """
 void fragment() {
 	float x = abs(UV.x - 0.5) * qw;
-	float fw = max(fwidth(x), 0.0001);
-	float w = ls_core_w(fw) * wide;
-	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(w / wide);
+	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
+	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
+	float w0 = ls_core_w(px);
+	float w = w0 * wide;
+	if (max_px > 0.0) { w = min(w, max(max_px, LS_CORE_PX) * px); w0 = min(w0, w); }
+	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(max(w0, LS_CORE_W));
 	ALBEDO = col.rgb * col.a * l;
 }
 """
+
+
+# issue 2464 (RC9): the flat band markers on the board (the footprint ring or broken hex under a ship, its selection ring,
+# the ring under the plan ghost). One law with the lines: MARK_W world units wide up close, never thinner than CORE_PX
+# screen pixels further out and dimmed in step when the floor widens it (WIDEN_DIM), never wider than CORE_MAX_PX up close.
+# The band's mesh carries UV.x 0 to 1 across a band qw wide (mark_band_into); col is the colour and strength (alpha
+# blended, as the markers always were), fade the board-mark and cut-overlay fades.
+const MARK_W := 0.5
+const MARK_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 col = vec4(1.0);
+uniform float qw = 1.0;
+uniform float fade = 1.0;
+""" + GLSL + """
+const float MARK_W = %s;
+void fragment() {
+	float x = abs(UV.x - 0.5) * qw;
+	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
+	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
+	float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);
+	float l = 1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x);
+	ALBEDO = col.rgb;
+	ALPHA = col.a * fade * l * mix(1.0, MARK_W / max(w, MARK_W), LS_WIDEN_DIM);
+}
+""" % [MARK_W]
+
+# the room a band mesh gives its line: MARK_W plus the anti-aliased edge and the pixel floor at the battle camera (kept
+# narrow: a band mesh counts in the bounds the campaign map measures fleets by)
+const MARK_QW := 1.2
+
+
+static func mark_material(c: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = SKEEP.of(MARK_SHADER)
+	m.set_shader_parameter("qw", MARK_QW)
+	m.set_shader_parameter("col", c)
+	return m
+
+
+# issue 2464 (RC9): the anchor dot on the plane under a raised hull (the drop-line's foot). A flat quad DOT_QW across;
+# the disc is DOT_R times grow (the hover growth) in world units, then held to DOT_MAX_PX across on screen and to the pixel floor,
+# so the ceiling holds when hovered too. Additive, as the drop-line it ends.
+const DOT_QW := 2.0
+const DOT_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 col = vec4(1.0);
+uniform float grow = 1.0;
+""" + GLSL + """
+const float DOT_R = %s;
+const float DOT_MAX_PX = %s;
+const float DOT_QW = %s;
+void fragment() {
+	vec2 p = (UV - vec2(0.5)) * DOT_QW;
+	// Codex sol round 2: the cap holds on the whole projected disc, at any orbit tilt. J maps a screen pixel to world
+	// units on the plane; its smallest stretch (smin) is the most a world unit can grow on screen, along the least
+	// foreshortened axis, so a radius of 0.5 * DOT_MAX_PX * smin never spans more than DOT_MAX_PX pixels across in any direction.
+	vec2 jx = dFdx(p);
+	vec2 jy = dFdy(p);
+	float aa = dot(jx, jx), bb = dot(jy, jy), ab = dot(jx, jy);
+	float tr = aa + bb;
+	float smin = sqrt(max(0.5 * (tr - sqrt(max(tr * tr - 4.0 * (aa * bb - ab * ab), 0.0))), 1e-10));
+	float fw = max(fwidth(length(p)), 0.0001);
+	// Codex sol round 3: DOT_MAX_PX is the whole disc's width on screen (soft edge included), so the radius is half of it
+	float r = max(min(DOT_R * grow, 0.5 * DOT_MAX_PX * smin), 0.5 * LS_CORE_PX * smin);
+	float l = 1.0 - smoothstep(r - fw, r, length(p));   // the soft edge sits inside r, so the cap includes it
+	ALBEDO = col.rgb * col.a * l;
+}
+""" % [DOT_R, DOT_MAX_PX, DOT_QW]
+
+
+static func dot_material(c: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = SKEEP.of(DOT_SHADER)
+	m.set_shader_parameter("col", c)
+	return m
+
+
+static func dot_mesh() -> PlaneMesh:
+	var p := PlaneMesh.new()
+	p.size = Vector2(DOT_QW, DOT_QW)
+	return p
+
+
+# the colour and strength a marker material shows now (col times its fade), for the HUD code and the checks
+static func mark_col(m: Material) -> Color:
+	if m is ShaderMaterial:
+		var c: Color = (m as ShaderMaterial).get_shader_parameter("col")
+		var f = (m as ShaderMaterial).get_shader_parameter("fade")
+		return Color(c, c.a * (1.0 if f == null else float(f)))
+	if m is BaseMaterial3D:
+		return (m as BaseMaterial3D).albedo_color
+	return Color(1, 1, 1, 1)
+
+
+# one band segment from a to b (the line's middle, in the board plane) into a SurfaceTool, MARK_QW wide, UV.x across it
+static func mark_band_into(st: SurfaceTool, a: Vector3, b: Vector3) -> void:
+	var side := (b - a).cross(Vector3.UP).normalized() * (MARK_QW * 0.5)
+	var p := [a - side, b - side, b + side, a + side]
+	var u := [0.0, 0.0, 1.0, 1.0]
+	for i in [0, 1, 2, 0, 2, 3]:
+		st.set_uv(Vector2(u[i], 0.0))
+		st.add_vertex(p[i])
+
+
+# a closed ring of radius r (the band's middle) as a band mesh
+static func mark_ring(r: float, segs := 64) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in segs:
+		var a0 := TAU * i / float(segs)
+		var a1 := TAU * (i + 1) / float(segs)
+		_mark_arc(st, r, a0, a1)
+	return st.commit()
+
+
+# a ring band piece between two angles: the quad's inner and outer edges follow the circle, so the ring has no seams
+static func _mark_arc(st: SurfaceTool, r: float, a0: float, a1: float) -> void:
+	var h := MARK_QW * 0.5
+	var d0 := Vector3(cos(a0), 0, sin(a0))
+	var d1 := Vector3(cos(a1), 0, sin(a1))
+	var p := [d0 * (r - h), d1 * (r - h), d1 * (r + h), d0 * (r + h)]
+	var u := [0.0, 0.0, 1.0, 1.0]
+	for i in [0, 1, 2, 0, 2, 3]:
+		st.set_uv(Vector2(u[i], 0.0))
+		st.add_vertex(p[i])
+
+
+# the enemy footprint: a hex of corner radius r with each side broken in the middle, as a band mesh
+static func mark_broken_hex(r: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 6:
+		var a := Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0))) * r
+		var b := Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0))) * r
+		for seg in [[0.0, 0.38], [0.62, 1.0]]:
+			mark_band_into(st, a.lerp(b, seg[0]), a.lerp(b, seg[1]))
+	return st.commit()
 
 
 static func quad_material() -> ShaderMaterial:

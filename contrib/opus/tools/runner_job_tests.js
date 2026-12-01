@@ -102,9 +102,11 @@ function Init($name, $branch = 'codex/issue-846') {
   $env:PC_TEST_GH_DB = Join-Path $out 'gh-db.json'; Put $env:PC_TEST_GH_DB ([IO.File]::ReadAllText((Join-Path $root 'gh-default.json')))
   Shared @('init',$out,$branch)
 }
-function New-Repo($name) {
+function New-Repo($name, [switch]$Narrow) {
   $p = Join-Path $root $name
-  & $script:git clone -q -c core.autocrlf=false --no-local $upstream $p
+  $refs = @()
+  if ($Narrow) { $refs = @('--single-branch','--branch','main','--no-tags') }
+  & $script:git clone -q -c core.autocrlf=false --no-local @refs $upstream $p
   Assert ($LASTEXITCODE -eq 0) 'clone fixture'
   & $script:git -C $p checkout -q -b codex/issue-846
   Assert ($LASTEXITCODE -eq 0) 'fixture branch'
@@ -719,7 +721,7 @@ foreach ($case in @(
 )) {
   $lane = 'ship-' + $case.name
   $null = New-Item -ItemType Directory -Path (Join-Path $root $lane)
-  $repo = New-Repo "$lane/repo"
+  $repo = New-Repo "$lane/repo" -Narrow
   Put (Join-Path $repo '.git/info/exclude') 'godot/assets/ships/*/'
   $localShip = Join-Path $repo $ship
   $sharedPath = if ($case.shared) { $ship } else { 'godot/assets/ships/B16_23/other.glb' }
@@ -767,7 +769,7 @@ foreach ($case in @(
 )) {
   $lane = 'parity-' + $case.name
   $null = New-Item -ItemType Directory -Path (Join-Path $root $lane)
-  $repo = New-Repo "$lane/repo"
+  $repo = New-Repo "$lane/repo" -Narrow
   Put (Join-Path $repo '.git/info/exclude') (@(
     '/godot/campaign/test/golden/', '/godot/campaign/test/out/', '/godot/campaign/test/parity_campaign_log.txt',
     '/godot/rules/test/golden/', '/godot/rules/test/out/', '/godot/rules/test/parity_log.txt',
@@ -947,15 +949,19 @@ Pass 'a commit that would drop the earlier tip''s files stops before the push an
 # Artoo on PR 1804: a reused slot must not continue a branch GitHub deleted, even while its old tip stays reachable.
 $slot = Join-Path $root 'continue-reuse/repo'
 Init 'continue-reuse-first' 'fixture/continue-reuse'
+Put (Join-Path $out 'validated_issue.json') (@{ body = 'Base: work/issue-800' } | ConvertTo-Json)
 Shared @('checkout',$slot,$out,'fixture/continue-reuse','')
 Assert ((& $script:git -C $slot rev-parse -q --verify 'refs/remotes/origin/work/issue-800') -eq '${clean}') 'the slot first sees the delivery branch'
-& $script:git -C $upstream update-ref refs/heads/archive-800 '${clean}'
+# The tip is still in main's history. Proving reuse must not depend on fetching an unrequested archive branch.
+$newMain = & $script:git -C $upstream commit-tree '${main}^{tree}' -p '${main}' -p '${clean}' -m 'Published by the Board'
+Assert ($LASTEXITCODE -eq 0) 'created main with the earlier tip in its history'
+& $script:git -C $upstream update-ref refs/heads/main $newMain
 & $script:git -C $upstream update-ref -d refs/heads/work/issue-800
 Init 'continue-reuse-deleted' 'work/issue-800'
 Shared @('checkout',$slot,$out,'work/issue-800','')
 $log = [IO.File]::ReadAllText((Join-Path $out 'result.txt'))
 Assert ($log.Contains('earlier checkout reused in place') -and -not $log.Contains('continuing work/issue-800')) "a deleted branch is not continued: $log"
-Assert ((& $script:git -C $slot rev-parse HEAD) -eq '${main}') 'the reused slot starts from main'
+Assert ((& $script:git -C $slot rev-parse HEAD) -eq $newMain) 'the reused slot starts from main'
 Pass 'a reused slot drops a deleted delivery branch and starts from main'
 Write-Output "PASS runner job checks ($script:passed groups)"
 `);

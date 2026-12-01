@@ -50,8 +50,8 @@ rem with them; 1157 and 1183 started at stage 4 with no stage 1 to 3 outputs. Th
 if /i not "%~f0"=="%J%\ship_job_running.bat" (
   copy /y "%~f0" "%J%\ship_job_running.bat" > nul || exit /b 1
   call "%J%\ship_job_running.bat"
-  if errorlevel 1 endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & exit /b 1
-  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & exit /b 0
+  if errorlevel 1 endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
+  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
 )
 if not defined STAGES set "STAGES=1_concept_in 2_shape_ref 3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export"
 if not defined SETS set "SETS=battle,close"
@@ -199,6 +199,16 @@ if defined FAILED goto collect
 git -C "%C%" checkout -q --no-overwrite-ignore -B shipjob FETCH_HEAD >> "%RES%" 2>&1
 if errorlevel 1 set "FAILED=checkout %BRANCH%"
 if defined FAILED goto collect
+rem (2460, Artoo and Codex sol on PR 2527) optional PIN: the exact commit the job must build. Checked right after the
+rem checkout, before any PAINT_BASE merge, the import or any stage, so a branch that moved builds nothing. A PIN names
+rem one exact commit, so it cannot be combined with a PAINT_BASE merge (a merge could land on the pin from another commit).
+if defined PIN if defined PAINT_BASE set "FAILED=pin: PIN %PIN% cannot be combined with PAINT_BASE %PAINT_BASE%; nothing was built"
+if defined FAILED goto collect
+set "PIN_HEAD="
+if defined PIN for /f %%H in ('git -C "%C%" rev-parse HEAD') do set "PIN_HEAD=%%H"
+if defined PIN if /i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: %BRANCH% checked out %PIN_HEAD%, not the pinned %PIN%; nothing was built"
+if defined FAILED goto collect
+if defined PIN echo pin %PIN% matches the checkout >> "%RES%"
 if not defined PAINT_BASE goto based
 git -C "%C%" -c "user.name=%JOB_DIR%" -c "user.email=%JOB_DIR%@localhost" merge -q --no-edit --no-overwrite-ignore refs/ship-job/paint-base >> "%RES%" 2>&1
 if errorlevel 1 set "FAILED=merge PAINT_BASE %PAINT_BASE%"

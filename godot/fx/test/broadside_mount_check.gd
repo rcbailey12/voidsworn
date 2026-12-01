@@ -114,9 +114,12 @@ func _check_turret(ship: Node3D, body: MeshInstance3D) -> void:
 			"an all-jammed tier sends the shot from the target-facing hull, not the frozen turret")
 	_check(hull.gun_turrets(2, "lance", in_arc, 2).is_empty(), "an all-jammed tier does not pre-train")
 	hull.mounts["stb"] = []
-	var plate: Dictionary = hull.guns(2, "lance", in_arc, 1)[0]
+	var plate: Dictionary = hull.guns(2, "lance", in_arc, 1, false, true)[0]
 	_check(plate.get("src") == "ray" and is_equal_approx((plate["p"] as Vector3).z, -1.5),
-		"without a station hit, the jammed volley casts directly to the hull plating")
+		"without a station hit, a jammed hero volley still casts directly to the hull plating")
+	var sample: Dictionary = hull.guns(2, "lance", in_arc, 1)[0]
+	_check(sample.get("src") == "ray" and hull.sp.has(sample["p"]) and (sample["n"] as Vector3).dot(in_arc) > 0.0,
+		"without a station hit, routine fire uses a real cached surface facing the target")
 	var bare := HULL.new()
 	bare.analyse(ship, [], 0)
 	bare.jam_turret(0, 0.0, 12.0, 0.0)

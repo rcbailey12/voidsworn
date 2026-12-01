@@ -116,3 +116,22 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - Issue 2338 can route a landed armor glance to `hit_glance` with the struck faction as `variant` once the cue ships.
   The metallic base is also the fallback for unlisted factions. Keep the old cue until `hit_glance` is loaded. Update
   the audio cue inventory for `hit_glance` and the Gate 3 check's old wreck expectation when the approved wiring lands.
+
+## Battle and map music (issue 2485, wired Dec 1 2026)
+
+- [Generation plan](elevenlabs_music_2485.json): matched calm-to-full pairs for the Directorate, Hullbreakers, Eclipse and
+  boss fights (wave B, stems on, 32 bars) and three map loops, one per sector (wave M, no stems). Two takes each, 22
+  files, an estimate of 25,874 credits (`max_credits` 26,374). Music has no cost header, so the estimate is the count.
+- Prompts reuse what worked for the Chorus and Glasswright keepers: full texture from bar 1 beat 1, a loud unpitched
+  kit so the stem service returns a drums stem (test6 came back with none and its calm mix was only 0.4 dB under),
+  no timpani or tuned drums, no ostinato, drone or pedal, four 8-bar sections that change, and no synths.
+- Run: `music_2485.bat` (dry by default), then `music_2485.bat --live <folder> B` and `--live <folder> M` under R457.
+  Relay the folder. Check each battle take with `stem_loop_check.py <take.mp3> <take_stems.zip> --bpm <bpm> --bars 32`;
+  a take with no drums stem or a calm mix outside 1 to 12 dB under full is a re-roll, not a pick.
+- Ryan picks one take per pair from a listening page. Mastering and wiring then add the picks to
+  `godot/music/stem_pairs.json` (`pairs` hegemony, corsair, deathless, boss; `map_loops` 1 to 3) and CREDITS.md, at the
+  levels PR 2489 sets. The player already reads both keys (issue 2485).
+- Ryan's picks (Dec 1 2026 01:18 UTC): Directorate t1, Hullbreakers t1, Eclipse t2, boss t2, map 1 t1, map 2 t2,
+  map 3 t1. Lessons from mastering them: every take had a drums stem, but takes open with up to 1.9 s of silence and
+  end on a final chord one to three bars before the requested length, then fade. Loop from the first note to the final
+  downbeat, not on the requested bar grid from zero. Listening page: https://claude.ai/artifact/GRfmHrGXjGq4qZ2XCCkBpz.

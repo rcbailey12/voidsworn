@@ -4,7 +4,7 @@ Read only. Pinned to main 0fdc4abc (Nov 30 2026, 19:40 UTC); round 2 (22:15 UTC)
 the Muse review (PR 2500), Artoo's notes and R494 to R499 on main. Fix round 1 (20:45 UTC) re-checked against main 910511a0 and
 the open branches PR 2461 at 641f190f (2436), PR 2462 at d2e5989f, PR 2467 at d813abe5, PR 2470 at a7370682, PR 2473 at
 3eb4c8ff (2464) and PR 2481 at 4e6ccfc7 (2471), with every Astra and Neon finding verified in code (R494 folded in).
-Reviews from here are Astra plus Muse; Neon is going dark (LOOP ddf8d3bf). Written for R490 (RULEBOOK 2.10): no local
+Reviews were Astra plus Muse while Neon was out of quota (Nov 30); Neon is back since Dec 1 (R508). Written for R490 (RULEBOOK 2.10): no local
 patches; each fix goes in the one shared place that owns the cause. Inputs: Ryan's notes (batch 1 at 19:00 UTC, 11 notes, shots `board/playtest_1130/shots`;
 batch 2 at 19:23 UTC, 13 notes, `shots2`), his 19:32 UTC answers, the plan doc "Playtest Nov 30: fix plan", issues 2458 to
 2466, backlog_path.md and ship_exteriors_plan.md.

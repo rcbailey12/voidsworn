@@ -27,7 +27,7 @@ const STORM_TICK_LIFE := 0.45
 
 const HD := preload("res://world/hull_debris.gd")
 const DEATH := preload("res://fx/fx_death.gd")
-const SV := preload("res://render/ship_view.gd")
+const FX := preload("res://fx/fx.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 var _chunk_task := -1
 var _chunk_job := {}
@@ -210,8 +210,8 @@ const GAS_PUFF_REACH := 6.0      # how far a puff's centre sits off its hex cent
 const GAS_VEIL_MIN := 36.0       # the faint high tying veil
 const GAS_VEIL_MAX := 46.0
 const GAS_MASK_MARGIN := 24.0    # the gas footprint reaches this far past its outermost hex centre
-const DEBRIS_ROCK_MIN := 0.3     # a debris field's own rock, at scale 1 a library rock is 2 units long
-const DEBRIS_ROCK_MAX := 2.8
+const WRECK_BIT_MIN := 0.5     # issue 2459: a debris field's small wreck pieces (a kit piece is about radius 1 at scale 1)
+const WRECK_BIT_MAX := 1.4
 # Issue 232 E17/NB5 sheet: the live weight, overridable for the three-weight capture (default is the shipped 0.25).
 
 const GAS_CARD_SUPPORT := """
@@ -1597,11 +1597,6 @@ func _debris(ps: Array) -> void:
 			if old.get_shader_parameter("legacy_debris") == true and old not in _legacy_debris_mats:
 				_legacy_debris_mats.append(old)
 	_sync_legacy_debris()
-	var kind: String = W._rock_kind
-	var mat: ShaderMaterial = W._mat(kind).duplicate()
-	mat.set_shader_parameter("debris_glint", 1.0)
-	mat.set_shader_parameter("sun_v", W.SUN)
-	var batch = WR.Batch.new()
 	var low: bool = W.quality == "low"
 	var shard_meshes := _shard_meshes()
 	var metal := ShaderMaterial.new()
@@ -1641,19 +1636,23 @@ func _debris(ps: Array) -> void:
 		if orbiting:
 			var radial: Vector3 = (p as Vector3) - W._well
 			tangent = Vector3(-radial.z, 0, radial.x).normalized()
-		var rocks: Array = []
-		for i in (rng.randi_range(8, 12) if low else rng.randi_range(15, 22)):
-			var s := DEBRIS_ROCK_MIN + (DEBRIS_ROCK_MAX - DEBRIS_ROCK_MIN) * pow(rng.randf(), 2.4)
-			var nm: String = W._pick(kind, rng)
-			if nm == "":
-				break
-			var radius := _piece_radius(WR.mesh(nm)) * s
+		# step 1 (issue 2459, RC6 in contrib/opus/plans/playtest_1130_root_causes.md): the loose scatter is small torn pieces
+		# from the one wreck piece source (wreck_pieces), not the rock library, so a wreck field reads as wreckage and never
+		# as one hulk ringed by asteroids
+		for i in (rng.randi_range(5, 7) if low else rng.randi_range(9, 13)):
+			var mk := rng.randi() % shard_meshes.size()
+			var key := "%d|0" % mk
+			if not shards.has(key):
+				shards[key] = []
+			var sc := WRECK_BIT_MIN + (WRECK_BIT_MAX - WRECK_BIT_MIN) * pow(rng.randf(), 2.0)
 			var basis: Basis = W._rand_basis(rng)
 			if orbiting: basis = Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), atan2(-tangent.z, tangent.x), rng.randf_range(-0.2, 0.2)))
-			rocks.append({"mesh": nm, "shadow": s > 1.8,
-				"xf": Transform3D(basis.scaled(Vector3.ONE * s), _clump_pose(p, clumps[i % count], radius, false)),
-				"axis": basis.inverse() * Vector3.UP if orbiting else W._rand_axis(rng), "rate": rng.randf_range(0.05, 0.3), "seed": rng.randf()})
-		add_debris_rocks(batch, rocks, mat)
+			var b := basis.scaled(Vector3.ONE * sc)
+			var radius := _piece_radius(shard_meshes[mk]) * sc
+			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, false))
+			var spin := wreck_tumble(sc, xf.origin)
+			var axis := (basis.inverse() * Vector3.UP if orbiting else b.x.normalized()) * spin
+			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, 0.0 if orbiting else float(mk) / 6.0)})
 		# step 2: wreckage that reads as wreckage: mostly mid-size pieces, and often one big one that carries the patch's
 		# silhouette at battle distance
 		var last_slot := {}
@@ -1685,7 +1684,7 @@ func _debris(ps: Array) -> void:
 		# The same sparse tan haze on both tiers. Particle count is reduced before presence.
 		for clump in clumps:
 			dust.append({"at": p + clump + Vector3(0, -2.5, 0), "size": 4.5, "alpha": 0.06, "hex": p})
-	var n := batch.build(self, Callable(WR, "mesh"))
+	var n := 0
 	var instances := {}
 	for key in shards:
 		var parts: PackedStringArray = str(key).split("|")
@@ -1725,7 +1724,7 @@ func _debris(ps: Array) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 10.0
 		add_child(mi)
-	W.notes.append("living debris: %d rocks and wreck pieces on %d hexes" % [n, ps.size()])
+	W.notes.append("living debris: %d wreck pieces on %d hexes" % [n, ps.size()])
 	W.notes.append("debris: 2 to 3 sub-clumps, four-unit ship gaps, tan dust %d, sun glints, three hot points per heated kit piece" % dust.size())
 	W.notes.append("legacy debris: %d materials hidden in living/cine and restored in today/holo" % _legacy_debris_mats.size())
 
@@ -1898,10 +1897,18 @@ static func add_debris_rocks(batch, pieces: Array, mat: Material) -> void:
 			rock_tumble(float(piece.rate), scale_v, float(piece.seed)), piece.seed)
 
 
-static func _shard_meshes() -> Array:
+# Issue 2459 (RC6): THE one source of wreck pieces for debris terrain. Living wreck fields (_debris), void hole scatter and
+# solid derelict piles (world/blocker_visuals.gd) and the board's hulk-hex bits (render/board.gd _wreck_bits) all draw
+# from it. Today it is the wreck kit (tools/blender/wreck_kit.py, WRECK_DIR); issue 1362's scraps rebuilt from the ship
+# part kits replace its contents here, in one place.
+static func wreck_pieces() -> Array:
 	if _wreck_mesh_cache.is_empty():
 		_wreck_mesh_cache = _load_wreck_kit(WRECK_DIR)
 	return _wreck_mesh_cache
+
+
+static func _shard_meshes() -> Array:
+	return wreck_pieces()
 
 
 static func _load_wreck_kit(directory: String) -> Array:
@@ -1924,11 +1931,28 @@ static func _load_wreck_kit(directory: String) -> Array:
 		if node != null:
 			node.free()
 		if mesh == null or mesh.get_faces().size() < 3 or not mesh.get_aabb().has_surface():
-			push_warning("Wreck kit is missing or empty at %s. Using a solid fragment." % path)
-			var fragment := BoxMesh.new()
-			fragment.size = Vector3(1.8, 0.65, 1.1)
-			return [fragment]
+			push_warning("Wreck kit is missing or empty at %s. Standing in an authored piece." % path)
+			mesh = null
 		meshes.append(mesh)
+	# Astra on PR 2462 (R492: no code-drawn shapes the player sees): a gap keeps the kit's own intact pieces in the gap's
+	# slots (so piece indices stay aligned with WRECK_NAMES); a kit with no intact piece stands in the rock library's
+	# authored scans. Only if those are gone too is a plain box used, as the last guard against an empty board.
+	var intact: Array = meshes.filter(func(m): return m != null)
+	if intact.is_empty():
+		for nm in WR.names_for("stone"):
+			var rock: Mesh = WR.mesh(str(nm))
+			if rock != null and rock.get_faces().size() >= 3:
+				intact.append(rock)
+			if intact.size() >= WRECK_NAMES.size():
+				break
+	if intact.is_empty():
+		push_warning("Wreck kit and rock library are both missing. Using a solid fragment.")
+		var fragment := BoxMesh.new()
+		fragment.size = Vector3(1.8, 0.65, 1.1)
+		intact.append(fragment)
+	for i in meshes.size():
+		if meshes[i] == null:
+			meshes[i] = intact[i % intact.size()]
 	return meshes
 
 # ---------------------------------------------------------------- the gravity well
@@ -1974,6 +1998,7 @@ func use_ship_debris(ships: Array) -> void:
 	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
 	var sources := HD.gather(ships)
 	if sources.is_empty(): return  # keep current debris when assets are absent
+	FX._watch_retired()   # the debris cut uses the same seal helpers as fresh wrecks
 	_chunk_job = {"sources": sources, "chunks": [], "abort": DEATH.CutAbort.new()}
 	_chunk_task = WorkerThreadPool.add_task(_cut_chunks.bind(_chunk_job), false, "board debris cut")
 	_install_chunks()
@@ -2093,8 +2118,8 @@ func _exit_tree() -> void:
 		mat.set_shader_parameter("living_terrain", false)
 	if _chunk_task >= 0:
 		_chunk_job.abort.cancel()
-		# The worker only owns data. Reap it after leaving the tree, not on the first title frame.
-		SV.retire_build([], [{"tid": _chunk_task, "keep": _chunk_job}])
+		# The FX reaper must see the parent too, since it can still hand off seal helpers before it finishes.
+		FX._retire([_chunk_task], [_chunk_job])
 		_chunk_task = -1
 		_chunk_job = {}
 

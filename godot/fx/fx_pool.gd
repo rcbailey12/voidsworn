@@ -18,6 +18,33 @@ const FMT := (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) |
 	| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
 
 
+# Fixed strip for shader-driven trails: VERTEX.x is the history index, UV.y is the side.
+static func trail_strip(fx, points: int) -> ArrayMesh:
+	var key := "trail_strip_%d" % points
+	if fx.dstate.has(key):
+		return fx.dstate[key]
+	var verts := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for i in points:
+		for side in [-0.5, 0.5]:
+			verts.append(Vector3(float(i), 0.0, 0.0))
+			uv.append(Vector2(0.0, side))
+	for i in points - 1:
+		var q := i * 2
+		idx.append_array(PackedInt32Array([q, q + 1, q + 3, q, q + 3, q + 2]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.custom_aabb = BIG
+	fx.dstate[key] = mesh
+	return mesh
+
+
 # Pack a particle: a0..a3 are the four vec4s, a4 = (period, accel, drag, spin). Returns the 20 floats in GPU order.
 static func pack(a0: Vector4, a1: Vector4, a2: Vector4, a3: Vector4, a4: Vector4) -> PackedFloat32Array:
 	return PackedFloat32Array([a4.x, a4.y, a4.z, a4.w, a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x, a2.y, a2.z, a2.w,

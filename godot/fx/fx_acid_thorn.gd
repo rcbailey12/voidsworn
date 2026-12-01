@@ -33,16 +33,7 @@ const CRUMBLE_DELAY := 1.15  # after contact, on the effect clock
 
 
 static func _body(fx, k: float) -> Node3D:
-	var FXW = _fxw()
-	var node := Node3D.new()
-	node.name = "fx_acid_thorn"
-	var kit: Node3D = FXW._kit_body(fx, "bolt", "chorus")
-	if kit != null:
-		node.add_child(kit)
-	node.scale = Vector3.ONE * k * SCALE * fx.unit
-	node.visible = false
-	fx.add_child(node)
-	return node
+	return _fxw()._projectile_body(fx, "bolt", k * SCALE, Color.WHITE, "chorus")
 
 
 # One shot. Returns [fire time, impact time, end time] like fx_weapons._shot's arms.
@@ -73,14 +64,15 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 	var miss := bool(tg.get("miss", false))
 	var node := _body(fx, bk)
 	var list: Array = fx.dstate.get("thorn_proj", [])
-	list.append({"node": node, "t0": tf, "t1": ti, "a": from + out * 0.3 * bk, "b": to, "dir": dir, "seed": fx.rng.randf() * TAU,
-		"k": bk, "miss": miss, "spd": dist / maxf(ft, 0.001)})
+	var thorn := {"node": node, "t0": tf, "t1": ti, "a": from + out * 0.3 * bk, "b": to, "dir": dir, "seed": fx.rng.randf() * TAU,
+		"k": bk, "miss": miss, "spd": dist / maxf(ft, 0.001)}
+	list.append(thorn)
 	fx.dstate["thorn_proj"] = list
 	# The contact hides the travelling light with the body. A miss keeps its old fly-by lighting.
 	if miss:
 		fx.light(from + dir * dist * 0.5, tf, ft, 1.4, col, 1)
 	else:
-		fx.light_source(node, Vector3.ZERO, col, 1.4)
+		thorn["light"] = fx.light_source(node, Vector3.ZERO, col, 1.4)
 	for s in 3:
 		var u := (s + 0.5) / 3.0
 		var v: Vector3 = Vector3(0, -1.5, 0) + fx.rdir() * 0.6
@@ -148,8 +140,7 @@ static func update(fx, _dt: float) -> void:
 		var miss: bool = p["miss"]
 		var age := now - t1
 		if miss and age >= MISS_FADE:
-			n3.hide()
-			n3.queue_free()
+			_recycle(fx, p)
 			continue
 		var d: Vector3 = p["dir"]
 		var z := d.cross(Vector3.UP if absf(d.y) < 0.95 else Vector3.FORWARD).normalized()
@@ -164,9 +155,23 @@ static func update(fx, _dt: float) -> void:
 			s *= 1.0 - smoothstep(0.0, MISS_FADE, age)
 		n3.global_transform = Transform3D((along * Basis(Vector3.RIGHT, roll)).scaled(Vector3.ONE * s), pos)
 		if not miss and age >= 0.0:
-			n3.hide()
-			n3.queue_free()
+			_recycle(fx, p)
 			continue
 		n3.show()
 		keep.append(p)
 	fx.dstate["thorn_proj"] = keep
+
+
+static func _recycle(fx, thorn: Dictionary) -> void:
+	if thorn.has("light"):
+		thorn["light"]["on"] = false
+	_fxw().recycle_projectile(fx, thorn.get("node"))
+	thorn.erase("node")
+
+
+static func release_bodies(fx) -> void:
+	for thorn in fx.dstate.get("thorn_proj", []):
+		var node = thorn.get("node")
+		if is_instance_valid(node):
+			node.hide()
+			node.queue_free()

@@ -79,7 +79,7 @@ func _run() -> void:
 	for row in [["d_jackal_h", "Destroyer", "D20_23"], ["d_scythe_s", "Frigate", "D9_23"], ["d_harvester_t", "Cruiser", "D21_23"]]:
 		var sv = spawn(row[0], row[1])
 		check(sv.code == row[0] and sv.a4, "%s loads its own installed hull from tpl" % row[0])
-		check(is_equal_approx(sv.L, float(HT.CLS_LEN[row[1]]) * HT.SHIP_K), "%s keeps its inherited class length" % row[0])
+		check(is_equal_approx(sv.L, HT.drawn(float(HT.CLS_LEN[row[1]]))), "%s keeps its inherited class length" % row[0])
 		check(is_equal_approx(sv.hull_lift, float(HT.HULL_LIFT.get(row[2], 0.0))), "%s keeps its base board clearance" % row[0])
 		if real_assets:
 			var muzzles := 0
@@ -104,13 +104,13 @@ func _run() -> void:
 		var sv := SV.new()
 		root.add_child(sv)
 		sv.setup(unit, Vector3.ZERO)
-		check(sv.code == "C15s_23" and is_equal_approx(sv.L, 23.36), "A17 uses its approved 14.6 length times SHIP_K")
+		check(sv.code == "C15s_23" and is_equal_approx(sv.L, HT.drawn(14.6)), "A17 uses its approved 14.6 length through the size law")
 		var mesh := sv.meshes[0] as MeshInstance3D
 		var box := mesh.global_transform * mesh.get_aabb()
-		check(is_equal_approx(box.size.x, 23.36), "A17's fitted mesh spans 23.36 board units")
+		check(is_equal_approx(box.size.x, HT.drawn(14.6)), "A17's fitted mesh spans its drawn length (%.2f board units)" % HT.drawn(14.6))
 		sv.free()
 		sv = spawn("missing-cruiser", "Cruiser")
-		check(is_equal_approx(sv.L, 23.2), "other cruisers keep their 14.5 class length")
+		check(is_equal_approx(sv.L, HT.drawn(14.5)), "other cruisers keep their 14.5 class length")
 		sv.free()
 		unit["code"] = "C15s_23"
 		unit["L"] = 12.0

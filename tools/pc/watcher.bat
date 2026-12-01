@@ -5,6 +5,11 @@ REM Old way still works: drop run.request (runs build\job.bat through run_smoke.
 REM Queue: drop any NAME.bat into queue\ ; jobs run one at a time, oldest first, from build\ ;
 REM output goes to queue\logs\NAME.log with its exit code, and the job file moves to queue\done\ when it exits 0 or to
 REM queue\failed\ when it exits with any other code (issue 1194).
+set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
+if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
+echo Start the PC root copy at "%WATCH_ROOT%\watcher.bat".
+exit /b 1
+:root_watcher
 cd /d "%~dp0"
 title VS job queue
 if not exist queue mkdir queue
@@ -22,17 +27,25 @@ rem Lane B still serves queue_b from build_b. Startup opens only this watcher, s
 if exist watcher_b.bat start "" /min "%~dp0watcher_b.bat"
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
 set "OX_MINUTE="
+set "LP_MINUTE="
+set "TOOLS_BLOCKED_JOB="
 set "QUEUE_RECOVER=1"
 echo Watching %cd% for run.request and queue\*.bat ... (close this window to stop)
 :loop
 cd /d "%~dp0"
+if not "%LP_MINUTE%"=="%time:~0,4%" call :lane_processes
 if defined QUEUE_RECOVER (
   call :recover
   if errorlevel 1 goto idle_wait
   set "QUEUE_RECOVER="
 )
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+set "J="
 if exist run.request (
+  if not exist "build\tools\pc\tmo.bat" (
+    call :refresh_tools
+    if errorlevel 1 goto tools_blocked
+  )
   del run.request
   echo [%time%] Smoke run started
   call run_smoke.bat
@@ -42,6 +55,13 @@ cd /d "%~dp0"
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue\*.bat 2^>nul') do if not defined J if not exist "queue\running\%%F" set "J=%%F"
 if not defined J goto idle
+call :refresh_tools
+if errorlevel 1 goto tools_blocked
+set "TOOLS_BLOCKED_JOB="
+cd /d "%~dp0"
+findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+goto claim_job
+:refresh_tools
 rem (1194) Between jobs, refresh the main queue's build\tools and the canonical tools_live copy that every tmo.bat uses.
 rem A busy or failed refresh keeps the copies it has; the log says why. Nothing here deletes a job's work.
 set "RF=%~dp0lane_tools_refresh.ps1"
@@ -49,14 +69,30 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
-if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
-cd /d "%~dp0"
-findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+rem The version may have changed. Use the newly installed refresh script for build.
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+if exist "%RF%" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+  if errorlevel 2 exit /b 1
+)
+if not exist "build\tools\pc\tmo.bat" exit /b 1
+exit /b 0
+:claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
 if exist "queue\running\%J%" goto idle
 move /y "queue\%J%" "queue\running\%J%" >nul 2>&1 || goto idle
 echo [%date% %time%] queue: %J% started
-echo [%date% %time%] started >> "queue\logs\%J%.log"
+set "TOOLS_COMMIT="
+set "TLV="
+if exist "build\tools_version.txt" set /p TOOLS_COMMIT=<"build\tools_version.txt"
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
+if not defined TLV set "TLV=unknown"
+setlocal EnableDelayedExpansion
+>> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
+endlocal
 set "JX=1"
 pushd build || goto file_result
 "%ComSpec%" /d /c call "%~dp0queue\running\%J%" >> "%~dp0queue\logs\%J%.log" 2>&1
@@ -80,6 +116,20 @@ if defined TLV if exist "tools_live\%TLV%\pc\overnight_export.ps1" powershell -N
 :idle_wait
 timeout /t 5 /nobreak >nul
 goto loop
+:tools_blocked
+if defined J if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\%J%.log" echo [%date% %time%] Not started: build tools restore failed or the tools are missing. See queue\logs\tools_refresh.txt.
+set "TOOLS_BLOCKED_JOB=%J%"
+echo [%date% %time%] Queue held: build tools refresh could not leave usable tools. Retrying in 5 minutes. See queue\logs\tools_refresh.txt.
+powershell -NoProfile -Command "Start-Sleep -Seconds 300"
+goto loop
+:lane_processes
+set "LP_MINUTE=%time:~0,4%"
+set "LP=%~dp0lane_processes.ps1"
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_processes.ps1" set "LP=%~dp0tools_live\%TLV%\pc\lane_processes.ps1"
+if exist "%LP%" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LP%" >> "queue\logs\lane_processes.txt" 2>&1
+exit /b 0
 :recovery_tools
 set "RF=%~dp0lane_tools_refresh.ps1"
 set "TLV="
