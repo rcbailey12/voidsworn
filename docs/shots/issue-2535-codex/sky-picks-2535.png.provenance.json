@@ -1,0 +1,128 @@
+{
+  "source_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "sky-picks-2535.png",
+  "date": "2026-12-01T08:11:51Z",
+  "sources": [
+    {
+      "source_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "picture_name": "BC7PAIR_storm_c170_off.png",
+      "date": "2026-12-01T04:38:47Z",
+      "image_sha256": "eba0f78fd93cac43a54725cc9abe37db41e31131baea6c2218c52cc8440a4d94",
+      "sources": [
+        {
+          "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "pre-merge capture"
+        }
+      ],
+      "relay_path": "out_20261130_223118_9382/out_new/storm_off_warm/BC7PAIR_storm_c170_off.png",
+      "relay_commit": "df02db0b",
+      "dimensions": [
+        3840,
+        2160
+      ],
+      "graphics": "RTX 5080, full graphics, BC7 off, camera 170"
+    },
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "picture_name": "BC7PAIR_planet_c170_off.png",
+      "date": "2026-12-01T04:35:28Z",
+      "image_sha256": "b831481eece72053e6d0c94018cbed21d98a7edb96306393282928d99f3983b7",
+      "sources": [
+        {
+          "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "pre-merge capture"
+        }
+      ],
+      "relay_path": "out_20261130_223118_9382/out_new/planet_off_warm/BC7PAIR_planet_c170_off.png",
+      "relay_commit": "df02db0b",
+      "dimensions": [
+        3840,
+        2160
+      ],
+      "graphics": "RTX 5080, full graphics, BC7 off, camera 170"
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    124
+  ],
+  "strip_sha256": [
+    "490e75477bc1f3e65cb756cd70bd6c49cee87b25f8f06d3e17ddca78d662a490"
+  ],
+  "stamp_template_sha256": "490e75477bc1f3e65cb756cd70bd6c49cee87b25f8f06d3e17ddca78d662a490",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAAB8CAIAAADM79waAAACBklEQVR4nO3ZMQrCQBBA0RiNjU0QBO9/yk3nIbL8Ir7XDzvdZ9jba/8uAFBZs5cAQHgAqLl4AEgJDwAp4QEgJTwApIQHgNTj5Px6X/f3Z9IyAFzf2Ytn256TNgHgL5y9eI4xjjEmLQPA9fnjASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QFgKf0AESMHT9oNjvoAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "849b3e6d845e137fe95c167e1f2b811a729af0464695502d8fb88cf763ca637b",
+  "editorial_stage": "concept",
+  "revision": "r1",
+  "issue": 2535,
+  "artwork": {
+    "SKY-A": {
+      "method": "Built-in Codex image generation, one two-map sky plate",
+      "prompt": "Use case: compositing. Two attached 16:9 game captures are the exact camera registration references. Image 1 is Storm, Image 2 is Planet. Create ONLY the space-light paint plates for these two shots. Output ONE near-square raster split cleanly edge-to-edge into TWO equally tall landscapes, Storm in the upper half and Planet in the lower half. No gutter, separator or text. Each half is an independent image mapping its entire width/height to the full 16:9 reference. No UI, marks, hexes, ships, asteroids, planets, rings, horizon, lettering or graphic overlays. The actual original foreground and point stars will be put back by compositor. Paint both halves as authored deep space, deliberately keep the lower 1/4 of each half subdued, give dark negative space some soft light. Use a full-bleed color and tone structure, no black corners or borders. Do not add a population of new bright point stars. Rich but restrained photographic feature-film sky.\nSKY-A, Diffuse starlight. This is a faint and extremely broad zero-point-star glow plate. The visual purpose is soft ambient light beneath the current stars, with no added nebula filaments or obvious hero. Use delicately mottled unresolved starlight like low-contrast integrated flux haze, a broad open glow with soft falloff. For Storm, tint the dark left third cool periwinkle or smoky indigo, with reflected pearl around the left-center and a very soft amber continuation toward right. For Planet, also lift the dark left and center-bottom regions with subdued pearlescent blue-gray and warmer distant sand-colored glow toward right. No white, no pinpoint emitters, no strongly outlined clouds. A calm, quiet luminous floor, visibly gentle compared with the other concepts.",
+      "plate_sha256": "cd53149530ffcd415b3c6197a4c46393878f2291b59ad20764ffafeb27d0ed5f"
+    },
+    "SKY-B": {
+      "method": "Built-in Codex image generation, one two-map sky plate",
+      "prompt": "Use case: compositing. Two attached 16:9 game captures are the exact camera registration references. Image 1 is Storm, Image 2 is Planet. Create ONLY the space-light paint plates for these two shots. Output ONE near-square raster split cleanly edge-to-edge into TWO equally tall landscapes, Storm in the upper half and Planet in the lower half. No gutter, separator or text. Each half is an independent image mapping its entire width/height to the full 16:9 reference. No UI, marks, hexes, ships, asteroids, planets, rings, horizon, lettering or graphic overlays. The actual original foreground and point stars will be put back by compositor. Paint both halves as authored deep space, deliberately keep the lower 1/4 of each half subdued, give dark negative space some soft light. Use a full-bleed color and tone structure, no black corners or borders. Do not add a population of new bright point stars. Rich but restrained photographic feature-film sky.\nSKY-B, Layered nebula. Make a detailed but quiet, truly volumetric cinematic emission nebula paint-over that follows the color geography in the references. On Storm, follow the coral/copper along the right from x=.64 y=.25 through x=.83 y=.67 and the dusty rose near lower center; a cooler blue/cyan cloud shelf spans between upper mid and right, and a separate faint amber fold sweeps up from x=.20 y=.44 toward center. On Planet, a mauve diffuse lane at x=.20 y=.16 curls down into the dark lower-left field, and the warm copper band dominates right behind the ships, not a cloud centered on the planet. Use a clear layering of luminous edges, smoky foreground folds, and wide diffuse fill between. Keep bright cloud detail localized, left board moderately lifted with a quiet cool haze. Do not put tiny stars in front. No flat saturated curtain, no spiky fractals.",
+      "plate_sha256": "70e503d6bd8f465ca06c8430485c46d010385f1b09ef58019baedd40e4f5891d"
+    },
+    "SKY-C": {
+      "method": "Built-in Codex image generation, one two-map sky plate",
+      "prompt": "Use case: compositing. Two attached 16:9 game captures are the exact camera registration references. Image 1 is Storm, Image 2 is Planet. Create ONLY the space-light paint plates for these two shots. Output ONE near-square raster split cleanly edge-to-edge into TWO equally tall landscapes, Storm in the upper half and Planet in the lower half. No gutter, separator or text. Each half is an independent image mapping its entire width/height to the full 16:9 reference. No UI, marks, hexes, ships, asteroids, planets, rings, horizon, lettering or graphic overlays. The actual original foreground and point stars will be put back by compositor. Paint both halves as authored deep space, deliberately keep the lower 1/4 of each half subdued, give dark negative space some soft light. Use a full-bleed color and tone structure, no black corners or borders. Do not add a population of new bright point stars. Rich but restrained photographic feature-film sky.\nSKY-C, One landmark. Top Storm half: a single compact distant Hollow Sun, a dark stellar center edged by a fine warm pale-gold crescent and softly radiant luminous corona, centered at x=.29 y=.19 in the left open sky, core roughly 3% of screen width, halo fades by 18% of width. Lower Planet half: a single distant three-quarter tilted soft icy-blue barred spiral galaxy at x=.76 y=.53 just below the ships in the open sky, broad axis roughly 20% of screen width, core fainter than game HUD white. No other hero features in either half. The rest should be calm charcoal blue-indigo with very soft ambient illumination and a little subdued smoky color at the edges, not busy bright gas. The one landmark should read immediately as a real optical feature only seen far behind the battlefield.",
+      "plate_sha256": "efe61c446412aba9fa6a0a3212e6a9d4d2e42aacfa0027f99d1139a805166219"
+    }
+  },
+  "compositing": "Original screen-aligned captures with generated sky-light plates composited into the background. Foreground holdouts preserve the original ships, planets and HUD. Original grid lines, stars and other foreground detail are carried in the capture detail pass. Today uses only the source captures. All columns use the same resize and crop.",
+  "crop_xywh_at_4k": {
+    "storm": [
+      384,
+      608,
+      582,
+      224
+    ],
+    "planet": [
+      496,
+      922,
+      582,
+      224
+    ]
+  }
+}
