@@ -350,6 +350,34 @@ func _pinch_flight() -> void:
 	_check(sv.position.distance_to(battle.board.hex_world(3, 0)) < 0.001, "pinch: the rules root stays on its hex")
 	_check(worst >= 0.0, "pinch: every frame of the approach clears each rock by plane or height (worst %.2f)" % worst)
 	print("movement playback: pinch scale %.3f, solid gap %.2f, worst approach gap to a rock %.2f" % [sv.rest_scale, solid_gap, worst])
+	# Codex round 3: a hull drawn smaller keeps its solved height. At a raised band with bob off, the drawn mesh's centre is
+	# where visual_position() says, and its box is the fitted box at the rest scale.
+	sv.calm = true
+	sv.set_band(6.0)
+	for i in 4:
+		sv._step_motion(DT)
+	var mi: MeshInstance3D = sv.meshes[0]
+	var box: AABB = mi.global_transform * mi.get_aabb()
+	var centre_off := box.get_center().distance_to(sv.visual_position())
+	var drawn_y := box.size.y * 0.5
+	_check(centre_off < 0.01 and absf(drawn_y - sv.rest_half().y) < 0.05 * sv.rest_half().y + 0.01,
+		"pinch: at band 6.00 and scale %.2f the drawn hull centres on its solved height (off %.3f, half height %.2f vs %.2f)"
+		% [sv.rest_scale, centre_off, drawn_y, sv.rest_half().y])
+	sv.set_band(float(preview.end_band))
+	sv.calm = false
+	for i in 4:
+		sv._step_motion(DT)
+	# Codex round 3: the departure preview leaves from the live eased rest pose (scale 0.85 here), not a full-size model.
+	var away := [{"q": 3, "r": 0, "f": 3, "rot": true}, {"q": 2, "r": 0, "f": 3}, {"q": 1, "r": 0, "f": 3}]
+	var leave: Dictionary = battle._preview_flight(u, away, false)
+	var start_k: float = battle._preview_model.gl_start_rest_scale
+	var live_k: float = sv._rest_k
+	var gone := _fly(sv, u, away, [])
+	_check(live_k < 0.999 and is_equal_approx(start_k, live_k),
+		"pinch: the departure preview starts at the live drawn scale (%.3f, ship %.3f)" % [start_k, live_k])
+	_check(float(gone.preview) <= 0.5, "pinch: the departure flies the previewed line (delta %.3f)" % float(gone.preview))
+	print("movement playback: pinch departure preview scale %.3f, preview delta %.3f, %d points" % [start_k, float(gone.preview),
+		(leave.points as PackedVector3Array).size()])
 	battle.V = {}
 	battle.TBL = {}
 	battle.views.clear()
