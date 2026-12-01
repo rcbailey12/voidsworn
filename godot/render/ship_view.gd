@@ -989,20 +989,18 @@ func set_marker(friend: bool) -> void:
 # side left out). The same marker law as every other ship (issue 2464): band pieces, width and colour from line_style.gd.
 func _two_hex_marker(friend: bool) -> ArrayMesh:
 	var len := HT.HEX_ACROSS
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if friend:
 		var r := 7.15
-		var pts: Array = []
+		var pts := PackedVector3Array()
 		for i in 25:   # stern half circle, then bow half circle
 			var a := PI * 0.5 + PI * i / 24.0
 			pts.append(Vector3(cos(a), 0, sin(a)) * r)
 		for i in 25:
 			var a := -PI * 0.5 + PI * i / 24.0
 			pts.append(Vector3(len, 0, 0) + Vector3(cos(a), 0, sin(a)) * r)
-		for i in pts.size():
-			LINE_STYLE.mark_band_into(st, pts[i], pts[(i + 1) % pts.size()])
-		return st.commit()
+		return LINE_STYLE.mark_closed_band(pts)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r0 := _footprint_radius_one() + 0.35
 	for hex in [[Vector3.ZERO, 5], [Vector3(len, 0, 0), 2]]:
 		for i in 6:
