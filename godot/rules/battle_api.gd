@@ -316,6 +316,7 @@ func _i_view() -> Dictionary:
 			"wing_parent": str(u["parent"]) if u.get("parent") != null else "",
 			"wing_target": str(u["wingOrder"]["id"]) if u.get("wingOrder") is Dictionary else "",
 			"q": int(u["q"]), "r": int(u["r"]), "facing": int(u["facing"]), "hp": u["hp"], "maxHp": u["maxHp"], "sh": u["sh"].duplicate(), "shMax": u["shMax"], "shp": u.get("shp"),
+			"two_hex": R.hx2(u), "foot": R.footOf(u).map(func(h): return {"q": int(h.q), "r": int(h.r)}),   # R497: the hexes this ship covers (pivot first, then bow)
 			"route": u["route"].duplicate() if u.get("route") is Array else [0, 0, 0, 0], "cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: R246 shield routing for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
 			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "crew": u.get("crew"), "crewMax": u.get("crewMax"), "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
@@ -554,7 +555,7 @@ func rotate(id: String, dir: int) -> bool:
 func _i_rotate(id: String, dir: int) -> bool:          # +1 or -1: turn in place
 	var u = unit(id)
 	if not _guard(u): return false                  # as the game: the ship becomes the active one even if it cannot turn
-	var ok = R.canRotate(u)
+	var ok = R.canRotate(u) and R.turnRoom(u, dir)   # R497: a two-hex ship's turn is refused when its bow has no room
 	R.B["busy"] = true; R.rotateUnit(u, dir); _after_act(); return ok
 # A standing order for one of your wings (ui3d.js wing select then tap): an enemy ship = strike it until it dies,
 # one of your own ships = guard it. Pass target_id = null to do nothing. Orders take effect in the wing's next swarm phase.
@@ -691,7 +692,7 @@ func _i_ui_info(id: String) -> Dictionary:
 func _ui_info_raw(id: String) -> Dictionary:
 	var u = unit(id)
 	if u == null: return {}
-	var o := {"orders": {}, "rotate": R.canRotate(u), "stance": R.canStance(u), "command": can_command()}
+	var o := {"orders": {}, "rotate": R.canRotate(u), "turn_room": {"left": R.turnRoom(u, -1), "right": R.turnRoom(u, 1)}, "stance": R.canStance(u), "command": can_command()}   # R497 turn_room
 	for k in R.ORDERS: o["orders"][k] = R.canOrder(u, k)
 	var ri = R.ramInfo(u)
 	if ri != null:
@@ -784,7 +785,7 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 		var per := {}; var maxR = 0.0; var mul = e["dmg"] if R.jt(e.get("dmg")) else 1
 		for w in ws: maxR = max(maxR, w["r"])
 		for st in states:
-			var v = R.stateView(e, st); var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR)
+			var v = R.stateView(e, st); var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR) + ("|" + str(int(st.f)) if R.hx2(e) else "")   # R497: a two-hex ship's reach depends on its facing
 			var lc = losC.get(fk)
 			if lc == null:
 				lc = {"near": [], "los": {}}
@@ -975,7 +976,7 @@ func _ai_activate(u) -> void:
 			if R.canFire(u, w, t):
 				canAny = true; break
 		if canAny: break
-	if not canAny and R.canRotate(u): rotate(u["id"], 1)
+	if not canAny and R.canRotate(u) and R.turnRoom(u, 1): rotate(u["id"], 1)
 	if gone.call(): return
 	if not R.jt(u.get("isSq")) and R.boardTargets(u).size() > 0:
 		var b = _bot_act(u, func(): return R.tacticBoard(u))
@@ -1247,6 +1248,7 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	R.end_cause = ""
 	R.UID = S["uid"]; R.AI_LEVEL = S["ai"]; R.rng.rng_s = int(S["rng"])
 	R.deferred = []; R.events.clear(); R._runfx = null; R._ob.clear()
+	R.settleAllFeet()   # R497: a two-hex ship whose bow has no room (a hand-edited or older state) moves to the nearest fit
 	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
 	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
@@ -1258,6 +1260,18 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 	_enter()
 	var out: Array = []
+	# R497 (sol review on PR 2508): a two-hex ship sees from either hex, as combat's los does. A clear pair means no blockers;
+	# otherwise the outline follows the shortest pair.
+	var fa: Array = _foot_of(a); var fb: Array = _foot_of(b)
+	if fa.size() > 1 or fb.size() > 1:
+		var best = null; var bd := 1e9
+		for x in fa:
+			for y in fb:
+				if R._los_raw(x, y):
+					_leave(false); return out
+				var d: float = R.hdist(x, y)
+				if d < bd: bd = d; best = [x, y]
+		a = best[0]; b = best[1]
 	var line: Array = R.hexLine(a, b)
 	for i in range(1, line.size() - 1):
 		var h = line[i]
@@ -1265,6 +1279,11 @@ func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 			out.append({"q": int(h.q), "r": int(h.r), "kind": _blocker_kind(h.q, h.r)})
 	_leave(false)
 	return out
+
+func _foot_of(u: Dictionary) -> Array:
+	if bool(u.get("two_hex", false)) or R.hx2(u):
+		return R.footAt(u["q"], u["r"], int(u.get("facing", 0)))
+	return [{"q": float(u["q"]), "r": float(u["r"])}]
 
 func _blocker_kind(q: int, r: int) -> String:
 	var terrain = R.terr(q, r)
@@ -1295,6 +1314,7 @@ func entry_reason(id: String, q: int, r: int) -> String:
 		elif R.jt(u.get("activated")): why = "This ship has already acted this round."
 		elif R.jt(u.get("braced")): why = "This ship is braced."
 		elif R.postFireMp(u) <= 0: why = "No movement left for this ship."
+		elif R.hx2(u): why = "No route within the movement left with room for both hexes, including turns and terrain costs."   # R497
 		else: why = "No route within the movement left, including turns and terrain costs."
 	_leave(false)
 	return why

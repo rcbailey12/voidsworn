@@ -1,0 +1,117 @@
+{
+  "source_commit": "f71da74ffd7c5900bf9b049357b504fe156bcf4b",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "CH-DEATH_r01_concept.png",
+  "date": "2026-12-01T08:08:45Z",
+  "sources": [
+    {
+      "source_commit": "f71da74ffd7c5900bf9b049357b504fe156bcf4b",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "w_gsentry_deat_hull__c170.png",
+      "source_commit": "f71da74ffd7c5900bf9b049357b504fe156bcf4b",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-11-30T06:51:51Z",
+      "image_sha256": "4accc6cfbb3c40a3843846e66539099ce80da2d8de192d5a659d3e8fcedf292e",
+      "sources": [
+        {
+          "source_commit": "f71da74ffd7c5900bf9b049357b504fe156bcf4b",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "d_chorus__c170.png",
+      "source_commit": "f71da74ffd7c5900bf9b049357b504fe156bcf4b",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-11-30T06:54:21Z",
+      "image_sha256": "f0797486e92727a87df1d3a053b2650a4d93a213e125eeac8af64a1a2397a227",
+      "sources": [
+        {
+          "source_commit": "f71da74ffd7c5900bf9b049357b504fe156bcf4b",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    574,
+    432,
+    672
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "50067c0e3cf8080d250c40dcc38fbf1f059449e1f0303b0d72414b0047fbee8f"
+  ],
+  "stamp_template_sha256": "50067c0e3cf8080d250c40dcc38fbf1f059449e1f0303b0d72414b0047fbee8f",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwM9uwcf5g9YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMuufEAQn0vQ/UAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "eaa8d5ebffd5992594dec76dcc91a534a748640479aa959de47b04b7d5ffe109",
+  "review_stage": "concept",
+  "concept_revision": "r01",
+  "brief_base_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+  "edit_tool": "Codex built-in imagegen, precise-object-edit",
+  "capture_camera": 170,
+  "capture_sources": [
+    {
+      "source": "look_bench/issue-2425/runs/f71da74f/moments/w_gsentry_deat_hull__c170.png",
+      "one_based_frame": 8,
+      "frame_size": [
+        384,
+        216
+      ],
+      "moment": "mid-hit on a living hull"
+    },
+    {
+      "source": "look_bench/issue-2425/runs/f71da74f/moments/d_chorus__c170.png",
+      "one_based_frame": 16,
+      "frame_size": [
+        384,
+        216
+      ],
+      "moment": "death burst"
+    }
+  ],
+  "imagegen_variants": [
+    {
+      "code": "CH-DEATH-A",
+      "image_sha256": "8178e2fb5cff3cd09867aa2ac683b0e83c9787d130bf374a9ebd89a430ffbcd3",
+      "prompt": "Use case: precise-object-edit. This is a two-frame Chorus cruiser battle-camera VFX paintover for the game Embers of the Hollow Sun, not a ship redesign. Edit the supplied portrait image consisting of exactly two equal 16:9 screenshot panels, upper living hull at impact and lower death burst. Preserve the 8:9 overall aspect ratio, exact central split at 50% height, original starfield and framing, hull size, position, angle, brown segmented carapace, spines, engines and color outside the affected patches. The lower shot has the same hull broken clean across into two pieces; retain the two original pieces and their exact arrangement. Paint only the effect and wound onto the screenshots; do not recenter, reframe, zoom, separate panels, smooth the capture or invent a new ship. Retain native Godot battle view. In the upper row completely remove the luminous circular spot left of the hull and replace it with a small fresh impact attached there, crimson-umber at its source, recognizable as a single nonlethal hit. In the lower row completely remove all green round blobs and replace them with a clear fatal organic rupture that spans the existing split. Make the death visibly larger than the hit, still at real battle camera scale. Never add glowing balls, circular sprites, discs, halos, fire, smoke, fog, magical light streaks or metal sparks. Use non-emissive material with directional, asymmetric movement in vacuum. No borders, divider graphics, words, captions, or watermarks. Torn tissue option. The material to sell is crimson-umber flesh and long, sharp wet red-brown strands with a pale, cold slate-blue membrane underside. In the upper row, a small ragged tear throws two or three damp narrow tissue ends off the shoulder and folds back a piece of cool membrane. In the lower row, sheets of ripped flesh and taut uneven dark-red tendons bridge the two halves, with a few longer fraying tails thrown outward. The camera should read rough ribbon silhouettes, not a dense cloud. Cool membrane backing shows as muted blue-gray folds behind the tissue. No green jets and no prominent bone."
+    },
+    {
+      "code": "CH-DEATH-B",
+      "image_sha256": "6cfa529d94a78ed8922629b88520f1b1142ec53e38b2bbf879d018319409a771",
+      "prompt": "Use case: precise-object-edit. This is a two-frame Chorus cruiser battle-camera VFX paintover for the game Embers of the Hollow Sun, not a ship redesign. Edit the supplied portrait image consisting of exactly two equal 16:9 screenshot panels, upper living hull at impact and lower death burst. Preserve the 8:9 overall aspect ratio, exact central split at 50% height, original starfield and framing, hull size, position, angle, brown segmented carapace, spines, engines and color outside the affected patches. The lower shot has the same hull broken clean across into two pieces; retain the two original pieces and their exact arrangement. Paint only the effect and wound onto the screenshots; do not recenter, reframe, zoom, separate panels, smooth the capture or invent a new ship. Retain native Godot battle view. In the upper row completely remove the luminous circular spot left of the hull and replace it with a small fresh impact attached there, crimson-umber at its source, recognizable as a single nonlethal hit. In the lower row completely remove all green round blobs and replace them with a clear fatal organic rupture that spans the existing split. Make the death visibly larger than the hit, still at real battle camera scale. Never add glowing balls, circular sprites, discs, halos, fire, smoke, fog, magical light streaks or metal sparks. Use non-emissive material with directional, asymmetric movement in vacuum. No borders, divider graphics, words, captions, or watermarks. Wet ichor option. The material to sell is thick yellow-green olive ichor that looks wet under existing light but does not emit light. Upper row: a compact yellow-green spurt from a torn crimson-umber sac rim on the living ship, ending in one or two long tear-shaped drips. Lower row: the ruptured sacs throw two or three thick asymmetric olive/yellow-green jets into space, connected to the crimson-umber breach, stretching out into irregular, tapering, viscoelastic streams and a few elongated drops; these drift outward from the wound, not downward. The wet jets, not flying tissue, dominate the silhouette. No spherical droplets, no mist, no rings."
+    },
+    {
+      "code": "CH-DEATH-C",
+      "image_sha256": "c9ee7991ebffcbbf51cc5cf7f87b8c74877ae1db02b3a0cdecc7d282ea4dc2ac",
+      "prompt": "Use case: precise-object-edit. This is a two-frame Chorus cruiser battle-camera VFX paintover for the game Embers of the Hollow Sun, not a ship redesign. Edit the supplied portrait image consisting of exactly two equal 16:9 screenshot panels, upper living hull at impact and lower death burst. Preserve the 8:9 overall aspect ratio, exact central split at 50% height, original starfield and framing, hull size, position, angle, brown segmented carapace, spines, engines and color outside the affected patches. The lower shot has the same hull broken clean across into two pieces; retain the two original pieces and their exact arrangement. Paint only the effect and wound onto the screenshots; do not recenter, reframe, zoom, separate panels, smooth the capture or invent a new ship. Retain native Godot battle view. In the upper row completely remove the luminous circular spot left of the hull and replace it with a small fresh impact attached there, crimson-umber at its source, recognizable as a single nonlethal hit. In the lower row completely remove all green round blobs and replace them with a clear fatal organic rupture that spans the existing split. Make the death visibly larger than the hit, still at real battle camera scale. Never add glowing balls, circular sprites, discs, halos, fire, smoke, fog, magical light streaks or metal sparks. Use non-emissive material with directional, asymmetric movement in vacuum. No borders, divider graphics, words, captions, or watermarks. Tissue, ichor and bone option. Upper row: a localized crimson-umber split with a little exposed matte ivory rib inside the lip, short snapped red fibers and a restrained olive-green wet spurt. Lower row: cracked dull ivory ribs inside the opening anchor wet crimson-umber strands between the pieces while darker yellow-green jets trail asymmetrically out of ruptured sacs. A small cold slate-blue membrane fold backs the tear; exposed short bone ribs, threaded tissue and textured liquid streams remain separately readable from battle distance. Bone is internal, no new exterior spines. No circular droplets."
+    }
+  ]
+}

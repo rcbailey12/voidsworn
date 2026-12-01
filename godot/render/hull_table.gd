@@ -67,8 +67,21 @@ static func drawn(length: float) -> float:
 	return length * SHIP_K
 
 
-# The drawn length of a hull on the board (its own HULL_LEN, else its class length, through the size law).
+# R497 (Ryan, Nov 30 2026, issue 2501): the top tier covers two hexes in the rules (rules.gd TWO_HEX_CLS, the one list)
+# and draws exactly that long, bow hex to stern hex, so the super ships read distinct and match what they block.
+const RULES := preload("res://rules/rules.gd")
+const TWO_HEX_LEN := HEX_ACROSS * 2.0
+
+
+static func two_hex(cls: String) -> bool:
+	return RULES.TWO_HEX_CLS.has(cls)
+
+
+# The drawn length of a hull on the board (its own HULL_LEN, else its class length, through the size law; a two-hex
+# class draws two hexes long).
 static func drawn_length(code: String, cls: String) -> float:
+	if two_hex(cls):
+		return TWO_HEX_LEN
 	return drawn(length_for(code, cls))
 
 

@@ -385,6 +385,336 @@ func _pinch_flight() -> void:
 	sv.free()
 
 
+# R497 (Artoo on PR 2508): _pinch_flight above is a render stress case; its end hex puts a two-hex bow on a rock, which the
+# rules refuse. This one is a playable two-hex arrival: the route is taken from the rules' own reach, both landing hexes are
+# free and rocks wall the stern and bow hexes on every other side. The ghost, every frame of the flight and the settled hull
+# must clear each rock.
+func _pinch_two_hex() -> void:
+	var walls := [[5, 0], [5, -1], [4, 1], [3, 1], [2, 1], [3, -1], [4, -1]]
+	# the rules check, on a scenario board shifted to (10, 8) (the geometry does not depend on where it stands)
+	var api = load("res://rules/battle_api.gd").new()
+	api.load_rules()
+	api.new_battle_scenario({"seed": 2501, "fac": "hegemony", "enemies": ["h_boss"], "kind": "boss", "obj": "rout", "shape": "open",
+		"map": "open", "dep": "line", "sector": 1, "fac_player": "voidsworn", "admiral": "vex", "fleet": ["harrow"]})
+	var R = api.R
+	var boss = null
+	for x in R.B["units"]:
+		if R.hx2(x): boss = x
+		else: x["q"] = 2; x["r"] = 2
+	var oq := 10; var orr := 8
+	R.B["terrain"] = {}
+	for c in walls: R.B["terrain"][R.hkey(c[0] + oq, c[1] + orr)] = "rock"
+	R._ob.clear()
+	boss["q"] = oq; boss["r"] = orr; boss["facing"] = 0; boss["mp"] = 3; boss["turnsLeft"] = 0; boss["postFire"] = false
+	var ruled := false
+	for st in R.computeReach(boss, true).states:
+		if int(st.q) == oq + 3 and int(st.r) == orr and int(st.f) == 0: ruled = true
+	_check(ruled and R.footFits(boss, oq + 3, orr, 0), "two-hex pinch: the rules reach stern 3,0 with the bow on 4,0, both free")
+	# the same arrival on the screen
+	var tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	battle.TBL = {"BLOCKING": (tables as Dictionary).get("tables", {}).get("BLOCKING", {})}
+	var terrain := {}
+	for c in walls:
+		terrain["%d,%d" % [c[0], c[1]]] = "rock"
+	battle.V = {"terrain": terrain}
+	var u := _unit("pinch_sd2", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	u["two_hex"] = true
+	var sv: SV = _ship(u)
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	battle._set_rest_band(u, sv)
+	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
+	var preview: Dictionary = battle._preview_flight(u, path, false)
+	# sol round 2 on PR 2508: the preview model flies with the same two-hex offset, and a one-hex flight of the same route
+	# is a different preview (the offset is in the cache key)
+	_check(battle._preview_model.foot_shift == sv.foot_shift, "two-hex pinch: the preview model carries the two-hex offset")
+	sv.foot_shift = Vector3.ZERO
+	var one_hex: Dictionary = battle._preview_flight(u, path, false)
+	_check(battle._preview_model.foot_shift == Vector3.ZERO and not is_same(one_hex, preview), "two-hex pinch: the same route flown as one hex gets its own preview")
+	# sol round 4: in segment mode the glide inputs (the steps) are the same with or without the offset, so only the offset
+	# in the cache key keeps the two-hex and one-hex previews apart
+	var was_mode: String = battle.movement
+	battle.movement = "segments"
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	var seg_two: Dictionary = battle._preview_flight(u, path, false)
+	sv.foot_shift = Vector3.ZERO
+	var seg_one: Dictionary = battle._preview_flight(u, path, false)
+	_check(not is_same(seg_one, seg_two) and battle._preview_model.foot_shift == Vector3.ZERO,
+		"two-hex pinch: in segment mode, the same steps flown as one hex still get their own preview")
+	battle.movement = was_mode
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	preview = battle._preview_flight(u, path, false)
+	var solids: Array = []
+	for c in walls:
+		solids.append_array(battle.REST_POSE.solid_hex_boxes(battle.board.hex_world(int(c[0]), int(c[1]))))
+	# the ghost: the planned rest pose at the landing hexes
+	var end_root: Vector3 = battle.board.hex_world(3, 0)
+	var ghost_at: Vector3 = end_root + Basis(Vector3.UP, 0.0) * ((preview.rest_shift as Vector3) + sv.foot_shift)
+	var ghost_gap: float = battle.REST_POSE.worst_gap(ghost_at, sv.flight_half * float(preview.rest_scale), float(preview.rest_yaw), solids)
+	var boxes: Array = []
+	for c in walls:
+		boxes.append(battle._rock_box(int(c[0]), int(c[1])))
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	var top_played := -INF
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		top_played = maxf(top_played, sv.position.y)
+		var at: Vector3 = sv.visual_position()
+		for box in boxes:
+			worst = minf(worst, _box_gap(at, sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	var played_band := sv.band_y
+	var end_played: Vector3 = sv.position   # the route line runs through the stern hexes the rules plan
+	var top_preview := -INF
+	for pt in preview.points:
+		top_preview = maxf(top_preview, pt.y)
+	print("movement playback: two-hex pinch top preview %.2f, played %.2f" % [top_preview, top_played])
+	# sol round 3 on PR 2508: the preview line is the path the hull flies, top height and landing point both
+	var end_preview: Vector3 = preview.points[-1]
+	var end_miss := Vector2(end_preview.x - end_played.x, end_preview.z - end_played.z).length()
+	_check(absf(top_preview - top_played) < 0.05 and end_miss < 0.05,
+		"two-hex pinch: the preview tops out and lands where the hull flies (top %.2f / %.2f, landing miss %.2f)" % [top_preview, top_played, end_miss])
+	u.q = 3
+	u.r = 0
+	battle._set_rest_band(u, sv)
+	var settled: float = battle.REST_POSE.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), solids)
+	# sol round 3 on PR 2508: the real ghost node. Its hull transform is rest pose times the hull's own placement, so the
+	# rest pose comes back out of it; the ghost must stand where the hull settles and clear every rock hex
+	battle._ghost_show(u, {"q": 3, "r": 0, "f": 0}, preview)
+	var placed := Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (float(preview.end_band) - sv.band_y))
+	var ghost_rest: Transform3D = battle.ghost_hull.transform * placed.affine_inverse()
+	var real_ghost: Vector3 = battle.ghost.transform * ghost_rest.origin   # the test battle is not in a tree; it stands at the origin
+	var ghost_yaw: float = battle.ghost.rotation.y + ghost_rest.basis.get_euler().y
+	var real_gap: float = battle.REST_POSE.worst_gap(real_ghost, sv.flight_half * float(preview.rest_scale), ghost_yaw, solids)
+	var ghost_miss := Vector2(real_ghost.x - sv.rest_position().x, real_ghost.z - sv.rest_position().z).length()
+	_check(ghost_miss < 0.05, "two-hex pinch: the drawn ghost stands where the hull settles, over both landing hexes (miss %.2f)" % ghost_miss)
+	_check(real_gap >= 0.0, "two-hex pinch: the drawn ghost keeps out of every rock hex (gap %.2f)" % real_gap)
+	battle._ghost_clear()
+	# sol round 2 on PR 2508: the preview flies the same drawn centre as playback, so they end on one band
+	_check(is_equal_approx(float(preview.end_band), played_band) and is_equal_approx(float(preview.end_band), sv.band_y),
+		"two-hex pinch: preview, glide end and spawn solve land on one band (%.2f / %.2f / %.2f)" % [float(preview.end_band), played_band, sv.band_y])
+	_check(ghost_gap >= 0.0, "two-hex pinch: the ghost keeps out of every rock hex (gap %.2f)" % ghost_gap)
+	_check(worst >= 0.0, "two-hex pinch: every frame of the flight clears each rock by plane or height (worst %.2f)" % worst)
+	_check(settled >= 0.0, "two-hex pinch: the settled hull keeps out of every rock hex (gap %.2f)" % settled)
+	_check(sv.rest_position().distance_to(end_root + Vector3.UP * sv.rest_position().y) > HT.HEX_ACROSS * 0.25,
+		"two-hex pinch: the settled hull sits forward of its stern hex, over both landing hexes")
+	print("movement playback: two-hex pinch scale %.3f, ghost gap %.2f, flight gap %.2f, settled gap %.2f" % [sv.rest_scale, ghost_gap, worst, settled])
+	battle.V = {}
+	battle.TBL = {}
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+
+
+# Sol round 2 on PR 2508: a two-hex hull pivoting in place sweeps its bow half a hex further than a one-hex hull, so the
+# flight's obstacle list must hold a hull two hexes off that the bow can reach.
+func _two_hex_pivot_obstacles() -> void:
+	var u := _unit("pivot_sd", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	u["two_hex"] = true
+	var sv: SV = _ship(u)
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	battle._set_rest_band(u, sv)
+	# the peer sits just past the bow hex: its box is beyond a one-hex hull's reach from the stern, inside the two-hex bow's
+	var peer: SV = _ship(_unit("pivot_peer", "Battleship", 2, 0, 3, 0.97))
+	var path := [{"q": 0, "r": 0, "f": 1, "rot": true}, {"q": 0, "r": 0, "f": 2, "rot": true}]
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var held := false
+	for box in data.opts.obstacles:
+		if (box["pos"] as Vector3).distance_to(peer.rest_position() + Vector3.UP * peer.elev) < 0.01: held = true
+	_check(held, "two-hex pivot: a hull two hexes off that the bow sweeps is in the flight's obstacles")
+	# every frame of the played pivot clears that hull by plane or height
+	var box := {"pos": peer.rest_position() + Vector3.UP * peer.elev, "yaw": peer.rest_heading(), "half": battle._flight_half(peer, 0.0, peer.rest_scale)}
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		worst = minf(worst, _box_gap(sv.visual_position(), sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	print("movement playback: two-hex pivot worst gap to the hull two hexes off %.2f" % worst)
+	_check(worst >= 0.0, "two-hex pivot: every frame clears the hull the bow sweeps past (worst %.2f)" % worst)
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+	peer.free()
+
+
+# Artoo and Codex sol on PR 2508: a two-hex ship's drawn gun reach follows the rule's hex count (range from the nearer of its
+# stern and bow). The real player and enemy fan meshes are built and every rim point must stand in a hex the gun reaches;
+# hexes in range along a bearing must be inside the rim, hexes out of range outside it.
+func _two_hex_fan_reach() -> void:
+	# the enemy fan stops at the board edge (issue 1446): each case lays its own board, q and r from c[5][0] to c[5][1]
+	# (restored after), uncentred (no board offset). The third is sol's 7 by 7 board: the range-5 edge ahead of the bow meets
+	# the map edge at (6, 4). The last is generated battle s9 as the game lays it, centred on the world origin, with the
+	# Ascendant (a dreadnought) at (5, 4) facing 1: sol round 6 found its range-5 starboard rim drawn twice at one corner
+	# when corners were matched by rounded world position. Facing is c[6]; in and out hexes are null where not checked.
+	var saved_index: Dictionary = battle.board.index
+	var saved_o := Vector2(battle.board.ox, battle.board.oz)
+	for c in [[10, 8, 8, [19, 8], [15, 13], [-20, 40], 0], [0, 0, 5, [6, 0], [-3, 6], [-20, 40], 0],
+			[0, 4, 5, [6, 4], [6, 6], [0, 6], 0], [5, 4, 5, null, null, "s9", 1]]:
+		battle.board.index = {}
+		battle.board.ox = 0.0
+		battle.board.oz = 0.0
+		if c[5] is String:
+			_lay_scenario_board(str(c[5]))
+		else:
+			for q in range(int(c[5][0]), int(c[5][1]) + 1):
+				for r in range(int(c[5][0]), int(c[5][1]) + 1):
+					battle.board.index[battle.board.key(q, r)] = 0
+		var padded: bool = not (c[5] is String) and int(c[5][1]) >= 40
+		var checks_hexes: bool = c[3] != null
+		for enemy in [false, true]:
+			if not checks_hexes and enemy:
+				continue   # the s9 case is the player's own fan (no board clip)
+			var u := _unit("fan_sd", "Super-dreadnought", int(c[0]), int(c[1]), int(c[6]), 0.9)
+			u.fac = "hegemony"
+			u["two_hex"] = true
+			u["weapons"] = [{"arc": "F", "ready": true, "kind": "ion", "range": int(c[2]), "cd": 0, "off": 0},
+				{"arc": "S", "ready": true, "kind": "gun", "range": int(c[2]), "cd": 0, "off": 0}]
+			var sv: SV = _ship(u)
+			sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+			battle.fan_key = ""
+			battle.efan_key = ""
+			if "_reach_edges" in battle:   # Artoo on PR 2508: time a cold build (no outline or bearing kept yet)
+				battle._reach_edges.clear()
+				battle._reach_memo.clear()
+				if "_reach_links" in battle: battle._reach_links.clear()
+			var t0 := Time.get_ticks_usec()
+			if enemy:
+				battle._enemy_fans("fan_sd")
+			else:
+				battle._fans("fan_sd")
+			print("movement playback: two-hex fan cold build (%s, range %d, F and S arcs) %.2f ms" % ["enemy" if enemy else "player", int(c[2]), (Time.get_ticks_usec() - t0) / 1000.0])
+			var root: Node3D = battle.efan_root if enemy else battle.fan_root
+			var stern := Vector2i(int(c[0]), int(c[1]))
+			var bow: Vector2i = stern + [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)][int(c[6])]
+			var bad := 0
+			var n := 0
+			var centre: Vector3 = root.global_position
+			var far_in: Vector3 = battle.board.hex_world(int(c[3][0]), int(c[3][1])) if checks_hexes else Vector3.ZERO
+			var far_out: Vector3 = battle.board.hex_world(int(c[4][0]), int(c[4][1])) if checks_hexes else Vector3.ZERO
+			var reach_in := 0.0
+			var reach_out := 0.0
+			var edge_hits := 0
+			var joins := [0, 0, 0]   # samples, gaps, overlaps
+			for mi in root.get_children():
+				var verts: PackedVector3Array = (mi as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				if padded or not enemy:
+					_rim_joins(mi as MeshInstance3D, ["F", "S"][mi.get_index()], int(c[2]), 0.4 if enemy else 0.55, joins)
+				# sol round 4: sample between vertices too (each triangle's edges and middle), so a chord across a corner shows
+				var xf: Transform3D = (mi as MeshInstance3D).global_transform
+				for k in range(0, verts.size() - 2, 3):
+					var tri := [verts[k], verts[k + 1], verts[k + 2]]
+					var pts: Array = [(tri[0] + tri[1] + tri[2]) / 3.0]
+					for e in 3:
+						for j in 9:
+							pts.append((tri[e] as Vector3).lerp(tri[(e + 1) % 3], j / 8.0))
+					for pt in pts:
+						var wv: Vector3 = xf * pt
+						var h: Vector2i = battle.board.world_hex(wv)
+						n += 1
+						if mini(battle._hex_steps(h, stern), battle._hex_steps(h, bow)) > int(c[2]):
+							bad += 1
+						var flat := Vector2(wv.x - centre.x, wv.z - centre.z)
+						# the stroke along the far edge of the last hex in range ahead (here or at the map edge)
+						var dir_in := Vector2(far_in.x - centre.x, far_in.z - centre.z)
+						if checks_hexes and h == Vector2i(int(c[3][0]), int(c[3][1])) and absf(flat.angle_to(dir_in)) < deg_to_rad(1.5) \
+								and flat.length() > dir_in.length() + battle.board.HW * 0.4:
+							edge_hits += 1
+						for pair in [[far_in, "in"], [far_out, "out"]]:
+							var dir := Vector2((pair[0] as Vector3).x - centre.x, (pair[0] as Vector3).z - centre.z)
+							if absf(flat.angle_to(dir)) < deg_to_rad(2.0):
+								if pair[1] == "in": reach_in = maxf(reach_in, flat.length())
+								else: reach_out = maxf(reach_out, flat.length())
+			var who := "enemy" if enemy else "player"
+			var d_in := Vector2(far_in.x - centre.x, far_in.z - centre.z).length()
+			var d_out := Vector2(far_out.x - centre.x, far_out.z - centre.z).length()
+			_check(n > 0 and bad == 0, "two-hex fan (%s, range %d): every rim point stands in a hex the gun reaches (%d of %d outside)" % [who, int(c[2]), bad, n])
+			if checks_hexes: _check(reach_in >= d_in, "two-hex fan (%s, range %d): %s, in range of the bow, is inside the rim (rim %.1f, hex %.1f, on board %s)" % [who, int(c[2]), c[3], reach_in, d_in, battle.board.on_board(int(c[3][0]), int(c[3][1]))])
+			if checks_hexes: _check(edge_hits > 0, "two-hex fan (%s, range %d, board %s): the rim runs along the far edge of %s" % [who, int(c[2]), c[5], c[3]])
+			if padded or not enemy:
+				_check(joins[0] > 0 and joins[1] == 0 and joins[2] == 0,
+					"two-hex fan (%s, range %d, board %s): the rim is one strip, its pieces meeting with no gap or overlap (%d gaps, %d overlaps in %d samples)" % [who, int(c[2]), c[5], joins[1], joins[2], joins[0]])
+			if checks_hexes: _check(reach_out < d_out, "two-hex fan (%s, range %d): %s, out of range of both hexes, is outside the rim (rim %.1f, hex %.1f)" % [who, int(c[2]), c[4], reach_out, d_out])
+			if battle.fan_root != null: battle.fan_root.free(); battle.fan_root = null
+			if battle.efan_root != null: battle.efan_root.free(); battle.efan_root = null
+			battle.views.clear()
+			battle.VU.clear()
+			sv.free()
+	battle.board.index = saved_index
+	battle.board.ox = saved_o.x
+	battle.board.oz = saved_o.y
+
+
+# The board of a generated scenario as the game lays it: its hexes, centred on the world origin (render/board.gd).
+func _lay_scenario_board(name: String) -> void:
+	var sc = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
+	var api = load("res://rules/battle_api.gd").new()
+	api.load_rules()
+	api.new_battle_scenario(sc[name])
+	var lo := Vector2(1e9, 1e9)
+	var hi := Vector2(-1e9, -1e9)
+	for h in api.view()["hexes"]:
+		var q := int(h["q"] if h is Dictionary else h.q)
+		var r := int(h["r"] if h is Dictionary else h.r)
+		battle.board.index[battle.board.key(q, r)] = 0
+		var p := Vector2(battle.board.HW * (q + r / 2.0), 1.5 * battle.board.HS * r)
+		lo = lo.min(p)
+		hi = hi.max(p)
+	battle.board.ox = -(lo.x + hi.x) * 0.5
+	battle.board.oz = -(lo.y + hi.y) * 0.5
+
+
+# Sol round 5 on PR 2508: the rim's pieces join. Points at mid-stroke depth along every outline edge and at every corner
+# (the shared mitre point, nudged off the join line) inside the arc must each lie in exactly one rim triangle: none is a
+# gap at an outer corner, two is a patch drawn twice under the additive blend. Rim triangles carry one colour; the side
+# lines fade and are left out.
+func _rim_joins(mi: MeshInstance3D, arc: String, rng: int, w: float, joins: Array) -> void:
+	var arrays: Array = mi.mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var tris: Array = []
+	for k in range(0, verts.size() - 2, 3):
+		if cols[k] == cols[k + 1] and cols[k] == cols[k + 2]:
+			tris.append([Vector2(verts[k].x, verts[k].z), Vector2(verts[k + 1].x, verts[k + 1].z), Vector2(verts[k + 2].x, verts[k + 2].z)])
+	var rad: float = rng * battle.board.HW + 0.5
+	var da := rad_to_deg(asin(battle.board.HW * 0.5 / rad))
+	var lo: float = battle.ARC_SPAN[arc][0] - da + 2.0
+	var hi: float = battle.ARC_SPAN[arc][1] + da - 2.0
+	var cells: PackedVector2Array = battle._reach_edges[rng]
+	var depth := 0.05 + w * 0.5
+	var nudge := Vector2(0.013, -0.007)
+	var pts: Array = []
+	for k in cells.size() / 3:
+		var a: Vector2 = cells[3 * k]
+		var b: Vector2 = cells[3 * k + 1]
+		var n: Vector2 = cells[3 * k + 2]
+		for s in [0.1, 0.3, 0.5, 0.7, 0.9]:
+			pts.append(a.lerp(b, s) + n * depth + nudge)
+		for k2 in cells.size() / 3:
+			if cells[3 * k2].distance_to(b) < 0.001:
+				var n2: Vector2 = cells[3 * k2 + 2]
+				pts.append(b + (n + n2) / (1.0 + n.dot(n2)) * depth + nudge)
+	for p in pts:
+		var bearing := rad_to_deg(atan2(p.y, p.x))
+		if bearing < lo or bearing > hi:
+			continue
+		var hits := 0
+		for tri in tris:
+			var d0: float = (tri[1] - tri[0]).cross(p - tri[0])
+			var d1: float = (tri[2] - tri[1]).cross(p - tri[1])
+			var d2: float = (tri[0] - tri[2]).cross(p - tri[2])
+			if (d0 > 0.0 and d1 > 0.0 and d2 > 0.0) or (d0 < 0.0 and d1 < 0.0 and d2 < 0.0):
+				hits += 1
+		joins[0] += 1
+		if hits == 0: joins[1] += 1
+		if hits > 1: joins[2] += 1
+
+
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
 	battle._ghost_show(u, st, preview)
 	var pts: PackedVector3Array = preview.points
@@ -700,6 +1030,9 @@ func _run() -> void:
 	_landing_preview_and_nozzles()
 	_carrier_rest_band()
 	_pinch_flight()
+	_pinch_two_hex()
+	_two_hex_pivot_obstacles()
+	_two_hex_fan_reach()
 	_stern_sweep()
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()

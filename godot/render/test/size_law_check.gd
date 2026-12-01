@@ -65,7 +65,7 @@ func _classes(fac: String) -> Array:
 func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 	_n += 1
 	var u := {"id": "s%d" % _n, "fac": fac, "cls": cls, "q": q, "r": r, "facing": facing, "size": 0.9,
-		"side": "player", "dead": false, "squadron": false}
+		"side": "player", "dead": false, "squadron": false, "two_hex": HT.two_hex(cls)}
 	var sv := SV.new()
 	world.add_child(sv)
 	var at: Vector3 = battle.board.hex_world(q, r)
@@ -82,6 +82,7 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 		sv.fac = fac
 		sv.tp = THRUST.of(fac)
 		sv.L = HT.drawn_length(code, cls)
+		sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if HT.two_hex(cls) else Vector3.ZERO
 		sv.hull_pivot = Node3D.new()   # the same nodes ShipView.setup makes: hit reactions on the pivot, the drawn hull under it
 		sv.hull_pivot.name = "hull_pivot"
 		sv.add_child(sv.hull_pivot)
@@ -122,6 +123,25 @@ func _clear_up() -> void:
 	battle.VU.clear()
 
 
+# R497 (issue 2501): the hexes a ship covers in the rules: its own, plus the bow hex for a two-hex class. Placements the
+# rules forbid (a ship on another's bow hex) are skipped, as a battle never makes them.
+const DIRS := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+
+
+func _foot(cls: String, q: int, r: int, f: int) -> Array:
+	var out := ["%d,%d" % [q, r]]
+	if HT.two_hex(cls):
+		out.append("%d,%d" % [q + int(DIRS[f][0]), r + int(DIRS[f][1])])
+	return out
+
+
+func _clash(a: Array, b: Array) -> bool:
+	for k in a:
+		if k in b:
+			return true
+	return false
+
+
 # Every two classes of a faction (each class with itself too) on neighbouring hexes, in all six directions, all 36
 # facing pairs. The plane gap must be positive.
 func _pairs() -> void:
@@ -134,6 +154,8 @@ func _pairs() -> void:
 				for d in NB:
 					for f1 in 6:
 						for f2 in 6:
+							if _clash(_foot(line[i], 0, 0, f1), _foot(line[j], int(d[0]), int(d[1]), f2)):
+								continue   # R497: a battle never puts a ship on another's bow hex
 							var a := _ship(fac, line[i], 0, 0, f1)
 							var b := _ship(fac, line[j], int(d[0]), int(d[1]), f2)
 							worst = minf(worst, _flat(a, b))
@@ -151,9 +173,17 @@ func _crowds() -> void:
 		var line := _classes(fac)
 		var worst := INF
 		for roll in 12:
-			var ships: Array = [_ship(fac, FLAGSHIP[fac], 0, 0, rng.randi() % 6)]
+			var f0 := rng.randi() % 6
+			var ships: Array = [_ship(fac, FLAGSHIP[fac], 0, 0, f0)]
+			var taken: Array = _foot(FLAGSHIP[fac], 0, 0, f0)
 			for d in NB:
-				ships.append(_ship(fac, line[rng.randi() % line.size()], int(d[0]), int(d[1]), rng.randi() % 6))
+				var cls: String = line[rng.randi() % line.size()]
+				var f := rng.randi() % 6
+				var foot := _foot(cls, int(d[0]), int(d[1]), f)
+				if _clash(foot, taken):
+					continue
+				taken.append_array(foot)
+				ships.append(_ship(fac, cls, int(d[0]), int(d[1]), f))
 			for i in ships.size():
 				for j in range(i + 1, ships.size()):
 					var g := _flat(ships[i], ships[j])
@@ -216,6 +246,9 @@ func _solids() -> void:
 		battle.V = c[1]
 		if not _cells_match(c[0], c[3]):
 			continue
+		var solid: Array = []
+		for cell: Vector2i in BV.solid_cells(battle.V, battle.TBL.get("BLOCKING", {})):
+			solid.append("%d,%d" % [cell.x, cell.y])
 		var worst := INF
 		var moved := 0
 		var shrunk := 0
@@ -225,6 +258,8 @@ func _solids() -> void:
 			for cls in _classes(fac):
 				for d in c[2]:
 					for f in 6:
+						if _clash(_foot(cls, int(d[0]), int(d[1]), f), solid):
+							continue   # R497: a two-hex bow never sits on a solid hex
 						var sv := _ship(fac, cls, int(d[0]), int(d[1]), f)
 						worst = minf(worst, _solid_gap(sv))
 						var at: Vector3 = battle.board.hex_world(int(d[0]), int(d[1]))
@@ -259,10 +294,28 @@ func _solids() -> void:
 				picks.append(line[rng.randi() % line.size()])
 			if _three_top_in_a_row(picks):
 				continue
+			# R497 (Codex sol on PR 2481): every ship's whole footprint is legal before the roll counts. Each ship draws facings
+			# until its footprint misses the station and the hexes already taken; a ring where some ship has no legal facing is
+			# thrown away, so every counted roll is a full ring of six a battle could make.
+			var taken: Array = ["0,0"]
+			var faces: Array = []
+			for k in NB.size():
+				var f := -1
+				for draw in 12:
+					var g := rng.randi() % 6
+					if not _clash(_foot(picks[k], int(NB[k][0]), int(NB[k][1]), g), taken):
+						f = g
+						break
+				if f < 0:
+					break
+				taken.append_array(_foot(picks[k], int(NB[k][0]), int(NB[k][1]), f))
+				faces.append(f)
+			if faces.size() < NB.size():
+				continue
 			rolls += 1
 			var ships: Array = []
 			for k in NB.size():
-				ships.append(_ship(fac, picks[k], int(NB[k][0]), int(NB[k][1]), rng.randi() % 6))
+				ships.append(_ship(fac, picks[k], int(NB[k][0]), int(NB[k][1]), int(faces[k])))
 			for i in ships.size():
 				worst_solid = minf(worst_solid, _solid_gap(ships[i]))
 				for j in range(i + 1, ships.size()):
@@ -397,7 +450,7 @@ func _ladder() -> void:
 	var cr := HT.drawn(float(HT.CLS_LEN["Cruiser"]))
 	var low_top := INF
 	for c in TOP:
-		low_top = minf(low_top, HT.drawn(float(HT.CLS_LEN[c])))
+		low_top = minf(low_top, HT.drawn_length("", c))
 	_row("ladder top tier over a battleship", low_top >= TOP_OVER_BB * bb - 0.01,
 		"smallest top-tier ship %.2f is %.2f battleships (want %.2f)" % [low_top, low_top / bb, TOP_OVER_BB])
 	var carrier := HT.drawn(float(HT.CLS_LEN["Carrier"]))
