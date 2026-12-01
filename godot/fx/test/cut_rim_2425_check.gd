@@ -106,6 +106,7 @@ func _run() -> void:
 	var before := DEATH._lanes_in_use
 	var job := _job(true, two)
 	var out := [[]]
+	preload("res://fx/fx.gd")._watch_retired()
 	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = DEATH._cut(job))
 	while not WorkerThreadPool.is_task_completed(tid):
 		await process_frame

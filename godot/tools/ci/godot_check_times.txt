@@ -3,6 +3,7 @@
 # 46283112309, 46283148019, 46283233714, 46283672296.
 # The three new issue 2341 checks use the Windows headless fixture run until hosted timings exist.
 # The issue 2336 deaths restart check also uses paired Windows timings until hosted timings exist.
+# The issue 2336 cut lanes check uses a Windows headless timing until hosted timings exist.
 # The issue 2336 sky retry check uses a Windows headless timing until hosted timings exist.
 # Round 0 s up to 1 s. Individually managed step checks are not shard work.
 # To refresh, take the largest N from recent successful shard lines (name: PASS (N s)).
@@ -31,6 +32,7 @@ balance_sim_abilities_test 6
 balance_sim_refit_test 1
 balance_sim_run_test 31
 battle_cut_load_check 15
+battle_cut_lanes_2336_check 22
 battle_deaths_2336_check 35
 quit_retired_2336_check 10
 battle_feedback_1481_check 20

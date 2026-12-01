@@ -359,10 +359,9 @@ func _exit_tree() -> void:
 
 # Issue 1435: once released, this fx takes no new background jobs (death cuts, shield skins, hull damage rebuilds).
 var closed := false
-# Jobs of released fx nodes still running: one entry per release, {"tids": [task ids], "keep": [what their inputs need]}.
+# Released jobs and cut helpers. Keep any inputs no longer held by the job's original owner.
 # Each tid is waited for once it is complete (an unawaited task keeps its job alive to the end of the process).
 static var _retired: Array = []
-static var _reaping := false
 static var _exit_hooked := false
 
 
@@ -445,22 +444,34 @@ func release(wait := true) -> void:
 
 static func _retire(tids: Array, keep: Array) -> void:
 	_retired.append({"tids": tids, "keep": keep})
+	_watch_retired()
+
+
+static func _watch_retired() -> void:
+	if _exit_hooked:
+		return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
 		reap_retired()
 		return
-	if not _reaping:
-		_reaping = true
-		tree.process_frame.connect(reap_retired)
-	# the backstop: a quit that skips clear_static still drains before the rendering server is finished (the root leaves
-	# the tree after every node under it, so this runs after the last fx has retired its jobs)
-	if not _exit_hooked and tree.root != null:
-		_exit_hooked = true
-		tree.root.tree_exiting.connect(_exit_retired)
+	_exit_hooked = true
+	# Arm before the first cut starts. A worker can hand off helpers even when no released battle has retired a job.
+	tree.process_frame.connect(reap_retired)
+	# The root leaves after its children, so this also sees the cut parents retired during scene teardown.
+	tree.root.tree_exiting.connect(_exit_retired)
+
+
+static func _collect_cut_helpers() -> void:
+	var ids := DEATH.take_cut_helper_ids()
+	if ids != null:
+		_retired.append({"tids": ids, "keep": []})
 
 
 # Each frame while any are retired: wait for the finished ones (no wait: they are done), keep the rest.
 static func reap_retired() -> void:
+	_collect_cut_helpers()
+	if _retired.is_empty():
+		return
 	for e in _retired.duplicate():
 		var left: Array = []
 		for tid in e["tids"]:
@@ -471,11 +482,6 @@ static func reap_retired() -> void:
 		e["tids"] = left
 		if left.is_empty():
 			_retired.erase(e)
-	if _retired.is_empty() and _reaping:
-		_reaping = false
-		var tree := Engine.get_main_loop() as SceneTree
-		if tree != null and tree.process_frame.is_connected(reap_retired):
-			tree.process_frame.disconnect(reap_retired)
 
 
 # Quit: every retired job must end here, before the engine tears down. Godot cannot abandon a WorkerThreadPool task: one
@@ -492,7 +498,8 @@ static func drain_retired() -> void:
 	var warned := false
 	while true:
 		reap_retired()
-		if _retired.is_empty():
+		# A retired parent can hand off its last helpers between the snapshot above and being joined.
+		if retired_count() == 0:
 			break
 		if not warned and Time.get_ticks_msec() >= deadline:
 			warned = true
@@ -504,6 +511,7 @@ static func drain_retired() -> void:
 
 
 static func retired_count() -> int:
+	_collect_cut_helpers()
 	var n := 0
 	for e in _retired:
 		n += (e["tids"] as Array).size()
@@ -521,6 +529,7 @@ static func clear_static() -> void:
 		var n = instance_from_id(iid)
 		if n != null and is_instance_valid(n):
 			n.release(false)
+	_collect_cut_helpers()
 	if not _retired.is_empty():
 		drain_retired()
 	_live_ids.clear()
@@ -2050,6 +2059,7 @@ var shield_keys := {}   # issue 1289: each fitted shield skin's cache key by mes
 
 
 func submit_death_cut(work: Callable) -> int:
+	_watch_retired()
 	var tid := WorkerThreadPool.add_task(work)
 	_death_cut_tasks[tid] = true
 	return tid
