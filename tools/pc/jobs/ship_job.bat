@@ -50,8 +50,8 @@ rem with them; 1157 and 1183 started at stage 4 with no stage 1 to 3 outputs. Th
 if /i not "%~f0"=="%J%\ship_job_running.bat" (
   copy /y "%~f0" "%J%\ship_job_running.bat" > nul || exit /b 1
   call "%J%\ship_job_running.bat"
-  if errorlevel 1 endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & exit /b 1
-  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & exit /b 0
+  if errorlevel 1 endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
+  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
 )
 if not defined STAGES set "STAGES=1_concept_in 2_shape_ref 3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export"
 if not defined SETS set "SETS=battle,close"
@@ -207,6 +207,13 @@ if defined FAILED goto collect
 echo merged %PAINT_BASE%: the pictures of this run are a PREVIEW of that paint stack >> "%RES%"
 :based
 git -C "%C%" log -1 --format=commit=%%H >> "%RES%" 2>&1
+rem (2460, Artoo on PR 2527) optional PIN: the exact commit the job must build. Checked here, after the checkout and
+rem before the import or any stage, so a branch that moved builds nothing.
+set "PIN_HEAD="
+if defined PIN for /f %%H in ('git -C "%C%" rev-parse HEAD') do set "PIN_HEAD=%%H"
+if defined PIN if /i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: %BRANCH% checked out %PIN_HEAD%, not the pinned %PIN%; nothing was built"
+if defined FAILED goto collect
+if defined PIN echo pin %PIN% matches the checkout >> "%RES%"
 rem (1194, Artoo on PR 1254) The recipe stages of a pinned commit run the clone's own tools\pc\tmo.bat. Copy the
 rem tools_live tmo.bat over it, so every nested Blender and Godot step hands off to the canonical watchdog too. The next
 rem run restores the file from the clone's commit before its checkout (above), only if its hash still matches the record.

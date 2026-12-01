@@ -121,7 +121,7 @@ const subs = code.findIndex(l => l.s === ':ship');
 assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 [^\n]*exit \/b 1\s+[^\n]*exit \/b 0/.test(text),
   'the launcher returns a failed result from its private script');
 // Nov 19 chain 1119B: the launcher clears the wrapper's inputs in the caller, so a chain's next ship never inherits STAGES
-for (const v of ['SHIP', 'CODE', 'BRANCH', 'JOB_DIR', 'STAGES', 'SETS', 'FACS', 'PAINT_BASE', 'PC_GPU_ISSUE']) {
+for (const v of ['SHIP', 'CODE', 'BRANCH', 'JOB_DIR', 'STAGES', 'SETS', 'FACS', 'PAINT_BASE', 'PC_GPU_ISSUE', 'PIN']) {
   assert(new RegExp(`if errorlevel 1 endlocal & .*set "${v}=" .*& exit \\/b 1`).test(text), `the failed exit does not clear ${v} in the caller`);
   assert(new RegExp(`\\n\\s*endlocal & .*set "${v}=" .*& exit \\/b 0`).test(text), `the passed exit does not clear ${v} in the caller`);
 }
@@ -132,6 +132,17 @@ for (const l of code.slice(start, finish)) {
   if (/goto (\w+)/i.test(l.s)) assert(['collect', 'collect_skipped', 'finish', 'based'].includes(/goto (\w+)/i.exec(l.s)[1]), `line ${l.n}: ${l.s}`);
 }
 pass('the last line: every way out of the job writes done PASS or done FAILED, then all done');
+
+// 2460 (Artoo on PR 2527): an optional PIN is checked after the checkout and before the import, so a moved branch builds nothing
+{
+  const pinFail = code.findIndex(l => /if defined PIN if \/i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: /.test(l.s));
+  const importAt = code.findIndex(l => /--import > "%O%\\log_import\.txt"/.test(l.s));
+  const checkoutAt = code.findIndex(l => /checkout -q --no-overwrite-ignore -B shipjob FETCH_HEAD/.test(l.s));
+  assert(pinFail > checkoutAt && checkoutAt >= 0, 'the PIN check follows the checkout');
+  assert(importAt > pinFail, 'the PIN check comes before the import');
+  assert(/^if defined FAILED goto collect$/.test(code[pinFail + 1].s), 'a PIN mismatch stops the job before the import');
+  pass('2460: a PIN that does not match the checkout stops the job before the import or any stage');
+}
 
 // no deletes, output only in the job folder
 for (const l of code) {
