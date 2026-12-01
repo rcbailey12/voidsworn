@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/core_color.png-644102b6614627f09d7b640afcc8f938.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_heavy_hit/core_color.png"
+dest_files=["res://.godot/imported/core_color.png-644102b6614627f09d7b640afcc8f938.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

@@ -1,0 +1,365 @@
+{
+  "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+  "source_dirty": true,
+  "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+  "source_dirty_files": {
+    "tools/blender/vfx/pilot/bake_pilots.bat": "ff6e9581270cb53a99445b635cfdf0801e5a7964",
+    "tools/blender/vfx/pilot/bake_pilots.py": "dc2cebcc845a7d2c2d3ab88d924e0ef6bdebb1df",
+    "tools/blender/vfx/pilot/fracture_pilots.py": "1d6140a4f8d7992488dd276e45b34d166d4e299b",
+    "tools/blender/vfx/pilot/pack_pilots.py": "d914e4e3443468e7d6f88c07bb1df4413d15a5ee"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "sunward_heavy_hit_r2_smoke.png",
+  "date": "2026-12-01T14:59:24Z",
+  "sources": [
+    {
+      "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+      "source_dirty": true,
+      "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+      "source_dirty_files": {
+        "tools/blender/vfx/pilot/bake_pilots.bat": "ff6e9581270cb53a99445b635cfdf0801e5a7964",
+        "tools/blender/vfx/pilot/bake_pilots.py": "dc2cebcc845a7d2c2d3ab88d924e0ef6bdebb1df",
+        "tools/blender/vfx/pilot/fracture_pilots.py": "1d6140a4f8d7992488dd276e45b34d166d4e299b",
+        "tools/blender/vfx/pilot/pack_pilots.py": "d914e4e3443468e7d6f88c07bb1df4413d15a5ee"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+      "source_dirty": true,
+      "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+      "source_dirty_files": {
+        "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+        "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+        "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+        "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+        "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "r2_composite_source.png",
+      "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+      "source_dirty": true,
+      "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+      "stage": "paint proof",
+      "date": "2026-12-01T14:59:24Z",
+      "image_sha256": "54f0ed9e84bce37d8f8c3e76af9419e1e76642afcf8469d6d8f620678eb49b3d",
+      "sources": [
+        {
+          "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+          "source_dirty": true,
+          "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+          "source_dirty_files": {
+            "tools/blender/vfx/pilot/bake_pilots.bat": "ff6e9581270cb53a99445b635cfdf0801e5a7964",
+            "tools/blender/vfx/pilot/bake_pilots.py": "dc2cebcc845a7d2c2d3ab88d924e0ef6bdebb1df",
+            "tools/blender/vfx/pilot/fracture_pilots.py": "1d6140a4f8d7992488dd276e45b34d166d4e299b",
+            "tools/blender/vfx/pilot/pack_pilots.py": "d914e4e3443468e7d6f88c07bb1df4413d15a5ee"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "sunward_heavy_hit_smoke.png",
+      "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+      "source_dirty": true,
+      "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+      "stage": "paint proof",
+      "date": "2026-12-01T05:32:30Z",
+      "image_sha256": "605d12d870f59710e3141ca604bd2b4dbcdf1fa02939e3d17e2f91bcf407c560",
+      "sources": [
+        {
+          "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+          "source_dirty": true,
+          "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+          "source_dirty_files": {
+            "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+            "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+            "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+            "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+            "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    655,
+    282,
+    717
+  ],
+  "strip_size": [
+    282,
+    62
+  ],
+  "strip_sha256": [
+    "e7314e9b6c8863f2a210cd51e474262f00c7244c22ed927f5c9a9b2fb51043cb"
+  ],
+  "stamp_template_sha256": "e7314e9b6c8863f2a210cd51e474262f00c7244c22ed927f5c9a9b2fb51043cb",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAA+CAIAAAB7m0N5AAAAy0lEQVR4nO3VMREAIBADwYeWCgP4l4mJK3cFpLvJOvcNUNjJCiAnKHknyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygql8+isAtmDdHvEAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "43b1b7aea9a1641d6f7cf4dabbaa19da86802708c4f3ee8b9c8fa0f98f3f5cd5",
+  "bake_stage": "bake",
+  "bake_mode": "smoke bake, not final",
+  "pilot": "sunward_heavy_hit",
+  "revision": "r2",
+  "palette_sha256": "707b7fa3aa0061859712a6b2d8996f58aee939dd138cc05f1fca0696ed76e5c6",
+  "hull": {
+    "hull": "V16_37",
+    "sha256": "c1024fb5c8ba6266016612dc9ce8c1248c0e446c3c7b6e9550827356d2b6997b",
+    "length_world": 14.5,
+    "source_material": "V16_37_hull"
+  },
+  "atlas_files": {
+    "flash": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 254,
+      "nonempty_frames": 2,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "sunward_heavy_hit/flash_color.png",
+          "bytes": 88589,
+          "sha256": "42b80c2446455ec086326abd948788ed34d5d028eff09d98944c95c854191e6c"
+        },
+        "flow": {
+          "name": "sunward_heavy_hit/flash_flow.png",
+          "bytes": 57598,
+          "sha256": "81dafded178249a477cfeb7e96394c46d05f8eb940d24116f68677999b3d6a37"
+        },
+        "thickness": {
+          "name": "sunward_heavy_hit/flash_thickness.png",
+          "bytes": 86264,
+          "sha256": "985b09588f23973374ed330711f879e41825192bf963011b68df4e47a35c75e7"
+        }
+      },
+      "max_alpha_per_frame": [
+        254,
+        109,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "total_bytes": 232451,
+      "consumer": "flash.gd",
+      "use": "Camera-facing light, short life"
+    },
+    "core": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 180,
+      "nonempty_frames": 5,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "sunward_heavy_hit/core_color.png",
+          "bytes": 111784,
+          "sha256": "4bae43d1f099f731a8c1011bb5ee37fa5a404eb181d4b5ab471b87ae82148468"
+        },
+        "flow": {
+          "name": "sunward_heavy_hit/core_flow.png",
+          "bytes": 82837,
+          "sha256": "d40aa74d4368bf8bbab3933f9de5da178779b101e83064b25b9a99915845ef96"
+        },
+        "thickness": {
+          "name": "sunward_heavy_hit/core_thickness.png",
+          "bytes": 105200,
+          "sha256": "21301db1ac04d47022f7213bcbbc462270b6a92947efe35b09e70adefcf24a9d"
+        }
+      },
+      "max_alpha_per_frame": [
+        0,
+        180,
+        141,
+        95,
+        65,
+        28,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "total_bytes": 299821,
+      "consumer": "core.gd",
+      "use": "Camera-facing cooling light"
+    },
+    "sparks": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 255,
+      "nonempty_frames": 10,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "sunward_heavy_hit/sparks_color.png",
+          "bytes": 82704,
+          "sha256": "07c22e42b37d5c39990f488233edd05c03caebe6cd4f95624a9d82ed3ea0ea98"
+        },
+        "flow": {
+          "name": "sunward_heavy_hit/sparks_flow.png",
+          "bytes": 89116,
+          "sha256": "6939879a0a8b45ad9e21e6caa80c3b5e1ce82a1b3ff863d6d28ac4dfd1e1fd2a"
+        },
+        "thickness": {
+          "name": "sunward_heavy_hit/sparks_thickness.png",
+          "bytes": 81854,
+          "sha256": "00748a8208ad3cecccfa07f86f902b9c5541a13ac76869ef4980cbb4e636bd3b"
+        }
+      },
+      "max_alpha_per_frame": [
+        226,
+        255,
+        255,
+        255,
+        234,
+        234,
+        191,
+        149,
+        137,
+        38,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "total_bytes": 253674,
+      "consumer": "sparks.gd",
+      "use": "Compact moving motes"
+    },
+    "smoke": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 53,
+      "nonempty_frames": 16,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "sunward_heavy_hit/smoke_color.png",
+          "bytes": 325390,
+          "sha256": "1351a0ad77c56173df8d5ff1c8935afe2dbf20b3eae3aec59d5be209788b8889"
+        },
+        "flow": {
+          "name": "sunward_heavy_hit/smoke_flow.png",
+          "bytes": 80987,
+          "sha256": "1cf43a046d7b112af2b82c463dac77981f52854ec8fa3a1397f97b3336f24b8c"
+        },
+        "thickness": {
+          "name": "sunward_heavy_hit/smoke_thickness.png",
+          "bytes": 212953,
+          "sha256": "fdf08279fe55f8ebfb72fa6c068ac5dbe487970076bd2a9bfcc5c460bce0d450"
+        }
+      },
+      "max_alpha_per_frame": [
+        42,
+        42,
+        53,
+        53,
+        42,
+        42,
+        21,
+        21,
+        21,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11
+      ],
+      "total_bytes": 619330,
+      "consumer": "smoke.gd",
+      "use": "Directional vent volume"
+    },
+    "scorch": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 230,
+      "nonempty_frames": 16,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "sunward_heavy_hit/scorch_color.png",
+          "bytes": 117045,
+          "sha256": "509890bc24b9052cc39505414807a6c15079f61d1f51b7c38c98b882bb360668"
+        },
+        "flow": {
+          "name": "sunward_heavy_hit/scorch_flow.png",
+          "bytes": 37979,
+          "sha256": "576c97f8819d2433596494e99a8a774878338a231e5c1df56f3f2d7129a85ac1"
+        },
+        "thickness": {
+          "name": "sunward_heavy_hit/scorch_thickness.png",
+          "bytes": 115354,
+          "sha256": "e3ec9bb4f2304f5f6298ad34a456dc353db10d39ecb713d31e1e1a4efe91e768"
+        }
+      },
+      "max_alpha_per_frame": [
+        126,
+        226,
+        216,
+        228,
+        217,
+        230,
+        215,
+        215,
+        215,
+        214,
+        214,
+        214,
+        214,
+        214,
+        214,
+        214
+      ],
+      "total_bytes": 270378,
+      "consumer": "scorch.gd",
+      "use": "Surface-aligned hot lip and soot"
+    }
+  },
+  "comparison": {
+    "frame": 3,
+    "camera_radius": 170,
+    "width_px": 153,
+    "fov": 45,
+    "viewport_height": 1080,
+    "offline": true
+  }
+}

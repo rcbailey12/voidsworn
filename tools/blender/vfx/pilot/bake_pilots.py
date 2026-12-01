@@ -6,26 +6,27 @@ import math
 from pathlib import Path
 import random
 import sys
+import time
 
 import bpy
 from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
 import route_common as route
+import fracture_pilots as fracture
 
 LOOK_FILE = ROOT / 'godot/fx/faction_looks.json'
 LOOKS = json.loads(LOOK_FILE.read_text(encoding='utf-8'))
 PILOTS = {
-    'sunward_death': dict(faction='voidsworn', seed=25331, pixels=1536, seconds=1.20,
-                          anchor=(-.48, 0), layers=('flash', 'core', 'debris', 'smoke', 'sparks', 'scorch')),
-    'glasswright_death': dict(faction='ithar', seed=25332, pixels=1536, seconds=1.40,
-                             anchor=(0, 0), layers=('flash', 'core', 'debris', 'sparks')),
-    'sunward_heavy_hit': dict(faction='voidsworn', seed=25333, pixels=1024, seconds=1.28,
-                              anchor=(-.87, 0), layers=('flash', 'sparks', 'scorch')),
+    'sunward_death': dict(faction='voidsworn', hull='V16_37', seed=25331, pixels=1536, seconds=1.20,
+                          anchor=(.01, -.04), review_frame=3),
+    'glasswright_death': dict(faction='ithar', hull='I15_11', seed=25332, pixels=1536, seconds=1.40,
+                             anchor=(0, .02), review_frame=2),
+    'sunward_heavy_hit': dict(faction='voidsworn', hull='V16_37', seed=25333, pixels=1024, seconds=1.28,
+                              anchor=(.234, -.23), review_frame=2),
 }
-
 
 def mix(a, b, t):
     return tuple(x * (1 - t) + y * t for x, y in zip(a, b))
@@ -120,348 +121,287 @@ def flash(name, point, aspect, angle, rgb):
         obj.scale = (max(.002, radius), max(.002, radius * aspect), 1)
         gain.default_value = brightness
         alpha.default_value = opacity
-    return animate
+    return obj, animate
 
 
-def cooling_lip(name, root, axes, palette, soot, rng, hit=False):
-    """A ragged, curled metal rim. Thin outer rings cool sooner than deep, sheltered lips."""
-    count = 33
-    profile = [(math.tau * i / count, rng.uniform(.72, 1.18)) for i in range(count)]
-    bands = (.24, .70, .83, .91, 1.03, 1.20, 1.47)
-    mats, faces, indices, verts = [], [], [], []
-    for j, radius in enumerate(bands):
-        for ang, warp in profile:
-            xx = math.cos(ang) * radius * warp
-            yy = math.sin(ang) * radius * warp
-            # Pull just the lip up off the remaining plate. The two shoulders are offset.
-            z = .045 * math.sin(3 * ang + j * .40) + .045 * (j == 3)
-            verts.append((root[0] + axes[0] * xx + .07 * yy, root[1] + axes[1] * yy, root[2] + z))
-        if not j:
-            continue
-        for i in range(count):
-            n = (i + 1) % count
-            faces.append(((j-1)*count+i, j*count+i, j*count+n, (j-1)*count+n))
-            indices.append((j-1)*4 + (i % 4))
-        mats.extend(emission(f'{name} band {j} patch {i}', soot) for i in range(4))
-    mesh(name, verts, faces, [m[0] for m in mats], indices)
-
-    def animate(t):
-        for i, (_, color, energy, alpha) in enumerate(mats):
-            band, patch = divmod(i, 4)
-            # Heavy hit starts with a hot curled lip and keeps a low, irregular heat stain.
-            delay = (.06, .02, 0, .04, .19, .34)[band]
-            h = clamp(1 - t * (1.04 + patch * .13) - delay)
-            lip = (.17, .43, 1.0, .57, .22, .05)[band]
-            color.default_value = (*mix(soot, ramp(palette, 1-h), min(1, lip * h * 1.7)), 1)
-            energy.default_value = .16 + (1.25 if hit else .9) * lip * h
-            alpha.default_value = (.48, .64, .95, .72, .32, .11)[band] * (.62 + .38*h)
-    return animate
+def material_grain(mat, scale_value, bottom):
+    """Break up a soft Blender falloff without changing the authored silhouette."""
+    nt = mat.node_tree
+    noise = nt.nodes.new('ShaderNodeTexNoise')
+    nt.links.new(next(n for n in nt.nodes if n.bl_idname == 'ShaderNodeTexCoord').outputs['UV'], noise.inputs['Vector'])
+    noise.inputs['Scale'].default_value = scale_value
+    noise.inputs['Detail'].default_value = 3.1
+    grade = nt.nodes.new('ShaderNodeMapRange')
+    nt.links.new(noise.outputs['Fac'], grade.inputs['Value'])
+    grade.inputs['From Min'].default_value = .28
+    grade.inputs['From Max'].default_value = .73
+    grade.inputs['To Min'].default_value = bottom
+    grade.inputs['To Max'].default_value = 1
+    blend = next(n for n in nt.nodes if n.bl_idname == 'ShaderNodeMixShader')
+    link = blend.inputs[0].links[0]
+    falloff = link.from_socket
+    mult = nt.nodes.new('ShaderNodeMath')
+    mult.operation = 'MULTIPLY'
+    nt.links.new(falloff, mult.inputs[0])
+    nt.links.new(grade.outputs[0], mult.inputs[1])
+    nt.links.new(mult.outputs[0], blend.inputs[0])
 
 
-def split_decks(root, palette, look, rng):
-    """The two sides share one asymmetric tear. Small ribs fall away with the rim light."""
-    spine = [(-.92, .01), (-.77, -.13), (-.58, -.18), (-.49, .04), (-.31, -.04),
-             (-.20, .20), (-.04, .14), (.09, -.05), (.21, -.12), (.44, .06),
-             (.51, .09), (.61, -.13), (.84, -.05)]
-    skin = bpy.data.materials.new('Charred forged iron')
-    skin.use_nodes = True
-    iron = skin.node_tree.nodes['Principled BSDF']
-    iron.inputs['Base Color'].default_value = (*mix(palette[-1], look['wound']['scorch_col'], .30), 1)
-    iron.inputs['Metallic'].default_value = .65
-    iron.inputs['Roughness'].default_value = .72
-    rims = [emission(f'Cooling exposed rib {j}', palette[0]) for j in range(6)]
+def light_pass(name, point, tint, rim, seconds, start, core=False, shatter=False, heat=False):
+    """A short pinch of white light, or a separate turbulent body that cools after it."""
+    objects, pulses = [], []
+    offsets = [(0, 0, 1.0), (.12, -.13, .56), (-.09, .13, .71)] if core else [(0, 0, 1), (-.025, .013, 1.48)]
+    for i, (dx, dy, size) in enumerate(offsets):
+        c = tint if i == 0 else rim
+        obj, pulse = flash(f'{name}_{i}', (point[0] + dx, point[1] + dy, point[2] - .008*i),
+                           (.89 if shatter else .68) + .11*i, .44 * i, c)
+        if core or (heat and i > 0):
+            material_grain(obj.data.materials[0], 7.5 + i*2, .06 if core else .40)
+        objects.append(obj)
+        pulses.append((pulse, size, i))
+
+    def pose(t):
+        for pulse, size, i in pulses:
+            age = (t - start - (.016*i if core else 0)) / seconds
+            burst = (1 - clamp(age)) ** (1.55 if core else 1.85)
+            fade = min(1, 1.08 + age*9) * burst if age >= -.012 else 0
+            radius = ((.40 if core else .29) + (.31 if core else .38)*clamp(age))*size
+            pulse(radius, (2.2 if i == 0 else 1.1) * (.64 + .36*burst), fade*(1 if i == 0 else .59))
+    return objects, pose
+
+
+def mote_pass(point, palette, rng, glass, hit):
+    """Compact molten droplets or glass glints. No trails or velocity-aligned streaks."""
     parts = []
-    for side in (-1, 1):
-        verts, faces, ids = [], [], []
-        for i, (y, x) in enumerate(spine):
-            w = rng.uniform(.31, .53) * (1 - .40 * abs(y))
-            if (i + side) % 5 == 0:
-                w *= .52
-            z = rng.uniform(-.025, .045)
-            lip = rng.uniform(.025, .081)
-            verts.extend(((x, y, z-.12), (x, y, z+.055), (x+side*lip, y, z+.042), (x+side*w, y, z-.035)))
-            if i > 0:
-                j = 4 * i
-                heat = 1 + i % len(rims)
-                faces.extend(((j-4, j, j+1, j-3), (j-3, j+1, j+2, j-2), (j-2, j+2, j+3, j-1)))
-                ids.extend((heat, heat, 0))
-        if side < 0:
-            faces = [tuple(reversed(face)) for face in faces]
-        parts.append((side, mesh(f'Split gun deck {side:+d}', verts, faces, [skin, *[m[0] for m in rims]], ids)))
+    for i in range(38 if hit else 30):
+        obj = route.lumpy(1, (0, 0, 0), rng, subdivisions=1, amount=.18)
+        obj.name = f'{"Optic glint" if glass else "Molten chip"} {i:02d}'
+        mat, col, gain, alpha = emission(obj.name, palette[0])
+        obj.data.materials.append(mat)
+        angle = rng.uniform(0, math.tau) if glass else rng.uniform(-.71, .71)
+        ray = Vector((math.cos(angle), math.sin(angle), rng.uniform(-.15, .27)))
+        lateral = Vector((-ray.y, ray.x, 0))
+        bend = rng.choice([-1, 1]) * rng.uniform(.21, .52)
+        reach = rng.uniform(.45, 1.31 if hit else 1.15)
+        delay = rng.uniform(-.04, .10) if hit else rng.uniform(.054, .21)
+        life = rng.uniform(.37, .87)
+        radius = rng.uniform(.009, .029) * (1.22 if i % 8 == 0 else 1)
+        head = Vector(point) + Vector((rng.uniform(-.06, .06), rng.uniform(-.20, .20), rng.uniform(-.04, .04)))
+        parts.append((obj, col, gain, alpha, ray, lateral, bend, reach, delay, life, radius, head))
 
-    def animate(t):
-        drift = (1 - math.exp(-2.9 * max(0, t-.10)))
-        for side, obj in parts:
-            obj.location = (root[0]+side*(.035+.43*drift), side*.12*drift, .04 - side*.06*drift)
-            obj.rotation_euler = (side*.34*drift, -side*(.43+.27*drift), -side*.19*drift)
-        for j, (_, color, energy, alpha) in enumerate(rims):
-            chill = clamp(t * (1.05 + .13*j))
-            color.default_value = (*ramp(palette, chill), 1)
-            energy.default_value = .18 + 1.35*(1-chill)**1.5
-            alpha.default_value = .66 + .30*(1-chill)
-    return animate
-
-
-def ember_spray(name, root, count, palette, rng, narrow=False):
-    """Render tapered ribbons from each particle's recent curved, decelerating path."""
-    steps = 9
-    particles = []
-    mats = []
-    for i in range(count):
-        start = Vector((root[0] + rng.uniform(-.05, .05), root[1] + rng.uniform(-.16, .16), root[2]))
-        slope = rng.uniform(-.51, .51) if narrow else rng.uniform(-.65, .65)
-        reach = rng.uniform(.56, 2.10) if narrow else rng.uniform(.52, 1.78)
-        bend = rng.choice((-1, 1)) * rng.uniform(.29, .70 if narrow else .37)
-        birth = rng.uniform(0, .095) if narrow else rng.uniform(.04, .23)
-        width = rng.uniform(.005, .016) * (1.26 if i % 6 == 0 else 1)
-        particles.append((start, slope, reach, bend, birth, width, rng.uniform(.46, .85)))
-        mats.append([emission(f'{name} {i} {j}', palette[0]) for j in range(3)])
-    faces, indices = [], []
-    for i in range(count):
-        start = i * steps * 2
-        for j in range(steps - 1):
-            a = start + j * 2
-            faces.append((a, a + 1, a + 3, a + 2))
-            indices.append(i*3 + min(2, j // 3))
-    obj = mesh(name, [(0, 0, 0)] * (count * steps * 2), faces, [m[0] for row in mats for m in row], indices)
-
-    def animate(t):
-        for i, (start, slope, reach, bend, birth, width, life) in enumerate(particles):
-            age = (t - birth) / life
-            pos = clamp(age)
-            drag = (1 - math.exp(-3.0 * pos)) / (1 - math.exp(-3.0))
-            grow = min(1, max(0, age * 13))
-            live = grow * clamp((1-age) * 2.9)
-            for j in range(steps):
-                u = j / (steps - 1)
-                x = max(0, drag - (1-u) * .38 * grow * (1 - .58*pos))
-                centre = start + Vector((reach * x, reach * (slope*x + bend*x*x), .30*x))
-                tangent = Vector((-slope - 2*bend*x, 1, 0)).normalized()
-                spread = width * live * (.07 + u**1.38)
-                k = (i*steps+j)*2
-                obj.data.vertices[k].co = centre - tangent * spread
-                obj.data.vertices[k+1].co = centre + tangent * spread
-            for j, (_, color, energy, alpha) in enumerate(mats[i]):
-                color.default_value = (*ramp(palette, clamp(age) * .95 + .19 * (2-j)), 1)
-                energy.default_value = (.72 + .43*j) * (1.04 - .59*pos)
-                alpha.default_value = (.38 + .30*j) * live
-        obj.data.update()
-    return animate
+    def pose(t):
+        for i, (obj, col, gain, alpha, ray, lateral, bend, reach, delay, life, radius, head) in enumerate(parts):
+            age = (t-delay) / life
+            u = clamp(age)
+            drag = -math.expm1(-2.8*u) / -math.expm1(-2.8)
+            obj.location = head + reach * (ray*drag + lateral*(bend*drag**2))
+            obj.rotation_euler = (i*.91 + 6*u, i*.24 + 4*u, i*.83 + 5*u)
+            falloff = (1-u)**.74
+            rad = radius * (.14 + .86*falloff)
+            obj.scale = (rad, rad*(.69 if glass else .86), rad*.79)
+            alpha.default_value = clamp(age*18) * min(1, falloff*2.4)
+            gain.default_value = (1 + .38*math.cos(i*2 + u*10)**2) * (.64 + .71*falloff)
+            col.default_value = (*ramp(palette, u), 1)
+    return [x[0] for x in parts], pose
 
 
-def clip_cell(poly, site, neighbor):
-    """Clip a pane footprint against the bisector of two fracture seeds."""
-    normal = neighbor - site
-    midpoint = (site + neighbor) * .5
-    out = []
-    for a, b in zip(poly[-1:] + poly[:-1], poly):
-        da, db = (a-midpoint).dot(normal), (b-midpoint).dot(normal)
-        if (da <= 0) != (db <= 0):
-            out.append(a.lerp(b, da / (da-db)))
-        if db <= 0:
-            out.append(b)
-    return out
-
-
-def pane_shards(look, rng):
-    # Cut one beveled pane, not a cloud of generated triangles. Smaller cells collect at the impact focus.
-    outline = [Vector(p) for p in ((-.96, -.38), (-.71, -.63), (.17, -.77), (.83, -.51),
-                                   (.98, .02), (.73, .45), (-.16, .69), (-.92, .34))]
-    seeds = [Vector((rng.uniform(-.35, .37), rng.uniform(-.25, .27))) for _ in range(12)]
-    seeds += [v * rng.uniform(.67, .84) + Vector((rng.uniform(-.11, .11), rng.uniform(-.09, .09)))
-              for v in outline]
-    seeds += [Vector(p) for p in ((-.61, -.15), (-.44, .25), (.54, -.24), (.48, .21), (.09, -.59))]
-    death = look['death']
-    zone = look['interior']['zone_tint']
-    spectral = [mix(death['rim'], tuple((c / max(zone[key]))**2.1 for c in zone[key]), death['prism']*.94)
-                for key in ('gw_in_amber', 'gw_in_green', 'gw_in_violet')]
-    spectral.insert(2, tuple(c**2.5 for c in death['fire_mid']))
-    face_mat = bpy.data.materials.new('Pearl glass, clear face')
-    face_mat.use_nodes = True
-    nt = face_mat.node_tree
-    out = nt.nodes.get('Material Output')
-    bsdf = nt.nodes.get('Principled BSDF')
-    bsdf.inputs['Base Color'].default_value = (*mix(look['fragment_paint'], death['rim'], .35), 1)
-    bsdf.inputs['Metallic'].default_value = .30
-    bsdf.inputs['Roughness'].default_value = .21
-    bsdf.inputs['Emission Color'].default_value = (*death['fire_mid'], 1)
-    inner_light = bsdf.inputs['Emission Strength']
-    blend = nt.nodes.new('ShaderNodeMixShader')
-    blend.inputs[0].default_value = .40
-    nt.links.new(nt.nodes.new('ShaderNodeBsdfTransparent').outputs[0], blend.inputs[1])
-    nt.links.new(bsdf.outputs[0], blend.inputs[2])
-    nt.links.new(blend.outputs[0], out.inputs['Surface'])
-    seam = emission('Stored light inside the break', death['light'])
-    edges = [emission('Prism bevel %d' % i, col) for i, col in enumerate(spectral)]
-    objects = []
-    for i, site in enumerate(seeds):
-        poly = outline
-        for j, neighbor in enumerate(seeds):
-            if i != j and poly:
-                poly = clip_cell(poly, site, neighbor)
-        if len(poly) < 3:
+def scorch_pass(point, surface, look, rng, hit):
+    """Overlapping pitted burns projected onto the real skin, not an extruded crater."""
+    objects, patches = [], []
+    soot = look['wound']['scorch_col']
+    palette = cooling(look)
+    for i in range(23 if hit else 26):
+        if hit:
+            u = rng.uniform(-.36, .10)
+            v = rng.gauss(0, .105) * (.56 + abs(u))
+        else:
+            v = rng.uniform(-.52, .42)
+            u = .047*math.sin(17*v) + .028*math.sin(35*v) + rng.uniform(-.088, .088)
+        x, y = point[0]+u, point[1]+v
+        on = surface(x, y)
+        if on is None:
             continue
-        mid = sum(poly, Vector((0, 0))) / len(poly)
-        p = [v - mid for v in poly]
-        n = len(p)
-        depth = rng.uniform(.029, .078)
-        # Closed solid with a bevel around the front edge and four colours split across its facets.
-        verts = [(v.x*s, v.y*s, depth*z) for s, z in ((.96, -.50), (.98, .29), (.77, .50)) for v in p]
-        faces = [tuple(reversed(range(n))), tuple(range(2*n, 3*n))]
-        mats = [0, 0]
-        edge_offset = rng.randrange(len(edges))
-        for k in range(n):
-            q = (k + 1) % n
-            faces.extend(((k, q, q+n, k+n), (k+n, q+n, q+2*n, k+2*n)))
-            mats.extend((1, 2 + (k+edge_offset) % len(edges)))
-        obj = mesh(f'Pane fracture {i:02d}', verts, faces, [face_mat, seam[0], *[m[0] for m in edges]], mats)
-        ray = mid - Vector((-.13, -.015))
-        ray = ray.normalized() if ray.length > .01 else Vector((1, 0))
-        kick = rng.uniform(.44, 1.02)
-        spin = Vector((rng.uniform(-3.9, 3.9), rng.uniform(-3.6, 3.6), rng.uniform(-2.5, 2.5)))
-        objects.append((obj, mid, ray, kick, spin, rng.uniform(-.22, .34), rng.uniform(.025, .115)))
+        is_hot = i % 3 != 0
+        obj, pulse = flash(f'{"Hot lip" if is_hot else "Pitted soot"} {i}', (x, y, on.z+.018+i*.0008),
+                           rng.uniform(.33, .71), rng.uniform(-2.4, 2.4), palette[1] if is_hot else soot)
+        material_grain(obj.data.materials[0], rng.uniform(4, 10), 0)
+        objects.append(obj)
+        patches.append((pulse, rng.uniform(.066, .15) * (.72 if is_hot else 1.42), is_hot, rng.uniform(0, .12)))
+    if len(objects) < 4:
+        raise ValueError('Scorch did not land on the hull skin')
 
-    def animate(t):
-        for obj, mid, ray, kick, spin, dz, delay in objects:
-            u = max(0, t-delay)
-            d = (1 - math.exp(-2.3*u)) * kick
-            obj.location = (mid.x + ray.x*d, mid.y + ray.y*d, dz*u)
-            obj.rotation_euler = spin * u
-        inner_light.default_value = .15 + .20 * (1-t)**2
-        seam[2].default_value = .10 + .94 * math.exp(-9*t)
-        seam[3].default_value = .43 + .47 * math.exp(-6*t)
-        for i, (_, _, strength, alpha) in enumerate(edges):
-            strength.default_value = .59 + .38 * (1-t) + .30 * math.sin(i + 9*t)**2
-            alpha.default_value = .57 + .27 * (1-t)
-    return animate, len(objects)
+    def pose(t):
+        for pulse, radius, hot, lag in patches:
+            age = max(0, t - lag)
+            glow = math.exp(-3.7*age)
+            show = clamp((t-lag+.075)*18) * (.80 if hot else .96)
+            pulse(radius * (.81 + .19*(glow if hot else 1-glow)),
+                  .12 + 1.62*glow if hot else .32, show*(.15 + .85*glow if hot else 1))
+    return objects, pose
 
 
-def sunward_death(sc, look, rng, folder, smoke):
-    origin = PILOTS['sunward_death']['anchor']
+def gas_pass(sc, origin, look, rng, folder, smoke, hit):
     res = 32 if smoke else 64
-    dom, ds = route.domain('Cold gas out of the breach', res, folder / 'gas',
-                           dissolve=8 if smoke else 16, vorticity=.28, noise=not smoke)
+    dom, ds = route.domain('Impact vapour' if hit else 'Gas vented from the split', res, folder / 'gas',
+                           dissolve=9 if smoke else 16, vorticity=.53, noise=not smoke)
     sc.use_gravity = False
-    sources = []
-    for i, y in enumerate((-.42, -.19, .07, .32)):
-        o = route.lumpy(.14 + .03 * (i % 2), (origin[0], y, 0), rng, amount=.29)
-        o.scale = (.84, 1.48, .70)
-        fs = route.flow(o, 'SMOKE', 1.0, .22, coord=(3.4 + .2*i, .48*y, 0),
-                        on=3 if smoke else 5)
-        fs.subframes = 2
-        sources.append(o)
-    print('MANTAFLOW_CPU', res, ds.cache_frame_end, flush=True)
-    sim_s = route.bake(dom)
+    offsets = (-.10, -.035, .062) if hit else (-.32, -.12, .03, .20, .36)
+    pulse_frames = 3 if smoke else 5
+    for i, dy in enumerate(offsets):
+        pos = (origin[0] + .026*i, origin[1] + dy, origin[2] + .02)
+        src = route.lumpy(rng.uniform(.088, .141), pos, rng, amount=.33)
+        src.scale = (1.02, 1.32, .65)
+        reach = rng.uniform(.27, .53) if hit else rng.uniform(.19, .47)
+        for f in range(1, pulse_frames+1):
+            push = reach * (1 - (1 - (f-1)/(pulse_frames-1))**1.42)
+            src.location = Vector(pos) + Vector((push, dy*.54*push, 0))
+            src.keyframe_insert('location', frame=f)
+        velocity = (rng.uniform(1.8, 2.9) if hit else rng.uniform(1.15, 1.96), dy*.55, rng.uniform(-.04, .04))
+        flow = route.flow(src, 'SMOKE', .73 if hit else .61, .13, coord=velocity, on=pulse_frames)
+        flow.subframes = 4
+        flow.velocity_factor = .35
+        src.hide_render = True
+    sc.frame_set(1)
+    elapsed = route.bake(dom)
     if not ds.has_cache_baked_data:
-        raise RuntimeError('Sunward vent cache did not bake')
-    for o in sources:
-        o.hide_render = True
-    route.smoke_material(dom, colour=mix(look['fragment_paint'], scale(look['accent'], .38), .42),
-                         density=look['death']['smoke'] * 5.8, soft_bounds=True, glow=.12)
-    palette = cooling(look)
-    tear = split_decks(origin, palette, look, rng)
-    sparks = ember_spray('Molten deck chips', (origin[0]+.13, 0, .12), 31, palette, rng)
-    reactor = flash('Cold reactor flash', (origin[0]+.16, .05, .40), .53, .21, look['accent'])
-    reactor_halo = flash('Reactor spill along the split', (origin[0]+.15, .03, .37), 1.82, -.18,
-                         look['shield_edge'])
-    pops = [flash('Magazine cook-off %d' % i, (origin[0]+.12, y, .29), .71, .41, palette[0])
-            for i, y in enumerate((-.38, -.11, .19, .44))]
-
-    def animate(t):
-        tear(t)
-        sparks(t)
-        u = clamp((t-.11)/.20)
-        hot = clamp((t-.10)*70) * (1-u)**2
-        reactor(.34 + .51*u, 3.2, hot)
-        reactor_halo(.25 + .54*u, 1.25, .55*hot)
-        for i, pop in enumerate(pops):
-            age = t - i*.083
-            hot = (1-clamp(age/.16))**2 if age >= 0 else 0
-            pop(.14 + .26*clamp(age/.16), 1.7, hot)
-    return animate, dict(method='CPU Mantaflow and keyframed metal', seconds=round(sim_s, 2),
-                         grid=res, noise=ds.use_noise, gravity=[0, 0, 0], buoyancy=[0, 0],
-                         vent_velocity_x=[3.4, 4.0], smoke_share=look['death']['smoke'])
+        raise RuntimeError('Mantaflow data did not bake')
+    tint = mix(look['accent'], look['fragment_paint'], .40)
+    density = look['death']['smoke'] * (6.9 if hit else 7.5)
+    route.smoke_material(dom, colour=scale(tint, .83), density=density, soft_bounds=True, glow=.78)
+    return ([dom], lambda t: None), dict(solver='Mantaflow CPU', grid=res, noise=not smoke,
+        gravity=[0, 0, 0], buoyancy=[0, 0], seconds=round(elapsed, 2), source_count=len(offsets),
+        smoke_share=look['death']['smoke'], shader_density=density, source_pulse_frames=pulse_frames,
+        normal_card=[1, 0, 0])
 
 
-def glasswright_death(look, rng):
-    animate_pane, count = pane_shards(look, rng)
-    death = look['death']
-    core = flash('White stored light', (0, 0, .41), .75, -.31, death['fire'])
-    streak = flash('Short glint through the cracked pane', (-.04, 0, .38), .17, .55, death['light'])
-
-    def animate(t):
-        animate_pane(t)
-        u = clamp(t/.28)
-        core(.33 + .34*u, 3.0, (1-u)**2)
-        streak(.85 + .25*u, 1.8, (1-u)**2 * .72)
-    return animate, dict(method='Closed beveled Voronoi fracture and keyed outward tumble', shards=count,
-                         smoke_share=0, flame=False)
+def capture_preview(sc, folder, frame, objects, pose, seconds):
+    for obj in objects:
+        obj.hide_render = False
+    sc.frame_set(frame)
+    if pose:
+        pose(seconds)
+    sc.render.filepath = str(folder / 'solid_preview.png')
+    bpy.ops.render.render(write_still=True)
+    for obj in objects:
+        obj.hide_render = True
 
 
-def sunward_heavy_hit(look, rng):
-    x, y = PILOTS['sunward_heavy_hit']['anchor']
-    palette = cooling(look)
-    scorch = cooling_lip('Curled hot metal crater', (x, y, .01), (.42, .49), palette,
-                         look['wound']['scorch_col'], rng, hit=True)
-    spray = ember_spray('Hot metal follows impact normal', (x+.16, y, .18), 46, palette, rng, narrow=True)
-    core = flash('Heavy contact flash', (x+.10, y, .41), .74, .10, palette[0])
-    body = flash('Hot footprint on the plate', (x+.045, y, .28), 1.65, -.22, look['death']['fire_mid'])
+def contact_on_skin(surface, anchor):
+    """Snap the hand-picked contact to the nearest top skin, not through a lens gap."""
+    for step in range(12):
+        for i in range(1 if step == 0 else 16):
+            angle = math.tau * i / 16
+            at = surface(anchor[0] + step*.015*math.cos(angle), anchor[1] + step*.015*math.sin(angle))
+            if at is not None:
+                return [at.x, at.y, at.z+.024]
+    raise ValueError(f'No hull skin near authored contact {anchor}')
 
-    def animate(t):
-        scorch(t)
-        spray(t)
-        u = clamp(t/.18)
-        core(.44 + .35*u, 2.6, (1-u)**2)
-        body(.34 + .16*u, 1.35, .57 * (1-clamp(t/.37))**2)
-    return animate, dict(method='Curved drag paths and cooling torn-metal mesh', embers=46,
-                         normal=[1, 0, 0], smoke_share=0)
+
+def bake_one(args, name, recipe):
+    start = time.monotonic()
+    folder = args.out / name
+    folder.mkdir()
+    smoke = args.cpu
+    samples = 12 if smoke else 48
+    tile = 256 if smoke else recipe['pixels'] // 4
+    end = 16 if smoke else 32
+    frames = list(range(1, 17)) if smoke else list(range(2, 33, 2))
+    sc = route.reset(end)
+    sc.render.fps = round(end / recipe['seconds'])
+    sc.cycles.seed = recipe['seed']
+    look = LOOKS[recipe['faction']]
+    rng = random.Random(recipe['seed'])
+    glass, hit = recipe['faction'] == 'ithar', name.endswith('_hit')
+    hull, original, source = fracture.load_hull(args.ship_root, recipe['hull'])
+    xyz, roof = fracture.hull_skin(hull, source['source_material'])
+    surface = fracture.surface_lookup(xyz, roof)
+    point = contact_on_skin(surface, recipe['anchor'])
+
+    pieces, solid_pose, records = [], None, []
+    if not hit:
+        movers, records, solid_pose = fracture.pieces(hull, source, point, look, rng, folder / 'pieces', glass)
+        pieces = [row[0] for row in movers]
+    for obj in original + pieces:
+        obj.hide_render = True
+    for obj in original:
+        obj.hide_set(True)
+    if not glass:
+        gas, sim = gas_pass(sc, point, look, rng, folder, smoke, hit)
+    else:
+        gas, sim = None, dict(solver=None, smoke_share=0, flame=False)
+
+    flash_tint = (look['death']['fire'] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
+    core_tint = look['death']['fire'] if glass else mix(flash_tint, look['death']['fire_mid'], .17 if hit else .05)
+    palette = ([look['death']['fire'], look['death']['spark'], look['death']['fire_mid'], scale(look['death']['rim'], .32)]
+               if glass else cooling(look))
+    delay = 0 if hit else .058 if glass else .095
+    layers = {
+        'flash': light_pass('White stored light' if glass else 'Contact flash' if hit else 'Blue-white reactor',
+                            point, flash_tint, look['death']['rim'] if hit or glass else look['accent'],
+                            .23 if not hit else .18, delay, shatter=glass),
+        'core': light_pass('Stored-light core' if glass else 'Cooling core',
+                           point, core_tint, look['death']['rim'] if not glass else look['death']['fire_mid'],
+                           .34 if glass else .43, delay+.035, core=True, shatter=glass, heat=not glass),
+        'sparks': mote_pass(point, palette, rng, glass, hit),
+    }
+    if gas:
+        layers['smoke'] = gas
+        layers['scorch'] = scorch_pass(point, surface, look, rng, hit)
+    for objects, _ in layers.values():
+        for obj in objects:
+            obj.hide_render = True
+
+    dev = route.render_setup(sc, tile, cpu=smoke, samples=samples)
+    route.world(sc, True, scale(look['death']['light'], .23))
+    route.key_light(sc)
+    sc.cycles.max_bounces = 5
+    sc.cycles.transparent_max_bounces = 12
+    sc.cycles.volume_bounces = 1
+    seconds = recipe['seconds']
+    frame_index = recipe['review_frame']
+    sc.render.film_transparent = True
+    sc.cycles.use_denoising = True
+    if hit:
+        for obj in original:
+            obj.hide_set(False)
+    capture_preview(sc, folder, frames[frame_index], original if hit else pieces, solid_pose, frame_index*seconds/15)
+    for obj in original:
+        obj.hide_set(True)
+
+    times = {}
+    for layer, (objects, pose) in layers.items():
+        sc.cycles.use_denoising = not smoke or layer == 'smoke'
+        sc.cycles.samples = 24 if smoke and layer == 'smoke' else samples
+        out = folder / layer
+        out.mkdir()
+        for obj in objects:
+            obj.hide_render = False
+        times[layer] = round(route.render_frames(sc, out, 'lit', True, frames, lambda i: pose(i*seconds/15)), 2)
+        for obj in objects:
+            obj.hide_render = True
+        print(f'LAYER_BAKED {name}/{layer} in {times[layer]} seconds', flush=True)
+    return dict(**recipe, source=source, anchor_card=point, outward_card=[1, 0, 0] if not glass else None,
+                origin_uv=[.5 + point[0] / route.DOMAIN, .5 - point[1] / route.DOMAIN],
+                simulation=sim, simulation_frames=end, solver_fps=sc.render.fps, render_frames=frames,
+                render_tile=tile, samples=samples, gas_samples=(24 if smoke else samples) if gas else None,
+                device=dev, denoising='gas and solid preview only' if smoke else 'all', layer_seconds=times,
+                layers=list(layers), pieces=records, bake_seconds=round(time.monotonic()-start, 2))
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('out', type=Path)
     p.add_argument('--cpu', action='store_true', help='256 px renders, short CPU sim')
+    p.add_argument('--ship-root', type=Path, required=True)
     a = p.parse_args(sys.argv[sys.argv.index('--')+1:])
     a.out.mkdir(parents=True, exist_ok=True)
-    records = {}
-    for name, recipe in PILOTS.items():
-        folder = a.out / name
-        folder.mkdir()
-        end = 16 if a.cpu else 32
-        samples = 16 if a.cpu else 48
-        tile = 256 if a.cpu else recipe['pixels'] // 4
-        frames = list(range(1, end+1, end//16))
-        sc = route.reset(end)
-        sc.cycles.seed = recipe['seed']
-        look = LOOKS[recipe['faction']]
-        rng = random.Random(recipe['seed'])
-        if name == 'sunward_death':
-            animate, sim = sunward_death(sc, look, rng, folder, a.cpu)
-        elif name == 'glasswright_death':
-            animate, sim = glasswright_death(look, rng)
-        else:
-            animate, sim = sunward_heavy_hit(look, rng)
-        devs = route.render_setup(sc, tile, cpu=a.cpu, samples=samples)
-        route.world(sc, True, scale(look['death']['light'], .16))
-        route.key_light(sc)
-        sc.cycles.max_bounces = 6
-        sc.cycles.transparent_max_bounces = 12
-        sc.cycles.volume_bounces = 1
-        sc.cycles.volume_step_rate = 1.0
-        # Animate against the actual sample clock so 16 and 32 solver-frame runs hit the same beats.
-        render_s = route.render_frames(sc, folder, 'lit', True, frames, lambda i: animate(i / 15))
-        u = .5 + recipe['anchor'][0] / route.DOMAIN
-        v = .5 - recipe['anchor'][1] / route.DOMAIN
-        records[name] = dict(**recipe, origin_uv=[u, v], outward_uv=[1, 0] if name != 'glasswright_death' else None,
-                             simulation=sim, simulation_frames=end, render_frames=frames, render_tile=tile,
-                             samples=samples, device=devs, denoising=not a.cpu, render_seconds=round(render_s, 2))
-        print('PILOT_BAKED', name, flush=True)
-    manifest = dict(mode='cpu-smoke' if a.cpu else 'optix-full', blender=bpy.app.version_string,
+    records = {name: bake_one(a, name, recipe) for name, recipe in PILOTS.items()}
+    manifest = dict(revision='r2', mode='cpu-smoke' if a.cpu else 'optix-full', blender=bpy.app.version_string,
                     palette_sha256=hashlib.sha256(LOOK_FILE.read_bytes()).hexdigest(),
-                    camera=dict(projection='orthographic', width=route.DOMAIN), records=records)
+                    camera=dict(projection='orthographic', width=route.DOMAIN, normalized_ship_to_card=fracture.CARD_SCALE),
+                    records=records)
     (a.out / 'bake.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':
     main()
-

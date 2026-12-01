@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/core_thickness.png-7bf98c193925b592de7caf9027302900.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_heavy_hit/core_thickness.png"
+dest_files=["res://.godot/imported/core_thickness.png-7bf98c193925b592de7caf9027302900.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

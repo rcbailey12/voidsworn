@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/smoke_color.png-b260d43f5957e2ae5d552dd14398763e.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_death/smoke_color.png"
+dest_files=["res://.godot/imported/smoke_color.png-b260d43f5957e2ae5d552dd14398763e.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

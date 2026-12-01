@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/scorch_flow.png-576ef77b28e29083e5e4d8139781c311.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_death/scorch_flow.png"
+dest_files=["res://.godot/imported/scorch_flow.png-576ef77b28e29083e5e4d8139781c311.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0
