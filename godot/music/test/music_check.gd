@@ -57,8 +57,18 @@ func _run() -> void:
 	_step(m, 4.0)
 	var st: Dictionary = m.call("state")
 	_ok(st["mode"] == "map" and st["single"] != "", "map loop playing")
+	# issue 2485: each sector plays its new map loop, cut to its exact bar grid
+	var loops: Dictionary = m.get("_map_loops")
+	_ok(loops == {"1": "map_s1_2485", "2": "map_s2_2485", "3": "map_s3_2485"}, "the three picked map loops are wired")
+	for sector in loops:
+		m.call("play_map", int(sector))
+		_ok(String(m.call("state")["single"]) == String(loops[sector]), "sector %s plays %s" % [sector, loops[sector]])
+		var ms := m.call("_stream", String(loops[sector]), true) as AudioStreamOggVorbis
+		var msec := float(tracks.get(String(loops[sector]), {}).get("sec", 0.0))
+		_ok(ms != null and ms.loop and absf(ms.get_length() - msec) < 1.0 / 48000.0, String(loops[sector]) + " loops on its exact bar grid")
 	var stem_by_faction := {"": "sunward_stemloop", "voidsworn": "sunward_stemloop",
-		"chorus": "chorus_loop_a", "ithar": "glasswright_combo2"}
+		"chorus": "chorus_loop_a", "ithar": "glasswright_combo2", "hegemony": "directorate_2485",
+		"corsair": "hullbreaker_2485", "deathless": "eclipse_2485"}
 	for fac in ["", "voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
 		m.call("play_battle", "voidsworn", fac)
 		_step(m, 3.0)
@@ -86,15 +96,20 @@ func _run() -> void:
 	_ok(String(m.call("state")["mode"]) == "sting", "victory sting")
 	# boss fight: the boss theme is the intense layer, and a boss win plays the champion sting
 	var boss_id := String(man.get("battle", {}).get("boss", ""))
+	var boss_pair: Array = (m.get("_stem_pairs") as Dictionary).get("boss", [])
+	_ok(boss_pair == ["boss_2485_calm", "boss_2485_full"], "the picked boss pair is wired")
 	m.call("play_battle", "voidsworn", "chorus", true)
 	_step(m, 3.0)
-	if boss_id != "":
-		var hot: AudioStreamPlayer = m.get("_hot")
-		_ok(hot.stream == m.call("_stream", boss_id, true), "boss battle uses the boss theme as the intense layer")
-	_ok(not bool(m.get("_stem_pair")), "Chorus boss battle never layers Loop A underneath")
-	var boss_bed: AudioStreamPlayer = m.get("_bed")
-	_ok(boss_bed.stream != null and boss_bed.stream == m.call("_stream", "fac_chorus", true),
-		"Chorus boss keeps the legacy faction bed")
+	if boss_pair.size() == 2:
+		_check_pair(m, tracks, String(boss_pair[0]).trim_suffix("_calm"))   # issue 2485: the boss pair is the whole score
+	else:
+		if boss_id != "":
+			var hot: AudioStreamPlayer = m.get("_hot")
+			_ok(hot.stream == m.call("_stream", boss_id, true), "boss battle uses the boss theme as the intense layer")
+		_ok(not bool(m.get("_stem_pair")), "Chorus boss battle never layers Loop A underneath")
+		var boss_bed: AudioStreamPlayer = m.get("_bed")
+		_ok(boss_bed.stream != null and boss_bed.stream == m.call("_stream", "fac_chorus", true),
+			"Chorus boss keeps the legacy faction bed")
 	_ok(m.call("faction_preview_id", "chorus") == "fac_chorus", "Chorus faction preview keeps its theme")
 	m.call("feed", {"close": 6, "shots": 14, "hull": 0.5, "flagship": 0.4, "mine": 5, "enemy": 6, "boss": true})
 	_step(m, 8.0)
@@ -105,6 +120,7 @@ func _run() -> void:
 	if vb != "":
 		var sp: AudioStreamPlayer = m.get("_sting")
 		_ok(sp.stream == m.call("_stream", vb, false), "boss victory plays the champion sting")
+	_check_2485(m)
 	m.call("play_map", 2)
 	_step(m, 4.0)
 	_ok(String(m.call("state")["mode"]) == "map", "back to the map after a sting")
@@ -152,3 +168,63 @@ func _check_pair(m: Node, tracks: Dictionary, stem: String) -> void:
 			var sec := float(tracks.get(id, {}).get("sec", 0.0))
 			_ok(stream.loop and stream.loop_offset == 0.0 and absf(stream.get_length() - sec) < 1.0 / 48000.0,
 				id + " wraps from zero on its exact bar grid")
+
+
+# Issue 2485: the boss and map hooks, tested with an existing pair so they pass before the new music is wired.
+# A boss fight plays the "boss" pair with no legacy bed; play_map prefers stem_pairs.json "map_loops" and falls back to
+# music.json when the loop is missing.
+func _check_2485(m: Node) -> void:
+	var pairs: Dictionary = (m.get("_stem_pairs") as Dictionary).duplicate()
+	var loops: Dictionary = (m.get("_map_loops") as Dictionary).duplicate()
+	var test_pairs := pairs.duplicate()
+	test_pairs["boss"] = ["chorus_loop_a_calm", "chorus_loop_a_full"]
+	m.set("_stem_pairs", test_pairs)
+	m.call("play_battle", "voidsworn", "hegemony", true)
+	_step(m, 3.0)
+	_ok(bool(m.get("_stem_pair")), "boss fight plays the boss pair when one is wired")
+	var calm: AudioStreamPlayer = m.get("_calm")
+	var hot: AudioStreamPlayer = m.get("_hot")
+	var bed: AudioStreamPlayer = m.get("_bed")
+	_ok(calm.stream == m.call("_stream", "chorus_loop_a_calm", true) and hot.stream == m.call("_stream", "chorus_loop_a_full", true),
+		"boss pair fills both layers")
+	_ok(bed.stream == null, "boss pair plays without a legacy bed")
+	m.set("_map_loops", {"3": "glasswright_combo2_calm"})
+	m.call("play_map", 3)
+	_step(m, 1.0)
+	_ok(String(m.call("state")["single"]) == "glasswright_combo2_calm", "map plays its map_loops entry")
+	m.set("_stem_pairs", pairs)
+	m.set("_map_loops", loops)
+	_check_2485_missing_files()
+
+
+# Sol on PR 2517: the fallback with a real manifest entry whose OGG is absent, on a fresh player, so the shipped-pick
+# assertions above cannot hide it. One boss stem missing keeps the legacy boss theme and bed; one map OGG missing keeps
+# the legacy sector track.
+func _check_2485_missing_files() -> void:
+	var f: Node = Player.new()
+	root.add_child(f)
+	var man: Dictionary = f.get("man")
+	var tracks: Dictionary = man["tracks"]
+	var gone := {"file": "missing_2485_test.ogg", "gain_db": 0.0, "loop_from": 0.0, "sec": 10.0}
+	tracks["boss_gone_full"] = gone
+	tracks["map_gone"] = gone
+	var pairs: Dictionary = f.get("_stem_pairs")
+	pairs["boss"] = [String(pairs["boss"][0]), "boss_gone_full"]
+	(f.get("_map_loops") as Dictionary)["2"] = "map_gone"
+	f.call("play_battle", "voidsworn", "chorus", true)
+	_step(f, 3.0)
+	var hot: AudioStreamPlayer = f.get("_hot")
+	var bed: AudioStreamPlayer = f.get("_bed")
+	var boss_id := String(man.get("battle", {}).get("boss", ""))
+	_ok(not bool(f.get("_stem_pair")), "a boss pair with a missing file is not used")
+	_ok(hot.playing and hot.stream != null and hot.stream == f.call("_stream", boss_id, true), "missing boss file: the legacy boss theme plays")
+	_ok(bed.playing and bed.stream == f.call("_stream", "fac_chorus", true), "missing boss file: the Chorus legacy bed plays")
+	f.call("play_map", 2)
+	_step(f, 1.0)
+	var single := String(f.call("state")["single"])
+	var mp = f.get("_single")
+	_ok((man["map"]["2"] as Array).has(single) and mp is AudioStreamPlayer and (mp as AudioStreamPlayer).playing
+		and (mp as AudioStreamPlayer).stream == f.call("_stream", single, true),
+		"missing map file: sector 2 plays its legacy track (%s)" % single)
+	f.call("release")
+	f.free()

@@ -72,6 +72,9 @@ var rest_scale := 1.0      # issue 2471: below 1 only when a turn and slide cann
 var _rest_k := 1.0
 var _rest_y := 0.0
 var _rest_s := Vector3.ZERO
+# R497 (issue 2501): a two-hex ship's rules root is its stern hex (its pivot); the drawn hull sits half a hex forward along
+# the keel so it covers its stern and bow hexes, and every turn swings it around the stern as the rules do. Zero otherwise.
+var foot_shift := Vector3.ZERO
 var _rest_seen := false
 var _rest_followers: Array = []   # issue 2471: [node, its transform under hull_pivot with no rest pose] (the fx debris collider)
 const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
@@ -361,6 +364,8 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	L = HT.drawn_length(code, cls)
 	if u.has("code"):
 		L = float(u.get("L", L))
+	# R497: only a battle unit carries two_hex (the rules view); podiums, benches and backdrops keep the hull centred
+	foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if bool(u.get("two_hex", false)) else Vector3.ZERO
 	bob_seed = randf() * 10.0
 	hull = Node3D.new()
 	hull.name = "hull"
@@ -592,7 +597,7 @@ func _fit() -> void:
 # The ship's visual centre in the board's frame, for camera targets, labels and fallback effects.
 # Keep the rules root on its hex so a flown path, revive or hit reaction cannot reset the lift.
 func visual_position() -> Vector3:
-	return position + Vector3.UP * (hull_lift + band_y) + basis * (_guard_local_offset + _rest_s)
+	return position + Vector3.UP * (hull_lift + band_y) + basis * (_guard_local_offset + _rest_s + foot_shift)
 
 
 # Issue 2471: set the drawn hull's rest pose. The first one on a ship lands at once (setup, before its effects are keyed);
@@ -616,7 +621,7 @@ func rest_half() -> Vector3:
 
 # The drawn hull's settled offset from the rules root in the board frame, and its settled drawn yaw.
 func rest_offset() -> Vector3:
-	return Basis(Vector3.UP, cur_yaw) * rest_shift
+	return Basis(Vector3.UP, cur_yaw) * (rest_shift + foot_shift)
 
 
 func rest_position() -> Vector3:
@@ -628,7 +633,7 @@ func rest_heading() -> float:
 
 
 func _rest_xf() -> Transform3D:
-	return rest_xf(_rest_y, _rest_s, _rest_k, hull_lift + band_y)
+	return rest_xf(_rest_y, _rest_s + foot_shift, _rest_k, hull_lift + band_y)   # R497: foot_shift puts a two-hex hull half a hex ahead of its stern
 
 
 # Issue 2471: the drawn rest pose as a transform in the hull pivot's frame: a turn about the hull's own centre (on the
@@ -852,7 +857,7 @@ func _draw_drop() -> void:
 		yaw = atan2(to_cam.x, to_cam.z) - rotation.y
 	# the quad's own height axis stretches (not the parent's x), so it never shears with heading (Fable, PR 1874 item 10)
 	if _guard_local_offset.is_zero_approx():
-		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(0, plane + h * 0.5, 0))
+		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(foot_shift.x, plane + h * 0.5, 0))   # R497: under the footprint centre
 	else:
 		var foot := Vector3(0, plane, 0)
 		var along := top - foot
@@ -862,7 +867,7 @@ func _draw_drop() -> void:
 			side = along.cross(Vector3.RIGHT).normalized()
 		var face := side.cross(along).normalized()
 		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
-	drop_dot.transform = Transform3D(Basis.IDENTITY, Vector3(0, plane, 0))
+	drop_dot.transform = Transform3D(Basis.IDENTITY, Vector3(foot_shift.x if _guard_local_offset.is_zero_approx() else 0.0, plane, 0))   # R497: under a two-hex ship's footprint centre
 
 
 # the anchor dot's colour and strength now (for the checks)
@@ -941,7 +946,7 @@ func _ring() -> void:
 	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
 	ring.mesh = LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
 	ring.material_override = LINE_STYLE.mark_material(EMBER)
-	ring.position.y = hull_lift - 0.3
+	ring.position = Vector3(foot_shift.x, hull_lift - 0.3, 0.0)   # R497: centred on a two-hex ship's whole footprint
 	ring.visible = false
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
@@ -966,13 +971,51 @@ func set_marker(friend: bool) -> void:
 	marker.name = "fx_marker"
 	# issue 2464 (RC9): the band's shape here, its width and colour from the shared marker law (render/line_style.gd)
 	var r0 := _footprint_radius()
-	marker.mesh = LINE_STYLE.mark_ring(r0 - 0.25, 48) if friend else LINE_STYLE.mark_broken_hex(r0 + 0.35)
+	if foot_shift.x > 0.0:   # R497: a two-hex ship's footprint covers both its hexes
+		marker.mesh = _two_hex_marker(friend)
+	else:
+		marker.mesh = LINE_STYLE.mark_ring(r0 - 0.25, 48) if friend else LINE_STYLE.mark_broken_hex(r0 + 0.35)
 	var m := LINE_STYLE.mark_material(Color.WHITE)
 	_color_marker(m)
 	marker.material_override = m
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.position.y = hull_lift - 0.25
 	add_child(marker)
+
+
+# R497 (issue 2501): a two-hex ship's footprint covers its stern hex (the root) and its bow hex (one hex along +x): yours is
+# a capsule around both hex centres, an enemy's the two hexes' outline with each side broken in the middle (the shared
+# side left out). The same marker law as every other ship (issue 2464): band pieces, width and colour from line_style.gd.
+func _two_hex_marker(friend: bool) -> ArrayMesh:
+	var len := HT.HEX_ACROSS
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if friend:
+		var r := 7.15
+		var pts: Array = []
+		for i in 25:   # stern half circle, then bow half circle
+			var a := PI * 0.5 + PI * i / 24.0
+			pts.append(Vector3(cos(a), 0, sin(a)) * r)
+		for i in 25:
+			var a := -PI * 0.5 + PI * i / 24.0
+			pts.append(Vector3(len, 0, 0) + Vector3(cos(a), 0, sin(a)) * r)
+		for i in pts.size():
+			LINE_STYLE.mark_band_into(st, pts[i], pts[(i + 1) % pts.size()])
+		return st.commit()
+	var r0 := _footprint_radius_one() + 0.35
+	for hex in [[Vector3.ZERO, 5], [Vector3(len, 0, 0), 2]]:
+		for i in 6:
+			if i == int(hex[1]):
+				continue
+			var a: Vector3 = hex[0] + Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0))) * r0
+			var b: Vector3 = hex[0] + Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0))) * r0
+			for seg in [[0.0, 0.38], [0.62, 1.0]]:
+				LINE_STYLE.mark_band_into(st, a.lerp(b, seg[0]), a.lerp(b, seg[1]))
+	return st.commit()
+
+
+func _footprint_radius_one() -> float:   # one hex's footprint radius (a cruiser fills its own hex)
+	return 7.4 + 1.25
 
 
 func _color_marker(mat: ShaderMaterial) -> void:
@@ -2113,7 +2156,7 @@ func _gl_clear_pose(t: float) -> Array:
 	var pose := _gl_base_pose(t)
 	var rest := _gl_rest_at(t)
 	var pos: Vector3 = pose[0]
-	pos += Basis(Vector3.UP, float(pose[1])) * (rest[1] as Vector3)
+	pos += Basis(Vector3.UP, float(pose[1])) * ((rest[1] as Vector3) + foot_shift)   # R497: a two-hex hull is drawn half a hex ahead of its stern
 	return [pos, float(pose[1]) + float(rest[0]), float(rest[2])]
 
 
