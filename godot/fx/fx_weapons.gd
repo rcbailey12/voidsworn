@@ -1096,6 +1096,8 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		# R504: cap the drawn torpedo for the small tubes. k already carries the volley's variation size (vsize, _shot), so the
 		# cap applies to the product of both sizes, the final drawn scale (Codex sol and Artoo on PRs 2446 and 2489). Torpedoes
 		# only; rockets, star rounds, the launch travel (pk) and the hit and sound weights stay as they are.
+		# The capped scale also drives the torpedo's ignition, exhaust trail and shoot-down effects (p["k"]), so an
+		# accented torpedo never trails an uncapped wake behind a capped body (Neon on PR 2489).
 		var body_scale: float = rk
 		if lk == "torp" and not old:
 			var vs := maxf(vsize, 0.001)
@@ -1122,7 +1124,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
 		var end := to if contact else to + scatter
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
-		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": rk,
+		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": body_scale, "k_raw": rk,
 			"seed": fx.rng.randf(), "last": t0, "mesh": _projectile_body(fx, lk, body_scale, eng * float(shot["power"]), faction), "dead_at": INF,
 			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": fac, "faction": faction}
 		if contact:

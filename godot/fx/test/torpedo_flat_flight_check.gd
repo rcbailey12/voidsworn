@@ -61,11 +61,12 @@ func _run() -> void:
 				if is_instance_valid(p["mesh"]):
 					var round_node := p["mesh"] as Node3D
 					var base := float(FXW.ROUND_SIZE[c[0]])
-					var pulse := float(p["k"]) / base   # both factors: vsize times the shot pulse
+					var pulse := float(p["k_raw"]) / base   # both factors: vsize times the shot pulse (uncapped)
 					var drawn_pulse: float = round_node.scale.x / (base * fx.unit * (0.55 if c[0] == "rockets" else 1.0))
 					if pulse > FXW.TORP_PULSE_CAP:
 						accented[c[0]] = true
 					var want: float = minf(pulse, FXW.TORP_PULSE_CAP) if c[0] == "torp" else pulse
+					check(is_equal_approx(float(p["k"]) / base, want), "%s trail and ignition scale %.3f should match the drawn round %.3f" % [c[0], float(p["k"]) / base, want])
 					check(is_equal_approx(drawn_pulse, want),
 						"%s drawn size %.3f should be %.3f (size product %.3f, torpedo cap %.2f)" % [c[0], drawn_pulse, want, pulse, FXW.TORP_PULSE_CAP])
 					round_node.queue_free()
