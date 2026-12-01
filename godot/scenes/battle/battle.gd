@@ -3448,7 +3448,7 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 	# issue 2471: the drawn rest pose at the end hex, solved before the band so the band sees where the hull is drawn
 	var rest := {"yaw": 0.0, "shift": Vector3.ZERO} if charge else _solve_rest(u, sv, end, end_yaw)
 	if not charge and not obstacles.is_empty():
-		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * (rest["shift"] as Vector3)
+		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * ((rest["shift"] as Vector3) + sv.foot_shift)   # R497: the drawn centre
 		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
 	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
 		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"],
@@ -5179,7 +5179,7 @@ func _fans(id: String, host: Node3D = null) -> void:
 		return
 	fan_root = Node3D.new()
 	(host if host != null else views[id]).add_child(fan_root)
-	fan_root.position.y = -0.35
+	fan_root.position = Vector3(views[id].foot_shift.x, -0.35, 0.0)   # R497: arcs are measured from a two-hex ship's footprint centre
 	var done := {}
 	for w in ru["weapons"]:
 		var arc := str(w["arc"])
@@ -5225,7 +5225,7 @@ func _enemy_fans(id: String) -> void:
 	efan_root = Node3D.new()
 	efan_root.name = "EnemyArcs"
 	views[id].add_child(efan_root)
-	efan_root.position.y = -0.36
+	efan_root.position = Vector3(views[id].foot_shift.x, -0.36, 0.0)   # R497: from the footprint centre, as the rules measure arcs
 	var col: Color = Board.LS.ROLE["arc_enemy"]
 	var done := {}
 	# the fans stop at the board edge (a long gun's range ran out over open space in the PC pictures)
@@ -8380,7 +8380,8 @@ func _panel_info(player_only := false) -> Dictionary:
 	var mine_up: bool = u["side"] == "player" and id == sel and api.phase == "player"
 	var pst = _shot_state(tgt) if mine_up else null
 	var burn_volley := _volley_preview(id, _shown_set(tgt), tgt, pst, _aim_sec(tgt)) if mine_up and atk != null and target == tgt else {}
-	var distance := int(api.R.hdist(pst if pst != null else u, VU[tgt])) if VU.has(tgt) else -1
+	var from = api.R.posView(ru, pst["q"], pst["r"], pst.get("f")) if (pst != null and ru != null) else u   # R497: the planned pose keeps a two-hex footprint
+	var distance := int(api.R.hdist(from, VU[tgt])) if VU.has(tgt) else -1
 	for w in u["weapons"]:
 		var wi := int(w["i"])
 		var rw = ru["weapons"][wi]

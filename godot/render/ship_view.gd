@@ -2159,7 +2159,7 @@ func _gl_clear_pose(t: float) -> Array:
 	var pose := _gl_base_pose(t)
 	var rest := _gl_rest_at(t)
 	var pos: Vector3 = pose[0]
-	pos += Basis(Vector3.UP, float(pose[1])) * (rest[1] as Vector3)
+	pos += Basis(Vector3.UP, float(pose[1])) * ((rest[1] as Vector3) + foot_shift)   # R497: a two-hex hull is drawn half a hex ahead of its stern
 	return [pos, float(pose[1]) + float(rest[0])]
 
 
