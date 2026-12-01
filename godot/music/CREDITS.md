@@ -360,5 +360,6 @@ branch `pc-out-music2485` at `e66c63d7`, list `contrib/opus/sound/elevenlabs_mus
   music terms apply. No attribution is required.
 - Seam fix (Ryan, Dec 1 2026 02:20 UTC: the wrap was "obvious on meridian, map sector 1 and 3"). Those three now loop
   inside the music where the bars after the loop end best match the bars after its start (pitch and band similarity,
-  scored before and after the seam): Directorate bars 9 to 24 (40 s), map sector 1 bars 4 to 15 (43.8 s, two-beat
-  fold), map sector 3 bars 1 to 14 (50.9 s), each with a one-beat equal-power fold. Option B cuts are on the listening page.
+  scored before and after the seam): Directorate bars 9 to 24 (40 s) and map sector 3 bars 1 to 14 (50.9 s), each with
+  a one-beat equal-power fold, and map sector 1 bars 4 to 15 (43.8 s) with a two-beat equal-power fold. Ryan picked
+  these (option A) on Dec 1 2026 02:33 UTC; the option B cuts are on the listening page.
