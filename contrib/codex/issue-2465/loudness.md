@@ -19,7 +19,7 @@ Movement loops use a dedicated engines bus and a separate 24-voice allowance. Hi
 
 ## Reproduce
 
-`node godot/audio/test/weapon_loudness.js --report board/issue-2465-loudness.md`. FFmpeg must be on PATH or in `FFMPEG_EXE`. Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.
+`node godot/audio/test/weapon_loudness.js --report contrib/codex/issue-2465/loudness.md`. FFmpeg must be on PATH or in `FFMPEG_EXE`. Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.
 
 | Cue | Weight band | Target LUFS | Nominal LUFS per take | Worst error LU | Highest dBTP |
 | --- | ---: | ---: | --- | ---: | ---: |
