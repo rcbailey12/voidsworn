@@ -59,6 +59,7 @@ func _run() -> void:
 	_ok(st["mode"] == "map" and st["single"] != "", "map loop playing")
 	# issue 2485: each sector plays its new map loop, cut to its exact bar grid
 	var loops: Dictionary = m.get("_map_loops")
+	_ok(loops == {"1": "map_s1_2485", "2": "map_s2_2485", "3": "map_s3_2485"}, "the three picked map loops are wired")
 	for sector in loops:
 		m.call("play_map", int(sector))
 		_ok(String(m.call("state")["single"]) == String(loops[sector]), "sector %s plays %s" % [sector, loops[sector]])
@@ -96,6 +97,7 @@ func _run() -> void:
 	# boss fight: the boss theme is the intense layer, and a boss win plays the champion sting
 	var boss_id := String(man.get("battle", {}).get("boss", ""))
 	var boss_pair: Array = (m.get("_stem_pairs") as Dictionary).get("boss", [])
+	_ok(boss_pair == ["boss_2485_calm", "boss_2485_full"], "the picked boss pair is wired")
 	m.call("play_battle", "voidsworn", "chorus", true)
 	_step(m, 3.0)
 	if boss_pair.size() == 2:
