@@ -57,8 +57,10 @@ func _initialize() -> void:
 
 
 # s1 with the first player ship acting, out of moves, one gun fired, every enemy far off its bow
-func _setup(ab: String) -> void:
-	api.new_battle_scenario("s1")
+var cmd_ok := false
+func _setup(ab: String, scen := "s1", cmd := false) -> void:
+	api.new_battle_scenario(scen)
+	cmd_ok = api.command() if cmd else false   # the admiral's Command, played through the real action (RULEBOOK 12.2)
 	ship = api.R.alive("player")[0]
 	ship["ab"] = ab
 	ship["abCd"] = 0
@@ -94,9 +96,11 @@ func _any_gun_can() -> bool:
 
 
 # A spent ship with Overburn ready, boxed in by rock except an open lane off its bow+dd side with a foe at the lane's end.
-# With swap, an ally holds another hex beside it and Standard Rotation (Iron) is in play. Returns the foe's id.
-func _lane_fixture(mpv: int, dd: int, block_t, swap: bool) -> String:
-	_setup("overburn")
+# scen "" is s1 with no admiral tree; a tree scenario (its lineage as the scenario sets it) plays its admiral's Command
+# first through api.command(). t_heg_rotation (Maren's Standard Rotation, Iron) also puts an ally at the stern for the
+# swap. Returns the foe's id.
+func _lane_fixture(mpv: int, dd: int, block_t, scen := "") -> String:
+	_setup("overburn", "s1" if scen == "" else scen, scen != "")
 	var R = api.R
 	ship["mp"] = mpv; ship["postMp"] = mpv; ship["turnsLeft"] = 1
 	for k2 in range(-3, 4):
@@ -107,16 +111,98 @@ func _lane_fixture(mpv: int, dd: int, block_t, swap: bool) -> String:
 	var nq := int(ship["q"]) + int(dv[0]); var nr := int(ship["r"]) + int(dv[1])
 	R.B["terrain"].erase(R.hkey(nq, nr)); R.B["terrain"].erase(R.hkey(nq + int(dv[0]), nr + int(dv[1])))
 	var foe: Dictionary = R.alive("enemy")[0]
+	for e in R.alive("enemy"):   # every other foe well away
+		if not is_same(e, foe): e["q"] = int(ship["q"]) + 30; e["r"] = -20
 	foe["q"] = nq + int(dv[0]); foe["r"] = nr + int(dv[1])
-	if swap:
+	var allies := []
+	for a in R.alive("player"):
+		if not is_same(a, ship) and not R.jt(a.get("isSq")): allies.append(a)
+	for a in allies: a["q"] = int(ship["q"]) - 30; a["r"] = 20   # allies away, unless the swap fixture wants one beside it
+	if scen == "t_heg_rotation" and allies.size() > 0:
 		var bv = R.DIRS[(int(ship["facing"]) + 3) % 6]   # the stern side, away from the lane
 		var aq := int(ship["q"]) + int(bv[0]); var ar := int(ship["r"]) + int(bv[1])
 		R.B["terrain"].erase(R.hkey(aq, ar))
-		for a in R.alive("player"):
-			if not is_same(a, ship) and not R.jt(a.get("isSq")): a["q"] = aq; a["r"] = ar; break
-		R.B["tree"] = [{"k": "rotation", "key": "maren:A:1:1"}]
-		R.B["cmd"] = {"id": "iron", "side": "player", "round": R.B["round"], "tier": 0}
+		allies[0]["q"] = aq; allies[0]["r"] = ar
 	return str(foe["id"])
+
+
+# What the ship can really reach, played with the real actions on fresh fixtures: the hexes it can end on, plus every ram
+# target after each run of up to three turns in place (rotateUnit), with Overburn used first (useAbility) when ob is set.
+# The oracle the query (abilityUseful, _moveOptions) is held to (Codex round 7).
+var mirror_seen := false
+var swap_seen := false
+func _real_options(mpv: int, dd: int, block_t, scen: String, ob: bool) -> Dictionary:
+	var R = api.R
+	var opts := {}
+	var seqs: Array = [[]]
+	var frontier: Array = [[]]
+	for depth in 3:
+		var nxt: Array = []
+		for sq in frontier:
+			for d in [1, 5]: nxt.append(sq + [d])
+		seqs.append_array(nxt); frontier = nxt
+	for sq in seqs:
+		_lane_fixture(mpv, dd, block_t, scen)
+		if ob and not R.useAbility(ship): return {"overburn refused": true}
+		if sq.is_empty():
+			for k in _dest_keys(): opts[k] = true
+		var at := [int(ship["q"]), int(ship["r"])]
+		for d in sq: R.rotateUnit(ship, d)
+		if R.jt(ship.get("treeMirrorUsed")): mirror_seen = true
+		if at != [int(ship["q"]), int(ship["r"])]: swap_seen = true
+		var ri = R.ramInfo(ship)
+		if ri != null: opts["ram:" + str(ri.t["id"])] = true
+	return opts
+
+
+# The mirror replay: t_mirrorturns with its Command played, a ship that has not fired with one ready bow gun bearing on a
+# foe dead ahead, rock all round except a lane off bow+2 with a second foe at its end, no movement until Overburn. Returns
+# the lane foe's id, or "" if the scenario does not fit.
+func _mirror_fixture(block_t) -> String:
+	_setup("overburn", "t_mirrorturns", true)
+	var R = api.R
+	ship["postFire"] = false; ship["mp"] = 0; ship["postMp"] = 0; ship["turnsLeft"] = 2
+	var gun := -1
+	for i in ship["weapons"].size():
+		var w: Dictionary = ship["weapons"][i]
+		w["fired"] = true
+		if gun < 0 and w["k"] not in ["flak", "torp"]: gun = i
+	if gun < 0: return ""
+	var mid := false   # a hex with the whole box and lane on the board
+	for cq in range(-12, 13):
+		for cr in range(0, 24):
+			var ok := true
+			for k2 in range(-3, 4):
+				for j2 in range(-3, 4):
+					if R.hdist({"q": cq, "r": cr}, {"q": cq + k2, "r": cr + j2}) <= 3 and not R.onBoard(cq + k2, cr + j2): ok = false
+			if ok and R.unitAt(cq, cr) == null:
+				ship["q"] = cq; ship["r"] = cr; mid = true; break
+		if mid: break
+	if not mid: return ""
+	ship["weapons"][gun]["fired"] = false; ship["weapons"][gun]["cdLeft"] = 0; ship["weapons"][gun]["arc"] = "F"
+	ship["weapons"][gun]["r"] = 1   # a short bow gun: only the foe dead ahead, so the mirror sends either first turn back to it
+	for k2 in range(-3, 4):
+		for j2 in range(-3, 4):
+			var cq := int(ship["q"]) + k2; var cr := int(ship["r"]) + j2
+			if (k2 != 0 or j2 != 0) and R.hdist(ship, {"q": cq, "r": cr}) <= 2: R.B["terrain"][R.hkey(cq, cr)] = block_t
+	var foes: Array = R.alive("enemy")
+	if foes.is_empty(): return ""
+	if foes.size() < 2:   # the scenario fields one foe; a copy of it is the one dead ahead
+		var twin: Dictionary = foes[0].duplicate(true)
+		twin["id"] = str(foes[0]["id"]) + "_twin" if foes[0]["id"] is String else 9901
+		R.B["units"].append(twin)
+		foes = R.alive("enemy")
+	for e in foes: e["q"] = int(ship["q"]) + 30; e["r"] = -20
+	for a in R.alive("player"):
+		if not is_same(a, ship) and not R.jt(a.get("isSq")): a["q"] = int(ship["q"]) - 30; a["r"] = 20
+	var av = R.DIRS[int(ship["facing"]) % 6]
+	var aq := int(ship["q"]) + int(av[0]); var ar := int(ship["r"]) + int(av[1])
+	R.B["terrain"].erase(R.hkey(aq, ar)); foes[0]["q"] = aq; foes[0]["r"] = ar
+	var dv = R.DIRS[(int(ship["facing"]) + 2) % 6]
+	var nq := int(ship["q"]) + int(dv[0]); var nr := int(ship["r"]) + int(dv[1])
+	R.B["terrain"].erase(R.hkey(nq, nr)); R.B["terrain"].erase(R.hkey(nq + int(dv[0]), nr + int(dv[1])))
+	foes[1]["q"] = nq + int(dv[0]); foes[1]["r"] = nr + int(dv[1])
+	return str(foes[1]["id"])
 
 
 # the hexes the acting ship can end on now, sorted
@@ -321,34 +407,94 @@ func _run() -> void:
 	for mpv in [1, 2, 3]:
 		for dd in [1, 5]:
 			if not lane.is_empty(): break
-			var fid := _lane_fixture(mpv, dd, block_t, false)
+			var fid := _lane_fixture(mpv, dd, block_t)
 			R.rotateUnit(ship, dd)   # no Overburn: the turn eats the last point
 			var no_ob = R.ramInfo(ship)
-			fid = _lane_fixture(mpv, dd, block_t, false)
+			fid = _lane_fixture(mpv, dd, block_t)
 			var hexes_b := _dest_keys()
-			R.useAbility(ship)
+			check(R.useAbility(ship), "lane mp%d bow+%d: Overburn is used for real" % [mpv, dd])
 			var hexes_a := _dest_keys()
 			R.rotateUnit(ship, dd)
 			var with_ob = R.ramInfo(ship)
 			if no_ob == null and with_ob != null and str(with_ob.t["id"]) == fid and hexes_b == hexes_a: lane = [mpv, dd]
 	check(not lane.is_empty(), "a ram only a turn plus Overburn reaches, played for real: no ram without it, the ram with it, the same hexes to end on")
 	if not lane.is_empty():
-		_lane_fixture(lane[0], lane[1], block_t, false)
+		_lane_fixture(lane[0], lane[1], block_t)
 		check(R.abilityUseful(ship) and R.ramInfo(ship) == null, "that ram counts: Overburn is useful, though no ram lies on the starting heading (movement %d, lane at bow+%d)" % lane)
-		# Standard Rotation (Maren, Iron): the real turn swaps the ship with the ally beside it, so that ram never happens;
-		# the query plays the turn on a copy and agrees (Codex round 6)
-		_lane_fixture(lane[0], lane[1], block_t, true)
+		# Standard Rotation (Maren's lineage from the scenario, Iron played through the real Command): the real turn swaps
+		# the ship with the ally beside it, so that ram never happens; the query plays the turn on a copy and agrees
+		_lane_fixture(lane[0], lane[1], block_t, "t_heg_rotation")
+		check(cmd_ok and R.treeSkill("rotation") != null and R.cmdActive("player", "iron"), "Maren's scenario: Standard Rotation in the tree and Iron given through the Command")
 		var useful_swap: bool = R.abilityUseful(ship)
 		var at := [int(ship["q"]), int(ship["r"])]
-		R.useAbility(ship)
+		check(R.useAbility(ship), "Standard Rotation: Overburn is used for real")
 		R.rotateUnit(ship, lane[1])
 		var swapped: bool = at != [int(ship["q"]), int(ship["r"])]
 		check(swapped and R.ramInfo(ship) == null, "Standard Rotation: the real turn swaps the ship with its ally and no ram follows")
 		check(not useful_swap, "so Overburn is not counted useful there (the query plays the turn on a copy)")
-		_lane_fixture(lane[0], lane[1], block_t, true)
+		_lane_fixture(lane[0], lane[1], block_t, "t_heg_rotation")
 		var snap := str(R.B)
+		var seed: int = R.rng.rng_s
 		R.abilityUseful(ship); R.canStillAct(ship)
-		check(str(R.B) == snap, "the played query leaves the live battle unchanged")
+		check(str(R.B) == snap and R.rng.rng_s == seed, "the played query leaves the live battle and the dice unchanged")
+	# the query against the real actions (Codex round 7): for s1, Maren's Standard Rotation and the mirror turn (each
+	# lineage from its scenario, the Command played for real), every lane side and movement, Overburn counts exactly when
+	# the real turns after it reach something they do not reach without it
+	mirror_seen = false; swap_seen = false
+	var agree := 0; var total := 0; var gains := 0
+	var misses := []
+	for scen in ["", "t_heg_rotation", "t_mirrorturns"]:
+		for mpv in [1, 2]:
+			for dd in [1, 2, 4, 5]:
+				var before := _real_options(mpv, dd, block_t, scen, false)
+				var after := _real_options(mpv, dd, block_t, scen, true)
+				var gain := false
+				for k in after:
+					if not before.has(k): gain = true
+				_lane_fixture(mpv, dd, block_t, scen)
+				var said: bool = R.abilityUseful(ship)
+				total += 1
+				if after.has("overburn refused"): misses.append("%s mp%d bow+%d: Overburn refused" % [scen, mpv, dd]); continue
+				if gain: gains += 1
+				if said == gain: agree += 1
+				else: misses.append("%s mp%d bow+%d: query %s, real %s" % [scen if scen != "" else "s1", mpv, dd, str(said), str(gain)])
+	check(misses.is_empty(), "Overburn's verdict matches the real actions in all %d fixtures (%d with a gain) %s" % [total, gains, str(misses)])
+	check(gains > 0 and gains < total, "the oracle sees both answers (%d of %d gain)" % [gains, total])
+	# the replay Codex round 7 found: the mirror turn (Thorne's lineage from its scenario, the Command played for real, which
+	# also gives the rider's free turns) sends the first turn straight back to the start heading, a gun bearing there; only
+	# the mirror flag differs from the start, so a search keyed on position, heading and movement stopped there and never
+	# tried the turns after it (0, 0, 1, 2) that bring the lane, and the ram, round
+	var rams_q := []
+	var rams_r := []
+	var mirror_case := _mirror_fixture(block_t)
+	check(mirror_case != "" and cmd_ok and R.riderFace(ship) and R.treeSkill("mirrorTurns") != null, "mirror replay: the scenario's lineage, the Command and its free turns are in play (%s)" % mirror_case)
+	if mirror_case != "":
+		check(R.useAbility(ship), "mirror replay: Overburn is used for real")
+		for k in R._moveOptions(ship):
+			if str(k).begins_with("ram:"): rams_q.append(str(k))
+		var seqs: Array = [[]]
+		var frontier: Array = [[]]
+		for depth in 3:
+			var nxt: Array = []
+			for sq in frontier:
+				for d in [1, 5]: nxt.append(sq + [d])
+			seqs.append_array(nxt); frontier = nxt
+		var first_back := false
+		for sq in seqs:
+			_mirror_fixture(block_t)
+			R.useAbility(ship)
+			var f0 := int(ship["facing"])
+			for i in sq.size():
+				R.rotateUnit(ship, sq[i])
+				if i == 0 and int(ship["facing"]) == f0 and R.jt(ship.get("treeMirrorUsed")): first_back = true
+			var ri = R.ramInfo(ship)
+			if ri != null and not rams_r.has("ram:" + str(ri.t["id"])): rams_r.append("ram:" + str(ri.t["id"]))
+		rams_q.sort(); rams_r.sort()
+		check(first_back, "mirror replay: a real first turn ends back on the start heading with the mirror spent")
+		check(rams_r.has("ram:" + mirror_case), "mirror replay: the real turns that follow reach the ram")
+		check(rams_q == rams_r, "mirror replay: the query lists the same ram targets as the real turns (%s vs %s)" % [str(rams_q), str(rams_r)])
+	check(mirror_seen, "the mirror turn fired on a real turn in that walk")
+	check(swap_seen, "Standard Rotation swapped on a real turn in that walk")
 	# out in the open, from a fresh fixture: Overburn reaches new hexes, so it is useful
 	_setup("overburn")
 	ship["mp"] = 2; ship["postMp"] = 2

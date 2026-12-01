@@ -8241,6 +8241,15 @@ func _pivotStates(u, visit: Callable) -> void:
 		if keep[k] == null: u.erase(k)
 		else: u[k] = keep[k]
 
+const _STATE_KEY_SKIP := ["log", "treeStats", "fstat"]
+func _stateKey() -> String:
+	var parts := []
+	var keys: Array = B.keys()
+	keys.sort()
+	for k in keys:
+		if not _STATE_KEY_SKIP.has(k): parts.append([k, B[k]])
+	return str(parts)
+
 func _pivotStatesPlayed(u, visit: Callable) -> void:
 	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
 	events_on = false; hook_cb = null
@@ -8255,11 +8264,10 @@ func _pivotStatesPlayed(u, visit: Callable) -> void:
 		if x == null: continue
 		for d in seq:
 			if canRotate(x): _rotateUnit_raw(x, d)
-		var parts := []
-		for y in B["units"]:
-			if not jt(y.get("dead")): parts.append([y["id"], y["q"], y["r"], y["facing"]])
-		for k in _PIVOT_KEYS: parts.append(x.get(k))
-		var sk := str(parts)
+		# Two runs are the same state only when the whole battle matches, every field of every unit and the battle's own
+		# records alike (a tree effect can spend or set any of them, such as the mirror turn's treeMirrorUsed: Codex round
+		# 7); only the log and the telemetry counters, which no rule reads, are left out.
+		var sk := _stateKey()
 		if seen.has(sk): continue
 		seen[sk] = true
 		visit.call(x)
