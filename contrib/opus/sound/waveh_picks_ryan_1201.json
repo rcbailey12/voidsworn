@@ -374,5 +374,5 @@
    "note": "agree with t3 and t2 as usable but t4 best"
   }
  },
- "shield_rule": "Chorus and Eclipse have no shields (tables.json lessons.ion). shield_hit_chorus and shield_hit_eclipse are not wired as shield sounds; Board pick: Chorus t1 becomes the Eclipse hull hit, pending Ryan."
+ "shield_rule": "Chorus and Eclipse have no shields (tables.json ion lessons), so shield_hit_chorus and shield_hit_eclipse are not wired for them. Ryan (Dec 1 20:50 UTC): shield_hit_chorus t1 sounds like a shield hit, keep it a shield hit. Board pick: wire it as the Sunward shield hit (Sunward was a redo); Glasswright shield hit is still redone. Pending Ryan."
 }
