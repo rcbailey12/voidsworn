@@ -549,3 +549,4 @@ Table moved word for word to `docs/archive/findings_r001_r400.md` (issue 1661, N
 ### Research and outside models
 
 Table moved word for word to `docs/archive/findings_r001_r400.md` (issue 1661, Nov 30 2026).
+| R513 | Ryan, Dec 1 2026 18:55 and 18:56 UTC (Board thread): "It looks like there will be a usage reset of Codex in ~5 hours, so let's burn Codex usage hard until then. Ve ambitious without breaking our path. Is there parallel work we can do? Astra reviews?" then "Cool, use Astra where you can too for prep. Let's be ambitious without breaking our pipeline" | R502: gpt-6.2-astra only for big plans and roadmap. | Until the Codex usage reset (about Dec 1 2026 24:00 UTC), Astra may also run prep jobs (readiness audits, design docs, draft briefs: 2592, 2594, 2595, 2596) beside its plan reviews; after the reset R502 applies again. | one-off job decision |
