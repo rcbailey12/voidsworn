@@ -387,6 +387,7 @@ if (probe) {
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
+  if (process.env.STUB_PROFILE_LEAK === 'agent') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture agent write');
   if (process.env.STUB_PARK_SCRATCH === '1') fs.renameSync(process.env.TEMP, process.env.TEMP + '.parked');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
@@ -458,7 +459,7 @@ const gitPath = run('where.exe', ['git.exe']).text.trim().split(/\r?\n/)[0];
 const mirror = path.join(root, 'shared mirror.git');
 const defaults = {
   PYTHONDONTWRITEBYTECODE: '0', // Both launchers must override this for the probe and agent children.
-  APPDATA: path.join(root, 'player-profile-fixture'), PC_TEST_PLAYER_EXE: '',
+  APPDATA: path.join(root, 'player-profile-fixture'), PC_TEST_PROFILE_PLAYING: '',
   PC_RUNNER_TEST: '1', PC_TEST_SOURCE: source, PC_TEST_MIRROR: mirror,
   PC_TEST_PREFLIGHT: agent, PC_TEST_GIT: gitPath, PC_REAL_GIT: gitPath, PC_TEST_RETRY_SECONDS: '0',
   PC_TEST_STOP_BEFORE_PUBLISH: '1', WORK_TEST_AGENT: agent, CODEX_TEST_AGENT: agent, WORK_SKIP_CHECKS: '1',
@@ -466,6 +467,7 @@ const defaults = {
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
   STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '', STUB_PARK_SCRATCH: '',
+  STUB_PROFILE_LEAK: '', STUB_PLAYER_FILE: '',
   // Issue 722: about 68 GB fake free space, above the 60 GB floor, so fixture runs pass the space check on any host;
   // the dedicated floor tests force 100 MB instead. Settings and hashes fixtures stay unset unless a test names them.
   PC_TEST_SPACE_FREE_MB: '70000', PC_TEST_SETTINGS: '', PC_TEST_HASHES: '',
@@ -520,15 +522,19 @@ const { spawnSync } = require('child_process');
 const { COMSPEC, CODEX_TEST_AGENT, WORK_TEST_AGENT, STUB_WATCHDOG_ARGS } = process.env;
 const [, quotedExe, bareExe, args] = /^\\d+ (?:"([^"]+)"|(\\S+)) (.*)$/.exec(STUB_WATCHDOG_ARGS);
 const exe = quotedExe || bareExe;
+assert.strictEqual(process.env.APPDATA, path.join(process.env.PC_RUN_SCRATCH, 'agent-profile'));
+assert.strictEqual(process.env.LOCALAPPDATA, process.env.APPDATA);
 if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') {
   const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
   assert(TEMP && TEMP === TMP && TEMP === TMPDIR && TEMP === PC_RUN_SCRATCH);
   fs.writeFileSync(path.join(TEMP, 'standing-checks.txt'), 'writable');
+  if (process.env.STUB_PROFILE_LEAK === 'standing') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture standing check write');
   process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
 }
-if (args === '/c tools\\\\pc\\\\parity.bat nopause') process.exit(0);
-assert.strictEqual(process.env.APPDATA, path.join(process.env.PC_RUN_SCRATCH, 'agent-profile'));
-assert.strictEqual(process.env.LOCALAPPDATA, process.env.APPDATA);
+if (args === '/c tools\\\\pc\\\\parity.bat nopause') {
+  if (process.env.STUB_PROFILE_LEAK === 'parity') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture parity write');
+  process.exit(0);
+}
 let cmd;
 if (exe.toLowerCase() === COMSPEC.toLowerCase()) {
   assert([CODEX_TEST_AGENT, WORK_TEST_AGENT].some(agent => args === '/d /s /c ""' + agent + '""'), args);
@@ -545,6 +551,7 @@ process.exitCode = result.status ?? 125;
 const tools = fixtureTools('launchers');
 const faultTools = fixtureTools('accounting runner', 'accounting');
 const deliveryTools = fixtureTools('delivery runner', 'delivery');
+const canaryTools = fixtureTools(path.join('profile-canary', 'build_d', 'tools', 'pc'), 'delivery');
 const fixtureManifests = new Map();
 function fixtureManifest(dir) {
   if (!fixtureManifests.has(dir)) {
@@ -621,6 +628,55 @@ async function job(arm, label, extra = {}) {
 }
 const fixtureSetupSeconds = (Date.now() - started) / 1000;
 console.log('Fixture setup: ' + fixtureSetupSeconds.toFixed(2) + ' s (tiny shared source and stubs; retry delay 0 s)');
+async function testProfileGuard() {
+  // Canary one Codex lane with its own tools copy and a bare TEMP remote. No network, paid calls or live lane changes.
+  for (const [arm, phase, launchers] of [
+    ['codex', 'parity', canaryTools], ['openai', 'agent', faultTools], ['openai', 'standing', faultTools],
+  ]) {
+    const label = 'profile-' + phase;
+    const source = fixtureSource(label);
+    const player = path.join(root, label, 'player');
+    const leak = path.join(player, 'Godot', 'app_userdata', 'Voidsworn', 'logs', 'godot.log');
+    write(leak, 'fixture player log');
+    const r = await job(arm, label, { STUB_RUNNER_TOOLS: launchers, PC_TEST_SOURCE: source,
+      PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0',
+      APPDATA: player, STUB_PROFILE_LEAK: phase, STUB_PLAYER_FILE: leak });
+    assert.equal(r.code, 14, r.text + r.result);
+    assert.equal(r.state.status, 'failed', r.result);
+    assert.match(r.result, /game profile guard FAILED, changed: logs\\godot\.log/);
+    assert.match(r.result, new RegExp(phase === 'agent' ? 'Failed step: agent-run' : 'Failed step: checks-run'));
+    if (phase !== 'agent') {
+      assert.match(r.result, /game profile guard passed \(agent\)/);
+      assert.equal(read(path.join(r.out, 'check_exits.txt')).trim(), '0 0', 'both runner checks really completed');
+    }
+    assert(!fs.existsSync(path.join(r.out, 'push.txt')), r.result);
+    if (arm === 'openai') {
+      const rows = read(path.join(r.env.WORK_ROOT, 'openai_spend.txt')).trim().split(/\r?\n/).map(JSON.parse);
+      assert.equal(rows.length, 1, 'charge must be recorded exactly once');
+      assert.equal(rows[0].status, 'estimated');
+      assert(rows[0].input > 1000 && rows[0].estimated_usd > 0, 'probe and agent token usage were recorded');
+    }
+  }
+  pass('lane C Codex canary and Workhorse fixtures block delivery on profile writes during the agent, standing checks or parity, and keep paid usage');
+  const manual = path.join(root, 'manual-profile proof');
+  const player = path.join(manual, 'player');
+  const log = path.join(player, 'Godot', 'app_userdata', 'Voidsworn', 'logs', 'godot.log');
+  write(log, 'fixture player log');
+  write(path.join(manual, 'status.json'), '{"status":"checked_push"}');
+  const cmd = '""' + path.join(canaryTools, 'codex_issue.bat') + '" checks "' + manual + '""';
+  const env = { ...defaults, TEMP: root, TMP: root, TMPDIR: root, APPDATA: player,
+    PC_RUN_SCRATCH: '', PC_RUN_TEMP: '', STUB_PLAYER_FILE: log };
+  const clean = await runEntryPoint(cmd, env);
+  assert.equal(clean.code, 0, clean.text);
+  assert.match(read(path.join(manual, 'result.txt')), /game profile guard passed \(manual checks\)/);
+  assert.equal(read(log), 'fixture player log');
+  const leak = await runEntryPoint(cmd, { ...env, STUB_PROFILE_LEAK: 'parity' });
+  assert.equal(leak.code, 14, leak.text);
+  assert.match(leak.text, /game profile guard FAILED/);
+  assert.equal(read(path.join(manual, 'check_exits.txt')).trim(), '0 0');
+  assert.equal(read(path.join(manual, 'status.json')), '{"status":"checked_push"}', 'manual checks must not change an existing run status');
+  pass('standalone Codex checks create their own profile and guard even without a lane scratch directory');
+}
 async function testAccounting() {
   // Issue 985: exercise real PS accounting with only token fixtures, never a key or provider call.
   const spendRoot = path.join(root, 'openai accounting'); fs.mkdirSync(spendRoot, { recursive: true });
@@ -2182,7 +2238,7 @@ async function testRunnerStartChecks() {
 (async () => { try {
   testR466KeyScope();
   if (!process.argv.includes('--r466')) testLaneRouting();
-  shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools]);
+  shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools, canaryTools]);
   if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
@@ -2191,13 +2247,14 @@ async function testRunnerStartChecks() {
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);
   console.log(profileTest.text.trim());
+  if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
   await testWorkhorseSlots();
   // Keep the model-selection fixture's startup independent of the parallel fault cases.
   await testOpenAIModels();
   await parallel([
-    testAccounting, testAccountingFaults,
+    testAccounting, testAccountingFaults, testProfileGuard,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
     testClaimRules, testClaimFailures, testFailureReports, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,

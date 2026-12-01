@@ -18,7 +18,17 @@ function Write-Fixture($path, $content) {
   [IO.File]::WriteAllText($path, $content)
 }
 function Assert-Test($ok, $detail) { if (-not $ok) { throw $detail } }
-function Run-GuardCase($name, $expectedExit, $expectedLog) {
+# Simulate the CIM results used by the real Test-RyanPlaying, without starting or closing Ryan's game.
+function Get-CimInstance {
+  @(
+    [pscustomobject]@{ Name = 'Voidsworn.exe'; ThreadCount = 0; CommandLine = '' }
+    [pscustomobject]@{ Name = 'Godot.exe'; ThreadCount = 5; CommandLine = 'Godot.exe --headless --script res://test/profile_test.gd' }
+  )
+  if ($env:FIX_PROFILE_ACTION -like 'playing*') {
+    [pscustomobject]@{ Name = 'Voidsworn QA.exe'; ThreadCount = 3; CommandLine = '"C:\another folder\Voidsworn QA.exe"' }
+  }
+}
+function Run-GuardCase($name, $expectedExit, $expectedLog, [switch]$Checks) {
   $env:FIX_PROFILE_ACTION = $name
   $out = Join-Path $fixture ('out-' + $name)
   $null = [IO.Directory]::CreateDirectory($out)
@@ -29,27 +39,32 @@ function Run-GuardCase($name, $expectedExit, $expectedLog) {
   $env:PC_RUN_SCRATCH = [IO.File]::ReadAllText((Join-Path $out 'scratch_path.txt')).Trim()
   & $common agent-run $out codex_issue.bat | Out-Null
   $code = $LASTEXITCODE
+  if ($Checks) {
+    Assert-Test ($code -eq 0) "$name failed before the check phase"
+    & $common checks-run $out codex_issue.bat | Out-Null
+    $code = $LASTEXITCODE
+  }
   $result = [IO.File]::ReadAllText((Join-Path $out 'result.txt'))
   Assert-Test ($code -eq $expectedExit -and $result -match $expectedLog) "$name guard exit $code : $result"
   if ($code -ne 0) {
     $state = [IO.File]::ReadAllText((Join-Path $out 'status.json')) | ConvertFrom-Json
-    Assert-Test ($state.status -eq 'failed' -and -not (Test-Path -LiteralPath (Join-Path $out 'exit.txt'))) "$name failed run was not stopped"
+    Assert-Test ($state.status -eq 'failed') "$name failed run was not stopped"
   } else {
     $agentExit = [IO.File]::ReadAllText((Join-Path $out 'exit.txt')).Trim()
     Assert-Test ($agentExit -eq '23') "$name stub agent exit was $agentExit, expected 23"
   }
 }
 $saved = @{}
-foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PLAYER_EXE', 'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT')) {
+foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING', 'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT')) {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
-$playerProcess = $null; $passed = $false
+$passed = $false
 try {
   $env:APPDATA = Join-Path $fixture 'player roaming'
   $env:LOCALAPPDATA = Join-Path $fixture 'player local'
   $env:PC_RUN_TEMP = Join-Path $fixture 'scratch'
   $env:PC_RUNNER_TEST = '1'
-  $env:PC_TEST_PLAYER_EXE = Join-Path $fixture 'mock installed game\ProfileTestPlayer.exe'
+  $env:PC_TEST_PROFILE_PLAYING = '1'
   $env:FIX_GODOT = $Godot
   $null = [IO.Directory]::CreateDirectory($env:PC_RUN_TEMP)
   $env:FIX_PROFILE_PLAYER = Join-Path $env:APPDATA 'Godot\app_userdata\Voidsworn'
@@ -65,19 +80,27 @@ try {
   }
   Write-Fixture (Join-Path $fixture 'codex_issue.bat') @'
 @echo off
+if "%~1"=="agent-checks" goto :checks
 if not "%~1"=="agent-profile" exit /b 98
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent.ps1" agent
 exit /b %ERRORLEVEL%
+:checks
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent.ps1" checks
+if not "%ERRORLEVEL%"=="23" exit /b 99
+> "%O%\check_exits.txt" echo 0 0
+exit /b 0
 '@
   Write-Fixture (Join-Path $fixture 'agent.ps1') @'
+param([string]$Phase)
 $ErrorActionPreference = 'Stop'
 $expected = Join-Path $env:PC_RUN_SCRATCH 'agent-profile'
 if ($env:APPDATA -ne $expected -or $env:LOCALAPPDATA -ne $expected) { throw 'agent inherited the wrong profile' }
-if (Test-Path -LiteralPath (Join-Path $expected 'Godot\app_userdata')) { throw 'player data was copied into the profile' }
+if ($env:TEMP -ne $env:PC_RUN_SCRATCH -or $env:TMP -ne $env:TEMP -or $env:TMPDIR -ne $env:TEMP) { throw 'agent inherited the wrong TEMP' }
+if ($Phase -eq 'agent' -and (Test-Path -LiteralPath (Join-Path $expected 'Godot\app_userdata'))) { throw 'player data was copied into the profile' }
 foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_console.exe')) {
   if ([IO.File]::ReadAllText((Join-Path $expected "Godot\export_templates\4.7.2.stable\$name")) -ne $name) { throw 'missing export template' }
 }
-if ($env:FIX_PROFILE_ACTION -eq 'clean' -and $env:FIX_GODOT) {
+if ($Phase -eq 'agent' -and $env:FIX_PROFILE_ACTION -eq 'clean' -and $env:FIX_GODOT) {
   $env:FIX_EXPECTED_USER_DIR = Join-Path $expected 'Godot\app_userdata\Voidsworn'
   $output = @(& $env:FIX_GODOT --headless --path (Join-Path $PSScriptRoot 'project') --quit-after 120 --script res://test/profile_test.gd)
   if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'PASS direct Godot user dir' -or ($output -join "`n") -match 'SCRIPT ERROR') { throw ($output -join "`n") }
@@ -85,19 +108,19 @@ if ($env:FIX_PROFILE_ACTION -eq 'clean' -and $env:FIX_GODOT) {
       -not (Test-Path -LiteralPath (Join-Path $env:FIX_EXPECTED_USER_DIR 'logs\godot.log'))) { throw 'Godot did not write both files in its own user folder' }
 }
 $log = Join-Path $env:FIX_PROFILE_PLAYER 'logs\godot.log'
-switch ($env:FIX_PROFILE_ACTION) {
-  quiet-leak {
+switch ($env:FIX_PROFILE_ACTION + '-' + $Phase) {
+  { $_ -in @('quiet-leak-agent', 'checks-leak-checks') } {
     [IO.File]::AppendAllText($log, "ordinary line`n")
     [IO.File]::WriteAllText((Join-Path $env:FIX_PROFILE_PLAYER 'voidsworn_career.json.bak'), 'changed save')
     [IO.File]::Delete((Join-Path $env:FIX_PROFILE_PLAYER 'world_bakes\v3\sky.cache'))
     [IO.File]::WriteAllText((Join-Path $env:FIX_PROFILE_PLAYER 'world_bakes\v3\sun.cache'), 'new cache')
   }
-  playing {
+  playing-agent {
     [IO.File]::Move($log, (Join-Path (Split-Path -Parent $log) 'godot2026-11-30T18.50.38.log'))
     [IO.File]::WriteAllText($log, "gameplay only (res://main/main.gd:32)`n")
     [IO.File]::AppendAllText((Join-Path $env:FIX_PROFILE_PLAYER 'voidsworn_career.json.bak'), 'play')
   }
-  playing-leak {
+  playing-leak-checks {
     [IO.File]::AppendAllText($log, "`0ERROR at: run (res://fx/test/death_spawn_check.gd:7)`n")
   }
 }
@@ -129,30 +152,23 @@ func _initialize() -> void:
 	print("PASS direct Godot user dir")
 	quit(0)
 '@
-  Run-GuardCase clean 0 'game profile guard passed'
+  Run-GuardCase clean 0 'game profile guard passed \(post-agent checks\)' -Checks
   Assert-Test (([IO.File]::ReadAllText($log) -ceq $oldLog) -and ([IO.File]::ReadAllText($save) -ceq 'player save') -and
     ([IO.File]::ReadAllText($bake) -ceq 'player cache')) 'clean agent changed the player profile'
   if ($Godot) { Write-Output 'PASS real headless Godot writes its log and user:// file only in the agent profile' }
   else { Write-Output 'SKIP real engine proof: pass -Godot or set GODOT. Profile and guard fixture checks still run.' }
 
-  $playerExe = $env:PC_TEST_PLAYER_EXE
-  $otherExe = Join-Path $fixture 'other build\ProfileTestPlayer.exe'
-  foreach ($path in @($playerExe, $otherExe)) { $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) }
-  Add-Type -TypeDefinition 'class PlayerFixture { static void Main() { System.Threading.Thread.Sleep(60000); } }' -OutputAssembly $playerExe -OutputType ConsoleApplication
-  Copy-Item -LiteralPath $playerExe -Destination $otherExe
-  $playerProcess = Start-Process -FilePath $otherExe -PassThru -WindowStyle Hidden
-  Run-GuardCase quiet-leak 14 'guard FAILED, changed: .*logs\\godot\.log.*voidsworn_career\.json\.bak.*world_bakes\\v3\\sky\.cache.*world_bakes\\v3\\sun\.cache'
-  $playerProcess.Kill(); $playerProcess.WaitForExit(); $playerProcess.Dispose(); $playerProcess = $null
-  $playerProcess = Start-Process -FilePath $playerExe -PassThru -WindowStyle Hidden
-  Run-GuardCase playing 0 '(?s)installed Voidsworn\.exe was running.*game profile guard passed'
-  Run-GuardCase playing-leak 14 'guard FAILED, changed: logs\\godot\.log \(res://fx/test/death_spawn_check\.gd\)'
-  Write-Output 'PASS profile guard fails on log, save and bake changes when idle, ignores ordinary play, and catches new test paths during play'
+  $allChanges = 'guard FAILED, changed: .*logs\\godot\.log.*voidsworn_career\.json\.bak.*world_bakes\\v3\\sky\.cache.*world_bakes\\v3\\sun\.cache'
+  Run-GuardCase quiet-leak 14 $allChanges
+  Write-Fixture $log $oldLog
+  Write-Fixture $save 'player save'
+  Write-Fixture $bake 'player cache'
+  Run-GuardCase checks-leak 14 $allChanges -Checks
+  Run-GuardCase playing 0 '(?s)Ryan was playing.*game profile guard passed \(post-agent checks\)' -Checks
+  Run-GuardCase playing-leak 14 'guard FAILED, changed: logs\\godot\.log \(res://fx/test/death_spawn_check\.gd\)' -Checks
+  Write-Output 'PASS the agent and post-agent checks are guarded. Play from another folder tolerates ordinary writes but not test log entries.'
   $passed = $true
 } finally {
-  if ($playerProcess) {
-    if (-not $playerProcess.HasExited) { $playerProcess.Kill(); $playerProcess.WaitForExit() }
-    $playerProcess.Dispose()
-  }
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
   if ($passed -and (Split-Path -Parent $fixture) -eq $temp) { Remove-Item -LiteralPath $fixture -Recurse -Force }
   else { Write-Output "Fixture kept in $fixture" }

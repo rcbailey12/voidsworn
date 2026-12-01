@@ -105,6 +105,9 @@ write(failFile, "console.log('PASS: fixture repaired');\n");
 if (process.platform === 'win32') {
   const bat = path.join(root, 'tools/pc/codex_issue.bat');
   write(bat, codex);
+  for (const file of ['runner_common.ps1', 'run_timeout.ps1']) {
+    fs.copyFileSync(path.join(ROOT, 'tools/pc', file), path.join(path.dirname(bat), file));
+  }
   write(path.join(path.dirname(bat), 'tmo.bat'), [
     '@echo off',
     'if /i "%~2"=="%COMSPEC%" exit /b 0',
@@ -112,7 +115,9 @@ if (process.platform === 'win32') {
     'exit /b %ERRORLEVEL%',
   ].join('\r\n') + '\r\n');
   const checked = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `call "${bat}" checks "${root}"`], {
-    cwd: root, env: { ...process.env, CHECKS962_NODE: process.execPath }, windowsVerbatimArguments: true,
+    cwd: root, env: { ...process.env, CHECKS962_NODE: process.execPath,
+      PC_RUNNER_TEST: '1', PC_TEST_PROFILE_PLAYING: '', APPDATA: path.join(root, 'player-profile'),
+      TEMP: root, TMP: root, TMPDIR: root }, windowsVerbatimArguments: true,
     encoding: 'utf8', windowsHide: true, timeout: launchTimeout,
   });
   assert.ifError(checked.error);

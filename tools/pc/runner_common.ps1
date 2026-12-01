@@ -5,7 +5,8 @@
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
-# agent-run <out> <runner bat>: launch the agent process tree in its scratch profile and check the player profile.
+# agent-run <out> <runner bat>: run the agent in its scratch profile and start the player profile guard.
+# checks-run <out> <runner bat> [manual]: run both local checks in scratch and finish the same guard.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
@@ -843,9 +844,10 @@ function Read-ScratchOwner($directory) {
   if ($token -cnotmatch '\A[0-9a-f]{32}\z') { throw 'ownership token file changed' }
   return $token
 }
-function Get-AgentProfile($run) {
+function Get-AgentProfile($run, [switch]$Create) {
   $dir = Get-OwnedScratch $run.scratch $env:PC_RUN_SCRATCH
   if (-not $dir) { throw 'run scratch is missing' }
+  if ($Create) { Initialize-AgentProfile $dir.FullName }
   $profile = Get-Item -LiteralPath (Join-Path $dir.FullName 'agent-profile') -Force
   Assert-PlainDirectory $profile
   return $profile.FullName
@@ -854,15 +856,23 @@ function Set-AgentProfile($start, $profile) {
   $start.EnvironmentVariables['APPDATA'] = $profile
   $start.EnvironmentVariables['LOCALAPPDATA'] = $profile
 }
-function Test-InstalledGameRunning($exe) {
-  if (-not $exe) { return $false }
-  foreach ($p in [Diagnostics.Process]::GetProcessesByName([IO.Path]::GetFileNameWithoutExtension($exe))) {
-    try {
-      if ($p.MainModule.FileName -eq $exe) { return $true }
-    } catch [InvalidOperationException] { } catch [ComponentModel.Win32Exception] { } # Process exited during the query.
-    finally { $p.Dispose() }
-  }
-  return $false
+function Initialize-AgentProfile($directory) {
+  $path = Join-Path $directory 'agent-profile'
+  $profile = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($profile) { Assert-PlainDirectory $profile; return }
+  $null = [IO.Directory]::CreateDirectory($path)
+  . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+  if ($env:APPDATA) { Copy-InstalledGodotExportTemplates $path $env:APPDATA }
+}
+function Test-ProfilePlayer {
+  # A redirect-only fixture does not share the real player's profile or process activity.
+  if ($test -and $env:PC_TEST_PROFILE_PLAYING -ne '1') { return $false }
+  return (Test-RyanPlaying)
+}
+function Get-PlayerProfileRoot {
+  $appData = if ($test) { $env:APPDATA } else { [Environment]::GetFolderPath('ApplicationData') }
+  if (-not $appData) { throw 'game profile guard cannot locate the player profile' }
+  return [IO.Path]::GetFullPath((Join-Path $appData 'Godot\app_userdata\Voidsworn'))
 }
 function Read-GameLogTests($file, $counts) {
   # The game can append or rotate the log while we read. Never take a write lock or report raw log lines.
@@ -930,34 +940,38 @@ function Get-GameProfileChanges($before, $after, $playing) {
     }
   }
 }
-function Invoke-GuardedAgent($batch, $run) {
-  $appData = if ($test) { $env:APPDATA } else { [Environment]::GetFolderPath('ApplicationData') }
-  if (-not $appData) { throw 'game profile guard cannot locate the player profile' }
-  $root = [IO.Path]::GetFullPath((Join-Path $appData 'Godot\app_userdata\Voidsworn'))
-  $player = if ($test) { $env:PC_TEST_PLAYER_EXE } else { Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\build\export\Voidsworn.exe' }
+function New-GameProfileGuard($runId) {
+  $root = Get-PlayerProfileRoot
+  $playing = Test-ProfilePlayer
+  $before = Get-GameProfileSnapshot $root
+  return @{ run = $runId; before = $before; playing = $playing }
+}
+function Invoke-ProfilePhase($batch, $phase, $profile, $guard) {
   $start = [Diagnostics.ProcessStartInfo]::new($env:COMSPEC)
-  $start.Arguments = '/d /s /c ""' + $batch + '" agent-profile"'
+  $start.Arguments = '/d /s /c ""' + $batch + '" ' + $phase + '"'
   $start.WorkingDirectory = (Get-Location).Path
   $start.UseShellExecute = $false; $start.CreateNoWindow = $true
-  Set-AgentProfile $start (Get-AgentProfile $run)
-  $playing = Test-InstalledGameRunning $player
-  $before = Get-GameProfileSnapshot $root
-  if (-not $playing) { $playing = Test-InstalledGameRunning $player }
+  Set-AgentProfile $start $profile
+  $scratch = Split-Path -Parent $profile
+  foreach ($name in @('TEMP','TMP','TMPDIR','PC_RUN_SCRATCH')) { $start.EnvironmentVariables[$name] = $scratch }
+  $start.EnvironmentVariables['O'] = [IO.Path]::GetFullPath($out)
+  if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
   $process = [Diagnostics.Process]::Start($start)
   try {
-    while (-not $process.WaitForExit(1000)) {
-      if (-not $playing) { $playing = Test-InstalledGameRunning $player }
+    while (-not $process.WaitForExit(2000)) {
+      if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
     }
-    $code = $process.ExitCode
+    return $process.ExitCode
   } finally { $process.Dispose() }
-  if (-not $playing) { $playing = Test-InstalledGameRunning $player }
-  $after = Get-GameProfileSnapshot $root
-  if (-not $playing) { $playing = Test-InstalledGameRunning $player }
-  if ($playing) { Log 'The installed Voidsworn.exe was running. The profile guard checks only for new test log entries.' }
-  $changes = @(Get-GameProfileChanges $before $after $playing)
+}
+function Assert-GameProfileUnchanged($guard, $phase) {
+  if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
+  $after = Get-GameProfileSnapshot (Get-PlayerProfileRoot)
+  if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
+  if ($guard.playing) { Log 'Ryan was playing. The profile guard checks only for new test log entries.' }
+  $changes = @(Get-GameProfileChanges $guard.before $after $guard.playing)
   if ($changes.Count) { throw ('game profile guard FAILED, changed: ' + ($changes -join ', ')) }
-  Log 'game profile guard passed'
-  return $code
+  Log "game profile guard passed ($phase)"
 }
 function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
   $temp = [IO.Path]::GetFullPath($scratchRoot).TrimEnd('\','/')
@@ -1709,7 +1723,7 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
   # Accept only known step and log names and a numeric exit. Never read the state's local failure_detail.
   if ($diagnostic) {
     $step = $diagnostic.step
-    if ($step -cnotin @('runner','init','announce','checkout','base','fetch','preflight','space','hashcheck','scratch','agent-run',
+    if ($step -cnotin @('runner','init','announce','checkout','base','fetch','preflight','space','hashcheck','scratch','agent-run','checks-run',
         'model','effort','check-conflicts','usage-draft-check','setup','prepare brief','agent','agent setup',
         'spend accounting','standing checks','parity','delivery guard','commit','push','confirm push','delivery verification',
         'finish')) { $step = 'runner' }
@@ -2156,7 +2170,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -2179,17 +2193,53 @@ try {
     Log "run scratch created: $($dir.FullName)"
     if ($repo) {
       Write-RunProfileRedirects $repo $dir.FullName
-      $profile = [IO.Directory]::CreateDirectory((Join-Path $dir.FullName 'agent-profile')).FullName
-      . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
-      if ($env:APPDATA) { Copy-InstalledGodotExportTemplates $profile $env:APPDATA }
+      Initialize-AgentProfile $dir.FullName
     }
   }
-  elseif ($mode -eq 'agent-run') {
+  elseif ($mode -in @('agent-run','checks-run')) {
     $script:out = $args[1]
-    $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
-    if ($s.status -ne 'running' -or $args[2] -notin @('codex_issue.bat','work_issue.bat')) { throw 'invalid agent launch' }
-    $code = Invoke-GuardedAgent (Join-Path $PSScriptRoot $args[2]) $s
-    Put (Join-Path $out 'exit.txt') ([string]$code + [Environment]::NewLine)
+    if ($args[2] -notin @('codex_issue.bat','work_issue.bat')) { throw 'invalid profile phase launcher' }
+    $batch = Join-Path $PSScriptRoot $args[2]
+    . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+    if ($mode -eq 'checks-run' -and $args[3] -eq 'manual') {
+      # The manual check entry does not own the lane's active run or its scratch.
+      $temp = Get-Item -LiteralPath ([IO.Path]::GetTempPath()) -Force
+      Assert-PlainDirectory $temp
+      $manual = New-Item -ItemType Directory -Path (Join-Path $temp.FullName ('voidsworn-run-' + [guid]::NewGuid().ToString('N')))
+      Put (Join-Path $manual.FullName $scratchOwnerFile) ([guid]::NewGuid().ToString('N'))
+      try {
+        Initialize-AgentProfile $manual.FullName
+        $guard = New-GameProfileGuard ''
+        try { $code = Invoke-ProfilePhase $batch 'agent-checks' (Join-Path $manual.FullName 'agent-profile') $guard }
+        finally { Assert-GameProfileUnchanged $guard 'manual checks' }
+      } finally {
+        if (-not (Cleanup-Paused)) {
+          try { Remove-LinkSafeTree $manual.FullName }
+          catch { Log 'manual check scratch kept for the janitor' }
+        }
+      }
+    } else {
+      $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+      if ($s.status -ne 'running') { throw 'profile guard needs a running job' }
+      $profile = Get-AgentProfile $s -Create:($mode -eq 'checks-run')
+      $guardFile = Join-Path $out 'profile_guard.xml'
+      if ($mode -eq 'agent-run') {
+        $guard = New-GameProfileGuard $s.run
+        try { $code = Invoke-ProfilePhase $batch 'agent-profile' $profile $guard }
+        finally { Assert-GameProfileUnchanged $guard 'agent' }
+        $guard | Export-Clixml -LiteralPath $guardFile -Depth 5
+        Put (Join-Path $out 'exit.txt') ([string]$code + [Environment]::NewLine)
+      } else {
+        # Compare to the pre-agent snapshot, including the gap between agent exit and the checks.
+        $guard = Import-Clixml -LiteralPath $guardFile
+        if ($guard.run -ne $s.run -or -not $guard.before) { throw 'profile guard is missing for this run' }
+        try { $code = Invoke-ProfilePhase $batch 'agent-checks' $profile $guard }
+        finally { Assert-GameProfileUnchanged $guard 'post-agent checks' }
+      }
+    }
+    if ($mode -eq 'checks-run' -and ($code -ne 0 -or (Read (Join-Path $out 'check_exits.txt')) -notmatch '\A-?[0-9]+ -?[0-9]+\z')) {
+      throw 'checks process did not write its exit codes'
+    }
   }
   elseif ($mode -eq 'checks-scratch') {
     if ($env:PC_RUN_SCRATCH) {
@@ -3159,6 +3209,10 @@ try {
   $why = $_.Exception.Message
   if ($mode -eq 'checks-scratch') {
     Write-Output "checks not started: TEMP scratch is not usable ($why)"
+    exit 14
+  }
+  if ($mode -eq 'checks-run' -and $args[3] -eq 'manual') {
+    if ($script:out) { Log $why } else { Write-Output $why }
     exit 14
   }
   if ($mode -eq 'capture-space') {
