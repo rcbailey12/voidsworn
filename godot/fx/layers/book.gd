@@ -16,14 +16,16 @@ const REF := 8.0
 
 # R493 (RULEBOOK 6.9b): one weight sizes every layer piece. The force is the shared weapon force
 # (weapon_weight.fire) the volley or standalone hit noted this frame (fx_weapons.note_force); a hit scales it by its
-# severity (weapon_weight.hit and severity). One curve: the Gauss force (8) is 1.0, a light glance 0.5, capped at 1.9;
-# REF and the 0.35 power are tuning values, set so the run 2 looks keep their sizes within about a tenth.
+# severity (weapon_weight.hit and severity). One curve: the Gauss force (8) is 1.0, a light glance about 0.65, a torpedo
+# kill about 2.1 (cap 2.4, so the heaviest guns still grow from solid to heavy to kill). REF and the 0.3 power are tuning
+# values for the PC clips.
 # force: a piece drawn later than its shot (a round's ignition) passes the force it carried; -1 reads this frame's.
 static func size(fx, hd := {}, force := -1.0) -> float:
 	var f: float = force if force >= 0.0 else FXW.noted_force(fx)
 	if not hd.is_empty():
-		f = WW.hit(f, WW.severity(hd, FXW.armor_glance(hd), bool(hd.get("killed", false))))
-	return clampf(pow(f / REF, 0.35), 0.5, 1.9)
+		# "fatal": battle.gd's stamped killing contact, the tier the sound plays (Codex on PR 2461)
+		f = WW.hit(f, WW.severity(hd, FXW.armor_glance(hd), bool(hd.get("killed", false)) or bool(hd.get("fatal", false))))
+	return clampf(pow(f / REF, 0.3), 0.5, 2.4)
 
 
 static func has(kind: String) -> bool:
@@ -118,6 +120,7 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("spin", seed * TAU)
 		m.set_shader_parameter("soft_flash", 0.0)
 		m.set_shader_parameter("calm_intensity", 0.0)
+		m.set_shader_parameter("fade_soft_opacity", false)
 		mi.material_override = m
 		src._dmg_root.add_child(mi)
 		mi.position = lp

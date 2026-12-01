@@ -88,8 +88,12 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 		var rad: Vector3 = Tg.hull.shield_radii()
 		reach = minf(reach, rad.length() * 0.45 * float(spec["reach"]))
 	var size: float = reach / TREE_SHARE * BOOK.size(fx, hd)
-	# the arc is this hit's shield row picture: never wider than the row, which already carries the gun (hit_recipe_check 10)
-	size = BOOK.fit_row(fx, centre, size, 13, px)
+	# One footprint for draw and booking (Codex on PR 2461): the arc is this hit's shield row picture. The row (px) carries
+	# the gun and the target; this hit's severity against a solid hit of the same gun scales it, so a graze and a heavy hit
+	# differ at every camera. The world size never draws wider than that row (hit_recipe_check 10), the drawn pixel floor
+	# is the row over the tree's share of its quad, and the counter books the same row.
+	var row_px: float = px * BOOK.size(fx, hd) / BOOK.size(fx)
+	size = BOOK.fit_row(fx, centre, size, 13, row_px)
 	# +Y of the bake on the normal; the gauss tree leans along the slug's travel over the skin
 	var axis := n
 	var lean: float = float(spec["lean"])
@@ -102,8 +106,8 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	# the pixel floor keeps the tree as wide on screen as today's flare on the ladder
 	# Codex on PR 2461: book the arc's own bright envelope (its quad, centre and life), with today's flare pixel floor and
 	# refusals; refused or under Reduce Flashing it draws as the soft lift (BOOK.draw_flash, as fx.spr does)
-	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13, px / TREE_SHARE,
-		Tg, not torp, hero, px)
+	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13, row_px / TREE_SHARE,
+		Tg, not torp, hero, row_px)
 
 
 # The real hit result (shield, hull, crit, killed) that fx_weapons._impact hands over in tg["hd"] when this layer is on,

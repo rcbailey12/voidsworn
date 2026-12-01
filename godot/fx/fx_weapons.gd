@@ -228,9 +228,32 @@ static func volley_points(fx, from: Vector3, kind: String, to: Vector3, opts: Di
 	return _volley(fx, null, from, kind, null, to, opts)
 
 
-# The light, medium and heavy recipes today's effects pick by: under 6 is light, 17 and over is heavy (the shared bands).
+# The light, medium and heavy recipes the effects pick by. With a 2436 weapon layer on (muzzle, impact or shield) the class
+# comes from the shared force bands (R493): under 6 light, 17 and over heavy. With the layers off, today's effects keep
+# today's class exactly (Codex on PR 2461: switching the layers off must not change the shipped look); TODAY_CLASS retires
+# with the switch when the layers become the default, and sizes no layer piece.
+const TODAY_CLASS := {
+	"autocannon": 1, "flak": 1, "scatter": 1, "guns": 1, "turret": 1, "spores": 1, "gsentry": 1,
+	"battery": 2, "laser": 2, "turbo": 2, "bioplasma": 2, "shard": 2, "gauss": 2, "ion": 2, "pulsar": 2, "sporeb": 2, "bombs": 2,
+	"hbattery": 3, "hturbo": 3, "lance": 3, "nlance": 3, "torp": 3, "htorp": 3, "startorp": 3, "doom": 3, "tendril": 3, "ram": 3,
+}
+# A ram has no weapon row in the rules tables (weapon_weight.fire falls back to 11, a medium gun). It is a whole hull
+# striking, so it takes the heavy band's start: the same heavy recipe and shove it has today.
+const RAM_FORCE := 17.0
+
+
+static func weapon_force(wid: String) -> float:
+	return RAM_FORCE if wid == "ram" else WW.fire(wid)
+
+
 static func weight_class(force: float) -> int:
 	return 1 if force < WW.BAND_STARTS[0] else (3 if force >= WW.BAND_STARTS[2] else 2)
+
+
+static func recipe_class(wid: String, lk: String, force: float) -> int:
+	if LAYERS.on("muzzle") or LAYERS.on("impact") or LAYERS.on("shield"):
+		return weight_class(force)
+	return int(TODAY_CLASS.get(wid, 3 if lk in ["lance", "doom", "torp", "star"] else 2))
 
 
 # Issue 2436: the weapon layers size their baked pieces from the shared force of the weapon being drawn this frame
@@ -254,8 +277,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var lk = look_of(kind, wid, faction)
 	# Needle turrets use the lance impact look, but are routine light guns.
 	var exact: bool = lk == "gauss" or (lk != "needle" and family_of(lk) == "lance")
-	var force: float = WW.fire(wid)
-	var w: int = weight_class(force)
+	var force: float = weapon_force(wid)
+	var w: int = recipe_class(wid, lk, force)
 	note_force(fx, force)
 	var shots: Array = opts.get("shots", [])
 	if shots.is_empty():
@@ -994,6 +1017,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		# pooled: always reset, so a plain puff never inherits a flash piece's soft controls
 		m.set_shader_parameter("soft_flash", maxf(flash, 0.0))
 		m.set_shader_parameter("calm_intensity", SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
+		# a softened flash piece fades its coverage too, not only its colour (Codex on PR 2461, RULEBOOK 6.2)
+		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
 		mi.global_position = p + axis * size * 0.42 * directional
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)

@@ -642,6 +642,18 @@ func _shield_torp_check() -> void:
 		booked = maxf(booked, float(r[3]))
 	print("  shield torpedo: row %.0f px, booked %.0f px, limit disc %.0f px" % [row_px, booked, 2.0 * sqrt(fx.flash_limit_px2() / PI)])
 	_check(row_px > 0.0 and booked > 0.0 and booked <= row_px * 1.05 + 1.0, "a torpedo on a shield books at its row's size, not bigger")
+	if LAYERS.on("shield"):
+		# issue 2436 (Astra on PR 2472, Codex on PR 2461): the same torpedo, a heavy shield hit (30 shield, the shared HEAVY
+		# tier) at the same camera, books and draws a bigger arc than the solid one above
+		await _advance(fx, 1.5)
+		var n1: int = fx.flash_area_log.size()
+		fx.volley("A", "torp", "T", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 30, "hull": 0, "section": "mid", "crit": false}]})
+		await _advance(fx, 2.5)
+		var heavy := 0.0
+		for r in fx.flash_area_log.slice(n1):
+			heavy = maxf(heavy, float(r[3]))
+		print("  shield torpedo severities: solid booked %.0f px, heavy booked %.0f px" % [booked, heavy])
+		_check(heavy > booked * 1.05, "shield layer: a heavy hit from the same torpedo books a bigger arc than a solid one")
 	fx.release()
 	world.queue_free()
 	await process_frame

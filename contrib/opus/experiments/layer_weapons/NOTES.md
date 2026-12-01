@@ -106,10 +106,12 @@ Open points for the Board and the PC look:
    breaking}`. Breaking-hit sparks stay today's shared code.
 4. The gauss muzzle flash is now an unbooked baked piece, so a gauss shot books one flash fewer.
 5. All sizes and offsets are first guesses from wave 1; tune on the PC clips.
-6. Weight table swap: DONE Dec 1 (Codex sol on PR 2461). fx_weapons._volley reads `weapon_weight.fire(wid)` and notes it
-   for the frame (`note_force`); the light, medium, heavy recipe class is `weight_class(force)` from the shared bands
-   (under 6 light, 17 and over heavy), so WEIGHT_BY_ID is gone. Five weapons change class: hbattery and hturbo heavy to
-   medium, turret light to medium, tendril heavy to medium, ram (no weapon row, fallback force 11) heavy to medium.
-   Every layer size is `BOOK.size(fx, hd)`: the noted force, times `weapon_weight.hit` by severity for a hit, on one
-   curve (force 8 is 1.0, power 0.35, 0.5 to 1.9). weight_standin.gd is deleted. A shield arc fits its row
-   (`BOOK.fit_row`), because the row already carries the gun.
+6. Weight table swap: DONE Dec 1 (Codex sol on PR 2461). fx_weapons._volley reads the shared force
+   (`weapon_force(wid)`: `weapon_weight.fire`, and an explicit RAM_FORCE 17 because a ram has no weapon row) and notes it
+   for the frame (`note_force`); a round carries its own force to ignition. Every layer size is `BOOK.size(fx, hd)`: that
+   force, times `weapon_weight.hit` by severity for a hit (a stamped killing contact, `fatal`, is the KILL tier as for the
+   sound), on one curve (force 8 is 1.0, power 0.3, 0.5 to 2.4). weight_standin.gd is deleted. The light, medium and heavy
+   recipe class is `recipe_class`: the shared bands with a 2436 layer on, and today's exact class (TODAY_CLASS) with the
+   layers off, so switching them off keeps the shipped look; TODAY_CLASS retires with the switch. Under the bands hbattery,
+   hturbo and tendril move heavy to medium and turret light to medium (layers on only). A shield arc is its row picture:
+   one footprint for draw and booking, scaled by the hit's severity (`BOOK.fit_row`).
