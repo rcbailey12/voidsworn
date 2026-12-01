@@ -74,16 +74,24 @@ def game():
 
 
 def cap_from_text(txt):
-    """the drawn-scale cap a Godot file applies, or None. It counts only when the file declares TORP_PULSE_CAP and clamps the
-    PRODUCT of two size factors with it (min(a * b, TORP_PULSE_CAP)): a clamp on one factor (k * min(pulse, cap), where k already
-    carries the volley size) still lets 1.6 x 1.12 through (Codex sol on PR 2446 at b6bf64d1, PR 2489 at d634d7f6)"""
-    m = re.search(r'const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', txt)
+    """the drawn-scale cap a Godot file applies, or None (then the sweep stays uncapped). Strict on purpose (Codex sol on PR 2446
+    at b6bf64d1 and 753763b4): comments are dropped, and the cap counts only when an ACTIVE assignment to the torpedo's drawn
+    body scale clamps the product of the VOLLEY size and the PULSE size, minf(V * P, TORP_PULSE_CAP), where P is a variable
+    read from the launch pulse's ["size"] and V is `vsize` or a variable read from it. A clamp on one factor (k * min(pulse,
+    cap)), on the pulse times the base round size, or only in a comment does not count. This is a guard, not proof: the merge
+    still reruns the S11 sweep on the combined pin, and the game's own check of the drawn scale belongs with the cap (2465)."""
+    code = '\n'.join(re.sub(r'#.*$', '', ln) for ln in txt.splitlines())
+    m = re.search(r'^\s*const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', code, re.M)
     if not m:
         return None
-    prod = r'[A-Za-z_][\w.]*(?:\([^()]*\))?\s*\*\s*[A-Za-z_][\w.]*(?:\([^()]*\))?'
-    if re.search(r'minf?\(\s*' + prod + r'\s*,\s*TORP_PULSE_CAP\s*\)', txt) or \
-       re.search(r'minf?\(\s*TORP_PULSE_CAP\s*,\s*' + prod + r'\s*\)', txt):
-        return float(m.group(1))
+    pulse_vars = set(re.findall(r'var\s+(\w+)\s*(?::\s*\w+)?\s*:?=\s*[^\n]*\[\s*"size"\s*\]', code))
+    vol_vars = {'vsize'} | set(re.findall(r'var\s+(\w+)\s*(?::\s*\w+)?\s*:?=\s*[^\n]*\bvsize\b', code))
+    for ln in code.splitlines():
+        if not re.search(r'\bbody_scale\b[^=\n]*(?<![=!<>])=(?!=)', ln):
+            continue
+        for x, y in re.findall(r'minf?\(\s*(\w+)\s*\*\s*(\w+)\s*,\s*TORP_PULSE_CAP\s*\)', ln):
+            if {x, y} & pulse_vars and {x, y} & vol_vars and x != y:
+                return float(m.group(1))
     return None
 
 
