@@ -35,6 +35,7 @@ if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NE
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "LAYERS_ON=muzzle,impact,shield"
+rem Always pass it quoted: cmd splits an unquoted call argument at commas (BAKE3 ran its ON checks and clips with muzzle only).
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "HEAD="
@@ -75,7 +76,7 @@ if defined JW_STOP exit /b 1
 
 rem ---- 3. headless checks, OFF, ON and ALL
 call :checks %1 off ""
-call :checks %1 on %LAYERS_ON%
+call :checks %1 on "%LAYERS_ON%"
 call :checks %1 all all
 
 rem ---- 4. look clips, OFF then ON, each in its own bench home
@@ -88,7 +89,7 @@ rem Artoo on PR 2461: the bench reuses a finished run by name, and its key does 
 rem run gets a name unique to this attempt and its clip is accepted only if the atlas copy hook logged ATLAS_COPY_OK.
 set "ONRUN=lw2436d_on_%RANDOM%%RANDOM%"
 call :clips %1 off "" "" ""
-call :clips %1 on %LAYERS_ON% "%O%\pre_run_atlases.bat" %ONRUN%
+call :clips %1 on "%LAYERS_ON%" "%O%\pre_run_atlases.bat" %ONRUN%
 set "VS_LAYER_SPLIT="
 exit /b 0
 
