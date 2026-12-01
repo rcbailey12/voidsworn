@@ -184,7 +184,7 @@ def build(K):
                                       (-7.35, 2.78, 2.0, (0, 1, 0)), (-7.35, -2.88, 2.0, (0, -1, 0))]):
         K.thruster('Q%d' % (i + 1), (x, y, z), n, inv='bow_thrusters' if x > 0 else 'stern_thrusters', note='bow' if x > 0 else 'stern')
     for side in (1, -1):
-        K.pipe('PP%d' % (1 if side > 0 else 2), [(-7.85, side * 2.35, 1.6), (-9.0, side * 2.35, 1.6), (-9.0, side * 2.35, 0.97)], r=0.09, inv='stern_pipes')
+        K.pipe('PP%d' % (1 if side > 0 else 2), [(-7.79, side * 2.35, 1.6), (-9.0, side * 2.35, 1.6), (-9.0, side * 2.35, 0.97 if side > 0 else 0.9)], r=0.09, inv='stern_pipes')   # issue 2460 round 3: both ends on metal (the starboard pylon is lower)
     K.antenna('AN1', (-9.75, 1.25, 1.7), 1.5, whips=3, inv='antennas', note='antenna array on the stern deck, port')
     K.antenna('AN2', (-8.9, -0.15, 1.7), 1.4, whips=2, inv='antennas', note='antenna array on the stern deck, centre')
 
