@@ -44,6 +44,11 @@ if ($mode -eq 'run') {
   $slotLock = $null
   try {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    if ($runMode -ne 'dryrun' -and -not $test) {
+      $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+      $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
+      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt')
+    }
     $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
     Release-RunnerCheckoutDirectory $full
