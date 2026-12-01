@@ -425,6 +425,14 @@ func _pinch_two_hex() -> void:
 	battle._set_rest_band(u, sv)
 	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
 	var preview: Dictionary = battle._preview_flight(u, path, false)
+	# sol round 2 on PR 2508: the preview model flies with the same two-hex offset, and a one-hex flight of the same route
+	# is a different preview (the offset is in the cache key)
+	_check(battle._preview_model.foot_shift == sv.foot_shift, "two-hex pinch: the preview model carries the two-hex offset")
+	sv.foot_shift = Vector3.ZERO
+	var one_hex: Dictionary = battle._preview_flight(u, path, false)
+	_check(battle._preview_model.foot_shift == Vector3.ZERO and not is_same(one_hex, preview), "two-hex pinch: the same route flown as one hex gets its own preview")
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	preview = battle._preview_flight(u, path, false)
 	var solids: Array = []
 	for c in walls:
 		solids.append_array(battle.REST_POSE.solid_hex_boxes(battle.board.hex_world(int(c[0]), int(c[1]))))
@@ -439,16 +447,26 @@ func _pinch_two_hex() -> void:
 	sv.play_glide(data.steps, data.unit_s, data.opts)
 	var worst := INF
 	var frames := 0
+	var top_played := -INF
 	while (sv.burning() or frames < 240) and frames < 1200:
 		sv._step_motion(DT)
+		top_played = maxf(top_played, sv.position.y)
 		var at: Vector3 = sv.visual_position()
 		for box in boxes:
 			worst = minf(worst, _box_gap(at, sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
 		frames += 1
+	var played_band := sv.band_y
+	var top_preview := -INF
+	for pt in preview.points:
+		top_preview = maxf(top_preview, pt.y)
+	print("movement playback: two-hex pinch top preview %.2f, played %.2f" % [top_preview, top_played])
 	u.q = 3
 	u.r = 0
 	battle._set_rest_band(u, sv)
 	var settled: float = battle.REST_POSE.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), solids)
+	# sol round 2 on PR 2508: the preview flies the same drawn centre as playback, so they end on one band
+	_check(is_equal_approx(float(preview.end_band), played_band) and is_equal_approx(float(preview.end_band), sv.band_y),
+		"two-hex pinch: preview, glide end and spawn solve land on one band (%.2f / %.2f / %.2f)" % [float(preview.end_band), played_band, sv.band_y])
 	_check(ghost_gap >= 0.0, "two-hex pinch: the ghost keeps out of every rock hex (gap %.2f)" % ghost_gap)
 	_check(worst >= 0.0, "two-hex pinch: every frame of the flight clears each rock by plane or height (worst %.2f)" % worst)
 	_check(settled >= 0.0, "two-hex pinch: the settled hull keeps out of every rock hex (gap %.2f)" % settled)
@@ -460,6 +478,40 @@ func _pinch_two_hex() -> void:
 	battle.views.clear()
 	battle.VU.clear()
 	sv.free()
+
+
+# Sol round 2 on PR 2508: a two-hex hull pivoting in place sweeps its bow half a hex further than a one-hex hull, so the
+# flight's obstacle list must hold a hull two hexes off that the bow can reach.
+func _two_hex_pivot_obstacles() -> void:
+	var u := _unit("pivot_sd", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	u["two_hex"] = true
+	var sv: SV = _ship(u)
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	battle._set_rest_band(u, sv)
+	# the peer sits just past the bow hex: its box is beyond a one-hex hull's reach from the stern, inside the two-hex bow's
+	var peer: SV = _ship(_unit("pivot_peer", "Battleship", 2, 0, 3, 0.97))
+	var path := [{"q": 0, "r": 0, "f": 1, "rot": true}, {"q": 0, "r": 0, "f": 2, "rot": true}]
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var held := false
+	for box in data.opts.obstacles:
+		if (box["pos"] as Vector3).distance_to(peer.rest_position() + Vector3.UP * peer.elev) < 0.01: held = true
+	_check(held, "two-hex pivot: a hull two hexes off that the bow sweeps is in the flight's obstacles")
+	# every frame of the played pivot clears that hull by plane or height
+	var box := {"pos": peer.rest_position() + Vector3.UP * peer.elev, "yaw": peer.rest_heading(), "half": battle._flight_half(peer, 0.0, peer.rest_scale)}
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		worst = minf(worst, _box_gap(sv.visual_position(), sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	print("movement playback: two-hex pivot worst gap to the hull two hexes off %.2f" % worst)
+	_check(worst >= 0.0, "two-hex pivot: every frame clears the hull the bow sweeps past (worst %.2f)" % worst)
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+	peer.free()
 
 
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
@@ -778,6 +830,7 @@ func _run() -> void:
 	_carrier_rest_band()
 	_pinch_flight()
 	_pinch_two_hex()
+	_two_hex_pivot_obstacles()
 	_stern_sweep()
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()

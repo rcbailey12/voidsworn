@@ -2094,13 +2094,6 @@ func _bowOpen(u, q, r, f, occ) -> bool:   # R497: the bow hex may cross a friend
 	if not onBoard(bq, br) or blocks(terr(bq, br)): return false
 	var o = occ.get(hkey(bq, br))
 	return o == null or is_same(o, u) or o["side"] == u["side"]
-# R497 (sol review on PR 2508): a turn swings the bow into a hex that must be empty, the same room rule as a direct turn (turnRoom),
-# whether the turn ends the move or is one step of a planned route.
-func _bowClear(u, q, r, f, occ) -> bool:
-	var d = DIRS[posmod(int(f), 6)]; var bq = float(q) + d[0]; var br = float(r) + d[1]
-	if not onBoard(bq, br) or blocks(terr(bq, br)): return false
-	var o = occ.get(hkey(bq, br))
-	return o == null or is_same(o, u) or (u.get("id") != null and o.get("id") == u.get("id"))
 func _sk(s) -> String:
 	var base = hkey(s.q, s.r) + "," + str(int(s.f)) + "," + str(int(s.t))
 	if s.get("passed") != null:
@@ -2354,7 +2347,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 			if s.cost + tc <= MP or tc == 0:
 				for dd in [1, -1]:
 					var f = (int(s.f) + dd + 6) % 6
-					if two and not _bowClear(u, s.q, s.r, f, occ): continue
+					if two and not footFits(u, s.q, s.r, f, occ): continue   # R497: a pivot in a planned route needs the same room as a direct turn (turnRoom)
 					var t = s.t + 1
 					var cost = s.cost + tc
 					var dv := 1 if dive and z0(s.get("dived")) > 0 else 0
@@ -5872,8 +5865,9 @@ func treeRoundStart() -> void:
 			if h == null: h = legionRiseHex(u)
 			if h == null: keepR.append(id); continue   # issue 1560: never onto a taken hex; with no room it waits a round
 			var oq = u["q"]; var orr = u["r"]; var of = u["facing"]
-			u["treeOff"] = 0; u["q"] = h.q; u["r"] = h.r; settleFoot(u)   # R497
-			if _fp2(u) and not footFits(u, u["q"], u["r"], u["facing"]):   # no room for both hexes: it stays in reserve (sol review on PR 2508)
+			var rocc = occMap()   # R497 (sol review round 2): built while the reserve is still off the board, so it never sees itself
+			u["treeOff"] = 0; u["q"] = h.q; u["r"] = h.r; settleFoot(u, rocc)
+			if _fp2(u) and not footFits(u, u["q"], u["r"], u["facing"], rocc):   # no room for both hexes: it stays in reserve (sol review on PR 2508)
 				u["treeOff"] = 1; u["q"] = oq; u["r"] = orr; u["facing"] = of; keepR.append(id); continue
 			u["hp"] = u["maxHp"]; u["treeReserve"] = 0; u["activated"] = false
 			if u.get("ab") == "launch" or jt(g(u.get("fx"), "hive")): u["spare"] = wingSpare(u)

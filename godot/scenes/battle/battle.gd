@@ -3395,7 +3395,7 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := 
 		if step["kind"] == "move":
 			lo = lo.min(step["p"])
 			hi = hi.max(step["p"])
-	var radius := Vector2(half.x, half.z).length() + 1.0
+	var radius := Vector2(half.x, half.z).length() + 1.0 + sv.foot_shift.length()   # R497: a two-hex hull is drawn up to half a hex ahead of its stern, all round a pivot
 	var boxes: Array = []
 	for box in _hull_obstacles(sv, ram_target):
 		var ext: Vector3 = box["half"]
@@ -5194,7 +5194,7 @@ func _fans(id: String, host: Node3D = null) -> void:
 		var arc := str(w["arc"])
 		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
 			continue
-		var rad: float = float(w["range"]) * board.HW + 0.5
+		var rad: float = float(w["range"]) * board.HW + 0.5 + _foot_x(id)   # R497: bearings from the footprint centre, reach from the footprint (half a hex more)
 		var dk := "%s%d" % [arc, int(rad)]
 		if done.has(dk):
 			continue
@@ -5246,7 +5246,7 @@ func _enemy_fans(id: String) -> void:
 		var arc := str(w["arc"])
 		if not _ready_next(w) or w["kind"] == "flak" or not ARC_SPAN.has(arc):
 			continue
-		var rad: float = float(w["range"]) * board.HW + 0.5
+		var rad: float = float(w["range"]) * board.HW + 0.5 + _foot_x(id)   # R497: bearings from the footprint centre, reach from the footprint (half a hex more)
 		var dk := "%s%d" % [arc, int(rad)]
 		if done.has(dk):
 			continue
@@ -5540,7 +5540,7 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 	# A pose, route, Reduce motion or obstacle change can't reuse a stale flight.
 	# issue 2471: the live eased rest pose too, since the glide leaves from where the hull is drawn
 	var key := [sv.get_instance_id(), sv.position, sv.cur_yaw, sv.band_y, sv.hull_lift, sv.L, sv.tp,
-		sv._rest_y, sv._rest_s, sv._rest_k, reduce_motion, segments, data]
+		sv._rest_y, sv._rest_s, sv._rest_k, sv.foot_shift, reduce_motion, segments, data]
 	var signature := hash(key)
 	var cached: Dictionary = _flight_previews.get(signature, {})
 	if cached.get("key") == key:
@@ -5556,6 +5556,7 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 	_preview_model._rest_y = sv._rest_y
 	_preview_model._rest_s = sv._rest_s
 	_preview_model._rest_k = sv._rest_k
+	_preview_model.foot_shift = sv.foot_shift   # R497: the preview flies the same two-hex drawn centre as playback
 	var points := PackedVector3Array()
 	var end_band := sv.band_y
 	if segments:
