@@ -8,7 +8,7 @@
 # Family pattern: the S9 Warden sheet (voidsworn_S9.py): the same blade section, the same kit, the same spire language, scaled to
 # a destroyer with its own counts (designs.md "Never copy from S8 literally").
 # Measured off the Harrow sheet's true views (top view above, side view below, bow on the LEFT in both; 1669 px = 9.5 units to the
-# bell exits): a long leaf-shaped taper from the point, the twin tube cowls on the deck at about 22 percent, the widest hull (2.1) over the
+# bell exits): a long leaf-shaped taper from the point, the twin tube casemate on the deck at about 22 percent, the widest hull (2.1) over the
 # magazine section at 40 to 50 percent, then about 1.7 over the stern third; the hull about 0.7 deep.
 # +X bow, +Y port, +Z up. Bow tip x = +4.75, engine exits x = -4.75. The broadside band's middle z = 0.0.
 import math
@@ -35,7 +35,7 @@ SHEET = dict(version=1, round='first sheet', date='2026-11-20', blend='opus1414'
 # S9's blade section at destroyer size (port half; the starboard half mirrors it): a crowned deck, a deck-edge chamfer, a big
 # upper facet out and down to the knuckle, the vertical broadside band (plated and louvred, no ports: no broadside slot), a lower
 # facet, a chine chamfer, a flat worked belly. The bow tapers in one long leaf curve to a forged point (diamond in section, its tip at mid
-# height); the two torpedo tubes sit in raised armoured cowls on the deck either side of the centreline, looking forward.
+# height); the two torpedo tubes sit in one low armoured casemate on the deck either side of the centreline, looking forward.
 # (x, hw: half-beam at the knuckle, zt: deck, zb: belly, kt, kb: the band's top and bottom, dw: deck half-width share)
 ST = [
     (4.75, 0.014, 0.006, -0.05, -0.012, -0.03, 0.4),
@@ -61,10 +61,12 @@ BAND_Z = 0.005     # the broadside band's middle
 PL = dict(size=(0.24, 0.42), thick=(0.012, 0.024))
 UNIT = 0.55        # the kit plating's fixed sizes (smallest face, gaps, sink), scaled for a destroyer (forged_plates unit)
 RR = 0.015         # rivet head size on this hull's plates
-TUBE_X = 2.62      # the torpedo tubes' mouths, at the front of their deck cowls (station 22 percent, as the round 2 top view)
-TUBE_Y = 0.36      # the tubes' offset from the centreline (the round 2 top view: about 0.37)
-TUBE_R = 0.15
-TUBE_Z = 0.47      # the bores' centre height: the cowls stand on the deck, the bores clear of the falling bow ahead
+TUBE_X = 2.642     # the torpedo tubes' face, at the front of their deck casemate (station 22 percent, as the round 2 top view); the collars'
+                   # lips (the muzzles) stay at x 2.68 (issue 2437 round 3: the smaller tube's collar stands out 0.4 TUBE_R)
+TUBE_Y = 0.22      # the tubes' offset from the centreline (issue 2437 round 4: moved in from 0.36, so the small casemate sits wholly
+                   # on the flat deck, never bridging the deck edge; the round 2 top view had about 0.37)
+TUBE_R = 0.095     # issue 2437 round 3 (Ryan: "I don't think our torpedoes are that large"; the game draws the torp round at half size)
+TUBE_Z = 0.355     # the bores' centre height: just clear of the deck, so the casemate is a low swelling of the deck armour (rounds 3, 4)
 TURRET_X = 0.38    # the sear turret pair, station 46 percent
 TY = 0.62          # the turret tubs' offset: the deck edges
 SPINE_X = (-1.05, -3.95)   # the spine block: its forward face (the command slits) to its aft end
@@ -148,7 +150,7 @@ def band_pt(x, side, z=None):
 
 
 def torpedo_tubes(K, inv='tubes'):
-    """the twin Cinder torpedo tubes in raised cowls on the deck, built as ONE launcher (data.js torp F, 1 shot: the salvo leaves
+    """the twin Cinder torpedo tubes in one low armoured deck casemate, built as ONE launcher (data.js torp F, 1 shot: the salvo leaves
     either bore in turn, so the one mount fires every volley); registered with its firing lanes as K.launcher does"""
     import kit as _k
     from mathutils import Vector
@@ -165,7 +167,7 @@ def torpedo_tubes(K, inv='tubes'):
     lanes = [dict(apex=e['pos'], dir=tuple(dv), u=tuple(uv), w=tuple(wv), hu=e['r'] + 0.04, hw=e['r'] + 0.04, half=3.0, length=K.length * 0.8, what='firing lane') for e in ex]
     K.fitdata.append(dict(id='T1', kind='launcher', slot='F', lanes=lanes,
                           apertures=[dict(pos=e['pos'], dir=e['axis'], r=e['r'], length=K.length * 0.8, cone=4.0, what='launch tube') for e in ex]))
-    K.features.append(dict(id='T1', kind='launcher', what='twin Cinder torpedo tubes in deck cowls (one launcher, fixed forward)', count=2,
+    K.features.append(dict(id='T1', kind='launcher', what='twin Cinder torpedo tubes in a low deck casemate (one launcher, fixed forward)', count=2,
                            pos=tuple(p), aim=(0.0, 0.0), slot='F', weapon='torp', src='picture',
                            note='the destroyer\'s salvo (torp F, 1 shot: it leaves either tube in turn); the ship turns to aim it',
                            muzzle=[e['pos'] for e in ex], normal=(1, 0, 0), fixed=True, inv=[inv]))
@@ -209,7 +211,7 @@ def build(K):
            note='the spearhead\'s raised centre ridge (a forged fuller) from the point back to the power trunk\'s head')
     K.mark('spearhead', 'hull', ['facet', 'step', 'chamfer'])
 
-    # ---------------- the twin torpedo tubes in their deck cowls ----------------
+    # ---------------- the twin torpedo tubes in their deck casemate ----------------
     torpedo_tubes(K)
     K.mark('tube_cowls', 'tier', ['face', 'roof', 'opening'])
 
@@ -443,7 +445,7 @@ def build(K):
     room('engine_room', 'engroom', -3.0, -4.05, -0.38, 0.27, note='the engine room and the two drives\' feeds')
     K.armour('upper facets and deck', 0.08, 'forged plate over the magazine and the crew deck')
     K.armour('band and lips', 0.09, 'the plated band, the hull\'s belt')
-    K.armour('bow point and tube cowls', 0.1, 'solid forged layers toward the point; the tube cowls are the thickest plate')
+    K.armour('bow point and tube casemate', 0.1, 'solid forged layers toward the point; the tube casemate is the thickest plate')
     K.armour('belly and armour step', 0.08, '')
     K.armour('spine block', 0.07, 'it snaps off with the spires')
     # seams (factions.md "How it breaks": along the gun decks, the hull splits lengthwise between deck rows; the spire line snaps
@@ -452,7 +454,7 @@ def build(K):
                  path=TRANS)
     K.break_line('B-2', 0.0, 'along the band: the lower hull peels away under the magazine and the crew deck',
                  path=[(3.05, -0.15), (2.0, -0.151), (0.9, -0.148), (B1_X + 0.05, -0.15)], kind='long')
-    K.break_line('B-4', 3.15, 'the bow point snaps off whole just ahead of the tube cowls (designs.md: the bow tube block separates at the forward knuckle), '
+    K.break_line('B-4', 3.15, 'the bow point snaps off whole just ahead of the tube casemate (designs.md: the bow tube block separates at the forward knuckle), '
                  'so the tubes stay with the magazine section', path=[(3.15, 9.0), (3.15, -9.0)])
     K.break_line('B-3', -2.4, 'the spire line snaps off as one piece, the spine block tearing along its root',
                  path=[(SPINE_X[0], SPZ - 0.13), (-1.9, SPZ - 0.132), (-3.0, SPZ - 0.13), (SPINE_X[1] + 0.05, SPZ - 0.131)], kind='long')
@@ -492,11 +494,11 @@ def build(K):
     K.change('Four radiator spires, not the round 2 pictures\' five, at 0.66, 0.85, 0.76 and 0.58 over the spine block (tallest second from the front)',
              'designs.md\'s table (4 spires) outranks the picture; the final spire table (Board, Nov 19 15:30 UTC, after R331) gives the Harrow tallest 0.85; Ryan took round 2 with 4 small spires (R369)')
     K.change('The spires\' fins stand apart, so the ember shows as lit slats with dark iron between them, not as a whole lit tower', 'R331: the ember shows in the slats (the shared radiator glow=\'slats\', as S8, S9 and S10)')
-    K.change('The twin torpedo tubes sit in raised armoured cowls on the deck either side of the centreline (station 22 percent, 0.36 off the centreline), each a rounded teardrop fairing sweeping back into the deck, a broad riveted mouth ring, a forged collar, a deep bore and the next torpedo\'s nose seated inside; the bow is one long leaf taper with no step',
-             'the round 2 pictures Ryan took (R369) draw the tubes in deck cowls on a smooth taper; designs.md\'s cheek-plate tubes at station 10 percent would sit where the point is too narrow for two bores, and the cowls keep the firing lanes clear over the falling bow (R241)')
+    K.change('The twin torpedo tubes sit in one low armoured casemate on the deck (station 22 percent, the bores 0.22 off the centreline, moved in from 0.36 so it sits wholly on the flat deck; issue 2437, Ryan\'s playtest: the old teardrop cowls read as megaphones, and the torpedo is drawn at half size): a low swelling of the deck armour no wider than the two collars, chamfered all round, its face raked back, the two bores cut flush into it with thin bright forged rims, the crown fading into the deck over a long run with a flush rib, a deep bore and the next torpedo\'s nose seated inside; the bow is one long leaf taper with no step',
+             'the round 2 pictures Ryan took (R369) draw the tubes in deck cowls on a smooth taper; designs.md\'s cheek-plate tubes at station 10 percent would sit where the point is too narrow for two bores, and the raised casemate keeps the firing lanes clear over the falling bow (R241)')
     K.change('The widest hull (2.1) sits over the magazine section at 40 to 50 percent, then about 1.7 over the stern third',
              'the round 2 top view measures its widest at 46 percent; designs.md calls this the widened magazine section (20 to 45 percent); its line "widest at about 70 percent" is the family default the picture overrides')
-    K.change('The magazine\'s ember heat-vent slits are one long panel of four lit slits on each upper facet between the tube cowls and the turret pair, as the round 2 pictures draw them', 'designs.md: the reload read; R221: they vent the magazine below')
+    K.change('The magazine\'s ember heat-vent slits are one long panel of four lit slits on each upper facet between the tube casemate and the turret pair, as the round 2 pictures draw them', 'designs.md: the reload read; R221: they vent the magazine below')
     K.change('One sear turret pair (two single-emitter tubs at the deck edges, station 46 percent)', 'designs.md\'s table and data.js harrow carry one turret slot (2 shots: one a mount)')
     K.change('The broadside band is plated and louvred, with no ports', 'designs.md: no broadside slot in data, so no ports (R241: no decorative guns)')
     K.change('Two ember bells 0.8 across at plus and minus 0.55 on riveted drums; no flame plumes', 'designs.md\'s table; the game draws the plume (round 2 pictures draw none at rest)')

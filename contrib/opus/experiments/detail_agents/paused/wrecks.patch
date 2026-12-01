@@ -1,0 +1,446 @@
+diff --git a/tools/blender/kits/voidsworn/joints.py b/tools/blender/kits/voidsworn/joints.py
+new file mode 100644
+index 00000000..093fd8d0
+--- /dev/null
++++ b/tools/blender/kits/voidsworn/joints.py
+@@ -0,0 +1,440 @@
++# Sunward Crusade break-joint structure (issue 2437, R486; ship_exteriors_plan.md section 11; RULEBOOK 5.17).
++# Called from tools/blender/build_sheets/interior_kit.py dress() after the generic Interior Kit V2 pass and before the UV pass,
++# for Sunward hulls only, as dress(K, D) on that pass's Dresser (its piece() keeps every point inside the hull and off its skin,
++# so nothing here shows through the intact hull; a long piece is cut into short segments).
++#
++# The game cuts a dying ship along its authored seams (K.inside entries of kind 'break': godot fx_death, death_seam_check). On a
++# Sunward hull the faces it opens should read as a torn forged ship, not a hollow shell: so at and across every seam this pass
++# builds the structure the cut shears.
++#   transverse seams (orient 'trans', a plan path (x, y) the cut follows down the whole height):
++#     armour backing   three forged backing plates under the skin, stepped and parted at plate seams, so the cut face shows a
++#                      thick layered armour section all round the break;
++#     frame rings      a heavy transverse frame (a deep web with an inner face flange) just either side of the joint, following
++#                      the hull's own section inside the backing;
++#     stringers        I-section girders along the hull inside the backing, crossing the joint from frame to frame;
++#     deck girders     at each deck level near the joint, transverse beams on both frames and longitudinal girders crossing it;
++#     pipe runs        pipe bundles and a cable tray in the upper and lower corners, hung from the frames, crossing it;
++#     ember trunk      the power trunk (a forged conduit with flanged collars at the frames) with an ember core: where the cut
++#                      severs it, the core shows as an ember-lit glow line in the torn face (the core role, the one lit zone).
++#   lengthwise seams (orient 'long', a side path (x, z): the belly peel and the spire line snapping whole at its root):
++#     stanchions crossing the seam, floor beams just above and below it, a girder pair along it either side, and the armour
++#     backing layers on both flanks over the seam's height, so the peeled edge and the spire root show the same torn layers.
++# Structure crosses the seams and tears with them (RULEBOOK 5.17: structure may cross, machines never do). Nothing here is a
++# machine. Pieces never enter a room's box (the sheet placed the room, so the seams run between the rooms). No painted damage
++# (R416): every layer is geometry in the shared interior zones (frame, armour, machinery, core), UV'd and trimmed by the pass.
++# A craft (under 4 units long) gets nothing: the game never breaks a craft.
++import math, sys
++from mathutils import Vector
++
++ROOM_KINDS = ('core', 'ecore', 'engroom', 'machinery', 'magazine', 'hrack', 'hangar', 'hold', 'crew', 'bridge', 'archive',
++              'hcorr', 'gallery', 'darkdeck', 'hemerg')
++N = 28            # points round a section
++
++
++class _NS:
++    def __init__(self, g):
++        self.__dict__.update(g)
++
++
++class _Src:
++    """the source the Dresser names an added object after (in_v2_joint_<seam>_<material>)"""
++    def __init__(self, name):
++        self.name = name
++
++    def get(self, k, d=None):
++        return 'hull' if k == 'grp' else d
++
++
++def _bounds(ob):
++    P = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
++    return (Vector((min(p.x for p in P), min(p.y for p in P), min(p.z for p in P))),
++            Vector((max(p.x for p in P), max(p.y for p in P), max(p.z for p in P))))
++
++
++def _quad_prism(a0, a1, b0, b1, dx0, dx1):
++    """a prism over the quad a0 a1 (outer edge) b1 b0 (inner edge), each point (x, y, z) widened along x by its own +-dx"""
++    P = [a0, a1, b1, b0]; D = [dx0, dx1, dx1, dx0]
++    V = [(p[0] - d, p[1], p[2]) for p, d in zip(P, D)] + [(p[0] + d, p[1], p[2]) for p, d in zip(P, D)]
++    F = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
++    return V, F
++
++
++class Joints:
++    def __init__(self, K, D):
++        self.K = K; self.D = D; self.L = K.length; self.tree = D.tree
++        self.ik = _NS(type(D).piece.__globals__)        # the interior kit's own primitives (box, tube, ring, Mesh)
++        self.rooms = []
++        for ob in K.cin.objects:
++            if ob.type != 'MESH' or ob.name.startswith(('in_v2_', 'in_deck_', 'in_bh_')):
++                continue
++            m = ob.data.materials[0].name if ob.data.materials else ''
++            if m in ROOM_KINDS:
++                self.rooms.append(_bounds(ob))
++        self.decks = []
++        for ob in K.cin.objects:
++            if ob.type == 'MESH' and ob.name.startswith('in_deck_'):
++                self.decks.append(_bounds(ob))
++        arm = [float(e.get('t', 0)) for e in K.inside if e.get('kind') == 'armour']
++        # the backing: the sheet's own heaviest armour, held to a band a cut face can show (cruiser about 0.2 on a 14.5 hull)
++        self.arm = min(max(max(arm) if arm else 0.01 * self.L, 0.008 * self.L), 0.016 * self.L)
++        self.stats = {}
++
++    # ------------------------------------------------------------------------------------------------ plumbing
++    def hits_room(self, V, pad=0.0):
++        lo = [min(v[i] for v in V) for i in range(3)]; hi = [max(v[i] for v in V) for i in range(3)]
++        for a, b in self.rooms:
++            if all(lo[i] < b[i] - pad and hi[i] > a[i] + pad for i in range(3)):
++                return True
++        return False
++
++    def add(self, out, VF, tag, smooth=False):
++        V, F = VF
++        if not V or self.hits_room(V, 1e-4):
++            self.stats[tag + '_room'] = self.stats.get(tag + '_room', 0) + 1
++            return False
++        ok = self.D.piece(out, (V, F), smooth)
++        self.stats[tag] = self.stats.get(tag, 0) + (1 if ok else 0)
++        return ok
++
++    def clear(self, p):
++        """the distance from p to the nearest outer surface"""
++        loc, _n, _i, d = self.tree.find_nearest(Vector(p))
++        return d if loc is not None else 1e9
++
++    def ray(self, o, d):
++        loc, _n, _i, t = self.tree.ray_cast(Vector(o), Vector(d))
++        return (loc, t) if loc is not None else (None, None)
++
++    def centre(self, x):
++        """a point well inside the section at station x on the centreline: midway between the hull's floor and roof there"""
++        try:
++            from kit import sec_at
++            s = sec_at(self.K.hull_sections, x); z0 = (s[3] + s[4]) / 2
++        except Exception:
++            z0 = 0.0
++        up, tu = self.ray((x, 0, z0), (0, 0, 1)); dn, td = self.ray((x, 0, z0), (0, 0, -1))
++        if up is None or dn is None:
++            return None
++        return Vector((x, 0, (up.z + dn.z) / 2)), (up.z - dn.z) / 2
++
++    # ------------------------------------------------------------------------------------------------ transverse seams
++    def section(self, xfun, dx, depth_list):
++        """the hull's section at x = xfun(y) + dx, as N rays out from the centre: for each ray the points at each depth in
++        depth_list under the skin (each pushed in until no outer surface is nearer than that depth). None where it fails."""
++        c = self.centre(xfun(0.0) + dx)
++        if c is None:
++            return None, None
++        cen, half = c
++        rows = []
++        for i in range(N):
++            th = 2 * math.pi * i / N; d = Vector((0, math.cos(th), math.sin(th)))
++            x = xfun(0.0) + dx; hit = None; t = None
++            for _ in range(3):
++                o = Vector((x, 0, cen.z)); hit, t = self.ray(o, d)
++                if hit is None:
++                    break
++                x = xfun(hit.y) + dx
++            if hit is None:
++                rows.append(None); continue
++            pts = []
++            for dep in depth_list:
++                s = max(t - dep, 0.0)
++                while s > 0:
++                    q = o + d * s; q.x = xfun(q.y) + dx
++                    if self.clear(q) >= dep * 0.98:
++                        break
++                    s -= 0.12 * dep
++                q = o + d * max(s, 0.0); q.x = xfun(q.y) + dx
++                pts.append(q)
++            rows.append(pts)
++        return rows, (cen, half)
++
++    def trans(self, b):
++        path = b.get('path') or [(b['x'], 9e9), (b['x'], -9e9)]
++        bx = float(b['x'])
++
++        def xfun(y):
++            best = None
++            for (xa, ya), (xb, yb) in zip(path, path[1:]):
++                if (ya - y) * (yb - y) <= 0 and abs(yb - ya) > 1e-9:
++                    xi = xa + (xb - xa) * (y - ya) / (yb - ya)
++                    if best is None or abs(xi - bx) < abs(best - bx):
++                        best = xi
++            if best is None:
++                e = min(path, key=lambda p: abs(p[1] - y)); best = e[0]
++            return best
++
++        L = self.L; mg = self.D.margin
++        c = self.centre(bx)
++        if c is None:
++            return
++        half = c[1]                                    # the section's half height at the joint
++        W = 0.016 * L                                  # the joint zone, each side of the seam
++        fd = min(0.0095 * L, 0.45 * W + 0.0025 * L)    # the frames' offset from the seam
++        tw = 0.0034 * L                                # a frame's web thickness (along x)
++        A = self.arm; s0 = 1.35 * mg                   # the backing band, from just under the skin
++        nl = 3; lt = A / nl * 0.72                     # three plates, parted by dark gaps
++        web = min(0.024 * L, 0.24 * half)              # a frame's web depth inboard of the backing
++        a_in = s0 + A                                  # the backing's inner face
++        f_in = a_in + web
++        Mesh = self.ik.Mesh
++        frame = Mesh(); armour = Mesh(); mach = Mesh(); glow = Mesh()
++
++        # armour backing: three plate layers stepped along x (each a little shorter than the one outside it), every fourth
++        # section point a plate seam, so the cut face shows the layered forged section and the stepped plate ends
++        depths = [s0 + k * A / nl for k in range(nl)] + [s0 + k * A / nl + lt for k in range(nl)]
++        rows, _ = self.section(xfun, 0.0, depths)
++        if rows is None:
++            return
++        for k in range(nl):
++            ext = W * (1.3 - 0.16 * k); sh = (0.18 if k % 2 else -0.12) * W
++            for i in range(N):
++                j = (i + 1) % N
++                if rows[i] is None or rows[j] is None:
++                    continue
++                gapf = 0.06 if (i + k) % 4 == 3 else 0.0          # a plate seam (a narrow gap between two plates)
++                a0, a1 = rows[i][k], rows[j][k]; b0, b1 = rows[i][nl + k], rows[j][nl + k]
++                if gapf:
++                    a1 = a0 + (a1 - a0) * (1 - gapf); b1 = b0 + (b1 - b0) * (1 - gapf)
++                for lo_x, hi_x in ((-ext + sh, 0.0), (0.0, ext + sh)):   # two lengths, so each tears on its own side
++                    cx = (lo_x + hi_x) / 2; hx = (hi_x - lo_x) / 2
++                    P = [Vector((p.x + cx, p.y, p.z)) for p in (a0, a1, b0, b1)]
++                    self.add(armour, _quad_prism(P[0], P[1], P[2], P[3], hx, hx), 'backing')
++
++        # the frame rings either side: a deep web inboard of the backing, an inner face flange, and between the two frames the
++        # stringers (I-section girders along the hull) crossing the joint
++        for side in (-1, 1):
++            dx = side * fd
++            fr, _ = self.section(xfun, dx, [a_in + 0.15 * mg, f_in, f_in + 0.18 * web])
++            if fr is None:
++                continue
++            for i in range(N):
++                j = (i + 1) % N
++                if fr[i] is None or fr[j] is None:
++                    continue
++                self.add(frame, _quad_prism(fr[i][0], fr[j][0], fr[i][1], fr[j][1], tw / 2, tw / 2), 'frame')
++                self.add(frame, _quad_prism(fr[i][1], fr[j][1], fr[i][2], fr[j][2], 1.6 * tw, 1.6 * tw), 'flange')
++                if side < 0 and i % 2 == 0:
++                    self.stringer(frame, i, rows, xfun, fd, tw, a_in, web)
++        # the decks near the joint: transverse beams on both frames, longitudinal girders crossing the seam between them
++        self.deck_girders(frame, xfun, bx, fd, tw, W)
++        # pipe bundles and a cable tray in the upper and lower corners, crossing the joint, hung from the frames
++        self.pipes(mach, frame, xfun, bx, fd, W, f_in)
++        # the ember power trunk, severed by the cut: a forged conduit, flanged at the frames, with an ember core
++        self.trunk(mach, glow, xfun, bx, fd, W, c)
++        src = _Src('in_joint_%s' % b.get('name', 'B'))
++        self.D.emit(src, armour, 'armour'); self.D.emit(src, frame, 'frame'); self.D.emit(src, mach, 'machinery')
++        self.D.emit(src, glow, 'core')
++
++    def stringer(self, frame, i, rows, xfun, fd, tw, a_in, web):
++        """an I-section girder on the backing's inner face at section point i, running from frame to frame across the seam"""
++        box = self.ik.box
++        r = rows[i]
++        if r is None:
++            return
++        p = r[-1]                                          # the innermost backing face
++        c = self.centre(xfun(p.y))
++        if c is None:
++            return
++        cen = c[0]
++        n = Vector((0, p.y - cen.y, p.z - cen.z))
++        if n.length < 1e-6:
++            return
++        n.normalize()
++        h = 0.45 * web; wf = 0.55 * h
++        q = p - n * (0.1 * self.D.margin)
++        for s in (-1, 1):                                  # two lengths, so each tears on its own side
++            x0 = xfun(q.y); x1 = x0 + s * (fd + 1.5 * tw)
++            xm = (x0 + x1) / 2; hx = abs(x1 - x0) / 2
++            # the web runs inward along n; the flange across it at the inner end (both as small boxes in a local frame)
++            for (off, hn, ht) in ((h / 2, h / 2, 0.12 * h), (h, 0.1 * h, wf / 2)):
++                cc = q - n * off
++                t = Vector((0, -n.z, n.y))
++                V = []
++                for sx in (-1, 1):
++                    for (a, bb) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
++                        v = cc + n * (a * hn) + t * (bb * ht); V.append((xm + sx * hx, v.y, v.z))
++                F = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
++                self.add(frame, (V, F), 'stringer')
++
++    def width_at(self, x, z, inset):
++        """the hull's inner half widths (port +y, starboard -y) at station x and height z, inset from the skin"""
++        out = []
++        for sy in (1, -1):
++            hit, t = self.ray((x, 0, z), (0, sy, 0))
++            if hit is None:
++                return None
++            s = t - inset
++            while s > 0 and self.clear((x, sy * s, z)) < inset * 0.98:
++                s -= 0.1 * inset
++            out.append(max(s, 0.0))
++        return out
++
++    def deck_girders(self, frame, xfun, bx, fd, tw, W):
++        box = self.ik.box
++        L = self.L; inset = 1.35 * self.D.margin + self.arm
++        levels = sorted({round(lo.z, 4) for lo, hi in self.decks if lo.x - 4 * W < bx < hi.x + 4 * W})
++        bh = 0.0075 * L                                # a deck beam's depth
++        for zb in levels:
++            z = zb - bh / 2
++            for side in (-1, 1):                       # the transverse beams on both frames
++                xs = bx + side * fd
++                w = self.width_at(xs, z, inset)
++                if not w:
++                    continue
++                yp, ys = w[0], -w[1]
++                ny = max(1, int(math.ceil((yp - ys) / self.D.seg)))
++                for k in range(ny):
++                    ya = ys + (yp - ys) * k / ny; yb = ys + (yp - ys) * (k + 1) / ny; ym = (ya + yb) / 2
++                    x = xfun(ym) + side * fd
++                    self.add(frame, box((x, ym, z), (0.7 * tw, (yb - ya) / 2, bh / 2)), 'deckbeam')
++                    self.add(frame, box((x, ym, z - bh / 2), (2.0 * tw, (yb - ya) / 2, 0.12 * bh)), 'deckbeam')
++            w = self.width_at(bx, z, inset)
++            if not w:
++                continue
++            for f in (-0.66, -0.33, 0.0, 0.33, 0.66):  # longitudinal girders crossing the seam, frame to frame
++                y = f * (w[0] if f > 0 else w[1])
++                x0 = xfun(y)
++                for s in (-1, 1):
++                    x1 = x0 + s * (fd + 0.7 * tw); xm = (x0 + x1) / 2; hx = abs(x1 - x0) / 2
++                    self.add(frame, box((xm, y, z), (hx, 0.35 * tw, 0.85 * bh / 2)), 'deckgirder')
++                    self.add(frame, box((xm, y, z - 0.85 * bh / 2), (hx, 1.4 * tw, 0.1 * bh)), 'deckgirder')
++
++    def pipes(self, mach, frame, xfun, bx, fd, W, f_in):
++        box, tube = self.ik.box, self.ik.tube
++        L = self.L; c = self.centre(bx)
++        if c is None:
++            return
++        cen, half = c
++        r = 0.0024 * L; gap = 2.7 * r
++        for th in (55, 125, 235, 305):                 # the four corners of the section
++            d = Vector((0, math.cos(math.radians(th)), math.sin(math.radians(th))))
++            hit, t = self.ray(cen, d)
++            if hit is None:
++                continue
++            base = cen + d * max(t - f_in - 2.2 * r, 0.0)
++            tang = Vector((0, -d.z, d.y))
++            n = 4 if th in (55, 125) else 3
++            for k in range(n):
++                p = base + tang * ((k - (n - 1) / 2) * gap) + (d * (-0.3 * r) if k % 2 else Vector())
++                if self.clear(p) < f_in * 0.9:
++                    continue
++                x0 = xfun(p.y); rr = r * (1.25 if k == 0 else 1.0)
++                for s in (-1, 1):                      # two lengths, so each tears on its own side
++                    self.add(mach, tube((x0, p.y, p.z), (x0 + s * 1.35 * W, p.y, p.z), rr, 8, self.D.seg), 'pipe', True)
++                for s in (-1, 1):                      # a hanger strap at each frame
++                    q = p + d * (1.2 * r)
++                    self.add(frame, box((x0 + s * fd, q.y, q.z), (0.6 * r, 0.6 * r, 0.6 * r)), 'hanger')
++            # the cable tray under the upper bundles: a flat channel with its cable loom
++            if th in (55, 125):
++                p = base - d * (2.4 * r)
++                if self.clear(p) >= f_in * 0.9:
++                    x0 = xfun(p.y)
++                    for s in (-1, 1):
++                        xm = x0 + s * 0.65 * W
++                        self.add(frame, box((xm, p.y, p.z), (0.65 * W, 1.9 * gap * abs(d.z) + 1.2 * r, 0.25 * r)), 'tray')
++                        self.add(mach, box((xm, p.y, p.z + 0.5 * r * (1 if d.z < 0 else -1)), (0.65 * W, 1.6 * gap * abs(d.z) + r, 0.4 * r)), 'cable')
++
++    def trunk(self, mach, glow, xfun, bx, fd, W, c):
++        tube, ring = self.ik.tube, self.ik.ring
++        L = self.L; cen, half = c
++        r = 0.0058 * L
++        # candidates: the centreline under the middle, then a pair low on either side of it
++        cands = [[(0.0, cen.z - 0.25 * half)], [(0.0, cen.z)], [(0.28 * half, cen.z - 0.35 * half), (-0.28 * half, cen.z - 0.35 * half)],
++                 [(0.4 * half, cen.z + 0.1 * half), (-0.4 * half, cen.z + 0.1 * half)]]
++        for cand in cands:
++            made = 0
++            for (y, z) in cand:
++                x0 = xfun(y); xa = x0 - 1.5 * W; xb = x0 + 1.5 * W
++                probe = [(xa, y, z), (x0, y, z), (xb, y, z)]
++                if any(self.clear(p) < r + 2 * self.D.margin for p in probe) or self.hits_room([(xa, y - r, z - r), (xb, y + r, z + r)]):
++                    continue
++                for s in (-1, 1):                      # two lengths, so each tears on its own side
++                    self.add(mach, tube((x0, y, z), (x0 + s * 1.5 * W, y, z), r, 12, self.D.seg), 'trunk', True)
++                    self.add(glow, tube((x0, y, z), (x0 + s * 1.5 * W, y, z), 0.58 * r, 8, self.D.seg), 'glow', True)
++                    self.add(mach, ring((x0 + s * fd, y, z), (1, 0, 0), r * 0.98, 0.7 * r, 0.55 * r, 12), 'collar')
++                    self.add(mach, ring((x0 + s * (fd + 0.9 * r), y, z), (1, 0, 0), r * 0.98, 0.35 * r, 0.3 * r, 12), 'collar')
++                made += 1
++            if made:
++                return
++
++    # ------------------------------------------------------------------------------------------------ lengthwise seams
++    def long(self, b):
++        Mesh, box = self.ik.Mesh, self.ik.box
++        path = b.get('path')
++        if not path or len(path) < 2:
++            return
++        P = sorted(path, key=lambda p: p[0])
++        x_lo, x_hi = P[0][0], P[-1][0]
++
++        def zfun(x):
++            for (xa, za), (xb, zb) in zip(P, P[1:]):
++                if xa <= x <= xb and xb > xa:
++                    return za + (zb - za) * (x - xa) / (xb - xa)
++            return P[0][1] if x < x_lo else P[-1][1]
++
++        L = self.L; mg = self.D.margin
++        A = self.arm; s0 = 1.35 * mg; nl = 3; lt = A / nl * 0.72
++        frame = Mesh(); armour = Mesh()
++        step = 0.035 * L; nst = max(2, int((x_hi - x_lo) / step))
++        tw = 0.003 * L; hz = 0.009 * L                  # a stanchion's thickness, the reach above and below the seam
++        for k in range(nst + 1):
++            x = x_lo + (x_hi - x_lo) * k / nst; z = zfun(x)
++            w = self.width_at(x, z, s0 + A)
++            if not w:
++                continue
++            # the backing layers on both flanks over the seam's height, parted at the station (a plate seam)
++            for sy, hw in ((1, w[0]), (-1, w[1])):
++                if k == nst:
++                    break
++                xn = x_lo + (x_hi - x_lo) * (k + 1) / nst
++                for j in range(nl):
++                    for zs in (-1, 1):                  # two heights, so each tears on its own side
++                        V = []
++                        for (xx, zz) in ((x + 0.02 * step, z), (xn - 0.02 * step, zfun(xn))):
++                            for dz in (0.0, zs * hz * (1.3 - 0.2 * j)):
++                                yy = self.width_at(xx, zz + dz, s0 + j * A / nl)
++                                if not yy:
++                                    V = None; break
++                                yo = yy[0] if sy > 0 else yy[1]
++                                V.append((xx, sy * yo, zz + dz)); V.append((xx, sy * (yo - lt), zz + dz))
++                            if V is None:
++                                break
++                        if not V:
++                            continue
++                        # V: per x end: (outer, inner) at the seam, then (outer, inner) off it
++                        a0, b0, a2, b2, a1, b1, a3, b3 = V
++                        Q = [a0, a1, a3, a2, b0, b1, b3, b2]
++                        F = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
++                        self.add(armour, (Q, F), 'lbacking')
++            # stanchions crossing the seam, and floor beams just above and below it
++            for f in (-0.7, -0.25, 0.25, 0.7):
++                y = f * (w[0] if f > 0 else w[1])
++                for zs in (-1, 1):
++                    self.add(frame, box((x, y, z + zs * hz / 2), (tw, tw, hz / 2)), 'stanchion')
++            for zs in (-1, 1):
++                yp, ys = w[0], -w[1]
++                ny = max(1, int(math.ceil((yp - ys) / self.D.seg)))
++                for m in range(ny):
++                    ya = ys + (yp - ys) * m / ny; yb = ys + (yp - ys) * (m + 1) / ny
++                    self.add(frame, box((x, (ya + yb) / 2, z + zs * 0.75 * hz), (0.8 * tw, (yb - ya) / 2, 0.22 * hz)), 'floor')
++            if k < nst:                                 # the girder pair along the seam, above and below it
++                xn = x_lo + (x_hi - x_lo) * (k + 1) / nst
++                for f in (-0.5, 0.5):
++                    y = f * (w[0] if f > 0 else w[1])
++                    for zs in (-1, 1):
++                        self.add(frame, box(((x + xn) / 2, y, (z + zfun(xn)) / 2 + zs * 0.75 * hz), ((xn - x) / 2, 0.5 * tw, 0.22 * hz)), 'lgirder')
++        src = _Src('in_joint_%s' % b.get('name', 'B'))
++        self.D.emit(src, armour, 'armour'); self.D.emit(src, frame, 'frame')
++
++
++def dress(K, D):
++    if K.length < 4.0:          # a craft: the game never breaks one (the sheets' craft break lines are records only)
++        return
++    J = Joints(K, D)
++    for b in [e for e in K.inside if e.get('kind') == 'break']:
++        if b.get('orient', 'trans') == 'long':
++            J.long(b)
++        else:
++            J.trans(b)
++    print('[joints] %s %s' % (K.code, dict(sorted(J.stats.items()))))
