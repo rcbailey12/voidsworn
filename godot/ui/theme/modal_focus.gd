@@ -7,7 +7,8 @@ extends Node
 #     screen behind that grabs focus for itself all land back inside (on the control that last had focus there, else the
 #     first one);
 #   - on close, focus goes back to what had it before the overlay opened, when that is still on screen.
-# Overlays stack: only the newest open one traps, so a menu over the end card hands focus back to the card when it closes.
+# Overlays stack: only the top open one traps (the highest CanvasLayer, then the newest; issue 2463), so a menu over the
+# end card hands focus back to the card when it closes.
 # blocker() adds a clear full-screen sheet under an overlay so mouse clicks cannot reach the screen or the board behind.
 # Use: ModalFocus.attach(panel) once the panel is in the tree or about to be added (it waits for the panel's tree).
 
@@ -57,13 +58,19 @@ static func any_open() -> bool:
 	return not _stack.is_empty()
 
 
+# How many traps are open (a cover counts as one).
+static func open_count() -> int:
+	_prune()
+	return _stack.size()
+
+
 # The newest open overlay's panel, or null. A screen's own key handler gives way to an overlay that is not part of it:
 # if top_panel() is not null and not inside the screen, the key is the overlay's (issue 1559 item 5).
 static func top_panel() -> Control:
 	_prune()
 	if _stack.is_empty():
 		return null
-	var o = instance_from_id(_stack.back())
+	var o = instance_from_id(_top_id())
 	return o.panel if o != null and is_instance_valid(o.panel) else null
 
 
@@ -71,6 +78,27 @@ static func top_panel() -> Control:
 static func covered(screen: Node) -> bool:
 	var t := top_panel()
 	return t != null and screen != null and t != screen and not screen.is_ancestor_of(t)
+
+
+# The top trap is the one drawn on top: the highest CanvasLayer wins, the newest open one breaks a tie. Issue 2463: the
+# sector intro (campaign screens, layer 20) re-renders after the story's Name your flagship dialog (layer 40) opens over
+# it; newest-only made the intro the top trap, so it pulled the keyboard off the dialog on every click and key (the click
+# on Keep the name or Rename lost its press, typing and Esc went to the intro).
+static func _top_id() -> int:
+	var best := 0
+	var best_layer := -2147483648
+	for id in _stack:
+		var o = instance_from_id(id)
+		var l := _layer_of(o.panel) if o != null and is_instance_valid(o.panel) else 0
+		if l >= best_layer:
+			best_layer = l
+			best = id
+	return best
+
+
+static func _layer_of(c: Control) -> int:
+	var cl := c.get_canvas_layer_node()
+	return cl.layer if cl != null else 0
 
 
 static func _prune() -> void:
@@ -111,14 +139,20 @@ func _exit_tree() -> void:
 	var vp := get_viewport()
 	if vp != null and vp.gui_focus_changed.is_connected(_on_focus):
 		vp.gui_focus_changed.disconnect(_on_focus)
-	if _prev != null:
-		_restore.call_deferred(_prev)
+	_restore.call_deferred(_prev if _prev != null else weakref(null))
 
 
-# ref: a WeakRef to the control that had focus before the overlay opened (it may be gone by the time this runs)
+# ref: a WeakRef to the control that had focus before the overlay opened (it may be gone by the time this runs).
+# Issue 2463 (Neon on PR 2470): when it is gone, or there was none (an overlay opened over a page that was rebuilt under
+# it, as the sector intro is under Name your flagship), the overlay still open below takes the keyboard back.
 static func _restore(ref: WeakRef) -> void:
 	var p = ref.get_ref()
 	if p == null or not is_instance_valid(p) or not (p is Control) or p.is_queued_for_deletion() or not p.is_visible_in_tree():
+		_prune()
+		if not _stack.is_empty():
+			var under = instance_from_id(_top_id())
+			if under != null:
+				under._take()
 		return
 	var vp: Viewport = (p as Control).get_viewport()
 	if vp == null:
@@ -127,7 +161,7 @@ static func _restore(ref: WeakRef) -> void:
 	# inside that overlay, else to the overlay's own last control
 	_prune()
 	if not _stack.is_empty():
-		var top = instance_from_id(_stack.back())
+		var top = instance_from_id(_top_id())
 		if top != null and top._inside(p):
 			p.grab_focus()
 		elif top != null:
@@ -144,7 +178,7 @@ func _inside(c: Control) -> bool:
 
 func _is_top() -> bool:
 	_prune()
-	return not _stack.is_empty() and _stack.back() == get_instance_id()
+	return not _stack.is_empty() and _top_id() == get_instance_id()
 
 
 func _on_focus(c: Control) -> void:
@@ -152,6 +186,10 @@ func _on_focus(c: Control) -> void:
 		return
 	if _inside(c):
 		_last = weakref(c)
+		return
+	# Issue 2463: a control drawn above this overlay (a tip card on a higher CanvasLayer) is not behind it; pulling the
+	# keyboard back would cancel its click, as the intro did to the rename dialog.
+	if c != null and is_instance_valid(panel) and _layer_of(c) > _layer_of(panel):
 		return
 	if _is_top():
 		_take.call_deferred()

@@ -6107,56 +6107,75 @@ func pickSkillHex(q: int, r: int) -> bool:
 			_finishBattleSetup(int(pending["enemyCount"]))
 			return true
 	return false
+# Every tree effect that a move or a turn in place can trigger, in the order they run. treeAfterMove dispatches from this table
+# and nothing else, and _turnsPlayTree reads the same table, so an effect a turn can trigger is always played for real in the
+# turn search (Codex round 10, issue 2463: one registration, no second list). Add a new after-move effect here as a row.
+# Each row: the skill key, then the handler, called with the ship and the skill when the tree holds that skill.
+var AFTER_MOVE_FX: Array = [
+	["mirrorTurns", _am_mirrorTurns], ["anglesRecorded", _am_anglesRecorded], ["lensRotates", _am_lensRotates],
+	["refraction", _am_refraction], ["silentArchive", _am_silentArchive], ["throatRed", _am_throatRed],
+	["loosePack", _am_loosePack], ["formation", _am_formation], ["eclFormation", _am_eclFormation],
+	["shadowPos", _am_shadowPos], ["columnStraight", _am_columnStraight], ["flagshipStandard", _am_flagshipStandard],
+	["overflow", _am_overflow], ["rotation", _am_rotation], ["drillRevision", _am_drillRevision]]
 func treeAfterMove(u) -> void:
 	if B == null or B.get("tree") == null or B["tree"].size() == 0 or u == null or jt(u.get("isSq")): return
-	if treeSkill("mirrorTurns") != null and cmdActive(u["side"], "surge") and not jt(u.get("treeMirrorUsed")):
+	for fx in AFTER_MOVE_FX:
+		var sk = treeSkill(fx[0])
+		if sk != null: fx[1].call(u, sk)
+func _am_mirrorTurns(u, _s) -> void:
+	if cmdActive(u["side"], "surge") and not jt(u.get("treeMirrorUsed")):
 		var f = treeBestFacing(u); u["treeMirrorUsed"] = 1
 		if f != null and f != int(u["facing"]): u["facing"] = f
 		treeFx(u, "mirrorTurns", "the mirror turns")
-	if treeSkill("anglesRecorded") != null and cmdActive(u["side"], "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
-		u["treeAngleUsed"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(treeSkill("anglesRecorded")["n"])); treeFx(u, "anglesRecorded", "a false angle holds")
-	var lrM = treeSkill("lensRotates")
-	if lrM != null and u["side"] == "player" and cmdActive(u["side"], "iron") and not jt(u.get("treeLensRot")) and u.get("treeWardFacing") != null and u["facing"] != u["treeWardFacing"]:
-		u["treeLensRot"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(lrM["n"])); treeFx(u, "lensRotates", "the lens turns")   # Brin T2b
-	if treeSkill("refraction") != null and cmdActive(u["side"], "surge") and u["mp"] <= 0:
+func _am_anglesRecorded(u, s) -> void:
+	if cmdActive(u["side"], "surge") and not jt(u.get("treeAngleUsed")) and u.get("treeStartFacing") != null and u["facing"] != u["treeStartFacing"]:
+		u["treeAngleUsed"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "anglesRecorded", "a false angle holds")
+func _am_lensRotates(u, s) -> void:   # Brin T2b
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and not jt(u.get("treeLensRot")) and u.get("treeWardFacing") != null and u["facing"] != u["treeWardFacing"]:
+		u["treeLensRot"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + float(s["n"])); treeFx(u, "lensRotates", "the lens turns")
+func _am_refraction(u, _s) -> void:
+	if cmdActive(u["side"], "surge") and u["mp"] <= 0:
 		u["treeDeep"] = 1; treeFx(u, "refraction", "the reflection cannot be found beyond range 6")
-	var saM = treeSkill("silentArchive")
-	if saM != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeSilentMark")):
+func _am_silentArchive(u, _s) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeSilentMark")):
 		for tS in alive("enemy"):
 			if not jt(tS.get("isSq")) and not inArc(tS, u, "F"): u["treeSilentMark"] = 1; treeFx(u, "silentArchive", "the archive hides the ship"); break
-	if treeSkill("throatRed") != null and cmdActive(u["side"], "surge"):
+func _am_throatRed(u, _s) -> void:   # Razormaw capstone 1
+	if cmdActive(u["side"], "surge"):
 		var adjT = false
 		for x in alive("enemy"):
 			if not jt(x.get("isSq")) and hdist(u, x) == 1: adjT = true; break
-		if adjT: u["treeRedNext"] = 1   # Razormaw capstone 1
-	if treeSkill("loosePack") != null and u["side"] == "player" and z0(u.get("hexMoved")) > 0 and not _friendlyNear2(u, u["q"], u["r"]):
-		treeFx(u, "loosePack", "the pack runs wide")   # Hullbreakers shared B1b
-	if u["side"] == "player":
-		if treeSkill("formation") != null:
-			var nearF = 0
-			for xF in alive("player"):
-				if not is_same(xF, u) and not jt(xF.get("isSq")) and hdist(xF, u) == 1: nearF += 1
-			if nearF >= 2: u["treeFormation"] = 1; treeFx(u, "formation", "the formation is filed")
-		var efE = treeSkill("eclFormation")
-		if efE != null and not jt(u.get("treeEclForm")):
-			var nearE = 0
-			for xE in alive("player"):
-				if not is_same(xE, u) and not jt(xE.get("isSq")) and hdist(xE, u) == 1: nearE += 1
-			if nearE >= 2: u["treeEclForm"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.get("ev", 45)), z0(u.get("evBuff")) + float(efE["n"])); treeFx(u, "eclFormation", "the formation holds")   # Eclipse shared B1a
-		var spE = treeSkill("shadowPos")
-		if spE != null and cmdActive(u["side"], "hunt") and not jt(u.get("treeShadowPos")) and treeInEnemyRear(u): u["treeShadowPos"] = 1; treeFx(u, "shadowPos", "flank vector held")   # Ostrel T2a
-		if cmdActive(u["side"], "iron"):
-			var cs = treeSkill("columnStraight")
-			if cs != null and treeInColumn(u):
-				if treeShieldOver(u, cs["n"]) > 0: treeFx(u, "columnStraight", "the column adds shield")
-			var fs = treeSkill("flagshipStandard")
-			if fs != null and treeInFlagLine(u):
-				if treeShieldOver(u, fs["n"]) > 0: treeFx(u, "flagshipStandard", "the flagship holds the line")
-			var ov = treeSkill("overflow")
-			if ov != null and z0(u.get("shMax")) > 0 and not jt(u.get("treeOverflowUsed")) and float(z0(u.get("shp"))) >= float(u["shMax"]):
-				u["treeOverflowUsed"] = 1; u["evBuff"] = min(45, z0(u.get("evBuff")) + int(ov["n"])); treeFx(u, "overflow", "the surplus becomes evasion")
-			if treeSkill("rotation") != null: treeRotSwap(u)
-	if u["side"] == "enemy" and treeSkill("drillRevision") != null and not jt(B.get("treeDrillUsed")):
+		if adjT: u["treeRedNext"] = 1
+func _am_loosePack(u, _s) -> void:   # Hullbreakers shared B1b
+	if u["side"] == "player" and z0(u.get("hexMoved")) > 0 and not _friendlyNear2(u, u["q"], u["r"]):
+		treeFx(u, "loosePack", "the pack runs wide")
+func _am_formation(u, _s) -> void:
+	if u["side"] != "player": return
+	var nearF = 0
+	for xF in alive("player"):
+		if not is_same(xF, u) and not jt(xF.get("isSq")) and hdist(xF, u) == 1: nearF += 1
+	if nearF >= 2: u["treeFormation"] = 1; treeFx(u, "formation", "the formation is filed")
+func _am_eclFormation(u, efE) -> void:   # Eclipse shared B1a
+	if u["side"] != "player" or jt(u.get("treeEclForm")): return
+	var nearE = 0
+	for xE in alive("player"):
+		if not is_same(xE, u) and not jt(xE.get("isSq")) and hdist(xE, u) == 1: nearE += 1
+	if nearE >= 2: u["treeEclForm"] = 1; u["evBuff"] = min(float(TB.FX_CAPS.get("ev", 45)), z0(u.get("evBuff")) + float(efE["n"])); treeFx(u, "eclFormation", "the formation holds")
+func _am_shadowPos(u, _s) -> void:   # Ostrel T2a
+	if u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(u.get("treeShadowPos")) and treeInEnemyRear(u): u["treeShadowPos"] = 1; treeFx(u, "shadowPos", "flank vector held")
+func _am_columnStraight(u, cs) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and treeInColumn(u):
+		if treeShieldOver(u, cs["n"]) > 0: treeFx(u, "columnStraight", "the column adds shield")
+func _am_flagshipStandard(u, fs) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and treeInFlagLine(u):
+		if treeShieldOver(u, fs["n"]) > 0: treeFx(u, "flagshipStandard", "the flagship holds the line")
+func _am_overflow(u, ov) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron") and z0(u.get("shMax")) > 0 and not jt(u.get("treeOverflowUsed")) and float(z0(u.get("shp"))) >= float(u["shMax"]):
+		u["treeOverflowUsed"] = 1; u["evBuff"] = min(45, z0(u.get("evBuff")) + int(ov["n"])); treeFx(u, "overflow", "the surplus becomes evasion")
+func _am_rotation(u, _s) -> void:
+	if u["side"] == "player" and cmdActive(u["side"], "iron"): treeRotSwap(u)
+func _am_drillRevision(u, _s) -> void:
+	if u["side"] == "enemy" and not jt(B.get("treeDrillUsed")):
 		B["treeDrillUsed"] = 1; treeDrillMove()
 func treeDeepBlocks(u, t) -> bool:
 	var s = treeSkill("refraction")
@@ -8109,16 +8128,210 @@ func botAbility(u, after_move: bool) -> Variant:
 	if not canAbility(u): return null
 	var ab: String = u["ab"]
 	if (ab in ["ionpulse", "nova", "focus", "frenzy"]) != after_move: return null
-	var foes := alive("enemy" if u["side"] == "player" else "player")
-	if ab == "surge" and z0(u.get("shp")) >= z0(u.get("shMax")): return null
-	if ab in ["focus", "frenzy"] and not u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t))): return null
-	if ab == "nova":
-		var allies := alive(u["side"])
-		for h in novaTargets(u):
-			if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return {"hex": h}
-		return null
+	if not abilityUseful(u): return null
+	if ab == "nova":   # the bot never hits its own ships (the player may: a mixed blast is legal and stays useful)
+		var h = novaHex(u)
+		return null if h == null else {"hex": h}
 	return {}
 
+# Issue 2463 (R490, RULEBOOK 2.10): the one answer to "would pressing this ship's ability do something now". The battle
+# screen's auto end and its End ship step (battle.gd _nothing_left through battle_api ui_info "can_act"), the player test
+# policies (botAbility) and the enemy AI's Focus fire and Blood frenzy all read it. canAbility already says when an
+# ability is allowed at all and checks its own use for Reload, Regrow, Reclaim, Ion pulse, Blink, Launch and the
+# post-fire moves of Evasive, Fold skip and Overburn. On top of that: Focus fire and Blood frenzy only boost guns, so a gun
+# must be able to hit an enemy; a nova needs a marked hex with an enemy inside the blast (an ally in it too is the player's
+# call: "Hits friends too"; only the bot's pick, novaHex, refuses that); Shield surge needs a shield below full or shields
+# knocked offline (not burnt out: canAbility). A query only: it changes no battle state. The enemy AI gates every ability
+# on it (aiAbilities, and aiUnit's nova) under its own tactical conditions, which already implied it.
+func abilityUseful(u) -> bool:
+	if not canAbility(u): return false
+	var ab: String = u["ab"]
+	if ab == "surge": return z0(u.get("shMax")) > 0 and (z0(u.get("shp")) < z0(u.get("shMax")) or (jt(u.get("st")) and z0(u["st"].get("shieldOff")) > 0))
+	if ab in ["focus", "frenzy"]:
+		var foes := alive("enemy" if u["side"] == "player" else "player")
+		return u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t)))
+	if ab == "nova":
+		var foes := alive("enemy" if u["side"] == "player" else "player")
+		for h in novaTargets(u):
+			if foes.any(func(t): return hdist(t, h) <= 1): return true
+		return false
+	if ab == "overburn": return _overburnOpens(u)
+	return true
+
+# Overburn only adds movement and ram weight: useful when the extra three points reach a different hex or a ram target
+# (Astra round 3: in a rock box it raised movement from 2 to 5 with nowhere to go). A query: the unit is restored.
+func _overburnOpens(u) -> bool:
+	var before := _moveOptions(u)
+	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
+	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
+	u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5
+	# Astra round 4: a gain only when the set grows (a new destination or a new ram target), so a ship that can already
+	# reach everything the bonus would give never spends its cooldown for nothing. The search stops at the first new one.
+	var grows := _moveOptions(u, before)
+	for k in keep:
+		if keep[k] == null: u.erase(k)
+		else: u[k] = keep[k]
+	return grows.has("_new")
+
+# the different hexes a ship can end on, plus "ram:<id>" for each ship it can ram from any heading its turns reach. Given
+# known options, it stops at the first option not among them and marks it with "_new" (Codex round 9: cost).
+func _moveOptions(u, known = null) -> Dictionary:
+	var o := {}
+	for st in computeReach(u, true).states:
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]):
+			var hk = hkey(st.q, st.r)
+			o[hk] = true
+			if known != null and not known.has(hk): o["_new"] = true; return o
+	# a ram from every heading a legal run of turns reaches, with the movement left after those turns (Codex round 5)
+	_pivotStates(u, func(x) -> bool:
+		var ri = ramInfo(x)
+		if ri == null: return false
+		var rk := "ram:" + str(ri.t["id"])
+		o[rk] = true
+		if known != null and not known.has(rk): o["_new"] = true; return true
+		return false)
+	return o
+
+# the first nova hex whose blast takes an enemy and no ally, or null
+func novaHex(u) -> Variant:
+	var foes := alive("enemy" if u["side"] == "player" else "player")
+	var allies := alive(u["side"])
+	for h in novaTargets(u):
+		if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return h
+	return null
+
+# Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
+# and the admiral tree's move bonuses counted: computeReach is the one source), a gun that can hit an enemy, a useful
+# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place counts only when it brings a ready gun to
+# bear (Astra round 3); a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only
+# (_pivotStates). The enemy asks it after its volley (aiAfterFire), so both sides share one answer (R490).
+# Not the same as battle_api _done_raw, which is the rules' own end of an alternating activation (the browser twin's
+# isDoneRaw, tied to the saved results): that one ends it with no move and no gun, before abilities or Brace are counted.
+func canStillAct(u) -> bool:
+	if u == null or jt(u.get("dead")): return false
+	# a reachable other hex, whatever the budget: a boxed-in ship with movement left has no move (Astra on PR 2470), and at
+	# 0 movement only a tree bonus (loosePack, standardForward, razorPrey, allScars) moves it
+	for st in computeReach(u, true).states:
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
+	# a ready gun that bears now, or after a legal run of turns in place, played for real on a copy of the battle (Astra
+	# rounds 3 and 4, Codex round 6: a turn's tree effects, such as a swap or a mirror turn, move the ship too)
+	var foes0 := alive("enemy" if u["side"] == "player" else "player")
+	for w in u["weapons"]:
+		for t in foes0:
+			if canFire(u, w, t): return true   # a gun that bears now needs no search of turns
+	var bears := [false]
+	_pivotStates(u, func(x) -> bool:
+		var foes := alive("enemy" if x["side"] == "player" else "player")
+		for w in x["weapons"]:
+			for t in foes:
+				if canFire(x, w, t): bears[0] = true; return true
+		return false)
+	if bears[0]: return true
+	if abilityUseful(u): return true
+	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
+	for o in ORDERS:
+		if canOrder(u, o): return true
+	return false
+
+# Calls visit(x) once for each state the ship can reach by turning in place, the start included. With no admiral tree in
+# play a turn only spends (spendTurn) and faces, so the search runs on the ship's own move fields and puts them back. With a
+# tree, a turn can do more (treeAfterMove: a mirror turn, a swap with an ally), so each run of turns is played for real
+# (_rotateUnit_raw) on a deep copy of the battle, with events, hooks and dice put back after (Codex round 6); visit(x) then
+# sees that copy as the battle. A query only: the live battle is never changed.
+const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
+const _PIVOT_DEPTH := 6
+# With no after-move effect in play (AFTER_MOVE_FX, the table treeAfterMove dispatches from) a turn in place only spends
+# and faces, so the field search below is exact; only a tree that holds one pays for the played search (Codex rounds 9, 10).
+func _turnsPlayTree() -> bool:
+	if B.get("tree") == null or B["tree"].size() == 0: return false
+	for fx in AFTER_MOVE_FX:
+		if treeSkill(fx[0]) != null: return true
+	return false
+# visit(x) may return true to stop the search early (canStillAct stops at the first gun that bears).
+func _pivotStates(u, visit: Callable) -> void:
+	if _turnsPlayTree():
+		_pivotStatesPlayed(u, visit)
+		return
+	var keep := {}
+	for k in _PIVOT_KEYS: keep[k] = u.get(k)
+	var seen := {}
+	var queue: Array = [keep.duplicate()]
+	while not queue.is_empty():
+		var snap: Dictionary = queue.pop_back()
+		var sk := str(snap)
+		if seen.has(sk): continue
+		seen[sk] = true
+		for k in _PIVOT_KEYS:
+			if snap[k] == null: u.erase(k)
+			else: u[k] = snap[k]
+		if visit.call(u): break
+		var f := int(u["facing"])
+		if not canRotate(u): continue
+		for d in [1, 5]:
+			for k in _PIVOT_KEYS:
+				if snap[k] == null: u.erase(k)
+				else: u[k] = snap[k]
+			spendTurn(u)
+			u["facing"] = (f + int(d)) % 6
+			var nxt := {}
+			for k in _PIVOT_KEYS: nxt[k] = u.get(k)
+			queue.append(nxt)
+	for k in _PIVOT_KEYS:
+		if keep[k] == null: u.erase(k)
+		else: u[k] = keep[k]
+
+const _STATE_KEY_SKIP := ["log", "treeStats", "fstat"]
+# The battle as the rules see it: B without the log and the telemetry counters, as a shallow view (no copy of the units).
+func _stateView() -> Dictionary:
+	var v: Dictionary = B.duplicate(false)
+	for k in _STATE_KEY_SKIP: v.erase(k)
+	return v
+
+# True when this view was seen before: a structural hash picks the bucket, then a real deep equality check confirms it, so
+# a hash collision never merges two different states (Codex round 8: no text of the whole battle per replay).
+func _seenState(seen: Dictionary, v: Dictionary) -> bool:
+	var h := v.hash()
+	var bucket: Array = seen.get(h, [])
+	for o in bucket:
+		if o == v: return true
+	bucket.append(v)
+	seen[h] = bucket
+	return false
+
+func _pivotStatesPlayed(u, visit: Callable) -> void:
+	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
+	events_on = false; hook_cb = null
+	var seen := {}
+	# Each node holds its own copy of the battle with the dice and id counter it reached, so a turn is played once on a
+	# copy of its parent instead of replaying the whole run from the live battle (Codex round 9: cost)
+	var queue: Array = [[live_b.duplicate(true), seed, uid, 0]]
+	while not queue.is_empty():
+		var node: Array = queue.pop_back()
+		B = node[0]
+		var x = _unitById(u["id"])
+		if x == null: continue
+		# Two runs are the same state only when the whole battle matches, every field of every unit and the battle's own
+		# records alike (a tree effect can spend or set any of them, such as the mirror turn's treeMirrorUsed: Codex round
+		# 7); only the log and the telemetry counters, which no rule reads, are left out. The hash picks a bucket, a real
+		# equality check decides (round 8).
+		if _seenState(seen, _stateView()): continue
+		if visit.call(x): break
+		if int(node[3]) >= _PIVOT_DEPTH or not canRotate(x): continue
+		for d in [1, 5]:
+			B = node[0].duplicate(true); rng.rng_s = node[1]; UID = node[2]
+			var y = _unitById(u["id"])
+			_rotateUnit_raw(y, d)
+			queue.append([B, rng.rng_s, UID, int(node[3]) + 1])
+		B = node[0]
+	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
+
+func _unitById(id) -> Variant:
+	for y in B["units"]:
+		if y["id"] == id: return y
+	return null
+
+# Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
+# already implied it, so the enemy's choices and the saved results are unchanged.
 func aiAbilities(u, live: Callable, mode) -> bool:
 	var foes = alive("player")
 	if foes.size() == 0 or jt(u.get("dead")): return live.call()
@@ -8127,18 +8340,11 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 	for f in foes:
 		if jt(f.get("isSq")): continue
 		if nearF == null or hdist(u, f) < hdist(u, nearF): nearF = f
-	if pre and u.get("ab") == "surge" and canAbility(u) and nearF != null and hdist(u, nearF) <= 8 and float(z0(u.get("shp"))) < float(u["shMax"]) * 0.5:
+	if pre and u.get("ab") == "surge" and abilityUseful(u) and nearF != null and hdist(u, nearF) <= 8 and float(z0(u.get("shp"))) < float(u["shMax"]) * 0.5:
 		useAbility(u)
 		if not live.call(): return false
-	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and canAbility(u):
-		var any = false
-		for w in u["weapons"]:
-			if not weaponReady(w): continue
-			for f in foes:
-				if canFire(u, w, f): any = true; break
-			if any: break
-		if any: useAbility(u)
-	if u.get("ab") == "phase" and canAbility(u):   # issue 1649: Fold skip once committed, or early when hurt
+	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and abilityUseful(u): useAbility(u)   # issue 2463: the shared answer
+	if u.get("ab") == "phase" and abilityUseful(u):   # issue 1649: Fold skip once committed, or early when hurt
 		var fgo = false
 		if pre:
 			if u["hp"] < u["maxHp"] * 0.5:
@@ -8146,12 +8352,12 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 					if hdist(u, f) <= 5: fgo = true; break
 		elif aim: fgo = foldThreat(u, foes)
 		if fgo: useAbility(u)
-	if pre and u.get("ab") == "evasive" and canAbility(u):
+	if pre and u.get("ab") == "evasive" and abilityUseful(u):
 		var any = false
 		for f in foes:
 			if hdist(u, f) <= 5: any = true; break
 		if any: useAbility(u)
-	if u.get("ab") == "reload" and canAbility(u):
+	if u.get("ab") == "reload" and abilityUseful(u):
 		var go = false
 		if pre:
 			for f in foes:
@@ -8165,21 +8371,21 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 		if go:
 			useAbility(u)
 			if not live.call(): return false
-	if pre and u.get("ab") == "regrow" and canAbility(u) and u["hp"] < u["maxHp"] * 0.6: useAbility(u)
-	if pre and u.get("ab") == "reclaim" and canAbility(u):
+	if pre and u.get("ab") == "regrow" and abilityUseful(u) and u["hp"] < u["maxHp"] * 0.6: useAbility(u)
+	if pre and u.get("ab") == "reclaim" and abilityUseful(u):
 		var any = false
 		for x in alive("enemy"):
 			if not jt(x.get("isSq")) and hdist(x, u) <= 3 and x["hp"] < x["maxHp"] * 0.6: any = true; break
 		if any: useAbility(u)
 	# Issue 1447: judge the real R246 pools (shp), not the four per-side catches (about 2.35 x the pool), and also check from the
 	# committed destination before firing, so a ship that moves into range 4 pulses that turn.
-	if (pre or aim) and u.get("ab") == "ionpulse" and canAbility(u):
+	if (pre or aim) and u.get("ab") == "ionpulse" and abilityUseful(u):
 		var tot = 0.0
 		for t in foes:
 			if not jt(t.get("isSq")) and hdist(t, u) <= 4: tot += float(z0(t.get("shp")))
 		if tot >= 30: useAbility(u)
-	if pre and u.get("ab") == "overburn" and canAbility(u) and nearF != null and hdist(u, nearF) > (u["speed"] if jt(u.get("speed")) else 2) + 1: useAbility(u)
-	if u.get("ab") == "blink" and canAbility(u) and nearF != null:
+	if pre and u.get("ab") == "overburn" and abilityUseful(u) and nearF != null and hdist(u, nearF) > (u["speed"] if jt(u.get("speed")) else 2) + 1: useAbility(u)
+	if u.get("ab") == "blink" and abilityUseful(u) and nearF != null:
 		var go = false
 		if pre:
 			if u["hp"] < u["maxHp"] * 0.35 and evalThreat(u, foes) > u["hp"] * 0.3: go = true
@@ -8197,7 +8403,10 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 			useAbility(u)
 			if not live.call(): return false
 	return live.call()
+# Issue 2463 (R490, Board on PR 2470): after its volley the enemy asks the one shared question, canStillAct, before it looks
+# for a ram, a Glasswright fade or an escape ability; what it then does stays its own tactics.
 func aiAfterFire(u, live: Callable, runner) -> bool:
+	if not jt(u.get("dead")) and not canStillAct(u): return not jt(B.get("over"))
 	if not jt(u.get("isSq")) and not jt(runner) and not jt(u.get("dead")): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return false
 	if not jt(u.get("isSq")) and not jt(runner) and canFade(u):
@@ -8343,7 +8552,7 @@ func aiUnit(u) -> void:
 		B["aiActive"] = null; u["activated"] = true; return
 	var fired = vctx.result
 	if not vctx.started:
-		if u.get("ab") == "nova" and canAbility(u):
+		if u.get("ab") == "nova" and abilityUseful(u):   # issue 2463: the shared verdict (a blast worth 40 needs a target in it)
 			var bh = null; var bv = 0.0
 			for h in novaTargets(u):
 				var v = 0.0

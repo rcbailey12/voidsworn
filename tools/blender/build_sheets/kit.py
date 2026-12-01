@@ -178,6 +178,9 @@ class Kit:
         self.built = []         # every part built: id, kind, inv ids, shaped, detailed (the inventory ticks)
         self.fitdata = []       # arcs, exhaust cones and apertures for the fit check
         self.keepouts = []      # (centre, radius): no hull plate under a mount
+        self.xunits = {}        # object name -> (face's piece index, piece names, piece ties, piece paints): clash.py CROSS units
+        self.seats = {}         # part id -> the point the part was placed at: clash.py CROSS exempts only the hull piece there
+        self.extra_seats = {}   # part id -> hull objects a through-mount is also seated in (K.seat)
         self.allow = []         # (grp a, grp b, why): touching on purpose (a part mounted on another part)
         self.fixes = []         # (clash, how it was fixed): the fit report's second column
         self._pending = []
@@ -670,9 +673,11 @@ class Kit:
         """place a kit part: transform it, write one object per (role, material), register it for the inventory ticks
         and its mount footprint as a plate keep-out"""
         part.transform(M)
+        self.seats[fid] = tuple(M.translation)
         groups = {}
         names = []
         doors = []
+        xs = {}
         for c in part.comps:
             if c['role'] == 'door':
                 doors.append(c)
@@ -682,6 +687,10 @@ class Kit:
             V, F = groups.setdefault(key, ([], []))
             o = len(V); V.extend(c['verts']); F.extend([tuple(x + o for x in f) for f in c['faces']])
             names.append(c['name'])
+            # a piece the kit marks c['cross_ok'] (it wraps or pierces by design, the kit says why) is no crossing unit
+            xi, xn, xu, xm = xs.setdefault(key, ([], [], [], []))
+            xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else ('@' + c['tie'] if c.get('tie') else ''))
+            xm.append(c['mat'])
         piv = None
         if pivot is not None:
             # R219: a turret's turning pieces hang from a pivot empty at the ring centre (local +Z = the mount normal),
@@ -704,6 +713,7 @@ class Kit:
                     ob['turret'] = 1 if pivot is not None else 0
                     if pivot is None:
                         ob['gun_fixed'] = 1
+            self.xunits[ob.name] = xs[(role, m)]
         R3 = M.to_3x3()
         for c in doors:
             # issue 1543: a door lobe is its own object (it turns on its hinge in the game), a body part of its organ, with its
@@ -903,7 +913,17 @@ class Kit:
 
     def thruster(self, fid, pos, normal, src='designed', note='', inv=(), r=0.35):
         p = Vector(pos); n = Vector(normal).normalized()
-        part = self.emit(fid, HP.thruster(r), HP.frame(p, n.orthogonal(), n), inv)
+        # issue 2460 round 2 (Ryan's Nov 30 playtest, the Archive-ship's "diagonal pieces stuck on"): the quad's roll came from
+        # n.orthogonal(), an arbitrary direction, so on a slanted face it sat at 45 degrees to every hull line. Round 3 (Astra,
+        # Neon): its long axis d runs along the ship (ship +X laid on the face), or across the beam (ship +Y) on a face that
+        # looks fore or aft; each kit says which local axis is its thruster's long one (THRUSTER_LONG, 'y' unless it says 'x':
+        # the Chorus siphon's collar is long in x).
+        d = Vector((1.0, 0.0, 0.0)) - n * n.x
+        if d.length < 0.3:
+            d = Vector((0.0, 1.0, 0.0)) - n * n.y
+        d.normalize()
+        g = d if getattr(HP, 'THRUSTER_LONG', 'y') == 'x' else d.cross(n)
+        part = self.emit(fid, HP.thruster(r), HP.frame(p, g.normalized(), n), inv)
         self.fitdata.append(dict(id=fid, kind='thruster', cones=[dict(apex=tuple(p + n * 0.3 * r / 0.35), dir=tuple(n), r0=0.25 * r / 0.35, half=20.0,
                                                                   length=1.2 * max(0.6, r / 0.35))]))
         self.features.append(dict(id=fid, kind='thruster', what='attitude thruster quad', count=1, pos=tuple(p),
@@ -953,8 +973,8 @@ class Kit:
         self.features.append(dict(id=fid, kind='antenna', what='antenna array, %.1f tall, %d whips' % (h, whips), count=1, pos=tuple(p), aim=None,
                                   src=src, note=note, inv=[inv] if isinstance(inv, str) else list(inv)))
 
-    def pipe(self, fid, pts, r=0.07, inv=(), src='picture', note=''):
-        self.emit(fid, HP.pipe(pts, r), Matrix.Identity(4), inv, keep=False)
+    def pipe(self, fid, pts, r=0.07, inv=(), src='picture', note='', **kw):
+        self.emit(fid, HP.pipe(pts, r, **kw), Matrix.Identity(4), inv, keep=False)
         self.features.append(dict(id=fid, kind='pipe', what='pipe run, %.2f bore' % (2 * r), count=1, pos=tuple(Vector(pts[0])),
                                   end=tuple(Vector(pts[-1])), aim=None, src=src, note=note, inv=[inv] if isinstance(inv, str) else list(inv)))
 
@@ -980,6 +1000,7 @@ class Kit:
         bot = [p - u * w / 2 - v * h / 2, p + u * w / 2 - v * h / 2, p + u * w / 2 + v * h / 2, p - u * w / 2 + v * h / 2]
         (V, F), (RV, RF) = HP.plate_slab(bot, n, t, lift=lift, rivets=True, rr=0.03)
         self._obj(fid + '_slab', V, F, m, grp='hull'); self._obj(fid + '_rivets', RV, RF, 'iron', grp='hull')
+        self.keepouts.append((p.copy(), min(w, h) / 2))   # issue 2460 round 3 (Neon): no hull plate pierces the patch from under it
         if inv:
             self.built.append(dict(id=fid, kind='patch', inv=[inv], shaped=True, detailed=lift > 0, subs=['slab', 'lift', 'rivet']))
 
@@ -1059,15 +1080,20 @@ class Kit:
     def grown_hull(self, name, items, inv=None, kind=None):
         """kit parts grown into the hull itself (a row of chitin scutes, bone blades): items = [(part, matrix)], merged by
         material into hull objects (structure: they tear with the hull, R226); registered for the inventory as one built item"""
-        groups = {}; names = []
-        for part, M in items:
+        groups = {}; names = []; xs = {}
+        for k_, (part, M) in enumerate(items):
             part.transform(M)
             for c in part.comps:
                 V, F = groups.setdefault(c['mat'], ([], []))
                 o = len(V); V.extend(c['verts']); F.extend([tuple(x + o for x in f) for f in c['faces']])
                 names.append(c['name'])
+                # each item (one scute, one blade with its own steps) stays one crossing unit through the merge
+                xi, xn, xu, xm = xs.setdefault(c['mat'], ([], [], [], []))
+                xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else '%s#%d' % (name, k_))
+                xm.append(c['mat'])
         for m, (V, F) in groups.items():
-            self._obj('%s_%s' % (name, m), V, F, m, grp='hull', smooth=getattr(HP, 'SMOOTH', False))
+            ob = self._obj('%s_%s' % (name, m), V, F, m, grp='hull', smooth=getattr(HP, 'SMOOTH', False))
+            self.xunits[ob.name] = xs[m]
         if inv:
             typ = kind or (items[0][0].kind if items else 'hull')
             self.built.append(dict(id=name, kind=typ, type=typ, inv=[inv], shaped=True, detailed=HP.detail_ok(typ, names),
@@ -1162,6 +1188,32 @@ class Kit:
             secs.append((x, max(hw, 0.2), max(hw, 0.2), z - t / 2, z + t / 2, 0, 0))
         self.loft('in_deck_' + name, secs, kind, inside=True, rounded=True, pexp=(6.0, 6.0))
         self.inside.append(dict(kind='deck', name=name, z=z, x=(x1, x0)))
+
+    def no_cross(self, ob, group, unit):
+        """issue 2460 round 3 (the fit check's CROSS test): ob is one of a layered set (group: shingled blades, stacked fins) whose
+        units never pass through each other; one unit's pieces (a blade and its own step) may. Layered kinds named by what they
+        are (plates, panels, blades, fins, steps) are tested without this; use it to tie pieces into one unit."""
+        ob['nocross'] = group; ob['nocross_unit'] = unit
+        return ob
+
+    def seat(self, fid, ob_name, why, pieces):
+        """issue 2460 (sol on ec469165, 4305dc86): a through-mount's other seat. The named mount pieces of part fid (their kit
+        piece names) are seated in hull object ob_name too (its island nearest the placement point), so the fit check's CROSS
+        test does not count those pairs; no other piece of the part is covered. Say why"""
+        self.extra_seats.setdefault(fid, []).append((ob_name, why, list(pieces)))
+
+    def tie(self, ob, host):
+        """issue 2460 round 4 (Artoo): tie a layered piece to the piece it is laid on (host: that object's name) when its own
+        name does not start with the host's; the fit check's CROSS test then treats them as one unit. A kit piece does the
+        same with p.comps[-1]['tie'] = host piece name"""
+        ob['xtie'] = host
+        return ob
+
+    def cross_ok(self, ob, why):
+        """issue 2460 round 3: opt one piece out of the fit check's CROSS test (it wraps or pierces by design); say why"""
+        ob['cross_ok'] = 1
+        self.allow.append((ob.name, 'CROSS', why))
+        return ob
 
     def allow_touch(self, a, b, why):
         self.allow.append((a, b, why))

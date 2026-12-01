@@ -152,7 +152,9 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 
 2.4 **The job board is GitHub issues with owner labels, each opening with the fixed block** (Owner, Brief, Deliver to, Branch,
 Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
-`codex/`, `muse/`, `work/`, `opus/issue-N` or `neon/` branches; nobody pushes to main except LOOP.md and FINDINGS. Why: any agent can
+`codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
+`claude/project-thread-*`; checks.yml runs on them, but auto_pr.yml does not open their pull request, so the thread opens it);
+nobody pushes to main except LOOP.md and FINDINGS. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,
 agents-09. A run brief for a PC job goes into the issue body (under the fixed block, marked as the job now): the runner
 builds the task from the body only and never reads comments (R281).
@@ -219,7 +221,7 @@ the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
-model by accident (Luna) and never switched to another one without his yes (Codex review jobs run gpt-6.2-astra by his yes, R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
+model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
 because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to ten local lanes on the PC, one job per lane. Lanes C to J are code only, with no GPU work (R268, R301, issues 2057 and 2389).
 Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to J also wait while a solo GPU bench holds
@@ -265,6 +267,22 @@ a global fix covers them. Why: "I don't want to overly respond to one time issue
 underlying issue so it doesn't happen for future threads or work streams. Global fixes" (Ryan, Nov 16). Example: stale
 status lines in HANDOFF and LOOP were hand-fixed again and again until GitHub itself became the one live record of open
 work (0.10, issue 890). Set: Ryan (R291).
+Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
+sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
+(2.17). The issue body carries that trace before any build run; Astra and Muse review each such fix against it (Neon
+dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). No model family reviews its own build: a Claude or Opus build gets a Codex review (sol for code, Astra for plans, R502), a Codex build gets a Claude review thread; Muse and Artoo read either (R501; Ryan, Nov 30 2026 22:36 UTC: "assuming codex reviews Claude work and vice versa?"). Why: "the
+biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
+same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
+2026, playtest batch 2). Set: Ryan (R490).
+Each trace runs one chain: what Ryan saw, the cause, the proven stronger method (for art: Blender assets, baked sims and
+ElevenLabs files built by per-layer and per-detail agents; for logic and screens: one shared law plus an automatic check),
+applied to everything it reaches. Why: "the effects and issues look wrong and simple -> they're code-based -> we know blender
+and baked simulations are significantly stronger -> use those globally for all effects and detail -> we know the multi-agent
+layer approach gives us much more detail and higher fidelity/consistency -> we use that approach within blender, etc." (Ryan,
+Nov 30 2026 19:54 UTC). Set: Ryan (R492).
+Outside reviews of a pull request (Astra, Muse and the rest) are posted on that pull request as comments, in the 2.11 form; no
+seat opens a review-record pull request for them. Why: review PRs doubled the board and were merged only to be read once
+(Duet work check, Nov 30). Set: Ryan, Nov 30 2026 22:00 UTC, "all yes" (R499).
 
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
 quote per finding, OBSERVED or INFERRED. Findings come ranked, most important first; the job may set the count (reworded from
@@ -570,7 +588,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus whichever of Neon, an Opus review thread or a Codex Astra review job (gpt-6.2-astra, R483) is free first (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
+Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get the outside seats (Astra, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus the other model family's reviewer (R501: a Codex review job, gpt-6.2-sol for code and gpt-6.2-astra for plans, R502, for a Claude or Opus build; an Opus review thread for a Codex build); Neon is out of these routes (Ryan, Nov 30 2026: "we'll have to go back to just Astra and muse") (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
@@ -628,7 +646,7 @@ See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a), and 6.9a, 6.9b and 8.5a for authored effects and sound.
 
 ## 8. Battle sound
 
