@@ -391,8 +391,9 @@ def _(K):
 
 # sol run 6 on c7e452db: cycles, repeated seat names, faceless hosts and manual groups; each asserts what fails.
 @case('a tie cycle (the sleeve tied back to its step) is rejected and the cuts show', dict(TIES=[], FAILS=[
-        'P1_body_violet (layer0#1) | P1_body_violet (layer0_step)', 'P1_body_violet (layer0_step) | P1_body_violet (layer0#0)',
-        'layer0 | layer0_step', 'layer0_step | layer0']))
+        'P1_body_violet (P1_body_violet/0:layer0[violet]#1) | P1_body_violet (P1_body_violet/1:layer0_step[violet])',
+        'P1_body_violet (P1_body_violet/1:layer0_step[violet]) | P1_body_violet (P1_body_violet/0:layer0[violet]#0)',
+        'P1_body_violet/0:layer0[violet] | tie layer0_step', 'P1_body_violet/1:layer0_step[violet] | tie layer0']))
 def _(K):
     K.hull()
     K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
@@ -402,7 +403,8 @@ def _(K):
 
 
 @case('a K.seat naming a piece name two paint batches share is rejected; both plates cut', dict(FAILS=[
-        'G1 | plate', 'G1_mount_iron (plate) | test_blade_b (test_blade_b)', 'test_blade_b (test_blade_b) | G1_mount_violet (plate)']))
+        'G1 | seat plate on test_blade_b', 'G1_mount_iron (G1_mount_iron/0:plate[iron]) | test_blade_b (test_blade_b)',
+        'test_blade_b (test_blade_b) | G1_mount_violet (G1_mount_violet/0:plate[violet])']))
 def _(K):
     K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
     K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
@@ -411,7 +413,7 @@ def _(K):
     K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it', ['plate'])]
 
 
-@case('a hand tie to a piece with no faces is reported, not a crash', dict(TIES=[], FAILS=['layer0_step | layer0']))
+@case('a hand tie to a piece with no faces is reported, not a crash', dict(TIES=[], FAILS=['P1_body_violet/1:layer0_step[violet] | tie layer0']))
 def _(K):
     K.hull()
     K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
@@ -425,6 +427,46 @@ def _(K):
     K.obj('E11_feather_0_0', box((-1, -0.5, 1.0), (1, 0.5, 1.1)), nocross='feathers', nocross_unit='0')
     K.obj('E11_feather_0_1', box((1.2, -0.5, 1.0), (2, 0.5, 1.1)), nocross='feathers', nocross_unit='1')
     K.obj('test_step_a', box((-0.5, -0.2, 1.05), (0.5, 0.2, 1.2)), xtie='E11_feather_0_0')
+
+
+# sol run 7 on 1d7f0a11: fail closed. Inferred ties never cross a K.no_cross unit; every declaration is checked against the
+# full piece list, faceless pieces included; one id (object, piece, paint) everywhere.
+@case('a feather and its step in two K.no_cross units crossing fail: an inferred tie never crosses a unit (sol run 7)', dict(CROSS=1, TIES=[]))
+def _(K):
+    K.hull()
+    K.obj('E11_feather0', box((-1, -0.5, 1.0), (1, 0.5, 1.1)), nocross='feathers', nocross_unit='0')
+    K.obj('E11_feather0_step', box((0, -0.2, 0.95), (2, 0.2, 1.2)), nocross='feathers', nocross_unit='1')
+
+
+@case('a K.seat piece name with a faceless twin in another paint batch is an error, and the cut shows (sol run 7)', dict(FAILS=[
+        'G1 | seat plate on test_blade_b', 'G1_mount_iron (G1_mount_iron/0:plate[iron]) | test_blade_b (test_blade_b)']))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2)))], grp='G1', paints=['iron'])
+    K.batched('G1_mount_violet', [('plate', ([], []))], grp='G1', paints=['violet'])
+    K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it', ['plate'])]
+
+
+@case('a faceless object with a hand tie and a tied kit piece alone in an empty batch are both errors (sol run 7)', dict(TIES=[], FAILS=[
+        'P1_body_violet/0:layer0_step[violet] | tie layer0', 'test_step_a | tie test_blade_a']))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_step_a', ([], []), xtie='test_blade_a')
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_iron', [('layer0', box((-0.9, -0.5, 1.2), (0.9, 0.5, 1.3)))], grp='P1', role='body', paints=['iron'])
+    K.batched('P1_body_violet', [('layer0_step', ([], []))], grp='P1', role='body', paints=['violet'], units=['@layer0'])
+
+
+@case('an object and a kit piece of one name keep two ids; two ambiguous ties in two batches are two rows (sol run 7)', dict(TIES=[], FAILS=[
+        'P1_body_iron/0:cap[iron] | tie plate', 'P1_body_violet/0:cap[violet] | tie plate', 'cap | tie plate']))
+def _(K):
+    K.hull()
+    K.batched('P1_mount_iron', [('plate', box((-1, -0.6, 1.0), (0, 0.6, 1.2)))], grp='P1', paints=['iron'])
+    K.batched('P1_mount_violet', [('plate', box((0, -0.6, 1.0), (1, 0.6, 1.2)))], grp='P1', paints=['violet'])
+    K.batched('P1_body_iron', [('cap', box((-3, -0.2, 2.0), (-2.5, 0.2, 2.2)))], grp='P1', role='body', paints=['iron'], units=['@plate'])
+    K.batched('P1_body_violet', [('cap', box((2.5, -0.2, 2.0), (3, 0.2, 2.2)))], grp='P1', role='body', paints=['violet'], units=['@plate'])
+    K.obj('cap', box((-0.2, -0.2, 3.0), (0.2, 0.2, 3.2)), grp='P1', role='body', xtie='plate')
 
 
 bad = 0

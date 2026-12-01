@@ -474,14 +474,18 @@ global learning and shaping the approach". So the method, for every ship of ever
   steps fail when one piece's faces cross another's. Names are read by word, singular or plural, inside compound words; any
   off word wins (blade_a_welds is a weld, a corona line is off), and a piece's own paint words never count (the silver of
   star_fin0 painted gw_silver), while a piece named like a paint is still its kind (a shade named shade2). Pieces survive
-  batching: K.emit and K.grown_hull record each face's kit piece and paint (K.xunits), and every mesh island of a piece is
+  batching: K.emit and K.grown_hull record each face's kit piece and paint (K.xunits); a piece's one id, used in receipts,
+  error rows and CROSS lines, is its object, its place in the object and its paint (C10_body_flesh/2:lip_lappet0[flesh]),
+  or the object's own name for a standalone object. Every mesh island of a piece is
   its own slab, so lappets merged into one part object, or slabs merged into one piece before the kit saw them, still fail
   when they cross; a grown item (a blade with its own steps) is one piece. Every tie is resolved once, before the test,
   into a record (laid piece, host piece, host island), written to the fit json's ties with each piece's object and the
   host island's place in its object: an exact hand tie (K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host)
   finds its host by its exact name anywhere in the part, whatever its paint (a K.no_cross object keeps its own name for
-  this), and must name exactly one piece with mesh; none, several, an empty piece or ties that run in a circle are CROSS
-  errors and grant nothing; an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
+  this), and must name exactly one piece with mesh. Every declaration (a tie, a K.seat piece, a K.no_cross group) is checked
+  against the part's full piece list, faceless pieces included, before any empty geometry is dropped: the exact matches are
+  counted first, then exactly one with mesh is required; none, several, an empty piece at either end or ties that run in a
+  circle are CROSS errors and grant nothing; an inferred tie never crosses a K.no_cross unit (only a hand tie can); an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
   layer0_plate_violet on layer0_violet) matches the name without its own paint and only when exactly one piece of the part
   has it; every other name is its own piece, kind included (blade3 and fin3, lappet0 and lappet2). The host island is the
   one the laid piece's islands cross most, so a step running from one slab of a split sleeve into the next fails. A laid

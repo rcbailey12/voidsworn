@@ -325,61 +325,92 @@ def run(K, out, code, length, verbose=True):
             out.append(w)
         return '_'.join(out) or name
 
-    # The units, resolved once, up front, into explicit island records (sol on 4305dc86: five rounds of name-keyed ties).
-    # A piece is one kit piece (K.xunits: its object and index) or one hull object; a face's unit is (piece, mesh island),
-    # so slabs merged into one piece before the kit saw them stay apart. A grown item ('row#k') and a K.no_cross unit are
-    # whole pieces. Then every tie becomes one record: (laid piece) -> (host piece, host island).
-    #   an exact hand tie (a kit piece's c['tie'], K.tie(object, host)) matches the host by its exact name across the whole
-    #   part (every object of it, whatever its paint), never by a normalized name;
-    #   an inferred tie (blade3_step on blade3, layer0_plate_violet on layer0_violet) matches by the name without its own paint
-    #   and only when exactly one piece of the part has that name;
-    #   the host island is the one the laid piece crosses most (its islands together), else the nearest.
-    # A laid piece may cross its host island and, through the chain, its host's host island; nothing else. A mount piece may
-    # cross its part's seat island (the one hull island nearest the placement point, K.seats) and any island K.seat names for
-    # that piece. The CROSS test below reads only these records.
+    # The units, resolved once, up front, into explicit island records, failing closed (sol rounds 5 to 7).
+    # A. The authored piece list comes from every mesh object in the collection, faceless ones included, before any geometry
+    #    is dropped: each kit piece (K.xunits) is (object, piece index, paint), every other object is itself, a grown item
+    #    is one piece. pid_str() is the one id used in receipts, error rows and CROSS lines.
+    # B. Every authored declaration (a hand tie, a K.seat piece, a K.no_cross group) is checked against that full list: count
+    #    the exact matches first, then require exactly one, with mesh at both ends; anything else is a CROSS error row and
+    #    grants nothing. Ties that run in a circle are errors too.
+    # C. An inferred tie (blade3_step on blade3, layer0_plate_violet on layer0_violet: the name without its own paint) needs
+    #    exactly one candidate and never crosses a K.no_cross unit boundary; only a hand tie can.
+    # D. A face's unit is (piece, mesh island). A tie is the record (laid piece, host piece, host island): the host island
+    #    the laid piece's islands cross most, else the nearest. A laid piece may cross only its host island and, up the
+    #    chain, its host's. A mount piece may cross its part's seat island (the one hull island nearest the placement point,
+    #    K.seats) and the island of each K.seat that names it. The CROSS test reads only these records.
     xun = getattr(K, 'xunits', {})
-    pieces = {}          # pid -> dict(grp, name, norm, tie, whole, mount, isl)
+    pieces = {}          # pid -> dict(grp, name, norm, tie, whole, mount, cand, paint, isl)
     xgroup = {}          # pid -> (set, unit) of a K.no_cross group
     fkind, fpid = [], []
+    rindex = {r['name']: ri for ri, r in enumerate(rec)}
 
     def norm(name, paint):
         return '_'.join(words(name, paint)) or name
 
     def obj_paint(o):
         return paint_words(m_.name for m_ in o.data.materials if m_) if o is not None and o.type == 'MESH' else set()
-    for ri, r in enumerate(rec):
-        o = bpy.data.objects.get(r['name'])
-        mount = o is not None and o.get('role') == 'mount' and r['grp'] != 'hull'
-        if o is not None and o.get('cross_ok'):
-            fkind.append(None); fpid.append(None); continue
-        if o is not None and o.get('nocross'):
-            # a manual group (K.no_cross) keeps the object's own identity for ties; the group applies only when crossing
-            pid = ('o', r['name'])
-            p_ = obj_paint(o)
-            pieces[pid] = dict(grp='hull' if r['grp'] == 'hull' else r['grp'], name=r['name'], norm=norm(r['name'], p_),
-                               tie=o.get('xtie'), whole=False, mount=False, isl=set(fisl[ri]), paint=p_)
+
+    def pid_str(pid):
+        if pid[0] == 'kit':
+            return '%s/%d:%s[%s]' % (pid[1], pid[2], pieces[pid]['name'], pid[3])
+        if pid[0] == 'item':
+            return '%s/%s' % (pid[1], pid[2])
+        return pid[1]
+
+    def obj_piece(o, grp, p_, kind_ok):
+        pid = ('obj', o.name)
+        if pid not in pieces:
+            pieces[pid] = dict(grp=grp, name=o.name, norm=norm(o.name, p_), tie=o.get('xtie'), whole=False, mount=False,
+                               cand=kind_ok, paint=p_, isl=set())
+        return pid
+
+    kitpids = {}         # object name -> its kit piece ids, by index
+    for o in K.coll.objects:
+        if o.type != 'MESH':
+            continue
+        grp = o.get('grp', 'hull'); p_ = obj_paint(o)
+        mount = o.get('role') == 'mount' and grp != 'hull'
+        xu = xun.get(o.name)
+        if o.get('nocross'):
+            pid = obj_piece(o, grp, p_, True)
             xgroup[pid] = (str(o['nocross']), str(o.get('nocross_unit')))
-            fkind.append('set:' + o['nocross']); fpid.append(pid); continue
-        xu = xun.get(r['name'])
-        if xu is not None and len(xu[0]) == len(r['F']):
-            ids, names = xu[0], xu[1]
+            continue
+        if xu is not None and not o.get('cross_ok'):
+            names = xu[1]
             given = xu[2] if len(xu) > 2 else [''] * len(names)
             pm = xu[3] if len(xu) > 3 else [None] * len(names)
-            pids, kc = [], []
+            ks = []
             for j, (g_, n, m_) in enumerate(zip(given, names, pm)):
-                p_ = paint_words([m_])
-                kc.append(None if g_ is None else name_kind(n, p_))
                 if g_ and g_[0] != '@':   # a grown row's item is one piece, whatever its islands
-                    pid = ('g', r['grp'], g_)
-                    pieces.setdefault(pid, dict(grp=r['grp'], name=g_, norm=None, tie=None, whole=True, mount=False, isl=set()))
+                    pid = ('item', grp, g_)
+                    pieces.setdefault(pid, dict(grp=grp, name=g_, norm=None, tie=None, whole=True, mount=False, cand=False,
+                                                paint=set(), isl=set()))
                 else:
-                    pid = ('c', r['grp'], r['name'], j)
-                    pieces[pid] = dict(grp=r['grp'], name=n, norm=norm(n, p_), tie=g_[1:] if g_ else None, whole=False,
-                                       mount=mount, isl=set(), paint=p_)
-                pids.append(pid)
-            for fi, i in enumerate(ids):
-                pieces[pids[i]]['isl'].add(fisl[ri][fi])
-            fkind.append([kc[i] for i in ids]); fpid.append([pids[i] for i in ids]); continue
+                    pid = ('kit', o.name, j, m_ or '')
+                    pw = paint_words([m_])
+                    pieces[pid] = dict(grp=grp, name=n, norm=norm(n, pw), tie=g_[1:] if g_ else None, whole=False,
+                                       mount=mount, cand=g_ is not None, paint=pw, isl=set(), kind=None if g_ is None else name_kind(n, pw))
+                ks.append(pid)
+            kitpids[o.name] = ks
+            continue
+        kind_ok = grp == 'hull' and not o.name.startswith('in_') and not o.get('cross_ok') and name_kind(o.name, p_) is not None
+        obj_piece(o, grp, p_, kind_ok)
+
+    for ri, r in enumerate(rec):
+        o = bpy.data.objects.get(r['name'])
+        if o is None or o.get('cross_ok'):
+            fkind.append(None); fpid.append(None); continue
+        if o.get('nocross'):
+            pid = ('obj', r['name']); pieces[pid]['isl'] |= set(fisl[ri])
+            fkind.append('set:' + o['nocross']); fpid.append(pid); continue
+        xu = xun.get(r['name'])
+        if xu is not None and r['name'] in kitpids and len(xu[0]) == len(r['F']):
+            ks = kitpids[r['name']]
+            for fi, i in enumerate(xu[0]):
+                pieces[ks[i]]['isl'].add(fisl[ri][fi])
+            pm_ = xu[3] if len(xu) > 3 else [None] * len(ks)
+            kc = [pieces[q].get('kind') if q[0] == 'kit' else name_kind(xu[1][i], paint_words([pm_[i]])) for i, q in enumerate(ks)]
+            fkind.append([kc[i] for i in xu[0]]); fpid.append([ks[i] for i in xu[0]]); continue
         if r['grp'] != 'hull' or r['name'].startswith('in_'):
             fkind.append(None); fpid.append(None); continue
         p_ = obj_paint(o)
@@ -387,9 +418,8 @@ def run(K, out, code, length, verbose=True):
         fkind.append(k_)
         if k_ is None:
             fpid.append(None); continue
-        pid = ('o', r['name'])
-        pieces[pid] = dict(grp='hull', name=r['name'], norm=norm(r['name'], p_), tie=o.get('xtie') if o is not None else None,
-                           whole=False, mount=False, isl=set(fisl[ri]), paint=p_)
+        pid = obj_piece(o, 'hull', p_, True)
+        pieces[pid]['isl'] |= set(fisl[ri])
         fpid.append(pid)
 
     def fk(ri, f):
@@ -403,7 +433,7 @@ def run(K, out, code, length, verbose=True):
 
     bypart = {}
     for pid, pc in pieces.items():
-        if pc['grp'] is not None and pid[0] in 'co':
+        if pid[0] != 'item':
             bypart.setdefault(pc['grp'], []).append(pid)
 
     def overlap_count(ia, ib):
@@ -418,38 +448,45 @@ def run(K, out, code, length, verbose=True):
         b = isl_bvh(ib)
         return min((h[3] for h in (b.find_nearest(p) for p in isl[ia]['S']) if h[0] is not None), default=1e9)
 
-    def pid_str(pid):
-        """a piece's distinct id for receipts: its object, and its kit piece index when it is one"""
-        return '%s#%d' % (pid[2], pid[3]) if pid[0] == 'c' else pid[1]
+    def bad_decl(pid, what, why, at=None):
+        add('CROSS', pid_str(pid) if isinstance(pid, tuple) else pid, what, at if at is not None else Vector(), 'invalid ' + why)
 
-    def bad_tie(pc, why):
-        add('CROSS', pc['name'], str(pc['tie']), Vector(), 'invalid tie: ' + why)
+    def one_exact(cands, name):
+        """B: count every exact match first (faceless ones too), then require exactly one, with mesh"""
+        hit = [q for q in cands if pieces[q]['name'] == name]
+        if len(hit) != 1:
+            return None, '%s piece named %s' % ('no' if not hit else 'more than one', name)
+        if not pieces[hit[0]]['isl']:
+            return None, 'the piece named %s has no mesh' % name
+        return hit[0], None
 
-    # 1. each laid piece's host piece (sol run 6: a hand declaration resolves to exactly one piece with mesh, else it is an error)
+    # 1. each laid piece's host piece
     tie_host = {}        # laid pid -> (host pid, how)
     for pid, pc in pieces.items():
-        if pid[0] not in 'co':
+        if pid[0] == 'item':
             continue
         if pc['tie']:
-            hosts = [q for q in bypart.get(pc['grp'], ()) if q != pid and pieces[q]['name'] == pc['tie']]
-            if len(hosts) != 1:
-                bad_tie(pc, 'names %s piece of part %s' % ('no' if not hosts else 'more than one', pc['grp'])); continue
-            how = 'hand'
-        else:
-            key = host_of(pc['name'], pc['paint'])
-            if key == pc['norm']:
-                continue
-            hosts = [q for q in bypart.get(pc['grp'], ()) if q != pid and pieces[q]['norm'] == key]
-            if len(hosts) != 1:
-                continue
-            how = 'name'
-        if not pc['isl'] or not pieces[hosts[0]]['isl']:
-            if how == 'hand':
-                bad_tie(pc, '%s has no mesh' % ('the laid piece' if not pc['isl'] else 'the host'))
+            q, err = one_exact([x for x in bypart.get(pc['grp'], ()) if x != pid], pc['tie'])
+            if err is None and not pc['isl']:
+                err = 'the laid piece has no mesh'
+            if err:
+                bad_decl(pid, 'tie ' + pc['tie'], 'tie: ' + err); continue
+            tie_host[pid] = (q, 'hand')
             continue
-        tie_host[pid] = (hosts[0], how)
+        if not pc['cand'] or not pc['isl']:
+            continue
+        key = host_of(pc['name'], pc['paint'])
+        if key == pc['norm']:
+            continue
+        hosts = [x for x in bypart.get(pc['grp'], ()) if x != pid and pieces[x]['cand'] and pieces[x]['norm'] == key]
+        # C: an inferred tie needs exactly one candidate with mesh and never crosses a K.no_cross unit boundary
+        if len(hosts) != 1 or not pieces[hosts[0]]['isl']:
+            continue
+        if (pid in xgroup or hosts[0] in xgroup) and xgroup.get(pid) != xgroup.get(hosts[0]):
+            continue
+        tie_host[pid] = (hosts[0], 'name')
 
-    # 2. no cycles (sol run 6: a sleeve tied back to its step hid a cut): every tie on a cycle is rejected before any exemption
+    # 2. no cycles: every tie on a circle is an error and grants nothing
     on_cycle = set()
     for pid in tie_host:
         path, q = [], pid
@@ -457,22 +494,21 @@ def run(K, out, code, length, verbose=True):
             path.append(q); q = tie_host[q][0]
         if q in path:
             on_cycle |= set(path[path.index(q):])
-    for pid in sorted(on_cycle):
-        bad_tie(pieces[pid], 'its ties run in a circle back to it')
+    for pid in sorted(on_cycle, key=pid_str):
+        bad_decl(pid, 'tie ' + str(pieces[pid]['tie'] or pieces[tie_host[pid][0]]['name']), 'tie: its ties run in a circle back to it')
+    for pid in on_cycle:
         del tie_host[pid]
 
     # 3. the host island: the one the laid piece's islands cross most, else the nearest
     tie_rec = {}         # laid pid -> (host pid, host island, how)
     ties_out = []
-    for pid, (q, how) in tie_host.items():
+    for pid, (q, how) in sorted(tie_host.items(), key=lambda t: pid_str(t[0])):
         pc = pieces[pid]
-        score = [(sum(overlap_count(li, hi) for li in pc['isl']), hi) for hi in pieces[q]['isl']]
-        best = max(score)
+        best = max((sum(overlap_count(li, hi) for li in pc['isl']), hi) for hi in pieces[q]['isl'])
         if best[0] == 0:
             best = min((min(nearest(li, hi) for li in pc['isl']), hi) for hi in pieces[q]['isl'])
         hi = best[1]
         tie_rec[pid] = (q, hi, how)
-        # the receipt names both pieces by their distinct ids and the host island by its place in its object
         hr = isl[hi]['r']
         ties_out.append(dict(laid=pc['name'], laid_id=pid_str(pid), host=pieces[q]['name'], host_id=pid_str(q),
                              host_object=rec[hr]['name'], host_island=sorted(set(fisl[hr])).index(hi), how=how))
@@ -484,38 +520,36 @@ def run(K, out, code, length, verbose=True):
             h, hi, _ = tie_rec[q]; s_.add(hi); q = h
         allow_isl[pid] = s_
 
-    # seats: the part's own seat island for every mount piece, and K.seat's island for the one piece each name resolves to
+    # seats: the part's own seat island for every mount piece, and each K.seat's island for the one piece its name resolves to
     hull_bvh = [(ri, r['bvh']) for ri, r in enumerate(rec) if r['grp'] == 'hull' and not r['name'].startswith('in_')]
-    byname = {r['name']: ri for ri, r in enumerate(rec)}
     seat_isl = {}
     for fid_, q in getattr(K, 'seats', {}).items():
         q = Vector(q)
-        hits = [(h[3], ri, h[2]) for ri, b in hull_bvh for h in [b.find_nearest(q)] if h[0] is not None]
-        if not hits:
-            continue
-        d_, ri0, fi0 = min(hits)
         mounts_ = [pid for pid in bypart.get(fid_, ()) if pieces[pid]['mount']]
-        for pid in mounts_:
-            seat_isl[pid] = {fisl[ri0][fi0]}
+        hits = [(h[3], ri, h[2]) for ri, b in hull_bvh for h in [b.find_nearest(q)] if h[0] is not None]
+        if hits:
+            d_, ri0, fi0 = min(hits)
+            for pid in mounts_:
+                seat_isl[pid] = {fisl[ri0][fi0]}
         for ent in getattr(K, 'extra_seats', {}).get(fid_, ()):
             nm_, why_, covers = ent if len(ent) > 2 else (ent[0], ent[1], ())
-            rj = byname.get(nm_)
+            rj = rindex.get(nm_)
             h = rec[rj]['bvh'].find_nearest(q) if rj is not None else (None,)
             if h[0] is None:
-                add('CROSS', fid_, nm_, q, 'invalid seat: no hull object %s' % nm_); continue
+                bad_decl(fid_, 'seat ' + nm_, 'seat: no hull object %s with mesh' % nm_, q); continue
             for c_ in covers:
-                hit = [pid for pid in mounts_ if pieces[pid]['name'] == c_ and pieces[pid]['isl']]
-                if len(hit) != 1:
-                    add('CROSS', fid_, c_, q, 'invalid seat: %s names %s mount piece' % (c_, 'no' if not hit else 'more than one')); continue
-                seat_isl[hit[0]].add(fisl[rj][h[2]])
+                pid, err = one_exact(mounts_, c_)
+                if err:
+                    bad_decl(fid_, 'seat %s on %s' % (c_, nm_), 'seat: ' + err, q); continue
+                seat_isl.setdefault(pid, set()).add(fisl[rj][h[2]])
 
     def ulabel(u):
-        """a piece's name, and which slab when it has several (the island's place in its object)"""
+        """a piece's full id, and which slab when it has several (the island's place in its object)"""
         pc = pieces[u[0]]
         if u[1] < 0 or len(pc['isl']) < 2:
-            return pc['name']
+            return pid_str(u[0])
         r_ = isl[u[1]]['r']
-        return '%s#%d' % (pc['name'], sorted(set(fisl[r_])).index(u[1]))
+        return '%s#%d' % (pid_str(u[0]), sorted(set(fisl[r_])).index(u[1]))
     xpairs = {}   # (unit a, unit b) -> [face pairs, (object, face), kind a, kind b, object a, object b, unit of a, unit of b]
 
     def note_cross(ri, rj, ov):
