@@ -562,6 +562,7 @@ def slit_material(zone):
     if slit_brightness(zone) > SLITS['cap']:
         raise SystemExit(f'hullbreakers stack: slit {zone} at {slit_brightness(zone):.3f} is over the brightness cap {SLITS["cap"]} (R472)')
     m = bpy.data.materials.new(f'p3_{zone}'); m.use_nodes = True
+    m['ps_glow'] = 1  # Custom glow zones declare their finished material to the stage 5 surface check.
     b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in _lin(rgb)]
     b.inputs['Base Color'].default_value = (col[0] * .04, col[1] * .04, col[2] * .04, 1); b.inputs['Roughness'].default_value = .5
     b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = k
