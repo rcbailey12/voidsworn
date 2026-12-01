@@ -102,7 +102,23 @@ function Get-PCGitOutput([string]$exe, [string[]]$words) {
 }
 function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
   $result = Get-PCGitOutput $exe $words
-  if ($result.Code -ne 0) { throw ('git failed: ' + ($words -join ' ') + ': ' + (($result.Stderr + $result.Stdout) -join ' ')) }
+  if ($result.Code -ne 0) {
+    # Write full native diagnostics to stderr without PowerShell's wrapping or its success stream.
+    foreach ($line in ($result.Stderr + $result.Stdout)) {
+      if ($line) { [Console]::Error.WriteLine("git detail: $line") }
+    }
+    $i = 0
+    while ($i -lt $words.Count -and $words[$i].StartsWith('-')) {
+      if ($words[$i] -in @('-c', '-C', '--git-dir', '--work-tree')) { $i += 2 } else { $i++ }
+    }
+    $verb = if ($i -lt $words.Count) { $words[$i] } else { 'command' }
+    $first = $result.Stderr | Where-Object { $_.Trim() } | Select-Object -First 1
+    if (-not $first) { $first = "exit $($result.Code)" }
+    if ($first -match "^fatal: '.+' does not appear to be a git repository$") {
+      $first = 'fatal: not a Git repository (see Git detail)'
+    } elseif ($first.Length -gt 100) { $first = $first.Substring(0, 97) + '...' }
+    throw "git failed: ${verb}: $first"
+  }
   $result.Stderr | ForEach-Object { Write-Verbose $_ }
   $result.Stdout
 }
@@ -236,66 +252,20 @@ function Retry-Git($label, [string[]]$words) {
   }
   throw "$label failed after 3 attempts; see git_log.txt"
 }
-# Restart Manager can name file holders without installing handle.exe. It cannot report directory-only handles,
-# and access may be denied in a sandbox; diagnostics must never prevent the preservation retry.
+# Handle can see open directories as well as files. Only executable names and numeric PIDs go to GitHub.
 function Get-RepoHolders($full) {
   try {
-    if (-not ('RunnerFileHolders' -as [type])) {
-      Add-Type -TypeDefinition @'
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class RunnerFileHolders {
-  [StructLayout(LayoutKind.Sequential)] public struct UniqueProcess {
-    public uint id; public System.Runtime.InteropServices.ComTypes.FILETIME started;
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    . (Join-Path $PSScriptRoot 'lane_processes.ps1') -Root $pcRoot -Library
+    $holders = @(Get-LaneHandleRows $pcRoot $full |
+      Where-Object { $_.Id -ne $PID -and $_.Name -match '\A[A-Za-z0-9_.-]{1,64}\.exe\z' } |
+      Sort-Object -Property Id -Unique)
+    foreach ($holder in $holders) { Log "checkout holder: PID $($holder.Id) $($holder.Name)" }
+    if (-not $holders.Count) { Log 'Windows could not name the checkout holder (Handle found no matching handles)' }
+    return $holders
+  } catch {
+    Log "Windows holder lookup unavailable: $($_.Exception.Message)"
   }
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Info {
-    public UniqueProcess process;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string name;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string service;
-    public uint type, status, session;
-    [MarshalAs(UnmanagedType.Bool)] public bool restartable;
-  }
-  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint session, uint flags, StringBuilder key);
-  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint session, uint files, string[] names, uint apps, IntPtr processes, uint services, IntPtr serviceNames);
-  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint session, out uint needed, ref uint count, [In, Out] Info[] info, ref uint reasons);
-  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint session);
-  public static Info[] Find(string[] paths) {
-    uint session; int error = RmStartSession(out session, 0, new StringBuilder(33));
-    if (error != 0) throw new Win32Exception(error);
-    try {
-      error = RmRegisterResources(session, (uint)paths.Length, paths, 0, IntPtr.Zero, 0, IntPtr.Zero);
-      if (error != 0) throw new Win32Exception(error);
-      uint needed, count = 0, reasons = 0;
-      var info = new Info[0];
-      for (int attempt = 0; attempt < 4; attempt++) {
-        error = RmGetList(session, out needed, ref count, info, ref reasons);
-        if (error == 0) { Array.Resize(ref info, (int)count); return info; }
-        if (error != 234) throw new Win32Exception(error);
-        count = needed; info = new Info[count];
-      }
-      throw new Win32Exception(error);
-    } finally { RmEndSession(session); }
-  }
-}
-'@
-    }
-    # Register files, not the directory: RmGetList rejects directories with ERROR_ACCESS_DENIED.
-    $files = @(Get-ChildItem -LiteralPath $full -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    $gitDir = Join-Path $full '.git'
-    if (Test-Path -LiteralPath $gitDir -PathType Container) {
-      $files += @(Get-ChildItem -LiteralPath $gitDir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    }
-    $holders = @(); if ($files.Count) { $holders = @([RunnerFileHolders]::Find([string[]]$files)) }
-    foreach ($holder in $holders) { Log "Windows file holder: PID $($holder.process.id) $($holder.name)" }
-  } catch { Log "Windows file holder lookup unavailable: $($_.Exception.Message)" }
-  try {
-    # Command lines are useful for an agent holding only its current directory. These are candidates, not proof.
-    $candidates = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($full, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
-    foreach ($holder in $candidates) { Log "possible checkout holder: PID $($holder.ProcessId) $($holder.Name): $($holder.CommandLine)" }
-    if (-not $holders.Count -and -not $candidates.Count) { Log 'Windows could not name the checkout holder (directory handles may not be reported)' }
-  } catch { Log "Windows holder lookup unavailable: $($_.Exception.Message)" }
 }
 function Keep-Repo($repo, $tag) {
   if (-not (Test-Path -LiteralPath $repo)) { return }
@@ -307,13 +277,14 @@ function Keep-Repo($repo, $tag) {
   if ($test -and $env:PC_TEST_KEEP_SECONDS) { $limit = [double]$env:PC_TEST_KEEP_SECONDS }
   if ($test -and $env:PC_TEST_KEEP_POLL_MS) { $pause = [int]$env:PC_TEST_KEEP_POLL_MS }
   $clock = [Diagnostics.Stopwatch]::StartNew(); $nextLog = 0.0
+  $script:checkoutHolders = @()
   while ($true) {
     try { Rename-Item -LiteralPath $full -NewName $name -ErrorAction Stop; break }
     catch {
       $failure = $_.Exception.Message
       if ($clock.Elapsed.TotalSeconds -ge $nextLog) {
         Log "checkout rename held; waiting up to $limit seconds: $full : $failure"
-        Get-RepoHolders $full
+        $script:checkoutHolders = @(Get-RepoHolders $full)
         $nextLog = $clock.Elapsed.TotalSeconds + 60
       }
       $left = $limit - $clock.Elapsed.TotalSeconds
@@ -1533,6 +1504,11 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
     $exitCode = $diagnostic.exitCode
     if ($exitCode -notmatch '\A-?[0-9]{1,10}\z') { $exitCode = 14 }
     $failure = "`n- Failed step: $step (exit $exitCode)`n- Log: $log"
+    if ($step -eq 'checkout' -and $diagnostic.renameHeld) {
+      $holders = @($diagnostic.checkoutHolders | Where-Object { $_ -match '\APID [1-9][0-9]{0,9} [A-Za-z0-9_.-]{1,64}\.exe\z' } | Select-Object -First 12)
+      $summary = if ($holders.Count) { $holders -join ', ' } else { 'Handle could not name a holder' }
+      $failure += "`n- Checkout rename held: $summary"
+    }
   }
   return @"
 $($g.marker)
@@ -1898,6 +1874,10 @@ function Write-RunnerFailure($step, $exitCode, $logs) {
 }
 function Report-RunnerFailure($step, $exitCode, $reason, $log = 'result.txt') {
   $failure = Write-RunnerFailure $step $exitCode $log
+  if ($step -eq 'checkout' -and $reason -like 'checkout rename still held*') {
+    $failure.diagnostic.renameHeld = $true
+    $failure.diagnostic.checkoutHolders = @($script:checkoutHolders | ForEach-Object { "PID $($_.Id) $($_.Name)" })
+  }
   State 'failed' $reason '' '' $null $failure.detail
   End-Announcement (Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json) 14 $failure.diagnostic
 }
@@ -2669,7 +2649,7 @@ try {
           $left = [int][Math]::Max(0, $capMs - $clock.ElapsedMilliseconds)
           $finished = [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($outTask, $errTask), $left)
         }
-        if ($finished) {
+        if ($finished -and $clock.ElapsedMilliseconds -lt $capMs) {
           $r.out = [string]$outTask.Result
           $r.ok = ($proc.ExitCode -eq 0)
         } else {
@@ -2681,6 +2661,10 @@ try {
         if ($proc) { try { $proc.Dispose() } catch { } }
       }
       return $r
+    }
+    function Test-FfmpegVersion($probe) {
+      # A wrapper can fail to start its child and still exit 0. Require ffmpeg's actual version response.
+      return $probe.ok -and $probe.out -match '(?im)^\s*ffmpeg version\s+\S'
     }
     # Issue 1352: the Pythons a tool may live in, first hit first: PIL_PYTHON, ComfyUI's portable Python, the Python
     # Launcher's list (py -0p, newest first), then python on PATH. The Windows Store stub under WindowsApps is skipped.
@@ -2736,7 +2720,7 @@ try {
         }
         'blender' { $path = Find-Exe @($env:BLENDER_EXE, (Join-Path $vt 'blender\blender-4.5.14-windows-x64\blender.exe')) '' }
         'ffmpeg' {
-          # Issue 1352: first hit wins; a candidate counts only if "<exe> -version" exits 0. Settings and the PC's usual
+          # Issue 1352: first hit wins; "-version" must exit 0 and return an ffmpeg version. Settings and the PC's usual
           # place first, then PATH, then imageio_ffmpeg's own answer from each candidate Python, then its binaries folder.
           $tries = @()
           $tries += , @($env:FFMPEG, 'FFMPEG')
@@ -2749,8 +2733,8 @@ try {
             if (-not $pair[0] -or -not (Test-Path -LiteralPath $pair[0] -PathType Leaf)) { continue }
             $full = (Get-Item -LiteralPath $pair[0]).FullName
             $try = Invoke-Probe $full '-version'
-            if ($try.ok) { $path = $full; $source = $pair[1]; break }
-            if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not exit 0)" }
+            if (Test-FfmpegVersion $try) { $path = $full; $source = $pair[1]; break }
+            if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not return an ffmpeg version)" }
           }
           if (-not $path) {
             foreach ($py in @(Get-PythonCandidates)) {
@@ -2762,8 +2746,8 @@ try {
               if (-not $answer -or -not (Test-Path -LiteralPath $answer -PathType Leaf)) { continue }
               $full = (Get-Item -LiteralPath $answer).FullName
               $try = Invoke-Probe $full '-version'
-              if ($try.ok) { $path = $full; $source = "imageio_ffmpeg via $($py.path)"; break }
-              if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not exit 0)" }
+              if (Test-FfmpegVersion $try) { $path = $full; $source = "imageio_ffmpeg via $($py.path)"; break }
+              if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not return an ffmpeg version)" }
             }
           }
           if (-not $path) {
@@ -2776,8 +2760,8 @@ try {
                 $seenBins[$binDir.ToLowerInvariant()] = $true
                 foreach ($file in @(Get-ChildItem -LiteralPath $binDir -Filter 'ffmpeg*.exe' -File -ErrorAction SilentlyContinue | Sort-Object -Property Name -Descending)) {
                   $try = Invoke-Probe $file.FullName '-version'
-                  if ($try.ok) { $path = $file.FullName; $source = "imageio_ffmpeg binaries via $($py.path)"; break }
-                  if ($try.timedOut) { $lines += "skipped ffmpeg: $($file.FullName) (-version timed out)" } else { $lines += "skipped ffmpeg: $($file.FullName) (-version did not exit 0)" }
+                  if (Test-FfmpegVersion $try) { $path = $file.FullName; $source = "imageio_ffmpeg binaries via $($py.path)"; break }
+                  if ($try.timedOut) { $lines += "skipped ffmpeg: $($file.FullName) (-version timed out)" } else { $lines += "skipped ffmpeg: $($file.FullName) (-version did not return an ffmpeg version)" }
                 }
                 if ($path) { break }
               }

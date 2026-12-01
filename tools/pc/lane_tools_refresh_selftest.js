@@ -72,7 +72,7 @@ for (const step of steps) {
 }
 assert.doesNotMatch(script, /Copy-Tools \$snapshot \$liveTools\b/, 'stage the overlay before touching live tools');
 assert.match(script, /robocopy\.exe[^\n]+\/E[^\n]+\n\s+if \(\$LASTEXITCODE -lt 0 -or \$LASTEXITCODE -ge 8\) \{ throw/);
-assert.match(script, /Write-Step \$message[^\n]+\n  exit 1/);
+assert.match(script, /Write-Step \$message[^\n]+\n  if \(\$restoreFailed\) \{ exit 2 \}[^\n]*\n  exit 1/);
 
 // Live: run the pointer switch itself in PowerShell, first with no current.txt (move), then over an existing one (replace).
 {
@@ -135,6 +135,8 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
         `$tmp = $env:FIX_READY + '.tmp'\n[IO.File]::WriteAllText($tmp, [string]$h.Count)\n[IO.File]::Move($tmp, $env:FIX_READY)\n` +
         `$end = [DateTime]::UtcNow.AddSeconds(60); while (-not (Test-Path -LiteralPath $env:FIX_RELEASE) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 50 }\n` +
         `foreach ($x in $h) { $x.Dispose() }\n$tmp = $env:FIX_DONE + '.tmp'\n[IO.File]::WriteAllText($tmp, 'released')\n[IO.File]::Move($tmp, $env:FIX_DONE)`], { env: { ...process.env, FIX_ROOT: workRoot, FIX_READY: ready, FIX_RELEASE: release, FIX_DONE: done }, stdio: 'ignore' });
+      // The sandbox can refuse a kill as the child exits, emitting an asynchronous Node error.
+      refresh.on('error', e => { if (e.code !== 'EPERM' || e.syscall !== 'kill') throw e; });
       assert.ok(until(() => readText(ready) !== null, 30000), 'paused refresh never took the slot locks');
       assert.ok(until(() => (readText(ready) || '').length > 0, 30000), 'paused refresh wrote no slot count');
       assert.equal(readText(ready), '14', 'seven arms, live and dry run');
@@ -151,7 +153,9 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
     } finally {
       fs.writeFileSync(release, 'go');
       // The fixture exits on its own after releasing the locks. Windows can return EPERM if killed as it exits.
-      if (refresh && !until(() => readText(done) === 'released', 5000)) refresh.kill();
+      if (refresh && !until(() => readText(done) === 'released', 5000)) {
+        try { refresh.kill(); } catch (e) { if (e.code !== 'EPERM') throw e; }
+      }
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
@@ -320,9 +324,32 @@ function Move-LaneTools([string]$From, [string]$To) {
           write(oldBackup, 'old backup');
         }
         if (scenario !== 'install') write(stamp, 'previous version\r\n');
-        const result = run(scenario, profile);
-        const output = result.stdout + result.stderr;
-        assert.equal(result.status, scenario === 'install' ? 0 : 1, output);
+        let output;
+        if (process.platform === 'win32' && ['activate', 'restore'].includes(scenario)) {
+          const watcher = fs.readFileSync(path.join(__dirname, 'watcher.bat'), 'utf8').replace(/\r\n/g, '\n');
+          // Drive the production watcher through the real refresh body with the move failures injected above.
+          write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0').replace(/\n/g, '\r\n'));
+          write(path.join(root, 'queue', 'proof.bat'), '@exit /b 0\r\n');
+          write(path.join(root, 'lane_tools_refresh.ps1'), "param($Build)\nif ($Build -ne 'build') { exit 0 }\n& $env:FIX_REFRESH -Build build -NoRotate\nexit $LASTEXITCODE\n");
+          const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
+            { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
+              env: { ...process.env, USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: commit, FIX_TREE: tree, FIX_REFRESH: fixture } });
+          assert.equal(watched.status, 0, watched.error || watched.stdout + watched.stderr);
+          output = read(path.join(root, 'queue', 'logs', 'tools_refresh.txt'));
+          if (scenario === 'restore') {
+            assert.match(watched.stdout, /Queue held: build tools refresh could not leave usable tools/);
+            assert.ok(fs.existsSync(path.join(root, 'queue', 'proof.bat')), 'job stays queued if the restore failed');
+            const jobLog = read(path.join(root, 'queue', 'logs', 'proof.bat.log'));
+            assert.match(jobLog, /Not started: build tools restore failed/);
+            assert.doesNotMatch(jobLog, /started, build tools=|finished, exit/);
+          } else {
+            assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'job runs when the previous tools were restored');
+          }
+        } else {
+          const result = run(scenario, profile);
+          output = result.stdout + result.stderr;
+          assert.equal(result.status, scenario === 'install' ? 0 : scenario === 'restore' ? 2 : 1, output);
+        }
         assert.doesNotMatch(output, /sibling\.exe/, output);
         if (['busy', 'backup', 'activate'].includes(scenario)) {
           assert.match(output, /FAILED: .+pid=901 name=cmd\.exe start=2026-11-30T18:13:00.+command=cmd \/c ".+watcher\.bat".+pid=902 name=runner\.exe start=2026-11-30T18:13:00.+command=runner\.exe/, output);
@@ -415,7 +442,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           assert.match(main, /^timeout \/t 5 \/nobreak >nul$/m);
           put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0'));
           put(path.join(root, 'queue', 'proof.bat'), '@echo off\necho fixture job output\nexit /b 0\n');
-          fs.mkdirSync(path.join(root, 'build'));
+          put(path.join(root, 'build', 'tools', 'pc', 'tmo.bat'), '@exit /b 0\n');
           if (hasVersions) {
             put(path.join(root, 'tools_live', 'current.txt'), prior + '\n');
             put(path.join(root, 'tools_live', prior, 'pc', 'lane_tools_refresh.ps1'),
@@ -442,3 +469,11 @@ function Move-LaneTools([string]$From, [string]$To) {
 
 console.log('PASS: lane tools refresh keeps old tools, refuses busy lanes, cleans failed swaps, stamps build and installs tools_live');
 console.log('PASS: watcher contract rejects non-root copies and logs both tool versions before the job');
+{
+  const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+  const r = require('node:child_process').spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass',
+    '-File', path.join(__dirname, 'lane_processes_selftest.ps1')], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  assert.equal(r.status, 0, r.error || r.stdout + r.stderr);
+  assert.match(r.stdout, /^PASS: checkout holder and aged-process inventory/m);
+  console.log(r.stdout.trim());
+}

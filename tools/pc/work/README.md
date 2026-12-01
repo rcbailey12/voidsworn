@@ -4,7 +4,8 @@ OpenCode, headless, on Ryan's PC: one board issue, one model, no one watching. B
 
 ## OpenAI arm (issue 985)
 
-Ryan double-clicks `tools/pc/openai_api_key.bat` (the Board can copy it as `OPENAI_API_KEY.bat`) and pastes his key.
+Ryan double-clicks the PC root copy of `OPENAI_API_KEY.bat` and pastes his key. Set up the root copy with
+`key_prompt_guard.ps1` beside it in `Downloads\voidsworn_test`. Checkout and build copies refuse to prompt.
 It saves only the user setting `VOIDSWORN_OPENAI_API_KEY`, never a file. The runner reads that setting from HKCU for
 each live run and passes it through its local environment. It never reads or changes an `OPENAI_API_KEY` user or machine
 setting, so Codex keeps its ChatGPT sign-in. Ryan sets a monthly budget in the OpenAI platform settings too.
@@ -26,7 +27,7 @@ The runner passes `--variant <effort>` to the preflight and the agent, and stamp
 
 The arm uses `opencode_lean.json` with helper tasks disabled and the same preflight, guards, model stamp, partial pushes
 and standing checks as Sonnet. It disables bundled plugins for the run so an OpenCode ChatGPT OAuth login cannot replace
-the API endpoint. Deploy `openai_api_key.bat`, `work/mock_llm.js` and both changed OpenCode configs with the runner files.
+the API endpoint. Deploy the key batch and its guard together to the PC root, and the mock and OpenCode configs with the runner files.
 
 When the OpenAI agent exits and its last error is a retryable HTTP 429, the runner resumes that OpenCode session with
 `--session`. It waits for the provider's stated delay, or 5 seconds if there is no first delay. Subsequent waits are at least

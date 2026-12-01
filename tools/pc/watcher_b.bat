@@ -33,6 +33,10 @@ findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && got
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue_b\*.bat 2^>nul') do if not defined J if not exist "queue_b\running\%%F" set "J=%%F"
 if not defined J goto idle
+if not exist "build_b\tools\pc\tmo.bat" (
+  echo [%date% %time%] Queue B held: build_b tools are missing. The job stays queued.
+  goto idle
+)
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
 if exist "queue_b\running\%J%" goto idle
 move /y "queue_b\%J%" "queue_b\running\%J%" >nul 2>&1 || goto idle

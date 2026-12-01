@@ -343,6 +343,7 @@ function Move-LaneTools([string]$From, [string]$To) {
 
 $lock = $null
 $checkoutLock = $null
+$restoreFailed = $false
 try {
   if ($seat -like 'board*') {
     $repo = Join-Path $root "$seat\repo"
@@ -494,7 +495,10 @@ try {
       try {
         if ($activated) { Move-LaneTools $liveTools $staged }
         Move-LaneTools $original $liveTools
-      } catch { throw "restore failed, old tools kept at ${original}: $($_.Exception.Message)" }
+      } catch {
+        $restoreFailed = $true
+        throw "restore failed, old tools kept at ${original}: $($_.Exception.Message)"
+      }
       throw $installError
     }
   } catch {
@@ -513,6 +517,7 @@ try {
 } catch {
   $message = "FAILED: $($_.Exception.Message)"
   try { Write-Step $message } catch { Write-Host "$Build $message" }
+  if ($restoreFailed) { exit 2 } # The watcher must not fall back to a tool tree whose restore failed.
   exit 1
 } finally {
   if ($lock) { $lock.Dispose() }

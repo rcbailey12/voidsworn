@@ -16,7 +16,8 @@ const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TES
   PC_TEST_RELAY_SOURCE: relay, PC_TEST_OPEN_HEADS: 'board/pin-pr' };
 const write = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
 const git = (args, cwd = tmp, extra = {}) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...extra } }); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
-const run = (...a) => { const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'pc', 'prune_relay_branches.ps1'), ...a], { env, encoding: 'utf8', timeout: 120000 }); return { status: r.status, out: `${r.stdout}\n${r.stderr}` }; };
+// Git push needs a repository, including when the target is a local bare fixture.
+const run = (...a) => { const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'pc', 'prune_relay_branches.ps1'), ...a], { cwd: work, env, encoding: 'utf8', timeout: 120000 }); return { status: r.status, out: `${r.stdout}\n${r.stderr}` }; };
 const branches = () => git(['--git-dir', source, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads/']).split('\n').filter(Boolean).sort();
 try {
   git(['init', '-q', '--bare', source]);
@@ -66,7 +67,8 @@ try {
   const failedRead = run('audit');
   env.PC_TEST_SOURCE = source;
   assert.notEqual(failedRead.status, 0);
-  assert.match(failedRead.out, /git failed:[\s\S]*does not appear to be a git repository/);
+  assert.match(failedRead.out, /git failed: ls-remote: fatal: not a Git repository/);
+  assert.match(failedRead.out, /git detail: fatal:.*does not appear to be a git repository/);
   assert.match(run('audit-cached').out, /CACHE ONLY \(not live proof\)/);
   assert(!fs.readdirSync(path.join(vt, 'prune')).some(f => /^prune_/.test(f)), 'audit writes no lists');
   let r = run();

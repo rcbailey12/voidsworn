@@ -27,17 +27,22 @@ rem Lane B still serves queue_b from build_b. Startup opens only this watcher, s
 if exist watcher_b.bat start "" /min "%~dp0watcher_b.bat"
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
 set "OX_MINUTE="
+set "LP_MINUTE="
+set "TOOLS_BLOCKED_JOB="
 set "QUEUE_RECOVER=1"
 echo Watching %cd% for run.request and queue\*.bat ... (close this window to stop)
 :loop
 cd /d "%~dp0"
+if not "%LP_MINUTE%"=="%time:~0,4%" call :lane_processes
 if defined QUEUE_RECOVER (
   call :recover
   if errorlevel 1 goto idle_wait
   set "QUEUE_RECOVER="
 )
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+set "J="
 if exist run.request (
+  if not exist "build\tools\pc\tmo.bat" goto tools_blocked
   del run.request
   echo [%time%] Smoke run started
   call run_smoke.bat
@@ -58,7 +63,12 @@ rem The version may have changed. Use the newly installed refresh script for bui
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
-if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+if exist "%RF%" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+  if errorlevel 2 goto tools_blocked
+)
+if not exist "build\tools\pc\tmo.bat" goto tools_blocked
+set "TOOLS_BLOCKED_JOB="
 cd /d "%~dp0"
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
@@ -97,6 +107,19 @@ if defined TLV if exist "tools_live\%TLV%\pc\overnight_export.ps1" powershell -N
 :idle_wait
 timeout /t 5 /nobreak >nul
 goto loop
+:tools_blocked
+if defined J if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\%J%.log" echo [%date% %time%] Not started: build tools restore failed or the tools are missing. See queue\logs\tools_refresh.txt.
+set "TOOLS_BLOCKED_JOB=%J%"
+echo [%date% %time%] Queue held: build tools refresh could not leave usable tools. See queue\logs\tools_refresh.txt.
+goto idle_wait
+:lane_processes
+set "LP_MINUTE=%time:~0,4%"
+set "LP=%~dp0lane_processes.ps1"
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_processes.ps1" set "LP=%~dp0tools_live\%TLV%\pc\lane_processes.ps1"
+if exist "%LP%" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LP%" >> "queue\logs\lane_processes.txt" 2>&1
+exit /b 0
 :recovery_tools
 set "RF=%~dp0lane_tools_refresh.ps1"
 set "TLV="

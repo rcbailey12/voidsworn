@@ -64,7 +64,7 @@ async function withWatchers(name, laneB, fixture) {
   const dir = dirs(path.join(name, 'Downloads', 'voidsworn_test'));
   const queue = path.join(dir, laneB ? 'queue_b' : 'queue');
   fs.mkdirSync(queue);
-  fs.mkdirSync(path.join(dir, laneB ? 'build_b' : 'build'));
+  copy(path.join(dir, laneB ? 'build_b' : 'build', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
   const offset = children.length;
