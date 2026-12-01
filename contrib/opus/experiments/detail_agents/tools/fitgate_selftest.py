@@ -11,6 +11,8 @@ cases = [
     ('missing count', dict(clean, fit_counts={k: 0 for k in fitgate.REQUIRED if k != 'EXHAUST'}), False),
     ('no counts at all', dict(clean, fit_counts={}), False),
     ('weapon match failed', dict(clean, weapon_match=dict(result='FAIL')), False),
+    ('torpedo sweep touch', dict(clean, fit_counts=dict(clean['fit_counts'], TORP_SWEEP=2)), False),   # torpsweep.py (round 5)
+    ('torpedo sweep clear', dict(clean, fit_counts=dict(clean['fit_counts'], TORP_SWEEP=0)), True),
 ]
 bad = 0
 for name, model, ok in cases:
