@@ -547,14 +547,15 @@ func _two_hex_pivot_obstacles() -> void:
 # stern and bow). The real player and enemy fan meshes are built and every rim point must stand in a hex the gun reaches;
 # hexes in range along a bearing must be inside the rim, hexes out of range outside it.
 func _two_hex_fan_reach() -> void:
-	# the enemy fan stops at the board edge (issue 1446): each case lays its own board (restored after). The last case
-	# ends the board at q 6, so the range-5 edge ahead of the bow meets the map edge (Artoo on PR 2508)
+	# the enemy fan stops at the board edge (issue 1446): each case lays its own board, q and r from c[5][0] to c[5][1]
+	# (restored after). The last is sol's 7 by 7 board: the range-5 edge ahead of the bow meets the map edge at (6, 4)
 	var saved_index: Dictionary = battle.board.index
-	for c in [[10, 8, 8, [19, 8], [15, 13], 40], [0, 0, 5, [6, 0], [-3, 6], 40], [0, 0, 5, [6, 0], [-3, 6], 6]]:
+	for c in [[10, 8, 8, [19, 8], [15, 13], [-20, 40]], [0, 0, 5, [6, 0], [-3, 6], [-20, 40]], [0, 4, 5, [6, 4], [6, 6], [0, 6]]]:
 		battle.board.index = {}
-		for q in range(-20, int(c[5]) + 1):
-			for r in range(-20, 41):
+		for q in range(int(c[5][0]), int(c[5][1]) + 1):
+			for r in range(int(c[5][0]), int(c[5][1]) + 1):
 				battle.board.index[battle.board.key(q, r)] = 0
+		var padded: bool = int(c[5][1]) >= 40
 		for enemy in [false, true]:
 			var u := _unit("fan_sd", "Super-dreadnought", int(c[0]), int(c[1]), 0, 0.9)
 			u.fac = "hegemony"
@@ -585,8 +586,11 @@ func _two_hex_fan_reach() -> void:
 			var reach_in := 0.0
 			var reach_out := 0.0
 			var edge_hits := 0
+			var joins := [0, 0, 0]   # samples, gaps, overlaps
 			for mi in root.get_children():
 				var verts: PackedVector3Array = (mi as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				if padded:
+					_rim_joins(mi as MeshInstance3D, ["F", "S"][mi.get_index()], int(c[2]), 0.4 if enemy else 0.55, joins)
 				# sol round 4: sample between vertices too (each triangle's edges and middle), so a chord across a corner shows
 				var xf: Transform3D = (mi as MeshInstance3D).global_transform
 				for k in range(0, verts.size() - 2, 3):
@@ -617,7 +621,10 @@ func _two_hex_fan_reach() -> void:
 			var d_out := Vector2(far_out.x - centre.x, far_out.z - centre.z).length()
 			_check(n > 0 and bad == 0, "two-hex fan (%s, range %d): every rim point stands in a hex the gun reaches (%d of %d outside)" % [who, int(c[2]), bad, n])
 			_check(reach_in >= d_in, "two-hex fan (%s, range %d): %s, in range of the bow, is inside the rim (rim %.1f, hex %.1f, on board %s)" % [who, int(c[2]), c[3], reach_in, d_in, battle.board.on_board(int(c[3][0]), int(c[3][1]))])
-			_check(edge_hits > 0, "two-hex fan (%s, range %d, board to q %d): the rim runs along the far edge of %s" % [who, int(c[2]), int(c[5]), c[3]])
+			_check(edge_hits > 0, "two-hex fan (%s, range %d, board %s): the rim runs along the far edge of %s" % [who, int(c[2]), c[5], c[3]])
+			if padded:
+				_check(joins[0] > 0 and joins[1] == 0 and joins[2] == 0,
+					"two-hex fan (%s, range %d): the rim is one strip, its pieces meeting with no gap or overlap (%d gaps, %d overlaps in %d samples)" % [who, int(c[2]), joins[1], joins[2], joins[0]])
 			_check(reach_out < d_out, "two-hex fan (%s, range %d): %s, out of range of both hexes, is outside the rim (rim %.1f, hex %.1f)" % [who, int(c[2]), c[4], reach_out, d_out])
 			if battle.fan_root != null: battle.fan_root.free(); battle.fan_root = null
 			if battle.efan_root != null: battle.efan_root.free(); battle.efan_root = null
@@ -625,6 +632,52 @@ func _two_hex_fan_reach() -> void:
 			battle.VU.clear()
 			sv.free()
 	battle.board.index = saved_index
+
+
+# Sol round 5 on PR 2508: the rim's pieces join. Points at mid-stroke depth along every outline edge and at every corner
+# (the shared mitre point, nudged off the join line) inside the arc must each lie in exactly one rim triangle: none is a
+# gap at an outer corner, two is a patch drawn twice under the additive blend. Rim triangles carry one colour; the side
+# lines fade and are left out.
+func _rim_joins(mi: MeshInstance3D, arc: String, rng: int, w: float, joins: Array) -> void:
+	var arrays: Array = mi.mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var tris: Array = []
+	for k in range(0, verts.size() - 2, 3):
+		if cols[k] == cols[k + 1] and cols[k] == cols[k + 2]:
+			tris.append([Vector2(verts[k].x, verts[k].z), Vector2(verts[k + 1].x, verts[k + 1].z), Vector2(verts[k + 2].x, verts[k + 2].z)])
+	var rad: float = rng * battle.board.HW + 0.5
+	var da := rad_to_deg(asin(battle.board.HW * 0.5 / rad))
+	var lo: float = battle.ARC_SPAN[arc][0] - da + 2.0
+	var hi: float = battle.ARC_SPAN[arc][1] + da - 2.0
+	var cells: PackedVector2Array = battle._reach_edges[rng]
+	var depth := 0.05 + w * 0.5
+	var nudge := Vector2(0.013, -0.007)
+	var pts: Array = []
+	for k in cells.size() / 3:
+		var a: Vector2 = cells[3 * k]
+		var b: Vector2 = cells[3 * k + 1]
+		var n: Vector2 = cells[3 * k + 2]
+		for s in [0.1, 0.3, 0.5, 0.7, 0.9]:
+			pts.append(a.lerp(b, s) + n * depth + nudge)
+		for k2 in cells.size() / 3:
+			if cells[3 * k2].distance_to(b) < 0.001:
+				var n2: Vector2 = cells[3 * k2 + 2]
+				pts.append(b + (n + n2) / (1.0 + n.dot(n2)) * depth + nudge)
+	for p in pts:
+		var bearing := rad_to_deg(atan2(p.y, p.x))
+		if bearing < lo or bearing > hi:
+			continue
+		var hits := 0
+		for tri in tris:
+			var d0: float = (tri[1] - tri[0]).cross(p - tri[0])
+			var d1: float = (tri[2] - tri[1]).cross(p - tri[1])
+			var d2: float = (tri[0] - tri[2]).cross(p - tri[2])
+			if (d0 > 0.0 and d1 > 0.0 and d2 > 0.0) or (d0 < 0.0 and d1 < 0.0 and d2 < 0.0):
+				hits += 1
+		joins[0] += 1
+		if hits == 0: joins[1] += 1
+		if hits > 1: joins[2] += 1
 
 
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
