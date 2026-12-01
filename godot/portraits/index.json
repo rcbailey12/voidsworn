@@ -130,25 +130,27 @@
   },
   "thorne": {
    "faction": "ithar",
-   "pick": "painted/thorne.webp",
+   "pick": "alts/thorne_pre2484.webp",
    "alts": [
     "alts/thorne_r68.webp",
-    "alts/thorne_pre2484.webp"
+    "alts/thorne_pre2484.webp",
+    "painted/thorne.webp"
    ],
    "source": "Codex ImageGen (issue 2484)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Vell of the Third Mirror using the Nov 19 Loom identity; the Loom crop is kept as an alternate."
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Vell of the Third Mirror using the Nov 19 Loom identity; the Loom crop is kept as an alternate. Held (Ryan Dec 1 21:09 UTC, Glasswright heads look like cheesy aliens): the 2484 redraw stays as an alternate; the pick waits on the species look in issue 2621."
   },
   "mirelle": {
    "faction": "ithar",
-   "pick": "painted/mirelle.webp",
+   "pick": "alts/mirelle_pre2484.webp",
    "alts": [
     "alts/mirelle_r68.webp",
-    "alts/mirelle_pre2484.webp"
+    "alts/mirelle_pre2484.webp",
+    "painted/mirelle.webp"
    ],
    "source": "Codex ImageGen (issue 2484)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Brin of the Fourth Lens using the Nov 19 Loom identity; the Loom crop is kept as an alternate."
+   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Brin of the Fourth Lens using the Nov 19 Loom identity; the Loom crop is kept as an alternate. Held (Ryan Dec 1 21:09 UTC, Glasswright heads look like cheesy aliens): the 2484 redraw stays as an alternate; the pick waits on the species look in issue 2621."
   },
   "vaelen": {
    "faction": "ithar",
