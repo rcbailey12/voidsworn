@@ -493,7 +493,7 @@ try {
   dateTree(edited, 8);
   const laneNewest = makeCopy('repo-kept-newest', 30, laneB);
   fs.utimesSync(laneNewest, new Date(2030, 0, 1), new Date(2030, 0, 1));
-  const newLaneKeeps = ['board_e', 'board_f', 'board_g', 'board_h', 'board_i', 'board_j'].map(lane => {
+  const newLaneKeeps = ['board_e', 'board_f', 'board_g', 'board_h', 'board_i', 'board_j', 'board_k', 'board_l'].map(lane => {
     const dir = path.join(pc, lane, 'repo-kept-newest');
     write(path.join(dir, 'tracked.txt'), lane);
     return dir;
