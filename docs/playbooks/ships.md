@@ -655,6 +655,12 @@ still lands. Why: Neon's Dec 1 audit
 170 and the per-detail kit is too small to see there; Ryan picked "Battle-camera contrast first" (decision card, Dec 1
 14:38 UTC), and added: "I specifically do zoom in to look at ships so it's not just battle camera I care about" (14:40 UTC).
 
+**One rebake per faction carries every exterior fix (R511, Ryan, Dec 1 2026).** Fixes that change installed ships (fit check
+fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
+one. Each faction is rebaked once, when its per-detail kit lands, with every pending fix for its ships folded in; a
+separate partial rebake (such as the 21-ship 2460 list) is not run. Why: Ryan: "I'd rather be comprehensive at once with the
+fixes so we don't lose anything or cause conflicts" (Dec 1 15:46 UTC).
+
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
 The seven recipe stages, each a double-click file that stops with FAILED and a non-zero exit when it should:
