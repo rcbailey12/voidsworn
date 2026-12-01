@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { removeTestDir } = require('./test_teardown');
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).status !== 0) {
   console.log('SKIP janitor_r505_tests: PowerShell is unavailable');
@@ -223,5 +224,5 @@ try {
   console.log('PASS janitor_r505_tests: all deep kinds, preservation, age and activity guards, biggest first, target, alert, wait and resume');
 } finally {
   // The last probe starts a real background PowerShell. Give it time to release its Windows directory handle.
-  fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
+  removeTestDir(fixture);
 }

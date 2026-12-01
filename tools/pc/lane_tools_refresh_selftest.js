@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { removeTestDir, onTestChildError, killTestChild } = require('../../contrib/opus/tools/test_teardown');
 
 // The PC checks .ps1 files out with CRLF; read them as LF so the patterns hold on both.
 const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), 'utf8').replace(/\r\n/g, '\n');
@@ -100,7 +101,7 @@ assert.match(script, /Write-Step \$message[^\n]+\n  if \(\$restoreFailed\) \{ ex
       assert.equal(fs.readFileSync(pointer, 'utf8'), 'bbbbbbbbbbbb\r\n');
       assert.equal(flip('bbbbbbbbbbbb'), 'bbbbbbbbbbbb', 'same version: unchanged');
       assert.deepEqual(fs.readdirSync(dir), ['current.txt'], 'no .tmp or backup file is left behind');
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { removeTestDir(dir); }
   }
 }
 
@@ -135,8 +136,7 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
         `$tmp = $env:FIX_READY + '.tmp'\n[IO.File]::WriteAllText($tmp, [string]$h.Count)\n[IO.File]::Move($tmp, $env:FIX_READY)\n` +
         `$end = [DateTime]::UtcNow.AddSeconds(60); while (-not (Test-Path -LiteralPath $env:FIX_RELEASE) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 50 }\n` +
         `foreach ($x in $h) { $x.Dispose() }\n$tmp = $env:FIX_DONE + '.tmp'\n[IO.File]::WriteAllText($tmp, 'released')\n[IO.File]::Move($tmp, $env:FIX_DONE)`], { env: { ...process.env, FIX_ROOT: workRoot, FIX_READY: ready, FIX_RELEASE: release, FIX_DONE: done }, stdio: 'ignore' });
-      // The sandbox can refuse a kill as the child exits, emitting an asynchronous Node error.
-      refresh.on('error', e => { if (e.code !== 'EPERM' || e.syscall !== 'kill') throw e; });
+      onTestChildError(refresh);
       assert.ok(until(() => readText(ready) !== null, 30000), 'paused refresh never took the slot locks');
       assert.ok(until(() => (readText(ready) || '').length > 0, 30000), 'paused refresh wrote no slot count');
       assert.equal(readText(ready), '14', 'seven arms, live and dry run');
@@ -154,9 +154,9 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
       fs.writeFileSync(release, 'go');
       // The fixture exits on its own after releasing the locks. Windows can return EPERM if killed as it exits.
       if (refresh && !until(() => readText(done) === 'released', 5000)) {
-        try { refresh.kill(); } catch (e) { if (e.code !== 'EPERM') throw e; }
+        killTestChild(refresh);
       }
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeTestDir(dir);
     }
   }
 }
@@ -211,7 +211,7 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
       const drift = spawnSync(shell, ['-NoProfile', '-File', path.join(pcDir, 'runner_common.ps1'), 'hashcheck', out, pcDir, path.join(dir, 'build_e', 'runner_hashes.txt')],
         { encoding: 'utf8', env: { ...process.env, POWERSHELL_TELEMETRY_OPTOUT: '1' } });
       assert.match(fs.readFileSync(path.join(out, 'result.txt'), 'utf8'), /codex_issue\.bat/, 'a later edit is still reported: ' + drift.stdout);
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { removeTestDir(dir); }
   }
 }
 
@@ -245,7 +245,7 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
       assert.equal(fs.readFileSync(path.join(dir, 'pc', 'job.bat'), 'latin1'), '@echo off\r\ngoto :x\r\n:x\r\nexit /b 0\r\n', 'an LF bat becomes CRLF');
       assert.equal(fs.readFileSync(path.join(dir, 'pc', 'mixed.cmd'), 'latin1'), 'a\r\nb\r\nc\r\n', 'a mixed cmd becomes CRLF');
       assert.deepEqual(['pc/hull.png', 'pc/note.ps1', 'pc/job.BAT.txt'].map(sha), before, 'PNG and non-bat files keep their bytes');
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { removeTestDir(dir); }
   }
 }
 
@@ -428,7 +428,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           assert.equal(read(oldStage), 'old stage');
         }
       }
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { removeTestDir(dir); }
   }
 }
 
@@ -502,7 +502,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           assert.equal(log[1], 'fixture job output');
           assert.ok(log[2].endsWith('finished, exit 0'), log[2]);
         }
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      } finally { removeTestDir(dir); }
     }
   }
 }

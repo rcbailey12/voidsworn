@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
+const { killTestPid, testPidExists: alive } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const { Slots } = require(path.join(pc, 'gpu_slots.js'));
 const source = fs.readFileSync(path.join(pc, 'run_timeout.ps1'), 'utf8');
@@ -82,10 +83,6 @@ if (process.platform !== 'win32') {
 }
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner818 '));
 const pidFiles = [], helpers = [];
-function alive(pid) {
-  try { process.kill(pid, 0); return true; }
-  catch (e) { if (e.code === 'ESRCH') return false; throw e; }
-}
 function agentPids() {
   return pidFiles.flatMap(file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(Number) : []);
 }
@@ -231,7 +228,7 @@ for (const scenario of ['silent', 'idle-helper', 'completed-linger', 'unfinished
   assert.equal(pids.length, ['busy', 'idle-helper', 'completed-linger', 'unfinished-linger', 'launcher-exit'].includes(scenario) ? 3 : 1);
   if (scenario === 'launcher-exit') {
     assert(!alive(pids[0]) && pids.slice(1).every(alive), 'ordinary queue launchers must be able to leave background work running');
-    for (const pid of pids.slice(1).reverse()) process.kill(pid, 'SIGKILL');
+    for (const pid of pids.slice(1).reverse()) killTestPid(pid, 'SIGKILL');
     const deadline = Date.now() + 5000;
     while (pids.some(alive) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     assert(pids.every(pid => !alive(pid)), 'background fixture cleanup failed');
@@ -445,7 +442,7 @@ function claimCommand(args, wait = '1') {
   });
 }
 function stopFixture(pid) {
-  process.kill(pid, 'SIGKILL');
+  killTestPid(pid, 'SIGKILL');
   const deadline = Date.now() + 5000;
   while (alive(pid) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
   assert(!alive(pid), 'fixture PID did not exit: ' + pid);
@@ -471,7 +468,7 @@ assert.equal(slots.read('gpu_slot_1'), null);
 pass('fake Godot fatal timeout logs every surviving PID and holds its GPU claim until the last child exits');
 } finally {
   for (const pid of [...agentPids().reverse(), ...helpers].filter(Boolean)) {
-    if (alive(pid)) process.kill(pid, 'SIGKILL');
+    if (alive(pid)) killTestPid(pid, 'SIGKILL');
   }
   // Wait for forced cleanup on failure too. Never trust a kill's return value alone.
   const deadline = Date.now() + 5000;
