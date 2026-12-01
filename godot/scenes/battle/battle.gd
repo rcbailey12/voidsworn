@@ -5085,6 +5085,13 @@ func _firing_set(t_id: String, free_only := true, pick = null) -> Array:
 
 
 # The card, shelf and hover use the same shot source, including the stop of a Burn and fire plan.
+# R497: how far ahead of its stern hex a ship's footprint centre sits (half a hex for a two-hex ship); 0 for any view that is
+# not a ShipView (a check's stand-in node).
+func _foot_x(id: String) -> float:
+	var v = views.get(id)
+	return (v as ShipView).foot_shift.x if v is ShipView else 0.0
+
+
 func _shot_state(t_id: String) -> Variant:
 	return atk["st"] if atk != null and target == t_id else plan
 
@@ -5179,7 +5186,7 @@ func _fans(id: String, host: Node3D = null) -> void:
 		return
 	fan_root = Node3D.new()
 	(host if host != null else views[id]).add_child(fan_root)
-	fan_root.position = Vector3(views[id].foot_shift.x, -0.35, 0.0)   # R497: arcs are measured from a two-hex ship's footprint centre
+	fan_root.position = Vector3(_foot_x(id), -0.35, 0.0)   # R497: arcs are measured from a two-hex ship's footprint centre
 	var done := {}
 	for w in ru["weapons"]:
 		var arc := str(w["arc"])
@@ -5225,7 +5232,7 @@ func _enemy_fans(id: String) -> void:
 	efan_root = Node3D.new()
 	efan_root.name = "EnemyArcs"
 	views[id].add_child(efan_root)
-	efan_root.position = Vector3(views[id].foot_shift.x, -0.36, 0.0)   # R497: from the footprint centre, as the rules measure arcs
+	efan_root.position = Vector3(_foot_x(id), -0.36, 0.0)   # R497: from the footprint centre, as the rules measure arcs
 	var col: Color = Board.LS.ROLE["arc_enemy"]
 	var done := {}
 	# the fans stop at the board edge (a long gun's range ran out over open space in the PC pictures)
