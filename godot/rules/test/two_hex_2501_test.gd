@@ -266,7 +266,10 @@ func _sol_review() -> void:
 		third["q"] = 14; third["r"] = 7; third["facing"] = 4   # third's bow at 14,6
 		orders.append(R._swapFits(b, s))
 		R.B["units"].erase(s); R.B["units"].erase(third)
-	_check(orders == [false, false], "Rotation: a swapped bow onto a third ship's bow is refused in both unit orders %s" % [orders])
+	R.B["units"].insert(0, third); R.B["units"].append(s)   # Artoo on d4306c15: the third ship listed before the swapping two-hex ship too
+	orders.append(R._swapFits(b, s))
+	R.B["units"].erase(s); R.B["units"].erase(third)
+	_check(orders == [false, false, false], "Rotation: a swapped bow onto a third ship's bow is refused in every unit order %s" % [orders])
 	b["facing"] = 3
 	# 6. a two-hex carrier launches beside either hex: rocks round the stern, open water beside the bow
 	p["q"] = 2; p["r"] = 12
