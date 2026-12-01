@@ -25,7 +25,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": true, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default"}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": true, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -372,6 +372,9 @@ func _load_settings() -> void:
 	if not saved_aa or not str(settings.get("battle_aa", "")) in ["default", "taa", "fsr2_native", "fsr2_quality"]:
 		settings["battle_aa"] = "taa" if bool(settings.get("taa", false)) else "default"
 	settings["taa"] = str(settings["battle_aa"]) == "taa"
+	# A preference saved by a BC7-capable build must not carry over as On in an unsupported one.
+	if settings.get("world_bc7", false) == true and not world_bc7_available():
+		settings["world_bc7"] = false
 
 
 static func _read_settings_file(path: String) -> Variant:
@@ -442,7 +445,12 @@ func _capture_window(spec: String) -> void:
 	print("[main] capture window ", DisplayServer.window_get_size(), " viewport ", get_viewport().get_visible_rect().size)
 
 
+func world_bc7_available() -> bool:
+	return WORLD_BAKE.bc7_available()
+
+
 func _apply_settings() -> void:
+	WORLD_BAKE.bc7_enabled = settings.get("world_bc7", false) == true and world_bc7_available()
 	# the player's UI scale (R2, ui_spec.md 4.4): the Settings entry writes settings["ui_scale"], a missing key reads as 1.0
 	load("res://ui/ui_scale.gd").set_player(settings.get("ui_scale", 1.0))
 	# screenshot and capture jobs keep the window the command line asked for (--resolution), so every frame is one size
@@ -576,6 +584,7 @@ func show_title(music_after_draw := false) -> void:
 			music.play_title()
 	title = Title.new()
 	title.main = self
+	title.world_bc7_available = world_bc7_available()
 	add_child(title)
 	if not _title_painted_said and DisplayServer.window_can_draw():
 		_title_painted_said = true
