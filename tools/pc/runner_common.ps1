@@ -2425,13 +2425,13 @@ try {
     # low disk also fails a chained child closed instead of burning a wait.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
     if ($test -and $env:PC_TEST_SETTINGS) { $setf = $env:PC_TEST_SETTINGS }
-    $floor = 60; $janitorFloor = 150
+    $floor = 60; $janitorFloor = 400   # R505 (Ryan, Dec 1 2026): clean toward about 400 GB free
     if (Test-Path -LiteralPath $setf) {
       foreach ($l in [IO.File]::ReadAllLines($setf)) {
         $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
         if ($m.Success) { $floor = [int]$m.Groups[1].Value }
         $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value }
+        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value; if ($janitorFloor -eq 150) { $janitorFloor = 400 } }   # R505: 150 was the old generated value
       }
     }
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
