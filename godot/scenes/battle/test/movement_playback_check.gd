@@ -514,6 +514,21 @@ func _two_hex_pivot_obstacles() -> void:
 	peer.free()
 
 
+# Artoo on PR 2508 (531856d5): a two-hex ship's drawn gun reach follows the rule (range from the nearer hex). Stern 0,0,
+# bow 1,0, range 5: the hex 5 ahead of the bow is inside the rim, and a broadside hex 6 from both hexes is outside it.
+func _two_hex_fan_reach() -> void:
+	var rad: float = 5.0 * battle.board.HW + 0.5
+	var foot: float = HT.HEX_ACROSS * 0.5
+	var centre: Vector3 = (battle.board.hex_world(0, 0) + battle.board.hex_world(1, 0)) * 0.5
+	var to_ship := Basis(Vector3.UP, SV.yaw_of(0)).inverse()
+	var inside := func(q: int, r: int) -> bool:
+		var v: Vector3 = to_ship * (battle.board.hex_world(q, r) - centre)
+		return Vector2(v.x, v.z).length() <= battle._fan_reach(atan2(v.z, v.x), rad, foot)
+	_check(inside.call(6, 0), "two-hex fan: the hex five ahead of the bow is inside the forward rim")
+	_check(not inside.call(-3, 6), "two-hex fan: a broadside hex six from both hexes is outside the rim")
+	_check(inside.call(-2, 5) and inside.call(0, 5), "two-hex fan: broadside hexes five from a hex are inside the rim")
+
+
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
 	battle._ghost_show(u, st, preview)
 	var pts: PackedVector3Array = preview.points
@@ -831,6 +846,7 @@ func _run() -> void:
 	_pinch_flight()
 	_pinch_two_hex()
 	_two_hex_pivot_obstacles()
+	_two_hex_fan_reach()
 	_stern_sweep()
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()
