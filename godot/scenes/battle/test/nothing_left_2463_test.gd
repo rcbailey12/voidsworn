@@ -11,6 +11,7 @@
 #   6 also: Overburn in that box is no use; a legal pivot that brings a ready gun to bear keeps a ship open; the bot taking
 #      over mid-battle turns the person's handoff off;
 #   7. through the public fire(): a person's last shot leaves Shield surge on offer; spent, the toast then the end.
+#   8. a turn oracle for every tree skill, and (issue 2536) First Light after a real shot with one post-fire movement point.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 
@@ -91,6 +92,14 @@ class BypassRules extends "res://rules/rules.gd":
 		if u != null and treeHas("firstLight"): u["q"] = int(u["q"]) + 1
 
 
+# Codex sol's PR 2470 review gap (issue 2536): the same q-shift gated on postFire, so only a turn after a real shot reaches
+# it. Every pre-fire case passes it; the post-fire First Light case must fail it on unequal boards.
+class PostFireBypassRules extends "res://rules/rules.gd":
+	func treeAfterMove(u) -> void:
+		super(u)
+		if u != null and treeHas("firstLight") and jt(u.get("postFire")): u["q"] = int(u["q"]) + 1
+
+
 # Every skill key in the tree catalogue, flown by its own admiral. Returns "key: why" for each one that differs.
 func _turn_oracle_all(a) -> Array:
 	var out := []
@@ -120,7 +129,63 @@ func _board_key(R) -> String:
 # One skill: a battle with that skill's lineage and its admiral's Command given, the first warship with two turns and two
 # movement. The oracle plays every run of turns for real through api.rotate on a saved copy of the battle; the turn search
 # (_pivotStates) runs on the start. Both report the set of states (_board_key). "" when they match.
-func _turn_oracle(a, key: String) -> String:
+# post_fire (issue 2536): the ship first fires a ready gun at the foe through the real api.fire, so it turns on its
+# post-fire budget (postFire true, one movement point left: a Glasswright's half of two).
+func _turn_oracle(a, key: String, post_fire := false) -> String:
+	var o := _turn_oracle_sets(a, key, post_fire)
+	if o["err"] != "": return o["err"]
+	if o["found"] != o["real"]: return "%s: search %d boards, real %d" % [key, o["found"].size(), o["real"].size()]
+	return ""
+
+
+# The two sets themselves: {err: why the setup failed, or "", found: the turn search's boards, real: the played boards}.
+func _turn_oracle_sets(a, key: String, post_fire := false) -> Dictionary:
+	var res := {"err": "", "found": [], "real": []}
+	var R = a.R
+	var ship = _turn_oracle_setup(a, key)
+	if ship is String:
+		res["err"] = ship; return res
+	var id := str(ship["id"])
+	if post_fire:
+		var why := _oracle_fire(a, key, ship)
+		if why != "":
+			res["err"] = why; return res
+		ship = a.unit(id)
+	var keep_h = a.human_handoff
+	a.human_handoff = true
+	# the turn search, on the start
+	var found := {}
+	R._pivotStates(ship, func(_x) -> bool:
+		found[_board_key(R)] = true
+		return false)
+	# the oracle: every run of real turns, from saved copies of the battle
+	var real := {}
+	var seen := {}
+	var queue: Array = [[R.B.duplicate(true), R.rng.rng_s, R.UID, 0]]
+	var n := 0
+	while not queue.is_empty() and n < 400:
+		var node: Array = queue.pop_back()
+		_restore(R, node)
+		real[_board_key(R)] = true
+		var whole := JSON.stringify(R.B)
+		if seen.has(whole): continue
+		seen[whole] = true
+		n += 1
+		var me = a.unit(id)
+		if me == null or not R.canRotate(me) or int(node[3]) >= 6: continue
+		for d in [1, -1]:
+			_restore(R, node)
+			a.rotate(id, d)
+			queue.append([R.B.duplicate(true), R.rng.rng_s, R.UID, int(node[3]) + 1])
+	a.human_handoff = keep_h
+	var fk := found.keys(); fk.sort()
+	var rk := real.keys(); rk.sort()
+	res["found"] = fk; res["real"] = rk
+	return res
+
+
+# The battle for one skill, set up as _turn_oracle describes. Returns the ship, or a String saying why it does not fit.
+func _turn_oracle_setup(a, key: String) -> Variant:
 	var R = a.R
 	var parts := key.split(":")
 	var adm := parts[0]
@@ -170,37 +235,40 @@ func _turn_oracle(a, key: String) -> String:
 	for k2 in range(-1, 2):
 		for j2 in range(-1, 2): R.B["terrain"].erase(R.hkey(k2, 10 + j2))
 	ship["turnsLeft"] = 2; ship["mp"] = 2; ship["postFire"] = false; ship["postMp"] = 0; ship["braced"] = false; ship["pivotUsed"] = false
+	return ship
+
+
+# The post-fire start: a ready gun bears on the nearest foe (it walks round the ring two hexes out until one does), the real
+# api.fire shoots it with a person playing, and the ship is left with postFire true and exactly one movement point for turns.
+func _oracle_fire(a, key: String, ship) -> String:
+	var R = a.R
+	if not R.canFade(ship): return key + ": not a Glasswright, so no post-fire budget"
+	var foe = null
+	for y in R.alive("enemy"):
+		if not R.jt(y.get("isSq")): foe = y; break
+	if foe == null: return key + ": no foe to fire at"
 	var id := str(ship["id"])
+	var wi := -1
+	for d in 6:
+		var dv = R.DIRS[(int(ship["facing"]) + 1 + d) % 6]
+		var fq := 2 * int(dv[0]); var fr := 10 + 2 * int(dv[1])
+		var there = R.unitAt(fq, fr)
+		if there != null and not is_same(there, foe): continue
+		foe["q"] = fq; foe["r"] = fr
+		R.B["terrain"].erase(R.hkey(fq, fr))
+		for i in ship["weapons"].size():
+			var w: Dictionary = ship["weapons"][i]
+			if w["k"] != "flak" and not R.jt(w.get("fired")) and R.canFire(ship, w, foe): wi = i; break
+		if wi >= 0: break
+	if wi < 0: return key + ": no gun bears on the foe"
 	var keep_h = a.human_handoff
-	a.human_handoff = true
-	# the turn search, on the start
-	var found := {}
-	R._pivotStates(ship, func(_x) -> bool:
-		found[_board_key(R)] = true
-		return false)
-	# the oracle: every run of real turns, from saved copies of the battle
-	var real := {}
-	var seen := {}
-	var queue: Array = [[R.B.duplicate(true), R.rng.rng_s, R.UID, 0]]
-	var n := 0
-	while not queue.is_empty() and n < 400:
-		var node: Array = queue.pop_back()
-		_restore(R, node)
-		real[_board_key(R)] = true
-		var whole := JSON.stringify(R.B)
-		if seen.has(whole): continue
-		seen[whole] = true
-		n += 1
-		var me = a.unit(id)
-		if me == null or not R.canRotate(me) or int(node[3]) >= 6: continue
-		for d in [1, -1]:
-			_restore(R, node)
-			a.rotate(id, d)
-			queue.append([R.B.duplicate(true), R.rng.rng_s, R.UID, int(node[3]) + 1])
+	a.human_handoff = true   # a person plays the ship, so the rules leave it open after the shot
+	var ok: bool = a.fire(id, wi, str(foe["id"]))
 	a.human_handoff = keep_h
-	var fk := found.keys(); fk.sort()
-	var rk := real.keys(); rk.sort()
-	if fk != rk: return "%s: search %d boards, real %d" % [key, fk.size(), rk.size()]
+	var me = a.unit(id)
+	if not ok or me == null or a.phase != "player": return key + ": the shot did not go through"
+	if not R.jt(me.get("postFire")) or R.postFireMp(me) != 1 or not R.canRotate(me):
+		return key + ": after the shot postFire %s, post-fire movement %s" % [str(me.get("postFire")), str(R.postFireMp(me))]
 	return ""
 
 
@@ -742,6 +810,21 @@ func _run() -> void:
 	var miss := _turn_oracle(byp, "vaelen:C:0:1")
 	check(miss != "", "turn oracle: sol's bypass (a First Light helper beside the table that moves the ship) is caught (%s)" % miss)
 	check(_turn_oracle(api, "vaelen:C:0:1") == "", "turn oracle: the same First Light lineage passes on the real rules")
+	# Issue 2536 (Codex sol on PR 2470 at 5818b975): no case above reaches a turn after a shot. First Light again, after a
+	# real api.fire with one post-fire movement point: the real rules match the search, and a bypass gated on postFire (blind
+	# to every pre-fire case) is caught by unequal boards, not by a setup error.
+	var pf := _turn_oracle_sets(api, "vaelen:C:0:1", true)
+	check(pf["err"] == "" and pf["found"].size() > 1 and pf["found"] == pf["real"],
+		"turn oracle after a real shot: First Light's post-fire turns match the turn search (%s, search %d vs real %d)" % [pf["err"], pf["found"].size(), pf["real"].size()])
+	var byp2 = API.new()
+	byp2.load_rules()
+	var RB2 = PostFireBypassRules.new()
+	check(RB2.load_tables("res://rules/data/tables.json") == "", "post-fire bypass fixture: the tables load")
+	byp2.R = RB2
+	check(_turn_oracle(byp2, "vaelen:C:0:1") == "", "post-fire bypass: blind to the pre-fire oracle, as sol found")
+	var pfb := _turn_oracle_sets(byp2, "vaelen:C:0:1", true)
+	check(pfb["err"] == "" and pfb["found"].size() > 1 and pfb["real"].size() > 0 and pfb["found"] != pfb["real"],
+		"turn oracle after a real shot: the postFire-gated bypass is caught on unequal boards (%s, search %d vs real %d)" % [pfb["err"], pfb["found"].size(), pfb["real"].size()])
 	# sol's First Light case: a facing effect registered as one row turns the played search on and the search follows it
 	api.new_battle_scenario("t_firstlight")
 	var fl = null
