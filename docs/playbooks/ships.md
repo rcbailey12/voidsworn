@@ -451,6 +451,60 @@ global learning and shaping the approach". So the method, for every ship of ever
   box of every dish, antenna and mast piece, padded by the gun's calibre; any hit fails the sheet, even where the barrel
   would fire just over the dish. The fix is the designer's: lift the gun on a barbette, lower or move the sensor, or both,
   listed on the sheet's fix table.
+- Every strut ends on metal (issue 2460; Ryan, Nov 30 2026 playtest: "eclipse ships have an issue where things aren't
+  actually connected. there are support beams touching nothing"). The fit check's STRUT test (clash.py check 2b) holds both
+  ends of every two-ended connector (K.strut, K.pipe and K.chain, any faction) on another piece: the end point inside a
+  closed mesh of it, or the end (its point and its own end ring or lug) within 4 cm of its surface. The MOUNT test alone
+  passed a strut fixed at one end and hanging in an open bay at the other, and a pipe run on saddles that stops short in the
+  open. On an open section, land the end on the flange or wall that is actually there; a run that stops short of a band takes
+  the run into the deck (a knee down and a deck collar: the Directorate pipe's sunk ends) or onto the band.
+- Every piece sits on something (issue 2460 rounds 2 and 3, the playtest root cause map RC7: "if one ship has this issue,
+  i'm betting others do"). The fit check's DRESS test (clash.py check 2c) works on mesh pieces (connected face sets), not
+  objects: one merged plates or studs object holds hundreds of separate pieces, and each must touch something that reaches the
+  main hull (overlapping, or within the MOUNT test's 5 cm). A piece of a part held wholly inside a closed piece of that part
+  (a gland sealed in its throat) belongs to it; inside an open or concave housing it does not, so hang it on something (the
+  Chorus glands' tissue tethers, the Eclipse null cannon's slot posts and trunnion arms). A pore or stud placed on an ideal
+  shape is seated onto the real lumpy mesh (the Chorus kit's seat_on). Both tolerances scale down on craft: at most 0.5
+  percent of the ship's length. Dressing laid over the hull (blades, shingles, patches) registers keep-outs so no hull plate is
+  laid under it. Surface parts take their roll from the ship's axes, never an arbitrary perpendicular: a square part at 45
+  degrees to every hull line reads as stuck on (the Archive-ship's thrusters).
+- Layered dressing never passes through itself (issue 2460 round 3, the root cause map: E11's stern blades touched, so DRESS
+  passed them, but they crossed). The CROSS test (clash.py check 2d) is on by default, read from what the kit names a piece:
+  blades, feathers, fins, vanes, shades, scutes, shingles, slabs, louvres, lappets, plates (a kit plate piece), layers and
+  steps fail when one piece's faces cross another's. Names are read by word, singular or plural, inside compound words; any
+  off word wins (blade_a_welds is a weld, a corona line is off), and a piece's own paint words never count (the silver of
+  star_fin0 painted gw_silver), while a piece named like a paint is still its kind (a shade named shade2). Pieces survive
+  batching: K.emit and K.grown_hull record each face's kit piece and paint (K.xunits); a piece's one id, used in receipts,
+  error rows and CROSS lines, is its object, its place in the object and its paint (C10_body_flesh/2:lip_lappet0[flesh]),
+  or the object's own name for a standalone object. Every mesh island of a piece is
+  its own slab, so lappets merged into one part object, or slabs merged into one piece before the kit saw them, still fail
+  when they cross; a grown item (a blade with its own steps) is one piece. Every tie is resolved once, before the test,
+  into a record (laid piece, host piece, host island), written to the fit json's ties with each piece's object and the
+  host island's place in its object: an exact hand tie (K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host)
+  finds its host by its exact name anywhere in the part, whatever its paint (a K.no_cross object keeps its own name for
+  this), and must name exactly one piece with mesh. Every declaration (a tie, a K.seat piece, a K.no_cross group) is checked
+  against the part's full piece list, faceless pieces included, before any empty geometry is dropped: the exact matches are
+  counted first (the laid piece itself included), then exactly one with mesh is required; none, several, a piece that
+  names itself, an empty piece at either end, an empty K.no_cross member, a K.seat for a part that is not placed or ties
+  that run in a circle are CROSS errors and grant nothing; an inferred tie never crosses a K.no_cross unit (only a hand tie can); an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
+  layer0_plate_violet on layer0_violet) matches the name without its own paint and only when exactly one piece of the part
+  has it; every other name is its own piece, kind included (blade3 and fin3, lappet0 and lappet2). The host island is the
+  one the laid piece's islands cross most, so a step running from one slab of a split sleeve into the next fails. A laid
+  piece may cross only its host island and, up the chain, its host's (E14's stepped block on its layer on its plate).
+  K.no_cross(object, set, unit) groups objects by hand. A part's mount pieces are exempt only against its seat, the one hull
+  island nearest the point the kit placed it at (K.seats); a through-mount names any other seat, and the mount pieces it
+  covers, with K.seat(part, object, why, pieces), each name resolving to exactly one mount piece (E11's spinal emitter's
+  breech plate courses through the crescent blade);
+  a mount piece cutting any other hull piece or slab fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
+  bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and light strips, and the interiors;
+  K.cross_ok(object, why) opts one object out, and a kit piece's p.comps[-1]['cross_ok'] = why opts one piece out. Fix
+  the clearance in the shared builder before reaching for either (sol round 3: the Sunward twin barrels now stand 3.6
+  calibres apart and each cooling ring is narrower than its pitch; claw armour is held back from every knuckle by its
+  reach times tan(half the bend)). The hull plating layers (plates and panels
+  objects) are stacked and overlapped by design (R275, R292): their crossings are counted in the fit json, not failed. Lay
+  overlapping rows aft first, bed each root in the hull and lift only the tail, by the measured height of the row behind (its
+  step plates included) under the blade's footprint; size blades by the real distance to their neighbours, not by equal
+  angles; an outer plate of a layered fan sits under the edge of the one inside it.
 - Weapons carry the hull's detail density, measured (R224: Ryan on the Eclipse weapons, "They also just look smoother and
   less detailed, maybe slightly less poly than the rest of the ship"). The fit check reports, per part type, triangles
   per square unit of surface and edge features (seams, steps, bevels, greebles) per square unit against the hull's own; a
@@ -589,6 +643,23 @@ lines, the insides shown at breaks, wreck pieces) gets its own agent. It works i
 hull (Ryan, Nov 19: cohesive via shared kits), judges its detail in its own close render, and then one combined pass judges
 the whole ship at cameras 170 and 26. The two-pass scale split (a kit-scale pass plus a close-up pass, issue 2418) is used
 only for hero ships and close-up work, not every ship.
+
+**Battle-camera contrast comes before per-detail rollout (R509, Ryan, Dec 1 2026).** Before the per-detail agents run on
+more factions, each faction gets one contrast pilot: a repaint of one installed hull whose large light and dark masses,
+bow focal accent and faction colour read at camera 170 at true pixel size, shown in the real game (look bench, full
+graphics, camera 170 and 26) beside today's paint. Ryan picks per faction; then the per-detail agents work inside that
+picked value layout. Close-ups count as much as camera 170: Ryan zooms in to look at ships, so every pilot is judged at
+both, and per-detail work stays in the plan for the close view. The Sunward per-detail pilot already in review (PR 2446)
+still lands. Why: Neon's Dec 1 audit
+(contrib/neon/reviews/audit_looks_sound_1201.md, part 1) showed the V2 paint pilots read almost the same as V1 at camera
+170 and the per-detail kit is too small to see there; Ryan picked "Battle-camera contrast first" (decision card, Dec 1
+14:38 UTC), and added: "I specifically do zoom in to look at ships so it's not just battle camera I care about" (14:40 UTC).
+
+**One rebake per faction carries every exterior fix (R511, Ryan, Dec 1 2026).** Fixes that change installed ships (fit check
+fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
+one. Each faction is rebaked once, when its per-detail kit lands, with every pending fix for its ships folded in; a
+separate partial rebake (such as the 21-ship 2460 list) is not run. Why: Ryan: "I'd rather be comprehensive at once with the
+fixes so we don't lose anything or cause conflicts" (Dec 1 15:46 UTC).
 
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 

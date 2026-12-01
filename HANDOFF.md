@@ -1,35 +1,27 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main fa66e921, Nov 30 2026 18:20 UTC; Board swap per R480)
+## 0. Start here (true at main d65f2f68, Dec 1 2026 15:00 UTC; Board thread "Run the board overnight Nov 30")
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: `grep "| R4" contrib/opus/FINDINGS.md`. Nothing under docs/archive/ is followed. Order of all open
-work: contrib/opus/plans/backlog_path.md. **Board:** one Opus thread merges (2.1), swaps at milestones or ~12 h (R480).
-Read review verdicts before any merge. Pushes to claude/ branches start checks by themselves: reuse that run; start one
-by hand only if none appears in 90 s, and record why (Ryan, Nov 30).
+seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; the Dec 1 rows
+are the newest rows. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
+contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job. **Board:** one Opus thread
+merges (2.1), swaps at milestones or ~12 h (R480). Reviews: no model family reviews its own build (R501); Codex code
+reviews run gpt-6.2-sol (R502); every review is a PR comment (R499). Neon is back online (R508): review lane 2251.
 
-**1. Playtest exe: LIVE** at main bb6eda9f (Ryan's go 16:32 UTC), without 2357 and 2444; V16_37 included by its
-publish receipt. Smoke try 3 passed (2 runs, 0 errors, 0 softlocks), promoted 17:59 UTC (old build kept as
-build\export-previous-pt1130), title and battle captures pass at 1080p and 4K (shots\g2_pt_bb6eda9_1130). Ryan is told.
-Smoke limits assume a quiet PC (900 s job ceiling, 600 s --run-timeout): fix under 2340. Next exe: 2357 and 2444.
+**This page does not copy the queue.** Live state is the open PRs (https://github.com/rcbailey12/voidsworn/pulls), each
+PR's newest Board comment, and the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda, phases 0 to 4; full playtest
+after phase 4, R495; one bug-only smoke exe after phase 0). A timing bench pass is never a visual sign-off: look pictures
+are judged separately at camera 170, camera 26 and a close view (R509).
 
-**2. Workflow round 2** (Ryan approved 18:13 UTC; plan board/workflow_reviews_1130/workflow_plan.html). Do now:
-- Item 2: build\tools refresh fails "access denied" since Nov 27 (last good install Nov 26 12:55 UTC). Find the lock on
-  a quiet PC, one Codex fix plus test under 2340; then list main-queue jobs since Nov 26 that ran on old tools and
-  re-check proofs that matter; every job logs the tools version it used.
-- Items 3 and 4, one docs PR: CLAUDE.md and AGENTS.md point new threads at this section, then only the rule section
-  the job needs (keep safety lines in AGENTS.md); fold in 2384's five edits; archive LOOP.md's Nov 14 to 26 seat
-  history; LOOP duty 10: no backstop, check-ins only while a PC result is due, spaced out. Big logs and picture batches
-  go through a short-lived helper that returns a summary.
-- Item 8 timing half: stamp each finishing step in the PC runner (with the selector skip, full-check fallback).
-- Trial: item 7 (docs-only main skip, must pass the cancelled-merge replay) and item 5 (medium effort on 10 jobs).
-  Item 6 after item 2. Items 9 and 10 wait a week. Item 11: Ryan sees the relay dry-run list before any delete.
+**Phase 0 merge order (battle.gd hot file, backlog_path 0a):** 2357, then 2494, then 2489, then 2446 (after its sol
+review), then 2461. Before merging 2357, read the Board receipt for head baa99c11 on PR 2357: the timing bench passed
+there, the camera 170 and 26 look pair is still open. Older bench runs (run 11 and before) are superseded.
 
-**3. PC queue** (pc_queue_todo.md): ring proof opus2438ring/occl for PR 2444; pair runs opus2419pair/pair2 are
-diagnostic only, the acceptance pair runs on main after 2444 and 2451 merge (layered_effects_plan.md step 1). 2357:
-review 7cfdb97d, Windows quit check with a held sky read (Artoo 7284572813), look bench and RTX 5080 bench, merge; no
-Codex reruns. Quiet GPU: publish H10_23 and D21_23, rerun the V16_37 readback, then write its manifest row. Retry the
-kept_pictures relay; rerun 1412. Codex lane B runs 2302; 2425 waits for 2357 (both edit fx_death.gd).
+**PC.** Disk: janitor aims for about 400 GB free (R505, issue 2558). PC logs and receipts under VT\board\ (folder access).
+GPU work runs solo through the queue (R293).
 
-**4. Open PRs:** 2451, 2450, 2448, 2447, 2446, 2432, 2444, 2357; 1725 parked. **Disk:** 326 GB free; never Videos.
-**Waits on Ryan:** Wave H round 2 picks, Chorus pilot B sheets; after the playtest 1940, 1941.
+**Waits on Ryan (decisions he can make now):** none open on this page; his Dec 1 picks are in FINDINGS.
+**Waits on work, then goes to Ryan:** contrast pilots 2569 (per faction, R509; Codex run 1b running on lane I since
+15:00 UTC after a one-off preflight timeout); Bastion/Hearth build sheets 2483 run 4 (picks in: Hearth shape D, radiator G, R507/R510); sky concepts PR
+2555 and admiral portraits PR 2557 await Board review before Ryan sees them.

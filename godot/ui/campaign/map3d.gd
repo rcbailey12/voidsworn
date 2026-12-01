@@ -198,6 +198,7 @@ func sync() -> void:
 func _load_sector(sig: String) -> void:
 	loading = true
 	var cover := Loading.new()
+	if ui != null and ui.has_method("cover_confirm"): cover.on_confirm = ui.cover_confirm
 	add_child(cover)
 	# Paint the cover before building models or uploading textures.
 	await get_tree().process_frame

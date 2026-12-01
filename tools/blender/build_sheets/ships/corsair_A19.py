@@ -177,7 +177,7 @@ def build(K):
         K.claw_arm(fb, (1.1, 0.48 * side, -0.86), [(1.5, 0.54 * side, -1.0), (1.76, 0.57 * side, -0.95)], w=0.28, hook=1.0, fork=0.32,
                    inv='grabbers', housing=(0.8, 1.32, 0.48 * side - 0.18, 0.48 * side + 0.18, -0.94, -0.46),
                    note='%s forefoot grabber: the second bite, under the body' % s_)
-    K.pipe('PH1', [(3.1, 0.0, -0.56), (2.3, 0.0, -0.58), (1.55, 0.0, -0.6)], r=0.035, inv='belly_pipes', note='hydraulic feed between the two grabber pairs')
+    K.pipe('PH1', [(3.1, 0.0, -0.52), (2.3, 0.0, -0.58), (1.55, 0.0, -0.6)], r=0.035, inv='belly_pipes', note='hydraulic feed between the two grabber pairs')
     # ---------------- the dishes: large on the port bow shoulder, small on the starboard side of the stern block ----------------
     K.dish('D1', (3.0, 0.55, 0.427), 0.28, yaw=30, pitch=22, post=1.3, inv='dishes', note='the larger listening dish on the foredeck plate to port')
     K.dish('D2', (-3.45, -0.3, SB_TOP), 0.22, yaw=-55, pitch=18, post=1.25, inv='dishes', note='the small dish on the stern block, starboard')

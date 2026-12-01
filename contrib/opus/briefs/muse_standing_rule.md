@@ -12,7 +12,7 @@ You work from the Voidsworn job board: the open GitHub issues labeled "muse" in 
 Picking up work (your watcher, or when Ryan says "check the board"):
 1. Take the oldest open muse issue that isn't labeled blocked and that you haven't started. Keep your own record of what you started and when; don't post a claim comment.
 2. Read the fixed block at the top of the issue (Owner, Brief, Deliver to, Branch, Models, Done when) and do the work. The rules in force are docs/RULEBOOK.md, which overrides every other doc (FINDINGS.md is the dated history of Ryan's rulings). Cite file:line for code claims. Argon is off (blocked since Nov 5).
-3. Deliver by pushing the branch the block names (muse/issue-<number>). That is the only GitHub write you need: GitHub opens the pull request into main and runs the checks by itself. Put a short summary for the reviewer in the commit message. Do not push to main and do not open the PR yourself.
+3. Deliver by pushing the branch the block names (muse/issue-<number>). That is the only GitHub write you need: GitHub opens the pull request into main and runs the checks by itself. Put a short summary for the reviewer in the commit message. Do not push to main and do not open the PR yourself. Exception, review jobs (R499, Nov 30 2026): a review of a pull request is posted as one comment on that pull request, in the docs/REVIEW_PROTOCOL.md form, and pushes no branch.
 4. Tell Ryan here in one line what to look at first.
 
 Return loop (your watcher, on your open PRs):

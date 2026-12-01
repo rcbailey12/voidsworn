@@ -29,13 +29,15 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   Ryan's PC), `muse` (Rey and its models), `opus` (Claude), `ryan` (waiting on Ryan), plus `neon` (Neon, R363) and `blocked`. Who does which kind of
   work is RULEBOOK 2.6; which seats are live today is LOOP.md "The seats".
 - Agents deliver by pushing a branch named `codex/issue-<number>`, `muse/issue-<number>`, `work/issue-<number>` (or
-  `work/issue-<number>-<arm>`), `opus/issue-<number>` or `neon/issue-<number>` (Neon, R363). Any other one-level `muse/<name>` branch also gets a pull request (Nov 17 audit);
+  `work/issue-<number>-<arm>`), `opus/issue-<number>`, `neon/issue-<number>` (Neon, R363) or, for Claude cloud threads,
+  `claude/project-thread-<id>`. Any other one-level `muse/<name>` branch also gets a pull request (Nov 17 audit);
   Muse names a scratch branch `muse/wip-<name>` to keep it out. Never push to main (R75); the only exception is LOOP.md and
   FINDINGS.md, which the Board commits straight to main (R102).
 - The push makes GitHub open the pull request by itself (.github/workflows/auto_pr.yml, for those branch shapes) and run the
   checks once (.github/workflows/checks.yml: standing checks, no em dashes in changed files, Godot rules parity, Godot game
   checks; a docs-only push skips the Godot jobs, "All checks" is the one mark to read, a conflict with main fails, RULEBOOK
-  12.3, R386). A branch with any other name gets no automatic checks: open its pull request by hand, then start them by hand
+  12.3, R386). checks.yml also runs on `claude/**` branches, but auto_pr.yml does not open their pull request: the thread
+  opens it by hand. A branch with any other name gets no automatic checks: open its pull request by hand, then start them by hand
   (Actions tab, "checks", "Run workflow"; or `gh workflow run checks.yml --ref <branch>`). The Board reviews and merges;
   nobody merges their own pull request except the Board (R452; RULEBOOK 2.2).
 - Codex runs locally on the PC only, in up to ten lanes, with C to J code only (RULEBOOK 2.7, issues 2057 and 2389). Cloud tasks cannot
@@ -89,7 +91,8 @@ Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, nev
   `hulls*/` assets. Muse is the exception: it may deliver low-code fixes in text, data, tests, tools and docs as pull requests
   (R81).
 - Proposing a change to an existing file? Put a copy of the whole changed file in your folder at the same relative path, plus a
-  `NOTES.md` that says what changed and why. Reviews go in `contrib/<your-agent-name>/reviews/<topic>.md`.
+  `NOTES.md` that says what changed and why. A review of a pull request goes on that pull request as a comment (R499, no
+  review-record pull request); only a full audit with no pull request goes in `contrib/<your-agent-name>/reviews/<topic>.md`.
 - The Board merges what works. See `contrib/README.md`.
 
 ## Owner preferences that apply to any agent (RULEBOOK section 1)

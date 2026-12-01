@@ -215,6 +215,19 @@ def pore(c, nrm, r, depth=None, n=7):
     return V, F
 
 
+def seat_on(V, F):
+    """issue 2460 round 3 (the fit check's DRESS test): a pore placed on the ideal ellipsoid floated up to 5 cm off the lumpy
+    blob it was meant for. seat(c, u) moves c along its normal u onto the real mesh (V, F); unchanged if nothing is hit."""
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(f) for f in F])
+
+    def seat(c, u, reach=0.5):
+        c = Vector(c); u = Vector(u).normalized()
+        hit = tree.ray_cast(c + u * reach, -u, reach * 2)
+        return hit[0] if hit[0] is not None else c
+    return seat
+
+
 def scar(c, nrm, r, seed=0, knits=3):
     """regrowing scar tissue: an irregular raised patch (patch) crossed by knit ridges (knit: the new flesh pulling a wound shut).
     Returns two (verts, faces): patch, knits"""
@@ -452,7 +465,7 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         p.add('lipt', 'mount', 'tissue', tube([Vector((L * 0.985 - r * 0.08, r * 0.84 * math.cos(2 * math.pi * k / 40), r * 0.84 * math.sin(2 * math.pi * k / 40)))
                                                 for k in range(41)], [r * 0.08] * 41, n=6, cap0=False, cap1=False))
         # the spines: short bone quills growing out of the knoll round the vent (the shot it spits), none across the mouth
-        _spine_field(p, Vector((kc, 0, 0)), RK, nsp, r, rp, (26, 72), seed)
+        _spine_field(p, Vector((kc, 0, 0)), RK, nsp, r, rp, (26, 72), seed, seat=seat_on(KV, [f for f in KF if _open(f)]))
     elif style == 'knoll':
         # a puckered knoll of raw flesh standing out of the prow, a dark vent in its centre and a crown of short thick bone
         # spines round the vent, angled forward (C12, the drone-spawn's spine volley; issue 1153): the spines are the shot
@@ -591,6 +604,12 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         pts = [Vector((xg + (xl - xg) * j / 7, r * (0.69 + 0.25 * j / 7) * math.cos(a + 0.03 * j), r * (0.69 + 0.25 * j / 7) * math.sin(a + 0.03 * j))) for j in range(8)]
         p.add('borew%d' % k, 'mount', 'bilewet' if k % 3 == 0 else 'tissue', tube(pts, [r * 0.045] * 8, n=5, flat=0.6))
     p.add('gland', 'mount', 'bile', blob(r * 0.22, r * gr, r * gr, centre=(xg, 0, 0), nu=20, nv=12, seed=seed + 3, amp=0.1))
+    # issue 2460 round 3 (the fit check's DRESS test): the gland hung free in the bore. Six tethers of tissue behind it hold it
+    # to the bore wall (hidden behind the gland from the bow)
+    for k in range(6):
+        a = 2 * math.pi * (k + 0.5) / 6; ca, sa = math.cos(a), math.sin(a)
+        p.add('glandt%d' % k, 'mount', 'tissue', tube([Vector((xg - r * 0.05, r * gr * 0.65 * ca, r * gr * 0.65 * sa)), Vector((xg - r * 0.16, r * 0.5 * ca, r * 0.5 * sa)),
+                                                       Vector((xg - r * 0.25, r * 0.66 * ca, r * 0.66 * sa))], [r * 0.05, r * 0.045, r * 0.06], n=5))
     if side < 0:
         # the starboard throat is the port one mirrored: its outer fold rolls lie over the top and the outer (starboard) side
         for c in p.comps:
@@ -602,10 +621,11 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
     return p
 
 
-def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None):
+def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None):
     """short bone spines out of a knoll of radius RK centred at c (issue 1154): each a tapering shaft with a knuckle knob at
     its tip and a collar of raw tissue at its root, uneven lengths and leans, between th_deg degrees off the knoll's axis
-    (local +X unless axis), plus sense pores between them. Every piece is grown into the knoll (mount)."""
+    (local +X unless axis), plus sense pores between them. Every piece is grown into the knoll (mount). seat: seat_on() of the
+    knoll's mesh, so a pore lands on the lumpy knoll and not on the ideal sphere (issue 2460 round 3)."""
     ax = Vector(axis or (1, 0, 0)).normalized(); u0 = ax.orthogonal().normalized(); v0 = ax.cross(u0)
     PV, PF = [], []
     for k in range(nsp):
@@ -621,7 +641,8 @@ def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None):
         for _ in range(2):
             th2 = th + rp.uniform(-0.3, 0.3); a2 = a + rp.uniform(-0.4, 0.4)
             n2 = ax * math.cos(th2) + (u0 * math.cos(a2) + v0 * math.sin(a2)) * math.sin(th2)
-            vv, ff = pore(c + n2 * RK, n2, r * rp.uniform(0.04, 0.08), n=6)
+            q = c + n2 * RK
+            vv, ff = pore(seat(q, n2, RK * 0.3) if seat else q, n2, r * rp.uniform(0.04, 0.08), n=6)
             o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
     p.add('knollp', 'mount', 'pore', (PV, PF))
 
@@ -636,7 +657,9 @@ def knoll(rk, seed=0, armour=False):
     p = Part('knoll')
     # a blister rising out of the flesh, not a ball sitting on it: low and wide, its foot skinned into the hull by the rolls
     ax, ay, az = rk * rp.uniform(1.05, 1.3), rk * rp.uniform(0.95, 1.15), rk * 0.62
-    p.add('dome', 'mount', 'flesh', blob(ax, ay, az, centre=(0, 0, 0), nu=24, nv=12, seed=seed, amp=0.04 if armour else 0.12))
+    DV, DF = blob(ax, ay, az, centre=(0, 0, 0), nu=24, nv=12, seed=seed, amp=0.04 if armour else 0.12)
+    p.add('dome', 'mount', 'flesh', (DV, DF))
+    seat_dome = seat_on(DV, DF)
     for k in range(3):
         a0 = rp.uniform(0, 2 * math.pi); pts = []
         for j in range(9):
@@ -647,7 +670,7 @@ def knoll(rk, seed=0, armour=False):
     for k in range(0 if armour else 24):
         a = rp.uniform(0, 2 * math.pi); th = rp.uniform(0.3, 1.3)
         n_ = Vector((math.cos(th) * math.cos(a), math.cos(th) * math.sin(a), math.sin(th)))
-        vv, ff = pore(Vector((n_.x * rk * 1.15, n_.y * rk * 1.05, n_.z * rk * 0.62)), n_, rk * rp.uniform(0.02, 0.035), n=10)
+        vv, ff = pore(seat_dome(Vector((n_.x * rk * 1.15, n_.y * rk * 1.05, n_.z * rk * 0.62)), n_, rk * 0.4), n_, rk * rp.uniform(0.02, 0.035), n=10)
         o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
     if PV:
         p.add('pore', 'mount', 'pore', (PV, PF))
@@ -661,8 +684,9 @@ def spine_bed(rk, spines=14, seed=0):
     import random
     rp = random.Random(seed + 9)
     p = Part('spine_bed')
-    p.add('knoll', 'mount', 'flesh', blob(rk * 1.05, rk, rk * 0.9, centre=(0, 0, 0), nu=28, nv=14, seed=seed, amp=0.1))
-    _spine_field(p, Vector((0, 0, 0)), rk * 0.92, spines, rk * 0.42, rp, (5, 62), seed, axis=(0, 0, 1))
+    KV, KF = blob(rk * 1.05, rk, rk * 0.9, centre=(0, 0, 0), nu=28, nv=14, seed=seed, amp=0.1)
+    p.add('knoll', 'mount', 'flesh', (KV, KF))
+    _spine_field(p, Vector((0, 0, 0)), rk * 0.92, spines, rk * 0.42, rp, (5, 62), seed, axis=(0, 0, 1), seat=seat_on(KV, KF))
     p.fit = dict(radius=rk)
     return p
 
@@ -996,6 +1020,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
     return p
 
 
+THRUSTER_LONG = 'x'   # the siphon's muscle collar is longest along local x (the sheet kit lays it along the ship, issue 2460)
+
+
 def thruster(r=0.3, nozzles=3):
     """a siphon (local +Z out): a muscle collar, a puckered lip and a dark bore; it squirts to turn the body"""
     p = Part('thruster')
@@ -1095,13 +1122,14 @@ def sac(r, h=None, seed=0, glow=3, creases=2, veins=5, kind='sac', slit=0.0, rim
         c = Vector((r * u.x, r * 0.96 * u.y, cz + r * u.z))
         gs = (r * 0.2, r * 0.018, r * 0.02) if window == 'slit' else (r * 0.24, r * 0.035, r * 0.03) if armour else (r * 0.13, r * 0.09, r * 0.035)   # a narrow bile slit (round 3)
         p.add('glow%d' % i, 'body', 'bile', moved(blob(*gs, nu=10, nv=5, seed=i), frame(c, u.orthogonal(), u)))
-    # pores over the sac's skin (it breathes the swarm's air), at the hull's grain
+    # pores over the sac's skin (it breathes the swarm's air), at the hull's grain, seated on the lumpy skin itself
+    seat_sac = seat_on(SV, SF)
     npo = pores if pores is not None else int(18 * r * r * (1 if armour else 4))
     V, F = [], []
     for i in range(npo):
         a = rnd.uniform(0, 2 * math.pi); th = rnd.uniform(1.25, 1.45) if armour else rnd.uniform(thb + 0.05, 1.35)
         u = Vector((math.cos(th) * math.cos(a), math.cos(th) * math.sin(a), math.sin(th)))
-        c = Vector((r * u.x, r * 0.96 * u.y, cz + r * u.z))
+        c = seat_sac(Vector((r * u.x, r * 0.96 * u.y, cz + r * u.z)), u, r * 0.3)
         vv, ff = pore(c, u, r * rnd.uniform(0.018, 0.032), n=10)
         o = len(V); V += vv; F += [tuple(q + o for q in f) for f in ff]
     p.add('pore', 'body', 'pore', (V, F))

@@ -343,7 +343,10 @@ func title_checks(snd: FakeSound) -> void:
 			rows += 1
 			var lb: Label = r.get_child(0)
 			if lb.autowrap_mode == TextServer.AUTOWRAP_OFF or lb.get_global_rect().end.x > r.get_child(1).get_global_rect().position.x: unwrapped += 1
-	check(rows == 24 and unwrapped == 0, "all 24 settings names wrap and stay clear of their control (%d rows, %d bad)" % [rows, unwrapped])
+	var expected_rows := 0
+	for section in Title.SETTINGS_LAYOUT:
+		expected_rows += section[2].size()
+	check(rows == expected_rows and unwrapped == 0, "all %d settings names wrap and stay clear of their control (%d rows, %d bad)" % [expected_rows, rows, unwrapped])
 	var xs := {}
 	for c in t.settings_panel.find_children("*", "Control", true, false):
 		if c.has_meta("setting_key"): xs[int(round(c.size.x))] = true

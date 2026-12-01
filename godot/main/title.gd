@@ -5,10 +5,13 @@ const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
+const SKY_READ := preload("res://render/sky_read.gd")
 
 const T_GILT := Color("#d0a64b")  # The title wordmark keeps its original gold.
+static var _sky_manifest_path := "res://gen/manifest.json"
 
 var main: Node
+var world_bc7_available := false
 var k := 1.0
 var root: Control
 var menu: VBoxContainer
@@ -66,9 +69,11 @@ func _build() -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var man = JSON.parse_string(FileAccess.get_file_as_string("res://gen/manifest.json")) if FileAccess.file_exists("res://gen/manifest.json") else {}
-	if man is Dictionary and str(man.get("sky", "")) != "" and ResourceLoader.exists(str(man["sky"])):
-		bg.texture = load(str(man["sky"]))
+	var man = JSON.parse_string(FileAccess.get_file_as_string(_sky_manifest_path)) if FileAccess.file_exists(_sky_manifest_path) else {}
+	var sky_path := str(man.get("sky", "")) if man is Dictionary else ""
+	# Issue 2336: returning to title must not join the battle's retired panorama read.
+	bg.texture = SKY_READ.texture_now(sky_path)
+	if bg.texture != null:
 		bg.modulate = Color(0.55, 0.55, 0.6)
 	root.add_child(bg)
 	var shade := ColorRect.new()
@@ -290,7 +295,7 @@ func _dialog_box() -> StyleBoxFlat:
 const SETTINGS_LAYOUT := [   # [section, column, rows]
 	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
 	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
-	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
+	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "World texture compression", "world_bc7"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
 	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"]]],
 ]
 const SETTINGS_CHOICES := {
@@ -301,6 +306,7 @@ const SETTINGS_CHOICES := {
 	"shake": [[1.0, "Full"], [0.5, "Reduced"], [0.0, "Off"]],
 	"cine": [["key", "Key moments"], ["all", "Every attack"], ["off", "Off"]],
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
+	"world_bc7": [[false, "Off"], [true, "BC7"]],
 	# issue 1437: performance options, today's game first (full scale, no cap)
 	"render_scale": [[1.0, "100%"], [0.85, "85%"], [0.7, "70%"]],
 	# issue 1780: today's default first; TAA was its own toggle; FSR 2.2 draws the battle with its own temporal AA
@@ -548,6 +554,14 @@ func _toggle(t: String, key: String) -> Control:
 
 
 func _choice(t: String, key: String, opts: Array) -> Control:
+	if key == "world_bc7" and not world_bc7_available:
+		var off := _button("Off")
+		off.set_meta("setting_key", key)
+		off.disabled = true
+		off.focus_mode = Control.FOCUS_NONE
+		off.mouse_default_cursor_shape = Control.CURSOR_ARROW
+		off.tooltip_text = "BC7 is not available in this build or on this graphics device."
+		return Kit.row(t, off, k, _ctrl_w)
 	if not main.settings.has(key):
 		main.settings[key] = opts[0][0]   # a settings file from before this row reads as the list's first value
 	var label_of := func() -> String:
