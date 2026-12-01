@@ -1259,6 +1259,18 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 	_enter()
 	var out: Array = []
+	# R497 (sol review on PR 2508): a two-hex ship sees from either hex, as combat's los does. A clear pair means no blockers;
+	# otherwise the outline follows the shortest pair.
+	var fa: Array = _foot_of(a); var fb: Array = _foot_of(b)
+	if fa.size() > 1 or fb.size() > 1:
+		var best = null; var bd := 1e9
+		for x in fa:
+			for y in fb:
+				if R._los_raw(x, y):
+					_leave(false); return out
+				var d: float = R.hdist(x, y)
+				if d < bd: bd = d; best = [x, y]
+		a = best[0]; b = best[1]
 	var line: Array = R.hexLine(a, b)
 	for i in range(1, line.size() - 1):
 		var h = line[i]
@@ -1266,6 +1278,11 @@ func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 			out.append({"q": int(h.q), "r": int(h.r), "kind": _blocker_kind(h.q, h.r)})
 	_leave(false)
 	return out
+
+func _foot_of(u: Dictionary) -> Array:
+	if bool(u.get("two_hex", false)) or R.hx2(u):
+		return R.footAt(u["q"], u["r"], int(u.get("facing", 0)))
+	return [{"q": float(u["q"]), "r": float(u["r"])}]
 
 func _blocker_kind(q: int, r: int) -> String:
 	var terrain = R.terr(q, r)

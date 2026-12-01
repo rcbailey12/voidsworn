@@ -17,14 +17,17 @@ their hex." This file is the single table every board object is sized against. T
   32.0). Each class step draws at least 15 percent bigger and the top tier at least 1.45 battleships, so flagships read
   powerful and distinct (Ryan, Nov 30: "they should feel powerful and distinct"); size_law_check holds this ladder. A wing
   craft is `SQUADRON_K = 0.9` times the law (`HT.craft_length()`, 2.27, under a quarter of a frigate), and a wing's whole travel formation spans
-  under `HT.wing_span()` (0.9 of a frigate; the six-spore Chorus swarm draws its spores smaller, 1.34, to fit). While a
+  under `HT.wing_span()` (0.9 of a frigate; the six-spore Chorus swarm draws its spores smaller to fit: 1.34 for the
+  code-built fallback spore, 1.92 for the installed one, since the fit measures the real mesh). While a
   wing patrols its own hex, its craft stay within `HT.wing_reach()` (0.6 of a frigate's length) of the hex centre; that reach
   is not the carrier orbit (issue 2499). Nothing else may multiply by `SHIP_K` (R490).
 - At rest a crowded hull turns its drawn hull up to 30 degrees or slides it inside its hex, up to 8 units for a flagship
   beside a station (godot/render/rest_pose.gd). Solid hexes are hard: no drawn hull reaches into a station, rock, wreck
   or planet cell or any map hole (the board's own inventory, godot/world/blocker_visuals.gd `solid_cells`, read with the
-  rules' BLOCKING table). Idle neighbours settle together in a few passes; only two top-tier hulls squeezed between a
-  station and a third hull may still split by height band, the second aid. A board wreck (`HT.hulk_length()`), the hold
+  rules' BLOCKING table). Idle neighbours settle together in a few passes and must clear each other on the plane; bands
+  never count. When no turn or slide keeps a hull out of a solid hex (solids on many sides), it turns wider, then draws
+  smaller in its own hex (`rest_scale`) until it clears; the rules root never moves. A board wreck is fitted to
+  `HT.hulk_length()` (14) and `HT.hulk_fit_radius()` (inside its hex), a multi-hex wreck hole to `HT.hulk_hole_max_len()`; the hold
   beacon (`HT.beacon_length()`), stations (`HT.station_length()`) and look bench objects (`HT.object_length()`) read
   their sizes from render/hull_table.gd;
   the rules root, arcs and picking never move. godot/render/test/size_law_check.gd proves no two hulls overlap at rest
@@ -65,7 +68,7 @@ live constants and the glbs, not estimated). "Target" is the R247 range the chec
 | Terrain | Asteroid field, biggest rock | 15.20 | 20.53 to 82.11 | the biggest rock dwarfs a frigate |
 | Terrain | Debris, biggest piece | 5.60 | 1.00 to 10.26 | rubble and torn plate stay smaller than the smallest hull |
 | Terrain | Board planet, diameter | 100.00 | 80.00 to 640.00 | a world cap reads bigger than the fleet beside it |
-| Wreck | Board hulk | 11.00 | 7.50 to 18.00 | a wreck keeps half to all of the destroyer hull it was |
+| Wreck | Board hulk | 14.00 | 7.50 to 18.00 | a wreck keeps half to all of the destroyer hull it was |
 | Explosion | Death core flash, Transport | 28.17 | 4.71 to 47.07 | sized to its ship (small band) |
 | Explosion | Death core flash, Frigate | 28.17 | 3.08 to 30.79 | sized to its ship (small band) |
 | Explosion | Death core flash, Destroyer | 33.25 | 4.50 to 45.00 | sized to its ship (destroyer band, issue 463) |
@@ -113,7 +116,7 @@ How today's values are read (the check reads the same constants):
 - Debris: `WRECK_BIT_MAX * 2.0`, the wreck kit pieces of a debris field (about radius 1 at scale 1; issue 2459, godot/world/world_living.gd).
 - Planet: `2 * (PLANET_R_DEFAULT * PLANET_EDGE_K * HEX_S + HEX_S / 2)`, the planet-edge formula in `godot/render/board.gd`
   (godot/render/board.gd).
-- Wreck: `HULK_SCALE` (godot/render/board.gd).
+- Wreck: `HT.hulk_length()`, the length `BV.fit_hulk` fits a board wreck to (godot/render/hull_table.gd, godot/world/blocker_visuals.gd).
 - Death flash: `CORE_FLASH_PX[band] * STAGING_UNITS_PER_PIXEL`; the band is the class's death tier
   (godot/fx/fx_death.gd, godot/fx/fx_ship.gd).
 - Big hit: `BIG_HIT_RING * max(scale_k, VIS_K_HIT)` (godot/fx/fx_weapons.gd, godot/fx/fx_ship.gd).

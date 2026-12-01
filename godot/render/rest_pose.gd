@@ -18,6 +18,13 @@ const FAR_COST := 3.0
 const MARGIN := 1.2         # clear air wanted between drawn hulls at rest, so neighbours read as two ships at camera 170
 const TWIST_COST := 1.0     # cost of one TWIST_STEP
 const SLIDE_COST := 0.8     # cost of one SLIDE_STEP
+# When no turn of up to TWIST_MAX and no slide keeps a hull out of every solid hex (a long hull with solid hexes on
+# several sides), the drawn hull may turn any way (WIDE_STEP degrees apart, its rules facing unchanged) and, only if that
+# fails too, draw a little smaller (SCALE_STEP at a time, down to SCALE_MIN) until it clears. The rules footprint never
+# moves. A drawn hull never reaches into a solid hex (Codex review on PR 2481, round 2).
+const WIDE_STEP := 10.0
+const SCALE_STEP := 0.05
+const SCALE_MIN := 0.3
 # A solid hex (a station, rock, wreck or planet cell, or any map hole) as plane obstacles: the hexagon is exactly the union
 # of three rectangles, 8.66 (its flat-to-flat half width) by 5 (half a side), turned 0, 60 and 120 degrees, each tall
 # enough for any band. A hull may never reach into a solid hex: solve() treats these as hard, hulls as soft.
@@ -68,10 +75,11 @@ static func worst_gap(p: Vector3, half: Vector3, y: float, boxes: Array) -> floa
 # job. A pose clears when it keeps out of every solid hex (gap >= 0) and MARGIN from every hull. When none clears, the
 # pose that best keeps out of solid hexes wins, then the one with the most room from hulls, and the hull only leaves its
 # plain pose for a real gain.
-# Returns {"yaw": twist in radians, "shift": Vector3 in the root's own frame (x keel, z beam), "gap": the worst hull gap,
-# "solid_gap": the worst gap to a solid hex}.
+# Returns {"yaw": twist in radians, "shift": Vector3 in the root's own frame (x keel, z beam), "scale": the drawn hull's
+# size (1 unless it must shrink to keep out of a solid hex), "gap": the worst hull gap, "solid_gap": the worst gap to a
+# solid hex (never negative unless even SCALE_MIN cannot clear)}.
 static func solve(pos: Vector3, yaw: float, half: Vector3, obstacles: Array) -> Dictionary:
-	var out := {"yaw": 0.0, "shift": Vector3.ZERO, "gap": INF, "solid_gap": INF}
+	var out := {"yaw": 0.0, "shift": Vector3.ZERO, "scale": 1.0, "gap": INF, "solid_gap": INF}
 	if half == Vector3.ZERO:
 		return out
 	var reach := Vector2(half.x, half.z).length() + SLIDE_MAX + 1.0
@@ -93,15 +101,61 @@ static func solve(pos: Vector3, yaw: float, half: Vector3, obstacles: Array) -> 
 		var shift := Vector3(float(c[1]), 0.0, float(c[2]))
 		var sc := _score(pos + keel * shift.x + beam * shift.z, half, yaw + float(c[0]), hulls, solids)
 		if sc[1] >= 0.0 and sc[0] >= MARGIN:
-			return {"yaw": float(c[0]), "shift": shift, "gap": sc[0], "solid_gap": sc[1]}
+			return _pose(c, 1.0, sc)
 		if _better(sc, best):
 			best = sc
 			best_c = c
-	# Nothing clears: move only for a real gain (out of a solid hex, or 0.5 more room from hulls).
-	var gain: bool = (best[1] >= 0.0 and still[1] < 0.0) or best[1] > still[1] + 0.05 or (best[1] >= 0.0 and best[0] > still[0] + 0.5)
-	if not gain:
-		return {"yaw": 0.0, "shift": Vector3.ZERO, "gap": still[0], "solid_gap": still[1]}
-	return {"yaw": float(best_c[0]), "shift": Vector3(float(best_c[1]), 0.0, float(best_c[2])), "gap": best[0], "solid_gap": best[1]}
+	if best[1] >= 0.0:
+		# Out of every solid hex but short of MARGIN from a hull: move only for a real gain (0.5 more room).
+		if still[1] >= 0.0 and best[0] <= still[0] + 0.5:
+			return _pose([0.0, 0.0, 0.0], 1.0, still)
+		return _pose(best_c, 1.0, best)
+	# Still inside a solid hex: turn any way (the rules facing stays), then draw smaller until it clears.
+	var wide := _wide(pos, yaw, keel, beam, half, hulls, solids, 1.0)
+	if not wide.is_empty():
+		return wide
+	var k := 1.0 - SCALE_STEP
+	while k >= SCALE_MIN - 0.001:
+		wide = _wide(pos, yaw, keel, beam, half, hulls, solids, k)
+		if not wide.is_empty():
+			return wide
+		k -= SCALE_STEP
+	return _pose(best_c, SCALE_MIN, _score(pos + keel * float(best_c[1]) + beam * float(best_c[2]), half * SCALE_MIN,
+		yaw + float(best_c[0]), hulls, solids))
+
+
+# Every drawn heading (WIDE_STEP apart, either way round) and every slide at hull scale k: the pose that keeps out of
+# every solid hex with the most room from hulls, or {} when none does.
+static func _wide(pos: Vector3, yaw: float, keel: Vector3, beam: Vector3, half: Vector3, hulls: Array, solids: Array,
+		k: float) -> Dictionary:
+	var h := half * k
+	var found := {}
+	var room := -INF
+	var t := -90.0
+	while t <= 90.0 + 0.01:
+		for c: Array in _slides():
+			var shift := Vector3(float(c[0]), 0.0, float(c[1]))
+			var sc := _score(pos + keel * shift.x + beam * shift.z, h, yaw + deg_to_rad(t), hulls, solids)
+			if sc[1] >= 0.0 and sc[0] > room:
+				room = sc[0]
+				found = _pose([deg_to_rad(t), shift.x, shift.z], k, sc)
+		t += WIDE_STEP
+	return found
+
+
+static var _slide_set: Array = []
+
+
+static func _slides() -> Array:
+	if _slide_set.is_empty():
+		for c: Array in candidates():
+			if absf(float(c[0])) < 0.0001:
+				_slide_set.append([float(c[1]), float(c[2])])
+	return _slide_set
+
+
+static func _pose(c: Array, k: float, sc: Array) -> Dictionary:
+	return {"yaw": float(c[0]), "shift": Vector3(float(c[1]), 0.0, float(c[2])), "scale": k, "gap": sc[0], "solid_gap": sc[1]}
 
 
 static func _score(p: Vector3, half: Vector3, y: float, hulls: Array, solids: Array) -> Array:

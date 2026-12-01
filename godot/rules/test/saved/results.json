@@ -164,10 +164,10 @@
       "scenario_sha256": "5d22e9b83b63bcff25beb386bafb894d01fd4245dd78dcf1fd7fc6b9c471d6ac"
     },
     "s24": {
-      "sha256": "cc4a5ae96cb8dabc9dbc06f4f04750360401e9a70adfd12c0f2bfb65b2793b01",
-      "bytes": 71103876,
+      "sha256": "50b5f1d2c6c434f9065307f9a3681a64c776db912e27d93ca02ec44544f391a9",
+      "bytes": 66624590,
       "archive": "s24.jsonl.br",
-      "records": 534,
+      "records": 512,
       "scenario_sha256": "acf33881e04558b7654bfb93aaf216ab339a349f16c541bba017572630bcb8fb"
     },
     "s25": {
@@ -1634,10 +1634,10 @@
       "scenario_sha256": "1f00b677842be48f47784bf6aedf6ec3519990930597b30f6919b23c939cc358"
     },
     "t7a_flightcast": {
-      "sha256": "02f4615cad5e837706fe196f901d70ab2f728c12e936a921c19f2aa2ae87a3b3",
-      "bytes": 2959430,
+      "sha256": "d1647a054e2317d487d11076648fe9032fd1ed3324fd581292d6cd655ffbdf42",
+      "bytes": 2807648,
       "archive": "t7a_flightcast.jsonl.br",
-      "records": 90,
+      "records": 87,
       "scenario_sha256": "96c9f981b2117e992b0d5a0cdfb86d4b46aa40807669c8d119e97445713105da"
     },
     "t7a_forgeahead": {

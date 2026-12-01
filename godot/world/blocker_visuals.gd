@@ -7,7 +7,7 @@ const LIVING := preload("res://world/world_living.gd")
 const WS := preload("res://world/world_shaders.gd")
 const HT := preload("res://render/hull_table.gd")
 # issue 2459 (Neon on PR 2462): a hole's one derelict is never longer than the longest drawn capital
-const HULK_HOLE_MAX_LEN: float = 31.0 * 1.6   # HT.CLS_LEN["Super-dreadnought"] * HT.SHIP_K
+static var HULK_HOLE_MAX_LEN: float = HT.hulk_hole_max_len()   # issue 2471: the size table owns it (a capital at most)
 static var _wreck_mat: ShaderMaterial
 var visuals := {}   # hex key -> actual solid node, used by the coverage check
 
@@ -398,20 +398,7 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 	return n
 
 
+# A one-hex board wreck: its widest plane extent at the size table's wreck length, and never out of its own hex
+# (issue 2471: both targets live in render/hull_table.gd).
 static func fit_hulk(node: Node3D, centre: Vector3) -> void:
-	var nodes: Array = [node]
-	var bounds := AABB()
-	var first := true
-	while not nodes.is_empty():
-		var part: Node = nodes.pop_back()
-		if part is MeshInstance3D and part.mesh != null:
-			var box: AABB = part.global_transform * part.mesh.get_aabb()
-			bounds = box if first else bounds.merge(box)
-			first = false
-		for child in part.get_children(): nodes.append(child)
-	if first: return
-	var span := maxf(bounds.size.x, bounds.size.z)
-	var factor := 14.0 / maxf(span, 0.01)
-	var relative := bounds.get_center() - node.global_position
-	node.scale *= factor
-	node.global_position = centre + Vector3.UP * 2.0 - relative * factor
+	fit_inside(node, centre, HT.hulk_fit_radius(), HT.hulk_length())

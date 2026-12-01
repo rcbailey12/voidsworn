@@ -301,6 +301,139 @@ func _carrier_rest_band() -> void:
 	peer.free()
 
 
+# Issue 2471 (Artoo on PR 2481): a super-dreadnought flies into a hex walled by rocks on five sides. Its drawn hull must
+# shrink to clear them at rest, the preview, the played glide and the spawn solve must agree on that pose and band, and
+# every frame of the approach (drawn pose at its drawn scale) must clear each rock box by plane or height.
+func _pinch_flight() -> void:
+	var tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	battle.TBL = {"BLOCKING": (tables as Dictionary).get("tables", {}).get("BLOCKING", {})}
+	var walls := [[4, 0], [4, -1], [3, -1], [2, 1], [3, 1]]
+	var terrain := {}
+	for c in walls:
+		terrain["%d,%d" % [c[0], c[1]]] = "rock"
+	battle.V = {"terrain": terrain}
+	var u := _unit("pinch_sd", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	var sv: SV = _ship(u)
+	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
+	var preview: Dictionary = battle._preview_flight(u, path, false)
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var boxes: Array = []
+	for c in walls:
+		boxes.append(battle._rock_box(int(c[0]), int(c[1])))
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		# the drawn hull as it is on screen this frame: rest twist, slide and scale on the flown pose
+		var at: Vector3 = sv.visual_position()
+		var drawn: Vector3 = sv.flight_half * sv._rest_k
+		for box in boxes:
+			worst = minf(worst, _box_gap(at, drawn, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	u.q = 3
+	u.r = 0
+	var played := [sv.rest_yaw, sv.rest_shift, sv.rest_scale, sv.band_y]
+	battle._set_rest_band(u, sv)
+	var solids: Array = []
+	for c in walls:
+		solids.append_array(battle.REST_POSE.solid_hex_boxes(battle.board.hex_world(int(c[0]), int(c[1]))))
+	var solid_gap: float = battle.REST_POSE.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), solids)
+	_check(sv.rest_scale < 0.999 and is_equal_approx(sv.rest_scale, float(preview.rest_scale))
+		and is_equal_approx(float(played[2]), sv.rest_scale), "pinch: the drawn hull shrinks to clear its rocks, preview, glide and spawn agree (%.3f / %.3f / %.3f)"
+		% [float(preview.rest_scale), float(played[2]), sv.rest_scale])
+	_check(is_equal_approx(sv._rest_k, sv.rest_scale), "pinch: the drawn hull settles at its rest scale (%.3f)" % sv._rest_k)
+	_check(solid_gap >= 0.0, "pinch: the settled hull keeps out of every rock hex (gap %.2f)" % solid_gap)
+	_check(is_equal_approx(float(played[3]), float(preview.end_band)) and is_equal_approx(sv.band_y, float(preview.end_band)),
+		"pinch: glide end, spawn solve and preview land on one band")
+	_check(sv.position.distance_to(battle.board.hex_world(3, 0)) < 0.001, "pinch: the rules root stays on its hex")
+	_check(worst >= 0.0, "pinch: every frame of the approach clears each rock by plane or height (worst %.2f)" % worst)
+	print("movement playback: pinch scale %.3f, solid gap %.2f, worst approach gap to a rock %.2f" % [sv.rest_scale, solid_gap, worst])
+	battle.V = {}
+	battle.TBL = {}
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+
+
+# R497 (Artoo on PR 2508): _pinch_flight above is a render stress case; its end hex puts a two-hex bow on a rock, which the
+# rules refuse. This one is a playable two-hex arrival: the route is taken from the rules' own reach, both landing hexes are
+# free and rocks wall the stern and bow hexes on every other side. The ghost, every frame of the flight and the settled hull
+# must clear each rock.
+func _pinch_two_hex() -> void:
+	var walls := [[5, 0], [5, -1], [4, 1], [3, 1], [2, 1], [3, -1], [4, -1]]
+	# the rules check, on a scenario board shifted to (10, 8) (the geometry does not depend on where it stands)
+	var api = load("res://rules/battle_api.gd").new()
+	api.load_rules()
+	api.new_battle_scenario({"seed": 2501, "fac": "hegemony", "enemies": ["h_boss"], "kind": "boss", "obj": "rout", "shape": "open",
+		"map": "open", "dep": "line", "sector": 1, "fac_player": "voidsworn", "admiral": "vex", "fleet": ["harrow"]})
+	var R = api.R
+	var boss = null
+	for x in R.B["units"]:
+		if R.hx2(x): boss = x
+		else: x["q"] = 2; x["r"] = 2
+	var oq := 10; var orr := 8
+	R.B["terrain"] = {}
+	for c in walls: R.B["terrain"][R.hkey(c[0] + oq, c[1] + orr)] = "rock"
+	R._ob.clear()
+	boss["q"] = oq; boss["r"] = orr; boss["facing"] = 0; boss["mp"] = 3; boss["turnsLeft"] = 0; boss["postFire"] = false
+	var ruled := false
+	for st in R.computeReach(boss, true).states:
+		if int(st.q) == oq + 3 and int(st.r) == orr and int(st.f) == 0: ruled = true
+	_check(ruled and R.footFits(boss, oq + 3, orr, 0), "two-hex pinch: the rules reach stern 3,0 with the bow on 4,0, both free")
+	# the same arrival on the screen
+	var tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	battle.TBL = {"BLOCKING": (tables as Dictionary).get("tables", {}).get("BLOCKING", {})}
+	var terrain := {}
+	for c in walls:
+		terrain["%d,%d" % [c[0], c[1]]] = "rock"
+	battle.V = {"terrain": terrain}
+	var u := _unit("pinch_sd2", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	u["two_hex"] = true
+	var sv: SV = _ship(u)
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	battle._set_rest_band(u, sv)
+	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
+	var preview: Dictionary = battle._preview_flight(u, path, false)
+	var solids: Array = []
+	for c in walls:
+		solids.append_array(battle.REST_POSE.solid_hex_boxes(battle.board.hex_world(int(c[0]), int(c[1]))))
+	# the ghost: the planned rest pose at the landing hexes
+	var end_root: Vector3 = battle.board.hex_world(3, 0)
+	var ghost_at: Vector3 = end_root + Basis(Vector3.UP, 0.0) * ((preview.rest_shift as Vector3) + sv.foot_shift)
+	var ghost_gap: float = battle.REST_POSE.worst_gap(ghost_at, sv.flight_half * float(preview.rest_scale), float(preview.rest_yaw), solids)
+	var boxes: Array = []
+	for c in walls:
+		boxes.append(battle._rock_box(int(c[0]), int(c[1])))
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		var at: Vector3 = sv.visual_position()
+		for box in boxes:
+			worst = minf(worst, _box_gap(at, sv.flight_half * sv._rest_k, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	u.q = 3
+	u.r = 0
+	battle._set_rest_band(u, sv)
+	var settled: float = battle.REST_POSE.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), solids)
+	_check(ghost_gap >= 0.0, "two-hex pinch: the ghost keeps out of every rock hex (gap %.2f)" % ghost_gap)
+	_check(worst >= 0.0, "two-hex pinch: every frame of the flight clears each rock by plane or height (worst %.2f)" % worst)
+	_check(settled >= 0.0, "two-hex pinch: the settled hull keeps out of every rock hex (gap %.2f)" % settled)
+	_check(sv.rest_position().distance_to(end_root + Vector3.UP * sv.rest_position().y) > HT.HEX_ACROSS * 0.25,
+		"two-hex pinch: the settled hull sits forward of its stern hex, over both landing hexes")
+	print("movement playback: two-hex pinch scale %.3f, ghost gap %.2f, flight gap %.2f, settled gap %.2f" % [sv.rest_scale, ghost_gap, worst, settled])
+	battle.V = {}
+	battle.TBL = {}
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+
+
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
 	battle._ghost_show(u, st, preview)
 	var pts: PackedVector3Array = preview.points
@@ -485,8 +618,7 @@ func _guard_transitions() -> void:
 		fx.now += DT
 		carrier._step_motion(DT)
 		wing._step_motion(DT)
-		var cd: Vector3 = carrier.global_position - wing.global_position
-		if Vector2(cd.x, cd.z).length() >= SV.GUARD_REACH:
+		if carrier.burning():   # every frame before arrival (Codex sol round 2), not only the far ones
 			worst = maxf(worst, off.call())
 		frames += 1
 	cu.q = 1
@@ -616,6 +748,8 @@ func _run() -> void:
 	_crowd()
 	_landing_preview_and_nozzles()
 	_carrier_rest_band()
+	_pinch_flight()
+	_pinch_two_hex()
 	_stern_sweep()
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()

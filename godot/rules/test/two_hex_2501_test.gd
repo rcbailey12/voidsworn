@@ -30,6 +30,7 @@ func _init() -> void:
 	_targeting()
 	_ram_and_board()
 	_settle()
+	_sol_review()
 	print("two_hex_2501 failures: ", failures)
 	quit(int(failures > 0))
 
@@ -209,3 +210,109 @@ func _settle() -> void:
 	_check(not R.footFits(b, 12, 8, 3), "the old state does not fit")
 	R.settleAllFeet()
 	_check(R.footFits(b, b["q"], b["r"], b["facing"]) and int(b["facing"]) == 3, "the shared fix finds the nearest fit and keeps the facing")
+
+
+# Codex sol review on PR 2508 (452ca4a4): one check per finding.
+func _sol_review() -> void:
+	# 1. a planned turn may not swing the bow through an enemy wing: reach agrees with a direct turn
+	_start(["harrow"])
+	_clear_board()
+	var b := _boss()
+	b["q"] = 12; b["r"] = 8; b["facing"] = 3; b["mp"] = 2; b["turnsLeft"] = 2; b["postFire"] = false; b["braced"] = false
+	var p = R.caps("player")[0]
+	for x in R.caps("enemy"):
+		if not is_same(x, b): x["q"] = 2; x["r"] = 2
+	p["q"] = 2; p["r"] = 12
+	var free := _ends(b)
+	p["q"] = 11; p["r"] = 9; p["isSq"] = true   # an enemy wing on the hex the bow passes turning 3 to 2 to 1
+	var walled := _ends(b)
+	_check(free.has("12,8,1") and not walled.has("12,8,1") and not R.turnRoom(b, -1),
+		"a planned turn never swings the bow through an enemy wing, as a direct turn refuses")
+	p["isSq"] = false
+	# 2. the veteran threat score is the same with the scoring caches on and off when a two-hex ship turns in place
+	p["q"] = 7; p["r"] = 8; p["facing"] = 0
+	p["fx"] = p.get("fx", {}) if p.get("fx") is Dictionary else {}
+	p["fx"]["chaser"] = true
+	b["hexMoved"] = 0
+	var mr = R.moveRules(b)
+	R.eval_begin()
+	var cells := {}
+	var guns = R._ai_threat_guns([p], b)
+	var v = R.dup(b)
+	R.evalThreatVet(v, guns, cells, mr, false, true)
+	v["facing"] = 0
+	var cached: float = R.evalThreatVet(v, guns, cells, mr, false, true)
+	R.eval_end()
+	var uncached: float = R.evalThreatVet(v, R._ai_threat_guns([p], b), {}, mr, false, true)
+	_check(absf(cached - uncached) < 1e-6, "turning in place scores the same threat cached and uncached (%.2f, %.2f)" % [cached, uncached])
+	p["fx"].erase("chaser")
+	# 4. the AI's ram score starts at the bow, as the ram itself does: a target already at the bow has no run-up
+	b["facing"] = 3; p["q"] = 10; p["r"] = 8
+	_check(R.ramInfo(b) == null and R.ramSetup(b, b, 4) == 0.0, "no ram score with the target already against the bow")
+	# 5. Rotation swaps a two-hex ship when both footprints fit, and refuses when they would overlap
+	var s = {"q": 13, "r": 7, "facing": 0, "cls": "Battleship", "id": "swap_test", "side": "enemy"}
+	R.B["units"].append(s)
+	_check(R._swapFits(b, s) and int(b["q"]) == 12 and int(s["q"]) == 13, "Rotation: a swap that leaves both footprints clear is allowed")
+	s["q"] = 13; s["r"] = 8
+	_check(not R._swapFits(b, s), "Rotation: a swap that puts the small ship on the new bow is refused")
+	R.B["units"].erase(s)
+	# Artoo on 2c3a643e: a third two-hex ship whose bow is where the swapped bow would go refuses the swap, whatever the unit order
+	s["q"] = 13; s["r"] = 7
+	var third = {"q": 14, "r": 7, "facing": 4, "cls": "Super-dreadnought", "id": "bow_test", "side": "enemy"}
+	var orders := []
+	for order in [[s, third], [third, s]]:
+		R.B["units"].append_array(order)
+		b["facing"] = 5   # after the swap the pivot is 13,7 and the bow is 14,6
+		third["q"] = 14; third["r"] = 7; third["facing"] = 4   # third's bow at 14,6
+		orders.append(R._swapFits(b, s))
+		R.B["units"].erase(s); R.B["units"].erase(third)
+	R.B["units"].insert(0, third); R.B["units"].append(s)   # Artoo on d4306c15: the third ship listed before the swapping two-hex ship too
+	orders.append(R._swapFits(b, s))
+	R.B["units"].erase(s); R.B["units"].erase(third)
+	_check(orders == [false, false, false], "Rotation: a swapped bow onto a third ship's bow is refused in every unit order %s" % [orders])
+	b["facing"] = 3
+	# 6. a two-hex carrier launches beside either hex: rocks round the stern, open water beside the bow
+	p["q"] = 2; p["r"] = 12
+	var t := {}
+	for d in R.DIRS: t[R.hkey(12 + d[0], 8 + d[1])] = "rock"
+	t.erase("11,8")
+	R.B["terrain"] = t
+	R._ob.clear()
+	var hs: Array = R.launchHexes(b)
+	_check(hs.any(func(h): return int(h.q) == 10 and int(h.r) == 8), "a boxed-in stern still launches from beside the bow (%d hexes)" % hs.size())
+	_clear_board()
+	# shot guidance: the outlined blockers follow combat's sight (either hex), so a clear bow line shows none
+	p["q"] = 6; p["r"] = 8; b["facing"] = 4   # bow at 12,7; a rock at 11,8 cuts only the line to the stern
+	R.B["terrain"] = {"11,8": "rock"}
+	R._ob.clear()
+	_check(not R._los_raw({"q": 6, "r": 8}, {"q": 12, "r": 8}) and R.los(p, b) and api.line_blockers(p, b).is_empty(),
+		"shot guidance outlines no rock when the bow has a clear line")
+	b["facing"] = 3
+	_clear_board()
+	# 3. a reserve two-hex ship stays queued when its entry hex has no room for the bow
+	_start(["ascendant", "harrow"], {"lineage": {"id": "vex", "picks": ["vex:B:0:1"], "capstone": null}})   # Debts in Reserve
+	var a = null
+	for x in R.B["units"]:
+		if x["side"] == "player" and R.hx2(x): a = x
+	_clear_board()
+	var h = R.edgeHex("player")
+	var rocks := {}
+	for c in R.boardHexes():
+		if int(c.q) != int(h.q) or int(c.r) != int(h.r): rocks[R.hkey(c.q, c.r)] = "rock"
+	a["treeOff"] = 1; a["treeReserve"] = 1
+	R.B["treeReserve"] = [a["id"]]
+	R.B["round"] = 2
+	R.B["terrain"] = rocks
+	R._ob.clear()
+	R.treeRoundStart()
+	var kept: bool = R.jt(a.get("treeOff")) and R.B["treeReserve"].has(a["id"])
+	_clear_board()
+	R.treeRoundStart()   # control: with the rocks gone it joins the line on two open hexes
+	_check(kept and not R.jt(a.get("treeOff")) and R.footFits(a, a["q"], a["r"], a["facing"]),
+		"a reserve with no room for both hexes stays in reserve, and joins once there is room")
+
+
+func _ends(u) -> Dictionary:
+	var out := {}
+	for st in R.computeReach(u, true).states: out[R.hkey(st.q, st.r) + "," + str(int(st.f))] = 1
+	return out

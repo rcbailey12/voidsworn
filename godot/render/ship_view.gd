@@ -68,6 +68,8 @@ var hull_basis := Basis.IDENTITY # the hull's fitted basis (scale, mirror, yaw f
 # eases to them once settled and back to the rules pose while it moves. The root, ring and marker never take them.
 var rest_yaw := 0.0
 var rest_shift := Vector3.ZERO
+var rest_scale := 1.0      # issue 2471: below 1 only when a turn and slide cannot keep the drawn hull out of a solid hex
+var _rest_k := 1.0
 var _rest_y := 0.0
 var _rest_s := Vector3.ZERO
 # R497 (issue 2501): a two-hex ship's rules root is its stern hex (its pivot); the drawn hull sits half a hex forward along
@@ -600,14 +602,21 @@ func visual_position() -> Vector3:
 
 # Issue 2471: set the drawn hull's rest pose. The first one on a ship lands at once (setup, before its effects are keyed);
 # later ones ease in from _step_motion.
-func set_rest(yaw: float, shift: Vector3) -> void:
+func set_rest(yaw: float, shift: Vector3, scale := 1.0) -> void:
 	rest_yaw = yaw
 	rest_shift = Vector3(shift.x, 0.0, shift.z)
+	rest_scale = scale
 	if not _rest_seen:
 		_rest_seen = true
 		_rest_y = rest_yaw
 		_rest_s = rest_shift
+		_rest_k = rest_scale
 		_apply_rest_now()
+
+
+# The drawn hull's settled half extents on the board (its fitted half extents at its rest scale).
+func rest_half() -> Vector3:
+	return flight_half * rest_scale
 
 
 # The drawn hull's settled offset from the rules root in the board frame, and its settled drawn yaw.
@@ -624,7 +633,7 @@ func rest_heading() -> float:
 
 
 func _rest_xf() -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, _rest_y), _rest_s + foot_shift)
+	return Transform3D(Basis(Vector3.UP, _rest_y) * Basis.from_scale(Vector3.ONE * _rest_k), _rest_s + foot_shift)
 
 
 # Issue 2471: a node under hull_pivot that must stay registered to the drawn hull (fx's debris collider) takes the same
@@ -652,12 +661,15 @@ func _ease_rest(dt: float) -> void:
 		var r := _gl_rest_at(_gl_base_time(gl_p))
 		_rest_y = float(r[0])
 		_rest_s = r[1]
+		_rest_k = float(r[2])
 		return
 	var ty := 0.0 if busy() else rest_yaw
 	var ts := Vector3.ZERO if busy() else rest_shift
+	var tk := 1.0 if busy() else rest_scale
 	var k := 1.0 - exp(-dt * REST_EASE) if not calm else 1.0
 	_rest_y = lerpf(_rest_y, ty, k) if absf(_rest_y - ty) > 0.0005 else ty
 	_rest_s = _rest_s.lerp(ts, k) if _rest_s.distance_to(ts) > 0.0005 else ts
+	_rest_k = lerpf(_rest_k, tk, k) if absf(_rest_k - tk) > 0.0005 else tk
 
 
 func _apply_rest_now() -> void:
@@ -711,6 +723,8 @@ func _step_guard_orbit(dt: float) -> void:
 		_guard_world_offset = Vector3.ZERO
 	elif has_carrier and not flying and float(fx_clock.now) < _guard_attack_until:
 		pass   # let the dive leave the last drawn pose without also circling the carrier
+	elif has_carrier and not guard_has_target and not flying and _guard_mix <= 0.0 and guard_carrier.busy():
+		pass   # issue 2499 (Codex sol round 2): a new orbit starts only once the carrier has arrived; until then, its own hex
 	elif has_carrier and not guard_has_target and not flying:
 		_guard_mix = move_toward(_guard_mix, 1.0, dt * 1.6)
 		var angle := _guard_phase + float(fx_clock.now) * TAU / GUARD_ORBIT_PERIOD
@@ -1217,6 +1231,7 @@ var _tans: Array = []
 func play_path(keys: Array, yaws: Array, alts: Array, S: float, dur: float, opts := {}) -> void:
 	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
 	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, 1.0)
 	cinematic = false
 	glide = false
@@ -1327,6 +1342,7 @@ var _thrust_spark_sink := Callable()
 func play_moves(segments: Array, dur: float, opts := {}) -> void:
 	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
 	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, 1.0)
 	cinematic = true
 	glide = false
@@ -1719,6 +1735,8 @@ var gl_clear_lead := 0.0
 var gl_end_band := 0.0
 var gl_end_rest_yaw := 0.0         # issue 2471: the rest pose to settle into at the end of the glide
 var gl_end_rest_shift := Vector3.ZERO
+var gl_end_rest_scale := 1.0
+var gl_start_rest_scale := 1.0
 var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eases out over the first quarter)
 var gl_start_rest_shift := Vector3.ZERO
 var elev := 0.0               # issue 1581: a boarding ship's height trim toward its target (eased; world units)
@@ -1795,10 +1813,13 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	gl_end_band = float(opts.get("end_band", band_y))
 	gl_end_rest_yaw = float(opts.get("rest_yaw", 0.0))
 	gl_end_rest_shift = opts.get("rest_shift", Vector3.ZERO)
+	gl_end_rest_scale = float(opts.get("rest_scale", 1.0))
 	gl_start_rest_yaw = _rest_y
 	gl_start_rest_shift = _rest_s
+	gl_start_rest_scale = _rest_k
 	rest_yaw = 0.0
 	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	var p0 := Vector3(position.x, 0.0, position.z)
 	# 1. the curve's points; the spins (consecutive turn steps) with the point they turn at
 	var pts: Array = [p0]
@@ -2151,16 +2172,18 @@ func _gl_rest_at(t: float) -> Array:
 	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
 	var out := 1.0 - smoothstep(0.0, 0.25, u)
 	var into := smoothstep(0.75, 1.0, u)
-	return [gl_start_rest_yaw * out + gl_end_rest_yaw * into, gl_start_rest_shift * out + gl_end_rest_shift * into]
+	return [gl_start_rest_yaw * out + gl_end_rest_yaw * into, gl_start_rest_shift * out + gl_end_rest_shift * into,
+		1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into]
 
 
-# The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment.
+# The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment, and the drawn
+# scale (below 1 only while a hull drawn smaller to clear a solid hex eases in or out).
 func _gl_clear_pose(t: float) -> Array:
 	var pose := _gl_base_pose(t)
 	var rest := _gl_rest_at(t)
 	var pos: Vector3 = pose[0]
-	pos += Basis(Vector3.UP, float(pose[1])) * (rest[1] as Vector3)
-	return [pos, float(pose[1]) + float(rest[0])]
+	pos += Basis(Vector3.UP, float(pose[1])) * ((rest[1] as Vector3) + foot_shift)   # R497: a two-hex hull is drawn half a hex ahead of its stern
+	return [pos, float(pose[1]) + float(rest[0]), float(rest[2])]
 
 
 func _gl_base_pose(t: float) -> Array:
@@ -2334,6 +2357,7 @@ func _glide_step(dt: float) -> void:
 		glide = false
 		rest_yaw = gl_end_rest_yaw   # issue 2471: the rest pose the battle solved for the end hex (eases in)
 		rest_shift = gl_end_rest_shift
+		rest_scale = gl_end_rest_scale
 		_vel = Vector3.ZERO
 		_acc = Vector3.ZERO
 		_yaw_v = 0.0
@@ -2458,6 +2482,7 @@ func snap_to(p: Vector3, yaw: float) -> void:
 	path_dur = 0.0
 	rest_yaw = 0.0   # issue 2471: a new hex or facing needs a new rest pose (the battle solves it next)
 	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	glide = false
 	bank = 0.0
 	segs = []

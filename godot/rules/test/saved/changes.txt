@@ -1,5 +1,5 @@
 Saved manifest before: 9d7d7b708e461817f45c73bca55a72ebce2e1134404dc1b50fc33479f18e45ac
-Saved manifest after: 51fd9e4d01dc67c12fc8d8bf4ef641e3c0caac601e61f316299eaf0a7c0d7736
+Saved manifest after: 6c15fa7ae5d850b09c82d9964f5f14f618396bf0a584798d15b266ee699663b0
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
@@ -91,3 +91,14 @@ FAIL battle t_heg_totalinterdiction
   state.units[0].name: "MDV Optimal" -> "MDV Precedent"
   later changed records: 140; total records: 141 -> 119
 FAIL: saved Godot results; 379 battles checked, 1 changed, 0 other files changed, 1 failures; 22.671 s
+
+Third step (Codex sol review fixes: bow-clear turns, ram scoring from the bow, launch beside either hex, threat cache keys; only top-tier battles):
+FAIL battle s24
+  turn 361, round 6, after board x013; unit x013 (enemy h_boss)
+  state.units[6].facing: 4 -> 3
+  later changed records: 172; total records: 534 -> 512
+FAIL battle t7a_flightcast
+  turn 75, round 4, after fire x05; unit x05 (enemy d_boss)
+  state.units[2].q: 13 -> 14
+  later changed records: 14; total records: 90 -> 87
+FAIL: saved Godot results; 379 battles checked, 2 changed, 0 other files changed, 2 failures; 22.825 s
