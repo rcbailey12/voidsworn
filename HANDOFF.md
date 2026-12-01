@@ -3,7 +3,7 @@
 ## 0. Start here (true at main d65f2f68, Dec 1 2026 15:00 UTC; Board thread "Run the board overnight Nov 30")
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; R505 to R510 (Dec 1)
+seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; the Dec 1 rows
 are the newest rows. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
 contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job. **Board:** one Opus thread
 merges (2.1), swaps at milestones or ~12 h (R480). Reviews: no model family reviews its own build (R501); Codex code
@@ -21,7 +21,7 @@ there, the camera 170 and 26 look pair is still open. Older bench runs (run 11 a
 **PC.** Disk: janitor aims for about 400 GB free (R505, issue 2558). PC logs and receipts under VT\board\ (folder access).
 GPU work runs solo through the queue (R293).
 
-**Waits on Ryan (decisions he can make now):** none open on this page; his picks R505 to R510 are in.
+**Waits on Ryan (decisions he can make now):** none open on this page; his Dec 1 picks are in FINDINGS.
 **Waits on work, then goes to Ryan:** contrast pilots 2569 (per faction, R509; Codex run 1b running on lane I since
 15:00 UTC after a one-off preflight timeout); Bastion/Hearth build sheets 2483 run 4 (picks in: Hearth shape D, radiator G, R507/R510); sky concepts PR
 2555 and admiral portraits PR 2557 await Board review before Ryan sees them.
