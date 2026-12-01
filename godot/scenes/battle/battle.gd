@@ -4289,13 +4289,8 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 	var fam := "ion" if bool(h.get("regenLock", false)) else "shell"
 	if tier == WeaponWeight.Severity.GRAZE:
 		sfx.armor_glance(fam, fac, p, _at_fx, "", wid)
-	elif wid != "" and (hull_hit or float(h["shield"]) > 0.0):
+	elif hull_hit or float(h["shield"]) > 0.0:
 		sfx.impact(fam, fac, p, tier, _at_fx, "", wid, not hull_hit)
-	# Standalone damage with no weapon id uses the existing generic hull and shield cues.
-	elif hull_hit:
-		sfx.hit(p, WeaponWeight.has_heavy_contact(tier))
-	elif float(h["shield"]) > 0.0:
-		sfx.shield(p, false, fac)
 
 
 # Issue 521 (audit item 7; R193, Ryan's pick "Hold and slow", which replaces the Board's R123): the cut-in for a kill

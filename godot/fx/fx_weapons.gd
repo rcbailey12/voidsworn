@@ -1047,6 +1047,7 @@ const LAUNCH_PUSH := {"torp": 3.5, "rockets": 1.4, "star": 1.6}   # push-out len
 # Ryan, Nov 21 ("the size of the torpedoes looks odd ... too large"): the round itself is drawn smaller than its old size
 # against the ships. Its trail, flashes and shoot-down follow the smaller body; the push-out distance does not shrink.
 const ROUND_SIZE := {"torp": 0.5, "rockets": 0.7, "star": 1.0}
+const TORP_PULSE_CAP := 1.12
 
 
 static func _launch_dir(mn: Vector3, from: Vector3, to: Vector3) -> Vector3:
@@ -1086,10 +1087,14 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		last += float(burst.back()["phase"]) * 0.03
 	var dist := from.distance_to(to)
 	for j in n:
-		var pulse: Dictionary = burst[j]
-		var t0 = tf + float(pulse["phase"]) * 0.07
-		var pk: float = k * float(pulse["size"])
-		var rk: float = pk * (1.0 if old else float(ROUND_SIZE.get(lk, 1.0)))   # the drawn round (ROUND_SIZE)
+		var shot: Dictionary = burst[j]
+		var t0 = tf + float(shot["phase"]) * 0.07
+		var pulse := float(shot["size"])
+		var pk := k * pulse
+		var round_size := 1.0 if old else float(ROUND_SIZE.get(lk, 1.0))
+		var rk := pk * round_size
+		# R504: cap the drawn round for the small tubes. Leave the launch and hit weights alone.
+		var body_scale: float = k * min(pulse, TORP_PULSE_CAP) * round_size
 		# rockets leave a rack: each one from its own cell, a little apart
 		var cell: Vector3 = Vector3.ZERO if old else fx.rdir() * (0.35 * k if lk == "rockets" else 0.0)   # old: no extra draw, main's seeded paths
 		cell -= ed * cell.dot(ed)
@@ -1111,9 +1116,9 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 			mid = e0.lerp(to, clampf(lead / reach, 0.0, 0.9)) + side
 		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
 		var end := to if contact else to + scatter
-		var stop: float = last if contact else ti + float(pulse["phase"]) * 0.03
-		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(pulse["power"]), "k": rk,
-			"seed": fx.rng.randf(), "last": t0, "mesh": _projectile_body(fx, lk, rk, eng * float(pulse["power"]), faction), "dead_at": INF,
+		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
+		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": rk,
+			"seed": fx.rng.randf(), "last": t0, "mesh": _projectile_body(fx, lk, body_scale, eng * float(shot["power"]), faction), "dead_at": INF,
 			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": fac, "faction": faction}
 		if contact:
 			var axis := (to - mid).normalized()

@@ -11,15 +11,23 @@ Corona arc reads as the heavier shot on the meter. Every nominal arc take is at 
 
 Weapon loudness PASS. 299 takes across 73 cue routes, 769 take/profile pairs across 188 profiles. 0 failures, worst error 2.6 LU, highest peak -1.0 dBTP.
 
-Per-shot weight reads kind, damage and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. Rated shot count only adds weight to the shared salvo tail. The heaviest rated salvo among the first four shots that actually start sets the tail weight and gain. Ties keep the higher tail gain. Different weapons still share the overlap count and thinning when they are in the same cue group. Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.
+Per-shot weight reads kind, damage and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. Rated shot count only adds weight to the shared salvo tail. The heaviest rated salvo among the first four shots that actually start sets the tail weight and gain. Ties keep the higher tail gain. Different weapons still share the overlap count and thinning when they are in the same cue group. Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. The wider visual weight change is deferred to PR 2461 after PR 2357.
 
 Dry mono renders use the runtime cue profiles, per-take trims, layer delays, pitch rates and low body, at Volume 0.8 and Effects 1.0. The meter pads clips shorter than 400 ms to one integration window. FFmpeg EBU R128 checks nominal pitch and both jitter extremes against 3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.
 
 Main-drive burns use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. Turns in place and one-hex slides play one thruster puff with no drive loop, as before. The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. Hull size, faction pitch and camera distance still shape the drive loop. Faction-specific new recordings are staged for Wave H only.
 
+## Run 5 verification
+
+- A standalone hull hit with no weapon ID keeps the target's material cue. Heavy uses 16.5 force (1.50 times fallback) and kill uses 23.1 (2.10 times fallback). Before the fix both used 16.5. A heavy shield block now passes 16.5 into the mix instead of omitting its weight. Both land in band 2 today, so the check asserts the force itself. Grazes and shield breaks still use their own cues.
+- Torpedo accents went from 1.60 to at most 1.12 times the base drawn size for the small S11 tubes (R504). Plain rounds, sound weight and hit weight are unchanged.
+- The headless standalone-hit and torpedo flight checks passed. The latter checked 27 rounds across all three torpedo looks. The audio check passed and verified playing drive loops across 36 faction and ship-class combinations in cinematic mode, plus brisk and segments for the Sunward frigate. No GPU capture or real-hull fit check ran on this code-only lane.
+- The loudness rerun reproduced every row below. No cue mix data changed.
+- `node contrib/opus/tools/run_all_checks.js` finished with 134 pass rows, one known findings row, five platform skips and one failure. Windows denied a temporary checkout rename in `runner_job_tests`. An isolated retry passed all 84 groups.
+
 ## Reproduce
 
-`node godot/audio/test/weapon_loudness.js --report contrib/codex/issue-2465/loudness.md`. FFmpeg must be on PATH or in `FFMPEG_EXE`. Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.
+`node godot/audio/test/weapon_loudness.js`. Add `--report <path>` to save a fresh measurement table. FFmpeg must be on PATH or in `FFMPEG_EXE`. Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.
 
 | Cue | Weight band | Target LUFS | Nominal LUFS per take | Worst error LU | Highest dBTP |
 | --- | ---: | ---: | --- | ---: | ---: |
