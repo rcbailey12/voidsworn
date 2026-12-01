@@ -71,16 +71,16 @@ func _check_bursts(fx) -> void:
 	var pool: FRAGMENTS.Pool = fx.pools["plate"]
 	var legacy_rng := RandomNumberGenerator.new()
 	legacy_rng.state = fx.rng.state
+	var rng_before: int = fx.rng.state
 	# The old recipe used ten draws per chip, including the direction, tumble axis and phase.
 	for i in 7 * 10:
 		legacy_rng.randf()
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true)
 	if LAYERS.on("debris") and not _lw_debris():
-		# The "all" split also turns on the 2419 debris layer (fx/layers/debris.gd hit_debris). It draws its own graded
-		# plates, mids and chips from its own seeded generator in place of today's recipe, so the draw count, piece order,
-		# paint packing and lead-piece rules below (today's recipe) only apply with that layer off. The 2419 layer's own
-		# checks live on its PR (2498); here the hit must still throw hull fragments.
-		_check(pool.emitted > 0, "debris layer: a macro hit still throws hull fragments")
+		# The "all" split also turns on the 2419 debris layer (fx/layers/debris.gd hit_debris). It draws graded lead
+		# plates, mid plates and chips from its own seeded generator in place of today's recipe, so today's draw count and
+		# piece order do not apply; check that layer's own recipe instead (Artoo on PR 2461, 4c607f77).
+		_check_layer_debris(fx, pool, rng_before)
 		return
 	_check(fx.rng.state == legacy_rng.state, "Later effects keep their seeded random sequence")
 	var macro_pieces: int = pool.emitted
@@ -123,6 +123,49 @@ func _check_bursts(fx) -> void:
 		_check(first[16] > chip[16] and absf(first[15]) < absf(chip[15])
 			and _velocity(first).length() < _velocity(chip).length(),
 			"Lead piece is larger, slower and tumbles more gently than a chip")
+		first_slot += count
+
+
+# Under the 2419 debris layer: every plate or glass hit paints its pieces from the target, picks the mesh family by
+# target, throws everything outward of the struck face, leads with the larger, slower, gentler plates and keeps its
+# hands off fx.rng; the Chorus hit stays today's wet drop.
+func _check_layer_debris(fx, pool: FRAGMENTS.Pool, rng_before: int) -> void:
+	_check(fx.rng.state == rng_before, "debris layer: the hit draws its own generator, not fx.rng")
+	var first_slot := 0
+	var hits := [["hegemony", pool.emitted]]
+	for faction in ["ithar", "corsair"]:
+		var before: int = pool.emitted
+		WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", faction, faction == "ithar")
+		hits.append([faction, pool.emitted - before])
+	var smoke_before: int = fx.pools["smk"].emitted
+	var plates_before: int = pool.emitted
+	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "chorus")
+	_check(pool.emitted == plates_before and fx.pools["smk"].emitted - smoke_before == 4,
+		"debris layer: a Chorus hit keeps today's four wet sprites and throws no plates")
+	for hit in hits:
+		var faction: String = hit[0]
+		var count: int = hit[1]
+		_check(count >= 4, "debris layer: a %s hit throws lead plates, mids and chips" % faction)
+		if count < 4:
+			first_slot += count
+			continue
+		var paint: Color = fx.faction_info(faction).fragment_paint
+		var leads := 0
+		for j in count:
+			var particle := pool.particles[first_slot + j]
+			var key := int(particle[18])
+			var profile := -1 - key if key < 0 else key
+			_check((profile >= FRAGMENTS.GLASS) == (faction == "ithar"), "debris layer: the target picks the fragment mesh family")
+			_check(Color(particle[0], particle[1], particle[2]).is_equal_approx(paint), "debris layer: the target supplies the outer hull paint")
+			_check(particle[9] > 0.0, "debris layer: the fragment leaves the face outward")
+			if key < 0:
+				_check(j == leads, "debris layer: the lead plates come first")
+				leads += 1
+		_check(leads == 2, "debris layer: a four-piece hit leads with two big plates")
+		var lead := pool.particles[first_slot]
+		var chip := pool.particles[first_slot + count - 1]
+		_check(lead[16] > chip[16] and absf(lead[15]) < absf(chip[15]) and _velocity(lead).length() < _velocity(chip).length(),
+			"debris layer: a lead plate is larger, slower and tumbles more gently than a chip")
 		first_slot += count
 
 
