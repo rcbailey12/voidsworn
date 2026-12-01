@@ -411,8 +411,9 @@ func _issue2466_trace(b, frames: Array) -> void:
 	for v in b.views.values():
 		if v.code == "I15_11" and v.a4:
 			outlier = true
+	# Artoo on PR 2494: the PASS must sample the ship that hitched, so I15_11 needs its own warm-up rows.
 	var build_us := int(b.load_stats.get("worst_stretch", 0))
-	var ok: bool = (f != null and station and outlier and b._enemy_fac() == "deathless" and warm_rows > 0
+	var ok: bool = (f != null and station and outlier and b._enemy_fac() == "deathless" and warm_rows > 0 and outlier_rows > 0
 		and int(b.load_stats.get("ship_warm_frames", 0)) > 0 and build_us > 0
 		and build_us <= 50000 and worst_ship_frame <= 50000)
 	pass_all = pass_all and ok
