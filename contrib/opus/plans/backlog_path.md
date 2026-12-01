@@ -208,7 +208,7 @@ view and option A for size (R491) on Nov 30 19:32 to 19:38 UTC. The size law (PR
 
 ## 4. Standing lanes (no end date)
 
-256 (outside check), 906 (Artoo sweep), 2251 (Neon review lane: paused while Neon is dark; Astra plus Muse review), 2340 (PC runner fixes; 2458 belongs here), 2366 (Sound
+256 (outside check), 906 (Artoo sweep), 2251 (Neon review lane, live again Dec 1, R508), 2340 (PC runner fixes; 2458 belongs here), 2366 (Sound
 Wave H, round 2 screened; builds on 2465's weapon weight table and engine table, and replaces ambient_bed.ogg and the
 synth fallbacks on the same curve), 2485 (battle music: matched scores for Directorate, Hullbreakers, Eclipse, boss and map,
 beside Wave H), 2379, 2384 (DeepSeek clean-ups).

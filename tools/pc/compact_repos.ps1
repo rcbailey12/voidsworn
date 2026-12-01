@@ -8,7 +8,7 @@ $env:GIT_TERMINAL_PROMPT = '0'
 
 function Run-Git {
   $rows = @(Git $args)
-  if ($gitExit -ne 0) { throw "git $($args -join ' ') failed: $($rows -join ' ')" }
+  if ($gitExit -ne 0) { throw "git $($args -join ' ') failed: $(($gitStderr + $rows) -join ' ')" }
   $rows
 }
 function Read-CachedRefs($dir, $prefix) {

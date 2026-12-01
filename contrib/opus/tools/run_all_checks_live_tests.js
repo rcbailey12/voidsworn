@@ -161,9 +161,25 @@ assert(/call "%T%tmo\.bat" %CHECK_CAP% "%NODE%" contrib\\opus\\tools\\run_all_ch
 assert(/call "%TP%tmo\.bat" 1500 "%COMSPEC%" \/c tools\\pc\\parity\.bat/.test(codex));
 assert(/if not defined PARITY_CAP set "PARITY_CAP=1500"/.test(work));
 // Issue 1739: rows never inherit the lane runner's job variables, but keep PATH, TEMP and the GPU lane.
-const { rowEnv } = require(path.join(__dirname, 'run_all_checks.js'));
+const { rowEnv, usesPcFixtures, fixtureEnv, fixtureParent, buildChecks } = require(path.join(__dirname, 'run_all_checks.js'));
 const leaked = rowEnv({ PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C', PC_RUN_TEMP: 'x', PC_RUN_SCRATCH: 'x', PC_RUNNER_LOCKED_ISSUE: '1693',
   CODEX_MODEL: 'gpt-6.2-astra', CODEX_LOCKED_REPO: 'r', WORK_LOCKED_REPO: 'r', TMO_REPO: 'r', CHECKS_OK: '0', PC_WAIT_FOR: 'w' });
 assert.deepEqual(leaked, { PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C' });
+const rows = new Map(buildChecks().map(c => [c.name, c]));
+for (const name of ['runner_job_tests', 'lane_tools_refresh_selftest', 'prune_relay_branches_tests',
+  'relay_push_tests', 'runner_selftest', 'pc_jobs_1194_tests']) assert(usesPcFixtures(rows.get(name)), name);
+const a = fs.mkdtempSync(path.join(root, 'a-')), b = fs.mkdtempSync(path.join(root, 'b-'));
+assert.equal(fixtureParent({ PC_RUN_TEMP: root, PC_RUN_SCRATCH: a }, a), root);
+assert.equal(fixtureParent({ PC_RUN_TEMP: b, PC_RUN_SCRATCH: a }, a), a);
+const live = { PATH: 'p', temp: 'live', TMP: 'live', TMPDIR: 'live', PC_RUN_SCRATCH: 'live', PC_GPU_LANE: 'C',
+  USERPROFILE: 'live', GIT_DIR: 'live', PC_TEST_GH_DB: 'live', O: 'live', BOARD: 'live' };
+const first = fixtureEnv(live, a), second = fixtureEnv(live, b);
+assert.equal(first.TEMP, path.join(a, 't'));
+assert.equal(first.TEMP, first.TMP);
+assert.equal(first.TEMP, first.TMPDIR);
+assert.equal(first.PC_GPU_LANE, 'C');
+assert(!['O', 'BOARD', 'GIT_DIR', 'PC_RUN_SCRATCH', 'PC_TEST_GH_DB', 'temp'].some(name => name in first));
+assert.notEqual(first.USERPROFILE, second.USERPROFILE);
+assert.notEqual(first.TEMP, second.TEMP);
 console.log('PASS: live failures precede the next row; table and JSON agree; PASS with reasoned KNOWN rows exits 0; FAIL exits 1; Codex runs the same check step in the lane and proof');
 console.log('Evidence: ' + root);

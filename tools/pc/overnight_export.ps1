@@ -16,6 +16,7 @@
 # out the job's own OVERNIGHT_EXPORT_*.bat queue entry (and, at promotion, its own Godot and GPU claim, which the export
 # and smoke steps use). Exit 0: go on; exit 3 with "skipped: <reason>": the job ends as skipped, not failed.
 param([ValidateSet('', 'start', 'promote')][string]$Check = '')
+. (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
 $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
@@ -29,9 +30,8 @@ $home1663 = Join-Path $vt 'overnight_export'
 $stateFile = Join-Path $home1663 'state.txt'
 function Say($t) { Write-Output ("[{0}] overnight export: {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), $t) }
 function Run-Git {
-  $ErrorActionPreference = 'Continue'
-  $out = & $gitExe @args 2>&1 | ForEach-Object { "$_" }
-  if ($LASTEXITCODE -ne 0) { throw ('git failed: ' + ($args -join ' ') + ': ' + ($out -join ' ')) }; $out }
+  Invoke-CheckedPCGit $gitExe $args
+}
 
 function Get-GateStop($mode) {
   # The first gate that does not hold, as text, or '' when all hold. $mode: '' (the decider), 'start' or 'promote'.

@@ -39,11 +39,17 @@ try {
       if (-not (Test-Path -LiteralPath $mirror)) {
         $stage = New-SetupStage $root
         $sourceLock = Open-MirrorWriterLock $source "lane-setup-$lane" 'seed new lane mirror' 30
-        try { Invoke-SetupGit clone -q --bare --local --template= --single-branch --branch main --no-tags $source $stage }
+        try {
+          Invoke-SetupGit init -q --bare --template= $stage
+          # Setup has no assigned issue yet. Seed just main, using the same refspec builder as the runner.
+          $spec = Get-JobMirrorRefspecs @('main')
+          $fetch = Invoke-MirrorFetch $stage $source @($spec) 180 -NativeGit
+          if ($fetch.Code -ne 0) { throw "local main seed failed (git exit $($fetch.Code))" }
+          Invoke-SetupGit --git-dir $stage symbolic-ref HEAD refs/heads/main
+        }
         finally { $sourceLock.Dispose() }
-        Invoke-SetupGit --git-dir $stage remote set-url origin $gameOrigin
-        Invoke-SetupGit --git-dir $stage config --replace-all remote.origin.fetch '+refs/heads/*:refs/heads/*'
-        Invoke-SetupGit --git-dir $stage config --add remote.origin.fetch '+refs/tags/*:refs/tags/*'
+        Invoke-SetupGit --git-dir $stage config remote.origin.url $gameOrigin
+        Invoke-SetupGit --git-dir $stage config remote.origin.fetch $spec
         [IO.Directory]::Move($stage, $mirror)
         Write-Host "Created $mirror"
       } else {
@@ -56,7 +62,7 @@ try {
       if (-not (Test-Path -LiteralPath $repo)) {
         $stage = New-SetupStage $root
         $mirrorLock = Open-MirrorWriterLock $mirror "lane-setup-$lane" 'seed new lane checkout' 30
-        try { Invoke-SetupGit clone -q -c core.autocrlf=false --local --template= --no-checkout --single-branch --branch main $mirror $stage }
+        try { Invoke-SetupGit clone -q -c core.autocrlf=false --local --template= --no-checkout --single-branch --branch main --no-tags $mirror $stage }
         finally { $mirrorLock.Dispose() }
         Invoke-SetupGit -C $stage remote set-url origin $gameOrigin
         Invoke-SetupGit -C $stage config core.sparseCheckout true
