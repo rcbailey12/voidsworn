@@ -1785,8 +1785,8 @@ function Current-Body($body, $prefix, [ref]$assignment) {
       branch = [regex]::Match($fixed, '(?im)^[ \t]*Branch:[ \t]*([^ \t\r\n]+)').Groups[1].Value.Trim('`')
     }
   }
-  if ($prefix -eq 'codex' -and $fixed -notmatch '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium)\b') {
-    throw 'current instruction refused: Codex fixed block needs Effort (Codex): high or xhigh; no agent started'
+  if ($prefix -eq 'codex' -and $fixed -notmatch '(?im)\bEffort \(Codex\):[ \t]*(ultra|max|xhigh|high|medium)\b') {
+    throw 'current instruction refused: Codex fixed block needs Effort (Codex): medium, high, xhigh, max or ultra; no agent started'
   }
   if ($current.Count -eq 0) {
     # A new job has no run history to select from. Its one fixed block and entire body are current.

@@ -148,7 +148,7 @@ if ($mode -eq 'prep') {
   if (Test-Path -LiteralPath $rp) { $resume = [IO.File]::ReadAllText($rp) }
   $body = [string]$i.body
   $effort = 'high'
-  if ($body -match '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium)\b') { $effort = $Matches[1].ToLower() }
+  if ($body -match '(?im)\bEffort \(Codex\):[ \t]*(ultra|max|xhigh|high|medium)\b') { $effort = $Matches[1].ToLower() }
   $godot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'
   $task = @"
 # Codex job: issue #$n, "$($i.title)"
