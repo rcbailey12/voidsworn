@@ -10,9 +10,9 @@
 #   the firing ship's ka = max(L / SCALE_K_DIV clamped, VIS_K_FIRE) (fx_ship.gd scale_k, fx_weapons.gd volley);
 #   each round pk = ka x the volley pulse size (plain 0.82 to 1.12, the accent 1.6: _volley_pattern), drawn at rk = pk x
 #     ROUND_SIZE.torp; the body node is scaled rk x unit (fx_weapons.gd _projectile_body; unit 1.0 in battle.gd);
-#   the sweep runs pulse 1.0 and the plain maximum (1.12) only: the game caps a torpedo's drawn pulse at the plain range,
-#     min(pulse, 1.12), so an accented torpedo is drawn at 1.12, never 1.6. That cap lands in issue 2465 (PR 2489), not here; until it
-#     merges, an accented torpedo is drawn larger than the bore this test holds the launchers to;
+#   the sweep runs pulse 1.0, the plain maximum (1.12) and the accent the game draws: 1.6 until the game declares
+#     `const TORP_PULSE_CAP` (issue 2465, PR 2489, Ryan's pick R504: min(pulse, 1.12)), then that cap. So until the cap lands the
+#     Harrow's R504 bore fails here on purpose and the Harrow is not rebaked;
 #   it starts with its origin on the hard point (the tube's exit) and slides LAUNCH_PUSH.torp x pk out along the launch direction
 #     (_launch, _launch_step), which for a tube pointing up past LAUNCH_MAX_RISE is tipped down to it (_launch_dir).
 # A touch is either the round's surface crossing a face (BVH overlap) or a point of a face inside the round's envelope (its
@@ -52,7 +52,18 @@ def game():
         KMIN=_gd('godot/fx/fx_ship.gd', r'const SCALE_K_MIN := ([\d.]+)'),
         KMAX=_gd('godot/fx/fx_ship.gd', r'const SCALE_K_MAX := ([\d.]+)'),
         SHIP_K=_gd('godot/render/hull_table.gd', r'const SHIP_K := ([\d.]+)'))
-    g['SIZES'] = (1.0, g['PULSE_MAX'])   # not the accent: the game caps a torpedo's pulse at the plain maximum (issue 2465, PR 2489)
+    # Artoo on PR 2446 (1122b206): test the size the pinned game draws, not a planned one. The torpedo's drawn pulse is capped only
+    # when the game declares `const TORP_PULSE_CAP := <x>` (issue 2465, PR 2489, in fx_weapons.gd or weapon_weight.gd); until
+    # then the accent (1.6) is swept too, so a Harrow build fails TORP_SWEEP and cannot be rebaked before the cap lands.
+    cap = None
+    for f in (FXW, 'godot/fx/weapon_weight.gd'):
+        fp = os.path.join(REPO, f)
+        if os.path.exists(fp):
+            m = re.search(r'const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', open(fp).read())
+            if m:
+                cap = float(m.group(1))
+    g['CAP'] = cap
+    g['SIZES'] = (1.0, g['PULSE_MAX']) if cap is not None and cap <= g['PULSE_MAX'] else (1.0, g['PULSE_MAX'], cap if cap is not None else g['ACCENT'])
     return g
 
 

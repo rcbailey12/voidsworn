@@ -22,7 +22,7 @@ G = TS.game()
 DECK = ([Vector((1.0, -1.0, 0.25)), Vector((6.0, -1.0, 0.25)), Vector((6.0, 1.0, 0.25)), Vector((1.0, 1.0, 0.25))], [(0, 1, 2, 3)])
 
 
-def touches(R, tail, z):
+def touches(R, tail, z, sizes=None):
     part = HP.torpedo_pair(R, 1.3, 2 * C['TUBE_Y'], s=0.6, cowl=True, tail=tail)
     O = Vector((C['TUBE_X'], 0.0, z))
     V, F = [], []
@@ -33,15 +33,18 @@ def touches(R, tail, z):
     pts = [(Vector(e['pos'][1]) + O, e['axis'][1]) for e in part.fit['exits']]
     sw = TS.Sweep(rnd, {'launcher': (V, F), 'hull': DECK}, pts, 'Destroyer', 9.488, G)
     n = 0
-    for size in G['SIZES']:
+    for size in (sizes or G['SIZES']):
         hit, _ = sw.run(size, steps=16)
         n += sum(len(h) for h in hit.values())
     return n
 
 
-cases = [('the sheet\'s bore (%.3f, tail %.2f)' % (C['TUBE_R'], C['TUBE_TAIL']), touches(C['TUBE_R'], C['TUBE_TAIL'], C['TUBE_Z']), False),
-         ('planted small bore (0.082, round 4)', touches(0.082, 0.0, C['TUBE_Z']), True),
-         ('sheet bore, fittings at the mouth (tail 0)', touches(C['TUBE_R'], 0.0, C['TUBE_Z']), True)]
+CAPPED = (1.0, G['PULSE_MAX'])   # the sizes once the game declares TORP_PULSE_CAP (issue 2465, R504)
+print('game torpedo sizes swept now:', G['SIZES'], '(cap %s)' % G['CAP'])
+cases = [('the sheet\'s bore (%.3f, tail %.2f), capped' % (C['TUBE_R'], C['TUBE_TAIL']), touches(C['TUBE_R'], C['TUBE_TAIL'], C['TUBE_Z'], CAPPED), False),
+         ('the sheet\'s bore at the 1.6 accent (no cap)', touches(C['TUBE_R'], C['TUBE_TAIL'], C['TUBE_Z'], (G['ACCENT'],)), True),
+         ('planted small bore (0.082, round 4)', touches(0.082, 0.0, C['TUBE_Z'], CAPPED), True),
+         ('sheet bore, fittings at the mouth (tail 0)', touches(C['TUBE_R'], 0.0, C['TUBE_Z'], CAPPED), True)]
 bad = 0
 for name, n, want in cases:
     got = n > 0
