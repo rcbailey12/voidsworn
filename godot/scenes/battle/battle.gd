@@ -5314,12 +5314,17 @@ func _cell_reach(foot: float, rng: int) -> Callable:
 # The outer edges of the cells within rng of a stern at (0,0) or a bow at (1,0), in the fan's frame. Each edge between a
 # legal cell and an illegal neighbour runs between the two corners it shares, a corner being the middle of three cells;
 # the third entry of each triple points from the edge into its legal cell.
+# Sol round 6: a corner is known by the three cells that meet there (sorted), never by its world position, and its point
+# is worked out once from the grid alone (no board offset), so the two edges that share it get the same key and point.
+var _reach_ckeys := {}   # range -> Array of corner keys, two per outline edge (its start and end)
+
+
 func _cell_outline(rng: int) -> PackedVector2Array:
-	var ws: Vector3 = board.hex_world(0, 0)
-	var wb: Vector3 = board.hex_world(1, 0)
-	var mid := (ws + wb) * 0.5
-	var ax := (wb - ws).normalized()
-	var az := ax.cross(Vector3.UP)   # starboard, as a ship's basis turns it
+	var ref := func(h: Vector2i) -> Vector2:   # the fan frame: stern (0,0) and bow (1,0) either side of the origin on +x
+		var p := Vector2(board.HW * (float(h.x) + float(h.y) / 2.0), 1.5 * board.HS * float(h.y))
+		return Vector2(p.x - board.HW * 0.5, p.y)
+	var corner_at := {}
+	var keys: Array = []
 	var out := PackedVector2Array()
 	for q in range(-rng - 1, rng + 3):
 		for r in range(-rng - 1, rng + 2):
@@ -5330,12 +5335,17 @@ func _cell_outline(rng: int) -> PackedVector2Array:
 				var n: Vector2i = h + _CELL_DIRS[i]
 				if _cell_in(n, rng):
 					continue
-				var c: Vector3 = board.hex_world(h.x, h.y) + board.hex_world(n.x, n.y)
 				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
-					var w: Vector3 = (c + board.hex_world(m.x, m.y)) / 3.0 - mid
-					out.append(Vector2(w.dot(ax), w.dot(az)))
-				var inward: Vector3 = board.hex_world(h.x, h.y) - board.hex_world(n.x, n.y)
-				out.append(Vector2(inward.dot(ax), inward.dot(az)).normalized())
+					var trio: Array = [h, n, m]
+					trio.sort()
+					var k := "%s|%s|%s" % trio
+					if not corner_at.has(k):
+						corner_at[k] = (ref.call(trio[0]) + ref.call(trio[1]) + ref.call(trio[2])) / 3.0
+					out.append(corner_at[k])
+					keys.append(k)
+				out.append((ref.call(h) - ref.call(n)).normalized())
+	_reach_ckeys[rng] = keys
+	_reach_links.erase(rng)
 	return out
 
 
@@ -5367,29 +5377,76 @@ static func _clip_wedge(a: Vector2, b: Vector2, lo: float, span: float) -> Array
 	return [a, cut] if ina else [cut, b]
 
 
-# R497 (sol round 4 on PR 2508): a two-hex fan's rim runs along the clipped cell edges themselves, a stepped hex rim like
-# the move-range outline, never a chord across a corner. The stroke sits inside the legal cells (from a hair in to w in).
-func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, a0: float, a1: float, w: float, c: Color, keep) -> void:
+# R497 (sol rounds 4 and 5 on PR 2508): a two-hex fan's rim runs along the legal cells' outer edges, a stepped hex rim
+# like the move-range outline, never a chord across a corner. The stroke sits inside the legal cells (from a hair in to w
+# in) as one connected strip: neighbouring edges meet at a shared mitred corner, so there is no gap at an outer corner and
+# no doubled patch at an inner one (the edge line blends additively). Each edge's piece is clipped to the arc's bearings;
+# a piece the board clip drops leaves its gap open, never bridged.
+var _reach_links := {}   # range -> PackedInt32Array: for edge k, [2k] the edge before it on the outline, [2k + 1] the one after
+
+
+func _cell_links(rng: int, cells: PackedVector2Array) -> PackedInt32Array:
+	if _reach_links.has(rng):
+		return _reach_links[rng]
+	var keys: Array = _reach_ckeys[rng]   # sol round 6: by grid corner, never by rounded position
+	var starts := {}
+	var ends := {}
+	var n := cells.size() / 3
+	for k in n:
+		starts[keys[2 * k]] = k
+		ends[keys[2 * k + 1]] = k
+	var links := PackedInt32Array()
+	links.resize(n * 2)
+	for k in n:
+		links[2 * k] = int(ends.get(keys[2 * k], k))
+		links[2 * k + 1] = int(starts.get(keys[2 * k + 1], k))
+	_reach_links[rng] = links
+	return links
+
+
+# The mitre at a corner between edges with inward normals n0 and n1: the step that puts a point depth d in from both.
+static func _mitre(n0: Vector2, n1: Vector2) -> Vector2:
+	return (n0 + n1) / (1.0 + n0.dot(n1))
+
+
+# Clip a convex polygon to the side of the line through the origin along d where d.cross(p) * side >= 0.
+static func _clip_half(poly: Array, d: Vector2, side: float) -> Array:
+	var out: Array = []
+	for i in poly.size():
+		var p: Vector2 = poly[i]
+		var q: Vector2 = poly[(i + 1) % poly.size()]
+		var sp := d.cross(p) * side
+		var sq := d.cross(q) * side
+		if sp >= 0.0:
+			out.append(p)
+		if (sp >= 0.0) != (sq >= 0.0):
+			out.append(p + (q - p) * (sp / (sp - sq)))
+	return out
+
+
+func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: int, a0: float, a1: float, w: float, c: Color, keep) -> void:
 	var full := a1 - a0 >= 300.0
-	for i in range(0, cells.size(), 3):
-		var seg := [cells[i], cells[i + 1]] if full else _clip_wedge(cells[i], cells[i + 1], deg_to_rad(a0), deg_to_rad(a1 - a0))
-		if seg.is_empty():
-			continue
-		var nrm: Vector2 = cells[i + 2]
-		var p0: Vector2 = seg[0]
-		var p1: Vector2 = seg[1]
+	var dlo := Vector2(cos(deg_to_rad(a0)), sin(deg_to_rad(a0)))
+	var dhi := Vector2(cos(deg_to_rad(a1)), sin(deg_to_rad(a1)))
+	var links := _cell_links(rng, cells)
+	for k in cells.size() / 3:
+		var pa: Vector2 = cells[3 * k]
+		var pb: Vector2 = cells[3 * k + 1]
+		var nrm: Vector2 = cells[3 * k + 2]
+		var ma := _mitre(cells[3 * links[2 * k] + 2], nrm)
+		var mb := _mitre(nrm, cells[3 * links[2 * k + 1] + 2])
 		# issue 1446: drop a stretch whose stroke lies off the board, judged at the stroke itself (inset into its legal cell),
 		# never at the shared edge, which can round onto the off-board neighbour (Artoo on PR 2508)
-		var mid := (p0 + p1) * 0.5 + nrm * (w * 0.5 + 0.05)
+		var mid := (pa + pb) * 0.5 + nrm * (w * 0.5 + 0.05)
 		if keep != null and not bool(keep.call(Vector3(mid.x, 0.0, mid.y))):
 			continue
-		var o0 := p0 + nrm * 0.05
-		var o1 := p1 + nrm * 0.05
-		var i0 := p0 + nrm * (w + 0.05)
-		var i1 := p1 + nrm * (w + 0.05)
-		for v in [o0, o1, i1, o0, i1, i0]:
-			st.set_color(c)
-			st.add_vertex(Vector3(v.x, 0.0, v.y))
+		var poly: Array = [pa + ma * 0.05, pb + mb * 0.05, pb + mb * (w + 0.05), pa + ma * (w + 0.05)]
+		if not full:   # the arc spans under 180 degrees: between its two bearing lines
+			poly = _clip_half(_clip_half(poly, dlo, 1.0), dhi, -1.0)
+		for j in range(1, poly.size() - 1):
+			for v in [poly[0], poly[j], poly[j + 1]]:
+				st.set_color(c)
+				st.add_vertex(Vector3((v as Vector2).x, 0.0, (v as Vector2).y))
 
 
 static func _cell_in(h: Vector2i, rng: int) -> bool:
@@ -5489,7 +5546,7 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 			st.set_color(c)
 			st.add_vertex(v)
 	if not cells.is_empty():
-		_cell_rim_tris(st, cells, a0, a1, w, c, keep)
+		_cell_rim_tris(st, cells, int(round((rad - 0.5) / board.HW)), a0, a1, w, c, keep)
 	if sides[1] - sides[0] < 300.0:
 		for a in sides:
 			var d := Vector3(cos(deg_to_rad(a)), 0, sin(deg_to_rad(a)))
