@@ -318,7 +318,7 @@ def build(K):
         # No extra smooth liner: it used to hide the internal rings and the capped bow face.
     # the bow face round the tubes: torn plates bolted over the block's face, not one smooth plane (round 2)
     for k, (y, z, w, h, m) in enumerate(((0.0, 0.66, 1.9, 0.22, 'iron'), (1.42, 0.3, 0.22, 0.62, 'soot2'), (-1.42, 0.25, 0.22, 0.7, 'rust'),
-                                          (0.95, -0.95, 0.75, 0.16, 'soot2'), (-0.9, -0.95, 0.7, 0.16, 'iron'), (0.0, 0.42, 0.24, 0.3, 'pale'))):
+                                          (0.95, -0.95, 0.75, 0.16, 'soot2'), (-0.9, -0.95, 0.7, 0.16, 'iron'), (0.0, 0.38, 0.24, 0.3, 'pale'))):   # FP5 clear under FP0 (issue 2460 round 3, CROSS)
         K.patch('FP%d' % k, (8.0, y, z), (1, 0, 0), w, h, ang=0.02 * (k - 2), lift=0.02, t=0.05, m=m, inv='bow_plates')
     K.tube('I3', (8.1, 0.0, -0.86), 0.1, 0.42, grille=True, bands=2, inv='scoop', what='wake-sniffer scoop with a grille', note='chin scoop (designs.md)')
     for side, fi in ((1, 'J1'), (-1, 'J2')):

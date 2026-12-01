@@ -5,8 +5,11 @@ const UiScale := preload("res://ui/ui_scale.gd")
 
 class TestMain extends Main:
 	var saves := 0
+	var mock_bc7_available := false
 	func _ready() -> void:
 		pass
+	func world_bc7_available() -> bool:
+		return mock_bc7_available or super.world_bc7_available()
 	func save_settings() -> void:
 		saves += 1
 		super.save_settings()
@@ -47,6 +50,7 @@ func _run() -> void:
 	f.close()
 	root.size = Vector2i(1920, 1080)
 	var main := TestMain.new()
+	main.mock_bc7_available = true   # The headless renderer cannot sample BC7.
 	root.add_child(main)
 	main._load_settings()
 	root.msaa_3d = Viewport.MSAA_4X
@@ -101,6 +105,48 @@ func _run() -> void:
 		back.free()
 	print(("PASS" if drag_ok else "FAIL") + ": a volume drag saves once when it ends, a key step saves at once (issue 1559 item 23)")
 	ok = ok and drag_ok
+	# Issue 2302: old settings default to Off, both choices save once, and the worker preference follows them.
+	var compression := _row_button(main.title.settings_panel, "World texture compression")
+	var bc7_ok := compression != null and not compression.disabled and compression.text == "Off" and not Main.WORLD_BAKE.bc7_enabled
+	if bc7_ok:
+		var saves_before := main.saves
+		compression.pressed.emit()
+		var restored := TestMain.new()
+		restored.mock_bc7_available = true
+		restored._load_settings()
+		bc7_ok = compression.text == "BC7" and main.saves == saves_before + 1 and Main.WORLD_BAKE.bc7_enabled
+		bc7_ok = bc7_ok and restored.settings.get("world_bc7", false) == true
+		restored.free()
+		compression.pressed.emit()
+		var saved := Main._read_settings_file(Main.SETTINGS_PATH) as Dictionary
+		bc7_ok = bc7_ok and compression.text == "Off" and main.saves == saves_before + 2 and not Main.WORLD_BAKE.bc7_enabled
+		bc7_ok = bc7_ok and saved.get("world_bc7", true) == false
+	print(("PASS" if bc7_ok else "FAIL") + ": World texture compression defaults to Off and saves and applies both choices")
+	ok = ok and bc7_ok
+	# Move a saved BC7 preference to a build where the encoder probe fails.
+	var stale := main.settings.duplicate()
+	stale["world_bc7"] = true
+	var fixture_ok := Main._write_settings(JSON.stringify(stale), Main.SETTINGS_PATH)
+	Main.WORLD_BAKE._bc7_encoder_available = false
+	main.mock_bc7_available = false
+	main._load_settings()
+	main._apply_settings()
+	main.show_title()
+	main.title._settings()
+	for i in 3: await process_frame
+	compression = _row_button(main.title.settings_panel, "World texture compression")
+	var unavailable_ok := fixture_ok and compression != null and compression.disabled and compression.text == "Off"
+	if compression != null:
+		var saves_before := main.saves
+		compression.pressed.emit()
+		unavailable_ok = unavailable_ok and not compression.tooltip_text.is_empty() and main.saves == saves_before
+	var saved_off: bool = main.settings.get("world_bc7", true) == false and not Main.WORLD_BAKE.bc7_enabled
+	main.save_settings()
+	var saved := Main._read_settings_file(Main.SETTINGS_PATH) as Dictionary
+	unavailable_ok = unavailable_ok and saved_off and saved != null and saved.get("world_bc7", true) == false
+	Main.WORLD_BAKE.clear_static()
+	print(("PASS" if unavailable_ok else "FAIL") + ": unavailable BC7 explains disabled Off and clears a stale BC7 preference")
+	ok = ok and unavailable_ok
 	# Issue 2161 follow-up: a settings write that cannot reach the disk keeps the old file, says so on screen, and a
 	# damaged file falls back to the last good copy
 	var before_fail := FileAccess.get_file_as_string(Main.SETTINGS_PATH)

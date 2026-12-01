@@ -476,6 +476,11 @@ def build(K):
     organ('HX2', HP.exchanger(1.4, 1.2, 0.6, 9), -5.3, 'heat exchanger', 'exchanger', 'the reactor\'s second coolant exchanger', 'exchangers')
     organ('HX3', HP.exchanger(1.4, 1.2, 0.6, 9), -7.5, 'heat exchanger', 'exchanger', 'the drives\' coolant exchanger, over the engine feeds', 'exchangers')
     organ('HX4', HP.exchanger(1.2, 1.2, 0.6, 7), -10.4, 'heat exchanger', 'exchanger', 'the drives\' second coolant exchanger, under the stern bridge\'s aft edge', 'exchangers')
+    def dive(pts, floor_a, r, floor_b=None):
+        # a run's two ends bend down through a 45 degree knee and go into the deck (to 0.02 under its face at floor_a / floor_b)
+        (xa_, y_, za), (xb2, _, zb) = pts[0], pts[-1]; s_ = 1.0 if xa_ > xb2 else -1.0; fb = floor_a if floor_b is None else floor_b
+        k_ = min(za - floor_a, zb - fb) * 0.5
+        return [(xa_, y_, floor_a - 0.02), (xa_, y_, za - k_), (xa_ - s_ * k_, y_, za)] + [(xb2 + s_ * k_, y_, zb), (xb2, y_, zb - k_), (xb2, y_, fb - 0.02)]
     ends = [CAN1 - 0.3] + sorted(BANDS, reverse=True) + [CAN0 + 0.05]
     k = 0
     for a, b in zip(ends, ends[1:]):
@@ -483,7 +488,9 @@ def build(K):
         if xa - xb_ < 0.6:
             continue
         for side in (1, -1):
-            K.pipe('PT%d%s' % (k, 'p' if side > 0 else 's'), [(xa, side * 1.05, NF_CAN + 0.28), (xb_, side * 1.05, NF_CAN + 0.28)], r=0.16, inv='trunks',
+            # issue 2460 round 3 (the fit check's STRUT test on pipes): a run that stopped in the open canyon ended in mid-air
+            # on its flange; each end now bends down through a knee into the deck (dive() below), a deck collar where it enters
+            K.pipe('PT%d%s' % (k, 'p' if side > 0 else 's'), dive([(xa, side * 1.05, NF_CAN + 0.28), (xb_, side * 1.05, NF_CAN + 0.28)], NF_CAN, 0.16), r=0.16, sunk=True, inv='trunks',
                    note='armoured power trunk: the reactor\'s power forward to the ion cannon and aft to the drives, coupled at each module band')
             K.features[-1]['what'] = 'power trunk, %.1f long' % (xa - xb_)
         k += 1
@@ -502,7 +509,7 @@ def build(K):
         for side in (1, -1):
             def zl(x):
                 return NF_CAN + 0.45 * (lerp_tab(ZT, x) - NF_CAN) + 0.17
-            K.pipe('CL%d%s' % (k, 'p' if side > 0 else 's'), [(b, side * 1.64, zl(b)), (a, side * 1.64, zl(a))], r=0.07, inv='coolant_lines',
+            K.pipe('CL%d%s' % (k, 'p' if side > 0 else 's'), dive([(b, side * 1.64, zl(b)), (a, side * 1.64, zl(a))], zl(b) - 0.17, 0.07, zl(a) - 0.17), r=0.07, sunk=True, inv='coolant_lines',
                    note='coolant line on the canyon ledge: the exchangers\' loop out to the ridges\' plant rooms')
             K.features[-1]['what'] = 'coolant line, %.1f long' % (b - a)
     # the engine room's control windows on the stern deck's fore face, overlooking the canyon (IM5's blue-lit canyon end)

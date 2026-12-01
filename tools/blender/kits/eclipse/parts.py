@@ -87,6 +87,8 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
     revolve's) from x0 to x1, at the hull's own plate size in world units, so a big part carries the hull's detail density as
     a small one does: each plate a thin chamfered slab with a gap round it, its thickness varied plate to plate. skip: face
     indices to leave bare (a conduit runs there). One comp per material."""
+    if x1 - x0 < 0.05:
+        return   # issue 2460 (sol round 3): a span too short for a course; its plates came out inside out and crossing
     ap = r * math.cos(math.pi / n); fw = 2 * r * math.sin(math.pi / n)
     across = max(1, int(round(fw / size[0]))); along = max(1, int(round((x1 - x0) / size[1])))
     g = min(0.025, fw / across * 0.12, (x1 - x0) / along * 0.12)
@@ -189,6 +191,8 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
             c, s_ = math.cos(a), math.sin(a)
             p.add('vane_halo%d' % i, 'body', 'gunv', rod((xh + th * 2.2, (rb_ + t * 0.5) * c, (rb_ + t * 0.5) * s_),
                                                          (xh + th * 2.2, (halo + th * 1.2) * c, (halo + th * 1.2) * s_), th * 0.7, 6))
+            # sol round 3: a paired exception only: the arm is rooted through its own vane (the one at its angle), tied to it
+            p.comps[-1]['tie'] = 'vane%d' % (int(round((i + 0.5) * struts / 4 - 0.5)) % struts)
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.1, front=P((xf, 0, 0)), body_r=br)
     return p
 
@@ -339,6 +343,15 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
         p.add('shade%d' % (j + 1), 'body', 'mauve' if j != 1 else 'violet', moved(up, E))
     _, rim = _shade(R, 74, slot, 0.48 * s, 0.03 * s, lean=0.22, cx=cx, droop=0.75)
     p.add('corona', 'body', 'corona', moved(rim, E))
+    # issue 2460 round 3 (the fit check's DRESS test): the upper shade hung over the rails' slot with nothing holding it. Two
+    # slot posts, out at the shade's flanks clear of the rails, carry it on the lower shade (each bedded 0.02 s in both)
+    for sgn in (1, -1):
+        a = math.radians(50.0) * sgn; c_, s_ = math.cos(a), math.sin(a)
+        f_lo = 50.0 / 68; zt_lo = -0.2 * s + (-slot + 0.2 * s) * (1 - 0.2 * f_lo * f_lo); rt_lo = R + 0.25 * (zt_lo + 0.2 * s)
+        tk_lo = 0.03 * s * (1 - 0.45 * f_lo); tk_up = 0.03 * s * (1 - 0.45 * 50.0 / 74)
+        q0 = Vector((cx + (rt_lo + tk_lo * 0.5) * c_, (rt_lo + tk_lo * 0.5) * s_, zt_lo - 0.02 * s))
+        q1 = Vector((cx + (R + tk_up * 0.5) * c_, (R + tk_up * 0.5) * s_, slot + 0.02 * s))
+        p.add('slotpost%d' % (sgn > 0), 'body', 'gunv', moved(rod(q0, q1, min(tk_lo, tk_up) * 0.45, 8), E))
     # the second layer, stepped in from the rim on the shade's front face (as the crescent's upper layer), and two thin plate
     # courses across the front at the hull's plate scale
     ly, _ = _shade(R + 0.03 * s, 52, slot + 0.02 * s, 0.32 * s, 0.022 * s, lean=0.22, cx=cx, droop=0.6)
@@ -346,8 +359,20 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
     for j, za in enumerate((0.15 * s, 0.25 * s)):
         rb, _ = _shade(R + 0.032 * s + 0.022 * s - 0.22 * (za - slot), 58 - 10 * j, za, za + 0.025 * s, 0.012 * s, cx=cx, droop=0.0, n=20, bevel=0.2)
         p.add('layer%d' % (j + 1), 'body', 'gunv', moved(rb, E))
+        p.comps[-1]['tie'] = 'layer0'   # a plate course laid across the second layer (clash.py CROSS: one unit)
     # capacitor banks: low layered crescent fins behind the slot
     _crescent_stack(p, 'capacitor', E, R * 0.8, cx, -0.14 * s, 0.14 * s, 0.026 * s, 60, 3, 0.06 * s)
+    # issue 2460 round 3 (the fit check's DRESS test): the fins stood apart in the air behind the slot, and the elevating mass
+    # (shades, rails, fins) touched the yokes only by chance. A bus bar runs through the fins' centres to the rails' breech, and
+    # a trunnion arm from each yoke's head carries the lower shade from behind
+    xs_ = [cx - 0.06 * s * (j + 1) + R * 0.8 * (1 - 0.16 * (j + 1)) for j in range(3)]
+    p.add('busbar', 'body', 'gunv', moved(rod((xs_[-1] - 0.012 * s, 0.0, 0.0), (xs_[0] + 0.016 * s, 0.0, 0.0), 0.014 * s, 8), E))
+    zp = (-0.2 * s - slot) / 2
+    rp_ = R + 0.25 * (zp + 0.2 * s)
+    for sgn in (1, -1):
+        y_ = 0.17 * s; a_ = math.asin(min(0.95, y_ / rp_)); f_ = math.degrees(a_) / 68
+        xb_ = cx + rp_ * math.cos(a_) + 0.03 * s * (1 - 0.45 * f_) * 0.5
+        p.add('trunarm%d' % (sgn > 0), 'body', 'gunv', moved(rod((0.0, sgn * y_, 0.0), (xb_, sgn * y_, zp), 0.02 * s, 8), E))
     xf = cx + R + 0.04 * s
     gap = cal * 3.6
     L = blen * 1.3

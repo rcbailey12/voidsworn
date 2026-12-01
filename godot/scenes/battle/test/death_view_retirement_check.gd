@@ -154,16 +154,15 @@ func _board_mark_death(battle: BattleFixture, scout: SV, anchor: SV) -> void:
 	anchor.set_marker(false)
 	anchor.position.x = 40.0
 	scout.set_selected(true)
-	var mat := scout.ring.material_override as StandardMaterial3D
 	battle.cam.r = 170.0
 	battle.cam.snap()
 	battle._board_marks(true)
-	var full := mat.albedo_color.a
+	var full := scout.ring_color().a
 	_check(scout.ring.visible and anchor.marker.visible and full > 0.0, "the board shows live marks at radius 170")
 	battle.cam.r = 65.0
 	battle.cam.snap()
 	battle._board_marks(true)
-	_check(scout.ring.visible and mat.albedo_color.a > 0.0 and mat.albedo_color.a < full, "rings fade below radius 75")
+	_check(scout.ring.visible and scout.ring_color().a > 0.0 and scout.ring_color().a < full, "rings fade below radius 75")
 	battle.cam.r = 52.0
 	battle.cam.snap()
 	battle._board_marks(true)
@@ -177,7 +176,7 @@ func _board_mark_death(battle: BattleFixture, scout: SV, anchor: SV) -> void:
 	anchor.position.x = 9.0
 	battle.game_t += 0.2
 	battle._board_marks(true)
-	_check(scout.ring.visible and mat.albedo_color.a > 0.0 and mat.albedo_color.a < full, "a dying ship fades its own ring")
+	_check(scout.ring.visible and scout.ring_color().a > 0.0 and scout.ring_color().a < full, "a dying ship fades its own ring")
 	battle.game_t += 0.25
 	battle._board_marks(true)
 	_check(not scout.ring.visible and not anchor.marker.visible, "a neighbour cannot cross a dying hull even after its ring is gone")

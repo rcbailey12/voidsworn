@@ -184,7 +184,11 @@ and lightning each chose their own width, glow and colour, so the board read as 
 How it works (issue 1374): `godot/render/line_style.gd` is the one place to change a line. Its `ROLE` table holds every
 line colour and strength (grid per look, move hexes and path, hover, threat, targets, blocked shots, each terrain, hazard
 and objective edge, the solid rim, storm bolt colours). Its constants set the width rule
-(`CORE_W` world units up close, never under `CORE_PX` screen pixels), the fade law (a line the pixel floor widens dims in
+(`CORE_W` world units up close, never under `CORE_PX` screen pixels and never over `CORE_MAX_PX` screen pixels; strokes
+drawn in the fragment shader measure width on the true screen gradient and use `fwidth` only to soften edges, while
+the grid and hex rings size from camera distance; issue 2464), the close-range ceilings for the
+drop-line under a raised hull (`DROP_MAX_PX` wide) and its anchor dot (`DOT_MAX_PX` across the whole disc, soft edge
+included, after hover growth), the fade law (a line the pixel floor widens dims in
 step, `WIDEN_DIM`), the glow band (`GLOW_W`, starting at `GLOW_K` of the core) and the edge shimmer (`BREATH`). Grid,
 target and hover rings are core only (no glow), so the grid stays faint. Shaders include `LS.GLSL`; meshes use
 `LS.strip_into` and `LS.material`. Never add a line with its own width, glow or colour: add a role. Torpedo lanes and

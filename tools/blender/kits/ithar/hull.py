@@ -625,6 +625,7 @@ def star_torpedo(K, fid, pos, length, r0, cradle_up, note='', dorsal=False):
         fin, edge = _swept_fin(-0.34 * L, -0.02 * L, rad, r0 * (1.35 if k < 2 else 1.0), 0.26 * L, a, r0 * 0.08)
         p.add('star_fin%d' % k, 'mount', 'gw_pearl', fin)
         p.add('star_fin%d_silver' % k, 'mount', 'gw_silver', tube_mesh(edge, [r0 * 0.028] * len(edge), 6))
+        p.comps[-1]['tie'] = 'star_fin%d' % k   # the silver edge bead laid along its own fin (clash.py CROSS)
     # the tail drive: a rose-cut lens over a white bloom
     xe = -0.47 * L
     p.add('star_tail_bloom', 'mount', 'gw_beam', ellipsoid((xe, 0, 0), (0.03 * L, r0 * 0.30, r0 * 0.30), 18, 8))
