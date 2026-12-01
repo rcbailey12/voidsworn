@@ -462,7 +462,7 @@ def run(K, out, code, length, verbose=True):
 
     # a K.no_cross member with no faces is a declaration that grants nothing: an error, never a silent drop
     for pid in sorted(xgroup, key=pid_str):
-        if not pieces[pid]['isl']:
+        if pieces[pid]['name'] not in rindex:   # rec holds every object with faces, a K.cross_ok one included
             bad_decl(pid, 'no_cross ' + xgroup[pid][0], 'no_cross: the member has no mesh')
 
     # 1. each laid piece's host piece

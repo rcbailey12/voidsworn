@@ -493,6 +493,16 @@ def _(K):
     K.obj('E11_feather_0_1', ([], []), nocross='feathers', nocross_unit='1')
 
 
+# sol run 9 on 0ca7e147
+@case('a meshed K.cross_ok member of a K.no_cross group is not an error; a faceless one is (sol run 9)', dict(CROSS=1, FAILS=[
+        'E11_feather_0_2 | no_cross feathers']))
+def _(K):
+    K.hull()
+    K.obj('E11_feather_0_0', box((-1, -0.5, 1.0), (1, 0.5, 1.1)), nocross='feathers', nocross_unit='0')
+    K.obj('E11_feather_0_1', box((0, -0.2, 0.95), (2, 0.2, 1.2)), nocross='feathers', nocross_unit='1', cross_ok='inlay by design')
+    K.obj('E11_feather_0_2', ([], []), nocross='feathers', nocross_unit='2')
+
+
 bad = 0
 for name, fn, want in CASES:
     K = FakeK(); fn(K)
