@@ -51,6 +51,16 @@ for name, n, want in cases:
     got = n > 0
     print('%-45s touching poses %4d  %s' % (name, n, 'ok' if got == want else 'WRONG'))
     bad += got != want
+# the cap parser (Codex sol on PR 2446 at b6bf64d1): only a clamp on the drawn PRODUCT counts. Lines from PR 2489's two revisions.
+DECL = 'const TORP_PULSE_CAP := 1.12\n'
+parse = [('2489 d634d7f6: k * min(pulse, cap), one factor', DECL + '\t\tvar body_scale: float = k * min(pulse, TORP_PULSE_CAP) * round_size\n', None),
+         ('2489 ab87d932: minf(vs * pulse, cap), the product', DECL + '\t\t\tbody_scale = (k / vs) * minf(vs * pulse, TORP_PULSE_CAP) * round_size\n', 1.12),
+         ('declared but never used', DECL, None),
+         ('no declaration', '\t\tvar body_scale := rk\n', None)]
+for name, txt, want in parse:
+    got = TS.cap_from_text(txt)
+    print('%-52s cap %-5s %s' % (name, got, 'ok' if got == want else 'WRONG'))
+    bad += got != want
 no_torp = TS.gate(None, dict(features=[dict(id='G1', weapon='las', muzzle=[[0, 0, 0]])]), 'voidsworn_S8')
 print('%-45s TORP_SWEEP %d  %s' % ('a sheet with no torp launcher', no_torp, 'ok' if no_torp == 0 else 'WRONG'))
 bad += no_torp != 0
