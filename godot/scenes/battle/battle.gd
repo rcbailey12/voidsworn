@@ -5314,12 +5314,17 @@ func _cell_reach(foot: float, rng: int) -> Callable:
 # The outer edges of the cells within rng of a stern at (0,0) or a bow at (1,0), in the fan's frame. Each edge between a
 # legal cell and an illegal neighbour runs between the two corners it shares, a corner being the middle of three cells;
 # the third entry of each triple points from the edge into its legal cell.
+# Sol round 6: a corner is known by the three cells that meet there (sorted), never by its world position, and its point
+# is worked out once from the grid alone (no board offset), so the two edges that share it get the same key and point.
+var _reach_ckeys := {}   # range -> Array of corner keys, two per outline edge (its start and end)
+
+
 func _cell_outline(rng: int) -> PackedVector2Array:
-	var ws: Vector3 = board.hex_world(0, 0)
-	var wb: Vector3 = board.hex_world(1, 0)
-	var mid := (ws + wb) * 0.5
-	var ax := (wb - ws).normalized()
-	var az := ax.cross(Vector3.UP)   # starboard, as a ship's basis turns it
+	var ref := func(h: Vector2i) -> Vector2:   # the fan frame: stern (0,0) and bow (1,0) either side of the origin on +x
+		var p := Vector2(board.HW * (float(h.x) + float(h.y) / 2.0), 1.5 * board.HS * float(h.y))
+		return Vector2(p.x - board.HW * 0.5, p.y)
+	var corner_at := {}
+	var keys: Array = []
 	var out := PackedVector2Array()
 	for q in range(-rng - 1, rng + 3):
 		for r in range(-rng - 1, rng + 2):
@@ -5330,12 +5335,17 @@ func _cell_outline(rng: int) -> PackedVector2Array:
 				var n: Vector2i = h + _CELL_DIRS[i]
 				if _cell_in(n, rng):
 					continue
-				var c: Vector3 = board.hex_world(h.x, h.y) + board.hex_world(n.x, n.y)
 				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
-					var w: Vector3 = (c + board.hex_world(m.x, m.y)) / 3.0 - mid
-					out.append(Vector2(w.dot(ax), w.dot(az)))
-				var inward: Vector3 = board.hex_world(h.x, h.y) - board.hex_world(n.x, n.y)
-				out.append(Vector2(inward.dot(ax), inward.dot(az)).normalized())
+					var trio: Array = [h, n, m]
+					trio.sort()
+					var k := "%s|%s|%s" % trio
+					if not corner_at.has(k):
+						corner_at[k] = (ref.call(trio[0]) + ref.call(trio[1]) + ref.call(trio[2])) / 3.0
+					out.append(corner_at[k])
+					keys.append(k)
+				out.append((ref.call(h) - ref.call(n)).normalized())
+	_reach_ckeys[rng] = keys
+	_reach_links.erase(rng)
 	return out
 
 
@@ -5378,17 +5388,18 @@ var _reach_links := {}   # range -> PackedInt32Array: for edge k, [2k] the edge 
 func _cell_links(rng: int, cells: PackedVector2Array) -> PackedInt32Array:
 	if _reach_links.has(rng):
 		return _reach_links[rng]
+	var keys: Array = _reach_ckeys[rng]   # sol round 6: by grid corner, never by rounded position
 	var starts := {}
 	var ends := {}
 	var n := cells.size() / 3
 	for k in n:
-		starts[Vector2i(roundi(cells[3 * k].x * 1000.0), roundi(cells[3 * k].y * 1000.0))] = k
-		ends[Vector2i(roundi(cells[3 * k + 1].x * 1000.0), roundi(cells[3 * k + 1].y * 1000.0))] = k
+		starts[keys[2 * k]] = k
+		ends[keys[2 * k + 1]] = k
 	var links := PackedInt32Array()
 	links.resize(n * 2)
 	for k in n:
-		links[2 * k] = int(ends.get(Vector2i(roundi(cells[3 * k].x * 1000.0), roundi(cells[3 * k].y * 1000.0)), k))
-		links[2 * k + 1] = int(starts.get(Vector2i(roundi(cells[3 * k + 1].x * 1000.0), roundi(cells[3 * k + 1].y * 1000.0)), k))
+		links[2 * k] = int(ends.get(keys[2 * k], k))
+		links[2 * k + 1] = int(starts.get(keys[2 * k + 1], k))
 	_reach_links[rng] = links
 	return links
 

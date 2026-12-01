@@ -548,16 +548,29 @@ func _two_hex_pivot_obstacles() -> void:
 # hexes in range along a bearing must be inside the rim, hexes out of range outside it.
 func _two_hex_fan_reach() -> void:
 	# the enemy fan stops at the board edge (issue 1446): each case lays its own board, q and r from c[5][0] to c[5][1]
-	# (restored after). The last is sol's 7 by 7 board: the range-5 edge ahead of the bow meets the map edge at (6, 4)
+	# (restored after), uncentred (no board offset). The third is sol's 7 by 7 board: the range-5 edge ahead of the bow meets
+	# the map edge at (6, 4). The last is generated battle s9 as the game lays it, centred on the world origin, with the
+	# Ascendant (a dreadnought) at (5, 4) facing 1: sol round 6 found its range-5 starboard rim drawn twice at one corner
+	# when corners were matched by rounded world position. Facing is c[6]; in and out hexes are null where not checked.
 	var saved_index: Dictionary = battle.board.index
-	for c in [[10, 8, 8, [19, 8], [15, 13], [-20, 40]], [0, 0, 5, [6, 0], [-3, 6], [-20, 40]], [0, 4, 5, [6, 4], [6, 6], [0, 6]]]:
+	var saved_o := Vector2(battle.board.ox, battle.board.oz)
+	for c in [[10, 8, 8, [19, 8], [15, 13], [-20, 40], 0], [0, 0, 5, [6, 0], [-3, 6], [-20, 40], 0],
+			[0, 4, 5, [6, 4], [6, 6], [0, 6], 0], [5, 4, 5, null, null, "s9", 1]]:
 		battle.board.index = {}
-		for q in range(int(c[5][0]), int(c[5][1]) + 1):
-			for r in range(int(c[5][0]), int(c[5][1]) + 1):
-				battle.board.index[battle.board.key(q, r)] = 0
-		var padded: bool = int(c[5][1]) >= 40
+		battle.board.ox = 0.0
+		battle.board.oz = 0.0
+		if c[5] is String:
+			_lay_scenario_board(str(c[5]))
+		else:
+			for q in range(int(c[5][0]), int(c[5][1]) + 1):
+				for r in range(int(c[5][0]), int(c[5][1]) + 1):
+					battle.board.index[battle.board.key(q, r)] = 0
+		var padded: bool = not (c[5] is String) and int(c[5][1]) >= 40
+		var checks_hexes: bool = c[3] != null
 		for enemy in [false, true]:
-			var u := _unit("fan_sd", "Super-dreadnought", int(c[0]), int(c[1]), 0, 0.9)
+			if not checks_hexes and enemy:
+				continue   # the s9 case is the player's own fan (no board clip)
+			var u := _unit("fan_sd", "Super-dreadnought", int(c[0]), int(c[1]), int(c[6]), 0.9)
 			u.fac = "hegemony"
 			u["two_hex"] = true
 			u["weapons"] = [{"arc": "F", "ready": true, "kind": "ion", "range": int(c[2]), "cd": 0, "off": 0},
@@ -569,6 +582,7 @@ func _two_hex_fan_reach() -> void:
 			if "_reach_edges" in battle:   # Artoo on PR 2508: time a cold build (no outline or bearing kept yet)
 				battle._reach_edges.clear()
 				battle._reach_memo.clear()
+				if "_reach_links" in battle: battle._reach_links.clear()
 			var t0 := Time.get_ticks_usec()
 			if enemy:
 				battle._enemy_fans("fan_sd")
@@ -577,19 +591,19 @@ func _two_hex_fan_reach() -> void:
 			print("movement playback: two-hex fan cold build (%s, range %d, F and S arcs) %.2f ms" % ["enemy" if enemy else "player", int(c[2]), (Time.get_ticks_usec() - t0) / 1000.0])
 			var root: Node3D = battle.efan_root if enemy else battle.fan_root
 			var stern := Vector2i(int(c[0]), int(c[1]))
-			var bow := stern + Vector2i(1, 0)
+			var bow: Vector2i = stern + [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)][int(c[6])]
 			var bad := 0
 			var n := 0
 			var centre: Vector3 = root.global_position
-			var far_in: Vector3 = battle.board.hex_world(int(c[3][0]), int(c[3][1]))
-			var far_out: Vector3 = battle.board.hex_world(int(c[4][0]), int(c[4][1]))
+			var far_in: Vector3 = battle.board.hex_world(int(c[3][0]), int(c[3][1])) if checks_hexes else Vector3.ZERO
+			var far_out: Vector3 = battle.board.hex_world(int(c[4][0]), int(c[4][1])) if checks_hexes else Vector3.ZERO
 			var reach_in := 0.0
 			var reach_out := 0.0
 			var edge_hits := 0
 			var joins := [0, 0, 0]   # samples, gaps, overlaps
 			for mi in root.get_children():
 				var verts: PackedVector3Array = (mi as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-				if padded:
+				if padded or not enemy:
 					_rim_joins(mi as MeshInstance3D, ["F", "S"][mi.get_index()], int(c[2]), 0.4 if enemy else 0.55, joins)
 				# sol round 4: sample between vertices too (each triangle's edges and middle), so a chord across a corner shows
 				var xf: Transform3D = (mi as MeshInstance3D).global_transform
@@ -608,7 +622,7 @@ func _two_hex_fan_reach() -> void:
 						var flat := Vector2(wv.x - centre.x, wv.z - centre.z)
 						# the stroke along the far edge of the last hex in range ahead (here or at the map edge)
 						var dir_in := Vector2(far_in.x - centre.x, far_in.z - centre.z)
-						if h == Vector2i(int(c[3][0]), int(c[3][1])) and absf(flat.angle_to(dir_in)) < deg_to_rad(1.5) \
+						if checks_hexes and h == Vector2i(int(c[3][0]), int(c[3][1])) and absf(flat.angle_to(dir_in)) < deg_to_rad(1.5) \
 								and flat.length() > dir_in.length() + battle.board.HW * 0.4:
 							edge_hits += 1
 						for pair in [[far_in, "in"], [far_out, "out"]]:
@@ -620,18 +634,39 @@ func _two_hex_fan_reach() -> void:
 			var d_in := Vector2(far_in.x - centre.x, far_in.z - centre.z).length()
 			var d_out := Vector2(far_out.x - centre.x, far_out.z - centre.z).length()
 			_check(n > 0 and bad == 0, "two-hex fan (%s, range %d): every rim point stands in a hex the gun reaches (%d of %d outside)" % [who, int(c[2]), bad, n])
-			_check(reach_in >= d_in, "two-hex fan (%s, range %d): %s, in range of the bow, is inside the rim (rim %.1f, hex %.1f, on board %s)" % [who, int(c[2]), c[3], reach_in, d_in, battle.board.on_board(int(c[3][0]), int(c[3][1]))])
-			_check(edge_hits > 0, "two-hex fan (%s, range %d, board %s): the rim runs along the far edge of %s" % [who, int(c[2]), c[5], c[3]])
-			if padded:
+			if checks_hexes: _check(reach_in >= d_in, "two-hex fan (%s, range %d): %s, in range of the bow, is inside the rim (rim %.1f, hex %.1f, on board %s)" % [who, int(c[2]), c[3], reach_in, d_in, battle.board.on_board(int(c[3][0]), int(c[3][1]))])
+			if checks_hexes: _check(edge_hits > 0, "two-hex fan (%s, range %d, board %s): the rim runs along the far edge of %s" % [who, int(c[2]), c[5], c[3]])
+			if padded or not enemy:
 				_check(joins[0] > 0 and joins[1] == 0 and joins[2] == 0,
-					"two-hex fan (%s, range %d): the rim is one strip, its pieces meeting with no gap or overlap (%d gaps, %d overlaps in %d samples)" % [who, int(c[2]), joins[1], joins[2], joins[0]])
-			_check(reach_out < d_out, "two-hex fan (%s, range %d): %s, out of range of both hexes, is outside the rim (rim %.1f, hex %.1f)" % [who, int(c[2]), c[4], reach_out, d_out])
+					"two-hex fan (%s, range %d, board %s): the rim is one strip, its pieces meeting with no gap or overlap (%d gaps, %d overlaps in %d samples)" % [who, int(c[2]), c[5], joins[1], joins[2], joins[0]])
+			if checks_hexes: _check(reach_out < d_out, "two-hex fan (%s, range %d): %s, out of range of both hexes, is outside the rim (rim %.1f, hex %.1f)" % [who, int(c[2]), c[4], reach_out, d_out])
 			if battle.fan_root != null: battle.fan_root.free(); battle.fan_root = null
 			if battle.efan_root != null: battle.efan_root.free(); battle.efan_root = null
 			battle.views.clear()
 			battle.VU.clear()
 			sv.free()
 	battle.board.index = saved_index
+	battle.board.ox = saved_o.x
+	battle.board.oz = saved_o.y
+
+
+# The board of a generated scenario as the game lays it: its hexes, centred on the world origin (render/board.gd).
+func _lay_scenario_board(name: String) -> void:
+	var sc = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
+	var api = load("res://rules/battle_api.gd").new()
+	api.load_rules()
+	api.new_battle_scenario(sc[name])
+	var lo := Vector2(1e9, 1e9)
+	var hi := Vector2(-1e9, -1e9)
+	for h in api.view()["hexes"]:
+		var q := int(h["q"] if h is Dictionary else h.q)
+		var r := int(h["r"] if h is Dictionary else h.r)
+		battle.board.index[battle.board.key(q, r)] = 0
+		var p := Vector2(battle.board.HW * (q + r / 2.0), 1.5 * battle.board.HS * r)
+		lo = lo.min(p)
+		hi = hi.max(p)
+	battle.board.ox = -(lo.x + hi.x) * 0.5
+	battle.board.oz = -(lo.y + hi.y) * 0.5
 
 
 # Sol round 5 on PR 2508: the rim's pieces join. Points at mid-stroke depth along every outline edge and at every corner
