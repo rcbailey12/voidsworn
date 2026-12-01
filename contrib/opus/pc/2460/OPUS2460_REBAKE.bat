@@ -63,8 +63,9 @@ set "XSTART="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "XSTART=%%T"
 rem (Codex sol on PR 2527) no start time means no way to tell a fresh receipt from an old one: stop this ship
 if not defined XSTART (set "BAD=%BAD% %XS%" & echo %XS% %XC% FAILED: no start time >> "%SUM%" & exit /b 0)
-echo %XSTART%| findstr /r /x "[1-9][0-9]*" > nul
-if errorlevel 1 (set "BAD=%BAD% %XS%" & echo %XS% %XC% FAILED: start time "%XSTART%" is not a positive number >> "%SUM%" & exit /b 0)
+rem (Codex sol on PR 2527 at b14b765d) parse it in PowerShell from the environment, never through CMD expansion
+powershell -NoProfile -Command "$v = [Int64]0; if ([Int64]::TryParse([string]$env:XSTART, [ref]$v) -and $v -gt 0) { exit 0 } else { exit 1 }"
+if errorlevel 1 (set "BAD=%BAD% %XS%" & echo %XS% %XC% FAILED: the start time is not a positive whole number >> "%SUM%" & exit /b 0)
 echo %XS% %XC% start %TIME% >> "%SUM%"
 set "SHIP=%XS%" & set "CODE=%XC%" & set "BRANCH=%PIN_BRANCH%" & set "JOB_DIR=%XJ%" & set "STAGES=3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export" & set "PC_GPU_ISSUE=opus2460" & set "PIN=%PIN_KEEP%" & set "PAINT_BASE="
 call "%V%\ship_job\ship_job.bat"
@@ -73,7 +74,7 @@ set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set
 set "XR=%XO%\result.txt"
 set "XRES=FAILED: ship_job exit %XEL%"
 if "%XEL%"=="0" set "XRES=PASS"
-if "%XRES%"=="PASS" powershell -NoProfile -Command "$r=$env:XR; if (-not (Test-Path -LiteralPath $r)) { exit 3 }; if ((Get-Item -LiteralPath $r).LastWriteTimeUtc.Ticks -le [long]$env:XSTART) { exit 4 }; $t=Get-Content -LiteralPath $r; if (-not ($t -contains ('commit=' + $env:PIN_KEEP))) { exit 5 }; if (-not ($t | Where-Object { $_ -like ('pin ' + $env:PIN_KEEP + ' matches the checkout*') })) { exit 6 }; if (-not ($t | Where-Object { $_ -like 'done PASS*' })) { exit 7 }; exit 0"
+if "%XRES%"=="PASS" powershell -NoProfile -Command "$ErrorActionPreference='Stop'; trap { exit 9 }; $r=$env:XR; if (-not (Test-Path -LiteralPath $r)) { exit 3 }; if ((Get-Item -LiteralPath $r).LastWriteTimeUtc.Ticks -le [long]$env:XSTART) { exit 4 }; $t=Get-Content -LiteralPath $r; if (-not ($t -contains ('commit=' + $env:PIN_KEEP))) { exit 5 }; if (-not ($t | Where-Object { $_ -like ('pin ' + $env:PIN_KEEP + ' matches the checkout*') })) { exit 6 }; if (-not ($t | Where-Object { $_ -like 'done PASS*' })) { exit 7 }; exit 0"
 if "%XRES%"=="PASS" if errorlevel 1 set "XRES=FAILED: out\result.txt is missing, older than this run, or lacks the pin or done PASS (code %ERRORLEVEL%)"
 echo %XS% %XC% %XRES% >> "%SUM%"
 if not "%XRES%"=="PASS" set "BAD=%BAD% %XS%"
