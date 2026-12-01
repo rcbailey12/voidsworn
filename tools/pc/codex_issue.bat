@@ -126,6 +126,11 @@ if defined TLV (
 if errorlevel 1 exit /b 14
 rem Validate and claim before checkout, Base/resume merges, preflight or agent work (issue 888).
 if not defined CODEX_CAP set "CODEX_CAP=21600"
+rem Optional Fast tier (Ryan, Dec 1 2026, R514): when CODEX_FAST is defined, add -c service_tier=priority.
+rem Only "defined" is tested, so the value is never expanded into the command line (Codex sol on PR 2599).
+set "CODEX_TIER_ARG="
+if defined CODEX_FAST set "CODEX_TIER_ARG=-c service_tier=priority"
+if defined CODEX_FAST echo service tier requested, not proof Codex served it: priority>> "%O%\result.txt"
 %COMMON% announce "%O%" "%N%" codex "%R%" "%CODEX_CAP%" "codex_issue.bat %N%" "%PUSHMODE%" "%ASSIGNED_BRANCH%"
 if errorlevel 1 exit /b 14
 set "SPARSE="
@@ -167,7 +172,7 @@ set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 set "CX=%ERRORLEVEL%"
 goto :ran
 :testagent
