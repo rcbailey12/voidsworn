@@ -4,7 +4,7 @@ extends Node3D
 
 # the ring under the ship that is up: the Hollow Sun's ember, the battle screen's one accent (#ff8a3a, glass_shell.gd
 # MAP_EMBER; issue 271 step 2, lime retired by R191)
-const EMBER := Color(1.0, 0.541, 0.227)
+const EMBER: Color = LINE_STYLE.ROLE["select"]   # issue 2464: the "select" line style role
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: the one source for faction colours
 const ATTACH := preload("res://fx/fx_hull.gd")
@@ -747,14 +747,8 @@ func _make_drop() -> void:
 	# the line takes the one line style (render/line_style.gd, R362): its role colour, core width and pixel floor
 	var lm := LINE_STYLE.quad_material()
 	lm.set_shader_parameter("qw", DROP_QW)
+	lm.set_shader_parameter("max_px", LINE_STYLE.DROP_MAX_PX)   # issue 2464: the pixel ceiling holds after hover too
 	lm.set_shader_parameter("col", _drop_col(DROP_A[0]))
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	m.albedo_color = _drop_col(DROP_A[0])
 	drop = MeshInstance3D.new()
 	drop.name = "fx_drop"   # fx_* keeps G4's mesh walk off it
 	var q := QuadMesh.new()
@@ -765,14 +759,9 @@ func _make_drop() -> void:
 	add_child(drop)
 	drop_dot = MeshInstance3D.new()
 	drop_dot.name = "fx_drop_dot"
-	var c := CylinderMesh.new()
-	c.top_radius = 0.55
-	c.bottom_radius = 0.55
-	c.height = 0.04
-	c.radial_segments = 16
-	c.rings = 1
-	drop_dot.mesh = c
-	drop_dot.material_override = m
+	# issue 2464 (RC9): the dot is the line style's anchor dot (DOT_R, held to DOT_MAX_PX on screen, hover included)
+	drop_dot.mesh = LINE_STYLE.dot_mesh()
+	drop_dot.material_override = LINE_STYLE.dot_material(_drop_col(DROP_A[0]))
 	drop_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(drop_dot)
 
@@ -810,7 +799,9 @@ func _draw_drop() -> void:
 	var lm := drop.material_override as ShaderMaterial
 	lm.set_shader_parameter("col", col)
 	lm.set_shader_parameter("wide", 1.0 + drop_hot * 0.6)
-	(drop_dot.material_override as StandardMaterial3D).albedo_color = col
+	var dm := drop_dot.material_override as ShaderMaterial
+	dm.set_shader_parameter("col", col)
+	dm.set_shader_parameter("grow", 1.0 + drop_hot * 0.5)
 	# the root yaws with the ship; undo it so the quad's face can turn to the camera about the vertical
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	var yaw := 0.0
@@ -829,7 +820,12 @@ func _draw_drop() -> void:
 			side = along.cross(Vector3.RIGHT).normalized()
 		var face := side.cross(along).normalized()
 		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
-	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(0, plane, 0))
+	drop_dot.transform = Transform3D(Basis.IDENTITY, Vector3(0, plane, 0))
+
+
+# the anchor dot's colour and strength now (for the checks)
+func drop_dot_color() -> Color:
+	return LINE_STYLE.mark_col(drop_dot.material_override) if drop_dot != null else Color(0, 0, 0, 0)
 
 
 func _rel(n: Node3D) -> Transform3D:
@@ -900,19 +896,9 @@ func _footprint_radius() -> float:
 func _ring() -> void:
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
-	var tm := TorusMesh.new()
-	var rr := _highlight_inner_radius()
-	tm.inner_radius = rr
-	tm.outer_radius = rr + 0.6
-	tm.rings = 64
-	tm.ring_segments = 6
-	ring.mesh = tm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = EMBER
-	m.emission_enabled = true
-	ring.material_override = m
+	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
+	ring.mesh = LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
+	ring.material_override = LINE_STYLE.mark_material(EMBER)
 	ring.position.y = hull_lift - 0.3
 	ring.visible = false
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -936,34 +922,10 @@ func set_marker(friend: bool) -> void:
 		marker.queue_free()
 	marker = MeshInstance3D.new()
 	marker.name = "fx_marker"
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# issue 2464 (RC9): the band's shape here, its width and colour from the shared marker law (render/line_style.gd)
 	var r0 := _footprint_radius()
-	var w := 0.5
-	if friend:
-		for i in 48:
-			var a0 := TAU * i / 48.0
-			var a1 := TAU * (i + 1) / 48.0
-			var p0 := Vector3(cos(a0), 0, sin(a0))
-			var p1 := Vector3(cos(a1), 0, sin(a1))
-			for v in [p0 * r0, p1 * r0, p1 * (r0 - w), p0 * r0, p1 * (r0 - w), p0 * (r0 - w)]:
-				st.add_vertex(v)
-	else:
-		# a hex outline with each side broken in the middle
-		for i in 6:
-			var a := Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0)))
-			var b := Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0)))
-			for seg in [[0.0, 0.38], [0.62, 1.0]]:
-				var p0: Vector3 = a.lerp(b, seg[0])
-				var p1: Vector3 = a.lerp(b, seg[1])
-				for v in [p0 * (r0 + 0.6), p1 * (r0 + 0.6), p1 * (r0 + 0.6 - w), p0 * (r0 + 0.6), p1 * (r0 + 0.6 - w), p0 * (r0 + 0.6 - w)]:
-					st.add_vertex(v)
-	marker.mesh = st.commit()
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# your ring is the HUD's FRIEND mint (glass_shell.gd, R149: moved off green so it never reads as the lime accent)
+	marker.mesh = LINE_STYLE.mark_ring(r0 - 0.25, 48) if friend else LINE_STYLE.mark_broken_hex(r0 + 0.35)
+	var m := LINE_STYLE.mark_material(Color.WHITE)
 	_color_marker(m)
 	marker.material_override = m
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -971,16 +933,25 @@ func set_marker(friend: bool) -> void:
 	add_child(marker)
 
 
-func _color_marker(mat: StandardMaterial3D) -> void:
-	var col := Color(0.32, 0.94, 0.77, 0.85) if marker_friend == 1 else Color(0.62, 0.22, 1.0, 0.9)
+func _color_marker(mat: ShaderMaterial) -> void:
+	var col := LINE_STYLE.col("footprint_ally" if marker_friend == 1 else "footprint_enemy")
 	col.a *= _cut_overlay_alpha * _board_mark_alpha
-	mat.albedo_color = col
+	mat.set_shader_parameter("col", col)
 
 
-func _color_ring(mat: StandardMaterial3D) -> void:
+func _color_ring(mat: ShaderMaterial) -> void:
 	var col := _ring_col
 	col.a *= _cut_overlay_alpha * _board_mark_alpha
-	mat.albedo_color = col
+	mat.set_shader_parameter("col", col)
+
+
+# the colour and strength the footprint and the selection ring show now (for the battle and the checks)
+func marker_color() -> Color:
+	return LINE_STYLE.mark_col(marker.material_override) if marker != null else Color(0, 0, 0, 0)
+
+
+func ring_color() -> Color:
+	return LINE_STYLE.mark_col(ring.material_override) if ring != null else Color(0, 0, 0, 0)
 
 
 func set_cut_overlay_alpha(alpha: float) -> void:
@@ -1005,7 +976,7 @@ func step_board_mark_alpha(now: float, zoom_alpha: float) -> void:
 	var alpha := zoom_alpha * death_alpha
 	if alpha != _board_mark_alpha:
 		_board_mark_alpha = alpha
-		if ring != null and ring.material_override is StandardMaterial3D:
+		if ring != null and ring.material_override is ShaderMaterial:
 			_color_ring(ring.material_override)
 		if marker != null:
 			_color_marker(marker.material_override)
@@ -1128,7 +1099,7 @@ func set_mark_visibility(footprint: bool, highlight: bool) -> void:
 
 func mark_radius(highlight: bool) -> float:
 	var mark := ring if highlight else marker
-	var radius := (ring.mesh as TorusMesh).outer_radius if highlight else _footprint_radius()
+	var radius := _highlight_inner_radius() + 0.6 if highlight else _footprint_radius()   # the ring band's outer edge (issue 2464)
 	var basis := mark.global_basis
 	return radius * maxf(basis.x.length(), basis.z.length())
 

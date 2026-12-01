@@ -201,6 +201,12 @@ def build(K):
     hull = K.loft_rings(CODE + '_hull', [shell_ring(x) for x in xs], 'siron')
     md = hull.modifiers.new('shell', 'SOLIDIFY'); md.thickness = SHELL; md.offset = -1; md.use_rim = True
     relieve_liner(hull, md, xs)
+    # issue 2460 round 3 (the fit check's DRESS test): between the two joints the liner relief cut the belly's inner skin free of
+    # the hull on both flanks, so it hung 0.28 over the belly with nothing holding it. Three belly webs tie it back to the skin
+    # (inside the wall: they show only in a break, as frames)
+    for i_, xw in enumerate((-1.2, 1.0, 3.2)):
+        zb_ = st_at(xw)[3]
+        K.box('S8_belly_web%d' % i_, xw - 0.05, xw + 0.05, -0.7, 0.7, zb_ - 0.02, zb_ + SHELL + 0.03, 'siron', grp='hull')
     K.mass('Hull: the blade', hull, 'black iron plate',
            note='a long faceted blade: crowned deck, big upper facets, the broadside band, lower facets, a flat worked belly; widest (5.3) at the stern third')
     K.mark('blade', 'hull', ['facet', 'step', 'chamfer'])

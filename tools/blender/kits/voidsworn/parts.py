@@ -314,7 +314,10 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
                                                (xf - br * 0.1, br * 0.98)], 16, closed=True, phase=ph))
     p.add('collarstud', 'mount', 'sworn', _x_studs(xf - br * 0.26, br * 1.14, 32, 0.028, phase=ph))
     # rivet rows round the lip of the bell (the forged bell is riveted to its lip ring)
-    p.add('lipstud', 'body', 'sworn', _x_studs(t * 1.4, r_exit + t * 1.05, 40, 0.024))
+    # issue 2460 round 3 (the fit check's DRESS test): the studs stood at x t * 1.4, where the flared bell is already 6 to 8 cm
+    # inside their ring, so all 40 floated off it. They now sit on the lip ring's aft face, facing aft.
+    p.add('lipstud', 'body', 'sworn', _join([_stud(Vector((-t * 0.6, (r_exit + t * 0.35) * math.cos(2 * math.pi * i / 40), (r_exit + t * 0.35) * math.sin(2 * math.pi * i / 40))),
+                                                   Vector((-1.0, 0.0, 0.0)), 0.024) for i in range(40)]))
     for i in range(struts):
         a = 2 * math.pi * (i + 0.5) / struts
         c, s = math.cos(a), math.sin(a)
@@ -483,7 +486,7 @@ def torpedo_pair(r, depth, gap, s=1.0, cowl=False):
     return p
 
 
-def _barrel(p, tag, x0, L, cal, E, seg=14, jacket=0.5, fins=None, lens=True, brake=False):
+def _barrel(p, tag, x0, L, cal, E, seg=14, jacket=0.5, fins=None, lens=True, brake=False, spread=None):
     """one Sunward barrel along +X from x0 under the elevation frame E: a thick heat jacket with cooling fins (rings at the hull's
     plate pitch), a slimmer tube with bands, a flared focusing muzzle (or a squared brake), a dark bore with an ember glow deep in
     it (the sear rounds leave the bore hot). Returns the muzzle point in the part frame."""
@@ -491,9 +494,14 @@ def _barrel(p, tag, x0, L, cal, E, seg=14, jacket=0.5, fins=None, lens=True, bra
     p.add('%sjacket' % tag, 'body', 'siron2', moved(revolve([(x0, cal * 1.55), (xj, cal * 1.55), (xj + cal * 0.5, cal * 1.05), (xj + cal * 0.5, 0.001)],
                                                              seg, cap0=True, phase=math.pi / seg), E))
     nf = fins if fins is not None else 3
+    # issue 2460 (sol round 3): each cooling ring clear of the next on its own jacket (width under the pitch) and of the
+    # neighbouring barrel's rings (spread: the distance between barrel axes; the ring stands no prouder than half of it)
+    pitch = (xj - x0 - cal * 1.2) / nf
+    fw = min(cal * 0.6, pitch * 0.75)
+    ft = cal * 0.22 if spread is None else max(cal * 0.03, min(cal * 0.22, spread / 2 - cal * 1.55 - cal * 0.03))
     for i in range(nf):
-        x = x0 + cal * 0.6 + (xj - x0 - cal * 1.2) * (i + 0.5) / nf
-        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 1.55, cal * 0.6, cal * 0.22, seg), E))
+        x = x0 + cal * 0.6 + pitch * (i + 0.5)
+        p.add('%sfin%d' % (tag, i), 'body', 'sworn', moved(ring_band(x, cal * 1.55, fw, ft, seg), E))
     xe = x0 + L
     p.add('%sbarrel' % tag, 'body', 'siron', moved(revolve([(xj, cal * 1.0), (xe - cal * 1.2, cal * 0.92)], seg, phase=math.pi / seg), E))
     for i, f in enumerate((0.25, 0.6)):
@@ -548,7 +556,7 @@ def _broadside(p, barrels, cal, blen, s, pitch, variant):
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.4
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48)
+        mz = _barrel(p, 'b%d_' % i, mr * 0.6, blen, cal, T, jacket=0.48, spread=cal * 3.4 if barrels > 1 else None)
         muzzles.append(P(T @ mz))
     reach = mr * 0.6 + blen
     return trunnion, muzzles, reach, R * 1.1, E
@@ -591,7 +599,7 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     for i in range(barrels):
         off = (i - (barrels - 1) / 2) * cal * 3.6
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, 0.12 * s, blen, cal, T, jacket=0.42)
+        mz = _barrel(p, 'b%d_' % i, 0.12 * s, blen, cal, T, jacket=0.42, spread=cal * 3.6 if barrels > 1 else None)
         p.add('b%d_collar' % i, 'body', 'siron2', moved(ring_band(0.12 * s + blen * 0.8, cal * 0.95, cal * 0.6, cal * 0.38, 14), T))
         muzzles.append(P(T @ mz))
     return trunnion, muzzles, 0.12 * s + blen + trunnion.x, max(rr * 1.11, R * 1.35), E
@@ -611,7 +619,7 @@ def _spark_flak(p, barrels, cal, blen, s, pitch, variant):
     trunnion = Vector((0.06 * s, 0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     # the cradle (mantlet) and the ammunition drums on both cheeks
-    gap = cal * 3.2 * max(1, barrels - 1)
+    gap = cal * 3.6 * max(1, barrels - 1)   # issue 2460: 3.6 calibres between barrels, so their cooling rings stand clear
     p.add('mantlet', 'body', 'siron2', moved(block(-0.16 * s, 0.1 * s, gap / 2 + cal * 1.2, 0.09 * s, 0.03 * s), E))
     for sgn in (1, -1):
         y = sgn * (gap / 2 + cal * 1.2 + 0.07 * s)
@@ -619,9 +627,9 @@ def _spark_flak(p, barrels, cal, blen, s, pitch, variant):
         p.add('drumband%d' % (sgn > 0), 'body', 'sworn', moved(rod((-0.1 * s, y + sgn * 0.045 * s, 0), (-0.1 * s, y + sgn * 0.065 * s, 0), 0.138 * s, 12), E))
     muzzles = []
     for i in range(barrels):
-        off = (i - (barrels - 1) / 2) * cal * 3.2
+        off = (i - (barrels - 1) / 2) * cal * 3.6
         T = E @ Matrix.Translation((0, off, 0))
-        mz = _barrel(p, 'b%d_' % i, 0.08 * s, blen, cal, T, jacket=0.55, fins=2, lens=False, brake=True)
+        mz = _barrel(p, 'b%d_' % i, 0.08 * s, blen, cal, T, jacket=0.55, fins=2, lens=False, brake=True, spread=cal * 3.6 if barrels > 1 else None)
         muzzles.append(P(T @ mz))
     return trunnion, muzzles, 0.08 * s + blen + trunnion.x, rr * 1.08, E
 

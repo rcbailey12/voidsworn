@@ -1543,6 +1543,12 @@ func _can_jump() -> bool:
 	var route := _find(_acts, "enterNode", picked)
 	return picked != "" and C.modal_d == null and not route.is_empty() and route[2] == 1
 
+# Issue 2463: Enter or Space under the "Preparing the sector" cover, which owns the keyboard, queues the Jump as the map's own
+# Enter would (issue 1448): only on the map page with no offer or slide-over open.
+func cover_confirm() -> void:
+	if C == null or C.page.get("kind") != "map" or C.modal_d != null or _overlay != "" or not is_same(C.modal_d, _shown_modal): return
+	_confirm_map_jump()
+
 func _confirm_map_jump() -> void:
 	if not _can_jump(): return
 	Kit.play("ui_confirm")
@@ -2744,6 +2750,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			return
 		var rn = e.keycode - KEY_1
 		if rn < 0 or rn >= 9: rn = e.keycode - KEY_KP_1
+		# Issue 2463: no blind route pick under the "Preparing the sector" cover; Enter and Space still queue the Jump
+		# for the pick made before it, which runs once the cover lifts (issue 1448)
+		if rn >= 0 and rn < 9 and is_instance_valid(map3d) and map3d.get("loading") == true:
+			get_viewport().set_input_as_handled(); return
 		if rn >= 0 and rn < 9 and rn < _routes.size():
 			if str(_routes[rn]["id"]) != picked: Kit.play(Kit.HOVER_CUE)
 			map3d.clear_keyboard_preview()

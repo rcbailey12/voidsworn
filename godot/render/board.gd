@@ -106,7 +106,7 @@ void fragment() {
 		// Every board look: a narrow lit edge and barely tinted space, no scanning blue plate. Issue 1374: the edge is the
 		// shared line (render/line_style.gd), a core just inside the hex edge and its glow band inward
 		float e = (1.0 - d) * 8.53 - 0.12;
-		float rim = ls_line(e, max(fwidth(e), 0.0001), 1.0);
+		float rim = ls_line2(e, ls_px(e), max(fwidth(e), 0.0001), 1.0);   // width from the true gradient (2464)
 		a = mix(0.012, 0.032, hot) + rim * mix(0.24, 0.5, hot);
 		c = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
 	}
@@ -172,7 +172,7 @@ void vertex() {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
 		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
-		float w = ls_core_w(px);
+		float w = ls_core_w(px);   // issue 2464: the shared width carries the pixel ceiling up close
 		vec2 dir = normalize(VERTEX.xz);
 		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
 		thin = ls_dim(w);
