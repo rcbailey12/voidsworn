@@ -1,0 +1,517 @@
+diff --git a/tools/blender/kits/voidsworn/insides.py b/tools/blender/kits/voidsworn/insides.py
+new file mode 100644
+index 00000000..253a0768
+--- /dev/null
++++ b/tools/blender/kits/voidsworn/insides.py
+@@ -0,0 +1,511 @@
++# Sunward Crusade insides (issue 2437, R486): the faction's own inside detail, added on top of the generic Interior Kit V2 pass
++# (tools/blender/build_sheets/interior_kit.py dress() calls dress(K, D) here for the voidsworn kit only, after its rooms, decks and
++# bulkheads are furnished and before the UV pass). What a broken Sunward hull shows (lore_bible_r8.md 2.5, factions.md Sunward:
++# heavy broadside decks, old manual gun decks with unaugmented crews, tall heat radiators, no AI; RULEBOOK 5.4, R209, R215, R416):
++#   gun galleries     an iron floor grating, an overhead shell rail and ember lamps down each gallery; behind every casemate port
++#                     the gun's breech on its recoil slide and carriage, a caged shell hoist up from the shell room and a shell
++#                     rack beside it (shells lying in their cradles), hand-worked, never automated
++#   shell rooms       racked shells in cradle bays (replacing the generic single long tube, which read as one red pipe), a walk
++#                     grating and the hoist feeds; torpedo and bomb magazines keep the generic long bodies (they are torpedoes)
++#   the reactor       forged cradle saddles, an ember firebox ring of glowing ports round the vessel, a side catwalk with its
++#                     rail, and heat take-off risers up out of the vessel
++#   heat ducts        a flanged, ember-banded duct up from the reactor or plenum to the root of every radiator spire, joined by
++#                     a header along the plenum: the reactor's heat visibly goes up into the spires
++#   crew spaces       mess tables with benches down the middle, three-high berth frames at the room ends, ember lamps
++#   plotting rooms    a hand plotting table with an ember-lit plot face and voice pipes up to the deckhead (no AI); the command
++#                     deck's optical periscope column
++#   machinery         coolant pipe runs with valve wheels; ember lamps in the engine room
++# Pieces are held to their room's box (D.room_box) or, outside a room, to the inner skin (D.piece: R99 / issue 1291 margin). A
++# machine (anything that rides whole with one piece: breeches, hoists, racks, tables, the firebox) never straddles a break
++# line (RULEBOOK 5.17: the seam path of every transverse break, the deck height of every long one); structure (gratings,
++# rails, pipes, ducts) may cross a break and tears there, cut into short segments like the generic pass.
++import math
++import bpy
++from mathutils import Vector
++
++
++class _Sunward:
++    def __init__(self, K, D):
++        g = type(D).__init__.__globals__          # interior_kit's own helpers (the module is loaded by path, not imported)
++        self.box, self.tube, self.ring, self.Mesh, self.bounds = g['box'], g['tube'], g['ring'], g['Mesh'], g['bounds']
++        self.VERSION = g.get('VERSION', 2)
++        self.K = K; self.D = D; self.L = K.length; self.seg = D.seg
++        self.added = {}; self.machines = 0; self.straddle = 0
++        self.trans = []; self.long = []
++        for b in getattr(K, 'inside', []):
++            if b.get('kind') != 'break':
++                continue
++            path = [tuple(p) for p in (b.get('path') or [])]
++            if b.get('orient', 'trans') == 'long':
++                if len(path) >= 2:
++                    self.long.append(sorted(path))
++            else:
++                self.trans.append(sorted(path, key=lambda p: p[1]) if len(path) >= 2 else [(b['x'], -1e9), (b['x'], 1e9)])
++        self.rooms = []
++        for ob in K.cin.objects:
++            if ob.type != 'MESH' or not ob.name.startswith('in_') or ob.name.startswith(('in_v2_', 'in_deck_', 'in_bh_')):
++                continue
++            m = ob.data.materials[0].name if ob.data.materials else ''
++            if not m:
++                continue
++            lo, hi = self.bounds(ob)
++            self.rooms.append(dict(ob=ob, kind=m, name=ob.name[3:], lo=lo, hi=hi))
++        self.guns = [f for f in getattr(K, 'fitdata', []) if f.get('kind') == 'gun']
++        self.spires = [f for f in getattr(K, 'features', []) if f.get('kind') == 'radiator']
++
++    # ------------------------------------------------------------------------------------------------ seams and pieces
++    @staticmethod
++    def _interp(path, t, a, b):
++        """the path's value b at coordinate a = t (path points sorted by a), held flat past its ends"""
++        if t <= path[0][a]:
++            return path[0][b]
++        for p, q in zip(path, path[1:]):
++            if p[a] <= t <= q[a]:
++                return p[b] if q[a] == p[a] else p[b] + (q[b] - p[b]) * (t - p[a]) / (q[a] - p[a])
++        return path[-1][b]
++
++    def straddles(self, V):
++        """a machine's points lie on both sides of a seam (or within a hair of it)"""
++        xs = [v[0] for v in V]; zs = [v[2] for v in V]
++        x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
++        e = 0.004 * self.L
++        for path in self.trans:
++            for z in (z0, (z0 + z1) / 2, z1):
++                sx = self._interp(path, z, 1, 0)
++                if x0 - e < sx < x1 + e:
++                    return True
++        for path in self.long:
++            if x1 < path[0][0] or x0 > path[-1][0]:
++                continue
++            for x in (max(x0, path[0][0]), (x0 + x1) / 2, min(x1, path[-1][0])):
++                sz = self._interp(path, x, 0, 1)
++                if z0 - e < sz < z1 + e:
++                    return True
++        return False
++
++    def mach(self, out, VF, smooth=False):
++        """a machine: kept only when it does not straddle a seam (RULEBOOK 5.17), then held to the room box or the skin"""
++        if not VF[0]:
++            return False
++        if self.straddles(VF[0]):
++            self.straddle += 1
++            return False
++        ok = self.D.piece(out, VF, smooth)
++        self.machines += ok
++        return ok
++
++    def struct(self, out, VF, smooth=False):
++        """structure (gratings, rails, pipes, ducts): may cross a seam and tears there"""
++        return self.D.piece(out, VF, smooth)
++
++    def emit(self, src, tag, out, mat):
++        if not out.F:
++            return None
++        base = src.name[3:] if src.name.startswith('in_') else src.name
++        ob = self.K._obj('in_v2_sw_%s_%s_%s' % (base, tag, mat), out.V, out.F, mat, inside=True)
++        for p, s in zip(ob.data.polygons, out.S):
++            p.use_smooth = s
++        ob['grp'] = src.get('grp', 'hull'); ob['interior_kit'] = self.VERSION; ob['dress_of'] = src.name
++        self.D.added[mat] = self.D.added.get(mat, 0) + len(out.F)
++        self.added[mat] = self.added.get(mat, 0) + len(out.F)
++        return ob
++
++    def in_room(self, r, fn):
++        """run fn with pieces held to room r's box"""
++        m = 0.02 * min(r['hi'] - r['lo'])
++        self.D.room_box = (r['lo'] + Vector((m, m, m)) * 0.25, r['hi'] - Vector((m, m, m)) * 0.25)
++        try:
++            fn()
++        finally:
++            self.D.room_box = None
++
++    def meshes(self, *names):
++        return {n: self.Mesh() for n in names}
++
++    def flush(self, src, tag, M):
++        for mat, out in M.items():
++            self.emit(src, tag, out, mat)
++
++    # ------------------------------------------------------------------------------------------------ shared furniture
++    def grating(self, out, lo, hi, z, pitch, ax=0):
++        """an iron floor grating at height z over lo..hi (x, y): stringers along ax, slim bars across at pitch"""
++        o = 1 - ax
++        dims = hi - lo; t = max(0.0012 * self.L, 0.04 * pitch)
++        span = dims[o]
++        nstr = 2 if span < 0.03 * self.L else 3
++        for k in range(nstr):
++            c = [0, 0, 0]; c[ax] = (lo[ax] + hi[ax]) / 2; c[o] = lo[o] + span * (0.08 + 0.84 * k / (nstr - 1)); c[2] = z + 1.5 * t
++            h = [0, 0, 0]; h[ax] = dims[ax] / 2; h[o] = t; h[2] = 1.5 * t
++            self.struct(out, self.box(c, h, self.seg))
++        n = max(2, int(dims[ax] / pitch))
++        for k in range(n + 1):
++            c = [0, 0, 0]; c[ax] = lo[ax] + dims[ax] * k / n; c[o] = (lo[o] + hi[o]) / 2; c[2] = z + 3.6 * t
++            h = [0, 0, 0]; h[ax] = 0.6 * t; h[o] = span / 2; h[2] = 0.6 * t
++            self.struct(out, self.box(c, h))
++
++    def lamp(self, M, p, s):
++        """an ember lamp hung from the deckhead: a forged cage bracket and the ember glass under it"""
++        x, y, z = p
++        self.mach(M['frame'], self.box((x, y, z - 0.35 * s), (0.9 * s, 0.9 * s, 0.35 * s)))
++        self.mach(M['ember'], self.box((x, y, z - 1.0 * s), (0.65 * s, 0.65 * s, 0.32 * s)))
++
++    def shell(self, out, p0, axis, r, l):
++        """one shell lying in its cradle: a six-sided body, a driving band, a pointed nose (one piece, 24 triangles)"""
++        a = Vector(axis).normalized(); p0 = Vector(p0); u = a.orthogonal().normalized(); w = a.cross(u)
++        rim = lambda c, rr: [c + (u * math.cos(math.pi * i / 3) + w * math.sin(math.pi * i / 3)) * rr for i in range(6)]
++        V = rim(p0, r) + rim(p0 + a * (0.62 * l), r) + [p0 + a * l, p0]
++        F = [(i, (i + 1) % 6, 6 + (i + 1) % 6, 6 + i) for i in range(6)]
++        F += [(6 + i, 6 + (i + 1) % 6, 12) for i in range(6)] + [(13, (i + 1) % 6, i) for i in range(6)]
++        self.mach(out, (V, F), True)
++
++    # ------------------------------------------------------------------------------------------------ gun galleries
++    def gallery(self, r):
++        lo, hi = r['lo'], r['hi']; dims = hi - lo; c = (lo + hi) / 2
++        side = 1 if c.y > 0 else -1
++        y_out = hi.y if side > 0 else lo.y; y_in = lo.y if side > 0 else hi.y      # the hull wall, the inboard wall
++        M = self.meshes('frame', 'machinery', 'deck', 'magazine', 'ember', 'gallery')
++        p = 0.06 * min(dims.y, dims.z)                                               # the generic pilaster size
++        guns = [g for g in self.guns if g.get('mount') == 'casemate' and lo.x <= g['pivot'][0] <= hi.x and g['pivot'][1] * side > 0]
++
++        def fill():
++            # the iron floor grating down the gallery, and an overhead shell rail (an I beam on hangers) the crews run shells on
++            self.grating(M['deck'], Vector((lo.x + p, lo.y + p, 0)), Vector((hi.x - p, hi.y - p, 0)), lo.z, 0.011 * self.L)
++            yr = c.y - side * 0.12 * dims.y; zr = hi.z - 0.12 * dims.z; w = 0.06 * dims.y
++            self.struct(M['frame'], self.box((c.x, yr, zr), (dims.x / 2 - p, 0.25 * w, 0.06 * dims.z), self.seg))
++            self.struct(M['frame'], self.box((c.x, yr, zr - 0.06 * dims.z), (dims.x / 2 - p, w, 0.012 * dims.z), self.seg))
++            nh = max(2, int(dims.x / (0.03 * self.L)))
++            for k in range(nh + 1):
++                x = lo.x + p + (dims.x - 2 * p) * k / nh
++                self.struct(M['frame'], self.box((x, yr, (zr + hi.z) / 2), (0.15 * w, 0.15 * w, (hi.z - zr) / 2)))
++            # ember lamps between the guns (an ember-lit gallery, lore 2.5)
++            nl = max(2, int(dims.x / (0.045 * self.L)))
++            s = 0.022 * dims.z + 0.0006 * self.L
++            for k in range(nl):
++                x = lo.x + dims.x * (k + 0.5) / nl
++                self.lamp(M, (x, c.y + side * 0.15 * dims.y, hi.z), s)
++            for g in guns:
++                self.gun_station(M, g, lo, hi, side, y_out, y_in, p)
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'gal', M)
++
++    def gun_station(self, M, g, lo, hi, side, y_out, y_in, p):
++        """behind one casemate port: the breech on its slide and carriage, a caged hoist, a shell rack"""
++        dims = hi - lo
++        gx = g['pivot'][0]; gz = min(max(g['pivot'][2], lo.z + 0.3 * dims.z), hi.z - 0.35 * dims.z)
++        depth = abs(y_out - y_in)
++        u = -side                                                          # inboard
++        rb = min(0.16 * dims.z, 0.22 * depth)                             # the breech's radius
++        ya = y_out + u * 0.02 * depth; yb = y_out + u * 0.62 * depth
++        # carriage: a forged block from the floor to the breech, recoil slides on it, the breech drum and its rear ring
++        self.mach(M['frame'], self.box((gx, (ya + yb) / 2, (lo.z + gz - rb) / 2), (1.2 * rb, abs(yb - ya) / 2, (gz - rb - lo.z) / 2)))
++        for s in (-1, 1):
++            self.mach(M['frame'], self.box((gx + s * 0.75 * rb, (ya + yb) / 2, gz - 0.92 * rb), (0.18 * rb, abs(yb - ya) / 2, 0.12 * rb)))
++        self.mach(M['machinery'], self.tube((gx, ya, gz), (gx, yb, gz), rb, 12, None, True), True)
++        self.mach(M['machinery'], self.ring((gx, yb - u * 0.05 * depth, gz), (0, 1, 0), rb, 0.06 * depth, 0.18 * rb, 12))
++        self.mach(M['machinery'], self.tube((gx, yb, gz), (gx, yb + u * 0.08 * depth, gz), 0.7 * rb, 12, None, True, 0.45 * rb), True)
++        # the training wheel on the carriage's side, worked by hand
++        self.mach(M['machinery'], self.ring((gx - 1.35 * rb, (ya + yb) / 2, gz - 0.2 * rb), (1, 0, 0), 0.5 * rb, 0.08 * rb, 0.12 * rb, 10))
++        # the caged shell hoist at the inboard wall, a little aft of the gun: four posts, bands, the trunk and a shell in it
++        hx = gx - 2.4 * rb; hy = y_in - u * 0.18 * depth; hh = 0.11 * depth + 0.6 * rb
++        for sx in (-1, 1):
++            for sy in (-1, 1):
++                self.mach(M['frame'], self.box((hx + sx * hh, hy + sy * hh, (lo.z + hi.z) / 2), (0.12 * hh, 0.12 * hh, dims.z / 2 - 0.01 * dims.z)))
++        for k in range(3):
++            z = lo.z + dims.z * (0.18 + 0.32 * k)
++            self.mach(M['frame'], self.box((hx, hy, z), (hh * 1.1, hh * 1.1, 0.08 * hh)))
++        self.mach(M['machinery'], self.tube((hx, hy, lo.z), (hx, hy, hi.z - 0.02 * dims.z), 0.55 * hh, 8, None, True), True)
++        self.shell(M['magazine'], (hx, hy, lo.z + 0.5 * dims.z), (0, 0, 1), 0.3 * hh, 0.28 * dims.z)
++        # the shell rack forward of the gun against the inboard wall: two uprights, three shelves, shells lying across in cradles
++        ax0 = gx + 1.8 * rb; ax1 = ax0 + 4.5 * rb
++        ry = y_in - u * 0.14 * depth; rd = 0.12 * depth
++        for x in (ax0, ax1):
++            self.mach(M['frame'], self.box((x, ry, lo.z + 0.36 * dims.z), (0.1 * rb, rd, 0.36 * dims.z)))
++        rs = min(0.3 * rb, 0.04 * dims.z)
++        for j in range(3):
++            z = lo.z + dims.z * (0.12 + 0.22 * j)
++            self.mach(M['frame'], self.box(((ax0 + ax1) / 2, ry, z), ((ax1 - ax0) / 2, rd, 0.06 * rb)))
++            n = max(2, min(4, int((ax1 - ax0) / (2.6 * rs))))
++            for i in range(n):
++                x = ax0 + (ax1 - ax0) * (i + 0.5) / n
++                self.shell(M['magazine'], (x, ry - u * rd * 0.9, z + 0.06 * rb + rs), (0, u, 0), rs, 1.8 * rd)
++
++    # ------------------------------------------------------------------------------------------------ shell rooms
++    def shell_room(self, r):
++        lo, hi = r['lo'], r['hi']; dims = hi - lo; c = (lo + hi) / 2
++        # the generic pass laid one long tube down a long narrow shell room (it read as a single red pipe): the shells take its place
++        gen = bpy.data.objects.get('in_v2_%s_magazine' % r['name'])
++        if gen is not None and gen.get('dress_of') == r['ob'].name:
++            self.D.added['magazine'] = self.D.added.get('magazine', 0) - len(gen.data.polygons)
++            bpy.data.objects.remove(gen, do_unlink=True)
++        M = self.meshes('frame', 'deck', 'magazine', 'machinery', 'ember')
++        bay = max(0.03 * self.L, 1.2 * dims.z)
++        nb = max(1, int(dims.x / bay))
++        tiers = 2; n = 3
++        rs = min(dims.x / nb * 0.9 / (n * 2.6), 0.07 * dims.y, 0.09 * dims.z)
++
++        def fill():
++            self.grating(M['deck'], Vector((lo.x, c.y - 0.18 * dims.y, 0)), Vector((hi.x, c.y + 0.18 * dims.y, 0)), lo.z, 0.011 * self.L)
++            for b in range(nb):
++                xa = lo.x + dims.x * b / nb; xb = lo.x + dims.x * (b + 1) / nb; gap = 0.05 * (xb - xa)
++                xa += gap; xb -= gap
++                for s in ((-1, 1)[b % 2],):                                             # a rack per bay, on alternate walls
++                    yw = c.y + s * (dims.y / 2 - 0.2 * dims.y); hd = 0.17 * dims.y
++                    for x in (xa, xb):
++                        self.mach(M['frame'], self.box((x, yw, c.z), (0.006 * dims.x / nb + 0.0006 * self.L, hd, dims.z / 2 - 0.02 * dims.z)))
++                    for j in range(tiers):
++                        z = lo.z + dims.z * (0.08 + 0.84 * j / tiers)
++                        self.mach(M['frame'], self.box(((xa + xb) / 2, yw, z), ((xb - xa) / 2, hd, 0.15 * rs)))
++                        for i in range(n):
++                            x = xa + (xb - xa) * (i + 0.5) / n
++                            self.shell(M['magazine'], (x, yw + s * 0.9 * hd, z + 0.15 * rs + rs), (0, -s, 0), rs, 1.75 * hd)
++                if b % 2 == 0:
++                    self.lamp(M, ((xa + xb) / 2, c.y, hi.z), 0.03 * dims.z + 0.0005 * self.L)
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'shells', M)
++
++    # ------------------------------------------------------------------------------------------------ the reactor
++    def reactor(self, r):
++        # the generic vessel's own measures (interior_kit.reactor), so the additions sit on it
++        lo, hi = r['lo'], r['hi']; m = 0.03 * min(hi - lo)
++        lo = lo + Vector((m, m, m)); hi = hi - Vector((m, m, m))
++        dims = hi - lo; c = (lo + hi) / 2
++        if dims.x < dims.z:
++            return self.reactor_upright(r, lo, hi)
++        half = min(dims.y, dims.z) / 2; rv = 0.62 * half; Lh = dims.x / 2 * 0.9
++        ia = c.x - 0.88 * Lh; ib = c.x + 0.88 * Lh
++        M = self.meshes('frame', 'machinery', 'ember', 'deck')
++
++        def fill():
++            # forged cradle saddles under the vessel
++            for k in range(3):
++                x = ia + (ib - ia) * (0.15 + 0.35 * k)
++                self.mach(M['frame'], self.box((x, c.y, (lo.z + c.z - 0.8 * rv) / 2), (0.05 * Lh, 0.85 * rv, (c.z - 0.8 * rv - lo.z) / 2)))
++                self.mach(M['frame'], self.box((x, c.y, c.z - 0.86 * rv), (0.065 * Lh, 1.0 * rv, 0.07 * rv)))
++            # the ember firebox: a band of glowing ports round the vessel's middle, each in a forged collar
++            nport = 8
++            for j in range(nport):
++                a = 2 * math.pi * (j + 0.5) / nport
++                n = Vector((0, math.cos(a), math.sin(a)))
++                pc = Vector((c.x, c.y, c.z)) + n * (1.0 * rv)
++                self.mach(M['machinery'], self.ring(pc, n, 0.16 * rv, 0.05 * rv, 0.06 * rv, 10))
++                self.mach(M['ember'], self.tube(pc - n * 0.03 * rv, pc + n * 0.02 * rv, 0.15 * rv, 10, None, True))
++            # heat take-off risers out of the vessel's top to the deckhead (the ducts carry on up to the spires)
++            for k, x in enumerate((ia + 0.25 * (ib - ia), ib - 0.25 * (ib - ia))):
++                p0 = Vector((x, c.y, c.z + 0.9 * rv)); p1 = Vector((x, c.y, hi.z))
++                if p1.z - p0.z > 0.02 * rv:
++                    self.mach(M['machinery'], self.tube(p0, p1, 0.2 * rv, 10, None, True), True)
++                    self.mach(M['ember'], self.ring((x, c.y, (p0.z + p1.z) / 2), (0, 0, 1), 0.2 * rv, 0.12 * (p1.z - p0.z) + 0.02 * rv, 0.03 * rv, 10))
++            # a side catwalk at the vessel's waist on the far side, with its rail posts
++            for s in (-1, 1):
++                yw = c.y + s * min(1.45 * rv, dims.y / 2 - 0.06 * dims.y)
++                if abs(yw - c.y) < 1.3 * rv:
++                    continue
++                zc = c.z - 0.55 * rv
++                self.grating(M['deck'], Vector((ia, yw - 0.18 * rv, 0)), Vector((ib, yw + 0.18 * rv, 0)), zc, 0.011 * self.L)
++                for k in range(5):
++                    x = ia + (ib - ia) * k / 4
++                    self.struct(M['frame'], self.box((x, yw + s * 0.16 * rv, zc + 0.3 * rv), (0.025 * rv, 0.025 * rv, 0.3 * rv)))
++                self.struct(M['frame'], self.box(((ia + ib) / 2, yw + s * 0.16 * rv, zc + 0.6 * rv), ((ib - ia) / 2, 0.03 * rv, 0.03 * rv), self.seg))
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'core', M)
++
++    def reactor_upright(self, r, lo, hi):
++        """an upright vessel (a small craft's reactor): an ember port band round it"""
++        dims = hi - lo; c = (lo + hi) / 2
++        rv = 0.62 * min(dims.x, dims.y) / 2
++        M = self.meshes('machinery', 'ember')
++
++        def fill():
++            for j in range(6):
++                a = 2 * math.pi * (j + 0.5) / 6
++                n = Vector((math.cos(a), math.sin(a), 0)); pc = c + n * rv
++                self.mach(M['ember'], self.tube(pc - n * 0.04 * rv, pc + n * 0.03 * rv, 0.14 * rv, 8, None, True))
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'core', M)
++
++    # ------------------------------------------------------------------------------------------------ heat ducts to the spires
++    def ducts(self):
++        """from the reactor and plenum up to each radiator spire's root: flanged ducts with ember bands, and a header along the
++        plenum joining them. Structure: they tear where the spire line snaps off."""
++        if not self.spires:
++            return
++        core = [r for r in self.rooms if r['kind'] in ('core', 'ecore')]
++        plen = [r for r in self.rooms if 'plenum' in r['name']]
++        src = (plen or core or [None])[0]
++        if src is None:
++            return
++        M = self.meshes('machinery', 'frame', 'ember')
++        rd = 0.0045 * self.L
++        D = self.D
++        tops = []
++        for f in self.spires:
++            x, y, zr = f['pos']
++            # the duct's foot: the top of the core or plenum under the spire, else the highest room under it
++            under = [r for r in self.rooms if r['lo'].x <= x <= r['hi'].x and r['lo'].y <= y <= r['hi'].y and r['hi'].z < zr]
++            if not under:
++                continue
++            foot = max(under, key=lambda r: r['hi'].z)
++            z0 = foot['lo'].z + 0.75 * (foot['hi'].z - foot['lo'].z) if foot is src else foot['hi'].z - 0.02 * self.L
++            # the top: as high under the root as the inner skin allows (D.piece drops anything nearer the skin than its margin)
++            z1 = z0
++            step = 0.004 * self.L
++            while z1 + step < zr and D.inside_hull((x, y, z1 + step + rd)) and D.inside_hull((x + rd, y, z1 + step)) \
++                    and D.inside_hull((x - rd, y, z1 + step)):
++                z1 += step
++            if z1 - z0 < 3 * rd:
++                continue
++            self.struct(M['machinery'], self.tube((x, y, z0), (x, y, z1), rd, 10, self.seg, True), True)
++            nf = max(2, int((z1 - z0) / (0.012 * self.L)))
++            for k in range(nf + 1):
++                z = z0 + (z1 - z0) * k / nf
++                if k % 2:
++                    self.struct(M['ember'], self.ring((x, y, z), (0, 0, 1), rd, 0.35 * rd, 0.06 * rd, 10))
++                else:
++                    self.struct(M['frame'], self.ring((x, y, z), (0, 0, 1), rd, 0.25 * rd, 0.22 * rd, 10))
++            tops.append((x, y, z0))
++        # the header along the plenum (or over the core) joining the duct feet
++        if len(tops) >= 2:
++            tops.sort()
++            zh = min(t[2] for t in tops)
++            x0, x1 = tops[0][0], tops[-1][0]
++            y = sum(t[1] for t in tops) / len(tops)
++            self.struct(M['machinery'], self.tube((x0 - rd, y, zh), (x1 + rd, y, zh), 1.2 * rd, 10, self.seg, True), True)
++            nf = max(2, int((x1 - x0) / (0.02 * self.L)))
++            for k in range(nf + 1):
++                self.struct(M['frame'], self.ring((x0 + (x1 - x0) * k / nf, y, zh), (1, 0, 0), 1.2 * rd, 0.3 * rd, 0.2 * rd, 10))
++        self.flush(src['ob'], 'ducts', M)
++
++    # ------------------------------------------------------------------------------------------------ crew, plotting, machinery
++    def crew(self, r):
++        lo, hi = r['lo'], r['hi']; dims = hi - lo; c = (lo + hi) / 2
++        if dims.z < 0.015 * self.L:
++            return
++        M = self.meshes('frame', 'crew', 'deck', 'ember')
++        p = 0.06 * min(dims.y, dims.z)
++
++        def fill():
++            self.grating(M['deck'], Vector((lo.x + p, c.y - 0.2 * dims.y, 0)), Vector((hi.x - p, c.y + 0.2 * dims.y, 0)), lo.z, 0.011 * self.L)
++            # mess tables with benches down the middle (one long table per bay), lamps over them
++            th = 0.3 * dims.z; tw = min(0.12 * dims.y, 0.5 * dims.z)
++            nt = max(1, int(dims.x / (0.05 * self.L)))
++            for k in range(nt):
++                xa = lo.x + dims.x * k / nt + 0.12 * dims.x / nt; xb = lo.x + dims.x * (k + 1) / nt - 0.12 * dims.x / nt
++                xm = (xa + xb) / 2
++                self.mach(M['crew'], self.box((xm, c.y, lo.z + th), ((xb - xa) / 2, tw, 0.04 * dims.z)))
++                for x in (xa + 0.1 * (xb - xa), xb - 0.1 * (xb - xa)):
++                    self.mach(M['frame'], self.box((x, c.y, lo.z + th / 2), (0.04 * tw, 0.6 * tw, th / 2)))
++                for s in (-1, 1):
++                    self.mach(M['frame'], self.box((xm, c.y + s * 1.7 * tw, lo.z + 0.55 * th), ((xb - xa) / 2.2, 0.3 * tw, 0.03 * dims.z)))
++                self.lamp(M, (xm, c.y, hi.z), 0.025 * dims.z + 0.0005 * self.L)
++            # three-high berth frames across each end of the room
++            if dims.z > 0.03 * self.L:
++                for xe, s in ((lo.x + 0.07 * dims.x, 1), (hi.x - 0.07 * dims.x, -1)):
++                    bd = min(0.05 * dims.x, 0.18 * dims.z)
++                    for yy in (c.y - 0.3 * dims.y, c.y + 0.3 * dims.y):
++                        for sy in (-1, 1):
++                            self.mach(M['frame'], self.box((xe, yy + sy * 0.12 * dims.y, c.z), (0.05 * bd, 0.05 * bd, dims.z / 2 - 0.02 * dims.z)))
++                        for j in range(3):
++                            self.mach(M['crew'], self.box((xe, yy, lo.z + dims.z * (0.2 + 0.28 * j)), (bd / 2, 0.12 * dims.y, 0.025 * dims.z)))
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'crew', M)
++
++    def plot(self, r):
++        """a plotting room or the command deck: the hand plotting table with an ember-lit plot face, voice pipes to the deckhead;
++        the command deck also takes the optical periscope column (no AI: lore 2.5)"""
++        lo, hi = r['lo'], r['hi']; dims = hi - lo; c = (lo + hi) / 2
++        if dims.z < 0.012 * self.L:
++            return
++        M = self.meshes('frame', 'machinery', 'ember', 'deck')
++        command = 'command' in r['name']
++
++        def fill():
++            self.grating(M['deck'], Vector((lo.x, c.y - 0.25 * dims.y, 0)), Vector((hi.x, c.y + 0.25 * dims.y, 0)), lo.z, 0.011 * self.L)
++            tx = 0.3 * dims.x; ty = min(0.22 * dims.y, 0.6 * dims.x); th = 0.36 * dims.z
++            if command:
++                tx *= 0.6; ty *= 0.6
++            self.mach(M['frame'], self.box((c.x, c.y, lo.z + th / 2), (0.8 * tx, 0.8 * ty, th / 2)))
++            self.mach(M['machinery'], self.box((c.x, c.y, lo.z + th + 0.02 * dims.z), (tx, ty, 0.02 * dims.z)))
++            self.mach(M['ember'], self.box((c.x, c.y, lo.z + th + 0.043 * dims.z), (0.9 * tx, 0.88 * ty, 0.004 * dims.z + 0.0002 * self.L)))
++            for s in (-1, 1):                                                           # the plot's brass-free iron rails
++                self.mach(M['frame'], self.box((c.x, c.y + s * ty, lo.z + th + 0.06 * dims.z), (tx, 0.03 * ty, 0.02 * dims.z)))
++            rp = 0.012 * dims.z + 0.0004 * self.L
++            for k in range(4):                                                          # voice pipes up to the deckhead
++                x = c.x + tx * (-0.75 + 0.5 * k); y = c.y + (ty + 4 * rp) * (1 if k % 2 else -1)
++                self.mach(M['machinery'], self.tube((x, y, lo.z + 0.5 * dims.z), (x, y, hi.z), rp, 6), True)
++                self.mach(M['machinery'], self.tube((x, y, lo.z + 0.5 * dims.z - 3 * rp), (x, y, lo.z + 0.5 * dims.z), 2.2 * rp, 8, None, True, rp), True)
++            if command:
++                px = c.x - 0.3 * dims.x; rr = 0.05 * min(dims.y, dims.z)
++                self.mach(M['machinery'], self.tube((px, c.y, lo.z), (px, c.y, hi.z), rr, 10), True)
++                self.mach(M['machinery'], self.box((px + 1.4 * rr, c.y, lo.z + 0.6 * dims.z), (1.4 * rr, 0.8 * rr, 0.6 * rr)))
++                for s in (-1, 1):
++                    self.mach(M['frame'], self.box((px + 1.6 * rr, c.y + s * 1.6 * rr, lo.z + 0.6 * dims.z), (0.2 * rr, 0.9 * rr, 0.2 * rr)))
++            self.lamp(M, (c.x, c.y, hi.z), 0.025 * dims.z + 0.0005 * self.L)
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'plot', M)
++
++    def machinery(self, r):
++        """coolant and machinery rooms: a pipe run along the deckhead with valve wheels, ember lamps"""
++        lo, hi = r['lo'], r['hi']; dims = hi - lo; c = (lo + hi) / 2
++        if dims.z < 0.015 * self.L or dims.x < 0.03 * self.L:
++            return
++        M = self.meshes('machinery', 'frame', 'ember')
++        rp = min(0.05 * dims.z, 0.15 * dims.y)
++
++        def fill():
++            for s in ((-1, 1) if dims.y > 8 * rp else (0,)):
++                y = c.y + s * (dims.y / 2 - 2.2 * rp); z = hi.z - 1.6 * rp
++                self.struct(M['machinery'], self.tube((lo.x + rp, y, z), (hi.x - rp, y, z), rp, 8, self.seg), True)
++                nw = max(1, int(dims.x / (0.05 * self.L)))
++                for k in range(nw):
++                    x = lo.x + dims.x * (k + 0.5) / nw
++                    self.mach(M['frame'], self.ring((x, y, z), (1, 0, 0), rp, 0.6 * rp, 0.25 * rp, 8))
++                    self.mach(M['machinery'], self.ring((x, y, z - 2.0 * rp), (0, 0, 1), 0.9 * rp, 0.15 * rp, 0.15 * rp, 8))
++            nl = max(1, int(dims.x / (0.06 * self.L)))
++            for k in range(nl):
++                self.lamp(M, (lo.x + dims.x * (k + 0.5) / nl, c.y, hi.z), 0.025 * dims.z + 0.0005 * self.L)
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'mach', M)
++
++    def engine(self, r):
++        lo, hi = r['lo'], r['hi']; dims = hi - lo; c = (lo + hi) / 2
++        if dims.z < 0.015 * self.L:
++            return
++        M = self.meshes('frame', 'ember', 'deck')
++
++        def fill():
++            self.grating(M['deck'], Vector((lo.x, c.y - 0.12 * dims.y, 0)), Vector((hi.x, c.y + 0.12 * dims.y, 0)), lo.z, 0.011 * self.L)
++            for s in (-1, 1):
++                self.lamp(M, (c.x, c.y + s * 0.25 * dims.y, hi.z), 0.025 * dims.z + 0.0005 * self.L)
++        self.in_room(r, fill)
++        self.flush(r['ob'], 'eng', M)
++
++    # ------------------------------------------------------------------------------------------------ the pass
++    def run(self):
++        for r in self.rooms:
++            k = r['kind']; dims = r['hi'] - r['lo']
++            if min(dims) < 0.012 * self.L:
++                continue
++            if k == 'gallery':
++                self.gallery(r)
++            elif k == 'magazine' and ('shell' in r['name'] or 'flak' in r['name']):
++                self.shell_room(r)
++            elif k in ('core', 'ecore'):
++                self.reactor(r)
++            elif k == 'crew':
++                self.crew(r)
++            elif k == 'bridge':
++                self.plot(r)
++            elif k == 'machinery':
++                self.machinery(r)
++            elif k == 'engroom':
++                self.engine(r)
++        self.ducts()
++
++
++def dress(K, D):
++    """the Sunward insides on top of the generic pass (issue 2437)"""
++    S = _Sunward(K, D)
++    S.run()
++    print('[insides voidsworn] rooms %d, guns %d, spires %d, machines kept %d, dropped on a seam %d, faces by material %s'
++          % (len(S.rooms), len(S.guns), len(S.spires), S.machines, S.straddle, S.added))
++    return S
