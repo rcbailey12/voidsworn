@@ -278,6 +278,37 @@ func _run() -> void:
 		if hp.size() == 2 and R.hdist(ship, {"q": int(hp[0]), "r": int(hp[1])}) == 1: pocket = k; break
 	if pocket != null: R.B["terrain"].erase(pocket)
 	check(pocket != null and R.canStillAct(ship) and not R.abilityUseful(ship), "a one-hex pocket the ship can already reach: Overburn opens nothing new, so it is not useful (pocket %s)" % str(pocket))
+	# a ram that only a turn plus Overburn's extra points reach (Codex round 5): an open lane off one bow side, the foe at
+	# its end; before Overburn the turn eats the last point, after it the ship turns and still has the run. The hexes it
+	# can end on are the same both ways, so the ram target is the only gain.
+	var ram_case := ""
+	var foe_r: Dictionary = R.alive("enemy")[0]
+	for mpv in [1, 2, 3]:
+		for dd in [1, 5]:
+			R.B["terrain"] = had_terrain.duplicate()
+			for k2 in range(-3, 4):
+				for j2 in range(-3, 4):
+					var cq := int(ship["q"]) + k2; var cr := int(ship["r"]) + j2
+					if (k2 != 0 or j2 != 0) and R.hdist(ship, {"q": cq, "r": cr}) <= 2: R.B["terrain"][R.hkey(cq, cr)] = block_t
+			var dv = R.DIRS[(int(ship["facing"]) + dd) % 6]
+			var nq := int(ship["q"]) + int(dv[0]); var nr := int(ship["r"]) + int(dv[1])
+			R.B["terrain"].erase(R.hkey(nq, nr)); R.B["terrain"].erase(R.hkey(nq + int(dv[0]), nr + int(dv[1])))
+			foe_r["q"] = nq + int(dv[0]); foe_r["r"] = nr + int(dv[1])
+			ship["mp"] = mpv; ship["postMp"] = mpv; ship["turnsLeft"] = 1
+			var before: Dictionary = R._moveOptions(ship)
+			ship["mp"] = mpv + 3; ship["postMp"] = mpv + 3
+			var after: Dictionary = R._moveOptions(ship)
+			ship["mp"] = mpv; ship["postMp"] = mpv
+			var hexes_b := before.keys().filter(func(x): return not str(x).begins_with("ram:"))
+			var hexes_a := after.keys().filter(func(x): return not str(x).begins_with("ram:"))
+			hexes_b.sort(); hexes_a.sort()
+			if hexes_b == hexes_a and not before.has("ram:" + str(foe_r["id"])) and after.has("ram:" + str(foe_r["id"])):
+				ram_case = "movement %d, lane at bow+%d" % [mpv, dd]
+				break
+		if ram_case != "": break
+	check(ram_case != "", "a ram only a turn plus Overburn reaches is set up (same destinations, the ram target only after)")
+	check(ram_case != "" and R.abilityUseful(ship), "that ram counts: Overburn is useful (%s)" % ram_case)
+	check(ram_case != "" and R.ramInfo(ship) == null, "and from the starting heading there is no ram, so the turn is what finds it")
 	R.B["terrain"] = had_terrain
 	api.version += 1
 	b.V = api.view(); b._index_view()

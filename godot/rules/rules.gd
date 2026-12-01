@@ -8154,13 +8154,15 @@ func _overburnOpens(u) -> bool:
 		if not before.has(o): return true
 	return false
 
-# the different hexes a ship can end on, plus "ram:<id>" for the ship it can ram now
+# the different hexes a ship can end on, plus "ram:<id>" for each ship it can ram from any heading its turns reach
 func _moveOptions(u) -> Dictionary:
 	var o := {}
 	for st in computeReach(u, true).states:
 		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): o[hkey(st.q, st.r)] = true
-	var ri = ramInfo(u)
-	if ri != null: o["ram:" + str(ri.t["id"])] = true
+	# a ram from every heading a legal run of turns reaches, with the movement left after those turns (Codex round 5)
+	_pivotStates(u, func() -> void:
+		var ri = ramInfo(u)
+		if ri != null: o["ram:" + str(ri.t["id"])] = true)
 	return o
 
 # the first nova hex whose blast takes an enemy and no ally, or null
@@ -8212,9 +8214,16 @@ func canStillAct(u) -> bool:
 # exactly what the real turn would), searched on the ship's own move fields and put back after. A query only.
 const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
 func _pivotFacings(u) -> Array:
+	var out := []
+	_pivotStates(u, func() -> void:
+		if not out.has(int(u["facing"])): out.append(int(u["facing"])))
+	return out
+
+# Calls visit() once for each state the ship can reach by turning in place (its own move fields set to that state), the
+# start included; the fields are put back after.
+func _pivotStates(u, visit: Callable) -> void:
 	var keep := {}
 	for k in _PIVOT_KEYS: keep[k] = u.get(k)
-	var out := []
 	var seen := {}
 	var queue: Array = [keep.duplicate()]
 	while not queue.is_empty():
@@ -8225,8 +8234,8 @@ func _pivotFacings(u) -> Array:
 		for k in _PIVOT_KEYS:
 			if snap[k] == null: u.erase(k)
 			else: u[k] = snap[k]
+		visit.call()
 		var f := int(u["facing"])
-		if not out.has(f): out.append(f)
 		if not canRotate(u): continue
 		for d in [1, 5]:
 			for k in _PIVOT_KEYS:
@@ -8240,7 +8249,6 @@ func _pivotFacings(u) -> Array:
 	for k in _PIVOT_KEYS:
 		if keep[k] == null: u.erase(k)
 		else: u[k] = keep[k]
-	return out
 
 # Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
 # already implied it, so the enemy's choices and the saved results are unchanged.
