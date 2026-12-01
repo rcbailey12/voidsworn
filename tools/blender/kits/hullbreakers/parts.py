@@ -514,6 +514,29 @@ def dish(r, depth=None, ribs=6, post=0.9, seg=24):
     return p
 
 
+def _knuckle(pts, i, R, gap=0.01):
+    """issue 2460 (sol round 3): the setbacks (start, end) that keep segment i's armour plate clear of its neighbours' at the
+    bends. pts runs from the hinge (origin first) through every knuckle; R is the plate's reach from the arm's axis. Where two
+    segments meet at angle a, anything within R of the axes sweeps R * tan(a / 2) past the knuckle."""
+    def ang(j):
+        if j < 1 or j + 1 >= len(pts):
+            return 0.0
+        u, v = pts[j] - pts[j - 1], pts[j + 1] - pts[j]
+        if u.length < 1e-6 or v.length < 1e-6:
+            return 0.0
+        return u.angle(v)
+    return (R * math.tan(min(ang(i), 2.6) / 2) + gap if i > 0 else 0.0,
+            R * math.tan(min(ang(i + 1), 2.6) / 2) + gap)
+
+
+def _plate_span(L, a, b, s0, s1, keep=0.2):
+    """an armour plate from L*a to L*b, held back s0 from the segment's start and s1 from its end, never shorter than keep*L"""
+    x0, x1 = max(L * a, s0), min(L * b, L - s1)
+    if x1 - x0 < L * keep:
+        m = (x0 + x1) / 2; x0, x1 = m - L * keep / 2, m + L * keep / 2
+    return x0, x1
+
+
 def claw(hinge_r, segs, w=0.45, fingers=3, ram=True):
     """a boarding claw or grapple. segs: points (local) from the hinge (origin) out to the wrist; the last segment ends in a
     hand of hooked fingers. Sub-parts: hinge drum with end caps, armoured arm segments (tapered, bevelled), joint drums, a
@@ -531,7 +554,9 @@ def claw(hinge_r, segs, w=0.45, fingers=3, ram=True):
         M = frame(prev, d, (0, 1, 0) if abs(d.normalized().y) < 0.9 else (1, 0, 0))
         # arm segment: an octagonal box tapering along its length (local frame: X along the arm, Z = across, Y = sideways)
         p.add('arm%d' % i, 'body', 'steel', moved(prism([(0.0, octa(w * 0.5 * k0, th * k0, th * 0.35)), (L, octa(w * 0.5 * k1, th * k1, th * 0.3))]), M))
-        p.add('armplate%d' % i, 'body', 'soot', moved(block(L * 0.15, L * 0.8, w * 0.52 * k1, th * 0.5, th * 0.15, zo=th * k0 * 0.55), M))
+        s0, s1 = _knuckle([Vector((0, 0, 0))] + pts, i, math.hypot(th * k0 * 0.55 + th * 0.5, w * 0.52 * k0))
+        xa, xb = _plate_span(L, 0.15, 0.8, s0, s1)
+        p.add('armplate%d' % i, 'body', 'soot', moved(block(xa, xb, w * 0.52 * k1, th * 0.5, th * 0.15, zo=th * k0 * 0.55), M))
         if i < len(pts) - 1:
             p.add('joint%d' % i, 'body', 'iron', moved(revolve([(-w * 0.55, th * 1.1 * k1), (w * 0.55, th * 1.1 * k1)], 14, cap0=True, cap1=True),
                                                        Matrix.Translation(q) @ Matrix.Rotation(math.pi / 2, 4, 'Z')))
@@ -584,7 +609,9 @@ def claw_arm(segs, w=0.42, hook=1.0, fork=0.45, rivets=4):
         k0 = 1.0 - 0.3 * i / n; k1 = 1.0 - 0.3 * (i + 1) / n
         M = frame(a, d, (0, 0, 1) if abs(d.normalized().z) < 0.9 else (1, 0, 0))
         p.add('arm%d' % i, 'body', 'steel', moved(prism([(rh * 0.6, octa(w * 0.45 * k0, th * k0, th * 0.4)), (L - rh * 0.5, octa(w * 0.42 * k1, th * k1, th * 0.35))]), M))
-        p.add('armplate%d' % i, 'body', 'soot', moved(block(L * 0.18, L * 0.78, w * 0.4 * k1, th * 0.22, th * 0.08, zo=th * k0 * 0.95), M))
+        s0, s1 = _knuckle(pts, i, math.hypot(th * k0 * 0.95 + th * 0.22, w * 0.4 * k0))
+        xa, xb = _plate_span(L, 0.18, 0.78, s0, s1)
+        p.add('armplate%d' % i, 'body', 'soot', moved(block(xa, xb, w * 0.4 * k1, th * 0.22, th * 0.08, zo=th * k0 * 0.95), M))
         for j in range(rivets):
             x = L * (0.24 + 0.48 * j / max(1, rivets - 1))
             for s_ in (1, -1):

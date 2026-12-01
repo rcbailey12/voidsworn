@@ -149,6 +149,8 @@ def build(K):
     # ---------------- the corona arc projector (doom F), out of the crescent's inner wall ----------------
     K.spinal('A1', (5.1, 0.0, Z0), 7.56, r=0.66, collar_r=1.02, collar_len=3.2, block_len=1.6, block_r=0.84, slot='F', weapon='doom',
              inv='projector', note='the corona arc emitter on the axis, through the crescent: a capacitor column ending in a crown of electrode horns round a black shade disc; the spinal shell (nova) fires from it')
+    K.seat('A1', 'E11_crescent_blade', 'the emitter runs out through the crescent\'s inner wall: its breech plate courses are seated in the blade',
+           ['breech%d_plate_%s' % (i, m) for i in (0, 1) for m in ('mauve', 'violet', 'shade2')])
     import bpy as _bpy
     for nm_, ob_, col_ in (('Projector breech collars', 'A1_mount_mauve', 'mauve and violet'), ('Projector shaft', 'A1_body_violet', 'violet and mauve'), ('Projector muzzle block', 'A1_body_mauve', 'mauve')):
         K.mass(nm_, _bpy.data.objects[ob_], col_, note='a part of the kit projector, counted as its own mass')
@@ -194,29 +196,85 @@ def build(K):
     import kit as kk
     nf = 0
     # issue 618: the last row ends at the hull's end (was 0.6 past the old end), so the stacked nozzles stand clear behind the feathers
-    for row, (x0, lift0, lift1, L) in enumerate(((-8.2, 0.02, 0.06, 2.0), (-9.4, 0.03, 0.08, 2.0), (-10.6, 0.04, 0.12, 0.8))):
+    # issue 2460 round 2 (Ryan's Nov 30 playtest, the Archive-ship: "back paneling merged"): the blades crossed each other (64
+    # blade-on-blade crossings) and the hull plating poked up through them; no hull plate is laid under a blade (keep-outs).
+    # Round 3 (Neon's review; the fit check's CROSS test found 37 crossings left): each row's root is bedded in the hull and only
+    # its tail lifts, just enough to clear the row behind it, that row's step plates included; each blade is at most 86 percent
+    # of the actual distance to its neighbours round the hull at that station (the hull is a 2.5 : 1 oval, so equal angles are
+    # not equal spacing). The blades are one layered set (K.no_cross): no blade or step passes through another unit.
+    ROWS = [(-8.2, 2.0), (-9.4, 2.0), (-10.6, 0.8)]
+    FS = (0.0, 0.175, 0.35, 0.525, 0.7, 0.85, 1.0)    # blade sections (0, 0.35 and 0.7 carry the step plate)
+    TH0, RISE, CLEAR, BED = 0.08, 0.04, 0.015, -0.01
+
+    def ring_pts(x, row):
+        """the 12 blade roots of a row at station x: (point on the hull, outward normal, tangent, width cap from neighbours)"""
+        s_ = kk.sec_at(HULL, x); ring_ = kk._round_sec(s_[1], s_[2], s_[3], s_[4], 0.0, 96, *PEXP); zc = (s_[3] + s_[4]) / 2
+        out = []
         for k in range(12):
             a = math.radians(15 + 30 * k + (15 if row == 1 else 0))
-            sec = []
-            for j, f in enumerate((0.0, 0.35, 0.7, 1.0)):
-                x = x0 - L * f
-                s = kk.sec_at(HULL, x)
-                ring = kk._round_sec(s[1], s[2], s[3], s[4], 0.0, 96, *PEXP)
-                # the hull ring point nearest the angle a (from +Y toward +Z)
-                zc = (s[3] + s[4]) / 2
-                best = min(range(96), key=lambda i: abs(math.atan2(ring[i][1] - zc, ring[i][0]) - math.atan2(math.sin(a), math.cos(a))))
-                p0 = Vector((x, ring[best][0], ring[best][1])); p1 = Vector((x, ring[(best + 1) % 96][0], ring[(best + 1) % 96][1]))
-                tang = (p1 - p0).normalized(); nrm = Vector((0, p0.y, p0.z - zc)).normalized()
-                w = 1.04 * (1 - f) + 0.34 * f; lift = lift0 + (lift1 - lift0) * f * f; th = 0.08 * (1 - 0.5 * f)
-                c = p0 + nrm * lift
-                sec.append([c - tang * w / 2, c + tang * w / 2, c + tang * w / 2 * 0.92 + nrm * th, c - tang * w / 2 * 0.92 + nrm * th])
-            ob = K.loft_rings('E11_feather_%d_%d' % (row, k), sec, ['violet', 'mauve', 'shade2'][(row + k) % 3])
-            # the thickness step: a narrower second plate on each blade's root half
-            st = [[q + (sec[j][2] - sec[j][1]).normalized() * 0.0 for q in sec[j]] for j in range(2)]
-            mid = [(sec[j][0] + sec[j][1]) / 2 for j in range(3)]
-            nr = [(sec[j][3] - sec[j][0]).normalized() for j in range(3)]
-            K.loft_rings('E11_feather_step_%d_%d' % (row, k), [[mid[j] + (sec[j][1] - sec[j][0]) * 0.22 * sg + nr[j] * (0.08 * (1 - 0.17 * j) + dz)
-                                                                for sg, dz in ((-1, 0), (1, 0), (0.9, 0.05), (-0.9, 0.05))] for j in range(3)], 'shade2')
+            best = min(range(96), key=lambda i: abs(math.atan2(ring_[i][1] - zc, ring_[i][0]) - math.atan2(math.sin(a), math.cos(a))))
+            p0 = Vector((x, ring_[best][0], ring_[best][1])); p1 = Vector((x, ring_[(best + 1) % 96][0], ring_[(best + 1) % 96][1]))
+            out.append([p0, Vector((0, p0.y, p0.z - zc)).normalized(), (p1 - p0).normalized()])
+        for k in range(12):
+            out[k].append(0.86 * min((out[k][0] - out[k - 1][0]).length, (out[k][0] - out[(k + 1) % 12][0]).length))
+        return out
+
+    def blade(row, k, lifts_, rings_):
+        """one blade's sections and its step plate's rings, for the lifts at FS"""
+        sec = []
+        for j, f in enumerate(FS):
+            p0, nrm, tang, cap = rings_[j][k]
+            w = min(1.04 * (1 - f) + 0.34 * f, cap); th = TH0 * (1 - 0.5 * f)
+            c = p0 + nrm * lifts_[j]
+            sec.append([c - tang * w / 2, c + tang * w / 2, c + tang * w / 2 * 0.92 + nrm * th, c - tang * w / 2 * 0.92 + nrm * th])
+        ss = [sec[0], sec[2], sec[4]]
+        mid = [(q[0] + q[1]) / 2 for q in ss]
+        nr = [(q[3] - q[0]).normalized() for q in ss]
+        step = [[mid[j] + (ss[j][1] - ss[j][0]) * 0.22 * sg + nr[j] * (0.08 * (1 - 0.17 * j) + dz) for sg, dz in ((-1, 0), (1, 0), (0.9, 0.05), (-0.9, 0.05))]
+                for j in range(3)]
+        return sec, step
+
+    def cloud(secs):
+        """points over a row's blades and steps, densely along x (the loft is linear between sections)"""
+        pts = []
+        for rs in secs:
+            for a_, b_ in zip(rs, rs[1:]):
+                for q in range(7):
+                    t = q / 6
+                    pts += [u.lerp(v, t) for u, v in zip(a_, b_)]
+        return pts
+    # the rows are laid aft first: each blade's lift at a section is the highest point of the row behind it (blade or step)
+    # under its footprint between its neighbouring sections, plus CLEAR, and never below the bedded root's sweep
+    built_ = {}
+    behind = []
+    for row in reversed(range(len(ROWS))):
+        x0, L = ROWS[row]; xs_ = [x0 - L * f for f in FS]
+        rings_ = [ring_pts(x, row) for x in xs_]
+        mine = []
+        for k in range(12):
+            lk = []
+            for j, f in enumerate(FS):
+                p0, nrm, tang, cap = rings_[j][k]
+                w = min(1.04 * (1 - f) + 0.34 * f, cap)
+                need = BED + RISE * f * f
+                lo_, hi_ = xs_[min(len(FS) - 1, j + 1)] - 0.02, xs_[max(0, j - 1)] + 0.02
+                for q in behind:
+                    if lo_ <= q.x <= hi_ and abs((q - p0).dot(tang)) <= w / 2 + 0.04:
+                        need = max(need, (q - p0).dot(nrm) + CLEAR)
+                lk.append(need)
+            sec, step = blade(row, k, lk, rings_)
+            built_[(row, k)] = (sec, step, rings_)
+            mine += [sec, step]
+        behind = cloud(mine)
+    for row, (x0, L) in enumerate(ROWS):
+        for k in range(12):
+            sec, step, rings_ = built_[(row, k)]
+            for j in range(len(FS)):
+                p0, _, _, cap = rings_[j][k]
+                K.keepouts.append((p0.copy(), min(1.04 * (1 - FS[j]) + 0.34 * FS[j], cap) / 2))   # no hull plate under the blade
+            ob = K.no_cross(K.loft_rings('E11_feather_%d_%d' % (row, k), sec, ['violet', 'mauve', 'shade2'][(row + k) % 3]), 'feathers', '%d_%d' % (row, k))
+            # the thickness step: a narrower second plate on each blade's root half (sections at f 0, 0.35 and 0.7)
+            K.no_cross(K.loft_rings('E11_feather_step_%d_%d' % (row, k), step, 'shade2'), 'feathers', '%d_%d' % (row, k))
             K.built.append(dict(id='feather_%d_%d' % (row, k), kind='feather', inv=['feathers'], shaped=True, detailed=True, subs=['blade', 'step']))
             nf += 1
             if k in (0, 3, 6, 9):
@@ -341,5 +399,8 @@ def build(K):
 
     K.change('The crescent band is 1.65 wide at its sides', 'the plan of record (the 8c sheet\'s top view) gives 1.3, the beauty reads broader; the band sits between the two so the beauty\'s fat brim reads without losing the plan')
     # ---------- the fit report's fix column: every finding on the first full layout (/tmp before/deathless_E11_fit.json, kept in fit_report.md) ----------
+    K.fix('Stern feathers crossing each other and pierced by the hull plating (issue 2460 round 2, Ryan\'s Nov 30 playtest: the back panelling read as merged)',
+          'blades narrowed to 86 percent of their row\'s spacing so neighbours never meet; each aft row rides on the row ahead; no hull plate laid under a blade (64 blade crossings and 110 plate piercings before, 17 resting contacts after)')
+    K.fix('Thrusters Q1 and Q2 sat at 45 degrees to every hull line (the playtest\'s "diagonal pieces stuck on")', 'kit.py thruster: the quad\'s long axis now runs along the ship on every hull (was an arbitrary roll)')
     K.fix('F1 (aft flak twin) intersecting HB1 (the deck housing), and sweeping through it from bearing -30 to 30', 'the housing made shorter (0.5) and moved forward to 4.6 aft of amidships; the twin moved aft to 6.4, so its barrels clear the housing at every bearing')
     K.fix('T1 (fore twin) firing aft blocked by T2\'s plinth at bearings 175 and -175', 'T2 moved aft (to 57 percent) and T1 raised on a low round drum, so T1\'s highest line passes over T2\'s muzzles; both twins carry 2.0 barrels')

@@ -1,0 +1,144 @@
+{
+ "batch": "elevenlabs_music_2485",
+ "gate": 3,
+ "made_for": "issue 2485: matched calm-to-full battle music for the Directorate, Hullbreakers, Eclipse and boss fights, plus new map loops, two takes each for Ryan to pick",
+ "note": "Stage only. Prompts follow what worked for the Chorus and Glasswright keepers (sound README, Gate 3): full texture from bar 1, a loud unpitched kit so the drums stem splits out, no timpani, ostinato, drone or pedal, four sections that change. Paid generation runs on the PC under R457.",
+ "music_model": "music_v2",
+ "max_credits": 26374,
+ "waves": {
+  "B": [
+   "mus_hegemony_pair_2485",
+   "mus_corsair_pair_2485",
+   "mus_deathless_pair_2485",
+   "mus_boss_pair_2485"
+  ],
+  "M": [
+   "mus_map_s1_2485",
+   "mus_map_s2_2485",
+   "mus_map_s3_2485"
+  ]
+ },
+ "run_order": [
+  "B",
+  "M"
+ ],
+ "after": "Per battle take: stem_loop_check.py <take.mp3> <take_stems.zip> --bpm <bpm> --bars 32 --out <folder>. A take passes only with a drums stem and calm 1 to 12 dB under full. Then a listening page with both takes per pair; Ryan picks; master and wire the pick into godot/music/stem_pairs.json (pairs hegemony, corsair, deathless, boss; map_loops 1 to 3).",
+ "items": [
+  {
+   "id": "mus_hegemony_pair_2485",
+   "kind": "music",
+   "cue": "Meridian Directorate battle pair: calm = all stems but drums, full = the song",
+   "today": null,
+   "group": "music",
+   "seconds": 80.0,
+   "takes": 2,
+   "prompt": "Space fleet battle music for the Meridian Directorate, a pale disciplined navy of perfect order. Instrumental acoustic orchestra, 96 BPM, 4/4, C minor home key, exactly 32 bars. Start at a clear playing level on bar 1 beat 1 with the lead already playing, with no intro build and no fade-in. Rhythm comes only from unpitched percussion: a prominent, clearly audible kit of crisp military snare, field drums, orchestral bass drum and clipped cymbal chokes, with a different groove in every section. No timpani and no tuned drums. No ostinato, no repeated two-note figure, no drone and no pedal tone in any part. Every pitched part moves with the chords and never repeats the same bar twice in a row. The tonal parts carry the music on their own without the drums. Bars 1 to 8, opening: unison French horns and trombones state a clipped rising march melody in C minor over tight staccato low strings, with a steady snare and bass drum march. Bars 9 to 16, build: trumpets take the melody an octave higher in short accented notes and the strings answer in dotted rhythms, moving to E flat major, with rolling field drums. Bars 17 to 24, contrast: muted brass and divided strings play a colder, slower phrase in long changing chords from A flat major to F minor, with sparse rim clicks and soft offbeat snare. Bars 25 to 32, return: the full brass recasts the opening march melody with string counter-lines and a full snare and bass drum groove, then a descending ending over G major resolving to C minor at the wrap. Keep the tempo steady and the opening and ending at comparable levels. End exactly before the first downbeat repeats. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "stems": true,
+   "loop_grid": {
+    "bpm": 96,
+    "beats_per_bar": 4,
+    "bars": 32,
+    "click_guard_ms": 25
+   }
+  },
+  {
+   "id": "mus_corsair_pair_2485",
+   "kind": "music",
+   "cue": "Ashfall Hullbreakers battle pair: calm = all stems but drums, full = the song",
+   "today": null,
+   "group": "music",
+   "seconds": 73.846154,
+   "takes": 2,
+   "prompt": "Space fleet battle music for the Ashfall Hullbreakers, rusted scavenger raiders in junk-built ships. Rowdy and reckless but still cinematic. Instrumental acoustic orchestra, 104 BPM, 4/4, E minor home key, exactly 32 bars. Start at a clear playing level on bar 1 beat 1 with the lead already playing, with no intro build and no fade-in. Rhythm comes only from unpitched percussion: a prominent, clearly audible kit of pounding war drums, struck scrap metal, chains, anvils and low toms, with a different groove in every section. No timpani and no tuned drums. No ostinato, no repeated two-note figure, no drone and no pedal tone in any part. Every pitched part moves with the chords and never repeats the same bar twice in a row. The tonal parts carry the music on their own without the drums. Bars 1 to 8, opening: rough low brass and growling cellos play a stomping, swaggering melody in E minor, with a heavy war drum and scrap-metal groove. Bars 9 to 16, build: detuned trumpets and fiddling violins take a wilder, faster variation and move to G major, with syncopated anvil hits and toms. Bars 17 to 24, contrast: bowed bass and low bassoons carry a sly, swaying phrase in changing chords from C major to A minor, with sparse chain rattles and a loose offbeat drum. Bars 25 to 32, return: the full brass and strings recast the opening melody harder and louder with a full war drum and scrap groove, then a falling ending over B major resolving to E minor at the wrap. Keep the tempo steady and the opening and ending at comparable levels. End exactly before the first downbeat repeats. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "stems": true,
+   "loop_grid": {
+    "bpm": 104,
+    "beats_per_bar": 4,
+    "bars": 32,
+    "click_guard_ms": 25
+   }
+  },
+  {
+   "id": "mus_deathless_pair_2485",
+   "kind": "music",
+   "cue": "Eclipse battle pair: calm = all stems but drums, full = the song",
+   "today": null,
+   "group": "music",
+   "seconds": 91.428571,
+   "takes": 2,
+   "prompt": "Space fleet battle music for Eclipse, cold obsidian monoliths that eat light. Vast, glacial and patient, with wide dark space between phrases. Instrumental acoustic orchestra, 84 BPM, 4/4, C sharp minor home key, exactly 32 bars. Start at a clear playing level on bar 1 beat 1 with the lead already playing, with no intro build and no fade-in. Rhythm comes only from unpitched percussion: a prominent, clearly audible kit of deep taiko, orchestral bass drum, struck stone and low frame drums, with a different groove in every section. No timpani and no tuned drums. No ostinato, no repeated two-note figure, no drone and no pedal tone in any part. Every pitched part moves with the chords and never repeats the same bar twice in a row. The tonal parts carry the music on their own without the drums. Bars 1 to 8, opening: hollow low brass play a slow, wide-stepping melody in C sharp minor answered by resonant tubular chimes, with measured taiko hits. Bars 9 to 16, build: high cold strings take the melody up an octave in long changing notes and move to E major, with a steadier bass drum and taiko groove. Bars 17 to 24, contrast: low clarinets and bowed bass play a darker, sparser phrase in changing chords from A major to F sharp minor, with soft struck stone and long gaps. Bars 25 to 32, return: full low brass and strings recast the opening melody with chime replies and a full taiko groove, then a descending ending over G sharp major resolving to C sharp minor at the wrap. Keep the tempo steady and the opening and ending at comparable levels. End exactly before the first downbeat repeats. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "stems": true,
+   "loop_grid": {
+    "bpm": 84,
+    "beats_per_bar": 4,
+    "bars": 32,
+    "click_guard_ms": 25
+   }
+  },
+  {
+   "id": "mus_boss_pair_2485",
+   "kind": "music",
+   "cue": "Boss battle pair (sector flagship and finale fights): calm = all stems but drums, full = the song",
+   "today": null,
+   "group": "music",
+   "seconds": 76.8,
+   "takes": 2,
+   "prompt": "Overwhelming dark orchestral boss battle music for a space fleet game set around a dying sun. Dread, scale and fury. Instrumental acoustic orchestra, 100 BPM, 4/4, D minor home key, exactly 32 bars. Start at a clear playing level on bar 1 beat 1 with the lead already playing, with no intro build and no fade-in. Rhythm comes only from unpitched percussion: a prominent, clearly audible kit of thundering war drums, taiko, orchestral bass drum and anvils, with a different groove in every section. No timpani and no tuned drums. No ostinato, no repeated two-note figure, no drone and no pedal tone in any part. Every pitched part moves with the chords and never repeats the same bar twice in a row. The tonal parts carry the music on their own without the drums. Bars 1 to 8, opening: massive low brass state a grave four-note motif, the notes D, A, F, E, as a full melody over fierce driving strings and dark cathedral pipe organ chords, with a heavy war drum groove. Bars 9 to 16, build: trumpets and high strings twist the motif into a heavier, faster form and move to F major, with pounding taiko. Bars 17 to 24, contrast: organ and low strings carry a menacing slower phrase in changing chords from B flat major to G minor, with sparse anvil strikes and offbeat drums. Bars 25 to 32, return: the full orchestra recasts the motif at its biggest with a full drum groove, then a descending ending over A major resolving to D minor at the wrap. Keep the tempo steady and the opening and ending at comparable levels. End exactly before the first downbeat repeats. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "stems": true,
+   "loop_grid": {
+    "bpm": 100,
+    "beats_per_bar": 4,
+    "bars": 32,
+    "click_guard_ms": 25
+   }
+  },
+  {
+   "id": "mus_map_s1_2485",
+   "kind": "music",
+   "cue": "campaign map loop, sector 1",
+   "today": null,
+   "group": "music",
+   "seconds": 72.727273,
+   "takes": 2,
+   "prompt": "Atmospheric campaign map music for a space fleet strategy game: the inner worlds near the dying sun, warm embers and old glory fading. 66 BPM, 4/4, D minor, exactly 20 bars. Low string chords, a distant solo French horn melody and a quiet warm harp, with a faint echo of a grave four-note motif, the notes D, A, F, E. Built as one continuous loop with no intro and no fade: start at full texture on bar 1 beat 1, every pitched part moves with the chords, no drone, no pedal tone and no ostinato, and the melody changes in every four-bar phrase. End exactly before the first downbeat repeats. Quiet and spacious, never busy, sits under menus. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "loop_grid": {
+    "bpm": 66,
+    "beats_per_bar": 4,
+    "bars": 20,
+    "click_guard_ms": 25
+   }
+  },
+  {
+   "id": "mus_map_s2_2485",
+   "kind": "music",
+   "cue": "campaign map loop, sector 2",
+   "today": null,
+   "group": "music",
+   "seconds": 72.727273,
+   "takes": 2,
+   "prompt": "Atmospheric campaign map music for a space fleet strategy game: the contested middle reaches, uneasy and searching. 66 BPM, 4/4, D minor, exactly 20 bars. Soft pizzicato strings, a muted trumpet melody, quiet bowed metal and a slow ticking woodblock, with a faint echo of a grave four-note motif, the notes D, A, F, E. Built as one continuous loop with no intro and no fade: start at full texture on bar 1 beat 1, every pitched part moves with the chords, no drone, no pedal tone and no ostinato, and the melody changes in every four-bar phrase. End exactly before the first downbeat repeats. Quiet and spacious, never busy, sits under menus. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "loop_grid": {
+    "bpm": 66,
+    "beats_per_bar": 4,
+    "bars": 20,
+    "click_guard_ms": 25
+   }
+  },
+  {
+   "id": "mus_map_s3_2485",
+   "kind": "music",
+   "cue": "campaign map loop, sector 3",
+   "today": null,
+   "group": "music",
+   "seconds": 72.727273,
+   "takes": 2,
+   "prompt": "Atmospheric campaign map music for a space fleet strategy game: the cold dark outer edge where the light fails, deep and ominous. 66 BPM, 4/4, D minor, exactly 20 bars. Bowed double basses, a low clarinet melody, a slow distant drum and faint bowed glass, with a faint echo of a grave four-note motif, the notes D, A, F, E. Built as one continuous loop with no intro and no fade: start at full texture on bar 1 beat 1, every pitched part moves with the chords, no drone, no pedal tone and no ostinato, and the melody changes in every four-bar phrase. End exactly before the first downbeat repeats. Quiet and spacious, never busy, sits under menus. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no vocals, no choir.",
+   "loop_grid": {
+    "bpm": 66,
+    "beats_per_bar": 4,
+    "bars": 20,
+    "click_guard_ms": 25
+   }
+  }
+ ]
+}

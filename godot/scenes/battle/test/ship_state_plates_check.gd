@@ -8,6 +8,7 @@ const ShipView = preload("res://render/ship_view.gd")
 const Sections = preload("res://ui/battle/ship_section_state.gd")
 const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
 const Plate = preload("res://ui/battle/ship_plate.gd")
+const HullTable = preload("res://render/hull_table.gd")
 
 var fails := 0
 const TRACE := "docs/shots/player_path_1119/seed-10.jsonl"
@@ -96,10 +97,15 @@ func _pick_close_pair(b) -> Array[String]:
 			continue
 		for other in ids:
 			var ov: ShipView = b.views[other]
-			if _crosses(sv, false, ov, false):
+			if _crosses(sv, false, ov, false) or _adjacent(sv, ov):
 				return [id, other]
 		ids.append(id)
 	return []
+
+
+func _adjacent(a: ShipView, b: ShipView) -> bool:
+	var d := a.global_position - b.global_position
+	return Vector2(d.x, d.z).length() < 17.33
 
 
 func _crosses(a: ShipView, highlight_a: bool, b: ShipView, highlight_b: bool) -> bool:
@@ -122,7 +128,9 @@ func _visible_crossings(b) -> int:
 
 func _round_three(b) -> void:
 	var pair: Array[String] = _pick_close_pair(b)
-	_check(not pair.is_empty() and int(b.V["round"]) == 3, "the seed-10 relay has a real round-3 footprint crossing")
+	# Before the size law (RULEBOOK 7.10a, R491) these neighbours' footprints crossed; now the pair only has to be packed
+	# on neighbouring hexes, and the crossing check below still proves no visible marks cross.
+	_check(not pair.is_empty() and int(b.V["round"]) == 3, "the seed-10 relay has a real round-3 packed pair on neighbouring hexes")
 	if pair.is_empty():
 		quit(1)
 		return
@@ -189,10 +197,43 @@ func _round_three(b) -> void:
 			_check(layer._target.has_area() and not (b.views[id] as ShipView).marker.visible, "the targeted destroyer has brackets in place of its footprint")
 			b.target = ""
 			break
+	_check_forced_crossing(b, pair)
 	_check_rail(layer, vs)
 	_check_losses(b)
 	await _check_playback(b, vs)
 	quit(1 if fails else 0)
+
+
+func _check_forced_crossing(b, pair: Array[String]) -> void:
+	# The size law (R491, R496) cleared this formation's crossings, so draw the packed pair at dreadnought length for one
+	# pass, with nothing selected or aimed so only two ordinary footprints meet: they must cross, the battle's own
+	# arbitration must hide exactly one, and both must come back once the pair is drawn at its real length again.
+	var a: ShipView = b.views[pair[0]]
+	var c: ShipView = b.views[pair[1]]
+	var keep_sel: String = b.sel
+	var keep_target: String = b.target
+	b.select("")
+	b.target = ""
+	for v: ShipView in b.views.values():
+		v.set_selected(false)
+	b._board_marks(true)
+	_check(not a.has_highlight() and not c.has_highlight() and a.marker.visible and c.marker.visible,
+		"unselected, both footprints show before the forced crossing")
+	var keep := [a.L, c.L]
+	var big := HullTable.drawn_length("", "Dreadnought")
+	a.L = big
+	c.L = big
+	_check(_crosses(a, false, c, false), "a dreadnought-length pair on neighbouring hexes has crossing footprints")
+	b._board_marks(true)
+	_check(int(a.marker.visible) + int(c.marker.visible) == 1 and _visible_crossings(b) == 0,
+		"footprint arbitration hides exactly one of two crossing ordinary footprints")
+	a.L = keep[0]
+	c.L = keep[1]
+	b._board_marks(true)
+	_check(a.marker.visible and c.marker.visible and _visible_crossings(b) == 0, "both footprints come back at their real length")
+	b.select(keep_sel)
+	b.target = keep_target
+	b._board_marks(true)
 
 
 func _check_rail(layer: PlateLayer, vs: Vector2) -> void:

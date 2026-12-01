@@ -230,6 +230,13 @@ def open_maw(HP, seed):
             for v in c['verts']:
                 v.x += 0.11 * math.sin(8 * v.y + seed) * math.cos(9 * v.z - seed)
     part.add('gland_core', 'mount', 'bile', HP.blob(0.12, 0.25, 0.23, centre=(L * 0.38 + 0.24, 0, 0), seed=seed, amp=0.16))
+    # issue 2460 round 3 (the fit check's DRESS test): this mouth drops the kit's bore, so the kit's gland tethers met nothing and
+    # the gland hung free. Six short sinews tie it to the back rim of the funnel (x 1.01, radius 0.78), hidden behind the gland
+    part.comps = [c for c in part.comps if not c['name'].startswith('glandt')]
+    for k in range(6):
+        a = 2 * math.pi * (k + 0.5) / 6; ca, sa = math.cos(a), math.sin(a); x0 = L * 0.38
+        part.add('glandt%d' % k, 'mount', 'tissue', HP.tube([Vector((x0 - 0.02, 0.4 * ca, 0.4 * sa)), Vector((x0 + 0.02, 0.62 * ca, 0.62 * sa)),
+                                                             Vector((x0 + 0.08, 0.84 * ca, 0.84 * sa))], [0.07, 0.06, 0.08], n=5))
     part.fit['radius'] = 1.65
     return part
 

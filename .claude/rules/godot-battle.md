@@ -163,17 +163,43 @@ blue-white, Hullbreaker amber overburn with grit, Glasswright prismatic glints, 
 Eclipse violet null ripples. A look only: no rules, arcs, clicks or parity change (7.4). Why: Ryan approved the
 movement stage 2 scope on Nov 21 2026 (issue 1582); "keep them flat" Nov 23 for torpedoes. Set: Ryan (issue 1582).
 On Nov 26 Ryan kept two movement extras (issue 2249): an idle wing with no live target circles its own carrier at the
-wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. A ship that
+wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. It circles only
+while its hex is next to its carrier's; a wing flown further away draws over its own hex, where it is clicked and shot
+(Ryan, Nov 30 2026 playtest: "a purple hex that you can click on and shoot at but the squadrons are still back near their
+other ship", issue 2499). A strike craft draws under a quarter of a frigate's length; a wing's travel formation spans under 0.9 of
+a frigate (the six-spore Chorus swarm draws its spores smaller to fit); and when it patrols its own hex, its craft stay
+within 0.6 of a frigate's length of the hex centre. That patrol reach is not the carrier orbit (godot/render/hull_table.gd
+craft_length, wing_span, wing_reach; "the squadrons look a bit too large now"). A ship that
 shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
 
 7.10a **Big ships grow less on the board (size curve).** Small ships keep their drawn size; the drawn length grows more
-slowly with class, so a cruiser fits its own hex and the largest flagships reach about one and a half hexes. Ships in
+slowly with class, so a cruiser fits its own hex and a battleship about 1.15 hexes, then the top tier (dreadnought,
+super-dreadnought, battle-barge, bio-titan, ark, tomb-ark) jumps to 1.65 to 1.85 hexes: each class step draws at least 15
+percent bigger and the top tier at least 1.45 battleships, so flagships read powerful and distinct (Ryan, Nov 30 2026:
+"they should feel powerful and distinct"; godot/render/test/size_law_check.gd holds the ladder). Ships in
 neighbouring hexes turn their overhang away from each other at rest, and a station keeps a clear ring of hexes around
 it. One size law for every hull, station, wreck and backlog ship (godot/render/hull_table.gd); height bands (7.10) stay as
 a second aid, never the fix. Rules unchanged (7.4). Why: every hull drew at 1.6 times its class length (cruisers longer
 than a hex, dreadnoughts about 2.5 hexes), so neighbouring big ships always overlapped: "ships can get cluttered and
 smushed together, especially when big capitals or around stations" (Nov 30 playtest); he picked option A, "your pick makes
 sense for big ships, let's see how it plays". Set: Ryan, Nov 30 2026 (R491), replacing the Oct 26 SHIP_K 1.6 framing.
+Since R497 the top tier covers two hexes in the rules and draws exactly two hexes long (7.10b), above this curve.
+
+7.10b **Top-tier ships take two hexes, and draw exactly that long.** Every dreadnought, super-dreadnought, battle-barge,
+bio-titan, ark and tomb-ark, player or enemy, bosses included, covers two hexes in a line along its facing: its stern hex
+(its pivot and position) and its bow hex. Moving moves both, and both must be open (the bow may cross a friendly ship
+mid-move, never terrain, the board edge or an enemy); turning swings the bow around the stern, and a turn with no room for
+the bow is refused with a message, never silently. Distances (range, adjacency, ramming, boarding, auras) run between
+nearest hexes; bearings (firing arcs, shield sides, rear hits) between ship centres; a sight line is clear if any hex of
+one sees any hex of the other; either hex can be clicked and shot, and a shot hits the ship once. Ships do not block sight
+(as before). The bow rams. Deployment, reinforcements, legion rises, skill moves and restored states all place both hexes
+(one shared placement fix: same pivot and facing if it fits, else the nearest pivot with the same facing, else any
+facing). The hull draws two hexes long (render/hull_table.gd TWO_HEX_LEN) centred on its two hexes; the footprint marker,
+selection ring, plan ghost and drop-line use the same footprint. One list (rules.gd TWO_HEX_CLS) and one footprint rule
+(footOf, footFits, settleFoot) serve every faction and backlog ship (R490). This changes the rules on purpose (7.4 and 3.1:
+saved results regenerate with the changed-battle list). Why: "for the top ships, should we just commit those two being 2
+hexes and have size match? that makes those super ships distinct"; "i think we commit to everything now in one pass".
+Set: Ryan, Nov 30 2026 (R497, issue 2501), on top of 7.10a's ladder (the top tier now draws a full two hexes).
 
 ## 8. Battle sound
 
