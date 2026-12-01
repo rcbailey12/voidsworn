@@ -33,11 +33,19 @@ func _run() -> void:
 		["star", Vector3.UP, "star"],
 	]
 	var checked := 0
+	var accented := {}
+	var rhythm := RandomNumberGenerator.new()
 	for c in cases:
-		for to in [Vector3(60, 2, 10), Vector3(25, 2, -8), Vector3(90, 0, 0)]:
+		# Each look gets a repeatable draw with both a plain round and an accent.
+		rhythm.seed = 2465
+		# Both size factors: the volley's variation size (vsize, which _shot folds into k) and the shot's own pulse (R504:
+		# the cap holds on their product, for torpedoes only).
+		for case_i in 6:
+			var vsize: float = 1.0 if case_i < 3 else 1.6
+			var to: Vector3 = [Vector3(60, 2, 10), Vector3(25, 2, -8), Vector3(90, 0, 0)][case_i % 3]
 			var from := Vector3(0, 2, 0)
 			fx.dstate["proj"] = []
-			FXW._launch(fx, c[0], from, c[1], to, 1.0, 3.0, Color.WHITE, fac, 1.0, 0, false, null, null, 1.0, "hegemony")
+			FXW._launch(fx, c[0], from, c[1], to, 1.0, 3.0, Color.WHITE, fac, vsize, 0, false, null, rhythm, 1.0, "hegemony", "", false, false, vsize)
 			var expected := 4 if c[0] == "rockets" else 1
 			check(fx.dstate["proj"].size() == expected, "%s to %s launched %d rounds (want %d)" % [c[2], to, fx.dstate["proj"].size(), expected])
 			for p in fx.dstate["proj"]:
@@ -51,7 +59,19 @@ func _run() -> void:
 				check(peak <= top, "%s %s to %s: flight stays flat (peak %.2f, limit %.2f)" % [c[0], c[2], to, peak, top])
 				checked += 1
 				if is_instance_valid(p["mesh"]):
-					(p["mesh"] as Node).queue_free()
+					var round_node := p["mesh"] as Node3D
+					var base := float(FXW.ROUND_SIZE[c[0]])
+					var pulse := float(p["k"]) / base   # both factors: vsize times the shot pulse
+					var drawn_pulse: float = round_node.scale.x / (base * fx.unit * (0.55 if c[0] == "rockets" else 1.0))
+					if pulse > FXW.TORP_PULSE_CAP:
+						accented[c[0]] = true
+					var want: float = minf(pulse, FXW.TORP_PULSE_CAP) if c[0] == "torp" else pulse
+					check(is_equal_approx(drawn_pulse, want),
+						"%s drawn size %.3f should be %.3f (size product %.3f, torpedo cap %.2f)" % [c[0], drawn_pulse, want, pulse, FXW.TORP_PULSE_CAP])
+					round_node.queue_free()
+				else:
+					check(false, "%s launches without a drawn round" % c[0])
+	check(accented.has("torp") and accented.has("rockets") and accented.has("star"), "size check exercises the accent for all three torpedo looks")
 	fx.dstate["proj"] = []
 	print("TORPEDO_FLAT_FLIGHT failures=%d rounds=%d" % [failures, checked])
 	fx.queue_free()

@@ -83,7 +83,13 @@
    "shield_hit_hullbreaker_waveh",
    "shield_hit_glasswright_waveh",
    "shield_hit_chorus_waveh",
-   "shield_hit_eclipse_waveh"
+   "shield_hit_eclipse_waveh",
+   "ship_engine_sunward_waveh",
+   "ship_engine_hullbreaker_waveh",
+   "ship_engine_glasswright_waveh",
+   "ship_engine_eclipse_waveh",
+   "ship_engine_chorus_waveh",
+   "ship_engine_directorate_waveh"
   ]
  },
  "items": [
@@ -935,6 +941,72 @@
    "seconds": 0.6,
    "influence": 0.65,
    "prompt": "A violet Eclipse shield absorbs one impact over aligned obsidian plates. One cold hollow pressure pulse and a short low harmonic bend that closes into silence. Close and centered with a soft upper register.",
+   "takes": 3
+  },
+  {
+   "id": "ship_engine_sunward_waveh",
+   "kind": "sfx",
+   "cue": "engine variant voidsworn",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A low steady fusion drive through dense iron bulkheads, with a restrained furnace flutter underneath. Constant pitch and level with no ramp, pass-by, rhythm, or impact. Start and finish in the same steady state for a seamless loop.",
+   "takes": 3
+  },
+  {
+   "id": "ship_engine_hullbreaker_waveh",
+   "kind": "sfx",
+   "cue": "engine variant corsair",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A low patchwork drive rumble with a soft mechanical chatter from scrap-metal plates, held at one steady throttle. Constant pitch and level with no ramp, pass-by, rhythm, or impact. Start and finish in the same steady state for a seamless loop.",
+   "takes": 3
+  },
+  {
+   "id": "ship_engine_glasswright_waveh",
+   "kind": "sfx",
+   "cue": "engine variant ithar",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A smooth restrained crystalline resonance over a deep steady drive hum, airy but without high chimes. Constant pitch and level with no ramp, pass-by, rhythm, or impact. Start and finish in the same steady state for a seamless loop.",
+   "takes": 3
+  },
+  {
+   "id": "ship_engine_eclipse_waveh",
+   "kind": "sfx",
+   "cue": "engine variant deathless",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A dark aligned-obsidian drive with a steady hollow undertone and a subtle cold harmonic under it. Constant pitch and level with no ramp, pass-by, rhythm, or impact. Start and finish in the same steady state for a seamless loop.",
+   "takes": 3
+  },
+  {
+   "id": "ship_engine_chorus_waveh",
+   "kind": "sfx",
+   "cue": "engine variant chorus",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A low wet organic drive purring steadily through thick living membranes, close and restrained, not a creature call. Constant pitch and level with no ramp, pass-by, rhythm, or impact. Start and finish in the same steady state for a seamless loop.",
+   "takes": 3
+  },
+  {
+   "id": "ship_engine_directorate_waveh",
+   "kind": "sfx",
+   "cue": "engine variant hegemony",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A precise clean electrical drive with smooth low-mid turbine body and a soft treble, held at one steady throttle. Constant pitch and level with no ramp, pass-by, rhythm, or impact. Start and finish in the same steady state for a seamless loop.",
    "takes": 3
   }
  ]
