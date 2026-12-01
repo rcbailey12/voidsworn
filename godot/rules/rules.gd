@@ -8242,13 +8242,22 @@ func _pivotStates(u, visit: Callable) -> void:
 		else: u[k] = keep[k]
 
 const _STATE_KEY_SKIP := ["log", "treeStats", "fstat"]
-func _stateKey() -> String:
-	var parts := []
-	var keys: Array = B.keys()
-	keys.sort()
-	for k in keys:
-		if not _STATE_KEY_SKIP.has(k): parts.append([k, B[k]])
-	return str(parts)
+# The battle as the rules see it: B without the log and the telemetry counters, as a shallow view (no copy of the units).
+func _stateView() -> Dictionary:
+	var v: Dictionary = B.duplicate(false)
+	for k in _STATE_KEY_SKIP: v.erase(k)
+	return v
+
+# True when this view was seen before: a structural hash picks the bucket, then a real deep equality check confirms it, so
+# a hash collision never merges two different states (Codex round 8: no text of the whole battle per replay).
+func _seenState(seen: Dictionary, v: Dictionary) -> bool:
+	var h := v.hash()
+	var bucket: Array = seen.get(h, [])
+	for o in bucket:
+		if o == v: return true
+	bucket.append(v)
+	seen[h] = bucket
+	return false
 
 func _pivotStatesPlayed(u, visit: Callable) -> void:
 	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
@@ -8267,9 +8276,7 @@ func _pivotStatesPlayed(u, visit: Callable) -> void:
 		# Two runs are the same state only when the whole battle matches, every field of every unit and the battle's own
 		# records alike (a tree effect can spend or set any of them, such as the mirror turn's treeMirrorUsed: Codex round
 		# 7); only the log and the telemetry counters, which no rule reads, are left out.
-		var sk := _stateKey()
-		if seen.has(sk): continue
-		seen[sk] = true
+		if _seenState(seen, _stateView()): continue
 		visit.call(x)
 		if seq.size() < _PIVOT_DEPTH and canRotate(x):
 			queue.append(seq + [1]); queue.append(seq + [5])

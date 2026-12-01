@@ -482,7 +482,7 @@ func _run() -> void:
 		var first_back := false
 		for sq in seqs:
 			_mirror_fixture(block_t)
-			R.useAbility(ship)
+			check(R.useAbility(ship), "mirror replay %s: Overburn is used for real" % str(sq))
 			var f0 := int(ship["facing"])
 			for i in sq.size():
 				R.rotateUnit(ship, sq[i])
