@@ -179,9 +179,9 @@ func _overlay_checks() -> void:
 	ship.set_marker(true)
 	ship.set_selected(true)
 	ship.set_band(3.0)
-	var drop_alpha := (ship.drop_dot.material_override as StandardMaterial3D).albedo_color.a
-	var ring_mat := ship.ring.material_override as StandardMaterial3D
-	_check(ring_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and ship.drop.visible, "the board starts with alpha rings and a visible drop-line")
+	var drop_alpha := ship.drop_dot_color().a
+	var ring_mat := ship.ring.material_override as ShaderMaterial
+	_check(_mark_alpha_blend(ring_mat) and ship.drop.visible, "the board starts with alpha rings and a visible drop-line")
 	var blockers := Node3D.new()
 	battle.board.add_child(blockers)
 	battle.board.blocker_highlights = blockers
@@ -192,23 +192,28 @@ func _overlay_checks() -> void:
 	_check(is_equal_approx(battle.hud.plates_root.modulate.a, 0.5), "ship names fade during the cut")
 	var drop_col: Color = ship.drop.material_override.get_shader_parameter("col")
 	_check(ship.drop.visible and ship.drop_dot.visible and is_equal_approx(drop_col.a, drop_alpha * 0.5)
-		and is_equal_approx(ship.drop_dot.material_override.albedo_color.a, drop_alpha * 0.5), "drop-line and dot fade together")
+		and is_equal_approx(ship.drop_dot_color().a, drop_alpha * 0.5), "drop-line and dot fade together")
 	battle._step_cut_overlays(0.10)
 	battle.hud.show_tip("blocked", Vector2.ZERO)
 	_check(battle.board.cut_overlay_alpha == 0.0 and not battle.hud.tip.visible, "grid and hover text stay out during the cut")
-	_check(ship.ring.material_override.albedo_color.a == 0.0 and ship.marker.material_override.albedo_color.a == 0.0, "rings fade to zero")
+	_check(ship.ring_color().a == 0.0 and ship.marker_color().a == 0.0, "rings fade to zero")
 	_check(not ship.drop.visible and not ship.drop_dot.visible and not blockers.visible, "the cut hides altitude and blocker overlays")
-	_check(ring_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "fading does not change the ring pipeline")
+	_check(ship.ring.material_override == ring_mat and _mark_alpha_blend(ring_mat), "fading does not change the ring pipeline")
 	ship.ring.visible = false   # a death while the cut is holding must not resurrect the selection ring on return
 	battle._cine_release()
 	battle._step_cut_overlays(0.70)
 	_check(battle.board.cut_overlay_alpha == 1.0 and battle.hud.plates_root.modulate.a == 1.0 and not ship.ring.visible
-		and is_equal_approx(ship.marker.material_override.albedo_color.a, 0.85), "board state restores without reviving dead rings")
+		and is_equal_approx(ship.marker_color().a, 0.85), "board state restores without reviving dead rings")
 	_check(ship.drop.visible and ship.drop_dot.visible and blockers.visible
-		and is_equal_approx(ship.drop_dot.material_override.albedo_color.a, drop_alpha), "the board brings back the live drop and blocker overlays")
-	_check(ring_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "the ring stays on the same pipeline after the cut")
+		and is_equal_approx(ship.drop_dot_color().a, drop_alpha), "the board brings back the live drop and blocker overlays")
+	_check(ship.ring.material_override == ring_mat and _mark_alpha_blend(ring_mat), "the ring stays on the same pipeline after the cut")
 	battle.queue_free()
 	await process_frame
+
+
+# issue 2464: the rings are drawn by the shared marker shader (render/line_style.gd), alpha blended as before
+func _mark_alpha_blend(m: ShaderMaterial) -> bool:
+	return m != null and m.shader != null and m.shader.code.find("blend_mix") >= 0
 
 
 # The 2194 callout and skip regressions do not depend on how ST-A draws its plates.

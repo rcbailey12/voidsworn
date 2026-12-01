@@ -94,15 +94,15 @@ func _drop(world: Node3D) -> void:
 	var bottom: float = sv.drop.position.y - sv.drop.transform.basis.y.length() * 0.5
 	check(absf(top - sv.hull.position.y) < 0.05 and absf(bottom - 0.05) < 0.05, "the line runs from the plane to the hull's centre (%.2f to %.2f)" % [bottom, top])
 	check(absf(sv.drop_dot.position.y - 0.05) < 1e-3, "its anchor dot sits on the plane under the rules root")
-	var rest_a: float = (sv.drop_dot.material_override as StandardMaterial3D).albedo_color.a
+	var rest_a: float = sv.drop_dot_color().a
 	sv.set_hot(true)
 	sv._drop_step(1.0)
-	var hot_a: float = (sv.drop_dot.material_override as StandardMaterial3D).albedo_color.a
+	var hot_a: float = sv.drop_dot_color().a
 	check(hot_a > rest_a * 2.0, "hover brightens the line (%.2f to %.2f)" % [rest_a, hot_a])
 	sv.set_hot(false)
 	sv.set_selected(true)
 	sv._drop_step(1.0)
-	check((sv.drop_dot.material_override as StandardMaterial3D).albedo_color.a > rest_a * 2.0, "selection brightens the line")
+	check(sv.drop_dot_color().a > rest_a * 2.0, "selection brightens the line")
 	sv.set_selected(false)
 	# the line stretches with the hull during a pass-over or a boarding trim
 	sv.hull.position.y += 4.0
@@ -249,6 +249,15 @@ func _guard_orbit(world: Node3D) -> void:
 	carrier.dead = true
 	tick.call(0.05)
 	check(wing.visual_position().is_equal_approx(hex + Vector3.UP * ALT.WING), "a dead carrier cannot take a wing into orbit")
+	# issue 2499: a wing whose hex is two or more hexes from its carrier draws on its own hex (no rubber band home)
+	carrier.dead = false
+	carrier.position = hex + Vector3(2.0 * HT.HEX_ACROSS, 0.0, 0.0)
+	for i in 60:
+		tick.call(0.05)
+	check(not wing.guarding_carrier() and wing._guard_mix < 0.01, "a wing two hexes from its carrier does not orbit it")
+	check(wing.visual_position().is_equal_approx(hex + Vector3.UP * ALT.WING), "a wing flown away from its carrier draws over its own hex")
+	carrier.position = hex + Vector3(HT.HEX_ACROSS, 0.0, 0.0)
+	check(wing.guarding_carrier(), "a wing next to its carrier still guards it")
 	wing.queue_free()
 	carrier.queue_free()
 	fx.queue_free()

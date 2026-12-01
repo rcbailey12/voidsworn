@@ -127,6 +127,11 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
   legal shot at an enemy on the line as out of the cone when the side ran through its middle (Nov 22).
 - Glasswrights keep part of their movement after firing (R396, issue 1560): after the commit the ship stays up with its
   reach drawn, and the next planned move commits the same way. Capture: the probe's `--glass` strip GLS-1589.
+- Two-hex ships (RULEBOOK 7.10b, R497): a top-tier ship's rules root is its stern hex. The ship view draws the hull half a
+  hex forward (`ShipView.foot_shift`), so turns swing it around the stern as the rules do; the footprint marker is a capsule
+  (yours) or a two-hex broken outline (enemy); the selection ring, plan ghost and its ring sit on the footprint centre. Either
+  hex picks or targets it (`_unit_at` reads the view's `foot`); a target's red ring covers both hexes. Q/E on a ship whose
+  bow has no room shows "No room to turn" (`_turns_ok` reads `turnRoom`). Blue reach hexes mark where the stern can end.
 - Check: `godot/scenes/battle/test/plan_commit_check.gd`.
 
 ### The after-run screen (DB1, issue 805)

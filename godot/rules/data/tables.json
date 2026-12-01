@@ -1,5 +1,5 @@
 {
-  "sha256": "dd729837d9efa43cc18cd1d7bd5797530f43d52969a33ffd344add145e506d92",
+  "sha256": "8fc602edf5c7fd7959060deb90d1179dd4850ea16dd039714a0022aa8ed27527",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","COMMANDS","CORE_EAT_HULL","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","NEM_ADAPT","NEM_ADAPT_FAC","NEM_BEAT_COUNTER","NEM_BEAT_WORD","NEM_FAC","NEM_LINES","NEM_PERSONA","NEM_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
@@ -1362,11 +1362,14 @@
       "planet": 1,
       "station": 1
     },
+    "TERRAIN_ALIAS": {
+      "asteroid": "rock"
+    },
     "TERRAIN_INFO": {
-      "rock": {"n":"Asteroids","col":"#bda088","fx":"Blocks movement and line of fire."},
-      "hulk": {"n":"Wreck","col":"#bda088","fx":"A burning hulk. Blocks movement and line of fire."},
-      "station": {"n":"Station","col":"#9a948a","fx":"Blocks movement and line of fire."},
-      "planet": {"n":"Planet","col":"#9a948a","fx":"Blocks movement and line of fire."},
+      "rock": {"n":"Asteroids","col":"#bda088","one":"asteroid","many":"asteroids","fx":"Blocks movement and line of fire."},
+      "hulk": {"n":"Wreck","col":"#bda088","one":"wreck","many":"wrecks","look":"A dead hulk.","fx":"Blocks movement and line of fire."},
+      "station": {"n":"Station","col":"#9a948a","one":"station","many":"stations","fx":"Blocks movement and line of fire."},
+      "planet": {"n":"Planet","col":"#9a948a","one":"planet","many":"planets","fx":"Blocks movement and line of fire."},
       "neb": {"n":"Nebula","col":"#b07cff","fx":"Ships inside are 15 points harder to hit."},
       "debris": {"n":"Debris","col":"#d4bf86","fx":"Ships inside are 10 points harder to hit."},
       "storm": {"n":"Ion storm","col":"#ffe866","fx":"Ships inside lose 10 shield each turn and aim 10 points worse."}
