@@ -114,8 +114,9 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 		BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.2 * ka, dir, 1.6 * sz), dir, tf - dump,
 			1.6 * sz, dump + 0.02, hot, 3.0 * c, Vector3.ZERO, 1.0, 1.0, 10.0)
 	# the rail's fire: a hot core, a forward glow lobe and the displaced-gas hoop opening down the shot (today's size)
-	BOOK.draw(fx, "lw_muzzle_flash_gauss", _centred(from + dir * 0.4 * ka, dir, 2.8 * sz), dir, tf, 2.8 * sz, 0.4, hot,
-		3.0, Vector3.ZERO, 1.0, 1.0, W.MUZ_PX[3] * size)
+	# booked like today's flash sprite (kind 0), with the baked piece's own centre, size and life (Codex on PR 2461)
+	BOOK.draw_flash(fx, "lw_muzzle_flash_gauss", _centred(from + dir * 0.4 * ka, dir, 2.8 * sz), dir, tf, 2.8 * sz, 0.4,
+		hot, 3.0, 0, W.MUZ_PX[3] * size)
 	fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
 	if fx.quality == "low":
 		return
@@ -244,6 +245,3 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 		BOOK.draw(fx, kick, nozzle, -d, t0, 1.7 * sz, 0.16, hot, 3.4 * c, -d * 7.0 * kk * u, 1.0, 1.0, 16.0)
 		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle - d * 0.2 * kk * u, -d, 1.2 * sz), -d, t0, 1.2 * sz, 0.2, hot,
 			1.4 * c, -d * 2.5 * kk * u, 0.8, 1.0, 14.0)
-	# one small light for a single round (a rocket rack's four ignitions share the drive light instead)
-	if lk != "rockets":
-		fx.light(nozzle, t0, 0.16, 3.5, fac_engine, 1)

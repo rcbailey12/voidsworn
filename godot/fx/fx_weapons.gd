@@ -3122,6 +3122,8 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 		var far: Dictionary = Tg.hull.ray(lp+ld*(Tg.hull.L+Tg.hull.W)*2.0,-ld)
 		if not far.is_empty():
 			var xp: Vector3 = Tg.to_world(far["p"]); var xn: Vector3 = Tg.dir_world(far["n"])
+			if LAYERS.mod("impact") != null:   # issue 2436: the impact layer's exit wound reuses this ray (Codex on PR 2461)
+				tg["exit"] = {"p": xp, "n": xn}
 			if response.get("hot_plate", false):
 				_vent(fx,xp+xn*0.3*k,xn,T+0.04,5.5*k*GAUSS_EXIT_REACH_K,0.42,tint,1.2,dir*6.0*k*GAUSS_EXIT_REACH_K,0.7,1.0,w,Tg,true)
 			# the exit spray leaves along the slug's own line, out of the far side

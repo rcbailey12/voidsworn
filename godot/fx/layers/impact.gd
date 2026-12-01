@@ -67,13 +67,17 @@ static func _weight(fx, fam: String) -> float:
 
 # One baked piece, logged for the checks (fx.dstate["impact_layer_log"]: [kind, size, life, colour]).
 static func _draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null) -> void:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null,
+		attached := false) -> void:
 	var log: Array = fx.dstate.get("impact_layer_log", [])
 	log.append([kind, size, life, col])
 	if log.size() > LOG_CAP:
 		log.pop_front()
 	fx.dstate["impact_layer_log"] = log
-	BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src)
+	if attached:
+		BOOK.draw_attached(fx, kind, src, p, axis, T, size, life, col, strength, opacity, directional, px)
+	else:
+		BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src)
 
 
 # A piece leaves the plate along the weapon's axis, never into it.
@@ -209,7 +213,7 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 	var st: int = fx.rng.state
 	# the baked wound: its white-hot core shrinks in the first two fifths, the wide glow cools over the family's time
 	_draw(fx, "lw_impact_wound", p + wout * LIFT * k, wout, T + 0.03, size * k * 1.5 * _weight(fx, fam), life, glow,
-		(i if metal else i * 1.2) * calm, Vector3.ZERO, 1.0, 0.0, px * 1.3, src)
+		(i if metal else i * 1.2) * calm, Vector3.ZERO, 1.0, 0.0, px * 1.3, src, true)
 	fx.rng.state = st
 	return true
 
@@ -224,7 +228,8 @@ static func heavy(lk: String) -> bool:
 static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> void:
 	var c: Dictionary = fx.dstate.get("impact_layer_ctx", {})
 	var hd: Dictionary = c.get("hd", {}) if float(c.get("now", -1.0)) == float(fx.now) else {}
-	fx.dstate.erase("impact_layer_ctx")
+	# the context stays for this hit's later beats (a critical's afterbeats read the same hit, Codex on PR 2461); the
+	# fx.now match above keeps a later hit from reading it
 	if Tg == null or not heavy(lk):
 		return
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
@@ -246,7 +251,7 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if torp:
 		_wash(fx, W, Tg, p, n, T, k * rk * wk)
 	elif lk == "gauss":
-		_gauss_exit(fx, W, Tg, p, T, k, wk, dir, glow, calm)
+		_gauss_exit(fx, W, Tg, tg, T, k, wk, dir, glow, calm)
 	fx.rng.state = st
 
 
@@ -274,14 +279,12 @@ static func _wash(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float) -> void
 
 # The gauss exit wound: the slug's far-side hole glows in the hull's colour and cools, with a baked jet of hot metal
 # shooting out along the slug's line.
-static func _gauss_exit(fx, W, Tg, p: Vector3, T: float, k: float, wk: float, dir: Vector3, glow: Color, calm: float) -> void:
-	var inv: Transform3D = Tg.xf().affine_inverse()
-	var lp: Vector3 = inv * p
-	var ld: Vector3 = (inv.basis * dir).normalized()
-	var far: Dictionary = Tg.hull.ray(lp + ld * (Tg.hull.L + Tg.hull.W) * 2.0, -ld)
-	if far.is_empty():
+# The far-side contact is the one today's recipe found (fx_weapons._gauss_punch stores it in tg["exit"]): no second ray.
+static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float, dir: Vector3, glow: Color, calm: float) -> void:
+	var ex = tg.get("exit")
+	if not (ex is Dictionary):
 		return
-	var xp: Vector3 = Tg.to_world(far["p"]); var xn: Vector3 = Tg.dir_world(far["n"])
+	var xp: Vector3 = ex["p"]; var xn: Vector3 = ex["n"]
 	_core(fx, xp + xn * LIFT * k, xn, T + 0.05, glow, calm, 0.6 * k * wk, 10.0, Tg)
 	_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), T + 0.05, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
 		2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)

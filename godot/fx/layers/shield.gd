@@ -10,7 +10,7 @@
 #     out along the skin from the contact and curl back as the bubble falls away. Torpedo and rockets: the big, slow tree
 #     (lw_shield_arc_torp); macro and every other round: lw_shield_arc_shell; gauss: a tight, fast one
 #     (lw_shield_arc_gauss) leaning along the slug's travel. The tree's hot root is the contact flare: it rides today's
-#     booking (flash_at, the same centre, size and pixel floor), full heat when the flash is granted, soft when refused
+#     booking (flash_at with the arc's own centre, size and life and today's pixel floor), soft when refused
 #     or under Reduce Flashing. Tinted with the contact colour from faction_looks.json (crisp white on the Directorate).
 #     Sized by the weight stand-in (R493) and kept inside the ripple's own cap on the bubble.
 # Cost per shot against today: no extra light, raycast or flash booking; one baked picture in place of the flare sprite
@@ -33,7 +33,6 @@ const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_ga
 # the weapon gas quad is 1.45 times its size)
 const TREE_SHARE := 0.63
 const LIFT := 0.15     # how far outside the skin the arc is drawn, times k (the flare's old centre)
-const SOFT := 0.55     # arc heat when the flash is refused or softened
 
 
 # The hits this layer draws: every round or torpedo, not beams (their dwell rings stay today's), not ion, las or flak.
@@ -80,8 +79,6 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: float, dir: Vector3, k: float,
 		spec: Dictionary, spread: float, col: Color, px: float, torp: bool, hero: bool, breaking: bool, hd: Dictionary) -> bool:
 	var centre := p + n * LIFT * k
-	var booked: bool = fx.flash_at(centre, T, 2.0 * k, SH.flash_sprite_floor(13, px), 0.30, not torp, hero)
-	var heat := 1.6 if booked else SOFT
 	# reach over the skin: the spread's share, never past the ripple's own cap on this bubble (the SHIELD shader holds a
 	# ripple inside 0.72 of the shield's radius)
 	var reach: float = spread * float(spec["reach"]) * (0.85 if lk == "rockets" else 1.0)
@@ -99,9 +96,10 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	# book.draw sets the quad centre size * 0.42 along the axis; put the tree's root (the tile centre) on the contact
 	var at := centre - axis * size * 0.42
 	# the pixel floor keeps the tree as wide on screen as today's flare on the ladder
-	BOOK.draw(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, heat, Vector3.ZERO, 1.0, 1.0,
-		px / TREE_SHARE, Tg)
-	return booked
+	# Codex on PR 2461: book the arc's own bright envelope (its quad, centre and life), with today's flare pixel floor and
+	# refusals; refused or under Reduce Flashing it draws as the soft lift (BOOK.draw_flash, as fx.spr does)
+	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13, px / TREE_SHARE,
+		Tg, not torp, hero, px)
 
 
 # The real hit result (shield, hull, crit, killed) that fx_weapons._impact hands over in tg["hd"] when this layer is on,

@@ -33,8 +33,12 @@ rm -f "$PROJ/bench/_lw_tmp_$$.json" "$PROJ/bench/_lw_tmp_$$.json.import"
 FAIL=0
 for R in ${ROW//,/ }; do
 FR="$WORK/run/moments/${R}__c${CAM}"
-if [ ! -f "$FR/f000.png" ]; then
-  echo "CLIP FAILED $R rc=$RC (log kept at $WORK/log.txt)"; grep -E "ERROR|SCRIPT ERROR|Parse Error|LOOK_BENCH" "$WORK/log.txt" | head -20; FAIL=1; continue
+# Artoo and Codex on PR 2461: one frame is not a clip. The render must exit 0, print LOOK_BENCH_DONE, and leave as many
+# frames as the row's windows ask for (the sum of each window's frame count).
+WANT=$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));r=[x for x in d['rows'] if x['id']==sys.argv[2]];print(sum(int(w[2]) for w in r[0]['windows']) if r else 0)" "$MJ" "$R" 2>/dev/null || echo 0)
+GOT=$(ls "$FR"/f*.png 2>/dev/null | wc -l)
+if [ "$RC" != 0 ] || ! grep -q "LOOK_BENCH_DONE" "$WORK/log.txt" || [ "$WANT" = 0 ] || [ "$GOT" -lt "$WANT" ]; then
+  echo "CLIP FAILED $R rc=$RC frames=$GOT of $WANT (log kept at $WORK/log.txt)"; grep -E "ERROR|SCRIPT ERROR|Parse Error|LOOK_BENCH" "$WORK/log.txt" | head -20; FAIL=1; continue
 fi
 grep -E "SCRIPT ERROR|Parse Error" "$WORK/log.txt" | sort | uniq -c | head -10 || true
 NAME="${R}__c${CAM}__${TAG}${LABEL:+_$LABEL}"
