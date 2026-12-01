@@ -325,141 +325,174 @@ def run(K, out, code, length, verbose=True):
             out.append(w)
         return '_'.join(out) or name
 
-    # Each face gets a unit (C, I, K, H): C the piece itself (one kit piece or hull object), I its mesh island (one piece may
-    # hold many slabs merged before the kit saw them, sol round 3), K the name other pieces find it by, and H the name of the
-    # piece it is laid on, or None. K and H are normalized the same way: the name without its own paint words (never a kind
-    # word), so layer0_violet is found as layer0 (sol on ec469165). H comes from the name (cut before a second layered-kind
-    # word) or a hand tie. Two faces may cross when they are one island of one piece, or when one is laid on the other,
-    # directly or through the pieces between, and then only on one island of that host: the island it crosses most is its
-    # seat, a crossing into any other island of the host is a failure (sol on ec469165).
+    # The units, resolved once, up front, into explicit island records (sol on 4305dc86: five rounds of name-keyed ties).
+    # A piece is one kit piece (K.xunits: its object and index) or one hull object; a face's unit is (piece, mesh island),
+    # so slabs merged into one piece before the kit saw them stay apart. A grown item ('row#k') and a K.no_cross unit are
+    # whole pieces. Then every tie becomes one record: (laid piece) -> (host piece, host island).
+    #   an exact hand tie (a kit piece's c['tie'], K.tie(object, host)) matches the host by its exact name across the whole
+    #   part (every object of it, whatever its paint), never by a normalized name;
+    #   an inferred tie (blade3_step on blade3, layer0_plate_violet on layer0_violet) matches by the name without its own paint
+    #   and only when exactly one piece of the part has that name;
+    #   the host island is the one the laid piece crosses most (its islands together), else the nearest.
+    # A laid piece may cross its host island and, through the chain, its host's host island; nothing else. A mount piece may
+    # cross its part's seat island (the one hull island nearest the placement point, K.seats) and any island K.seat names for
+    # that piece. The CROSS test below reads only these records.
     xun = getattr(K, 'xunits', {})
-    fkind, funit = [], []   # per object: one value for every face, or a list per face
+    pieces = {}          # pid -> dict(grp, name, norm, tie, whole, mount, isl)
+    fkind, fpid = [], []
 
     def norm(name, paint):
         return '_'.join(words(name, paint)) or name
+
+    def obj_paint(o):
+        return paint_words(m_.name for m_ in o.data.materials if m_) if o is not None and o.type == 'MESH' else set()
     for ri, r in enumerate(rec):
         o = bpy.data.objects.get(r['name'])
+        mount = o is not None and o.get('role') == 'mount' and r['grp'] != 'hull'
         if o is not None and o.get('cross_ok'):
-            fkind.append(None); funit.append(None); continue
+            fkind.append(None); fpid.append(None); continue
         if o is not None and o.get('nocross'):
-            u_ = 'set:%s:%s' % (o['nocross'], o.get('nocross_unit'))
-            fkind.append('set:' + o['nocross']); funit.append((u_, -1, u_, None)); continue   # one unit, whatever its islands
+            pid = ('s', str(o['nocross']), str(o.get('nocross_unit')))
+            pieces.setdefault(pid, dict(grp=None, name='%s %s' % pid[1:], norm=None, tie=None, whole=True, mount=False, isl=set()))
+            pieces[pid]['isl'] |= set(fisl[ri])
+            fkind.append('set:' + o['nocross']); fpid.append(pid); continue
         xu = xun.get(r['name'])
         if xu is not None and len(xu[0]) == len(r['F']):
             ids, names = xu[0], xu[1]
             given = xu[2] if len(xu) > 2 else [''] * len(names)
             pm = xu[3] if len(xu) > 3 else [None] * len(names)
-            pre = 'c:%s:' % r['grp']   # one kit part's body, mount and turning objects are one part
-            P = [paint_words([m_]) for m_ in pm]
-            bypaint = {n: p_ for n, p_ in zip(names, P)}
-            kc = [None if g_ is None else name_kind(n, p_) for g_, n, p_ in zip(given, names, P)]
-            U = []
-            for j, (g_, n, p_) in enumerate(zip(given, names, P)):
-                if g_ and g_[0] != '@':   # a grown row's item (K.grown_hull: 'row#k') is one piece, whatever its islands
-                    U.append((pre + g_, True, pre + g_, None)); continue
-                k2 = pre + norm(n, p_)
-                if g_:
-                    h2 = pre + norm(g_[1:], bypaint.get(g_[1:], ()))
+            pids, kc = [], []
+            for j, (g_, n, m_) in enumerate(zip(given, names, pm)):
+                p_ = paint_words([m_])
+                kc.append(None if g_ is None else name_kind(n, p_))
+                if g_ and g_[0] != '@':   # a grown row's item is one piece, whatever its islands
+                    pid = ('g', r['grp'], g_)
+                    pieces.setdefault(pid, dict(grp=r['grp'], name=g_, norm=None, tie=None, whole=True, mount=False, isl=set()))
                 else:
-                    h2 = pre + host_of(n, p_)
-                    h2 = None if h2 == k2 else h2
-                U.append(('%s#%s#%d' % (pre, r['name'], j), False, k2, h2))
-            fkind.append([kc[i] for i in ids])
-            funit.append([(U[i][0], -1 if U[i][1] else fisl[ri][fi], U[i][2], U[i][3]) for fi, i in enumerate(ids)]); continue
+                    pid = ('c', r['grp'], r['name'], j)
+                    pieces[pid] = dict(grp=r['grp'], name=n, norm=norm(n, p_), tie=g_[1:] if g_ else None, whole=False,
+                                       mount=mount, isl=set(), paint=p_)
+                pids.append(pid)
+            for fi, i in enumerate(ids):
+                pieces[pids[i]]['isl'].add(fisl[ri][fi])
+            fkind.append([kc[i] for i in ids]); fpid.append([pids[i] for i in ids]); continue
         if r['grp'] != 'hull' or r['name'].startswith('in_'):
-            fkind.append(None); funit.append(None); continue
-        p_ = paint_words(m_.name for m_ in o.data.materials if m_) if o is not None and o.type == 'MESH' else set()
+            fkind.append(None); fpid.append(None); continue
+        p_ = obj_paint(o)
         k_ = name_kind(r['name'], p_)
         fkind.append(k_)
         if k_ is None:
-            funit.append(None); continue
-        k2 = 'o:' + norm(r['name'], p_)
-        if o is not None and o.get('xtie'):
-            t_ = bpy.data.objects.get(o['xtie'])
-            h2 = 'o:' + norm(o['xtie'], paint_words(m_.name for m_ in t_.data.materials if m_) if t_ is not None and t_.type == 'MESH' else ())
-        else:
-            h2 = 'o:' + host_of(r['name'], p_)
-            h2 = None if h2 == k2 else h2
-        funit.append([('o:' + r['name'], fisl[ri][fi], k2, h2) for fi in range(len(r['F']))])
+            fpid.append(None); continue
+        pid = ('o', r['name'])
+        pieces[pid] = dict(grp='hull', name=r['name'], norm=norm(r['name'], p_), tie=o.get('xtie') if o is not None else None,
+                           whole=False, mount=False, isl=set(fisl[ri]), paint=p_)
+        fpid.append(pid)
 
     def fk(ri, f):
         v = fkind[ri]
         return v[f] if isinstance(v, list) else v
 
     def fu(ri, f):
-        v = funit[ri]
-        return v[f] if isinstance(v, list) else v
+        v = fpid[ri]
+        pid = v[f] if isinstance(v, list) else v
+        return (pid, -1 if pieces[pid]['whole'] else fisl[ri][f])
 
-    host = {}   # a piece's name -> the name of the piece it is laid on
-    for v in funit:
-        for u in (v if isinstance(v, list) else [v] if v else []):
-            if u[3]:
-                host[u[2]] = u[3]
+    bypart = {}
+    for pid, pc in pieces.items():
+        if pc['grp'] is not None and pid[0] in 'co':
+            bypart.setdefault(pc['grp'], []).append(pid)
 
-    def laid_on(a, b):
-        """a is laid on b, directly or through the pieces between (a step on a layer on a plate may reach the plate)"""
-        c = a[3]
-        for _ in range(6):
-            if c is None:
-                return False
-            if c == b[2]:
-                return True
-            c = host.get(c)
-        return False
+    def overlap_count(ia, ib):
+        if isl[ia]['r'] == isl[ib]['r'] and ia == ib:
+            return 0
+        lo = Vector([max(isl[ia]['lo'][k], isl[ib]['lo'][k]) for k in range(3)]); hi = Vector([min(isl[ia]['hi'][k], isl[ib]['hi'][k]) for k in range(3)])
+        if any(lo[k] > hi[k] + 1e-6 for k in range(3)):
+            return 0
+        return len(isl_bvh(ia).overlap(isl_bvh(ib)))
 
-    def ulabel(u):
-        return u[2].split(':')[-1]
-    xpairs = {}   # (unit a, unit b) -> [face pairs, (object, face), kind a, kind b, object a, object b, unit of a, unit of b]
-    onhost = {}   # (laid unit, host name) -> {host island: [face pairs, first entry]}
+    def nearest(ia, ib):
+        b = isl_bvh(ib)
+        return min((h[3] for h in (b.find_nearest(p) for p in isl[ia]['S']) if h[0] is not None), default=1e9)
 
-    # A part's mount is seated into the hull by design (MOUNT and CLASH test that seat): its seat is the one hull island
-    # nearest the point the kit placed it at (K.seats); any other hull piece or slab it cuts through is a crossing.
-    # A through-mount (a spinal emitter run out through the crescent) names its other seats by hand: K.seat(part, object),
-    # the island of that object nearest the placement point.
-    seats = {}
+    tie_rec = {}         # laid pid -> (host pid, host island, how)
+    ties_out = []
+    for pid, pc in pieces.items():
+        if pid[0] not in 'co':
+            continue
+        if pc['tie']:
+            hosts = [q for q in bypart.get(pc['grp'], ()) if q != pid and pieces[q]['name'] == pc['tie']]
+            how = 'hand'
+            if not hosts:
+                add('CROSS', pc['name'], pc['tie'], Vector(), 'hand tie names no piece of part %s' % pc['grp'])
+                continue
+        else:
+            key = host_of(pc['name'], pc['paint'])
+            if key == pc['norm']:
+                continue
+            hosts = [q for q in bypart.get(pc['grp'], ()) if q != pid and pieces[q]['norm'] == key]
+            how = 'name'
+            if len(hosts) != 1:
+                continue
+        cand = [(q, hi) for q in hosts for hi in pieces[q]['isl']]
+        score = [(sum(overlap_count(li, hi) for li in pc['isl']), q, hi) for q, hi in cand]
+        best = max(score, key=lambda t: t[0])
+        if best[0] == 0:
+            best = min(((min(nearest(li, hi) for li in pc['isl']), q, hi) for q, hi in cand), key=lambda t: t[0])
+        tie_rec[pid] = (best[1], best[2], how)
+        ties_out.append([pc['name'], pieces[best[1]]['name'], how])
+
+    allow_isl = {}       # pid -> host islands it may cross (its host's, and up the chain)
+    for pid in tie_rec:
+        s_, q, seen = set(), pid, set()
+        while q in tie_rec and q not in seen:
+            seen.add(q); h, hi, _ = tie_rec[q]; s_.add(hi); q = h
+        allow_isl[pid] = s_
+
+    # seats: the part's own seat island for every mount piece, and K.seat's islands for the pieces it names
     hull_bvh = [(ri, r['bvh']) for ri, r in enumerate(rec) if r['grp'] == 'hull' and not r['name'].startswith('in_')]
     byname = {r['name']: ri for ri, r in enumerate(rec)}
-    extra = getattr(K, 'extra_seats', {})
+    seat_isl = {}
     for fid_, q in getattr(K, 'seats', {}).items():
         q = Vector(q)
         hits = [(h[3], ri, h[2]) for ri, b in hull_bvh for h in [b.find_nearest(q)] if h[0] is not None]
-        if hits:
-            d_, ri, fi = min(hits)
-            seats[fid_] = {(ri, fisl[ri][fi])}
-            for nm_, _why in extra.get(fid_, ()):
-                rj = byname.get(nm_)
-                h = rec[rj]['bvh'].find_nearest(q) if rj is not None else (None,)
-                if h[0] is not None:
-                    seats[fid_].add((rj, fisl[rj][h[2]]))
+        if not hits:
+            continue
+        d_, ri0, fi0 = min(hits)
+        named = []
+        for ent in getattr(K, 'extra_seats', {}).get(fid_, ()):
+            nm_, why_, covers = ent if len(ent) > 2 else (ent[0], ent[1], ())
+            rj = byname.get(nm_)
+            h = rec[rj]['bvh'].find_nearest(q) if rj is not None else (None,)
+            if h[0] is not None:
+                named.append((fisl[rj][h[2]], set(covers)))
+        for pid in bypart.get(fid_, ()):
+            pc = pieces[pid]
+            if pc['mount']:
+                seat_isl[pid] = {fisl[ri0][fi0]} | {k_ for k_, cv in named if pc['name'] in cv}
 
-    def mount_of(ri):
-        o = bpy.data.objects.get(rec[ri]['name'])
-        return o is not None and o.get('role') == 'mount' and rec[ri]['grp'] != 'hull'
+    def ulabel(u):
+        return pieces[u[0]]['name']
+    xpairs = {}   # (unit a, unit b) -> [face pairs, (object, face), kind a, kind b, object a, object b, unit of a, unit of b]
 
     def note_cross(ri, rj, ov):
         if fkind[ri] is None or fkind[rj] is None:
             return
-        s_i = seats.get(rec[ri]['grp'], ()) if mount_of(ri) and rec[rj]['grp'] == 'hull' else ()
-        s_j = seats.get(rec[rj]['grp'], ()) if mount_of(rj) and rec[ri]['grp'] == 'hull' else ()
         for fa, fb in ov:
-            if (rj, fisl[rj][fb]) in s_i or (ri, fisl[ri][fa]) in s_j:
-                continue
             ka, kb = fk(ri, fa), fk(rj, fb)
             if not (ka and kb):
                 continue
             ua, ub = fu(ri, fa), fu(rj, fb)
-            if ua[0] == ub[0] and ua[1] == ub[1]:
+            if ua == ub:
                 continue
-            entry = [1, (ri, fa), ka, kb, rec[ri]['name'], rec[rj]['name'], ua, ub]
-            if laid_on(ua, ub) or laid_on(ub, ua):
-                lu, hu = (ua, ub) if laid_on(ua, ub) else (ub, ua)
-                e = onhost.setdefault((lu[:2], hu[2]), {}).setdefault(hu[:2], [0, entry])
-                e[0] += 1
+            ia, ib = fisl[ri][fa], fisl[rj][fb]
+            if ib in allow_isl.get(ua[0], ()) or ia in allow_isl.get(ub[0], ()):
                 continue
-            key = tuple(sorted((ua[:2], ub[:2])))
+            if (rec[rj]['grp'] == 'hull' and ib in seat_isl.get(ua[0], ())) or (rec[ri]['grp'] == 'hull' and ia in seat_isl.get(ub[0], ())):
+                continue
+            key = tuple(sorted((ua, ub)))
             e = xpairs.get(key)
             if e is None:
-                xpairs[key] = entry
+                xpairs[key] = [1, (ri, fa), ka, kb, rec[ri]['name'], rec[rj]['name'], ua, ub]
             else:
                 e[0] += 1
     par = list(range(len(isl)))
@@ -620,13 +653,6 @@ def run(K, out, code, length, verbose=True):
         for k_, us in per.items():
             e = kinds.setdefault(k_, dict(objects=0, pieces=0, crossings=0, reported=0))
             e['objects'] += 1; e['pieces'] += len(us)
-    for isles in onhost.values():
-        # a piece laid on a host is seated on the one host island it crosses most; crossing into any other is a failure
-        if len(isles) > 1:
-            for hi in sorted(isles, key=lambda k_: -isles[k_][0])[1:]:
-                n_, e = isles[hi]; e = list(e); e[0] = n_
-                ua, ub = e[6], e[7]
-                xpairs[tuple(sorted((ua[:2], ub[:2])))] = e
     for key, (n_, (ri, fa), ka, kb, na, nb, ua, ub) in sorted(xpairs.items()):
         p = sum((rec[ri]['V'][v] for v in rec[ri]['F'][fa]), Vector()) / len(rec[ri]['F'][fa])
         fail = ka not in CROSS_REPORT and kb not in CROSS_REPORT
@@ -958,7 +984,7 @@ def run(K, out, code, length, verbose=True):
             c['detail'] += '; blocked bearings ' + ', '.join('%d to %d' % (a_, b_) if a_ != b_ else '%d' % a_ for a_, b_ in sec)
     res = dict(code=code, clashes=clashes, counts={c: sum(1 for x in clashes if x['check'] == c) for c in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'CROSS', 'ARC', 'SENSOR', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE')},
                tested=dict(objects=len(rec), parts=len(groups), close_pairs=n_pairs, rays=n_rays, guns=len(arcs), sensor_pairs=n_sensor, turrets_swept=len(sweeps), cones=len(cones), apertures=len(aps), lanes=len(lanes), struts=len(struts), dress_floats=len(dress), cross_kinds=kinds),
-               arcs=arcs, struts=struts, dress=dress, crosses=crosses, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow], seats=[[f_, n_, w_] for f_, v_ in getattr(K, 'extra_seats', {}).items() for n_, w_ in v_])
+               arcs=arcs, struts=struts, dress=dress, crosses=crosses, sweeps=sweeps, cones=cones, apertures=aps, lanes=lanes, fixes=[list(x) for x in K.fixes], allowed=[list(x) for x in K.allow], seats=[[f_] + list(e_) for f_, v_ in getattr(K, 'extra_seats', {}).items() for e_ in v_], ties=ties_out)
     json.dump(res, open(os.path.join(out, code + '_fit.json'), 'w'), indent=1, default=lambda v: list(v) if hasattr(v, '__iter__') else str(v))
     if verbose:
         print('FIT', code, res['counts'], res['tested'])

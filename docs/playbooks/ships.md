@@ -476,17 +476,18 @@ global learning and shaping the approach". So the method, for every ship of ever
   star_fin0 painted gw_silver), while a piece named like a paint is still its kind (a shade named shade2). Pieces survive
   batching: K.emit and K.grown_hull record each face's kit piece and paint (K.xunits), and every mesh island of a piece is
   its own slab, so lappets merged into one part object, or slabs merged into one piece before the kit saw them, still fail
-  when they cross; a grown item (a blade with its own steps) is one piece. Two pieces may cross only when one is laid on
-  the other, directly or through the pieces between: a piece names its host first (blade3_step on blade3, plate_00_layer1
-  on plate_00, layer0_plate on layer0); every other name is its own piece, kind included (blade3 and fin3, lappet0 and
-  lappet2). Tie anything else by hand, one pair at a time: K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host
-  (E13's blade layers, E14's stepped block, an Eclipse halo arm to its own vane); K.no_cross(object, set, unit) groups
-  objects by hand. A piece laid on a host may cross only one island of it (the one it crosses most), so a step running
-  from one slab of a split sleeve into the next fails. A piece's name and its host's are normalized alike, so a host named
-  with its paint (layer0_violet) still carries what is laid on it. A part's mount is exempt only against its seat, the one
-  hull island nearest the point the kit placed it at (K.seats); a through-mount names any other seat by hand with
-  K.seat(part, object, why) (E11's spinal emitter through the crescent blade); a mount cutting any other hull piece or slab
-  fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
+  when they cross; a grown item (a blade with its own steps) is one piece. Every tie is resolved once, before the test,
+  into a record (laid piece, host piece, host island), written to the fit json's ties: an exact hand tie (K.tie(object,
+  host) or a kit piece's p.comps[-1]['tie'] = host) finds its host by its exact name anywhere in the part, whatever its
+  paint; an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
+  layer0_plate_violet on layer0_violet) matches the name without its own paint and only when exactly one piece of the part
+  has it; every other name is its own piece, kind included (blade3 and fin3, lappet0 and lappet2). The host island is the
+  one the laid piece's islands cross most, so a step running from one slab of a split sleeve into the next fails. A laid
+  piece may cross only its host island and, up the chain, its host's (E14's stepped block on its layer on its plate).
+  K.no_cross(object, set, unit) groups objects by hand. A part's mount pieces are exempt only against its seat, the one hull
+  island nearest the point the kit placed it at (K.seats); a through-mount names any other seat, and the mount pieces it
+  covers, with K.seat(part, object, why, pieces) (E11's spinal emitter's breech plate courses through the crescent blade);
+  a mount piece cutting any other hull piece or slab fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
   bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and light strips, and the interiors;
   K.cross_ok(object, why) opts one object out, and a kit piece's p.comps[-1]['cross_ok'] = why opts one piece out. Fix
   the clearance in the shared builder before reaching for either (sol round 3: the Sunward twin barrels now stand 3.6

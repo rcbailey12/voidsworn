@@ -1196,10 +1196,11 @@ class Kit:
         ob['nocross'] = group; ob['nocross_unit'] = unit
         return ob
 
-    def seat(self, fid, ob_name, why):
-        """issue 2460 (sol on ec469165): a through-mount's other seat. Part fid's mount is seated in hull object ob_name too (its
-        island nearest the placement point), so the fit check's CROSS test does not count that pair; say why"""
-        self.extra_seats.setdefault(fid, []).append((ob_name, why))
+    def seat(self, fid, ob_name, why, pieces):
+        """issue 2460 (sol on ec469165, 4305dc86): a through-mount's other seat. The named mount pieces of part fid (their kit
+        piece names) are seated in hull object ob_name too (its island nearest the placement point), so the fit check's CROSS
+        test does not count those pairs; no other piece of the part is covered. Say why"""
+        self.extra_seats.setdefault(fid, []).append((ob_name, why, list(pieces)))
 
     def tie(self, ob, host):
         """issue 2460 round 4 (Artoo): tie a layered piece to the piece it is laid on (host: that object's name) when its own

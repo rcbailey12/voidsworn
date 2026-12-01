@@ -316,7 +316,45 @@ def _(K):
     K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
     K.obj('test_blade_c', box((3.0, -0.5, 1.0), (4.0, 0.5, 1.1)))
     K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (3.5, 0.2, 1.2)))], grp='G1')
-    K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it')]
+    K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it', ['plate'])]
+
+
+
+# sol on 4305dc86: ties and seats are island records resolved once; these four cases pin the rules.
+@case('an exact hand tie to layer0_violet does not let the step cut layer0_iron', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0_violet', box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)))], grp='P1', role='body', paints=['violet'])
+    K.batched('P1_body_iron', [('layer0_iron', box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3))),
+                               ('step', box((-0.6, -0.2, 1.25), (0.5, 0.2, 1.4)))],
+              grp='P1', role='body', paints=['iron', 'iron'], units=['', '@layer0_violet'])
+
+
+@case('an exact hand tie finds its host in another paint batch of the part', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0_violet', box((-0.9, -0.5, 1.2), (0.9, 0.5, 1.3)))], grp='P1', role='body', paints=['violet'])
+    K.batched('P1_body_iron', [('step', box((-0.6, -0.2, 1.25), (0.5, 0.2, 1.4)))],
+              grp='P1', role='body', paints=['iron'], units=['@layer0_violet'])
+
+
+@case('two islands of one step may not take two slabs of its host', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', join(box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)), box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3)))),
+                                 ('layer0_step', join(box((-0.6, -0.2, 1.25), (-0.3, 0.2, 1.4)), box((0.3, -0.2, 1.25), (0.6, 0.2, 1.4))))],
+              grp='P1', role='body', paints=['violet', 'violet'])
+
+
+@case('a named through-seat covers only the mount pieces it names', dict(CROSS=1))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2))), ('plate2', box((1.9, -0.3, 1.05), (2.2, 0.3, 1.2)))], grp='G1')
+    K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it', ['plate'])]
 
 
 bad = 0

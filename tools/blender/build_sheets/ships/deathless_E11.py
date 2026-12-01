@@ -149,7 +149,8 @@ def build(K):
     # ---------------- the corona arc projector (doom F), out of the crescent's inner wall ----------------
     K.spinal('A1', (5.1, 0.0, Z0), 7.56, r=0.66, collar_r=1.02, collar_len=3.2, block_len=1.6, block_r=0.84, slot='F', weapon='doom',
              inv='projector', note='the corona arc emitter on the axis, through the crescent: a capacitor column ending in a crown of electrode horns round a black shade disc; the spinal shell (nova) fires from it')
-    K.seat('A1', 'E11_crescent_blade', 'the emitter runs out through the crescent\'s inner wall: its breech collars are seated in the blade')
+    K.seat('A1', 'E11_crescent_blade', 'the emitter runs out through the crescent\'s inner wall: its breech plate courses are seated in the blade',
+           ['breech%d_plate_%s' % (i, m) for i in (0, 1) for m in ('mauve', 'violet', 'shade2')])
     import bpy as _bpy
     for nm_, ob_, col_ in (('Projector breech collars', 'A1_mount_mauve', 'mauve and violet'), ('Projector shaft', 'A1_body_violet', 'violet and mauve'), ('Projector muzzle block', 'A1_body_mauve', 'mauve')):
         K.mass(nm_, _bpy.data.objects[ob_], col_, note='a part of the kit projector, counted as its own mass')
