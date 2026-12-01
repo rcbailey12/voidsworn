@@ -628,7 +628,15 @@ func rest_heading() -> float:
 
 
 func _rest_xf() -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, _rest_y) * Basis.from_scale(Vector3.ONE * _rest_k), _rest_s)
+	return rest_xf(_rest_y, _rest_s, _rest_k, hull_lift + band_y)
+
+
+# Issue 2471: the drawn rest pose as a transform in the hull pivot's frame: a turn about the hull's own centre (on the
+# up axis at centre_y, its lift plus band), a slide, and a scale about that centre, so a hull drawn smaller keeps its
+# solved height (band and lift never scale). The ghost uses the same transform.
+static func rest_xf(yaw: float, shift: Vector3, scale: float, centre_y: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3.ONE * scale),
+		shift + Vector3.UP * centre_y * (1.0 - scale))
 
 
 # Issue 2471: a node under hull_pivot that must stay registered to the drawn hull (fx's debris collider) takes the same

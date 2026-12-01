@@ -5524,8 +5524,9 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 		data = _glide_plan_data(sv, u, path, charge, ram_target)
 	# The solver inputs include the actual nearby hull and rock boxes, not just a rules version.
 	# A pose, route, Reduce motion or obstacle change can't reuse a stale flight.
+	# issue 2471: the live eased rest pose too, since the glide leaves from where the hull is drawn
 	var key := [sv.get_instance_id(), sv.position, sv.cur_yaw, sv.band_y, sv.hull_lift, sv.L, sv.tp,
-		reduce_motion, segments, data]
+		sv._rest_y, sv._rest_s, sv._rest_k, reduce_motion, segments, data]
 	var signature := hash(key)
 	var cached: Dictionary = _flight_previews.get(signature, {})
 	if cached.get("key") == key:
@@ -5538,6 +5539,9 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 	_preview_model.cur_yaw = sv.cur_yaw
 	_preview_model.L = sv.L
 	_preview_model.band_y = sv.band_y
+	_preview_model._rest_y = sv._rest_y
+	_preview_model._rest_s = sv._rest_s
+	_preview_model._rest_k = sv._rest_k
 	var points := PackedVector3Array()
 	var end_band := sv.band_y
 	if segments:
@@ -5670,8 +5674,8 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 	if is_instance_valid(ghost_hull):
 		var end_band := float(preview.get("end_band", sv.band_y))
 		# issue 2471: the ghost stands in the drawn rest pose the hull will settle into at that hex
-		var rest := Transform3D(Basis(Vector3.UP, float(preview.get("rest_yaw", 0.0)))
-			* Basis.from_scale(Vector3.ONE * float(preview.get("rest_scale", 1.0))), preview.get("rest_shift", Vector3.ZERO))
+		var rest := ShipView.rest_xf(float(preview.get("rest_yaw", 0.0)), preview.get("rest_shift", Vector3.ZERO),
+			float(preview.get("rest_scale", 1.0)), sv.hull_lift + end_band)
 		ghost_hull.transform = rest * Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
 
 
