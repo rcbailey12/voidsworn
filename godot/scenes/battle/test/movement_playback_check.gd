@@ -553,10 +553,15 @@ func _two_hex_fan_reach() -> void:
 			sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
 			battle.fan_key = ""
 			battle.efan_key = ""
+			if "_reach_edges" in battle:   # Artoo on PR 2508: time a cold build (no outline or bearing kept yet)
+				battle._reach_edges.clear()
+				battle._reach_memo.clear()
+			var t0 := Time.get_ticks_usec()
 			if enemy:
 				battle._enemy_fans("fan_sd")
 			else:
 				battle._fans("fan_sd")
+			print("movement playback: two-hex fan cold build (%s, range %d, F and S arcs) %.2f ms" % ["enemy" if enemy else "player", int(c[2]), (Time.get_ticks_usec() - t0) / 1000.0])
 			var root: Node3D = battle.efan_root if enemy else battle.fan_root
 			var stern := Vector2i(int(c[0]), int(c[1]))
 			var bow := stern + Vector2i(1, 0)

@@ -5195,7 +5195,7 @@ func _fans(id: String, host: Node3D = null) -> void:
 		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
 			continue
 		var rad: float = float(w["range"]) * board.HW + 0.5
-		var reach := _cell_reach(fan_root.global_transform, _foot_x(id), int(w["range"]))   # R497: the rim follows the legal hex cells
+		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the rim follows the legal hex cells
 		var dk := "%s%d" % [arc, int(rad)]
 		if done.has(dk):
 			continue
@@ -5252,7 +5252,7 @@ func _enemy_fans(id: String) -> void:
 		if done.has(dk):
 			continue
 		done[dk] = true
-		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep, _cell_reach(xf, _foot_x(id), int(w["range"]))))   # R497: the rim follows the legal hex cells
+		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep, _cell_reach(_foot_x(id), int(w["range"]))))   # R497: the rim follows the legal hex cells
 
 
 # Issue 1446 (R246): the sides the rules have routed this ship's shield power to (a side that was struck since its own
@@ -5282,27 +5282,77 @@ static func _ready_next(w: Dictionary) -> bool:
 
 
 # R497 (Artoo and Codex sol on PR 2508): a two-hex ship's guns reach range hexes from the nearer of its stern and bow,
-# counted in hexes as the rules count them. Its fan's rim is drawn from those cells: along each bearing from the footprint
-# centre (xf: the fan's frame, bow +X) the rim stands at the far edge of the last hex in range of either hex. One-hex
-# ships (foot 0) keep the plain range circle: an empty Callable.
-func _cell_reach(xf: Transform3D, foot: float, rng: int) -> Callable:
+# counted in hexes as the rules count them. Its fan's rim is the outer edge of those legal cells: along each bearing from
+# the footprint centre (the fan's frame, bow +X) the rim stands where the ray first leaves the cells. The cell edges are
+# traced once per range (Artoo on PR 2508: no marching in the overlay refresh); the hex grid looks the same from every
+# facing, so one outline in the fan's own frame serves every two-hex ship, and each bearing's answer is kept too.
+# One-hex ships (foot 0) keep the plain range circle: an empty Callable.
+const _CELL_DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
+var _reach_edges := {}   # range -> PackedVector2Array of outline edges (pairs of ends), fan frame (x, z)
+var _reach_memo := {}    # range -> {Vector3(bearing, start x, start z): distance}
+
+
+func _cell_reach(foot: float, rng: int) -> Callable:
 	if foot <= 0.0:
 		return Callable()
-	var stern: Vector2i = board.world_hex(xf * Vector3(-foot, 0.0, 0.0))
-	var bow: Vector2i = board.world_hex(xf * Vector3(foot, 0.0, 0.0))
-	var limit: float = (float(rng) + 1.5) * board.HW
-	# off: a start point off the centre (the fan sides run half a hex outside the arc line); the march runs along d from it
+	if not _reach_edges.has(rng):
+		_reach_edges[rng] = _cell_outline(rng)
+		_reach_memo[rng] = {}
+	var edges: PackedVector2Array = _reach_edges[rng]
+	var memo: Dictionary = _reach_memo[rng]
+	# off: a start point off the centre (the fan sides run half a hex outside the arc line); the ray runs along t from it
 	return func(t: float, off: Vector3) -> float:
-		var d := Vector3(cos(t), 0.0, sin(t))
-		var last := 0.0
-		var s := 0.0
-		while s <= limit:
-			var h: Vector2i = board.world_hex(xf * (off + d * s))
-			if mini(_hex_steps(h, stern), _hex_steps(h, bow)) > rng:
-				break
-			last = s
-			s += 0.25
-		return last
+		var k := Vector3(snappedf(t, 0.00001), off.x, off.z)
+		if memo.has(k):
+			return memo[k]
+		var d := _ray_exit(edges, Vector2(off.x, off.z), Vector2(cos(t), sin(t)))
+		memo[k] = d
+		return d
+
+
+# The outer edges of the cells within rng of a stern at (0,0) or a bow at (1,0), in the fan's frame. Each edge between a
+# legal cell and an illegal neighbour runs between the two corners it shares, a corner being the middle of three cells.
+func _cell_outline(rng: int) -> PackedVector2Array:
+	var ws: Vector3 = board.hex_world(0, 0)
+	var wb: Vector3 = board.hex_world(1, 0)
+	var mid := (ws + wb) * 0.5
+	var ax := (wb - ws).normalized()
+	var az := ax.cross(Vector3.UP)   # starboard, as a ship's basis turns it
+	var out := PackedVector2Array()
+	for q in range(-rng - 1, rng + 3):
+		for r in range(-rng - 1, rng + 2):
+			var h := Vector2i(q, r)
+			if not _cell_in(h, rng):
+				continue
+			for i in 6:
+				var n: Vector2i = h + _CELL_DIRS[i]
+				if _cell_in(n, rng):
+					continue
+				var c: Vector3 = board.hex_world(h.x, h.y) + board.hex_world(n.x, n.y)
+				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
+					var w: Vector3 = (c + board.hex_world(m.x, m.y)) / 3.0 - mid
+					out.append(Vector2(w.dot(ax), w.dot(az)))
+	return out
+
+
+static func _cell_in(h: Vector2i, rng: int) -> bool:
+	return mini(_hex_steps(h, Vector2i.ZERO), _hex_steps(h, Vector2i(1, 0))) <= rng
+
+
+# Where a ray from o along d first crosses the outline, pulled in a hair so the point stays on the legal cell.
+static func _ray_exit(edges: PackedVector2Array, o: Vector2, d: Vector2) -> float:
+	var best := INF
+	for i in range(0, edges.size(), 2):
+		var e := edges[i + 1] - edges[i]
+		var den := d.cross(e)
+		if absf(den) < 0.000001:
+			continue
+		var w := edges[i] - o
+		var t := w.cross(e) / den
+		var u := w.cross(d) / den
+		if t > 0.0001 and u >= 0.0 and u <= 1.0:
+			best = minf(best, t)
+	return 0.0 if best == INF else maxf(best - 0.05, 0.0)
 
 
 static func _hex_steps(a: Vector2i, b: Vector2i) -> int:
