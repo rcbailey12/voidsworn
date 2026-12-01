@@ -180,6 +180,7 @@ class Kit:
         self.keepouts = []      # (centre, radius): no hull plate under a mount
         self.xunits = {}        # object name -> (face's piece index, piece names, piece ties, piece paints): clash.py CROSS units
         self.seats = {}         # part id -> the point the part was placed at: clash.py CROSS exempts only the hull piece there
+        self.extra_seats = {}   # part id -> hull objects a through-mount is also seated in (K.seat)
         self.allow = []         # (grp a, grp b, why): touching on purpose (a part mounted on another part)
         self.fixes = []         # (clash, how it was fixed): the fit report's second column
         self._pending = []
@@ -1194,6 +1195,11 @@ class Kit:
         are (plates, panels, blades, fins, steps) are tested without this; use it to tie pieces into one unit."""
         ob['nocross'] = group; ob['nocross_unit'] = unit
         return ob
+
+    def seat(self, fid, ob_name, why):
+        """issue 2460 (sol on ec469165): a through-mount's other seat. Part fid's mount is seated in hull object ob_name too (its
+        island nearest the placement point), so the fit check's CROSS test does not count that pair; say why"""
+        self.extra_seats.setdefault(fid, []).append((ob_name, why))
 
     def tie(self, ob, host):
         """issue 2460 round 4 (Artoo): tie a layered piece to the piece it is laid on (host: that object's name) when its own

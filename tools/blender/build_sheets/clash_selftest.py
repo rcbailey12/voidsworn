@@ -37,7 +37,7 @@ class FakeK:
         self.coll = bpy.data.collections.new('selftest')
         bpy.context.scene.collection.children.link(self.coll)
         self.features, self.fitdata, self.fixes, self.allow = [], [], [], []
-        self.xunits, self.masses, self.seats = {}, [], {}
+        self.xunits, self.masses, self.seats, self.extra_seats = {}, [], {}, {}
 
     def obj(self, name, mesh, grp='hull', role=None, **props):
         me = bpy.data.meshes.new(name); me.from_pydata(mesh[0], [], mesh[1]); me.update()
@@ -281,6 +281,42 @@ def _(K):
     K.hull(); K.obj('test_blade_row', join(box((-1, -0.5, 1.0), (1, 0.5, 1.1)), box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1))))
     K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2)))], grp='G1')
     K.seats['G1'] = (0.8, 0, 1.1)
+
+
+
+@case('a mount seated on one slab cutting a close neighbour slab of the same object fails (sol on ec469165)', dict(CROSS=1))
+def _(K):
+    K.hull(); K.obj('test_blade_row', join(box((-1, -0.5, 1.0), (0.80, 0.5, 1.1)), box((0.82, -0.5, 1.0), (2.5, 0.5, 1.1))))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2)))], grp='G1')
+    K.seats['G1'] = (0.79, 0, 1.1)
+
+
+@case('a step laid on one slab of a split sleeve and running into the other slab fails (sol on ec469165)', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', join(box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)), box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3)))),
+                                 ('layer0_step', box((-0.6, -0.2, 1.25), (0.5, 0.2, 1.4)))],
+              grp='P1', role='body', paints=['violet', 'violet'])
+
+
+@case('a host named with its paint (layer0_violet) still carries the plates laid on it (sol on ec469165)', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0_violet', box((-0.9, -0.5, 1.2), (0.9, 0.5, 1.3))),
+                                 ('layer0_plate_violet', join(box((-0.8, -0.4, 1.28), (-0.1, 0.4, 1.35)), box((0.1, -0.4, 1.28), (0.8, 0.4, 1.35))))],
+              grp='P1', role='body', paints=['violet', 'violet'])
+
+
+
+@case('a through-mount with its second seat named by hand (K.seat) passes there and only there', dict(CROSS=1))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
+    K.obj('test_blade_c', box((3.0, -0.5, 1.0), (4.0, 0.5, 1.1)))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (3.5, 0.2, 1.2)))], grp='G1')
+    K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it')]
 
 
 bad = 0
