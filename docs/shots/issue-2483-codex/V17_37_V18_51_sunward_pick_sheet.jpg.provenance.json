@@ -1,0 +1,103 @@
+{
+    "source_commit":  "aa9eb500b93ec1e79456c338f3e2d6216b6bc8d4",
+    "source_dirty":  false,
+    "source_diff_sha256":  "",
+    "source_dirty_files":  {
+
+                           },
+    "stage":  "cloud direction check",
+    "schema":  1,
+    "picture_name":  "V17_37_V18_51_sunward_pick_sheet.jpg",
+    "date":  "2026-12-01T00:49:30Z",
+    "sources":  [
+                    {
+                        "source_commit":  "aa9eb500b93ec1e79456c338f3e2d6216b6bc8d4",
+                        "source_dirty":  false,
+                        "source_diff_sha256":  "",
+                        "source_dirty_files":  {
+
+                                               },
+                        "stage":  "cloud direction check"
+                    }
+                ],
+    "inputs":  [
+
+               ],
+    "stamp_box":  [
+                      0,
+                      622,
+                      552,
+                      720
+                  ],
+    "strip_size":  [
+                       552,
+                       98
+                   ],
+    "strip_sha256":  [
+                         "d39d1450e40f033eea4c7db4c0a57aca4191f958b62f8b09d04a41e4ec7210ab"
+                     ],
+    "stamp_template_sha256":  "0100068ac46fa420a72a52faacaff4d5318c7b114930a09c1c65e281dc3d67dd",
+    "covered_pixels":  [
+                           "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABuUlEQVR4nO3VMWoEMRAAQWlxduDM///pynCCtR+w14dNVTjBIBBMz8fn17jDcRxrrfM8r8mc85bNtH5+EOAVPu5atJMzn8YYa61do98pAoDbwnPZydlU5w863v0A4J9zZQBICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAEbpGw4QFuqCg4eiAAAAAElFTkSuQmCC"
+                       ],
+    "image_sha256":  "3155c1d87a471cef89e204cf87b69a9c2c6c72f46a374cc1d14f8bb18a7f1bda",
+    "issue":  2483,
+    "art_kind":  "Run 1 concept comparison, not an in-game capture",
+    "art_inputs":  [
+                       {
+                           "hull":  "V14_23",
+                           "role":  "approved family concept",
+                           "sha256":  "ecbb9a952dd63a6d7fd8d4105b72c0537b3adb9ce279daabdc3342892c72c783",
+                           "path":  "docs/ship_pipeline/build_sheets/voidsworn_S9/concept_beauty.jpg"
+                       },
+                       {
+                           "hull":  "V15_37",
+                           "role":  "approved family concept",
+                           "sha256":  "122fac160852b7a49f161e7804b727888014d2622538735f6d46ba73baa232c7",
+                           "path":  "docs/ship_pipeline/build_sheets/voidsworn_S11/concept_beauty.jpg"
+                       },
+                       {
+                           "hull":  "V16_37",
+                           "role":  "approved family concept",
+                           "sha256":  "7c870c90ab77d2b7750e1c58f6e0806aba03e15cbcb001ed6007d8097a2aba53",
+                           "path":  "contrib/muse/design/class_family_sunward_2026_11/vigil_beauty.webp"
+                       },
+                       {
+                           "hull":  "V16_37",
+                           "role":  "V2 paint direction reference for the generator",
+                           "sha256":  "999af0447bc0c95c022ae735abdbd2e1851b8a309d36140e66630d6dfbc26edb",
+                           "path":  "contrib/opus/experiments/scale_split_ship/pictures/V16_37_2418_cam26.jpg"
+                       },
+                       {
+                           "hull":  "V17_37-A",
+                           "role":  "Codex image generation",
+                           "sha256":  "1e0495aaefd8b879a4c775144c769e2802d2f630e2e5f6b14450c14a26ed8bd5"
+                       },
+                       {
+                           "hull":  "V17_37-B",
+                           "role":  "Codex image generation",
+                           "sha256":  "44aaa54ef1afb8abf89b11e27ee4e26b20de3b1c76492fe89f478ad05b7cf042"
+                       },
+                       {
+                           "hull":  "V17_37-C",
+                           "role":  "Codex image generation",
+                           "sha256":  "0fb3f3cbd7944855f7837b9d49cc80b3c67b02d1933f5ee5be442ba6d4209076"
+                       },
+                       {
+                           "hull":  "V18_51-A",
+                           "role":  "Codex image generation",
+                           "sha256":  "354166299b3553b89e8e74e0ebe2dfd361a5ea1408331b60fadef93b71425c3f"
+                       },
+                       {
+                           "hull":  "V18_51-B",
+                           "role":  "Codex image generation",
+                           "sha256":  "c77fe2df7ac508d4abf983fed238260a716370dbf357a3843bf0a05941bad6d6"
+                       },
+                       {
+                           "hull":  "V18_51-C",
+                           "role":  "Codex image generation",
+                           "sha256":  "566d1a07627918b9dc49ef457478731c86c21c00cad8c700488917f1e70e0886"
+                       }
+                   ],
+    "size_curve_commit":  "10c8b7058e2d95df1b9e38abd22b9e884e1ba270"
+}
