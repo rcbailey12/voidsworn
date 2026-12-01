@@ -33,6 +33,7 @@ const CRAFT := preload("res://render/squadron_craft.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const THORN := preload("res://fx/fx_acid_thorn.gd")   # issue 1877: Acid Thorns, the Chorus close-in weapon
 const SPECIAL := preload("res://fx/fx_special.gd")
+const HT := preload("res://render/hull_table.gd")   # issue 2499: attack-run and launch craft draw at the one craft length
 
 const LOOK_BY_ID := {
 	"battery": "macro", "hbattery": "macro", "autocannon": "auto", "turret": "las", "laser": "plasma_cannon", "turbo": "plasma",
@@ -2007,7 +2008,7 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 		var delay: float = float(formation[c]["phase"]) * 0.04
 		var off = side * (c - 1) * 1.2 * spread + Vector3(0, (c % 2) * 0.6, 0)
 		var kind := "spore" if faction == "chorus" or lk == "sporeb" else ("bomber" if lk == "bombs" else "fighter")
-		_craft_run(fx, faction, kind, start + off, end + off, t0 + delay, life, 2.4, dive)
+		_craft_run(fx, faction, kind, start + off, end + off, t0 + delay, life, HT.craft_length(), dive)
 		# craft fire: miniature tracers, bombs or spore sacs
 		var burst := _volley_pattern(rhythm, 3)
 		for s in 3:
@@ -3355,6 +3356,6 @@ static func launch(fx, cid: String, sid: String) -> void:
 		var kind: String = str(S.root.get("squad_kind")) if S != null and S.root.get("squad_kind") != null else CRAFT.DEFAULT_KIND.get(C.faction, "fighter")
 		var off := Vector3(0, (i % 2) * 0.3, (i % 3 - 1) * 0.65)
 		SPECIAL.bay_ignite(fx, C.faction, from + off, axis, t0, k)
-		_craft_run(fx, C.faction, kind, from + off, to + off, t0, life, 2.4)
+		_craft_run(fx, C.faction, kind, from + off, to + off, t0, life, HT.craft_length())
 
 

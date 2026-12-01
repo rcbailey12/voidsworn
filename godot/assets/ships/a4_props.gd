@@ -72,8 +72,44 @@ static func station_files(big: bool, small: bool) -> Array:
 	return out.filter(func(p: String) -> bool: return ResourceLoader.exists(p))
 
 
+# Issue 2459: every hex of a blocked hole keyed "q,r" to its rings to open space (1 on the hole's rim). The hole's one
+# station stands on its deepest hex and fits the full hexagon of depth - 1 rings round it (blocker_visuals.gd hole_core),
+# so the deepest ring alone chooses T2 (a 19 hex core, depth 3 and up) or the outpost, for placement and prefetch alike.
+static func hole_depths(cells: Array) -> Dictionary:
+	var inside := {}
+	for c in cells:
+		inside["%d,%d" % [int(c[0]), int(c[1])]] = [int(c[0]), int(c[1])]
+	var dirs := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+	var depth := {}
+	var todo: Array = []
+	for k in inside:
+		var qr: Array = inside[k]
+		for d in dirs:
+			if not inside.has("%d,%d" % [qr[0] + d[0], qr[1] + d[1]]):
+				depth[k] = 1
+				todo.append(k)
+				break
+	while not todo.is_empty():
+		var k: String = todo.pop_front()
+		var qr: Array = inside[k]
+		for d in dirs:
+			var nk := "%d,%d" % [qr[0] + d[0], qr[1] + d[1]]
+			if inside.has(nk) and not depth.has(nk):
+				depth[nk] = int(depth[k]) + 1
+				todo.append(nk)
+	return depth
+
+
+# the number of hexes in the core a hole's one station fits (1, 7, 19, 37, ...)
+static func hole_core_cells(cells: Array) -> int:
+	var deepest := 1
+	for v in hole_depths(cells).values():
+		deepest = maxi(deepest, int(v))
+	return 3 * deepest * deepest - 3 * deepest + 1
+
+
 # The big and small station spots of a battle view: station terrain cells (19 or more is the big cluster, a rough split
-# by count that is enough to choose files) and station holes.
+# by count that is enough to choose files) and station holes (one of 19 or more hexes also counts as big).
 static func station_spots(view: Dictionary) -> Vector2i:
 	var cells := 0
 	var t0 = view.get("terrain", {})
@@ -81,11 +117,16 @@ static func station_spots(view: Dictionary) -> Vector2i:
 		for k in t0:
 			cells += 1 if str(t0[k]) == "station" else 0
 	var holes := 0
+	var big_hole := false
 	var m0 = view.get("map", {})
 	if m0 is Dictionary and m0.get("holes", []) is Array:
 		for h in m0.get("holes", []):
-			holes += 1 if h is Dictionary and str(h.get("kind", "")) == "station" else 0
-	var big := cells >= BIG_FOOTPRINT_CELLS
+			if h is Dictionary and str(h.get("kind", "")) == "station":
+				holes += 1
+				# issue 2459 (Neon, Astra on PR 2462): a hole whose core is 19 hexes or more draws T2, so T2 is fetched (the
+				# same choice station() makes from the core's cells)
+				big_hole = big_hole or hole_core_cells(h.get("cells", [])) >= BIG_FOOTPRINT_CELLS
+	var big := cells >= BIG_FOOTPRINT_CELLS or big_hole
 	return Vector2i(1 if big else 0, 1 if holes > 0 or (cells > 0 and not big) else 0)
 
 
@@ -283,8 +324,9 @@ static func best_bearing(points: PackedVector2Array, cells: Array, hex_r: float,
 # The painted station across a cluster of station hexes. `kind` is the biome's station kind, `with_debris` false for a lone
 # blocker hex (its torn pieces would drift over open hexes). `cells` are the cluster's hex centres relative to the station
 # centre (x, z), `hex_r` their corner radius and `bearing` the turn the caller will give it: when `cells` is set and the
-# cluster is smaller than the big station, T2 is fitted inside them.
-static func station(size: float, debris_clearance := 0.0, kind := "", with_debris := true, cells: Array = [], hex_r := 10.0, bearing := 0.0) -> Node3D:
+# cluster is smaller than the big station, T2 is fitted inside them. `force_fit` fits it inside `cells` at any count (a
+# blocked void hole, issue 2459).
+static func station(size: float, debris_clearance := 0.0, kind := "", with_debris := true, cells: Array = [], hex_r := 10.0, bearing := 0.0, force_fit := false) -> Node3D:
 	if old_path():
 		if size != LARGE_STATION_SIZE:
 			return _o1(size, "")
@@ -311,7 +353,8 @@ static func station(size: float, debris_clearance := 0.0, kind := "", with_debri
 		var k := 1.0
 		# only the approved big 19-hex station keeps unit scale; any other cluster that names its cells is fitted (a 5 to
 		# 18 hex cluster too: Fable on PR 1772, L2)
-		var fit := cells.size() < BIG_FOOTPRINT_CELLS if not cells.is_empty() else size < LARGE_STATION_SIZE
+		# issue 2459: a blocked void hole asks for one station fitted inside its own hexes even when they number 19 or more
+		var fit := force_fit or (cells.size() < BIG_FOOTPRINT_CELLS if not cells.is_empty() else size < LARGE_STATION_SIZE)
 		if fit:
 			if not cells.is_empty() and not (_outline[path] as PackedVector2Array).is_empty():
 				# Wave 0 on Sheet M (Fable, Astra, Neon, Nov 23): a fitted T2 read small and left the teaching cluster's
