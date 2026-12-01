@@ -8160,8 +8160,8 @@ func _moveOptions(u) -> Dictionary:
 	for st in computeReach(u, true).states:
 		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): o[hkey(st.q, st.r)] = true
 	# a ram from every heading a legal run of turns reaches, with the movement left after those turns (Codex round 5)
-	_pivotStates(u, func() -> void:
-		var ri = ramInfo(u)
+	_pivotStates(u, func(x) -> void:
+		var ri = ramInfo(x)
 		if ri != null: o["ram:" + str(ri.t["id"])] = true)
 	return o
 
@@ -8176,52 +8176,43 @@ func novaHex(u) -> Variant:
 # Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
 # and the admiral tree's move bonuses counted: computeReach is the one source), a gun that can hit an enemy, a useful
 # ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place counts only when it brings a ready gun to
-# bear (Astra round 3); a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only: the
-# facing it tries is put back. The enemy asks it after its volley (aiAfterFire), so both sides share one answer (R490).
+# bear (Astra round 3); a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only
+# (_pivotStates). The enemy asks it after its volley (aiAfterFire), so both sides share one answer (R490).
 # Not the same as battle_api _done_raw, which is the rules' own end of an alternating activation (the browser twin's
 # isDoneRaw, tied to the saved results): that one ends it with no move and no gun, before abilities or Brace are counted.
 func canStillAct(u) -> bool:
 	if u == null or jt(u.get("dead")): return false
 	# a reachable other hex, whatever the budget: a boxed-in ship with movement left has no move (Astra on PR 2470), and at
 	# 0 movement only a tree bonus (loosePack, standardForward, razorPrey, allScars) moves it
-	var facings := [int(u["facing"])]
 	for st in computeReach(u, true).states:
 		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
-		if not facings.has(int(st.f)): facings.append(int(st.f))
-	# a legal pivot that brings a ready gun to bear counts (Astra round 3: a boxed-in Glasswright with a post-fire point),
-	# including a run of turns (a skill's free turn, then an ordinary one: Astra round 4)
-	for f2 in _pivotFacings(u):
-		if not facings.has(f2): facings.append(f2)
-	var foes := alive("enemy" if u["side"] == "player" else "player")
-	var f0 = u["facing"]
-	var bears := false
-	for f in facings:
-		u["facing"] = f
-		for w in u["weapons"]:
+	# a ready gun that bears now, or after a legal run of turns in place, played for real on a copy of the battle (Astra
+	# rounds 3 and 4, Codex round 6: a turn's tree effects, such as a swap or a mirror turn, move the ship too)
+	var bears := [false]
+	_pivotStates(u, func(x) -> void:
+		if bears[0]: return
+		var foes := alive("enemy" if x["side"] == "player" else "player")
+		for w in x["weapons"]:
 			for t in foes:
-				if canFire(u, w, t): bears = true; break
-			if bears: break
-		if bears: break
-	u["facing"] = f0
-	if bears: return true
+				if canFire(x, w, t): bears[0] = true; return)
+	if bears[0]: return true
 	if abilityUseful(u): return true
 	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
 	for o in ORDERS:
 		if canOrder(u, o): return true
 	return false
 
-# Every facing a ship can reach by turning in place: each legal sequence of turns (canRotate, then spendTurn charging
-# exactly what the real turn would), searched on the ship's own move fields and put back after. A query only.
+# Calls visit(x) once for each state the ship can reach by turning in place, the start included. With no admiral tree in
+# play a turn only spends (spendTurn) and faces, so the search runs on the ship's own move fields and puts them back. With a
+# tree, a turn can do more (treeAfterMove: a mirror turn, a swap with an ally), so each run of turns is played for real
+# (_rotateUnit_raw) on a deep copy of the battle, with events, hooks and dice put back after (Codex round 6); visit(x) then
+# sees that copy as the battle. A query only: the live battle is never changed.
 const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
-func _pivotFacings(u) -> Array:
-	var out := []
-	_pivotStates(u, func() -> void:
-		if not out.has(int(u["facing"])): out.append(int(u["facing"])))
-	return out
-
-# Calls visit() once for each state the ship can reach by turning in place (its own move fields set to that state), the
-# start included; the fields are put back after.
+const _PIVOT_DEPTH := 6
 func _pivotStates(u, visit: Callable) -> void:
+	if B.get("tree") != null and B["tree"].size() > 0:
+		_pivotStatesPlayed(u, visit)
+		return
 	var keep := {}
 	for k in _PIVOT_KEYS: keep[k] = u.get(k)
 	var seen := {}
@@ -8234,7 +8225,7 @@ func _pivotStates(u, visit: Callable) -> void:
 		for k in _PIVOT_KEYS:
 			if snap[k] == null: u.erase(k)
 			else: u[k] = snap[k]
-		visit.call()
+		visit.call(u)
 		var f := int(u["facing"])
 		if not canRotate(u): continue
 		for d in [1, 5]:
@@ -8249,6 +8240,32 @@ func _pivotStates(u, visit: Callable) -> void:
 	for k in _PIVOT_KEYS:
 		if keep[k] == null: u.erase(k)
 		else: u[k] = keep[k]
+
+func _pivotStatesPlayed(u, visit: Callable) -> void:
+	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
+	events_on = false; hook_cb = null
+	var seen := {}
+	var queue: Array = [[]]
+	while not queue.is_empty():
+		var seq: Array = queue.pop_back()
+		B = live_b.duplicate(true)
+		var x = null
+		for y in B["units"]:
+			if y["id"] == u["id"]: x = y; break
+		if x == null: continue
+		for d in seq:
+			if canRotate(x): _rotateUnit_raw(x, d)
+		var parts := []
+		for y in B["units"]:
+			if not jt(y.get("dead")): parts.append([y["id"], y["q"], y["r"], y["facing"]])
+		for k in _PIVOT_KEYS: parts.append(x.get(k))
+		var sk := str(parts)
+		if seen.has(sk): continue
+		seen[sk] = true
+		visit.call(x)
+		if seq.size() < _PIVOT_DEPTH and canRotate(x):
+			queue.append(seq + [1]); queue.append(seq + [5])
+	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
 
 # Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
 # already implied it, so the enemy's choices and the saved results are unchanged.
