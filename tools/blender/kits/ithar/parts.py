@@ -122,7 +122,9 @@ import os as _os
 # R431 (Ryan Nov 23 2026, on the in-game sheets): "the top is how we want it to look across the board", the top being I8_37,
 # baked Nov 20 with one deep-to-hot colour per leaf. That replaces the Nov 21 marble (and its tile swap) for every hull:
 # 'blocks' is the default again; GW_MIX=marble or streaks brings an old mix back for a comparison only.
-MIX = _os.environ.get('GW_MIX', 'blocks')
+# R509 must keep one colour per leaf even if the caller has a legacy proof override set.
+CONTRAST_LEAVES = _os.environ.get('R209_PAINT_VARIANT') in ('contrast_a', 'contrast_b')
+MIX = 'blocks' if CONTRAST_LEAVES else _os.environ.get('GW_MIX', 'blocks')
 
 
 def _hash2(i, j, seed):
@@ -252,7 +254,7 @@ def mosaic_tint(x, a, gaps, palette, weights, seed=0, tones=None, streak=False):
     rgb = tone(colour, glow ** 1.5)
     # run into the neighbouring leaf along the flow over the last fifth of the bay
     edge = min(frac, 1 - frac)
-    if edge < 0.2 and not streak:
+    if edge < 0.2 and not (streak or CONTRAST_LEAVES):
         other = _pick(g, bay + (1 if frac > 0.5 else -1), palette, weights, seed)
         w = 0.5 * (1 - edge / 0.2) ** 2
         rgb = [c + (o - c) * w for c, o in zip(rgb, tone(other, glow ** 1.5))]

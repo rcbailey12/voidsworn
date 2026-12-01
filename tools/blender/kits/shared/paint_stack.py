@@ -437,6 +437,7 @@ def module_finish(c, S, zone, group, joints):
 
 def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, base_image=None, normal_image=None):
     """the procedural material of one zone in one atlas (group 'H' hull, 'P' parts), from the faction stack S"""
+    from contrast_pilot import colour as contrast_colour
     z = S.ZONES[zone]
     if base_image is not None:
         z = {**z, **getattr(S, 'LEGACY_COAT', {})}
@@ -450,7 +451,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         layers = S.surface_layers(c, zone, tiles)
         col, height, rough, metal = layers[:4]
         _emit_output(nt, layers[4] if len(layers) > 4 else None)
-        return _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal)
+        return _zone_outputs(m, bs, c, S, zone, group, contrast_colour(c, S, zone, group, col), height, rough, metal)
     bare_roughness = L.get('bare_roughness')
     if base_image is None:
         col = module_finish(c, S, zone, group, joints)
@@ -558,6 +559,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         # and rims. Short occlusion keeps them out of sheltered corners.
         handling = math_(nt, 'MULTIPLY', scuff, math_(nt, 'MULTIPLY', cav, z['handling_wear']))
         wear = math_(nt, 'MAXIMUM', wear, handling)
+    if base_image is None:
+        col = contrast_colour(c, S, zone, group, col)
     if decals and decal_atlas is not None:
         col, height, rough = decal_layer(c, col, height, rough, decals, decal_atlas, S.DECAL_CELLS, math_(nt, 'ADD', math_(nt, 'MULTIPLY', scuff, .7), wear))
     # 6. edge wear to bare metal: broken up, only in some areas
@@ -1109,6 +1112,10 @@ def use(S):
 
 def run(S, out, cell, res, parts_res, samples, textures_dir=None):
     """paint the ship in the current scene with the faction stack S; returns the report dict"""
+    from contrast_pilot import prepare, variant
+    prepare(S)
+    if variant():
+        INFO['paint_variant'] = variant()
     t0 = time.time(); use(S)
     H, P, G, I = split()
     INFO.update(hull_objects=len(H), part_objects=len(P), glow_objects=len(G), interior_objects=len(I), device=gpu(samples), samples=samples)

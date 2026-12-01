@@ -13,6 +13,12 @@ SCALE = 1.0
 # against dry chalky horn (0.6 to 0.85), and its scale cues are alien (plan section 8 item 1: pores and keratin ridges, never
 # round lit windows or glowing slits, never red or magenta flesh on the hull).
 AUTHORED_LOOK = True
+CONTRAST_PILOT = dict(
+    armour=('carapace', 'chitin', 'bone'), recess=('maw', 'pore', 'pit', 'carapace_joint'), shadow=.78,
+    prow=(.19, .35), mid=(-.17, -.10, .08, .15), stern=(-.23, -.38),
+    values=(.70, 1.54, 1.29, 1.09),
+    accent=('chorus', 'engine'), belt=(-.20, -.13, .08, .15),
+)
 EMISSIVE_ATLAS = True
 RECESS_AMBER = (.46, .19, .028)  # linear RGB at unit strength, below the battle glow threshold (0.8)
 LAYERS = dict(ao_short=0.013, ao_long=0.045, edge_radius=0.0008, edge_gain=16,
@@ -206,6 +212,17 @@ def _recess_glow(c, zone, layers, detail):
     elif zone not in ('flesh', 'flesh2', 'hide'):
         return layers
     cavity = ramp(c.nt, c.ao, .90, .35)
+    from contrast_pilot import accent_rgb, band, variant
+    if variant() == 'contrast_b':
+        # Put the colour inside the folds, not on the dry shell. The veil and the organs keep their own finishes.
+        profile = CONTRAST_PILOT
+        belt = band(c, profile['belt'])
+        detail = math_(c.nt, 'MAXIMUM', detail, math_(c.nt, 'MULTIPLY', belt, .55))
+        glow = math_(c.nt, 'MULTIPLY', cavity, detail)
+        bile = tuple(v * .64 for v in accent_rgb(*profile['accent']))
+        amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
+        mid = mixc(c.nt, (0.0, 0.0, 0.0), bile, glow)
+        return (*layers, mixc(c.nt, amber, mid, belt))
     glow = math_(c.nt, 'MULTIPLY', cavity, detail)
     return (*layers, mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow))
 

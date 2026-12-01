@@ -39,6 +39,12 @@ battle_lift = partial(battle_lift, FACTION)
 # row's lift: the legacy A4 recoat (bake_existing_atlas) writes images into hulls that are NOT authored, so the game still lifts
 # them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
+CONTRAST_PILOT = dict(
+    armour=('hgrey', 'hpanel', 'htrim', 'hmetal'), recess=('hgrey2', 'dark'), shadow=.74,
+    prow=(.20, .36), mid=(-.13, -.06, .08, .16), stern=(-.20, -.37),
+    values=(.66, 1.38, 1.19, 1.04),
+    accent=('hegemony', 'engine'), accent_zones=('hgrey', 'hpanel', 'htrim'), belt=(.21, .25, .34, .39),
+)
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # The game values the READ row used to set, written into the authored materials' glTF extras (look.gd reads rim, rim_tint and

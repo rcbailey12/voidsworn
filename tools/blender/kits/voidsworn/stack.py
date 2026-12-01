@@ -34,6 +34,12 @@ FACTION = 'voidsworn'
 # its maps authored) and the old untrimmed inside fallback. look.gd's voidsworn READ row stays until no unrebaked Sunward hull
 # is left (plan Wave 1 step 3).
 AUTHORED_LOOK = True
+CONTRAST_PILOT = dict(
+    armour=('siron', 'sworn'), recess=('siron2', 'dark'), shadow=.70,
+    prow=(.23, .37), mid=(-.18, -.11, .10, .19), stern=(-.22, -.39),
+    values=(.77, 1.78, 1.32, 1.12),
+    accent=('voidsworn', 'engine'), accent_zones=('siron', 'sworn'), belt=(-.10, -.06, .08, .13),
+)
 
 
 battle_lift = partial(battle_lift, FACTION)

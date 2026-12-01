@@ -31,6 +31,12 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 # (R426, the darker Hullbreaker red) while every installed hull not yet rebaked keeps its READ row. Lights and glows are colours of
 # light, not paint, and keep the plain conversion (_lin). Insides are not authored (they keep the game's lift and R420 roles).
 AUTHORED_LOOK = True
+CONTRAST_PILOT = dict(
+    armour=('soot', 'iron', 'rust', 'blood', 'pale', 'violet', 'lilac'), recess=('soot2', 'dark', 'bell'), shadow=.75,
+    prow=(.19, .35), mid=(-.11, -.05, .09, .17), stern=(-.22, -.38),
+    values=(.72, 1.76, 1.30, 1.07),
+    accent=('corsair', 'accent'), accent_zones=('soot', 'iron', 'rust', 'blood'), belt=(.14, .19, .30, .35),
+)
 LIFT = battle_lift('corsair')
 
 

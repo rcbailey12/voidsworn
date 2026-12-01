@@ -10,6 +10,16 @@ rem Issue 601: "bake": "stack" paints a ship built from a build sheet with its f
 rem bake_sheet.py: masks baked from the ship's own geometry, procedural layers, the faction's trim sheet and decals, colours
 rem sampled from the concept, never the concept projected). A faction with no stack yet goes the "none" way, said so below.
 call "%~dp0env.bat"
+if not defined R209_PAINT_ROOT goto inputs_ready
+if not exist "%JOB%\concept.png" (
+  set "TMO_STEP=private paint concept input"
+  call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%BPY%" "%RC%\ship.py" %SHIP% concept "%JOB%\concept.png"
+  if errorlevel 1 goto bad
+)
+if not exist "%JOB%\concept.png" goto bad
+rem Keep any earlier fitted camera as an input, never change the ordinary recipe folder.
+if exist "%V%\recipe\%SHIP%\concept_camera.json" copy /y "%V%\recipe\%SHIP%\concept_camera.json" "%JOB%\concept_camera.json" > nul
+:inputs_ready
 if not defined SHEET if not exist "%B0%" (echo Stage 5 FAILED: no shape reference at %B0%. Run stage 2 first. & goto bad)
 if /i not "%BAKE%"=="none" goto bake
 if not exist "%JOB%\build\%CELL%.blend" (echo Stage 5 FAILED: no stage 4 build at %JOB%\build\%CELL%.blend. Run stage 4 first. & goto bad)

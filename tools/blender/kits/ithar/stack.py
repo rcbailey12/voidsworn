@@ -60,6 +60,11 @@ TONES = dict(amber=((0.46, 0.12, 0.0), (1.0, 0.58, 0.10)),      # Nov 21: golden
 # The bake marks its materials authored_look (shared paint_stack.py), so godot/render/look.gd keeps these values instead of
 # applying the faction's older read caps (R329). No soft-rim mark: the pearl's own shine is the look.
 AUTHORED_LOOK = True
+CONTRAST_PILOT = dict(
+    armour=('gw_pearl', 'gw_lance'), recess=('gw_smoke',), shadow=.83,
+    prow=(.21, .36), mid=(-.14, -.07, .09, .16), stern=(-.20, -.37),
+    values=(.73, 1.13, 1.00, .93), accent=('ithar', 'engine'), glass_belt=(-.15, -.10, .065, .12),
+)
 SOFT_RIM = False
 # Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every
 # Glasswright surface is either on the metal side (the pearl shell 0.65, the silver lines and the lead between the stones 1.0)
@@ -507,7 +512,8 @@ def _spread(nt, fac):
 
 def surface_layers(c, zone, tiles):
     """(colour, height, roughness, metal[, emission]) node sockets for one zone, read by paint_stack.zone_material"""
-    from paint3 import math_, mixc, mulc, node
+    from paint3 import math_, mixc, mulc, node, ramp
+    from contrast_pilot import accent_rgb, band, variant
     nt = c.nt
     zero = math_(nt, 'ADD', 0.0, 0.0)
     if zone in ('gw_pearl', 'gw_lance'):
@@ -560,13 +566,15 @@ def surface_layers(c, zone, tiles):
         edges = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D', feature='DISTANCE_TO_EDGE')
         edges.inputs['Scale'].default_value = cells_per_length()
         nt.links.new(c.pos, cells.inputs['Vector']); nt.links.new(c.pos, edges.inputs['Vector'])
-        tint = tile_swap(nt, tint, cells.outputs['Color'], glow)
+        contrast = variant()
+        if not contrast:
+            tint = tile_swap(nt, tint, cells.outputs['Color'], glow)
         if SATURATION != 1.0:
             hs = node(nt, 'ShaderNodeHueSaturation'); hs.inputs['Saturation'].default_value = SATURATION
             nt.links.new(tint, hs.inputs['Color']); tint = hs.outputs['Color']
         sep = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(cells.outputs['Color'], sep.inputs[0])
         bright = node(nt, 'ShaderNodeMapRange'); nt.links.new(sep.outputs[0], bright.inputs[0])
-        bright.inputs[3].default_value = L['cell_lo']; bright.inputs[4].default_value = L['cell_hi']
+        bright.inputs[3].default_value, bright.inputs[4].default_value = (.82, 1.04) if contrast else (L['cell_lo'], L['cell_hi'])
         lead = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(edges.outputs['Distance'], lead.inputs[0])
         lead.inputs[1].default_value = L['lead'] * 0.5; lead.inputs[2].default_value = L['lead']
         inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], lead.outputs[0]), glow)
@@ -574,8 +582,19 @@ def surface_layers(c, zone, tiles):
         nt.links.new(c.pos, sp.inputs['Vector'])
         sps = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(sp.outputs['Color'], sps.inputs[0])
         spark = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sps.outputs[1], spark.inputs[0])
-        spark.inputs[1].default_value = 1 - L['sparkle']; spark.inputs[4].default_value = 2.5
+        spark.inputs[1].default_value = 1 - L['sparkle']; spark.inputs[4].default_value = .45 if contrast else 2.5
         energy = math_(nt, 'MULTIPLY', math_(nt, 'ADD', inner, spark.outputs[0]), L['emission'] / EMISSIVE_STRENGTH)
+        if contrast == 'contrast_b':
+            # Let the existing violet and blue leaves carry the drive-family band. A leaf keeps its own hue.
+            profile = CONTRAST_PILOT
+            rgb = accent_rgb(*profile['accent'])
+            average = sum(rgb) / 3
+            family = node(nt, 'ShaderNodeVectorMath', operation='DOT_PRODUCT')
+            nt.links.new(tint, family.inputs[0])
+            family.inputs[1].default_value = tuple(v - average for v in rgb)
+            strength = math_(nt, 'ADD', .12, math_(nt, 'MULTIPLY', ramp(nt, family.outputs['Value'], .01, .19), .60))
+            gain = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', band(c, profile['glass_belt']), strength))
+            energy = math_(nt, 'MULTIPLY', energy, gain)
         emission = mulc(nt, tint, energy)
         body = mulc(nt, tint, L['body'])
         col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
