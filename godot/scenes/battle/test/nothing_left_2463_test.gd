@@ -606,6 +606,37 @@ func _run() -> void:
 				await b._auto_end(b.act_id)
 				check(b.hud.toasts.size() == 1 and b.ended_how == "nothing_left", "fire() %s: the toast, then the ship ends (%s)" % [tag, b.ended_how])
 			api.human_handoff = false
+	# 8. Codex round 9 (cost): a turn is played for real only when the tree holds a skill treeAfterMove reads. That list
+	#    must name every such skill, and with none in play the field search must see exactly what the played one sees.
+	var src := FileAccess.get_file_as_string("res://rules/rules.gd")
+	var at := src.find("func treeAfterMove(")
+	var body := src.substr(at, src.find("\nfunc ", at + 10) - at)
+	var rx := RegEx.create_from_string("treeSkill\\(\"([A-Za-z]+)\"\\)")
+	var named := {}
+	for m in rx.search_all(body): named[m.get_string(1)] = true
+	check(named.size() >= 10, "after-move skills: treeAfterMove's source was read (%d skills)" % named.size())
+	for k in named:
+		check(R._AFTER_MOVE_SKILLS.has(k), "after-move skills: %s is in _AFTER_MOVE_SKILLS" % k)
+	for scen in ["t_hb_everyknife", "t_heg_widenet", "s1"]:
+		api.new_battle_scenario(scen)
+		check(not R._turnsPlayTree(), "%s: no after-move skill, so the field search runs" % scen)
+		for x0 in R.alive("player") + R.alive("enemy"):
+			if R.jt(x0.get("isSq")): continue
+			var pick := func(into: Dictionary) -> Callable:
+				return func(x) -> bool:
+					var ri = R.ramInfo(x)
+					var bear := []
+					var foes = R.alive("enemy" if x["side"] == "player" else "player")
+					for w in x["weapons"]:
+						for t in foes:
+							if R.canFire(x, w, t): bear.append(str(t["id"]))
+					into[str([x["facing"], x.get("mp"), x.get("turnsLeft"), R.z0(x.get("treeFreeTurn")), R.jt(x.get("pivotUsed")), R.z0(x.get("postMp")), null if ri == null else str(ri.t["id"]), bear])] = true
+					return false
+			var fld := {}; var ply := {}
+			R._pivotStates(x0, pick.call(fld))
+			R._pivotStatesPlayed(x0, pick.call(ply))
+			var fk := fld.keys(); fk.sort(); var pk := ply.keys(); pk.sort()
+			check(fk == pk, "%s %s: the field search sees the same turns as the played one (%d vs %d)" % [scen, str(x0["id"]), fk.size(), pk.size()])
 	b.queue_free()
 	print("NOTHING_LEFT_2463 fails=%d" % fails)
 	quit(1 if fails else 0)

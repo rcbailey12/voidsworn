@@ -8144,25 +8144,31 @@ func _overburnOpens(u) -> bool:
 	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
 	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
 	u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5
-	var after := _moveOptions(u)
+	# Astra round 4: a gain only when the set grows (a new destination or a new ram target), so a ship that can already
+	# reach everything the bonus would give never spends its cooldown for nothing. The search stops at the first new one.
+	var grows := _moveOptions(u, before)
 	for k in keep:
 		if keep[k] == null: u.erase(k)
 		else: u[k] = keep[k]
-	# Astra round 4: a gain only when the set grows (a new destination or a new ram target), so a ship that can already
-	# reach everything the bonus would give never spends its cooldown for nothing
-	for o in after:
-		if not before.has(o): return true
-	return false
+	return grows.has("_new")
 
-# the different hexes a ship can end on, plus "ram:<id>" for each ship it can ram from any heading its turns reach
-func _moveOptions(u) -> Dictionary:
+# the different hexes a ship can end on, plus "ram:<id>" for each ship it can ram from any heading its turns reach. Given
+# known options, it stops at the first option not among them and marks it with "_new" (Codex round 9: cost).
+func _moveOptions(u, known = null) -> Dictionary:
 	var o := {}
 	for st in computeReach(u, true).states:
-		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): o[hkey(st.q, st.r)] = true
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]):
+			var hk = hkey(st.q, st.r)
+			o[hk] = true
+			if known != null and not known.has(hk): o["_new"] = true; return o
 	# a ram from every heading a legal run of turns reaches, with the movement left after those turns (Codex round 5)
-	_pivotStates(u, func(x) -> void:
+	_pivotStates(u, func(x) -> bool:
 		var ri = ramInfo(x)
-		if ri != null: o["ram:" + str(ri.t["id"])] = true)
+		if ri == null: return false
+		var rk := "ram:" + str(ri.t["id"])
+		o[rk] = true
+		if known != null and not known.has(rk): o["_new"] = true; return true
+		return false)
 	return o
 
 # the first nova hex whose blast takes an enemy and no ally, or null
@@ -8188,13 +8194,17 @@ func canStillAct(u) -> bool:
 		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
 	# a ready gun that bears now, or after a legal run of turns in place, played for real on a copy of the battle (Astra
 	# rounds 3 and 4, Codex round 6: a turn's tree effects, such as a swap or a mirror turn, move the ship too)
+	var foes0 := alive("enemy" if u["side"] == "player" else "player")
+	for w in u["weapons"]:
+		for t in foes0:
+			if canFire(u, w, t): return true   # a gun that bears now needs no search of turns
 	var bears := [false]
-	_pivotStates(u, func(x) -> void:
-		if bears[0]: return
+	_pivotStates(u, func(x) -> bool:
 		var foes := alive("enemy" if x["side"] == "player" else "player")
 		for w in x["weapons"]:
 			for t in foes:
-				if canFire(x, w, t): bears[0] = true; return)
+				if canFire(x, w, t): bears[0] = true; return true
+		return false)
 	if bears[0]: return true
 	if abilityUseful(u): return true
 	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
@@ -8209,8 +8219,19 @@ func canStillAct(u) -> bool:
 # sees that copy as the battle. A query only: the live battle is never changed.
 const _PIVOT_KEYS := ["facing", "treeFreeTurn", "pivotUsed", "mp", "postMp", "turnsLeft"]
 const _PIVOT_DEPTH := 6
+# Every skill treeAfterMove reads. With none of them in play a turn in place only spends and faces (the field search below
+# is then exact), so only a tree that holds one pays for the played search (Codex round 9: cost). nothing_left_2463_test
+# reads treeAfterMove's source and fails if a skill there is missing from this list.
+const _AFTER_MOVE_SKILLS := ["mirrorTurns", "anglesRecorded", "lensRotates", "refraction", "silentArchive", "throatRed", "loosePack",
+	"formation", "eclFormation", "shadowPos", "columnStraight", "flagshipStandard", "overflow", "rotation", "drillRevision"]
+func _turnsPlayTree() -> bool:
+	if B.get("tree") == null or B["tree"].size() == 0: return false
+	for k in _AFTER_MOVE_SKILLS:
+		if treeSkill(k) != null: return true
+	return false
+# visit(x) may return true to stop the search early (canStillAct stops at the first gun that bears).
 func _pivotStates(u, visit: Callable) -> void:
-	if B.get("tree") != null and B["tree"].size() > 0:
+	if _turnsPlayTree():
 		_pivotStatesPlayed(u, visit)
 		return
 	var keep := {}
@@ -8225,7 +8246,7 @@ func _pivotStates(u, visit: Callable) -> void:
 		for k in _PIVOT_KEYS:
 			if snap[k] == null: u.erase(k)
 			else: u[k] = snap[k]
-		visit.call(u)
+		if visit.call(u): break
 		var f := int(u["facing"])
 		if not canRotate(u): continue
 		for d in [1, 5]:
@@ -8263,24 +8284,33 @@ func _pivotStatesPlayed(u, visit: Callable) -> void:
 	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
 	events_on = false; hook_cb = null
 	var seen := {}
-	var queue: Array = [[]]
+	# Each node holds its own copy of the battle with the dice and id counter it reached, so a turn is played once on a
+	# copy of its parent instead of replaying the whole run from the live battle (Codex round 9: cost)
+	var queue: Array = [[live_b.duplicate(true), seed, uid, 0]]
 	while not queue.is_empty():
-		var seq: Array = queue.pop_back()
-		B = live_b.duplicate(true)
-		var x = null
-		for y in B["units"]:
-			if y["id"] == u["id"]: x = y; break
+		var node: Array = queue.pop_back()
+		B = node[0]
+		var x = _unitById(u["id"])
 		if x == null: continue
-		for d in seq:
-			if canRotate(x): _rotateUnit_raw(x, d)
 		# Two runs are the same state only when the whole battle matches, every field of every unit and the battle's own
 		# records alike (a tree effect can spend or set any of them, such as the mirror turn's treeMirrorUsed: Codex round
-		# 7); only the log and the telemetry counters, which no rule reads, are left out.
+		# 7); only the log and the telemetry counters, which no rule reads, are left out. The hash picks a bucket, a real
+		# equality check decides (round 8).
 		if _seenState(seen, _stateView()): continue
-		visit.call(x)
-		if seq.size() < _PIVOT_DEPTH and canRotate(x):
-			queue.append(seq + [1]); queue.append(seq + [5])
+		if visit.call(x): break
+		if int(node[3]) >= _PIVOT_DEPTH or not canRotate(x): continue
+		for d in [1, 5]:
+			B = node[0].duplicate(true); rng.rng_s = node[1]; UID = node[2]
+			var y = _unitById(u["id"])
+			_rotateUnit_raw(y, d)
+			queue.append([B, rng.rng_s, UID, int(node[3]) + 1])
+		B = node[0]
 	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
+
+func _unitById(id) -> Variant:
+	for y in B["units"]:
+		if y["id"] == id: return y
+	return null
 
 # Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
 # already implied it, so the enemy's choices and the saved results are unchanged.
