@@ -138,6 +138,10 @@ Write-Output 'PASS G to J refuse an older canonical watchdog and accept a code-o
     git('-C', seed, 'add', '.');
     git('-C', seed, 'commit', '-qm', 'seed');
     const tip = git('-C', seed, 'rev-parse', 'HEAD');
+    const unrelated = git('-C', seed, 'commit-tree', `${tip}^{tree}`, '-m', 'Unrelated tip');
+    for (const ref of ['refs/heads/unrelated', 'refs/heads/board/pc-out-fixture', 'refs/tags/fixture']) {
+      git('-C', seed, 'update-ref', ref, unrelated);
+    }
     fs.mkdirSync(root, { recursive: true });
     git('clone', '-q', '--mirror', seed, path.join(root, 'repo-mirror.git'));
     const src = path.join(temp, 'fixture tools', 'pc');
@@ -157,6 +161,9 @@ Write-Output 'PASS G to J refuse an older canonical watchdog and accept a code-o
       assert.equal(git('--git-dir', mirror, 'rev-parse', 'HEAD'), tip);
       assert.equal(git('-C', checkout, 'rev-parse', 'HEAD'), tip);
       assert.equal(git('--git-dir', mirror, 'remote', 'get-url', 'origin'), origin);
+      assert.equal(git('--git-dir', mirror, 'config', '--get-all', 'remote.origin.fetch'), '+refs/heads/main:refs/heads/main');
+      assert.equal(git('--git-dir', mirror, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main');
+      run('git', ['--git-dir', mirror, 'cat-file', '-e', unrelated], 1);
       assert.equal(git('-C', checkout, 'remote', 'get-url', 'origin'), origin);
       assert.equal(git('-C', checkout, 'status', '--porcelain'), '');
       assert(fs.existsSync(path.join(checkout, 'tracked.txt')));

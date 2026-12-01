@@ -42,7 +42,10 @@ if defined QUEUE_RECOVER (
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 set "J="
 if exist run.request (
-  if not exist "build\tools\pc\tmo.bat" goto tools_blocked
+  if not exist "build\tools\pc\tmo.bat" (
+    call :refresh_tools
+    if errorlevel 1 goto tools_blocked
+  )
   del run.request
   echo [%time%] Smoke run started
   call run_smoke.bat
@@ -52,6 +55,13 @@ cd /d "%~dp0"
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue\*.bat 2^>nul') do if not defined J if not exist "queue\running\%%F" set "J=%%F"
 if not defined J goto idle
+call :refresh_tools
+if errorlevel 1 goto tools_blocked
+set "TOOLS_BLOCKED_JOB="
+cd /d "%~dp0"
+findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+goto claim_job
+:refresh_tools
 rem (1194) Between jobs, refresh the main queue's build\tools and the canonical tools_live copy that every tmo.bat uses.
 rem A busy or failed refresh keeps the copies it has; the log says why. Nothing here deletes a job's work.
 set "RF=%~dp0lane_tools_refresh.ps1"
@@ -65,12 +75,11 @@ if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if exist "%RF%" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
-  if errorlevel 2 goto tools_blocked
+  if errorlevel 2 exit /b 1
 )
-if not exist "build\tools\pc\tmo.bat" goto tools_blocked
-set "TOOLS_BLOCKED_JOB="
-cd /d "%~dp0"
-findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+if not exist "build\tools\pc\tmo.bat" exit /b 1
+exit /b 0
+:claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
 if exist "queue\running\%J%" goto idle
 move /y "queue\%J%" "queue\running\%J%" >nul 2>&1 || goto idle
@@ -110,8 +119,9 @@ goto loop
 :tools_blocked
 if defined J if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\%J%.log" echo [%date% %time%] Not started: build tools restore failed or the tools are missing. See queue\logs\tools_refresh.txt.
 set "TOOLS_BLOCKED_JOB=%J%"
-echo [%date% %time%] Queue held: build tools refresh could not leave usable tools. See queue\logs\tools_refresh.txt.
-goto idle_wait
+echo [%date% %time%] Queue held: build tools refresh could not leave usable tools. Retrying in 5 minutes. See queue\logs\tools_refresh.txt.
+powershell -NoProfile -Command "Start-Sleep -Seconds 300"
+goto loop
 :lane_processes
 set "LP_MINUTE=%time:~0,4%"
 set "LP=%~dp0lane_processes.ps1"

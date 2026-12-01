@@ -369,6 +369,38 @@ try {
   Assert-IdleLane
   if ($seat -ne 'tools_live') {
     Assert-PlainPath (Get-Item -LiteralPath (Split-Path -Parent $liveTools) -Force)
+    if ($seat -eq 'build' -and -not (Test-Path -LiteralPath $liveTools)) {
+      # A failed restore may have left the old tools in a backup. Leave it there and recover offline.
+      Assert-PlainPath (Get-Item -LiteralPath $liveRoot -Force)
+      $pointer = Get-Item -LiteralPath (Join-Path $liveRoot 'current.txt') -Force
+      Assert-PlainPath $pointer
+      $version = [IO.File]::ReadAllText($pointer.FullName).Trim()
+      if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a tools version' }
+      $installed = Join-Path $liveRoot $version
+      $files = @(Get-ToolFiles $installed)
+      foreach ($name in 'tmo.bat', 'run_timeout.ps1', 'gpu_slots.js') {
+        if (-not (Test-Path -LiteralPath (Join-Path $installed "pc\$name") -PathType Leaf)) { throw "tools_live/$version has no pc/$name" }
+      }
+      if (-not (Test-Hashes $installed)) { throw "tools_live/$version does not match its hashes.txt" }
+      $null = [IO.Directory]::CreateDirectory($sourceRoot)
+      Assert-PlainPath (Get-Item -LiteralPath $sourceRoot -Force)
+      $stage = Join-Path $sourceRoot "build-stage-$([guid]::NewGuid().ToString('N'))"
+      $null = New-Item -ItemType Directory -Path $stage
+      try {
+        Copy-Tools $installed $stage 'copied tools_live to build recovery stage'
+        if (-not (Test-ToolsMatch $stage $installed $files)) { throw 'staged build recovery failed verification' }
+        Assert-IdleLane
+        # A stale stamp would misidentify the recovered copy. Record the tools tree until the next main refresh.
+        Write-ToolsVersion "tools_live/$version"
+        Move-LaneTools $stage $liveTools
+        Write-Step "reinstalled build/tools from verified tools_live/$version"
+      } catch {
+        $cleanup = @(Remove-FailedLaneSwap $stage $null)
+        if ($cleanup.Count) { Write-Step ($cleanup -join '; ') }
+        throw
+      }
+      exit 0
+    }
     if (-not (Test-Path -LiteralPath $liveTools -PathType Container)) { throw 'lane tools folder is missing' }
     try { $holders = @(Get-LaneToolsHolders $liveTools) }
     catch { throw "cannot check process paths under ${liveTools}: $($_.Exception.Message)" }

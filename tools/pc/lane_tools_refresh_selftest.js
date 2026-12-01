@@ -276,6 +276,7 @@ function Get-CimInstance {
   }
 }
 function Invoke-SourceGit([string]$Step, [string[]]$Arguments) {
+  if ($env:FIX_CASE -eq 'recover') { throw 'recovery must not contact Git' }
   switch ($Step) {
     'fetch origin/main' { return }
     'resolve origin/main' { return $env:FIX_COMMIT }
@@ -328,7 +329,8 @@ function Move-LaneTools([string]$From, [string]$To) {
         if (process.platform === 'win32' && ['activate', 'restore'].includes(scenario)) {
           const watcher = fs.readFileSync(path.join(__dirname, 'watcher.bat'), 'utf8').replace(/\r\n/g, '\n');
           // Drive the production watcher through the real refresh body with the move failures injected above.
-          write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0').replace(/\n/g, '\r\n'));
+          write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0')
+            .replace(/^powershell -NoProfile -Command "Start-Sleep -Seconds 300"$/m, 'echo fixture entered 300-second backoff\nexit /b 0').replace(/\n/g, '\r\n'));
           write(path.join(root, 'queue', 'proof.bat'), '@exit /b 0\r\n');
           write(path.join(root, 'lane_tools_refresh.ps1'), "param($Build)\nif ($Build -ne 'build') { exit 0 }\n& $env:FIX_REFRESH -Build build -NoRotate\nexit $LASTEXITCODE\n");
           const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
@@ -338,6 +340,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           output = read(path.join(root, 'queue', 'logs', 'tools_refresh.txt'));
           if (scenario === 'restore') {
             assert.match(watched.stdout, /Queue held: build tools refresh could not leave usable tools/);
+            assert.match(watched.stdout, /fixture entered 300-second backoff/);
             assert.ok(fs.existsSync(path.join(root, 'queue', 'proof.bat')), 'job stays queued if the restore failed');
             const jobLog = read(path.join(root, 'queue', 'logs', 'proof.bat.log'));
             assert.match(jobLog, /Not started: build tools restore failed/);
@@ -388,6 +391,42 @@ function Move-LaneTools([string]$From, [string]$To) {
           assert.equal(read(active), 'old tool', 'failure leaves the original live tools in place');
         }
         if (scenario !== 'install') assert.equal(read(stamp), 'previous version\r\n');
+        if (scenario === 'restore') {
+          const { createHash } = require('node:crypto');
+          const version = 'd'.repeat(12);
+          const live = path.join(root, 'tools_live', version);
+          const names = ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js'];
+          write(path.join(root, 'tools_live', 'current.txt'), version + '\n');
+          const manifest = names.map(name => {
+            write(path.join(live, 'pc', name), name);
+            return createHash('sha256').update(name).digest('hex') + '  ' + name;
+          }).join('\n');
+          write(path.join(live, 'hashes.txt'), manifest);
+          write(path.join(live, tool), 'damaged');
+          const refused = run('recover', profile);
+          assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+          assert.match(refused.stdout, /does not match its hashes.txt/);
+          assert.ok(!fs.existsSync(active));
+          write(path.join(live, tool), 'tmo.bat');
+          if (process.platform === 'win32') {
+            // Resume the same held queue on its next pass, without waiting five minutes in the fixture.
+            const resumed = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
+              { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
+                env: { ...process.env, USERPROFILE: profile, FIX_CASE: 'recover', FIX_REFRESH: fixture } });
+            assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
+            assert.match(read(path.join(root, 'queue', 'logs', 'tools_refresh.txt')), /reinstalled build\/tools from verified tools_live/);
+            assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the same held job ran after automatic repair');
+            assert.match(read(path.join(root, 'queue', 'logs', 'proof.bat.log')), /Not started:[\s\S]*started, build tools=tools_live\//);
+          } else {
+            const recovered = run('recover', profile);
+            assert.equal(recovered.status, 0, recovered.stdout + recovered.stderr);
+            assert.match(recovered.stdout, /reinstalled build\/tools from verified tools_live/);
+          }
+          assert.equal(read(active), 'tmo.bat');
+          assert.equal(read(stamp), `tools_live/${version}\r\n`);
+          assert.equal(read(path.join(backups, newBackups[0], 'tools', tool)), 'old tool');
+          assert.equal(read(oldStage), 'old stage');
+        }
       }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
@@ -405,6 +444,7 @@ function Move-LaneTools([string]$From, [string]$To) {
     assert.match(source, /if \/i "%~dp0"=="%WATCH_ROOT%\\" goto root_watcher\necho Start the PC root copy at [^\n]+\nexit \/b 1\n:root_watcher\ncd \/d/);
   }
   const main = watcher(bats[0]);
+  assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
   assert.match(main, /move \/y "queue\\%J%" "queue\\running\\%J%"[^\n]+\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?pushd build/);
   if (process.platform === 'win32') {
     const cmd = process.env.ComSpec || 'cmd.exe';

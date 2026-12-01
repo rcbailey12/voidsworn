@@ -217,6 +217,9 @@ if errorlevel 1 goto :guardfail
 if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
+%PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 8 goto :guardfail
+if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined USAGE_LIMIT goto :limitunchanged
@@ -288,6 +291,21 @@ if not defined PARTIAL call :scratch_handoff -RemoveScratch
 %COMMON% finish "%O%" 7 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 7
+:reviewonly
+echo PR-comment review made no file changes. No runner checks, commit, or push. >> "%O%\result.txt"
+if defined USAGE_LIMIT goto :limitfinish
+if defined PARTIAL (
+  %COMMON% finish "%O%" "%CX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
+  popd
+  exit /b %CX%
+)
+%PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 1 goto :brieffail
+call :scratch_handoff -RemoveScratch
+%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "%R%" review-only
+if errorlevel 1 (popd & exit /b 14)
+popd
+exit /b 0
 :prepfail
 echo could not read the issue >> "%O%\result.txt"
 %COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0 "%R%"

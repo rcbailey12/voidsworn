@@ -1291,26 +1291,123 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
     return @{ Code = $proc.ExitCode; Lines = @($stdout.Result, $stderr.Result) }
   } finally { $proc.Dispose() }
 }
-function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait) {
+function Get-MirrorTempPacks($mirror) {
+  $pack = $mirror
+  foreach ($part in @('', 'objects', 'pack')) {
+    if ($part) { $pack = Join-Path $pack $part }
+    if (-not (Test-Path -LiteralPath $pack)) { return }
+    Assert-PlainDirectory (Get-Item -LiteralPath $pack -Force)
+  }
+  Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' |
+    Where-Object { $_.Name -clike 'tmp_pack_*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+}
+function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit, [string[]]$Tips) {
+  # Called under the mirror writer lock. Once the Git tree has stopped, only this attempt's new pack files can go.
+  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
+  $words = @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
+    '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--no-tags','--no-prune-tags','--refmap=')
+  $words += if ($Prune) { '--prune' } else { '--no-prune' }
+  foreach ($tip in $Tips) { $words += "--negotiation-tip=$tip" }
+  $result = Invoke-BoundedMirrorGit ($words + @($from) + $refspecs) $seconds -NativeGit:$NativeGit
+  if ($result.Code -ne 0) {
+    foreach ($file in @(Get-MirrorTempPacks $mirror)) {
+      if ($file.Name -notin $before) {
+        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; Log "removed failed fetch temporary pack $($file.Name)" }
+        catch { throw "could not remove failed fetch temporary pack $($file.FullName); not retrying: $($_.Exception.Message)" }
+      }
+    }
+  }
+  return $result
+}
+function Get-JobMirrorRefspecs([string[]]$Branches, $destination = 'refs/heads') {
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($branch in $Branches) {
+    if ($branch -and $seen.Add($branch)) { "+refs/heads/${branch}:${destination}/$branch" }
+  }
+}
+function Get-ExactMirrorHeads($mirror, $source, [string[]]$branches, $seconds, [switch]$NativeGit) {
+  $refs = @($branches | ForEach-Object { "refs/heads/$_" })
+  $result = Invoke-BoundedMirrorGit (@('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
+      'ls-remote','--refs',$source) + $refs) $seconds 'list job refs' -NativeGit:$NativeGit
+  $heads = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($line in ($result.Lines -split '\r?\n')) {
+    if ($line -cmatch '^([a-f0-9]{40,64})\trefs/heads/(.+)$' -and $Matches[2] -cin $branches) {
+      $heads[$Matches[2]] = $Matches[1]
+    }
+  }
+  return @{ Code = $result.Code; Lines = $result.Lines; Heads = $heads }
+}
+function Get-LocalMirrorTips($mirror, [string[]]$branches) {
+  foreach ($branch in $branches) {
+    $tip = @(Git @('--git-dir',$mirror,'rev-parse','--quiet','--verify',"refs/heads/$branch^{commit}"))
+    if ($gitExit -eq 0 -and $tip.Count) { $tip[0] }
+  }
+}
+function Seed-JobMirror($mirror, $shared, $job, [string[]]$branches, [string[]]$available, $seconds) {
+  # Both locks cover the transfer. The source is read-only and only the caller's selected refs are eligible.
+  $sharedLock = Open-MirrorWriterLock $shared $job 'seed requested lane refs' 1800 -ReportWait
+  try {
+    $local = Get-ExactMirrorHeads $mirror $shared $branches $seconds -NativeGit
+    if ($local.Code -ne 0) { Log "could not list local seed refs (git exit $($local.Code)); fetching from origin"; return }
+    $new = @($branches | Where-Object {
+      if (-not $local.Heads.ContainsKey($_)) { return $false }
+      $null = Git @('--git-dir',$mirror,'cat-file','-e',"$($local.Heads[$_])^{commit}")
+      $gitExit -ne 0
+    })
+    if ($new.Count) {
+      $seed = Invoke-MirrorFetch $mirror $shared @(Get-JobMirrorRefspecs $new) $seconds -NativeGit -Tips @(Get-LocalMirrorTips $mirror $available)
+      Write-GitLog $seed.Lines
+      if ($seed.Code -ne 0) { Log "local mirror seed failed (git exit $($seed.Code)); fetching from origin" }
+      else { Log "seeded lane mirror from local copy: $($new -join ', ')" }
+    }
+  } finally { $sharedLock.Dispose() }
+}
+function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait,
+    [string[]]$Branches, [string[]]$Required, [string]$SeedFrom) {
   $seconds = 180; $delay = 120
   if ($test -and $env:PC_TEST_MIRROR_FETCH_SECONDS) { $seconds = [int]$env:PC_TEST_MIRROR_FETCH_SECONDS }
   if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
   for ($attempt = 1; $attempt -le $attempts; $attempt++) {
-    $lock = Open-MirrorWriterLock $mirror $job 'git fetch --prune origin' $wait -ReportWait:$ReportWait
+    $command = if ($Branches.Count) { 'git fetch requested refs from origin' } else { 'git fetch --prune origin' }
+    $lock = Open-MirrorWriterLock $mirror $job $command $wait -ReportWait:$ReportWait
     try {
       if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) {
         Must-Git @('init','-q','--bare',$mirror)
-        Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source)
+        if ($Branches.Count) {
+          Must-Git @('--git-dir',$mirror,'config','remote.origin.url',$source)
+          Must-Git @('--git-dir',$mirror,'config','remote.origin.fetch','+refs/heads/main:refs/heads/main')
+        } else { Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source) }
       }
       $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
       if ($gitExit -ne 0 -or $url[0] -ne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }
-      $fetch = Invoke-BoundedMirrorGit @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
-        '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--prune','--no-tags','--refmap=','origin',
-        '+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds
+      if ($Branches.Count) {
+        $fetch = Get-ExactMirrorHeads $mirror 'origin' $Branches $seconds
+        if ($fetch.Code -eq 0) {
+          foreach ($branch in $Required) {
+            if (-not $fetch.Heads.ContainsKey($branch)) { throw "required branch origin/$branch is missing; no agent started" }
+          }
+          $present = @($Branches | Where-Object { $fetch.Heads.ContainsKey($_) })
+          if ($SeedFrom -and (Test-Path -LiteralPath (Join-Path $SeedFrom 'HEAD') -PathType Leaf)) {
+            $missing = @($present | Where-Object {
+              $null = Git @('--git-dir',$mirror,'cat-file','-e',"$($fetch.Heads[$_])^{commit}")
+              $gitExit -ne 0
+            })
+            if ($missing.Count) { Seed-JobMirror $mirror $SeedFrom $job $missing $present $seconds }
+          }
+          $fetch = Invoke-MirrorFetch $mirror 'origin' @(Get-JobMirrorRefspecs $present) $seconds -Tips @(Get-LocalMirrorTips $mirror $Branches)
+          if ($fetch.Code -eq 0) {
+            foreach ($branch in $Branches) {
+              if ($branch -cnotin $present) { Must-Git @('--git-dir',$mirror,'update-ref','-d',"refs/heads/$branch") }
+            }
+          }
+        }
+      } else {
+        $fetch = Invoke-MirrorFetch $mirror 'origin' @('+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds -Prune
+      }
       if ($fetch.Code -eq 0) { Must-Git @('--git-dir',$mirror,'symbolic-ref','HEAD','refs/heads/main') }
     } finally { $lock.Dispose() }
     Write-GitLog $fetch.Lines
-    if ($fetch.Code -eq 0) { return }
+    if ($fetch.Code -eq 0) { return $present }
     $reason = if ($fetch.Code -eq 124) { "timed out after $seconds s" } else { "exit $($fetch.Code)" }
     if ($attempt -lt $attempts) {
       Log "mirror fetch attempt $attempt/$attempts failed ($reason); lock released, retry in $delay seconds"
@@ -2050,11 +2147,25 @@ try {
     Release-RunnerCheckoutDirectory $repo
     $patterns = @()
     $slot = Split-Path -Leaf (Split-Path -Parent $repo)
+    $snapshot = Read (Join-Path $out 'validated_issue.json')
+    $body = if ($snapshot) { ($snapshot | ConvertFrom-Json).body } else { '' }
+    $baseLines = @(Find-BaseLines $body)
+    if ($baseLines.Count -gt 1) { throw 'Base merge stopped: use one Base: <branch> line; no agent started' }
+    $required = @('main')
+    if ($baseLines.Count) {
+      $baseBranch = $baseLines[0].Groups[1].Value.Trim()
+      $null = Git @('check-ref-format',"refs/heads/$baseBranch")
+      if (-not $baseBranch -or $gitExit -ne 0 -or $baseBranch -clike 'board/pc-out-*') {
+        throw "Base merge stopped: invalid branch '$baseBranch'; no agent started"
+      }
+      if ($baseBranch -cne 'main') { $required += $baseBranch }
+    }
+    $jobBranches = $required + @($br, "$br-partial")
+    $jobBranches = @($jobBranches | Select-Object -Unique)
     if ($args[4]) { $patterns = @($args[4] -split '\s+') }
     elseif ($slot -match '\A(board_[c-j]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
       # Only the opening fixed block can opt a folder back in. Later prose and older runs never change the profile.
-      $snapshot = Read (Join-Path $out 'validated_issue.json')
-      $fixed = [regex]::Match(($snapshot | ConvertFrom-Json).body, $fixedBlockPattern).Value
+      $fixed = [regex]::Match($body, $fixedBlockPattern).Value
       $excluded = @(Code-CheckoutExclusions $fixed)
       $patterns = @(Code-CheckoutPatterns $excluded)
       if ($excluded.Count) { Log "code checkout excludes: $($excluded -join ', ')" }
@@ -2067,7 +2178,10 @@ try {
     }
     $parent = Split-Path -Parent $mirror
     $null = New-Item -ItemType Directory -Force -Path $parent
-    Update-SharedMirror $mirror $source $br 3 -ReportWait
+    $shared = if ($test) { $env:PC_TEST_SEED_MIRROR } else { Repo-Mirror }
+    if ($shared -eq $mirror) { $shared = '' }
+    Set-PCGitNonInteractive
+    $present = @(Update-SharedMirror $mirror $source $br 3 -ReportWait -Branches $jobBranches -Required $required -SeedFrom $shared)
     $abortedMerge = Clear-RunnerOldMerge $repo
     $reuse = -not $abortedMerge -and (Can-ReuseRepo $repo $mirror $patterns)
     # A pinned lane must not hold the shared mirror lock for the ten-minute preservation wait.
@@ -2079,7 +2193,7 @@ try {
         # Reacquire around each local clone: mirror fetch and hardlink cloning must still serialize.
         $lock = Open-MirrorWriterLock $mirror $br 'git clone --local --no-checkout' 1800 -ReportWait
         # Clone just main's ref, then fetch the filtered set below. --local still hardlinks the immutable objects.
-        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main',$mirror,$repo) }
+        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main','--no-tags',$mirror,$repo) }
         finally { $lock.Dispose() }
         if ($gitExit -eq 0) { break }
         Keep-Repo $repo 'clone-failed'
@@ -2089,17 +2203,16 @@ try {
     Add-ProfileCacheExclude $repo
     # Local hardlinks share immutable objects without alternates. All pushes go to GitHub, never to the mirror.
     Must-Git @('-C',$repo,'remote','set-url','origin',$source)
-    $laneHeads = '+refs/heads/*:refs/remotes/origin/*'
-    $excludeRelay = '^refs/heads/board/pc-out-*'
-    # Git 2.29+ negative refspec. Old copied relay refs stay for the Board's compaction pass.
-    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$laneHeads)
-    Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$excludeRelay)
-    # --prune drops deleted job branches so a rerun cannot start from a stale tip (PR 1804).
-    $refs = @($laneHeads,$excludeRelay)
-    if (-not $reuse) { $refs += '+refs/tags/*:refs/tags/*' } # Keep the prior clone's tag inventory.
+    $refs = @(Get-JobMirrorRefspecs $present 'refs/remotes/origin')
+    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$refs[0])
+    foreach ($spec in @($refs | Select-Object -Skip 1)) { Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$spec) }
     $lock = Open-MirrorWriterLock $mirror $br 'git fetch into lane' 1800 -ReportWait
     try {
-      Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--prune',$mirror) + $refs)
+      Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--no-prune','--no-prune-tags','--refmap=',$mirror) + $refs)
+      # Drop only the requested refs that origin no longer has, so a rerun cannot start from a stale tip (PR 1804).
+      foreach ($branch in $jobBranches) {
+        if ($branch -cnotin $present) { Must-Git @('-C',$repo,'update-ref','-d',"refs/remotes/origin/$branch") }
+      }
     } finally { $lock.Dispose() }
     if (-not $reuse -and $patterns.Count) {
       # Write the patterns file and settings directly; the checkout below applies them. Passing '/*' as an argument let
@@ -2188,9 +2301,9 @@ try {
     $base = $lines[0].Groups[1].Value.Trim()
     $null = Git @('check-ref-format',"refs/heads/$base")
     if (-not $base -or $gitExit -ne 0) { throw "Base merge stopped: invalid branch '$base'; no agent started" }
-    Log "Base: fetching and merging origin/$base before the agent"
-    Retry-Git 'Base fetch' @('-C',$repo,'fetch','--no-tags','origin',"+refs/heads/${base}:refs/remotes/origin/$base")
-    $tip = @(Git @('-C',$repo,'rev-parse',"refs/remotes/origin/$base"))[0]
+    Log "Base: merging the fetched origin/$base before the agent"
+    $tip = @(Git @('-C',$repo,'rev-parse','--verify',"refs/remotes/origin/$base^{commit}"))[0]
+    if ($gitExit -ne 0 -or -not $tip) { throw "Base merge stopped: origin/$base was not fetched during checkout; no agent started" }
     if (Merge-Pending $repo) {
       $known = (Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+'
       $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
@@ -2363,7 +2476,7 @@ try {
   elseif ($mode -eq 'fetch') {
     $repo = $args[1]; $script:out = $args[2]
     Set-PCGitNonInteractive
-    Retry-Git 'branch fetch' (@(PCGitNetworkOptions) + @('-C',$repo,'fetch','-q','origin',$args[3]))
+    Retry-Git 'branch fetch' (@(PCGitNetworkOptions) + @('-C',$repo,'fetch','-q','--no-tags','--no-prune','--no-prune-tags','--refmap=','origin',$args[3]))
   }
   elseif ($mode -eq 'push') {
     $repo = $args[1]; $branch = $args[2]; $pushMode = $args[3]
@@ -2844,6 +2957,9 @@ try {
     if ($old.status -eq 'failed' -and $reason -eq $mergeFailure) {
       # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
       Put (Join-Path $out 'partial.txt') ''
+    }
+    elseif ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only') {
+      $status = 'no_changes'; $reason = 'PR-comment review: no runner checks or push'
     }
     elseif ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')

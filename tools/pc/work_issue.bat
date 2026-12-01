@@ -369,6 +369,7 @@ goto :agent_end
 call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
 > "%O%\exit.txt" echo %ERRORLEVEL%
 :agent_end
+set "REVIEW_ONLY="
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
 set "TMO_OUT="
@@ -421,6 +422,9 @@ if errorlevel 1 goto :guardfail
 rem (b) The refuse list and the Deliver to warning (issue 377).
 %PS% guard %N% %ARM% "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
+%PS% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 8 goto :guardfail
+if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined PARTIAL goto :haschange
@@ -517,6 +521,11 @@ goto :finish
 echo the agent made no changes >> "%O%\result.txt"
 set "RC=7"
 goto :finish
+:reviewonly
+echo PR-comment review made no file changes. No runner checks, commit, or push. >> "%O%\result.txt"
+set "REVIEW_ONLY=review-only"
+if defined PARTIAL if "%RC%"=="0" set "RC=%OCX%"
+goto :finish
 :prepfail
 echo could not read the issue from GitHub >> "%O%\result.txt"
 set "RC=6"
@@ -535,7 +544,7 @@ if /i "%ARM%"=="openai" (
   if errorlevel 1 set "RC=14"
 )
 popd
-%COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
+%COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%" "%REVIEW_ONLY%"
 if errorlevel 1 set "RC=14"
 if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
