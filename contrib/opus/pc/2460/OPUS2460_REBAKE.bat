@@ -61,8 +61,12 @@ if exist "%XO%" ren "%XO%" "out_before_%XT%"
 if exist "%XO%" (set "BAD=%BAD% %XS%" & echo %XS% %XC% FAILED: could not rename the old out folder >> "%SUM%" & exit /b 0)
 set "XSTART="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "XSTART=%%T"
+rem (Codex sol on PR 2527) no start time means no way to tell a fresh receipt from an old one: stop this ship
+if not defined XSTART (set "BAD=%BAD% %XS%" & echo %XS% %XC% FAILED: no start time >> "%SUM%" & exit /b 0)
+echo %XSTART%| findstr /r /x "[1-9][0-9]*" > nul
+if errorlevel 1 (set "BAD=%BAD% %XS%" & echo %XS% %XC% FAILED: start time "%XSTART%" is not a positive number >> "%SUM%" & exit /b 0)
 echo %XS% %XC% start %TIME% >> "%SUM%"
-set "SHIP=%XS%" & set "CODE=%XC%" & set "BRANCH=%PIN_BRANCH%" & set "JOB_DIR=%XJ%" & set "STAGES=3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export" & set "PC_GPU_ISSUE=opus2460" & set "PIN=%PIN_KEEP%"
+set "SHIP=%XS%" & set "CODE=%XC%" & set "BRANCH=%PIN_BRANCH%" & set "JOB_DIR=%XJ%" & set "STAGES=3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export" & set "PC_GPU_ISSUE=opus2460" & set "PIN=%PIN_KEEP%" & set "PAINT_BASE="
 call "%V%\ship_job\ship_job.bat"
 set "XEL=%ERRORLEVEL%"
 set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "PC_GPU_ISSUE=" & set "PIN="

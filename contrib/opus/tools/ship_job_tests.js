@@ -141,6 +141,12 @@ pass('the last line: every way out of the job writes done PASS or done FAILED, t
   assert(pinFail > checkoutAt && checkoutAt >= 0, 'the PIN check follows the checkout');
   assert(importAt > pinFail, 'the PIN check comes before the import');
   assert(/^if defined FAILED goto collect$/.test(code[pinFail + 1].s), 'a PIN mismatch stops the job before the import');
+  // Codex sol on PR 2527 (a2b0ffeb): the pin is checked before any PAINT_BASE merge, which could fast-forward onto the pin
+  const mergeAt = code.findIndex(l => /merge -q --no-edit --no-overwrite-ignore refs\/ship-job\/paint-base/.test(l.s));
+  const paintSkip = code.findIndex(l => /^if not defined PAINT_BASE goto based$/.test(l.s));
+  assert(mergeAt > pinFail && paintSkip > pinFail, 'the PIN check comes before the PAINT_BASE merge');
+  const both = code.findIndex(l => /^if defined PIN if defined PAINT_BASE set "FAILED=pin: /.test(l.s));
+  assert(both > checkoutAt && both < pinFail && /^if defined FAILED goto collect$/.test(code[both + 1].s), 'PIN with PAINT_BASE stops the job');
   pass('2460: a PIN that does not match the checkout stops the job before the import or any stage');
 }
 
