@@ -22,6 +22,6 @@ there, the camera 170 and 26 look pair is still open. Older bench runs (run 11 a
 GPU work runs solo through the queue (R293).
 
 **Waits on Ryan (decisions he can make now):** none open on this page; his picks R505 to R510 are in.
-**Waits on work, then goes to Ryan:** contrast pilots 2569 (per faction, R509; Codex run failed preflight Dec 1 14:41 UTC,
-rerun needed); Bastion/Hearth build sheets 2483 run 4 (picks in: Hearth shape D, radiator G, R507/R510); sky concepts PR
+**Waits on work, then goes to Ryan:** contrast pilots 2569 (per faction, R509; Codex run 1b running on lane I since
+15:00 UTC after a one-off preflight timeout); Bastion/Hearth build sheets 2483 run 4 (picks in: Hearth shape D, radiator G, R507/R510); sky concepts PR
 2555 and admiral portraits PR 2557 await Board review before Ryan sees them.
