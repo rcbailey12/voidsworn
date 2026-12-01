@@ -115,6 +115,19 @@ if ([IO.File]::ReadAllText((Join-Path $project 'gen\sentinel.txt')) -ne 'keep th
   throw 'repair changed unrelated checkout content'
 }
 Check 'ready bench starts with no shared copy needed' '' { & $ps5 -NoProfile -File $preflight @checks -Shared $empty }
+# Codex sol on PR 2551: the hull table is found by tokens, on any layout, and a brace in a comment never ends it early.
+$layouts = @{
+  'spaced multi-line table with a brace in a comment' = "extends RefCounted`nconst AI_HULLS  :=  {`n`t`"voidsworn|Frigate`": `"warm`", # a } here`n`t`"voidsworn|Cruiser`": `"att`",`n`t`"hegemony|Cruiser`": `"target`",`n}`n"
+  'typed table with a hash and brace inside a value' = "const AI_HULLS: Dictionary = {`"voidsworn|Frigate`":`"warm`", `"voidsworn|Cruiser`":`"att`", `"hegemony|Cruiser`":`"target`", `"corsair|Cruiser`":`"a#b}`"}`n"
+}
+foreach ($name in $layouts.Keys) {
+  $alt = Join-Path $fixture ('layout ' + [Math]::Abs($name.GetHashCode()))
+  foreach ($f in 'bench\look_moments.json', 'gen\manifest.json') { Put (Join-Path $alt $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }
+  foreach ($code in 'warm', 'att', 'target') { Put (Join-Path $alt "gen\$code.tscn") $scene }
+  Put (Join-Path $alt 'gen\manifest.json') $manifest
+  Put (Join-Path $alt 'render\hull_table.gd') $layouts[$name]
+  Check $name '' { & $ps5 -NoProfile -File $preflight -Gpu -Project $alt -Probe $probe -Tmo $tmo -Shared $empty }
+}
 # Artoo on 2394: an existing local hull with no row must match the shared bytes before it borrows the shared row.
 $stale = Join-Path $fixture 'stale project'
 foreach ($f in 'render\hull_table.gd', 'bench\look_moments.json') { Put (Join-Path $stale $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }

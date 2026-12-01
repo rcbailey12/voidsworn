@@ -32,9 +32,8 @@ Set-PCGitNonInteractive
 $gitLongPaths = @('-c', 'core.longpaths=true') + @(PCGitNetworkOptions)
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 function Run-Git {
-  $ErrorActionPreference = 'Continue'
-  $out = & $gitExe @gitLongPaths @args 2>&1 | ForEach-Object { "$_" }
-  if ($LASTEXITCODE -ne 0) { throw ('git failed: ' + ($args -join ' ') + ': ' + ($out -join ' ')) }; $out }
+  Invoke-CheckedPCGit $gitExe ($gitLongPaths + $args)
+}
 function Run-GitChunks($fixed, $items) {
   # Issue 1739: no stdin into git at all. Windows PowerShell 5.1 changed what reached git's stdin twice over (CRLF lines,
   # then a UTF-8 byte order mark before the first path that .NET Framework's redirected stdin writes on start), so the
