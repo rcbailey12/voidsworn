@@ -18,9 +18,9 @@ const REF := 8.0
 # (weapon_weight.fire) the volley or standalone hit noted this frame (fx_weapons.note_force); a hit scales it by its
 # severity (weapon_weight.hit and severity). One curve: the Gauss force (8) is 1.0, a light glance 0.5, capped at 1.9;
 # REF and the 0.35 power are tuning values, set so the run 2 looks keep their sizes within about a tenth.
-static func size(fx, hd := {}) -> float:
-	var c: Dictionary = fx.dstate.get("lw_force", {})
-	var f: float = float(c["f"]) if not c.is_empty() and float(c["now"]) == float(fx.now) else WW.FALLBACK_FORCE
+# force: a piece drawn later than its shot (a round's ignition) passes the force it carried; -1 reads this frame's.
+static func size(fx, hd := {}, force := -1.0) -> float:
+	var f: float = force if force >= 0.0 else FXW.noted_force(fx)
 	if not hd.is_empty():
 		f = WW.hit(f, WW.severity(hd, FXW.armor_glance(hd), bool(hd.get("killed", false))))
 	return clampf(pow(f / REF, 0.35), 0.5, 1.9)

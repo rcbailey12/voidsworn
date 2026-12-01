@@ -239,6 +239,13 @@ static func note_force(fx, force: float) -> void:
 	fx.dstate["lw_force"] = {"f": force, "now": fx.now}
 
 
+# The force noted this frame, else the shared fallback. A round keeps its own (the projectile record's "force"), because
+# it ignites frames later, after other weapons have fired (Artoo on PR 2461).
+static func noted_force(fx) -> float:
+	var c: Dictionary = fx.dstate.get("lw_force", {})
+	return float(c["f"]) if not c.is_empty() and float(c["now"]) == float(fx.now) else WW.FALLBACK_FORCE
+
+
 static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opts: Dictionary) -> Dictionary:
 	var wid = String(opts.get("weapon_id", ""))
 	var hero_torp: bool = wid in ["htorp", "startorp"]   # ordinary Hullbreaker torps share the rockets look
@@ -1200,7 +1207,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
 		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": body_scale, "k_raw": rk,
 			"seed": fx.rng.randf(), "last": t0, "mesh": _projectile_body(fx, lk, body_scale, eng * float(shot["power"]), faction), "dead_at": INF,
-			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": fac, "faction": faction}
+			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": fac, "faction": faction, "force": noted_force(fx)}
 		if contact:
 			var axis := (to - mid).normalized()
 			p["axis"] = axis if axis.length_squared() > 0.5 else (to - from).normalized()

@@ -231,7 +231,7 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	var c := _calm(fx)
 	# sized by the launcher (the round's k over its drawn share), with pixel floors, so the kick reads at both cameras
 	var kk: float = k / float(W.ROUND_SIZE.get(lk, 1.0))
-	var sz: float = kk * BOOK.size(fx)
+	var sz: float = kk * BOOK.size(fx, {}, float(p.get("force", -1.0)))
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
 	BOOK.draw(fx, "lw_muzzle_pop", nozzle, -d, t0, 0.8 * sz, 0.11 if lk == "rockets" else 0.16, hot, 3.0 * c,
 		Vector3.ZERO, 1.0, 0.0, 12.0)
