@@ -5378,9 +5378,11 @@ func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, a0: float, a1: f
 		var nrm: Vector2 = cells[i + 2]
 		var p0: Vector2 = seg[0]
 		var p1: Vector2 = seg[1]
-		var mid := (p0 + p1) * 0.5
+		# issue 1446: drop a stretch whose stroke lies off the board, judged at the stroke itself (inset into its legal cell),
+		# never at the shared edge, which can round onto the off-board neighbour (Artoo on PR 2508)
+		var mid := (p0 + p1) * 0.5 + nrm * (w * 0.5 + 0.05)
 		if keep != null and not bool(keep.call(Vector3(mid.x, 0.0, mid.y))):
-			continue   # issue 1446: this stretch of the rim lies off the board
+			continue
 		var o0 := p0 + nrm * 0.05
 		var o1 := p1 + nrm * 0.05
 		var i0 := p0 + nrm * (w + 0.05)
