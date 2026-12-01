@@ -61,8 +61,10 @@ class FakeK:
 
 
 def counts(K):
+    """the check counts, plus the tie receipts as TIES: [(laid, host, host object, host island)]"""
     out = tempfile.mkdtemp()
-    return clash.run(K, out, 'selftest', 10.0, verbose=False)['counts']
+    res = clash.run(K, out, 'selftest', 10.0, verbose=False)
+    return dict(res['counts'], TIES=sorted((t['laid'], t['host'], t['host_object'], t['host_island']) for t in res['ties']))
 
 
 CASES = []
@@ -355,6 +357,34 @@ def _(K):
     K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
     K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2))), ('plate2', box((1.9, -0.3, 1.05), (2.2, 0.3, 1.2)))], grp='G1')
     K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it', ['plate'])]
+
+
+
+# Artoo on c7e452db: the receipt names the host island, and a hand tie must name exactly one piece.
+def split_sleeve(K, step):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', join(box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)), box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3)))),
+                                 ('layer0_step', step)], grp='P1', role='body', paints=['violet', 'violet'])
+
+
+@case('a step on the first slab of a split sleeve: receipt names island 0', dict(CROSS=0, TIES=[('layer0_step', 'layer0', 'P1_body_violet', 0)]))
+def _(K):
+    split_sleeve(K, box((-0.6, -0.2, 1.25), (-0.3, 0.2, 1.4)))
+
+
+@case('a step on the second slab of a split sleeve: receipt names island 1', dict(CROSS=0, TIES=[('layer0_step', 'layer0', 'P1_body_violet', 1)]))
+def _(K):
+    split_sleeve(K, box((0.3, -0.2, 1.25), (0.6, 0.2, 1.4)))
+
+
+@case('a hand tie that names two pieces of the part is an error, not a guess', dict(CROSS=1, TIES=[]))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)))], grp='P1', role='body', paints=['violet'])
+    K.batched('P1_body_iron', [('layer0', box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3))),
+                               ('cap', box((-2.0, -0.2, 2.0), (-1.8, 0.2, 2.2)))], grp='P1', role='body', paints=['iron', 'iron'], units=['', '@layer0'])
 
 
 bad = 0

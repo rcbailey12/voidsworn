@@ -477,9 +477,10 @@ global learning and shaping the approach". So the method, for every ship of ever
   batching: K.emit and K.grown_hull record each face's kit piece and paint (K.xunits), and every mesh island of a piece is
   its own slab, so lappets merged into one part object, or slabs merged into one piece before the kit saw them, still fail
   when they cross; a grown item (a blade with its own steps) is one piece. Every tie is resolved once, before the test,
-  into a record (laid piece, host piece, host island), written to the fit json's ties: an exact hand tie (K.tie(object,
-  host) or a kit piece's p.comps[-1]['tie'] = host) finds its host by its exact name anywhere in the part, whatever its
-  paint; an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
+  into a record (laid piece, host piece, host island), written to the fit json's ties with each piece's object and the
+  host island's place in its object: an exact hand tie (K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host)
+  finds its host by its exact name anywhere in the part, whatever its paint, and must name exactly one piece (none or
+  several is a CROSS error); an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
   layer0_plate_violet on layer0_violet) matches the name without its own paint and only when exactly one piece of the part
   has it; every other name is its own piece, kind included (blade3 and fin3, lappet0 and lappet2). The host island is the
   one the laid piece's islands cross most, so a step running from one slab of a split sleeve into the next fails. A laid

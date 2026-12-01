@@ -422,8 +422,9 @@ def run(K, out, code, length, verbose=True):
         if pc['tie']:
             hosts = [q for q in bypart.get(pc['grp'], ()) if q != pid and pieces[q]['name'] == pc['tie']]
             how = 'hand'
-            if not hosts:
-                add('CROSS', pc['name'], pc['tie'], Vector(), 'hand tie names no piece of part %s' % pc['grp'])
+            if len(hosts) != 1:
+                # a hand tie names exactly one piece (Artoo on c7e452db): none or several is an error, never a guess
+                add('CROSS', pc['name'], pc['tie'], Vector(), 'hand tie names %s piece of part %s' % ('no' if not hosts else 'more than one', pc['grp']))
                 continue
         else:
             key = host_of(pc['name'], pc['paint'])
@@ -439,7 +440,10 @@ def run(K, out, code, length, verbose=True):
         if best[0] == 0:
             best = min(((min(nearest(li, hi) for li in pc['isl']), q, hi) for q, hi in cand), key=lambda t: t[0])
         tie_rec[pid] = (best[1], best[2], how)
-        ties_out.append([pc['name'], pieces[best[1]]['name'], how])
+        # the receipt names both pieces by object and the host island by its place in that object (Artoo on c7e452db)
+        hr = isl[best[2]]['r']
+        ties_out.append(dict(laid=pc['name'], laid_object=pid[2] if pid[0] == 'c' else pid[1], host=pieces[best[1]]['name'],
+                             host_object=rec[hr]['name'], host_island=sorted(set(fisl[hr])).index(best[2]), how=how))
 
     allow_isl = {}       # pid -> host islands it may cross (its host's, and up the chain)
     for pid in tie_rec:
