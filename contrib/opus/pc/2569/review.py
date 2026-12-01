@@ -15,7 +15,7 @@ from picture_provenance import Review, verify  # noqa: E402
 
 PILOTS = {
     'V16_37': 'voidsworn_S10', 'H10_23': 'hegemony_H10', 'D21_23': 'deathless_E12',
-    'C16s_23': 'corsair_A20', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
+    'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
 }
 SIDES = {'today': 'Today', 'contrast_a': 'A | Value layout', 'contrast_b': 'B | Faction colour'}
 # PC only: today's stack through the same rebuild as A and B, so a geometry change is not read as paint (Artoo on PR 2582).

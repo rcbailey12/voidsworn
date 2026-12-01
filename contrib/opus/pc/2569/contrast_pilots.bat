@@ -70,7 +70,7 @@ echo Review sheets: "%OUT%\sheets"
 exit /b 0
 
 :paint_set
-for %%S in (voidsworn_S10:V16_37 hegemony_H10:H10_23 deathless_E12:D21_23 corsair_A20:C16s_23 ithar_GP1:I15_11 chorus_C13:B20_11) do (
+for %%S in (voidsworn_S10:V16_37 hegemony_H10:H10_23 deathless_E12:D21_23 corsair_A19:C14s_23 ithar_GP1:I15_11 chorus_C13:B20_11) do (
   for /f "tokens=1,2 delims=:" %%H in ("%%S") do call :paint "%~1" %%H %%I
   if errorlevel 1 exit /b 1
 )
