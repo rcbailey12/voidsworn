@@ -57,6 +57,18 @@ var fade := 1.0
 var hull_base := Vector3.ZERO
 var hull_lift := 0.0         # fitted hull's height above its rules hex; movement still owns the root
 var hull_basis := Basis.IDENTITY # the hull's fitted basis (scale, mirror, yaw fix); bank and pitch are laid over it
+# Issue 2471 (RULEBOOK 7.10a): the drawn hull's rest pose, off its rules root. rest_yaw (radians) and rest_shift (the
+# root's frame: x along the keel, z across the beam) are the targets the battle solves (render/rest_pose.gd); the hull
+# eases to them once settled and back to the rules pose while it moves. The root, ring and marker never take them.
+var rest_yaw := 0.0
+var rest_shift := Vector3.ZERO
+var rest_scale := 1.0      # issue 2471: below 1 only when a turn and slide cannot keep the drawn hull out of a solid hex
+var _rest_k := 1.0
+var _rest_y := 0.0
+var _rest_s := Vector3.ZERO
+var _rest_seen := false
+var _rest_followers: Array = []   # issue 2471: [node, its transform under hull_pivot with no rest pose] (the fx debris collider)
+const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
 var a4 := false              # an A4 kit ship (not mirrored)
 var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thrust_profile.gd), set in setup
 var _jet_rng := RandomNumberGenerator.new()  # issue 1582: jet roughness and spark scatter, seeded per unit so frames repeat
@@ -302,7 +314,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	tp = THRUST.of(fac)
 	_jet_rng.seed = hash("jet|" + str(u.get("id", fac)))
 	var cls := str(u.get("cls", "Frigate")) if u.get("cls") != null else "Frigate"
-	L = HT.CLS_LEN.get(cls, 10.0) * HT.SHIP_K
+	L = HT.drawn(HT.CLS_LEN.get(cls, 10.0))
 	code = HT.code_for(fac, cls)
 	# Named variant exports use their data.js id as their folder code. Until installed,
 	# an old save or a partial asset set keeps its normal faction/class hull.
@@ -317,7 +329,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	if squad:
 		squad_kind = CRAFT.kind_for(u)
 		code = fac + "|" + squad_kind
-		L = HT.CLS_LEN["Squadron"] * HT.SHIP_K * HT.SQUADRON_K
+		L = HT.craft_length()
 		var wing_id := str(u.get("id", "wing"))
 		bob_seed = float(posmod(hash(wing_id), 10000)) / 1000.0
 		hull = WING.new()
@@ -338,7 +350,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		return
 	if u.has("code"):
 		code = str(u["code"])
-	L = HT.length_for(code, cls) * HT.SHIP_K
+	L = HT.drawn_length(code, cls)
 	if u.has("code"):
 		L = float(u.get("L", L))
 	bob_seed = randf() * 10.0
@@ -572,7 +584,94 @@ func _fit() -> void:
 # The ship's visual centre in the board's frame, for camera targets, labels and fallback effects.
 # Keep the rules root on its hex so a flown path, revive or hit reaction cannot reset the lift.
 func visual_position() -> Vector3:
-	return position + Vector3.UP * (hull_lift + band_y) + basis * _guard_local_offset
+	return position + Vector3.UP * (hull_lift + band_y) + basis * (_guard_local_offset + _rest_s)
+
+
+# Issue 2471: set the drawn hull's rest pose. The first one on a ship lands at once (setup, before its effects are keyed);
+# later ones ease in from _step_motion.
+func set_rest(yaw: float, shift: Vector3, scale := 1.0) -> void:
+	rest_yaw = yaw
+	rest_shift = Vector3(shift.x, 0.0, shift.z)
+	rest_scale = scale
+	if not _rest_seen:
+		_rest_seen = true
+		_rest_y = rest_yaw
+		_rest_s = rest_shift
+		_rest_k = rest_scale
+		_apply_rest_now()
+
+
+# The drawn hull's settled half extents on the board (its fitted half extents at its rest scale).
+func rest_half() -> Vector3:
+	return flight_half * rest_scale
+
+
+# The drawn hull's settled offset from the rules root in the board frame, and its settled drawn yaw.
+func rest_offset() -> Vector3:
+	return Basis(Vector3.UP, cur_yaw) * rest_shift
+
+
+func rest_position() -> Vector3:
+	return position + Vector3.UP * (hull_lift + band_y) + rest_offset()
+
+
+func rest_heading() -> float:
+	return cur_yaw + rest_yaw
+
+
+func _rest_xf() -> Transform3D:
+	return rest_xf(_rest_y, _rest_s, _rest_k, hull_lift + band_y)
+
+
+# Issue 2471: the drawn rest pose as a transform in the hull pivot's frame: a turn about the hull's own centre (on the
+# up axis at centre_y, its lift plus band), a slide, and a scale about that centre, so a hull drawn smaller keeps its
+# solved height (band and lift never scale). The ghost uses the same transform.
+static func rest_xf(yaw: float, shift: Vector3, scale: float, centre_y: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3.ONE * scale),
+		shift + Vector3.UP * centre_y * (1.0 - scale))
+
+
+# Issue 2471: a node under hull_pivot that must stay registered to the drawn hull (fx's debris collider) takes the same
+# rest pose change as the hull: its transform with no rest pose is kept, and every hull write sets rest * that.
+func follow_rest(n: Node3D) -> void:
+	if n == null or n.get_parent() != hull_pivot:
+		return
+	_rest_followers.append([n, _rest_xf().affine_inverse() * n.transform])
+
+
+func _sync_rest_followers() -> void:
+	if _rest_followers.is_empty():
+		return
+	var xf := _rest_xf()
+	for i in range(_rest_followers.size() - 1, -1, -1):
+		var f: Array = _rest_followers[i]
+		if not is_instance_valid(f[0]) or (f[0] as Node).get_parent() != hull_pivot:
+			_rest_followers.remove_at(i)
+			continue
+		(f[0] as Node3D).transform = xf * (f[1] as Transform3D)
+
+
+func _ease_rest(dt: float) -> void:
+	if busy() and glide:
+		var r := _gl_rest_at(_gl_base_time(gl_p))
+		_rest_y = float(r[0])
+		_rest_s = r[1]
+		_rest_k = float(r[2])
+		return
+	var ty := 0.0 if busy() else rest_yaw
+	var ts := Vector3.ZERO if busy() else rest_shift
+	var tk := 1.0 if busy() else rest_scale
+	var k := 1.0 - exp(-dt * REST_EASE) if not calm else 1.0
+	_rest_y = lerpf(_rest_y, ty, k) if absf(_rest_y - ty) > 0.0005 else ty
+	_rest_s = _rest_s.lerp(ts, k) if _rest_s.distance_to(ts) > 0.0005 else ts
+	_rest_k = lerpf(_rest_k, tk, k) if absf(_rest_k - tk) > 0.0005 else tk
+
+
+func _apply_rest_now() -> void:
+	if hull == null or not squad_kind.is_empty():
+		return
+	hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base)
+	_sync_rest_followers()
 
 
 func hold_wing_orbit(until: float) -> void:
@@ -1019,6 +1118,9 @@ var _tans: Array = []
 
 # Movement: brisk (and strike craft): the earlier motion, eased along the whole path with the facing eased between keys
 func play_path(keys: Array, yaws: Array, alts: Array, S: float, dur: float, opts := {}) -> void:
+	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
+	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, 1.0)
 	cinematic = false
 	glide = false
@@ -1127,6 +1229,9 @@ var _thrust_spark_sink := Callable()
 # segments: [{"kind": "turn", "a0", "a1", "w"} | {"kind": "run", "pts": [Vector3 incl. height], "yaw", "w"}]; dur is the
 # whole move's time (the B2 pace), shared out by weight
 func play_moves(segments: Array, dur: float, opts := {}) -> void:
+	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
+	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, 1.0)
 	cinematic = true
 	glide = false
@@ -1517,6 +1622,12 @@ var gl_bank_limit := 0.0
 var gl_clearance := PackedFloat32Array()
 var gl_clear_lead := 0.0
 var gl_end_band := 0.0
+var gl_end_rest_yaw := 0.0         # issue 2471: the rest pose to settle into at the end of the glide
+var gl_end_rest_shift := Vector3.ZERO
+var gl_end_rest_scale := 1.0
+var gl_start_rest_scale := 1.0
+var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eases out over the first quarter)
+var gl_start_rest_shift := Vector3.ZERO
 var elev := 0.0               # issue 1581: a boarding ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
 var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
@@ -1589,6 +1700,15 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	gl_clearance = PackedFloat32Array()
 	gl_clear_lead = 0.0
 	gl_end_band = float(opts.get("end_band", band_y))
+	gl_end_rest_yaw = float(opts.get("rest_yaw", 0.0))
+	gl_end_rest_shift = opts.get("rest_shift", Vector3.ZERO)
+	gl_end_rest_scale = float(opts.get("rest_scale", 1.0))
+	gl_start_rest_yaw = _rest_y
+	gl_start_rest_shift = _rest_s
+	gl_start_rest_scale = _rest_k
+	rest_yaw = 0.0
+	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	var p0 := Vector3(position.x, 0.0, position.z)
 	# 1. the curve's points; the spins (consecutive turn steps) with the point they turn at
 	var pts: Array = [p0]
@@ -1796,7 +1916,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		var ram_at := gl_tm0 + _gl_time_at(float(cum[maxi(0, ns - 17)])) if opts.get("charge", false) else INF
 		var half: Vector3 = opts.get("clear_half", Vector3.ZERO)
 		var centre := band_y + hull_lift
-		var clearance := ALT_BAND.clearance_profile(_gl_base_pose, gl_T, half, centre, obstacles, ram_at)
+		var clearance := ALT_BAND.clearance_profile(_gl_clear_pose, gl_T, half, centre, obstacles, ram_at)
 		gl_clearance = clearance["height"]
 		gl_clear_lead = float(clearance["lead"])
 		if not gl_clearance.is_empty():
@@ -1933,6 +2053,26 @@ func glide_preview() -> PackedVector3Array:
 	for i in count + 1:
 		points.append(_gl_pose(float(i) / count)[0])
 	return points
+
+
+# Issue 2471: the drawn hull's rest pose during a glide (t on the glide clock, 0..gl_T): it leaves the old hex's rest
+# pose over the first quarter and settles into the new one over the last, so the drawn hull never snaps.
+func _gl_rest_at(t: float) -> Array:
+	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
+	var out := 1.0 - smoothstep(0.0, 0.25, u)
+	var into := smoothstep(0.75, 1.0, u)
+	return [gl_start_rest_yaw * out + gl_end_rest_yaw * into, gl_start_rest_shift * out + gl_end_rest_shift * into,
+		1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into]
+
+
+# The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment, and the drawn
+# scale (below 1 only while a hull drawn smaller to clear a solid hex eases in or out).
+func _gl_clear_pose(t: float) -> Array:
+	var pose := _gl_base_pose(t)
+	var rest := _gl_rest_at(t)
+	var pos: Vector3 = pose[0]
+	pos += Basis(Vector3.UP, float(pose[1])) * (rest[1] as Vector3)
+	return [pos, float(pose[1]) + float(rest[0]), float(rest[2])]
 
 
 func _gl_base_pose(t: float) -> Array:
@@ -2104,6 +2244,9 @@ func _glide_step(dt: float) -> void:
 		rotation.y = cur_yaw
 		path_dur = 0.0
 		glide = false
+		rest_yaw = gl_end_rest_yaw   # issue 2471: the rest pose the battle solved for the end hex (eases in)
+		rest_shift = gl_end_rest_shift
+		rest_scale = gl_end_rest_scale
 		_vel = Vector3.ZERO
 		_acc = Vector3.ZERO
 		_yaw_v = 0.0
@@ -2226,6 +2369,9 @@ func _emit_jet(kind: String, f: Callable) -> void:
 
 func snap_to(p: Vector3, yaw: float) -> void:
 	path_dur = 0.0
+	rest_yaw = 0.0   # issue 2471: a new hex or facing needs a new rest pose (the battle solves it next)
+	rest_shift = Vector3.ZERO
+	rest_scale = 1.0
 	glide = false
 	bank = 0.0
 	segs = []
@@ -2640,14 +2786,19 @@ func _step_motion(dt: float) -> void:
 	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
 	bob.y += elev
 	if not dead:
+		if squad_kind.is_empty():
+			_ease_rest(dt)
 		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0):
 			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
 			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
 			var centre := Vector3.UP * (hull_lift + band_y)
-			hull.transform = Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
+			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
+			_sync_rest_followers()
+		elif squad_kind.is_empty():
+			# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
+			hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
+			_sync_rest_followers()
 		else:
-			if hull.transform.basis != hull_basis and squad_kind.is_empty():
-				hull.transform.basis = hull_basis
 			hull.position = hull_base + bob + _guard_local_offset
 	if not puffs.is_empty():
 		_puffs_step(dt)

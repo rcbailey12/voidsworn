@@ -57,7 +57,7 @@ scale 1 (rocks.json `ext`); the wreck kit pieces have radius 1.0 (wreckage/kit.j
 | Dust drift | about 20 percent of the gas rate | still | SPEC, not built (about 0.039 u/s; nebula_motion_spec.md section 5) |
 | Specular glint, hot edges (2 to 3 emissive points a piece) | in 2.4 | wreck metal 0.6, roughness 0.48 and up; 22 percent of pieces use the hot material, emissive by vertex alpha, not counted | look items, judged on #100's sheets; no number to reconcile |
 | Tumble | periods by size | see section 1 | section 1 |
-| Largest piece | see AS18 | rocks 5.6, wrecks 7.6, plain path 3.9, painted hull chunks 5.2 | SHIPPED, under the cap |
+| Largest piece | see AS18 | wreck bits 2.8 (issue 2459: the living field's small scatter is wreck kit pieces, no rocks), wrecks 7.6, plain path 3.9, painted hull chunks 5.2 | SHIPPED, under the cap |
 
 After this table the spec and the code agree in the only sense that matters for #100: every value is either shipped
 and recorded here, or marked as #100's to build. #100's brief should cite this table rather than synthesis 2.4.

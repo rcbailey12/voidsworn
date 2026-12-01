@@ -178,13 +178,15 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 		var mid: Array = pose_at.call(clampf((i + 0.5) * dt - lead, 0.0, duration))
 		var p: Vector3 = mid[0]
 		var yaw: float = mid[1]
+		# issue 2471: a pose may carry the drawn scale third; the slice sweeps the largest of its ends and middle
+		var k := maxf(_pose_scale(mid), maxf(_pose_scale(poses[i]), _pose_scale(poses[i + 1])))
 		var sweep := 0.0
 		for edge in [poses[i], poses[i + 1]]:
 			var step: Vector3 = edge[0] - p
 			var travel := Vector2(step.x, step.z).length()
 			var turn := absf(angle_difference(yaw, float(edge[1])))
-			sweep = maxf(sweep, travel + turn * radius)
-		var free := _free_ranges(p, yaw, half, centre_y, approach_obstacles if approach else obstacles, sweep)
+			sweep = maxf(sweep, travel + turn * radius * k)
+		var free := _free_ranges(p, yaw, half * k, centre_y, approach_obstacles if approach else obstacles, sweep)
 		if approach and (is_inf(pin_at) or start >= pin_at):
 			# Only the target may be touched. Pin the altitude in the remaining free space.
 			var pinned: Array[Vector2] = []
@@ -196,6 +198,10 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 			free = pinned
 		lanes.append(free)
 	return {"lanes": lanes, "wanted": wanted}
+
+
+static func _pose_scale(pose: Array) -> float:
+	return float(pose[2]) if pose.size() > 2 else 1.0
 
 
 static func _choose_lanes(lanes: Array, wanted: PackedFloat32Array, alternate_end := false) -> Array:
