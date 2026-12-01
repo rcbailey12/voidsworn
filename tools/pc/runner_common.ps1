@@ -650,6 +650,8 @@ function Repo-Mirror($lane = '') {
     'board_h' { 'repo-mirror-h.git' }
     'board_i' { 'repo-mirror-i.git' }
     'board_j' { 'repo-mirror-j.git' }
+    'board_k' { 'repo-mirror-k.git' }
+    'board_l' { 'repo-mirror-l.git' }
     default { 'repo-mirror.git' }
   }
   Join-Path (Join-Path $env:USERPROFILE 'Downloads\voidsworn_test') $name
@@ -820,7 +822,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -2264,7 +2266,7 @@ try {
     $jobBranches = $required + @($br, "$br-partial")
     $jobBranches = @($jobBranches | Select-Object -Unique)
     if ($args[4]) { $patterns = @($args[4] -split '\s+') }
-    elseif ($slot -match '\A(board_[c-j]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
+    elseif ($slot -match '\A(board_[c-l]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
       # Only the opening fixed block can opt a folder back in. Later prose and older runs never change the profile.
       $fixed = [regex]::Match($body, $fixedBlockPattern).Value
       $excluded = @(Code-CheckoutExclusions $fixed)
@@ -2523,7 +2525,7 @@ try {
       $board = Split-Path -Leaf (Split-Path -Parent $repo)
       $lane = switch -Regex ($board) {
         '^board$' { 'main' }
-        '^board_[b-j]$' { $board.Substring(6).ToUpperInvariant() }
+        '^board_[b-l]$' { $board.Substring(6).ToUpperInvariant() }
         default { 'other' }
       }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
@@ -3104,7 +3106,7 @@ try {
             $repo = [IO.Path]::GetFullPath($args[6])
             $board = Split-Path -Parent $repo
             $lane = Split-Path -Leaf $board
-            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-j])?\z' -and
+            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-l])?\z' -and
                 (Split-Path -Parent $board) -eq (Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'))) {
               Remove-OlderKeptRepos $board (Repo-Mirror $lane) -ownLane
             }

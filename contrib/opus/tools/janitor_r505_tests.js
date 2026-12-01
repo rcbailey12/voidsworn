@@ -84,6 +84,12 @@ try {
   git('clone', '-q', '--mirror', '--no-hardlinks', remote, liveMirror);
   const retired = clone(path.join(root, 'board_g/repo'));
   const live = clone(path.join(root, 'board_h/repo'));
+  const newLanes = ['k', 'l'].map(id => {
+    const checkout = clone(path.join(root, `board_${id}/repo`));
+    const laneMirror = path.join(root, `repo-mirror-${id}.git`);
+    git('clone', '-q', '--mirror', '--no-hardlinks', remote, laneMirror);
+    return [checkout, laneMirror];
+  });
   const marked = clone(path.join(root, 'board_d/repo-kept-50a2b06e'));
   const kept = clone(path.join(root, 'board_d/repo-kept-fixture'));
   put(path.join(kept, 'commit.txt'), 'unpublished commit\n');
@@ -131,7 +137,7 @@ try {
   const badShots = path.join(root, 'board_b/issue-102/shots');
   put(path.join(path.dirname(badShots), 'status.json'), fs.readFileSync(path.join(job, 'status.json')));
   put(path.join(badShots, 'shot.png'), 'not the published image');
-  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_h\n');
+  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_h board_k board_l\n');
   put(path.join(root, 'janitor_keep.txt'), marked + '\n');
   dateTree(root, old);
   // Keep this eligible copy the newest among the old copies. A recent child with an old directory still keeps its checkout.
@@ -163,7 +169,7 @@ try {
   assert.equal(fs.readFileSync(changedClip, 'utf8'), 'changed clip');
   assert.equal(fs.readFileSync(path.join(mixedBench, 'sheets/proof.png'), 'utf8'), 'local sheet');
   assert.equal(fs.readFileSync(path.join(mixedCapture, 'sheets/capture.png'), 'utf8'), 'verified copy');
-  for (const dir of [marked, live, liveMirror, mirror, active, fresh, badShots]) assert(exists(dir), `must keep ${dir}`);
+  for (const dir of [marked, live, liveMirror, mirror, active, fresh, badShots, ...newLanes.flat()]) assert(exists(dir), `must keep ${dir}`);
   assert(log.indexOf('deep retired mirror removed') < log.indexOf('deep old shots removed'), 'larger candidates must go first');
   const saves = path.join(root, 'board/kept_saves_20261201');
   const backup = path.join(saves, fs.readdirSync(saves).find(n => n.startsWith('board_d_repo-kept-fixture_')));
@@ -194,11 +200,15 @@ try {
   fs.unlinkSync(path.join(root, 'board/live_lanes.txt'));
   const queue = put(path.join(root, 'board/lane_queue_1201.ps1'), [
     "# Lane E held; J out of service (mirrors).",
-    "$lanes = @(@('A','build_b','board'), @('H','build_i','board_h'))",
+    "$lanes = @(@('A','build_b','board'), @('H','build_i','board_h'), @('K','build_l','board_k'), @('L','build_m','board_l'))",
   ].join('\n'));
   const queueDry = ps(path.join(tools, 'janitor.ps1'), ['--dry-run'], { PC_TEST_COMMAND_LINES: `powershell.exe -File "${queue}"` });
   assert(queueDry.includes(`deep retired checkout would remove: ${retiredByQueue}`), queueDry);
   assert(!queueDry.includes(`deep retired checkout would remove: ${held}`), queueDry);
+  for (const [checkout, laneMirror] of newLanes) {
+    assert(!queueDry.includes(`deep retired checkout would remove: ${checkout}`), queueDry);
+    assert(!queueDry.includes(`deep retired mirror would remove: ${laneMirror}`), queueDry);
+  }
 
   // A failed archive must not leave a missing source even on an admitted emergency pass.
   put(path.join(atTarget, 'never-lose.txt'), 'only on disk\n');
@@ -295,7 +305,10 @@ try {
   const runner = path.join(fixture, 'runner', 'runner_common.ps1');
   put(runner, fs.readFileSync(path.join(tools, 'runner_common.ps1')));
   put(path.join(path.dirname(runner), 'janitor.ps1'),
-    'Write-Host "fixture janitor $args"; if (Test-Path -LiteralPath $env:R505_ALERT) { Write-Host "alert visible while waiting" }; exit 0\n');
+    'Write-Host "fixture janitor $args"\n' +
+    'if (Test-Path -LiteralPath $env:R505_ALERT) { Write-Host "alert visible while waiting" }\n' +
+    'if ($env:R505_BACKGROUND_RECEIPT) { [IO.File]::WriteAllText($env:R505_BACKGROUND_RECEIPT, [string]$PID) }\n' +
+    'exit 0\n');
   const out = path.join(root, 'board/issue-1');
   put(path.join(out, 'result.txt'), '');
   const settings = put(path.join(root, 'work217/runner_settings.txt'), 'min_free_gb=60\njanitor_free_gb=150\n');
@@ -308,6 +321,26 @@ try {
   assert.match(wait, /disk space recovered; starting the waiting job/);
   assert(!exists(alert));
   assert(!exists(path.join(out, 'status.json')), 'the disk wait did not fail the job');
+  const receipt = path.join(fixture, 'background-pid');
+  assert.match(ps(runner, ['space', out, settings, root, 'real'], {
+    PC_TEST_SPACE_SEQUENCE_MB: '100000,100000', R505_BACKGROUND_RECEIPT: receipt,
+  }), /below janitor_free_gb=400 but meets the 60 GB job floor; starting cleanup in the background/);
+  if (process.platform === 'win32') {
+    // Wait for PowerShell to stop touching the TEMP profile before replacing the stub.
+    const waitForStub = put(path.join(fixture, 'wait-background.ps1'), `
+param($Receipt)
+$deadline = [DateTime]::UtcNow.AddSeconds(15)
+do {
+  if (Test-Path -LiteralPath $Receipt) { $childId = [IO.File]::ReadAllText($Receipt) }
+  if ($childId -match '^\\d+$') { break }
+  Start-Sleep -Milliseconds 100
+} while ([DateTime]::UtcNow -lt $deadline)
+if (-not $childId) { throw 'background janitor did not write its fixture receipt' }
+$child = Get-Process -Id ([int]$childId) -ErrorAction SilentlyContinue
+if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did not exit' }
+`);
+    ps(waitForStub, [receipt]);
+  }
   const version = 'acf6a005df69';
   const liveTools = path.join(root, 'tools_live', version, 'pc');
   const current = put(path.join(root, 'tools_live/current.txt'), `${version}\n`);
@@ -348,5 +381,6 @@ try {
   }
   console.log('PASS janitor_r505_tests: deep cleanup and target, preservation, salvage retries, wait and resume, tools_live background receipts');
 } finally {
+  // Retry for transient Windows handles on this fixture's temporary files.
   fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

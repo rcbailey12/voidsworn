@@ -676,12 +676,22 @@ func _shield_recovery_2366(s: Node) -> void:
 	battle.disp["p"]["shp"] = 0.0
 	batch["view"]["units"][0]["shieldOff"] = true
 	await battle._play_batch(batch)
-	_ok(not heard.has("shd_raise"), "2366 no shield raise on arrival, top-up or disabled generator")
 	batch["view"]["units"][0]["shieldOff"] = false
+	batch["view"]["units"][0]["shp"] = 0.75
+	await battle._play_batch(batch)
+	_ok(not heard.has("shd_raise"), "2366 no shield raise on arrival, top-up, disabled generator or sub-point recovery")
+	battle.disp["p"]["shp"] = 0.75
+	batch["view"]["units"][0]["shp"] = 1.0
 	await battle._play_batch(batch)
 	var voices: Array = s.by_cue.get("shd_raise", [])
 	_ok(heard.count("shd_raise") == 1 and voices.size() == 1 and voices[0].pos == ship.visual_position()
-		and voices[0].players[0].stream in s.clips["shd_raise"], "2366 the recovered shield starts its recorded keeper at the ship")
+		and voices[0].players[0].playing and voices[0].players[0].stream in s.clips["shd_raise"],
+		"2366 crossing one shield point starts the recorded keeper at the ship")
+	# Clear the voice cap and gap so they cannot hide a duplicate cue on the next batch.
+	s.stop_all()
+	battle.disp["p"]["shp"] = 1.0
+	await battle._play_batch(batch)
+	_ok(heard.count("shd_raise") == 1, "2366 an already raised shield does not retrigger")
 	ship.free()
 	battle.free()
 	s.stop_all()
