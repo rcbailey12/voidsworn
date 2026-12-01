@@ -45,7 +45,7 @@ static func needed(table: Dictionary, cfg: Dictionary, part: String, only: Packe
 # Dec 1 2026 (Board): read the AI_HULLS literal from the pinned hull table's text instead of loading the script. Since
 # PR 2481 hull_table.gd preloads res:// scripts (a4_props.gd, rules.gd); a pinned checkout loaded by path from outside its
 # own project cannot resolve them, so the script failed to compile and its constant map had no AI_HULLS (look bench
-# "hull preflight" on main 397eb53e).
+# "hull preflight" on main 397eb53e). Pinned checkouts only: pack mode still loads the script (Artoo, PR 2551).
 static func read_ai_hulls(path: String) -> Dictionary:
 	var text := FileAccess.get_file_as_string(path)
 	var start := text.find("const AI_HULLS := {")
@@ -71,7 +71,15 @@ func _initialize() -> void:
 		_finish("cannot read the installed game pack; re-export the game")
 		return
 	var prefix := "res://" if packed else target
-	var table := read_ai_hulls(prefix.path_join("render/hull_table.gd"))
+	var table := {}
+	if packed:
+		# A packed game exports scripts as compiled tokens, not text; its mounted dependencies resolve, so load it.
+		var hull_script = load("res://render/hull_table.gd")
+		if hull_script is Script:
+			var found = hull_script.get_script_constant_map().get("AI_HULLS", {})
+			table = found if found is Dictionary else {}
+	else:
+		table = read_ai_hulls(prefix.path_join("render/hull_table.gd"))
 	if table.is_empty():
 		_finish("missing hull table; restore the pinned game files")
 		return
