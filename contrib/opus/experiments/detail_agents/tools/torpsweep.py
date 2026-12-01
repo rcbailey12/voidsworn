@@ -56,14 +56,16 @@ def game():
     # What the pinned game draws (Artoo and Codex sol on PR 2446): a torpedo's size is applied twice, the volley's variation size
     # (_shot: ka *= size) and then the launch pulse's (_launch: pk = k * pulse size), each up to the accent (1.6) or the plain
     # maximum (1.12). So the drawn scale is the PRODUCT, up to 1.6 x 1.6 uncapped (1.12 x 1.12 even with no accent). The game caps
-    # it only when it declares `const TORP_PULSE_CAP := <x>` (issue 2465, PR 2489, R504) and uses it in a min()/minf() on the
-    # drawn scale; then the drawn round is at most the cap. The slide (LAUNCH_PUSH x pk) is not capped, so the sweep always
+    # it only when it declares `const TORP_PULSE_CAP := <x>` (issue 2465, PR 2489, R504) and the game's own runtime check
+    # (CAP_CHECK, run in CI) asserts the drawn round against it at both size factors; then the drawn round is at most the cap. The slide (LAUNCH_PUSH x pk) is not capped, so the sweep always
     # slides the full raw travel. A declaration alone is not proof: the Board reruns this on the combined pin before the merge.
     cap = None
+    cp = os.path.join(REPO, CAP_CHECK)
+    check_txt = open(cp).read() if os.path.exists(cp) else None
     for f in (FXW, 'godot/fx/weapon_weight.gd'):
         fp = os.path.join(REPO, f)
         if os.path.exists(fp):
-            c = cap_from_text(open(fp).read())
+            c = cap_from_text(open(fp).read(), check_txt)
             if c is not None:
                 cap = c
     g['CAP'] = cap
@@ -73,26 +75,32 @@ def game():
     return g
 
 
-def cap_from_text(txt):
-    """the drawn-scale cap a Godot file applies, or None (then the sweep stays uncapped). Strict on purpose (Codex sol on PR 2446
-    at b6bf64d1 and 753763b4): comments are dropped, and the cap counts only when an ACTIVE assignment to the torpedo's drawn
-    body scale clamps the product of the VOLLEY size and the PULSE size, minf(V * P, TORP_PULSE_CAP), where P is a variable
-    read from the launch pulse's ["size"] and V is `vsize` or a variable read from it. A clamp on one factor (k * min(pulse,
-    cap)), on the pulse times the base round size, or only in a comment does not count. This is a guard, not proof: the merge
-    still reruns the S11 sweep on the combined pin, and the game's own check of the drawn scale belongs with the cap (2465)."""
-    code = '\n'.join(re.sub(r'#.*$', '', ln) for ln in txt.splitlines())
+CAP_CHECK = 'godot/fx/test/torpedo_flat_flight_check.gd'
+
+
+def _active(txt):
+    return '\n'.join(re.sub(r'#.*$', '', ln) for ln in txt.splitlines())
+
+
+def cap_from_text(txt, check_txt):
+    """the torpedo's drawn-size cap the sweep may use, or None (then the sweep stays uncapped).
+
+    The game's own runtime check is the authority, not a reading of the draw code (four rounds of Codex sol on PR 2446 showed a
+    source parser can always be fooled). The cap counts only when (1) the game source declares an active
+    `const TORP_PULSE_CAP := <x>` and (2) the Godot check godot/fx/test/torpedo_flat_flight_check.gd (PR 2489, run by CI's Godot
+    game checks) actively asserts, for torpedoes, the drawn size against minf(<size product>, FXW.TORP_PULSE_CAP) while it launches
+    with the volley size at the accent (1.6). That check measures the drawn round node at both size factors, so a cap that
+    misses the product, sits in another branch or is wrapped away fails the game's CI, not this parser. Weakening that check is
+    a reviewed change in the game's own PR."""
+    code = _active(txt)
     m = re.search(r'^\s*const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', code, re.M)
-    if not m:
+    if not m or not check_txt:
         return None
-    pulse_vars = set(re.findall(r'var\s+(\w+)\s*(?::\s*\w+)?\s*:?=\s*[^\n]*\[\s*"size"\s*\]', code))
-    vol_vars = {'vsize'} | set(re.findall(r'var\s+(\w+)\s*(?::\s*\w+)?\s*:?=\s*[^\n]*\bvsize\b', code))
-    for ln in code.splitlines():
-        if not re.search(r'\bbody_scale\b[^=\n]*(?<![=!<>])=(?!=)', ln):
-            continue
-        for x, y in re.findall(r'minf?\(\s*(\w+)\s*\*\s*(\w+)\s*,\s*TORP_PULSE_CAP\s*\)', ln):
-            if {x, y} & pulse_vars and {x, y} & vol_vars and x != y:
-                return float(m.group(1))
-    return None
+    chk = _active(check_txt)
+    asserts = re.search(r'minf\(\s*\w+\s*,\s*FXW\.TORP_PULSE_CAP\s*\)[^\n]*"torp"', chk) or \
+        re.search(r'"torp"[^\n]*minf\(\s*\w+\s*,\s*FXW\.TORP_PULSE_CAP\s*\)', chk)
+    accent = re.search(r'1\.6', chk) and re.search(r'FXW\._launch\(', chk) and re.search(r'scale', chk)
+    return float(m.group(1)) if asserts and accent else None
 
 
 def class_length(cls):

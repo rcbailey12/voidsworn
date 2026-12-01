@@ -53,17 +53,17 @@ for name, n, want in cases:
     bad += got != want
 # the cap parser (Codex sol on PR 2446 at b6bf64d1): only a clamp on the drawn PRODUCT counts. Lines from PR 2489's two revisions.
 DECL = 'const TORP_PULSE_CAP := 1.12\n'
-PRE = '\t\tvar pulse := float(shot["size"])\n\t\tvar round_size := float(ROUND_SIZE.get(lk, 1.0))\n'
-GOOD = '\t\t\tvar vs := maxf(vsize, 0.001)\n\t\t\tbody_scale = (k / vs) * minf(vs * pulse, TORP_PULSE_CAP) * round_size\n'
-ONE = '\t\tvar body_scale: float = k * min(pulse, TORP_PULSE_CAP) * round_size\n'
-parse = [('2489 d634d7f6: k * min(pulse, cap), one factor', DECL + PRE + ONE, None),
-         ('2489 ab87d932: minf(vs * pulse, cap), the product', DECL + PRE + GOOD, 1.12),
-         ('pulse x base round size in the clamp (Codex)', DECL + PRE + '\t\tvar body_scale: float = k * minf(pulse * round_size, TORP_PULSE_CAP)\n', None),
-         ('the right clamp only in a comment (Codex)', DECL + PRE + '\t\t# body_scale = (k / vs) * minf(vs * pulse, TORP_PULSE_CAP) * round_size\n' + ONE, None),
-         ('declared but never used', DECL, None),
-         ('no declaration', PRE + GOOD.replace('TORP_PULSE_CAP', '1.12'), None)]
-for name, txt, want in parse:
-    got = TS.cap_from_text(txt)
+CHECK = ('\t\t\tvar vsize: float = 1.0 if case_i < 3 else 1.6\n\t\t\tFXW._launch(fx, c[0], from, c[1], to, 1.0, 3.0, Color.WHITE, fac, vsize)\n'
+         '\t\t\t\t\tvar drawn_pulse: float = round_node.scale.x / base\n'
+         '\t\t\t\t\tvar want: float = minf(pulse, FXW.TORP_PULSE_CAP) if c[0] == "torp" else pulse\n')
+parse = [('cap declared, game check asserts it', DECL, CHECK, 1.12),
+         ('cap declared, no game check', DECL, None, None),
+         ('game check, no cap declared', '', CHECK, None),
+         ('cap only in a comment', '# ' + DECL, CHECK, None),
+         ('game check assertion commented out', DECL, CHECK.replace('\t\t\t\t\tvar want', '\t\t\t\t\t# var want'), None),
+         ('game check never launches at the accent', DECL, CHECK.replace('1.6', '1.0'), None)]
+for name, txt, chk, want in parse:
+    got = TS.cap_from_text(txt, chk)
     print('%-52s cap %-5s %s' % (name, got, 'ok' if got == want else 'WRONG'))
     bad += got != want
 no_torp = TS.gate(None, dict(features=[dict(id='G1', weapon='las', muzzle=[[0, 0, 0]])]), 'voidsworn_S8')
