@@ -45,7 +45,7 @@ func _ship(u: Dictionary) -> Node3D:
 		sv.code = HT.code_for(u.fac, u.cls)
 		sv.fac = u.fac
 		sv.tp = THRUST.of(u.fac)
-		sv.L = HT.length_for(sv.code, u.cls) * HT.SHIP_K
+		sv.L = HT.drawn_length(sv.code, u.cls)
 		sv.hull = Node3D.new()
 		sv.add_child(sv.hull)
 		var mesh := BoxMesh.new()
@@ -290,8 +290,11 @@ func _carrier_rest_band() -> void:
 	carrier.snap_to(battle.board.hex_world(3, 0), 0.0)
 	battle._set_rest_band(u, carrier)
 	var shift := absf(carrier.band_y - ALT.height(u))
-	_check(is_equal_approx(carrier.band_y, float(preview.end_band)) and shift > 0.0 and shift < ALT.CAPITAL_STEP,
-		"Carrier spawn and flight use the same line-ship band separation")
+	# issue 2471: a rest pose (drawn turn or slide) may clear the neighbour first; the band only splits what it cannot
+	var posed := absf(carrier.rest_yaw) > 0.001 or carrier.rest_shift != Vector3.ZERO
+	_check(is_equal_approx(carrier.band_y, float(preview.end_band)) and shift < ALT.CAPITAL_STEP and (shift > 0.0 or posed)
+		and is_equal_approx(carrier.rest_yaw, float(preview.rest_yaw)) and carrier.rest_shift.is_equal_approx(preview.rest_shift),
+		"Carrier spawn and flight use the same rest pose and line-ship band separation")
 	battle.views.clear()
 	battle.VU.clear()
 	carrier.free()
@@ -310,7 +313,8 @@ func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) 
 func _stern_sweep() -> void:
 	var u := _unit("pivot", "Dreadnought", 0, 0, 5, 1.18)
 	var mover = _ship(u)
-	var peer = _ship(_unit("peer", "Battleship", -2, 0, 3, 0.97))
+	# issue 2471: the size law draws a dreadnought about 1.5 hexes, so the peer stands one hex off (two hexes clear it now)
+	var peer = _ship(_unit("peer", "Battleship", -1, 0, 3, 0.97))
 	var boxes: Array = battle._hull_obstacles(mover)
 	var half: Vector3 = mover.flight_half
 	_check(_box_gap(mover.visual_position(), half, 0.0, boxes[0]) < 0.0, "stern fixture would clip in the middle without lift")
@@ -320,7 +324,12 @@ func _stern_sweep() -> void:
 	_check(result.gap[0] > 0.0 and result.bank == 0.0 and result.lift > 0.0, "turn-in-place clearance lifts the whole stern sweep without banking")
 	mover.snap_to(battle.board.hex_world(0, 0), 0.0)
 	var on_axis = _ship(_unit("on_axis", "Dreadnought", 1, 0, 4, 1.18))
-	_check(absf(mover.band_y - on_axis.band_y) >= ALT.CAPITAL_STEP, "fitted colocating capital envelopes get separate rest bands")
+	# issue 2471 (RULEBOOK 7.10a): neighbouring capitals first turn or slide their drawn hulls apart; only what that cannot
+	# clear takes separate bands. Either way the two drawn hulls must not overlap at rest.
+	var cap_gap := ALT.flat_gap(mover.rest_position(), mover.flight_half, mover.rest_heading(), on_axis.rest_position(),
+		on_axis.flight_half, on_axis.rest_heading())
+	_check(cap_gap >= ALT.SIDE_MARGIN or absf(mover.band_y - on_axis.band_y) >= ALT.CAPITAL_STEP,
+		"fitted neighbouring capitals clear at rest (plane gap %.2f, bands %.2f / %.2f)" % [cap_gap, mover.band_y, on_axis.band_y])
 	battle.views.clear()
 	battle.VU.clear()
 	for ship in [mover, peer, on_axis]:
@@ -426,9 +435,82 @@ func _dive() -> void:
 	sv.free()
 
 
+# Issue 2499 (Codex sol review on PR 2502): the guard judges the hexes the views settle on, so a carrier gliding past a
+# wing (between hexes not next to it) never pulls the wing off its hex, and a carrier leaving the wing's side drops the
+# orbit on that frame.
+func _guard_transitions() -> void:
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	var cu := _unit("passing_carrier", "Carrier", -3, 1, 0, 0.78)
+	var carrier := _ship(cu)
+	var wu := _unit("still_wing", "Squadron", 0, 0, 0, 0.2)
+	wu.tpl = "fighter"
+	var wing = _ship(wu)
+	wing.fx_clock = fx
+	wing.guard_carrier = carrier
+	var hexw: Vector3 = battle.board.hex_world(0, 0)
+	var off := func() -> float:
+		var v: Vector3 = wing.visual_position()
+		return Vector2(v.x - hexw.x, v.z - hexw.z).length()
+	for i in 30:
+		fx.now += DT
+		wing._step_motion(DT)
+	_check(off.call() < 0.01, "a wing three hexes from its carrier stays on its hex")
+	var path := [{"q": -2, "r": 1, "f": 0}, {"q": -1, "r": 1, "f": 0}, {"q": 0, "r": 1, "f": 0}, {"q": 1, "r": 1, "f": 0}, {"q": 2, "r": 1, "f": 0}]
+	var data: Dictionary = battle._glide_plan_data(carrier, cu, path, false)
+	carrier.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := 0.0
+	var frames := 0
+	while carrier.burning() and frames < 900:
+		fx.now += DT
+		carrier._step_motion(DT)
+		wing._step_motion(DT)
+		worst = maxf(worst, off.call())
+		frames += 1
+	cu.q = 2
+	_check(worst < 0.01, "a carrier flying past the wing to a hex further away leaves it on its hex (worst %.2f off)" % worst)
+	# Artoo on PR 2502: a carrier flying in from far away to end next to the wing must not start the orbit while it is
+	# still hexes off; the wing stays on its hex until the carrier has arrived
+	carrier.snap_to(battle.board.hex_world(2, 1), carrier.cur_yaw)
+	cu.q = 2
+	cu.r = 1
+	fx.now += DT
+	wing._step_motion(DT)
+	data = battle._glide_plan_data(carrier, cu, [{"q": 2, "r": 0, "f": 3}, {"q": 3, "r": -1, "f": 3}, {"q": 2, "r": -1, "f": 3}, {"q": 1, "r": 0, "f": 3}], false)
+	carrier.play_glide(data.steps, data.unit_s, data.opts)
+	worst = 0.0
+	frames = 0
+	while carrier.burning() and frames < 900:
+		fx.now += DT
+		carrier._step_motion(DT)
+		wing._step_motion(DT)
+		var cd: Vector3 = carrier.global_position - wing.global_position
+		if Vector2(cd.x, cd.z).length() >= SV.GUARD_REACH:
+			worst = maxf(worst, off.call())
+		frames += 1
+	cu.q = 1
+	cu.r = 0
+	_check(worst < 0.01, "a carrier flying in from afar leaves the wing on its hex until it arrives (worst %.2f off)" % worst)
+	for i in 90:
+		fx.now += DT
+		wing._step_motion(DT)
+	_check(wing._guard_mix > 0.99 and off.call() > 1.0, "a carrier settled next to the wing is guarded")
+	carrier.snap_to(battle.board.hex_world(3, 0), carrier.cur_yaw)
+	fx.now += DT
+	wing._step_motion(DT)
+	_check(off.call() < 0.01 and wing._guard_mix == 0.0, "the frame the carrier leaves the wing's side, the wing draws on its hex (%.2f off)" % off.call())
+	battle.views.clear()
+	battle.VU.clear()
+	wing.free()
+	carrier.free()
+	fx.free()
+
+
 func _wing_and_camera() -> void:
 	var wing: Node3D
-	var carrier := _ship(_unit("guard_carrier", "Carrier", -2, 0, 0, 0.78))
+	# issue 2499: the carrier sits next to the wing's launch hex, as a launch puts it
+	var carrier := _ship(_unit("guard_carrier", "Carrier", -1, 0, 0, 0.78))
 	var fx := FX.new()
 	fx.manual = true
 	world.add_child(fx)
@@ -447,7 +529,11 @@ func _wing_and_camera() -> void:
 		for i in 45:
 			fx.now += DT
 			wing._step_motion(DT)
-		_check(wing._guard_mix > 0.99, kind + " resumes the guard orbit at arrival")
+		# issue 2499: the wing flew three hexes from its carrier, so it draws on its own hex (no rubber band back home)
+		_check(wing._guard_mix < 0.01, kind + " stays with its hex once it has flown away from its carrier")
+		var hexw: Vector3 = battle.board.hex_world(3, 3)
+		var vis: Vector3 = wing.visual_position()
+		_check(Vector2(vis.x - hexw.x, vis.z - hexw.z).length() < 0.5, kind + " draws over its rules hex after the move (%.2f off)" % Vector2(vis.x - hexw.x, vis.z - hexw.z).length())
 		_check(result.stops == 0 and result.preview <= 0.5 and wing.band_y == ALT.WING and wing.squad_kind == kind,
 			kind + " glides and stays in its wing band")
 	var camera := CAM.new()
@@ -534,6 +620,7 @@ func _run() -> void:
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()
 	_dive()
+	_guard_transitions()
 	_wing_and_camera()
 	battle.views.clear()
 	battle.VU.clear()

@@ -32,6 +32,12 @@ var _motion_fx_step := -1
 # Issue 2249: only the visual wing anchor leaves its rules hex.
 const GUARD_ORBIT_PERIOD := 16.0
 const GUARD_ORBIT_CLEARANCE := 6.0
+# Issue 2499 (Ryan, Nov 30 playtest: "they also don't seem to travel or there's a weird rubberbanding issues where there's a
+# purple hex that you can click on and shoot at but the squadrons are still back near their other ship"): the orbit drew a
+# wing around its carrier wherever its hex was, up to ten hexes away. It now only guards while the wing's hex is next to
+# its carrier's (centres under GUARD_REACH apart: one hex is 17.3, two are 30 or more); a wing flown further draws on its
+# own hex, where it is clicked and shot.
+const GUARD_REACH := 1.5 * HT.HEX_ACROSS
 var guard_carrier: Node3D
 var guard_has_target := false
 var _guard_phase := 0.0
@@ -57,6 +63,19 @@ var fade := 1.0
 var hull_base := Vector3.ZERO
 var hull_lift := 0.0         # fitted hull's height above its rules hex; movement still owns the root
 var hull_basis := Basis.IDENTITY # the hull's fitted basis (scale, mirror, yaw fix); bank and pitch are laid over it
+# Issue 2471 (RULEBOOK 7.10a): the drawn hull's rest pose, off its rules root. rest_yaw (radians) and rest_shift (the
+# root's frame: x along the keel, z across the beam) are the targets the battle solves (render/rest_pose.gd); the hull
+# eases to them once settled and back to the rules pose while it moves. The root, ring and marker never take them.
+var rest_yaw := 0.0
+var rest_shift := Vector3.ZERO
+var _rest_y := 0.0
+var _rest_s := Vector3.ZERO
+# R497 (issue 2501): a two-hex ship's rules root is its stern hex (its pivot); the drawn hull sits half a hex forward along
+# the keel so it covers its stern and bow hexes, and every turn swings it around the stern as the rules do. Zero otherwise.
+var foot_shift := Vector3.ZERO
+var _rest_seen := false
+var _rest_followers: Array = []   # issue 2471: [node, its transform under hull_pivot with no rest pose] (the fx debris collider)
+const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
 var a4 := false              # an A4 kit ship (not mirrored)
 var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thrust_profile.gd), set in setup
 var _jet_rng := RandomNumberGenerator.new()  # issue 1582: jet roughness and spark scatter, seeded per unit so frames repeat
@@ -302,7 +321,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	tp = THRUST.of(fac)
 	_jet_rng.seed = hash("jet|" + str(u.get("id", fac)))
 	var cls := str(u.get("cls", "Frigate")) if u.get("cls") != null else "Frigate"
-	L = HT.CLS_LEN.get(cls, 10.0) * HT.SHIP_K
+	L = HT.drawn(HT.CLS_LEN.get(cls, 10.0))
 	code = HT.code_for(fac, cls)
 	# Named variant exports use their data.js id as their folder code. Until installed,
 	# an old save or a partial asset set keeps its normal faction/class hull.
@@ -317,7 +336,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	if squad:
 		squad_kind = CRAFT.kind_for(u)
 		code = fac + "|" + squad_kind
-		L = HT.CLS_LEN["Squadron"] * HT.SHIP_K * HT.SQUADRON_K
+		L = HT.craft_length()
 		var wing_id := str(u.get("id", "wing"))
 		bob_seed = float(posmod(hash(wing_id), 10000)) / 1000.0
 		hull = WING.new()
@@ -326,9 +345,11 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		# Battle units carry the squadron flag; class-only portraits have no hex to patrol.
 		if battle_wing:
 			_guard_phase = ALT_BAND.seed_of(wing_id) * TAU
-			hull.patrol_limit = HT.HEX_S * sqrt(3.0) * 0.5
+			hull.patrol_limit = HT.wing_reach()   # issue 2499: the whole wing under a frigate's length
 			hull.patrol_target = 1.0
+			hull.max_span = HT.wing_span()   # issue 2499: the whole wing below a frigate, the Chorus swarm too
 		hull.setup(fac, squad_kind, L, 6 if fac == "chorus" else 3, bob_seed)
+		L = hull.length   # a wider wing draws its craft smaller to fit (squadron_wing.gd max_span)
 		stage_us = (hull.stage_us as Dictionary).duplicate()   # issue 1434: the wing's load, instance and finish times
 		_collect(hull)
 		_ring()
@@ -338,9 +359,11 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		return
 	if u.has("code"):
 		code = str(u["code"])
-	L = HT.length_for(code, cls) * HT.SHIP_K
+	L = HT.drawn_length(code, cls)
 	if u.has("code"):
 		L = float(u.get("L", L))
+	# R497: only a battle unit carries two_hex (the rules view); podiums, benches and backdrops keep the hull centred
+	foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if bool(u.get("two_hex", false)) else Vector3.ZERO
 	bob_seed = randf() * 10.0
 	hull = Node3D.new()
 	hull.name = "hull"
@@ -572,17 +595,118 @@ func _fit() -> void:
 # The ship's visual centre in the board's frame, for camera targets, labels and fallback effects.
 # Keep the rules root on its hex so a flown path, revive or hit reaction cannot reset the lift.
 func visual_position() -> Vector3:
-	return position + Vector3.UP * (hull_lift + band_y) + basis * _guard_local_offset
+	return position + Vector3.UP * (hull_lift + band_y) + basis * (_guard_local_offset + _rest_s + foot_shift)
+
+
+# Issue 2471: set the drawn hull's rest pose. The first one on a ship lands at once (setup, before its effects are keyed);
+# later ones ease in from _step_motion.
+func set_rest(yaw: float, shift: Vector3) -> void:
+	rest_yaw = yaw
+	rest_shift = Vector3(shift.x, 0.0, shift.z)
+	if not _rest_seen:
+		_rest_seen = true
+		_rest_y = rest_yaw
+		_rest_s = rest_shift
+		_apply_rest_now()
+
+
+# The drawn hull's settled offset from the rules root in the board frame, and its settled drawn yaw.
+func rest_offset() -> Vector3:
+	return Basis(Vector3.UP, cur_yaw) * (rest_shift + foot_shift)
+
+
+func rest_position() -> Vector3:
+	return position + Vector3.UP * (hull_lift + band_y) + rest_offset()
+
+
+func rest_heading() -> float:
+	return cur_yaw + rest_yaw
+
+
+func _rest_xf() -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, _rest_y), _rest_s + foot_shift)
+
+
+# Issue 2471: a node under hull_pivot that must stay registered to the drawn hull (fx's debris collider) takes the same
+# rest pose change as the hull: its transform with no rest pose is kept, and every hull write sets rest * that.
+func follow_rest(n: Node3D) -> void:
+	if n == null or n.get_parent() != hull_pivot:
+		return
+	_rest_followers.append([n, _rest_xf().affine_inverse() * n.transform])
+
+
+func _sync_rest_followers() -> void:
+	if _rest_followers.is_empty():
+		return
+	var xf := _rest_xf()
+	for i in range(_rest_followers.size() - 1, -1, -1):
+		var f: Array = _rest_followers[i]
+		if not is_instance_valid(f[0]) or (f[0] as Node).get_parent() != hull_pivot:
+			_rest_followers.remove_at(i)
+			continue
+		(f[0] as Node3D).transform = xf * (f[1] as Transform3D)
+
+
+func _ease_rest(dt: float) -> void:
+	if busy() and glide:
+		var r := _gl_rest_at(_gl_base_time(gl_p))
+		_rest_y = float(r[0])
+		_rest_s = r[1]
+		return
+	var ty := 0.0 if busy() else rest_yaw
+	var ts := Vector3.ZERO if busy() else rest_shift
+	var k := 1.0 - exp(-dt * REST_EASE) if not calm else 1.0
+	_rest_y = lerpf(_rest_y, ty, k) if absf(_rest_y - ty) > 0.0005 else ty
+	_rest_s = _rest_s.lerp(ts, k) if _rest_s.distance_to(ts) > 0.0005 else ts
+
+
+func _apply_rest_now() -> void:
+	if hull == null or not squad_kind.is_empty():
+		return
+	hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base)
+	_sync_rest_followers()
 
 
 func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
+# Issue 2499: where this view's root settles: its hex centre at rest, or the end of the glide it is flying (in world
+# space). A brisk or segment move has no solved end here: INF, so nothing guards across it.
+func settled_hex_position() -> Vector3:
+	if not busy():
+		return global_position
+	if not glide:
+		return Vector3.INF
+	var par := get_parent_node_3d()
+	var at: Vector3 = _gl_pose(1.0)[0]
+	return par.global_transform * at if par != null else at
+
+
+# Issue 2499: the wing's hex sits next to its carrier's, both where the views are now and on the hexes they settle on (the
+# playback hexes), so a carrier flying past a wing, leaving for a hex further away, or still flying in from afar (Artoo on
+# PR 2502) never pulls the wing into an orbit; the orbit blends in once the carrier has arrived.
+func guarding_carrier() -> bool:
+	if not is_instance_valid(guard_carrier):
+		return false
+	var mine := settled_hex_position()
+	var theirs: Vector3 = guard_carrier.settled_hex_position()
+	if mine == Vector3.INF or theirs == Vector3.INF:
+		return false
+	var now: Vector3 = guard_carrier.global_position - global_position
+	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() < GUARD_REACH and Vector2(now.x, now.z).length() < GUARD_REACH
+
+
 func _step_guard_orbit(dt: float) -> void:
-	var has_carrier := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible
+	var carrier_ok := is_instance_valid(guard_carrier) and not bool(guard_carrier.get("dead")) and guard_carrier.visible
+	var has_carrier := carrier_ok and guarding_carrier()
 	var flying := busy() or fleeing > 0.0
 	if calm or dead or not is_instance_valid(fx_clock):
+		_guard_mix = 0.0
+		_guard_world_offset = Vector3.ZERO
+	elif carrier_ok and not has_carrier and not flying:
+		# issue 2499 (Codex sol review, PR 2502): the carrier is no longer next to this wing's hex, so the wing is drawn
+		# on its own hex from this frame, where it is clicked and shot (no blend that leaves it beside the old carrier)
 		_guard_mix = 0.0
 		_guard_world_offset = Vector3.ZERO
 	elif has_carrier and not flying and float(fx_clock.now) < _guard_attack_until:
@@ -720,7 +844,7 @@ func _draw_drop() -> void:
 		yaw = atan2(to_cam.x, to_cam.z) - rotation.y
 	# the quad's own height axis stretches (not the parent's x), so it never shears with heading (Fable, PR 1874 item 10)
 	if _guard_local_offset.is_zero_approx():
-		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(0, plane + h * 0.5, 0))
+		drop.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, absf(h), 1.0)), Vector3(foot_shift.x, plane + h * 0.5, 0))   # R497: under the footprint centre
 	else:
 		var foot := Vector3(0, plane, 0)
 		var along := top - foot
@@ -730,7 +854,7 @@ func _draw_drop() -> void:
 			side = along.cross(Vector3.RIGHT).normalized()
 		var face := side.cross(along).normalized()
 		drop.transform = Transform3D(Basis(side, along, face), foot + along * 0.5)
-	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(0, plane, 0))
+	drop_dot.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (1.0 + drop_hot * 0.5)), Vector3(foot_shift.x if _guard_local_offset.is_zero_approx() else 0.0, plane, 0))
 
 
 func _rel(n: Node3D) -> Transform3D:
@@ -814,7 +938,7 @@ func _ring() -> void:
 	m.albedo_color = EMBER
 	m.emission_enabled = true
 	ring.material_override = m
-	ring.position.y = hull_lift - 0.3
+	ring.position = Vector3(foot_shift.x, hull_lift - 0.3, 0.0)   # R497: centred on a two-hex ship's whole footprint
 	ring.visible = false
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
@@ -841,7 +965,9 @@ func set_marker(friend: bool) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r0 := _footprint_radius()
 	var w := 0.5
-	if friend:
+	if foot_shift.x > 0.0:
+		_two_hex_marker(st, friend, w)
+	elif friend:
 		for i in 48:
 			var a0 := TAU * i / 48.0
 			var a1 := TAU * (i + 1) / 48.0
@@ -870,6 +996,47 @@ func set_marker(friend: bool) -> void:
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.position.y = hull_lift - 0.25
 	add_child(marker)
+
+
+# R497 (issue 2501): a two-hex ship's footprint covers its stern hex (the root) and its bow hex (one hex along +x): yours is
+# a mint capsule around both hex centres, an enemy's the two hexes' outline with each side broken in the middle (the
+# shared side left out), the same marker law as every other ship (PR 2473).
+func _two_hex_marker(st: SurfaceTool, friend: bool, w: float) -> void:
+	var len := HT.HEX_ACROSS
+	if friend:
+		var r0 := 7.4
+		var pts: Array = []
+		for i in 25:   # stern half circle, then bow half circle
+			var a := PI * 0.5 + PI * i / 24.0
+			pts.append(Vector3(cos(a), 0, sin(a)))
+		for i in 25:
+			var a := -PI * 0.5 + PI * i / 24.0
+			pts.append(Vector3(cos(a), 0, sin(a)))
+		for i in pts.size():
+			var j := (i + 1) % pts.size()
+			var c0 := Vector3(len, 0, 0) if i >= 25 else Vector3.ZERO
+			var c1 := Vector3(len, 0, 0) if j >= 25 else Vector3.ZERO
+			var p0: Vector3 = pts[i]
+			var p1: Vector3 = pts[j]
+			for v in [c0 + p0 * r0, c1 + p1 * r0, c1 + p1 * (r0 - w), c0 + p0 * r0, c1 + p1 * (r0 - w), c0 + p0 * (r0 - w)]:
+				st.add_vertex(v)
+		return
+	var r0 := _footprint_radius_one() + 0.6
+	for hex in [[Vector3.ZERO, 5], [Vector3(len, 0, 0), 2]]:
+		for i in 6:
+			if i == int(hex[1]):
+				continue
+			var a := Vector3(cos(deg_to_rad(60.0 * i + 30.0)), 0, sin(deg_to_rad(60.0 * i + 30.0)))
+			var b := Vector3(cos(deg_to_rad(60.0 * (i + 1) + 30.0)), 0, sin(deg_to_rad(60.0 * (i + 1) + 30.0)))
+			for seg in [[0.0, 0.38], [0.62, 1.0]]:
+				var p0: Vector3 = a.lerp(b, seg[0])
+				var p1: Vector3 = a.lerp(b, seg[1])
+				for v in [hex[0] + p0 * r0, hex[0] + p1 * r0, hex[0] + p1 * (r0 - w), hex[0] + p0 * r0, hex[0] + p1 * (r0 - w), hex[0] + p0 * (r0 - w)]:
+					st.add_vertex(v)
+
+
+func _footprint_radius_one() -> float:   # one hex's footprint radius (a cruiser fills its own hex)
+	return 7.4 + 1.25
 
 
 func _color_marker(mat: StandardMaterial3D) -> void:
@@ -1048,6 +1215,8 @@ var _tans: Array = []
 
 # Movement: brisk (and strike craft): the earlier motion, eased along the whole path with the facing eased between keys
 func play_path(keys: Array, yaws: Array, alts: Array, S: float, dur: float, opts := {}) -> void:
+	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
+	rest_shift = Vector3.ZERO
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, 1.0)
 	cinematic = false
 	glide = false
@@ -1156,6 +1325,8 @@ var _thrust_spark_sink := Callable()
 # segments: [{"kind": "turn", "a0", "a1", "w"} | {"kind": "run", "pts": [Vector3 incl. height], "yaw", "w"}]; dur is the
 # whole move's time (the B2 pace), shared out by weight
 func play_moves(segments: Array, dur: float, opts := {}) -> void:
+	rest_yaw = 0.0   # issue 2471: the old hex's rest pose ends with the move
+	rest_shift = Vector3.ZERO
 	mass = clampf(float(opts.get("mass", 0.5)), 0.0, 1.0)
 	cinematic = true
 	glide = false
@@ -1546,6 +1717,10 @@ var gl_bank_limit := 0.0
 var gl_clearance := PackedFloat32Array()
 var gl_clear_lead := 0.0
 var gl_end_band := 0.0
+var gl_end_rest_yaw := 0.0         # issue 2471: the rest pose to settle into at the end of the glide
+var gl_end_rest_shift := Vector3.ZERO
+var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eases out over the first quarter)
+var gl_start_rest_shift := Vector3.ZERO
 var elev := 0.0               # issue 1581: a boarding ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
 var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
@@ -1618,6 +1793,12 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	gl_clearance = PackedFloat32Array()
 	gl_clear_lead = 0.0
 	gl_end_band = float(opts.get("end_band", band_y))
+	gl_end_rest_yaw = float(opts.get("rest_yaw", 0.0))
+	gl_end_rest_shift = opts.get("rest_shift", Vector3.ZERO)
+	gl_start_rest_yaw = _rest_y
+	gl_start_rest_shift = _rest_s
+	rest_yaw = 0.0
+	rest_shift = Vector3.ZERO
 	var p0 := Vector3(position.x, 0.0, position.z)
 	# 1. the curve's points; the spins (consecutive turn steps) with the point they turn at
 	var pts: Array = [p0]
@@ -1825,7 +2006,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		var ram_at := gl_tm0 + _gl_time_at(float(cum[maxi(0, ns - 17)])) if opts.get("charge", false) else INF
 		var half: Vector3 = opts.get("clear_half", Vector3.ZERO)
 		var centre := band_y + hull_lift
-		var clearance := ALT_BAND.clearance_profile(_gl_base_pose, gl_T, half, centre, obstacles, ram_at)
+		var clearance := ALT_BAND.clearance_profile(_gl_clear_pose, gl_T, half, centre, obstacles, ram_at)
 		gl_clearance = clearance["height"]
 		gl_clear_lead = float(clearance["lead"])
 		if not gl_clearance.is_empty():
@@ -1962,6 +2143,24 @@ func glide_preview() -> PackedVector3Array:
 	for i in count + 1:
 		points.append(_gl_pose(float(i) / count)[0])
 	return points
+
+
+# Issue 2471: the drawn hull's rest pose during a glide (t on the glide clock, 0..gl_T): it leaves the old hex's rest
+# pose over the first quarter and settles into the new one over the last, so the drawn hull never snaps.
+func _gl_rest_at(t: float) -> Array:
+	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
+	var out := 1.0 - smoothstep(0.0, 0.25, u)
+	var into := smoothstep(0.75, 1.0, u)
+	return [gl_start_rest_yaw * out + gl_end_rest_yaw * into, gl_start_rest_shift * out + gl_end_rest_shift * into]
+
+
+# The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment.
+func _gl_clear_pose(t: float) -> Array:
+	var pose := _gl_base_pose(t)
+	var rest := _gl_rest_at(t)
+	var pos: Vector3 = pose[0]
+	pos += Basis(Vector3.UP, float(pose[1])) * (rest[1] as Vector3)
+	return [pos, float(pose[1]) + float(rest[0])]
 
 
 func _gl_base_pose(t: float) -> Array:
@@ -2133,6 +2332,8 @@ func _glide_step(dt: float) -> void:
 		rotation.y = cur_yaw
 		path_dur = 0.0
 		glide = false
+		rest_yaw = gl_end_rest_yaw   # issue 2471: the rest pose the battle solved for the end hex (eases in)
+		rest_shift = gl_end_rest_shift
 		_vel = Vector3.ZERO
 		_acc = Vector3.ZERO
 		_yaw_v = 0.0
@@ -2255,6 +2456,8 @@ func _emit_jet(kind: String, f: Callable) -> void:
 
 func snap_to(p: Vector3, yaw: float) -> void:
 	path_dur = 0.0
+	rest_yaw = 0.0   # issue 2471: a new hex or facing needs a new rest pose (the battle solves it next)
+	rest_shift = Vector3.ZERO
 	glide = false
 	bank = 0.0
 	segs = []
@@ -2669,14 +2872,19 @@ func _step_motion(dt: float) -> void:
 	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
 	bob.y += elev
 	if not dead:
+		if squad_kind.is_empty():
+			_ease_rest(dt)
 		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0):
 			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
 			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
 			var centre := Vector3.UP * (hull_lift + band_y)
-			hull.transform = Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
+			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
+			_sync_rest_followers()
+		elif squad_kind.is_empty():
+			# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
+			hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
+			_sync_rest_followers()
 		else:
-			if hull.transform.basis != hull_basis and squad_kind.is_empty():
-				hull.transform.basis = hull_basis
 			hull.position = hull_base + bob + _guard_local_offset
 	if not puffs.is_empty():
 		_puffs_step(dt)

@@ -315,6 +315,7 @@ func _i_view() -> Dictionary:
 			"wing_parent": str(u["parent"]) if u.get("parent") != null else "",
 			"wing_target": str(u["wingOrder"]["id"]) if u.get("wingOrder") is Dictionary else "",
 			"q": int(u["q"]), "r": int(u["r"]), "facing": int(u["facing"]), "hp": u["hp"], "maxHp": u["maxHp"], "sh": u["sh"].duplicate(), "shMax": u["shMax"], "shp": u.get("shp"),
+			"two_hex": R.hx2(u), "foot": R.footOf(u).map(func(h): return {"q": int(h.q), "r": int(h.r)}),   # R497: the hexes this ship covers (pivot first, then bow)
 			"route": u["route"].duplicate() if u.get("route") is Array else [0, 0, 0, 0], "cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: R246 shield routing for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
 			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "crew": u.get("crew"), "crewMax": u.get("crewMax"), "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
@@ -382,8 +383,18 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	if R.jt(B.get("over")):
 		_finish(); return
 	var a = B.get("activeUnit")
-	if R.jt(B.get("alt")) and a != null and (R.jt(a.get("dead")) or _done_raw(a)): end_activation()
-func _done_raw(u) -> bool: # ui3d.js isDoneRaw
+	if not R.jt(B.get("alt")) or a == null: return
+	if R.jt(a.get("dead")): end_activation(); return
+	# Issue 2463 (Astra on PR 2470): a ship a person plays is never ended under them by the rules' old test. The battle
+	# scene hands it over from the shared verdict (rules.gd canStillAct through ui_info "can_act"), with its "nothing left"
+	# toast, so a last shot never throws away a useful Shield surge, Brace or boarding. Bots and the saved-results driver
+	# keep _done_raw (human_handoff off), so every saved battle plays exactly as before (R405).
+	# Brace is the one order that ends the activation by itself.
+	if human_handoff and a.get("side") == "player" and not R.jt(a.get("braced")): return
+	if _done_raw(a): end_activation()
+# ui3d.js isDoneRaw: the rules' end of an alternating activation, tied byte for byte to the saved results (R405). The
+# battle screen's "nothing left" is a different, wider question (rules.gd canStillAct, issue 2463), read through ui_info.
+func _done_raw(u) -> bool:
 	if R.jt(u.get("dead")) or R.jt(u.get("braced")): return true
 	if u["mp"] > 0 or (u.has("warlordBoard") and not R.boardTargets(u).is_empty()): return false
 	for w in u["weapons"]:
@@ -528,6 +539,9 @@ func _i_undo(id: String) -> bool:
 	var u = unit(id)
 	if phase != "player" or u == null or u["side"] != "player" or R.jt(R.B.get("busy")): return false
 	return R.undoMove(u)
+# Issue 2463: true when a person plays the player side (the battle scene sets it), so the rules leave the hand-over to
+# the scene's shared "nothing left" verdict instead of _done_raw. Off for bots, sims and the saved-results driver.
+var human_handoff := false
 func set_undo(on: bool) -> void:   # new_battle turns undo on and a test scenario sets its own; the battle scene turns it on for --scenario too
 	_enter(); R.UNDO_ON = on; R.UNDO = null; _leave(true)
 func can_undo(id: String) -> bool:
@@ -540,7 +554,7 @@ func rotate(id: String, dir: int) -> bool:
 func _i_rotate(id: String, dir: int) -> bool:          # +1 or -1: turn in place
 	var u = unit(id)
 	if not _guard(u): return false                  # as the game: the ship becomes the active one even if it cannot turn
-	var ok = R.canRotate(u)
+	var ok = R.canRotate(u) and R.turnRoom(u, dir)   # R497: a two-hex ship's turn is refused when its bow has no room
 	R.B["busy"] = true; R.rotateUnit(u, dir); _after_act(); return ok
 # A standing order for one of your wings (ui3d.js wing select then tap): an enemy ship = strike it until it dies,
 # one of your own ships = guard it. Pass target_id = null to do nothing. Orders take effect in the wing's next swarm phase.
@@ -677,7 +691,7 @@ func _i_ui_info(id: String) -> Dictionary:
 func _ui_info_raw(id: String) -> Dictionary:
 	var u = unit(id)
 	if u == null: return {}
-	var o := {"orders": {}, "rotate": R.canRotate(u), "stance": R.canStance(u), "command": can_command()}
+	var o := {"orders": {}, "rotate": R.canRotate(u), "turn_room": {"left": R.turnRoom(u, -1), "right": R.turnRoom(u, 1)}, "stance": R.canStance(u), "command": can_command()}   # R497 turn_room
 	for k in R.ORDERS: o["orders"][k] = R.canOrder(u, k)
 	var ri = R.ramInfo(u)
 	if ri != null:
@@ -693,7 +707,9 @@ func _ui_info_raw(id: String) -> Dictionary:
 	elif u.get("ab") == "blink": hx = R.blinkHexes(u)
 	var hs := []
 	for h in hx: hs.append({"q": int(h.q), "r": int(h.r)})
-	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs}
+	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs,
+		"useful": R.abilityUseful(u) if not R.jt(u.get("dead")) else false}   # issue 2463: would pressing it do something now
+	o["can_act"] = R.canStillAct(u)   # issue 2463: the one "this ship can still do something" answer (rules.gd canStillAct)
 	var ws := []
 	var foes := []
 	for t in R.alive("enemy" if u["side"] == "player" else "player"): foes.append(t)
@@ -768,7 +784,7 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 		var per := {}; var maxR = 0.0; var mul = e["dmg"] if R.jt(e.get("dmg")) else 1
 		for w in ws: maxR = max(maxR, w["r"])
 		for st in states:
-			var v = R.stateView(e, st); var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR)
+			var v = R.stateView(e, st); var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR) + ("|" + str(int(st.f)) if R.hx2(e) else "")   # R497: a two-hex ship's reach depends on its facing
 			var lc = losC.get(fk)
 			if lc == null:
 				lc = {"near": [], "los": {}}
@@ -880,7 +896,11 @@ func ai_activate(id: String) -> void:
 func _i_ai_activate(id: String) -> void:
 	var u = unit(id)
 	if u == null or u["side"] != "player" or phase != "player": return
+	# the AI plays this ship, so the rules' own end applies whoever started the battle (issue 2463, Astra round 3)
+	var handoff := human_handoff
+	human_handoff = false
 	_ai_activate(u)
+	human_handoff = handoff
 func _botObj(v) -> float:
 	var o = R.B.get("obj")
 	if o == null: return 0.0
@@ -955,7 +975,7 @@ func _ai_activate(u) -> void:
 			if R.canFire(u, w, t):
 				canAny = true; break
 		if canAny: break
-	if not canAny and R.canRotate(u): rotate(u["id"], 1)
+	if not canAny and R.canRotate(u) and R.turnRoom(u, 1): rotate(u["id"], 1)
 	if gone.call(): return
 	if not R.jt(u.get("isSq")) and R.boardTargets(u).size() > 0:
 		var b = _bot_act(u, func(): return R.tacticBoard(u))
@@ -1227,6 +1247,7 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	R.end_cause = ""
 	R.UID = S["uid"]; R.AI_LEVEL = S["ai"]; R.rng.rng_s = int(S["rng"])
 	R.deferred = []; R.events.clear(); R._runfx = null; R._ob.clear()
+	R.settleAllFeet()   # R497: a two-hex ship whose bow has no room (a hand-edited or older state) moves to the nearest fit
 	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
 	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
@@ -1268,6 +1289,7 @@ func entry_reason(id: String, q: int, r: int) -> String:
 		elif R.jt(u.get("activated")): why = "This ship has already acted this round."
 		elif R.jt(u.get("braced")): why = "This ship is braced."
 		elif R.postFireMp(u) <= 0: why = "No movement left for this ship."
+		elif R.hx2(u): why = "No route within the movement left with room for both hexes, including turns and terrain costs."   # R497
 		else: why = "No route within the movement left, including turns and terrain costs."
 	_leave(false)
 	return why

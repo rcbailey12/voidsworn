@@ -79,6 +79,8 @@ const MOVE_CRUISE := 0.8      # a hull cruises a hex in this share of its hex ti
 # weight by up to 30 percent (about 123 to 95 degrees a second), easing to nothing at battleship size, so nothing from a
 # battleship up changes. Cinematic flown moves only.
 const ALT_BAND := preload("res://render/altitude_band.gd")   # issue 1582
+const REST_POSE := preload("res://render/rest_pose.gd")   # issue 2471: the drawn rest pose (RULEBOOK 7.10a)
+const BLOCKERS := preload("res://world/blocker_visuals.gd")   # issue 2471: its solid-hex inventory
 const MOVE_ESCORT_PACE := 1.14
 const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
@@ -163,7 +165,10 @@ var tip_shown_slots := {}
 var tip_handed := false
 var tip_enemy_done := false
 var tip_shot := false
-var bot := false
+var bot := false:
+	set(v):
+		bot = v
+		_sync_handoff()
 var bot_t := 0.0
 var bot_moved := {}
 var bot_ab := {}
@@ -824,6 +829,7 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	_sync_handoff()
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_hull_analysis()
 	_build_gen += 1
@@ -3139,6 +3145,8 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
 	burns_live -= 1
+	if not charge and not sv.dead:
+		_nudge_neighbours(sv)   # issue 2471: idle neighbours share the room (their drawn hulls ease aside)
 	if _side(id) == "enemy" and movement != "segments":
 		move_s_round[int(V.get("round", 0))] = float(move_s_round.get(int(V.get("round", 0)), 0.0)) + game_t - t_move
 
@@ -3263,17 +3271,98 @@ func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
 		var other := views[id] as ShipView
 		if not is_instance_valid(other) or other == sv or other.dead or not other.visible or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
 			continue
-		boxes.append({"pos": other.visual_position() + Vector3.UP * other.elev, "yaw": other.cur_yaw,
+		# issue 2471: each hull where it is drawn at rest (its rest pose), not its rules root
+		boxes.append({"pos": other.rest_position() + Vector3.UP * other.elev, "yaw": other.rest_heading(),
 			"half": _flight_half(other, 0.0), "ram_target": id == ram_target})
 	return boxes
 
 
+# Issue 2471 (RULEBOOK 7.10a): the plane obstacles a hull's rest pose must clear: every other hull at its drawn rest pose
+# (soft) and every solid hex (hard: map holes and every BLOCKING terrain cell, read through the board's own blocker
+# inventory, world/blocker_visuals.gd solid_cells). Strike wings patrol above the ships and are left out.
+func _rest_obstacles(sv: ShipView) -> Array:
+	var boxes := _hull_obstacles(sv)
+	if is_instance_valid(board):
+		for cell: Vector2i in BLOCKERS.solid_cells(V, TBL.get("BLOCKING", {})):
+			boxes.append_array(REST_POSE.solid_hex_boxes(board.hex_world(cell.x, cell.y)))
+	return boxes
+
+
+# Issue 2471: the rest pose for a hull standing at pos with the rules facing yaw (its drawn twist and slide).
+func _solve_rest(u: Dictionary, sv: ShipView, pos: Vector3, yaw: float) -> Dictionary:
+	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty() or bool(u.get("squadron", false)):
+		return {"yaw": 0.0, "shift": Vector3.ZERO}
+	# R497: a two-hex hull is centred half a hex ahead of its stern (its rules root); it twists or slides from there
+	var at := pos + Basis(Vector3.UP, yaw) * sv.foot_shift
+	return REST_POSE.solve(Vector3(at.x, 0.0, at.z), yaw, _flight_half(sv, 0.0), _rest_obstacles(sv))
+
+
+# Issue 2471: hulls share the room. Every idle hull near this one whose drawn hull sits too close solves its own rest pose
+# again (it eases there; its rules root and band stay), and takes the new pose when it leaves that hull more room on the
+# plane than its old one without reaching into a solid hex. A few passes let a crowd settle: a turn on every side clears
+# far more than one hull turning alone. Small crowds only, so it stays cheap.
+const SETTLE_PASSES := 4
+const HEX_REACH := 17.33   # one neighbour step
+
+
+func _nudge_neighbours(sv: ShipView) -> void:
+	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty():
+		return
+	for pass_i in SETTLE_PASSES:
+		var moved := false
+		for id in _rest_crowd(sv):
+			var other := views[id] as ShipView
+			var now := _rest_score(other)
+			if now[0] >= REST_POSE.MARGIN and now[1] >= 0.0:
+				continue
+			var r := _solve_rest(VU.get(id, {}), other, other.position, other.cur_yaw)
+			var after := [float(r.get("gap", INF)), float(r.get("solid_gap", INF))]
+			if after[1] >= 0.0 and (now[1] < 0.0 or after[0] > now[0] + 0.05):
+				other.set_rest(float(r["yaw"]), r["shift"])   # the target pose; the view eases there
+				moved = true
+		if not moved:
+			return
+
+
+# The idle hulls within reach of sv's drawn hull, sv itself included.
+func _rest_crowd(sv: ShipView) -> Array:
+	var out: Array = []
+	var reach := 2.0 * Vector2(sv.flight_half.x, sv.flight_half.z).length() + 2.0 * REST_POSE.SLIDE_MAX + HEX_REACH
+	for id in views:
+		var other := views[id] as ShipView
+		if not is_instance_valid(other) or other.dead or (other != sv and other.busy()) or not other.visible \
+				or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
+			continue
+		if other.position.distance_to(sv.position) <= reach:
+			out.append(id)
+	return out
+
+
+# A hull's worst plane gap at its current rest pose: [to other hulls, to solid hexes].
+func _rest_score(sv: ShipView) -> Array:
+	var half := _flight_half(sv, 0.0)
+	var hulls: Array = []
+	var solids: Array = []
+	for box in _rest_obstacles(sv):
+		(solids if bool(box.get("solid", false)) else hulls).append(box)
+	return [REST_POSE.worst_gap(sv.rest_position(), half, sv.rest_heading(), hulls),
+		REST_POSE.worst_gap(sv.rest_position(), half, sv.rest_heading(), solids)]
+
+
 func _set_rest_band(u: Dictionary, sv: ShipView) -> void:
 	var y := ALT_BAND.height(u)
+	var rest := _solve_rest(u, sv, sv.position, sv.cur_yaw)
+	sv.set_rest(float(rest["yaw"]), rest["shift"])
+	if float(rest.get("gap", INF)) < REST_POSE.MARGIN or float(rest.get("solid_gap", INF)) < 0.0:
+		# not clear on its own: let the idle neighbours turn too, then take the room they leave
+		_nudge_neighbours(sv)
+		rest = _solve_rest(u, sv, sv.position, sv.cur_yaw)
+		sv.set_rest(float(rest["yaw"]), rest["shift"])
 	if not title_backdrop and sv.flight_half != Vector3.ZERO:
 		var half := _flight_half(sv, _bank_limit(u))
 		var obstacles := _flight_obstacles(sv, [], half) if is_instance_valid(board) else _hull_obstacles(sv)
-		y = ALT_BAND.resting_band(sv.position, sv.cur_yaw, half, sv.hull_lift, y, obstacles, str(u.get("cls", "")) in ALT_BAND.PLANE)
+		var at := sv.position + sv.rest_offset()
+		y = ALT_BAND.resting_band(at, sv.rest_heading(), half, sv.hull_lift, y, obstacles, str(u.get("cls", "")) in ALT_BAND.PLANE)
 	sv.set_band(y)
 
 
@@ -3351,14 +3440,18 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 	var unit_s := pace * MOVE_CRUISE * (_slide_pace(sk) if jets_only else 1.0) * (0.72 if charge else 1.0) / 1000.0
 	var obstacles := _flight_obstacles(sv, steps, half, ram_target)
 	var end_band := sv.band_y if charge else ALT_BAND.height(u)
+	var end := sv.position
+	for step in steps:
+		if step["kind"] == "move":
+			end = step["p"]
+	var end_yaw := ShipView.yaw_of(path[-1]["f"])
+	# issue 2471: the drawn rest pose at the end hex, solved before the band so the band sees where the hull is drawn
+	var rest := {"yaw": 0.0, "shift": Vector3.ZERO} if charge else _solve_rest(u, sv, end, end_yaw)
 	if not charge and not obstacles.is_empty():
-		var end := sv.position
-		for step in steps:
-			if step["kind"] == "move":
-				end = step["p"]
-		var yaw := ShipView.yaw_of(path[-1]["f"])
-		end_band = ALT_BAND.resting_band(end, yaw, half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
+		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * (rest["shift"] as Vector3)
+		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
 	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
+		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"],
 		"mass": sk, "cap": MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
 		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
 		"obstacles": obstacles, "charge": charge, "wing": wing}}
@@ -5311,7 +5404,8 @@ func _overlay() -> void:
 		board.set_outline(out if reach_map.size() > 0 else {})
 		for tid in _red_ring_targets():
 			var e: Dictionary = VU[tid]
-			rings[board.key(e["q"], e["r"])] = TARGET_RING
+			for h in e.get("foot", [e]):   # R497: both hexes of a two-hex target
+				rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_RING
 	else:
 		board.set_outline({})
 	if ability_mode:
@@ -5470,7 +5564,9 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 		points[i] += Vector3.UP * sv.band_y
 	if _flight_previews.size() >= PREVIEW_CACHE_SIZE:
 		_flight_previews.erase(_flight_previews.keys()[0])
-	var preview := {"key": key, "points": points, "end_band": end_band}
+	var opts: Dictionary = data.get("opts", {})
+	var preview := {"key": key, "points": points, "end_band": end_band,
+		"rest_yaw": float(opts.get("rest_yaw", 0.0)), "rest_shift": opts.get("rest_shift", Vector3.ZERO)}
 	_flight_previews[signature] = preview
 	return preview
 
@@ -5569,7 +5665,7 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		rm.albedo_color = Color(0.6, 0.85, 1.0)
 		ring.material_override = rm
-		ring.position.y = -0.3
+		ring.position = Vector3(sv.foot_shift.x, -0.3, 0.0)   # R497: around a two-hex ship's whole footprint
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ghost.add_child(ring)
 	ghost.visible = true
@@ -5577,7 +5673,9 @@ func _ghost_show(u: Dictionary, st, preview: Dictionary) -> void:
 	ghost.rotation.y = ShipView.yaw_of(st.f)
 	if is_instance_valid(ghost_hull):
 		var end_band := float(preview.get("end_band", sv.band_y))
-		ghost_hull.transform = Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
+		# issue 2471: the ghost stands in the drawn rest pose the hull will settle into at that hex
+		var rest := Transform3D(Basis(Vector3.UP, float(preview.get("rest_yaw", 0.0))), preview.get("rest_shift", Vector3.ZERO) + sv.foot_shift)   # R497: a two-hex hull sits forward of its stern hex
+		ghost_hull.transform = rest * Transform3D(sv.hull_basis, sv.hull_base + Vector3.UP * (end_band - sv.band_y))
 
 
 func _ghost_clear() -> void:
@@ -6022,6 +6120,11 @@ func _unit_at(q: int, r: int) -> Dictionary:
 	for u in V.get("units", []):
 		if not u["dead"] and int(u["q"]) == q and int(u["r"]) == r:
 			return u
+	for u in V.get("units", []):   # R497: a two-hex ship is picked, aimed at and shot from either of its hexes
+		if not u["dead"] and bool(u.get("two_hex", false)):
+			for h in u.get("foot", []):
+				if int(h["q"]) == q and int(h["r"]) == r:
+					return u
 	return {}
 
 
@@ -6066,6 +6169,11 @@ func _input(e: InputEvent) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if _deployment_api != null or api == null or (e is InputEventMouse and hud.get("endcard") != null):
+		return
+	# Issue 2463 (Neon on PR 2470): under the "Preparing the battle" cover nothing behind it takes a key (Esc, the camera
+	# and view keys); the cover's own sheet already stops the mouse (hud.gd loading()).
+	if e is InputEventKey and (warming or hud.get("load_cover") != null):
+		get_viewport().set_input_as_handled()
 		return
 	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
@@ -6254,7 +6362,7 @@ func _rotate(d: int) -> void:
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
 		if rot != 0 and not _turns_ok(rot):
-			hud.toast("No turn left this activation." if absi(rot) == 1 else "It cannot turn that far in place this activation (it would stop at the middle heading).")
+			hud.toast("No room to turn: the bow would swing into a ship, terrain or the edge." if _turn_no_room else "No turn left this activation." if absi(rot) == 1 else "It cannot turn that far in place this activation (it would stop at the middle heading).")
 			return
 		_plan_step()
 		plan = null if rot == 0 else {"q": int(u["q"]), "r": int(u["r"]), "f": posmod(int(u["facing"]) + rot, 6), "cost": 0, "t": absi(rot), "path": [], "rot": rot}
@@ -6290,7 +6398,11 @@ func _rotate(d: int) -> void:
 # skill's free turn, a free pivot, else movement and a turn charge). Each step is its own rotate at the commit, and the rules end the activation after a step that leaves the
 # ship with no movement and no gun on an enemy (battle_api _done_raw), so a middle heading like that cannot be planned
 # through (Codex on PR 1643, run 2). Read only: the copy is thrown away.
+var _turn_no_room := false   # R497: set when the last _turns_ok refusal was a two-hex ship's bow with no room to swing
+
+
 func _turns_ok(rot: int) -> bool:
+	_turn_no_room = false
 	var n := absi(rot)
 	if not _api_join():
 		return false
@@ -6301,6 +6413,9 @@ func _turns_ok(rot: int) -> bool:
 	var v = R.dup(ru)
 	for k in n:
 		if not R.canRotate(v):
+			return false
+		if not R.turnRoom(v, signi(rot)):   # R497: a two-hex ship's bow needs room for each step
+			_turn_no_room = true
 			return false
 		R.spendTurn(v)   # the rules' own charge for one turn: Thorne's rider turn, a skill's free turn, a free pivot, else movement and a turn (Artoo on PR 1876)
 		v["facing"] = posmod(int(v["facing"]) + signi(rot), 6)
@@ -6963,28 +7078,24 @@ func _hand_over() -> void:
 		sfx.turn("player")
 
 
-# true when the acting ship cannot do anything more this round: no movement left, no gun that can fire at any enemy,
-# no ability, boarding or ram, and no brace (turning in place is not counted: see docs/shots/f1 README, vetoable)
+# Issue 2463: a person's ship ends from the shared verdict, with its toast; a bot's from the rules' own test. Follows the
+# current controller: the capture modes hand the battle to the bot mid-game (Astra round 3).
+func _sync_handoff() -> void:
+	if api != null and "human_handoff" in api:
+		api.human_handoff = not bot and not showcase
+
+
+# true when the acting ship cannot do anything more this round. Issue 2463 (R490): the answer is the rules' one,
+# canStillAct through ui_info "can_act" (moves left, a gun that can hit, a useful ability, boarding, ram, Brace), shared
+# with the End ship step below and the AI. Turning in place is not counted (docs/shots/f1 README, vetoable).
 func _nothing_left(id: String) -> bool:
 	var u: Dictionary = VU.get(id, {})
 	if u.is_empty() or u["dead"] or not u["active"]:
 		return false
-	if int(u.get("moveLeft", 0)) > 0:
-		return false
 	var ui := _ui(id)
-	if ui.is_empty():
+	if ui.is_empty() or not ui.has("can_act"):
 		return false
-	for w in ui.get("weapons", []):
-		for t in w.get("targets", []):
-			if t.get("can", false):
-				return false
-	if bool(ui.get("ability", {}).get("ready", false)):
-		return false
-	if not (ui.get("board", []) as Array).is_empty() or ui.get("ram") != null:
-		return false
-	if bool(ui.get("orders", {}).get("brace", false)):
-		return false
-	return true
+	return not bool(ui["can_act"])
 
 
 func _auto_end(id: String) -> void:
@@ -7996,6 +8107,7 @@ func _card_info() -> Dictionary:
 			ready += 1
 	var bear := _red_ring_guns()
 	var nothing := _nothing_left(id)
+	var spent := not bool(ui.get("can_act", true))   # issue 2463: End ship lights from the same answer as the auto end
 	var braced: bool = u["braced"]
 	var can_brace := bool(ui.get("orders", {}).get("brace", false))
 	var mv_st := "now"
@@ -8013,11 +8125,11 @@ func _card_info() -> Dictionary:
 	elif fired:
 		mv_st = "now" if mleft > 0 else ("done" if moved else "off")
 		fi_st = "now" if bear > 0 else "done"
-		en_st = "now" if bear == 0 and mleft == 0 else "todo"
+		en_st = "now" if spent else "todo"
 	elif mleft <= 0:
 		mv_st = "done" if moved else "off"
 		fi_st = "now" if bear > 0 else "off"
-		en_st = "now" if bear == 0 else "todo"
+		en_st = "now" if spent else "todo"
 	var steps := [
 		{"n": 1, "label": "Move", "detail": "%d of %d left" % [maxi(mleft, 0), maxi(speed_v, mleft)] if not fired or mleft > 0 else ("moved" if moved else "held"), "st": mv_st},
 		{"n": 2, "label": "Fire", "detail": ("braced" if braced else ("%d of %d guns ready" % [ready, guns] + (", %d can fire now" % bear if ready > 0 else ""))), "st": fi_st},

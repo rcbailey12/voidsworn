@@ -115,7 +115,7 @@ func _transport_capture(center: Vector3) -> void:
 		PG.note(code)
 		PG.stop_if_any()
 		return
-	var length: float = table.CLS_LEN["Transport"] * table.SHIP_K
+	var length: float = table.drawn(table.CLS_LEN["Transport"])
 	b.add_child(prop)
 	prop.position = center
 	prop.scale = Vector3.ONE * length

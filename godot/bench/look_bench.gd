@@ -77,7 +77,7 @@ const SKIES := [
 ]
 const STORM_HEXES := ["0,0", "1,0", "-1,0", "0,1", "0,-1", "1,-1", "-1,1", "2,-1", "-2,1"]
 # hulls with no faction and class of their own in the battle: drawn from their file at a stated length
-const OBJ_LEN := {"S1_51": 2.56, "S2_23": 2.56, "B23_51": 2.56, "O1_37": 46.0, "O2_37": 17.6, "O3_11": 8.0}
+# issue 2471: object lengths come from the one size law (render/hull_table.gd object_length), never a copy here
 
 var args := {}
 var out := ""
@@ -475,7 +475,8 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 		u["tpl"] = squad_tpl if squad_tpl != "" else ("spore" if fac == "chorus" else "fighter")
 	if code != "":
 		u["code"] = code
-		u["L"] = float(OBJ_LEN.get(code, 10.0))
+		var obj_len := HT.object_length(code)
+		u["L"] = obj_len if obj_len > 0.0 else HT.drawn_length(code, cls)
 	sv.setup(u, pos, true)
 	if MM_TRIAL.has_missing:
 		return null
@@ -1039,7 +1040,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	elif what == "wing":
 		# issue 2042: step a live patrol SquadronWing so its craft weave and draw trails on the shared kit
 		if A.hull != null and A.hull.has_method("step"):
-			A.hull.patrol_limit = 7.5
+			A.hull.patrol_limit = HT.wing_reach()   # issue 2499: the battle wing's own patrol reach
 			A.hull.patrol_target = 1.0
 			A.hull.fit_formation()
 			A.hull.step(0.0)
@@ -1312,7 +1313,7 @@ const PROP_CELL := Vector2i(1280, 720)
 
 
 # the real render/board.gd built over `terrain` (and station holes), in the bench world, for one board of the part
-func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Array, kind: String) -> Node3D:
+func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Array, kind: String, props_world := false) -> Node3D:
 	var hexes := []
 	for q in range(-8, 9):
 		for r in range(-8, 9):
@@ -1325,6 +1326,7 @@ func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Arra
 	rules.w = {"seed": 7, "biome": {"rock": "stone", "planet": 4, "station": kind}}
 	var board: Node3D = load("res://render/board.gd").new()
 	board.name = "prop_board"
+	board.props_world = props_world   # true: the world draws rocks and debris, as in a battle (battle.gd)
 	world.add_child(board)
 	board.build(rules)
 	return board
@@ -1360,6 +1362,15 @@ func _prop_fail(why: String) -> void:
 	_warn("props FAIL " + why)
 
 
+func _bench_disk(rings: int) -> Array:
+	var out: Array = []
+	for q in range(-rings, rings + 1):
+		for r in range(-rings, rings + 1):
+			if absi(q + r) <= rings:
+				out.append([q, r])
+	return out
+
+
 func _props_part() -> void:
 	var tag := "old" if OS.get_environment("VS_1767_OLD") == "1" else "new"
 	prop_failures.clear()
@@ -1371,6 +1382,9 @@ func _props_part() -> void:
 		["ST1_teaching_3hex", ["0,0", "1,0", "0,1"], [], {"station": {"q": 0, "r": 0}, "stationR": 1}, Vector2i(1, 1), "rig"],
 		["ST2_big_19hex", [], [], {"station": {"q": 0, "r": 0}, "stationR": 2}, Vector2i(3, 0), "ring"],
 		["ST3_hole_1hex", [], [{"kind": "station", "cells": [[0, 0]]}], {}, Vector2i(1, 0), "spire"],
+		# issue 2459: a 19 and a 37 hex station hole each draw one station sized to the hole (Ryan's Nov 30 playtest)
+		["ST4_hole_19hex", [], [{"kind": "station", "cells": _bench_disk(2)}], {}, Vector2i(3, 0), "rig"],
+		["ST5_hole_37hex", [], [{"kind": "station", "cells": _bench_disk(3)}], {}, Vector2i(4, 0), "rig"],
 	]
 	for st in stations:
 		var cells: Array = st[1]
@@ -1435,6 +1449,24 @@ func _props_part() -> void:
 			await _prop_still("HK_%s_%s" % [fac, tag], (n as Node3D).global_position, [170, 26])
 			want += 2
 	report["parts"]["props"]["hulk_factions"] = seen.keys()
+	# issue 2459: a 19 hex hulk hole draws one derelict sized to the hole, wreck pieces on its edge hexes
+	_clear()
+	var hh := _prop_board({}, [{"kind": "hulk", "cells": _bench_disk(2)}], {}, [], "")
+	await _prop_still("HH1_hole_19hex_%s" % tag, Vector3.ZERO, [170, 26])
+	want += 2
+	world.remove_child(hh)
+	hh.queue_free()
+	# issue 2459 (RC6, Ryan's b2-8 "a few asteroids surrounding one hulk"): a graveyard wreck field as rules.gd lays it
+	# (a hulk with debris on most of its six neighbours), drawn by the world's living terrain and the board together
+	var wf := {"0,0": "hulk", "1,0": "debris", "0,1": "debris", "-1,1": "debris", "-1,0": "debris", "1,-1": "debris",
+		"4,-2": "hulk", "5,-2": "debris", "4,-1": "debris", "3,-1": "debris", "4,-3": "debris"}
+	await _world({"rock": "stone", "planet": 4}, wf, [{"q": -5, "r": 0}])
+	_clear()
+	var wfb := _prop_board(wf, [], {}, [], "", true)
+	await _prop_still("WF1_wreck_field_%s" % tag, (_hex(0, 0) + _hex(1, 0)) * 0.5, [170, 26])
+	want += 2
+	world.remove_child(wfb)
+	wfb.queue_free()
 	var facs_want := 4 if tag == "old" else 6
 	if seen.size() != facs_want:
 		_prop_fail("graveyard drew %d factions' hulks %s, want %d" % [seen.size(), str(seen.keys()), facs_want])

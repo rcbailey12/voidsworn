@@ -1,4 +1,5 @@
 extends RefCounted
+const A4P := preload("res://assets/ships/a4_props.gd")   # the large station size (issue 2471: one place for sizes)
 # What the renderer needs to know about the game's hulls, taken from ships3d.js: which mesh each faction and class uses
 # (AI_HULLS), how long each class is on the board (CLS_LEN), and the hull finish the A2 test
 # used (base colour, metal, roughness per faction). The hex is HEX_S = 10 (corner radius), as in the game.
@@ -24,10 +25,27 @@ const HULL_LIFT := {"D20_23": 5.15}
 const HI_FILES := {"V1b_r_23": ["V1b_r_23.glb"], "H4_11": ["H4_11.glb"], "C19_51": ["C19_51_shell.glb", "C19_51_kit.glb"],
 	"B16_23": ["B16_23.glb"], "I8_37": ["I8_37.glb"], "D22_23": ["D22_23.glb"]}
 
-# Ships draw SHIP_K times their class length on the board (owner read of the first Godot shots, Oct 26: a frigate should
-# fill most of its hex and capitals overhang, as the browser game's framing shows them)
+# The one size law (RULEBOOK 7.10a, R491, issue 2471): how long a hull draws on the board, from its class length.
+# Small hulls draw SHIP_K times their class length (owner read of the first Godot shots, Oct 26: a frigate should fill
+# most of its hex). Past the knee the drawn length grows more slowly: a cruiser fits its own hex and a battleship reaches
+# about 1.15 hexes (Ryan, Nov 30: "your pick makes sense for big ships"). Then the top tier jumps: every class step is at
+# least 15 percent bigger and the top tier at least 1.45 battleships, 1.65 to 1.85 hexes (Ryan, Nov 30: "they should feel
+# powerful and distinct"; size_law_check holds the ladder). Before it,
+# every hull drew at SHIP_K times its class length, so a dreadnought spanned about 2.5 hexes and neighbours overlapped.
+# Everything that sizes a ship reads drawn() or drawn_length(): ShipView, the battle lineup, effects (through ShipView.L),
+# the campaign podium, the bench and the checks. No other copy of the law may exist (R490).
 const SHIP_K := 1.6
-const SQUADRON_K := 1.5
+# Issue 2499 (Ryan, Nov 30 playtest: "the squadrons look a bit too large now, especially if we're shrinking other ships"):
+# one craft draws under a quarter of a frigate's length (2.27, was 3.79), so a three-craft wing's formation spans under
+# 0.9 of a frigate (size_law_check), and a battle wing's craft patrol within WING_REACH_K of
+# a frigate's drawn length from their hex centre (was half a hex, 8.66), so the wing's three craft fly in about a
+# frigate's length instead of filling the hex. 0.6 is the tightest that keeps the patrol pockets apart (formation_check).
+const SQUADRON_K := 0.9
+const WING_REACH_K := 0.6
+const WING_SPAN_K := 0.9   # a wing's travel formation (its craft slots plus one craft) spans under this many frigates
+const HEX_ACROSS := 17.3205   # HEX_S * sqrt(3): one hex, flat side to flat side, the distance between neighbours
+# [class length, drawn length]: straight lines between the points; SHIP_K up to the knee, the last slope past the end
+const SIZE_CURVE := [[0.0, 0.0], [9.5, 15.0], [14.5, 17.3], [21.0, 20.0], [26.0, 29.0], [31.0, 32.0]]
 const CLS_LEN := {"Squadron": 1.6, "Transport": 11.0, "Frigate": 6.5, "Destroyer": 9.5, "Cruiser": 14.5, "Carrier": 16.5, "Battleship": 21.0,
 	"Dreadnought": 27.0, "Super-dreadnought": 31.0, "Battle-barge": 26.0, "Bio-titan": 28.0, "Ark": 26.0, "Tomb-ark": 28.0}
 # R229: A17's approved claw-tip-to-stern length is 14.6 (its sheet and installed manifest).
@@ -37,6 +55,90 @@ const HULL_LEN := {"C15s_23": 14.6}
 
 static func length_for(code: String, cls: String) -> float:
 	return float(HULL_LEN.get(code, CLS_LEN.get(cls, 10.0)))
+
+
+# The size law: a class (or hull) length in game units to the length it draws on the board, in world units.
+static func drawn(length: float) -> float:
+	for i in range(1, SIZE_CURVE.size()):
+		var a: Array = SIZE_CURVE[i - 1]
+		var b: Array = SIZE_CURVE[i]
+		if length <= float(b[0]) or i == SIZE_CURVE.size() - 1:
+			return lerpf(float(a[1]), float(b[1]), (length - float(a[0])) / (float(b[0]) - float(a[0])))
+	return length * SHIP_K
+
+
+# R497 (Ryan, Nov 30 2026, issue 2501): the top tier covers two hexes in the rules (rules.gd TWO_HEX_CLS, the one list)
+# and draws exactly that long, bow hex to stern hex, so the super ships read distinct and match what they block.
+const RULES := preload("res://rules/rules.gd")
+const TWO_HEX_LEN := HEX_ACROSS * 2.0
+
+
+static func two_hex(cls: String) -> bool:
+	return RULES.TWO_HEX_CLS.has(cls)
+
+
+# The drawn length of a hull on the board (its own HULL_LEN, else its class length, through the size law; a two-hex
+# class draws two hexes long).
+static func drawn_length(code: String, cls: String) -> float:
+	if two_hex(cls):
+		return TWO_HEX_LEN
+	return drawn(length_for(code, cls))
+
+
+# One strike craft's drawn length.
+static func craft_length() -> float:
+	return drawn(float(CLS_LEN["Squadron"])) * SQUADRON_K
+
+
+# Issue 2499: how far a battle wing's craft may reach from their hex centre while they patrol (render/squadron_wing.gd
+# patrol_limit): 6.16 units, against a frigate's 10.26 and a hex's 8.66.
+static func wing_reach() -> float:
+	return drawn(float(CLS_LEN["Frigate"])) * WING_REACH_K
+
+
+# Issue 2499 (Codex sol review on PR 2502: the six-spore Chorus swarm spread 15.68 against a 10.26 frigate): the widest a
+# wing's travel formation may span, craft slots plus one craft length. A wing that would spread wider draws its craft
+# smaller until it fits (render/squadron_wing.gd max_span), so every faction's wing sits below a frigate.
+static func wing_span() -> float:
+	return drawn(float(CLS_LEN["Frigate"])) * WING_SPAN_K
+
+
+# Issue 2471 (R490: no second copy of the law): the board's other objects through the same helpers. A board wreck and the
+# hold beacon go through drawn(); a station is fitted to its own hexes, so its length is its footprint size, kept here.
+const BEACON_SRC_LEN := 7.5        # O3_11's length_world
+const HULK_SRC_LEN := 7.0          # a board wreck draws about 11, most of a destroyer
+const STATION_BASE_LEN := 22.0     # a small station cluster: 22, then 4 more per hex (the O1_37 fallback; T2 is fitted to its hexes)
+const STATION_PER_HEX := 4.0
+const STATION_BIG_HEXES := 5
+const STATION_BIG_LEN := A4P.LARGE_STATION_SIZE   # a cluster of 5 or more station hexes
+const CRAFT_CODES := ["S1_51", "S2_23", "B23_51"]
+
+
+static func beacon_length() -> float:
+	return drawn(BEACON_SRC_LEN)
+
+
+static func hulk_length() -> float:
+	return drawn(HULK_SRC_LEN)
+
+
+static func station_length(hexes: int) -> float:
+	return STATION_BIG_LEN if hexes >= STATION_BIG_HEXES else STATION_BASE_LEN + STATION_PER_HEX * hexes
+
+
+# The drawn length of a non-ship object by its code (craft, station, transport, beacon), or -1 when the code is none of
+# them (a hull: use drawn_length).
+static func object_length(code: String) -> float:
+	if code in CRAFT_CODES:
+		return craft_length()
+	match code:
+		"O1_37":
+			return station_length(STATION_BIG_HEXES)
+		"O2_37":
+			return drawn(float(CLS_LEN["Transport"]))
+		"O3_11":
+			return beacon_length()
+	return -1.0
 
 # hull base colour (sRGB hex), metal, roughness per faction (the A2 test's finish)
 const FINISH := {
