@@ -5,10 +5,10 @@ current solo queue, with every Codex lane paused (R293). It runs the 2357 bench,
 
 | Bat | Issue | Pins | Out |
 | --- | --- | --- | --- |
-| `OPUS2357_BENCH5080B.bat` | 2336 / PR 2357 | NEW: PR 2357 head after run 11; OLD: the main commit that head merged | `opus2357bench5080b` |
+| `OPUS2357_BENCH5080B.bat` | 2336 / PR 2357 | NEW 9bdcc95f (PR 2357 after run 11); OLD 140eaec5 (main it merged) | `opus2357bench5080b` |
 | `OPUS2302_BC7PAIR.bat` | 2302 (PR 2452) | NEW: main 140eaec5 plus the probe `godot/bench/bc7_pair_2302.gd` and `bc7pair_summary.ps1` | `opus2302bc7pair` |
 
-Both fail closed while a pin is a placeholder. The 2357 pins are filled once run 11 pushes.
+The 2357 pins: NEW 9bdcc95f (PR 2357 head after run 11), OLD 140eaec5 (the main commit run 11 merged in).
 
 **The encoder.** Stock Windows templates leave the BC7 encoder out, so `Voidsworn.exe` cannot run the BC7 arm. The pair
 exports the game's pack from the pinned checkout (`--export-pack "Windows Desktop"`, the exe's own filters) and runs it on
