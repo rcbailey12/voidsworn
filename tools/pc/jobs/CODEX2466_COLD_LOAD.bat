@@ -31,7 +31,7 @@ mkdir "%O%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 set "JW_STEP=import"
 set "JW_EXPECT=%O%\import.txt"
-call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 rem job_wrap invokes the pinned tmo.bat, which owns the solo claim and the fresh profile.
