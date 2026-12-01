@@ -39,10 +39,11 @@ def touches(R, tail, z, sizes=None):
     return n
 
 
-CAPPED = (1.0, G['PULSE_MAX'])   # the sizes once the game declares TORP_PULSE_CAP (issue 2465, R504)
+CAPPED = (1.0, 1.12)   # the drawn sizes once the game caps the drawn scale at TORP_PULSE_CAP 1.12 (issue 2465, R504)
 print('game torpedo sizes swept now:', G['SIZES'], '(cap %s)' % G['CAP'])
 cases = [('the sheet\'s bore (%.3f, tail %.2f), capped' % (C['TUBE_R'], C['TUBE_TAIL']), touches(C['TUBE_R'], C['TUBE_TAIL'], C['TUBE_Z'], CAPPED), False),
          ('the sheet\'s bore at the 1.6 accent (no cap)', touches(C['TUBE_R'], C['TUBE_TAIL'], C['TUBE_Z'], (G['ACCENT'],)), True),
+         ('the sheet\'s bore at two plain pulses 1.12 x 1.12', touches(C['TUBE_R'], C['TUBE_TAIL'], C['TUBE_Z'], (1.12 * 1.12,)), True),
          ('planted small bore (0.082, round 4)', touches(0.082, 0.0, C['TUBE_Z'], CAPPED), True),
          ('sheet bore, fittings at the mouth (tail 0)', touches(C['TUBE_R'], 0.0, C['TUBE_Z'], CAPPED), True)]
 bad = 0

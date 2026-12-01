@@ -10,9 +10,10 @@
 #   the firing ship's ka = max(L / SCALE_K_DIV clamped, VIS_K_FIRE) (fx_ship.gd scale_k, fx_weapons.gd volley);
 #   each round pk = ka x the volley pulse size (plain 0.82 to 1.12, the accent 1.6: _volley_pattern), drawn at rk = pk x
 #     ROUND_SIZE.torp; the body node is scaled rk x unit (fx_weapons.gd _projectile_body; unit 1.0 in battle.gd);
-#   the sweep runs pulse 1.0, the plain maximum (1.12) and the accent the game draws: 1.6 until the game declares
-#     `const TORP_PULSE_CAP` (issue 2465, PR 2489, Ryan's pick R504: min(pulse, 1.12)), then that cap. So until the cap lands the
-#     Harrow's R504 bore fails here on purpose and the Harrow is not rebaked;
+#   the drawn scale is the volley size x the pulse size (both up to 1.6), so the sweep runs 1.0, 1.12 x 1.12 and 1.6 x 1.6
+#     until the game declares and uses `const TORP_PULSE_CAP` on the drawn scale (issue 2465, PR 2489, R504), then at most that
+#     cap; the slide always runs the full raw travel. Until the cap lands the Harrow's R504 bore fails here on purpose and the
+#     Harrow is not rebaked;
 #   it starts with its origin on the hard point (the tube's exit) and slides LAUNCH_PUSH.torp x pk out along the launch direction
 #     (_launch, _launch_step), which for a tube pointing up past LAUNCH_MAX_RISE is tipped down to it (_launch_dir).
 # A touch is either the round's surface crossing a face (BVH overlap) or a point of a face inside the round's envelope (its
@@ -52,18 +53,24 @@ def game():
         KMIN=_gd('godot/fx/fx_ship.gd', r'const SCALE_K_MIN := ([\d.]+)'),
         KMAX=_gd('godot/fx/fx_ship.gd', r'const SCALE_K_MAX := ([\d.]+)'),
         SHIP_K=_gd('godot/render/hull_table.gd', r'const SHIP_K := ([\d.]+)'))
-    # Artoo on PR 2446 (1122b206): test the size the pinned game draws, not a planned one. The torpedo's drawn pulse is capped only
-    # when the game declares `const TORP_PULSE_CAP := <x>` (issue 2465, PR 2489, in fx_weapons.gd or weapon_weight.gd); until
-    # then the accent (1.6) is swept too, so a Harrow build fails TORP_SWEEP and cannot be rebaked before the cap lands.
+    # What the pinned game draws (Artoo and Codex sol on PR 2446): a torpedo's size is applied twice, the volley's variation size
+    # (_shot: ka *= size) and then the launch pulse's (_launch: pk = k * pulse size), each up to the accent (1.6) or the plain
+    # maximum (1.12). So the drawn scale is the PRODUCT, up to 1.6 x 1.6 uncapped (1.12 x 1.12 even with no accent). The game caps
+    # it only when it declares `const TORP_PULSE_CAP := <x>` (issue 2465, PR 2489, R504) and uses it in a min()/minf() on the
+    # drawn scale; then the drawn round is at most the cap. The slide (LAUNCH_PUSH x pk) is not capped, so the sweep always
+    # slides the full raw travel. A declaration alone is not proof: the Board reruns this on the combined pin before the merge.
     cap = None
     for f in (FXW, 'godot/fx/weapon_weight.gd'):
         fp = os.path.join(REPO, f)
         if os.path.exists(fp):
-            m = re.search(r'const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', open(fp).read())
-            if m:
+            txt = open(fp).read()
+            m = re.search(r'const TORP_PULSE_CAP\s*:?=\s*([\d.]+)', txt)
+            if m and re.search(r'minf?\([^)\n]*TORP_PULSE_CAP', txt):
                 cap = float(m.group(1))
     g['CAP'] = cap
-    g['SIZES'] = (1.0, g['PULSE_MAX']) if cap is not None and cap <= g['PULSE_MAX'] else (1.0, g['PULSE_MAX'], cap if cap is not None else g['ACCENT'])
+    raw = (1.0, g['PULSE_MAX'] * g['PULSE_MAX'], g['ACCENT'] * g['ACCENT'])
+    g['TRAVEL'] = max(raw)                                  # the slide is never capped
+    g['SIZES'] = tuple(sorted({min(r, cap) for r in raw})) if cap is not None else raw
     return g
 
 
@@ -202,7 +209,7 @@ class Sweep:
         self.ka = max(min(max(L / self.G['DIV'], self.G['KMIN']), self.G['KMAX']), self.G['VIS_K'])
         big = max(self.G['SIZES'])
         rr = rnd.R * self.ka * big * self.G['ROUND'] / self.S + 0.05
-        far = self.G['PUSH'] * self.ka * big / self.S + 0.05
+        far = self.G['PUSH'] * self.ka * self.G['TRAVEL'] / self.S + 0.05
         tail = rnd.tail * self.ka * big * self.G['ROUND'] / self.S + 0.05
         lo = Vector((min(p.x for p, _ in self.points) - tail, min(p.y for p, _ in self.points) - rr - far, min(p.z for p, _ in self.points) - rr))
         hi = Vector((max(p.x for p, _ in self.points) + far, max(p.y for p, _ in self.points) + rr + far, max(p.z for p, _ in self.points) + rr + far))
@@ -210,7 +217,8 @@ class Sweep:
         self.pts = {g: samples(V, F, box=(lo, hi) if g == box_hull else None) for g, (V, F) in pieces.items() if V}
 
     def scale(self, size):
-        return self.ka * size * self.G['ROUND'] / self.S, self.G['PUSH'] * self.ka * size / self.S
+        """the drawn round's scale at this drawn size, and the slide: the full raw travel, which the game never caps"""
+        return self.ka * size * self.G['ROUND'] / self.S, self.G['PUSH'] * self.ka * max(size, self.G['TRAVEL']) / self.S
 
     def run(self, size, tilt=False, steps=32):
         """per piece: the poses that touch [(launch point index, slide in world units, envelope gap in model units)] and the closest
