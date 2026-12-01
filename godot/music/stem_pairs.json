@@ -71,13 +71,13 @@
    "file": "directorate_2485_full.ogg",
    "gain_db": 0.0,
    "loop_from": 0.0,
-   "sec": 72.5
+   "sec": 40.0
   },
   "directorate_2485_calm": {
    "file": "directorate_2485_calm.ogg",
    "gain_db": 0.0,
    "loop_from": 0.0,
-   "sec": 72.5
+   "sec": 40.0
   },
   "hullbreaker_2485_full": {
    "file": "hullbreaker_2485_full.ogg",
@@ -119,7 +119,7 @@
    "file": "map_s1_2485.ogg",
    "gain_db": 0.0,
    "loop_from": 0.0,
-   "sec": 58.40304166666667
+   "sec": 43.80229166666667
   },
   "map_s2_2485": {
    "file": "map_s2_2485.ogg",
@@ -131,7 +131,7 @@
    "file": "map_s3_2485.ogg",
    "gain_db": 0.0,
    "loop_from": 0.0,
-   "sec": 58.1818125
+   "sec": 50.909083333333335
   }
  },
  "map_loops": {
