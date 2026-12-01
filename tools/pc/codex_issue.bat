@@ -126,11 +126,15 @@ if defined TLV (
 if errorlevel 1 exit /b 14
 rem Validate and claim before checkout, Base/resume merges, preflight or agent work (issue 888).
 if not defined CODEX_CAP set "CODEX_CAP=21600"
-rem Optional fast tier (Ryan, Dec 1 2026, R514): CODEX_SERVICE_TIER=priority adds -c service_tier=priority. Any other value is refused.
+rem Optional speed tier (Ryan, Dec 1 2026, R514): CODEX_SERVICE_TIER=priority (Fast) or ultrafast. Any other value is refused.
 set "CODEX_TIER_ARG="
-if defined CODEX_SERVICE_TIER if /i not "%CODEX_SERVICE_TIER%"=="priority" (echo refused: CODEX_SERVICE_TIER may only be priority>> "%O%\result.txt" & exit /b 2)
-if defined CODEX_SERVICE_TIER set "CODEX_TIER_ARG=-c service_tier=priority"
-if defined CODEX_SERVICE_TIER echo service_tier requested: priority (not proof Codex served it)>> "%O%\result.txt"
+if not defined CODEX_SERVICE_TIER goto :tierdone
+set "CODEX_TIER_IN=%CODEX_SERVICE_TIER:"=%"
+if /i "%CODEX_TIER_IN%"=="priority" set "CODEX_TIER_ARG=-c service_tier=priority"
+if /i "%CODEX_TIER_IN%"=="ultrafast" set "CODEX_TIER_ARG=-c service_tier=ultrafast"
+if not defined CODEX_TIER_ARG (echo refused: CODEX_SERVICE_TIER must be priority or ultrafast>> "%O%\result.txt" & exit /b 2)
+echo service tier requested, not proof Codex served it: %CODEX_TIER_ARG%>> "%O%\result.txt"
+:tierdone
 %COMMON% announce "%O%" "%N%" codex "%R%" "%CODEX_CAP%" "codex_issue.bat %N%" "%PUSHMODE%" "%ASSIGNED_BRANCH%"
 if errorlevel 1 exit /b 14
 set "SPARSE="
