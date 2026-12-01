@@ -1868,7 +1868,6 @@ func _finish_shield_skins() -> void:
 # run over, so alternate first pick when both queues need frames. Timed hits,
 # shield breaks and death cues still run on their due step.
 const LIVE_MESH_BUDGET := 1500   # microseconds, soft budget on the main thread
-const DYING_PIECE_BUDGET := 4000  # microseconds, the per-piece budget on main before issue 2336
 var _damage_ready: Array = []
 var _pieces_first := false
 
@@ -1902,7 +1901,7 @@ func _step_mesh_work(deadline: int) -> void:
 		_build_death_pieces()
 		return
 	if _dying_pieces_first():
-		_build_death_pieces()
+		_build_death_pieces(deadline)
 		if Time.get_ticks_usec() < deadline:
 			_apply_one_ready_damage()
 		return
@@ -1928,12 +1927,9 @@ func _dying_pieces_first() -> bool:
 func _build_death_pieces(deadline := -1) -> void:
 	if _piece_builds.is_empty():
 		return
-	# Build whole pieces during the tell, with the former budget only for the
-	# dying ship. Speculative installs still use the shared, sliced budget.
+	# Give the dying ship the first slice, not a larger frame budget.
 	var dying := not defer_initial_cuts and _dying_pieces_first()
-	if dying:
-		deadline = Time.get_ticks_usec() + DYING_PIECE_BUDGET
-	elif deadline < 0:
+	if deadline < 0:
 		deadline = Time.get_ticks_usec() + (LOAD_PIECE_BUDGET if defer_initial_cuts else LIVE_MESH_BUDGET)
 	# issue 1434 (LOAD22 cold s25: 83 pipelines in one 6.9 s draw): each piece's new materials make its pipelines, so under
 	# the load cover a frame builds a few pieces (a call past its deadline builds one), not a time budget's worth

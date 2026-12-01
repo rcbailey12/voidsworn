@@ -1635,7 +1635,7 @@ static func _cut_layout(fx, s, cause: String) -> Dictionary:
 
 
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
-static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null) -> void:
+static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null, refresh := false) -> void:
 	if fx.get("closed") == true:   # issue 1435: a released fx takes no new cuts
 		return
 	if fx.get("passive") == true:   # issue 1434: the title backdrop never dies
@@ -1705,8 +1705,12 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	if cut == null:
 		cut = CutWork.new()
 		cut.inputs = inputs
+		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
+		cut.build_live_meshes = not under_cover and shared_cuts == null
 		if not s.dead:
 			cut.skip_lods()
+		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
+		cut.use_helpers = not refresh
 		_init_dirs()
 		var share_lanes: bool = under_cover and fx.ships.size() > 1
 		cut.task = fx.submit_death_cut(_run_cut.bind(cut, fx.cut_abort, share_lanes))
@@ -1754,9 +1758,13 @@ static func damage_settled(fx, s) -> void:
 class CutWork extends RefCounted:
 	var task := -1
 	var inputs: Dictionary
+	var build_live_meshes := false
+	var use_helpers := true
 	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
 	# Optional LOD results are only read after joining the task.
 	var pieces: Array
+	var base_meshes: Array[ArrayMesh]
+	var lod_meshes: Array[ArrayMesh]
 	var lods: Array
 	var cut_usec := 0
 	var hulls_usec := 0
@@ -1788,9 +1796,10 @@ class CutWork extends RefCounted:
 		_progress_lock.unlock()
 		return value
 
-	func publish_base(value: Array) -> void:
+	func publish_base(value: Array, meshes: Array[ArrayMesh]) -> void:
 		_progress_lock.lock()
 		pieces = value
+		base_meshes = meshes
 		_base_ready = true
 		_stage = "LOD"
 		_progress_lock.unlock()
@@ -1838,10 +1847,18 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if abort.cancelled():
 				return
 			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, job["plan"], i)
-	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
-	# From here on the worker only reads pieces and never touches the renderer.
-	work.publish_base(pieces)
 	var tm := Time.get_ticks_usec()
+	var base_meshes: Array[ArrayMesh] = []
+	if work.build_live_meshes:
+		work.set_stage("piece meshes")
+		for pc in pieces:
+			var mesh := _piece_geometry(pc, [], abort)
+			if mesh == null:
+				return
+			base_meshes.append(mesh)
+	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
+	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
+	work.publish_base(pieces, base_meshes)
 	var lods: Array = []
 	for pc in pieces:
 		if work.lods_skipped():
@@ -1856,6 +1873,20 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		lods.append(levels)
 	if abort.cancelled():
 		return
+	if work.build_live_meshes and not work.lods_skipped():
+		# Only replace the meshes that have LODs, and never hold up the published base.
+		var meshes := base_meshes.duplicate()
+		for i in lods.size():
+			if work.lods_skipped():
+				break
+			var levels: Array = lods[i]
+			if levels.any(func(level: Dictionary) -> bool: return not level.is_empty()):
+				var mesh := _piece_geometry(pieces[i], levels, abort)
+				if mesh == null:
+					return
+				meshes[i] = mesh
+		if not work.lods_skipped():
+			work.lod_meshes = meshes
 	work.mesh_usec = Time.get_ticks_usec() - tm
 	work.lods = lods
 	work.set_stage("cut ready")
@@ -1901,6 +1932,8 @@ static func finish_precompute(fx, s) -> bool:
 		job["out"] = pieces
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
+		if cut.build_live_meshes:
+			job["prepared_meshes"] = cut.lod_meshes if worker_done and not cut.lod_meshes.is_empty() else cut.base_meshes
 		if worker_done:
 			job["mesh_usec"] = cut.mesh_usec
 			job["lods"] = cut.lods  # immutable index arrays can also be shared by ships with identical cuts
@@ -1910,38 +1943,39 @@ static func finish_precompute(fx, s) -> bool:
 	return true
 
 
-# Issue 600 (R118): build pieces a few at a time within a main-thread budget while the split is still ahead.
-# Once the split is due, a negative deadline finishes the remaining meshes, materials and shapes on this frame.
+# Issue 2336: live geometry is already built. The main-thread slice paints it and gives it its collision shape.
+# Shared cuts under load cover still build private meshes a surface at a time.
 static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	if s.has_meta("death_hidden") or fx.ships.get(s.id) != s:
 		return true
 	var t0 := Time.get_ticks_usec()
 	var meshes: Array = job["meshes"]
+	var prepared: Array = job.get("prepared_meshes", [])
 	var lods: Array = job.get("lods", [])
 	var pieces: Array = job.get("out", []) if job.get("out") != null else []
 	var budgeted := deadline >= 0
-	var slice_surfaces := budgeted and not bool(job.get("death_priority", false))
 	while meshes.size() < pieces.size():
 		var i := meshes.size()
 		var pc: Dictionary = pieces[i]
-		var mesh: ArrayMesh = job.get("upload_mesh")
-		if mesh == null:
-			mesh = ArrayMesh.new()
-		var first := int(job.get("upload_surface", 0))
-		var levels: Array = lods[i] if i < lods.size() else []
-		for si in range(first, _piece_surface_count(pc)):
-			var upload_start := Time.get_ticks_usec()
-			_upload_piece_surface(mesh, pc, si, levels)
-			fx.pend("piece_mesh_upload", upload_start)
-			if slice_surfaces and Time.get_ticks_usec() >= deadline:
-				# The next slice resumes this piece without uploading any surface twice.
-				job["upload_mesh"] = mesh
-				job["upload_surface"] = si + 1
-				job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
-				fx.pend("piece_meshes", t0)
-				return false
-		job.erase("upload_mesh")
-		job.erase("upload_surface")
+		var mesh: ArrayMesh = prepared[i] if not prepared.is_empty() else job.get("upload_mesh")
+		if prepared.is_empty():
+			if mesh == null:
+				mesh = ArrayMesh.new()
+			var first := int(job.get("upload_surface", 0))
+			var levels: Array = lods[i] if i < lods.size() else []
+			for si in range(first, _piece_surface_count(pc)):
+				var upload_start := Time.get_ticks_usec()
+				_upload_piece_surface(mesh, pc, si, levels)
+				fx.pend("piece_mesh_upload", upload_start)
+				if budgeted and Time.get_ticks_usec() >= deadline:
+					# The next slice resumes this piece without uploading any surface twice.
+					job["upload_mesh"] = mesh
+					job["upload_surface"] = si + 1
+					job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
+					fx.pend("piece_meshes", t0)
+					return false
+			job.erase("upload_mesh")
+			job.erase("upload_surface")
 		pc["dstyle"] = dstyle(s)
 		var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
 		# Heat only changes the seam. These cold faces take the darker finish of their own scorched hull.
@@ -1968,7 +2002,6 @@ static func _piece_mesh(pc: Dictionary, weathered := false, fx = null) -> ArrayM
 	return _piece_materials(_piece_geometry(pc), pc, weathered, fx)
 
 
-# The renderer only sees this step on the main thread, after the worker publishes the base cut.
 static func _piece_surface_count(pc: Dictionary) -> int:
 	return (pc["surfs"] as Array).size() + int(pc.has("cap"))
 
@@ -1985,9 +2018,11 @@ static func _upload_piece_surface(am: ArrayMesh, pc: Dictionary, si: int, lods: 
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, pc["cap"])
 
 
-static func _piece_geometry(pc: Dictionary, lods: Array = []) -> ArrayMesh:
+static func _piece_geometry(pc: Dictionary, lods: Array = [], abort: CutAbort = null) -> ArrayMesh:
 	var am := ArrayMesh.new()
 	for si in _piece_surface_count(pc):
+		if abort != null and abort.cancelled():
+			return null
 		_upload_piece_surface(am, pc, si, lods)
 	return am
 
@@ -2411,7 +2446,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# 5.4 s, longer than a capital's 2.67 s death, so a kill before the cut was ready lost its pieces.
 	var surfs: Array = job["surfs"]
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
-	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0
+	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (progress == null or progress.use_helpers)
 	var lanes := _reserve_cut_lanes(surfs.size(), share_lanes) if parallel and not plan.is_empty() and surfs.size() > 1 else 0
 	if lanes == 0:
 		for sd in surfs:
@@ -3580,7 +3615,7 @@ static func _update_dying(fx, s) -> void:
 		if is_instance_valid(pose["mi"]): (pose["mi"] as Node3D).global_transform = s.root.global_transform * motion * (pose["pose"] as Transform3D)
 
 
-# Never join an unfinished worker on the split frame. If the base cut is ready, finish its upload when the split is
+# Never join an unfinished worker on the split frame. If the base cut is ready, finish its attachment when the split is
 # due. Use a built previous cut only if it has the same damage. Otherwise the hull holds its tell: issue 1232, a capital
 # killed before its first cut was ready (A16's cut ran 5.4 s on the PC against a 2.67 s death) popped with no pieces.
 # The wait is capped: a cut still running cold_cut_wall seconds of real time after the death ends in the no-pieces pop, so

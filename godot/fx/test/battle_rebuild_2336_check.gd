@@ -169,6 +169,7 @@ func _split_with_lods_held(battle: Node3D) -> void:
 	var effects: FX = battle.gfx
 	var ship := _ship(battle, effects)
 	var cut := HeldLods.new()
+	cut.build_live_meshes = true
 	_start_dense_cut(effects, ship, cut)
 	var deadline := Time.get_ticks_msec() + WAIT_MS
 	var entered := cut.entered.try_wait()
@@ -182,10 +183,15 @@ func _split_with_lods_held(battle: Node3D) -> void:
 		"a dying hull collects the base cut without joining held LOD prep")
 	# Drop the queued install to exercise split recovery without changing the piece budget.
 	effects._piece_builds.clear()
+	effects.prof_take()
 	DEATH._break_up_when_ready(effects, ship, "blast", Color.WHITE, effects.now + 1.0)
 	_check(DEATH.cut_wait_stage(ship).begins_with("upload slice"), "the wait reports a missing upload")
 	for i in 3:
 		effects.step(1.0 / 60.0)
 	_check(ship.has_meta("death_hidden") and not WorkerThreadPool.is_task_completed(cut.task),
-		"the split reschedules its upload and finishes while LOD prep is still held")
+		"the split reschedules its install and finishes while LOD prep is still held")
 	cut.resume.post()
+	var job: Dictionary = ship.get_meta("cut_job", {})
+	var meshes: Array = job.get("meshes", [])
+	_check(not cut.base_meshes.is_empty() and not meshes.is_empty() and meshes[0] == cut.base_meshes[0]
+		and not effects.prof_take().has("piece_mesh_upload"), "the split uses the worker's mesh without uploading it again")

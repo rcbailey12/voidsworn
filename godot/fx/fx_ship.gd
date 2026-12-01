@@ -643,7 +643,7 @@ func _build_trails(fx) -> void:
 		fx.add_child(mi)
 		mi.global_transform = Transform3D.IDENTITY
 		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1,
-			"uniforms": TrailUniforms.new()})
+			"uniforms": TrailUniforms.new(), "anchored": false, "head": Vector3.INF, "dir": Vector3.INF})
 
 
 # The main warm-up also draws this exact mesh and shader format under its cover.
@@ -794,34 +794,37 @@ func _update_trails(fx, _moved: bool) -> bool:
 	if _trails.is_empty():
 		return false
 	var visible_tail := false
-	var xfm = xf()
 	# issue 1586 (Neon on PR 1666): a torch death's over-flaring drive keeps its exhaust while the flare runs, from the
 	# nozzles where the spiralling hull really is
 	var flaring: bool = dead and not _death_draining and not death_big and fx.now < float(get_meta("death_flare_until", -1.0)) and has_meta("death_motion")
-	if flaring:   # the same pose fx_death._small_pose gives the dying hull
-		xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
-	var lvl = clampf(_eng_cur, 0.0, 2.0)
+	var lvl := clampf(_eng_cur, 0.0, 2.0)
 	var style: int = 1 if eng_soot else int(fac["trail"])
 	# Let old exhaust cool in place, without sampling or anchoring to the pinched or hidden hull.
 	var rift_pose: bool = _rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)
+	var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
+	var xfm := Transform3D.IDENTITY
+	if active_burn:
+		xfm = xf()
+		if flaring:   # the same pose fx_death._small_pose gives the dying hull
+			xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
 	for ti in _trails.size():
 		var t: Dictionary = _trails[ti]
 		var hist: Array = t["hist"]
 		var changed := false
-		# Neon on PR 1631: the sick nozzle's ribbon gutters with its plume (one trail per nozzle, in order); the dim samples
-		# still go in, so the ribbon fades through the gap instead of bridging it bright
-		var lvl_t: float = lvl * (sick_gate(fx.now, fx.reduce_flashing) if ti == sick_nozzle else 1.0)
-		if dead_nozzles.has(ti):
-			lvl_t = 0.0   # issue 1741: a dead nozzle lays no fresh trail (the dim samples let the old ribbon fade out)
-		# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no 0.3 * plume stern gap).
-		var start: Vector3 = xfm * (t["p"] as Vector3)
-		var back_dir: Vector3 = (xfm.basis * (t["d"] as Vector3)).normalized()
 		# Each sample belongs to world space for its entire life. Turning, stopping
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
-		var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
+		var start := Vector3.ZERO
+		var anchored := active_burn and not dead_nozzles.has(ti)
 		if active_burn:
-			if hist.is_empty() or ((hist[0][0] as Vector3).distance_to(start) > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or (hist[0][0] as Vector3).distance_to(start) > 1.2 * fx.unit)):
+			# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no stern gap).
+			start = xfm * (t["p"] as Vector3)
+			var move := 0.0 if hist.is_empty() else (hist[0][0] as Vector3).distance_to(start)
+			if hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)):
+				# A sick or dead nozzle still lays dim samples so the old ribbon fades through the gap.
+				var lvl_t := 0.0
+				if anchored:
+					lvl_t = lvl * (sick_gate(fx.now, fx.reduce_flashing) if ti == sick_nozzle else 1.0)
 				hist.push_front([start, _tclock, lvl_t])
 				changed = true
 		while not hist.is_empty() and (hist.size() > TRAIL_PTS or _tclock - float(hist.back()[1]) >= TRAIL_LIFE):
@@ -836,9 +839,17 @@ func _update_trails(fx, _moved: bool) -> bool:
 		if changed:
 			_trail_upload(mat, hist, t["uniforms"])
 		mat.set_shader_parameter("trail_clock", _tclock)
-		mat.set_shader_parameter("anchor_head", 1.0 if (active_burn and not dead_nozzles.has(ti)) else 0.0)
-		mat.set_shader_parameter("head_world", start)
-		mat.set_shader_parameter("head_dir", back_dir)
+		if anchored != bool(t["anchored"]):
+			t["anchored"] = anchored
+			mat.set_shader_parameter("anchor_head", float(anchored))
+		if anchored:
+			var back_dir := (xfm.basis * (t["d"] as Vector3)).normalized()
+			if start != t["head"]:
+				t["head"] = start
+				mat.set_shader_parameter("head_world", start)
+			if back_dir != t["dir"]:
+				t["dir"] = back_dir
+				mat.set_shader_parameter("head_dir", back_dir)
 		if int(t["style"]) != style:
 			t["style"] = style
 			mat.set_shader_parameter("trail_style", float(style))
@@ -2720,7 +2731,7 @@ func _cut_refresh(fx) -> void:
 		set_meta("cut_prev", get_meta("cut_job"))
 		remove_meta("cut_job")
 	var t_c := Time.get_ticks_usec()
-	DEATH.precompute(fx, self, str(get_meta("cut_after_damage", "blast")))
+	DEATH.precompute(fx, self, str(get_meta("cut_after_damage", "blast")), false, null, true)
 	fx.pend("cut_start", t_c)
 
 
