@@ -11,6 +11,17 @@ function Log($line) {
   }
   Write-Host $line
 }
+function Open-JanitorLog($root) {
+  # A skipped run can overlap an active one. Give each invocation a log it owns.
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+  $path = Join-Path $root "janitor_$stamp-$([guid]::NewGuid().ToString('N')).txt"
+  $file = [IO.File]::Open($path, 'CreateNew', 'Write', 'Read')
+  try {
+    $writer = [IO.StreamWriter]::new($file, $utf8)
+    $writer.AutoFlush = $true
+    return $writer
+  } catch { $file.Dispose(); throw }
+}
 function Install-JanitorTask([bool]$preview) {
   if ((Get-TimeZone).Id -ne 'Central Standard Time') { throw 'The PC must be on Central Time for the 3:30 AM schedule.' }
   $name = 'Voidsworn Janitor'
@@ -1191,7 +1202,7 @@ function Review-HeldGpuSlots($dryRun) {
 
 function Invoke-StorageUpkeep($root, $now, $dryRun) {
   foreach ($file in (Get-Item -LiteralPath $root -Force).EnumerateFiles('janitor_*.txt')) {
-    if ($file.Name -cnotmatch '\Ajanitor_[0-9]{8}-[0-9]{4}\.txt\z' -or
+    if ($file.Name -cnotmatch '\Ajanitor_[0-9]{8}-[0-9]{4}(?:-[0-9a-f]{32})?\.txt\z' -or
         ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.LastWriteTimeUtc -ge $now.AddDays(-30)) { continue }
     if (Get-BoardKeepReason $file.FullName) { continue }
     if ($dryRun) { Log "would remove old janitor log: $($file.Name)"; continue }
@@ -1238,59 +1249,66 @@ $now = [DateTime]::UtcNow
 $salvageRoot = Join-Path $root 'salvage'
 $soloClaim = $false
 $lock = $null; $drive = $null; $script:log = $null
+$freeBefore = $null; $after = $null; $exitCode = 0
 $script:diskReasons = [Collections.Generic.List[string]]::new()
 $reportDisk = $false; $startedScan = $false
 try {
+  Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
+  if (-not $dryRun) { $script:log = Open-JanitorLog $root }
   if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+  $mode = if ($dryRun) { 'dry run' } elseif ($automatic) { $trigger } else { 'manual' }
+  Log "janitor $mode at $($now.ToString('o'))"
+  if (-not $dryRun) { Log "janitor script: $PSCommandPath" }
+  $disk = Get-PcDiskSettings (Join-Path $root 'work217/runner_settings.txt')
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))
+  $freeBefore = Read-PcFreeBytes $drive
+  Log ("free space before: $freeBefore bytes ({0:N1} GB), target $($disk.Target) GB" -f ($freeBefore / 1GB))
   $night = ''
   if ($trigger -eq '--nightly') {
     $central = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($now, 'Central Standard Time')
-    if ($central.Hour -lt 3 -or $central.Hour -ge 6) { exit 0 }
+    if ($central.Hour -lt 3 -or $central.Hour -ge 6) { Log 'janitor skipped: outside the nightly window'; exit 0 }
     $night = $central.ToString('yyyyMMdd')
   }
-  Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   Assert-PlainDirectory (Get-Item -LiteralPath $temp -Force)
-  $disk = Get-PcDiskSettings (Join-Path $root 'work217/runner_settings.txt')
-  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))
-  $deepRun = ($dryRun -or $trigger -eq '--low-space') -and (-not $test -or $env:PC_TEST_SPACE_FREE_MB)
+  $deepRun = ($dryRun -or $trigger -in @('--low-space','--nightly')) -and (-not $test -or $env:PC_TEST_SPACE_FREE_MB)
   $script:stopAtTarget = $deepRun -and -not $dryRun
   $reportDisk = $trigger -eq '--low-space' -and (-not $test -or $env:PC_TEST_SPACE_FREE_MB)
-  $freeBefore = Read-PcFreeBytes $drive
   $script:emergencyDisk = $reportDisk -and $freeBefore -lt $disk.Floor * 1GB
-  if (Test-DeepTarget) {
+  if ($trigger -eq '--low-space' -and (Test-DeepTarget)) {
+    Log 'janitor skipped: free space already meets target'
     Update-PcDiskAlert $root $freeBefore $disk.Floor
     exit 0
   }
   if (-not $dryRun) {
     if (Cleanup-Paused) {
-      if ($trigger -ne '--nightly') { Log 'janitor skipped during the PC pause' }
+      Log 'janitor skipped during the PC pause'
       exit 0
     }
     try { $lock = Open-JanitorLock (Join-Path $root 'janitor.lock') ($trigger -eq '--low-space') }
     catch {
-      # After a job, a busy lock means another cleanup is already running: skip without a word.
-      if ($trigger -ne '--after-job') { Log "janitor lock in use or unavailable: $($_.Exception.Message)" }
+      Log "janitor lock in use or unavailable: $($_.Exception.Message)"
       exit 0
     }
     $soloClaim = Test-JanitorGpuClaim -SoloOnly
     # A solo deferral leaves the nightly date or hourly allowance available for a later run.
-    if ($automatic -and -not $soloClaim -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) { exit 0 }
-    $logPath = Join-Path $root "janitor_$((Get-Date).ToString('yyyyMMdd-HHmm')).txt"
-    $logItem = Get-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
-    if ($logItem -and ($logItem -isnot [IO.FileInfo] -or ($logItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-      throw 'janitor log is not a plain file'
+    if ($automatic -and -not $soloClaim -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) {
+      $allowance = if ($trigger -eq '--nightly') { 'nightly' } elseif ($script:emergencyDisk) { '10-minute emergency' } else { 'hourly' }
+      Log "janitor skipped: $allowance allowance already used"
+      exit 0
     }
-    $script:log = New-Object IO.StreamWriter($logPath, $true, $utf8)
-    $script:log.AutoFlush = $true
   }
   if ($soloClaim -and $trigger -eq '--nightly') {
     Log 'deferred nightly: a GPU solo claim is active'
     exit 0
   }
-  $mode = if ($dryRun) { 'dry run' } elseif ($automatic) { $trigger } else { 'manual' }
-  Log "janitor $mode at $($now.ToString('o'))"
   if ($soloClaim) {
     Log "deferred $($trigger.Substring(2)) disk scans: a GPU solo claim is active"
+    exit 0
+  }
+  if ($trigger -eq '--nightly' -and (Test-DeepTarget)) {
+    Log 'janitor skipped disk scans: free space already meets target'
+    $script:boardKeep = Read-JanitorKeepList
+    Invoke-StorageUpkeep $root $now $false
     exit 0
   }
   $deferJobs = $trigger -eq '--after-job' -and (Test-JanitorGpuClaim)
@@ -1308,7 +1326,6 @@ try {
   $script:resume = Read-JanitorResume $resumePath
   $resumeAt = $script:resume.Clone()
   foreach ($key in $resumeAt.Keys) { $script:resume[$key] = '' }
-  Log ("free space before: $freeBefore bytes ({0:N1} GB), target $($disk.Target) GB" -f ($freeBefore / 1GB))
   if ($dryRun) { Write-LegacyJobRepos $root }
   $script:boardKeep = Read-JanitorKeepList
   Log "Board keep list: $($script:boardKeep.Count) paths"
@@ -1328,7 +1345,7 @@ try {
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
   if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }
-  if (-not $deferJobs) {
+  if (-not $deferJobs -and -not (Test-DeepTarget)) {
     try { Review-HeldGpuSlots $dryRun }
     catch { Log "GPU slot holds kept: $($_.Exception.Message)" }
   }
@@ -1427,16 +1444,27 @@ try {
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
   }
 } catch {
+  $exitCode = 1
   Log "janitor stopped: $($_.Exception.Message)"
-  exit 1
 } finally {
   if ($startedScan) {
     if ($script:plannedFreeTally) { $script:wouldFreeBytes += (Complete-FreeTally $script:plannedFreeTally).Free }
     $verb = if ($dryRun) { 'would be freed' } else { 'freed' }
     Write-CleanupKinds $verb
     Log ("space ${verb}: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals; hard links shared outside the removal set are not counted; $($script:cannotRemoveCount) folders another account owns cannot be removed and are not counted" -f ($script:wouldFreeBytes / 1GB))
-    $after = Read-PcFreeBytes $drive
-    Log "free space after: $after bytes"
+  }
+  if ($script:log) {
+    if ($null -eq $freeBefore) { Log 'free space before: unavailable' }
+    try { if ($drive) { $after = Read-PcFreeBytes $drive } }
+    catch { Log "could not read final free space: $($_.Exception.Message)" }
+    if ($null -eq $after) { Log 'free space after: unavailable' }
+    else { Log ("free space after: $after bytes ({0:N1} GB)" -f ($after / 1GB)) }
+    if ($null -ne $after -and $null -ne $freeBefore) {
+      Log ('observed space freed: {0:N3} GB (disk free space change)' -f (($after - $freeBefore) / 1GB))
+    } else { Log 'observed space freed: unavailable' }
+    if ($startedScan) { Log 'all done' }
+  } elseif ($startedScan) {
+    Log "free space after: $(Read-PcFreeBytes $drive) bytes"
     Log 'all done'
   }
   if ($reportDisk -and ($startedScan -or $script:diskReasons.Count)) {
@@ -1445,7 +1473,11 @@ try {
     if ($reasons.Count -eq 201) { $reasons += 'More kept items are listed in the janitor log.' }
     Update-PcDiskAlert $root (Read-PcFreeBytes $drive) $disk.Floor $reasons -Fallback:(-not $startedScan)
   }
-  if ($script:log) { $script:log.Dispose() }
-  if ($lock) { $lock.Dispose() }
+  try {
+    if ($script:log) {
+      Log "janitor exited with code $exitCode"
+      $script:log.Dispose()
+    }
+  } finally { if ($lock) { $lock.Dispose() } }
 }
-exit 0
+exit $exitCode
