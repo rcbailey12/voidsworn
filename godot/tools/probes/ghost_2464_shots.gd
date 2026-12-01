@@ -101,18 +101,42 @@ func _strip() -> void:
 	b._on_hover(Vector2(-10000, -10000))
 	if not b.board.BL.tactical:
 		b.board.toggle_tactical_grid()
-	var ally: Vector3 = b._pos(str(player[1].id))
-	_frame(from.lerp(ally, 0.5), _camera_radius())
-	await process_frame
-	var shown := 0
+	# Board, Dec 1: panel 3 leaves the camera at 26, where board marks fade out, so frame the fleet at the capture
+	# radius first, wait for the marks, then pick two ships whose footprint or ring the battle shows (mark
+	# arbitration can hide a neighbour's) and frame those. The PC layout failed with player[0] and player[1].
+	var radius := _camera_radius()
+	_frame(from.lerp(b._pos(str(player[1].id)), 0.5), radius)
+	await _idle()
+	await create_timer(0.5).timeout
+	var pair: Array = []
 	for u in player:
-		var sv: ShipViewS = b.views[u.id]
-		if sv.marker.visible and root.get_visible_rect().has_point(b.cam.unproject_position(sv.marker.global_position)):
-			shown += 1
-	if not b.board.BL.tactical or shown < 2:
-		_fail("tactical grid or ship footprints not visible")
+		var mv: ShipViewS = b.views[u.id]
+		if mv.marker.visible or mv.ring.visible:
+			pair.append(u)
+		if pair.size() == 2:
+			break
+	if pair.size() < 2:
+		_fail("fewer than two player footprints shown with the tactical grid on (%d)" % pair.size())
 		return
-	_tag(CODE, "4 Footprints and tactical grid")
+	var mid: Vector3 = b._pos(str(pair[0].id)).lerp(b._pos(str(pair[1].id)), 0.5)
+	var shown := 0
+	for attempt in 3:
+		_frame(mid, radius)
+		await _idle()
+		await create_timer(0.3).timeout
+		shown = 0
+		for u in pair:
+			var sv: ShipViewS = b.views[u.id]
+			var mark: Node3D = sv.marker if sv.marker.visible else sv.ring
+			if mark.visible and root.get_visible_rect().has_point(b.cam.unproject_position(mark.global_position)):
+				shown += 1
+		if shown >= 2:
+			break
+		radius *= 1.25
+	if not b.board.BL.tactical or shown < 2:
+		_fail("tactical grid or ship footprints not visible (grid %s, on screen %d, radius %.0f)" % [b.board.BL.tactical, shown, radius])
+		return
+	_tag(CODE, "4 Footprints and tactical grid (radius %.0f)" % radius)
 	frames.append(await _grab())
 	_save(CODE, frames)
 
