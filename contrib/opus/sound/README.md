@@ -97,20 +97,50 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 
 ## Wave H (issue 2366, staged only)
 
-- [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 77 rows, three candidates each.
-  The new audio does not ship until Neon ear-reviews it and Ryan picks from the listening page. The only live change
-  here is `shd_raise` when a ship's shield pool returns from empty, not on routine top-ups or the first load.
-- `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 231 takes and an estimate of 11,784 credits. The launcher
-  reads the hard stop from `max_credits` in the plan. The Board can run `sound_waveh.bat --live <output-folder>` with
-  Ryan's standing approval under R457. Choose a fresh folder for the first run and reuse that same folder to resume.
+- [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 93 rows, four candidates each.
+  No new audio ships before Neon ear-reviews it and Ryan picks from the listening page.
+- `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 372 takes and an estimate of 29,728 credits. The launcher
+  reads the matching hard stop from `max_credits`. No paid run is part of this staging job.
 - Master before wiring. Use the Gate 3 `wire_rows` and `page` helpers on a scratch copy with the current cue and clip
-  tables, passing this plan's `wires` instead of the Wave F file hardcoded by the Gate 3 command. Candidate counts are
-  for preview. Use only approved takes and adjust counts on the final mastering and wiring pass. Append rows keep the
-  indexed keeper and match its level. Variant rows replace only that branch. The six named charge variants use existing
-  lead and duration, so audition the attack and ready beat inside those windows before picking. Other charge routes stay as they are.
-- `remove_layers_after_append` marks the one extra wiring step the existing helper does not apply. Once a second recorded
+  tables, passing this plan's `wires` instead of the Wave F file hardcoded by the Gate 3 command. Use only approved
+  takes in the final pass, with at least four playable takes per route. Append rows keep the indexed keeper and match
+  its level. If a replacement comes up short, re-roll the missing takes. Variant rows replace only that branch. The
+  six named charge variants use the existing lead and duration. Audition the ready beat inside those windows before
+  picking. Other charge routes stay as they are.
+- `remove_layers_after_append` is applied after the Gate 3 helper. Once a second recorded
   `shd_break_energy` take is approved and indexed, remove `shieldShimmer` and `debris` only from base `shield_break` and
   audition without them. Keep its prismatic variant. Listen across the `death_bed` loop seam and keep the live cue's duration.
+- The `runtime_wiring` rows give the hooks and checks for the keeper pass. Route battle `ambient_start` through the
+  indexed `ambient_bed` cue and remove the direct synth load, preserving the separate bridge layer. The Gate 3 helper
+  uses a terrain-bed gain. Override it for this cue by matching the old rumble at 0.0411 playback gain, and compare it
+  directly on the listening page. Use the full mastered stereo wrap, without the synth file's old loop padding.
+- Master the 12 engine routes in mono and check their wraps. Use bare faction variants for ships and `craft.<faction>`
+  for squadrons, selected by the battle view's `squadron` flag. They share the engine budget and stop logic. Turns and
+  jets-only moves keep the puff. The three weapon body preview cues are scratch only. Index the assets and select them
+  under the original attacks as the shared weight row describes, then rebuild the measured take gains.
 - Issue 2338 can route a landed armor glance to `hit_glance` with the struck faction as `variant` once the cue ships.
   The metallic base is also the fallback for unlisted factions. Keep the old cue until `hit_glance` is loaded. Update
-  the audio cue inventory for `hit_glance` and the Gate 3 check's old wreck expectation when the approved wiring lands.
+  the audio cue inventory for `hit_glance` and `ambient_bed`, and the Gate 3 check's old wreck expectation when the
+  approved wiring lands.
+- C3 shield recovery is already wired in the base. The audio check exercises the actual batch hook at the one-point
+  threshold and checks that a second batch cannot retrigger it. `evt_asteroid_scrape` stays banked. The movement
+  solver raises the hull to clear a rock, and neither battle playback nor FX exposes an asteroid contact event.
+
+## Battle and map music (issue 2485, wired Dec 1 2026)
+
+- [Generation plan](elevenlabs_music_2485.json): matched calm-to-full pairs for the Directorate, Hullbreakers, Eclipse and
+  boss fights (wave B, stems on, 32 bars) and three map loops, one per sector (wave M, no stems). Two takes each, 22
+  files, an estimate of 25,874 credits (`max_credits` 26,374). Music has no cost header, so the estimate is the count.
+- Prompts reuse what worked for the Chorus and Glasswright keepers: full texture from bar 1 beat 1, a loud unpitched
+  kit so the stem service returns a drums stem (test6 came back with none and its calm mix was only 0.4 dB under),
+  no timpani or tuned drums, no ostinato, drone or pedal, four 8-bar sections that change, and no synths.
+- Run: `music_2485.bat` (dry by default), then `music_2485.bat --live <folder> B` and `--live <folder> M` under R457.
+  Relay the folder. Check each battle take with `stem_loop_check.py <take.mp3> <take_stems.zip> --bpm <bpm> --bars 32`;
+  a take with no drums stem or a calm mix outside 1 to 12 dB under full is a re-roll, not a pick.
+- Ryan picks one take per pair from a listening page. Mastering and wiring then add the picks to
+  `godot/music/stem_pairs.json` (`pairs` hegemony, corsair, deathless, boss; `map_loops` 1 to 3) and CREDITS.md, at the
+  levels PR 2489 sets. The player already reads both keys (issue 2485).
+- Ryan's picks (Dec 1 2026 01:18 UTC): Directorate t1, Hullbreakers t1, Eclipse t2, boss t2, map 1 t1, map 2 t2,
+  map 3 t1. Lessons from mastering them: every take had a drums stem, but takes open with up to 1.9 s of silence and
+  end on a final chord one to three bars before the requested length, then fade. Loop from the first note to the final
+  downbeat, not on the requested bar grid from zero. Listening page: https://claude.ai/artifact/GRfmHrGXjGq4qZ2XCCkBpz.

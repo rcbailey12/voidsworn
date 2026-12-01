@@ -4,12 +4,13 @@
 # look-bench-checkout <pins file>: prepare LB_HOME's tool and write the two exact game pins.
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
+# checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
-# space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
-#   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
+# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
+#   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
 # capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
 # hashcheck <out> <tools dir> <hash file> [strict|strict-runner]: warn in result.txt when the running copies differ. With strict
@@ -91,6 +92,36 @@ function Remove-RunnerLiteral([string]$line, [string]$sensitive) {
   if ($sensitive) { return $line.Replace($sensitive, '[redacted]') }
   return $line
 }
+function Get-PCGitOutput([string]$exe, [string[]]$words) {
+  # Keep native stderr as diagnostics. PowerShell 5.1 raises it as non-terminating errors.
+  $ErrorActionPreference = 'Continue'
+  $PSNativeCommandUseErrorActionPreference = $false
+  $stderr = @(. { $stdout = @(& $exe @words); $code = $LASTEXITCODE } 2>&1)
+  if ($null -eq $code -or @($stderr | Where-Object { $_.Exception -is [Management.Automation.CommandNotFoundException] }).Count) { $code = 127 }
+  return @{ Stdout = $stdout; Stderr = @($stderr | ForEach-Object { [string]$_ }); Code = $code }
+}
+function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
+  $result = Get-PCGitOutput $exe $words
+  if ($result.Code -ne 0) {
+    # Write full native diagnostics to stderr without PowerShell's wrapping or its success stream.
+    foreach ($line in ($result.Stderr + $result.Stdout)) {
+      if ($line) { [Console]::Error.WriteLine("git detail: $line") }
+    }
+    $i = 0
+    while ($i -lt $words.Count -and $words[$i].StartsWith('-')) {
+      if ($words[$i] -in @('-c', '-C', '--git-dir', '--work-tree')) { $i += 2 } else { $i++ }
+    }
+    $verb = if ($i -lt $words.Count) { $words[$i] } else { 'command' }
+    $first = $result.Stderr | Where-Object { $_.Trim() } | Select-Object -First 1
+    if (-not $first) { $first = "exit $($result.Code)" }
+    if ($first -match "^fatal: '.+' does not appear to be a git repository$") {
+      $first = 'fatal: not a Git repository (see Git detail)'
+    } elseif ($first.Length -gt 100) { $first = $first.Substring(0, 97) + '...' }
+    throw "git failed: ${verb}: $first"
+  }
+  $result.Stderr | ForEach-Object { Write-Verbose $_ }
+  $result.Stdout
+}
 if ($args[0] -eq 'publication-library') { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
@@ -131,15 +162,15 @@ function Save-State($s) {
   [IO.File]::Replace($tmp, $p, "$tmp.previous")
 }
 function Git([string[]]$words) {
-  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   # 'git.exe', never 'git': PowerShell finds this Git function before the program, so 'git' called itself until the
   # call depth overflowed (first live run, Nov 15). The test stub path never hit it.
   $exe = 'git.exe'; if ($PSVersionTable.Platform -eq 'Unix') { $exe = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source }
   if ($test -and $env:PC_TEST_GIT) { $exe = $env:PC_TEST_GIT }
-  $lines = @(& $exe @words 2>&1); $script:gitExit = $LASTEXITCODE
-  $ErrorActionPreference = $ea
-  Write-GitLog $lines
-  return @($lines | ForEach-Object { [string]$_ })
+  $result = Get-PCGitOutput $exe $words
+  $script:gitExit = $result.Code
+  $script:gitStderr = $result.Stderr
+  Write-GitLog ($result.Stdout + $result.Stderr)
+  return $result.Stdout
 }
 function Write-GitLog($lines) {
   # Writing the log must never fail the job (Nov 16: four starts died when another process briefly held git_log.txt,
@@ -221,66 +252,20 @@ function Retry-Git($label, [string[]]$words) {
   }
   throw "$label failed after 3 attempts; see git_log.txt"
 }
-# Restart Manager can name file holders without installing handle.exe. It cannot report directory-only handles,
-# and access may be denied in a sandbox; diagnostics must never prevent the preservation retry.
+# Handle can see open directories as well as files. Only executable names and numeric PIDs go to GitHub.
 function Get-RepoHolders($full) {
   try {
-    if (-not ('RunnerFileHolders' -as [type])) {
-      Add-Type -TypeDefinition @'
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class RunnerFileHolders {
-  [StructLayout(LayoutKind.Sequential)] public struct UniqueProcess {
-    public uint id; public System.Runtime.InteropServices.ComTypes.FILETIME started;
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    . (Join-Path $PSScriptRoot 'lane_processes.ps1') -Root $pcRoot -Library
+    $holders = @(Get-LaneHandleRows $pcRoot $full |
+      Where-Object { $_.Id -ne $PID -and $_.Name -match '\A[A-Za-z0-9_.-]{1,64}\.exe\z' } |
+      Sort-Object -Property Id -Unique)
+    foreach ($holder in $holders) { Log "checkout holder: PID $($holder.Id) $($holder.Name)" }
+    if (-not $holders.Count) { Log 'Windows could not name the checkout holder (Handle found no matching handles)' }
+    return $holders
+  } catch {
+    Log "Windows holder lookup unavailable: $($_.Exception.Message)"
   }
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Info {
-    public UniqueProcess process;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string name;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string service;
-    public uint type, status, session;
-    [MarshalAs(UnmanagedType.Bool)] public bool restartable;
-  }
-  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint session, uint flags, StringBuilder key);
-  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint session, uint files, string[] names, uint apps, IntPtr processes, uint services, IntPtr serviceNames);
-  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint session, out uint needed, ref uint count, [In, Out] Info[] info, ref uint reasons);
-  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint session);
-  public static Info[] Find(string[] paths) {
-    uint session; int error = RmStartSession(out session, 0, new StringBuilder(33));
-    if (error != 0) throw new Win32Exception(error);
-    try {
-      error = RmRegisterResources(session, (uint)paths.Length, paths, 0, IntPtr.Zero, 0, IntPtr.Zero);
-      if (error != 0) throw new Win32Exception(error);
-      uint needed, count = 0, reasons = 0;
-      var info = new Info[0];
-      for (int attempt = 0; attempt < 4; attempt++) {
-        error = RmGetList(session, out needed, ref count, info, ref reasons);
-        if (error == 0) { Array.Resize(ref info, (int)count); return info; }
-        if (error != 234) throw new Win32Exception(error);
-        count = needed; info = new Info[count];
-      }
-      throw new Win32Exception(error);
-    } finally { RmEndSession(session); }
-  }
-}
-'@
-    }
-    # Register files, not the directory: RmGetList rejects directories with ERROR_ACCESS_DENIED.
-    $files = @(Get-ChildItem -LiteralPath $full -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    $gitDir = Join-Path $full '.git'
-    if (Test-Path -LiteralPath $gitDir -PathType Container) {
-      $files += @(Get-ChildItem -LiteralPath $gitDir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    }
-    $holders = @(); if ($files.Count) { $holders = @([RunnerFileHolders]::Find([string[]]$files)) }
-    foreach ($holder in $holders) { Log "Windows file holder: PID $($holder.process.id) $($holder.name)" }
-  } catch { Log "Windows file holder lookup unavailable: $($_.Exception.Message)" }
-  try {
-    # Command lines are useful for an agent holding only its current directory. These are candidates, not proof.
-    $candidates = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($full, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
-    foreach ($holder in $candidates) { Log "possible checkout holder: PID $($holder.ProcessId) $($holder.Name): $($holder.CommandLine)" }
-    if (-not $holders.Count -and -not $candidates.Count) { Log 'Windows could not name the checkout holder (directory handles may not be reported)' }
-  } catch { Log "Windows holder lookup unavailable: $($_.Exception.Message)" }
 }
 function Keep-Repo($repo, $tag) {
   if (-not (Test-Path -LiteralPath $repo)) { return }
@@ -292,13 +277,14 @@ function Keep-Repo($repo, $tag) {
   if ($test -and $env:PC_TEST_KEEP_SECONDS) { $limit = [double]$env:PC_TEST_KEEP_SECONDS }
   if ($test -and $env:PC_TEST_KEEP_POLL_MS) { $pause = [int]$env:PC_TEST_KEEP_POLL_MS }
   $clock = [Diagnostics.Stopwatch]::StartNew(); $nextLog = 0.0
+  $script:checkoutHolders = @()
   while ($true) {
     try { Rename-Item -LiteralPath $full -NewName $name -ErrorAction Stop; break }
     catch {
       $failure = $_.Exception.Message
       if ($clock.Elapsed.TotalSeconds -ge $nextLog) {
         Log "checkout rename held; waiting up to $limit seconds: $full : $failure"
-        Get-RepoHolders $full
+        $script:checkoutHolders = @(Get-RepoHolders $full)
         $nextLog = $clock.Elapsed.TotalSeconds + 60
       }
       $left = $limit - $clock.Elapsed.TotalSeconds
@@ -426,7 +412,7 @@ function Test-SharedBuildCopy($repo, $path, $allowSuperseded = $false) {
 function Get-RepoCleanupStatus($repo) {
   $status = @(Read-CleanupGit @('-C',$repo,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
   if ($gitExit -ne 0) {
-    $detail = $status | Select-Object -First 1
+    $detail = ($gitStderr + $status) | Select-Object -First 1
     throw "working tree status not verified (Git exit ${gitExit}: $detail)"
   }
   return $status
@@ -570,7 +556,7 @@ function Get-RepoCleanupState($repo, $mirror, $patterns = @(), $allowWork = $fal
   Assert-NoGitLocalState $repo
   Assert-NoLiveWorktree $repo
   $top = @(Read-CleanupGit @('-C',$repo,'rev-parse','--show-toplevel'))
-  if ($gitExit -ne 0) { throw "checkout root not verified (Git exit ${gitExit}: $($top[0]))" }
+  if ($gitExit -ne 0) { throw "checkout root not verified (Git exit ${gitExit}: $(($gitStderr + $top) | Select-Object -First 1))" }
   if ([IO.Path]::GetFullPath($top[0]) -ne [IO.Path]::GetFullPath($repo)) { throw 'checkout root not verified' }
   # Removal accepts any runner-managed profile (issue 1186); any other sparse checkout is kept.
   # Issue 1739: the profile is per issue (a Brief or Deliver to line can opt a folder back in), and an agent can turn
@@ -664,6 +650,8 @@ function Repo-Mirror($lane = '') {
     'board_h' { 'repo-mirror-h.git' }
     'board_i' { 'repo-mirror-i.git' }
     'board_j' { 'repo-mirror-j.git' }
+    'board_k' { 'repo-mirror-k.git' }
+    'board_l' { 'repo-mirror-l.git' }
     default { 'repo-mirror.git' }
   }
   Join-Path (Join-Path $env:USERPROFILE 'Downloads\voidsworn_test') $name
@@ -676,6 +664,94 @@ function Cleanup-Paused($pcRoot = '') {
   $flag = Join-Path $pcRoot 'gpu_go.txt'
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
+}
+function Get-PcDiskSettings($file) {
+  $floor = 60; $target = 400
+  if (Test-Path -LiteralPath $file) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
+        $target = [int]$Matches[1]
+        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
+      }
+    }
+  }
+  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+}
+function Read-PcFreeBytes($drive) {
+  if ($test -and $script:spaceSequence) {
+    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
+    return [long]$mb * 1MB
+  }
+  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
+  return [long]$drive.AvailableFreeSpace
+}
+function Update-PcDiskAlert($pcRoot, $free, $floor, [string[]]$reasons = @(), [switch]$Fallback) {
+  $board = Join-Path $pcRoot 'board'
+  $path = Join-Path $board 'ALERT_disk.txt'
+  $pending = $null
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
+    $alertLock = Open-CleanupLock (Join-Path $board 'ALERT_disk.lock')
+    $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($existing -and ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw 'disk alert is not a plain file'
+    }
+    # Do not clear an alert on a stale reading from before another lane started a cleanup.
+    if (-not $test) { $free = (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))).AvailableFreeSpace }
+    if ($free -ge $floor * 1GB) {
+      if ($existing) { [IO.File]::Delete($path) }
+      return
+    }
+    if ($Fallback -and $existing) { return }
+    $line = 'ALERT_disk: {0:N1} GB free, below the {1} GB floor. See board/ALERT_disk.txt.' -f ($free / 1GB), $floor
+    $pending = Join-Path $board ("ALERT_disk." + [guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllLines($pending, [string[]]@($line; [DateTime]::UtcNow.ToString('o'); $reasons), $utf8)
+    if ($existing) { [IO.File]::Replace($pending, $path, [NullString]::Value) } else { [IO.File]::Move($pending, $path) }
+    Log $line
+  } catch { Log "disk alert could not be updated: $($_.Exception.Message)" }
+  finally {
+    if ($pending -and [IO.File]::Exists($pending)) {
+      try { [IO.File]::Delete($pending) } catch { Log 'could not remove the disk alert staging file' }
+    }
+    if ($alertLock) { $alertLock.Dispose() }
+  }
+}
+function Invoke-RunnerDiskJanitor([switch]$Background) {
+  $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
+  try {
+    if ($Background) {
+      # PR 2551: above the floor, the cleanup never holds the job's startup path.
+      $psExe = (Get-Process -Id $PID).Path
+      Start-Process -FilePath $psExe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Quote $janitorScript),'--low-space') -WorkingDirectory $PSHOME -WindowStyle Hidden
+    } else {
+      & $janitorScript --low-space | Out-Host
+      if ($LASTEXITCODE) { Log "janitor exited with code $LASTEXITCODE" }
+    }
+  } catch { Log "janitor could not start: $($_.Exception.Message)" }
+}
+function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
+  if ($free -ge $floor * 1GB) { return $free }
+  Log "drive $($drive.Name.TrimEnd('\')) is below the $floor GB floor; running blocking cleanup"
+  while ($free -lt $floor * 1GB) {
+    Invoke-RunnerDiskJanitor
+    $free = Read-PcFreeBytes $drive
+    if ($free -ge $floor * 1GB) { break }
+    Update-PcDiskAlert $pcRoot $free $floor @('Cleanup did not restore space. Check the queue log for a lock, pause, GPU deferral or janitor error.') -Fallback
+    Log 'waiting for disk space; rechecking in 10 minutes'
+    if (-not $script:spaceSequence) { Start-Sleep -Seconds 600 }
+    elseif ($script:spaceRead -ge $script:spaceSequence.Count) { throw 'fixture disk never recovered' }
+    $free = Read-PcFreeBytes $drive
+  }
+  Update-PcDiskAlert $pcRoot $free $floor
+  Log 'disk space recovered; starting the waiting job'
+  return $free
+}
+function Wait-PcDiskBeforeCheckout($pcRoot, $settings) {
+  $limits = Get-PcDiskSettings $settings
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))
+  # A waiting launcher is not a running job. Leave its lane and issue locks available to cleanup.
+  $null = Wait-PcDiskFloor $pcRoot $drive (Read-PcFreeBytes $drive) $limits.Floor
 }
 function Assert-PlainDirectory($directory) {
   for ($dir = $directory; $dir; $dir = $dir.Parent) {
@@ -732,7 +808,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -871,6 +947,14 @@ function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
   if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
       [string]$dir.CreationTimeUtc.Ticks -ne $record.created) { throw 'recorded directory was replaced' }
   return $dir
+}
+function Test-ChecksScratch($path) {
+  $dir = Get-Item -LiteralPath $path -Force
+  Assert-PlainDirectory $dir
+  # Create and write a new file with delete-on-close. The probe cannot overwrite an existing file.
+  $probe = [IO.FileStream]::new((Join-Path $dir.FullName ('.checks-probe-' + [guid]::NewGuid().ToString('N'))),
+    [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+  try { $probe.WriteByte(0); $probe.Flush() } finally { $probe.Dispose() }
 }
 function Remove-CleanupDirectory($dir, $pcRoot = '') {
   Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
@@ -1297,26 +1381,123 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
     return @{ Code = $proc.ExitCode; Lines = @($stdout.Result, $stderr.Result) }
   } finally { $proc.Dispose() }
 }
-function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait) {
+function Get-MirrorTempPacks($mirror) {
+  $pack = $mirror
+  foreach ($part in @('', 'objects', 'pack')) {
+    if ($part) { $pack = Join-Path $pack $part }
+    if (-not (Test-Path -LiteralPath $pack)) { return }
+    Assert-PlainDirectory (Get-Item -LiteralPath $pack -Force)
+  }
+  Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' |
+    Where-Object { $_.Name -clike 'tmp_pack_*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+}
+function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit, [string[]]$Tips) {
+  # Called under the mirror writer lock. Once the Git tree has stopped, only this attempt's new pack files can go.
+  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
+  $words = @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
+    '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--no-tags','--no-prune-tags','--refmap=')
+  $words += if ($Prune) { '--prune' } else { '--no-prune' }
+  foreach ($tip in $Tips) { $words += "--negotiation-tip=$tip" }
+  $result = Invoke-BoundedMirrorGit ($words + @($from) + $refspecs) $seconds -NativeGit:$NativeGit
+  if ($result.Code -ne 0) {
+    foreach ($file in @(Get-MirrorTempPacks $mirror)) {
+      if ($file.Name -notin $before) {
+        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; Log "removed failed fetch temporary pack $($file.Name)" }
+        catch { throw "could not remove failed fetch temporary pack $($file.FullName); not retrying: $($_.Exception.Message)" }
+      }
+    }
+  }
+  return $result
+}
+function Get-JobMirrorRefspecs([string[]]$Branches, $destination = 'refs/heads') {
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($branch in $Branches) {
+    if ($branch -and $seen.Add($branch)) { "+refs/heads/${branch}:${destination}/$branch" }
+  }
+}
+function Get-ExactMirrorHeads($mirror, $source, [string[]]$branches, $seconds, [switch]$NativeGit) {
+  $refs = @($branches | ForEach-Object { "refs/heads/$_" })
+  $result = Invoke-BoundedMirrorGit (@('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
+      'ls-remote','--refs',$source) + $refs) $seconds 'list job refs' -NativeGit:$NativeGit
+  $heads = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($line in ($result.Lines -split '\r?\n')) {
+    if ($line -cmatch '^([a-f0-9]{40,64})\trefs/heads/(.+)$' -and $Matches[2] -cin $branches) {
+      $heads[$Matches[2]] = $Matches[1]
+    }
+  }
+  return @{ Code = $result.Code; Lines = $result.Lines; Heads = $heads }
+}
+function Get-LocalMirrorTips($mirror, [string[]]$branches) {
+  foreach ($branch in $branches) {
+    $tip = @(Git @('--git-dir',$mirror,'rev-parse','--quiet','--verify',"refs/heads/$branch^{commit}"))
+    if ($gitExit -eq 0 -and $tip.Count) { $tip[0] }
+  }
+}
+function Seed-JobMirror($mirror, $shared, $job, [string[]]$branches, [string[]]$available, $seconds) {
+  # Both locks cover the transfer. The source is read-only and only the caller's selected refs are eligible.
+  $sharedLock = Open-MirrorWriterLock $shared $job 'seed requested lane refs' 1800 -ReportWait
+  try {
+    $local = Get-ExactMirrorHeads $mirror $shared $branches $seconds -NativeGit
+    if ($local.Code -ne 0) { Log "could not list local seed refs (git exit $($local.Code)); fetching from origin"; return }
+    $new = @($branches | Where-Object {
+      if (-not $local.Heads.ContainsKey($_)) { return $false }
+      $null = Git @('--git-dir',$mirror,'cat-file','-e',"$($local.Heads[$_])^{commit}")
+      $gitExit -ne 0
+    })
+    if ($new.Count) {
+      $seed = Invoke-MirrorFetch $mirror $shared @(Get-JobMirrorRefspecs $new) $seconds -NativeGit -Tips @(Get-LocalMirrorTips $mirror $available)
+      Write-GitLog $seed.Lines
+      if ($seed.Code -ne 0) { Log "local mirror seed failed (git exit $($seed.Code)); fetching from origin" }
+      else { Log "seeded lane mirror from local copy: $($new -join ', ')" }
+    }
+  } finally { $sharedLock.Dispose() }
+}
+function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait,
+    [string[]]$Branches, [string[]]$Required, [string]$SeedFrom) {
   $seconds = 180; $delay = 120
   if ($test -and $env:PC_TEST_MIRROR_FETCH_SECONDS) { $seconds = [int]$env:PC_TEST_MIRROR_FETCH_SECONDS }
   if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
   for ($attempt = 1; $attempt -le $attempts; $attempt++) {
-    $lock = Open-MirrorWriterLock $mirror $job 'git fetch --prune origin' $wait -ReportWait:$ReportWait
+    $command = if ($Branches.Count) { 'git fetch requested refs from origin' } else { 'git fetch --prune origin' }
+    $lock = Open-MirrorWriterLock $mirror $job $command $wait -ReportWait:$ReportWait
     try {
       if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) {
         Must-Git @('init','-q','--bare',$mirror)
-        Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source)
+        if ($Branches.Count) {
+          Must-Git @('--git-dir',$mirror,'config','remote.origin.url',$source)
+          Must-Git @('--git-dir',$mirror,'config','remote.origin.fetch','+refs/heads/main:refs/heads/main')
+        } else { Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source) }
       }
       $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
       if ($gitExit -ne 0 -or $url[0] -ne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }
-      $fetch = Invoke-BoundedMirrorGit @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
-        '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--prune','--no-tags','--refmap=','origin',
-        '+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds
+      if ($Branches.Count) {
+        $fetch = Get-ExactMirrorHeads $mirror 'origin' $Branches $seconds
+        if ($fetch.Code -eq 0) {
+          foreach ($branch in $Required) {
+            if (-not $fetch.Heads.ContainsKey($branch)) { throw "required branch origin/$branch is missing; no agent started" }
+          }
+          $present = @($Branches | Where-Object { $fetch.Heads.ContainsKey($_) })
+          if ($SeedFrom -and (Test-Path -LiteralPath (Join-Path $SeedFrom 'HEAD') -PathType Leaf)) {
+            $missing = @($present | Where-Object {
+              $null = Git @('--git-dir',$mirror,'cat-file','-e',"$($fetch.Heads[$_])^{commit}")
+              $gitExit -ne 0
+            })
+            if ($missing.Count) { Seed-JobMirror $mirror $SeedFrom $job $missing $present $seconds }
+          }
+          $fetch = Invoke-MirrorFetch $mirror 'origin' @(Get-JobMirrorRefspecs $present) $seconds -Tips @(Get-LocalMirrorTips $mirror $Branches)
+          if ($fetch.Code -eq 0) {
+            foreach ($branch in $Branches) {
+              if ($branch -cnotin $present) { Must-Git @('--git-dir',$mirror,'update-ref','-d',"refs/heads/$branch") }
+            }
+          }
+        }
+      } else {
+        $fetch = Invoke-MirrorFetch $mirror 'origin' @('+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds -Prune
+      }
       if ($fetch.Code -eq 0) { Must-Git @('--git-dir',$mirror,'symbolic-ref','HEAD','refs/heads/main') }
     } finally { $lock.Dispose() }
     Write-GitLog $fetch.Lines
-    if ($fetch.Code -eq 0) { return }
+    if ($fetch.Code -eq 0) { return $present }
     $reason = if ($fetch.Code -eq 124) { "timed out after $seconds s" } else { "exit $($fetch.Code)" }
     if ($attempt -lt $attempts) {
       Log "mirror fetch attempt $attempt/$attempts failed ($reason); lock released, retry in $delay seconds"
@@ -1510,6 +1691,11 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
     $exitCode = $diagnostic.exitCode
     if ($exitCode -notmatch '\A-?[0-9]{1,10}\z') { $exitCode = 14 }
     $failure = "`n- Failed step: $step (exit $exitCode)`n- Log: $log"
+    if ($step -eq 'checkout' -and $diagnostic.renameHeld) {
+      $holders = @($diagnostic.checkoutHolders | Where-Object { $_ -match '\APID [1-9][0-9]{0,9} [A-Za-z0-9_.-]{1,64}\.exe\z' } | Select-Object -First 12)
+      $summary = if ($holders.Count) { $holders -join ', ' } else { 'Handle could not name a holder' }
+      $failure += "`n- Checkout rename held: $summary"
+    }
   }
   return @"
 $($g.marker)
@@ -1875,6 +2061,10 @@ function Write-RunnerFailure($step, $exitCode, $logs) {
 }
 function Report-RunnerFailure($step, $exitCode, $reason, $log = 'result.txt') {
   $failure = Write-RunnerFailure $step $exitCode $log
+  if ($step -eq 'checkout' -and $reason -like 'checkout rename still held*') {
+    $failure.diagnostic.renameHeld = $true
+    $failure.diagnostic.checkoutHolders = @($script:checkoutHolders | ForEach-Object { "PID $($_.Id) $($_.Name)" })
+  }
   State 'failed' $reason '' '' $null $failure.detail
   End-Announcement (Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json) 14 $failure.diagnostic
 }
@@ -1962,6 +2152,28 @@ try {
     Log "run scratch created: $($dir.FullName)"
     if ($repo) { Write-RunProfileRedirects $repo $dir.FullName }
   }
+  elseif ($mode -eq 'checks-scratch') {
+    if ($env:PC_RUN_SCRATCH) {
+      $script:out = $args[1]
+      $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+      if ($s.status -ne 'running' -or -not $s.scratch) { throw 'no scratch recorded for the running job' }
+      $path = $env:PC_RUN_SCRATCH
+      $dir = Get-OwnedScratch $s.scratch $path
+      if (-not $dir) {
+        Assert-PlainDirectory (Get-Item -LiteralPath $env:PC_RUN_TEMP -Force)
+        $dir = New-Item -ItemType Directory -Path $path
+        $s.scratch.token = [guid]::NewGuid().ToString('N')
+        $s.scratch.created = [string]$dir.CreationTimeUtc.Ticks
+        Put (Join-Path $dir.FullName $scratchOwnerFile) $s.scratch.token
+        Save-State $s
+        Log "run scratch restored before checks: $path"
+      }
+      Test-ChecksScratch $path
+    } else {
+      # The manual Codex checks entry point does not own a run folder.
+      Test-ChecksScratch ([IO.Path]::GetTempPath())
+    }
+  }
   elseif ($mode -eq 'wait') {
     $script:out = $args[1]
     if (-not $env:PC_WAIT_FOR) { exit 0 }
@@ -2025,11 +2237,25 @@ try {
     Release-RunnerCheckoutDirectory $repo
     $patterns = @()
     $slot = Split-Path -Leaf (Split-Path -Parent $repo)
+    $snapshot = Read (Join-Path $out 'validated_issue.json')
+    $body = if ($snapshot) { ($snapshot | ConvertFrom-Json).body } else { '' }
+    $baseLines = @(Find-BaseLines $body)
+    if ($baseLines.Count -gt 1) { throw 'Base merge stopped: use one Base: <branch> line; no agent started' }
+    $required = @('main')
+    if ($baseLines.Count) {
+      $baseBranch = $baseLines[0].Groups[1].Value.Trim()
+      $null = Git @('check-ref-format',"refs/heads/$baseBranch")
+      if (-not $baseBranch -or $gitExit -ne 0 -or $baseBranch -clike 'board/pc-out-*') {
+        throw "Base merge stopped: invalid branch '$baseBranch'; no agent started"
+      }
+      if ($baseBranch -cne 'main') { $required += $baseBranch }
+    }
+    $jobBranches = $required + @($br, "$br-partial")
+    $jobBranches = @($jobBranches | Select-Object -Unique)
     if ($args[4]) { $patterns = @($args[4] -split '\s+') }
-    elseif ($slot -match '\A(board_[c-j]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
+    elseif ($slot -match '\A(board_[c-l]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
       # Only the opening fixed block can opt a folder back in. Later prose and older runs never change the profile.
-      $snapshot = Read (Join-Path $out 'validated_issue.json')
-      $fixed = [regex]::Match(($snapshot | ConvertFrom-Json).body, $fixedBlockPattern).Value
+      $fixed = [regex]::Match($body, $fixedBlockPattern).Value
       $excluded = @(Code-CheckoutExclusions $fixed)
       $patterns = @(Code-CheckoutPatterns $excluded)
       if ($excluded.Count) { Log "code checkout excludes: $($excluded -join ', ')" }
@@ -2042,7 +2268,10 @@ try {
     }
     $parent = Split-Path -Parent $mirror
     $null = New-Item -ItemType Directory -Force -Path $parent
-    Update-SharedMirror $mirror $source $br 3 -ReportWait
+    $shared = if ($test) { $env:PC_TEST_SEED_MIRROR } else { Repo-Mirror }
+    if ($shared -eq $mirror) { $shared = '' }
+    Set-PCGitNonInteractive
+    $present = @(Update-SharedMirror $mirror $source $br 3 -ReportWait -Branches $jobBranches -Required $required -SeedFrom $shared)
     $abortedMerge = Clear-RunnerOldMerge $repo
     $reuse = -not $abortedMerge -and (Can-ReuseRepo $repo $mirror $patterns)
     # A pinned lane must not hold the shared mirror lock for the ten-minute preservation wait.
@@ -2054,7 +2283,7 @@ try {
         # Reacquire around each local clone: mirror fetch and hardlink cloning must still serialize.
         $lock = Open-MirrorWriterLock $mirror $br 'git clone --local --no-checkout' 1800 -ReportWait
         # Clone just main's ref, then fetch the filtered set below. --local still hardlinks the immutable objects.
-        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main',$mirror,$repo) }
+        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main','--no-tags',$mirror,$repo) }
         finally { $lock.Dispose() }
         if ($gitExit -eq 0) { break }
         Keep-Repo $repo 'clone-failed'
@@ -2064,17 +2293,16 @@ try {
     Add-ProfileCacheExclude $repo
     # Local hardlinks share immutable objects without alternates. All pushes go to GitHub, never to the mirror.
     Must-Git @('-C',$repo,'remote','set-url','origin',$source)
-    $laneHeads = '+refs/heads/*:refs/remotes/origin/*'
-    $excludeRelay = '^refs/heads/board/pc-out-*'
-    # Git 2.29+ negative refspec. Old copied relay refs stay for the Board's compaction pass.
-    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$laneHeads)
-    Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$excludeRelay)
-    # --prune drops deleted job branches so a rerun cannot start from a stale tip (PR 1804).
-    $refs = @($laneHeads,$excludeRelay)
-    if (-not $reuse) { $refs += '+refs/tags/*:refs/tags/*' } # Keep the prior clone's tag inventory.
+    $refs = @(Get-JobMirrorRefspecs $present 'refs/remotes/origin')
+    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$refs[0])
+    foreach ($spec in @($refs | Select-Object -Skip 1)) { Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$spec) }
     $lock = Open-MirrorWriterLock $mirror $br 'git fetch into lane' 1800 -ReportWait
     try {
-      Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--prune',$mirror) + $refs)
+      Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--no-prune','--no-prune-tags','--refmap=',$mirror) + $refs)
+      # Drop only the requested refs that origin no longer has, so a rerun cannot start from a stale tip (PR 1804).
+      foreach ($branch in $jobBranches) {
+        if ($branch -cnotin $present) { Must-Git @('-C',$repo,'update-ref','-d',"refs/remotes/origin/$branch") }
+      }
     } finally { $lock.Dispose() }
     if (-not $reuse -and $patterns.Count) {
       # Write the patterns file and settings directly; the checkout below applies them. Passing '/*' as an argument let
@@ -2163,9 +2391,9 @@ try {
     $base = $lines[0].Groups[1].Value.Trim()
     $null = Git @('check-ref-format',"refs/heads/$base")
     if (-not $base -or $gitExit -ne 0) { throw "Base merge stopped: invalid branch '$base'; no agent started" }
-    Log "Base: fetching and merging origin/$base before the agent"
-    Retry-Git 'Base fetch' @('-C',$repo,'fetch','--no-tags','origin',"+refs/heads/${base}:refs/remotes/origin/$base")
-    $tip = @(Git @('-C',$repo,'rev-parse',"refs/remotes/origin/$base"))[0]
+    Log "Base: merging the fetched origin/$base before the agent"
+    $tip = @(Git @('-C',$repo,'rev-parse','--verify',"refs/remotes/origin/$base^{commit}"))[0]
+    if ($gitExit -ne 0 -or -not $tip) { throw "Base merge stopped: origin/$base was not fetched during checkout; no agent started" }
     if (Merge-Pending $repo) {
       $known = (Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+'
       $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
@@ -2284,7 +2512,7 @@ try {
       $board = Split-Path -Leaf (Split-Path -Parent $repo)
       $lane = switch -Regex ($board) {
         '^board$' { 'main' }
-        '^board_[b-j]$' { $board.Substring(6).ToUpperInvariant() }
+        '^board_[b-l]$' { $board.Substring(6).ToUpperInvariant() }
         default { 'other' }
       }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
@@ -2338,7 +2566,7 @@ try {
   elseif ($mode -eq 'fetch') {
     $repo = $args[1]; $script:out = $args[2]
     Set-PCGitNonInteractive
-    Retry-Git 'branch fetch' (@(PCGitNetworkOptions) + @('-C',$repo,'fetch','-q','origin',$args[3]))
+    Retry-Git 'branch fetch' (@(PCGitNetworkOptions) + @('-C',$repo,'fetch','-q','--no-tags','--no-prune','--no-prune-tags','--refmap=','origin',$args[3]))
   }
   elseif ($mode -eq 'push') {
     $repo = $args[1]; $branch = $args[2]; $pushMode = $args[3]
@@ -2421,27 +2649,27 @@ try {
     Log "preflight passed: $kind $model"
   }
   elseif ($mode -in @('space', 'capture-space')) {
-    # Issue 722 (audit 706 finding 7): never start a run the disk cannot hold. Runs before the chain wait, so a
-    # low disk also fails a chained child closed instead of burning a wait.
+    # Run before the chain wait, fetch, claim or agent start.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
     if ($test -and $env:PC_TEST_SETTINGS) { $setf = $env:PC_TEST_SETTINGS }
-    $floor = 60; $janitorFloor = 150
-    if (Test-Path -LiteralPath $setf) {
-      foreach ($l in [IO.File]::ReadAllLines($setf)) {
-        $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $floor = [int]$m.Groups[1].Value }
-        $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value }
-      }
+    $limits = Get-PcDiskSettings $setf
+    $floor = $limits.Floor
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)))
+    $root = $drive.Name.TrimEnd('\')
+    $script:spaceSequence = if ($test -and $env:PC_TEST_SPACE_SEQUENCE_MB -match '^\d+(,\d+)+$') {
+      ,($env:PC_TEST_SPACE_SEQUENCE_MB -split ',')
     }
-    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
-    $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
-    if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-    if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
-      Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
-      try { & (Join-Path $PSScriptRoot 'janitor.ps1') --low-space }
-      catch { Log "janitor could not start: $($_.Exception.Message)" }
-      $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+    $script:spaceRead = 0
+    $free = Read-PcFreeBytes $drive
+    if ($mode -eq 'space' -and $args[4] -eq 'real' -and (-not $test -or $script:spaceSequence)) {
+      if ($free -lt $floor * 1GB) {
+        $free = Wait-PcDiskFloor $pcRoot $drive $free $floor
+      } elseif ($free -lt $limits.Target * 1GB) {
+        Log "drive $root is below janitor_free_gb=$($limits.Target) but meets the $floor GB job floor; starting cleanup in the background"
+        Invoke-RunnerDiskJanitor -Background
+      }
+      Update-PcDiskAlert $pcRoot $free $floor
     }
     $freeGB = [math]::Round($free / 1GB, 1)
     if ($mode -eq 'capture-space') {
@@ -2624,7 +2852,7 @@ try {
           $left = [int][Math]::Max(0, $capMs - $clock.ElapsedMilliseconds)
           $finished = [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($outTask, $errTask), $left)
         }
-        if ($finished) {
+        if ($finished -and $clock.ElapsedMilliseconds -lt $capMs) {
           $r.out = [string]$outTask.Result
           $r.ok = ($proc.ExitCode -eq 0)
         } else {
@@ -2636,6 +2864,10 @@ try {
         if ($proc) { try { $proc.Dispose() } catch { } }
       }
       return $r
+    }
+    function Test-FfmpegVersion($probe) {
+      # A wrapper can fail to start its child and still exit 0. Require ffmpeg's actual version response.
+      return $probe.ok -and $probe.out -match '(?im)^\s*ffmpeg version\s+\S'
     }
     # Issue 1352: the Pythons a tool may live in, first hit first: PIL_PYTHON, ComfyUI's portable Python, the Python
     # Launcher's list (py -0p, newest first), then python on PATH. The Windows Store stub under WindowsApps is skipped.
@@ -2691,7 +2923,7 @@ try {
         }
         'blender' { $path = Find-Exe @($env:BLENDER_EXE, (Join-Path $vt 'blender\blender-4.5.14-windows-x64\blender.exe')) '' }
         'ffmpeg' {
-          # Issue 1352: first hit wins; a candidate counts only if "<exe> -version" exits 0. Settings and the PC's usual
+          # Issue 1352: first hit wins; "-version" must exit 0 and return an ffmpeg version. Settings and the PC's usual
           # place first, then PATH, then imageio_ffmpeg's own answer from each candidate Python, then its binaries folder.
           $tries = @()
           $tries += , @($env:FFMPEG, 'FFMPEG')
@@ -2704,8 +2936,8 @@ try {
             if (-not $pair[0] -or -not (Test-Path -LiteralPath $pair[0] -PathType Leaf)) { continue }
             $full = (Get-Item -LiteralPath $pair[0]).FullName
             $try = Invoke-Probe $full '-version'
-            if ($try.ok) { $path = $full; $source = $pair[1]; break }
-            if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not exit 0)" }
+            if (Test-FfmpegVersion $try) { $path = $full; $source = $pair[1]; break }
+            if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not return an ffmpeg version)" }
           }
           if (-not $path) {
             foreach ($py in @(Get-PythonCandidates)) {
@@ -2717,8 +2949,8 @@ try {
               if (-not $answer -or -not (Test-Path -LiteralPath $answer -PathType Leaf)) { continue }
               $full = (Get-Item -LiteralPath $answer).FullName
               $try = Invoke-Probe $full '-version'
-              if ($try.ok) { $path = $full; $source = "imageio_ffmpeg via $($py.path)"; break }
-              if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not exit 0)" }
+              if (Test-FfmpegVersion $try) { $path = $full; $source = "imageio_ffmpeg via $($py.path)"; break }
+              if ($try.timedOut) { $lines += "skipped ffmpeg: $full (-version timed out)" } else { $lines += "skipped ffmpeg: $full (-version did not return an ffmpeg version)" }
             }
           }
           if (-not $path) {
@@ -2731,8 +2963,8 @@ try {
                 $seenBins[$binDir.ToLowerInvariant()] = $true
                 foreach ($file in @(Get-ChildItem -LiteralPath $binDir -Filter 'ffmpeg*.exe' -File -ErrorAction SilentlyContinue | Sort-Object -Property Name -Descending)) {
                   $try = Invoke-Probe $file.FullName '-version'
-                  if ($try.ok) { $path = $file.FullName; $source = "imageio_ffmpeg binaries via $($py.path)"; break }
-                  if ($try.timedOut) { $lines += "skipped ffmpeg: $($file.FullName) (-version timed out)" } else { $lines += "skipped ffmpeg: $($file.FullName) (-version did not exit 0)" }
+                  if (Test-FfmpegVersion $try) { $path = $file.FullName; $source = "imageio_ffmpeg binaries via $($py.path)"; break }
+                  if ($try.timedOut) { $lines += "skipped ffmpeg: $($file.FullName) (-version timed out)" } else { $lines += "skipped ffmpeg: $($file.FullName) (-version did not return an ffmpeg version)" }
                 }
                 if ($path) { break }
               }
@@ -2816,6 +3048,9 @@ try {
       # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
       Put (Join-Path $out 'partial.txt') ''
     }
+    elseif ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only') {
+      $status = 'no_changes'; $reason = 'PR-comment review: no runner checks or push'
+    }
     elseif ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
       $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
@@ -2858,7 +3093,7 @@ try {
             $repo = [IO.Path]::GetFullPath($args[6])
             $board = Split-Path -Parent $repo
             $lane = Split-Path -Leaf $board
-            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-j])?\z' -and
+            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-l])?\z' -and
                 (Split-Path -Parent $board) -eq (Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'))) {
               Remove-OlderKeptRepos $board (Repo-Mirror $lane) -ownLane
             }
@@ -2871,6 +3106,10 @@ try {
   else { throw "unknown runner step $mode" }
 } catch {
   $why = $_.Exception.Message
+  if ($mode -eq 'checks-scratch') {
+    Write-Output "checks not started: TEMP scratch is not usable ($why)"
+    exit 14
+  }
   if ($mode -eq 'capture-space') {
     Write-Output 'cannot check C: free space; check the drive and work217\runner_settings.txt'
     exit 14

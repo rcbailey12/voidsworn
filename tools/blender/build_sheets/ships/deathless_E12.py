@@ -31,6 +31,10 @@ SHEET = dict(version=5, round='R289 armoured reactor (issue 877)', date='2026-11
 XC, AR, BR, WR = 0.97, 6.5, 4.07, 1.4    # the ring: centre x, outer semi-axes (along, across), radial depth
 ZR, HR = 0.15, 0.42                      # the ring plane (on the spine's axis, issue 618: the core shows above and below it) and its depth
 ZS = 0.15                                # the spine axis
+# the struts (R207, issue 2460): (arc, spine angle, angle where the end grips the arc's floor lip); the bay frame nearest each
+# strut end gives way to the strut's end lug, which takes its place as that bay's cross member
+FRAME_GIVE = 3.0    # degrees: a bay frame this close to a strut end is left out (the lug is 0.36 wide)
+STRUTS = [('fore', 48.0, 48.0), ('centre', 77.0, 77.0), ('centre', 103.0, 101.0), ('aft', 130.0, 130.0)]
 ARCS_T = [('fore', 15.0, 62.0), ('centre', 66.0, 104.0), ('aft', 108.0, 146.0), ('stern', 150.0, 168.0)]   # parametric angle, from the bow to port
 # the stern spine and block, one loft (x, half-beam port, starboard, bottom, top, top chamfer, bottom chamfer): the hull.
 # Issue 618 (the Board's R224 pick): the block is the concept's faceted box, chamfered at every long edge, its front a short
@@ -101,6 +105,8 @@ def build(K):
             nf = max(2, int((t1 - t0) / 7))
             for j in range(nf + 1):
                 t = side * (t0 + (t1 - t0) * (j + 0.5) / (nf + 1))
+                if any(sn == nm and abs(abs(t) - ta) < FRAME_GIVE for sn, _, ta in STRUTS):
+                    continue   # issue 2460: a strut's end lug stands here instead
                 fr = []
                 for r, z in ((tw, zb + tp), (0.98, zb + tp), (0.98, zb + tp + 0.08), (0.58, zt - tp), (tw, zt - tp)):
                     x, y = ring_pt(t, r); fr.append(Vector((x, y, z)))
@@ -127,13 +133,18 @@ def build(K):
         if x > 1.8:
             return 0.18
         return abs(K.surf(x, 1, ZS))
-    struts = [('fore', 48.0, 48.0), ('centre', 77.0, 77.0), ('centre', 103.0, 103.0), ('aft', 130.0, 130.0)]
+    # issue 2460 (Ryan's Nov 30 playtest: "support beams touching nothing"): the arc is open on the inside, so each strut end,
+    # at the old top-rail height (zt - 0.05), hung 0.2 to 0.3 above the floor flange, the only metal at r 0.96. The plan line is
+    # kept (the same spine point and arc point at r 0.96); the truss now drops gently from the spine so its centre line lands in
+    # the floor plate: the end lug sits across the floor's inner lip in place of that bay's frame, the upper rail over the
+    # floor, the lower rail under it. The fit check's STRUT test holds every strut end to hull metal. S3 keeps its spine end at
+    # 103 (clear of the core hubs) and meets the centre arc at 101, so its 0.36-wide lug stays inside the arc (which ends at 104).
     for side in (1, -1):
-        for i, (nm, t, _) in enumerate(struts):
-            x, y = ring_pt(side * t, 0.96)
-            xs = x
+        for i, (nm, t, ta) in enumerate(STRUTS):
+            xs, _ys = ring_pt(side * t, 0.96)
+            x, y = ring_pt(side * ta, 0.96)
             a = (xs, side * (spine_y(xs) - 0.02), ZS - 0.02)
-            b = (x, y * 1.0, zt - 0.05)
+            b = (x, y, zb + tp / 2)
             K.strut('S%d%s' % (i + 1, 'p' if side > 0 else 's'), a, b, w=0.2, r=0.03, up=(0, 0, 1), src='picture' if nm in ('fore', 'aft') else 'designed',
                     inv='struts', note='truss from the spine to the %s %s arc' % (nm, 'port' if side > 0 else 'starboard'))
 
@@ -261,6 +272,8 @@ def build(K):
     K.fix('E1, E2, E3 bells inside the stern block', 'the block\'s aft face moved forward to 6.65 aft of the bow datum, so the bells stand clear of it')
     K.fix('S1p and S1s (fore struts) into the emitter\'s breech collar', 'the fore struts meet the arcs at 48 degrees and run straight across, clear of the collar')
     K.fix('S3p and S3s (aft centre struts) touching the core\'s hub collars', 'the struts moved to 103 degrees and the spine collar there moved aft, so the lugs clear the hubs')
+    K.fix('Every strut\'s outer end hung in the arc\'s open bay, 0.2 to 0.3 above the floor flange (issue 2460, Ryan\'s Nov 30 playtest; the new STRUT test: 8 of 8)',
+          'each strut end now lands in the floor flange\'s inner lip on the same plan line, its lug standing in for that bay\'s frame; S3 meets the arc at 101, its lug inside the arc\'s 104 end')
     K.fix('A1 (emitter) collar against the spine-head thrusters Q2p and Q2s', 'the spine-head thrusters removed; all four thrusters sit on the block\'s roof and belly edges')
     K.fix('Q1 and Q2 exhaust cones on the aft and fore arcs and on the fore struts', 'the thrusters fire up and out, and down and out, from the block edges, clear of every arc')
 

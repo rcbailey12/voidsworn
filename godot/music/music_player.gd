@@ -51,6 +51,7 @@ var _after_sting := ""
 var _boss := false
 var _stem_pair := false
 var _stem_pairs := {}
+var _map_loops := {}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -67,6 +68,7 @@ func _ready() -> void:
 		var stems = JSON.parse_string(FileAccess.get_file_as_string(STEM_MANIFEST))
 		if stems is Dictionary:
 			_stem_pairs = stems.get("pairs", {})
+			_map_loops = stems.get("map_loops", {})
 			var tracks: Dictionary = man.get("tracks", {})
 			tracks.merge(stems.get("tracks", {}))
 			man["tracks"] = tracks
@@ -187,7 +189,10 @@ func play_title() -> void:
 
 
 func play_map(sector := 1) -> void:
-	var id := _slot(["map", str(sector)])
+	# Issue 2485: stem_pairs.json "map_loops" holds the new map loop per sector; a missing file keeps the legacy track.
+	var id := str(_map_loops.get(str(sector), ""))
+	if id == "" or _stream(id, true) == null:
+		id = _slot(["map", str(sector)])
 	if id == "":
 		id = _slot(["map", "default"])
 	_play_single(id, "map")
@@ -266,8 +271,9 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	if boss and _slot(["battle", "boss"]) != "":
 		hot_id = _slot(["battle", "boss"])      # sector flagship and finale fights: the boss theme is the intense layer
 	_stem_pair = false
-	var pair: Array = _stem_pairs.get(fac, [])
-	if not boss and pair.size() == 2 and _stream(pair[0], true) != null and _stream(pair[1], true) != null:
+	# Issue 2485: a boss fight plays the "boss" pair when one is wired; until then it keeps the legacy boss theme.
+	var pair: Array = _stem_pairs.get("boss" if boss else fac, [])
+	if pair.size() == 2 and _stream(pair[0], true) != null and _stream(pair[1], true) != null:
 		calm_id = pair[0]
 		hot_id = pair[1]
 		_stem_pair = true

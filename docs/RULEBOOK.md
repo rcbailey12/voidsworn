@@ -152,7 +152,9 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 
 2.4 **The job board is GitHub issues with owner labels, each opening with the fixed block** (Owner, Brief, Deliver to, Branch,
 Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
-`codex/`, `muse/`, `work/`, `opus/issue-N` or `neon/` branches; nobody pushes to main except LOOP.md and FINDINGS. Why: any agent can
+`codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
+`claude/project-thread-*`; checks.yml runs on them, but auto_pr.yml does not open their pull request, so the thread opens it);
+nobody pushes to main except LOOP.md and FINDINGS. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,
 agents-09. A run brief for a PC job goes into the issue body (under the fixed block, marked as the job now): the runner
 builds the task from the body only and never reads comments (R281).
@@ -193,7 +195,7 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. | Ryan picked Opus for Blender (R205), moved builds to the API arm to save plan usage (R449), then brought some helpers back for closeout (R463) |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers, using the API arm or helpers as assigned | Reserve Opus for the work that needs its judgement (R206, R242, R449, R463) |
 | Well-specified code: rules, tests, scripts, screens to a spec | DeepSeek V4.1 Flash workhorse on the PC | merged on one review pass for nine cents (R127, R134) |
-| Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to ten local lanes, one job per lane (lanes C to J code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
+| Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation | better image gen (R451, R444) |
@@ -203,7 +205,7 @@ The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat
 credit is live, is status and lives in LOOP.md "The seats"):
 - Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
   in LOOP.md (R242, R449, R463).
-- Codex is a regular build seat for code jobs in lanes A to J, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
+- Codex is a regular build seat for code jobs in lanes A to L, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
   when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
@@ -219,10 +221,10 @@ the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
-model by accident (Luna) and never switched to another one without his yes (Codex review jobs run gpt-6.2-astra by his yes, R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
+model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
 because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
-runs up to ten local lanes on the PC, one job per lane. Lanes C to J are code only, with no GPU work (R268, R301, issues 2057 and 2389).
-Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to J also wait while a solo GPU bench holds
+runs up to twelve local lanes on the PC, one job per lane. Lanes C to L are code only, with no GPU work (R268, R301, R514, issues 2057, 2389 and 2604).
+Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to L also wait while a solo GPU bench holds
 or reserves the GPU, so new jobs do not add load during frame-time measurements (issue 2389, R293).
 "Are we able to add another codex lane or two without breaking anything" (Ryan, Nov 24 2026 4:33 PM CT). The PC check found
 room for two more code lanes after cleanup, with 270 GB free, 12 GB RAM free with four lanes and a GPU job running, and no
@@ -265,6 +267,22 @@ a global fix covers them. Why: "I don't want to overly respond to one time issue
 underlying issue so it doesn't happen for future threads or work streams. Global fixes" (Ryan, Nov 16). Example: stale
 status lines in HANDOFF and LOOP were hand-fixed again and again until GitHub itself became the one live record of open
 work (0.10, issue 890). Set: Ryan (R291).
+Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
+sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
+(2.17). The issue body carries that trace before any build run; Astra and Muse review each such fix against it (Neon
+dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). No model family reviews its own build: a Claude or Opus build gets a Codex review (sol for code, Astra for plans, R502), a Codex build gets a Claude review thread; Muse and Artoo read either (R501; Ryan, Nov 30 2026 22:36 UTC: "assuming codex reviews Claude work and vice versa?"). Why: "the
+biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
+same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
+2026, playtest batch 2). Set: Ryan (R490).
+Each trace runs one chain: what Ryan saw, the cause, the proven stronger method (for art: Blender assets, baked sims and
+ElevenLabs files built by per-layer and per-detail agents; for logic and screens: one shared law plus an automatic check),
+applied to everything it reaches. Why: "the effects and issues look wrong and simple -> they're code-based -> we know blender
+and baked simulations are significantly stronger -> use those globally for all effects and detail -> we know the multi-agent
+layer approach gives us much more detail and higher fidelity/consistency -> we use that approach within blender, etc." (Ryan,
+Nov 30 2026 19:54 UTC). Set: Ryan (R492).
+Outside reviews of a pull request (Astra, Muse and the rest) are posted on that pull request as comments, in the 2.11 form; no
+seat opens a review-record pull request for them. Why: review PRs doubled the board and were merged only to be read once
+(Duet work check, Nov 30). Set: Ryan, Nov 30 2026 22:00 UTC, "all yes" (R499).
 
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
 quote per finding, OBSERVED or INFERRED. Findings come ranked, most important first; the job may set the count (reworded from
@@ -345,7 +363,9 @@ Why: the PC disk filled on Nov 11 (C: 0.0 GB free, 550 GB in voidsworn_test, mos
 watcher stopped and every PC job waited until Ryan freed space himself (LOOP.md, Nov 12 02:15 and 02:20 UTC). On Nov 18 the drive fell under the 60 GB job floor from about 45 kept workspace copies and 390 GB of job scratch in the temp folder; Ryan chose (Nov 18 20:46 UTC) to let jobs clean up after themselves (R326).
 On Nov 19, about 350 GB disappeared overnight (392 GB free after the Nov 18 cleanup, 41 GB the next morning). The hand cleanup removed 173 folders and raised free space to 199 GB. It kept 42 checkout copies, 26 because generated campaign outputs, audio UIDs or onboarding output were outside the safe list.
 Set: Ryan, Nov 18 (R326) and Nov 19, 16:30 UTC (R336); lean folders and the disk check Board, Nov 11. Ids: ships-10, loop-17.
-Standing OK for storage cleanup (R455): without asking Ryan, the janitor, the runners and the Board remove (a) finished job folders and old job pictures once every picture in them passes the relay-proof check, at any age; (b) Neon T3 thread data and t3_neon worktrees for threads that finished and have been idle more than a day, never a running thread and never T3 settings or sign-in; (c) Codex sandbox leftovers (kept lane checkouts and TEMP run scratch) for finished, non-running jobs, under the safe rules below. They still keep the keep list, live claims, running lanes, ElevenLabs take folders, models, trellis2, repo-mirror.git, and anything not proven on the relay. There is no fresh OK for each new kind of delete. A kind outside this list that is rebuildable is the Board's call; only unique files wait on Ryan. Why: on Nov 25 C: fell to 111 GB of a 2 TB drive, the janitor freed 0.6 GB, and every further cleanup waited on Ryan typing go phrases. Set: Ryan, Nov 25, 14:06 UTC, "That is not my rule? I think it's one you assumed. I want you cleaning these up" and "But yes standing okay" (R455).
+Standing OK for storage cleanup (R455): without asking Ryan, the janitor, the runners and the Board remove (a) finished job folders and old job pictures once every picture in them passes the relay-proof check, at any age; (b) Neon T3 thread data and t3_neon worktrees for threads that finished and have been idle more than a day, never a running thread and never T3 settings or sign-in; (c) Codex sandbox leftovers (kept lane checkouts and TEMP run scratch) for finished, non-running jobs, under the safe rules below. They still keep the keep list, live claims, running lanes, ElevenLabs take folders, models, trellis2, repo-mirror.git, and anything not proven on the relay. There is no fresh OK for each new kind of delete. Cleanup aims big: every cleanup, by the janitor, a runner or the Board, goes for about 400 GB free on C: (the janitor's low-space trigger is janitor_free_gb=400), not just back over the 60 GB job floor, and reports the before and after; it removes every rebuildable kind above before it stops short. Why: on Dec 1 the lanes sat held for 4 hours at 49 GB, and the cleanup planned only 80 GB; Ryan: "Again, be ambitious with clean up and go for like 400gb. We have this conversation every time" (R505). A kind outside this list that is rebuildable is the Board's call; only unique files wait on Ryan. Why: on Nov 25 C: fell to 111 GB of a 2 TB drive, the janitor freed 0.6 GB, and every further cleanup waited on Ryan typing go phrases. Set: Ryan, Nov 25, 14:06 UTC, "That is not my rule? I think it's one you assumed. I want you cleaning these up" and "But yes standing okay" (R455).
+
+Aim for about 400 GB free (R505). At low space the janitor works through the largest safe leftovers first, within its time budget. An idle lane's kept copies can go after 30 minutes untouched, including the newest, after verified patches, untracked-file zip and any needed Git bundle are saved in `board/kept_saves_<date>/`. It also clears day-old look bench homes after the sheets are relayed or copied and verified in `board/kept_sheets_<date>/`, capture folders of finished, delivered lane jobs, checkouts and dedicated mirrors of retired lanes, and seven-day-old relayed shots and idle Workhorse slot checkouts. Sheets and pushed pictures do not prove the files under `runs/`. Every file in a run must match its path and hash in a confirmed relay commit. Unproven runs stay in place, but independently verified sibling runs can go (R455). The keep list, current lane list, active jobs and the shared mirror still win. If the live lane list cannot be confirmed, no lane is treated as retired. Below the 60 GB job floor, runners block for cleanup and then check every ten minutes until they can start the same job. The janitor writes the free space and reasons it could not remove more to `board/ALERT_disk.txt` and prints an alert in the queue log. The Board reads the file at each lane check, and the janitor clears it when the floor is met again. Set: Ryan, Dec 1 2026 (R505).
 
 Standing OK for paid sound runs (R457): any ElevenLabs sound or music run Ryan has agreed to, in his own words anywhere (the Board thread, the project chat, or a decision card), runs without a typed go phrase and with no credit cap. The PC session starts it when the Board passes on his message id and quote; it does not wait for him to retype. Every run still keeps its own hard stop in the wave file and reports the credits used. Why: on Nov 25 the PC refused his project-chat go twice and he had to retype "go wave test 6", which he had asked not to do. Set: Ryan, Nov 25 2026, 19:49 UTC, decision card "Let paid sound retakes run without a typed go each time?": "Standing OK, any amount" (R457).
 
@@ -380,7 +400,7 @@ The arm's slot lock (`repo.checkout.lock` beside it) and the issue lock are inhe
 tree, so they stay held until every process of that run has exited, even if the PowerShell that took them dies; the
 Codex lane lock works the same way (Artoo on PR 1250). A work217 tools refresh takes every supported arm's slot lock,
 live and dry run, creating any that do not exist yet, so a fresh arm cannot start mid-refresh (Artoo on PR 1334). Logs and results stay in each run's own `out/` folder. The old
-`remove_repo_copy_after_push` setting no longer applies. Code-only lanes C to J and the Workhorse slots omit
+`remove_repo_copy_after_push` setting no longer applies. Code-only lanes C to L and the Workhorse slots omit
 `docs/shots/`, `docs/ship_pipeline/build_sheets/`, `contrib/muse/design/`, `hulls_hi/` and `rocks_hi/` unless the opening
 fixed block's Brief or Deliver to line names a path there. A checkout on the same runner-managed sparse profile is reused;
 a profile change sets the previous checkout aside beside the slot. A left-out file that is on disk while Git marks it
@@ -409,8 +429,8 @@ Set: Board, Nov 21, under R326; playbook detail in docs/playbooks/pc.md.
 Parity removes its own default temp folder when it finishes, pass or fail. After writing the result, the runner cleans up
 its own recorded scratch at every ending. It keeps the newest failed, timed-out or cancelled run's scratch for one day for
 a retry. The janitor runs from the queue watcher between 3:00 and 6:00 AM Central and at runner start when C: is under `janitor_free_gb`
-(default 150 GB), at most once an hour across all lanes for low space. The runner then checks its 60 GB floor.
-The janitor keeps the newest `repo-kept-*` copy in each of `board` and `board_b` through `board_j`. Older copies and
+(default 400 GB, R505). At or above the 60 GB job floor it runs in the background, at most once an hour across all lanes. Below the floor it blocks and can retry at the next ten-minute check. The low-space pass stops at its target, when nothing safe remains, or at its time budget. Its dry run previews the eligible removals without writing saves or an alert.
+Outside the low-space pass, the janitor keeps the newest `repo-kept-*` copy in each of `board` and `board_b` through `board_l`. Older copies and
 finished `work217/issue-<N>-<arm>/<stamp>/repo` folders must be untouched for at least three hours and pass the same
 rebuildable-file, Git history and lock checks. Workhorse `out/` folders and runner settings and hashes stay in place.
 The checkout age uses the newest working file write time and skips `.git`. Git checks use `--no-optional-locks` with the
@@ -452,7 +472,7 @@ lease file and the then-empty folder last, so a held lease keeps the folder (PR 
 is a superseded candidate when the build holds that ship code installed later, and a generated file under `godot/gen` with
 no build twin is one when the build's `gen/manifest.json` was written later (the newer gen no longer makes it); both are archived like any other
 (issue 1180 run 8, Board Nov 20). A held issue lock or a held helper lock protects scratch. The Board's keep list, `voidsworn_test\janitor_keep.txt` (one exact folder path per line, `#` for notes), keeps any candidate that is a listed path, holds one or sits inside one, logged as "kept: on the Board keep list"; a keep list that cannot be read stops the janitor (issue 1180, Board Nov 20). Active board `repo` folders, `build*`,
-repo mirrors, `recipe`, `runner_backups` and other locations stay out of the scan.
+live lane mirrors, the shared mirror, `recipe`, `runner_backups` and other locations stay out of the scan.
 Jobs also stop refilling TEMP themselves (issue 1180, Board Nov 20). The runner self-test removes its evidence folder
 after a PASS (RUNNER_SELFTEST_KEEP=1 keeps it). The watchdog removes the Godot profile folder it made for one launch once
 every process of that launch has exited, links as links, never a job's own profile (PC_KEEP_GODOT_PROFILE=1 keeps it).
@@ -487,7 +507,7 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 `board/pin-*` branches" (12:09 UTC). Set: Ryan, Nov 22 (R410).
 
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
-solo. Lanes C to J stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
+solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
 graphics memory. The launchers take and release claims themselves through tools/pc/gpu_slots.js (shared capacity from
 Downloads\voidsworn_test\gpu_slots.json, {"sharedSlots":2} by default, raised by the Board; captures weigh 1, Blender and heavy
@@ -570,7 +590,7 @@ alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. 
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get all four outside seats (Astra, Neon, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus whichever of Neon, an Opus review thread or a Codex Astra review job (gpt-6.2-astra, R483) is free first (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
+Outside reviews for the ship exteriors plan and the new effects work: the plan and the first pull request of each kind (death effects, hit effects, ship exterior repaint, breakup) get the outside seats (Astra, Muse with its Qwen, Grok and Flash legs, and DeepSeek); later pull requests of the same kind get Artoo plus the other model family's reviewer (R501: a Codex review job, gpt-6.2-sol for code and gpt-6.2-astra for plans, R502, for a Claude or Opus build; an Opus review thread for a Codex build); Neon is back in these routes since Dec 1 2026 (Ryan: "Neon is back online", R508; it was out from Nov 30 while its quota ran out); a seat that runs out of quota hands its reviews to Astra and Muse until it returns (R477; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls). Why: every-PR four-way review cost a round per PR before the playtest; the first of each kind catches the design errors. Set: Ryan, Nov 29 2026 15:57 UTC, "Agree on picks" (R469; R467's every-PR route is superseded).
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
@@ -628,7 +648,7 @@ See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a), and 6.9a, 6.9b and 8.5a for authored effects and sound.
 
 ## 8. Battle sound
 

@@ -114,7 +114,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   low-speed limit, not a hard one). The janitor's relay sweep covers anything later. `dropwait <attempt> dry` looks
   once and runs the dry proof: no lock, lease, log, fetch or removal. `OJ_NO_DROPWAIT=1` skips the waiter (issue
   1396; Nov 22, with a new job name every night no later attempt cleared the last one: 20 checkouts, about 8 GB each).
-- Attempts relayed before that under another branch name or folder (board/pc-out-1547c and so on) name no place the
+- Attempts relayed before that under another branch name or folder (such as the pc-out branch of issue 1547) name no place the
   proof finds. `opus_job_head.ps1 relayfind <attempt>|all [dry]` looks through every `board/pc-out-*` branch in the
   shared mirror for the folder that holds all of a passed attempt's result files byte for byte, and writes only that,
   as a new `relay_found.txt` in the attempt (never over a file it already has; issue 1739: the `relay_branch.txt` the head
@@ -197,6 +197,8 @@ never deletes an upstream branch.
 | H | `build_i` | `board_h` | `repo-mirror-h.git` | Code only |
 | I | `build_j` | `board_i` | `repo-mirror-i.git` | Code only |
 | J | `build_k` | `board_j` | `repo-mirror-j.git` | Code only |
+| K | `build_l` | `board_k` | `repo-mirror-k.git` | Code only |
+| L | `build_m` | `board_l` | `repo-mirror-l.git` | Code only |
 
 After issue 2389 merges, double-click `tools\pc\lane_setup_g_to_j.bat` from the updated checkout.
 It needs at least 150 GB free on C:, reports free RAM, and seeds the new
@@ -204,9 +206,12 @@ mirrors and sparse checkouts from the local `repo-mirror.git`. It keeps
 existing lane folders, mirrors and checkouts in place. Refresh `tools_live`
 from main with `lane_tools_refresh.ps1 -Build tools_live -NoRotate` before
 dispatching G to J so the canonical watchdog refuses GPU work there too.
+Before dispatching K or L, refresh `tools_live` for the same reason. If the
+Board publishes `board/live_lanes.txt`, list `board_k` and `board_l` before
+using those lanes so the janitor treats them as live.
 
 Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
-G to J also wait while a solo GPU claim is active or pending. A lane that
+G to L also wait while a solo GPU claim is active or pending. A lane that
 waits logs once and checks again every 60 seconds.
 
 Refresh each Codex lane's tools before the next job. The launcher refuses to

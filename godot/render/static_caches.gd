@@ -12,6 +12,7 @@ const SCRIPTS := [
 	"res://render/board.gd",
 	"res://render/look.gd",
 	"res://render/shader_cache.gd",
+	"res://render/sky_read.gd",
 	"res://scenes/battle/fx_stub.gd",
 	"res://fx/fx.gd",
 	"res://fx/fx_hull.gd",

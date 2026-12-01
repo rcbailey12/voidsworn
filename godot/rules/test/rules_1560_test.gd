@@ -62,7 +62,7 @@ func _init() -> void:
 		["18 (Godot): a stale path to a still-reachable hex walks the legal path and pays its cost", c_18_stale_path],
 		["18 (Godot): the same path with a stale cost pays today's cost", c_18_stale_cost],
 		["R466: a raider spreads two slips along a six-hex course", c_r466_raider],
-		["R466: a frigate takes the equal-cost route around an allied dreadnought", c_r466_ally],
+		["R466: a frigate takes the equal-cost route around an allied battleship (a dreadnought covers two hexes since R497)", c_r466_ally],
 		["R466: an allied hex still counts if another route reaches it with a pivot", c_r466_ally_pivot],
 		["R466: two 60-degree bends beat one 120-degree bend at equal cost", c_r466_bend_angle],
 		["R466: a longer flight around an ally still counts as the shortest move", c_r466_move_count],
@@ -259,7 +259,7 @@ func c_r466_raider() -> Array:
 	if ok: ok = slips[0] > 0 and slips[1] < 5 and slips[1] - slips[0] > 1
 	return [ok, "slips at steps " + str(slips) + ", cost " + str(st.cost)]
 func c_r466_ally() -> Array:
-	fresh(["warden", "ascendant"], "hegemony", ["h_picket"])
+	fresh(["warden", "cathedral"], "hegemony", ["h_picket"])
 	var u: Dictionary = P[0]; var ally: Dictionary = P[1]
 	u["mp"] = 3; u["activated"] = false; api.phase = "player"
 	var q := int(u.q); var r := int(u.r); var id := str(u.id)

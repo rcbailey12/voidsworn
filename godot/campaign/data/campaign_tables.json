@@ -1,5 +1,5 @@
 {
-  "sha256": "0fb1f2b97e3f3956323d4a0c00ef1fb9797f03889a5a997acf8242f2f6acef18",
+  "sha256": "bcfbf79d69f9032c1ac2584722023880bc43289c06a74bafe96dc56fdb76fca9",
   "source": "repo root",
   "tables": {
     "W": {
@@ -1320,15 +1320,6 @@
       "hulk": 1,
       "planet": 1,
       "station": 1
-    },
-    "TERRAIN_INFO": {
-      "rock": {"n":"Asteroids","col":"#bda088","fx":"Blocks movement and line of fire."},
-      "hulk": {"n":"Wreck","col":"#bda088","fx":"A burning hulk. Blocks movement and line of fire."},
-      "station": {"n":"Station","col":"#9a948a","fx":"Blocks movement and line of fire."},
-      "planet": {"n":"Planet","col":"#9a948a","fx":"Blocks movement and line of fire."},
-      "neb": {"n":"Nebula","col":"#b07cff","fx":"Ships inside are 15 points harder to hit."},
-      "debris": {"n":"Debris","col":"#d4bf86","fx":"Ships inside are 10 points harder to hit."},
-      "storm": {"n":"Ion storm","col":"#ffe866","fx":"Ships inside lose 10 shield each turn and aim 10 points worse."}
     },
     "SHAPES": {
       "open": "Open void",

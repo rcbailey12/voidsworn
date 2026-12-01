@@ -1,9 +1,34 @@
 {
- "note": "Aligned mixes switch linearly from calm to full. This add-on is independent of the legacy music build.",
+ "note": "Aligned mixes switch linearly from calm to full. This add-on is independent of the legacy music build. Issue 2485: boss is the sector flagship and finale pair; map_loops is the campaign map loop per sector.",
  "pairs": {
-  "voidsworn": ["sunward_stemloop_calm", "sunward_stemloop_full"],
-  "chorus": ["chorus_loop_a_calm", "chorus_loop_a_full"],
-  "ithar": ["glasswright_combo2_calm", "glasswright_combo2_full"]
+  "voidsworn": [
+   "sunward_stemloop_calm",
+   "sunward_stemloop_full"
+  ],
+  "chorus": [
+   "chorus_loop_a_calm",
+   "chorus_loop_a_full"
+  ],
+  "ithar": [
+   "glasswright_combo2_calm",
+   "glasswright_combo2_full"
+  ],
+  "hegemony": [
+   "directorate_2485_calm",
+   "directorate_2485_full"
+  ],
+  "corsair": [
+   "hullbreaker_2485_calm",
+   "hullbreaker_2485_full"
+  ],
+  "deathless": [
+   "eclipse_2485_calm",
+   "eclipse_2485_full"
+  ],
+  "boss": [
+   "boss_2485_calm",
+   "boss_2485_full"
+  ]
  },
  "tracks": {
   "sunward_stemloop_calm": {
@@ -41,6 +66,77 @@
    "gain_db": 0.0,
    "loop_from": 0.0,
    "sec": 114.54545833333333
+  },
+  "directorate_2485_full": {
+   "file": "directorate_2485_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 40.0
+  },
+  "directorate_2485_calm": {
+   "file": "directorate_2485_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 40.0
+  },
+  "hullbreaker_2485_full": {
+   "file": "hullbreaker_2485_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 69.23077083333334
+  },
+  "hullbreaker_2485_calm": {
+   "file": "hullbreaker_2485_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 69.23077083333334
+  },
+  "eclipse_2485_full": {
+   "file": "eclipse_2485_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 82.85714583333333
+  },
+  "eclipse_2485_calm": {
+   "file": "eclipse_2485_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 82.85714583333333
+  },
+  "boss_2485_full": {
+   "file": "boss_2485_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 69.6
+  },
+  "boss_2485_calm": {
+   "file": "boss_2485_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 69.6
+  },
+  "map_s1_2485": {
+   "file": "map_s1_2485.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 43.80229166666667
+  },
+  "map_s2_2485": {
+   "file": "map_s2_2485.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 59.07691666666667
+  },
+  "map_s3_2485": {
+   "file": "map_s3_2485.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 50.909083333333335
   }
+ },
+ "map_loops": {
+  "1": "map_s1_2485",
+  "2": "map_s2_2485",
+  "3": "map_s3_2485"
  }
 }
