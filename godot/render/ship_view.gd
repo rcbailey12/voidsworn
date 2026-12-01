@@ -2086,13 +2086,14 @@ func _gl_rest_at(t: float) -> Array:
 		1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into]
 
 
-# The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment.
+# The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment, and the drawn
+# scale (below 1 only while a hull drawn smaller to clear a solid hex eases in or out).
 func _gl_clear_pose(t: float) -> Array:
 	var pose := _gl_base_pose(t)
 	var rest := _gl_rest_at(t)
 	var pos: Vector3 = pose[0]
 	pos += Basis(Vector3.UP, float(pose[1])) * (rest[1] as Vector3)
-	return [pos, float(pose[1]) + float(rest[0])]
+	return [pos, float(pose[1]) + float(rest[0]), float(rest[2])]
 
 
 func _gl_base_pose(t: float) -> Array:

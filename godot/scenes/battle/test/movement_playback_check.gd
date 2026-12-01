@@ -301,6 +301,62 @@ func _carrier_rest_band() -> void:
 	peer.free()
 
 
+# Issue 2471 (Artoo on PR 2481): a super-dreadnought flies into a hex walled by rocks on five sides. Its drawn hull must
+# shrink to clear them at rest, the preview, the played glide and the spawn solve must agree on that pose and band, and
+# every frame of the approach (drawn pose at its drawn scale) must clear each rock box by plane or height.
+func _pinch_flight() -> void:
+	var tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	battle.TBL = {"BLOCKING": (tables as Dictionary).get("tables", {}).get("BLOCKING", {})}
+	var walls := [[4, 0], [4, -1], [3, -1], [2, 1], [3, 1]]
+	var terrain := {}
+	for c in walls:
+		terrain["%d,%d" % [c[0], c[1]]] = "rock"
+	battle.V = {"terrain": terrain}
+	var u := _unit("pinch_sd", "Super-dreadnought", 0, 0, 0, 0.9)
+	u.fac = "hegemony"
+	var sv: SV = _ship(u)
+	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
+	var preview: Dictionary = battle._preview_flight(u, path, false)
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var boxes: Array = []
+	for c in walls:
+		boxes.append(battle._rock_box(int(c[0]), int(c[1])))
+	sv.play_glide(data.steps, data.unit_s, data.opts)
+	var worst := INF
+	var frames := 0
+	while (sv.burning() or frames < 240) and frames < 1200:
+		sv._step_motion(DT)
+		# the drawn hull as it is on screen this frame: rest twist, slide and scale on the flown pose
+		var at: Vector3 = sv.visual_position()
+		var drawn: Vector3 = sv.flight_half * sv._rest_k
+		for box in boxes:
+			worst = minf(worst, _box_gap(at, drawn, sv.cur_yaw + sv._rest_y, box))
+		frames += 1
+	u.q = 3
+	u.r = 0
+	var played := [sv.rest_yaw, sv.rest_shift, sv.rest_scale, sv.band_y]
+	battle._set_rest_band(u, sv)
+	var solids: Array = []
+	for c in walls:
+		solids.append_array(battle.REST_POSE.solid_hex_boxes(battle.board.hex_world(int(c[0]), int(c[1]))))
+	var solid_gap: float = battle.REST_POSE.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), solids)
+	_check(sv.rest_scale < 0.999 and is_equal_approx(sv.rest_scale, float(preview.rest_scale))
+		and is_equal_approx(float(played[2]), sv.rest_scale), "pinch: the drawn hull shrinks to clear its rocks, preview, glide and spawn agree (%.3f / %.3f / %.3f)"
+		% [float(preview.rest_scale), float(played[2]), sv.rest_scale])
+	_check(is_equal_approx(sv._rest_k, sv.rest_scale), "pinch: the drawn hull settles at its rest scale (%.3f)" % sv._rest_k)
+	_check(solid_gap >= 0.0, "pinch: the settled hull keeps out of every rock hex (gap %.2f)" % solid_gap)
+	_check(is_equal_approx(float(played[3]), float(preview.end_band)) and is_equal_approx(sv.band_y, float(preview.end_band)),
+		"pinch: glide end, spawn solve and preview land on one band")
+	_check(sv.position.distance_to(battle.board.hex_world(3, 0)) < 0.001, "pinch: the rules root stays on its hex")
+	_check(worst >= 0.0, "pinch: every frame of the approach clears each rock by plane or height (worst %.2f)" % worst)
+	print("movement playback: pinch scale %.3f, solid gap %.2f, worst approach gap to a rock %.2f" % [sv.rest_scale, solid_gap, worst])
+	battle.V = {}
+	battle.TBL = {}
+	battle.views.clear()
+	battle.VU.clear()
+	sv.free()
+
+
 func _check_landing(u: Dictionary, sv: SV, st: Dictionary, preview: Dictionary) -> void:
 	battle._ghost_show(u, st, preview)
 	var pts: PackedVector3Array = preview.points
@@ -539,6 +595,7 @@ func _run() -> void:
 	_crowd()
 	_landing_preview_and_nozzles()
 	_carrier_rest_band()
+	_pinch_flight()
 	_stern_sweep()
 	_turn_and_ram()
 	_ram_settle_and_vertical_curve()
