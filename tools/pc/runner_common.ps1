@@ -2431,7 +2431,7 @@ try {
         $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
         if ($m.Success) { $floor = [int]$m.Groups[1].Value }
         $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value }
+        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value; if ($janitorFloor -eq 150) { $janitorFloor = 400 } }   # R505: 150 was the old generated value
       }
     }
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
