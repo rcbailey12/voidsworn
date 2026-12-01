@@ -644,6 +644,15 @@ hull (Ryan, Nov 19: cohesive via shared kits), judges its detail in its own clos
 the whole ship at cameras 170 and 26. The two-pass scale split (a kit-scale pass plus a close-up pass, issue 2418) is used
 only for hero ships and close-up work, not every ship.
 
+**Battle-camera contrast comes before per-detail rollout (R509, Ryan, Dec 1 2026).** Before the per-detail agents run on
+more factions, each faction gets one contrast pilot: a repaint of one installed hull whose large light and dark masses,
+bow focal accent and faction colour read at camera 170 at true pixel size, shown in the real game (look bench, full
+graphics, camera 170 and 26) beside today's paint. Ryan picks per faction; then the per-detail agents work inside that
+picked value layout. The Sunward per-detail pilot already in review (PR 2446) still lands. Why: Neon's Dec 1 audit
+(contrib/neon/reviews/audit_looks_sound_1201.md, part 1) showed the V2 paint pilots read almost the same as V1 at camera
+170 and the per-detail kit is too small to see there; Ryan picked "Battle-camera contrast first" (decision card, Dec 1
+14:38 UTC).
+
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
 The seven recipe stages, each a double-click file that stops with FAILED and a non-zero exit when it should:
