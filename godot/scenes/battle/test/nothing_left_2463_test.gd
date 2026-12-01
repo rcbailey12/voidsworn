@@ -57,8 +57,10 @@ func _initialize() -> void:
 
 
 # s1 with the first player ship acting, out of moves, one gun fired, every enemy far off its bow
-func _setup(ab: String) -> void:
-	api.new_battle_scenario("s1")
+var cmd_ok := false
+func _setup(ab: String, scen := "s1", cmd := false) -> void:
+	api.new_battle_scenario(scen)
+	cmd_ok = api.command() if cmd else false   # the admiral's Command, played through the real action (RULEBOOK 12.2)
 	ship = api.R.alive("player")[0]
 	ship["ab"] = ab
 	ship["abCd"] = 0
@@ -82,6 +84,126 @@ func _setup(ab: String) -> void:
 	b.sel = b.act_id
 
 
+# sol's round 11 bypass: a tree effect added beside AFTER_MOVE_FX through the treeHas wrapper, moving the ship one hex.
+class BypassRules extends "res://rules/rules.gd":
+	func treeAfterMove(u) -> void:
+		super(u)
+		if u != null and treeHas("firstLight"): u["q"] = int(u["q"]) + 1
+
+
+# Every skill key in the tree catalogue, flown by its own admiral. Returns "key: why" for each one that differs.
+func _turn_oracle_all(a) -> Array:
+	var out := []
+	for key in a.R.TREE_FX.keys():
+		var why := _turn_oracle(a, str(key))
+		if why != "": out.append(why)
+	return out
+
+
+# a saved copy of the battle back in play; the acting ship is the same dictionary as its row in units, as in a live battle
+func _restore(R, node: Array) -> void:
+	R.B = node[0].duplicate(true); R.rng.rng_s = node[1]; R.UID = node[2]; R.UNDO = null
+	var au = R.B.get("activeUnit")
+	if au is Dictionary:
+		for y in R.B["units"]:
+			if y["id"] == au["id"]: R.B["activeUnit"] = y; break
+
+
+func _board_key(R) -> String:
+	var parts := []
+	for y in R.B["units"]:
+		if not R.jt(y.get("dead")): parts.append("%s@%d,%d,%d/%s" % [str(y["id"]), int(y["q"]), int(y["r"]), int(y["facing"]), str([y.get("mp"), y.get("turnsLeft"), R.z0(y.get("treeFreeTurn")), R.jt(y.get("pivotUsed")), R.z0(y.get("postMp"))])])
+	parts.sort()
+	return ";".join(parts)
+
+
+# One skill: a battle with that skill's lineage and its admiral's Command given, the first warship with two turns and two
+# movement. The oracle plays every run of turns for real through api.rotate on a saved copy of the battle; the turn search
+# (_pivotStates) runs on the start. Both report the set of states (_board_key). "" when they match.
+func _turn_oracle(a, key: String) -> String:
+	var R = a.R
+	var parts := key.split(":")
+	var adm := parts[0]
+	var lin := {"id": adm, "picks": [], "capstone": null}
+	if parts[1] == "cap": lin["capstone"] = int(parts[2])
+	else: lin["picks"] = [key]
+	var A = R.ADMIRALS.get(adm)
+	if A == null: return key + ": no admiral"
+	var scen := {"sector": 1, "fac_player": A.get("fac", "voidsworn"), "obj": "rout", "shape": "open", "map": "open", "dep": "line",
+		"kind": "battle", "rounds": 6, "bot": "full", "seed": 4242, "admiral": adm, "fleet": A.get("start", []).duplicate(), "fac": "deathless",
+		"enemies": ["d_scythe_s"], "cmdRound": 1, "lineage": lin}
+	a.new_battle_scenario(scen)
+	if R.B == null or a.phase != "player": return key + ": no player phase"
+	var ship = null
+	for y in R.alive("player"):
+		if not R.jt(y.get("isSq")) and not R.jt(y.get("transport")): ship = y; break
+	if ship == null: return key + ": no warship"
+	var before: Array = ship.keys()
+	a.command()
+	# a once-a-battle mark the Command's own moves set (such as the mirror spent at the end of scatter) is taken off, so the
+	# turns can still trigger the effect
+	for k in ship.keys():
+		if str(k).begins_with("tree") and not before.has(k): ship.erase(k)
+	# a close fight, so position effects can fire: the ship mid-board, an ally at its stern (a swap) and one more beside it
+	# (a formation), an enemy two hexes off its bow quarter (a mirror or a best facing); everyone else well away
+	var f := int(ship["facing"])
+	ship["q"] = 0; ship["r"] = 10
+	var near := [[(f + 3) % 6, 1], [(f + 2) % 6, 1]]
+	var others := []
+	for y in R.alive("player"):
+		if not is_same(y, ship) and not R.jt(y.get("isSq")): others.append(y)
+	for i in others.size():
+		var o = others[i]
+		if i < near.size():
+			var dv = R.DIRS[near[i][0]]
+			o["q"] = int(dv[0]); o["r"] = 10 + int(dv[1])
+		else:
+			o["q"] = -30 + i; o["r"] = 20
+	var foe = null
+	for y in R.alive("enemy"):
+		if not R.jt(y.get("isSq")): foe = y; break
+	if foe != null:
+		var dv2 = R.DIRS[(f + 1) % 6]
+		foe["q"] = 2 * int(dv2[0]); foe["r"] = 10 + 2 * int(dv2[1])
+	for y in R.B["units"]:
+		R.B["terrain"].erase(R.hkey(int(y["q"]), int(y["r"])))
+	for k2 in range(-1, 2):
+		for j2 in range(-1, 2): R.B["terrain"].erase(R.hkey(k2, 10 + j2))
+	ship["turnsLeft"] = 2; ship["mp"] = 2; ship["postFire"] = false; ship["postMp"] = 0; ship["braced"] = false; ship["pivotUsed"] = false
+	var id := str(ship["id"])
+	var keep_h = a.human_handoff
+	a.human_handoff = true
+	# the turn search, on the start
+	var found := {}
+	R._pivotStates(ship, func(_x) -> bool:
+		found[_board_key(R)] = true
+		return false)
+	# the oracle: every run of real turns, from saved copies of the battle
+	var real := {}
+	var seen := {}
+	var queue: Array = [[R.B.duplicate(true), R.rng.rng_s, R.UID, 0]]
+	var n := 0
+	while not queue.is_empty() and n < 400:
+		var node: Array = queue.pop_back()
+		_restore(R, node)
+		real[_board_key(R)] = true
+		var whole := JSON.stringify(R.B)
+		if seen.has(whole): continue
+		seen[whole] = true
+		n += 1
+		var me = a.unit(id)
+		if me == null or not R.canRotate(me) or int(node[3]) >= 6: continue
+		for d in [1, -1]:
+			_restore(R, node)
+			a.rotate(id, d)
+			queue.append([R.B.duplicate(true), R.rng.rng_s, R.UID, int(node[3]) + 1])
+	a.human_handoff = keep_h
+	var fk := found.keys(); fk.sort()
+	var rk := real.keys(); rk.sort()
+	if fk != rk: return "%s: search %d boards, real %d" % [key, fk.size(), rk.size()]
+	return ""
+
+
 func R0():
 	return api.R
 
@@ -91,6 +213,126 @@ func _any_gun_can() -> bool:
 		for t in w.get("targets", []):
 			if t.get("can", false): return true
 	return false
+
+
+# A spent ship with Overburn ready, boxed in by rock except an open lane off its bow+dd side with a foe at the lane's end.
+# scen "" is s1 with no admiral tree; a tree scenario (its lineage as the scenario sets it) plays its admiral's Command
+# first through api.command(). t_heg_rotation (Maren's Standard Rotation, Iron) also puts an ally at the stern for the
+# swap. Returns the foe's id.
+func _lane_fixture(mpv: int, dd: int, block_t, scen := "") -> String:
+	_setup("overburn", "s1" if scen == "" else scen, scen != "")
+	var R = api.R
+	ship["mp"] = mpv; ship["postMp"] = mpv; ship["turnsLeft"] = 1
+	for k2 in range(-3, 4):
+		for j2 in range(-3, 4):
+			var cq := int(ship["q"]) + k2; var cr := int(ship["r"]) + j2
+			if (k2 != 0 or j2 != 0) and R.hdist(ship, {"q": cq, "r": cr}) <= 2: R.B["terrain"][R.hkey(cq, cr)] = block_t
+	var dv = R.DIRS[(int(ship["facing"]) + dd) % 6]
+	var nq := int(ship["q"]) + int(dv[0]); var nr := int(ship["r"]) + int(dv[1])
+	R.B["terrain"].erase(R.hkey(nq, nr)); R.B["terrain"].erase(R.hkey(nq + int(dv[0]), nr + int(dv[1])))
+	var foe: Dictionary = R.alive("enemy")[0]
+	for e in R.alive("enemy"):   # every other foe well away
+		if not is_same(e, foe): e["q"] = int(ship["q"]) + 30; e["r"] = -20
+	foe["q"] = nq + int(dv[0]); foe["r"] = nr + int(dv[1])
+	var allies := []
+	for a in R.alive("player"):
+		if not is_same(a, ship) and not R.jt(a.get("isSq")): allies.append(a)
+	for a in allies: a["q"] = int(ship["q"]) - 30; a["r"] = 20   # allies away, unless the swap fixture wants one beside it
+	if scen == "t_heg_rotation" and allies.size() > 0:
+		var bv = R.DIRS[(int(ship["facing"]) + 3) % 6]   # the stern side, away from the lane
+		var aq := int(ship["q"]) + int(bv[0]); var ar := int(ship["r"]) + int(bv[1])
+		R.B["terrain"].erase(R.hkey(aq, ar))
+		allies[0]["q"] = aq; allies[0]["r"] = ar
+	return str(foe["id"])
+
+
+# What the ship can really reach, played with the real actions on fresh fixtures: the hexes it can end on, plus every ram
+# target after each run of up to three turns in place (rotateUnit), with Overburn used first (useAbility) when ob is set.
+# The oracle the query (abilityUseful, _moveOptions) is held to (Codex round 7).
+var mirror_seen := false
+var swap_seen := false
+func _real_options(mpv: int, dd: int, block_t, scen: String, ob: bool) -> Dictionary:
+	var R = api.R
+	var opts := {}
+	var seqs: Array = [[]]
+	var frontier: Array = [[]]
+	for depth in 3:
+		var nxt: Array = []
+		for sq in frontier:
+			for d in [1, 5]: nxt.append(sq + [d])
+		seqs.append_array(nxt); frontier = nxt
+	for sq in seqs:
+		_lane_fixture(mpv, dd, block_t, scen)
+		if ob and not R.useAbility(ship): return {"overburn refused": true}
+		if sq.is_empty():
+			for k in _dest_keys(): opts[k] = true
+		var at := [int(ship["q"]), int(ship["r"])]
+		for d in sq: R.rotateUnit(ship, d)
+		if R.jt(ship.get("treeMirrorUsed")): mirror_seen = true
+		if at != [int(ship["q"]), int(ship["r"])]: swap_seen = true
+		var ri = R.ramInfo(ship)
+		if ri != null: opts["ram:" + str(ri.t["id"])] = true
+	return opts
+
+
+# The mirror replay: t_mirrorturns with its Command played, a ship that has not fired with one ready bow gun bearing on a
+# foe dead ahead, rock all round except a lane off bow+2 with a second foe at its end, no movement until Overburn. Returns
+# the lane foe's id, or "" if the scenario does not fit.
+func _mirror_fixture(block_t) -> String:
+	_setup("overburn", "t_mirrorturns", true)
+	var R = api.R
+	ship["postFire"] = false; ship["mp"] = 0; ship["postMp"] = 0; ship["turnsLeft"] = 2
+	var gun := -1
+	for i in ship["weapons"].size():
+		var w: Dictionary = ship["weapons"][i]
+		w["fired"] = true
+		if gun < 0 and w["k"] not in ["flak", "torp"]: gun = i
+	if gun < 0: return ""
+	var mid := false   # a hex with the whole box and lane on the board
+	for cq in range(-12, 13):
+		for cr in range(0, 24):
+			var ok := true
+			for k2 in range(-3, 4):
+				for j2 in range(-3, 4):
+					if R.hdist({"q": cq, "r": cr}, {"q": cq + k2, "r": cr + j2}) <= 3 and not R.onBoard(cq + k2, cr + j2): ok = false
+			if ok and R.unitAt(cq, cr) == null:
+				ship["q"] = cq; ship["r"] = cr; mid = true; break
+		if mid: break
+	if not mid: return ""
+	ship["weapons"][gun]["fired"] = false; ship["weapons"][gun]["cdLeft"] = 0; ship["weapons"][gun]["arc"] = "F"
+	ship["weapons"][gun]["r"] = 1   # a short bow gun: only the foe dead ahead, so the mirror sends either first turn back to it
+	for k2 in range(-3, 4):
+		for j2 in range(-3, 4):
+			var cq := int(ship["q"]) + k2; var cr := int(ship["r"]) + j2
+			if (k2 != 0 or j2 != 0) and R.hdist(ship, {"q": cq, "r": cr}) <= 2: R.B["terrain"][R.hkey(cq, cr)] = block_t
+	var foes: Array = R.alive("enemy")
+	if foes.is_empty(): return ""
+	if foes.size() < 2:   # the scenario fields one foe; a copy of it is the one dead ahead
+		var twin: Dictionary = foes[0].duplicate(true)
+		twin["id"] = str(foes[0]["id"]) + "_twin" if foes[0]["id"] is String else 9901
+		R.B["units"].append(twin)
+		foes = R.alive("enemy")
+	for e in foes: e["q"] = int(ship["q"]) + 30; e["r"] = -20
+	for a in R.alive("player"):
+		if not is_same(a, ship) and not R.jt(a.get("isSq")): a["q"] = int(ship["q"]) - 30; a["r"] = 20
+	var av = R.DIRS[int(ship["facing"]) % 6]
+	var aq := int(ship["q"]) + int(av[0]); var ar := int(ship["r"]) + int(av[1])
+	R.B["terrain"].erase(R.hkey(aq, ar)); foes[0]["q"] = aq; foes[0]["r"] = ar
+	var dv = R.DIRS[(int(ship["facing"]) + 2) % 6]
+	var nq := int(ship["q"]) + int(dv[0]); var nr := int(ship["r"]) + int(dv[1])
+	R.B["terrain"].erase(R.hkey(nq, nr)); R.B["terrain"].erase(R.hkey(nq + int(dv[0]), nr + int(dv[1])))
+	foes[1]["q"] = nq + int(dv[0]); foes[1]["r"] = nr + int(dv[1])
+	return str(foes[1]["id"])
+
+
+# the hexes the acting ship can end on now, sorted
+func _dest_keys() -> Array:
+	var out := []
+	for st in api.R.computeReach(ship, true).states:
+		var k: String = api.R.hkey(st.q, st.r)
+		if (int(st.q) != int(ship["q"]) or int(st.r) != int(ship["r"])) and not out.has(k): out.append(k)
+	out.sort()
+	return out
 
 
 func _run() -> void:
@@ -278,9 +520,104 @@ func _run() -> void:
 		if hp.size() == 2 and R.hdist(ship, {"q": int(hp[0]), "r": int(hp[1])}) == 1: pocket = k; break
 	if pocket != null: R.B["terrain"].erase(pocket)
 	check(pocket != null and R.canStillAct(ship) and not R.abilityUseful(ship), "a one-hex pocket the ship can already reach: Overburn opens nothing new, so it is not useful (pocket %s)" % str(pocket))
-	R.B["terrain"] = had_terrain
-	api.version += 1
-	b.V = api.view(); b._index_view()
+	# a ram that only a turn plus Overburn's extra points reach (Codex round 5): an open lane off one bow side, the foe at
+	# its end; before Overburn the turn eats the last point, after it the ship turns and still has the run. Proved by
+	# playing the real actions (useAbility, rotateUnit, ramInfo) on fresh fixtures (Codex round 6, RULEBOOK 12.2).
+	var lane := []
+	for mpv in [1, 2, 3]:
+		for dd in [1, 5]:
+			if not lane.is_empty(): break
+			var fid := _lane_fixture(mpv, dd, block_t)
+			R.rotateUnit(ship, dd)   # no Overburn: the turn eats the last point
+			var no_ob = R.ramInfo(ship)
+			fid = _lane_fixture(mpv, dd, block_t)
+			var hexes_b := _dest_keys()
+			check(R.useAbility(ship), "lane mp%d bow+%d: Overburn is used for real" % [mpv, dd])
+			var hexes_a := _dest_keys()
+			R.rotateUnit(ship, dd)
+			var with_ob = R.ramInfo(ship)
+			if no_ob == null and with_ob != null and str(with_ob.t["id"]) == fid and hexes_b == hexes_a: lane = [mpv, dd]
+	check(not lane.is_empty(), "a ram only a turn plus Overburn reaches, played for real: no ram without it, the ram with it, the same hexes to end on")
+	if not lane.is_empty():
+		_lane_fixture(lane[0], lane[1], block_t)
+		check(R.abilityUseful(ship) and R.ramInfo(ship) == null, "that ram counts: Overburn is useful, though no ram lies on the starting heading (movement %d, lane at bow+%d)" % lane)
+		# Standard Rotation (Maren's lineage from the scenario, Iron played through the real Command): the real turn swaps
+		# the ship with the ally beside it, so that ram never happens; the query plays the turn on a copy and agrees
+		_lane_fixture(lane[0], lane[1], block_t, "t_heg_rotation")
+		check(cmd_ok and R.treeSkill("rotation") != null and R.cmdActive("player", "iron"), "Maren's scenario: Standard Rotation in the tree and Iron given through the Command")
+		var useful_swap: bool = R.abilityUseful(ship)
+		var at := [int(ship["q"]), int(ship["r"])]
+		check(R.useAbility(ship), "Standard Rotation: Overburn is used for real")
+		R.rotateUnit(ship, lane[1])
+		var swapped: bool = at != [int(ship["q"]), int(ship["r"])]
+		check(swapped and R.ramInfo(ship) == null, "Standard Rotation: the real turn swaps the ship with its ally and no ram follows")
+		check(not useful_swap, "so Overburn is not counted useful there (the query plays the turn on a copy)")
+		_lane_fixture(lane[0], lane[1], block_t, "t_heg_rotation")
+		var snap := str(R.B)
+		var seed: int = R.rng.rng_s
+		R.abilityUseful(ship); R.canStillAct(ship)
+		check(str(R.B) == snap and R.rng.rng_s == seed, "the played query leaves the live battle and the dice unchanged")
+	# the query against the real actions (Codex round 7): for s1, Maren's Standard Rotation and the mirror turn (each
+	# lineage from its scenario, the Command played for real), every lane side and movement, Overburn counts exactly when
+	# the real turns after it reach something they do not reach without it
+	mirror_seen = false; swap_seen = false
+	var agree := 0; var total := 0; var gains := 0
+	var misses := []
+	for scen in ["", "t_heg_rotation", "t_mirrorturns"]:
+		for mpv in [1, 2]:
+			for dd in [1, 2, 4, 5]:
+				var before := _real_options(mpv, dd, block_t, scen, false)
+				var after := _real_options(mpv, dd, block_t, scen, true)
+				var gain := false
+				for k in after:
+					if not before.has(k): gain = true
+				_lane_fixture(mpv, dd, block_t, scen)
+				var said: bool = R.abilityUseful(ship)
+				total += 1
+				if after.has("overburn refused"): misses.append("%s mp%d bow+%d: Overburn refused" % [scen, mpv, dd]); continue
+				if gain: gains += 1
+				if said == gain: agree += 1
+				else: misses.append("%s mp%d bow+%d: query %s, real %s" % [scen if scen != "" else "s1", mpv, dd, str(said), str(gain)])
+	check(misses.is_empty(), "Overburn's verdict matches the real actions in all %d fixtures (%d with a gain) %s" % [total, gains, str(misses)])
+	check(gains > 0 and gains < total, "the oracle sees both answers (%d of %d gain)" % [gains, total])
+	# the replay Codex round 7 found: the mirror turn (Thorne's lineage from its scenario, the Command played for real, which
+	# also gives the rider's free turns) sends the first turn straight back to the start heading, a gun bearing there; only
+	# the mirror flag differs from the start, so a search keyed on position, heading and movement stopped there and never
+	# tried the turns after it (0, 0, 1, 2) that bring the lane, and the ram, round
+	var rams_q := []
+	var rams_r := []
+	var mirror_case := _mirror_fixture(block_t)
+	check(mirror_case != "" and cmd_ok and R.riderFace(ship) and R.treeSkill("mirrorTurns") != null, "mirror replay: the scenario's lineage, the Command and its free turns are in play (%s)" % mirror_case)
+	if mirror_case != "":
+		check(R.useAbility(ship), "mirror replay: Overburn is used for real")
+		for k in R._moveOptions(ship):
+			if str(k).begins_with("ram:"): rams_q.append(str(k))
+		var seqs: Array = [[]]
+		var frontier: Array = [[]]
+		for depth in 3:
+			var nxt: Array = []
+			for sq in frontier:
+				for d in [1, 5]: nxt.append(sq + [d])
+			seqs.append_array(nxt); frontier = nxt
+		var first_back := false
+		for sq in seqs:
+			_mirror_fixture(block_t)
+			check(R.useAbility(ship), "mirror replay %s: Overburn is used for real" % str(sq))
+			var f0 := int(ship["facing"])
+			for i in sq.size():
+				R.rotateUnit(ship, sq[i])
+				if i == 0 and int(ship["facing"]) == f0 and R.jt(ship.get("treeMirrorUsed")): first_back = true
+			var ri = R.ramInfo(ship)
+			if ri != null and not rams_r.has("ram:" + str(ri.t["id"])): rams_r.append("ram:" + str(ri.t["id"]))
+		rams_q.sort(); rams_r.sort()
+		check(first_back, "mirror replay: a real first turn ends back on the start heading with the mirror spent")
+		check(rams_r.has("ram:" + mirror_case), "mirror replay: the real turns that follow reach the ram")
+		check(rams_q == rams_r, "mirror replay: the query lists the same ram targets as the real turns (%s vs %s)" % [str(rams_q), str(rams_r)])
+	check(mirror_seen, "the mirror turn fired on a real turn in that walk")
+	check(swap_seen, "Standard Rotation swapped on a real turn in that walk")
+	# out in the open, from a fresh fixture: Overburn reaches new hexes, so it is useful
+	_setup("overburn")
+	ship["mp"] = 2; ship["postMp"] = 2
 	check(R.abilityUseful(ship), "out of the box: Overburn reaches new hexes, so it is useful again")
 	# 6b. a legal pivot that brings a ready gun to bear counts (Astra round 3), and so does a run of turns: a skill's free
 	#     turn then an ordinary one (Astra round 4). [name, steps the foe needs, steps that must not reach it, free turn]
@@ -389,6 +726,66 @@ func _run() -> void:
 				await b._auto_end(b.act_id)
 				check(b.hud.toasts.size() == 1 and b.ended_how == "nothing_left", "fire() %s: the toast, then the ship ends (%s)" % [tag, b.ended_how])
 			api.human_handoff = false
+	# 8. Codex rounds 9 to 11: a turn is played for real only when the tree holds an after-move effect. treeAfterMove
+	#    dispatches from AFTER_MOVE_FX and the turn search reads the same table, so a new effect is one row, seen by both.
+	#    The proof is behaviour, not source: for every skill in the admiral tree catalogue, flown with its own admiral and
+	#    lineage and that admiral's Command given, every run of real turns through the API (api.rotate) must reach the same
+	#    set of states (every ship's q, r, facing and turn budget) that the turn search reports. sol's bypass (a treeHas("firstLight")
+	#    helper beside the table that moves the ship) must fail it.
+	var bad := _turn_oracle_all(api)
+	check(bad.is_empty(), "turn oracle: every tree skill's real turns match the turn search (%d skills differ: %s)" % [bad.size(), str(bad.slice(0, 5))])
+	var byp = API.new()
+	byp.load_rules()
+	var RB = BypassRules.new()
+	check(RB.load_tables("res://rules/data/tables.json") == "", "bypass fixture: the tables load")
+	byp.R = RB
+	var miss := _turn_oracle(byp, "vaelen:C:0:1")
+	check(miss != "", "turn oracle: sol's bypass (a First Light helper beside the table that moves the ship) is caught (%s)" % miss)
+	check(_turn_oracle(api, "vaelen:C:0:1") == "", "turn oracle: the same First Light lineage passes on the real rules")
+	# sol's First Light case: a facing effect registered as one row turns the played search on and the search follows it
+	api.new_battle_scenario("t_firstlight")
+	var fl = null
+	for y in R.alive("player"):
+		if not R.jt(y.get("isSq")): fl = y; break
+	fl["turnsLeft"] = 1; fl["mp"] = 1; fl["postFire"] = false; fl["braced"] = false; fl["treeFreeTurn"] = 0
+	var f0 := int(fl["facing"])
+	var heads := func() -> Array:
+		var hs := {}
+		R._pivotStates(fl, func(x) -> bool:
+			hs[int(x["facing"])] = true
+			return false)
+		var ks := hs.keys(); ks.sort(); return ks
+	var plain: Array = heads.call()
+	var want_plain := [f0, (f0 + 1) % 6, (f0 + 5) % 6]; want_plain.sort()
+	check(plain == want_plain, "First Light: one legal turn reaches %s with no after-move effect (%s)" % [str(want_plain), str(plain)])
+	R.B["tree"].append({"k": "firstLightTest", "n": 1})
+	R.AFTER_MOVE_FX.append(["firstLightTest", func(u, _s) -> void: u["facing"] = (int(u["facing"]) + 1) % 6])
+	check(R._turnsPlayTree(), "First Light: a registered facing effect turns the played search on")
+	var lit: Array = heads.call()
+	var want_lit := [f0, (f0 + 2) % 6]; want_lit.sort()
+	check(lit == want_lit, "First Light: the search sees the effect's headings %s (%s)" % [str(want_lit), str(lit)])
+	R.AFTER_MOVE_FX.pop_back()
+	R.B["tree"].pop_back()
+	for scen in ["t_hb_everyknife", "t_heg_widenet", "s1"]:
+		api.new_battle_scenario(scen)
+		check(not R._turnsPlayTree(), "%s: no after-move skill, so the field search runs" % scen)
+		for x0 in R.alive("player") + R.alive("enemy"):
+			if R.jt(x0.get("isSq")): continue
+			var pick := func(into: Dictionary) -> Callable:
+				return func(x) -> bool:
+					var ri = R.ramInfo(x)
+					var bear := []
+					var foes = R.alive("enemy" if x["side"] == "player" else "player")
+					for w in x["weapons"]:
+						for t in foes:
+							if R.canFire(x, w, t): bear.append(str(t["id"]))
+					into[str([x["facing"], x.get("mp"), x.get("turnsLeft"), R.z0(x.get("treeFreeTurn")), R.jt(x.get("pivotUsed")), R.z0(x.get("postMp")), null if ri == null else str(ri.t["id"]), bear])] = true
+					return false
+			var fld := {}; var ply := {}
+			R._pivotStates(x0, pick.call(fld))
+			R._pivotStatesPlayed(x0, pick.call(ply))
+			var fk := fld.keys(); fk.sort(); var pk := ply.keys(); pk.sort()
+			check(fk == pk, "%s %s: the field search sees the same turns as the played one (%d vs %d)" % [scen, str(x0["id"]), fk.size(), pk.size()])
 	b.queue_free()
 	print("NOTHING_LEFT_2463 fails=%d" % fails)
 	quit(1 if fails else 0)
