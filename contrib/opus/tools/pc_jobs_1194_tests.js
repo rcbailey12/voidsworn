@@ -170,6 +170,7 @@ function lookupCases(run, base, label) {
     [`case "$2" in`, '  "import PIL") exit ' + pil + ' ;;', answer ? `  *imageio_ffmpeg*) echo "${answer}"; exit 0 ;;` : '  *imageio_ffmpeg*) exit 1 ;;', 'esac', 'exit 1']);
   const good = ffmpeg('good_ffmpeg', true);
   const bad = ffmpeg('bad_ffmpeg', false);
+  const silent = stub('silent_ffmpeg', ['exit /b 0'], ['exit 0']);
   const pyGood = python('py_good', good, 0);
   const pyBadFfmpeg = python('py_bad_ffmpeg', bad, 0);
   const pyNoPil = python('py_no_pil', null, 1);
@@ -208,6 +209,9 @@ function lookupCases(run, base, label) {
   assert.equal(r.code, 2, r.all);
   assert(r.txt.includes('MISSING ffmpeg: set FFMPEG_EXE or install it') && r.txt.includes('MISSING pil: set PIL_PYTHON or install it'), r.all);
   assert(r.txt.includes('STOPPED: missing tools: ffmpeg, pil'), r.all);
+  r = go('ffmpeg', { FFMPEG_EXE: silent });
+  assert.equal(r.code, 2, r.all);
+  assert(r.txt.includes('(-version did not return an ffmpeg version)'), r.all);
   pass(`${label}: preflight finds ffmpeg through a Python's imageio_ffmpeg and names the source, skips an ffmpeg whose -version fails, still says MISSING (exit 2)`);
 }
 // ---------------------------------------------------------------- PowerShell 7 (GitHub's Linux runners have pwsh)
@@ -331,10 +335,10 @@ function job(name, body, extra = {}) {
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'pc1352b-'));
   const emptyBin = path.join(base, 'empty_bin');
   fs.mkdirSync(emptyBin);
-  const runPre = (name, tools, extra, bin) => {
+  const runPre = (name, tools, extra, bin, script = path.join(PC, 'runner_common.ps1')) => {
     const out = path.join(base, name);
     const started = Date.now();
-    const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(PC, 'runner_common.ps1'), 'preflight-tools', out, tools],
+    const r = spawnSync(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, 'preflight-tools', out, tools],
       { encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, USERPROFILE: path.join(base, 'profile'), LOCALAPPDATA: base, PATH: bin || emptyBin, FFMPEG: '', FFMPEG_EXE: '', PIL_PYTHON: '', ...extra } });
     const seconds = (Date.now() - started) / 1000;
     const txt = fs.existsSync(path.join(out, 'preflight.txt')) ? read(path.join(out, 'preflight.txt')) : '';
@@ -347,26 +351,41 @@ function job(name, body, extra = {}) {
     fs.writeFileSync(p, ['@echo off', ...lines, ''].join('\r\n'));
     return p;
   };
-  const pingQuery = marker => `Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -match ' -n ${marker} ' }`;
-  const pings = marker => parseInt(spawnSync(psExe, ['-NoProfile', '-Command', `@(${pingQuery(marker)}).Count`], { encoding: 'utf8', windowsHide: true }).stdout.trim(), 10);
-  const killPings = marker => spawnSync(psExe, ['-NoProfile', '-Command', `${pingQuery(marker)} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { windowsHide: true });
+  // Each child carries this run's marker. A second live lane must never reap our child or make the wrapper exit early.
+  const marker = role => 'pc1352-' + path.basename(base) + '-' + role;
+  const childQuery = role => "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*" + marker(role) + "*' }";
+  const children = role => parseInt(spawnSync(psExe, ['-NoProfile', '-Command', '@(' + childQuery(role) + ').Count'], { encoding: 'utf8', windowsHide: true }).stdout.trim(), 10);
+  const killChildren = role => spawnSync(psExe, ['-NoProfile', '-Command', childQuery(role) + ' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }'], { windowsHide: true });
+  const sleeper = role => '"' + psExe + '" -NoProfile -NonInteractive -Command "' +
+    "Write-Output '" + marker(role) + "'; Start-Sleep -Seconds 45" + '"';
   const goodFfmpeg = cmdFile(stubDir, 'good_ffmpeg', ['echo ffmpeg version fake', 'exit /b 0']);
   // A wrapper that exits at once but leaves a child holding stdout open (the audit's 23.59 s stall). Without the shared
-  // deadline the read waits for the ping (47 s); with it the probe is cut at the deadline and the child is stopped.
-  const leaver = cmdFile(stubDir, 'leaver', ['start /b "" "%SystemRoot%\\System32\\ping.exe" -n 47 127.0.0.1', 'exit /b 0']);
+  // deadline the read waits for the sleeper; with it the probe is cut at the deadline and the child is stopped.
+  const leaver = cmdFile(stubDir, 'leaver', ['start /b "" ' + sleeper('leaver'), 'exit /b 0']);
   // A wrapper that never exits.
-  const hanger = cmdFile(stubDir, 'hanger', ['"%SystemRoot%\\System32\\ping.exe" -n 49 127.0.0.1 > nul', 'exit /b 0']);
+  const hanger = cmdFile(stubDir, 'hanger', [sleeper('hanger') + ' > nul', 'exit /b 0']);
   const knob = { PC_RUNNER_TEST: '1', PC_TEST_PROBE_MS: '2000' };
   try {
     let r = runPre('leaver_ffmpeg', 'ffmpeg', { ...knob, FFMPEG_EXE: leaver });
     assert.equal(r.code, 2, r.all);
     assert(r.seconds < 25, 'a wrapper that leaves a child holding stdout is cut at the deadline, took ' + r.seconds + ' s\n' + r.all);
     assert(r.txt.includes(`skipped ffmpeg: ${leaver} (-version timed out)`) && r.txt.includes('MISSING ffmpeg: set FFMPEG_EXE or install it'), r.all);
-    assert.equal(pings(47), 0, "the probe's child was stopped");
+    assert.equal(children('leaver'), 0, "the probe's child was stopped");
     r = runPre('hanger_ffmpeg', 'ffmpeg', { ...knob, FFMPEG_EXE: hanger });
     assert.equal(r.code, 2, r.all);
     assert(r.seconds < 25 && r.txt.includes(`skipped ffmpeg: ${hanger} (-version timed out)`), r.seconds + ' s\n' + r.all);
-    assert.equal(pings(49), 0, 'a hung probe and its child were stopped');
+    assert.equal(children('hanger'), 0, 'a hung probe and its child were stopped');
+    // Model a scheduler delay after both waits returned success. The wall deadline still wins.
+    const delayed = path.join(base, 'delayed', 'runner_common.ps1');
+    fs.mkdirSync(path.dirname(delayed));
+    fs.copyFileSync(path.join(PC, 'capture_preflight.ps1'), path.join(path.dirname(delayed), 'capture_preflight.ps1'));
+    const probe = read(path.join(PC, 'runner_common.ps1'));
+    const beforeVerdict = '        if ($finished -and $clock.ElapsedMilliseconds -lt $capMs) {';
+    assert(probe.includes(beforeVerdict));
+    fs.writeFileSync(delayed, probe.replace(beforeVerdict, '        if ($finished) { Start-Sleep -Milliseconds 2200 }\n' + beforeVerdict));
+    r = runPre('late_ffmpeg_version', 'ffmpeg', { ...knob, FFMPEG_EXE: goodFfmpeg }, emptyBin, delayed);
+    assert.equal(r.code, 2, r.all);
+    assert(r.txt.includes('(-version timed out)'), r.all);
     // a timed-out candidate moves on to the next one (ffmpeg on PATH)
     const onPath = path.join(base, 'path_bin');
     fs.mkdirSync(onPath);
@@ -374,14 +393,14 @@ function job(name, body, extra = {}) {
     r = runPre('leaver_then_path', 'ffmpeg', { ...knob, FFMPEG_EXE: leaver }, onPath);
     assert.equal(r.code, 0, r.all);
     assert(r.txt.includes('skipped ffmpeg:') && r.txt.includes(`found ffmpeg: ${path.join(onPath, 'ffmpeg.cmd')} (PATH)`), r.all);
-    assert.equal(pings(47), 0, 'the child was stopped before the next candidate');
+    assert.equal(children('leaver'), 0, 'the child was stopped before the next candidate');
     // a Python that leaves a child holding stdout is skipped for pil and for the imageio_ffmpeg question
     r = runPre('leaver_python', 'ffmpeg pil', { ...knob, PIL_PYTHON: leaver });
     assert.equal(r.code, 2, r.all);
     assert(r.seconds < 40 && r.txt.includes('MISSING pil: set PIL_PYTHON or install it') && r.txt.includes('MISSING ffmpeg: set FFMPEG_EXE or install it'), r.seconds + ' s\n' + r.all);
     assert(r.txt.includes(`skipped pil: ${leaver} (import PIL timed out)`), r.all);
-    assert.equal(pings(47), 0, 'every python probe child was stopped');
-  } finally { killPings(47); killPings(49); }
+    assert.equal(children('leaver'), 0, 'every python probe child was stopped');
+  } finally { killChildren('leaver'); killChildren('hanger'); }
   pass('Windows PowerShell 5.1: a probe has one deadline for exit and pipe reads, its children are stopped, and the next candidate is tried');
 
   // A valid path with accents (and characters outside any Western code page) reaches the job unchanged.

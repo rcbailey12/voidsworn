@@ -1,4 +1,6 @@
 @echo off
+setlocal EnableExtensions DisableDelayedExpansion
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0key_prompt_guard.ps1" "%~f0" >nul 2>&1 || (echo Open this key setup from the PC root with a console. & exit /b 1)
 title Save your Claude API key for the game runner
 echo.
 echo  Saves the API key from platform.claude.com (Ryan's Individual Org, the Max plan's $100 a month of credits)

@@ -1,5 +1,6 @@
 @echo off
-setlocal
+setlocal EnableExtensions DisableDelayedExpansion
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0key_prompt_guard.ps1" "%~f0" >nul 2>&1 || (echo Open this key setup from the PC root with a console. & exit /b 1)
 title Save your OpenAI API key for the game runner
 echo.
 echo  Saves the API key from platform.openai.com for the game runner's OpenAI arm
