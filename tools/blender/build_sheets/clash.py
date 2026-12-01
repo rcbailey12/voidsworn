@@ -390,23 +390,34 @@ def run(K, out, code, length, verbose=True):
     seats = {}
     hull_bvh = [(ri, r['bvh']) for ri, r in enumerate(rec) if r['grp'] == 'hull' and not r['name'].startswith('in_')]
     for fid_, q in getattr(K, 'seats', {}).items():
-        hits = [(h[3], ri) for ri, b in hull_bvh for h in [b.find_nearest(Vector(q))] if h[0] is not None]
+        q = Vector(q)
+        hits = [(h[3], ri) for ri, b in hull_bvh for h in [b.find_nearest(q)] if h[0] is not None]
         if hits:
             d0 = min(hits)[0]
-            seats[fid_] = {ri for d_, ri in hits if d_ <= d0 + tol_d}
+            # the seat is the island (one slab of a merged object, Artoo on 1b6f49cd) under the point, not the whole object
+            seats[fid_] = {(ri, fisl[ri][h[2]]) for ri, b in hull_bvh for h in b.find_nearest_range(q, d0 + tol_d)}
 
-    def bedded(ri, rj):
-        """rj is a hull piece that the mount object ri is seated on"""
+    def mount_of(ri):
         o = bpy.data.objects.get(rec[ri]['name'])
-        return (o is not None and o.get('role') == 'mount' and rec[ri]['grp'] != 'hull' and rec[rj]['grp'] == 'hull'
-                and rj in seats.get(rec[ri]['grp'], ()))
+        return o is not None and o.get('role') == 'mount' and rec[ri]['grp'] != 'hull'
+
+    def bedded(ri, rj, fb):
+        """face fb of hull object rj is on the seat island of the mount object ri"""
+        return (ri, rj) in mounts and (rj, fisl[rj][fb]) in seats.get(rec[ri]['grp'], ())
+    mounts = set()
 
     def note_cross(ri, rj, ov):
         if fkind[ri] is None or fkind[rj] is None:
             return
-        if bedded(ri, rj) or bedded(rj, ri):
-            return
+        seat_ij = mount_of(ri) and rec[rj]['grp'] == 'hull'
+        seat_ji = mount_of(rj) and rec[ri]['grp'] == 'hull'
+        if seat_ij:
+            mounts.add((ri, rj))
+        if seat_ji:
+            mounts.add((rj, ri))
         for fa, fb in ov:
+            if (seat_ij and bedded(ri, rj, fb)) or (seat_ji and bedded(rj, ri, fa)):
+                continue
             ka, kb = fk(ri, fa), fk(rj, fb)
             if not (ka and kb):
                 continue

@@ -275,6 +275,14 @@ def _(K):
     K.obj('test_plate_00_layer2', box((-0.5, -0.3, 1.05), (0.5, 0.3, 1.3)), xtie='test_plate_00_layer1')
 
 
+
+@case('a mount seated on one slab of a merged hull object cutting a second slab of it fails (Artoo on 1b6f49cd)', dict(CROSS=1))
+def _(K):
+    K.hull(); K.obj('test_blade_row', join(box((-1, -0.5, 1.0), (1, 0.5, 1.1)), box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1))))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2)))], grp='G1')
+    K.seats['G1'] = (0.8, 0, 1.1)
+
+
 bad = 0
 for name, fn, want in CASES:
     K = FakeK(); fn(K)

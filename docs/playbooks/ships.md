@@ -482,7 +482,7 @@ global learning and shaping the approach". So the method, for every ship of ever
   lappet2). Tie anything else by hand, one pair at a time: K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host
   (E13's blade layers, E14's stepped block, an Eclipse halo arm to its own vane); K.no_cross(object, set, unit) groups
   objects by hand. A part's mount is exempt only against its seat, the hull piece under the point the kit placed it at
-  (K.seats); a mount cutting any other hull piece fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
+  (K.seats), down to the slab of a merged object; a mount cutting any other hull piece or slab fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
   bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and light strips, and the interiors;
   K.cross_ok(object, why) opts one object out, and a kit piece's p.comps[-1]['cross_ok'] = why opts one piece out. Fix
   the clearance in the shared builder before reaching for either (sol round 3: the Sunward twin barrels now stand 3.6
