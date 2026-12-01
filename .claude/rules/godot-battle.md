@@ -163,7 +163,13 @@ blue-white, Hullbreaker amber overburn with grit, Glasswright prismatic glints, 
 Eclipse violet null ripples. A look only: no rules, arcs, clicks or parity change (7.4). Why: Ryan approved the
 movement stage 2 scope on Nov 21 2026 (issue 1582); "keep them flat" Nov 23 for torpedoes. Set: Ryan (issue 1582).
 On Nov 26 Ryan kept two movement extras (issue 2249): an idle wing with no live target circles its own carrier at the
-wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. A ship that
+wing band, on the effect clock and off under Reduce motion. Its hex, orders and attack dive do not change. It circles only
+while its hex is next to its carrier's; a wing flown further away draws over its own hex, where it is clicked and shot
+(Ryan, Nov 30 2026 playtest: "a purple hex that you can click on and shoot at but the squadrons are still back near their
+other ship", issue 2499). A strike craft draws under a quarter of a frigate's length; a wing's travel formation spans under 0.9 of
+a frigate (the six-spore Chorus swarm draws its spores smaller to fit); and when it patrols its own hex, its craft stay
+within 0.6 of a frigate's length of the hex centre. That patrol reach is not the carrier orbit (godot/render/hull_table.gd
+craft_length, wing_span, wing_reach; "the squadrons look a bit too large now"). A ship that
 shoots down a craft or munition adds short, capped PD-C puffs near the firing ship, with cold sparks and no fire.
 
 7.10a **Big ships grow less on the board (size curve).** Small ships keep their drawn size; the drawn length grows more
