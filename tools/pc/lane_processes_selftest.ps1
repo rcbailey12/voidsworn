@@ -25,11 +25,13 @@ $table = @(
   (Process 105 200 8 'node.exe' "node $repo\tools\parent-was-reused.js")
   (Process 106 0 8 'pwsh.exe' "pwsh $repo-next")
   (Process 108 0 7 'node.exe' "node $pcRoot/work217/slot_openai/repo/tools/old.js")
+  (Process 110 0 7 'node.exe' "node $pcRoot/board_k/repo/tools/old.js")
+  (Process 111 0 7 'node.exe' "node $pcRoot/board_l/repo/tools/old.js")
   (Process 109 0 7 'node.exe' "node $pcRoot/work217/dryrun_slots/slot_openai/repo/tools/old.js")
   (Process 200 0 1 'powershell.exe' "powershell -File $pcRoot\build_d\tools\pc\codex_issue.ps1 run 1234 $repo")
 )
 $rows = @(Find-UnownedLaneProcess $pcRoot $table @($handles[0]) $now)
-Assert (($rows.Id -join ',') -eq '101,102,105,108,109') "unexpected unowned processes: $($rows.Id -join ',')"
+Assert (($rows.Id -join ',') -eq '101,102,105,108,110,111,109') "unexpected unowned processes: $($rows.Id -join ',')"
 Assert ($rows[1].Match -eq 'open checkout directory') 'an old prompt with no checkout command should still be listed by its directory'
 
 $summary = Status-Body @{ branch = 'codex/issue-2340'; status = 'failed'; github = @{} } 'failed' 14 @{
