@@ -16,7 +16,7 @@ const CORE_W := 0.32
 const CORE_PX := 1.4
 # issue 2464 (RC9): the pixel ceilings, so nothing on the board grows into a bar or a pillar when the camera is close. Every
 # board line and band marker is at most CORE_MAX_PX wide on screen; the drop-line under a raised hull is thinner
-# (DROP_MAX_PX) and its anchor dot is DOT_R world units in radius, never more than DOT_MAX_PX. Hover widening and growth
+# (DROP_MAX_PX) and its anchor dot is DOT_R world units in radius, never more than DOT_MAX_PX across, soft edge included. Hover widening and growth
 # apply before the ceiling, so a hovered mark obeys it too.
 const CORE_MAX_PX := 6.0
 const DROP_MAX_PX := 3.0
@@ -130,12 +130,16 @@ const float LS_BREATH = %s;
 // never brightened (ls_dim holds at 1 below CORE_W)
 float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
 float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_DIM); }
-float ls_line(float d, float fw, float g) {
-	float w = ls_core_w(fw);
-	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));
+// issue 2464 (Codex sol round 3): a width is set from the true screen gradient (ls_px: world units per pixel across the
+// line, Euclidean), which fwidth overstates by up to 1.41 on a diagonal; fwidth stays for the antialiased edge only
+float ls_px(float v) { return max(length(vec2(dFdx(v), dFdy(v))), 0.0001); }
+float ls_line2(float d, float px, float fw, float g) {
+	float w = ls_core_w(px);
+	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - fw, w, d));
 	float gl = g * LS_GLOW_K * clamp(1.0 - (d - w) / LS_GLOW_W, 0.0, 1.0) * step(w, d);
 	return max(core, gl) * ls_dim(w);
 }
+float ls_line(float d, float fw, float g) { return ls_line2(d, fw, fw, g); }
 float ls_breath(vec3 wp, float t) { return 1.0 - LS_BREATH + LS_BREATH * sin(t * 1.3 + wp.x * 0.05 + wp.z * 0.04); }
 const vec3 LS_MOVE_RIM = vec3(%s, %s, %s);
 const vec3 LS_MOVE_RIM_HOT = vec3(%s, %s, %s);
@@ -168,8 +172,9 @@ varying float vc;
 void vertex() { vcol = COLOR; vc = step(1.5, UV.y); vg = UV.y - 2.0 * vc; wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	float fw = max(fwidth(UV.x), 0.0001);
-	float d = UV.x + vc * 0.5 * ls_core_w(fw);
-	float l = ls_line(d, fw, vg);
+	float px = ls_px(UV.x);
+	float d = UV.x + vc * 0.5 * ls_core_w(px);
+	float l = ls_line2(d, px, fw, vg);
 	float sh = mix(1.0, ls_breath(wp, TIME), breath);
 	ALBEDO = vcol.rgb * vcol.a * gain * sh * l * cut_overlay_alpha;
 }
@@ -190,9 +195,10 @@ uniform float max_px = 0.0;   // issue 2464: a screen-width ceiling in pixels (0
 void fragment() {
 	float x = abs(UV.x - 0.5) * qw;
 	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
-	float w0 = ls_core_w(fw);
+	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
+	float w0 = ls_core_w(px);
 	float w = w0 * wide;
-	if (max_px > 0.0) { w = min(w, max(max_px, LS_CORE_PX) * fw); w0 = min(w0, w); }
+	if (max_px > 0.0) { w = min(w, max(max_px, LS_CORE_PX) * px); w0 = min(w0, w); }
 	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(max(w0, LS_CORE_W));
 	ALBEDO = col.rgb * col.a * l;
 }
@@ -216,7 +222,8 @@ const float MARK_W = %s;
 void fragment() {
 	float x = abs(UV.x - 0.5) * qw;
 	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
-	float w = min(max(MARK_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw);
+	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
+	float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);
 	float l = 1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x);
 	ALBEDO = col.rgb;
 	ALPHA = col.a * fade * l * mix(1.0, MARK_W / max(w, MARK_W), LS_WIDEN_DIM);
@@ -237,7 +244,7 @@ static func mark_material(c: Color) -> ShaderMaterial:
 
 
 # issue 2464 (RC9): the anchor dot on the plane under a raised hull (the drop-line's foot). A flat quad DOT_QW across;
-# the disc is DOT_R times grow (the hover growth) in world units, then held to DOT_MAX_PX on screen and to the pixel floor,
+# the disc is DOT_R times grow (the hover growth) in world units, then held to DOT_MAX_PX across on screen and to the pixel floor,
 # so the ceiling holds when hovered too. Additive, as the drop-line it ends.
 const DOT_QW := 2.0
 const DOT_SHADER := """
@@ -253,14 +260,15 @@ void fragment() {
 	vec2 p = (UV - vec2(0.5)) * DOT_QW;
 	// Codex sol round 2: the cap holds on the whole projected disc, at any orbit tilt. J maps a screen pixel to world
 	// units on the plane; its smallest stretch (smin) is the most a world unit can grow on screen, along the least
-	// foreshortened axis, so a radius of DOT_MAX_PX * smin never spans more than DOT_MAX_PX pixels in any direction.
+	// foreshortened axis, so a radius of 0.5 * DOT_MAX_PX * smin never spans more than DOT_MAX_PX pixels across in any direction.
 	vec2 jx = dFdx(p);
 	vec2 jy = dFdy(p);
 	float aa = dot(jx, jx), bb = dot(jy, jy), ab = dot(jx, jy);
 	float tr = aa + bb;
 	float smin = sqrt(max(0.5 * (tr - sqrt(max(tr * tr - 4.0 * (aa * bb - ab * ab), 0.0))), 1e-10));
 	float fw = max(fwidth(length(p)), 0.0001);
-	float r = max(min(DOT_R * grow, DOT_MAX_PX * smin), LS_CORE_PX * smin);
+	// Codex sol round 3: DOT_MAX_PX is the whole disc's width on screen (soft edge included), so the radius is half of it
+	float r = max(min(DOT_R * grow, 0.5 * DOT_MAX_PX * smin), 0.5 * LS_CORE_PX * smin);
 	float l = 1.0 - smoothstep(r - fw, r, length(p));   // the soft edge sits inside r, so the cap includes it
 	ALBEDO = col.rgb * col.a * l;
 }

@@ -131,8 +131,14 @@ func _marks() -> void:
 	# hex rings and the grid all keep it
 	check(LS.GLSL.find("float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }") >= 0, "the shared stroke width carries the pixel ceiling")
 	var ls_line_body := LS.GLSL.substr(LS.GLSL.find("float ls_line("), 200)
-	check(ls_line_body.find("ls_core_w(fw)") >= 0, "ls_line (move rims, paths, terrain edges) draws with the capped width")
-	check(brd.find("ls_line(e,") >= 0 and brd.find("float w = ls_core_w(px);") >= 0, "the move rim and the hex rings draw through the shared stroke")
+	check(LS.GLSL.substr(LS.GLSL.find("float ls_line2("), 200).find("ls_core_w(px)") >= 0, "ls_line2 (move rims, paths, terrain edges) draws with the capped width")
+	# Codex sol round 3: widths come from the true screen gradient (fwidth is about 1.41x too wide on a diagonal); fwidth
+	# only softens edges
+	check(LS.GLSL.find("float ls_px(float v) { return max(length(vec2(dFdx(v), dFdy(v))), 0.0001); }") >= 0, "the shared width measures the Euclidean screen gradient")
+	check(LS.SHADER.find("ls_core_w(px)") >= 0 and LS.SHADER.find("ls_line2(d, px, fw, vg)") >= 0, "strip lines size their core from the true gradient")
+	check(LS.QUAD_SHADER.find("ls_core_w(px)") >= 0 and LS.QUAD_SHADER.find("ls_core_w(fw)") < 0, "the drop-line sizes its core from the true gradient")
+	check(LS.MARK_SHADER.find("float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);") >= 0, "band markers size from the true gradient")
+	check(brd.find("ls_line2(e, ls_px(e),") >= 0 and brd.find("float w = ls_core_w(px);") >= 0, "the move rim and the hex rings draw through the shared stroke")
 
 
 func BATTLE_AIM() -> Color:
@@ -144,9 +150,11 @@ func _drop() -> void:
 	check(LS.QUAD_SHADER.find("max_px") >= 0, "the line quad has a screen-width ceiling")
 	check(LS.DROP_MAX_PX > 0.0 and LS.DROP_MAX_PX <= 4.0 and LS.DOT_MAX_PX <= 8.0, "the drop-line and its dot are capped at a few pixels")
 	var q := LS.QUAD_SHADER
-	check(q.find("float w = w0 * wide;") >= 0 and q.find("float w = w0 * wide;") < q.find("w = min(w, max(max_px"), "the drop-line's ceiling applies after the hover widening")
+	check(q.find("float w = w0 * wide;") >= 0 and q.find("float w = w0 * wide;") < q.find("w = min(w, max(max_px, LS_CORE_PX) * px)"), "the drop-line's ceiling applies after the hover widening")
 	var d := LS.DOT_SHADER
-	check(d.find("min(DOT_R * grow, DOT_MAX_PX * smin)") >= 0, "the dot's ceiling applies after the hover growth")
+	# Codex sol round 3: DOT_MAX_PX is the whole disc across, so the radius cap is half of it and the soft edge sits inside
+	check(d.find("min(DOT_R * grow, 0.5 * DOT_MAX_PX * smin)") >= 0, "the dot's diameter ceiling applies after the hover growth")
+	check(d.find("smoothstep(r - fw, r, length(p))") >= 0, "the dot's soft edge sits inside the capped radius")
 	check(d.find("dFdx(p)") >= 0 and d.find("dFdy(p)") >= 0, "the dot's ceiling measures both screen axes (any orbit tilt)")
 	var ssrc := FileAccess.get_file_as_string("res://render/ship_view.gd")
 	var mk := ssrc.substr(ssrc.find("func _make_drop"), ssrc.find("func _drop_col") - ssrc.find("func _make_drop"))
