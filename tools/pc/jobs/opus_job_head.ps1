@@ -74,6 +74,7 @@
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
 param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotrehabilitate')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
 # Git emits the relay tree paths and manifest as UTF-8, even under Windows PowerShell 5.1.
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
@@ -129,10 +130,8 @@ function Update-RelayMirror {
 }
 $gitExe = 'git.exe'; if ($unix) { $gitExe = @(Get-Command git -CommandType Application)[0].Source }
 function Run-Git {
-  # PowerShell 5.1 turns native stderr into errors under 'Stop'; read it as text instead.
-  $ErrorActionPreference = 'Continue'
-  $out = & $gitExe @args 2>&1 | ForEach-Object { "$_" }
-  if ($LASTEXITCODE -ne 0) { throw ('git failed: ' + ($args -join ' ') + ': ' + ($out -join ' ')) }; $out }
+  Invoke-CheckedPCGit $gitExe $args
+}
 function Hash($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
 function Current-Pc {
   $live = Join-Path $vt 'tools_live'

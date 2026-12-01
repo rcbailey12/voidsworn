@@ -20,7 +20,9 @@ call "%USERPROFILE%\Downloads\voidsworn_test\ship_job\ship_job.bat"
 Optional inputs go on the second line the same way: `STAGES` (default all seven, `1_concept_in` to `7_export`; a front run
 sets `"STAGES=1_concept_in 2_shape_ref 3_trace_hull 4_parts_kit"`), `SETS` (a4_shots sets, default `battle,close`), `FACS`
 (default the part of SHIP before its first underscore), `PAINT_BASE` (a branch merged in after the checkout; the pictures are
-then a labelled PREVIEW of that paint stack) and `PC_GPU_WAIT_SECONDS` (default 3600).
+then a labelled PREVIEW of that paint stack), `PIN` (the full commit sha the run must build: checked right after the
+checkout, before the import or any stage, and a mismatch ends `done FAILED: pin: ...` with nothing built; issue 2460, Artoo
+on PR 2527; BRANCH must then point at exactly that commit, without PAINT_BASE) and `PC_GPU_WAIT_SECONDS` (default 3600).
 
 What it does, in order (each step's exit code goes to `JOB_DIR\out\result.txt`, each log to `JOB_DIR\out\log_<step>.txt`):
 

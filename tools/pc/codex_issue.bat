@@ -37,7 +37,8 @@ rem cmd merges "%TP%" with the next quoted argument because of the backslash bef
 set "TPC=%TP:~0,-1%"
 rem Issue 947: each lane runs its own tools copy and its own board folder (build_b main: board, build_c lane B: board_b,
 rem build_d lane C: board_c, build_e lane D: board_d, build_f lane E: board_e, build_g lane F: board_f,
-rem build_h lane G: board_g, build_i lane H: board_h, build_j lane I: board_i, build_k lane J: board_j).
+rem build_h lane G: board_g, build_i lane H: board_h, build_j lane I: board_i, build_k lane J: board_j,
+rem build_l lane K: board_k, build_m lane L: board_l).
 rem The folder comes from where this file sits, so one runner file serves every lane. On Nov 17 a single
 rem hard-coded board\repo sent lanes C and D at the main chain's live checkout.
 for %%I in ("%TP%..\..") do set "LANEDIR=%%~fI"
@@ -53,7 +54,9 @@ if /i "%LANEDIR%"=="build_h" set "BOARD=board_g"
 if /i "%LANEDIR%"=="build_i" set "BOARD=board_h"
 if /i "%LANEDIR%"=="build_j" set "BOARD=board_i"
 if /i "%LANEDIR%"=="build_k" set "BOARD=board_j"
-if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_k^); no agent started & exit /b 2)
+if /i "%LANEDIR%"=="build_l" set "BOARD=board_k"
+if /i "%LANEDIR%"=="build_m" set "BOARD=board_l"
+if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_m^); no agent started & exit /b 2)
 set "R=%ROOT%\%BOARD%\repo"
 set "O=%ROOT%\%BOARD%\issue-%N%"
 set "ASSIGNED_BRANCH=codex/issue-%N%"
@@ -71,6 +74,8 @@ if /i "%BOARD%"=="board_g" set "PC_GPU_LANE=G"
 if /i "%BOARD%"=="board_h" set "PC_GPU_LANE=H"
 if /i "%BOARD%"=="board_i" set "PC_GPU_LANE=I"
 if /i "%BOARD%"=="board_j" set "PC_GPU_LANE=J"
+if /i "%BOARD%"=="board_k" set "PC_GPU_LANE=K"
+if /i "%BOARD%"=="board_l" set "PC_GPU_LANE=L"
 if not defined CODEX_TEST_ROOT goto :setup
 set "B=%CODEX_TEST_ROOT%"
 set "R=%CODEX_TEST_ROOT%\repo"
@@ -126,6 +131,11 @@ if defined TLV (
 if errorlevel 1 exit /b 14
 rem Validate and claim before checkout, Base/resume merges, preflight or agent work (issue 888).
 if not defined CODEX_CAP set "CODEX_CAP=21600"
+rem Optional Fast tier (Ryan, Dec 1 2026, R514): when CODEX_FAST is defined, add -c service_tier=priority.
+rem Only "defined" is tested, so the value is never expanded into the command line (Codex sol on PR 2599).
+set "CODEX_TIER_ARG="
+if defined CODEX_FAST set "CODEX_TIER_ARG=-c service_tier=priority"
+if defined CODEX_FAST echo service tier requested, not proof Codex served it: priority>> "%O%\result.txt"
 %COMMON% announce "%O%" "%N%" codex "%R%" "%CODEX_CAP%" "codex_issue.bat %N%" "%PUSHMODE%" "%ASSIGNED_BRANCH%"
 if errorlevel 1 exit /b 14
 set "SPARSE="
@@ -167,7 +177,7 @@ set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 set "CX=%ERRORLEVEL%"
 goto :ran
 :testagent
@@ -182,6 +192,8 @@ set "TMO_COMPLETE_FILE="
 echo codex exit %CX% >> "%O%\result.txt"
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
+rem Restore missing scratch before the Git guard can create an unowned directory for its spool.
+if "%CX%"=="0" if not exist "%PC_RUN_SCRATCH%\" call :prepare_check_scratch "%O%"
 rem Save usage-limit work to the resumable -partial branch without updating the delivery PR.
 rem Nov 3 fix: look only at the last 40 lines. Codex often prints this script while it works, so a whole-log
 rem search matched its own text and threw away three finished jobs (66, 75, 78).
@@ -215,6 +227,9 @@ if errorlevel 1 goto :guardfail
 if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
+%PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 8 goto :guardfail
+if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined USAGE_LIMIT goto :limitunchanged
@@ -286,6 +301,21 @@ if not defined PARTIAL call :scratch_handoff -RemoveScratch
 %COMMON% finish "%O%" 7 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 7
+:reviewonly
+echo PR-comment review made no file changes. No runner checks, commit, or push. >> "%O%\result.txt"
+if defined USAGE_LIMIT goto :limitfinish
+if defined PARTIAL (
+  %COMMON% finish "%O%" "%CX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
+  popd
+  exit /b %CX%
+)
+%PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if errorlevel 1 goto :brieffail
+call :scratch_handoff -RemoveScratch
+%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "%R%" review-only
+if errorlevel 1 (popd & exit /b 14)
+popd
+exit /b 0
 :prepfail
 echo could not read the issue >> "%O%\result.txt"
 %COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0 "%R%"
@@ -337,8 +367,20 @@ call "%TP%tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "
 if errorlevel 1 echo review pictures not relayed, kept locally >> "%O%\result.txt"
 exit /b 0
 
+:prepare_check_scratch
+setlocal
+rem Windows PowerShell can create its TEMP on startup. Give the helper the existing parent instead.
+if defined PC_RUN_SCRATCH (
+  set "TEMP=%PC_RUN_TEMP%"
+  set "TMP=%PC_RUN_TEMP%"
+  set "TMPDIR=%PC_RUN_TEMP%"
+)
+%COMMON% checks-scratch "%~1"
+endlocal & exit /b %ERRORLEVEL%
+
 :checks_only
 if "%~2"=="" exit /b 2
+set "COMMON=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%runner_common.ps1""
 call :checks "%~2"
 exit /b %ERRORLEVEL%
 
@@ -346,16 +388,29 @@ exit /b %ERRORLEVEL%
 setlocal
 set "CHECKS_OK=0"
 set "CHECKS_EXIT=1"
+set "NODE_EXIT=14"
+set "PARITY_EXIT=14"
+call :prepare_check_scratch "%~1" > "%~1\checks_node.txt" 2>&1
+if errorlevel 1 (
+  > "%~1\checks_parity.txt" echo parity not started: TEMP scratch is not usable
+  goto :checks_done
+)
+if defined PC_RUN_SCRATCH (
+  set "TEMP=%PC_RUN_SCRATCH%"
+  set "TMP=%PC_RUN_SCRATCH%"
+  set "TMPDIR=%PC_RUN_SCRATCH%"
+)
 rem Issue 1739: lane D hit the 3600 s total cap with checks still advancing. The suite also buffers a row's
 rem output until that row finishes. Let its longest row (1800 s) reach its own cap before the idle watchdog fires.
 set "CHECKS_PREV_IDLE=%TMO_IDLE_S%"
 set "TMO_IDLE_S=1860"
-call "%TP%tmo.bat" 5400 node contrib\opus\tools\run_all_checks.js > "%~1\checks_node.txt" 2>&1
+call "%TP%tmo.bat" 5400 node contrib\opus\tools\run_all_checks.js >> "%~1\checks_node.txt" 2>&1
 set "NODE_EXIT=%ERRORLEVEL%"
 set "TMO_IDLE_S=%CHECKS_PREV_IDLE%"
 call "%TP%tmo.bat" 1500 "%COMSPEC%" /c tools\pc\parity.bat nopause > "%~1\checks_parity.txt" 2>&1
 set "PARITY_EXIT=%ERRORLEVEL%"
 if "%NODE_EXIT%"=="0" if "%PARITY_EXIT%"=="0" set "CHECKS_OK=1"
 if "%CHECKS_OK%"=="1" set "CHECKS_EXIT=0"
+:checks_done
 echo checks: node exit %NODE_EXIT%, parity exit %PARITY_EXIT% >> "%~1\result.txt"
 endlocal & set "NODE_EXIT=%NODE_EXIT%" & set "PARITY_EXIT=%PARITY_EXIT%" & set "CHECKS_OK=%CHECKS_OK%" & exit /b %CHECKS_EXIT%

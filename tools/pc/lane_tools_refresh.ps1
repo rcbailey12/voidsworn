@@ -7,7 +7,7 @@
 # replaced more than a day ago and no running process names it.
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('build_b', 'build_c', 'build_d', 'build_e', 'build_f', 'build_g', 'build_h', 'build_i', 'build_j', 'build_k', 'work217', 'build', 'tools_live')]
+  [ValidateSet('build_b', 'build_c', 'build_d', 'build_e', 'build_f', 'build_g', 'build_h', 'build_i', 'build_j', 'build_k', 'build_l', 'build_m', 'work217', 'build', 'tools_live')]
   [string]$Build,
   # R417 (Ryan, Nov 22 2026): -NoRotate installs or refreshes and deletes nothing (no old tools_live version, no old
   # backup), so a relayed install needs no new yes from him. The rotation then waits for a run without it.
@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Build = $Build.ToLowerInvariant()
 $root = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-$seat = @{ build_b = 'board'; build_c = 'board_b'; build_d = 'board_c'; build_e = 'board_d'; build_f = 'board_e'; build_g = 'board_f'; build_h = 'board_g'; build_i = 'board_h'; build_j = 'board_i'; build_k = 'board_j'; work217 = 'work217'; build = 'build'; tools_live = 'tools_live' }[$Build]
+$seat = @{ build_b = 'board'; build_c = 'board_b'; build_d = 'board_c'; build_e = 'board_d'; build_f = 'board_e'; build_g = 'board_f'; build_h = 'board_g'; build_i = 'board_h'; build_j = 'board_i'; build_k = 'board_j'; build_l = 'board_k'; build_m = 'board_l'; work217 = 'work217'; build = 'build'; tools_live = 'tools_live' }[$Build]
 $liveTools = Join-Path $root "$Build\tools"
 $liveRoot = Join-Path $root 'tools_live'
 $keepBackups = 3
@@ -162,6 +162,43 @@ function Get-RunningCommandLines {
   catch { return $null }
 }
 
+function Get-LaneToolsHolders([string]$Directory) {
+  $path = $Directory.Replace('/', '\').TrimEnd('\')
+  # Match the directory itself or a descendant, not a sibling such as tools-old.
+  $commandPath = [regex]::Escape($path) + '(?=\\|["''\s]|$)'
+  Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+    $exe = ([string]$_.ExecutablePath).Replace('/', '\')
+    $exe.Equals($path, [StringComparison]::OrdinalIgnoreCase) -or
+      $exe.StartsWith("$path\", [StringComparison]::OrdinalIgnoreCase) -or
+      ([string]$_.CommandLine).Replace('/', '\') -match $commandPath
+  } | ForEach-Object {
+    $started = if ($_.CreationDate) { Get-Date -Date $_.CreationDate -Format o } else { 'unknown' }
+    $command = if ($_.CommandLine) { $_.CommandLine -replace '[\r\n]+', ' ' } else { '(unavailable)' }
+    "pid=$($_.ProcessId) name=$($_.Name) start=$started executable=$($_.ExecutablePath) command=$command"
+  }
+}
+
+function Remove-FailedLaneSwap([string]$Stage, [string]$Backup) {
+  # These are only assigned after New-Item made the exact directories for this attempt.
+  try {
+    if ($Stage -and (Test-Path -LiteralPath $Stage -PathType Container)) {
+      Assert-PlainPath (Get-Item -LiteralPath (Split-Path -Parent $Stage) -Force)
+      $null = @(Get-ToolFiles $Stage)
+      Remove-Item -LiteralPath $Stage -Recurse -Force
+    }
+  } catch { "kept failed stage ${Stage}: $($_.Exception.Message)" }
+  try {
+    if ($Backup -and (Test-Path -LiteralPath $Backup -PathType Container)) {
+      Assert-PlainPath (Get-Item -LiteralPath (Split-Path -Parent $Backup) -Force)
+      Assert-PlainPath (Get-Item -LiteralPath $Backup -Force)
+      if (-not @(Get-ChildItem -LiteralPath $Backup -Force).Count) {
+        # Nonrecursive even if another file appears after the empty check.
+        [IO.Directory]::Delete($Backup)
+      }
+    }
+  } catch { "kept failed backup ${Backup}: $($_.Exception.Message)" }
+}
+
 function Remove-OldLiveVersions([string]$Current) {
   # Keep the current version, the newest few and anything replaced in the last day (a job resolves its version once at
   # its start and may run for hours). A version a running process names on its command line stays too.
@@ -245,8 +282,15 @@ function Switch-LivePointer([string]$Pointer, [string]$Version) {
   $temp = "$Pointer.$([guid]::NewGuid().ToString('N')).tmp"
   [IO.File]::WriteAllText($temp, $Version + "`r`n")
   if (Test-Path -LiteralPath $Pointer) { [IO.File]::Replace($temp, $Pointer, [NullString]::Value) } else { [IO.File]::Move($temp, $Pointer) }
-  if (([IO.File]::ReadAllText($Pointer)).Trim() -ne $Version) { throw "current.txt does not name $Version after the switch" }
+  if (([IO.File]::ReadAllText($Pointer)).Trim() -ne $Version) { throw "$Pointer does not name $Version after the switch" }
   return $previous
+}
+
+function Write-ToolsVersion([string]$Commit) {
+  if ($Build -ne 'build') { return }
+  $stamp = Join-Path $root 'build\tools_version.txt'
+  if (Test-Path -LiteralPath $stamp) { Assert-PlainPath (Get-Item -LiteralPath $stamp -Force) }
+  $null = Switch-LivePointer $stamp $Commit
 }
 
 function Lock-WorkhorseSlots([string]$WorkRoot) {
@@ -292,8 +336,14 @@ function Copy-Tools([string]$From, [string]$To, [string]$Step) {
   Write-Step $Step
 }
 
+function Move-LaneTools([string]$From, [string]$To) {
+  # Rename only. Never merge into an existing folder or fall back to a copy.
+  [IO.Directory]::Move($From, $To)
+}
+
 $lock = $null
 $checkoutLock = $null
+$restoreFailed = $false
 try {
   if ($seat -like 'board*') {
     $repo = Join-Path $root "$seat\repo"
@@ -319,7 +369,42 @@ try {
   Assert-IdleLane
   if ($seat -ne 'tools_live') {
     Assert-PlainPath (Get-Item -LiteralPath (Split-Path -Parent $liveTools) -Force)
+    if ($seat -eq 'build' -and -not (Test-Path -LiteralPath $liveTools)) {
+      # A failed restore may have left the old tools in a backup. Leave it there and recover offline.
+      Assert-PlainPath (Get-Item -LiteralPath $liveRoot -Force)
+      $pointer = Get-Item -LiteralPath (Join-Path $liveRoot 'current.txt') -Force
+      Assert-PlainPath $pointer
+      $version = [IO.File]::ReadAllText($pointer.FullName).Trim()
+      if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a tools version' }
+      $installed = Join-Path $liveRoot $version
+      $files = @(Get-ToolFiles $installed)
+      foreach ($name in 'tmo.bat', 'run_timeout.ps1', 'gpu_slots.js') {
+        if (-not (Test-Path -LiteralPath (Join-Path $installed "pc\$name") -PathType Leaf)) { throw "tools_live/$version has no pc/$name" }
+      }
+      if (-not (Test-Hashes $installed)) { throw "tools_live/$version does not match its hashes.txt" }
+      $null = [IO.Directory]::CreateDirectory($sourceRoot)
+      Assert-PlainPath (Get-Item -LiteralPath $sourceRoot -Force)
+      $stage = Join-Path $sourceRoot "build-stage-$([guid]::NewGuid().ToString('N'))"
+      $null = New-Item -ItemType Directory -Path $stage
+      try {
+        Copy-Tools $installed $stage 'copied tools_live to build recovery stage'
+        if (-not (Test-ToolsMatch $stage $installed $files)) { throw 'staged build recovery failed verification' }
+        Assert-IdleLane
+        # A stale stamp would misidentify the recovered copy. Record the tools tree until the next main refresh.
+        Write-ToolsVersion "tools_live/$version"
+        Move-LaneTools $stage $liveTools
+        Write-Step "reinstalled build/tools from verified tools_live/$version"
+      } catch {
+        $cleanup = @(Remove-FailedLaneSwap $stage $null)
+        if ($cleanup.Count) { Write-Step ($cleanup -join '; ') }
+        throw
+      }
+      exit 0
+    }
     if (-not (Test-Path -LiteralPath $liveTools -PathType Container)) { throw 'lane tools folder is missing' }
+    try { $holders = @(Get-LaneToolsHolders $liveTools) }
+    catch { throw "cannot check process paths under ${liveTools}: $($_.Exception.Message)" }
+    if ($holders.Count) { throw "tools folder is in use: $($holders -join ' | ')" }
   }
 
   $env:GIT_CONFIG_NOSYSTEM = '1'
@@ -408,36 +493,55 @@ try {
   if (Test-ToolsMatch $liveTools $snapshot $sourceFiles) {
     Assert-IdleLane
     Write-Step "tools already match origin/main $commit"
+    Write-ToolsVersion $commit
     Write-RunnerHashes
     exit 0
   }
 
   Assert-IdleLane
-  $staged = Join-Path $sourceRoot "$Build-stage-$([guid]::NewGuid().ToString('N'))"
-  Copy-Tools $liveTools $staged 'copied old tools to staging'
-  Copy-Tools $snapshot $staged 'copied main tools to staging'
-  if (-not (Test-ToolsMatch $staged $snapshot $sourceFiles)) { throw 'staged tools failed verification' }
-  Write-Step 'verified staged tools'
-  Assert-IdleLane
-
-  # No live files are overwritten one by one. Keep the original directory as the dated backup.
-  $backup = Join-Path $backupRoot ('{0}_{1:yyyyMMdd_HHmmss}' -f $Build, (Get-Date))
-  $null = New-Item -ItemType Directory -Path $backup
-  $original = Join-Path $backup 'tools'
-  $activated = $false
-  [IO.Directory]::Move($liveTools, $original)
+  $staged = $null
+  $backup = $null
   try {
-    Write-Step "backed up tools to $backup"
-    [IO.Directory]::Move($staged, $liveTools)
-    $activated = $true
-    Write-Step "installed origin/main $commit"
-  } catch {
-    $installError = $_
+    $stagePath = Join-Path $sourceRoot "$Build-stage-$([guid]::NewGuid().ToString('N'))"
+    $staged = (New-Item -ItemType Directory -Path $stagePath).FullName
+    Copy-Tools $liveTools $staged 'copied old tools to staging'
+    Copy-Tools $snapshot $staged 'copied main tools to staging'
+    if (-not (Test-ToolsMatch $staged $snapshot $sourceFiles)) { throw 'staged tools failed verification' }
+    Write-Step 'verified staged tools'
+    Assert-IdleLane
+
+    # No live files are overwritten one by one. Keep the original directory as the dated backup.
+    $backupPath = Join-Path $backupRoot ('{0}_{1:yyyyMMdd_HHmmss}' -f $Build, (Get-Date))
+    $backup = (New-Item -ItemType Directory -Path $backupPath).FullName
+    $original = Join-Path $backup 'tools'
+    $activated = $false
+    Move-LaneTools $liveTools $original
     try {
-      if ($activated) { [IO.Directory]::Move($liveTools, $staged) }
-      [IO.Directory]::Move($original, $liveTools)
-    } catch { throw "restore failed, old tools kept at ${original}: $($_.Exception.Message)" }
-    throw $installError
+      Write-Step "backed up tools to $backup"
+      Move-LaneTools $staged $liveTools
+      $activated = $true
+      Write-Step "installed origin/main $commit"
+      Write-ToolsVersion $commit
+    } catch {
+      $installError = $_
+      try {
+        if ($activated) { Move-LaneTools $liveTools $staged }
+        Move-LaneTools $original $liveTools
+      } catch {
+        $restoreFailed = $true
+        throw "restore failed, old tools kept at ${original}: $($_.Exception.Message)"
+      }
+      throw $installError
+    }
+  } catch {
+    $swapError = $_
+    $cleanup = @(Remove-FailedLaneSwap $staged $backup)
+    try {
+      $holders = @(Get-LaneToolsHolders $liveTools)
+      $diagnostic = if ($holders.Count) { $holders -join ' | ' } else { 'none found' }
+    } catch { $diagnostic = "lookup failed: $($_.Exception.Message)" }
+    $cleanupNote = if ($cleanup.Count) { '; ' + ($cleanup -join '; ') } else { '' }
+    throw "$($swapError.Exception.Message) (tools folder holders: $diagnostic)$cleanupNote"
   }
   Write-RunnerHashes
   if ($NoRotate) { Write-Step 'kept old backups: -NoRotate (R417)' }
@@ -445,6 +549,7 @@ try {
 } catch {
   $message = "FAILED: $($_.Exception.Message)"
   try { Write-Step $message } catch { Write-Host "$Build $message" }
+  if ($restoreFailed) { exit 2 } # The watcher must not fall back to a tool tree whose restore failed.
   exit 1
 } finally {
   if ($lock) { $lock.Dispose() }

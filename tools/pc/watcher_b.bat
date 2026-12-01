@@ -4,6 +4,11 @@ REM Voidsworn lane B watcher: CPU-only jobs (downloads, parity, bot runs, sims).
 REM Queue: drop any NAME.bat into queue_b\ ; jobs run one at a time, oldest first, from build_b\ ;
 REM output goes to queue_b\logs\NAME.log with its exit code, and the job file moves to queue_b\done\ when it exits 0 or
 REM to queue_b\failed\ when it exits with any other code (issue 1194).
+set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
+if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
+echo Start the PC root copy at "%WATCH_ROOT%\watcher_b.bat".
+exit /b 1
+:root_watcher
 cd /d "%~dp0"
 title VS job queue B
 if not exist queue_b mkdir queue_b
@@ -28,6 +33,10 @@ findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && got
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue_b\*.bat 2^>nul') do if not defined J if not exist "queue_b\running\%%F" set "J=%%F"
 if not defined J goto idle
+if not exist "build_b\tools\pc\tmo.bat" (
+  echo [%date% %time%] Queue B held: build_b tools are missing. The job stays queued.
+  goto idle
+)
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
 if exist "queue_b\running\%J%" goto idle
 move /y "queue_b\%J%" "queue_b\running\%J%" >nul 2>&1 || goto idle

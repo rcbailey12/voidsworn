@@ -55,6 +55,38 @@ function start(name, issue = '') {
   write(path.join(scratch, 'nested', 'proof.txt'), name);
   return { out, scratch, issue };
 }
+function proveChecksScratch() {
+  const run = start('checks-scratch');
+  const parked = path.join(temp, 'parked-checks-scratch');
+  fs.renameSync(run.scratch, parked);
+  const restored = () => JSON.parse(read(path.join(run.out, 'status.json'))).scratch;
+  const before = restored();
+  const checkScratch = scratch => shared(['checks-scratch', run.out], scratch, '', { TEMP: temp, TMP: temp, TMPDIR: temp });
+  checkScratch(run.scratch);
+  const after = restored();
+  assert.equal(after.path, before.path);
+  assert.notEqual(after.token, before.token);
+  assert.equal(read(path.join(run.scratch, ownerFile)), after.token);
+  assert.deepEqual(fs.readdirSync(run.scratch), [ownerFile], 'write probe leaves no file behind');
+  assert.equal(read(path.join(parked, 'nested', 'proof.txt')), 'checks-scratch');
+  checkScratch(run.scratch);
+  assert.deepEqual(restored(), after, 'valid scratch does not get a new owner');
+
+  const junk = path.join(temp, 'not-this-run');
+  write(path.join(junk, 'proof.txt'), 'outside this run');
+  assert.throws(() => checkScratch(junk), /recorded path does not match/);
+  write(path.join(run.scratch, ownerFile), before.token);
+  assert.throws(() => checkScratch(run.scratch), /ownership token file changed/);
+  assert.equal(read(path.join(run.scratch, ownerFile)), before.token, 'a replacement is left alone');
+  assert.equal(read(path.join(junk, 'proof.txt')), 'outside this run');
+
+  for (const runner of ['codex_issue.bat', 'work_issue.bat']) {
+    const bat = read(path.join(path.dirname(common), runner));
+    const checks = bat.indexOf('contrib\\opus\\tools\\run_all_checks.js');
+    assert(checks >= 0 && /call :prepare_check_scratch[^\r\n]+checks_node\.txt/.test(bat.slice(0, checks)), runner);
+  }
+  console.log('PASS runner checks scratch: restores a missing owned TEMP, proves writes, and refuses foreign paths');
+}
 function finish(run, { code = '0', partial = '', push = 'real', checks = '1', confirmed = true, selected = run.scratch, checkout = '' } = {}) {
   write(path.join(run.out, 'run_commit.txt'), 'a'.repeat(40));
   if (confirmed) write(path.join(run.out, 'confirmed_commit.txt'), 'a'.repeat(40));
@@ -241,6 +273,7 @@ function checkProfileCache() {
 }
 try {
   fs.mkdirSync(temp);
+  proveChecksScratch();
   const other = path.join(temp, 'voidsworn-run-other');
   write(path.join(other, 'proof.txt'), 'unrelated scratch');
   const real = start('checked');
@@ -460,7 +493,7 @@ try {
   dateTree(edited, 8);
   const laneNewest = makeCopy('repo-kept-newest', 30, laneB);
   fs.utimesSync(laneNewest, new Date(2030, 0, 1), new Date(2030, 0, 1));
-  const newLaneKeeps = ['board_e', 'board_f', 'board_g', 'board_h', 'board_i', 'board_j'].map(lane => {
+  const newLaneKeeps = ['board_e', 'board_f', 'board_g', 'board_h', 'board_i', 'board_j', 'board_k', 'board_l'].map(lane => {
     const dir = path.join(pc, lane, 'repo-kept-newest');
     write(path.join(dir, 'tracked.txt'), lane);
     return dir;

@@ -4,7 +4,8 @@ OpenCode, headless, on Ryan's PC: one board issue, one model, no one watching. B
 
 ## OpenAI arm (issue 985)
 
-Ryan double-clicks `tools/pc/openai_api_key.bat` (the Board can copy it as `OPENAI_API_KEY.bat`) and pastes his key.
+Ryan double-clicks the PC root copy of `OPENAI_API_KEY.bat` and pastes his key. Set up the root copy with
+`key_prompt_guard.ps1` beside it in `Downloads\voidsworn_test`. Checkout and build copies refuse to prompt.
 It saves only the user setting `VOIDSWORN_OPENAI_API_KEY`, never a file. The runner reads that setting from HKCU for
 each live run and passes it through its local environment. It never reads or changes an `OPENAI_API_KEY` user or machine
 setting, so Codex keeps its ChatGPT sign-in. Ryan sets a monthly budget in the OpenAI platform settings too.
@@ -26,7 +27,7 @@ The runner passes `--variant <effort>` to the preflight and the agent, and stamp
 
 The arm uses `opencode_lean.json` with helper tasks disabled and the same preflight, guards, model stamp, partial pushes
 and standing checks as Sonnet. It disables bundled plugins for the run so an OpenCode ChatGPT OAuth login cannot replace
-the API endpoint. Deploy `openai_api_key.bat`, `work/mock_llm.js` and both changed OpenCode configs with the runner files.
+the API endpoint. Deploy the key batch and its guard together to the PC root, and the mock and OpenCode configs with the runner files.
 
 When the OpenAI agent exits and its last error is a retryable HTTP 429, the runner resumes that OpenCode session with
 `--session`. It waits for the provider's stated delay, or 5 seconds if there is no first delay. Subsequent waits are at least
@@ -157,12 +158,14 @@ runs are in contrib/opus/reviews/runner2_377.md.
 Ryan approved these five changes on Nov 14 after overlapping downloads, expired login, spent credit and a failed predecessor
 cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, use `runner_common.ps1`:
 
-- **One download source on the PC.** `%USERPROFILE%\Downloads\voidsworn_test\repo-mirror.git` is a bare mirror of GitHub.
-  Every job fetches it under an exclusive file lock and clones from that disk copy while still holding the lock. The first
-  fetch downloads the history; later fetches download changes. Local clones hardlink immutable Git objects, have no alternates,
-  and set origin back to GitHub, so a push never writes into the mirror. A killed runner releases the lock automatically.
+- **Narrow fetches.** A job fetches only main, its branch, its saved `-partial` branch if present, and the declared Base.
+  A separate lane mirror seeds missing tips from the PC's `repo-mirror.git` when available, using the same exact refspecs.
+  G to J setup has no job yet, so it seeds main only. Tags and legacy `board/pc-out-*` branches are not fetched by the runner.
+  Fetches and local clones hold the mirror writer lock. Local clones hardlink immutable Git objects, have no alternates,
+  and set origin back to GitHub, so a push never writes into the mirror.
 - **Three attempts.** Each mirror fetch, local clone and earlier-branch fetch gets three attempts total, 120 seconds apart.
-  A failed clone folder is renamed beside repo and kept before the next attempt. Network failure stops before the model.
+  A failed or timed-out mirror fetch removes only the temporary packs that attempt made. A failed clone folder is renamed
+  beside repo and kept before the next attempt. Network failure stops before the model.
 - **Model preflight.** Before ship copying or agent work, a tiny prompt must return exactly RUNNER_READY within 90 seconds.
   openai, opus, sonnet and deepseek use OpenCode with the job's model; kimicode always uses Kimi Code CLI and its saved subscription
   login (no API key required); Codex uses the pinned gpt-6.2-sol (CODEX_MODEL in codex_issue.bat). Error events fail even with exit 0. result.txt gets a one-line
@@ -180,6 +183,8 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
   Both task files name the partial branch and commit and tell the agent to finish that work. A merge conflict stops before
   preflight, preserving the checkout for the Board. Existing Codex checkouts are renamed and kept instead of reset or cleaned.
   Already committed resumed work can still reach a checked push when the agent needs no further edits.
+- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves the pre-agent file tree
+  unchanged, the runner skips its own checks, commit and push. A review that edits files follows normal delivery.
 
 Deploy work_issue.bat/.ps1, codex_issue.bat/.ps1, runner_common.ps1, review_evidence.ps1, run_timeout.ps1, tmo.bat, gpu_slots.js,
 chain_issue.bat and work/mock_llm.js together to each runner tools folder only when EVERY lane is idle (issue 847),
@@ -201,9 +206,9 @@ the assigned branch. GitHub's runner comment says `finished` only after `checked
 Lane tools refresh (issue 1018). Before each job, after any predecessor has finished, run
 `powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c` followed by `if errorlevel 1 exit /b 1`.
 Here `%V%` is `%USERPROFILE%\Downloads\voidsworn_test` and `lane_tools_refresh.ps1` is the Board's launcher copy
-outside the folder being refreshed. Use `build_b` through `build_k` or `work217` for the runner being called.
+outside the folder being refreshed. Use `build_b` through `build_m` or `work217` for the runner being called.
 Lane E uses `build_f\tools`, `board_e\repo`, `repo-mirror-e.git` and `codex_lane_e*.txt`. Lane F uses
-`build_g\tools`, `board_f\repo`, `repo-mirror-f.git` and `codex_lane_f*.txt`. See the [PC playbook lane table](../../../docs/playbooks/pc.md#codex-lanes) for G to J and their setup.
+`build_g\tools`, `board_f\repo`, `repo-mirror-f.git` and `codex_lane_f*.txt`. See the [PC playbook lane table](../../../docs/playbooks/pc.md#codex-lanes) for the full mapping and the G to J setup.
 Refresh `tools_live` before starting either lane so the shared watchdog enforces the code-only rule there.
 The command checks that seat's issue status, fetches public `origin/main` through `lane_tools_source`, and keeps the previous
 tools in `runner_backups\<build>_<yyyyMMdd_HHmmss>\tools` when it installs a change. Matching tools use no backup slot.
@@ -211,7 +216,8 @@ A running job stops the refresh. Older backups rotate instead of stopping it (is
 older one is removed only when every file in it is kept in the live tools, a newer backup or a saved main snapshot.
 `-Build build` refreshes the main queue's `build\tools` (the watcher runs it between jobs), and `-Build tools_live`
 installs the canonical copy every `tmo.bat` hands its steps to (RULEBOOK 3.5). The installed commit or failure is recorded
-in `lane_tools_refresh.txt`.
+in `lane_tools_refresh.txt`. After a failed restore, the watcher leaves the job queued and waits five minutes before retrying.
+If `build\tools` is missing, the build refresh reinstalls from the verified local `tools_live` version without touching backups.
 
 GPU claims (R276, issue 847): `tmo.bat` uses `gpu_slots.js` for Godot rendering, Blender and explicit
 `PC_GPU_MODE=shared|solo` launches. Two holders live in `voidsworn_test\gpu_slot_1` and `gpu_slot_2` (JSON: issue, PID,
@@ -219,7 +225,7 @@ start time, mode, token); `gpu_solo` reserves priority for a solo waiter. Empty 
 reclaimed, and files are never deleted. A short exclusive localhost bind on port 47847 serializes updates across tools
 copies; no client connects or sends data, and the OS releases it on process exit. A busy port waits rather than overbooking.
 The go file accepts `GPU cleared` or `GPU cleared: reason` on its first line; anything else waits. GPU waits do not spend
-the child timeout, and a one-minute heartbeat keeps the outer agent's stall watch informed. Codex lanes C to J refuse GPU work.
+the child timeout, and a one-minute heartbeat keeps the outer agent's stall watch informed. Codex lanes C to L refuse GPU work.
 Deploy the changed `jobs\` and `tools\recipe\` launchers too. Run jobs from this installed tools tree with its adjacent
 watchdog and helper; do not borrow a watchdog from an old benchmark checkout. No real GPU run or deployment is part of
 the code-only lane checks: the Board does that only when every lane is idle.

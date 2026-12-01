@@ -75,7 +75,11 @@ PEARL_LIFT = 1.0
 # shell reads as worked, cut nacre with a size the eye can count, and at camera 170 the bands sit below a pixel. No sparkle: the
 # etched facets are frosted (rougher, as etched glass is), shallow, and change the colour by a hair (rev 1 of the cloud proof
 # had glossy facets 11 across in 3 rows, which glinted as white flecks at both cameras). Facets: how many across a ribbon.
-ETCH = dict(pitch=0.040, band=0.34, facets=7.0, rows=2, depth=0.30, groove=0.45, frame=0.12, tint=0.035, rough=0.06)
+# Issue 2440 (Ryan, Nov 30 2026, on the I15_11 pilot: the V2 shell read lumpy and rippled, noisier not richer; he kept the
+# live look): the etching's raised facets and bevelled grooves (depth 0.30, groove 0.45) baked into rows of white flecks
+# every 4 percent of the ship at camera 26. The etching stays as frost only (the colour hair and the rougher bands, no
+# relief): depth and groove 0.
+ETCH = dict(pitch=0.040, band=0.34, facets=7.0, rows=2, depth=0.0, groove=0.0, frame=0.12, tint=0.035, rough=0.06)
 # The game and the bake read these (one home for the numbers, RULEBOOK 0.9).
 LOOK = dict(
     # Round 5: each ribbon is a bundle of fine strands (STRANDS across it), each strand its own pearl tone with a bright
@@ -476,8 +480,13 @@ def cells_per_length():
     return CRAFT_CELLS_PER_LENGTH if 0 < length <= 1.6 + 1e-6 else CELLS_PER_LENGTH
 LAYERS = dict(ao_short=.009, ao_long=.026, edge_radius=.0004, edge_gain=14, bump_distance=.0032, bump_strength=1.0)
 # Surface relief heights (issue 1517, Nov 21: the PC's 1415E atlases measured normal relief 0.2 deg against the 3.5 floor)
-RELIEF = dict(pearl_scale=1.0, pearl_ripple=0.6, silver_line=0.3, tilt=0.6, came=1.0, hammer_scale=1.5, hammer=0.8, silver_scale=2.0, silver_twist=0.8,
-              lead_rough=0.45, glass_rough=0.30, pearl_rough=0.50, silver_rough=0.50)
+# Issue 2440 (Nov 30): the pearl shell is smooth poured nacre. The raised strand ridges (pearl_strand, was a fixed 0.3) and
+# silver lines (silver_line, was 0.3) baked into lumps on the shell at camera 26, and the four-octave ripple (pearl_detail 4,
+# pearl_ripple 0.6, pearl_rough 0.5) into blotchy shine; the strands and silver lines stay in the colour and metal. Cloud bake
+# of I15_11 at 2048: normal relief 4.43 deg (live) to 2.78 deg, over the 0.47 Glasswright floor (tools/recipe/detail_check.py).
+RELIEF = dict(pearl_scale=1.0, pearl_ripple=0.25, pearl_detail=1.0, pearl_strand=0.0, silver_line=0.0, tilt=0.6, came=1.0,
+              hammer_scale=1.5, hammer=0.8, silver_scale=2.0, silver_twist=0.8,
+              lead_rough=0.45, glass_rough=0.30, pearl_rough=0.15, silver_rough=0.50)
 ZONES = {z: {} for z in ('gw_pearl', 'gw_silver', 'gw_mosaic', 'gw_lance', 'gw_smoke')}
 ZONES.update({z: {} for z in ('cd5_frame', 'cd5_amber', 'cd5_violet', 'cd5_green', 'cd5_clear', 'cd5_silver')})
 FALLBACK = 'gw_pearl'
@@ -523,13 +532,13 @@ def surface_layers(c, zone, tiles):
         # Warming round (issue 1282): the game map is rougher than the review. Godot has no clear coat, so at 0.08 the key
         # light made tiny glints hot enough to bloom into a white halo at camera 170 (PC run W1C, shot q).
         rough = _m(nt, 'SUBTRACT', L['game_roughness'], _m(nt, 'MULTIPLY', line, 0.04))
-        # Surface relief (issue 1517 floors, Nov 21): a fine poured ripple running with the strands, so the pearl is never a
-        # flat clay sheen; the silver lines stand proud of it
+        # Surface relief (issue 1517 floors, Nov 21): a gentle poured ripple, so the pearl is never a flat clay sheen (issue
+        # 2440: the strands and silver lines no longer stand proud of it)
         rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * RELIEF['pearl_scale']
-        rip.inputs['Detail'].default_value = 4.0; rip.inputs['Roughness'].default_value = 0.6
+        rip.inputs['Detail'].default_value = RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
         nt.links.new(c.pos, rip.inputs['Vector'])
         h = _m(nt, 'SUBTRACT', height, _m(nt, 'MULTIPLY', line, 0.4))
-        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, 0.3), _m(nt, 'MULTIPLY', rip.outputs['Fac'], RELIEF['pearl_ripple']))
+        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), RELIEF['pearl_rough']))   # mean unchanged
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
