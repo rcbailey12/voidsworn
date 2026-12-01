@@ -10,6 +10,7 @@ extends RefCounted
 
 const CombatRecords = preload("res://rules/combat_records.gd")
 const CaptainData = preload("res://rules/captain_data.gd")
+const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): display words only, never a result
 # The JS port keeps JS shapes (untyped Dictionaries, JS-style numbers), so the untyped-code warnings are silenced for this file only.
 # Of the six classes the project leaves on, three stay ON here and give 0 warnings (Oct 26, checked by turning them into errors):
 # integer_division and narrowing_conversion (the JS-port number traps) and unsafe_property_access. The other three are silenced
@@ -4733,7 +4734,8 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 			k["bloodied"] = min(3, z0(k.get("bloodied")) + 1); flt(k, "Bloodied +" + ns(JSM.jsround(15 * k["bloodied"])) + "%", "#ff9f3a", -36)
 	if not jt(t.get("isSq")) and t["size"] >= 0.7 and not legion and not blocks(B["terrain"].get(hkey(t["q"], t["r"]))):
 		B["terrain"][hkey(t["q"], t["r"])] = "hulk"; t["hulk"] = true; emit({"t": "wreck", "unit": t["id"], "q": t["q"], "r": t["r"]})
-		logm("The wreck of " + String(t["name"]) + " breaks into tumbling wreckage, blocking movement and line of fire.", "x")
+		# issue 2464 (RC10): the recorded log keeps its words (parity); the line shown takes the terrain words table's
+		logm("The wreck of " + String(t["name"]) + " breaks into tumbling wreckage, blocking movement and line of fire.", "x", null, TERRAIN_WORDS.wreck_line(TB, String(t["name"])))
 	if by != null and not jt(t.get("isSq")): gainResolve(by["side"], 1)
 	if by != null:
 		by["kills"] = by["kills"] + 1
