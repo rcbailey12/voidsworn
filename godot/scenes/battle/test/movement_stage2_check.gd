@@ -94,15 +94,15 @@ func _drop(world: Node3D) -> void:
 	var bottom: float = sv.drop.position.y - sv.drop.transform.basis.y.length() * 0.5
 	check(absf(top - sv.hull.position.y) < 0.05 and absf(bottom - 0.05) < 0.05, "the line runs from the plane to the hull's centre (%.2f to %.2f)" % [bottom, top])
 	check(absf(sv.drop_dot.position.y - 0.05) < 1e-3, "its anchor dot sits on the plane under the rules root")
-	var rest_a: float = (sv.drop_dot.material_override as StandardMaterial3D).albedo_color.a
+	var rest_a: float = sv.drop_dot_color().a
 	sv.set_hot(true)
 	sv._drop_step(1.0)
-	var hot_a: float = (sv.drop_dot.material_override as StandardMaterial3D).albedo_color.a
+	var hot_a: float = sv.drop_dot_color().a
 	check(hot_a > rest_a * 2.0, "hover brightens the line (%.2f to %.2f)" % [rest_a, hot_a])
 	sv.set_hot(false)
 	sv.set_selected(true)
 	sv._drop_step(1.0)
-	check((sv.drop_dot.material_override as StandardMaterial3D).albedo_color.a > rest_a * 2.0, "selection brightens the line")
+	check(sv.drop_dot_color().a > rest_a * 2.0, "selection brightens the line")
 	sv.set_selected(false)
 	# the line stretches with the hull during a pass-over or a boarding trim
 	sv.hull.position.y += 4.0
