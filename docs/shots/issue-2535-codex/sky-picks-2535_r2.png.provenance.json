@@ -1,15 +1,15 @@
 {
-  "source_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+  "source_commit": "867187ba7001026ed19a1dbc9fe66fe311d12b04",
   "source_dirty": false,
   "source_diff_sha256": "",
   "source_dirty_files": {},
   "stage": "cloud direction check",
   "schema": 1,
-  "picture_name": "sky-picks-2535.png",
-  "date": "2026-12-01T08:11:51Z",
+  "picture_name": "sky-picks-2535_r2.png",
+  "date": "2026-12-01T13:03:11Z",
   "sources": [
     {
-      "source_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+      "source_commit": "867187ba7001026ed19a1dbc9fe66fe311d12b04",
       "source_dirty": false,
       "source_diff_sha256": "",
       "source_dirty_files": {},
@@ -83,16 +83,18 @@
     124
   ],
   "strip_sha256": [
-    "490e75477bc1f3e65cb756cd70bd6c49cee87b25f8f06d3e17ddca78d662a490"
+    "e21f578405c9e25eef2ff42a513a2862dc2cab13f008ec1e0f3f80f0cc909363"
   ],
-  "stamp_template_sha256": "490e75477bc1f3e65cb756cd70bd6c49cee87b25f8f06d3e17ddca78d662a490",
+  "stamp_template_sha256": "e21f578405c9e25eef2ff42a513a2862dc2cab13f008ec1e0f3f80f0cc909363",
   "covered_pixels": [
-    "iVBORw0KGgoAAAANSUhEUgAAAigAAAB8CAIAAADM79waAAACBklEQVR4nO3ZMQrCQBBA0RiNjU0QBO9/yk3nIbL8Ir7XDzvdZ9jba/8uAFBZs5cAQHgAqLl4AEgJDwAp4QEgJTwApIQHgNTj5Px6X/f3Z9IyAFzf2Ytn256TNgHgL5y9eI4xjjEmLQPA9fnjASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QFgKf0AESMHT9oNjvoAAAAASUVORK5CYII="
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAAB8CAIAAADM79waAAAB4klEQVR4nO3XoREAIBADwQeLQdJ/pXRxareByJusc98AQGVnSwAgPADUPB4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4ApvQB6xYBK/Zym90AAAAASUVORK5CYII="
   ],
-  "image_sha256": "849b3e6d845e137fe95c167e1f2b811a729af0464695502d8fb88cf763ca637b",
-  "editorial_stage": "concept",
-  "revision": "r1",
+  "image_sha256": "cf20c58350bead473543be0cbd89e54847d85d58c68080956d8a7e445e4b4dcf",
   "issue": 2535,
+  "revision": "r2",
+  "editorial_stage": "concept",
+  "r1_commit": "280fff26bcdb909dcb06cfa4e36483876fd3efa3",
+  "r1_image_sha256": "849b3e6d845e137fe95c167e1f2b811a729af0464695502d8fb88cf763ca637b",
   "artwork": {
     "SKY-A": {
       "method": "Built-in Codex image generation, one two-map sky plate",
@@ -110,19 +112,33 @@
       "plate_sha256": "efe61c446412aba9fa6a0a3212e6a9d4d2e42aacfa0027f99d1139a805166219"
     }
   },
-  "compositing": "Original screen-aligned captures with generated sky-light plates composited into the background. Foreground holdouts preserve the original ships, planets and HUD. Original grid lines, stars and other foreground detail are carried in the capture detail pass. Today uses only the source captures. All columns use the same resize and crop.",
   "crop_xywh_at_4k": {
-    "storm": [
-      384,
-      608,
-      582,
-      224
-    ],
     "planet": [
-      496,
-      922,
-      582,
-      224
+      609,
+      522,
+      360,
+      180
+    ],
+    "storm": [
+      863,
+      8,
+      688,
+      452
     ]
-  }
+  },
+  "panel_dimensions": {
+    "planet": [
+      320,
+      160
+    ],
+    "storm": [
+      320,
+      210
+    ]
+  },
+  "sheet_dimensions": [
+    1368,
+    720
+  ],
+  "compositing": "The same two source capture files and three generated artwork files as r1. A adds broad diffuse light, B emphasizes the existing plate folds, and C reframes the same original spiral and Hollow Sun within the HUD-free crops. The Today column is cropped and resized only. Smooth background correction preserves the source star pattern in the concept crops. No ships are inside the crop boundaries."
 }
