@@ -17,6 +17,8 @@ func _init() -> void:
 		var row: Dictionary = weapons[id]
 		var force := Weight.fire(id)
 		_check(Weight.TYPE_FORCE.has(row.k) and force == Weight.for_weapon(row) and force > 0.0, id + " reads live rules data")
+		_check(force == Weight.for_weapon(row.merged({"shots": int(row.shots) + 4}, true)), id + " per-shot weight ignores salvo size")
+		_check(is_equal_approx(Weight.salvo(id), force + Weight.SALVO_STEP * (int(row.shots) - 1)), id + " salvo envelope uses rated shot count")
 		var previous := 0.0
 		for tier in Weight.Severity.values():
 			var contact := Weight.hit(force, tier)
@@ -29,6 +31,8 @@ func _init() -> void:
 		and Weight.role(weapons.doom) == "signature", "roles come from weapon data")
 	_check(bands.doom > bands.lance and bands.lance > bands.autocannon and bands.flak == 0,
 		"Corona arc outweighs Lance array, which outweighs Autocannon and Flak")
+	_check(bands.scatter == 0 and Weight.band(Weight.salvo("scatter")) > bands.scatter,
+		"five-shot Scatter stays light per shot and adds weight only to the envelope")
 	_check(Weight.severity({}, true) == Weight.Severity.GRAZE, "armor skip is a graze")
 	_check(Weight.severity({"hull": 9}) == Weight.Severity.SOLID, "ordinary hull contact is solid")
 	_check(Weight.severity({"crit": true}, true) == Weight.Severity.HEAVY, "crit stays heavy even with armor")

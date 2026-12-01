@@ -7,14 +7,15 @@ Corona arc reads as the heavier shot on the meter. Every nominal arc take is at 
 | Corona arc | -23.0 | -23.0 to -23.0 | 44% | 0.56 s |
 | Lance array | -27.0 | -27.0 to -27.0 | 14% | 0.22 s |
 | Flak battery | -30.0 | -30.0 to -30.0 | 0% | 0 s |
+| Scatter gun (per shot) | -30.0 | -30.0 to -30.0 | 0% | 0 s |
 
 Weapon loudness PASS. 299 takes across 73 cue routes, 769 take/profile pairs across 188 profiles. 0 failures, worst error 2.6 LU, highest peak -1.0 dBTP.
 
-The shared weight reads kind, damage, shots and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.
+Per-shot weight reads kind, damage and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. Rated shot count only adds weight to the shared salvo tail, and overlap is thinned by the shots that actually start. Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.
 
 Dry mono renders use the runtime cue profiles, per-take trims, layer delays, pitch rates and low body, at Volume 0.8 and Effects 1.0. The meter pads clips shorter than 400 ms to one integration window. FFmpeg EBU R128 checks nominal pitch and both jitter extremes against 3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.
 
-Movement loops use a separate 24-voice allowance. The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. Hull size, maneuver thrust, faction pitch and camera distance still shape the movement bed. Faction-specific new recordings are staged for Wave H only.
+Movement loops use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. Hull size, maneuver thrust, faction pitch and camera distance still shape the movement bed. Faction-specific new recordings are staged for Wave H only.
 
 ## Reproduce
 
@@ -31,25 +32,25 @@ Movement loops use a separate 24-voice allowance. The recorded Gate 3 drive alte
 | gun_flak / deathless.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.0 | -10.5 |
 | gun_flak / ithar.flak | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 2.4 | -13.2 |
 | gun_glob | 2 | -28.0 | -29.3, -28.0, -28.0, -28.0 | 2.0 | -1.2 |
+| gun_las | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0, -30.0 | 1.1 | -9.9 |
 | gun_las | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0, -29.0 | 1.1 | -8.9 |
-| gun_las | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 1.1 | -7.9 |
-| gun_las / voidsworn.autocannon | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.0 | -10.3 |
+| gun_las / voidsworn.autocannon | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 2.0 | -11.3 |
 | gun_las / voidsworn.turret | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.5 | -7.6 |
+| gun_needle | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0, -30.0 | 0.2 | -8.9 |
 | gun_needle | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0, -29.0 | 0.2 | -7.9 |
-| gun_needle | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 0.2 | -6.9 |
 | gun_needle / ithar.shard | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -10.7 |
 | gun_needle / ithar.turret | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -10.2 |
+| gun_plasma | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0, -30.0 | 1.1 | -14.0 |
 | gun_plasma | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0, -29.0 | 1.1 | -13.0 |
-| gun_plasma | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0, -28.0 | 1.1 | -12.0 |
 | gun_plasma / hegemony.laser | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -9.2 |
 | gun_plasma / hegemony.turbo | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.4 | -13.4 |
-| gun_plasma / hegemony.hturbo | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -12.2 |
+| gun_plasma / hegemony.hturbo | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.5 | -13.4 |
 | gun_rail | 1 | -29.0 | -29.0, -29.0, -29.7, -29.0 | 0.7 | -7.6 |
 | gun_rail | 3 | -27.0 | -27.0, -27.0, -27.6, -27.0 | 0.6 | -5.7 |
 | gun_rail / deathless.gauss | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -12.1 |
+| gun_shell | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.9 | -8.2 |
 | gun_shell | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -7.2 |
-| gun_shell | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -6.2 |
-| gun_shell / voidsworn.hbattery | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.9 | -11.9 |
+| gun_shell / voidsworn.hbattery | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.9 | -12.9 |
 | gun_shell / voidsworn.battery | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.6 | -13.0 |
 | gun_spine | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 2.1 | -3.6 |
 | gun_spine / chorus.bioplasma | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.7 | -5.8 |
@@ -59,11 +60,11 @@ Movement loops use a separate 24-voice allowance. The recorded Gate 3 drive alte
 | gun_sq / guns | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 1.1 | -13.5 |
 | gun_sq / bombs | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 2.6 | -11.3 |
 | gun_sq / chorus.sporeb | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 1.3 | -3.8 |
+| gun_tracer | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.8 | -1.8 |
 | gun_tracer | 1 | -29.0 | -29.0, -29.4, -29.0, -29.0 | 1.0 | -1.1 |
-| gun_tracer | 2 | -28.0 | -28.0, -29.4, -28.0, -28.8 | 1.9 | -1.0 |
-| gun_tracer / corsair.autocannon | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.6 | -6.0 |
+| gun_tracer / corsair.autocannon | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 2.6 | -7.0 |
 | gun_tracer / corsair.turret | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 2.6 | -6.0 |
-| gun_tracer / corsair.scatter | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.8 | -15.0 |
+| gun_tracer / corsair.scatter | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.8 | -16.0 |
 | hit | 0 | -30.0 | -30.0, -30.0, -30.0, -30.0 | 0.5 | -10.7 |
 | hit | 1 | -29.0 | -29.0, -29.0, -29.0, -29.0 | 0.5 | -9.7 |
 | hit | 2 | -28.0 | -28.0, -28.0, -28.0, -28.0 | 0.5 | -8.7 |

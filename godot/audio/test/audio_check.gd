@@ -346,6 +346,24 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	_ok(running.size() == 2 and running.has(first) and running.all(func(v): return v.players[0].playing),
 		"weapon pressure neither steals nor refuses the two moving engines")
 	_ok(s.active.size() == s.max_voices and s.active.all(func(v): return v.name != "engine"), "engines do not take one-shot slots")
+	var engine_bus := AudioServer.get_bus_index("engines")
+	var battle_bus := AudioServer.get_bus_index("battle_sfx")
+	_ok(engine_bus >= 0 and AudioServer.get_bus_send(engine_bus) == &"sfx"
+		and running.all(func(v): return v.players[0].bus == &"engines"), "moving engines bypass the impacts and battle buses")
+	if engine_bus >= 0:
+		var engine_db := AudioServer.get_bus_volume_db(engine_bus)
+		var battle_db := AudioServer.get_bus_volume_db(battle_bus)
+		s.mix_duck(-10.0, 1.0)
+		_ok(AudioServer.get_bus_volume_db(battle_bus) < battle_db
+			and is_equal_approx(AudioServer.get_bus_volume_db(engine_bus), engine_db)
+			and running.all(func(v): return v.players[0].playing), "hit ducking leaves playing engines at their original level")
+		s.set_effects_volume(0.0)
+		_ok(AudioServer.is_bus_mute(engine_bus), "Effects still mutes engines")
+		s.set_effects_volume(1.0)
+		_ok(not AudioServer.is_bus_mute(engine_bus), "Effects restores engines")
+	for i in 24:
+		s.move_engine("cap_%d" % i, wing.get_position, "voidsworn", 0.34, false)
+	_ok((s.by_cue.get("engine", []) as Array).size() == 24, "engine overlap stops at its own 24-voice cap")
 	wing.free()
 	await _frames(2)
 	_ok((s.by_cue.get("engine", []) as Array).is_empty(), "a freed ship cannot leave a looping voice behind")

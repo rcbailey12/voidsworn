@@ -1,7 +1,7 @@
 extends RefCounted
 ## Shared presentation weight (RULEBOOK 6.9b). No audio or visual units here.
-## Use weapon id, not the display name or the sound/FX family. Weight is per
-## shot: more shots add a modest bump, not the full damage of the volley.
+## Use weapon id, not the display name or the sound/FX family. Keep one
+## shot's weight separate from the weight of the full salvo envelope.
 
 enum Severity { GRAZE, SOLID, HEAVY, KILL }
 
@@ -11,10 +11,12 @@ const ROLE_FORCE := {"defense": -1.5, "interceptor": -1.0, "bomber": 2.0, "disru
 const HIT_FORCE := {Severity.GRAZE: 0.32, Severity.SOLID: 1.0, Severity.HEAVY: 1.50, Severity.KILL: 2.10}
 const HEAVY_DAMAGE := 26.0
 const FALLBACK_FORCE := 11.0
+const SALVO_STEP := 1.25
 const BAND_STARTS := [6.0, 11.0, 17.0, 25.0, 34.0]
 const BAND_COUNT := 6
 
 static var _weapons: Dictionary = {}
+static var _salvos: Dictionary = {}
 static var _weapon_types: Dictionary = {}
 static var _type_bands: Dictionary = {}
 
@@ -33,7 +35,7 @@ static func role(w: Dictionary) -> String:
 
 
 static func for_weapon(w: Dictionary) -> float:
-	return maxf(1.0, float(w["dmg"]) + 1.25 * (int(w["shots"]) - 1)
+	return maxf(1.0, float(w["dmg"])
 		+ float(TYPE_FORCE.get(w["k"], 0.0)) + float(ROLE_FORCE[role(w)]))
 
 
@@ -47,6 +49,7 @@ static func _load() -> void:
 		var force := for_weapon(row)
 		var kind: String = row["k"]
 		_weapons[id] = force
+		_salvos[id] = force + SALVO_STEP * maxi(0, int(row["shots"]) - 1)
 		_weapon_types[id] = kind
 		var bands: Dictionary = _type_bands.get_or_add(kind, {})
 		bands[band(force)] = true
@@ -55,6 +58,11 @@ static func _load() -> void:
 static func fire(wid: String) -> float:
 	_load()
 	return float(_weapons.get(wid, FALLBACK_FORCE))
+
+
+static func salvo(wid: String) -> float:
+	_load()
+	return float(_salvos.get(wid, FALLBACK_FORCE))
 
 
 static func fire_bands_like(wid: String) -> Array:

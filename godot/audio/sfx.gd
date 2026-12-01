@@ -9,7 +9,7 @@ const WeaponMix := preload("res://audio/weapon_mix.gd")
 # synth take when listed, exactly as SFX._layers and SFX.play do, with the voice caps, gaps, salvo thinning and buses.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
-const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.5}
+const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.5, "engines": 0.8}
 const DIST_REF := 230.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
@@ -32,7 +32,7 @@ var rr := {}
 var vol := 0.8
 var on := true
 # Issue 2034 (AAA item 8): two more volume channels under the master Volume. Effects scales every battle sound bus
-# (weapons, impacts, explosions, ambient, deaths); Tactical cues scales the ui bus (turn chimes, confirms, alerts, stings).
+# (weapons, impacts, explosions, ambient, deaths, engines); Tactical cues scales the ui bus (turn chimes, confirms, alerts, stings).
 # 1.0 is the mix as it was before the sliders existed.
 var effects_vol := 1.0
 var tactical_vol := 1.0
@@ -313,7 +313,7 @@ func _buses() -> void:
 		var i := AudioServer.bus_count
 		AudioServer.add_bus(i)
 		AudioServer.set_bus_name(i, k)
-		AudioServer.set_bus_send(i, "sfx" if k == "ui" else "battle_sfx")
+		AudioServer.set_bus_send(i, "sfx" if k in ["ui", "engines"] else "battle_sfx")
 		AudioServer.set_bus_volume_db(i, linear_to_db(BUSES[k]))
 		if SENDS.has(k):
 			# the game's short dark reverb send
@@ -365,8 +365,8 @@ func set_tactical_volume(v: float) -> void:
 
 
 # Issue 771. The beat, the core-flash duck and the near-silence hold are layers on the same buses, so the
-# lowest one wins. The death bus stays out of the beat and the core duck; the near-silence rides the parent
-# sfx bus so it takes the death too. All values are dB; zero means no duck.
+# lowest one wins. Death and engines stay out of the beat and the core duck. The near-silence rides the parent
+# sfx bus, so it still takes all battle sounds. All values are dB; zero means no duck.
 func _apply_mix() -> void:
 	if silent:
 		return
@@ -387,11 +387,12 @@ func _apply_mix() -> void:
 			AudioServer.set_bus_volume_db(i, minf(mix, _quiet_db) if b == "music_duck" else mix + effects_db)
 			if b == "battle_sfx":
 				AudioServer.set_bus_mute(i, effects_vol <= 0.001)
-	# the death bus sends to sfx, not battle_sfx (it stays out of the beat and the core duck), so it takes Effects itself
-	var di := AudioServer.get_bus_index("death")
-	if di >= 0:
-		AudioServer.set_bus_volume_db(di, effects_db)
-		AudioServer.set_bus_mute(di, effects_vol <= 0.001)
+	# These buses bypass battle_sfx and take Effects directly.
+	for b in ["death", "engines"]:
+		var i := AudioServer.get_bus_index(b)
+		if i >= 0:
+			AudioServer.set_bus_volume_db(i, linear_to_db(float(BUSES.get(b, 1.0))) + effects_db)
+			AudioServer.set_bus_mute(i, effects_vol <= 0.001)
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
 	var ui := AudioServer.get_bus_index("ui")
 	if ui >= 0:
@@ -776,10 +777,13 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		sv.n = sv.n + 1 if now - sv.t < 0.45 else 1
 		sv.t = now
 		salvo[cue["salvo"]] = sv
+		# Thin the overlap by the shots that actually started, not the weapon's rated salvo size.
 		gain *= maxf(0.42, 1.0 / sqrt(1.0 + 0.3 * (sv.n - 1)))
 		if sv.n == 4 and now - tail_t > 1.1:
 			tail_t = now
-			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": pos, "weight": o.get("weight", 0.0)})
+			var wid := str(o.get("weapon_id", ""))
+			var tail_force := Weight.salvo(wid) if wid != "" else float(o.get("weight", 0.0))
+			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": pos, "weight": tail_force})
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
@@ -1004,20 +1008,24 @@ func weapon_variant(name: String, fac: String, wid: String) -> String:
 
 func gun(k: String, sq: bool, style, pos = null, delay := 0.0, fac := "", wid := "") -> void:
 	var force := Weight.fire(wid) if wid != "" else 0.0
+	var shot := {"pos": pos, "delay": delay, "weight": force, "weapon_id": wid}
 	if sq:
-		play("gun_sq", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_sq", fac, wid), "weight": force})
+		shot["variant"] = weapon_variant("gun_sq", fac, wid)
+		play("gun_sq", shot)
 		return
 	if k == "flak":
-		play("gun_flak", {"pos": pos, "delay": delay, "variant": weapon_variant("gun_flak", fac, wid), "weight": force})
+		shot["variant"] = weapon_variant("gun_flak", fac, wid)
+		play("gun_flak", shot)
 		return
 	if style == "twin":
-		var variant := weapon_variant("gun_shell", fac, wid)
-		play("gun_shell", {"pos": pos, "gain": 0.8, "delay": delay, "variant": variant, "weight": force})
-		play("gun_shell", {"pos": pos, "gain": 0.6, "delay": delay + 0.05, "variant": variant, "weight": force})
+		shot["variant"] = weapon_variant("gun_shell", fac, wid)
+		play("gun_shell", shot.merged({"gain": 0.8}))
+		play("gun_shell", shot.merged({"gain": 0.6, "delay": delay + 0.05}, true))
 		return
 	var n := "gun_" + (str(style) if style != null else "shell")
 	n = n if cues.has(n) else "gun_shell"
-	play(n, {"pos": pos, "delay": delay, "variant": weapon_variant(n, fac, wid), "weight": force})
+	shot["variant"] = weapon_variant(n, fac, wid)
+	play(n, shot)
 
 
 # Issue 771: the lance and the torpedo charge briefly before the shot. Guns stay dry.

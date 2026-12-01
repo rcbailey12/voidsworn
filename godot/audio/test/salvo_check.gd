@@ -6,6 +6,7 @@ const FX := preload("res://fx/fx.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const VIEW := preload("res://render/ship_view.gd")
 const RULES := preload("res://rules/rules.gd")
+const WEIGHT := preload("res://fx/weapon_weight.gd")
 const BEARING := {"F": Vector3.RIGHT, "P": Vector3.FORWARD, "S": Vector3.BACK,
 	"R": Vector3.LEFT, "T": Vector3(1, 0, 1)}
 var fails: Array = []
@@ -51,6 +52,28 @@ func _salvo(name: String, count: int, twin := false) -> void:
 	var want := count * (2 if twin else 1)
 	_ok(int(starts.get(name, 0)) == want, "%s: %d of %d actual starts" % [name, starts.get(name, 0), want])
 	print("  %s%s %d/%d starts, peak %d/%d" % [name, " twin" if twin else "", starts.get(name, 0), want, peak.get(name, 0), s.cues[name].max])
+
+func _salvo_weight() -> void:
+	s.stop_all()
+	s.salvo.clear()
+	s.tail_t = -9.0
+	var shots := []
+	var tails := []
+	var watch := func(name: String, options: Dictionary) -> void:
+		if name == "gun_tracer":
+			shots.append(options.weight)
+		elif name == "salvo_tail":
+			tails.append(options.weight)
+	s.cue_started.connect(watch)
+	for i in 5:
+		s.gun("battery", false, "tracer", null, 0.0, "corsair", "scatter")
+	await create_timer(0.5).timeout
+	s.cue_started.disconnect(watch)
+	_ok(shots.size() == 5 and shots.all(func(force): return force == WEIGHT.fire("scatter")),
+		"the five overlapping Scatter shots each play at per-shot weight")
+	_ok(tails == [WEIGHT.salvo("scatter")] and WEIGHT.salvo("scatter") > WEIGHT.fire("scatter"),
+		"only the one shared tail uses the whole salvo weight")
+	print("  Scatter per-shot weights %s, shared tail weight %s" % [shots, tails])
 
 func _slab(parent: Node, length: float) -> MeshInstance3D:
 	var hull := MeshInstance3D.new()
@@ -166,6 +189,7 @@ func _run() -> void:
 		_ok(float(c.defer) >= maxf(float(c.gap) * 2.5, float(c.gap) * int(c.max)), name + " defer validation")
 		await _salvo(name, 20)
 	await _salvo("gun_shell", 20, true)
+	await _salvo_weight()
 	# Additional overload: every family together forces the global cap to bite.
 	s.stop_all()
 	starts.clear()

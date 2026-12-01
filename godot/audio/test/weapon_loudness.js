@@ -226,6 +226,7 @@ for (const [name, plan] of Object.entries(mixPlan.routes)) {
 const arc = comparison["deathless.doom"].lance_dark;
 const lance = comparison["voidsworn.lance"].lance;
 const flak = comparison["voidsworn.flak"].gun_flak;
+const scatter = comparison["corsair.scatter"].gun_tracer;
 const separation = Math.min(...arc.after) - Math.max(...lance.after);
 if (separation < 3) {
   failures++;
@@ -243,12 +244,13 @@ const lines = [
   "",
   "| Shot | Target LUFS | Measured LUFS | Low layer relative to strongest source layer | Low layer window |",
   "| --- | ---: | --- | ---: | ---: |",
-  ...[["Corona arc", arc], ["Lance array", lance], ["Flak battery", flak]].map(([name, r]) =>
+  ...[["Corona arc", arc], ["Lance array", lance], ["Flak battery", flak], ["Scatter gun (per shot)", scatter]].map(([name, r]) =>
     "| " + [name, fmt(r.shape.target), range(r.after), Math.round(r.shape.body * 100) + "%", (r.shape.body ? r.shape.duration : 0) + " s"].join(" | ") + " |"),
   "",
   summary,
   "",
-  "The shared weight reads kind, damage, shots and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. " +
+  "Per-shot weight reads kind, damage and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. " +
+    "Rated shot count only adds weight to the shared salvo tail, and overlap is thinned by the shots that actually start. " +
     "Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. " +
     "Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. " +
     "Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.",
@@ -258,7 +260,8 @@ const lines = [
     "3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. " +
     "Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.",
   "",
-  "Movement loops use a separate 24-voice allowance. The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. " +
+  "Movement loops use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. " +
+    "The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. " +
     "Hull size, maneuver thrust, faction pitch and camera distance still shape the movement bed. Faction-specific new recordings are staged for Wave H only.",
   "",
   "## Reproduce",
