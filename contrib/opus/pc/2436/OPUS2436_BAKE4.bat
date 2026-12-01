@@ -82,9 +82,13 @@ rem ---- 4. look clips, OFF then ON, each in its own bench home
 > "%O%\pre_run_atlases.bat" echo @echo off
 >> "%O%\pre_run_atlases.bat" echo robocopy "%WA%" "%%~1\godot\fx\atlases\weapons" /E /NFL /NDL /NJH /NJS
 >> "%O%\pre_run_atlases.bat" echo if errorlevel 8 exit /b 1
+>> "%O%\pre_run_atlases.bat" echo echo ATLAS_COPY_OK
 >> "%O%\pre_run_atlases.bat" echo exit /b 0
+rem Artoo on PR 2461: the bench reuses a finished run by name, and its key does not cover the baked atlases, so the ON
+rem run gets a name unique to this attempt and its clip is accepted only if the atlas copy hook logged ATLAS_COPY_OK.
+set "ONRUN=lw2436d_on_%RANDOM%%RANDOM%"
 call :clips %1 off "" "" ""
-call :clips %1 on %LAYERS_ON% "%O%\pre_run_atlases.bat" lw2436d_on
+call :clips %1 on %LAYERS_ON% "%O%\pre_run_atlases.bat" %ONRUN%
 set "VS_LAYER_SPLIT="
 exit /b 0
 
@@ -153,6 +157,8 @@ for /f "delims=" %%D in ('dir /b /ad /o-d "%LB_HOME%\runs\%RUN%*" 2^>nul') do if
 if not defined RD (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: no finished runs\%RUN%* folder with bench.json" & goto clips_end)
 findstr /c:"%PIN_NEW:~0,8%" "%RD%\bench.json" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: %RD%\bench.json does not name commit %PIN_NEW:~0,8%" & goto clips_end)
+if not "%~4"=="" findstr /c:"ATLAS_COPY_OK" "%RD%\pre_run.txt" > nul
+if not "%~4"=="" if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: the atlas copy hook did not log ATLAS_COPY_OK in %RD%\pre_run.txt" & goto clips_end)
 > "%O%\clips_%2_rundir.txt" echo %RD%
 copy /y "%RD%\bench.json" "%O%\clips_%2_bench.json" > nul
 set "JW_STEP=copy clips %2" & call "%JW%" copy "%RD%\moments" "%O%\clips_%2" "%O%\copy_clips_%2.txt"
