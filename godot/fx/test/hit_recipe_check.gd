@@ -632,7 +632,7 @@ func _shield_torp_check() -> void:
 	fx.dstate["hit_log"] = []
 	var n0: int = fx.flash_area_log.size()
 	fx.volley("A", "torp", "T", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 8, "hull": 0, "section": "mid", "crit": false}]})
-	var drawn_lit := await _arc_lit(fx, 2.5)
+	var drawn_lit := await _arc_lit(fx, 2.5, "torp")
 	var row_px := 0.0
 	for e in fx.dstate["hit_log"]:
 		if e["what"] == "flash" and e["fam"] == "shield":
@@ -646,7 +646,7 @@ func _shield_torp_check() -> void:
 		# Codex on PR 2461: the drawn arc's lit tree (its quad on screen, times the bake's measured lit share) stays inside
 		# the booked disc, so nothing lit reaches past the booking
 		print("  shield torpedo arc: drawn lit %.0f px, booked %.0f px" % [drawn_lit, booked])
-		_check(drawn_lit > 0.0 and drawn_lit <= booked + 1.0, "shield layer: the drawn arc's lit tree fits inside its booking")
+		_check(drawn_lit > 0.0 and drawn_lit <= booked, "shield layer: the drawn arc's lit tree fits inside its booking")
 	if LAYERS.on("shield"):
 		# issue 2436 (Astra on PR 2472, Codex on PR 2461): the same torpedo, a heavy shield hit (30 shield, the shared HEAVY
 		# tier) at the same camera, books and draws a bigger arc than the solid one above
@@ -659,22 +659,34 @@ func _shield_torp_check() -> void:
 			heavy = maxf(heavy, float(r[3]))
 		print("  shield torpedo severities: solid booked %.0f px, heavy booked %.0f px" % [booked, heavy])
 		_check(heavy > booked * 1.05, "shield layer: a heavy hit from the same torpedo books a bigger arc than a solid one")
+		# Codex on PR 2461: a shell arc (a battery round) also draws inside its own booking
+		await _advance(fx, 1.5)
+		var h2: int = (fx.dstate["hit_log"] as Array).size()
+		fx.volley("A", "battery", "T", {"weapon_id": "battery", "shots": [true], "hits": [{"shield": 6, "hull": 0, "section": "mid", "crit": false}]})
+		var shell_lit := await _arc_lit(fx, 1.5, "shell")
+		var shell_row := 0.0
+		for e in (fx.dstate["hit_log"] as Array).slice(h2):
+			if e["what"] == "flash" and e["fam"] == "shield":
+				shell_row = float(e["px"])
+		print("  shield shell arc: drawn lit %.0f px, row %.0f px" % [shell_lit, shell_row])
+		_check(shell_lit > 0.0 and shell_row > 0.0 and shell_lit <= floorf(shell_row), "shield layer: the drawn shell arc's lit tree fits inside its booked row")
 	fx.release()
 	world.queue_free()
 	await process_frame
 
 
-# issue 2436: step the effect clock and return the widest lit width (pixels at the flash counter's camera) any torpedo
-# shield arc picture draws: its quad (the larger of its world size and its pixel floor, grown 1.45 by the weapon shader)
-# times the bake's measured lit share (shield.gd TORP "lit")
-func _arc_lit(fx, seconds: float) -> float:
+# issue 2436: step the effect clock and return the widest lit width (pixels at the flash counter's camera) any shield arc
+# picture of this piece (torp, shell or gauss) draws: its quad (the larger of its world size and its pixel floor, grown
+# 1.45 by the weapon shader) times the bake's measured lit share (shield.gd "lit")
+func _arc_lit(fx, seconds: float, piece: String) -> float:
 	var SHIELD = load("res://fx/layers/shield.gd")
+	var spec: Dictionary = {"torp": SHIELD.TORP, "shell": SHIELD.SHELL, "gauss": SHIELD.GAUSS}[piece]
 	var widest := 0.0
 	var end: float = fx.now + seconds
 	while fx.now < end:
 		fx.step(1.0 / 60.0)
 		await process_frame
-		for mi in fx.find_children("fx_weapon_lw_shield_arc_torp*", "MeshInstance3D", true, false):
+		for mi in fx.find_children("fx_weapon_" + String(spec["kind"]) + "*", "MeshInstance3D", true, false):
 			if not mi.visible or mi.material_override == null:
 				continue
 			var m: ShaderMaterial = mi.material_override
@@ -684,7 +696,7 @@ func _arc_lit(fx, seconds: float) -> float:
 			var quad: PackedFloat64Array = fx._flash_disc(mi.global_position, float(m.get_shader_parameter("extent")) / float(fx.unit),
 				float(m.get_shader_parameter("min_pixels")))
 			if quad.size() == 3:
-				widest = maxf(widest, quad[2] * SHIELD.QUAD_GROW * float(SHIELD.TORP["lit"]))
+				widest = maxf(widest, quad[2] * SHIELD.QUAD_GROW * float(spec["lit"]))
 	return widest
 
 

@@ -25,11 +25,12 @@ const BOOK := preload("res://fx/layers/book.gd")
 const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
 # how far it leans along the shot (gauss)
-const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0, "lit": 0.582}
-const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0, "lit": 0.427}
-const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55, "lit": 0.223}
-# "lit": the bake's widest lit extent (alpha 13 of 255 and up, any frame) as a share of its cell, measured on the committed
-# atlas with the directional quad's 0.6 width (weapon_layer_atlas_check holds these to the atlases). The drawn quad is
+const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0, "lit": 0.606}
+const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0, "lit": 0.462}
+const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55, "lit": 0.251}
+# "lit": the bake's widest lit extent as a share of its cell, measured on the committed atlas at full resolution: every
+# texel with any alpha, in any frame, reaching one texel further for linear filtering, with the directional quad's 0.6
+# width (Codex on PR 2461; weapon_layer_atlas_check holds these to the atlases). The drawn quad is
 # 1.45 times its size (fx_weapons._weapon_shader), so at the pixel floor the lit tree is lit * 1.45 of the floor.
 const QUAD_GROW := 1.45
 # the baked tree's farthest tip sits at this share of the drawn quad's size (shield.py: 1.75 of the 2.0 half tile, and
@@ -114,10 +115,10 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 		floor_px(spec, row_px), Tg, not torp, hero, row_px)
 
 
-# The drawing pixel floor whose lit tree is the booked row wide on screen (the counter books whole pixels:
-# SH.flash_sprite_floor rounds the row down, so the floor starts from the same whole pixel).
+# The drawing pixel floor whose lit tree fits the booked row on screen. The counter books whole pixels
+# (SH.flash_sprite_floor rounds the row down) and the drawn quad can round up by one, so the floor keeps a pixel back.
 static func floor_px(spec: Dictionary, row_px: float) -> float:
-	return floorf(row_px) / (QUAD_GROW * float(spec["lit"]))
+	return maxf(floorf(row_px) - 1.0, 0.0) / (QUAD_GROW * float(spec["lit"]))
 
 
 # The real hit result (shield, hull, crit, killed) that fx_weapons._impact hands over in tg["hd"] when this layer is on,

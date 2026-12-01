@@ -51,9 +51,9 @@ func _init() -> void:
 
 
 # Codex on PR 2461: the shield arc's drawing floor comes from each bake's measured lit share (shield.gd "lit"), so the
-# drawn tree and its flash booking are one footprint. Re-measure it on the committed atlas: the widest texel with alpha
-# 13 of 255 or more, in any of the 16 cells, from the cell centre with the directional quad's 0.6 width, as a share of
-# the cell (every second texel, as the measurement was made).
+# drawn tree and its flash booking are one footprint. Re-measure it on the committed atlas, conservatively: every texel
+# with any alpha, in any of the 16 cells, at full resolution, reaching one texel further on each side (linear filtering
+# can carry a texel's alpha that far), from the cell centre with the directional quad's 0.6 width, as a share of the cell.
 func _shield_lit() -> int:
 	var SHIELD = load("res://fx/layers/shield.gd")
 	var fails := 0
@@ -64,21 +64,25 @@ func _shield_lit() -> int:
 			print("  FAIL cannot read the %s colour atlas" % kind)
 			fails += 1
 			continue
-		var c: int = img.get_width() / 4
+		img.convert(Image.FORMAT_RGBA8)
+		var data := img.get_data()
+		var w: int = img.get_width()
+		var c: int = w / 4
 		var best := 0.0
 		for f in 16:
 			var ox: int = (f % 4) * c
 			var oy: int = (f / 4) * c
-			for y in range(0, c, 2):
-				for x in range(0, c, 2):
-					if img.get_pixel(ox + x, oy + y).a8 >= 13:
-						var dx := (x + 0.5) / c - 0.5
-						var dy := (y + 0.5) / c - 0.5
+			for y in c:
+				var row: int = ((oy + y) * w + ox) * 4 + 3
+				for x in c:
+					if data[row + x * 4] > 0:
+						var dx := absf((x + 0.5) / c - 0.5) + 1.0 / c
+						var dy := absf((y + 0.5) / c - 0.5) + 1.0 / c
 						best = maxf(best, Vector2(dx * 0.6, dy).length())
 		var lit := 2.0 * best
-		if lit > float(spec["lit"]) + 0.01:
-			print("  FAIL %s lights %.3f of its cell, past shield.gd's lit %.3f: the arc would draw past its booking" % [kind, lit, float(spec["lit"])])
+		if lit > float(spec["lit"]) + 0.0005:
+			print("  FAIL %s lights %.4f of its cell, past shield.gd's lit %.3f: the arc would draw past its booking" % [kind, lit, float(spec["lit"])])
 			fails += 1
 		else:
-			print("  %s lit share %.3f (shield.gd %.3f)" % [kind, lit, float(spec["lit"])])
+			print("  %s lit share %.4f (shield.gd %.3f)" % [kind, lit, float(spec["lit"])])
 	return fails
