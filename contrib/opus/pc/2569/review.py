@@ -18,6 +18,8 @@ PILOTS = {
     'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
 }
 SIDES = {'today': 'Today', 'contrast_a': 'A | Value layout', 'contrast_b': 'B | Faction colour'}
+# PC only: today's stack through the same rebuild as A and B, so a geometry change is not read as paint (Artoo on PR 2582).
+PC_SIDES = {**SIDES, 'control': 'Control | today paint, same rebuild'}
 CLOUD = 'cloud direction check'
 PC = 'pre-merge capture'
 
@@ -92,7 +94,7 @@ def sheet(out, code, images, stage, pin=None, close=None):
     review = Review(stage)
     for col, side in enumerate(cols):
         x = col * cell_w + 8
-        label = 'Today | Default stack rebuild' if side == 'today' and stage == CLOUD else SIDES[side]
+        label = 'Today | Default stack rebuild' if side == 'today' and stage == CLOUD else PC_SIDES[side]
         draw.text((x, 34), label, fill='#f5d18c')
         for row, view in enumerate(rows):
             y = 59 + row * cell_h
@@ -119,11 +121,11 @@ def sheet(out, code, images, stage, pin=None, close=None):
 
 def pc_sheets(out):
     pin = (out / 'commit.txt').read_text().strip()
-    frames = {side: read_bench(out / (side + '_bench'), pin) for side in SIDES}
+    frames = {side: read_bench(out / (side + '_bench'), pin) for side in PC_SIDES}
     for code in PILOTS:
         for side in ('contrast_a', 'contrast_b'):
             images = {s: {'170 | true pixels': frames[s][0][code, 170], '26 | fitted for sheet': frames[s][0][code, 26]}
-                      for s in ('today', side)}
+                      for s in ('today', 'control', side)}
             close = close_size(max(frames[s][1][code] for s in images))
             sheet(out / 'sheets' / f'{code}_{side}.png', code, images, PC, pin, close)
 
