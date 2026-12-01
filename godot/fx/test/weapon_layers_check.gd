@@ -250,6 +250,18 @@ func _round_weight() -> void:
 		"later, a torpedo and a heavy torpedo ignite at their own weights (torpedo > heavy torpedo > fallback > light gun)")
 
 
+# Artoo on PR 2461: a ram that kills (battle.gd passes the stamped killing contact as "fatal") sizes at the KILL tier,
+# bigger than the same ram at the same damage that does not kill; the ram's own force is the explicit heavy RAM_FORCE.
+func _ram_kill() -> void:
+	var fx := _fx()
+	_volley(fx, "torp", "ram", "corsair")
+	_check(is_equal_approx(WEAP.noted_force(fx), WEAP.RAM_FORCE), "a ram notes the explicit heavy ram force")
+	var hit := {"shield": 0, "hull": 12, "section": "mid", "crit": false}
+	var killing := hit.duplicate()
+	killing["fatal"] = true
+	_check(BOOK.size(fx, killing) > BOOK.size(fx, hit), "a killing ram sizes bigger than the same ram that does not kill")
+
+
 func _run() -> void:
 	_bolts()
 	_plasma_palette()
@@ -257,5 +269,6 @@ func _run() -> void:
 	_muzzle_budget()
 	_ordnance()
 	_round_weight()
+	_ram_kill()
 	print("PASS shared weapon layers" if failures == 0 else "FAIL shared weapon layers: %d" % failures)
 	quit(0 if failures == 0 else 1)

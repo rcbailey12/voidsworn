@@ -2810,7 +2810,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var target_fx = gfx.ship(target_id) if dying.has(target_id) and gfx.has_method("ship") else null
 				var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 				var rr: Dictionary = gfx.volley(str(e["unit"]), "torp", str(e["target"]), {"weapon_id": "ram", "shots": [true],
-					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false}]})
+					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false,
+						"fatal": _fatal_hit_stamps.has(e.get("hit_stamp"))}]})   # issue 2436 (Artoo on PR 2461): a killing ram is the KILL tier
 				rammed = not (rr.get("impacts", []) as Array).is_empty()
 				if rammed:
 					var points: Array = rr.get("points", [])
