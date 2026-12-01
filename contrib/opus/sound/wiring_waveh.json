@@ -1,11 +1,11 @@
 {
  "made_for": "issue 2366, Sound Wave H",
- "stage": "Candidates only. Takes is the staged candidate count, not a final keeper count.",
+ "stage": "Four candidates per row. Apply approved takes only, and keep at least four playable takes per cue or variant. Runtime wiring is staged for the keeper pass.",
  "wires": [
   {
    "id": "wreck_metal_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Metal fallback. Replaces the scrape and wreckSettle layers and synth fallback.",
    "today": "wreck",
    "cue": "wreck"
@@ -13,7 +13,7 @@
   {
    "id": "wreck_glass_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old Glasswright glass layers.",
    "today": "wreck",
    "cue": "wreck",
@@ -24,7 +24,7 @@
   {
    "id": "wreck_bio_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old Chorus tissue layers.",
    "today": "wreck",
    "cue": "wreck",
@@ -35,7 +35,7 @@
   {
    "id": "salvo_tail_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces boomLow, salvoBoom and the synth fallback. A tail only, not another shot.",
    "today": "salvo_tail",
    "cue": "salvo_tail"
@@ -43,7 +43,7 @@
   {
    "id": "lance_charge_sunward_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old charge for the Oath lance without changing charge timing.",
    "today": "lance_charge",
    "cue": "lance_charge",
@@ -54,7 +54,7 @@
   {
    "id": "lance_charge_directorate_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old charge for the Directorate ion cannon.",
    "today": "lance_charge",
    "cue": "lance_charge",
@@ -65,7 +65,7 @@
   {
    "id": "lance_charge_glasswright_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old charge for the Glasswright prism lance.",
    "today": "lance_charge",
    "cue": "lance_charge",
@@ -76,7 +76,7 @@
   {
    "id": "torp_charge_rocket_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old charge for the Rattle-rocket pod.",
    "today": "torp_charge",
    "cue": "torp_charge",
@@ -87,7 +87,7 @@
   {
    "id": "torp_charge_heavy_rocket_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old charge for the Heavy rocket pod.",
    "today": "torp_charge",
    "cue": "torp_charge",
@@ -98,7 +98,7 @@
   {
    "id": "torp_charge_star_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old charge for the Star torpedo.",
    "today": "torp_charge",
    "cue": "torp_charge",
@@ -109,7 +109,7 @@
   {
    "id": "hit_heavy_bio_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old Chorus heavy-hit tail.",
    "today": "hit_heavy",
    "cue": "hit_heavy",
@@ -120,7 +120,7 @@
   {
    "id": "hit_heavy_glass_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old Glasswright heavy-hit tail.",
    "today": "hit_heavy",
    "cue": "hit_heavy",
@@ -131,7 +131,7 @@
   {
    "id": "shd_break_energy_waveh_more",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Keep the recorded collapse, add takes, then remove the old shieldShimmer and debris tails from the base only once at least two recorded takes are indexed.",
    "today": "shield_break",
    "cue": "shield_break",
@@ -145,7 +145,7 @@
   {
    "id": "death_bed_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Replaces the old ambient loop under deaths. Retain the current per-death duration and fade.",
    "today": "death_bed",
    "cue": "death_bed"
@@ -153,7 +153,7 @@
   {
    "id": "hit_glance_metal_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "New armor glance fallback for issue 2338. Reference is the current generic hull hit.",
    "today": "hit",
    "cue": "hit_glance",
@@ -163,7 +163,7 @@
   {
    "id": "hit_glance_glass_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Glasswright armor glance. Reference is the current glass hull hit.",
    "today": "hit_glass",
    "cue": "hit_glance",
@@ -175,7 +175,7 @@
   {
    "id": "hit_glance_bio_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Chorus armor glance. Reference is the current bio hull hit.",
    "today": "hit_wet",
    "cue": "hit_glance",
@@ -187,7 +187,7 @@
   {
    "id": "hit_glance_obsidian_waveh",
    "group": "Wave H replacements",
-   "takes": 3,
+   "takes": 4,
    "note": "Eclipse armor glance. Reference is the current obsidian hull hit.",
    "today": "hit_obsidian",
    "cue": "hit_glance",
@@ -199,7 +199,7 @@
   {
    "id": "boom_small_metal_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved boom_small_metal keeper. Keep the original take and cue mix.",
    "today": "boom_s",
    "cue": "boom_s",
@@ -209,7 +209,7 @@
   {
    "id": "boom_medium_metal_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved boom_medium_metal keeper. Keep the original take and cue mix.",
    "today": "boom_m",
    "cue": "boom_m",
@@ -219,7 +219,7 @@
   {
    "id": "death_metal_break_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved death_metal_break keeper. Keep the original take and cue mix.",
    "today": "boom_l",
    "cue": "boom_l",
@@ -229,7 +229,7 @@
   {
    "id": "boom_pop_metal_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved boom_pop_metal keeper. Keep the original take and cue mix.",
    "today": "pop",
    "cue": "pop",
@@ -239,7 +239,7 @@
   {
    "id": "death_metal_crack_f3_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved death_metal_crack_f3 keeper. Keep the original take and cue mix.",
    "today": "death_crack",
    "cue": "death_crack",
@@ -249,7 +249,7 @@
   {
    "id": "death_sunward_magazine_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved death_sunward_magazine keeper. Keep the original take and cue mix.",
    "today": "death_magazine",
    "cue": "death_magazine",
@@ -259,7 +259,7 @@
   {
    "id": "imp_gauss_slug_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved imp_gauss_slug keeper. Keep the original take and cue mix.",
    "today": "hit_rail",
    "cue": "hit_rail",
@@ -269,7 +269,7 @@
   {
    "id": "imp_patter_hull_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved imp_patter_hull keeper. Keep the original take and cue mix.",
    "today": "patter_hull",
    "cue": "patter_hull",
@@ -279,7 +279,7 @@
   {
    "id": "wep_sunward_battery_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on voidsworn.battery. Keep its timing and mix.",
    "today": "gun_shell",
    "cue": "gun_shell",
@@ -292,7 +292,7 @@
   {
    "id": "wep_sunward_lance_beam_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on voidsworn.lance. Keep its timing and mix.",
    "today": "lance",
    "cue": "lance",
@@ -305,7 +305,7 @@
   {
    "id": "wep_sunward_torp_launch_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on voidsworn.torp. Keep its timing and mix.",
    "today": "torp_heavy",
    "cue": "torp_heavy",
@@ -318,8 +318,8 @@
   {
    "id": "wep_hullbreaker_rockets_b_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
-   "note": "Match the approved keeper on corsair.torp and corsair.htorp. Keep its timing and mix.",
+   "takes": 4,
+   "note": "Match the approved keeper on corsair.torp and corsair.htorp. Keep its timing and mix. The base torp_rocket also shares the append set.",
    "today": "torp_rocket",
    "cue": "torp_rocket",
    "variants": [
@@ -327,12 +327,13 @@
     "corsair.htorp"
    ],
    "append": "wep_hullbreaker_rockets_b",
-   "match_rms": true
+   "match_rms": true,
+   "also_base": true
   },
   {
    "id": "wep_ithar_startorp_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on ithar.startorp. Keep its timing and mix.",
    "today": "torp_star",
    "cue": "torp_star",
@@ -345,7 +346,7 @@
   {
    "id": "wep_ithar_pulsar_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on ithar.pulsar. Keep its timing and mix.",
    "today": "lance_choir",
    "cue": "lance_choir",
@@ -358,7 +359,7 @@
   {
    "id": "wep_eclipse_nlance_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on deathless.nlance. Keep its timing and mix.",
    "today": "lance_dark",
    "cue": "lance_dark",
@@ -371,7 +372,7 @@
   {
    "id": "wep_eclipse_doom_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on deathless.doom. Keep its timing and mix.",
    "today": "lance_dark",
    "cue": "lance_dark",
@@ -384,7 +385,7 @@
   {
    "id": "wep_eclipse_doom_charge_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on deathless.doom. Keep its timing and mix.",
    "today": "lance_charge",
    "cue": "lance_charge",
@@ -397,7 +398,7 @@
   {
    "id": "wep_chorus_thorn_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on chorus.tendril. Keep its timing and mix.",
    "today": "gun_spine",
    "cue": "gun_spine",
@@ -410,7 +411,7 @@
   {
    "id": "wep_directorate_ion_beam_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on hegemony.ion. Keep its timing and mix.",
    "today": "lance_ion",
    "cue": "lance_ion",
@@ -423,7 +424,7 @@
   {
    "id": "wep_craft_bombs_waveh_more",
    "group": "Wave H variety",
-   "takes": 3,
+   "takes": 4,
    "note": "Match the approved keeper on bombs. Keep its timing and mix.",
    "today": "gun_sq",
    "cue": "gun_sq",
@@ -436,7 +437,7 @@
   {
    "id": "death_tail_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_tail on this faction only.",
    "today": "death_tail",
    "cue": "death_tail",
@@ -447,7 +448,7 @@
   {
    "id": "death_tail_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_tail on this faction only.",
    "today": "death_tail",
    "cue": "death_tail",
@@ -458,7 +459,7 @@
   {
    "id": "death_tail_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_tail on this faction only.",
    "today": "death_tail",
    "cue": "death_tail",
@@ -469,7 +470,7 @@
   {
    "id": "death_tail_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_tail on this faction only.",
    "today": "death_tail",
    "cue": "death_tail",
@@ -480,7 +481,7 @@
   {
    "id": "death_vent_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_vent on this faction only.",
    "today": "death_vent",
    "cue": "death_vent",
@@ -491,7 +492,7 @@
   {
    "id": "death_vent_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_vent on this faction only.",
    "today": "death_vent",
    "cue": "death_vent",
@@ -502,7 +503,7 @@
   {
    "id": "death_vent_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_vent on this faction only.",
    "today": "death_vent",
    "cue": "death_vent",
@@ -513,7 +514,7 @@
   {
    "id": "death_vent_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_vent on this faction only.",
    "today": "death_vent",
    "cue": "death_vent",
@@ -524,7 +525,7 @@
   {
    "id": "death_run_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_run on this faction only.",
    "today": "death_run",
    "cue": "death_run",
@@ -535,7 +536,7 @@
   {
    "id": "death_run_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_run on this faction only.",
    "today": "death_run",
    "cue": "death_run",
@@ -546,7 +547,7 @@
   {
    "id": "death_run_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_run on this faction only.",
    "today": "death_run",
    "cue": "death_run",
@@ -557,7 +558,7 @@
   {
    "id": "death_run_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_run on this faction only.",
    "today": "death_run",
    "cue": "death_run",
@@ -568,7 +569,7 @@
   {
    "id": "chunk_cool_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic chunk_cool on this faction only.",
    "today": "chunk_cool",
    "cue": "chunk_cool",
@@ -579,7 +580,7 @@
   {
    "id": "chunk_cool_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic chunk_cool on this faction only.",
    "today": "chunk_cool",
    "cue": "chunk_cool",
@@ -590,7 +591,7 @@
   {
    "id": "chunk_cool_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic chunk_cool on this faction only.",
    "today": "chunk_cool",
    "cue": "chunk_cool",
@@ -601,7 +602,7 @@
   {
    "id": "chunk_cool_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic chunk_cool on this faction only.",
    "today": "chunk_cool",
    "cue": "chunk_cool",
@@ -612,7 +613,7 @@
   {
    "id": "hulk_vent_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic hulk_vent on this faction only.",
    "today": "hulk_vent",
    "cue": "hulk_vent",
@@ -623,7 +624,7 @@
   {
    "id": "hulk_vent_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic hulk_vent on this faction only.",
    "today": "hulk_vent",
    "cue": "hulk_vent",
@@ -634,7 +635,7 @@
   {
    "id": "hulk_vent_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic hulk_vent on this faction only.",
    "today": "hulk_vent",
    "cue": "hulk_vent",
@@ -645,7 +646,7 @@
   {
    "id": "hulk_vent_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic hulk_vent on this faction only.",
    "today": "hulk_vent",
    "cue": "hulk_vent",
@@ -656,7 +657,7 @@
   {
    "id": "boom_s_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_s on this faction only.",
    "today": "boom_s",
    "cue": "boom_s",
@@ -667,7 +668,7 @@
   {
    "id": "boom_s_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_s on this faction only.",
    "today": "boom_s",
    "cue": "boom_s",
@@ -678,7 +679,7 @@
   {
    "id": "boom_s_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_s on this faction only.",
    "today": "boom_s",
    "cue": "boom_s",
@@ -689,7 +690,7 @@
   {
    "id": "boom_s_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_s on this faction only.",
    "today": "boom_s",
    "cue": "boom_s",
@@ -700,7 +701,7 @@
   {
    "id": "boom_l_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_l on this faction only.",
    "today": "boom_l",
    "cue": "boom_l",
@@ -711,7 +712,7 @@
   {
    "id": "boom_l_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_l on this faction only.",
    "today": "boom_l",
    "cue": "boom_l",
@@ -722,7 +723,7 @@
   {
    "id": "boom_l_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_l on this faction only.",
    "today": "boom_l",
    "cue": "boom_l",
@@ -733,7 +734,7 @@
   {
    "id": "boom_l_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic boom_l on this faction only.",
    "today": "boom_l",
    "cue": "boom_l",
@@ -744,7 +745,7 @@
   {
    "id": "death_crack_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_crack on this faction only.",
    "today": "death_crack",
    "cue": "death_crack",
@@ -755,7 +756,7 @@
   {
    "id": "death_crack_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_crack on this faction only.",
    "today": "death_crack",
    "cue": "death_crack",
@@ -766,7 +767,7 @@
   {
    "id": "death_powerdown_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_powerdown on this faction only.",
    "today": "death_powerdown",
    "cue": "death_powerdown",
@@ -777,7 +778,7 @@
   {
    "id": "death_powerdown_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_powerdown on this faction only.",
    "today": "death_powerdown",
    "cue": "death_powerdown",
@@ -788,7 +789,7 @@
   {
    "id": "death_powerdown_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Replace the generic death_powerdown on this faction only.",
    "today": "death_powerdown",
    "cue": "death_powerdown",
@@ -799,7 +800,7 @@
   {
    "id": "shield_hit_sunward_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Faction shield hit replaces the generic absorption sound.",
    "today": "shield",
    "cue": "shield",
@@ -810,7 +811,7 @@
   {
    "id": "shield_hit_directorate_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Faction shield hit replaces the generic absorption sound.",
    "today": "shield",
    "cue": "shield",
@@ -821,7 +822,7 @@
   {
    "id": "shield_hit_hullbreaker_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Faction shield hit replaces the generic absorption sound.",
    "today": "shield",
    "cue": "shield",
@@ -832,7 +833,7 @@
   {
    "id": "shield_hit_glasswright_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Faction shield hit replaces the generic absorption sound.",
    "today": "shield",
    "cue": "shield",
@@ -843,7 +844,7 @@
   {
    "id": "shield_hit_chorus_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Faction shield hit replaces the generic absorption sound.",
    "today": "shield",
    "cue": "shield",
@@ -854,7 +855,7 @@
   {
    "id": "shield_hit_eclipse_waveh",
    "group": "Wave H faction voices",
-   "takes": 3,
+   "takes": 4,
    "note": "Faction shield hit replaces the generic absorption sound.",
    "today": "shield",
    "cue": "shield",
@@ -865,8 +866,8 @@
   {
    "id": "ship_engine_sunward_waveh",
    "group": "Wave H engines",
-   "takes": 3,
-   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
    "today": "engine",
    "cue": "engine",
    "variants": [
@@ -876,8 +877,8 @@
   {
    "id": "ship_engine_hullbreaker_waveh",
    "group": "Wave H engines",
-   "takes": 3,
-   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
    "today": "engine",
    "cue": "engine",
    "variants": [
@@ -887,8 +888,8 @@
   {
    "id": "ship_engine_glasswright_waveh",
    "group": "Wave H engines",
-   "takes": 3,
-   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
    "today": "engine",
    "cue": "engine",
    "variants": [
@@ -898,8 +899,8 @@
   {
    "id": "ship_engine_eclipse_waveh",
    "group": "Wave H engines",
-   "takes": 3,
-   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
    "today": "engine",
    "cue": "engine",
    "variants": [
@@ -909,8 +910,8 @@
   {
    "id": "ship_engine_chorus_waveh",
    "group": "Wave H engines",
-   "takes": 3,
-   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
    "today": "engine",
    "cue": "engine",
    "variants": [
@@ -920,12 +921,175 @@
   {
    "id": "ship_engine_directorate_waveh",
    "group": "Wave H engines",
-   "takes": 3,
-   "note": "Faction drive loop. Master the wrap in mono and keep at least two approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
    "today": "engine",
    "cue": "engine",
    "variants": [
     "hegemony"
+   ]
+  },
+  {
+   "id": "battle_ambient_bed_waveh",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "today": "",
+   "template": "evt_nebula_bed",
+   "bed": true,
+   "replaces_stream": "res://audio/synth/ambient_bed.ogg",
+   "note": "Replaces the hardcoded battle rumble, not death_bed or the recorded bridge bed. Master a quiet stereo wrap and match the old rumble at its playback level.",
+   "cue": "ambient_bed"
+  },
+  {
+   "id": "craft_engine_sunward_waveh",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.voidsworn"
+   ]
+  },
+  {
+   "id": "craft_engine_directorate_waveh",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.hegemony"
+   ]
+  },
+  {
+   "id": "craft_engine_hullbreaker_waveh",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.corsair"
+   ]
+  },
+  {
+   "id": "craft_engine_glasswright_waveh",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.ithar"
+   ]
+  },
+  {
+   "id": "craft_engine_chorus_waveh",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.chorus"
+   ]
+  },
+  {
+   "id": "craft_engine_eclipse_waveh",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.deathless"
+   ]
+  },
+  {
+   "id": "weapon_body_organic_waveh",
+   "group": "Wave H weapon bodies",
+   "takes": 4,
+   "today": "boom_s",
+   "template": "boom_s",
+   "preview_only_cue": true,
+   "faction": "chorus",
+   "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
+   "cue": "preview_weapon_body_organic"
+  },
+  {
+   "id": "weapon_body_crystal_waveh",
+   "group": "Wave H weapon bodies",
+   "takes": 4,
+   "today": "boom_s",
+   "template": "boom_s",
+   "preview_only_cue": true,
+   "faction": "ithar",
+   "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
+   "cue": "preview_weapon_body_crystal"
+  },
+  {
+   "id": "weapon_body_obsidian_waveh",
+   "group": "Wave H weapon bodies",
+   "takes": 4,
+   "today": "boom_s",
+   "template": "boom_s",
+   "preview_only_cue": true,
+   "faction": "deathless",
+   "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
+   "cue": "preview_weapon_body_obsidian"
+  }
+ ],
+ "runtime_wiring": [
+  {
+   "id": "battle_ambient_bed",
+   "cue": "ambient_bed",
+   "hook": "godot/audio/sfx.gd:ambient_start",
+   "action": "Replace the direct synth load and its 120-second loop constants with terrain_bed(\"ambient_bed\"). Keep the recorded bridge overlay, ambient bus, four-second fade and ducking. The new cue loops over its full mastered length and stop_all retires it.",
+   "old_gain": 0.0411,
+   "check": "With only staged indexed takes available, ambient_start creates one looping ambient_bed and one bridge player, never reads the old synth, and stop_all retires the new bed. Check the mastered seam by ear."
+  },
+  {
+   "id": "strike_craft_engine",
+   "cue": "engine",
+   "hook": "godot/scenes/battle/battle.gd:_play_move -> godot/audio/sfx.gd:move_engine",
+   "action": "Pass the existing squadron flag explicitly for the size-0 movement class. Raw squadron hull size is 0.34 and numeric size alone does not identify it. For a squadron burn select the craft.<faction> engine variant when present, else keep the current engine fallback. Keep jets-only puff, anchor, tag, loop and the shared engine voice budget and lifecycle.",
+   "check": "Each faction squadron starts its own loop and can select every take without a back-to-back repeat. An escort still uses engine, jets still use puff, and stop_tag ends the anchored craft loop."
+  },
+  {
+   "id": "shared_weight_bands_and_bodies",
+   "weight_table": "godot/fx/weapon_weight.gd",
+   "band_starts": [
+    6,
+    10,
+    15,
+    23,
+    40
+   ],
+   "heavy_battery_role": {
+    "kind": "battery",
+    "min_damage": 7,
+    "min_range": 5,
+    "min_crit": 6,
+    "force_add": 3
+   },
+   "body_sets": {
+    "voidsworn": "boom_small_metal",
+    "hegemony": "boom_small_metal",
+    "corsair": "boom_small_metal",
+    "chorus": "weapon_body_organic_waveh",
+    "ithar": "weapon_body_crystal_waveh",
+    "deathless": "weapon_body_obsidian_waveh"
+   },
+   "action": "Keep force and band in WeaponWeight for both FX and audio. Derive the heavy battery role from damage, range and critical rating, never shot count or display name. Keep the existing Weight.salvo call for the tail. Select body set from shooter faction on fire and struck faction on hits and shields, with the metal set only for unknown or metallic factions. Keep the original attacks and body windows. The new fire targets keep a 4 LU gap between the Lance array and Corona arc. Pass the selected body set per route to weapon_loudness.js and rebuild take_gain_db after picks. If a cue and variant can use more than one body set, measure and select trims by body set as well as band and take.",
+   "check": "Read all W rows and assert all six fire bands are occupied. Assert laser and turbo in band 1, hbattery and hturbo in band 2, lance in band 4, doom in band 5, and a stronger tail for the rated heavy salvos. In Godot assert the Chorus, Glasswright and Eclipse body layers are from their indexed sets and not the metal set, and verify weighted FX and audio still use the same band. Re-run salvo_check, weapon_weight_check and weapon_loudness.",
+   "fire_lufs": [
+    -30,
+    -29,
+    -28,
+    -27,
+    -26,
+    -22
    ]
   }
  ]

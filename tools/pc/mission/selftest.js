@@ -511,12 +511,12 @@ async function test(){
     assert(!JSON.stringify(failed).includes('private-folder'));
   });
   check('output paths refuse job roots and junctions',()=>{
-    for(const folder of ['board','board_c/issue-1','board_e','board_f/issue-1','board_g','board_h/issue-1','board_i','board_j/issue-1','queue','build_b/tools','work217'])assert.throws(()=>p.options(['--root',base,'--out',path.join(base,folder)]));const link=path.join(base,'link');fs.symlinkSync(root,link,process.platform==='win32'?'junction':'dir');assert.throws(()=>p.writeSnapshot(link,real.snapshot));
+    for(const folder of ['board','board_c/issue-1','board_e','board_f/issue-1','board_g','board_h/issue-1','board_i','board_j/issue-1','board_k','board_l/issue-1','queue','build_b/tools','work217'])assert.throws(()=>p.options(['--root',base,'--out',path.join(base,folder)]));const link=path.join(base,'link');fs.symlinkSync(root,link,process.platform==='win32'?'junction':'dir');assert.throws(()=>p.writeSnapshot(link,real.snapshot));
   });
-  check('Codex E to J publish separate jobs and chain logs',()=>{
+  check('Codex E to L publish separate jobs and chain logs',()=>{
     const r = path.join(base,'extra-lanes');
     const at = NOW-60000;
-    const jobs = [...'efghij'].map((id,i)=>[id,2057+i*2,2058+i*2]);
+    const jobs = [...'efghijkl'].map((id,i)=>[id,2057+i*2,2058+i*2]);
     for (const [id,issue,next] of jobs) {
       const stem = path.join(r,`codex_lane_${id}1`);
       write(stem+'.bat',`for %%N in (${issue} ${next}) do call :one %%N`,at);

@@ -16,13 +16,11 @@ const REPO = 'https://github.com/rcbailey12/voidsworn';
 const ARTOO_AUTHOR = 'rcbailey12';
 const ARTOO_MARKER = '<!-- voidsworn-artoo-review -->';
 const SEATS = [
-  ['main', 'Codex main', 'board'], ['b', 'Codex lane B', 'board_b'],
-  ['c', 'Codex lane C', 'board_c'], ['d', 'Codex lane D', 'board_d'],
-  ['e', 'Codex lane E', 'board_e'], ['f', 'Codex lane F', 'board_f'],
-  ['g', 'Codex lane G', 'board_g'], ['h', 'Codex lane H', 'board_h'],
-  ['i', 'Codex lane I', 'board_i'], ['j', 'Codex lane J', 'board_j'],
+  ['main', 'Codex main', 'board'],
+  ...[...queue.codexLaneLetters].map(id => [id, `Codex lane ${id.toUpperCase()}`, `board_${id}`]),
   ['deepseek', 'DeepSeek', 'work217'], ['openai', 'OpenAI', 'work217']
 ];
+const protectedOutput = new RegExp(String.raw`^(?:board(?:_[${queue.codexLaneLetters}])?|work217|queue[^\\/]*|build[^\\/]*)(?:[\\/]|$)`, 'i');
 const WORKHORSE_ARMS = {deepseek:['deepseek','deepseekpro'],openai:['openai']};
 const branchFor = (issue, seat, arm = seat) => WORKHORSE_ARMS[seat] ? `work/issue-${issue}-${arm}` : `codex/issue-${issue}`;
 const STALE_SECONDS = 1800;
@@ -710,7 +708,7 @@ function options(args) {
   opts.root = path.resolve(opts.root);
   opts.out = path.resolve(opts.out || path.join(opts.root, 'mission_local'));
   const relative = path.relative(opts.root, opts.out);
-  if (!relative || (!relative.startsWith('..') && /^(?:board(?:_[b-j])?|work217|queue[^\\/]*|build[^\\/]*)(?:[\\/]|$)/i.test(relative))) throw new Error('Output must be separate from all lane, job, build and queue folders.');
+  if (!relative || (!relative.startsWith('..') && protectedOutput.test(relative))) throw new Error('Output must be separate from all lane, job, build and queue folders.');
   checkOutputParents(opts.out);
   opts.port = Number(opts.port);
   if (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535) throw new Error('Port must be 1 to 65535.');
