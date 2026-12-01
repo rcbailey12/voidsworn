@@ -138,7 +138,42 @@ func _marks() -> void:
 	check(LS.SHADER.find("ls_core_w(px)") >= 0 and LS.SHADER.find("ls_line2(d, px, fw, vg)") >= 0, "strip lines size their core from the true gradient")
 	check(LS.QUAD_SHADER.find("ls_core_w(px)") >= 0 and LS.QUAD_SHADER.find("ls_core_w(fw)") < 0, "the drop-line sizes its core from the true gradient")
 	check(LS.MARK_SHADER.find("float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);") >= 0, "band markers size from the true gradient")
+	_seam()
 	check(brd.find("ls_line2(e, ls_px(e),") >= 0 and brd.find("float w = ls_core_w(px);") >= 0, "the move rim and the hex rings draw through the shared stroke")
+
+
+func _ss(a: float, b: float, x: float) -> float:
+	var t := clampf((x - a) / (b - a), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+# a CPU copy of the shared stroke (ls_line2), in pixels across the line
+func _stroke(d: float, px: float, fw: float) -> float:
+	var w := minf(maxf(LS.CORE_W, LS.CORE_PX * px), maxf(LS.CORE_MAX_PX, LS.CORE_PX) * px)
+	var core := _ss(-fw, 0.0, d) * (1.0 - _ss(w - 0.5 * fw, w + 0.5 * fw, d))
+	var gl := LS.GLOW_K * clampf(1.0 - (d - w) / LS.GLOW_W, 0.0, 1.0) * (1.0 if d >= w else 0.0)
+	return maxf(core, gl)
+
+
+# Codex sol round 4: at the pixel floor the core keeps full strength at its centre, straight or diagonal, and fades into
+# the glow without a dark seam between them
+func _seam() -> void:
+	check(LS.GLSL.find("float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));") >= 0, "the core's outer fade is centred on the width (the copy below matches the shader)")
+	var px := 1.0   # a floor-width line: a world unit is far less than a pixel, so width is CORE_PX pixels
+	for fw in [px, px * sqrt(2.0)]:   # straight, then 45 degrees (fwidth overstates the diagonal)
+		var w := LS.CORE_PX * px
+		check(_stroke(0.5 * w, px, fw) >= 0.95, "a floor-width line keeps its centre strength (fw %.2f: %.2f)" % [fw, _stroke(0.5 * w, px, fw)])
+		# outward from the centre the stroke only ever fades: a core that hits zero before the glow starts would dip and
+		# jump back (the seam)
+		var rise := 0.0
+		var prev := _stroke(0.5 * w, px, fw)
+		var d := 0.5 * w
+		while d < w + 2.0 * fw:
+			d += 0.01
+			var v := _stroke(d, px, fw)
+			rise = maxf(rise, v - prev)
+			prev = v
+		check(rise <= 0.0001 and _stroke(w, px, fw) >= LS.GLOW_K, "no dark seam between the core and the glow (fw %.2f: rise %.3f)" % [fw, rise])
 
 
 func BATTLE_AIM() -> Color:

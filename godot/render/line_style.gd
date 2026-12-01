@@ -135,7 +135,8 @@ float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_
 float ls_px(float v) { return max(length(vec2(dFdx(v), dFdy(v))), 0.0001); }
 float ls_line2(float d, float px, float fw, float g) {
 	float w = ls_core_w(px);
-	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - fw, w, d));
+	// Codex sol round 4: the outer fade is centred on the width, so the core still overlaps the glow's start (no dark seam)
+	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));
 	float gl = g * LS_GLOW_K * clamp(1.0 - (d - w) / LS_GLOW_W, 0.0, 1.0) * step(w, d);
 	return max(core, gl) * ls_dim(w);
 }
