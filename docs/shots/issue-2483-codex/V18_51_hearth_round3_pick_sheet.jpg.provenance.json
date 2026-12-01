@@ -1,0 +1,129 @@
+{
+  "source_commit": "d8c4425a751037fd0af0621a9f6ec1cd10cdc111",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "V18_51_hearth_round3_pick_sheet.jpg",
+  "date": "2026-12-01T13:19:37Z",
+  "sources": [
+    {
+      "source_commit": "d8c4425a751037fd0af0621a9f6ec1cd10cdc111",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "V18_51_hearth_round2_pick_sheet.jpg",
+      "source_commit": "143c9d704ba648218ffa71698379893694a60b3f",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T08:08:01Z",
+      "image_sha256": "fc5352a524cc5aae27f52a14e31d228281e14144ae0bab06b5ccea5d1ac11645",
+      "sources": [
+        {
+          "source_commit": "143c9d704ba648218ffa71698379893694a60b3f",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "V17_37_V18_51_sunward_pick_sheet.jpg",
+      "source_commit": "aa9eb500b93ec1e79456c338f3e2d6216b6bc8d4",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T00:49:30Z",
+      "image_sha256": "3155c1d87a471cef89e204cf87b69a9c2c6c72f46a374cc1d14f8bb18a7f1bda",
+      "sources": [
+        {
+          "source_commit": "aa9eb500b93ec1e79456c338f3e2d6216b6bc8d4",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "6da55a71765bce3884ad63161aa0c4b90a4641415940612b3c68a46c9bd1dc8b"
+  ],
+  "stamp_template_sha256": "6a49f8d33affb252faf10d5010ac90d67ae5a1fab5e62572e083094f75ca4fa5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XsQ0AIBADsYceiY79N2WLq+wFUp6yzn0DAJWdLQGA8ABQ83gASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgCm9AE71gD4J1ruogAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "70343bfd143101d64f2d91c24952b8213555d51b8578577824ef061929b33de1",
+  "issue": 2483,
+  "art_kind": "Hearth round 3 concept comparison, not an in-game capture",
+  "art_stage": "concept",
+  "revision": "r3",
+  "generator": "Built-in Codex image generation",
+  "art_inputs": [
+    {
+      "path": "docs/shots/issue-2483-codex/V18_51_hearth_round2_pick_sheet.jpg",
+      "sha256": "fc5352a524cc5aae27f52a14e31d228281e14144ae0bab06b5ccea5d1ac11645",
+      "role": "V18_51-D edited as the common hull base. Unchanged Warden, Harrow, Vigil and Hammer panels reused at round 2 scale.",
+      "hulls": [
+        "V18_51-D",
+        "V14_23",
+        "V15_37",
+        "V16_37",
+        "V17_37-B"
+      ]
+    },
+    {
+      "hull": "V18_51-G",
+      "title": "Armored cowl",
+      "reference": "docs/shots/issue-2483-codex/V18_51_hearth_round2_pick_sheet.jpg",
+      "initial_sha256": "e9aec453ecb00160f89e09774a7b9b652dd5a6e67bd59f28c436cbc615407afd",
+      "sha256": "927c21e9afe7e5c99727ec7aebecfce6bef6d84f30335a49052884437231d811",
+      "prompt": "Use case: stylized-concept, a precise redesign of a fictional spacecraft concept. Return ONE spacecraft only. Input 1 (Hearth D) is the EDIT TARGET: lock the left-pointing blunt forked shield bow, VERY broad shoulder outline (about 2.65:1 projected length to total hull height), two opposing long rectangular open launch bays, ONE continuous flight deck line across the center, the three-quarter slightly overhead orthographic camera, dark bay floors, and ember engine bells at right. The close bay reads as a deep clear black rectangular recessed opening. The opposite bay is a second clear dark open slot behind the spine. Preserve both exactly in place; do not put radiators or weapons over either bay. Ignore the clipped white sheet-label fragment above the far-left bow. Input 2 (Hammer) is only a fidelity and materials reference, not a hull donor. Keep D's wide compact carrier proportions and distinctive outline; do not make a tapering battleship or aircraft. Redraw at the dense realistic built-object detail of Hammer and Vigil: large charcoal iron panels subdivided into many visibly engineered armor plates with structural breaks, stepped bevels, fasteners and scored seams, layered launch-bay frames, small flush armored gun casemates clear of the bays and sunk into visible mounts, tiny ember running lights, and a few frost-white stenciled hull marks. Same dark grey forged iron and restrained ember accents as Hammer. No rust, no blue lights, no tall guns, no topside clutter, no rooftop tower, no extra decks. Place the heat hardware where D has its original aft spine radiator, above deck but between the bay lips. Isolated full hull with margin, perfectly even flat solid near-black blue-gray #11141b background, no stars, grain, cast shadow, text, captions or borders. Balanced soft upper-left studio key like Hammer, no bloom outside hull. Wide landscape framing. Match D's straight bow-left to stern-right axis exactly. Radiator G is a single unmistakable compact bank of orange-lit upright slats between dark iron ribs, nested in an open-roof armor cowl. The two thick charcoal side cheek plates visibly protect the bank at each side without hiding its ember core from this angle. The slats are grouped inside one rectangular protective housing, not behind a turret. Dark ribs and amber gaps, no glowing armor.",
+      "refinement_prompt": "Make a strictly local edit to this spacecraft image. Keep exactly the same style, dimensions, framing, angle, entire broad silhouette, shield bow, both deep black open launch bays and their frames, aft glowing thrusters, all weathered stepped armor pattern, stencil marks, and the existing aft orange radiator unchanged. Edit ONLY the flat foredeck area to the LEFT of the radiator and between the bow and the launch bays. Remove every existing raised gun or mount in this foredeck area, restoring the underlying graphite armor, then put on the forward centerline one SMALL low armored twin-barrel casemate turret with short barrels pointing LEFT along the ship, on its clear flush pivot, and on the same centerline just behind it exactly one much smaller squat armored flak cupola. The flak cupola has two tiny short dark barrels and is visibly subordinate to the main turret. Those are the only two gun installations, no other gun barrels elsewhere. Both stay distinctly out of the mouths of both hangars. Replace any dashed white airport/runway stripe on the centerline with a single straight structural graphite deck seam, one continuous deck, no stacked decks; retain small white stencils away from that seam. Keep the decorative split-bow intake grooves in their existing position, just darken any amber highlights inside them to separate them visually from real emitters. These little edits are the only changes. Keep all other existing background, surface detail and design as close to pixel-identical as possible. Return only the full isolated spaceship at the same aspect ratio. Do not alter the aft radiator: preserve that one continuous upright ember slat stack in the open-topped cowl between two thick protective cheek plates."
+    },
+    {
+      "hull": "V18_51-H",
+      "title": "Twin fin banks",
+      "reference": "docs/shots/issue-2483-codex/V18_51_hearth_round2_pick_sheet.jpg",
+      "initial_sha256": "ffc640ab1aa37f063bbdc1705c9c4bf91158d8111ebc8c290d2c1030ed2c1fcb",
+      "sha256": "57be149190709a6d49d2f6a8eb26fd6debccf8486bafc8a6a9bf746b41cb7e76",
+      "prompt": "Use case: stylized-concept, a precise redesign of a fictional spacecraft concept. Return ONE spacecraft only. Input 1 (Hearth D) is the EDIT TARGET: lock the left-pointing blunt forked shield bow, VERY broad shoulder outline (about 2.65:1 projected length to total hull height), two opposing long rectangular open launch bays, ONE continuous flight deck line across the center, the three-quarter slightly overhead orthographic camera, dark bay floors, and ember engine bells at right. The close bay reads as a deep clear black rectangular recessed opening. The opposite bay is a second clear dark open slot behind the spine. Preserve both exactly in place; do not put radiators or weapons over either bay. Ignore the clipped white sheet-label fragment above the far-left bow. Input 2 (Hammer) is only a fidelity and materials reference, not a hull donor. Keep D's wide compact carrier proportions and distinctive outline; do not make a tapering battleship or aircraft. Redraw at the dense realistic built-object detail of Hammer and Vigil: large charcoal iron panels subdivided into many visibly engineered armor plates with structural breaks, stepped bevels, fasteners and scored seams, layered launch-bay frames, small flush armored gun casemates clear of the bays and sunk into visible mounts, tiny ember running lights, and a few frost-white stenciled hull marks. Same dark grey forged iron and restrained ember accents as Hammer. No rust, no blue lights, no tall guns, no topside clutter, no rooftop tower, no extra decks. Place the heat hardware where D has its original aft spine radiator, above deck but between the bay lips. Isolated full hull with margin, perfectly even flat solid near-black blue-gray #11141b background, no stars, grain, cast shadow, text, captions or borders. Balanced soft upper-left studio key like Hammer, no bloom outside hull. Wide landscape framing. Match D's straight bow-left to stern-right axis exactly. Radiator H has two SEPARATE banks, one ahead of the other on the same aft centerline, with an obvious bare deck gap between them. Each bank has three or four short thick upright dark ribs with bright amber gaps, bolted into a broad armored root socket. Both are clearly visible at the same height and both sit low. No cowl or continuous casing connecting the two banks. Never obstruct the twin bays.",
+      "refinement_prompt": "Make a strictly local edit to this spacecraft image. Keep exactly the same style, dimensions, framing, angle, entire broad silhouette, shield bow, both deep black open launch bays and their frames, aft glowing thrusters, all weathered stepped armor pattern, stencil marks, and the existing aft orange radiator unchanged. Edit ONLY the flat foredeck area to the LEFT of the radiator and between the bow and the launch bays. Remove every existing raised gun or mount in this foredeck area, restoring the underlying graphite armor, then put on the forward centerline one SMALL low armored twin-barrel casemate turret with short barrels pointing LEFT along the ship, on its clear flush pivot, and on the same centerline just behind it exactly one much smaller squat armored flak cupola. The flak cupola has two tiny short dark barrels and is visibly subordinate to the main turret. Those are the only two gun installations, no other gun barrels elsewhere. Both stay distinctly out of the mouths of both hangars. Replace any dashed white airport/runway stripe on the centerline with a single straight structural graphite deck seam, one continuous deck, no stacked decks; retain small white stencils away from that seam. Keep the decorative split-bow intake grooves in their existing position, just darken any amber highlights inside them to separate them visually from real emitters. These little edits are the only changes. Keep all other existing background, surface detail and design as close to pixel-identical as possible. Return only the full isolated spaceship at the same aspect ratio. Do not alter the aft radiator: preserve those two separate banks of short thick dark fins with bright ember gaps and armored root bases. Keep the visible bare deck gap between the banks, one ahead of the other."
+    },
+    {
+      "hull": "V18_51-I",
+      "title": "Recessed slots",
+      "reference": "docs/shots/issue-2483-codex/V18_51_hearth_round2_pick_sheet.jpg",
+      "initial_sha256": "59ac315ddf651ef58e383f97b2a886988692cbda7c70addcb26a97e09b73f6b5",
+      "sha256": "efd77ff8e8a565f873b7f53c85b14b7efe6ffb5cd1ec67fb123d3b041f6ba2d6",
+      "prompt": "Use case: stylized-concept, a precise redesign of a fictional spacecraft concept. Return ONE spacecraft only. Input 1 (Hearth D) is the EDIT TARGET: lock the left-pointing blunt forked shield bow, VERY broad shoulder outline (about 2.65:1 projected length to total hull height), two opposing long rectangular open launch bays, ONE continuous flight deck line across the center, the three-quarter slightly overhead orthographic camera, dark bay floors, and ember engine bells at right. The close bay reads as a deep clear black rectangular recessed opening. The opposite bay is a second clear dark open slot behind the spine. Preserve both exactly in place; do not put radiators or weapons over either bay. Ignore the clipped white sheet-label fragment above the far-left bow. Input 2 (Hammer) is only a fidelity and materials reference, not a hull donor. Keep D's wide compact carrier proportions and distinctive outline; do not make a tapering battleship or aircraft. Redraw at the dense realistic built-object detail of Hammer and Vigil: large charcoal iron panels subdivided into many visibly engineered armor plates with structural breaks, stepped bevels, fasteners and scored seams, layered launch-bay frames, small flush armored gun casemates clear of the bays and sunk into visible mounts, tiny ember running lights, and a few frost-white stenciled hull marks. Same dark grey forged iron and restrained ember accents as Hammer. No rust, no blue lights, no tall guns, no topside clutter, no rooftop tower, no extra decks. Place the heat hardware where D has its original aft spine radiator, above deck but between the bay lips. Isolated full hull with margin, perfectly even flat solid near-black blue-gray #11141b background, no stars, grain, cast shadow, text, captions or borders. Balanced soft upper-left studio key like Hammer, no bloom outside hull. Wide landscape framing. Match D's straight bow-left to stern-right axis exactly. Radiator I is enclosed, one low solid broad graphite armor block inset into the aft centerline. Cut several long, deep, evenly spaced upward-facing slots into the flat top plane, with small ember-lit internal fins and visible dark divisions down inside them. The amber slots must be conspicuously visible from the chosen overhead view, facing up, not front or side. Nothing projects above the cover. Chamfers, stepped perimeter armor and bolt breaks integrate it with the hull. No upright exposed fins.",
+      "refinement_prompt": "Make a strictly local edit to this spacecraft image. Keep exactly the same style, dimensions, framing, angle, entire broad silhouette, shield bow, both deep black open launch bays and their frames, aft glowing thrusters, all weathered stepped armor pattern, stencil marks, and the existing aft orange radiator unchanged. Edit ONLY the flat foredeck area to the LEFT of the radiator and between the bow and the launch bays. Remove every existing raised gun or mount in this foredeck area, restoring the underlying graphite armor, then put on the forward centerline one SMALL low armored twin-barrel casemate turret with short barrels pointing LEFT along the ship, on its clear flush pivot, and on the same centerline just behind it exactly one much smaller squat armored flak cupola. The flak cupola has two tiny short dark barrels and is visibly subordinate to the main turret. Those are the only two gun installations, no other gun barrels elsewhere. Both stay distinctly out of the mouths of both hangars. Replace any dashed white airport/runway stripe on the centerline with a single straight structural graphite deck seam, one continuous deck, no stacked decks; retain small white stencils away from that seam. Keep the decorative split-bow intake grooves in their existing position, just darken any amber highlights inside them to separate them visually from real emitters. These little edits are the only changes. Keep all other existing background, surface detail and design as close to pixel-identical as possible. Return only the full isolated spaceship at the same aspect ratio. Do not alter the aft radiator: preserve that single flat enclosed heavy armor block with upward-facing deep slots showing glowing fins inside, no projections."
+    }
+  ],
+  "scale": {
+    "rule": "R491",
+    "unit": "hex lengths, flat to flat",
+    "Hearth": 1.05,
+    "Bastion": 1.15,
+    "Hearth_projected_px": 297,
+    "Bastion_projected_px": 325
+  }
+}
