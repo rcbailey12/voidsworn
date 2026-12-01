@@ -190,7 +190,7 @@ def build(K):
                 mid = (lo + hi) / 2; half = (hi - lo) * 0.28
                 up = Vector((0, 0, 0.03 if nm == 'crest' else 0.0))
                 lay.append([tuple(mid - half + up), tuple(mid + half + up), tuple(mid + half + up + Vector((0, 0, 0.04))), tuple(mid - half + up + Vector((0, 0, 0.04)))])
-            K.loft_rings('E13_layer_%s%s' % (nm, sn), lay, 'shade2')
+            K.tie(K.loft_rings('E13_layer_%s%s' % (nm, sn), lay, 'shade2'), 'E13_blade_%s%s' % (nm, sn))
             # the layer's corona on its outer top edge (ring point 2: lo to hi runs inner to outer on both sides, so the same
             # point on port and starboard; issue 783: starboard took point 1, the bottom edge, and its line sat low and outboard);
             # the crest's layer, on the spine, carries the line on both top edges (points 2 and 3), as the crest carries both rims

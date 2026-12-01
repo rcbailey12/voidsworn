@@ -138,6 +138,13 @@ def _(K):
 def _(K):
     K.hull()
     K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_blade_a_layer', box((-0.8, -0.3, 1.05), (0.8, 0.3, 1.15)))
+
+
+@case('a layer that does not name its blade is its own unit', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
     K.obj('test_layer_a', box((-0.8, -0.3, 1.05), (0.8, 0.3, 1.15)))
 
 
@@ -205,6 +212,23 @@ def _(K):
 def _(K):
     K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
     K.batched('G1_mount_iron', [('plate', box((0, -0.2, 1.05), (0.4, 0.2, 1.2)))], grp='G1')
+
+
+
+@case('two kinds sharing a number in one part are two units (Artoo: blade3 and fin3)', dict(CROSS=1))
+def _(K):
+    K.hull()
+    K.obj('B1_mount_bone', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='B1')
+    K.batched('B1_body_bone', [('blade3', box((-0.5, -0.5, 1.2), (0.5, 0.5, 1.3))),
+                               ('fin3', box((0, -0.2, 1.25), (0.8, 0.2, 1.4)))], grp='B1', role='body')
+
+
+
+@case('a layer tied to its blade by hand (K.tie) is one unit', dict(CROSS=0))
+def _(K):
+    K.hull()
+    K.obj('test_blade_crest', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_layer_crest', box((-0.8, -0.3, 1.05), (0.8, 0.3, 1.15)), xtie='test_blade_crest')
 
 
 bad = 0

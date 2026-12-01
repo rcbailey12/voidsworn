@@ -260,9 +260,7 @@ def run(K, out, code, length, verbose=True):
     mats |= {w for m_ in list(mats) for w in m_.split('_') if len(w) >= 4 and w not in CROSS_ON | CROSS_OFF | CROSS_REPORT}
 
     def word_kind(w):
-        w = w.lower()
-        if w in mats:
-            return None
+        raw = w = w.lower()
         w = _re.sub(r'\d+', '', w)
         if not w:
             return None
@@ -271,7 +269,9 @@ def run(K, out, code, length, verbose=True):
         stems = [w, w[:-1] if w.endswith('s') else w, w[:-2] if w.endswith('es') else w]
         for st in stems:
             if st in CROSS_OFF:
-                return 'off'
+                return 'off'   # an off word wins even when it is also a paint (corona)
+        if raw in mats:
+            return None
         for st in stems:
             if st in CROSS_ON:
                 return st
@@ -294,19 +294,20 @@ def run(K, out, code, length, verbose=True):
         return on[0] if on else None
 
     def stem_of(name, whole=True):
-        """the name a piece shares with what is laid on it: paint words dropped, layer and step words dropped (a plate and its
-        layers, a blade and its steps are one unit), any other kind word cut to its number (lappet0 and lappet2 stay two)"""
-        out = []
+        """the unit a piece belongs to: a piece names its host first (blade3_step is laid on blade3, plate_00_layer1 on
+        plate_00, layer0_plate_mauve on layer0), so the name is cut before its second layered-kind word, paint words dropped.
+        The kind stays in the unit, so blade3 and fin3 are two units, and so are lappet0 and lappet2. Anything else is tied by
+        hand: K.tie(object, host) or a kit piece's c['tie'] = host"""
+        out, seen = [], 0
         for w in _re.split(r'[_\s]+', name):
-            if w.lower() in mats:
+            if not w or w.lower() in mats:
                 continue
             k_ = word_kind(w)
-            if k_ in ('layer', 'step'):
-                continue
             if k_ and k_ != 'off':
-                w = ''.join(ch for ch in w if ch.isdigit())
-            if w:
-                out.append(w)
+                seen += 1
+                if seen > 1:
+                    break
+            out.append(w)
         return '_'.join(out) or (name if whole else '')
 
     xun = getattr(K, 'xunits', {})
@@ -321,7 +322,7 @@ def run(K, out, code, length, verbose=True):
         if xu is not None and len(xu[0]) == len(r['F']):
             ids, names = xu[0], xu[1]
             given = xu[2] if len(xu) > 2 else [''] * len(names)
-            units = [u_ or stem_of(n, False) for u_, n in zip(given, names)]
+            units = [stem_of(u_[1:], False) if u_ and u_[0] == '@' else (u_ or stem_of(n, False)) for u_, n in zip(given, names)]
             kc = [None if u_ is None else name_kind(n) for u_, n in zip(given, names)]
             # a unit is the part's (its body, mount and turning objects are one kit part), so a piece split by paint stays whole
             fkind.append([kc[i] for i in ids]); funit.append(['c:%s:%s' % (r['grp'], units[i]) for i in ids]); continue
@@ -334,7 +335,7 @@ def run(K, out, code, length, verbose=True):
         elif k_ in CROSS_REPORT or len(set(fisl[ri])) > 1:
             funit.append(['i:%d' % fisl[ri][fi] for fi in range(len(r['F']))])
         else:
-            funit.append('o:' + stem_of(r['name']))
+            funit.append('o:' + stem_of(o.get('xtie') if o is not None and o.get('xtie') else r['name']))
 
     def fk(ri, f):
         v = fkind[ri]

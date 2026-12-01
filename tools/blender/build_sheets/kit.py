@@ -686,7 +686,7 @@ class Kit:
             names.append(c['name'])
             # a piece the kit marks c['cross_ok'] (it wraps or pierces by design, the kit says why) is no crossing unit
             xi, xn, xu = xs.setdefault(key, ([], [], []))
-            xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else '')
+            xi.extend([len(xn)] * len(c['faces'])); xn.append(c['name']); xu.append(None if c.get('cross_ok') else ('@' + c['tie'] if c.get('tie') else ''))
         piv = None
         if pivot is not None:
             # R219: a turret's turning pieces hang from a pivot empty at the ring centre (local +Z = the mount normal),
@@ -1189,6 +1189,13 @@ class Kit:
         units never pass through each other; one unit's pieces (a blade and its own step) may. Layered kinds named by what they
         are (plates, panels, blades, fins, steps) are tested without this; use it to tie pieces into one unit."""
         ob['nocross'] = group; ob['nocross_unit'] = unit
+        return ob
+
+    def tie(self, ob, host):
+        """issue 2460 round 4 (Artoo): tie a layered piece to the piece it is laid on (host: that object's name) when its own
+        name does not start with the host's; the fit check's CROSS test then treats them as one unit. A kit piece does the
+        same with p.comps[-1]['tie'] = host piece name"""
+        ob['xtie'] = host
         return ob
 
     def cross_ok(self, ob, why):

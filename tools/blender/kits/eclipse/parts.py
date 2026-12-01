@@ -356,6 +356,7 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
     for j, za in enumerate((0.15 * s, 0.25 * s)):
         rb, _ = _shade(R + 0.032 * s + 0.022 * s - 0.22 * (za - slot), 58 - 10 * j, za, za + 0.025 * s, 0.012 * s, cx=cx, droop=0.0, n=20, bevel=0.2)
         p.add('layer%d' % (j + 1), 'body', 'gunv', moved(rb, E))
+        p.comps[-1]['tie'] = 'layer0'   # a plate course laid across the second layer (clash.py CROSS: one unit)
     # capacitor banks: low layered crescent fins behind the slot
     _crescent_stack(p, 'capacitor', E, R * 0.8, cx, -0.14 * s, 0.14 * s, 0.026 * s, 60, 3, 0.06 * s)
     # issue 2460 round 3 (the fit check's DRESS test): the fins stood apart in the air behind the slot, and the elevating mass
