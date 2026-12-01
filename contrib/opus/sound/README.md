@@ -126,6 +126,30 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   threshold and checks that a second batch cannot retrigger it. `evt_asteroid_scrape` stays banked. The movement
   solver raises the hull to clear a rock, and neither battle playback nor FX exposes an asteroid contact event.
 
+## Wave I (issue 2612, staged only)
+
+- [Generation plan](elevenlabs_wavei.json) and [wiring plan](wiring_wavei.json) cover 23 routes at four candidates
+  each. Sixteen are bio or glass death and explosion variants. The other seven are the Chorus grapple overlay,
+  heavy-hit base debris, Eclipse Null Lance charge and wreck, both outcome stings, and the alternate engine fallback.
+  The routes and their old layers were checked against main `c1070ec6e` using Neon's issue 2606 review.
+  `boom_l.chorus` and `death_crack.ithar` already have recorded variants and stay as they are.
+- The Board can preview the batch with the command below. Expect 92 takes and an estimate of 5,744 credits.
+  This is a dry run and sends nothing. No paid calls or game wiring are part of this job.
+
+  ```powershell
+  node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_wavei.json --out "$env:TEMP/elevenlabs_wavei_dry" --max-credits 5744 --dry
+  ```
+
+- After Neon reviews and Ryan picks, master and compare against the current playback. Use Wave H's scratch-copy
+  process for whole-route replacements and retain their timing. Handle the two partial replacements separately.
+  The Chorus grapple keeps its recorded base underneath the new overlay. The heavy hit keeps its primary impact
+  and only swaps the delayed debris layer, then gets its base take gains measured again.
+- The Null Lance still charges once before its first shot, and the stings still play only when the battle-end
+  music cannot. The engine fallback stays a mono loop and does not replace a named Wave H ship or craft drive.
+- `next_hooks` records proposed cues for silent or generic battle events, including resurrection, fire and damage
+  ticks, gravity pulls, section loss and abilities. It adds no generation or wiring rows. Wave H rerolls, shadowed
+  weapon bases, and material-only gaps beyond the requested Eclipse wreck are outside this batch.
+
 ## Battle and map music (issue 2485, wired Dec 1 2026)
 
 - [Generation plan](elevenlabs_music_2485.json): matched calm-to-full pairs for the Directorate, Hullbreakers, Eclipse and
