@@ -1,0 +1,49 @@
+{
+  "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-b-mineral-skin.jpg",
+  "date": "2026-12-01T21:16:33Z",
+  "sources": [
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "e78f4adbefcca85497002f5ea39c4eb565c2c61267a5f52a5e0e87c91719789d"
+  ],
+  "stamp_template_sha256": "24870a544d94e086132207bfb9ec9fb92667409231c3cce3d34282f5bf373810",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWACFIr952QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGge6f0ApNEYrloAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "8282801d99a75a57155b5bc02022a379a30dd04be89488e881c69ee8f95e81b5",
+  "issue": 2621,
+  "decisionOption": "GW-B",
+  "run": 1,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Make a single square concept-art portrait of Tamsa of the Clear Aperture, the Glasswright admiral, for GW-B Mineral skin. Image 1 (aelith): the original Tamsa portrait, primary composition and edit anchor. Follow its exact camera and pose: upright three-quarter face looking to the right, one high rightward outstretched hand adjusting a circular optical aperture, lower hands and tapering mantle at the bottom, shoulder-mounted thin clear glass vanes, vaulted cold-blue optician workshop with tall curved window at upper right. Keep the same crop, lighting direction, background geometry and general costume/body plan. Image 2 (vaelen) is for Glasswright architecture, delicate glass craftsmanship and silver-blue palette only, not head anatomy. Image 3 (Sable) is the benchmark for believable physical texture, blemishes and richly modeled painterly depth; do not copy its anatomy, colors or setting. Replace only the head design: a weathered woman of mature years with near-human facial structure, narrow deep-set human-proportioned charcoal eyes, cheekbone planes of interrupted fractured smoky quartz, scarring and hand-hewn matte mineral texture, limestone dust in fine breaks. The quartz is living skin, not a visor, helmet, mask, or smooth exposed optical glass. Use small uneven facets especially along brow, temple and jaw, with restrained mineral striation. Real expression and a slight asymmetry. Keep the head centered at roughly x=36%, y=20%, with the same neck connection. Use realistic painterly detail and restrained specular only. Take the original glasswright palette of smoky grey, warm mineral grey and cool open-window blues; no glowing face, big eyes, neon, mantis shape, elf ears or polished chrome. A mature world-weary artisan. Maintain a clean edge on the canvas, no letters, labels, signatures, decorative borders or watermarks; review typesetting comes after.",
+  "input_image_sha256": "afee9975a091b12c287d8e8728b19783d05cc320381f8343a7868711bdb69030",
+  "visual_reference_paths": [
+    "godot/portraits/painted/aelith.webp",
+    "godot/portraits/painted/vaelen.webp",
+    "godot/portraits/painted/sable.webp"
+  ]
+}

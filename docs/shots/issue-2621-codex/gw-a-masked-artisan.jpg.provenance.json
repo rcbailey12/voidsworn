@@ -1,0 +1,49 @@
+{
+  "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-a-masked-artisan.jpg",
+  "date": "2026-12-01T21:16:33Z",
+  "sources": [
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "62305a5f7cae8d60daf9102a7b49a3cb551c9adb1167d52785478ce0f8f56294"
+  ],
+  "stamp_template_sha256": "df2315bf8a5190fa7137c7e3e7ddc5468e95aa871ed955e275305c412c948253",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWACFIr952QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGge6f0ApNEYrloAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "242405f486c909b584377f66fc66ee81c24d2f84be1b69efe15adf43a19c7224",
+  "issue": 2621,
+  "decisionOption": "GW-A",
+  "run": 1,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Single square painterly sci-fi admiral concept portrait. Input image 1 is the edit target, Tamsa of the Clear Aperture. It is the matched visual anchor for a species head comparison. Change only the head and, where needed, its new hood or helmet collar. Keep absolutely everything else as close as possible to image 1, including the exact head angle (upright three-quarter view facing right), gaze direction, position and scale, exact framing and camera, outstretched arm, lower hands, chest, narrow glass vanes, vaulted cool opalescent optical workshop and aperture window at upper right. The art is one composition, no layout, no typography. Image 2 is Sable, tonal reference only: borrow the mature painterly grime, chipped surfaces and physical believability, not the design, red lighting or background. Use the same blue window light from right, natural shadow and subtle earth tones from Tamsa. Keep material response grounded: no neon, glowing face, alien bug, mantis, large glossy eyes, sci-fi plastic or shiny skull. No signature, text or border. GW-A, Masked artisan: replace the head with a close fitting artisan's brow helm that conceals the entire upper face. A single thick angular faceted pane of smoky cut optical crystal, opaque from this angle, in an old hammered brass frame, a blunt compact silhouette with squared shoulders and small artisan's rivets. It covers her nose through brow and temple, so only the older scarred mineral jaw and neck show beneath. Tarnish and uneven blackened brass where the hand grips, hairline chips and abrasions along exposed crystal edges. This is an open lower face workshop visor, tool-like, no hood and no pressure seal or bubble helmet.",
+  "input_image_sha256": "973e4345d37afa354d250607a99e214e7595dbf941a297f311c8553e7de08b68",
+  "visual_reference_paths": [
+    "godot/portraits/painted/aelith.webp",
+    "godot/portraits/painted/vaelen.webp",
+    "godot/portraits/painted/sable.webp"
+  ]
+}

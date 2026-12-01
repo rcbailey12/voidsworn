@@ -1,0 +1,49 @@
+{
+  "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-e-sealed-suit.jpg",
+  "date": "2026-12-01T21:16:33Z",
+  "sources": [
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "e79367b3b5a77ad85aa75107455521a17440fe5d884f9fa14164ff48d8d12aaa"
+  ],
+  "stamp_template_sha256": "cf7a55fe50a5f056a412c2aec4ca5b59c25884596f633cd22f5211b1fce39a1a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWACFIr952QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGge6f0ApNEYrloAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "0f3530cb87d2e1cbecc321496558cf1416307b4bb8b4fdb560452df75575caf9",
+  "issue": 2621,
+  "decisionOption": "GW-E",
+  "run": 1,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Single square painterly sci-fi admiral concept portrait. Input image 1 is the edit target, Tamsa of the Clear Aperture. It is the matched visual anchor for a species head comparison. Change only the head and, where needed, its new hood or helmet collar. Keep absolutely everything else as close as possible to image 1, including the exact head angle (upright three-quarter view facing right), gaze direction, position and scale, exact framing and camera, outstretched arm, lower hands, chest, narrow glass vanes, vaulted cool opalescent optical workshop and aperture window at upper right. The art is one composition, no layout, no typography. Image 2 is Sable, tonal reference only: borrow the mature painterly grime, chipped surfaces and physical believability, not the design, red lighting or background. Use the same blue window light from right, natural shadow and subtle earth tones from Tamsa. Keep material response grounded: no neon, glowing face, alien bug, mantis, large glossy eyes, sci-fi plastic or shiny skull. No signature, text or border. GW-E, Sealed suit: head fully inside a dark weathered metal pressure helmet with a closed lower jaw and sealed neck ring, seated cleanly at the same shoulders. Pressed-metal bevels and practical fasteners hold broad segmented glass panes; small angular side panes and a large scratched front pane. Tamsa's familiar mature face is only half glimpsed where frost has not formed, still looking right, dim behind the glass. Hazing at the glass perimeter, fingermarks, and diagonal wear across the irised faceplate. Definitely a closed helmet, no exposed skin below the plate, no cowl, no sleek styling and no illuminated instrument display.",
+  "input_image_sha256": "571740ce16cf633e415f7d71d9f5e1ab7fb12c4ab26be08c46284b52d7ea7198",
+  "visual_reference_paths": [
+    "godot/portraits/painted/aelith.webp",
+    "godot/portraits/painted/vaelen.webp",
+    "godot/portraits/painted/sable.webp"
+  ]
+}

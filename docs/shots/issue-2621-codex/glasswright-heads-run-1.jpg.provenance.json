@@ -1,0 +1,145 @@
+{
+  "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "glasswright-heads-run-1.jpg",
+  "date": "2026-12-01T21:16:33Z",
+  "sources": [
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "gw-a-masked-artisan.jpg",
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T21:16:33Z",
+      "image_sha256": "242405f486c909b584377f66fc66ee81c24d2f84be1b69efe15adf43a19c7224",
+      "sources": [
+        {
+          "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-b-mineral-skin.jpg",
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T21:16:33Z",
+      "image_sha256": "8282801d99a75a57155b5bc02022a379a30dd04be89488e881c69ee8f95e81b5",
+      "sources": [
+        {
+          "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-c-hooded-optician.jpg",
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T21:16:33Z",
+      "image_sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+      "sources": [
+        {
+          "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-d-crowned-elder.jpg",
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T21:16:33Z",
+      "image_sha256": "e4e7e37a9fd4de864edf74b8355ed0418d5a193c248cde5671a539615ae1691d",
+      "sources": [
+        {
+          "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-e-sealed-suit.jpg",
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T21:16:33Z",
+      "image_sha256": "0f3530cb87d2e1cbecc321496558cf1416307b4bb8b4fdb560452df75575caf9",
+      "sources": [
+        {
+          "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    456,
+    720
+  ],
+  "strip_size": [
+    456,
+    98
+  ],
+  "strip_sha256": [
+    "61198d329169f6a5a2e87fd0f5cda2961bb21e7c2b88b56a88a2add901e572b7"
+  ],
+  "stamp_template_sha256": "518c7ad00c50e9d2399e595000a425ac4597f933b058ac6d57d4738091409df4",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAcgAAABiCAIAAABbM9SBAAABa0lEQVR4nO3WMREAIBADwQcFVFT414mJK3cFpLzJOvcNAJ0dbgEgrAA9jxUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoBpfdrJAQZPqBo7AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "2ab501d3ee5be09ae53a69e75ce27c6f96e50a6ea0bc5f397151ec43f4ec2d55",
+  "issue": 2621,
+  "run": 1,
+  "layout_order": [
+    "GW-A",
+    "GW-B",
+    "GW-C",
+    "GW-D",
+    "GW-E",
+    "Sable the Smiling Knife (tone reference)"
+  ],
+  "tone_reference": {
+    "path": "godot/portraits/painted/sable.webp",
+    "git_blob": "2c0fd0241b97474ae436a68d0bea98ed2792a426",
+    "image_sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+    "also_at": "codex/issue-2484"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-c-hooded-optician.jpg",
+  "date": "2026-12-01T21:16:33Z",
+  "sources": [
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "7b57443537df9940f0cf39416b47633343f72c8f003e1db40b5682f8ce5a241e"
+  ],
+  "stamp_template_sha256": "798ba8d87987c0aeaa3983a7c1b0951bd377c558a95b9d20edd5742c2773dc45",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWACFIr952QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGge6f0ApNEYrloAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+  "issue": 2621,
+  "decisionOption": "GW-C",
+  "run": 1,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Single square painterly sci-fi admiral concept portrait. Input image 1 is the edit target, Tamsa of the Clear Aperture. It is the matched visual anchor for a species head comparison. Change only the head and, where needed, its new hood or helmet collar. Keep absolutely everything else as close as possible to image 1, including the exact head angle (upright three-quarter view facing right), gaze direction, position and scale, exact framing and camera, outstretched arm, lower hands, chest, narrow glass vanes, vaulted cool opalescent optical workshop and aperture window at upper right. The art is one composition, no layout, no typography. Image 2 is Sable, tonal reference only: borrow the mature painterly grime, chipped surfaces and physical believability, not the design, red lighting or background. Use the same blue window light from right, natural shadow and subtle earth tones from Tamsa. Keep material response grounded: no neon, glowing face, alien bug, mantis, large glossy eyes, sci-fi plastic or shiny skull. No signature, text or border. GW-C, Hooded optician: give Tamsa a heavy ash-brown woven hood and layered ancient work robes at the neck only, opening in a distinct tall, deep cowl silhouette. A compact and intricate practical layered lens apparatus mounts inside the cowl over both eyes, with offset small lens stacks and one swing-down loupe, tarnished brass and gunmetal, visibly adjustable. These are the tiny instruments of a master optician, not a big visor, fake bug eyes or a gas mask. Eyes and most of the face are in cloth shadow; keep a restrained window light edge at the weathered cheek and mouth. Physically grounded fibers and patch mending at the lip of the hood.",
+  "input_image_sha256": "fbd87e15045e17b857158fe450d68013846621ef7b4ab75c8549d99c03c9e6db",
+  "visual_reference_paths": [
+    "godot/portraits/painted/aelith.webp",
+    "godot/portraits/painted/vaelen.webp",
+    "godot/portraits/painted/sable.webp"
+  ]
+}
