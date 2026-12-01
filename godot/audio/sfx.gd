@@ -773,17 +773,24 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	# Only shots that pass the voice caps count toward the salvo or schedule its tail.
 	var gain := float(cue["g"]) * float(o.get("gain", 1.0))
 	if cue["salvo"] != null:
-		var sv: Dictionary = salvo.get(cue["salvo"], {"t": 0.0, "n": 0})
+		var sv: Dictionary = salvo.get(cue["salvo"], {"t": 0.0, "n": 0, "tail_force": 0.0, "tail_gain": 0.0})
 		sv.n = sv.n + 1 if now - sv.t < 0.45 else 1
 		sv.t = now
 		salvo[cue["salvo"]] = sv
 		# Thin the overlap by the shots that actually started, not the weapon's rated salvo size.
 		gain *= maxf(0.42, 1.0 / sqrt(1.0 + 0.3 * (sv.n - 1)))
-		if sv.n == 4 and now - tail_t > 1.1:
-			tail_t = now
+		# The strongest rated salvo in the group supplies the tail, even if a lighter gun fires fourth.
+		if sv.n <= 4:
 			var wid := str(o.get("weapon_id", ""))
 			var tail_force := Weight.salvo(wid) if wid != "" else float(o.get("weight", 0.0))
-			play("salvo_tail", {"gain": float(cue["tail"]), "delay": 0.06, "pos": pos, "weight": tail_force})
+			var tail_gain := float(cue["tail"])
+			var louder_tie := tail_force == float(sv.tail_force) and tail_gain > float(sv.tail_gain)
+			if sv.n == 1 or tail_force > float(sv.tail_force) or louder_tie:
+				sv.tail_force = tail_force
+				sv.tail_gain = tail_gain
+		if sv.n == 4 and now - tail_t > 1.1:
+			tail_t = now
+			play("salvo_tail", {"gain": sv.tail_gain, "delay": 0.06, "pos": pos, "weight": sv.tail_force})
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
@@ -990,7 +997,7 @@ func move_engine(tag: String, anchor: Callable, fac: String, size: float, jets_o
 	var gain := clampf(0.65 + size * 0.4, 0.72, 1.08)
 	if jets_only:
 		play("puff", {"pos": pos, "gain": gain})
-		gain *= 0.62
+		return
 	var variant := fac if cues.get("engine", {}).get("variants", {}).has(fac) else ("pack" if _roll(2, "engine:" + fac) == 1 else "")
 	play("engine", {"pos": pos, "anchor": anchor, "rate": float(ENGINE_RATES.get(fac, 1.0)), "gain": gain, "tag": tag, "variant": variant})
 

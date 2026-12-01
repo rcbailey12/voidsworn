@@ -293,26 +293,29 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 				b._play_move(u.id, cases[kind], false)
 				var label := "%s %s %s" % [key, mode, kind]
 				var voices: Array = s.by_cue.get("engine", [])
-				var player: AudioStreamPlayer3D = voices[0].players[0] if not voices.is_empty() else null
-				_ok(sv.burning() and player != null and player.playing and player.stream.loop, label + " plays a real engine loop")
-				if player != null:
-					var start := player.global_position
-					for i in 120:
-						sv._step_motion(1.0 / 60.0)
-						if kind == "turn" or not sv.visual_position().is_equal_approx(start):
-							break
-					await _frames(2)
-					_ok(player.playing and player.global_position.is_equal_approx(sv.visual_position()), label + " follows the hull")
-					if kind != "turn":
+				var puffs: Array = s.by_cue.get("puff", [])
+				if kind == "burn":
+					var player: AudioStreamPlayer3D = voices[0].players[0] if not voices.is_empty() else null
+					_ok(sv.burning() and player != null and player.playing and player.stream.loop, label + " plays a real engine loop")
+					_ok(puffs.is_empty(), label + " does not play a maneuvering puff")
+					if player != null:
+						var start := player.global_position
+						for i in 120:
+							sv._step_motion(1.0 / 60.0)
+							if not sv.visual_position().is_equal_approx(start):
+								break
+						await _frames(2)
+						_ok(player.playing and player.global_position.is_equal_approx(sv.visual_position()), label + " follows the hull")
 						_ok(not player.global_position.is_equal_approx(start), label + " moves the emitter")
-				if kind == "slide" or kind == "turn":
-					_ok(not (s.by_cue.get("puff", []) as Array).is_empty(), label + " adds the maneuvering jet")
+				else:
+					_ok(sv.burning() and voices.is_empty(), label + " maneuvers with no drive loop")
+					_ok(puffs.size() == 1 and puffs[0].pos.is_equal_approx(sv.visual_position()), label + " plays one puff at the hull")
 				for i in 300:
 					if not sv.burning():
 						break
 					sv._step_motion(1.0 / 60.0)
 				await _frames(2)
-				_ok(not sv.burning() and (s.by_cue.get("engine", []) as Array).is_empty(), label + " stops its loop")
+				_ok(not sv.burning() and (s.by_cue.get("engine", []) as Array).is_empty(), label + " ends with no drive loop")
 			sv.free()
 	b.free()
 	s.stop_all()

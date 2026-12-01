@@ -75,6 +75,32 @@ func _salvo_weight() -> void:
 		"only the one shared tail uses the whole salvo weight")
 	print("  Scatter per-shot weights %s, shared tail weight %s" % [shots, tails])
 
+func _mixed_salvo_weight(order: Array[String]) -> void:
+	s.stop_all()
+	s.salvo.clear()
+	s.tail_t = -9.0
+	var shots: Array[String] = []
+	var tails: Array = []
+	var watch := func(name: String, options: Dictionary) -> void:
+		if name in ["gun_tracer", "gun_flak"]:
+			shots.append(options.weapon_id)
+		elif name == "salvo_tail":
+			tails.append([options.weight, options.gain])
+	s.cue_started.connect(watch)
+	for wid in order:
+		if wid == "scatter":
+			s.gun("battery", false, "tracer", null, 0.0, "corsair", wid)
+		else:
+			s.gun("flak", false, "", null, 0.0, "voidsworn", wid)
+		# Let each shot start in this order, above the cue gaps but inside the shared overlap window.
+		await create_timer(0.08).timeout
+	await create_timer(0.15).timeout
+	s.cue_started.disconnect(watch)
+	_ok(shots == order, "mixed volley starts in order: %s" % str(order))
+	var expected := [[WEIGHT.salvo("scatter"), float(s.cues.gun_tracer.tail)]]
+	_ok(tails == expected, "mixed volley uses the heaviest counted gun, %s: %s" % [order, tails])
+	print("  Mixed %s, shared tail [weight, gain] %s" % [shots, tails])
+
 func _slab(parent: Node, length: float) -> MeshInstance3D:
 	var hull := MeshInstance3D.new()
 	var box := BoxMesh.new()
@@ -190,6 +216,8 @@ func _run() -> void:
 		await _salvo(name, 20)
 	await _salvo("gun_shell", 20, true)
 	await _salvo_weight()
+	await _mixed_salvo_weight(["scatter", "flak", "flak", "flak"])
+	await _mixed_salvo_weight(["flak", "flak", "flak", "scatter"])
 	# Additional overload: every family together forces the global cap to bite.
 	s.stop_all()
 	starts.clear()

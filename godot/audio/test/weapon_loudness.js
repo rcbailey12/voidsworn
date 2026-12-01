@@ -250,7 +250,8 @@ const lines = [
   summary,
   "",
   "Per-shot weight reads kind, damage and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. " +
-    "Rated shot count only adds weight to the shared salvo tail, and overlap is thinned by the shots that actually start. " +
+    "Rated shot count only adds weight to the shared salvo tail. The heaviest rated salvo among the first four shots that actually start sets the tail weight and gain. " +
+    "Ties keep the higher tail gain. Different weapons still share the overlap count and thinning when they are in the same cue group. " +
     "Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -23 LUFS. Shields and follow-through sit lower. " +
     "Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band. " +
     "Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.",
@@ -260,9 +261,10 @@ const lines = [
     "3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. " +
     "Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.",
   "",
-  "Movement loops use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. " +
+  "Main-drive burns use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. " +
+    "Turns in place and one-hex slides play one thruster puff with no drive loop, as before. " +
     "The recorded Gate 3 drive alternates with existing licensed engine takes for every faction. " +
-    "Hull size, maneuver thrust, faction pitch and camera distance still shape the movement bed. Faction-specific new recordings are staged for Wave H only.",
+    "Hull size, faction pitch and camera distance still shape the drive loop. Faction-specific new recordings are staged for Wave H only.",
   "",
   "## Reproduce",
   "",
