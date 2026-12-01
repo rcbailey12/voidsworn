@@ -30,6 +30,9 @@ const MainScript = preload("res://main/main.gd")
 const BAKER = preload("res://world/world_bake.gd")
 const HULL = preload("res://fx/fx_hull.gd")
 const SKEEP = preload("res://render/shader_keep.gd")
+const ECLIPSE_2466 := {"seed": 1005, "sector": 1, "fac_player": "ithar", "admiral": "vaelen",
+	"fleet": ["i_song", "i_wisp", "i_blade"], "fac": "deathless", "enemies": ["d_boss", "d_scythe", "d_jackal"],
+	"map": "station", "shape": "open", "dep": "line", "obj": "rout", "kind": "battle"}
 
 
 func _stage_name(w: int) -> String:
@@ -274,15 +277,18 @@ func _bus() -> String:
 	return "%.2f dB%s" % [AudioServer.get_bus_volume_db(i), " muted" if AudioServer.is_bus_mute(i) else ""] if i >= 0 else "none"
 
 
-func _battle(tag: String, args: Dictionary) -> void:
+func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	var b = BattleScene.instantiate()
 	for k in args:
 		b.args[k] = args[k]
 	b.args["quality"] = "max"
 	b.bot = true   # no opening beat or story voice; the bot's first turn starts only after the load
 	b.tips_off = true
+	b.external = not scenario.is_empty()
 	var t0 := Time.get_ticks_usec()
 	root.add_child(b)
+	if b.external:
+		b.start_scenario(scenario)
 	_watch = b
 	_draw_step = ""
 	var ready_ms := (Time.get_ticks_usec() - t0) / 1000
@@ -307,6 +313,7 @@ func _battle(tag: String, args: Dictionary) -> void:
 	var stalls := 0
 	while (b.warming or b.load_stats.is_empty()) and Time.get_ticks_msec() - w0 < 240000:
 		var ph0: String = b.load_phase
+		var code0: String = b.load_ship_code
 		var ws0: int = BAKER.work_stage
 		await process_frame
 		var now := Time.get_ticks_usec()
@@ -323,10 +330,12 @@ func _battle(tag: String, args: Dictionary) -> void:
 			RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu(),
 			RenderingServer.viewport_get_measured_render_time_gpu(vp_rid), pipes - pipes0, bakes,
 			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, last / 1000, _stage_name(ws0) + " -> " + _stage_name(BAKER.work_stage),
-			_take_draw(), _fx_work(b), _pipes_by(), _made_take(), _nodes_take(), _mem_take()])
+			_take_draw(), _fx_work(b), _pipes_by(), _made_take(), _nodes_take(), _mem_take(), code0, now - last])
 		pipes0 = pipes
 		last = now
 	_shift_process(frames)
+	if tag == "eclipse2466":
+		_issue2466_trace(b, frames)
 	if OS.has_environment("VS_LOAD_ALL_ROWS"):   # a cloud trial: every row from the hull prep on, in order
 		var from := -1
 		for i in frames.size():
@@ -369,6 +378,46 @@ func _battle(tag: String, args: Dictionary) -> void:
 	for i in 30:
 		await process_frame
 	finished.append(tag)
+
+
+func _issue2466_trace(b, frames: Array) -> void:
+	# One cold fight with both the Eclipse station and the Glasswright outlier.
+	# Write all rows in order, including sky, board, ship warm-up and FX warm-up.
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var f := FileAccess.open(out_dir.path_join("frames_2466.txt"), FileAccess.WRITE)
+	var worst_ship_frame := 0
+	var warm_rows := 0
+	var outlier_rows := 0
+	for row in frames:
+		var phase: String = row[1]
+		# Use the phase at the start of the frame, not the phase that woke at its end.
+		var start := phase.get_slice("->", 0)
+		if start in ["ships", "ship_warm"]:
+			worst_ship_frame = maxi(worst_ship_frame, int(row[16]))
+		if start == "ship_warm":
+			warm_rows += 1
+			if row[15] == "I15_11":
+				outlier_rows += 1
+		if f != null:
+			f.store_line("%.3f ms | %s | %s" % [float(row[16]) / 1000.0, row[15], _split([row])[0]])
+	if f != null:
+		f.close()
+	var station := false
+	for n in b.board.find_children("*", "Node3D", true, false):
+		if n.has_meta("station_T2"):
+			station = true
+			break
+	var outlier := false
+	for v in b.views.values():
+		if v.code == "I15_11" and v.a4:
+			outlier = true
+	var build_us := int(b.load_stats.get("worst_stretch", 0))
+	var ok: bool = (f != null and station and outlier and b._enemy_fac() == "deathless" and warm_rows > 0
+		and int(b.load_stats.get("ship_warm_frames", 0)) > 0 and build_us > 0
+		and build_us <= 50000 and worst_ship_frame <= 50000)
+	pass_all = pass_all and ok
+	_say("[load2466] %s: station %s, installed I15_11 %s, ship warm frames %d (I15_11: %d), longest CPU build stretch %.3f ms, longest ship frame %.3f ms" %
+		["PASS" if ok else "FAIL", station, outlier, warm_rows, outlier_rows, build_us / 1000.0, worst_ship_frame / 1000.0])
 
 
 func _cover_note(tag: String, gaps: int, stalls: int, worst_ms: int) -> void:
@@ -707,6 +756,12 @@ func _caches_at_start() -> String:
 func _run() -> void:
 	_say("[load1434] display %s, window %s, renderer %s" % [DisplayServer.get_name(), str(root.get_visible_rect().size), RenderingServer.get_current_rendering_method()])
 	_say("[load1434] caches at start: " + _caches_at_start())
+	if "eclipse2466" in cases:
+		if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() != "forward_plus" or out_dir == "":
+			printerr("[load2466] FAIL: needs windowed Forward+ and --out")
+			quit(1)
+			return
+		await _battle("eclipse2466", {}, ECLIPSE_2466)
 	if "s25" in cases: await _battle("s25", {"scenario": "s25"})
 	if "title" in cases: await _title()
 	if "leave" in cases: await _leave()

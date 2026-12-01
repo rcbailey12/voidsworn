@@ -411,7 +411,7 @@ func _fixture_ship(effects: FX, id: String, at: Vector3, mesh: ArrayMesh, ring: 
 	view.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["deck"], "seams":
 		[{"p": [-4.2, 0, 0], "n": [1, 0, 0]}, {"p": [3.5, 0, 0], "n": [1, 0, 0]}]})
 	HULL.separate_imported_rooms(view)
-	var prepared := SHIP.begin_hull_analysis(effects, view, id, false, [])
+	var prepared := await SHIP.begin_hull_analysis(effects, view, id, false, [])
 	var task: int = prepared["geometry"]["tid"]
 	while task >= 0 and not WorkerThreadPool.is_task_completed(task):
 		await process_frame

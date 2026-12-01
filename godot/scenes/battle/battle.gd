@@ -27,6 +27,7 @@ const BL := preload("res://world/board_look.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const CamRig := preload("res://render/camera_rig.gd")
 const StageIn := preload("res://render/stage_in.gd")   # issue 1434 (LOAD22): new meshes' first draws spread over the load
+const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: faction colours come from fx/faction_looks.json only
 const WEAPON_FX := preload("res://fx/fx_weapons.gd")
@@ -1241,6 +1242,7 @@ var _warm_arc: MeshInstance3D
 
 func _drop_staged_ship() -> void:
 	if is_instance_valid(_staged_ship):
+		MESH_RETIRE.detach_tree(_staged_ship)
 		_staged_ship.free()
 	_staged_ship = null
 
@@ -1494,6 +1496,7 @@ var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
 var _hull_analysis := {}   # at most one geometry job in the sliced registration loop
 var _ls := {}           # the sliced build's stats in progress
 var _ls_t := 0          # start of the current main-thread stretch
+var load_ship_code := ""   # ship active in the load bench's frame trace
 
 
 func _retire_hull_analysis() -> void:
@@ -1547,6 +1550,7 @@ func _make_views_sliced(gen: int) -> bool:
 	var t0 := Time.get_ticks_usec()
 	_ls_t = t0
 	_ls = {"worst_stretch": 0, "frames": 0, "wait": 0, "setup": 0, "fx": 0, "worst_setup": 0, "worst_fx": 0, "worst_code": "",
+		"ship_warm_us": 0, "ship_warm_frames": 0,
 		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
 	var ok := true
 	hud.loading_count(0, total)
@@ -1558,6 +1562,7 @@ func _make_views_sliced(gen: int) -> bool:
 		var p := ShipView.hull_path(u)
 		if p == "":
 			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
+		load_ship_code = p.get_file().get_basename()
 		var tw := Time.get_ticks_usec()
 		var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 		# the hull file, then its worker instance (the cover keeps drawing while either is still running)
@@ -1590,6 +1595,7 @@ func _make_views_sliced(gen: int) -> bool:
 			add_child(sv)
 		sv.pre_inst = inst
 		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true)
+		load_ship_code = sv.code
 		var used := Time.get_ticks_usec() - ts
 		ok = await _ls_yield(gen)
 		if not ok:
@@ -1615,10 +1621,16 @@ func _make_views_sliced(gen: int) -> bool:
 			# Use the existing title/battle pipeline warm-up before attaching the
 			# painted kit. Combat also needs its lit and shadow variants.
 			var label: String = ("title ship " if title_backdrop else "battle ship ") + sv.code
-			ok = await stage.warm_meshes(self, sv.meshes, label, func() -> bool: return gen == _build_gen, not title_backdrop)
+			load_phase = "ship_warm"
+			var warm_at := Time.get_ticks_usec()
+			var warm_frames := int(_ls["frames"])
+			ok = await stage.warm_meshes(self, sv.meshes, label, func() -> bool: return gen == _build_gen,
+				not title_backdrop, _ls_yield.bind(gen, true))
 			if not ok or gen != _build_gen or not is_inside_tree():
 				return false
-			_ls_t = Time.get_ticks_usec()
+			load_phase = "ships"
+			_ls["ship_warm_frames"] += int(_ls["frames"]) - warm_frames
+			_ls["ship_warm_us"] += Time.get_ticks_usec() - warm_at
 			_staged_ship = null
 			add_child(sv)
 		views[u["id"]] = sv
@@ -1700,6 +1712,7 @@ func _make_views_sliced(gen: int) -> bool:
 	_ls["worst_stretch"] = maxi(_ls["worst_stretch"], Time.get_ticks_usec() - _ls_t)
 	_ls["ships"] = total
 	_ls["ms"] = (Time.get_ticks_usec() - t0) / 1000
+	load_ship_code = ""
 	load_stats = _ls   # read by bench/load_1434.gd (times in microseconds, ms in milliseconds)
 	_drop_preload()
 	hud.loading_count(0, 0)
@@ -1708,6 +1721,9 @@ func _make_views_sliced(gen: int) -> bool:
 		_ls["setup"] / 1000, _ls["worst_setup"] / 1000, _ls["worst_code"], _us_ms(_ls["worst_stages"]),
 		_ls["fx"] / 1000, _ls["worst_fx"] / 1000, _ls["worst_fx_code"], _us_ms(_ls["worst_fx_parts"]),
 		int(_ls.get("geo", 0)) / 1000, int(_ls.get("worst_geo", 0)) / 1000, str(_ls.get("worst_geo_code", "-")), _ls["wait"] / 1000, _ls["worker_insts"]])
+	if int(_ls["ship_warm_frames"]) > 0:
+		print("[load] ship pipeline warm-up: %.1f ms wall time over %d frames (CPU stretches counted above)" %
+			[float(_ls["ship_warm_us"]) / 1000.0, _ls["ship_warm_frames"]])
 	return true
 
 
@@ -2092,6 +2108,8 @@ static var last_exit_id := 0   # which battle the two above belong to (the bench
 
 func _exit_tree() -> void:
 	var t_exit := Time.get_ticks_usec()
+	# Unbind retiring painted meshes while they still own their materials.
+	MESH_RETIRE.detach_tree(self)
 	if not title_backdrop and get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
 		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()

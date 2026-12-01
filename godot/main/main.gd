@@ -21,6 +21,7 @@ const CAMPAIGN_SCRIPT := "res://campaign/campaign.gd"
 const SETTINGS_PATH := "user://settings.json"
 const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes handed back, for the close frame log
 const StaticCaches := preload("res://render/static_caches.gd")
+const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 
 signal battle_done(result: Dictionary)
 
@@ -999,6 +1000,7 @@ func _free_in_slices(b: Node, parts: Dictionary) -> bool:
 			# a node moved out of the battle since the walk is no longer the battle's to free
 			if is_instance_valid(n) and (n == b or b.is_ancestor_of(n)):
 				var tn := Time.get_ticks_usec()
+				MESH_RETIRE.detach(n)   # sliced retirement frees meshes before Battle._exit_tree
 				(n as Node).free()
 				st["freed"] += 1
 				if n == b:
