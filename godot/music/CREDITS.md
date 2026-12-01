@@ -342,3 +342,19 @@ Both mixes retain the approved 42-bar arrangement at 88 BPM, encoded as 48 kHz s
 the same 3.7 dB trim to match the Chorus pair's playback level without changing the calm-to-full balance.
 The same ElevenLabs paid self-serve indie game music terms apply.
 No attribution is required.
+
+## Issue 2485 battle pairs and map loops (Dec 1 2026 UTC)
+
+The owner picked these takes on Dec 1 2026 (Directorate t1, Hullbreakers t1, Eclipse t2, boss t2, map sector 1 t1,
+sector 2 t2, sector 3 t1). All come from the owner's paid ElevenLabs music plan. Source: `rcbailey12/voidsworn-relay`
+branch `pc-out-music2485` at `e66c63d7`, list `contrib/opus/sound/elevenlabs_music_2485.json`.
+- `directorate_2485`, `hullbreaker_2485`, `eclipse_2485` and `boss_2485`: the full mix is the song; the calm mix is the
+  aligned sum of every stem except drums. Each loop starts at the take's first note (0.01 to 1.13 s of lead-in silence
+  trimmed) and ends on the take's own final downbeat: 29 bars for Directorate, Eclipse and boss, 30 for Hullbreakers,
+  at the prompted tempo (a seam search on the drums stem put each take within 0.06% of it). The final chord folds into
+  bar 1 with a 0.5 s equal-power crossfade on the same samples in both mixes. Full mixes sit at -20 LUFS like the Chorus
+  and Glasswright pairs; the calm mix keeps its own level under it (2.4 to 3.7 dB).
+- `map_s1_2485` to `map_s3_2485`: 16 bars from the first note (65.75, 65 and 66 BPM measured), the same 0.5 s fold,
+  -18 LUFS like the old map tracks (sector 2 is peak-limited at -20).
+- 48 kHz stereo Vorbis quality 8 at the exact loop length in samples. The same ElevenLabs paid self-serve indie game
+  music terms apply. No attribution is required.

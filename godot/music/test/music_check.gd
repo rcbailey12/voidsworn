@@ -57,8 +57,17 @@ func _run() -> void:
 	_step(m, 4.0)
 	var st: Dictionary = m.call("state")
 	_ok(st["mode"] == "map" and st["single"] != "", "map loop playing")
+	# issue 2485: each sector plays its new map loop, cut to its exact bar grid
+	var loops: Dictionary = m.get("_map_loops")
+	for sector in loops:
+		m.call("play_map", int(sector))
+		_ok(String(m.call("state")["single"]) == String(loops[sector]), "sector %s plays %s" % [sector, loops[sector]])
+		var ms := m.call("_stream", String(loops[sector]), true) as AudioStreamOggVorbis
+		var msec := float(tracks.get(String(loops[sector]), {}).get("sec", 0.0))
+		_ok(ms != null and ms.loop and absf(ms.get_length() - msec) < 1.0 / 48000.0, String(loops[sector]) + " loops on its exact bar grid")
 	var stem_by_faction := {"": "sunward_stemloop", "voidsworn": "sunward_stemloop",
-		"chorus": "chorus_loop_a", "ithar": "glasswright_combo2"}
+		"chorus": "chorus_loop_a", "ithar": "glasswright_combo2", "hegemony": "directorate_2485",
+		"corsair": "hullbreaker_2485", "deathless": "eclipse_2485"}
 	for fac in ["", "voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
 		m.call("play_battle", "voidsworn", fac)
 		_step(m, 3.0)
