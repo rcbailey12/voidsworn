@@ -39,7 +39,7 @@ class BattleFixture extends "res://scenes/battle/battle.gd":
 		sv.fac = u.fac
 		sv.code = HT.code_for(u.fac, u.cls)
 		sv.tp = THRUST.of(u.fac)
-		sv.L = HT.length_for(sv.code, u.cls) * HT.SHIP_K
+		sv.L = HT.drawn_length(sv.code, u.cls)
 		sv.hull = Node3D.new()
 		sv.add_child(sv.hull)
 		var mesh := BoxMesh.new()

@@ -37,6 +37,7 @@ var faction := "hegemony"
 var active := true
 var patrol_limit := 0.0 # battle wings opt in; strike and intercept effects keep their original weave
 var patrol_target := 0.0
+var max_span := 0.0 # issue 2499: battle wings opt in (HT.wing_span()); the travel formation's width, craft included
 var _patrol_center := 0.0
 var _patrol_span := 0.0
 var _patrol_tier := 0.0
@@ -105,6 +106,7 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 		trails.append({"node": ribbon, "mat": mat, "hist": []})
 	stage_us["wing_copies"] = Time.get_ticks_usec() - t_copies
 	fit_formation()
+	fit_span()
 	_patrol_blend = patrol_target
 	step(0.0)
 
@@ -267,6 +269,32 @@ func _side_reach(a: Vector3, b: Vector3, delta: float) -> float:
 	# sin(angle) <= abs(angle); cos(angle) <= 1. The two small product
 	# terms cover roll feeding into pitch and yaw, at every flight phase.
 	return a.z + b.z + peak + ((a.x + b.x) * bank_x + (a.y + b.y) * BANK.y) * BANK.z
+
+# Issue 2499: every offset and craft size is in craft lengths, so the formation's span scales with the length; one
+# shrink brings a wider wing (the six-spore Chorus swarm) inside max_span. setup() calls it; a bench that sets max_span
+# after setup calls it again.
+func fit_span() -> void:
+	var span := formation_span()
+	if max_span <= 0.0 or span <= max_span:
+		return
+	length *= max_span / span
+	trail_mat.set_shader_parameter("trail_len", length)
+	for i in craft.size():
+		craft[i].scale = Vector3.ONE * length * (0.83 if faction == "chorus" and i % 2 else 1.0)
+		(trails[i]["mat"] as ShaderMaterial).set_shader_parameter("trail_len", length)
+	fit_formation()
+
+
+# Issue 2499: the travel formation's widest extent on the board, its craft slots plus one craft length.
+func formation_span() -> float:
+	if rests.is_empty():
+		return length
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for r: Vector3 in rests:
+		lo = lo.min(Vector2(r.x, r.z))
+		hi = hi.max(Vector2(r.x, r.z))
+	return maxf(hi.x - lo.x, hi.y - lo.y) + length
 
 # Also callable after replacing a preview's craft meshes. Normal play measures
 # its actual geometry once at setup, without per-frame mesh walks.

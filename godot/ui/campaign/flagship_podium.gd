@@ -59,7 +59,7 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	code = HT.code_for(fac, cls)
 	if Ship.manifest().get("ships", {}).has(tpl):
 		code = tpl
-	var length := HT.length_for(code, cls) * HT.SHIP_K
+	var length := HT.drawn_length(code, cls)
 
 	var box := SubViewportContainer.new()
 	box.stretch = true

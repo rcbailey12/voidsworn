@@ -6,9 +6,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # target range. It is the drift guard for issues 368 (terrain), 369 (planet and rocks) and 373 (station).
 #
 # Live sources, by object:
-#   ships       render/hull_table.gd CLS_LEN, SHIP_K, SQUADRON_K; the glb manifest's length_world; ship_view's draw rule
+#   ships       render/hull_table.gd CLS_LEN and the size law (drawn, SIZE_CURVE, R491); the glb manifest's length_world
 #   station     render/board.gd STATION_* (the board), and ui/campaign/map3d.gd SHIPYARD_LEN (the map)
-#   terrain     world/world_living.gd GAS_*, DEBRIS_ROCK_*; world/world.gd BLOCKER_*; world/rocks/rocks.json ext
+#   terrain     world/world_living.gd GAS_*, WRECK_BIT_*; world/world.gd BLOCKER_*; world/rocks/rocks.json ext
 #   planet      render/board.gd PLANET_R_DEFAULT, PLANET_EDGE_K and the planetEdge rule
 #   wrecks      render/board.gd HULK_SCALE
 #   explosions  fx/fx_death.gd CORE_FLASH_PX and STAGING_UNITS_PER_PIXEL; fx/fx_ship.gd the class bands and scale_k;
@@ -47,6 +47,7 @@ const KNOWN := {
 	"station (5+ hexes)": "issue 373 (station T2, PR 700)",
 	"map station node": "issue 373 (the station on the sector map, R249)",
 	"asteroid field biggest rock": "issue 369 (board planet and rocks)",
+	"death core flash Carrier": "issue 2419 (layered effects: size the core flash from the drawn hull, not the band; R491 drew carriers smaller)",
 }
 
 
@@ -88,12 +89,21 @@ func _run() -> void:
 
 	var drawn := {}
 	for c in CLASSES:
-		drawn[c] = float(HT.CLS_LEN[c]) * float(HT.SHIP_K)
+		drawn[c] = HT.drawn(float(HT.CLS_LEN[c]))
 		var lo := 0.4 * across_corner
 		var hi := 5.0 * across_corner
 		row("ship %s" % c, float(drawn[c]), lo, hi, "a class length in hexes; capitals overhang their hex")
+	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; a battleship about 1.15 hexes; the top
+	# tier 1.65 to 1.85 hexes, so it reads clearly bigger (Ryan, Nov 30: "powerful and distinct"; the ladder rows are in
+	# size_law_check). One hex is across_flat, the distance between neighbouring hex centres.
+	for c in ["Frigate", "Destroyer"]:
+		row("size law %s keeps its size" % c, float(drawn[c]) / (float(HT.CLS_LEN[c]) * float(HT.SHIP_K)), 0.95, 1.0, "small hulls draw as before")
+	row("size law Cruiser in hexes", float(drawn["Cruiser"]) / across_flat, 0.9, 1.01, "a cruiser fits its own hex")
+	row("size law Battleship in hexes", float(drawn["Battleship"]) / across_flat, 1.1, 1.25, "about 1.15 hexes")
+	for c in ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]:
+		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, 1.6, 1.9, "the top tier 1.65 to 1.85 hexes")
 	for code in HT.HULL_LEN:
-		row("ship hull %s" % code, float(HT.HULL_LEN[code]) * float(HT.SHIP_K), 0.4 * across_corner,
+		row("ship hull %s" % code, HT.drawn(float(HT.HULL_LEN[code])), 0.4 * across_corner,
 			5.0 * across_corner, "approved hull length; its export must match below")
 
 	# Every hull must exist in the manifest at the length ShipView uses, including approved hull overrides.
@@ -133,7 +143,7 @@ func _run() -> void:
 		print("[scale] %-34s %d step(s) out of order  FAIL" % ["ship ladder", ladder_bad])
 
 	# fighters and bombers: each craft is a Squadron's length times SQUADRON_K
-	var craft := float(HT.CLS_LEN["Squadron"]) * float(HT.SHIP_K) * float(HT.SQUADRON_K)
+	var craft := HT.craft_length()
 	row("fighter / bomber", craft, 2.0, 6.0, "tiny beside a frigate (%.2f)" % (0.5 * float(drawn["Frigate"])))
 	row("fighter / bomber vs frigate", craft / float(drawn["Frigate"]), 0.0, 0.5, "a wing craft is under half a frigate's length")
 
@@ -165,7 +175,8 @@ func _run() -> void:
 	var frigate := float(drawn["Frigate"])
 	row("asteroid field biggest rock", biggest_rock, 2.0 * frigate, 8.0 * frigate, "the biggest rock dwarfs a frigate")
 
-	var debris := float(WL.DEBRIS_ROCK_MAX) * rock_ext
+	# issue 2459: a debris field's scatter is wreck kit pieces (about radius 1 at scale 1), no longer library rocks
+	var debris := float(WL.WRECK_BIT_MAX) * 2.0
 	row("debris biggest piece", debris, 1.0, frigate, "debris is smaller than the smallest hull")
 
 	var planet_d := 2.0 * (float(BRD.PLANET_R_DEFAULT) * float(BRD.PLANET_EDGE_K) * hex + hex * 0.5)

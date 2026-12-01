@@ -285,7 +285,12 @@ func _check_loaded_mesh() -> void:
 					stage._pivot.rotation_degrees.y = float(yaw)
 					_check_projection(stage, yaw == -23 and pitch == 18.0)
 			if ship == escort: await _check_projected_wear(ship, stage)
-	check(spans.size() == 2 and spans[1] > 3.0 * spans[0], "the framing check covers distinct escort and dreadnought scales")
+	# The size law (RULEBOOK 7.10a, R491) narrows the gap between an escort and a dreadnought; the yard draws both through it.
+	var want := HullTable.drawn_length(codes[fleet[1]["uid"]], C.HULLS[fleet[1]["tpl"]]["cls"]) \
+		/ HullTable.drawn_length(codes[fleet[0]["uid"]], C.HULLS[fleet[0]["tpl"]]["cls"])
+	check(spans.size() == 2 and want > 1.5 and absf(spans[1] / spans[0] - want) < 0.1 * want,
+		"the framing check covers distinct escort and dreadnought scales (%.2f to 1, the size law gives %.2f)"
+		% [spans[1] / spans[0] if spans.size() == 2 else 0.0, want])
 	settings.free()
 	manifest.clear()
 	manifest.merge(saved)
