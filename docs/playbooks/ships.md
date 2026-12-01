@@ -479,15 +479,17 @@ global learning and shaping the approach". So the method, for every ship of ever
   when they cross; a grown item (a blade with its own steps) is one piece. Every tie is resolved once, before the test,
   into a record (laid piece, host piece, host island), written to the fit json's ties with each piece's object and the
   host island's place in its object: an exact hand tie (K.tie(object, host) or a kit piece's p.comps[-1]['tie'] = host)
-  finds its host by its exact name anywhere in the part, whatever its paint, and must name exactly one piece (none or
-  several is a CROSS error); an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
+  finds its host by its exact name anywhere in the part, whatever its paint (a K.no_cross object keeps its own name for
+  this), and must name exactly one piece with mesh; none, several, an empty piece or ties that run in a circle are CROSS
+  errors and grant nothing; an inferred tie (a piece names its host first: blade3_step on blade3, plate_00_layer1 on plate_00,
   layer0_plate_violet on layer0_violet) matches the name without its own paint and only when exactly one piece of the part
   has it; every other name is its own piece, kind included (blade3 and fin3, lappet0 and lappet2). The host island is the
   one the laid piece's islands cross most, so a step running from one slab of a split sleeve into the next fails. A laid
   piece may cross only its host island and, up the chain, its host's (E14's stepped block on its layer on its plate).
   K.no_cross(object, set, unit) groups objects by hand. A part's mount pieces are exempt only against its seat, the one hull
   island nearest the point the kit placed it at (K.seats); a through-mount names any other seat, and the mount pieces it
-  covers, with K.seat(part, object, why, pieces) (E11's spinal emitter's breech plate courses through the crescent blade);
+  covers, with K.seat(part, object, why, pieces), each name resolving to exactly one mount piece (E11's spinal emitter's
+  breech plate courses through the crescent blade);
   a mount piece cutting any other hull piece or slab fails. Pieces that wrap, pierce or inlay by design are off: rivets, studs,
   bolts, fasteners, straps, bands, collars, clamps, welds, seams, trim, corona and light strips, and the interiors;
   K.cross_ok(object, why) opts one object out, and a kit piece's p.comps[-1]['cross_ok'] = why opts one piece out. Fix

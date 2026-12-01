@@ -64,7 +64,8 @@ def counts(K):
     """the check counts, plus the tie receipts as TIES: [(laid, host, host object, host island)]"""
     out = tempfile.mkdtemp()
     res = clash.run(K, out, 'selftest', 10.0, verbose=False)
-    return dict(res['counts'], TIES=sorted((t['laid'], t['host'], t['host_object'], t['host_island']) for t in res['ties']))
+    return dict(res['counts'], TIES=sorted((t['laid'], t['host'], t['host_object'], t['host_island']) for t in res['ties']),
+                FAILS=sorted('%s | %s' % (c['part'], c['other']) for c in res['clashes'] if c['check'] == 'CROSS'))
 
 
 CASES = []
@@ -385,6 +386,45 @@ def _(K):
     K.batched('P1_body_violet', [('layer0', box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)))], grp='P1', role='body', paints=['violet'])
     K.batched('P1_body_iron', [('layer0', box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3))),
                                ('cap', box((-2.0, -0.2, 2.0), (-1.8, 0.2, 2.2)))], grp='P1', role='body', paints=['iron', 'iron'], units=['', '@layer0'])
+
+
+
+# sol run 6 on c7e452db: cycles, repeated seat names, faceless hosts and manual groups; each asserts what fails.
+@case('a tie cycle (the sleeve tied back to its step) is rejected and the cuts show', dict(TIES=[], FAILS=[
+        'P1_body_violet (layer0#1) | P1_body_violet (layer0_step)', 'P1_body_violet (layer0_step) | P1_body_violet (layer0#0)',
+        'layer0 | layer0_step', 'layer0_step | layer0']))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', join(box((-0.9, -0.5, 1.2), (-0.05, 0.5, 1.3)), box((0.05, -0.5, 1.2), (0.9, 0.5, 1.3)))),
+                                 ('layer0_step', box((-0.6, -0.2, 1.25), (0.5, 0.2, 1.4)))],
+              grp='P1', role='body', paints=['violet', 'violet'], units=['@layer0_step', '@layer0'])
+
+
+@case('a K.seat naming a piece name two paint batches share is rejected; both plates cut', dict(FAILS=[
+        'G1 | plate', 'G1_mount_iron (plate) | test_blade_b (test_blade_b)', 'test_blade_b (test_blade_b) | G1_mount_violet (plate)']))
+def _(K):
+    K.hull(); K.obj('test_blade_a', box((-1, -0.5, 1.0), (1, 0.5, 1.1)))
+    K.obj('test_blade_b', box((1.5, -0.5, 1.0), (2.5, 0.5, 1.1)))
+    K.batched('G1_mount_iron', [('plate', box((0.6, -0.2, 1.05), (1.8, 0.2, 1.2)))], grp='G1', paints=['iron'])
+    K.batched('G1_mount_violet', [('plate', box((1.9, -0.3, 1.05), (2.2, 0.3, 1.2)))], grp='G1', paints=['violet'])
+    K.seats['G1'] = (0.8, 0, 1.1); K.extra_seats['G1'] = [('test_blade_b', 'runs through it', ['plate'])]
+
+
+@case('a hand tie to a piece with no faces is reported, not a crash', dict(TIES=[], FAILS=['layer0_step | layer0']))
+def _(K):
+    K.hull()
+    K.obj('P1_mount_iron', box((-1, -0.6, 1.0), (1, 0.6, 1.2)), grp='P1')
+    K.batched('P1_body_violet', [('layer0', ([], [])), ('layer0_step', box((-0.6, -0.2, 1.25), (0.5, 0.2, 1.4)))],
+              grp='P1', role='body', paints=['violet', 'violet'], units=['', '@layer0'])
+
+
+@case('a hand tie to a feather of a K.no_cross group finds it (E11 pattern)', dict(CROSS=0, TIES=[('test_step_a', 'E11_feather_0_0', 'E11_feather_0_0', 0)]))
+def _(K):
+    K.hull()
+    K.obj('E11_feather_0_0', box((-1, -0.5, 1.0), (1, 0.5, 1.1)), nocross='feathers', nocross_unit='0')
+    K.obj('E11_feather_0_1', box((1.2, -0.5, 1.0), (2, 0.5, 1.1)), nocross='feathers', nocross_unit='1')
+    K.obj('test_step_a', box((-0.5, -0.2, 1.05), (0.5, 0.2, 1.2)), xtie='E11_feather_0_0')
 
 
 bad = 0
