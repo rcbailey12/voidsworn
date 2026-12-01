@@ -43,12 +43,8 @@ const LOOK_BY_ID := {
 	"sporeb": "sporeb", "ram": "ram",
 }
 const DEFAULT_LOOK := {"battery": "macro", "flak": "flak", "lance": "lance", "torp": "torp", "bio": "spine", "gauss": "gauss", "sq": "guns"}
-# weight 1 light, 2 medium, 3 heavy
-const WEIGHT_BY_ID := {
-	"autocannon": 1, "flak": 1, "scatter": 1, "guns": 1, "turret": 1, "spores": 1, "gsentry": 1,
-	"battery": 2, "laser": 2, "turbo": 2, "bioplasma": 2, "shard": 2, "gauss": 2, "ion": 2, "pulsar": 2, "sporeb": 2, "bombs": 2,
-	"hbattery": 3, "hturbo": 3, "lance": 3, "nlance": 3, "torp": 3, "htorp": 3, "startorp": 3, "doom": 3, "tendril": 3, "ram": 3,
-}
+# weight 1 light, 2 medium, 3 heavy: banded from the shared weapon force (R493, RULEBOOK 6.9b, fx/weapon_weight.gd)
+const WW := preload("res://fx/weapon_weight.gd")
 const SHELL_SPEED := 160.0
 # Plasma is light blue whoever fires it (Ryan, Oct 26): the bolt, its splash and the crater it leaves; the shape (a fat
 # churning bolt, a splash crater with a droplet fan) carries the identity next to blue shields and the cyan interface
@@ -232,6 +228,17 @@ static func volley_points(fx, from: Vector3, kind: String, to: Vector3, opts: Di
 	return _volley(fx, null, from, kind, null, to, opts)
 
 
+# The light, medium and heavy recipes today's effects pick by: under 6 is light, 17 and over is heavy (the shared bands).
+static func weight_class(force: float) -> int:
+	return 1 if force < WW.BAND_STARTS[0] else (3 if force >= WW.BAND_STARTS[2] else 2)
+
+
+# Issue 2436: the weapon layers size their baked pieces from the shared force of the weapon being drawn this frame
+# (fx/layers/book.gd size); a volley or a standalone hit notes it before it draws.
+static func note_force(fx, force: float) -> void:
+	fx.dstate["lw_force"] = {"f": force, "now": fx.now}
+
+
 static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opts: Dictionary) -> Dictionary:
 	var wid = String(opts.get("weapon_id", ""))
 	var hero_torp: bool = wid in ["htorp", "startorp"]   # ordinary Hullbreaker torps share the rockets look
@@ -240,7 +247,9 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var lk = look_of(kind, wid, faction)
 	# Needle turrets use the lance impact look, but are routine light guns.
 	var exact: bool = lk == "gauss" or (lk != "needle" and family_of(lk) == "lance")
-	var w: int = WEIGHT_BY_ID.get(wid, 3 if lk in ["lance", "doom", "torp", "star"] else 2)
+	var force: float = WW.fire(wid)
+	var w: int = weight_class(force)
+	note_force(fx, force)
 	var shots: Array = opts.get("shots", [])
 	if shots.is_empty():
 		for i in default_shots(lk):
@@ -948,8 +957,10 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 
 # One baked weapon gas flipbook, drawn as a hot core (plasma path) with the full 16-frame life, weapon-tinted, oriented
 # along `axis` when directional. `kind` is "muzzle" (forward cone) or "impact" (surface-normal burst).
+# flash (issue 2436, Codex on PR 2461): -1 for plain gas; 0 or 1 for a booked flash piece, 1 drawing it with the slow
+# soft rise and fall. A flash piece also carries the calm power, so Reduce Flashing turned on before it starts softens it.
 static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null) -> void:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> void:
 	var seed: float = fx.rng.randf()
 	fx.record_spawn(src, p, true)
 	fx.later(T, func l_wgas() -> void:
@@ -973,6 +984,9 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
 		m.set_shader_parameter("opacity", opacity)
 		m.set_shader_parameter("spin", seed * TAU)
+		# pooled: always reset, so a plain puff never inherits a flash piece's soft controls
+		m.set_shader_parameter("soft_flash", maxf(flash, 0.0))
+		m.set_shader_parameter("calm_intensity", SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
 		mi.global_position = p + axis * size * 0.42 * directional
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
@@ -2751,6 +2765,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 		_note(fx, "flash", family_of(look), Vector3.ZERO, contact["n"], 0.16, px)
 		return null
 	var dir := (Vector3(contact["p"]) - from).normalized()
+	note_force(fx, WW.fire("ion" if ion else "autocannon"))
 	_impact(fx, look, 1, target, contact, fx.now, target.fac.damage_glow, dir, hit, scale, 0.0)
 	return contact["lp"] if hull_damage else null
 

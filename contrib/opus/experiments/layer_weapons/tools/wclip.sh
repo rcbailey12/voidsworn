@@ -21,7 +21,7 @@ json.dump(d,open(sys.argv[3],"w"))
 PY
 cp "$MJ" "$PROJ/bench/_lw_tmp_$$.json"
 export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json
-export VS_LAYER_SPLIT="$LAYERS"
+export VS_LAYER_SPLIT="${LAYERS:-off}"   # Artoo on PR 2461: an explicit off, never empty (empty falls back to the project setting)
 set +e
 flock /tmp/ls_render.lock timeout 6600 xvfb-run -a -s "-screen 0 1280x720x24" godot --audio-driver Dummy --path "$PROJ" --rendering-driver vulkan --rendering-method forward_plus \
   --fixed-fps 60 --disable-vsync --windowed --resolution "$SIZE" res://bench/look_bench.tscn -- \
@@ -37,10 +37,12 @@ FR="$WORK/run/moments/${R}__c${CAM}"
 # frames as the row's windows ask for (the sum of each window's frame count).
 WANT=$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));r=[x for x in d['rows'] if x['id']==sys.argv[2]];print(sum(int(w[2]) for w in r[0]['windows']) if r else 0)" "$MJ" "$R" 2>/dev/null || echo 0)
 GOT=$(ls "$FR"/f*.png 2>/dev/null | wc -l)
-if [ "$RC" != 0 ] || ! grep -q "LOOK_BENCH_DONE" "$WORK/log.txt" || [ "$WANT" = 0 ] || [ "$GOT" -lt "$WANT" ]; then
-  echo "CLIP FAILED $R rc=$RC frames=$GOT of $WANT (log kept at $WORK/log.txt)"; grep -E "ERROR|SCRIPT ERROR|Parse Error|LOOK_BENCH" "$WORK/log.txt" | head -20; FAIL=1; continue
+# Codex on PR 2461: a script or parse error fails the clip too, before anything is encoded.
+SCRIPT_ERR=0
+if grep -qE "SCRIPT ERROR|Parse Error" "$WORK/log.txt"; then SCRIPT_ERR=1; fi
+if [ "$RC" != 0 ] || [ "$SCRIPT_ERR" = 1 ] || ! grep -q "LOOK_BENCH_DONE" "$WORK/log.txt" || [ "$WANT" = 0 ] || [ "$GOT" -lt "$WANT" ]; then
+  echo "CLIP FAILED $R rc=$RC script_errors=$SCRIPT_ERR frames=$GOT of $WANT (log kept at $WORK/log.txt)"; grep -E "ERROR|SCRIPT ERROR|Parse Error|LOOK_BENCH" "$WORK/log.txt" | head -20; FAIL=1; continue
 fi
-grep -E "SCRIPT ERROR|Parse Error" "$WORK/log.txt" | sort | uniq -c | head -10 || true
 NAME="${R}__c${CAM}__${TAG}${LABEL:+_$LABEL}"
 TXT="$R  cam $CAM  layers $TAG ${LABEL}"
 TXT="${TXT//:/\\:}"

@@ -91,7 +91,7 @@ to a flipbook, not code sprites or shader noise; R493 (6.9b) wants sizes from on
   for torpedo, shell and gauss). Contact sheets of the cloud smoke bakes: `rework/<layer>/`.
 - Removed: every code sprite and ring in the three layers, the impact layer's code spark threads and fragment throw, and
   the shield shader's hitk, hitd and sh_arcs (fx_shaders.gd matches main again).
-- Sizes: `godot/fx/layers/weight_standin.gd` until issue 2465's `godot/fx/weapon_weight.gd` lands (one line per layer).
+- Sizes: the shared `godot/fx/weapon_weight.gd` (R493) through `BOOK.size` in godot/fx/layers/book.gd (done Dec 1, see item 6).
 - Mantaflow does not run in the cloud bpy module, so the 5 muzzle gas kinds have no atlas until the PC bakes them; no
   atlas of any kind is committed yet (the cloud smoke bakes are 128 px, 4 samples, never committed).
 - PC job: `contrib/opus/pc/2436/OPUS2436_BAKE.bat` bakes all three recipes on the GPU (tile 512, 64 samples), packs at
@@ -106,7 +106,10 @@ Open points for the Board and the PC look:
    breaking}`. Breaking-hit sparks stay today's shared code.
 4. The gauss muzzle flash is now an unbooked baked piece, so a gauss shot books one flash fewer.
 5. All sizes and offsets are first guesses from wave 1; tune on the PC clips.
-6. Weight table swap (after PR 2489 and 2357): 2489's godot/fx/weapon_weight.gd keys on the weapon id (`fire(wid)`,
-   `hit(force, severity)`, `severity(result, glance, fatal)`) and returns a force, not a size multiplier. Adopting it
-   means passing the weapon id into the layer entry points (the gated blocks know `wid` where fx_weapons reads
-   WEIGHT_BY_ID) and one force-to-size curve in each layer in place of WT.size; then delete weight_standin.gd.
+6. Weight table swap: DONE Dec 1 (Codex sol on PR 2461). fx_weapons._volley reads `weapon_weight.fire(wid)` and notes it
+   for the frame (`note_force`); the light, medium, heavy recipe class is `weight_class(force)` from the shared bands
+   (under 6 light, 17 and over heavy), so WEIGHT_BY_ID is gone. Five weapons change class: hbattery and hturbo heavy to
+   medium, turret light to medium, tendril heavy to medium, ram (no weapon row, fallback force 11) heavy to medium.
+   Every layer size is `BOOK.size(fx, hd)`: the noted force, times `weapon_weight.hit` by severity for a hit, on one
+   curve (force 8 is 1.0, power 0.35, 0.5 to 1.9). weight_standin.gd is deleted. A shield arc fits its row
+   (`BOOK.fit_row`), because the row already carries the gun.

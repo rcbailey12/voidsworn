@@ -10,6 +10,20 @@ extends RefCounted
 const FXW := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DIR := "res://fx/atlases/weapons/"
+const WW := preload("res://fx/weapon_weight.gd")
+const REF := 8.0
+
+
+# R493 (RULEBOOK 6.9b): one weight sizes every layer piece. The force is the shared weapon force
+# (weapon_weight.fire) the volley or standalone hit noted this frame (fx_weapons.note_force); a hit scales it by its
+# severity (weapon_weight.hit and severity). One curve: the Gauss force (8) is 1.0, a light glance 0.5, capped at 1.9;
+# REF and the 0.35 power are tuning values, set so the run 2 looks keep their sizes within about a tenth.
+static func size(fx, hd := {}) -> float:
+	var c: Dictionary = fx.dstate.get("lw_force", {})
+	var f: float = float(c["f"]) if not c.is_empty() and float(c["now"]) == float(fx.now) else WW.FALLBACK_FORCE
+	if not hd.is_empty():
+		f = WW.hit(f, WW.severity(hd, FXW.armor_glance(hd), bool(hd.get("killed", false))))
+	return clampf(pow(f / REF, 0.35), 0.5, 1.9)
 
 
 static func has(kind: String) -> bool:
@@ -18,7 +32,7 @@ static func has(kind: String) -> bool:
 
 # One baked piece. axis: +Y of the bake (the shot axis or the surface normal). size in battle units before fx.unit.
 static func draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null) -> bool:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> bool:
 	if not has(kind):
 		var miss: Dictionary = fx.dstate.get("lw_missing", {})
 		if not miss.has(kind):
@@ -26,24 +40,39 @@ static func draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: fl
 		miss[kind] = int(miss.get(kind, 0)) + 1
 		fx.dstate["lw_missing"] = miss
 		return false
-	FXW._weapon_gas(fx, p, axis, T, size, kind, life, col, strength, velocity, opacity, directional, px, src)
+	FXW._weapon_gas(fx, p, axis, T, size, kind, life, col, strength, velocity, opacity, directional, px, src, flash)
 	return true
 
 
 # A baked piece that replaces a bright, short, flash-like picture (today's booked sprites): it goes through the same
-# flash budget first (fx.flash_at with the piece's own centre, size, pixel floor and life, RULEBOOK 6.2), and when the
-# booking is refused or Reduce Flashing is on it draws as a soft lift, as fx.spr does: strength min(3, s) * 0.4 and a
-# life of at least 0.4 s. floor_kind is the sprite kind whose pixel floor the piece stands in for (SH.flash_sprite_floor);
+# flash budget first (fx.flash_at with the piece's own centre and life, RULEBOOK 6.2). It books the drawn width over
+# FXW.BURST_PX_K, as fx_weapons' booked flipbooks do, so the booked disc covers the lit bake and its bloom. When the booking
+# is refused it draws as fx_weapons' refused flipbooks do: the lift or soft power, at least 0.4 s (1.2 s for a lift), with
+# the shader's slow rise and fall (soft_flash); Reduce Flashing, on now or turned on before it starts, softens it the same
+# way (calm_intensity). floor_kind is the sprite kind whose pixel floor the piece stands in for (SH.flash_sprite_floor);
 # book_px, when set, is the pixel floor of the picture it replaces (px is the piece's own drawing floor).
 static func draw_flash(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
 		strength: float, floor_kind: int, px := 0.0, src = null, gun := false, hero := false, book_px := -1.0) -> bool:
 	# book the quad's own centre: draw() puts it size * 0.42 down the axis from p (fx_weapons._weapon_gas)
-	var booked: bool = fx.flash_at(p + axis * size * 0.42, T, size, SH.flash_sprite_floor(floor_kind, px if book_px < 0.0 else book_px), life, gun, hero)
+	var floor_px: float = SH.flash_sprite_floor(floor_kind, px if book_px < 0.0 else book_px)
+	var booked: bool = fx.flash_at(p + axis * size * 0.42, T, size / FXW.BURST_PX_K, floor_px, life, gun, hero)
 	if not booked:
-		strength = minf(strength, 3.0) * 0.4
-		life = maxf(life * 3.0, 0.4)
-	draw(fx, kind, p, axis, T, size, life, col, strength, Vector3.ZERO, 1.0, 1.0, px, src)
+		strength = FXW.FLASH_LIFT_POWER if fx.flash_lift else minf(strength, FXW.SOFT_FLASH_POWER)
+		life = maxf(life, 1.2 if fx.flash_lift else 0.4)
+	var soft: bool = not booked or fx.reduce_flashing
+	draw(fx, kind, p, axis, T, size, life, col, strength, Vector3.ZERO, 1.0, 1.0, px, src, 1.0 if soft else 0.0)
 	return booked
+
+
+# A piece that stands in for a ladder row's picture (row_px, which already carries the gun and the target) is never
+# drawn wider than that row: the largest size whose booked width (size / FXW.BURST_PX_K, bake and bloom) fits the row's
+# pixel floor at p, from the camera the flash counter uses. Unchanged when there is no camera.
+static func fit_row(fx, p: Vector3, size: float, floor_kind: int, row_px: float) -> float:
+	var per: PackedFloat64Array = fx._flash_disc(p, 100.0, 0.0)
+	var row: PackedFloat64Array = fx._flash_disc(p, 0.0, SH.flash_sprite_floor(floor_kind, row_px))
+	if per.size() < 3 or row.size() < 3 or per[2] <= 0.0:
+		return size
+	return minf(size, (row[2] - 1.0) / (per[2] / 100.0) * FXW.BURST_PX_K)
 
 
 # A baked piece that rides its ship (Codex on PR 2461): a wound glow that outlives a recoil or a turn stays on the plate,
@@ -87,6 +116,8 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
 		m.set_shader_parameter("opacity", opacity)
 		m.set_shader_parameter("spin", seed * TAU)
+		m.set_shader_parameter("soft_flash", 0.0)
+		m.set_shader_parameter("calm_intensity", 0.0)
 		mi.material_override = m
 		src._dmg_root.add_child(mi)
 		mi.position = lp

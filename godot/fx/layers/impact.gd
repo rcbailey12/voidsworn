@@ -5,7 +5,7 @@ extends RefCounted
 # A weapon hit on a hull, judged up close (camera 26) on the heavy families: the macro shell, torpedo and rocket hits,
 # the lance burn and the gauss punch-through. Run 2 (R492, RULEBOOK 6.9a): every visible piece is an authored Blender
 # bake drawn through fx/layers/book.gd (recipe tools/blender/vfx/weapon_layers/impact.py), sized by the weight table
-# (R493, WT.size). Every call site in fx_weapons.gd is a small gated block. The looks wave 1 was accepted for:
+# (R493, BOOK.size from the shared fx/weapon_weight.gd). Every call site in fx_weapons.gd is a small gated block. The looks wave 1 was accepted for:
 #   sparks   a baked spray of curved, slowing, cooling threads per family: a shell's skip fan, a torpedo's wide crown
 #            with points hanging in the blast, a rocket's smaller crown, a lance's slow molten beads, a gauss jet.
 #            Never straight needles. Glasswright glass throws baked glints instead.
@@ -22,7 +22,6 @@ extends RefCounted
 # No lights, no flash bookings, no raycasts beyond the gauss exit's hull ray (wave 1's), no code-drawn sprites.
 
 const BOOK := preload("res://fx/layers/book.gd")
-const WT := preload("res://fx/layers/weight_standin.gd")
 const SP := preload("res://fx/layers/sparks.gd")   # is_glass only
 
 const NO_SMOKE := {"ithar": true, "deathless": true, "chorus": true}
@@ -51,7 +50,7 @@ static func _tangents(n: Vector3) -> Array:
 # ---------------------------------------------------------------- the hit's weapon (fx_weapons._impact, first line)
 
 # The weapon, weight and damage of the hit being drawn, so the recipe's helpers (which only know the family) can size
-# their pieces with WT.size. Valid for the frame it was set in; anything else (a ricochet, a crit later) uses the family.
+# their pieces with BOOK.size. Valid for the frame it was set in; anything else (a ricochet, a crit later) uses the family.
 static func begin(fx, lk: String, w: int, hd: Dictionary) -> void:
 	fx.dstate["impact_layer_ctx"] = {"lk": lk, "w": w, "hd": hd, "now": fx.now}
 
@@ -65,7 +64,7 @@ static func _ctx(fx, fam: String) -> Dictionary:
 
 static func _weight(fx, fam: String) -> float:
 	var c := _ctx(fx, fam)
-	return WT.size(c["lk"], int(c["w"]), c["hd"])
+	return BOOK.size(fx, c["hd"])
 
 
 # One baked piece, logged for the checks (fx.dstate["impact_layer_log"]: [kind, size, life, colour]).
@@ -122,7 +121,7 @@ static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 		elif lk == "rockets": kind = THREADS["rockets"]
 		elif W.family_of(lk) == "lance": kind = THREADS["lance"]
 		elif lk == "gauss": kind = THREADS["gauss"]
-	var size: float = 0.16 * speed * k * WT.size(lk, int(c["w"]), c["hd"])
+	var size: float = 0.16 * speed * k * BOOK.size(fx, c["hd"])
 	# a heavier hit's threads cool longer (up to 1.3 times, the shared spark rule)
 	var life: float = lerpf(W.SPARK_LIFE.x, W.SPARK_LIFE.y, 0.6) * clampf(0.85 + 0.15 * scale, 0.85, 1.3)
 	# Sunward runs white under the hot head (2419 notes): held down so the ember gold shows
@@ -251,7 +250,7 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var calm := 0.6 if fx.reduce_flashing else 1.0
 	var torp := fam == "torp"
 	var rk := 0.65 if lk == "rockets" else 1.0
-	var wk: float = WT.size(lk, w, hd)
+	var wk: float = BOOK.size(fx, hd)
 	var st: int = fx.rng.state
 	# 1. the hot core on the plate: a sharp short burst of the baked impact gas under the flash, outlasting it a beat
 	if fam != "lance":

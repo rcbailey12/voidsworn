@@ -4,7 +4,7 @@
 # Run 2 (R492, RULEBOOK 6.9a): every visible piece is an authored bake drawn through fx/layers/book.gd, from the recipe
 # tools/blender/vfx/weapon_layers/muzzle.py (Mantaflow gas for the flame tongues and ignition puffs, plain Cycles for the
 # ember threads, pop shells, coils, hoops and heat discs), or today's baked "muzzle" gas. No code-drawn sprites or rings
-# remain. Sizes go through the one weight table (R493, weight_standin.gd). The run 1 looks the reviewers accepted stay:
+# remain. Sizes go through the one weight table (R493, fx/weapon_weight.gd via BOOK.size). The run 1 looks the reviewers accepted stay:
 #  - Shell (macro, and the junk and scatter guns that share the heavy blast): today's booked core and baked gas jet, a
 #    two-stage flame tongue down the barrel line (a long tongue and a short hotter one inside it, so the root reads white
 #    and the tip orange), a soft pressure hoop across the bore, a barrel mouth that glows and cools, and a spray of slow
@@ -20,7 +20,6 @@
 extends RefCounted
 
 const BOOK := preload("res://fx/layers/book.gd")
-const WT := preload("res://fx/layers/weight_standin.gd")
 const NO_FLAME := ["ithar", "deathless", "chorus"]   # no flame and no smoke on these (the look rules)
 
 static var _weap = null
@@ -71,7 +70,7 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
-	var sz: float = k * WT.size("macro", w)
+	var sz: float = k * BOOK.size(fx)
 	if not dry:
 		# 3. the flame tongue down the barrel line, and 4. a shorter, hotter tongue inside it (white root, orange tip)
 		BOOK.draw(fx, "lw_muzzle_tongue_macro", p, dir, t, 2.6 * sz, 0.16, col.lerp(Color.WHITE, 0.45), 3.4 * c,
@@ -102,7 +101,7 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 	var u: float = fx.unit
 	var c := _calm(fx)
 	var hot := col.lerp(Color.WHITE, 0.4)   # violet-white for Eclipse, the shot's own colour for any other rail
-	var sz: float = ka * WT.size("gauss", 3 if heavy else 2)
+	var sz: float = ka * BOOK.size(fx)
 	# capacitor coils light breech to muzzle in steps, in the shot's colour (today's timing)
 	for s in 4:
 		var at := from - dir * (1.6 - s * 0.5) * ka
@@ -142,7 +141,7 @@ static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: fl
 	if charge <= 0.0:
 		return
 	var needle := look == "needle"
-	var sz: float = k * WT.size(look, 2) * (0.55 if needle else 1.0)
+	var sz: float = k * BOOK.size(fx) * (0.55 if needle else 1.0)
 	var size := 3.8 * sz
 	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.22 * k, dir, size), dir, fire - charge, size, charge,
 		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, 15.0 if needle else 26.0)
@@ -153,7 +152,7 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 	var u: float = fx.unit
 	var hot := col.lerp(Color.WHITE, 0.35)
 	var c := _calm(fx)
-	var sz: float = ka * WT.size(lk, w)
+	var sz: float = ka * BOOK.size(fx)
 	# the emitter pop: a tight white-hot shell that snaps out and thins (it also carries the recoil a ring used to)
 	BOOK.draw(fx, "lw_muzzle_pop", from + dir * 0.2 * ka * u, dir, tf, 1.8 * sz, 0.22, hot, 3.0 * c, Vector3.ZERO, 1.0,
 		0.0, 16.0)
@@ -174,7 +173,7 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 # Replaces the doom charging corona in fx_weapons._shot: the baked charge at the doom's size, today's light, and a
 # flickering core that builds over the last half of the charge.
 static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float, charge: float, col: Color, ka: float, w := 2) -> void:
-	var sz: float = ka * WT.size("doom", w)
+	var sz: float = ka * BOOK.size(fx)
 	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from, dir, 4.6 * sz), dir, tf - charge, 4.6 * sz, charge,
 		col.lerp(Color.WHITE, 0.2), 3.2, Vector3.ZERO, 1.0, 1.0, 30.0)
 	fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
@@ -190,7 +189,7 @@ static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float,
 static func hatch(fx, lk: String, from: Vector3, mn: Vector3, ed: Vector3, tl: float, k: float, faction: String, src) -> void:
 	var W = _w()
 	var cold := Color(0.85, 0.9, 1.0)
-	var sz: float = k * WT.size(lk, 2)
+	var sz: float = k * BOOK.size(fx)
 	# today's faint hatch flash at the mount
 	W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
 	if _dry(faction):
@@ -232,7 +231,7 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	var c := _calm(fx)
 	# sized by the launcher (the round's k over its drawn share), with pixel floors, so the kick reads at both cameras
 	var kk: float = k / float(W.ROUND_SIZE.get(lk, 1.0))
-	var sz: float = kk * WT.size(lk, 2)
+	var sz: float = kk * BOOK.size(fx)
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
 	BOOK.draw(fx, "lw_muzzle_pop", nozzle, -d, t0, 0.8 * sz, 0.11 if lk == "rockets" else 0.16, hot, 3.0 * c,
 		Vector3.ZERO, 1.0, 0.0, 12.0)

@@ -21,7 +21,6 @@ extends RefCounted
 const FXW := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const BOOK := preload("res://fx/layers/book.gd")
-const WT := preload("res://fx/layers/weight_standin.gd")
 
 const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
@@ -88,7 +87,9 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	if Tg != null and Tg.get("hull") != null and Tg.hull.has_method("shield_radii"):
 		var rad: Vector3 = Tg.hull.shield_radii()
 		reach = minf(reach, rad.length() * 0.45 * float(spec["reach"]))
-	var size: float = reach / TREE_SHARE * WT.size(lk, w, hd)
+	var size: float = reach / TREE_SHARE * BOOK.size(fx, hd)
+	# the arc is this hit's shield row picture: never wider than the row, which already carries the gun (hit_recipe_check 10)
+	size = BOOK.fit_row(fx, centre, size, 13, px)
 	# +Y of the bake on the normal; the gauss tree leans along the slug's travel over the skin
 	var axis := n
 	var lean: float = float(spec["lean"])
