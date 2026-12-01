@@ -13,6 +13,7 @@
 headless|fx/test/battle_frame_2336_check.gd|-|-|R466: cached fire aim, exact hero rays, projectile reuse, sliced wounds, interior shadows and wreck LODs
 headless|fx/test/battle_rebuild_2336_check.gd|-|-|issue 2336: replace four battles with death cuts still running, cancel and reap them, then install worker LODs in main-thread slices
 headless|fx/test/battle_deaths_2336_check.gd|-|-|issue 2336: three sliced battle starts with real wrecks and teardown, each watched from another process with a 30 s limit
+headless|fx/test/battle_cut_lanes_2336_check.gd|-|-|issue 2336: speculative cuts and two fatal cuts in a wounded fleet stay under the pool's low-priority cap
 headless|fx/test/quit_retired_2336_check.gd|-|-|issue 2336: quit waits for every retired worker job, even one slower than the drain deadline, instead of hanging the process
 headless|fx/test/event_layers_2046_check.gd|-|-|issue 2046: layered turn-start ticks, storm contact at zero shield, six boarding looks, effect clock and release
 headless|world/test/storm_drain_check.gd|-|-|issue 1148: two shield drains keep independent cues through battle playback in Standard and Reduced Flashing

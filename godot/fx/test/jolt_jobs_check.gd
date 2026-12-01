@@ -102,6 +102,7 @@ func _run() -> void:
 	check(lanes < 2 or (first_cut > 0 and second_cut > 0), "two loading cuts can reserve lanes together")
 	check(first_cut + second_cut + live_cut == lanes and DEATH._reserve_cut_lanes(threads, false) == 0,
 		"loading and live cuts share one lane budget")
+	FX._watch_retired()
 	for count: int in [first_cut, second_cut, live_cut]:
 		if count > 0:
 			var tid := WorkerThreadPool.add_task(

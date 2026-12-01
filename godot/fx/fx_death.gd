@@ -1705,7 +1705,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	if cut == null:
 		cut = CutWork.new()
 		cut.inputs = inputs
-		if s.dead:
+		if not s.dead:
 			cut.skip_lods()
 		_init_dirs()
 		var share_lanes: bool = under_cover and fx.ships.size() > 1
@@ -2298,6 +2298,8 @@ static var cut_serial := false   # issue 1232: the one-thread cut, for fx/test/c
 # on its own low-priority worker, which the budget already accounts for.
 static var _lane_budget_lock := Mutex.new()
 static var _lanes_in_use := 0
+static var _cut_helper_lock := Mutex.new()
+static var _cut_helper_ids: Array[int] = []   # not GPU: only worker task IDs
 
 
 static func _cut_lane_budget() -> int:
@@ -2326,6 +2328,20 @@ static func _reserve_cut_lanes(work: int, share_lanes: bool) -> int:
 class CutBatch extends RefCounted:
 	var next := 0
 	var lock := Mutex.new()
+	var closed := false
+	var helpers := 0
+
+	func help(work: Callable, count: int) -> void:
+		lock.lock()
+		if closed:
+			lock.unlock()
+			return
+		helpers += 1
+		lock.unlock()
+		run(work, count)
+		lock.lock()
+		helpers -= 1
+		lock.unlock()
 
 	func run(work: Callable, count: int) -> void:
 		while true:
@@ -2337,17 +2353,43 @@ class CutBatch extends RefCounted:
 				return
 			work.call(i)
 
+	func close() -> void:
+		lock.lock()
+		closed = true
+		while helpers > 0:
+			lock.unlock()
+			OS.delay_usec(1000)
+			lock.lock()
+		lock.unlock()
+
+
+# The FX reaper takes ownership of these IDs on the main thread, including at quit.
+static func take_cut_helper_ids() -> Variant:
+	_cut_helper_lock.lock()
+	if _cut_helper_ids.is_empty():
+		_cut_helper_lock.unlock()
+		return null
+	var ids := _cut_helper_ids
+	_cut_helper_ids = []
+	_cut_helper_lock.unlock()
+	return ids
+
 
 static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String) -> void:
-	# Godot's group join sleeps even inside the pool. A cut must not hold a worker idle waiting for another lane.
-	# Do work on the parent too, then join only its own newer tasks, which lets Godot run queued work while waiting.
+	# A task join inside Godot's pool can run queued low-priority work on this stack, bypassing its cap.
+	# The parent claims work too. Once all items are claimed, wait only for helpers already running.
 	var batch := CutBatch.new()
+	# Keep the batch alive in queued callables so late helpers can still see it is closed.
+	var help := func() -> void: batch.help(work, count)
 	var jobs: Array[int] = []
 	for i in mini(lanes, count - 1):
-		jobs.append(WorkerThreadPool.add_task(batch.run.bind(work, count), true, label))
+		jobs.append(WorkerThreadPool.add_task(help, true, label))
 	batch.run(work, count)
-	for tid in jobs:
-		WorkerThreadPool.wait_for_task_completion(tid)
+	batch.close()
+	# Even a helper that returns without taking work needs its task ID collected by Godot.
+	_cut_helper_lock.lock()
+	_cut_helper_ids.append_array(jobs)
+	_cut_helper_lock.unlock()
 	_lane_budget_lock.lock()
 	_lanes_in_use -= lanes
 	_lane_budget_lock.unlock()
@@ -2368,7 +2410,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# cut. A16's headless cut was 2.8 s, about 1 s of it one plating surface cut after all the others; on the PC it was
 	# 5.4 s, longer than a capital's 2.67 s death, so a kill before the cut was ready lost its pieces.
 	var surfs: Array = job["surfs"]
-	# Direct calls are serial references. Only a cut worker may fan out and join its helpers.
+	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
 	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0
 	var lanes := _reserve_cut_lanes(surfs.size(), share_lanes) if parallel and not plan.is_empty() and surfs.size() > 1 else 0
 	if lanes == 0:
