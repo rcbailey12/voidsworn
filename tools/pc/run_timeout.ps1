@@ -974,6 +974,11 @@ while ($true) {
 $secs = [int]$timer.Elapsed.TotalSeconds
 Stop-RunTree $p $tree $log
 Save-RunResume $watchRepo $watchOut $logs $reason $base
+$laneInventory = Join-Path $PSScriptRoot 'lane_processes.ps1'
+if ($env:PC_RUNNER_TEST -ne '1' -and (Test-Path -LiteralPath $laneInventory -PathType Leaf)) {
+  . $laneInventory -Root $root -Library
+  Write-LaneProcessReport $root | Out-File $log -Append -Encoding utf8
+}
 "$(Get-Date -Format s) TIMEOUT $reason after $secs s (ceiling $Seconds s), verified dead tree of PID $($p.Id): $Exe $argLine" | Out-File $log -Append -Encoding utf8
 Write-Output "run_timeout: TIMEOUT $reason after $secs s, killed $Exe (PID $($p.Id)) and its children"
 exit 124

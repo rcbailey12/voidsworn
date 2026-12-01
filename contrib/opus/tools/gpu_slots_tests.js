@@ -371,27 +371,27 @@ async function main() {
   assert.notEqual(badWeight.code, 0); assert(/positive integer/.test(badWeight.error));
   pass('real concurrent clients: mixed weights fill capacity, a setting increase admits a waiter, solo drains every slot');
 
-  // Issues 947, 2057 and 2389: main and B may take GPU work; C to J refuse by flag or by folder.
+  // Issues 947, 2057 and 2389: main and B may take GPU work; C to L refuse by flag or by folder.
   const lanes = [['', 'C:\\v\\board\\repo', ''], ['B', 'C:\\v\\board_b\\repo', ''], ['', 'C:\\v\\board_c\\repo', 'C'],
     ['', 'C:\\v\\board_d\\repo', 'D'], ['', 'C:\\v\\board_e\\repo', 'E'], ['', 'C:\\v\\board_f\\repo', 'F'],
     ['C', '/tmp/x', 'C'], ['D', '/tmp/x', 'D'], ['E', '/tmp/x', 'E'], ['F', '/tmp/x', 'F'],
     ['', '/home/v/board_f/repo/sub', 'F'], ['', '/tmp/board_fx', '']];
-  for (const l of 'GHIJ') {
+  for (const l of 'GHIJKL') {
     lanes.push([l, '/tmp/x', l], ['', `/home/v/board_${l.toLowerCase()}/repo`, l]);
   }
-  lanes.push(['K', '/home/v/board_k/repo', '']);
+  lanes.push(['M', '/home/v/board_m/repo', '']);
   for (const [flag, cwd, want] of lanes) assert.equal(codeOnlyLane(flag, cwd), want, `lane ${flag || '-'} at ${cwd}`);
   const codex = fs.readFileSync(path.join(pc, 'codex_issue.bat'), 'utf8');
   for (const [dir, board] of [['build_b', 'board'], ['build_c', 'board_b'], ['build_d', 'board_c'], ['build_e', 'board_d'],
-    ['build_f', 'board_e'], ['build_g', 'board_f'], ['build_h', 'board_g'], ['build_i', 'board_h'], ['build_j', 'board_i'], ['build_k', 'board_j']]) {
+    ['build_f', 'board_e'], ['build_g', 'board_f'], ['build_h', 'board_g'], ['build_i', 'board_h'], ['build_j', 'board_i'], ['build_k', 'board_j'], ['build_l', 'board_k'], ['build_m', 'board_l']]) {
     assert(codex.includes(`if /i "%LANEDIR%"=="${dir}" set "BOARD=${board}"`), `runner maps ${dir} to ${board}`);
   }
-  pass('lane selection: main and B take GPU work, C to J refuse; each tools copy maps to its own board folder');
+  pass('lane selection: main and B take GPU work, C to L refuse; each tools copy maps to its own board folder');
 
   for (const name of ['codex_issue', 'work_issue']) {
     const bat = fs.readFileSync(path.join(pc, name + '.bat'), 'utf8');
     assert(bat.includes('PC_GPU_ISSUE=%N%'));
-    for (const lane of 'CDEFGHIJ') assert(bat.includes('PC_GPU_LANE=' + lane));
+    for (const lane of 'CDEFGHIJKL') assert(bat.includes('PC_GPU_LANE=' + lane));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('tmo.bat'));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('PC_GPU_WEIGHT=2'));
   }

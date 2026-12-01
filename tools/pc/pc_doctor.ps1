@@ -40,6 +40,13 @@ Say ("PC doctor {0:yyyy-MM-dd HH:mm} (read only)" -f (Get-Date))
 Say "Folder: $Root"
 Say ''
 
+$laneInventory = Join-Path $PSScriptRoot 'lane_processes.ps1'
+if (Test-Path -LiteralPath $laneInventory -PathType Leaf) {
+  . $laneInventory -Root $Root -Library
+  Write-LaneProcessReport $Root | ForEach-Object { Say $_ }
+} else { Say 'Lane process inventory unavailable: refresh PC doctor and lane_processes.ps1 together' }
+Say ''
+
 # ---- tools_live
 $pointer = Join-Path $Root 'tools_live\current.txt'
 if (Test-Path -LiteralPath $pointer) {

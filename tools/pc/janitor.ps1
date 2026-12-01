@@ -6,6 +6,9 @@
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
+  if ($null -ne $script:diskReasons -and $line -match '(?i)^(?:would keep|kept |cannot remove|time cap|deferred)|\b(?:kept|retained|stopped):|lock in use|janitor skipped during') {
+    if ($script:diskReasons.Count -lt 201) { $script:diskReasons.Add([string]$line) }
+  }
   Write-Host $line
 }
 function Install-JanitorTask([bool]$preview) {
@@ -51,7 +54,7 @@ function Install-JanitorTask([bool]$preview) {
 }
 function Get-CleanupRuns($root) {
   # Runner status records supply the exact scratch path and its issue.
-  foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','work217')) {
+  foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','board_k','board_l','work217')) {
     $base = Join-Path $root $lane
     if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
     $laneDir = Get-Item -LiteralPath $base -Force
@@ -143,8 +146,9 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
   $last = 0L; $lastNight = ''
   if ($line -match '^([0-9]{1,19}) (\d{8})$') { $last = [long]$Matches[1]; $lastNight = $Matches[2] }
   if ($trigger -eq '--nightly' -and $lastNight -eq $night) { return $false }
-  # --low-space and --after-job share one hourly allowance.
-  if ($trigger -ne '--nightly' -and $last -gt $now.AddHours(-1).Ticks) { return $false }
+  # Below the floor a waiting lane can retry on its next poll. Otherwise keep the shared hourly allowance.
+  $interval = if ($script:emergencyDisk) { 10 } else { 60 }
+  if ($trigger -ne '--nightly' -and $last -gt $now.AddMinutes(-$interval).Ticks) { return $false }
   if ($trigger -eq '--nightly') { $lastNight = $night } else { $last = $now.Ticks }
   if (-not $lastNight) { $lastNight = '00000000' }
   $lock.Position = 0
@@ -631,11 +635,11 @@ function Test-PlainResumeFile($path) {
   return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
 }
 function Read-JanitorResume($path) {
-  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = '' }
+  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = '' }
   if (-not (Test-PlainResumeFile $path)) { Log "resume file ignored: $path is not a plain file"; return $resume }
   try {
     foreach ($line in [IO.File]::ReadAllLines($path)) {
-      if ($line -match '\A(lane|temp|neon|bench|shots|root) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
+      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
     }
   } catch {}
   return $resume
@@ -680,6 +684,7 @@ function Get-RotatedFolders($parent, $start) {
   return Get-Rotated $all @($all | ForEach-Object { $_.Name }) $start
 }
 function Test-JanitorCap($kind, $name, $limit) {
+  if (Test-DeepTarget) { return $true }
   if ($script:clock.Elapsed.TotalSeconds -lt $limit) { return $false }
   Log "time cap: stopped the $kind folders at $name after $([int]$script:clock.Elapsed.TotalSeconds) s (cap $limit s); the next run starts there"
   $script:resume[$kind] = $name
@@ -690,7 +695,8 @@ function Write-FolderTime($dir, $since) {
   if ($s -ge 10 -or $test) { Log "folder time: $($dir.FullName) $s s" }
 }
 function Write-CleanupKinds($mode) {
-  $rows = @(foreach ($kind in @('relayed jobs and pictures','Neon T3','Codex sandbox','other existing cleanup')) {
+  $rows = @(foreach ($kind in (@('relayed jobs and pictures','Neon T3','Codex sandbox','other existing cleanup') +
+      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' } | Sort-Object))) {
     "cleanup $mode - $kind - {0:N3} GB ($([long]$script:freedByKind[$kind]) bytes)" -f ([long]$script:freedByKind[$kind] / 1GB)
   })
   foreach ($row in $rows) { Log $row }
@@ -745,6 +751,420 @@ function Clear-CodexShots($runs, $dryRun, $temp, $limit) {
   }
 }
 
+# R505 deep cleanup. Discover only tool-owned layouts, then prove each item under its writer guards.
+$script:deepKinds = @('kept checkout','look bench home','lane capture','retired checkout','retired mirror','old shots','idle slot')
+function Get-DeepChildren($path, $pattern) {
+  $dir = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $dir) { return }
+  try { Assert-PlainDirectory $dir }
+  catch { Log "deep cleanup kept: $path ($($_.Exception.Message))"; return }
+  $dir.EnumerateDirectories() | Where-Object { $_.Name -match $pattern }
+}
+function Read-DeepFile($path) {
+  $file = Get-Item -LiteralPath $path -Force
+  if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "not a plain file: $path" }
+  return [IO.File]::ReadAllText($file.FullName).Trim()
+}
+function Get-DeepLiveLanes {
+  $all = @('board') + @(foreach ($letter in 'b','c','d','e','f','g','h','i','j','k','l') { "board_$letter" })
+  # Use the Board's explicit list if published. Without it, only take a list from the running PC queue,
+  # never from an old dispatch script or a guessed lane letter. The shared A/B watches stay live.
+  try {
+    $file = Join-Path $root 'board/live_lanes.txt'
+    Assert-PlainDirectory (Get-Item -LiteralPath (Split-Path -Parent $file) -Force)
+    if (Test-Path -LiteralPath $file) {
+      $live = @((Read-DeepFile $file) -split '[\s,]+' | Where-Object { $_ })
+      if (-not $live.Count -or @($live | Where-Object { $_ -notin $all }).Count) { throw 'live_lanes.txt is not a list of board lane folders' }
+      return $live
+    }
+    $queues = @(
+      foreach ($process in (Get-CommandLines)) {
+        if ((-not $test -and $process.Name -notmatch '^powershell(?:\.exe)?$') -or
+            $process.Line -notmatch '(?i)\s-File\s+(?:"([^"]+)"|(\S+))') { continue }
+        $path = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        if ((Split-Path -Parent $path) -eq (Join-Path $root 'board') -and
+            (Split-Path -Leaf $path) -match '\Alane_queue_\d+\.ps1\z') { $path }
+      }
+    ) | Select-Object -Unique
+    if (-not $queues) { throw 'no published live lane list or active Board queue inventory' }
+    $live = @('board','board_b')
+    $tuple = '\s*@\(''[A-L]'',''build_[a-z]'',''(board(?:_[b-l])?)''\)\s*'
+    foreach ($queue in $queues) {
+      $scriptText = Read-DeepFile $queue
+      $declaration = @($scriptText -split '\r?\n' | Where-Object { $_ -match '^\s*\$lanes\s*=' })
+      if ($declaration.Count -ne 1 -or $declaration[0] -notmatch "^\s*\`$lanes\s*=\s*@\($tuple(?:,$tuple)*\)\s*$") {
+        throw 'the active Board queue lane declaration could not be read'
+      }
+      $live += @([regex]::Matches($declaration[0], $tuple) | ForEach-Object { $_.Groups[1].Value })
+      # The running Board queue can leave a lane off its dispatch rotation while it is only held, not retired.
+      # Only its explicit "G, H, J out of service" notice can retire lanes in this older inventory format.
+      $retired = @(
+        foreach ($mark in [regex]::Matches($scriptText, '(?m)^\s*#[^\r\n]*?\b([A-L](?:,\s*[A-L])*)\s+out of service\b')) {
+          foreach ($letter in ($mark.Groups[1].Value -split ',\s*')) { "board_$($letter.ToLowerInvariant())" }
+        }
+      )
+      $live += @($all | Where-Object { $_ -notin $retired })
+    }
+    return $live
+  } catch { Log "retired lanes kept: $($_.Exception.Message)"; return $all }
+}
+function New-DeepCandidate($kind, $dir, $guard, $lane = '', $issue = '', $hours = 0.5) {
+  [pscustomobject]@{ Kind = $kind; Dir = $dir; Guard = $guard; Lane = $lane; Issue = $issue; Hours = $hours; Size = 0L }
+}
+function Get-DeepCandidates {
+  $live = @(Get-DeepLiveLanes)
+  foreach ($lane in (Get-DeepChildren $root '\Aboard(?:_[b-l])?\z')) {
+    foreach ($copy in (Get-DeepChildren $lane.FullName '\Arepo-kept-[0-9a-z-]+\z')) {
+      New-DeepCandidate 'kept checkout' $copy $lane $lane.Name
+    }
+    foreach ($job in (Get-DeepChildren $lane.FullName '\Aissue-[1-9][0-9]*\z')) {
+      Assert-PlainDirectory $lane
+      $issue = $job.Name.Substring(6)
+      foreach ($capture in (Get-DeepChildren $job.FullName '\A(?:bench|look[-_]bench)\z')) {
+        New-DeepCandidate 'lane capture' $capture $job $lane.Name $issue
+      }
+      foreach ($shots in (Get-DeepChildren $job.FullName '\Ashots\z')) {
+        New-DeepCandidate 'old shots' $shots $job $lane.Name $issue 168
+      }
+    }
+    if ($lane.Name -notin $live) {
+      foreach ($repo in (Get-DeepChildren $lane.FullName '\Arepo\z')) {
+        New-DeepCandidate 'retired checkout' $repo $lane $lane.Name
+      }
+    }
+  }
+  foreach ($dir in (Get-DeepChildren $root '\Arepo-mirror-[b-l]\.git\z')) {
+    $lane = 'board_' + $dir.Name.Substring(12, 1)
+    if ($lane -notin $live) { New-DeepCandidate 'retired mirror' $dir $dir.Parent $lane }
+  }
+  foreach ($dir in (@(Get-DeepChildren $root '\Alook_bench_[a-z0-9_-]+\z') +
+      @(Get-DeepChildren (Join-Path $root 'look_bench') '\A(?!runs\z|sheets\z|repo\z|tool\z)[a-z0-9_-]+\z'))) {
+    New-DeepCandidate 'look bench home' $dir $dir '' '' 24
+  }
+  # Leave the slot directory and its lock in place for a later runner. Only its rebuildable checkouts occupy space.
+  foreach ($slot in (Get-DeepChildren (Join-Path $root 'work217') '\Aslot_(?:deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai)\z')) {
+    foreach ($repo in (Get-DeepChildren $slot.FullName '\Arepo(?:-kept-[0-9a-z-]+)?\z')) {
+      New-DeepCandidate 'idle slot' $repo $slot '' '' 168
+    }
+  }
+}
+function Get-DeepArchive($kind, $dir) {
+  $board = Get-Item -LiteralPath (Join-Path $root 'board') -Force
+  Assert-PlainDirectory $board
+  $dateRoot = Join-Path $board.FullName "${kind}_$($now.ToString('yyyyMMdd'))"
+  if (Test-Path -LiteralPath $dateRoot) { Assert-PlainDirectory (Get-Item -LiteralPath $dateRoot -Force) }
+  $tag = $dir.FullName.Substring($root.Length + 1) -replace '[\\/]+', '_'
+  # A verified save may exist from an earlier attempt whose remove failed. Never overwrite it.
+  return Join-Path $dateRoot ($tag + '_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+}
+function Save-DeepCheckout($dir, $mirror, $dryRun) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
+  $state = Get-RepoCleanupState $dir.FullName $mirror '' $true $true
+  $work = $state.Local.Count -or $state.Status.Count -ne $state.Caches.Count
+  if ($work -or $state.Superseded.Count) {
+    $backup = Get-DeepArchive 'kept_saves' $dir
+    if ($work -and -not $dryRun) { Save-CheckoutSalvage $dir.FullName $mirror $state $backup }
+    if ($state.Superseded.Count -and -not $dryRun) { Save-SupersededArchive $dir.FullName $state.Superseded "${backup}_superseded" }
+    Log "deep checkout $(if ($dryRun) { 'would save' } else { 'saved and verified' }): $($dir.FullName) -> $backup"
+  }
+}
+function Test-DeepTarget {
+  return $script:stopAtTarget -and (Read-PcFreeBytes $drive) -ge $disk.Target * 1GB
+}
+function Read-JanitorKeepList {
+  $keeps = Read-BoardKeepList (Join-Path $root 'janitor_keep.txt')
+  # The Dec 1 handoff explicitly holds this copy. Preserve the hold on installations whose list predates it.
+  $hold = Join-Path $root 'board_d/repo-kept-50a2b06ebbe14ffe9c2172c399b24419'
+  if ($keeps -notcontains $hold -and (Test-Path -LiteralPath $hold)) { $keeps += $hold }
+  return ,$keeps
+}
+function Get-DeepFinishedJob($row) {
+  $state = (Read-DeepFile (Join-Path $row.Guard.FullName 'status.json')) | ConvertFrom-Json
+  if (-not $state.finished -or $state.status -notin @('checked_push','unverified','no_changes')) {
+    throw 'lane job is not finished and delivered'
+  }
+  return $state
+}
+function Get-DeepPublishedTree($row, $state, $mirror) {
+  $branch = "codex/issue-$($row.Issue)"
+  $commit = $state.commit
+  if ($state.branch -cne $branch -or $commit -notmatch '\A[0-9a-f]{40}\z' -or
+      ($state.status -ne 'checked_push' -and $state.confirmed_commit -cne $commit)) {
+    throw 'no checked push or matching confirmed commit for this issue'
+  }
+  $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
+  if (-not $source) { throw 'fixture origin was not set' }
+  Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
+  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source,"refs/heads/$branch",'refs/heads/main') 30 'published capture branch' -NativeGit
+  if ($refs.Code -ne 0) { throw 'the published branch could not be checked on origin' }
+  $verified = $false
+  foreach ($line in $refs.Lines) {
+    if ($line -match '\A([0-9a-f]{40})\s+refs/heads/') {
+      $tip = $Matches[1]
+      $null = Read-CleanupGit @('--git-dir',$mirror,'merge-base','--is-ancestor',$commit,$tip)
+      if ($gitExit -eq 0) { $verified = $true; break }
+    }
+  }
+  if (-not $verified) { throw 'the recorded commit is not proven on the current origin branch or main' }
+  $prefix = "docs/shots/issue-$($row.Issue)-codex"
+  $tree = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($line in @(Salvage-Git @('--git-dir',$mirror,'-c','core.quotepath=false','ls-tree','-r',$commit,'--',$prefix))) {
+    if ($line -cmatch "\A100(?:644|755) blob ([0-9a-f]{40})\t$prefix/(.+)\z") { $tree[$Matches[2]] = $Matches[1] }
+  }
+  return ,$tree
+}
+function Assert-PushedShots($dir, $tree, $mirror) {
+  $files = @(Get-ChildItem -LiteralPath $dir.FullName -File -Recurse -Force)
+  if (-not $files.Count) { throw 'no pushed picture files to verify' }
+  $hashes = @(Salvage-Git @('--git-dir',$mirror,'hash-object','--no-filters','--stdin-paths') @($files | ForEach-Object { $_.FullName }))
+  if ($hashes.Count -ne $files.Count) { throw 'picture hashes could not be read' }
+  for ($i = 0; $i -lt $files.Count; $i++) {
+    $rel = $files[$i].FullName.Substring($dir.FullName.Length + 1).Replace('\','/')
+    if ($tree[$rel] -cne $hashes[$i]) { throw "picture or sidecar not proven on the pushed branch: $rel" }
+  }
+}
+function Save-DeepSheets($sheets, $dryRun) {
+  if (-not $sheets) { return }
+  $dest = Get-DeepArchive 'kept_sheets' $sheets.Parent
+  $files = @(Get-ChildItem -LiteralPath $sheets.FullName -File -Recurse -Force)
+  if (-not $files.Count) { throw 'sheet folder has no files' }
+  if (-not $dryRun) {
+    Assert-PlainDirectory ([IO.Directory]::CreateDirectory((Split-Path -Parent $dest)))
+    Assert-PlainDirectory ([IO.Directory]::CreateDirectory($dest))
+    foreach ($file in $files) {
+      $copy = Join-Path $dest ($file.FullName.Substring($sheets.FullName.Length + 1))
+      $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $copy))
+      [IO.File]::Copy($file.FullName, $copy, $false)
+      if ((Get-FileHash -LiteralPath $file.FullName).Hash -cne (Get-FileHash -LiteralPath $copy).Hash) {
+        throw "sheet copy did not verify: $($file.Name)"
+      }
+    }
+  }
+  Log "deep sheets $(if ($dryRun) { 'would save' } else { 'saved and verified' }): $($sheets.FullName) -> $dest"
+}
+function Assert-DeepCapture($row, $dryRun, $primary) {
+  $dir = $row.Dir
+  $entries = @($dir.EnumerateFileSystemInfos())
+  $sheets = $entries | Where-Object { $_.Name -eq 'sheets' }
+  $runsDir = $entries | Where-Object { $_.Name -eq 'runs' }
+  foreach ($entry in $entries) {
+    if ($entry -is [IO.DirectoryInfo] -and $entry.Name -in @('tool','repo','runs','sheets')) { continue }
+    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','done.txt','status.txt','result.txt',
+        'git_repo.txt','git_tool.txt','preflight.txt','scratch_path.txt','tools.cmd','tools_refresh.txt')) { continue }
+    throw "not a recognised capture output: $($entry.Name)"
+  }
+  if ($sheets) { Assert-PlainDirectory $sheets }
+  if ($runsDir) { Assert-PlainDirectory $runsDir }
+  $plan = [pscustomobject]@{
+    RunsDir = $runsDir; Snapshot = $null; KeepParent = $false
+    RelayedRuns = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+  }
+  if ($runsDir -and -not $dryRun) { $plan.Snapshot = Measure-CleanupDirectory $runsDir -Snapshot }
+  $relayMirror = Join-Path $root 'relay-mirror.git'
+  $captureRelayed = $false
+  if ($row.Kind -eq 'lane capture') {
+    $state = Get-DeepFinishedJob $row
+    try {
+      $tree = Get-DeepPublishedTree $row $state $primary
+      if (-not $sheets -and -not $tree.Count) { throw 'no pushed review pictures or local sheets' }
+    } catch {
+      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" $relayMirror $dryRun -RequireAllFiles
+      $captureRelayed = $true
+    }
+  } else {
+    if ((Read-DeepFile (Join-Path $dir.FullName 'done.txt')) -ne 'PASS') { throw 'look bench did not finish with PASS' }
+    if (-not $sheets -and (-not $runsDir -or -not @($runsDir.EnumerateDirectories()).Count)) { throw 'no sheets or relay runs to prove' }
+  }
+  # A finished pin, local sheets and pushed pictures do not prove the bytes under runs/.
+  if ($runsDir) {
+    foreach ($run in $runsDir.EnumerateFileSystemInfos()) {
+      try {
+        Assert-PlainDirectory $run
+        if ((Read-DeepFile (Join-Path $run.FullName 'DONE.txt')) -notmatch '\A[0-9a-f]{8}\z') {
+          throw 'capture run has no completed pin'
+        }
+        if (-not $captureRelayed) { Assert-DirectRelayProof $run 'look-bench-runs' $relayMirror $dryRun -RequireAllFiles }
+        $plan.RelayedRuns.Add($run)
+      } catch {
+        $plan.KeepParent = $true
+        Log "deep capture run kept: $($run.FullName) ($($_.Exception.Message))"
+      }
+    }
+  }
+  if ($plan.KeepParent) { return $plan }
+  foreach ($repo in ($entries | Where-Object { $_.Name -in @('tool','repo') })) {
+    Save-DeepCheckout $repo $primary $dryRun
+  }
+  Save-DeepSheets $sheets $dryRun
+  return $plan
+}
+function Assert-DeepInactive($row, $processes) {
+  if ($null -eq $processes) { throw 'running processes could not be checked' }
+  # A pre-lock launcher can name its checkout while waiting for this cleanup. Its lock, taken before the
+  # batch and inherited by the running job, is what protects the lane. Still check other processes.
+  $guardProcesses = if ($row.Kind -in @('kept checkout','idle slot')) {
+    ,@($processes | Where-Object { $_.Line -notmatch '[\\/](?:codex_issue|work_issue)\.ps1"?\s+"?run"?(?=\s)' })
+  } else { ,$processes }
+  if ($row.Kind -eq 'idle slot' -and $row.Dir.Name -eq 'repo') { Assert-NoProcessUses $row.Dir $guardProcesses }
+  else { Assert-NoProcessUses $row.Dir $processes }
+  if ($row.Kind -ne 'retired mirror' -and $row.Guard.FullName -ne $row.Dir.FullName) {
+    Assert-NoProcessUses $row.Guard $guardProcesses
+  }
+  if ($row.Kind -eq 'retired mirror') {
+    $lane = Get-Item -LiteralPath (Join-Path $root $row.Lane) -Force -ErrorAction SilentlyContinue
+    if ($lane) { Assert-NoProcessUses $lane $processes }
+  }
+}
+function Assert-RebuildableMirror($dir, $primary) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $primary -Force)
+  $kind = @(Salvage-Git @('--git-dir',$dir.FullName,'rev-parse','--is-bare-repository'))
+  if ($kind[0] -ne 'true') { throw 'not a bare mirror' }
+  if (Test-Path -LiteralPath (Join-Path $dir.FullName 'worktrees')) { throw 'mirror may have linked worktrees' }
+  # Do not drop the last copy of any ref (including reflogs), or remove a mirror serving objects to another checkout.
+  $refs = @(Salvage-Git @('--git-dir',$dir.FullName,'rev-list','--all','--reflog'))
+  if (-not $refs.Count -or $refs[0] -notmatch '\A[0-9a-f]{40}\z') { throw 'retired mirror history is not verified' }
+  $commits = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($commit in (Salvage-Git @('--git-dir',$primary,'rev-list','--all'))) { $null = $commits.Add($commit) }
+  foreach ($commit in $refs) {
+    if (-not $commits.Contains($commit)) { throw "retired mirror has history not reachable in the shared mirror: $commit" }
+  }
+}
+function Clear-DeepCandidate($row, $dryRun, $primary) {
+  $dir = $row.Dir
+  $locks = [Collections.Generic.List[System.IDisposable]]::new()
+  $lease = $null
+  $capture = $null
+  try {
+    if (-not $dir.FullName.StartsWith($root.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'target is outside the PC cleanup root'
+    }
+    for ($parent = $dir; $parent.FullName -ne $root; $parent = $parent.Parent) {
+      Assert-PlainDirectory (Get-Item -LiteralPath $parent.FullName -Force)
+    }
+    if (Get-BoardKeepReason $dir.FullName) { throw 'on the Board keep list' }
+    Assert-DeepInactive $row $script:commandLines
+    if ($row.Lane) {
+      $board = Join-Path $root $row.Lane
+      if (Test-Path -LiteralPath $board) {
+        Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
+        $laneLock = Open-CleanupLock (Join-Path $board 'repo.checkout.lock') $dryRun
+        if ($laneLock) { $locks.Add($laneLock) }
+        if ($row.Kind -eq 'kept checkout') {
+          $cleanupLock = Open-CleanupLock (Join-Path $board 'repo.cleanup.lock') $dryRun
+          if ($cleanupLock) { $locks.Add($cleanupLock) }
+        }
+      }
+    }
+    if ($row.Issue) {
+      if ($activeLegacy -contains $row.Issue) { throw 'an older runner holds this issue' }
+      $issueLock = Open-CleanupLock (Issue-LockPath $row.Issue $temp) $dryRun
+      if ($issueLock) { $locks.Add($issueLock) }
+    }
+    if ($row.Kind -eq 'idle slot') {
+      $slotLock = Open-CleanupLock (Join-Path $row.Guard.FullName 'repo.checkout.lock') $dryRun
+      if ($slotLock) { $locks.Add($slotLock) }
+    }
+    if ($row.Kind -in @('look bench home','lane capture','old shots')) {
+      # Legacy stand-alone homes have no lease. Don't make a new file inside the tree being age checked.
+      $inside = $row.Dir.FullName -eq $row.Guard.FullName
+      $lease = Open-CleanupLock (Join-Path $row.Guard.FullName '.voidsworn-run-active') ($dryRun -or $inside)
+    }
+    $stats = Measure-CleanupDirectory (Get-Item -LiteralPath $dir.FullName -Force) -Snapshot:($row.Kind -eq 'old shots' -and -not $dryRun)
+    if ($stats.Latest -gt $now.AddHours(-$row.Hours)) { throw "touched in the last $($row.Hours) hours" }
+    if ($row.Kind -in @('retired mirror','retired checkout') -and $row.Lane -in @(Get-DeepLiveLanes)) { throw 'lane is live' }
+    $mirror = if ($row.Kind -eq 'kept checkout') { Repo-Mirror $row.Lane } else { $primary }
+    # Use nonwaiting writer guards in this pass. A busy mirror must not spend the budget for every kept copy.
+    if ($row.Kind -ne 'old shots') {
+      $mirrorLock = Open-CleanupLock ($mirror + '.lock') $dryRun
+      if ($mirrorLock) { $locks.Add($mirrorLock) }
+    }
+    if ($row.Kind -in @('lane capture', 'look bench home', 'old shots') -and -not $dryRun) {
+      $relayLock = Open-CleanupLock (Join-Path $root 'relay-mirror.git.lock')
+      if ($relayLock) { $locks.Add($relayLock) }
+    }
+    switch ($row.Kind) {
+      { $_ -in @('kept checkout','retired checkout','idle slot') } { Save-DeepCheckout $dir $mirror $dryRun }
+      'retired mirror' {
+        $retiredLock = Open-CleanupLock ($dir.FullName + '.lock') $dryRun
+        if ($retiredLock) { $locks.Add($retiredLock) }
+        Assert-RebuildableMirror $dir $primary
+      }
+      { $_ -in @('look bench home','lane capture') } { $capture = Assert-DeepCapture $row $dryRun $primary }
+      'old shots' {
+        $state = Get-DeepFinishedJob $row
+        if (-not $dryRun) { $locks.Add((Open-CleanupLock ($primary + '.lock'))) }
+        try { Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Join-Path $root 'relay-mirror.git') $dryRun -RequireAllFiles }
+        catch { Assert-PushedShots $dir (Get-DeepPublishedTree $row $state $primary) $primary }
+      }
+    }
+    Assert-GpuQuiet -SoloOnly
+    if (Cleanup-Paused) { throw 'PC pause is active' }
+    if (-not $dryRun) {
+      if ($row.Kind -eq 'old shots') { Assert-CleanupSnapshot $dir $stats }
+      else {
+        $current = Measure-CleanupDirectory (Get-Item -LiteralPath $dir.FullName -Force)
+        if ($current.Bytes -ne $stats.Bytes -or $current.Latest -ne $stats.Latest) { throw 'folder changed during proof' }
+      }
+      Assert-DeepInactive $row (Get-CommandLines)
+      $script:boardKeep = Read-JanitorKeepList
+      if (Get-BoardKeepReason $dir.FullName) { throw 'on the Board keep list' }
+      if ($row.Kind -in @('retired mirror','retired checkout') -and $row.Lane -in @(Get-DeepLiveLanes)) { throw 'lane is live' }
+      if ($capture) {
+        if ($capture.RunsDir) { Assert-CleanupSnapshot $capture.RunsDir $capture.Snapshot }
+        elseif (Test-Path -LiteralPath (Join-Path $dir.FullName 'runs')) { throw 'capture gained a runs folder during proof' }
+      }
+    }
+    if ($capture -and $capture.KeepParent) {
+      foreach ($run in $capture.RelayedRuns) {
+        if (Test-DeepTarget) { break }
+        $runStats = Measure-CleanupDirectory $run
+        if (-not $dryRun) { Remove-CleanupDirectory $run }
+        Add-WouldFree $runStats
+        Log "deep capture run $(if ($dryRun) { 'would remove' } else { 'removed' }): $($run.FullName) ($(Format-CleanupSize $runStats))"
+      }
+      return
+    }
+    if (-not $dryRun) {
+      if ($lease -and $row.Guard.FullName -eq $dir.FullName) { Remove-HelperFolder $dir $lease }
+      else { Remove-CleanupDirectory $dir }
+    }
+    Add-WouldFree $stats
+    Log "deep $($row.Kind) $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($(Format-CleanupSize $stats))"
+  } catch { Log "deep $($row.Kind) kept: $($dir.FullName) ($($_.Exception.Message))" }
+  finally {
+    if ($lease) { $lease.Dispose() }
+    foreach ($handle in $locks) { $handle.Dispose() }
+  }
+}
+function Invoke-DeepCleanup($dryRun, $primary, $limit) {
+  foreach ($kind in $script:deepKinds) { $script:freedByKind["deep $kind"] = 0L }
+  $candidates = @(Get-DeepCandidates)
+  $ready = @(
+    foreach ($row in (Get-Rotated $candidates @($candidates | ForEach-Object { $_.Dir.FullName }) $resumeAt.deep)) {
+      if (Test-JanitorCap 'deep' $row.Dir.FullName ([int]($limit / 3))) { break }
+      try {
+        if (Get-BoardKeepReason $row.Dir.FullName) { throw 'on the Board keep list' }
+        Assert-DeepInactive $row $script:commandLines
+        # Cheap age check first. The full scan catches recent changes to files below the root.
+        if ($row.Dir.LastWriteTimeUtc -gt $now.AddHours(-$row.Hours)) { throw "touched in the last $($row.Hours) hours" }
+        $size = Measure-CleanupDirectory $row.Dir
+        if ($size.Latest -gt $now.AddHours(-$row.Hours)) { throw "touched in the last $($row.Hours) hours" }
+        $row.Size = $size.FreeBytes
+        $row
+      } catch { Log "deep $($row.Kind) kept: $($row.Dir.FullName) ($($_.Exception.Message))" }
+    }
+  )
+  foreach ($row in ($ready | Sort-Object @{ Expression = 'Size'; Descending = $true }, @{ Expression = { $_.Dir.FullName } })) {
+    if (Test-DeepTarget) { return }
+    if (Test-JanitorCap 'deep' $row.Dir.FullName $limit) { break }
+    if (Cleanup-Paused) { throw 'PC pause is active' }
+    Assert-GpuQuiet -SoloOnly
+    $script:cleanupKind = "deep $($row.Kind)"
+    $since = $script:clock.Elapsed.TotalSeconds
+    Clear-DeepCandidate $row $dryRun $primary
+    Write-FolderTime $row.Dir $since
+  }
+}
 function Review-HeldGpuSlots($dryRun) {
   $slotsRoot = Get-Item -LiteralPath (Join-Path $root 'slots') -Force -ErrorAction SilentlyContinue
   if (-not $slotsRoot) { return }
@@ -818,6 +1238,8 @@ $now = [DateTime]::UtcNow
 $salvageRoot = Join-Path $root 'salvage'
 $soloClaim = $false
 $lock = $null; $drive = $null; $script:log = $null
+$script:diskReasons = [Collections.Generic.List[string]]::new()
+$reportDisk = $false; $startedScan = $false
 try {
   if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
   $night = ''
@@ -828,15 +1250,26 @@ try {
   }
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   Assert-PlainDirectory (Get-Item -LiteralPath $temp -Force)
+  $disk = Get-PcDiskSettings (Join-Path $root 'work217/runner_settings.txt')
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))
+  $deepRun = ($dryRun -or $trigger -eq '--low-space') -and (-not $test -or $env:PC_TEST_SPACE_FREE_MB)
+  $script:stopAtTarget = $deepRun -and -not $dryRun
+  $reportDisk = $trigger -eq '--low-space' -and (-not $test -or $env:PC_TEST_SPACE_FREE_MB)
+  $freeBefore = Read-PcFreeBytes $drive
+  $script:emergencyDisk = $reportDisk -and $freeBefore -lt $disk.Floor * 1GB
+  if (Test-DeepTarget) {
+    Update-PcDiskAlert $root $freeBefore $disk.Floor
+    exit 0
+  }
   if (-not $dryRun) {
     if (Cleanup-Paused) {
-      if ($trigger -ne '--nightly') { Write-Host 'janitor skipped during the PC pause' }
+      if ($trigger -ne '--nightly') { Log 'janitor skipped during the PC pause' }
       exit 0
     }
     try { $lock = Open-JanitorLock (Join-Path $root 'janitor.lock') ($trigger -eq '--low-space') }
     catch {
       # After a job, a busy lock means another cleanup is already running: skip without a word.
-      if ($trigger -ne '--after-job') { Write-Host "janitor lock in use or unavailable: $($_.Exception.Message)" }
+      if ($trigger -ne '--after-job') { Log "janitor lock in use or unavailable: $($_.Exception.Message)" }
       exit 0
     }
     $soloClaim = Test-JanitorGpuClaim -SoloOnly
@@ -862,7 +1295,7 @@ try {
   }
   $deferJobs = $trigger -eq '--after-job' -and (Test-JanitorGpuClaim)
   if ($deferJobs) { Log 'deferred after-job job-folder pass: a GPU claim is active' }
-  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))
+  $startedScan = $true
   $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:cannotRemoveCount = 0
   $script:freedByKind = @{}
   $script:plannedFreeTally = if ($dryRun) { New-FreeTally }
@@ -875,9 +1308,9 @@ try {
   $script:resume = Read-JanitorResume $resumePath
   $resumeAt = $script:resume.Clone()
   foreach ($key in $resumeAt.Keys) { $script:resume[$key] = '' }
-  Log "free space before: $($drive.AvailableFreeSpace) bytes"
+  Log ("free space before: $freeBefore bytes ({0:N1} GB), target $($disk.Target) GB" -f ($freeBefore / 1GB))
   if ($dryRun) { Write-LegacyJobRepos $root }
-  $script:boardKeep = Read-BoardKeepList (Join-Path $root 'janitor_keep.txt')
+  $script:boardKeep = Read-JanitorKeepList
   Log "Board keep list: $($script:boardKeep.Count) paths"
   if ($dryRun) { Invoke-StorageUpkeep $root $now $true }
   $mirror = Repo-Mirror
@@ -894,14 +1327,16 @@ try {
   # Check old runners once, and take each current issue lock again immediately before making its decision.
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
+  if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }
   if (-not $deferJobs) {
     try { Review-HeldGpuSlots $dryRun }
     catch { Log "GPU slot holds kept: $($_.Exception.Message)" }
   }
   # The board lanes and the recorded Workhorse runs share the first quarter of the budget, one lane at a time, in turn
   # from where the last capped run stopped (review of PR 1592: they ran before any cap check).
-  $lanes = @(@('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j') + $slots + @('work217-runs'))
+  $lanes = @(@('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','board_k','board_l') + $slots + @('work217-runs'))
   foreach ($lane in (Get-Rotated $lanes $lanes $resumeAt.lane)) {
+    if (Test-DeepTarget) { break }
     if (Test-JanitorCap 'lane' $lane ([int]($capSeconds / 4))) { break }
     Assert-GpuQuiet -SoloOnly
     $script:cleanupKind = if ($lane -like 'work217*') { 'other existing cleanup' } else { 'Codex sandbox' }
@@ -909,6 +1344,7 @@ try {
       Clear-WorkRunRepos @($runs | Where-Object { $_.Lane -eq 'work217' }) $mirror $dryRun $now $temp $salvageRoot $activeLegacy
       continue
     }
+    if ($deepRun -and $lane -like 'board*') { continue }
     $board = Join-Path $root $lane
     if (-not (Test-Path -LiteralPath $board -PathType Container)) { continue }
     try { Remove-OlderKeptRepos $board (Repo-Mirror $lane) $dryRun $now $salvageRoot }
@@ -916,6 +1352,7 @@ try {
   }
   Log "time: lanes and runner records done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   foreach ($dir in (Get-RotatedFolders $temp $resumeAt.temp)) {
+    if (Test-DeepTarget) { break }
     if (Test-JanitorCap 'temp' $dir.Name ([int]($capSeconds / 2))) { break }
     $since = $script:clock.Elapsed.TotalSeconds
     Assert-GpuQuiet -SoloOnly
@@ -938,11 +1375,11 @@ try {
   }
   Log "time: TEMP folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   $script:cleanupKind = 'Neon T3'
-  Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.7))
+  if (-not (Test-DeepTarget)) { Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.7)) }
   $script:cleanupKind = 'relayed jobs and pictures'
-  if (-not $deferJobs) {
+  if (-not $deferJobs -and -not (Test-DeepTarget)) {
     Clear-BenchResults $now $dryRun $temp ([int]($capSeconds * 0.78))
-    Clear-CodexShots $runs $dryRun $temp ([int]($capSeconds * 0.84))
+    if (-not $deepRun) { Clear-CodexShots $runs $dryRun $temp ([int]($capSeconds * 0.84)) }
   } else {
     $script:resume.bench = $resumeAt.bench
     $script:resume.shots = $resumeAt.shots
@@ -950,6 +1387,7 @@ try {
   $jobFolders = if (-not $deferJobs) { Get-RotatedFolders $root $resumeAt.root }
   if ($deferJobs) { $script:resume.root = $resumeAt.root }
   foreach ($dir in $jobFolders) {
+    if (Test-DeepTarget) { break }
     # Issue 1396: suffixed job folders (opus1369b, opus1211_run6, opus1373probe2) and playtest folders (pt1120c) too.
     $issue = ''
     if ($dir.Name -match $helperJobName) { $issue = $Matches['issue'] }
@@ -982,23 +1420,30 @@ try {
   }
   if (-not $deferJobs) { Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s" }
   if (-not $dryRun) {
-    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
+    if (-not $deepRun) { $script:resume.deep = $resumeAt.deep }
+    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
     Write-JanitorResume $resumePath ([string[]]$lines)
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
   }
 } catch {
-  if ($script:log) { Log "janitor stopped: $($_.Exception.Message)" }
-  else { Write-Host "janitor could not start: $($_.Exception.Message)" }
+  Log "janitor stopped: $($_.Exception.Message)"
   exit 1
 } finally {
-  if ($drive) {
+  if ($startedScan) {
     if ($script:plannedFreeTally) { $script:wouldFreeBytes += (Complete-FreeTally $script:plannedFreeTally).Free }
     $verb = if ($dryRun) { 'would be freed' } else { 'freed' }
     Write-CleanupKinds $verb
     Log ("space ${verb}: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals; hard links shared outside the removal set are not counted; $($script:cannotRemoveCount) folders another account owns cannot be removed and are not counted" -f ($script:wouldFreeBytes / 1GB))
-    Log "free space after: $($drive.AvailableFreeSpace) bytes"
+    $after = Read-PcFreeBytes $drive
+    Log "free space after: $after bytes"
     Log 'all done'
+  }
+  if ($reportDisk -and ($startedScan -or $script:diskReasons.Count)) {
+    $reasons = $script:diskReasons.ToArray()
+    if (-not $reasons.Count) { $reasons = @('No further safe cleanup candidates were found.') }
+    if ($reasons.Count -eq 201) { $reasons += 'More kept items are listed in the janitor log.' }
+    Update-PcDiskAlert $root (Read-PcFreeBytes $drive) $disk.Floor $reasons -Fallback:(-not $startedScan)
   }
   if ($script:log) { $script:log.Dispose() }
   if ($lock) { $lock.Dispose() }

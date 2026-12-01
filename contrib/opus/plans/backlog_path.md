@@ -14,12 +14,15 @@ the Muse review (PR 2500). Reviews from here are Astra plus Muse, posted as PR c
 ## 0. Now: the playtest exe (R484, R319)
 
 Ryan asked for the exe at 16:32 UTC Nov 30: it builds from main bb6eda9f. 2357 and 2444 follow in a later exe.
-R495 (Ryan, 21:20 UTC; FINDINGS 1d904d60): the next full playtest exe is built after roadmap phases 0 to 4 land; until then
+R495 (Ryan, 21:20 UTC; FINDINGS 1d904d60), narrowed by R515 (Ryan, Dec 1 2026): the next full playtest exe is built after
+roadmap phases 0 to 3 land plus every finite content job (Ryan 21:03 UTC: "anything that wasn't standing lanes (e.g.
+sounds, portraits)"): 2366 engine loops and the Wave H redo wired, 2484 admiral portraits in game (2485 music merged Dec 1);
+only the true standing lanes (reviews, runner fixes, clean-ups) keep running after it and are not a gate (Muse review 2587 finding 1). Until then
 Ryan judges by pictures and pick sheets. A short bug-only smoke exe may follow phase 0 (the unblockers below).
 
 Rulings since the playtest (FINDINGS on main):
 - R494: one neutral station for the whole game, not one per faction (2486, section 2).
-- R495: next full playtest after roadmap phases 0 to 4; a bug-only smoke exe may follow phase 0.
+- R495 and R515: next full playtest after roadmap phases 0 to 3 plus finite content (sound 2366, portraits 2484); a bug-only smoke exe may follow phase 0.
 - R496: a class ladder inside the R491 size curve: each class at least 15 percent bigger than the one below, the top tier
   about 1.45 to 1.6 times a battleship, carriers between cruiser and battleship (PR 2481, size_law_check).
 - R497: every top-tier ship (Super-dreadnought, Dreadnought, Battle-barge, Bio-titan, Ark, Tomb-ark) takes two hexes in the
@@ -136,10 +139,18 @@ the layer shaders get their own warm-up in fx.gd under step 0b.
   Corona arc lands bigger and heavier than a small lance, inside the flash counter.
 - **Size law (RC5, PR 2481, R491):** effect sizes come from a ship's L, so they follow PR 2481 with no change of their own;
   the step 1 paired run and the look_bench baselines are taken once after PR 2481 and 2501 both merge, not per effect. Earlier runs are diagnostics only; bakes do not wait.
+- **Ryan's picks of Dec 1 (R506):** the Chorus hit and death look is CH-DEATH-C (torn crimson-umber tissue, yellow-green
+  ichor jets, bone showing, no glowing balls). That settles the B7 flesh choice above; the step 4 Chorus build uses it and
+  still waits on the damage foundation.
 
 ## 2. Ships: contrib/opus/plans/ship_exteriors_plan.md (track 2)
 
 1778 is the tracker. Waves in order, with the agent approach of section 13:
+- **Ryan's picks of Dec 1 (R509, R511, R507, R510):** contrast first: each faction gets one contrast pilot repaint judged in
+  the real game at camera 170 and in close-up equally (issue 2569), before per-detail agents roll out past Sunward; PR 2446
+  (Sunward per-detail kit) has landed. Each faction is then rebaked once, when its per-detail kit lands, carrying every
+  pending exterior fix (2460's fit check recipes, the damage foundation, the contrast pick, the kit); no partial rebakes,
+  and 2460 no longer runs on its own. Hearth (V18_51) is shape D with the G armoured cowl, in Sunward fin style (2483).
 - **Wave 0** (fallbacks, tools): 2392 (Chorus fallback colour), 2425 (diet death-cut caps), 2302 (optional BC7 bake).
   Added (RC7, playtest b1-7, b2-12): DRESS in tools/blender/build_sheets/clash.py (PR 2467 round 2: every piece joins the
   hull's touch graph), run by build.py on every sheet, swept over all 41 build sheets, before any Wave 1 or 2 rebake so every
@@ -199,6 +210,12 @@ view and option A for size (R491) on Nov 30 19:32 to 19:38 UTC. The size law (PR
    bake cache cap (world_bake.gd, 500 MB, hit in 90 s) rises in the same job with an eviction policy, before or with the
    preview stage. Each star layer already has a brightness range (world_sky.gd:470); B5 compares bake, star layers and the
    map shell separately and changes composition, not count.
+   **Ryan's sky pick (R512, Dec 1 2026):** SKY-C's direction. The Hollow Sun is always in the battle sky as a distant
+   feature and changes as the campaign gets closer to it, stage by stage (1 to 3), matching the campaign map. Each map
+   pairs it with one other distant feature for variety (a distant galaxy or similar), never a second nebula or storm
+   layer, because the battle map already has nebulas. Ryan: "having the distant feature with hollow sun always there but
+   changing as you get closer at each stage(1-3) is cool and fits what we're doing on the campaign map. we have nebulas on
+   the battle map so i don't want to just double nebula/storm".
    The map's sky takes its differences as uniforms in world_sky.gd, not map_sky()'s string surgery, and the map's own point
    star shell (map3d_system.gd backdrop) joins or goes, so the map has one star field. The old SKY constant, its entry at
    map3d_system.gd:124 and the unused sky() go together. The podium's Hollow Sun backdrop moves onto the shared sky.
@@ -206,7 +223,7 @@ view and option A for size (R491) on Nov 30 19:32 to 19:38 UTC. The size law (PR
    (after PR 2470, PR 2473 and PR 2462, then 2502 and 2501, before item 1 and layered effects step 1). Pictures wait for it. Stations, wrecks and strike craft follow it. Backlog capitals (1423, 1291, Vanguard,
    2483, docs/ship_pipeline/FLEET.md) are built to it; effect baselines taken once (section 1).
 
-## 4. Standing lanes (no end date)
+## 4. Standing lanes (no end date; not a playtest gate, R515)
 
 256 (outside check), 906 (Artoo sweep), 2251 (Neon review lane, live again Dec 1, R508), 2340 (PC runner fixes; 2458 belongs here), 2366 (Sound
 Wave H, round 2 screened; builds on 2465's weapon weight table and engine table, and replaces ambient_bed.ogg and the

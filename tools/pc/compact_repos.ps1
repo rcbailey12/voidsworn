@@ -8,7 +8,7 @@ $env:GIT_TERMINAL_PROMPT = '0'
 
 function Run-Git {
   $rows = @(Git $args)
-  if ($gitExit -ne 0) { throw "git $($args -join ' ') failed: $($rows -join ' ')" }
+  if ($gitExit -ne 0) { throw "git $($args -join ' ') failed: $(($gitStderr + $rows) -join ' ')" }
   $rows
 }
 function Read-CachedRefs($dir, $prefix) {
@@ -72,7 +72,7 @@ foreach ($mirror in @(Get-PcStorageMirrors $Root)) {
   } finally { if ($lease) { $lease.Dispose() } }
 }
 
-$laneNames = @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j',
+$laneNames = @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','board_k','board_l',
   'work217/slot_deepseek','work217/slot_deepseekpro','work217/slot_kimi','work217/slot_kimicode',
   'work217/slot_sonnet','work217/slot_opus','work217/slot_openai')
 foreach ($lane in $laneNames) {

@@ -10,6 +10,7 @@
 // A listed id that passes (or no longer runs) is an error until it is taken
 // off the list. The pack CHECK count has a ceiling in checks_baseline.json.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../../..');
@@ -241,13 +242,38 @@ function selectionSkips(checks, list) {
 // Issue 1739: a PC lane runs these checks inside its own runner, whose job variables (the issue it holds, its model,
 // its scratch, its watchdog settings) would leak into every fixture that starts a stand-in runner, job or
 // watchdog. runner_selftest's lane fixture passed alone on the PC and failed only inside lanes 1667 and 1693. Each row
-// gets the environment a person's own shell would give it. TEMP stays on the lane's private scratch and PC_GPU_*
-// stays, so a code-only lane still refuses GPU claims.
-const LANE_VARIABLES = /^(?:PC_RUN_TEMP|PC_RUN_SCRATCH|PC_RUNNER_LOCKED_ISSUE|PC_RUNNER_TEST|PC_WAIT_[A-Z_]+|PC_MIRROR_LOCK_WAIT_SECONDS|CODEX_[A-Z_]+|WORK_[A-Z_]+|TMO_[A-Z_]+|CHECKS_OK|NODE_EXIT|PARITY_EXIT)$/i;
+// gets the environment a person's own shell would give it. Keep the GPU lane restrictions.
+const LANE_VARIABLES = /^(?:PC_RUN_[A-Z_]+|PC_RUNNER_[A-Z_]+|PC_TEST_[A-Z_]+|PC_STEP_[A-Z_]+|PC_WAIT_[A-Z_]+|PC_HANDOFF_SID|PC_MIRROR_LOCK_WAIT_SECONDS|CODEX_[A-Z_]+|WORK_[A-Z_]+|TMO_[A-Z_]+|CHECKS_OK|NODE_EXIT|PARITY_EXIT)$/i;
 function rowEnv(env = process.env) {
   const clean = {};
   for (const [name, value] of Object.entries(env)) if (!LANE_VARIABLES.test(name)) clean[name] = value;
   return clean;
+}
+
+function usesPcFixtures(c) {
+  return /^(?:runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
+}
+
+function fixtureParent(env, currentTemp) {
+  // Keep the fixtures beside, not inside, the live scratch when the runner supplies both paths.
+  // The live GUID adds about 50 characters. Git for Windows can otherwise fail inside the deeper salvage fixture.
+  if (env.PC_RUN_TEMP && env.PC_RUN_SCRATCH &&
+      path.resolve(currentTemp) === path.resolve(env.PC_RUN_SCRATCH) &&
+      path.dirname(path.resolve(currentTemp)) === path.resolve(env.PC_RUN_TEMP)) return env.PC_RUN_TEMP;
+  return currentTemp;
+}
+
+function fixtureEnv(env, root) {
+  const clean = rowEnv(env);
+  for (const name of Object.keys(clean)) {
+    if (/^(?:TEMP|TMP|TMPDIR|GIT_.*|USERPROFILE|APPDATA|LOCALAPPDATA|O|R|ROOT|BOARD|ISSUE|ARM|PUSHMODE|CX|OCX|STALL_MIN|CHECK_CAP|PARITY_CAP|OPENCODE_CONFIG(?:_DIR)?|PYTHONPYCACHEPREFIX|VS_ROOT)$/i.test(name)) delete clean[name];
+  }
+  const scratch = path.join(root, 't');
+  const profile = path.join(root, 'p');
+  for (const dir of [scratch, profile, path.join(profile, 'local'), path.join(profile, 'roaming')]) fs.mkdirSync(dir);
+  return { ...clean, TEMP: scratch, TMP: scratch, TMPDIR: scratch, USERPROFILE: profile,
+    APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
+    GIT_CONFIG_GLOBAL: path.join(profile, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
 }
 
 function printRow(row) {
@@ -266,8 +292,20 @@ function failOutput(text) {
 async function execute(c, baseline) {
   const start = Date.now();
   const row = { check: c.name, result: 'FAIL', seconds: 0, detail: '', output: '' };
-  let temp;
+  let temp, fixture;
   try {
+    const isolated = usesPcFixtures(c);
+    if (isolated) {
+      const scratch = os.tmpdir();
+      const parent = fixtureParent(process.env, scratch);
+      try { fixture = fs.mkdtempSync(path.join(fs.realpathSync.native(parent), 'vsc-')); }
+      catch (e) {
+        // An agent sandbox can grant just the current scratch. Post-agent lane checks have the ordinary TEMP rights.
+        if (parent === scratch || !['EACCES', 'EPERM', 'ENOENT'].includes(e.code)) throw e;
+        fixture = fs.mkdtempSync(path.join(fs.realpathSync.native(scratch), 'vsc-'));
+      }
+    }
+    const env = isolated ? fixtureEnv(process.env, fixture) : rowEnv();
     const original = path.join(ROOT, c.file);
     const source = fs.readFileSync(original, 'utf8');
     let childArgs = [original, ...c.args];
@@ -285,7 +323,8 @@ async function execute(c, baseline) {
     }
     const run = await new Promise(resolve => {
       // Issue 1194: tmo.bat hands steps to the installed tools_live copy; a check tests this checkout's own watchdog.
-      const child = spawn(process.execPath, childArgs, { cwd: ROOT, env: { ...rowEnv(), VS_ROOT: ROOT, TMO_OWN_COPY: '1' }, windowsHide: true });
+      const child = spawn(process.execPath, childArgs, { cwd: fixture || ROOT,
+        env: { ...env, VS_ROOT: fixture || ROOT, TMO_OWN_COPY: '1' }, windowsHide: true });
       let output = '', error, timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -326,6 +365,11 @@ async function execute(c, baseline) {
     row.detail = (row.result === 'SKIP' ? 'SKIP: ' : 'FAIL: ') + e.message;
   } finally {
     if (temp) fs.rmSync(temp, { recursive: true, force: true });
+    // Keep failure evidence. Remove only the directory mkdtemp returned, once its child closed.
+    if (fixture && row.result !== 'FAIL') {
+      try { fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 3 }); }
+      catch (e) { console.log('Fixture kept: ' + fixture + ' (' + e.code + ')'); }
+    }
     row.seconds = Math.round((Date.now() - start) / 10) / 100;
     row.detail = ascii(row.detail).replace(/[\r\n\t]+/g, ' ');
   }
@@ -400,4 +444,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { selectionSkips, rowEnv, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
+module.exports = { selectionSkips, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
