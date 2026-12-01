@@ -75,6 +75,13 @@ func _check_bursts(fx) -> void:
 	for i in 7 * 10:
 		legacy_rng.randf()
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true)
+	if LAYERS.on("debris") and not _lw_debris():
+		# The "all" split also turns on the 2419 debris layer (fx/layers/debris.gd hit_debris). It draws its own graded
+		# plates, mids and chips from its own seeded generator in place of today's recipe, so the draw count, piece order,
+		# paint packing and lead-piece rules below (today's recipe) only apply with that layer off. The 2419 layer's own
+		# checks live on its PR (2498); here the hit must still throw hull fragments.
+		_check(pool.emitted > 0, "debris layer: a macro hit still throws hull fragments")
+		return
 	_check(fx.rng.state == legacy_rng.state, "Later effects keep their seeded random sequence")
 	var macro_pieces: int = pool.emitted
 	if _lw_debris():
