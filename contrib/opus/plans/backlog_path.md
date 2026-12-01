@@ -199,6 +199,12 @@ view and option A for size (R491) on Nov 30 19:32 to 19:38 UTC. The size law (PR
    bake cache cap (world_bake.gd, 500 MB, hit in 90 s) rises in the same job with an eviction policy, before or with the
    preview stage. Each star layer already has a brightness range (world_sky.gd:470); B5 compares bake, star layers and the
    map shell separately and changes composition, not count.
+   **Ryan's sky pick (R512, Dec 1 2026):** SKY-C's direction. The Hollow Sun is always in the battle sky as a distant
+   feature and changes as the campaign gets closer to it, stage by stage (1 to 3), matching the campaign map. Each map
+   pairs it with one other distant feature for variety (a distant galaxy or similar), never a second nebula or storm
+   layer, because the battle map already has nebulas. Ryan: "having the distant feature with hollow sun always there but
+   changing as you get closer at each stage(1-3) is cool and fits what we're doing on the campaign map. we have nebulas on
+   the battle map so i don't want to just double nebula/storm".
    The map's sky takes its differences as uniforms in world_sky.gd, not map_sky()'s string surgery, and the map's own point
    star shell (map3d_system.gd backdrop) joins or goes, so the map has one star field. The old SKY constant, its entry at
    map3d_system.gd:124 and the unused sky() go together. The podium's Hollow Sun backdrop moves onto the shared sky.
