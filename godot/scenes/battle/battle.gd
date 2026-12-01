@@ -163,7 +163,10 @@ var tip_shown_slots := {}
 var tip_handed := false
 var tip_enemy_done := false
 var tip_shot := false
-var bot := false
+var bot := false:
+	set(v):
+		bot = v
+		_sync_handoff()
 var bot_t := 0.0
 var bot_moved := {}
 var bot_ab := {}
@@ -824,6 +827,7 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	_sync_handoff()
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_hull_analysis()
 	_build_gen += 1
@@ -6067,6 +6071,11 @@ func _input(e: InputEvent) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if _deployment_api != null or api == null or (e is InputEventMouse and hud.get("endcard") != null):
 		return
+	# Issue 2463 (Neon on PR 2470): under the "Preparing the battle" cover nothing behind it takes a key (Esc, the camera
+	# and view keys); the cover's own sheet already stops the mouse (hud.gd loading()).
+	if e is InputEventKey and (warming or hud.get("load_cover") != null):
+		get_viewport().set_input_as_handled()
+		return
 	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
 	if kill_hold_until > 0.0 and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
@@ -6963,28 +6972,24 @@ func _hand_over() -> void:
 		sfx.turn("player")
 
 
-# true when the acting ship cannot do anything more this round: no movement left, no gun that can fire at any enemy,
-# no ability, boarding or ram, and no brace (turning in place is not counted: see docs/shots/f1 README, vetoable)
+# Issue 2463: a person's ship ends from the shared verdict, with its toast; a bot's from the rules' own test. Follows the
+# current controller: the capture modes hand the battle to the bot mid-game (Astra round 3).
+func _sync_handoff() -> void:
+	if api != null and "human_handoff" in api:
+		api.human_handoff = not bot and not showcase
+
+
+# true when the acting ship cannot do anything more this round. Issue 2463 (R490): the answer is the rules' one,
+# canStillAct through ui_info "can_act" (moves left, a gun that can hit, a useful ability, boarding, ram, Brace), shared
+# with the End ship step below and the AI. Turning in place is not counted (docs/shots/f1 README, vetoable).
 func _nothing_left(id: String) -> bool:
 	var u: Dictionary = VU.get(id, {})
 	if u.is_empty() or u["dead"] or not u["active"]:
 		return false
-	if int(u.get("moveLeft", 0)) > 0:
-		return false
 	var ui := _ui(id)
-	if ui.is_empty():
+	if ui.is_empty() or not ui.has("can_act"):
 		return false
-	for w in ui.get("weapons", []):
-		for t in w.get("targets", []):
-			if t.get("can", false):
-				return false
-	if bool(ui.get("ability", {}).get("ready", false)):
-		return false
-	if not (ui.get("board", []) as Array).is_empty() or ui.get("ram") != null:
-		return false
-	if bool(ui.get("orders", {}).get("brace", false)):
-		return false
-	return true
+	return not bool(ui["can_act"])
 
 
 func _auto_end(id: String) -> void:
@@ -7996,6 +8001,7 @@ func _card_info() -> Dictionary:
 			ready += 1
 	var bear := _red_ring_guns()
 	var nothing := _nothing_left(id)
+	var spent := not bool(ui.get("can_act", true))   # issue 2463: End ship lights from the same answer as the auto end
 	var braced: bool = u["braced"]
 	var can_brace := bool(ui.get("orders", {}).get("brace", false))
 	var mv_st := "now"
@@ -8013,11 +8019,11 @@ func _card_info() -> Dictionary:
 	elif fired:
 		mv_st = "now" if mleft > 0 else ("done" if moved else "off")
 		fi_st = "now" if bear > 0 else "done"
-		en_st = "now" if bear == 0 and mleft == 0 else "todo"
+		en_st = "now" if spent else "todo"
 	elif mleft <= 0:
 		mv_st = "done" if moved else "off"
 		fi_st = "now" if bear > 0 else "off"
-		en_st = "now" if bear == 0 else "todo"
+		en_st = "now" if spent else "todo"
 	var steps := [
 		{"n": 1, "label": "Move", "detail": "%d of %d left" % [maxi(mleft, 0), maxi(speed_v, mleft)] if not fired or mleft > 0 else ("moved" if moved else "held"), "st": mv_st},
 		{"n": 2, "label": "Fire", "detail": ("braced" if braced else ("%d of %d guns ready" % [ready, guns] + (", %d can fire now" % bear if ready > 0 else ""))), "st": fi_st},
