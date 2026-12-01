@@ -126,14 +126,11 @@ if defined TLV (
 if errorlevel 1 exit /b 14
 rem Validate and claim before checkout, Base/resume merges, preflight or agent work (issue 888).
 if not defined CODEX_CAP set "CODEX_CAP=21600"
-rem Optional speed tier (Ryan, Dec 1 2026, R514): CODEX_SERVICE_TIER=priority (Fast). Any other value is refused (ultrafast is not offered for sol or astra on this account, PC probe Dec 1).
+rem Optional Fast tier (Ryan, Dec 1 2026, R514): when CODEX_FAST is defined, add -c service_tier=priority.
+rem Only "defined" is tested, so the value is never expanded into the command line (Codex sol on PR 2599).
 set "CODEX_TIER_ARG="
-if not defined CODEX_SERVICE_TIER goto :tierdone
-set "CODEX_TIER_IN=%CODEX_SERVICE_TIER:"=%"
-if /i "%CODEX_TIER_IN%"=="priority" set "CODEX_TIER_ARG=-c service_tier=priority"
-if not defined CODEX_TIER_ARG (echo refused: CODEX_SERVICE_TIER may only be priority>> "%O%\result.txt" & exit /b 2)
-echo service tier requested, not proof Codex served it: %CODEX_TIER_ARG%>> "%O%\result.txt"
-:tierdone
+if defined CODEX_FAST set "CODEX_TIER_ARG=-c service_tier=priority"
+if defined CODEX_FAST echo service tier requested, not proof Codex served it: priority>> "%O%\result.txt"
 %COMMON% announce "%O%" "%N%" codex "%R%" "%CODEX_CAP%" "codex_issue.bat %N%" "%PUSHMODE%" "%ASSIGNED_BRANCH%"
 if errorlevel 1 exit /b 14
 set "SPARSE="
