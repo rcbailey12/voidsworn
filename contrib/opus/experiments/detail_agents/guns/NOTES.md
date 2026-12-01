@@ -278,9 +278,9 @@ The new casemate:
 - Finals at samples 16.
 
 **Pictures:**
-- voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg (round 4).
-- The `_pair` files compare 37e8e158 (the original cones) with round 4.
-- The `_round3_vs_round4_pair` files compare round 3 with round 4. The round 2 against round 3 pairs are removed.
+- voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg were round 4 here; round 5 replaced them.
+- The `_pair` files compared 37e8e158 (the original cones) with round 4; they now show round 5.
+- The `_round3_vs_round4_pair` files were removed in round 5 (see `_round4_vs_round5_pair`).
 
 **Fit (all seven sheets, final):** S10, S11, S8, S9, S9O, SF3 and SB4 all have CLASH, MOUNT, STRUT, DRESS, CROSS, ARC, SENSOR,
 SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
@@ -293,3 +293,75 @@ SWEEP, EXHAUST, EXIT and LANE at 0, and weapon match PASS.
   fuse showing on the crown. Either is a design call.
 - Close up there is a thin dark sliver where the housing's foot wall meets the deck crown on the outer side. It is minor, and
   the paint stack's AO should soften it.
+
+## Round 5: the bore holds the torpedo the game draws (Codex on PR 2446)
+
+Codex placed the checked-in Sunward torpedo at both launch points at battle scale: the accent round (pulse 1.6) cut both rims.
+The sweep here finds more than that: at round 4's bore (0.082) even the plain 1.0 round touched the rim, sleeve, loading
+rings, bore floor, seated nose, casemate and deck.
+
+**The drawn round** (model units of the sheet; world = model x 1.602):
+- The hull is drawn 9.5 x 1.6 = 15.2 long, and the model is 9.488 long, so S is 1.602.
+- ka = max(15.2 / 24, VIS_K_FIRE 0.75) = 0.75. The round is drawn at rk = 0.75 x pulse x ROUND_SIZE 0.5 (0.375 world at 1.0,
+  0.6 at 1.6). It starts with its origin on the muzzle and slides 3.5 x 0.75 x pulse world straight out along the tube.
+- voidsworn_torp.glb: body radius about 0.30, the stern fins' tips at 0.417, and the tail 1.187 behind its origin.
+- Fin-tip radius: 0.098 at pulse 1.0, 0.109 at 1.12 (the largest plain pulse) and 0.156 at the 1.6 accent.
+- The tail at release sits 0.278 behind the muzzle at 1.0 and 0.444 at 1.6. Half the round starts inside the tube.
+- For a level tube, LAUNCH_MAX_RISE never applies. `_launch_dir` keeps the tube's own axis and lowers only a tube that
+  points more than 20 degrees up. The sweep still reports a slide tipped 20 degrees up as a worst case. It touches the sleeve
+  at 1.12 and 1.6: the round pivots about the muzzle, so its tail drops 0.15 inside the bore. Clearing that would take a bore
+  about 0.3, twice this one again.
+
+**Changes:**
+- Kit: `_torpedo_casemate` takes R as the bore radius, plus a `tail` (how far behind the muzzle the released round's tail
+  sits).
+- Rim: inner radius 1.025 R and outer 1.12 R, standing 0.1 R proud of the face.
+- Rings, nose and floor: the loading rings, the seated nose and the bore floor start 0.12 R behind that tail.
+- Crown and section: the crown runs flat over the bore, then fades over the rest of the run. The section's chamfers are
+  scaled to the larger R.
+- `torpedo_pair` passes `tail` through.
+- Sheet: TUBE_R 0.095 (bore 0.082) to 0.165, so the bore grew 2.0 times. TUBE_TAIL is 0.45 and TUBE_Y is 0.22 to 0.195 (the
+  rims sit a thin web apart). TUBE_Z is 0.355 to 0.45, so the round's fins clear the deck ahead of the muzzle. TUBE_X is 2.642
+  to 2.664, keeping the muzzles at x 2.68. The run is 0.95 to 1.3.
+
+**Clearances:** the closest approach to the round's envelope over the whole slide. The envelope is the fins swept all round,
+so it is conservative.
+
+| piece | pulse 1.0 | pulse 1.12 | pulse 1.6 |
+|---|---|---|---|
+| rim | 0.070 | 0.058 | 0.012 |
+| sleeve | 0.066 | 0.054 | 0.0075 |
+| loading rings | 0.204 | 0.170 | 0.042 |
+| bore floor | 0.437 | 0.403 | 0.270 |
+| seated nose | 0.225 | 0.192 | 0.058 |
+| casemate | 0.066 | 0.054 | 0.0075 |
+| hull | 0.076 | 0.062 | 0.006 |
+
+The sleeve is the bore wall, so the sleeve and casemate rows are the same surface.
+
+**The test** (the Board: so this cannot come back):
+- tools/torpsweep.py runs inside dbuild.py on every sheet with a torp launcher. It sweeps the real glb at pulse 1.0, 1.12 and
+  1.6 from each launch point.
+- Any touch counts in fit_counts as TORP_SWEEP. fitgate.py lists TORP_SWEEP as required, so a missing count fails too.
+- torpsweep_selftest.py: a planted round 4 bore fails (12 touching poses), and so do fittings at the mouth. The sheet's bore
+  passes. A sheet with no torp launcher scores 0.
+- Planted in a real build (TUBE_R 0.082), dbuild fails with "fit count TORP_SWEEP = 6".
+- tools/torpclear.py prints the same sweep piece by piece.
+
+**Triangles:**
+- bow_launcher: 2,216 to 2,504.
+- S11 outside: 53,714 to 52,602. The hull kind drops 19,548 to 18,148, the plating where the larger casemate now sits.
+
+**Look:** visibly larger at camera 26. The casemate is now a tall chamfered block on the bow, about twice round 4's height
+above the deck (about 0.39 against 0.2), and wider. It is no longer the low swelling Ryan saw. Pictures:
+- `_round4_vs_round5_pair` and the updated `_pair` files.
+- voidsworn_S11_guns_torpedo_close.jpg and voidsworn_S11_guns_torpedo_cam26.jpg.
+
+The bore cannot stay small while the game draws the accent torpedo 0.156 across its fins. A game-side cap would keep the small
+casemate, for example the torpedo's accent pulse held to the plain range (1.12), or a smaller ROUND_SIZE for the torp. With
+the cap at 1.12, the bore would be about 0.115 (1.4 times round 4) with the tail at 0.31. That is a godot/ change, outside this
+job: a call for the Board and Ryan.
+
+**Fit (all seven sheets, final):**
+- S10, S11, S8, S9, S9O, SF3 and SB4 all have the 11 counts plus TORP_SWEEP at 0, and weapon match PASS.
+- Outside totals: S10 93,308, S11 52,602.

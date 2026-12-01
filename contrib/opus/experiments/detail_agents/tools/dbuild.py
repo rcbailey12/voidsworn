@@ -16,10 +16,16 @@ except SystemExit as e:
 import bpy
 if rc:
     print('DBUILD FAIL: build.py exited', rc); sys.exit(rc)
-m = json.load(open(os.path.join(out, code + '_model.json')))
+mpath = os.path.join(out, code + '_model.json')
+m = json.load(open(mpath))
 # Artoo on PR 2446: build.py's fit mode exits 0 whatever the counts, so the gate is checked here, before anything is saved
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fitgate
+# Codex on PR 2446 (round 5): the drawn torpedo swept out of every torp launcher at battle scale, touching nothing (torpsweep.py);
+# its failures are a fit count, so fitgate fails them like any other
+import torpsweep
+m.setdefault('fit_counts', {})['TORP_SWEEP'] = torpsweep.gate(bpy, m, code, log=lambda s: print('DBUILD', s))
+json.dump(m, open(mpath, 'w'), indent=1)
 bad = fitgate.problems(m)
 if bad:
     print('DBUILD FAIL:', '; '.join(bad)); sys.exit(1)
