@@ -1,0 +1,61 @@
+{
+  "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-9-pearl-iris.jpg",
+  "date": "2026-12-02T05:03:13Z",
+  "sources": [
+    {
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "d61b3c40d81817a3eec335bb4c4da1245f547dffcba94f060db80c0d53156040"
+  ],
+  "stamp_template_sha256": "3e94ccd4c4894db910c47adf855ebf4ee8faedca939e0ae07455f37147e6b63f",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "d259c523217f4e6ade6e3a2da47f10c1717bf8d3f035c179876b0d0e495fada0",
+  "issue": 2621,
+  "run": 3,
+  "decisionOption": "GW-9",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept. Create one portrait of Tamsa of the Clear Aperture, the same ancient Glasswright admiral and master optician as in images 1 (GW-2, clean wedge of milk-glass face and deep ash-brown hood) and 2 (GW-7, distinctly elongated neck, extended skull, dropped hood, sinewy four arms, optical workbench). Blend those two exact concepts. Image 3 is Sable, a negative anatomy and eye reference only, positive reference for gritty painted texture and grounded shadows. Match the first two portraits' oblique three-quarter pose looking right, cool circular workshop window upper right, one working hand raised right, and waist-up painterly realism. Give clear space and light to the face and neck near the upper middle, keep head below top margin. Rugged frayed and layered brown work robes cover the torso, aged flesh appears milky translucent pearl where thin, with restrained specular glass edges. Worn brass optician fittings, quiet grief and dignity. Alien anatomy with no human lips, nose, ears or human-spaced gaze. No wings, glass body, human, robot, fantasy armor, teeth, red, warm or emissive eyes, small dark beads, recessed eye sockets, text, graphic frame or watermark. Portrait format.\n\nGW-2 dominant. A broad clean mask plate with a long squared double-keel jaw and a modest neck extension within a deep pointed hood. One big raised circular nacre iris lens integral to the high forward temple, pale concentric frosted rings with a light silver center, no black pupil or socket. Stitch-repaired shoulder cowl and a small pendant loupe. The oval lens reads emphatically as one passive organ, not jewelry or red eyes.",
+  "generated_image_sha256": "5b27998967e72240c78f3d93e274f349c6866bdc50ee8a9dc9d7ba3f926e617a",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-2-milk-glass-skin.jpg",
+      "sha256": "3864ec300c368a291596db64bca397cd301ccbd3324ff41fca4b8421d991775d",
+      "role": "GW-2 run 2 reference: milk-glass skin and clean mask face"
+    },
+    {
+      "path": "docs/shots/issue-2621-codex/gw-7-long-necked-artisan.jpg",
+      "sha256": "3e8fe5df79499bf299a0e19209e1ff00092779d140e85811cb276e607db01af1",
+      "role": "GW-7 run 2 reference: long neck and artisan silhouette"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "Sable tone reference and negative eye reference"
+    }
+  ]
+}

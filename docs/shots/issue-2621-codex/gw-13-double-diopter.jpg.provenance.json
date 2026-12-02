@@ -1,0 +1,61 @@
+{
+  "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-13-double-diopter.jpg",
+  "date": "2026-12-02T05:03:15Z",
+  "sources": [
+    {
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "cc302442eef61c28ea36ecb4c4233f18c97581a06c189825198e5080d9385b5b"
+  ],
+  "stamp_template_sha256": "19dbe0bb3fd7a51bb500753a9819d797663e288fc840e9839fa1fbcb0e88e60b",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "e5c86856d67c43347cf950b106d92c6dd36f11bf3c6f058dcb7f251581d63a8b",
+  "issue": 2621,
+  "run": 3,
+  "decisionOption": "GW-13",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept. Create one portrait of Tamsa of the Clear Aperture, the same ancient Glasswright admiral and master optician as in images 1 (GW-2, clean wedge of milk-glass face and deep ash-brown hood) and 2 (GW-7, distinctly elongated neck, extended skull, dropped hood, sinewy four arms, optical workbench). Blend those two exact concepts. Image 3 is Sable, a negative anatomy and eye reference only, positive reference for gritty painted texture and grounded shadows. Match the first two portraits' oblique three-quarter pose looking right, cool circular workshop window upper right, one working hand raised right, and waist-up painterly realism. Give clear space and light to the face and neck near the upper middle, keep head below top margin. Rugged frayed and layered brown work robes cover the torso, aged flesh appears milky translucent pearl where thin, with restrained specular glass edges. Worn brass optician fittings, quiet grief and dignity. Alien anatomy with no human lips, nose, ears or human-spaced gaze. No wings, glass body, human, robot, fantasy armor, teeth, red, warm or emissive eyes, small dark beads, recessed eye sockets, text, graphic frame or watermark. Portrait format.\n\nEven blend with a mid-long neck arcing forward. Key visual requirement at thumbnail size: exactly TWO unmistakable large touching convex opal lenses GROWN OUT OF the forehead and forward upper cheek, arranged in a conspicuous VERTICAL snowman stack at the frontmost end of the head. The top lens is silver-blue, the second is lilac pearl. Make their distinct asymmetrical oval outlines readable from a few meters away and keep the two lenses on the raised pale face surface, never in dark eyeholes. Not a strip, a visor, two human-spaced eyes, or a forehead gleam. The bone shell has a blunt stepped chisel shape, cheeks are otherwise clean. Make the worn split cowl frame a pale grey patchwork apron with crossed straps, and place a round brass lens carrier in Tamsa's working hand. Keep the raised hand and workshop framing from the same portrait.",
+  "generated_image_sha256": "10134ae08b9119ced8cf9354f0bd1804c185e6825e46e01498baedb3ac11f8d1",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-2-milk-glass-skin.jpg",
+      "sha256": "3864ec300c368a291596db64bca397cd301ccbd3324ff41fca4b8421d991775d",
+      "role": "GW-2 run 2 reference: milk-glass skin and clean mask face"
+    },
+    {
+      "path": "docs/shots/issue-2621-codex/gw-7-long-necked-artisan.jpg",
+      "sha256": "3e8fe5df79499bf299a0e19209e1ff00092779d140e85811cb276e607db01af1",
+      "role": "GW-7 run 2 reference: long neck and artisan silhouette"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "Sable tone reference and negative eye reference"
+    }
+  ]
+}

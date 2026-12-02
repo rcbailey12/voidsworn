@@ -1,0 +1,256 @@
+{
+  "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "glasswright-heads-run-3.jpg",
+  "date": "2026-12-02T05:03:16Z",
+  "sources": [
+    {
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "gw-9-pearl-iris.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:13Z",
+      "image_sha256": "d259c523217f4e6ade6e3a2da47f10c1717bf8d3f035c179876b0d0e495fada0",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-10-ribbon-visor.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:13Z",
+      "image_sha256": "8f53d3b70c5d900665163d73a395d6e445df42e76638f6938234fb221081f092",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-11-prism-brow.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:14Z",
+      "image_sha256": "5aeadbfe01c3d47d00182e0803e4f88456c993396d28b0fd7bf19d500fcdfec3",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-12-veiled-focus.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:14Z",
+      "image_sha256": "75dd03cd0e9a223542c49f139729a7aa42b4bb0d49d809f167e2d42275ad1af4",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-13-double-diopter.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:15Z",
+      "image_sha256": "e5c86856d67c43347cf950b106d92c6dd36f11bf3c6f058dcb7f251581d63a8b",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-14-crest-aperture.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:15Z",
+      "image_sha256": "10fb7d0bfe805c327c5771a57d4fb39d4297a9b2452d307d6d232a4da70a3b84",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-15-stacked-optics.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:15Z",
+      "image_sha256": "c54b0d8f6d4f876a50363fe06965a63cf00df12ca8d9ec5f1908651bbadf4883",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-16-split-faceplate.jpg",
+      "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T05:03:16Z",
+      "image_sha256": "7b344e0fad9713de3f4f7183fe56ea2c7be6f7ec965d5ce8598a857890ba6b8d",
+      "sources": [
+        {
+          "source_commit": "e0152ca0f9c1e79846f47539bd4113bcca2f1229",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-2-milk-glass-skin.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:11Z",
+      "image_sha256": "3864ec300c368a291596db64bca397cd301ccbd3324ff41fca4b8421d991775d",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-7-long-necked-artisan.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:12Z",
+      "image_sha256": "3e8fe5df79499bf299a0e19209e1ff00092779d140e85811cb276e607db01af1",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    124
+  ],
+  "strip_sha256": [
+    "9354937c64a2b60e5ce04217553632e07a218c6b043e201da07c95256acde4c9"
+  ],
+  "stamp_template_sha256": "2c8f15628ad8336daea954546e578c70f23a62a4c73eb3e8cffe51901399fe1f",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAAB8CAIAAADM79waAAAB4klEQVR4nO3XMREAIBADwQcPNHT4N4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBYEof294BSKiXe+UAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "25bc09358f191a34b3a5b3356f0f224753cfa4a0e16da5cedd5cfd4a7eba4a79",
+  "issue": 2621,
+  "run": 3,
+  "medium": "Contact sheet of Codex built-in imagegen concepts",
+  "decisionOptions": [
+    "GW-9",
+    "GW-10",
+    "GW-11",
+    "GW-12",
+    "GW-13",
+    "GW-14",
+    "GW-15",
+    "GW-16"
+  ],
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-2-milk-glass-skin.jpg",
+      "sha256": "3864ec300c368a291596db64bca397cd301ccbd3324ff41fca4b8421d991775d",
+      "role": "GW-2 run 2 reference: milk-glass skin and clean mask face"
+    },
+    {
+      "path": "docs/shots/issue-2621-codex/gw-7-long-necked-artisan.jpg",
+      "sha256": "3e8fe5df79499bf299a0e19209e1ff00092779d140e85811cb276e607db01af1",
+      "role": "GW-7 run 2 reference: long neck and artisan silhouette"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "Sable tone reference and negative eye reference"
+    }
+  ]
+}
