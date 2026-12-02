@@ -579,12 +579,65 @@ func _radial_halo_stats(img: Image) -> Dictionary:
 	}
 
 
+func _measure_real_cubemap_shear(b, tag: String, rev_base: float, frames := 60) -> Dictionary:
+	# Instruments the ACTUAL world._sky_mat (SKY.SKY AT_CUBEMAP_PASS) without swapping shaders.
+	# Checks EVERY consecutive frame across `frames` frames of scene_t shear (0.0 -> 10.0) with zero
+	# _sky_mat mutation, then runs a positive control dirtying cubemap_probe_rev at scene_t=10.0.
+	var mat: ShaderMaterial = b.world._sky_mat
+	if mat == null:
+		return {"tag": tag, "instrumented_real_sky_shader": false, "frames_checked": 0, "cubemap_refreshes": -1, "positive_control_fired": false, "passed": false}
+	_set_scene_t_checked(0.0, tag + "_t0")
+	mat.set_shader_parameter("cubemap_probe_encode", 1.0)
+	mat.set_shader_parameter("cubemap_probe_rev", rev_base)
+	var img0 := _crop_center(await _capture_img(24), 420, 420)
+	var rgb0 := _sphere_mean_rgb(img0, 0.30)
+	var r0 := rgb0.x
+	var g0 := rgb0.y
+	var refreshes := 0
+	var prev_r := r0
+	var r_last := r0
+	var max_r_delta := 0.0
+	for f in frames:
+		RenderingServer.global_shader_parameter_set(&"scene_t", float(f + 1) * (10.0 / float(frames)))
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var cur_r := _sphere_mean_rgb(_crop_center(root.get_texture().get_image(), 420, 420), 0.30).x
+		var d_from_start := absf(cur_r - r0)
+		if d_from_start > max_r_delta:
+			max_r_delta = d_from_start
+		if absf(cur_r - prev_r) > 0.015:
+			refreshes += 1
+			prev_r = cur_r
+		r_last = cur_r
+	# Positive control on the SAME real SKY.SKY material: dirty cubemap_probe_rev while scene_t=10.0.
+	mat.set_shader_parameter("cubemap_probe_rev", rev_base + 1.0)
+	var img_dirty := _crop_center(await _capture_img(24), 420, 420)
+	var r_dirty := _sphere_mean_rgb(img_dirty, 0.30).x
+	var ctrl_ok := (r_dirty - r0) > 0.15
+	mat.set_shader_parameter("cubemap_probe_encode", 0.0)
+	mat.set_shader_parameter("cubemap_probe_rev", 0.0)
+	_set_scene_t_checked(0.0, tag + "_reset")
+	await _frames(8)
+	return {
+		"tag": tag,
+		"instrumented_real_sky_shader": true,
+		"frames_checked": frames,
+		"cubemap_refreshes": refreshes,
+		"r_t0": snappedf(r0, 0.0001),
+		"r_t60": snappedf(r_last, 0.0001),
+		"max_r_delta_during_shear": snappedf(max_r_delta, 0.0001),
+		"real_pass_lum_g": snappedf(g0, 0.0001),
+		"r_after_dirty": snappedf(r_dirty, 0.0001),
+		"positive_control_fired": ctrl_ok,
+		"passed": ctrl_ok and refreshes == 0 and frames >= 60,
+	}
+
+
 func _capture_radiance_probe(b) -> Dictionary:
 	# Real GPU radiance cubemap probe using a chrome mirror sphere reflecting only the sky radiance cubemap:
-	#   (a) isolates Hollow Sun alone (stage=3, companion="") -> proves Sun contributes to cubemap
-	#   (b) isolates P1 Galaxy alone (stage=0, companion="P1") -> proves P1 contributes to cubemap
-	#   (c) advances scene_t across 60 frames with both active + runs a live scene_t canary sky shader
-	#       with positive control to empirically count actual AT_CUBEMAP_PASS updates during shear.
+	#   (a) isolates Hollow Sun alone (stage=3, companion="") -> presence + 60-frame every-frame instrumented refresh count
+	#   (b) isolates P1 Galaxy alone (stage=0, companion="P1") -> presence + 60-frame every-frame instrumented refresh count
+	#   (c) confirms visual stability across 60 frames of disc shear with both landmarks active.
 	for v in b.views.values(): v.visible = false
 	if b.board != null: b.board.visible = false
 	_set_fx_clock_frozen(b, true)
@@ -618,22 +671,26 @@ func _capture_radiance_probe(b) -> Dictionary:
 	_assert_free_pose(b, ppose, "radiance_off")
 	_save_shot(img_off, "radiance_probe_off.png", true)
 
-	# 2. Isolated Hollow Sun ONLY (companion="")
+	# 2. Isolated Hollow Sun ONLY (companion=""): beauty reflection + real AT_CUBEMAP_PASS 60-frame refresh count
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "hs_dir_world": reflect_dir, "animate_disc": true, "viewport_height": float(res.y)})
 	var img_sun_only := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_sun_only")
 	_save_shot(img_sun_only, "radiance_probe_sun_only.png", true)
+	var sun_only_shear := await _measure_real_cubemap_shear(b, "sun_only_shear", 1.0, 60)
+	_assert_free_pose(b, ppose, "radiance_sun_only_shear")
 
-	# 3. Isolated P1 Galaxy ONLY (stage=0, aimed behind camera so mirror sphere reflects P1 dead-centre)
+	# 3. Isolated P1 Galaxy ONLY (stage=0): beauty reflection + real AT_CUBEMAP_PASS 60-frame refresh count
 	b.world.apply_sky_preview({"stage": 0, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 		"quality": quality, "gas_detail": true, "gal_dir_world": reflect_dir, "gal_width_deg": 8.0,
 		"gal_roll_deg": -8.0, "viewport_height": float(res.y)})
 	var img_gal_only := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_gal_only")
 	_save_shot(img_gal_only, "radiance_probe_gal_only.png", true)
+	var gal_only_shear := await _measure_real_cubemap_shear(b, "gal_only_shear", 10.0, 60)
+	_assert_free_pose(b, ppose, "radiance_gal_only_shear")
 
-	# 4. Both landmarks ON + 60 frames of scene_t disc shear (no _sky_mat mutation)
+	# 4. Both landmarks ON + 60 frames of scene_t disc shear visual confirmation
 	b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 		"quality": quality, "gas_detail": true, "hs_dir_world": reflect_dir,
 		"gal_dir_world": Vector3(-0.35, 0.18, -0.92).normalized(), "animate_disc": true, "viewport_height": float(res.y)})
@@ -653,75 +710,25 @@ func _capture_radiance_probe(b) -> Dictionary:
 	var gal_only_diff := _image_diff_stats(img_off, img_gal_only, 0.36)
 	var shear_sphere := _image_diff_stats(img_on_t0, img_on_t60, 0.36)
 
-	# 5. Live AT_CUBEMAP_PASS update-counter canary (global uniform scene_t, NO built-in TIME, PROCESS_MODE_INCREMENTAL).
-	# Directly measures whether changing global scene_t triggers cubemap re-renders, with a positive control.
-	var we_node = b.world.get_parent().get_node_or_null("WorldEnvironment")
-	var env: Environment = we_node.environment if we_node != null else null
+	var env: Environment = b.env if ("env" in b and b.env is Environment) else null
 	var proc_inc := env != null and env.sky != null and env.sky.process_mode == Sky.PROCESS_MODE_INCREMENTAL
 	var refl_sky := env != null and env.reflected_light_source == Environment.REFLECTION_SOURCE_SKY
-	var canary_updates_during_shear := -1
-	var canary_r_t0 := 0.0
-	var canary_r_t60 := 0.0
-	var canary_r_after_dirty := 0.0
-	var canary_positive_control_ok := false
-	if env != null and env.sky != null:
-		var saved_mat: Material = env.sky.sky_material
-		var canary_sh := Shader.new()
-		canary_sh.code = """
-shader_type sky;
-global uniform float scene_t;
-uniform float probe_rev = 0.0;
-void sky() {
-	if (AT_CUBEMAP_PASS) {
-		COLOR = vec3(clamp(scene_t * 0.1 + probe_rev * 1e-6, 0.0, 1.0), 0.15, 0.0);
-	} else {
-		COLOR = vec3(0.02, 0.02, 0.05);
-	}
-}
-"""
-		var canary_mat := ShaderMaterial.new()
-		canary_mat.shader = canary_sh
-		canary_mat.set_shader_parameter("probe_rev", 1.0)
-		env.sky.sky_material = canary_mat
-		_set_scene_t_checked(0.0, "canary_t0")
-		var c_img0 := _crop_center(await _capture_img(20), 420, 420)
-		canary_r_t0 = _sphere_mean_rgb(c_img0, 0.30).x
-		canary_updates_during_shear = 0
-		var prev_r := canary_r_t0
-		for f in 60:
-			RenderingServer.global_shader_parameter_set(&"scene_t", float(f + 1) * (10.0 / 60.0))
-			await process_frame
-			if (f + 1) % 10 == 0:
-				await RenderingServer.frame_post_draw
-				var cur_r := _sphere_mean_rgb(_crop_center(root.get_texture().get_image(), 420, 420), 0.30).x
-				if absf(cur_r - prev_r) > 0.02:
-					canary_updates_during_shear += 1
-					prev_r = cur_r
-				canary_r_t60 = cur_r
-		# Positive control: dirtying the sky material at scene_t=10.0 must trigger AT_CUBEMAP_PASS and raise red channel.
-		canary_mat.set_shader_parameter("probe_rev", 2.0)
-		var c_dirty := _crop_center(await _capture_img(20), 420, 420)
-		canary_r_after_dirty = _sphere_mean_rgb(c_dirty, 0.30).x
-		canary_positive_control_ok = (canary_r_after_dirty - canary_r_t0) > 0.15
-		env.sky.sky_material = saved_mat
-		await _frames(6)
 
 	probe.queue_free()
 	_set_scene_t_checked(0.0, "radiance_reset")
+	var sun_ok := float(sun_only_diff["max_diff"]) > 0.02
+	var gal_ok := float(gal_only_diff["max_diff"]) > 0.008
 	var out_dict := {
 		"sun_only_sphere_diff": sun_only_diff,
 		"gal_only_sphere_diff": gal_only_diff,
 		"shear_60f_sphere_diff": shear_sphere,
-		"sun_present_in_cubemap": float(sun_only_diff["max_diff"]) > 0.02,
-		"galaxy_present_in_cubemap": float(gal_only_diff["max_diff"]) > 0.008,
-		"cubemap_updates_during_60f_shear": canary_updates_during_shear,
-		"canary_r_t0": snappedf(canary_r_t0, 0.0001),
-		"canary_r_t60": snappedf(canary_r_t60, 0.0001),
-		"canary_r_after_dirty": snappedf(canary_r_after_dirty, 0.0001),
-		"canary_positive_control_fired": canary_positive_control_ok,
-		"zero_cubemap_refresh_during_shear": canary_positive_control_ok and canary_updates_during_shear == 0 and int(shear_sphere["changed_pixels"]) == 0,
+		"sun_present_in_cubemap": sun_ok,
+		"galaxy_present_in_cubemap": gal_ok,
+		"sun_only_shear": sun_only_shear,
+		"gal_only_shear": gal_only_shear,
 		"process_mode_incremental": proc_inc,
 		"reflection_source_sky": refl_sky,
+		"zero_cubemap_refresh_during_shear": proc_inc and refl_sky and bool(sun_only_shear["passed"]) and bool(gal_only_shear["passed"]) and int(shear_sphere["changed_pixels"]) == 0,
 	}
 	_write_json("radiance_probe.json", out_dict)
 	return out_dict

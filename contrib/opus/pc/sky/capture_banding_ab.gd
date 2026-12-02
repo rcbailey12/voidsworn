@@ -67,7 +67,7 @@ func _assert_free_pose(b, expected: Dictionary, tag: String) -> void:
 
 func _dark_gradient_stats(img: Image, sample_step := 2, gamma_decode := false) -> Dictionary:
 	if img == null or img.is_empty():
-		return {"unique_dark_levels": 0, "mean_luminance": 0.0, "max_adjacent_step": 0.0, "coarse_steps_ge_0025": 0}
+		return {"unique_dark_levels": 0, "mean_luminance": null, "max_adjacent_step": 0.0, "coarse_steps_ge_0025": 0}
 	var w := img.get_width()
 	var h := img.get_height()
 	var buckets := {}
@@ -207,6 +207,7 @@ func _run() -> void:
 	]
 	var report := {
 		"prefix": prefix,
+		"planned_views": ["nebula_storm", "deep_storm"],
 		"renderer": RenderingServer.get_current_rendering_method(),
 		"hdr_env": OS.get_environment("VS_SKY_HDR_BAKE"),
 		"views": {},
@@ -240,6 +241,7 @@ func _run() -> void:
 				bytes = baked_img.get_data().size()
 
 		report["views"][vname] = {
+			"baked_present": baked_img != null and not baked_img.is_empty(),
 			"baked_format": fmt_id,
 			"is_rgbah": fmt_id == Image.FORMAT_RGBAH,
 			"baked_bytes": bytes,

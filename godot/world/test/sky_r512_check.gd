@@ -470,6 +470,7 @@ func _check_world_preview() -> void:
 		and is_equal_approx(_pf(mat, "gal_enabled", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "star_style", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "gas_detail_k", 0.0), 0.0)
+		and is_equal_approx(_pf(mat, "cubemap_probe_encode", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "star_floor", 0.15), 0.15)
 		and not w._sky_hdr_enabled(),
 		"production build without sky_preview keeps all run-1 defaults and RGBA8 sky bake untouched")

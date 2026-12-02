@@ -104,7 +104,7 @@ if errorlevel 1 goto tail
 
 rem 3. Folded #1502 candidate (AFTER_SHA) banding capture (actual safe_ang + use_debanding + RGBA16F bake)
 set "VS_SKY_HDR_BAKE=1"
-call :banding_ab "%NEW_REPO%" "after" "%RAW%\banding_nebula_storm_gas_after.png;%RAW%\banding_nebula_storm_sun_after.png;%RAW%\banding_after_metrics.json"
+call :banding_ab "%NEW_REPO%" "after" "%RAW%\banding_nebula_storm_gas_after.png;%RAW%\banding_nebula_storm_sun_after.png;%RAW%\banding_deep_storm_gas_after.png;%RAW%\banding_deep_storm_sun_after.png;%RAW%\banding_after_metrics.json"
 set "VS_SKY_HDR_BAKE="
 if errorlevel 1 goto tail
 
@@ -140,7 +140,7 @@ call :map_podium "%OLD_REPO%" "before" "%RAW%\before_map_hollow_sun.png;%RAW%\be
 if errorlevel 1 goto tail
 
 set "VS_SKY_HDR_BAKE="
-call :banding_ab "%OLD_REPO%" "before" "%RAW%\banding_nebula_storm_gas_before.png;%RAW%\banding_nebula_storm_sun_before.png;%RAW%\banding_before_metrics.json"
+call :banding_ab "%OLD_REPO%" "before" "%RAW%\banding_nebula_storm_gas_before.png;%RAW%\banding_nebula_storm_sun_before.png;%RAW%\banding_deep_storm_gas_before.png;%RAW%\banding_deep_storm_sun_before.png;%RAW%\banding_before_metrics.json"
 if errorlevel 1 goto tail
 
 rem ---- Phase 3: Compose labelled <=720 px look-dev contact sheets strictly inside %OJ_OUT%\sheets

@@ -464,6 +464,9 @@ uniform float gal_half_h = 0.018;
 uniform float gal_cos_cone = 0.995;
 uniform float gal_gain = 0.85;
 uniform sampler2D gal_tex : source_color, filter_linear_mipmap, repeat_disable;
+// Probe-only cubemap refresh instrumentation (0.0 in production; enables live AT_CUBEMAP_PASS refresh counting).
+uniform float cubemap_probe_encode = 0.0;
+uniform float cubemap_probe_rev = 0.0;
 """ + HS.SKY_HOLLOW_SUN + FLEET_REFLECTIONS + """
 
 float sh31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -691,6 +694,11 @@ void sky() {
 		vec3 dp = floor(EYEDIR * 4096.0);
 		float tn = (sh31(dp + 1.3) + sh31(dp * 1.7 + 9.1) - 1.0) * 0.00035;
 		col = max(col + vec3(tn), vec3(0.0));
+	} else if (cubemap_probe_encode > 0.5) {
+		// Probe-only diagnostic: encodes live scene_t into R and real SKY pass luminance into G so the
+		// capture harness counts actual AT_CUBEMAP_PASS executions on the real SKY shader without swapping shaders.
+		float real_lum = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+		col = vec3(clamp(scene_t * 0.1 + cubemap_probe_rev * 1e-6, 0.0, 1.0), real_lum, 0.15);
 	}
 	COLOR = col;
 }

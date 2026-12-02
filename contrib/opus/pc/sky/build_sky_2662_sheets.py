@@ -14,6 +14,9 @@ sys.dont_write_bytecode = True
 
 RULEBOOK_3_9_CEILING_MS = 12.5
 MIN_VALID_BENCH_SAMPLES = 60
+MIN_RADIANCE_SHEAR_FRAMES = 60
+GODOT_FORMAT_RGBA8 = 5
+GODOT_FORMAT_RGBAH = 15
 
 
 def font(size: int):
@@ -87,8 +90,55 @@ def make_histogram_tile(img: Image.Image, tw: int, th: int) -> Image.Image:
     return out
 
 
-def make_radiance_metrics_tile(rad: dict, tw: int, th: int) -> Image.Image:
-    """Render isolated Sun/Galaxy radiance probe metrics + live cubemap update canary card."""
+def _check_shear_run(run: dict) -> dict:
+    if not isinstance(run, dict):
+        return {"passed": False, "frames_checked": 0, "cubemap_refreshes": -1, "positive_control_fired": False, "instrumented_real_sky_shader": False}
+    real_sh = bool(run.get("instrumented_real_sky_shader", False))
+    frames = _valid_samples(run.get("frames_checked"))
+    refreshes_raw = run.get("cubemap_refreshes")
+    refreshes = int(refreshes_raw) if isinstance(refreshes_raw, int) and not isinstance(refreshes_raw, bool) else -1
+    ctrl_ok = bool(run.get("positive_control_fired", False))
+    passed = real_sh and frames >= MIN_RADIANCE_SHEAR_FRAMES and refreshes == 0 and ctrl_ok
+    return {
+        "passed": passed,
+        "instrumented_real_sky_shader": real_sh,
+        "frames_checked": frames,
+        "cubemap_refreshes": refreshes,
+        "positive_control_fired": ctrl_ok,
+        "r_t0": run.get("r_t0"),
+        "r_t60": run.get("r_t60"),
+        "r_after_dirty": run.get("r_after_dirty"),
+    }
+
+
+def check_radiance_probe(rad: dict) -> dict:
+    """Validate isolated Sun-only and Galaxy-only presence plus per-landmark real AT_CUBEMAP_PASS refresh counts."""
+    if not isinstance(rad, dict):
+        return {"passes_radiance_proof": False}
+    proc_inc = bool(rad.get("process_mode_incremental", False))
+    refl_sky = bool(rad.get("reflection_source_sky", False))
+    sun_present = bool(rad.get("sun_present_in_cubemap", False))
+    gal_present = bool(rad.get("galaxy_present_in_cubemap", False))
+    sun_shear = _check_shear_run(rad.get("sun_only_shear", {}))
+    gal_shear = _check_shear_run(rad.get("gal_only_shear", {}))
+    sh_d = rad.get("shear_60f_sphere_diff", {})
+    shear_px = sh_d.get("changed_pixels")
+    shear_still_ok = isinstance(shear_px, int) and not isinstance(shear_px, bool) and shear_px == 0
+    ok = proc_inc and refl_sky and sun_present and gal_present and sun_shear["passed"] and gal_shear["passed"] and shear_still_ok
+    return {
+        "passes_radiance_proof": ok,
+        "process_mode_incremental": proc_inc,
+        "reflection_source_sky": refl_sky,
+        "sun_present_in_cubemap": sun_present,
+        "galaxy_present_in_cubemap": gal_present,
+        "sun_only_shear": sun_shear,
+        "gal_only_shear": gal_shear,
+        "shear_still_ok": shear_still_ok,
+    }
+
+
+def make_radiance_metrics_tile(rad: dict, rad_check: dict, tw: int, th: int) -> Image.Image:
+    """Render isolated Sun-only and Galaxy-only real cubemap refresh counts as a crisp card."""
     out = Image.new("RGB", (tw, th), (14, 19, 28))
     draw = ImageDraw.Draw(out)
     draw.rectangle((1, 1, tw - 2, th - 2), outline="#334155")
@@ -96,18 +146,17 @@ def make_radiance_metrics_tile(rad: dict, tw: int, th: int) -> Image.Image:
     f_tx = font(11)
     sun_d = rad.get("sun_only_sphere_diff", {})
     gal_d = rad.get("gal_only_sphere_diff", {})
-    sh_d = rad.get("shear_60f_sphere_diff", {})
-    updates = rad.get("cubemap_updates_during_60f_shear", -1)
-    ctrl_ok = bool(rad.get("canary_positive_control_fired", False))
-    zero_ok = bool(rad.get("zero_cubemap_refresh_during_shear", False))
+    s_sh = rad_check.get("sun_only_shear", {})
+    g_sh = rad_check.get("gal_only_shear", {})
+    ok = rad_check.get("passes_radiance_proof", False)
     lines = [
-        ("Radiance Counts (diagnostic, not proven)", "#f8fafc", f_hd),
-        (f"Sun-only in cubemap: {rad.get('sun_present_in_cubemap', False)} (d={sun_d.get('max_diff', 0):.3f})", "#86efac" if rad.get("sun_present_in_cubemap") else "#fca5a5", f_tx),
-        (f"P1-only in cubemap: {rad.get('galaxy_present_in_cubemap', False)} (d={gal_d.get('max_diff', 0):.3f})", "#86efac" if rad.get("galaxy_present_in_cubemap") else "#fca5a5", f_tx),
-        (f"Canary 60f shear updates: {updates} (ctrl={ctrl_ok})", "#86efac" if (ctrl_ok and updates == 0) else "#fca5a5", f_tx),
-        (f"  r0={rad.get('canary_r_t0', 0):.3f} r60={rad.get('canary_r_t60', 0):.3f} dirty={rad.get('canary_r_after_dirty', 0):.3f}", "#cbd5e1", f_tx),
-        (f"Shear 60f sphere px={sh_d.get('changed_pixels', -1)} pass={zero_ok}", "#cbd5e1", f_tx),
-        (f"INCREMENTAL={rad.get('process_mode_incremental', False)} SKY={rad.get('reflection_source_sky', False)}", "#94a3b8", f_tx),
+        (f"Real Cubemap Pass Proof: {'PASS' if ok else 'FAIL'}", "#86efac" if ok else "#fca5a5", f_hd),
+        (f"Sun-only presence: {rad_check.get('sun_present_in_cubemap')} (d={sun_d.get('max_diff', 0):.3f})", "#86efac" if rad_check.get("sun_present_in_cubemap") else "#fca5a5", f_tx),
+        (f"Sun-only 60f refreshes: {s_sh.get('cubemap_refreshes', -1)}/{s_sh.get('frames_checked', 0)}f (ctrl={s_sh.get('positive_control_fired')})", "#86efac" if s_sh.get("passed") else "#fca5a5", f_tx),
+        (f"P1-only presence: {rad_check.get('galaxy_present_in_cubemap')} (d={gal_d.get('max_diff', 0):.3f})", "#86efac" if rad_check.get("galaxy_present_in_cubemap") else "#fca5a5", f_tx),
+        (f"P1-only 60f refreshes: {g_sh.get('cubemap_refreshes', -1)}/{g_sh.get('frames_checked', 0)}f (ctrl={g_sh.get('positive_control_fired')})", "#86efac" if g_sh.get("passed") else "#fca5a5", f_tx),
+        (f"Sun r0/dirty={s_sh.get('r_t0')}/{s_sh.get('r_after_dirty')} P1={g_sh.get('r_t0')}/{g_sh.get('r_after_dirty')}", "#cbd5e1", f_tx),
+        (f"INCREMENTAL={rad_check.get('process_mode_incremental')} SKY={rad_check.get('reflection_source_sky')}", "#94a3b8", f_tx),
     ]
     y = 12
     for txt, col, fnt in lines:
@@ -116,7 +165,7 @@ def make_radiance_metrics_tile(rad: dict, tw: int, th: int) -> Image.Image:
     return out
 
 
-def _valid_pos_ms(val) -> float | None:
+def _valid_pos_float(val) -> float | None:
     if val is None or isinstance(val, bool):
         return None
     try:
@@ -150,12 +199,12 @@ def parse_bench207(bench_dir: Path) -> dict:
     base = base_rows[0] if base_rows else {}
     r2160 = r2160_rows[0] if r2160_rows else {}
 
-    base_frame = _valid_pos_ms(base.get("frame_median"))
-    base_gpu = _valid_pos_ms(base.get("gpu_median"))
+    base_frame = _valid_pos_float(base.get("frame_median"))
+    base_gpu = _valid_pos_float(base.get("gpu_median"))
     base_samples = _valid_samples(base.get("frames"))
 
-    r2160_frame = _valid_pos_ms(r2160.get("frame_median"))
-    r2160_gpu = _valid_pos_ms(r2160.get("gpu_median"))
+    r2160_frame = _valid_pos_float(r2160.get("frame_median"))
+    r2160_gpu = _valid_pos_float(r2160.get("gpu_median"))
     r2160_samples = _valid_samples(r2160.get("frames"))
 
     base_valid = base_samples >= MIN_VALID_BENCH_SAMPLES and base_frame is not None and base_gpu is not None
@@ -187,8 +236,22 @@ def parse_bench207(bench_dir: Path) -> dict:
     }
 
 
+def _check_control_1pct(before_val, after_val) -> tuple[bool, float | None]:
+    b = _valid_pos_float(before_val)
+    a = _valid_pos_float(after_val)
+    if b is None or a is None:
+        return False, None
+    delta_pct = abs(a - b) / b * 100.0
+    return delta_pct <= 1.0, round(delta_pct, 3)
+
+
 def compare_banding_metrics(before_doc: dict, after_doc: dict) -> dict:
-    """Compare true base (BEFORE_SHA) vs candidate (AFTER_SHA) #1502 banding metrics and enforce <= 1.0% brightness parity."""
+    """Compare true base (BEFORE_SHA) vs candidate (AFTER_SHA) #1502 banding metrics.
+    Requires:
+      - both nebula_storm and deep_storm present on both sides
+      - real bake present with exact expected formats (RGBA8 base, RGBAH candidate, bytes > 0)
+      - <= 1.0% mean luminance parity on ALL THREE controls: baked_dark, screen_gas, and screen_sun_halo.
+    """
     out = {"views": {}, "all_within_1pct": True}
     b_views = before_doc.get("views", {})
     a_views = after_doc.get("views", {})
@@ -200,21 +263,37 @@ def compare_banding_metrics(before_doc: dict, after_doc: dict) -> dict:
     for vname in sorted(set(b_views.keys()) & set(a_views.keys())):
         bv = b_views[vname]
         av = a_views[vname]
-        b_raw = bv.get("baked_dark_stats", {}).get("mean_luminance")
-        a_raw = av.get("baked_dark_stats", {}).get("mean_luminance")
-        if b_raw is None or a_raw is None:
-            out["all_within_1pct"] = False
-            out["views"][vname] = {"missing_luminance": True, "brightness_parity_within_1pct": False}
-            continue
-        b_lum = float(b_raw)
-        a_lum = float(a_raw)
-        delta_pct = abs(a_lum - b_lum) / max(b_lum, 1e-5) * 100.0
-        within_1pct = delta_pct <= 1.0
+        b_bytes = _valid_samples(bv.get("baked_bytes"))
+        a_bytes = _valid_samples(av.get("baked_bytes"))
+        b_fmt = bv.get("baked_format")
+        a_fmt = av.get("baked_format")
+        b_present = bv.get("baked_present", b_bytes > 0)
+        a_present = av.get("baked_present", a_bytes > 0)
+        b_real_rgba8 = bool(b_present) and b_bytes > 0 and b_fmt == GODOT_FORMAT_RGBA8 and not bool(bv.get("is_rgbah", False))
+        a_real_rgbah = bool(a_present) and a_bytes > 0 and a_fmt == GODOT_FORMAT_RGBAH and bool(av.get("is_rgbah", False))
+        formats_valid = b_real_rgba8 and a_real_rgbah
+
+        baked_ok, baked_pct = _check_control_1pct(
+            bv.get("baked_dark_stats", {}).get("mean_luminance"),
+            av.get("baked_dark_stats", {}).get("mean_luminance"),
+        )
+        gas_ok, gas_pct = _check_control_1pct(
+            bv.get("screen_gas_stats", {}).get("mean_luminance"),
+            av.get("screen_gas_stats", {}).get("mean_luminance"),
+        )
+        halo_ok, halo_pct = _check_control_1pct(
+            bv.get("screen_sun_halo_stats", {}).get("mean_halo_luminance"),
+            av.get("screen_sun_halo_stats", {}).get("mean_halo_luminance"),
+        )
+        within_1pct = formats_valid and baked_ok and gas_ok and halo_ok
         if not within_1pct:
             out["all_within_1pct"] = False
         out["views"][vname] = {
-            "before_is_rgbah": bool(bv.get("is_rgbah", False)),
-            "after_is_rgbah": bool(av.get("is_rgbah", False)),
+            "before_real_rgba8": b_real_rgba8,
+            "after_real_rgbah": a_real_rgbah,
+            "formats_valid": formats_valid,
+            "before_baked_bytes": b_bytes,
+            "after_baked_bytes": a_bytes,
             "before_baked_levels": bv.get("baked_dark_stats", {}).get("unique_dark_levels", 0),
             "after_baked_levels": av.get("baked_dark_stats", {}).get("unique_dark_levels", 0),
             "before_screen_gas_levels": bv.get("screen_gas_stats", {}).get("unique_dark_levels", 0),
@@ -223,7 +302,12 @@ def compare_banding_metrics(before_doc: dict, after_doc: dict) -> dict:
             "after_halo_radial_levels": av.get("screen_sun_halo_stats", {}).get("unique_radial_levels", 0),
             "before_halo_plateaus": bv.get("screen_sun_halo_stats", {}).get("plateau_runs", 0),
             "after_halo_plateaus": av.get("screen_sun_halo_stats", {}).get("plateau_runs", 0),
-            "mean_luminance_delta_pct": round(delta_pct, 3),
+            "baked_luminance_delta_pct": baked_pct,
+            "gas_luminance_delta_pct": gas_pct,
+            "halo_luminance_delta_pct": halo_pct,
+            "baked_within_1pct": baked_ok,
+            "gas_within_1pct": gas_ok,
+            "halo_within_1pct": halo_ok,
             "brightness_parity_within_1pct": within_1pct,
         }
     if not out["views"]:
@@ -241,11 +325,28 @@ def save_sheet(pictures, verify, sheet: Image.Image, out_path: Path, sources: li
     return out_path
 
 
+def _make_view_fixture(is_after: bool, baked_lum=0.00781, gas_lum=0.28948, halo_lum=0.47193,
+                       baked_bytes=None, baked_fmt=None, baked_present=True) -> dict:
+    if baked_bytes is None:
+        baked_bytes = 89478488 if is_after else 44739244
+    if baked_fmt is None:
+        baked_fmt = GODOT_FORMAT_RGBAH if is_after else GODOT_FORMAT_RGBA8
+    return {
+        "baked_present": baked_present,
+        "baked_format": baked_fmt,
+        "is_rgbah": is_after,
+        "baked_bytes": baked_bytes,
+        "baked_dark_stats": {"mean_luminance": baked_lum, "unique_dark_levels": 302 if is_after else 224},
+        "screen_gas_stats": {"mean_luminance": gas_lum, "unique_dark_levels": 718 if is_after else 717},
+        "screen_sun_halo_stats": {"mean_halo_luminance": halo_lum, "unique_radial_levels": 187, "plateau_runs": 1},
+    }
+
+
 def run_self_test() -> None:
-    """Verify RULEBOOK 3.9 #207 gate parser and #1502 1% brightness parity logic fail when they should and pass on valid data."""
+    """Verify RULEBOOK 3.9 #207 gate, #1502 format + 3-control 1% parity, and isolated radiance proof checks."""
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
-        # 1. Must REJECT 14.0 ms 1080p frame median (> 12.5 ms) and 0.0 ms 4K GPU median / 0 samples.
+        # 1. #207: Must REJECT 14.0 ms 1080p frame median (> 12.5 ms) and 0.0 ms 4K GPU / 0 samples.
         (d / "scene_gate.json").write_text(json.dumps({
             "adapter": "test",
             "modes": {
@@ -258,7 +359,7 @@ def run_self_test() -> None:
         assert not bad["passes_4k_gpu_12_5ms"], f"0.0 ms / 0 samples 4K GPU must FAIL: {bad}"
         assert not bad["passes_rulebook_3_9"], f"invalid #207 row must FAIL: {bad}"
 
-        # 2. Must REJECT 0.0 ms 4K GPU even when frames=360.
+        # 2. #207: Must REJECT 0.0 ms 4K GPU even when frames=360.
         (d / "scene_gate.json").write_text(json.dumps({
             "adapter": "test",
             "modes": {
@@ -267,11 +368,9 @@ def run_self_test() -> None:
             },
         }), encoding="utf-8")
         bad0 = parse_bench207(d)
-        assert bad0["passes_1080p_frame_12_5ms"], f"valid 9.5 ms 1080p should PASS: {bad0}"
-        assert not bad0["passes_4k_gpu_12_5ms"], f"0.0 ms 4K GPU must FAIL even with 360 frames: {bad0}"
-        assert not bad0["passes_rulebook_3_9"], f"overall gate must FAIL on 0.0 ms 4K GPU: {bad0}"
+        assert bad0["passes_1080p_frame_12_5ms"] and not bad0["passes_4k_gpu_12_5ms"] and not bad0["passes_rulebook_3_9"]
 
-        # 3. Must PASS valid <= 12.5 ms measured rows with >= 60 samples.
+        # 3. #207: Must PASS valid <= 12.5 ms measured rows with >= 60 samples.
         (d / "scene_gate.json").write_text(json.dumps({
             "adapter": "test",
             "modes": {
@@ -280,24 +379,87 @@ def run_self_test() -> None:
             },
         }), encoding="utf-8")
         good = parse_bench207(d)
-        assert good["passes_1080p_frame_12_5ms"] and good["passes_4k_gpu_12_5ms"] and good["passes_rulebook_3_9"], f"valid #207 row should PASS: {good}"
+        assert good["passes_1080p_frame_12_5ms"] and good["passes_4k_gpu_12_5ms"] and good["passes_rulebook_3_9"]
 
-        # 4. Banding 1% brightness parity check must fail on > 1.0% drift and pass on <= 1.0%.
-        b_bad = compare_banding_metrics(
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1015, "unique_dark_levels": 124}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 124}}}},
-        )
-        assert not b_bad["all_within_1pct"], f"1.5% brightness drift must FAIL 1% parity: {b_bad}"
-        b_ok = compare_banding_metrics(
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1004, "unique_dark_levels": 124}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.1002, "unique_dark_levels": 124}}}},
-        )
-        assert b_ok["all_within_1pct"], f"0.4% brightness drift should PASS 1% parity: {b_ok}"
-        one = {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100}}}}
-        b_shared_missing = compare_banding_metrics(one, one)
-        assert not b_shared_missing["all_within_1pct"], f"both reports omitting deep_storm must FAIL parity: {b_shared_missing}"
+        # 4. #1502 parity: valid real RTX 5080 numbers -> PASS.
+        base_ok = {"views": {
+            "nebula_storm": _make_view_fixture(False, 0.00781, 0.28948, 0.47193),
+            "deep_storm": _make_view_fixture(False, 0.00263, 0.16316, 0.45410),
+        }}
+        cand_ok = {"views": {
+            "nebula_storm": _make_view_fixture(True, 0.00782, 0.28948, 0.47219),
+            "deep_storm": _make_view_fixture(True, 0.00264, 0.16334, 0.45444),
+        }}
+        res_ok = compare_banding_metrics(base_ok, cand_ok)
+        assert res_ok["all_within_1pct"], f"valid RTX 5080 parity should PASS: {res_ok}"
 
-    print("PASS: build_sky_2662_sheets self-test (#207 12.5 ms + valid samples + #1502 1% parity)")
+        # 5. #1502 parity: 50% gas drift -> FAIL (even when baked dark matches!).
+        cand_gas_drift = {"views": {
+            "nebula_storm": _make_view_fixture(True, 0.00781, 0.43422, 0.47193),
+            "deep_storm": _make_view_fixture(True, 0.00263, 0.16316, 0.45410),
+        }}
+        assert not compare_banding_metrics(base_ok, cand_gas_drift)["all_within_1pct"], "50% gas drift must FAIL"
+
+        # 6. #1502 parity: 50% halo drift -> FAIL (even when baked dark & gas match!).
+        cand_halo_drift = {"views": {
+            "nebula_storm": _make_view_fixture(True, 0.00781, 0.28948, 0.70789),
+            "deep_storm": _make_view_fixture(True, 0.00263, 0.16316, 0.45410),
+        }}
+        assert not compare_banding_metrics(base_ok, cand_halo_drift)["all_within_1pct"], "50% halo drift must FAIL"
+
+        # 7. #1502 parity: 1.5% baked dark drift -> FAIL.
+        cand_baked_drift = {"views": {
+            "nebula_storm": _make_view_fixture(True, 0.00793, 0.28948, 0.47193),
+            "deep_storm": _make_view_fixture(True, 0.00263, 0.16316, 0.45410),
+        }}
+        assert not compare_banding_metrics(base_ok, cand_baked_drift)["all_within_1pct"], "1.5% baked drift must FAIL"
+
+        # 8. #1502 parity: missing bakes on both sides (0 bytes / format -1 / 0 or null lum) -> FAIL!
+        miss_base = {"views": {
+            "nebula_storm": _make_view_fixture(False, 0.0, 0.28948, 0.47193, baked_bytes=0, baked_fmt=-1, baked_present=False),
+            "deep_storm": _make_view_fixture(False, 0.0, 0.16316, 0.45410, baked_bytes=0, baked_fmt=-1, baked_present=False),
+        }}
+        miss_cand = {"views": {
+            "nebula_storm": _make_view_fixture(True, 0.0, 0.28948, 0.47193, baked_bytes=0, baked_fmt=-1, baked_present=False),
+            "deep_storm": _make_view_fixture(True, 0.0, 0.16316, 0.45410, baked_bytes=0, baked_fmt=-1, baked_present=False),
+        }}
+        assert not compare_banding_metrics(miss_base, miss_cand)["all_within_1pct"], "missing bakes must FAIL"
+
+        # 9. #1502 parity: wrong bake format (candidate stayed RGBA8) -> FAIL!
+        wrong_fmt = {"views": {
+            "nebula_storm": _make_view_fixture(False, 0.00781, 0.28948, 0.47193),
+            "deep_storm": _make_view_fixture(False, 0.00263, 0.16316, 0.45410),
+        }}
+        assert not compare_banding_metrics(base_ok, wrong_fmt)["all_within_1pct"], "wrong bake format must FAIL"
+
+        # 10. #1502 parity: both reports omitting deep_storm -> FAIL!
+        one_b = {"views": {"nebula_storm": _make_view_fixture(False)}}
+        one_a = {"views": {"nebula_storm": _make_view_fixture(True)}}
+        assert not compare_banding_metrics(one_b, one_a)["all_within_1pct"], "shared missing deep_storm must FAIL"
+
+        # 11. Radiance proof: must pass isolated Sun-only + Galaxy-only 60f 0-refresh real shader runs with positive controls.
+        rad_ok = {
+            "process_mode_incremental": True,
+            "reflection_source_sky": True,
+            "sun_present_in_cubemap": True,
+            "galaxy_present_in_cubemap": True,
+            "shear_60f_sphere_diff": {"changed_pixels": 0},
+            "sun_only_shear": {"instrumented_real_sky_shader": True, "frames_checked": 60, "cubemap_refreshes": 0, "positive_control_fired": True},
+            "gal_only_shear": {"instrumented_real_sky_shader": True, "frames_checked": 60, "cubemap_refreshes": 0, "positive_control_fired": True},
+        }
+        assert check_radiance_probe(rad_ok)["passes_radiance_proof"], "valid radiance proof should PASS"
+        # Must fail on non-zero refreshes, unfired positive control, or < 60 frames on either landmark.
+        rad_bad_sun = json.loads(json.dumps(rad_ok))
+        rad_bad_sun["sun_only_shear"]["cubemap_refreshes"] = 1
+        assert not check_radiance_probe(rad_bad_sun)["passes_radiance_proof"], "Sun-only refresh > 0 must FAIL"
+        rad_bad_gal = json.loads(json.dumps(rad_ok))
+        rad_bad_gal["gal_only_shear"]["positive_control_fired"] = False
+        assert not check_radiance_probe(rad_bad_gal)["passes_radiance_proof"], "Galaxy-only unfired control must FAIL"
+        rad_bad_frames = json.loads(json.dumps(rad_ok))
+        rad_bad_frames["gal_only_shear"]["frames_checked"] = 10
+        assert not check_radiance_probe(rad_bad_frames)["passes_radiance_proof"], "< 60 checked frames must FAIL"
+
+    print("PASS: build_sky_2662_sheets self-test (#207 12.5 ms + #1502 real formats & 3-control 1% parity + isolated radiance proof)")
 
 
 def main() -> None:
@@ -322,6 +484,7 @@ def main() -> None:
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
     t4k = json.loads((a.raw_dir / "timing_3840x2160.json").read_text(encoding="utf-8"))
     rad = json.loads((a.raw_dir / "radiance_probe.json").read_text(encoding="utf-8"))
+    rad_check = check_radiance_probe(rad)
     b207 = parse_bench207(a.bench207_dir)
 
     band_before_p = a.raw_dir / "banding_before_metrics.json"
@@ -476,18 +639,18 @@ def main() -> None:
             f"Binding #207 (RULEBOOK 3.9 ceiling 12.5 ms): base 1080p frame={b207['base_frame_median_ms']:.2f}ms "
             f"(n={b207['base_samples']}, {'PASS' if b207['passes_1080p_frame_12_5ms'] else 'FAIL'}) | "
             f"res_2160 4K gpu={b207['res2160_gpu_median_ms']:.2f}ms (n={b207['res2160_samples']}, "
-            f"{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}) | 1% parity (diagnostic, not proven)={band_cmp['all_within_1pct']}"
+            f"{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}) | #1502 3-ctrl 1% parity={'PASS' if band_cmp['all_within_1pct'] else 'FAIL'}"
         )
     else:
         gate_line = f"Binding #207 (RULEBOOK 3.9 ceiling 12.5 ms): INVALID OR MISSING SAMPLES (base_valid={b207.get('base_valid')}, 4k_valid={b207.get('res2160_valid')})"
     de.text((12, 494), gate_line, font=f_sm, fill="#e2e8f0")
     outputs.append(save_sheet(pictures, verify, sheet_e, a.review_dir / "sheet_E_banding_and_orbit.jpg", src_e, 520))
 
-    # ---- Sheet F: Map & Podium Before/After Parity + Isolated Sun/Galaxy Radiance Probes + Update Canary
+    # ---- Sheet F: Map & Podium Before/After Parity + Isolated Sun/Galaxy Real Cubemap Pass Proof
     fw, fh = 360, 210
     sheet_f = Image.new("RGB", (16 + 4 * (fw + 8), 720), (12, 15, 22))
     df = ImageDraw.Draw(sheet_f)
-    df.text((12, 8), "Sheet F: Map & Podium Before/After (Top) & Radiance Probes / Counts (diagnostic, not proven) (Bottom)", font=f_title, fill="white")
+    df.text((12, 8), "Sheet F: Map & Podium Before/After (Top) & Isolated Sun/Galaxy Real Cubemap Refresh Proof (Bottom)", font=f_title, fill="white")
     src_f = []
     f_top = [
         ("Map Sector 3 BEFORE (main)", "before_map_hollow_sun.png"),
@@ -513,14 +676,16 @@ def main() -> None:
         x = 12 + c_i * (fw + 8)
         sheet_f.paste(fit_tile(im, fw, fh), (x, 294))
         df.text((x + 4, 276), lbl, font=f_lbl, fill="#dce7f2")
-    sheet_f.paste(make_radiance_metrics_tile(rad, fw, fh), (12 + 3 * (fw + 8), 294))
-    df.text((12 + 3 * (fw + 8) + 4, 276), "Radiance & Canary Update Count", font=f_lbl, fill="#dce7f2")
+    sheet_f.paste(make_radiance_metrics_tile(rad, rad_check, fw, fh), (12 + 3 * (fw + 8), 294))
+    df.text((12 + 3 * (fw + 8) + 4, 276), "Real Cubemap Refresh Counts", font=f_lbl, fill="#dce7f2")
     outputs.append(save_sheet(pictures, verify, sheet_f, a.review_dir / "sheet_F_map_podium_and_radiance.jpg", src_f, 535))
 
     # Write markdown metrics receipt strictly inside review_dir (inside %OJ_OUT%)
     bake_ab = t4k.get("sky_bake_ab", {})
     b8 = bake_ab.get("rgba8", {})
     b16 = bake_ab.get("rgba16f", {})
+    s_sh = rad_check.get("sun_only_shear", {})
+    g_sh = rad_check.get("gal_only_shear", {})
     summary_lines = [
         "# Issue 2662 Run 1 Look-Dev Capture Summary",
         "",
@@ -552,24 +717,24 @@ def main() -> None:
         f"- RGBA8 (ordinary Run 1 default): `{b8.get('mib', '?')} MiB` ({b8.get('bytes', '?')} B), cold bake `{b8.get('cold_bake_ms', '?')} ms`, warm disk load `{b8.get('warm_disk_load_ms', '?')} ms`",
         f"- RGBA16F (preview / opt-in): `{b16.get('mib', '?')} MiB` ({b16.get('bytes', '?')} B), cold bake `{b16.get('cold_bake_ms', '?')} ms`, warm disk load `{b16.get('warm_disk_load_ms', '?')} ms`, delta `+{bake_ab.get('vram_delta_mib', '?')} MiB`",
         "",
-        "## 4. Radiance Counts & #1502 Banding Parity (diagnostic, not proven)",
+        "## 4. Isolated Real Cubemap Pass Counts, Motion, Stars & #1502 3-Control Parity",
         "",
-        f"- Isolated Sun-only in cubemap: `{rad.get('sun_present_in_cubemap')}` (max_diff `{rad.get('sun_only_sphere_diff', {}).get('max_diff')}`)",
-        f"- Isolated P1-only in cubemap: `{rad.get('galaxy_present_in_cubemap')}` (max_diff `{rad.get('gal_only_sphere_diff', {}).get('max_diff')}`)",
-        f"- Radiance refresh counts (diagnostic, not proven): `cubemap_updates_during_60f_shear={rad.get('cubemap_updates_during_60f_shear')}`, positive control fired=`{rad.get('canary_positive_control_fired')}` (`r0={rad.get('canary_r_t0')}`, `r60={rad.get('canary_r_t60')}`, `dirty={rad.get('canary_r_after_dirty')}`)",
+        f"- Isolated Sun-only in cubemap: `{rad_check.get('sun_present_in_cubemap')}` (max_diff `{rad.get('sun_only_sphere_diff', {}).get('max_diff')}`), real-pass 60f shear refreshes=`{s_sh.get('cubemap_refreshes')}` / `{s_sh.get('frames_checked')}`f, positive control=`{s_sh.get('positive_control_fired')}` (`r0={s_sh.get('r_t0')}`, `r60={s_sh.get('r_t60')}`, `dirty={s_sh.get('r_after_dirty')}`)",
+        f"- Isolated P1-only in cubemap: `{rad_check.get('galaxy_present_in_cubemap')}` (max_diff `{rad.get('gal_only_sphere_diff', {}).get('max_diff')}`), real-pass 60f shear refreshes=`{g_sh.get('cubemap_refreshes')}` / `{g_sh.get('frames_checked')}`f, positive control=`{g_sh.get('positive_control_fired')}` (`r0={g_sh.get('r_t0')}`, `r60={g_sh.get('r_t60')}`, `dirty={g_sh.get('r_after_dirty')}`)",
+        f"- Radiance proof verdict (`PROCESS_MODE_INCREMENTAL={rad_check.get('process_mode_incremental')}`, `REFLECTION_SOURCE_SKY={rad_check.get('reflection_source_sky')}`): `{'PASS' if rad_check.get('passes_radiance_proof') else 'FAIL'}`",
         f"- ST-B isolated 45-deg pinpoint count: `{pin_cnt}` (RULEBOOK 10.11 target ~400)",
         f"- Motion t=0s vs t=10s changed pixels: `{m_px}`; Reduce Motion t=0s vs t=10s bit-identical: `{rm_ok}`",
-        f"- #1502 banding parity (diagnostic, not proven; all_within_1pct=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
+        f"- #1502 true BEFORE_SHA vs AFTER_SHA banding comparison (real bake formats + 1% parity on baked dark, gas, and halo=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
         "",
     ])
-    gate_ok = bool(b207.get("present")) and bool(b207.get("passes_rulebook_3_9")) and bool(band_cmp.get("all_within_1pct"))
-    summary_lines.append(f"- Required gates (#207 and 1% parity): `{'PASS' if gate_ok else 'FAIL'}`")
+    gate_ok = bool(b207.get("present")) and bool(b207.get("passes_rulebook_3_9")) and bool(band_cmp.get("all_within_1pct")) and bool(rad_check.get("passes_radiance_proof"))
+    summary_lines.append(f"- Required gates (#207 12.5 ms, #1502 3-control 1% parity, isolated radiance refresh proof): `{'PASS' if gate_ok else 'FAIL'}`")
     (a.review_dir / "summary_2662.md").write_text("\n".join(summary_lines), encoding="utf-8")
     if not gate_ok:
-        print("FAIL: a required gate failed (#207 12.5 ms or 1% brightness parity); sheets and summary kept, no PASS marker")
+        print("FAIL: a required gate failed (#207 12.5 ms, #1502 3-control 1% parity, or radiance refresh proof); sheets and summary kept, no PASS marker")
         sys.exit(1)
     (a.review_dir / "PASS.txt").write_text(
-        f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + #207 scene gate (12.5 ms ceiling) + true base/candidate #1502 A/B\n",
+        f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + #207 scene gate (12.5 ms ceiling) + #1502 3-control 1% parity + isolated radiance refresh proof\n",
         encoding="utf-8",
     )
 
