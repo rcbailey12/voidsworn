@@ -278,10 +278,60 @@ public static class FakeGodot {
       UseShellExecute = false, CreateNoWindow = true
     });
   }
+  static string Arg(string[] args, string flag) {
+    int i = Array.IndexOf(args, flag);
+    return i < 0 ? null : args[i + 1];
+  }
+  static int LauncherProof(string[] args) {
+    string script = Arg(args, "--script");
+    string scene = Array.Find(args, a => a.EndsWith(".tscn"));
+    string name = Path.GetFileNameWithoutExtension(script ?? scene ?? "bot");
+    File.AppendAllText(Environment.GetEnvironmentVariable("PROOF_CALLS"), name + "\n");
+    string marker = "PASS fixture";
+    switch (name) {
+      case "audio_check": marker = "AUDIO CHECK PASS"; break;
+      case "salvo_check": marker = "SALVO CHECK PASS"; break;
+      case "mix_2034_check": marker = "MIX 2034 CHECK PASS"; break;
+      case "music_check": marker = "MUSIC CHECK PASS"; break;
+      case "build_assets": marker = "[assets] fixture printed a matching summary"; break;
+    }
+    Console.WriteLine(marker);
+    if (name == "bad_script" || name == "bad_scene" || Environment.GetEnvironmentVariable("PROOF_DIRTY") == name) {
+      Console.Error.Write("SCRIPT ERROR: fixture failed after PASS");
+      return 0;
+    }
+    if (Environment.GetEnvironmentVariable("PROOF_EXIT") == name) return 7;
+    if (name == "fresh_scene" || name == "envpng") {
+      string file = Environment.GetEnvironmentVariable("PROOF_PNG") ?? args[args.Length - 1];
+      File.WriteAllText(file, "new artifact");
+    } else if (name == "lineup") {
+      foreach (string view in new[] { "top", "side", "threequarter" })
+        File.WriteAllText(Path.Combine(Arg(args, "--out"), "lineup_" + view + ".png"), "new artifact");
+    } else if (name == "bot") {
+      File.WriteAllText(Arg(args, "--report"), "{}");
+    }
+    return 0;
+  }
   public static int Main(string[] args) {
     string mode = args[0], output = args[1];
     string exe = typeof(FakeGodot).Assembly.Location;
     if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TMO_FATAL_PATTERN"))) return 10;
+    if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TMO_GODOT_PROOF")) ||
+        !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TMO_EXPECT"))) return 10;
+    if (mode == "--headless" || mode == "--path") return LauncherProof(args);
+    if (mode == "late-log" || mode == "parse-log" || mode == "clean-log") {
+      Console.WriteLine("PASS proof fixture");
+      if (mode == "late-log") {
+        // Split the diagnostic across two 64 KiB reads and exit without a newline at the end.
+        Console.Error.Write(new String('x', 65531) + "\nSCRIPT ERROR: final stderr bytes");
+      } else if (mode == "parse-log") {
+        Console.WriteLine("ERROR: Parse Error: broken dependency");
+      } else {
+        Console.Error.WriteLine("WARNING: example text mentions SCRIPT ERROR: but is not a script error");
+        Console.Error.WriteLine("ERROR: a non-script engine diagnostic");
+      }
+      return 0;
+    }
     File.WriteAllText(Path.Combine(output, "pid-" + mode), Process.GetCurrentProcess().Id + "\n");
     if (mode == "leaf") { Thread.Sleep(Timeout.Infinite); return 0; }
     if (mode == "branch") {
@@ -335,6 +385,158 @@ const built = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'By
 });
 assert.equal(built.status, 0, built.stdout + built.stderr + String(built.error || ''));
 const tmo = path.join(pc, 'tmo.bat');
+const proofFixture = path.join(root, 'proof_fixture.exe');
+fs.copyFileSync(game, proofFixture);
+const proofEnv = {
+  ...process.env, PC_RUNNER_TEST: '1', PC_TEST_TIMEOUT_LOG: path.join(root, 'proof-timeouts.txt'),
+  PC_STEP_SCRATCH_PARENT: root, PC_GPU_MODE: '', PC_REAL_PROFILE: '', PC_RUN_SCRATCH: '',
+  TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_FATAL_PATTERN: '', TMO_GODOT_PROOF: '', TMO_EXPECT: ''
+};
+function runProof(exe, args, options = {}) {
+  return spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c',
+    `""${tmo}" ${options.cap || 15} "${exe}" ${args}"`], {
+    cwd: root, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 45000,
+    env: { ...proofEnv, ...options.env }
+  });
+}
+for (const [exe, mode, optIn, code, diagnostic] of [
+  [game, 'clean-log', false, 0, /WARNING:/],
+  [game, 'late-log', false, 124, /FATAL SCRIPT ERROR:/],
+  [game, 'parse-log', false, 124, /FATAL ERROR: Parse Error:/],
+  [proofFixture, 'late-log', false, 0, /PASS proof fixture/],
+  [proofFixture, 'late-log', true, 124, /FATAL SCRIPT ERROR:/]
+]) {
+  const r = runProof(exe, `${mode} "${root}" --headless`, { env: { TMO_GODOT_PROOF: optIn ? '1' : '' } });
+  assert.equal(r.status, code, r.stdout.slice(-1000) + r.stderr.slice(-1000) + String(r.error || ''));
+  assert.match(r.stdout, /PASS proof fixture/);
+  assert.match(r.stdout + r.stderr, diagnostic);
+  if (mode === 'late-log') assert(r.stderr.endsWith('SCRIPT ERROR: final stderr bytes'));
+}
+pass('CPU proof rejects exit-zero diagnostics on both streams, including the final unterminated stderr bytes, but leaves generic output and warnings alone');
+
+// Run the real batches with fake Godot and a scratch checkout. Its renamed exe cannot claim a real GPU slot.
+const proofRepo = path.join(root, 'launcher repo');
+const proofPc = path.join(proofRepo, 'tools', 'pc');
+fs.mkdirSync(path.join(proofPc, 'jobs'), { recursive: true });
+for (const file of ['job_wrap.bat', 'audio_checks.bat', 'jobs/godot_gpu_checks.bat', 'jobs/g2_checks.bat', 'jobs/a4_regen.bat']) {
+  fs.copyFileSync(path.join(pc, file), path.join(proofPc, file));
+}
+fs.writeFileSync(path.join(proofPc, 'capture_preflight.ps1'), 'exit 0\n');
+fs.writeFileSync(path.join(proofPc, 'tmo.bat'), `@echo off\r\ncall "${tmo}" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+fs.writeFileSync(path.join(root, 'godot_path.txt'), proofFixture + '\r\n');
+const proofProfile = path.join(root, 'proof-profile');
+fs.mkdirSync(path.join(proofProfile, 'Downloads', 'voidsworn_test', 'a4'), { recursive: true });
+const manifest = path.join(proofRepo, 'godot', 'tools', 'ci', 'godot_checks.txt');
+fs.mkdirSync(path.dirname(manifest), { recursive: true });
+fs.writeFileSync(manifest, [
+  'gpu|bad_script.gd|-|-|script error',
+  'gpu|bad_scene.gd|scene:res://bad_scene.tscn|-|scene script error',
+  'gpu|stale.gd|-|{out}|unchanged output',
+  'gpu|fresh_scene.gd|scene:res://fresh_scene.tscn|{out}/SAVE-1.png|fresh exact file',
+  'gpu|envpng.gd|envpng:PROOF_PNG|-|fresh output from env'
+].join('\n') + '\n');
+const shots = path.join(root, 'shots', 'gpu_checks');
+fs.mkdirSync(path.join(shots, 'stale'), { recursive: true });
+fs.writeFileSync(path.join(shots, 'stale', 'old.png'), 'old evidence');
+const calls = path.join(root, 'proof-calls.txt');
+function launcher(file, args = '', extra = {}) {
+  fs.writeFileSync(calls, '');
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${path.join(proofPc, file)}" ${args}"`], {
+    cwd: proofRepo, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 90000,
+    env: { ...proofEnv, USERPROFILE: proofProfile, JW_TOOLS: pc, JW_HASHES: '', JW_NO_JANITOR: '1', JW_NO_REFRESH: '1',
+      GODOT_EXE: proofFixture, PROOF_CALLS: calls, ...extra }
+  });
+  return { code: r.status, output: r.stdout + r.stderr + String(r.error || ''), calls: fs.readFileSync(calls, 'utf8').trim().split('\n') };
+}
+const gpuList = launcher('jobs/godot_gpu_checks.bat', `"${proofFixture}"`);
+assert.equal(gpuList.code, 1, gpuList.output);
+assert.match(gpuList.output, /FAIL bad_script: watchdog.*124/);
+assert.match(gpuList.output, /FAIL bad_scene: watchdog.*124/);
+assert.match(gpuList.output, /FAIL stale: exit code 3/);
+assert.match(gpuList.output, /Totals: 2 of 5 GPU checks passed/);
+assert.match(fs.readFileSync(path.join(shots, 'done.txt'), 'utf8'), /FAILED: bad_script, bad_scene, stale/);
+assert.equal(fs.readFileSync(path.join(shots, 'stale', 'old.png'), 'utf8'), 'old evidence');
+pass('GPU manifest via CPU fixtures: both launch modes fail dirty logs, stale output fails, fresh argument and environment outputs pass');
+
+const sound = launcher('audio_checks.bat', `"${proofFixture}" nopause`, { PROOF_DIRTY: 'audio_check' });
+assert.equal(sound.code, 1, sound.output);
+assert.deepEqual(sound.calls, ['audio_check', 'salvo_check', 'mix_2034_check', 'music_check']);
+assert.match(sound.output, /Failed checks: 1/);
+const soundLog = fs.readFileSync(path.join(proofRepo, 'godot', 'audio', 'test', 'results', 'audio.log'), 'utf8');
+assert.match(soundLog, /AUDIO CHECK PASS/);
+assert.match(soundLog, /FATAL SCRIPT ERROR/);
+pass('standalone sound reports failure despite its exact PASS marker and still runs the other checks');
+
+const wrapperScript = path.join(proofPc, 'optional.bat');
+fs.writeFileSync(wrapperScript, [
+  '@echo off', 'setlocal', 'call "%~dp0job_wrap.bat" init "%PC_STEP_SCRATCH_PARENT%\\optional proof" "test2771" ""',
+  'if errorlevel 1 exit /b %ERRORLEVEL%', 'set "JW_STEP=dirty optional"', 'set "JW_OPTIONAL=1"',
+  'set "TMO_GODOT_PROOF=1"', 'call "%~dp0job_wrap.bat" run 15 "%GODOT_EXE%" late-log x --headless',
+  'if not "%ERRORLEVEL%"=="124" exit /b 9', 'set "TMO_GODOT_PROOF="', 'set "JW_STEP=generic required"',
+  'call "%~dp0job_wrap.bat" run 15 "%GODOT_EXE%" late-log x --headless',
+  'call "%~dp0job_wrap.bat" end', 'exit /b %ERRORLEVEL%', ''
+].join('\r\n'));
+const opted = launcher('optional.bat');
+assert.equal(opted.code, 0, opted.output.slice(-1000));
+const wrapperStatus = fs.readFileSync(path.join(root, 'optional proof', 'status.txt'), 'utf8');
+assert.match(wrapperStatus, /optional step dirty optional failed; the job goes on/);
+assert.match(wrapperStatus, /step generic required ok/);
+pass('an explicitly optional Godot failure returns 124 but does not fail the job or change the next generic step');
+
+for (const [failed, prefix] of [['build_assets', ['build_assets']], ['lineup', ['build_assets', 'lineup']], ['bot', ['build_assets', 'lineup', 'bot']]]) {
+  const run = launcher('jobs/g2_checks.bat', '', { PROOF_EXIT: failed });
+  assert.equal(run.code, 7, run.output);
+  assert.deepEqual(run.calls, prefix);
+}
+const regen = launcher('jobs/a4_regen.bat', '', { PROOF_EXIT: 'build_assets' });
+assert.match(regen.output, /\[assets\] fixture printed a matching summary/);
+assert.equal(regen.code, 7, regen.output);
+pass('G2 stops at each failed child and A4 preserves the child verdict even when its log filter matches');
+
+// The named PC build is optional for the standing fixtures. Use it for an engine receipt when available.
+const pinnedGodot = process.env.PC_TEST_GODOT_EXE;
+if (pinnedGodot) {
+  const project = path.join(root, 'headless proof');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n');
+  fs.writeFileSync(path.join(project, 'bad.gd'), 'extends Node\nfunc broken( =>\n');
+  fs.writeFileSync(path.join(project, 'probe.gd'), `extends SceneTree
+func _initialize() -> void:
+    var mode := OS.get_cmdline_user_args()[0]
+    if mode == "runtime":
+        bad_index()
+    elif mode == "parse":
+        load("res://bad.gd")
+    elif mode == "blocked":
+        print("BLOCKED FRAME")
+        OS.delay_msec(18000)
+    print("PASS headless proof")
+    quit(0)
+
+func bad_index() -> void:
+    var values: Array = []
+    var _value: Variant = values[0]
+`);
+  for (const [mode, code, pattern] of [
+    ['clean', 0, /PASS headless proof/], ['runtime', 124, /FATAL SCRIPT ERROR:/],
+    ['parse', 124, /Parse Error:/], ['blocked', 124, /CEILING/]
+  ]) {
+    const args = ['--headless', '--path', project, '--script', 'res://probe.gd', '--', mode];
+    if (mode === 'runtime' || mode === 'parse') {
+      const raw = spawnSync(pinnedGodot, args, { encoding: 'utf8', windowsHide: true, timeout: 15000,
+        env: { ...process.env, APPDATA: project, LOCALAPPDATA: project } });
+      assert.equal(raw.status, 0, raw.stderr);
+      assert.match(raw.stdout, /PASS headless proof/);
+      assert.match(raw.stderr, mode === 'parse' ? /Parse Error:/ : /SCRIPT ERROR:/);
+    }
+    const r = runProof(pinnedGodot, `--headless --path "${project}" --script res://probe.gd -- ${mode}`, { cap: mode === 'blocked' ? 5 : 15 });
+    const log = r.stdout + r.stderr;
+    assert.equal(r.status, code, log + String(r.error || ''));
+    assert.match(log, pattern);
+    assert.match(log, mode === 'blocked' ? /BLOCKED FRAME/ : /PASS headless proof/);
+  }
+  pass('pinned headless Godot: clean passes, runtime and dependency parse errors with raw exit 0 and PASS fail, blocked frame hits ceiling');
+}
 // A solo cap starts at claim acquisition. A loaded lane spent nearly the entire old 2 s cap
 // getting to the launch, so the test child had too little time to create its process tree.
 const soloCap = 8;
