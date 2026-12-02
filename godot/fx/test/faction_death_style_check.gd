@@ -96,6 +96,9 @@ func _run() -> void:
 		"deathless cruiser: torn-face wisps stay violet (Sunward stays warm)")
 	check(int(glass["split_gas"]) >= 2 and bool(glass["split_gas_layered"]), "ithar cruiser: clean stored light vents from both faces")
 	check(int(flesh["split_gas"]) >= 2 and bool(flesh["split_gas_layered"]), "chorus cruiser: luminous mist vents from the rupture")
+	for r in [today, sun, ash, heg, ecl, glass, flesh]:
+		check(r["split_gas_tail"] and float(r["split_gas_late_core"]) <= 0.001,
+			"%s cruiser: the vent keeps its gas after the initial heat is gone" % r["fac"])
 	for fac in ["voidsworn", "corsair", "hegemony", "deathless", "ithar"]:
 		var fr := await _kill(fac, false, false, "Frigate", 170.0)
 		check(int(fr["rings"]) == 0 and int(fr["death_front_rings"]) == 0,
@@ -122,7 +125,9 @@ func _run() -> void:
 	# CSE-distribute (i + offset) * c into (i * c) + c and cut square tiles into shader noise
 	var fx_common: String = SH.COMMON
 	check(fx_common.contains("ivec2 ic = ivec2(i);") and not fx_common.contains("h21(i + vec2("), "fx vnoise hashes lattice corners from whole-number ivec2 sums (issue 2455)")
-	check(int(glass["streaks"]) > int(today["streaks"]) + 30, "ithar: glittering dust after the core (%d streaks against plain %d)" % [glass["streaks"], today["streaks"]])
+	var dust_key := "streaks" if LAYERS.on("sparks") else "dust"
+	check(int(glass[dust_key]) > int(today[dust_key]) + 30,
+		"ithar: glittering dust after the core (%d glints against plain %d)" % [glass[dust_key], today[dust_key]])
 	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
 	# Eclipse
 	check(not ecl["prism"], "deathless: no rainbow edge")
@@ -174,6 +179,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.spr_kinds = {}
 	var old_rng = fx.pools.get("rng")
 	if old_rng != null and old_rng.mi != null: old_rng.mi.queue_free()
 	var spy_rng := SpyRingPool.new(2048, StandardMaterial3D.new(), fx, "spy_rng", POOLS.quad_shape())
@@ -217,7 +223,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		"pics": 0, "styled": 0, "prism": false, "smoke": 0, "body_smoke": 0, "n_frag": int(plan.get("n_frag", 0)),
 		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0,
 		"seam_hot": false, "seam_cold": false, "seam_overrun": false, "scorch_after_seam": false,
-		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_layered": true, "split_gas_violet": true}
+		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_layered": true,
+		"split_gas_violet": true, "split_gas_tail": false, "split_gas_late_core": 0.0}
 	var split_seen := false
 	var arcs_seen := 0
 	var arcs_pinned := 0
@@ -259,14 +266,19 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if not is_instance_valid(nd): continue
 				for child in DEATH._split_gas_cards(nd):
 					if not (child is MeshInstance3D) or str(child.get_meta("fx_picture_kind", "")) != "split_gas": continue
+					var gm := (child as MeshInstance3D).material_override as ShaderMaterial
+					var age: float = fx.now - float(gm.get_shader_parameter("born"))
+					if age >= 0.24 and age < 0.8:
+						res["split_gas_tail"] = true
+						if age < float(gm.get_shader_parameter("core_clip")):
+							res["split_gas_late_core"] = maxf(res["split_gas_late_core"], gm.get_shader_parameter("core_power"))
 					var gk := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
 					if gas_seen.has(gk): continue
 					gas_seen[gk] = true
 					res["split_gas"] += 1
-					var gm := (child as MeshInstance3D).material_override as ShaderMaterial
 					var dims: Vector2 = gm.get_shader_parameter("dimensions")
 					var sheath: Vector3 = gm.get_shader_parameter("colour_sheath")
-					if not (dims.y > dims.x and float(gm.get_shader_parameter("core_power")) > 0.0 and float(gm.get_shader_parameter("density")) > 0.0):
+					if not (dims.y > dims.x and gm.get_shader_parameter("split_stream") == true and float(gm.get_shader_parameter("density")) > 0.0):
 						res["split_gas_layered"] = false
 					if not (sheath.z > sheath.x and sheath.x > sheath.y):
 						res["split_gas_violet"] = false
@@ -302,6 +314,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if float(m.get_shader_parameter("min_pixels")) >= 100.0:
 					res["body_smoke"] += 1
 	res["streaks"] = _emitted(fx, "stk") - streaks0
+	res["dust"] = fx.spr_kinds.get(SH.TICK_EMBER, 0)
 	res["rings"] = _emitted(fx, "rng") - rings0
 	res["death_front_rings"] = spy_rng.death_front
 	res["core_seen"] = core_seen

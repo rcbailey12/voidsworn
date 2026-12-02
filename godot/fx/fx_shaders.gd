@@ -318,7 +318,8 @@ void fragment() {
 		if (t < core_clip) {
 			vec2 hot_uv = vec2(0.5 + x * 0.31, mix(split_stream ? 0.74 : 0.83, 0.54, clamp(s * 2.5, 0.0, 1.0)));
 			float heat = vent_cell(heat_atlas, hot_uv, t / core_clip * 9.0).b;
-			float pulse = smoothstep(0.0, 0.10, t) * (1.0 - smoothstep(split_stream ? 0.22 : 0.19, core_clip, t));
+			float pulse = smoothstep(0.0, split_stream ? 0.035 : 0.10, t)
+				* (1.0 - smoothstep(split_stream ? 0.055 : 0.19, core_clip, t));
 			core = smoothstep(0.08, 0.76, heat) * pulse * (1.0 - smoothstep(0.24, 0.47, s));
 		}
 	}
@@ -333,7 +334,7 @@ void fragment() {
 	if (life_s > 0.0) {
 		live *= 1.0 - smoothstep(life_s * 0.42, life_s, age);
 	}
-	float core_cover = core * mix(0.88, 0.42, fx_calm);
+	float core_cover = core * mix(0.88, 0.42, fx_calm) * (split_stream ? core_power : 1.0);
 	float cover = core_cover + sheath * (1.0 - core_cover);
 	vec3 sheath_light = colour_sheath;
 	if (sheath_prism > 0.0) {
@@ -341,7 +342,7 @@ void fragment() {
 		vec3 spectrum = 0.77 + 0.42 * cos(vec3(0.0, 2.094, 4.189) + 10.0 * edge_x + 5.0 * s - age * 1.4);
 		sheath_light *= mix(vec3(1.0), spectrum, sheath_prism * smoothstep(0.08, 0.38, abs(edge_x)) * 0.65);
 	}
-	ALBEDO = (colour_core * core_cover * core_power * 2.2 * fx_gain
+	ALBEDO = (colour_core * core_cover * (split_stream ? 1.0 : core_power) * 2.2 * fx_gain
 		+ sheath_light * sheath * (1.0 - core_cover) * (0.68 + sheet.g * 0.6)) / max(cover, 0.0001);
 	ALPHA = cover * live * gate * soft * (1.0 - smoothstep(0.36, 0.50, abs(edge_x)));
 }

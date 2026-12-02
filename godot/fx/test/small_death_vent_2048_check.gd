@@ -7,6 +7,7 @@ const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const BEATS := preload("res://fx/fx_death_beats.gd")
 
 var failures := 0
 
@@ -53,6 +54,7 @@ func _beat_streaks() -> void:
 	var sun = _ship(world, fx, "drum", "voidsworn", "Cruiser", 23.0)
 	var ash = _ship(world, fx, "patch", "corsair", "Cruiser", 23.0)
 	var eclipse = _ship(world, fx, "peel", "deathless", "Cruiser", 23.0)
+	var glass = _ship(world, fx, "dust", "ithar", "Cruiser", 23.0)
 	var hull_top: Vector3 = sun.hull.c + Vector3.UP * float(sun.hull.H) * 0.5
 	sun.set_meta("death_strain", {"lines": [[sun.hull.c, Vector3.RIGHT]]})
 	var pool = fx.pools["stk"]
@@ -62,6 +64,7 @@ func _beat_streaks() -> void:
 		"Sunward magazine pop": DEATH._drum_pop.bind(fx, sun, 0, 5, 1.0),
 		"Hullbreaker patch plate": DEATH._patch_plate.bind(fx, ash),
 		"Eclipse peel band": DEATH._peel_band.bind(fx, eclipse, 0, 4),
+		"Glasswright shatter dust": DEATH._glitter.bind(fx, glass, glass.to_world(hull_top), 23.0),
 	}
 	for name: String in beats:
 		var before: int = pool.emitted
@@ -75,18 +78,27 @@ func _beat_streaks() -> void:
 
 
 # Issue 2698: run real kills and look at the live cards attached to the pieces, not the queue's return count.
-func _split_check(faction: String, cls: String, length: float, cause := "blast") -> void:
+func _split_check(faction: String, cls: String, length: float, cause := "blast", weapon := "htorp",
+		quality := "high", calm := false, no_lip := false, story := "strain") -> Vector2:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"quality": "high", "shake": 0.0, "death_story": "strain"})
+	fx.setup({"quality": quality, "shake": 0.0, "death_story": story, "reduce_flashing": calm})
+	fx.kill_slowmo = false
 	var s = _ship(world, fx, "split", faction, cls, length)
+	if no_lip: s.set_meta("death_arch_force", BEATS.ARCH_POP)
 	DEATH.precompute(fx, s, cause, true)
 	while not DEATH.finish_precompute(fx, s):
 		await process_frame
-	fx.death("split", cause)
+	if no_lip:
+		# Keep the baked hull pieces, but remove the geometry the vent uses to find a torn face.
+		var job: Dictionary = s.get_meta("cut_job")
+		for pc: Dictionary in job["out"]:
+			for key in ["lip", "cap", "edge"]: pc.erase(key)
+		fx.dstate["physics_on"] = true
+	fx.death("split", cause, {"weapon": weapon, "by": "attacker"})
 	var seen := {}
 	var piece_ids := {}
 	var split_age := INF
@@ -96,11 +108,28 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast")
 	var bad_prism := 0
 	var peak := 0
 	var live := 0
-	var glow: Color = DEATH.dcol(s, "fire_mid", s.fac.damage_glow)
-	var rgb := Vector3(glow.r, glow.g, glow.b)
+	var phases := {}
+	var flash_count := 0
+	var flash_peak := 0.0
+	var flash_born := INF
+	var late_power := 0.0
+	var watched_tail := false
+	var max_length := 0.0
+	var max_density := clampf(DEATH.dsmoke(s) * 1.6, 0.16, 0.8)
+	var warm := true
+	var cooldown := false
+	var short_puff := false
 	for tick in 400:
 		fx.step(1.0 / 60.0)
 		if tick % 8 == 0: await process_frame
+		if no_lip:
+			for pic in fx.get_children():
+				if not pic is MeshInstance3D or not pic.get_meta("pic_live", false): continue
+				var kind: String = pic.get_meta("fx_picture_kind", "")
+				var m: ShaderMaterial = pic.material_override
+				if kind == "cool": cooldown = true
+				if (kind == "impact" and m.get_shader_parameter("min_pixels") == 180.0
+						and m.get_shader_parameter("lifetime") == 1.0): short_puff = true
 		live = 0
 		for w: Dictionary in fx.dstate["wrecks"]:
 			split_age = minf(split_age, w["t0"])
@@ -108,31 +137,54 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast")
 				for child in DEATH._split_gas_cards(part):
 					if child.get_meta("fx_picture_kind", "") != "split_gas" or not child.get_meta("pic_live", false): continue
 					live += 1
+					var mat: ShaderMaterial = child.material_override
+					var born: float = mat.get_shader_parameter("born")
+					var power: float = mat.get_shader_parameter("core_power")
+					var age: float = fx.now - born
+					# The split shader uses this same one-shot gate, with no phase or modulo.
+					if age >= 0.24 and age < 0.8:
+						watched_tail = true
+						if age < float(mat.get_shader_parameter("core_clip")): late_power = maxf(late_power, power)
 					var id := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
 					if seen.has(id): continue
 					seen[id] = true
 					piece_ids[part.get_instance_id()] = true
-					first_gas = minf(first_gas, fx.now)
-					var mat: ShaderMaterial = child.material_override
+					first_gas = minf(first_gas, born)
+					phases[mat.get_shader_parameter("phase")] = true
+					if power > 0.001:
+						flash_count += 1
+						flash_peak = maxf(power, flash_peak)
+						flash_born = minf(flash_born, born)
+						if faction == "chorus":
+							var col: Vector3 = mat.get_shader_parameter("colour_core")
+							warm = warm and col.x > col.y and col.y > col.z and power <= 0.25
 					var dims: Vector2 = mat.get_shader_parameter("dimensions")
+					max_length = maxf(max_length, dims.y)
 					var axis: Vector3 = mat.get_shader_parameter("axis_local")
 					if mat.get_shader_parameter("split_stream") != true:
 						unrooted += 1
 					var prism = mat.get_shader_parameter("sheath_prism")
 					if (faction == "ithar" and prism != 1.0) or (faction != "ithar" and prism != null and prism != 0.0):
 						bad_prism += 1
-					if not (dims.y >= s.hull.L * 0.22 and dims.x >= dims.y * 0.47 and axis.is_normalized()
-							and mat.get_shader_parameter("life_s") >= 2.0 and mat.get_shader_parameter("density") >= 0.65
-							and mat.get_shader_parameter("density") <= 1.0
-							and mat.get_shader_parameter("core_power") > 0.0 and mat.get_shader_parameter("colour_core") == rgb
-							and mat.get_shader_parameter("core_clip") <= 0.70
+					var life: float = mat.get_shader_parameter("life_s")
+					var density: float = mat.get_shader_parameter("density")
+					if not (dims.y >= s.hull.L * (0.15 if quality == "low" else 0.20)
+							and dims.y <= s.hull.L * (0.30 if quality == "low" else 0.40)
+							and dims.x >= dims.y * 0.40 and dims.x <= dims.y * 0.50 and axis.is_normalized()
+							and life >= 1.1 and life <= 1.9
+							and density > 0.10 and density <= max_density + 0.001
 							and mat.get_shader_parameter("colour_atlas") is Texture2D
 							and mat.get_shader_parameter("heat_atlas") is Texture2D):
 						bad_cards += 1
 		peak = maxi(peak, live)
-	var label := "%s %s %s" % [faction, cls, cause]
+	var label := "%s %s %s %s" % [faction, cls, weapon, "reduced flashing" if calm else quality]
 	_check(fx.wreck_pieces("split") >= 2, "%s broke into pieces" % label)
-	if cause == "melt":
+	if no_lip:
+		var is_big: bool = s.death_big
+		_check(seen.is_empty(), "%s cannot find a vent without a lip" % label)
+		_check(cooldown == (not is_big or story == "off"), "%s cooldown puff obeys the strained big-hull guard" % label)
+		if not is_big: _check(short_puff, "%s keeps a short body puff even with pieces" % label)
+	elif cause == "melt":
 		_check(seen.is_empty(), "%s stays dry (R398)" % label)
 	else:
 		_check(piece_ids.size() >= 2 and first_gas >= split_age and first_gas - split_age < 0.8,
@@ -140,9 +192,16 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast")
 		_check(bad_cards == 0 and live == 0, "%s has hull-sized tinted gas and heat layers that retire (%d bad, %d left)" % [label, bad_cards, live])
 		_check(unrooted == 0, "%s uses rooted gas playback independent of the heat pulse (%d unrooted)" % [label, unrooted])
 		_check(bad_prism == 0, "%s uses a prism edge only for Glasswright stored light (%d wrong)" % [label, bad_prism])
+		_check(watched_tail and late_power <= 0.001, "%s has gas and no active core after 0.24 s" % label)
+		_check(flash_count == (0 if calm else 1) and (calm or is_equal_approx(flash_born, first_gas)),
+			"%s flashes only on the first vent, never with Reduced Flashing (%d flashes)" % [label, flash_count])
+		_check(warm, "%s keeps any Chorus flash warm and dim" % label)
+		_check(phases.size() >= 2 and float(phases.keys().max()) - float(phases.keys().min()) > 0.022,
+			"%s uses different flow phases across faces" % label)
 	fx.release()
 	world.queue_free()
 	await process_frame
+	return Vector2(flash_peak, max_length)
 
 
 func _advance(fx, secs: float) -> void:
@@ -160,6 +219,8 @@ func _run() -> void:
 	_check(SH.SPRITE.contains("else if (k >= 30 && k <= 32)"), "SH.SPRITE keeps main bolt_sprite route for kinds 30..32")
 	_check(SH.SPRITE.contains("if (k != 40 && r > 1.0) { discard; }"), "kind 40 is not clipped by circular r > 1.0 disc")
 	_check(SH.SPRITE.contains("q = dx * (VERTEX.x + 0.45) * 2.3 + dy * VERTEX.y * 0.50;"), "kind 40 roots on breach and stretches outward")
+	_check(SH.DAMAGE_PLUME.contains("float t = split_stream ? age : mod(") and SH.DAMAGE_PLUME.contains("if (t < core_clip)"),
+		"split vent heat uses a one-shot gate, separate from the looping gas")
 
 	# 2. Kill small hulls across factions in normal and reduce-flashing modes.
 	var factions := ["voidsworn", "hegemony", "corsair", "ithar", "deathless"]
@@ -234,6 +295,15 @@ func _run() -> void:
 	await _split_check("plain_2698", "Cruiser", 23.0)
 	LOOK.table().erase("plain_2698")
 	await _split_check("voidsworn", "Destroyer", 16.0, "melt")
+	var heavy := await _split_check("voidsworn", "Cruiser", 23.0)
+	var light := await _split_check("voidsworn", "Cruiser", 23.0, "blast", "flak")
+	var low := await _split_check("voidsworn", "Cruiser", 23.0, "blast", "htorp", "low")
+	_check(heavy.x > light.x and light.x > 0.0, "heavy torpedo heat is stronger than light flak")
+	_check(low.y <= heavy.y * 0.77, "low-quality cards are smaller than the same high-quality kill")
+	await _split_check("voidsworn", "Cruiser", 23.0, "blast", "htorp", "high", true)
+	await _split_check("corsair", "Frigate", 12.0, "blast", "htorp", "high", false, true)
+	await _split_check("corsair", "Cruiser", 23.0, "blast", "htorp", "high", false, true)
+	await _split_check("corsair", "Cruiser", 23.0, "blast", "htorp", "high", false, true, "off")
 	FX.clear_static()
 	print("small_death_vent_2048_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
