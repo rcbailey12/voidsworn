@@ -3128,7 +3128,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
 	var engine_tag := "engine_%s_%s" % [gen, str(id)]
 	var move_sfx := sfx
-	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only)
+	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only, wing)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
 	# while it brakes, so the opening volley leaves on the beat the hull stops (the fire still follows the move: RULEBOOK

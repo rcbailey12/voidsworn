@@ -2,8 +2,11 @@ extends SceneTree
 
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const Sfx := preload("res://audio/sfx.gd")
+const Weight := preload("res://fx/weapon_weight.gd")
+const Mix := preload("res://audio/weapon_mix.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const ROOT_WIRING := "../contrib/opus/sound/wiring_gate3.json"
+const WAVE_H_WIRING := "../contrib/opus/sound/wiring_waveh_live.json"
 var failures := 0
 
 
@@ -98,11 +101,12 @@ func _run() -> void:
 			if cue == "engine":
 				_check(s.by_cue[cue][0].players[0].stream.loop, "ship engine plays a bounded loop")
 			s.stop_all()
-	_check(_has_layer(s.cues["wreck"], "wreckSettle") and not index.has("death_wreck_settle"),
-		"the wreck keeps today's sound")
+	_check(_has_layer(s.cues["wreck"], "wreck_metal_waveh") and not _has_layer(s.cues["wreck"], "wreckSettle"),
+		"the wreck uses the approved Wave H recording, not the old pack layers")
 	_check(Kit.press_cue("purchase") == "ui_purchase" and Kit.press_cue("install") == "ui_module_install"
 		and Kit.press_cue("relic") == "ui_relic_socket", "shared UI hook owns the new one-shot cues")
 	_check(plan["wires"].size() == 80 and staged == 2, "all 80 keeper IDs are accounted for, including two design holds")
+	_wave_h(s, index)
 	s.free()
 	ui.free()
 	print("GATE 3 CHECK ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
@@ -111,3 +115,117 @@ func _run() -> void:
 
 func _has_layer(c: Dictionary, key: String) -> bool:
 	return c.get("layers", []).any(func(layer): return layer.get("s") == key)
+
+
+func _wave_h(s: Sfx, index: Dictionary) -> void:
+	var path := ProjectSettings.globalize_path("res://").path_join(WAVE_H_WIRING).simplify_path()
+	var plan = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not plan is Dictionary or not plan.get("wires") is Array:
+		_check(false, "Wave H wiring record loads")
+		return
+	var taken := {}
+	for row in plan.wires:
+		var key: String = row.set
+		var files: Array = index.get(key, [])
+		_check(not files.is_empty() and s.clips.get(key, []).size() == files.size(), key + " loads its take set")
+		for source in row.sources:
+			_check(source.file in files and not taken.has(source.file), source.file + " is indexed exactly once in Wave H")
+			taken[source.file] = true
+		if row.action == "body":
+			_check(Mix.body_set("hit", "", row.faction) == key, key + " belongs to its struck faction")
+			continue
+		var name: String = row.cue
+		var c: Dictionary = s.cues.get(name, {})
+		if c.is_empty():
+			_check(false, name + " exists")
+			continue
+		var variants: Array = row.get("variants", [""])
+		if row.get("also_base", false):
+			variants = [""] + variants
+		for v in variants:
+			var branch: Dictionary = c if v == "" else c.get("variants", {}).get(v, {})
+			_check(_has_layer(branch, key), key + " is heard on " + name + ":" + v)
+			if row.action in ["replace", "swap"]:
+				_check(branch.get("synth", []).is_empty() and (v == "" or branch.get("replace", false)),
+					name + ":" + v + " does not stack the replacement under old layers")
+			if name == "ambient_bed" or branch.is_empty():
+				continue
+			var played := {}
+			for i in files.size():
+				for layer in s._layers(name, c, v, i):
+					played[layer.st] = true
+			for source in row.sources:
+				var stream: AudioStream = Sfx._load("res://audio/clips/" + source.file)
+				_check(stream != null and played.has(stream), source.file + " resolves at the live route")
+			s.play(name, {"variant": v})
+			_check(not s.by_cue.get(name, []).is_empty(), name + ":" + v + " starts")
+			s.stop_all()
+	_check(taken.size() == 89, "all 89 approved recordings, including both shield reassignments")
+	_check(not s.cues.chunk_cool.variants.has("deathless") and not s.cues.death_powerdown.variants.has("corsair"),
+		"the two rejected variants retain today's fallback")
+	_check(not _has_layer(s.cues.shield_break, "shieldShimmer") and not _has_layer(s.cues.shield_break, "debris")
+		and _has_layer(s.cues.shield_break.variants.ithar, "shd_break_prismatic"), "only the base shield break loses old layers")
+	_check(not s.cues.shield.variants.has("chorus") and not s.cues.shield.variants.has("deathless"),
+		"reused shield recordings do not grant Chorus or Eclipse shield routes")
+	s.ambient_start()
+	s.ambient_start()
+	var bed: AudioStreamPlayer = s._terrain_beds.get("ambient_bed")
+	_check(bed != null and bed.playing and bed.bus == "ambient" and bed.stream.loop
+		and is_zero_approx(bed.stream.loop_offset) and s._terrain_beds.size() == 1,
+		"one indexed battle bed loops over its full length")
+	_check(s._amb != null and s._amb.playing and s._amb.bus == "ambient"
+		and not Sfx._streams.has("res://audio/synth/ambient_bed.ogg"), "the bridge stays and the old synth is not loaded")
+	s.stop_all()
+	_check(s._terrain_beds.is_empty() and (bed == null or bed.is_queued_for_deletion()), "stop_all retires the battle bed")
+	_wave_h_engines(s)
+	_wave_h_bodies(s)
+
+
+func _wave_h_engines(s: Sfx) -> void:
+	var pos := func() -> Vector3: return Vector3.ZERO
+	for fact in ["voidsworn", "hegemony", "corsair", "ithar", "chorus", "deathless"]:
+		for craft in [true, false]:
+			var variant: String = ("craft." if craft else "") + fact
+			var key: String = s.cues.engine.variants[variant].layers[0].s
+			var tag := "wave_h_" + variant
+			s.move_engine(tag, pos, fact, 0.34 if craft else 0.6, false, craft)
+			var voices: Array = s.by_cue.get("engine", [])
+			if not voices.is_empty():
+				var stream: AudioStream = voices[0].players[0].stream
+				_check(stream.loop and s._loop_copies.get(s.clips[key][0]) == stream, variant + " starts its own engine loop")
+			else:
+				_check(false, variant + " starts an engine voice")
+			s.stop_tag(tag)
+			_check(s.by_cue.get("engine", []).is_empty(), variant + " stops on its tag")
+	s.move_engine("wave_h_jets", pos, "ithar", 0.34, true, true)
+	_check(not s.by_cue.get("puff", []).is_empty() and s.by_cue.get("engine", []).is_empty(), "craft jets still play only a puff")
+	s.stop_all()
+
+
+func _wave_h_bodies(s: Sfx) -> void:
+	var now := func(_delay: float, callback: Callable) -> void: callback.call()
+	for row in [["chorus", "gun_spine", "tendril", "spine"], ["ithar", "gun_needle", "shard", "needle"],
+			["deathless", "gun_rail", "nlance", "rail"]]:
+		var faction: String = row[0]
+		var key := str(Mix.BODY_BY_FACTION[faction])
+		if faction == "ithar":
+			# Prism Lance's fire profile has a body, unlike the light Shard.
+			s.lance(false, faction, Vector3.ZERO, 0.0, now, [], "pulsar")
+			_check(_voice_has_set(s, "lance_choir", key), faction + " fire uses crystal rather than metal")
+		else:
+			s.gun("battery", false, row[3], Vector3.ZERO, 0.0, faction, row[2])
+			_check(_voice_has_set(s, row[1], key), faction + " fire uses its own body rather than metal")
+		s.impact("shell", faction, Vector3.ZERO, Weight.Severity.HEAVY, now, "voidsworn", "lance")
+		_check(_voice_has_set(s, str(Sfx.HIT_BY_TARGET[faction]), key), faction + " hit uses the struck faction, not the shooter")
+		s.stop_all()
+	s.shield(Vector3.ZERO, false, "ithar", Weight.fire("lance"))
+	_check(_voice_has_set(s, "shield", Mix.BODY_BY_FACTION.ithar), "Glasswright shield uses its crystal body")
+	s.stop_all()
+
+
+func _voice_has_set(s: Sfx, cue: String, key: String) -> bool:
+	var voices: Array = s.by_cue.get(cue, [])
+	if voices.is_empty():
+		return false
+	var streams: Array = voices[0].players.map(func(p): return p.stream)
+	return streams.any(func(st): return st in s.clips.get(key, [])) and not streams.any(func(st): return st in s.clips[Mix.BODY_SET])

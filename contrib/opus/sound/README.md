@@ -95,16 +95,32 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   but the mastered loop uses the exact bar grid and the 25 ms click guard. Listen across the wrap and compare calm and
   full at the switch points. Review the Glasswrights test5 by ear before starting the rest of M2. The remaining M2 rows are unchanged.
 
-## Wave H (issue 2366, staged only)
+## Wave H (issue 2366)
+
+- [Live wiring](wiring_waveh_live.json) records the source take, relay commit and input SHA-256 for each of
+  the 89 recordings from [Dec 1](waveh_picks_ryan_1201.json) and [Dec 2](waveh_picks_ryan_1202.json).
+  Top-ups rotate with the selected original. Appends keep earlier takes, except the selected Glasswright
+  Pulsar redo replaces its brighter take on the live route. Unpicked routes keep their old sound. Most replacement
+  routes have fewer than four approved files. No unpicked files were used to reach four.
+- Masters use Gate 3's 44.1 kHz Vorbis and onset, high-pass, level and peak handling. Redos and top-ups use the
+  8 kHz low-pass. The metal glance t4 is pitched down three semitones and low-passed at 4 kHz. The two recorded
+  base shield-break takes play at 0.79x to preserve the tail without the old delayed layers. The prismatic break is unchanged.
+- The battle bed wraps in stereo. The death bed and the six ship and six craft drives wrap in mono. Each wrap uses a
+  120 ms overlap, with no fade to silence. The bridge layer is unchanged. The three alien body clips are indexed
+  under the original attacks, and the shared weight table and measured trims account for the selected body material.
+  Chorus and Glasswright bodies use 90 Hz and 115 Hz high-pass filters to bring out harmonics audible at half speed.
+- The Godot Gate 3 check covers the live route and indexed take for each row, the battle bed's start and stop, all
+  faction engine loops, and the body clips on fire, hull contacts and shields. The weapon weight and loudness checks
+  cover the live weapon table and the rebuilt trims.
 
 - [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 93 rows, four candidates each.
   No new audio ships before Neon ear-reviews it and Ryan picks from the listening page.
 - `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 372 takes and an estimate of 29,728 credits. The launcher
   reads the matching hard stop from `max_credits`. The `--max-credits` cap is a per-run stop, not a total across resumed
   runs. No paid run is part of this staging job.
-- Master before wiring. Use the Gate 3 `wire_rows` and `page` helpers on a scratch copy with the current cue and clip
-  tables, passing this plan's `wires` instead of the Wave F file hardcoded by the Gate 3 command. Use only approved
-  takes in the final pass, with at least four playable takes per route. Append rows keep the indexed keeper and match
+- The original plan uses the Gate 3 `wire_rows` and `page` helpers on a scratch copy with the current cue and clip
+  tables, passing the Wave H rows instead of the Wave F file hardcoded by the Gate 3 command. Aim for four takes
+  using only approved files. Append rows keep the indexed keeper and match
   its level. If a replacement comes up short, re-roll the missing takes. Variant rows replace only that branch. The
   six named charge variants use the existing lead and duration. Audition the ready beat inside those windows before
   picking. Other charge routes stay as they are.
@@ -119,10 +135,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   for squadrons, selected by the battle view's `squadron` flag. They share the engine budget and stop logic. Turns and
   jets-only moves keep the puff. The three weapon body preview cues are scratch only. Index the assets and select them
   under the original attacks as the shared weight row describes, then rebuild the measured take gains.
-- Issue 2338 can route a landed armor glance to `hit_glance` with the struck faction as `variant` once the cue ships.
-  The metallic base is also the fallback for unlisted factions. Keep the old cue until `hit_glance` is loaded. Update
-  the audio cue inventory for `hit_glance` and `ambient_bed`, and the Gate 3 check's old wreck expectation when the
-  approved wiring lands.
+- A landed armor glance uses the struck faction's `hit_glance` variant. Unlisted factions use the metallic base.
 - C3 shield recovery is already wired in the base. The audio check exercises the actual batch hook at the one-point
   threshold and checks that a second batch cannot retrigger it. `evt_asteroid_scrape` stays banked. The movement
   solver raises the hull to clear a rock, and neither battle playback nor FX exposes an asteroid contact event.
@@ -170,6 +183,16 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   ```powershell
   $wavehMax = node -p "require('./contrib/opus/sound/elevenlabs_waveh_reroll3.json').max_credits"
   node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_waveh_reroll3.json --out "$env:TEMP\elevenlabs_waveh_reroll3_dry" --max-credits $wavehMax --dry
+  ```
+
+### Wave H fourth re-roll (staged only)
+
+- [Generation](elevenlabs_waveh_reroll4.json) and [wiring](wiring_waveh_reroll4.json) stage four candidates each
+  for Eclipse obsidian cooling and Hullbreaker reactor power-down. The existing fallbacks stay in the game.
+- Dry run from the repo root. Expect eight takes at 400 credits, with no requests sent.
+
+  ```powershell
+  node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_waveh_reroll4.json --out "$env:TEMP\elevenlabs_waveh_reroll4_dry" --max-credits 400 --dry
   ```
 
 ## Wave I (issue 2612, staged only)
