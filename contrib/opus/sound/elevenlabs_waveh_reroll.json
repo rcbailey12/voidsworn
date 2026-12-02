@@ -2,39 +2,59 @@
  "batch": "elevenlabs_waveh_reroll",
  "gate": 3,
  "made_for": "issue 2611, Sound Wave H re-roll",
- "note": "Stage only. Four candidates per failed Wave H row and three per top-up. Only approved takes move on to wiring.",
+ "note": "Stage only. Four takes per redo for the 17 Neon failures and 10 Ryan additions, plus three per remaining top-up. Only approved takes move on to wiring.",
  "sfx_model": "eleven_text_to_sound_v3",
- "max_credits": 6304,
+ "max_credits": 10036,
  "waves": {
   "H_reroll": [
+   "wreck_glass_waveh_reroll",
    "salvo_tail_waveh_reroll",
    "lance_charge_sunward_waveh_reroll",
    "lance_charge_directorate_waveh_reroll",
+   "torp_charge_rocket_waveh_reroll",
+   "hit_glance_metal_waveh_reroll",
+   "hit_glance_obsidian_waveh_reroll",
    "death_bed_waveh_reroll",
    "death_metal_crack_f3_waveh_more_reroll",
    "imp_patter_hull_waveh_more_reroll",
    "wep_ithar_pulsar_waveh_more_reroll",
+   "death_tail_eclipse_waveh_reroll",
    "death_vent_directorate_waveh_reroll",
    "death_vent_hullbreaker_waveh_reroll",
    "death_vent_eclipse_waveh_reroll",
+   "chunk_cool_directorate_waveh_reroll",
    "chunk_cool_eclipse_waveh_reroll",
    "hulk_vent_eclipse_waveh_reroll",
    "death_powerdown_hullbreaker_waveh_reroll",
+   "ship_engine_hullbreaker_waveh_reroll",
+   "ship_engine_glasswright_waveh_reroll",
    "ship_engine_chorus_waveh_reroll",
+   "craft_engine_hullbreaker_waveh_reroll",
+   "craft_engine_chorus_waveh_reroll",
    "weapon_body_organic_waveh_reroll",
    "weapon_body_crystal_waveh_reroll",
    "weapon_body_obsidian_waveh_reroll"
   ],
   "H_topup": [
-   "torp_charge_rocket_waveh_topup",
    "death_tail_directorate_waveh_topup",
    "hulk_vent_hullbreaker_waveh_topup",
    "boom_s_eclipse_waveh_topup",
-   "boom_l_directorate_waveh_topup",
-   "ship_engine_glasswright_waveh_topup"
+   "boom_l_directorate_waveh_topup"
   ]
  },
  "items": [
+  {
+   "id": "wreck_glass_waveh_reroll",
+   "kind": "sfx",
+   "cue": "wreck variant ithar",
+   "today": "wreck",
+   "group": "wave_h_a",
+   "seconds": 2.2,
+   "influence": 0.65,
+   "prompt": "A heavy fractured prism rib settles into a Glasswright wreck. Begin with low, continuous crystal resonance as the rib shifts under weight, then end on a broad, padded crystal knock and a natural fade. Cruiser-scale weight, no isolated ticks, menu clicks or bottle clinks. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "wreck_glass_waveh"
+  },
   {
    "id": "salvo_tail_waveh_reroll",
    "kind": "sfx",
@@ -43,7 +63,7 @@
    "group": "wave_h_a",
    "seconds": 0.9,
    "influence": 0.6,
-   "prompt": "A low residual hum already vibrating through a thick steel bulkhead. Start with the rounded resonance already in progress and fade smoothly to silence. One close centered source, soft upper edge, no fresh attack or separate pulses.",
+   "prompt": "A low residual hum already vibrating through a thick steel bulkhead. Keep the muted low weight, but start after the attack. Fade the existing rounded resonance smoothly to silence. One close centered source, no new hit or separate pulses. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "salvo_tail_waveh"
   },
@@ -55,7 +75,7 @@
    "group": "wave_h_a",
    "seconds": 0.5,
    "influence": 0.7,
-   "prompt": "Heavy forged-iron housing takes load with a short warm low-mid resonance. It starts at once and seats against a muted bronze stop within 0.23 seconds. One dry, rounded mechanical beat with a soft top and a quiet finish.",
+   "prompt": "Heavy forged-iron housing takes load with a short warm low-mid resonance. It starts at once and seats against a muted bronze stop within 0.23 seconds. One dry, rounded mechanical beat with a soft top and a quiet finish. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "lance_charge_sunward_waveh"
   },
@@ -67,21 +87,45 @@
    "group": "wave_h_a",
    "seconds": 0.5,
    "influence": 0.7,
-   "prompt": "A fitted steel coil hum comes on immediately, centered between 500 Hz and 2 kHz. It firms up smoothly into one quiet mechanical lock within 0.23 seconds, then settles. Dry, precise and centered, with a soft top and no bass thump.",
+   "prompt": "A fitted steel coil hum comes on immediately, centered between 500 Hz and 2 kHz. It firms up smoothly into one quiet mechanical lock within 0.23 seconds, then settles. Dry, precise and centered, with a soft top and no bass thump. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "lance_charge_directorate_waveh"
   },
   {
-   "id": "torp_charge_rocket_waveh_topup",
+   "id": "torp_charge_rocket_waveh_reroll",
    "kind": "sfx",
    "cue": "torp_charge variant corsair.torp",
    "today": "torp_charge",
    "group": "wave_h_a",
    "seconds": 0.5,
    "influence": 0.7,
-   "prompt": "Dry chatter from a rough steel rack as a single slide slots home. A few short close rail ticks end in one gritty, solid mechanical seat by 0.18 seconds. Begin immediately and decay cleanly, with a rounded top and no air release.",
-   "takes": 3,
-   "topup_of": "torp_charge_rocket_waveh"
+   "prompt": "One heavy steel slide moves smoothly into a padded latch on a Hullbreaker rocket rack. Start immediately, seat with a soft mid-low clunk by 0.18 seconds, then leave silence. Keep the rough steel color in the body, not in sharp rail ticks. No air hiss, whistle or launch sound. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "torp_charge_rocket_waveh"
+  },
+  {
+   "id": "hit_glance_metal_waveh_reroll",
+   "kind": "sfx",
+   "cue": "hit_glance",
+   "today": "hit",
+   "group": "wave_h_a",
+   "seconds": 0.5,
+   "influence": 0.65,
+   "prompt": "One shallow skip across a thick steel hull plate. A soft, warm low-mid tap flows straight into a short smooth slide, then fades quickly to silence. Close and dry, with the body of the plate rather than a sharp edge. No spark hiss, ringing ping or deep punch. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hit_glance_metal_waveh"
+  },
+  {
+   "id": "hit_glance_obsidian_waveh_reroll",
+   "kind": "sfx",
+   "cue": "hit_glance variant deathless",
+   "today": "hit_obsidian",
+   "group": "wave_h_a",
+   "seconds": 0.5,
+   "influence": 0.65,
+   "prompt": "A light glancing contact on a thick matte basalt plate. One cold, rounded low-mid stone tap with a short hollow body that fades promptly. Dry and centered, with very little friction. No glassy ping, gritty scrape or gravel. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hit_glance_obsidian_waveh"
   },
   {
    "id": "death_bed_waveh_reroll",
@@ -91,7 +135,7 @@
    "group": "wave_h_a",
    "seconds": 8,
    "influence": 0.65,
-   "prompt": "A quiet, centered low-mid hum through a thick armored wall. A single stable mono texture at the same pitch and level from the first sample to the last. Seamless loop with the sound already present at the start and unchanged at the join. Soft top, no events, peaks or swells.",
+   "prompt": "A quiet, centered low-mid hum through a thick armored wall. A single stable mono texture at the same pitch and level from the first sample to the last. Seamless loop with the sound already present at the start and unchanged at the join. Soft top, no events, peaks or swells. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "loop": true,
    "reroll_of": "death_bed_waveh"
@@ -104,7 +148,7 @@
    "group": "wave_h_b",
    "seconds": 1.5,
    "influence": 0.6,
-   "prompt": "One dry percussive thump as a thick steel beam buckles. A single immediate blunt mid-low crack with a brief damped steel body, fading to silence by 0.8 seconds. Close and centered, with a soft top and ample headroom.",
+   "prompt": "One close, dry, low-mid thump as a thick steel beam buckles. Keep the blunt steel weight, but give it an immediate onset and a short damped body that fades to silence by 0.8 seconds. Leave headroom, with no sustained sub-bass tone or hard cut. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "death_metal_crack_f3_waveh_more"
   },
@@ -116,7 +160,7 @@
    "group": "wave_h_b",
    "seconds": 0.8,
    "influence": 0.6,
-   "prompt": "Dense tiny steel ticks start on the first sample as flecks tap a thick steel plate. Each tick has a short, muted plate knock. The ticks grow sparser and softer, reaching silence by 0.6 seconds. Close, light and dry, with no large hit or sustained rumble.",
+   "prompt": "Dense tiny steel ticks start on the first sample as flecks tap a thick steel plate. Each tick has a short, muted plate knock. The ticks grow sparser and softer, reaching silence by 0.6 seconds. Close, light and dry, with no large hit or sustained rumble. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "imp_patter_hull_waveh_more"
   },
@@ -128,7 +172,7 @@
    "group": "wave_h_b",
    "seconds": 1.6,
    "influence": 0.6,
-   "prompt": "One steady bowed-prism chord and a warm low drone begin together at full, balanced level on the first beat. Both stay audible in a centered mono image at the same level and pitch until a short clean release. Restrained crystal overtones with clear low-mid body, no swell or separate ignition.",
+   "prompt": "One steady bowed-prism chord and a warm low drone begin together at full, balanced level on the first beat. Both stay audible in a centered mono image at the same level and pitch until a short clean release. Restrained crystal overtones with clear low-mid body, no swell or separate ignition. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "wep_ithar_pulsar_waveh_more"
   },
@@ -140,9 +184,21 @@
    "group": "wave_h_c",
    "seconds": 3,
    "influence": 0.65,
-   "prompt": "An orderly settle of fitted steel joints under load, anchored by one dull machined-steel knock. Start the settle at once and let the low-mid structural resonance fall naturally to silence. Centered, dry and soft on top, with no air release.",
+   "prompt": "An orderly settle of fitted steel joints under load, anchored by one dull machined-steel knock. Start the settle at once and let the low-mid structural resonance fall naturally to silence. Centered, dry and soft on top, with no air release. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 3,
    "topup_of": "death_tail_directorate_waveh"
+  },
+  {
+   "id": "death_tail_eclipse_waveh_reroll",
+   "kind": "sfx",
+   "cue": "death_tail variant deathless",
+   "today": "death_tail",
+   "group": "wave_h_c",
+   "seconds": 3,
+   "influence": 0.65,
+   "prompt": "A cold, hollow low note already resonating deep inside a dead Eclipse hull. One centered low-mid tone loosens and fades smoothly to silence across the tail, like the last vibration of a drive losing power. No stone grinding, rubbing, knocks or new impact. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "death_tail_eclipse_waveh"
   },
   {
    "id": "death_vent_directorate_waveh_reroll",
@@ -152,7 +208,7 @@
    "group": "wave_h_c",
    "seconds": 0.6,
    "influence": 0.65,
-   "prompt": "One instant, compact valve puff through a fitted steel manifold. It peaks at onset, rounds off as the valve closes by 0.35 seconds, then rests in silence. Tight, centered and low-mid forward with a soft top.",
+   "prompt": "One instant, compact valve puff through a fitted steel manifold. It peaks at onset, rounds off as the valve closes by 0.35 seconds, then rests in silence. Tight, centered and low-mid forward with a soft top. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "death_vent_directorate_waveh"
   },
@@ -164,7 +220,7 @@
    "group": "wave_h_c",
    "seconds": 0.6,
    "influence": 0.65,
-   "prompt": "A forceful ragged pressure burst starts immediately through a bent seam. One coarse low-mid puff with a faint loose rivet underneath, then a fast natural drop to silence. The escaping pressure is the main sound. Close and dry, with a soft upper edge.",
+   "prompt": "One immediate burst of pressure through a bent seam. A coarse but continuous low-mid puff, with one faint rivet tap underneath, then a fast natural fall to silence. The escaping pressure is the main sound. Close and dry, with a soft upper edge. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "death_vent_hullbreaker_waveh"
   },
@@ -176,9 +232,21 @@
    "group": "wave_h_c",
    "seconds": 0.6,
    "influence": 0.65,
-   "prompt": "A cold hollow breath out of a deep stone cavity. One low-mid exhale is present at once, peaks early and tapers to silence by 0.45 seconds. Centered and dry with a dark rounded cavity resonance.",
+   "prompt": "A short cold, hollow low-mid exhale from deep inside the hull with a distinct dark cavity resonance. It is present at once, peaks early and tapers to silence by 0.45 seconds. Centered and dry, with no rising hiss, grind or hard cut. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "death_vent_eclipse_waveh"
+  },
+  {
+   "id": "chunk_cool_directorate_waveh_reroll",
+   "kind": "sfx",
+   "cue": "chunk_cool variant hegemony",
+   "today": "chunk_cool",
+   "group": "wave_h_c",
+   "seconds": 1.5,
+   "influence": 0.65,
+   "prompt": "A heavy machined steel joint cooling under load. Two spaced, padded low-mid contraction knocks with a little fitted-steel resonance, followed by quiet. Close and centered. Keep silence between the knocks, with no hiss, fine ticking or electrical texture. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "chunk_cool_directorate_waveh"
   },
   {
    "id": "chunk_cool_eclipse_waveh_reroll",
@@ -188,7 +256,7 @@
    "group": "wave_h_c",
    "seconds": 1.5,
    "influence": 0.65,
-   "prompt": "Two sparse, muted low-mid contraction ticks in a thick block of matte dark basalt and slate. Each has a soft stone body, with a faint deep creak settling between the ticks. Close and dry, with a dark top and a clean quiet ending.",
+   "prompt": "Two sparse, muted low-mid contraction ticks in a thick block of matte dark basalt and slate. Each has a soft stone body, with a faint deep creak settling between the ticks. Close and dry, with a dark top and a clean quiet ending. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "chunk_cool_eclipse_waveh"
   },
@@ -200,7 +268,7 @@
    "group": "wave_h_c",
    "seconds": 1.2,
    "influence": 0.65,
-   "prompt": "A brief rough leak of pressure through a bent scrap seam. A couple of soft, uneven puffs begin close and then shrink, with one faint loose bolt rattle underneath. Natural tail to silence, soft upper edge, no steady motor tone or electrical buzz.",
+   "prompt": "A short low-mid leak from a bent scrap seam. One continuous puff with soft enclosed pressure and one faint bolt tap underneath. Start close and peter out naturally. No separate gas pulses, motor tone or electrical buzz. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 3,
    "topup_of": "hulk_vent_hullbreaker_waveh"
   },
@@ -212,7 +280,7 @@
    "group": "wave_h_c",
    "seconds": 1.2,
    "influence": 0.65,
-   "prompt": "A low-mid draft resonating through a deep hollow stone cavity. The soft rounded flow is audible from the start, holds briefly, then steadily dwindles into silence. One continuous cold breath, centered and dark, with no granular texture.",
+   "prompt": "A low-mid draft resonating through a deep hollow stone cavity. The soft rounded flow is audible from the start, holds briefly, then steadily dwindles into silence. One continuous cold breath, centered and dark, with no granular texture. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "hulk_vent_eclipse_waveh"
   },
@@ -224,7 +292,7 @@
    "group": "wave_h_c",
    "seconds": 1.1,
    "influence": 0.65,
-   "prompt": "One compact, immediate hollow basalt thump, followed by two faint blunt stone chips settling close to the hit. The low-mid body drops away quickly, dry and centered with a dark top. One small enclosed event with no slow build or steel ring.",
+   "prompt": "One compact, immediate hollow basalt thump, followed by two faint blunt stone chips settling close to the hit. The low-mid body drops away quickly, dry and centered with a dark top. One small enclosed event with no slow build or steel ring. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 3,
    "topup_of": "boom_s_eclipse_waveh"
   },
@@ -236,7 +304,7 @@
    "group": "wave_h_c",
    "seconds": 2.2,
    "influence": 0.65,
-   "prompt": "An immediate capital-scale pressure thump with solid 60 to 120 Hz weight, followed by fitted heavy steel sections collapsing in a controlled sequence. One close centered mono event. Deep, clean and soft on top, with no bright clang and a natural tail.",
+   "prompt": "An immediate capital-scale pressure thump with solid 60 to 120 Hz weight, followed by fitted heavy steel sections collapsing in a controlled sequence. One close centered mono event. Deep, clean and soft on top, with no bright clang and a natural tail. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 3,
    "topup_of": "boom_l_directorate_waveh"
   },
@@ -248,22 +316,35 @@
    "group": "wave_h_c",
    "seconds": 1,
    "influence": 0.65,
-   "prompt": "A worn hydraulic flywheel loses speed immediately in a short, uneven, low mechanical rundown. It drops into one dry iron clunk, then falls to silence before the end of the second. Close and soft-topped, with no electrical buzz or static.",
+   "prompt": "A worn hydraulic flywheel loses speed in one smooth, low mechanical rundown. It drops into one dry iron clunk, then falls to silence before the end of the second. Close and soft-topped, with no electrical buzz. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "death_powerdown_hullbreaker_waveh"
   },
   {
-   "id": "ship_engine_glasswright_waveh_topup",
+   "id": "ship_engine_hullbreaker_waveh_reroll",
+   "kind": "sfx",
+   "cue": "engine variant corsair",
+   "today": "engine",
+   "group": "wave_h_engines",
+   "seconds": 6,
+   "influence": 0.65,
+   "prompt": "A heavy patchwork ship drive under constant load. One smooth, continuous low rumble with warm mechanical resonance through thick scrap plates. No loose plate chatter, bumps, suspension knocks, road texture or throttle shifts. Constant pitch and level, centered mono, with a seamless loop. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "loop": true,
+   "reroll_of": "ship_engine_hullbreaker_waveh"
+  },
+  {
+   "id": "ship_engine_glasswright_waveh_reroll",
    "kind": "sfx",
    "cue": "engine variant ithar",
    "today": "engine",
    "group": "wave_h_engines",
    "seconds": 6,
    "influence": 0.65,
-   "prompt": "A smooth, audible airy crystal harmonic fused to a warm low-mid drive hum in one centered mono texture. Keep both layers at the same pitch and level throughout, with soft upper frequencies. No chimes, pulses or ramp. Match the first and last sound for a seamless loop.",
-   "takes": 3,
+   "prompt": "A smooth, continuous deep drive hum with a rounded bass body. Blend in a quiet lower-mid prism harmonic at the same steady level so it reads as a crystal ship drive, not a chime. No pulses or throttle changes. Centered mono with constant pitch and level for a seamless loop. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
    "loop": true,
-   "topup_of": "ship_engine_glasswright_waveh"
+   "reroll_of": "ship_engine_glasswright_waveh"
   },
   {
    "id": "ship_engine_chorus_waveh_reroll",
@@ -273,10 +354,36 @@
    "group": "wave_h_engines",
    "seconds": 6,
    "influence": 0.65,
-   "prompt": "A steady unpulsed low-mid drone from a taut organic membrane under constant load. The resonating body is smooth, centered and soft on top, not sub-bass. Constant pitch, level and texture from start to finish for a seamless mono loop. No rhythm or swells.",
+   "prompt": "A steady unpulsed low-mid drone from a taut organic membrane under constant load. The resonating body is smooth, centered and soft on top, not sub-bass. Constant pitch, level and texture from start to finish for a seamless mono loop. No rhythm or swells. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "loop": true,
    "reroll_of": "ship_engine_chorus_waveh"
+  },
+  {
+   "id": "craft_engine_hullbreaker_waveh_reroll",
+   "kind": "sfx",
+   "cue": "engine variant craft.corsair",
+   "today": "engine",
+   "group": "wave_h_craft",
+   "seconds": 4,
+   "influence": 0.65,
+   "prompt": "A small Hullbreaker thruster held at one throttle. One smooth, continuous low-mid hum with a warm enclosed metal body, lighter and narrower than the capital drive. No valve chatter, gas hiss, rough pulses, pass-by or ramp. Match pitch and level at both ends for a seamless mono loop. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "loop": true,
+   "reroll_of": "craft_engine_hullbreaker_waveh"
+  },
+  {
+   "id": "craft_engine_chorus_waveh_reroll",
+   "kind": "sfx",
+   "cue": "engine variant craft.chorus",
+   "today": "engine",
+   "group": "wave_h_craft",
+   "seconds": 4,
+   "influence": 0.65,
+   "prompt": "A small living drive held at one throttle. One smooth, continuous low-mid hum with soft breath and membrane warmth, but no flutter. Lighter and narrower than the capital drone. No motorcycle putter, revs, rhythm or creature calls. Constant pitch and level for a seamless mono loop. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "loop": true,
+   "reroll_of": "craft_engine_chorus_waveh"
   },
   {
    "id": "weapon_body_organic_waveh_reroll",
@@ -286,7 +393,7 @@
    "group": "wave_h_bodies",
    "seconds": 1.2,
    "influence": 0.65,
-   "prompt": "One immediate low drum pulse from a taut hide membrane, with its main body between 100 and 280 Hz. Round, short and dry with a quick soft decay. Centered mono, with no sharp attack or separate hit. This is the weight beneath an attack.",
+   "prompt": "One immediate low pressure thump from a taut hide membrane under load, with the main body between 100 and 280 Hz. Round, short and dry with a quick soft decay. Centered mono, with no sharp attack, separate hit or wet squelch. This is the weight beneath an attack. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "weapon_body_organic_waveh"
   },
@@ -298,7 +405,7 @@
    "group": "wave_h_bodies",
    "seconds": 1.2,
    "influence": 0.65,
-   "prompt": "One muted low quartz bar thump, soft like a padded marimba strike. Peak within 60 ms, with the main resonance between 100 and 280 Hz, then decay quickly. Dry and centered with a soft top. This is a short weight layer beneath an attack.",
+   "prompt": "One muted low quartz bar thump, with rounded crystal weight like a padded marimba strike. Make the onset immediate and peak within 60 ms, with the body between 100 and 280 Hz. A short smooth decay, dry and centered, with no swelling wind or chime. This is the weight beneath an attack. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "weapon_body_crystal_waveh"
   },
@@ -310,7 +417,7 @@
    "group": "wave_h_bodies",
    "seconds": 1.2,
    "influence": 0.65,
-   "prompt": "One short, hollow knock from a thick dark stone block. Keep the audible body between 90 and 240 Hz at normal speed. Start immediately and settle quickly, dry and centered with a soft top. This is the weight beneath an attack, with no separate attack snap.",
+   "prompt": "One short dark hollow knock from a thick stone block. Give it low, rounded weight with an audible body between 90 and 240 Hz at normal speed so it stays audible at half speed. Start immediately and fade promptly, dry and centered. No grinding, separate snap or sub-bass drone. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,
    "reroll_of": "weapon_body_obsidian_waveh"
   }

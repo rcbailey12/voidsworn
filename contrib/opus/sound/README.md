@@ -128,9 +128,10 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 
 ## Wave H re-roll (issue 2611, staged only)
 
-- The [generation plan](elevenlabs_waveh_reroll.json) stages four takes each for Neon's 17 failed rows and three
-  each for the six top-ups named in the review's ranked follow-up (rows 8, 40, 57, 62, 64 and 80). Full batch:
-  86 takes, estimated at 6,304 credits, with the same hard stop in `max_credits`. No paid calls in this job.
+- The [generation plan](elevenlabs_waveh_reroll.json) stages four takes each for Neon's 17 failed rows and the
+  10 added by [Ryan's Dec 1 picks](waveh_picks_ryan_1201.json). Rocket charge and Glasswright ship drive move from
+  top-ups to full redos. The four remaining top-ups get three takes each. The full batch is 120 takes, estimated
+  at 10,036 credits, with the same hard stop in `max_credits`. No paid calls in this job.
 - From the repo root, dry-run the re-roll list just like `sound_waveh.bat --dry`. The existing launcher still
   points at the first Wave H batch.
 
@@ -146,6 +147,10 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   approved original takes on the same route. The suggested `waveh_pool` is not an approval. Keep the existing
   indexed sets on append rows and keep at least four playable takes per route. Check loop seams and charge
   timing against the live cues before wiring.
+- Every prompt rules out static, crackle, sputter and shrill or harsh highs. The staged wiring plan calls for an
+  8 kHz low-pass at 12 dB per octave before audition. Reject takes that still sound harsh or noisy after the cut.
+- No shield row is in the generation batch. For later wiring, reuse Chorus shield take 1 for Sunward and take 4
+  for Glasswright. Chorus and Eclipse have no shields, so neither gets a shield hit route.
 - The three alien bodies stay scratch-only until the keeper pass. Check that their main body is within 90 to
   280 Hz at 1x and still audible at 0.5x. Update the staged body-set mapping to the approved sets and keep the
   original attack and body windows. No runtime files change here.
