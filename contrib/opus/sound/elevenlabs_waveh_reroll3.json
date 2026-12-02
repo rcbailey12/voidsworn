@@ -4,7 +4,7 @@
  "made_for": "issue 2611, Wave H third re-roll",
  "note": "Stage only. Seven four-take redos and one three-take top-up. The Glasswright pulsar is on hold for Ryan's listening pick.",
  "sfx_model": "eleven_text_to_sound_v3",
- "max_credits": 1088,
+ "max_credits": 1136,
  "waves": {
   "H_reroll3": [
    "lance_charge_directorate_waveh_reroll3",
@@ -50,7 +50,7 @@
    "cue": "patter_hull",
    "today": "patter_hull",
    "group": "wave_h_b",
-   "seconds": 0.5,
+   "seconds": 0.8,
    "influence": 0.6,
    "prompt": "A half-second cascading shower of twenty tiny steel fragments pattering across thick iron armor. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,

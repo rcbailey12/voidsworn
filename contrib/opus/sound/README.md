@@ -164,7 +164,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - The Glasswright pulsar is not in this batch. Do not append its redo takes to the bright live keeper. Ryan
   chooses whether to swap or keep the live sound on the listening page first. No audio generation or game wiring
   is part of this job.
-- The dry run estimates 1,088 credits at the tool's published rate. That is also the list's credit cap.
+- The dry run estimates 1,136 credits at the tool's published rate. That is also the list's credit cap.
 
   ```powershell
   $wavehMax = node -p "require('./contrib/opus/sound/elevenlabs_waveh_reroll3.json').max_credits"
