@@ -23,13 +23,13 @@ func _check(ok: bool, msg: String) -> void:
 		print("  ok: " + msg)
 
 
-func _ship(world: Node3D, fx, sid: String, faction: String, cls: String):
+func _ship(world: Node3D, fx, sid: String, faction: String, cls: String, length := 12.0):
 	var body := Node3D.new()
 	body.name = sid
 	world.add_child(body)
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(12.0, 2.8, 4.0)
+	bm.size = Vector3(length, length * (2.8 / 12.0), length / 3.0)
 	bm.subdivide_width = 9
 	bm.subdivide_height = 2
 	bm.subdivide_depth = 3
@@ -37,6 +37,66 @@ func _ship(world: Node3D, fx, sid: String, faction: String, cls: String):
 	body.add_child(mi)
 	fx.add_ship(sid, body, {"faction": faction, "cls": cls, "size": 0.55, "meshes": [mi], "shielded": false})
 	return fx.ship(sid)
+
+
+# Issue 2698: run real kills and look at the live cards attached to the pieces, not the queue's return count.
+func _split_check(faction: String, cls: String, length: float, cause := "blast") -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "shake": 0.0, "death_story": "strain"})
+	var s = _ship(world, fx, "split", faction, cls, length)
+	DEATH.precompute(fx, s, cause, true)
+	while not DEATH.finish_precompute(fx, s):
+		await process_frame
+	fx.death("split", cause)
+	var seen := {}
+	var piece_ids := {}
+	var split_age := INF
+	var first_gas := INF
+	var bad_cards := 0
+	var peak := 0
+	var live := 0
+	var glow: Color = DEATH.dcol(s, "fire_mid", s.fac.damage_glow)
+	var rgb := Vector3(glow.r, glow.g, glow.b)
+	for tick in 400:
+		fx.step(1.0 / 60.0)
+		if tick % 8 == 0: await process_frame
+		live = 0
+		for w: Dictionary in fx.dstate["wrecks"]:
+			split_age = minf(split_age, w["t0"])
+			for part: Node3D in w["nodes"]:
+				for child in part.get_children():
+					if child.get_meta("fx_picture_kind", "") != "split_gas" or not child.get_meta("pic_live", false): continue
+					live += 1
+					var id := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
+					if seen.has(id): continue
+					seen[id] = true
+					piece_ids[part.get_instance_id()] = true
+					first_gas = minf(first_gas, fx.now)
+					var mat: ShaderMaterial = child.material_override
+					var dims: Vector2 = mat.get_shader_parameter("dimensions")
+					var axis: Vector3 = mat.get_shader_parameter("axis_local")
+					if not (dims.y >= s.hull.L * 0.22 and dims.x >= dims.y * 0.47 and axis.is_normalized()
+							and mat.get_shader_parameter("life_s") >= 2.0 and mat.get_shader_parameter("density") >= 0.65
+							and mat.get_shader_parameter("core_power") > 0.0 and mat.get_shader_parameter("colour_core") == rgb
+							and mat.get_shader_parameter("colour_atlas") is Texture2D
+							and mat.get_shader_parameter("heat_atlas") is Texture2D):
+						bad_cards += 1
+		peak = maxi(peak, live)
+	var label := "%s %s %s" % [faction, cls, cause]
+	_check(fx.wreck_pieces("split") >= 2, "%s broke into pieces" % label)
+	if cause == "melt":
+		_check(seen.is_empty(), "%s stays dry (R398)" % label)
+	else:
+		_check(piece_ids.size() >= 2 and first_gas >= split_age and first_gas - split_age < 0.8,
+			"%s vents from both moving faces just after they open (faces=%d, peak cards=%d)" % [label, piece_ids.size(), peak])
+		_check(bad_cards == 0 and live == 0, "%s has hull-sized tinted gas and heat layers that retire (%d bad, %d left)" % [label, bad_cards, live])
+	fx.release()
+	world.queue_free()
+	await process_frame
 
 
 func _advance(fx, secs: float) -> void:
@@ -115,6 +175,12 @@ func _run() -> void:
 	fx_m.release()
 	world_m.queue_free()
 	await process_frame
+
+	# 4. Cover all six factions at all four breaking death sizes. The mesh lengths exercise all three scale bands.
+	for fac: String in factions + ["chorus"]:
+		for row: Array in [["Frigate", 12.0], ["Destroyer", 16.0], ["Cruiser", 23.0], ["Dreadnought", 34.0]]:
+			await _split_check(fac, row[0], row[1])
+	await _split_check("voidsworn", "Destroyer", 16.0, "melt")
 	FX.clear_static()
 	print("small_death_vent_2048_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)

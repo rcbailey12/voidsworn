@@ -74,7 +74,8 @@ func _run() -> void:
 	check(capital_blast["split_gas"] > 0 and capital_blast["violet_gas"],
 		"a blast-killed Eclipse capital vents violet gas from its split")
 	var glass := await _kill("ithar", "Dreadnought", "blast")
-	check(glass["haze"] == 0 and glass["flash"] > 0, "a Glasswright capital has no smoke, even at the split")
+	check(glass["haze"] == 0 and glass["split_gas"] >= 2 and glass["flash"] > 0,
+		"a Glasswright capital vents clean stored light without smoke")
 	var flesh := await _kill("chorus", "Dreadnought", "melt")
 	check(flesh["haze"] == 0 and flesh["flash"] == 0, "a Chorus acid death keeps its rupture, with no split gas or metal core")
 	var spots := await _acid_volley()
@@ -166,7 +167,9 @@ func _kill(faction: String, cls: String, cause: String, acid_age := 0.0) -> Dict
 			if seen.has(key) or (before.has(mi.get_instance_id()) and is_equal_approx(float(before[mi.get_instance_id()]), born)): continue
 			seen[key] = true
 			var kind := str(mi.get_meta("fx_picture_kind", ""))
-			if kind in HAZE: res["haze"] += 1
+			# A normal Glasswright split vents stored light only. Acid kills must never get even that card.
+			if kind in HAZE and not (kind == "split_gas" and faction == "ithar" and cause != "melt"):
+				res["haze"] += 1
 			if kind == "split_gas":
 				res["split_gas"] += 1
 				var col: Vector3 = mi.material_override.get_shader_parameter("colour_sheath")

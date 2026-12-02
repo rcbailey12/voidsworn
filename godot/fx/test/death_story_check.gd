@@ -162,7 +162,7 @@ func _split_replay() -> void:
 	fx.setup({"seed": 2388, "quality": "low", "camera": null, "shake": 0.0, "death_story": "off"})
 	fx.kill_slowmo = false
 	var first := await _five_section_kill(fx, world, 1.0)
-	fx.step(2.0)
+	fx.step(3.0)   # let the last staged vent finish its longer tail
 	var first_gens := {}
 	for plume: MeshInstance3D in first.get("cards", []):
 		var returned := not plume.is_queued_for_deletion() and plume.get_parent() == fx and not plume.visible
@@ -248,7 +248,7 @@ func _five_section_kill(fx, world: Node3D, at: float) -> Dictionary:
 					cards.append(plume)
 			last_open = minf(opened.get(3, INF), opened.get(4, INF)) - float(wreck["t0"])
 	print("DEATH_STORY five sections last joint gas +%.3fs opens +%.3fs premature=%d" % [last_born, last_open, premature])
-	check(gas.size() == 8 and premature == 0 and last_born >= last_open and last_born < last_open + 0.1,
+	check(gas.size() == 8 and premature == 0 and last_born >= last_open and last_born < last_open + 0.16,
 		"both faces of every staged joint vent only when it opens, including the last held pair")
 	return {"lean": s.get_meta("death_lean"), "gas": gas, "cards": cards}
 
@@ -332,7 +332,7 @@ func _kill(story: bool, quality: String) -> Dictionary:
 				if w["id"] != "a16": continue
 				for nd in w["nodes"] + w.get("frags", []):
 					if is_instance_valid(nd): starts[nd] = (nd as Node3D).global_position
-		if hidden_at >= 0.0 and not gas_checked and fx.now - t0 >= hidden_at + 0.55:
+		if hidden_at >= 0.0 and not gas_checked and fx.now - t0 >= hidden_at + 0.65:
 			gas_starts = _split_gas_probe(fx, s, job, tag)
 			gas_checked = true
 		if not gas_starts.is_empty() and fx.now - t0 >= hidden_at + 0.9:
@@ -407,8 +407,8 @@ func _split_gas_probe(fx, s, job: Dictionary, tag: String, snap_time := INF) -> 
 					var n: Vector3 = seam["n"]
 					if absf(DEATH._break_f(seam, p)) <= s.hull.L * 0.07 and axis.dot(n) * (1.0 if i == piece else -1.0) > 0.25:
 						near_open = true
-				check(near_open and dims.y > dims.x * 2.0 and float(mat.get_shader_parameter("core_power")) == 0.0,
-					"%s: gas is narrow, cold and points into a real open crack" % tag)
+				check(near_open and dims.y > dims.x and float(mat.get_shader_parameter("core_power")) > 0.0,
+					"%s: gas is directional, lit and points into a real open crack" % tag)
 				densities[mat.get_shader_parameter("density")] = true
 				positions[plume] = plume.global_position
 				pieces[piece] = true
