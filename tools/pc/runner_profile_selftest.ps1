@@ -119,6 +119,7 @@ switch ($env:FIX_PROFILE_ACTION + '-' + $Phase) {
     [IO.File]::Move($log, (Join-Path (Split-Path -Parent $log) 'godot2026-11-30T18.50.38.log'))
     [IO.File]::WriteAllText($log, "gameplay only (res://main/main.gd:32)`n")
     [IO.File]::AppendAllText((Join-Path $env:FIX_PROFILE_PLAYER 'voidsworn_career.json.bak'), 'play')
+    [IO.File]::WriteAllText((Join-Path $env:FIX_PROFILE_PLAYER 'world_bakes\v3\sky.cache'), 'updated cache during play')
   }
   playing-leak-checks {
     [IO.File]::AppendAllText($log, "`0ERROR at: run (res://fx/test/death_spawn_check.gd:7)`n")
@@ -164,9 +165,12 @@ func _initialize() -> void:
   Write-Fixture $save 'player save'
   Write-Fixture $bake 'player cache'
   Run-GuardCase checks-leak 14 $allChanges -Checks
-  Run-GuardCase playing 0 '(?s)Ryan was playing.*game profile guard passed \(post-agent checks\)' -Checks
+  $playingReport = 'game profile isolated \({0}\): Ryan was playing\. No new test log entries found\. Saves and world_bakes were not verified\.'
+  Run-GuardCase playing 0 (($playingReport -f 'agent') + '(?s:.*)' + ($playingReport -f 'post-agent checks')) -Checks
+  $playingResult = [IO.File]::ReadAllText((Join-Path $fixture 'out-playing\result.txt'))
+  Assert-Test ($playingResult -notmatch 'game profile guard passed') 'playing run must not report a full guard pass'
   Run-GuardCase playing-leak 14 'guard FAILED, changed: logs\\godot\.log \(res://fx/test/death_spawn_check\.gd\)' -Checks
-  Write-Output 'PASS the agent and post-agent checks are guarded. Play from another folder tolerates ordinary writes but not test log entries.'
+  Write-Output 'PASS the idle guard fails on log, save and cache changes. During play it reports saves and caches as unverified and still fails on new test log entries.'
   $passed = $true
 } finally {
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }

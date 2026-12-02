@@ -1058,9 +1058,12 @@ function Assert-GameProfileUnchanged($guard, $phase) {
   if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
   $after = Get-GameProfileSnapshot (Get-PlayerProfileRoot)
   if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
-  if ($guard.playing) { Log 'Ryan was playing. The profile guard checks only for new test log entries.' }
   $changes = @(Get-GameProfileChanges $guard.before $after $guard.playing)
   if ($changes.Count) { throw ('game profile guard FAILED, changed: ' + ($changes -join ', ')) }
+  if ($guard.playing) {
+    Log "game profile isolated (${phase}): Ryan was playing. No new test log entries found. Saves and world_bakes were not verified."
+    return
+  }
   Log "game profile guard passed ($phase)"
 }
 function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
