@@ -1,6 +1,7 @@
 'use strict';
 // The copied batch files use this client. The parent balances calls over warm
 // Windows PowerShell processes, each handling one request at a time.
+const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const readline = require('readline');
@@ -33,33 +34,33 @@ if (require.main === module) {
   });
 }
 
-module.exports = async function startShell(root, size, scriptDirs) {
+module.exports = async function startShell(root, size, scriptDirs, stepTimeoutMs = 180000) {
   const pipe = '\\\\.\\pipe\\voidsworn-runner-selftest-' + randomUUID();
+  const replyDir = path.join(root, 'shell-replies');
+  fs.mkdirSync(replyDir, { recursive: true });
   const allowedFiles = new Set(scriptDirs.flatMap(dir => ['runner_common.ps1', 'codex_issue.ps1', 'work_issue.ps1', 'review_evidence.ps1']
     .map(name => path.join(dir, name).toLowerCase())));
   const allowedCommands = new Set(["(Get-Date).ToString('s')", 'Get-Date -Format yyyyMMdd_HHmmss']);
   const queue = [];
+  const nestedQueue = [];
   const hosts = [];
   const clients = new Set();
+  const maxHosts = size * 2;
+  let seq = 0;
   let stopped = false;
   let fault;
 
-  function drain() {
-    for (const host of hosts) {
-      if (stopped || !queue.length) break;
-      if (host.pending || host.dead) continue;
-      host.pending = queue.shift();
-      host.timer = setTimeout(() => {
-        host.fail(new Error('PowerShell fixture step timed out: ' + host.pending.input));
-        host.child.kill();
-      }, 90000);
-      host.child.stdin.write(host.pending.payload + '\n');
+  function killTree(child) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform === 'win32' && child.pid) {
+      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      killer.on('error', () => { try { child.kill(); } catch { } });
+    } else {
+      try { child.kill(); } catch { }
     }
   }
 
-  // Keep the original launcher paths in child environments so the real helpers
-  // still launch their own subprocesses, including the preflight kill test.
-  for (let i = 0; i < size; i++) {
+  function spawnHost() {
     const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'runner_selftest_shell.ps1')], {
       cwd: root, windowsHide: true
     });
@@ -71,10 +72,13 @@ module.exports = async function startShell(root, size, scriptDirs) {
       if (!stopped) fault ??= error;
       host.dead = true;
       clearTimeout(host.timer);
-      if (host.pending) host.pending.reject(error);
+      if (host.pending) {
+        try { fs.rmSync(host.pending.replyFile, { force: true }); } catch { }
+        host.pending.reject(error);
+      }
       host.pending = null;
       if (hosts.every(h => h.dead)) {
-        for (const item of queue.splice(0)) item.reject(error);
+        for (const item of [...nestedQueue.splice(0), ...queue.splice(0)]) item.reject(error);
       } else drain();
     };
     hosts.push(host);
@@ -85,9 +89,13 @@ module.exports = async function startShell(root, size, scriptDirs) {
     child.once('close', code => host.fail(new Error('PowerShell fixture host exited (' + code + '): ' + errors)));
     readline.createInterface({ input: child.stdout }).on('line', line => {
       if (!host.pending) return;
-      const { resolve } = host.pending;
+      const expected = 'RUNNER_FIXTURE_DONE ' + host.pending.id;
+      if (line.trim() !== expected) return;
+      const { resolve, replyFile } = host.pending;
       try {
-        const result = JSON.parse(line);
+        const raw = fs.readFileSync(replyFile, 'utf8');
+        try { fs.unlinkSync(replyFile); } catch { }
+        const result = JSON.parse(raw);
         if (!Number.isInteger(result.code)) throw new Error('Missing PowerShell exit code');
         clearTimeout(host.timer);
         host.pending = null;
@@ -95,15 +103,58 @@ module.exports = async function startShell(root, size, scriptDirs) {
         drain();
       } catch (e) {
         host.fail(new Error('Invalid PowerShell fixture reply: ' + e.message + '\n' + line));
-        child.kill();
+        killTree(child);
       }
     });
+    return host;
   }
+
+  function drain() {
+    // Issue 2657: nested calls (depth > 0, e.g. agent-run -> openai-agent) take priority and can
+    // grow an overflow warm host up to maxHosts so re-entrant runner phases can never deadlock the pool.
+    for (const host of hosts) {
+      if (stopped || (!nestedQueue.length && !queue.length)) break;
+      if (host.pending || host.dead) continue;
+      const item = nestedQueue.length ? nestedQueue.shift() : queue.shift();
+      host.pending = item;
+      host.timer = setTimeout(() => {
+        host.fail(new Error('PowerShell fixture step timed out: ' + item.input));
+        killTree(host.child);
+      }, stepTimeoutMs);
+      host.child.stdin.write(item.payload + '\n');
+    }
+    while (!stopped && nestedQueue.length && hosts.filter(h => !h.dead).length < maxHosts) {
+      const host = spawnHost();
+      const item = nestedQueue.shift();
+      host.pending = item;
+      host.timer = setTimeout(() => {
+        host.fail(new Error('PowerShell fixture step timed out: ' + item.input));
+        killTree(host.child);
+      }, stepTimeoutMs);
+      host.child.stdin.write(item.payload + '\n');
+    }
+  }
+
+  // Keep the original launcher paths in child environments so the real helpers
+  // still launch their own subprocesses, including the preflight kill test.
+  for (let i = 0; i < size; i++) spawnHost();
 
   function invoke(input) {
     return new Promise((resolve, reject) => {
       if (stopped || hosts.every(h => h.dead)) return reject(new Error('No PowerShell fixture hosts are available'));
-      queue.push({ input: input.file ? path.basename(input.file) + ':' + input.args[0] : '-Command', payload: JSON.stringify(input), resolve, reject });
+      const id = String(++seq);
+      const replyFile = path.join(replyDir, 'reply-' + id + '.json');
+      const depth = Number(input.env?.RUNNER_FIXTURE_SHELL_DEPTH || 0) || 0;
+      const item = {
+        id,
+        replyFile,
+        input: input.file ? path.basename(input.file) + ':' + input.args[0] : '-Command',
+        payload: JSON.stringify({ ...input, id, replyFile }),
+        resolve,
+        reject
+      };
+      if (depth > 0) nestedQueue.push(item);
+      else queue.push(item);
       drain();
     });
   }
@@ -142,7 +193,11 @@ module.exports = async function startShell(root, size, scriptDirs) {
     async close() {
       stopped = true;
       for (const socket of clients) socket.destroy();
-      for (const host of hosts) host.child.stdin.end();
+      for (const host of hosts) {
+        clearTimeout(host.timer);
+        if (host.pending) killTree(host.child);
+        else try { host.child.stdin.end(); } catch { }
+      }
       await Promise.all([new Promise(resolve => server.close(resolve)), ...hosts.map(h => h.closed)]);
     }
   };

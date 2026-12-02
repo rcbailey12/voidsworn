@@ -2,7 +2,7 @@
 
 Design for #2595, read against `main` at `831d66200ea79f42039607130a6d24741a683843`. File and line references use that commit.
 
-Ryan picked a distant Hollow Sun that grows as the fleet crosses sectors 1, 2 and 3. Each battle map gets one companion. I recommend **P1, the spiral galaxy, with ST-B stars**. The spiral reads differently from the existing rose nebula and teal storm. ST-B gives the brightest stars a shape of their own while the fleet moves. Ryan's R512 pick settles the composition. The companion and star finish still await his r3 pick. PR #2555 carries the storm, planet and star sheets at `3a11e4cb`. [R512](../../opus/FINDINGS.md#L502) · [Backlog section 3](../../opus/plans/backlog_path.md#L202) · [Concept brief](https://github.com/rcbailey12/voidsworn/issues/2535) · [r3 sheets and provenance](https://github.com/rcbailey12/voidsworn/pull/2555)
+Ryan picked a distant Hollow Sun that grows as the fleet crosses sectors 1, 2 and 3. Each battle map gets one companion. I recommend **P1, the spiral galaxy, with ST-B stars**. The spiral reads differently from the existing rose nebula and teal storm. ST-B gives the brightest stars a shape of their own while the fleet moves. Ryan's R512 pick settles the composition. Ryan picked P1 and ST-B on Dec 2 (R517), with a hero quality bar for the Sun and galaxy (see Quality bar). PR #2555 carries the storm, planet and star sheets at `3a11e4cb`. [R512](../../opus/FINDINGS.md#L502) · [Backlog section 3](../../opus/plans/backlog_path.md#L202) · [Concept brief](https://github.com/rcbailey12/voidsworn/issues/2535) · [r3 sheets and provenance](https://github.com/rcbailey12/voidsworn/pull/2555)
 
 ## What Ryan sees
 
@@ -48,14 +48,38 @@ Widths are for the centre of a 45-degree vertical field of view. The camera sets
 
 RULEBOOK 10.11 gives about 400 visible pinpoints per 45-degree battle frame, with opaque dust lanes and a tuning override. Pinned main still sets `star_floor` to 0.15 in both the shader and the binding. Retain `VS_STAR_FLOOR`, set the battle dust floor to zero and measure visible cores at the same exposure before and after. Reach the budget by tuning the existing stars' magnitudes against the picked sheet. Ryan kept the previous playtest sky when #1766 closed. The source baseline is the accepted build after #1502. [Rulebook 10.11](../../../docs/RULEBOOK.md#L701) · [Earlier sky disposition](https://github.com/rcbailey12/voidsworn/issues/1766)
 
+## Quality bar (R517, Ryan Dec 2 2026)
+
+Ryan picked **P1 spiral galaxy with ST-B stars** and said the Hollow Sun and galaxy on the r3 sheet "look pretty basic" and "we want to ensure the quality of those is very very high because of how prominent they are". The r3 sheet was a flat cloud direction check, not the renderer, so it sets composition only. The build is held to this bar:
+
+1. **Hollow Sun, every stage.** Built from the live core, disc and lens look (podium and campaign map), not a flat ring: black core, thin bright photon ring, the lensed far side of the disc arching over and under the core, a hot inner disc fading to a cooler, streaked and turbulent outer disc, one Doppler-bright limb, and soft bloom that never washes the ships. Stage 3 holds up in a close crop at 4K with no visible texels, banding or smeared edges. If 1024 x 512 plates cannot hold that, raise the plate size or draw the Sun as a sky-shader layer; the cost table is redone, not the bar lowered.
+2. **Spiral galaxy (P1).** A resolved object, not a blurred smudge: bright warm core, two or more arms with dark dust lanes, blue star knots and faint pink star-forming patches, a soft outer halo, inclined to the view. Author a high-resolution master (at least 2048 px wide) and export from it; check the mip chain at 1080p and 4K.
+3. **Look-dev first, then wiring.** Before the stage and companion wiring, deliver a hero sheet from the real game renderer (Forward+): Sun stages 1 to 3 and the galaxy, each at camera 170, camera 26 and a 4K close crop, beside one or two real space-photo references for the feel. Neon and Muse review it (R516); Ryan signs it off. Then build the wiring on the accepted look.
+
+## Fidelity upgrades (Neon 2647, Muse 2648; Board fold Dec 2 2026)
+
+Ryan asked Neon and Muse to raise the whole sky to the rest of the game's level (Dec 2 00:38 UTC). Both reviews agree on the technique; where they differ, the Board picks the cheaper route first and keeps the bigger one as the fallback if the look-dev sheet fails. Reviews: contrib/neon/reviews/sky_fidelity_1202.md (PR 2649), contrib/muse/design/sky_fidelity_1202.md (PR 2650).
+
+1. **Hollow Sun as a sky-shader layer, not plates** (both, unanimous in Muse). Port and extend the live black hole shader in godot/ui/campaign/map3d_shaders.gd into the directional cone in world_sky.gd, so battle, campaign map and podium share one Sun. HDR output so the photon ring and hot inner disc cross the bloom threshold properly; a ring that stays sharp at 4K at every stage; lensed far-side arcs; Doppler-bright limb; slow disc shear (off under Reduce Motion). One shared disc detail texture at most. Retires the three 1024 x 512 Sun plates. Neon's full geodesic lensing is the fallback if the port does not pass the sheet.
+2. **Stars first: fix the point-spread** (both). Today's stars render as soft blobs that double in width at 4K (world_sky.gd:434, 469). Tight analytic core sized in screen pixels, star_floor 0 (RULEBOOK 10.11), then ST-B's spikes and band emphasis on top.
+3. **Galaxy plate from a 2048+ master** (both): warm core, two or more arms, dark dust lanes, blue knots, faint pink patches, soft halo, premultiplied alpha; runtime export larger than 512 x 256 (prove with a 1080p and 4K A/B).
+4. **Gas detail layer, no bigger bake** (Muse, unanimous): a cheap detail and dither layer on the baked nebula so it does not read soft next to the crisp Sun at 4K.
+5. **Stages differ by more than size** (both): thin pale disc at stage 1, warmer thicker disc and separated arcs at 2, broad turbulent disc with strongest Doppler at 3.
+6. **One Sun everywhere it is seen** (Muse): the Sun and galaxy are in the battle sky's reflection capture once, so hull reflections show them.
+7. **Bloom discipline** (both): only the ring and inner disc bloom; the Sun's peak sits under the brightest weapon effect and ship rim highlights; no lens flare in v1.
+
+The look-dev sheet (Quality bar step 3) follows Muse's preview list: Sun stages at 170, 26 and a 4K close crop, a ship crossing the Sun, galaxy A/B, ST-B before and after, a hull reflection close-up, Low quality, Reduce Motion and Reduce Flashing variants, and a short motion clip.
+
 ## Authored assets and cost
+
+Where this section or "Proof for the build" disagree with "Fidelity upgrades", the upgrades win. Run 1 (look-dev) redoes the memory and fragment-cost numbers below from what it actually builds and reports them measured on the PC; add the reflection capture: one capture per battle, logged once, and no refresh while the disc animates.
 
 Put the selected assets and their Godot import settings under `godot/world/sky/`. Use r3 for shape and composition. Bake clean artwork from the core/disc/lens reference or paint from that reference. The concept sheet crops contain background pixels and labels.
 
 | Runtime asset | Count and dimensions | Contents |
 |---|---|---|
-| Sun plates | 3 at 1024 x 512 | One per stage, common alignment and tilt, opaque core, transparent gutters, rim and both arcs on the same plate. |
-| Companion plates | 1 per approved P, up to 3 at 512 x 256 | Spiral, cluster/binary, crescent. Export only approved entries. |
+| Sun | No plates (Fidelity upgrade 1) | Sky-shader layer in the directional cone; at most one shared disc detail texture (about 1.3 to 1.7 MiB), or none on Low. |
+| Companion plates | P1 only, exported from a 2048+ master at the size the 1080p and 4K A/B picks (Fidelity upgrade 3) | Spiral, cluster/binary, crescent. Export only approved entries. |
 | Star profile | 1 at 64 x 64 | Linear mask channels for soft core/halo and four-point spikes. Tint with the cell's temperature. Sample only if the cell passes the bright-star cutoff and the ray falls within its few-pixel footprint. |
 
 That is **5 textures for one P, 7 for all three**. Keep high-precision art masters. Export plates as lossless RGBA8 sRGB colour with linear alpha, dither smooth gradients before quantization, use edge colour bleed, and check the mip chain over black. Import the star mask as data. Keep these small look assets free of block compression. At four bytes per texel plus a full mip chain, one Sun, one companion and the mask use about **3.35 MiB** on either camera. The complete seven-texture library is about 10.02 MiB decoded with mips. Load the active trio under the cover, reuse the imported resources, and release the previous world's references.
@@ -70,7 +94,7 @@ These are design estimates. Extend `godot/world/stop_sky_timing.gd:45` with fixe
 
 ## Proof for the build
 
-1. **State and wiring.** Add `godot/world/test/sky_r512_check.gd` to `godot/tools/ci/godot_checks.txt`. Drive the real API and world build with sectors 1, 2, 3, numeric-save equivalents, missing sector and Quick Battle. Assert the actual bound plates, monotonically increasing disc angle/gain, exactly one approved P, stable transforms after restoring a round, and variety across fixed seeds. Test a sector-1 no-well board and a sector-3 boss with dawn. Compare rules snapshot and RNG across presentation choices. Verify equal sector bake keys across stops, stages and companions when the original bake inputs match. Keep `stop_sky_check.gd`'s planet and mood assertions.
+1. **State and wiring.** Add `godot/world/test/sky_r512_check.gd` to `godot/tools/ci/godot_checks.txt`. Drive the real API and world build with sectors 1, 2, 3, numeric-save equivalents, missing sector and Quick Battle. Assert the actual bound Sun shader uniforms and the P1 companion plate, monotonically increasing disc angle/gain, exactly one approved P, stable transforms after restoring a round, and variety across fixed seeds. Test a sector-1 no-well board and a sector-3 boss with dawn. Compare rules snapshot and RNG across presentation choices. Verify equal sector bake keys across stops, stages and companions when the original bake inputs match. Keep `stop_sky_check.gd`'s planet and mood assertions. Run 1 (look-dev) exercises only the forced preview stage, Sun uniforms, P1 plate, star finish and the single reflection capture; the campaign stage source and replay checks belong to run 2.
 2. **Banding and loading.** Land #1502 first. The pin writes an 8-bit compute image at `godot/world/world_bake.gd:1043` and `:1065`, an RGBA8 raster image at line 1217 and a PNG cache at line 787. Inherit the landed format, decode, dither and cache path. Run #1502's radial halo/gas step check and the four `OPUS1460_DEBAND_B` views, including `nebula_storm` and `deep_storm` at contrast x12. Apply its 1% mean-brightness tolerance to the same unmodified gas/halo controls. Inspect the new rim and crescent gradients separately at native and x12 contrast. Compare cold bake, fresh-process disk hit and recovery raster, including the rock haze that also samples this texture (`godot/world/world_rocks.gd:327`). Run bake service/recovery/close, sky retry, ship-look shader compile, pixel-scale, line-style, Godot parity/game checks and `node contrib/opus/tools/run_all_checks.js`. [Banding acceptance](https://github.com/rcbailey12/voidsworn/issues/1502)
 3. **Look and play.** Extend `godot/world/stop_sky_shots.gd` with sector and camera 26, fixed seeds, full-graphics ships and HUD. Capture 170 first, then 26 for every stage. Match the r3 dark-left planet and open-storm crops beside the full battle. Take diagnostic frames of bake alone, star field alone and final composite. On the chart, isolate its near-star shell once. Count star centres on the same isolated 45-degree field and measure the selected finish's brightness and colour spread against today's. Orbit slowly at 1080p and 4K to catch shimmer, plate edges, double suns or stars leaking through the core. Check map/podium, dead-star and dawn separately.
 
@@ -79,7 +103,7 @@ These are design estimates. Extend `godot/world/stop_sky_timing.gd:45` with fixe
 
 ## Fixed-block build brief
 
-The Board fills the new issue number and Ryan's r3 selection when filing. Use the main revision that contains the accepted #1502 result, and record its SHA beside the before pictures.
+The Board fills the new issue number when filing. The build runs in two deliveries (R517): run 1 is the look-dev preview only; run 2, the production wiring, is briefed only after Ryan accepts run 1's sheet. Use the main revision that contains the accepted #1502 result, and record its SHA beside the before pictures.
 
 ```text
 Owner: codex
@@ -88,6 +112,7 @@ Deliver to: godot/rules/{battle_api.gd,API.md}, godot/scenes/battle/battle.gd, g
 Branch: codex/issue-<new build issue number>
 Base: main
 Effort (Codex): xhigh
-Done when: Ryan sees SKY-HS1, HS2 and HS3 approach across the three sectors, one approved companion per battlefield and his selected stars, at camera 170 and 26. Replay keeps the same sky. Banding, readability, rules parity, game checks and the #207 gate pass. Attach before/after sheets, provenance and measured costs at both radii.
-Approved r3 pick: <Ryan's P ID(s) and one ST ID from #2535, recorded by the Board>
+Done when (run 1, look-dev preview): a Forward+ preview that forces stages 1, 2 and 3 and the P1 galaxy with ST-B stars without campaign wiring delivers the Quality bar sheet (each stage and the galaxy at camera 170, camera 26 and a 4K close crop, beside real space-photo references) with provenance; Neon and Muse review it on the PR; no production wiring, rules or campaign changes in this run.
+Done when (run 2, after Ryan accepts run 1): Ryan sees SKY-HS1, HS2 and HS3 approach across the three sectors, the P1 galaxy per battlefield and ST-B stars, at camera 170 and 26. Replay keeps the same sky. Banding, readability, rules parity, game checks and the #207 gate pass. Attach before/after sheets, provenance and measured costs at both radii.
+Approved r3 pick: P1 spiral galaxy + ST-B stars (R517, Ryan Dec 2 2026 00:35 UTC, #2535)
 ```

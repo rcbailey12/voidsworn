@@ -264,6 +264,7 @@ function classify(info) {
   if (s === 'running' && info.resultMatches && info.resultState === 'ended') return {state:'unknown',reason:'Run output ended; the runner has not confirmed its result.'};
   if (s === 'running') return info.started ? {state:'running',reason:null} : {state:'unknown',reason:'Runner start time is missing.'};
   if (s === 'checked_push') return {state:'finished',reason:'Checked push confirmed; runner checks passed.'};
+  if (s === 'review_delivered') return {state:'finished',reason:'PR comment confirmed on GitHub; no runner checks or push.'};
   if (s === 'unverified' && confirmedPush(info.status)) return {state:'finished',reason:'Confirmed push; local checks did not pass.'};
   if (['partial','unverified','no_changes','blocked'].includes(s)) return {state:'blocked',reason:safeReason(info.status.reason) || 'Runner did not produce a checked push.'};
   if (s === 'failed') return {state:'failed',reason:safeReason(info.status.reason) || 'Runner reported a failure.'};
@@ -594,7 +595,7 @@ function chainJobsEnded(chain, now, jobs, github) {
     const since = start || chain.startedAt;
     const job = jobs.find(job=>job.issue===issue);
     if (start && job?.started >= start-2000 && job.finished >= since && !job.conflict &&
-        ['checked_push','partial','unverified','no_changes','blocked','failed','stopped'].includes(job.status?.status)) return true;
+        ['checked_push','review_delivered','partial','unverified','no_changes','blocked','failed','stopped'].includes(job.status?.status)) return true;
     const branch = job?.job.branch || branchFor(issue,chain.id);
     return github.issues.some(item=>item.number===issue && item.state==='closed' && time(item.closedAt)>=since) ||
       github.pulls.some(pr=>pr.branch===branch && pr.state==='merged' && time(pr.mergedAt)>=since);
@@ -660,8 +661,8 @@ function snapshot(root, now = Date.now(), reader = new Reader(), github = emptyG
     const next = groups.flatMap(g=>g.jobs.map(j=>({...j,chain:g.chain,queueState:g.state}))).filter(j=>j.issue!==current?.issue);
     const sourceAt = maxTime(info?.updated,...own.map(c=>c.mtime));
     const deliveredPush = info?.status?.status === 'checked_push' || info?.status?.status === 'unverified' && confirmedPush(info?.status);
-    return {id:seat[0],label:seat[1],state:verdict.state,runnerState:['running','checked_push','partial','unverified','no_changes','blocked','failed'].includes(info?.status?.status) ? info.status.status : 'unknown',
-      stale,endedWithoutPush:!!(info?.resultMatches && info.resultState==='ended' && !deliveredPush),leftovers,current,
+    return {id:seat[0],label:seat[1],state:verdict.state,runnerState:['running','checked_push','review_delivered','partial','unverified','no_changes','blocked','failed'].includes(info?.status?.status) ? info.status.status : 'unknown',
+      stale,endedWithoutPush:!!(info?.resultMatches && info.resultState==='ended' && !deliveredPush && info.status?.status !== 'review_delivered'),leftovers,current,
       run:info?.run?.slice(0,8) || null,startedAt:iso(started),finishedAt:iso(info?.finished || chain?.endedAt),logAt:iso(info?.logAt),lastActivityAt:iso(activity),reason:verdict.reason,
       claim:{state:info?.status ? 'runner recorded' : claimOld ? 'not confirmed' : current ? 'claimed, not started' : 'unknown',amber:claimOld},
       next,queue:{state:queueState,label:unknown.length ? 'queue unknown' : 'recorded chains; separate chains have no implied order',reason:unknown.length ? [...new Set(unknown.map(c=>c.reason))].join('; ') : null,groups,
