@@ -34,6 +34,7 @@ var _seen := {}               # material and format key -> true, already given b
 var _pre_us := 0
 var _draw_ms := 0.0
 var _warmed := {}            # shader variant, vertex layout and pass, local to this build
+var _warmed_instances := {}  # instance id -> layout/material key, consumed on release
 var _warm_vp: SubViewport = null
 var _warm_mi: MeshInstance3D = null
 var _warm_vp_key := ""
@@ -136,7 +137,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 			_warmed[key] = true
 			mi_warmed += 1
 		# Issue 2655 run 6: once every surface of a staged ship mesh is warmed in _warm_viewport,
-		# record its StageIn key in _seen so off-screen ships (such as D20_23) release immediately
+		# mark that instance so off-screen ships (such as D20_23) release immediately
 		# on attach+1 instead of staying held on layer 20 until pull_back.
 		if mi != null and surf_count > 0 and mi_warmed == surf_count:
 			_mark_warmed_mesh(mi)
@@ -178,7 +179,7 @@ func _drop_warm_viewport() -> void:
 
 func _mark_warmed_mesh(mi: MeshInstance3D) -> void:
 	if mi != null and is_instance_valid(mi):
-		_seen[_key(mi)] = true
+		_warmed_instances[mi.get_instance_id()] = _key(mi)
 
 
 static func _warm_decals_enabled() -> bool:
@@ -435,6 +436,7 @@ func stop() -> void:
 	for id in _queue:
 		_give(instance_from_id(id))
 	_queue.clear()
+	_warmed_instances.clear()
 	active = false
 
 
@@ -514,10 +516,13 @@ func _on_post() -> void:
 	for id in _queue:
 		var n = instance_from_id(id)
 		if n == null or not is_instance_valid(n):
+			_warmed_instances.erase(id)
 			continue
 		var g := n as GeometryInstance3D
 		var key := _key(g)
-		if _seen.has(key):
+		var warmed: bool = _warmed_instances.get(id, "") == key
+		_warmed_instances.erase(id)
+		if warmed or _seen.has(key):
 			_give(g)
 		elif fresh < step and (draining or _in_view(g)):
 			fresh += 1
@@ -544,7 +549,7 @@ func _give(n) -> void:
 
 # what makes a mesh's pipelines: its node type, its materials and its surfaces' vertex formats
 static func _key(g: GeometryInstance3D) -> String:
-	var parts := PackedStringArray([g.get_class()])
+	var parts := PackedStringArray([g.get_class(), _mat_key(g.material_overlay)])
 	if g.material_override != null:
 		parts.append(_mat_key(g.material_override))
 	var mesh: Mesh = null

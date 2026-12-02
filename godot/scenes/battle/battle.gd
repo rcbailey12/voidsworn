@@ -20,6 +20,19 @@ signal wings_together(n: int)   # F1: your strike craft just started their moves
 signal recording_cue(kind: String, text: String)
 signal cover_dropped(surface_mesh_pipes: int, drop_us: int)
 
+# Set only by the load bench for its first uncovered draws. Time synchronous
+# main-thread work, never the frames spent awaiting a worker or animation.
+var live_cpu_trace := Callable()
+
+
+func _live_cpu_start() -> int:
+	return Time.get_ticks_usec() if live_cpu_trace.is_valid() else -1
+
+
+func _live_cpu_end(start_us: int, action: String, actor = "") -> void:
+	if start_us >= 0 and live_cpu_trace.is_valid():
+		live_cpu_trace.call(action if actor == "" else "%s[%s]" % [action, actor], start_us, Time.get_ticks_usec())
+
 const API := preload("res://rules/battle_api.gd")
 const JSM := preload("res://rules/jsm.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -1073,6 +1086,7 @@ func _begin(a) -> void:
 	await _warmup(gen)
 	if gen != _build_gen:
 		return
+	var live_us := _live_cpu_start()
 	if music != null:
 		var pf := "voidsworn"
 		for u in V["units"]:
@@ -1105,6 +1119,7 @@ func _begin(a) -> void:
 		_start_opening()
 	var story_lines: Array = api.R.storyModifierLines()
 	if not story_lines.is_empty(): hud.toast(" ".join(PackedStringArray(story_lines)))
+	_live_cpu_end(live_us, "battle_start")
 	if not busy:
 		_runner()
 
@@ -1395,6 +1410,7 @@ func _warmup(gen: int) -> void:
 	warming = false
 	remove_from_group("battle_loading")
 	cover_dropped.emit(pipe_base_surface_mesh, cover_drop_us)
+	_live_cpu_end(cover_drop_us, "cover_drop")
 
 
 func _enemy_fac_of(v: Dictionary) -> String:
@@ -2045,8 +2061,12 @@ func _runner() -> void:
 		await _play_batch(bt)
 		if _stale(g):
 			return
+		var live_us := _live_cpu_start()
 		_sync(bt["view"])
+		_live_cpu_end(live_us, "batch.sync")
+		live_us = _live_cpu_start()
 		_refresh_ui()
+		_live_cpu_end(live_us, "batch.refresh_ui")
 
 
 func _think() -> Variant:
@@ -2066,12 +2086,15 @@ func _think_batch(collect: Callable) -> Variant:
 		await get_tree().process_frame
 	if _think_tid != tid:
 		return null
+	var live_us := _live_cpu_start()
 	_join_think()
 	if _stale(gen) or quitting:
+		_live_cpu_end(live_us, "rules_handoff")
 		return null
 	var np := _api_not_ported()
 	if np != "" and api.phase != "halted":
 		_error("NOT PORTED: " + np)
+	_live_cpu_end(live_us, "rules_handoff")
 	return out[0]
 
 
@@ -2482,6 +2505,7 @@ var _fatal_hit_stamps := {}  # exact killing contacts, not every hit on a ship t
 
 
 func _play_batch(bt: Dictionary) -> void:
+	var live_us := _live_cpu_start()
 	var gen := _gen
 	var evs: Array = bt["events"]
 	_view_cause = view_causes(evs)
@@ -2529,6 +2553,7 @@ func _play_batch(bt: Dictionary) -> void:
 	var i := 0
 	var pre := {}   # F1: event indexes already played (your wings' moves, flown together)
 	var death_group: Array[Dictionary] = []
+	_live_cpu_end(live_us, "batch.setup")
 	while i < evs.size():
 		var e: Dictionary = evs[i]
 		if pre.has(i):
@@ -2815,8 +2840,12 @@ func _merge_nemesis_opening(lines: Array) -> bool:
 
 
 func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void:
+	var live_us := _live_cpu_start()
+	var live_frame := Engine.get_process_frames() if live_us >= 0 else -1
 	var gen := _gen
 	_voice_event(e)
+	if live_us >= 0:
+		_live_cpu_end(live_us, "event.%s.dispatch" % e["t"], e.get("unit", ""))
 	match e["t"]:
 		"adaptation":
 			if not adaptation_heard:
@@ -2860,6 +2889,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				else:
 					_flash(board.hex_world(int(e["q"]), int(e["r"]), 2.0), 10.0, Color(1, 0.8, 0.5), 0.4)
 				sfx.play("launch", {"pos": board.hex_world(int(e["q"]), int(e["r"]))})
+				_live_cpu_end(live_us, "wing.launch", e["unit"])
 			await wait(220.0)
 		"risen":
 			_reassemble(e, batch_view)
@@ -3162,6 +3192,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				seen[kind] = true
 				set_meta("unknown_events", seen)
 				push_warning("battle: unknown event kind \"%s\" (no branch in battle.gd _play_event)" % kind)
+	# If the event awaited another frame, only its explicitly timed work is CPU evidence.
+	if live_frame >= 0 and Engine.get_process_frames() == live_frame:
+		_live_cpu_end(live_us, "event.%s" % e["t"], e.get("unit", ""))
 
 
 const WRECK_LEASH_K := 0.8      # issue 1236: a blocking wreck's pieces rest within this share of the hex radius
@@ -3294,7 +3327,10 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	# escort 0, battleship 1, and on past it at half the slope (issue 505: a dreadnought about 1.25, a titan or an ark up
 	# to 1.4): speed, spin and ramps by size, so the biggest hulls are the slowest to start, turn and stop, while their
 	# moves grow by about a second rather than two (the first strips' full slope made a dreadnought's move 40% longer)
+	var live_ship := "%s/%s" % [id, sv.code] if live_cpu_trace.is_valid() else ""
+	var live_us := _live_cpu_start()
 	var plan_data := _glide_plan_data(sv, u, path, charge, ram_target)
+	_live_cpu_end(live_us, "glide_plan_data", live_ship)
 	var gopts: Dictionary = plan_data["opts"]
 	var jets_only := bool(gopts["thrusters"])
 	var per: float = plan_data["pace"]
@@ -3311,8 +3347,11 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		if movement == "brisk":
 			gopts["duration"] = minf((per * maxf(s, 0.001) + lerpf(MOVE_LEAD[0], MOVE_LEAD[1], float(gopts["mass"]))) * (0.72 if charge else 1.0), MOVE_CAP) / 1000.0
 		sv.calm = reduce_motion
+		live_us = _live_cpu_start()
 		sv.play_glide(plan_data["steps"], plan_data["unit_s"], gopts)
+		_live_cpu_end(live_us, "play_glide", live_ship)
 		dur = sv.path_dur / maxf(mv_speed, 1e-3)
+	live_us = _live_cpu_start()
 	var move_camera := _want_move_follow(u, hexes, charge)
 	if move_camera:
 		cam.begin_move_follow(sv)
@@ -3344,6 +3383,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 			xf_end = par.global_transform * xf_end
 		aim_need = float(gfx.pre_aim(str(id), str(pa["target"]), xf_end, int(pa["slot"]), str(pa["wid"]), int(pa["n"]), false))
 		aim_at = _pre_aim_at(sv)
+	_live_cpu_end(live_us, "move.presentation", live_ship)
 	while not _stale(gen) and is_instance_valid(sv) and sv.burning() and not sv.dead:
 		# seconds left in the move as it plays now (a hurried move runs faster)
 		var left := (1.0 - float(sv.gl_p)) * float(sv.path_dur) * float(sv.speed_k)
@@ -4129,6 +4169,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 					var at := 0.5 + fi * 0.2
 					_at_fx(at, func() -> void: _snap("tp_%s_%02d" % [tag, fi]))
 	if gfx != null and gfx.has_method("volley"):
+		var live_us := _live_cpu_start()
 		fx_start = float(gfx.now)
 		var target_dies := dying.has(str(t_id))
 		var target_fx = gfx.ship(str(t_id)) if target_dies and gfx.has_method("ship") else null
@@ -4143,6 +4184,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				"fatal": _fatal_hit_stamps.has(h.get("hit_stamp"))})
 		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
+		_live_cpu_end(live_us, "gfx.volley", a_id)
 		if target_dies:
 			# FX points include misses. Pair each landed shot with its hit, in the hull frame used to aim it.
 			var points: Array = r.get("points", [])
@@ -9187,7 +9229,9 @@ func _process(dt: float) -> void:
 	if key_light != null and board != null and LOOK.ship_look_v2_enabled():
 		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), _board_far(cam.t))
 	if world != null and world.has_method("step"):
+		var live_us := _live_cpu_start()
 		world.step(dt)
+		_live_cpu_end(live_us, "world.step")
 	_step_cut_overlays(dt)
 	if api == null:
 		return
@@ -9202,10 +9246,12 @@ func _process(dt: float) -> void:
 		if bool(round_save_cb.call()):
 			round_on_disk = round_saved
 	var show_up: bool = not bot and not thinking and not ended and api.phase == "player"
+	var ui_us := _live_cpu_start()
 	_board_marks(show_up)
 	if not showcase and hud != null and hud.visible:
 		_ship_plates(get_viewport().get_visible_rect().size, get_viewport().get_mouse_position(), show_up)
 		_step_battle_framing()
+	_live_cpu_end(ui_us, "battle.marks_and_plates")
 	_float_step(dt)
 
 
@@ -9421,7 +9467,9 @@ func _float_step(dt: float) -> void:
 		bot_t += dt
 		if bot_t > 0.05:
 			bot_t = 0.0
+			var live_us := _live_cpu_start()
 			_bot_step()
+			_live_cpu_end(live_us, "bot_dispatch", sel)
 	if args.has("trace-bot") and Engine.get_process_frames() % 120 == 0 and api != null:
 		var act := ""
 		for u in V.get("units", []):

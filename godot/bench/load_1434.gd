@@ -148,6 +148,7 @@ class LiveGateCollector:
 	var _pre_draw_us := 0
 	var _pre_draw_pipes := {}
 	var _prev_post_pipes := {}
+	var _cpu_spans: Array[String] = []
 
 	func _init(target := LIVE_FRAMES_2466) -> void:
 		target_draws = target
@@ -170,6 +171,10 @@ class LiveGateCollector:
 
 	func will_record(is_uncovered: bool) -> bool:
 		return active and _in_uncovered_draw and is_uncovered and draws.size() < target_draws
+
+	func record_cpu_span(action: String, start_us: int, end_us: int) -> void:
+		if active and end_us >= start_us and start_us >= prev_us:
+			_cpu_spans.append("%s %.3f ms" % [action, (end_us - start_us) / 1000.0])
 
 	func on_pre_draw(now_us: int, is_uncovered: bool, pipes: Dictionary) -> void:
 		if active and is_uncovered and draws.size() < target_draws:
@@ -210,8 +215,10 @@ class LiveGateCollector:
 			"delta_sm": delta_sm,
 			"in_draw": in_draw,
 			"before_draw": before_draw,
+			"cpu_spans": _cpu_spans,
 			"meta": meta,
 		})
+		_cpu_spans = []
 		if draws.size() >= target_draws:
 			active = false
 		return true
@@ -343,6 +350,7 @@ static func _collect_live_reveals(watch: Dictionary, views_list: Array, frame_in
 
 
 func _on_pre_draw() -> void:
+	var scan_us := Time.get_ticks_usec() if _live_gate != null and _live_gate.active else -1
 	_live_this_draw = []
 	if _watch != null and is_instance_valid(_watch):
 		if _trace_ship_draws:
@@ -368,6 +376,8 @@ func _on_pre_draw() -> void:
 	_pipe_at_pre = _pipe_counts()
 	_pre_us = Time.get_ticks_usec()
 	if _live_gate != null:
+		if scan_us >= 0:
+			_live_gate.record_cpu_span("bench.pre_draw", scan_us, _pre_us)
 		_live_gate.on_pre_draw(_pre_us, _is_battle_uncovered(_watch), _pipe_at_pre)
 
 
@@ -407,15 +417,19 @@ func _on_post_draw() -> void:
 			for reveal in _live_this_draw:
 				var entry: Dictionary = reveal["entry"]
 				var seen: Dictionary = entry["live_seen"]
+				var mesh_names := PackedStringArray()
 				for gid: int in reveal["newly_live"]:
 					seen[gid] = true
+					var mesh := instance_from_id(gid) as GeometryInstance3D
+					if mesh != null:
+						mesh_names.append(str(mesh.name))
 				entry["first_logged"] = true
 				_live_ship_draw_count += 1
 				_live_ship_draw_worst_us = maxi(_live_ship_draw_worst_us, draw_us)
 				var kind := "first live-layer draw" if bool(reveal["first"]) else "late live-layer draw (+%d)" % (reveal["newly_live"] as Array).size()
-				_first_ship_draws.append("[load2466] %s %s (%d/%d visible meshes live, attach+%d frames, phase %s), %.3f ms in draw, pipelines before draw %s, in draw %s" %
+				_first_ship_draws.append("[load2466] %s %s (%d/%d visible meshes live, attach+%d frames, phase %s), %.3f ms in draw, pipelines before draw %s, in draw %s, newly live: %s" %
 					[str(entry["code"]), kind, int(reveal["live_count"]), int(reveal["visible_total"]), int(reveal["delay"]),
-					_live_draw_phase, draw_us / 1000.0, _format_pipes(before, "0"), _format_pipes(delta, "0")])
+					_live_draw_phase, draw_us / 1000.0, _format_pipes(before, "0"), _format_pipes(delta, "0"), ", ".join(mesh_names)])
 		if _live_gate != null:
 			var uncovered := _is_battle_uncovered(_watch)
 			if _live_gate.will_record(uncovered):
@@ -590,6 +604,9 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	if tag == "eclipse2466":
 		_live_gate = LiveGateCollector.new(LIVE_FRAMES_2466)
 		live_cb = _attach_live_gate(b, _live_gate, _pipe_counts, func(_drop_us: int) -> void:
+			b.live_cpu_trace = _live_gate.record_cpu_span
+			for view in b.views.values():
+				view.live_cpu_trace = b.live_cpu_trace
 			if drop_msec[0] < 0:
 				drop_msec[0] = Time.get_ticks_msec())
 	else:
@@ -648,6 +665,10 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 		if _live_gate.dropped:
 			await _wait_live_draws(self, _live_gate, LIVE_TIMEOUT_MS_2466)
 		_live_gate.finish(_pipe_counts())
+		b.live_cpu_trace = Callable()
+		for view in b.views.values():
+			if is_instance_valid(view):
+				view.live_cpu_trace = Callable()
 	_trace_ship_draws = false
 	if tag == "eclipse2466":
 		_issue2466_trace(b, frames, _live_gate, gaps == 0 and stalls == 0)
@@ -763,15 +784,18 @@ func _issue2466_trace(b, frames: Array, collector: LiveGateCollector, cover_ok: 
 		if f != null:
 			f.store_line("%.3f ms | %s | %s" % [float(row[16]) / 1000.0, row[15], _split([row])[0]])
 	var live_draws: Array = collector.draws if collector != null else []
+	var worst_live := {}
 	for d in live_draws:
+		if int(d["wall_us"]) > int(worst_live.get("wall_us", -1)):
+			worst_live = d
 		if f != null:
 			var meta: Dictionary = d.get("meta", {})
-			f.store_line("%.3f ms | live#%d | %d ms live (began at %d ms): draw %.3f ms, before the draw %.3f ms (process step %.0f ms), render cpu %.0f ms, gpu %.0f ms, surface/mesh delta %d (before draw: %s; in draw: %s), %d world bakes pending" % [
+			f.store_line("%.3f ms | live#%d | %d ms live (began at %d ms): draw %.3f ms, before the draw %.3f ms (process step %.0f ms), render cpu %.0f ms, gpu %.0f ms, surface/mesh delta %d (before draw: %s; in draw: %s), %d world bakes pending, main-thread spans: %s" % [
 				float(d["wall_us"]) / 1000.0, int(d["index"]), int(d["wall_us"]) / 1000, int(d["start_ms"]),
 				float(d["draw_us"]) / 1000.0, float(d["before_us"]) / 1000.0,
 				float(meta.get("process_ms", 0.0)), float(meta.get("render_cpu", 0.0)), float(meta.get("render_gpu", 0.0)),
 				int(d["delta_sm"]), _format_pipes(d["before_draw"], "0"), _format_pipes(d["in_draw"], "0"),
-				int(meta.get("bakes", -1))])
+				int(meta.get("bakes", -1)), ", ".join(d["cpu_spans"])])
 	if f != null:
 		f.close()
 	var station := false
@@ -789,6 +813,10 @@ func _issue2466_trace(b, frames: Array, collector: LiveGateCollector, cover_ok: 
 		[build_us / 1000.0, b.load_stats.get("worst_stretch_ship", "-"), str(b.load_stats.get("worst_stretch_steps", {}))])
 	for line in _first_ship_draws:
 		_say(line)
+	if not worst_live.is_empty():
+		_say("[load2466] worst live draw #%d: %.3f ms before draw, %.3f ms drawing, main-thread spans: %s" % [
+			worst_live["index"], worst_live["before_us"] / 1000.0, worst_live["draw_us"] / 1000.0,
+			", ".join(worst_live["cpu_spans"])])
 	var gate_in := {
 		"trace_written": f != null,
 		"station": station,

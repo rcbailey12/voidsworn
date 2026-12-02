@@ -50,6 +50,82 @@ func _box_mesh(surfaces: Array) -> ArrayMesh:
 	return mesh
 
 
+func _check_offscreen_overlay() -> void:
+	var host := Node3D.new()
+	var camera := Camera3D.new()
+	host.add_child(camera)
+	root.add_child(host)
+	var stage := STAGE_IN.new()
+	stage.cam = camera
+	stage.start(host)
+	var mesh := _box_mesh([{"name": "base", "mat": StandardMaterial3D.new()}])
+	var warmed := MeshInstance3D.new()
+	warmed.mesh = mesh
+	warmed.position.z = 40.0  # Behind the camera.
+	var overlay := MeshInstance3D.new()
+	overlay.mesh = mesh
+	overlay.position = warmed.position
+	overlay.material_overlay = StandardMaterial3D.new()
+	stage._mark_warmed_mesh(warmed)  # Substitute for the Forward+ warm draw in this headless probe.
+	host.add_child(warmed)
+	host.add_child(overlay)
+	_check(not stage._in_view(warmed) and not stage._in_view(overlay), "StageIn overlay probe is off-camera")
+	stage._on_post()
+	_check(warmed.layers == 1 and not warmed.has_meta(STAGE_IN.META), "the warmed instance releases off-camera")
+	_check(overlay.layers == STAGE_IN.BIT and overlay.has_meta(STAGE_IN.META),
+		"off-camera instance with the same base/layout and an unwarmed overlay stays staged")
+	stage._mark_warmed_mesh(overlay)
+	stage._on_post()
+	_check(overlay.layers == 1 and not overlay.has_meta(STAGE_IN.META), "the overlay releases once its instance is warmed")
+	stage.stop()
+	host.free()
+
+
+func _legacy_lift_acc(view: SHIP_VIEW, p: float) -> float:
+	const E := 1.0 / 240.0
+	var y0 := (view._gl_pose(maxf(p - E, 0.0))[0] as Vector3).y
+	var y1 := (view._gl_pose(p)[0] as Vector3).y
+	var y2 := (view._gl_pose(minf(p + E, 1.0))[0] as Vector3).y
+	return (y2 - 2.0 * y1 + y0) / (E * E)
+
+
+func _check_ram_lift(view: SHIP_VIEW, steps: Array, opts: Dictionary) -> void:
+	view.play_glide(steps, 0.55, opts)
+	var legacy_peak := 0.0
+	var coarse_peak := 0.0
+	for k in 241:
+		legacy_peak = maxf(legacy_peak, absf(_legacy_lift_acc(view, k / 240.0)))
+	for k in 81:
+		coarse_peak = maxf(coarse_peak, absf(_legacy_lift_acc(view, k / 80.0)))
+	_check(not view.gl_clearance.is_empty() and legacy_peak > 1e-4, "ram lift A/B has a real clearance climb")
+	_check(absf(coarse_peak - legacy_peak) > 1e-3, "ram lift A/B distinguishes the 81- and 241-sample scans")
+	var dt := 1.0 / 60.0
+	var blend := 1.0 - exp(-dt * SHIP_VIEW.JET_K)
+	var legacy_level := 0.0
+	var coarse_level := 0.0
+	var max_delta := 0.0
+	var puffs := 0
+	var threshold_changes := 0
+	var coarse_threshold_changes := 0
+	var frames := ceili(view.path_dur / dt)
+	for i in range(1, frames + 1):
+		view.gl_p = minf(i * dt / view.path_dur, 1.0)
+		var acc := _legacy_lift_acc(view, view.gl_p)
+		legacy_level = lerpf(legacy_level, clampf(acc / maxf(legacy_peak, 1e-4), -1.0, 1.0), blend)
+		coarse_level = lerpf(coarse_level, clampf(acc / maxf(coarse_peak, 1e-4), -1.0, 1.0), blend)
+		view._glide_thrusters([view._gl_pose(view.gl_p)], dt)
+		max_delta = maxf(max_delta, absf(view.jet_lift - legacy_level))
+		var legacy_puff := absf(legacy_level) > SHIP_VIEW.JET_ON
+		puffs += int(legacy_puff)
+		threshold_changes += int(legacy_puff != (absf(view.jet_lift) > SHIP_VIEW.JET_ON))
+		coarse_threshold_changes += int(legacy_puff != (absf(coarse_level) > SHIP_VIEW.JET_ON))
+	_check(is_equal_approx(view.gl_vypk, legacy_peak) and max_delta < 1e-6 and threshold_changes == 0,
+		"ram lift matches legacy 241-sample peak and puff threshold")
+	_check(coarse_threshold_changes > 0, "ram lift fixture catches the coarse scan changing puff decisions")
+	print("ram lift A/B: peak %.6f vs legacy %.6f (81-sample %.6f), max level delta %.6f, %d/%d frames over threshold, %d differences (81-sample %d)" %
+		[view.gl_vypk, legacy_peak, coarse_peak, max_delta, puffs, frames, threshold_changes, coarse_threshold_changes])
+
+
 func _run() -> void:
 	# 1. LOOK.hull sets disable_fog = true up front so NebulaHulls never mutates warmed materials.
 	var src_pearl := StandardMaterial3D.new()
@@ -268,6 +344,7 @@ func _run() -> void:
 		and int(rev7[0]["live_count"]) == 2 and int(rev7[0]["visible_total"]) == 2,
 		"late live-layer draw is attributed at attach+6 when StageIn releases mesh 1")
 	staged_ship.free()
+	_check_offscreen_overlay()
 
 	# 3. ShipView.setup_look paces unseen shader signatures to one per call.
 	var m_a1 := StandardMaterial3D.new()
@@ -545,6 +622,7 @@ func _run() -> void:
 	var ram_h: PackedFloat32Array = ram_sol["height"]
 	_check(not ram_h.is_empty() and is_equal_approx(ram_h[-1], 0.0),
 		"two-hex ram approach clears blocker and settles at impact height (end=%.4f)" % (ram_h[-1] if not ram_h.is_empty() else -999.0))
+	_check_ram_lift(big_sv, ram_steps, ram_opts)
 	big_sv.free()
 
 	# Synthetic regression directly targeting slot-1 yaw vs shift_bound aliasing:
@@ -727,6 +805,21 @@ func _run() -> void:
 		and (h_clean["collector"] as LOAD_BENCH.LiveGateCollector).surface_mesh_delta() == 0
 		and bool((h_clean["gate"] as Dictionary)["ok"]),
 		"handoff collector ignores covered draws and passes clean 60 uncovered draws (got %s)" % str((h_clean["gate"] as Dictionary)["reasons"]))
+
+	# CPU spans belong to one uncovered draw, including work after cover-drop and before draw #1.
+	var cpu_col := LOAD_BENCH.LiveGateCollector.new(2)
+	var cpu_pipes := {"SURFACE": 0, "MESH": 0}
+	cpu_col.record_cpu_span("covered", 98_000, 99_000)
+	cpu_col.on_cover_drop(0, 100_000, 0, cpu_pipes)
+	cpu_col.record_cpu_span("play_glide[I15_11]", 101_000, 111_000)
+	cpu_col.on_pre_draw(112_000, true, cpu_pipes)
+	cpu_col.on_post_draw(116_000, true, cpu_pipes)
+	cpu_col.record_cpu_span("world.step", 118_000, 118_600)
+	cpu_col.on_pre_draw(122_000, true, cpu_pipes)
+	cpu_col.on_post_draw(124_000, true, cpu_pipes)
+	_check(cpu_col.draws[0]["cpu_spans"] == ["play_glide[I15_11] 10.000 ms"]
+		and cpu_col.draws[1]["cpu_spans"] == ["world.step 0.600 ms"],
+		"CPU attribution captures the transition and does not leak into the next draw")
 
 	# 6b. Planted SURFACE compile in the cover-drop -> first-uncovered-draw gap must FAIL.
 	var h_gap_compile: Dictionary = run_handoff.call({"gap_surface": 1})

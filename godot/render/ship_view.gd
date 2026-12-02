@@ -1966,14 +1966,15 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	jet_lift = 0.0
 	drive_cold = false
 	_ign_t = -1.0
-	# Only playback needs the peaks for drive and jet intensity.
+	# Only playback needs these peaks. Keep the 241-point calibration: narrow lift
+	# peaks on a ram fit between the points of a coarser grid and change puff timing.
 	gl_vpk = 0.0
 	gl_apk = 0.0
 	gl_yapk = 0.0
 	gl_vypk = 0.0
 	var scan_vacc := not gl_clearance.is_empty() or _gl_has_y
-	for k in range(0, 81):
-		var pk := k / 80.0
+	for k in 241:
+		var pk := k / 240.0
 		var fo := _gl_force(pk)
 		gl_vpk = maxf(gl_vpk, (fo[0] as Vector3).length())
 		gl_apk = maxf(gl_apk, (fo[1] as Vector3).length())
@@ -2656,12 +2657,13 @@ func _gl_height(p: float) -> float:
 	if not gl_clearance.is_empty():
 		var x := clampf(p, 0.0, 1.0) * float(gl_clearance.size() - 1)
 		var i := mini(int(x), gl_clearance.size() - 2)
-		return lerpf(gl_clearance[i], gl_clearance[i + 1], x - i)
+		# Match the precision of the old full pose's Vector3.y before differencing.
+		return Vector3(0.0, lerpf(gl_clearance[i], gl_clearance[i + 1], x - i), 0.0).y
 	if not _gl_has_y:
 		return 0.0
 	var t := _gl_base_time(p)
 	if gl_ds.is_empty():
-		return lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
+		return Vector3(0.0, lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t)), 0.0).y
 	return _gl_curve_at(_gl_dist(t - gl_tm0)).y
 
 
@@ -3161,9 +3163,16 @@ func _puffs_step(dt: float) -> void:
 			puffs.remove_at(i)
 
 
+var live_cpu_trace := Callable()   # set only during the cold-load bench's uncovered draw window
+
+
 func _process(dt: float) -> void:
+	var trace_us := Time.get_ticks_usec() if live_cpu_trace.is_valid() else -1
+	var flying := path_dur > 0.0
 	if not is_instance_valid(fx_clock):
 		_step_motion(dt)
+		if trace_us >= 0:
+			_trace_motion_cpu(trace_us, flying)
 		return
 	var frame: int = fx_clock.step_count
 	if frame == _motion_fx_step:
@@ -3177,6 +3186,13 @@ func _process(dt: float) -> void:
 		_step_motion(h)
 	if not squad_kind.is_empty():
 		hull.step(elapsed)
+	if trace_us >= 0:
+		_trace_motion_cpu(trace_us, flying)
+
+
+func _trace_motion_cpu(start_us: int, flying: bool) -> void:
+	var end_us := Time.get_ticks_usec()
+	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
 
 
 func _step_motion(dt: float) -> void:
