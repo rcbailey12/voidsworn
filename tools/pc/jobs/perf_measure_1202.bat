@@ -1,5 +1,5 @@
 @echo off
-rem Refs #2691. Board runs the GPU mode from the reviewed checkout with generated hulls installed.
+rem Refs #2691. For GPU mode set PIN_NEW to the full reviewed commit before calling.
 rem Usage: perf_measure_1202.bat [--dry-run] [NEW_OUTPUT_DIRECTORY]
 setlocal EnableExtensions DisableDelayedExpansion
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
@@ -9,6 +9,7 @@ set "TMO=%~dp0..\tmo.bat"
 set "MODE=gpu"
 if /i "%~1"=="--dry-run" (
   set "MODE=dry"
+  set "PIN_NEW="
   shift
 )
 set "OUT=%TEMP%\voidsworn-perf-2691-%RANDOM%-%RANDOM%"
@@ -17,6 +18,9 @@ if not "%~2"=="" exit /b 2
 if exist "%OUT%" (
   echo Choose a new receipt directory.
   exit /b 2
+)
+if "%MODE%"=="gpu" (
+  call :verify_pin || exit /b 2
 )
 set "GODOT="
 if exist "%VT%\godot_path.txt" set /p GODOT=<"%VT%\godot_path.txt"
@@ -37,8 +41,13 @@ if "%MODE%"=="gpu" (
   )
 )
 mkdir "%OUT%" || exit /b 1
-git -C "%REPO%" rev-parse HEAD > "%OUT%\commit.txt" || exit /b 1
-set /p REV=<"%OUT%\commit.txt"
+if "%MODE%"=="gpu" (
+  > "%OUT%\commit.txt" echo %PIN_NEW%
+  if errorlevel 1 exit /b 1
+) else (
+  git -C "%REPO%" rev-parse HEAD > "%OUT%\commit.txt" || exit /b 1
+)
+set /p REV=<"%OUT%\commit.txt" || exit /b 1
 echo Receipts: "%OUT%"
 set "TMO_REPO="
 set "TMO_OUT="
@@ -76,6 +85,7 @@ set "TMO_STEP=perf2691 %~1"
 if "%MODE%"=="dry" (
   call "%TMO%" 120 "%GODOT%" --headless --path "%PROJ%" --script "res://bench/perf_measure_%~2.gd" -- --dry-run --out "%OUT%\%~1.json" > "%OUT%\%~1.log" 2>&1
 ) else (
+  call :verify_pin || exit /b 1
   call "%TMO%" 1200 "%GODOT%" --path "%PROJ%" --rendering-method forward_plus --rendering-driver vulkan --windowed --resolution 1280x720 --fixed-fps 60 --disable-vsync --script "res://bench/perf_measure_%~2.gd" -- --commit "%REV%" --out "%OUT%\%~1.json" %~3 %~4 > "%OUT%\%~1.log" 2>&1
 )
 if errorlevel 1 exit /b 1
@@ -85,6 +95,10 @@ findstr /x /c:"PERF2691_DONE %~2 %MODE%" "%OUT%\%~1.log" > nul || exit /b 1
 exit /b 0
 
 :passed
+if "%MODE%"=="gpu" (
+  set "TMO_STEP=perf2691 final pin"
+  call :verify_pin || goto failed
+)
 > "%OUT%\DONE.txt" echo PASS %MODE%
 echo PASS %MODE% "%OUT%"
 exit /b 0
@@ -93,3 +107,12 @@ exit /b 0
 > "%OUT%\DONE.txt" echo FAIL %TMO_STEP%
 echo FAIL %TMO_STEP%, see "%OUT%".
 exit /b 1
+
+:verify_pin
+rem Check the index and working files. Ignored generated assets have their own manifest hash in each GPU receipt.
+powershell -NoProfile -Command ^
+  "if ($env:PIN_NEW -cnotmatch '^[0-9a-f]{40}$') { Write-Host 'Set PIN_NEW to the full reviewed commit SHA.'; exit 2 };" ^
+  "$head = git -C $env:REPO rev-parse --verify HEAD; if ($LASTEXITCODE -ne 0 -or $head -cne $env:PIN_NEW) { Write-Host ('Reviewed pin does not match HEAD: ' + $head); exit 2 };" ^
+  "$entries = @(git -C $env:REPO ls-files -v); if ($LASTEXITCODE -ne 0) { exit 2 }; $hidden = @($entries -cmatch '^[a-zS] '); if ($hidden.Count) { Write-Host 'Tracked files are marked assume-unchanged or skip-worktree:'; $hidden; exit 2 };" ^
+  "$changes = @(git --no-optional-locks -C $env:REPO -c core.fsmonitor=false status --porcelain=v1 --untracked-files=no --ignore-submodules=none); if ($LASTEXITCODE -ne 0) { exit 2 }; if ($changes.Count) { Write-Host 'Tracked inputs differ from the reviewed commit:'; $changes; exit 2 }; exit 0"
+exit /b %ERRORLEVEL%
