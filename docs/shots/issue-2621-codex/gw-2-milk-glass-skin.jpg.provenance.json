@@ -1,0 +1,56 @@
+{
+  "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-2-milk-glass-skin.jpg",
+  "date": "2026-12-02T00:29:11Z",
+  "sources": [
+    {
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "5549a470563c075f8cad9052deb92b5085de396461ffcf431b0ca320fa8497de"
+  ],
+  "stamp_template_sha256": "7a6e43de8685a42e6e53b31d4440baa839e5d612e6594fe7c4f449b58e89d87a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "3864ec300c368a291596db64bca397cd301ccbd3324ff41fca4b8421d991775d",
+  "issue": 2621,
+  "decisionOption": "GW-2",
+  "run": 2,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept. Single painterly sci-fi admiral portrait for an alien species look sheet. Same character in all concepts, Tamsa of the Clear Aperture, an ancient Glasswright admiral and master optician. The first reference, GW-C, is the composition and costume anchor: preserve its recognizable weathered layered ash-brown cowl, slender four-armed frame, raised working hand on image right, oblique three-quarter angle facing right, optical workshop context and cool window light from upper right. Use a readable waist-up portrait emphasizing the head, full cowl and neck in the upper central frame, with old optical tools, a suggestion of a tall circular aperture behind the extended hand and not a huge bright background. Do not copy GW-C's human face, old captions, or footer. Second reference, Sable, is tone only: take its painterly grain, worn tangible materials, heavy grounded shadows and first-glance alien anatomy. Do not copy Sable's facial anatomy, armour, red hue, composition or frame. Tamsa is one of the Starwrights who stayed flesh and watched their own optical craft kill their sun Ardent; quiet grief, dignified authority, no aggression. Flesh, sinew and aged skin with tiny embedded threads of glass; chipped silver and restrained cool prism edges. Lens craft is functional and integrated, not costume bolts. Make the face and its distinctive anatomy legible in shadow at contact sheet scale. No human nose, lips, external ear set, facial planes or human-spaced eyes. No human in a mask look, huge glossy cartoon eyes, insect or mantis designs, metallic robot or glowing glass skull, neon, lime, bright magic, signature, border, lettering, graphic layout or typography. Single artwork only.\n\nA low, broad wedge of forehead narrowing downward into a distinctly long squared double-keel jaw, with no external ears or human mouth; the side profile is a continuous arc of bone and flesh with no nose or bridge. Very pale matte faintly translucent skin, fine old-glass crazing, visible organic layers. A single flush-grown lens is set obliquely high on one forehead flank; other sensory marks sit low near the jaw hinge, not at human eye level. Strong pale faceted silhouette against the dark cowl; no hemispherical human cranium, no second main lens or goggles.\n\nCritical correction for this one variation: skin is recognizably milky cool ivory, not the brown of the cowl, tan, metallic, or dark bark. Pale translucent flesh belongs only on the broad wedge and long flat non-human jaw, set off by the unchanged worn brown cowl. Let the window graze the cheek ridge so milky subsurface scattering and thin hairline crazing like antique porcelain read without any emitted light or high gloss. Keep the deep surrounding shadows and the physical, sober look. The single small grown-in lens catches a quiet silver glint; it is not a light source.",
+  "generated_image_sha256": "7644473ea41fb5a904f25716de0b0e20aef1b524d8020fe4b5b30cd217c4fa70",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-c-hooded-optician.jpg",
+      "sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+      "role": "composition and costume"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "tone only"
+    }
+  ]
+}

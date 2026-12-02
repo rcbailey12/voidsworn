@@ -1,0 +1,56 @@
+{
+  "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-3-eyeless-light-reader.jpg",
+  "date": "2026-12-02T00:29:11Z",
+  "sources": [
+    {
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "525973d0ff797a32076d765197d16f819c2c6882da1174b4cbbf3f2b265a4846"
+  ],
+  "stamp_template_sha256": "9051e060e35067388e0b0cd39cb799be51444769148f5fe561762f7c9eaf1c25",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "14962a94641bb7d25d2c42e3ee5e739c8bc8456fe6a7519420e7632633723aff",
+  "issue": 2621,
+  "decisionOption": "GW-3",
+  "run": 2,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept. Single painterly sci-fi admiral portrait for an alien species look sheet. Same character in all concepts, Tamsa of the Clear Aperture, an ancient Glasswright admiral and master optician. The first reference, GW-C, is the composition and costume anchor: preserve its recognizable weathered layered ash-brown cowl, slender four-armed frame, raised working hand on image right, oblique three-quarter angle facing right, optical workshop context and cool window light from upper right. Use a readable waist-up portrait emphasizing the head, full cowl and neck in the upper central frame, with old optical tools, a suggestion of a tall circular aperture behind the extended hand and not a huge bright background. Do not copy GW-C's human face, old captions, or footer. Second reference, Sable, is tone only: take its painterly grain, worn tangible materials, heavy grounded shadows and first-glance alien anatomy. Do not copy Sable's facial anatomy, armour, red hue, composition or frame. Tamsa is one of the Starwrights who stayed flesh and watched their own optical craft kill their sun Ardent; quiet grief, dignified authority, no aggression. Flesh, sinew and aged skin with tiny embedded threads of glass; chipped silver and restrained cool prism edges. Lens craft is functional and integrated, not costume bolts. Make the face and its distinctive anatomy legible in shadow at contact sheet scale. No human nose, lips, external ear set, facial planes or human-spaced eyes. No human in a mask look, huge glossy cartoon eyes, insect or mantis designs, metallic robot or glowing glass skull, neon, lime, bright magic, signature, border, lettering, graphic layout or typography. Single artwork only.\n\nNo eyes, sockets, eye slits, nose, lips or ear set. A broad, smooth, organically attached photoreceptive brow plate, horizontal like a shield of living bone, replaces the entire upper face. Give the head a distinctive blunt wide hammer silhouette with two softly swept sides flowing into a narrow corrugated throat. A low integrated crown of small clear converging lenses feeds the matte plate but does not look like a set of eyes. A threadbare black mourning veil hangs from the hood just below the plate and frames the neck, leaving the complete broad plate unmistakable.",
+  "generated_image_sha256": "3dc4023a09239cab9b3bfef1129f90b291270122aedb3feecbede9bf3c454106",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-c-hooded-optician.jpg",
+      "sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+      "role": "composition and costume"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "tone only"
+    }
+  ]
+}

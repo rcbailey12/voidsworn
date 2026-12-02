@@ -1,0 +1,56 @@
+{
+  "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-5-ancient-grown-lenses.jpg",
+  "date": "2026-12-02T00:29:12Z",
+  "sources": [
+    {
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "efa5c84c88ec577f07f00274bfb0d55e587cd57750421e081f71e48606cb1393"
+  ],
+  "stamp_template_sha256": "a92f1325ffa7bfc3eebdfd09d4e297f44e0486711dd520d964c31163e11c8ce1",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "ba5277ad9d951540bf5cb8a501234d2b0d45005f2f91b3e0a38a885838815855",
+  "issue": 2621,
+  "decisionOption": "GW-5",
+  "run": 2,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept. Single painterly sci-fi admiral portrait for an alien species look sheet. Same character in all concepts, Tamsa of the Clear Aperture, an ancient Glasswright admiral and master optician. The first reference, GW-C, is the composition and costume anchor: preserve its recognizable weathered layered ash-brown cowl, slender four-armed frame, raised working hand on image right, oblique three-quarter angle facing right, optical workshop context and cool window light from upper right. Use a readable waist-up portrait emphasizing the head, full cowl and neck in the upper central frame, with old optical tools, a suggestion of a tall circular aperture behind the extended hand and not a huge bright background. Do not copy GW-C's human face, old captions, or footer. Second reference, Sable, is tone only: take its painterly grain, worn tangible materials, heavy grounded shadows and first-glance alien anatomy. Do not copy Sable's facial anatomy, armour, red hue, composition or frame. Tamsa is one of the Starwrights who stayed flesh and watched their own optical craft kill their sun Ardent; quiet grief, dignified authority, no aggression. Flesh, sinew and aged skin with tiny embedded threads of glass; chipped silver and restrained cool prism edges. Lens craft is functional and integrated, not costume bolts. Make the face and its distinctive anatomy legible in shadow at contact sheet scale. No human nose, lips, external ear set, facial planes or human-spaced eyes. No human in a mask look, huge glossy cartoon eyes, insect or mantis designs, metallic robot or glowing glass skull, neon, lime, bright magic, signature, border, lettering, graphic layout or typography. Single artwork only.\n\nExtremely ancient flesh with overlapping bark-like lamellae that grow in scalloped bands from low throat to swept-back crown, a bulky rounded asymmetrical knot silhouette under the same cowl. Several dull clear crescent lenses at staggered heights have slowly grown seamless into sensory cavities alongside the broad crown with raised living skin flowing continuously over their edges, no rim, bolts, visor or goggles. Triangular living jaw plates and deep skin sutures, no recognizable human face. Distinguish weathered organic skin from wood and clear optics from eyes; the optics should not look like a normal eye pair.",
+  "generated_image_sha256": "81c3e53bdb32af743adce4e1ae0b6b53656c94dc65fe78e7995b8e0b21234743",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-c-hooded-optician.jpg",
+      "sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+      "role": "composition and costume"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "tone only"
+    }
+  ]
+}
