@@ -1867,6 +1867,7 @@ var gl_yapk := 0.0
 var gl_hexd := 1.0
 var _gl_run := {}
 var _gl_cum := PackedFloat32Array()
+var _gl_cum_idx := 0
 var _gl_smp := PackedVector3Array()
 var _gl_seg: Array = []
 var _gl_sharp_d := PackedFloat32Array()
@@ -2091,6 +2092,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		sharp_d.append(cum[int(k) * 16])
 	run["sharp_d"] = sharp_d
 	_gl_cum = cum
+	_gl_cum_idx = 0
 	_gl_smp = run["smp"]
 	_gl_seg = run["seg"]
 	_gl_sharp_d = sharp_d
@@ -2349,36 +2351,158 @@ func _gl_rest_at(t: float) -> Array:
 # The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment, and the drawn
 # scale (below 1 only while a hull drawn smaller to clear a solid hex eases in or out).
 func _gl_clear_pose(t: float) -> Array:
-	var pose := _gl_base_pose(t)
-	var rest := _gl_rest_at(t)
-	var pos: Vector3 = pose[0]
-	pos += Basis(Vector3.UP, float(pose[1])) * ((rest[1] as Vector3) + foot_shift)   # R497: a two-hex hull is drawn half a hex ahead of its stern
-	return [pos, float(pose[1]) + float(rest[0]), float(rest[2])]
+	var tm := t - gl_tm0
+	var distance := _gl_dist(tm)
+	var pos: Vector3 = _gl_curve_at(distance) if gl_ds.size() > 0 else (_gl_smp[0] if not _gl_smp.is_empty() else (_gl_run["pts"][0] as Vector3))
+	if gl_ds.is_empty():
+		pos.y = lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
+	var byaw := gl_yaw0
+	for tn in gl_turns:
+		byaw += float(tn["d"]) * _spin((t - float(tn["t0"])) / maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4))
+	if gl_nose_first and gl_ds.size() > 1:
+		byaw = _gl_nose(byaw, distance, tm)
+	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
+	var out := 1.0 - smoothstep(0.0, 0.25, u)
+	var into := smoothstep(0.75, 1.0, u)
+	var shift := gl_start_rest_shift * out + gl_end_rest_shift * into + foot_shift   # R497: a two-hex hull is drawn half a hex ahead of its stern
+	if shift.x != 0.0 or shift.z != 0.0:
+		var cy := cos(byaw)
+		var sy := sin(byaw)
+		pos.x += cy * shift.x + sy * shift.z
+		pos.z += -sy * shift.x + cy * shift.z
+	pos.y += shift.y
+	return [pos, byaw + gl_start_rest_yaw * out + gl_end_rest_yaw * into,
+		1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into]
 
 
 # Fast position-only query for AltitudeBand broadphase (skips _gl_turns and _gl_nose when far from obstacles).
+# Returns [unshifted_pos, shift_bound, scale, max_turn_rate] where shift_bound >= |(rest_shift(t) + foot_shift)_xz|
+# and max_turn_rate (rad/s, or INF to fall back to PI) bounds |d(yaw)/dt| across any 45 Hz slice touching t.
 func _gl_clear_pos(t: float) -> Array:
-	var pos: Vector3 = _gl_curve_at(_gl_dist(t - gl_tm0)) if gl_ds.size() > 0 else (_gl_smp[0] if not _gl_smp.is_empty() else (_gl_run["pts"][0] as Vector3))
-	if gl_ds.is_empty():
+	var tm := t - gl_tm0
+	var has_motion := gl_ds.size() > 0
+	var dist := _gl_dist(tm) if has_motion else 0.0
+	var pos: Vector3 = _gl_curve_at(dist) if has_motion else (_gl_smp[0] if not _gl_smp.is_empty() else (_gl_run["pts"][0] as Vector3))
+	if not has_motion:
 		pos.y = lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
-	var rest := _gl_rest_at(t)
-	var shift_bound := ((rest[1] as Vector3) + foot_shift).length()
-	return [pos, shift_bound, float(rest[2])]
+	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
+	var out := 1.0 - smoothstep(0.0, 0.25, u)
+	var into := smoothstep(0.75, 1.0, u)
+	var rshift := gl_start_rest_shift * out + gl_end_rest_shift * into
+	pos.y += rshift.y + foot_shift.y
+	var shift_bound := Vector2(rshift.x, rshift.z).length() + Vector2(foot_shift.x, foot_shift.z).length()
+	var scale := 1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into
+	return [pos, shift_bound, scale, _gl_turn_rate_bound(t, tm)]
+
+
+# Conservative upper bound on |d(yaw)/dt| (rad/s) across [t - 0.03, t + 0.03] (wider than any 45 Hz slice dt <= 0.0223).
+# Returns INF (clamped to PI in AltitudeBand) whenever _gl_nose could bend the heading.
+func _gl_turn_rate_bound(t: float, tm: float) -> float:
+	const PAD_T := 0.03
+	var rate := 0.0
+	var vmax := 1.0 / maxf(1.0 - gl_ta, 0.1)
+	for tn in gl_turns:
+		var t0 := float(tn["t0"])
+		var t1 := float(tn["t1"])
+		if t >= t0 - PAD_T and t <= t1 + PAD_T:
+			rate += absf(float(tn["d"])) * vmax / maxf(t1 - t0, 1e-4)
+	if gl_start_rest_yaw != 0.0 or gl_end_rest_yaw != 0.0:
+		rate += maxf(absf(gl_start_rest_yaw), absf(gl_end_rest_yaw)) * 6.0 / maxf(gl_T, 1e-3)
+	if not gl_nose_first or gl_ds.size() <= 1:
+		return rate
+	if not _gl_is_round:
+		return INF
+	var e := gl_hexd * 0.012
+	var d_lo := _gl_dist(tm - PAD_T) - e
+	var d_hi := _gl_dist(tm + PAD_T) + e
+	if d_lo <= 0.0 or d_hi >= _gl_len:
+		return INF
+	for sd in _gl_sharp_d:
+		if sd >= d_lo and sd <= d_hi:
+			return INF
+	var s_lo := _gl_seg_at(d_lo)
+	var s_hi := _gl_seg_at(d_hi)
+	if s_lo != s_hi or s_lo < 0 or s_lo >= _gl_seg.size():
+		return INF
+	if _gl_powered[s_lo] == 0:
+		return rate
+	var seg: Array = _gl_seg[s_lo]
+	if bool(seg[5]):
+		return INF
+	var seg_base := s_lo * 16
+	var first_idx := seg_base + ceili(float(seg[0]) * 16.0)
+	var last_idx := seg_base + floori(float(seg[1]) * 16.0)
+	if first_idx >= last_idx or d_lo <= _gl_cum[first_idx] or d_hi >= _gl_cum[last_idx]:
+		return INF
+	var h := 2.0 * gl_dtg
+	var inv := 1.0 / (2.0 * h * maxf(gl_hexd, 1e-4))
+	if (_gl_dist(tm - PAD_T + h) - _gl_dist(tm - PAD_T - h)) * inv < 0.40:
+		return INF
+	if (_gl_dist(tm + h) - _gl_dist(tm - h)) * inv < 0.40:
+		return INF
+	if (_gl_dist(tm + PAD_T + h) - _gl_dist(tm + PAD_T - h)) * inv < 0.40:
+		return INF
+	return rate + deg_to_rad(4.0) / PAD_T
+
+
+func _gl_seg_at(d: float) -> int:
+	var last := _gl_cum.size() - 1
+	if last < 16 or d < 0.0 or d > _gl_cum[last]:
+		return -1
+	var lo := _gl_cum_idx
+	if lo >= last:
+		lo = last - 1
+	if _gl_cum[lo] > d:
+		if lo > 0 and _gl_cum[lo - 1] <= d:
+			lo -= 1
+		else:
+			lo = 0
+	var hi: int
+	if lo + 1 <= last and _gl_cum[lo + 1] >= d:
+		hi = lo + 1
+	elif lo + 2 <= last and _gl_cum[lo + 2] >= d:
+		lo += 1
+		hi = lo + 1
+	else:
+		hi = last
+		while hi - lo > 1:
+			var mid := (lo + hi) >> 1
+			if _gl_cum[mid] < d:
+				lo = mid
+			else:
+				hi = mid
+	return lo >> 4
 
 
 func _gl_curve_at(d: float) -> Vector3:
 	if d <= 0.0:
 		return _gl_smp[0]
-	var lo := 0
-	var hi := _gl_cum.size() - 1
-	if d >= _gl_cum[hi]:
-		return _gl_smp[hi]
-	while hi - lo > 1:
-		var mid := (lo + hi) >> 1
-		if _gl_cum[mid] < d:
-			lo = mid
+	var last := _gl_cum.size() - 1
+	if d >= _gl_cum[last]:
+		return _gl_smp[last]
+	var lo := _gl_cum_idx
+	if lo >= last:
+		lo = last - 1
+	if _gl_cum[lo] > d:
+		if lo > 0 and _gl_cum[lo - 1] <= d:
+			lo -= 1
 		else:
-			hi = mid
+			lo = 0
+	var hi: int
+	if lo + 1 <= last and _gl_cum[lo + 1] >= d:
+		hi = lo + 1
+	elif lo + 2 <= last and _gl_cum[lo + 2] >= d:
+		lo += 1
+		hi = lo + 1
+	else:
+		hi = last
+		while hi - lo > 1:
+			var mid := (lo + hi) >> 1
+			if _gl_cum[mid] < d:
+				lo = mid
+			else:
+				hi = mid
+	_gl_cum_idx = lo
 	var span := maxf(_gl_cum[hi] - _gl_cum[lo], 1e-5)
 	var f := clampf((d - _gl_cum[lo]) / span, 0.0, 1.0)
 	return _run_point_pre(_gl_is_round, _gl_seg[lo >> 4], (float(lo & 15) + f) * 0.0625)

@@ -161,8 +161,8 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 
 
 static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF, pos_only_at := Callable()) -> Dictionary:
-	var poses: Array = []
-	poses.resize(count + 1)
+	var full_poses: Array = []
+	full_poses.resize(count + 1)
 	var wanted := PackedFloat32Array()
 	wanted.resize(count + 1)
 	var lanes: Array = []
@@ -171,92 +171,127 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 	var has_ram := not is_inf(ram_at)
 	var approach_obstacles := obstacles.filter(func(box: Dictionary) -> bool: return not box.get("ram_target", false)) if has_ram else obstacles
 	var radius := Vector2(half.x, half.z).length()
-	var obs_count := obstacles.size()
+	var use_fast := pos_only_at.is_valid()
+	var fast_pos := PackedVector3Array()
+	var fast_shift := PackedFloat32Array()
+	var fast_scale := PackedFloat32Array()
+	var fast_turn := PackedFloat32Array()
+	var obs_count := 0
 	var obs_x := PackedFloat32Array()
 	var obs_z := PackedFloat32Array()
+	var obs_r := PackedFloat32Array()
+	var obs_cut := PackedFloat32Array()
 	var obs_reach := PackedFloat32Array()
-	obs_x.resize(obs_count)
-	obs_z.resize(obs_count)
-	obs_reach.resize(obs_count)
-	for oi in obs_count:
-		var box: Dictionary = obstacles[oi]
-		var op: Vector3 = box["pos"]
-		var ext: Vector3 = box["half"]
-		obs_x[oi] = op.x
-		obs_z[oi] = op.z
-		obs_reach[oi] = Vector2(ext.x, ext.z).length() + radius + SIDE_MARGIN
-	var use_fast := pos_only_at.is_valid()
-	var has_full := PackedByteArray()
+	var half_sum := half.x + half.z
 	if use_fast:
-		has_full.resize(count + 1)
+		fast_pos.resize(count + 1)
+		fast_shift.resize(count + 1)
+		fast_scale.resize(count + 1)
+		fast_turn.resize(count + 1)
+		obs_count = obstacles.size()
+		obs_x.resize(obs_count)
+		obs_z.resize(obs_count)
+		obs_r.resize(obs_count)
+		obs_cut.resize(obs_count)
+		obs_reach.resize(obs_count)
+		for oi in obs_count:
+			var box: Dictionary = obstacles[oi]
+			var op: Vector3 = box["pos"]
+			var ext: Vector3 = box["half"]
+			var r_obs := Vector2(ext.x, ext.z).length()
+			obs_x[oi] = op.x
+			obs_z[oi] = op.z
+			obs_r[oi] = r_obs
+			obs_cut[oi] = ext.x + ext.z + 8.0
+			# flat_gap(A, B) <= S implies |delta| <= rA + rB + (sqrt(2) - 1) * min(rA, rB) + sqrt(2) * S.
+			obs_reach[oi] = r_obs + radius + 0.415 * minf(r_obs, radius) + 1.415 * SIDE_MARGIN
 	for i in count + 1:
 		var at := clampf(i * dt - lead, 0.0, duration)
 		if use_fast:
-			# pos_only_at returns [pos, max_offset, scale] without computing yaw/_gl_nose.
+			# Immutable fast endpoint data: [unshifted_pos, non-negative shift_bound, scale, optional max_turn_rate].
 			var fast: Array = pos_only_at.call(at)
 			var fp: Vector3 = fast[0]
-			poses[i] = fast
+			fast_pos[i] = fp
+			fast_shift[i] = maxf(0.0, float(fast[1]))
+			fast_scale[i] = _pose_scale(fast)
+			fast_turn[i] = maxf(0.0, float(fast[3])) if fast.size() > 3 else INF
 			wanted[i] = fp.y
-			has_full[i] = 0
 		else:
 			var pose: Array = pose_at.call(at)
-			poses[i] = pose
+			full_poses[i] = pose
 			wanted[i] = (pose[0] as Vector3).y
+	var empty_free: Array[Vector2] = [Vector2(-LIMIT, LIMIT)]
 	for i in count:
 		var start := clampf(i * dt - lead, 0.0, duration)
 		var approach := start >= ram_at
-		var p0: Vector3 = poses[i][0]
-		var p1: Vector3 = poses[i + 1][0]
-		var k0 := _pose_scale(poses[i])
-		var k1 := _pose_scale(poses[i + 1])
-		var k_est := maxf(k0, k1)
-		var mx := (p0.x + p1.x) * 0.5
-		var mz := (p0.z + p1.z) * 0.5
-		var chord := Vector2(p1.x - p0.x, p1.z - p0.z).length()
-		# Conservative broadphase envelope: when using pos_only_at, include full shift + turn margin
-		# so we never miss an obstacle; only compute full yaw/SAT for slices near an obstacle.
-		var pad_est: float
-		if use_fast:
-			var shift_pad := maxf(float(poses[i][1]), float(poses[i + 1][1]))
-			# Max heading change in one dt (~1/45 unit) is well under 0.5 rad; add shift + chord + 2.0 margin.
-			pad_est = chord + shift_pad + 0.5 * radius * k_est + radius * maxf(k_est - 1.0, 0.0) + 2.0
-		else:
-			var turn_est := absf(angle_difference(float(poses[i][1]), float(poses[i + 1][1])))
-			pad_est = chord + turn_est * radius * k_est + radius * maxf(k_est - 1.0, 0.0) + 2.0
-		var near_any := false
-		for oi in obs_count:
-			var dx := mx - obs_x[oi]
-			var dz := mz - obs_z[oi]
-			var rr := obs_reach[oi] + pad_est
-			if dx * dx + dz * dz <= rr * rr:
-				near_any = true
-				break
 		var free: Array[Vector2]
-		if not near_any:
-			free = [Vector2(-LIMIT, LIMIT)]
+		var need_exact := true
+		if use_fast:
+			var p0 := fast_pos[i]
+			var p1 := fast_pos[i + 1]
+			var s_max := maxf(fast_shift[i], fast_shift[i + 1])
+			var k_est := maxf(maxf(fast_scale[i], fast_scale[i + 1]), 1.0)
+			var turn_est := PI
+			if dt <= 0.03:
+				var tr := maxf(fast_turn[i], fast_turn[i + 1])
+				if not is_inf(tr):
+					turn_est = minf(PI, tr * (dt * 0.5))
+			var mx := (p0.x + p1.x) * 0.5
+			var mz := (p0.z + p1.z) * 0.5
+			var chord := Vector2(p1.x - p0.x, p1.z - p0.z).length()
+			# Conservative broadphase bound from immutable fast endpoints:
+			# |Pm - M_fast| <= 0.5 * chord + s_max, and sweep <= chord + 2 * s_max + turn_est * radius * k_est.
+			var sweep_est := chord + 2.0 * s_max + turn_est * radius * k_est
+			var r_a := radius * k_est
+			var a_cut := half_sum * k_est
+			var mid_off := 0.5 * chord + s_max
+			var k_extra := 1.415 * radius * maxf(k_est - 1.0, 0.0)
+			need_exact = false
+			for oi in obs_count:
+				var dx := mx - obs_x[oi]
+				var dz := mz - obs_z[oi]
+				# flat_gap switches to radial distance - rA - rB past obs_cut + a_cut, capping the sqrt(2) SAT factor.
+				var rr_sat := minf(obs_cut[oi] + a_cut, obs_reach[oi] + k_extra + 1.415 * sweep_est)
+				var rr := maxf(obs_r[oi] + r_a + SIDE_MARGIN + sweep_est, rr_sat) + mid_off
+				if dx * dx + dz * dz <= rr * rr:
+					need_exact = true
+					break
+		if not need_exact:
+			free = empty_free
 		else:
 			if use_fast:
-				if has_full[i] == 0:
-					poses[i] = pose_at.call(clampf(i * dt - lead, 0.0, duration))
-					wanted[i] = (poses[i][0] as Vector3).y
-					has_full[i] = 1
-				if has_full[i + 1] == 0:
-					poses[i + 1] = pose_at.call(clampf((i + 1) * dt - lead, 0.0, duration))
-					wanted[i + 1] = (poses[i + 1][0] as Vector3).y
-					has_full[i + 1] = 1
-				k_est = maxf(_pose_scale(poses[i]), _pose_scale(poses[i + 1]))
+				if full_poses[i] == null:
+					full_poses[i] = pose_at.call(clampf(i * dt - lead, 0.0, duration))
+					wanted[i] = (full_poses[i][0] as Vector3).y
+				if full_poses[i + 1] == null:
+					full_poses[i + 1] = pose_at.call(clampf((i + 1) * dt - lead, 0.0, duration))
+					wanted[i + 1] = (full_poses[i + 1][0] as Vector3).y
+			var end0: Array = full_poses[i]
+			var end1: Array = full_poses[i + 1]
 			var mid: Array = pose_at.call(clampf((i + 0.5) * dt - lead, 0.0, duration))
 			var p: Vector3 = mid[0]
 			var yaw: float = mid[1]
 			# issue 2471: a pose may carry the drawn scale third; the slice sweeps the largest of its ends and middle
-			var k := maxf(_pose_scale(mid), k_est)
-			var sweep := 0.0
-			for edge in [poses[i], poses[i + 1]]:
-				var step: Vector3 = edge[0] - p
-				var travel := Vector2(step.x, step.z).length()
-				var turn := absf(angle_difference(yaw, float(edge[1])))
-				sweep = maxf(sweep, travel + turn * radius * k)
-			free = _free_ranges(p, yaw, half * k, centre_y, approach_obstacles if approach else obstacles, sweep)
+			var k := maxf(_pose_scale(mid), maxf(_pose_scale(end0), _pose_scale(end1)))
+			var e0p: Vector3 = end0[0]
+			var e1p: Vector3 = end1[0]
+			var rk := radius * k
+			var sw0 := Vector2(e0p.x - p.x, e0p.z - p.z).length() + absf(angle_difference(yaw, float(end0[1]))) * rk
+			var sw1 := Vector2(e1p.x - p.x, e1p.z - p.z).length() + absf(angle_difference(yaw, float(end1[1]))) * rk
+			var sweep := maxf(sw0, sw1)
+			var run_sat := true
+			if use_fast:
+				# Exact Stage-2 circle reject using the real sweep (100% conservative for flat_gap <= SIDE_MARGIN + sweep).
+				var pad_exact := 1.415 * (sweep + radius * maxf(k - 1.0, 0.0))
+				run_sat = false
+				for oi in obs_count:
+					var dx := p.x - obs_x[oi]
+					var dz := p.z - obs_z[oi]
+					var rr := obs_reach[oi] + pad_exact
+					if dx * dx + dz * dz <= rr * rr:
+						run_sat = true
+						break
+			free = _free_ranges(p, yaw, half * k, centre_y, approach_obstacles if approach else obstacles, sweep) if run_sat else empty_free
 		if approach and (is_inf(pin_at) or start >= pin_at):
 			# Only the target may be touched. Pin the altitude in the remaining free space.
 			var pinned: Array[Vector2] = []

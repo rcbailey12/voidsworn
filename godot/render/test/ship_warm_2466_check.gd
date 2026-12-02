@@ -408,7 +408,34 @@ func _run() -> void:
 	sliced_root.free()
 
 	# 4c. play_glide + AltitudeBand broadphase fast path matches exact clearance profile and stays
-	# well under the 50 ms frame budget (issue 2655 run 6 live#23 fix).
+	# well under the 50 ms frame budget (issue 2655 run 6 live#23 fix + Artoo comment 7347461706).
+	var compare_clearance := func(pose_at: Callable, pos_only_at: Callable, dur: float, half: Vector3, obs: Array, ram_at: float, label: String, require_nonempty := true) -> void:
+		var fast_records: Array = []
+		var tracked_fast := func(t: float) -> Array:
+			var arr: Array = pos_only_at.call(t)
+			fast_records.append([arr, arr.duplicate(true)])
+			return arr
+		var exact_sol := ALT_BAND.clearance_profile(pose_at, dur, half, 0.0, obs, ram_at)
+		var fast_sol := ALT_BAND.clearance_profile(pose_at, dur, half, 0.0, obs, ram_at, tracked_fast)
+		var exact_h: PackedFloat32Array = exact_sol["height"]
+		var fast_h: PackedFloat32Array = fast_sol["height"]
+		var max_diff := 0.0
+		if exact_h.size() == fast_h.size():
+			for hi in exact_h.size():
+				max_diff = maxf(max_diff, absf(exact_h[hi] - fast_h[hi]))
+		var mutated := false
+		for rec in fast_records:
+			if rec[0] != rec[1]:
+				mutated = true
+				break
+		_check(not mutated, "%s keeps fast endpoint arrays immutable" % label)
+		_check((not require_nonempty or not exact_h.is_empty())
+			and exact_h.size() == fast_h.size()
+			and is_equal_approx(float(exact_sol["lead"]), float(fast_sol["lead"]))
+			and max_diff < 1e-4,
+			"%s matches old full sweep (n=%d/%d, lead=%.2f/%.2f, max_diff=%.6f)" % [
+				label, fast_h.size(), exact_h.size(), float(fast_sol["lead"]), float(exact_sol["lead"]), max_diff])
+
 	var glide_sv := SHIP_VIEW.new()
 	glide_sv.process_mode = Node.PROCESS_MODE_DISABLED
 	glide_sv.fac = "ithar"
@@ -439,18 +466,105 @@ func _run() -> void:
 	var glide_ms := (Time.get_ticks_usec() - tg0) / 1000.0
 	_check(glide_ms < 35.0 and glide_sv.gl_vpk > 0.0 and glide_sv.gl_apk > 0.0 and glide_sv.gl_clearance.is_empty(),
 		"6-hex play_glide with clear obstacle stays well below 50 ms (got %.2f ms, vpk=%.2f)" % [glide_ms, glide_sv.gl_vpk])
-	# Verify pos_only_at broadphase produces identical clearance heights to exhaustive pose_at when blocked.
-	var exact_sol := ALT_BAND.clearance_profile(glide_sv._gl_clear_pose, glide_sv.gl_T, g_opts["clear_half"], 0.0, block_obs, INF)
-	var fast_sol := ALT_BAND.clearance_profile(glide_sv._gl_clear_pose, glide_sv.gl_T, g_opts["clear_half"], 0.0, block_obs, INF, glide_sv._gl_clear_pos)
-	var exact_h: PackedFloat32Array = exact_sol["height"]
-	var fast_h: PackedFloat32Array = fast_sol["height"]
-	var max_diff := 0.0
-	if exact_h.size() == fast_h.size():
-		for hi in exact_h.size():
-			max_diff = maxf(max_diff, absf(exact_h[hi] - fast_h[hi]))
-	_check(not exact_h.is_empty() and exact_h.size() == fast_h.size() and is_equal_approx(float(exact_sol["lead"]), float(fast_sol["lead"])) and max_diff < 1e-4,
-		"AltitudeBand pos_only_at broadphase matches exhaustive clearance_profile (n=%d/%d, max_diff=%.6f)" % [fast_h.size(), exact_h.size(), max_diff])
+	compare_clearance.call(glide_sv._gl_clear_pose, glide_sv._gl_clear_pos, glide_sv.gl_T, g_opts["clear_half"], block_obs, INF,
+		"6-hex blocked obstacle broadphase")
 	glide_sv.free()
+
+	# 4d. Big shifted two-hex hull near a large hull's bow (negative yaw + foot_shift + rest_shift/yaw/scale)
+	# and on a ram approach with a non-target blocker straddling the impact leg (Artoo comment 7347461706).
+	var big_sv := SHIP_VIEW.new()
+	big_sv.process_mode = Node.PROCESS_MODE_DISABLED
+	big_sv.fac = "voidsworn"
+	big_sv.L = 34.0
+	big_sv.half_w = 7.0
+	big_sv.half_h = 4.0
+	big_sv.flight_half = Vector3(17.0, 4.0, 7.0)
+	big_sv.foot_shift = Vector3(8.66, 0.0, 0.0)   # R497 two-hex shift (half a hex ahead of stern)
+	big_sv.position = Vector3.ZERO
+	big_sv.cur_yaw = -2.2
+	big_sv.rest_yaw = -0.25
+	big_sv.rest_shift = Vector3(1.5, 0.0, -1.2)
+	big_sv._rest_y = -0.25
+	big_sv._rest_s = Vector3(1.5, 0.0, -1.2)
+	big_sv._rest_k = 0.88
+	var bow_steps: Array = [
+		{"kind": "turn", "yaw": -2.0943951, "w": 0.9},
+		{"kind": "move", "p": Vector3(-8.66, 0.0, 15.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(-17.32, 0.0, 30.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(-25.98, 0.0, 45.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(-34.64, 0.0, 60.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(-43.30, 0.0, 75.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(-51.96, 0.0, 90.0), "w": 1.0, "slide": false},
+		{"kind": "turn", "yaw": -1.0471975, "w": 0.9},
+	]
+	var big_half := Vector3(17.2, 4.3, 7.2)
+	# Two obstacles clear of start/end endpoints along the shifted bow edge: first triggers full_poses cache
+	# on shared endpoints, second sits in the bow graze zone where overwriting slot 1 with negative yaw drops shift_pad.
+	var bow_obs: Array = [
+		{"pos": Vector3(-21.6, 0.0, 37.5), "yaw": -0.4, "half": Vector3(8.0, 4.0, 5.0), "ram_target": false},
+		{"pos": Vector3(-29.0, 0.0, 59.0), "yaw": 0.3, "half": Vector3(8.0, 4.0, 5.0), "ram_target": false},
+	]
+	var bow_opts := {
+		"mass": 1.15, "cap": 4.0, "thrusters": false, "nose_first": true,
+		"corner_pace": 0.28, "bank_degrees": 1.2, "end_band": 0.0,
+		"rest_yaw": 0.2, "rest_shift": Vector3(-1.2, 0.0, 1.4), "rest_scale": 0.92,
+		"clear_half": big_half, "obstacles": bow_obs, "charge": false, "wing": false,
+	}
+	big_sv.prepare_glide(bow_steps, 0.55, bow_opts)
+	compare_clearance.call(big_sv._gl_clear_pose, big_sv._gl_clear_pos, big_sv.gl_T, big_half, bow_obs, INF,
+		"two-hex big hull near bow")
+
+	# Ram approach on the same shifted two-hex hull: non-target obstacles clear of start/end (one mid-run,
+	# one grazing the bow near ram_at), plus ram_target at the impact hex.
+	var ram_steps: Array = [
+		{"kind": "move", "p": Vector3(17.32, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(34.64, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(51.96, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(69.28, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(86.60, 0.0, 0.0), "w": 1.0, "slide": false},
+	]
+	big_sv.cur_yaw = 0.0
+	big_sv._rest_y = 0.0
+	big_sv._rest_s = Vector3.ZERO
+	big_sv._rest_k = 1.0
+	var ram_obs: Array = [
+		{"pos": Vector3(42.0, 0.0, 4.0), "yaw": 0.25, "half": Vector3(8.0, 3.5, 4.5), "ram_target": false},
+		{"pos": Vector3(64.0, 0.0, 9.5), "yaw": -0.2, "half": Vector3(8.0, 3.5, 4.5), "ram_target": false},
+		{"pos": Vector3(95.26, 0.0, 0.0), "yaw": 0.0, "half": Vector3(12.0, 4.0, 6.0), "ram_target": true},
+	]
+	var ram_opts := {
+		"mass": 1.15, "cap": 4.0, "thrusters": false, "nose_first": true,
+		"corner_pace": 0.28, "bank_degrees": 1.2, "end_band": 0.0,
+		"clear_half": big_half, "obstacles": ram_obs, "charge": true, "wing": false,
+	}
+	big_sv.prepare_glide(ram_steps, 0.55, ram_opts)
+	var ram_at := big_sv.gl_T * 0.72
+	compare_clearance.call(big_sv._gl_clear_pose, big_sv._gl_clear_pos, big_sv.gl_T, big_half, ram_obs, ram_at,
+		"two-hex ram approach")
+	var ram_sol := ALT_BAND.clearance_profile(big_sv._gl_clear_pose, big_sv.gl_T, big_half, 0.0, ram_obs, ram_at, big_sv._gl_clear_pos)
+	var ram_h: PackedFloat32Array = ram_sol["height"]
+	_check(not ram_h.is_empty() and is_equal_approx(ram_h[-1], 0.0),
+		"two-hex ram approach clears blocker and settles at impact height (end=%.4f)" % (ram_h[-1] if not ram_h.is_empty() else -999.0))
+	big_sv.free()
+
+	# Synthetic regression directly targeting slot-1 yaw vs shift_bound aliasing:
+	# negative yaw (-2.5 rad) + large shift_bound (+9.0) where obstacle 1 populates full_poses[i+1]
+	# and obstacle 2 sits strictly inside the shifted bow reach of the very next slice.
+	var syn_half := Vector3(6.0, 2.0, 3.0)
+	var syn_shift := 9.0
+	var syn_yaw := -2.5
+	var syn_pose := func(t: float) -> Array:
+		var base := Vector3(t * 25.0, 0.0, 0.0)
+		var off := Vector3(cos(syn_yaw) * syn_shift, 0.0, -sin(syn_yaw) * syn_shift)
+		return [base + off, syn_yaw, 1.0]
+	var syn_fast := func(t: float) -> Array:
+		return [Vector3(t * 25.0, 0.0, 0.0), syn_shift, 1.0]
+	var syn_obs: Array = [
+		{"pos": Vector3(18.0, 0.0, 5.4), "yaw": 0.0, "half": Vector3(4.0, 2.0, 4.0), "ram_target": false},
+		{"pos": Vector3(35.0, 0.0, 11.5), "yaw": 0.0, "half": Vector3(4.0, 2.0, 4.0), "ram_target": false},
+	]
+	compare_clearance.call(syn_pose, syn_fast, 3.0, syn_half, syn_obs, INF,
+		"negative-yaw shifted endpoint cache regression")
 
 	# 5. HullDebris.gather_sliced matches HullDebris.gather and yields at checkpoint.
 	var ship_a := SHIP_VIEW.new()
