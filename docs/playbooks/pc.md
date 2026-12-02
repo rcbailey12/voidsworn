@@ -191,7 +191,11 @@ On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads 
 body and the branch diff against the runner's fetched main to `tools/ci/tier_floor.js`. Both record the result in
 `effective_tier.txt`. A fresh checkout has no agent changes yet, so the brief uses the issue tier until there is
 a diff. Light briefs ask for the Done-when check only. Normal adds focused checks. Heavy also gives the full local
-commands for when they are needed. The post-job smoke step is tracked separately in issue 2731.
+commands for when they are needed. The post-job smoke step below is separate.
+
+**Codex model preflight (issue 2755).** If the probe hits its 90-second cap, the runner verifies that the probe tree
+stopped, then tries once more under the same run and claim, in a fresh probe directory. Both attempts go into
+`preflight_log.txt`. A second timeout or any other probe failure stops before the agent starts.
 
 **Board CI handoff for issue 2755.** Apply these changes in `.github/workflows/checks.yml` with workflow write access:
 

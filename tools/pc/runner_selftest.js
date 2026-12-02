@@ -317,8 +317,10 @@ if (probe) {
   if (process.env.STUB_AUTH_FAIL === '1') {
     console.log(JSON.stringify({type:'error',error:{message:process.env.STUB_REASON}})); process.exit(0);
   }
-  if (process.env.STUB_PROBE_TIMEOUT === '1') {
-    fs.writeFileSync(process.env.PC_TEST_TRACE + '.pid', String(process.pid));
+  const retry = a[0] === 'exec' && path.basename(a[a.indexOf('-C') + 1]) === 'preflight-retry';
+  if (process.env.STUB_PROBE_TIMEOUT === '1' || (process.env.STUB_PROBE_TIMEOUT === 'first' && !retry)) {
+    fs.writeFileSync(process.env.PC_TEST_TRACE + (retry ? '.retry.pid' : '.pid'), String(process.pid));
+    console.log('fixture probe hung');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15000);
   }
   if (a[0] === 'run') {
@@ -619,7 +621,7 @@ async function job(arm, label, extra = {}) {
   const env = gitEnvironment({ ...defaults, TEMP: temp, TMP: temp, TMPDIR: temp, PC_TEST_MIRROR: path.join(home, 'mirror.git'), WORK_ROOT: home, CODEX_TEST_ROOT: home, PC_TEST_TRACE: path.join(home, 'probe_args.txt'), PC_TEST_COUNTER: path.join(home, 'tries'),
     PC_TEST_HASHES: arm === 'codex' ? fixtureManifest(launchers) : '',
     PC_TEST_GH_DB: path.join(home, 'gh-db.json'), PC_TEST_GH_TRACE: path.join(home, 'gh.jsonl'), ...extra });
-  testPidFiles.push(env.PC_TEST_TRACE + '.pid');
+  testPidFiles.push(env.PC_TEST_TRACE + '.pid', env.PC_TEST_TRACE + '.retry.pid');
   if (!fs.existsSync(env.PC_TEST_GH_DB)) {
     const db = gh.database(687, base);
     const prefix = arm === 'codex' ? 'codex' : 'work';
@@ -1293,6 +1295,7 @@ async function testFailureReports() {
     });
     assert.equal(failed.code, 14, failed.text + failed.result); // The batch retains its pre-existing exit code.
     assert.equal(failed.state.status, 'failed');
+    assert.equal(read(failed.env.PC_TEST_TRACE).trim().split(/\r?\n/).length, 1, 'ordinary probe failures do not retry');
     const db = JSON.parse(read(failed.env.PC_TEST_GH_DB));
     assert.equal(db.running, false);
     assert.equal(db.comments.length, 1);
@@ -2320,13 +2323,41 @@ async function testChainRelease() {
 }
 async function testProbeTimeout() {
   const deniedKiller = path.join(root, 'denied taskkill.bat'); write(deniedKiller, '@echo off\r\necho Access denied\r\nexit /b 5\r\n');
-  await parallel(['codex', 'deepseek'], async arm => {
+  const assertProbeKilled = (run, suffix) => {
+    const file = run.env.PC_TEST_TRACE + suffix;
+    const pid = Number(read(file));
+    assert.throws(() => process.kill(pid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
+    testPidFiles.splice(testPidFiles.indexOf(file), 1);
+  };
+  await parallel(['codex', 'deepseek', 'codex-recover'], async scenario => {
+    if (scenario === 'codex-recover') {
+      const recovered = await job('codex', 'preflight-recover', {
+        STUB_PROBE_TIMEOUT: 'first', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller
+      });
+      assert.equal(recovered.code, 0, recovered.text + recovered.result);
+      assert(fs.existsSync(path.join(recovered.repo, 'agent_started.txt')), recovered.result);
+      assertProbeKilled(recovered, '.pid');
+      assert.match(recovered.result, new RegExp('retrying once in run ' + recovered.state.run));
+      const trace = read(recovered.env.PC_TEST_TRACE).trim().split(/\r?\n/).map(line => JSON.parse(line));
+      assert.deepEqual(trace.map(args => path.basename(args[args.indexOf('-C') + 1])), ['preflight', 'preflight-retry']);
+      assert.match(read(path.join(recovered.out, 'preflight_log.txt')),
+        /attempt 1 of 2[\s\S]*fixture probe hung[\s\S]*codex timed out[\s\S]*attempt 2 of 2[\s\S]*stub codex/);
+      const db = JSON.parse(read(recovered.env.PC_TEST_GH_DB));
+      assert.equal(db.comments.length, 1, 'retry keeps the same claim and status comment');
+      assert(!db.running, 'completed run releases its claim');
+      pass('Codex: a timed-out preflight retries once in the same run and keeps both logs before starting the agent');
+      return;
+    }
+    const arm = scenario;
     const slow = await job(arm, 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
     assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
-    assert(read(path.join(slow.out, 'preflight_kill_log.txt')).includes('kill verified:'), slow.result);
-    const slowPid = Number(read(slow.env.PC_TEST_TRACE + '.pid'));
-    assert.throws(() => process.kill(slowPid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
-    testPidFiles.splice(testPidFiles.indexOf(slow.env.PC_TEST_TRACE + '.pid'), 1);
+    const attempts = arm === 'codex' ? 2 : 1;
+    assert.equal(read(slow.env.PC_TEST_TRACE).trim().split(/\r?\n/).length, attempts);
+    assert.equal((read(path.join(slow.out, 'preflight_kill_log.txt')).match(/kill verified:/g) || []).length, attempts);
+    assertProbeKilled(slow, '.pid');
+    if (arm === 'codex') assertProbeKilled(slow, '.retry.pid');
+    assert.match(slow.state.failure_detail, /Failed step: preflight \(exit 124\)/);
+    assert(!JSON.parse(read(slow.env.PC_TEST_GH_DB)).running, 'failed run releases its claim');
     assert.equal(run('git', ['-C', slow.repo, 'status', '--porcelain']).text.trim(), '', slow.result);
     for (const task of ['CODEX_TASK.md', 'WORK_TASK.md']) assert(!fs.existsSync(path.join(slow.repo, task)), task);
     assert(fs.existsSync(path.join(slow.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')));
