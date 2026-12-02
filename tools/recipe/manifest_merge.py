@@ -70,12 +70,15 @@ def merge_entry(entry, previous, code, dest):
 
 def main(entry_path, godot, code):
     """Keep the existing manifest-only command for the look-bench overlay."""
+    from paint_guard import reject_preview
+
     project = Path(godot).resolve()
+    entry = read_json(Path(entry_path))
+    reject_preview(entry.get('paint_variant'))
     with project_lock(project):
         path = project / 'assets' / 'ships' / 'manifest.json'
         work = Path(tempfile.mkdtemp(prefix='manifest.bak_', dir=path.parent))
         previous = backup_file(path, work / path.name)
-        entry = read_json(Path(entry_path))
         new = work / 'new.json'
         merge_entry(entry, previous, code, new)
         os.replace(new, path)
@@ -93,15 +96,19 @@ def export_snapshot(export, snapshot, code):
     # Read the exact texture set from the GLB. Earlier exports can leave maps
     # of either format in the same directory.
     from glb_io import read_glb
+    from paint_guard import reject_preview
 
     glb = code + '.glb'
     copy_verified(export / glb, snapshot / glb)
     doc, _ = read_glb(snapshot / glb)
+    copy_verified(export / ENTRY, snapshot / ENTRY)
+    reject_preview(doc.get('asset', {}).get('extras', {}).get('paint_variant'),
+                   read_json(snapshot / ENTRY).get('paint_variant'))
     maps = {image.get('uri') for image in doc.get('images', [])}
     for name in maps:
         if not isinstance(name, str) or not is_export_map(code, name):
             raise ValueError(f'unsupported export texture path {name!r}')
-    for name in [ENTRY, *sorted(maps)]:
+    for name in sorted(maps):
         copy_verified(export / name, snapshot / name)
     return {name: sha256(snapshot / name) for name in [glb, ENTRY, *sorted(maps)]}
 
@@ -208,12 +215,17 @@ def install(project, code, snapshot, expected, refresh, readback):
 
 
 def install_export(export, project, code, godot, job, ship, *options):
+    from paint_guard import bake_variant, reject_preview
+
     export, project, job, ship = (Path(path).resolve() for path in (export, project, job, ship))
     if not (project / 'project.godot').is_file():
         raise ValueError(f'INSTALL_TO is not a Godot project folder: {project}')
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', code):
         raise ValueError(f'invalid ship folder code {code!r}')
 
+    cell = read_json(ship).get('cell')
+    if cell:
+        reject_preview(bake_variant(job / f'{cell}.blend'))
     snapshot = Path(tempfile.mkdtemp(prefix=f'stage7-checked-{code}-'))
     expected = export_snapshot(export, snapshot, code)
     for script, log, failed in (

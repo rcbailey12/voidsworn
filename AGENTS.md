@@ -76,7 +76,8 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   on the same morning because nothing enforced the owner label.
 - **A ruling lands with its document.** A ruling that changes a working method is not landed until the same pull request edits
   the rulebook or the working document a worker reads for that area (the playbook, RECIPE.md, this file) (R214, RULEBOOK 0.2).
-  Its FINDINGS row says "landed in <repo path>" or "one-off job decision"; the memory lint fails it otherwise (R291).
+  Its FINDINGS row says "landed in <repo path>"; the memory lint fails it otherwise (R291). A one-off job decision stays in
+  that job's issue body and gets no FINDINGS row (R532).
 - Commits say "Refs #N", never a GitHub closing word before an issue number; use `gh api` REST, never GraphQL (RULEBOOK 2.5).
 
 ## Agent skills (issue 1658)
