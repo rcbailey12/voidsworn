@@ -329,6 +329,25 @@ if (probe) {
   if (process.env.ARM === 'openai') fs.writeFileSync(process.env.PC_TEST_TRACE + '.agent', JSON.stringify(a));
   const task = fs.existsSync('CODEX_TASK.md') ? 'CODEX_TASK.md' : 'WORK_TASK.md';
   const brief = fs.readFileSync(task, 'utf8');
+  if (process.env.STUB_REVIEW) {
+    const marker = /<!-- voidsworn-review-run: [0-9a-f]{32} -->/.exec(brief)?.[0];
+    const evidence = /needed after the run in "([^"]+)" outside the checkout/.exec(brief)?.[1];
+    if (!marker || !evidence || brief.includes('Link them as shots/')) process.exit(38);
+    const scratch = process.env.TEMP;
+    const out = process.env.O;
+    if (!out || !path.isAbsolute(evidence) || path.dirname(evidence) !== out ||
+        evidence.toLowerCase().startsWith(process.cwd().toLowerCase() + path.sep)) process.exit(38);
+    if (task === 'CODEX_TASK.md' && process.env.REVIEW_DIR_ARG !== '--add-dir "' + evidence + '"') process.exit(38);
+    fs.writeFileSync(path.join(evidence, 'review.png'), 'fixture screenshot');
+    fs.writeFileSync(path.join(evidence, 'review.log'), 'fixture evidence');
+    const receipt = path.join(scratch, 'comment.json');
+    fs.writeFileSync(receipt, JSON.stringify({body: 'APPROVE at fixture tip' + (process.env.STUB_REVIEW === 'stale' ? '' : '\\n' + marker)}));
+    const target = process.env.STUB_REVIEW === 'wrong-pr' ? 2503 : 2502;
+    const reply = require('child_process').spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      process.env.PC_TEST_GH, 'api', '--method', 'POST', 'repos/rcbailey12/voidsworn/issues/' + target + '/comments', '--input', receipt], {encoding:'utf8'});
+    if (reply.status !== 0) { console.error(reply.error || reply.stdout + reply.stderr); process.exit(38); }
+    fs.writeFileSync(path.join(out, 'last.md'), 'Local evidence: review.png\\n');
+  }
   const expectResume = process.env.STUB_EXPECT_FRESH !== '1';
   if (brief.includes('OLD BRIEF MUST NOT REACH AGENT')) process.exit(35);
   if (brief.includes('Resumed by merging') !== expectResume) process.exit(31);
@@ -403,7 +422,7 @@ if (probe) {
   const tokens = {input:1000,output:100,reasoning:30,cache:{read:200,write:0}};
   if (fault === 'missing') delete tokens.output;
   console.log(JSON.stringify({type:'step_finish',part:{tokens}}));
-  console.log(JSON.stringify({type:'text',part:{text:'Stub completed from partial'}}));
+  console.log(JSON.stringify({type:'text',part:{text:process.env.STUB_REVIEW ? 'Local evidence: review.png' : 'Stub completed from partial'}}));
 }
 `);
 write(gitStub, '@echo off\r\n"' + process.execPath + '" "' + path.join(root, 'git.js') + '" %*\r\nexit /b %ERRORLEVEL%\r\n');
@@ -592,9 +611,12 @@ async function job(arm, label, extra = {}) {
       if (label !== 'other-branch') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
       if (label === 'other-pr') db.pulls = [{ number: 700, head: { ref: branch } }];
     }
-    if (label.startsWith('pr-comment-')) db.issue.body = db.issue.body
-      .replace(/^Deliver to:.*$/m, 'Deliver to: a review comment on PR 2502 (no record PR)')
-      .replace('Done when:', 'Base: opus/issue-687\nDone when:');
+    if (label.startsWith('pr-comment-')) {
+      db.issue.body = db.issue.body
+        .replace(/^Deliver to:.*$/m, 'Deliver to: a review comment on PR 2502 (no record PR)')
+        .replace('Done when:', 'Base: opus/issue-687\nDone when:');
+      db.pulls = [2502, 2503].map(number => ({ number, state: 'open', head: { ref: 'opus/issue-' + number } }));
+    }
     if (label === 'no-effort') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '');
     if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0] + '\n\nFinish the new fixture job.\n';
     if (label === 'two-fixed') {
@@ -1445,31 +1467,74 @@ async function testNoEditRerun() {
 }
 async function testPRCommentDelivery() {
   await parallel(['codex', 'deepseek'], async arm => {
-    const branch = arm === 'codex' ? 'codex/issue-687' : 'work/issue-687-deepseek';
-    for (const edited of [false, true]) {
-      const label = `pr-comment-${arm}-${edited}`;
+    // These fake lanes claim the same issue independently, so give their scratch cleanup separate roots.
+    const temp = path.join(root, 'rv-' + arm);
+    fs.mkdirSync(temp);
+    for (const scenario of ['confirmed', 'stale', 'wrong-pr', 'missing', 'read-failed', 'edited', 'edited-partial']) {
+      const edited = scenario.startsWith('edited');
+      const hasReceipt = ['confirmed', 'edited-partial'].includes(scenario);
+      const delivered = hasReceipt && !edited;
+      const label = `pr-comment-${arm}-${scenario}`;
       const remote = fixtureSource(label);
-      const run = await job(arm, label, { STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
-        WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: remote, STUB_AGENT_NO_CHANGE: edited ? '0' : '1' });
-      assert.equal(run.code, 0, run.text + run.result);
+      const refs = () => {
+        const result = spawnSync('git', ['--git-dir', remote, 'show-ref'], { encoding: 'utf8', windowsHide: true });
+        assert.equal(result.status, 0, result.error || result.stderr);
+        return result.stdout;
+      };
+      const before = refs();
+      const run = await job(arm, label, { TEMP: temp, TMP: temp, TMPDIR: temp,
+        STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
+        WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: remote, STUB_AGENT_NO_CHANGE: edited ? '0' : '1',
+        STUB_AGENT_EXIT: scenario === 'edited-partial' ? '37' : '',
+        STUB_REVIEW: ['edited', 'missing'].includes(scenario) ? '' : scenario,
+        PC_TEST_GH_FAIL: scenario === 'read-failed' ? 'GET repos/rcbailey12/voidsworn/issues/2502/comments?per_page=100' : '' });
+      assert.equal(run.code, edited ? 16 : delivered ? 0 : 14, run.text + run.result);
       assert.match(read(path.join(run.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')), /Base already merged by the runner: origin\/opus\/issue-687/);
       assert(fs.existsSync(path.join(run.repo, 'other-seat.txt')), 'the runner really merged a Base before the agent');
       const exists = file => fs.existsSync(path.join(run.out, file));
-      const tip = spawnSync('git', ['--git-dir', remote, 'rev-parse', '--verify', branch], { windowsHide: true });
-      if (edited) {
-        assert.equal(run.state.status, 'checked_push', run.result);
-        assert.match(run.result, /checks: node exit 0, parity exit 0/);
-        assert.equal(tip.status, 0, run.result);
-        assert(exists('confirmed_commit.txt'));
+      assert.equal(run.state.status, delivered ? 'review_delivered' : 'failed', run.result);
+      const db = JSON.parse(read(run.env.PC_TEST_GH_DB));
+      const status = db.comments.find(c => c.issue === '687');
+      assert(!db.running, 'review verification must release the job claim');
+      assert(status.body.includes('Runner status: ' + (delivered ? 'finished' : 'failed')));
+      if (hasReceipt) {
+        const comment = db.comments.find(c => c.issue === '2502');
+        assert(comment?.body.includes('voidsworn-review-run: ' + run.state.run));
+        assert.equal(run.state.review_comment, 'https://github.com/rcbailey12/voidsworn/pull/2502#issuecomment-' + comment.id);
+        assert(status.body.includes(run.state.review_comment));
       } else {
-        assert.equal(run.state.status, 'no_changes', run.result);
-        assert.match(run.result, /No runner checks, commit, or push/);
-        for (const file of ['checks_node.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
-        assert(!exists('push.txt'));
-        assert.notEqual(tip.status, 0, 'never publish a review branch containing only the runner merges');
+        assert(!run.state.review_comment);
+        assert.match(run.result, /PR comment delivery not verified/);
       }
+      const evidence = path.join(run.out, 'review-evidence-' + run.state.run);
+      assert.equal(run.state.review_evidence, evidence, 'local status identifies this run evidence');
+      if (delivered || scenario === 'edited-partial') {
+        assert.equal(read(path.join(evidence, 'review.png')), 'fixture screenshot');
+        assert.equal(read(path.join(evidence, 'review.log')), 'fixture evidence');
+      }
+      if (delivered) {
+        assert(!fs.existsSync(run.state.scratch.path), 'confirmed reviews still clean up transient scratch');
+      }
+      const checkoutStatus = spawnSync('git', ['-C', run.repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout.trim();
+      if (edited) {
+        assert.match(run.state.reason, /review changed the checkout; edits kept locally/);
+        assert.equal(checkoutStatus, '?? agent_started.txt');
+        assert.equal(read(path.join(run.repo, 'agent_started.txt')), 'resumed work verified');
+        assert.equal(read(path.join(run.out, 'partial.txt')).trim(), '');
+      } else {
+        if (!delivered) assert.equal(run.state.reason, 'PR comment delivery not verified');
+        assert.equal(checkoutStatus, '');
+      }
+      // An interrupted Workhorse run may not have a final report.
+      if (!['edited-partial', 'missing', 'edited'].includes(scenario)) {
+        assert.match(read(path.join(run.out, 'last.md')), /Local evidence: review\.png/);
+      }
+      assert.match(run.result, /no runner checks, commit, or push/i);
+      for (const file of ['checks_node.txt', 'checks_parity.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
+      assert(!exists('push.txt'));
+      assert.equal(refs(), before, 'never publish a delivery branch or change a checkpoint ref for a review');
     }
-    pass(arm + ': comment-only review with a real Base merge skips checks and push, but edited review runs both');
+    pass(arm + ': confirmed PR review keeps captures and logs after TEMP cleanup, without checks, commits, or pushes');
   });
 }
 async function testCodexPushExits() {
@@ -2021,13 +2086,18 @@ async function testChainRelease() {
 }
 async function testProbeTimeout() {
   const deniedKiller = path.join(root, 'denied taskkill.bat'); write(deniedKiller, '@echo off\r\necho Access denied\r\nexit /b 5\r\n');
-  const slow = await job('codex', 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
-  assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
-  assert(read(path.join(slow.out, 'preflight_kill_log.txt')).includes('kill verified:'), slow.result);
-  const slowPid = Number(read(slow.env.PC_TEST_TRACE + '.pid'));
-  assert.throws(() => process.kill(slowPid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
-  testPidFiles.splice(testPidFiles.indexOf(slow.env.PC_TEST_TRACE + '.pid'), 1);
-  pass('preflight timeout kills the probe tree and stops the job');
+  await parallel(['codex', 'deepseek'], async arm => {
+    const slow = await job(arm, 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
+    assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
+    assert(read(path.join(slow.out, 'preflight_kill_log.txt')).includes('kill verified:'), slow.result);
+    const slowPid = Number(read(slow.env.PC_TEST_TRACE + '.pid'));
+    assert.throws(() => process.kill(slowPid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
+    testPidFiles.splice(testPidFiles.indexOf(slow.env.PC_TEST_TRACE + '.pid'), 1);
+    assert.equal(run('git', ['-C', slow.repo, 'status', '--porcelain']).text.trim(), '', slow.result);
+    for (const task of ['CODEX_TASK.md', 'WORK_TASK.md']) assert(!fs.existsSync(path.join(slow.repo, task)), task);
+    assert(fs.existsSync(path.join(slow.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')));
+    pass(arm + ': preflight timeout kills the probe tree, archives the task and leaves the lane clean');
+  });
 }
 async function testMirrorAndConfirmation() {
   const source = fixtureSource('confirmation-source');
@@ -2187,6 +2257,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
   await testWorkhorseSlots();
