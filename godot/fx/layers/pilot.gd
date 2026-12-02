@@ -10,7 +10,7 @@ const GLASS := "glasswright_death"
 const HIT := "sunward_heavy_hit"
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 
-static var _events: Dictionary = {}
+static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
 
 
 static func event(key: String) -> Dictionary:
