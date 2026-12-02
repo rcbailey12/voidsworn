@@ -7,6 +7,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer draws its own graded throw and threads
 var failures := 0
 
 
@@ -70,12 +71,32 @@ func _check_bursts(fx) -> void:
 	var pool: FRAGMENTS.Pool = fx.pools["plate"]
 	var legacy_rng := RandomNumberGenerator.new()
 	legacy_rng.state = fx.rng.state
+	var rng_before: int = fx.rng.state
 	# The old recipe used ten draws per chip, including the direction, tumble axis and phase.
 	for i in 7 * 10:
 		legacy_rng.randf()
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true)
+	if LAYERS.on("debris") and not _lw_debris():
+		# The "all" split also turns on the 2419 debris layer (fx/layers/debris.gd hit_debris). It draws graded lead
+		# plates, mid plates and chips from its own seeded generator in place of today's recipe, so today's draw count and
+		# piece order do not apply; check that layer's own recipe instead (Artoo on PR 2461, 4c607f77).
+		_check_layer_debris(fx, pool, rng_before)
+		return
 	_check(fx.rng.state == legacy_rng.state, "Later effects keep their seeded random sequence")
 	var macro_pieces: int = pool.emitted
+	if _lw_debris():
+		# issue 2436 run 2: the impact layer throws its graded debris as a baked chunk spray (fx/layers/impact.gd, drawn
+		# through fx/layers/book.gd and logged in fx.dstate["impact_layer_log"]) in place of today's recipe; the piece
+		# counts, packing and lead-piece rules below are today's recipe, so check the layer's own throw instead
+		var thrown := _lw_kinds(fx)
+		_check(macro_pieces == 0 and thrown.get("lw_impact_debris", 0) == 2,
+			"impact layer: a macro hit throws the baked chunk spray (and its second, smaller throw), not today's pieces")
+		fx.dstate["impact_layer_log"] = []
+		WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "ithar", true)
+		thrown = _lw_kinds(fx)
+		_check(thrown.get("lw_impact_shards", 0) > 0 and not thrown.has("lw_impact_debris"),
+			"impact layer: a Glasswright hit throws crystal slivers, never metal chunks")
+		return
 	_check(macro_pieces > 7, "Macro adds fragments over the seven-piece burst")
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "ithar", true)
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "corsair")
@@ -105,6 +126,57 @@ func _check_bursts(fx) -> void:
 		first_slot += count
 
 
+# Under the 2419 debris layer: every plate or glass hit paints its pieces from the target, picks the mesh family by
+# target, throws everything outward of the struck face, leads with the larger, slower, gentler plates and keeps its
+# hands off fx.rng; the Chorus hit stays today's wet drop.
+func _check_layer_debris(fx, pool: FRAGMENTS.Pool, rng_before: int) -> void:
+	_check(fx.rng.state == rng_before, "debris layer: the hit draws its own generator, not fx.rng")
+	var first_slot := 0
+	var hits := [["hegemony", pool.emitted]]
+	for faction in ["ithar", "corsair"]:
+		var before: int = pool.emitted
+		WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", faction, faction == "ithar")
+		hits.append([faction, pool.emitted - before])
+	var smoke_before: int = fx.pools["smk"].emitted
+	var plates_before: int = pool.emitted
+	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "chorus")
+	_check(pool.emitted == plates_before and fx.pools["smk"].emitted - smoke_before == 4,
+		"debris layer: a Chorus hit keeps today's four wet sprites and throws no plates")
+	for hit in hits:
+		var faction: String = hit[0]
+		var count: int = hit[1]
+		_check(count >= 4, "debris layer: a %s hit throws lead plates, mids and chips" % faction)
+		if count < 4:
+			first_slot += count
+			continue
+		var paint: Color = fx.faction_info(faction).fragment_paint
+		var leads := 0
+		for j in count:
+			var particle := pool.particles[first_slot + j]
+			var key := int(particle[18])
+			var profile := -1 - key if key < 0 else key
+			_check((profile >= FRAGMENTS.GLASS) == (faction == "ithar"), "debris layer: the target picks the fragment mesh family")
+			_check(Color(particle[0], particle[1], particle[2]).is_equal_approx(paint), "debris layer: the target supplies the outer hull paint")
+			_check(particle[9] > 0.0, "debris layer: the fragment leaves the face outward")
+			if key < 0:
+				_check(j == leads, "debris layer: the lead plates come first")
+				leads += 1
+		_check(leads == 2, "debris layer: a four-piece hit leads with two big plates")
+		var lead := pool.particles[first_slot]
+		var chip := pool.particles[first_slot + count - 1]
+		_check(lead[16] > chip[16] and absf(lead[15]) < absf(chip[15]) and _velocity(lead).length() < _velocity(chip).length(),
+			"debris layer: a lead plate is larger, slower and tumbles more gently than a chip")
+		first_slot += count
+
+
+# issue 2436: how many of each baked piece the impact layer drew since its log was last cleared
+func _lw_kinds(fx) -> Dictionary:
+	var out := {}
+	for e in fx.dstate.get("impact_layer_log", []):
+		out[e[0]] = int(out.get(e[0], 0)) + 1
+	return out
+
+
 func _velocity(data: PackedFloat32Array) -> Vector3:
 	return Vector3(data[8], data[9], data[10])
 
@@ -113,6 +185,18 @@ func _check_sparks(fx) -> void:
 	var streaks: POOLS.Pool = fx.pools["stk"]
 	var glow: POOLS.Pool = fx.pools["spr"]
 	var glow_before: int = glow.emitted
+	if LAYERS.on("impact"):
+		# issue 2436 run 2: the impact layer draws hull sparks as a baked spray of curved threads (logged in
+		# fx.dstate["impact_layer_log"]); shield sprays stay on today's analytic streak
+		var s0: int = streaks.emitted
+		fx.dstate["impact_layer_log"] = []
+		WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shell")
+		_check(_lw_kinds(fx).get("lw_impact_threads_macro", 0) > 0 and streaks.emitted == s0 and glow.emitted == glow_before,
+			"impact layer: hull sparks are a baked thread spray, with no streak or sprite copy")
+		WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shield")
+		if not LAYERS.on("sparks"):   # the 2419 sparks layer, when on, draws the shield spray its own way
+			_check(streaks.emitted == s0 + 6 and glow.emitted == glow_before, "impact layer: the shield spray keeps today's streak")
+		return
 	WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shell")
 	_check(streaks.emitted == 6 and glow.emitted == glow_before, "Each hull spark uses one analytic streak")
 	var stride: int = POOLS.STRIDE * streaks.vpp
@@ -180,6 +264,17 @@ func _check_finish(fx) -> void:
 	_check(uv.is_equal_approx(Vector2(0.375, 0.375)), "The texture patch is centred on the hit triangle's UV")
 	var pool: FRAGMENTS.Pool = fx.pools["plate"]
 	var slot := pool.particles.size()
+	if _lw_debris():
+		# issue 2436 run 2: the impact layer's throw is a baked chunk spray tinted with the hull's fragment paint; it packs
+		# no struck UV or finish (today's recipe, checked with the layer off)
+		fx.dstate["impact_layer_log"] = []
+		WEAP._throw_debris(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true, fx.ships["textured"])
+		_check(pool.particles.size() == slot and _lw_kinds(fx).get("lw_impact_debris", 0) > 0,
+			"impact layer: the live burst on a textured hull is the baked chunk spray")
+		_check_dent(fx, fx.ships["textured"], mi, p, finish)
+		fx.remove_ship("textured")
+		target.free()
+		return
 	WEAP._throw_debris(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "hegemony", true, fx.ships["textured"])
 	_check(pool.particles[slot][26] >= 0 and is_equal_approx(pool.particles[slot][20], uv.x),
 		"The live burst packs the struck UV and its bound finish")
@@ -233,3 +328,9 @@ func _run() -> void:
 		fx.free()
 	print("PASS hit fragment topology, target textures before and after a dent, and burst pool" if failures == 0 else "FAIL hit fragments: %d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+# issue 2436 run 2: the impact layer throws its baked chunk spray only when it does not keep today's hull fragments
+# (fx/layers/impact.gd KEEP_HULL_FRAGMENTS); with them kept, today's fragment rules apply with the layer on too.
+func _lw_debris() -> bool:
+	return LAYERS.on("impact") and not bool(load("res://fx/layers/impact.gd").KEEP_HULL_FRAGMENTS)
