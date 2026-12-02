@@ -3,7 +3,7 @@
 # selftest (destruct_v2_selftest.py) calls it on a small fixture, so the same code is proved in the cloud and on the PC.
 #
 # Pre-labelled, not pre-cut: the ship stays one mesh. apply() reads today's v1 seams (voidsworn_destruct.seams) and writes,
-# beside them, voidsworn_destruct.v2 (version 2). v1 stays exactly as it is (fx_hull.gd reads version 1 only), so a game that
+# beside them, voidsworn_destruct.v2 (version 2). v1 stays exactly as it is, so a game that
 # does not know v2 yet breaks the ship the old way.
 #   segment labels  every triangle of the ship mesh gets the segment its centre falls in (one side bit per seam), except
 #                   that part-surface triangles inside a machine's box all take the segment of its box centre (RULEBOOK 5.17:
@@ -32,8 +32,25 @@ MIN_PIECE = 0.15                   # of the ship's length: fx_death.gd BREAKUP_M
 MAX_PIECES = 3                     # Ryan's "break up a bit more into 3 pieces" (R469)
 WALL_MIN, WALL_MAX, WALL_DEFAULT = .004, .04, .012   # joint face depth, of the ship's length, when no liner is near
 MACHINE_EPS = 1e-5
-ROOM_ROLE = dict(magazine='magazine', core='core', ecore='core', engroom='engine', crew='crew', bridge='crew',
-                 darkdeck='crew', hangar='hangar')
+# Build sheet zone materials, not individual room names. Chorus weapon glands are magazines,
+# heart vats are cores, brood chambers launch wings, and ganglia do the work of a bridge.
+ROOM_ROLE = dict(magazine='magazine', gland='magazine', core='core', ecore='core', vat='core',
+                 engroom='engine', crew='crew', bridge='crew', darkdeck='crew', archive='crew',
+                 gallery='crew', hcorr='crew', ganglion='crew', hangar='hangar', brood='hangar',
+                 armour='other', hold='other', machinery='other', hrack='other', hemerg='other',
+                 gut='other', organ='other')
+# Some sheets use machinery trim for a room with a more specific job.
+MACHINERY_ROOM_ROLE = dict(ion_capacitors='magazine', lance_capacitors='magazine', capacitor_bank='magazine',
+                           charge_store='magazine', capacitors='core', drive_plant='engine',
+                           rail_stores='engine', aft_stores='engine')
+
+
+def room_role(kind, name=''):
+    kind = re.sub(r'\.\d+$', '', str(kind))
+    if kind == 'machinery':
+        name = re.sub(r'_[ps]$', '', re.sub(r'\.\d+$', '', name))
+        return MACHINERY_ROOM_ROLE.get(name, 'other')
+    return ROOM_ROLE.get(kind, 'other')
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)
@@ -433,7 +450,7 @@ def apply(g, blob, code, rooms=(), length=None):
         a, b = np.array(r['lo'], float), np.array(r['hi'], float)
         corners = np.array([[x, y, z] for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2])])
         kind = re.sub(r'\.\d+$', '', str(r['kind']))
-        room_rows.append(dict(name=r['name'], kind=kind, role=ROOM_ROLE.get(kind, 'other'), lo=[round(float(v), 6) for v in a],
+        room_rows.append(dict(name=r['name'], kind=kind, role=room_role(kind, r['name']), lo=[round(float(v), 6) for v in a],
                               hi=[round(float(v), 6) for v in b], segment=seg(centre(a, b))[0], spans=sorted({s for s in seg(corners) if s >= 0})))
 
     payload = dict(version=VERSION, label=dict(attribute=LABEL_ATTR, channel=0, godot='CUSTOM0.r'), min_piece=MIN_PIECE, max_pieces=MAX_PIECES,
@@ -641,6 +658,9 @@ def validate(g, blob, code, switch):
             a, b = np.array(r.get('lo', [0] * 3), float), np.array(r.get('hi', [0] * 3), float)
             if not (a < b).all() or not r.get('kind') or not 0 <= int(r.get('segment', -1)) < nseg:
                 probs.append(f'destruct v2: room {r.get("name")} is malformed (box, kind or segment)'); continue
+            want_role = room_role(r['kind'], r.get('name', ''))
+            if r.get('role') != want_role:
+                probs.append(f'destruct v2: room {r["name"]} says role {r.get("role")}, expected {want_role} for {r["kind"]}')
             c = (a + b) / 2
             # Artoo on PR 2407: ownership is recomputed from the box and the seams, so a room stamped with another valid
             # segment (a magazine on the wrong wreck piece) fails here, before any game reader trusts it

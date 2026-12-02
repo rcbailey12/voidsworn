@@ -41,6 +41,8 @@ var bvh_ranges: Array = []         # The BVH's face ranges, with original geomet
 var authored := false
 var seams: Array = []             # version 1, transformed into this hull analysis frame
 var machines: Array = []          # issue 600: {name, kind, box (AABB)} from the export, in this hull analysis frame
+var destruct_v2 := {}             # nested stage 7 label contract, empty on legacy or unreadable hulls
+var destruct_node: Node3D         # the origin of the segment extents and authored joint faces
 var _rng := RandomNumberGenerator.new()
 var _contact_rng := RandomNumberGenerator.new()  # secondary contacts do not advance the weapon aim stream
 var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is port
@@ -804,6 +806,8 @@ func _authored(root: Node3D) -> void:
 	authored = false
 	seams.clear()
 	machines.clear()
+	destruct_v2 = {}
+	destruct_node = null
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
 	for nd in nodes:
@@ -845,6 +849,10 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
+		var labels := preload("res://fx/fx_destruct_labels.gd")
+		destruct_v2 = labels.read(contract, seams.size())
+		if not destruct_v2.is_empty():
+			destruct_node = nd
 		return
 
 

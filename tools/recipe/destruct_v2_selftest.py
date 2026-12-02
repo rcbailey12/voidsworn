@@ -19,7 +19,8 @@
 # It also checks the payload itself: four segments bow first, three joints with one pair each, the four joint sets that
 # never open the bow sliver legal, the machine and both rooms owned by the right segment, and a level (longitudinal) seam splitting only inside its span.
 # usage: python destruct_v2_selftest.py        (exit 0 when every case behaves; SKIP and exit 0 when numpy is not installed)
-import os, sys, json, struct, shutil, tempfile, subprocess
+import ast, gzip, os, sys, json, struct, shutil, tempfile, subprocess
+from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 try:
     import numpy as np
@@ -96,6 +97,32 @@ def check(shipj, d):
     return r.returncode, r.stdout + r.stderr
 
 
+def godot_fixture(dest):
+    """Synthetic cloud fixture, built with the same pure exporter as stage 7."""
+    with tempfile.TemporaryDirectory(prefix='destruct-v2-godot-') as d:
+        code = CS.build(json.load(open(SHIPJ)), d)
+        g, blob = build(d, code)
+        blob, _ = D2.apply(g, blob, code, ROOMS)
+        put(d, code, g, blob)
+        raw = Path(d, code + '.glb').read_bytes()
+        Path(dest).write_bytes(gzip.compress(raw, mtime=0))
+
+
+def sheet_room_kinds():
+    """Find literal room kinds in the sheets and the Glasswright kit's shared room builder."""
+    blender = Path(HERE).parents[0] / 'blender'
+    paths = sorted((blender / 'build_sheets' / 'ships').rglob('*.py'))
+    paths += [blender / 'kits' / 'ithar' / 'rooms.py']
+    kinds = set()
+    for path in paths:
+        for n in ast.walk(ast.parse(path.read_text(encoding='utf-8-sig'))):
+            if isinstance(n, ast.Call) and len(n.args) >= 2:
+                fn = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id if isinstance(n.func, ast.Name) else ''
+                if fn in ('room', 'organ_room', 'place') and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str):
+                    kinds.add(n.args[1].value)
+    return kinds
+
+
 def main():
     ship = json.load(open(SHIPJ)); tmp = tempfile.mkdtemp(prefix='destruct-v2-selftest-'); bad = 0
     def say(ok, what, txt=''):
@@ -103,6 +130,16 @@ def main():
         bad += not ok; print(('ok  ' if ok else 'WRONG'), what)
         if not ok and txt: print(txt)
     try:
+        special = dict(gland='magazine', vat='core', brood='hangar', ganglion='crew', gallery='crew',
+                       hcorr='crew', archive='crew', engroom='engine', magazine='magazine')
+        say(all(D2.room_role(kind + '.001') == role for kind, role in special.items()),
+            'faction role aliases keep their duties after Blender numeric suffixes')
+        say(D2.room_role('machinery', 'ion_capacitors') == 'magazine'
+            and D2.room_role('machinery', 'rail_stores_s.001') == 'engine'
+            and D2.room_role('machinery', 'grabber_rams') == 'other',
+            'machinery trim does not hide known charge banks or fuel plants, and does not relabel ordinary machinery')
+        missing = sheet_room_kinds() - D2.ROOM_ROLE.keys()
+        say(not missing, 'every authored room kind has an explicit role or an intentional other (%s)' % sorted(missing))
         # the seam signature on its own: a level seam splits only inside its span
         lv = dict(p=[0, .02, 0], n=[0, 1, 0], span=[-.1, .3])
         b = D2.signature([[0, .05, 0], [0, -.05, 0], [.4, .05, 0]], [lv])[:, 0].tolist()
@@ -152,6 +189,8 @@ def main():
             g['nodes'][0]['children'].remove(i); g['nodes'][i] = dict(name='x_removed')
         def room_out(g, blob):
             r = root_con(g)['v2']['rooms'][0]; r['lo'] = [.6, -.05, -.1]; r['hi'] = [.7, .05, .1]
+        def room_role_lost(g, blob):
+            root_con(g)['v2']['rooms'][0]['role'] = 'other'
         def split_machine(g, blob):
             # relabel every triangle inside the machine box (the part surface) to segment 0, keeping ranges consistent
             pr = g['meshes'][g['nodes'][0]['mesh']]['primitives'][1]; a = g['accessors'][pr['attributes']['TEXCOORD_2']]
@@ -195,6 +234,7 @@ def main():
         case('mixed_label', sj_on, mix_label, 'mix two segment labels')
         case('unpaired_joint', sj_on, unpair, 'is unpaired')
         case('room_outside', sj_on, room_out, 'outside the hull')
+        case('room_role_lost', sj_on, room_role_lost, 'expected magazine for magazine')
         case('machine_split', sj_on, split_machine, 'is split')
         case('joint_dropped', sj_on, drop_joint, 'joint 0 (v1 seam 0) should part segments')
         case('legal_disallowed', sj_on, bad_legal, 'the legal list allows [[2]]')
@@ -212,4 +252,7 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    if len(sys.argv) == 3 and sys.argv[1] == '--godot-fixture':
+        godot_fixture(sys.argv[2])
+    else:
+        sys.exit(main())
