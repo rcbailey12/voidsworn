@@ -16,7 +16,7 @@ rem   LB_MOMENTS   full path to a rows file, runs only those moments on both rev
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
 rem   LB_SHIPS     a godot folder that has the PC-built hulls (gen, assets\ships, .godot) to copy from (copy only)
 rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
-rem   LB_RUN_NAME  the run folder name for AFTER instead of its commit (use with LB_PRE_RUN)
+rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A different cached pin adds a revision suffix.
 rem   LB_QUIET     1: do not open the sheets folder at the end
 rem   LB_SHEETS    optional parent folder for the revision-labelled sheets
 rem Issue 1194: every step runs through job_wrap.bat (the installed main watchdog in tools_live, a GPU label on each claim,
@@ -219,8 +219,26 @@ if defined LB_MOMENTS (
   set "RUNNAME=!RUNNAME!_!LB_TOOL_SHA!_!LB_ROWS_KEY:~0,8!"
 )
 set "RUNDIR=%LB_HOME%\runs\%RUNNAME%"
+call :run_marker
+if not errorlevel 1 exit /b 0
+rem Keep the other pin's finished pictures intact and never mix them with a fresh capture.
+set "RUNNAME=%RUNNAME%_%SHA%"
+set "RUNDIR=%LB_HOME%\runs\%RUNNAME%"
+call :run_marker
+if not errorlevel 1 exit /b 0
+echo FAILED: cache marker in "%RUNDIR%\DONE.txt" does not match %SHA%. Choose a different LB_RUN_NAME.
+call "%JW%" fail "cache marker mismatch for %SHA%"
+exit /b 1
+
+:run_marker
 set "RUN_CACHED="
-if exist "%RUNDIR%\DONE.txt" set "RUN_CACHED=1"
+if not exist "%RUNDIR%\DONE.txt" exit /b 0
+set "RUN_MARKER="
+set /p "RUN_MARKER="<"%RUNDIR%\DONE.txt"
+rem The existing echo redirection leaves a trailing space.
+if /i "!RUN_MARKER!"=="%SHA% " set "RUN_CACHED=1"
+if /i "!RUN_MARKER!"=="%SHA%" set "RUN_CACHED=1"
+if not defined RUN_CACHED exit /b 1
 exit /b 0
 
 rem ---------------------------------------------------------------- one bench run: :bench REF [RUNNAME] [PRE_RUN] [check]

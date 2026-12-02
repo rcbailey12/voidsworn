@@ -117,28 +117,61 @@ function Check-ParseFailure($Label, $Pin, $ToolPin, $LogName, $ScriptName) {
   Write-Output ('PASS {0} ({1:N2} seconds)' -f $Label, $result.Seconds)
 }
 
+$beforeShort = $older.Substring(0,8)
+$afterShort = $good.Substring(0,8)
+
+# A matching name is not a cache hit when the completed run came from another pin.
+$env:LB_HOME = Join-Path $fixture 'wrong pin'
+$env:LB_RUN_NAME = 'named-after'
+$env:LB_TOOL_REF = $good
+$env:LB_TEST_SKIP_IMPORT = '1'
+$cached = Join-Path $env:LB_HOME "runs\$env:LB_RUN_NAME"
+$marker = Join-Path $cached 'DONE.txt'
+$cachedPin = "$afterShort `r`n"
+Put $marker $cachedPin
+Put (Join-Path $cached 'bench.json') '{}'
+$output = & (Join-Path $PSScriptRoot 'jobs\look_bench.bat') $older 'none'
+$code = $LASTEXITCODE
+$sheetLogPath = Join-Path $env:LB_HOME "sheets\$env:LB_RUN_NAME\sheets_log.txt"
+$sheetLog = if ([IO.File]::Exists($sheetLogPath)) { [IO.File]::ReadAllText($sheetLogPath) }
+if ($code -eq 0 -or ($output -join "`n") -notmatch "game commit $older is missing hull_table\.gd functions: wing_span" -or
+    [IO.Directory]::Exists((Join-Path $env:LB_HOME 'sheets')) -or
+    [IO.File]::ReadAllText($marker) -cne $cachedPin) {
+  throw "Expected AFTER $beforeShort to fail compatibility without reusing cache $afterShort. Got exit ${code}: $sheetLog $($output -join ' '). See $fixture"
+}
+Write-Output 'PASS same-name wrong-pin AFTER still checks compatibility and leaves the old run intact'
+$env:LB_RUN_NAME = ''
+
 # Omit BEFORE so the tool resolves its accepted baseline. Only the completed run is reusable.
 $env:LB_HOME = Join-Path $fixture 'cached baseline'
 $env:LB_TEST_SKIP_IMPORT = '1'
 $env:LB_TOOL_REF = $good
-$beforeShort = $older.Substring(0,8)
-$afterShort = $good.Substring(0,8)
+$env:LB_RUN_NAME = 'named-after'
 $cached = Join-Path $env:LB_HOME "runs\$beforeShort"
 Put (Join-Path $cached 'DONE.txt') $beforeShort
 Put (Join-Path $cached 'bench.json') '{}'
+$oldAfter = Join-Path $env:LB_HOME "runs\$env:LB_RUN_NAME"
+$oldAfterMarker = Join-Path $oldAfter 'DONE.txt'
+Put $oldAfterMarker $beforeShort
+Put (Join-Path $oldAfter 'bench.json') '{}'
+$afterName = "${env:LB_RUN_NAME}_$afterShort"
+$freshAfter = Join-Path $env:LB_HOME "runs\$afterName"
 $output = & (Join-Path $PSScriptRoot 'jobs\look_bench.bat') $good
 if ($LASTEXITCODE -ne 0) {
   throw "Expected default comparison to reuse completed BEFORE, got exit ${LASTEXITCODE}: $($output -join ' '). See $fixture"
 }
 $status = [IO.File]::ReadAllText((Join-Path $env:LB_HOME 'status.txt'))
-$sheets = Join-Path $env:LB_HOME "sheets\${beforeShort}_vs_$afterShort"
+$sheets = Join-Path $env:LB_HOME "sheets\${beforeShort}_vs_$afterName"
 $sheetLog = [IO.File]::ReadAllText((Join-Path $sheets 'sheets_log.txt'))
 if (-not $status.Contains("reuse $cached") -or [IO.File]::Exists((Join-Path $cached 'bench_log.txt')) -or
-    -not [IO.File]::Exists((Join-Path $env:LB_HOME "runs\$afterShort\DONE.txt")) -or
-    -not [IO.File]::Exists((Join-Path $sheets 'DONE.txt')) -or -not $sheetLog.Contains("--before `"$cached`"")) {
-  throw "Expected fresh AFTER and cached BEFORE to reach the sheet maker. See $fixture"
+    [IO.File]::ReadAllText($oldAfterMarker) -cne $beforeShort -or [IO.File]::Exists((Join-Path $oldAfter 'bench_log.txt')) -or
+    [IO.File]::ReadAllText((Join-Path $freshAfter 'DONE.txt')).Trim() -cne $afterShort -or
+    -not [IO.File]::Exists((Join-Path $sheets 'DONE.txt')) -or -not $sheetLog.Contains("--before `"$cached`"") -or
+    -not $sheetLog.Contains("--after `"$freshAfter`" --before") -or -not $sheetLog.Contains("--label-after $afterShort")) {
+  throw "Expected fresh AFTER in a separate folder and cached BEFORE to reach the sheet maker. See $fixture"
 }
-Write-Output 'PASS default comparison reuses incompatible cached BEFORE and captures compatible AFTER'
+Write-Output 'PASS default comparison reuses matching cached BEFORE and captures compatible AFTER in a separate folder'
+$env:LB_RUN_NAME = ''
 
 $env:LB_HOME = Join-Path $fixture 'batch'
 $rejected = Run-Bench $good $older $good
