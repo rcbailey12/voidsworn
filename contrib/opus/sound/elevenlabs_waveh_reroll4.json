@@ -1,0 +1,40 @@
+{
+ "batch": "elevenlabs_waveh_reroll4",
+ "gate": 3,
+ "made_for": "issue 2366, Wave H fourth re-roll",
+ "note": "Stage only. Four candidates for each of the two rows Ryan rejected Dec 2. Keep the live sound until he chooses a replacement.",
+ "sfx_model": "eleven_text_to_sound_v3",
+ "max_credits": 400,
+ "waves": {
+  "H_reroll4": [
+   "chunk_cool_eclipse_waveh_reroll4",
+   "death_powerdown_hullbreaker_waveh_reroll4"
+  ]
+ },
+ "items": [
+  {
+   "id": "chunk_cool_eclipse_waveh_reroll4",
+   "kind": "sfx",
+   "cue": "chunk_cool variant deathless",
+   "today": "chunk_cool",
+   "group": "wave_h_a",
+   "seconds": 1.5,
+   "influence": 0.7,
+   "prompt": "Huge aligned obsidian slabs cooling under stress inside a wrecked starship. Slow, dense stone strain opens into a low, spreading mineral fracture with a dull, weighty decay. Fracturing mass, not something tapping on a surface. No wood or door knocks, no static, no electronic crackle, no sputter, no shrill or harsh highs.",
+   "takes": 4,
+   "reroll_of": "chunk_cool_eclipse_waveh_reroll"
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh_reroll4",
+   "kind": "sfx",
+   "cue": "death_powerdown variant corsair",
+   "today": "death_powerdown",
+   "group": "wave_h_a",
+   "seconds": 1,
+   "influence": 0.7,
+   "prompt": "The electrical power dies in a huge derelict starship. Start immediately with a deep, sustained electrical hum heard through thick steel. Its pitch and level fall together as the reactor spins down and the current drains to silence. One smooth descending envelope. No gear clatter, cogs, rattling, clicks, static, crackle, sputter or shrill highs.",
+   "takes": 4,
+   "reroll_of": "death_powerdown_hullbreaker_waveh_reroll3"
+  }
+ ]
+}
