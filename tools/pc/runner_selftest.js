@@ -33,7 +33,7 @@ for (const name of ['work_issue', 'codex_issue']) {
   assert(!/git clone .*https:|git clean -fd/.test(bat), name + ' bypasses safe checkout');
   const brief = read(path.join(here, name + '.ps1'));
   assert(brief.includes('$resume'), name + ' missing task resume note');
-  assert(brief.includes('Run only the checks named in the job\'s "Done when" line and the checks for the files you changed.'));
+  assert.match(brief, /^\$tierBrief$/m, name + ' must use tier-specific check instructions');
   assert.doesNotMatch(brief, /Both must PASS|Standing checks: node|The standing checks run with:/i);
 }
 // Issue 873: the Codex task must forbid workflow edits, because the PC token has no workflow scope and a full run is
@@ -317,8 +317,10 @@ if (probe) {
   if (process.env.STUB_AUTH_FAIL === '1') {
     console.log(JSON.stringify({type:'error',error:{message:process.env.STUB_REASON}})); process.exit(0);
   }
-  if (process.env.STUB_PROBE_TIMEOUT === '1') {
-    fs.writeFileSync(process.env.PC_TEST_TRACE + '.pid', String(process.pid));
+  const retry = a[0] === 'exec' && path.basename(a[a.indexOf('-C') + 1]) === 'preflight-retry';
+  if (process.env.STUB_PROBE_TIMEOUT === '1' || (process.env.STUB_PROBE_TIMEOUT === 'first' && !retry)) {
+    fs.writeFileSync(process.env.PC_TEST_TRACE + (retry ? '.retry.pid' : '.pid'), String(process.pid));
+    console.log('fixture probe hung');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15000);
   }
   if (a[0] === 'run') {
@@ -523,6 +525,7 @@ const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 
     'janitor_neon.ps1', 'janitor_relay.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
 function fixtureTools(name, scenario = '') {
   const dir = path.join(root, name);
+  write(path.join(dir, '../ci/tier_floor.js'), read(path.join(here, '../ci/tier_floor.js')));
   for (const file of runnerFiles.filter(name => name !== 'tmo.bat')) {
     let body = read(path.join(here, file));
     if (file.endsWith('.bat')) {
@@ -618,7 +621,7 @@ async function job(arm, label, extra = {}) {
   const env = gitEnvironment({ ...defaults, TEMP: temp, TMP: temp, TMPDIR: temp, PC_TEST_MIRROR: path.join(home, 'mirror.git'), WORK_ROOT: home, CODEX_TEST_ROOT: home, PC_TEST_TRACE: path.join(home, 'probe_args.txt'), PC_TEST_COUNTER: path.join(home, 'tries'),
     PC_TEST_HASHES: arm === 'codex' ? fixtureManifest(launchers) : '',
     PC_TEST_GH_DB: path.join(home, 'gh-db.json'), PC_TEST_GH_TRACE: path.join(home, 'gh.jsonl'), ...extra });
-  testPidFiles.push(env.PC_TEST_TRACE + '.pid');
+  testPidFiles.push(env.PC_TEST_TRACE + '.pid', env.PC_TEST_TRACE + '.retry.pid');
   if (!fs.existsSync(env.PC_TEST_GH_DB)) {
     const db = gh.database(687, base);
     const prefix = arm === 'codex' ? 'codex' : 'work';
@@ -658,7 +661,8 @@ async function job(arm, label, extra = {}) {
     if (label === 'no-effort') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '');
     if (label.startsWith('smoke-dry-')) db.issue.body = db.issue.body.replace('Done when: stub finishes',
       'Done when: named_selftest.js and res://rules/test/named_check.gd pass.');
-    if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0] + '\n\nFinish the new fixture job.\n';
+    if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0]
+      .replace('Done when:', 'Tier: light\nDone when:') + '\n\nFinish the new fixture job.\n';
     if (label === 'two-fixed') {
       const fixed = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0];
       db.issue.body = fixed + '\n\n' + fixed + '\n\nAmbiguous new job.\n';
@@ -1245,6 +1249,8 @@ async function testClaimRules() {
     assert(fs.existsSync(path.join(rerun.repo, 'agent_started.txt')), rerun.result);
     const task = read(path.join(rerun.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md'));
     assert(task.includes('Inline instructions.') && !task.includes('OLD BRIEF'), task);
+    assert.equal(read(path.join(rerun.out, 'effective_tier.txt')).trim(), 'normal');
+    assert(task.includes('Also run focused checks'), task);
     const calls = read(rerun.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l));
     assert(calls.some(c => c.method === 'POST' && /\/labels$/.test(c.endpoint)), 'successful claim sets running');
     assert(calls.some(c => c.payload?.body?.includes('claimed before checkout and model calls')), 'successful claim writes its status comment');
@@ -1254,6 +1260,8 @@ async function testClaimRules() {
     assert(fs.existsSync(path.join(fresh.repo, 'agent_started.txt')), fresh.result);
     const freshTask = read(path.join(fresh.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md'));
     assert(freshTask.includes('Finish the new fixture job.') && !freshTask.includes('THIS IS THE JOB NOW'), freshTask);
+    assert.equal(read(path.join(fresh.out, 'effective_tier.txt')).trim(), 'light');
+    assert.doesNotMatch(freshTask, /run focused checks|checks are node|parity\.bat/);
     assert(!JSON.parse(read(fresh.env.PC_TEST_GH_DB)).running, 'finished new job releases its claim');
     pass(arm + ': a new job with one fixed block and no run history runs its whole body without a marker');
   });
@@ -1287,6 +1295,7 @@ async function testFailureReports() {
     });
     assert.equal(failed.code, 14, failed.text + failed.result); // The batch retains its pre-existing exit code.
     assert.equal(failed.state.status, 'failed');
+    assert.equal(read(failed.env.PC_TEST_TRACE).trim().split(/\r?\n/).length, 1, 'ordinary probe failures do not retry');
     const db = JSON.parse(read(failed.env.PC_TEST_GH_DB));
     assert.equal(db.running, false);
     assert.equal(db.comments.length, 1);
@@ -2314,13 +2323,41 @@ async function testChainRelease() {
 }
 async function testProbeTimeout() {
   const deniedKiller = path.join(root, 'denied taskkill.bat'); write(deniedKiller, '@echo off\r\necho Access denied\r\nexit /b 5\r\n');
-  await parallel(['codex', 'deepseek'], async arm => {
+  const assertProbeKilled = (run, suffix) => {
+    const file = run.env.PC_TEST_TRACE + suffix;
+    const pid = Number(read(file));
+    assert.throws(() => process.kill(pid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
+    testPidFiles.splice(testPidFiles.indexOf(file), 1);
+  };
+  await parallel(['codex', 'deepseek', 'codex-recover'], async scenario => {
+    if (scenario === 'codex-recover') {
+      const recovered = await job('codex', 'preflight-recover', {
+        STUB_PROBE_TIMEOUT: 'first', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller
+      });
+      assert.equal(recovered.code, 0, recovered.text + recovered.result);
+      assert(fs.existsSync(path.join(recovered.repo, 'agent_started.txt')), recovered.result);
+      assertProbeKilled(recovered, '.pid');
+      assert.match(recovered.result, new RegExp('retrying once in run ' + recovered.state.run));
+      const trace = read(recovered.env.PC_TEST_TRACE).trim().split(/\r?\n/).map(line => JSON.parse(line));
+      assert.deepEqual(trace.map(args => path.basename(args[args.indexOf('-C') + 1])), ['preflight', 'preflight-retry']);
+      assert.match(read(path.join(recovered.out, 'preflight_log.txt')),
+        /attempt 1 of 2[\s\S]*fixture probe hung[\s\S]*codex timed out[\s\S]*attempt 2 of 2[\s\S]*stub codex/);
+      const db = JSON.parse(read(recovered.env.PC_TEST_GH_DB));
+      assert.equal(db.comments.length, 1, 'retry keeps the same claim and status comment');
+      assert(!db.running, 'completed run releases its claim');
+      pass('Codex: a timed-out preflight retries once in the same run and keeps both logs before starting the agent');
+      return;
+    }
+    const arm = scenario;
     const slow = await job(arm, 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
     assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
-    assert(read(path.join(slow.out, 'preflight_kill_log.txt')).includes('kill verified:'), slow.result);
-    const slowPid = Number(read(slow.env.PC_TEST_TRACE + '.pid'));
-    assert.throws(() => process.kill(slowPid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
-    testPidFiles.splice(testPidFiles.indexOf(slow.env.PC_TEST_TRACE + '.pid'), 1);
+    const attempts = arm === 'codex' ? 2 : 1;
+    assert.equal(read(slow.env.PC_TEST_TRACE).trim().split(/\r?\n/).length, attempts);
+    assert.equal((read(path.join(slow.out, 'preflight_kill_log.txt')).match(/kill verified:/g) || []).length, attempts);
+    assertProbeKilled(slow, '.pid');
+    if (arm === 'codex') assertProbeKilled(slow, '.retry.pid');
+    assert.match(slow.state.failure_detail, /Failed step: preflight \(exit 124\)/);
+    assert(!JSON.parse(read(slow.env.PC_TEST_GH_DB)).running, 'failed run releases its claim');
     assert.equal(run('git', ['-C', slow.repo, 'status', '--porcelain']).text.trim(), '', slow.result);
     for (const task of ['CODEX_TASK.md', 'WORK_TASK.md']) assert(!fs.existsSync(path.join(slow.repo, task)), task);
     assert(fs.existsSync(path.join(slow.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')));

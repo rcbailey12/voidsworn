@@ -24,6 +24,7 @@
 # model <out> <resolved> <default>: stamp the resolved model into status.json and result.txt, and warn when it
 #   differs from the arm default, whatever the provider.
 # base <repo> <out> <issue body file>: parse the optional Base line, fetch and commit its merge before the agent.
+# tier-brief <repo> <out> <issue body file>: record the pre-agent tier and print its check instructions.
 # check-conflicts <repo> <out>: keep unfinished merges or conflict markers out of both delivery and checkpoint pushes.
 # announce <out> <issue> <seat> <repo> <ceiling seconds> <resume command> <push mode> [assignment branch]: validate and claim.
 # board-dryrun <out>: list ACCEPT or REFUSE for every open codex, muse or opus issue, without claims or agent calls.
@@ -2850,6 +2851,33 @@ try {
     if ($gitExit -eq 0 -and $tip[0] -eq $pin) { Must-Git @('-C',$repo,'update-ref','-d',"refs/heads/$br",$pin) }
     Log "GPU slot publication recorded locally at $pin"
   }
+  elseif ($mode -eq 'tier-brief') {
+    $repo = $args[1]; $script:out = $args[2]; $bodyFile = $args[3]
+    # Codex installs the whole tools tree. Workhorse installs tools/pc alone, so use its prepared checkout there.
+    $classifier = Join-Path $PSScriptRoot '../ci/tier_floor.js'
+    if (-not (Test-Path -LiteralPath $classifier -PathType Leaf)) {
+      $classifier = Join-Path $repo 'tools/ci/tier_floor.js'
+    }
+    # The runner has fetched main and handled Base. Include carried changes from earlier runs.
+    $pathsFile = Join-Path $out 'tier_paths.z'
+    Must-Git @('-C', $repo, 'diff', '--name-only', '--no-renames', '-z', "--output=$pathsFile", 'refs/remotes/origin/main...HEAD', '--')
+    $plan = @(& node $classifier $pathsFile $bodyFile)
+    if ($LASTEXITCODE -ne 0 -or $plan.Count -ne 2 -or
+        $plan[0] -cnotmatch '\Afloor=(light|normal|heavy)\z' -or $plan[1] -cnotmatch '\Atier=(light|normal|heavy)\z') {
+      throw 'could not determine the pre-agent tier; no agent started'
+    }
+    $tier = $plan[1].Substring(5)
+    Put (Join-Path $out 'effective_tier.txt') ($tier + "`n")
+    Log "pre-agent tier: $tier ($($plan[0]))"
+    Write-Output "- Effective tier before your edits: $tier. CI determines the final tier from the delivered diff."
+    Write-Output '- Run the check on the job''s "Done when" line.'
+    if ($tier -eq 'normal') {
+      Write-Output '- Also run focused checks for the files you change.'
+    } elseif ($tier -eq 'heavy') {
+      Write-Output '- Also run focused checks for the files you change. If full local coverage is needed, the standing'
+      Write-Output '  checks are node contrib/opus/tools/run_all_checks.js. For parity, run tools\pc\parity.bat nopause from cmd.exe.'
+    }
+  }
   elseif ($mode -eq 'base') {
     $repo = $args[1]; $script:out = $args[2]
     $body = [IO.File]::ReadAllText($args[3])
@@ -3057,48 +3085,66 @@ try {
   }
   elseif ($mode -eq 'preflight') {
     $script:out = $args[1]; $repo = $args[2]; $kind = $args[3]; $exe = $args[4]; $model = $args[5]; $variant = $args[6]
-    $probe = Join-Path $out 'preflight'; $null = New-Item -ItemType Directory -Force -Path $probe
     $prompt = 'Reply with exactly RUNNER_READY. Do not use tools or read any files.'
-    switch ($kind) {
-      'opencode' { $words = @('run','--auto','--format','json','-m',$model,'--dir',$probe); if ($variant) { $words += @('--variant',($variant -replace '^--variant\s+','')) }; $words += $prompt }
-      'kimi' { $words = @('-m',$model,'--output-format','text','-p',$prompt) }
-      'codex' { $words = @('exec','--ignore-user-config','-c','windows.sandbox=unelevated','-m',$model,'-c','model_reasoning_effort=low','--ephemeral','--skip-git-repo-check','--color','never','-C',$probe,'-o',(Join-Path $probe 'reply.txt'),$prompt) }
-      default { throw "unknown preflight harness $kind" }
-    }
     if ($test -and $env:PC_TEST_PREFLIGHT) { $exe = $env:PC_TEST_PREFLIGHT }
-    Log "preflight: $kind $model"
-    $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = $exe; $psi.Arguments = ($words | ForEach-Object { Quote $_ }) -join ' '
-    if ($exe -match '\.(cmd|bat)$') { $psi.FileName = $env:COMSPEC; $psi.Arguments = '/d /s /c ""' + $exe + '" ' + $psi.Arguments + '"' }
-    $psi.WorkingDirectory = $probe; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     # The probe must use the same verified kill as an agent, including when taskkill cannot enumerate its tree.
     . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
-    Set-AgentProfile $psi (Get-AgentProfile $s)
+    $probeProfile = Get-AgentProfile $s
     Initialize-RunTree
-    $p = New-Object Diagnostics.Process; $p.StartInfo = $psi
-    $null = $p.Start(); try { $p.StandardInput.Close() } catch { }
-    $stdout = $p.StandardOutput.ReadToEndAsync(); $stderr = $p.StandardError.ReadToEndAsync()
-    $null = $p.Handle
-    $tree = @{}; $tree[$p.Id] = $p
-    try {
     $cap = 90; if ($test -and $env:PC_TEST_PREFLIGHT_SECONDS) { $cap = [int]$env:PC_TEST_PREFLIGHT_SECONDS }
-    if (-not $p.WaitForExit($cap * 1000)) {
-      $failureCode = 124
-      Stop-RunTree $p $tree (Join-Path $out 'preflight_kill_log.txt')
-      Put (Join-Path $out 'preflight_log.txt') ($stdout.Result + "`n" + $stderr.Result)
-      throw "preflight failed: $kind timed out after $cap seconds"
+    $maxAttempts = if ($kind -eq 'codex') { 2 } else { 1 }
+    $probeLog = Join-Path $out 'preflight_log.txt'
+    Put $probeLog ''
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+      # A retry must not accept a reply left by a probe that was killed.
+      $probe = Join-Path $out $(if ($attempt -eq 1) { 'preflight' } else { 'preflight-retry' })
+      $null = New-Item -ItemType Directory -Force -Path $probe
+      switch ($kind) {
+        'opencode' { $words = @('run','--auto','--format','json','-m',$model,'--dir',$probe); if ($variant) { $words += @('--variant',($variant -replace '^--variant\s+','')) }; $words += $prompt }
+        'kimi' { $words = @('-m',$model,'--output-format','text','-p',$prompt) }
+        'codex' { $words = @('exec','--ignore-user-config','-c','windows.sandbox=unelevated','-m',$model,'-c','model_reasoning_effort=low','--ephemeral','--skip-git-repo-check','--color','never','-C',$probe,'-o',(Join-Path $probe 'reply.txt'),$prompt) }
+        default { throw "unknown preflight harness $kind" }
+      }
+      $label = "preflight attempt $attempt of ${maxAttempts}: $kind $model"
+      Log $label
+      [IO.File]::AppendAllText($probeLog, "$label`n", $utf8)
+      $psi = New-Object Diagnostics.ProcessStartInfo
+      $psi.FileName = $exe; $psi.Arguments = ($words | ForEach-Object { Quote $_ }) -join ' '
+      if ($exe -match '\.(cmd|bat)$') { $psi.FileName = $env:COMSPEC; $psi.Arguments = '/d /s /c ""' + $exe + '" ' + $psi.Arguments + '"' }
+      $psi.WorkingDirectory = $probe; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+      $psi.RedirectStandardInput = $true
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+      Set-AgentProfile $psi $probeProfile
+      $p = New-Object Diagnostics.Process; $p.StartInfo = $psi
+      $null = $p.Start(); try { $p.StandardInput.Close() } catch { }
+      $stdout = $p.StandardOutput.ReadToEndAsync(); $stderr = $p.StandardError.ReadToEndAsync()
+      $null = $p.Handle
+      $tree = @{}; $tree[$p.Id] = $p
+      try {
+        $timedOut = -not $p.WaitForExit($cap * 1000)
+        if ($timedOut) {
+          Stop-RunTree $p $tree (Join-Path $out 'preflight_kill_log.txt')
+        } else {
+          $p.WaitForExit(); $code = $p.ExitCode
+        }
+      } finally {
+        Update-RunTree $tree
+        if (@($tree.Values | Where-Object { -not $_.HasExited }).Count) { Stop-RunTree $p $tree (Join-Path $out 'preflight_kill_log.txt') }
+        foreach ($child in $tree.Values) { $child.Dispose() }
+      }
+      $raw = $stdout.Result + "`n" + $stderr.Result
+      [IO.File]::AppendAllText($probeLog, "$raw`n", $utf8)
+      if (-not $timedOut) { break }
+      $timeoutReason = "$kind timed out after $cap seconds"
+      [IO.File]::AppendAllText($probeLog, "$timeoutReason`n", $utf8)
+      if ($attempt -lt $maxAttempts) {
+        Log "preflight attempt $attempt failed: $timeoutReason; retrying once in run $($s.run)"
+      } else {
+        $failureCode = 124
+        throw "preflight failed: $timeoutReason"
+      }
     }
-    $p.WaitForExit(); $code = $p.ExitCode
-    } finally {
-      Update-RunTree $tree
-      if (@($tree.Values | Where-Object { -not $_.HasExited }).Count) { Stop-RunTree $p $tree (Join-Path $out 'preflight_kill_log.txt') }
-      foreach ($child in $tree.Values) { $child.Dispose() }
-    }
-    $raw = $stdout.Result + "`n" + $stderr.Result
-    Put (Join-Path $out 'preflight_log.txt') $raw
     $reply = Read (Join-Path $probe 'reply.txt')
     if ($kind -eq 'kimi') {
       # Kimi Code prints its thinking and its answer as bullet lines, then a 'To resume this session' line (first live run,
