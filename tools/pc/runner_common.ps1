@@ -1774,6 +1774,24 @@ function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800
     }
   }
 }
+function Update-MirrorAfterPush($repo, $branch) {
+  $slot = Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($repo)))
+  $mirror = Repo-Mirror $slot
+  $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
+  if (-not $mirror -or -not $source -or -not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD') -PathType Leaf)) {
+    throw 'lane mirror is unavailable'
+  }
+  $lock = Open-MirrorWriterLock $mirror $branch 'fetch pushed branch' 10
+  try {
+    $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
+    if ($gitExit -ne 0 -or $url[0] -cne $source) { throw 'lane mirror has an unexpected origin' }
+    # The next checkout fetches only its own refs. Keep this branch's published history in the mirror for reuse.
+    $fetch = Invoke-MirrorFetch $mirror 'origin' @(Get-JobMirrorRefspecs @($branch)) 60 -Tips @(Get-LocalMirrorTips $mirror @('main', $branch))
+    Write-GitLog $fetch.Lines
+    if ($fetch.Code -ne 0) { throw "fetch exited $($fetch.Code); see git_log.txt" }
+  } finally { $lock.Dispose() }
+  Log "fetched pushed branch into lane mirror: $branch"
+}
 function Initialize-LookBenchCheckout($checkout, $mirror, $source) {
   $gitDir = Join-Path $checkout '.git'
   $alternate = Join-Path $gitDir 'objects/info/alternates'
@@ -2709,8 +2727,8 @@ try {
       Put (Join-Path $repo '.git/info/sparse-checkout') (($patterns -join "`n") + "`n")
     }
     # Issue 1739 (1747 run 2): a rerun started from main alone and its commit kept the earlier tip only as a second
-    # parent, so the branch lost run 1's fixes. When the delivery branch already exists, the run starts from its tip
-    # and main is merged on top; Base and -partial merges follow as before.
+    # parent, so the branch lost run 1's fixes. Start from the delivery tip and only merge main on a conflict.
+    # Base and -partial merges follow as before.
     $start = 'refs/remotes/origin/main'
     $earlier = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/remotes/origin/$br^{commit}"))
     $continuing = $gitExit -eq 0 -and $earlier.Count -and $earlier[0] -match '^[0-9a-f]{40,64}$'
@@ -2739,12 +2757,19 @@ try {
       $note = "Continued from the earlier tip of $br ($($earlier[0])): the earlier runs' work is already in this checkout. Keep it; do not restart from main."
       $null = Git @('-C',$repo,'merge-base','--is-ancestor','refs/remotes/origin/main','HEAD')
       if ($gitExit -eq 1) {
-        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",'refs/remotes/origin/main')
-        if ($gitExit -eq 0) { $note += ' The runner merged origin/main on top and committed the merge.' }
-        else {
-          $mainTip = @(Git @('-C',$repo,'rev-parse','refs/remotes/origin/main'))[0]
-          $resolved = Resolve-RunnerConflict $repo 'main' $mainTip 'theirs'
-          if ($resolved) { $note += " $resolved" }
+        $mainTip = @(Git @('-C',$repo,'rev-parse','--verify','refs/remotes/origin/main'))[0]
+        if ($gitExit -ne 0 -or $mainTip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'could not pin origin/main; no agent started (see git_log.txt)' }
+        $null = Git @('-C',$repo,'merge-tree','--write-tree','--quiet','HEAD',$mainTip)
+        if ($gitExit -eq 0) { $note += ' The runner checked origin/main and skipped the merge because there is no conflict.' }
+        elseif ($gitExit -eq 1) {
+          $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",$mainTip)
+          if ($gitExit -eq 0) { $note += ' The runner merged origin/main on top and committed the merge.' }
+          else {
+            $resolved = Resolve-RunnerConflict $repo 'main' $mainTip 'theirs'
+            if ($resolved) { $note += " $resolved" }
+          }
+        } else {
+          throw "could not check origin/main for conflicts with $br (git merge-tree exit $gitExit); no agent started (see git_log.txt)"
         }
       } elseif ($gitExit -ne 0) { throw "could not tell whether main is in the earlier tip of $br; no agent started" }
       $resume = Read (Join-Path $out 'resume.txt')
@@ -2814,6 +2839,8 @@ try {
     $base = $lines[0].Groups[1].Value.Trim()
     $null = Git @('check-ref-format',"refs/heads/$base")
     if (-not $base -or $gitExit -ne 0) { throw "Base merge stopped: invalid branch '$base'; no agent started" }
+    # Base: main is the normal starting base, already handled by checkout's rerun conflict check.
+    if ($base -ceq 'main') { exit 0 }
     Log "Base: merging the fetched origin/$base before the agent"
     $tip = @(Git @('-C',$repo,'rev-parse','--verify',"refs/remotes/origin/$base^{commit}"))[0]
     if ($gitExit -ne 0 -or -not $tip) { throw "Base merge stopped: origin/$base was not fetched during checkout; no agent started" }
@@ -3008,6 +3035,11 @@ try {
     }
     $result.Lines | Write-Output
     if ($result.Code -eq 124) { Write-Output 'push timed out after 900 seconds' }
+    if ($result.Code -eq 0 -and $pushMode -ne 'dry') {
+      $script:out = $env:O
+      try { Update-MirrorAfterPush $repo $branch }
+      catch { Log "push succeeded but lane mirror refresh failed: $($_.Exception.Message)" }
+    }
     exit $result.Code
   }
   elseif ($mode -eq 'preflight') {
