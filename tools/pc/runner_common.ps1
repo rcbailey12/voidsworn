@@ -2294,9 +2294,12 @@ function Runner-HashFiles {
 }
 if ($mode -eq 'cleanup-library') { return }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
-  if (-not $s.github -or -not $s.github.claimed) { return }
+  $g = $s.github
+  $warning = if ($g.seat -eq 'codex' -and $env:PC_RUNNER_HANDOFF_EXIT -cmatch '\A-?[1-9][0-9]{0,9}\z') {
+    "- Runner warning: sandbox cleanup or ACL handoff incomplete (exit $env:PC_RUNNER_HANDOFF_EXIT). See result.txt."
+  }
+  if (-not $g.comment -or (-not $g.claimed -and -not ($KeepComment -and $warning))) { return }
   try {
-    $g = $s.github
     # Never edit or clear a claim replaced by another run, even on the same branch or seat.
     $raw = Invoke-Gh 'GET' "issues/comments/$($g.comment)"
     if (-not $ghOK) { return }
@@ -2307,7 +2310,15 @@ function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switc
     if ($s.status -in @('checked_push','review_delivered')) { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
     if ($s.status -eq 'partial') { $label = 'partial' }
-    if ($g.comment -and -not $KeepComment) { $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = (Status-Body $s $label $code $diagnostic) } }
+    if (-not $KeepComment) {
+      $body = Status-Body $s $label $code $diagnostic
+      if ($warning) { $body += "`n$warning" }
+      $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = $body }
+    } elseif ($warning -and ($comment.body -split '\r?\n') -cnotcontains $warning) {
+      # A failed preflight can finalize its comment before the batch attempts the handoff.
+      $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = ($comment.body.TrimEnd() + "`n$warning") }
+    }
+    if (-not $g.claimed) { return }
     # Clearing the owned label must still be attempted when editing the comment fails.
     $null = Invoke-Gh 'DELETE' "issues/$($g.issue)/labels/running"
     if ($ghOK) {

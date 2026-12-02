@@ -1319,6 +1319,82 @@ async function testFailureReports() {
   assert(!JSON.parse(read(clean.env.PC_TEST_GH_DB)).comments[0].body.includes('Failed step:'));
   pass('Codex and work-arm failures edit one comment with fixed diagnostics, save redacted tails locally, and keep passes unchanged');
 }
+async function testSandboxHandoff() {
+  // Run the production batch subroutine and real watchdog, with a strict CLI stand-in and a harmless PowerShell child.
+  const handoff = codexBat.split(/\r?\n:scratch_handoff\r?\n/)[1].split(/\r?\n:relayshots\r?\n/)[0];
+  const warning = 'Runner warning: sandbox cleanup or ACL handoff incomplete (exit 37). See result.txt.';
+  for (const [label, childExit] of [['clean', 0], ['failed', 37], ['preflight-failed', 37]]) {
+    const home = path.join(root, 'handoff ' + label);
+    const repo = path.join(home, 'repo');
+    const out = path.join(home, 'out');
+    const scratch = path.join(home, 'scratch');
+    const watchdog = path.join(home, 'tools');
+    const npm = path.join(home, 'appdata', 'npm');
+    const sid = 'S-1-5-21-1-2-3-1001';
+    const env = { ...defaults, USERPROFILE: home, APPDATA: path.dirname(npm), PC_RUN_TEMP: home, PC_RUN_SCRATCH: scratch,
+      TEMP: scratch, TMP: scratch, TMPDIR: scratch, PC_HANDOFF_SID: sid, PC_RUNNER_HANDOFF_EXIT: '',
+      PC_TEST_GH_DB: path.join(home, 'gh-db.json'),
+      PC_TEST_GH_TRACE: path.join(home, 'gh.jsonl'), PC_TEST_TRACE: path.join(home, 'probe.txt'),
+      TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_FATAL_PATTERN: '' };
+    for (const dir of [out, scratch, repo]) fs.mkdirSync(dir, { recursive: true });
+    for (const file of ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js']) write(path.join(watchdog, file), read(path.join(here, file)));
+    const script = path.join(watchdog, 'sandbox_handoff.ps1');
+    write(script, `Write-Output 'handoff child ran'\r\nexit ${childExit}\r\n`);
+    write(path.join(npm, 'codex.cmd'), '@node "%~dp0sandbox-stub.js" %*\r\n@exit /b %ERRORLEVEL%\r\n');
+    const expected = ['sandbox', '--', 'powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', script, out, repo, sid, '-PcRoot', home, '-ScratchRoot', home];
+    write(path.join(npm, 'sandbox-stub.js'), `
+const args = process.argv.slice(2);
+require('assert').deepStrictEqual(args, ${JSON.stringify(expected)});
+const child = require('child_process').spawnSync(args[2], args.slice(3), { stdio: 'inherit' });
+if (child.error) throw child.error;
+process.exitCode = child.status ?? 125;
+`);
+    const batch = path.join(home, 'handoff.bat');
+    write(batch, ['@echo off', 'setlocal', 'set "PUSHMODE=real"', 'set "PC_RUNNER_TEST=0"', 'set "TMO_OWN_COPY=1"',
+      `set "TP=${watchdog}${path.sep}"`, `set "ROOT=${home}"`, `set "R=${repo}"`, `set "O=${out}"`,
+      'cd /d "%R%" || exit /b 125', 'call :scratch_handoff', 'set "PC_RUNNER_TEST=1"',
+      `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.join(here, 'runner_common.ps1')}" finish "%O%" ${label === 'preflight-failed' ? 14 : 0} "" real 1`,
+      'if errorlevel 1 exit /b %ERRORLEVEL%', 'if not defined PC_RUNNER_HANDOFF_EXIT exit /b 0',
+      'exit /b %PC_RUNNER_HANDOFF_EXIT%', ':scratch_handoff', handoff.replace(/\r?\n/g, '\r\n')].join('\r\n'));
+    write(path.join(out, 'result.txt'), '');
+    write(env.PC_TEST_GH_DB, JSON.stringify(gh.database(2645, base)));
+    for (const args of [['init', out, 'codex/issue-2645'], ['announce', out, '2645', 'codex', repo, '21600', 'fixture resume', 'real']]) {
+      const step = await ps(args, env);
+      assert.equal(step.code, 0, step.text);
+    }
+    let priorComment;
+    if (label === 'preflight-failed') {
+      const created = await ps(['scratch', out, repo], env);
+      assert.equal(created.code, 0, created.text);
+      const step = await ps(['preflight', out, repo, 'codex', agent, 'gpt-6.2-sol', ''], {
+        ...env, PC_RUN_SCRATCH: read(path.join(out, 'scratch_path.txt')).trim(),
+        PYTHONDONTWRITEBYTECODE: '1', STUB_PROBE_LOG: 'fixture preflight failure', STUB_PROBE_EXIT: '23'
+      });
+      assert.equal(step.code, 14, step.text);
+      priorComment = JSON.parse(read(env.PC_TEST_GH_DB)).comments[0].body.trimEnd();
+      assert.match(priorComment, /Failed step: preflight \(exit 23\)/);
+    } else {
+      write(path.join(out, 'run_commit.txt'), base);
+      write(path.join(out, 'confirmed_commit.txt'), base);
+    }
+    const result = await runEntryPoint(`""${batch}""`, env);
+    const log = read(path.join(out, 'result.txt'));
+    assert.equal(result.code, childExit, result.text + log);
+    assert.match(log, /handoff child ran/);
+    assert(log.includes(`sandbox handoff exit ${childExit}`), log);
+    const db = JSON.parse(read(env.PC_TEST_GH_DB));
+    assert.equal(db.running, false);
+    assert.equal(db.comments.length, 1);
+    const comment = db.comments[0].body;
+    if (priorComment) assert.equal(comment, `${priorComment}\n- ${warning}`);
+    else {
+      assert.match(comment, /Runner status: finished/);
+      assert.equal(comment.includes(warning), childExit !== 0, comment);
+    }
+  }
+  pass('sandbox handoff runs via the watchdog, propagates nonzero exit to the test, and warns in the same status comment');
+}
 async function testFinishReleasesClaimBeforeCleanup() {
   const home = path.join(root, 'finish-claim');
   const out = path.join(home, 'out');
@@ -2377,6 +2453,10 @@ async function testRunnerStartChecks() {
   pass('a run whose tools folder drifts from the Board hashes still starts and warns');
 }
 (async () => { try {
+  if (process.argv.includes('--sandbox-handoff')) {
+    shell = await require('./runner_selftest_shell')(root, 1, [here]);
+    await testSandboxHandoff(); shell.assertHealthy(); return;
+  }
   testR466KeyScope();
   if (!process.argv.includes('--r466') && !process.argv.includes('--issue-2731-status')) testLaneRouting();
   if (process.argv.includes('--lane-routing')) return;
@@ -2402,7 +2482,7 @@ async function testRunnerStartChecks() {
     testAccounting, testAccountingFaults, testProfileGuard, testSmokeDryRun,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFailureReports, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
+    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout,
     testMirrorAndConfirmation, testRunnerStartChecks, testNarrowMirrorAndFetchCleanup, testPRCommentDelivery
   ], check => check());
