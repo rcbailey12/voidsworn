@@ -1,0 +1,83 @@
+{
+  "source_commit": "05e223fca2174fb2945a84632c11b6e770eb3fc9",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-vaelen-run-5.jpg",
+  "date": "2026-12-02T12:45:25Z",
+  "sources": [
+    {
+      "source_commit": "05e223fca2174fb2945a84632c11b6e770eb3fc9",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "c8205fe79eaa76f9a5fa146bcf8d86efd871def7c943338b7bb74de7a17429c9"
+  ],
+  "stamp_template_sha256": "4b081507d53a14ecea64ab2001bd5884c05b8b3b80c734b6aaca05fc895b90b0",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAGDIr9t2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgeHRUArkbAvyoAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "a000896b3278eaed69cdc3958b7665dcada667039a5ce6b0362934ca7c131154",
+  "issue": 2621,
+  "run": 5,
+  "character": "Vaelen",
+  "lore_name": "Saro of Long Focus",
+  "species": "GW-10 Ribbon visor",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept, one new square full-bleed painted sci-fi bust for Embers of the Hollow Sun. VAELEN, Saro of Long Focus, is a living nonhuman optical admiral, clearly elderly, gaunt and exacting. His anatomy is the GW-10 Ribbon visor species: smoothly elongate head swept seamlessly backward into a bulbous cranium like a single elongated pearl ribbon. A wedge-shaped, organically sculpted milk-glass jaw softly lights at the edge; no nose, lips, ears, eyes, holes, seams or helmet, with fine cloudy patterning and a few distinct silk-fine frost crazes along the sides of the jaw to show old age. The lower face is exceptionally slender and long like a tapered broad leaf, not a human chin or beak. A single grown continuous, slightly blue-silver translucent glass visor band follows the brow all the way round the sides, monocurve, not human goggles. For this specific individual it bends very gently into a shallow notch at the center and is unusually narrow at the flanks but has broad thickness and visible layers at center. No bright LED, eye points, slits, separate eyes, warm optics or glasses. A very long gaunt S-curved neck of finely threaded grey ivory sinew connected visibly to the breastbone. He is an organic four-armed species but no arms in effective tight portrait crop.\nNew pose: head located slightly left of center, face about 15 degrees pointed toward the left edge and tilted a little DOWN as if calmly reading an instrument beneath the frame. Deep tilt of the entire posture and head, inward and intent, through shoulders offset so the near shoulder (camera right) is pronounced while far shoulder recedes. Camera views the character from around eye level. Allow eye ribbon and the curve beneath the side of the jaw to be very visible and the elongated neck to be recognizably long. Wide old charcoal mourning hood lowered just enough to show the crown shape, NOT dropped behind head. A complete hood worn up over the full crown and back, on both sides with finished seams, thick woven fabric and naturally weighted folds into a long deep front V opening on the chest, just like reference 1 left. Turned-back pale pewter lining on both edges, dark wool as a textile and not armor. Small silver embroidery of ref 1 right, pointed vertical oval with branching crack, beam entering from left and fine lines spread to right, on the near shoulder. One tiny deep honey amber glass inlay and one tiny moss green inlay in the trim, no other colors. No glitter, petals, wings, crystals, exposed brassy gear, belts, necklaces, buttons, sci-fi armor or stray shredded fabric. Ref 1 is intended for robe and crest only. Ref 2 provides tight approved tactile painted portrait lighting and gravitas, not anatomy, clothes or saturated colors. Hard but soft-edged silver lamplight from upper left cutting across the right framing side at an angle, as if in a quiet inky slate ship optics room. Pockets of shadow, both hood edges are legible, no fog wash, dramatic but readable. Very tight square crop, top to upper chest, one subject, no text, UI or frame.",
+  "generated_image_sha256": "d06a938b2aaf85a492f76599784cdb001d08ba4c1242e42393595a247e418fa1",
+  "visual_references": [
+    {
+      "path": "godot/portraits/crests/faction_ithar.svg",
+      "sha256": "bab93929a6484446896d4ea221c1273a5a12d57b9fce636c5d6a5201b57243b3",
+      "role": "Cracked-lens faction crest, redrawn in monochrome for the input panel"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "Approved painted portrait style and crop, not anatomy"
+    },
+    {
+      "path": "godot/portraits/painted/vex.webp",
+      "sha256": "5a15d7317fce0d12c364899b1f6891a94d937dcb38352fc4a8f09527558a8a2a",
+      "role": "Approved painted portrait style and crop, not anatomy"
+    },
+    {
+      "path": "godot/portraits/painted/maren.webp",
+      "sha256": "14e568079e6b5380c255f976ec61990b3b3f3cb18b3fc02ba05c5542b2f58538",
+      "role": "Approved painted portrait style and crop, not anatomy"
+    }
+  ],
+  "reference_panels": [
+    {
+      "name": "vaelen-cowl-reference.png",
+      "sha256": "e49f88f37aba102b11cf03af8d8b44e372737f7cb5587fe8f6362c3cf4f4fb97"
+    },
+    {
+      "name": "gw-run5-style-reference.png",
+      "sha256": "d1e35579f15430f953059b4ea52b4a3c4836c16244de5066dee68d5dff2fd740"
+    }
+  ],
+  "finishing": "Resampled the whole square painting and added a deterministic review caption and provenance footer. No painted elements altered in the layout pass.",
+  "intermediate_reference": {
+    "generated_image_sha256": "7b796c49f3bb3cd3f8a1f7361f084edc93b857a839d3b12b50501b0717eb0095",
+    "role": "Cropped the robe only from an earlier Vaelen draft for the cowl reference panel."
+  }
+}

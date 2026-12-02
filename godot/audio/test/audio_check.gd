@@ -26,7 +26,7 @@ const CUE_FAMILIES := {
 	"lances": ["lance", "lance_ion", "lance_dark", "lance_choir"],
 	"torpedoes": ["torp", "torp_rocket", "torp_sac", "torp_star", "torp_heavy"],
 	"charges": ["lance_charge", "torp_charge", "gauss_charge"],
-	"hits": ["hit", "hit_heavy", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_ion", "hit_obsidian", "hit_acid", "hit_thorn_crumble"],
+	"hits": ["hit", "hit_heavy", "hit_glance", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_ion", "hit_obsidian", "hit_acid", "hit_thorn_crumble"],
 	"shields": ["shield", "shield_break", "shield_sputter", "shd_raise"],
 	"patterns": ["patter_hull", "patter_shield"],
 	"explosions": ["pop", "boom_s", "boom_m", "boom_l"],
@@ -35,7 +35,7 @@ const CUE_FAMILIES := {
 		"ui_hover", "ui_command_issue", "ui_purchase", "ui_module_install", "ui_relic_socket", "ui_rank_up", "ui_event_comm", "ui_ship_lost", "evt_hull_alarm"],
 	"stings": ["sting_win", "sting_loss"],
 	"fleet": ["arrive_jump", "ui_map_fleet_jump", "ui_map_fleet_arrive"],
-	"terrain": ["evt_gravity_well", "evt_nebula_bed", "evt_asteroid_scrape"],
+	"terrain": ["ambient_bed", "evt_gravity_well", "evt_nebula_bed", "evt_asteroid_scrape"],
 	"collision": ["evt_ram_impact", "evt_torp_intercept"],
 	"death": ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent", "bass_drop", "wreck", "death_bed", "death_tail", "death_magazine"],
 	"damage": ["dmg_breach_vent", "dmg_breach_shear", "dmg_turret_knockout", "dmg_engine_fail", "dmg_shield_burnout"],
@@ -162,6 +162,9 @@ func _wired_1752(s) -> void:
 				continue
 			var fac := str(v).split(".")[0]
 			var wid := str(v).split(".")[1]
+			if cue == "engine" and fac == "craft":
+				_ok(tables["FAC_WPOOL"].has(wid), "%s is a craft engine for a real faction" % v)
+				continue
 			_ok(W.has(wid) and (tables["FAC_WPOOL"][fac] as Array).has(wid), "%s:%s is a real %s weapon" % [cue, v, fac])
 			if not W.has(wid):
 				continue
@@ -206,12 +209,16 @@ func _acid_thorns(s: Sfx) -> void:
 	var variant := "chorus.tendril"
 	for spec in [["gun_spine", variant, "wep_chorus_thorn"], ["hit_acid", variant, "imp_chorus_thorn"],
 			["hit_thorn_crumble", "", "imp_chorus_thorn_crumble"]]:
-		var path: String = "res://audio/clips/" + spec[2] + "_0.ogg"
-		var stream := Sfx._load(path)
 		var cue: Dictionary = s.cues.get(spec[0], {})
-		var layers := s._layers(spec[0], cue, spec[1]) if not cue.is_empty() else []
-		_ok(stream != null and layers.size() == 1 and layers[0]["st"] == stream,
-			"Acid Thorns %s:%s resolves to %s" % [spec[0], spec[1], path])
+		var names: Array = [spec[2] + "_0.ogg"]
+		if spec[0] == "gun_spine":
+			names.append("wep_chorus_thorn_waveh_more_t1.ogg")
+		for take in names.size():
+			var path: String = "res://audio/clips/" + names[take]
+			var stream := Sfx._load(path)
+			var layers := s._layers(spec[0], cue, spec[1], take) if not cue.is_empty() else []
+			_ok(stream != null and layers.size() == 1 and layers[0]["st"] == stream,
+				"Acid Thorns %s:%s resolves to %s" % [spec[0], spec[1], path])
 
 	var b := QuietBattle.new()
 	b.bot = true
@@ -349,18 +356,29 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	s.stop_all()
 	var wing := Node3D.new()
 	root.add_child(wing)
-	s.move_engine("wing_one", wing.get_position, "voidsworn", 0.34, false)
-	s.move_engine("wing_two", wing.get_position, "chorus", 0.34, false)
+	s.move_engine("wing_one", wing.get_position, "voidsworn", 0.34, false, true)
+	s.move_engine("wing_two", wing.get_position, "chorus", 0.34, false, true)
 	_ok((s.by_cue.get("engine", []) as Array).size() == 2, "two wings starting together both get a loop")
 	s.stop_tag("wing_one", false)
 	_ok((s.by_cue.get("engine", []) as Array).size() == 1, "ending one wing move leaves the other voice playing")
 	s.stop_all()
 	for fac in api.R.FACTIONS:
-		s.move_engine("a", wing.get_position, fac, 0.34, false)
-		s.move_engine("b", wing.get_position, fac, 0.34, false)
+		s.move_engine("a", wing.get_position, fac, 0.34, false, true)
+		s.move_engine("b", wing.get_position, fac, 0.34, false, true)
 		var pair: Array = s.by_cue.get("engine", [])
-		_ok(pair.size() == 2 and pair[0].players[0].stream == pair[1].players[0].stream, fac + " keeps the same recorded drive loop")
+		var set: String = s.cues.engine.variants["craft." + fac].layers[0].s
+		var takes: Array = s.clips[set]
+		var loops: Array = takes.map(func(st): return s._loop_copies.get(st))
+		_ok(pair.size() == 2 and pair.all(func(v): return v.players[0].stream in loops)
+			and (takes.size() == 1 or pair[0].players[0].stream != pair[1].players[0].stream),
+			fac + " uses its approved craft loop and alternates when it has more than one take")
 		s.stop_all()
+	s.move_engine("fallback_a", wing.get_position, "", 0.6, false)
+	s.move_engine("fallback_b", wing.get_position, "", 0.6, false)
+	var fallback: Array = s.by_cue.get("engine", [])
+	_ok(fallback.size() == 2 and fallback[0].players[0].stream == fallback[1].players[0].stream,
+		"unlisted engines keep the recorded loop without switching to the old pack")
+	s.stop_all()
 	# Fill the same pool used by real volleys, with the engine already running.
 	# Then start a second drive during saturation to cover both directions.
 	s.move_engine("pre_salvo", wing.get_position, "voidsworn", 0.34, false)
@@ -409,9 +427,11 @@ func _weapon_mix_2465(s: Sfx) -> void:
 		var mix: Dictionary = cue.get("take_gain_db", {})
 		for variant in mix:
 			var band := WeaponMix.reference_band(name, variant)
-			var trims: Array = mix[variant][str(band)]
 			var shape := WeaponMix.profile(name, band)
 			var extra := 1 if float(shape.body) > 0.0 else 0
+			var profile = mix[variant][str(band)]
+			var body_set := WeaponMix.body_set(name, variant, "")
+			var trims: Array = profile[body_set] if extra == 1 else profile
 			var key := "%s:mix:%s" % [name, variant]
 			_ok(trims.size() >= 4, key + " has at least four takes")
 			var takes := []

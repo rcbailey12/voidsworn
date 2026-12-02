@@ -32,9 +32,13 @@ func _run() -> void:
 		var args := ["--headless", "--fixed-fps", "60", "--path", ProjectSettings.globalize_path("res://"), "--script",
 			"res://fx/test/small_wreck_calm_check.gd", "--", "--child"]
 		var code := OS.execute(OS.get_executable_path(), PackedStringArray(args), out, true)
-		for line in str(out[0] if not out.is_empty() else "").split("\n"):
+		var log := "\n".join(out)
+		var script_error := "SCRIPT ERROR" in log
+		if script_error:
+			printerr(log)
+		for line in log.split("\n"):
 			if line.begins_with("SMALL_WRECK") or line.begins_with("  ok") or line.begins_with("  FAIL"): print("  [child] ", line)
-		check(code == 0, "the kills pass in their fixed-fps child process (exit %d)" % code)
+		check(code == 0 and not script_error, "the kills pass without script errors in their fixed-fps child process (exit %d)" % code)
 		print("SMALL_WRECK failures=%d" % failures)
 		quit(1 if failures else 0)
 		return

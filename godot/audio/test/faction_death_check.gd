@@ -3,13 +3,15 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1238 (Neon audit F5.1, F5.4): the real FX death, the real death sound observer and the real cue player together.
 # A Chorus cruiser and a Chorus Bio-Titan hold for their class's length before the skin ruptures (not 0.35 s like a drone),
 # get the kill slow-motion beat at the rupture, and every death cue they start is the Chorus's own (wet and breathing,
-# no steel layer). A Glasswright death ends in a glass shatter with no steel under it. A Sunward cruiser is unchanged.
+# no steel layer). A Glasswright death ends in a glass shatter with no steel under it. A Sunward cruiser uses its own steel.
 # Prints a timing trace: each cue's start on the effect clock, the variant it played and its clip sets.
 # Set DEATH_TRACE_OUT to also write the trace to that file.
 const FX := preload("res://fx/fx.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
 const STEEL := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge"]
+const SUNWARD_DEATH := {"death_powerdown": "death_powerdown_sunward_waveh", "death_vent": "death_vent_sunward_waveh",
+	"death_crack": "death_crack_sunward_waveh", "boom_l": "boom_l_sunward_waveh", "death_tail": "death_tail_sunward_waveh"}
 var fails: Array = []
 var trace: PackedStringArray = []
 var s: Node
@@ -133,7 +135,8 @@ func _one(fac: String, cls: String, size: float, want_split: float) -> void:
 	if fac == "chorus" or fac == "ithar":
 		for e in started:
 			for c in _clips(e.cue, e.variant):
-				_ok(not STEEL.has(c), "%s %s plays no steel layer (%s)" % [label, e.cue, c])
+				_ok(not STEEL.has(c) and not c in SUNWARD_DEATH.values() and c != "wreck_metal_waveh",
+					"%s %s plays no steel layer (%s)" % [label, e.cue, c])
 	if fac == "ithar":
 		var shatter := false
 		for e in started:
@@ -142,7 +145,8 @@ func _one(fac: String, cls: String, size: float, want_split: float) -> void:
 		_ok(shatter, label + " breaks with a glass shatter")
 	if fac == "voidsworn":
 		for e in started:
-			_ok(_clips(e.cue, e.variant) == _clips(e.cue, ""), label + " " + e.cue + " keeps its steel sound")
+			var want: Array = [SUNWARD_DEATH[e.cue]] if SUNWARD_DEATH.has(e.cue) else _clips(e.cue, "")
+			_ok(_clips(e.cue, e.variant) == want, label + " " + e.cue + " plays its approved steel or unchanged fallback")
 	s.stop_all()
 	d.free()
 	fx.release()

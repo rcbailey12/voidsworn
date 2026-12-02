@@ -61,10 +61,14 @@ func _run() -> void:
 	var proof: Dictionary = {}
 	if real_assets:
 		proof = JSON.parse_string(FileAccess.get_file_as_string(exports.path_join("variant_selftest.json")))
-		var log: Array = []
+		var out: Array = []
 		var status := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
-			"--script", "res://render/build_assets.gd", "--", "--ships-only", "--ships", exports.path_join("ships"), "--gen", gen], log, true)
-		check(status == 0, "real GLB cache builder: " + str(log).right(600))
+			"--script", "res://render/build_assets.gd", "--", "--ships-only", "--ships", exports.path_join("ships"), "--gen", gen], out, true)
+		var log := "\n".join(out)
+		var script_error := "SCRIPT ERROR" in log
+		if script_error:
+			printerr(log)
+		check(status == 0 and not script_error, "real GLB cache builder: " + log.right(600))
 		var data = JSON.parse_string(FileAccess.get_file_as_string(gen.path_join("manifest.json")))
 		if not data is Dictionary:
 			check(false, "asset builder wrote a manifest")
