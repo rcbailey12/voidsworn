@@ -953,17 +953,21 @@ func stop_tag(tag: String, cancel_pending := true) -> void:
 			if not cancel_pending:
 				_steal(v)
 				continue
-			_drop(v)
-			for p in v.players:
-				if is_instance_valid(p):
-					p.stop()
-					p.queue_free()
+			_stop_voice(v)
 
 
 func _drop(v: Dictionary) -> void:
 	var l: Array = by_cue.get(v.name, [])
 	l.erase(v)
 	active.erase(v)
+
+
+func _stop_voice(v: Dictionary) -> void:
+	_drop(v)
+	for p in v.players:
+		if is_instance_valid(p):
+			p.stop()
+			p.queue_free()
 
 
 func _steal(v: Dictionary) -> void:
@@ -1226,6 +1230,13 @@ func turn(kind: String) -> void:
 
 func sting(win: bool, owner: Node = null) -> void:
 	play("sting_win" if win else "sting_loss", {"sting_owner": owner} if owner != null else {})
+
+
+func stop_sting() -> void:
+	# Fallback sting players can be owned by the next screen, not by this battle's SFX node.
+	for cue in ["sting_win", "sting_loss"]:
+		for v in (by_cue.get(cue, []) as Array).duplicate():
+			_stop_voice(v)
 
 
 # the ambient bed as the browser plays it (sfx.js ambient and _ambSample): a low evolving synth bed (rumble, two beating

@@ -7949,6 +7949,7 @@ func _on_action(name: String, arg) -> void:
 			_toggle_opt(str(arg))
 		"to_title", "halt_exit":
 			hud.hide_menu()
+			sfx.stop_sting()
 			ended = true
 			var leaving := "recovery_quit" if name == "halt_exit" else "quit"
 			result = {"result": leaving, "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
@@ -7964,6 +7965,7 @@ func _on_action(name: String, arg) -> void:
 				_open_menu()
 				return
 			hud.hide_menu()
+			sfx.stop_sting()
 			ended = true
 			result = {"result": "save_quit", "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
 			_play_log_out("quit")
@@ -7973,6 +7975,8 @@ func _on_action(name: String, arg) -> void:
 			var outcome := str(result.get("result", ""))
 			if outcome == "win" or outcome == "loss":
 				_play_result_sound(outcome == "win", _gen)
+				if is_instance_valid(music):
+					music.carry_sting_on_continue()
 			hud.hide_end()
 			_finish(result)
 		"retreat":

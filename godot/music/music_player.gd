@@ -40,6 +40,7 @@ var _calm: AudioStreamPlayer
 var _hot: AudioStreamPlayer
 var _bed: AudioStreamPlayer
 var _sting: AudioStreamPlayer
+var _carry_sting := false
 var _bed_db := -14.0
 var _battle_gain := 0.0             # 0..1 master fade for the battle group
 var _battle_target := 0.0
@@ -226,8 +227,10 @@ func play_faction_preview(fac: String) -> void:
 
 
 func _play_single(id: String, mode: String) -> void:
-	# Continue may have just started the result sting. Let it finish over the title or map fade-in.
-	if mode == "preview":
+	# Only the Continue hand-off lets the current sting finish over one title or map fade-in.
+	if _carry_sting and mode != "preview":
+		_carry_sting = false
+	else:
 		_stop_sting()
 	if _single != null and _single.playing and _single.get_meta("id", "") == id:
 		_mode = mode
@@ -409,6 +412,10 @@ func defeat() -> bool:
 	return _sting_play("defeat")
 
 
+func carry_sting_on_continue() -> void:
+	_carry_sting = _sting.playing
+
+
 # Issue 1448: true when the player will hear this music sting (music on, volume up and the track found), so the battle
 # plays its own synth sting only when the music cannot (two victory sounds at once before).
 func _sting_play(kind: String, slot := "") -> bool:
@@ -432,10 +439,12 @@ func _sting_play(kind: String, slot := "") -> bool:
 
 
 func _on_sting_done() -> void:
+	_carry_sting = false
 	sting_finished.emit(String(_sting.get_meta("kind", "")))
 
 
 func _stop_sting() -> void:
+	_carry_sting = false
 	_sting.stop()
 	_sting.stream = null
 	if _sting.has_meta("kind"):

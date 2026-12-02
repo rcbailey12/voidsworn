@@ -101,6 +101,8 @@ class HudEar extends CanvasLayer:
 		end_shown.emit()
 	func hide_end() -> void:
 		pass
+	func hide_menu() -> void:
+		pass
 
 class ResultApi extends RefCounted:
 	var outcome := "win"
@@ -678,9 +680,11 @@ func _run() -> void:
 	fx.free()
 	await _issue_1448(s, m)
 	await _issue_2659(s, m)
-	await _result_continue_2659(true, true)
-	await _result_continue_2659(true, false)
-	await _result_continue_2659(false, true)
+	await _result_exit_2659(true, true)
+	await _result_exit_2659(true, false)
+	await _result_exit_2659(false, true)
+	await _result_exit_2659(true, false, "to_title")
+	await _result_exit_2659(false, false, "to_title")
 	s.free()
 	m.free()
 	# Let the audio server release the playback objects before shutdown.
@@ -746,7 +750,7 @@ func _issue_2659(s: Node, m: Node) -> void:
 	b.free()
 
 
-func _result_continue_2659(music_on: bool, long_death: bool) -> void:
+func _result_exit_2659(music_on: bool, long_death: bool, action := "continue") -> void:
 	var m := ResultMusic.new()
 	root.add_child(m)
 	m.set_on(music_on)
@@ -783,11 +787,11 @@ func _result_continue_2659(music_on: bool, long_death: bool) -> void:
 	await card.end_shown
 	_ok(b._final_explosion_pending() == long_death and m.starts + fallback.size() == (0 if long_death else 1),
 		"2659: the end card is ready without interrupting a pending death or replaying a settled result")
-	b._on_action("continue", null)
+	b._on_action(action, null)
 	await _frames(3)
 	_ok(at_finish == [1] and not is_instance_valid(b) and m.starts == (1 if music_on else 0)
 		and fallback == ([] if music_on else ["sting_loss"]),
-		"2659: Continue plays one result before retirement (long death=%s, music=%s, at finish=%s)" % [long_death, music_on, at_finish])
+		"2659: %s finishes with one result start (long death=%s, music=%s, at finish=%s)" % [action, long_death, music_on, at_finish])
 	var carried := m._sting.playing
 	if not music_on:
 		# The extra player is the fallback on the tactical bus, not a muted copy of the fanfare.
@@ -795,7 +799,8 @@ func _result_continue_2659(music_on: bool, long_death: bool) -> void:
 		for player in m.get_children().slice(music_players):
 			if player is AudioStreamPlayer and player.bus == "ui" and player.playing:
 				carried = true
-	_ok(carried, "2659: result is still playing after the title takes over (music=%s)" % music_on)
+	_ok(carried == (action == "continue"),
+		"2659: only Continue keeps the result playing on the title (action=%s, music=%s)" % [action, music_on])
 	m.release()
 	m.free()
 
