@@ -3,7 +3,8 @@
  "receipts": {
   "pc-out-sound2366waveh": "22bad8b263c4c843a91738ca23213aed5a4e2f2f",
   "pc-out-waveh-redo": "3fec2890d7fd117aeb887a5a95a5074e5139b5d8",
-  "pc-out-waveh-reroll3": "4bba9118c8f145834031b10292af0c212cfa53da"
+  "pc-out-waveh-reroll3": "4bba9118c8f145834031b10292af0c212cfa53da",
+  "pc-out-waveh-reroll4": "551b02ff2c310e19ed0f4ea86ca2e07b8b3708ac"
  },
  "runtime_wiring": [
   {
@@ -12,7 +13,12 @@
    "hook": "godot/audio/sfx.gd:ambient_start",
    "action": "ambient_start calls terrain_bed(\"ambient_bed\", true) for the indexed stereo wrap with the old rumble level, while keeping the separate recorded bridge overlay.",
    "old_gain": 0.0411,
-   "check": "Gate 3 checks one full-length looping ambient_bed on the ambient bus, the bridge player, no old synth load and stop_all cleanup."
+   "check": "Gate 3 checks one full-length looping ambient_bed on the ambient bus, the bridge player, no old synth load and stop_all cleanup.",
+   "mastering": "Invert right-channel polarity on the original mastered t4. Preserve the stereo level, the 120 ms wrap and its 23.88 s length.",
+   "mono_fold_db": {
+    "before": -3.6,
+    "after": -2.49
+   }
   },
   {
    "id": "strike_craft_engine",
@@ -29,7 +35,7 @@
     10,
     15,
     23,
-    40
+    42
    ],
    "heavy_battery_role": {
     "kind": "battery",
@@ -46,9 +52,9 @@
     "ithar": "weapon_body_crystal_waveh",
     "deathless": "weapon_body_obsidian_waveh"
    },
-   "action": "Keep force and band in WeaponWeight for both FX and audio. Derive the heavy battery role from damage, range and critical rating, never shot count or display name. Keep the existing Weight.salvo call for the tail. Select body set from shooter faction on fire and struck faction on hits and shields, with the metal set only for unknown or metallic factions. Keep the original attacks and body windows. The new fire targets keep a 4 LU gap between the Lance array and Corona arc. Pass the selected body set per route to weapon_loudness.js and rebuild take_gain_db after picks. If a cue and variant can use more than one body set, measure and select trims by body set as well as band and take.",
+   "action": "Keep force and band in WeaponWeight for both FX and audio. Derive the heavy battery role from damage, range and critical rating, never shot count or display name. Keep the existing Weight.salvo call for the tail. Select body set from shooter faction on fire and struck faction on hits and shields, with the metal set only for unknown or metallic factions. Keep the original attacks and body windows. The new fire targets keep a 4 dB RMS target gap between the Lance array and Corona arc. Pass the selected body set per route to weapon_loudness.js and rebuild take_gain_db after picks. If a cue and variant can use more than one body set, measure and select trims by body set as well as band and take.",
    "check": "weapon_weight_check proves all six bands are occupied and the heavy salvos rank above their light counterparts. Gate 3 checks the source of each new body on actual fire, contact and shield voices. weapon_loudness verifies trims by route, body set, band and take.",
-   "fire_lufs": [
+   "fire_rms_db": [
     -30,
     -29,
     -28,
@@ -933,6 +939,24 @@
    ]
   },
   {
+   "id": "chunk_cool_eclipse_waveh",
+   "cue": "chunk_cool",
+   "set": "chunk_cool_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "chunk_cool_eclipse_waveh_reroll4",
+     "take": "t4",
+     "relay": "pc-out-waveh-reroll4",
+     "sha256": "b22a427b1851bf033d6aa8408a309540552e5973920703f118171c93a9dbbcb9",
+     "file": "chunk_cool_eclipse_waveh_reroll4_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
    "id": "hulk_vent_sunward_waveh",
    "cue": "hulk_vent",
    "set": "hulk_vent_sunward_waveh",
@@ -1232,6 +1256,24 @@
    ],
    "variants": [
     "deathless"
+   ]
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh",
+   "cue": "death_powerdown",
+   "set": "death_powerdown_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_powerdown_hullbreaker_waveh_reroll4",
+     "take": "t3",
+     "relay": "pc-out-waveh-reroll4",
+     "sha256": "9e121f666960505634f1025390fe081a32f2a898afd997abe8974dfc2265411d",
+     "file": "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
    ]
   },
   {

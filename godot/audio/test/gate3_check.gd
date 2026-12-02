@@ -160,9 +160,10 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 			s.play(name, {"variant": v})
 			_check(not s.by_cue.get(name, []).is_empty(), name + ":" + v + " starts")
 			s.stop_all()
-	_check(taken.size() == 89, "all 89 approved recordings, including both shield reassignments")
-	_check(not s.cues.chunk_cool.variants.has("deathless") and not s.cues.death_powerdown.variants.has("corsair"),
-		"the two rejected variants retain today's fallback")
+	_check(taken.size() == 91, "all 91 approved recordings, including the fourth re-roll and both shield reassignments")
+	_check(_has_layer(s.cues.chunk_cool.variants.get("deathless", {}), "chunk_cool_eclipse_waveh")
+		and _has_layer(s.cues.death_powerdown.variants.get("corsair", {}), "death_powerdown_hullbreaker_waveh"),
+		"the Eclipse wreck and Hullbreaker reactor use their approved replacement sets")
 	_check(not _has_layer(s.cues.shield_break, "shieldShimmer") and not _has_layer(s.cues.shield_break, "debris")
 		and _has_layer(s.cues.shield_break.variants.ithar, "shd_break_prismatic"), "only the base shield break loses old layers")
 	_check(not s.cues.shield.variants.has("chorus") and not s.cues.shield.variants.has("deathless"),

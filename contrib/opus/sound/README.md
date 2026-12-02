@@ -98,7 +98,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 ## Wave H (issue 2366)
 
 - [Live wiring](wiring_waveh_live.json) records the source take, relay commit and input SHA-256 for each of
-  the 89 recordings from [Dec 1](waveh_picks_ryan_1201.json) and [Dec 2](waveh_picks_ryan_1202.json).
+  the 91 recordings from [Dec 1](waveh_picks_ryan_1201.json), [Dec 2](waveh_picks_ryan_1202.json) and the fourth re-roll.
   Top-ups rotate with the selected original. Appends keep earlier takes, except the selected Glasswright
   Pulsar redo replaces its brighter take on the live route. Unpicked routes keep their old sound. Most replacement
   routes have fewer than four approved files. No unpicked files were used to reach four.
@@ -106,7 +106,9 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   8 kHz low-pass. The metal glance t4 is pitched down three semitones and low-passed at 4 kHz. The two recorded
   base shield-break takes play at 0.79x to preserve the tail without the old delayed layers. The prismatic break is unchanged.
 - The battle bed wraps in stereo. The death bed and the six ship and six craft drives wrap in mono. Each wrap uses a
-  120 ms overlap, with no fade to silence. The bridge layer is unchanged. The three alien body clips are indexed
+  120 ms overlap, with no fade to silence. Battle bed t4 keeps its stereo wrap and level. Inverting the right channel
+  in mastering reduced the mono fold loss from 3.60 to 2.49 dB and the worst 250 ms dip below 65 Hz from 6.83 to 5.38 dB.
+  The bridge layer is unchanged. The three alien body clips are indexed
   under the original attacks, and the shared weight table and measured trims account for the selected body material.
   Chorus and Glasswright bodies use 90 Hz and 115 Hz high-pass filters to bring out harmonics audible at half speed.
 - The Godot Gate 3 check covers the live route and indexed take for each row, the battle bed's start and stop, all
@@ -185,10 +187,12 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_waveh_reroll3.json --out "$env:TEMP\elevenlabs_waveh_reroll3_dry" --max-credits $wavehMax --dry
   ```
 
-### Wave H fourth re-roll (staged only)
+### Wave H fourth re-roll
 
-- [Generation](elevenlabs_waveh_reroll4.json) and [wiring](wiring_waveh_reroll4.json) stage four candidates each
-  for Eclipse obsidian cooling and Hullbreaker reactor power-down. The existing fallbacks stay in the game.
+- [Generation](elevenlabs_waveh_reroll4.json) and [wiring](wiring_waveh_reroll4.json) staged four candidates each.
+  Ryan picked `chunk_cool_eclipse_waveh_reroll4_t4` and `death_powerdown_hullbreaker_waveh_reroll4_t3`
+  on Dec 2 at 17:59 UTC. Both now replace the base fallbacks for their factions. Their game windows are unchanged
+  at 1.5 and 0.6 seconds respectively. The two mono masters use the Gate 3 path and the re-roll's 8 kHz low-pass.
 - Dry run from the repo root. Expect eight takes at 400 credits, with no requests sent.
 
   ```powershell

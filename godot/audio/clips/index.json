@@ -931,5 +931,11 @@
 ],
 "weapon_body_obsidian_waveh": [
 "weapon_body_obsidian_waveh_reroll_t4.ogg"
+],
+"chunk_cool_eclipse_waveh": [
+"chunk_cool_eclipse_waveh_reroll4_t4.ogg"
+],
+"death_powerdown_hullbreaker_waveh": [
+"death_powerdown_hullbreaker_waveh_reroll4_t3.ogg"
 ]
 }

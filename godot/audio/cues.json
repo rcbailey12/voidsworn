@@ -3260,6 +3260,19 @@
      }
     ],
     "synth": []
+   },
+   "corsair": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "death_powerdown_hullbreaker_waveh",
+      "g": 0.556,
+      "r": 1,
+      "d": 0,
+      "pj": 0.025
+     }
+    ],
+    "synth": []
    }
   }
  },
@@ -3704,6 +3717,19 @@
      {
       "s": "chunk_cool_hullbreaker_waveh",
       "g": 0.412,
+      "r": 1,
+      "d": 0,
+      "pj": 0.025
+     }
+    ],
+    "synth": []
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "chunk_cool_eclipse_waveh",
+      "g": 0.483,
       "r": 1,
       "d": 0,
       "pj": 0.025
