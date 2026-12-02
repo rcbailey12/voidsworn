@@ -121,6 +121,8 @@ pigments and seam cooling on the actual wreck pieces.
 
 Times are seconds from the killing blow. Sizes are at 1080 at the battle camera.
 
+No death draws a grey front ring or core shock ring, at any size, in any faction (R518, Ryan Dec 2 2026; capitals since issue 2375, Glasswrights since R487). The core flash is followed only by narrow wisps venting from the torn faces along the break (as for capitals below). Chorus keep their rupture, Glasswrights their glittering dust, acid kills no vapour.
+
 ### Cruiser (and any flagship of cruiser size)
 
 | Beat | When | What the player sees |
