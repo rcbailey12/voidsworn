@@ -1092,13 +1092,12 @@ void fragment() {
 
 # Oriented rings. a1 = (normal, life); a3 = (size0, size1, kind, seed); a4 = (period, speed, drag, 0).
 # See RingKind in fx.gd.
-const RING_DEATH_FRONT := 5
 const RING_RIFT_ARCH := 11
 const RING_RIFT_SCAN := 12
 const RING := """
 shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + COMMON + ("\nconst int RING_DEATH_FRONT = %d;\nconst int RING_RIFT_ARCH = %d;\nconst int RING_RIFT_SCAN = %d;\n" % [RING_DEATH_FRONT, RING_RIFT_ARCH, RING_RIFT_SCAN]) + """
+""" + COMMON + ("\nconst int RING_RIFT_ARCH = %d;\nconst int RING_RIFT_SCAN = %d;\n" % [RING_RIFT_ARCH, RING_RIFT_SCAN]) + """
 varying vec2 vUv;
 varying vec4 vCol;
 varying vec4 vInfo;
@@ -1146,15 +1145,8 @@ void vertex() {
 				size = mn;
 			}
 		}
-		if (rk == RING_DEATH_FRONT) {
-			// Read at a low angle too. The noise breaks the front up instead of drawing a clean circle.
-			vec3 centre_view = (VIEW_MATRIX * (MODEL_MATRIX * vec4(c, 1.0))).xyz;
-			size = max(size, px_world(a4.w, -centre_view.z, PROJECTION_MATRIX) * mix(0.24, 1.0, g));
-			POSITION = PROJECTION_MATRIX * vec4(centre_view + vec3(VERTEX.xy * size, 0.0), 1.0);
-		} else {
-			vec3 p = c + (t1 * VERTEX.x + t2 * VERTEX.y) * size;
-			POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(p, 1.0)));
-		}
+		vec3 p = c + (t1 * VERTEX.x + t2 * VERTEX.y) * size;
+		POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(p, 1.0)));
 		vUv = VERTEX.xy * 2.0;
 		vCol = vec4(a2.rgb, a2.a * rb);
 		vInfo = vec4(t, a3.z, a3.w, age);
@@ -1200,13 +1192,6 @@ void fragment() {
 	} else if (k == 3) {
 		float d1 = (r - 0.93) / 0.03;
 		add = vCol.rgb * exp(-d1 * d1) * spow(1.0 - t, 2.0) * vCol.a;
-	} else if (k == RING_DEATH_FRONT) {
-		float n = fbm(p * 4.5 + vec2(seed * 8.0, t * 1.8));
-		float ragged = (r - mix(0.77, 0.94, n)) / mix(0.07, 0.13, t);
-		float envelope = smoothstep(0.03, 0.38, t) * (1.0 - smoothstep(0.45, 1.0, t));
-		// A slow, bounded colour wash, not a second flash. Premultiplied so the front cannot go HDR.
-		alpha = min(0.18, exp(-ragged * ragged) * smoothstep(0.28, 0.70, n) * vCol.a * envelope);
-		base = clamp(vCol.rgb, 0.0, 1.0);
 	} else if (is_rift_ring(k)) {
 		// Shared rift/pulse edge: contour, soft membrane and a slow moving filament on the same plane.
 		float d = r;
@@ -1258,7 +1243,7 @@ void fragment() {
 }
 """
 
-const RING_HARMONIC := 6   # crystalline pulse (5 reserved for the death front)
+const RING_HARMONIC := 6   # crystalline pulse (5 retired, issue 2669)
 
 # Ribbons along a straight line: plumes, beams, arcs. VERTEX = (s along 0..1, side -0.5..0.5).
 # a0 = (origin, kind); a1 = (dir, length); a2 = (colour, intensity); a3 = (width0, width1, seed, 0);

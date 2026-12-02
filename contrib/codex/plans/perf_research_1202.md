@@ -1,0 +1,99 @@
+# Battle performance on Ryan's RTX 5080
+
+**First, finish the installed-hull cold-load proof on PR #2665.** The worst ship frame fell from 279.425 to 89.216 ms between runs 2 and 3. Run 3 still missed both 50 ms limits. Its slowest ship frame spent 55 ms before drawing and 34 ms in the draw. Seven other frames each spent 70 to 78 ms drawing after one material assignment. After that gate, hull preparation accounted for 6.988 seconds, about 36% of the 19.475 seconds to play. [Run 2 result][cold2] · [Run 3 result][cold3] · [Run 3 frames][frames]
+
+During combat, PR #2357 already cut the 1080p storm battle's p99 frame from 8.09 to 6.65 ms and the deaths p99 from 9.49 to 7.88 ms. An earlier #207 4K GPU median was **4.911 ms**, with the fleet and build pinned in that receipt. At 4K the gate measures **GPU median**, and at 1080p it measures **frame median**. Both limits are 12.5 ms on scene #207, leaving part of a 16.7 ms frame for other work. [Solo combat receipt][combat] · [4K gate receipt](../../opus/perf_1262/run1f/summary_F.txt) · [RULEBOOK 3.9](https://github.com/rcbailey12/voidsworn/blob/3a4ed12f9dd4df7391fc879cecb537934b1f5197/docs/RULEBOOK.md#L551)
+
+## Ranked work
+
+Ranks weigh how often the player feels the cost, the size of the measured effect and the work the area owner has already done. A fix the owner has already built ranks first because a single proof run can clear the load gate. The measured 4K memory peaks rank below the visible hitches. The receipts record allocation and leave paging unmeasured. Run counts are estimates of additional agent runs. The first two items share one PC proof. File lines refer to main `3a4ed12f` unless a candidate commit is named. Ownership follows [R498 and the hot-file order](../../opus/plans/backlog_path.md#0a-who-owns-what-r498-ryan-nov-30-2026-2156-utc).
+
+### 1. First hull frame on the main thread
+
+At run-3 commit `6b603d70`, `godot/fx/fx_hull.gd:1151` unpacks all surface arrays on the main thread. On I15_11, one compressed surface has 539,127 vertices and 2,300,832 indices. The geometry snapshot alone took **53.813 ms** of a 53.818 ms build slice. Run 2's longest slice was 70.546 ms. [Load result][cold3] · [Candidate change][neon]
+
+**Destruction and load, #2466 / Neon #2655 on PR #2665. One proof run shared with rank 2.** Commit `1cfd7cec`, retained in PR head `c16ce2fe`, takes the packed snapshot and decodes only positions and indices on the worker. Keep its cancellation, fallback and seeded geometry checks. If the slice still fails, time the fallback and room LOD readback separately before changing either.
+
+### 2. Cold material and first visible draw
+
+At `6b603d70`, `godot/render/ship_view.gd:517` makes the faction material and line 521 assigns the override. Seven I15_11/D22_23 frames each registered five Surface pipelines for one material, zero new meshes and **70 to 78 ms draw**. Separately, `godot/render/stage_in.gd:190` copies a near plane of 15 onto a camera two units from the proxy. Twelve warm frames compiled zero pipelines. Attached frame two logged 16 specializations on I15_11 and 10 on D22_23. Together the seven single-material draws account for about 520 ms in the log. The specialization count shows when the new variants appeared. The timing columns distinguish the CPU and draw costs. [Trace lines 83 to 97 and 321 to 330][frames] · [Board review][review]
+
+**#2655 / #2466, with #2569 for any paint change. Shared proof, then 1 conditional implementation run.** Candidate `1cfd7cec` fixes the clip range at `godot/render/stage_in.gd:204`, shares the battle environment and distinguishes the texture channel settings. The follow-up at `b3a06dc3` added the lifted-capital fixture and tracked each mesh's first visible draw. At `c16ce2fe`, `godot/bench/load_1434.gd:215` starts the draw timer after that scan. Use both signals on the PC. If the seven single-material frames remain, prepare the actual shared hull material/pass combinations once, earlier under the existing cover, and reuse them on attach. Compare total ready time and worst cover frame as well as the ship limits. Require a smaller stall or shorter wait across the entire load. [Lifted-capital review][lift] · [Live-layer fix][reveal] · [Timer fix][timer]
+
+### 3. Time before the player can act
+
+Run 3 spent **6.988 s** in `prepare_hulls`, 2.882 s in hull debris and 1.801 s in FX warm-up. At `godot/fx/fx.gd:1977` a whole shield build runs before the budget check. One covered frame logged **292 ms** of shield prep and zero pipelines. A later cut-phase frame included an 82 ms shield pose. The parent phase also schedules cuts at `godot/fx/fx.gd:2022`. The trace labels 913 frames in this phase as cuts in progress, including frames that installed shields. A pending cut can spend several frames waiting on workers. [Phase totals][cold3] · [Frame 797 and following][frames]
+
+**Destruction #2494/#2665, then #2503. Two runs.** Time skin lookup, pose, collider, worker wait and piece installation individually on a first hull and a repeated hull. Reuse the existing skin and pose caches at `godot/fx/fx_ship.gd:991` and `godot/fx/fx_ship.gd:1013`. If shield setup leads, move array work off the main thread and budget the attach. If cut waits lead, reuse identical cut inputs by hull revision and recipe, preserving seeded variation. Preserve the fitted contact point and the existing cold-kill time.
+
+### 4. FX warm-up and first salvo
+
+`godot/fx/fx.gd:2553` exercises effect types under cover. Run 3 frame 1761 was **102.654 ms**, including 97 Surface pipelines. Frame 1767 was **171.589 ms**, including 42 compilations. Weapon colour, flow and thickness textures are loaded and cached at `godot/fx/fx_weapons.gd:981`. The optional layer scripts load on demand at `godot/fx/fx_layers.gd:34`. The extra cost of the proposed enabled wave is an **estimate** until its paired proof. [Frame trace][frames] · [Effects acceptance plan](../../opus/plans/layered_effects_plan.md#3-the-steps)
+
+**Effects #2419 for deaths and pilot assets, #2436 for weapons. One measurement run, one fix if needed.** On the actual candidate, count unique material/pass keys and resident atlas textures in the default, off and all configurations. Warm shared combinations once and pace the expensive families. Confirm the first salvo, shield hit and death stay free of late shader work.
+
+### 5. 4K storm transparency
+
+Dense-storm draw masking historically saved **5.186 ms GPU at High** and **2.205 ms at Max**. That measures the entire gas-card contribution on that build. Main already bounds the cards and samples a baked lattice at `godot/world/world_living.gd:861`. A later combined pass moved 4K dense GPU median from 4.700 to 3.383 ms. Remaining savings are an **estimate**. [Isolation results](../perf_1118/README.md) · [Later paired run](../../opus/perf_1262/run1f/summary_F.txt)
+
+**Proposed R498 handoff to #2595/#1502 for world weather and #2419 for combat lights. The table assigns no separate weather owner. One isolation run, one conditional fix.** Repeat the same storm seed and camera with cards masked and with volumes masked separately. If cards still dominate, trim the transparent area drawn around each puff or tighten patch bounds. Compare cloud coverage, lightning and ship contrast at High and Max.
+
+### 6. 4K texture memory
+
+In the #1780 warm planet battle the renderer peaked at **4,119 MiB video / 2,850 MiB texture**, versus 3,755 / 2,526 on storm and 3,682 / 2,425 on belt. The planet bake images held 469.3 MiB. Two of them, the 8192 by 4096 relief height and mask built at `godot/world/world_bake.gd:850`, accounted for 170.7 and 85.3 MiB including mips. `godot/world/world_bake.gd:149` uploads a texture per image identity and line 160 trims by image count. In #2302, BC7 saved **144 MiB steady planet texture** and 48 MiB on storm. Cold planet ready time grew 3.246 s and peak video rose 12.1 MiB on the encoder-capable runtime. [Native 4K receipts][native] · [BC7 paired results][bc7]
+
+**#2595/#1502 shared world bake, with #2302 as the compression baseline. One attribution run, one conditional fix.** Record held images, texture IDs and bytes across map, battle, leave and a second battle. Evict unheld large entries first if memory stays high. Check actual shipped-template encode support at `godot/world/world_bake.gd:456`. Preserve precision in relief and data maps.
+
+### 7. Ship detail, station draws and map residency
+
+The 4K station fixture gained **2.051 ms GPU** from stock LOD against forced full detail. Visible primitives fell from 16.70M to 3.94M. `godot/render/build_assets.gd:469` already builds LODs and line 518 walks the material maps. At 8 bits/texel with full mips, one unique square 4K BC7 colour or BC5 normal map is about **21.3 MiB**, a 2K one 5.3 MiB (**estimate**, before allocator overhead). Count shared maps once. [Hull isolation](../perf_1118/README.md) · [Ship map bands](https://github.com/rcbailey12/voidsworn/blob/3a4ed12f9dd4df7391fc879cecb537934b1f5197/.claude/rules/ships.md#L173)
+
+**#2483/#2602 ship kits, #2569 exterior materials, #2486 station, #2503 for cut rooms. One pilot run, one fix at the owning kit if justified.** Inventory actual texture RIDs, formats, dimensions and LOD index bytes in an intact and wounded fleet. Keep the room-partition fixture's six LODs per test surface, then compare an installed hull at 170 and 26. Try a simpler station shadow mesh only if the shadow pass leads. Reuse pilot results on the faction builds.
+
+### 8. Sky bake and steady sky draw
+
+`godot/world/world.gd:573` requests a 4096 by 2048 sector sky on High/Max. Line 580 selects up to 48 march steps for the bake. The battle shader then samples the bake and evaluates three star grids at `godot/world/world_sky.gd:497`. One RGBA8 base image that size is **32 MiB before mips (estimate)**. Run 3 spent only **3 microseconds** waiting at the initial sky-read check. That narrow timer excludes the world bake, radiance and per-pixel draw. [Run 3 breakdown][cold3]
+
+**#2595 sky build with #1502 banding, one run in the planned sky proof.** Reuse the sector bake across stops and the selected P1/ST-B art. Measure cold bake completion, warm cache hit, upload and steady GPU independently. Use `godot/world/stop_sky_timing.gd:3` for the same-sector stop after priming the plain sky. Use a fixed-camera 4K pair to isolate the star grids before considering a baked mask. Keep the existing incremental radiance update and the three-stage look.
+
+### 9. Crowded HUD and hover
+
+`godot/scenes/battle/battle.gd:9012` updates visible-HUD plates each frame. Line 9106 copies per-ship state. `godot/ui/battle/ship_plate_layer.gd:88` sorts plates and line 153 scans occupied rectangles for a fit. An earlier profiler counted **17,304 nameplate updates in 720 frames**. Current plate time is an **estimate**. The plate already skips unchanged text at `godot/ui/battle/ship_plate.gd:38`. [Profile and method](../perf_1118/README.md)
+
+**Phase 3 B1/B2 HUD owner after #2565/#2545 and the #2503 handoff. One run within the plates job.** Create the full plate only for the selected, hovered, aimed and targeted ships plus kill-camera participants. Repack when anchors, blockers or content change. Compare stationary, pan and hover paths in a packed 12-ship fight, including click-through and kill framing.
+
+### 10. Occasional death frame
+
+On the merged #2357 candidate a **20.68 ms** split frame included 3.3 ms of breakup, zero piece mesh work and 4.47 ms total measured FX. The remaining time has no confirmed owner in the trace. `godot/fx/fx_death.gd:4692` enters breakup and `godot/fx/fx.gd:1821` finishes pieces with no deadline on that path. [Paired timing and outlier][combat] · [Issue #2336](https://github.com/rcbailey12/voidsworn/issues/2336)
+
+**Destruction #2503 then #2419, one diagnostic run.** Time the full split including collision, scene attachment, physics and render submission on overlapping deaths. Change only a repeatable leading cost. Keep the existing worker-built meshes, priority for dying ships and time to first pieces.
+
+## What the engine and export actually do
+
+- Godot's **Mesh, Surface, Draw, Canvas and Specialization** counters identify when a pipeline was requested. Loading a mesh can prepare its base passes. Adding the actual material override introduces more information. Specializations run in the background. Record elapsed main/render CPU and GPU time alongside each counter. Match MSAA, environment, shadows and vertex format between the warm viewport and the real draw. Run 3 began with a 3.0 MB Vulkan cache and 0.6 MB shader cache already present at the probe's starting sample. Godot's disk cache and the GPU driver's own cache are independent. Record the starting bytes, driver version and cache history for each arm. A fresh game profile proves only that profile is fresh. [Godot 4.7 pipeline compilation](https://docs.godotengine.org/en/4.7/tutorials/performance/pipeline_compilations.html) · [Cache setting](https://docs.godotengine.org/en/4.7/classes/class_projectsettings.html#class-projectsettings-property-rendering-rendering-device-pipeline-cache-enable) · [Cache receipt][cold3]
+- **The Windows preset already enables the shader baker** at `godot/export_presets.cfg:28`, and Windows selects Vulkan at `godot/project.godot:43`. The regular pack job uses a headless export at `tools/pc/jobs/g2_export.bat:48`. Godot documents that the baker needs a GPU-backed export and produces intermediate shader code. The hardware and driver still create final pipelines. **PC runner #2340, one optional proof run (estimate).** Compare two disposable exports of the same SHA, headless and GPU-backed Vulkan. Inspect the pack/export log for baked shaders, then measure cold launch, first battle and warm relaunch. Keep this separate from the #2665 source-project gate. Godot 4.7's per-pass uniform buffers and 4.7.2's Windows mouse-polling fix are already in the tested engine. [Shader baker](https://docs.godotengine.org/en/4.7/tutorials/performance/pipeline_compilations.html#shader-baker) · [4.7 release](https://godotengine.org/releases/4.7/) · [4.7.2 maintenance notes](https://godotengine.org/article/maintenance-release-godot-4-7-2/)
+- **Mesh compression, LOD and occlusion save different work.** Packed attributes reduce vertex storage and bandwidth. Expanding every attribute to read only positions can still stall the CPU. Native LOD chooses index detail by projected size, so retain the original LOD indices on exposed rooms. Occlusion uses a CPU buffer and can skip an object only when its whole bounding box is hidden. The open board offers few such views. A close station approach with a static opaque blocker is the first worthwhile occlusion A/B if rank 7 shows a draw bottleneck. [Mesh compression](https://docs.godotengine.org/en/4.7/classes/class_mesh.html#class-mesh-constant-array-flag-compress-attributes) · [Mesh LOD](https://docs.godotengine.org/en/4.7/tutorials/3d/mesh_lod.html) · [Occlusion culling](https://docs.godotengine.org/en/4.7/tutorials/3d/occlusion_culling.html)
+
+## Next PC receipts, in order
+
+1. **Cold load on the #2665 candidate after review.** Pin `c16ce2fe` or its reviewed successor. Use its `tools/pc/jobs/CODEX2466_COLD_LOAD.bat` and `godot/bench/load_1434.gd` with the matched installed hull manifest, Eclipse plus station, I15_11 and D22_23. Reproduce the historical 2560 by 1377 Forward+ window first. Save build slice, longest ship frame, first visible draw, source counters, per-phase wall time, cover continuity and time to play. Both the longest ship frame and the longest CPU build slice must be **at most 50 ms** at `c16ce2fe`, `godot/bench/load_1434.gd:538`. Also require the clean Eclipse/station log and a positive warm-up coverage signal on a cold profile. Pair with a same-profile relaunch to identify cache-sensitive work. Keep the import duration outside player load time. The last published run here is run 3 at `6b603d70`. The subsequent candidate has source and headless coverage. Its cold Forward+ result is pending. [PR #2665 head and checks][timer] · [Issue #2466](https://github.com/rcbailey12/voidsworn/issues/2466)
+2. **Combat timing, then attribution.** Run `godot/bench/scene_gate.tscn` on the same installed assets, quality, shield, seed and camera. Use `base,res_2160` for #207, three sessions per arm. For death tails repeat #2357's five launches per arm, three sessions each, `base,deaths --trace`. Record median, p99, worst frame, frames above 16.7 and 33 ms, GPU ms, FX bins and late shaders. Use `hud_off` and a separate `--profile` pass for plates, and the saved dense-storm gas-card mask in `contrib/codex/perf_1118/perf_1118.gd:301` for weather. The gate's 2160 mode scales 3D in a 1080p window. Measure actual 4K UI layout separately. [Bench modes](https://github.com/rcbailey12/voidsworn/blob/3a4ed12f9dd4df7391fc879cecb537934b1f5197/godot/bench/scene_gate.gd#L18) · [Raw #2357 timing][timing]
+3. **Native-resolution memory.** Use `godot/bench/performance_1780.gd` with the #1780 cold/warm pairs at 2160, default AA, storm/belt/planet. Save peak video and texture bytes, steady texture and buffer bytes, bake format/bytes and first-death trace. For the fleet pilot add dedicated/shared GPU memory and samples at title, pre-attach, ready, overlapping kills, return to map and the next battle. Fresh-process pairs isolate configurations. The in-process return distinguishes reusable caches from retention that grows each battle. The earlier default 4K planet GPU median was 3.915 ms on #1780's fixture (candidate `df9babcf`, NVIDIA driver `32.0.16.1742`). Re-establish #207 headroom on the change under test. [Raw 4K timing and memory][native]
+4. **Look and interaction on the same SHA.** Use `tools/pc/jobs/look_bench.bat` at 170 and 26 for pearl/glass, exposed rooms, shield contact, weapon impacts, storm and the P1/ST-B sky. Check the HUD in the 12-ship interaction fixture. The #2357 look pair found matching stills in five skies, storm lightning timing differences, and allowed near-side hit movement. Keep that comparison as the visual reference. Time runs use the Board's solo GPU queue and `tools/pc/tmo.bat`. Take look captures separately after green checks and review. [Look receipt][look] · [Board's visual reading][lookread]
+
+Refs #2674.
+
+[cold2]: https://github.com/rcbailey12/voidsworn-relay/blob/8e8cc8b627c0b73734d888b795602641d60c0b8c/out_20261201_192844_12888/cold/load_result.txt
+[cold3]: https://github.com/rcbailey12/voidsworn-relay/blob/384e366afc39e2d183dea80e462fff781b757ca3/out_20261201_214602_2488/cold/load_result.txt
+[frames]: https://github.com/rcbailey12/voidsworn-relay/blob/384e366afc39e2d183dea80e462fff781b757ca3/out_20261201_214602_2488/cold/frames_2466.txt
+[neon]: https://github.com/rcbailey12/voidsworn/pull/2665#issuecomment-7335102562
+[review]: https://github.com/rcbailey12/voidsworn/pull/2665#issuecomment-7335262547
+[lift]: https://github.com/rcbailey12/voidsworn/pull/2665#issuecomment-7335848426
+[reveal]: https://github.com/rcbailey12/voidsworn/pull/2665#issuecomment-7336003889
+[timer]: https://github.com/rcbailey12/voidsworn/pull/2665#issuecomment-7336050190
+[combat]: https://github.com/rcbailey12/voidsworn/pull/2357#issuecomment-7305095918
+[timing]: https://github.com/rcbailey12/voidsworn-relay/tree/e41e9c671206493763f9c64f78c5999133d2831b/out_20261201_012910_23972
+[native]: https://github.com/rcbailey12/voidsworn-relay/tree/e8f77e3eaf1414a0c546d6258e0ab668c8366e5a/out_20261129_000529_8231/perf/after
+[bc7]: https://github.com/rcbailey12/voidsworn-relay/blob/df02db0b3454f3faebb9504a57fb3f0ee769794b/out_20261130_223118_9382/out_new/summary.txt
+[look]: https://github.com/rcbailey12/voidsworn-relay/blob/ef3faa20857db1d08fd56bc82f650e0708b9faba/out_lb2357look1201/sheets_558e2f43_vs_baa99c11/diffs.csv
+[lookread]: https://github.com/rcbailey12/voidsworn/pull/2357#issuecomment-7319697151
