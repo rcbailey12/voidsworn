@@ -12,13 +12,14 @@ state-of-work check at big milestones; Muse reviews the same work as a second se
 
 **This page does not copy the queue.** Live state is the open PRs (https://github.com/rcbailey12/voidsworn/pulls), each
 PR's newest Board comment, and the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda, phases 0 to 4; full playtest
-after phases 0 to 3 plus finite content (sound 2366, portraits 2484), R515; standing lanes are not a gate; one bug-only
+after phases 0 to 3 plus finite content (sound 2366, Glasswright portraits 2621; 2484 closed with the other 20 merged), R515; standing lanes are not a gate; one bug-only
 smoke exe after phase 0 stays separate). A timing bench pass is never a visual sign-off: look pictures are judged
 separately at camera 170, camera 26 and a close view (R509).
 
 **Phase 0:** 2357, 2489, 2446 and 2461 (layered weapon effects wave 1, a2bc7a2d, switch still off) are merged. Last
-blocker: PR 2494 (first battle hitch, head bdc81494): its PC cold load run 2 (import ceiling 5400 s) is queued on the GPU
-after the 2569 bake; merge on a passing receipt with I15_11 warm-up rows. Then the bug-only smoke exe (Ryan's R319 ask).
+blocker: PR 2494 (first battle hitch, head bdc81494): its PC cold load run 2 (import ceiling 5400 s) sits in the GPU
+queue behind 2569 and the 2461 clips by order only; neither is a prerequisite, so if either retries, move the cold load ahead.
+Merge on a passing receipt: timing plus a clean Eclipse and station Forward+ log (the wrapper checks both), with I15_11 warm-up rows. Then the bug-only smoke exe (Ryan's R319 ask).
 
 **Start-of-shift list (Dec 2):**
 1. Review and merge the Codex burn output (Claude reviews Codex builds, R501): PRs 2618, 2619, 2620, 2623, 2634, 2637,
@@ -32,13 +33,13 @@ after the 2569 bake; merge on a passing receipt with I15_11 warm-up rows. Then t
 3. Muse 2632 (deaths, weapon waves, sky plan review) runs from its own side.
 
 **Waits on Ryan:** Glasswright species look, PR 2638 sheet (Board pick GW-C hooded optician, runner-up GW-B); his pick
-redraws the four Glasswright admirals (the other 20 portraits merged in PR 2557). Sky companion pick on PR 2555.
+redraws the four Glasswright admirals (issue 2621, then wired in game) (the other 20 portraits merged in PR 2557). Sky companion pick on PR 2555.
 **Approved, waiting on work:** Wave H redo (Ryan typed "go wave h redo", Dec 1 22:19 UTC; receipt on the PC). 2611 run 2
 stages his 10 extra rows plus a no-static rule on all 27; then the PC runs the paid batch and builds a listening page.
 Picks file: contrib/opus/sound/waveh_picks_ryan_1201.json (63 keep; shield_hit_chorus t1 = Sunward shield, t4 =
 Glasswright shield). The 63 keepers still need a wiring run (2366).
 **Running on the PC GPU:** 2569 contrast pilots run 3 (C14s_23 passes with the slit fix), then a clip run of main
-a2bc7a2d for 2461's look evidence (show Ryan), then the 2494 cold load.
+a2bc7a2d for 2461's look evidence (show Ryan), then the 2494 cold load (queue order only, not a gate).
 
 **PC.** Disk about 187 GB free after the K and L lane setup; janitor aims for about 400 GB (R505). Lanes A to L (12) are
 live. PC logs and receipts under VT\board\. GPU work runs solo through the queue (R293). Stopping any process on the PC
