@@ -291,6 +291,58 @@ func _run() -> void:
 	ship_a.free()
 	SHIP_VIEW.clear_look_cache()
 
+	# 6. load_1434 player-visible live frames and live-reveal 50 ms gates (issue 2655 run 3).
+	var base_gate := {
+		"trace_written": true,
+		"station": true,
+		"outlier": true,
+		"enemy_fac": "deathless",
+		"warm_rows": 14,
+		"outlier_rows": 9,
+		"ship_warm_frames": 14,
+		"build_us": 37077,
+		"cover_ok": true,
+		"live_reveal_count": 9,
+		"live_reveal_worst_us": 2937,
+		"pipe_base_set": true,
+		"visible_frames": 60,
+		"visible_worst_us": 12000,
+		"visible_surface_mesh_pipes": 0,
+	}
+	var res_ok: Dictionary = LOAD_BENCH._eval_2466_gate(base_gate)
+	_check(bool(res_ok["ok"]) and (res_ok["reasons"] as Array).is_empty(),
+		"2466 gate passes clean post-cover and live-reveal metrics (got %s)" % str(res_ok["reasons"]))
+
+	var res_edge: Dictionary = base_gate.duplicate()
+	res_edge["build_us"] = 50000
+	res_edge["live_reveal_worst_us"] = 50000
+	res_edge["visible_worst_us"] = 50000
+	var eval_edge: Dictionary = LOAD_BENCH._eval_2466_gate(res_edge)
+	_check(bool(eval_edge["ok"]),
+		"2466 gate accepts exact 50 ms boundary on build slice, live reveal, and live frame (got %s)" % str(eval_edge["reasons"]))
+
+	var fail_cases := [
+		["late visible compile", {"visible_surface_mesh_pipes": 1}],
+		["slow live-layer reveal draw", {"live_reveal_worst_us": 50001}],
+		["missing live-layer reveal draws", {"live_reveal_count": 0}],
+		["slow visible live frame", {"visible_worst_us": 50001}],
+		["fewer than 60 live frames", {"visible_frames": 59}],
+		["pipe_base unset", {"pipe_base_set": false}],
+		["slow CPU build slice", {"build_us": 50001}],
+		["cover check failed", {"cover_ok": false}],
+		["missing warm rows", {"warm_rows": 0}],
+		["missing I15_11 warm rows", {"outlier_rows": 0}],
+	]
+	for fc in fail_cases:
+		var label: String = fc[0]
+		var patch: Dictionary = fc[1]
+		var case_m := base_gate.duplicate()
+		for k in patch:
+			case_m[k] = patch[k]
+		var r: Dictionary = LOAD_BENCH._eval_2466_gate(case_m)
+		_check(not bool(r["ok"]) and not (r["reasons"] as Array).is_empty(),
+			"2466 gate fails on %s (got ok=%s reasons=%s)" % [label, str(r["ok"]), str(r["reasons"])])
+
 	if fails.is_empty():
-		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition (lods %s), sliced debris" % lod_summary)
+		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition (lods %s), sliced debris, 2466 player-visible gate" % lod_summary)
 	quit(0 if fails.is_empty() else 1)

@@ -39,6 +39,8 @@ const ECLIPSE_2466 := {"seed": 1005, "sector": 1, "fac_player": "ithar", "admira
 func _stage_name(w: int) -> String:
 	return ["idle", "disk check", "compute", "png save", "prune", "mips"][w] if w >= 0 and w < 6 else str(w)
 const LIMIT_MS := 500
+const LIMIT_2466_US := 50000
+const LIVE_FRAMES_2466 := 60
 var out_dir := ""
 var lines: Array = []
 var pass_all := true
@@ -120,6 +122,8 @@ var _trace_draw_index := 0
 var _ship_live_watch := {}
 var _live_this_draw: Array = []
 var _live_draw_phase := ""
+var _live_ship_draw_worst_us := 0
+var _live_ship_draw_count := 0
 
 
 static func _ship_tracked_meshes(sv: Node) -> Array:
@@ -238,6 +242,8 @@ func _on_post_draw() -> void:
 				for gid: int in reveal["newly_live"]:
 					seen[gid] = true
 				entry["first_logged"] = true
+				_live_ship_draw_count += 1
+				_live_ship_draw_worst_us = maxi(_live_ship_draw_worst_us, draw_us)
 				var kind := "first live-layer draw" if bool(reveal["first"]) else "late live-layer draw (+%d)" % (reveal["newly_live"] as Array).size()
 				_first_ship_draws.append("[load2466] %s %s (%d/%d visible meshes live, attach+%d frames, phase %s), %.3f ms in draw, pipelines before draw %s, in draw %s" %
 					[str(entry["code"]), kind, int(reveal["live_count"]), int(reveal["visible_total"]), int(reveal["delay"]),
@@ -405,6 +411,8 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	_ship_live_watch.clear()
 	_live_this_draw.clear()
 	_live_draw_phase = ""
+	_live_ship_draw_worst_us = 0
+	_live_ship_draw_count = 0
 	_draw_step = ""
 	var ready_ms := (Time.get_ticks_usec() - t0) / 1000
 	var worst := 0
@@ -448,10 +456,43 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 			_take_draw(), _fx_work(b), _pipes_by(), _made_take(), _nodes_take(), _mem_take(), code0, now - last])
 		pipes0 = pipes
 		last = now
+	var to_play_ms := Time.get_ticks_msec() - w0
 	_shift_process(frames)
+	var live_frames: Array = []
+	var live_surface_mesh := 0
+	if tag == "eclipse2466" and not b.warming:
+		# Board ruling (issue 2655 run 3): sample 60 live player-visible frames after the
+		# cover drops (warming false, pipe_base set) and gate at <= 50 ms with 0 surface/mesh compiles.
+		var base_counts := _pipe_counts()
+		var base_sm := int(base_counts.get("SURFACE", 0)) + int(base_counts.get("MESH", 0))
+		_take_draw()
+		_pipes_by()
+		SKEEP.made.clear()
+		_draw_made = []
+		_draw_ins = {}
+		_nodes_now = {}
+		_draw_nodes = {}
+		var live_last := Time.get_ticks_usec()
+		var live_pipes0 := _pipes()
+		for _li in LIVE_FRAMES_2466:
+			var ws0: int = BAKER.work_stage
+			await process_frame
+			var now := Time.get_ticks_usec()
+			var pipes := _pipes()
+			var bakes: int = int(b.world.pending_bakes) if b.world != null and is_instance_valid(b.world) else -1
+			live_frames.append([(now - live_last) / 1000, "live",
+				RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu(),
+				RenderingServer.viewport_get_measured_render_time_gpu(vp_rid), pipes - live_pipes0, bakes,
+				Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, live_last / 1000, _stage_name(ws0) + " -> " + _stage_name(BAKER.work_stage),
+				_take_draw(), _fx_work(b), _pipes_by(), _made_take(), _nodes_take(), _mem_take(), "", now - live_last])
+			live_pipes0 = pipes
+			live_last = now
+		var end_counts := _pipe_counts()
+		live_surface_mesh = (int(end_counts.get("SURFACE", 0)) + int(end_counts.get("MESH", 0))) - base_sm
+		_shift_process(live_frames)
 	_trace_ship_draws = false
 	if tag == "eclipse2466":
-		_issue2466_trace(b, frames)
+		_issue2466_trace(b, frames, live_frames, live_surface_mesh, gaps == 0 and stalls == 0)
 	if OS.has_environment("VS_LOAD_ALL_ROWS"):   # a cloud trial: every row from the hull prep on, in order
 		var from := -1
 		for i in frames.size():
@@ -470,7 +511,7 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	var ready: bool = not b.warming
 	if st.is_empty():
 		pass_all = false
-		_say("[load1434] %s FAIL: no sliced build recorded (warming %s after %d ms)" % [tag, b.warming, Time.get_ticks_msec() - w0])
+		_say("[load1434] %s FAIL: no sliced build recorded (warming %s after %d ms)" % [tag, b.warming, to_play_ms])
 	else:
 		var slice_ok: bool = int(st["worst_stretch"]) / 1000 < LIMIT_MS
 		var cover_ok: bool = worst / 1000 < LIMIT_MS
@@ -481,7 +522,7 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 		_say("[load1434] %s: %d ships in %d ms over %d frames; longest build stretch %d ms; worst ship setup %d ms (%s), worst effects registration %d ms; waiting on hull files %d ms; scene ready %d ms; worst frame cover to play %d ms; to play %d ms" % [
 			tag, st["ships"], st["ms"], st["frames"], int(st["worst_stretch"]) / 1000,
 			int(st["worst_setup"]) / 1000, st["worst_code"], int(st["worst_fx"]) / 1000, int(st["wait"]) / 1000, ready_ms,
-			worst / 1000, Time.get_ticks_msec() - w0])
+			worst / 1000, to_play_ms])
 	_say("[load1434] %s cover frames: worst %s; time by phase %s" % [tag, ", ".join(top), str(per)])
 	_cover_note(tag, gaps, stalls, worst / 1000)
 	_say("[load1434] %s worst cover frames split: %s" % [tag, "; ".join(split)])
@@ -496,12 +537,54 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	finished.append(tag)
 
 
-func _issue2466_trace(b, frames: Array) -> void:
+# Pure evaluator for the issue 2466/2655 player-visible gate (tested directly headless).
+static func _eval_2466_gate(m: Dictionary) -> Dictionary:
+	var reasons: Array[String] = []
+	if not bool(m.get("trace_written", false)):
+		reasons.append("trace file missing")
+	if not bool(m.get("station", false)):
+		reasons.append("missing station_T2")
+	if not bool(m.get("outlier", false)):
+		reasons.append("missing installed I15_11")
+	if str(m.get("enemy_fac", "")) != "deathless":
+		reasons.append("enemy faction not deathless")
+	if int(m.get("warm_rows", 0)) <= 0:
+		reasons.append("no ship_warm rows")
+	if int(m.get("outlier_rows", 0)) <= 0:
+		reasons.append("no I15_11 ship_warm rows")
+	if int(m.get("ship_warm_frames", 0)) <= 0:
+		reasons.append("ship_warm_frames == 0")
+	var build_us := int(m.get("build_us", 0))
+	if build_us <= 0 or build_us > LIMIT_2466_US:
+		reasons.append("build slice %.3f ms > 50 ms" % [build_us / 1000.0])
+	if not bool(m.get("cover_ok", false)):
+		reasons.append("cover check failed")
+	var reveal_count := int(m.get("live_reveal_count", 0))
+	var reveal_worst_us := int(m.get("live_reveal_worst_us", 0))
+	if reveal_count <= 0:
+		reasons.append("no live-layer ship reveal draws")
+	elif reveal_worst_us > LIMIT_2466_US:
+		reasons.append("live reveal draw %.3f ms > 50 ms" % [reveal_worst_us / 1000.0])
+	var visible_count := int(m.get("visible_frames", 0))
+	var visible_worst_us := int(m.get("visible_worst_us", 0))
+	var visible_sm := int(m.get("visible_surface_mesh_pipes", 0))
+	if not bool(m.get("pipe_base_set", false)):
+		reasons.append("pipe_base unset")
+	if visible_count < LIVE_FRAMES_2466:
+		reasons.append("live frames %d < %d" % [visible_count, LIVE_FRAMES_2466])
+	if visible_worst_us > LIMIT_2466_US:
+		reasons.append("visible live frame %.3f ms > 50 ms" % [visible_worst_us / 1000.0])
+	if visible_sm != 0:
+		reasons.append("post-cover surface/mesh pipelines %d != 0" % visible_sm)
+	return {"ok": reasons.is_empty(), "reasons": reasons}
+
+
+func _issue2466_trace(b, frames: Array, live_frames: Array, live_surface_mesh: int, cover_ok: bool) -> void:
 	# One cold fight with both the Eclipse station and the Glasswright outlier.
-	# Write all rows in order, including sky, board, ship warm-up and FX warm-up.
+	# Write all covered rows in order, followed by the 60 post-cover live rows.
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join("frames_2466.txt"), FileAccess.WRITE)
-	var worst_ship_frame := 0
+	var covered_ship_frame := 0
 	var warm_rows := 0
 	var outlier_rows := 0
 	for row in frames:
@@ -509,11 +592,16 @@ func _issue2466_trace(b, frames: Array) -> void:
 		# Use the phase at the start of the frame, not the phase that woke at its end.
 		var start := phase.get_slice("->", 0)
 		if start in ["ships", "ship_warm"]:
-			worst_ship_frame = maxi(worst_ship_frame, int(row[16]))
+			covered_ship_frame = maxi(covered_ship_frame, int(row[16]))
 		if start == "ship_warm":
 			warm_rows += 1
 			if row[15] == "I15_11":
 				outlier_rows += 1
+		if f != null:
+			f.store_line("%.3f ms | %s | %s" % [float(row[16]) / 1000.0, row[15], _split([row])[0]])
+	var visible_worst_us := 0
+	for row in live_frames:
+		visible_worst_us = maxi(visible_worst_us, int(row[16]))
 		if f != null:
 			f.store_line("%.3f ms | %s | %s" % [float(row[16]) / 1000.0, row[15], _split([row])[0]])
 	if f != null:
@@ -533,12 +621,30 @@ func _issue2466_trace(b, frames: Array) -> void:
 		[build_us / 1000.0, b.load_stats.get("worst_stretch_ship", "-"), str(b.load_stats.get("worst_stretch_steps", {}))])
 	for line in _first_ship_draws:
 		_say(line)
-	var ok: bool = (f != null and station and outlier and b._enemy_fac() == "deathless" and warm_rows > 0 and outlier_rows > 0
-		and int(b.load_stats.get("ship_warm_frames", 0)) > 0 and build_us > 0
-		and build_us <= 50000 and worst_ship_frame <= 50000)
+	var gate := _eval_2466_gate({
+		"trace_written": f != null,
+		"station": station,
+		"outlier": outlier,
+		"enemy_fac": b._enemy_fac(),
+		"warm_rows": warm_rows,
+		"outlier_rows": outlier_rows,
+		"ship_warm_frames": int(b.load_stats.get("ship_warm_frames", 0)),
+		"build_us": build_us,
+		"cover_ok": cover_ok,
+		"live_reveal_count": _live_ship_draw_count,
+		"live_reveal_worst_us": _live_ship_draw_worst_us,
+		"pipe_base_set": b.get("pipe_base") != null and int(b.get("pipe_base")) >= 0,
+		"visible_frames": live_frames.size(),
+		"visible_worst_us": visible_worst_us,
+		"visible_surface_mesh_pipes": live_surface_mesh,
+	})
+	var ok := bool(gate["ok"])
 	pass_all = pass_all and ok
-	_say("[load2466] %s: station %s, installed I15_11 %s, ship warm frames %d (I15_11: %d), longest CPU build stretch %.3f ms, longest ship frame %.3f ms" %
-		["PASS" if ok else "FAIL", station, outlier, warm_rows, outlier_rows, build_us / 1000.0, worst_ship_frame / 1000.0])
+	var why := "" if ok else " (%s)" % ", ".join(PackedStringArray(gate["reasons"]))
+	_say("[load2466] %s: station %s, installed I15_11 %s, ship warm frames %d (I15_11: %d), longest CPU build stretch %.3f ms, live reveals %d (worst %.3f ms), live frames %d (worst %.3f ms, surface/mesh pipelines %d), covered ship frame %.3f ms%s" %
+		["PASS" if ok else "FAIL", station, outlier, warm_rows, outlier_rows, build_us / 1000.0,
+		_live_ship_draw_count, _live_ship_draw_worst_us / 1000.0,
+		live_frames.size(), visible_worst_us / 1000.0, live_surface_mesh, covered_ship_frame / 1000.0, why])
 
 
 func _cover_note(tag: String, gaps: int, stalls: int, worst_ms: int) -> void:
