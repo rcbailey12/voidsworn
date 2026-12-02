@@ -90,7 +90,8 @@ set "PICTURE_SOURCE_REPO=%NEW_REPO%"
 set "PICTURE_STAMP_TOOL=%NEW_REPO%\tools\picture_provenance.py"
 
 set "JW_STEP=import new assets"
-call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%NEW_REPO%\godot" --import > "%OJ_OUT%\import_new.txt" 2>&1
+rem Board Dec 2: imports run 18 to 32 min on a loaded PC and the isolated world cache starts empty, so the import ceiling is 90 min.
+call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%NEW_REPO%\godot" --import > "%OJ_OUT%\import_new.txt" 2>&1
 if errorlevel 1 goto tail
 
 rem 1. 4K native 1:1 hero crops (HS1..3, P1 A/B 2048/1024/512, ST-B stars, gas detail, motion, variants, orbit)
@@ -132,7 +133,7 @@ rem ---- Phase 2: Base (BEFORE_SHA, already checked out in Phase 1) Map/Podium a
 set "VS_WORLD_CACHE=%CACHE_OLD%"
 set "PICTURE_SOURCE_REPO=%OLD_REPO%"
 set "JW_STEP=import old assets"
-call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OLD_REPO%\godot" --import > "%OJ_OUT%\import_old.txt" 2>&1
+call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OLD_REPO%\godot" --import > "%OJ_OUT%\import_old.txt" 2>&1
 if errorlevel 1 goto tail
 
 call :map_podium "%OLD_REPO%" "before" "%RAW%\before_map_hollow_sun.png;%RAW%\before_podium_hollow_sun.png"
