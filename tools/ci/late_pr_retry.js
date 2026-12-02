@@ -113,7 +113,9 @@ if (require.main === module) {
         !/^[1-9][0-9]*$/.test(prNumber)) {
       throw new Error('Usage: node late_pr_retry.js <repo> <branch> <sha> <pr-number>');
     }
-    console.log(await recover({ repo, branch, sha, prNumber }, api, () => delay(10000)));
+    // auto_pr.yml sets LATE_PR_ATTEMPTS: the push checks take longer than the 12 minute default on a busy day.
+    const attempts = Number(process.env.LATE_PR_ATTEMPTS) || 72;
+    console.log(await recover({ repo, branch, sha, prNumber }, api, () => delay(10000), attempts));
   };
   main().catch(error => { console.error('FAIL: ' + error.message); process.exitCode = 1; });
 }

@@ -17,11 +17,10 @@ the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda). Full playtest a
 **Three runner lessons from Dec 2.**
 1. The PC runner reads ONLY the "## THIS IS THE JOB NOW" heading. Before queuing a chained run, promote it there and mark
    the old run "## Done"; a "NEXT: run N" section is never run. The queue skips a used run number silently: use a new one.
-2. Runs that die in the 90 s preflight ("codex timed out after 90 seconds", no agent) and PRs that open after the push's
-   60 s PR wait (All checks fails "No open PR was verified") are NOT fixed yet. Until then: requeue a preflight death
-   under a new run number, and dispatch checks.yml on the branch by hand. The fix is 2755 run 2 (queued, PR 2763 still
-   on run 1; Ryan agreed Dec 2 21:19 UTC); its workflow part comes back as PR-body text the Board applies separately.
-   Keep the manual dispatch until a late-opened PR goes green without it.
+2. Runs that die in the 90 s preflight now retry once by themselves (2755, PR 2763 merged Dec 2 at beb6d57c; live once
+   the PC refreshes its runner tools). A PR that opens after the push's checks started (All checks fails "No open PR
+   was verified") is rerun on its own by auto_pr.yml's late-pr job (Board PR, Dec 3). Keep dispatching checks.yml by
+   hand until one late-opened PR goes green without it, then close 2755.
 3. Local checks are now a quick smoke (2731, merged); GitHub runs the full suite. A job takes about 25 minutes.
 
 **Phase 0 (last checks, all on the PC GPU, in order):** contrast pilots 2569 (rendering; then one labelled picture per
