@@ -165,7 +165,10 @@ docs/playbooks/sound.md; routing done (issue 506); sound weight, the listening p
 
 A playbook is done when a model that has never seen this repo ships the next item from it and the Board changes nothing.
 
-## Pick Sheets (Ryan, Nov 22 2026; RULEBOOK 1.8, R408)
+## Pick Sheets (Ryan, Nov 22 2026; RULEBOOK 1.8, R408). SUPERSEDED by R521
+
+Since Dec 2 2026 (R521, Ryan: "Cards in chat are better.") non-urgent picks go to Ryan as batched decision cards in chat,
+each with the Board's pick and one labelled picture; the sheet rules below are history.
 
 Ryan's non-urgent product and visual calls wait for one of two sheets a day. The Board compiles each one in its own
 thread and the coordinator carries it to the project chat with the pictures attached.
