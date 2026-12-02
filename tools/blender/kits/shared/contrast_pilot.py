@@ -32,11 +32,32 @@ def _env_variant():
     return name
 
 
+_RECIPE_CACHE = {}
+
+
 def _recipe_info():
-    """Read (stem, cell, sheet) from the active R209_SHIP recipe JSON."""
+    """Read (stem, cell, sheet) from the active R209_SHIP recipe JSON, once per recipe path.
+
+    Callers sit in per-vertex loops (Glasswright mosaic tint), so the JSON is read once and
+    cached by path and modification time instead of reopened for every vertex.
+    """
     ship = os.environ.get('R209_SHIP', '').strip()
     if not ship:
         return None, None, None
+    try:
+        mtime = Path(ship).stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    key = (ship, mtime)
+    hit = _RECIPE_CACHE.get(key)
+    if hit is None:
+        hit = _read_recipe(ship)
+        _RECIPE_CACHE.clear()
+        _RECIPE_CACHE[key] = hit
+    return hit
+
+
+def _read_recipe(ship):
     path = Path(ship)
     stem = path.stem
     recipe_cell = None
