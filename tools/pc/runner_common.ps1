@@ -1744,20 +1744,23 @@ function Gh-Pages($endpoint) {
   $pages = Require-Gh 'GET' $endpoint $null $true
   foreach ($page in $pages) { foreach ($item in $page) { $item } }
 }
-function Review-Delivery($body, $run) {
+function Review-Delivery($body, $run, $folder) {
   $line = [regex]::Match($body, '(?im)^[ \t]*Deliver to:[ \t]*([^\r\n]+)').Groups[1].Value
   if ($line -notmatch '\bcomment\b' -or $line -notmatch '\b(?:PR|pull request)\b|/pulls?/\d+') { return }
   $prs = @([regex]::Matches($line, '(?i)(?:\b(?:PR|pull request)\s*#?\s*|https://github\.com/rcbailey12/voidsworn/pulls?/)([1-9][0-9]*)\b') |
     ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
   $pr = if ($prs.Count -eq 1) { $prs[0] }
+  $evidence = Join-Path ([IO.Path]::GetFullPath($folder)) "review-evidence-$run"
   $marker = "<!-- voidsworn-review-run: $run -->"
   $post = if ($pr) { "- Use the runner's gh login and REST API to post one new top-level review comment on PR #$pr. Keep the requested verdict and add this exact line at the end: $marker" }
     else { '- The runner cannot verify a review without one target PR number or URL in the Deliver to line.' }
   @{
     pr = $pr
+    evidence = $evidence
     rules = @"
-- For this PR-comment review, put screenshots, logs and temporary scripts in the per-run TEMP folder, never in the checkout. Point any capture output there explicitly.
-- Do not edit or commit files in the checkout. Do not ask the runner to copy review pictures into it or link local scratch files in the PR comment.
+- Save review screenshots, logs and any other evidence needed after the run in "$evidence" outside the checkout. Point capture output there explicitly.
+- Keep temporary scripts and disposable output in the per-run TEMP folder. The runner can clean up TEMP when the review is delivered.
+- Do not edit or commit files in the checkout. Do not ask the runner to copy review pictures into it or link local evidence files in the PR comment.
 $post
 "@
   }
@@ -2189,7 +2192,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -2208,6 +2211,18 @@ try {
       path = $dir.FullName; token = $token; created = [string]$dir.CreationTimeUtc.Ticks
     }
     Save-State $s
+    if ($s.instruction_run -eq $s.run) {
+      $snapshot = (Read (Join-Path $out 'validated_issue.json')) | ConvertFrom-Json
+      if ($snapshot.run -eq $s.run -and $snapshot.review) {
+        $evidence = $snapshot.review.evidence
+        if ($repo -and (Test-PathInsideRepo $evidence $repo)) { throw 'review evidence is inside the checkout' }
+        Assert-PlainDirectory (Get-Item -LiteralPath $out -Force)
+        $evidenceDir = New-Item -ItemType Directory -Path $evidence
+        $s | Add-Member -NotePropertyName review_evidence -NotePropertyValue $evidenceDir.FullName
+        Save-State $s
+        Put (Join-Path $out 'review_evidence_path.txt') ($evidenceDir.FullName + [Environment]::NewLine)
+      }
+    }
     Put (Join-Path $out 'scratch_path.txt') ($dir.FullName + [Environment]::NewLine)
     Log "run scratch created: $($dir.FullName)"
     if ($repo) { Write-RunProfileRedirects $repo $dir.FullName }
@@ -2563,7 +2578,7 @@ try {
       if ($null -eq $comments) { $comments = @(Gh-Pages "issues/$issue/comments?per_page=100") }
       # Snapshot exactly what was validated. Prep must never re-fetch a possibly changed or older brief.
       $snapshot = @{ number = $issue; title = $i.title; body = $body; run = $s.run }
-      $review = Review-Delivery $body $s.run
+      $review = Review-Delivery $body $s.run $out
       if ($review) { $snapshot.review = $review }
       Put (Join-Path $out 'validated_issue.json') ($snapshot | ConvertTo-Json)
       $s | Add-Member -NotePropertyName instruction_run -NotePropertyValue $s.run -Force

@@ -331,19 +331,22 @@ if (probe) {
   const brief = fs.readFileSync(task, 'utf8');
   if (process.env.STUB_REVIEW) {
     const marker = /<!-- voidsworn-review-run: [0-9a-f]{32} -->/.exec(brief)?.[0];
-    if (!marker || !brief.includes('in the per-run TEMP folder, never in the checkout') || brief.includes('Link them as shots/')) process.exit(38);
+    const evidence = /needed after the run in "([^"]+)" outside the checkout/.exec(brief)?.[1];
+    if (!marker || !evidence || brief.includes('Link them as shots/')) process.exit(38);
     const scratch = process.env.TEMP;
-    if (!path.isAbsolute(scratch) || scratch.toLowerCase().startsWith(process.cwd().toLowerCase() + path.sep)) process.exit(38);
-    fs.writeFileSync(path.join(scratch, 'review.png'), 'fixture screenshot');
-    fs.writeFileSync(path.join(scratch, 'review.log'), 'fixture evidence');
+    const out = process.env.O;
+    if (!out || !path.isAbsolute(evidence) || path.dirname(evidence) !== out ||
+        evidence.toLowerCase().startsWith(process.cwd().toLowerCase() + path.sep)) process.exit(38);
+    if (task === 'CODEX_TASK.md' && process.env.REVIEW_DIR_ARG !== '--add-dir "' + evidence + '"') process.exit(38);
+    fs.writeFileSync(path.join(evidence, 'review.png'), 'fixture screenshot');
+    fs.writeFileSync(path.join(evidence, 'review.log'), 'fixture evidence');
     const receipt = path.join(scratch, 'comment.json');
     fs.writeFileSync(receipt, JSON.stringify({body: 'APPROVE at fixture tip' + (process.env.STUB_REVIEW === 'stale' ? '' : '\\n' + marker)}));
     const target = process.env.STUB_REVIEW === 'wrong-pr' ? 2503 : 2502;
     const reply = require('child_process').spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       process.env.PC_TEST_GH, 'api', '--method', 'POST', 'repos/rcbailey12/voidsworn/issues/' + target + '/comments', '--input', receipt], {encoding:'utf8'});
     if (reply.status !== 0) { console.error(reply.error || reply.stdout + reply.stderr); process.exit(38); }
-    const out = process.env.O;
-    if (out) fs.writeFileSync(path.join(out, 'last.md'), 'Scratch evidence: review.png\\n');
+    fs.writeFileSync(path.join(out, 'last.md'), 'Local evidence: review.png\\n');
   }
   const expectResume = process.env.STUB_EXPECT_FRESH !== '1';
   if (brief.includes('OLD BRIEF MUST NOT REACH AGENT')) process.exit(35);
@@ -419,7 +422,7 @@ if (probe) {
   const tokens = {input:1000,output:100,reasoning:30,cache:{read:200,write:0}};
   if (fault === 'missing') delete tokens.output;
   console.log(JSON.stringify({type:'step_finish',part:{tokens}}));
-  console.log(JSON.stringify({type:'text',part:{text:process.env.STUB_REVIEW ? 'Scratch evidence: review.png' : 'Stub completed from partial'}}));
+  console.log(JSON.stringify({type:'text',part:{text:process.env.STUB_REVIEW ? 'Local evidence: review.png' : 'Stub completed from partial'}}));
 }
 `);
 write(gitStub, '@echo off\r\n"' + process.execPath + '" "' + path.join(root, 'git.js') + '" %*\r\nexit /b %ERRORLEVEL%\r\n');
@@ -1503,6 +1506,15 @@ async function testPRCommentDelivery() {
         assert(!run.state.review_comment);
         assert.match(run.result, /PR comment delivery not verified/);
       }
+      const evidence = path.join(run.out, 'review-evidence-' + run.state.run);
+      assert.equal(run.state.review_evidence, evidence, 'local status identifies this run evidence');
+      if (delivered || scenario === 'edited-partial') {
+        assert.equal(read(path.join(evidence, 'review.png')), 'fixture screenshot');
+        assert.equal(read(path.join(evidence, 'review.log')), 'fixture evidence');
+      }
+      if (delivered) {
+        assert(!fs.existsSync(run.state.scratch.path), 'confirmed reviews still clean up transient scratch');
+      }
       const checkoutStatus = spawnSync('git', ['-C', run.repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout.trim();
       if (edited) {
         assert.match(run.state.reason, /review changed the checkout; edits kept locally/);
@@ -1513,19 +1525,16 @@ async function testPRCommentDelivery() {
         if (!delivered) assert.equal(run.state.reason, 'PR comment delivery not verified');
         assert.equal(checkoutStatus, '');
       }
-      if (scenario === 'edited-partial') {
-        // An interrupted Workhorse run may not have a final report. Verify the evidence itself survived.
-        assert.equal(read(path.join(run.state.scratch.path, 'review.png')), 'fixture screenshot');
-        assert.equal(read(path.join(run.state.scratch.path, 'review.log')), 'fixture evidence');
-      } else if (!['missing', 'edited'].includes(scenario)) {
-        assert.match(read(path.join(run.out, 'last.md')), /Scratch evidence: review\.png/);
+      // An interrupted Workhorse run may not have a final report.
+      if (!['edited-partial', 'missing', 'edited'].includes(scenario)) {
+        assert.match(read(path.join(run.out, 'last.md')), /Local evidence: review\.png/);
       }
       assert.match(run.result, /no runner checks, commit, or push/i);
       for (const file of ['checks_node.txt', 'checks_parity.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
       assert(!exists('push.txt'));
       assert.equal(refs(), before, 'never publish a delivery branch or change a checkpoint ref for a review');
     }
-    pass(arm + ': scratch review needs a confirmed PR comment; review edits stay local without checks, commits, or checkpoint pushes');
+    pass(arm + ': confirmed PR review keeps captures and logs after TEMP cleanup, without checks, commits, or pushes');
   });
 }
 async function testCodexPushExits() {

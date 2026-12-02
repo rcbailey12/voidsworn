@@ -184,7 +184,9 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
   preflight, preserving the checkout for the Board. Existing Codex checkouts are renamed and kept instead of reset or cleaned.
   Already committed resumed work can still reach a checked push when the agent needs no further edits.
 - **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves HEAD and the file tree
-  unchanged, the runner skips its own checks, commit and push. Screenshots and logs stay in the run's TEMP folder.
+  unchanged, the runner skips its own checks, commit and push. Save screenshots and logs needed after finish in the
+  `review-evidence-<run id>` folder named in the brief. It stays in the run output outside the checkout. Use the run's
+  TEMP folder for disposable scratch only.
   The runner reports `review_delivered` only after reading back one new comment on the named PR with this run's marker.
   A review that changes the checkout stops with exit 16. The runner keeps the edits locally and records any verified PR
   comment separately. It does not run checks, create a commit, or push a delivery or checkpoint branch.
