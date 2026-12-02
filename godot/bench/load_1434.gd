@@ -112,12 +112,24 @@ func _mem_take() -> String:
 var _draw_made: Array = []   # new shaders before the draws of this row
 var _draw_pipes := {}   # pipelines inside the draws of this row, by source
 var _pipe_at_pre := {}
+var _pipe_at_last_post := {}
+var _first_ship_draws: Array[String] = []
+var _trace_ship_draws := false
+var _ship_draw_id := 0
+var _ship_draw_number := 0
+var _ship_draw_code := ""
 
 
 func _on_pre_draw() -> void:
 	_pre_us = Time.get_ticks_usec()
 	_pipe_at_pre = _pipe_counts()
 	if _watch != null and is_instance_valid(_watch):
+		if _trace_ship_draws:
+			var install := int(_watch.get("load_ship_install"))
+			if install > _ship_draw_id:
+				_ship_draw_id = install
+				_ship_draw_number = 0
+				_ship_draw_code = str(_watch.get("load_ship_code"))
 		var fx = _watch.get("gfx")
 		if fx != null and is_instance_valid(fx) and str(fx.get("prep_step")) != "" and fx.get("prep_step") != null:
 			var st := str(fx.get("prep_step"))
@@ -136,10 +148,25 @@ func _on_pre_draw() -> void:
 
 func _on_post_draw() -> void:
 	if _pre_us > 0:
-		_draw_us += Time.get_ticks_usec() - _pre_us
+		var draw_us := Time.get_ticks_usec() - _pre_us
+		_draw_us += draw_us
 		# the pipelines counted from this draw's start to its end, by source
 		var now := _pipe_counts()
-		for k in now: _draw_pipes[k] = int(_draw_pipes.get(k, 0)) + int(now[k]) - int(_pipe_at_pre.get(k, now[k]))
+		var first_ship_frame := _trace_ship_draws and _ship_draw_id > 0 and _ship_draw_number < 2
+		var delta := {}
+		for k in now:
+			var count := int(now[k]) - int(_pipe_at_pre.get(k, now[k]))
+			_draw_pipes[k] = int(_draw_pipes.get(k, 0)) + count
+			if first_ship_frame:
+				delta[k] = count
+		if first_ship_frame:
+			_ship_draw_number += 1
+			var before := {}
+			for k in now:
+				before[k] = int(_pipe_at_pre.get(k, now[k])) - int(_pipe_at_last_post.get(k, now[k]))
+			_first_ship_draws.append("[load2466] %s attached frame %d after warm-up, %.3f ms in draw, pipelines before draw %s, in draw %s" %
+				[_ship_draw_code, _ship_draw_number, draw_us / 1000.0, _format_pipes(before, "0"), _format_pipes(delta, "0")])
+		_pipe_at_last_post = now
 	_pre_us = 0
 
 
@@ -246,11 +273,16 @@ func _pipe_counts() -> Dictionary:
 # the pipelines counted inside this row's draws by source, "draw 80, surface 3" ("-" when none). A count, not a time:
 # how long creation took needs a trace (Artoo on PR 1445)
 func _pipes_by() -> String:
+	var result := _format_pipes(_draw_pipes)
+	_draw_pipes = {}
+	return result
+
+
+static func _format_pipes(pipes: Dictionary, empty := "-") -> String:
 	var out := PackedStringArray()
 	for src in PIPE_SOURCES:
-		if int(_draw_pipes.get(src, 0)) > 0: out.append("%s %d" % [src.to_lower(), int(_draw_pipes[src])])
-	_draw_pipes = {}
-	return ", ".join(out) if not out.is_empty() else "-"
+		if int(pipes.get(src, 0)) > 0: out.append("%s %d" % [src.to_lower(), int(pipes[src])])
+	return ", ".join(out) if not out.is_empty() else empty
 
 
 # the new shaders made before this row's draws (taken at frame_pre_draw)
@@ -290,6 +322,9 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	if b.external:
 		b.start_scenario(scenario)
 	_watch = b
+	_trace_ship_draws = tag == "eclipse2466"
+	_first_ship_draws.clear()
+	_ship_draw_id = 0
 	_draw_step = ""
 	var ready_ms := (Time.get_ticks_usec() - t0) / 1000
 	var worst := 0
@@ -334,6 +369,7 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 		pipes0 = pipes
 		last = now
 	_shift_process(frames)
+	_trace_ship_draws = false
 	if tag == "eclipse2466":
 		_issue2466_trace(b, frames)
 	if OS.has_environment("VS_LOAD_ALL_ROWS"):   # a cloud trial: every row from the hull prep on, in order
@@ -413,6 +449,10 @@ func _issue2466_trace(b, frames: Array) -> void:
 			outlier = true
 	# Artoo on PR 2494: the PASS must sample the ship that hitched, so I15_11 needs its own warm-up rows.
 	var build_us := int(b.load_stats.get("worst_stretch", 0))
+	_say("[load2466] longest main-thread build slice %.3f ms (%s), steps in us %s, excludes frame draw" %
+		[build_us / 1000.0, b.load_stats.get("worst_stretch_ship", "-"), str(b.load_stats.get("worst_stretch_steps", {}))])
+	for line in _first_ship_draws:
+		_say(line)
 	var ok: bool = (f != null and station and outlier and b._enemy_fac() == "deathless" and warm_rows > 0 and outlier_rows > 0
 		and int(b.load_stats.get("ship_warm_frames", 0)) > 0 and build_us > 0
 		and build_us <= 50000 and worst_ship_frame <= 50000)

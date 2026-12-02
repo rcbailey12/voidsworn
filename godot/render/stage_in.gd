@@ -34,6 +34,11 @@ var _seen := {}               # material and format key -> true, already given b
 var _pre_us := 0
 var _draw_ms := 0.0
 var _warmed := {}            # shader variant, vertex layout and pass, local to this build
+var _ship_warmed := {}       # actual mesh surface and material chain, local to this battle
+var _ship_vp: SubViewport
+var _ship_probe: MeshInstance3D
+var _ship_mesh := RID()
+var _ship_shadow := RID()
 
 
 # Forward+ prepares surface pipelines even outside a camera's layers. Present a tiny triangle with
@@ -101,7 +106,119 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 	return true
 
 
-static func _warm_viewport(host: Node3D) -> SubViewport:
+# Issue 2466: the small triangle is fine for title and debris, but misses installed ship
+# surface pipelines. Draw one packed surface at a time, with its painted material and shadow
+# mesh, in a world with the battle viewport's settings. Never change the live hull's mesh.
+static func ship_warm_enabled() -> bool:
+	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+func warm_ship_surfaces(host: Node3D, hull: Node3D, nodes: Array, label: String, key: DirectionalLight3D,
+		step_frame: Callable, keep_going: Callable) -> bool:
+	if not ship_warm_enabled():
+		return true
+	var viewport: SubViewport
+	for source: MeshInstance3D in nodes:
+		var mesh := source.mesh as ArrayMesh
+		if mesh == null:
+			continue
+		var pose := source.transform
+		var parent := source.get_parent_node_3d()
+		while parent != null and parent != hull:
+			pose = parent.transform * pose
+			parent = parent.get_parent_node_3d()
+		pose = hull.transform * pose
+		var shadow := mesh.shadow_mesh
+		for surface in mesh.get_surface_count():
+			var mat := source.get_active_material(surface)
+			var tag := "%d:%d:%d:%s:%s:%s" % [mesh.get_instance_id(), surface, source.cast_shadow,
+				pose.basis.determinant() < 0.0, _warm_material_key(mat), _warm_material_key(source.material_overlay)]
+			if _ship_warmed.has(tag):
+				continue
+			var packed := RenderingServer.mesh_get_surface(mesh.get_rid(), surface)
+			if int(packed.get("vertex_count", 0)) == 0:
+				SKEEP.event("%s skipped unreadable %s surface %d" % [label, source.name, surface])
+				continue
+			if viewport == null:
+				viewport = _warm_viewport(host, key, cam)
+				_ship_vp = viewport
+				_ship_probe = MeshInstance3D.new()
+				_ship_probe.name = "ShipSurfaceWarm"
+				_ship_probe.layers = BIT
+				_ship_probe.set_meta(&"pipeline_warm", true)
+				_ship_vp.add_child(_ship_probe)
+			var warm := _copy_ship_surface(mesh, shadow, surface, packed)
+			_ship_mesh = warm["mesh"]
+			_ship_shadow = warm["shadow"]
+			_ship_probe.cast_shadow = source.cast_shadow
+			_ship_probe.gi_mode = source.gi_mode
+			_ship_probe.lod_bias = source.lod_bias
+			_ship_probe.transparency = source.transparency
+			_ship_probe.material_override = mat
+			_ship_probe.material_overlay = source.material_overlay
+			_ship_probe.set_base(_ship_mesh)
+			# Keep the full authored surface in view. Its packed layout and LODs are unchanged.
+			var box: AABB = packed["aabb"]
+			var center := box.get_center()
+			_ship_probe.transform = Transform3D(pose.basis, -(pose.basis * center))
+			var warm_cam := _ship_vp.get_camera_3d()
+			var reach := (Transform3D(pose.basis, Vector3.ZERO) * box).size.length() * 0.5
+			var distance := reach * 1.2 / sin(deg_to_rad(warm_cam.fov * 0.5))
+			warm_cam.position = warm_cam.basis.z * maxf(warm_cam.near * 4.0, distance)
+			# LOD uses the same vertex layout but a different index buffer. Exercise both
+			# ends of the imported chain, without changing the battle camera's LOD bias.
+			for lod in (2 if warm["lod"] else 1):
+				_ship_vp.mesh_lod_threshold = 0.0 if lod == 0 else 4096.0
+				_ship_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+				SKEEP.event("%s %s %s surface %d/%d (%s fmt %x, shadow %d, %s)" % [
+					label, hull.name, source.name, surface, mesh.get_surface_count(),
+					_warm_shader_name(mat), int(packed["format"]), source.cast_shadow, "base" if lod == 0 else "LOD"])
+				var continued: bool = await step_frame.call()
+				if not continued or not is_instance_valid(viewport) or not keep_going.call():
+					if _ship_vp == viewport:
+						_drop_ship_warm()
+					return false
+			_ship_warmed[tag] = true
+			_release_ship_surface()
+	if viewport != null:
+		_drop_ship_warm()
+	return true
+
+
+static func _copy_ship_surface(mesh: ArrayMesh, shadow: Mesh, surface: int, packed: Dictionary) -> Dictionary:
+	# Use the live override on the probe, not the original imported surface material.
+	packed.erase("material")
+	var result := {"mesh": RenderingServer.mesh_create_from_surfaces([packed], mesh.get_blend_shape_count()),
+		"shadow": RID(), "lod": not packed.get("lods", []).is_empty()}
+	if shadow != null and surface < shadow.get_surface_count():
+		var sd := RenderingServer.mesh_get_surface(shadow.get_rid(), surface)
+		if int(sd.get("vertex_count", 0)) > 0:
+			result["shadow"] = RenderingServer.mesh_create_from_surfaces([sd])
+			RenderingServer.mesh_set_shadow_mesh(result["mesh"], result["shadow"])
+			result["lod"] = result["lod"] or not sd.get("lods", []).is_empty()
+	return result
+
+
+func _release_ship_surface() -> void:
+	if is_instance_valid(_ship_probe):
+		_ship_probe.set_base(RID())
+	if _ship_mesh.is_valid():
+		RenderingServer.free_rid(_ship_mesh)
+		_ship_mesh = RID()
+	if _ship_shadow.is_valid():
+		RenderingServer.free_rid(_ship_shadow)
+		_ship_shadow = RID()
+
+
+func _drop_ship_warm() -> void:
+	_release_ship_surface()
+	if is_instance_valid(_ship_vp):
+		_ship_vp.queue_free()
+	_ship_vp = null
+	_ship_probe = null
+
+
+static func _warm_viewport(host: Node3D, key: DirectionalLight3D = null, battle_cam: Camera3D = null) -> SubViewport:
 	var source := host.get_viewport()
 	var vp := SubViewport.new()
 	vp.size = Vector2i(64, 64)
@@ -112,18 +229,28 @@ static func _warm_viewport(host: Node3D) -> SubViewport:
 	vp.use_taa = source.use_taa
 	vp.scaling_3d_mode = source.scaling_3d_mode
 	vp.scaling_3d_scale = source.scaling_3d_scale
+	if battle_cam != null:
+		vp.transparent_bg = source.transparent_bg
 	host.add_child(vp)
 	var camera := Camera3D.new()
 	camera.cull_mask = BIT
 	camera.environment = host.get_world_3d().environment
 	camera.position = Vector3(0, 0, 2)
+	if battle_cam != null:
+		if battle_cam.environment != null:
+			camera.environment = battle_cam.environment
+		camera.basis = battle_cam.global_basis.orthonormalized()
+		camera.fov = battle_cam.fov
+		camera.near = battle_cam.near
+		camera.far = battle_cam.far
 	vp.add_child(camera)
 	camera.make_current()
-	var light := DirectionalLight3D.new()
+	var light := DirectionalLight3D.new() if key == null else key.duplicate(0) as DirectionalLight3D
 	light.set_meta(&"pipeline_warm", true)
 	light.light_cull_mask = BIT
 	light.shadow_caster_mask = BIT
-	light.shadow_enabled = true
+	if key == null:
+		light.shadow_enabled = true
 	vp.add_child(light)
 	return vp
 
@@ -155,6 +282,8 @@ static func _triangle(fmt: int) -> ArrayMesh:
 
 
 static func _warm_material_key(m: Material) -> String:
+	if m == null:
+		return "-"
 	var key := shader_sig(m) if m is BaseMaterial3D else _mat_key(m)
 	if m is BaseMaterial3D and m.next_pass != null:
 		key += "+" + _warm_material_key(m.next_pass)
@@ -162,6 +291,8 @@ static func _warm_material_key(m: Material) -> String:
 
 
 static func _warm_shader_name(m: Material) -> String:
+	if m == null:
+		return "default"
 	if m is ShaderMaterial and m.shader != null:
 		return "%s %08x" % [m.resource_name, m.shader.code.hash() & 0xffffffff]
 	if not m is BaseMaterial3D:
@@ -231,6 +362,8 @@ static func add_visible_layer(g: GeometryInstance3D, mask: int) -> void:
 
 # stop watching new meshes and give every waiting one back now (a load that ends or is stopped)
 func stop() -> void:
+	_drop_ship_warm()
+	_ship_warmed.clear()
 	_unhook()
 	for id in _queue:
 		_give(instance_from_id(id))
