@@ -2,7 +2,9 @@
 
 Option B (faction colour bands) is removed. Under R526, the new finish ships only once a whole faction has it, so Option A (finish detail that makes existing paneling, materials, seams, edge wear, and recesses pop while preserving each faction's colour scheme) is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
 
-Set `R209_PAINT_VARIANT=contrast_a` to enable Option A on one of the six pilot recipes in `R209_SHIP` (rejected on non-pilots and on mismatched CLI cell labels), or `R209_PAINT_VARIANT=control` for an explicit baseline comparison. `contrast_b` is rejected.
+Use the capture scripts below to preview Option A. They set `R209_PAINT_VARIANT=contrast_a` and an isolated `R209_CONTRAST_PREVIEW_ROOT`. A requires a readable pilot recipe in `R209_SHIP` with the exact pilot `cell` and `sheet`. An inherited variant flag alone fails. `R209_PAINT_VARIANT=control` still selects the old finish for comparison, and `contrast_b` is rejected.
+
+Stage 7 and the installer refuse artifacts marked `contrast_a`, even after the flag is unset. The PC capture uses private GLB conversion and refreshes only its review clone. For game export, rebake with the flag unset.
 
 | Hull | Faction | Option A finish detail (preserves existing colour scheme) |
 | --- | --- | --- |

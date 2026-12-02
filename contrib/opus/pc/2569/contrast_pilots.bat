@@ -42,7 +42,7 @@ for %%V in (control contrast_a) do (
   if errorlevel 1 goto failed
 )
 
-rem The actual installed cache is the reference. Rebuild only the six preview rows for Control and default A, in this clone.
+rem The actual installed cache is the reference. Rebuild only the six preview rows for Control and Option A, in this clone.
 call "%JW%" copy "%INSTALLED%\gen" "%GAME%\gen" "%OUT%\copy_gen.txt"
 if errorlevel 1 goto failed
 if not exist "%GAME%\gen\manifest.json" goto failed
@@ -78,8 +78,9 @@ exit /b 0
 
 :paint
 setlocal
-rem R526: Option A is opt-in for the six pilot recipes only; ordinary bakes keep the old finish when unset.
+rem R526: only the private capture may bake and convert Option A.
 set "R209_PAINT_VARIANT=%~1"
+set "R209_CONTRAST_PREVIEW_ROOT=%OUT%"
 set "R209_PAINT_ROOT=%OUT%\paint\%~1"
 set "R209_PARTS_RES="
 set "SHIP=%~2"
@@ -105,7 +106,7 @@ rem The existing exporter converts the stage 5 file to a review-only GLB. No sta
 set "PC_GPU_MODE=none"
 set "JW_STEP=%~3 %~1 preview conversion"
 set "JW_EXPECT=%OUT%\%~1\%~3\%~3.glb;%OUT%\%~1\%~3\manifest_entry.json"
-call "%JW%" run 1800 "%JW_BLENDER%" -b --python-exit-code 1 "%R209_PAINT_ROOT%\%SHIP%\%CELL%.blend" -P "%C%\tools\recipe\export7.py" -- "%C%\tools\recipe\ships\%SHIP%.json" "%OUT%\%~1\%~3" > "%O%\preview.txt" 2>&1
+call "%JW%" run 1800 "%JW_BLENDER%" -b --python-exit-code 1 "%R209_PAINT_ROOT%\%SHIP%\%CELL%.blend" -P "%C%\tools\recipe\export7.py" -- "%C%\tools\recipe\ships\%SHIP%.json" "%OUT%\%~1\%~3" preview=1 > "%O%\preview.txt" 2>&1
 if errorlevel 1 exit /b 1
 findstr /b /c:"WRITTEN" "%OUT%\%~1\%~3\export_status.txt" > nul
 exit /b %ERRORLEVEL%

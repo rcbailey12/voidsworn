@@ -2,9 +2,8 @@
 
 Distances are in ship lengths. R526 keeps the old finish on ordinary bakes until a whole
 faction is ready: leaving R209_PAINT_VARIANT unset keeps the old finish on every recipe,
-including the six pilots. Set R209_PAINT_VARIANT=contrast_a to enable Option A on the six
-pilot recipes in R209_SHIP (rejected on non-pilots), or R209_PAINT_VARIANT=control for an
-explicit baseline capture.
+including the six pilots. The capture scripts opt in with R209_PAINT_VARIANT=contrast_a
+and a private R209_CONTRAST_PREVIEW_ROOT. R209_PAINT_VARIANT=control is an explicit baseline.
 """
 
 import json
@@ -24,7 +23,9 @@ PILOT_CELLS = frozenset(PILOT_RECIPES.values())
 PILOT_SHIPS = frozenset(PILOT_RECIPES)
 VARIANTS = ('contrast_a', 'control')
 ENV = 'R209_PAINT_VARIANT'
-_CURRENT_CELL = None
+PREVIEW_ROOT = 'R209_CONTRAST_PREVIEW_ROOT'
+BLEND_VARIANT = 'r209_paint_variant'
+_BAKE = None
 
 
 def _env_variant():
@@ -32,6 +33,18 @@ def _env_variant():
     if name and name not in VARIANTS:
         raise ValueError(f'{ENV}={name!r}: use {", ".join(VARIANTS)} or leave it unset')
     return name
+
+
+def require_preview(*paths):
+    """Require an explicit preview root and keep any given paths inside it."""
+    root = Path(os.environ.get(PREVIEW_ROOT, '').strip())
+    if not root.is_absolute():
+        raise ValueError(f'contrast_a needs an absolute private preview root ({PREVIEW_ROOT})')
+    if paths:
+        root = root.resolve()
+        for path in paths:
+            if not Path(path).resolve().is_relative_to(root):
+                raise ValueError(f'contrast_a preview path {path} is outside {root}')
 
 
 _RECIPE_CACHE = {}
@@ -62,18 +75,20 @@ def _recipe_info():
 def _read_recipe(ship):
     path = Path(ship)
     stem = path.stem
-    recipe_cell = None
-    recipe_sheet = None
-    if path.is_file():
+    try:
         data = json.loads(path.read_text(encoding='utf-8'))
-        recipe_cell = data.get('cell')
-        recipe_sheet = data.get('sheet')
-    return stem, recipe_cell, recipe_sheet
+    except FileNotFoundError:
+        return stem, None, None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'cannot read recipe {ship!r}: {exc}') from exc
+    if not isinstance(data, dict):
+        raise ValueError(f'recipe {ship!r} must be a JSON object')
+    return stem, data.get('cell'), data.get('sheet')
 
 
 def _validate_cell(cell, stem, recipe_cell):
     """Reject a CLI cell label that disagrees with the active recipe."""
-    if not cell or not stem:
+    if cell is None or not stem:
         return
     if recipe_cell:
         if cell != recipe_cell:
@@ -98,33 +113,19 @@ def _validate_gains(profile, stack_name=''):
 
 
 def is_pilot(cell=None):
-    """True only when R209_SHIP names one of the six pilot recipes and any cell matches."""
-    active_cell = cell if cell is not None else _CURRENT_CELL
+    """True only for a readable pilot recipe with exact cell and sheet metadata."""
+    active_cell = _BAKE[0] if cell is None and _BAKE is not None else cell
     stem, recipe_cell, recipe_sheet = _recipe_info()
     if not stem:
         return False
-    if active_cell:
-        _validate_cell(active_cell, stem, recipe_cell)
+    _validate_cell(active_cell, stem, recipe_cell)
     expected_cell = PILOT_RECIPES.get(stem)
-    if expected_cell is None:
-        return False
-    if recipe_cell is not None and recipe_cell != expected_cell:
-        return False
-    if recipe_sheet is not None and recipe_sheet != stem:
-        return False
-    return True
+    return expected_cell is not None and recipe_cell == expected_cell and recipe_sheet == stem
 
 
 def variant(cell=None):
-    """Return 'contrast_a' only when explicitly opted in on one of the six pilot recipes."""
-    env = _env_variant()
-    pilot = is_pilot(cell)
-    if env == 'contrast_a':
-        if not pilot:
-            ship = os.environ.get('R209_SHIP', '').strip() or '<unset>'
-            raise ValueError(f'{ENV}=contrast_a is restricted to the six pilot recipes (got {ship!r})')
-        return 'contrast_a'
-    return ''
+    """Return 'contrast_a' only for an opted-in preview of a verified pilot recipe."""
+    return 'contrast_a' if report_variant(cell) == 'contrast_a' else ''
 
 
 def active(cell=None):
@@ -133,27 +134,40 @@ def active(cell=None):
 
 def report_variant(cell=None):
     """Label recorded in bake JSON: 'contrast_a', 'control', or '' for ordinary default bakes."""
+    if _BAKE is not None and (cell is None or cell == _BAKE[0]):
+        return _BAKE[1]
     env = _env_variant()
-    active_variant = variant(cell)
-    if env == 'control':
-        return 'control'
-    return active_variant
+    if env == 'contrast_a':
+        require_preview()
+    pilot = is_pilot(cell)
+    if env == 'contrast_a' and not pilot:
+        ship = os.environ.get('R209_SHIP', '').strip() or '<unset>'
+        raise ValueError(f'{ENV}=contrast_a needs one of the six readable pilot recipes with exact cell and sheet (got {ship!r})')
+    return env
 
 
 def prepare(stack, cell=None):
-    """Set the active cell and validate recipe gating and neutral scalar gains before baking."""
-    global _CURRENT_CELL
-    _CURRENT_CELL = cell
-    if active(cell):
+    """Validate and pin the variant once for the bake, and mark the saved Blender scene."""
+    global _BAKE
+    reset()
+    label = report_variant(cell)
+    if label == 'contrast_a':
         if not hasattr(stack, 'CONTRAST_PILOT'):
             raise ValueError(f'contrast_a is not supported by {stack.__name__}')
         _validate_gains(stack.CONTRAST_PILOT, getattr(stack, '__name__', 'stack'))
+    import bpy
+    scene = bpy.context.scene
+    if label == 'contrast_a':
+        scene[BLEND_VARIANT] = label
+    elif BLEND_VARIANT in scene:
+        del scene[BLEND_VARIANT]
+    _BAKE = (cell, label)
 
 
 def reset():
-    """Clear per-bake cell state after paint_stack.run finishes."""
-    global _CURRENT_CELL
-    _CURRENT_CELL = None
+    """Clear in-process state after paint_stack.run; keep the mark on the baked scene."""
+    global _BAKE
+    _BAKE = None
 
 
 def setting(stack, key, default):

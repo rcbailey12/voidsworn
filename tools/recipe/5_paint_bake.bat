@@ -10,6 +10,10 @@ rem Issue 601: "bake": "stack" paints a ship built from a build sheet with its f
 rem bake_sheet.py: masks baked from the ship's own geometry, procedural layers, the faction's trim sheet and decals, colours
 rem sampled from the concept, never the concept projected). A faction with no stack yet goes the "none" way, said so below.
 call "%~dp0env.bat"
+if defined R209_PAINT_VARIANT (
+  "%BPY%" -B "%RC%\paint_guard.py" bake "%JOB%" "%CELL%" "%BAKE%"
+  if errorlevel 1 goto bad
+)
 if not defined R209_PAINT_ROOT goto inputs_ready
 if not exist "%JOB%\concept.png" (
   set "TMO_STEP=private paint concept input"

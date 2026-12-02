@@ -189,11 +189,12 @@ def main():
             env.pop('GW_MIX', None)
             env.pop('R209_TUNE_JSON', None)
             for side in SIDES:
-                # R526: Option A is opt-in for the six pilots (unset keeps the old finish on every recipe).
+                # R526: only the private capture may bake Option A.
                 env['R209_PAINT_VARIANT'] = side
                 env['R209_EXPECT_VARIANT'] = side
                 path = temp / code / side
                 with tempfile.TemporaryDirectory(prefix='r509-bake-', dir=temp) as work:
+                    env['R209_CONTRAST_PREVIEW_ROOT'] = str(Path(work).resolve())
                     log = Path(work) / 'cycles.log'
                     with log.open('wb') as handle:
                         proc = subprocess.run([args.blender, '-b', '-t', str(args.threads), '--python-exit-code', '1',

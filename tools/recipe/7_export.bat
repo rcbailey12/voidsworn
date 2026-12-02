@@ -21,6 +21,8 @@ set UNB=
 if /i "%BAKE%"=="none" set UNB=unbaked=1
 if not "%STACK_NOTE%"=="" echo Stage 7: %STACK_NOTE%: an unbaked test export
 if not exist "%JOB%\%CELL%.blend" (echo Stage 7 FAILED: no baked ship at %JOB%\%CELL%.blend. Run stage 5 first. & goto bad)
+"%BPY%" -B "%RC%\paint_guard.py" export "%JOB%\%CELL%.blend"
+if errorlevel 1 goto bad
 if not exist "%EX%" mkdir "%EX%"
 echo RUNNING > "%EX%\export_status.txt"
 set "TMO_STEP=recipe 7 check ship records"
@@ -32,7 +34,7 @@ set "PC_GPU_MODE=none"
 set "TMO_STEP=recipe 7 game export"
 set "EXPORT_MAPS_ARG="
 if defined EXPORT_MAPS set "EXPORT_MAPS_ARG=maps=%EXPORT_MAPS%"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_EXPORT_CAP% "%B%" -b "%JOB%\%CELL%.blend" -P "%RC%\export7.py" -- "%R209_SHIP%" "%EX%" %EXPORT_MAPS_ARG% %UNB% > "%JOB%\log_export.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_EXPORT_CAP% "%B%" -b "%JOB%\%CELL%.blend" --python-exit-code 1 -P "%RC%\export7.py" -- "%R209_SHIP%" "%EX%" %EXPORT_MAPS_ARG% %UNB% > "%JOB%\log_export.txt" 2>&1
 if errorlevel 1 (echo Stage 7 FAILED: the game export exited %ERRORLEVEL%. See %JOB%\log_export.txt & goto bad)
 endlocal
 findstr /c:"[export7]" "%JOB%\log_export.txt"

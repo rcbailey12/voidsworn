@@ -1,23 +1,30 @@
 """Regression tests for R523 Option A contrast_pilot fixes (PR 2668, Refs #2651).
 
-Run with Blender headless (CPU, ~1 s):
+Run with Blender headless on the CPU:
   blender -b --python-exit-code 1 -P contrib/opus/pc/2569/test_contrast_pilot.py --
 """
 
 import importlib.util
 import json
 import os
+import runpy
+import shutil
 import sys
+import tempfile
 import unittest
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[4]
 KITS = ROOT / 'tools' / 'blender' / 'kits'
 SHARED = KITS / 'shared'
 R209 = ROOT / 'tools' / 'blender' / 'r209'
 SHIPS = ROOT / 'tools' / 'recipe' / 'ships'
+RECIPE = SHIPS.parent
 
-for p in (SHARED, R209):
+for p in (SHARED, R209, RECIPE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -34,6 +41,19 @@ PILOTS = {
 }
 
 
+@contextmanager
+def scratch():
+    # Inherit the runner scratch ACL. Python's mkdtemp uses a private ACL on Windows.
+    root = Path(tempfile.gettempdir()).resolve()
+    folder = root / f'contrast-test-{uuid.uuid4().hex}'
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        if folder.resolve().parent == root:
+            shutil.rmtree(folder)
+
+
 def load_stack(faction):
     key = f'_test_stack_{faction}'
     if key in sys.modules:
@@ -46,16 +66,21 @@ def load_stack(faction):
 
 
 class EnvGuard:
-    """Restore R209_SHIP, R209_PAINT_VARIANT, and contrast_pilot state after each test."""
+    """Restore the paint environment and contrast_pilot state after each test."""
 
-    def __init__(self, ship=None, variant=None):
+    def __init__(self, ship=None, variant=None, preview=True):
         self.ship = ship
         self.variant = variant
+        self.preview = preview
         self._old = {}
 
     def __enter__(self):
-        for k in ('R209_SHIP', 'R209_PAINT_VARIANT'):
+        for k in ('R209_SHIP', 'R209_PAINT_VARIANT', 'R209_CONTRAST_PREVIEW_ROOT'):
             self._old[k] = os.environ.get(k)
+        if self.preview:
+            os.environ['R209_CONTRAST_PREVIEW_ROOT'] = tempfile.gettempdir()
+        else:
+            os.environ.pop('R209_CONTRAST_PREVIEW_ROOT', None)
         if self.ship is None:
             os.environ.pop('R209_SHIP', None)
         else:
@@ -137,6 +162,27 @@ class TestContrastPilotGating(unittest.TestCase):
                     with self.assertRaises(ValueError, msg=f'non-pilot {p.stem} with contrast_a must raise'):
                         cp.variant(cell)
 
+    def test_inherited_flag_without_preview_context_is_rejected(self):
+        with (EnvGuard(ship=SHIPS / 'voidsworn_S10.json', variant='contrast_a', preview=False),
+              patch.dict(os.environ, R209_PAINT_ROOT=tempfile.gettempdir())):
+            with self.assertRaisesRegex(ValueError, 'preview'):
+                cp.variant('S10')
+
+    def test_recipe_must_be_readable_with_exact_cell_and_sheet(self):
+        cases = (None, '{', '[]', '{"sheet": "voidsworn_S10"}', '{"cell": "S10"}',
+                 '{"cell": "S10", "sheet": null}', '{"cell": "s10", "sheet": "voidsworn_S10"}',
+                 '{"cell": "S10", "sheet": "voidsworn_s10"}')
+        with scratch() as tmp:
+            for idx, contents in enumerate(cases):
+                with self.subTest(contents=contents):
+                    recipe = tmp / str(idx) / 'voidsworn_S10.json'
+                    if contents is not None:
+                        recipe.parent.mkdir()
+                        recipe.write_text(contents, encoding='utf-8')
+                    with EnvGuard(ship=recipe, variant='contrast_a'):
+                        with self.assertRaisesRegex(ValueError, 'recipe|cell|sheet'):
+                            cp.variant('S10')
+
     def test_non_pilot_recipe_with_pilot_cli_cell_is_rejected(self):
         for ship_name, bad_cell in (('corsair_A16.json', 'S10'), ('deathless_E12_turreted.json', 'E12')):
             for var in (None, 'control', 'contrast_a'):
@@ -194,6 +240,19 @@ class TestContrastPilotGating(unittest.TestCase):
             cp._read_recipe = orig
             cp._RECIPE_CACHE.clear()
 
+    def test_prepared_bake_does_not_stat_for_each_lookup(self):
+        ship = SHIPS / 'ithar_GP1.json'
+        real_stat = Path.stat
+        stack = load_stack('ithar')
+        with EnvGuard(ship=ship, variant='contrast_a'), patch.object(Path, 'stat', autospec=True) as stat:
+            # Preview-root resolution can also stat. Count only reads of the recipe mtime.
+            stat.side_effect = real_stat
+            cp.prepare(stack, 'GP1')
+            for _ in range(10):
+                self.assertTrue(cp.active())
+                self.assertEqual(cp.report_variant('GP1'), 'contrast_a')
+            self.assertEqual(sum(call.args[0] == ship for call in stat.call_args_list), 1)
+
     def test_ithar_contrast_leaves_follows_recipe_gating(self):
         spec = importlib.util.spec_from_file_location('_test_ithar_parts', KITS / 'ithar' / 'parts.py')
         parts = importlib.util.module_from_spec(spec)
@@ -216,6 +275,60 @@ class TestContrastPilotGating(unittest.TestCase):
         spec.loader.exec_module(review)
         for label in (review.SIDES['contrast_a'], review.PC_SIDES['contrast_a']):
             self.assertNotIn('default', label.lower(), f'R526: label must not claim A is default: {label!r}')
+
+
+class TestPreviewExport(unittest.TestCase):
+    def test_preview_keeps_bake_and_conversion_paths_inside_its_root(self):
+        import paint_guard
+
+        with scratch() as tmp, EnvGuard(ship=SHIPS / 'voidsworn_S10.json', variant='contrast_a'):
+            root = tmp / 'preview'
+            with patch.dict(os.environ, R209_CONTRAST_PREVIEW_ROOT=str(root)):
+                job = root / 'paint'
+                blend = job / 'S10.blend'
+                paint_guard.check_bake(job, 'S10', 'bake_sheet.py')
+                with self.assertRaisesRegex(ValueError, 'outside'):
+                    paint_guard.check_bake(tmp / 'game-paint', 'S10', 'bake_sheet.py')
+                scene = {cp.BLEND_VARIANT: 'contrast_a'}
+                self.assertEqual(paint_guard.export_variant(blend, scene, root / 'glb', preview=True), 'contrast_a')
+                with self.assertRaisesRegex(ValueError, 'outside'):
+                    paint_guard.export_variant(blend, scene, tmp / 'game-export', preview=True)
+
+    def test_game_export_refuses_recorded_a_even_with_flag_unset(self):
+        import bpy
+
+        with scratch() as tmp, EnvGuard(preview=False):
+            recipe = SHIPS / 'voidsworn_S10.json'
+            for marker in ('report', 'scene'):
+                with self.subTest(marker=marker):
+                    blend = tmp / f'{marker}.blend'
+                    out = tmp / f'export-{marker}'
+                    bpy.ops.wm.read_factory_settings(use_empty=True)
+                    if marker == 'report':
+                        blend.with_suffix('.json').write_text('{"paint":{"paint_variant":"contrast_a"}}', encoding='utf-8')
+                    else:
+                        with EnvGuard(ship=recipe, variant='contrast_a'):
+                            cp.prepare(load_stack('voidsworn'), 'S10')
+                    bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+                    bpy.ops.wm.open_mainfile(filepath=str(blend))
+                    script = RECIPE / 'export7.py'
+                    with patch.object(sys, 'argv', [str(script), '--', str(recipe), str(out)]):
+                        with self.assertRaises(SystemExit) as stop:
+                            runpy.run_path(str(script), run_name='__main__')
+                    self.assertNotEqual(stop.exception.code, 0)
+                    self.assertIn('contrast_a', (out / 'export_status.txt').read_text(encoding='utf-8'))
+                    self.assertFalse(list(out.glob('*.glb')))
+
+    def test_installer_refuses_recorded_a_before_snapshot(self):
+        import manifest_merge
+
+        with scratch() as job, EnvGuard(preview=False):
+            (job / 'project.godot').touch()
+            (job / 'S10.json').write_text('{"paint":{"paint_variant":"contrast_a"}}', encoding='utf-8')
+            with patch.object(manifest_merge, 'export_snapshot', side_effect=AssertionError('reached snapshot')):
+                with self.assertRaisesRegex(ValueError, 'contrast_a'):
+                    manifest_merge.install_export(job / 'export', job, 'V16_37', 'unused', job,
+                                                  SHIPS / 'voidsworn_S10.json')
 
 
 class TestBlenderSurfaceAndSeams(unittest.TestCase):
@@ -447,6 +560,4 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    sys.exit(0 if result.wasSuccessful() else 1)
+    unittest.main(argv=[__file__, *argv], verbosity=2)
