@@ -187,6 +187,42 @@ never deletes an upstream branch.
 
 On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
 
+**Check tier (R535, R536, issue 2755).** After Base and resume prep, Codex and Workhorse pass the validated issue
+body and the branch diff against the runner's fetched main to `tools/ci/tier_floor.js`. Both record the result in
+`effective_tier.txt`. A fresh checkout has no agent changes yet, so the brief uses the issue tier until there is
+a diff. Light briefs ask for the Done-when check only. Normal adds focused checks. Heavy also gives the full local
+commands for when they are needed. The post-job smoke step below is separate.
+
+**Codex model preflight (issue 2755).** If the probe hits its 90-second cap, the runner verifies that the probe tree
+stopped, then tries once more under the same run and claim, in a fresh probe directory. Both attempts go into
+`preflight_log.txt`. A second timeout or any other probe failure stops before the agent starts.
+
+**Board CI handoff for issue 2755.** Apply these changes in `.github/workflows/checks.yml` with workflow write access:
+
+1. Keep the existing pinned-main, conflict, exact-open-PR-head and saved-results checks. In `changes`, classify the
+   union of the branch-side and pinned merged-tree changed paths with `node tools/ci/tier_floor.js <paths-file> [issue-body-file]`.
+   Pass the NUL-delimited paths from both `--name-only --no-renames -z` diffs. After verifying the exact PR head,
+   take the issue number from a recognized job branch as in `auto_pr.yml` and fetch the issue body by REST into a
+   file with `gh api "repos/$GITHUB_REPOSITORY/issues/$n" --jq '.body // ""'`. Do not read the tier from the PR description.
+   No issue number means use the classifier's normal default. On an issue lookup failure or an empty comparison,
+   run the heavy plan.
+2. Export the classifier's `tier` as a `changes` output and print it in the run summary. Treat main and the existing
+   full-run fallbacks (manual without a base, non-main base or failed comparison) as heavy. Replace the docs-only
+   routing with the tier routing below. Retain `select_checks.js` for normal.
+
+   | Tier | Standing checks | Godot checks |
+   | --- | --- | --- |
+   | light | Keep the merge, fleet-page and changed-text format checks. Skip Python setup and the standing suite. | Set `godot=false`, `rules=false`. For a changed path under `godot/`, run the existing setup and headless import actions once in a separate `light-import` job. Skip all five game shards, the A16 fixture and both rules jobs. |
+   | normal | Use the existing `select_checks.js` skip rows. | Set `godot=true` and use its `rules` result. Keep the current normal jobs until issue 2756 changes the shard selection. |
+   | heavy | Set `skip_rows=` so all standing checks run. | Set `godot=true`, `rules=true` so all five shards, the fixture and both rules jobs run. |
+
+3. Export `import=true` only for the light plan with a changed Godot path and `import=false` everywhere else. Pin
+   `light-import` to the same merged tree as the standing job and add it to `All checks` needs. Validate the tier
+   and its matching Godot, rules and import outputs. Require import success when planned and allow only the skips
+   named by that plan. Keep the exact-head and pinned-main checks. Run `tier_floor.js --self-test` in `changes`
+   and update the workflow trust fixtures to cover all three tiers, including a failed issue lookup and an
+   import failure.
+
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
 | A | `build_b` | `board` | `repo-mirror.git` | Main, including GPU |
@@ -234,9 +270,9 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Run at most one build thread and one review thread at a time.
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
-If Gemini runs out of quota, use Claude Opus only while its quota is available. If it is not, wait for the Gemini quota reset and resume the same T3 thread. Do not switch builds to a lower-tier model.
+If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 
@@ -246,6 +282,22 @@ Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hull
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
 
 Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
+
+### Runner checks (issue 2731)
+
+Codex and Workhorse run local smoke after a clean agent exit. The delivery guard checks `Deliver to` (scope warnings
+stay warnings). Smoke checks changed text for em dashes and runs Godot's headless load-all check when a script or scene
+changes. It runs changed or named Node test files and headless Godot checks with no extra setup or arguments. Name a
+check's file on the issue's `Done when` line to include it. Smoke runs rules and campaign parity only when the job changes
+`godot/rules/` or a rules table. GPU checks, checks that need hosted setup, and the full standing suite are not part of
+smoke. Checks have individual ceilings and share a nine-minute budget. The watchdog's existing pause while the game is
+open still applies. See `checks.txt` for timings and `result.txt` for the verdict.
+
+A confirmed real, non-partial push releases the next job even if failed or timed-out smoke marks the push `unverified`.
+From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
+parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
+standing checks run the bookkeeping group (memory lint, doc check, seat facts and retired names) when the change touches
+FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE or the rulebook. Main pushes still run the group.
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 

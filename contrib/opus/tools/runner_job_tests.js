@@ -222,7 +222,7 @@ $end = @(Calls | Where-Object { $_.method -eq 'PATCH' })[-1]
 Assert ($end.payload.body.Contains('Runner status: unverified') -and $end.payload.body.Contains('checks did not pass')) 'confirmed push with failed checks stays unverified publicly'
 Assert ((Calls)[-1].method -eq 'DELETE') 'unverified finish still clears the running label'
 Wait-After 0
-Pass 'a confirmed push with failed checks stays unverified and releases the next job'
+Pass 'a confirmed push with failed smoke stays unverified and releases the next job'
 foreach ($case in @(
   @{ name = 'dry-push'; mode = 'dry'; confirmed = ('a' * 40) },
   @{ name = 'test-push'; mode = 'test'; confirmed = ('a' * 40) },

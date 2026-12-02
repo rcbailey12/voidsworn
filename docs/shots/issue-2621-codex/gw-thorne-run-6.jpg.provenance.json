@@ -1,0 +1,71 @@
+{
+  "source_commit": "875cc17bb0693180a595d78e3ce2d7f6fd1ecb8d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-thorne-run-6.jpg",
+  "date": "2026-12-02T15:56:30Z",
+  "sources": [
+    {
+      "source_commit": "875cc17bb0693180a595d78e3ce2d7f6fd1ecb8d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "1992acc904c3c93e3431eec1be2a666801c9517c02f4aff3d22e9d7a4f2f7a2a"
+  ],
+  "stamp_template_sha256": "69fa97b66e1738b76e9fc3cdcd8599e2a82ec4ccdee395d026abb21bdb9ef61f",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "0a441ba9b42b51a9167884fa19c15dbdc8ba5ba6926bdbdd82226d656d8fc039",
+  "issue": 2621,
+  "run": 6,
+  "review_label": "concept stage",
+  "species": "GW-10 Ribbon visor",
+  "character": "Thorne",
+  "lore_name": "Vell of the Third Mirror",
+  "accent": "violet",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept, identity-preserve revision. Deliver one SQUARE, full-bleed painted sci-fi admiral bust, no text, captions, frames, borders, or UI. The first reference is the exact individual to revise, and its painted area is the edit target (ignore its margins and footer; output only the square painting). If there is a second reference, it is Vaelen, the finish benchmark for weighted, completely formed hoods, milky frosted pearl anatomy and tactile dark woven cloth. Never borrow Vaelen's identity or pose for a different person. Match the moody, finely brushed game portrait and readable lighting in these references. GW-10 is a living nonhuman species, not a mask worn by a human or armor. Keep solid softly translucent milk-glass skin and one continuous laminar ribbon visor across the brow, no nose, lips, ears, individual eyes, holes, LEDs or warm glowing eye slits. Keep the naturally draped, completely built charcoal hood and mourning robes. Preserve the run-5 crest as small monochrome silver embroidery: a pointed vertical oval lens with a branching crack, one input line from left and fine rays on the right. No hardware. The ship room is built of shadowed pearl-silver shell ribbons with two or three visible leaf-shaped colored glass seam panes between them, one hue in each pane. Panes are readable at thumbnail size around, not silhouetted behind, the face, softly out of focus, partly occluded, not a halo or giant stained-glass mural. Character and skin stay neutral-lit and brighter than the accents. No red, rainbow, pure neon, ornate fantasy church windows, or confetti colors. Keep the visor mostly translucent pale glass, its chosen color visible through its depth and as a subtle reflection at the edge, not an emissive stripe.\nTHORNE. A stern square-built individual, left-facing strong three-quarter almost profile. Change the profile dramatically: higher and angular, with a flattened chiseled rear crown showing under the hood, a sturdy broad cheek and squared-off lower face rather than a long tapered chin. A compact, thick, visibly shorter neck than Aelith's rises out of a fitted crossed shoulder mantle. Keep the complete cloth hood shaped over the angular crown; its hand-sewn edge is dark pewter double piping with a sparse geometric repeat. The visor is one continuous ribbon but narrower than Aelith's, and its edge very clearly rises from the low front of the brow at frame-left towards its high rear temple, distinct diagonal. Thin plum-violet glass lamina. Let two plum-violet leaf panes sit back left of the face, bounded by pearl ribs, with dusk rather than magenta or blue saturation. Preserve Thorne's dark quiet bearing and textured finish.",
+  "generated_image_sha256": "2656f3a45010f036bd40dfa1f1ca9bc0845eebf467ec812770175cf9cfd70579",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-thorne-run-5.jpg",
+      "sha256": "8f02e38cffb0c87636c5a28cae2ed559610bbaa4119513d94c32e6382f058337",
+      "role": "Run 5 identity and painting edit target"
+    },
+    {
+      "path": "docs/shots/issue-2621-codex/gw-vaelen-run-5.jpg",
+      "sha256": "a000896b3278eaed69cdc3958b7665dcada667039a5ce6b0362934ca7c131154",
+      "role": "Run 5 finish benchmark only"
+    },
+    {
+      "path": "godot/portraits/crests/faction_ithar.svg",
+      "sha256": "bab93929a6484446896d4ea221c1273a5a12d57b9fce636c5d6a5201b57243b3",
+      "role": "Crest design carried through from Run 5"
+    },
+    {
+      "path": "docs/playbooks/factions.md",
+      "sha256": "fab72c2e9eee96ab69e20192ab95ab5a2560f4f32f85e639b5ffa175445cba1c",
+      "role": "Glasswright pearl-shell and colored-seam palette"
+    }
+  ],
+  "finishing": "Resampled the square painting and added a review caption and provenance footer. No painted elements altered in the layout pass."
+}

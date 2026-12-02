@@ -1,46 +1,51 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main a2bc7a2d, Dec 2 2026 00:20 UTC; Board thread "Run the board overnight Nov 30", handing off)
+## 0. Start here (true at main b97f4280, Dec 2 2026 21:35 UTC; Board thread "Run the board Dec 2", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; R516 is the
-newest row. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
-contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job. **Board:** one Opus thread
-merges (2.1), swaps at milestones or ~12 h (R480). Reviews: no model family reviews its own build (R501); Codex code
-reviews run gpt-6.2-sol (R502); every review is a PR comment (R499). One reviewer per PR, two rounds at most, routing in RULEBOOK 2.10 (R532); Muse does not review actual work (R528).
+seats". Rulings: search contrib/opus/FINDINGS.md for the R number; R536 is the newest row. Nothing under docs/archive/ is
+followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
+**Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
+(R532); Muse does not review actual work (R528); Neon looks first at pictures and sounds when free, and Ryan's sign-off is
+what lets them merge (R536). Auto-merge on green is on (R533); ruleset 28588337 needs one approval (stale approvals
+dismissed; admin bypass for Board-opened claude/ PRs). Small fixes go on the branch, not a new run (R534).
 
-**This page does not copy the queue.** Live state is the open PRs (https://github.com/rcbailey12/voidsworn/pulls), each
-PR's newest Board comment, and the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda, phases 0 to 4; full playtest
-after phases 0 to 3 plus finite content (sound 2366, Glasswright portraits 2621; 2484 closed with the other 20 merged), R515; standing lanes are not a gate; one bug-only
-smoke exe after phase 0 stays separate). A timing bench pass is never a visual sign-off: look pictures are judged
-separately at camera 170, camera 26 and a close view (R509).
+**This page does not copy the queue.** Live state is the open PRs, each PR's newest Board comment, the issue bodies and
+the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda). Full playtest after phases 0 to 3 plus finite content
+(R515). Rough size left (Dec 2): about 60 to 75 agent runs, mostly GPU-bound ship and effects work.
 
-**Phase 0:** 2357, 2489, 2446 and 2461 (layered weapon effects wave 1, a2bc7a2d, switch still off) are merged. Last
-blocker: PR 2494 (first battle hitch, head bdc81494): its PC cold load run 2 (import ceiling 5400 s) sits in the GPU
-queue behind 2569 and the 2461 clips by order only; neither is a prerequisite, so if either retries, move the cold load ahead.
-Merge on a passing receipt: timing plus a clean Eclipse and station Forward+ log (the wrapper checks both), with I15_11 warm-up rows. Then the bug-only smoke exe (Ryan's R319 ask).
+**Three runner lessons from Dec 2.**
+1. The PC runner reads ONLY the "## THIS IS THE JOB NOW" heading. Before queuing a chained run, promote it there and mark
+   the old run "## Done"; a "NEXT: run N" section is never run. The queue skips a used run number silently: use a new one.
+2. Runs that die in the 90 s preflight ("codex timed out after 90 seconds", no agent) and PRs that open after the push's
+   60 s PR wait (All checks fails "No open PR was verified") are NOT fixed yet. Until then: requeue a preflight death
+   under a new run number, and dispatch checks.yml on the branch by hand. The fix is 2755 run 2 (queued, PR 2763 still
+   on run 1; Ryan agreed Dec 2 21:19 UTC); its workflow part comes back as PR-body text the Board applies separately.
+   Keep the manual dispatch until a late-opened PR goes green without it.
+3. Local checks are now a quick smoke (2731, merged); GitHub runs the full suite. A job takes about 25 minutes.
 
-**Start-of-shift list (Dec 2):**
-1. Review and merge the Codex burn output (Claude reviews Codex builds, R501): PRs 2618, 2619, 2620, 2623, 2634, 2637,
-   2641, 2643 (plans and prep), 2631 (teardown races), 2614 then 2617 then 2482 (runner, in that order; each got a
-   conflict-fix run at 23:32 UTC), 2580 then 2610 (two-hex ring; 2580 first), 2639 (fixes for PR 2498), 2640 (duplicate
-   of merged 2432: close). 2642 (plan fold) has run 2 queued to add Astra 2618 and Neon 2625.
-2. Neon state-of-work review (PR 2629, file state_of_work_1201.md on that branch): routine items done (stale PRs
-   closed, labels cleared, 2503 brief now names nested v2 and all-faction ROOM_ROLE). Still open: wire PR 2543 pilot
-   atlases, sky in parallel with phases 1 and 2 (2555 pick, fold 1502), weapon_weight band edges, turret owners for
-   V16_37 and D20_23.
-3. Muse 2632 (deaths, weapon waves, sky plan review) runs from its own side.
+**Phase 0 (last checks, all on the PC GPU, in order):** contrast pilots 2569 (rendering; then one labelled picture per
+hull to Ryan), the 2698 death-vent sheet on PR 2703 at ee3ae0b7 (cameras 170, 60, 26; then Ryan), the 2655 cold-load
+run 6 on PR 2735 at 341bbf0f (Neon APPROVED; merge on a passing receipt, then close 2466, 2655 and PR 2494), the 2698
+three-death timing row (scene_gate modes base,deaths vs main), then 2761 (weapon wave 2 atlases). Then the bug-only
+smoke exe.
 
-**Sky picked (R517, Dec 2):** P1 galaxy + ST-B stars, hero quality bar; build run 1 is a look-dev preview Ryan signs off before wiring.
-**Waiting on work:** Glasswright species look: Ryan liked GW-C's direction but said the faces read human; run 2 (8 clearly non-human, lore-led looks, issue 2621 body) queued Dec 2 00:20 UTC, sheet updates PR 2638; his pick
-redraws the four Glasswright admirals (issue 2621, then wired in game) (the other 20 portraits merged in PR 2557).
-**Approved, waiting on work:** Wave H redo (Ryan typed "go wave h redo", Dec 1 22:19 UTC; receipt on the PC). 2611 run 2
-stages his 10 extra rows plus a no-static rule on all 27; then the PC runs the paid batch and builds a listening page.
-Picks file: contrib/opus/sound/waveh_picks_ryan_1201.json (63 keep; shield_hit_chorus t1 = Sunward shield, t4 =
-Glasswright shield). The 63 keepers still need a wiring run (2366).
-**Running on the PC GPU:** 2569 contrast pilots run 3 (C14s_23 passes with the slit fix), then a clip run of main
-a2bc7a2d for 2461's look evidence (show Ryan), then the 2494 cold load (queue order only, not a gate).
+**Open fix runs (Dec 2 evening):** 2503 run 4 (Neon's four blockers on PR 2749; then Neon re-check and the D21_23
+proof), 2737 run 4 (PR 2754 size ladder), 2662 run 7 (sky, Neon review on PR 2746; then the look-dev sheet to Ryan),
+2732 run 2 (screen text mockups R2 on PR 2751; then Ryan's pick), 2392 run 4 (DeepSeek, Chorus colour on PR 2689),
+2621 run 9 (install the approved Glasswright admirals), 2533 run 3 (wire the pilot layers), 2483 run 5 (build Sunward
+Hammer and Hearth G, GPU), 2755 run 2, 2721, and new jobs 2769 (bosses in a real CI battle), 2770 (size law on the real
+pack), 2771 (PC watchdog fails on script errors; 2676 plan item 2; item 3, the look bench, follows it).
+**Board to-dos:** wire 2756's changed-area switch in checks.yml after reading its replay table; apply any checks.yml
+edits named in PR 2772's body (issue 2767).
 
-**PC.** Disk about 187 GB free after the K and L lane setup; janitor aims for about 400 GB (R505). Lanes A to L (12) are
-live. PC logs and receipts under VT\board\. GPU work runs solo through the queue (R293). Stopping any process on the PC
-needs Ryan's own typed words in the Board thread, not a card tap.
+**Waiting on Ryan:** the contrast pilots and death-vent sheets when they land; sky look-dev; screen text pick. GPU vs cloud (Ryan Dec 2 21:28 and 21:29 UTC):
+use the PC GPU when it is free or the cloud would be too slow for that item; when the GPU queue is backed up (many
+hours of heavy work) and an item is quick on cloud CPU (ship geometry, exports, checks, plain bakes), do it in a cloud
+thread. Pair light GPU jobs when memory allows; timing runs stay solo. No rented cloud GPU.
+
+**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB; the queue waits under 8 GB free), and after the Dec 2 Codex reset
+cut lane usage and keep the GPU queue full first. Disk about 100 GB free; the janitor aims for about 400 GB (R505).
+Defender skips Downloads\voidsworn_test. OneDrive, NZXT CAM, ChatGPT and Discord were closed Dec 2 to free memory
+(Desktop has ONEDRIVE_NZXT_ON.bat). Stopping processes or changing settings needs Ryan's own typed words. The new Board
+subscribes to every open Neon PR and asks the Remote Control session to message it when any job ends or a lane idles.

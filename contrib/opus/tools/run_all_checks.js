@@ -177,6 +177,7 @@ function buildChecks() {
     'runner_job_tests.js': 900,
   };
   fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
+    if (f === 'memory_lint_tests.js' && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== 'refs/heads/main' && spawnSync('git', ['diff', '--quiet', '--no-ext-diff', 'origin/main', 'HEAD', '--', 'contrib/opus/FINDINGS.md', 'HANDOFF.md', 'contrib/opus/LOOP.md', 'AGENTS.md', 'CLAUDE.md', 'docs/RULEBOOK.md', '.claude/rules/'], { cwd: ROOT }).status === 0) return; // #2731: origin/main is pinned before the standing checks.
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : 300;
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
@@ -230,7 +231,9 @@ function selectionSkips(checks, list) {
   for (const name of names) {
     const row = checks.find(c => c.name === name);
     const why = skipReason(name);
-    if (!row) throw new Error('--skip-rows names an unknown row: ' + name);
+    // PR 2754: a row this runner already left out (memory_lint_tests on a branch push with no doc changes, #2731) is
+    // not an error when select_checks.js may skip it; anything else unknown still fails.
+    if (!row) { if (why) continue; throw new Error('--skip-rows names an unknown row: ' + name); }
     if (!why || row.gate) throw new Error('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + name);
     skips.set(name, 'SKIP: ' + why);
   }

@@ -951,7 +951,8 @@ func _begin(a) -> void:
 	board.title_backdrop = title_backdrop   # issue 1434 (LOAD32): no 8K planet upload behind the title menu
 	if key_light != null:
 		board.sun_dir = key_light.global_transform.basis.z   # a directional light shines along its -Z: the sun is +Z
-	await board.build(api, sliced)   # issue 1434: sliced, the board's steps take a frame each
+	var saved_wrecks := _saved_wreck_footprints(v0)
+	await board.build(api, sliced, saved_wrecks)   # issue 1434: sliced, the board's steps take a frame each
 	if gen != _build_gen:
 		return
 	cam.bounds = board.bounds()
@@ -1023,6 +1024,11 @@ func _begin(a) -> void:
 		for u in V["units"]:
 			_make_view(u)
 	_sync(V)
+	for id: String in saved_wrecks:
+		var feet: Array[Vector2i] = saved_wrecks[id]
+		wrecked[id] = feet[0]
+		if feet.size() > 1:
+			wreck_bows[id] = feet[1]
 	# LOAD39: a cold lit proxy for the first painted hull chunk stalled the title draw for 1.9 s.
 	# Keep the world's existing wreck kit behind the live menu. Only battles and their previews
 	# upgrade those slots to cut hull meshes, with the normal load cover and pipeline warm-up.
@@ -3218,6 +3224,26 @@ const WRECK_LEASH_K := 0.8      # issue 1236: a blocking wreck's pieces rest wit
 const WRECK_CHECK_S := 4.0      # effect seconds before the board checks a new wreck for missing pieces
 
 
+# Round restore plays round/side events, not past deaths. The snapshot still owns the dead unit and its blocked cells.
+func _saved_wreck_footprints(view: Dictionary) -> Dictionary:
+	var wrecks := {}
+	var terrain: Dictionary = view.get("terrain", {})
+	for u: Dictionary in view.get("units", []):
+		if not u["dead"] or u["squadron"]:
+			continue
+		var id: String = u["id"]
+		var dead: Dictionary = api.unit(id)
+		if not dead.get("hulk", false):
+			continue   # an ordinary map hulk is not this ship's wreck
+		var feet: Array[Vector2i] = []
+		for h: Dictionary in u["foot"]:
+			if terrain.get(board.key(h.q, h.r)) == "hulk":
+				feet.append(Vector2i(h.q, h.r))
+		if not feet.is_empty():
+			wrecks[id] = feet
+	return wrecks
+
+
 # issue 1236: the board marks a wreck's hex, and lays the burnt hulk there if the death left nothing to see
 func _lay_wreck(unit) -> void:
 	var at: Vector2i = wrecked[unit]
@@ -3379,7 +3405,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
 	var engine_tag := "engine_%s_%s" % [gen, str(id)]
 	var move_sfx := sfx
-	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only)
+	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only, wing)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
 	# while it brakes, so the opening volley leaves on the beat the hull stops (the fire still follows the move: RULEBOOK
@@ -5152,6 +5178,7 @@ static func end_tally(view: Dictionary) -> Array:
 	return [lost, killed]
 
 var _result_sound_gen := -1
+const FINAL_EXPLOSION_WAIT_MS := 3000
 
 
 # One end sound (issue 1448): the music's fanfare, or the synth sting only when the music cannot play one (music off,
@@ -5177,7 +5204,9 @@ func _final_explosion_pending() -> bool:
 
 
 func _end_sound_after_explosion(win: bool, gen: int) -> void:
-	while not _stale(gen) and _final_explosion_pending():
+	# The fracture worker or FX clock may never report a split. The result sound still gets its turn.
+	var deadline := Time.get_ticks_msec() + FINAL_EXPLOSION_WAIT_MS
+	while not _stale(gen) and Time.get_ticks_msec() < deadline and _final_explosion_pending():
 		await get_tree().process_frame
 	_play_result_sound(win, gen)
 
@@ -6333,8 +6362,9 @@ func _threat_request() -> void:
 
 
 # #271: how many enemies can bring guns on each hex next turn, as hatching bands on the board (1, 2, 3 or more), in your
-# turn only. "q,r" -> band. The same counts give the danger badges on the fleet list and the ship that is up.
+# turn only. The badges use attacker IDs to count distinct enemies across a ship's footprint.
 var _danger := {}
+var _danger_attackers := {}
 
 
 func _danger_shown() -> bool:
@@ -6367,7 +6397,7 @@ func _move_step() -> bool:
 	return not bool(u.get("braced", false)) and int(u.get("moveLeft", u.get("mp", 0))) > 0
 
 
-# enemies that can bring guns on a ship's hex next turn (0 when the counts are not in yet)
+# enemies that can bring guns on any hex of a ship next turn (0 when the counts are not in yet)
 func _danger_at(u: Dictionary) -> int:
 	if not _danger_shown() or not _threat_current() or board == null:
 		return 0
@@ -6379,11 +6409,13 @@ func _pose_foot(u: Dictionary, st: Dictionary) -> Array:
 
 
 func _foot_danger(foot: Array) -> int:
-	# The map holds counts per hex, not enemy IDs. Use the higher count without double-counting ships that can hit both.
-	var strongest := 0
+	if foot.size() == 1:
+		return int(_danger.get(board.key(foot[0].q, foot[0].r), 0))
+	var attackers := {}
 	for h in foot:
-		strongest = maxi(strongest, int(_danger.get(board.key(h.q, h.r), 0)))
-	return strongest
+		for id in _danger_attackers.get(board.key(h.q, h.r), []):
+			attackers[id] = true
+	return attackers.size()
 
 
 var _threat_busy := false
@@ -6449,6 +6481,7 @@ func _threat_done() -> void:
 		_threat_version = _threat_pending_version
 		_threat_cache = _threat_next["dmg"]
 		_danger = _threat_next["n"]
+		_danger_attackers = _threat_next["attackers"]
 	if _threat_next.has("one"):
 		_threat_one = _threat_next["one"]
 		_threat_one_for = _threat_one_pending
@@ -7880,7 +7913,7 @@ func _tip() -> String:
 			var nh := _foot_danger(_pose_foot(s, st))
 			var nn := _danger_at(s)
 			if nh > 0 or nn > 0:
-				t += "\n[color=#c4a4ff]%d enem%s can reach this hex[/color] [color=#7c8674](%d where you are)[/color]" % [nh, "y" if nh == 1 else "ies", nn]   # Council 7 (issue 1401)
+				t += "\n[color=#c4a4ff]%d enem%s can reach you here[/color] [color=#7c8674](%d where you are)[/color]" % [nh, "y" if nh == 1 else "ies", nn]   # Council 7 (issue 1401)
 		var wl := _well_line(hover.x, hover.y)
 		if wl != "":
 			t += "\n" + wl

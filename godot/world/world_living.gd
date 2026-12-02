@@ -2029,6 +2029,20 @@ func debris_pending() -> bool:
 var _installing := false
 
 
+static func _chunk_radius(chunk: Dictionary, center: Vector3) -> float:
+	# The renderer can return a null vertex array on readback. Size the debris from the cut's own vertices.
+	var vertices: Array[PackedVector3Array] = []
+	for surface in chunk.surfs:
+		vertices.append(surface.arrays[Mesh.ARRAY_VERTEX])
+	if chunk.has("cap"):
+		vertices.append(chunk.cap[Mesh.ARRAY_VERTEX])
+	var radius_sq := 0.0
+	for surface in vertices:
+		for vertex in surface:
+			radius_sq = maxf(radius_sq, vertex.distance_squared_to(center))
+	return sqrt(radius_sq)
+
+
 func _install_chunks() -> void:
 	while not WorkerThreadPool.is_task_completed(_chunk_task):
 		await get_tree().process_frame
@@ -2038,6 +2052,7 @@ func _install_chunks() -> void:
 	var chunks: Array = _chunk_job.chunks
 	_chunk_job = {}
 	var meshes := []
+	var mesh_chunks: Array[Dictionary] = []
 	var sliced := not get_tree().get_nodes_in_group("battle_loading").is_empty()
 	_installing = true
 	for chunk in chunks:
@@ -2050,6 +2065,7 @@ func _install_chunks() -> void:
 			(chunk.cap_mat as ShaderMaterial).set_shader_parameter("heat", 0.0)
 		mesh.resource_name = "chunk %d" % meshes.size()
 		meshes.append(mesh)
+		mesh_chunks.append(chunk)
 		SKEEP.event("debris %s buffers made (%d ms)" % [mesh.resource_name, (Time.get_ticks_usec() - t_mesh) / 1000])
 		if sliced:
 			await get_tree().process_frame
@@ -2076,17 +2092,13 @@ func _install_chunks() -> void:
 	# count. Keep the other kit shapes visible alongside the painted fleet chunks.
 	for slot in _wreck_slots.duplicate():   # issue 1434: the loop may span frames
 		var mi := MeshInstance3D.new()
-		mi.mesh = meshes[index % meshes.size()]
+		var mesh_index := index % meshes.size()
+		mi.mesh = meshes[mesh_index]
 		index += 1
 		var box := mi.mesh.get_aabb()
-		var mesh_id := mi.mesh.get_instance_id()
-		if not radii.has(mesh_id):
-			var radius := 0.0
-			for surface in mi.mesh.get_surface_count():
-				for v in mi.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]:
-					radius = maxf(radius, (v as Vector3).distance_to(box.get_center()))
-			radii[mesh_id] = radius
-		var scale_v := float(slot.scale) / maxf(float(radii[mesh_id]), 0.01)
+		if not radii.has(mesh_index):
+			radii[mesh_index] = _chunk_radius(mesh_chunks[mesh_index], box.get_center())
+		var scale_v := float(slot.scale) / maxf(float(radii[mesh_index]), 0.01)
 		var pivot := Node3D.new()
 		pivot.transform = Transform3D((slot.xf as Transform3D).basis.orthonormalized(), slot.xf.origin)
 		holder.add_child(pivot)

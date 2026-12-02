@@ -18,7 +18,8 @@ const Sfx := preload("res://audio/sfx.gd")   # light: its sound prefetch at laun
 const Title := preload("res://main/title.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const CAMPAIGN_SCRIPT := "res://campaign/campaign.gd"
-const SETTINGS_PATH := "user://settings.json"
+const PlayerSettings := preload("res://main/player_settings.gd")
+const SETTINGS_PATH := PlayerSettings.PATH
 const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes handed back, for the close frame log
 const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
@@ -26,7 +27,7 @@ const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": true, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -358,19 +359,14 @@ func _args() -> void:
 
 func _load_settings() -> void:
 	# Issue 2161 follow-up: a damaged settings file falls back to the last good copy instead of the defaults
-	var saved_aa := false
-	var o = _read_settings_file(SETTINGS_PATH)
-	if not (o is Dictionary):
-		o = _read_settings_file(SETTINGS_PATH + ".bak")
-	if o is Dictionary:
-		saved_aa = o.has("battle_aa")
-		for k in o:
-			settings[k] = o[k]
+	var saved := PlayerSettings.read_saved()
+	for k in saved:
+		settings[k] = saved[k]
 	# Issue 1079: the nebula wake went on by default (Ryan, Nov 20) under a new key, so the "nebula_wake": false that the
 	# off-by-default build saved with every settings file never keeps it off.
 	settings.erase("nebula_wake")
 	# Issue 1780: Battle AA replaced the Temporal AA toggle; an old file's TAA choice carries over.
-	if not saved_aa or not str(settings.get("battle_aa", "")) in ["default", "taa", "fsr2_native", "fsr2_quality"]:
+	if not saved.has("battle_aa") or not str(settings.get("battle_aa", "")) in ["default", "taa", "fsr2_native", "fsr2_quality"]:
 		settings["battle_aa"] = "taa" if bool(settings.get("taa", false)) else "default"
 	settings["taa"] = str(settings["battle_aa"]) == "taa"
 	# A preference saved by a BC7-capable build must not carry over as On in an unsupported one.
@@ -379,10 +375,7 @@ func _load_settings() -> void:
 
 
 static func _read_settings_file(path: String) -> Variant:
-	if not FileAccess.file_exists(path):
-		return null
-	var j := JSON.new()   # a damaged file is expected now and then: parse without an engine error
-	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary else null
+	return PlayerSettings.read_file(path)
 
 
 var last_settings_ok := true   # did the newest save_settings reach the disk
@@ -852,10 +845,7 @@ func quick_battle() -> void:
 	b.external = true
 	b.args["quality"] = str(settings["quality"])
 	# Issue 1079: on by default (Ryan, Nov 20). A capture that needs the old look passes --nebula_wake false (Artoo, PR 1330).
-	var wake := bool(settings.get("nebula_wake_on", true))
-	if args.has("nebula_wake"):
-		wake = str(args["nebula_wake"]) == "true"
-	b.args["nebula_wake"] = str(wake)
+	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings, args))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	add_child(b)
@@ -1094,7 +1084,7 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 		b.args["sector_setting"] = load("res://world/world.gd").sector_setting(run)
 	b.can_retreat = campaign != null and str(cfg.get("kind", "")) != "boss"
 	b.args["quality"] = str(settings["quality"])
-	b.args["nebula_wake"] = str(bool(settings.get("nebula_wake_on", true)))   # issue 1079: on by default (Ryan, Nov 20)
+	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	add_child(b)
@@ -1132,7 +1122,7 @@ func play_api(a, opts := {}) -> Dictionary:
 		# Keep this visual flag out of the rules and saves.
 		b.args["finale"] = finale_for_runs(int(campaign.C.META.get("stats", {}).get("runs", 0)))
 	b.args["quality"] = str(settings["quality"])
-	b.args["nebula_wake"] = str(bool(settings.get("nebula_wake_on", true)))   # issue 1079: on by default (Ryan, Nov 20)
+	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	add_child(b)

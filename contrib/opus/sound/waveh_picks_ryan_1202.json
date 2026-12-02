@@ -1,0 +1,115 @@
+{
+ "source": "Ryan, Dec 2 2026 16:10 to 16:20 UTC, combined listening page https://claude.ai/artifact/ByhyZa9MPJS7FDkZTY4RER",
+ "picks": {
+  "boom_l_directorate_waveh_topup": {
+   "pick": "t1",
+   "note": ""
+  },
+  "boom_s_eclipse_waveh_topup": {
+   "pick": "t3",
+   "note": ""
+  },
+  "chunk_cool_directorate_waveh_reroll": {
+   "pick": "t4",
+   "note": ""
+  },
+  "chunk_cool_eclipse_waveh_reroll": {
+   "pick": "none",
+   "note": "these just sound like someone knmocking on a door"
+  },
+  "craft_engine_chorus_waveh_reroll": {
+   "pick": "t4",
+   "note": ""
+  },
+  "craft_engine_hullbreaker_waveh_reroll": {
+   "pick": "t2",
+   "note": ""
+  },
+  "death_bed_waveh_reroll": {
+   "pick": "t3",
+   "note": "t4  is static"
+  },
+  "death_metal_crack_f3_waveh_more_reroll": {
+   "pick": "t4",
+   "note": ""
+  },
+  "death_powerdown_hullbreaker_waveh_reroll3": {
+   "pick": "none",
+   "note": "these dont really sound like powering down, just gerars moving?"
+  },
+  "death_tail_directorate_waveh_topup": {
+   "pick": "t3",
+   "note": ""
+  },
+  "death_tail_eclipse_waveh_reroll": {
+   "pick": "t3",
+   "note": ""
+  },
+  "death_vent_directorate_waveh_reroll": {
+   "pick": "t1",
+   "note": ""
+  },
+  "death_vent_eclipse_waveh_reroll3": {
+   "pick": "t1",
+   "note": ""
+  },
+  "hit_glance_metal_waveh_reroll": {
+   "pick": "t4",
+   "note": "i guess t4 but it still sounds kind of high pitched?"
+  },
+  "hit_glance_obsidian_waveh_reroll": {
+   "pick": "t2",
+   "note": ""
+  },
+  "hulk_vent_eclipse_waveh_reroll3": {
+   "pick": "t2",
+   "note": ""
+  },
+  "lance_charge_directorate_waveh_reroll3": {
+   "pick": "t4",
+   "note": "rest sound staticky"
+  },
+  "salvo_tail_waveh_reroll": {
+   "pick": "t4",
+   "note": "t2 only sounds like static? t4 and t3 sound better"
+  },
+  "ship_engine_chorus_waveh_reroll": {
+   "pick": "t4",
+   "note": "there is a weird static crackle in t3. t4 is good"
+  },
+  "ship_engine_glasswright_waveh_reroll": {
+   "pick": "t1",
+   "note": ""
+  },
+  "ship_engine_hullbreaker_waveh_reroll": {
+   "pick": "t2",
+   "note": ""
+  },
+  "torp_charge_rocket_waveh_reroll3": {
+   "pick": "t4",
+   "note": ""
+  },
+  "weapon_body_crystal_waveh_reroll": {
+   "pick": "t1",
+   "note": ""
+  },
+  "weapon_body_obsidian_waveh_reroll": {
+   "pick": "t4",
+   "note": ""
+  },
+  "weapon_body_organic_waveh_reroll": {
+   "pick": "t3",
+   "note": ""
+  },
+  "wep_ithar_pulsar_waveh_more_reroll": {
+   "pick": "t4",
+   "note": ""
+  },
+  "wreck_glass_waveh_reroll": {
+   "pick": "t1",
+   "note": ""
+  }
+ },
+ "shield_rule": "Unchanged from the Dec 1 picks. No shield reassignments were made in this batch.",
+ "reassign": {}
+}

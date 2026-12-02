@@ -68,13 +68,24 @@ function ff(args, input) {
   return { stdout: fs.readFileSync(rawOut), stderr };
 }
 
-function decode(file) {
-  if (!decodeCache.has(file)) {
-    const bytes = ff(["-v", "error", "-i", path.join(audio, file),
-      "-f", "f32le", "-ac", "1", "-ar", String(sr), "-"]).stdout;
-    decodeCache.set(file, new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4));
+function decodeFiles(files) {
+  const pending = [...new Set(files)].filter(file => !decodeCache.has(file));
+  // Batch process starts on Windows. Each output still decodes one file to the
+  // same 48 kHz mono PCM used by the meter.
+  for (let offset = 0; offset < pending.length; offset += 24) {
+    const batch = pending.slice(offset, offset + 24);
+    const outputs = batch.map((_, i) => path.join(scratch, "decode-" + i + ".f32"));
+    try {
+      ff(["-v", "error", "-y", ...batch.flatMap(file => ["-i", path.join(audio, file)]),
+        ...outputs.flatMap((out, i) => ["-map", i + ":a:0", "-f", "f32le", "-ac", "1", "-ar", String(sr), out])]);
+      for (const [i, out] of outputs.entries()) {
+        const pcm = fs.readFileSync(out);
+        decodeCache.set(batch[i], new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4));
+      }
+    } finally {
+      for (const out of outputs) if (fs.existsSync(out)) fs.unlinkSync(out);
+    }
   }
-  return decodeCache.get(file);
 }
 
 function catalogLayers(cue) {
@@ -103,7 +114,10 @@ function writeMix() {
     if (!mixPlan.routes[name]) return block;
     const clean = block.replace(/,\n  "take_gain_db": \{[\s\S]*?\n  \}(?=\n \}$)/, "");
     const rows = Object.entries(cues[name].take_gain_db).map(([id, bands]) => {
-      const bandRows = Object.entries(bands).map(([band, gains]) => `    "${band}": [${gains.join(", ")}]`);
+      const format = gains => `[${gains.join(", ")}]`;
+      const bandRows = Object.entries(bands).map(([band, trims]) => `    "${band}": ` +
+        (Array.isArray(trims) ? format(trims) : "{ " + Object.entries(trims)
+          .map(([body, gains]) => JSON.stringify(body) + ": " + format(gains)).join(", ") + " }"));
       return `   ${JSON.stringify(id)}: {\n${bandRows.join(",\n")}\n   }`;
     });
     return clean.replace(/\n \}$/, `,\n  "take_gain_db": {\n${rows.join(",\n")}\n  }\n }`);
@@ -112,10 +126,12 @@ function writeMix() {
   fs.writeFileSync(cuePath, text);
 }
 
-function render(layers, gain, duration, take, pitch, shape) {
-  if (shape?.body > 0) {
+function spec(job, take, pitch) {
+  const { gain, duration, shape, bodySet } = job;
+  let { layers } = job;
+  if (shape.body > 0) {
     const g = Math.max(...layers.map(l => l.g)) * shape.body;
-    layers = [...layers, { files: clipIndex[mixPlan.body_set].map(f => `clips/${f}`), g,
+    layers = [...layers, { files: clipIndex[bodySet].map(f => "clips/" + f), g,
       r: mixPlan.body_rate, d: mixPlan.body_delay, pj: 0, span: shape.duration }];
   }
   const plan = layers.map(l => {
@@ -123,9 +139,11 @@ function render(layers, gain, duration, take, pitch, shape) {
     const rate = Math.max(0.25, l.r * reprise[Math.floor(take / l.files.length) % reprise.length] * (1 + pitch * l.pj));
     return { file, rate, at: Math.round(l.d * sr), g: l.g * gain, span: l.span ?? 0 };
   });
-  const key = JSON.stringify([duration, plan]);
-  if (meterCache.has(key)) return meterCache.get(key);
-  for (const l of plan) l.pcm = decode(l.file);
+  return { duration, plan, key: JSON.stringify([duration, plan]) };
+}
+
+function render({ duration, plan, key }) {
+  plan = plan.map(layer => ({ ...layer, pcm: decodeCache.get(layer.file) }));
   const frames = Math.max(windowFrames, duration ? Math.ceil(sr * duration) :
     Math.max(...plan.map(l => l.at + Math.ceil(l.span ? l.span * sr : l.pcm.length / l.rate))));
   const mix = new Float32Array(frames);
@@ -154,25 +172,23 @@ function render(layers, gain, duration, take, pitch, shape) {
   const loudness = 10 * Math.log10(maxEnergy / windowFrames);
   if (!Number.isFinite(loudness) || loudness <= -70) throw new Error("Silent mix: " + key);
   const levels = { loudness, pcm: Buffer.from(mix.buffer) };
-  meterCache.set(key, levels);
   return levels;
 }
 
-function meterPeaks(pending) {
-  // FFmpeg's four-times oversampling catches between-sample peaks. Batch a route's
+function meterPeaks(takes) {
+  // FFmpeg's four-times oversampling catches between-sample peaks. Batch the
   // dry takes in one process and leave silence for the filter between takes.
-  if (!pending.size) return;
+  if (!takes.length) return;
   const factor = 4;
-  const pad = 480 * 4;
-  const takes = [...pending];
-  const input = Buffer.concat(takes.flatMap(take => [take.pcm, Buffer.alloc(pad)]));
+  const pad = Buffer.alloc(480 * Float32Array.BYTES_PER_ELEMENT);
+  const input = Buffer.concat(takes.flatMap(take => [take.pcm, pad]));
   const { stdout } = ff(["-v", "error", "-f", "f32le", "-ar", String(sr), "-ac", "1", "-i", "pipe:0",
     "-af", `aresample=${sr * factor}`, "-f", "f32le", "-"], input);
   if (stdout.length !== input.length * factor) throw new Error("Oversampled peak meter lost frames");
   const up = new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
   let at = 0;
   for (const take of takes) {
-    const end = at + (take.pcm.length + pad) * factor / 4;
+    const end = at + (take.pcm.length + pad.length) * factor / 4;
     let peak = 0;
     while (at < end) peak = Math.max(peak, Math.abs(up[at++]));
     take.peak = 20 * Math.log10(peak);
@@ -183,6 +199,7 @@ function meterPeaks(pending) {
 
 const rows = [];
 const comparison = {};
+const jobs = [];
 const fireBands = Array.from({ length: 6 }, () => []);
 const shieldBreaks = [];
 const shieldHits = [];
@@ -204,68 +221,91 @@ for (const [name, plan] of Object.entries(mixPlan.routes)) {
     if (!write && JSON.stringify(Object.keys(baked ?? {})) !== JSON.stringify(bands)) {
       throw new Error(name + ":" + id + " has stale weight bands. Run --write-mix.");
     }
-    const dryBands = {};
-    const pending = new Set();
-    for (const [band, shape] of Object.entries(policy.profiles)) {
-      dryBands[band] = Array.from({ length: count }, (_, take) => [-1, 0, 1].map(pitch => {
-        const dry = render(layers, gain, duration, take, pitch, shape);
-        if (dry.pcm) pending.add(dry);
-        return dry;
-      }));
-    }
-    meterPeaks(pending);
     const results = {};
-    newGains[id] = {};
+    const bandGains = newGains[id] = {};
     for (const [band, shape] of Object.entries(policy.profiles)) {
-      const gains = [], after = [];
-      const { target } = shape;
-      let error = 0, highPeak = -Infinity;
-      const current = baked?.[band];
-      if (!write && current?.length !== count) throw new Error([name, id, band].join(":") + " needs " + count + " take trims");
-      for (let take = 0; take < count; take++) {
-        const dry = dryBands[band][take];
-        let trim = current?.[take];
-        if (write) {
-          const nominal = dry[1];
-          trim = rounded(Math.min(target - nominal.loudness, peakCeiling - 0.2 - nominal.peak));
-        }
-        const measureTake = () => dry.map(x => ({ loudness: x.loudness + trim, peak: x.peak + trim }));
-        let measured = measureTake();
-        if (write && measured.some(x => Math.abs(x.loudness - target) > 3 || x.peak > peakCeiling)) {
-          const lv = measured.map(x => x.loudness);
-          const shift = Math.min(target - (Math.min(...lv) + Math.max(...lv)) / 2,
-            peakCeiling - 0.1 - Math.max(...measured.map(x => x.peak)));
-          trim = rounded(trim + shift);
-          measured = measureTake();
-        }
-        const err = Math.max(...measured.map(x => Math.abs(x.loudness - target)));
-        const peak = Math.max(...measured.map(x => x.peak));
-        if (err > 3.00001 || peak > peakCeiling) {
-          console.error("FAIL %s/%s band %s take %d: %s dB off, %s dBTP", name, id || "base", band, take + 1, fmt(err), fmt(peak));
-          failures++;
-        }
-        error = Math.max(error, err);
-        highPeak = Math.max(highPeak, peak);
-        total++;
-        gains.push(trim);
-        after.push(measured[1].loudness);
+      const bodySets = shape.body > 0 ? policy.body_sets : [null];
+      const bandTrims = baked?.[band];
+      if (!write && (shape.body > 0
+        ? JSON.stringify(Object.keys(bandTrims ?? {})) !== JSON.stringify(bodySets)
+        : !Array.isArray(bandTrims))) {
+        throw new Error([name, id, band].join(":") + " has stale body sets. Run --write-mix.");
       }
-      newGains[id][band] = gains;
-      profiles++;
-      worst = Math.max(worst, error);
-      topPeak = Math.max(topPeak, highPeak);
-      results[band] = { shape, after };
-      if (plan.group === "fire") fireBands[band].push(...after);
-      if (plan.group === "break") shieldBreaks.push(...after);
-      if (plan.group === "block") shieldHits.push(...after);
-      rows.push("| " + [name + (id ? " / " + id : ""), band, fmt(target), after.map(fmt).join(", "), fmt(error), fmt(highPeak)].join(" | ") + " |");
+      const bodyTrims = {};
+      for (const bodySet of bodySets) {
+        const current = bodySet ? bandTrims?.[bodySet] : bandTrims;
+        if (!write && current?.length !== count) throw new Error([name, id, band].join(":") + " needs " + count + " take trims");
+        const reference = bodySet === bodySets[0] ? results[band] = { shape, after: [] } : null;
+        const gains = bodyTrims[bodySet] = [];
+        const job = { name, id, band, bodySet, layers, gain, duration, shape, reference, gains,
+          takes: Array.from({ length: count }, (_, take) => ({ take, trim: current?.[take] })) };
+        jobs.push(job);
+      }
+      bandGains[band] = shape.body > 0 ? bodyTrims : bodyTrims[null];
     }
     routes++;
     authoredTakes += count;
     (comparison[id] ??= {})[name] = results[policy.reference];
   }
   if (write) cue.take_gain_db = newGains;
-  if (write) console.log("Measured " + name);
+}
+
+const allTakes = jobs.flatMap(job => job.takes.map(t => [job, t]));
+const requests = allTakes.map(([job, t]) => [-1, 0, 1].map(pitch => spec(job, t.take, pitch)));
+const unique = [...new Map(requests.flat().map(x => [x.key, x])).values()];
+decodeFiles(unique.flatMap(x => x.plan.map(layer => layer.file)));
+for (let offset = 0; offset < unique.length; offset += 64) {
+  const batch = unique.slice(offset, offset + 64);
+  const dry = batch.map(render);
+  meterPeaks(dry);
+  for (const [i, x] of batch.entries()) meterCache.set(x.key, dry[i]);
+}
+for (const [i, [job, t]] of allTakes.entries()) {
+  const dry = requests[i].map(x => meterCache.get(x.key));
+  const { target } = job.shape;
+  if (write) {
+    const nominal = dry[1];
+    t.trim = rounded(Math.min(target - nominal.loudness, peakCeiling - 0.2 - nominal.peak));
+  }
+  const measureTake = () => dry.map(x => ({ loudness: x.loudness + t.trim, peak: x.peak + t.trim }));
+  t.measured = measureTake();
+  if (write && t.measured.some(x => Math.abs(x.loudness - target) > 3 || x.peak > peakCeiling)) {
+    const levels = t.measured.map(x => x.loudness);
+    const shift = Math.min(target - (Math.min(...levels) + Math.max(...levels)) / 2,
+      peakCeiling - 0.1 - Math.max(...t.measured.map(x => x.peak)));
+    t.trim = rounded(t.trim + shift);
+    t.measured = measureTake();
+  }
+}
+
+for (const job of jobs) {
+  const { name, id, band, bodySet, shape, gains, reference } = job;
+  let error = 0, highPeak = -Infinity;
+  const after = [];
+  for (const { take, trim, measured } of job.takes) {
+    const err = Math.max(...measured.map(x => Math.abs(x.loudness - shape.target)));
+    const peak = Math.max(...measured.map(x => x.peak));
+    if (!Number.isFinite(err) || !Number.isFinite(peak) || err > 3.00001 || peak > peakCeiling) {
+      console.error("FAIL %s/%s band %s %s take %d: %s dB off, %s dBTP", name, id || "base", band,
+        bodySet || "no body", take + 1, fmt(err), fmt(peak));
+      failures++;
+    }
+    error = Math.max(error, err);
+    highPeak = Math.max(highPeak, peak);
+    total++;
+    gains.push(trim);
+    after.push(measured[1].loudness);
+  }
+  if (reference) reference.after = after;
+  const group = mixPlan.routes[name].group;
+  if (group === "fire") fireBands[band].push(...after);
+  if (group === "break") shieldBreaks.push(...after);
+  if (group === "block") shieldHits.push(...after);
+  profiles++;
+  worst = Math.max(worst, error);
+  topPeak = Math.max(topPeak, highPeak);
+  const label = [name, id, bodySet].filter(Boolean).join(" / ");
+  rows.push("| " + [label, band, fmt(shape.target), after.map(fmt).join(", "), fmt(error), fmt(highPeak)].join(" | ") + " |");
 }
 
 const arc = comparison["deathless.doom"].lance_dark;
@@ -275,7 +315,7 @@ const scatter = comparison["corsair.scatter"].gun_tracer;
 const separation = Math.min(...arc.after) - Math.max(...lance.after);
 function above(label, upper, lower, margin = 0) {
   const gap = Math.min(...upper) - Math.max(...lower);
-  if (!upper.length || !lower.length || gap <= margin) {
+  if (!upper.length || !lower.length || !Number.isFinite(gap) || gap <= margin) {
     failures++;
     console.error(`FAIL ${label}: ${fmt(gap)} dB of separation, needs more than ${margin} dB`);
   }
@@ -310,12 +350,17 @@ const lines = [
     "Rated shot count only adds weight to the shared salvo tail. The heaviest rated salvo among the first four shots that actually start sets the tail weight and gain. " +
     "Ties keep the higher tail gain. Different weapons still share the overlap count and thinning when they are in the same cue group. " +
     "The check requires non-overlapping nominal fire bands and shield breaks above both capital fire and normal shield hits. " +
-    "Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band.",
+    "Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band and body material.",
   "",
   "Dry mono renders use the runtime cue profiles, per-take trims, layer delays, pitch rates and low body, at Volume 0.8 and Effects 1.0. " +
     "The rolling meter pads clips shorter than 250 ms with zeros. It checks nominal pitch and both jitter extremes against " +
     "3 dB and FFmpeg's -1 dBTP limit (dry, before bus effects). Reverb, the bus chain, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. " +
     "Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.",
+  "",
+  "Main-drive burns use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. " +
+    "Turns in place and one-hex slides play one thruster puff with no drive loop, as before. " +
+    "Wave H selects separate ship and craft drive recordings by faction. " +
+    "Hull size, faction pitch and camera distance still shape the drive loop.",
   "",
   "## Reproduce",
   "",

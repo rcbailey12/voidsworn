@@ -51,7 +51,7 @@ for (const [runner, cap] of [['codex_issue', 'CODEX_CAP'], ['work_issue', 'WORK_
     assert(bat.includes(`set "${name}=`), runner + ' must set ' + name);
     assert(bat.includes(`set "${name}="`), runner + ' must clear ' + name);
   }
-  assert(bat.indexOf('set "TMO_FATAL_PATTERN="') < bat.indexOf('contrib\\opus\\tools\\run_all_checks.js'));
+  assert(bat.indexOf('set "TMO_FATAL_PATTERN="') < bat.indexOf('checks-run "%O%"')); // issue 2731: before the smoke step
   assert(bat.includes('set "TMO_FATAL_PATTERN="'));
   assert(bat.includes('stop_reason.txt'));
   assert(bat.includes('if defined PARTIAL goto :haschange'));

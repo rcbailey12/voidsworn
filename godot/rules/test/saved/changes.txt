@@ -1,62 +1,38 @@
-Saved manifest before: 6c15fa7ae5d850b09c82d9964f5f14f618396bf0a584798d15b266ee699663b0
-Saved manifest after: ba5712a82931b58bcb823c125c347bf1f4a2e5442957313087f531737934a2bf
+Saved manifest before: ba5712a82931b58bcb823c125c347bf1f4a2e5442957313087f531737934a2bf
+Saved manifest after: 7be66f8747957ef058125b99de1f24ba338ed580b8a9a4572eca75ce27e9d3f2
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s2
+  turn 145, round 8, after fire x08; unit x08 (player warden)
+  state.units[3].facing: 2 -> 1
+  later changed records: 21; total records: 167 -> 156
 FAIL battle s9
-  turn 325, round 7, after death x05; unit none (battle state)
-  state.b.terrain.8,19: <missing> -> "hulk"
-  later changed records: 116; total records: 442 -> 442
+  turn 125, round 3, after fire x012; unit x012 (enemy d_harvester)
+  state.units[7].aiLastT: "@x05" -> "@x06"
+  later changed records: 316; total records: 442 -> 370
 FAIL battle s24
-  turn 510, round 10, after death x013; unit none (battle state)
-  state.b.terrain.13,10: <missing> -> "hulk"
-  later changed records: 1; total records: 512 -> 512
-FAIL battle t_casttwice
-  turn 91, round 5, after death x05; unit none (battle state)
-  state.b.terrain.13,9: <missing> -> "hulk"
-  later changed records: 2; total records: 94 -> 94
+  turn 320, round 5, after end activation; unit x013 (enemy h_boss)
+  state.units[6].sh[0]: 20 -> 29
+  later changed records: 254; total records: 512 -> 575
 FAIL battle t_flakskip
-  turn 89, round 5, after death x05; unit none (battle state)
-  state.b.terrain.13,12: "debris" -> "hulk"
-  later changed records: 2; total records: 92 -> 92
-FAIL battle t_angles
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.map.wrecks[2].q: 4 -> 15
-  later changed records: 79; total records: 80 -> 80
-FAIL battle t_heg_totalinterdiction
-  turn 117, round 6, after death x09; unit none (battle state)
-  state.b.terrain.11,11: <missing> -> "hulk"
-  later changed records: 1; total records: 119 -> 119
-FAIL battle t_heg_sevenbreach
-  turn 89, round 4, after rotate x08; unit x08 (player h_picket)
-  state.units[3].hexMoved: 0 -> 2
-  later changed records: 28; total records: 105 -> 118
-FAIL battle t7a_flightpaths
-  turn 93, round 5, after death x05; unit none (battle state)
-  state.b.terrain.13,9: <missing> -> "hulk"
-  later changed records: 2; total records: 96 -> 96
-FAIL battle t7a_replay
-  turn 71, round 4, after death x05; unit none (battle state)
-  state.b.terrain.13,10: <missing> -> "hulk"
-  later changed records: 1; total records: 73 -> 73
-FAIL battle t7a_starlings
-  turn 85, round 5, after death x05; unit none (battle state)
-  state.b.terrain.15,9: <missing> -> "hulk"
-  later changed records: 1; total records: 87 -> 87
-FAIL battle t7a_flightcast
-  turn 84, round 5, after death x05; unit none (battle state)
-  state.b.terrain.14,12: <missing> -> "hulk"
-  later changed records: 2; total records: 87 -> 87
+  turn 69, round 4, after command player; unit x05 (enemy d_boss)
+  state.units[2].crew: 77 -> 80
+  later changed records: 25; total records: 92 -> 95
+FAIL battle t_heg_secondvolley
+  turn 107, round 5, after fire x07; unit x07 (enemy h_boss)
+  state.units[3].facing: 2 -> 3
+  later changed records: 40; total records: 146 -> 148
 FAIL battle t7a_forgeahead
-  turn 101, round 6, after death x05; unit none (battle state)
-  state.b.terrain.13,10: "debris" -> "hulk"
-  later changed records: 2; total records: 104 -> 104
-FAIL battle t7a_flightcast_m3
-  turn 91, round 5, after death x05; unit none (battle state)
-  state.b.terrain.13,10: <missing> -> "hulk"
-  later changed records: 1; total records: 93 -> 93
+  turn 63, round 4, after move x011; unit x05 (enemy d_boss)
+  state.units[2].crew: 74 -> 77
+  later changed records: 40; total records: 104 -> 103
+FAIL battle r1653_mirror
+  turn 112, round 5, after fire x05; unit x05 (player penitent)
+  state.units[0].dealt: 75 -> 69
+  later changed records: 44; total records: 155 -> 157
 FAIL battle t7a_forgeahead_m3
-  turn 97, round 6, after death x05; unit none (battle state)
-  state.b.terrain.13,10: "debris" -> "hulk"
-  later changed records: 1; total records: 99 -> 99
-FAIL: saved Godot results; 379 battles checked, 14 changed, 0 other files changed, 14 failures; 58.979 s
+  turn 63, round 4, after move x011; unit x05 (enemy d_boss)
+  state.units[2].crew: 72 -> 75
+  later changed records: 40; total records: 99 -> 104
+FAIL: saved Godot results; 379 battles checked, 8 changed, 0 other files changed, 8 failures; 67.269 s
