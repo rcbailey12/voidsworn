@@ -146,7 +146,8 @@ def pieces(shell, source, anchor, look, rng, out, glass):
         rim_colors = [tuple(c * g for c, g in zip(look['death']['rim'], tint))
                       for tint in ((.53, .96, 1.40), (1.2, .45, 1.25), (.48, 1.23, 1.04),
                                    (1.35, 1.01, .53), (1.25, .64, .52), (.74, .77, 1.40))]
-    out.mkdir()
+    if out is not None:
+        out.mkdir()
     movers, records = [], []
     bpy.ops.object.select_all(action='DESELECT')
     for i, site in enumerate(sites):
@@ -177,8 +178,9 @@ def pieces(shell, source, anchor, look, rng, out, glass):
         if not any(p.material_index == 1 for p in obj.data.polygons):
             raise ValueError(f'Fracture produced no exposed edge on {name}')
         obj.select_set(True)
-        target = out / (name + '.glb')
-        bpy.ops.export_scene.gltf(filepath=str(target), use_selection=True, export_yup=True)
+        filename = name + '.glb'
+        if out is not None:
+            bpy.ops.export_scene.gltf(filepath=str(out / filename), use_selection=True, export_yup=True)
         obj.select_set(False)
         obj.location = center
         ray = center - Vector(anchor)
@@ -192,7 +194,7 @@ def pieces(shell, source, anchor, look, rng, out, glass):
         spin = Vector([rng.uniform(-2.25, 2.25) for _ in range(3)])
         release = rng.uniform(.024, .11) if glass else rng.uniform(.10, .18)
         movers.append((obj, center, velocity, spin, release, rim))
-        records.append(dict(file=target.name, pivot_card=list(center), velocity_card=list(velocity),
+        records.append(dict(file=filename, pivot_card=list(center), velocity_card=list(velocity),
                             spin_rad=list(spin), release_seconds=release))
     if len(movers) < (10 if glass else 6):
         raise ValueError(f'Fracture emitted too few pieces: {len(movers)}')

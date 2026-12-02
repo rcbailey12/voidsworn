@@ -14,11 +14,11 @@ if not exist "%BLENDER%" (
 set "BAKE=%TEMP%\voidsworn-pilots-%RANDOM%-%RANDOM%"
 if not "%~2"=="" set "BAKE=%~f2"
 set "CPU="
-set "PC_GPU_MODE=shared"
+set "RENDER_MODE=shared"
 set "PC_GPU_WEIGHT=2"
 if /i "%~1"=="--smoke" (
     set "CPU=--cpu"
-    set "PC_GPU_MODE=none"
+    set "RENDER_MODE=none"
 ) else if not "%~1"=="" (
     echo Usage: bake_pilots.bat [--smoke [new scratch folder]]
     exit /b 2
@@ -27,12 +27,19 @@ if exist "%BAKE%" (
     echo Use a new scratch folder: "%BAKE%"
     exit /b 1
 )
-set "TMO_STEP=2533-r2-pilot-cycles"
 set "TMO_STEP_OUT=%BAKE%"
 set "PYTHONDONTWRITEBYTECODE=1"
 set "OMP_NUM_THREADS=4"
 echo Pilot bake scratch: "%BAKE%"
-call tools\pc\tmo.bat 1800 "%BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%BAKE%" %CPU% --ship-root "%PILOT_SHIP_ROOT%"
+set "TMO_STEP=pilot Mantaflow sim (CPU-only)"
+set "PC_GPU_MODE=none"
+echo %TMO_STEP% PC_GPU_MODE=%PC_GPU_MODE%
+call tools\pc\tmo.bat 1800 "%BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%BAKE%" %CPU% --ship-root "%PILOT_SHIP_ROOT%" --phase sim
+if errorlevel 1 exit /b %ERRORLEVEL%
+set "TMO_STEP=pilot Cycles render"
+set "PC_GPU_MODE=%RENDER_MODE%"
+echo %TMO_STEP% PC_GPU_MODE=%PC_GPU_MODE%
+call tools\pc\tmo.bat 1800 "%BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%BAKE%" %CPU% --ship-root "%PILOT_SHIP_ROOT%" --phase render
 if errorlevel 1 exit /b %ERRORLEVEL%
 "%PILOT_PYTHON%" -B tools/blender/vfx/pilot/pack_pilots.py "%BAKE%"
 if errorlevel 1 exit /b %ERRORLEVEL%

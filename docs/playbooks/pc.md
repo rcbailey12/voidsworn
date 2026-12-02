@@ -56,7 +56,11 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
   not erase the proof. The ships step then copies into the slot as below (its
   side files go to `<attempt>\<name>_ships_*.txt`), so a publish during a job changes nothing under it. A slot job has no
-  checkout of its own for the tail to remove. Codex lanes move onto the slots later, after a Windows log of two slot jobs.
+  checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
+  their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
+  pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
+  at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. The ship job keeps a
+  checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
 - `ships`: built hulls from `build\godot`: `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
   manifest.json README.md a4_props.gd *.uid /XD test previews`; robocopy 8 or more fails; then any tracked file that
@@ -126,8 +130,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   folders and kept checkouts) holds the mirror writers' lock `repo-mirror.git.lock` from its last proof through the
   delete, so no lane's fetch or prune can drop a ref the proof read in between (issue 1396, Artoo on PR 1592). A lane
   fetch waits meanwhile; the janitor waits up to 10 minutes for the lock, then keeps the folder. Dry runs never take it.
-- Ship jobs (`ship_job.bat`): after a PASS the clone's Godot import cache `repo\godot\.godot` goes before the done line
-  (`opus_job_head.ps1 dropcache`); the clone stays because the publish installs with its tools. `publish_ship.bat`
+- Older ship job receipts may still have their own clone. For those receipts, `publish_ship.bat`
   removes the clone after a published PASS (`droprepo`: HEAD must be the published commit, every file in the job's
   `out` relayed per `out\\relay_receipt.txt`, which the Board writes when it relays out, or passes as `droprepo <job>
   <commit> <code> <branch> <tree folder>`, every local commit in the shared mirror or a merge of mirror commits, every tag or other non-branch ref in the mirror under the same name and object, no stash or staged change;
@@ -186,6 +189,15 @@ never deletes an upstream branch.
 ### Codex lanes
 
 On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
+
+A and B still write logs to their board folders and take the existing lane lock there. Their agent works in the leased
+slot, which is held through local checks and publishing. A confirmed push is recorded in the local mirror before release.
+The existing slot rules keep unproven local work. Fresh look-bench copies check out only `godot`, `tools` and, on the tool
+side, `docs/shots/look_bench` for the baseline. The watcher refreshes its tools before claiming a queued job and sets
+`JW_NO_REFRESH=1` for that job, so its nested job wrapper uses those tools without a second refresh.
+
+The pilot, weapon and death bake launchers log a CPU-only Mantaflow sim and then a separate Cycles render. The render
+takes the GPU claim and reads the cache in that attempt's scratch directory. A missing or changed cache stops the render.
 
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|

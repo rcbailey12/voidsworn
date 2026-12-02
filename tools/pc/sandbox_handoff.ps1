@@ -28,12 +28,26 @@ function Get-SandboxHandoffTargets($out, $repo, $pcRoot, $scratchRoot, $expected
   Assert-PlainDirectory $hostDir
   $repoDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($repo)) -Force
   Assert-PlainDirectory $repoDir
-  if ($repoDir.Name -ne 'repo' -or $repoDir.Parent.Name -notmatch '\Aboard(?:_[b-l])?\z' -or
-      $repoDir.Parent.Parent.FullName -ne $hostDir.FullName) { throw 'handoff must name the active checkout in a Codex lane' }
   $outDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($out)) -Force
   Assert-PlainDirectory $outDir
-  if ($outDir.Parent.FullName -ne $repoDir.Parent.FullName -or $outDir.Name -ne "issue-$issue") {
-    throw 'handoff must name this issue in the same lane'
+  if ($repoDir.Name -ne 'repo' -or $outDir.Name -ne "issue-$issue" -or
+      $outDir.Parent.Name -notmatch '\Aboard(?:_[b-l])?\z' -or $outDir.Parent.Parent.FullName -ne $hostDir.FullName) {
+    throw 'handoff must name this issue in a Codex lane'
+  }
+  if ($outDir.Parent.FullName -ne $repoDir.Parent.FullName) {
+    if ($outDir.Parent.Name -notin @('board','board_b') -or $repoDir.Parent.Name -notin @('slot_gpu_1','slot_gpu_2') -or
+        $repoDir.Parent.Parent.FullName -ne (Join-Path $hostDir.FullName 'slots') -or -not $env:CODEX_SLOT_ATTEMPT) {
+      throw 'handoff must name the active checkout in a Codex lane'
+    }
+    # The host runner checked the live lease before this sandbox call. Match its receipt to the two plain paths.
+    $attempt = Get-Item -LiteralPath $env:CODEX_SLOT_ATTEMPT -Force
+    Assert-PlainDirectory $attempt
+    if ($attempt.Parent.FullName -ne $outDir.FullName -or $attempt.Name -notmatch '\Aslot-[0-9a-f]{32}\z') {
+      throw 'handoff slot attempt is not in this issue folder'
+    }
+    $receipt = Get-Item -LiteralPath (Join-Path $attempt.FullName 'slot_repo.txt') -Force
+    if ($receipt -isnot [IO.FileInfo] -or ($receipt.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        [IO.File]::ReadAllText($receipt.FullName).Trim() -ne $repoDir.FullName) { throw 'handoff slot path did not match its receipt' }
   }
   $status = Get-Item -LiteralPath (Join-Path $outDir.FullName 'status.json') -Force
   if ($status -isnot [IO.FileInfo] -or ($status.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'status is not a plain file' }
