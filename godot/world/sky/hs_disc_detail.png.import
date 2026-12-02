@@ -3,16 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bnfwln0p5g644"
-path.bptc="res://.godot/imported/hs_disc_detail.png-8caf9e52886b913967a7c0b9ef18891f.bptc.ctex"
+path="res://.godot/imported/hs_disc_detail.png-8caf9e52886b913967a7c0b9ef18891f.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://world/sky/hs_disc_detail.png"
-dest_files=["res://.godot/imported/hs_disc_detail.png-8caf9e52886b913967a7c0b9ef18891f.bptc.ctex"]
+dest_files=["res://.godot/imported/hs_disc_detail.png-8caf9e52886b913967a7c0b9ef18891f.ctex"]
 
 [params]
 

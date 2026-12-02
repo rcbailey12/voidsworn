@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -60,7 +59,6 @@ def make_histogram_tile(img: Image.Image, tw: int, th: int) -> Image.Image:
     f_lbl = font(11)
     draw.text((6, 5), "Squint test (ships lead)", font=f_lbl, fill="#dce7f2")
 
-    # Luminance histogram on right half
     arr = np.asarray(img, dtype=np.float32) / 255.0
     lum = arr[..., 0] * 0.2126 + arr[..., 1] * 0.7152 + arr[..., 2] * 0.0722
     hist, _ = np.histogram(lum, bins=64, range=(0.0, 1.0))
@@ -84,6 +82,59 @@ def make_histogram_tile(img: Image.Image, tw: int, th: int) -> Image.Image:
     return out
 
 
+def make_radiance_metrics_tile(rad: dict, tw: int, th: int) -> Image.Image:
+    """Render live mirror-sphere radiance cubemap probe metrics as a crisp card."""
+    out = Image.new("RGB", (tw, th), (14, 19, 28))
+    draw = ImageDraw.Draw(out)
+    draw.rectangle((1, 1, tw - 2, th - 2), outline="#334155")
+    f_hd = font(13)
+    f_tx = font(11)
+    on_d = rad.get("sun_in_cubemap_sphere_diff", {})
+    sh_d = rad.get("shear_60f_sphere_diff", {})
+    lines = [
+        ("Mirror-Sphere Radiance Probe", "#f8fafc", f_hd),
+        (f"Sun in cubemap: {rad.get('sun_present_in_cubemap', False)}", "#86efac" if rad.get("sun_present_in_cubemap") else "#fca5a5", f_tx),
+        (f"  off->on max_diff={on_d.get('max_diff', 0):.4f} px={on_d.get('changed_pixels', 0)}", "#cbd5e1", f_tx),
+        (f"Zero cubemap refresh (60f shear): {rad.get('zero_cubemap_refresh_during_shear', False)}", "#86efac" if rad.get("zero_cubemap_refresh_during_shear") else "#fca5a5", f_tx),
+        (f"  60f sphere max_diff={sh_d.get('max_diff', 0):.4f} px={sh_d.get('changed_pixels', 0)}", "#cbd5e1", f_tx),
+        (f"PROCESS_MODE_INCREMENTAL: {rad.get('process_mode_incremental', False)}", "#94a3b8", f_tx),
+        (f"REFLECTION_SOURCE_SKY: {rad.get('reflection_source_sky', False)}", "#94a3b8", f_tx),
+    ]
+    y = 14
+    for txt, col, fnt in lines:
+        draw.text((12, y), txt, font=fnt, fill=col)
+        y += 24
+    return out
+
+
+def parse_bench207(bench_dir: Path) -> dict:
+    sg_path = bench_dir / "scene_gate.json"
+    if not sg_path.exists():
+        return {"present": False}
+    sg = json.loads(sg_path.read_text(encoding="utf-8"))
+    modes = sg.get("modes", {})
+    base_rows = modes.get("base", [])
+    r2160_rows = modes.get("res_2160", [])
+    base = base_rows[0] if base_rows else {}
+    r2160 = r2160_rows[0] if r2160_rows else {}
+    return {
+        "present": True,
+        "adapter": sg.get("adapter", "?"),
+        "base_frame_median_ms": base.get("frame_median"),
+        "base_gpu_median_ms": base.get("gpu_median"),
+        "base_samples": base.get("frames", 0),
+        "base_texture_mb": base.get("texture_mb"),
+        "base_late_shaders": base.get("late_shaders"),
+        "res2160_frame_median_ms": r2160.get("frame_median"),
+        "res2160_gpu_median_ms": r2160.get("gpu_median"),
+        "res2160_samples": r2160.get("frames", 0),
+        "res2160_texture_mb": r2160.get("texture_mb"),
+        "res2160_late_shaders": r2160.get("late_shaders"),
+        "passes_1080p_60fps": (base.get("frame_median") is not None and float(base["frame_median"]) <= 16.7),
+        "passes_4k_gpu_12_5ms": (r2160.get("gpu_median") is not None and float(r2160["gpu_median"]) <= 12.5),
+    }
+
+
 def save_sheet(pictures, verify, sheet: Image.Image, out_path: Path, sources: list, min_y: int) -> Path:
     if sheet.height > 720:
         raise ValueError(f"Sheet {out_path.name} height {sheet.height} exceeds 720 px limit")
@@ -98,21 +149,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tools", type=Path)
     parser.add_argument("raw_dir", type=Path)
+    parser.add_argument("bench207_dir", type=Path)
     parser.add_argument("review_dir", type=Path)
-    parser.add_argument("shots_dir", type=Path)
     a = parser.parse_args()
 
     sys.path.insert(0, str(a.tools))
-    from picture_provenance import Review, sidecar, verify
+    from picture_provenance import Review, verify
 
     a.review_dir.mkdir(parents=True, exist_ok=True)
-    a.shots_dir.mkdir(parents=True, exist_ok=True)
     pictures = Review("pre-merge capture")
 
     meta4k = json.loads((a.raw_dir / "heroes_4k_meta.json").read_text(encoding="utf-8"))
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
     t4k = json.loads((a.raw_dir / "timing_3840x2160.json").read_text(encoding="utf-8"))
     band = json.loads((a.raw_dir / "banding_metrics.json").read_text(encoding="utf-8"))
+    rad = json.loads((a.raw_dir / "radiance_probe.json").read_text(encoding="utf-8"))
+    b207 = parse_bench207(a.bench207_dir)
 
     f_title = font(18)
     f_lbl = font(13)
@@ -145,9 +197,9 @@ def main() -> None:
             "EHT M87* (HS1 eye), Hubble M81/NGC 4414 (P1 bulge, dust lanes, OB/H-II knots).",
             font=f_sm, fill="#94a3b8")
     da.text((12, 396),
-            f"4K GPU Solo (Cam 170): base={t4k['rows']['baseline_c170']['gpu_median_ms']:.2f}ms  "
-            f"HS3+P1+STB static={t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']:.2f}ms (delta {t4k['delta_c170_static_gpu_ms']:+.2f}ms)  "
-            f"anim={t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']:.2f}ms (delta {t4k['delta_c170_anim_gpu_ms']:+.2f}ms)  gate=12.5ms",
+            f"Diagnostic preview A/B (4K c170, NOT #207 gate): base_rgba8={t4k['rows']['baseline_rgba8_c170']['gpu_median_ms']:.2f}ms  "
+            f"HS3+P1+STB static={t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']:.2f}ms (d={t4k['delta_c170_static_gpu_ms']:+.2f}ms)  "
+            f"anim={t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']:.2f}ms (d={t4k['delta_c170_anim_gpu_ms']:+.2f}ms)",
             font=f_sm, fill="#e2e8f0")
     outputs.append(save_sheet(pictures, verify, sheet_a, a.review_dir / "sheet_A_heroes_4k.jpg", src_a, 420))
 
@@ -201,7 +253,8 @@ def main() -> None:
     sheet_d = Image.new("RGB", (16 + 4 * (dw + 8), 720), (12, 15, 22))
     dd = ImageDraw.Draw(sheet_d)
     rm_ok = meta4k.get("reduce_motion_identical", False)
-    dd.text((12, 8), f"Sheet D: Gas Detail, V2 Hull Reflection, Quality/Accessibility & Disc Shear (Reduce Motion bit-identical={rm_ok})", font=f_title, fill="white")
+    m_px = meta4k.get("motion_t0_vs_t10_diff", {}).get("changed_pixels", -1)
+    dd.text((12, 8), f"Sheet D: Gas Detail, V2 Hull Reflection, Quality & Shear (t0->t10 changed_px={m_px}; Reduce Motion bit-identical={rm_ok})", font=f_title, fill="white")
     src_d = []
     d_rows = [
         [("Gas Detail OFF (4K)", "gas_detail_off_4k.png"), ("Gas Detail ON (4K)", "gas_detail_on_4k.png"),
@@ -219,17 +272,17 @@ def main() -> None:
             dd.text((x + 4, y - 18), lbl, font=f_lbl, fill="#dce7f2")
     outputs.append(save_sheet(pictures, verify, sheet_d, a.review_dir / "sheet_D_gas_refl_variants.jpg", src_d, 535))
 
-    # ---- Sheet E: Banding (#1502 x12 Contrast), Slow Orbit Strip, Squint Test & Luminance Histogram
+    # ---- Sheet E: Real #1502 Before (RGBA8) vs After (RGBA16F) x12 Contrast, Orbit Strip, Squint & #207 Gate Line
     ew, eh = 360, 200
     sheet_e = Image.new("RGB", (16 + 4 * (ew + 8), 720), (12, 15, 22))
     de = ImageDraw.Draw(sheet_e)
-    de.text((12, 8), "Sheet E: #1502 Banding Audit (Contrast x12), 4K Slow-Orbit Strip, Squint Test & Luminance Histogram", font=f_title, fill="white")
+    de.text((12, 8), "Sheet E: #1502 Real Bake Banding Before (RGBA8) vs After (RGBA16F) x12, Orbit Strip & Squint Test", font=f_title, fill="white")
     src_e = []
     e_top = [
-        ("nebula_storm Gas x12", "banding_nebula_storm_gas.png", True),
-        ("nebula_storm Sun Halo x12", "banding_nebula_storm_sun.png", True),
-        ("deep_storm Gas x12", "banding_deep_storm_gas.png", True),
-        ("deep_storm Sun Halo x12", "banding_deep_storm_sun.png", True),
+        ("nebula_storm BEFORE RGBA8 x12", "banding_nebula_storm_gas_before.png", True),
+        ("nebula_storm AFTER RGBA16F x12", "banding_nebula_storm_gas_after.png", True),
+        ("deep_storm BEFORE RGBA8 x12", "banding_deep_storm_gas_before.png", True),
+        ("deep_storm AFTER RGBA16F x12", "banding_deep_storm_gas_after.png", True),
     ]
     for i, (lbl, fname, x12) in enumerate(e_top):
         im, recs = open_clean(pictures, a.raw_dir / fname)
@@ -250,40 +303,97 @@ def main() -> None:
     sheet_e.paste(make_histogram_tile(hs3_battle, ew, eh), (12 + 3 * (ew + 8), 282))
     de.text((12 + 3 * (ew + 8) + 4, 264), "HS3 Battle Squint & Histogram", font=f_lbl, fill="#dce7f2")
 
-    de.text((12, 494),
-            f"Timing (GPU Solo, RULEBOOK 3.9 gate 12.5 ms) | 1080p c170: base={t1080['rows']['baseline_c170']['gpu_median_ms']:.2f}ms "
-            f"new={t1080['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']:.2f}ms (d={t1080['delta_c170_static_gpu_ms']:+.2f}ms) | "
-            f"4K c170: base={t4k['rows']['baseline_c170']['gpu_median_ms']:.2f}ms new={t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']:.2f}ms "
-            f"(d={t4k['delta_c170_static_gpu_ms']:+.2f}ms) anim={t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']:.2f}ms | "
-            f"4K c26: new={t4k['rows']['hs3_p1_stb_static_c26']['gpu_median_ms']:.2f}ms",
-            font=f_sm, fill="#e2e8f0")
+    if b207.get("present"):
+        gate_line = (
+            f"Binding #207 scene_gate (20 ships): base 1080p frame={b207['base_frame_median_ms']:.2f}ms "
+            f"(gpu={b207['base_gpu_median_ms']:.2f}ms, n={b207['base_samples']}) | "
+            f"res_2160 4K gpu={b207['res2160_gpu_median_ms']:.2f}ms (frame={b207['res2160_frame_median_ms']:.2f}ms, "
+            f"n={b207['res2160_samples']}, 12.5ms={'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'})"
+        )
+    else:
+        gate_line = "Binding #207 scene_gate: NOT RUN (see bench207/)"
+    de.text((12, 494), gate_line, font=f_sm, fill="#e2e8f0")
     outputs.append(save_sheet(pictures, verify, sheet_e, a.review_dir / "sheet_E_banding_and_orbit.jpg", src_e, 520))
 
-    # Write markdown metrics receipt and copy all sheets + sidecars to shots_dir
+    # ---- Sheet F: Map & Podium Before/After Parity + Live Mirror-Sphere Radiance Cubemap Probe
+    fw, fh = 360, 210
+    sheet_f = Image.new("RGB", (16 + 4 * (fw + 8), 720), (12, 15, 22))
+    df = ImageDraw.Draw(sheet_f)
+    df.text((12, 8), "Sheet F: Campaign Map & Podium Shared-Sun Before/After (Top) & Live Radiance Cubemap Probe (Bottom)", font=f_title, fill="white")
+    src_f = []
+    f_top = [
+        ("Map Sector 3 BEFORE (main)", "before_map_hollow_sun.png"),
+        ("Map Sector 3 AFTER (shared Sun)", "after_map_hollow_sun.png"),
+        ("Podium BEFORE (main)", "before_podium_hollow_sun.png"),
+        ("Podium AFTER (shared Sun)", "after_podium_hollow_sun.png"),
+    ]
+    for c_i, (lbl, fname) in enumerate(f_top):
+        im, recs = open_clean(pictures, a.raw_dir / fname)
+        src_f.extend(recs)
+        x = 12 + c_i * (fw + 8)
+        sheet_f.paste(fit_tile(im, fw, fh), (x, 52))
+        df.text((x + 4, 34), lbl, font=f_lbl, fill="#dce7f2")
+
+    f_bot = [
+        ("Mirror Probe: Sun OFF", "radiance_probe_off.png"),
+        ("Mirror Probe: Sun ON (t=0)", "radiance_probe_on.png"),
+        ("Mirror Probe: After 60f Shear", "radiance_probe_shear60.png"),
+    ]
+    for c_i, (lbl, fname) in enumerate(f_bot):
+        im, recs = open_clean(pictures, a.raw_dir / fname)
+        src_f.extend(recs)
+        x = 12 + c_i * (fw + 8)
+        sheet_f.paste(fit_tile(im, fw, fh), (x, 294))
+        df.text((x + 4, 276), lbl, font=f_lbl, fill="#dce7f2")
+    sheet_f.paste(make_radiance_metrics_tile(rad, fw, fh), (12 + 3 * (fw + 8), 294))
+    df.text((12 + 3 * (fw + 8) + 4, 276), "Radiance Probe Metrics", font=f_lbl, fill="#dce7f2")
+    outputs.append(save_sheet(pictures, verify, sheet_f, a.review_dir / "sheet_F_map_podium_and_radiance.jpg", src_f, 535))
+
+    # Write markdown metrics receipt strictly inside review_dir (inside %OJ_OUT%)
+    bake_ab = t4k.get("sky_bake_ab", {})
+    b8 = bake_ab.get("rgba8", {})
+    b16 = bake_ab.get("rgba16f", {})
     summary_lines = [
         "# Issue 2662 Run 1 Look-Dev Capture Summary",
         "",
         f"- Adapter: `{t4k.get('adapter', '?')}` ({t4k.get('renderer', '?')}, quality `{t4k.get('quality', '?')}`)",
-        f"- 1080p Cam 170 GPU median: baseline `{t1080['rows']['baseline_c170']['gpu_median_ms']} ms`, HS3+P1+STB static `{t1080['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t1080['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_anim_gpu_ms']:+.3f} ms`)",
-        f"- 4K Cam 170 GPU median: baseline `{t4k['rows']['baseline_c170']['gpu_median_ms']} ms`, HS3+P1+STB static `{t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_anim_gpu_ms']:+.3f} ms`), gate `12.5 ms` -> `{'PASS' if t4k['rows']['hs3_p1_stb_anim_c170']['passes_12_5ms_gate'] else 'FAIL'}`",
-        f"- 4K Cam 26 GPU median: baseline `{t4k['rows']['baseline_c26']['gpu_median_ms']} ms`, HS3+P1+STB static `{t4k['rows']['hs3_p1_stb_static_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_anim_gpu_ms']:+.3f} ms`)",
-        f"- Texture memory (4K HS3+P1+STB): `{t4k['rows']['hs3_p1_stb_static_c170']['texture_mib']} MiB` (draw calls: `{t4k['rows']['hs3_p1_stb_static_c170']['draw_calls']}` vs baseline `{t4k['rows']['baseline_c170']['draw_calls']}`)",
-        f"- ST-B isolated 45-deg pinpoint count: `{pin_cnt}` (RULEBOOK 10.11 target ~400)",
-        f"- Reduce Motion t=0s vs t=10s bit-identical: `{rm_ok}`",
-        f"- #1502 sky bake RGBAH verified: `{band}`",
+        "",
+        "## 1. Binding RULEBOOK 3.9 / #207 Scene Gate (`bench/scene_gate.tscn`, 20 ships)",
         "",
     ]
-    summary_text = "\n".join(summary_lines)
-    (a.review_dir / "summary_2662.md").write_text(summary_text, encoding="utf-8")
-    (a.shots_dir / "summary_2662.md").write_text(summary_text, encoding="utf-8")
+    if b207.get("present"):
+        summary_lines.extend([
+            f"- `base` (1080p): frame median `{b207['base_frame_median_ms']:.3f} ms`, GPU median `{b207['base_gpu_median_ms']:.3f} ms`, samples `{b207['base_samples']}`, texture `{b207['base_texture_mb']:.1f} MiB`, late shaders `{b207['base_late_shaders']}`, 60 fps gate (`<= 16.7 ms`): `{'PASS' if b207['passes_1080p_60fps'] else 'FAIL'}`",
+            f"- `res_2160` (4K): GPU median `{b207['res2160_gpu_median_ms']:.3f} ms`, frame median `{b207['res2160_frame_median_ms']:.3f} ms`, samples `{b207['res2160_samples']}`, texture `{b207['res2160_texture_mb']:.1f} MiB`, late shaders `{b207['res2160_late_shaders']}`, 4K GPU gate (`<= 12.5 ms`): `{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}`",
+        ])
+    else:
+        summary_lines.append("- `scene_gate.json` missing.")
 
-    for out_file in outputs:
-        shutil.copyfile(out_file, a.shots_dir / out_file.name)
-        shutil.copyfile(sidecar(out_file), sidecar(a.shots_dir / out_file.name))
-        verify(a.shots_dir / out_file.name)
-
+    summary_lines.extend([
+        "",
+        "## 2. Diagnostic Preview A/B Timing (NOT the #207 gate)",
+        "",
+        f"- 1080p Cam 170 GPU median: baseline RGBA8 `{t1080['rows']['baseline_rgba8_c170']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t1080['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t1080['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_anim_gpu_ms']:+.3f} ms`)",
+        f"- 4K Cam 170 GPU median: baseline RGBA8 `{t4k['rows']['baseline_rgba8_c170']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_anim_gpu_ms']:+.3f} ms`)",
+        f"- 4K Cam 26 GPU median: baseline RGBA8 `{t4k['rows']['baseline_rgba8_c26']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t4k['rows']['hs3_p1_stb_static_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_anim_gpu_ms']:+.3f} ms`)",
+        f"- Draw calls (4K c170): `{t4k['rows']['hs3_p1_stb_static_c170']['draw_calls']}` vs baseline `{t4k['rows']['baseline_rgba8_c170']['draw_calls']}`",
+        "",
+        "## 3. Same-Seed RGBA8 vs RGBA16F Sky Bake Memory & Load A/B",
+        "",
+        f"- RGBA8 (ordinary Run 1 default): `{b8.get('mib', '?')} MiB` ({b8.get('bytes', '?')} B), cold bake `{b8.get('cold_bake_ms', '?')} ms`, warm disk load `{b8.get('warm_disk_load_ms', '?')} ms`",
+        f"- RGBA16F (preview / opt-in): `{b16.get('mib', '?')} MiB` ({b16.get('bytes', '?')} B), cold bake `{b16.get('cold_bake_ms', '?')} ms`, warm disk load `{b16.get('warm_disk_load_ms', '?')} ms`, delta `+{bake_ab.get('vram_delta_mib', '?')} MiB`",
+        "",
+        "## 4. Radiance Cubemap Probe, Motion, Stars & #1502 Banding",
+        "",
+        f"- Live mirror-sphere radiance probe: sun present=`{rad.get('sun_present_in_cubemap')}` (max_diff `{rad.get('sun_in_cubemap_sphere_diff', {}).get('max_diff')}`), 60-frame shear zero cubemap refresh=`{rad.get('zero_cubemap_refresh_during_shear')}` (sphere changed_px `{rad.get('shear_60f_sphere_diff', {}).get('changed_pixels')}`)",
+        f"- ST-B isolated 45-deg pinpoint count: `{pin_cnt}` (RULEBOOK 10.11 target ~400)",
+        f"- Motion t=0s vs t=10s changed pixels: `{m_px}`; Reduce Motion t=0s vs t=10s bit-identical: `{rm_ok}`",
+        f"- #1502 banding A/B metrics: `{json.dumps(band.get('views', {}))}`",
+        "",
+    ])
+    (a.review_dir / "summary_2662.md").write_text("\n".join(summary_lines), encoding="utf-8")
     (a.review_dir / "PASS.txt").write_text(
-        f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + 1080p/4K GPU solo timings\n",
+        f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + #207 scene gate + diagnostic A/B timings\n",
         encoding="utf-8",
     )
 

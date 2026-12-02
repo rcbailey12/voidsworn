@@ -1,7 +1,8 @@
 extends RefCounted
 # Shared Hollow Sun shader library (issue #2662, R512 / R517, Fidelity upgrades 1, 5, 7).
 # One palette, Doppler law, and photon-ring profile shared by the battle sky-shader layer
-# (world_sky.gd) and the campaign map 3D Hollow Sun (ui/campaign/map3d_shaders.gd).
+# (world_sky.gd), the campaign map 3D Hollow Sun (ui/campaign/map3d_shaders.gd), and the
+# flagship podium / dead-star 3D Hollow Sun (world.gd:dead_star / build_hollow_sun_backdrop).
 
 const STAGE_SPECS := {
 	1: {
@@ -71,6 +72,48 @@ float hs_photon_ring_profile(float dr, float rw_core, float rw_halo) {
 	return exp(-x1 * x1) + exp(-x2 * x2) * 0.16;
 }
 """
+
+
+# Route the 3D dead-star / podium Hollow Sun shaders (world_shaders.gd DISC, disc_soft, DISC_HAZE,
+# LENS) through SHARED_COLOR_LIB so battle sky, campaign map, and flagship podium share one
+# blackbody ramp, relativistic Doppler law, and pixel-aware photon-ring profile.
+static func shared_disc_shader(base_code: String) -> String:
+	var out := base_code.replace("global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
+	out = out.replace(
+		"\tvec3 c = mix(hot, warm, smoothstep(0.0, 0.3, u));\n\tc = mix(c, cool, smoothstep(0.3, 1.0, u));\n\treturn c * (2.6 - 2.0 * u);",
+		"\tvec3 c = hs_blackbody_color(u);\n\treturn c * (2.6 - 2.0 * u);"
+	)
+	out = out.replace(
+		"\tc *= 1.0 + 0.85 * dop;\n\tc = mix(c, c * vec3(0.8, 0.95, 1.25), clamp(dop, 0.0, 1.0) * 0.4);",
+		"\tc = hs_apply_doppler(c, clamp(dop, -1.0, 1.0), 0.72);"
+	)
+	return out
+
+
+static func shared_haze_shader(base_code: String) -> String:
+	var out := base_code.replace("global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
+	out = out.replace(
+		"\tvec3 c = mix(hot, cool, smoothstep(0.1, 0.9, u)) * (2.0 - 1.5 * u);\n\tvec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);\n\tc *= 1.0 + 0.6 * dot(tang, V);",
+		"\tvec3 c = hs_blackbody_color(u) * (2.0 - 1.5 * u);\n\tvec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);\n\tc = hs_apply_doppler(c, clamp(dot(tang, V), -1.0, 1.0), 0.55);"
+	)
+	return out
+
+
+static func shared_lens_shader(base_code: String) -> String:
+	var out := base_code.replace("global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
+	out = out.replace(
+		"\tvec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));\n\tc = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);",
+		"\tvec3 c = hs_blackbody_color(u) * (2.2 - 1.6 * u);"
+	)
+	out = out.replace(
+		"\tc *= 1.0 + 0.45 * beam;\n\tc = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);\n\tc = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);",
+		"\tc = hs_apply_doppler(c, clamp(beam, -1.0, 1.0), 0.48);"
+	)
+	out = out.replace(
+		"\tfloat r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()\n\tfloat r2 = (ts - 1.06) / 0.05;\n\tfloat ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;",
+		"\tfloat fw_ts = max(fwidth(ts) * 1.15, 0.011);\n\tfloat ring = hs_photon_ring_profile(ts - 1.02, fw_ts, max(fw_ts * 4.5, 0.05)) * 3.2 * (1.0 + 0.25 * beam) * photon;"
+	)
+	return out
 
 
 # Cone-culled Schwarzschild geodesic Hollow Sun layer for world_sky.gd (SKY).

@@ -185,6 +185,12 @@ static func _unpin(key: String) -> void:
 		_pins.erase(key)
 		_trim(CACHE_MAX)
 
+static func evict_memory(key: String) -> void:
+	if _pins.has(key) or not _cache.has(key): return
+	for img in _entry_images(_cache[key]):
+		_textures.erase(img.get_instance_id())
+	_cache.erase(key)
+
 static func clear_static() -> void:
 	# Stop even if the service has not attached. Its deferred add will skip the freed node.
 	_stop_worker()

@@ -584,20 +584,33 @@ func _bake_sky(lamps: Array) -> void:
 	pending_bakes -= 1
 
 
-func _load_sky(lamps: Array) -> void:
+func _sky_hdr_enabled() -> bool:
+	if OS.get_environment("VS_SKY_HDR_BAKE") == "1":
+		return true
+	if OS.get_environment("VS_SKY_HDR_BAKE") == "0":
+		return false
+	return not _sky_preview_cfg.is_empty() and bool(_sky_preview_cfg.get("hdr_sky_bake", true))
+
+
+func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
 	var size := Vector2i(4096, 2048) if quality != "low" else Vector2i(2048, 1024)
 	if OS.has_environment("VS_WORLD_PREVIEW"):   # software rendering in the cloud: small bakes
 		size = Vector2i(768, 384)
-	var key := "sky|%d|%s|%d" % [int(setting["seed"]), setting["region"], size.x]
+	var key := "sky|%d|%s|%d%s" % [int(setting["seed"]), setting["region"], size.x, ("|" + key_tag) if key_tag != "" else ""]
 	var bs: Dictionary = SKY.bake_view(setting)   # issue 1272: a stop mood never rebakes the sector's sky
 	var params := {"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
 		"neb": float(bs["neb"]), "cover": float(bs["cover"]), "dust": float(bs["dust"]), "band": float(bs["band"]),
 		"band_n": bs["band_n"], "feature": bs["feature"], "steps": 48 if quality == "max" else (40 if quality == "high" else 26),
 		"lamp": PackedVector4Array(lamps), "gal": PackedVector4Array(SKY.galaxies(bs))}
-	var code := SKY.bake_code()
+	return {"key": key, "code": SKY.bake_code(), "params": params, "size": size}
+
+
+func _load_sky(lamps: Array) -> void:
+	var inp := _sky_bake_inputs(lamps)
 	var mat := _sky_mat
-	# Issue 1502 / 2662: bake battle skies to 16-bit half-float (RGBA16F) on Forward+/Mobile to eliminate 8-bit banding.
-	var img: Image = await _baker.bake(key, code, params, size, 32, false, false, true)
+	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
+	var use_hdr := _sky_hdr_enabled()
+	var img: Image = await _baker.bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
 	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
 	var tex := BAKER.texture(img)
 	mat.set_shader_parameter("neb_tex", tex)
@@ -605,6 +618,35 @@ func _load_sky(lamps: Array) -> void:
 	mat.set_shader_parameter("has_neb", 1.0)
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
+
+
+# Issue 1502 / 2662 look-dev helper: rebake the active battle's sky in RGBA8 or RGBA16F and return timing/format stats.
+func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
+	if _baker == null or _sky_mat == null: return {}
+	var inp := _sky_bake_inputs(_sky_lamps, key_tag)
+	var t0 := Time.get_ticks_usec()
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, true, half_float)
+	var img: Image = await _baker.result(req_key)
+	var ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	if img == null or not is_instance_valid(_sky_mat): return {}
+	var tex := BAKER.texture(img)
+	_sky_mat.set_shader_parameter("neb_tex", tex)
+	_sky_mat.set_shader_parameter("has_neb", 1.0)
+	_sky_tex = tex
+	for k in _mats: _sky_into(_mats[k])
+	return {
+		"cache_key": req_key,
+		"half_float_requested": half_float,
+		"format": img.get_format(),
+		"is_rgbah": img.get_format() == Image.FORMAT_RGBAH,
+		"width": img.get_width(),
+		"height": img.get_height(),
+		"has_mipmaps": img.has_mipmaps(),
+		"bytes": img.get_data().size(),
+		"mib": snappedf(float(img.get_data().size()) / (1024.0 * 1024.0), 0.01),
+		"elapsed_ms": snappedf(ms, 0.1),
+		"image": img,
+	}
 
 
 static func _sky_asset(path: String) -> Texture2D:
@@ -972,7 +1014,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	var disc := MeshInstance3D.new()
 	disc.mesh = _annulus(Rsh * 1.2, Rsh * 3.8, 192, 16)
 	var dm := ShaderMaterial.new()
-	var dsh: Shader = SKEEP.of(WS.DISC)   # issue 1434: one compiled shader per code
+	var dsh: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.DISC))   # issue 1434/2662: shared Hollow Sun library
 	dm.shader = dsh
 	dm.set_shader_parameter("r_in", Rsh * 1.2)
 	dm.set_shader_parameter("r_out", Rsh * 3.8)
@@ -987,7 +1029,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	var disc2 := MeshInstance3D.new()
 	disc2.mesh = disc.mesh
 	var dm2 := ShaderMaterial.new()
-	var dsh2: Shader = SKEEP.of(WS.disc_soft())   # issue 1434: one compiled shader per code
+	var dsh2: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.disc_soft()))   # issue 1434/2662: shared Hollow Sun library
 	dm2.shader = dsh2
 	for pn in ["r_in", "r_out", "spin", "gain"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
@@ -998,7 +1040,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	tilt.add_child(disc2)
 	# r18: thin glowing haze just above and below the disc, so it has thickness up close (Muse audit B4.5)
 	if quality != "low":
-		var hsh: Shader = SKEEP.of(WS.DISC_HAZE)   # issue 1434: one compiled shader per code
+		var hsh: Shader = SKEEP.of(HS_SKY.shared_haze_shader(WS.DISC_HAZE))   # issue 1434/2662: shared Hollow Sun library
 		for k in 2:
 			var hz := MeshInstance3D.new()
 			hz.mesh = _annulus(Rsh * 1.15, Rsh * 4.2, 128, 10)
@@ -1019,7 +1061,7 @@ func dead_star(c: Vector3, s: float) -> void:
 		qm.size = Vector2(1, 1)
 		lens.mesh = qm
 		var lm := ShaderMaterial.new()
-		var lsh: Shader = SKEEP.of(WS.LENS)   # issue 1434: one compiled shader per code
+		var lsh: Shader = SKEEP.of(HS_SKY.shared_lens_shader(WS.LENS))   # issue 1434/2662: shared Hollow Sun library
 		lm.shader = lsh
 		var half := Rsh * 5.0
 		lm.set_shader_parameter("r_shadow", Rsh * 1.0 / half)

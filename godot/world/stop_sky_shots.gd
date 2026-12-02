@@ -4,7 +4,7 @@ extends SceneTree
 #   godot --path godot --resolution 1280x720 --script res://world/stop_sky_shots.gd -- --out DIR --stop-kind plain|rival|boss|salvage
 # Look-dev mode (issue 2662):
 #   godot --path godot --rendering-method forward_plus --resolution 3840x2160 --script res://world/stop_sky_shots.gd -- \
-#     --mode r512_lookdev --part heroes_4k|battle_1080|banding|timing --out DIR --res 3840x2160
+#     --mode r512_lookdev --part heroes_4k|battle_1080|banding|timing|map_podium --out DIR --res 3840x2160
 # VS_SHEET_HIDE_SHIPS=1 hides ship views (cloud copies have no built hulls).
 
 const BATTLE := preload("res://scenes/battle/battle.tscn")
@@ -14,6 +14,7 @@ const WORLD := preload("res://world/world.gd")
 const SKY := preload("res://world/world_sky.gd")
 const BAKER := preload("res://world/world_bake.gd")
 const MAIN := preload("res://main/main.gd")
+const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
 
 var out := "user://stop_sky"
 var stop := "plain"
@@ -131,6 +132,55 @@ func _wait_battle(b) -> bool:
 	return true
 
 
+func _wait_baker_idle(baker: Node, timeout_ms := 20000) -> void:
+	if baker == null: return
+	var t0 := Time.get_ticks_msec()
+	while baker.busy_status()["busy"] and Time.get_ticks_msec() - t0 < timeout_ms:
+		await process_frame
+
+
+func _aim_free(b, eye: Vector3, target: Vector3, fov_deg := 45.0) -> Dictionary:
+	# Stop CameraRig._process from calling _apply() and snapping the camera back to orbit pose during frame waits.
+	b.cam.set_process(false)
+	b.cam.look_at_from_position(eye, target, Vector3.UP)
+	b.cam.fov = fov_deg
+	var fwd: Vector3 = -b.cam.global_basis.z
+	RenderingServer.global_shader_parameter_set(&"cam_eye", b.cam.global_position)
+	RenderingServer.global_shader_parameter_set(&"cam_fwd", fwd)
+	RenderingServer.global_shader_parameter_set(&"cam_near", b.cam.near)
+	return {"eye": b.cam.global_position, "fwd": fwd}
+
+
+func _aim_rig(b, cam_r: float, focus: Vector3) -> void:
+	b.cam.set_process(true)
+	b.cam.r = cam_r
+	b.cam.t = focus
+	b.cam.snap()
+
+
+func _assert_free_pose(b, expected: Dictionary, tag: String) -> void:
+	var eye_err: float = b.cam.global_position.distance_to(expected["eye"] as Vector3)
+	var fwd_dot: float = (-b.cam.global_basis.z).dot(expected["fwd"] as Vector3)
+	if eye_err > 0.05 or fwd_dot < 0.999:
+		printerr("r512_lookdev: FAIL free camera drifted during %s (eye_err=%.4f fwd_dot=%.6f)" % [tag, eye_err, fwd_dot])
+		quit(1)
+
+
+func _set_fx_clock_frozen(b, frozen: bool) -> void:
+	# BattleFX._process writes global scene_t every frame unless manual=true / process disabled.
+	if b.gfx != null:
+		b.gfx.manual = frozen
+		b.gfx.set_process(not frozen)
+
+
+func _set_scene_t_checked(t_val: float, tag: String) -> void:
+	RenderingServer.global_shader_parameter_set(&"scene_t", t_val)
+	var got := float(RenderingServer.global_shader_parameter_get(&"scene_t"))
+	if absf(got - t_val) > 0.001:
+		printerr("r512_lookdev: FAIL scene_t mismatch at %s (expected=%.3f got=%.3f)" % [tag, t_val, got])
+		quit(1)
+
+
 func _spawn_battle(seed_v: int, biome: Dictionary, fac: String, enemies: Array, map_name: String, q: String) -> Node:
 	var sc := {"seed": seed_v, "sector": 2, "admiral": "vex",
 		"fleet": ["penitent", "harrow", "warden", "warden"],
@@ -188,6 +238,71 @@ func _write_json(filename: String, data: Dictionary) -> void:
 		f.close()
 
 
+func _image_diff_stats(a: Image, b_img: Image, circle_radius_frac := 0.0) -> Dictionary:
+	var w := mini(a.get_width(), b_img.get_width())
+	var h := mini(a.get_height(), b_img.get_height())
+	var cx := float(w) * 0.5
+	var cy := float(h) * 0.5
+	var rmax := minf(cx, cy) * circle_radius_frac
+	var r2_max := rmax * rmax
+	var max_diff := 0.0
+	var sum_diff := 0.0
+	var changed_px := 0
+	var n := 0
+	for y in h:
+		for x in w:
+			if circle_radius_frac > 0.0:
+				var dx := float(x) + 0.5 - cx
+				var dy := float(y) + 0.5 - cy
+				if dx * dx + dy * dy > r2_max:
+					continue
+			var ca := a.get_pixel(x, y)
+			var cb := b_img.get_pixel(x, y)
+			var d := maxf(absf(ca.r - cb.r), maxf(absf(ca.g - cb.g), absf(ca.b - cb.b)))
+			if d > max_diff: max_diff = d
+			sum_diff += d
+			if d > (1.5 / 255.0): changed_px += 1
+			n += 1
+	return {
+		"samples": n,
+		"max_diff": snappedf(max_diff, 0.0001),
+		"mean_diff": snappedf(sum_diff / maxf(1.0, float(n)), 0.00001),
+		"changed_pixels": changed_px,
+	}
+
+
+func _dark_gradient_stats(img: Image, sample_step := 2) -> Dictionary:
+	# Measure distinct quantized luminance levels and adjacent step jumps in dark nebula/halo gradient [0.004..0.18].
+	var w := img.get_width()
+	var h := img.get_height()
+	var buckets := {}
+	var lum_sum := 0.0
+	var lum_n := 0
+	var max_step := 0.0
+	var step_count := 0
+	for y in range(0, h, sample_step):
+		var prev_l := -1.0
+		for x in range(0, w, sample_step):
+			var c := img.get_pixel(x, y)
+			var l := c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+			lum_sum += l
+			lum_n += 1
+			if l >= 0.004 and l <= 0.18:
+				var q := int(round(l * 4096.0))
+				buckets[q] = true
+				if prev_l >= 0.004 and prev_l <= 0.18:
+					var dl := absf(l - prev_l)
+					if dl > max_step: max_step = dl
+					if dl >= 0.0025: step_count += 1
+			prev_l = l
+	return {
+		"unique_dark_levels": buckets.size(),
+		"mean_luminance": snappedf(lum_sum / maxf(1.0, float(lum_n)), 0.00001),
+		"max_adjacent_step": snappedf(max_step, 0.0001),
+		"coarse_steps_ge_0025": step_count,
+	}
+
+
 func _count_star_pinpoints(img: Image) -> int:
 	# Count local luminance maxima above threshold in an isolated 45-degree starfield frame (RULEBOOK 10.11).
 	var w := img.get_width()
@@ -203,7 +318,6 @@ func _count_star_pinpoints(img: Image) -> int:
 			var c := img.get_pixel(x, y)
 			var l := c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
 			if l < thr: continue
-			# Check 3x3 local peak and flood-mark 9x9 neighbourhood so a bright star with spikes counts once.
 			var is_peak := true
 			for dy in range(-1, 2):
 				for dx in range(-1, 2):
@@ -236,6 +350,7 @@ func _run_r512_lookdev() -> void:
 		"battle_1080": await _part_battle_1080()
 		"banding": await _part_banding()
 		"timing": await _part_timing()
+		"map_podium": await _part_map_podium()
 		_:
 			printerr("r512_lookdev: unknown --part ", part)
 			quit(1)
@@ -254,22 +369,31 @@ func _part_heroes_4k() -> void:
 	if b == null:
 		quit(1)
 		return
+	# Upgrade this preview battle's sky bake to RGBA16F (ordinary battles remain RGBA8 in Run 1).
+	var bake_hdr: Dictionary = await b.world.rebake_sky_preview(true, "heroes4k")
 	b.hud.visible = false
 	for v in b.views.values(): v.visible = false
 	if b.board != null: b.board.visible = false
-	# Aim camera into clean open space so sky heroes render at native 4K centre with zero board occlusion
+	_set_fx_clock_frozen(b, true)
+	_set_scene_t_checked(0.0, "heroes_init")
+
+	# Aim camera into clean open space with CameraRig._process disabled so pose holds across waits.
 	var aim_dir := Vector3(0.18, 0.22, -0.958).normalized()
-	var cam: Camera3D = b.cam
-	cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_dir * 100.0, Vector3.UP)
-	cam.fov = 45.0
+	var pose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_dir * 100.0, 45.0)
 
-	var meta := {"res": [res.x, res.y], "quality": quality, "renderer": RenderingServer.get_current_rendering_method()}
+	var meta := {
+		"res": [res.x, res.y],
+		"quality": quality,
+		"renderer": RenderingServer.get_current_rendering_method(),
+		"sky_bake_rgbah": bool(bake_hdr.get("is_rgbah", false)),
+	}
 
-	# 1. Hollow Sun stages 1, 2 and 3 at 4K native 1:1 (400x400 centre cutout + full HS3 640x640 for x12 corona check)
+	# 1. Hollow Sun stages 1, 2 and 3 at 4K native 1:1 (420x420 centre cutout + 680x520 HS3 corona check)
 	for st in [1, 2, 3]:
 		b.world.apply_sky_preview({"stage": st, "companion": "", "star_style": "STB", "quality": quality,
 			"gas_detail": true, "hs_dir_world": aim_dir, "animate_disc": false, "spin_offset": 0.0, "viewport_height": float(res.y)})
 		var full := await _capture_img(16)
+		_assert_free_pose(b, pose, "hs%d" % st)
 		_save_shot(_crop_center(full, 420, 420), "hs%d_crop_4k.png" % st, true)
 		if st == 3:
 			_save_shot(_crop_center(full, 680, 520), "hs3_corona_4k.png", true)
@@ -280,6 +404,7 @@ func _part_heroes_4k() -> void:
 			"quality": quality, "gas_detail": true, "gal_dir_world": aim_dir, "gal_width_deg": 5.2,
 			"gal_roll_deg": -8.0, "viewport_height": float(res.y)})
 		var full := await _capture_img(14)
+		_assert_free_pose(b, pose, "p1_%d" % gres)
 		_save_shot(_crop_center(full, 440, 320), "p1_%d_crop_4k.png" % gres, true)
 
 	# 3. ST-B Stars before vs after on galactic band + sparse dark sky, plus isolated 45-deg pinpoint count
@@ -289,22 +414,25 @@ func _part_heroes_4k() -> void:
 	for region_tag in [["band", band_dir], ["sparse", sparse_dir]]:
 		var rname: String = region_tag[0]
 		var rdir: Vector3 = region_tag[1]
-		cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + rdir * 100.0, Vector3.UP)
+		var rpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + rdir * 100.0, 45.0)
 		b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "legacy", "quality": quality,
 			"gas_detail": false, "viewport_height": float(res.y)})
 		var img_before := await _capture_img(12)
+		_assert_free_pose(b, rpose, "stars_before_" + rname)
 		_save_shot(_crop_center(img_before, 520, 420), "stars_before_%s_4k.png" % rname, true)
 		b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 			"gas_detail": true, "viewport_height": float(res.y)})
 		var img_after := await _capture_img(12)
+		_assert_free_pose(b, rpose, "stars_after_" + rname)
 		_save_shot(_crop_center(img_after, 520, 420), "stars_after_%s_4k.png" % rname, true)
 
 	# Isolated 45-degree star pinpoint count (nebula off, sun off, galaxy off, at 1080p scale crop)
-	cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + band_dir * 100.0, Vector3.UP)
+	var ipose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + band_dir * 100.0, 45.0)
 	b.world._sky_mat.set_shader_parameter("has_neb", 0.0)
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": false, "viewport_height": float(res.y)})
 	var iso_img := await _capture_img(10)
+	_assert_free_pose(b, ipose, "stars_isolated")
 	var iso_small := iso_img.duplicate() as Image
 	iso_small.resize(1920, 1080, Image.INTERPOLATE_BILINEAR)
 	meta["stb_pinpoint_count_45deg"] = _count_star_pinpoints(iso_small)
@@ -312,42 +440,59 @@ func _part_heroes_4k() -> void:
 
 	# 4. Gas detail layer before vs after at 4K (aimed at nebula feature core)
 	var feat_dir := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
-	cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + feat_dir * 100.0, Vector3.UP)
+	var fpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + feat_dir * 100.0, 45.0)
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": false, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(12), 560, 420), "gas_detail_off_4k.png", true)
+	var g_off := await _capture_img(12)
+	_assert_free_pose(b, fpose, "gas_off")
+	_save_shot(_crop_center(g_off, 560, 420), "gas_detail_off_4k.png", true)
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(12), 560, 420), "gas_detail_on_4k.png", true)
+	var g_on := await _capture_img(12)
+	_assert_free_pose(b, fpose, "gas_on")
+	_save_shot(_crop_center(g_on, 560, 420), "gas_detail_on_4k.png", true)
 
 	# 5. Motion (t=0s vs t=10s shear), Reduce Motion (identical pair), Reduce Flashing, Low quality, and 3-frame orbit
-	cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_dir * 100.0, Vector3.UP)
+	pose = _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_dir * 100.0, 45.0)
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "hs_dir_world": aim_dir, "animate_disc": true, "spin_offset": 0.0, "viewport_height": float(res.y)})
-	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
-	_save_shot(_crop_center(await _capture_img(10), 420, 420), "motion_t0_4k.png", true)
-	RenderingServer.global_shader_parameter_set(&"scene_t", 10.0)
-	_save_shot(_crop_center(await _capture_img(10), 420, 420), "motion_t10_4k.png", true)
+	_set_scene_t_checked(0.0, "motion_t0")
+	var mt0 := _crop_center(await _capture_img(10), 420, 420)
+	_assert_free_pose(b, pose, "motion_t0")
+	_save_shot(mt0, "motion_t0_4k.png", true)
+	_set_scene_t_checked(10.0, "motion_t10")
+	var mt10 := _crop_center(await _capture_img(10), 420, 420)
+	_assert_free_pose(b, pose, "motion_t10")
+	_save_shot(mt10, "motion_t10_4k.png", true)
+	var motion_diff := _image_diff_stats(mt0, mt10)
+	meta["motion_t0_vs_t10_diff"] = motion_diff
 
-	# Reduce Motion pair (must be identical across t=0s and t=10s!)
+	# Reduce Motion pair (must be bit-identical across t=0s and t=10s with FX clock frozen!)
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "hs_dir_world": aim_dir, "reduce_motion": true, "viewport_height": float(res.y)})
-	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
+	_set_scene_t_checked(0.0, "reduce_motion_t0")
 	var rm0 := _crop_center(await _capture_img(10), 420, 420)
+	_assert_free_pose(b, pose, "reduce_motion_t0")
 	_save_shot(rm0, "reduce_motion_t0_4k.png", true)
-	RenderingServer.global_shader_parameter_set(&"scene_t", 10.0)
+	_set_scene_t_checked(10.0, "reduce_motion_t10")
 	var rm10 := _crop_center(await _capture_img(10), 420, 420)
+	_assert_free_pose(b, pose, "reduce_motion_t10")
 	_save_shot(rm10, "reduce_motion_t10_4k.png", true)
 	meta["reduce_motion_identical"] = rm0.get_data() == rm10.get_data()
-	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
+	meta["reduce_motion_diff"] = _image_diff_stats(rm0, rm10)
+	_set_scene_t_checked(0.0, "heroes_reset")
 
 	# Reduce Flashing & Low quality
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "hs_dir_world": aim_dir, "reduce_flashing": true, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(10), 420, 420), "reduce_flashing_4k.png", true)
+	var rf_img := await _capture_img(10)
+	_assert_free_pose(b, pose, "reduce_flashing")
+	_save_shot(_crop_center(rf_img, 420, 420), "reduce_flashing_4k.png", true)
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": "low",
 		"gas_detail": false, "hs_dir_world": aim_dir, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(10), 420, 420), "low_quality_4k.png", true)
+	var lq_img := await _capture_img(10)
+	_assert_free_pose(b, pose, "low_quality")
+	_save_shot(_crop_center(lq_img, 420, 420), "low_quality_4k.png", true)
 
 	# 3-frame slow orbit across longitude / off-axis margin (checks zero seam / zero shimmer / zero star leakage)
 	b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
@@ -356,17 +501,94 @@ func _part_heroes_4k() -> void:
 		"animate_disc": false, "viewport_height": float(res.y)})
 	for k in 3:
 		var odir := (Basis(Vector3.UP, deg_to_rad(-8.0 + float(k) * 8.0)) * aim_dir).normalized()
-		cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + odir * 100.0, Vector3.UP)
-		_save_shot(_crop_center(await _capture_img(10), 640, 420), "orbit_%d_4k.png" % k, true)
+		var opose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + odir * 100.0, 45.0)
+		var oimg := await _capture_img(10)
+		_assert_free_pose(b, opose, "orbit_%d" % k)
+		_save_shot(_crop_center(oimg, 640, 420), "orbit_%d_4k.png" % k, true)
 
 	_write_json("heroes_4k_meta.json", meta)
 	b.queue_free()
 	await _frames(4)
 
 
+func _capture_radiance_probe(b) -> Dictionary:
+	# Real GPU radiance cubemap probe using a chrome mirror sphere reflecting only the sky radiance cubemap:
+	#   (a) proves Hollow Sun contributes to live sky radiance (hs_enabled 0 -> 1 changes reflection pixels)
+	#   (b) proves 60 frames of disc shear (scene_t advancing with no _sky_mat mutation) does not refresh cubemap.
+	for v in b.views.values(): v.visible = false
+	if b.board != null: b.board.visible = false
+	_set_fx_clock_frozen(b, true)
+	_set_scene_t_checked(0.0, "radiance_init")
+
+	var probe_pos := Vector3(0.0, 900.0, 0.0)
+	var cam_pos := probe_pos + Vector3(0.0, 0.0, 12.0)
+	var probe := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 2.6
+	sm.height = 5.2
+	sm.radial_segments = 64
+	sm.rings = 32
+	probe.mesh = sm
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(1.0, 1.0, 1.0)
+	pm.metallic = 1.0
+	pm.roughness = 0.02
+	probe.material_override = pm
+	probe.position = probe_pos
+	probe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	b.world.add_child(probe)
+
+	var ppose := _aim_free(b, cam_pos, probe_pos, 42.0)
+	# Place Hollow Sun behind the camera (+Z) so the front of the mirror sphere reflects it dead-centre,
+	# while direct sky behind the sphere is -Z (no direct Hollow Sun overlap on the sphere silhouette).
+	var reflect_dir := Vector3(0.08, 0.06, 0.995).normalized()
+
+	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
+		"gas_detail": true, "viewport_height": float(res.y)})
+	var img_off := _crop_center(await _capture_img(24), 420, 420)
+	_assert_free_pose(b, ppose, "radiance_off")
+	_save_shot(img_off, "radiance_probe_off.png", true)
+
+	b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
+		"quality": quality, "gas_detail": true, "hs_dir_world": reflect_dir,
+		"gal_dir_world": Vector3(-0.35, 0.18, -0.92).normalized(), "animate_disc": true, "viewport_height": float(res.y)})
+	var img_on_t0 := _crop_center(await _capture_img(24), 420, 420)
+	_assert_free_pose(b, ppose, "radiance_on_t0")
+	_save_shot(img_on_t0, "radiance_probe_on.png", true)
+
+	# Advance scene_t smoothly across 60 frames with ZERO _sky_mat updates (verifies no cubemap refresh during shear).
+	for f in 60:
+		RenderingServer.global_shader_parameter_set(&"scene_t", float(f + 1) * (10.0 / 60.0))
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var img_on_t60 := _crop_center(root.get_texture().get_image(), 420, 420)
+	_assert_free_pose(b, ppose, "radiance_on_t60")
+	_save_shot(img_on_t60, "radiance_probe_shear60.png", true)
+
+	var off_vs_on := _image_diff_stats(img_off, img_on_t0, 0.36)
+	var shear_sphere := _image_diff_stats(img_on_t0, img_on_t60, 0.36)
+	var env: Environment = b.world.get_parent().get_node_or_null("WorldEnvironment").environment if b.world.get_parent().get_node_or_null("WorldEnvironment") != null else null
+	var proc_inc := env != null and env.sky != null and env.sky.process_mode == Sky.PROCESS_MODE_INCREMENTAL
+	var refl_sky := env != null and env.reflected_light_source == Environment.REFLECTION_SOURCE_SKY
+
+	probe.queue_free()
+	_set_scene_t_checked(0.0, "radiance_reset")
+	var out_dict := {
+		"sun_in_cubemap_sphere_diff": off_vs_on,
+		"shear_60f_sphere_diff": shear_sphere,
+		"sun_present_in_cubemap": float(off_vs_on["max_diff"]) > 0.02,
+		"zero_cubemap_refresh_during_shear": int(shear_sphere["changed_pixels"]) == 0,
+		"process_mode_incremental": proc_inc,
+		"reflection_source_sky": refl_sky,
+	}
+	_write_json("radiance_probe.json", out_dict)
+	return out_dict
+
+
 func _part_battle_1080() -> void:
 	# Full in-battle cohesion at 1920x1080: before baseline, Stages 1..3 at Cam 170 and Cam 26,
-	# ship transiting Hollow Sun at Cam 26, V2 hull reflection close-up, 1080p P1 mip check, 1080p ST-B pair.
+	# ship transiting Hollow Sun at Cam 26, V2 hull reflection close-up, mirror-sphere radiance probe,
+	# 1080p P1 mip check, and 1080p ST-B pair.
 	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
 		["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
 	if b == null:
@@ -381,73 +603,82 @@ func _part_battle_1080() -> void:
 		if str(v.u.get("side", "")) == "enemy" and eclipse_ship == null: eclipse_ship = v
 	ship_focus /= maxf(1.0, float(b.views.size()))
 
-	# 1. Before baseline (preview off) at Cam 170
-	b.cam.r = 170.0
-	b.cam.t = ship_focus
-	b.cam.snap()
+	# 1. Before baseline (preview off, ordinary RGBA8 sky bake) at Cam 170
+	_aim_rig(b, 170.0, ship_focus)
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "legacy", "gas_detail": false, "quality": quality})
 	_save_shot(await _capture_img(24), "battle_before_c170.png", true)
 
+	# Upgrade preview battle to RGBA16F for the new-sky shots.
+	await b.world.rebake_sky_preview(true, "battle1080")
+
 	# 2. Stages 1, 2, 3 at Cam 170 and Cam 26 with P1 + ST-B + gas detail
-	# Frame Sun in upper-right open sky and P1 galaxy in upper-left open sky relative to Cam 170 home view
 	var hs_battle_dir := Vector3(0.32, -0.22, -0.92).normalized()
 	var gal_battle_dir := Vector3(-0.34, -0.24, -0.91).normalized()
 	for st in [1, 2, 3]:
 		b.world.apply_sky_preview({"stage": st, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 			"quality": quality, "gas_detail": true, "hs_dir_world": hs_battle_dir, "gal_dir_world": gal_battle_dir,
 			"gal_width_deg": 4.8, "animate_disc": false, "viewport_height": float(res.y)})
-		b.cam.r = 170.0
-		b.cam.t = ship_focus
-		b.cam.snap()
+		_aim_rig(b, 170.0, ship_focus)
 		_save_shot(await _capture_img(20), "battle_hs%d_c170.png" % st, true)
-		b.cam.r = 26.0
-		b.cam.t = flagship.position if flagship != null else ship_focus
-		b.cam.snap()
+		_aim_rig(b, 26.0, flagship.position if flagship != null else ship_focus)
 		_save_shot(await _capture_img(20), "battle_hs%d_c26.png" % st, true)
 
-	# 3. Ship silhouette transiting directly in front of Stage 3 Hollow Sun at Cam 26 (bloom discipline check)
+	# 3. Ship silhouette transiting directly in front of Stage 3 Hollow Sun at Cam 26 (free pose held!)
 	b.hud.visible = false
 	if flagship != null:
 		var eye: Vector3 = flagship.position + Vector3(-14.0, 5.5, 22.0)
-		var to_ship: Vector3 = (flagship.position + Vector3(0.0, 1.0, 0.0) - eye).normalized()
-		b.cam.look_at_from_position(eye, flagship.position + Vector3(0.0, 1.0, 0.0), Vector3.UP)
+		var target: Vector3 = flagship.position + Vector3(0.0, 1.0, 0.0)
+		var to_ship: Vector3 = (target - eye).normalized()
+		var tpose := _aim_free(b, eye, target, 42.0)
 		b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 			"quality": quality, "gas_detail": true, "hs_dir_world": to_ship, "animate_disc": false, "viewport_height": float(res.y)})
-		_save_shot(await _capture_img(20), "ship_transit_c26.png", true)
+		var timg := await _capture_img(20)
+		_assert_free_pose(b, tpose, "ship_transit_c26")
+		_save_shot(timg, "ship_transit_c26.png", true)
 
 	# 4. V2 Hull reflection close-up (Eclipse flagship/cruiser showing Hollow Sun reflection glint without browning)
 	var refl_target = eclipse_ship if eclipse_ship != null else flagship
 	if refl_target != null:
 		var reye: Vector3 = refl_target.position + Vector3(16.0, 9.0, 18.0)
-		b.cam.look_at_from_position(reye, refl_target.position, Vector3.UP)
+		var rpose := _aim_free(b, reye, refl_target.position, 42.0)
 		b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 			"quality": quality, "gas_detail": true, "hs_dir_world": Vector3(0.45, 0.55, 0.70).normalized(),
 			"animate_disc": false, "viewport_height": float(res.y)})
-		_save_shot(await _capture_img(24), "hull_reflection_c26.png", true)
+		var rimg := await _capture_img(24)
+		_assert_free_pose(b, rpose, "hull_reflection_c26")
+		_save_shot(rimg, "hull_reflection_c26.png", true)
 
-	# 5. 1080p P1 mip-chain check & 1080p ST-B stars before/after
-	for v in b.views.values(): v.visible = false
-	if b.board != null: b.board.visible = false
+	# 5. Live GPU sky radiance cubemap probe (mirror sphere: Hollow Sun reflection + 60-frame zero-refresh during shear)
+	await _capture_radiance_probe(b)
+
+	# 6. 1080p P1 mip-chain check & 1080p ST-B stars before/after
 	var open_dir := Vector3(0.18, 0.22, -0.958).normalized()
-	b.cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + open_dir * 100.0, Vector3.UP)
+	var opose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + open_dir * 100.0, 45.0)
 	b.world.apply_sky_preview({"stage": 0, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 		"quality": quality, "gas_detail": true, "gal_dir_world": open_dir, "gal_width_deg": 5.2,
 		"gal_roll_deg": -8.0, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(14), 440, 320), "p1_1080_mip.png", true)
+	var p1_1080 := await _capture_img(14)
+	_assert_free_pose(b, opose, "p1_1080_mip")
+	_save_shot(_crop_center(p1_1080, 440, 320), "p1_1080_mip.png", true)
 
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "legacy", "quality": quality,
 		"gas_detail": false, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(12), 520, 420), "stars_before_1080.png", true)
+	var sb_1080 := await _capture_img(12)
+	_assert_free_pose(b, opose, "stars_before_1080")
+	_save_shot(_crop_center(sb_1080, 520, 420), "stars_before_1080.png", true)
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "viewport_height": float(res.y)})
-	_save_shot(_crop_center(await _capture_img(12), 520, 420), "stars_after_1080.png", true)
+	var sa_1080 := await _capture_img(12)
+	_assert_free_pose(b, opose, "stars_after_1080")
+	_save_shot(_crop_center(sa_1080, 520, 420), "stars_after_1080.png", true)
 
 	b.queue_free()
 	await _frames(4)
 
 
 func _part_banding() -> void:
-	# Folded issue #1502 banding verification: nebula_storm and deep_storm sky captures + bake format/level stats.
+	# Folded issue #1502 banding A/B verification on real GPU bakes:
+	# compares same-seed RGBA8 (half_float=false) vs RGBA16F (half_float=true) on nebula_storm and deep_storm.
 	var views := [
 		["nebula_storm", {"rock": "ice", "planet": 2}, "voidsworn", 1502],
 		["deep_storm", {"rock": "carbon", "planet": 6}, "deathless", 1503],
@@ -463,23 +694,171 @@ func _part_banding() -> void:
 		b.hud.visible = false
 		for v in b.views.values(): v.visible = false
 		if b.board != null: b.board.visible = false
-		# Aim toward the baked nebula core + sun halo
-		var aim := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
-		b.cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + aim * 100.0, Vector3.UP)
-		var img_gas := await _capture_img(16)
-		_save_shot(img_gas, "banding_%s_gas.png" % vname, true)
-		# Aim toward key sun halo
-		b.cam.look_at_from_position(Vector3(0, 600, 0), Vector3(0, 600, 0) + WORLD.SUN.normalized() * 100.0, Vector3.UP)
-		var img_sun := await _capture_img(16)
-		_save_shot(img_sun, "banding_%s_sun.png" % vname, true)
-		var neb_tex: Texture2D = b.world._sky_tex
-		var fmt_id := -1
-		if neb_tex is ImageTexture and (neb_tex as ImageTexture).get_image() != null:
-			fmt_id = (neb_tex as ImageTexture).get_image().get_format()
-		report["views"][vname] = {"sky_tex_format": fmt_id, "is_rgbah": fmt_id == Image.FORMAT_RGBAH}
+		_set_fx_clock_frozen(b, true)
+		_set_scene_t_checked(0.0, "banding_" + vname)
+
+		var aim_gas := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
+		var aim_sun := WORLD.SUN.normalized()
+
+		# RGBA8 baseline (before)
+		var tag8 := "band8_%s_%d" % [vname, Time.get_ticks_msec()]
+		var cold8: Dictionary = await b.world.rebake_sky_preview(false, tag8)
+		await _wait_baker_idle(b.world._baker)
+		BAKER.evict_memory(String(cold8.get("cache_key", "")))
+		var warm8: Dictionary = await b.world.rebake_sky_preview(false, tag8)
+		var raw8_stats := _dark_gradient_stats(cold8["image"] as Image, 4)
+
+		var gpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_gas * 100.0, 45.0)
+		var img_gas_before := await _capture_img(14)
+		_assert_free_pose(b, gpose, vname + "_gas_before")
+		_save_shot(img_gas_before, "banding_%s_gas_before.png" % vname, true)
+		var spose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_sun * 100.0, 45.0)
+		var img_sun_before := await _capture_img(14)
+		_assert_free_pose(b, spose, vname + "_sun_before")
+		_save_shot(img_sun_before, "banding_%s_sun_before.png" % vname, true)
+
+		# RGBA16F fix (after)
+		var tag16 := "band16_%s_%d" % [vname, Time.get_ticks_msec()]
+		var cold16: Dictionary = await b.world.rebake_sky_preview(true, tag16)
+		await _wait_baker_idle(b.world._baker)
+		BAKER.evict_memory(String(cold16.get("cache_key", "")))
+		var warm16: Dictionary = await b.world.rebake_sky_preview(true, tag16)
+		var raw16_stats := _dark_gradient_stats(cold16["image"] as Image, 4)
+
+		gpose = _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_gas * 100.0, 45.0)
+		var img_gas_after := await _capture_img(14)
+		_assert_free_pose(b, gpose, vname + "_gas_after")
+		_save_shot(img_gas_after, "banding_%s_gas_after.png" % vname, true)
+		_save_shot(img_gas_after, "banding_%s_gas.png" % vname, true)
+		spose = _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_sun * 100.0, 45.0)
+		var img_sun_after := await _capture_img(14)
+		_assert_free_pose(b, spose, vname + "_sun_after")
+		_save_shot(img_sun_after, "banding_%s_sun_after.png" % vname, true)
+		_save_shot(img_sun_after, "banding_%s_sun.png" % vname, true)
+
+		var mean8 := float(raw8_stats["mean_luminance"])
+		var mean16 := float(raw16_stats["mean_luminance"])
+		var lum_delta_pct := absf(mean16 - mean8) / maxf(mean8, 1e-4) * 100.0
+
+		report["views"][vname] = {
+			"rgba8": {
+				"format": cold8["format"],
+				"bytes": cold8["bytes"],
+				"mib": cold8["mib"],
+				"cold_bake_ms": cold8["elapsed_ms"],
+				"warm_disk_load_ms": warm8["elapsed_ms"],
+				"baked_dark_stats": raw8_stats,
+				"screen_gas_stats": _dark_gradient_stats(img_gas_before, 2),
+				"screen_sun_stats": _dark_gradient_stats(img_sun_before, 2),
+			},
+			"rgba16f": {
+				"format": cold16["format"],
+				"is_rgbah": cold16["is_rgbah"],
+				"bytes": cold16["bytes"],
+				"mib": cold16["mib"],
+				"cold_bake_ms": cold16["elapsed_ms"],
+				"warm_disk_load_ms": warm16["elapsed_ms"],
+				"baked_dark_stats": raw16_stats,
+				"screen_gas_stats": _dark_gradient_stats(img_gas_after, 2),
+				"screen_sun_stats": _dark_gradient_stats(img_sun_after, 2),
+			},
+			"mean_luminance_delta_pct": snappedf(lum_delta_pct, 0.01),
+			"brightness_parity_within_1pct": lum_delta_pct <= 1.0,
+		}
 		b.queue_free()
 		await _frames(6)
 	_write_json("banding_metrics.json", report)
+
+
+func _part_map_podium() -> void:
+	# Fixed Campaign Map Hollow Sun (Sector 3) and Flagship Podium Hollow Sun parity shots.
+	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
+	# 1. Campaign Map Sector 3 Hollow Sun + map_sky() (matches map3d.gd Environment setup)
+	var map_root := Node3D.new()
+	root.add_child(map_root)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.004, 0.006, 0.012)
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0
+	env.tonemap_white = 6.0
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 0.9
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	for lv in 7:
+		env.set_glow_level(lv, lv >= 1 and lv <= 4)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.32, 0.36, 0.48)
+	env.ambient_light_energy = 0.32
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.08
+	var we := WorldEnvironment.new()
+	we.environment = env
+	map_root.add_child(we)
+	var mworld := WORLD.new()
+	map_root.add_child(mworld)
+	mworld.quality = "high"
+	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "deathless", "open", false, 303)
+	mworld._make_sky(env, false)
+	var msys := MAP_SYS.new()
+	msys.q = 1.0
+	msys.region = "rim"
+	msys.set_sector(3)
+	msys.approach_sky(env)
+	msys.hollow_sun(map_root, 5.0)
+	var mcam := Camera3D.new()
+	mcam.fov = 36.0
+	mcam.near = 0.5
+	mcam.far = 4000.0
+	map_root.add_child(mcam)
+	var mtarget: Vector3 = msys.sun_pos
+	var meye: Vector3 = mtarget + Vector3(-16.0, 22.0, 56.0)
+	mcam.look_at_from_position(meye, mtarget, Vector3.UP)
+	mcam.current = true
+	msys.sky_direction(mcam, env)
+	RenderingServer.global_shader_parameter_set(&"cam_eye", mcam.global_position)
+	RenderingServer.global_shader_parameter_set(&"cam_fwd", -mcam.global_basis.z)
+	RenderingServer.global_shader_parameter_set(&"cam_near", mcam.near)
+	var map_img := await _capture_img(24)
+	_save_shot(map_img, "map_hollow_sun.png", true)
+	map_root.queue_free()
+	await _frames(6)
+
+	# 2. Flagship Podium Hollow Sun (world.build_hollow_sun_backdrop, matches flagship_podium.gd Environment)
+	var pod_root := Node3D.new()
+	root.add_child(pod_root)
+	var penv := Environment.new()
+	penv.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	penv.ambient_light_color = Color(0.75, 0.78, 0.86)
+	penv.ambient_light_energy = 0.32
+	penv.ambient_light_sky_contribution = 0.0
+	penv.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var pwe := WorldEnvironment.new()
+	pwe.environment = penv
+	pod_root.add_child(pwe)
+	var pworld := WORLD.new()
+	pod_root.add_child(pworld)
+	var pcam := Camera3D.new()
+	pcam.fov = 38.0
+	pod_root.add_child(pcam)
+	var ship_len := 24.0
+	var peye := Vector3(0.0, ship_len * 1.10, ship_len * 1.45)
+	pcam.look_at_from_position(peye, Vector3(0.0, -ship_len * 0.105, 0.0), Vector3.UP)
+	pcam.current = true
+	var star_center := pcam.to_global(ship_len * Vector3(0.28, 0.36, -8.0))
+	pworld.build_hollow_sun_backdrop(penv, star_center, ship_len * 0.52 / 15.0)
+	RenderingServer.global_shader_parameter_set(&"cam_eye", pcam.global_position)
+	RenderingServer.global_shader_parameter_set(&"cam_fwd", -pcam.global_basis.z)
+	RenderingServer.global_shader_parameter_set(&"cam_near", pcam.near)
+	var pod_img := await _capture_img(24)
+	_save_shot(pod_img, "podium_hollow_sun.png", true)
+	pod_root.queue_free()
+	await _frames(4)
 
 
 func _median(vals: Array) -> float:
@@ -497,13 +876,13 @@ func _p95(vals: Array) -> float:
 
 
 func _measure_case(b, label: String, cam_r: float, focus: Vector3, animate: bool) -> Dictionary:
-	b.cam.r = cam_r
-	b.cam.t = focus
-	b.cam.snap()
+	_aim_rig(b, cam_r, focus)
+	_set_fx_clock_frozen(b, true)
 	var vrid := root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vrid, true)
 	for i in 45:
 		if animate: RenderingServer.global_shader_parameter_set(&"scene_t", float(i) * 0.0167)
+		else: RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
 		await process_frame
 	var gpus: Array = []
 	var frames: Array = []
@@ -511,6 +890,7 @@ func _measure_case(b, label: String, cam_r: float, focus: Vector3, animate: bool
 	var last := Time.get_ticks_usec()
 	for i in 120:
 		if animate: RenderingServer.global_shader_parameter_set(&"scene_t", float(45 + i) * 0.0167)
+		else: RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
 		await process_frame
 		await RenderingServer.frame_post_draw
 		var now := Time.get_ticks_usec()
@@ -523,18 +903,19 @@ func _measure_case(b, label: String, cam_r: float, focus: Vector3, animate: bool
 	return {
 		"label": label,
 		"cam_r": cam_r,
+		"samples": gpus.size(),
 		"gpu_median_ms": snappedf(_median(gpus), 0.001),
 		"gpu_p95_ms": snappedf(_p95(gpus), 0.001),
 		"frame_median_ms": snappedf(_median(frames), 0.001),
 		"frame_p95_ms": snappedf(_p95(frames), 0.001),
 		"draw_calls": int(_median(draws)),
 		"texture_mib": snappedf(tex_mib, 0.1),
-		"passes_12_5ms_gate": _median(gpus) <= 12.5,
 	}
 
 
 func _part_timing() -> void:
-	# GPU-solo steady-state timing against RULEBOOK 3.9 (12.5 ms gate) at both Cam 170 and Cam 26.
+	# Diagnostic preview A/B timing and same-seed RGBA8 vs RGBA16F bake/load/VRAM measurements.
+	# This is NOT the RULEBOOK 3.9 / #207 binding gate (which runs separately via bench/scene_gate.tscn).
 	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
 		["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
 	if b == null:
@@ -550,9 +931,30 @@ func _part_timing() -> void:
 	var hs_dir := Vector3(0.32, -0.22, -0.92).normalized()
 	var gal_dir := Vector3(-0.34, -0.24, -0.91).normalized()
 
+	# Explicit same-seed RGBA8 vs RGBA16F cold bake, warm disk load, and texture memory A/B.
+	var nonce := Time.get_ticks_msec()
+	var tag8 := "timing8_%d" % nonce
+	var cold8: Dictionary = await b.world.rebake_sky_preview(false, tag8)
+	await _wait_baker_idle(b.world._baker)
+	BAKER.evict_memory(String(cold8.get("cache_key", "")))
+	var warm8: Dictionary = await b.world.rebake_sky_preview(false, tag8)
+
+	var tag16 := "timing16_%d" % nonce
+	var cold16: Dictionary = await b.world.rebake_sky_preview(true, tag16)
+	await _wait_baker_idle(b.world._baker)
+	BAKER.evict_memory(String(cold16.get("cache_key", "")))
+	var warm16: Dictionary = await b.world.rebake_sky_preview(true, tag16)
+
 	var rows := {}
+	# Baseline runs on ordinary RGBA8 sky bake with preview off.
+	await b.world.rebake_sky_preview(false, tag8)
+	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "legacy", "gas_detail": false, "quality": quality})
+	rows["baseline_rgba8_c170"] = await _measure_case(b, "baseline_rgba8_c170", 170.0, focus, false)
+	rows["baseline_rgba8_c26"] = await _measure_case(b, "baseline_rgba8_c26", 26.0, c26_focus, false)
+
+	# Preview cases run on RGBA16F sky bake + HS3 + P1 + ST-B + gas detail.
+	await b.world.rebake_sky_preview(true, tag16)
 	for spec in [
-		["baseline", {"stage": 0, "companion": "", "star_style": "legacy", "gas_detail": false, "quality": quality}, false],
 		["hs3_p1_stb_static", {"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB", "gas_detail": true,
 			"hs_dir_world": hs_dir, "gal_dir_world": gal_dir, "animate_disc": false, "quality": quality, "viewport_height": float(res.y)}, false],
 		["hs3_p1_stb_anim", {"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB", "gas_detail": true,
@@ -564,25 +966,44 @@ func _part_timing() -> void:
 		rows[key + "_c26"] = await _measure_case(b, key + "_c26", 26.0, c26_focus, bool(spec[2]))
 
 	var summary := {
+		"scope": "diagnostic_preview_ab_only",
+		"binding_gate_note": "See bench207/summary.json (res://bench/scene_gate.tscn) for the RULEBOOK 3.9 #207 binding gate.",
 		"resolution": "%dx%d" % [res.x, res.y],
 		"quality": quality,
 		"renderer": RenderingServer.get_current_rendering_method(),
 		"adapter": RenderingServer.get_video_adapter_name(),
-		"gate_ms": 12.5,
-		"delta_c170_static_gpu_ms": snappedf(float(rows["hs3_p1_stb_static_c170"]["gpu_median_ms"]) - float(rows["baseline_c170"]["gpu_median_ms"]), 0.001),
-		"delta_c170_anim_gpu_ms": snappedf(float(rows["hs3_p1_stb_anim_c170"]["gpu_median_ms"]) - float(rows["baseline_c170"]["gpu_median_ms"]), 0.001),
-		"delta_c26_static_gpu_ms": snappedf(float(rows["hs3_p1_stb_static_c26"]["gpu_median_ms"]) - float(rows["baseline_c26"]["gpu_median_ms"]), 0.001),
-		"delta_c26_anim_gpu_ms": snappedf(float(rows["hs3_p1_stb_anim_c26"]["gpu_median_ms"]) - float(rows["baseline_c26"]["gpu_median_ms"]), 0.001),
+		"sky_bake_ab": {
+			"rgba8": {
+				"format": cold8["format"],
+				"bytes": cold8["bytes"],
+				"mib": cold8["mib"],
+				"cold_bake_ms": cold8["elapsed_ms"],
+				"warm_disk_load_ms": warm8["elapsed_ms"],
+			},
+			"rgba16f": {
+				"format": cold16["format"],
+				"is_rgbah": cold16["is_rgbah"],
+				"bytes": cold16["bytes"],
+				"mib": cold16["mib"],
+				"cold_bake_ms": cold16["elapsed_ms"],
+				"warm_disk_load_ms": warm16["elapsed_ms"],
+			},
+			"vram_delta_mib": snappedf(float(cold16["mib"]) - float(cold8["mib"]), 0.01),
+		},
+		"delta_c170_static_gpu_ms": snappedf(float(rows["hs3_p1_stb_static_c170"]["gpu_median_ms"]) - float(rows["baseline_rgba8_c170"]["gpu_median_ms"]), 0.001),
+		"delta_c170_anim_gpu_ms": snappedf(float(rows["hs3_p1_stb_anim_c170"]["gpu_median_ms"]) - float(rows["baseline_rgba8_c170"]["gpu_median_ms"]), 0.001),
+		"delta_c26_static_gpu_ms": snappedf(float(rows["hs3_p1_stb_static_c26"]["gpu_median_ms"]) - float(rows["baseline_rgba8_c26"]["gpu_median_ms"]), 0.001),
+		"delta_c26_anim_gpu_ms": snappedf(float(rows["hs3_p1_stb_anim_c26"]["gpu_median_ms"]) - float(rows["baseline_rgba8_c26"]["gpu_median_ms"]), 0.001),
 		"rows": rows,
 	}
 	var out_name := "timing_%dx%d.json" % [res.x, res.y]
 	_write_json(out_name, summary)
-	print("SKY_R512_TIMING %s c170_base=%.3fms c170_static=%.3fms (d=%.3fms) c170_anim=%.3fms (d=%.3fms) c26_static=%.3fms" % [
+	print("SKY_R512_TIMING %s (diagnostic preview A/B) c170_base_rgba8=%.3fms c170_static=%.3fms (d=%.3fms) c170_anim=%.3fms (d=%.3fms) bake8=%.1fms/%.1fms bake16=%.1fms/%.1fms" % [
 		summary["resolution"],
-		rows["baseline_c170"]["gpu_median_ms"],
+		rows["baseline_rgba8_c170"]["gpu_median_ms"],
 		rows["hs3_p1_stb_static_c170"]["gpu_median_ms"], summary["delta_c170_static_gpu_ms"],
 		rows["hs3_p1_stb_anim_c170"]["gpu_median_ms"], summary["delta_c170_anim_gpu_ms"],
-		rows["hs3_p1_stb_static_c26"]["gpu_median_ms"],
+		cold8["elapsed_ms"], warm8["elapsed_ms"], cold16["elapsed_ms"], warm16["elapsed_ms"],
 	])
 	b.queue_free()
 	await _frames(4)

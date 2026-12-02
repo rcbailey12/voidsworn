@@ -5,6 +5,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SKY := preload("res://world/world_sky.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
+const WS := preload("res://world/world_shaders.gd")
 const WORLD := preload("res://world/world.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const MAP_SH := preload("res://ui/campaign/map3d_shaders.gd")
@@ -50,80 +51,236 @@ func _f32(v: float) -> float:
 	return a[0]
 
 
+# --- Exact CPU mirror of world_shaders.gd:wvn3 + world_sky.gd:BAKE_BODY for real-setting banding proof ---
+
+func _fract(x: float) -> float:
+	return x - floorf(x)
+
+
+func _wh31(p: Vector3) -> float:
+	var q := Vector3(_fract(p.x * 0.1031), _fract(p.y * 0.1031), _fract(p.z * 0.1031))
+	var d := q.dot(Vector3(q.z + 31.32, q.y + 31.32, q.x + 31.32))
+	q += Vector3(d, d, d)
+	return _fract((q.x + q.y) * q.z)
+
+
+func _wvn3(x: Vector3) -> float:
+	var ix := floorf(x.x); var iy := floorf(x.y); var iz := floorf(x.z)
+	var fx: float = x.x - ix; var fy: float = x.y - iy; var fz: float = x.z - iz
+	fx = fx * fx * (3.0 - 2.0 * fx)
+	fy = fy * fy * (3.0 - 2.0 * fy)
+	fz = fz * fz * (3.0 - 2.0 * fz)
+	var c000 := _wh31(Vector3(ix, iy, iz))
+	var c100 := _wh31(Vector3(ix + 1.0, iy, iz))
+	var c010 := _wh31(Vector3(ix, iy + 1.0, iz))
+	var c110 := _wh31(Vector3(ix + 1.0, iy + 1.0, iz))
+	var c001 := _wh31(Vector3(ix, iy, iz + 1.0))
+	var c101 := _wh31(Vector3(ix + 1.0, iy, iz + 1.0))
+	var c011 := _wh31(Vector3(ix, iy + 1.0, iz + 1.0))
+	var c111 := _wh31(Vector3(ix + 1.0, iy + 1.0, iz + 1.0))
+	var x00 := lerpf(c000, c100, fx)
+	var x10 := lerpf(c010, c110, fx)
+	var x01 := lerpf(c001, c101, fx)
+	var x11 := lerpf(c011, c111, fx)
+	return lerpf(lerpf(x00, x10, fy), lerpf(x01, x11, fy), fz)
+
+
+func _fbm3n(p: Vector3, oct: int) -> float:
+	var a := 0.5
+	var s := 0.0
+	var q := p
+	for k in oct:
+		s += a * _wvn3(q)
+		q = q * 2.07 + Vector3(3.1, 3.1, 3.1)
+		a *= 0.5
+	return s
+
+
+func _eval_bake_body_pixel(d: Vector3, bs: Dictionary, lamps: Array, steps := 12) -> Color:
+	var seed_f := float(int(bs["seed"]) % 997) * 0.37
+	var c1: Vector3 = bs["c1"]
+	var c2: Vector3 = bs["c2"]
+	var c3: Vector3 = bs["c3"]
+	var neb := float(bs["neb"])
+	var cover := float(bs["cover"])
+	var dust_k := float(bs["dust"])
+	var band := float(bs["band"])
+	var band_n: Vector3 = bs["band_n"]
+	var feature: Vector3 = bs["feature"]
+
+	# galaxy_band(d, rift) from world_sky.gd:BAKE_BODY
+	var y := d.dot(band_n)
+	var yc := y / 0.17
+	var yw := y / 0.42
+	var yr := y / 0.06
+	var core := exp(-yc * yc)
+	var wide := exp(-yw * yw)
+	var cdir := band_n.cross(Vector3(0.31, 0.0, 0.95)).normalized()
+	var proj := (d - band_n * y)
+	var cen := 0.5 + 0.5 * (proj.normalized().dot(cdir) if proj.length() > 1e-5 else 0.0)
+	var clump := _fbm3n(d * 9.0 + Vector3(seed_f * 0.7, seed_f * 0.7, seed_f * 0.7), 3)
+	var lum_b := (core * (0.4 + 0.9 * smoothstep(0.35, 0.75, clump)) + wide * 0.18) * (0.6 + 0.9 * cen * cen)
+	var rn := _fbm3n(d * 6.0 + Vector3(5.0, seed_f, 1.0), 3)
+	var rift := 1.0 - exp(-yr * yr) * smoothstep(0.35, 0.6, rn) * 0.85 - core * smoothstep(0.55, 0.75, rn) * 0.4
+	var bg := Vector3(0.55, 0.62, 0.8).lerp(Vector3(1.0, 0.82, 0.6), cen * cen) * lum_b * band * 0.06
+
+	# Ray march matching BAKE_BODY shell [0.55..1.6]
+	var col := Vector3.ZERO
+	var T := 1.0
+	var dt := (1.6 - 0.55) / float(steps)
+	for i in steps:
+		if T < 0.01: break
+		var t := 0.55 + dt * (float(i) + 0.5)
+		var p := d * t
+		var q := p * 1.6 + Vector3(seed_f, seed_f, seed_f)
+		var f := p.normalized().dot(feature)
+		var m := _fbm3n(q * 0.55, 3) + 0.38 * smoothstep(0.2, 0.95, f) - 0.2 * (1.0 - cover)
+		if m < 0.2: continue
+		var mask := smoothstep(0.42, 0.68, m)
+		var w := Vector3(_fbm3n(q * 1.1 + Vector3(4.0, 4.0, 4.0), 2),
+			_fbm3n(q * 1.1 + Vector3(9.0, 9.0, 9.0), 2),
+			_fbm3n(q * 1.1 + Vector3(15.0, 15.0, 15.0), 2)) - Vector3(0.5, 0.5, 0.5)
+		var r := q * 1.9 + w * 2.4
+		var n := _fbm3n(r, 3)
+		var gas := mask * smoothstep(0.38, 0.85, n) * 0.85
+		var dn := _fbm3n(r * 1.3 + w * 1.5 + Vector3(21.0, 21.0, 21.0), 3)
+		var dst := smoothstep(0.5, 0.72, dn) * smoothstep(0.3, 0.6, m + 0.1) * dust_k
+		if gas + dst < 0.002: continue
+		var hue := _fbm3n(q * 0.9 + w + Vector3(31.0, 31.0, 31.0), 2)
+		var lit := 0.35
+		var hot := Vector3.ZERO
+		for lv in lamps:
+			var l4: Vector4 = lv
+			if l4.w <= 0.0: continue
+			var lp := Vector3(l4.x, l4.y, l4.z).normalized()
+			var dist := p.distance_to(lp)
+			var e := l4.w / (1.0 + dist * dist * 26.0)
+			lit += e
+			hot += c3 * e * exp(-dist * dist * 40.0) * 0.6
+		var ec := c2.lerp(c1, smoothstep(0.32, 0.68, hue))
+		ec = ec.lerp(c3, smoothstep(0.62, 0.9, gas) * 0.35)
+		var em := (ec * lit + hot) * gas * neb
+		var sig := gas * 2.2 + dst * 9.0
+		var a := 1.0 - exp(-sig * dt * 3.0)
+		col += T * (em * dt * 3.0 + c2.lerp(Vector3(0.05, 0.05, 0.05), 0.5) * dst * dt * 0.05)
+		T *= 1.0 - a * lerpf(0.35, 1.0, clampf(dst * 3.0, 0.0, 1.0))
+
+	var lum := col.dot(Vector3(0.299, 0.587, 0.114))
+	col = Vector3(maxf(lerpf(lum, col.x, 1.45), 0.0), maxf(lerpf(lum, col.y, 1.45), 0.0), maxf(lerpf(lum, col.z, 1.45), 0.0))
+	col *= 0.6 + 0.8 * smoothstep(0.0, 0.25, lum)
+	var c := col + bg * (T * rift)
+	var gr := pow(clampf(c.x, 0.0, 1.0), 1.0 / 2.2)
+	var gg := pow(clampf(c.y, 0.0, 1.0), 1.0 / 2.2)
+	var gb := pow(clampf(c.z, 0.0, 1.0), 1.0 / 2.2)
+	return Color(gr, gg, gb, clampf(T * rift, 0.0, 1.0))
+
+
 func _check_banding_1502() -> void:
 	# 1a. Sky shader debanding and precision-safe angle metric (fixes rings round the sun and star shards).
 	_check(SKY.SKY.contains("render_mode use_debanding;"), "SKY enables render_mode use_debanding")
 	_check(SKY.SKY.contains("float safe_ang(") and not SKY.SKY.contains("acos(clamp(dot("),
 		"SKY uses precision-safe safe_ang() instead of float32-quantized acos(clamp(dot(...)))")
 
-	# Prove float32 acos(dot) quantizes small star/sun-rim angles (0.0001..0.003 rad) into coarse rings/shards while safe_ang stays monotonic.
-	var sun := Vector3(0.45, 0.70, 0.55).normalized()
-	var tang := sun.cross(Vector3.UP).normalized()
-	var old_distinct := {}
-	var new_distinct := {}
-	var new_mono := true
-	var prev_new := -1.0
+	# 1b. Evaluate real BAKE_BODY panorama math for nebula_storm and deep_storm into RGBA8 (base) vs RGBAH (fix),
+	# plus real SKY sun halo composited over the baked panorama.
+	var settings_cases := [
+		["nebula_storm", {"rock": "ice", "planet": 2}, "voidsworn", 1502],
+		["deep_storm", {"rock": "carbon", "planet": 6}, "deathless", 1503],
+	]
+	for sc in settings_cases:
+		var cname: String = sc[0]
+		var st: Dictionary = SKY.setting(sc[1], String(sc[2]), "storm", false, int(sc[3]))
+		var bs: Dictionary = SKY.bake_view(st)
+		var lamps: Array = SKY.lamps(bs)
+		var params := {"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
+			"neb": float(bs["neb"]), "cover": float(bs["cover"]), "dust": float(bs["dust"]), "band": float(bs["band"]),
+			"band_n": bs["band_n"], "feature": bs["feature"], "steps": 26,
+			"lamp": PackedVector4Array(lamps), "gal": PackedVector4Array(SKY.galaxies(bs))}
+		var src16 := BAKE._compute_source(SKY.bake_code(), params, Vector2i(64, 32), false, true)
+		var src8 := BAKE._compute_source(SKY.bake_code(), params, Vector2i(64, 32), false, false)
+		_check(not src16.has("error") and String(src16.get("code", "")).contains("rgba16f"),
+			"%s compute source emits rgba16f when half_float=true" % cname)
+		_check(not src8.has("error") and String(src8.get("code", "")).contains("rgba8"),
+			"%s compute source emits rgba8 when half_float=false" % cname)
+
+		# Sample 128 real BAKE_BODY rays sweeping from feature core into dark edge gradient.
+		var feat: Vector3 = (bs["feature"] as Vector3).normalized()
+		var tang := feat.cross(Vector3.UP)
+		if tang.length() < 0.1: tang = feat.cross(Vector3.RIGHT)
+		tang = tang.normalized()
+		var n_px := 128
+		var img8 := Image.create(n_px, 4, false, Image.FORMAT_RGBA8)
+		var img16 := Image.create(n_px, 4, false, Image.FORMAT_RGBAH)
+		var ref_mean := 0.0
+		var mean8 := 0.0
+		var mean16 := 0.0
+		for i in n_px:
+			var ang := float(i) / float(n_px - 1) * 1.15
+			var ray := (feat * cos(ang) + tang * sin(ang)).normalized()
+			var enc := _eval_bake_body_pixel(ray, bs, lamps, 10)
+			# Match Vulkan rgba8 imageStore nearest-even rounding instead of CPU set_pixel floor truncation.
+			var enc8 := Color(roundf(enc.r * 255.0) / 255.0, roundf(enc.g * 255.0) / 255.0,
+				roundf(enc.b * 255.0) / 255.0, roundf(enc.a * 255.0) / 255.0)
+			img8.set_pixel(i, 0, enc8)
+			img16.set_pixel(i, 0, enc)
+			var lin_ref := pow(enc.r, 2.2) * 0.2126 + pow(enc.g, 2.2) * 0.7152 + pow(enc.b, 2.2) * 0.0722
+			ref_mean += lin_ref
+		var levels8 := {}
+		var levels16 := {}
+		for i in n_px:
+			var c8 := img8.get_pixel(i, 0)
+			var c16 := img16.get_pixel(i, 0)
+			var l8 := pow(maxf(c8.r, 0.0), 2.2) * 0.2126 + pow(maxf(c8.g, 0.0), 2.2) * 0.7152 + pow(maxf(c8.b, 0.0), 2.2) * 0.0722
+			var l16 := pow(maxf(c16.r, 0.0), 2.2) * 0.2126 + pow(maxf(c16.g, 0.0), 2.2) * 0.7152 + pow(maxf(c16.b, 0.0), 2.2) * 0.0722
+			mean8 += l8
+			mean16 += l16
+			levels8[roundi(c8.r * 4096.0) * 10000 + roundi(c8.g * 4096.0)] = true
+			levels16[roundi(c16.r * 4096.0) * 10000 + roundi(c16.g * 4096.0)] = true
+		ref_mean /= float(n_px)
+		mean8 /= float(n_px)
+		mean16 /= float(n_px)
+		var lum_err16 := absf(mean16 - ref_mean) / maxf(ref_mean, 1e-5)
+		var lum_delta := absf(mean16 - mean8) / maxf(mean8, 1e-5)
+		_check(levels8.size() < levels16.size() and levels16.size() >= 115,
+			"%s real BAKE_BODY transect: RGBA8 quantizes (%d/128) while RGBAH preserves continuous levels (%d/128)" % [
+				cname, levels8.size(), levels16.size()])
+		_check(lum_err16 < 0.01 and lum_delta < 0.02,
+			"%s real BAKE_BODY mean brightness preserved within tolerance (ref_err=%.4f%%, 8v16=%.3f%%)" % [
+				cname, lum_err16 * 100.0, lum_delta * 100.0])
+
+	# 1c. Real SKY sun halo composited over baked nebula_storm sky: float32 acos(dot) (base) vs safe_ang (fix).
+	var sun := WORLD.SUN.normalized()
+	var stang := sun.cross(Vector3.UP).normalized()
+	var st_sun: Dictionary = SKY.setting({"rock": "ice", "planet": 2}, "voidsworn", "storm", false, 1502)
+	var bs_sun: Dictionary = SKY.bake_view(st_sun)
+	var bg_sun := _eval_bake_body_pixel(sun, bs_sun, SKY.lamps(bs_sun), 8)
+	var bg_lin := Vector3(pow(bg_sun.r, 2.2), pow(bg_sun.g, 2.2), pow(bg_sun.b, 2.2))
+	var old_halo_levels := {}
+	var new_halo_levels := {}
+	var new_halo_mono := true
+	var prev_halo := 1e9
 	for i in 120:
-		var theta := 0.0001 + float(i) * (0.0029 / 120.0)
-		var ray := (sun * cos(theta) + tang * sin(theta)).normalized()
+		var theta := 0.0004 + float(i) * (0.0036 / 120.0)
+		var ray := (sun * cos(theta) + stang * sin(theta)).normalized()
 		var d32 := _f32(clampf(_f32(ray.x) * _f32(sun.x) + _f32(ray.y) * _f32(sun.y) + _f32(ray.z) * _f32(sun.z), -1.0, 1.0))
 		var a_old := acos(d32)
-		old_distinct[snappedf(a_old, 1e-6)] = true
+		var h_old := bg_lin.x + exp(-a_old * a_old / 0.0012) * 1.2 + 0.002 / (0.001 + a_old * a_old) * 0.12
+		old_halo_levels[snappedf(h_old, 1e-6)] = true
 		var dx := _f32(_f32(ray.x) - _f32(sun.x))
 		var dy := _f32(_f32(ray.y) - _f32(sun.y))
 		var dz := _f32(_f32(ray.z) - _f32(sun.z))
 		var a_new := 2.0 * asin(minf(sqrt(_f32(dx * dx + dy * dy + dz * dz)) * 0.5, 1.0))
-		new_distinct[snappedf(a_new, 1e-7)] = true
-		if a_new <= prev_new:
-			new_mono = false
-		prev_new = a_new
-	_check(old_distinct.size() < 80, "legacy float32 acos(dot) collapses small-angle radial steps into rings/shards (%d/120 levels)" % old_distinct.size())
-	_check(new_distinct.size() == 120 and new_mono,
-		"fixed safe_ang() yields 120/120 strictly monotonic radial levels (%d)" % new_distinct.size())
+		var h_new := bg_lin.x + exp(-a_new * a_new / 0.0012) * 1.2 + 0.002 / (0.001 + a_new * a_new) * 0.12
+		new_halo_levels[snappedf(h_new, 1e-7)] = true
+		if h_new >= prev_halo:
+			new_halo_mono = false
+		prev_halo = h_new
+	_check(old_halo_levels.size() < 95,
+		"base float32 acos(dot) collapses sun-halo profile into rings (%d/120 levels)" % old_halo_levels.size())
+	_check(new_halo_levels.size() == 120 and new_halo_mono,
+		"fixed safe_ang() sun-halo profile is strictly monotonic across 120/120 levels (%d)" % new_halo_levels.size())
 
-	# 1b. Sky bake RGBA16F format in compute source, disk round-trip, and gas gradient quantization vs RGBA8.
-	var st: Dictionary = SKY.setting({"rock": "ice", "planet": 2}, "voidsworn", "storm", false, 1502)
-	var bs: Dictionary = SKY.bake_view(st)
-	var params := {"seed": 1.5, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
-		"neb": float(bs["neb"]), "cover": float(bs["cover"]), "dust": float(bs["dust"]), "band": float(bs["band"]),
-		"band_n": bs["band_n"], "feature": bs["feature"], "steps": 26,
-		"lamp": PackedVector4Array(SKY.lamps(bs)), "gal": PackedVector4Array(SKY.galaxies(bs))}
-	var src16 := BAKE._compute_source(SKY.bake_code(), params, Vector2i(64, 32), false, true)
-	var src8 := BAKE._compute_source(SKY.bake_code(), params, Vector2i(64, 32), false, false)
-	_check(not src16.has("error") and String(src16.get("code", "")).contains("rgba16f"),
-		"world_bake compute source emits rgba16f for sky bakes")
-	_check(not src8.has("error") and String(src8.get("code", "")).contains("rgba8"),
-		"world_bake compute source keeps rgba8 for non-sky bakes")
-
-	# Measure banding across a smooth dark nebula ramp stored in RGBA8 vs RGBAH (16-bit half float).
-	var w := 256
-	var img8 := Image.create(w, 8, false, Image.FORMAT_RGBA8)
-	var img16 := Image.create(w, 8, false, Image.FORMAT_RGBAH)
-	var mean_ref := 0.0
-	var mean_16 := 0.0
-	var steps8 := {}
-	var steps16 := {}
-	for x in w:
-		var lin := 0.0005 + (float(x) / float(w - 1)) * 0.0445
-		var enc := pow(lin, 1.0 / 2.2)
-		var c := Color(enc * 0.9, enc * 0.55, enc * 0.72, 0.85)
-		img8.set_pixel(x, 0, c)
-		img16.set_pixel(x, 0, c)
-		mean_ref += lin
-	for x in w:
-		var r8 := img8.get_pixel(x, 0).r
-		var r16 := img16.get_pixel(x, 0).r
-		steps8[roundi(r8 * 10000.0)] = true
-		steps16[roundi(r16 * 10000.0)] = true
-		mean_16 += pow(r16 / 0.9, 2.2)
-	mean_ref /= float(w)
-	mean_16 /= float(w)
-	var mean_err := absf(mean_16 - mean_ref) / maxf(mean_ref, 1e-6)
-	_check(steps8.size() < 90, "8-bit RGBA8 bands dark gas ramp (%d/256 distinct levels)" % steps8.size())
-	_check(steps16.size() >= 245, "16-bit RGBAH eliminates dark gas banding (%d/256 distinct levels)" % steps16.size())
-	_check(mean_err < 0.01, "RGBAH preserves mean brightness within 1%% (err=%.4f%%)" % (mean_err * 100.0))
-
-	# Test .bake16 disk save/load round-trip and cache prune.
+	# 1d. Test .bake16 disk save/load round-trip and cache prune.
 	var tmp_dir := OS.get_temp_dir().path_join("sky_r512_bake16_%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(tmp_dir)
 	var key := BAKE._half_key(BAKE.cache_key("sky|1502|nebula|64", "", {}, Vector2i(64, 32)), true)
@@ -146,6 +303,11 @@ func _check_banding_1502() -> void:
 
 
 func _check_shaders_and_assets() -> void:
+	var shared_disc := HS.shared_disc_shader(WS.DISC)
+	var shared_disc_soft := HS.shared_disc_shader(WS.disc_soft())
+	var shared_haze := HS.shared_haze_shader(WS.DISC_HAZE)
+	var shared_lens := HS.shared_lens_shader(WS.LENS)
+
 	_check(_compiles(SKY.SKY), "world_sky.gd SKY compiles with 0 shader errors")
 	_check(_compiles(SKY.PANORAMA_SKY), "world_sky.gd PANORAMA_SKY compiles with 0 shader errors")
 	_check(_compiles(SKY.bake_code()), "world_sky.gd bake_code() compiles with 0 shader errors")
@@ -153,21 +315,67 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(MAP_SH.BH_DISC), "map3d_shaders.gd BH_DISC compiles with 0 shader errors")
 	_check(_compiles(MAP_SH.BH_FRONT), "map3d_shaders.gd BH_FRONT compiles with 0 shader errors")
 	_check(_compiles(MAP_SH.BH_LENSED), "map3d_shaders.gd BH_LENSED compiles with 0 shader errors")
-	_check(SKY.SKY.contains("hs_blackbody_color(") and MAP_SH.BH_DISC.contains("hs_blackbody_color(")
-		and MAP_SH.BH_LENSED.contains("hs_photon_ring_profile("),
-		"battle sky and campaign map Hollow Sun share one palette, Doppler law and photon-ring library")
+	_check(_compiles(shared_disc), "podium/dead-star shared_disc_shader(WS.DISC) compiles with 0 shader errors")
+	_check(_compiles(shared_disc_soft), "podium/dead-star shared_disc_shader(WS.disc_soft()) compiles with 0 shader errors")
+	_check(_compiles(shared_haze), "podium/dead-star shared_haze_shader(WS.DISC_HAZE) compiles with 0 shader errors")
+	_check(_compiles(shared_lens), "podium/dead-star shared_lens_shader(WS.LENS) compiles with 0 shader errors")
+	_check(SKY.SKY.contains("hs_blackbody_color(")
+		and MAP_SH.BH_DISC.contains("hs_blackbody_color(")
+		and MAP_SH.BH_LENSED.contains("hs_photon_ring_profile(")
+		and shared_disc.contains("hs_blackbody_color(")
+		and shared_disc.contains("hs_apply_doppler(")
+		and shared_disc_soft.contains("hs_blackbody_color(")
+		and shared_haze.contains("hs_blackbody_color(")
+		and shared_lens.contains("hs_blackbody_color(")
+		and shared_lens.contains("hs_apply_doppler(")
+		and shared_lens.contains("hs_photon_ring_profile(")
+		and shared_lens.contains("fwidth("),
+		"battle sky, campaign map, and podium/dead-star Hollow Sun all share one palette, Doppler law, and photon-ring profile")
 
+	# Verify actual podium build_hollow_sun_backdrop() binds the shared Hollow Sun shaders.
+	var penv := Environment.new()
+	var w_pod = WORLD.new()
+	root.add_child(w_pod)
+	w_pod.build_hollow_sun_backdrop(penv, Vector3(0.0, 0.0, -50.0), 1.0)
+	var ds_node := w_pod.get_node_or_null("DeadStar")
+	var pod_shader_hits := 0
+	var pod_ring_hit := false
+	if ds_node != null:
+		for child in ds_node.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi.material_override is ShaderMaterial:
+				var scode := ((mi.material_override as ShaderMaterial).shader as Shader).code
+				if scode.contains("hs_blackbody_color(") and scode.contains("hs_apply_doppler("):
+					pod_shader_hits += 1
+				if scode.contains("hs_photon_ring_profile("):
+					pod_ring_hit = true
+	_check(pod_shader_hits >= 4 and pod_ring_hit,
+		"world.build_hollow_sun_backdrop() binds shared Hollow Sun library across podium disc, haze, and lens (%d mats)" % pod_shader_hits)
+	w_pod.queue_free()
+
+	# Verify real imported Texture2D resources (mip-chain + uncompressed lossless RGBA8 + clean .import sidecars).
 	var expected_assets := {
-		"res://world/sky/p1_galaxy_2048.png": Vector2i(2048, 1024),
-		"res://world/sky/p1_galaxy_1024.png": Vector2i(1024, 512),
-		"res://world/sky/p1_galaxy_512.png": Vector2i(512, 256),
-		"res://world/sky/hs_disc_detail.png": Vector2i(512, 512),
+		"res://world/sky/p1_galaxy_2048.png": [Vector2i(2048, 1024), 10],
+		"res://world/sky/p1_galaxy_1024.png": [Vector2i(1024, 512), 9],
+		"res://world/sky/p1_galaxy_512.png": [Vector2i(512, 256), 8],
+		"res://world/sky/hs_disc_detail.png": [Vector2i(512, 512), 8],
 	}
 	for path in expected_assets:
-		var exp_size: Vector2i = expected_assets[path]
-		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
-		_check(img != null and img.get_size() == exp_size,
-			"asset %s loads at expected size %dx%d" % [path.get_file(), exp_size.x, exp_size.y])
+		var exp_size: Vector2i = expected_assets[path][0]
+		var min_mips: int = int(expected_assets[path][1])
+		var import_path := ProjectSettings.globalize_path(path + ".import")
+		var import_txt := FileAccess.get_file_as_string(import_path)
+		_check(import_txt.contains("compress/mode=0") and import_txt.contains("mipmaps/generate=true")
+			and import_txt.contains("process/fix_alpha_border=false") and import_txt.contains(".ctex")
+			and not import_txt.contains("path.bptc"),
+			"import sidecar %s is lossless .ctex with mipmaps and no stale path.bptc" % (path.get_file() + ".import"))
+		_check(ResourceLoader.exists(path), "imported resource exists: %s" % path.get_file())
+		var tex: Texture2D = ResourceLoader.load(path) as Texture2D
+		var img: Image = tex.get_image() if tex != null else null
+		_check(tex != null and img != null and Vector2i(tex.get_size()) == exp_size
+			and img.get_format() == Image.FORMAT_RGBA8 and img.has_mipmaps() and img.get_mipmap_count() >= min_mips,
+			"imported %s is lossless RGBA8 %dx%d with mip-chain (mips=%d)" % [
+				path.get_file(), exp_size.x, exp_size.y, img.get_mipmap_count() if img != null else -1])
 		if img == null: continue
 		if path.contains("p1_galaxy"):
 			var center := img.get_pixel(exp_size.x / 2, exp_size.y / 2)
@@ -189,10 +397,13 @@ func _check_world_preview() -> void:
 	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
 	var view := {"round": 1, "map": {}, "terrain": {"0,0": "neb"}, "units": [{"q": 0, "r": 0}]}
 
-	# 1. Production battle (no sky_preview) leaves new landmarks disabled and defaults intact (run 1 scope).
+	# 1. Production battle (no sky_preview) leaves new landmarks AND RGBA16F bake disabled (run 1 scope).
 	var had_sf := OS.has_environment("VS_STAR_FLOOR")
 	var old_sf := OS.get_environment("VS_STAR_FLOOR")
+	var had_hdr := OS.has_environment("VS_SKY_HDR_BAKE")
+	var old_hdr := OS.get_environment("VS_SKY_HDR_BAKE")
 	OS.unset_environment("VS_STAR_FLOOR")
+	OS.unset_environment("VS_SKY_HDR_BAKE")
 	await w.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "voidsworn", "seed": 2662,
 		"hex_world": hw, "environment": env, "quality": "max"})
 	var mat: ShaderMaterial = w._sky_mat
@@ -201,10 +412,11 @@ func _check_world_preview() -> void:
 		and is_equal_approx(_pf(mat, "gal_enabled", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "star_style", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "gas_detail_k", 0.0), 0.0)
-		and is_equal_approx(_pf(mat, "star_floor", 0.15), 0.15),
-		"production build without sky_preview keeps all run-1 defaults untouched")
+		and is_equal_approx(_pf(mat, "star_floor", 0.15), 0.15)
+		and not w._sky_hdr_enabled(),
+		"production build without sky_preview keeps all run-1 defaults and RGBA8 sky bake untouched")
 
-	# 2. Forced look-dev preview stages 1, 2 and 3 + P1 + ST-B.
+	# 2. Forced look-dev preview stages 1, 2 and 3 + P1 + ST-B (and enables RGBA16F sky bake in preview).
 	var prev_ang := 0.0
 	var prev_gain := 0.0
 	var prev_rout := 0.0
@@ -214,6 +426,7 @@ func _check_world_preview() -> void:
 	for stage in [1, 2, 3]:
 		var lm: Dictionary = w.apply_sky_preview({"stage": stage, "companion": "P1", "star_style": "STB",
 			"galaxy_res": 2048, "gas_detail": true, "quality": "max", "viewport_height": 2160.0})
+		_check(w._sky_hdr_enabled(), "stage %d look-dev preview opts into RGBA16F sky bake" % stage)
 		var ang := float(mat.get_shader_parameter("hs_ang"))
 		var gain := float(mat.get_shader_parameter("hs_gain"))
 		var rout := float(mat.get_shader_parameter("hs_r_out"))
@@ -237,10 +450,8 @@ func _check_world_preview() -> void:
 			"stage %d enables 2-octave Max gas detail layer" % stage)
 		_check(float(mat.get_shader_parameter("hs_spin_speed")) > 0.0 and int(mat.get_shader_parameter("hs_quality")) == 2,
 			"stage %d enables slow disc shear and High/Max geodesic quality" % stage)
-		# Verify separation between Hollow Sun and P1 galaxy
 		var sep := acos(clampf((lm["hs_dir"] as Vector3).dot(lm["gal_dir"] as Vector3), -1.0, 1.0))
 		_check(sep > deg_to_rad(25.0), "stage %d separates Hollow Sun and P1 galaxy (%.1f deg)" % [stage, rad_to_deg(sep)])
-		# Sector bake key stays identical across stages
 		var bs: Dictionary = SKY.bake_view(w.setting)
 		bake_keys[BAKE.cache_key("sky|%d|%s|4096" % [int(w.setting["seed"]), w.setting["region"]], SKY.bake_code(),
 			{"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
@@ -249,11 +460,21 @@ func _check_world_preview() -> void:
 			"lamp": PackedVector4Array(SKY.lamps(bs)), "gal": PackedVector4Array(SKY.galaxies(bs))}, Vector2i(4096, 2048))] = true
 	_check(bake_keys.size() == 1, "sector sky bake key is identical across all stages (zero per-stage rebakes)")
 
-	# 3. Single reflection capture: world.step(dt) never mutates Sky material uniforms during play.
+	# 3. Static & material-dirty invariants for sky radiance cubemap (live GPU reflection verified by stop_sky_shots.gd mirror probe).
+	_check(not SKY.SKY.contains("TIME"), "SKY shader never references built-in TIME (avoids automatic per-frame cubemap invalidation)")
+	_check(SKY.SKY.contains("float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);"),
+		"SKY excludes animated scene_t shear from AT_CUBEMAP_PASS")
+	_check(SKY.SKY.contains("if (AT_CUBEMAP_PASS || hs_quality <= 0)") and SKY.SKY.contains("hs_eval_analytic(")
+		and SKY.SKY.contains("AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0)"),
+		"SKY renders analytic Hollow Sun and mip-lod P1 galaxy inside AT_CUBEMAP_PASS")
+	_check(env.sky != null and env.sky.process_mode == Sky.PROCESS_MODE_INCREMENTAL,
+		"World sky uses Sky.PROCESS_MODE_INCREMENTAL")
 	var spin_before := float(mat.get_shader_parameter("hs_spin_offset"))
+	var hs_en_before := float(mat.get_shader_parameter("hs_enabled"))
 	w.step(0.25)
-	_check(is_equal_approx(float(mat.get_shader_parameter("hs_spin_offset")), spin_before),
-		"world.step(dt) leaves sky material uniforms untouched (single reflection capture, no per-frame cubemap refresh)")
+	_check(is_equal_approx(float(mat.get_shader_parameter("hs_spin_offset")), spin_before)
+		and is_equal_approx(float(mat.get_shader_parameter("hs_enabled")), hs_en_before),
+		"world.step(dt) leaves sky material uniforms untouched (no material dirtying during play)")
 
 	# 4. Accessibility & quality variants: Reduce Motion, Reduce Flashing, Low quality, VS_STAR_FLOOR override, 1080p scale.
 	w.apply_sky_preview({"stage": 3, "companion": "P1", "star_style": "STB", "reduce_motion": true, "viewport_height": 1080.0})
@@ -274,6 +495,8 @@ func _check_world_preview() -> void:
 		"VS_STAR_FLOOR override is preserved under ST-B")
 	if had_sf: OS.set_environment("VS_STAR_FLOOR", old_sf)
 	else: OS.unset_environment("VS_STAR_FLOOR")
+	if had_hdr: OS.set_environment("VS_SKY_HDR_BAKE", old_hdr)
+	else: OS.unset_environment("VS_SKY_HDR_BAKE")
 
 	# 5. Deterministic placement and variety across battle seeds.
 	var p_a := SKY.place_landmarks(101, w.setting, 0.1, w._planet_dir, w._planet_ang, w._sky_lamps)

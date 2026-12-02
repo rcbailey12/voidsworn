@@ -3,16 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://d0or1hsogkbi7"
-path.bptc="res://.godot/imported/p1_galaxy_1024.png-365017952a915027528cee0c6d181c3d.bptc.ctex"
+path="res://.godot/imported/p1_galaxy_1024.png-365017952a915027528cee0c6d181c3d.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://world/sky/p1_galaxy_1024.png"
-dest_files=["res://.godot/imported/p1_galaxy_1024.png-365017952a915027528cee0c6d181c3d.bptc.ctex"]
+dest_files=["res://.godot/imported/p1_galaxy_1024.png-365017952a915027528cee0c6d181c3d.ctex"]
 
 [params]
 
