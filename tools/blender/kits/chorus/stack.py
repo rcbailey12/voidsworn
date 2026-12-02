@@ -14,10 +14,20 @@ SCALE = 1.0
 # round lit windows or glowing slits, never red or magenta flesh on the hull).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('carapace', 'chitin', 'bone'), recess=('maw', 'pore', 'pit', 'carapace_joint'), shadow=.78,
-    prow=(.19, .35), mid=(-.17, -.10, .08, .15), stern=(-.23, -.38),
-    values=(.70, 1.54, 1.29, 1.09),
-    accent=('chorus', 'engine'), belt=(-.20, -.13, .08, .15),
+    mode='scale',
+    armour=('carapace', 'chitin', 'bone'),
+    part_armour=('carapace', 'chitin', 'bone'),
+    recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint'),
+    belt_recess_exempt=('flesh', 'flesh2', 'hide'),
+    shadow=.42,
+    steps=((-.25, -.18), (.04, .11), (.24, .30)),
+    # Charred horn aft, bright horn midship plates, dark neck, sun-bleached bone prow over dark wet hide.
+    gains=((.38, .34, .30), (1.75, 1.65, 1.48), (.52, .48, .42), (3.10, 2.95, 2.65)),
+    accent_zones=('carapace', 'chitin'),
+    belt=(-.22, -.17, .10, .15),
+    mark_gain=(1.70, 1.95, .65),
+    accent=('chorus', 'engine'),
+    hide_mark=(124, 146, 40),
 )
 EMISSIVE_ATLAS = True
 RECESS_AMBER = (.46, .19, .028)  # linear RGB at unit strength, below the battle glow threshold (0.8)
@@ -213,18 +223,21 @@ def _recess_glow(c, zone, layers, detail):
         return layers
     cavity = ramp(c.nt, c.ao, .90, .35)
     from contrast_pilot import accent_rgb, band, variant
-    if variant() == 'contrast_b':
-        # Put the colour inside the folds, not on the dry shell. The veil and the organs keep their own finishes.
+    glow = math_(c.nt, 'MULTIPLY', cavity, detail)
+    amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
+    if variant() == 'contrast_b' and zone in ('flesh', 'flesh2', 'hide'):
+        # Bile-olive organic hide midship plus occluded-fold bile glow (kept below 0.8 bloom threshold, R411).
+        from paint_colors import lin_raw
         profile = CONTRAST_PILOT
         belt = band(c, profile['belt'])
-        detail = math_(c.nt, 'MAXIMUM', detail, math_(c.nt, 'MULTIPLY', belt, .55))
-        glow = math_(c.nt, 'MULTIPLY', cavity, detail)
-        bile = tuple(v * .64 for v in accent_rgb(*profile['accent']))
-        amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
-        mid = mixc(c.nt, (0.0, 0.0, 0.0), bile, glow)
-        return (*layers, mixc(c.nt, amber, mid, belt))
-    glow = math_(c.nt, 'MULTIPLY', cavity, detail)
-    return (*layers, mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow))
+        col, *finish = layers
+        col = mixc(c.nt, col, lin_raw(profile['hide_mark']), math_(c.nt, 'MULTIPLY', belt, .78))
+        wide_cavity = ramp(c.nt, c.ao, .96, .42)
+        folds = math_(c.nt, 'MULTIPLY', wide_cavity, math_(c.nt, 'MAXIMUM', detail, .72))
+        bile = tuple(v * .78 for v in accent_rgb(*profile['accent']))
+        mid = mixc(c.nt, (0.0, 0.0, 0.0), bile, folds)
+        return (col, *finish, mixc(c.nt, amber, mid, belt))
+    return (*layers, amber)
 
 
 def grown_flesh(c, zone, base, shade, roughness):

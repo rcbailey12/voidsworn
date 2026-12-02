@@ -40,10 +40,16 @@ battle_lift = partial(battle_lift, FACTION)
 # them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('hgrey', 'hpanel', 'htrim', 'hmetal'), recess=('hgrey2', 'dark'), shadow=.74,
-    prow=(.20, .36), mid=(-.13, -.06, .08, .16), stern=(-.20, -.37),
-    values=(.66, 1.38, 1.19, 1.04),
-    accent=('hegemony', 'engine'), accent_zones=('hgrey', 'hpanel', 'htrim'), belt=(.21, .25, .34, .39),
+    armour=('hgrey', 'hpanel', 'htrim'),
+    part_armour=('hgrey', 'hpanel', 'htrim'),
+    recess=('hgrey2', 'dark', 'nozzle_hgrey2'),
+    shadow=.42,
+    steps=((-.22, -.16), (.02, .08), (.24, .30)),
+    tones=((28, 36, 52), (104, 114, 130), (40, 50, 68), (162, 172, 188)),
+    # Steel-blue / implant-blue Registry collar (faction_looks.json hegemony.engine family).
+    accent_zones=('hgrey', 'hpanel', 'htrim'),
+    belt=(.06, .10, .24, .28),
+    mark=(56, 122, 204),
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT

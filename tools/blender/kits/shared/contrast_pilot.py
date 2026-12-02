@@ -24,56 +24,87 @@ def accent_rgb(faction, key):
 
 
 def prepare(stack):
-    """Read the faction colour only for B, before creating any material nodes."""
+    """Reject an unsupported stack before starting the bake."""
     name = variant()
-    if not name:
-        return
-    profile = getattr(stack, 'CONTRAST_PILOT', None)
-    if profile is None:
+    if name and not hasattr(stack, 'CONTRAST_PILOT'):
         raise ValueError(f'{name} is not supported by {stack.__name__}')
-    if name == 'contrast_b' and profile.get('accent_zones'):
-        rgb = accent_rgb(*profile['accent'])
-        stack.contrast_tint = tuple(v / max(rgb) for v in rgb)
 
 
-def band(c, edges):
+def station(c, warp=0.0):
+    """World-space X in ship lengths so hull and parts share the same stations."""
+    from paint3 import math_, node
+    if not hasattr(c, 'contrast_x'):
+        xyz = node(c.nt, 'ShaderNodeSeparateXYZ')
+        c.nt.links.new(c.geo.outputs['Position'], xyz.inputs[0])
+        c.contrast_x = xyz.outputs[0]
+    x = c.contrast_x
+    if warp:
+        # Coarse plate-scale warp for scavenged factions so transitions never look like a ruler line.
+        offset = math_(c.nt, 'MULTIPLY', math_(c.nt, 'SUBTRACT', c.noise(6.0, 2), 0.5), 2.0 * warp)
+        return math_(c.nt, 'ADD', x, offset)
+    return x
+
+
+def band(c, edges, warp=0.0):
     from paint3 import math_, ramp
     start, inner_start, inner_end, end = edges
-    return math_(c.nt, 'MULTIPLY', ramp(c.nt, c.x, start, inner_start), ramp(c.nt, c.x, end, inner_end))
+    x = station(c, warp)
+    return math_(c.nt, 'MULTIPLY', ramp(c.nt, x, start, inner_start), ramp(c.nt, x, end, inner_end))
 
 
 def colour(c, stack, zone, group, col):
-    """Reassign broad paint values, without changing AO, roughness, normals, lights or detail patterns."""
+    """Reassign broad paint values while keeping seams, AO, wear, creases and strands intact."""
     name = variant()
     if not name:
         return col
-    profile = getattr(stack, 'CONTRAST_PILOT', {})
-    from paint3 import math_, mixc, mulc, node, ramp
+    profile = stack.CONTRAST_PILOT
+    from paint3 import math_, mixc, mulc, ramp
+    from paint_colors import LIGHT_GAIN, lin_raw
     nt = c.nt
+
     if zone in profile.get('recess', ()):
+        if name == 'contrast_b' and zone in profile.get('belt_recess_exempt', ()):
+            # Keep B's midship organic hide belt un-darkened while grounding bow and stern hide.
+            belt = band(c, profile['belt'], profile.get('warp', 0.0))
+            gain = math_(nt, 'ADD', profile['shadow'], math_(nt, 'MULTIPLY', belt, 1.0 - profile['shadow']))
+            return mulc(nt, col, gain)
         return mulc(nt, col, profile['shadow'])
-    if group != 'H' or zone not in profile['armour']:
+
+    armour = profile['armour'] if group == 'H' else profile.get('part_armour', ())
+    if zone not in armour:
         return col
 
-    # Broad bevels and deck faces, not flat stripes across engines, exposed cores, or inset fittings.
-    upper = ramp(nt, c.nz, -0.08, 0.55)
-    prow = ramp(nt, c.x, *profile['prow'])
-    mid = band(c, profile['mid'])
-    stern = ramp(nt, c.x, *profile['stern'])
-    field, bow, deck, aft = profile['values']
-    gain = field
-    for mask, peak in ((prow, bow), (mid, deck), (stern, aft)):
-        gain = math_(nt, 'ADD', gain, math_(nt, 'MULTIPLY', mask, peak - field))
-    face_gain = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', upper, math_(nt, 'SUBTRACT', gain, 1.0)))
-    col = mulc(nt, col, face_gain)
+    # Broad flanks (nz ~ 0) carry ~92 percent of the macro contrast at the 34-degree battle camera;
+    # only deep downward belly faces fade back to grounded shadow.
+    upper = ramp(nt, c.nz, -0.70, 0.15)
+    warp = profile.get('warp', 0.0)
+    x = station(c, warp)
+
+    if profile.get('mode') == 'scale':
+        # Preserve fine surface detail already baked into col by custom surface_layers (pearl strands,
+        # silver lines, keratin grooves and hide pores) by multiplying with a smooth RGB gain field.
+        aft, *rest = profile['gains']
+        gains = mixc(nt, aft, aft, 0.0)
+        for edges, gain_rgb in zip(profile['steps'], rest):
+            gains = mixc(nt, gains, gain_rgb, ramp(nt, x, *edges))
+        if name == 'contrast_b' and zone in profile.get('accent_zones', ()) and 'mark_gain' in profile:
+            belt = math_(nt, 'MULTIPLY', band(c, profile['belt'], warp), profile.get('mark_mix', 0.90))
+            gains = mixc(nt, gains, profile['mark_gain'], belt)
+        face_gain = mixc(nt, (1.0, 1.0, 1.0), gains, upper)
+        return mulc(nt, col, face_gain)
+
+    # Standard metal/painted stacks: runs right after patchwork so rivets, grime, rust, AO cavities,
+    # black panel seams, decals and bare-metal edge wear all layer cleanly on top.
+    divisor = LIGHT_GAIN * (getattr(stack, 'LIFT', 1.0) if profile.get('divide_lift') else 1.0)
+
+    def albedo(rgb):
+        return tuple(channel / divisor for channel in lin_raw(rgb))
+
+    aft, *rest = map(albedo, profile['tones'])
+    blocks = mixc(nt, aft, aft, 0.0)
+    for edges, tone in zip(profile['steps'], rest):
+        blocks = mixc(nt, blocks, tone, ramp(nt, x, *edges))
     if name == 'contrast_b' and zone in profile.get('accent_zones', ()):
-        # Keep A's local value, even inside the band. Scratches and strata still cross it.
-        tint = stack.contrast_tint
-        tint_luma = sum(v * weight for v, weight in zip(tint, (.2126, .7152, .0722)))
-        value = node(nt, 'ShaderNodeRGBToBW')
-        nt.links.new(col, value.inputs[0])
-        tint_gain = math_(nt, 'DIVIDE', value.outputs[0], tint_luma)
-        coloured = mulc(nt, mixc(nt, tint, tint, 0.0), tint_gain)
-        belt = math_(nt, 'MULTIPLY', band(c, profile['belt']), upper)
-        col = mixc(nt, col, coloured, math_(nt, 'MULTIPLY', belt, .60))
-    return col
+        belt = math_(nt, 'MULTIPLY', band(c, profile['belt'], warp), profile.get('mark_mix', 0.92))
+        blocks = mixc(nt, blocks, albedo(profile['mark']), belt)
+    return mixc(nt, col, blocks, math_(nt, 'MULTIPLY', upper, profile.get('mix', 0.84)))

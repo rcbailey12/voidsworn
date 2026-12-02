@@ -32,10 +32,18 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 # light, not paint, and keep the plain conversion (_lin). Insides are not authored (they keep the game's lift and R420 roles).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('soot', 'iron', 'rust', 'blood', 'pale', 'violet', 'lilac'), recess=('soot2', 'dark', 'bell'), shadow=.75,
-    prow=(.19, .35), mid=(-.11, -.05, .09, .17), stern=(-.22, -.38),
-    values=(.72, 1.76, 1.30, 1.07),
-    accent=('corsair', 'accent'), accent_zones=('soot', 'iron', 'rust', 'blood'), belt=(.14, .19, .30, .35),
+    # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the repaint.
+    armour=('soot', 'iron', 'rust', 'blood'),
+    part_armour=('soot', 'iron', 'rust', 'blood', 'slit_frame'),
+    recess=('soot2', 'dark', 'bell'),
+    shadow=.42,
+    warp=.045,
+    steps=((-.24, -.17), (-.02, .05), (.17, .23)),
+    tones=((22, 22, 26), (138, 122, 112), (24, 21, 22), (218, 146, 96)),
+    # Ragged dried-blood red warband behind the prow (faction_looks.json corsair fragment_paint / accent).
+    accent_zones=('soot', 'iron', 'rust', 'blood'),
+    belt=(.02, .07, .24, .29),
+    mark=(242, 54, 34),
 )
 LIFT = battle_lift('corsair')
 

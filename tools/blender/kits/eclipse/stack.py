@@ -49,11 +49,18 @@ battle_lift = partial(battle_lift, FACTION)
 # the game still lifts them, and its colours keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'), recess=('dark', 'bell'), shadow=.74,
-    prow=(.20, .37), mid=(-.18, -.10, .06, .15), stern=(-.24, -.43),
-    values=(.70, 1.51, 1.34, 1.08),
-    accent=('deathless', 'engine'), accent_zones=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
-    belt=(-.17, -.13, -.015, .04),
+    mode='scale',
+    armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
+    part_armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
+    recess=('dark', 'bell', 'gunv', 'iron'),
+    shadow=.45,
+    steps=((-.24, -.18), (.02, .08), (.18, .24)),
+    # Scale existing shade/violet/mauve/lilac steps so patchwork and bare-edge contrast stay above the 0.40 floor.
+    gains=((.30, .25, .36), (3.4, 2.5, 4.8), (.30, .25, .36), (8.5, 6.4, 11.2)),
+    # Saturated Eclipse amethyst band (faction_looks.json deathless.engine / weapon_core); no green or orange.
+    accent_zones=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
+    belt=(-.15, -.10, .06, .11),
+    mark_gain=(6.8, 1.6, 15.0),
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT

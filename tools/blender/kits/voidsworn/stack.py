@@ -35,10 +35,16 @@ FACTION = 'voidsworn'
 # is left (plan Wave 1 step 3).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('siron', 'sworn'), recess=('siron2', 'dark'), shadow=.70,
-    prow=(.23, .37), mid=(-.18, -.11, .10, .19), stern=(-.22, -.39),
-    values=(.77, 1.78, 1.32, 1.12),
-    accent=('voidsworn', 'engine'), accent_zones=('siron', 'sworn'), belt=(-.10, -.06, .08, .13),
+    armour=('siron', 'sworn'),
+    part_armour=('siron', 'sworn', 'siron_gun', 'siron_radiator', 'sworn_gun', 'sworn_radiator'),
+    recess=('siron2', 'dark', 'siron2_gun', 'siron2_radiator', 'siron2_engine'),
+    shadow=.45,
+    steps=((-.22, -.15), (.08, .14), (.24, .30)),
+    tones=((24, 22, 22), (96, 93, 90), (34, 32, 31), (160, 155, 148)),
+    # Frost white (faction_looks.json voidsworn.accent) is the Crusade marking; ember stays in lights and spire slats.
+    accent_zones=('siron', 'sworn', 'siron_gun', 'sworn_gun'),
+    belt=(.04, .08, .21, .25),
+    mark=(218, 232, 246),
 )
 
 

@@ -470,6 +470,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     pw = z.get('patchwork', 0) * (1.0 if group == 'H' else S.LAYERS.get('parts_patchwork', 0.0))
     if base_image is None and pw > 0:
         col, seam = patchwork(c, S, col, pw)
+    if base_image is None:
+        col = contrast_colour(c, S, zone, group, col)
     mottle = c.noise(L['mottle_scale'], 2)
     tone_range = z.get('mottle_range', L.get('mottle_range', .03))
     col = mulc(nt, col, math_(nt, 'ADD', 1 - tone_range / 2, math_(nt, 'MULTIPLY', mottle, tone_range)))
@@ -559,8 +561,6 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         # and rims. Short occlusion keeps them out of sheltered corners.
         handling = math_(nt, 'MULTIPLY', scuff, math_(nt, 'MULTIPLY', cav, z['handling_wear']))
         wear = math_(nt, 'MAXIMUM', wear, handling)
-    if base_image is None:
-        col = contrast_colour(c, S, zone, group, col)
     if decals and decal_atlas is not None:
         col, height, rough = decal_layer(c, col, height, rough, decals, decal_atlas, S.DECAL_CELLS, math_(nt, 'ADD', math_(nt, 'MULTIPLY', scuff, .7), wear))
     # 6. edge wear to bare metal: broken up, only in some areas
