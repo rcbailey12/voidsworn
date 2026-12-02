@@ -100,7 +100,8 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - [Generation plan](elevenlabs_waveh.json) and [wiring plan](wiring_waveh.json) cover 93 rows, four candidates each.
   No new audio ships before Neon ear-reviews it and Ryan picks from the listening page.
 - `tools/pc/sound_waveh.bat` defaults to a dry run. Expect 372 takes and an estimate of 29,728 credits. The launcher
-  reads the matching hard stop from `max_credits`. No paid run is part of this staging job.
+  reads the matching hard stop from `max_credits`. The `--max-credits` cap is a per-run stop, not a total across resumed
+  runs. No paid run is part of this staging job.
 - Master before wiring. Use the Gate 3 `wire_rows` and `page` helpers on a scratch copy with the current cue and clip
   tables, passing this plan's `wires` instead of the Wave F file hardcoded by the Gate 3 command. Use only approved
   takes in the final pass, with at least four playable takes per route. Append rows keep the indexed keeper and match
