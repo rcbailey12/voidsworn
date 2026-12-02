@@ -16,6 +16,8 @@
 # or refused parent gets no pinpoint and no kiss. Quality "low" keeps only the tight card (no extra sprite or light).
 extends RefCounted
 
+const PILOT := preload("res://fx/layers/pilot.gd")
+
 const SPR_DEATH_CORE := 24
 const CLOSE_SHARE := 0.42     # share of the battle-camera world extent the card keeps (the pixel floor keeps 170)
 const PIN_LIFE := 0.11        # seconds: inside the 0.25 s full-heat cap with room to spare
@@ -79,7 +81,10 @@ static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: floa
 
 
 # fx_death._core_flash_inner, the staged core (cruiser and capital deaths, small staged deaths): the card is `flash`.
-static func death_core(fx, flash: MeshInstance3D, p: Vector3, px: float, divisor: float, soft: bool, col: Color) -> void:
+static func death_core(fx, flash: MeshInstance3D, p: Vector3, px: float, divisor: float, soft: bool, col: Color, src = null) -> void:
+	var key := PILOT.death_key(src)
+	if not key.is_empty() and PILOT.flash(fx, key, flash, p, Vector3.UP, src):
+		return
 	var mat := flash.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
 	_dress(fx, mat, p, Vector3.UP, extent, divisor, px, fx.now, col, not soft)
