@@ -22,8 +22,8 @@ Ryan, Nov 11 (R189, R190). A rule nobody can give a reason for does not go in th
 playbook, RECIPE.md, AGENTS.md). Why: rulings filed in FINDINGS never reached the documents builders read (R209, R211). Set:
 Ryan, Nov 11 (R214). FINDINGS stays as the dated history; this book is the live source. Each FINDINGS row from R281 on
 says where it landed ("landed in <repo path>") or says "one-off job decision"; the memory lint
-(contrib/opus/tools/memory_lint_tests.js) fails a row that says neither, so a ruling cannot sit in FINDINGS alone (R291,
-issue 890).
+(contrib/opus/tools/memory_lint_tests.js) fails a row that says neither (R291, issue 890).
+Starting with FINDINGS ruling 537, landing alone is not enough for a process rule. Name an enforcer (`Enforced by: <path or test>`), a code issue (`Code: #<issue>`), or an expiry (`Expires: yyyy-mm-dd`) (issue 2789).
 
 0.3 **Which document wins.** This book; then the playbook for the area; then AGENTS.md; then briefs. HANDOFF.md and LOOP.md
 win for current status only. Between two of Ryan's rulings the later one wins, and the entry here is edited, never only a new

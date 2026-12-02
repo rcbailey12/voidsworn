@@ -14,7 +14,8 @@
 //      LOOP.md's number of LATEST lines (target 15 or fewer; main() FAILs past LOOP_HARD, 25).
 //   5. every FINDINGS row from R281 on says where the ruling landed: "landed in <repo path>"
 //      naming a file that exists (docs/RULEBOOK.md, AGENTS.md, a playbook, contrib/opus/LOOP.md),
-//      or the words "one-off job decision" (issue 890, Ryan R291: global fixes).
+//      or the words "one-off job decision" (issue 890, Ryan R291: global fixes). From R537 on,
+//      process rows also name an enforcer, a code issue or an expiry (issue 2789).
 //
 // Each FAIL prints the file, line and id. A planted fixture pair under
 // contrib/opus/tools/fixtures/memory_lint/ (bad and good) proves checks 1 to 3 fire on a
@@ -37,6 +38,7 @@ const LOOP_TARGET = 15;
 // lint FAILs. node contrib/opus/tools/loop_roll.js moves the older lines to contrib/opus/LOOP_LOG.md.
 const LOOP_HARD = 25;
 const LANDING_FROM = 281; // check 5 starts at R281 (issue 890)
+const PROCESS_FROM = 537;
 
 // Empty: the five known items were cleared by issue 865 (Nov 16 2026). A baseline entry
 // that stops firing is an error, so the list can only shrink.
@@ -161,7 +163,13 @@ function scanRanges(root) {
   return fails;
 }
 
-// Check 5: a row from R281 on names the document it landed in, or says it was a one-off job call.
+function hasEnforcement(line) {
+  if (/\bEnforced by:[ \t]*`?[\w./-]*\w/i.test(line) || /\bCode:[ \t]*#[1-9]\d*\b/i.test(line)) return true;
+  return [...line.matchAll(/\bExpires:[ \t]*(\d{4}-\d{2}-\d{2})(?![\w-])/gi)]
+    .some(([, day]) => new Date(day + 'T00:00:00Z').toJSON()?.slice(0, 10) === day);
+}
+
+// Check 5: a row names where it landed, or says it was a one-off. New process rows need more than a landing.
 function scanLandings(root, findingsText) {
   const { exists } = require('./sparse_check_inputs')(root);
   const fails = [];
@@ -169,14 +177,25 @@ function scanLandings(root, findingsText) {
   const lines = findingsText.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const m = /^\|\s*R(\d+)\s*\|/.exec(lines[i]);
-    if (!m || Number(m[1]) < LANDING_FROM) continue;
+    if (!m) continue;
+    const number = Number(m[1]);
+    if (number < LANDING_FROM) continue;
     const id = 'R' + m[1];
     const line = lines[i];
     checked++;
-    if (/one-off job decision/i.test(line)) continue;
+    const oneOff = /one-off job decision/i.test(line);
     const landed = /landed in ([^|]*)/i.exec(line);
     const paths = landed ? [...landed[1].matchAll(/[\w./-]+\.(?:md|js|ps1|bat|yml|gd|py|json)\b/g)].map(p => p[0]) : [];
-    if (paths.some(p => exists(path.join(root, p)))) continue;
+    // A row that lands a rule can also record a one-off pick. That does not exempt the rule.
+    if (number >= PROCESS_FROM && (!oneOff || paths.length > 0) && !hasEnforcement(line)) {
+      fails.push({
+        check: 'enforcement', file: FINDINGS, line: i + 1, id,
+        key: 'enforcement|' + id,
+        message: FINDINGS + ':' + (i + 1) + ' row ' + id
+          + ' names no process enforcer or expiry; add "Enforced by: <path or test>", "Code: #<issue>" or "Expires: yyyy-mm-dd" (issue 2789)',
+      });
+    }
+    if (oneOff || paths.some(p => exists(path.join(root, p)))) continue;
     const why = paths.length
       ? 'its "landed in" path (' + paths.join(', ') + ') is not a file in the repo'
       : 'it names no document it landed in';
@@ -313,6 +332,12 @@ function runSelfTest() {
     landing === 'R281,R283', 'expected R281 (nothing named) and R283 (missing path), got "' + landing + '"');
   assert('fixture check 5 stays quiet on a landed row and a one-off row',
     !hasFail(good, 'landing'), 'the good fixture reported a landing failure');
+
+  const enforcement = planted.fails.filter(f => f.check === 'enforcement').map(f => f.id).join(',');
+  assert('fixture check 5 rejects missing or invalid enforcement on new process rows',
+    enforcement === 'R537,R538,R539', 'expected R537, R538 and R539, got "' + enforcement + '"');
+  assert('fixture check 5 accepts all three enforcement markers and leaves old and one-off rows alone',
+    !hasFail(good, 'enforcement'), 'the good fixture reported an enforcement failure');
 
   const plantedHandoff = planted.reports.find(r => r.name === 'handoff-section-0');
   const goodHandoff = good.reports.find(r => r.name === 'handoff-section-0');
