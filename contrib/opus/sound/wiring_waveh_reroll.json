@@ -324,6 +324,7 @@
    "variants": [
     "corsair"
    ],
+   "duration": 1.0,
    "reroll_of": "death_powerdown_hullbreaker_waveh",
    "review": "Wave H produced saw-buzz static and ended at peak level. Give the flywheel a full second to slow smoothly, clunk and settle."
   },
