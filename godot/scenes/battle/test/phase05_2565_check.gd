@@ -3,6 +3,8 @@ extends SceneTree
 @warning_ignore_start("inference_on_variant", "unsafe_call_argument", "unsafe_method_access", "unsafe_property_access", "untyped_declaration")
 const SCENE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
+const Campaign := preload("res://campaign/campaign.gd")
+const Host := preload("res://main/campaign_host.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FOCUS := preload("res://ui/theme/modal_focus.gd")
 const ShipView := preload("res://render/ship_view.gd")
@@ -264,6 +266,9 @@ func _modal_focus() -> void:
 
 
 func _wreck() -> void:
+	var campaign := Campaign.new()
+	if not _campaign_fixture(campaign):
+		return
 	# Die where the view was built so this also exercises the board's wreck event and effects anchor.
 	ship.merge({"q": 12, "r": 8, "facing": 0, "hp": 0}, true)
 	rules.B["terrain"].clear()
@@ -271,4 +276,90 @@ func _wreck() -> void:
 	rules.killUnit(ship, null)
 	await battle._play_batch({"events": api.take_events(), "view": api.view()})
 	_check(battle.board.VW["terrain"].get("12,8") == "hulk" and battle.board.VW["terrain"].get("13,8") == "hulk", "both cells of the dead two-hex hull become board wreck terrain")
-	_check(battle.board.wrecks.get(str(ship["id"]) + ":bow") == "13,8", "the bow wreck receives its own visible board marker")
+	var id := str(ship["id"])
+	var cells := {id: "12,8", id + ":bow": "13,8"}
+	_check(battle.board.wrecks == cells, "stern and bow receive visible markers under the same kill wreck id")
+	# Exercise the normal burnt-hulk fallback with no main death pieces, as on an install with no cut for this hull.
+	battle.gfx.clear_wreck(id)
+	battle.gfx.remove_ship(id)
+	await battle._lay_wreck(id)
+	var look := _wreck_look()
+	var hulks := {id: true, id + ":bow": true}
+	_check(look.size() >= 6 and battle.board.wreck_hulls == hulks, "fixture: the kill leaves burnt hulks and torn plates on both cells")
+
+	api.round_saves = true
+	api._next_round()
+	var round_saved := api.round_snap_round
+	var host := Host.new()
+	host.C = campaign
+	host.api_now = api
+	var saved := host._save_round()
+	host.free()
+	_check(saved and round_saved > 1, "the host saves a battle round with the wreck still present")
+	if not saved:
+		return
+	campaign.leave_battle_saved()
+	var resumed := Campaign.new()
+	var error := resumed.load_tables()
+	_check(error.is_empty(), "fresh campaign loads its tables")
+	if not error.is_empty():
+		return
+	resumed.persist_on = false
+	host = Host.new()
+	resumed.battle_mode = "external"
+	resumed.battle_restore = host._restore_battle
+	resumed.load_save_text(campaign.save_text())
+	resumed.titleScreen()
+	resumed.act("continueRun")
+	var restored: API = host.api_now
+	host.free()
+	_check(resumed.pending_battle != null and restored != null and restored.round_snap_round == round_saved,
+		"Continue restores the saved round into a fresh rules API")
+	if restored == null:
+		return
+	var view := restored.view()
+	_check(view["terrain"].get("12,8") == "hulk" and view["terrain"].get("13,8") == "hulk"
+		and restored.entry_reason(str(ally["id"]), 12, 8).contains("wreck")
+		and restored.entry_reason(str(ally["id"]), 13, 8).contains("wreck"), "Continue keeps both wreck cells blocking movement")
+	battle.free()
+	battle = SCENE.instantiate()
+	battle.external = true
+	battle.showcase = true
+	battle.tips_off = true
+	root.add_child(battle)
+	await battle._begin(restored)
+	_check(battle.board.wrecks == cells and battle.wrecked.get(id) == Vector2i(12, 8) and battle.wreck_bows.get(id) == Vector2i(13, 8),
+		"Continue restores the kill wreck id and both scene markers")
+	_check(battle.board.wreck_hulls == hulks and _wreck_look() == look,
+		"Continue rebuilds the same burnt hulks and plates, not two unrelated map hulks")
+
+
+func _campaign_fixture(campaign: Campaign) -> bool:
+	var error := campaign.load_tables()
+	_check(error.is_empty(), "wreck save campaign loads its tables")
+	if not error.is_empty():
+		return false
+	campaign.persist_on = false
+	campaign.fixed_clock = true
+	campaign.seed_rng(2565)
+	campaign.newRun("vex", "voidsworn")
+	var node_id: String = campaign.availableNodes()[0]
+	# Keep the scene test's ships and board, with a valid pre-fight campaign checkpoint for Continue.
+	rules.RUN.merge(campaign.RUN)
+	rules.RUN["pos"] = node_id
+	rules.RUN["curNode"] = node_id
+	campaign.RUN = rules.RUN
+	campaign.saveRun()
+	campaign.B = rules.B
+	return true
+
+
+func _wreck_look() -> Array:
+	var look := []
+	for prop: Node3D in battle.board.props.get_children():
+		if prop.has_meta("wreck_bit") or prop.has_meta("solid_derelict") or prop.has_meta("hulk_faction"):
+			look.append([prop.transform, prop.get_meta("hulk_faction", "")])
+			var meshes := [prop] if prop is MeshInstance3D else prop.find_children("*", "MeshInstance3D", true, false)
+			for mesh: MeshInstance3D in meshes:
+				look.append([mesh.transform, mesh.get_aabb()])
+	return look
