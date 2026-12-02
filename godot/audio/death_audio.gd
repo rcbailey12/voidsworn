@@ -54,7 +54,15 @@ func watch(id: String, pos: Vector3) -> void:
 
 
 func _process(_delta: float) -> void:
-	if not is_instance_valid(fx) or not is_instance_valid(sfx):
+	if not is_instance_valid(sfx):
+		deaths.clear()
+		return
+	if not is_instance_valid(fx):
+		if not deaths.is_empty():
+			for d in deaths:
+				sfx.stop_tag(d.tag)
+			deaths.clear()
+			sfx.death_beat(false)
 		return
 	# FX sets this only for class-qualified R73 deaths, and clears it on hurry.
 	sfx.death_beat(float(fx.get("_death_slow_left")) > 0.0)

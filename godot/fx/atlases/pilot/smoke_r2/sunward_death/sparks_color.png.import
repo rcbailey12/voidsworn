@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/sparks_color.png-05033dc3e2ed1a382ea0d5b90f6ca8b7.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_death/sparks_color.png"
+dest_files=["res://.godot/imported/sparks_color.png-05033dc3e2ed1a382ea0d5b90f6ca8b7.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

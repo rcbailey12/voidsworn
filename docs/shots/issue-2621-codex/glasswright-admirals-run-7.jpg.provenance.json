@@ -1,0 +1,129 @@
+{
+  "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "glasswright-admirals-run-7.jpg",
+  "date": "2026-12-02T19:15:00Z",
+  "sources": [
+    {
+      "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "gw-aelith-run-7.jpg",
+      "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T19:14:59Z",
+      "image_sha256": "c9fe1c20ef1f434b8861b7380148920966ad6e291ac3ebf38e8d668e67c8343c",
+      "sources": [
+        {
+          "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-thorne-run-7.jpg",
+      "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T19:15:00Z",
+      "image_sha256": "47d15d1171d6658ed2ffa49eda91d99573653c708f2656493e9f691d94477151",
+      "sources": [
+        {
+          "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-mirelle-run-7.jpg",
+      "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T19:15:00Z",
+      "image_sha256": "3fde16fb48475288fe1242fd5f9b8db22590bf745775030a7fc775397ff4d21b",
+      "sources": [
+        {
+          "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-vaelen-run-7.jpg",
+      "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T19:15:00Z",
+      "image_sha256": "bf16de06758f58ef884056dc1c197ab0272269d2c326c33609c09003490b219b",
+      "sources": [
+        {
+          "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    552,
+    552,
+    650
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "d1d922c1b4d212ac0a439298f491087d22a0e786f943c8b2e2049a3ad992ffa0"
+  ],
+  "stamp_template_sha256": "c6b4c3678ad27cc3e929b0f94eb90c3e599c055177f6e4a6d7e1899ed2098fbf",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABk0lEQVR4nO3XoRGAQBAEQZ4iBQwOh8SRf2Yk8TUCugPYk1M39uNcAKCyzZ277mfuIAAfM3w8AJTW9BoAvyc8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABYSi/xygH0WRvZawAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "db8291b22ddc09698d3fb16858ca1cf67f5c88509f97e2fcbbcf5a4d3a237b57",
+  "issue": 2621,
+  "run": 7,
+  "review_label": "concept stage",
+  "species": "GW-10 Ribbon visor",
+  "medium": "Contact sheet of four Codex built-in imagegen portraits",
+  "characters": [
+    "Aelith",
+    "Thorne",
+    "Mirelle",
+    "Vaelen"
+  ],
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/glasswright-admirals-run-6.jpg",
+      "sha256": "b9743b0446b8e6274571b0e62773c43ab889cf6fcb3015b351515c1598d9086b",
+      "role": "Run 6 contact sheet layout"
+    }
+  ]
+}
