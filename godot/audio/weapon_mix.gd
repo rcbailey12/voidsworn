@@ -4,10 +4,14 @@ extends RefCounted
 
 const Weight := preload("res://fx/weapon_weight.gd")
 const BODY_SET := "boom_small_metal"
+const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapon_body_crystal_waveh",
+	"deathless": "weapon_body_obsidian_waveh"}
+const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
+	"torp_sac": "chorus", "lance_choir": "ithar"}
 const BODY_RATE := 0.50
 const BODY_DELAY := 0.035
 const BODY_FADE := 0.08
-const FIRE_LUFS := [-30.0, -29.0, -28.0, -27.0, -25.0, -23.0]
+const FIRE_RMS_DB := [-30.0, -29.0, -28.0, -27.0, -26.0, -22.0]
 const BODY_GAIN := [0.0, 0.0, 0.06, 0.14, 0.26, 0.44]
 const BODY_TIME := [0.0, 0.0, 0.14, 0.22, 0.36, 0.56]
 const REFERENCE := {"gun_shell": "battery", "gun_flak": "flak", "gun_sq": "guns", "gun_las": "autocannon",
@@ -46,20 +50,52 @@ static func bands(cue: String, variant: String) -> Array:
 	# A named fire take belongs to one weapon. A shared base belongs to a rules kind.
 	# Surface hits can be reached by any weapon at several severities.
 	if group(cue) == "fire":
-		if variant != "":
+		if variant != "" or cue == "lance_choir":
 			return [reference_band(cue, variant)]
 		return Weight.fire_bands_like(str(REFERENCE[cue]))
 	return range(Weight.BAND_COUNT)
 
 
+static func body_set(cue: String, variant: String, faction: String) -> String:
+	# Named fire belongs to its shooter. A named contact variant describes its surface,
+	# except an acid weapon variant, which can hit any material.
+	var kind := group(cue)
+	if BODY_FACTION_BY_CUE.has(cue):
+		faction = BODY_FACTION_BY_CUE[cue]
+	elif kind == "fire" and variant.contains("."):
+		faction = variant.get_slice(".", 0)
+	elif kind in ["hit", "block", "break"] and variant != "" and not variant.contains("."):
+		faction = variant
+	return BODY_BY_FACTION.get(faction, BODY_SET)
+
+
+static func body_sets(cue: String, variant: String) -> Array:
+	var kind := group(cue)
+	if BODY_FACTION_BY_CUE.has(cue) or (kind == "fire" and variant.contains(".")) \
+			or (kind in ["hit", "block", "break"] and variant != "" and not variant.contains(".")):
+		return [body_set(cue, variant, "")]
+	return [BODY_SET] + BODY_BY_FACTION.values()
+
+
 static func profile(cue: String, band: int) -> Dictionary:
-	var target := float(FIRE_LUFS[band])
+	var target := float(FIRE_RMS_DB[band])
 	var body := float(BODY_GAIN[band])
+	if cue in ["gun_glob", "gun_tracer"] and band == 2:
+		# Some base takes run out of true-peak headroom before reaching this
+		# band. Add weight underneath the transient, not more gain to its peak.
+		body = 0.55
 	match group(cue):
 		"block":
 			target -= 3.0
 			body *= 0.45
+		"break":
+			# Even a light shot can collapse a shield. The break needs to read
+			# above the firing ladder regardless of the attack that triggered it.
+			target = -20.0 + float(band) * 0.3
 		"follow":
 			target -= 6.0
 			body = 0.0
+	# These have a brief, high crest. Preserve the attack and leave peak headroom.
+	if cue == "hit_glance":
+		target -= 2.0
 	return {"target": target, "body": body, "duration": BODY_TIME[band]}

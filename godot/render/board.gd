@@ -265,7 +265,7 @@ func key(q, r) -> String:
 var build_us := {}
 
 
-func build(rules, slice := false) -> void:
+func build(rules, slice := false, saved_wrecks := {}) -> void:
 	build_us = {}
 	var t := Time.get_ticks_usec()
 	api = rules
@@ -350,7 +350,19 @@ func build(rules, slice := false) -> void:
 			SV.retire_build(running, [])
 		build_us["terrain_wait"] = (Time.get_ticks_msec() - w0) * 1000
 		t = Time.get_ticks_usec()
-	_terrain(slice and title_backdrop)
+	var wreck_cells := {}
+	for feet: Array[Vector2i] in saved_wrecks.values():
+		for cell: Vector2i in feet:
+			wreck_cells[key(cell.x, cell.y)] = true
+	_terrain(slice and title_backdrop, wreck_cells)
+	for id: String in saved_wrecks:
+		var feet: Array[Vector2i] = saved_wrecks[id]
+		var fac := _unit_faction(id)
+		# Use the same id-seeded plates and burnt hulk as a live kill with no main death pieces.
+		# The fresh board has no death FX to keep, and its terrain edges are built below.
+		for hull in [false, true]:
+			for i in feet.size():
+				_put_wreck(id if i == 0 else id + ":bow", feet[i].x, feet[i].y, hull, fac)
 	while not _station_pending.is_empty():
 		var station := _station_pending.front() as Node3D
 		var pieces := station.find_children("*", "MeshInstance3D", true, false)
@@ -662,8 +674,8 @@ func on_board(q: int, r: int) -> bool:
 
 # ---------------------------------------------------------------- board look trial (world/board_look.gd)
 # Ryan, Nov 1 16:12: "it almost ends up just looking like a board game on top of a cool background with the gray and 2d
-# plane aspect". Four looks, switchable while playing: F8 cycles them, Z (or the Grid button) brings up the tactical grid
-# in look C. Default stays today's board until Ryan picks. None of this changes the rules or which hexes a ship can reach.
+# plane aspect". The player look is cine. Z or the Grid button brings up the tactical grid.
+# F8 cycles the four looks only in developer mode.
 
 # the plain grid's colour per look (alpha is its strength where it shows)
 const LOOK_RING := {"today": BASE_RING, "holo": LS.ROLE["grid_holo"], "ghost": LS.ROLE["grid_ghost"], "tactical": LS.ROLE["grid_tactical"]}
@@ -1008,7 +1020,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		var k := (e as InputEventKey).keycode
-		if k == KEY_F8:
+		if k == KEY_F8 and BL.developer_enabled():
 			BL.next()
 			apply_look(true)
 			get_viewport().set_input_as_handled()
@@ -1033,7 +1045,7 @@ func _rock_lib() -> Array:
 	return out
 
 
-func _terrain(warm_station := false) -> void:
+func _terrain(warm_station := false, wreck_cells := {}) -> void:
 	base_fill.clear()
 	rock_meshes = _rock_lib()
 	var rng := RandomNumberGenerator.new()
@@ -1055,7 +1067,7 @@ func _terrain(warm_station := false) -> void:
 		var c := hex_world(q, r)
 		if ZONE_TINT.has(typ):
 			base_fill[k] = ZONE_TINT[typ]
-		if in_hole.has(k):
+		if in_hole.has(k) or wreck_cells.has(k):
 			continue
 		match typ:
 			"rock":
@@ -1553,9 +1565,14 @@ func wait_planet() -> void:
 # hulk hex does), with the same scatter of torn rock and plate, and the ship's own pieces settle inside it (fx_death
 # _leash). hull: also lay the map's burnt hulk there, for a death that left no pieces (or a battle without the effects).
 func add_wreck(id: String, q: int, r: int, hull := false, fac := "") -> void:
+	if _put_wreck(id, q, r, hull, fac):
+		_rebuild_edges()
+
+
+func _put_wreck(id: String, q: int, r: int, hull: bool, fac: String) -> bool:
 	var k := key(q, r)
 	if not index.has(k):
-		return
+		return false
 	var T: Dictionary = VW.get("terrain", {}) if VW.get("terrain") is Dictionary else {}
 	VW["terrain"] = T
 	var fresh := not wrecks.has(id)
@@ -1569,8 +1586,7 @@ func add_wreck(id: String, q: int, r: int, hull := false, fac := "") -> void:
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
 		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)
-	if fresh:
-		_rebuild_edges()
+	return fresh
 
 
 func _rebuild_edges() -> void:

@@ -23,6 +23,8 @@ set "RECIPE_EXPORT_CAP=1800"
 if "%SHIP%"=="" set /p SHIP=Ship id (Enter for C15s_23): 
 if "%SHIP%"=="" set SHIP=C15s_23
 set JOB=%V%\recipe\%SHIP%
+rem R509: a private paint proof never overwrites the Board's normal recipe folder.
+if defined R209_PAINT_ROOT set "JOB=%R209_PAINT_ROOT%\%SHIP%"
 set "TMO_STEP_OUT=%JOB%"
 set B0=%V%\bakeoff\%SHIP%_trellis.glb
 if not exist "%JOB%" mkdir "%JOB%"

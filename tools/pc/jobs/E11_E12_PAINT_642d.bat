@@ -46,7 +46,7 @@ if errorlevel 1 exit /b 1
 rem The binding scene gate: warm once, keep the second run. Both ships are installed in the isolated clone.
 for %%N in (1 2) do call :gate %%N
 if defined GATE_FAILED exit /b 1
-"%BPY%" -c "import json,statistics,math,sys; m=json.load(open(sys.argv[1]))['modes']; a=m['base']; b=m['res_2160']; assert len(a)==3 and len(b)==3; f=statistics.median(r['frame_median'] for r in a); g=statistics.median(r['gpu_median'] for r in b); assert all(math.isfinite(x) and x>0 for x in (f,g)); print('Scene gate: 1080 frame',f,'ms, 4K GPU',g,'ms, limit 12.5 ms'); sys.exit(0 if max(f,g)<=12.5 else 1)" "%O%\scene_gate_2\scene_gate.json" > "%O%\log_gate_result.txt" 2>&1
+"%BPY%" -c "import json,statistics,math,sys; m=json.load(open(sys.argv[1]))['modes']; a=m['base']; b=m['res_2160']; assert len(a)==3 and len(b)==3; f=statistics.median(r['frame_median'] for r in a); g=statistics.median(r['gpu_median'] for r in b); assert all(math.isfinite(x) and x>0 for x in (f,g)); print('Scene gate: 1080 frame',f,'ms, 4K GPU',g,'ms, limit 12.5 ms', 'nebula_wake by session (1080p, 4K)', [r.get('nebula_wake') for r in a], [r.get('nebula_wake') for r in b]); sys.exit(0 if max(f,g)<=12.5 else 1)" "%O%\scene_gate_2\scene_gate.json" > "%O%\log_gate_result.txt" 2>&1
 if errorlevel 1 exit /b 1
 echo done %DATE% %TIME% >> "%RES%"
 exit /b 0

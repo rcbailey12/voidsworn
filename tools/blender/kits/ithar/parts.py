@@ -116,6 +116,7 @@ def _pick(g, bay, palette, weights, seed):
 
 
 import os as _os
+import sys as _sys
 # How the panel colours mix (Ryan Nov 20 7:48 PM CT, look test A/B/C, issue 1415: picked C): 'streaks' runs thin streaks of
 # mixed amber, violet and green side by side down each gap between the ribbons, each its own colour and length, for every
 # Glasswright hull. 'blocks' (one colour per leaf panel, R337 round 5) stays for comparison only; GW_MIX overrides it in a test.
@@ -123,6 +124,15 @@ import os as _os
 # baked Nov 20 with one deep-to-hot colour per leaf. That replaces the Nov 21 marble (and its tile swap) for every hull:
 # 'blocks' is the default again; GW_MIX=marble or streaks brings an old mix back for a comparison only.
 MIX = _os.environ.get('GW_MIX', 'blocks')
+
+
+def contrast_leaves():
+    """R523: keep one clean jewel colour per leaf when Option A is active for this hull."""
+    shared = _os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'shared'))
+    if shared not in _sys.path:
+        _sys.path.insert(0, shared)
+    import contrast_pilot
+    return contrast_pilot.active()
 
 
 def _hash2(i, j, seed):
@@ -191,7 +201,9 @@ def mosaic_tint(x, a, gaps, palette, weights, seed=0, tones=None, streak=False):
     r = gaps(x, a)
     g, along = r[0], r[1]
     across = r[2] if len(r) > 2 else 0.5
-    if MIX == 'marble':
+    leaves_a = contrast_leaves()
+    mix_mode = 'blocks' if leaves_a else MIX
+    if mix_mode == 'marble':
         # Ryan Nov 21: intermixed, the colours running together, never rectangle after rectangle of one colour
         n = marble_field(x, a, seed)
         cuts = _marble_cuts(weights, seed)
@@ -213,7 +225,7 @@ def mosaic_tint(x, a, gaps, palette, weights, seed=0, tones=None, streak=False):
                 rgb = [p + (q - p) * t for p, q in zip(cols[i], cols[i + 1])]
                 break
         return tuple(rgb), glow
-    if MIX == 'streaks':
+    if mix_mode == 'streaks':
         # thin streaks of mixed colour side by side down each gap, each its own colour and length
         n = 4
         ac = min(0.999, max(0.0, across)) * n
@@ -252,7 +264,7 @@ def mosaic_tint(x, a, gaps, palette, weights, seed=0, tones=None, streak=False):
     rgb = tone(colour, glow ** 1.5)
     # run into the neighbouring leaf along the flow over the last fifth of the bay
     edge = min(frac, 1 - frac)
-    if edge < 0.2 and not streak:
+    if edge < 0.2 and not (streak or leaves_a):
         other = _pick(g, bay + (1 if frac > 0.5 else -1), palette, weights, seed)
         w = 0.5 * (1 - edge / 0.2) ** 2
         rgb = [c + (o - c) * w for c, o in zip(rgb, tone(other, glow ** 1.5))]
