@@ -5590,8 +5590,7 @@ static func _section_cooldown(fx, wreck: Dictionary, ref: WeakRef, vel: Vector3,
 	var node := ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
 	wreck["cooldown_puff"] = true
-	flipbook(fx, node.to_global(node.get_meta("tear_site", Vector3.ZERO)), vel.normalized(), L * 0.35,
-		"cool", 1.1, vel * 0.65, 0.4, atlas_band(L), src)
+	flipbook(fx, node.to_global(node.get_meta("tear_site", Vector3.ZERO)), vel.normalized(), L * 0.35, "cool", 1.1, vel * 0.65, 0.4, atlas_band(L), src)
 
 
 # Issue 1237 (Neon F7.1): WRECK_PHYS_S after its release a wreck section leaves Jolt (it never slept: no damping) and
