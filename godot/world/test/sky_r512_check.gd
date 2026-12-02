@@ -9,6 +9,7 @@ const WS := preload("res://world/world_shaders.gd")
 const WORLD := preload("res://world/world.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const MAP_SH := preload("res://ui/campaign/map3d_shaders.gd")
+const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
 
 class ShaderErrorLogger extends Logger:
 	var count := 0
@@ -244,41 +245,65 @@ func _check_banding_1502() -> void:
 		_check(levels8.size() < levels16.size() and levels16.size() >= 115,
 			"%s real BAKE_BODY transect: RGBA8 quantizes (%d/128) while RGBAH preserves continuous levels (%d/128)" % [
 				cname, levels8.size(), levels16.size()])
-		_check(lum_err16 < 0.01 and lum_delta < 0.02,
-			"%s real BAKE_BODY mean brightness preserved within tolerance (ref_err=%.4f%%, 8v16=%.3f%%)" % [
+		_check(lum_err16 < 0.01 and lum_delta < 0.01,
+			"%s real BAKE_BODY mean brightness preserved within 1%% (ref_err=%.4f%%, 8v16=%.3f%%)" % [
 				cname, lum_err16 * 100.0, lum_delta * 100.0])
 
-	# 1c. Real SKY sun halo composited over baked nebula_storm sky: float32 acos(dot) (base) vs safe_ang (fix).
+	# 1c. Real SKY sun halo composited over per-ray BAKE_BODY nebula_storm sky:
+	# base (RGBA8 panorama + float32 acos(dot)) vs candidate (RGBAH panorama + safe_ang()), strict 1% parity.
 	var sun := WORLD.SUN.normalized()
 	var stang := sun.cross(Vector3.UP).normalized()
 	var st_sun: Dictionary = SKY.setting({"rock": "ice", "planet": 2}, "voidsworn", "storm", false, 1502)
 	var bs_sun: Dictionary = SKY.bake_view(st_sun)
-	var bg_sun := _eval_bake_body_pixel(sun, bs_sun, SKY.lamps(bs_sun), 8)
-	var bg_lin := Vector3(pow(bg_sun.r, 2.2), pow(bg_sun.g, 2.2), pow(bg_sun.b, 2.2))
-	var old_halo_levels := {}
-	var new_halo_levels := {}
-	var new_halo_mono := true
-	var prev_halo := 1e9
+	var lamps_sun: Array = SKY.lamps(bs_sun)
+	var halo_img8 := Image.create(120, 2, false, Image.FORMAT_RGBA8)
+	var halo_img16 := Image.create(120, 2, false, Image.FORMAT_RGBAH)
+	var halo_rays: Array[Vector3] = []
 	for i in 120:
 		var theta := 0.0004 + float(i) * (0.0036 / 120.0)
 		var ray := (sun * cos(theta) + stang * sin(theta)).normalized()
+		halo_rays.append(ray)
+		var enc := _eval_bake_body_pixel(ray, bs_sun, lamps_sun, 8)
+		var enc8 := Color(roundf(enc.r * 255.0) / 255.0, roundf(enc.g * 255.0) / 255.0,
+			roundf(enc.b * 255.0) / 255.0, roundf(enc.a * 255.0) / 255.0)
+		halo_img8.set_pixel(i, 0, enc8)
+		halo_img16.set_pixel(i, 0, enc)
+	var old_halo_levels := {}
+	var new_halo_levels := {}
+	var halo_mean_old := 0.0
+	var halo_mean_new := 0.0
+	var new_halo_mono := true
+	var prev_halo := 1e9
+	for i in 120:
+		var ray: Vector3 = halo_rays[i]
+		var c8 := halo_img8.get_pixel(i, 0)
+		var c16 := halo_img16.get_pixel(i, 0)
+		var bg8 := pow(maxf(c8.r, 0.0), 2.2) * 0.2126 + pow(maxf(c8.g, 0.0), 2.2) * 0.7152 + pow(maxf(c8.b, 0.0), 2.2) * 0.0722
+		var bg16 := pow(maxf(c16.r, 0.0), 2.2) * 0.2126 + pow(maxf(c16.g, 0.0), 2.2) * 0.7152 + pow(maxf(c16.b, 0.0), 2.2) * 0.0722
 		var d32 := _f32(clampf(_f32(ray.x) * _f32(sun.x) + _f32(ray.y) * _f32(sun.y) + _f32(ray.z) * _f32(sun.z), -1.0, 1.0))
 		var a_old := acos(d32)
-		var h_old := bg_lin.x + exp(-a_old * a_old / 0.0012) * 1.2 + 0.002 / (0.001 + a_old * a_old) * 0.12
+		var h_old := bg8 + exp(-a_old * a_old / 0.0012) * 1.2 + 0.002 / (0.001 + a_old * a_old) * 0.12
 		old_halo_levels[snappedf(h_old, 1e-6)] = true
+		halo_mean_old += h_old
 		var dx := _f32(_f32(ray.x) - _f32(sun.x))
 		var dy := _f32(_f32(ray.y) - _f32(sun.y))
 		var dz := _f32(_f32(ray.z) - _f32(sun.z))
 		var a_new := 2.0 * asin(minf(sqrt(_f32(dx * dx + dy * dy + dz * dz)) * 0.5, 1.0))
-		var h_new := bg_lin.x + exp(-a_new * a_new / 0.0012) * 1.2 + 0.002 / (0.001 + a_new * a_new) * 0.12
+		var h_new := bg16 + exp(-a_new * a_new / 0.0012) * 1.2 + 0.002 / (0.001 + a_new * a_new) * 0.12
 		new_halo_levels[snappedf(h_new, 1e-7)] = true
+		halo_mean_new += h_new
 		if h_new >= prev_halo:
 			new_halo_mono = false
 		prev_halo = h_new
+	halo_mean_old /= 120.0
+	halo_mean_new /= 120.0
+	var halo_parity := absf(halo_mean_new - halo_mean_old) / maxf(halo_mean_old, 1e-5)
 	_check(old_halo_levels.size() < 95,
-		"base float32 acos(dot) collapses sun-halo profile into rings (%d/120 levels)" % old_halo_levels.size())
+		"base RGBA8 + float32 acos(dot) collapses per-ray sun-halo profile into rings (%d/120 levels)" % old_halo_levels.size())
 	_check(new_halo_levels.size() == 120 and new_halo_mono,
-		"fixed safe_ang() sun-halo profile is strictly monotonic across 120/120 levels (%d)" % new_halo_levels.size())
+		"fixed RGBAH + safe_ang() per-ray sun-halo profile is strictly monotonic across 120/120 levels (%d)" % new_halo_levels.size())
+	_check(halo_parity < 0.01,
+		"per-ray sun-halo mean brightness preserved within 1%% (delta=%.4f%%)" % (halo_parity * 100.0))
 
 	# 1d. Test .bake16 disk save/load round-trip and cache prune.
 	var tmp_dir := OS.get_temp_dir().path_join("sky_r512_bake16_%d" % OS.get_process_id())
@@ -352,6 +377,39 @@ func _check_shaders_and_assets() -> void:
 	_check(pod_shader_hits >= 4 and pod_ring_hit,
 		"world.build_hollow_sun_backdrop() binds shared Hollow Sun library across podium disc, haze, and lens (%d mats)" % pod_shader_hits)
 	w_pod.queue_free()
+
+	# Verify seeded Campaign Map Sector 3 Hollow Sun fixture builds cleanly with shared Hollow Sun shaders.
+	var map_root := Node3D.new()
+	root.add_child(map_root)
+	var menv := Environment.new()
+	var mworld = WORLD.new()
+	map_root.add_child(mworld)
+	mworld.quality = "high"
+	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "deathless", "open", false, 303)
+	mworld._make_sky(menv, false)
+	var msys = MAP_SYS.new()
+	msys.rng = RandomNumberGenerator.new()
+	msys.rng.seed = 2662
+	msys.q = 1.0
+	msys.region = "rim"
+	msys.set_sector(3)
+	msys.approach_sky(menv)
+	var hs_map: Dictionary = msys.hollow_sun(map_root, 5.0)
+	var map_hs_root: Node3D = hs_map.get("root", null) as Node3D
+	var map_shader_hits := 0
+	var map_ring_hit := false
+	if map_hs_root != null:
+		for child in map_hs_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi.material_override is ShaderMaterial:
+				var scode := ((mi.material_override as ShaderMaterial).shader as Shader).code
+				if scode.contains("hs_blackbody_color(") and scode.contains("hs_apply_doppler("):
+					map_shader_hits += 1
+				if scode.contains("hs_photon_ring_profile("):
+					map_ring_hit = true
+	_check(map_hs_root != null and map_shader_hits >= 3 and map_ring_hit,
+		"seeded Map Sector 3 hollow_sun() builds cleanly with shared Hollow Sun library (%d mats)" % map_shader_hits)
+	map_root.queue_free()
 
 	# Verify real imported Texture2D resources (mip-chain + uncompressed lossless RGBA8 + clean .import sidecars).
 	var expected_assets := {

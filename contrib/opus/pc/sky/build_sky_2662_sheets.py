@@ -2,13 +2,18 @@
 
 import argparse
 import json
+import math
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.dont_write_bytecode = True
+
+RULEBOOK_3_9_CEILING_MS = 12.5
+MIN_VALID_BENCH_SAMPLES = 60
 
 
 def font(size: int):
@@ -83,56 +88,136 @@ def make_histogram_tile(img: Image.Image, tw: int, th: int) -> Image.Image:
 
 
 def make_radiance_metrics_tile(rad: dict, tw: int, th: int) -> Image.Image:
-    """Render live mirror-sphere radiance cubemap probe metrics as a crisp card."""
+    """Render isolated Sun/Galaxy radiance probe metrics + live cubemap update canary card."""
     out = Image.new("RGB", (tw, th), (14, 19, 28))
     draw = ImageDraw.Draw(out)
     draw.rectangle((1, 1, tw - 2, th - 2), outline="#334155")
     f_hd = font(13)
     f_tx = font(11)
-    on_d = rad.get("sun_in_cubemap_sphere_diff", {})
+    sun_d = rad.get("sun_only_sphere_diff", {})
+    gal_d = rad.get("gal_only_sphere_diff", {})
     sh_d = rad.get("shear_60f_sphere_diff", {})
+    updates = rad.get("cubemap_updates_during_60f_shear", -1)
+    ctrl_ok = bool(rad.get("canary_positive_control_fired", False))
+    zero_ok = bool(rad.get("zero_cubemap_refresh_during_shear", False))
     lines = [
-        ("Mirror-Sphere Radiance Probe", "#f8fafc", f_hd),
-        (f"Sun in cubemap: {rad.get('sun_present_in_cubemap', False)}", "#86efac" if rad.get("sun_present_in_cubemap") else "#fca5a5", f_tx),
-        (f"  off->on max_diff={on_d.get('max_diff', 0):.4f} px={on_d.get('changed_pixels', 0)}", "#cbd5e1", f_tx),
-        (f"Zero cubemap refresh (60f shear): {rad.get('zero_cubemap_refresh_during_shear', False)}", "#86efac" if rad.get("zero_cubemap_refresh_during_shear") else "#fca5a5", f_tx),
-        (f"  60f sphere max_diff={sh_d.get('max_diff', 0):.4f} px={sh_d.get('changed_pixels', 0)}", "#cbd5e1", f_tx),
-        (f"PROCESS_MODE_INCREMENTAL: {rad.get('process_mode_incremental', False)}", "#94a3b8", f_tx),
-        (f"REFLECTION_SOURCE_SKY: {rad.get('reflection_source_sky', False)}", "#94a3b8", f_tx),
+        ("Isolated Radiance + Update Canary", "#f8fafc", f_hd),
+        (f"Sun-only in cubemap: {rad.get('sun_present_in_cubemap', False)} (d={sun_d.get('max_diff', 0):.3f})", "#86efac" if rad.get("sun_present_in_cubemap") else "#fca5a5", f_tx),
+        (f"P1-only in cubemap: {rad.get('galaxy_present_in_cubemap', False)} (d={gal_d.get('max_diff', 0):.3f})", "#86efac" if rad.get("galaxy_present_in_cubemap") else "#fca5a5", f_tx),
+        (f"Canary 60f shear updates: {updates} (ctrl={ctrl_ok})", "#86efac" if (ctrl_ok and updates == 0) else "#fca5a5", f_tx),
+        (f"  r0={rad.get('canary_r_t0', 0):.3f} r60={rad.get('canary_r_t60', 0):.3f} dirty={rad.get('canary_r_after_dirty', 0):.3f}", "#cbd5e1", f_tx),
+        (f"Shear 60f sphere px={sh_d.get('changed_pixels', -1)} pass={zero_ok}", "#cbd5e1", f_tx),
+        (f"INCREMENTAL={rad.get('process_mode_incremental', False)} SKY={rad.get('reflection_source_sky', False)}", "#94a3b8", f_tx),
     ]
-    y = 14
+    y = 12
     for txt, col, fnt in lines:
-        draw.text((12, y), txt, font=fnt, fill=col)
-        y += 24
+        draw.text((10, y), txt, font=fnt, fill=col)
+        y += 26
     return out
 
 
+def _valid_pos_ms(val) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f) or f <= 0.0:
+        return None
+    return f
+
+
+def _valid_samples(val) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
 def parse_bench207(bench_dir: Path) -> dict:
+    """Parse RULEBOOK 3.9 #207 scene_gate.json with strict 12.5 ms ceiling for BOTH 1080p frame and 4K GPU + valid samples."""
     sg_path = bench_dir / "scene_gate.json"
     if not sg_path.exists():
-        return {"present": False}
+        return {"present": False, "passes_1080p_frame_12_5ms": False, "passes_4k_gpu_12_5ms": False, "passes_rulebook_3_9": False}
     sg = json.loads(sg_path.read_text(encoding="utf-8"))
     modes = sg.get("modes", {})
     base_rows = modes.get("base", [])
     r2160_rows = modes.get("res_2160", [])
     base = base_rows[0] if base_rows else {}
     r2160 = r2160_rows[0] if r2160_rows else {}
+
+    base_frame = _valid_pos_ms(base.get("frame_median"))
+    base_gpu = _valid_pos_ms(base.get("gpu_median"))
+    base_samples = _valid_samples(base.get("frames"))
+
+    r2160_frame = _valid_pos_ms(r2160.get("frame_median"))
+    r2160_gpu = _valid_pos_ms(r2160.get("gpu_median"))
+    r2160_samples = _valid_samples(r2160.get("frames"))
+
+    base_valid = base_samples >= MIN_VALID_BENCH_SAMPLES and base_frame is not None and base_gpu is not None
+    r2160_valid = r2160_samples >= MIN_VALID_BENCH_SAMPLES and r2160_gpu is not None and r2160_frame is not None
+
+    pass_1080 = base_valid and base_frame <= RULEBOOK_3_9_CEILING_MS
+    pass_4k = r2160_valid and r2160_gpu <= RULEBOOK_3_9_CEILING_MS
+
     return {
         "present": True,
         "adapter": sg.get("adapter", "?"),
-        "base_frame_median_ms": base.get("frame_median"),
-        "base_gpu_median_ms": base.get("gpu_median"),
-        "base_samples": base.get("frames", 0),
+        "ceiling_ms": RULEBOOK_3_9_CEILING_MS,
+        "min_samples": MIN_VALID_BENCH_SAMPLES,
+        "base_frame_median_ms": base_frame,
+        "base_gpu_median_ms": base_gpu,
+        "base_samples": base_samples,
+        "base_valid": base_valid,
         "base_texture_mb": base.get("texture_mb"),
         "base_late_shaders": base.get("late_shaders"),
-        "res2160_frame_median_ms": r2160.get("frame_median"),
-        "res2160_gpu_median_ms": r2160.get("gpu_median"),
-        "res2160_samples": r2160.get("frames", 0),
+        "res2160_frame_median_ms": r2160_frame,
+        "res2160_gpu_median_ms": r2160_gpu,
+        "res2160_samples": r2160_samples,
+        "res2160_valid": r2160_valid,
         "res2160_texture_mb": r2160.get("texture_mb"),
         "res2160_late_shaders": r2160.get("late_shaders"),
-        "passes_1080p_60fps": (base.get("frame_median") is not None and float(base["frame_median"]) <= 16.7),
-        "passes_4k_gpu_12_5ms": (r2160.get("gpu_median") is not None and float(r2160["gpu_median"]) <= 12.5),
+        "passes_1080p_frame_12_5ms": pass_1080,
+        "passes_4k_gpu_12_5ms": pass_4k,
+        "passes_rulebook_3_9": pass_1080 and pass_4k,
     }
+
+
+def compare_banding_metrics(before_doc: dict, after_doc: dict) -> dict:
+    """Compare true base (BEFORE_SHA) vs candidate (AFTER_SHA) #1502 banding metrics and enforce <= 1.0% brightness parity."""
+    out = {"views": {}, "all_within_1pct": True}
+    b_views = before_doc.get("views", {})
+    a_views = after_doc.get("views", {})
+    for vname in sorted(set(b_views.keys()) & set(a_views.keys())):
+        bv = b_views[vname]
+        av = a_views[vname]
+        b_lum = float(bv.get("baked_dark_stats", {}).get("mean_luminance", 0.0))
+        a_lum = float(av.get("baked_dark_stats", {}).get("mean_luminance", 0.0))
+        delta_pct = abs(a_lum - b_lum) / max(b_lum, 1e-5) * 100.0
+        within_1pct = delta_pct <= 1.0
+        if not within_1pct:
+            out["all_within_1pct"] = False
+        out["views"][vname] = {
+            "before_is_rgbah": bool(bv.get("is_rgbah", False)),
+            "after_is_rgbah": bool(av.get("is_rgbah", False)),
+            "before_baked_levels": bv.get("baked_dark_stats", {}).get("unique_dark_levels", 0),
+            "after_baked_levels": av.get("baked_dark_stats", {}).get("unique_dark_levels", 0),
+            "before_screen_gas_levels": bv.get("screen_gas_stats", {}).get("unique_dark_levels", 0),
+            "after_screen_gas_levels": av.get("screen_gas_stats", {}).get("unique_dark_levels", 0),
+            "before_halo_radial_levels": bv.get("screen_sun_halo_stats", {}).get("unique_radial_levels", 0),
+            "after_halo_radial_levels": av.get("screen_sun_halo_stats", {}).get("unique_radial_levels", 0),
+            "before_halo_plateaus": bv.get("screen_sun_halo_stats", {}).get("plateau_runs", 0),
+            "after_halo_plateaus": av.get("screen_sun_halo_stats", {}).get("plateau_runs", 0),
+            "mean_luminance_delta_pct": round(delta_pct, 3),
+            "brightness_parity_within_1pct": within_1pct,
+        }
+    if not out["views"]:
+        out["all_within_1pct"] = False
+    return out
 
 
 def save_sheet(pictures, verify, sheet: Image.Image, out_path: Path, sources: list, min_y: int) -> Path:
@@ -145,7 +230,67 @@ def save_sheet(pictures, verify, sheet: Image.Image, out_path: Path, sources: li
     return out_path
 
 
+def run_self_test() -> None:
+    """Verify RULEBOOK 3.9 #207 gate parser and #1502 1% brightness parity logic fail when they should and pass on valid data."""
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        # 1. Must REJECT 14.0 ms 1080p frame median (> 12.5 ms) and 0.0 ms 4K GPU median / 0 samples.
+        (d / "scene_gate.json").write_text(json.dumps({
+            "adapter": "test",
+            "modes": {
+                "base": [{"frame_median": 14.0, "gpu_median": 4.0, "frames": 360, "texture_mb": 100, "late_shaders": 0}],
+                "res_2160": [{"frame_median": 12.0, "gpu_median": 0.0, "frames": 0, "texture_mb": 100, "late_shaders": 0}],
+            },
+        }), encoding="utf-8")
+        bad = parse_bench207(d)
+        assert not bad["passes_1080p_frame_12_5ms"], f"14.0 ms 1080p must FAIL: {bad}"
+        assert not bad["passes_4k_gpu_12_5ms"], f"0.0 ms / 0 samples 4K GPU must FAIL: {bad}"
+        assert not bad["passes_rulebook_3_9"], f"invalid #207 row must FAIL: {bad}"
+
+        # 2. Must REJECT 0.0 ms 4K GPU even when frames=360.
+        (d / "scene_gate.json").write_text(json.dumps({
+            "adapter": "test",
+            "modes": {
+                "base": [{"frame_median": 9.5, "gpu_median": 3.2, "frames": 360, "texture_mb": 100, "late_shaders": 0}],
+                "res_2160": [{"frame_median": 11.0, "gpu_median": 0.0, "frames": 360, "texture_mb": 100, "late_shaders": 0}],
+            },
+        }), encoding="utf-8")
+        bad0 = parse_bench207(d)
+        assert bad0["passes_1080p_frame_12_5ms"], f"valid 9.5 ms 1080p should PASS: {bad0}"
+        assert not bad0["passes_4k_gpu_12_5ms"], f"0.0 ms 4K GPU must FAIL even with 360 frames: {bad0}"
+        assert not bad0["passes_rulebook_3_9"], f"overall gate must FAIL on 0.0 ms 4K GPU: {bad0}"
+
+        # 3. Must PASS valid <= 12.5 ms measured rows with >= 60 samples.
+        (d / "scene_gate.json").write_text(json.dumps({
+            "adapter": "test",
+            "modes": {
+                "base": [{"frame_median": 9.8, "gpu_median": 4.2, "frames": 360, "texture_mb": 110, "late_shaders": 0}],
+                "res_2160": [{"frame_median": 12.1, "gpu_median": 10.9, "frames": 360, "texture_mb": 140, "late_shaders": 0}],
+            },
+        }), encoding="utf-8")
+        good = parse_bench207(d)
+        assert good["passes_1080p_frame_12_5ms"] and good["passes_4k_gpu_12_5ms"] and good["passes_rulebook_3_9"], f"valid #207 row should PASS: {good}"
+
+        # 4. Banding 1% brightness parity check must fail on > 1.0% drift and pass on <= 1.0%.
+        b_bad = compare_banding_metrics(
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1015, "unique_dark_levels": 124}}}},
+        )
+        assert not b_bad["all_within_1pct"], f"1.5% brightness drift must FAIL 1% parity: {b_bad}"
+        b_ok = compare_banding_metrics(
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1004, "unique_dark_levels": 124}}}},
+        )
+        assert b_ok["all_within_1pct"], f"0.4% brightness drift should PASS 1% parity: {b_ok}"
+
+    print("PASS: build_sky_2662_sheets self-test (#207 12.5 ms + valid samples + #1502 1% parity)")
+
+
 def main() -> None:
+    if "--self-test" in sys.argv:
+        run_self_test()
+        return
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tools", type=Path)
     parser.add_argument("raw_dir", type=Path)
@@ -162,9 +307,18 @@ def main() -> None:
     meta4k = json.loads((a.raw_dir / "heroes_4k_meta.json").read_text(encoding="utf-8"))
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
     t4k = json.loads((a.raw_dir / "timing_3840x2160.json").read_text(encoding="utf-8"))
-    band = json.loads((a.raw_dir / "banding_metrics.json").read_text(encoding="utf-8"))
     rad = json.loads((a.raw_dir / "radiance_probe.json").read_text(encoding="utf-8"))
     b207 = parse_bench207(a.bench207_dir)
+
+    band_before_p = a.raw_dir / "banding_before_metrics.json"
+    band_after_p = a.raw_dir / "banding_after_metrics.json"
+    if band_before_p.exists() and band_after_p.exists():
+        band_cmp = compare_banding_metrics(
+            json.loads(band_before_p.read_text(encoding="utf-8")),
+            json.loads(band_after_p.read_text(encoding="utf-8")),
+        )
+    else:
+        band_cmp = {"views": {}, "all_within_1pct": False, "note": "missing before/after banding JSONs"}
 
     f_title = font(18)
     f_lbl = font(13)
@@ -272,17 +426,17 @@ def main() -> None:
             dd.text((x + 4, y - 18), lbl, font=f_lbl, fill="#dce7f2")
     outputs.append(save_sheet(pictures, verify, sheet_d, a.review_dir / "sheet_D_gas_refl_variants.jpg", src_d, 535))
 
-    # ---- Sheet E: Real #1502 Before (RGBA8) vs After (RGBA16F) x12 Contrast, Orbit Strip, Squint & #207 Gate Line
+    # ---- Sheet E: True Base (BEFORE_SHA) vs Candidate (AFTER_SHA) #1502 x12 Contrast, Orbit Strip, Squint & #207 Gate
     ew, eh = 360, 200
     sheet_e = Image.new("RGB", (16 + 4 * (ew + 8), 720), (12, 15, 22))
     de = ImageDraw.Draw(sheet_e)
-    de.text((12, 8), "Sheet E: #1502 Real Bake Banding Before (RGBA8) vs After (RGBA16F) x12, Orbit Strip & Squint Test", font=f_title, fill="white")
+    de.text((12, 8), "Sheet E: #1502 Actual Base vs Candidate (x12 Contrast), 4K Orbit Strip, Squint & #207 Gate (12.5 ms Ceiling)", font=f_title, fill="white")
     src_e = []
     e_top = [
-        ("nebula_storm BEFORE RGBA8 x12", "banding_nebula_storm_gas_before.png", True),
-        ("nebula_storm AFTER RGBA16F x12", "banding_nebula_storm_gas_after.png", True),
-        ("deep_storm BEFORE RGBA8 x12", "banding_deep_storm_gas_before.png", True),
-        ("deep_storm AFTER RGBA16F x12", "banding_deep_storm_gas_after.png", True),
+        ("nebula_storm Gas BASE x12", "banding_nebula_storm_gas_before.png", True),
+        ("nebula_storm Gas AFTER x12", "banding_nebula_storm_gas_after.png", True),
+        ("nebula_storm Sun Halo BASE x12", "banding_nebula_storm_sun_before.png", True),
+        ("nebula_storm Sun Halo AFTER x12", "banding_nebula_storm_sun_after.png", True),
     ]
     for i, (lbl, fname, x12) in enumerate(e_top):
         im, recs = open_clean(pictures, a.raw_dir / fname)
@@ -303,23 +457,23 @@ def main() -> None:
     sheet_e.paste(make_histogram_tile(hs3_battle, ew, eh), (12 + 3 * (ew + 8), 282))
     de.text((12 + 3 * (ew + 8) + 4, 264), "HS3 Battle Squint & Histogram", font=f_lbl, fill="#dce7f2")
 
-    if b207.get("present"):
+    if b207.get("present") and b207.get("base_valid") and b207.get("res2160_valid"):
         gate_line = (
-            f"Binding #207 scene_gate (20 ships): base 1080p frame={b207['base_frame_median_ms']:.2f}ms "
-            f"(gpu={b207['base_gpu_median_ms']:.2f}ms, n={b207['base_samples']}) | "
-            f"res_2160 4K gpu={b207['res2160_gpu_median_ms']:.2f}ms (frame={b207['res2160_frame_median_ms']:.2f}ms, "
-            f"n={b207['res2160_samples']}, 12.5ms={'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'})"
+            f"Binding #207 (RULEBOOK 3.9 ceiling 12.5 ms): base 1080p frame={b207['base_frame_median_ms']:.2f}ms "
+            f"(n={b207['base_samples']}, {'PASS' if b207['passes_1080p_frame_12_5ms'] else 'FAIL'}) | "
+            f"res_2160 4K gpu={b207['res2160_gpu_median_ms']:.2f}ms (n={b207['res2160_samples']}, "
+            f"{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}) | 1% parity={band_cmp['all_within_1pct']}"
         )
     else:
-        gate_line = "Binding #207 scene_gate: NOT RUN (see bench207/)"
+        gate_line = f"Binding #207 (RULEBOOK 3.9 ceiling 12.5 ms): INVALID OR MISSING SAMPLES (base_valid={b207.get('base_valid')}, 4k_valid={b207.get('res2160_valid')})"
     de.text((12, 494), gate_line, font=f_sm, fill="#e2e8f0")
     outputs.append(save_sheet(pictures, verify, sheet_e, a.review_dir / "sheet_E_banding_and_orbit.jpg", src_e, 520))
 
-    # ---- Sheet F: Map & Podium Before/After Parity + Live Mirror-Sphere Radiance Cubemap Probe
+    # ---- Sheet F: Map & Podium Before/After Parity + Isolated Sun/Galaxy Radiance Probes + Update Canary
     fw, fh = 360, 210
     sheet_f = Image.new("RGB", (16 + 4 * (fw + 8), 720), (12, 15, 22))
     df = ImageDraw.Draw(sheet_f)
-    df.text((12, 8), "Sheet F: Campaign Map & Podium Shared-Sun Before/After (Top) & Live Radiance Cubemap Probe (Bottom)", font=f_title, fill="white")
+    df.text((12, 8), "Sheet F: Map & Podium Before/After (Top) & Isolated Sun/Galaxy Radiance Probes + Update Canary (Bottom)", font=f_title, fill="white")
     src_f = []
     f_top = [
         ("Map Sector 3 BEFORE (main)", "before_map_hollow_sun.png"),
@@ -335,9 +489,9 @@ def main() -> None:
         df.text((x + 4, 34), lbl, font=f_lbl, fill="#dce7f2")
 
     f_bot = [
-        ("Mirror Probe: Sun OFF", "radiance_probe_off.png"),
-        ("Mirror Probe: Sun ON (t=0)", "radiance_probe_on.png"),
-        ("Mirror Probe: After 60f Shear", "radiance_probe_shear60.png"),
+        ("Mirror Probe: Sun ONLY", "radiance_probe_sun_only.png"),
+        ("Mirror Probe: P1 Galaxy ONLY", "radiance_probe_gal_only.png"),
+        ("Mirror Probe: Both + 60f Shear", "radiance_probe_shear60.png"),
     ]
     for c_i, (lbl, fname) in enumerate(f_bot):
         im, recs = open_clean(pictures, a.raw_dir / fname)
@@ -346,7 +500,7 @@ def main() -> None:
         sheet_f.paste(fit_tile(im, fw, fh), (x, 294))
         df.text((x + 4, 276), lbl, font=f_lbl, fill="#dce7f2")
     sheet_f.paste(make_radiance_metrics_tile(rad, fw, fh), (12 + 3 * (fw + 8), 294))
-    df.text((12 + 3 * (fw + 8) + 4, 276), "Radiance Probe Metrics", font=f_lbl, fill="#dce7f2")
+    df.text((12 + 3 * (fw + 8) + 4, 276), "Radiance & Canary Update Count", font=f_lbl, fill="#dce7f2")
     outputs.append(save_sheet(pictures, verify, sheet_f, a.review_dir / "sheet_F_map_podium_and_radiance.jpg", src_f, 535))
 
     # Write markdown metrics receipt strictly inside review_dir (inside %OJ_OUT%)
@@ -358,16 +512,17 @@ def main() -> None:
         "",
         f"- Adapter: `{t4k.get('adapter', '?')}` ({t4k.get('renderer', '?')}, quality `{t4k.get('quality', '?')}`)",
         "",
-        "## 1. Binding RULEBOOK 3.9 / #207 Scene Gate (`bench/scene_gate.tscn`, 20 ships)",
+        "## 1. Binding RULEBOOK 3.9 / #207 Scene Gate (`bench/scene_gate.tscn`, 20 ships, ceiling 12.5 ms)",
         "",
     ]
     if b207.get("present"):
         summary_lines.extend([
-            f"- `base` (1080p): frame median `{b207['base_frame_median_ms']:.3f} ms`, GPU median `{b207['base_gpu_median_ms']:.3f} ms`, samples `{b207['base_samples']}`, texture `{b207['base_texture_mb']:.1f} MiB`, late shaders `{b207['base_late_shaders']}`, 60 fps gate (`<= 16.7 ms`): `{'PASS' if b207['passes_1080p_60fps'] else 'FAIL'}`",
-            f"- `res_2160` (4K): GPU median `{b207['res2160_gpu_median_ms']:.3f} ms`, frame median `{b207['res2160_frame_median_ms']:.3f} ms`, samples `{b207['res2160_samples']}`, texture `{b207['res2160_texture_mb']:.1f} MiB`, late shaders `{b207['res2160_late_shaders']}`, 4K GPU gate (`<= 12.5 ms`): `{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}`",
+            f"- `base` (1080p): frame median `{b207['base_frame_median_ms']} ms`, GPU median `{b207['base_gpu_median_ms']} ms`, samples `{b207['base_samples']}` (valid=`{b207['base_valid']}`), texture `{b207['base_texture_mb']} MiB`, late shaders `{b207['base_late_shaders']}`, 12.5 ms gate: `{'PASS' if b207['passes_1080p_frame_12_5ms'] else 'FAIL'}`",
+            f"- `res_2160` (4K): GPU median `{b207['res2160_gpu_median_ms']} ms`, frame median `{b207['res2160_frame_median_ms']} ms`, samples `{b207['res2160_samples']}` (valid=`{b207['res2160_valid']}`), texture `{b207['res2160_texture_mb']} MiB`, late shaders `{b207['res2160_late_shaders']}`, 12.5 ms gate: `{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}`",
+            f"- Overall RULEBOOK 3.9 verdict: `{'PASS' if b207['passes_rulebook_3_9'] else 'FAIL'}`",
         ])
     else:
-        summary_lines.append("- `scene_gate.json` missing.")
+        summary_lines.append("- `scene_gate.json` missing -> `FAIL`.")
 
     summary_lines.extend([
         "",
@@ -383,17 +538,19 @@ def main() -> None:
         f"- RGBA8 (ordinary Run 1 default): `{b8.get('mib', '?')} MiB` ({b8.get('bytes', '?')} B), cold bake `{b8.get('cold_bake_ms', '?')} ms`, warm disk load `{b8.get('warm_disk_load_ms', '?')} ms`",
         f"- RGBA16F (preview / opt-in): `{b16.get('mib', '?')} MiB` ({b16.get('bytes', '?')} B), cold bake `{b16.get('cold_bake_ms', '?')} ms`, warm disk load `{b16.get('warm_disk_load_ms', '?')} ms`, delta `+{bake_ab.get('vram_delta_mib', '?')} MiB`",
         "",
-        "## 4. Radiance Cubemap Probe, Motion, Stars & #1502 Banding",
+        "## 4. Isolated Radiance Probes, Canary Update Counter, Motion, Stars & True #1502 A/B",
         "",
-        f"- Live mirror-sphere radiance probe: sun present=`{rad.get('sun_present_in_cubemap')}` (max_diff `{rad.get('sun_in_cubemap_sphere_diff', {}).get('max_diff')}`), 60-frame shear zero cubemap refresh=`{rad.get('zero_cubemap_refresh_during_shear')}` (sphere changed_px `{rad.get('shear_60f_sphere_diff', {}).get('changed_pixels')}`)",
+        f"- Isolated Sun-only in cubemap: `{rad.get('sun_present_in_cubemap')}` (max_diff `{rad.get('sun_only_sphere_diff', {}).get('max_diff')}`)",
+        f"- Isolated P1-only in cubemap: `{rad.get('galaxy_present_in_cubemap')}` (max_diff `{rad.get('gal_only_sphere_diff', {}).get('max_diff')}`)",
+        f"- Live cubemap update canary: `cubemap_updates_during_60f_shear={rad.get('cubemap_updates_during_60f_shear')}`, positive control fired=`{rad.get('canary_positive_control_fired')}` (`r0={rad.get('canary_r_t0')}`, `r60={rad.get('canary_r_t60')}`, `dirty={rad.get('canary_r_after_dirty')}`), zero refresh verdict=`{rad.get('zero_cubemap_refresh_during_shear')}`",
         f"- ST-B isolated 45-deg pinpoint count: `{pin_cnt}` (RULEBOOK 10.11 target ~400)",
         f"- Motion t=0s vs t=10s changed pixels: `{m_px}`; Reduce Motion t=0s vs t=10s bit-identical: `{rm_ok}`",
-        f"- #1502 banding A/B metrics: `{json.dumps(band.get('views', {}))}`",
+        f"- #1502 true BEFORE_SHA vs AFTER_SHA banding comparison (all within 1% brightness parity=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
         "",
     ])
     (a.review_dir / "summary_2662.md").write_text("\n".join(summary_lines), encoding="utf-8")
     (a.review_dir / "PASS.txt").write_text(
-        f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + #207 scene gate + diagnostic A/B timings\n",
+        f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + #207 scene gate (12.5 ms ceiling) + true base/candidate #1502 A/B\n",
         encoding="utf-8",
     )
 

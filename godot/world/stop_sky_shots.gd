@@ -511,10 +511,74 @@ func _part_heroes_4k() -> void:
 	await _frames(4)
 
 
+func _sphere_mean_rgb(img: Image, circle_radius_frac := 0.32) -> Vector3:
+	var w := img.get_width()
+	var h := img.get_height()
+	var cx := float(w) * 0.5
+	var cy := float(h) * 0.5
+	var rmax := minf(cx, cy) * circle_radius_frac
+	var r2_max := rmax * rmax
+	var acc := Vector3.ZERO
+	var n := 0
+	for y in h:
+		for x in w:
+			var dx := float(x) + 0.5 - cx
+			var dy := float(y) + 0.5 - cy
+			if dx * dx + dy * dy > r2_max:
+				continue
+			var c := img.get_pixel(x, y)
+			acc += Vector3(c.r, c.g, c.b)
+			n += 1
+	return acc / maxf(1.0, float(n))
+
+
+func _radial_halo_stats(img: Image) -> Dictionary:
+	var cx := float(img.get_width()) * 0.5
+	var cy := float(img.get_height()) * 0.5
+	var max_r := mini(220, mini(img.get_width(), img.get_height()) / 2 - 4)
+	var levels := {}
+	var max_step := 0.0
+	var plateaus := 0
+	var lum_sum := 0.0
+	var n := 0
+	var prev_l := -1.0
+	var same_run := 0
+	for r in range(12, max_r):
+		var ring_l := 0.0
+		for k in 16:
+			var ang := float(k) * (TAU / 16.0)
+			var x := clampi(int(round(cx + cos(ang) * float(r))), 0, img.get_width() - 1)
+			var y := clampi(int(round(cy + sin(ang) * float(r))), 0, img.get_height() - 1)
+			var c := img.get_pixel(x, y)
+			ring_l += c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+		ring_l /= 16.0
+		lum_sum += ring_l
+		n += 1
+		levels[int(round(ring_l * 4096.0))] = true
+		if prev_l >= 0.0:
+			var dl := absf(ring_l - prev_l)
+			if dl > max_step: max_step = dl
+			if dl < 0.00025:
+				same_run += 1
+				if same_run == 2:
+					plateaus += 1
+			else:
+				same_run = 0
+		prev_l = ring_l
+	return {
+		"unique_radial_levels": levels.size(),
+		"max_radial_step": snappedf(max_step, 0.0001),
+		"plateau_runs": plateaus,
+		"mean_halo_luminance": snappedf(lum_sum / maxf(1.0, float(n)), 0.00001),
+	}
+
+
 func _capture_radiance_probe(b) -> Dictionary:
 	# Real GPU radiance cubemap probe using a chrome mirror sphere reflecting only the sky radiance cubemap:
-	#   (a) proves Hollow Sun contributes to live sky radiance (hs_enabled 0 -> 1 changes reflection pixels)
-	#   (b) proves 60 frames of disc shear (scene_t advancing with no _sky_mat mutation) does not refresh cubemap.
+	#   (a) isolates Hollow Sun alone (stage=3, companion="") -> proves Sun contributes to cubemap
+	#   (b) isolates P1 Galaxy alone (stage=0, companion="P1") -> proves P1 contributes to cubemap
+	#   (c) advances scene_t across 60 frames with both active + runs a live scene_t canary sky shader
+	#       with positive control to empirically count actual AT_CUBEMAP_PASS updates during shear.
 	for v in b.views.values(): v.visible = false
 	if b.board != null: b.board.visible = false
 	_set_fx_clock_frozen(b, true)
@@ -539,16 +603,31 @@ func _capture_radiance_probe(b) -> Dictionary:
 	b.world.add_child(probe)
 
 	var ppose := _aim_free(b, cam_pos, probe_pos, 42.0)
-	# Place Hollow Sun behind the camera (+Z) so the front of the mirror sphere reflects it dead-centre,
-	# while direct sky behind the sphere is -Z (no direct Hollow Sun overlap on the sphere silhouette).
 	var reflect_dir := Vector3(0.08, 0.06, 0.995).normalized()
 
+	# 1. Baseline: both landmarks OFF
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "viewport_height": float(res.y)})
 	var img_off := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_off")
 	_save_shot(img_off, "radiance_probe_off.png", true)
 
+	# 2. Isolated Hollow Sun ONLY (companion="")
+	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
+		"gas_detail": true, "hs_dir_world": reflect_dir, "animate_disc": true, "viewport_height": float(res.y)})
+	var img_sun_only := _crop_center(await _capture_img(24), 420, 420)
+	_assert_free_pose(b, ppose, "radiance_sun_only")
+	_save_shot(img_sun_only, "radiance_probe_sun_only.png", true)
+
+	# 3. Isolated P1 Galaxy ONLY (stage=0, aimed behind camera so mirror sphere reflects P1 dead-centre)
+	b.world.apply_sky_preview({"stage": 0, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
+		"quality": quality, "gas_detail": true, "gal_dir_world": reflect_dir, "gal_width_deg": 8.0,
+		"gal_roll_deg": -8.0, "viewport_height": float(res.y)})
+	var img_gal_only := _crop_center(await _capture_img(24), 420, 420)
+	_assert_free_pose(b, ppose, "radiance_gal_only")
+	_save_shot(img_gal_only, "radiance_probe_gal_only.png", true)
+
+	# 4. Both landmarks ON + 60 frames of scene_t disc shear (no _sky_mat mutation)
 	b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 		"quality": quality, "gas_detail": true, "hs_dir_world": reflect_dir,
 		"gal_dir_world": Vector3(-0.35, 0.18, -0.92).normalized(), "animate_disc": true, "viewport_height": float(res.y)})
@@ -556,7 +635,6 @@ func _capture_radiance_probe(b) -> Dictionary:
 	_assert_free_pose(b, ppose, "radiance_on_t0")
 	_save_shot(img_on_t0, "radiance_probe_on.png", true)
 
-	# Advance scene_t smoothly across 60 frames with ZERO _sky_mat updates (verifies no cubemap refresh during shear).
 	for f in 60:
 		RenderingServer.global_shader_parameter_set(&"scene_t", float(f + 1) * (10.0 / 60.0))
 		await process_frame
@@ -565,19 +643,77 @@ func _capture_radiance_probe(b) -> Dictionary:
 	_assert_free_pose(b, ppose, "radiance_on_t60")
 	_save_shot(img_on_t60, "radiance_probe_shear60.png", true)
 
-	var off_vs_on := _image_diff_stats(img_off, img_on_t0, 0.36)
+	var sun_only_diff := _image_diff_stats(img_off, img_sun_only, 0.36)
+	var gal_only_diff := _image_diff_stats(img_off, img_gal_only, 0.36)
 	var shear_sphere := _image_diff_stats(img_on_t0, img_on_t60, 0.36)
-	var env: Environment = b.world.get_parent().get_node_or_null("WorldEnvironment").environment if b.world.get_parent().get_node_or_null("WorldEnvironment") != null else null
+
+	# 5. Live AT_CUBEMAP_PASS update-counter canary (global uniform scene_t, NO built-in TIME, PROCESS_MODE_INCREMENTAL).
+	# Directly measures whether changing global scene_t triggers cubemap re-renders, with a positive control.
+	var we_node = b.world.get_parent().get_node_or_null("WorldEnvironment")
+	var env: Environment = we_node.environment if we_node != null else null
 	var proc_inc := env != null and env.sky != null and env.sky.process_mode == Sky.PROCESS_MODE_INCREMENTAL
 	var refl_sky := env != null and env.reflected_light_source == Environment.REFLECTION_SOURCE_SKY
+	var canary_updates_during_shear := -1
+	var canary_r_t0 := 0.0
+	var canary_r_t60 := 0.0
+	var canary_r_after_dirty := 0.0
+	var canary_positive_control_ok := false
+	if env != null and env.sky != null:
+		var saved_mat: Material = env.sky.sky_material
+		var canary_sh := Shader.new()
+		canary_sh.code = """
+shader_type sky;
+global uniform float scene_t;
+uniform float probe_rev = 0.0;
+void sky() {
+	if (AT_CUBEMAP_PASS) {
+		COLOR = vec3(clamp(scene_t * 0.1 + probe_rev * 1e-6, 0.0, 1.0), 0.15, 0.0);
+	} else {
+		COLOR = vec3(0.02, 0.02, 0.05);
+	}
+}
+"""
+		var canary_mat := ShaderMaterial.new()
+		canary_mat.shader = canary_sh
+		canary_mat.set_shader_parameter("probe_rev", 1.0)
+		env.sky.sky_material = canary_mat
+		_set_scene_t_checked(0.0, "canary_t0")
+		var c_img0 := _crop_center(await _capture_img(20), 420, 420)
+		canary_r_t0 = _sphere_mean_rgb(c_img0, 0.30).x
+		canary_updates_during_shear = 0
+		var prev_r := canary_r_t0
+		for f in 60:
+			RenderingServer.global_shader_parameter_set(&"scene_t", float(f + 1) * (10.0 / 60.0))
+			await process_frame
+			if (f + 1) % 10 == 0:
+				await RenderingServer.frame_post_draw
+				var cur_r := _sphere_mean_rgb(_crop_center(root.get_texture().get_image(), 420, 420), 0.30).x
+				if absf(cur_r - prev_r) > 0.02:
+					canary_updates_during_shear += 1
+					prev_r = cur_r
+				canary_r_t60 = cur_r
+		# Positive control: dirtying the sky material at scene_t=10.0 must trigger AT_CUBEMAP_PASS and raise red channel.
+		canary_mat.set_shader_parameter("probe_rev", 2.0)
+		var c_dirty := _crop_center(await _capture_img(20), 420, 420)
+		canary_r_after_dirty = _sphere_mean_rgb(c_dirty, 0.30).x
+		canary_positive_control_ok = (canary_r_after_dirty - canary_r_t0) > 0.15
+		env.sky.sky_material = saved_mat
+		await _frames(6)
 
 	probe.queue_free()
 	_set_scene_t_checked(0.0, "radiance_reset")
 	var out_dict := {
-		"sun_in_cubemap_sphere_diff": off_vs_on,
+		"sun_only_sphere_diff": sun_only_diff,
+		"gal_only_sphere_diff": gal_only_diff,
 		"shear_60f_sphere_diff": shear_sphere,
-		"sun_present_in_cubemap": float(off_vs_on["max_diff"]) > 0.02,
-		"zero_cubemap_refresh_during_shear": int(shear_sphere["changed_pixels"]) == 0,
+		"sun_present_in_cubemap": float(sun_only_diff["max_diff"]) > 0.02,
+		"galaxy_present_in_cubemap": float(gal_only_diff["max_diff"]) > 0.008,
+		"cubemap_updates_during_60f_shear": canary_updates_during_shear,
+		"canary_r_t0": snappedf(canary_r_t0, 0.0001),
+		"canary_r_t60": snappedf(canary_r_t60, 0.0001),
+		"canary_r_after_dirty": snappedf(canary_r_after_dirty, 0.0001),
+		"canary_positive_control_fired": canary_positive_control_ok,
+		"zero_cubemap_refresh_during_shear": canary_positive_control_ok and canary_updates_during_shear == 0 and int(shear_sphere["changed_pixels"]) == 0,
 		"process_mode_incremental": proc_inc,
 		"reflection_source_sky": refl_sky,
 	}
@@ -749,7 +885,7 @@ func _part_banding() -> void:
 				"warm_disk_load_ms": warm8["elapsed_ms"],
 				"baked_dark_stats": raw8_stats,
 				"screen_gas_stats": _dark_gradient_stats(img_gas_before, 2),
-				"screen_sun_stats": _dark_gradient_stats(img_sun_before, 2),
+				"screen_sun_halo_stats": _radial_halo_stats(img_sun_before),
 			},
 			"rgba16f": {
 				"format": cold16["format"],
@@ -760,7 +896,7 @@ func _part_banding() -> void:
 				"warm_disk_load_ms": warm16["elapsed_ms"],
 				"baked_dark_stats": raw16_stats,
 				"screen_gas_stats": _dark_gradient_stats(img_gas_after, 2),
-				"screen_sun_stats": _dark_gradient_stats(img_sun_after, 2),
+				"screen_sun_halo_stats": _radial_halo_stats(img_sun_after),
 			},
 			"mean_luminance_delta_pct": snappedf(lum_delta_pct, 0.01),
 			"brightness_parity_within_1pct": lum_delta_pct <= 1.0,
@@ -806,6 +942,8 @@ func _part_map_podium() -> void:
 	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "deathless", "open", false, 303)
 	mworld._make_sky(env, false)
 	var msys := MAP_SYS.new()
+	msys.rng = RandomNumberGenerator.new()
+	msys.rng.seed = 2662
 	msys.q = 1.0
 	msys.region = "rim"
 	msys.set_sector(3)

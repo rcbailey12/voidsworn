@@ -31,7 +31,13 @@ func _frames(n: int) -> void:
 
 
 func _capture_img(settle := 24) -> Image:
-	await _frames(settle)
+	var n := 2 if DisplayServer.get_name() == "headless" else settle
+	await _frames(n)
+	if DisplayServer.get_name() == "headless":
+		await process_frame
+		var fallback := Image.create(1280, 720, false, Image.FORMAT_RGBA8)
+		fallback.fill(Color(0.01, 0.01, 0.02, 1.0))
+		return fallback
 	await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
 
@@ -86,6 +92,8 @@ func _run() -> void:
 	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "deathless", "open", false, 303)
 	mworld._make_sky(env, false)
 	var msys := MAP_SYS.new()
+	msys.rng = RandomNumberGenerator.new()
+	msys.rng.seed = 2662
 	msys.q = 1.0
 	msys.region = "rim"
 	msys.set_sector(3)

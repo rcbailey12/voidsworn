@@ -3,12 +3,13 @@ rem Issue 2662 (R512 / R517 run 1 look-dev preview + folded #1502 sky banding + 
 rem Board GPU job, run ONLY after GitHub checks are green and review passes.
 rem Usage: capture_sky_2662.bat AFTER_SHA [BEFORE_SHA]
 rem   AFTER_SHA   required exact 40-hex commit SHA to test (no HEAD fallback).
-rem   BEFORE_SHA  optional exact 40-hex base commit SHA for Map/Podium before-vs-after
+rem   BEFORE_SHA  optional exact 40-hex base commit SHA for Map/Podium and #1502 before-vs-after
 rem               (defaults to main base 3a4ed12f9dd4df7391fc879cecb537934b1f5197).
 rem Isolation (RULEBOOK 3.4 / 3.5):
 rem   - Fresh isolated checkouts inside %OJ_OUT%\old and %OJ_OUT%\new (OJ_SLOTS=0; never touches shared slots).
 rem   - Both AFTER_SHA and BEFORE_SHA are checked out and verified BEFORE any GPU capture runs.
-rem   - Every output stays strictly inside %OJ_OUT% (raw\, bench207\, sheets\; no external copy paths).
+rem   - Both checkouts are kept (OJ_KEEP_CHECKOUTS=1); tail verifies Ryan's options and calls %JW% end directly
+rem     so zero files are written outside %OJ_OUT% (no dropcheckouts, no dropwait, no relay_*.txt beside attempt).
 setlocal EnableExtensions
 
 set "AFTER=%~1"
@@ -37,8 +38,9 @@ if not defined TLV (echo FAILED: no tools_live\current.txt & exit /b 2)
 set "HEAD=%VT%\tools_live\%TLV%\pc\jobs\opus_job_head.bat"
 if not exist "%HEAD%" (echo FAILED: missing tools_live PC job head & exit /b 2)
 
-rem Fresh isolated checkouts inside %OJ_OUT% (never touch shared warm slots).
+rem Fresh isolated checkouts inside %OJ_OUT% (never touch shared warm slots) and keep both checkouts.
 set "OJ_SLOTS=0"
+set "OJ_KEEP_CHECKOUTS=1"
 set "OJ_NEED_HULLS=V16_37 D20_23 D21_23"
 call "%HEAD%" init sky2662 2662 "godot pil"
 if errorlevel 1 exit /b %ERRORLEVEL%
@@ -48,6 +50,7 @@ set "BENCH207=%OJ_OUT%\bench207"
 set "REVIEW=%OJ_OUT%\sheets"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"
 set "MP_SCRIPT=%OJ_OUT%\capture_map_podium.gd"
+set "BAND_SCRIPT=%OJ_OUT%\capture_banding_ab.gd"
 set "PICTURE_PYTHON=%JW_PIL%"
 
 mkdir "%RAW%"
@@ -72,6 +75,8 @@ copy /y "%NEW_REPO%\contrib\opus\pc\sky\build_sky_2662_sheets.py" "%BUILDER%" > 
 if errorlevel 1 (call "%JW%" fail "copy sheet builder" & goto tail)
 copy /y "%NEW_REPO%\contrib\opus\pc\sky\capture_map_podium.gd" "%MP_SCRIPT%" > nul
 if errorlevel 1 (call "%JW%" fail "copy map/podium capture script" & goto tail)
+copy /y "%NEW_REPO%\contrib\opus\pc\sky\capture_banding_ab.gd" "%BAND_SCRIPT%" > nul
+if errorlevel 1 (call "%JW%" fail "copy banding A/B capture script" & goto tail)
 
 set "PICTURE_SOURCE_REPO=%NEW_REPO%"
 set "PICTURE_STAMP_TOOL=%NEW_REPO%\tools\picture_provenance.py"
@@ -84,15 +89,17 @@ rem 1. 4K native 1:1 hero crops (HS1..3, P1 A/B 2048/1024/512, ST-B stars, gas d
 call :shot "heroes_4k" 3840x2160 "%RAW%\hs3_crop_4k.png;%RAW%\p1_2048_crop_4k.png;%RAW%\heroes_4k_meta.json" ""
 if errorlevel 1 goto tail
 
-rem 2. 1080p full in-battle cohesion + mirror-sphere radiance cubemap probe
-call :shot "battle_1080" 1920x1080 "%RAW%\battle_hs3_c170.png;%RAW%\ship_transit_c26.png;%RAW%\hull_reflection_c26.png;%RAW%\radiance_probe.json;%RAW%\radiance_probe_on.png" ""
+rem 2. 1080p full in-battle cohesion + isolated Sun/Galaxy radiance probes + live cubemap update canary
+call :shot "battle_1080" 1920x1080 "%RAW%\battle_hs3_c170.png;%RAW%\ship_transit_c26.png;%RAW%\hull_reflection_c26.png;%RAW%\radiance_probe.json;%RAW%\radiance_probe_sun_only.png;%RAW%\radiance_probe_gal_only.png" ""
 if errorlevel 1 goto tail
 
-rem 3. Folded #1502 banding A/B verification (same-seed RGBA8 before vs RGBA16F after on nebula_storm and deep_storm)
-call :shot "banding" 1920x1080 "%RAW%\banding_nebula_storm_gas_before.png;%RAW%\banding_nebula_storm_gas_after.png;%RAW%\banding_metrics.json" ""
+rem 3. Folded #1502 candidate (AFTER_SHA) banding capture (actual safe_ang + use_debanding + RGBA16F bake)
+set "VS_SKY_HDR_BAKE=1"
+call :banding_ab "%NEW_REPO%" "after" "%RAW%\banding_nebula_storm_gas_after.png;%RAW%\banding_nebula_storm_sun_after.png;%RAW%\banding_after_metrics.json"
+set "VS_SKY_HDR_BAKE="
 if errorlevel 1 goto tail
 
-rem 4. After Map (Sector 3) and Flagship Podium Hollow Sun parity shots
+rem 4. Candidate (AFTER_SHA) Map (Sector 3) and Flagship Podium Hollow Sun parity shots (seeded rng)
 call :map_podium "%NEW_REPO%" "after" "%RAW%\after_map_hollow_sun.png;%RAW%\after_podium_hollow_sun.png"
 if errorlevel 1 goto tail
 
@@ -113,13 +120,17 @@ if not "%SG_RC%"=="0" goto tail
 findstr /c:"[scene_gate] DONE" "%OJ_OUT%\log_scene_gate_207.txt" > nul
 if errorlevel 1 (call "%JW%" fail "scene_gate_207 missing DONE marker" & goto tail)
 
-rem ---- Phase 2: Import BEFORE_SHA (already checked out in Phase 1) and capture Map/Podium before parity shots
+rem ---- Phase 2: Base (BEFORE_SHA, already checked out in Phase 1) Map/Podium and #1502 base banding captures
 set "PICTURE_SOURCE_REPO=%OLD_REPO%"
 set "JW_STEP=import old assets"
 call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OLD_REPO%\godot" --import > "%OJ_OUT%\import_old.txt" 2>&1
 if errorlevel 1 goto tail
 
 call :map_podium "%OLD_REPO%" "before" "%RAW%\before_map_hollow_sun.png;%RAW%\before_podium_hollow_sun.png"
+if errorlevel 1 goto tail
+
+set "VS_SKY_HDR_BAKE="
+call :banding_ab "%OLD_REPO%" "before" "%RAW%\banding_nebula_storm_gas_before.png;%RAW%\banding_nebula_storm_sun_before.png;%RAW%\banding_before_metrics.json"
 if errorlevel 1 goto tail
 
 rem ---- Phase 3: Compose labelled <=720 px look-dev contact sheets strictly inside %OJ_OUT%\sheets
@@ -130,7 +141,16 @@ call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207
 if errorlevel 1 goto tail
 
 :tail
-call "%HEAD%" tail
+rem Confined tail: verifies Ryan's real options hashes, keeps both checkouts (%OJ_OUT%\old and %OJ_OUT%\new),
+rem and calls %JW% end directly without writing relay_*.txt beside the attempt or invoking dropcheckouts/dropwait.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_after.txt" >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options after the job" & goto tail_end)
+fc /b "%OJ_OUT%\real_options_before.txt" "%OJ_OUT%\real_options_after.txt" > nul 2>&1
+if errorlevel 1 (call "%JW%" fail "Ryan's real options changed during the job" & goto tail_end)
+>> "%OJ_ST%" echo Ryan's real options unchanged (battle_opts.json, board_look.cfg)
+:tail_end
+>> "%OJ_ST%" echo checkouts kept: OJ_KEEP_CHECKOUTS=1 (both %OJ_OUT%\old and %OJ_OUT%\new retained; outputs confined to %OJ_OUT%)
+call "%JW%" end
 exit /b %ERRORLEVEL%
 
 :shot
@@ -164,4 +184,19 @@ findstr /c:"MAP_PODIUM_DONE" "%MP_LOG%" > nul
 if errorlevel 1 (call "%JW%" fail "%JW_STEP% missing MAP_PODIUM_DONE" & exit /b 1)
 findstr /c:"SCRIPT ERROR" /c:"SHADER ERROR" "%MP_LOG%" > nul
 if not errorlevel 1 (call "%JW%" fail "%JW_STEP% hit SCRIPT/SHADER ERROR, see %MP_LOG%" & exit /b 1)
+exit /b 0
+
+:banding_ab
+set "BD_REPO=%~1"
+set "BD_PREFIX=%~2"
+set "JW_EXPECT=%~3"
+set "JW_STEP=banding_ab_%BD_PREFIX%"
+set "BD_LOG=%OJ_OUT%\log_banding_ab_%BD_PREFIX%.txt"
+call "%JW%" run 1200 "%JW_GODOT%" --path "%BD_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 --script "%BAND_SCRIPT%" -- --out "%RAW%" --prefix %BD_PREFIX% --quality max > "%BD_LOG%" 2>&1
+set "BD_RC=%ERRORLEVEL%"
+if not "%BD_RC%"=="0" exit /b %BD_RC%
+findstr /c:"BANDING_AB_DONE" "%BD_LOG%" > nul
+if errorlevel 1 (call "%JW%" fail "%JW_STEP% missing BANDING_AB_DONE" & exit /b 1)
+findstr /c:"SCRIPT ERROR" /c:"SHADER ERROR" "%BD_LOG%" > nul
+if not errorlevel 1 (call "%JW%" fail "%JW_STEP% hit SCRIPT/SHADER ERROR, see %BD_LOG%" & exit /b 1)
 exit /b 0
