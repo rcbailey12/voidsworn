@@ -114,11 +114,11 @@ Set: Ryan. Ids: agents-11, loop-05.
 1.7 **Picks, looks and money are Ryan's.** Payments, top-ups and sign-ups stay his. Why: his game and his accounts. Set: Ryan
 (AGENTS.md seat table; R126b).
 
-1.8 **Ryan's non-urgent picks go in two numbered Pick Sheets a day, Morning and Evening; he answers in the form `1=B, 2=Yes`.**
-Product and visual calls that can wait are batched there, each with its pick and one current labelled picture. Outside the
-sheets the Board interrupts him only for an emergency: PC disk under 75 GB, a key to paste, or a stuck job to kill. Why:
-"Move Ryan's non-urgent product/visual calls into two numbered Pick Sheets per day (Morning and Evening, format `1=B, 2=Yes`).
-Only interrupt outside that batch for emergencies (disk <75 GB, key paste, stuck kill)." (Ryan, Nov 22 2026, 12:09 UTC, owner decisions of the studio ops upgrade plan, thread "Upgrade studio ops and PC harness"). Set: Ryan, Nov 22 (R408).
+1.8 **Ryan's non-urgent picks come to him as decision cards in chat, batched, each with the Board's pick and one current
+labelled picture.** He taps or answers in a line. Outside a batch the Board interrupts him only for an emergency: PC disk
+under 75 GB, a key to paste, or a stuck job to kill. Why: "Cards in chat are better." (Ryan, Dec 2 2026 05:10 UTC, Board
+thread, on the Duet rules audit P1-20; R521). Replaces the Morning and Evening Pick Sheets of R408 (Nov 22).
+SUPERSEDED, kept so nobody follows it: two numbered Pick Sheets a day, answered `1=B, 2=Yes` (R408).
 
 ## 2. The Board and the agents
 
@@ -204,7 +204,8 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
-- Route small, exact jobs to DeepSeek and mid-size jobs to Sonnet. For larger builds, follow the Board's live assignments
+- Route small, exact, cheap fixes to the DeepSeek workhorse (work217) while its API credit lasts, and mid-size jobs to Sonnet
+  (R519, Ryan Dec 2 2026: "use DeepSeek if we can for cheap easy fixes ... use it until it runs out. No downside."). For larger builds, follow the Board's live assignments
   in LOOP.md (R242, R449, R463).
 - Codex is a regular build seat for code jobs in lanes A to L, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
   when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
@@ -249,6 +250,12 @@ PR events and checks issues about hourly). Why: "i want artoo
 commenting independently by itself for those comments and reviews. it shouldn't impact design or taste designs but looking for
 merge issues, bugs or other technical issues, absolutely should be independent" (Ryan, Nov 16, R295; replaces R270's read-only
 librarian clause).
+
+2.7a **Codex fast mode only on jobs that block other work.** A queue line gets `fast` when the job blocks a playtest gate,
+another lane or other roadmap work; everything else runs at normal speed. This holds while usage resets are confirmed; the
+Board drops fast when they are not. Why: "use fast mode only on blocking lanes", "Or if they block other roadmap work, also
+do fast", "It's just something we're doing now while we have confirmed resets coming." (Ryan, Dec 2 2026 04:52, 04:53 and
+05:10 UTC, Board thread; R520).
 
 2.8 **Muse: a blind Rey leg written before Rey reads the others, on research, design and review jobs** (not on low-code fix
 jobs). Why: "Let's ensure muse is running its own blind leg room not just chairing." Set: Ryan, Nov 3 (R89). Ids: R89,

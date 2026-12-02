@@ -103,7 +103,7 @@ Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, nev
 - Anything Ryan runs himself is a double-click `.bat` file (Windows 10, PowerShell 5.1, no Python of his own).
 - Before anything bigger than a quick fix, ask 3 to 5 plain multiple-choice scope questions in one batch.
 - Questions for Ryan go to him in your own chat, never as GitHub tags or comments; message him only when something lands or
-  needs him. Non-urgent picks wait for the Morning or Evening Pick Sheet (RULEBOOK 1.8, R408).
+  needs him. Non-urgent picks go to him as batched decision cards in chat (RULEBOOK 1.8, R521).
 - No paid OpenAI API review where Artoo or Claude code review covers the PR (2.18, R406); no heavy GPU capture on a PR before green
   checks and a passed review; quick look_bench captures run once checks are green (3.12, R407, R476).
 - Heavy work (AI models, Blender, Godot captures) runs on Ryan's PC through the queue. GPU work is sized to the job and to
