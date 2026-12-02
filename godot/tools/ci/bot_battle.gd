@@ -1,7 +1,8 @@
-# One bot battle, reached from a real campaign start, played to its end headless (issue 359 part c).
+# Shared headless bot harness. By default it plays one battle from a real campaign start (issue 359 part c).
 #   godot --headless --path godot --script res://tools/ci/bot_battle.gd [-- --seed N]
 # Issue 2739: add --unlocked FACTION ADMIRAL HULL after -- to buy and field that hull in two rules fights.
-# Nothing here types a run, a fleet or a battle: the campaign makes them with its own functions and buttons
+# Issue 2769: scenes/battle/test/enemy_boss_bot_test.gd reuses the scene playback and watchdog for fixed boss scenarios.
+# For campaign runs, the campaign makes the run, fleet and battle with its own functions and buttons
 # (titleScreen, newRunScreen, pickFaction, startRun, pickAspect, enterNode), exactly as godot/main/campaign_host.gd
 # wires it: external battle mode, battle_setup builds the rules battle through rules/battle_api.gd, and the real battle
 # scene (scenes/battle/battle.tscn, HUD, effects, world, sound) plays it with both sides on the game's AI (its --bot
@@ -66,6 +67,8 @@ func _process(_delta: float) -> bool:
 		return false
 	if log.script_errors > 0:
 		_fail("%d script error(s); the check stops at the first one" % log.script_errors)
+	elif log.unknown > 0:
+		_fail("%d unknown event line(s)" % log.unknown)
 	elif (Time.get_ticks_msec() - t0) / 1000.0 > LIMIT_S + 5.0:
 		_fail("the check did not end in %d s" % int(LIMIT_S))
 	return false
@@ -322,15 +325,25 @@ func _play_rules_battle(uid: String, tpl: String) -> String:
 
 func _play_battle() -> String:
 	if not _battle_ready(): return ""
-	# the real battle scene, as godot/main/main.gd play_api builds it, with both sides on the game's AI
+	var b = BattleScene.instantiate()
+	b.in_campaign = true
+	b.args["sector_setting"] = World.sector_setting(C.RUN)
+	var out := await _play_scene(b)
+	if ended: return ""
+	var res := str(out.get("result", ""))
+	print("bot battle: result %s after %d rounds, %d enemy ships destroyed, %d of ours lost, %.1f s real time" % [res, int(out.get("rounds", 0)), int(out.get("killed", 0)), int(out.get("lost", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
+	var settled := _settle_battle(res, out.get("errors", []))
+	await _close_scene(b)
+	return settled
+
+
+func _play_scene(b, label := "the battle") -> Dictionary:
+	# The real battle scene, with both sides on the game's AI and the normal playback queue.
 	Engine.time_scale = 40.0   # as main.gd --bot-runs (--fast default)
 	Engine.max_fps = 0
-	var b = BattleScene.instantiate()
 	b.external = true
 	b.bot = true
-	b.in_campaign = true
 	b.can_retreat = false
-	b.args["sector_setting"] = World.sector_setting(C.RUN)
 	root.add_child(b)
 	var out := {}
 	var done := [false]
@@ -338,18 +351,19 @@ func _play_battle() -> String:
 	b.begin_with(api)
 	while not done[0]:
 		await process_frame
-		if ended: return ""   # the watchdog has already failed the check
+		if ended: return {}   # the watchdog has already failed the check
 		if (Time.get_ticks_msec() - t0) / 1000.0 > LIMIT_S:
-			_fail("the battle did not end in %d s (phase %s, round %s)" % [int(LIMIT_S), str(api.phase), str(b.V.get("round") if b.V is Dictionary else "?")]); return ""
+			_fail("%s did not end within the check's %d s limit (phase %s, round %s)" % [label, int(LIMIT_S), str(api.phase), str(b.V.get("round") if b.V is Dictionary else "?")])
+			return {}
 	Engine.time_scale = 1.0
-	var res := str(out.get("result", ""))
-	print("bot battle: result %s after %d rounds, %d enemy ships destroyed, %d of ours lost, %.1f s real time" % [res, int(out.get("rounds", 0)), int(out.get("killed", 0)), int(out.get("lost", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
-	var settled := _settle_battle(res, out.get("errors", []))
+	return out
+
+
+func _close_scene(b) -> void:
 	b.queue_free()
 	await process_frame
 	await process_frame
 	load("res://render/static_caches.gd").clear_all()   # issue 1204: the game's one list of GPU-holding statics
-	return settled
 
 
 func _settle_battle(res: String, errors := []) -> String:
