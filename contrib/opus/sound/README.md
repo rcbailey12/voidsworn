@@ -131,7 +131,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - The [generation plan](elevenlabs_waveh_reroll.json) stages four takes each for Neon's 17 failed rows and the
   10 added by [Ryan's Dec 1 picks](waveh_picks_ryan_1201.json). Rocket charge and Glasswright ship drive move from
   top-ups to full redos. The four remaining top-ups get three takes each. The full batch is 120 takes, estimated
-  at 10,036 credits, with the same hard stop in `max_credits`. No paid calls in this job.
+  at 10,052 credits, with the same hard stop in `max_credits`. No paid calls in this job.
 - From the repo root, dry-run the re-roll list just like `sound_waveh.bat --dry`. The existing launcher still
   points at the first Wave H batch.
 
@@ -154,6 +154,30 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - The three alien bodies stay scratch-only until the keeper pass. Check that their main body is within 90 to
   280 Hz at 1x and still audible at 0.5x. Update the staged body-set mapping to the approved sets and keep the
   original attack and body windows. No runtime files change here.
+
+## Wave I (issue 2612, staged only)
+
+- [Generation plan](elevenlabs_wavei.json) and [wiring plan](wiring_wavei.json) cover 23 routes at four candidates
+  each. Sixteen are bio or glass death and explosion variants. The other seven are the Chorus grapple overlay,
+  heavy-hit base debris, Eclipse Null Lance charge and wreck, both outcome stings, and the alternate engine fallback.
+  The routes and their old layers were checked against main `c1070ec6e` using Neon's issue 2606 review.
+  `boom_l.chorus` and `death_crack.ithar` already have recorded variants and stay as they are.
+- The Board can preview the batch with the command below. Expect 92 takes and an estimate of 5,744 credits.
+  This is a dry run and sends nothing. No paid calls or game wiring are part of this job.
+
+  ```powershell
+  node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_wavei.json --out "$env:TEMP/elevenlabs_wavei_dry" --max-credits 5744 --dry
+  ```
+
+- After Neon reviews and Ryan picks, master and compare against the current playback. Use Wave H's scratch-copy
+  process for whole-route replacements and retain their timing. Handle the two partial replacements separately.
+  The Chorus grapple keeps its recorded base underneath the new overlay. The heavy hit keeps its primary impact
+  and only swaps the delayed debris layer, then gets its base take gains measured again.
+- The Null Lance still charges once before its first shot, and the stings still play only when the battle-end
+  music cannot. The engine fallback stays a mono loop and does not replace a named Wave H ship or craft drive.
+- `next_hooks` records proposed cues for silent or generic battle events, including resurrection, fire and damage
+  ticks, gravity pulls, section loss and abilities. It adds no generation or wiring rows. Wave H rerolls, shadowed
+  weapon bases, and material-only gaps beyond the requested Eclipse wreck are outside this batch.
 
 ## Battle and map music (issue 2485, wired Dec 1 2026)
 
