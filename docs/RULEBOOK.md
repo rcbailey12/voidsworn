@@ -201,7 +201,7 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
-| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), plus Muse as an additional reviewer on the same work (different models), not only when Neon is down | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
+| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), review only since R527; when Neon is out, the Board (Opus) reviews (R528). Muse is not a reviewer of actual work (R528). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation. Keep admiral portraits in the approved Codex style across factions (issues 2484 and 2621). Neon reviews the sheet before Ryan sees it (2653). | better image gen (R451, R444) |
 | Ideation and legs | Grok and Google Flash, through Muse: a leg in every Muse action, beside DeepSeek and Qwen (R231) | free and broad; Qwen's daily cap emptied three seats on Nov 12 |
 
@@ -281,9 +281,12 @@ work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
 (2.17). The issue body carries that trace before any build run. A reviewer from a different model family checks the fix against the trace (R501).
-Codex reviews Claude or Opus work with gpt-6.2-sol for code and gpt-6.2-astra for big plans and roadmap reviews (R502).
-A Codex build gets a Claude review thread. Muse and Artoo can read either.
-For visuals, audio and effects, Neon and Muse also review under 2.6 (R516). Use the independent-audit checks for the work listed in 3.13.
+**One reviewer per pull request, two rounds at most (R532).** The reviewer is from a different family than the builder: the
+Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex sol for Board-built code. Artoo's notes
+come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
+the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
+opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse does
+not review actual work (R528). Use the independent-audit checks for the work listed in 3.13.
 Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
@@ -314,8 +317,9 @@ Why: PR 327 merged without its bake scripts (R157). Set: Board.
 high for the Board, audits and design passes; medium for first builds judged by eye; low for well-specified code. Why: a miss on
 a look costs a whole extra round (R168). Set: Board.
 
-2.15 **The repo is the record.** Rulings go to FINDINGS with Ryan's words and the problem he was reacting to; board state to
-LOOP.md; rules to this book. Why: the other models only see the repo. Set: Ryan (project instructions; R189).
+2.15 **The repo is the record.** Standing rulings go to FINDINGS with Ryan's words and the problem he was reacting to; a one-off
+job decision stays in that job's issue body (no FINDINGS row, R532); board state to LOOP.md, once per batch, not per job; rules
+to this book. Why: the other models only see the repo. Set: Ryan (project instructions; R189).
 
 2.16 **Argon stays off.** Why: "My subscription ran out and it just wasn't that useful to justify the cost" (R216). Ends when
 Ryan pays for it again. Set: Ryan, Nov 5 and 11 (R216).
