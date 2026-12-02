@@ -25,7 +25,7 @@ class FakeBattle extends Node:
 	signal cover_dropped(surface_mesh_pipes: int, drop_us: int)
 	var warming := true
 	var pipe_base := -1
-	var hud: FakeHud = null
+	var hud: Node = null
 
 
 func _init() -> void:
@@ -303,7 +303,7 @@ func _run() -> void:
 	ship_a.free()
 	SHIP_VIEW.clear_look_cache()
 
-	# 6. load_1434 cover-drop handoff, completed uncovered draw collector, and 50 ms gates (issue 2655 runs 3-4).
+	# 6. load_1434 cover-drop handoff, completed uncovered draw collector, and 50 ms gates (issue 2655 runs 3-5).
 	var battle_res: Script = BATTLE_SCRIPT
 	var has_drop_sig := false
 	for s in battle_res.get_script_signal_list():
@@ -317,6 +317,34 @@ func _run() -> void:
 			break
 	_check(has_drop_sig and has_sm_helper,
 		"battle.gd exposes cover_dropped signal and _pipe_surface_mesh_count helper")
+
+	# Muse note 3: tie the bench's cover check to battle.gd's real HUD.load_cover node and fail closed
+	# when hud is missing or load_cover is renamed.
+	var real_hud = BATTLE_SCRIPT.HUD.new()
+	var real_b := FakeBattle.new()
+	real_b.warming = false
+	real_b.hud = null
+	root.add_child(real_b)
+	_check(not LOAD_BENCH._is_battle_uncovered(real_b),
+		"missing hud fails closed as covered")
+	var renamed_hud := Node.new()
+	real_b.add_child(renamed_hud)
+	real_b.set("hud", renamed_hud)
+	_check(not LOAD_BENCH._is_battle_uncovered(real_b),
+		"hud without load_cover property fails closed as covered")
+	renamed_hud.free()
+	real_b.add_child(real_hud)
+	real_b.set("hud", real_hud)
+	_check("load_cover" in real_hud,
+		"battle.gd real HUD exposes load_cover")
+	real_hud.loading(true)
+	_check(real_hud.load_cover is ColorRect and real_hud.load_cover.is_visible_in_tree()
+		and not LOAD_BENCH._is_battle_uncovered(real_b),
+		"battle.gd real HUD loading(true) creates visible load_cover and marks battle covered")
+	real_hud.loading(false)
+	_check(real_hud.load_cover == null and LOAD_BENCH._is_battle_uncovered(real_b),
+		"battle.gd real HUD loading(false) clears load_cover and marks battle uncovered")
+	real_b.free()
 
 	var base_gate := {
 		"trace_written": true,

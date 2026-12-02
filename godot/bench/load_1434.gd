@@ -248,10 +248,12 @@ static func _is_battle_uncovered(node) -> bool:
 	if bool(node.get("warming")):
 		return false
 	var hud = node.get("hud")
-	if hud != null and is_instance_valid(hud):
-		var cv = hud.get("load_cover")
-		if cv is CanvasItem and is_instance_valid(cv) and (cv as CanvasItem).is_visible_in_tree():
-			return false
+	# Fail closed if the battle has no HUD or if HUD renames load_cover (Muse note 3).
+	if hud == null or not is_instance_valid(hud) or not ("load_cover" in hud):
+		return false
+	var cv = hud.get("load_cover")
+	if cv is CanvasItem and is_instance_valid(cv) and (cv as CanvasItem).is_visible_in_tree():
+		return false
 	return true
 
 

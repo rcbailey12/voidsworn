@@ -733,35 +733,66 @@ static func separate_imported_rooms(root: Node3D) -> void:
 				_partition_rooms(part)
 
 
-static func _surface_lods(src: ArrayMesh, si: int) -> Dictionary:
-	var surf := RenderingServer.mesh_get_surface(src.get_rid(), si)
+static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
 	var raw_lods: Array = surf.get("lods", [])
 	if raw_lods.is_empty():
 		return {"ok": true, "lods": {}}
+	var vertex_count := int(surf.get("vertex_count", 0))
+	if vertex_count <= 0:
+		return {"ok": false, "lods": {}}
+	# Godot packs 16-bit indices when max vertex index fits in u16 (vertex_count <= 65536), else u32.
+	var stride := 2 if vertex_count <= 65536 else 4
 	var index_count := int(surf.get("index_count", 0))
-	var index_bytes: PackedByteArray = surf.get("index_data", PackedByteArray())
-	var stride := (index_bytes.size() / index_count) if index_count > 0 else 0
-	if stride != 2 and stride != 4:
-		var vertex_count := int(surf.get("vertex_count", 0))
-		stride = 2 if vertex_count <= 65535 else 4
+	var index_bytes: PackedByteArray = surf.get("index_data", PackedByteArray()) if surf.get("index_data") is PackedByteArray else PackedByteArray()
+	if index_count > 0 and index_bytes.size() != index_count * stride:
+		return {"ok": false, "lods": {}}
+	var primitive := int(surf.get("primitive", Mesh.PRIMITIVE_TRIANGLES))
 	var out := {}
 	for lod in raw_lods:
 		if not (lod is Dictionary):
 			return {"ok": false, "lods": {}}
-		var data: PackedByteArray = lod.get("index_data", PackedByteArray())
+		var raw_data = lod.get("index_data")
+		if not (raw_data is PackedByteArray):
+			return {"ok": false, "lods": {}}
+		var data: PackedByteArray = raw_data
 		if data.is_empty() or data.size() % stride != 0:
 			return {"ok": false, "lods": {}}
 		var n := data.size() / stride
+		if index_count > 0 and n >= index_count:
+			return {"ok": false, "lods": {}}
+		if primitive == Mesh.PRIMITIVE_TRIANGLES and (n < 3 or n % 3 != 0):
+			return {"ok": false, "lods": {}}
 		var indices := PackedInt32Array()
 		indices.resize(n)
 		if stride == 2:
 			for k in n:
-				indices[k] = data.decode_u16(k * 2)
+				var idx := data.decode_u16(k * 2)
+				if idx < 0 or idx >= vertex_count:
+					return {"ok": false, "lods": {}}
+				indices[k] = idx
 		else:
 			for k in n:
-				indices[k] = data.decode_u32(k * 4)
-		out[float(lod.get("edge_length", 0.0))] = indices
+				var idx := data.decode_u32(k * 4)
+				if idx < 0 or idx >= vertex_count:
+					return {"ok": false, "lods": {}}
+				indices[k] = idx
+		if primitive == Mesh.PRIMITIVE_TRIANGLES:
+			var has_tri := false
+			for t in range(0, n, 3):
+				if indices[t] != indices[t + 1] and indices[t + 1] != indices[t + 2] and indices[t] != indices[t + 2]:
+					has_tri = true
+					break
+			if not has_tri:
+				return {"ok": false, "lods": {}}
+		var edge := float(lod.get("edge_length", 0.0))
+		if out.has(edge):
+			return {"ok": false, "lods": {}}
+		out[edge] = indices
 	return {"ok": out.size() == raw_lods.size(), "lods": out}
+
+
+static func _surface_lods(src: ArrayMesh, si: int) -> Dictionary:
+	return _decode_surface_lods(RenderingServer.mesh_get_surface(src.get_rid(), si))
 
 
 static func _partition_rooms(mi: MeshInstance3D) -> void:
@@ -1161,18 +1192,34 @@ static func _read_geometry_surface(read: Array) -> void:
 		surfaces.append([read[3], arrays[Mesh.ARRAY_VERTEX], indices, read[4], read[5]])
 
 
+# Whitelist of surface attribute bits supported by the raw position/index worker decode.
+# Any unsupported flag (2D vertices, dynamic update, empty vertex array, skinning/bones,
+# or unknown future flags) fails the check and falls back to surface_get_arrays.
+const RAW_GEO_SUPPORTED_ATTRS := (
+	Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
+	| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2
+	| Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_CUSTOM1 | Mesh.ARRAY_FORMAT_CUSTOM2 | Mesh.ARRAY_FORMAT_CUSTOM3
+	| Mesh.ARRAY_FORMAT_INDEX
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
+)
+
+
 # Pull only packed position and index bytes on the main thread so large hulls
 # decode vertices on the worker thread instead of unpacking unused attributes.
 static func _pack_raw_geometry_surface(raw: Dictionary) -> Dictionary:
 	if raw.is_empty():
 		return {}
 	var fmt := int(raw.get("format", 0))
-	if (fmt & Mesh.ARRAY_FORMAT_VERTEX) == 0 or (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES) != 0:
-		return {}
-	if (fmt & Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE) != 0:
+	if (fmt & Mesh.ARRAY_FORMAT_VERTEX) == 0:
 		return {}
 	var ver_mask := RenderingServer.ARRAY_FLAG_FORMAT_VERSION_MASK << RenderingServer.ARRAY_FLAG_FORMAT_VERSION_SHIFT
 	if (fmt & ver_mask) != RenderingServer.ARRAY_FLAG_FORMAT_CURRENT_VERSION:
+		return {}
+	var allowed_mask := RAW_GEO_SUPPORTED_ATTRS | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | ver_mask
+	if (fmt & ~allowed_mask) != 0:
 		return {}
 	var vcnt := int(raw.get("vertex_count", 0))
 	if vcnt <= 0:
@@ -1180,13 +1227,19 @@ static func _pack_raw_geometry_surface(raw: Dictionary) -> Dictionary:
 	var compressed := (fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0
 	if compressed and (fmt & Mesh.ARRAY_FORMAT_NORMAL) == 0:
 		return {}
-	var vb = raw.get("vertex_data")
 	var pos_stride := 8 if compressed else 12
-	if not (vb is PackedByteArray) or (vb as PackedByteArray).size() < vcnt * pos_stride:
+	if RenderingServer.mesh_surface_get_format_offset(fmt, vcnt, Mesh.ARRAY_VERTEX) != 0:
+		return {}
+	if RenderingServer.mesh_surface_get_format_vertex_stride(fmt, vcnt) != pos_stride:
+		return {}
+	var nt_stride := RenderingServer.mesh_surface_get_format_normal_tangent_stride(fmt, vcnt)
+	var vb = raw.get("vertex_data")
+	if not (vb is PackedByteArray) or (vb as PackedByteArray).size() != vcnt * (pos_stride + nt_stride):
 		return {}
 	var icnt := int(raw.get("index_count", 0))
 	var ib: PackedByteArray = raw.get("index_data", PackedByteArray()) if raw.get("index_data") is PackedByteArray else PackedByteArray()
-	if icnt > 0 and ib.size() != icnt * 2 and ib.size() != icnt * 4:
+	var expected_istride := 2 if vcnt <= 65536 else 4
+	if icnt > 0 and ib.size() != icnt * expected_istride:
 		return {}
 	var aabb = raw.get("aabb")
 	if compressed and not (aabb is AABB):
