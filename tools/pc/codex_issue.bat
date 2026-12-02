@@ -21,6 +21,8 @@ rem work/ or opus/), CODEX_TEST_SPARSE lists the only folders a lean test clone 
 rem From a lane checkout, "checks <existing output folder>" runs just the production check step.
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
+if /i "%~1"=="agent-profile" goto :agent_profile
+if /i "%~1"=="agent-checks" goto :agent_checks
 rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
 if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
 set "N=%~1"
@@ -176,24 +178,15 @@ set "TMO_ERR_LOG="
 set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
-rem Give comment reviews write access to their evidence folder, not the whole runner output.
-set "REVIEW_EVIDENCE="
-set "REVIEW_DIR_ARG="
-set /p REVIEW_EVIDENCE=<"%O%\review_evidence_path.txt"
-if defined REVIEW_EVIDENCE set REVIEW_DIR_ARG=--add-dir "%REVIEW_EVIDENCE%"
-if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%APPDATA%\npm\codex.cmd" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
-set "CX=%ERRORLEVEL%"
-goto :ran
-:testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1
-set "CX=%ERRORLEVEL%"
-:ran
+%COMMON% agent-run "%O%" codex_issue.bat
+set "AGENT_GUARD_EXIT=%ERRORLEVEL%"
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
 set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_COMPLETE_FILE="
+if not "%AGENT_GUARD_EXIT%"=="0" goto :probefail
+set /p CX=<"%O%\exit.txt" || goto :probefail
 echo codex exit %CX% >> "%O%\result.txt"
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
@@ -250,6 +243,7 @@ rem A chain needs green runner checks as well as a confirmed non-partial push.
 if defined PARTIAL goto :afterchecks
 if "%PC_RUNNER_TEST%"=="1" goto :afterchecks
 call :checks "%O%"
+if errorlevel 14 goto :profilefail
 :afterchecks
 %PS% msg %N% "%R%" "%O%"
 if errorlevel 1 goto :guardfail
@@ -330,6 +324,8 @@ echo could not read the issue >> "%O%\result.txt"
 %COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 6
+:profilefail
+echo game profile check failed: nothing committed or pushed by the runner >> "%O%\result.txt"
 :probefail
 if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 if exist "%R%\CODEX_TASK.md" move /y "%R%\CODEX_TASK.md" "%O%\CODEX_TASK.md" >> "%O%\result.txt" 2>&1
@@ -353,6 +349,23 @@ rem The installed legacy codex_board.bat still calls codex_board.ps1, which uses
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" powershell -NoProfile -Command "$f=Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\board\queued.txt'; if (Test-Path -LiteralPath $f) { [IO.File]::WriteAllLines($f, [string[]](@(Get-Content -LiteralPath $f) -ne $env:N)) }"
 popd
 exit /b 9
+
+:agent_profile
+rem This child is launched by agent-run with private APPDATA and LOCALAPPDATA.
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+rem Give comment reviews write access to their evidence folder, not the whole runner output.
+set "REVIEW_EVIDENCE="
+set "REVIEW_DIR_ARG="
+set /p REVIEW_EVIDENCE=<"%O%\review_evidence_path.txt"
+if defined REVIEW_EVIDENCE set REVIEW_DIR_ARG=--add-dir "%REVIEW_EVIDENCE%"
+if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
+call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+exit /b %ERRORLEVEL%
+:testagent
+call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1
+exit /b %ERRORLEVEL%
 
 :scratch_handoff
 if not "%PUSHMODE%"=="real" exit /b 0
@@ -391,36 +404,49 @@ endlocal & exit /b %ERRORLEVEL%
 :checks_only
 if "%~2"=="" exit /b 2
 set "COMMON=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%runner_common.ps1""
-call :checks "%~2"
+set "O=%~f2"
+call :checks "%O%" manual
 exit /b %ERRORLEVEL%
 
 :checks
-setlocal
 set "CHECKS_OK=0"
-set "CHECKS_EXIT=1"
 set "NODE_EXIT=14"
 set "PARITY_EXIT=14"
+> "%~1\check_exits.txt" echo.
+if /i "%~2"=="manual" (
+  > "%~1\checks_node.txt" echo.
+  goto :checks_run
+)
 call :prepare_check_scratch "%~1" > "%~1\checks_node.txt" 2>&1
 if errorlevel 1 (
   > "%~1\checks_parity.txt" echo parity not started: TEMP scratch is not usable
   goto :checks_done
 )
-if defined PC_RUN_SCRATCH (
-  set "TEMP=%PC_RUN_SCRATCH%"
-  set "TMP=%PC_RUN_SCRATCH%"
-  set "TMPDIR=%PC_RUN_SCRATCH%"
+:checks_run
+%COMMON% checks-run "%~1" codex_issue.bat %~2
+if errorlevel 1 exit /b 14
+for /f "usebackq tokens=1,2" %%I in ("%~1\check_exits.txt") do (
+  set "NODE_EXIT=%%I"
+  set "PARITY_EXIT=%%J"
 )
+:checks_done
+echo checks: node exit %NODE_EXIT%, parity exit %PARITY_EXIT% >> "%~1\result.txt"
+if "%NODE_EXIT%"=="0" if "%PARITY_EXIT%"=="0" set "CHECKS_OK=1"
+if "%CHECKS_OK%"=="1" exit /b 0
+exit /b 1
+
+:agent_checks
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
 rem Issue 1739: lane D hit the 3600 s total cap with checks still advancing. The suite also buffers a row's
 rem output until that row finishes. Let its longest row (1800 s) reach its own cap before the idle watchdog fires.
 set "CHECKS_PREV_IDLE=%TMO_IDLE_S%"
 set "TMO_IDLE_S=1860"
-call "%TP%tmo.bat" 5400 node contrib\opus\tools\run_all_checks.js >> "%~1\checks_node.txt" 2>&1
+call "%TP%tmo.bat" 5400 node contrib\opus\tools\run_all_checks.js >> "%O%\checks_node.txt" 2>&1
 set "NODE_EXIT=%ERRORLEVEL%"
 set "TMO_IDLE_S=%CHECKS_PREV_IDLE%"
-call "%TP%tmo.bat" 1500 "%COMSPEC%" /c tools\pc\parity.bat nopause > "%~1\checks_parity.txt" 2>&1
+call "%TP%tmo.bat" 1500 "%COMSPEC%" /c tools\pc\parity.bat nopause > "%O%\checks_parity.txt" 2>&1
 set "PARITY_EXIT=%ERRORLEVEL%"
-if "%NODE_EXIT%"=="0" if "%PARITY_EXIT%"=="0" set "CHECKS_OK=1"
-if "%CHECKS_OK%"=="1" set "CHECKS_EXIT=0"
-:checks_done
-echo checks: node exit %NODE_EXIT%, parity exit %PARITY_EXIT% >> "%~1\result.txt"
-endlocal & set "NODE_EXIT=%NODE_EXIT%" & set "PARITY_EXIT=%PARITY_EXIT%" & set "CHECKS_OK=%CHECKS_OK%" & exit /b %CHECKS_EXIT%
+> "%O%\check_exits.txt" echo %NODE_EXIT% %PARITY_EXIT%
+exit /b 0

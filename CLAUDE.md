@@ -16,4 +16,4 @@ to Claude.
 - Skills: edit `.agents/skills/`, then run `node contrib/opus/tools/sync_skills.js`; never edit `.claude/skills/` by hand.
 - Rules changes go into Godot only (R405, RULEBOOK 3.1). The root JS rules files are frozen history.
 - The Board thread in the Claude Code Project owns the board and its merges (R119, RULEBOOK 2.1); worker threads never merge
-  their own PRs. The Board starts Codex jobs through the PC queue as described in AGENTS.md. LOOP.md holds the live seat state.
+  their own PRs. To start a Codex job, use the Board's lane queue described in `docs/playbooks/pc.md` under "Codex lanes".
