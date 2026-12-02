@@ -722,13 +722,27 @@ function Update-PcDiskAlert($pcRoot, $free, $floor, [string[]]$reasons = @(), [s
     if ($alertLock) { $alertLock.Dispose() }
   }
 }
-function Invoke-RunnerDiskJanitor([switch]$Background) {
+function Invoke-RunnerDiskJanitor($pcRoot, [switch]$Background) {
   $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
+  try {
+    $live = Join-Path $pcRoot 'tools_live'
+    $pointer = Get-Item -LiteralPath (Join-Path $live 'current.txt') -Force
+    Assert-PlainDirectory $pointer.Directory
+    if ($pointer -isnot [IO.FileInfo] -or ($pointer.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'current.txt is not a plain file' }
+    $version = [IO.File]::ReadAllText($pointer.FullName).Trim()
+    if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'current.txt does not name a tools version' }
+    $scriptFile = Get-Item -LiteralPath (Join-Path $live "$version/pc/janitor.ps1") -Force
+    Assert-PlainDirectory $scriptFile.Directory
+    if ($scriptFile -isnot [IO.FileInfo] -or ($scriptFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'janitor.ps1 is not a plain file' }
+    $janitorScript = $scriptFile.FullName
+  } catch { Log "WARNING: tools_live janitor unavailable ($($_.Exception.Message)); using lane copy $janitorScript" }
   try {
     if ($Background) {
       # PR 2551: above the floor, the cleanup never holds the job's startup path.
       $psExe = (Get-Process -Id $PID).Path
-      Start-Process -FilePath $psExe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Quote $janitorScript),'--low-space') -WorkingDirectory $PSHOME -WindowStyle Hidden
+      $options = @{ WorkingDirectory = $PSHOME }
+      if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $options.WindowStyle = 'Hidden' }
+      Start-Process @options -FilePath $psExe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Quote $janitorScript),'--low-space')
     } else {
       & $janitorScript --low-space | Out-Host
       if ($LASTEXITCODE) { Log "janitor exited with code $LASTEXITCODE" }
@@ -739,7 +753,7 @@ function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
   if ($free -ge $floor * 1GB) { return $free }
   Log "drive $($drive.Name.TrimEnd('\')) is below the $floor GB floor; running blocking cleanup"
   while ($free -lt $floor * 1GB) {
-    Invoke-RunnerDiskJanitor
+    Invoke-RunnerDiskJanitor $pcRoot
     $free = Read-PcFreeBytes $drive
     if ($free -ge $floor * 1GB) { break }
     Update-PcDiskAlert $pcRoot $free $floor @('Cleanup did not restore space. Check the queue log for a lock, pause, GPU deferral or janitor error.') -Fallback
@@ -1277,7 +1291,6 @@ function Clear-KeptCheckout($copy, $mirror, $dryRun, $now, $salvageRoot, $salvag
     if ($salvageRoot -and ($state.Local.Count -or $state.Status.Count -ne $state.Caches.Count)) {
       if ($stats.WorktreeLatest -gt $now.AddDays(-1)) { throw 'holds local work and was touched in the last day' }
       $backup = Join-Path $salvageRoot $salvageName
-      if (Test-Path -LiteralPath $backup) { throw "salvage destination already exists: $backup" }
       $reason = 'after checked salvage of local work'
       if (-not $dryRun) { Save-CheckoutSalvage $candidate $mirror $state $backup }
     }
@@ -2717,7 +2730,7 @@ try {
         $free = Wait-PcDiskFloor $pcRoot $drive $free $floor
       } elseif ($free -lt $limits.Target * 1GB) {
         Log "drive $root is below janitor_free_gb=$($limits.Target) but meets the $floor GB job floor; starting cleanup in the background"
-        Invoke-RunnerDiskJanitor -Background
+        Invoke-RunnerDiskJanitor $pcRoot -Background
       }
       Update-PcDiskAlert $pcRoot $free $floor
     }

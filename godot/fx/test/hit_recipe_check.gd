@@ -252,6 +252,18 @@ func _impact_tiers() -> void:
 						glints += 1
 				if int(sprites.pending[j + 18]) == 13:
 					contrast = Vector3(sprites.pending[j + 12], sprites.pending[j + 13], sprites.pending[j + 14]).is_equal_approx(Vector3(sh.r, sh.g, sh.b))
+			if LAYERS.on("shield"):
+				# issue 2436: the shield layer draws the contact as a baked arc (lw_shield_arc_*) in place of the kind 13
+				# flare, tinted with the same near-white contact colour; play the clock until it shows and read its tint
+				for _s in 60:
+					var arc: MeshInstance3D = null
+					for pic in fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false):
+						arc = pic
+					if arc != null:
+						var tint: Vector3 = (arc.material_override as ShaderMaterial).get_shader_parameter("weapon_tint")
+						contrast = tint.is_equal_approx(Vector3(sh.r, sh.g, sh.b))
+						break
+					fx.step(0.05)
 			var mat: ShaderMaterial = target._shield_mat
 			var rim: Vector3 = mat.get_shader_parameter("col")
 			_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
@@ -352,8 +364,11 @@ func _substance_hits() -> void:
 			var kinds: Dictionary = fx.spr_kinds
 			var lamp: Color = fx._lev[-1][4] if not fx._lev.is_empty() else Color.BLACK
 			if faction == "ithar":
+				# issue 2436 run 2: with the impact layer on, glass throws the baked crystal slivers, not plate pieces
+				var shards: bool = _lw_has(fx, "lw_impact_shards") and not _lw_has(fx, "lw_impact_debris") \
+					if _lw_debris() else _glass_shards(plate)
 				_check(lamp.is_equal_approx(target.fac.damage_glow) and lamp.b >= lamp.g and lamp.g > lamp.r
-					and not kinds.has(27) and not kinds.has(19) and _glass_shards(plate),
+					and not kinds.has(27) and not kinds.has(19) and shards,
 					label + ": stored white light and unheated crystal shards")
 			elif faction == "chorus":
 				_check(plate.emitted == 0 and kinds.has(15) and kinds.has(20) and not kinds.has(27) and not kinds.has(19)
@@ -366,7 +381,11 @@ func _substance_hits() -> void:
 			else:
 				# issue 2419: with the sparks layer on, its embers are drawn in its own pool (fx.pools["lsp"]), not as kind 19
 				var embers := kinds.has(19) or (LAYERS.on("sparks") and fx.pools.has("lsp") and int(fx.pools["lsp"].emitted) > 0)
-				_check(plate.emitted > 0 and (look == "crit" or (kinds.has(27) and embers)),
+				var plates := plate.emitted > 0
+				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
+					embers = embers or _lw_has(fx, "lw_impact_embers")
+					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
+				_check(plates and (look == "crit" or (kinds.has(27) and embers)),
 					label + ": metal keeps its plates, soot and embers")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
@@ -386,6 +405,14 @@ func _substance_hits() -> void:
 			fx.release()
 			world.queue_free()
 			await process_frame
+
+
+# issue 2436: the impact layer drew this baked piece (fx/layers/impact.gd logs each one as [kind, size, life, colour])
+func _lw_has(fx, kind: String) -> bool:
+	for e in fx.dstate.get("impact_layer_log", []):
+		if e[0] == kind:
+			return true
+	return false
 
 
 func _glass_shards(plate: FRAGMENTS.Pool) -> bool:
@@ -409,6 +436,14 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 	if LAYERS.on("sparks") and fx.pools.has("lsp"):   # issue 2419: the sparks layer throws into its own pool
 		pools.append(fx.pools["lsp"])
 		thrown += int(fx.pools["lsp"].emitted)
+	if LAYERS.on("impact"):
+		# issue 2436 run 2: the impact layer's baked threads and embers take the hull's spark colour, logged as
+		# [kind, size, life, colour] in fx.dstate["impact_layer_log"]
+		for e in fx.dstate.get("impact_layer_log", []):
+			if String(e[0]).begins_with("lw_impact_threads") or e[0] == "lw_impact_embers":
+				if not (e[3] as Color).is_equal_approx(glow):
+					return false
+				thrown += 1
 	if thrown == 0:
 		return false
 	for pool in pools:
@@ -597,7 +632,8 @@ func _shield_torp_check() -> void:
 	fx.dstate["hit_log"] = []
 	var n0: int = fx.flash_area_log.size()
 	fx.volley("A", "torp", "T", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 8, "hull": 0, "section": "mid", "crit": false}]})
-	await _advance(fx, 2.5)
+	var torp_arc := await _arc_lit(fx, 2.5, "torp")
+	var drawn_lit: float = torp_arc["lit"]
 	var row_px := 0.0
 	for e in fx.dstate["hit_log"]:
 		if e["what"] == "flash" and e["fam"] == "shield":
@@ -607,6 +643,76 @@ func _shield_torp_check() -> void:
 		booked = maxf(booked, float(r[3]))
 	print("  shield torpedo: row %.0f px, booked %.0f px, limit disc %.0f px" % [row_px, booked, 2.0 * sqrt(fx.flash_limit_px2() / PI)])
 	_check(row_px > 0.0 and booked > 0.0 and booked <= row_px * 1.05 + 1.0, "a torpedo on a shield books at its row's size, not bigger")
+	if LAYERS.on("shield"):
+		# Codex on PR 2461: the drawn arc's lit tree (its quad on screen, times the bake's measured lit share) stays inside
+		# the booked disc, so nothing lit reaches past the booking
+		print("  shield torpedo arc: drawn lit %.0f px, booked %.0f px" % [drawn_lit, booked])
+		var torp_res := _arc_booking(fx, n0, torp_arc)
+		_check(drawn_lit > 0.0 and drawn_lit <= booked and drawn_lit <= torp_res, "shield layer: the drawn arc's lit tree fits inside its booking")
+	if LAYERS.on("shield"):
+		# issue 2436 (Astra on PR 2472, Codex on PR 2461): the same torpedo, a heavy shield hit (30 shield, the shared HEAVY
+		# tier) at the same camera, books and draws a bigger arc than the solid one above
+		await _advance(fx, 1.5)
+		var n1: int = fx.flash_area_log.size()
+		fx.volley("A", "torp", "T", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 30, "hull": 0, "section": "mid", "crit": false}]})
+		await _advance(fx, 2.5)
+		var heavy := 0.0
+		for r in fx.flash_area_log.slice(n1):
+			heavy = maxf(heavy, float(r[3]))
+		print("  shield torpedo severities: solid booked %.0f px, heavy booked %.0f px" % [booked, heavy])
+		_check(heavy > booked * 1.05, "shield layer: a heavy hit from the same torpedo books a bigger arc than a solid one")
+		# Codex on PR 2461: a shell arc (a battery round) also draws inside its own booking
+		await _advance(fx, 1.5)
+		var n2: int = fx.flash_area_log.size()
+		fx.volley("A", "battery", "T", {"weapon_id": "battery", "shots": [true], "hits": [{"shield": 6, "hull": 0, "section": "mid", "crit": false}]})
+		var shell_arc := await _arc_lit(fx, 1.5, "shell")
+		var shell_res := _arc_booking(fx, n2, shell_arc)
+		print("  shield shell arc: drawn lit %.0f px, its booking %.0f px" % [float(shell_arc["lit"]), shell_res])
+		_check(float(shell_arc["lit"]) > 0.0 and shell_res > 0.0 and float(shell_arc["lit"]) <= shell_res,
+			"shield layer: the shell arc's own flash booking covers its drawn lit tree")
 	fx.release()
 	world.queue_free()
 	await process_frame
+
+
+# issue 2436: step the effect clock and return the widest lit width (pixels at the flash counter's camera) any shield arc
+# picture of this piece (torp, shell or gauss) draws: its quad (the larger of its world size and its pixel floor, grown
+# 1.45 by the weapon shader) times the bake's measured lit share (shield.gd "lit")
+func _arc_lit(fx, seconds: float, piece: String) -> Dictionary:
+	var SHIELD = load("res://fx/layers/shield.gd")
+	var spec: Dictionary = {"torp": SHIELD.TORP, "shell": SHIELD.SHELL, "gauss": SHIELD.GAUSS}[piece]
+	var widest := 0.0
+	var at := {"lit": 0.0, "born": -1.0, "x": 0.0, "y": 0.0}
+	var end: float = fx.now + seconds
+	while fx.now < end:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		for mi in fx.find_children("fx_weapon_" + String(spec["kind"]) + "*", "MeshInstance3D", true, false):
+			if not mi.visible or mi.material_override == null:
+				continue
+			var m: ShaderMaterial = mi.material_override
+			var born := float(m.get_shader_parameter("born"))
+			if fx.now < born or fx.now > born + float(m.get_shader_parameter("lifetime")):
+				continue
+			var quad: PackedFloat64Array = fx._flash_disc(mi.global_position, float(m.get_shader_parameter("extent")) / float(fx.unit),
+				float(m.get_shader_parameter("min_pixels")))
+			if quad.size() == 3 and quad[2] * SHIELD.QUAD_GROW * float(spec["lit"]) > widest:
+				widest = quad[2] * SHIELD.QUAD_GROW * float(spec["lit"])
+				at = {"lit": widest, "born": born, "x": quad[0], "y": quad[1]}
+	return at
+
+
+# Artoo on PR 2461: the flash counter's own reservation for that arc picture (same start, same screen centre), so a
+# missing or smaller booking fails; 0 when the counter holds none
+func _arc_booking(fx, from: int, arc: Dictionary) -> float:
+	var d := 0.0
+	for r in fx.flash_area_log.slice(from):
+		if absf(float(r[0]) - float(arc["born"])) < 0.002 and Vector2(float(r[1]) - float(arc["x"]), float(r[2]) - float(arc["y"])).length() < 2.0:
+			d = maxf(d, float(r[3]))
+	return d
+
+
+# issue 2436 run 2: the impact layer throws its baked chunk spray only when it does not keep today's hull fragments
+# (fx/layers/impact.gd KEEP_HULL_FRAGMENTS); with them kept, today's fragment rules apply with the layer on too.
+func _lw_debris() -> bool:
+	return LAYERS.on("impact") and not bool(load("res://fx/layers/impact.gd").KEEP_HULL_FRAGMENTS)

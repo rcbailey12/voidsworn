@@ -122,7 +122,10 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 				label + " harmonic does not overshoot the contact")
 			_check(_staging_diameter(ring, 0.15, scales_floor) > _staging_diameter(ring, 0.0, scales_floor),
 				"H3: " + label + " travelling wavefront grows from launch at camera 170")
-	_check(charge > 0, label + " gathers at the emitter before firing")
+	# issue 2436: with the muzzle layer on, the charge is its baked gather piece (fx/layers/muzzle.gd), checked below
+	var LYM = preload("res://fx/fx_layers.gd").mod("muzzle")
+	if LYM == null:
+		_check(charge > 0, label + " gathers at the emitter before firing")
 	_check(travel == (3 if weapon == "pulsar" else 0), label + " only Pulsar sends three faceted wavefronts down the beam")
 	var lenses := _rows("dst", 18, SH.DISTORT_BEAM)
 	_check(lenses.size() == expected_lenses, label + " lens count matches beam profile")
@@ -135,7 +138,18 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 	if glass:
 		_check(fx.pools["dst"].n_pending == 0 and not SH.RIBBON.contains("hint_screen_texture") and not SH.RING.contains("hint_screen_texture"),
 			label + " dispersion and shimmer emit light without screen refraction")
-	await _advance(fire + 0.70)
+	if LYM == null:
+		await _advance(fire + 0.70)
+	else:
+		await _advance(fire - 0.03)
+		var gathers := 0
+		for n in fx.get_children():
+			if n is MeshInstance3D and n.visible and String(n.name).begins_with("fx_weapon_lw_muzzle_gather_lance") \
+					and (n as Node3D).global_position.distance_to(SOURCE) < 2.0 \
+					and float(((n as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("born")) < fire:
+				gathers += 1
+		_check(gathers > 0, label + " gathers at the emitter before firing (muzzle layer piece)")
+		await _advance(0.73)
 	if calm:
 		_check(fx.flash_area_log.is_empty() and fx.flash_log.is_empty(), label + " books no hard flashes in Reduce Flashing")
 	print("  checked ", label)
