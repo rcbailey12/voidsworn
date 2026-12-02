@@ -280,11 +280,12 @@ func footFits(u, q, r, f, occ = null) -> bool:
 # The shared placement fix for a two-hex ship whose bow does not fit where it was put (deployment, a restored older save, a
 # rule that moved it): keep the pivot and facing if both hexes fit, else the nearest pivot (ring by ring, board order) where it
 # fits with the same facing, else the nearest fit with any facing. Draws no dice.
+# Returns false only if an active two-hex ship has no legal placement.
 func settleFoot(u, occ = null) -> bool:
-	if not _fp2(u) or jt(u.get("dead")) or jt(u.get("treeOff")): return false
+	if not _fp2(u) or jt(u.get("dead")) or jt(u.get("treeOff")): return true
 	if occ == null: occ = occMap()
 	var f0 := posmod(int(z0(u.get("facing"))), 6)
-	if footFits(u, u["q"], u["r"], f0, occ): return false
+	if footFits(u, u["q"], u["r"], f0, occ): return true
 	var hs = boardHexes()
 	for pass_ in range(2):
 		var best = null; var bd = 1e9
@@ -301,10 +302,13 @@ func settleFoot(u, occ = null) -> bool:
 			u["q"] = best[0].q; u["r"] = best[0].r; u["facing"] = best[1]
 			return true
 	return false
-func settleAllFeet() -> void:
-	if B == null: return
+# Return the first ship that could not fit, but still attempt each ship as at deployment.
+func settleAllFeet() -> Dictionary:
+	var blocked := {}
+	if B == null: return blocked
 	for u in B["units"]:
-		if _fp2(u): settleFoot(u)
+		if _fp2(u) and not settleFoot(u) and blocked.is_empty(): blocked = u
+	return blocked
 func axPx(q, r) -> Dictionary: return {"x": SQRT3 * (float(q) + float(r) / 2.0), "y": 1.5 * float(r)}
 # Speed (A3 timing, Oct 25): caches that cannot change a result.
 #  - angTo is a pure function of the two hexes, so it is memoised for the whole run.

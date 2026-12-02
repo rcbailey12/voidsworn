@@ -7,6 +7,7 @@ extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 
 const API := preload("res://rules/battle_api.gd")
+const SNAP := preload("res://rules/battle_snapshot.gd")
 const FIXTURE := {"seed": 2501, "fac": "hegemony", "enemies": ["h_boss", "h_picket"],
 	"kind": "boss", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "sector": 1}
 const TOP := ["ascendant", "h_boss", "c_boss", "b_boss", "i_boss", "d_boss"]
@@ -38,6 +39,7 @@ func _init() -> void:
 	_interactive_deploy()
 	_overburn_pivot_shot()
 	_pivot_swap()
+	_restore_footprint()
 	print("two_hex_2501 failures: ", failures)
 	quit(int(failures > 0))
 
@@ -347,6 +349,64 @@ func _settle() -> void:
 	_check(not R.footFits(b, 12, 8, 3), "the old state does not fit")
 	R.settleAllFeet()
 	_check(R.footFits(b, b["q"], b["r"], b["facing"]) and int(b["facing"]) == 3, "the shared fix finds the nearest fit and keeps the facing")
+
+
+func _restore_footprint() -> void:
+	api.round_saves = true
+	_start(["harrow"])
+	var ordinary := api.take_round_snapshot()
+	var resumed := API.new()
+	_check(resumed.load_rules() == "", "2664: the restore API loads rules")
+	_check(resumed.restore_round(ordinary["bytes"], ordinary["size"], ordinary["fp"]) == ""
+		and resumed.phase == "player" and int(resumed.R.B.round) == int(ordinary.round)
+		and resumed.take_round_snapshot().get("bytes") == ordinary.bytes, "2664: an ordinary round restores")
+
+	var state: Dictionary = SNAP.unpack(ordinary["bytes"], ordinary["size"])["root"]
+	state.B.round = 7
+	state.B.terrain = {}
+	state.run.credits = 2664
+	state.rng = 2664
+	var boss_id := ""
+	var next_q := 10
+	for u in state.B.units:
+		u.r = 8
+		u.facing = 3
+		if R.hx2(u):
+			u.q = 12
+			boss_id = str(u.id)
+		else:
+			u.q = next_q
+			next_q += 1
+	_check(boss_id != "" and next_q == 12, "2664: the fixture has a two-hex ship and two one-hex blockers")
+
+	var repairable := SNAP.pack(state)
+	_check(resumed.restore_round(repairable["bytes"], repairable["size"], ordinary["fp"]) == "", "2664: a blocked ship still restores if it can move")
+	var boss := {}
+	for u in resumed.R.B.units:
+		if str(u.id) == boss_id: boss = u
+	_check(not boss.is_empty() and int(boss.facing) == 3 and resumed.R.footFits(boss, boss.q, boss.r, boss.facing),
+		"2664: restore finds a legal footprint and keeps facing")
+
+	# Leave only the three occupied stern hexes. The ship's bow overlaps a blocker and there is nowhere to settle it.
+	state.cut = {}
+	state.hexes = []
+	for r in range(R.BH):
+		for c in range(R.BW):
+			var h: Dictionary = R.offToAx(c, r)
+			if r == 8 and int(h.q) in [10, 11, 12]: state.hexes.append(h)
+			else: state.cut[R.hkey(h.q, h.r)] = true
+	var crowded := SNAP.pack(state)
+	var live_battle: Dictionary = R.B
+	var live_run: Dictionary = R.RUN
+	var live_rng: int = R.rng.rng_s
+	var live_events: Array = R.events.duplicate()
+	var live_version := api.version
+	var live_origin_open: bool = R.onBoard(0, 0)
+	var why := api.restore_round(crowded["bytes"], crowded["size"], ordinary["fp"])
+	_check(why.contains(boss_id) and why.contains("no legal position"), "2664: the crowded round is refused with the ship and reason")
+	_check(is_same(R.B, live_battle) and is_same(R.RUN, live_run) and R.rng.rng_s == live_rng
+		and R.events == live_events and R.onBoard(0, 0) == live_origin_open and api.phase == "player" and api.version == live_version
+		and api.take_round_snapshot() == ordinary, "2664: refusal leaves the live battle, round save and events untouched")
 
 
 # Codex sol review on PR 2508 (452ca4a4): one check per finding.

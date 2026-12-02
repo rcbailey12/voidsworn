@@ -1230,11 +1230,11 @@ static func snapshot_fingerprint() -> String:
 # Put back a battle from take_round_snapshot() (after load_rules on a fresh API). Returns "" or why it cannot be restored. The
 # restored battle is at the start of its round, the player to act; the scene gets a round and a side event, as at any round start.
 func restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
-	_enter(); halted = ""
+	_enter()
 	if load_error != "":
 		_halt("rules tables are broken: " + load_error); _leave(true); return "rules tables are broken: " + load_error
 	var e := _i_restore_round(bytes, size, fp)
-	_leave(true)
+	_leave(e.is_empty())
 	return e
 func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	if R == null: return "rules not loaded"
@@ -1243,12 +1243,21 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	if u.has("error"): return str(u["error"])
 	var S = u["root"]
 	if not (S is Dictionary and int(S.get("v", 0)) == SNAP_V and S.get("B") is Dictionary and S.get("run") is Dictionary): return "the snapshot has the wrong shape"
+	# Settle against the decoded board with fresh caches before touching the live battle.
+	var board := RulesScript.new()
+	board.BW = R.BW; board.BH = R.BH; board.DIRS = R.DIRS; board.BLOCKING = R.BLOCKING
+	board.B = S["B"]; board.CUT = S["cut"]
+	var blocked := board.settleAllFeet()
+	if not blocked.is_empty():
+		var why := "two-hex ship %s has no legal position" % str(blocked["id"])
+		push_warning("round restore refused: " + why)
+		return why
+	halted = ""
 	R.not_ported = ""
 	R.RUN = S["run"]; R.B = S["B"]; R.ARENA = S["arena"]; R.CUT = S["cut"]; R.SOLID = S["solid"]; R.TERRAIN_META = S["tmeta"]; R.META = S["meta"]
 	R.end_cause = ""
 	R.UID = S["uid"]; R.AI_LEVEL = S["ai"]; R.rng.rng_s = int(S["rng"])
 	R.deferred = []; R.events.clear(); R._runfx = null; R._ob.clear()
-	R.settleAllFeet()   # R497: a two-hex ship whose bow has no room (a hand-edited or older state) moves to the nearest fit
 	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
 	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
