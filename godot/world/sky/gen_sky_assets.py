@@ -111,7 +111,6 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     yr = x * sr + (y * 0.5) * cr
 
     # Inclined ~58 degrees: minor axis compressed to 0.44 of major axis
-    # Scale galaxy comfortably inside the 2:1 frame so the outer halo dissolves naturally to 0 well before edges
     incl_aspect = np.float32(0.45)
     xd = xr / np.float32(0.58)
     yd = yr / np.float32(0.58 * incl_aspect)
@@ -155,17 +154,19 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
 
     env_inner = smoothstep(0.05, 0.20, rw)
     env_outer = np.exp(-np.power(rw / np.float32(0.54), np.float32(1.95)))
-    # Smooth border safety fade (far outside the natural halo falloff so no oval mask ever reads)
-    border_fade = (1.0 - smoothstep(0.84, 1.0, np.abs(frame_x))) * (1.0 - smoothstep(0.84, 1.0, np.abs(frame_y)))
+    # In the 2:1 plate this radial taper is elliptical. Start it inside the diffuse disc
+    # so the outer light and opacity die away together before they reach a texture edge.
+    frame_r = np.sqrt(frame_x * frame_x + frame_y * frame_y)
+    plate_fade = 1.0 - smoothstep(0.50, 0.92, frame_r)
 
     # Diffuse stellar disc continuum + sweeping luminous spiral arms (higher arm-to-interarm contrast)
-    disc_cont = np.exp(-rw * np.float32(3.35)) * np.float32(0.32) * (0.85 + 0.30 * n_clump) * border_fade
+    disc_cont = np.exp(-rw * np.float32(3.35)) * np.float32(0.32) * (0.85 + 0.30 * n_clump)
     arms_density = env_inner * env_outer * (
         arm_main * np.float32(1.10)
         + arm_core_ridge * np.float32(0.72)
         + arm_spur * np.float32(0.34)
         + arm_feather * np.float32(0.14)
-    ) * clump_mod * fine_mod * border_fade
+    ) * clump_mod * fine_mod
 
     # Razor-thin branching dark dust lanes hugging the INNER concave side of the bright arms
     # Sharp ridge profile so lanes slice cleanly WITHOUT muddying the bright blue arms!
@@ -177,7 +178,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
 
     # Near-side tilt: yd > 0 is the lower (closer) half of the disc slicing across the lower bulge
     near_side = smoothstep(-0.18, 0.25, yd)
-    dust_env = smoothstep(0.05, 0.14, rw) * (1.0 - smoothstep(0.52, 0.86, rw)) * border_fade
+    dust_env = smoothstep(0.05, 0.14, rw) * (1.0 - smoothstep(0.52, 0.86, rw))
     tau_dust = dust_env * (
         (dust_band2 * np.float32(2.4) + dust_band4 * np.float32(0.9)) * (np.float32(0.35) + dust_veins * np.float32(1.35))
         * (np.float32(0.55) + np.float32(0.75) * near_side)
@@ -187,7 +188,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     # Central bulge: warm 4200K golden-ivory Sersic core + soft exponential outer halo
     bulge_nuc = np.exp(-np.power(r_bulge / np.float32(0.032), np.float32(0.90))) * np.float32(1.75)
     bulge_mid = np.exp(-np.power(r_bulge / np.float32(0.120), np.float32(1.08))) * np.float32(0.76)
-    halo_soft = np.exp(-np.power(r_bulge / np.float32(0.36), np.float32(1.65))) * np.float32(0.085) * border_fade
+    halo_soft = np.exp(-np.power(r_bulge / np.float32(0.30), np.float32(1.8))) * np.float32(0.085)
 
     # Four-zone astrophysical colours (linear RGB)
     col_nucleus = np.array([1.00, 0.96, 0.87], dtype=np.float32)
@@ -247,7 +248,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
             rgb[y0:y1, x0:x1, :] += (prof * np.float32(lum))[..., None] * c
 
     # Keep discrete blue and coral knots out of the warm, smooth nucleus.
-    knot_zone = smoothstep(0.12, 0.29, r_bulge) * border_fade
+    knot_zone = smoothstep(0.12, 0.29, r_bulge) * plate_fade
     ob_prob = np.maximum(arms_density - np.float32(0.10), np.float32(0.0)) ** 2 * np.exp(-tau_dust * np.float32(1.2)) * knot_zone
     stamp_knots(
         count=2200,
@@ -276,16 +277,15 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     # Gentle soft-shoulder compression into [0, 1] linear so both arms and bulge retain full tonal separation
     rgb = np.maximum(rgb, np.float32(0.0))
     rgb_stored = rgb / (np.float32(1.0) + rgb * np.float32(0.42))
-    rgb_stored *= border_fade[..., None]
 
     # Optical opacity alpha: occludes background stars behind bulge, dense arms, and dark dust lanes
     lum = rgb_stored[..., 0] * np.float32(0.2126) + rgb_stored[..., 1] * np.float32(0.7152) + rgb_stored[..., 2] * np.float32(0.0722)
     alpha_light = smoothstep(0.006, 0.36, lum) * np.float32(0.90)
     alpha_dust = (np.float32(1.0) - np.exp(-tau_dust * np.float32(1.25))) * np.float32(0.92)
     alpha_bulge = smoothstep(0.26, 0.03, r_bulge) * np.float32(0.96)
-    alpha = np.clip(np.maximum(np.maximum(alpha_light, alpha_dust), alpha_bulge), 0.0, 1.0) * border_fade
+    alpha = np.clip(np.maximum(np.maximum(alpha_light, alpha_dust), alpha_bulge), 0.0, 1.0)
 
-    master = np.concatenate([rgb_stored, alpha[..., None]], axis=-1)
+    master = np.concatenate([rgb_stored, alpha[..., None]], axis=-1) * plate_fade[..., None]
 
     img_2048 = downsample_box2(master)
     img_1024 = downsample_box2(img_2048)

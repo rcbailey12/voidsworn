@@ -599,7 +599,9 @@ def main() -> None:
     parser.add_argument("raw_dir", type=Path)
     parser.add_argument("bench207_dir", type=Path)
     parser.add_argument("review_dir", type=Path)
+    parser.add_argument("--run", type=int, default=1, help="Run number shown on every sheet")
     a = parser.parse_args()
+    run_label = f"RUN {a.run} / LOOK-DEV"
 
     sys.path.insert(0, str(a.tools))
     from picture_provenance import Review, verify
@@ -630,7 +632,7 @@ def main() -> None:
     tw, th = 310, 310
     sheet_a = Image.new("RGB", (16 + 5 * (tw + 8), 720), (12, 15, 22))
     da = ImageDraw.Draw(sheet_a)
-    da.text((12, 8), "Sheet A: 4K Native 1:1 Hero Close-Ups (HS1, HS2, HS3, P1 2048, x12 Corona Audit)", font=f_title, fill="white")
+    da.text((12, 8), f"{run_label} | Sheet A: 4K Native 1:1 Hero Close-Ups (HS1, HS2, HS3, P1 2048, x12 Corona Audit)", font=f_title, fill="white")
     src_a = []
     hs3_patch = [math.inf] * 3
     a_items = [
@@ -666,7 +668,7 @@ def main() -> None:
     bw, bh = 370, 173
     sheet_b = Image.new("RGB", (16 + 4 * (bw + 8), 720), (12, 15, 22))
     db = ImageDraw.Draw(sheet_b)
-    db.text((12, 8), "Sheet B: Full In-Battle Cohesion (Top: Cam 170 Before / HS1 / HS2 / HS3; Bottom: Cam 26 HS1 / HS2 / HS3 / Ship Transit)", font=f_title, fill="white")
+    db.text((12, 8), f"{run_label} | Sheet B: Full In-Battle Cohesion (Top: Cam 170 Before / HS1 / HS2 / HS3; Bottom: Cam 26 HS1 / HS2 / HS3 / Ship Transit)", font=f_title, fill="white")
     src_b = []
     b_rows = [
         [("Before (Today) c170", "battle_before_c170.png"), ("HS1 + P1 + STB c170", "battle_hs1_c170.png"),
@@ -691,7 +693,7 @@ def main() -> None:
     sheet_c = Image.new("RGB", (16 + 4 * (cw + 8), 720), (12, 15, 22))
     dc = ImageDraw.Draw(sheet_c)
     pin_cnt = meta4k.get("stb_pinpoint_count_45deg", -1)
-    dc.text((12, 8), f"Sheet C: P1 Export A/B (Top) & ST-B Stars Before/After (Bottom; isolated 45-deg count={pin_cnt}, RULEBOOK 10.11 target ~400)", font=f_title, fill="white")
+    dc.text((12, 8), f"{run_label} | Sheet C: P1 Export A/B (Top) & ST-B Stars Before/After (Bottom; isolated 45-deg count={pin_cnt}, RULEBOOK 10.11 target ~400)", font=f_title, fill="white")
     src_c = []
     galaxy_ab = {}
     c_rows = [
@@ -725,7 +727,7 @@ def main() -> None:
     dd = ImageDraw.Draw(sheet_d)
     rm_ok = meta4k.get("reduce_motion_identical", False)
     m_px = meta4k.get("motion_t0_vs_t10_diff", {}).get("changed_pixels", -1)
-    dd.text((12, 8), f"Sheet D: Gas Detail, V2 Hull Reflection, Quality & Shear (t0->t10 changed_px={m_px}; Reduce Motion bit-identical={rm_ok})", font=f_title, fill="white")
+    dd.text((12, 8), f"{run_label} | Sheet D: Gas Detail, V2 Hull Reflection, Quality & Shear (t0->t10 changed_px={m_px}; Reduce Motion bit-identical={rm_ok})", font=f_title, fill="white")
     src_d = []
     d_rows = [
         [("Gas Detail OFF (4K)", "gas_detail_off_4k.png"), ("Gas Detail ON (4K)", "gas_detail_on_4k.png"),
@@ -747,7 +749,7 @@ def main() -> None:
     ew, eh = 244, 144
     sheet_e = Image.new("RGB", (16 + 6 * (ew + 8), 720), (12, 15, 22))
     de = ImageDraw.Draw(sheet_e)
-    de.text((12, 8), "Sheet E: #1502 Real Bake A/B (x12 Dark Tail), 4K Orbit and Production #207 Gate", font=f_title, fill="white")
+    de.text((12, 8), f"{run_label} | Sheet E: #1502 Real Bake A/B (x12 Dark Tail), 4K Orbit and Production #207 Gate", font=f_title, fill="white")
     src_e = []
     for row, (name, display) in enumerate((("nebula_storm", "Nebula"), ("deep_storm", "Deep"))):
         y = 52 + row * (eh + 36)
@@ -790,7 +792,7 @@ def main() -> None:
     fw, fh = 360, 210
     sheet_f = Image.new("RGB", (16 + 4 * (fw + 8), 720), (12, 15, 22))
     df = ImageDraw.Draw(sheet_f)
-    df.text((12, 8), "Sheet F: Map & Podium Before/After (Top) & Isolated Sun/Galaxy Real Cubemap Refresh Proof (Bottom)", font=f_title, fill="white")
+    df.text((12, 8), f"{run_label} | Sheet F: Map & Podium Before/After (Top) & Isolated Sun/Galaxy Real Cubemap Refresh Proof (Bottom)", font=f_title, fill="white")
     src_f = []
     f_top = [
         ("Map Sector 3 BEFORE (main)", "before_map_hollow_sun.png"),
@@ -827,7 +829,7 @@ def main() -> None:
     s_sh = rad_check.get("sun_only_shear", {})
     g_sh = rad_check.get("gal_only_shear", {})
     summary_lines = [
-        "# Issue 2662 Run 1 Look-Dev Capture Summary",
+        f"# Issue 2662 {run_label} Capture Summary",
         "",
         f"- Adapter: `{t4k.get('adapter', '?')}` ({t4k.get('renderer', '?')}, quality `{t4k.get('quality', '?')}`)",
         "",

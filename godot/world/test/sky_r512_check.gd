@@ -11,6 +11,7 @@ const WORLD := preload("res://world/world.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const MAP_SH := preload("res://ui/campaign/map3d_shaders.gd")
 const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
+const CAMERA_RIG := preload("res://render/camera_rig.gd")
 
 class ShaderErrorLogger extends Logger:
 	var count := 0
@@ -472,10 +473,15 @@ func _check_shaders_and_assets() -> void:
 		if img == null: continue
 		if path.contains("p1_galaxy"):
 			var center := img.get_pixel(exp_size.x / 2, exp_size.y / 2)
-			var border_max := maxf(maxf(img.get_pixel(0, 0).a, img.get_pixel(exp_size.x - 1, 0).a),
-				maxf(img.get_pixel(0, exp_size.y - 1).a, img.get_pixel(exp_size.x / 2, 0).a))
+			var rim_peak := 0.0
+			var half_size := Vector2(exp_size - Vector2i.ONE) * 0.5
+			for i in 72:
+				var axis := Vector2.from_angle(TAU * float(i) / 72.0)
+				var p := Vector2i((Vector2.ONE + axis * 0.95) * half_size)
+				var c := img.get_pixelv(p)
+				rim_peak = maxf(rim_peak, maxf(maxf(c.r, c.g), maxf(c.b, c.a)))
 			_check(center.a > 0.8 and center.r > 0.5, "%s has bright resolved core (r=%.2f a=%.2f)" % [path.get_file(), center.r, center.a])
-			_check(border_max < 0.01, "%s fades cleanly to zero at borders (max_a=%.4f)" % [path.get_file(), border_max])
+			_check(rim_peak == 0.0, "%s has zero RGB and opacity by the 95%% elliptical rim (peak=%.4f)" % [path.get_file(), rim_peak])
 
 
 func _pf(mat: ShaderMaterial, pname: String, default_val := 0.0) -> float:
@@ -637,6 +643,19 @@ func _check_capture_negatives() -> void:
 		"deliberately broken shader is rejected by _compiles()")
 
 
+func _check_capture_pitch() -> void:
+	var camera := CAMERA_RIG.new()
+	root.add_child(camera)
+	var fixture := {"cam": camera}
+	SHOTS._aim_rig(fixture, 26.0, Vector3.ZERO)
+	_check(is_equal_approx(camera.b, 1.38), "Cam 26 keeps the close-up orbit")
+	SHOTS._aim_rig(fixture, 170.0, Vector3.ZERO)
+	_check(is_equal_approx(camera.b, camera.home_b)
+		and is_equal_approx((-camera.global_basis.z).y, -cos(camera.home_b)),
+		"Cam 170 snaps back to gameplay home pitch after the close-up")
+	camera.queue_free()
+
+
 func _run() -> void:
 	OS.add_logger(_shader_log)
 	if "--invalid-shader-control" in OS.get_cmdline_user_args():
@@ -647,6 +666,7 @@ func _run() -> void:
 		quit(0 if accepted else 1)
 		return
 	_check_capture_negatives()
+	_check_capture_pitch()
 	_check_banding_1502()
 	_check_shaders_and_assets()
 	await _check_world_preview()

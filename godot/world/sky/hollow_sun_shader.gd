@@ -410,9 +410,8 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 	float bend = 1.0 - smoothstep(0.25, 0.72, r_cone_norm);
 	float lens_blend = bend * shadow_aa * (captured ? 0.0 : 1.0);
 	d_deflected = normalize(mix(d, d_out, lens_blend));
-	// Preserve the lensed inner edge and near-side belt without lighting the deepest shadow.
-	float deep_core_mask = smoothstep(0.72, 0.93, b_norm);
-	sun_col_out = acc * outer_fade * deep_core_mask;
+	// Captured rays still see any foreground disc crossing before they hit the shadow.
+	sun_col_out = acc * outer_fade;
 	bg_trans_out = mix(1.0, clamp(bg_t, 0.0, 1.0), outer_fade);
 }
 """

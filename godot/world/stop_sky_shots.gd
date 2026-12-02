@@ -160,9 +160,12 @@ func _aim_free(b, eye: Vector3, target: Vector3, fov_deg := 45.0) -> Dictionary:
 static func _aim_rig(b, cam_r: float, focus: Vector3) -> void:
 	b.cam.set_process(true)
 	b.cam.r = cam_r
-	# Keep the gameplay radii, with a legal low orbit that opens sky above the fleet.
-	b.cam.b = 1.38 if cam_r <= 26.0 else 1.34
-	b.cam.t = focus + Vector3.UP * 3.0 if cam_r <= 26.0 else focus
+	var close := cam_r <= 26.0
+	# From the opposite side of this fixture the wide view sees past the board behind the fleet,
+	# without tilting above the player's home pitch. Keep the original close-up pose.
+	b.cam.a = -PI / 2.0 if close else PI / 2.0
+	b.cam.b = 1.38 if close else b.cam.home_b
+	b.cam.t = focus + Vector3.UP * 3.0 if close else focus
 	b.cam.snap()
 
 

@@ -153,7 +153,7 @@ rem ---- Phase 3: Compose labelled <=720 px look-dev contact sheets strictly ins
 set "PICTURE_SOURCE_REPO=%NEW_REPO%"
 set "JW_STEP=compose look-dev sheets"
 set "JW_EXPECT=%REVIEW%\PASS.txt;%REVIEW%\summary_2662.md"
-call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207%" "%REVIEW%" > "%OJ_OUT%\sheets.txt" 2>&1
+call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207%" "%REVIEW%" --run 7 > "%OJ_OUT%\sheets.txt" 2>&1
 if errorlevel 1 goto tail
 
 :tail
