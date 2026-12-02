@@ -4,15 +4,16 @@ rem Board GPU job, run ONLY after GitHub checks are green and review passes.
 rem Usage: capture_sky_2662.bat AFTER_SHA [BEFORE_SHA]
 rem   AFTER_SHA   required exact 40-hex commit SHA to test (no HEAD fallback).
 rem   BEFORE_SHA  optional exact 40-hex base commit SHA for Map/Podium before-vs-after
-rem               (defaults to main base 3a4ed12f9901fc24d9bb5e75888687db2210e589).
+rem               (defaults to main base 3a4ed12f9dd4df7391fc879cecb537934b1f5197).
 rem Isolation (RULEBOOK 3.4 / 3.5):
 rem   - Fresh isolated checkouts inside %OJ_OUT%\old and %OJ_OUT%\new (OJ_SLOTS=0; never touches shared slots).
+rem   - Both AFTER_SHA and BEFORE_SHA are checked out and verified BEFORE any GPU capture runs.
 rem   - Every output stays strictly inside %OJ_OUT% (raw\, bench207\, sheets\; no external copy paths).
 setlocal EnableExtensions
 
 set "AFTER=%~1"
 set "BEFORE=%~2"
-if not defined BEFORE set "BEFORE=3a4ed12f9901fc24d9bb5e75888687db2210e589"
+if not defined BEFORE set "BEFORE=3a4ed12f9dd4df7391fc879cecb537934b1f5197"
 
 if not defined AFTER (
   echo FAILED: AFTER_SHA is required ^(40-hex commit SHA^). Usage: capture_sky_2662.bat AFTER_SHA [BEFORE_SHA]
@@ -56,7 +57,11 @@ if errorlevel 1 (call "%JW%" fail "create bench207 output folder" & goto tail)
 mkdir "%REVIEW%"
 if errorlevel 1 (call "%JW%" fail "create sheets output folder" & goto tail)
 
-rem ---- Phase 1: Checkout AFTER_SHA (new) into %OJ_OUT%\new
+rem ---- Phase 1: Resolve and check out BOTH BEFORE_SHA (old) and AFTER_SHA (new) upfront before any GPU work
+call "%HEAD%" checkout old "%BEFORE%"
+if errorlevel 1 goto tail
+set "OLD_REPO=%OJ_REPO%"
+
 call "%HEAD%" checkout new "%AFTER%"
 if errorlevel 1 goto tail
 set "NEW_REPO=%OJ_REPO%"
@@ -108,10 +113,7 @@ if not "%SG_RC%"=="0" goto tail
 findstr /c:"[scene_gate] DONE" "%OJ_OUT%\log_scene_gate_207.txt" > nul
 if errorlevel 1 (call "%JW%" fail "scene_gate_207 missing DONE marker" & goto tail)
 
-rem ---- Phase 2: Checkout BEFORE_SHA (old) into %OJ_OUT%\old for Map/Podium before parity shots
-call "%HEAD%" checkout old "%BEFORE%"
-if errorlevel 1 goto tail
-set "OLD_REPO=%OJ_REPO%"
+rem ---- Phase 2: Import BEFORE_SHA (already checked out in Phase 1) and capture Map/Podium before parity shots
 set "PICTURE_SOURCE_REPO=%OLD_REPO%"
 set "JW_STEP=import old assets"
 call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OLD_REPO%\godot" --import > "%OJ_OUT%\import_old.txt" 2>&1
