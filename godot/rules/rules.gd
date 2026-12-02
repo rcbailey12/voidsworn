@@ -2455,6 +2455,34 @@ func faceOk(u, f) -> bool: return not _fp2(u) or footFits(u, u["q"], u["r"], f) 
 func turnRoom(u, dir) -> bool:
 	if not _fp2(u): return true
 	return footFits(u, u["q"], u["r"], (int(u["facing"]) + int(dir) + 6) % 6)
+
+enum TurnPlan { OK, STOPPED, NO_ROOM }
+
+func _turnPlanStep(u, dir: int) -> TurnPlan:
+	if not canRotate(u): return TurnPlan.STOPPED
+	return TurnPlan.OK if turnRoom(u, dir) else TurnPlan.NO_ROOM
+
+# A single turn may finish an activation. For a longer plan, each middle heading must keep it open under the same
+# rule as the human handoff, including actions a further pivot could unlock. Play the turns on a copy so a tree swap
+# or mirror turn changes the next bow check just as it would on commit.
+func turnPlan(u, rot: int) -> TurnPlan:
+	if rot == 0: return TurnPlan.OK
+	var dir := signi(rot)
+	var problem := _turnPlanStep(u, dir)
+	if problem != TurnPlan.OK or absi(rot) == 1: return problem
+	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
+	B = live_b.duplicate(true); events_on = false; hook_cb = null
+	var ship = _unitById(u["id"])
+	for k in absi(rot) - 1:
+		_rotateUnit_raw(ship, dir)
+		if not canStillAct(ship):
+			problem = TurnPlan.STOPPED
+			break
+		problem = _turnPlanStep(ship, dir)
+		if problem != TurnPlan.OK: break
+	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
+	return problem
+
 func rotateUnit(u, dir) -> void:
 	var um = undoMark(u); _rotateUnit_raw(u, dir); undoSeal(u, um)
 func _rotateUnit_raw(u, dir) -> void:

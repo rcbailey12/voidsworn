@@ -6672,31 +6672,21 @@ func _rotate(d: int) -> void:
 		hud.toast("Burn and fire picks its own stop and facing. Click a blue hex to plan the move yourself, or Backspace.")
 
 
-# Issue 1589: can the ship that is up turn in place by rot steps now (sign = way)? Read on a copy of the rules' own unit with
-# Charge each step like rotateUnit. The human handoff does not end the activation at a middle heading just because
-# it has no shot or movement. The next step can still be a free turn (issue 2565).
+# Issue 1589: the rules check turn costs, bow room and whether the activation can continue between steps.
 var _turn_no_room := false   # R497: set when the last _turns_ok refusal was a two-hex ship's bow with no room to swing
 
 
 func _turns_ok(rot: int) -> bool:
 	_turn_no_room = false
-	var n := absi(rot)
 	if not _api_join():
 		return false
 	var ru = api.unit(sel)
 	if ru == null:
 		return false
 	var R = api.R
-	var v = R.dup(ru)
-	for k in n:
-		if not R.canRotate(v):
-			return false
-		if not R.turnRoom(v, signi(rot)):   # R497: a two-hex ship's bow needs room for each step
-			_turn_no_room = true
-			return false
-		R.spendTurn(v)   # the rules' own charge for one turn: Thorne's rider turn, a skill's free turn, a free pivot, else movement and a turn (Artoo on PR 1876)
-		v["facing"] = posmod(int(v["facing"]) + signi(rot), 6)
-	return true
+	var problem = R.turnPlan(ru, rot)
+	_turn_no_room = problem == R.TurnPlan.NO_ROOM
+	return problem == R.TurnPlan.OK
 
 
 func _alt_index(hk: String) -> int:
