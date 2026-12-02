@@ -1,0 +1,201 @@
+{
+  "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "V16_37_cloud_direction.png",
+  "date": "2026-12-02T03:24:44Z",
+  "sources": [
+    {
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "170.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:20:08Z",
+      "image_sha256": "c99a656c56857dd759848e2f8be8beb6a9e8ec142379dfa105e3b43b8d70f49b",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "26.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:20:12Z",
+      "image_sha256": "2f563b8101b690b59d70061eda9e0cc5dfc0cab722a090afe371c5c929af2af0",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "hero.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:20:14Z",
+      "image_sha256": "fffc98227082d73ef8c68198bdb4eaccee3133615395e1fb1025cb2aacb06127",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "170.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:22:29Z",
+      "image_sha256": "d6e7c46bea5d7a2a701cea8bf5cc2757b06f05d3dbfc65c915ffd2600a675c51",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "26.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:22:34Z",
+      "image_sha256": "90aad575b1964e39a37fbbf0bbd59823757e91701bf423689803dbc7a808353f",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "hero.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:22:36Z",
+      "image_sha256": "d83196c3974aa53b6280daf76eece0895cf0286a30fde4bfb11611a5de73db89",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "170.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:24:38Z",
+      "image_sha256": "89680c9cb32ffb74f796a9e4027b7906cce8a01aec72def37e1c3c517bc9a629",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "26.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:24:41Z",
+      "image_sha256": "0a36fbab3cdbe20895b51e3fd7ce65c3ce8d2794ba1fece6519feac5a6170437",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "hero.png",
+      "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T03:24:43Z",
+      "image_sha256": "4cb89f08b772555d62521859d5cd3c4b35551bf0063c001a987b7775dae82371",
+      "sources": [
+        {
+          "source_commit": "edefcecec9cbe2856d8a923e2fa996c8871e0c66",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    609,
+    552,
+    707
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "25be50449cb9fb626db52f44e5d82d9c508c1cb1f63f47b2f297ae516a72f3e5"
+  ],
+  "stamp_template_sha256": "25be50449cb9fb626db52f44e5d82d9c508c1cb1f63f47b2f297ae516a72f3e5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcXNLT4d4iLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdTCgEi/oisLAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "750b14d197853bd3c1bce74a4f057d549a3c55fdcc3a59bb04f61afaf557010f"
+}
