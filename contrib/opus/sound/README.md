@@ -149,11 +149,27 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   timing against the live cues before wiring.
 - Every prompt rules out static, crackle, sputter and shrill or harsh highs. The staged wiring plan calls for an
   8 kHz low-pass at 12 dB per octave before audition. Reject takes that still sound harsh or noisy after the cut.
+  Compare the filtered Glasswright pulsar takes with `wep_ithar_pulsar_0.ogg` so their prism brightness matches in rotation.
 - No shield row is in the generation batch. For later wiring, reuse Chorus shield take 1 for Sunward and take 4
   for Glasswright. Chorus and Eclipse have no shields, so neither gets a shield hit route.
 - The three alien bodies stay scratch-only until the keeper pass. Check that their main body is within 90 to
   280 Hz at 1x and still audible at 0.5x. Update the staged body-set mapping to the approved sets and keep the
   original attack and body windows. No runtime files change here.
+
+### Wave H third re-roll (staged only)
+
+- The [third generation plan](elevenlabs_waveh_reroll3.json) follows [Neon's ear review](https://github.com/rcbailey12/voidsworn/blob/da86cd05/contrib/neon/reviews/waveh_redo_picks_1202.md).
+  It has seven four-take redos and one three-take Hullbreaker hulk vent top-up, for 31 takes. Every prompt rules out
+  static and shrill highs. The [wiring plan](wiring_waveh_reroll.json) keeps the same routes and the 8 kHz low-pass for audition.
+- The Glasswright pulsar is not in this batch. Do not append its redo takes to the bright live keeper. Ryan
+  chooses whether to swap or keep the live sound on the listening page first. No audio generation or game wiring
+  is part of this job.
+- The dry run estimates 1,136 credits at the tool's published rate. That is also the list's credit cap.
+
+  ```powershell
+  $wavehMax = node -p "require('./contrib/opus/sound/elevenlabs_waveh_reroll3.json').max_credits"
+  node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_waveh_reroll3.json --out "$env:TEMP\elevenlabs_waveh_reroll3_dry" --max-credits $wavehMax --dry
+  ```
 
 ## Wave I (issue 2612, staged only)
 
