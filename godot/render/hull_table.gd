@@ -158,7 +158,7 @@ static func object_length(code: String) -> float:
 # hull base colour (sRGB hex), metal, roughness per faction (the A2 test's finish)
 const FINISH := {
 	"voidsworn": ["#4a4440", 0.3, 0.55], "hegemony": ["#c4ccd5", 0.4, 0.48], "corsair": ["#6a2c22", 0.35, 0.62],
-	"chorus": ["#57364c", 0.05, 0.38], "ithar": ["#e4ebe7", 0.25, 0.42], "deathless": ["#2c3431", 0.55, 0.5],
+	"chorus": ["#bfaf8e", 0.05, 0.38], "ithar": ["#e4ebe7", 0.25, 0.42], "deathless": ["#2c3431", 0.55, 0.5],
 }
 
 # Faction effect colours (engines, weapons, shields) live in fx/faction_looks.json, read through fx/faction_look.gd

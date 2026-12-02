@@ -1,5 +1,5 @@
 {
-  "sha256": "bcfbf79d69f9032c1ac2584722023880bc43289c06a74bafe96dc56fdb76fca9",
+  "sha256": "08b18ee5b67245cbf8c89f64d9ffc7df50ef86cbf0ef8df5ddaae29f07e986bb",
   "source": "repo root",
   "tables": {
     "W": {
@@ -175,7 +175,7 @@
       "voidsworn": {"n":"Sunward Crusade","boss":"ascendant","roster":["warden","harrow","penitent","reliquary","cathedral"],"hull":"#4a4440","trim":"#c8501f","glow":"#ff7a2a","style":"gothic","sq":"fighter","blurb":"Frontier secessionists from the dying Vesper Reach, flying unlinked iron warships to smash Eclipse's siphons. Heavy armor, long lances, and flank batteries that hit harder on a burn."},
       "hegemony": {"n":"Meridian Directorate","hull":"#c4ccd5","trim":"#3a78d0","glow":"#5fa0ff","style":"wedge","blurb":"The core-world fleet of the Meridian Directorate: clean wedge hulls, linked crews, and drone screens. Ion cannons strip shields while carriers control the flight lanes.","roster":["h_picket","h_interdictor","h_vanguard","h_dominion"],"boss":"h_boss","sq":"fighter"},
       "corsair": {"n":"Ashfall Hullbreakers","hull":"#6a2c22","trim":"#b8402a","glow":"#e0402c","style":"junk","blurb":"Hunched, plate-faced and furred alien raiders who hunt by thermal spike and ion wake, bolting stripped enemy armor onto dark hulls. Fast, light on shields, and loaded with rockets.","roster":["c_raider","c_reaver","c_marauder","c_hulk"],"boss":"c_boss","sq":"bomber"},
-      "chorus": {"n":"The Chorus","hull":"#57364c","trim":"#a4913a","glow":"#d6d24a","style":"bio","blurb":"A living bio-weapon that consumed its Fleshwright makers. Zero shields, raw hull regrowth every round, acid weapons, and relentless spore swarms.","roster":["b_drone","b_spitter","b_razor","b_brood"],"boss":"b_boss","sq":"spore"},
+      "chorus": {"n":"The Chorus","hull":"#bfaf8e","trim":"#a4913a","glow":"#d6d24a","style":"bio","blurb":"A living bio-weapon that consumed its Fleshwright makers. Zero shields, raw hull regrowth every round, acid weapons, and relentless spore swarms.","roster":["b_drone","b_spitter","b_razor","b_brood"],"boss":"b_boss","sq":"spore"},
       "ithar": {"n":"The Glasswrights","hull":"#eef3f1","trim":"#d7c88a","glow":"#9fffd2","style":"sail","blurb":"Long-lived optical engineers flying hulls of pearl and glass that split starlight into razor beams. Blindingly fast with strong shields, yet fragile the moment those shields fail.","roster":["i_wisp","i_blade","i_song","i_carrier"],"boss":"i_boss","sq":"fighter"},
       "deathless": {"n":"Eclipse","hull":"#291f36","trim":"#994dff","glow":"#b385ff","style":"tomb","blurb":"Uploaded Starwright minds in violet-black sunshade frames, siphoning neighbor stars to build a new sun. Armor-piercing null weapons, fold drives, and wrecks that rebuild themselves.","roster":["d_scythe","d_jackal","d_harvester"],"boss":"d_boss","sq":null}
     },
