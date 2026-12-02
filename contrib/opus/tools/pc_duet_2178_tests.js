@@ -79,10 +79,60 @@ async function withWatchers(name, laneB, fixture) {
 const failures = [];
 async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
+  if (process.argv.includes('--issue-2791') && !/^(R466|2791) /.test(name)) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2791 GPU timeout requeues through the real watchdog, and unverified files as failed', async () => {
+    await withWatchers('retry watchdog', false, async (dir, queue, launch) => {
+      const tools = path.join(dir, 'build/tools/pc');
+      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js']) copy(tools, file);
+      const blocked = dirs('retry blocked GPU'), clear = dirs('retry clear GPU');
+      write(path.join(blocked, 'gpu_go.txt'), 'GPU not cleared');
+      write(path.join(clear, 'gpu_go.txt'), 'GPU cleared');
+      const launchNote = path.join(dir, 'first-launch'), proof = path.join(dir, 'started.txt');
+      const probe = path.join(dir, 'probe.js'), record = dirs('unverified report');
+      write(probe, "require('node:fs').writeFileSync(process.argv[2], 'command ran');");
+      bat(path.join(queue, 'gpu-retry.bat'), `@echo off
+set "PC_RUNNER_TEST=1"
+set "PC_GPU_ISSUE=2791"
+set "PC_GPU_MODE=shared"
+set "PC_GPU_WAIT_SECONDS=1"
+set "PC_TEST_GPU_ROOT=${clear}"
+if exist "${launchNote}" goto step
+> "${launchNote}" echo first attempt
+set "PC_TEST_GPU_ROOT=${blocked}"
+:step
+call "${path.join(tools, 'tmo.bat')}" 15 "${process.execPath}" "${probe}" "${proof}"
+exit /b %ERRORLEVEL%
+`);
+      bat(path.join(queue, 'unverified.bat'), `@echo off
+powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'runner_common.ps1')}" init "${record}" fixture/unverified
+if errorlevel 1 exit /b 14
+powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'runner_common.ps1')}" finish "${record}" 0 "" real 0
+exit /b %ERRORLEVEL%
+`);
+      bat(path.join(queue, 'retry-limit.bat'), '@exit /b 127\n');
+      const w = launch();
+      await until(() => {
+        if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
+            !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||
+            !fs.existsSync(path.join(queue, 'failed/retry-limit.bat'))) return false;
+        try { return /finished, exit 127/.test(read(path.join(queue, 'logs/retry-limit.bat.log'))); }
+        catch (error) { if (['EBUSY','EPERM'].includes(error.code)) return false; throw error; }
+      }, 'watcher did not file results: ' + w.output, 45000);
+      const status = name => JSON.parse(read(path.join(queue, 'logs', name + '.bat.status.json')));
+      assert.equal(read(proof), 'command ran');
+      assert.match(read(path.join(queue, 'logs/gpu-retry.bat.log')), /GPU admission timed out[\s\S]+requeued after gpu_wait_timeout[\s\S]+finished, exit 0/);
+      assert.equal(status('gpu-retry').attempt, 2);
+      assert.equal(status('retry-limit').attempt, 3);
+      assert.equal(status('retry-limit').failure_kind, 'gpu_lock_timeout');
+      assert.equal(status('unverified').attempt, 1);
+      assert.equal(status('unverified').exit, 17);
+      assert.equal(status('unverified').failure_kind, 'unverified');
+    });
+  });
   await test('F3 one watcher per queue, isolated job exits, checked claims', async () => {
     for (const laneB of [true, false]) await withWatchers(laneB ? 'double B' : 'double A', laneB, async (dir, queue, launch) => {
       const one = launch();
@@ -149,15 +199,16 @@ async function main() {
           try { return read(path.join(queue,'logs/dead.bat.log')).includes('interrupted: no live job process'); }
           catch (error) { if (['ENOENT','EBUSY','EPERM'].includes(error.code)) return false; throw error; }
         },'dead entry not logged',40000);
-        assert(fs.existsSync(path.join(queue,'failed/dead.bat')),'dead entry not moved');
+        assert(fs.existsSync(path.join(queue,'dead.bat')),'dead entry was not requeued');
         assert(fs.existsSync(held),'live job was moved');
         assert(fs.existsSync(path.join(queue,'next.bat')),'a new job started alongside the old live child');
       } finally { write(release,'go'); }
       await until(()=>orphan.stopped,'fixture child did not exit',40000);
       await until(()=>fs.existsSync(path.join(queue,'done/next.bat')),'queue did not continue after recovery',40000);
+      await until(()=>fs.readdirSync(path.join(queue,'failed')).some(name => /^held\.interrupted-/.test(name)),'recovery retry did not finish',40000);
       assert.equal(read(prior),'@exit /b 9');
       assert(!fs.existsSync(held));
-      assert.match(read(log),/moved running\/held\.bat to failed\/held\.interrupted-[a-f0-9]+\.bat/);
+      assert.match(read(log),/requeued after reboot_orphan, retry 1 of 2/);
     });
   });
   if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
@@ -177,10 +228,15 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
       bat(path.join(queue,'running/dead.bat'),'@exit /b 2\n');
       bat(path.join(queue,'next.bat'),'@exit /b 0\n');
       launch();
-      await until(()=>fs.existsSync(path.join(queue,'done/next.bat')),'stale helper wedged the watcher',40000);
+      const receipt = path.join(queue, 'logs/dead.bat.log');
+      await until(() => {
+        if (!fs.existsSync(path.join(queue, 'done/next.bat')) || !fs.existsSync(path.join(queue, 'failed/dead.bat'))) return false;
+        try { return /finished, exit 2/.test(read(receipt)); }
+        catch (error) { if (['EBUSY','EPERM'].includes(error.code)) return false; throw error; }
+      }, 'stale helper wedged the watcher', 40000);
       assert.equal(read(path.join(live,'current.txt')),'new');
       assert(fs.existsSync(path.join(queue,'failed/dead.bat')));
-      assert.match(read(path.join(queue,'logs/dead.bat.log')), /interrupted: no live job process/);
+      assert.match(read(receipt), /interrupted: no live job process/);
     });
   });
   await test('F5 Startup uses the root watchers once and retires only old Startup entries', () => {

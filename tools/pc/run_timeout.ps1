@@ -225,9 +225,10 @@ public sealed class RunnerStep : IDisposable {
   bool SetJobAttribute(IntPtr attributes, IntPtr jobList) {
     return UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x2000D), jobList, new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero);
   }
-  public void Resume() {
+  public void Resume() { Resume(false); }
+  public void Resume(bool killOnClose) {
     if (ResumeThread(child.thread) == uint.MaxValue) throw new Win32Exception();
-    SetJobLimits(0);
+    if (!killOnClose) SetJobLimits(0);
   }
   public Usage ReadUsage() {
     Usage usage;
@@ -669,7 +670,7 @@ if ($LibraryOnly) { return }
 # godot-proof-settings: 1 (the batch callers check for this before relying on the proof settings)
 # pc-step-settings: 1
 # (the PC daemon checks for the line above before it launches anything: a watchdog without these settings is refused)
-$script:pcStepRec = [ordered]@{ version = 1; exit = $null; reason = ''; started = $false; treeEmpty = $null; gated = ''; profile = ''; profileRemoved = $false }
+$script:pcStepRec = [ordered]@{ version = 1; exit = $null; reason = ''; failure_kind = ''; started = $false; treeEmpty = $null; gated = ''; profile = ''; profileRemoved = $false }
 # Opt-in step settings of the PC daemon (issue 1662). Read once here and cleared before the child starts, so a nested
 # tmo.bat inside the job never inherits them. Unset, the watchdog behaves exactly as before.
 $script:stepRecord = $env:PC_STEP_RECORD
@@ -729,18 +730,13 @@ if ($watch) {
   }
 }
 # Wait while Ryan is playing: the game is Voidsworn.exe or a windowed Godot started with no job arguments
-# (play_godot.bat passes none; every job passes --headless, --script, --bot or similar). Waiting is not timed.
-$w0 = Get-Date; $said = $false
+# (play_godot.bat passes none; every job passes --headless, --script, --bot or similar).
+$playWait = [Diagnostics.Stopwatch]::StartNew(); $said = $false
 # Codex jobs are light (one model session, small node scripts) and do not touch the game's log: they run during play.
 $noWait = ($Exe -match 'codex(\.cmd|\.exe)?$') -or ($env:PC_RUNNER_TEST -eq '1')
 # The isolated capture probe only reads resource metadata (and repairs its checkout). It never opens the game.
 if ($argLine -match '(?:^|\s)--headless\s' -and
     $argLine -match '(?:^|\s)--script\s+(?:"[^"\r\n]*[\\/]capture_hulls\.gd"|[^\s"]*[\\/]capture_hulls\.gd)(?:\s|$)') { $noWait = $true }
-while ((-not $noWait) -and (Test-RyanPlaying) -and ((Get-Date) - $w0).TotalHours -lt 8) {
-  if (-not $said) { Write-Output "run_timeout: the game is open, waiting until it closes"; "$(Get-Date -Format s) WAIT game open: $Exe" | Out-File $log -Append -Encoding utf8; $said = $true }
-  Start-Sleep -Seconds 20
-}
-if ($said) { "$(Get-Date -Format s) RESUME after $([int]((Get-Date) - $w0).TotalMinutes) min: $Exe" | Out-File $log -Append -Encoding utf8 }
 # R293: acquire only around the GPU command, never the whole model session.
 # A pending solo claim drains all shared slots and blocks new workers.
 $gpuHelper = Join-Path $PSScriptRoot 'gpu_slots.js'
@@ -753,6 +749,16 @@ $gpuToken = ''
 $retainGpuClaim = $false
 $OutputEncoding = New-Object Text.UTF8Encoding($false)
 try {
+while ((-not $noWait) -and (Test-RyanPlaying)) {
+  if ($playWait.Elapsed.TotalHours -ge 8) {
+    Write-KillLog $log "game-open wait expired after 8 hours; command was not started: $Exe"
+    Set-StepRec exit (124); Set-StepRec reason ('game-open wait expired'); Set-StepRec failure_kind ('game_open_timeout')
+    exit 124
+  }
+  if (-not $said) { Write-KillLog $log "game is open, waiting up to 8 hours: $Exe"; $said = $true }
+  Start-Sleep -Seconds 20
+}
+if ($said) { Write-KillLog $log "game closed after $([int]$playWait.Elapsed.TotalMinutes) min: $Exe" }
 $classify = @{ exe = $Exe; args = $argLine; cwd = (Get-Location).Path; requested = [string]$env:PC_GPU_MODE
   weight = [string]$env:PC_GPU_WEIGHT; issue = [string]$env:PC_GPU_ISSUE; jobDir = [string]$env:JOB_DIR } | ConvertTo-Json -Compress
 $gpuClass = ($classify | & $gpuNode $gpuHelper classify) -join ''
@@ -768,8 +774,8 @@ if ($gpuMode -eq 'solo' -and $env:PC_GPU_SOLO_MAX_S) {
 if ($gpuMode) {
   if (-not $gpuClass.label) {
     Write-Output 'GPU: set PC_GPU_ISSUE or JOB_DIR, or pass the script name for admission'
-    Set-StepRec exit (126); Set-StepRec reason ('GPU admission: no label')
-    exit 126
+    Set-StepRec exit (125); Set-StepRec reason ('GPU admission: no label')
+    exit 125
   }
   Write-Output "GPU: waiting for $gpuMode claim, weight $($gpuClass.weight) ($($gpuClass.label))"
   # Admission has its own clock in gpu_slots.js (PC_GPU_WAIT_SECONDS, default 300).
@@ -790,8 +796,19 @@ if ($gpuMode) {
   } finally { $ErrorActionPreference = $ea }
   if ($admissionExit -ne 0 -or -not $gpuToken) {
     Write-Output 'GPU: admission failed; command was not started'
-    Set-StepRec exit (126); Set-StepRec reason ('GPU admission failed')
-    exit 126
+    $kind = switch ($admissionExit) { 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' } }
+    if ($kind) {
+      Set-StepRec failure_kind ($kind)
+      # The outer Codex phase supplies a fresh scratch path for every attempt.
+      if ($env:PC_CODEX_GPU_FAILURE) {
+        try { [IO.File]::WriteAllText($env:PC_CODEX_GPU_FAILURE, $kind) }
+        catch { Write-Warning "could not record GPU timeout: $($_.Exception.Message)" }
+      }
+      Set-StepRec exit ($admissionExit); Set-StepRec reason ($kind)
+      exit $admissionExit
+    }
+    Set-StepRec exit (125); Set-StepRec reason ('GPU admission failed')
+    exit 125
   }
   Write-Output "GPU: acquired $gpuMode claim $gpuToken"
 }

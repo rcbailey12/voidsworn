@@ -55,7 +55,8 @@ function Run-GuardCase($name, $expectedExit, $expectedLog, [switch]$Checks) {
   }
 }
 $saved = @{}
-foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING', 'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT')) {
+foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING',
+    'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT', 'PC_TEST_AGENT_SETUP_FAIL_FILE')) {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $passed = $false
@@ -66,6 +67,7 @@ try {
   $env:PC_RUNNER_TEST = '1'
   $env:PC_TEST_PROFILE_PLAYING = '1'
   $env:FIX_GODOT = $Godot
+  $env:PC_TEST_AGENT_SETUP_FAIL_FILE = Join-Path $fixture 'orphan-pids.txt'
   $null = [IO.Directory]::CreateDirectory($env:PC_RUN_TEMP)
   $env:FIX_PROFILE_PLAYER = Join-Path $env:APPDATA 'Godot\app_userdata\Voidsworn'
   $log = Join-Path $env:FIX_PROFILE_PLAYER 'logs\godot.log'
@@ -93,6 +95,12 @@ exit /b 0
   Write-Fixture (Join-Path $fixture 'agent.ps1') @'
 param([string]$Phase)
 $ErrorActionPreference = 'Stop'
+if ($env:FIX_PROFILE_ACTION -eq 'orphan') {
+  $child = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 30"' -WindowStyle Hidden -PassThru
+  [IO.File]::WriteAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE, "$PID $($child.Id)")
+  $null = $child.WaitForExit(30000)
+  exit 23
+}
 $expected = Join-Path $env:PC_RUN_SCRATCH 'agent-profile'
 if ($env:APPDATA -ne $expected -or $env:LOCALAPPDATA -ne $expected) { throw 'agent inherited the wrong profile' }
 if ($env:TEMP -ne $env:PC_RUN_SCRATCH -or $env:TMP -ne $env:TEMP -or $env:TMPDIR -ne $env:TEMP) { throw 'agent inherited the wrong TEMP' }
@@ -161,6 +169,14 @@ func _initialize() -> void:
 
   $allChanges = 'guard FAILED, changed: .*logs\\godot\.log.*voidsworn_career\.json\.bak.*world_bakes\\v3\\sky\.cache.*world_bakes\\v3\\sun\.cache'
   Run-GuardCase quiet-leak 14 $allChanges
+  Run-GuardCase orphan 14 'fixture setup failed after the agent and its grandchild started'
+  foreach ($processId in ([IO.File]::ReadAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE) -split ' ')) {
+    Assert-Test (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) "orphan process $processId survived failure"
+  }
+  $treeLog = [IO.File]::ReadAllText((Join-Path $fixture 'out-orphan\agent_tree_log.txt'))
+  Assert-Test ($treeLog -match 'kill verified: all [3-9] processes gone') "agent tree cleanup was not verified: $treeLog"
+  $env:PC_TEST_AGENT_SETUP_FAIL_FILE = ''
+  Write-Output 'PASS failed setup kills the agent batch, its child and grandchild before recording failed'
   Write-Fixture $log $oldLog
   Write-Fixture $save 'player save'
   Write-Fixture $bake 'player cache'

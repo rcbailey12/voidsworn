@@ -90,16 +90,21 @@ exit /b %ERRORLEVEL%
 :run_locked
 if /i not "%GOWAIT%"=="go" goto gook
 echo waiting for %VT%\look_bench\go.txt >> "%ST%"
-:gowait
-if exist "%VT%\look_bench\go.txt" goto gook
-timeout /t 60 /nobreak > nul
-goto gowait
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" wait-file "%VT%\look_bench\go.txt" 28800 >> "%ST%" 2>&1
+if not errorlevel 1 goto gook
+call "%JW%" fail "bench go approval not received within 8 hours"
+goto finish
 :gook
 
 rem ---- seed local checkouts once under the mirror lock, then fetch just the requested pins without it
 set "TOOL=%LB_HOME%\tool"
 set "R=%LB_HOME%\repo"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" look-bench-checkout "%TEMP%\look_bench_pins.txt" > "%LB_HOME%\git_tool.txt" 2>&1
+if "%ERRORLEVEL%"=="128" (
+  call "%JW%" fail "shared repo copy lock timed out"
+  set "JW_FAILURE_EXIT=128"
+  goto finish
+)
 if errorlevel 1 (
   echo FAILED: bench pin setup, see git_tool.txt >> "%ST%"
   call "%JW%" fail "bench pin setup"

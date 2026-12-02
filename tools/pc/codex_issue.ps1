@@ -1,5 +1,6 @@
 # Prepare one job-board issue for Codex (called by codex_issue.bat). PowerShell 5.1.
 # Usage: codex_issue.ps1 run  <n> <repo folder>                holds the checkout lock around the batch run
+# Set CODEX_QUEUE_RUN to the Board's numbered dispatch. Automatic retries keep that number.
 # Usage: codex_issue.ps1 prep <n> <repo folder> <out folder>   writes CODEX_TASK.md, effort.txt, title.txt
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
@@ -18,10 +19,12 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
   # A launch waiting here has no claim or job status yet, so pause_all cannot see it. Check the pause before
   # every guard read, including the one after each wait, so a pending launch never starts work during a PC pause (Artoo, PR 2402).
   $logged = $false
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   while ($true) {
     if (Cleanup-Paused $PcRoot) { throw 'the PC pause is active; no job claimed and no agent started' }
     $reason = Get-CodexStartHold $Lane $PcRoot
     if (-not $reason) { return }
+    if ($clock.Elapsed.TotalHours -ge 8) { throw "lane start wait expired after 8 hours ($reason)" }
     if (-not $logged) {
       Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
       $logged = $true
@@ -73,7 +76,23 @@ if ($mode -eq 'run') {
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
     }
-    exit (Invoke-LockedRunner $start $n)
+    $statusPath = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n/status.json"
+    $result = 14
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+      if ($attempt -gt 1 -and $env:PC_RUNNER_TEST -ne '1') { Wait-CodexLaneStart $lane $pcRoot }
+      $launch = [guid]::NewGuid().ToString('N')
+      $start.EnvironmentVariables['PC_CODEX_LAUNCH_ID'] = $launch
+      $start.EnvironmentVariables['PC_CODEX_ATTEMPT'] = [string]$attempt
+      $number = if ($attempt -eq 1) { $env:CODEX_QUEUE_RUN } else { '' }
+      $result = Invoke-LockedRunner $start $n $number
+      if (-not $result -or -not [IO.File]::Exists($statusPath)) { break }
+      $status = (Read $statusPath) | ConvertFrom-Json
+      if ($status.launch_id -cne $launch -or $status.status -ne 'failed' -or -not (Test-RetryKind $status.failure_kind)) { break }
+      if ($status.github.claimed) { Write-Host 'automatic retry stopped: GitHub claim release was not confirmed'; break }
+      if ($attempt -eq 3) { Write-Host "automatic retry limit reached: $($status.failure_kind)"; break }
+      Write-Host "requeued Codex issue #$n after $($status.failure_kind) (retry $attempt of 2)"
+    }
+    exit $result
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
     else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
