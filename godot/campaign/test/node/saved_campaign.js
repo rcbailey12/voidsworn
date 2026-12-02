@@ -10,6 +10,7 @@
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
 const { spawnSync } = require('child_process');
+const { runHeadlessCheck } = require('../../../../tools/pc/godot_check_profile');
 const T = path.resolve(__dirname, '..'), P = path.resolve(T, '../..'), HOME = path.join(T, 'saved');
 const G = process.env.GODOT || 'godot';
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
@@ -22,8 +23,9 @@ const seeds = []; for (let s = +a; s <= +z; s++) seeds.push(s);
 const out = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'voidsworn-campaign-'));
 const godot = (args, log) => {
   // Issue 1739: GODOT may name a .js stand-in (tests), run with this node, since Windows cannot start a script by itself
-  const cmd = /\.js$/i.test(G) ? [process.execPath, [G, '--headless', '--path', P, '--script', ...args]] : [G, ['--headless', '--path', P, '--script', ...args]];
-  const r = spawnSync(cmd[0], cmd[1], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 1500 * 1000 });
+  const words = ['--path', P, '--script', ...args];
+  const options = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 1500 * 1000 };
+  const r = /\.js$/i.test(G) ? spawnSync(process.execPath, [G, '--headless', ...words], options) : runHeadlessCheck(G, words, options);
   fs.writeFileSync(path.join(out, log), (r.stdout || '') + (r.stderr || ''));
   const errs = ((r.stdout || '') + (r.stderr || '')).split('\n').filter(l => /SCRIPT ERROR|^ERROR:/.test(l)).slice(0, 5);
   return { ok: r.status === 0 && !errs.length, errs, status: r.status };

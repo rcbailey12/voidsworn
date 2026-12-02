@@ -38,7 +38,7 @@ exit /b %RESULT%
 
 :check
 echo Running %~1 check...
-"%GODOT%" --headless --path "%ROOT%\godot" --log-file "%OUT%\%~1_engine.log" --script %~2 > "%OUT%\%~1.log" 2>&1
+call "%~dp0tmo.bat" 300 "%GODOT%" --headless --path "%ROOT%\godot" --log-file "%OUT%\%~1_engine.log" --script %~2 > "%OUT%\%~1.log" 2>&1
 if errorlevel 1 goto :failed
 findstr /x /c:%3 "%OUT%\%~1.log" >nul
 if errorlevel 1 goto :failed

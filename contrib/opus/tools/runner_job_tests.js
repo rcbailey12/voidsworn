@@ -924,10 +924,10 @@ Assert ($log.Contains('continuing work/issue-800 from its earlier tip ${clean}')
 Assert ([IO.File]::ReadAllText((Join-Path $out 'base_commit.txt')).Trim() -eq '${clean}') 'base commit is the earlier tip'
 Assert ([IO.File]::ReadAllText((Join-Path $slot 'base.txt')) -eq "from base\n") 'the earlier run''s file is in the checkout'
 $parents = (& $script:git -C $slot rev-list --parents -n 1 HEAD) -split ' '
-Assert ($parents.Count -eq 3 -and $parents[1] -eq '${clean}' -and $parents[2] -eq '${main}') 'main is merged on top of the earlier tip'
+Assert ($parents[0] -eq '${clean}') 'clean main is not merged into the delivery tip'
 $resume = [IO.File]::ReadAllText((Join-Path $out 'resume.txt'))
-Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('merged origin/main')) "agent is told: $resume"
-Pass 'a rerun checks out the branch''s earlier tip and merges main on top'
+Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('No conflict with origin/main')) "agent is told: $resume"
+Pass 'a rerun checks out the earlier tip and only opens a main merge on a conflict'
 # Base: main is already the pending merge. Prep must leave its index alone and put step one first.
 & $script:git -C $upstream update-ref refs/heads/work/issue-801 '${conflict}'
 $clashRepo = Join-Path $root 'continue-clash/repo'

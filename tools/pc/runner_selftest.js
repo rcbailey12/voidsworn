@@ -93,7 +93,8 @@ const openaiKeyBat = read(path.join(here, 'openai_api_key.bat'));
 assert(openaiKeyBat.includes("SetEnvironmentVariable('VOIDSWORN_OPENAI_API_KEY', $key, 'User')"));
 assert(!/setx\s+OPENAI_API_KEY\b/i.test(openaiKeyBat));
 pass('OpenAI arm defaults, isolated key name, lean config and local stand-in config');
-assert(!/['"](?:reset|clean|--force)['"]/.test(shared), 'checkout reuse must never discard working tree bytes');
+const checkoutCode = shared.slice(shared.indexOf("elseif ($mode -eq 'checkout')"), shared.indexOf("elseif ($mode -eq 'base')"));
+assert(checkoutCode && !/['"](?:reset|clean|--force)['"]/.test(checkoutCode), 'checkout reuse must never discard working tree bytes');
 function testTableLayout() {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'table-2380-'));
   const git = (...args) => {
@@ -423,7 +424,7 @@ if (probe) {
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
-  if (process.env.STUB_PROFILE_LEAK === 'agent') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture agent write');
+  if (process.env.STUB_PROFILE_LEAK === 'agent') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
   if (process.env.STUB_PARK_SCRATCH === '1') fs.renameSync(process.env.TEMP, process.env.TEMP + '.parked');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
@@ -566,7 +567,7 @@ if (/^contrib[\\\\/]opus[\\\\/]tools[\\\\/]check_em_dashes\\.js /.test(args) ||
   const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
   assert(TEMP && TEMP === TMP && TEMP === TMPDIR && TEMP === PC_RUN_SCRATCH);
   console.log('stub smoke: ' + args);
-  if (process.env.STUB_PROFILE_LEAK === 'smoke') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture smoke write');
+  if (process.env.STUB_PROFILE_LEAK === 'smoke') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
   if (process.env.STUB_SMOKE_TIMEOUT === '1' && args.includes('changed_selftest.js')) process.exit(124);
   process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
 }
@@ -574,11 +575,11 @@ if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') {
   const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
   assert(TEMP && TEMP === TMP && TEMP === TMPDIR && TEMP === PC_RUN_SCRATCH);
   fs.writeFileSync(path.join(TEMP, 'standing-checks.txt'), 'writable');
-  if (process.env.STUB_PROFILE_LEAK === 'standing') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture standing check write');
+  if (process.env.STUB_PROFILE_LEAK === 'standing') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
   process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
 }
 if (args === '/c tools\\\\pc\\\\parity.bat nopause') {
-  if (process.env.STUB_PROFILE_LEAK === 'parity') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture parity write');
+  if (process.env.STUB_PROFILE_LEAK === 'parity') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
   console.log('stub parity');
   process.exit(0);
 }
@@ -1635,35 +1636,28 @@ async function testNoEditRerun() {
     const earlier = fixtureCommit({ 'progress.txt': 'from partial\n', 'earlier.txt': 'delivered\n' }, base, '', remote);
     write(path.join(remote, 'refs/heads', branch), earlier + '\n');
     fs.unlinkSync(path.join(remote, 'refs/heads', branch + '-partial'));
-    // Workhorse also proves that a merge can advance HEAD while leaving its tree byte-identical.
-    const mainFiles = { 'progress.txt': 'base\n' };
-    if (arm === 'codex') mainFiles['main.txt'] = 'new on main\n';
-    const main = fixtureCommit(mainFiles, base, 'main advanced\n', remote);
+    const main = fixtureCommit({ 'progress.txt': 'base\n', 'main.txt': 'new on main\n' }, base, 'main advanced\n', remote);
     write(path.join(remote, 'refs/heads/main'), main + '\n');
     const options = { CODEX_TEST_ROOT: path.join(root, 'no-edit-' + arm), STUB_RUNNER_TOOLS: deliveryTools,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_AGENT_NO_CHANGE: '1',
       STUB_EXPECT_FRESH: '1', PC_TEST_SOURCE: remote };
-    const delivered = await job(arm, 'same-seat', { ...options, STUB_PARK_SCRATCH: '1' });
+    const unchanged = await job(arm, 'same-seat', options);
+    assert.equal(unchanged.code, 7, unchanged.text + unchanged.result);
+    assert.match(read(path.join(unchanged.out, 'resume.txt')), /Continued from the earlier tip.*No conflict with origin\/main/s);
+    assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), earlier);
+    const delivered = await job(arm, 'same-seat', { ...options, STUB_AGENT_NO_CHANGE: '0', STUB_PARK_SCRATCH: '1' });
     assert.equal(delivered.code, 0, delivered.text + delivered.result);
-    assert.match(read(path.join(delivered.out, 'resume.txt')), /Continued from the earlier tip.*merged origin\/main/s);
     assert.equal(delivered.state.status, 'checked_push', delivered.result);
     assert.match(delivered.result, /local smoke PASS; full suite runs on GitHub/);
     assert.match(delivered.result, /run scratch restored before checks/);
     assert.equal(read(path.join(delivered.state.scratch.path + '.parked', 'agent-scratch.txt')), 'owned by the fixture');
-    assert.equal(read(path.join(delivered.out, 'diffstat.txt')).trim(), '', 'no agent edits were staged');
     const pushed = run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim();
     assert.equal(read(path.join(delivered.out, 'confirmed_commit.txt')).trim(), pushed);
-    assert.notEqual(pushed, earlier);
-    for (const parent of [main, earlier]) {
-      assert.equal(run('git', ['--git-dir', remote, 'merge-base', '--is-ancestor', parent, pushed]).code, 0);
-    }
-    if (arm === 'deepseek') assert.equal(run('git', ['--git-dir', remote, 'diff', '--quiet', earlier, pushed]).code, 0);
-    const unchanged = await job(arm, 'same-seat', options);
-    assert.equal(unchanged.code, 7, unchanged.text + unchanged.result);
-    assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), pushed);
-    pass(arm + ': no-edit rerun restores writable check scratch and delivers the runner merge; another unchanged rerun exits 7');
+    assert.equal(run('git', ['--git-dir', remote, 'merge-base', '--is-ancestor', earlier, pushed]).code, 0);
+    assert.equal(run('git', ['--git-dir', remote, 'merge-base', '--is-ancestor', main, pushed]).code, 1);
+    pass(arm + ': clean main is not merged on a rerun, including a rerun that delivers new work');
   });
-  // Brief-unreadable / zero-command Codex abort on a runner merge must NEVER publish an empty checkpoint or overwrite PR body.
+  // Brief-unreadable / zero-command Codex abort on a rerun must NEVER publish an empty checkpoint or overwrite PR body.
   for (const mode of ['codex-1223', 'zero-exec']) {
     const branch = 'codex/issue-687';
     const remote = fixtureSource('brief-refuse-' + mode);
@@ -1682,7 +1676,7 @@ async function testNoEditRerun() {
     assert(refused.result.includes('delivery refused:'), refused.result);
     assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), earlier, 'remote branch must stay on earlier tip');
     assert.equal(fs.existsSync(path.join(refused.out, 'commit.txt')) ? read(path.join(refused.out, 'commit.txt')).trim() : '', '', 'PR description / commit message must not be generated');
-    pass('codex brief-unreadable guard (' + mode + '): blocks merge-only empty delivery even on exit 0');
+    pass('codex brief-unreadable guard (' + mode + '): blocks empty delivery on a rerun even on exit 0');
   }
 }
 async function testPRCommentDelivery() {
@@ -1738,8 +1732,13 @@ async function testPRCommentDelivery() {
       const checkoutStatus = spawnSync('git', ['-C', run.repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout.trim();
       if (edited) {
         assert.match(run.state.reason, /review changed the checkout; edits kept locally/);
-        assert.equal(checkoutStatus, '?? agent_started.txt');
-        assert.equal(read(path.join(run.repo, 'agent_started.txt')), 'resumed work verified');
+        if (arm === 'codex') {
+          assert.equal(checkoutStatus, '');
+          assert.match(read(path.join(run.out, 'failed-run-' + run.state.run, 'failed_run.patch')), /\+resumed work verified/);
+        } else {
+          assert.equal(checkoutStatus, '?? agent_started.txt');
+          assert.equal(read(path.join(run.repo, 'agent_started.txt')), 'resumed work verified');
+        }
         assert.equal(read(path.join(run.out, 'partial.txt')).trim(), '');
       } else {
         if (!delivered) assert.equal(run.state.reason, 'PR comment delivery not verified');
@@ -2132,7 +2131,11 @@ async function testHeldCheckout() {
   const remote = fixtureSource('self-held-merge-source');
   write(path.join(remote, 'refs/heads/main'), conflicting + '\n');
   const leftover = await job('codex', 'self-held-merge', { CODEX_TEST_ROOT: selfHome, PC_TEST_SOURCE: remote });
-  assert.equal(leftover.code, 13, leftover.text + leftover.result); // The delivery guard keeps the unresolved merge.
+  assert.equal(leftover.code, 13, leftover.text + leftover.result);
+  assert(!fs.existsSync(path.join(leftover.repo, '.git/MERGE_HEAD')), 'runner recovered the failed merge');
+  // Recreate a pre-recovery checkout in the fixture to test the older, in-checkout abort path.
+  assert.equal(run('git', ['-C', leftover.repo, '-c', 'user.name=Runner Fixture', '-c', 'user.email=runner@example.invalid',
+    'merge', '--no-commit', 'refs/remotes/origin/codex/issue-687-partial']).code, 1);
   assert(fs.existsSync(path.join(leftover.repo, '.git/MERGE_HEAD')));
   write(path.join(leftover.repo, 'progress.txt'), 'manual conflict resolution\n');
   write(path.join(leftover.repo, 'keep.txt'), 'untracked work\n');
@@ -2210,8 +2213,10 @@ async function testResumeConflict() {
   const stopped = await job('codex', 'main-clash-unresolved', opts);
   assert.equal(stopped.code, 13, stopped.text + stopped.result);
   assert.match(read(path.join(stopped.out, 'resume.txt')), /^Step one: main was merged into this branch and these files clash: progress\.txt\./);
-  assert.equal(read(path.join(stopped.repo, 'agent_started.txt')), 'fresh start verified');
-  assert.equal(read(path.join(stopped.repo, '.git/MERGE_HEAD')).trim(), conflicting);
+  const stoppedRecovery = path.join(stopped.out, 'failed-run-' + stopped.state.run);
+  assert.match(read(path.join(stoppedRecovery, 'failed_run.patch')), /\+fresh start verified/);
+  assert.equal(read(path.join(stoppedRecovery, 'MERGE_HEAD')).trim(), conflicting);
+  assert(!fs.existsSync(path.join(stopped.repo, '.git/MERGE_HEAD')), 'failed merge leaves the lane clean after saving');
   assert.equal(stopped.state.status, 'failed');
   assert.match(stopped.state.reason, /merge unresolved.*nothing pushed/);
   assert.equal(ref(branch), partial);
@@ -2231,8 +2236,10 @@ async function testResumeConflict() {
     STUB_EXPECT_CLASH: 'the saved -partial branch', STUB_EXPECT_FRESH: '' });
   assert.equal(pending.code, 13, pending.text + pending.result);
   assert.match(read(path.join(pending.out, 'resume.txt')), /^Step one: the saved -partial branch was merged into this branch/);
-  assert.equal(read(path.join(pending.repo, 'agent_started.txt')), 'resumed work verified');
-  assert.equal(read(path.join(pending.repo, '.git/MERGE_HEAD')).trim(), partial);
+  const pendingRecovery = path.join(pending.out, 'failed-run-' + pending.state.run);
+  assert.match(read(path.join(pendingRecovery, 'failed_run.patch')), /\+resumed work verified/);
+  assert.equal(read(path.join(pendingRecovery, 'MERGE_HEAD')).trim(), partial);
+  assert(!fs.existsSync(path.join(pending.repo, '.git/MERGE_HEAD')), 'failed merge leaves the lane clean after saving');
   assert.equal(pending.state.status, 'failed');
   assert.equal(run('git', ['--git-dir', partialRemote, 'rev-parse', '--verify', 'refs/heads/' + branch]).code, 128);
   pass('partial clash reaches the agent intact and does not push an unresolved checkpoint');
@@ -2498,6 +2505,10 @@ async function testRunnerStartChecks() {
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);
   console.log(profileTest.text.trim());
+  const queueTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_queue_recovery_selftest.ps1')]);
+  assert.equal(queueTest.code, 0, queueTest.text);
+  console.log(queueTest.text.trim());
+  if (process.argv.includes('--issue-2721')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2731')) { await testProfileGuard(); await testSmokeDryRun(); await testChainRelease(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.

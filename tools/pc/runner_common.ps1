@@ -973,6 +973,7 @@ function Get-AgentProfile($run, [switch]$Create) {
 function Set-AgentProfile($start, $profile) {
   $start.EnvironmentVariables['APPDATA'] = $profile
   $start.EnvironmentVariables['LOCALAPPDATA'] = $profile
+  $start.EnvironmentVariables['XDG_DATA_HOME'] = $profile
 }
 function Initialize-AgentProfile($directory) {
   $path = Join-Path $directory 'agent-profile'
@@ -992,24 +993,27 @@ function Get-PlayerProfileRoot {
   if (-not $appData) { throw 'game profile guard cannot locate the player profile' }
   return [IO.Path]::GetFullPath((Join-Path $appData 'Godot\app_userdata\Voidsworn'))
 }
-function Read-GameLogTests($file, $counts) {
+function Read-GameLogEvidence($file, $counts, $roots) {
   # The game can append or rotate the log while we read. Never take a write lock or report raw log lines.
   try { $stream = [IO.File]::Open($file, 'Open', 'Read', ('ReadWrite, Delete')) }
   catch [IO.FileNotFoundException] { return }
   $reader = [IO.StreamReader]::new($stream)
   try {
     while ($null -ne ($line = $reader.ReadLine())) {
-      foreach ($m in [regex]::Matches($line, 'res://[\w./-]+\.gd(?=[:\s)"'']|$)', 'IgnoreCase')) {
-        $path = $m.Value
-        if ($path -notmatch '/(?:tests?|ci)/|/(?:test_[\w.-]+|[\w.-]+_test)\.gd$') { continue }
-        if (-not $counts.ContainsKey($path)) { $counts[$path] = 0 }
-        $counts[$path]++
+      # res:// is identical on every lane. Only a Godot command line naming this
+      # checkout or this run's scratch can establish who wrote a shared log.
+      $normalized = $line.Replace('\','/')
+      if ($normalized -notmatch '(?:^|[\s/"''])(?:Godot|Voidsworn)[^\s/"'']*["'']?\s+.*--(?:path|script)\s+') { continue }
+      foreach ($jobRoot in $roots) {
+        if ($normalized -match ('(?:^|\s)--(?:path|script)\s+["'']?' + [regex]::Escape($jobRoot) + '(?=/|[\s"'']|$)')) {
+          $counts[$jobRoot]++
+        }
       }
     }
   } finally { $reader.Dispose() }
 }
-function Get-GameProfileSnapshot($root) {
-  $snapshot = @{ files = @{}; testCounts = @{}; logs = @{} }
+function Get-GameProfileSnapshot($root, $roots) {
+  $snapshot = @{ files = @{}; evidence = @{}; logs = @{} }
   try { $dir = Get-Item -LiteralPath $root -Force -ErrorAction Stop }
   catch [Management.Automation.ItemNotFoundException] { return $snapshot }
   Assert-PlainDirectory $dir
@@ -1037,32 +1041,32 @@ function Get-GameProfileSnapshot($root) {
       if ($item -is [IO.DirectoryInfo]) { $dirs.Push($item) }
       elseif ($isLog) {
         $counts = @{}
-        Read-GameLogTests $item.FullName $counts
+        Read-GameLogEvidence $item.FullName $counts $roots
         $snapshot.logs[$relative] = $counts
-        foreach ($path in $counts.Keys) { $snapshot.testCounts[$path] += $counts[$path] }
+        foreach ($path in $counts.Keys) { $snapshot.evidence[$path] += $counts[$path] }
       }
     }
   }
   return $snapshot
 }
-function Get-GameProfileChanges($before, $after, $playing) {
+function Get-GameProfileChanges($before, $after) {
   foreach ($path in (@($before.files.Keys) + @($after.files.Keys) | Sort-Object -Unique)) {
     if ($before.files[$path] -eq $after.files[$path]) { continue }
-    if (-not $playing) { $path; continue }
     if (-not $after.logs.ContainsKey($path)) { continue }
-    $oldCounts = $before.logs[$path]; $newCounts = $after.logs[$path]
-    foreach ($testPath in ($newCounts.Keys | Sort-Object)) {
-      # A rotated log may carry an old test line. A new occurrence in the live log still counts if an old rotation aged out.
-      $addedToCurrent = $path -match '(?:^|[\\/])godot\.log$' -and $newCounts[$testPath] -gt $(if ($oldCounts) { $oldCounts[$testPath] } else { 0 })
-      if ($addedToCurrent -or $after.testCounts[$testPath] -gt $before.testCounts[$testPath]) { "$path ($testPath)" }
+    # Rotation alone must not turn an old command into a new violation.
+    foreach ($jobRoot in $after.logs[$path].Keys) {
+      if ($after.evidence[$jobRoot] -gt $before.evidence[$jobRoot]) { $path; break }
     }
   }
 }
-function New-GameProfileGuard($runId) {
+function New-GameProfileGuard($runId, $repo, $scratch) {
   $root = Get-PlayerProfileRoot
   $playing = Test-ProfilePlayer
-  $before = Get-GameProfileSnapshot $root
-  return @{ run = $runId; before = $before; playing = $playing }
+  $roots = @(($repo, $scratch) | Where-Object { $_ } | ForEach-Object {
+    [IO.Path]::GetFullPath($_).TrimEnd('\','/').Replace('\','/')
+  })
+  $before = Get-GameProfileSnapshot $root $roots
+  return @{ run = $runId; roots = $roots; before = $before; playing = $playing }
 }
 function Invoke-ProfilePhase($batch, $phase, $profile, $guard) {
   $start = [Diagnostics.ProcessStartInfo]::new($env:COMSPEC)
@@ -1070,6 +1074,7 @@ function Invoke-ProfilePhase($batch, $phase, $profile, $guard) {
   $start.WorkingDirectory = (Get-Location).Path
   $start.UseShellExecute = $false; $start.CreateNoWindow = $true
   Set-AgentProfile $start $profile
+  $start.EnvironmentVariables.Remove('PC_REAL_PROFILE')
   $scratch = Split-Path -Parent $profile
   foreach ($name in @('TEMP','TMP','TMPDIR','PC_RUN_SCRATCH')) { $start.EnvironmentVariables[$name] = $scratch }
   $start.EnvironmentVariables['O'] = [IO.Path]::GetFullPath($out)
@@ -1084,12 +1089,16 @@ function Invoke-ProfilePhase($batch, $phase, $profile, $guard) {
 }
 function Assert-GameProfileUnchanged($guard, $phase) {
   if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
-  $after = Get-GameProfileSnapshot (Get-PlayerProfileRoot)
+  $after = Get-GameProfileSnapshot (Get-PlayerProfileRoot) $guard.roots
   if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
-  $changes = @(Get-GameProfileChanges $guard.before $after $guard.playing)
+  $changes = @(Get-GameProfileChanges $guard.before $after)
   if ($changes.Count) { throw ('game profile guard FAILED, changed: ' + ($changes -join ', ')) }
+  $unattributed = @(@($guard.before.files.Keys) + @($after.files.Keys) | Sort-Object -Unique | Where-Object {
+    $_ -and $guard.before.files[$_] -ne $after.files[$_]
+  })
+  if ($unattributed.Count) { Log "game profile guard ($phase): $($unattributed.Count) shared changes not attributed to this run; left untouched" }
   if ($guard.playing) {
-    Log "game profile isolated (${phase}): Ryan was playing. No new test log entries found. Saves and world_bakes were not verified."
+    Log "game profile isolated (${phase}): Ryan was playing. No log evidence names this run. Saves and world_bakes were not verified."
     return
   }
   Log "game profile guard passed ($phase)"
@@ -2096,8 +2105,8 @@ function Current-Body($body, $prefix, [ref]$assignment) {
       branch = [regex]::Match($fixed, '(?im)^[ \t]*Branch:[ \t]*([^ \t\r\n]+)').Groups[1].Value.Trim('`')
     }
   }
-  if ($prefix -eq 'codex' -and $fixed -notmatch '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium)\b') {
-    throw 'current instruction refused: Codex fixed block needs Effort (Codex): high or xhigh; no agent started'
+  if ($prefix -eq 'codex' -and $fixed -notmatch '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium|low)\b') {
+    throw 'current instruction refused: Codex fixed block needs Effort (Codex): low, medium, high or xhigh; no agent started'
   }
   if ($current.Count -eq 0) {
     # A new job has no run history to select from. Its one fixed block and entire body are current.
@@ -2271,7 +2280,7 @@ function Open-HeldLock($path) {
   }
   return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
 }
-function Invoke-LockedRunner($start, $issue) {
+function Invoke-LockedRunner($start, $issue, [scriptblock]$after = $null) {
   # Keep the lock until the child finishes recording its result and cleaning its scratch.
   $lock = Open-HeldLock (Issue-LockPath $issue)
   try {
@@ -2285,17 +2294,130 @@ function Invoke-LockedRunner($start, $issue) {
       $child.WaitForExit()
       $errors = $stderr.GetAwaiter().GetResult()
       if ($errors) { [Console]::Error.Write($errors) }
+      if ($after) { & $after $child.ExitCode | Out-Host }
       return $child.ExitCode
     }
     finally { $child.Dispose() }
   } finally { $lock.Dispose() }
+}
+function Save-CodexFailedCheckout($repo, $folder, $branch, $run) {
+  # Caller holds the checkout and issue locks. Never salvage an earlier job's work under a newer job.
+  $script:out = $folder
+  if ((Read (Join-Path $folder 'run_checkout.txt')) -cne $run) { return }
+  Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
+  Assert-PlainDirectory (Get-Item -LiteralPath $repo -Force)
+  Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $repo '.git') -Force)
+  $gitArgs = @('-C',$repo,'-c','core.fsmonitor=false','-c','core.quotePath=false')
+  $head = @(Git ($gitArgs + @('rev-parse','HEAD')))[0]
+  if ($gitExit -ne 0 -or $head -notmatch '\A[0-9a-f]{40,64}\z') { throw 'failed-run HEAD could not be pinned' }
+  $actual = @(Git ($gitArgs + @('symbolic-ref','--short','HEAD')))[0]
+  if ($gitExit -ne 0 -or $actual -cne $branch) { throw 'failed-run branch changed; checkout kept' }
+  $base = Read (Join-Path $folder 'base_commit.txt')
+  if ($base -notmatch '\A[0-9a-f]{40,64}\z') { throw 'failed-run base could not be pinned' }
+  $status = @(Git ($gitArgs + @('status','--porcelain=v1','--no-renames','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0) { throw 'failed-run status could not be read' }
+  $merge = Merge-Pending $repo
+  if (-not $status.Count -and -not $merge -and $base -eq $head) { return }
+  $saved = Join-Path $folder ("failed-run-$run")
+  if (Test-Path -LiteralPath $saved) { $saved += '-' + [guid]::NewGuid().ToString('N') }
+  $null = New-Item -ItemType Directory -Path $saved
+  $untrackedPaths = @()
+  foreach ($line in $status) {
+    if ($line -notmatch '^.{2} (["]?)([^"\\:\x00-\x1f]+?)(?<!/)\1$') { throw 'failed-run path cannot be verified; checkout kept' }
+    $name = $Matches[2]
+    $itemPath = Join-Path $repo $name
+    if (-not (Test-PathInsideRepo $itemPath $repo)) { throw 'failed-run path is outside the checkout' }
+    if ([IO.Directory]::Exists($itemPath)) { throw "directory in failed-run status kept: $name" }
+    # Do not traverse links or remove nested repositories while recovering a failed run.
+    for ($item = $itemPath; $item -ne $repo; $item = Split-Path -Parent $item) {
+      $info = Get-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue
+      if ($info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "linked failed-run path kept: $name" }
+    }
+    if ($line.StartsWith('?? ')) {
+      if (-not [IO.File]::Exists($itemPath)) { throw "non-file failed-run path kept: $name" }
+      $untrackedPaths += $itemPath
+    }
+  }
+  Put (Join-Path $saved 'state.txt') "branch $branch`nbase $base`nHEAD $head`n$($status -join "`n")"
+  $staged = Join-Path $saved 'staged.patch'
+  Must-Git ($gitArgs + @('diff','--cached','--binary','--no-ext-diff','--no-textconv','--diff-filter=u',"--output=$staged",$head,'--'))
+  if ($merge) {
+    Copy-Item -LiteralPath (Join-Path $repo '.git/MERGE_HEAD') -Destination $saved
+    Put (Join-Path $saved 'unmerged.txt') ((Git ($gitArgs + @('ls-files','--unmerged'))) -join "`n")
+    if ($gitExit -ne 0) { throw 'could not save the unmerged index stages' }
+  }
+  $patch = Join-Path $saved 'failed_run.patch'
+  $index = Join-Path $saved 'snapshot.index'
+  $previous = $env:GIT_INDEX_FILE
+  if ($previous) { throw 'unexpected Git index override; checkout kept' }
+  try {
+    $env:GIT_INDEX_FILE = $index
+    $originalIndex = Get-Item -LiteralPath (Join-Path $repo '.git/index') -Force
+    if ($originalIndex -isnot [IO.FileInfo] -or ($originalIndex.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'failed-run index is not a plain file; checkout kept'
+    }
+    [IO.File]::Copy($originalIndex.FullName, $index)
+    Must-Git ($gitArgs + @('add','-A','--','.'))
+    $tree = @(Git ($gitArgs + @('write-tree')))[0]
+    if ($gitExit -ne 0 -or $tree -notmatch '\A[0-9a-f]{40,64}\z') { throw 'could not pin the failed-run working tree' }
+    Must-Git ($gitArgs + @('diff','--binary','--no-ext-diff','--no-textconv',"--output=$patch",$base,$tree,'--'))
+    # Read the saved bytes back against the pinned base before touching the real index or working tree.
+    Must-Git ($gitArgs + @('read-tree',$base))
+    if ((Get-Item -LiteralPath $patch).Length) { Must-Git ($gitArgs + @('apply','--cached','--binary',$patch)) }
+    $restored = @(Git ($gitArgs + @('write-tree')))[0]
+    if ($gitExit -ne 0 -or $restored -cne $tree) { throw 'failed-run patch did not reproduce the working tree; checkout kept' }
+  } finally {
+    $env:GIT_INDEX_FILE = $previous
+    if ([IO.File]::Exists($index)) { [IO.File]::Delete($index) }
+  }
+  if ($base -ne $head) {
+    # Keep commit history (including edits later undone in the worktree) as well as the patch.
+    $bundle = Join-Path $saved 'commits.bundle'
+    Must-Git ($gitArgs + @('bundle','create',$bundle,'HEAD',"^$base"))
+    Must-Git ($gitArgs + @('bundle','verify',$bundle))
+  }
+  Log "failed-run patch verified and saved at $patch"
+  if (Cleanup-Paused) { throw 'PC pause active; checkout kept after saving the patch' }
+  # Remove only the files captured by the patch. Ignore caches and other jobs' directories.
+  Must-Git ($gitArgs + @('reset','--hard',$head))
+  foreach ($file in $untrackedPaths) { [IO.File]::Delete($file) }
+  $stillDirty = @(Git ($gitArgs + @('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0 -or $stillDirty.Count -or (Merge-Pending $repo)) { throw 'saved patch but checkout did not return to clean' }
+  Log 'failed-run checkout is clean for the next queue line'
+}
+function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
+  $script:out = $folder
+  if (-not $state -or $state.run -cnotmatch '\A[0-9a-f]{32}\z') { return }
+  if ((Read (Join-Path $folder 'run_checkout.txt')) -cne $state.run) { return }
+  $receipt = Join-Path $folder "recovered-$($state.run).txt"
+  if (Test-Path -LiteralPath $receipt) { return }
+  Save-CodexFailedCheckout $repo $folder $state.branch $state.run
+  # Only a non-partial commit that made it through the normal delivery guard is eligible.
+  # This retry does not turn a failed or crashed run into a passed delivery or release a chain.
+  $rescue = Read (Join-Path $folder 'rescue_commit.txt')
+  if ($Real -and $state.branch -cmatch '\Acodex/issue-[1-9][0-9]*\z' -and
+      $rescue -match '\A[0-9a-f]{40,64}\z' -and $rescue -ceq (Read (Join-Path $folder 'run_commit.txt')) -and
+      $rescue -cne (Read (Join-Path $folder 'confirmed_commit.txt'))) {
+    $head = @(Git @('-C',$repo,'rev-parse','HEAD'))[0]
+    if ($gitExit -eq 0 -and $head -ceq $rescue) {
+      Set-PCGitNonInteractive
+      $push = Invoke-BoundedMirrorGit (@(PCGitNetworkOptions) + @('-C',$repo,'push','origin',"${rescue}:refs/heads/$($state.branch)")) 45 'failed-run rescue push'
+      Write-GitLog $push.Lines
+      if ($push.Code -eq 0) { Log "failed-run rescue commit pushed: $rescue ($($state.branch))" }
+      else { Log 'failed-run rescue push did not complete; verified patch and commit bundle kept' }
+    }
+  }
+  if ($state.status -eq 'running') {
+    State 'failed' 'runner ended before reporting a result'
+    if ($Real) { End-Announcement ((Read (Join-Path $folder 'status.json')) | ConvertFrom-Json) 14 }
+  }
+  Put $receipt $state.run
 }
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
     'run_timeout.ps1','tmo.bat','gpu_slots.js','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
     'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
-if ($mode -eq 'cleanup-library') { return }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
   $g = $s.github
   $warning = if ($g.seat -eq 'codex' -and $env:PC_RUNNER_HANDOFF_EXIT -cmatch '\A-?[1-9][0-9]{0,9}\z') {
@@ -2416,6 +2538,7 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
   }
   return (Write-RunnerFailure $step $exitCode $log)
 }
+if ($mode -eq 'cleanup-library') { return }
 try {
   if ($mode -eq 'queue-recover') {
     if (Recover-Queue $args[1]) { exit 0 }
@@ -2446,7 +2569,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml','checks.txt','smoke_exit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml','checks.txt','smoke_exit.txt','run_checkout.txt','rescue_commit.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -2498,7 +2621,7 @@ try {
       Put (Join-Path $manual.FullName $scratchOwnerFile) ([guid]::NewGuid().ToString('N'))
       try {
         Initialize-AgentProfile $manual.FullName
-        $guard = New-GameProfileGuard ''
+        $guard = New-GameProfileGuard '' (Get-Location).ProviderPath $manual.FullName
         try { $code = Invoke-ProfilePhase $batch 'agent-checks' (Join-Path $manual.FullName 'agent-profile') $guard }
         finally { Assert-GameProfileUnchanged $guard 'manual checks' }
       } finally {
@@ -2513,7 +2636,7 @@ try {
       $profile = Get-AgentProfile $s -Create:($mode -eq 'checks-run')
       $guardFile = Join-Path $out 'profile_guard.xml'
       if ($mode -eq 'agent-run') {
-        $guard = New-GameProfileGuard $s.run
+        $guard = New-GameProfileGuard $s.run (Get-Location).ProviderPath (Split-Path -Parent $profile)
         try { $code = Invoke-ProfilePhase $batch 'agent-profile' $profile $guard }
         finally { Assert-GameProfileUnchanged $guard 'agent' }
         $guard | Export-Clixml -LiteralPath $guardFile -Depth 5
@@ -2521,7 +2644,7 @@ try {
       } else {
         # Compare to the pre-agent snapshot, including the gap between agent exit and the checks.
         $guard = Import-Clixml -LiteralPath $guardFile
-        if ($guard.run -ne $s.run -or -not $guard.before) { throw 'profile guard is missing for this run' }
+        if ($guard.run -ne $s.run -or -not $guard.before -or -not $guard.roots) { throw 'profile guard is missing for this run' }
         try { $code = Invoke-ProfilePhase $batch 'agent-smoke' $profile $guard }
         finally { Assert-GameProfileUnchanged $guard 'post-agent checks' }
       }
@@ -2709,7 +2832,7 @@ try {
     }
     # Issue 1739 (1747 run 2): a rerun started from main alone and its commit kept the earlier tip only as a second
     # parent, so the branch lost run 1's fixes. When the delivery branch already exists, the run starts from its tip
-    # and main is merged on top; Base and -partial merges follow as before.
+    # and main is merged on top only when there is a conflict. Other Base and -partial merges follow as before.
     $start = 'refs/remotes/origin/main'
     $earlier = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/remotes/origin/$br^{commit}"))
     $continuing = $gitExit -eq 0 -and $earlier.Count -and $earlier[0] -match '^[0-9a-f]{40,64}$'
@@ -2732,20 +2855,27 @@ try {
     $base = @(Git @('-C',$repo,'rev-parse','HEAD'))[0]
     Put (Join-Path $out 'base_commit.txt') $base
     Put (Join-Path $out 'branch_tip.txt') $(if ($continuing) { $earlier[0] })
+    if ($env:PC_RUNNER_LOCKED_ISSUE -and (Test-Path -LiteralPath (Join-Path $out 'status.json') -PathType Leaf)) {
+      $checkoutRun = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
+      if ($checkoutRun -match '\A[0-9a-f]{32}\z') { Put (Join-Path $out 'run_checkout.txt') $checkoutRun }
+    }
     if ($continuing) {
       if ($base -ne $earlier[0]) { throw "checkout of the earlier tip of $br did not land on $($earlier[0]); no agent started" }
       Log "continuing $br from its earlier tip $($earlier[0]), not from main alone (issue 1739)"
       $note = "Continued from the earlier tip of $br ($($earlier[0])): the earlier runs' work is already in this checkout. Keep it; do not restart from main."
-      $null = Git @('-C',$repo,'merge-base','--is-ancestor','refs/remotes/origin/main','HEAD')
+      # A trial merge leaves the index and checkout untouched. Hosted checks already test a clean merged tree.
+      $mainRef = 'refs/remotes/origin/main'
+      $null = Git @('-C',$repo,'merge-tree','--write-tree','--quiet','HEAD',$mainRef)
       if ($gitExit -eq 1) {
-        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",'refs/remotes/origin/main')
-        if ($gitExit -eq 0) { $note += ' The runner merged origin/main on top and committed the merge.' }
+        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner: origin/main into the earlier tip of $br",$mainRef)
+        if ($gitExit -eq 0) { $note += ' The runner committed the origin/main merge after the conflict probe.' }
         else {
-          $mainTip = @(Git @('-C',$repo,'rev-parse','refs/remotes/origin/main'))[0]
+          $mainTip = @(Git @('-C',$repo,'rev-parse',$mainRef))[0]
           $resolved = Resolve-RunnerConflict $repo 'main' $mainTip 'theirs'
           if ($resolved) { $note += " $resolved" }
         }
-      } elseif ($gitExit -ne 0) { throw "could not tell whether main is in the earlier tip of $br; no agent started" }
+      } elseif ($gitExit -ne 0) { throw "could not test $br against main; no agent started (see git_log.txt)" }
+      else { $note += ' No conflict with origin/main. The runner left it for hosted checks to merge.' }
       $resume = Read (Join-Path $out 'resume.txt')
       Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
       Log $note
@@ -2786,9 +2916,12 @@ try {
     $base = $lines[0].Groups[1].Value.Trim()
     $null = Git @('check-ref-format',"refs/heads/$base")
     if (-not $base -or $gitExit -ne 0) { throw "Base merge stopped: invalid branch '$base'; no agent started" }
-    Log "Base: merging the fetched origin/$base before the agent"
     $tip = @(Git @('-C',$repo,'rev-parse','--verify',"refs/remotes/origin/$base^{commit}"))[0]
     if ($gitExit -ne 0 -or -not $tip) { throw "Base merge stopped: origin/$base was not fetched during checkout; no agent started" }
+    # Main is the default, not a separate dependency. Checkout already handled the conflict probe,
+    # even if a checkpoint merge is now in progress.
+    if ($base -ceq 'main') { exit 0 }
+    Log "Base: merging the fetched origin/$base before the agent"
     if (Merge-Pending $repo) {
       $known = (Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+'
       $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
