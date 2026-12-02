@@ -625,15 +625,16 @@ async function job(arm, label, extra = {}) {
   if (!fs.existsSync(env.PC_TEST_GH_DB)) {
     const db = gh.database(687, base);
     const prefix = arm === 'codex' ? 'codex' : 'work';
-    if (label === 'same-seat') {
+    if (label === 'same-seat' || label === 'same-seat-main') {
       db.branches.push({ name: prefix + '/issue-687' + (prefix === 'work' ? '-deepseek' : '') });
       db.pulls = [{ number: 700, head: { ref: prefix + '/issue-687' } }];
+      db.issue.body = db.issue.body.replace('## THIS IS THE JOB NOW', '**Run 2: THIS IS THE JOB NOW.** Inline instructions.').replace('## Earlier run (DONE)', 'Run 1 (DONE):');
+      if (label === 'same-seat-main') db.issue.body = db.issue.body.replace('Done when:', 'Base: main\nDone when:');
     }
     if (arm !== 'codex') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '').replace('Branch: codex/issue-687', `Branch: work/issue-687-${arm}`);
     if (label === 'moved-seat') db.issue.body = db.issue.body.replace('Branch: codex/issue-687', 'Branch: work/issue-687-openai');
     if (label === 'moved-arm') db.issue.body = db.issue.body.replace('Branch: work/issue-687-deepseek', 'Branch: work/issue-687-openai');
     if (label === 'moved-owner') db.issue.body = db.issue.body.replace('Owner: codex', 'Owner: muse');
-    if (label === 'same-seat') db.issue.body = db.issue.body.replace('## THIS IS THE JOB NOW', '**Run 2: THIS IS THE JOB NOW.** Inline instructions.').replace('## Earlier run (DONE)', 'Run 1 (DONE):');
     if (label === 'closed') db.issue.state = 'closed';
     if (label === 'outside-opener') {
       db.issue.user.login = 'outsider'; db.issue.author_association = 'COLLABORATOR';
@@ -1637,6 +1638,37 @@ async function testDeliveryCleanup(only = '') {
     pass('workhorse delivers and keeps the shared slot: ' + scenario);
   });
 }
+async function testPublishedLaneReuse() {
+  const remote = fixtureSource('push-reuse');
+  const branches = ['fixture/first-issue-687', 'fixture/second-issue-687'];
+  write(path.join(remote, 'refs/heads', branches[0] + '-partial'), partial + '\n');
+  const opts = { CODEX_TEST_ROOT: path.join(root, 'push-reuse'), PC_TEST_SOURCE: remote,
+    PC_TEST_STOP_BEFORE_PUBLISH: '0', STUB_RUNNER_TOOLS: deliveryTools, WORK_SKIP_CHECKS: '0' };
+  const readTip = (repo, ref) => {
+    const r = run('git', ['--git-dir', repo, 'rev-parse', '--verify', ref]);
+    assert.equal(r.code, 0, r.text);
+    return r.text.trim();
+  };
+  const first = await job('codex', 'push-first', { ...opts, CODEX_TEST_BRANCH: branches[0] });
+  assert.equal(first.code, 0, first.text + first.result);
+  const firstTip = readTip(remote, 'refs/heads/' + branches[0]);
+  assert.equal(read(path.join(first.out, 'confirmed_commit.txt')).trim(), firstTip);
+  const gitDirectory = fs.statSync(path.join(first.repo, '.git')).ino;
+  // A squash keeps the published tree, but main no longer proves the original commit is backed up.
+  const squash = run('git', ['--git-dir', remote, 'commit-tree', firstTip + '^{tree}', '-p', base, '-m', 'squash first job'], defaults);
+  assert.equal(squash.code, 0, squash.text);
+  assert.equal(run('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', squash.text.trim()]).code, 0);
+  assert.equal(run('git', ['--git-dir', remote, 'update-ref', '-d', 'refs/heads/' + branches[0]]).code, 0);
+  // Start the next job from the squash so it can deliver a new change without a partial merge.
+  const second = await job('codex', 'push-second', { ...opts, CODEX_TEST_BRANCH: branches[1], STUB_EXPECT_FRESH: '1' });
+  assert.equal(second.code, 0, second.text + second.result);
+  assert.match(second.result, /earlier checkout reused in place/);
+  assert.doesNotMatch(second.result, /checkout needs keeping|local clone attempt/);
+  assert.equal(fs.statSync(path.join(second.repo, '.git')).ino, gitDirectory);
+  assert.equal(readTip(first.env.PC_TEST_MIRROR, 'refs/heads/' + branches[0]), firstTip);
+  assert.equal(read(path.join(second.out, 'confirmed_commit.txt')).trim(), readTip(remote, 'refs/heads/' + branches[1]));
+  pass(`two fixture pushes reuse one lane after squash and branch deletion (${first.state.started}, ${second.state.started})`);
+}
 async function testNoEditRerun() {
   await parallel(['codex', 'deepseek'], async arm => {
     const branch = arm === 'codex' ? 'codex/issue-687' : 'work/issue-687-deepseek';
@@ -1644,35 +1676,30 @@ async function testNoEditRerun() {
     const earlier = fixtureCommit({ 'progress.txt': 'from partial\n', 'earlier.txt': 'delivered\n' }, base, '', remote);
     write(path.join(remote, 'refs/heads', branch), earlier + '\n');
     fs.unlinkSync(path.join(remote, 'refs/heads', branch + '-partial'));
-    // Workhorse also proves that a merge can advance HEAD while leaving its tree byte-identical.
-    const mainFiles = { 'progress.txt': 'base\n' };
-    if (arm === 'codex') mainFiles['main.txt'] = 'new on main\n';
-    const main = fixtureCommit(mainFiles, base, 'main advanced\n', remote);
+    const main = fixtureCommit({ 'progress.txt': 'base\n', 'main.txt': 'new on main\n' }, base, 'main advanced\n', remote);
     write(path.join(remote, 'refs/heads/main'), main + '\n');
     const options = { CODEX_TEST_ROOT: path.join(root, 'no-edit-' + arm), STUB_RUNNER_TOOLS: deliveryTools,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_AGENT_NO_CHANGE: '1',
       STUB_EXPECT_FRESH: '1', PC_TEST_SOURCE: remote };
-    const delivered = await job(arm, 'same-seat', { ...options, STUB_PARK_SCRATCH: '1' });
+    const unchanged = await job(arm, 'same-seat-main', options);
+    assert.equal(unchanged.code, 7, unchanged.text + unchanged.result);
+    assert.match(read(path.join(unchanged.out, 'resume.txt')), /Continued from the earlier tip.*skipped the merge because there is no conflict/s);
+    assert.equal(read(path.join(unchanged.out, 'pre_agent_head.txt')).trim(), earlier);
+    assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), earlier);
+    assert.equal(unchanged.state.status, 'no_changes', unchanged.result);
+    assert(!fs.existsSync(path.join(unchanged.out, 'push.txt')), unchanged.result);
+    const delivered = await job(arm, 'same-seat-main', { ...options, STUB_AGENT_NO_CHANGE: '0', STUB_PARK_SCRATCH: '1' });
     assert.equal(delivered.code, 0, delivered.text + delivered.result);
-    assert.match(read(path.join(delivered.out, 'resume.txt')), /Continued from the earlier tip.*merged origin\/main/s);
     assert.equal(delivered.state.status, 'checked_push', delivered.result);
     assert.match(delivered.result, /local smoke PASS; full suite runs on GitHub/);
     assert.match(delivered.result, /run scratch restored before checks/);
     assert.equal(read(path.join(delivered.state.scratch.path + '.parked', 'agent-scratch.txt')), 'owned by the fixture');
-    assert.equal(read(path.join(delivered.out, 'diffstat.txt')).trim(), '', 'no agent edits were staged');
     const pushed = run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim();
     assert.equal(read(path.join(delivered.out, 'confirmed_commit.txt')).trim(), pushed);
-    assert.notEqual(pushed, earlier);
-    for (const parent of [main, earlier]) {
-      assert.equal(run('git', ['--git-dir', remote, 'merge-base', '--is-ancestor', parent, pushed]).code, 0);
-    }
-    if (arm === 'deepseek') assert.equal(run('git', ['--git-dir', remote, 'diff', '--quiet', earlier, pushed]).code, 0);
-    const unchanged = await job(arm, 'same-seat', options);
-    assert.equal(unchanged.code, 7, unchanged.text + unchanged.result);
-    assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), pushed);
-    pass(arm + ': no-edit rerun restores writable check scratch and delivers the runner merge; another unchanged rerun exits 7');
+    assert.equal(run('git', ['--git-dir', remote, 'rev-list', '--parents', '-n', '1', pushed]).text.trim(), `${pushed} ${earlier}`);
+    pass(arm + ': conflict-free Base: main rerun starts at the old tip, exits 7 without edits, and pushes edits without merging main');
   });
-  // Brief-unreadable / zero-command Codex abort on a runner merge must NEVER publish an empty checkpoint or overwrite PR body.
+  // Brief-unreadable / zero-command Codex abort must never publish an empty checkpoint or overwrite the PR body.
   for (const mode of ['codex-1223', 'zero-exec']) {
     const branch = 'codex/issue-687';
     const remote = fixtureSource('brief-refuse-' + mode);
@@ -1691,7 +1718,7 @@ async function testNoEditRerun() {
     assert(refused.result.includes('delivery refused:'), refused.result);
     assert.equal(run('git', ['--git-dir', remote, 'rev-parse', branch]).text.trim(), earlier, 'remote branch must stay on earlier tip');
     assert.equal(fs.existsSync(path.join(refused.out, 'commit.txt')) ? read(path.join(refused.out, 'commit.txt')).trim() : '', '', 'PR description / commit message must not be generated');
-    pass('codex brief-unreadable guard (' + mode + '): blocks merge-only empty delivery even on exit 0');
+    pass('codex brief-unreadable guard (' + mode + '): blocks empty delivery even on exit 0');
   }
 }
 async function testPRCommentDelivery() {
@@ -2529,6 +2556,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2731-status')) { await testDeliveryCleanup('failed-checks'); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2786')) { await testPublishedLaneReuse(); await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
   if (smokeOnly) { await testSmokeDryRun(); await testChainRelease(); await testProfileGuard(); shell.assertHealthy(); return; }
@@ -2546,7 +2574,7 @@ async function testRunnerStartChecks() {
     testAccounting, testAccountingFaults, testProfileGuard, testSmokeDryRun,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
+    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testPublishedLaneReuse, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout,
     testMirrorAndConfirmation, testRunnerStartChecks, testNarrowMirrorAndFetchCleanup, testPRCommentDelivery
   ], check => check());
