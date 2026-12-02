@@ -37,9 +37,10 @@ pack), 2771 (PC watchdog fails on script errors; 2676 plan item 2; item 3, the l
 **Board to-dos:** wire 2756's changed-area switch in checks.yml after reading its replay table; apply any checks.yml
 edits named in PR 2772's body (issue 2767).
 
-**Waiting on Ryan:** the contrast pilots and death-vent sheets when they land; sky look-dev; screen text pick. Asked Dec 2
-21:21 UTC and unanswered: move ship prep (geometry, exports, checks, plain bakes) to cloud CPU threads so the RTX 5080
-only does gas sims, final picture sheets and timing (Board pick), plus pairing light GPU jobs when memory allows.
+**Waiting on Ryan:** the contrast pilots and death-vent sheets when they land; sky look-dev; screen text pick. GPU vs cloud (Ryan Dec 2 21:28 and 21:29 UTC):
+use the PC GPU when it is free or the cloud would be too slow for that item; when the GPU queue is backed up (many
+hours of heavy work) and an item is quick on cloud CPU (ship geometry, exports, checks, plain bakes), do it in a cloud
+thread. Pair light GPU jobs when memory allows; timing runs stay solo. No rented cloud GPU.
 
 **PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB; the queue waits under 8 GB free), and after the Dec 2 Codex reset
 cut lane usage and keep the GPU queue full first. Disk about 100 GB free; the janitor aims for about 400 GB (R505).
