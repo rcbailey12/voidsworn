@@ -73,6 +73,16 @@ func _run() -> void:
 		var out := FileAccess.open(hull_dir.path_join(CODE + ".json"), FileAccess.WRITE)
 		out.store_buffer(FileAccess.get_file_as_bytes(src))
 		out.close()
+	# Neon (review 7346228380): the fallback finish is a mid-dark weathered horn, and both FACTIONS copies carry the
+	# same hull hex, so a drift in any one of the three files fails here.
+	var want_hex := "#574a38"
+	check(str(HT.FINISH["chorus"][0]) == want_hex, "the Chorus fallback finish is the weathered horn %s" % want_hex)
+	for path in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
+		var doc = JSON.parse_string(FileAccess.get_file_as_string(path))
+		check(doc is Dictionary, "reads %s" % path)
+		if doc is Dictionary:
+			var fac: Dictionary = doc.get("tables", {}).get("FACTIONS", {}).get("chorus", {})
+			check(str(fac.get("hull", "")) == want_hex, "%s Chorus hull is the weathered horn %s" % [path, want_hex])
 	var want := Color.html(str(HT.FINISH["chorus"][0]))
 	var key := HT.finish_key(HT.FINISH["chorus"])
 	# 1. a fresh build bakes the current finish and records it in the cache entry
@@ -80,7 +90,7 @@ func _run() -> void:
 	var e1 := entry()
 	check(e1.has("res"), "the fresh build cached %s" % CODE)
 	check(str(e1.get("finish", "")) == key, "the cache entry records the finish it was baked with")
-	check(albedo(str(e1.get("res", ""))).is_equal_approx(want), "the fresh fallback hull is the new bone finish %s" % want.to_html(false))
+	check(albedo(str(e1.get("res", ""))).is_equal_approx(want), "the fresh fallback hull is the weathered horn finish %s" % want.to_html(false))
 	# 2. a reused entry from another finish is rebuilt, restoring the current colour
 	var m := manifest()
 	var hulls: Dictionary = m.get("hulls", {})
@@ -90,7 +100,7 @@ func _run() -> void:
 	check("[assets] hull %s" % CODE in log2, "a reused cache entry with another finish rebuilds the fallback hull")
 	var e2 := entry()
 	check(str(e2.get("finish", "")) == key, "the rebuilt cache entry records the current finish")
-	check(albedo(str(e2.get("res", ""))).is_equal_approx(want), "the rebuilt fallback hull is the new bone finish")
+	check(albedo(str(e2.get("res", ""))).is_equal_approx(want), "the rebuilt fallback hull is the weathered horn finish")
 	# 3. a matching entry is kept: the next build does not bake the hull again
 	var log3 := builder()
 	check(not ("[assets] hull %s" % CODE in log3), "a matching finish keeps the warm fallback cache")
