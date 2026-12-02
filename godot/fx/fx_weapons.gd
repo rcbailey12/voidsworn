@@ -2587,7 +2587,8 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: shaped curved threads per weapon (fx/layers/impact.gd)
 	if LI != null and LI.sparks(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, faction, count, speed, spread, fam):
 		return
-	var LY = LAYERS.mod("sparks")
+	# Shield breaks keep the shared shield streaks in both shield recipes, even with the sparks layer on.
+	var LY = LAYERS.mod("sparks") if not shield else null
 	if LY != null:   # issue 2419: curved, slowing, cooling sparks (fx/layers/sparks.gd); today's draws are burned
 		var n_pts := _amount(fx, int(ceil(count * 1.5 * scale)))
 		for e in LY.hit_sparks(fx, p, n, axis, T, k, faction, count, speed, spread, fam, n_pts, scale, SPARK_LIFE.x, SPARK_LIFE.y):
@@ -2781,7 +2782,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	if from == Vector3.INF or from.is_equal_approx(center):
 		from = target.to_world(target.hull.c + target.hull.quad_dir(quad) * target.hull.L * 2.0)
 	var scale := maxf(target.scale_k(), VIS_K_HIT)
-	# The hit event has no weapon id. Use the light shell recipe or the ion recipe when it locked shield regen.
+	# Use the light shell recipe or the ion recipe when it locked shield regen.
 	var look := "ion" if ion else "auto"
 	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact, true)
 	contact["breaking"] = breaking
@@ -2797,7 +2798,8 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 		_note(fx, "flash", family_of(look), Vector3.ZERO, contact["n"], 0.16, px)
 		return null
 	var dir := (Vector3(contact["p"]) - from).normalized()
-	note_force(fx, WW.fire("ion" if ion else "autocannon"))
+	# Match Sfx.impact's base lookup. The picture recipe is not a weapon ID, and the layer applies the hit tier.
+	note_force(fx, WW.fire(str(hit.get("weapon", ""))))
 	_impact(fx, look, 1, target, contact, fx.now, target.fac.damage_glow, dir, hit, scale, 0.0)
 	return contact["lp"] if hull_damage else null
 

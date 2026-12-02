@@ -32,7 +32,8 @@ const M3S := preload("res://ui/campaign/map3d_system.gd")
 const MANIFEST := "res://assets/ships/manifest.json"
 const CLASSES := ["Transport", "Frigate", "Destroyer", "Cruiser", "Carrier", "Battleship", "Dreadnought",
 	"Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
-const LADDER := ["Frigate", "Destroyer", "Cruiser", "Battleship", "Dreadnought", "Super-dreadnought"]
+const LADDER := ["Frigate", "Destroyer", "Cruiser", "Battleship"]
+const TOP_TIER := ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
 
 var fails := 0
 var checks := 0
@@ -89,19 +90,21 @@ func _run() -> void:
 
 	var drawn := {}
 	for c in CLASSES:
-		drawn[c] = HT.drawn(float(HT.CLS_LEN[c]))
+		drawn[c] = HT.drawn_length("", c)
 		var lo := 0.4 * across_corner
 		var hi := 5.0 * across_corner
 		row("ship %s" % c, float(drawn[c]), lo, hi, "a class length in hexes; capitals overhang their hex")
-	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; a battleship about 1.15 hexes; the top
-	# tier 1.65 to 1.85 hexes, so it reads clearly bigger (Ryan, Nov 30: "powerful and distinct"; the ladder rows are in
+	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; a battleship about 1.15 hexes.
+	# R497 (RULEBOOK 7.10b): the top tier takes two hexes in the rules and draws exactly two hexes long, so its target
+	# is read from HT.TWO_HEX_LEN, never a copy (Ryan, Nov 30: "powerful and distinct"; the ladder rows are in
 	# size_law_check). One hex is across_flat, the distance between neighbouring hex centres.
 	for c in ["Frigate", "Destroyer"]:
 		row("size law %s keeps its size" % c, float(drawn[c]) / (float(HT.CLS_LEN[c]) * float(HT.SHIP_K)), 0.95, 1.0, "small hulls draw as before")
 	row("size law Cruiser in hexes", float(drawn["Cruiser"]) / across_flat, 0.9, 1.01, "a cruiser fits its own hex")
 	row("size law Battleship in hexes", float(drawn["Battleship"]) / across_flat, 1.1, 1.25, "about 1.15 hexes")
-	for c in ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]:
-		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, 1.6, 1.9, "the top tier 1.65 to 1.85 hexes")
+	var top_hexes := float(HT.TWO_HEX_LEN) / across_flat
+	for c in TOP_TIER:
+		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, top_hexes, top_hexes, "the top tier draws two hexes (R497)")
 	for code in HT.HULL_LEN:
 		row("ship hull %s" % code, HT.drawn(float(HT.HULL_LEN[code])), 0.4 * across_corner,
 			5.0 * across_corner, "approved hull length; its export must match below")
@@ -129,15 +132,20 @@ func _run() -> void:
 		fails += 1
 		print("[scale] %-34s %d hull(s) differ  FAIL" % ["hull table vs glbs", manifest_bad])
 
-	# the class ladder must read bigger at every step
+	# the class ladder must read bigger at every step, and the top tier must clear the battleship (R497 draws the whole
+	# top tier at the same two-hex length, so its classes are equal by design and are not ordered against each other)
 	var ladder_bad := 0
 	for i in range(1, LADDER.size()):
 		if float(drawn[LADDER[i]]) <= float(drawn[LADDER[i - 1]]):
 			ladder_bad += 1
 			print("[scale] %s is not longer than %s" % [LADDER[i], LADDER[i - 1]])
+	for c in TOP_TIER:
+		if float(drawn[c]) <= float(drawn["Battleship"]):
+			ladder_bad += 1
+			print("[scale] %s is not longer than Battleship" % c)
 	checks += 1
 	if ladder_bad == 0:
-		print("[scale] %-34s frigate < destroyer < cruiser < battleship < dreadnought < super-dreadnought  PASS" % "ship ladder")
+		print("[scale] %-34s frigate < destroyer < cruiser < battleship < two-hex top tier  PASS" % "ship ladder")
 	else:
 		fails += 1
 		print("[scale] %-34s %d step(s) out of order  FAIL" % ["ship ladder", ladder_bad])
