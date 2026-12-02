@@ -14,12 +14,15 @@ the Muse review (PR 2500). Reviews from here are Astra plus Muse, posted as PR c
 ## 0. Now: the playtest exe (R484, R319)
 
 Ryan asked for the exe at 16:32 UTC Nov 30: it builds from main bb6eda9f. 2357 and 2444 follow in a later exe.
-R495 (Ryan, 21:20 UTC; FINDINGS 1d904d60): the next full playtest exe is built after roadmap phases 0 to 4 land; until then
+R495 (Ryan, 21:20 UTC; FINDINGS 1d904d60), narrowed by R515 (Ryan, Dec 1 2026): the next full playtest exe is built after
+roadmap phases 0 to 3 land plus every finite content job (Ryan 21:03 UTC: "anything that wasn't standing lanes (e.g.
+sounds, portraits)"): 2366 engine loops and the Wave H redo wired, 2484 admiral portraits in game (2485 music merged Dec 1);
+only the true standing lanes (reviews, runner fixes, clean-ups) keep running after it and are not a gate (Muse review 2587 finding 1). Until then
 Ryan judges by pictures and pick sheets. A short bug-only smoke exe may follow phase 0 (the unblockers below).
 
 Rulings since the playtest (FINDINGS on main):
 - R494: one neutral station for the whole game, not one per faction (2486, section 2).
-- R495: next full playtest after roadmap phases 0 to 4; a bug-only smoke exe may follow phase 0.
+- R495 and R515: next full playtest after roadmap phases 0 to 3 plus finite content (sound 2366, portraits 2484); a bug-only smoke exe may follow phase 0.
 - R496: a class ladder inside the R491 size curve: each class at least 15 percent bigger than the one below, the top tier
   about 1.45 to 1.6 times a battleship, carriers between cruiser and battleship (PR 2481, size_law_check).
 - R497: every top-tier ship (Super-dreadnought, Dreadnought, Battle-barge, Bio-titan, Ark, Tomb-ark) takes two hexes in the
@@ -220,7 +223,7 @@ view and option A for size (R491) on Nov 30 19:32 to 19:38 UTC. The size law (PR
    (after PR 2470, PR 2473 and PR 2462, then 2502 and 2501, before item 1 and layered effects step 1). Pictures wait for it. Stations, wrecks and strike craft follow it. Backlog capitals (1423, 1291, Vanguard,
    2483, docs/ship_pipeline/FLEET.md) are built to it; effect baselines taken once (section 1).
 
-## 4. Standing lanes (no end date)
+## 4. Standing lanes (no end date; not a playtest gate, R515)
 
 256 (outside check), 906 (Artoo sweep), 2251 (Neon review lane, live again Dec 1, R508), 2340 (PC runner fixes; 2458 belongs here), 2366 (Sound
 Wave H, round 2 screened; builds on 2465's weapon weight table and engine table, and replaces ambient_bed.ogg and the

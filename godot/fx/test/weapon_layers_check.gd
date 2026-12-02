@@ -5,6 +5,8 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
+const BOOK := preload("res://fx/layers/book.gd")
+const WW := preload("res://fx/weapon_weight.gd")
 var failures := 0
 
 
@@ -229,11 +231,44 @@ func _ordnance() -> void:
 		fx.free()
 
 
+# Artoo on PR 2461: a round ignites frames after its shot, after other weapons have fired, so it carries its own shared
+# force (R493) and the ignition sizes from that, not from whatever was noted last or the fallback.
+func _round_weight() -> void:
+	var fx := _fx()
+	_volley(fx, "torp", "torp", "voidsworn")
+	_volley(fx, "torp", "htorp", "corsair")
+	_volley(fx, "battery", "autocannon", "hegemony")   # a light gun fires last in the same frame
+	var rounds: Array = fx.dstate.get("proj", [])
+	_check(rounds.size() >= 2 and float(rounds[0].get("force", -1.0)) == WW.fire("torp")
+		and float(rounds[1].get("force", -1.0)) == WW.fire("htorp"), "each round records its own weapon force")
+	_check(is_equal_approx(BOOK.size(fx), BOOK.size(fx, {}, WW.fire("autocannon"))), "the frame's noted force is the last weapon fired")
+	_advance(fx, fx.now + 0.3)
+	var light: float = BOOK.size(fx, {}, WW.fire("autocannon"))
+	var torp: float = BOOK.size(fx, {}, float(rounds[0]["force"]))
+	var htorp: float = BOOK.size(fx, {}, float(rounds[1]["force"]))
+	_check(torp > htorp and htorp > BOOK.size(fx) and BOOK.size(fx) > light,
+		"later, a torpedo and a heavy torpedo ignite at their own weights (torpedo > heavy torpedo > fallback > light gun)")
+
+
+# Artoo on PR 2461: a ram that kills (battle.gd passes the stamped killing contact as "fatal") sizes at the KILL tier,
+# bigger than the same ram at the same damage that does not kill; the ram's own force is the explicit heavy RAM_FORCE.
+func _ram_kill() -> void:
+	var fx := _fx()
+	_volley(fx, "torp", "ram", "corsair")
+	_check(is_equal_approx(WEAP.noted_force(fx), WEAP.RAM_FORCE), "a ram notes the explicit heavy ram force")
+	var hit := {"shield": 0, "hull": 12, "section": "mid", "crit": false}
+	var killing := hit.duplicate()
+	killing["fatal"] = true
+	_check(BOOK.size(fx, killing) > BOOK.size(fx, hit), "a killing ram sizes bigger than the same ram that does not kill")
+
+
 func _run() -> void:
 	_bolts()
 	_plasma_palette()
 	_muzzles()
 	_muzzle_budget()
 	_ordnance()
+	_round_weight()
+	_ram_kill()
 	print("PASS shared weapon layers" if failures == 0 else "FAIL shared weapon layers: %d" % failures)
 	quit(0 if failures == 0 else 1)
