@@ -29,6 +29,7 @@ func _init() -> void:
 	_turn()
 	_targeting()
 	_ram_and_board()
+	_grax_ram_damage()
 	_settle()
 	_sol_review()
 	_sol_review_2()
@@ -300,6 +301,38 @@ func _ram_and_board() -> void:
 	# boarding contact from either hex: a ship beside the bow is in contact
 	p["q"] = 10; p["r"] = 9
 	_check(R.hdist(b, p) == 1.0, "a ship beside the bow is in boarding contact")
+
+
+func _grax_ram_damage() -> void:
+	api.new_battle_scenario("t_hb_mawopens")
+	_clear_board()
+	var u: Dictionary = R.caps("player")[0]
+	var foes: Array = R.caps("enemy")
+	var t: Dictionary = foes[0]
+	foes[1].merge({"q": 4, "r": 4}, true)
+	var surge: bool = api.command() and R.cmdActive("player", "surge") and R.treeSkill("mawOpens") != null
+	_check(surge, "2565: Grax has The Maw Opens and a real active Surge")
+	if not surge: return
+	u.merge({"q": 8, "r": 8, "facing": 0, "mp": 2, "speed": 2}, true)
+	t.merge({"q": 11, "r": 8, "facing": 3, "hp": 1000, "maxHp": 1000, "sh": [0, 0, 0, 0], "shp": 0}, true)
+	var id := str(u["id"])
+	var damage: Array = []
+	for i in 2:
+		# Re-arm the same run to isolate the first-ram flag while Surge stays active.
+		u.merge({"q": 8, "mp": 2, "rammed": false}, true)
+		var forecast = api.ui_info(id).get("ram")
+		_check(R.jt(u.get("treeMawUsed")) == (i == 1), "2565: ram forecast does not spend The Maw Opens")
+		api.take_events()
+		api.human_handoff = true
+		var ok := api.ram(id)
+		api.human_handoff = false
+		var rams := api.take_events().filter(func(e): return e.get("t") == "ram")
+		_check(ok and rams.size() == 1, "2565: the real ram resolves during Surge")
+		if not ok or rams.size() != 1: return
+		damage.append(rams[0].dmg)
+		_check(forecast is Dictionary and forecast.dmg == rams[0].dmg, "2565: Grax's ram forecast matches the collision")
+	_check(damage[0] == damage[1], "2565: Grax's first ram keeps main's damage (%s)" % [damage])
+	_check(R.B.get("treeStats", {}).get("grax:A:2:1") == 1, "2565: The Maw Opens still fires its cue once")
 
 
 func _settle() -> void:

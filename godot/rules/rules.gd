@@ -4610,6 +4610,8 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
 	var at: Dictionary = u.duplicate()
 	at["q"] = q; at["r"] = r; at["facing"] = f
+	# Match live damage: ramUnit consumes The Maw Opens before calculating the hit.
+	at["treeMawUsed"] = 1
 	return ramEstimate(at, t, run)
 func ramRunEstimate(u, info) -> Dictionary:
 	var end: Dictionary = info.path[-1]
@@ -4626,7 +4628,6 @@ func ramUnit(u) -> bool:
 		u["q"] = p.q; u["r"] = p.r
 	u["facing"] = info.path[info.path.size() - 1].f
 	u["mp"] = 0; u["turnsLeft"] = 0; u["rammed"] = true
-	var e = ramEstimate(u, t, info.path.size())
 	if mawPre: u["treeMawUsed"] = 1; treeFx(u, "mawOpens", "the maw opens")   # Grax T3b: the first ram of the burn
 	if u["side"] == "player" and u.get("burnCarry") != null and capM3("burnCarry"): m3Fx(u, "burnCarry", "the carried burn rams 25% harder")
 	if jt(B.get("usage")) and u["side"] == "player":
@@ -4635,6 +4636,7 @@ func ramUnit(u) -> bool:
 			if hasBoon(id):
 				if B.get("boonStats") == null: B["boonStats"] = {}
 				B["boonStats"][id] = z0(B["boonStats"].get(id)) + 1
+	var e = ramEstimate(u, t, info.path.size())
 	if u["side"] == "player" and riderOn("grax"): riderFx(u, "Half recoil")   # issue 1651
 	var ramEv = {"t": "ram", "unit": u["id"], "target": t["id"], "path": info.path.duplicate(true), "dmg": e.dmg, "recoil": e.recoil, "soak": e.soak, "section": e.sec}
 	emit(ramEv); hook("ram", u)
