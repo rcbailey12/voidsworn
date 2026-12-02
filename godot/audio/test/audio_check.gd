@@ -88,10 +88,32 @@ class MusicEar extends Node:
 		return plays
 
 class HudEar extends CanvasLayer:
+	signal end_shown
 	func set_phase(_a, _b) -> void:
 		pass
 	func banner(_t, _c = null, _d = 0.0) -> void:
 		pass
+	func set_panel(_data: Dictionary) -> void:
+		pass
+	func set_target(_data: Dictionary) -> void:
+		pass
+	func show_end(_heading: String, _body: String, _win: bool, _external: bool, _label: String) -> void:
+		end_shown.emit()
+	func hide_end() -> void:
+		pass
+
+class ResultApi extends RefCounted:
+	var outcome := "win"
+	func battle_result() -> String:
+		return outcome
+
+class ResultMusic extends "res://music/music_player.gd":
+	var starts := 0
+	func _sting_play(kind: String, slot := "") -> bool:
+		if not super._sting_play(kind, slot):
+			return false
+		starts += 1
+		return true
 
 class QuietHost extends "res://main/campaign_host.gd":
 	func _play_battle() -> void:
@@ -656,6 +678,9 @@ func _run() -> void:
 	fx.free()
 	await _issue_1448(s, m)
 	await _issue_2659(s, m)
+	await _result_continue_2659(true, true)
+	await _result_continue_2659(true, false)
+	await _result_continue_2659(false, true)
 	s.free()
 	m.free()
 	# Let the audio server release the playback objects before shutdown.
@@ -719,6 +744,60 @@ func _issue_2659(s: Node, m: Node) -> void:
 	_ok(m.state().mode == "sting", "2659: the result sting takes over once the final explosion stops")
 	s.battle_accent.disconnect(b._music_accent)
 	b.free()
+
+
+func _result_continue_2659(music_on: bool, long_death: bool) -> void:
+	var m := ResultMusic.new()
+	root.add_child(m)
+	m.set_on(music_on)
+	var b := QuietBattle.new()
+	root.add_child(b)
+	b.music = m
+	b.external = true
+	b.showcase = true # No play log file for this fixture.
+	b.V = {"round": 1, "units": []}
+	var api := ResultApi.new()
+	api.outcome = "win" if music_on else "loss"
+	b.api = api
+	var card := HudEar.new()
+	b.hud = card
+	b.add_child(card)
+	var s := Sfx.new()
+	b.sfx = s
+	b.add_child(s)
+	var death := DeathAudio.new()
+	b.death_audio = death
+	b.add_child(death)
+	if long_death:
+		death.deaths.append({"split": -1.0, "bass": false})
+	var fallback: Array = []
+	s.cue_started.connect(func(cue: String, _options: Dictionary) -> void:
+		if cue.begins_with("sting_"): fallback.append(cue))
+	var at_finish: Array = []
+	var music_players := m.get_child_count()
+	b.finished.connect(func(_result: Dictionary) -> void:
+		at_finish.append(m.starts + fallback.size())
+		m.play_title()
+		b.queue_free(), CONNECT_ONE_SHOT)
+	b._end_flow()
+	await card.end_shown
+	_ok(b._final_explosion_pending() == long_death and m.starts + fallback.size() == (0 if long_death else 1),
+		"2659: the end card is ready without interrupting a pending death or replaying a settled result")
+	b._on_action("continue", null)
+	await _frames(3)
+	_ok(at_finish == [1] and not is_instance_valid(b) and m.starts == (1 if music_on else 0)
+		and fallback == ([] if music_on else ["sting_loss"]),
+		"2659: Continue plays one result before retirement (long death=%s, music=%s, at finish=%s)" % [long_death, music_on, at_finish])
+	var carried := m._sting.playing
+	if not music_on:
+		# The extra player is the fallback on the tactical bus, not a muted copy of the fanfare.
+		carried = false
+		for player in m.get_children().slice(music_players):
+			if player is AudioStreamPlayer and player.bus == "ui" and player.playing:
+				carried = true
+	_ok(carried, "2659: result is still playing after the title takes over (music=%s)" % music_on)
+	m.release()
+	m.free()
 
 
 func _shield_recovery_2366(s: Node) -> void:

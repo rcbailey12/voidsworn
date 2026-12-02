@@ -226,7 +226,9 @@ func play_faction_preview(fac: String) -> void:
 
 
 func _play_single(id: String, mode: String) -> void:
-	_stop_sting()
+	# Continue may have just started the result sting. Let it finish over the title or map fade-in.
+	if mode == "preview":
+		_stop_sting()
 	if _single != null and _single.playing and _single.get_meta("id", "") == id:
 		_mode = mode
 		_single_target = 1.0
@@ -414,6 +416,9 @@ func _sting_play(kind: String, slot := "") -> bool:
 	_battle_target = 0.0
 	_fade_out_single(1.2)
 	_mode = "sting"
+	if not on or vol <= 0.001:
+		sting_finished.emit(kind)
+		return false
 	var id := _slot(["stings", slot if slot != "" else kind])
 	var s := _stream(id, false)
 	if s == null:
@@ -423,7 +428,7 @@ func _sting_play(kind: String, slot := "") -> bool:
 	_sting.volume_db = _gain(id)
 	_sting.set_meta("kind", kind)
 	_sting.play()
-	return on and vol > 0.001
+	return true
 
 
 func _on_sting_done() -> void:

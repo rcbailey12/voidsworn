@@ -4904,12 +4904,19 @@ static func end_tally(view: Dictionary) -> Array:
 				killed += 1
 	return [lost, killed]
 
+var _result_sound_gen := -1
+
+
 # One end sound (issue 1448): the music's fanfare, or the synth sting only when the music cannot play one (music off,
 # volume at zero or no track). Both used to start in the same moment. Returns which one played: "music" or "sting".
-func _end_sound(win: bool) -> String:
-	if music != null and (music.victory(boss_fight) if win else music.defeat()):
+func _end_sound(win: bool, carry := false) -> String:
+	if is_instance_valid(music) and (music.victory(boss_fight) if win else music.defeat()):
 		return "music"
-	sfx.sting(win)
+	if carry:
+		# The fallback uses the tactical bus, but its player must outlive this battle too.
+		sfx.sting(win, music if is_instance_valid(music) else get_tree().root)
+	else:
+		sfx.sting(win)
 	return "sting"
 
 
@@ -4925,8 +4932,14 @@ func _final_explosion_pending() -> bool:
 func _end_sound_after_explosion(win: bool, gen: int) -> void:
 	while not _stale(gen) and _final_explosion_pending():
 		await get_tree().process_frame
-	if not _stale(gen):
-		_end_sound(win)
+	_play_result_sound(win, gen)
+
+
+func _play_result_sound(win: bool, gen: int) -> void:
+	if _stale(gen) or _result_sound_gen == gen:
+		return
+	_result_sound_gen = gen
+	_end_sound(win, true)
 
 
 func _end_cause_line() -> String:
@@ -7956,6 +7969,10 @@ func _on_action(name: String, arg) -> void:
 			_play_log_out("quit")
 			_finish(result)
 		"continue":
+			# Leaving cuts the death tail short. Start its result sound now if the wait has not played it yet.
+			var outcome := str(result.get("result", ""))
+			if outcome == "win" or outcome == "loss":
+				_play_result_sound(outcome == "win", _gen)
 			hud.hide_end()
 			_finish(result)
 		"retreat":

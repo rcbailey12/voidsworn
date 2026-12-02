@@ -812,6 +812,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
 		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [], "follow": false, "fade_at": INF}
 	var dur := 0.0
+	var sting_owner: Node = o.get("sting_owner")
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
 	var limit := float(o.get("duration", cue.get("duration", 0.0)))
 	for L in lay:
@@ -842,7 +843,11 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			p2.volume_db = linear_to_db(maxf(gain * float(L.g), 1e-5))
 			p2.bus = "death" if o.get("death", false) else cue["bus"]
 			p = p2
-		add_child(p)
+		if is_instance_valid(sting_owner):
+			sting_owner.add_child(p)
+			p.finished.connect(p.queue_free)
+		else:
+			add_child(p)
 		var start := t + float(L.d) - now
 		var body_span := float(L.get("span", 0.0))
 		var layer_fade_at := INF
@@ -865,6 +870,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			envelope.tween_callback(p.stop)
 		if start <= 0.01:
 			p.call("play")
+		elif is_instance_valid(sting_owner):
+			get_tree().create_timer(start, true, false, true).timeout.connect(Callable(p, "play"))
 		else:
 			# Voice caps can free a player before its stagger expires. A weak reference
 			# avoids a freed lambda capture, which errors before its body can guard it.
@@ -1217,8 +1224,8 @@ func turn(kind: String) -> void:
 	play("ui_your" if kind == "player" else "ui_enemy" if kind == "enemy" else "ui_round")
 
 
-func sting(win: bool) -> void:
-	play("sting_win" if win else "sting_loss")
+func sting(win: bool, owner: Node = null) -> void:
+	play("sting_win" if win else "sting_loss", {"sting_owner": owner} if owner != null else {})
 
 
 # the ambient bed as the browser plays it (sfx.js ambient and _ambSample): a low evolving synth bed (rumble, two beating
