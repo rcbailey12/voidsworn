@@ -2,6 +2,7 @@ extends RefCounted
 const SHD := preload("res://fx/fx_shaders.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const HT := preload("res://render/hull_table.gd")
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -24,6 +25,7 @@ const SEC_NAMES := {"eng": 0, "mid": 1, "prow": 2}
 var tm: TriangleMesh
 var box = AABB()
 var L = 1.0
+var fx_class := ""
 var W = 1.0
 var H = 1.0
 var c = Vector3.ZERO
@@ -955,6 +957,10 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	_find_core(geo["faces"], geo)
 	for k in turrets.size():
 		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)
+
+
+func fx_band(fallback_length := -1.0) -> String:
+	return HT.fx_band(fx_class, float(L) if fallback_length < 0.0 else fallback_length)
 
 
 # LOAD39: only the main thread sees the ship or its resources. On a miss it snapshots
