@@ -192,7 +192,7 @@ def compare_banding_metrics(before_doc: dict, after_doc: dict) -> dict:
     out = {"views": {}, "all_within_1pct": True}
     b_views = before_doc.get("views", {})
     a_views = after_doc.get("views", {})
-    planned = set(before_doc.get("planned_views", [])) | set(after_doc.get("planned_views", []))
+    planned = {"nebula_storm", "deep_storm"} | set(before_doc.get("planned_views", [])) | set(after_doc.get("planned_views", []))
     all_names = set(b_views.keys()) | set(a_views.keys()) | planned
     out["missing_views"] = sorted(n for n in all_names if n not in b_views or n not in a_views)
     if out["missing_views"]:
@@ -284,15 +284,18 @@ def run_self_test() -> None:
 
         # 4. Banding 1% brightness parity check must fail on > 1.0% drift and pass on <= 1.0%.
         b_bad = compare_banding_metrics(
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1015, "unique_dark_levels": 124}}}},
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1015, "unique_dark_levels": 124}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 124}}}},
         )
         assert not b_bad["all_within_1pct"], f"1.5% brightness drift must FAIL 1% parity: {b_bad}"
         b_ok = compare_banding_metrics(
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
-            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1004, "unique_dark_levels": 124}}}},
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.100, "unique_dark_levels": 60}}}},
+            {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.1004, "unique_dark_levels": 124}}, "deep_storm": {"baked_dark_stats": {"mean_luminance": 0.1002, "unique_dark_levels": 124}}}},
         )
         assert b_ok["all_within_1pct"], f"0.4% brightness drift should PASS 1% parity: {b_ok}"
+        one = {"views": {"nebula_storm": {"baked_dark_stats": {"mean_luminance": 0.100}}}}
+        b_shared_missing = compare_banding_metrics(one, one)
+        assert not b_shared_missing["all_within_1pct"], f"both reports omitting deep_storm must FAIL parity: {b_shared_missing}"
 
     print("PASS: build_sky_2662_sheets self-test (#207 12.5 ms + valid samples + #1502 1% parity)")
 
