@@ -74,7 +74,7 @@ follow the Board's current seat assignments (RULEBOOK 2.6).
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. See RULEBOOK 2.6. |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse on the PC |
-| Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to ten local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to J code only, no GPU (RULEBOOK 2.7, issues 2057 and 2389) |
+| Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
 | Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
 | Research, design ideas and recommendations, design text, outside checks | Muse (R451) |
 | Picks, looks, money | Ryan |

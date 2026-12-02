@@ -1,0 +1,15 @@
+--- a/contrib/opus/experiments/detail_agents/tools/drender.py	2026-11-30 14:25:26.289158718 +0000
++++ b/contrib/opus/experiments/detail_agents/tools/drender.py	2026-11-30 14:41:53.889176330 +0000
+@@ -168,6 +168,12 @@
+     out = [caption(shot(look(72, 18, L * 0.28, Vector((c.x + L * 0.05, hi.y * 0.8, c.z))), 'flank_close'), 'flank_close', 'seams: midships port flank, close'),
+            caption(shot(look(40, 52, L * 0.3, Vector((c.x + L * 0.12, hi.y * 0.2, hi.z * 0.6))), 'deck_close'), 'deck_close', 'seams: forward deck from above'),
+            caption(shot(look(-110, -28, L * 0.3, Vector((c.x - L * 0.05, lo.y * 0.4, lo.z * 0.8))), 'belly_close'), 'belly_close', 'seams: belly, starboard aft quarter')]
++    # the heat louvres are this family's too (vent), and none of the three views above holds one close (seams agent, issue 2437)
++    v = objs_of({'vent'})
++    if v:
++        pv = port_first(v) or v
++        gid = sorted({o.get('grp') for o in pv})[0]
++        out.append(caption(shot(frame(group(v, gid), 60, 50, pad=3.2), 'vent_close'), 'vent_close', 'seams: one heat louvre, close'))
+     return out
+ 
+ 

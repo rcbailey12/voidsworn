@@ -1103,6 +1103,11 @@ def _throat_glow(nt, E, r, e, d, a, tc, noise):
 
 
 # ------------------------------------------------------------------------------------------------------------ the whole stack
+def mark_glow(materials):
+    """issue 2431: mark each glow material the stack hands out (ps_glow), so tools/recipe/surface_rule.py reads it as a glow"""
+    for m in materials: m['ps_glow'] = 1
+
+
 def use(S):
     GLOW_ZONES.clear(); GLOW_ZONES.update(S.GLOW)
 
@@ -1224,6 +1229,10 @@ def run(S, out, cell, res, parts_res, samples, textures_dir=None):
         k = (z, 'hull') if o.get('role') == 'hull' and z in getattr(S, 'GLOW_HULL', ()) else z
         if k not in glow: glow[k] = S.glow_material(z, hull=True) if isinstance(k, tuple) else S.glow_material(z)
         o.data.materials.clear(); o.data.materials.append(glow[k])
+    # issue 2431: every glow surface the stack hands out says so (ps_glow), whatever its name, so the surface check and the
+    # density report read it as a glow and not as an unpainted surface (the Hullbreaker slit lenses, p3_slit_a to c, were
+    # painted by the stack but failed the PC pilot bake as bare: the check only knew the fixed p3_glow, ember, light and lamp)
+    mark_glow(glow.values())
     for o in I: o.hide_render = False
     INFO['glow_materials'] = sorted(m.name for m in glow.values())
     # the insides: an inside seen from outside (an opening, a gap) reads as the dark inner liner, never a sheet room colour (R99 Q1;

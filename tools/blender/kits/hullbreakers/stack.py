@@ -565,6 +565,7 @@ def slit_material(zone):
     b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in _lin(rgb)]
     b.inputs['Base Color'].default_value = (col[0] * .04, col[1] * .04, col[2] * .04, 1); b.inputs['Roughness'].default_value = .5
     b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = k
+    m['ps_glow'] = 1      # issue 2431: a glow surface of the stack (the surface check read p3_slit_a as unpainted without it)
     return m
 
 

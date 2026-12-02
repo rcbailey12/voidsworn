@@ -8,7 +8,7 @@ function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
   if ([long]$bytes -lt 6GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 6 GB)" }
-  if ($Lane -match '^[G-J]$') {
+  if ($Lane -match '^[G-L]$') {
     $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
     if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
     if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
@@ -30,7 +30,7 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
   }
 }
 function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
-  if ($Lane -notmatch '^[G-J]$') { return }
+  if ($Lane -notmatch '^[G-L]$') { return }
   $live = Join-Path $PcRoot 'tools_live'
   if (-not (Test-Path -LiteralPath $live)) { return }
   $pointer = Join-Path $live 'current.txt'
@@ -50,8 +50,10 @@ if ($mode -eq 'run') {
   $lock = $null
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
-    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    if ($env:PC_RUNNER_TEST -ne '1') { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
     # lane_tools_refresh.ps1 opens the same file, also without sharing.
@@ -68,7 +70,6 @@ if ($mode -eq 'run') {
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
       $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
-      $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
     }
@@ -167,7 +168,7 @@ Rules:
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lanes C to J are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Lanes C to L are code only. Never launch GPU executables directly.
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
 - Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
   runner can copy them into docs/shots/issue-$n-codex and rewrite the links before publishing.
