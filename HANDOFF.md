@@ -3,8 +3,8 @@
 ## 0. Start here (true at main a2bc7a2d, Dec 2 2026 00:20 UTC; Board thread "Run the board overnight Nov 30", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; R513 to R516 are the
-newest rows. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
+seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue number your job names; R516 is the
+newest row. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
 contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job. **Board:** one Opus thread
 merges (2.1), swaps at milestones or ~12 h (R480). Reviews: no model family reviews its own build (R501); Codex code
 reviews run gpt-6.2-sol (R502); every review is a PR comment (R499). Neon reviews visuals, audio and effects and runs a
@@ -26,7 +26,7 @@ Merge on a passing receipt: timing plus a clean Eclipse and station Forward+ log
    2641, 2643 (plans and prep), 2631 (teardown races), 2614 then 2617 then 2482 (runner, in that order; each got a
    conflict-fix run at 23:32 UTC), 2580 then 2610 (two-hex ring; 2580 first), 2639 (fixes for PR 2498), 2640 (duplicate
    of merged 2432: close). 2642 (plan fold) has run 2 queued to add Astra 2618 and Neon 2625.
-2. Neon state-of-work review (PR 2629, contrib/neon/reviews/state_of_work_1201.md): routine items done (stale PRs
+2. Neon state-of-work review (PR 2629, file state_of_work_1201.md on that branch): routine items done (stale PRs
    closed, labels cleared, 2503 brief now names nested v2 and all-faction ROOM_ROLE). Still open: wire PR 2543 pilot
    atlases, sky in parallel with phases 1 and 2 (2555 pick, fold 1502), weapon_weight band edges, turret owners for
    V16_37 and D20_23.
