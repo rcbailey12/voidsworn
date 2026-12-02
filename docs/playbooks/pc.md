@@ -197,6 +197,8 @@ never deletes an upstream branch.
 | H | `build_i` | `board_h` | `repo-mirror-h.git` | Code only |
 | I | `build_j` | `board_i` | `repo-mirror-i.git` | Code only |
 | J | `build_k` | `board_j` | `repo-mirror-j.git` | Code only |
+| K | `build_l` | `board_k` | `repo-mirror-k.git` | Code only |
+| L | `build_m` | `board_l` | `repo-mirror-l.git` | Code only |
 
 After issue 2389 merges, double-click `tools\pc\lane_setup_g_to_j.bat` from the updated checkout.
 It needs at least 150 GB free on C:, reports free RAM, and seeds the new
@@ -204,9 +206,12 @@ mirrors and sparse checkouts from the local `repo-mirror.git`. It keeps
 existing lane folders, mirrors and checkouts in place. Refresh `tools_live`
 from main with `lane_tools_refresh.ps1 -Build tools_live -NoRotate` before
 dispatching G to J so the canonical watchdog refuses GPU work there too.
+Before dispatching K or L, refresh `tools_live` for the same reason. If the
+Board publishes `board/live_lanes.txt`, list `board_k` and `board_l` before
+using those lanes so the janitor treats them as live.
 
 Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
-G to J also wait while a solo GPU claim is active or pending. A lane that
+G to L also wait while a solo GPU claim is active or pending. A lane that
 waits logs once and checks again every 60 seconds.
 
 Refresh each Codex lane's tools before the next job. The launcher refuses to

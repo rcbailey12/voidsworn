@@ -262,6 +262,12 @@ any pixel of an inside room colour or of a surface with no stack material seen f
 (`surface\surface_check.json`). On A16 before the liner: 6,844 pixels, from rooms that reach through the hull (gun deck, warlord
 hall, shell magazines, bridge, engine room); after: 0. The rooms poking out are the sheet's geometry to fix; the liner keeps them
 dark meanwhile.
+Its class rule lives in `tools/recipe/surface_rule.py` (issue 2431): the shared bake marks every glow material it hands out
+`ps_glow`, so a new glow zone of any faction reads as glow whatever its name. Before the bake, stage 5 runs
+`tools/recipe/stack_cover_selftest.py` (seconds, `log_stack_cover.txt`): every faction stack's glow zones against that rule,
+and every zone the Hullbreaker slit builder makes against the Hullbreaker stack. A kit that adds a new material zone adds it to
+its stack and to that selftest. The C14s_23 pilot failed its surface check only after its whole bake because the slit lenses
+(`p3_slit_a` to `c`) were painted but unmarked.
 
 Pictures: `tools/blender/build_sheets/paint_sheet.py` renders the painted blend at the sheet's concept camera and the four flat
 views (and bow on, stern on, every bell stern-on zoomed and the biggest bell up close) under the game's light with the battle lift,

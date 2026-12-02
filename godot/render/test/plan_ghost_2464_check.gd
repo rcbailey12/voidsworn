@@ -211,8 +211,9 @@ func _capsule_joins() -> void:
 	_check_join_coverage("regular ring", LS.mark_ring(RADIUS, 48), regular)
 	# Include both arc ends, so the four joins with the straight runs are tested too.
 	var across: float = SV.HT.HEX_ACROSS
-	var capsule := _join_probes(Vector2.ZERO, RADIUS, PI * 0.5, PI / 24.0, 25)
-	capsule.append_array(_join_probes(Vector2(across, 0), RADIUS, -PI * 0.5, PI / 24.0, 25))
+	# The two-hex marker is centred between its two hexes (stern at -half, bow at +half), as on main since R497.
+	var capsule := _join_probes(Vector2(-across * 0.5, 0), RADIUS, PI * 0.5, PI / 24.0, 25)
+	capsule.append_array(_join_probes(Vector2(across * 0.5, 0), RADIUS, -PI * 0.5, PI / 24.0, 25))
 	# Drive the real marker and ghost builders without starting a battle or loading any hulls.
 	var battle: Node3D = load("res://scenes/battle/battle.gd").new()
 	battle.board = battle.Board.new()

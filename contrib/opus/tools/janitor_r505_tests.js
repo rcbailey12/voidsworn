@@ -47,6 +47,21 @@ function clone(where) {
   return where;
 }
 const exists = fs.existsSync;
+const janitor = path.join(tools, 'janitor.ps1');
+const logNames = () => fs.readdirSync(root).filter(n => /^janitor_\d{8}-\d{4}-[0-9a-f]{32}\.txt$/.test(n));
+function completedBackground(runBackground) {
+  const before = new Set(logNames());
+  const output = runBackground();
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    for (const name of logNames().filter(n => !before.has(n))) {
+      const log = fs.readFileSync(path.join(root, name), 'utf8');
+      if (/^janitor exited with code \d+\r?\n/m.test(log)) return { output, log };
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  assert.fail(`background janitor never logged its exit\n${output}`);
+}
 try {
   fs.mkdirSync(temp);
   git('init', '-q', '-b', 'main', seed);
@@ -69,6 +84,12 @@ try {
   git('clone', '-q', '--mirror', '--no-hardlinks', remote, liveMirror);
   const retired = clone(path.join(root, 'board_g/repo'));
   const live = clone(path.join(root, 'board_h/repo'));
+  const newLanes = ['k', 'l'].map(id => {
+    const checkout = clone(path.join(root, `board_${id}/repo`));
+    const laneMirror = path.join(root, `repo-mirror-${id}.git`);
+    git('clone', '-q', '--mirror', '--no-hardlinks', remote, laneMirror);
+    return [checkout, laneMirror];
+  });
   const marked = clone(path.join(root, 'board_d/repo-kept-50a2b06e'));
   const kept = clone(path.join(root, 'board_d/repo-kept-fixture'));
   put(path.join(kept, 'commit.txt'), 'unpublished commit\n');
@@ -116,7 +137,7 @@ try {
   const badShots = path.join(root, 'board_b/issue-102/shots');
   put(path.join(path.dirname(badShots), 'status.json'), fs.readFileSync(path.join(job, 'status.json')));
   put(path.join(badShots, 'shot.png'), 'not the published image');
-  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_h\n');
+  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_h board_k board_l\n');
   put(path.join(root, 'janitor_keep.txt'), marked + '\n');
   dateTree(root, old);
   // Keep this eligible copy the newest among the old copies. A recent child with an old directory still keeps its checkout.
@@ -148,7 +169,7 @@ try {
   assert.equal(fs.readFileSync(changedClip, 'utf8'), 'changed clip');
   assert.equal(fs.readFileSync(path.join(mixedBench, 'sheets/proof.png'), 'utf8'), 'local sheet');
   assert.equal(fs.readFileSync(path.join(mixedCapture, 'sheets/capture.png'), 'utf8'), 'verified copy');
-  for (const dir of [marked, live, liveMirror, mirror, active, fresh, badShots]) assert(exists(dir), `must keep ${dir}`);
+  for (const dir of [marked, live, liveMirror, mirror, active, fresh, badShots, ...newLanes.flat()]) assert(exists(dir), `must keep ${dir}`);
   assert(log.indexOf('deep retired mirror removed') < log.indexOf('deep old shots removed'), 'larger candidates must go first');
   const saves = path.join(root, 'board/kept_saves_20261201');
   const backup = path.join(saves, fs.readdirSync(saves).find(n => n.startsWith('board_d_repo-kept-fixture_')));
@@ -179,11 +200,15 @@ try {
   fs.unlinkSync(path.join(root, 'board/live_lanes.txt'));
   const queue = put(path.join(root, 'board/lane_queue_1201.ps1'), [
     "# Lane E held; J out of service (mirrors).",
-    "$lanes = @(@('A','build_b','board'), @('H','build_i','board_h'))",
+    "$lanes = @(@('A','build_b','board'), @('H','build_i','board_h'), @('K','build_l','board_k'), @('L','build_m','board_l'))",
   ].join('\n'));
   const queueDry = ps(path.join(tools, 'janitor.ps1'), ['--dry-run'], { PC_TEST_COMMAND_LINES: `powershell.exe -File "${queue}"` });
   assert(queueDry.includes(`deep retired checkout would remove: ${retiredByQueue}`), queueDry);
   assert(!queueDry.includes(`deep retired checkout would remove: ${held}`), queueDry);
+  for (const [checkout, laneMirror] of newLanes) {
+    assert(!queueDry.includes(`deep retired checkout would remove: ${checkout}`), queueDry);
+    assert(!queueDry.includes(`deep retired mirror would remove: ${laneMirror}`), queueDry);
+  }
 
   // A failed archive must not leave a missing source even on an admitted emergency pass.
   put(path.join(atTarget, 'never-lose.txt'), 'only on disk\n');
@@ -196,11 +221,96 @@ try {
   assert(exists(path.join(atTarget, 'never-lose.txt')));
   ps(path.join(tools, 'janitor.ps1'), ['--low-space'], { PC_TEST_SPACE_FREE_MB: '409600' });
 
+  // Recreate a checkout after a checked save, as if the previous removal failed or the lane restored it.
+  const arm = path.join(root, 'work217/slot_deepseek');
+  const retry = clone(path.join(arm, 'repo-kept-185a93b5'));
+  put(path.join(retry, 'local.txt'), 'local commit\n');
+  git('-C', retry, 'add', 'local.txt');
+  git('-C', retry, 'commit', '-qm', 'local');
+  const retryHead = git('-C', retry, 'rev-parse', 'HEAD');
+  put(path.join(retry, 'tracked.txt'), 'saved index\n');
+  git('-C', retry, 'add', 'tracked.txt');
+  put(path.join(retry, 'tracked.txt'), 'working patch\n');
+  put(path.join(retry, 'untracked.txt'), 'original extra file\n');
+  // Over a day for kept-checkout salvage, but not old enough for the separate seven-day idle-slot pass.
+  const salvageAge = new Date('2026-12-02T01:00:00Z');
+  dateTree(retry, salvageAge);
+  const retrySource = path.join(fixture, 'retry');
+  fs.cpSync(retry, retrySource, { recursive: true });
+  const newest = path.join(arm, 'repo-kept-newest');
+  fs.mkdirSync(newest);
+  dateTree(newest, new Date('2026-12-04T09:00:00Z'));
+  const nightBench = path.join(root, 'look_bench/issue-104');
+  put(path.join(nightBench, 'done.txt'), 'PASS\n');
+  put(path.join(nightBench, 'sheets/proof.png'), 'nightly sheet');
+  dateTree(nightBench, old);
+  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_e board_h board_k board_l\n');
+  const nightSettings = put(path.join(root, 'work217/runner_settings.txt'), 'min_free_gb=60\njanitor_free_gb=120\n');
+  const nightly = (day, mb) => ps(janitor, ['--nightly'], {
+    PC_TEST_JANITOR_NOW: `2026-12-${day}T09:30:00Z`, PC_TEST_SPACE_FREE_MB: String(mb),
+  });
+  const targetNight = nightly('03', 122880);
+  assert.match(targetNight, /janitor skipped disk scans: free space already meets target/);
+  assert.match(targetNight, /nightly git gc done/);
+  assert(exists(nightBench) && exists(retry), 'nightly at the configured target did not clean');
+  const deepNight = nightly('04', 100000);
+  assert.match(deepNight, /deep look bench home removed/);
+  assert(!exists(nightBench) && !exists(retry), deepNight);
+  for (const dir of newLanes.flat()) assert(exists(dir), `nightly must keep live lane storage: ${dir}`);
+  const salvage = path.join(root, 'salvage');
+  const original = path.join(salvage, `slot_deepseek_${path.basename(retry)}`);
+  const evidence = dir => Object.fromEntries(fs.readdirSync(dir).sort().map(n => [n, fs.readFileSync(path.join(dir, n))]));
+  assert(exists(original), deepNight);
+  const saved = evidence(original);
+  assert.match(git('bundle', 'list-heads', path.join(original, 'salvage.bundle')), new RegExp(retryHead));
+  const restore = (dir, age = salvageAge) => { fs.cpSync(retrySource, dir, { recursive: true }); dateTree(dir, age); };
+  restore(retry);
+  const conflicts = ['index', 'zip', 'bundle'];
+  for (const part of conflicts) {
+    const checkout = path.join(arm, `repo-kept-${part}`);
+    restore(checkout);
+    const stale = path.join(salvage, `slot_deepseek_repo-kept-${part}`);
+    fs.cpSync(original, stale, { recursive: true });
+    if (part === 'index') {
+      put(path.join(checkout, 'tracked.txt'), 'different staged bytes\n');
+      git('-C', checkout, 'add', 'tracked.txt');
+      put(path.join(checkout, 'tracked.txt'), 'working patch\n');
+    } else if (part === 'zip') put(path.join(checkout, 'untracked.txt'), 'not in the old zip\n');
+    else {
+      const bundle = saved['salvage.bundle'];
+      put(path.join(stale, 'salvage.bundle'), bundle.subarray(0, bundle.length - 8));
+    }
+    dateTree(checkout, salvageAge);
+  }
+  const freshRetry = path.join(arm, 'repo-kept-too-new');
+  restore(freshRetry, new Date('2026-12-04T20:00:00Z'));
+  dateTree(newest, new Date('2026-12-05T09:00:00Z'));
+  const retryLog = nightly('05', 100000);
+  assert(retryLog.includes(`salvage already verified: ${original}`), retryLog);
+  assert(!exists(retry) && exists(freshRetry) && exists(newest), retryLog);
+  assert.match(retryLog, /repo-kept-too-new .*holds local work and was touched in the last day/);
+  assert.deepEqual(evidence(original), saved);
+  assert.deepEqual(fs.readdirSync(salvage).filter(n => n.startsWith(path.basename(original))), [path.basename(original)]);
+  for (const part of conflicts) {
+    const base = `slot_deepseek_repo-kept-${part}`;
+    assert(!exists(path.join(arm, `repo-kept-${part}`)), retryLog);
+    const suffixes = fs.readdirSync(salvage).filter(n => n.startsWith(`${base}-`));
+    assert.equal(suffixes.length, 1, retryLog);
+    const previous = evidence(path.join(salvage, base));
+    const next = evidence(path.join(salvage, suffixes[0]));
+    const file = { index: 'salvage-index.patch', zip: 'untracked.zip', bundle: 'salvage.bundle' }[part];
+    assert.notDeepEqual(next[file], previous[file], `${part} mismatch needs a new backup`);
+    assert.deepEqual(previous[file], part === 'bundle' ? saved[file].subarray(0, saved[file].length - 8) : saved[file]);
+  }
+
   // A runner with a stub janitor and simulated readings takes the real blocking path repeatedly, then resumes.
   const runner = path.join(fixture, 'runner', 'runner_common.ps1');
   put(runner, fs.readFileSync(path.join(tools, 'runner_common.ps1')));
   put(path.join(path.dirname(runner), 'janitor.ps1'),
-    'Write-Host "fixture janitor $args"; if (Test-Path -LiteralPath $env:R505_ALERT) { Write-Host "alert visible while waiting" }; exit 0\n');
+    'Write-Host "fixture janitor $args"\n' +
+    'if (Test-Path -LiteralPath $env:R505_ALERT) { Write-Host "alert visible while waiting" }\n' +
+    'if ($env:R505_BACKGROUND_RECEIPT) { [IO.File]::WriteAllText($env:R505_BACKGROUND_RECEIPT, [string]$PID) }\n' +
+    'exit 0\n');
   const out = path.join(root, 'board/issue-1');
   put(path.join(out, 'result.txt'), '');
   const settings = put(path.join(root, 'work217/runner_settings.txt'), 'min_free_gb=60\njanitor_free_gb=150\n');
@@ -213,15 +323,83 @@ try {
   assert.match(wait, /disk space recovered; starting the waiting job/);
   assert(!exists(alert));
   assert(!exists(path.join(out, 'status.json')), 'the disk wait did not fail the job');
-  assert.match(ps(runner, ['space', out, settings, root, 'real'], { PC_TEST_SPACE_SEQUENCE_MB: '100000,100000' }),
-    /below janitor_free_gb=400 but meets the 60 GB job floor; starting cleanup in the background/);
+  const receipt = path.join(fixture, 'background-pid');
+  assert.match(ps(runner, ['space', out, settings, root, 'real'], {
+    PC_TEST_SPACE_SEQUENCE_MB: '100000,100000', R505_BACKGROUND_RECEIPT: receipt,
+  }), /below janitor_free_gb=400 but meets the 60 GB job floor; starting cleanup in the background/);
+  if (process.platform === 'win32') {
+    // Wait for PowerShell to stop touching the TEMP profile before replacing the stub.
+    const waitForStub = put(path.join(fixture, 'wait-background.ps1'), `
+param($Receipt)
+$deadline = [DateTime]::UtcNow.AddSeconds(15)
+do {
+  if (Test-Path -LiteralPath $Receipt) { $childId = [IO.File]::ReadAllText($Receipt) }
+  if ($childId -match '^\\d+$') { break }
+  Start-Sleep -Milliseconds 100
+} while ([DateTime]::UtcNow -lt $deadline)
+if (-not $childId) { throw 'background janitor did not write its fixture receipt' }
+$child = Get-Process -Id ([int]$childId) -ErrorAction SilentlyContinue
+if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did not exit' }
+`);
+    ps(waitForStub, [receipt]);
+  }
+  const version = 'acf6a005df69';
+  const liveTools = path.join(root, 'tools_live', version, 'pc');
+  const current = put(path.join(root, 'tools_live/current.txt'), `${version}\n`);
+  const janitorFiles = ['janitor.ps1', 'runner_common.ps1', 'janitor_salvage.ps1', 'janitor_neon.ps1', 'janitor_relay.ps1', 'disk_space.ps1'];
+  for (const name of janitorFiles) put(path.join(liveTools, name), fs.readFileSync(path.join(tools, name)));
+  const background = (minutes, extra = {}) => completedBackground(() => ps(runner, ['space', out, settings, root, 'real'], {
+    PC_TEST_SPACE_SEQUENCE_MB: '100000,100000', PC_TEST_SPACE_FREE_MB: '100000', PC_JANITOR_CAP_SECONDS: '0',
+    PC_TEST_JANITOR_NOW: `2026-12-06T13:${minutes}:00Z`, ...extra,
+  }));
+  const launched = background('00');
+  assert.match(launched.output, /below janitor_free_gb=400 but meets the 60 GB job floor; starting cleanup in the background/);
+  assert.doesNotMatch(launched.output, /using lane copy/);
+  function assertReceipt(log, script, code) {
+    assert(log.includes(`janitor script: ${script}`), log);
+    assert.match(log, /^janitor --low-space at /m);
+    assert.match(log, /^free space before: 104857600000 bytes/m);
+    assert.match(log, /^free space after: 104857600000 bytes/m);
+    assert.match(log, /^observed space freed: 0[.,]000 GB/m);
+    assert.match(log, new RegExp(`janitor exited with code ${code}\\s*$`));
+  }
+  assertReceipt(launched.log, path.join(liveTools, 'janitor.ps1'), 0);
+  const throttled = background('01');
+  assertReceipt(throttled.log, path.join(liveTools, 'janitor.ps1'), 0);
+  assert.match(throttled.log, /janitor skipped: hourly allowance already used/);
+  assert.doesNotMatch(throttled.log, /time: TEMP folders done/);
+  const failed = background('02', { PC_RUN_TEMP: path.join(fixture, 'missing-temp') });
+  assertReceipt(failed.log, path.join(liveTools, 'janitor.ps1'), 1);
+  assert.match(failed.log, /janitor stopped/);
+  put(current, '000000000000\n'); // The pointer is valid, but that installed version has no janitor.
+  for (const name of janitorFiles) put(path.join(path.dirname(runner), name), fs.readFileSync(path.join(tools, name)));
+  const fallback = background('03');
+  assert.match(fallback.output, /WARNING: tools_live janitor unavailable .*using lane copy/);
+  assertReceipt(fallback.log, path.join(path.dirname(runner), 'janitor.ps1'), 0);
+
+  // Fail disk reads only after the scan. The alert path must not lose the exit receipt.
+  put(current, `${version}\n`);
+  const installed = path.join(liveTools, 'janitor.ps1');
+  const janitorSource = fs.readFileSync(installed, 'utf8');
+  const summaryHook = 'function Write-CleanupKinds($mode) {';
+  assert(janitorSource.includes(summaryHook));
+  put(installed, janitorSource.replace(summaryHook,
+    `${summaryHook}\n  $env:PC_TEST_SPACE_FREE_MB = 'fixture final space read failure'`));
+  const noFinalSpace = background('00', { PC_TEST_JANITOR_NOW: '2026-12-06T14:00:00Z' });
+  assert.match(noFinalSpace.log, /^janitor --low-space at /m);
+  assert.match(noFinalSpace.log, /^free space before: 104857600000 bytes/m);
+  assert.match(noFinalSpace.log, /^time: TEMP folders done/m);
+  assert.match(noFinalSpace.log, /^could not read final free space: .*fixture final space read failure/m);
+  assert.match(noFinalSpace.log, /^free space after: unavailable/m);
+  assert.match(noFinalSpace.log, /^observed space freed: unavailable/m);
+  assert.match(noFinalSpace.log, /janitor exited with code 0\s*$/);
   for (const [file, lock] of [['codex_issue.ps1', '$lock = [IO.File]::Open'], ['work_issue.ps1', '$slotLock = Open-HeldLock']]) {
     const source = fs.readFileSync(path.join(tools, file), 'utf8');
     const waitAt = source.indexOf('Wait-PcDiskBeforeCheckout');
     assert(waitAt >= 0 && waitAt < source.indexOf(lock), `${file} must wait before taking the checkout lock`);
   }
-  console.log('PASS janitor_r505_tests: all deep kinds, preservation, age and activity guards, biggest first, target, alert, wait and resume');
+  console.log('PASS janitor_r505_tests: deep cleanup and target, preservation, salvage retries, wait and resume, tools_live background receipts');
 } finally {
-  // The last probe starts a real background PowerShell. Give it time to release its Windows directory handle.
+  // Retry for transient Windows handles on this fixture's temporary files.
   fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

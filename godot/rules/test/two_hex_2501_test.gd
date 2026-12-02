@@ -29,9 +29,15 @@ func _init() -> void:
 	_turn()
 	_targeting()
 	_ram_and_board()
+	_grax_ram_damage()
 	_settle()
 	_sol_review()
 	_sol_review_2()
+	_nearest_foot_line()
+	_footprint_tree_moves()
+	_interactive_deploy()
+	_overburn_pivot_shot()
+	_pivot_swap()
 	print("two_hex_2501 failures: ", failures)
 	quit(int(failures > 0))
 
@@ -39,6 +45,101 @@ func _init() -> void:
 func _check(ok: bool, message: String) -> void:
 	print(("PASS " if ok else "FAIL ") + message)
 	if not ok: failures += 1
+
+
+func _nearest_foot_line() -> void:
+	var a := {"q": 5, "r": 8, "facing": 0, "cls": "Dreadnought"}
+	var b := {"q": 10, "r": 8, "facing": 3, "cls": "Dreadnought"}
+	var expected := ["6,8", "7,8", "8,8", "9,8"]
+	var line := func(x, y): return R.hexLine(x, y).map(func(h): return R.hkey(h.q, h.r))
+	_check(line.call(a, b) == expected, "2565: the line joins the nearest bow hexes without skipping a cell (%s)" % [line.call(a, b)])
+	expected.reverse()
+	_check(line.call(b, a) == expected, "2565: the nearest bow line also works in reverse (%s)" % [line.call(b, a)])
+
+
+func _footprint_tree_moves() -> void:
+	_start(["harrow", "ascendant"], {"admiral": "maren", "lineage": {"id": "maren", "picks": ["maren:C:0:1"]}})
+	_clear_board()
+	var ships: Array = R.caps("player")
+	var flag: Dictionary = ships[0]
+	var big: Dictionary = ships[1]
+	flag.merge({"q": 16, "r": 8}, true)
+	big.merge({"q": 12, "r": 8, "facing": 0, "mp": 1, "turnsLeft": 0}, true)
+	var step := {"q": 12, "r": 9, "f": 0}
+	_check(R.treeSkill("standardForward") != null, "2565: fixture has Standard Forward")
+	_check(R.treePathTowardFlag(big, {"path": [step]}), "2565: the Standard Forward test follows the moving bow, not its stern")
+	_check(R.computeReach(big, true).states.any(func(st): return st.q == step.q and st.r == step.r and st.f == step.f),
+		"2565: Standard Forward grants the extra movement for the slip")
+	_start(["ascendant"], {"admiral": "razormaw", "lineage": {"id": "razormaw", "picks": ["razormaw:A:1:0"]}})
+	_clear_board()
+	big = R.caps("player")[0]
+	var prey := _boss()
+	big.merge({"q": 12, "r": 8, "facing": 0, "mp": 0, "turnsLeft": 0}, true)
+	prey.merge({"q": 16, "r": 8, "facing": 3}, true)
+	R.B["treeRazorPrey"] = {"id": prey["id"], "r": R.B["round"]}
+	_check(R.treeMoveBonus(big) > 0 and R.computeReach(big, true).states.any(func(st): return st.q == 13 and st.r == 8 and st.f == 0),
+		"2565: Razor Prey grants the advance whose bow gets closer")
+
+
+func _interactive_deploy() -> void:
+	api.interactive_deployment = true
+	_start(["ascendant"], {"lineage": {"id": "vex", "picks": ["vex:B:0:0"]}})
+	api.interactive_deployment = false
+	_clear_board()
+	var big: Dictionary = R.caps("player")[0]
+	var id := str(big["id"])
+	big.merge({"q": 5, "r": 8, "facing": 0}, true)
+	R.B["skillDeployZone"] = [{"q": 7, "r": 8}, {"q": 7, "r": 9}]
+	R.B["terrain"]["8,8"] = "rock"
+	_check(api.pick_skill_target(id), "2565: the real redeploy skill picks the two-hex ship")
+	var choices: Array = api.view()["skill_target"].get("hexes", [])
+	var lit: Array = choices.filter(func(h): return h.open).map(func(h): return R.hkey(h.q, h.r))
+	_check(lit == ["7,9"], "2565: only a pivot with a clear bow is lit (%s)" % [lit])
+	_check(not api.pick_skill_hex(7, 8) and api.phase == "deployment", "2565: a click on the blocked placement is rejected")
+	_check(api.pick_skill_hex(7, 9) and big["q"] == 7 and big["r"] == 9 and R.footFits(big, 7, 9, 0),
+		"2565: an open placement keeps the chosen pivot and orientation")
+
+
+func _overburn_pivot_shot() -> void:
+	_start(["harrow"], {"enemies": ["h_picket"]})
+	_clear_board()
+	var u: Dictionary = R.caps("player")[0]
+	var t: Dictionary = R.caps("enemy")[0]
+	u.merge({"q": 12, "r": 8, "facing": 0, "ab": "overburn", "abCd": 0, "mp": 0, "turnsLeft": 1, "postFire": false}, true)
+	t.merge({"q": 11, "r": 9}, true)
+	for h in R.boardHexes():
+		var k: String = R.hkey(h.q, h.r)
+		if k not in ["12,8", "11,9"]: R.B["terrain"][k] = "rock"
+	var gun: Dictionary = u["weapons"][0]
+	gun.merge({"arc": "F", "fired": false, "off": 0, "cdLeft": 0}, true)
+	_check(not R.canFire(u, gun, t) and not R.canRotate(u) and R.abilityUseful(u),
+		"2565: Overburn is useful in a rock box when it pays for a pivot to fire")
+	R.useAbility(u)
+	R.rotateUnit(u, 1)
+	_check(R.canFire(u, gun, t) and R.ramInfo(u) == null and R.computeReach(u, true).states.all(func(st): return st.q == u.q and st.r == u.r),
+		"2565: the real burn and turn open the shot but no ram or destination")
+
+
+func _pivot_swap() -> void:
+	api.new_battle_scenario("t_heg_rotation")
+	_clear_board()
+	var ships: Array = R.caps("player")
+	var u: Dictionary = ships[0]
+	var ally: Dictionary = ships[1]
+	var id := str(u["id"])
+	var rotation = R.treeSkill("rotation")
+	_check(rotation != null and api.command(), "2565: fixture opens the real Standard Rotation Command")
+	if rotation == null: return
+	R.B["tree"] = [rotation]
+	u.merge({"q": 12, "r": 8, "postFire": true, "postMp": 0, "mp": 0, "treeFreeTurn": 1, "turnsLeft": 0,
+		"braced": false, "ab": null}, true)
+	ally.merge({"q": 13, "r": 8, "activated": false}, true)
+	for w in u["weapons"]: w["fired"] = true
+	for t in R.caps("enemy"): t.merge({"q": 19, "r": 8}, true)
+	api.human_handoff = true
+	R.B["activeUnit"] = u
+	_check(R.canStillAct(u), "2565: a free turn that swaps positions is itself a useful move")
+	_check(api.rotate(id, 1) and u.q == 13 and ally.q == 12, "2565: the real turn plays the swap with no movement budget")
 
 
 func _start(fleet: Array, extra: Dictionary = {}) -> void:
@@ -200,6 +301,38 @@ func _ram_and_board() -> void:
 	# boarding contact from either hex: a ship beside the bow is in contact
 	p["q"] = 10; p["r"] = 9
 	_check(R.hdist(b, p) == 1.0, "a ship beside the bow is in boarding contact")
+
+
+func _grax_ram_damage() -> void:
+	api.new_battle_scenario("t_hb_mawopens")
+	_clear_board()
+	var u: Dictionary = R.caps("player")[0]
+	var foes: Array = R.caps("enemy")
+	var t: Dictionary = foes[0]
+	foes[1].merge({"q": 4, "r": 4}, true)
+	var surge: bool = api.command() and R.cmdActive("player", "surge") and R.treeSkill("mawOpens") != null
+	_check(surge, "2565: Grax has The Maw Opens and a real active Surge")
+	if not surge: return
+	u.merge({"q": 8, "r": 8, "facing": 0, "mp": 2, "speed": 2}, true)
+	t.merge({"q": 11, "r": 8, "facing": 3, "hp": 1000, "maxHp": 1000, "sh": [0, 0, 0, 0], "shp": 0}, true)
+	var id := str(u["id"])
+	var damage: Array = []
+	for i in 2:
+		# Re-arm the same run to isolate the first-ram flag while Surge stays active.
+		u.merge({"q": 8, "mp": 2, "rammed": false}, true)
+		var forecast = api.ui_info(id).get("ram")
+		_check(R.jt(u.get("treeMawUsed")) == (i == 1), "2565: ram forecast does not spend The Maw Opens")
+		api.take_events()
+		api.human_handoff = true
+		var ok := api.ram(id)
+		api.human_handoff = false
+		var rams := api.take_events().filter(func(e): return e.get("t") == "ram")
+		_check(ok and rams.size() == 1, "2565: the real ram resolves during Surge")
+		if not ok or rams.size() != 1: return
+		damage.append(rams[0].dmg)
+		_check(forecast is Dictionary and forecast.dmg == rams[0].dmg, "2565: Grax's ram forecast matches the collision")
+	_check(damage[0] == damage[1], "2565: Grax's first ram keeps main's damage (%s)" % [damage])
+	_check(R.B.get("treeStats", {}).get("grax:A:2:1") == 1, "2565: The Maw Opens still fires its cue once")
 
 
 func _settle() -> void:
