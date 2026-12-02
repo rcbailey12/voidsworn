@@ -189,8 +189,6 @@ static func _collect_live_reveals(watch: Dictionary, views_list: Array, frame_in
 
 
 func _on_pre_draw() -> void:
-	_pre_us = Time.get_ticks_usec()
-	_pipe_at_pre = _pipe_counts()
 	_live_this_draw = []
 	if _watch != null and is_instance_valid(_watch):
 		if _trace_ship_draws:
@@ -212,6 +210,9 @@ func _on_pre_draw() -> void:
 	SKEEP.made.clear()
 	for k in _nodes_now: _draw_nodes[k] = int(_draw_nodes.get(k, 0)) + int(_nodes_now[k])
 	_nodes_now = {}
+	# Start the draw-only timer after the pre-draw scan so scan time stays in "before the draw" (Artoo, PR 2665).
+	_pipe_at_pre = _pipe_counts()
+	_pre_us = Time.get_ticks_usec()
 
 
 func _on_post_draw() -> void:
