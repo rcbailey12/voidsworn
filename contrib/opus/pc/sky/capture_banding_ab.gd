@@ -4,7 +4,7 @@ extends SceneTree
 # actual candidate world_sky.gd (safe_ang(), use_debanding, RGBA16F bake when VS_SKY_HDR_BAKE=1).
 # Usage:
 #   godot --path <checkout>/godot --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 \
-#     --script <abs_path>/capture_banding_ab.gd -- --out DIR --prefix before|after
+#     --script <abs_path>/capture_banding_ab.gd -- --out DIR --prefix before|after_8bit|after
 
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
@@ -16,6 +16,7 @@ var out := ""
 var prefix := "after"
 var quality := "max"
 var started := 0
+var failed := false
 
 
 func _init() -> void:
@@ -36,11 +37,6 @@ func _frames(n: int) -> void:
 
 
 func _capture_img(settle := 16) -> Image:
-	if DisplayServer.get_name() == "headless":
-		await _frames(2)
-		var fallback := Image.create(1920, 1080, false, Image.FORMAT_RGBA8)
-		fallback.fill(Color(0.02, 0.02, 0.03, 1.0))
-		return fallback
 	await _frames(settle)
 	await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
@@ -62,7 +58,7 @@ func _assert_free_pose(b, expected: Dictionary, tag: String) -> void:
 	var fwd_dot: float = (-b.cam.global_basis.z).dot(expected["fwd"] as Vector3)
 	if eye_err > 0.05 or fwd_dot < 0.999:
 		printerr("capture_banding_ab: FAIL camera drifted during %s" % tag)
-		quit(1)
+		failed = true
 
 
 func _dark_gradient_stats(img: Image, sample_step := 2, gamma_decode := false) -> Dictionary:
@@ -183,6 +179,11 @@ func _spawn_battle(seed_v: int, biome: Dictionary, fac: String) -> Node:
 	return b
 
 
+func _valid_stats(stats: Dictionary, mean_key: String, levels_key: String) -> bool:
+	var mean: Variant = stats.get(mean_key)
+	return mean is float and is_finite(mean) and mean > 0.0 and int(stats.get(levels_key, 0)) > 0
+
+
 func _run() -> void:
 	var argv := OS.get_cmdline_user_args()
 	for i in argv.size() - 1:
@@ -190,8 +191,8 @@ func _run() -> void:
 			"--out": out = argv[i + 1]
 			"--prefix": prefix = argv[i + 1]
 			"--quality": quality = argv[i + 1]
-	if out == "":
-		printerr("capture_banding_ab: missing --out")
+	if out == "" or prefix not in ["before", "after", "after_8bit"] or DisplayServer.get_name() == "headless":
+		printerr("capture_banding_ab: requires a real renderer, --out and a before/after/after_8bit prefix")
 		quit(1)
 		return
 	DirAccess.make_dir_recursive_absolute(out)
@@ -224,12 +225,12 @@ func _run() -> void:
 		var gpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_gas * 100.0, 45.0)
 		var img_gas := await _capture_img(16)
 		_assert_free_pose(b, gpose, vname + "_gas_" + prefix)
-		preload("res://tools/picture_provenance.gd").save_png(img_gas, out.path_join("banding_%s_gas_%s.png" % [vname, prefix]), preload("res://tools/picture_provenance.gd").capture_stage(), true)
+		var gas_saved := preload("res://tools/picture_provenance.gd").save_png(img_gas, out.path_join("banding_%s_gas_%s.png" % [vname, prefix]), preload("res://tools/picture_provenance.gd").capture_stage(), true)
 
 		var spose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_sun * 100.0, 45.0)
 		var img_sun := await _capture_img(16)
 		_assert_free_pose(b, spose, vname + "_sun_" + prefix)
-		preload("res://tools/picture_provenance.gd").save_png(img_sun, out.path_join("banding_%s_sun_%s.png" % [vname, prefix]), preload("res://tools/picture_provenance.gd").capture_stage(), true)
+		var sun_saved := preload("res://tools/picture_provenance.gd").save_png(img_sun, out.path_join("banding_%s_sun_%s.png" % [vname, prefix]), preload("res://tools/picture_provenance.gd").capture_stage(), true)
 
 		var baked_img: Image = null
 		var fmt_id := -1
@@ -240,23 +241,37 @@ func _run() -> void:
 				fmt_id = baked_img.get_format()
 				bytes = baked_img.get_data().size()
 
+		var expect_fmt := Image.FORMAT_RGBAH if prefix == "after" else Image.FORMAT_RGBA8
+		var baked_stats := _dark_gradient_stats(baked_img, 4, true)
+		var gas_stats := _dark_gradient_stats(img_gas, 2, false)
+		var halo_stats := _radial_halo_stats(img_sun)
+		if failed or gas_saved != OK or sun_saved != OK or fmt_id != expect_fmt or bytes <= 0 \
+				or not _valid_stats(baked_stats, "mean_luminance", "unique_dark_levels") \
+				or not _valid_stats(gas_stats, "mean_luminance", "unique_dark_levels") \
+				or not _valid_stats(halo_stats, "mean_halo_luminance", "unique_radial_levels"):
+			printerr("capture_banding_ab: invalid %s %s capture (bake format %d, expected %d; bytes %d)"
+				% [prefix, vname, fmt_id, expect_fmt, bytes])
+			quit(1)
+			return
 		report["views"][vname] = {
 			"baked_present": baked_img != null and not baked_img.is_empty(),
 			"baked_format": fmt_id,
 			"is_rgbah": fmt_id == Image.FORMAT_RGBAH,
 			"baked_bytes": bytes,
 			"baked_mib": snappedf(float(bytes) / (1024.0 * 1024.0), 0.01),
-			"baked_dark_stats": _dark_gradient_stats(baked_img, 4, true),
-			"screen_gas_stats": _dark_gradient_stats(img_gas, 2, false),
-			"screen_sun_halo_stats": _radial_halo_stats(img_sun),
+			"baked_dark_stats": baked_stats,
+			"screen_gas_stats": gas_stats,
+			"screen_sun_halo_stats": halo_stats,
 		}
 		b.queue_free()
 		await _frames(6)
 
 	var f := FileAccess.open(out.path_join("banding_%s_metrics.json" % prefix), FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(report, "  ") + "\n")
-		f.close()
+	if f == null or not f.store_string(JSON.stringify(report, "  ") + "\n"):
+		printerr("capture_banding_ab: could not write metrics")
+		quit(1)
+		return
+	f.close()
 	WORLD.clear_static()
 	BAKER.clear_static()
 	print("BANDING_AB_DONE prefix=%s" % prefix)

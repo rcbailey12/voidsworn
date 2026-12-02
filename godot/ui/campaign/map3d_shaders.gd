@@ -802,7 +802,7 @@ void fragment() {
 	c = hs_apply_doppler(c, beam, 0.52);
 	// the photon ring: thin, sharp, hugging the shadow, pixel-aware via fwidth so it stays crisp at 4K
 	float rw = max(fwidth(th) * 1.1, 0.011);
-	float ring = hs_photon_ring_profile(th - 1.02, rw, max(rw * 4.5, 0.05)) * 3.2 * (1.0 + 0.25 * beam);
+	float ring = hs_photon_ring_profile(th - 1.02, rw, max(rw * 4.5, 0.05)) * 3.2 * (0.011 / rw) * (1.0 + 0.25 * beam);
 	ALBEDO = (c * arc + vec3(1.0, 0.88, 0.68) * ring) * gain;
 	ALBEDO *= exposure_gain;
 }

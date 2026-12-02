@@ -526,7 +526,7 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 
 func _make_sky(env: Environment, bake := true) -> void:
 	var m := ShaderMaterial.new()
-	var sh: Shader = SKEEP.of(SKY.SKY)   # issue 1434: one compiled shader per code
+	var sh: Shader = SKEEP.of(SKY.SKY if _sky_preview_cfg.is_empty() else SKY.SKY_PREVIEW)
 	m.shader = sh
 	var lamps: Array = SKY.lamps(SKY.bake_view(setting))   # issue 1272: bake inputs stay the sector's own
 	_sky_lamps = lamps
@@ -683,10 +683,28 @@ func _sync_sky_viewport_scale(override_height := 0.0) -> void:
 	_sky_mat.set_shader_parameter("star_px_scale", (1080.0 / maxf(h, 720.0)) if style >= 0.5 else 1.0)
 
 
+const SKY_BASE_PARAMS := [
+	"neb_tex", "has_neb", "neb_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
+	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
+	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
+	"fleet_reflections", "fleet_reflections_v2",
+]
+
+
 # Issue 2662 (R512 / R517 run 1 look-dev preview): configure Hollow Sun stage (1..3), P1 galaxy plate,
 # ST-B stars and visible-pass gas detail without campaign or rules wiring.
 func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 	if _sky_mat == null: return {}
+	if _sky_mat.shader.code != SKY.SKY_PREVIEW:
+		# The capture tool can opt a live battle in after its ordinary bake.
+		# Carry its uniforms over, including the current bake and environment settings.
+		var carried := {}
+		for name in SKY_BASE_PARAMS:
+			var value: Variant = _sky_mat.get_shader_parameter(name)
+			if value != null: carried[name] = value
+		_sky_mat.shader = SKEEP.of(SKY.SKY_PREVIEW)
+		for name in carried:
+			_sky_mat.set_shader_parameter(name, carried[name])
 	_sky_preview_cfg = cfg.duplicate(true)
 	var q := String(cfg.get("quality", quality))
 	var low := q == "low"
@@ -724,7 +742,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 	if show_sun:
 		var sp := HS_SKY.stage_spec(stage)
 		var hs_ang := deg_to_rad(float(sp["width_deg"]) * 0.5)
-		var hs_cone := minf(hs_ang * 2.25 + 0.025, 0.72)
+		var hs_cone := minf(hs_ang * 2.45 + 0.025, 0.72)
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
@@ -752,7 +770,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 	else:
 		_sky_mat.set_shader_parameter("hs_enabled", 0.0)
 		_sky_mat.set_shader_parameter("hs_stage", 0)
-		_sky_mat.set_shader_parameter("sun_k", 0.0 if deadstar else 1.0)
+		_sky_mat.set_shader_parameter("sun_k", 0.0 if deadstar or not bool(cfg.get("legacy_sun", true)) else 1.0)
 		lm["hs_cone"] = 0.0
 		lm["hs_ang"] = 0.0
 
@@ -772,7 +790,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("gal_half_w", gw_half)
 		_sky_mat.set_shader_parameter("gal_half_h", gh_half)
 		_sky_mat.set_shader_parameter("gal_cos_cone", cos(gcone))
-		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 0.92)))
+		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 1.50)))
 		lm["gal_cone"] = gcone
 		lm["galaxy_res"] = gal_res
 	else:

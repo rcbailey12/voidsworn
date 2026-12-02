@@ -1036,12 +1036,20 @@ const BOARD_OUTPUTS := """
 }
 """
 
+# Only native half-float targets skip sky quantization dither. The input string
+# stays identical for default RGBA8/cache keys and the Compatibility raster.
+static func _bake_target_code(code: String, half_float: bool) -> String:
+	const SKY_DITHER := preload("res://world/world_sky.gd").SKY_BAKE_DITHER
+	return code.replace(SKY_DITHER, "") if half_float else code
+
+
 # Reuse the canvas shader's GLSL-compatible math with a storage buffer for its uniforms.
 static func _compute_source(code: String, params: Dictionary, size: Vector2i, board := false, half_float := false) -> Dictionary:
 	if board:
 		var at := code.rfind(PASS_SELECTOR)
 		if at == -1: return {"error": "Board bake: missing pass selector"}
 		code = code.left(at) + BOARD_OUTPUTS
+	code = _bake_target_code(code, half_float and not board)
 	code = code.replace("shader_type canvas_item;", "").replace("render_mode unshaded, blend_disabled;", "")
 	var rx := RegEx.new()
 	rx.compile("(?m)^uniform (float|int|vec2|vec3|vec4) (\\w+)(?:\\[(\\d+)\\])?[^;]*;")
@@ -1244,6 +1252,7 @@ func _free_device() -> void:
 func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary = {}) -> Image:
 	var use_hdr: bool = bool(job.get("half_float", false)) and _display_renderer() != "gl_compatibility"
 	var out_fmt: Image.Format = Image.FORMAT_RGBAH if use_hdr else Image.FORMAT_RGBA8
+	code = _bake_target_code(code, use_hdr)
 	var strips := maxi(2, ceili(size.y / 32.0))
 	var sh := Shader.new()
 	sh.code = code

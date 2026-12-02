@@ -6,6 +6,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const SKY := preload("res://world/world_sky.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const WS := preload("res://world/world_shaders.gd")
+const SHOTS := preload("res://world/stop_sky_shots.gd")
 const WORLD := preload("res://world/world.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const MAP_SH := preload("res://ui/campaign/map3d_shaders.gd")
@@ -179,7 +180,7 @@ func _eval_bake_body_pixel(d: Vector3, bs: Dictionary, lamps: Array, steps := 12
 func _check_banding_1502() -> void:
 	# 1a. Sky shader debanding and precision-safe angle metric (fixes rings round the sun and star shards).
 	_check(SKY.SKY.contains("render_mode use_debanding;"), "SKY enables render_mode use_debanding")
-	_check(SKY.SKY.contains("float safe_ang(") and not SKY.SKY.contains("acos(clamp(dot("),
+	_check(SKY.SKY.contains("safe_ang(EYEDIR, normalize(sun_dir))") and not SKY.SKY.contains("acos(clamp(dot("),
 		"SKY uses precision-safe safe_ang() instead of float32-quantized acos(clamp(dot(...)))")
 
 	# 1b. Evaluate real BAKE_BODY panorama math for nebula_storm and deep_storm into RGBA8 (base) vs RGBAH (fix),
@@ -203,6 +204,11 @@ func _check_banding_1502() -> void:
 			"%s compute source emits rgba16f when half_float=true" % cname)
 		_check(not src8.has("error") and String(src8.get("code", "")).contains("rgba8"),
 			"%s compute source emits rgba8 when half_float=false" % cname)
+		_check(String(src8.get("code", "")).contains(SKY.SKY_BAKE_DITHER)
+			and not String(src16.get("code", "")).contains(SKY.SKY_BAKE_DITHER)
+			and BAKE._bake_target_code(SKY.bake_code(), false) == SKY.bake_code()
+			and not BAKE._bake_target_code(SKY.bake_code(), true).contains(SKY.SKY_BAKE_DITHER),
+			"%s actual compute and raster keep /255 dither only for RGBA8" % cname)
 
 		# Sample 128 real BAKE_BODY rays sweeping from feature core into dark edge gradient.
 		var feat: Vector3 = (bs["feature"] as Vector3).normalized()
@@ -327,13 +333,45 @@ func _check_banding_1502() -> void:
 	DirAccess.remove_absolute(tmp_dir)
 
 
+func _shader_uniforms(code: String) -> Array[String]:
+	var sh := Shader.new()
+	sh.code = code
+	var names: Array[String] = []
+	for u in sh.get_shader_uniform_list():
+		names.append(String(u["name"]))
+	return names
+
+
+func _uses_shared(code: String, calls: Array[String]) -> bool:
+	if not code.contains(HS.SHARED_COLOR_LIB):
+		return false
+	var body := code.replace(HS.SHARED_COLOR_LIB, "")
+	for call in calls:
+		if not body.contains(call):
+			return false
+	return true
+
+
 func _check_shaders_and_assets() -> void:
 	var shared_disc := HS.shared_disc_shader(WS.DISC)
 	var shared_disc_soft := HS.shared_disc_shader(WS.disc_soft())
 	var shared_haze := HS.shared_haze_shader(WS.DISC_HAZE)
 	var shared_lens := HS.shared_lens_shader(WS.LENS)
 
-	_check(_compiles(SKY.SKY), "world_sky.gd SKY compiles with 0 shader errors")
+	_check(_compiles(SKY.SKY), "production SKY compiles with 0 shader errors")
+	_check(_compiles(SKY.SKY_PREVIEW), "SKY_LOOKDEV variant compiles with 0 shader errors")
+	var prod_uniforms := _shader_uniforms(SKY.SKY)
+	var preview_uniforms := _shader_uniforms(SKY.SKY_PREVIEW)
+	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
+		_check(not prod_uniforms.has(pname) and preview_uniforms.has(pname), pname + " is preview-only")
+	_check(SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_encode = 0.0;")
+		and SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_rev = 0.0;")
+		and not SKY.SKY_PREVIEW.contains("TIME"), "preview probe defaults to zero and never reads TIME")
+	_check(MAP_SH.map_sky() == SKY.SKY, "campaign map uses the production variant")
+	_check(HS.shared_disc_shader(HS.SHARED_COLOR_LIB) == ""
+		and HS.shared_haze_shader("global uniform float scene_t;") == ""
+		and HS.shared_lens_shader(shared_lens) == "",
+		"required shader rewrites reject missing or already-replaced call-site text")
 	_check(_compiles(SKY.PANORAMA_SKY), "world_sky.gd PANORAMA_SKY compiles with 0 shader errors")
 	_check(_compiles(SKY.bake_code()), "world_sky.gd bake_code() compiles with 0 shader errors")
 	_check(_compiles(MAP_SH.map_sky()), "map3d_shaders.gd map_sky() compiles with 0 shader errors")
@@ -344,18 +382,15 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(shared_disc_soft), "podium/dead-star shared_disc_shader(WS.disc_soft()) compiles with 0 shader errors")
 	_check(_compiles(shared_haze), "podium/dead-star shared_haze_shader(WS.DISC_HAZE) compiles with 0 shader errors")
 	_check(_compiles(shared_lens), "podium/dead-star shared_lens_shader(WS.LENS) compiles with 0 shader errors")
-	_check(SKY.SKY.contains("hs_blackbody_color(")
-		and MAP_SH.BH_DISC.contains("hs_blackbody_color(")
-		and MAP_SH.BH_LENSED.contains("hs_photon_ring_profile(")
-		and shared_disc.contains("hs_blackbody_color(")
-		and shared_disc.contains("hs_apply_doppler(")
-		and shared_disc_soft.contains("hs_blackbody_color(")
-		and shared_haze.contains("hs_blackbody_color(")
-		and shared_lens.contains("hs_blackbody_color(")
-		and shared_lens.contains("hs_apply_doppler(")
-		and shared_lens.contains("hs_photon_ring_profile(")
-		and shared_lens.contains("fwidth("),
-		"battle sky, campaign map, and podium/dead-star Hollow Sun all share one palette, Doppler law, and photon-ring profile")
+	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_apply_doppler(c,", "hs_blackbody_color(temp_u)", "hs_photon_ring_profile(b -"])
+		and _uses_shared(MAP_SH.BH_DISC, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
+		and _uses_shared(MAP_SH.BH_LENSED, ["hs_photon_ring_profile(th -", "0.011 / rw"])
+		and _uses_shared(shared_disc, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
+		and _uses_shared(shared_disc_soft, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
+		and _uses_shared(shared_haze, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
+		and _uses_shared(shared_lens, ["hs_blackbody_color(u)", "hs_apply_doppler(c,",
+			"hs_photon_ring_profile(ts -", "0.011 / fw_ts"]),
+		"render bodies call the shared palette, Doppler and ring, and 3D ring energy is bounded at wide zoom")
 
 	# Verify actual podium build_hollow_sun_backdrop() binds the shared Hollow Sun shaders.
 	var penv := Environment.new()
@@ -370,9 +405,9 @@ func _check_shaders_and_assets() -> void:
 			var mi := child as MeshInstance3D
 			if mi.material_override is ShaderMaterial:
 				var scode := ((mi.material_override as ShaderMaterial).shader as Shader).code
-				if scode.contains("hs_blackbody_color(") and scode.contains("hs_apply_doppler("):
+				if _uses_shared(scode, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"]):
 					pod_shader_hits += 1
-				if scode.contains("hs_photon_ring_profile("):
+				if _uses_shared(scode, ["float ring = hs_photon_ring_profile("]):
 					pod_ring_hit = true
 	_check(pod_shader_hits >= 4 and pod_ring_hit,
 		"world.build_hollow_sun_backdrop() binds shared Hollow Sun library across podium disc, haze, and lens (%d mats)" % pod_shader_hits)
@@ -403,9 +438,9 @@ func _check_shaders_and_assets() -> void:
 			var mi := child as MeshInstance3D
 			if mi.material_override is ShaderMaterial:
 				var scode := ((mi.material_override as ShaderMaterial).shader as Shader).code
-				if scode.contains("hs_blackbody_color(") and scode.contains("hs_apply_doppler("):
+				if _uses_shared(scode, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"]):
 					map_shader_hits += 1
-				if scode.contains("hs_photon_ring_profile("):
+				if _uses_shared(scode, ["float ring = hs_photon_ring_profile("]):
 					map_ring_hit = true
 	_check(map_hs_root != null and map_shader_hits >= 3 and map_ring_hit,
 		"seeded Map Sector 3 hollow_sun() builds cleanly with shared Hollow Sun library (%d mats)" % map_shader_hits)
@@ -466,7 +501,8 @@ func _check_world_preview() -> void:
 		"hex_world": hw, "environment": env, "quality": "max"})
 	var mat: ShaderMaterial = w._sky_mat
 	_check(mat != null, "world.build created sky material")
-	_check(is_equal_approx(_pf(mat, "hs_enabled", 0.0), 0.0)
+	_check(mat.shader.code == SKY.SKY
+		and is_equal_approx(_pf(mat, "hs_enabled", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "gal_enabled", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "star_style", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "gas_detail_k", 0.0), 0.0)
@@ -482,6 +518,7 @@ func _check_world_preview() -> void:
 	var prev_dop := 0.0
 	var prev_ring := 0.0
 	var bake_keys := {}
+	var base_seed: Variant = mat.get_shader_parameter("seed")
 	for stage in [1, 2, 3]:
 		var lm: Dictionary = w.apply_sky_preview({"stage": stage, "companion": "P1", "star_style": "STB",
 			"galaxy_res": 2048, "gas_detail": true, "quality": "max", "viewport_height": 2160.0})
@@ -520,11 +557,11 @@ func _check_world_preview() -> void:
 	_check(bake_keys.size() == 1, "sector sky bake key is identical across all stages (zero per-stage rebakes)")
 
 	# 3. Static & material-dirty invariants for sky radiance cubemap (live GPU reflection verified by stop_sky_shots.gd mirror probe).
-	_check(not SKY.SKY.contains("TIME"), "SKY shader never references built-in TIME (avoids automatic per-frame cubemap invalidation)")
-	_check(SKY.SKY.contains("float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);"),
+	_check(not SKY.SKY_PREVIEW.contains("TIME"), "SKY shader never references built-in TIME (avoids automatic per-frame cubemap invalidation)")
+	_check(SKY.SKY_PREVIEW.contains("float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);"),
 		"SKY excludes animated scene_t shear from AT_CUBEMAP_PASS")
-	_check(SKY.SKY.contains("if (AT_CUBEMAP_PASS || hs_quality <= 0)") and SKY.SKY.contains("hs_eval_analytic(")
-		and SKY.SKY.contains("AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0)"),
+	_check(SKY.SKY_PREVIEW.contains("if (AT_CUBEMAP_PASS || hs_quality <= 0)") and SKY.SKY_PREVIEW.contains("hs_eval_analytic(")
+		and SKY.SKY_PREVIEW.contains("AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0)"),
 		"SKY renders analytic Hollow Sun and mip-lod P1 galaxy inside AT_CUBEMAP_PASS")
 	_check(env.sky != null and env.sky.process_mode == Sky.PROCESS_MODE_INCREMENTAL,
 		"World sky uses Sky.PROCESS_MODE_INCREMENTAL")
@@ -557,6 +594,12 @@ func _check_world_preview() -> void:
 	if had_hdr: OS.set_environment("VS_SKY_HDR_BAKE", old_hdr)
 	else: OS.unset_environment("VS_SKY_HDR_BAKE")
 
+	_check(mat.shader.code == SKY.SKY_PREVIEW and mat.get_shader_parameter("seed") == base_seed
+		and is_equal_approx(_pf(mat, "cubemap_probe_encode"), 0.0),
+		"applying look-dev switches only this material and retains its original seed")
+	w.apply_sky_preview({"stage": 0, "legacy_sun": false, "star_style": "STB"})
+	_check(is_equal_approx(_pf(mat, "sun_k", 1.0), 0.0), "stage 0 can explicitly turn the legacy sun off")
+
 	# 5. Deterministic placement and variety across battle seeds.
 	var p_a := SKY.place_landmarks(101, w.setting, 0.1, w._planet_dir, w._planet_ang, w._sky_lamps)
 	var p_a2 := SKY.place_landmarks(101, w.setting, 0.1, w._planet_dir, w._planet_ang, w._sky_lamps)
@@ -574,8 +617,36 @@ func _check_world_preview() -> void:
 	BAKE.clear_static()
 
 
+func _check_capture_negatives() -> void:
+	var im := Image.create(32, 16, false, Image.FORMAT_RGB8)
+	im.fill(Color(0.09, 0.09, 0.09))
+	im.set_pixel(5, 5, Color.WHITE)
+	im.set_pixel(12, 7, Color.WHITE)
+	im.set_pixel(13, 7, Color.WHITE)
+	im.set_pixel(20, 10, Color(0.10, 0.10, 0.10))
+	_check(SHOTS._count_star_pinpoints(im) == 1, "count isolated star, reject flat and tied or low-prominence pixels")
+	_check(SHOTS._shear_passed(60, 24, 0, true) and not SHOTS._shear_passed(60, 24, 1, true)
+		and not SHOTS._shear_passed(60, 0, 0, true), "a late refresh and missing held frames both fail")
+
+	# Godot logs the deliberate error to stderr. Isolate it from CI's unexpected-error scan.
+	var child: Array = []
+	var args := PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://world/test/sky_r512_check.gd", "--", "--invalid-shader-control"])
+	var rc := OS.execute(OS.get_executable_path(), args, child, true)
+	_check(rc == 1 and not child.is_empty() and String(child[0]).contains("SKY_BAD_SHADER_REJECTED"),
+		"deliberately broken shader is rejected by _compiles()")
+
+
 func _run() -> void:
 	OS.add_logger(_shader_log)
+	if "--invalid-shader-control" in OS.get_cmdline_user_args():
+		var accepted := _compiles("shader_type sky; void sky() { COLOR = R512_UNKNOWN_SYMBOL; }")
+		OS.remove_logger(_shader_log)
+		if not accepted:
+			print("SKY_BAD_SHADER_REJECTED")
+		quit(0 if accepted else 1)
+		return
+	_check_capture_negatives()
 	_check_banding_1502()
 	_check_shaders_and_assets()
 	await _check_world_preview()

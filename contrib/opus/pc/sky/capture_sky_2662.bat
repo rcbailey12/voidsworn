@@ -4,7 +4,7 @@ rem Board GPU job, run ONLY after GitHub checks are green and review passes.
 rem Usage: capture_sky_2662.bat AFTER_SHA [BEFORE_SHA]
 rem   AFTER_SHA   required exact 40-hex commit SHA to test (no HEAD fallback).
 rem   BEFORE_SHA  optional exact 40-hex base commit SHA for Map/Podium and #1502 before-vs-after
-rem               (defaults to main base 3a4ed12f9dd4df7391fc879cecb537934b1f5197).
+rem               (defaults to the merge-base of AFTER_SHA and the checkout mirror's main).
 rem Isolation (RULEBOOK 3.4 / 3.5):
 rem   - Fresh isolated checkouts inside %OJ_OUT%\old and %OJ_OUT%\new (OJ_SLOTS=0; never touches shared slots).
 rem   - Fresh isolated world bake caches inside %OJ_OUT%\world_cache_new and %OJ_OUT%\world_cache_old (VS_WORLD_CACHE).
@@ -15,18 +15,17 @@ setlocal EnableExtensions
 
 set "AFTER=%~1"
 set "BEFORE=%~2"
-if not defined BEFORE set "BEFORE=3a4ed12f9dd4df7391fc879cecb537934b1f5197"
 
 if not defined AFTER (
   echo FAILED: AFTER_SHA is required ^(40-hex commit SHA^). Usage: capture_sky_2662.bat AFTER_SHA [BEFORE_SHA]
   exit /b 2
 )
-powershell -NoProfile -Command "if ('%AFTER%' -notmatch '^[0-9a-fA-F]{40}$') { exit 1 }"
+powershell -NoProfile -Command "if ($env:AFTER -notmatch '^[0-9a-fA-F]{40}$') { exit 1 }"
 if errorlevel 1 (
   echo FAILED: AFTER_SHA must be a full 40-hex SHA, got "%AFTER%"
   exit /b 2
 )
-powershell -NoProfile -Command "if ('%BEFORE%' -notmatch '^[0-9a-fA-F]{40}$') { exit 1 }"
+powershell -NoProfile -Command "if ($env:BEFORE -and $env:BEFORE -notmatch '^[0-9a-fA-F]{40}$') { exit 1 }"
 if errorlevel 1 (
   echo FAILED: BEFORE_SHA must be a full 40-hex SHA, got "%BEFORE%"
   exit /b 2
@@ -68,14 +67,19 @@ mkdir "%CACHE_OLD%"
 if errorlevel 1 (call "%JW%" fail "create world_cache_old folder" & goto tail)
 set "VS_WORLD_CACHE=%CACHE_NEW%"
 
-rem ---- Phase 1: Resolve and check out BOTH BEFORE_SHA (old) and AFTER_SHA (new) upfront before any GPU work
-call "%HEAD%" checkout old "%BEFORE%"
-if errorlevel 1 goto tail
-set "OLD_REPO=%OJ_REPO%"
-
+rem ---- Phase 1: Verify both pins before launching Godot. The new clone exposes the mirror's main.
 call "%HEAD%" checkout new "%AFTER%"
 if errorlevel 1 goto tail
 set "NEW_REPO=%OJ_REPO%"
+
+if not defined BEFORE for /f "delims=" %%S in ('git -C "%NEW_REPO%" merge-base "%AFTER%" refs/remotes/origin/main') do set "BEFORE=%%S"
+if not defined BEFORE (call "%JW%" fail "derive BEFORE with git merge-base against main" & goto tail)
+call "%HEAD%" checkout old "%BEFORE%"
+if errorlevel 1 goto tail
+set "OLD_REPO=%OJ_REPO%"
+set "OJ_REPO=%NEW_REPO%"
+set "OJ_SIDE=%NEW_REPO%"
+set "VS_SKY_HDR_BAKE=0"
 call "%HEAD%" ships
 if errorlevel 1 goto tail
 
@@ -99,13 +103,15 @@ call :shot "heroes_4k" 3840x2160 "%RAW%\hs3_crop_4k.png;%RAW%\p1_2048_crop_4k.pn
 if errorlevel 1 goto tail
 
 rem 2. 1080p full in-battle cohesion + isolated Sun/Galaxy radiance probes + live cubemap update canary
-call :shot "battle_1080" 1920x1080 "%RAW%\battle_hs3_c170.png;%RAW%\ship_transit_c26.png;%RAW%\hull_reflection_c26.png;%RAW%\radiance_probe.json;%RAW%\radiance_probe_sun_only.png;%RAW%\radiance_probe_gal_only.png" ""
+call :shot "battle_1080" 1920x1080 "%RAW%\battle_hs3_c170.png;%RAW%\ship_transit_c26.png;%RAW%\ship_transit_entry_c26.png;%RAW%\ship_transit_exit_c26.png;%RAW%\hull_reflection_before_c26.png;%RAW%\hull_reflection_after_c26.png;%RAW%\radiance_probe.json;%RAW%\radiance_probe_sun_only.png;%RAW%\radiance_probe_gal_only.png" ""
 if errorlevel 1 goto tail
 
 rem 3. Folded #1502 candidate (AFTER_SHA) banding capture (actual safe_ang + use_debanding + RGBA16F bake)
 set "VS_SKY_HDR_BAKE=1"
 call :banding_ab "%NEW_REPO%" "after" "%RAW%\banding_nebula_storm_gas_after.png;%RAW%\banding_nebula_storm_sun_after.png;%RAW%\banding_deep_storm_gas_after.png;%RAW%\banding_deep_storm_sun_after.png;%RAW%\banding_after_metrics.json"
-set "VS_SKY_HDR_BAKE="
+if errorlevel 1 goto tail
+set "VS_SKY_HDR_BAKE=0"
+call :banding_ab "%NEW_REPO%" "after_8bit" "%RAW%\banding_nebula_storm_gas_after_8bit.png;%RAW%\banding_nebula_storm_sun_after_8bit.png;%RAW%\banding_deep_storm_gas_after_8bit.png;%RAW%\banding_deep_storm_sun_after_8bit.png;%RAW%\banding_after_8bit_metrics.json"
 if errorlevel 1 goto tail
 
 rem 4. Candidate (AFTER_SHA) Map (Sector 3) and Flagship Podium Hollow Sun parity shots (seeded rng)
@@ -118,7 +124,7 @@ if errorlevel 1 goto tail
 call :shot "timing" 3840x2160 "%RAW%\timing_3840x2160.json" "solo"
 if errorlevel 1 goto tail
 
-rem 6. Binding RULEBOOK 3.9 / #207 scene gate benchmark (20-ship 8/6/4/2 scene, base 1080p + res_2160 4K, GPU solo)
+rem 6. Binding #207 (production defaults, no look-dev shader or HDR sky bake), GPU solo.
 set "JW_STEP=scene_gate_207"
 set "JW_EXPECT=%BENCH207%\scene_gate.json"
 set "PC_GPU_MODE=solo"

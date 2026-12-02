@@ -220,6 +220,10 @@ static func setting(biome: Dictionary, fac: String, map_kind: String, deadstar: 
 
 # ---------------------------------------------------------------- the bake shader (canvas_item, one strip at a time)
 
+# Exact legacy line so default bakes keep their cache keys and Compatibility keeps 8-bit dither.
+const SKY_BAKE_DITHER := "\tg += (h3(vec3(px * 1.37, seed + 7.0)) - 0.5) / 255.0;"
+
+
 static func bake_code() -> String:
 	return BAKE_HEAD + NOISE.NOISE + BAKE_BODY
 
@@ -362,12 +366,9 @@ void fragment() {
 	col = max(mix(vec3(lum), col, 1.45), vec3(0.0));
 	col = col * (0.6 + 0.8 * smoothstep(0.0, 0.25, lum));
 	vec3 c = col + T * rift * bg;
-	// Issue 1502 / 2662: baked into RGBA16F on Forward+/Mobile (no 8-bit quantization noise needed);
-	// tiny triangular dither keeps Compatibility RGBA8 smooth without shifting mean brightness.
+	// gamma-encoded with a dither against banding in the dark gradients
 	vec3 g = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
-	float d1 = h3(vec3(px * 1.37, seed + 7.0));
-	float d2 = h3(vec3(px * 2.13 + 19.0, seed + 13.0));
-	g = clamp(g + (d1 + d2 - 1.0) / 1024.0, 0.0, 1.0);
+""" + SKY_BAKE_DITHER + """
 	COLOR = vec4(g, clamp(T * rift, 0.0, 1.0));
 }
 """
@@ -417,10 +418,14 @@ void sky() {
 # A fixed angle already covers twice as many pixels when the viewport height doubles.
 const ANGULAR_PIXEL_1080 := "0.000727220521664304"
 
-const SKY := """
-shader_type sky;
+const SKY_HEADER := "shader_type sky;\n"
+const SKY := SKY_HEADER + SKY_BODY
+const SKY_PREVIEW := SKY_HEADER + "#define SKY_LOOKDEV\n" + SKY_BODY
+const SKY_BODY := """
 render_mode use_debanding;
+#ifdef SKY_LOOKDEV
 global uniform float scene_t;
+#endif
 uniform sampler2D neb_tex : filter_linear, repeat_enable;   // no mips: a sky has no smooth derivative at the longitude wrap
 uniform float has_neb = 0.0;
 uniform float neb_gain = 1.0;
@@ -435,10 +440,12 @@ uniform float mood_dim = 0.0;
 uniform float seed = 0.0;
 uniform float star_k = 1.0;
 uniform float star_floor = 0.15;   // E18/BD8: brightness of a star seen through the nebula body (0.0 in ST-B / RULEBOOK 10.11)
+#ifdef SKY_LOOKDEV
 uniform float star_style = 0.0;    // 0: legacy stars, 1: ST-B tight Airy core + 45-deg spikes + band sparkle
 uniform float star_px_scale = 1.0; // live 1080 / viewport_h scale (1.0 at 1080p, 0.5 at 4K)
 uniform float gas_detail_k = 0.0;  // Fidelity upgrade 4: visible-pass high-frequency gas detail (0 on Low/cubemap)
 uniform int gas_detail_octs = 1;
+#endif
 uniform vec3 band_n = vec3(0.0, 1.0, 0.0);
 uniform float band = 0.6;
 uniform vec4 lamp[6];
@@ -454,6 +461,7 @@ uniform float has_pano = 0.0;
 uniform float sun_k = 1.0;
 uniform float dawn = 0.0;
 uniform vec3 dawn_dir = vec3(-0.6, 0.7, -0.2);
+#ifdef SKY_LOOKDEV
 // Fidelity upgrade 3: P1 spiral galaxy plate (cone-culled, premultiplied sRGB + dust/core opacity alpha)
 uniform float gal_enabled = 0.0;
 uniform vec3 gal_dir = vec3(-0.38, -0.14, -0.91);
@@ -467,7 +475,9 @@ uniform sampler2D gal_tex : source_color, filter_linear_mipmap, repeat_disable;
 // Probe-only cubemap refresh instrumentation (0.0 in production; enables live AT_CUBEMAP_PASS refresh counting).
 uniform float cubemap_probe_encode = 0.0;
 uniform float cubemap_probe_rev = 0.0;
-""" + HS.SKY_HOLLOW_SUN + FLEET_REFLECTIONS + """
+""" + HS.SKY_HOLLOW_SUN + """
+#endif
+""" + FLEET_REFLECTIONS + """
 
 float sh31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 vec3 sh33(vec3 p) { p = fract(p * vec3(0.1031, 0.103, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
@@ -477,6 +487,7 @@ float safe_ang(vec3 a, vec3 b) {
 	return 2.0 * asin(min(length(a - b) * 0.5, 1.0));
 }
 
+#ifdef SKY_LOOKDEV
 // Fast 3D value noise for visible-pass gas micro-detail (Fidelity upgrade 4).
 float gas_vn3(vec3 x) {
 	vec3 i = floor(x);
@@ -491,6 +502,8 @@ float gas_vn3(vec3 x) {
 		f.z);
 }
 
+#endif
+
 vec3 temp_col(float h) {
 	// blue-white to white to yellow to orange-red, most stars white to yellow
 	vec3 a = vec3(0.68, 0.78, 1.0);
@@ -500,6 +513,7 @@ vec3 temp_col(float h) {
 	return h < 0.25 ? mix(a, b, h / 0.25) : (h < 0.75 ? mix(b, c, (h - 0.25) / 0.5) : mix(c, e, (h - 0.75) / 0.25));
 }
 
+#ifdef SKY_LOOKDEV
 vec3 temp_col_stb(float h) {
 	// Grounded B/A/F/G/K/M spectral spread for ST-B: crisp ice-blue through pure white and solar gold to rare amber-red.
 	vec3 b_star = vec3(0.60, 0.78, 1.00);
@@ -528,12 +542,16 @@ float stb_spikes(vec3 diff, vec3 sp, float spx, float m) {
 	return exp(-u / sw) * exp(-v / slen) + exp(-v / sw) * exp(-u / slen);
 }
 
+#endif
+
 // one layer of stars: one candidate per cell of a 3D grid laid over the sphere; a star is kept if its hash clears thr
 vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens, bool hero_spikes) {
 	vec3 p = d * scale;
 	vec3 base = floor(p - 0.5);
 	vec3 acc = vec3(0.0);
+#ifdef SKY_LOOKDEV
 	float spx = px * star_px_scale;
+#endif
 	for (int i = 0; i < 8; i++) {
 		vec3 cell = base + vec3(float(i & 1), float((i >> 1) & 1), float((i >> 2) & 1));
 		vec3 h = sh33(cell + seed);
@@ -542,11 +560,16 @@ vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens, bool her
 		vec3 diff = d - sp;
 		float ang = safe_ang(sp, d);
 		float u_mag = clamp((h.x - (thr - dens)) / max(1.0 - thr + dens, 1e-4), 0.0, 1.0);
-		if (star_style < 0.5) {
+#ifdef SKY_LOOKDEV
+		if (star_style < 0.5)
+#endif
+		{
 			float m = pow(u_mag, 3.0);
 			float sig = px * (0.65 + 0.9 * m);
 			acc += temp_col(sh31(cell * 1.7 + 3.0)) * exp(-ang * ang / (sig * sig)) * gain * (0.15 + 2.6 * m);
-		} else {
+		}
+#ifdef SKY_LOOKDEV
+		else {
 			float m = pow(u_mag, 4.0);
 			// Tight optical Airy core sized in live screen pixels (crisp 1-1.5 px pinpoints at 1080p and 4K)
 			float sig_c = spx * (0.42 + 0.24 * m);
@@ -557,21 +580,29 @@ vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens, bool her
 			float lum = gain * (0.09 + 3.4 * m);
 			vec3 contrib = sc * (core + halo) * lum;
 			// ST-B 45-degree diffraction spikes on top hero stars only (zero texture reads, razor sharp at 4K)
-			if (hero_spikes && m > 0.28 && ang < spx * 26.0) {
+			// The 8-cell search includes this candidate while p is in cell + [-0.5, 1.5).
+			// Fade at that exact boundary as well as capping the angular reach.
+			vec3 edge = vec3(1.0) - abs(p - cell - 0.5);
+			float neighbourhood = smoothstep(0.0, 0.20, min(edge.x, min(edge.y, edge.z)));
+			float reach = min(spx * 14.0, 0.42 / scale);
+			float cell_fade = 1.0 - smoothstep(0.65 * reach, reach, ang);
+			if (hero_spikes && m > 0.28 && ang < reach) {
 				float spk = stb_spikes(diff, sp, spx, m);
 				float sw_k = smoothstep(0.28, 0.65, m) * 0.34 * gain;
-				contrib += mix(sc, vec3(1.0, 0.98, 0.95), 0.35) * spk * sw_k;
+				contrib += mix(sc, vec3(1.0, 0.98, 0.95), 0.35) * spk * sw_k * cell_fade;
 			}
-			acc += contrib;
+			acc += contrib * neighbourhood;
 		}
+#endif
 	}
 	return acc;
 }
 
 void sky() {
 	vec3 d = turn * EYEDIR;
-	float spx = px * star_px_scale;
 	vec3 d_sample = d;
+#ifdef SKY_LOOKDEV
+	float spx = px * star_px_scale;
 	vec3 hs_col = vec3(0.0);
 	float hs_bg_trans = 1.0;
 
@@ -582,7 +613,7 @@ void sky() {
 		float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
 		if (AT_CUBEMAP_PASS || hs_quality <= 0) {
 			hs_eval_analytic(hq, theta_shadow, spx, disc_t, AT_CUBEMAP_PASS, hs_col, hs_bg_trans);
-		} else {
+		} else if (length(hq) < HS_OUTER_FADE_END * hs_cone_extent()) {
 			hs_eval_geodesic(d, hq, theta_shadow, spx, disc_t, hs_col, hs_bg_trans, d_sample);
 		}
 	}
@@ -602,6 +633,8 @@ void sky() {
 		}
 	}
 
+#endif
+
 	vec3 col = vec3(0.0);
 	float T = 1.0;
 	if (has_pano > 0.5) {
@@ -612,6 +645,7 @@ void sky() {
 		vec2 uv = vec2(atan(d_sample.x, -d_sample.z) / 6.28318530718 + 0.5, atan(length(d_sample.xz), d_sample.y) / 3.14159265359);
 		vec4 t = texture(neb_tex, uv);
 		vec3 g = pow(max(t.rgb, vec3(0.0)), vec3(2.2)) * neb_gain * mood_gain;
+#ifdef SKY_LOOKDEV
 		// Fidelity upgrade 4: visible-pass procedural gas detail (restores 4K crispness without bigger bake)
 		if (!AT_CUBEMAP_PASS && gas_detail_k > 0.001) {
 			float glum = dot(g, vec3(0.299, 0.587, 0.114));
@@ -626,6 +660,7 @@ void sky() {
 				g *= max(1.0 + det * gas_detail_k * 2.0 * gmask, 0.25);
 			}
 		}
+#endif
 		g = mix(g, mood_tint * dot(g, vec3(0.3, 0.59, 0.11)) * 1.7, mood_mix);
 		col += g * (1.0 - mood_dim);
 		T = t.a * (1.0 - mood_dim * 0.6);
@@ -635,10 +670,11 @@ void sky() {
 	col *= mix(1.0, near_sun, map_heat);
 	col += vec3(0.018, 0.004, 0.001) * near_sun * map_heat;
 
-	// Composite P1 galaxy behind foreground gas transmittance T (and in cubemap pass at reduced gain)
-	if (gal_enabled > 0.5) {
-		col += gal_col * T * (AT_CUBEMAP_PASS ? 0.45 : 1.0);
-	}
+#ifdef SKY_LOOKDEV
+	// Premultiplied P1 over background gas. Dust and the core absorb, while the plate still picks up some foreground gas.
+	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
+	col = col * (1.0 - gal_alpha * gal_pass) + gal_col * mix(1.0, T, 0.35) * gal_pass;
+#endif
 
 	if (!AT_CUBEMAP_PASS) {
 		float y = dot(d_sample, band_n);
@@ -647,6 +683,9 @@ void sky() {
 		vec3 st = star_layer(d_sample, 120.0, 0.955, 1.0, bd * 0.03, true)
 			+ star_layer(d_sample, 300.0, 0.985, 0.55, bd * 0.012, false)
 			+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004, false);
+		float gal_star_trans = 1.0;
+#ifdef SKY_LOOKDEV
+		gal_star_trans -= gal_alpha;
 		if (star_style >= 0.5) {
 			// Emphasise the tilted galactic band through brightness and gated micro star-dust
 			st *= 1.0 + 0.38 * bd;
@@ -654,33 +693,46 @@ void sky() {
 				st += star_layer(d_sample, 1080.0, 0.9955, 0.12, bd * 0.003, false) * smoothstep(0.14, 0.45, bd);
 			}
 		}
+#endif
 		// Mask background stars behind galaxy bulge/dust lanes AND dark sky dust lanes
-		col += st * (1.0 - map_star_void * near_sun) * (1.0 - gal_alpha) * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
+		col += st * (1.0 - map_star_void * near_sun) * gal_star_trans * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
 		// the stars inside the gas, with halos (precision-fixed safe_ang; tightened PSF under ST-B)
 		for (int k = 0; k < 6; k++) {
 			if (lamp[k].w <= 0.0) continue;
 			vec3 ld = normalize(lamp[k].xyz);
 			float a = safe_ang(d_sample, ld);
-			if (star_style < 0.5) {
+#ifdef SKY_LOOKDEV
+			if (star_style < 0.5)
+#endif
+			{
 				col += lamp_col[k] * lamp[k].w * (exp(-a * a / (px * px * 2.2)) * 5.0 + exp(-a * a / 0.00006) * 0.25 + 0.0006 / (0.0004 + a * a) * 0.08);
-			} else {
+			}
+#ifdef SKY_LOOKDEV
+			else {
 				float lc = exp(-a * a / (spx * spx * 1.15)) * 3.6 + exp(-a * a / (spx * spx * 18.0)) * 0.22 + 0.00018 / (0.00025 + a * a) * 0.035;
-				float lspk = a < spx * 24.0 ? stb_spikes(d_sample - ld, ld, spx, 0.65) * 0.26 : 0.0;
+				float lspk = a < spx * 14.0 ? stb_spikes(d_sample - ld, ld, spx, 0.65) * 0.26 * (1.0 - smoothstep(spx * 9.0, spx * 14.0, a)) : 0.0;
 				col += lamp_col[k] * lamp[k].w * (lc + lspk);
 			}
+#endif
 		}
 		// the sun the key light comes from (suppressed when the Hollow Sun takes its visual role)
-		float active_sun_k = hs_enabled > 0.5 ? 0.0 : sun_k;
+		float active_sun_k = sun_k;
+#ifdef SKY_LOOKDEV
+		if (hs_enabled > 0.5) active_sun_k = 0.0;
+#endif
 		if (active_sun_k > 0.001) {
 			float sa = safe_ang(EYEDIR, normalize(sun_dir));
 			col += active_sun_k * sun_col * (smoothstep(0.012, 0.009, sa) * 30.0 + exp(-sa * sa / 0.0012) * 1.2 + 0.002 / (0.001 + sa * sa) * 0.12);
 		}
 	}
 
+#ifdef SKY_LOOKDEV
 	// Composite Hollow Sun over deflected background (shadow core stays pure ink black; outer rim softened slightly by foreground gas)
 	if (hs_enabled > 0.5) {
 		col = col * hs_bg_trans + hs_col * mix(1.0, T, 0.28);
 	}
+
+#endif
 
 	// A broad warm halo in the new sun's direction. Zero keeps every normal battle exactly as before.
 	float catch_light = pow(max(0.0, 0.5 + 0.5 * dot(EYEDIR, normalize(dawn_dir))), 2.0);
@@ -689,6 +741,7 @@ void sky() {
 	if (AT_CUBEMAP_PASS && fleet_reflections) {
 		col += fleet_reflection_gradient(EYEDIR, normalize(sun_dir));
 	}
+#ifdef SKY_LOOKDEV
 	if (!AT_CUBEMAP_PASS) {
 		// Subtle triangular dither in dark linear space to prevent residual 8-bit display banding at x12 contrast
 		vec3 dp = floor(EYEDIR * 4096.0);
@@ -698,8 +751,11 @@ void sky() {
 		// Probe-only diagnostic: encodes live scene_t into R and real SKY pass luminance into G so the
 		// capture harness counts actual AT_CUBEMAP_PASS executions on the real SKY shader without swapping shaders.
 		float real_lum = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-		col = vec3(clamp(scene_t * 0.1 + cubemap_probe_rev * 1e-6, 0.0, 1.0), real_lum, 0.15);
+		col = vec3(clamp(scene_t * 0.035 + max(cubemap_probe_rev, 0.0), 0.0, 1.0), real_lum, 0.15);
+		// Keep the revision uniform live so changing it dirties this material without changing the readout.
+		col.b += cubemap_probe_rev * 1e-6;
 	}
+#endif
 	COLOR = col;
 }
 """
@@ -789,7 +845,7 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		var gal_d := (turn_inv * _dir_from_az_el(float(cand[2]), float(cand[3]))).normalized()
 		if planet_sky != Vector3.ZERO:
 			var pad_hs := planet_ang + deg_to_rad(9.0)
-			var pad_gal := planet_ang + deg_to_rad(6.5)
+			var pad_gal := planet_ang + deg_to_rad(9.0)
 			if acos(clampf(hs_d.dot(planet_sky), -1.0, 1.0)) < pad_hs: continue
 			if acos(clampf(gal_d.dot(planet_sky), -1.0, 1.0)) < pad_gal: continue
 		# Rank collision-free pairs by angular distance from nebula core and lamps
@@ -813,7 +869,7 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(-11.0))
 	var gal_roll := deg_to_rad(rng.randf_range(-28.0, 28.0))
 	var gal_basis := _tangent_basis(gal_sky, gal_roll)
-	var gal_width_deg := rng.randf_range(4.2, 5.2)   # total plate width (~2.5-3.2 deg visible spiral inside smooth halo)
+	var gal_width_deg := rng.randf_range(10.8, 12.0)   # 9-10 degrees of visible spiral inside the feathered plate
 	return {
 		"hs_world": hs_world,
 		"hs_dir": hs_sky,

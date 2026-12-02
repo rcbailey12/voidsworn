@@ -99,8 +99,10 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     W, H = 4096, 2048
     rng = np.random.default_rng(266201)
 
-    x = np.linspace(-1.0, 1.0, W, dtype=np.float32)[None, :]
-    y = np.linspace(-1.0, 1.0, H, dtype=np.float32)[:, None]
+    # Reframe at master resolution so the visible arms fill the plate, not a padded sub-image.
+    frame_x = np.linspace(-1.0, 1.0, W, dtype=np.float32)[None, :]
+    frame_y = np.linspace(-1.0, 1.0, H, dtype=np.float32)[:, None]
+    x, y = frame_x * np.float32(0.55), frame_y * np.float32(0.55)
 
     # Gentle -7 degree roll inside the 2:1 box
     roll = np.deg2rad(-7.0)
@@ -154,8 +156,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     env_inner = smoothstep(0.05, 0.20, rw)
     env_outer = np.exp(-np.power(rw / np.float32(0.54), np.float32(1.95)))
     # Smooth border safety fade (far outside the natural halo falloff so no oval mask ever reads)
-    r_box = np.sqrt((x * np.float32(1.03)) ** 2 + (y * np.float32(1.05)) ** 2)
-    border_fade = 1.0 - smoothstep(0.80, 0.98, r_box)
+    border_fade = (1.0 - smoothstep(0.84, 1.0, np.abs(frame_x))) * (1.0 - smoothstep(0.84, 1.0, np.abs(frame_y)))
 
     # Diffuse stellar disc continuum + sweeping luminous spiral arms (higher arm-to-interarm contrast)
     disc_cont = np.exp(-rw * np.float32(3.35)) * np.float32(0.32) * (0.85 + 0.30 * n_clump) * border_fade
@@ -245,7 +246,9 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
             c = col_a * (1.0 - mix_t) + col_b * mix_t
             rgb[y0:y1, x0:x1, :] += (prof * np.float32(lum))[..., None] * c
 
-    ob_prob = np.maximum(arms_density - np.float32(0.10), np.float32(0.0)) ** 2 * np.exp(-tau_dust * np.float32(1.2))
+    # Keep discrete blue and coral knots out of the warm, smooth nucleus.
+    knot_zone = smoothstep(0.12, 0.29, r_bulge) * border_fade
+    ob_prob = np.maximum(arms_density - np.float32(0.10), np.float32(0.0)) ** 2 * np.exp(-tau_dust * np.float32(1.2)) * knot_zone
     stamp_knots(
         count=2200,
         prob_map=ob_prob,
@@ -261,7 +264,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
         r_min=0.9, r_max=2.2, lum_min=0.55, lum_max=1.70, seed_off=29,
     )
     # Sparse coral-rose H-II star-forming knots tucked right where arms meet dust lanes
-    hii_prob = np.maximum(arms_density, np.float32(0.0)) * smoothstep(0.06, 0.48, tau_dust) * smoothstep(0.14, 0.34, rw)
+    hii_prob = np.maximum(arms_density, np.float32(0.0)) * smoothstep(0.06, 0.48, tau_dust) * smoothstep(0.14, 0.34, rw) * knot_zone
     stamp_knots(
         count=320,
         prob_map=hii_prob,
@@ -337,11 +340,13 @@ def build_hs_disc_detail(out_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", type=Path, default=None, help="Optional dark-space preview PNG path")
+    parser.add_argument("--galaxy-only", action="store_true", help="Leave the existing Sun detail texture alone")
     args = parser.parse_args()
     out_dir = Path(__file__).resolve().parent
     out_dir.mkdir(parents=True, exist_ok=True)
     build_p1_galaxy(out_dir, args.preview)
-    build_hs_disc_detail(out_dir)
+    if not args.galaxy_only:
+        build_hs_disc_detail(out_dir)
 
 
 if __name__ == "__main__":

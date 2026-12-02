@@ -25,18 +25,18 @@ const STAGE_SPECS := {
 		"doppler": 0.56,
 		"tilt": 0.24,
 		"spin_speed": 0.026,
-		"ring_peak": 2.7,
+		"ring_peak": 2.0,
 	},
 	3: {
 		"id": "SKY-HS3",
-		"width_deg": 6.5,
+		"width_deg": 7.8,
 		"gain": 1.00,
 		"r_out": 3.75,
 		"turb": 1.00,
 		"doppler": 0.72,
 		"tilt": 0.25,
 		"spin_speed": 0.032,
-		"ring_peak": 3.6,
+		"ring_peak": 2.15,
 	},
 }
 
@@ -77,13 +77,19 @@ float hs_photon_ring_profile(float dr, float rw_core, float rw_halo) {
 # Route the 3D dead-star / podium Hollow Sun shaders (world_shaders.gd DISC, disc_soft, DISC_HAZE,
 # LENS) through SHARED_COLOR_LIB so battle sky, campaign map, and flagship podium share one
 # blackbody ramp, relativistic Doppler law, and pixel-aware photon-ring profile.
+static func _swap_required(code: String, from: String, to: String) -> String:
+	if code.count(from) != 1 or from == to:
+		return ""
+	return code.replace(from, to)
+
+
 static func shared_disc_shader(base_code: String) -> String:
-	var out := base_code.replace("global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
-	out = out.replace(
+	var out := _swap_required(base_code, "global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
+	out = _swap_required(out,
 		"\tvec3 c = mix(hot, warm, smoothstep(0.0, 0.3, u));\n\tc = mix(c, cool, smoothstep(0.3, 1.0, u));\n\treturn c * (2.6 - 2.0 * u);",
 		"\tvec3 c = hs_blackbody_color(u);\n\treturn c * (2.6 - 2.0 * u);"
 	)
-	out = out.replace(
+	out = _swap_required(out,
 		"\tc *= 1.0 + 0.85 * dop;\n\tc = mix(c, c * vec3(0.8, 0.95, 1.25), clamp(dop, 0.0, 1.0) * 0.4);",
 		"\tc = hs_apply_doppler(c, clamp(dop, -1.0, 1.0), 0.72);"
 	)
@@ -91,8 +97,8 @@ static func shared_disc_shader(base_code: String) -> String:
 
 
 static func shared_haze_shader(base_code: String) -> String:
-	var out := base_code.replace("global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
-	out = out.replace(
+	var out := _swap_required(base_code, "global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
+	out = _swap_required(out,
 		"\tvec3 c = mix(hot, cool, smoothstep(0.1, 0.9, u)) * (2.0 - 1.5 * u);\n\tvec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);\n\tc *= 1.0 + 0.6 * dot(tang, V);",
 		"\tvec3 c = hs_blackbody_color(u) * (2.0 - 1.5 * u);\n\tvec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);\n\tc = hs_apply_doppler(c, clamp(dot(tang, V), -1.0, 1.0), 0.55);"
 	)
@@ -100,18 +106,18 @@ static func shared_haze_shader(base_code: String) -> String:
 
 
 static func shared_lens_shader(base_code: String) -> String:
-	var out := base_code.replace("global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
-	out = out.replace(
+	var out := _swap_required(base_code, "global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
+	out = _swap_required(out,
 		"\tvec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));\n\tc = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);",
 		"\tvec3 c = hs_blackbody_color(u) * (2.2 - 1.6 * u);"
 	)
-	out = out.replace(
+	out = _swap_required(out,
 		"\tc *= 1.0 + 0.45 * beam;\n\tc = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);\n\tc = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);",
 		"\tc = hs_apply_doppler(c, clamp(beam, -1.0, 1.0), 0.48);"
 	)
-	out = out.replace(
+	out = _swap_required(out,
 		"\tfloat r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()\n\tfloat r2 = (ts - 1.06) / 0.05;\n\tfloat ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;",
-		"\tfloat fw_ts = max(fwidth(ts) * 1.15, 0.011);\n\tfloat ring = hs_photon_ring_profile(ts - 1.02, fw_ts, max(fw_ts * 4.5, 0.05)) * 3.2 * (1.0 + 0.25 * beam) * photon;"
+		"\tfloat fw_ts = max(fwidth(ts) * 1.15, 0.011);\n\tfloat ring = hs_photon_ring_profile(ts - 1.02, fw_ts, max(fw_ts * 4.5, 0.05)) * 3.2 * (0.011 / fw_ts) * (1.0 + 0.25 * beam) * photon;"
 	)
 	return out
 
@@ -130,11 +136,17 @@ uniform float hs_tilt = 0.25;
 uniform float hs_r_out = 3.75;
 uniform float hs_turb = 1.0;
 uniform float hs_doppler = 0.72;
-uniform float hs_ring_peak = 3.6;
+uniform float hs_ring_peak = 2.15;
 uniform float hs_spin_speed = 0.0;
 uniform float hs_spin_offset = 0.0;
 uniform int hs_quality = 2;
 uniform sampler2D hs_disc_tex : filter_linear_mipmap, repeat_enable;
+
+const float HS_OUTER_FADE_END = 0.82;
+
+float hs_cone_extent() {
+	return sqrt(max(1.0 - hs_cos_cone * hs_cos_cone, 1e-8));
+}
 
 float hs_h2(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -206,6 +218,9 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	// Slight optical thickening when disc is viewed near edge-on
 	c *= 1.0 + 0.42 * grazing * grazing;
 	c = hs_apply_doppler(c, dop, hs_doppler);
+	// Compress only the highlight, preserving hue and the approaching limb.
+	float peak = max(c.r, max(c.g, c.b));
+	c *= min(1.0, 1.28 / max(peak, 1e-4));
 	// Stage 1 is cooler and paler so it reads as a distant dark eye with a pale ember rim
 	if (hs_stage == 1) {
 		c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.04, 0.92, 0.80), 0.28);
@@ -267,10 +282,11 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	// Razor photon ring
 	float rw = max(px_norm * 1.2, 0.014);
 	float ring = hs_photon_ring_profile(b_norm - 1.015, rw, max(rw * 4.0, 0.06));
+	ring *= smoothstep(1.0, 1.0 + px_norm * 0.5, b_norm);
 	float ring_dop = 1.0 + 0.34 * hs_doppler * dop_x;
 	vec3 ring_col = mix(vec3(1.0, 0.88, 0.66), vec3(1.0, 0.96, 0.90), clamp(dop_x * 0.5 + 0.5, 0.0, 1.0));
 	// Front disc naturally occludes the ring where dense; shadow never hides the ring outside 1.0
-	float ring_vis = mix(1.0, trans, step(0.0, -q.y) * smoothstep(1.15, 1.02, r_eq));
+	float ring_vis = mix(1.0, trans, step(0.0, -q.y) * (1.0 - smoothstep(1.02, 1.15, r_eq)));
 	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * clamp(ring_vis + (1.0 - sh_mask) * 0.45, 0.0, 1.0);
 
 	// Restrained cubemap cap so V2 hull reflections get a crisp warm glint without browning Eclipse hulls
@@ -374,23 +390,29 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 	float rw = max(px_b * 1.15, B_CRIT * 0.011);
 	float rh = max(px_b * 4.5, B_CRIT * 0.055);
 	float ring = hs_photon_ring_profile(b - B_CRIT * 1.008, rw, rh);
+	ring *= smoothstep(B_CRIT, B_CRIT + px_b * 0.5, b);
 	float ring_dop = 1.0 + 0.36 * hs_doppler * dop_dir_x;
 	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
 	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash
 	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * front_occlude;
 
 	// Subtle sub-threshold atmospheric corona fading smoothly to zero well inside the cone
-	float r_cone_norm = length(q) / max(hs_ang * 1.95, 1e-4);
-	float corona_fade = 1.0 - smoothstep(0.45, 0.96, r_cone_norm);
+	float r_cone_norm = length(q) / hs_cone_extent();
+	float corona_fade = 1.0 - smoothstep(0.25, 0.78, r_cone_norm);
 	float b_norm = b / B_CRIT;
-	float corona = exp(-max(b_norm - 1.0, 0.0) * 1.15) * corona_fade * shadow_aa * (0.042 * hs_gain);
+	float corona = exp(-max(b_norm - 1.0, 0.0) * 1.15) * corona_fade * shadow_aa * (0.016 * hs_gain);
 	acc += vec3(0.95, 0.44, 0.16) * corona * (1.0 + 0.28 * hs_doppler * dop_dir_x);
 
 	// Smoothly blend deflected exit ray back to undeflected ray near cone edge so there is zero seam
 	vec3 d_out = normalize(vel.x * hs_right + vel.y * hs_up + vel.z * hs_dir);
-	float lens_blend = (1.0 - smoothstep(0.55, 0.95, r_cone_norm)) * (captured ? 0.0 : 1.0);
+	// Fade the bent direction and any outer transmittance residual before the fast-path edge.
+	float outer_fade = 1.0 - smoothstep(0.34, HS_OUTER_FADE_END, r_cone_norm);
+	float bend = 1.0 - smoothstep(0.25, 0.72, r_cone_norm);
+	float lens_blend = bend * shadow_aa * (captured ? 0.0 : 1.0);
 	d_deflected = normalize(mix(d, d_out, lens_blend));
-	sun_col_out = acc;
-	bg_trans_out = clamp(bg_t, 0.0, 1.0);
+	// Preserve the lensed inner edge and near-side belt without lighting the deepest shadow.
+	float deep_core_mask = smoothstep(0.72, 0.93, b_norm);
+	sun_col_out = acc * outer_fade * deep_core_mask;
+	bg_trans_out = mix(1.0, clamp(bg_t, 0.0, 1.0), outer_fade);
 }
 """
