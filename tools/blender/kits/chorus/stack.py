@@ -18,9 +18,9 @@ CONTRAST_PILOT = dict(
     part_armour=('carapace', 'chitin', 'bone'),
     recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint'),
     shadow=.52,
-    # Supportive organic value flow preserving olive-umber hide and weathered horn (zero metal, zero hue band).
+    # Gentle neutral organic value support preserving olive-umber hide and weathered horn (zero metal, zero hue band).
     steps=((-.24, -.10), (.12, .26)),
-    gains=((.72, .70, .66), (1.22, 1.20, 1.14), (1.66, 1.62, 1.54)),
+    gains=(.82, 1.02, 1.22),
 )
 EMISSIVE_ATLAS = True
 RECESS_AMBER = (.46, .19, .028)  # linear RGB at unit strength, below the battle glow threshold (0.8)

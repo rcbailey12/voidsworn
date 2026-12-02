@@ -1,19 +1,26 @@
 """R523, finish-detail layout (Option A) active by default for the six pilot hulls.
 
-Distances are in ship lengths. Set R209_PAINT_VARIANT=control to compare against the
-pre-R523 baseline, or R209_PAINT_VARIANT=contrast_a to opt another supported hull in.
+Distances are in ship lengths. Option A is gated strictly on the six pilot recipes in
+R209_SHIP. Set R209_PAINT_VARIANT=control to compare against the pre-R523 baseline;
+any other value is rejected during the six-pilot run.
 """
 
+import json
 import os
 from pathlib import Path
 
 
-PILOT_CELLS = frozenset({'S10', 'H10', 'E12', 'A19', 'GP1', 'C13'})
-PILOT_SHIPS = frozenset({
-    'voidsworn_S10', 'hegemony_H10', 'deathless_E12',
-    'corsair_A19', 'ithar_GP1', 'chorus_C13',
-})
-VARIANTS = ('contrast_a', 'control')
+PILOT_RECIPES = {
+    'voidsworn_S10': 'S10',
+    'hegemony_H10': 'H10',
+    'deathless_E12': 'E12',
+    'corsair_A19': 'A19',
+    'ithar_GP1': 'GP1',
+    'chorus_C13': 'C13',
+}
+PILOT_CELLS = frozenset(PILOT_RECIPES.values())
+PILOT_SHIPS = frozenset(PILOT_RECIPES)
+VARIANTS = ('control',)
 ENV = 'R209_PAINT_VARIANT'
 _CURRENT_CELL = None
 
@@ -25,25 +32,73 @@ def _env_variant():
     return name
 
 
-def is_pilot(cell=None):
-    """True only for the six pilot hulls (default-on scope for R523)."""
-    active_cell = cell if cell is not None else _CURRENT_CELL
-    if active_cell:
-        return active_cell in PILOT_CELLS
+def _recipe_info():
+    """Read (stem, cell, sheet) from the active R209_SHIP recipe JSON."""
     ship = os.environ.get('R209_SHIP', '').strip()
-    if ship:
-        return Path(ship).stem in PILOT_SHIPS
-    return False
+    if not ship:
+        return None, None, None
+    path = Path(ship)
+    stem = path.stem
+    recipe_cell = None
+    recipe_sheet = None
+    if path.is_file():
+        data = json.loads(path.read_text(encoding='utf-8'))
+        recipe_cell = data.get('cell')
+        recipe_sheet = data.get('sheet')
+    return stem, recipe_cell, recipe_sheet
+
+
+def _validate_cell(cell, stem, recipe_cell):
+    """Reject a CLI cell label that disagrees with the active recipe."""
+    if not cell or not stem:
+        return
+    if recipe_cell:
+        if cell != recipe_cell:
+            raise ValueError(f'cell {cell!r} does not match recipe {stem!r} cell {recipe_cell!r}')
+        return
+    expected = PILOT_RECIPES.get(stem)
+    if expected is not None and cell != expected:
+        raise ValueError(f'cell {cell!r} does not match pilot recipe {stem!r} cell {expected!r}')
+    if expected is None and cell in PILOT_CELLS:
+        raise ValueError(f'pilot cell {cell!r} does not match non-pilot recipe {stem!r}')
+
+
+def _validate_gains(profile, stack_name=''):
+    """R523: zone gains are positive neutral scalars only (never RGB tint triples)."""
+    gains = profile.get('gains')
+    steps = profile.get('steps', ())
+    if not gains or len(gains) != len(steps) + 1:
+        raise ValueError(f'{stack_name}: gains length must equal len(steps) + 1')
+    for g in gains:
+        if isinstance(g, bool) or not isinstance(g, (int, float)) or g <= 0:
+            raise ValueError(f'{stack_name}: zone gain {g!r} must be a positive neutral scalar')
+
+
+def is_pilot(cell=None):
+    """True only when R209_SHIP names one of the six pilot recipes and any cell matches."""
+    active_cell = cell if cell is not None else _CURRENT_CELL
+    stem, recipe_cell, recipe_sheet = _recipe_info()
+    if not stem:
+        return False
+    if active_cell:
+        _validate_cell(active_cell, stem, recipe_cell)
+    expected_cell = PILOT_RECIPES.get(stem)
+    if expected_cell is None:
+        return False
+    if recipe_cell is not None and recipe_cell != expected_cell:
+        return False
+    if recipe_sheet is not None and recipe_sheet != stem:
+        return False
+    return True
 
 
 def variant(cell=None):
-    """Return 'contrast_a' when Option A finish detail is active, else ''."""
+    """Return 'contrast_a' when Option A finish detail is active for a pilot recipe, else ''."""
     env = _env_variant()
+    pilot = is_pilot(cell)
     if env == 'control':
         return ''
-    if env == 'contrast_a':
-        return 'contrast_a'
-    return 'contrast_a' if is_pilot(cell) else ''
+    return 'contrast_a' if pilot else ''
 
 
 def active(cell=None):
@@ -53,17 +108,20 @@ def active(cell=None):
 def report_variant(cell=None):
     """Label recorded in bake JSON: 'contrast_a', 'control', or '' for untouched non-pilots."""
     env = _env_variant()
+    pilot = is_pilot(cell)
     if env == 'control':
         return 'control'
-    return variant(cell)
+    return 'contrast_a' if pilot else ''
 
 
 def prepare(stack, cell=None):
-    """Set the active cell and reject an unsupported stack before starting the bake."""
+    """Set the active cell and validate recipe gating and neutral scalar gains before baking."""
     global _CURRENT_CELL
     _CURRENT_CELL = cell
-    if active(cell) and not hasattr(stack, 'CONTRAST_PILOT'):
-        raise ValueError(f'contrast_a is not supported by {stack.__name__}')
+    if active(cell):
+        if not hasattr(stack, 'CONTRAST_PILOT'):
+            raise ValueError(f'contrast_a is not supported by {stack.__name__}')
+        _validate_gains(stack.CONTRAST_PILOT, getattr(stack, '__name__', 'stack'))
 
 
 def reset():
@@ -115,7 +173,7 @@ def colour(c, stack, zone, group, col):
     if not active():
         return col
     profile = stack.CONTRAST_PILOT
-    from paint3 import math_, mixc, mulc, ramp
+    from paint3 import math_, mulc, ramp
     nt = c.nt
 
     if zone in profile.get('recess', ()):
@@ -130,13 +188,15 @@ def colour(c, stack, zone, group, col):
     warp = profile.get('warp', 0.0)
     x = station(c, warp)
 
-    # Gentle supportive bow-to-stern value gradient using multiplicative scaling so every faction
-    # keeps its exact authored palette, hue relationships, patchwork, and detail contrast floors.
+    # Gentle supportive bow-to-stern value gradient using neutral scalar scaling only so every
+    # faction keeps its exact authored palette, hue relationships, patchwork, and contrast floors.
+    _validate_gains(profile, getattr(stack, '__name__', 'stack'))
     aft, *rest = profile['gains']
-    gains = mixc(nt, aft, aft, 0.0)
-    for edges, gain_rgb in zip(profile['steps'], rest):
-        gains = mixc(nt, gains, gain_rgb, ramp(nt, x, *edges))
-    face_gain = mixc(nt, (1.0, 1.0, 1.0), gains, upper)
+    gain = float(aft)
+    for edges, target in zip(profile['steps'], rest):
+        t = ramp(nt, x, *edges)
+        gain = math_(nt, 'ADD', gain, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', float(target), gain), t))
+    face_gain = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', gain, 1.0), upper))
     col = mulc(nt, col, face_gain)
 
     # Crisp per-plate value variation aligned to the ship's real panel grid / authored plate islands.
@@ -171,7 +231,7 @@ def surface(c, stack, zone, group, rough, metal):
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', pr, 0.5), 2.0 * plate_rough))
     plate_metal = profile.get('plate_metal', 0.0)
     if plate_metal > 0.0:
-        # Scale metallic variation down on coated satin zones so the two-sided PBR split stays intact.
+        # Scale metallic variation down on coated satin zones and clamp inside each zone's PBR band.
         base_m = metal if isinstance(metal, (int, float)) else 0.5
         if base_m > 0.05:
             scale = min(1.0, base_m / 0.45)
@@ -179,6 +239,10 @@ def surface(c, stack, zone, group, rough, metal):
             metal = math_(nt, 'ADD', metal,
                           math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', pm, 0.5), 2.0 * plate_metal * scale),
                           clamp=True)
+            bounds = profile.get('metal_bounds', {}).get(zone)
+            if bounds is not None:
+                lo_m, hi_m = bounds
+                metal = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', metal, float(hi_m)), float(lo_m))
     return rough, metal
 
 

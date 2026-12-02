@@ -38,14 +38,18 @@ CONTRAST_PILOT = dict(
     recess=('soot2', 'dark', 'bell'),
     shadow=.46,
     warp=.045,
-    # Supportive prow-to-stern value flow preserving brick red, dried blood, soot, and trophy colours.
+    # Gentle neutral prow-to-stern value support preserving brick red, dried blood, soot, and trophy colours.
     steps=((-.22, -.10), (.12, .26)),
-    gains=((.66, .66, .66), (1.10, 1.10, 1.10), (1.60, 1.60, 1.60)),
+    gains=(.82, 1.00, 1.22),
     # Salvaged quilt finish: per-plate value & matte-vs-oily roughness contrast, heavy seams, chipped metal edges.
     plate_val=.42,
     module_val=.18,
     plate_rough=.20,
-    plate_metal=.16,
+    plate_metal=.08,
+    metal_bounds={
+        'soot': (.02, .10), 'rust': (.02, .10), 'blood': (.02, .10),
+        'iron': (.80, .95), 'slit_frame': (.80, .95),
+    },
     seam_relief_boost=1.65,
     seam_dark_boost=1.10,
     seam_rough_add=.20,

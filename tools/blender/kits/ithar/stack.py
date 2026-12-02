@@ -65,9 +65,9 @@ CONTRAST_PILOT = dict(
     part_armour=('gw_pearl', 'gw_lance'),
     recess=('gw_smoke',),
     shadow=.62,
-    # Gentle supportive pearl shading keeping I8_37 warm white luminous, glossy, and free of wear or grime.
+    # Gentle neutral pearl value support keeping I8_37 warm white luminous, glossy, and free of wear or grime.
     steps=((-.24, -.12), (.14, .26)),
-    gains=((.84, .83, .88), (.98, .97, .99), (1.08, 1.07, 1.07)),
+    gains=(.88, 1.00, 1.10),
 )
 SOFT_RIM = False
 # Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every

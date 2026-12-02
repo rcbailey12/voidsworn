@@ -39,14 +39,18 @@ CONTRAST_PILOT = dict(
     part_armour=('siron', 'sworn', 'siron_gun', 'siron_radiator', 'sworn_gun', 'sworn_radiator'),
     recess=('siron2', 'dark', 'siron2_gun', 'siron2_radiator', 'siron2_engine'),
     shadow=.42,
-    # Supportive prow-to-stern value flow in pure neutral forged iron (zero hue shift).
+    # Gentle neutral prow-to-stern value support in forged iron (zero hue shift).
     steps=((-.22, -.10), (.12, .26)),
-    gains=((.66, .66, .66), (1.18, 1.18, 1.18), (1.80, 1.80, 1.80)),
+    gains=(.82, 1.02, 1.24),
     # Forged-iron finish detail: crisp plate value & sheen contrast, chamfered seams, bright forged bevels, deep soot.
     plate_val=.44,
     module_val=.22,
     plate_rough=.18,
-    plate_metal=.20,
+    plate_metal=.10,
+    metal_bounds={
+        'siron': (.50, .68), 'siron_gun': (.50, .68), 'siron_radiator': (.50, .68),
+        'sworn': (.84, .95), 'sworn_gun': (.84, .95), 'sworn_radiator': (.84, .95),
+    },
     seam_relief_boost=1.65,
     seam_dark_boost=1.08,
     seam_rough_add=.22,
@@ -327,6 +331,8 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         ow = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(oid, ow.inputs['Vector'])
         on = math_(nt, 'MULTIPLY', math_(nt, 'LESS_THAN', ow.outputs['Value'], L['patch_over_share']), over_w)
         seam = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, on)), math_(nt, 'MULTIPLY', _seams(c, S_, olines), on))
+        if seam_lip is not None:
+            seam_lip = math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, on))
         plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', plate_rand, math_(nt, 'SUBTRACT', 1, on)),
                            math_(nt, 'MULTIPLY', ow.outputs['Value'], on))
     if hull:
@@ -339,9 +345,12 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', plate_rand, math_(nt, 'SUBTRACT', 1, plates)),
                            math_(nt, 'MULTIPLY', island, plates))
         if seam_lip is not None:
-            c.seam_lip = math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, plates))
+            seam_lip = math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, plates))
     c.plate_rand = plate_rand
-    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    final_seam = math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    if seam_lip is not None:
+        c.seam_lip = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, final_seam)), amount, clamp=True)
+    return col, final_seam
 
 
 # ------------------------------------------------------------------------------------------------------------ the light

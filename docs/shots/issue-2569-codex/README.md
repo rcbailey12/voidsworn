@@ -2,7 +2,7 @@
 
 Option B (faction colour bands) is removed. Option A (finish detail that makes existing paneling, materials, seams, edge wear, and recesses pop while preserving each faction's colour scheme) is now **default-on for the six pilot hulls only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Every other hull is untouched when `R209_PAINT_VARIANT` is unset.
 
-Pass `R209_PAINT_VARIANT=control` to compare against the pre-R523 baseline, or `R209_PAINT_VARIANT=contrast_a` to opt another supported hull in explicitly. `contrast_b` is rejected.
+Pass `R209_PAINT_VARIANT=control` to compare against the pre-R523 baseline. Option A is gated strictly on the six pilot recipes in `R209_SHIP` (with mismatched CLI cell labels rejected); any other `R209_PAINT_VARIANT` value is rejected during the six-pilot run.
 
 | Hull | Faction | Option A finish detail (preserves existing colour scheme) |
 | --- | --- | --- |
