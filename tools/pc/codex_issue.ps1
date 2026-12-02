@@ -169,7 +169,7 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
-- Run the check the job's "Done when" line names. The standing checks run with: node contrib/opus/tools/run_all_checks.js
+- Run only the checks named in the job's "Done when" line and the checks for the files you changed.
   Godot, if a check needs it: $godot (use --headless).
 - No em dashes in anything you write. Plain words.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.

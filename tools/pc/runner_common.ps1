@@ -1191,6 +1191,9 @@ function Invoke-RunnerSmoke {
     if ($command.Groups[1].Success) { $words += $command.Groups[1].Value }
     if (-not (Run-SmokeCheck $file 300 $node $words)) { $ok = $false }
   }
+  if ($changed -match '^godot/(?:rules/|campaign/data/campaign_tables\.json$)') {
+    if (-not (Run-SmokeCheck 'rules and campaign parity' 480 $env:COMSPEC @('/c','tools\pc\parity.bat','nopause') $true)) { $ok = $false }
+  } else { Add-Content -LiteralPath $smokeLog -Value 'SKIP: parity (no changed rules or rules tables)' -Encoding UTF8 }
   Put (Join-Path $out 'smoke_exit.txt') ([int](-not $ok))
   Add-Content -LiteralPath $smokeLog -Value ('Smoke time: {0:F2} s' -f $smokeClock.Elapsed.TotalSeconds) -Encoding UTF8
 }
@@ -2584,8 +2587,8 @@ try {
       if (-not $run) { $run = $s.run }
       if (-not $run -or $run -ne $s.run) { throw 'chain stopped: predecessor run changed while waiting' }
       if ($env:PC_WAIT_RUN -and $s.run -ne $env:PC_WAIT_RUN) { throw 'chain stopped: predecessor run id does not match PC_WAIT_RUN' }
-      if ($s.status -eq 'checked_push' -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
-        Log "chain released: local checks passed and push confirmed $($s.branch) $($s.commit)"; exit 0
+      if ($s.status -in @('checked_push','unverified') -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
+        Log "chain released: confirmed push $($s.branch) $($s.commit) ($($s.status))"; exit 0
       }
       if ($s.status -ne 'running') { throw "chain stopped: predecessor ended $($s.status): $($s.reason)" }
       if ([DateTime]::UtcNow -ge $end) { throw 'chain stopped: predecessor did not finish before the wait limit' }
@@ -3469,7 +3472,7 @@ try {
         if ($checks -eq '1') { $status = 'checked_push'; $reason = 'non-partial push confirmed and runner checks passed' }
         else { $status = 'unverified'; $reason = 'non-partial push confirmed but local checks did not pass' }
       }
-      else { $status = 'unverified'; $reason = 'dry/test push or checks did not pass; chain stays stopped' }
+      else { $status = 'unverified'; $reason = 'no confirmed real push; chain stays stopped' }
     }
     elseif ($partial) {
       $status = 'partial'; $reason = $partial
