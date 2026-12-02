@@ -5004,9 +5004,6 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if not wreck["nodes"].is_empty():
 		var lip: Node3D = wreck["nodes"][0]
 		flash_site = lip.to_global(lip.get_meta("tear_site", Vector3.ZERO))
-	# A piece may exist without a usable torn edge. Keep one brief puff in that case, never a ring.
-	if gas_vents == 0 and s.death_tier != "capital":
-		_queue_body_puff(fx, s, flash_site, xf, 218.0 if s.death_tier == "destroyer" else 180.0)
 	if int(s.get_meta("death_arch", -1)) == BEATS.ARCH_ROLL:
 		# issue 1586 (Neon on PR 1666): the roll dies without the big fireball: a small spark burst off the vent, no smoke
 		BEATS.roll_end(fx, s, flash_site, inherited)
@@ -5014,6 +5011,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if pieces.is_empty():
 			_spawn_ship_debris(fx, s, center, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0)
 		return
+	# A piece may exist without a usable torn edge. Keep one brief puff in that case, never a ring.
+	if gas_vents == 0 and s.death_tier != "capital":
+		_queue_body_puff(fx, s, flash_site, xf, 218.0 if s.death_tier == "destroyer" else 180.0)
 	var flash_start := Time.get_ticks_usec()
 	_core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, xf)
 	if boom_style(s) == "shatter": _glitter(fx, s, flash_site, h.L * 0.6)
