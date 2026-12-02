@@ -9,8 +9,8 @@ rem folder opens when it is done. Finished results at the default home are relay
 rem claim for each capture run and obeys gpu_go.txt. Frame-time measurements take solo.
 rem Settings a job may set first (all optional):
 rem   LB_HOME      the bench folder (default Downloads\voidsworn_test\look_bench)
-rem   LB_TOOL_REF  where the bench script comes from (default origin/main). Both game commits must have the hull table
-rem                functions it calls, even when they predate the bench itself.
+rem   LB_TOOL_REF  where the bench script comes from (default origin/main). Game commits that need a capture must have
+rem                the hull table functions it calls. Completed runs can still be reused.
 rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/look_moments_acid_thorn.json (issue 1877)
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
@@ -115,7 +115,13 @@ for /f "usebackq tokens=1,2" %%A in ("%TEMP%\look_bench_pins.txt") do (
   set "AFTER_PIN=%%A"
   set "BEFORE_PIN=%%B"
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\look_bench_compat.ps1" -ToolScript "%TOOL%\godot\bench\look_bench.gd" -Repo "%R%" -After "%AFTER_PIN%" -Before "%BEFORE_PIN%" > "%TEMP%\look_bench_compat.txt" 2>&1
+rem Check all uncached pins before either one can start the Godot hull probe, import or capture.
+call :uncached_pin "%AFTER_PIN%" "%LB_RUN_NAME%" COMPAT_AFTER
+if errorlevel 1 goto finish
+call :uncached_pin "%BEFORE_PIN%" "" COMPAT_BEFORE
+if errorlevel 1 goto finish
+if /i "%COMPAT_AFTER% %COMPAT_BEFORE%"=="none none" goto compat_done
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\look_bench_compat.ps1" -ToolScript "%TOOL%\godot\bench\look_bench.gd" -Repo "%R%" -After "%COMPAT_AFTER%" -Before "%COMPAT_BEFORE%" > "%TEMP%\look_bench_compat.txt" 2>&1
 if errorlevel 1 (
   type "%TEMP%\look_bench_compat.txt"
   type "%TEMP%\look_bench_compat.txt" >> "%ST%"
@@ -123,6 +129,7 @@ if errorlevel 1 (
   goto finish
 )
 
+:compat_done
 set "RUN_A="
 set "RUN_B="
 rem Check both pins before either one can start Godot import or take a GPU slot.
@@ -178,19 +185,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" 
 if errorlevel 1 echo relay failed, kept locally: %~2 >> "%ST%"
 exit /b 0
 
-rem ---------------------------------------------------------------- one bench run: :bench REF [RUNNAME] [PRE_RUN]
-:bench
-set "REF=%~1"
+rem Use the same run name and completion marker for compatibility checks and captures.
+:uncached_pin
+set "%~3=none"
+if /i "%~1"=="none" exit /b 0
+call :run_path "%~1" "%~2"
+if errorlevel 1 exit /b 1
+if not defined RUN_CACHED set "%~3=%~1"
+exit /b 0
+
+:run_path
 set "RUNNAME=%~2"
-set "PRE=%~3"
-call :checkout "%R%" "%REF%" >> "%LB_HOME%\git_repo.txt" 2>&1
-if errorlevel 1 (
-  echo FAILED: cannot check out %REF% >> "%ST%"
-  echo FAILED: cannot check out %REF%
-  call "%JW%" fail "checkout %REF%"
+set "SHA="
+for /f %%H in ('git -C "%R%" rev-parse --short^=8 "%~1"') do set "SHA=%%H"
+if not defined SHA (
+  call "%JW%" fail "cannot read bench game revision %~1"
   exit /b 1
 )
-for /f %%H in ('git -C "%R%" rev-parse --short^=8 HEAD') do set "SHA=%%H"
 if "%RUNNAME%"=="" set "RUNNAME=%SHA%"
 if defined LB_MOMENTS (
   set "LB_ROWS_KEY="
@@ -208,9 +219,26 @@ if defined LB_MOMENTS (
   set "RUNNAME=!RUNNAME!_!LB_TOOL_SHA!_!LB_ROWS_KEY:~0,8!"
 )
 set "RUNDIR=%LB_HOME%\runs\%RUNNAME%"
-if exist "%RUNDIR%\DONE.txt" (
+set "RUN_CACHED="
+if exist "%RUNDIR%\DONE.txt" set "RUN_CACHED=1"
+exit /b 0
+
+rem ---------------------------------------------------------------- one bench run: :bench REF [RUNNAME] [PRE_RUN] [check]
+:bench
+set "REF=%~1"
+set "PRE=%~3"
+call :run_path "%REF%" "%~2"
+if errorlevel 1 exit /b 1
+if defined RUN_CACHED (
   echo reuse %RUNDIR% >> "%ST%"
   exit /b 0
+)
+call :checkout "%R%" "%REF%" >> "%LB_HOME%\git_repo.txt" 2>&1
+if errorlevel 1 (
+  echo FAILED: cannot check out %REF% >> "%ST%"
+  echo FAILED: cannot check out %REF%
+  call "%JW%" fail "checkout %REF%"
+  exit /b 1
 )
 if not exist "%RUNDIR%" mkdir "%RUNDIR%"
 if /i "%~4"=="check" (
