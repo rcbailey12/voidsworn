@@ -1,6 +1,5 @@
 # R455. Only registered, published Neon worktrees and their exact per-thread artifacts.
-function Assert-NeonAttachmentIdle($processes = (Get-CommandLines)) {
-  # Attachment cleanup still requires T3 to be closed. An open app can read or write attachments.
+function Assert-NeonT3Closed($processes = (Get-CommandLines)) {
   if ($null -eq $processes) { throw 'T3 processes could not be checked' }
   if (@($processes | Where-Object { $_.Name -match '^(T3 Code\b|t3(?:\.exe|\.cmd|$))' -or
       $_.Line -match '(?i)([\\/]t3code[\\/]|[\\/]\.t3[\\/]|[\\/]t3\.cmd\b|[\\/]server\.asar[\\/])' }).Count) {
@@ -88,7 +87,7 @@ function Clear-IdleNeonThreadData($thread, $data, $workspace, $db, $now, $dryRun
   if (-not $thread.ids.Count) { return }
   $stateRead = $null
   try {
-    Assert-NeonAttachmentIdle
+    Assert-NeonT3Closed
     if (-not $dryRun -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
       # Keep the existing Windows writer exclusion for attachments, without blocking the worktree pass.
       $stateRead = [IO.File]::Open($db.FullName, 'Open', 'Read', 'Read')
@@ -127,7 +126,7 @@ function Clear-NeonThreadData($thread, $data, $now, $dryRun) {
       if (-not $dryRun) {
         Assert-CleanupSnapshot $item $stats
         $processes = Get-CommandLines
-        Assert-NeonAttachmentIdle $processes
+        Assert-NeonT3Closed $processes
         Assert-NoProcessUses $parent $processes
         if (Cleanup-Paused) { throw 'PC pause is active' }
         Remove-CleanupDirectory $item
@@ -189,7 +188,6 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
               throw 'worktree branch, HEAD or lock changed'
             }
             Assert-PlainDirectory (Get-Item -LiteralPath $full -Force)
-            Assert-NoProcessUses $dir (Get-CommandLines)
             Assert-NeonStillIdle $thread $workspace $db $now
           }
           $index = @(Read-CleanupGit @('-C',$full,'ls-files','-v'))
@@ -200,6 +198,10 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           if ($gitExit -ne 0 -or $status.Count) { throw 'worktree is not clean, including ignored files' }
           if (-not $dryRun) {
             if (Cleanup-Paused) { throw 'PC pause is active' }
+            # Preview with T3 open. A clean worktree does not prove an open T3 cannot resume it.
+            $processes = Get-CommandLines
+            Assert-NoProcessUses $dir $processes
+            Assert-NeonT3Closed $processes
             # Never --force: Git checks for new edits and removes its own worktree registration.
             $null = Read-CleanupGit @('-C',$workspace.FullName,'worktree','remove','--',$full)
             if ($gitExit -ne 0 -or (Test-Path -LiteralPath $full)) { throw 'Git did not remove the worktree' }

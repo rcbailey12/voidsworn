@@ -238,6 +238,8 @@ The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity 
 
 If Gemini runs out of quota, use Claude Opus only while its quota is available. If it is not, wait for the Gemini quota reset and resume the same T3 thread. Do not switch builds to a lower-tier model.
 
+The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
+
 ## What the Board checks
 
 Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hulls, `tail`) and runs every Godot start

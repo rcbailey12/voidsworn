@@ -92,6 +92,27 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step, [switch]$Nat
   return @{ Code = $gitExit; Lines = $lines }
 }
 Clear-NeonThreads ([DateTime]::Parse($env:PC_TEST_JANITOR_NOW).ToUniversalTime()) $true '' 300
+
+# Exercise live decisions for one eligible worktree without ever calling Git remove.
+function Get-Rotated($items, $names, $start) { $items | Where-Object { $_.branch -ceq 'neon/review-art' } }
+$readGit = (Get-Item Function:Read-CleanupGit).ScriptBlock
+$t3Open = 'T3 Code (Beta).exe C:/fixture/t3code/server.asar/app'
+function Read-CleanupGit([string[]]$words) {
+  if ($words[2] -eq 'worktree' -and $words[3] -eq 'remove') { throw 'fixture intercepted Git remove' }
+  & $readGit $words
+  if ($script:openDuringStatus -and $words[2] -eq 'status') {
+    $env:PC_TEST_COMMAND_LINES = $t3Open
+    Log 'fixture opened T3 after Git status'
+  }
+}
+$now = [DateTime]::Parse($env:PC_TEST_JANITOR_NOW).ToUniversalTime()
+foreach ($scenario in @('already open', 'opens after status', 'closed')) {
+  Log "fixture live: $scenario"
+  $env:PC_TEST_COMMAND_LINES = if ($scenario -eq 'already open') { $t3Open } else { 'fixture' }
+  $script:commandLines = Get-CommandLines
+  $script:openDuringStatus = $scenario -eq 'opens after status'
+  Clear-NeonThreads $now $false '' 300
+}
 `);
   const actual = log.split(/\r?\n/).flatMap(line => {
     const match = /^Neon worktree would remove: (.*) \(.*\)$/.exec(line);
@@ -101,7 +122,14 @@ Clear-NeonThreads ([DateTime]::Parse($env:PC_TEST_JANITOR_NOW).ToUniversalTime()
   for (const t of threads) assert(fs.existsSync(t.local), `preview touched ${t.local}`);
   assert.match(log, /Neon branch has an open pull request/);
   assert.match(log, /worktree HEAD or reflog is not proven on origin/);
-  console.log('PASS janitor_neon_tests: while T3 is open, only finished review and suffixed worktrees are nominated');
+  const [, alreadyOpen, opensLate, closed] = log.split(/^fixture live: .*\r?\n/m);
+  assert.match(opensLate, /fixture opened T3 after Git status/, log);
+  assert.match(closed, /fixture intercepted Git remove/, log);
+  for (const live of [alreadyOpen, opensLate]) {
+    assert.doesNotMatch(live, /fixture intercepted Git remove/, log);
+    assert.match(live, /Neon kept: .*T3 is open/, log);
+  }
+  console.log('PASS janitor_neon_tests: T3-open preview nominates only finished worktrees, and live removal requires T3 to be closed');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };
