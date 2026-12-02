@@ -1,0 +1,98 @@
+extends SceneTree
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const HT := preload("res://render/hull_table.gd")
+# Artoo (PR 2689, issue 2392): hull_table FINISH is baked into every plain fallback hull in gen/hulls. The builder's cache
+# used to key only on GEN_VERSION, so a changed finish left the old colour on a reused build. This proves a fresh build
+# bakes the current finish, a cache entry carrying another finish is rebuilt, and a matching entry is kept.
+# Runs the real builder against a temp repo holding only the Chorus bio-titan JSON, in its own user:// folder.
+#   godot --headless --path godot --script res://render/test/fallback_finish_cache_check.gd
+const CODE := "B16_23"   # the Chorus bio-titan, the hull this change recolours
+var fails := 0
+var run := ""
+
+
+func _init() -> void:
+	GUARD.arm(self, "fallback_finish_cache_check")
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func check(ok: bool, what: String) -> void:
+	print(("ok   " if ok else "FAIL ") + what)
+	if not ok:
+		fails += 1
+
+
+func repo_root() -> String:
+	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+
+
+func builder() -> String:
+	var out := []
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
+		"res://render/build_assets.gd", "--", "--repo", run.path_join("repo"), "--ships", run.path_join("ships"),
+		"--gen", run.path_join("gen")], out, true)
+	check(code == 0, "the asset builder ran, exit %d" % code)
+	return "\n".join(out)
+
+
+func manifest() -> Dictionary:
+	var m = JSON.parse_string(FileAccess.get_file_as_string(run.path_join("gen/manifest.json")))
+	return m if m is Dictionary else {}
+
+
+func entry() -> Dictionary:
+	return manifest().get("hulls", {}).get(CODE, {})
+
+
+func write_manifest(m: Dictionary) -> void:
+	var f := FileAccess.open(run.path_join("gen/manifest.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(m, "  "))
+	f.close()
+
+
+func albedo(res: String) -> Color:
+	var mesh = ResourceLoader.load(res, "Mesh", ResourceLoader.CACHE_MODE_IGNORE)
+	check(mesh is Mesh, "the cached fallback hull loads")
+	if not (mesh is Mesh) or (mesh as Mesh).get_surface_count() == 0:
+		return Color.BLACK
+	var mat = (mesh as Mesh).surface_get_material(0)
+	check(mat is StandardMaterial3D, "the cached fallback hull holds a material")
+	if not (mat is StandardMaterial3D):
+		return Color.BLACK
+	return (mat as StandardMaterial3D).albedo_color
+
+
+func _run() -> void:
+	run = "user://fallback_finish_cache_check/%d" % int(Time.get_unix_time_from_system())
+	var hull_dir := run.path_join("repo/hulls")
+	for d in [hull_dir, run.path_join("ships"), run.path_join("gen")]:
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(d))
+	var src := repo_root().path_join("hulls").path_join(CODE + ".json")
+	check(FileAccess.file_exists(src), "the real %s hull source is in the checkout" % CODE)
+	if FileAccess.file_exists(src):
+		var out := FileAccess.open(hull_dir.path_join(CODE + ".json"), FileAccess.WRITE)
+		out.store_buffer(FileAccess.get_file_as_bytes(src))
+		out.close()
+	var want := Color.html(str(HT.FINISH["chorus"][0]))
+	var key := HT.finish_key(HT.FINISH["chorus"])
+	# 1. a fresh build bakes the current finish and records it in the cache entry
+	builder()
+	var e1 := entry()
+	check(e1.has("res"), "the fresh build cached %s" % CODE)
+	check(str(e1.get("finish", "")) == key, "the cache entry records the finish it was baked with")
+	check(albedo(str(e1.get("res", ""))).is_equal_approx(want), "the fresh fallback hull is the new bone finish %s" % want.to_html(false))
+	# 2. a reused entry from another finish is rebuilt, restoring the current colour
+	var m := manifest()
+	var hulls: Dictionary = m.get("hulls", {})
+	hulls[CODE]["finish"] = "#000000|0|0"   # any finish other than hull_table FINISH, as an older cache would carry
+	write_manifest(m)
+	var log2 := builder()
+	check("[assets] hull %s" % CODE in log2, "a reused cache entry with another finish rebuilds the fallback hull")
+	var e2 := entry()
+	check(str(e2.get("finish", "")) == key, "the rebuilt cache entry records the current finish")
+	check(albedo(str(e2.get("res", ""))).is_equal_approx(want), "the rebuilt fallback hull is the new bone finish")
+	# 3. a matching entry is kept: the next build does not bake the hull again
+	var log3 := builder()
+	check(not ("[assets] hull %s" % CODE in log3), "a matching finish keeps the warm fallback cache")
+	print("FALLBACK FINISH CACHE %s (%s)" % ["PASS" if fails == 0 else "FAIL: %d" % fails, ProjectSettings.globalize_path(run)])
+	quit(0 if fails == 0 else 1)

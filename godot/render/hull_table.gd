@@ -161,6 +161,11 @@ const FINISH := {
 	"chorus": ["#bfaf8e", 0.05, 0.38], "ithar": ["#e4ebe7", 0.25, 0.42], "deathless": ["#2c3431", 0.55, 0.5],
 }
 
+# What a cached plain fallback hull was baked with, so a changed FINISH refreshes only the affected fallback hulls
+# (Artoo, PR 2689: render/build_assets.gd used to key the hull cache on the generator version alone).
+static func finish_key(fin: Array) -> String:
+	return "%s|%s|%s" % [fin[0], fin[1], fin[2]]
+
 # Faction effect colours (engines, weapons, shields) live in fx/faction_looks.json, read through fx/faction_look.gd
 # (issue 1205, R333). The old FAC3D table here overrode it (Eclipse all green) and is gone; a check fails if it returns.
 
