@@ -311,8 +311,10 @@ function selfTest() {
     bad++;
     console.log(`FAIL: audio-only fixture gave shards=${audio.gameShards}, core=${audio.gameCoreShard}, rules=${audio.rules}, named checks=${audioRuns}`);
   }
-  const hasGodot = fs.existsSync(CHECK_LIST);
-  const list = hasGodot ? fs.readFileSync(CHECK_LIST, 'utf8') : fixture;
+  // A checkout whose list holds no headless rows (the godot_shard_tests merge fixture) uses the fixture too (Board a5de94a2).
+  const real = fs.existsSync(CHECK_LIST) ? fs.readFileSync(CHECK_LIST, 'utf8') : '';
+  const hasGodot = /^headless\|/m.test(real);
+  const list = hasGodot ? real : fixture;
   const byGroup = ALL_GAME_SHARDS.map(shard => groupChecks(list, shard, hasGodot ? readGodotSource : readFixture));
   const names = new Set(byGroup.flat());
   const runnable = list.split(/\r?\n/).filter(line => line.startsWith('headless|') && !line.split('|')[2]?.startsWith('step:'));
