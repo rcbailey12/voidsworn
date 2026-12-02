@@ -431,6 +431,106 @@
    "cue": "preview_weapon_body_obsidian",
    "reroll_of": "weapon_body_obsidian_waveh",
    "review": "Ryan picked t1 and t2 as closest. Use their low weight with the intended matte dark-alloy chamber color. Neon measured the row down at 20 to 31 Hz, so target 90 to 240 Hz at normal speed for audible 45 to 120 Hz at half speed."
+  },
+  {
+   "id": "lance_charge_directorate_waveh_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "hegemony.ion"
+   ],
+   "reroll_of": "lance_charge_directorate_waveh_reroll",
+   "review": "Reject the redo's shrill pin clicks. Audition the warm midrange coil hum inside the existing charge lead without moving the shot."
+  },
+  {
+   "id": "torp_charge_rocket_waveh_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "torp_charge",
+   "cue": "torp_charge",
+   "variants": [
+    "corsair.torp"
+   ],
+   "reroll_of": "torp_charge_rocket_waveh_reroll",
+   "review": "Reject the redo's shrill snaps. Match the heavy iron piston shove of torp_charge_heavy_rocket_waveh t4, but keep the existing Rattle-rocket charge lead."
+  },
+  {
+   "id": "imp_patter_hull_waveh_more_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "patter_hull",
+   "cue": "patter_hull",
+   "append": "imp_patter_hull",
+   "match_rms": true,
+   "reroll_of": "imp_patter_hull_waveh_more_reroll",
+   "review": "Keep imp_patter_hull_0.ogg and append only approved takes that match its half-second shrapnel shower and level. Reject single taps."
+  },
+  {
+   "id": "death_vent_hullbreaker_waveh_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "corsair"
+   ],
+   "reroll_of": "death_vent_hullbreaker_waveh_reroll",
+   "review": "Reject the redo's aerosol hiss. Audition the deep muffled furnace-duct thump and warm iron-pipe whoosh for the Hullbreaker variant only."
+  },
+  {
+   "id": "death_vent_eclipse_waveh_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "death_vent_eclipse_waveh_reroll",
+   "review": "Reject human-sounding sighs. Audition the short metallic pressure release in a sealed dark-alloy chamber for the Eclipse variant only."
+  },
+  {
+   "id": "hulk_vent_eclipse_waveh_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "hulk_vent_eclipse_waveh_reroll",
+   "review": "Reject human-sounding sighs. Audition steady gas drainage through the dark-alloy seam for the Eclipse variant only."
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh_reroll3",
+   "group": "Wave H third re-roll",
+   "takes": 4,
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "corsair"
+   ],
+   "duration": 1.0,
+   "reroll_of": "death_powerdown_hullbreaker_waveh_reroll",
+   "review": "Reject the redo's pneumatic hiss. Keep the staged 1.0 s variant duration so the turbine's dull iron clunk is not clipped by the 0.6 s base duration."
+  },
+  {
+   "id": "hulk_vent_hullbreaker_waveh_topup3",
+   "group": "Wave H third re-roll",
+   "takes": 3,
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "corsair"
+   ],
+   "topup_of": "hulk_vent_hullbreaker_waveh",
+   "review": "Skip all takes from hulk_vent_hullbreaker_waveh_topup. Keep Ryan's Wave H t2 and compare new low-mid iron-pipe takes with t2 and Neon's alternate t1. Pool only approved matches.",
+   "waveh_pool": [
+    "t2",
+    "t1"
+   ]
   }
  ],
  "runtime_wiring": [

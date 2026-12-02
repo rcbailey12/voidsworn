@@ -1,0 +1,120 @@
+{
+ "batch": "elevenlabs_waveh_reroll3",
+ "gate": 3,
+ "made_for": "issue 2611, Wave H third re-roll",
+ "note": "Stage only. Seven four-take redos and one three-take top-up. The Glasswright pulsar is on hold for Ryan's listening pick.",
+ "sfx_model": "eleven_text_to_sound_v3",
+ "max_credits": 1088,
+ "waves": {
+  "H_reroll3": [
+   "lance_charge_directorate_waveh_reroll3",
+   "torp_charge_rocket_waveh_reroll3",
+   "imp_patter_hull_waveh_more_reroll3",
+   "death_vent_hullbreaker_waveh_reroll3",
+   "death_vent_eclipse_waveh_reroll3",
+   "hulk_vent_eclipse_waveh_reroll3",
+   "death_powerdown_hullbreaker_waveh_reroll3"
+  ],
+  "H_topup3": [
+   "hulk_vent_hullbreaker_waveh_topup3"
+  ]
+ },
+ "items": [
+  {
+   "id": "lance_charge_directorate_waveh_reroll3",
+   "kind": "sfx",
+   "cue": "lance_charge variant hegemony.ion",
+   "today": "lance_charge",
+   "group": "wave_h_a",
+   "seconds": 0.8,
+   "influence": 0.7,
+   "prompt": "A steady warm midrange electric turbine/coil hum. Present from the start, with smooth, even resonance and a soft finish. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "lance_charge_directorate_waveh_reroll"
+  },
+  {
+   "id": "torp_charge_rocket_waveh_reroll3",
+   "kind": "sfx",
+   "cue": "torp_charge variant corsair.torp",
+   "today": "torp_charge",
+   "group": "wave_h_a",
+   "seconds": 0.8,
+   "influence": 0.7,
+   "prompt": "One heavy iron piston shove. A brief, dry mechanical push with a warm low-mid body that starts at once, then settles cleanly to silence. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "torp_charge_rocket_waveh_reroll"
+  },
+  {
+   "id": "imp_patter_hull_waveh_more_reroll3",
+   "kind": "sfx",
+   "cue": "patter_hull",
+   "today": "patter_hull",
+   "group": "wave_h_b",
+   "seconds": 0.5,
+   "influence": 0.6,
+   "prompt": "A half-second cascading shower of twenty tiny steel fragments pattering across thick iron armor. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "imp_patter_hull_waveh_more_reroll"
+  },
+  {
+   "id": "death_vent_hullbreaker_waveh_reroll3",
+   "kind": "sfx",
+   "cue": "death_vent variant corsair",
+   "today": "death_vent",
+   "group": "wave_h_c",
+   "seconds": 0.8,
+   "influence": 0.65,
+   "prompt": "Brief deep muffled furnace-duct pressure thump and warm low whoosh through heavy iron pipe. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "death_vent_hullbreaker_waveh_reroll"
+  },
+  {
+   "id": "death_vent_eclipse_waveh_reroll3",
+   "kind": "sfx",
+   "cue": "death_vent variant deathless",
+   "today": "death_vent",
+   "group": "wave_h_c",
+   "seconds": 0.8,
+   "influence": 0.65,
+   "prompt": "Short hollow low-mid pressure release inside a sealed dark-alloy chamber, metallic air rush. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "death_vent_eclipse_waveh_reroll"
+  },
+  {
+   "id": "hulk_vent_eclipse_waveh_reroll3",
+   "kind": "sfx",
+   "cue": "hulk_vent variant deathless",
+   "today": "hulk_vent",
+   "group": "wave_h_c",
+   "seconds": 1.2,
+   "influence": 0.65,
+   "prompt": "Cold trapped gas draining steadily through a narrow dark-alloy hull seam into a hollow chamber. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hulk_vent_eclipse_waveh_reroll"
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh_reroll3",
+   "kind": "sfx",
+   "cue": "death_powerdown variant corsair",
+   "today": "death_powerdown",
+   "group": "wave_h_c",
+   "seconds": 1.0,
+   "influence": 0.65,
+   "prompt": "Heavy cast-iron turbine gear spinning down into a dull low iron clunk. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "death_powerdown_hullbreaker_waveh_reroll"
+  },
+  {
+   "id": "hulk_vent_hullbreaker_waveh_topup3",
+   "kind": "sfx",
+   "cue": "hulk_vent variant corsair",
+   "today": "hulk_vent",
+   "group": "wave_h_c",
+   "seconds": 1.2,
+   "influence": 0.65,
+   "prompt": "One warm low-mid pressure leak through a thick iron pipe. Start with a round, enclosed pipe resonance, then taper smoothly to silence. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 3,
+   "topup_of": "hulk_vent_hullbreaker_waveh"
+  }
+ ]
+}
