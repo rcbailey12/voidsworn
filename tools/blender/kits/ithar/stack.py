@@ -61,9 +61,10 @@ TONES = dict(amber=((0.46, 0.12, 0.0), (1.0, 0.58, 0.10)),      # Nov 21: golden
 # applying the faction's older read caps (R329). No soft-rim mark: the pearl's own shine is the look.
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('gw_pearl', 'gw_lance'), recess=('gw_smoke',), shadow=.83,
-    prow=(.21, .36), mid=(-.14, -.07, .09, .16), stern=(-.20, -.37),
-    values=(.73, 1.13, 1.00, .93), accent=('ithar', 'engine'), glass_belt=(-.15, -.10, .065, .12),
+    armour=('gw_pearl',), part_armour=('gw_pearl',), recess=('gw_smoke',), shadow=.76,
+    steps=((-.25, -.18), (.06, .13), (.28, .34)),
+    tones=((133, 122, 130), (219, 200, 200), (178, 157, 168), (251, 234, 227)),
+    belt=(-.23, -.18, .06, .11),
 )
 SOFT_RIM = False
 # Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every
@@ -522,7 +523,7 @@ def _spread(nt, fac):
 def surface_layers(c, zone, tiles):
     """(colour, height, roughness, metal[, emission]) node sockets for one zone, read by paint_stack.zone_material"""
     from paint3 import math_, mixc, mulc, node, ramp
-    from contrast_pilot import accent_rgb, band, variant
+    from contrast_pilot import band, variant
     nt = c.nt
     zero = math_(nt, 'ADD', 0.0, 0.0)
     if zone in ('gw_pearl', 'gw_lance'):
@@ -593,19 +594,24 @@ def surface_layers(c, zone, tiles):
         spark = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sps.outputs[1], spark.inputs[0])
         spark.inputs[1].default_value = 1 - L['sparkle']; spark.inputs[4].default_value = .45 if contrast else 2.5
         energy = math_(nt, 'MULTIPLY', math_(nt, 'ADD', inner, spark.outputs[0]), L['emission'] / EMISSIVE_STRENGTH)
+        body_gain = L['body']
         if contrast == 'contrast_b':
-            # Let the existing violet and blue leaves carry the drive-family band. A leaf keeps its own hue.
-            profile = CONTRAST_PILOT
-            rgb = accent_rgb(*profile['accent'])
-            average = sum(rgb) / 3
-            family = node(nt, 'ShaderNodeVectorMath', operation='DOT_PRODUCT')
-            nt.links.new(tint, family.inputs[0])
-            family.inputs[1].default_value = tuple(v - average for v in rgb)
-            strength = math_(nt, 'ADD', .12, math_(nt, 'MULTIPLY', ramp(nt, family.outputs['Value'], .01, .19), .60))
-            gain = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', band(c, profile['glass_belt']), strength))
-            energy = math_(nt, 'MULTIPLY', energy, gain)
+            # Let violet and sapphire leaves carry the band in reflected colour as
+            # well as glow. Leave the pearl, lead and each leaf's own hue alone.
+            rgb = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(tint, rgb.inputs[0])
+            red_green = math_(nt, 'MAXIMUM', rgb.outputs[0], rgb.outputs[1])
+            blue_share = math_(nt, 'DIVIDE', rgb.outputs[2], math_(nt, 'MAXIMUM', red_green, .001))
+            cool = ramp(nt, blue_share, 1.12, 1.65)
+            belt = band(c, CONTRAST_PILOT['belt'])
+            gain = math_(nt, 'ADD', .35, math_(nt, 'MULTIPLY', cool, 1.55))
+            peak = math_(nt, 'MAXIMUM', red_green, rgb.outputs[2])
+            # Cap the brightest channel before the 8-bit atlas can clip it and shift the hue.
+            ceiling = math_(nt, 'DIVIDE', .95, math_(nt, 'MAXIMUM', peak, .001))
+            lit = math_(nt, 'MINIMUM', math_(nt, 'MULTIPLY', energy, gain), ceiling)
+            energy = math_(nt, 'ADD', energy, math_(nt, 'MULTIPLY', belt, math_(nt, 'SUBTRACT', lit, energy)))
+            body_gain = math_(nt, 'ADD', body_gain, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', belt, cool), .40))
         emission = mulc(nt, tint, energy)
-        body = mulc(nt, tint, L['body'])
+        body = mulc(nt, tint, body_gain)
         col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
         metal = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
         # Surface relief (issue 1517 floors, Nov 21): raised leading between the stones, each stone tilted its own way, and

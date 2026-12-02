@@ -87,8 +87,11 @@ def close_size(length, fov=45.0):
 def sheet(out, code, images, stage, pin=None, close=None):
     cols = tuple(images)
     rows = tuple(images[cols[0]])
-    cell_w, cell_h = (352, 188) if stage == CLOUD else (520, 278)
-    board = Image.new('RGB', (len(cols) * cell_w, len(rows) * cell_h + 120), '#191e27')
+    cell_w, cell_h = (352, 166) if stage == CLOUD else (520, 252)
+    grid_top = 59
+    grid_bottom = grid_top + len(rows) * cell_h
+    # The provenance strip is drawn up from the bottom edge, outside the grid.
+    board = Image.new('RGB', (len(cols) * cell_w, grid_bottom + 150), '#191e27')
     draw = ImageDraw.Draw(board)
     draw.text((14, 10), f'{code} | R509 contrast pilot | {stage}', fill='#eeeee9')
     review = Review(stage)
@@ -97,7 +100,7 @@ def sheet(out, code, images, stage, pin=None, close=None):
         label = 'Today | Default stack rebuild' if side == 'today' and stage == CLOUD else PC_SIDES[side]
         draw.text((x, 34), label, fill='#f5d18c')
         for row, view in enumerate(rows):
-            y = 59 + row * cell_h
+            y = grid_top + row * cell_h
             path = images[side][view]
             rec = verify(path)
             if rec['stage'] not in ((CLOUD,) if stage == CLOUD else (PC, 'installed in game')):
@@ -116,7 +119,9 @@ def sheet(out, code, images, stage, pin=None, close=None):
                     im = center_crop(im, *close)
                 im.thumbnail((cell_w - 16, cell_h - 28), Image.Resampling.LANCZOS)
             board.paste(im, (col * cell_w + (cell_w - im.width) // 2, y + 18))
-    review.save(board, out)
+    record = review.save(board, out)
+    if record['stamp_box'][1] < grid_bottom:
+        raise ValueError(f'{out}: the provenance strip overflowed its footer')
 
 
 def pc_sheets(out):
@@ -130,8 +135,8 @@ def pc_sheets(out):
             sheet(out / 'sheets' / f'{code}_{side}.png', code, images, PC, pin, close)
 
 
-def cloud_sheets(frames, out):
-    for code in PILOTS:
+def cloud_sheets(frames, out, pilots=PILOTS):
+    for code in pilots:
         images = {side: {label: frames / code / side / f'{view}.png'
                          for view, label in [('170', '170 | true pixels'), ('26', '26 | fitted for sheet'),
                                              ('hero', 'Close hero | fitted for sheet')]}

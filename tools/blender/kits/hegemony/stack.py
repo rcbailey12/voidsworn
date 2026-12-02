@@ -40,10 +40,12 @@ battle_lift = partial(battle_lift, FACTION)
 # them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('hgrey', 'hpanel', 'htrim', 'hmetal'), recess=('hgrey2', 'dark'), shadow=.74,
-    prow=(.20, .36), mid=(-.13, -.06, .08, .16), stern=(-.20, -.37),
-    values=(.66, 1.38, 1.19, 1.04),
-    accent=('hegemony', 'engine'), accent_zones=('hgrey', 'hpanel', 'htrim'), belt=(.21, .25, .34, .39),
+    armour=('hgrey', 'hpanel', 'htrim'), part_armour=('hgrey', 'hpanel', 'htrim'),
+    recess=('hgrey2', 'dark'), shadow=.64,
+    show_tones=True,  # Match the same light compensation as CAP_LIN below.
+    steps=((-.25, -.18), (.00, .06), (.32, .37)),
+    tones=((30, 38, 52), (80, 89, 104), (54, 65, 84), (98, 109, 125)),
+    accent_zones=('hgrey', 'hpanel', 'htrim'), belt=(.05, .09, .29, .33), mark=(42, 78, 125),
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT

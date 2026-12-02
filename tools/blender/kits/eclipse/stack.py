@@ -49,11 +49,11 @@ battle_lift = partial(battle_lift, FACTION)
 # the game still lifts them, and its colours keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'), recess=('dark', 'bell'), shadow=.74,
-    prow=(.20, .37), mid=(-.18, -.10, .06, .15), stern=(-.24, -.43),
-    values=(.70, 1.51, 1.34, 1.08),
-    accent=('deathless', 'engine'), accent_zones=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
-    belt=(-.17, -.13, -.015, .04),
+    armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'), part_armour=('shade', 'shade2', 'violet', 'mauve'),
+    recess=('dark', 'bell'), shadow=.65,
+    steps=((-.28, -.21), (.06, .13), (.28, .34)),
+    tones=((14, 10, 23), (66, 44, 98), (33, 21, 57), (96, 72, 135)),
+    accent_zones=('shade', 'shade2', 'violet', 'mauve', 'lilac'), belt=(-.23, -.19, .02, .07), mark=(102, 60, 144),
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT

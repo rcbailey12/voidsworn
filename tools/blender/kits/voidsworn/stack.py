@@ -35,10 +35,11 @@ FACTION = 'voidsworn'
 # is left (plan Wave 1 step 3).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('siron', 'sworn'), recess=('siron2', 'dark'), shadow=.70,
-    prow=(.23, .37), mid=(-.18, -.11, .10, .19), stern=(-.22, -.39),
-    values=(.77, 1.78, 1.32, 1.12),
-    accent=('voidsworn', 'engine'), accent_zones=('siron', 'sworn'), belt=(-.10, -.06, .08, .13),
+    armour=('siron', 'sworn'), part_armour=('siron', 'sworn'), recess=('siron2', 'dark'), shadow=.62,
+    steps=((-.24, -.17), (.08, .15), (.30, .35)),
+    tones=((25, 23, 23), (79, 77, 76), (49, 47, 46), (119, 115, 109)),
+    # Frost is a marking. Ember stays in the lights and slats.
+    accent_zones=('siron', 'sworn'), belt=(-.18, -.14, .07, .11), mark=(168, 181, 193),
 )
 
 

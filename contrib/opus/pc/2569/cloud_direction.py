@@ -34,7 +34,8 @@ def child(work, frames, config):
     runpy.run_path(sys.argv[0], run_name='__main__')
     result = json.loads((work / (config['cell'] + '.json')).read_text())
     want = os.environ.get('R209_PAINT_VARIANT', '')
-    if result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU':
+    if (result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU'
+            or (result['res'], result['parts_res']) != (1024, 1024)):
         raise RuntimeError('Bake report does not match the requested proof')
 
     sc = bpy.context.scene
@@ -127,10 +128,13 @@ def main():
     parser.add_argument('blender', help='Blender 4.5 executable with SciPy and Pillow available')
     parser.add_argument('out', type=Path)
     parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--pilot', action='append', choices=PILOTS, help='render only this pilot (repeat for more)')
     args = parser.parse_args()
+    pilots = tuple(dict.fromkeys(args.pilot or PILOTS))
     with tempfile.TemporaryDirectory(prefix='r509-cloud-') as temporary:
         temp = Path(temporary)
-        for code, recipe in PILOTS.items():
+        for code in pilots:
+            recipe = PILOTS[code]
             env = dict(os.environ, R209_SHIP=str(ROOT / 'tools' / 'recipe' / 'ships' / f'{recipe}.json'),
                        R209_PARTS_RES='1024', PYTHONDONTWRITEBYTECODE='1')
             env.pop('GW_MIX', None)
@@ -149,7 +153,7 @@ def main():
                     if proc.returncode or re.search(guards, output, re.I):
                         raise RuntimeError(f'{code} {side} render failed\n' + '\n'.join(output.splitlines()[-40:]))
                 print(f'{code} {side}: 1024 Cycles CPU proof rendered', flush=True)
-        cloud_sheets(temp, args.out)
+        cloud_sheets(temp, args.out, pilots)
 
 
 if __name__ == '__main__':

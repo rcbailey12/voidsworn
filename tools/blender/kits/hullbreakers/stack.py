@@ -32,10 +32,12 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 # light, not paint, and keep the plain conversion (_lin). Insides are not authored (they keep the game's lift and R420 roles).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('soot', 'iron', 'rust', 'blood', 'pale', 'violet', 'lilac'), recess=('soot2', 'dark', 'bell'), shadow=.75,
-    prow=(.19, .35), mid=(-.11, -.05, .09, .17), stern=(-.22, -.38),
-    values=(.72, 1.76, 1.30, 1.07),
-    accent=('corsair', 'accent'), accent_zones=('soot', 'iron', 'rust', 'blood'), belt=(.14, .19, .30, .35),
+    # Keep the salvaged grey and violet trophy plates out of the repaint.
+    armour=('soot', 'iron', 'rust', 'blood'), part_armour=('soot', 'iron', 'rust'),
+    recess=('soot2', 'dark', 'bell'), shadow=.64,
+    steps=((-.24, -.17), (.00, .07), (.29, .35)),
+    tones=((19, 19, 23), (78, 67, 60), (50, 38, 33), (126, 83, 58)),
+    accent_zones=('soot', 'iron', 'rust', 'blood'), belt=(.04, .08, .28, .32), mark=(114, 35, 26),
 )
 LIFT = battle_lift('corsair')
 
