@@ -12,7 +12,7 @@ const HIT_FORCE := {Severity.GRAZE: 0.32, Severity.SOLID: 1.0, Severity.HEAVY: 1
 const HEAVY_DAMAGE := 26.0
 const FALLBACK_FORCE := 11.0
 const SALVO_STEP := 1.25
-const BAND_STARTS := [6.0, 11.0, 17.0, 25.0, 34.0]
+const BAND_STARTS := [6.0, 11.0, 17.0, 25.0, 42.0]  # heavy rockets sit below the signature capital shots
 const BAND_COUNT := 6
 
 static var _weapons: Dictionary = {}

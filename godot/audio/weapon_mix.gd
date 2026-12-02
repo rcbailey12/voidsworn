@@ -59,6 +59,10 @@ static func profile(cue: String, band: int) -> Dictionary:
 		"block":
 			target -= 3.0
 			body *= 0.45
+		"break":
+			# Even a light shot can collapse a shield. The break needs to read
+			# above the firing ladder regardless of the attack that triggered it.
+			target = -20.0 + float(band) * 0.3
 		"follow":
 			target -= 6.0
 			body = 0.0
