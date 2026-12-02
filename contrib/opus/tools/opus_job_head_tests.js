@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
@@ -115,10 +115,127 @@ function git(args, cwd = tmp) {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
+// Issue 2657: keep one warm pwsh worker for sequential opus_job_head.ps1 calls instead of paying ~125 cold
+// .NET/pwsh starts (each parsing opus_job_head.ps1 plus runner_common.ps1). Concurrent race cases and
+// Start-Transcript cases still spawn separate pwsh processes.
+const headScript = path.join(jobs, 'opus_job_head.ps1');
+const ipcDir = path.join(tmp, 'pwsh-ipc');
+fs.mkdirSync(ipcDir, { recursive: true });
+const workerScript = path.join(tmp, 'pwsh-worker.ps1');
+const workerLog = path.join(tmp, 'pwsh-worker.log');
+write(workerScript, `param([string]$IpcDir, [string]$ScriptPath)
+$utf8 = New-Object Text.UTF8Encoding($false)
+$initialEnv = [Environment]::GetEnvironmentVariables()
+$initialDir = [Environment]::CurrentDirectory
+$origOut = [Console]::Out
+$origErr = [Console]::Error
+$seq = 0
+while ($true) {
+  if ([IO.File]::Exists((Join-Path $IpcDir 'quit'))) { break }
+  $seq++
+  $reqFile = Join-Path $IpcDir ("req-$seq.json")
+  while (-not [IO.File]::Exists($reqFile)) {
+    if ([IO.File]::Exists((Join-Path $IpcDir 'quit'))) { return }
+    Start-Sleep -Milliseconds 10
+  }
+  $req = [IO.File]::ReadAllText($reqFile, $utf8) | ConvertFrom-Json
+  [IO.File]::Delete($reqFile)
+  $status = 0
+  $swOut = New-Object IO.StringWriter
+  $swErr = New-Object IO.StringWriter
+  $lines = @()
+  try {
+    foreach ($key in $initialEnv.Keys) {
+      if ($null -eq $req.env.PSObject.Properties[$key]) { [Environment]::SetEnvironmentVariable($key, $null) }
+    }
+    foreach ($item in $req.env.PSObject.Properties) {
+      [Environment]::SetEnvironmentVariable($item.Name, [string]$item.Value)
+    }
+    [Console]::SetOut($swOut)
+    [Console]::SetError($swErr)
+    $ErrorActionPreference = 'Stop'
+    $global:LASTEXITCODE = 0
+    $words = @($req.args | ForEach-Object { [string]$_ })
+    $lines = @(& $ScriptPath @words *>&1 | ForEach-Object { "$_" })
+  } catch {
+    $status = 1
+    $lines += [string]$_
+  } finally {
+    [Console]::SetOut($origOut)
+    [Console]::SetError($origErr)
+    try { Stop-Transcript | Out-Null } catch { }
+    foreach ($item in $req.env.PSObject.Properties) {
+      [Environment]::SetEnvironmentVariable($item.Name, $initialEnv[$item.Name])
+    }
+    foreach ($key in $initialEnv.Keys) {
+      [Environment]::SetEnvironmentVariable($key, $initialEnv[$key])
+    }
+    [Environment]::CurrentDirectory = $initialDir
+  }
+  $outText = (($lines -join "\`n") + "\`n" + $swOut.ToString() + "\`n" + $swErr.ToString())
+  $swOut.Dispose(); $swErr.Dispose()
+  $resTmp = Join-Path $IpcDir ("res-$seq.tmp")
+  $resFile = Join-Path $IpcDir ("res-$seq.json")
+  [IO.File]::WriteAllText($resTmp, (@{ status = $status; out = $outText } | ConvertTo-Json -Compress), $utf8)
+  [IO.File]::Move($resTmp, $resFile)
+}
+`);
+const workerLogFd = fs.openSync(workerLog, 'w');
+const worker = spawn(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', workerScript, ipcDir, headScript], {
+  env, stdio: ['ignore', workerLogFd, workerLogFd]
+});
+fs.closeSync(workerLogFd);
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+let workerSeq = 0;
+let workerStopped = false;
+function workerDead() {
+  if (!worker.pid) return true;
+  try { process.kill(worker.pid, 0); } catch { return true; }
+  if (!windows) {
+    try {
+      const stat = fs.readFileSync(`/proc/${worker.pid}/stat`, 'utf8');
+      const state = stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+      if (state === 'Z') return true;
+    } catch { return true; }
+  }
+  return false;
+}
+function stopWorker() {
+  if (workerStopped) return;
+  workerStopped = true;
+  try { fs.writeFileSync(path.join(ipcDir, 'quit'), 'quit'); } catch { }
+  const deadline = Date.now() + 5000;
+  while (!workerDead() && Date.now() < deadline) Atomics.wait(sleepBuf, 0, 0, 20);
+  if (!workerDead()) { try { worker.kill('SIGKILL'); } catch { } }
+}
+process.on('exit', stopWorker);
+function runWarm(callEnv, timeoutMs, ...args) {
+  const seq = ++workerSeq;
+  const reqTmp = path.join(ipcDir, `req-${seq}.tmp`);
+  const reqFile = path.join(ipcDir, `req-${seq}.json`);
+  const resFile = path.join(ipcDir, `res-${seq}.json`);
+  const cleanEnv = {};
+  for (const [k, v] of Object.entries(callEnv)) if (v !== undefined) cleanEnv[k] = String(v);
+  fs.writeFileSync(reqTmp, JSON.stringify({ env: cleanEnv, args: args.map(String) }));
+  fs.renameSync(reqTmp, reqFile);
+  const deadline = Date.now() + timeoutMs;
+  while (!fs.existsSync(resFile)) {
+    if (workerDead()) {
+      const log = fs.existsSync(workerLog) ? fs.readFileSync(workerLog, 'utf8') : '';
+      throw new Error(`warm pwsh worker exited during ${args.join(' ')}: ${log}`);
+    }
+    if (Date.now() >= deadline) {
+      stopWorker();
+      throw new Error(`warm pwsh worker timed out after ${timeoutMs} ms during ${args.join(' ')}`);
+    }
+    Atomics.wait(sleepBuf, 0, 0, 10);
+  }
+  const reply = JSON.parse(fs.readFileSync(resFile, 'utf8'));
+  fs.unlinkSync(resFile);
+  return { status: reply.status, out: reply.out };
+}
 function run(...args) {
-  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(jobs, 'opus_job_head.ps1'), ...args], { env, encoding: 'utf8', timeout: 60000 });
-  if (r.error) throw r.error;
-  return { status: r.status, out: `${r.stdout}\n${r.stderr}` };
+  return runWarm(env, 60000, ...args);
 }
 const work = path.join(tmp, 'work');
 git(['init', '-q', '-b', 'main', work]);
@@ -475,9 +592,12 @@ assert(fs.existsSync(path.join(failedBefore, 'new')) && fs.existsSync(path.join(
   // Issue 1396 (Board, Nov 22): the relay lands after the tail, so the tail's waiter (dropwait) asks origin until the branch
   // shows up, then runs the same proof and drop for its attempt only. Without the branch it keeps everything at its limit.
   const waitRun = (extra, ...args) => {
-    const w = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(jobs, 'opus_job_head.ps1'), ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
-    if (w.error) throw w.error;
-    return { status: w.status, out: `${w.stdout}\n${w.stderr}` };
+    if (extra && extra.OJ_DROPWAIT_LOG === '1') {
+      const w = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', headScript, ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
+      if (w.error) throw w.error;
+      return { status: w.status, out: `${w.stdout}\n${w.stderr}` };
+    }
+    return runWarm({ ...env, ...extra }, 90000, ...args);
   };
   const waited = job1535('opus1396wait');
   r = waitRun({ OJ_DROPWAIT_POLL_SECONDS: '1', OJ_DROPWAIT_SECONDS: '3', PC_TEST_COMMAND_LINES: 'fixture.exe unrelated' }, 'dropwait', waited);
@@ -520,10 +640,10 @@ assert(fs.existsSync(path.join(failedBefore, 'new')) && fs.existsSync(path.join(
   fs.mkdirSync(runTemp, { recursive: true });
   const issueLock = path.join(runTemp, 'voidsworn-runner-issue-1396.lock');
   // The holder is its own script (Artoo on PR 1644: bash expanded $h inside a quoted -Command) and says when it holds.
-  const holder = path.join(tmp, 'hold1644.ps1'), ready = path.join(tmp, 'hold1644.ready');
-  write(holder, '$h = [IO.File]::Open($env:LOCK1644, "OpenOrCreate", "ReadWrite", "None")\n[IO.File]::WriteAllText($env:READY1644, "held")\nStart-Sleep -Seconds 12\n$h.Dispose()\n');
-  const held = spawnSync('bash', ['-c', '"$1" -NoProfile -ExecutionPolicy Bypass -File "$4" & n=0; while [ ! -f "$5" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; [ -f "$5" ] || exit 9; exec "$1" -NoProfile -ExecutionPolicy Bypass -File "$2" dropwait "$3"',
-    'x', shell, path.join(jobs, 'opus_job_head.ps1'), guarded, holder, ready], { env: { ...env, ...quick, PC_RUN_TEMP: runTemp, LOCK1644: issueLock, READY1644: ready }, encoding: 'utf8', timeout: 90000 });
+  const holder = path.join(tmp, 'hold1644.ps1'), ready = path.join(tmp, 'hold1644.ready'), release1644 = path.join(tmp, 'hold1644.release');
+  write(holder, '$h = [IO.File]::Open($env:LOCK1644, "OpenOrCreate", "ReadWrite", "None")\n[IO.File]::WriteAllText($env:READY1644, "held")\n$until = [DateTime]::UtcNow.AddSeconds(30)\nwhile (-not (Test-Path -LiteralPath $env:RELEASE1644) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }\n$h.Dispose()\n');
+  const held = spawnSync('bash', ['-c', '"$1" -NoProfile -ExecutionPolicy Bypass -File "$4" </dev/null >/dev/null 2>&1 & hp=$!; n=0; while [ ! -f "$5" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; [ -f "$5" ] || { touch "$6"; wait $hp; exit 9; }; "$1" -NoProfile -ExecutionPolicy Bypass -File "$2" dropwait "$3"; rc=$?; touch "$6"; wait $hp; exit $rc',
+    'x', shell, headScript, guarded, holder, ready, release1644], { env: { ...env, ...quick, PC_RUN_TEMP: runTemp, LOCK1644: issueLock, READY1644: ready, RELEASE1644: release1644 }, encoding: 'utf8', timeout: 90000 });
   const heldOut = `${held.stdout}\n${held.stderr}`;
   assert(fs.existsSync(path.join(guarded, 'new')) && /checkouts kept for now: \S+ \(the issue lock \S+voidsworn-runner-issue-1396\.lock is held or not a plain file\)/.test(heldOut), 'a held issue lock keeps the relayed checkout: ' + heldOut);
   const pauseFile = path.join(tmp, 'pause1644.txt');
@@ -586,10 +706,12 @@ assert(fs.existsSync(path.join(failedBefore, 'new')) && fs.existsSync(path.join(
   write(path.join(tombed, 'removing.txt'), `new.removing ${two}\r\n`);
   // Artoo on PR 1644 at cb55a261: the final checks run before a tomb goes too. A keep entry added while the waiter waits
   // for the mirror lock (after its first checks passed) keeps the tomb.
-  const mirrorHolder = path.join(tmp, 'mirror1644.ps1'), mirrorReady = path.join(tmp, 'mirror1644.ready');
-  write(mirrorHolder, '$h = [IO.File]::Open($env:LOCK1644, "OpenOrCreate", "ReadWrite", "None")\n[IO.File]::WriteAllText($env:READY1644, "held")\nStart-Sleep -Seconds 10\n$h.Dispose()\n');
-  const lateKeep = spawnSync('bash', ['-c', '"$1" -NoProfile -ExecutionPolicy Bypass -File "$2" & n=0; while [ ! -f "$3" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; [ -f "$3" ] || exit 9; "$1" -NoProfile -ExecutionPolicy Bypass -File "$4" dropwait "$5" & w=$!; sleep 5; printf "# Board\\r\\n%s\\r\\n" "$5" > "$6"; wait $w',
-    'x', shell, mirrorHolder, mirrorReady, path.join(jobs, 'opus_job_head.ps1'), tombed, path.join(vt, 'janitor_keep.txt')], { env: { ...env, ...q, OJ_DROPWAIT_SECONDS: '20', LOCK1644: path.join(vt, 'repo-mirror.git') + '.lock', READY1644: mirrorReady }, encoding: 'utf8', timeout: 90000 });
+  const mirrorHolder = path.join(tmp, 'mirror1644.ps1'), mirrorReady = path.join(tmp, 'mirror1644.ready'), mirrorRelease = path.join(tmp, 'mirror1644.release');
+  const tombedLease = path.join(path.dirname(tombed), '.voidsworn-run-active');
+  fs.rmSync(tombedLease, { force: true });
+  write(mirrorHolder, '$h = [IO.File]::Open($env:LOCK1644, "OpenOrCreate", "ReadWrite", "None")\n[IO.File]::WriteAllText($env:READY1644, "held")\n$until = [DateTime]::UtcNow.AddSeconds(30)\nwhile (-not (Test-Path -LiteralPath $env:RELEASE1644) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }\n$h.Dispose()\n');
+  const lateKeep = spawnSync('bash', ['-c', '"$1" -NoProfile -ExecutionPolicy Bypass -File "$2" </dev/null >/dev/null 2>&1 & hp=$!; n=0; while [ ! -f "$3" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; [ -f "$3" ] || { touch "$8"; wait $hp; exit 9; }; "$1" -NoProfile -ExecutionPolicy Bypass -File "$4" dropwait "$5" & w=$!; n=0; while [ ! -f "$7" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; printf "# Board\\r\\n%s\\r\\n" "$5" > "$6"; touch "$8"; wait $w; rc=$?; wait $hp; exit $rc',
+    'x', shell, mirrorHolder, mirrorReady, headScript, tombed, path.join(vt, 'janitor_keep.txt'), tombedLease, mirrorRelease], { env: { ...env, ...q, OJ_DROPWAIT_SECONDS: '20', LOCK1644: path.join(vt, 'repo-mirror.git') + '.lock', READY1644: mirrorReady, RELEASE1644: mirrorRelease }, encoding: 'utf8', timeout: 90000 });
   const lateOut = `${lateKeep.stdout}\n${lateKeep.stderr}`;
   fs.rmSync(path.join(vt, 'janitor_keep.txt'), { force: true });
   assert.equal(lateKeep.status, 0, lateOut);
@@ -895,5 +1017,6 @@ write(path.join(realu, 'battle_opts.json'), '{}');
 assert.equal(run('hashes', after).status, 0);
 assert.match(fs.readFileSync(after, 'utf8'), /^[0-9a-f]{64} battle_opts\.json/m);
 assert.notEqual(fs.readFileSync(before, 'utf8'), fs.readFileSync(after, 'utf8'), 'a change to the options shows in the hash');
+stopWorker();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('PASS ps1 fixtures: current tools_live gate, one verified bundle, watchdog hashes, exact fresh checkouts, tracked check, ship cache stamps, own checkouts removed safely, options hash');
