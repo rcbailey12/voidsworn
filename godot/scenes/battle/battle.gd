@@ -1665,10 +1665,13 @@ func _make_views_sliced(gen: int) -> bool:
 			ok = await _ls_yield(gen, true)
 			if not ok:
 				return false
-			# Build real drop-line visuals on off-plane hulls before warm-up so line_style
-			# quad/dot shaders compile and specialize inside ship_warm instead of on attach.
-			if not title_backdrop and gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship") \
-					and absf(ALT_BAND.height(u)) >= ShipView.DROP_MIN:
+			# Warm the real drop-line and dot shaders once on the first combat ship regardless of
+			# preferred height, so a capital lifted by clearance in _set_rest_band never compiles
+			# them after attach. Unlifted capitals drop the temporary nodes before entering the tree.
+			var wants_drop: bool = not title_backdrop and gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship")
+			var keep_drop: bool = wants_drop and absf(ALT_BAND.height(u)) >= ShipView.DROP_MIN
+			var temp_drop: bool = wants_drop and not keep_drop and not look_shader_sigs.has(&"fx_drop")
+			if keep_drop or temp_drop:
 				sv.prepare_drop()
 				if sv.drop != null and not look_shader_sigs.has(&"fx_drop"):
 					look_shader_sigs[&"fx_drop"] = true
@@ -1695,6 +1698,8 @@ func _make_views_sliced(gen: int) -> bool:
 				not title_backdrop, _ls_yield.bind(gen, true), key_light, sv)
 			if not ok or gen != _build_gen or not is_inside_tree():
 				return false
+			if temp_drop:
+				sv.release_drop()
 			load_phase = "ships"
 			_ls["ship_warm_frames"] += int(_ls["frames"]) - warm_frames
 			_ls["ship_warm_us"] += Time.get_ticks_usec() - warm_at

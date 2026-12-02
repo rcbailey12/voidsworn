@@ -9,6 +9,9 @@ const STAGE_IN := preload("res://render/stage_in.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const HD := preload("res://world/hull_debris.gd")
+const ALT_BAND := preload("res://render/altitude_band.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
+const LOAD_BENCH := preload("res://bench/load_1434.gd")
 
 var fails: Array[String] = []
 
@@ -97,20 +100,88 @@ func _run() -> void:
 		"_warm_viewport copies battle environment to world_3d")
 	vp_host.free()
 
-	# 2c. ShipView.prepare_drop builds real QuadMesh/PlaneMesh drop visuals that StageIn can warm.
+	# 2c. Capital with preferred height 0 warms real drop-line/dot shaders before attach,
+	# drops temporary nodes so an unlifted capital stays drop == null, and creates zero new
+	# shaders when clearance lifts the capital after attach.
+	var cap_u := {"id": "cap_2466", "cls": "Battleship", "fac": "ithar"}
+	_check(is_zero_approx(ALT_BAND.height(cap_u)), "capital preferred altitude is 0 (below DROP_MIN)")
 	var drop_sv := SHIP_VIEW.new()
 	drop_sv.process_mode = Node.PROCESS_MODE_DISABLED
 	drop_sv.prepare_drop()
 	_check(drop_sv.drop != null and drop_sv.drop_dot != null and not drop_sv.drop.visible and not drop_sv.drop_dot.visible,
 		"prepare_drop creates hidden fx_drop and fx_drop_dot when band_y is 0")
+	var warmed_drop_key := ""
+	var warmed_dot_key := ""
 	if drop_sv.drop != null and drop_sv.drop_dot != null:
+		warmed_drop_key = STAGE_IN._warm_material_key(drop_sv.drop.material_override)
+		warmed_dot_key = STAGE_IN._warm_material_key(drop_sv.drop_dot.material_override)
 		for pm_mi: MeshInstance3D in [drop_sv.drop, drop_sv.drop_dot]:
 			var raw := RenderingServer.mesh_get_surface(pm_mi.mesh.get_rid(), 0)
 			var p_fmt := int(raw.get("format", 0))
 			var p_tri := STAGE_IN._triangle(p_fmt, 0)
 			_check(int(raw.get("primitive", -1)) == Mesh.PRIMITIVE_TRIANGLES and p_tri != null and p_tri.get_surface_count() == 1,
 				"StageIn._triangle supports PrimitiveMesh %s" % pm_mi.name)
+	drop_sv.release_drop()
+	_check(drop_sv.drop == null and drop_sv.drop_dot == null, "release_drop keeps unlifted capital drop == null")
+	var watch_was := SKEEP.watch
+	SKEEP.watch = true
+	SKEEP.made.clear()
+	drop_sv.set_band(ALT_BAND.CAPITAL_STEP)   # simulates clearance lift in battle._set_rest_band
+	var lift_shaders := SKEEP.made.duplicate()
+	SKEEP.made.clear()
+	SKEEP.watch = watch_was
+	_check(drop_sv.drop != null and drop_sv.drop.visible and drop_sv.drop_dot != null and drop_sv.drop_dot.visible,
+		"lifted capital creates visible drop-line and dot after attach")
+	_check(lift_shaders.is_empty(), "lifted capital creates zero new shaders after warm-up (got %s)" % str(lift_shaders))
+	if drop_sv.drop != null and drop_sv.drop_dot != null:
+		_check(STAGE_IN._warm_material_key(drop_sv.drop.material_override) == warmed_drop_key
+			and STAGE_IN._warm_material_key(drop_sv.drop_dot.material_override) == warmed_dot_key,
+			"lifted capital drop-line and dot reuse the exact warmed shader keys")
 	drop_sv.free()
+
+	# 2d. load_1434 live-layer attribution waits past attach+2 when StageIn keeps meshes hidden.
+	var staged_ship := SHIP_VIEW.new()
+	staged_ship.process_mode = Node.PROCESS_MODE_DISABLED
+	staged_ship.code = "CAP_DELAYED"
+	var sm0 := MeshInstance3D.new()
+	sm0.mesh = BoxMesh.new()
+	var sm1 := MeshInstance3D.new()
+	sm1.mesh = BoxMesh.new()
+	staged_ship.add_child(sm0)
+	staged_ship.add_child(sm1)
+	staged_ship.meshes = [sm0, sm1]
+	# Hide both on StageIn.BIT just like StageIn._added() does on attach.
+	for gm: GeometryInstance3D in [sm0, sm1]:
+		gm.set_meta(STAGE_IN.META, gm.layers)
+		gm.layers = STAGE_IN.BIT
+	root.add_child(staged_ship)
+	staged_ship.set_process(false)
+	var live_watch := {}
+	var early_reveals := 0
+	for frame_i in range(1, 5):
+		early_reveals += LOAD_BENCH._collect_live_reveals(live_watch, [staged_ship], frame_i).size()
+	_check(early_reveals == 0, "staged ship logs zero live reveals while StageIn holds meshes past attach+2")
+	# Reveal first mesh on frame 5 (attach+4), second mesh on frame 7 (attach+6).
+	sm0.layers = int(sm0.get_meta(STAGE_IN.META))
+	sm0.remove_meta(STAGE_IN.META)
+	var rev5 := LOAD_BENCH._collect_live_reveals(live_watch, [staged_ship], 5)
+	_check(rev5.size() == 1 and bool(rev5[0]["first"]) and int(rev5[0]["delay"]) == 4
+		and int(rev5[0]["live_count"]) == 1 and int(rev5[0]["visible_total"]) == 2,
+		"first live-layer draw is attributed at attach+4 when StageIn releases mesh 0")
+	if rev5.size() == 1:
+		var e5: Dictionary = rev5[0]["entry"]
+		for gid: int in rev5[0]["newly_live"]:
+			(e5["live_seen"] as Dictionary)[gid] = true
+		e5["first_logged"] = true
+	_check(LOAD_BENCH._collect_live_reveals(live_watch, [staged_ship], 6).is_empty(),
+		"no duplicate live reveal on frame 6 while mesh 1 stays staged")
+	sm1.layers = int(sm1.get_meta(STAGE_IN.META))
+	sm1.remove_meta(STAGE_IN.META)
+	var rev7 := LOAD_BENCH._collect_live_reveals(live_watch, [staged_ship], 7)
+	_check(rev7.size() == 1 and not bool(rev7[0]["first"]) and int(rev7[0]["delay"]) == 6
+		and int(rev7[0]["live_count"]) == 2 and int(rev7[0]["visible_total"]) == 2,
+		"late live-layer draw is attributed at attach+6 when StageIn releases mesh 1")
+	staged_ship.free()
 
 	# 3. ShipView.setup_look paces unseen shader signatures to one per call.
 	var m_a1 := StandardMaterial3D.new()

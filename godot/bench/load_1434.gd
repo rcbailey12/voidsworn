@@ -30,6 +30,7 @@ const MainScript = preload("res://main/main.gd")
 const BAKER = preload("res://world/world_bake.gd")
 const HULL = preload("res://fx/fx_hull.gd")
 const SKEEP = preload("res://render/shader_keep.gd")
+const STAGE_IN = preload("res://render/stage_in.gd")
 const ECLIPSE_2466 := {"seed": 1005, "sector": 1, "fac_player": "ithar", "admiral": "vaelen",
 	"fleet": ["i_song", "i_wisp", "i_blade"], "fac": "deathless", "enemies": ["d_boss", "d_scythe", "d_jackal"],
 	"map": "station", "shape": "open", "dep": "line", "obj": "rout", "kind": "battle"}
@@ -115,21 +116,88 @@ var _pipe_at_pre := {}
 var _pipe_at_last_post := {}
 var _first_ship_draws: Array[String] = []
 var _trace_ship_draws := false
-var _ship_draw_id := 0
-var _ship_draw_number := 0
-var _ship_draw_code := ""
+var _trace_draw_index := 0
+var _ship_live_watch := {}
+var _live_this_draw: Array = []
+var _live_draw_phase := ""
+
+
+static func _ship_tracked_meshes(sv: Node) -> Array:
+	var out: Array = []
+	var seen := {}
+	var mesh_list = sv.get("meshes")
+	if mesh_list is Array:
+		for m in mesh_list:
+			if m is GeometryInstance3D and is_instance_valid(m):
+				var mid := (m as Node).get_instance_id()
+				if not seen.has(mid):
+					seen[mid] = true
+					out.append(m)
+	for prop in [&"ring", &"marker", &"drop", &"drop_dot"]:
+		var node = sv.get(prop)
+		if node is GeometryInstance3D and is_instance_valid(node):
+			var nid := (node as Node).get_instance_id()
+			if not seen.has(nid):
+				seen[nid] = true
+				out.append(node)
+	return out
+
+
+static func _is_live_layer(g: GeometryInstance3D) -> bool:
+	return is_instance_valid(g) and g.is_inside_tree() and g.is_visible_in_tree() \
+		and g.layers != STAGE_IN.BIT and not g.has_meta(STAGE_IN.META)
+
+
+# Track each attached ship until its meshes actually leave StageIn's hidden layer, so late
+# pipeline compiles are attributed to the first real live-layer draw (even past attach+2).
+static func _collect_live_reveals(watch: Dictionary, views_list: Array, frame_index: int) -> Array:
+	for sv in views_list:
+		if not (sv is Node) or not is_instance_valid(sv) or not (sv as Node).is_inside_tree():
+			continue
+		var sid := (sv as Node).get_instance_id()
+		if not watch.has(sid):
+			watch[sid] = {"sv": sv, "code": str(sv.get("code")), "attach_frame": frame_index, "live_seen": {}, "first_logged": false}
+	var reveals: Array = []
+	for sid in watch:
+		var entry: Dictionary = watch[sid]
+		var sv = entry["sv"]
+		if not is_instance_valid(sv) or not (sv as Node).is_inside_tree():
+			continue
+		var visible_total := 0
+		var live_ids: Array[int] = []
+		var newly_live: Array[int] = []
+		var seen: Dictionary = entry["live_seen"]
+		for g: GeometryInstance3D in _ship_tracked_meshes(sv):
+			if not g.is_inside_tree() or not g.is_visible_in_tree():
+				continue
+			visible_total += 1
+			if _is_live_layer(g):
+				var gid := g.get_instance_id()
+				live_ids.append(gid)
+				if not seen.has(gid):
+					newly_live.append(gid)
+		if not newly_live.is_empty():
+			reveals.append({
+				"entry": entry,
+				"newly_live": newly_live,
+				"live_count": live_ids.size(),
+				"visible_total": visible_total,
+				"first": not bool(entry["first_logged"]),
+				"delay": frame_index - int(entry["attach_frame"]),
+			})
+	return reveals
 
 
 func _on_pre_draw() -> void:
 	_pre_us = Time.get_ticks_usec()
 	_pipe_at_pre = _pipe_counts()
+	_live_this_draw = []
 	if _watch != null and is_instance_valid(_watch):
 		if _trace_ship_draws:
-			var install := int(_watch.get("load_ship_install"))
-			if install > _ship_draw_id:
-				_ship_draw_id = install
-				_ship_draw_number = 0
-				_ship_draw_code = str(_watch.get("load_ship_code"))
+			_trace_draw_index += 1
+			var views_dict = _watch.get("views")
+			_live_this_draw = _collect_live_reveals(_ship_live_watch, views_dict.values() if views_dict is Dictionary else [], _trace_draw_index)
+			_live_draw_phase = str(_watch.get("load_phase"))
 		var fx = _watch.get("gfx")
 		if fx != null and is_instance_valid(fx) and str(fx.get("prep_step")) != "" and fx.get("prep_step") != null:
 			var st := str(fx.get("prep_step"))
@@ -152,20 +220,28 @@ func _on_post_draw() -> void:
 		_draw_us += draw_us
 		# the pipelines counted from this draw's start to its end, by source
 		var now := _pipe_counts()
-		var first_ship_frame := _trace_ship_draws and _ship_draw_id > 0 and _ship_draw_number < 2
+		var log_live := _trace_ship_draws and not _live_this_draw.is_empty()
 		var delta := {}
 		for k in now:
 			var count := int(now[k]) - int(_pipe_at_pre.get(k, now[k]))
 			_draw_pipes[k] = int(_draw_pipes.get(k, 0)) + count
-			if first_ship_frame:
+			if log_live:
 				delta[k] = count
-		if first_ship_frame:
-			_ship_draw_number += 1
+		if log_live:
 			var before := {}
 			for k in now:
 				before[k] = int(_pipe_at_pre.get(k, now[k])) - int(_pipe_at_last_post.get(k, now[k]))
-			_first_ship_draws.append("[load2466] %s attached frame %d after warm-up, %.3f ms in draw, pipelines before draw %s, in draw %s" %
-				[_ship_draw_code, _ship_draw_number, draw_us / 1000.0, _format_pipes(before, "0"), _format_pipes(delta, "0")])
+			for reveal in _live_this_draw:
+				var entry: Dictionary = reveal["entry"]
+				var seen: Dictionary = entry["live_seen"]
+				for gid: int in reveal["newly_live"]:
+					seen[gid] = true
+				entry["first_logged"] = true
+				var kind := "first live-layer draw" if bool(reveal["first"]) else "late live-layer draw (+%d)" % (reveal["newly_live"] as Array).size()
+				_first_ship_draws.append("[load2466] %s %s (%d/%d visible meshes live, attach+%d frames, phase %s), %.3f ms in draw, pipelines before draw %s, in draw %s" %
+					[str(entry["code"]), kind, int(reveal["live_count"]), int(reveal["visible_total"]), int(reveal["delay"]),
+					_live_draw_phase, draw_us / 1000.0, _format_pipes(before, "0"), _format_pipes(delta, "0")])
+		_live_this_draw = []
 		_pipe_at_last_post = now
 	_pre_us = 0
 
@@ -324,9 +400,10 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	_watch = b
 	_trace_ship_draws = tag == "eclipse2466"
 	_first_ship_draws.clear()
-	_ship_draw_id = 0
-	_ship_draw_number = 0
-	_ship_draw_code = ""
+	_trace_draw_index = 0
+	_ship_live_watch.clear()
+	_live_this_draw.clear()
+	_live_draw_phase = ""
 	_draw_step = ""
 	var ready_ms := (Time.get_ticks_usec() - t0) / 1000
 	var worst := 0

@@ -791,12 +791,29 @@ func set_band(y: float) -> void:
 	_drop_step(0.0)
 
 
-# Issue 2466: build the real drop-line and anchor-dot meshes before warm-up on off-plane
-# hulls so their shaders warm in ship_warm instead of on the first post-attach frame.
+# Issue 2466: build the real drop-line and anchor-dot meshes before warm-up so their
+# shaders warm in ship_warm instead of on the first post-attach altitude band frame.
 func prepare_drop() -> void:
 	if drop == null:
 		_make_drop()
 	_draw_drop()
+
+
+# Drop temporary off-tree warm-up nodes on a capital that prefers y = 0 so an unlifted
+# capital still enters the scene with drop == null while keeping the warmed shaders cached.
+func release_drop() -> void:
+	if drop != null:
+		if drop.is_inside_tree():
+			drop.queue_free()
+		else:
+			drop.free()
+		drop = null
+	if drop_dot != null:
+		if drop_dot.is_inside_tree():
+			drop_dot.queue_free()
+		else:
+			drop_dot.free()
+		drop_dot = null
 
 
 func set_hot(on: bool) -> void:
