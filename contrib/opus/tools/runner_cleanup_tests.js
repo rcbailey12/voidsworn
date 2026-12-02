@@ -82,8 +82,9 @@ function proveChecksScratch() {
 
   for (const runner of ['codex_issue.bat', 'work_issue.bat']) {
     const bat = read(path.join(path.dirname(common), runner));
-    const checks = bat.indexOf('contrib\\opus\\tools\\run_all_checks.js');
-    assert(checks >= 0 && /call :prepare_check_scratch[^\r\n]+checks_node\.txt/.test(bat.slice(0, checks)), runner);
+    // Issue 2731: the default step is the local smoke (checks-run without "manual"); it must prove scratch first.
+    const checks = bat.search(/checks-run "%O%" \w+\.bat\r?\n/);
+    assert(checks >= 0 && /call :prepare_check_scratch[^\r\n]+checks\.txt/.test(bat.slice(0, checks)), runner);
   }
   console.log('PASS runner checks scratch: restores a missing owned TEMP, proves writes, and refuses foreign paths');
 }

@@ -247,6 +247,21 @@ through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` h
 
 Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
 
+### Runner checks (issue 2731)
+
+Codex and Workhorse run local smoke after a clean agent exit. The delivery guard checks `Deliver to` (scope warnings
+stay warnings). Smoke checks changed text for em dashes and runs Godot's headless load-all check when a script or scene
+changes. It runs changed or named Node test files and headless Godot checks with no extra setup or arguments. Name a
+check's file on the issue's `Done when` line to include it. GPU checks, checks that need hosted setup, and the full
+standing suite and parity are not part of smoke. Each launched check has a short ceiling, with a shared nine-minute
+budget. The watchdog's existing pause while the game is open still applies. See `checks.txt` for timings and `result.txt` for the verdict.
+
+Failed smoke does not stop the push itself, but a chain needs passing smoke and a confirmed real, non-partial push.
+From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
+parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
+standing checks run memory lint when the change against pinned main touches FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE
+or the rulebook. Main pushes still run it.
+
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 
 `tools/pc/mission/pc_daemon.js` runs PC jobs straight from pull requests, one at a time. `PC_DAEMON.bat` (double-click)
