@@ -243,6 +243,7 @@ func _restore_battle(sb: Dictionary) -> Dictionary:
 	var why: String = a.restore_round(bytes, int(sb.get("size", 0)), str(sb.get("fp", "")))
 	if why != "":
 		return {"error": why}
+	a.set_undo(true)   # issue 2718: start fresh Undo history at the restored round
 	a.round_saves = round_saves_on()
 	api_now = a
 	cfg_now = a.R.B.get("cfg", {})
