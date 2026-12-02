@@ -217,9 +217,19 @@ func _nova_danger() -> void:
 	battle.showcase = false
 	battle.danger_on = true
 	battle.batches.clear()
+	# A stationary enemy turret can reach the bow at 13,8 but not the stern at 12,8.
+	var enemy_before := enemy.duplicate()
+	var turret: Dictionary = enemy["weapons"][0].duplicate()
+	turret.merge({"arc": "T", "r": 1, "off": 0, "cdLeft": 0}, true)
+	enemy.merge({"q": 14, "r": 8, "mp": 0, "turnsLeft": 0, "weapons": [turret]}, true)
+	_publish()
+	var threat := api.threat_both()
 	battle._threat_version = api.version
-	battle._danger = {"13,8": 2}
-	_check(battle._danger_at(battle.VU[big["id"]]) == 2, "a threatened bow counts even when the stern is safe")
+	battle._danger = threat["n"]
+	battle._danger_attackers = threat["attackers"]
+	_check(battle._danger.get("12,8", 0) == 0 and battle._danger.get("13,8", 0) == 1, "fixture: the enemy threatens only the bow")
+	_check(battle._danger_at(battle.VU[big["id"]]) == 1, "a threatened bow counts even when the stern is safe")
+	enemy.merge(enemy_before, true)
 	battle.showcase = true
 	battle.danger_on = false
 	battle.mode = ""

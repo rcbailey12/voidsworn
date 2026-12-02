@@ -6112,8 +6112,9 @@ func _threat_request() -> void:
 
 
 # #271: how many enemies can bring guns on each hex next turn, as hatching bands on the board (1, 2, 3 or more), in your
-# turn only. "q,r" -> band. The same counts give the danger badges on the fleet list and the ship that is up.
+# turn only. The badges use attacker IDs to count distinct enemies across a ship's footprint.
 var _danger := {}
+var _danger_attackers := {}
 
 
 func _danger_shown() -> bool:
@@ -6146,7 +6147,7 @@ func _move_step() -> bool:
 	return not bool(u.get("braced", false)) and int(u.get("moveLeft", u.get("mp", 0))) > 0
 
 
-# enemies that can bring guns on a ship's hex next turn (0 when the counts are not in yet)
+# enemies that can bring guns on any hex of a ship next turn (0 when the counts are not in yet)
 func _danger_at(u: Dictionary) -> int:
 	if not _danger_shown() or not _threat_current() or board == null:
 		return 0
@@ -6158,11 +6159,13 @@ func _pose_foot(u: Dictionary, st: Dictionary) -> Array:
 
 
 func _foot_danger(foot: Array) -> int:
-	# The map holds counts per hex, not enemy IDs. Use the higher count without double-counting ships that can hit both.
-	var strongest := 0
+	if foot.size() == 1:
+		return int(_danger.get(board.key(foot[0].q, foot[0].r), 0))
+	var attackers := {}
 	for h in foot:
-		strongest = maxi(strongest, int(_danger.get(board.key(h.q, h.r), 0)))
-	return strongest
+		for id in _danger_attackers.get(board.key(h.q, h.r), []):
+			attackers[id] = true
+	return attackers.size()
 
 
 var _threat_busy := false
@@ -6228,6 +6231,7 @@ func _threat_done() -> void:
 		_threat_version = _threat_pending_version
 		_threat_cache = _threat_next["dmg"]
 		_danger = _threat_next["n"]
+		_danger_attackers = _threat_next["attackers"]
 	if _threat_next.has("one"):
 		_threat_one = _threat_next["one"]
 		_threat_one_for = _threat_one_pending
@@ -7659,7 +7663,7 @@ func _tip() -> String:
 			var nh := _foot_danger(_pose_foot(s, st))
 			var nn := _danger_at(s)
 			if nh > 0 or nn > 0:
-				t += "\n[color=#c4a4ff]%d enem%s can reach this hex[/color] [color=#7c8674](%d where you are)[/color]" % [nh, "y" if nh == 1 else "ies", nn]   # Council 7 (issue 1401)
+				t += "\n[color=#c4a4ff]%d enem%s can reach you here[/color] [color=#7c8674](%d where you are)[/color]" % [nh, "y" if nh == 1 else "ies", nn]   # Council 7 (issue 1401)
 		var wl := _well_line(hover.x, hover.y)
 		if wl != "":
 			t += "\n" + wl
