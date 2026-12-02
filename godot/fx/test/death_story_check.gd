@@ -409,6 +409,8 @@ func _split_gas_probe(fx, s, job: Dictionary, tag: String, snap_time := INF) -> 
 						near_open = true
 				check(near_open and dims.y > dims.x and float(mat.get_shader_parameter("core_power")) > 0.0,
 					"%s: gas is directional, lit and points into a real open crack" % tag)
+				check(mat.get_shader_parameter("split_stream") == true,
+					"%s: the real hull's torn faces use rooted gas playback" % tag)
 				densities[mat.get_shader_parameter("density")] = true
 				positions[plume] = plume.global_position
 				pieces[piece] = true

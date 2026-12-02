@@ -3893,10 +3893,7 @@ static func _groan(fx, s, i: int) -> void:
 	var nw: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	if fx.quality != "low":
-		for k in 5:
-			var d: Vector3 = (nw + fx.rdir() * 0.6).normalized()
-			fx.spark(p, fx.now, 0.32 + 0.1 * fx.rng.randf(), s.faction, 2.6, 0.045, 0.035, inherited + d * L * fx.rng.randf_range(0.25, 0.45), 1.6, 1.5, 6.0, fx.SparkRole.DEATH)
-		# (Ryan on pass 4B, "way too much smoke": the groans keep their sparks, the breath of gas is gone)
+		_burn_split_sparks(fx, 5, 4)  # direction, life, speed
 	if i % 2 == 1:
 		_spawn_ship_debris(fx, s, p + nw * L * 0.015, inherited + nw * L * 0.05, 1, L * 0.008, 0.9)
 	if s.death_tier == "capital":
@@ -4037,7 +4034,7 @@ static func _pic(fx, src, p: Vector3, rel: String, px: float, life: float, divis
 
 
 # A chain blast or a secondary: a flash with a hot core (the torpedo flash picture, scaled to its row), fire seen through
-# gas behind it, a light on the hull it sits on and a few sparks off the plating. A refused or reduce-flashing flash
+# gas behind it and a light on the hull it sits on. A refused or reduce-flashing flash
 # draws its softened twin at the same size (0.50 s rise and fall, no full-heat hold). `pale`: the melt look, no hard
 # white (always the softened picture).
 static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
@@ -4058,9 +4055,7 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
 	fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
 	if fx.quality != "low":
-		var k: float = px * STAGING_UNITS_PER_PIXEL / 10.0
-		for j in 5:
-			fx.spark(p + n * 0.1, fx.now, 0.35 + fx.rng.randf() * 0.25, src.faction, 5.0, 0.05, 0.10, fx.rcone(n, 0.7) * (8.0 + fx.rng.randf() * 10.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.DEATH)
+		_burn_split_sparks(fx, 5, 4)  # life, cone, speed
 
 
 const CORE_VEIL_DELAY := 0.45
@@ -4129,7 +4124,7 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 			var length: float = s.hull.L * (0.44 if thick else 0.28) * (1.0 if i == main else 0.82)
 			# Stagger the roots so two faces never look like a symmetrical puff over the core.
 			var offset := 0.12 if thick else 0.27
-			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf_range(0.0, 0.022), thick)
+			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf(), thick)
 			if i == held:
 				if not bu.has("snap_gas"): bu["snap_gas"] = []
 				bu["snap_gas"].append(vent)
@@ -4183,17 +4178,22 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	var glow := dcol(s, "fire_mid", s.fac.damage_glow)
 	var clean: bool = s.faction in ["chorus", "ithar", "deathless"]
 	var sheath := glow * 0.68 if clean else Color(0.21, 0.22, 0.24).lerp(glow, 0.34)
+	var prism := float(dstyle(s).get("prism", 0.0))
+	if prism > 0.0:
+		sheath = dcol(s, "fire", glow) * 0.78
+	mat.set_shader_parameter("split_stream", true)
+	mat.set_shader_parameter("sheath_prism", prism)
 	mat.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))
 	mat.set_shader_parameter("colour_sheath", Vector3(sheath.r, sheath.g, sheath.b))
 	mat.set_shader_parameter("core_power", (0.55 if s.faction == "chorus" else 0.78) * (1.0 if thick else 0.72))
-	mat.set_shader_parameter("core_clip", 0.58)
+	mat.set_shader_parameter("core_clip", 0.64)
 	mat.set_shader_parameter("dimensions", Vector2(length * (0.55 if thick else 0.48), length))
 	mat.set_shader_parameter("axis_local", axis)
-	mat.set_shader_parameter("period", 3.6)   # the heat pulse cannot repeat within this vent's lifetime
 	mat.set_shader_parameter("phase", phase)
 	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
-	mat.set_shader_parameter("density", (0.87 if clean else 0.87 + dsmoke(s) * 0.23) * (1.0 if thick else 0.76))
+	var density := 0.87 if clean else clampf(0.87 + dsmoke(s) * 0.23, 0.87, 1.0)
+	mat.set_shader_parameter("density", density * (1.0 if thick else 0.76))
 	fx.record_spawn(s, plume.global_position, false, node.global_transform * Transform3D(Basis.IDENTITY, -cen))
 	fx.later(fx.now + life, _return_split_gas.bind(fx, weakref(plume), int(plume.get_meta("pic_gen"))))
 
@@ -4318,9 +4318,9 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	if style == "peel": fx.dim_scene(fx.now + 0.20)
 
 
-# Keep the five RNG draws per removed shrapnel streak so later beats and debris keep their original scatter.
-static func _burn_split_sparks(fx, count: int) -> void:
-	for i in count * 5:
+# Keep the retired streaks' RNG draws so later beats and debris keep their original scatter.
+static func _burn_split_sparks(fx, count: int, draws_each := 5) -> void:
+	for i in count * draws_each:
 		fx.rng.randf()
 
 
@@ -4415,8 +4415,8 @@ static func _fac_pop_inner(fx, s, p: Vector3, L: float, has_split: bool) -> void
 
 
 # R367 round 2 (issue 1399): the Sunward Crusade's magazines go off as an even row down the broadside during the tell, a
-# drumbeat a quarter second apart (deaths_and_hits.md, "How each faction dies"): each a small ember pop on the plating with
-# a spray of sparks. Small pops (under fx.FLASH_I), so they never spend the flash budget the core flash needs.
+# drumbeat a quarter second apart (deaths_and_hits.md, "How each faction dies"): each a small ember pop on the plating.
+# Small pops (under fx.FLASH_I), so they never spend the flash budget the core flash needs.
 static func _drumbeat(fx, s, T: float, tl: DeathTimeline) -> void:
 	var n := 7 if s.death_tier == "capital" else (5 if s.death_big else 3)
 	var step: float = minf(0.25, maxf(float(tl.cut) * 0.9, 0.3) / float(n))
@@ -4447,8 +4447,7 @@ static func _drum_pop_inner(fx, s, b: int, n: int, side: float) -> void:
 	if sx != null:
 		sx.play("death_magazine", {"pos": pw, "death": true})
 	fx.spr(pw + nw * h.L * 0.015, fx.now, 0.3, dcol(s, "light", Color(1.0, 0.78, 0.5)), 3.6, h.L * 0.04, h.L * 0.13, 0, inherited, 0.0, 0.0, 0.0, 24.0)
-	for j in 8:
-		fx.spark(pw, fx.now, 0.5, s.faction, 4.0, 0.05, maxf(h.L * 0.004, 0.04), inherited + (nw + fx.rdir() * 0.6).normalized() * h.L * 0.3, 0.8, 1.5, 6.0, fx.SparkRole.DEATH)
+	_burn_split_sparks(fx, 8, 2)  # direction
 
 
 # R367 round 2: the Hullbreakers' patch plates tear loose during the tell, four to six of them spinning off from scattered
@@ -4471,7 +4470,6 @@ static func _patch_plate(fx, s) -> void:
 	var nw: Vector3 = (s.xf().basis * (hit.get("n", Vector3.UP) as Vector3)).normalized()
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	_spawn_ship_debris(fx, s, pw + nw * h.L * 0.01, inherited + (nw + fx.rdir() * 0.4).normalized() * h.L * 0.09, 1, h.L * 0.035, STORY_DEBRIS_DAMP)
-	fx.spark(pw, fx.now, 0.35, s.faction, 3.0, 0.04, maxf(h.L * 0.003, 0.03), nw * h.L * 0.15, 0.8, 1.5, 5.0, fx.SparkRole.DEATH)
 
 
 # R367 round 2: the Hegemony Navy breaks with no fire in the gap: blue-white arcs jump it for a third of a second as the
@@ -4529,7 +4527,7 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 
 # R367 (issue 1399): an Eclipse hull peels during the tell: shade plates lift away band by band, a beat apart, from the
 # stern forward (deaths_and_hits.md, "How each faction dies"). Each band throws two torn plates (the shared plate pool, its
-# rim in the faction's colour) and a short spark off the plating.
+# rim in the faction's colour).
 static func _peel(fx, s, T: float, tl: DeathTimeline) -> void:
 	var bands := 6 if s.death_tier == "capital" else (4 if s.death_big else 2)
 	var span: float = maxf(float(tl.cut) * 0.85, 0.3)
@@ -4549,7 +4547,6 @@ static func _peel_band(fx, s, b: int, bands: int) -> void:
 		var pw: Vector3 = s.to_world(hit["p"])
 		var nw: Vector3 = (s.xf().basis * (hit.get("n", Vector3.UP) as Vector3)).normalized()
 		_spawn_ship_debris(fx, s, pw + nw * h.L * 0.01, inherited + nw * h.L * 0.06, 1, h.L * 0.03, STORY_DEBRIS_DAMP)
-		fx.spark(pw, fx.now, 0.35, s.faction, 3.0, 0.04, maxf(h.L * 0.003, 0.03), nw * h.L * 0.15, 0.8, 1.5, 5.0, fx.SparkRole.DEATH)
 
 
 # Beat 3: secondaries on each piece, each lighting its own piece. They go off in groups, one per piece, 0.05 s apart,
