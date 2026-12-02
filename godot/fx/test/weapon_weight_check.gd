@@ -26,6 +26,14 @@ func _init() -> void:
 			previous = contact
 		bands[id] = Weight.band(force)
 	_check(not bands.is_empty(), "weapon data is present")
+	var occupied := {}
+	for band in bands.values():
+		occupied[band] = true
+	_check(occupied.size() == Weight.BAND_COUNT, "live weapons occupy every band")
+	_check(bands.laser == 1 and bands.turbo == 1 and bands.hbattery == 2 and bands.hturbo == 2
+		and bands.lance == 4 and bands.doom == 5, "heavy batteries have their own band below the Lance and Corona arc")
+	_check(Weight.salvo("hbattery") > Weight.salvo("battery") and Weight.salvo("hturbo") > Weight.salvo("turbo"),
+		"the rated heavy battery salvos carry a heavier tail")
 	_check(Weight.role(weapons.flak) == "defense" and Weight.role(weapons.guns) == "interceptor"
 		and Weight.role(weapons.bombs) == "bomber" and Weight.role(weapons.ion) == "disruptor"
 		and Weight.role(weapons.doom) == "signature", "roles come from weapon data")
@@ -75,10 +83,11 @@ func _write_mix_plan(path: String) -> void:
 			var profiles := {}
 			for band in Mix.bands(cue, variant):
 				profiles[str(band)] = Mix.profile(cue, band)
-			plan.variants[variant] = {"reference": Mix.reference_band(cue, variant), "profiles": profiles}
+			plan.variants[variant] = {"reference": Mix.reference_band(cue, variant), "profiles": profiles,
+				"body_sets": Mix.body_sets(cue, variant)}
 		routes[cue] = plan
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	_check(file != null, "can write meter plan")
 	if file != null:
-		file.store_string(JSON.stringify({"routes": routes, "body_set": Mix.BODY_SET, "body_rate": Mix.BODY_RATE,
+		file.store_string(JSON.stringify({"routes": routes, "body_rate": Mix.BODY_RATE,
 			"body_delay": Mix.BODY_DELAY, "body_fade": Mix.BODY_FADE}))

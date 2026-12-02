@@ -1,0 +1,49 @@
+{
+  "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-d-crowned-elder.jpg",
+  "date": "2026-12-01T21:16:33Z",
+  "sources": [
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "81f951570284c73c78403f0b537931d89dea6d6dedc5d053339e6e467373e376"
+  ],
+  "stamp_template_sha256": "808135121ecdca3017edddb4008febf313e76e728eb5af88c66018f92acaa8f3",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWACFIr952QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGge6f0ApNEYrloAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "e4e7e37a9fd4de864edf74b8355ed0418d5a193c248cde5671a539615ae1691d",
+  "issue": 2621,
+  "decisionOption": "GW-D",
+  "run": 1,
+  "medium": "Codex built-in imagegen",
+  "prompt": "Single square painterly sci-fi admiral concept portrait. Input image 1 is the edit target, Tamsa of the Clear Aperture. It is the matched visual anchor for a species head comparison. Change only the head and, where needed, its new hood or helmet collar. Keep absolutely everything else as close as possible to image 1, including the exact head angle (upright three-quarter view facing right), gaze direction, position and scale, exact framing and camera, outstretched arm, lower hands, chest, narrow glass vanes, vaulted cool opalescent optical workshop and aperture window at upper right. The art is one composition, no layout, no typography. Image 2 is Sable, tonal reference only: borrow the mature painterly grime, chipped surfaces and physical believability, not the design, red lighting or background. Use the same blue window light from right, natural shadow and subtle earth tones from Tamsa. Keep material response grounded: no neon, glowing face, alien bug, mantis, large glossy eyes, sci-fi plastic or shiny skull. No signature, text or border. GW-D, Crowned elder: the same identity made older and gaunt, head bare and recognizable as a weathered woman, with leathery stony skin (not faceted all over) and narrow human-size deep-set eyes. Deliberate milky glass inlays are set flush in the skin like kintsugi marks at one temple and across a cheekbone; do not look like circuitry, makeup or a helmet. A strong but modest asymmetrical crest of a few broad, dull gray flaked translucent crystals grows directly from the crown of the bare skull and sweeps back; see small skin transitions at the roots. Crystals are mineral-grown, not a separate tiara, spikes or spiky hair. Strong cheek shadows and authentic wrinkles, small muted specular at a chipped edge.",
+  "input_image_sha256": "2eefe313c3f0ac350f9db05f7a569aba85a5a0971a4c492eef1b02e35fbafa01",
+  "visual_reference_paths": [
+    "godot/portraits/painted/aelith.webp",
+    "godot/portraits/painted/vaelen.webp",
+    "godot/portraits/painted/sable.webp"
+  ]
+}

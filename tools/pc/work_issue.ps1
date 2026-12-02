@@ -539,8 +539,8 @@ if ($mode -eq 'prep') {
 "@ }
   $report = if ($i.review) { '- Finish with a short report naming the PR comment and the checks you ran.' } else { @"
 - Finish with a short report: what you changed (files), each check you ran and its result (paste the PASS or FAIL lines),
-  anything you skipped and why. Your report goes at the top of the pull request description; the runner runs the standing
-  checks and parity itself after you stop and adds their real rows under it, so write it for a reviewer.
+  anything you skipped and why. Your report goes at the top of the pull request description. The runner adds its local
+  smoke result after you stop, so write it for a reviewer.
 "@ }
   $task = @"
 # Workhorse job: issue #$n, "$($i.title)"
@@ -553,6 +553,7 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
+- Run only the checks named in the job's "Done when" line and the checks for the files you changed.
 - No em dashes in anything you write. Plain words, plain ASCII.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
@@ -572,10 +573,8 @@ Before you finish, check how your change reaches the rest of the game (the revie
 Put one line per item in your report with what you found.
 
 How to run things on this PC (Windows 10; your shell is Git Bash):
-- Standing checks: node contrib/opus/tools/run_all_checks.js
-- Rules parity and campaign parity (needs Godot, a few minutes): cmd.exe //c "tools\\pc\\parity.bat nopause"
-  It prints PASS or FAIL per check; campaign parity runs at the end. Both must PASS. One shell command may run up to
-  30 minutes, so run parity in the foreground and wait for it.
+- For changes in godot/rules or to rules tables, run rules and campaign parity (needs Godot):
+  cmd.exe //c "tools\\pc\\parity.bat nopause"
 - Godot 4 console exe: $godot
   Before any Godot run that loads scenes, UI or textures, import once: "$godot" --headless --path godot --import
 - Screenshots of the campaign UI: godot/campaign/test/r1_ui_shots.gd is a worked example of a script that builds a campaign

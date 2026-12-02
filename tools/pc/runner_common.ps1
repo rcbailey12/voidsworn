@@ -6,7 +6,8 @@
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
 # agent-run <out> <runner bat>: run the agent in its scratch profile and start the player profile guard.
-# checks-run <out> <runner bat> [manual]: run both local checks in scratch and finish the same guard.
+# checks-run <out> <runner bat> [manual]: run smoke (or the manual full suite) in the guarded profile.
+# smoke-checks <out>: run the bounded check plan inside that profile.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
@@ -60,17 +61,25 @@ function Public-RunnerText($status, $reason, $code, $folder) {
       return 'agent run interrupted; see the local run folder'
     }
     'checks' {
-      $rows = @()
-      foreach ($check in @(
+      $receipt = Join-Path $folder 'smoke_exit.txt'
+      if (Test-Path -LiteralPath $receipt -PathType Leaf) {
+        switch ([IO.File]::ReadAllText($receipt).Trim()) {
+          '0' { return 'local smoke PASS; full suite runs on GitHub' }
+          '1' { return 'local smoke FAIL; full suite runs on GitHub' }
+          default { return 'local smoke not run; full suite runs on GitHub' }
+        }
+      }
+      # Report older receipts without reading or publishing any raw check output.
+      $rows = foreach ($check in @(
         @{ name = 'standing checks'; log = 'checks_node.txt'; code = $env:NODE_EXIT },
         @{ name = 'parity'; log = 'checks_parity.txt'; code = $env:PARITY_EXIT }
       )) {
         $label = $check.name
-        if (-not (Test-Path -LiteralPath (Join-Path $folder $check.log) -PathType Leaf)) { $rows += "SKIP: $label"; continue }
-        if ($check.code -eq '0') { $rows += "PASS: $label" }
-        elseif ($check.code -eq '124') { $rows += "FAIL: $label timed out" }
-        elseif ($check.code -match '\A-?[0-9]{1,10}\z') { $rows += "FAIL: $label (exit $($check.code))" }
-        else { $rows += "SKIP: $label (no exit recorded)" }
+        if (-not (Test-Path -LiteralPath (Join-Path $folder $check.log) -PathType Leaf)) { "SKIP: $label" }
+        elseif ($check.code -eq '0') { "PASS: $label" }
+        elseif ($check.code -eq '124') { "FAIL: $label timed out" }
+        elseif ($check.code -match '\A-?[0-9]{1,10}\z') { "FAIL: $label (exit $($check.code))" }
+        else { "SKIP: $label (no exit recorded)" }
       }
       return ($rows -join "`n")
     }
@@ -1085,6 +1094,109 @@ function Assert-GameProfileUnchanged($guard, $phase) {
   }
   Log "game profile guard passed ($phase)"
 }
+function Write-SmokeResult([int]$code) {
+  Put (Join-Path $out 'smoke_exit.txt') $code
+  Log (Public-RunnerText 'checks' '' '' $out)
+}
+function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $false) {
+  $remaining = 540 - [Math]::Ceiling($smokeClock.Elapsed.TotalSeconds)
+  if ($remaining -lt 1) {
+    Add-Content -LiteralPath $smokeLog -Value "FAIL: $label not run (smoke time limit)" -Encoding UTF8
+    return $false
+  }
+  $limit = [Math]::Min($limit, $remaining)
+  $elapsed = [Diagnostics.Stopwatch]::StartNew()
+  $ErrorActionPreference = 'Continue' # Native stderr is evidence, not a PowerShell exception.
+  $output = @(& $smokeWatchdog $limit $exe @words 2>&1 | ForEach-Object { "$_" })
+  $code = $LASTEXITCODE
+  $result = if ($code -eq 124) { 'FAIL (timed out)' }
+    elseif ($code -ne 0 -or $output -match '^\s*FAIL\b' -or ($godot -and $output -match 'SCRIPT ERROR')) { "FAIL (exit $code)" }
+    else { 'PASS' }
+  $seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 2)
+  Add-Content -LiteralPath $smokeLog -Value (@("$result ${label} ($seconds s, limit $limit s)") + $output) -Encoding UTF8
+  return ($result -eq 'PASS')
+}
+function Invoke-RunnerSmoke {
+  $smokeClock = [Diagnostics.Stopwatch]::StartNew()
+  $smokeLog = Join-Path $out 'checks.txt'
+  $smokeWatchdog = Join-Path $PSScriptRoot 'tmo.bat'
+  Put $smokeLog "Local smoke (issue 2731)`r`n"
+  $env:PC_GPU_MODE = 'none'
+  $env:PC_STEP_WAIT_TREE = '1'
+  if (-not (Test-Path -LiteralPath $smokeWatchdog -PathType Leaf)) { throw 'missing smoke watchdog' }
+  # The delivery guard has already checked Deliver to on the staged files. Keep its warnings visible
+  # without changing the existing warn-only policy or passing rerun files off as newly scoped edits.
+  $guardDir = Read (Join-Path $out 'guard_dir.txt')
+  if (-not $guardDir) { throw 'missing Deliver to guard receipt' }
+  Add-Content -LiteralPath $smokeLog -Value (Read (Join-Path $guardDir 'guard.md')) -Encoding UTF8
+
+  # Include an agent's own commits and earlier delivery changes, not unstaged/refused work or main's changes.
+  $base = @(Git @('merge-base','HEAD','refs/remotes/origin/main'))[0]
+  if ($gitExit -ne 0 -or $base -notmatch '\A[0-9a-f]{40,64}\z') { throw 'cannot pin the smoke comparison base' }
+  $tree = @(Git @('write-tree'))[0]
+  if ($gitExit -ne 0 -or $tree -notmatch '\A[0-9a-f]{40,64}\z') { throw 'cannot read the staged delivery tree' }
+  $range = "$base..$tree"
+  $changed = @(Git @('diff','--name-only','--no-renames',$range,'--'))
+  if ($gitExit -ne 0) { throw 'cannot list changed files for smoke' }
+  $node = 'node'
+  $vt = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+  $bundledNode = Join-Path $vt 'node/node.exe'
+  if (Test-Path -LiteralPath $bundledNode -PathType Leaf) { $node = $bundledNode }
+  $ok = Run-SmokeCheck 'no em dashes in changed files' 30 $node @('contrib/opus/tools/check_em_dashes.js', $range)
+
+  $snapshot = (Read (Join-Path $out 'validated_issue.json')) | ConvertFrom-Json
+  $done = if ($snapshot.body -match '(?im)^\s*Done when:[ \t]*([^\r\n]+)') { $Matches[1].Replace('\','/') } else { '' }
+  $named = @([regex]::Matches($done, '(?i)[a-z0-9_./-]+\.(?:[cm]?js|gd)\b') | ForEach-Object {
+    $_.Value -replace '^//', '' -replace '^\./', ''
+  })
+  $tracked = @(Git @('ls-files'))
+  if ($gitExit -ne 0) { throw 'cannot list tracked smoke checks' }
+  $scripts = @()
+  if ($changed -match '^godot/.*\.(?:gd|tscn)$' -or 'load_all.gd' -in $named -or 'tools/ci/load_all.gd' -in $named -or
+      'godot/tools/ci/load_all.gd' -in $named) { $scripts += 'tools/ci/load_all.gd' }
+  $registry = 'godot/tools/ci/godot_checks.txt'
+  if (Test-Path -LiteralPath $registry -PathType Leaf) {
+    foreach ($row in [IO.File]::ReadAllLines($registry)) {
+      if ($row -notmatch '^headless\|([a-zA-Z0-9_./-]+\.gd)\|([^|]+)\|([^|]+)\|') { continue }
+      $scriptPath = $Matches[1]; $setup = $Matches[2]; $arguments = $Matches[3]
+      $file = "godot/$scriptPath"
+      if ($file -notin $tracked -or ($file -notin $changed -and $file -notin $named -and
+          $scriptPath -notin $named -and (Split-Path -Leaf $file) -notin $named)) { continue }
+      if ($setup -eq '-' -and $arguments -eq '-') { $scripts += $scriptPath }
+      else { Add-Content -LiteralPath $smokeLog -Value "SKIP: $file needs hosted setup or arguments" -Encoding UTF8 }
+    }
+  }
+  if ($scripts.Count) {
+    $godot = Read (Join-Path $vt 'godot_path.txt')
+    if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
+      Add-Content -LiteralPath $smokeLog -Value 'FAIL: Godot executable not found in godot_path.txt' -Encoding UTF8
+      $ok = $false
+    } else {
+      foreach ($scriptPath in ($scripts | Select-Object -Unique)) {
+        if (-not (Run-SmokeCheck $scriptPath 120 $godot @('--headless','--path','godot','--script',"res://$scriptPath") $true)) { $ok = $false }
+      }
+    }
+  } else { Add-Content -LiteralPath $smokeLog -Value 'SKIP: no changed or named headless Godot checks' -Encoding UTF8 }
+
+  $nodeTests = '(?:^test[_.-].*|(?:^|[_.-])(?:tests?|selftest))\.[cm]?js$'
+  foreach ($file in $tracked) {
+    if ($file -notmatch '\A[a-zA-Z0-9_./-]+\.[cm]?js\z' -or $file -like '*/run_all_checks.js') { continue }
+    $leaf = [IO.Path]::GetFileName($file)
+    $command = [regex]::Match($done, '(?i)\bnode(?:\.exe)?[ \t]+`?(?:\./)?' + [regex]::Escape($file) +
+      '(?=[\s`,.;)]|$)`?(?:[ \t]+(--(?:self-test|check-page|check))\b)?')
+    if (-not $command.Success -and ($leaf -notmatch $nodeTests -or
+        ($file -notin $changed -and $file -notin $named -and $leaf -notin $named))) { continue }
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    $words = @($file)
+    if ($command.Groups[1].Success) { $words += $command.Groups[1].Value }
+    if (-not (Run-SmokeCheck $file 300 $node $words)) { $ok = $false }
+  }
+  if ($changed -match '^godot/(?:rules/|campaign/data/campaign_tables\.json$)') {
+    if (-not (Run-SmokeCheck 'rules and campaign parity' 480 $env:COMSPEC @('/c','tools\pc\parity.bat','nopause') $true)) { $ok = $false }
+  } else { Add-Content -LiteralPath $smokeLog -Value 'SKIP: parity (no changed rules or rules tables)' -Encoding UTF8 }
+  Put (Join-Path $out 'smoke_exit.txt') ([int](-not $ok))
+  Add-Content -LiteralPath $smokeLog -Value ('Smoke time: {0:F2} s' -f $smokeClock.Elapsed.TotalSeconds) -Encoding UTF8
+}
 function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
   $temp = [IO.Path]::GetFullPath($scratchRoot).TrimEnd('\','/')
   $full = [IO.Path]::GetFullPath($record.path)
@@ -1839,10 +1951,10 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
     $step = $diagnostic.step
     if ($step -cnotin @('runner','init','announce','checkout','base','fetch','preflight','space','hashcheck','scratch','agent-run','checks-run',
         'model','effort','check-conflicts','usage-draft-check','setup','prepare brief','agent','agent setup',
-        'spend accounting','standing checks','parity','delivery guard','commit','push','confirm push','delivery verification',
+        'spend accounting','standing checks','parity','local smoke','delivery guard','commit','push','confirm push','delivery verification',
         'finish')) { $step = 'runner' }
     $log = $diagnostic.log
-    if ($log -cnotmatch '\A(?:result|log|stderr|preflight_log|git_log|push|checks_node|checks_parity)\.txt\z') { $log = 'result.txt' }
+    if ($log -cnotmatch '\A(?:result|log|stderr|preflight_log|git_log|push|checks|checks_node|checks_parity)\.txt\z') { $log = 'result.txt' }
     $exitCode = $diagnostic.exitCode
     if ($exitCode -notmatch '\A-?[0-9]{1,10}\z') { $exitCode = 14 }
     $failure = "`n- Failed step: $step (exit $exitCode)`n- Log: $log"
@@ -2132,7 +2244,7 @@ function Archive-CodexRecord($folder) {
   # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
   Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
   $names = @('last.md','result.txt','log.txt','git_log.txt','status.json','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt')
+    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt')
   $files = @(foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
     if ($file) {
@@ -2290,11 +2402,8 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
     if ($partial -eq 'spend accounting unknown') { $step = 'spend accounting'; $log = 'result.txt'; $exitCode = 3 }
     if ($partial -eq 'usage limit' -and $exitCode -eq '0') { $exitCode = $code }
   } elseif ($status -eq 'unverified') {
-    if ($env:NODE_EXIT -match '\A-?[0-9]{1,10}\z' -and $env:NODE_EXIT -ne '0') {
-      $step = 'standing checks'; $log = 'checks_node.txt'; $exitCode = $env:NODE_EXIT
-    } elseif ($env:PARITY_EXIT -match '\A-?[0-9]{1,10}\z' -and $env:PARITY_EXIT -ne '0') {
-      $step = 'parity'; $log = 'checks_parity.txt'; $exitCode = $env:PARITY_EXIT
-    } else { return $null }
+    if ((Read (Join-Path $out 'smoke_exit.txt')) -ne '1') { return $null }
+    $step = 'local smoke'; $log = 'checks.txt'; $exitCode = 1
   } else {
     switch ($code) {
       '3' { $step = 'setup' }
@@ -2337,7 +2446,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml','checks.txt','smoke_exit.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -2377,6 +2486,7 @@ try {
   }
   elseif ($mode -in @('agent-run','checks-run')) {
     $script:out = $args[1]
+    $checkClock = [Diagnostics.Stopwatch]::StartNew()
     if ($args[2] -notin @('codex_issue.bat','work_issue.bat')) { throw 'invalid profile phase launcher' }
     $batch = Join-Path $PSScriptRoot $args[2]
     . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
@@ -2412,12 +2522,31 @@ try {
         # Compare to the pre-agent snapshot, including the gap between agent exit and the checks.
         $guard = Import-Clixml -LiteralPath $guardFile
         if ($guard.run -ne $s.run -or -not $guard.before) { throw 'profile guard is missing for this run' }
-        try { $code = Invoke-ProfilePhase $batch 'agent-checks' $profile $guard }
+        try { $code = Invoke-ProfilePhase $batch 'agent-smoke' $profile $guard }
         finally { Assert-GameProfileUnchanged $guard 'post-agent checks' }
       }
     }
-    if ($mode -eq 'checks-run' -and ($code -ne 0 -or (Read (Join-Path $out 'check_exits.txt')) -notmatch '\A-?[0-9]+ -?[0-9]+\z')) {
-      throw 'checks process did not write its exit codes'
+    if ($mode -eq 'checks-run') {
+      if ($args[3] -eq 'manual') {
+        if ($code -ne 0 -or (Read (Join-Path $out 'check_exits.txt')) -notmatch '\A-?[0-9]+ -?[0-9]+\z') {
+          throw 'checks process did not write its exit codes'
+        }
+      } else {
+        $receipt = Read (Join-Path $out 'smoke_exit.txt')
+        if ($code -ne 0 -or $receipt -notin @('0','1')) { throw 'smoke process did not write its verdict' }
+        Write-SmokeResult ([int]$receipt)
+      }
+      Log ('Guarded check step time: {0:F2} s' -f $checkClock.Elapsed.TotalSeconds)
+    }
+  }
+  elseif ($mode -eq 'smoke-checks') {
+    # Called by the guarded child, not by the main .bat. A test failure reports 1 in the receipt,
+    # while an infrastructure or profile failure still takes the runner's existing stop path.
+    $script:out = $args[1]
+    try { Invoke-RunnerSmoke }
+    catch {
+      Add-Content -LiteralPath (Join-Path $out 'checks.txt') -Value "FAIL: $($_.Exception.Message)" -Encoding UTF8
+      Put (Join-Path $out 'smoke_exit.txt') '1'
     }
   }
   elseif ($mode -eq 'checks-scratch') {
@@ -2458,10 +2587,8 @@ try {
       if (-not $run) { $run = $s.run }
       if (-not $run -or $run -ne $s.run) { throw 'chain stopped: predecessor run changed while waiting' }
       if ($env:PC_WAIT_RUN -and $s.run -ne $env:PC_WAIT_RUN) { throw 'chain stopped: predecessor run id does not match PC_WAIT_RUN' }
-      if ($s.status -eq 'checked_push' -and $s.commit -match '^[0-9a-f]{40,64}$') { Log "chain released: checked push $($s.branch) $($s.commit)"; exit 0 }
-      if ($s.status -eq 'unverified' -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
-        Log "chain released: confirmed push with unverified local checks $($s.branch) $($s.commit)"
-        exit 0
+      if ($s.status -in @('checked_push','unverified') -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
+        Log "chain released: confirmed push $($s.branch) $($s.commit) ($($s.status))"; exit 0
       }
       if ($s.status -ne 'running') { throw "chain stopped: predecessor ended $($s.status): $($s.reason)" }
       if ([DateTime]::UtcNow -ge $end) { throw 'chain stopped: predecessor did not finish before the wait limit' }
@@ -3345,7 +3472,7 @@ try {
         if ($checks -eq '1') { $status = 'checked_push'; $reason = 'non-partial push confirmed and runner checks passed' }
         else { $status = 'unverified'; $reason = 'non-partial push confirmed but local checks did not pass' }
       }
-      else { $status = 'unverified'; $reason = 'dry/test push or checks did not pass; chain stays stopped' }
+      else { $status = 'unverified'; $reason = 'no confirmed real push; chain stays stopped' }
     }
     elseif ($partial) {
       $status = 'partial'; $reason = $partial
@@ -3400,6 +3527,7 @@ try {
     if ($script:out) { Log $why } else { Write-Output $why }
     exit 14
   }
+  if ($mode -eq 'checks-run' -and $script:out) { Write-SmokeResult 1 }
   if ($mode -eq 'capture-space') {
     Write-Output 'cannot check C: free space; check the drive and work217\runner_settings.txt'
     exit 14

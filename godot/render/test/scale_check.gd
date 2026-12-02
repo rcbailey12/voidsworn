@@ -19,6 +19,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Prints one PASS, FAIL or KNOWN line per object and exits 1 when any object outside the KNOWN list is out of range, or a KNOWN row passes.
 
 const HT := preload("res://render/hull_table.gd")
+const RULES := preload("res://rules/rules.gd")
 const BRD := preload("res://render/board.gd")
 const WL := preload("res://world/world_living.gd")
 const WD := preload("res://world/world.gd")
@@ -30,10 +31,8 @@ const M3D := preload("res://ui/campaign/map3d.gd")
 const M3S := preload("res://ui/campaign/map3d_system.gd")
 
 const MANIFEST := "res://assets/ships/manifest.json"
-const CLASSES := ["Transport", "Frigate", "Destroyer", "Cruiser", "Carrier", "Battleship", "Dreadnought",
-	"Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
+const ONE_HEX_CLASSES := ["Transport", "Frigate", "Destroyer", "Cruiser", "Carrier", "Battleship"]
 const LADDER := ["Frigate", "Destroyer", "Cruiser", "Battleship"]
-const TOP_TIER := ["Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
 
 var fails := 0
 var checks := 0
@@ -89,22 +88,22 @@ func _run() -> void:
 		_skip("the glb manifest (assets/ships/manifest.json) is missing or empty")
 
 	var drawn := {}
-	for c in CLASSES:
+	var top_tier := RULES.TWO_HEX_CLS.keys()
+	var classes := ONE_HEX_CLASSES + top_tier
+	for c in classes:
 		drawn[c] = HT.drawn_length("", c)
 		var lo := 0.4 * across_corner
 		var hi := 5.0 * across_corner
 		row("ship %s" % c, float(drawn[c]), lo, hi, "a class length in hexes; capitals overhang their hex")
 	# R491 (RULEBOOK 7.10a): small ships keep their size; a cruiser fits its hex; a battleship about 1.15 hexes.
-	# R497 (RULEBOOK 7.10b): the top tier takes two hexes in the rules and draws exactly two hexes long, so its target
-	# is read from HT.TWO_HEX_LEN, never a copy (Ryan, Nov 30: "powerful and distinct"; the ladder rows are in
-	# size_law_check). One hex is across_flat, the distance between neighbouring hex centres.
+	# R497 (RULEBOOK 7.10b): classes with a two-hex footprint must draw exactly two hexes long. Keep the target
+	# independent of the renderer so length drift fails this check. One hex is across_flat, the distance between centres.
 	for c in ["Frigate", "Destroyer"]:
 		row("size law %s keeps its size" % c, float(drawn[c]) / (float(HT.CLS_LEN[c]) * float(HT.SHIP_K)), 0.95, 1.0, "small hulls draw as before")
 	row("size law Cruiser in hexes", float(drawn["Cruiser"]) / across_flat, 0.9, 1.01, "a cruiser fits its own hex")
 	row("size law Battleship in hexes", float(drawn["Battleship"]) / across_flat, 1.1, 1.25, "about 1.15 hexes")
-	var top_hexes := float(HT.TWO_HEX_LEN) / across_flat
-	for c in TOP_TIER:
-		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, top_hexes, top_hexes, "the top tier draws two hexes (R497)")
+	for c in top_tier:
+		row("size law %s in hexes" % c, float(drawn[c]) / across_flat, 2.0, 2.0, "the top tier draws two hexes (R497)")
 	for code in HT.HULL_LEN:
 		row("ship hull %s" % code, HT.drawn(float(HT.HULL_LEN[code])), 0.4 * across_corner,
 			5.0 * across_corner, "approved hull length; its export must match below")
@@ -139,7 +138,7 @@ func _run() -> void:
 		if float(drawn[LADDER[i]]) <= float(drawn[LADDER[i - 1]]):
 			ladder_bad += 1
 			print("[scale] %s is not longer than %s" % [LADDER[i], LADDER[i - 1]])
-	for c in TOP_TIER:
+	for c in top_tier:
 		if float(drawn[c]) <= float(drawn["Battleship"]):
 			ladder_bad += 1
 			print("[scale] %s is not longer than Battleship" % c)
@@ -195,7 +194,7 @@ func _run() -> void:
 	row("wreck (board hulk)", wreck, 0.5 * wreck_src, 1.2 * wreck_src, "a wreck keeps most of the length of the hull it was")
 
 	# 4. Explosions: death core flash and the big torpedo hit, by class.
-	for c in CLASSES:
+	for c in classes:
 		var L := float(drawn[c])
 		var band := "small"
 		if c in FXS.DEATH_CAPITAL_CLASSES:

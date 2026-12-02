@@ -71,9 +71,13 @@ func _run() -> void:
 		var args := ["--headless", "--fixed-fps", "60", "--path", ProjectSettings.globalize_path("res://"), "--script",
 			"res://fx/test/death_story_check.gd", "--", "--hi"] + Array(OS.get_cmdline_user_args())
 		var code := OS.execute(OS.get_executable_path(), PackedStringArray(args), out, true)
-		for line in str(out[0] if not out.is_empty() else "").split("\n"):
+		var log := "\n".join(out)
+		var script_error := "SCRIPT ERROR" in log
+		if script_error:
+			printerr(log)
+		for line in log.split("\n"):
 			if line.begins_with("DEATH_STORY") or "ERROR" in line and "strain" in line: print("  [high] ", line)
-		check(code == 0, "quality high (physics pieces) passes in its child process (exit %d)" % code)
+		check(code == 0 and not script_error, "quality high (physics pieces) passes without script errors (exit %d)" % code)
 	print("DEATH_STORY failures=%d" % failures)
 	quit(1 if failures else 0)
 

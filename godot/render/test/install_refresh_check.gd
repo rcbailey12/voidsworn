@@ -47,8 +47,12 @@ func builder(extra: Array = []) -> String:
 	var out := []
 	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
 		"res://render/build_assets.gd", "--", "--ships-only", "--ships", run.path_join("ships"), "--gen", run.path_join("gen")] + extra, out, true)
-	check(code == 0, "the asset builder ran (--ships-only), exit %d" % code)
-	return "\n".join(out)
+	var log := "\n".join(out)
+	var script_error := "SCRIPT ERROR" in log
+	if script_error:
+		printerr(log)
+	check(code == 0 and not script_error, "the asset builder ran (--ships-only) without script errors, exit %d" % code)
+	return log
 
 
 func cache_manifest() -> Dictionary:
@@ -332,7 +336,11 @@ func _run() -> void:
 	var out := []
 	var rc := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
 		"res://render/test/installed_ship_check.gd", "--", CODE, "--ships", run.path_join("ships"), "--gen", run.path_join("gen")], out, true)
-	check(rc == 0 and "INSTALL READBACK PASS" in "\n".join(out), "the install readback passes on the new hull")
+	var readback_log := "\n".join(out)
+	var script_error := "SCRIPT ERROR" in readback_log
+	if script_error:
+		printerr(readback_log)
+	check(rc == 0 and not script_error and "INSTALL READBACK PASS" in readback_log, "the install readback passes on the new hull without script errors")
 	SV.manifest_path = run.path_join("gen/manifest.json")
 	SV.clear_static()
 	var sv = SV.new()
