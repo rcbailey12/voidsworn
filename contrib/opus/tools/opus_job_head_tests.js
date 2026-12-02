@@ -143,7 +143,7 @@ while ($true) {
   $status = 0
   $swOut = New-Object IO.StringWriter
   $swErr = New-Object IO.StringWriter
-  $lines = @()
+  $lines = New-Object Collections.Generic.List[string]
   try {
     foreach ($key in $initialEnv.Keys) {
       if ($null -eq $req.env.PSObject.Properties[$key]) { [Environment]::SetEnvironmentVariable($key, $null) }
@@ -156,10 +156,10 @@ while ($true) {
     $ErrorActionPreference = 'Stop'
     $global:LASTEXITCODE = 0
     $words = @($req.args | ForEach-Object { [string]$_ })
-    $lines = @(& $ScriptPath @words *>&1 | ForEach-Object { "$_" })
+    & $ScriptPath @words *>&1 | ForEach-Object { $lines.Add("$_") }
   } catch {
     $status = 1
-    $lines += [string]$_
+    $lines.Add([string]$_)
   } finally {
     [Console]::SetOut($origOut)
     [Console]::SetError($origErr)
