@@ -733,6 +733,27 @@ static func separate_imported_rooms(root: Node3D) -> void:
 				_partition_rooms(part)
 
 
+# Issue 2466 / 2655 run 6: sliced room partition for battle loads. Reads raw surface
+# dicts on the main thread, decodes interior LOD index buffers on a worker thread,
+# and yields via checkpoint(force_yield) between surfaces so no main-thread slice
+# exceeds the 50 ms frame budget. Returns false if cancelled via checkpoint.
+static func separate_imported_rooms_sliced(root: Node3D, checkpoint := Callable(), on_worker := Callable()) -> bool:
+	var nodes: Array = [root]
+	nodes.append_array(root.find_children("*", "Node3D", true, false))
+	for nd in nodes:
+		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
+		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
+			continue
+		var parts: Array = [nd]
+		parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
+		for part in parts:
+			if part is MeshInstance3D and part.mesh != null:
+				_mark_interior(part, contract)
+				if not await _partition_rooms_sliced(part, checkpoint, on_worker):
+					return false
+	return true
+
+
 static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
 	var raw_lods: Array = surf.get("lods", [])
 	if raw_lods.is_empty():
@@ -762,20 +783,21 @@ static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
 			return {"ok": false, "lods": {}}
 		if primitive == Mesh.PRIMITIVE_TRIANGLES and (n < 3 or n % 3 != 0):
 			return {"ok": false, "lods": {}}
-		var indices := PackedInt32Array()
-		indices.resize(n)
+		var indices: PackedInt32Array
 		if stride == 2:
+			indices = PackedInt32Array()
+			indices.resize(n)
 			for k in n:
 				var idx := data.decode_u16(k * 2)
 				if idx < 0 or idx >= vertex_count:
 					return {"ok": false, "lods": {}}
 				indices[k] = idx
 		else:
+			indices = data.to_int32_array()
 			for k in n:
-				var idx := data.decode_u32(k * 4)
+				var idx := indices[k]
 				if idx < 0 or idx >= vertex_count:
 					return {"ok": false, "lods": {}}
-				indices[k] = idx
 		if primitive == Mesh.PRIMITIVE_TRIANGLES:
 			var has_tri := false
 			for t in range(0, n, 3):
@@ -793,6 +815,48 @@ static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
 
 static func _surface_lods(src: ArrayMesh, si: int) -> Dictionary:
 	return _decode_surface_lods(RenderingServer.mesh_get_surface(src.get_rid(), si))
+
+
+static func _apply_room_partition(mi: MeshInstance3D, src: ArrayMesh, inside: PackedInt32Array, outside: PackedInt32Array) -> void:
+	var room := MeshInstance3D.new()
+	room.name = "interior_rooms"
+	room.set_meta("interior_partition", true)
+	room.mesh = _render_partitions[src][1]
+	room.layers = mi.layers
+	room.lod_bias = mi.lod_bias
+	room.gi_mode = mi.gi_mode
+	room.material_override = mi.material_override
+	room.material_overlay = mi.material_overlay
+	room.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var overrides := []
+	for si in src.get_surface_count():
+		overrides.append(mi.get_surface_override_material(si))
+	mi.mesh = _render_partitions[src][0]
+	for j in outside.size():
+		mi.set_surface_override_material(j, overrides[outside[j]])
+	for j in inside.size():
+		room.set_surface_override_material(j, overrides[inside[j]])
+	mi.add_child(room)
+	# Rendering is split, but collision still sees the original mixed mesh's
+	# bounds and unsnapped exterior arrays.
+	mi.set_meta("room_partition_bounds", src.get_aabb())
+
+
+static func _paired_shadow_mesh(src: ArrayMesh) -> ArrayMesh:
+	var shadow := src.shadow_mesh as ArrayMesh
+	if shadow == null or shadow.get_surface_count() != src.get_surface_count():
+		return null
+	for si in src.get_surface_count():
+		if shadow.surface_get_primitive_type(si) != src.surface_get_primitive_type(si) \
+				or shadow.surface_get_array_len(si) != src.surface_get_array_len(si):
+			return null
+	return shadow.duplicate() as ArrayMesh
+
+
+static func _store_room_partition(src: ArrayMesh, skin: ArrayMesh, rooms: ArrayMesh) -> void:
+	if _render_partitions.size() >= GEO_LIMIT:
+		_render_partitions.erase(_render_partitions.keys()[0])
+	_render_partitions[src] = [skin, rooms]
 
 
 static func _partition_rooms(mi: MeshInstance3D) -> void:
@@ -833,17 +897,7 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 		# An imported shadow mesh can still include the room triangles. Its
 		# vertex layout must match the visible surfaces, so only split a
 		# paired shadow mesh. Otherwise cast from the remaining skin itself.
-		var shadow := src.shadow_mesh as ArrayMesh
-		var skin_shadow: ArrayMesh
-		if shadow != null and shadow.get_surface_count() == src.get_surface_count():
-			var paired := true
-			for si in src.get_surface_count():
-				if shadow.surface_get_primitive_type(si) != src.surface_get_primitive_type(si) \
-						or shadow.surface_get_array_len(si) != src.surface_get_array_len(si):
-					paired = false
-					break
-			if paired:
-				skin_shadow = shadow.duplicate() as ArrayMesh
+		var skin_shadow := _paired_shadow_mesh(src)
 		skin.shadow_mesh = null
 		# Remove in reverse to keep the surviving surface IDs in order.
 		for j in range(inside.size() - 1, -1, -1):
@@ -851,31 +905,95 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 			if skin_shadow != null:
 				skin_shadow.surface_remove(inside[j])
 		skin.shadow_mesh = skin_shadow
-		if _render_partitions.size() >= GEO_LIMIT:
-			_render_partitions.erase(_render_partitions.keys()[0])
-		_render_partitions[src] = [skin, rooms]
-	var room := MeshInstance3D.new()
-	room.name = "interior_rooms"
-	room.set_meta("interior_partition", true)
-	room.mesh = _render_partitions[src][1]
-	room.layers = mi.layers
-	room.lod_bias = mi.lod_bias
-	room.gi_mode = mi.gi_mode
-	room.material_override = mi.material_override
-	room.material_overlay = mi.material_overlay
-	room.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var overrides := []
+		_store_room_partition(src, skin, rooms)
+	_apply_room_partition(mi, src, inside, outside)
+
+
+static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on_worker: Callable) -> bool:
+	var src := mi.mesh as ArrayMesh
+	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
+		return true
+	var inside := PackedInt32Array()
+	var outside := PackedInt32Array()
 	for si in src.get_surface_count():
-		overrides.append(mi.get_surface_override_material(si))
-	mi.mesh = _render_partitions[src][0]
-	for j in outside.size():
-		mi.set_surface_override_material(j, overrides[outside[j]])
-	for j in inside.size():
-		room.set_surface_override_material(j, overrides[inside[j]])
-	mi.add_child(room)
-	# Rendering is split, but collision still sees the original mixed mesh's
-	# bounds and unsnapped exterior arrays.
-	mi.set_meta("room_partition_bounds", src.get_aabb())
+		if interior_material(src.surface_get_material(si)):
+			inside.append(si)
+		else:
+			outside.append(si)
+	if inside.is_empty() or outside.is_empty():
+		return true
+	if not _render_partitions.has(src):
+		var raw_surfs: Array[Dictionary] = []
+		var any_lods := false
+		for si in inside:
+			var raw := RenderingServer.mesh_get_surface(src.get_rid(), si)
+			raw_surfs.append(raw)
+			if not (raw.get("lods", []) as Array).is_empty():
+				any_lods = true
+		var decoded_lods: Array = []
+		if any_lods:
+			var out: Array = []
+			out.resize(raw_surfs.size())
+			var tid := WorkerThreadPool.add_task(func() -> void:
+				for k in raw_surfs.size():
+					out[k] = _decode_surface_lods(raw_surfs[k]))
+			if on_worker.is_valid():
+				on_worker.call(tid)
+			while not WorkerThreadPool.is_task_completed(tid):
+				if checkpoint.is_valid():
+					if not await checkpoint.call(true):
+						return false
+				else:
+					OS.delay_msec(1)
+			WorkerThreadPool.wait_for_task_completion(tid)
+			if on_worker.is_valid():
+				on_worker.call(-1)
+			decoded_lods = out
+		else:
+			for _k in raw_surfs.size():
+				decoded_lods.append({"ok": true, "lods": {}})
+		var rooms := ArrayMesh.new()
+		for k in inside.size():
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false):
+					return false
+			var si := inside[k]
+			var arrays := src.surface_get_arrays(si)
+			if arrays.is_empty():
+				break
+			var lod_info: Dictionary = decoded_lods[k]
+			if not bool(lod_info["ok"]):
+				break
+			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], lod_info["lods"], flags)
+			var dst := rooms.get_surface_count() - 1
+			rooms.surface_set_material(dst, src.surface_get_material(si))
+			rooms.surface_set_name(dst, src.surface_get_name(si))
+		if rooms.get_surface_count() != inside.size():
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false):
+					return false
+			rooms = src.duplicate() as ArrayMesh
+			rooms.shadow_mesh = null
+			for j in range(outside.size() - 1, -1, -1):
+				rooms.surface_remove(outside[j])
+		if checkpoint.is_valid():
+			if not await checkpoint.call(false):
+				return false
+		var skin := src.duplicate() as ArrayMesh
+		var skin_shadow := _paired_shadow_mesh(src)
+		if checkpoint.is_valid():
+			if not await checkpoint.call(false):
+				return false
+		skin.shadow_mesh = null
+		for j in range(inside.size() - 1, -1, -1):
+			skin.surface_remove(inside[j])
+			if skin_shadow != null:
+				skin_shadow.surface_remove(inside[j])
+		skin.shadow_mesh = skin_shadow
+		_store_room_partition(src, skin, rooms)
+	_apply_room_partition(mi, src, inside, outside)
+	return true
 
 
 func _authored(root: Node3D) -> void:

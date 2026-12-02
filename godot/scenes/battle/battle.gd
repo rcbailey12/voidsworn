@@ -615,6 +615,7 @@ var _build_gen := 0
 
 func stop_build() -> void:
 	_build_gen += 1
+	_retire_room_task()
 	_retire_hull_analysis()
 	_drop_staged_ship()
 	_drop_warm_arc()
@@ -822,6 +823,7 @@ func _begin(a) -> void:
 	api = a
 	_sync_handoff()
 	last_progress = Time.get_ticks_msec() / 1000.0
+	_retire_room_task()
 	_retire_hull_analysis()
 	_drop_staged_ship()
 	_build_gen += 1
@@ -1451,6 +1453,7 @@ func _make_view_node(u: Dictionary) -> ShipView:
 # registration stay on the main thread. The log names the stage that costs most, so the next slice goes where the time is.
 const LOAD_SLICE_MS := 25.0   # leave room for the next indivisible build step before the 50 ms cap
 const LOAD_GEOMETRY_SLICE_US := 8000   # a single renderer readback can consume the rest of the frame budget
+const LOAD_ROOM_SLICE_US := 8000       # room partition surface copy budget per frame slice (issue 2655 run 6)
 const HULL_WORKER_LIMIT_MS := 15_000
 var load_stats := {}   # issue 1434: the last sliced build's timings (bench/load_1434.gd)
 var _preload := {}   # hull resource path -> the loaded resource (null while its threaded load runs)
@@ -1524,6 +1527,7 @@ func _load_worker_timeout(stage_name: String) -> void:
 # stretch is long; and the worst ship's stages and effects parts are logged.
 const INST_AHEAD := 3
 var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
+var _room_tid := -1     # at most one room-LOD decode worker in the sliced setup loop
 var _hull_analysis := {}   # at most one geometry job in the sliced registration loop
 var _ls := {}           # the sliced build's stats in progress
 var _ls_t := 0          # start of the current main-thread stretch
@@ -1532,6 +1536,14 @@ var _ls_step_at := 0
 var _ls_steps := {}
 var load_ship_code := ""   # ship active in the load bench's frame trace
 var load_ship_install := 0 # serial bumped when each staged ship attaches after warm-up
+
+
+func _retire_room_task() -> void:
+	if _room_tid < 0:
+		return
+	var tid := _room_tid
+	_room_tid = -1
+	ShipView.retire_build([], [{"tid": tid}])
 
 
 func _retire_hull_analysis() -> void:
@@ -1655,9 +1667,38 @@ func _make_views_sliced(gen: int) -> bool:
 		else:
 			add_child(sv)
 		sv.pre_inst = inst
-		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true)
+		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true, true)
 		load_ship_code = sv.code
 		var used := Time.get_ticks_usec() - ts
+		ok = await _ls_yield(gen, true)
+		if not ok:
+			return false
+		var room_time := [Time.get_ticks_usec(), 0]
+		_ls_mark("split rooms", room_time[0])
+		var room_deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
+		var room_checkpoint := func(force_yield := false) -> bool:
+			room_time[1] += Time.get_ticks_usec() - int(room_time[0])
+			var keep := true
+			if force_yield:
+				if Time.get_ticks_msec() >= room_deadline:
+					_load_worker_timeout("room partition " + sv.code)
+					return false
+				keep = await _ls_yield(gen, true)
+			elif Time.get_ticks_usec() - _ls_t >= LOAD_ROOM_SLICE_US:
+				keep = await _ls_yield(gen, true)
+			room_time[0] = Time.get_ticks_usec()
+			return keep
+		var room_worker := func(tid: int) -> void:
+			_room_tid = tid
+		ok = await sv.setup_rooms(room_checkpoint, room_worker)
+		if not ok:
+			_retire_room_task()
+			return false
+		_room_tid = -1
+		var room_us := int(room_time[1]) + Time.get_ticks_usec() - int(room_time[0])
+		used += room_us
+		if room_us > 0:
+			sv.stage_us["rooms"] = room_us
 		ok = await _ls_yield(gen, true)
 		if not ok:
 			return false
@@ -1695,6 +1736,17 @@ func _make_views_sliced(gen: int) -> bool:
 					ok = await _ls_yield(gen, true)
 					if not ok:
 						return false
+			# Issue 2655 run 6: warm SH.RCS_JET before the first combat ship attaches so idle
+			# station-keeping puffs during pull_back or hull_debris never compile a surface pipeline.
+			var temp_rcs: MeshInstance3D = null
+			if wants_drop and not look_shader_sigs.has(&"fx_rcs_jet"):
+				temp_rcs = ShipView.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
+				temp_rcs.name = "fx_rcs_warm"
+				look_shader_sigs[&"fx_rcs_jet"] = true
+				ok = await _ls_yield(gen, true)
+				if not ok:
+					temp_rcs.free()
+					return false
 			# Use the existing title/battle pipeline warm-up before attaching the
 			# painted kit. Combat also needs its lit and shadow variants.
 			var label: String = ("title ship " if title_backdrop else "battle ship ") + sv.code
@@ -1711,8 +1763,13 @@ func _make_views_sliced(gen: int) -> bool:
 				warm_nodes.append(sv.drop)
 			if sv.drop_dot != null:
 				warm_nodes.append(sv.drop_dot)
+			if temp_rcs != null:
+				warm_nodes.append(temp_rcs)
 			ok = await stage.warm_meshes(self, warm_nodes, label, func() -> bool: return gen == _build_gen,
 				not title_backdrop, _ls_yield.bind(gen, true), key_light, sv)
+			if temp_rcs != null:
+				temp_rcs.free()
+				temp_rcs = null
 			if not ok or gen != _build_gen or not is_inside_tree():
 				return false
 			if temp_drop:
@@ -2216,7 +2273,8 @@ func _exit_tree() -> void:
 	_drop_warm_arc()
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
-	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty()
+	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty() or _room_tid >= 0
+	_retire_room_task()
 	_retire_hull_analysis()
 	_drop_preload()   # issue 1434: a build stopped part way hands its running loads and instances on, no wait
 	# exit synchronisation stays: drain both tasks, then clear the flags they own

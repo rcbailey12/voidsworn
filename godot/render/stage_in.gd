@@ -71,6 +71,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 		var overlay := mi.material_overlay if mi != null else null
 		var mirrored := _is_mirrored(mi, root_node)
 		var surf_count := array_mesh.get_surface_count() if array_mesh != null else 1
+		var mi_warmed := 0
 		for surface in surf_count:
 			var fmt := 0
 			if array_mesh != null:
@@ -89,6 +90,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 			var key := "%s:%s:%d:%d:%d:%d:%s:%s" % [_warm_material_key(mat), _warm_material_key(overlay), fmt, shadow_fmt,
 				cast_shadow, gi_mode, mirrored, lit]
 			if _warmed.has(key):
+				mi_warmed += 1
 				continue
 			var proxy := _triangle(fmt, shadow_fmt)
 			if proxy == null:
@@ -132,6 +134,12 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 					_drop_warm_viewport()
 				return false
 			_warmed[key] = true
+			mi_warmed += 1
+		# Issue 2655 run 6: once every surface of a staged ship mesh is warmed in _warm_viewport,
+		# record its StageIn key in _seen so off-screen ships (such as D20_23) release immediately
+		# on attach+1 instead of staying held on layer 20 until pull_back.
+		if mi != null and surf_count > 0 and mi_warmed == surf_count:
+			_mark_warmed_mesh(mi)
 	if cleanup != null:
 		cleanup.queue_free()
 	elif reuse_vp and is_instance_valid(_warm_mi):
@@ -168,15 +176,33 @@ func _drop_warm_viewport() -> void:
 	_warm_vp_key = ""
 
 
+func _mark_warmed_mesh(mi: MeshInstance3D) -> void:
+	if mi != null and is_instance_valid(mi):
+		_seen[_key(mi)] = true
+
+
+static func _warm_decals_enabled() -> bool:
+	if not ResourceLoader.exists("res://render/look.gd"):
+		return false
+	var look = load("res://render/look.gd")
+	return look != null and look.has_method("post_fx_enabled") and bool(look.post_fx_enabled("DECALS"))
+
+
+static func _host_has_spot_light(host: Node3D) -> bool:
+	return host != null and is_instance_valid(host) and not host.find_children("*", "SpotLight3D", true, false).is_empty()
+
+
 static func _warm_viewport_key(host: Node3D, key_light: DirectionalLight3D, battle_cam: Camera3D) -> String:
 	var source := host.get_viewport()
 	var env := battle_cam.environment if (battle_cam != null and battle_cam.environment != null) else host.get_world_3d().environment
-	return "%d:%d:%d:%s:%d:%.3f:%s:%s:%d:%s:%d" % [
+	return "%d:%d:%d:%s:%d:%.3f:%s:%s:%d:%d:%s:%d:%s:%s" % [
 		host.get_instance_id(), source.msaa_3d, source.screen_space_aa, source.use_taa,
 		source.scaling_3d_mode, source.scaling_3d_scale, source.transparent_bg, source.use_debanding,
+		source.positional_shadow_atlas_size,
 		env.get_instance_id() if env != null else 0,
 		key_light.shadow_enabled if key_light != null else true,
-		key_light.directional_shadow_mode if key_light != null else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS]
+		key_light.directional_shadow_mode if key_light != null else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+		_warm_decals_enabled(), _host_has_spot_light(host)]
 
 
 static func _warm_viewport(host: Node3D, key_light: DirectionalLight3D = null, battle_cam: Camera3D = null) -> SubViewport:
@@ -194,6 +220,15 @@ static func _warm_viewport(host: Node3D, key_light: DirectionalLight3D = null, b
 	vp.scaling_3d_scale = source.scaling_3d_scale
 	vp.transparent_bg = source.transparent_bg
 	vp.use_debanding = source.use_debanding
+	vp.positional_shadow_atlas_size = source.positional_shadow_atlas_size
+	vp.positional_shadow_atlas_16_bits = source.positional_shadow_atlas_16_bits
+	vp.positional_shadow_atlas_quad_0 = source.positional_shadow_atlas_quad_0
+	vp.positional_shadow_atlas_quad_1 = source.positional_shadow_atlas_quad_1
+	vp.positional_shadow_atlas_quad_2 = source.positional_shadow_atlas_quad_2
+	vp.positional_shadow_atlas_quad_3 = source.positional_shadow_atlas_quad_3
+	vp.mesh_lod_threshold = source.mesh_lod_threshold
+	vp.use_hdr_2d = source.use_hdr_2d
+	vp.vrs_mode = source.vrs_mode
 	host.add_child(vp)
 	var camera := Camera3D.new()
 	camera.cull_mask = BIT
@@ -214,6 +249,46 @@ static func _warm_viewport(host: Node3D, key_light: DirectionalLight3D = null, b
 	if key_light == null:
 		light.shadow_enabled = true
 	vp.add_child(light)
+	# Issue 2655 run 6: mirror the battle scene's Forward+ clustered specialization inputs
+	# (secondary fill directional light, omni lights from world/fx, decals, and finale spot light)
+	# on layer BIT so warmed hulls do not compile extra specializations on first main-camera draw.
+	var fill := DirectionalLight3D.new()
+	fill.name = "WarmFillLight"
+	fill.set_meta(&"pipeline_warm", true)
+	fill.light_energy = 0.25
+	fill.shadow_enabled = false
+	fill.light_cull_mask = BIT
+	fill.shadow_caster_mask = BIT
+	vp.add_child(fill)
+	var omni := OmniLight3D.new()
+	omni.name = "WarmOmniLight"
+	omni.set_meta(&"pipeline_warm", true)
+	omni.light_energy = 0.01
+	omni.omni_range = 10.0
+	omni.shadow_enabled = false
+	omni.light_cull_mask = BIT
+	omni.shadow_caster_mask = BIT
+	omni.position = Vector3(0, 0, 2)
+	vp.add_child(omni)
+	if _warm_decals_enabled():
+		var decal := Decal.new()
+		decal.name = "WarmDecal"
+		decal.set_meta(&"pipeline_warm", true)
+		decal.cull_mask = BIT
+		decal.size = Vector3(2, 2, 2)
+		decal.modulate = Color(1, 1, 1, 0.01)
+		vp.add_child(decal)
+	if _host_has_spot_light(host):
+		var spot := SpotLight3D.new()
+		spot.name = "WarmSpotLight"
+		spot.set_meta(&"pipeline_warm", true)
+		spot.light_energy = 0.01
+		spot.spot_range = 10.0
+		spot.shadow_enabled = false
+		spot.light_cull_mask = BIT
+		spot.shadow_caster_mask = BIT
+		spot.position = Vector3(0, 0, 2)
+		vp.add_child(spot)
 	return vp
 
 

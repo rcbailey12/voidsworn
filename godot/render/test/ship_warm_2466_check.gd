@@ -90,7 +90,8 @@ func _run() -> void:
 		and STAGE_IN.shader_sig(ch0) != STAGE_IN.shader_sig(ch3),
 		"shader_sig distinguishes metallic/roughness/ao texture channels")
 
-	# 2b. _warm_viewport keeps the proxy triangle inside [near, far] even when battle_cam.near is 15.0.
+	# 2b. _warm_viewport keeps the proxy triangle inside [near, far] even when battle_cam.near is 15.0,
+	# and mirrors battle Forward+ specialization inputs (fill directional light, omni light, decal, spot light, shadow atlas).
 	var vp_host := Node3D.new()
 	root.add_child(vp_host)
 	var fake_cam := Camera3D.new()
@@ -100,17 +101,90 @@ func _run() -> void:
 	var fake_env := Environment.new()
 	fake_cam.environment = fake_env
 	vp_host.add_child(fake_cam)
+	var host_spot := SpotLight3D.new()
+	vp_host.add_child(host_spot)
 	var warm_vp := STAGE_IN._warm_viewport(vp_host, null, fake_cam)
 	var warm_cam: Camera3D = null
+	var has_fill := false
+	var has_omni := false
+	var has_decal := false
+	var has_spot := false
 	for child in warm_vp.get_children():
 		if child is Camera3D:
 			warm_cam = child as Camera3D
-			break
+		elif child.name == "WarmFillLight" and child is DirectionalLight3D and (child as Light3D).light_cull_mask == STAGE_IN.BIT:
+			has_fill = true
+		elif child.name == "WarmOmniLight" and child is OmniLight3D and (child as Light3D).light_cull_mask == STAGE_IN.BIT:
+			has_omni = true
+		elif child.name == "WarmDecal" and child is Decal and (child as Decal).cull_mask == STAGE_IN.BIT:
+			has_decal = true
+		elif child.name == "WarmSpotLight" and child is SpotLight3D and (child as Light3D).light_cull_mask == STAGE_IN.BIT:
+			has_spot = true
 	_check(warm_cam != null and warm_cam.near <= 1.0 and warm_cam.near < warm_cam.position.z and warm_cam.far > warm_cam.position.z,
 		"_warm_viewport keeps proxy at z=0 inside camera [near, far] even when battle_cam.near=15")
 	_check(warm_vp.world_3d != null and warm_vp.world_3d.environment == fake_env,
 		"_warm_viewport copies battle environment to world_3d")
+	_check(warm_vp.positional_shadow_atlas_size == vp_host.get_viewport().positional_shadow_atlas_size
+		and warm_vp.positional_shadow_atlas_16_bits == vp_host.get_viewport().positional_shadow_atlas_16_bits,
+		"_warm_viewport copies positional shadow atlas settings from source viewport")
+	_check(has_fill and has_omni and has_spot and (not STAGE_IN._warm_decals_enabled() or has_decal),
+		"_warm_viewport mirrors fill/omni/spot/decal specialization inputs on layer BIT (fill=%s omni=%s spot=%s decal=%s)" % [has_fill, has_omni, has_spot, has_decal])
 	vp_host.free()
+
+	# 2b2. Off-screen warmed meshes release immediately on attach+1 (D20_23 late reveal fix) while
+	# un-warmed off-screen meshes stay staged until in-view or drain.
+	var os_host := Node3D.new()
+	root.add_child(os_host)
+	var os_cam := Camera3D.new()
+	os_cam.position = Vector3(0, 0, 10)
+	os_cam.near = 0.5
+	os_cam.far = 100.0
+	os_host.add_child(os_cam)
+	var os_stage := STAGE_IN.new()
+	os_stage.cam = os_cam
+	os_stage.start(os_host)
+	var mat_unwarmed := StandardMaterial3D.new()
+	var mat_warmed := StandardMaterial3D.new()
+	var mi_unwarmed := MeshInstance3D.new()
+	mi_unwarmed.mesh = _box_mesh([{"name": "u", "mat": mat_unwarmed}])
+	mi_unwarmed.position = Vector3(0, 0, 50)   # behind os_cam -> _in_view == false
+	var mi_warmed := MeshInstance3D.new()
+	mi_warmed.mesh = _box_mesh([{"name": "w", "mat": mat_warmed}])
+	mi_warmed.position = Vector3(0, 0, 50)     # behind os_cam -> _in_view == false
+	os_stage._mark_warmed_mesh(mi_warmed)
+	os_host.add_child(mi_unwarmed)
+	os_host.add_child(mi_warmed)
+	_check(mi_unwarmed.layers == STAGE_IN.BIT and mi_warmed.layers == STAGE_IN.BIT,
+		"StageIn stages newly added meshes before first post-draw")
+	os_stage._on_post()
+	_check(mi_warmed.layers != STAGE_IN.BIT and not mi_warmed.has_meta(STAGE_IN.META),
+		"warmed off-screen mesh releases on attach+1 instead of stalling until pull_back")
+	_check(mi_unwarmed.layers == STAGE_IN.BIT and mi_unwarmed.has_meta(STAGE_IN.META),
+		"un-warmed off-screen mesh remains staged until in view or drain")
+	os_stage.stop()
+	os_host.free()
+
+	# 2b3. RCS cone-jet mesh/material can be warmed by StageIn._triangle before first ship attach,
+	# and later faction puffs create zero new shaders.
+	var rcs_warm := SHIP_VIEW.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
+	var rcs_am := rcs_warm.mesh as ArrayMesh
+	var rcs_fmt := rcs_am.surface_get_format(0) if rcs_am != null and rcs_am.get_surface_count() > 0 else 0
+	var rcs_tri := STAGE_IN._triangle(rcs_fmt, 0)
+	_check(rcs_am != null and rcs_am.surface_get_primitive_type(0) == Mesh.PRIMITIVE_TRIANGLES
+		and rcs_tri != null and rcs_tri.get_surface_count() == 1,
+		"StageIn._triangle supports RCS cone-jet ArrayMesh format")
+	var rcs_warm_key := STAGE_IN._warm_material_key(rcs_warm.material_override)
+	var rcs_watch_was := SKEEP.watch
+	SKEEP.watch = true
+	SKEEP.made.clear()
+	var rcs_live := SHIP_VIEW.build_rcs_jet("deathless", Vector3.LEFT, 2.0, 0.3, 0.9, 0.7, 0.3)
+	var rcs_shaders := SKEEP.made.duplicate()
+	SKEEP.made.clear()
+	SKEEP.watch = rcs_watch_was
+	_check(rcs_shaders.is_empty() and STAGE_IN._warm_material_key(rcs_live.material_override) == rcs_warm_key,
+		"warmed RCS jet shader is reused with zero new shaders by other factions (got %s)" % str(rcs_shaders))
+	rcs_warm.free()
+	rcs_live.free()
 
 	# 2c. Capital with preferred height 0 warms real drop-line/dot shaders before attach,
 	# drops temporary nodes so an unlifted capital stays drop == null, and creates zero new
@@ -281,6 +355,102 @@ func _run() -> void:
 					and a.get("index_data", PackedByteArray()) == b.get("index_data", PackedByteArray()),
 					"interior_rooms LOD %d matches source edge_length and index_data" % k)
 	hull_root.free()
+
+	# 4b. separate_imported_rooms_sliced decodes LODs on a worker thread, yields between surfaces,
+	# matches direct separate_imported_rooms, and aborts cleanly when checkpoint returns false.
+	var imp_s := ImporterMesh.new()
+	imp_s.add_surface(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays(), [], {}, ext_mat, "ext0")
+	imp_s.add_surface(Mesh.PRIMITIVE_TRIANGLES, sphere_arr, [], {}, in0, "in0")
+	imp_s.add_surface(Mesh.PRIMITIVE_TRIANGLES, sphere_arr, [], {}, in1, "in1")
+	imp_s.generate_lods(60.0, 25.0, [])
+	var mixed_s := imp_s.get_mesh()
+	var src_s_lod0: Array = RenderingServer.mesh_get_surface(mixed_s.get_rid(), 1).get("lods", [])
+	var shadow_s := ArrayMesh.new()
+	for si in mixed_s.get_surface_count():
+		shadow_s.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mixed_s.surface_get_arrays(si))
+	mixed_s.shadow_mesh = shadow_s
+	var cancel_root := Node3D.new()
+	cancel_root.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
+	var cancel_mi := MeshInstance3D.new()
+	cancel_mi.mesh = mixed_s
+	cancel_root.add_child(cancel_mi)
+	var cancel_tid := [-1]
+	var cancel_ok: bool = await HULL.separate_imported_rooms_sliced(cancel_root, func(_force := false) -> bool:
+		return false, func(tid: int) -> void:
+		if tid >= 0:
+			cancel_tid[0] = tid)
+	if cancel_tid[0] >= 0:
+		WorkerThreadPool.wait_for_task_completion(cancel_tid[0])
+	_check(not cancel_ok and cancel_mi.get_node_or_null("interior_rooms") == null,
+		"separate_imported_rooms_sliced aborts cleanly without attaching interior_rooms on cancel")
+	cancel_root.free()
+
+	var sliced_root := Node3D.new()
+	sliced_root.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
+	var sliced_mi := MeshInstance3D.new()
+	sliced_mi.mesh = mixed_s
+	sliced_root.add_child(sliced_mi)
+	var room_yields := [0]
+	var worker_tids: Array[int] = []
+	var sliced_ok: bool = await HULL.separate_imported_rooms_sliced(sliced_root, func(_force := false) -> bool:
+		room_yields[0] += 1
+		await process_frame
+		return true, func(tid: int) -> void:
+		worker_tids.append(tid))
+	var sliced_room := sliced_mi.get_node_or_null("interior_rooms") as MeshInstance3D
+	var got_s_lod0: Array = RenderingServer.mesh_get_surface(sliced_room.mesh.get_rid(), 0).get("lods", []) if sliced_room != null and sliced_room.mesh != null else []
+	_check(sliced_ok and room_yields[0] >= 2 and worker_tids.size() == 2 and worker_tids[0] >= 0 and worker_tids[1] == -1,
+		"separate_imported_rooms_sliced runs LOD worker and yields across checkpoints (yields=%d tids=%s)" % [room_yields[0], str(worker_tids)])
+	_check(sliced_room != null and sliced_room.mesh.get_surface_count() == 2 and sliced_mi.mesh.get_surface_count() == 1
+		and sliced_mi.mesh.shadow_mesh != null and sliced_mi.mesh.shadow_mesh.get_surface_count() == 1
+		and got_s_lod0.size() == src_s_lod0.size(),
+		"separate_imported_rooms_sliced preserves interior surfaces, LODs, and paired shadow_mesh")
+	sliced_root.free()
+
+	# 4c. play_glide + AltitudeBand broadphase fast path matches exact clearance profile and stays
+	# well under the 50 ms frame budget (issue 2655 run 6 live#23 fix).
+	var glide_sv := SHIP_VIEW.new()
+	glide_sv.process_mode = Node.PROCESS_MODE_DISABLED
+	glide_sv.fac = "ithar"
+	glide_sv.L = 22.0
+	glide_sv.half_w = 5.0
+	glide_sv.half_h = 3.0
+	glide_sv.flight_half = Vector3(11.0, 3.0, 5.0)
+	glide_sv.position = Vector3.ZERO
+	glide_sv.cur_yaw = 0.0
+	var g_steps: Array = [
+		{"kind": "turn", "yaw": PI / 3.0, "w": 0.9},
+		{"kind": "move", "p": Vector3(17.32, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(34.64, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(51.96, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(69.28, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "move", "p": Vector3(86.60, 0.0, 0.0), "w": 1.0, "slide": false},
+		{"kind": "turn", "yaw": 0.0, "w": 0.9},
+	]
+	var clear_obs: Array = [{"pos": Vector3(45.0, 0.0, 40.0), "yaw": 0.0, "half": Vector3(8.0, 4.0, 8.0), "ram_target": false}]
+	var block_obs: Array = [{"pos": Vector3(43.3, 0.0, 0.0), "yaw": 0.0, "half": Vector3(8.0, 4.0, 8.0), "ram_target": false}]
+	var g_opts := {
+		"mass": 0.7, "cap": 7.0, "thrusters": false, "nose_first": true,
+		"corner_pace": 0.28, "bank_degrees": 1.5, "end_band": 0.0,
+		"clear_half": Vector3(11.2, 3.3, 5.2), "obstacles": clear_obs, "charge": false, "wing": false,
+	}
+	var tg0 := Time.get_ticks_usec()
+	glide_sv.play_glide(g_steps, 0.55, g_opts)
+	var glide_ms := (Time.get_ticks_usec() - tg0) / 1000.0
+	_check(glide_ms < 35.0 and glide_sv.gl_vpk > 0.0 and glide_sv.gl_apk > 0.0 and glide_sv.gl_clearance.is_empty(),
+		"6-hex play_glide with clear obstacle stays well below 50 ms (got %.2f ms, vpk=%.2f)" % [glide_ms, glide_sv.gl_vpk])
+	# Verify pos_only_at broadphase produces identical clearance heights to exhaustive pose_at when blocked.
+	var exact_sol := ALT_BAND.clearance_profile(glide_sv._gl_clear_pose, glide_sv.gl_T, g_opts["clear_half"], 0.0, block_obs, INF)
+	var fast_sol := ALT_BAND.clearance_profile(glide_sv._gl_clear_pose, glide_sv.gl_T, g_opts["clear_half"], 0.0, block_obs, INF, glide_sv._gl_clear_pos)
+	var exact_h: PackedFloat32Array = exact_sol["height"]
+	var fast_h: PackedFloat32Array = fast_sol["height"]
+	var max_diff := 0.0
+	if exact_h.size() == fast_h.size():
+		for hi in exact_h.size():
+			max_diff = maxf(max_diff, absf(exact_h[hi] - fast_h[hi]))
+	_check(not exact_h.is_empty() and exact_h.size() == fast_h.size() and is_equal_approx(float(exact_sol["lead"]), float(fast_sol["lead"])) and max_diff < 1e-4,
+		"AltitudeBand pos_only_at broadphase matches exhaustive clearance_profile (n=%d/%d, max_diff=%.6f)" % [fast_h.size(), exact_h.size(), max_diff])
+	glide_sv.free()
 
 	# 5. HullDebris.gather_sliced matches HullDebris.gather and yields at checkpoint.
 	var ship_a := SHIP_VIEW.new()
