@@ -274,6 +274,10 @@ The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity 
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
 
+Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "MERGE" no-ryan-signoff NOTES_FILE` (R537). Use the full SHA you reviewed and a UTF-8 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The Board and Codex can use the same command with `board` or `codex` in place of `neon`.
+
+Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
+
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 
 ## What the Board checks
