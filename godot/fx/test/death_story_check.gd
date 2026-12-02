@@ -233,7 +233,7 @@ func _five_section_kill(fx, world: Node3D, at: float) -> Dictionary:
 			for event: Dictionary in wreck["cut_events"]: opened[event["section"]] = event["t"]
 			for node: Node3D in wreck["nodes"]:
 				var i := int(node.get_meta("piece_i"))
-				for child in node.get_children():
+				for child in DEATH._split_gas_cards(node):
 					if child.get_meta("fx_picture_kind", "") != GAS_KIND or child in cards: continue
 					var plume := child as MeshInstance3D
 					var mat := plume.material_override as ShaderMaterial
@@ -392,7 +392,7 @@ func _split_gas_probe(fx, s, job: Dictionary, tag: String, snap_time := INF) -> 
 		if w["id"] != s.id: continue
 		for node: Node3D in w["nodes"]:
 			var piece := int(node.get_meta("piece_i"))
-			for child in node.get_children():
+			for child in DEATH._split_gas_cards(node):
 				if child.get_meta("fx_picture_kind", "") != "split_gas": continue
 				var plume := child as MeshInstance3D
 				var mat := plume.material_override as ShaderMaterial

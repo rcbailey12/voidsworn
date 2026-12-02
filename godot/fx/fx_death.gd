@@ -37,6 +37,7 @@ const DEBRIS_WOKEN_S := 1.5   # a plate a wreck section knocks awake is at rest 
 const DEBRIS_VARIANTS := 4
 const WRECK_COOL := 14.0
 const HULK_VENT_TICK := 0.1
+const SPLIT_GAS_MOUNT := ^"SplitGasMount"
 const SEAM_COOL := 3.0        # effect-clock seconds from each section's release, not from the killing blow
 const CAP_METAL := 0
 const CAP_GLASS := 1
@@ -4164,8 +4165,14 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.is_inside_tree(): return
 	var cen: Vector3 = node.get_meta("piece_cen")
+	# Keep the cards in the wreck's local frame without mixing them with its hull geometry.
+	var mount := node.get_node_or_null(SPLIT_GAS_MOUNT) as Node3D
+	if mount == null:
+		mount = Node3D.new()
+		mount.name = SPLIT_GAS_MOUNT.get_name(0)
+		node.add_child(mount)
 	var plume: MeshInstance3D = fx.picture("split_gas", DAMAGE_PLUME.material.bind(fx), "SplitGas")
-	plume.reparent(node, false)
+	plume.reparent(mount, false)
 	plume.position = p - cen
 	plume.extra_cull_margin = length * 2.0
 	plume.set_meta("fx_picture_kind", "split_gas")
@@ -4187,8 +4194,13 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
 	mat.set_shader_parameter("density", (0.87 if clean else 0.87 + dsmoke(s) * 0.23) * (1.0 if thick else 0.76))
-	fx.record_spawn(s, node.to_global(plume.position), false, node.global_transform * Transform3D(Basis.IDENTITY, -cen))
+	fx.record_spawn(s, plume.global_position, false, node.global_transform * Transform3D(Basis.IDENTITY, -cen))
 	fx.later(fx.now + life, _return_split_gas.bind(fx, weakref(plume), int(plume.get_meta("pic_gen"))))
+
+
+static func _split_gas_cards(node: Node3D) -> Array[Node]:
+	var mount := node.get_node_or_null(SPLIT_GAS_MOUNT)
+	return mount.get_children() if mount != null else []
 
 
 static func _return_split_gas(fx, plume_ref: WeakRef, gen: int) -> void:
@@ -4849,6 +4861,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			pc["split_width"] = h.L * 0.04
 		var mesh_start := Time.get_ticks_usec()
 		var mi = MeshInstance3D.new()
+		mi.name = &"WreckHull"
 		mi.mesh = am
 		mi.position = -cen
 		node.add_child(mi)
@@ -5650,9 +5663,8 @@ static func _free_wreck(fx, w: Dictionary) -> void:
 			(n as Node).queue_free()
 	for n in w["nodes"]:
 		if is_instance_valid(n):
-			for child in n.get_children():
-				if child.get_meta("fx_picture_kind", "") == "split_gas":
-					_return_split_gas(fx, weakref(child), int(child.get_meta("pic_gen")))
+			for card in _split_gas_cards(n):
+				_return_split_gas(fx, weakref(card), int(card.get_meta("pic_gen")))
 			(n as Node).queue_free()
 
 

@@ -257,7 +257,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			_read_seam_clock(res, w, fx.now)
 			for nd in w["nodes"]:
 				if not is_instance_valid(nd): continue
-				for child in (nd as Node).get_children():
+				for child in DEATH._split_gas_cards(nd):
 					if not (child is MeshInstance3D) or str(child.get_meta("fx_picture_kind", "")) != "split_gas": continue
 					var gk := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
 					if gas_seen.has(gk): continue

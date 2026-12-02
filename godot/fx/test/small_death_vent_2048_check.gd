@@ -68,7 +68,7 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast")
 		for w: Dictionary in fx.dstate["wrecks"]:
 			split_age = minf(split_age, w["t0"])
 			for part: Node3D in w["nodes"]:
-				for child in part.get_children():
+				for child in DEATH._split_gas_cards(part):
 					if child.get_meta("fx_picture_kind", "") != "split_gas" or not child.get_meta("pic_live", false): continue
 					live += 1
 					var id := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
