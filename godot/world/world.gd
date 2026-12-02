@@ -18,6 +18,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 
 const WS := preload("res://world/world_shaders.gd")
 const SKY := preload("res://world/world_sky.gd")
+const HS_SKY := preload("res://world/sky/hollow_sun_shader.gd")
 const PL := preload("res://world/world_planet.gd")
 const WR := preload("res://world/world_rocks.gd")
 const BAKER := preload("res://world/world_bake.gd")
@@ -92,6 +93,13 @@ var pending_bakes := 0
 # Issue 1434: the battle's sliced load sets this for build(), which then yields a frame between its big steps (and the
 # living terrain's); every other caller leaves it off and build() runs straight through in one call, as before.
 var slice_yield := false
+# Issue 2662 (R512/R517 run 1 look-dev preview): forced sky state, landmarks and single reflection log; off by default.
+var _sky_preview_cfg := {}
+var _sky_landmarks := {}
+var _sky_lamps: Array = []
+var _sky_seed := 0
+var _sky_refl_logged := false
+var _sky_vp: Viewport = null
 
 
 # A sector's map and battles use the same inputs, including rival encounters and
@@ -201,6 +209,10 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	var fac := String(opts.get("fac", "voidsworn"))
 	var hw: Callable = opts["hex_world"]
 	var bseed := int(opts.get("seed", hash(str(view.get("round", 0)) + fac)))
+	_sky_seed = bseed
+	_sky_preview_cfg = opts.get("sky_preview", {}).duplicate(true) if opts.get("sky_preview") is Dictionary else {}
+	_sky_landmarks = {}
+	_sky_refl_logged = false
 	_rng.seed = bseed
 	var map: Dictionary = view.get("map", {}) if view.get("map") is Dictionary else {}
 	var terrain: Dictionary = view.get("terrain", {})
@@ -263,6 +275,8 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		_look["rim_pos"] = _well
 	if not deadstar:
 		system(mk != "planet")
+	if not _sky_preview_cfg.is_empty() and _sky_mat != null:
+		apply_sky_preview(_sky_preview_cfg)
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if slice_yield:
 		await get_tree().process_frame
@@ -515,6 +529,7 @@ func _make_sky(env: Environment, bake := true) -> void:
 	var sh: Shader = SKEEP.of(SKY.SKY)   # issue 1434: one compiled shader per code
 	m.shader = sh
 	var lamps: Array = SKY.lamps(SKY.bake_view(setting))   # issue 1272: bake inputs stay the sector's own
+	_sky_lamps = lamps
 	var lc: Array = []
 	var lr := RandomNumberGenerator.new()
 	lr.seed = int(setting["seed"]) + 9
@@ -569,19 +584,33 @@ func _bake_sky(lamps: Array) -> void:
 	pending_bakes -= 1
 
 
-func _load_sky(lamps: Array) -> void:
+func _sky_hdr_enabled() -> bool:
+	if OS.get_environment("VS_SKY_HDR_BAKE") == "1":
+		return true
+	if OS.get_environment("VS_SKY_HDR_BAKE") == "0":
+		return false
+	return not _sky_preview_cfg.is_empty() and bool(_sky_preview_cfg.get("hdr_sky_bake", true))
+
+
+func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
 	var size := Vector2i(4096, 2048) if quality != "low" else Vector2i(2048, 1024)
 	if OS.has_environment("VS_WORLD_PREVIEW"):   # software rendering in the cloud: small bakes
 		size = Vector2i(768, 384)
-	var key := "sky|%d|%s|%d" % [int(setting["seed"]), setting["region"], size.x]
+	var key := "sky|%d|%s|%d%s" % [int(setting["seed"]), setting["region"], size.x, ("|" + key_tag) if key_tag != "" else ""]
 	var bs: Dictionary = SKY.bake_view(setting)   # issue 1272: a stop mood never rebakes the sector's sky
 	var params := {"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
 		"neb": float(bs["neb"]), "cover": float(bs["cover"]), "dust": float(bs["dust"]), "band": float(bs["band"]),
 		"band_n": bs["band_n"], "feature": bs["feature"], "steps": 48 if quality == "max" else (40 if quality == "high" else 26),
 		"lamp": PackedVector4Array(lamps), "gal": PackedVector4Array(SKY.galaxies(bs))}
-	var code := SKY.bake_code()
+	return {"key": key, "code": SKY.bake_code(), "params": params, "size": size}
+
+
+func _load_sky(lamps: Array) -> void:
+	var inp := _sky_bake_inputs(lamps)
 	var mat := _sky_mat
-	var img: Image = await _baker.bake(key, code, params, size, 32)
+	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
+	var use_hdr := _sky_hdr_enabled()
+	var img: Image = await _baker.bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
 	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
 	var tex := BAKER.texture(img)
 	mat.set_shader_parameter("neb_tex", tex)
@@ -589,6 +618,184 @@ func _load_sky(lamps: Array) -> void:
 	mat.set_shader_parameter("has_neb", 1.0)
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
+
+
+# Issue 1502 / 2662 look-dev helper: rebake the active battle's sky in RGBA8 or RGBA16F and return timing/format stats.
+func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
+	if _baker == null or _sky_mat == null: return {}
+	var inp := _sky_bake_inputs(_sky_lamps, key_tag)
+	var t0 := Time.get_ticks_usec()
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, true, half_float)
+	var img: Image = await _baker.result(req_key)
+	var ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	if img == null or not is_instance_valid(_sky_mat): return {}
+	var tex := BAKER.texture(img)
+	_sky_mat.set_shader_parameter("neb_tex", tex)
+	_sky_mat.set_shader_parameter("has_neb", 1.0)
+	_sky_tex = tex
+	for k in _mats: _sky_into(_mats[k])
+	return {
+		"cache_key": req_key,
+		"half_float_requested": half_float,
+		"format": img.get_format(),
+		"is_rgbah": img.get_format() == Image.FORMAT_RGBAH,
+		"width": img.get_width(),
+		"height": img.get_height(),
+		"has_mipmaps": img.has_mipmaps(),
+		"bytes": img.get_data().size(),
+		"mib": snappedf(float(img.get_data().size()) / (1024.0 * 1024.0), 0.01),
+		"elapsed_ms": snappedf(ms, 0.1),
+		"image": img,
+	}
+
+
+static func _sky_asset(path: String) -> Texture2D:
+	if _sky_assets.has(path):
+		return _sky_assets[path]
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = ResourceLoader.load(path) as Texture2D
+	if tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			tex = ImageTexture.create_from_image(img)
+	if tex != null:
+		_sky_assets[path] = tex
+	return tex
+
+
+func _sync_sky_viewport_scale(override_height := 0.0) -> void:
+	if _sky_mat == null: return
+	var h := override_height
+	if h <= 0.0 and is_inside_tree():
+		var vp := get_viewport()
+		if vp != null:
+			h = float(vp.get_visible_rect().size.y)
+			if _sky_vp != vp:
+				if _sky_vp != null and is_instance_valid(_sky_vp) and _sky_vp.size_changed.is_connected(_sync_sky_viewport_scale):
+					_sky_vp.size_changed.disconnect(_sync_sky_viewport_scale)
+				_sky_vp = vp
+				if not vp.size_changed.is_connected(_sync_sky_viewport_scale):
+					vp.size_changed.connect(_sync_sky_viewport_scale)
+	if h <= 0.0: h = 1080.0
+	var style := float(_sky_mat.get_shader_parameter("star_style"))
+	_sky_mat.set_shader_parameter("star_px_scale", (1080.0 / maxf(h, 720.0)) if style >= 0.5 else 1.0)
+
+
+# Issue 2662 (R512 / R517 run 1 look-dev preview): configure Hollow Sun stage (1..3), P1 galaxy plate,
+# ST-B stars and visible-pass gas detail without campaign or rules wiring.
+func apply_sky_preview(cfg: Dictionary) -> Dictionary:
+	if _sky_mat == null: return {}
+	_sky_preview_cfg = cfg.duplicate(true)
+	var q := String(cfg.get("quality", quality))
+	var low := q == "low"
+	var stage := clampi(int(cfg.get("stage", 0)), 0, 3)
+	var companion := String(cfg.get("companion", ""))
+	var star_mode := String(cfg.get("star_style", "legacy"))
+	var reduce_motion := bool(cfg.get("reduce_motion", false))
+	var reduce_flashing := bool(cfg.get("reduce_flashing", false))
+	var deadstar := bool(setting.get("deadstar", false))
+	var show_sun := stage >= 1 and (not deadstar or bool(cfg.get("force_on_deadstar", false)))
+	var seed_val := int(cfg.get("seed", _sky_seed))
+	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang, _sky_lamps)
+	var turn_inv := Basis(Vector3.UP, -_yaw)
+	if cfg.get("hs_dir_world") is Vector3:
+		var hw := (cfg["hs_dir_world"] as Vector3).normalized()
+		var hs_sky := (turn_inv * hw).normalized()
+		var hb := SKY._tangent_basis(hs_sky, deg_to_rad(float(cfg.get("hs_roll_deg", -11.0))))
+		lm["hs_world"] = hw
+		lm["hs_dir"] = hs_sky
+		lm["hs_right"] = hb[0]
+		lm["hs_up"] = hb[1]
+	if cfg.get("gal_dir_world") is Vector3:
+		var gw := (cfg["gal_dir_world"] as Vector3).normalized()
+		var gal_sky := (turn_inv * gw).normalized()
+		var gb := SKY._tangent_basis(gal_sky, deg_to_rad(float(cfg.get("gal_roll_deg", -8.0))))
+		lm["gal_world"] = gw
+		lm["gal_dir"] = gal_sky
+		lm["gal_right"] = gb[0]
+		lm["gal_up"] = gb[1]
+	if cfg.has("gal_width_deg"):
+		var gwd := float(cfg["gal_width_deg"])
+		lm["gal_half_w"] = deg_to_rad(gwd * 0.5)
+		lm["gal_half_h"] = deg_to_rad(gwd * 0.25)
+
+	if show_sun:
+		var sp := HS_SKY.stage_spec(stage)
+		var hs_ang := deg_to_rad(float(sp["width_deg"]) * 0.5)
+		var hs_cone := minf(hs_ang * 2.25 + 0.025, 0.72)
+		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
+		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
+		_sky_mat.set_shader_parameter("hs_stage", stage)
+		_sky_mat.set_shader_parameter("hs_dir", lm["hs_dir"])
+		_sky_mat.set_shader_parameter("hs_right", lm["hs_right"])
+		_sky_mat.set_shader_parameter("hs_up", lm["hs_up"])
+		_sky_mat.set_shader_parameter("hs_ang", hs_ang)
+		_sky_mat.set_shader_parameter("hs_cos_cone", cos(hs_cone))
+		_sky_mat.set_shader_parameter("hs_gain", float(sp["gain"]) * float(cfg.get("hs_gain_scale", 1.0)))
+		_sky_mat.set_shader_parameter("hs_tilt", float(sp["tilt"]))
+		_sky_mat.set_shader_parameter("hs_r_out", float(sp["r_out"]))
+		_sky_mat.set_shader_parameter("hs_turb", float(sp["turb"]))
+		_sky_mat.set_shader_parameter("hs_doppler", float(sp["doppler"]))
+		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if reduce_flashing else 1.0))
+		_sky_mat.set_shader_parameter("hs_spin_speed", spin_s)
+		_sky_mat.set_shader_parameter("hs_spin_offset", float(cfg.get("spin_offset", 0.0)))
+		_sky_mat.set_shader_parameter("hs_quality", 0 if low else 2)
+		if not low:
+			var dtex := _sky_asset("res://world/sky/hs_disc_detail.png")
+			if dtex != null:
+				_sky_mat.set_shader_parameter("hs_disc_tex", dtex)
+		_sky_mat.set_shader_parameter("sun_k", 0.0)
+		lm["hs_cone"] = hs_cone
+		lm["hs_ang"] = hs_ang
+	else:
+		_sky_mat.set_shader_parameter("hs_enabled", 0.0)
+		_sky_mat.set_shader_parameter("hs_stage", 0)
+		_sky_mat.set_shader_parameter("sun_k", 0.0 if deadstar else 1.0)
+		lm["hs_cone"] = 0.0
+		lm["hs_ang"] = 0.0
+
+	var gal_res := int(cfg.get("galaxy_res", 2048))
+	if gal_res not in [512, 1024, 2048]: gal_res = 2048
+	if companion == "P1":
+		var gtex := _sky_asset("res://world/sky/p1_galaxy_%d.png" % gal_res)
+		var gw_half := float(lm["gal_half_w"])
+		var gh_half := float(lm["gal_half_h"])
+		var gcone := minf(sqrt(gw_half * gw_half + gh_half * gh_half) + 0.015, 0.5)
+		_sky_mat.set_shader_parameter("gal_enabled", 1.0 if gtex != null else 0.0)
+		if gtex != null:
+			_sky_mat.set_shader_parameter("gal_tex", gtex)
+		_sky_mat.set_shader_parameter("gal_dir", lm["gal_dir"])
+		_sky_mat.set_shader_parameter("gal_right", lm["gal_right"])
+		_sky_mat.set_shader_parameter("gal_up", lm["gal_up"])
+		_sky_mat.set_shader_parameter("gal_half_w", gw_half)
+		_sky_mat.set_shader_parameter("gal_half_h", gh_half)
+		_sky_mat.set_shader_parameter("gal_cos_cone", cos(gcone))
+		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 0.92)))
+		lm["gal_cone"] = gcone
+		lm["galaxy_res"] = gal_res
+	else:
+		_sky_mat.set_shader_parameter("gal_enabled", 0.0)
+		lm["gal_cone"] = 0.0
+
+	var stb := star_mode.to_upper() == "STB" or star_mode.to_upper() == "ST-B"
+	_sky_mat.set_shader_parameter("star_style", 1.0 if stb else 0.0)
+	var sf := OS.get_environment("VS_STAR_FLOOR")
+	var default_sf := 0.0 if stb else 0.15
+	_sky_mat.set_shader_parameter("star_floor", float(sf) if sf != "" else default_sf)
+	_sync_sky_viewport_scale(float(cfg.get("viewport_height", 0.0)))
+
+	var gas_det := bool(cfg.get("gas_detail", true)) and not low
+	_sky_mat.set_shader_parameter("gas_detail_k", (0.20 if q == "max" else 0.14) if gas_det else 0.0)
+	_sky_mat.set_shader_parameter("gas_detail_octs", 2 if q == "max" else 1)
+
+	_sky_landmarks = lm
+	if not _sky_refl_logged:
+		_sky_refl_logged = true
+		print("[world] sky reflection capture: stage=%d companion=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
+			stage if show_sun else 0, companion if companion != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
+	return lm
 
 
 # ---------------------------------------------------------------- the system: planet, rings, moons
@@ -807,7 +1014,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	var disc := MeshInstance3D.new()
 	disc.mesh = _annulus(Rsh * 1.2, Rsh * 3.8, 192, 16)
 	var dm := ShaderMaterial.new()
-	var dsh: Shader = SKEEP.of(WS.DISC)   # issue 1434: one compiled shader per code
+	var dsh: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.DISC))   # issue 1434/2662: shared Hollow Sun library
 	dm.shader = dsh
 	dm.set_shader_parameter("r_in", Rsh * 1.2)
 	dm.set_shader_parameter("r_out", Rsh * 3.8)
@@ -822,7 +1029,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	var disc2 := MeshInstance3D.new()
 	disc2.mesh = disc.mesh
 	var dm2 := ShaderMaterial.new()
-	var dsh2: Shader = SKEEP.of(WS.disc_soft())   # issue 1434: one compiled shader per code
+	var dsh2: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.disc_soft()))   # issue 1434/2662: shared Hollow Sun library
 	dm2.shader = dsh2
 	for pn in ["r_in", "r_out", "spin", "gain"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
@@ -833,7 +1040,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	tilt.add_child(disc2)
 	# r18: thin glowing haze just above and below the disc, so it has thickness up close (Muse audit B4.5)
 	if quality != "low":
-		var hsh: Shader = SKEEP.of(WS.DISC_HAZE)   # issue 1434: one compiled shader per code
+		var hsh: Shader = SKEEP.of(HS_SKY.shared_haze_shader(WS.DISC_HAZE))   # issue 1434/2662: shared Hollow Sun library
 		for k in 2:
 			var hz := MeshInstance3D.new()
 			hz.mesh = _annulus(Rsh * 1.15, Rsh * 4.2, 128, 10)
@@ -854,7 +1061,7 @@ func dead_star(c: Vector3, s: float) -> void:
 		qm.size = Vector2(1, 1)
 		lens.mesh = qm
 		var lm := ShaderMaterial.new()
-		var lsh: Shader = SKEEP.of(WS.LENS)   # issue 1434: one compiled shader per code
+		var lsh: Shader = SKEEP.of(HS_SKY.shared_lens_shader(WS.LENS))   # issue 1434/2662: shared Hollow Sun library
 		lm.shader = lsh
 		var half := Rsh * 5.0
 		lm.set_shader_parameter("r_shadow", Rsh * 1.0 / half)
@@ -1054,6 +1261,26 @@ func _on_planet(p: Vector3, pad: float) -> bool:
 	return false
 
 
+# Issue 2662: keep distant rocks and additive wisps off the Hollow Sun and P1 galaxy cones when active.
+func _on_sky_landmark(p: Vector3, pad: float) -> bool:
+	if _sky_landmarks.is_empty():
+		return false
+	var hs_cone := float(_sky_landmarks.get("hs_cone", 0.0))
+	var gal_cone := float(_sky_landmarks.get("gal_cone", 0.0))
+	if hs_cone <= 0.0 and gal_cone <= 0.0:
+		return false
+	var hs_w: Vector3 = _sky_landmarks.get("hs_world", Vector3.ZERO)
+	var gal_w: Vector3 = _sky_landmarks.get("gal_world", Vector3.ZERO)
+	for r in [170.0, 640.0]:
+		var cam := _center + Vector3(0.0, 0.557, 0.83) * float(r)
+		var d := (p - cam).normalized()
+		if hs_cone > 0.0 and acos(clampf(d.dot(hs_w), -1.0, 1.0)) < hs_cone + pad:
+			return true
+		if gal_cone > 0.0 and acos(clampf(d.dot(gal_w), -1.0, 1.0)) < gal_cone + pad:
+			return true
+	return false
+
+
 # Bound the real mesh, including the shader's seeded rotation, rather than assuming every rock is two units long.
 # Use the nearest point along the default and low battle camera's zoom paths, so the cap holds between zoom stops too.
 func _backdrop_scale(nm: String, s: float, p: Vector3, max_length := INF) -> float:
@@ -1114,7 +1341,7 @@ func fields(mk: String, kind: String) -> void:
 		var near := p.z > _hi.z - 20.0
 		p.y = _center.y + (r.randf_range(-40.0, 12.0) if far else (r.randf_range(-140.0, -90.0) if near else r.randf_range(-75.0, -28.0)))
 		var s := 1.6 + 7.0 * pow(r.randf(), 2.5) + (8.0 if r.randf() < 0.06 else 0.0)
-		if _seen_on_board(p, 40.0 + s) or _on_planet(p, 0.05):
+		if _seen_on_board(p, 40.0 + s) or _on_planet(p, 0.05) or _on_sky_landmark(p, 0.03):
 			continue
 		var nm := _pick(kind, r)
 		nm = nm if s > 5.0 else nm + "_lo"
@@ -1131,7 +1358,7 @@ func fields(mk: String, kind: String) -> void:
 		var depth := dist * r.randf_range(0.35, 0.85)
 		var rad := sqrt(dist * dist - depth * depth)
 		var p := _center + Vector3(cos(a) * rad, -depth, sin(a) * rad)
-		if _on_planet(p, 0.03):
+		if _on_planet(p, 0.03) or _on_sky_landmark(p, 0.025):
 			continue
 		var s := (3.0 + depth * 0.035) * (0.5 + 1.6 * pow(r.randf(), 2.0))
 		if _seen_on_board(p, 30.0 + s):
@@ -1341,7 +1568,7 @@ func wisps() -> void:
 		var rad := r.randf_range(300.0, 1500.0)
 		var p := _center + Vector3(cos(a) * rad * 1.2, -r.randf_range(80.0, 520.0), sin(a) * rad)
 		var sz := r.randf_range(180.0, 520.0)
-		if _seen_on_board(p, sz * 0.45) or _through_board(p, sz * 0.45):
+		if _seen_on_board(p, sz * 0.45) or _through_board(p, sz * 0.45) or _on_sky_landmark(p, 0.08):
 			continue
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
 		mm.set_instance_custom_data(i, Color(sz, r.randf(), r.randf(), r.randf()))
@@ -1365,11 +1592,13 @@ func wisps() -> void:
 
 
 static var _wnoise: Texture2D = null
+static var _sky_assets := {}
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
 static func clear_static() -> void:
 	_wnoise = null
+	_sky_assets.clear()
 
 
 static func _wisp_noise() -> Texture2D:
