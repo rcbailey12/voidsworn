@@ -137,7 +137,7 @@ R484 allowed post-playtest work into the Nov 30 build window through about 16:00
 independent outside check by another seat before or straight after merge (effects and exteriors PRs follow the narrower
 rotation in 3.13, R477); a tools-only pull request that other jobs wait on may merge on the Board's diff review while no
 outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
-Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first. Ids: agents-13, claude-04, R132c, R162b, R452.
+Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first. **Auto-merge on green (R533):** when a PR's one reviewer approves (2.10), the reviewer or the Board turns on squash auto-merge (`gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`) and the PR merges itself once "All checks" is green (ruleset "main: All checks green", admins exempt for the Board's FINDINGS and LOOP pushes). The Board can hold any PR by turning auto-merge off. Ids: agents-13, claude-04, R132c, R162b, R452, R533.
 
 2.3 **Review every pull request by its diff, never its title, then sweep its impact** (every caller, saves and old profiles,
 the Godot rules and their saved results, every UI path, which tests really ran), then the pictures. Merge only on green, and only after every check
