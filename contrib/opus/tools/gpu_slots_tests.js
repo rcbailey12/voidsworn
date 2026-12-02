@@ -299,10 +299,14 @@ async function main() {
   const rs = new Slots(raceRoot);
   assert(rs.read('gpu_slot_1') && rs.read('gpu_slot_2'));
   // Cancel the third shared waiter, then queue solo before releasing either slot.
-  const blocked = claims.find(p => !p.done); killTestChild(blocked); await blocked.result;
+  const blocked = claims.find(p => !p.done);
+  await Promise.all([
+    killTestChild(blocked, 'SIGTERM', { timeoutMs: 5000, label: 'blocked fake GPU client' }),
+    blocked.result,
+  ]);
   const cancelled = claim(workers[3], 'solo');
   await until(() => !!rs.read('gpu_solo'));
-  killTestChild(workers[3]);
+  await killTestChild(workers[3]);
   await until(() => cancelled.done, 20000);
   const cancelResult = await cancelled.result;
   assert.notEqual(cancelResult.code, 0); assert.match(cancelResult.error, /cancelled/i);
@@ -338,9 +342,7 @@ async function main() {
   put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   const shared = await newcomer.result; assert.equal(shared.code, 0, shared.error);
   // A process that dies while holding a slot is replaced, without manual cleanup.
-  const workerExit = workers[2].exitCode !== null || workers[2].signalCode !== null
-    ? Promise.resolve() : new Promise(resolve => workers[2].once('exit', resolve));
-  killTestChild(workers[2]); await workerExit;
+  await killTestChild(workers[2]);
   const replacement = await claim(workers[0]).result;
   assert.equal(replacement.code, 0, replacement.error);
   assert.equal(rs.read('gpu_slot_1').pid, workers[0].pid);
@@ -554,8 +556,7 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
     await until(() => fs.existsSync(lifeMarker));
     const { pid: childPid } = JSON.parse(fs.readFileSync(lifeMarker, 'utf8'));
     try {
-      if (!failedKill) killTestChild(watchdog);
-      const stopped = await watchdog.result;
+      const [stopped] = await Promise.all([watchdog.result, failedKill ? undefined : killTestChild(watchdog)]);
       assert.notEqual(stopped.code, 0, stopped.output);
       assert(testPidExists(childPid), 'the probe must outlive its watchdog');
       const held = rs.read('gpu_slot_1');
@@ -599,6 +600,16 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
   assert.equal(rs.read('gpu_solo'), null); assert.equal(rs.read('gpu_slot_1'), null);
   pass('Windows automatic timing claim waits solo, blocks arrivals, excludes queue time and releases after measurement');
 }
-main().catch(e => { console.error(e.stack); process.exitCode = 1; }).finally(() => {
-  for (const p of children) killTestChild(p);
+function reportFailure(error) { console.error(error.stack); process.exitCode = 1; }
+main().catch(reportFailure).finally(async () => {
+  await Promise.all(children.map(async child => {
+    try {
+      await killTestChild(child);
+    } catch (error) {
+      reportFailure(error);
+      // A refused kill must fail the test, not keep the test runner alive on open handles.
+      child.unref();
+      for (const stream of child.stdio) stream?.destroy();
+    }
+  }));
 });

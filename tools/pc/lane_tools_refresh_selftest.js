@@ -108,7 +108,7 @@ assert.match(script, /Write-Step \$message[^\n]+\n  if \(\$restoreFailed\) \{ ex
 // Issue 1186 (Artoo on PR 1334): the refresh takes every arm's slot lock, even for a slot that does not exist yet, so a
 // first launch of a fresh arm during a paused refresh is refused before it starts.
 assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-WorkhorseSlots /, 'the work217 refresh holds every slot lock');
-{
+async function checkFirstLaunchSlot() {
   const os = require('node:os');
   const { spawn, spawnSync } = require('node:child_process');
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
@@ -154,7 +154,7 @@ assert.match(script, /if \(\$seat -eq 'work217'\) \{ \$checkoutLock = @\(Lock-Wo
       fs.writeFileSync(release, 'go');
       // The fixture exits on its own after releasing the locks. Windows can return EPERM if killed as it exits.
       if (refresh && !until(() => readText(done) === 'released', 5000)) {
-        killTestChild(refresh);
+        await killTestChild(refresh);
       }
       removeTestDir(dir);
     }
@@ -507,13 +507,13 @@ function Move-LaneTools([string]$From, [string]$To) {
   }
 }
 
-console.log('PASS: lane tools refresh keeps old tools, refuses busy lanes, cleans failed swaps, stamps build and installs tools_live');
-console.log('PASS: watcher contract rejects non-root copies and logs both tool versions before the job');
-{
+checkFirstLaunchSlot().then(() => {
+  console.log('PASS: lane tools refresh keeps old tools, refuses busy lanes, cleans failed swaps, stamps build and installs tools_live');
+  console.log('PASS: watcher contract rejects non-root copies and logs both tool versions before the job');
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const r = require('node:child_process').spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass',
     '-File', path.join(__dirname, 'lane_processes_selftest.ps1')], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
   assert.equal(r.status, 0, r.error || r.stdout + r.stderr);
   assert.match(r.stdout, /^PASS: checkout holder and aged-process inventory/m);
   console.log(r.stdout.trim());
-}
+}).catch(error => { console.error(error); process.exitCode = 1; });

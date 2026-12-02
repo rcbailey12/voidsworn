@@ -73,18 +73,22 @@ async function heldDirectory() {
   }
 }
 
-function exitedChild(child) {
+async function exitedChild(child) {
   assert.equal(testPidExists(child.pid), false);
   child.kill = () => assert.fail('attempted to signal a child known to have exited');
-  assert.equal(killTestChild(child), false);
+  assert.equal(await killTestChild(child), false);
 
   const kill = process.kill;
   try {
     for (const code of ['ESRCH', 'EPERM']) {
-      process.kill = () => { throw fault(code, 'kill'); };
+      process.kill = (pid, signal) => {
+        if (signal === 0) return kill(pid, signal);
+        throw fault(code, 'kill');
+      };
       assert.equal(killTestPid(child.pid), false);
     }
     if (process.platform === 'win32') {
+      process.kill = () => { throw fault('EPERM', 'kill'); };
       assert.equal(testPidExists(child.pid), false, 'EPERM still checks that the PID is gone');
       assert.equal(testPidExists(process.pid), true, 'EPERM must not mark a live PID gone');
     }
@@ -96,19 +100,23 @@ function exitedChild(child) {
 }
 
 async function lateKillError() {
-  // Model the window before Node has reported the exit. Some native failures
-  // throw, others emit an error. Deliver the event after killTestChild returns.
-  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
-  child.kill = () => { throw fault('ESRCH', 'kill'); };
-  assert.equal(killTestChild(child), false);
-  child.kill = () => {
-    setImmediate(() => child.emit('error', fault('EPERM', 'kill')));
-    return false;
-  };
-  assert.equal(killTestChild(child), false);
-  child.exitCode = 0;
-  await new Promise(resolve => setImmediate(resolve));
-  assert.throws(() => child.emit('error', fault('EPERM', 'spawn')), { code: 'EPERM', syscall: 'spawn' });
+  for (const code of ['ESRCH', 'EPERM']) {
+    // Node has not reported the exit yet. A kill error can also arrive after it does.
+    const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+    child.kill = () => {
+      setImmediate(() => {
+        child.exitCode = 0;
+        child.emit('exit', 0, null);
+      });
+      if (code === 'ESRCH') throw fault(code, 'kill');
+      setImmediate(() => child.emit('error', fault(code, 'kill')));
+      return false;
+    };
+    assert.equal(await killTestChild(child), false);
+    assert.equal(child.exitCode, 0, 'teardown waits for the exit event');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.throws(() => child.emit('error', fault('EPERM', 'spawn')), { code: 'EPERM', syscall: 'spawn' });
+  }
 
   const watched = new EventEmitter();
   const errors = [];
@@ -118,8 +126,46 @@ async function lateKillError() {
   assert.deepEqual(errors.map(error => error.code), ['EINVAL']);
 }
 
+async function deniedLiveChild() {
+  const child = spawn(process.execPath, ['-e', `
+    process.once('message', () => process.exit(0));
+    setTimeout(() => process.exit(1), 15000);
+    process.send('ready');
+  `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+  const closed = new Promise(resolve => child.once('close', (...status) => resolve(status)));
+  try {
+    const [ready] = await once(child, 'message');
+    assert.equal(ready, 'ready');
+    const denied = { code: 'ETIMEDOUT', message: new RegExp(`PID ${child.pid} did not exit within 200 ms.*EPERM`) };
+    for (const emitted of [false, true]) {
+      child.kill = () => {
+        if (!emitted) throw fault('EPERM', 'kill');
+        setImmediate(() => child.emit('error', fault('EPERM', 'kill')));
+        return false;
+      };
+      await assert.rejects(async () => killTestChild(child, 'SIGTERM', { timeoutMs: 200 }), denied);
+      assert.equal(testPidExists(child.pid), true, 'the denied kill did not stop the child');
+    }
+
+    const kill = process.kill;
+    try {
+      process.kill = (pid, signal) => {
+        if (pid === child.pid && signal !== 0) throw fault('EPERM', 'kill');
+        return kill(pid, signal);
+      };
+      assert.throws(() => killTestPid(child.pid, 'SIGTERM', 200), denied);
+    } finally {
+      process.kill = kill;
+    }
+  } finally {
+    if (child.connected) child.send('stop');
+    assert.deepEqual(await closed, [0, null]);
+  }
+}
+
 (async () => {
-  exitedChild(await heldDirectory());
+  await exitedChild(await heldDirectory());
+  await deniedLiveChild();
   await lateKillError();
-  console.log('PASS teardown retries held folders and tolerates late kill errors without hiding other failures');
+  console.log('PASS teardown retries held folders, tolerates late kill errors and fails on a denied kill with a live child');
 })().catch(error => { console.error(error); process.exitCode = 1; });
