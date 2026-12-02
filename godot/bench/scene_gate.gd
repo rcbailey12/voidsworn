@@ -17,10 +17,11 @@ extends Node
 #   godot --path godot --rendering-method forward_plus --resolution 1920x1080 res://bench/scene_gate.tscn -- --out DIR
 #         [--sessions 3] [--warmup 120] [--frames 720] [--modes base,shadows_off,...] [--camera engagement|turn]
 #         [--build-wait-s 180] (a cold clone that bakes its skies first needs longer)
+#         [--nebula_wake false] (for a matched wake-off timing run)
 #
 # Writes DIR/scene_gate.json (every mode, every session, plus the scene's per-ship and per-class counts) and
 # DIR/scene_base.png (the base scene as measured). Modes, each on a freshly built battle:
-#   base         everything on
+#   base         everything on, with the player's nebula wake setting (on by default)
 #   shadows_off  no shadow maps (the key light's 4 split directional shadow, and any other light)
 #   msaa_2x      MSAA 2x instead of 4x
 #   msaa_off     no MSAA
@@ -33,7 +34,7 @@ extends Node
 #   fleet_x2     a visual copy of every hull hovering above it (40 hulls), effects as base
 #   deaths       base plus three ship deaths during the measured frames
 #   floor        nothing but the board and the sky (no ships, world, HUD or effects)
-#   wake_idle    issue 1079: base with the nebula wake prototype on, ships still (wake_full: every wake point live, worst case)
+#   wake_idle    force the nebula wake on, ships still (wake_full: every wake point live, worst case)
 # --trace (issue 220): in the base and deaths modes, also write DIR/trace_<mode>_s<session>.json, one row per measured
 # frame: frame, process, physics, render CPU and GPU ms, the effects system's own main-thread sections (fx.prof, ms),
 # new pipeline compiles by kind, volleys fired and objects created that frame; and add a per-section summary of the
@@ -61,6 +62,7 @@ const PG := preload("res://render/placeholder_guard.gd")
 const SV := preload("res://render/ship_view.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const LSPLIT := preload("res://fx/fx_layers.gd")
+const PlayerSettings := preload("res://main/player_settings.gd")
 
 const RES := Vector2i(1920, 1080)
 const MODES := ["base", "shadows_off", "msaa_2x", "msaa_off", "fx_off", "post_off", "hud_off", "world_off", "ships_off",
@@ -186,6 +188,7 @@ func _run() -> void:
 	var modes: Array = MODES.duplicate()
 	if args.has("modes"):
 		modes = Array(str(args["modes"]).split(",", false))
+	var wake := PlayerSettings.nebula_wake(PlayerSettings.read_saved(), args)
 	report = {"adapter": RenderingServer.get_video_adapter_name(), "vendor": RenderingServer.get_video_adapter_vendor(),
 		"api_version": RenderingServer.get_video_adapter_api_version(), "godot": Engine.get_version_info(),
 		"renderer": RenderingServer.get_current_rendering_method(), "driver": OS.get_video_adapter_driver_info(),
@@ -201,7 +204,7 @@ func _run() -> void:
 		if s % 2 == 1:
 			order.reverse()
 		for m in order:
-			var row: Dictionary = await _mode(str(m), s)
+			var row: Dictionary = await _mode(str(m), s, wake)
 			if row.is_empty() or PG.stop_if_any():
 				return
 			row["session"] = s + 1
@@ -657,7 +660,7 @@ func _save() -> void:
 	f.close()
 
 
-func _build(mode: String, seed: int) -> bool:
+func _build(mode: String, seed: int, wake := false) -> bool:
 	HULL.reset_late()   # issue 376: count only the shaders this battle first builds after its warm-up
 	b = BattleScene.instantiate()
 	b.external = true
@@ -667,8 +670,7 @@ func _build(mode: String, seed: int) -> bool:
 	b.args["no-tips"] = true
 	if mode in ["fx_off", "floor"]:
 		b.args["nofx"] = true
-	if mode.begins_with("wake_"):
-		b.args["nebula_wake"] = "true"   # issue 1079: the nebula wake prototype, off in every other mode
+	b.args["nebula_wake"] = str(wake or mode.begins_with("wake_"))
 	var sc := {"seed": seed, "sector": 3, "admiral": "vex", "fleet": FLEET.duplicate(), "enemies": ENEMIES.duplicate(),
 		"fac": "corsair", "obj": "rout", "shape": "open", "map": str(args.get("map", "storm")), "dep": "line", "kind": "battle"}
 	var api = API.new()
@@ -822,11 +824,11 @@ func _apply(mode: String) -> void:
 				sv.visible = false
 
 
-func _mode(mode: String, s: int) -> Dictionary:
+func _mode(mode: String, s: int, wake: bool) -> Dictionary:
 	rng.seed = 2070 + s
 	volleys_on = false
 	volley_t = 0.0
-	if not await _build(mode, 4207) or PG.stop_if_any():
+	if not await _build(mode, 4207, wake) or PG.stop_if_any():
 		return {}
 	_apply(mode)
 	if mode == "caps":
@@ -928,6 +930,7 @@ func _mode(mode: String, s: int) -> Dictionary:
 	var late: Array = HULL.late_shader_names()
 	var row := {"mode": mode, "frames": n, "warmup": warm, "seconds": (Time.get_ticks_usec() - t0) / 1e6,
 		"viewport": [vp.get_visible_rect().size.x, vp.get_visible_rect().size.y], "msaa_3d": vp.msaa_3d,
+		"nebula_wake": b.world != null and b.world.nebula_wake,
 		"scaling_3d": vp.scaling_3d_scale, "volleys": b.gfx.stats.get("volleys", 0) if b.gfx != null else 0,
 		"cap_k": float(args.get("capk", 1.0)) if b.gfx != null else 1.0,
 		"damage_counts": b.gfx.damage_counts() if b.gfx != null else {},
@@ -988,9 +991,9 @@ func _mode(mode: String, s: int) -> Dictionary:
 		var tf := FileAccess.open(out.path_join("trace_%s_s%d.json" % [mode, s + 1]), FileAccess.WRITE)
 		tf.store_string(JSON.stringify(tr) + "\n")
 		tf.close()
-	print("[scene_gate] %d %s gpu %.3f frame %.3f cpu %.3f dc %d+%d prims %d+%d" % [s + 1, mode, row["gpu_median"],
+	print("[scene_gate] %d %s gpu %.3f frame %.3f cpu %.3f dc %d+%d prims %d+%d nebula_wake=%s" % [s + 1, mode, row["gpu_median"],
 		row["frame_median"], row["cpu_median"], int(row["dc_vis_median"]), int(row["dc_sh_median"]),
-		int(row["prim_vis_median"]), int(row["prim_sh_median"])])
+		int(row["prim_vis_median"]), int(row["prim_sh_median"]), str(row["nebula_wake"])])
 	print("[scene_gate] %d %s late shaders after warm-up (issue 376): %d" % [s + 1, mode, late.size()])
 	for line in late:
 		print("[scene_gate]   late shader " + str(line))
