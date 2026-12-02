@@ -7,6 +7,7 @@ rem   BEFORE_SHA  optional exact 40-hex base commit SHA for Map/Podium and #1502
 rem               (defaults to main base 3a4ed12f9dd4df7391fc879cecb537934b1f5197).
 rem Isolation (RULEBOOK 3.4 / 3.5):
 rem   - Fresh isolated checkouts inside %OJ_OUT%\old and %OJ_OUT%\new (OJ_SLOTS=0; never touches shared slots).
+rem   - Fresh isolated world bake caches inside %OJ_OUT%\world_cache_new and %OJ_OUT%\world_cache_old (VS_WORLD_CACHE).
 rem   - Both AFTER_SHA and BEFORE_SHA are checked out and verified BEFORE any GPU capture runs.
 rem   - Both checkouts are kept (OJ_KEEP_CHECKOUTS=1); tail verifies Ryan's options and calls %JW% end directly
 rem     so zero files are written outside %OJ_OUT% (no dropcheckouts, no dropwait, no relay_*.txt beside attempt).
@@ -48,6 +49,8 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 set "RAW=%OJ_OUT%\raw"
 set "BENCH207=%OJ_OUT%\bench207"
 set "REVIEW=%OJ_OUT%\sheets"
+set "CACHE_NEW=%OJ_OUT%\world_cache_new"
+set "CACHE_OLD=%OJ_OUT%\world_cache_old"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"
 set "MP_SCRIPT=%OJ_OUT%\capture_map_podium.gd"
 set "BAND_SCRIPT=%OJ_OUT%\capture_banding_ab.gd"
@@ -59,6 +62,11 @@ mkdir "%BENCH207%"
 if errorlevel 1 (call "%JW%" fail "create bench207 output folder" & goto tail)
 mkdir "%REVIEW%"
 if errorlevel 1 (call "%JW%" fail "create sheets output folder" & goto tail)
+mkdir "%CACHE_NEW%"
+if errorlevel 1 (call "%JW%" fail "create world_cache_new folder" & goto tail)
+mkdir "%CACHE_OLD%"
+if errorlevel 1 (call "%JW%" fail "create world_cache_old folder" & goto tail)
+set "VS_WORLD_CACHE=%CACHE_NEW%"
 
 rem ---- Phase 1: Resolve and check out BOTH BEFORE_SHA (old) and AFTER_SHA (new) upfront before any GPU work
 call "%HEAD%" checkout old "%BEFORE%"
@@ -121,6 +129,7 @@ findstr /c:"[scene_gate] DONE" "%OJ_OUT%\log_scene_gate_207.txt" > nul
 if errorlevel 1 (call "%JW%" fail "scene_gate_207 missing DONE marker" & goto tail)
 
 rem ---- Phase 2: Base (BEFORE_SHA, already checked out in Phase 1) Map/Podium and #1502 base banding captures
+set "VS_WORLD_CACHE=%CACHE_OLD%"
 set "PICTURE_SOURCE_REPO=%OLD_REPO%"
 set "JW_STEP=import old assets"
 call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OLD_REPO%\godot" --import > "%OJ_OUT%\import_old.txt" 2>&1

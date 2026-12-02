@@ -101,7 +101,7 @@ def make_radiance_metrics_tile(rad: dict, tw: int, th: int) -> Image.Image:
     ctrl_ok = bool(rad.get("canary_positive_control_fired", False))
     zero_ok = bool(rad.get("zero_cubemap_refresh_during_shear", False))
     lines = [
-        ("Isolated Radiance + Update Canary", "#f8fafc", f_hd),
+        ("Radiance Counts (diagnostic, not proven)", "#f8fafc", f_hd),
         (f"Sun-only in cubemap: {rad.get('sun_present_in_cubemap', False)} (d={sun_d.get('max_diff', 0):.3f})", "#86efac" if rad.get("sun_present_in_cubemap") else "#fca5a5", f_tx),
         (f"P1-only in cubemap: {rad.get('galaxy_present_in_cubemap', False)} (d={gal_d.get('max_diff', 0):.3f})", "#86efac" if rad.get("galaxy_present_in_cubemap") else "#fca5a5", f_tx),
         (f"Canary 60f shear updates: {updates} (ctrl={ctrl_ok})", "#86efac" if (ctrl_ok and updates == 0) else "#fca5a5", f_tx),
@@ -476,7 +476,7 @@ def main() -> None:
             f"Binding #207 (RULEBOOK 3.9 ceiling 12.5 ms): base 1080p frame={b207['base_frame_median_ms']:.2f}ms "
             f"(n={b207['base_samples']}, {'PASS' if b207['passes_1080p_frame_12_5ms'] else 'FAIL'}) | "
             f"res_2160 4K gpu={b207['res2160_gpu_median_ms']:.2f}ms (n={b207['res2160_samples']}, "
-            f"{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}) | 1% parity={band_cmp['all_within_1pct']}"
+            f"{'PASS' if b207['passes_4k_gpu_12_5ms'] else 'FAIL'}) | 1% parity (diagnostic, not proven)={band_cmp['all_within_1pct']}"
         )
     else:
         gate_line = f"Binding #207 (RULEBOOK 3.9 ceiling 12.5 ms): INVALID OR MISSING SAMPLES (base_valid={b207.get('base_valid')}, 4k_valid={b207.get('res2160_valid')})"
@@ -487,7 +487,7 @@ def main() -> None:
     fw, fh = 360, 210
     sheet_f = Image.new("RGB", (16 + 4 * (fw + 8), 720), (12, 15, 22))
     df = ImageDraw.Draw(sheet_f)
-    df.text((12, 8), "Sheet F: Map & Podium Before/After (Top) & Isolated Sun/Galaxy Radiance Probes + Update Canary (Bottom)", font=f_title, fill="white")
+    df.text((12, 8), "Sheet F: Map & Podium Before/After (Top) & Radiance Probes / Counts (diagnostic, not proven) (Bottom)", font=f_title, fill="white")
     src_f = []
     f_top = [
         ("Map Sector 3 BEFORE (main)", "before_map_hollow_sun.png"),
@@ -552,14 +552,14 @@ def main() -> None:
         f"- RGBA8 (ordinary Run 1 default): `{b8.get('mib', '?')} MiB` ({b8.get('bytes', '?')} B), cold bake `{b8.get('cold_bake_ms', '?')} ms`, warm disk load `{b8.get('warm_disk_load_ms', '?')} ms`",
         f"- RGBA16F (preview / opt-in): `{b16.get('mib', '?')} MiB` ({b16.get('bytes', '?')} B), cold bake `{b16.get('cold_bake_ms', '?')} ms`, warm disk load `{b16.get('warm_disk_load_ms', '?')} ms`, delta `+{bake_ab.get('vram_delta_mib', '?')} MiB`",
         "",
-        "## 4. Isolated Radiance Probes, Canary Update Counter, Motion, Stars & True #1502 A/B",
+        "## 4. Radiance Counts & #1502 Banding Parity (diagnostic, not proven)",
         "",
         f"- Isolated Sun-only in cubemap: `{rad.get('sun_present_in_cubemap')}` (max_diff `{rad.get('sun_only_sphere_diff', {}).get('max_diff')}`)",
         f"- Isolated P1-only in cubemap: `{rad.get('galaxy_present_in_cubemap')}` (max_diff `{rad.get('gal_only_sphere_diff', {}).get('max_diff')}`)",
-        f"- Live cubemap update canary: `cubemap_updates_during_60f_shear={rad.get('cubemap_updates_during_60f_shear')}`, positive control fired=`{rad.get('canary_positive_control_fired')}` (`r0={rad.get('canary_r_t0')}`, `r60={rad.get('canary_r_t60')}`, `dirty={rad.get('canary_r_after_dirty')}`), zero refresh verdict=`{rad.get('zero_cubemap_refresh_during_shear')}`",
+        f"- Radiance refresh counts (diagnostic, not proven): `cubemap_updates_during_60f_shear={rad.get('cubemap_updates_during_60f_shear')}`, positive control fired=`{rad.get('canary_positive_control_fired')}` (`r0={rad.get('canary_r_t0')}`, `r60={rad.get('canary_r_t60')}`, `dirty={rad.get('canary_r_after_dirty')}`)",
         f"- ST-B isolated 45-deg pinpoint count: `{pin_cnt}` (RULEBOOK 10.11 target ~400)",
         f"- Motion t=0s vs t=10s changed pixels: `{m_px}`; Reduce Motion t=0s vs t=10s bit-identical: `{rm_ok}`",
-        f"- #1502 true BEFORE_SHA vs AFTER_SHA banding comparison (all within 1% brightness parity=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
+        f"- #1502 banding parity (diagnostic, not proven; all_within_1pct=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
         "",
     ])
     gate_ok = bool(b207.get("present")) and bool(b207.get("passes_rulebook_3_9")) and bool(band_cmp.get("all_within_1pct"))
