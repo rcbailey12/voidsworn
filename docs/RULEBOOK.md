@@ -286,7 +286,7 @@ Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, C
 come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
 the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
 opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse does
-not review actual work (R528). Use the independent-audit checks for the work listed in 3.13. **Small fixes are made, not re-run (R534):** a review note the reviewer or the Board can fix in a few lines is fixed on the branch by them; only real rework goes back as a new agent run. **One picture sheet per job (R534):** a visual job gets one GPU capture and sheet when its fixes are done, not a fresh capture after every small fix.
+not review actual work (R528). Use the independent-audit checks for the work listed in 3.13. **Small fixes are made, not re-run (R534):** a review note the reviewer or the Board can fix in a few lines is fixed on the branch by them; only real rework goes back as a new agent run. **One picture sheet per job (R534):** a visual job gets one GPU capture and sheet when its fixes are done, not a fresh capture after every small fix. **Game work first (R535):** lanes go to roadmap game work; runner and tooling jobs run only when something is actually broken (Ryan, Dec 2 2026 17:48 UTC).
 Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
