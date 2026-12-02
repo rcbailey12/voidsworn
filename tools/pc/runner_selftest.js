@@ -2499,6 +2499,7 @@ async function testRunnerStartChecks() {
   assert.equal(profileTest.code, 0, profileTest.text);
   console.log(profileTest.text.trim());
   if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2731')) { await testProfileGuard(); await testSmokeDryRun(); await testChainRelease(); shell.assertHealthy(); return; }
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
   await testWorkhorseSlots();
