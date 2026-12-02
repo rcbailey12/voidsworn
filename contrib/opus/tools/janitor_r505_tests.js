@@ -244,6 +244,7 @@ try {
   put(path.join(nightBench, 'done.txt'), 'PASS\n');
   put(path.join(nightBench, 'sheets/proof.png'), 'nightly sheet');
   dateTree(nightBench, old);
+  put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_e board_h board_k board_l\n');
   const nightSettings = put(path.join(root, 'work217/runner_settings.txt'), 'min_free_gb=60\njanitor_free_gb=120\n');
   const nightly = (day, mb) => ps(janitor, ['--nightly'], {
     PC_TEST_JANITOR_NOW: `2026-12-${day}T09:30:00Z`, PC_TEST_SPACE_FREE_MB: String(mb),
@@ -255,6 +256,7 @@ try {
   const deepNight = nightly('04', 100000);
   assert.match(deepNight, /deep look bench home removed/);
   assert(!exists(nightBench) && !exists(retry), deepNight);
+  for (const dir of newLanes.flat()) assert(exists(dir), `nightly must keep live lane storage: ${dir}`);
   const salvage = path.join(root, 'salvage');
   const original = path.join(salvage, `slot_deepseek_${path.basename(retry)}`);
   const evidence = dir => Object.fromEntries(fs.readdirSync(dir).sort().map(n => [n, fs.readFileSync(path.join(dir, n))]));
@@ -374,6 +376,23 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
   const fallback = background('03');
   assert.match(fallback.output, /WARNING: tools_live janitor unavailable .*using lane copy/);
   assertReceipt(fallback.log, path.join(path.dirname(runner), 'janitor.ps1'), 0);
+
+  // Fail disk reads only after the scan. The alert path must not lose the exit receipt.
+  put(current, `${version}\n`);
+  const installed = path.join(liveTools, 'janitor.ps1');
+  const janitorSource = fs.readFileSync(installed, 'utf8');
+  const summaryHook = 'function Write-CleanupKinds($mode) {';
+  assert(janitorSource.includes(summaryHook));
+  put(installed, janitorSource.replace(summaryHook,
+    `${summaryHook}\n  $env:PC_TEST_SPACE_FREE_MB = 'fixture final space read failure'`));
+  const noFinalSpace = background('00', { PC_TEST_JANITOR_NOW: '2026-12-06T14:00:00Z' });
+  assert.match(noFinalSpace.log, /^janitor --low-space at /m);
+  assert.match(noFinalSpace.log, /^free space before: 104857600000 bytes/m);
+  assert.match(noFinalSpace.log, /^time: TEMP folders done/m);
+  assert.match(noFinalSpace.log, /^could not read final free space: .*fixture final space read failure/m);
+  assert.match(noFinalSpace.log, /^free space after: unavailable/m);
+  assert.match(noFinalSpace.log, /^observed space freed: unavailable/m);
+  assert.match(noFinalSpace.log, /janitor exited with code 0\s*$/);
   for (const [file, lock] of [['codex_issue.ps1', '$lock = [IO.File]::Open'], ['work_issue.ps1', '$slotLock = Open-HeldLock']]) {
     const source = fs.readFileSync(path.join(tools, file), 'utf8');
     const waitAt = source.indexOf('Wait-PcDiskBeforeCheckout');

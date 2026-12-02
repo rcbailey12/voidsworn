@@ -1447,37 +1447,45 @@ try {
   $exitCode = 1
   Log "janitor stopped: $($_.Exception.Message)"
 } finally {
-  if ($startedScan) {
-    if ($script:plannedFreeTally) { $script:wouldFreeBytes += (Complete-FreeTally $script:plannedFreeTally).Free }
-    $verb = if ($dryRun) { 'would be freed' } else { 'freed' }
-    Write-CleanupKinds $verb
-    Log ("space ${verb}: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals; hard links shared outside the removal set are not counted; $($script:cannotRemoveCount) folders another account owns cannot be removed and are not counted" -f ($script:wouldFreeBytes / 1GB))
-  }
-  if ($script:log) {
-    if ($null -eq $freeBefore) { Log 'free space before: unavailable' }
-    try { if ($drive) { $after = Read-PcFreeBytes $drive } }
-    catch { Log "could not read final free space: $($_.Exception.Message)" }
-    if ($null -eq $after) { Log 'free space after: unavailable' }
-    else { Log ("free space after: $after bytes ({0:N1} GB)" -f ($after / 1GB)) }
-    if ($null -ne $after -and $null -ne $freeBefore) {
-      Log ('observed space freed: {0:N3} GB (disk free space change)' -f (($after - $freeBefore) / 1GB))
-    } else { Log 'observed space freed: unavailable' }
-    if ($startedScan) { Log 'all done' }
-  } elseif ($startedScan) {
-    Log "free space after: $(Read-PcFreeBytes $drive) bytes"
-    Log 'all done'
-  }
-  if ($reportDisk -and ($startedScan -or $script:diskReasons.Count)) {
-    $reasons = $script:diskReasons.ToArray()
-    if (-not $reasons.Count) { $reasons = @('No further safe cleanup candidates were found.') }
-    if ($reasons.Count -eq 201) { $reasons += 'More kept items are listed in the janitor log.' }
-    Update-PcDiskAlert $root (Read-PcFreeBytes $drive) $disk.Floor $reasons -Fallback:(-not $startedScan)
-  }
   try {
-    if ($script:log) {
-      Log "janitor exited with code $exitCode"
-      $script:log.Dispose()
+    if ($startedScan) {
+      if ($script:plannedFreeTally) { $script:wouldFreeBytes += (Complete-FreeTally $script:plannedFreeTally).Free }
+      $verb = if ($dryRun) { 'would be freed' } else { 'freed' }
+      Write-CleanupKinds $verb
+      Log ("space ${verb}: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals; hard links shared outside the removal set are not counted; $($script:cannotRemoveCount) folders another account owns cannot be removed and are not counted" -f ($script:wouldFreeBytes / 1GB))
     }
-  } finally { if ($lock) { $lock.Dispose() } }
+    if ($script:log) {
+      if ($null -eq $freeBefore) { Log 'free space before: unavailable' }
+      try { if ($drive) { $after = Read-PcFreeBytes $drive } }
+      catch { Log "could not read final free space: $($_.Exception.Message)" }
+      if ($null -eq $after) { Log 'free space after: unavailable' }
+      else { Log ("free space after: $after bytes ({0:N1} GB)" -f ($after / 1GB)) }
+      if ($null -ne $after -and $null -ne $freeBefore) {
+        Log ('observed space freed: {0:N3} GB (disk free space change)' -f (($after - $freeBefore) / 1GB))
+      } else { Log 'observed space freed: unavailable' }
+      if ($startedScan) { Log 'all done' }
+    } elseif ($startedScan) {
+      Log "free space after: $(Read-PcFreeBytes $drive) bytes"
+      Log 'all done'
+    }
+    if ($reportDisk -and $null -ne $after -and ($startedScan -or $script:diskReasons.Count)) {
+      try {
+        $reasons = $script:diskReasons.ToArray()
+        if (-not $reasons.Count) { $reasons = @('No further safe cleanup candidates were found.') }
+        if ($reasons.Count -eq 201) { $reasons += 'More kept items are listed in the janitor log.' }
+        Update-PcDiskAlert $root $after $disk.Floor $reasons -Fallback:(-not $startedScan)
+      } catch { Log "disk alert could not be updated: $($_.Exception.Message)" }
+    }
+  } catch {
+    $exitCode = 1
+    Log "janitor finalization failed: $($_.Exception.Message)"
+  } finally {
+    try {
+      if ($script:log) {
+        try { Log "janitor exited with code $exitCode" }
+        finally { $script:log.Dispose() }
+      }
+    } finally { if ($lock) { $lock.Dispose() } }
+  }
 }
 exit $exitCode
