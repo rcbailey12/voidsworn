@@ -6,6 +6,7 @@ const WorldSky := preload("res://world/world_sky.gd")
 const Lens := preload("res://fx/battle_lens.gd")
 const TerrainScorch := preload("res://fx/terrain_scorch.gd")
 const Battle := preload("res://scenes/battle/battle.tscn")
+const POST_FX_FLAGS := ["LUT", "DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]
 var failures := 0
 
 
@@ -19,20 +20,41 @@ func _check(ok: bool, detail: String) -> void:
 		printerr("FAIL: " + detail)
 
 
+func _save_post_fx_env() -> Dictionary:
+	var saved := {}
+	for flag in POST_FX_FLAGS:
+		var variable := "VS_BATTLE_" + str(flag)
+		saved[variable] = OS.get_environment(variable) if OS.has_environment(variable) else null
+	return saved
+
+
+func _restore_post_fx_env(saved: Dictionary) -> void:
+	for variable in saved:
+		if saved[variable] == null:
+			OS.unset_environment(variable)
+		else:
+			OS.set_environment(variable, str(saved[variable]))
+
+
 func _check_post_fx_flags() -> void:
 	var windowed := func() -> String: return "Windows"
+	var headless := func() -> String: return "headless"
 	var forward_plus := func() -> String: return "forward_plus"
 	var mobile := func() -> String: return "mobile"
 	var compatibility := func() -> String: return "gl_compatibility"
+
+	var saved := _save_post_fx_env()
 	OS.unset_environment("VS_BATTLE_LUT")
 	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "LUT defaults on in Forward+")
-	_check(not Look.post_fx_enabled("LUT"), "LUT defaults off in headless")
+	_check(not Look.post_fx_enabled("LUT", headless, forward_plus), "LUT defaults off in headless")
 	_check(not Look.post_fx_enabled("LUT", windowed, mobile), "LUT defaults off in Mobile")
 	OS.set_environment("VS_BATTLE_LUT", "0")
 	_check(not Look.post_fx_enabled("LUT", windowed, forward_plus), "VS_BATTLE_LUT=0 turns off the grade")
 	OS.set_environment("VS_BATTLE_LUT", "other")
 	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "only 0 turns off the Forward+ grade")
+	_restore_post_fx_env(saved)
 
+	saved = _save_post_fx_env()
 	for flag in ["DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
 		var variable := "VS_BATTLE_" + str(flag)
 		OS.unset_environment(variable)
@@ -41,13 +63,36 @@ func _check_post_fx_flags() -> void:
 		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at 0")
 		OS.set_environment(variable, "other")
 		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
+	_restore_post_fx_env(saved)
 
-	for flag in ["LUT", "DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
+	saved = _save_post_fx_env()
+	for flag in POST_FX_FLAGS:
 		OS.set_environment("VS_BATTLE_" + flag, "1")
 		_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns on at 1 in Forward+")
 		_check(not Look.post_fx_enabled(flag, windowed, mobile), flag + " stays off in Mobile")
 		_check(not Look.post_fx_enabled(flag, windowed, compatibility), flag + " stays off in Compatibility")
-		_check(not Look.post_fx_enabled(flag), flag + " stays off in headless")
+		_check(not Look.post_fx_enabled(flag, headless, forward_plus), flag + " stays off in headless")
+	_restore_post_fx_env(saved)
+
+	saved = _save_post_fx_env()
+	for flag in POST_FX_FLAGS:
+		for value in ["", "1", "other"]:
+			OS.set_environment("VS_BATTLE_" + flag, value)
+			_check(not Look.post_fx_enabled(flag, headless, forward_plus),
+				flag + " stays off in headless whatever VS_BATTLE_" + flag + " says")
+	_restore_post_fx_env(saved)
+
+	saved = _save_post_fx_env()
+	OS.unset_environment("VS_BATTLE_LUT")
+	_check(Look.post_fx_enabled("LUT", windowed, forward_plus),
+		"the grade decision allows the default grade when the renderer allows it")
+	OS.set_environment("VS_BATTLE_LUT", "1")
+	_check(Look.post_fx_enabled("LUT", windowed, forward_plus),
+		"VS_BATTLE_LUT=1 builds the grade when the renderer allows it")
+	var grade := Look.battle_lut("frontier")
+	_check(grade != null and grade.get_width() == 33 and grade.get_height() == 33 and grade.get_depth() == 33,
+		"the Forward+ grade texture is ready to build")
+	_restore_post_fx_env(saved)
 
 
 func _run() -> void:
