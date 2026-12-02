@@ -234,9 +234,9 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Run at most one build thread and one review thread at a time.
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
-If Gemini runs out of quota, use Claude Opus only while its quota is available. If it is not, wait for the Gemini quota reset and resume the same T3 thread. Do not switch builds to a lower-tier model.
+If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 
@@ -246,6 +246,22 @@ Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hull
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
 
 Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
+
+### Runner checks (issue 2731)
+
+Codex and Workhorse run local smoke after a clean agent exit. The delivery guard checks `Deliver to` (scope warnings
+stay warnings). Smoke checks changed text for em dashes and runs Godot's headless load-all check when a script or scene
+changes. It runs changed or named Node test files and headless Godot checks with no extra setup or arguments. Name a
+check's file on the issue's `Done when` line to include it. Smoke runs rules and campaign parity only when the job changes
+`godot/rules/` or a rules table. GPU checks, checks that need hosted setup, and the full standing suite are not part of
+smoke. Checks have individual ceilings and share a nine-minute budget. The watchdog's existing pause while the game is
+open still applies. See `checks.txt` for timings and `result.txt` for the verdict.
+
+A confirmed real, non-partial push releases the next job even if failed or timed-out smoke marks the push `unverified`.
+From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
+parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
+standing checks run the bookkeeping group (memory lint, doc check, seat facts and retired names) when the change touches
+FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE or the rulebook. Main pushes still run the group.
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 

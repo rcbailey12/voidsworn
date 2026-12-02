@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/sparks_flow.png-7665631648fc0ec503cf1d0b981edf4e.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_heavy_hit/sparks_flow.png"
+dest_files=["res://.godot/imported/sparks_flow.png-7665631648fc0ec503cf1d0b981edf4e.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

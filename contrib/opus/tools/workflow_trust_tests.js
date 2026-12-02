@@ -132,12 +132,14 @@ try {
   // Issue 2383 (Artoo on PR 2396): the skip plan reads the branch-side diff and the merged-tree paths together.
   fs.writeFileSync(at('prs.json'), JSON.stringify([pr]));
   const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+  const bookkeeping = ',memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
   const plans = [
-    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests'],
-    ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools],
-    ['main moved an edited path out of rules', 'godot/rules/old.gd', 'godot/fx/new.gd', 'rules=true\nskip_rows=' + tools],
-    ['a tables PR', 'godot/rules/data/tables.json', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools],
-    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=naming_lint_game'],
+    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping],
+    ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
+    ['main moved an edited path out of rules', 'godot/rules/old.gd', 'godot/fx/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
+    ['a tables PR', 'godot/rules/data/tables.json', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools + bookkeeping],
+    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=naming_lint_game' + bookkeeping],
+    ['bookkeeping and rules', 'HANDOFF.md', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools],
     ['a workflow PR', '.github/workflows/checks.yml', '.github/workflows/checks.yml', 'rules=true\nskip_rows='],
   ];
   for (const [label, branchPath, mergedPath, plan] of plans) {

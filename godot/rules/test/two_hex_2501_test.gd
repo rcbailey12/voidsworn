@@ -7,6 +7,7 @@ extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 
 const API := preload("res://rules/battle_api.gd")
+const Battle := preload("res://scenes/battle/battle.gd")
 const SNAP := preload("res://rules/battle_snapshot.gd")
 const FIXTURE := {"seed": 2501, "fac": "hegemony", "enemies": ["h_boss", "h_picket"],
 	"kind": "boss", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "sector": 1}
@@ -29,6 +30,10 @@ func _init() -> void:
 	_reach()
 	_turn()
 	_targeting()
+	_danger_attackers()
+	_breakthrough_footprint()
+	_terrain_footprint()
+	_terrain_threat_cache()
 	_ram_and_board()
 	_grax_ram_damage()
 	_settle()
@@ -36,6 +41,7 @@ func _init() -> void:
 	_sol_review_2()
 	_nearest_foot_line()
 	_footprint_tree_moves()
+	_drill_limit()
 	_interactive_deploy()
 	_overburn_pivot_shot()
 	_pivot_swap()
@@ -82,6 +88,21 @@ func _footprint_tree_moves() -> void:
 	R.B["treeRazorPrey"] = {"id": prey["id"], "r": R.B["round"]}
 	_check(R.treeMoveBonus(big) > 0 and R.computeReach(big, true).states.any(func(st): return st.q == 13 and st.r == 8 and st.f == 0),
 		"2565: Razor Prey grants the advance whose bow gets closer")
+
+
+func _drill_limit() -> void:
+	for hull in ["ascendant", "harrow"]:
+		_start([hull], {"admiral": "maren", "lineage": {"id": "maren", "picks": ["maren:B:0:1"]}, "enemies": ["h_boss"]})
+		_clear_board()
+		var ship: Dictionary = R.caps("player")[0]
+		var foe := _boss()
+		ship.merge({"q": 10, "r": 8, "facing": 0}, true)
+		foe.merge({"q": 6, "r": 8, "facing": 0}, true)
+		var start := {"q": ship.q, "r": ship.r}
+		_check(R.treeHas("drillRevision"), "2694: fixture has Drill Revision One")
+		R.treeAfterMove(foe)
+		var moved: float = R.hdist(start, {"q": ship.q, "r": ship.r})
+		_check(moved == 2 and ship.facing == 0, "2694: Drill moves %s exactly two pivot hexes without turning (moved %.0f)" % [hull, moved])
 
 
 func _interactive_deploy() -> void:
@@ -289,6 +310,186 @@ func _targeting() -> void:
 		_check(R.hdist(b, target) == 5.0 and R.inReach(b, bw, target), "a two-hex shooter fires from its bow hex")
 
 
+func _danger_attackers() -> void:
+	var b := Battle.new()
+	b.api = api
+	b.board = Battle.Board.new()
+	b.add_child(b.board)
+	# First split the fire across bow and stern. Then one gun covers both, with or without the stern-only gun.
+	for layout in [
+		{"second": Vector2i(12, 8), "stern_gun": true, "counts": Vector3i(1, 1, 2)},
+		{"second": Vector2i(10, 9), "stern_gun": true, "counts": Vector3i(2, 1, 2)},
+		{"second": Vector2i(10, 9), "stern_gun": false, "counts": Vector3i(1, 1, 1)},
+	]:
+		_start(["ascendant"], {"enemies": ["h_picket", "h_picket"], "kind": "battle"})
+		_clear_board()
+		var ship: Dictionary = R.caps("player")[0]
+		ship.merge({"q": 10, "r": 8, "facing": 0}, true)
+		var foes: Array = R.caps("enemy")
+		foes[0].merge({"q": 9, "r": 8, "mp": 0, "turnsLeft": 0}, true)
+		foes[1].merge({"q": layout.second.x, "r": layout.second.y, "mp": 0, "turnsLeft": 0}, true)
+		for foe in foes:
+			for w in foe.weapons: w["off"] = 99
+			foe.weapons[0].merge({"off": 0, "cdLeft": 0, "arc": "T", "r": 1}, true)
+		if not layout.stern_gun: foes[0].weapons[0]["off"] = 99
+		b.V = api.view()
+		b._index_view()
+		b._threat_request()
+		b._api_join()
+		var view: Dictionary = b.VU[str(ship.id)]
+		var n: int = b._danger_at(view)
+		var counts: Vector3i = layout.counts
+		_check(b._danger.get("10,8") == counts.x and b._danger.get("11,8") == counts.y,
+			"2694: fixture shows %d stern and %d bow attackers" % [counts.x, counts.y])
+		var preview: int = b._foot_danger(b._pose_foot(view, {"q": 11, "r": 8, "f": 3}))
+		_check(n == counts.z and preview == counts.z,
+			"2694: badge and move preview show %d distinct attackers (badge %d, preview %d)" % [counts.z, n, preview])
+	b.free()
+
+
+func _breakthrough_footprint() -> void:
+	for row in [
+		["bow only", "ascendant", 12, 0, true],
+		["stern only", "ascendant", 13, 3, true],
+		["both", "ascendant", 13, 0, true],
+		["neither after turning away", "ascendant", 12, 3, false],
+		["one hex outside", "harrow", 12, 0, false],
+		["one hex inside", "harrow", 13, 0, true],
+	]:
+		_start([row[1]], {"obj": "break", "enemies": ["h_picket"]})
+		_clear_board()
+		R.B.obj["exitC"] = 17
+		var u: Dictionary = R.caps("player")[0]
+		var f: int = row[3]
+		var d: Array = R.DIRS[f]
+		u.merge({"q": row[2] - d[0], "r": 8 - d[1], "facing": f, "mp": 2}, true)
+		R.caps("enemy")[0].merge({"q": 3, "r": 8}, true)
+		var route = api.reach(str(u.id)).filter(func(s): return s.q == row[2] and s.r == 8 and s.f == f)
+		_check(not route.is_empty(), "R525 exit fixture has a legal route: " + row[0])
+		if route.is_empty(): continue
+		api.take_events()
+		api.human_handoff = true
+		var moved := api.move(str(u.id), route[0])
+		api.human_handoff = false
+		var exits := api.take_events().filter(func(e): return e.get("t") == "fled" and e.get("why") == "exit" and e.get("unit") == u.id)
+		_check(moved and R.jt(u.get("exited")) == row[4] and exits.size() == int(row[4]), "R525 Breakthrough: " + row[0])
+	_start(["ascendant"], {"obj": "break", "enemies": ["h_picket"]})
+	_clear_board()
+	R.B.obj["exitC"] = 17
+	var ship: Dictionary = R.caps("player")[0]
+	ship.merge({"q": 12, "r": 8, "facing": 5, "mp": 2, "turnsLeft": 2}, true)
+	R.caps("enemy")[0].merge({"q": 3, "r": 8}, true)
+	_check(R.objZone(12, 8) == null and R.objZone(13, 7) == null, "R525 turn fixture starts outside the band")
+	api.take_events()
+	api.human_handoff = true
+	var turned := api.rotate(str(ship.id), 1)
+	api.human_handoff = false
+	var exits := api.take_events().filter(func(e): return e.get("t") == "fled" and e.get("why") == "exit" and e.get("unit") == ship.id)
+	_check(turned and ship.facing == 0 and R.jt(ship.get("exited")) and exits.size() == 1, "R525 Breakthrough: turn moves only the bow into the band")
+
+
+func _terrain_footprint() -> void:
+	# Terrain under stern/bow of shooter and target. The second cell is just an adjacent hex in the control rows.
+	for row in [
+		["bow only", "", "storm", "", "neb", 0, true, 15, true],
+		["stern only", "storm", "", "debris", "", 0, true, 10, true],
+		["both", "storm", "storm", "debris", "debris", 0, true, 10, true],
+		["mixed", "", "", "debris", "neb", 0, true, 15, false],
+		["mixed reversed", "", "", "neb", "debris", 0, true, 15, false],
+		["neither", "", "", "", "", 0, true, 0, false],
+		["rotated bow", "", "storm", "", "debris", 4, true, 10, true],
+		["one hex, adjacent terrain", "", "storm", "", "neb", 0, false, 0, false],
+		["one hex in terrain", "storm", "storm", "debris", "neb", 0, false, 10, true],
+	]:
+		var two: bool = row[6]
+		_start(["ascendant" if two else "harrow"], {"enemies": ["h_boss" if two else "h_picket"]})
+		_clear_board()
+		var u: Dictionary = R.caps("player")[0]
+		var t: Dictionary = R.caps("enemy")[0]
+		var f: int = row[5]
+		u.merge({"q": 6, "r": 8, "facing": f, "aim": 0}, true)
+		t.merge({"q": 11, "r": 8, "facing": f, "hexMoved": 1}, true)
+		var w: Dictionary = u.weapons[0]
+		w.merge({"k": "battery", "arc": "T", "acc": 75, "r": 8, "opt": 8, "shots": 1}, true)
+		var clear: float = api.preview_fire(str(u.id), 0, str(t.id)).hit
+		var expected: float = clear - row[7] - (10 if row[8] else 0)
+		for i in 2:
+			var unit: Dictionary = u if i == 0 else t
+			var cells: Array = R.footAt(unit.q, unit.r, f)
+			for j in 2:
+				var kind: String = row[1 + 2 * i + j]
+				if not kind.is_empty(): R.B.terrain[R.hkey(cells[j].q, cells[j].r)] = kind
+		u["facing"] = (f + 3) % 6
+		var pose := {"q": u.q, "r": u.r, "f": f}
+		var proposed := api.preview_fire_at(str(u.id), 0, str(t.id), pose)
+		u["facing"] = f
+		var actual := api.preview_fire(str(u.id), 0, str(t.id))
+		_check(actual.can and proposed.bears and actual.hit == expected and proposed.hit == expected,
+			"R525 aim %s: live %.0f, proposed %.0f, expected %.0f" % [row[0], actual.hit, proposed.hit, expected])
+		# Select a roll near the threshold that distinguishes the expected chance from a missed penalty.
+		var threshold: float = expected + (2 if expected < clear else -4)
+		var seed: int = R.rng.rng_s
+		var found := false
+		for attempt in 1024:
+			seed = R.rng.rng_s
+			var roll: float = R.rnd() * 100
+			if roll >= threshold and roll < threshold + 1:
+				found = true
+				break
+		_check(found, "R525 fixture finds the threshold roll: " + row[0])
+		if not found: continue
+		R.rng.rng_s = seed
+		api.take_events()
+		api.human_handoff = true
+		api.fire(str(u.id), 0, str(t.id))
+		api.human_handoff = false
+		var shots := api.take_events().filter(func(e): return e.get("t") == "fire" and e.get("unit") == u.id)
+		_check(shots.size() == 1 and shots[0].shots == [expected == clear], "R525 actual fire: " + row[0])
+		var shield: float = u.shp
+		var cost: float = minf(10, shield) * 0.2 if row[8] else 0.0
+		var candidate: Dictionary = R.stateView(u, pose)
+		var guns = R._ai_threat_guns([], candidate)
+		var mr: Dictionary = R.moveRules(u)
+		R.eval_begin()
+		var cache := {}
+		var vet: float = R.evalThreatVet(candidate, guns, cache, mr, false, false)
+		var cached: float = R.evalThreatVet(candidate, guns, cache, mr, false, false)
+		R.eval_end()
+		_check(shield >= 10 and R.evalThreat(candidate, []) == cost and vet == cost and cached == cost, "R525 AI storm cost: " + row[0])
+		R.startSideTurn("player")
+		var ticks := api.take_events().filter(func(e): return e.get("t") == "tick" and e.get("kind") == "storm" and e.get("unit") == u.id)
+		_check(u.shp == shield - (10 if row[8] else 0) and ticks.size() == int(row[8]), "R525 storm tick: " + row[0])
+
+
+func _terrain_threat_cache() -> void:
+	_start(["harrow"], {"enemies": ["h_boss"]})
+	_clear_board()
+	var shooter: Dictionary = R.caps("player")[0]
+	var target: Dictionary = _boss()
+	shooter.merge({"q": 6, "r": 8, "facing": 0, "aim": 0}, true)
+	target.merge({"q": 12, "r": 8, "facing": 0, "hexMoved": 1, "shp": 0, "sh": [0, 0, 0, 0]}, true)
+	var w: Dictionary = shooter.weapons[0]
+	shooter["weapons"] = [w]
+	w.merge({"k": "battery", "arc": "T", "acc": 75, "r": 8, "opt": 8, "shots": 1}, true)
+	# Clear and covered poses have the same range, movement and facing but differ at the bow.
+	R.B.terrain = {"13,8": "neb"}
+	var clear: Dictionary = R.stateView(target, {"q": 12, "r": 7, "f": 0})
+	var covered: Dictionary = R.stateView(target, {"q": 12, "r": 8, "f": 0})
+	var rotated: Dictionary = R.stateView(target, {"q": 12, "r": 8, "f": 4})
+	var mr: Dictionary = R.moveRules(target)
+	var expected := [R.evalThreat(clear, [shooter]), R.evalThreat(covered, [shooter]), R.evalThreat(rotated, [shooter])]
+	_check(R.hdist(shooter, clear) == R.hdist(shooter, covered) and expected[0] > expected[1] and expected[2] > expected[1],
+		"R525 bow cover lowers threat until the bow turns out of cover")
+	R.eval_begin()
+	var guns = R._ai_threat_guns([shooter], target)
+	var cache := {}
+	for poses in [[clear, covered, rotated], [clear, covered, rotated]]:
+		for i in poses.size():
+			_check(is_equal_approx(R.evalThreatVet(poses[i], guns, cache, mr, false, false), expected[i]),
+				"R525 cached threat matches direct threat for pose %d" % i)
+	R.eval_end()
+
+
 func _ram_and_board() -> void:
 	_start(["harrow"])
 	_clear_board()
@@ -316,8 +517,9 @@ func _grax_ram_damage() -> void:
 	var surge: bool = api.command() and R.cmdActive("player", "surge") and R.treeSkill("mawOpens") != null
 	_check(surge, "2565: Grax has The Maw Opens and a real active Surge")
 	if not surge: return
-	u.merge({"q": 8, "r": 8, "facing": 0, "mp": 2, "speed": 2}, true)
-	t.merge({"q": 11, "r": 8, "facing": 3, "hp": 1000, "maxHp": 1000, "sh": [0, 0, 0, 0], "shp": 0}, true)
+	# A size-one Hullbreaker on a two-step run has 72 base damage against an unarmoured, unshielded prow.
+	u.merge({"q": 8, "r": 8, "facing": 0, "mp": 2, "speed": 2, "size": 1.0}, true)
+	t.merge({"q": 11, "r": 8, "facing": 3, "hp": 1000, "maxHp": 1000, "armor": 0, "sh": [0, 0, 0, 0], "shp": 0}, true)
 	var id := str(u["id"])
 	var damage: Array = []
 	for i in 2:
@@ -334,7 +536,7 @@ func _grax_ram_damage() -> void:
 		if not ok or rams.size() != 1: return
 		damage.append(rams[0].dmg)
 		_check(forecast is Dictionary and forecast.dmg == rams[0].dmg, "2565: Grax's ram forecast matches the collision")
-	_check(damage[0] == damage[1], "2565: Grax's first ram keeps main's damage (%s)" % [damage])
+	_check(damage[0] == 94 and damage[1] == 72, "R531: Grax's first ram deals 94 damage (+30%%), then 72 (%s)" % [damage])
 	_check(R.B.get("treeStats", {}).get("grax:A:2:1") == 1, "2565: The Maw Opens still fires its cue once")
 
 

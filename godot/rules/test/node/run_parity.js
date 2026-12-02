@@ -23,6 +23,11 @@ function present(file) { return fs.existsSync(file) && fs.statSync(file).size > 
 function read(file) { return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : ''; }
 function result(r) { return (r.error || r.signal || String(r.code)) + (r.timeout ? ', timeout' : ''); }
 function cleanExit(r) { return r.code === 0 && !r.timeout && !r.error; }
+function cleanGodot(r, log) {
+  const error = read(log).split('\n').find(line => line.includes('SCRIPT ERROR'));
+  if (error) say(`  ${log}: ${error.trim()}`);
+  return cleanExit(r) && !error;
+}
 async function waitForAll(tasks) {
   const failed = (await Promise.allSettled(tasks)).find(r => r.status === 'rejected');
   if (failed) throw failed.reason;
@@ -127,7 +132,7 @@ async function verifyBattles(manifest) {
   const retryDir = path.join(root, 'retries');
   fs.mkdirSync(retryDir, { recursive: true });
   for (const w of manifest.workers) {
-    if (!cleanExit(w.godot) || !read(w.log).split('\n').includes(`batch ${w.names.length} battles -> ${path.join(root, 'out')}`)) {
+    if (!cleanGodot(w.godot, w.log) || !read(w.log).split('\n').includes(`batch ${w.names.length} battles -> ${path.join(root, 'out')}`)) {
       checked(`worker ${w.id}`, false, `batch exit ${result(w.godot)}; see ${w.log}`);
     }
   }
@@ -189,11 +194,12 @@ async function runChecks(names, count, seconds, retrySeconds) {
   say('[2/5] Random numbers: first 10,000 draws from 3 seeds...');
   for (const seed of ['1001', '7', '4242424242']) {
     const a = path.join(root, 'golden', `prng_${seed}.txt`), b = path.join(root, 'out', `prng_${seed}.txt`), log = b + '.compare.txt';
-    const g = await gd(['prng', seed, '10000', b], b + '.log', env);
-    if (!TWIN) { checked(`seed ${seed}`, cleanExit(g) && present(b)); continue; }
+    const childLog = b + '.log', g = await gd(['prng', seed, '10000', b], childLog, env);
+    const godotOk = cleanGodot(g, childLog);
+    if (!TWIN) { checked(`seed ${seed}`, godotOk && present(b)); continue; }
     const n = await js('golden.js', ['prng', seed, '10000', a], a + '.log');
     const same = await compare('same', a, b, log);
-    checked(`seed ${seed}`, cleanExit(n) && cleanExit(g) && same);
+    checked(`seed ${seed}`, cleanExit(n) && godotOk && same);
     if (!same) say(read(log).trim());
   }
   say('[3/5] Math functions on all 316,090 inputs...');
@@ -201,7 +207,8 @@ async function runChecks(names, count, seconds, retrySeconds) {
   // Godot only: the reviewed math inputs and expected values come from the saved results (frozen at retirement).
   if (!TWIN) { const R = require('../saved/records'); fs.writeFileSync(math, R.unpack(R.HOME, R.manifest().files['math.txt'])); }
   const mn = TWIN ? await js('golden.js', ['math', math], math + '.log') : { code: 0 }, mg = await gd(['math', math], mathLog, env);
-  checked('math', cleanExit(mn) && cleanExit(mg), read(mathLog).split('\n').find(l => l.startsWith('math ')) || 'see out/math.txt');
+  const mathOk = cleanGodot(mg, mathLog);
+  checked('math', cleanExit(mn) && mathOk, read(mathLog).split('\n').find(l => l.startsWith('math ')) || 'see out/math.txt');
   say('[4/5] Seeded battles, every action compared (state hash, PRNG state)...');
   const manifest = { names, retrySeconds, workers: [] };
   for (let id = 0; id < Math.min(count, names.length); id++) {
@@ -224,15 +231,16 @@ async function runChecks(names, count, seconds, retrySeconds) {
   say('[4b] Threat overlay, rounds 1 to 3...');
   for (const name of ['s4', 's19', 's23']) {
     const a = path.join(root, 'golden', `threat_${name}.json`), b = path.join(root, 'out', `threat_${name}.json`);
-    const g = await gd(['threat', name, b], b + '.log', env);
-    if (!TWIN) { checked(`threat map ${name}`, cleanExit(g) && present(b)); continue; }
+    const childLog = b + '.log', g = await gd(['threat', name, b], childLog, env);
+    const godotOk = cleanGodot(g, childLog);
+    if (!TWIN) { checked(`threat map ${name}`, godotOk && present(b)); continue; }
     const n = await js('golden.js', ['threat', name, a], a + '.log');
-    checked(`threat map ${name}`, cleanExit(n) && cleanExit(g) && present(a) && present(b) && fs.readFileSync(a).equals(fs.readFileSync(b)));
+    checked(`threat map ${name}`, cleanExit(n) && godotOk && present(a) && present(b) && fs.readFileSync(a).equals(fs.readFileSync(b)));
   }
   say('[4c] Threads and the hard stop (s4, s23)...');
   const threadLog = path.join(root, 'out/thread.txt');
   const thread = await execute(godot, ['--headless', '--path', P, '--script', 'res://rules/test/thread_test.gd', '--', 's4', 's23'], threadLog, env);
-  checked('threads', cleanExit(thread));
+  checked('threads', cleanGodot(thread, threadLog));
   say(read(threadLog).split('\n').filter(l => /^(thread test|hard stop|  halted)/.test(l)).join('\n'));
   say('[5/5] Enemy think time (report only; game bar: worst under about 0.5 s)...');
   for (const name of TWIN ? names.filter(n => S[n].timing) : []) {
