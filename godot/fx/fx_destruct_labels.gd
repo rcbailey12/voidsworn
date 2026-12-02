@@ -30,6 +30,12 @@ static func read(contract: Dictionary, seam_count: int) -> Dictionary:
 		for x in row["x"]:
 			if not (x is float or x is int) or not is_finite(float(x)):
 				return {}
+		var bits = row.get("bits")
+		if not bits is Array or bits.size() != seam_count:
+			return {}
+		for bit in bits:
+			if _id(bit, 2) < 0:
+				return {}
 	var edges := {}
 	for i in seam_count:
 		var row = v["joints"][i]
@@ -41,6 +47,8 @@ static func read(contract: Dictionary, seam_count: int) -> Dictionary:
 			var a := _id(pair[0], ns)
 			var b := _id(pair[1], ns)
 			if a < 0 or b <= a or edges.has(Vector2i(a, b)):
+				return {}
+			if v["segments"][a]["bits"][i] == v["segments"][b]["bits"][i]:
 				return {}
 			edges[Vector2i(a, b)] = i
 	var faces := {}

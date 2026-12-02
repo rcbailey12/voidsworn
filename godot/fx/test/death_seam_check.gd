@@ -135,17 +135,29 @@ func _game_ship(path: String) -> String:
 
 
 func _load_ship(path: String) -> Node3D:
-	var bytes := FileAccess.get_file_as_bytes(path)
-	if path.ends_with(".gz"): bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
-	if bytes.is_empty() or doc.append_from_buffer(bytes, path.replace("\\", "/").get_base_dir(), state) != OK: return null
+	var source := path.replace("\\", "/")
+	if path.ends_with(".gz"):
+		var bytes := FileAccess.get_file_as_bytes(source).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+		if bytes.is_empty() or doc.append_from_buffer(bytes, source.get_base_dir(), state) != OK: return null
+	elif doc.append_from_file(source, state) != OK:
+		return null
 	print("DEATH_SEAM ship ", path)
 	return doc.generate_scene(state)
 
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if not args.is_empty() and args[0] == "--destruct-v2-timing":
+		if args.size() != 3 or args[2] not in ["1", "3"]:
+			printerr("DEATH_SEAM timing needs --destruct-v2-timing D21_23.glb <1 or 3>, with --max-fps 60")
+			quit(1)
+			return
+		await _label_timing(args[1], int(args[2]))
+		print("DEATH_SEAM v2 timing failures=%d" % failures)
+		quit(1 if failures else 0)
+		return
 	var v2_only := not args.is_empty() and args[0] == "--destruct-v2"
 	if v2_only or args.is_empty() or args[0] == "--a16-fixture":
 		await _label_battle(false)
@@ -359,7 +371,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false):
+func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false, cls := "Cruiser"):
 	var scene := _load_ship(V2_FIXTURE)
 	if scene == null:
 		return null
@@ -371,7 +383,7 @@ func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false)
 				ex["voidsworn_destruct"]["v2"]["legal"] = [[]]
 	var holder := ROOT.hold(world, scene, 20.0)
 	holder.position = at
-	fx.add_ship(id, holder, {"faction": "deathless", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship(id, holder, {"faction": "deathless", "cls": cls, "size": 1.0, "cut_on_arrival": false})
 	return fx.ship(id)
 
 
@@ -396,8 +408,8 @@ func _label_battle(soft: bool) -> void:
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"quality": "low", "camera": null, "shake": 0.0, "reduce_flashing": soft})
-	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO)
+	fx.setup({"quality": "low" if soft else "high", "camera": null, "shake": 0.0, "reduce_flashing": soft})
+	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO, false, "Destroyer" if soft else "Cruiser")
 	var other = _label_ship(fx, world, "other", Vector3(0, 0, -40), soft)
 	_v1_ship(fx, world)
 	check(wounded != null and other != null, "v2 stage 7 fixture imports")
@@ -431,22 +443,61 @@ func _label_battle(soft: bool) -> void:
 	wounded._dmg_request(fx)
 	if not soft:
 		wounded.flush_damage(fx)
+		v["legal"] = [[], [0], [1]]
+		wounded.set_meta("breakup_force", "cookoff")
 	wounded.set_meta("last_hit", [hit["p"], Vector3.DOWN, fx.now])
-	fx.death("wounded", "cut", {"weapon": "lance"})
+	var skin_frames := {}
+	var inv: Transform3D = wounded.root.global_transform.affine_inverse()
+	for mi: MeshInstance3D in wounded.meshes:
+		skin_frames[mi] = inv * mi.global_transform
+	var destruct: Node3D = wounded.hull.destruct_node
+	var destruct_pose := destruct.global_transform
+	var face_poses := {}
+	for face: MeshInstance3D in wounded.hull.destruct_faces.values():
+		face_poses[String(face.name)] = face.global_transform
+	var kill_usec := Time.get_ticks_usec()
+	var cause := "cut" if soft else "blast"
+	fx.death("wounded", cause, {"weapon": "lance" if soft else "torp"})
+	if not soft:
+		check(wounded.get_meta("death_breakup", "") == "cookoff", "a two-piece v2 blast keeps the v1 cook-off picker")
+	# Save where the tell put the tear before the deferred rebuild.
+	var tell := DEATH._label_layout(fx, wounded, cause)
 	fx.death("other", "big", {"weapon": "torp"})
 	fx.death("legacy", "blast", {"weapon": "autocannon"})
+	var kill_ms := float(Time.get_ticks_usec() - kill_usec) / 1000.0
 	if soft:
-		# The second kill reads a rebuild joined after the hull started dying.
+		check(wounded.damage_pending() and not wounded.has_meta("cut_job"), "lethal cut waits for the wound rebuild")
+		# Step the tell once before the first damage poll, due at +0.02 s.
+		wounded.set_meta("death_velocity", Vector3(11, 0, -4))
+		fx.step(1.0 / 60.0)
+		var drifted := destruct.global_transform
+		check(not drifted.basis.is_equal_approx(destruct_pose.basis)
+			and not drifted.origin.is_equal_approx(destruct_pose.origin), "deferred hull has moved and rolled during the tell")
+		for face: MeshInstance3D in wounded.hull.destruct_faces.values():
+			check(not face.global_transform.is_equal_approx(face_poses[String(face.name)]), "hidden joint followed the moving hull")
+		check(wounded.damage_pending(), "the rebuild is still pending after the rolling frame")
 		wounded.flush_damage(fx)
 		check(not wounded._dmg_death_out.is_empty(), "lethal rebuild handed off without replacing the drawn mesh")
-	var damaged := _skin_snapshot(wounded, true)
+		var deferred: Dictionary = wounded.get_meta("cut_job", {})
+		check(deferred.get("seeds") == tell["seeds"], "deferred segment seeds stay in the tell's frozen death pose")
+		var deferred_faces: Array = deferred.get("labels", {}).get("faces", [])
+		check(deferred_faces.size() == 2, "the deferred split resolves both cached faces")
+		for row in deferred_faces:
+			var xf: Transform3D = row["xf"]
+			check(xf.is_equal_approx(inv * (face_poses[row["joint_face"]] as Transform3D)),
+				"deferred joint face keeps its frozen transform")
+	var damaged := _skin_snapshot(wounded, true, skin_frames)
 	check(clean != damaged, "the breach rebuild changed the skin triangles")
 	var legacy = fx.ship("legacy")
 	var until := Time.get_ticks_msec() + 15000
+	var split_ms := {}
 	while Time.get_ticks_msec() < until:
 		fx.step(1.0 / 60.0)
 		await process_frame
-		if [wounded, other, legacy].all(func(s) -> bool: return s.has_meta("death_split_route")):
+		for s in [wounded, other, legacy]:
+			if not split_ms.has(s.id) and s.has_meta("death_split_route"):
+				split_ms[s.id] = snappedf(float(Time.get_ticks_usec() - kill_usec) / 1000.0, 0.01)
+		if split_ms.size() == 3:
 			break
 	check(wounded.get_meta("death_split_route", "") == "labels", "wounded lance kill takes the label split")
 	check(other.get_meta("death_split_route", "") == "labels", "second v2 kill takes the label split")
@@ -477,7 +528,11 @@ func _label_battle(soft: bool) -> void:
 			and wp[1].get("rooms", []).any(func(room: Dictionary) -> bool: return room["role"] == "magazine"),
 			"core and magazine stay with their labelled segments")
 		check(_reject_mixed_label(wjob), "a mixed label rejects the whole split for the legacy cut")
-	print("DEATH_SEAM v2 overlap reduce_flashing=%s routes=%s" % [soft,
+		var serial := DEATH._split_labels(wjob)
+		check(serial.map(func(pc: Dictionary) -> PackedVector3Array: return pc["lip"]) ==
+			wp.map(func(pc: Dictionary) -> PackedVector3Array: return pc["lip"]), "serial and worker splits keep the same surviving lips")
+	await _check_label_gas_heat(fx, wp, wounded.id, not soft)
+	print("DEATH_SEAM v2 overlap reduce_flashing=%s kill_calls_ms=%.2f wall_split_ms=%s routes=%s" % [soft, kill_ms, split_ms,
 		[wounded.get_meta("death_split_route", ""), other.get_meta("death_split_route", ""), legacy.get_meta("death_split_route", "")]])
 	for id in ["wounded", "other", "legacy"]:
 		fx.remove_ship(id)
@@ -490,11 +545,111 @@ func _label_seams(pieces: Array, groups: Array, faces: Array) -> void:
 	var found: Array = []
 	for pc in pieces:
 		check(not pc.has("cap"), "labelled pieces have authored faces, never a procedural cap")
+		var verts := PackedVector3Array()
 		for sd in pc["surfs"]:
 			if sd.has("joint_face"):
 				found.append(sd["joint_face"])
+				verts.append_array(sd["arrays"][Mesh.ARRAY_VERTEX])
+		var lip: PackedVector3Array = pc.get("lip", PackedVector3Array())
+		check(lip.is_empty() == verts.is_empty() and pc.get("edge") == lip,
+			"an open v2 piece has edge and lip samples, a closed one does not")
+		for v in lip:
+			check(verts.has(v), "every lip sample comes from surviving joint geometry")
 	found.sort()
 	check(found == faces, "only the two sides of each open joint show (%s)" % str(found))
+
+
+func _check_label_gas_heat(fx, pieces: Array, id: String, heat: bool) -> void:
+	var wreck: Dictionary = {}
+	for w in fx.dstate["wrecks"]:
+		if w["id"] == id:
+			wreck = w
+			break
+	check(not wreck.is_empty(), "wounded hull left a wreck to vent from")
+	if wreck.is_empty(): return
+	var sources := {}
+	for i in 40:
+		fx.step(1.0 / 60.0)
+		for node: Node3D in wreck["nodes"]:
+			for child in node.get_children():
+				if child.get_meta("fx_picture_kind", "") != "split_gas": continue
+				var pi: int = node.get_meta("piece_i")
+				var cen: Vector3 = node.get_meta("piece_cen")
+				var lip: PackedVector3Array = pieces[pi]["lip"]
+				var site: Vector3 = cen + child.position
+				sources[pi] = Array(lip).any(func(p: Vector3) -> bool: return p.is_equal_approx(site))
+		if sources.size() == 2: break
+		await process_frame
+	check(sources.size() == 2 and not sources.values().has(false), "both moving torn faces vent active, rim-rooted gas")
+	if not heat: return
+	var embers: Array = wreck["mats"]
+	check(embers.size() == 2 and embers.all(func(m: ShaderMaterial) -> bool: return float(m.get_shader_parameter("heat")) > 0.0),
+		"both labelled faces use the live v1 slag heat clock")
+	for pc in pieces:
+		check(not pc["scorch"].is_empty() and not pc.get("hull_mats", []).is_empty(), "labelled joint scorches its plating")
+	var until: float = fx.now + DEATH._seam_cool(wreck) + 0.2
+	while fx.now < until:
+		fx.step(1.0 / 30.0)
+	check(embers.all(func(m: ShaderMaterial) -> bool: return float(m.get_shader_parameter("heat")) == 0.0),
+		"labelled face embers cool completely")
+
+
+# Opt-in CPU timing, at 60 fps, using a Stage 7 v2 GLB. Import and hull analysis are outside the kill frame.
+func _label_timing(path: String, count: int) -> void:
+	var scene := _load_ship(path)
+	check(scene != null, "timing needs a readable Stage 7 GLB")
+	if scene == null: return
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "camera": null, "shake": 0.0})
+	var cc := ROOT.code_and_class(scene)
+	check(cc[0] == "D21_23" and cc[1] == "Cruiser", "timing needs the real D21_23 cruiser")
+	var ships: Array = []
+	for i in count:
+		var model := scene if i == count - 1 else scene.duplicate() as Node3D
+		HULL.separate_imported_rooms(model)
+		var holder := ROOT.hold(world, model)
+		holder.position.z = i * 40.0
+		var id := "d21_%d" % i
+		fx.add_ship(id, holder, {"faction": "deathless", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+		var s = fx.ship(id)
+		check(not s.hull.destruct_v2.is_empty() and not s.hull.destruct_faces.is_empty(), "D21_23 timing must take the label path")
+		ships.append(s)
+	for i in 3:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	fx.prof_take()
+	var t0 := Time.get_ticks_usec()
+	for s in ships:
+		fx.death(s.id, "blast")
+	var calls_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	fx.step(1.0 / 60.0)
+	var frame_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	var profile: Dictionary = fx.prof_take()
+	var ready := {}
+	var splits := {}
+	while splits.size() < count and Time.get_ticks_usec() - t0 < 10000000:
+		var ms := snappedf(float(Time.get_ticks_usec() - t0) / 1000.0, 0.01)
+		for s in ships:
+			var job: Dictionary = s.get_meta("cut_job", {})
+			if not ready.has(s.id) and job.get("built", false): ready[s.id] = ms
+			if s.has_meta("death_split_route") and not splits.has(s.id):
+				check(s.get_meta("death_split_route") == "labels", "D21_23 timed split took the label path")
+				splits[s.id] = ms
+		await process_frame
+		fx.step(1.0 / 60.0)
+	check(splits.size() == count and ready.size() == count, "all timed wrecks finished and split")
+	print("DEATH_SEAM D21_23 overlap=%d kill_calls_ms=%.2f kill_frame_ms=%.2f ready_ms=%s split_ms=%s" %
+		[count, calls_ms, frame_ms, ready, splits])
+	print("DEATH_SEAM D21_23 kill_frame_parts_usec=%s" % str(profile))
+	for s in ships:
+		fx.clear_wreck(s.id)
+		fx.remove_ship(s.id)
+	world.queue_free()
+	await process_frame
 
 
 func _reject_mixed_label(job: Dictionary) -> bool:
@@ -513,10 +668,10 @@ func _reject_mixed_label(job: Dictionary) -> bool:
 	return false
 
 
-func _skin_snapshot(s, for_cut: bool) -> Dictionary:
+func _skin_snapshot(s, for_cut: bool, poses := {}) -> Dictionary:
 	var out := PackedVector3Array()
 	for mi: MeshInstance3D in s.meshes:
-		var xf: Transform3D = s.root.global_transform.affine_inverse() * mi.global_transform
+		var xf: Transform3D = poses[mi] if poses.has(mi) else s.root.global_transform.affine_inverse() * mi.global_transform
 		for si in mi.mesh.get_surface_count():
 			var mat: Material = mi.mesh.surface_get_material(si)
 			if mat == null or not str(mat.resource_name).ends_with("_hull"):

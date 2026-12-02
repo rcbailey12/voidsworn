@@ -41,15 +41,28 @@ ROOM_ROLE = dict(magazine='magazine', gland='magazine', core='core', ecore='core
                  gut='other', organ='other')
 # Some sheets use machinery trim for a room with a more specific job.
 MACHINERY_ROOM_ROLE = dict(ion_capacitors='magazine', lance_capacitors='magazine', capacitor_bank='magazine',
-                           charge_store='magazine', capacitors='core', drive_plant='engine',
-                           rail_stores='engine', aft_stores='engine')
+                           cannon_room='magazine', ion_feed='magazine', shell_hoist='magazine',
+                           charge_store='magazine', gw_machinery='magazine',
+                           capacitors='core', relay_core='core', coolant='core',
+                           drive_plant='engine', rail_stores='engine', aft_stores='engine',
+                           fuel='engine', phase_coils='engine', shade_machinery='engine', plenum='engine',
+                           fire_control='crew', ballast_fwd='other', conduit_aft='other', conduit_fore='other',
+                           conduits='other', repair_bay='other', tube_ducts='other', claw_machinery='other',
+                           jaw_machinery='other', grabber_rams='other', machinery='other')
+
+
+def machinery_room_key(name):
+    name = re.sub(r'\.\d+$', '', name)
+    # The Glasswright kit names its stored-light racks for a side, section and bay.
+    if re.fullmatch(r'gw_machinery[ps]?(?:_[a-zA-Z0-9]+)*_\d+', name):
+        return 'gw_machinery'
+    return re.sub(r'_[ps]$', '', name)
 
 
 def room_role(kind, name=''):
     kind = re.sub(r'\.\d+$', '', str(kind))
     if kind == 'machinery':
-        name = re.sub(r'_[ps]$', '', re.sub(r'\.\d+$', '', name))
-        return MACHINERY_ROOM_ROLE.get(name, 'other')
+        return MACHINERY_ROOM_ROLE.get(machinery_room_key(name), 'other')
     return ROOM_ROLE.get(kind, 'other')
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -377,15 +390,21 @@ def apply(g, blob, code, rooms=(), length=None):
             A2, B2 = inward(A, na), inward(B, nb)
             quads = np.stack([A, B, B2, A, B2, A2], 1)                      # two triangles per label edge
             tri = quads.reshape(-1, 3, 3)
+            # The runtime slag shader reads red as the material band and green as rim heat.
+            # Outer vertices carry the bright lip. The wall recedes into a cold, sooted liner.
+            bands = np.tile(np.array([[.24, 1, 1], [.24, 1, 1], [.72, 0, 1],
+                                      [.24, 1, 1], [.72, 0, 1], [.72, 0, 1]], np.float32), (len(A), 1, 1)).reshape(-1, 3, 3)
             # owner s with its bit 0 on this seam faces along +n; the bit-1 owner faces -n
             for own, oth in ((s0, s1), (s1, s0)):
                 want = 1.0 if order[own][j] == 0 else -1.0
                 t = tri.copy(); fn = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
                 flip = (fn @ n) * want < 0; t[flip] = t[flip][:, ::-1]
+                colors = bands.copy(); colors[flip] = colors[flip][:, ::-1]
                 fn = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
                 pos = t.reshape(-1, 3).astype(np.float32); nrm = np.repeat(fn, 3, 0).astype(np.float32)
                 lab = np.zeros((len(pos), 2), np.float32); lab[:, 0] = own
                 attrs = dict(POSITION=W.add(pos, 5126, 'VEC3', 34962, minmax=True), NORMAL=W.add(nrm, 5126, 'VEC3', 34962),
+                             COLOR_0=W.add(colors.reshape(-1, 3), 5126, 'VEC3', 34962),
                              **{LABEL_ATTR: W.add(lab, 5126, 'VEC2', 34962)})
                 g['meshes'].append(dict(name=f'joint_{j}_s{own}_s{oth}', primitives=[dict(attributes=attrs, material=jmat)]))
                 name = f'joint_{j}_s{own}_s{oth}'
