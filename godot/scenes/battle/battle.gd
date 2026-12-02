@@ -631,6 +631,7 @@ var _build_gen := 0
 func stop_build() -> void:
 	_build_gen += 1
 	_retire_room_task()
+	_retire_paint_prime()
 	_retire_hull_analysis()
 	_drop_staged_ship()
 	_drop_warm_arc()
@@ -1557,6 +1558,7 @@ func _load_worker_timeout(stage_name: String) -> void:
 const INST_AHEAD := 3
 var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
 var _room_tid := -1     # at most one room-LOD decode worker in the sliced setup loop
+var _paint_tid := -1    # at most one cold shader/layout in the sliced paint loop
 var _hull_analysis := {}   # at most one geometry job in the sliced registration loop
 var _ls := {}           # the sliced build's stats in progress
 var _ls_t := 0          # start of the current main-thread stretch
@@ -1573,6 +1575,12 @@ func _retire_room_task() -> void:
 	var tid := _room_tid
 	_room_tid = -1
 	ShipView.retire_build([], [{"tid": tid}])
+
+
+func _retire_paint_prime() -> void:
+	if _paint_tid >= 0:
+		ShipView.retire_build([], [{"tid": _paint_tid}])
+		_paint_tid = -1
 
 
 func _retire_hull_analysis() -> void:
@@ -1636,6 +1644,44 @@ func _ls_yield(gen: int, force := false) -> bool:
 	_ls_step_at = _ls_t
 	_ls_steps.clear()
 	return true
+
+
+func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
+	SKEEP.event("ship %s prime paint (%s fmt %x)" % [load_ship_code,
+		StageIn._warm_shader_name(work["mat"]), int(work["surface"]["format"])])
+	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
+	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work))
+	# Yield at least once even for a cache hit. No second cold request or proxy draw shares this frame.
+	while true:
+		if not await _ls_yield(gen, true):
+			return false
+		if WorkerThreadPool.is_task_completed(_paint_tid):
+			WorkerThreadPool.wait_for_task_completion(_paint_tid)
+			_paint_tid = -1
+			stage.finish_paint_prime(work["key"])
+			return true
+		if Time.get_ticks_msec() >= deadline:
+			_load_worker_timeout("ship paint " + load_ship_code)
+			return false
+	return false
+
+
+func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, prime: bool) -> bool:
+	var paint_ready := stage.paint_surface_ready if prime else Callable()
+	while true:
+		_ls_mark("paint surfaces", Time.get_ticks_usec())
+		var looked := sv.setup_look(int(LOAD_SLICE_MS * 1000.0), look_shader_sigs, paint_ready)
+		# Flush new material shaders before the worker asks the renderer for their pipelines.
+		if not await _ls_yield(gen, true):
+			return false
+		var work := stage.take_paint_prime()
+		if not work.is_empty():
+			_ls_mark("prime ship paint", Time.get_ticks_usec())
+			if not await _prime_ship_paint(gen, work):
+				return false
+		if looked:
+			return true
+	return false
 
 
 func _make_views_sliced(gen: int) -> bool:
@@ -1741,18 +1787,11 @@ func _make_views_sliced(gen: int) -> bool:
 		ok = await _ls_yield(gen, true)
 		if not ok:
 			return false
-		# Pace unseen BaseMaterial3D shader signatures to one per frame so Forward+ compiles
-		# one shader's ubershader pipelines per draw instead of stacking every hull surface at once.
-		while true:
-			var tl := Time.get_ticks_usec()
-			_ls_mark("paint surfaces", tl)
-			var looked: bool = sv.setup_look(int(LOAD_SLICE_MS * 1000.0), look_shader_sigs)
-			used += Time.get_ticks_usec() - tl
-			ok = await _ls_yield(gen, true)
-			if not ok:
-				return false
-			if looked:
-				break
+		# Match the covered warm queue to the painted layout before any cold override binds.
+		var prime := staged and not title_backdrop and StageIn.ship_warm_enabled()
+		if not await _setup_ship_paint(sv, gen, look_shader_sigs, prime):
+			return false
+		used += int(sv.stage_us.get("look", 0))
 		var te := Time.get_ticks_usec()
 		_ls_mark("fit and finish", te)
 		sv.setup_end()
@@ -2326,8 +2365,9 @@ func _exit_tree() -> void:
 	_drop_warm_arc()
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
-	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty() or _room_tid >= 0
+	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty() or _room_tid >= 0 or _paint_tid >= 0
 	_retire_room_task()
+	_retire_paint_prime()
 	_retire_hull_analysis()
 	_drop_preload()   # issue 1434: a build stopped part way hands its running loads and instances on, no wait
 	# exit synchronisation stays: drain both tasks, then clear the flags they own

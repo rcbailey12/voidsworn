@@ -469,7 +469,7 @@ static func setup_rooms(sv, checkpoint := Callable(), on_worker := Callable()) -
 var _looked := false
 
 
-func setup_look(budget_us := -1, seen_shader_sigs = null) -> bool:
+func setup_look(budget_us := -1, seen_shader_sigs = null, paint_ready := Callable()) -> bool:
 	if not _end_pending or _looked:
 		return true
 	if _rooms_pending:
@@ -478,7 +478,7 @@ func setup_look(budget_us := -1, seen_shader_sigs = null) -> bool:
 			ATTACH.separate_imported_rooms(hull)
 			_collect(hull)
 	var t0 := Time.get_ticks_usec()
-	var done := _look_some(budget_us, seen_shader_sigs)
+	var done := _look_some(budget_us, seen_shader_sigs, paint_ready)
 	stage_us["look"] = int(stage_us.get("look", 0)) + Time.get_ticks_usec() - t0
 	_looked = done
 	return done
@@ -527,7 +527,7 @@ func _look() -> void:
 var _look_at := 0   # surfaces done so far, in the order meshes and surfaces are walked
 
 
-func _look_some(budget_us: int, seen_shader_sigs = null) -> bool:
+func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable()) -> bool:
 	if not ResourceLoader.exists("res://render/look.gd"):
 		return true
 	var LOOK = load("res://render/look.gd")
@@ -547,9 +547,9 @@ func _look_some(budget_us: int, seen_shader_sigs = null) -> bool:
 				return false
 			did += 1
 			idx += 1
-			_look_at = idx
 			var src: Material = mi.get_active_material(i)
 			if src == null:
+				_look_at = idx
 				continue
 			var k := "%d|%s" % [src.get_instance_id(), fac]
 			var t0 := Time.get_ticks_usec()
@@ -559,21 +559,27 @@ func _look_some(budget_us: int, seen_shader_sigs = null) -> bool:
 				made = true
 			var t1 := Time.get_ticks_usec()
 			var mat: Material = _look_cache[k]
+			stage_us["look_new_mats"] = int(stage_us.get("look_new_mats", 0)) + t1 - t0
+			if made:
+				stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + 1000
+			if paint_ready.is_valid() and not paint_ready.call(mi, i, mat):
+				return false   # retry this surface after the pending shader/layout is primed
+			_look_at = idx
+			var assign_at := Time.get_ticks_usec()
 			mi.set_surface_override_material(i, mat)
-			var t2 := Time.get_ticks_usec()
+			var assign_us := Time.get_ticks_usec() - assign_at
 			if seen_shader_sigs is Dictionary:
 				var sig := STAGE_IN._warm_material_key(mat)
 				if not seen_shader_sigs.has(sig):
 					seen_shader_sigs[sig] = true
 					new_sig = true
-			stage_us["look_new_mats"] = int(stage_us.get("look_new_mats", 0)) + t1 - t0
-			stage_us["look_assign"] = int(stage_us.get("look_assign", 0)) + t2 - t1
-			stage_us["look_worst_assign"] = maxi(int(stage_us.get("look_worst_assign", 0)), t2 - t1)
+			stage_us["look_assign"] = int(stage_us.get("look_assign", 0)) + assign_us
+			stage_us["look_worst_assign"] = maxi(int(stage_us.get("look_worst_assign", 0)), assign_us)
 			# issue 1434 (LOAD32): a repeat build of C16s_23 spent 864 ms assigning, its first build 111 ms; split the
 			# assign time by a material made now or reused from an earlier hull, and by the hull being in the tree or not
-			if not made: stage_us["look_assign_reused"] = int(stage_us.get("look_assign_reused", 0)) + t2 - t1
-			if mi.is_inside_tree(): stage_us["look_assign_in_tree"] = int(stage_us.get("look_assign_in_tree", 0)) + t2 - t1
-			stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + (1001 if made else 1)   # new * 1000 + surfaces
+			if not made: stage_us["look_assign_reused"] = int(stage_us.get("look_assign_reused", 0)) + assign_us
+			if mi.is_inside_tree(): stage_us["look_assign_in_tree"] = int(stage_us.get("look_assign_in_tree", 0)) + assign_us
+			stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + 1   # new * 1000 + surfaces
 	# issue 1204: a hull already in the scene gets its rim and fog guard from the shared watcher this frame (a mesh
 	# just added is queued once already; touch does not queue it twice)
 	var t3 := Time.get_ticks_usec()

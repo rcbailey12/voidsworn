@@ -38,10 +38,56 @@ var _warmed_instances := {}  # instance id -> layout/material key, consumed on r
 var _warm_vp: SubViewport = null
 var _warm_mi: MeshInstance3D = null
 var _warm_vp_key := ""
+var _primed_paint := {}      # shader and vertex layout -> worker completed
+var _pending_paint := {}     # one cold shader/layout job, before its first override bind
 
 
 static func ship_warm_enabled() -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+# An off-tree MeshInstance3D still has renderer geometry. Binding an unseen override there can
+# queue Forward+'s whole Surface pipeline batch in the next draw (cold run 6, I15_11 skin 0).
+# Hold that bind until a tiny material-bearing mesh has run the engine's Mesh precompile on a
+# worker. Shader alone is not a budget key: I15_11's turret reuses the gem shader in a new layout.
+func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material) -> bool:
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null or mi.skin != null or mesh.get_blend_shape_count() > 0 \
+			or not mat is BaseMaterial3D or mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+		return true
+	var fmt := mesh.surface_get_format(surface)
+	var key := "%s:%d" % [_warm_material_key(mat), fmt]
+	if _primed_paint.has(key):
+		return true
+	if not _pending_paint.is_empty():
+		return false
+	var proxy := _triangle(fmt)
+	if proxy == null:
+		return true
+	_pending_paint = {"key": key, "mat": mat, "surface": RenderingServer.mesh_get_surface(proxy.get_rid(), 0)}
+	SKEEP.event("hold ship paint %s surface %d (%s fmt %x)" % [mi.name, surface, _warm_shader_name(mat), fmt])
+	return false
+
+
+func take_paint_prime() -> Dictionary:
+	var work := _pending_paint
+	_pending_paint = {}
+	return work
+
+
+func finish_paint_prime(key: String) -> void:
+	_primed_paint[key] = true
+
+
+# Called on a worker after a frame let BaseMaterial3D publish its final shader. No scene nodes
+# or live geometry on this thread. Godot's Forward+ mesh creation waits for its pipelines when
+# called from a worker, so a later proxy draw does not race this compile.
+static func bake_paint_prime(work: Dictionary) -> void:
+	var mat: Material = work["mat"]
+	var raw: Dictionary = work["surface"]
+	raw["material"] = mat.get_rid()
+	var rid := RenderingServer.mesh_create_from_surfaces([raw])
+	RenderingServer.free_rid(rid)
 
 
 # Forward+ prepares surface pipelines even outside a camera's layers. Present a tiny triangle with
@@ -437,6 +483,8 @@ func stop() -> void:
 		_give(instance_from_id(id))
 	_queue.clear()
 	_warmed_instances.clear()
+	_pending_paint.clear()
+	_primed_paint.clear()
 	active = false
 
 

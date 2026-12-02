@@ -29,6 +29,27 @@ class FakeBattle extends Node:
 	var hud: Node = null
 
 
+class PaintBattle extends BATTLE_SCRIPT:
+	var ship: SHIP_VIEW
+	var prime_frames: Array[int] = []
+	var primes: Array[Dictionary] = []
+	var bound_too_soon := false
+
+	func _ready() -> void:
+		set_process(false)
+
+	func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
+		prime_frames.append(Engine.get_process_frames())
+		primes.append(work)
+		for node in ship.meshes:
+			var mi := node as MeshInstance3D
+			for surface in mi.mesh.get_surface_count():
+				if mi.mesh.surface_get_format(surface) == work["surface"]["format"] \
+						and mi.get_surface_override_material(surface) == work["mat"]:
+					bound_too_soon = true
+		return await super._prime_ship_paint(gen, work)
+
+
 class GlideProbe extends SHIP_VIEW:
 	var full_probes := 0
 	var fast_probes := 0
@@ -62,6 +83,59 @@ func _box_mesh(surfaces: Array) -> ArrayMesh:
 		mesh.surface_set_material(si, entry["mat"])
 		mesh.surface_set_name(si, entry["name"])
 	return mesh
+
+
+func _check_paint_prime_budget() -> void:
+	# Cold run 6 had a new turret layout using the same gem shader as the exterior,
+	# followed by a new interior shader. Shader-only pacing put both in one frame.
+	var shell := StandardMaterial3D.new()
+	var gem := StandardMaterial3D.new()
+	gem.emission_enabled = true
+	var room := StandardMaterial3D.new()
+	room.ao_enabled = true
+	var skin := MeshInstance3D.new()
+	skin.mesh = _box_mesh([{"name": "shell", "mat": shell}, {"name": "gem", "mat": gem},
+		{"name": "same_layout", "mat": gem}])
+	var turret := MeshInstance3D.new()
+	var turret_mesh := STAGE_IN._triangle(Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL)
+	turret_mesh.surface_set_material(0, gem)
+	turret.mesh = turret_mesh
+	var rooms := MeshInstance3D.new()
+	rooms.mesh = _box_mesh([{"name": "room", "mat": room}])
+	var sv := SHIP_VIEW.new()
+	sv.fac = "ithar"
+	for mi in [skin, turret, rooms]:
+		sv.add_child(mi)
+		sv.meshes.append(mi)
+	sv._end_pending = true
+	var battle := PaintBattle.new()
+	battle.ship = sv
+	battle._ls = {"frames": 0, "worst_stretch": 0}
+	battle._ls_t = Time.get_ticks_usec()
+	root.add_child(battle)
+	var ok := await battle._setup_ship_paint(sv, battle._build_gen, {}, true)
+	var per_frame := {}
+	for frame in battle.prime_frames:
+		per_frame[frame] = int(per_frame.get(frame, 0)) + 1
+	var peak := 0
+	for n in per_frame.values():
+		peak = maxi(peak, int(n))
+	_check(ok and battle.primes.size() == 4 and peak == 1,
+		"covered ship paint primes four cold shader/layout pairs at one per frame (got %d, peak %d)" % [battle.primes.size(), peak])
+	_check(not battle.bound_too_soon and skin.get_surface_override_material(1) != null
+		and skin.get_surface_override_material(1) == skin.get_surface_override_material(2)
+		and skin.get_surface_override_material(1) == turret.get_surface_override_material(0)
+		and rooms.get_surface_override_material(0) != null,
+		"paint binds only after priming, reuses the exact gem material, and paints the interior")
+	if battle.primes.size() == 4:
+		_check(battle.primes[1]["mat"] == battle.primes[2]["mat"]
+			and battle.primes[1]["surface"]["format"] != battle.primes[2]["surface"]["format"],
+			"same shader in the new turret layout gets a separate prime")
+		for job in battle.primes:
+			_check(job["surface"]["vertex_count"] == 3, "each prime carries only one tiny surface")
+	print("covered paint prime budget: %d jobs across %d frames, peak %d" % [battle.primes.size(), per_frame.size(), peak])
+	sv.free()
+	battle.free()
 
 
 func _check_two_hex_sliced(mesh: ArrayMesh) -> void:
@@ -449,6 +523,7 @@ func _run() -> void:
 		var om := mi.get_surface_override_material(si) as BaseMaterial3D
 		_check(om != null and om.disable_fog, "surface %d override has disable_fog = true" % si)
 	sv.free()
+	await _check_paint_prime_budget()
 
 	# 4. separate_imported_rooms builds interior_rooms from interior surfaces only, preserves LODs and paired shadow_mesh.
 	var hull_root := Node3D.new()
