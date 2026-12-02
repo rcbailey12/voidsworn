@@ -2,7 +2,7 @@
 
 Design for #2595, read against `main` at `831d66200ea79f42039607130a6d24741a683843`. File and line references use that commit.
 
-Ryan picked a distant Hollow Sun that grows as the fleet crosses sectors 1, 2 and 3. Each battle map gets one companion. I recommend **P1, the spiral galaxy, with ST-B stars**. The spiral reads differently from the existing rose nebula and teal storm. ST-B gives the brightest stars a shape of their own while the fleet moves. Ryan's R512 pick settles the composition. The companion and star finish still await his r3 pick. PR #2555 carries the storm, planet and star sheets at `3a11e4cb`. [R512](../../opus/FINDINGS.md#L502) · [Backlog section 3](../../opus/plans/backlog_path.md#L202) · [Concept brief](https://github.com/rcbailey12/voidsworn/issues/2535) · [r3 sheets and provenance](https://github.com/rcbailey12/voidsworn/pull/2555)
+Ryan picked a distant Hollow Sun that grows as the fleet crosses sectors 1, 2 and 3. Each battle map gets one companion. I recommend **P1, the spiral galaxy, with ST-B stars**. The spiral reads differently from the existing rose nebula and teal storm. ST-B gives the brightest stars a shape of their own while the fleet moves. Ryan's R512 pick settles the composition. Ryan picked P1 and ST-B on Dec 2 (R517), with a hero quality bar for the Sun and galaxy (see Quality bar). PR #2555 carries the storm, planet and star sheets at `3a11e4cb`. [R512](../../opus/FINDINGS.md#L502) · [Backlog section 3](../../opus/plans/backlog_path.md#L202) · [Concept brief](https://github.com/rcbailey12/voidsworn/issues/2535) · [r3 sheets and provenance](https://github.com/rcbailey12/voidsworn/pull/2555)
 
 ## What Ryan sees
 
@@ -47,6 +47,14 @@ Widths are for the centre of a 45-degree vertical field of view. The camera sets
 | ST-C | Build on B. Give the three layers different softness and modulate the brightest few independently, starting at +/-3% over 10 to 16 seconds. Use the battle's existing global `scene_t` in the visible pass. Freeze modulation for Low, Reduce Motion and Reduce Flashing, including when settings change in battle. Check steady-state cubemap updates against the static baseline. |
 
 RULEBOOK 10.11 gives about 400 visible pinpoints per 45-degree battle frame, with opaque dust lanes and a tuning override. Pinned main still sets `star_floor` to 0.15 in both the shader and the binding. Retain `VS_STAR_FLOOR`, set the battle dust floor to zero and measure visible cores at the same exposure before and after. Reach the budget by tuning the existing stars' magnitudes against the picked sheet. Ryan kept the previous playtest sky when #1766 closed. The source baseline is the accepted build after #1502. [Rulebook 10.11](../../../docs/RULEBOOK.md#L701) · [Earlier sky disposition](https://github.com/rcbailey12/voidsworn/issues/1766)
+
+## Quality bar (R517, Ryan Dec 2 2026)
+
+Ryan picked **P1 spiral galaxy with ST-B stars** and said the Hollow Sun and galaxy on the r3 sheet "look pretty basic" and "we want to ensure the quality of those is very very high because of how prominent they are". The r3 sheet was a flat cloud direction check, not the renderer, so it sets composition only. The build is held to this bar:
+
+1. **Hollow Sun, every stage.** Built from the live core, disc and lens look (podium and campaign map), not a flat ring: black core, thin bright photon ring, the lensed far side of the disc arching over and under the core, a hot inner disc fading to a cooler, streaked and turbulent outer disc, one Doppler-bright limb, and soft bloom that never washes the ships. Stage 3 holds up in a close crop at 4K with no visible texels, banding or smeared edges. If 1024 x 512 plates cannot hold that, raise the plate size or draw the Sun as a sky-shader layer; the cost table is redone, not the bar lowered.
+2. **Spiral galaxy (P1).** A resolved object, not a blurred smudge: bright warm core, two or more arms with dark dust lanes, blue star knots and faint pink star-forming patches, a soft outer halo, inclined to the view. Author a high-resolution master (at least 2048 px wide) and export from it; check the mip chain at 1080p and 4K.
+3. **Look-dev first, then wiring.** Before the stage and companion wiring, deliver a hero sheet from the real game renderer (Forward+): Sun stages 1 to 3 and the galaxy, each at camera 170, camera 26 and a 4K close crop, beside one or two real space-photo references for the feel. Neon and Muse review it (R516); Ryan signs it off. Then build the wiring on the accepted look.
 
 ## Authored assets and cost
 
