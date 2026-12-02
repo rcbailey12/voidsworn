@@ -307,6 +307,7 @@ func _ready() -> void:
 	sfx = Sfx.new()
 	sfx.name = "Sfx"
 	sfx.silent = title_backdrop   # issue 1434 (W4): the backdrop loads no sound bank and never writes the shared sfx bus
+	sfx.battle_accent.connect(_music_accent)
 	add_child(sfx)
 	sfx.cam = cam
 	sfx.focus_fn = func() -> Variant: return _pos(sel) if sel != "" and views.has(sel) else null   # issue 2034: a voice near the selected ship is the last one stolen
@@ -1724,6 +1725,11 @@ func _register_fx_ship(u: Dictionary, sv: ShipView, analysis := {}) -> void:
 			gfx.set_engine(str(u["id"]), ENGINE_IDLE)
 
 
+func _music_accent(kind: String) -> void:
+	if not title_backdrop and is_instance_valid(music):
+		music.accent(kind)
+
+
 func _music_feed() -> void:
 	if music == null or V.is_empty():
 		return
@@ -2701,6 +2707,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				hud.set_chip("")
 				hud.set_phase("player", "")
 			elif not bot and not showcase:
+				sfx.turn("enemy")
 				_enemy_phase("")
 		"activation":
 			fired_in_act.erase(e["unit"])
@@ -3966,22 +3973,18 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		if fire0 >= 0.0:
 			shot_at[str(a_id)] = float(gfx.now) + fire0   # issue 1581: the first muzzle of this volley, on the effect clock
 		if fam in ["lance", "ion"]:
-			if str(e.get("weapon_id", "")) == "nlance" and not fires.is_empty():
-				sfx.lance(false, fac, from, -1.0, _at_fx, fires, wid)
-			elif str(e.get("weapon_id", "")) != "nlance":
-				sfx.lance(fam == "ion", fac, from, fire0, _at_fx, [], wid)
+			if not fires.is_empty():
+				sfx.lance(fam == "ion", fac, from, fire0, _at_fx, fires, wid)
 		elif fam == "torp":
-			sfx.torp(fac, from, fire0, _at_fx, wid)
+			if not fires.is_empty():
+				sfx.torp(fac, from, fire0, _at_fx, wid, fires)
 		else:
 			# issue 506: one gun cue per shot, on the fire times the fx layer used for its muzzle effects
 			var style = null if fam == "sq" else fam if fam in ["spine", "glob", "plasma", "las", "tracer", "needle", "rail"] else "shell"
 			if wid == "gauss" and fire0 >= 0.0:
 				sfx.gauss_charge(from, fire0, _at_fx)   # issue 1752: once per volley, ending on the first shot
 			for i in mini(fires.size(), n):
-				if fac == "chorus" and wid == "tendril":
-					_at_fx(float(fires[i]), func() -> void: sfx.gun("bio", false, style, from, 0.0, fac, wid))
-				else:
-					sfx.gun(str(e["kind"]), fam == "sq", style, from, float(fires[i]), fac, wid)
+				sfx.gun(str(e["kind"]), fam == "sq", style, from, float(fires[i]), fac, wid, _at_fx)
 		var imp: Array = r.get("impacts", [])
 		var tfac := str(VU.get(t_id, {}).get("fac", ""))
 		# issue 1211: the fx gives one arrival per SHOT (misses too); each hit lands on its own shot's arrival, on the
@@ -4003,25 +4006,31 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 					sfx.impact(fam, tfac, _pos(t_id), tier, _at_fx, fac, wid, shield_only))
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
-		sfx.lance(fam == "ion", fac, from, -1.0, Callable(), [], wid)
+		var fires: Array = []
 		total = 0.32 + n * 0.25 + 0.15
 		for i in n:
 			var dl := (0.32 + i * 0.25) * sp
+			fires.append(dl)
 			var hit: bool = shots[i]
 			var end := to if hit else to + (to - from).normalized() * 30.0 + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
 			fx.beam(from, end, col, 0.22 * sp, dl, 1.0 if fam == "lance" else 1.3)
 			if hit and hi < hits.size():
 				_schedule_impact(t_id, hits[hi], dl + 0.05 * sp, L, shield_col, fam, hi, land, fac)
 				hi += 1
+		if not fires.is_empty():
+			sfx.lance(fam == "ion", fac, from, float(fires[0]), _at_fx, fires, wid)
 	elif fam == "torp":
-		sfx.torp(fac, from, -1.0, Callable(), wid)
+		var fires: Array = []
 		total = 0.32 + n * 0.12 + 0.84
 		for i in n:
 			var dl := (0.32 + i * 0.12) * sp
+			fires.append(dl)
 			fx.bolt(from, to, col, 0.8 * sp, dl, 2.2, not shots[i])
 			if shots[i] and hi < hits.size():
 				_schedule_impact(t_id, hits[hi], dl + 0.8 * sp, L, shield_col, fam, hi, land, fac)
 				hi += 1
+		if not fires.is_empty():
+			sfx.torp(fac, from, float(fires[0]), _at_fx, wid, fires)
 	else:
 		total = n * 0.07 + 0.49
 		var style = null if fam == "sq" else fam if fam in ["spine", "glob", "plasma", "las", "tracer", "needle", "rail"] else "shell"
@@ -4029,7 +4038,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var dl := i * 0.07 * sp
 			var off := Vector3(randf_range(-1, 1), randf_range(-0.3, 0.6), randf_range(-1, 1)) * 0.25 * float(VU.get(a_id, {}).get("size", 0.5)) * 10.0
 			fx.bolt(from + off, to, col, 0.24 * sp, dl, 1.1 if fam != "rail" else 1.5, not shots[i])
-			sfx.gun(str(e["kind"]), fam == "sq", style, from, dl, fac, wid)
+			sfx.gun(str(e["kind"]), fam == "sq", style, from, dl, fac, wid, _at_fx)
 			if shots[i] and hi < hits.size():
 				_schedule_impact(t_id, hits[hi], dl + 0.24 * sp, L, shield_col, fam, hi, land, fac, wid)
 				hi += 1
@@ -4780,6 +4789,9 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 			gfx.hurry_death()
 		death_audio.fx = gfx
 		death_audio.watch(str(id), p)
+		var sound_ship = gfx.ship(str(id)) if gfx.has_method("ship") else null
+		if bool(unit.get("flagship", false)) or (sound_ship != null and sound_ship.death_tier == "capital"):
+			_music_accent("capital_death")
 		sv.start_board_mark_death_fade(game_t)
 		sv.dead = true
 		_retire_dead_plate(str(id), sv)
@@ -4801,6 +4813,8 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	_flash(p + Vector3(L * 0.25, 1, 0), 8.0 + L * 0.8, Color(1.0, 0.85, 0.6), 0.5, 0.15 * speed)
 	_flash(p - Vector3(L * 0.25, 0, 1), 8.0 + L * 0.8, Color(1.0, 0.5, 0.2), 0.6, 0.3 * speed)
 	# The fallback has no staged run. Dark/hulk outcomes still never get a boom.
+	if not sq and (bool(VU.get(id, {}).get("flagship", false)) or float(VU.get(id, {}).get("size", 0.0)) > 0.8):
+		_music_accent("capital_death")
 	if cause in ["dark", "hulk", "board"]:
 		sfx.play("hulk_vent", {"pos": p})
 	else:
@@ -4899,6 +4913,22 @@ func _end_sound(win: bool) -> String:
 	return "sting"
 
 
+func _final_explosion_pending() -> bool:
+	# The fracture can still be in flight when the rules reach a result. Once the
+	# core cues have started, wait only for the explosions, not the wreck bed.
+	for death in death_audio.deaths:
+		if float(death.split) < 0.0 or not bool(death.bass):
+			return true
+	return sfx.explosion_pending()
+
+
+func _end_sound_after_explosion(win: bool, gen: int) -> void:
+	while not _stale(gen) and _final_explosion_pending():
+		await get_tree().process_frame
+	if not _stale(gen):
+		_end_sound(win)
+
+
 func _end_cause_line() -> String:
 	match V.get("endCause", ""):
 		"enemy_gone": return "No enemy ships remain in the fight."
@@ -4945,11 +4975,13 @@ func _end_flow() -> void:
 	var win := outcome == "win"
 	var withdrawal := outcome == "retreat"
 	var heading := "Withdrawal" if withdrawal else ("Victory" if win else "Defeat")
+	if is_instance_valid(music):
+		music.hold_intensity()
 	await wait(500.0)
 	if _stale(g):
 		return
 	if not withdrawal:
-		_end_sound(win)
+		_end_sound_after_explosion(win, g)
 	hud.banner(heading, Color("#ff8a3a") if win else Color("#ff8a72"), 1.6)
 	await get_tree().create_timer(1.2).timeout
 	if _stale(g):

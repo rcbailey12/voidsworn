@@ -59,12 +59,12 @@ function ff(args, input) {
   const stdio = [fs.openSync(rawIn, "r"), fs.openSync(rawOut, "w"), fs.openSync(meterLog, "w")];
   let p;
   try {
-    p = spawnSync(ffmpeg, ["-hide_banner", "-nostats", ...args], { stdio, windowsHide: true });
+    p = spawnSync(ffmpeg, ["-hide_banner", "-nostats", "-filter_threads", "1", "-threads", "1", ...args], { stdio, windowsHide: true });
   } finally {
     stdio.forEach(fd => fs.closeSync(fd));
   }
   const stderr = fs.readFileSync(meterLog, "utf8");
-  if (p.error || p.status !== 0) throw new Error(p.error || stderr);
+  if (p.error || p.status !== 0) throw new Error(p.error || stderr || `FFmpeg exited with ${p.signal ?? p.status}`);
   return { stdout: fs.readFileSync(rawOut), stderr };
 }
 
@@ -112,7 +112,7 @@ function writeMix() {
   fs.writeFileSync(cuePath, text);
 }
 
-function render(layers, gain, duration, take, reprises, pitch, trim = 0, shape = null) {
+function render(layers, gain, duration, take, pitch, shape) {
   if (shape?.body > 0) {
     const g = Math.max(...layers.map(l => l.g)) * shape.body;
     layers = [...layers, { files: clipIndex[mixPlan.body_set].map(f => `clips/${f}`), g,
@@ -120,14 +120,11 @@ function render(layers, gain, duration, take, reprises, pitch, trim = 0, shape =
   }
   const plan = layers.map(l => {
     const file = l.files[take % l.files.length];
-    const rate = Math.max(0.25, l.r * (reprises ? reprise[Math.floor(take / l.files.length) % reprise.length] : 1) * (1 + pitch * l.pj));
+    const rate = Math.max(0.25, l.r * reprise[Math.floor(take / l.files.length) % reprise.length] * (1 + pitch * l.pj));
     return { file, rate, at: Math.round(l.d * sr), g: l.g * gain, span: l.span ?? 0 };
   });
   const key = JSON.stringify([duration, plan]);
-  if (meterCache.has(key)) {
-    const dry = meterCache.get(key);
-    return { loudness: dry.loudness + trim, peak: dry.peak + trim };
-  }
+  if (meterCache.has(key)) return meterCache.get(key);
   for (const l of plan) l.pcm = decode(l.file);
   const frames = Math.max(windowFrames, duration ? Math.ceil(sr * duration) :
     Math.max(...plan.map(l => l.at + Math.ceil(l.span ? l.span * sr : l.pcm.length / l.rate))));
@@ -146,8 +143,6 @@ function render(layers, gain, duration, take, reprises, pitch, trim = 0, shape =
       mix[i] += (a + (b - a) * (x - k)) * l.g * envelope;
     }
   }
-  const result = ff(["-f", "f32le", "-ar", String(sr), "-ac", "1", "-i", "pipe:0",
-    "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], Buffer.from(mix.buffer)).stderr;
   // Scan every 250 ms window, including the attack. Zero-pad short transients,
   // but do not average in long release tails or charge/attack lead-ins.
   let energy = 0, maxEnergy = 0;
@@ -157,11 +152,33 @@ function render(layers, gain, duration, take, reprises, pitch, trim = 0, shape =
     maxEnergy = Math.max(maxEnergy, energy);
   }
   const loudness = 10 * Math.log10(maxEnergy / windowFrames);
-  const peak = Number(result.match(/True peak:\s+Peak:\s+(-?[\d.]+) dBFS/)?.[1]);
-  if (!Number.isFinite(loudness) || loudness <= -70 || !Number.isFinite(peak)) throw new Error(result);
-  const levels = { loudness, peak };
+  if (!Number.isFinite(loudness) || loudness <= -70) throw new Error("Silent mix: " + key);
+  const levels = { loudness, pcm: Buffer.from(mix.buffer) };
   meterCache.set(key, levels);
-  return { loudness: loudness + trim, peak: peak + trim };
+  return levels;
+}
+
+function meterPeaks(pending) {
+  // FFmpeg's four-times oversampling catches between-sample peaks. Batch a route's
+  // dry takes in one process and leave silence for the filter between takes.
+  if (!pending.size) return;
+  const factor = 4;
+  const pad = 480 * 4;
+  const takes = [...pending];
+  const input = Buffer.concat(takes.flatMap(take => [take.pcm, Buffer.alloc(pad)]));
+  const { stdout } = ff(["-v", "error", "-f", "f32le", "-ar", String(sr), "-ac", "1", "-i", "pipe:0",
+    "-af", `aresample=${sr * factor}`, "-f", "f32le", "-"], input);
+  if (stdout.length !== input.length * factor) throw new Error("Oversampled peak meter lost frames");
+  const up = new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
+  let at = 0;
+  for (const take of takes) {
+    const end = at + (take.pcm.length + pad) * factor / 4;
+    let peak = 0;
+    while (at < end) peak = Math.max(peak, Math.abs(up[at++]));
+    take.peak = 20 * Math.log10(peak);
+    if (!Number.isFinite(take.peak)) throw new Error("No true peak for a dry take");
+    delete take.pcm;
+  }
 }
 
 const rows = [];
@@ -187,6 +204,16 @@ for (const [name, plan] of Object.entries(mixPlan.routes)) {
     if (!write && JSON.stringify(Object.keys(baked ?? {})) !== JSON.stringify(bands)) {
       throw new Error(name + ":" + id + " has stale weight bands. Run --write-mix.");
     }
+    const dryBands = {};
+    const pending = new Set();
+    for (const [band, shape] of Object.entries(policy.profiles)) {
+      dryBands[band] = Array.from({ length: count }, (_, take) => [-1, 0, 1].map(pitch => {
+        const dry = render(layers, gain, duration, take, pitch, shape);
+        if (dry.pcm) pending.add(dry);
+        return dry;
+      }));
+    }
+    meterPeaks(pending);
     const results = {};
     newGains[id] = {};
     for (const [band, shape] of Object.entries(policy.profiles)) {
@@ -196,12 +223,13 @@ for (const [name, plan] of Object.entries(mixPlan.routes)) {
       const current = baked?.[band];
       if (!write && current?.length !== count) throw new Error([name, id, band].join(":") + " needs " + count + " take trims");
       for (let take = 0; take < count; take++) {
+        const dry = dryBands[band][take];
         let trim = current?.[take];
         if (write) {
-          const nominal = render(layers, gain, duration, take, true, 0, 0, shape);
+          const nominal = dry[1];
           trim = rounded(Math.min(target - nominal.loudness, peakCeiling - 0.2 - nominal.peak));
         }
-        const measureTake = () => [-1, 0, 1].map(p => render(layers, gain, duration, take, true, p, trim, shape));
+        const measureTake = () => dry.map(x => ({ loudness: x.loudness + trim, peak: x.peak + trim }));
         let measured = measureTake();
         if (write && measured.some(x => Math.abs(x.loudness - target) > 3 || x.peak > peakCeiling)) {
           const lv = measured.map(x => x.loudness);
@@ -213,7 +241,7 @@ for (const [name, plan] of Object.entries(mixPlan.routes)) {
         const err = Math.max(...measured.map(x => Math.abs(x.loudness - target)));
         const peak = Math.max(...measured.map(x => x.peak));
         if (err > 3.00001 || peak > peakCeiling) {
-          console.error("FAIL %s/%s band %s take %d: %s LU off, %s dBTP", name, id || "base", band, take + 1, fmt(err), fmt(peak));
+          console.error("FAIL %s/%s band %s take %d: %s dB off, %s dBTP", name, id || "base", band, take + 1, fmt(err), fmt(peak));
           failures++;
         }
         error = Math.max(error, err);
@@ -261,7 +289,7 @@ above("weakest shield break over loudest shield hit", shieldBreaks, shieldHits);
 const summary = "Weapon loudness " + (failures ? "FAIL" : "PASS") + ". " + authoredTakes + " takes across " + routes +
   " cue routes, " + total + " take/profile pairs across " + profiles + " profiles. " + failures +
   " failures, worst error " + fmt(worst) + " dB, highest peak " + fmt(topPeak) + " dBTP.";
-const range = xs => fmt(Math.min(...xs)) + " to " + fmt(Math.max(...xs));
+const range = xs => xs.length ? fmt(Math.min(...xs)) + " to " + fmt(Math.max(...xs)) : "empty";
 const lines = [
   "# Weapon and shield loudness",
   "",

@@ -359,8 +359,9 @@ func feed(d: Dictionary) -> float:
 	var mine := float(d.get("mine", 1))
 	var enemy := float(d.get("enemy", 1))
 	if enemy <= 0.0 or mine <= 0.0:
-		hold_intensity()
-		return intensity
+		# The roster excludes wings and can also recover a ship. Only a confirmed
+		# battle result latches the hold, but a last volley must not drop the mix.
+		x = maxf(x, maxf(_ival, _intensity_target()))
 	set_intensity(x)
 	return intensity
 

@@ -7,7 +7,7 @@ const BODY_SET := "boom_small_metal"
 const BODY_RATE := 0.50
 const BODY_DELAY := 0.035
 const BODY_FADE := 0.08
-const FIRE_LUFS := [-30.0, -29.0, -28.0, -27.0, -25.0, -23.0]
+const FIRE_RMS_DB := [-30.0, -29.0, -28.0, -27.0, -25.0, -23.0]
 const BODY_GAIN := [0.0, 0.0, 0.06, 0.14, 0.26, 0.44]
 const BODY_TIME := [0.0, 0.0, 0.14, 0.22, 0.36, 0.56]
 const REFERENCE := {"gun_shell": "battery", "gun_flak": "flak", "gun_sq": "guns", "gun_las": "autocannon",
@@ -53,8 +53,12 @@ static func bands(cue: String, variant: String) -> Array:
 
 
 static func profile(cue: String, band: int) -> Dictionary:
-	var target := float(FIRE_LUFS[band])
+	var target := float(FIRE_RMS_DB[band])
 	var body := float(BODY_GAIN[band])
+	if cue == "gun_glob" and band == 2:
+		# Its shortest take runs out of true-peak headroom before it reaches this
+		# band. Add weight underneath the transient, not more gain to its peak.
+		body = 0.55
 	match group(cue):
 		"block":
 			target -= 3.0
