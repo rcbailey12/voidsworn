@@ -4090,8 +4090,9 @@ static func _core_gas_veil(fx, s, node_ref: WeakRef, local: Vector3, vel: Vector
 # Issue 2375: a heavy jet and a thinner wisp come from the two faces of each open joint.
 # The same wake pulls both across the gap. Each root and axis stay in its own moving piece's frame.
 static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionary, seeds: PackedVector3Array,
-		bu: Dictionary, release_at: Dictionary) -> void:
-	if nodes.size() < 2: return
+		bu: Dictionary, release_at: Dictionary) -> int:
+	if nodes.size() < 2: return 0
+	var queued := 0
 	var joints: Array = plan.get("breaks", [])
 	if plan.is_empty():
 		for i in range(1, seeds.size()):
@@ -4137,6 +4138,8 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 				bu["snap_gas"].append(vent)
 			else:
 				fx.later(maxf(core_at, opens_at) + offset, vent)
+			queued += 1
+	return queued
 
 
 static func _split_gas_lip(pc: Dictionary, joint: Dictionary, bias: Vector3, L: float) -> Vector3:
@@ -4913,8 +4916,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if not organic and s.has_meta("death_timeline"):
 		wreck["cool"] = (s.get_meta("death_timeline") as DeathTimeline).cool
 	# R518 (issue 2669): every breaking metal hull (capital, cruiser, destroyer, frigate) vents narrow wisps from torn faces.
+	var vented_wisps := 0
 	if not organic and dsmoke(s) >= 0.02:
-		_queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu, release_at)
+		vented_wisps = _queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu, release_at)
 	if not bu.is_empty() and bu.has("child_node"):
 		_glue(fx, s, wreck, bu)
 	if story:
@@ -4970,9 +4974,11 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if not dstyle(s).is_empty(): _fac_pop(fx, s, flash_site, h.L)
 	fx.pend("split:pop", flash_start)
 	fx.resolve_death_core(s, true)
-	# The pop is light first, then a short body. The 384 px cells cover both small rows without a rebake.
+	# R518 (issue 2669): breaking metal hulls that vent torn-face wisps skip the broad post-flash body puff,
+	# matching capitals (issue 2375). Keep the short body only when no wisps were queued (e.g. no-pieces fallback);
+	# _smoke_one still skips zero-smoke deaths (Glasswrights, acid melt), and Chorus returns above via organic.
 	var body_px := 218.0 if s.death_tier == "destroyer" else 180.0
-	if s.death_tier != "capital":
+	if s.death_tier != "capital" and vented_wisps == 0:
 		fx.later(T + 0.12, _smoke_one.bind(fx, s, flash_site, body_px, 1.0, xf, inherited * 0.5, {"seed": 0}))
 	if pieces.is_empty():
 		# Restored by the Board (Muse opus_check_701 condition 1): a hull with no pre-cut pieces at the kill frame (a class

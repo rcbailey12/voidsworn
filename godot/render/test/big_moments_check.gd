@@ -115,7 +115,14 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	var bands := ["small", "small", "capital", "capital"]
 	for i in bands.size():
 		fx.now = 0.20 * i
+		var lev0 := fx._lev.size()
 		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, bands[i])
+		var added := fx._lev.size() - lev0
+		var ev: Array = fx._lev.back() if added > 0 else []
+		var want_bright := i < 3
+		_check(added == 1 and is_equal_approx(float(ev[6]), float(DEATH.CORE_LIGHT_REACH[bands[i]]))
+			and (int(ev[5]) == 0 and bool(ev[7]) if want_bright else int(ev[5]) == 3),
+			"core %d (%s) emits its own %s core light at tier reach" % [i, bands[i], "bright" if want_bright else "soft"])
 	_check(fx.flash_log.size() == 3, "two routine cores plus one hero core, never a fourth bright core")
 	_check(rings.emitted == 0, "no core of any tier emits a circular front ring (R518)")
 	var cards := _core_cards(fx)
@@ -133,7 +140,11 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	for band in DEATH.CORE_READ_PX:
 		fx.now += 1.0
 		var first: int = fx.flash_area_log.size()
+		var lev0 := fx._lev.size()
 		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, band)
+		var ev: Array = fx._lev.back() if fx._lev.size() > lev0 else []
+		_check(fx._lev.size() == lev0 + 1 and is_equal_approx(float(ev[6]), float(DEATH.CORE_LIGHT_REACH[band])) and bool(ev[7]),
+			"the %s bright core emits its own booked core light" % band)
 		var mat := _core_cards(fx).back() as ShaderMaterial
 		var px := float(mat.get_shader_parameter("min_pixels"))
 		var extent := float(mat.get_shader_parameter("extent"))
@@ -149,10 +160,12 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	fx.now += 1.0
 	var counted := fx.flash_log.size()
 	var ring_count: int = rings.emitted
+	var lev_calm0 := fx._lev.size()
 	DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, "capital")
 	cards = _core_cards(fx)
-	_check(fx.flash_log.size() == counted and rings.emitted == ring_count and cards.back().get_shader_parameter("soft_flash") == 1.0,
-		"reduce flashing keeps the soft capital core without a ring or an extra counted flash")
+	_check(fx.flash_log.size() == counted and rings.emitted == ring_count and cards.back().get_shader_parameter("soft_flash") == 1.0
+		and fx._lev.size() == lev_calm0 + 1 and int(fx._lev.back()[5]) == 3 and is_equal_approx(float(fx._lev.back()[6]), float(DEATH.CORE_LIGHT_REACH["capital"])),
+		"reduce flashing keeps the soft capital core and soft core light without a ring or an extra counted flash")
 	FX.clear_static()
 
 

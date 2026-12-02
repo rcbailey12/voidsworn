@@ -88,8 +88,8 @@ func _run() -> void:
 		check(int(r["rings"]) == 0 and int(r["death_front_rings"]) == 0,
 			"%s cruiser: no death front ring spawned (%d rings, %d DEATH_FRONT)" % [r["fac"], r["rings"], r["death_front_rings"]])
 	for r in [sun, ash, heg, ecl]:
-		check(int(r["core_flash"]) >= 1 and bool(r["core_light"]),
-			"%s cruiser: keeps core flash (%d) and event light (%s)" % [r["fac"], r["core_flash"], str(r["core_light"])])
+		check(int(r["core_flash"]) == 1 and bool(r["core_light"]),
+			"%s cruiser: keeps its own core flash (%d) and core light (%s)" % [r["fac"], r["core_flash"], str(r["core_light"])])
 		check(int(r["split_gas"]) >= 2 and bool(r["split_gas_narrow"]),
 			"%s cruiser: vents narrow torn-face wisps (%d wisps, narrow=%s)" % [r["fac"], r["split_gas"], str(r["split_gas_narrow"])])
 	check(bool(ecl["split_gas_violet"]) and not bool(sun["split_gas_violet"]),
@@ -100,8 +100,10 @@ func _run() -> void:
 		var fr := await _kill(fac, false, false, "Frigate", 170.0)
 		check(int(fr["rings"]) == 0 and int(fr["death_front_rings"]) == 0,
 			"%s frigate (cam 170): no death front ring spawned (%d rings, %d DEATH_FRONT)" % [fac, fr["rings"], fr["death_front_rings"]])
-		check(int(fr["core_flash"]) >= 1 and bool(fr["core_light"]),
-			"%s frigate: keeps core flash (%d) and event light (%s)" % [fac, fr["core_flash"], str(fr["core_light"])])
+		check(int(fr["core_flash"]) == 1 and bool(fr["core_light"]),
+			"%s frigate: keeps its own core flash (%d) and core light (%s)" % [fac, fr["core_flash"], str(fr["core_light"])])
+		check(int(fr["body_smoke"]) == 0,
+			"%s frigate: no broad post-flash smoke body when pieces break (%d)" % [fac, fr["body_smoke"]])
 		if fac == "ithar":
 			check(int(fr["split_gas"]) == 0, "ithar frigate: no torn-face smoke wisps (%d)" % fr["split_gas"])
 		else:
@@ -109,6 +111,16 @@ func _run() -> void:
 				"%s frigate: vents narrow torn-face wisps (%d wisps, narrow=%s)" % [fac, fr["split_gas"], str(fr["split_gas_narrow"])])
 			if fac == "deathless":
 				check(bool(fr["split_gas_violet"]), "deathless frigate: torn-face wisps stay violet")
+	# Unforced frigate row (Codex / Board review on PR 2671): natural small-hull archetype selection without forcing ARCH_POP.
+	var fr_nat := await _kill("voidsworn", false, false, "Frigate", 170.0, false, "fr_unforced_0")
+	check(not bool(fr_nat["arch_forced"]) and int(fr_nat["arch"]) in [BEATS.ARCH_TORCH, BEATS.ARCH_SNAP, BEATS.ARCH_POP],
+		"unforced frigate: uses natural breaking-core archetype (%d)" % int(fr_nat["arch"]))
+	check(int(fr_nat["rings"]) == 0 and int(fr_nat["death_front_rings"]) == 0,
+		"unforced frigate (cam 170): no death front ring spawned (%d rings, %d DEATH_FRONT)" % [fr_nat["rings"], fr_nat["death_front_rings"]])
+	check(int(fr_nat["core_flash"]) == 1 and bool(fr_nat["core_light"]),
+		"unforced frigate (arch %d): keeps its own core flash (%d) and core light (%s)" % [fr_nat["arch"], fr_nat["core_flash"], str(fr_nat["core_light"])])
+	check(int(fr_nat["body_smoke"]) == 0 and int(fr_nat["split_gas"]) >= 2 and bool(fr_nat["split_gas_narrow"]),
+		"unforced frigate: vents narrow torn-face wisps (%d) with no broad body puff (%d)" % [fr_nat["split_gas"], fr_nat["body_smoke"]])
 	# Issue 2455: shared FX vnoise sums lattice corners in ivec2 before hashing so the RTX 5080 compiler cannot
 	# CSE-distribute (i + offset) * c into (i * c) + c and cut square tiles into shader noise
 	var fx_common: String = SH.COMMON
@@ -143,7 +155,7 @@ func _held_cut() -> void:
 	while _cut_hold: OS.delay_msec(2)
 
 
-func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_dist := 170.0) -> Dictionary:
+func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_dist := 170.0, force_pop := true, sid := "k") -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
 	var cam := Camera3D.new()
@@ -170,11 +182,12 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	var spy_rng := SpyRingPool.new(2048, StandardMaterial3D.new(), fx, "spy_rng", POOLS.quad_shape())
 	fx.pools["rng"] = spy_rng
 	fx.dstate["physics_on"] = true
-	fx.add_ship("k", holder, {"faction": fac, "cls": cls, "size": 0.55 if small else 1.0})
-	var s = fx.ship("k")
+	fx.add_ship(sid, holder, {"faction": fac, "cls": cls, "size": 0.55 if small else 1.0})
+	var s = fx.ship(sid)
 	if small:
-		# Force ARCH_POP so _core_flash definitely runs on every frigate kill checked for R518.
-		s.set_meta("death_arch_force", BEATS.ARCH_POP)
+		if force_pop:
+			# Force ARCH_POP so _core_flash definitely runs on every per-faction frigate kill checked for R518.
+			s.set_meta("death_arch_force", BEATS.ARCH_POP)
 		DEATH.precompute(fx, s)
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000:
@@ -196,11 +209,15 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		hold_task = WorkerThreadPool.add_task(_held_cut)
 		fx._death_cut_tasks[hold_task] = true   # the death code joins it, as it joins a real cut
 		s.set_meta("cut_task", hold_task)
-	fx.death("k", "blast")
+	fx.death(sid, "blast")
 	var t_kill: float = fx.now
 	var seen := {}
 	var gas_seen := {}
-	var res := {"fac": fac, "cls": cls, "pics": 0, "styled": 0, "prism": false, "smoke": 0, "n_frag": int(plan.get("n_frag", 0)),
+	var want_reach: float = float(DEATH.CORE_LIGHT_REACH[s.death_tier])
+	var want_light_col: Color = DEATH.dcol(s, "light", Color(0.65, 0.75, 0.91))
+	var want_core_px: float = float(DEATH.CORE_FLASH_PX[s.death_tier]) * (DEATH.REACTOR_FLASH_SCALE if s.death_tier == "capital" else 1.0)
+	var res := {"fac": fac, "cls": cls, "arch": int(s.get_meta("death_arch", -1)), "arch_forced": s.has_meta("death_arch_force"),
+		"pics": 0, "styled": 0, "prism": false, "smoke": 0, "body_smoke": 0, "n_frag": int(plan.get("n_frag", 0)),
 		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0,
 		"seam_hot": false, "seam_cold": false, "seam_overrun": false, "scorch_after_seam": false,
 		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_narrow": true, "split_gas_violet": true}
@@ -215,8 +232,9 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			fx._flashes = PackedFloat64Array([fx.now - 0.2, fx.now - 0.45, fx.now - 0.7])
 		fx.step(1.0 / 60.0)
 		await process_frame
-		if not fx._lev.is_empty():
-			res["core_light"] = true
+		for ev in fx._lev:
+			if is_equal_approx(float(ev[6]), want_reach) and (ev[4] as Color).is_equal_approx(want_light_col) and (bool(ev[7]) or int(ev[5]) == 3):
+				res["core_light"] = true
 		for n in fx.get_children():
 			if n is MeshInstance3D and str(n.get_meta("fx_picture_kind", "")) == "core" and not seen.has(-n.get_instance_id()):
 				seen[-n.get_instance_id()] = true
@@ -238,7 +256,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			res["sprites_before_split"] = _emitted(fx, "spr") - spr0
 			split_seen = s.has_meta("death_hidden")
 		for w in fx.dstate.get("wrecks", []):
-			if w["id"] != "k": continue
+			if w["id"] != sid: continue
 			_read_seam_clock(res, w, fx.now)
 			for nd in w["nodes"]:
 				if not is_instance_valid(nd): continue
@@ -277,11 +295,15 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			var m := (n as MeshInstance3D).material_override as ShaderMaterial
 			if m == null: continue
 			res["pics"] += 1
-			if str(n.get_meta("fx_picture_kind", "")) == "flash": res["core_flash"] += 1
+			if str(n.get_meta("fx_picture_kind", "")) == "flash" and is_equal_approx(float(m.get_shader_parameter("min_pixels")), want_core_px):
+				res["core_flash"] += 1
 			var ff = m.get_shader_parameter("fac_fire")
 			if ff is Color and (ff as Color).a > 0.5: res["styled"] += 1
 			if float(m.get_shader_parameter("fac_prism") if m.get_shader_parameter("fac_prism") != null else 0.0) > 0.5: res["prism"] = true
-			if nm == "fx_beat_impact": res["smoke"] += 1
+			if nm == "fx_beat_impact":
+				res["smoke"] += 1
+				if float(m.get_shader_parameter("min_pixels")) >= 100.0:
+					res["body_smoke"] += 1
 	res["streaks"] = _emitted(fx, "stk") - streaks0
 	res["rings"] = _emitted(fx, "rng") - rings0
 	res["death_front_rings"] = spy_rng.death_front
@@ -292,7 +314,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	res["arcs"] = arcs.size()
 	res["arcs_pinned"] = arcs_pinned
 	for w in fx.dstate.get("wrecks", []):
-		if w["id"] != "k": continue
+		if w["id"] != sid: continue
 		for nd in w["nodes"]:
 			for c in (nd as Node).find_children("*", "MeshInstance3D", true, false):
 				var am: Mesh = (c as MeshInstance3D).mesh

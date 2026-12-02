@@ -178,9 +178,10 @@ capitals at once keep p99 inside the 12.5 ms gate on the PC; check: fx/test/mult
 Fast, because they die often and must not clutter the board:
 - 0.0: lights cut at once. One hot jet from the hit point.
 - 0.0 to 0.72: the hull spins, trailing a curling ribbon of fire, then gas.
-- 0.72: the pop. Frigate: 216 px flash for 0.18 s, 180 px body for about a second. A destroyer sits between frigate and
-  cruiser: about 255 px (the same 1.4 step taken half way). No grey death front ring (R518, issue 2669); metal pieces
-  vent narrow torn-face wisps like capitals, while Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
+- 0.72: the pop. Frigate: 216 px flash for 0.18 s; destroyer sits between frigate and cruiser at about 255 px (the same
+  1.4 step taken half way). No grey death front ring and no broad post-flash smoke body when the hull breaks into pieces
+  (R518, issue 2669): metal pieces vent narrow torn-face wisps like capitals, while the no-pieces fallback keeps a short
+  body (180 px frigate, 218 px destroyer) and Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
 - Two to four chunks part with their streamers; one surviving chunk keeps coals for about six seconds. With the strained
   death on (the default), the chunks part as calmly as a big hull's: slow, turning gently, at rest about half a length
   apart (Ryan, Nov 21 2026, in game: they "spin off super far"). Check: fx/test/small_wreck_calm_check.gd.
