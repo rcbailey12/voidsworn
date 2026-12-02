@@ -7,6 +7,7 @@ extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 
 const API := preload("res://rules/battle_api.gd")
+const Battle := preload("res://scenes/battle/battle.gd")
 const FIXTURE := {"seed": 2501, "fac": "hegemony", "enemies": ["h_boss", "h_picket"],
 	"kind": "boss", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "sector": 1}
 const TOP := ["ascendant", "h_boss", "c_boss", "b_boss", "i_boss", "d_boss"]
@@ -28,6 +29,7 @@ func _init() -> void:
 	_reach()
 	_turn()
 	_targeting()
+	_danger_attackers()
 	_ram_and_board()
 	_grax_ram_damage()
 	_settle()
@@ -35,6 +37,7 @@ func _init() -> void:
 	_sol_review_2()
 	_nearest_foot_line()
 	_footprint_tree_moves()
+	_drill_limit()
 	_interactive_deploy()
 	_overburn_pivot_shot()
 	_pivot_swap()
@@ -79,6 +82,21 @@ func _footprint_tree_moves() -> void:
 	R.B["treeRazorPrey"] = {"id": prey["id"], "r": R.B["round"]}
 	_check(R.treeMoveBonus(big) > 0 and R.computeReach(big, true).states.any(func(st): return st.q == 13 and st.r == 8 and st.f == 0),
 		"2565: Razor Prey grants the advance whose bow gets closer")
+
+
+func _drill_limit() -> void:
+	for hull in ["ascendant", "harrow"]:
+		_start([hull], {"admiral": "maren", "lineage": {"id": "maren", "picks": ["maren:B:0:1"]}, "enemies": ["h_boss"]})
+		_clear_board()
+		var ship: Dictionary = R.caps("player")[0]
+		var foe := _boss()
+		ship.merge({"q": 10, "r": 8, "facing": 0}, true)
+		foe.merge({"q": 6, "r": 8, "facing": 0}, true)
+		var start := {"q": ship.q, "r": ship.r}
+		_check(R.treeHas("drillRevision"), "2694: fixture has Drill Revision One")
+		R.treeAfterMove(foe)
+		var moved: float = R.hdist(start, {"q": ship.q, "r": ship.r})
+		_check(moved == 2 and ship.facing == 0, "2694: Drill moves %s exactly two pivot hexes without turning (moved %.0f)" % [hull, moved])
 
 
 func _interactive_deploy() -> void:
@@ -286,6 +304,43 @@ func _targeting() -> void:
 		_check(R.hdist(b, target) == 5.0 and R.inReach(b, bw, target), "a two-hex shooter fires from its bow hex")
 
 
+func _danger_attackers() -> void:
+	var b := Battle.new()
+	b.api = api
+	b.board = Battle.Board.new()
+	b.add_child(b.board)
+	# First split the fire across bow and stern. Then one gun covers both, with or without the stern-only gun.
+	for layout in [
+		{"second": Vector2i(12, 8), "stern_gun": true, "counts": Vector3i(1, 1, 2)},
+		{"second": Vector2i(10, 9), "stern_gun": true, "counts": Vector3i(2, 1, 2)},
+		{"second": Vector2i(10, 9), "stern_gun": false, "counts": Vector3i(1, 1, 1)},
+	]:
+		_start(["ascendant"], {"enemies": ["h_picket", "h_picket"], "kind": "battle"})
+		_clear_board()
+		var ship: Dictionary = R.caps("player")[0]
+		ship.merge({"q": 10, "r": 8, "facing": 0}, true)
+		var foes: Array = R.caps("enemy")
+		foes[0].merge({"q": 9, "r": 8, "mp": 0, "turnsLeft": 0}, true)
+		foes[1].merge({"q": layout.second.x, "r": layout.second.y, "mp": 0, "turnsLeft": 0}, true)
+		for foe in foes:
+			for w in foe.weapons: w["off"] = 99
+			foe.weapons[0].merge({"off": 0, "cdLeft": 0, "arc": "T", "r": 1}, true)
+		if not layout.stern_gun: foes[0].weapons[0]["off"] = 99
+		b.V = api.view()
+		b._index_view()
+		b._threat_request()
+		b._api_join()
+		var view: Dictionary = b.VU[str(ship.id)]
+		var n: int = b._danger_at(view)
+		var counts: Vector3i = layout.counts
+		_check(b._danger.get("10,8") == counts.x and b._danger.get("11,8") == counts.y,
+			"2694: fixture shows %d stern and %d bow attackers" % [counts.x, counts.y])
+		var preview: int = b._foot_danger(b._pose_foot(view, {"q": 11, "r": 8, "f": 3}))
+		_check(n == counts.z and preview == counts.z,
+			"2694: badge and move preview show %d distinct attackers (badge %d, preview %d)" % [counts.z, n, preview])
+	b.free()
+
+
 func _ram_and_board() -> void:
 	_start(["harrow"])
 	_clear_board()
@@ -313,8 +368,9 @@ func _grax_ram_damage() -> void:
 	var surge: bool = api.command() and R.cmdActive("player", "surge") and R.treeSkill("mawOpens") != null
 	_check(surge, "2565: Grax has The Maw Opens and a real active Surge")
 	if not surge: return
-	u.merge({"q": 8, "r": 8, "facing": 0, "mp": 2, "speed": 2}, true)
-	t.merge({"q": 11, "r": 8, "facing": 3, "hp": 1000, "maxHp": 1000, "sh": [0, 0, 0, 0], "shp": 0}, true)
+	# A size-one Hullbreaker on a two-step run has 72 base damage against an unarmoured, unshielded prow.
+	u.merge({"q": 8, "r": 8, "facing": 0, "mp": 2, "speed": 2, "size": 1.0}, true)
+	t.merge({"q": 11, "r": 8, "facing": 3, "hp": 1000, "maxHp": 1000, "armor": 0, "sh": [0, 0, 0, 0], "shp": 0}, true)
 	var id := str(u["id"])
 	var damage: Array = []
 	for i in 2:
@@ -331,7 +387,7 @@ func _grax_ram_damage() -> void:
 		if not ok or rams.size() != 1: return
 		damage.append(rams[0].dmg)
 		_check(forecast is Dictionary and forecast.dmg == rams[0].dmg, "2565: Grax's ram forecast matches the collision")
-	_check(damage[0] == damage[1], "2565: Grax's first ram keeps main's damage (%s)" % [damage])
+	_check(damage[1] == 72 and damage[0] == roundi(72 * 1.30), "2694: Grax's first ram deals +30%% damage (%s)" % [damage])
 	_check(R.B.get("treeStats", {}).get("grax:A:2:1") == 1, "2565: The Maw Opens still fires its cue once")
 
 

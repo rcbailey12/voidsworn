@@ -4638,8 +4638,6 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
 	var at: Dictionary = u.duplicate()
 	at["q"] = q; at["r"] = r; at["facing"] = f
-	# Match live damage: ramUnit consumes The Maw Opens before calculating the hit.
-	at["treeMawUsed"] = 1
 	return ramEstimate(at, t, run)
 func ramRunEstimate(u, info) -> Dictionary:
 	var end: Dictionary = info.path[-1]
@@ -4656,6 +4654,7 @@ func ramUnit(u) -> bool:
 		u["q"] = p.q; u["r"] = p.r
 	u["facing"] = info.path[info.path.size() - 1].f
 	u["mp"] = 0; u["turnsLeft"] = 0; u["rammed"] = true
+	var e = ramEstimate(u, t, info.path.size())   # price the first ram before spending The Maw Opens
 	if mawPre: u["treeMawUsed"] = 1; treeFx(u, "mawOpens", "the maw opens")   # Grax T3b: the first ram of the burn
 	if u["side"] == "player" and u.get("burnCarry") != null and capM3("burnCarry"): m3Fx(u, "burnCarry", "the carried burn rams 25% harder")
 	if jt(B.get("usage")) and u["side"] == "player":
@@ -4664,7 +4663,6 @@ func ramUnit(u) -> bool:
 			if hasBoon(id):
 				if B.get("boonStats") == null: B["boonStats"] = {}
 				B["boonStats"][id] = z0(B["boonStats"].get(id)) + 1
-	var e = ramEstimate(u, t, info.path.size())
 	if u["side"] == "player" and riderOn("grax"): riderFx(u, "Half recoil")   # issue 1651
 	var ramEv = {"t": "ram", "unit": u["id"], "target": t["id"], "path": info.path.duplicate(true), "dmg": e.dmg, "recoil": e.recoil, "soak": e.soak, "section": e.sec}
 	emit(ramEv); hook("ram", u)
@@ -5741,7 +5739,8 @@ func treeDrillMove() -> void:
 	if wl.size() == 0: return
 	var who = wl[0]; var occ = occMap(); var best = {"q": who["q"], "r": who["r"]}; var bs = -1e18
 	for h in boardHexes():
-		if hdist(h, who) > 2 or blocks(terr(h.q, h.r)) or (not footFits(who, h.q, h.r, who["facing"], occ) if _fp2(who) else occ.has(hkey(h.q, h.r))): continue
+		# Travel is pivot to pivot. The bow still matters for clearance and distance from enemies.
+		if _hd(h.q, h.r, who["q"], who["r"]) > 2 or blocks(terr(h.q, h.r)) or (not footFits(who, h.q, h.r, who["facing"], occ) if _fp2(who) else occ.has(hkey(h.q, h.r))): continue
 		var md = 99.0
 		for e in alive("enemy"):
 			if not jt(e.get("isSq")): md = min(md, hdist(posView(who, h.q, h.r), e))
