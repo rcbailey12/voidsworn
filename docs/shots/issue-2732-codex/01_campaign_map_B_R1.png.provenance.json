@@ -1,0 +1,38 @@
+{
+  "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "01_campaign_map_B_R1.png",
+  "date": "2026-12-02T17:06:44Z",
+  "sources": [
+    {
+      "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "36621cc3f9230656243c22c80ff3113a818186557952a0de7d08b4f35263f1fc"
+  ],
+  "stamp_template_sha256": "36621cc3f9230656243c22c80ff3113a818186557952a0de7d08b4f35263f1fc",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwM9uwZf549YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMuhX8AQb10w99AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "0ecf3b89a610c2014bbc009f6b13bc32cf113519ab5bcdcefb9ed0fd7b233b0f"
+}
