@@ -1997,6 +1997,17 @@ func _well(c: Vector3) -> void:
 func use_ship_debris(ships: Array) -> void:
 	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
 	var sources := HD.gather(ships)
+	_start_ship_debris(sources)
+
+
+func use_ship_debris_sliced(ships: Array, checkpoint: Callable) -> void:
+	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
+	var sources: Array = await HD.gather_sliced(ships, checkpoint)
+	if not is_inside_tree() or _chunk_task >= 0 or has_node("HullDebris"): return
+	_start_ship_debris(sources)
+
+
+func _start_ship_debris(sources: Array) -> void:
 	if sources.is_empty(): return  # keep current debris when assets are absent
 	FX._watch_retired()   # the debris cut uses the same seal helpers as fresh wrecks
 	_chunk_job = {"sources": sources, "chunks": [], "abort": DEATH.CutAbort.new()}

@@ -748,7 +748,23 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 		return
 	if not _render_partitions.has(src):
 		var skin := src.duplicate() as ArrayMesh
-		var rooms := src.duplicate() as ArrayMesh
+		# Build rooms from only the interior surfaces instead of duplicating the full
+		# exterior mesh and removing every exterior surface one by one.
+		var rooms := ArrayMesh.new()
+		for si in inside:
+			var arrays := src.surface_get_arrays(si)
+			if arrays.is_empty():
+				break
+			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], {}, flags)
+			var dst := rooms.get_surface_count() - 1
+			rooms.surface_set_material(dst, src.surface_get_material(si))
+			rooms.surface_set_name(dst, src.surface_get_name(si))
+		if rooms.get_surface_count() != inside.size():
+			rooms = src.duplicate() as ArrayMesh
+			rooms.shadow_mesh = null
+			for j in range(outside.size() - 1, -1, -1):
+				rooms.surface_remove(outside[j])
 		# An imported shadow mesh can still include the room triangles. Its
 		# vertex layout must match the visible surfaces, so only split a
 		# paired shadow mesh. Otherwise cast from the remaining skin itself.
@@ -764,14 +780,11 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 			if paired:
 				skin_shadow = shadow.duplicate() as ArrayMesh
 		skin.shadow_mesh = null
-		rooms.shadow_mesh = null
 		# Remove in reverse to keep the surviving surface IDs in order.
 		for j in range(inside.size() - 1, -1, -1):
 			skin.surface_remove(inside[j])
 			if skin_shadow != null:
 				skin_shadow.surface_remove(inside[j])
-		for j in range(outside.size() - 1, -1, -1):
-			rooms.surface_remove(outside[j])
 		skin.shadow_mesh = skin_shadow
 		if _render_partitions.size() >= GEO_LIMIT:
 			_render_partitions.erase(_render_partitions.keys()[0])

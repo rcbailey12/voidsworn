@@ -988,6 +988,8 @@ func _begin(a) -> void:
 		grade_region = "deadstar" if world.setting["deadstar"] else str(world.setting["region"])
 	LOOK.battle_grade(env, grade_region)
 	V = api.view()
+	# Issue 2466: apply SSR before ship warm-up so the warm viewport matches the live battle pass.
+	LOOK.battle_ssr(env, str(args.get("quality", "max")), V.get("units", []))
 	_index_view()
 	if sliced:
 		load_phase = "ships"
@@ -995,6 +997,9 @@ func _begin(a) -> void:
 		if not built:
 			return
 		load_phase = "after_ships"
+		await get_tree().process_frame
+		if gen != _build_gen:
+			return
 	else:
 		for u in V["units"]:
 			_make_view(u)
@@ -1004,7 +1009,15 @@ func _begin(a) -> void:
 	# upgrade those slots to cut hull meshes, with the normal load cover and pipeline warm-up.
 	_fixed_objective = _fixed_objective_point()
 	if world != null and not title_backdrop:
-		world.use_ship_debris(views.values())
+		if sliced and world.has_method("use_ship_debris_sliced"):
+			var debris_check := func() -> bool:
+				await get_tree().process_frame
+				return gen == _build_gen and is_inside_tree()
+			await world.use_ship_debris_sliced(views.values(), debris_check)
+			if gen != _build_gen:
+				return
+		else:
+			world.use_ship_debris(views.values())
 	# open on your fleet, looking toward the enemy (the browser game's camera starts over the player's side)
 	var hv: Dictionary = board.home_view(V["units"])   # shared with the Hold relay beacon's placement (issue 1536)
 	cam.home = hv["target"]
@@ -1420,7 +1433,7 @@ func _make_view_node(u: Dictionary) -> ShipView:
 # (_preload_hulls), and the cover draws between build steps. The look overrides, scene attachment and effects
 # registration stay on the main thread. The log names the stage that costs most, so the next slice goes where the time is.
 const LOAD_SLICE_MS := 25.0   # leave room for the next indivisible build step before the 50 ms cap
-const LOAD_GEOMETRY_SLICE_US := 15000   # a single renderer readback can consume the rest of the frame budget
+const LOAD_GEOMETRY_SLICE_US := 8000   # a single renderer readback can consume the rest of the frame budget
 const HULL_WORKER_LIMIT_MS := 15_000
 var load_stats := {}   # issue 1434: the last sliced build's timings (bench/load_1434.gd)
 var _preload := {}   # hull resource path -> the loaded resource (null while its threaded load runs)
@@ -1497,7 +1510,11 @@ var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
 var _hull_analysis := {}   # at most one geometry job in the sliced registration loop
 var _ls := {}           # the sliced build's stats in progress
 var _ls_t := 0          # start of the current main-thread stretch
+var _ls_step := ""
+var _ls_step_at := 0
+var _ls_steps := {}
 var load_ship_code := ""   # ship active in the load bench's frame trace
+var load_ship_install := 0 # serial bumped when each staged ship attaches after warm-up
 
 
 func _retire_hull_analysis() -> void:
@@ -1531,17 +1548,35 @@ func _start_inst(units: Array, from: int) -> void:
 		_inst_tasks[j] = {"tid": tid, "out": out}
 
 
+func _ls_mark(next: String, now: int) -> void:
+	if not _ls_step.is_empty():
+		_ls_steps[_ls_step] = int(_ls_steps.get(_ls_step, 0)) + now - _ls_step_at
+	_ls_step = next
+	_ls_step_at = now
+
+
+func _ls_record(now: int) -> void:
+	_ls_mark(_ls_step, now)
+	var elapsed := now - _ls_t
+	if elapsed > int(_ls["worst_stretch"]):
+		_ls["worst_stretch"] = elapsed
+		_ls["worst_stretch_ship"] = load_ship_code
+		_ls["worst_stretch_steps"] = _ls_steps.duplicate()
+
+
 # a frame for the cover when the current stretch has run past LOAD_SLICE_MS; false when the build was stopped
 func _ls_yield(gen: int, force := false) -> bool:
 	var now := Time.get_ticks_usec()
 	if not force and now - _ls_t <= LOAD_SLICE_MS * 1000.0:
 		return true
-	_ls["worst_stretch"] = maxi(_ls["worst_stretch"], now - _ls_t)
+	_ls_record(now)
 	await get_tree().process_frame
 	if gen != _build_gen:
 		return false
 	_ls["frames"] += 1
 	_ls_t = Time.get_ticks_usec()
+	_ls_step_at = _ls_t
+	_ls_steps.clear()
 	return true
 
 
@@ -1550,21 +1585,28 @@ func _make_views_sliced(gen: int) -> bool:
 	var total := units.size()
 	var t0 := Time.get_ticks_usec()
 	_ls_t = t0
+	_ls_step_at = t0
+	_ls_step = "schedule hull"
+	_ls_steps.clear()
+	load_ship_install = 0
 	_ls = {"worst_stretch": 0, "frames": 0, "wait": 0, "setup": 0, "fx": 0, "worst_setup": 0, "worst_fx": 0, "worst_code": "",
 		"ship_warm_us": 0, "ship_warm_frames": 0,
 		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
 	var ok := true
+	var look_shader_sigs := {}
 	hud.loading_count(0, total)
 	for i in total:
 		var u: Dictionary = units[i]
 		if views.has(u["id"]):
 			continue
+		_ls_mark("schedule hull", Time.get_ticks_usec())
 		_start_inst(units, i)
 		var p := ShipView.hull_path(u)
 		if p == "":
 			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
 		load_ship_code = p.get_file().get_basename()
 		var tw := Time.get_ticks_usec()
+		_ls_mark("hull handoff", tw)
 		var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 		# the hull file, then its worker instance (the cover keeps drawing while either is still running)
 		while (_preload.has(p) and _preload[p] == null and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS) \
@@ -1587,6 +1629,7 @@ func _make_views_sliced(gen: int) -> bool:
 				_ls["worker_insts"] += 1
 		_ls["wait"] += Time.get_ticks_usec() - tw
 		var ts := Time.get_ticks_usec()
+		_ls_mark("setup begin", ts)
 		var sv = ShipView.new()
 		sv.name = "ship_" + str(u["id"])
 		var staged := title_backdrop or ShipView.is_kit_res(p)
@@ -1598,13 +1641,15 @@ func _make_views_sliced(gen: int) -> bool:
 		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true)
 		load_ship_code = sv.code
 		var used := Time.get_ticks_usec() - ts
-		ok = await _ls_yield(gen)
+		ok = await _ls_yield(gen, true)
 		if not ok:
 			return false
-		# the look a few surfaces per frame (LOAD9: one hull's 17 took up to 840 ms in one go)
+		# Pace unseen BaseMaterial3D shader signatures to one per frame so Forward+ compiles
+		# one shader's ubershader pipelines per draw instead of stacking every hull surface at once.
 		while true:
 			var tl := Time.get_ticks_usec()
-			var looked: bool = sv.setup_look(int(LOAD_SLICE_MS * 1000.0))
+			_ls_mark("paint surfaces", tl)
+			var looked: bool = sv.setup_look(int(LOAD_SLICE_MS * 1000.0), look_shader_sigs)
 			used += Time.get_ticks_usec() - tl
 			ok = await _ls_yield(gen, true)
 			if not ok:
@@ -1612,6 +1657,7 @@ func _make_views_sliced(gen: int) -> bool:
 			if looked:
 				break
 		var te := Time.get_ticks_usec()
+		_ls_mark("fit and finish", te)
 		sv.setup_end()
 		sv.set_marker(u["side"] == "player")
 		used += Time.get_ticks_usec() - te
@@ -1624,14 +1670,22 @@ func _make_views_sliced(gen: int) -> bool:
 			var label: String = ("title ship " if title_backdrop else "battle ship ") + sv.code
 			load_phase = "ship_warm"
 			var warm_at := Time.get_ticks_usec()
+			_ls_mark("prepare warm draw", warm_at)
 			var warm_frames := int(_ls["frames"])
-			ok = await stage.warm_meshes(self, sv.meshes, label, func() -> bool: return gen == _build_gen,
-				not title_backdrop, _ls_yield.bind(gen, true))
+			var warm_nodes: Array = sv.meshes.duplicate()
+			if sv.ring != null:
+				warm_nodes.append(sv.ring)
+			if sv.marker != null:
+				warm_nodes.append(sv.marker)
+			ok = await stage.warm_meshes(self, warm_nodes, label, func() -> bool: return gen == _build_gen,
+				not title_backdrop, _ls_yield.bind(gen, true), key_light, sv)
 			if not ok or gen != _build_gen or not is_inside_tree():
 				return false
 			load_phase = "ships"
 			_ls["ship_warm_frames"] += int(_ls["frames"]) - warm_frames
 			_ls["ship_warm_us"] += Time.get_ticks_usec() - warm_at
+			_ls_mark("attach live ship", Time.get_ticks_usec())
+			load_ship_install += 1
 			_staged_ship = null
 			add_child(sv)
 		views[u["id"]] = sv
@@ -1649,10 +1703,17 @@ func _make_views_sliced(gen: int) -> bool:
 		if not ok:
 			return false
 		if gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship"):
-			var geo_time := [Time.get_ticks_usec(), 0]
 			# The altitude band moves the hull in its root frame. Set it before keying the BVH,
 			# just as for effect registration, or registration rebuilds the geometry at the new pose.
+			_ls_mark("altitude band", Time.get_ticks_usec())
+			var had_drop: bool = sv.drop != null
 			_set_rest_band(u, sv)
+			if not had_drop and sv.drop != null:
+				ok = await _ls_yield(gen, true)
+				if not ok:
+					return false
+			var geo_time := [Time.get_ticks_usec(), 0]
+			_ls_mark("hull geometry snapshot", geo_time[0])
 			var ms_list: Array = sv.meshes if not sv.a4 else []
 			var squad := bool(u["squadron"]) or str(u["cls"]) == "Squadron"
 			var checkpoint := func() -> bool:
@@ -1674,6 +1735,7 @@ func _make_views_sliced(gen: int) -> bool:
 			var tid := int(_hull_analysis["geometry"]["tid"])
 			if tid >= 0:
 				var wait_at := Time.get_ticks_usec()
+				_ls_mark("hull worker poll", wait_at)
 				deadline = Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 				while true:
 					ok = await _ls_yield(gen, true)
@@ -1690,6 +1752,7 @@ func _make_views_sliced(gen: int) -> bool:
 			return false
 		var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
 		var tr := Time.get_ticks_usec()
+		_ls_mark("register effects", tr)
 		_register_fx_ship(u, sv, _hull_analysis)
 		_hull_analysis = {}
 		sv.process_mode = pm_was
@@ -1707,10 +1770,10 @@ func _make_views_sliced(gen: int) -> bool:
 							parts[k] = d
 			_ls["worst_fx_parts"] = parts
 		hud.loading_count(i + 1, total)
-		ok = await _ls_yield(gen)
+		ok = await _ls_yield(gen, true)
 		if not ok:
 			return false
-	_ls["worst_stretch"] = maxi(_ls["worst_stretch"], Time.get_ticks_usec() - _ls_t)
+	_ls_record(Time.get_ticks_usec())
 	_ls["ships"] = total
 	_ls["ms"] = (Time.get_ticks_usec() - t0) / 1000
 	load_ship_code = ""

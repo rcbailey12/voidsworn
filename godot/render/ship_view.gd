@@ -438,11 +438,11 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 var _looked := false
 
 
-func setup_look(budget_us := -1) -> bool:
+func setup_look(budget_us := -1, seen_shader_sigs = null) -> bool:
 	if not _end_pending or _looked:
 		return true
 	var t0 := Time.get_ticks_usec()
-	var done := _look_some(budget_us)
+	var done := _look_some(budget_us, seen_shader_sigs)
 	stage_us["look"] = int(stage_us.get("look", 0)) + Time.get_ticks_usec() - t0
 	_looked = done
 	return done
@@ -486,13 +486,14 @@ func _look() -> void:
 var _look_at := 0   # surfaces done so far, in the order meshes and surfaces are walked
 
 
-func _look_some(budget_us: int) -> bool:
+func _look_some(budget_us: int, seen_shader_sigs = null) -> bool:
 	if not ResourceLoader.exists("res://render/look.gd"):
 		return true
 	var LOOK = load("res://render/look.gd")
 	var start := Time.get_ticks_usec()
 	var idx := 0
 	var did := 0
+	var new_sig := false
 	for m in meshes:
 		var mi := m as MeshInstance3D
 		if mi.mesh == null:
@@ -501,7 +502,7 @@ func _look_some(budget_us: int) -> bool:
 			if idx < _look_at:
 				idx += 1
 				continue
-			if budget_us >= 0 and did > 0 and Time.get_ticks_usec() - start >= budget_us:
+			if budget_us >= 0 and did > 0 and (new_sig or Time.get_ticks_usec() - start >= budget_us):
 				return false
 			did += 1
 			idx += 1
@@ -516,8 +517,14 @@ func _look_some(budget_us: int) -> bool:
 				_look_cache[k] = LOOK.hull(src, fac, true)
 				made = true
 			var t1 := Time.get_ticks_usec()
-			mi.set_surface_override_material(i, _look_cache[k])
+			var mat: Material = _look_cache[k]
+			mi.set_surface_override_material(i, mat)
 			var t2 := Time.get_ticks_usec()
+			if seen_shader_sigs is Dictionary:
+				var sig := STAGE_IN._warm_material_key(mat)
+				if not seen_shader_sigs.has(sig):
+					seen_shader_sigs[sig] = true
+					new_sig = true
 			stage_us["look_new_mats"] = int(stage_us.get("look_new_mats", 0)) + t1 - t0
 			stage_us["look_assign"] = int(stage_us.get("look_assign", 0)) + t2 - t1
 			stage_us["look_worst_assign"] = maxi(int(stage_us.get("look_worst_assign", 0)), t2 - t1)
