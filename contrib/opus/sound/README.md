@@ -126,6 +126,35 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   threshold and checks that a second batch cannot retrigger it. `evt_asteroid_scrape` stays banked. The movement
   solver raises the hull to clear a rock, and neither battle playback nor FX exposes an asteroid contact event.
 
+## Wave H re-roll (issue 2611, staged only)
+
+- The [generation plan](elevenlabs_waveh_reroll.json) stages four takes each for Neon's 17 failed rows and the
+  10 added by [Ryan's Dec 1 picks](waveh_picks_ryan_1201.json). Rocket charge and Glasswright ship drive move from
+  top-ups to full redos. The four remaining top-ups get three takes each. The full batch is 120 takes, estimated
+  at 10,052 credits, with the same hard stop in `max_credits`. No paid calls in this job.
+- From the repo root, dry-run the re-roll list just like `sound_waveh.bat --dry`. The existing launcher still
+  points at the first Wave H batch.
+
+  ```powershell
+  $wavehMax = node -p "require('./contrib/opus/sound/elevenlabs_waveh_reroll.json').max_credits"
+  node contrib/opus/tools/sound/elevenlabs_gen.js --list contrib/opus/sound/elevenlabs_waveh_reroll.json --out "$env:TEMP\elevenlabs_waveh_reroll_dry" --max-credits $wavehMax --dry
+  ```
+
+- If Ryan's picks narrow the batch, pass `--only id,id` with the staged IDs to estimate the smaller run. To trim
+  the saved plan, remove each omitted ID from `items`, `waves` and the matching [wiring plan](wiring_waveh_reroll.json),
+  then update the credit stop. New IDs keep the batch's files and receipts distinct from the first Wave H batch.
+- In the keeper pass, `reroll_of` and `topup_of` point to the original Wave H row. Pool approved top-ups with Ryan's
+  approved original takes on the same route. The suggested `waveh_pool` is not an approval. Keep the existing
+  indexed sets on append rows and keep at least four playable takes per route. Check loop seams and charge
+  timing against the live cues before wiring.
+- Every prompt rules out static, crackle, sputter and shrill or harsh highs. The staged wiring plan calls for an
+  8 kHz low-pass at 12 dB per octave before audition. Reject takes that still sound harsh or noisy after the cut.
+- No shield row is in the generation batch. For later wiring, reuse Chorus shield take 1 for Sunward and take 4
+  for Glasswright. Chorus and Eclipse have no shields, so neither gets a shield hit route.
+- The three alien bodies stay scratch-only until the keeper pass. Check that their main body is within 90 to
+  280 Hz at 1x and still audible at 0.5x. Update the staged body-set mapping to the approved sets and keep the
+  original attack and body windows. No runtime files change here.
+
 ## Wave I (issue 2612, staged only)
 
 - [Generation plan](elevenlabs_wavei.json) and [wiring plan](wiring_wavei.json) cover 23 routes at four candidates

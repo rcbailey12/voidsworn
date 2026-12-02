@@ -1,0 +1,474 @@
+{
+ "made_for": "issue 2611, Sound Wave H re-roll",
+ "stage": "Review candidates only. Pool approved top-ups with approved takes from the original Wave H row. Keep the original append sets and cue routes. Apply nothing during staging, and wire new takes only after Ryan picks.",
+ "mastering": "Before the keeper audition, apply an 8 kHz low-pass at 12 dB per octave to every staged redo and top-up. Reject any take that still has audible static, crackle, sputter or shrill highs after the cut.",
+ "shield_reuse": {
+  "note": "Ryan's approved source takes for the later wiring pass, outside the generation batch. Chorus and Eclipse have no shield hit routes. Do not generate or wire shield_hit_eclipse_waveh.",
+  "shield_hit_sunward_waveh": {
+   "cue": "shield",
+   "variant": "voidsworn",
+   "source": "shield_hit_chorus_waveh",
+   "take": "t1"
+  },
+  "shield_hit_glasswright_waveh": {
+   "cue": "shield",
+   "variant": "ithar",
+   "source": "shield_hit_chorus_waveh",
+   "take": "t4"
+  }
+ },
+ "wires": [
+  {
+   "id": "wreck_glass_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Replaces the old Glasswright glass layers.",
+   "today": "wreck",
+   "cue": "wreck",
+   "variants": [
+    "ithar"
+   ],
+   "reroll_of": "wreck_glass_waveh",
+   "review": "Ryan found t2 closest and t3 too much like the menu click. Keep the low, heavy crystalline settling and a dull finish. Drop the discrete ticks and let the resonant body carry the sound."
+  },
+  {
+   "id": "salvo_tail_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Replaces boomLow, salvoBoom and the synth fallback. A tail only, not another shot.",
+   "today": "salvo_tail",
+   "cue": "salvo_tail",
+   "reroll_of": "salvo_tail_waveh",
+   "review": "Ryan ranked t4 and t1 closer but agreed with Neon that the row needed a redo. Keep the muted low weight only. Use a resonance already in progress and leave out the cannon burst."
+  },
+  {
+   "id": "lance_charge_sunward_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Replaces the old charge for the Oath lance without changing charge timing.",
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "voidsworn.lance"
+   ],
+   "reroll_of": "lance_charge_sunward_waveh",
+   "review": "Wave H made thin 6 to 8 kHz aerosol hiss. Replace that source with loaded iron and a bronze stop inside the existing charge lead."
+  },
+  {
+   "id": "lance_charge_directorate_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Replaces the old charge for the Directorate ion cannon.",
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "hegemony.ion"
+   ],
+   "reroll_of": "lance_charge_directorate_waveh",
+   "review": "Wave H made blunt sub kicks. Use a controlled midrange coil hum and a lock inside the existing charge lead."
+  },
+  {
+   "id": "torp_charge_rocket_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Replaces the old charge for the Rattle-rocket pod.",
+   "today": "torp_charge",
+   "cue": "torp_charge",
+   "variants": [
+    "corsair.torp"
+   ],
+   "reroll_of": "torp_charge_rocket_waveh",
+   "review": "Ryan rejected the sharp top of t3, which Neon had put in the top-up pool. Re-roll with one low-mid mechanical seat at the same timing, no sharp rail chatter or air hiss."
+  },
+  {
+   "id": "hit_glance_metal_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "New armor glance fallback for issue 2338. Reference is the current generic hull hit.",
+   "today": "hit",
+   "cue": "hit_glance",
+   "template": "hit",
+   "reference": true,
+   "reroll_of": "hit_glance_metal_waveh",
+   "review": "Ryan heard painful sharp static. Replace the thin metal edge with one warm, damped plate tap and a smooth short slide. Keep the shallow glance rather than turning it into a direct hit."
+  },
+  {
+   "id": "hit_glance_obsidian_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Eclipse armor glance. Reference is the current obsidian hull hit.",
+   "today": "hit_obsidian",
+   "cue": "hit_glance",
+   "variants": [
+    "deathless"
+   ],
+   "reference": true,
+   "reroll_of": "hit_glance_obsidian_waveh",
+   "review": "Ryan heard static again. Neon found nearly all the energy above 2 kHz. Use a damped matte dark-alloy monolith tap with audible hollow low-mid weight in place of a bright mineral scrape, still light enough to read as a glance."
+  },
+  {
+   "id": "death_bed_waveh_reroll",
+   "group": "Wave H replacements",
+   "takes": 4,
+   "note": "Replaces the old ambient loop under deaths. Retain the current per-death duration and fade.",
+   "today": "death_bed",
+   "cue": "death_bed",
+   "reroll_of": "death_bed_waveh",
+   "review": "Wave H surged late in the clip and folded poorly to mono. Keep an even, centered bed for the full loop."
+  },
+  {
+   "id": "death_metal_crack_f3_waveh_more_reroll",
+   "group": "Wave H variety",
+   "takes": 4,
+   "note": "Match the approved death_metal_crack_f3 keeper. Keep the original take and cue mix.",
+   "today": "death_crack",
+   "cue": "death_crack",
+   "append": "death_metal_crack_f3",
+   "match_rms": true,
+   "reroll_of": "death_metal_crack_f3_waveh_more",
+   "review": "Ryan ranked t1 the best of a rejected set. Keep the blunt weight without the clipped continuous sub-bass Neon found. Try v3 for a dry single buckling thump that decays by 0.8 seconds."
+  },
+  {
+   "id": "imp_patter_hull_waveh_more_reroll",
+   "group": "Wave H variety",
+   "takes": 4,
+   "note": "Match the approved imp_patter_hull keeper. Keep the original take and cue mix.",
+   "today": "patter_hull",
+   "cue": "patter_hull",
+   "append": "imp_patter_hull",
+   "match_rms": true,
+   "reroll_of": "imp_patter_hull_waveh_more",
+   "review": "Wave H rumbled without ticks or swelled into a hard cut. Start the ticks at 0 ms and thin them to silence by 0.6 seconds."
+  },
+  {
+   "id": "wep_ithar_pulsar_waveh_more_reroll",
+   "group": "Wave H variety",
+   "takes": 4,
+   "note": "Match the approved keeper on ithar.pulsar. Keep its timing and mix.",
+   "today": "lance_choir",
+   "cue": "lance_choir",
+   "variants": [
+    "ithar.pulsar"
+   ],
+   "append": "wep_ithar_pulsar",
+   "match_rms": true,
+   "reroll_of": "wep_ithar_pulsar_waveh_more",
+   "review": "Wave H split into sub drones, a bassless late swell or an out-of-phase hum. Sound the keeper's prism chord and warm low drone together from onset. Mastering note: check the 8 kHz LPF against existing wep_ithar_pulsar_0.ogg so appended takes match its prism brightness in round-robin."
+  },
+  {
+   "id": "death_tail_directorate_waveh_topup",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic death_tail on this faction only.",
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "hegemony"
+   ],
+   "topup_of": "death_tail_directorate_waveh",
+   "review": "Keep the disciplined steel knock and orderly decay of t3 and t1. The other takes were harsh steam hisses.",
+   "waveh_pool": [
+    "t3",
+    "t1"
+   ]
+  },
+  {
+   "id": "death_tail_eclipse_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic death_tail on this faction only.",
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "death_tail_eclipse_waveh",
+   "review": "Ryan rejected the stone grinding. Keep the hollow Eclipse color as one receding held note from the dying ship, with no stone friction or impacts."
+  },
+  {
+   "id": "death_vent_directorate_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "hegemony"
+   ],
+   "reroll_of": "death_vent_directorate_waveh",
+   "review": "Wave H was a rising harsh 4 kHz hiss cut off at the end. Use an instant soft-topped puff that closes by 0.35 seconds."
+  },
+  {
+   "id": "death_vent_hullbreaker_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "corsair"
+   ],
+   "reroll_of": "death_vent_hullbreaker_waveh",
+   "review": "Wave H made quiet sheet-metal rattles with no vent. Lead with one continuous low-mid pressure burst and keep the rivet tap secondary."
+  },
+  {
+   "id": "death_vent_eclipse_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic death_vent on this faction only.",
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "death_vent_eclipse_waveh",
+   "review": "Ryan found t3 close. Keep its brief exhale as a reference, but give it a dark low-mid cavity voice and a real taper so it does not end in a hard-cut hiss or sound like Directorate."
+  },
+  {
+   "id": "chunk_cool_directorate_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic chunk_cool on this faction only.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "hegemony"
+   ],
+   "reroll_of": "chunk_cool_directorate_waveh",
+   "review": "Ryan heard only static. Swap crisp ticks for a pair of damped steel knocks with quiet between them so the cooling joint stays distinct from any noise bed."
+  },
+  {
+   "id": "chunk_cool_eclipse_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic chunk_cool on this faction only.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "chunk_cool_eclipse_waveh",
+   "review": "Wave H made shrill glass and ice crackles. Specify matte dark-alloy hull plating and keep the knocks and creak in the low mids."
+  },
+  {
+   "id": "hulk_vent_hullbreaker_waveh_topup",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic hulk_vent on this faction only.",
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "corsair"
+   ],
+   "topup_of": "hulk_vent_hullbreaker_waveh",
+   "review": "Keep the short scrap-seam color and faint bolt tap of t1 and t2 without the distorted motor grind of the rejects. Let one continuous puff carry the leak rather than a stutter.",
+   "waveh_pool": [
+    "t1",
+    "t2"
+   ]
+  },
+  {
+   "id": "hulk_vent_eclipse_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic hulk_vent on this faction only.",
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "hulk_vent_eclipse_waveh",
+   "review": "Wave H made high gravel and paper crinkles. Use one low-mid hollow dark-alloy chamber draft without dry mineral grit."
+  },
+  {
+   "id": "boom_s_eclipse_waveh_topup",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_s on this faction only.",
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "deathless"
+   ],
+   "topup_of": "boom_s_eclipse_waveh",
+   "review": "Keep the compact cold hollow dark-alloy blast of t1 and t3 without stone or basalt drift. Avoid the slow rejected takes and settle two faint muted structural knocks close behind the hit.",
+   "waveh_pool": [
+    "t1",
+    "t3"
+   ]
+  },
+  {
+   "id": "boom_l_directorate_waveh_topup",
+   "group": "Wave H faction voices",
+   "takes": 3,
+   "note": "Replace the generic boom_l on this faction only.",
+   "today": "boom_l",
+   "cue": "boom_l",
+   "variants": [
+    "hegemony"
+   ],
+   "topup_of": "boom_l_directorate_waveh",
+   "review": "Keep the fitted-steel collapse of t2 and t1. Add 60 to 120 Hz capital weight, center it for mono, and avoid the clangy takes.",
+   "waveh_pool": [
+    "t2",
+    "t1"
+   ]
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh_reroll",
+   "group": "Wave H faction voices",
+   "takes": 4,
+   "note": "Replace the generic death_powerdown on this faction only.",
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "corsair"
+   ],
+   "duration": 1.0,
+   "reroll_of": "death_powerdown_hullbreaker_waveh",
+   "review": "Wave H produced saw-buzz static and ended at peak level. Give the flywheel a full second to slow smoothly, clunk and settle. Variant duration set to 1.0 s so cues.json base 0.6 s does not clip the iron clunk."
+  },
+  {
+   "id": "ship_engine_hullbreaker_waveh_reroll",
+   "group": "Wave H engines",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "corsair"
+   ],
+   "reroll_of": "ship_engine_hullbreaker_waveh",
+   "review": "Ryan heard a car on a rocky road. Remove the scrap chatter and bumps. Keep the heavy patchwork drive voice in a continuous low mechanical rumble, not a vehicle over gravel."
+  },
+  {
+   "id": "ship_engine_glasswright_waveh_reroll",
+   "group": "Wave H engines",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "ithar"
+   ],
+   "review": "Ryan found t2 and t3 closer. Keep their smooth bass drone as the base, with just enough low-mid crystal resonance to identify the faction. Do not pool the old t1 or EQ-only t4.",
+   "reroll_of": "ship_engine_glasswright_waveh"
+  },
+  {
+   "id": "ship_engine_chorus_waveh_reroll",
+   "group": "Wave H engines",
+   "takes": 4,
+   "note": "Faction drive loop. Master the wrap in mono and keep at least four approved takes. Replaces the Gate 3 and licensed-pack alternation for this faction.",
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "chorus"
+   ],
+   "reroll_of": "ship_engine_chorus_waveh",
+   "review": "Wave H turned purring into rhythmic breathing with sub-40 Hz bloat. Use an unpulsed low-mid membrane drone."
+  },
+  {
+   "id": "craft_engine_hullbreaker_waveh_reroll",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.corsair"
+   ],
+   "reroll_of": "craft_engine_hullbreaker_waveh",
+   "review": "Ryan called out painful static and sputter. Remove the uneven valve flutter and gas hiss. Keep the smaller craft scale in a steady, warm, enclosed thruster hum."
+  },
+  {
+   "id": "craft_engine_chorus_waveh_reroll",
+   "group": "Wave H strike craft",
+   "takes": 4,
+   "today": "engine",
+   "note": "Replaces the ship drive on squadron burns. Master a mono wrap. Keep the existing ship drive and jet puff for their own routes.",
+   "cue": "engine",
+   "variants": [
+    "craft.chorus"
+   ],
+   "reroll_of": "craft_engine_chorus_waveh",
+   "review": "Ryan found t4 closest but heard motorcycles. Keep its breathy living-membrane color as a smooth held hum. Remove the flutter, revving and exhaust rhythm."
+  },
+  {
+   "id": "weapon_body_organic_waveh_reroll",
+   "group": "Wave H weapon bodies",
+   "takes": 4,
+   "today": "boom_s",
+   "template": "boom_s",
+   "preview_only_cue": true,
+   "faction": "chorus",
+   "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
+   "cue": "preview_weapon_body_organic",
+   "reroll_of": "weapon_body_organic_waveh",
+   "review": "Wave H made bright wet squelches or a delayed sub-40 Hz rumble that disappeared in mono. Use one dry, immediate pressure thump through taut hide at 100 to 280 Hz."
+  },
+  {
+   "id": "weapon_body_crystal_waveh_reroll",
+   "group": "Wave H weapon bodies",
+   "takes": 4,
+   "today": "boom_s",
+   "template": "boom_s",
+   "preview_only_cue": true,
+   "faction": "ithar",
+   "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
+   "cue": "preview_weapon_body_crystal",
+   "reroll_of": "weapon_body_crystal_waveh",
+   "review": "Ryan found t4 nearest but asked for a redo. Keep the muted quartz color as the target, but cut the slow sub-40 Hz swell Neon found. Use a fast onset and put the body at 100 to 280 Hz."
+  },
+  {
+   "id": "weapon_body_obsidian_waveh_reroll",
+   "group": "Wave H weapon bodies",
+   "takes": 4,
+   "today": "boom_s",
+   "template": "boom_s",
+   "preview_only_cue": true,
+   "faction": "deathless",
+   "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
+   "cue": "preview_weapon_body_obsidian",
+   "reroll_of": "weapon_body_obsidian_waveh",
+   "review": "Ryan picked t1 and t2 as closest. Use their low weight with the intended matte dark-alloy chamber color. Neon measured the row down at 20 to 31 Hz, so target 90 to 240 Hz at normal speed for audible 45 to 120 Hz at half speed."
+  }
+ ],
+ "runtime_wiring": [
+  {
+   "id": "shared_weight_bands_and_bodies",
+   "weight_table": "godot/fx/weapon_weight.gd",
+   "band_starts": [
+    6,
+    10,
+    15,
+    23,
+    40
+   ],
+   "heavy_battery_role": {
+    "kind": "battery",
+    "min_damage": 7,
+    "min_range": 5,
+    "min_crit": 6,
+    "force_add": 3
+   },
+   "body_sets": {
+    "voidsworn": "boom_small_metal",
+    "hegemony": "boom_small_metal",
+    "corsair": "boom_small_metal",
+    "chorus": "weapon_body_organic_waveh_reroll",
+    "ithar": "weapon_body_crystal_waveh_reroll",
+    "deathless": "weapon_body_obsidian_waveh_reroll"
+   },
+   "action": "Keep force and band in WeaponWeight for both FX and audio. Derive the heavy battery role from damage, range and critical rating, never shot count or display name. Keep the existing Weight.salvo call for the tail. Select body set from shooter faction on fire and struck faction on hits and shields, with the metal set only for unknown or metallic factions. Keep the original attacks and body windows. The new fire targets keep a 4 LU gap between the Lance array and Corona arc. Pass the selected body set per route to weapon_loudness.js and rebuild take_gain_db after picks. If a cue and variant can use more than one body set, measure and select trims by body set as well as band and take.",
+   "check": "Read all W rows and assert all six fire bands are occupied. Assert laser and turbo in band 1, hbattery and hturbo in band 2, lance in band 4, doom in band 5, and a stronger tail for the rated heavy salvos. In Godot assert the Chorus, Glasswright and Eclipse body layers are from their indexed sets and not the metal set, and verify weighted FX and audio still use the same band. Re-run salvo_check, weapon_weight_check and weapon_loudness.",
+   "fire_lufs": [
+    -30,
+    -29,
+    -28,
+    -27,
+    -26,
+    -22
+   ]
+  }
+ ]
+}
