@@ -195,21 +195,21 @@ func _run() -> void:
 	quit(0 if fails.is_empty() else 1)
 
 func _hit_tier_audio() -> void:
-	for row in [["hegemony", "hit_rail"], ["chorus", "hit_wet"], ["ithar", "hit_glass"], ["deathless", "hit_obsidian"]]:
+	for fac in ["hegemony", "chorus", "ithar", "deathless"]:
 		s.stop_all()
 		s.last.clear()
 		heard.clear()
 		heard_gain.clear()
 		var skips: Array[Callable] = []
-		s.armor_glance("gauss", row[0], Vector3.ZERO,
+		s.armor_glance("gauss", fac, Vector3.ZERO,
 			func(_at: float, fn: Callable) -> void: skips.append(fn))
 		for skip in skips:
 			skip.call()
 		await create_timer(0.03).timeout
-		_ok(heard.has(row[1]) and is_equal_approx(float(heard_gain.get(row[1], 0.0)), 0.5),
-			"%s glance uses %s at half gain" % [row[0], row[1]])
-		_ok(not heard.has("hit_heavy") and heard.has("patter_hull") == (row[0] == "hegemony"),
-			"%s glance has no heavy tail, with skip only on metal" % row[0])
+		_ok(heard.has("hit_glance") and is_equal_approx(float(heard_gain.get("hit_glance", 0.0)), 0.5),
+			"%s starts the recorded glance at half gain" % fac)
+		_ok(not heard.has("hit_heavy") and heard.has("patter_hull") == (fac == "hegemony"),
+			"%s glance has no heavy tail, with skip only on metal" % fac)
 
 	var fx := FX.new()
 	root.add_child(fx)

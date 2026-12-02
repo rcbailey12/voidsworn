@@ -541,7 +541,8 @@ if ($mode -eq 'prep') {
 "@ }
   $report = if ($i.review) { '- Finish with a short report naming the PR comment and the checks you ran.' } else { @"
 - Finish with a short report: what you changed (files), each check you ran and its result (paste the PASS or FAIL lines),
-  anything you skipped and why. Write it for a reviewer. The runner adds its own check results under your report.
+  anything you skipped and why. Your report goes at the top of the pull request description. The runner adds its local
+  smoke result after you stop, so write it for a reviewer.
 "@ }
   $task = @"
 # Workhorse job: issue #$n, "$($i.title)"

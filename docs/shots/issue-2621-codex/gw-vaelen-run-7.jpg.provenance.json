@@ -1,0 +1,61 @@
+{
+  "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-vaelen-run-7.jpg",
+  "date": "2026-12-02T19:15:00Z",
+  "sources": [
+    {
+      "source_commit": "d6faf98597f09b1ee2939919827856a8d93e2a32",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "c2b2ee5c6c839914abd755afe57e2650760134217c82d3846927f7616679929d"
+  ],
+  "stamp_template_sha256": "747b389570a0201ac2111a8efa4702e6ddbe07f0b2fb285dc85d981acc0403f3",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "bf16de06758f58ef884056dc1c197ab0272269d2c326c33609c09003490b219b",
+  "issue": 2621,
+  "run": 7,
+  "review_label": "concept stage",
+  "species": "GW-10 Ribbon visor",
+  "character": "Vaelen",
+  "lore_name": "Saro of Long Focus",
+  "accent": "golden amber",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Identity-preserving local edit of a square painterly science-fiction game admiral portrait for Embers of the Hollow Sun. Image 1 is this character's run 6 edit target. Preserve the exact non-human GW-10 frosted milk-glass face structure, head orientation, shoulders, camera crop, silhouette, fabric weight and fold shapes, non-emissive layered ribbon visor, and the same small cracked-lens insignia on the same right side of the image. Preserve the face's softly translucent strands and the original near-matte painterly rendition. No redesign, no human facial traits, no added jewellery. The square is filled by the portrait art only. Ignore the narrow outer margins and label strip in the source; do not reproduce any borders, legends, stamps, text, or typography.\nEdit fabric only as to color and value: shift black robes and hood on their lit planes to pale frosted pearl-white matte woven cloth, with soft mid-grey shadow folds and a charcoal-grey hood lining in deep recesses to keep the glass face distinct. Retain heavy drape and fine oblique cloth grain. Same cracked-lens emblem, silver-grey thread slightly darker than the cloth so it reads. Light pearly greys, no gold embroidery, cool neutrality, no glow and no blown highlights. Match the robe value target across all four portraits. Think luminous in material only, not in lighting.\nReplace all cathedral scenery behind the admiral with the subdued interior of a Glasswright optical warship. The spacecraft hull language is overlapping curving pearl ribbons of smooth frosted glass-ceramic with thin silver-grey seams, broken only by a few large pale translucent hull panes. Frame flat low-value shadow areas behind most of the head. Broad shallow horizontal-to-oblique hull layers behind the silhouette, like compact enclosing hull cladding, not vertical stone ribs, stained-glass windows, religious architecture, arches, pillars, vault, or Gothic tracery. The neutral background is darker and softer than the robes everywhere, desaturated graphite and shadowed mid-grey pearl with 1 tiny muted seam that softly echoes this visor's tint, only if visible. The plate geometry is low contrast and slightly defocused. No starfield, no bloom, no rainbow colors, no luminous beams, no bright rim halo. Keep the same painterly bust style and visual hierarchy where the alien face is the focus.\nCharacter-specific preservation: Vaelen is the identity and finish benchmark. Lock the down-left three-quarter angle, narrow pointed chin, smooth tall dome, long sculptural neck, thin V-shaped visor with a subtle golden amber edge, and broad folded hood with the turned-back shoulder lip. Amber is his sole accent.",
+  "generated_image_sha256": "8d433986e5441273fe229b5b08276a8a9f86b69ce116b76e7a62c276a4803cfd",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-vaelen-run-6.jpg",
+      "sha256": "94e8bf2b09860dc0738a3b2c3d7e0e7411fc34b7ef4a62151f261a76ba03d202",
+      "role": "Run 6 identity and painting edit target"
+    },
+    {
+      "path": "docs/playbooks/factions.md",
+      "sha256": "fab72c2e9eee96ab69e20192ab95ab5a2560f4f32f85e639b5ffa175445cba1c",
+      "role": "Design reference for the pearl-shell ribbons and glass seams"
+    }
+  ],
+  "finishing": "Resampled the generated painting and added a review caption and provenance footer."
+}

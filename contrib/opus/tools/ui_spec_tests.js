@@ -14,19 +14,19 @@ const read = (f, root = ROOT) => normalizeEol(fs.readFileSync(path.join(root, f)
 let pass = 0, fail = 0;
 function check(ok, what) { if (ok) pass++; else { fail++; console.log('FAIL ' + what); } }
 
-// Issue 2091: prove the fix through the same read helper every check uses. Write a CRLF copy of a real source file
-// in the system temp folder: the raw bytes miss a newline-anchored pattern (the Windows failure), and read() passes it.
+// Issue 2091: exercise the same read helper with a CRLF fixture independent of the game's settings code.
+// The raw bytes miss a newline-anchored pattern (the Windows failure), and read() passes it.
 {
   const os = require('os');
-  const src = fs.readFileSync(path.join(ROOT, 'godot/main/main.gd'), 'utf8').replace(/\r\n/g, '\n');
+  const src = 'extends Node\n\nfunc _ready() -> void:\n\tpass\n';
   const name = `ui-spec-crlf-${process.pid}-${Date.now()}.gd`;
   const tmp = path.join(os.tmpdir(), name);
   fs.writeFileSync(tmp, src.replace(/\n/g, '\r\n'));
   const raw = fs.readFileSync(tmp, 'utf8');
   let viaRead = '';
   try { viaRead = read(name, os.tmpdir()); } finally { fs.rmSync(tmp, { force: true }); }
-  const anchored = /for k in o:\n\s*settings\[k\] = o\[k\]/;
-  check(!anchored.test(raw), 'a CRLF copy misses the newline-anchored settings check on its raw bytes (issue 2091)');
+  const anchored = /func _ready\(\) -> void:\n\tpass/;
+  check(!anchored.test(raw), 'a CRLF copy misses a newline-anchored check on its raw bytes (issue 2091)');
   check(viaRead === src && anchored.test(viaRead), 'read() normalizes \\r\\n to \\n, so a CRLF checkout passes the same check (issue 2091)');
 }
 
@@ -61,7 +61,7 @@ check(/set_player\(settings\.get\("ui_scale", 1\.0\)\)/.test(read('godot/main/ma
   const defs = (/var settings := \{([^}]*)\}/.exec(mg) || [])[1] || '';
   check(/"ui_scale": 1\.0/.test(defs), 'main.gd default ui_scale is Normal 1.0 (ui_spec.md 4.4, 7.5)');
   check(/"reduce_motion": false/.test(defs), 'main.gd default reduce_motion is off (ui_spec.md 7.5, 7.6)');
-  check(/for k in o:\n\s*settings\[k\] = o\[k\]/.test(mg), 'main.gd loads an existing settings file key by key over the defaults, so an old file without ui_scale or reduce_motion still reads 1.0 and off');
+  check(/var saved := PlayerSettings\.read_saved\(\)\n\s*for k in saved:\n\s*settings\[k\] = saved\[k\]/.test(mg), 'main.gd overlays saved settings key by key over the defaults, so an old file without ui_scale or reduce_motion still reads 1.0 and off');
   check(/b\.reduce_motion = bool\(settings\.get\("reduce_motion", false\)\)/.test(mg), 'main.gd gives the battle the reduce_motion setting (a missing key reads off)');
   const ti = read('godot/main/title.gd');
   // Issue 1217: Settings is built from SETTINGS_LAYOUT (sections and rows) and SETTINGS_CHOICES (the choice lists).

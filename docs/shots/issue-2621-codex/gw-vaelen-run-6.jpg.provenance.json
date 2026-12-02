@@ -1,0 +1,66 @@
+{
+  "source_commit": "875cc17bb0693180a595d78e3ce2d7f6fd1ecb8d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-vaelen-run-6.jpg",
+  "date": "2026-12-02T15:56:30Z",
+  "sources": [
+    {
+      "source_commit": "875cc17bb0693180a595d78e3ce2d7f6fd1ecb8d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "9f9dd3833049dc74f1a828e923d2b91607a5c0cfab121ab0ad0170b28b6b9429"
+  ],
+  "stamp_template_sha256": "1bbf955d8449c91dd2e9919c96201aae34f69800b6c39beeedf07e348818d79d",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAHDI79l2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgel94Asm2ZVVAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "94e8bf2b09860dc0738a3b2c3d7e0e7411fc34b7ef4a62151f261a76ba03d202",
+  "issue": 2621,
+  "run": 6,
+  "review_label": "concept stage",
+  "species": "GW-10 Ribbon visor",
+  "character": "Vaelen",
+  "lore_name": "Saro of Long Focus",
+  "accent": "golden amber",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept, identity-preserve revision. Deliver one SQUARE, full-bleed painted sci-fi admiral bust, no text, captions, frames, borders, or UI. The first reference is the exact individual to revise, and its painted area is the edit target (ignore its margins and footer; output only the square painting). If there is a second reference, it is Vaelen, the finish benchmark for weighted, completely formed hoods, milky frosted pearl anatomy and tactile dark woven cloth. Never borrow Vaelen's identity or pose for a different person. Match the moody, finely brushed game portrait and readable lighting in these references. GW-10 is a living nonhuman species, not a mask worn by a human or armor. Keep solid softly translucent milk-glass skin and one continuous laminar ribbon visor across the brow, no nose, lips, ears, individual eyes, holes, LEDs or warm glowing eye slits. Keep the naturally draped, completely built charcoal hood and mourning robes. Preserve the run-5 crest as small monochrome silver embroidery: a pointed vertical oval lens with a branching crack, one input line from left and fine rays on the right. No hardware. The ship room is built of shadowed pearl-silver shell ribbons with two or three visible leaf-shaped colored glass seam panes between them, one hue in each pane. Panes are readable at thumbnail size around, not silhouetted behind, the face, softly out of focus, partly occluded, not a halo or giant stained-glass mural. Character and skin stay neutral-lit and brighter than the accents. No red, rainbow, pure neon, ornate fantasy church windows, or confetti colors. Keep the visor mostly translucent pale glass, its chosen color visible through its depth and as a subtle reflection at the edge, not an emissive stripe.\nVAELEN. Highest priority is a very close identity and shape match. Preserve the exact bowed, slightly left three-quarter angle, high arched swept pearl crown, fine frosting and tiny age crazes, sharp elongated triangular lower face, exceptionally long thin S-curve neck, thin angular dip of the visor, heavy deeply folded complete V-opening charcoal hood with turned-back pewter fabric lining, shoulders, crest and camera. Do not turn his pose upright or widen the visor. Make a modest pair of golden-amber leaf seam panes visible behind the open side of his shoulder toward camera-right; aged honey gold with pale pearl ribs, not orange or red. Give the very narrow silver-clear visor a faint honey-gold inner reflection, mainly near its outer edge, leaving the characteristic cool silver face and visor geometry intact. Keep the strong soft silver light from top left.",
+  "generated_image_sha256": "a61819ef7357fd78c61c12c1e674906e9bd3a6d6ed41436c006556b2a2d84a00",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-vaelen-run-5.jpg",
+      "sha256": "a000896b3278eaed69cdc3958b7665dcada667039a5ce6b0362934ca7c131154",
+      "role": "Run 5 identity and painting edit target"
+    },
+    {
+      "path": "godot/portraits/crests/faction_ithar.svg",
+      "sha256": "bab93929a6484446896d4ea221c1273a5a12d57b9fce636c5d6a5201b57243b3",
+      "role": "Crest design carried through from Run 5"
+    },
+    {
+      "path": "docs/playbooks/factions.md",
+      "sha256": "fab72c2e9eee96ab69e20192ab95ab5a2560f4f32f85e639b5ffa175445cba1c",
+      "role": "Glasswright pearl-shell and colored-seam palette"
+    }
+  ],
+  "finishing": "Resampled the square painting and added a review caption and provenance footer. No painted elements altered in the layout pass."
+}

@@ -9,7 +9,7 @@ extends RefCounted
 #             gravity well become real things in space, with only a faint edge for the hex footprint
 #   cine      C "tactical toggle": A's grid and footprint with B's terrain, plus one key (Z) or the Grid button that
 #             brings up a full tactical grid (tactical = true)
-# F8 in battle cycles the four; the choice is kept between runs (user://board_look.cfg). Default: cine (look C, Ryan picked it Nov 1 17:54; "today" stays for comparisons via F8 or VS_BOARD_LOOK=today).
+# Players open in cine. Set VS_BOARD_LOOK_DEV=1 to use F8, VS_BOARD_LOOK or the saved trial preference.
 
 const LOOKS := ["today", "holo", "living", "cine"]
 const NAMES := {"today": "Today", "holo": "A  Holo war-table", "living": "B  Living terrain", "cine": "C  Cinematic + tactical toggle"}
@@ -19,18 +19,25 @@ static var look := ""
 static var tactical := false
 
 
+static func developer_enabled() -> bool:
+	return OS.get_environment("VS_BOARD_LOOK_DEV") == "1"
+
+
 static func current() -> String:
-	if look == "":
-		look = "cine"
-		var env := OS.get_environment("VS_BOARD_LOOK")
-		if env != "" and LOOKS.has(env):
-			look = env
-		else:
-			var cf := ConfigFile.new()
-			if cf.load(CFG) == OK:
-				var v := str(cf.get_value("board", "look", "cine"))
-				if LOOKS.has(v):
-					look = v
+	if look != "":
+		return look
+	look = "cine"
+	if not developer_enabled():
+		return look
+	var env := OS.get_environment("VS_BOARD_LOOK")
+	if LOOKS.has(env):
+		look = env
+	else:
+		var cf := ConfigFile.new()
+		if cf.load(CFG) == OK:
+			var v := str(cf.get_value("board", "look", "cine"))
+			if LOOKS.has(v):
+				look = v
 	return look
 
 
@@ -40,7 +47,7 @@ static func set_look(l: String, save := true) -> void:
 	look = l
 	if l != "cine":
 		tactical = false
-	if save:
+	if save and developer_enabled():
 		var cf := ConfigFile.new()
 		cf.set_value("board", "look", l)
 		cf.save(CFG)
