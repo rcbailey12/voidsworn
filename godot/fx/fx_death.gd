@@ -5221,9 +5221,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var LY = LAYERS.mod("flash")
 		if LY != null:
 			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
-		if vented_cruiser:
-			# Keep the booked flash and hull light, but do not let the baked cloud swallow both torn faces.
-			mat.set_shader_parameter("pic_shape", Vector2(0.52, 0.68))
+		# Keep the booked flash and hull light, but do not let the baked cloud swallow both torn faces. Reset it
+		# otherwise: the pooled card can come back from a vented cruiser (Neon on PR 2703).
+		mat.set_shader_parameter("pic_shape", Vector2(0.52, 0.68) if vented_cruiser else Vector2.ONE)
 		if shrink:
 			# No baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
