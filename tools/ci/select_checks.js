@@ -273,7 +273,9 @@ function selfTest() {
   const fixture = ['fx/test/effect.gd', 'ui/test/menu.gd', 'campaign/test/map.gd', 'audio/test/sound.gd',
     'portraits/test/campaign_face_check.gd', 'scenes/battle/test/volley_voice_check.gd', 'tools/test/shared.gd']
     .map(script => `headless|${script}|-|-|test`).join('\n') + '\nheadless|fx/test/seam.gd|step:fixture|-|test';
-  const list = fs.existsSync(CHECK_LIST) ? fs.readFileSync(CHECK_LIST, 'utf8') : fixture;
+  // A checkout whose list holds no headless rows (the godot_shard_tests merge fixture) uses the fixture too.
+  const real = fs.existsSync(CHECK_LIST) ? fs.readFileSync(CHECK_LIST, 'utf8') : '';
+  const list = /^headless\|/m.test(real) ? real : fixture;
   const byGroup = ALL_GAME_SHARDS.map(shard => groupChecks(list, shard));
   const names = new Set(byGroup.flat());
   const runnable = list.split(/\r?\n/).filter(line => line.startsWith('headless|') && !line.split('|')[2]?.startsWith('step:'));
