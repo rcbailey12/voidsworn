@@ -162,6 +162,9 @@ static func _restore(ref: WeakRef) -> void:
 	_prune()
 	if not _stack.is_empty():
 		var top = instance_from_id(_top_id())
+		var focused := vp.gui_get_focus_owner()
+		if top != null and focused != null and _layer_of(focused) > _layer_of(top.panel):
+			return
 		if top != null and top._inside(p):
 			p.grab_focus()
 		elif top != null:
@@ -235,7 +238,7 @@ func _take() -> void:
 	if not _is_top():
 		return
 	var fo := get_viewport().gui_get_focus_owner()
-	if _inside(fo):
+	if _inside(fo) or (fo != null and _layer_of(fo) > _layer_of(panel)):
 		return
 	var want: Control = null
 	if _last != null:
