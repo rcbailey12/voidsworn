@@ -175,7 +175,13 @@ func _set_fx_clock_frozen(b, frozen: bool) -> void:
 
 func _set_scene_t_checked(t_val: float, tag: String) -> void:
 	RenderingServer.global_shader_parameter_set(&"scene_t", t_val)
-	var got := float(RenderingServer.global_shader_parameter_get(&"scene_t"))
+	# global_shader_parameter_get can return null outside the editor (it did on the PC run at 5f6cba08),
+	# so a null read is reported and skipped rather than crashing the capture.
+	var raw = RenderingServer.global_shader_parameter_get(&"scene_t")
+	if raw == null:
+		print("r512_lookdev: scene_t read back unavailable at %s; set to %.3f without a read check" % [tag, t_val])
+		return
+	var got := float(raw)
 	if absf(got - t_val) > 0.001:
 		printerr("r512_lookdev: FAIL scene_t mismatch at %s (expected=%.3f got=%.3f)" % [tag, t_val, got])
 		quit(1)
