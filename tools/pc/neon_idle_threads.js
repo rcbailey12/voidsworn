@@ -2,10 +2,11 @@
 // The installed T3 Code stores V2 thread state in this SQLite projection. Read it only.
 // Run with node --experimental-sqlite (Node 22.11 uses that flag).
 const { DatabaseSync } = require('node:sqlite');
+const { posix } = require('node:path');
 const [dbPath, workspace, cutoffText] = process.argv.slice(2);
 const cutoff = Date.parse(cutoffText);
 if (!dbPath || !workspace || !Number.isFinite(cutoff)) throw new Error('Missing Neon cleanup inputs');
-const canonical = p => typeof p === 'string' ? p.replaceAll('\\', '/').toLowerCase() : '';
+const canonical = p => typeof p === 'string' && p ? posix.normalize(p.replaceAll('\\', '/')).replace(/\/$/, '').toLowerCase() : '';
 const terminal = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 const db = new DatabaseSync(dbPath, { readOnly: true });
 try {
@@ -19,13 +20,13 @@ try {
       (SELECT max(completed_at) FROM orchestration_v2_projection_runs r
         WHERE r.thread_id = t.thread_id) AS completed,
       (SELECT count(*) FROM orchestration_v2_projection_runs r WHERE r.thread_id = t.thread_id
-        AND (r.completed_at IS NULL OR r.status NOT IN ('completed','failed','cancelled','interrupted'))) AS running,
+        AND (r.completed_at IS NULL OR r.status IS NULL OR r.status NOT IN ('completed','failed','cancelled','interrupted'))) AS running,
       EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_turns r WHERE r.thread_id = t.thread_id
-        AND (r.completed_at IS NULL OR r.status NOT IN ('completed','failed','cancelled','interrupted'))) AS turning,
+        AND (r.completed_at IS NULL OR r.status IS NULL OR r.status NOT IN ('completed','failed','cancelled','interrupted'))) AS turning,
       EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_threads r WHERE r.thread_id = t.thread_id
-        AND r.status NOT IN ('idle','stopped')) AS busy,
+        AND (r.status IS NULL OR r.status NOT IN ('idle','stopped'))) AS busy,
       EXISTS(SELECT 1 FROM orchestration_v2_thread_launch_workflows w WHERE w.thread_id = t.thread_id
-        AND w.status NOT IN ('completed','failed','cancelled')) AS launching,
+        AND (w.status IS NULL OR w.status NOT IN ('completed','failed','cancelled'))) AS launching,
       (SELECT status FROM projection_thread_sessions s WHERE s.thread_id = t.thread_id) AS legacyStatus,
       (SELECT active_turn_id FROM projection_thread_sessions s WHERE s.thread_id = t.thread_id) AS legacyTurn
     FROM orchestration_v2_projection_threads t
@@ -47,7 +48,7 @@ try {
   for (const group of groups.values()) {
     if (!group.every(eligible)) continue;
     const branches = [...new Set(group.map(row => row.branch).filter(Boolean))];
-    if (branches.length !== 1 || !/^neon\/issue-[1-9]\d*(?:-[\w-]+)?$/.test(branches[0])) continue;
+    if (branches.length !== 1 || !/^neon\/(?:issue-[1-9]\d*(?:-[\w-]+)?|review-[\w-]+)$/.test(branches[0])) continue;
     const ids = group.map(row => row.id).filter(id => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
     console.log(JSON.stringify({ path: group[0].path, branch: branches[0], ids }));
   }

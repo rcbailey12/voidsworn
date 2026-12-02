@@ -18,6 +18,7 @@ if (spawnSync(process.execPath, [...sqliteArgs, '-e', "require('node:sqlite')"])
   process.exit(0);
 }
 const tools = path.resolve(__dirname, '../../../tools/pc');
+const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r455-proof-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
@@ -37,8 +38,8 @@ const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST
   PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relay, PC_TEST_GIT: '',
   GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid',
   GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
-function run(exe, args, input, extra = {}) {
-  const r = spawnSync(exe, args, { input, cwd: fixture, env: { ...env, ...extra }, encoding: 'utf8', timeout: 180000, windowsHide: true });
+function run(exe, args, input, extra = {}, cwd = fixture) {
+  const r = spawnSync(exe, args, { input, cwd, env: { ...env, ...extra }, encoding: 'utf8', timeout: 180000, windowsHide: true });
   assert.equal(r.status, 0, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
   return r.stdout.trim();
 }
@@ -98,9 +99,19 @@ try {
   git('-C', workspace, 'add', '.');
   git('-C', workspace, 'commit', '-qm', 'fixture');
   git('-C', workspace, 'remote', 'add', 'origin', source);
-  git('-C', workspace, 'push', '-q', 'origin', 'main');
+  git('--git-dir', source, 'fetch', '-q', '--no-tags', workspace, 'refs/heads/main:refs/heads/main');
   git('--git-dir', source, 'symbolic-ref', 'HEAD', 'refs/heads/main');
   git('clone', '-q', '--mirror', source, mirror);
+  const github = fixtureGitHub(fixture, put);
+  env.PC_TEST_GH = github.exe;
+  const janitorArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'janitor.ps1')];
+  const testNeon = () => testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedThreads, github,
+    simulate: (processLines, probe) => run(shell, [...janitorArgs.slice(0, -1), put(path.join(fixture, 'neon-preview.ps1'), probe)],
+      undefined, { PC_TEST_COMMAND_LINES: processLines, R455_TOOLS: tools }, tools) });
+  if (process.argv.includes('--neon-only')) {
+    testNeon();
+    return;
+  }
 
   const saved = attempt(455, 1);
   put(path.join(saved, 'out_scene', 'shader_cache', 'generated.bin'), Buffer.alloc(4096));
@@ -209,21 +220,23 @@ try {
   const threads = [eligible, busy, fresh, unpushed, dirty, notRelayed, changedAttachment, partialAttachment, staleAttachment];
   const settings = put(path.join(t3, 'userdata', 'settings.json'), 'settings stay');
   const signIn = put(path.join(t3, 'userdata', 'secrets', 'fixture'), 'sign-in stays');
-  run(process.execPath, [...sqliteArgs, '-e', `
+  function seedThreads(threads) {
+    fs.mkdirSync(path.dirname(db), { recursive: true });
+    run(process.execPath, [...sqliteArgs, '-e', `
     const { DatabaseSync } = require('node:sqlite');
     const fs = require('node:fs');
     const d = new DatabaseSync(process.argv[1]);
     const f = JSON.parse(fs.readFileSync(0, 'utf8'));
     d.exec(\`
-      CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT);
-      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, archived_at TEXT, deleted_at TEXT, updated_at TEXT);
-      CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, completed_at TEXT);
-      CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, status TEXT, completed_at TEXT);
-      CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, status TEXT);
-      CREATE TABLE orchestration_v2_thread_launch_workflows (thread_id TEXT, status TEXT);
-      CREATE TABLE projection_thread_sessions (thread_id TEXT, status TEXT, active_turn_id TEXT);
+      CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT);
+      CREATE TABLE IF NOT EXISTS orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, archived_at TEXT, deleted_at TEXT, updated_at TEXT);
+      CREATE TABLE IF NOT EXISTS orchestration_v2_projection_runs (thread_id TEXT, status TEXT, completed_at TEXT);
+      CREATE TABLE IF NOT EXISTS orchestration_v2_projection_provider_turns (thread_id TEXT, status TEXT, completed_at TEXT);
+      CREATE TABLE IF NOT EXISTS orchestration_v2_projection_provider_threads (thread_id TEXT, status TEXT);
+      CREATE TABLE IF NOT EXISTS orchestration_v2_thread_launch_workflows (thread_id TEXT, status TEXT);
+      CREATE TABLE IF NOT EXISTS projection_thread_sessions (thread_id TEXT, status TEXT, active_turn_id TEXT);
     \`);
-    d.prepare("INSERT INTO projection_projects VALUES ('neon', ?)").run(f.workspace);
+    d.prepare("INSERT OR IGNORE INTO projection_projects VALUES ('neon', ?)").run(f.workspace);
     for (const t of f.threads) {
       d.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,'neon',?,?,NULL,?)").run(t.id,
         JSON.stringify({ worktreePath: t.local, branch: t.branch }), t.finished, t.finished);
@@ -231,17 +244,19 @@ try {
         t.state === 'running' ? null : t.finished);
     }
     d.close();
-  `, db], JSON.stringify({ workspace, threads }));
+    `, db], JSON.stringify({ workspace, threads }));
+  }
+  seedThreads(threads);
 
   const scratch = path.join(temp, 'voidsworn-run-2144-' + 'c'.repeat(32));
   put(path.join(scratch, '.voidsworn-run-owner'), 'a'.repeat(32));
   put(path.join(scratch, 'nested', 'run.bin'), Buffer.alloc(4096));
   dateTree(scratch, new Date(old));
   put(path.join(root, 'janitor_keep.txt'), keptJob + '\n');
-  const active = { PC_TEST_COMMAND_LINES: `code "${path.dirname(activeJob)}"\ncmd.exe /c "${path.join(workspace, 'tools', 'pc', 'jobs', 'look_bench.bat')}"\nT3 Code (Beta).exe C:/fixture/t3code/server.asar/app` };
-  const janitorArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'janitor.ps1')];
+  const active = { PC_TEST_COMMAND_LINES: `code "${path.dirname(activeJob)}"\ncmd.exe /c "${path.join(workspace, 'tools', 'pc', 'jobs', 'look_bench.bat')}"\nT3 Code (Beta).exe C:/fixture/t3code/server.asar/app\nagent "${eligible.local}"` };
   let log = run(shell, [...janitorArgs, '--low-space'], undefined, active);
-  assert.match(log, /Neon pass kept: T3 is open/);
+  assert(log.split(/\r?\n/).some(line => line.startsWith(`Neon kept: ${eligible.local}`) &&
+    line.includes('a running process names this folder')), log);
   for (const removed of [saved, scratch, codexShots, wholeJob, safeHold, liveLegacy.dir]) assert(!fs.existsSync(removed), `expected low-space removal ${removed}\n${log}`);
   for (const kept of [bench, big, changed, activeJob, keptJob, takes, eligible.local, staleWholeJob, staleLegacy.picture, movedLegacy.picture, changedLegacy.picture, editedHold]) {
     assert(fs.existsSync(kept), `expected low-space keep ${kept}\n${log}`);
@@ -400,6 +415,7 @@ Clear-ScratchFolder $helper '' 'fixture' 24 $env:PC_RUN_TEMP ([DateTime]::UtcNow
   }
   assert.match(totals, /--low-space/);
   assert.match(totals, /--nightly/);
+  testNeon();
   console.log('PASS janitor_r455_tests: schedules, fresh relays, entry/process races, Neon attachment proof and log retention, scratch, slots, legacy origin proof, resume cursors, busy mirrors and per-kind totals');
 } finally {
   // Only the isolated fixture from mkdtemp. Windows Git worktree roots here are plain directories.

@@ -76,6 +76,18 @@ func _settings() -> void:
 	s.set_tactical_volume(1.0)
 	await process_frame
 	var e1 := _db("battle_sfx")
+	var battle_bus := AudioServer.get_bus_index("battle_sfx")
+	var master := AudioServer.get_bus_index("Master")
+	var hpf := AudioServer.get_bus_effect(battle_bus, 0) as AudioEffectHighPassFilter
+	_ok(hpf != null and hpf.cutoff_hz == 35.0, "2659: the battle bus cuts sub-35 Hz rumble")
+	_ok(AudioServer.get_bus_effect(battle_bus, 1) is AudioEffectCompressor and AudioServer.get_bus_effect_count(master) == 1
+		and AudioServer.get_bus_effect(master, 0) is AudioEffectHardLimiter, "2659: the compressor leaves music alone, Master only guards peaks")
+	_ok(AudioServer.get_bus_send(AudioServer.get_bus_index("engines")) == &"battle_sfx", "2659: engines send to the battle duck bus")
+	s.death_beat(true)
+	_ok(is_equal_approx(_db("battle_sfx"), e1 - 6.0), "2659: engines inherit the -6 dB death beat")
+	s.mix_duck(-9.0, 0.5)
+	_ok(is_equal_approx(_db("battle_sfx"), e1 - 9.0), "2659: engines inherit the -9 dB core flash duck")
+	s.stop_all()
 	var d1 := _db("death")
 	var u1 := _db("ui")
 	_ok(absf(d1) < 0.01, "1: at 1.0 the death bus sits at 0 dB (%.2f)" % d1)
@@ -191,7 +203,8 @@ func _stealing() -> void:
 	s.focus_fn = Callable()
 	for i in cap:
 		s.last.clear()
-		s.play("hit", {"pos": near + Vector3(i * 2.0, 0, 0)})
+		# Keep the cue full until both delayed requests arrive, regardless of take length.
+		s.play("hit", {"pos": near + Vector3(i * 2.0, 0, 0), "duration": 2.0})
 		await create_timer(0.02).timeout
 	var full2: Array = s.by_cue["hit"].duplicate()
 	s.last.clear()
@@ -200,7 +213,7 @@ func _stealing() -> void:
 	s.play("hit", {"pos": far + Vector3(9, 0, 0), "delay": 0.16})   # B, due later, so B owns the cooldown when A is refused
 	_ok(s._pend.get("hit", []).size() == 2, "2: A and B are both waiting with their own reservations")
 	await create_timer(0.25).timeout
-	_ok(s.by_cue["hit"].size() == cap and not s._pend.has("hit"), "2: A and B were both refused and retired")
+	_ok(s.by_cue["hit"] == full2 and not s._pend.has("hit"), "2: A and B were both refused and retired")
 	_ok(not s.last.has("hit"), "2: after A then B are refused no cooldown is left behind")
 	s.focus_fn = func() -> Variant: return sel_pos
 	s.play("hit", {"pos": sel_pos})   # eligible: the selected ship outranks the held voices
@@ -444,6 +457,9 @@ func _music() -> void:
 	var half: float = m.feed(base.merged({"urgency": 0.5}))
 	_ok(absf((tense - calm) - Music.URGENCY_LIFT) < 0.001 and half > calm and half < tense, "5: full urgency lifts the battle intensity by %.2f, half by half of it (%.2f, %.2f, %.2f)" % [Music.URGENCY_LIFT, calm, half, tense])
 	_ok(m.feed(base) == calm, "5: a feed with no urgency key is the intensity it always was")
-	var ending: float = m.feed({"mine": 3, "enemy": 0, "urgency": 1.0})
-	_ok(ending == 0.3, "5: the ending ease-off still wins over urgency (%.2f)" % ending)
+	var ranged: float = m.feed({"close": 0, "shots": 12})
+	_ok(ranged >= Music.HI, "2659: a heavy ranged volley reaches the full mix without short-range contact")
+	var ending: float = m.feed({"mine": 3, "enemy": 0})
+	_ok(ending >= ranged, "2659: zero enemy hulls do not drop the mix (%.2f)" % ending)
+	_ok(m.feed({"mine": 3, "enemy": 1}) < ending, "2659: roster changes alone do not latch the result hold")
 	m.free()
