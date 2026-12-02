@@ -146,7 +146,7 @@
    "cue": "death_crack",
    "today": "death_crack",
    "group": "wave_h_b",
-   "seconds": 1,
+   "seconds": 1.0,
    "influence": 0.6,
    "prompt": "One close, dry, low-mid thump as a thick steel girder buckles once under load. Immediate blunt onset and a short damped iron body that fades cleanly to silence in the first half of the clip. Centered and controlled, no lingering drone. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4,

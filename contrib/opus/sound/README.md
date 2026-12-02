@@ -149,6 +149,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   timing against the live cues before wiring.
 - Every prompt rules out static, crackle, sputter and shrill or harsh highs. The staged wiring plan calls for an
   8 kHz low-pass at 12 dB per octave before audition. Reject takes that still sound harsh or noisy after the cut.
+  Compare the filtered Glasswright pulsar takes with `wep_ithar_pulsar_0.ogg` so their prism brightness matches in rotation.
 - No shield row is in the generation batch. For later wiring, reuse Chorus shield take 1 for Sunward and take 4
   for Glasswright. Chorus and Eclipse have no shields, so neither gets a shield hit route.
 - The three alien bodies stay scratch-only until the keeper pass. Check that their main body is within 90 to
