@@ -508,6 +508,7 @@ const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 
     'janitor_neon.ps1', 'janitor_relay.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
 function fixtureTools(name, scenario = '') {
   const dir = path.join(root, name);
+  write(path.join(dir, '../ci/tier_floor.js'), read(path.join(here, '../ci/tier_floor.js')));
   for (const file of runnerFiles.filter(name => name !== 'tmo.bat')) {
     let body = read(path.join(here, file));
     if (file.endsWith('.bat')) {
@@ -629,7 +630,8 @@ async function job(arm, label, extra = {}) {
       db.pulls = [2502, 2503].map(number => ({ number, state: 'open', head: { ref: 'opus/issue-' + number } }));
     }
     if (label === 'no-effort') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '');
-    if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0] + '\n\nFinish the new fixture job.\n';
+    if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0]
+      .replace('Done when:', 'Tier: light\nDone when:') + '\n\nFinish the new fixture job.\n';
     if (label === 'two-fixed') {
       const fixed = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0];
       db.issue.body = fixed + '\n\n' + fixed + '\n\nAmbiguous new job.\n';
@@ -1167,6 +1169,8 @@ async function testClaimRules() {
     assert(fs.existsSync(path.join(rerun.repo, 'agent_started.txt')), rerun.result);
     const task = read(path.join(rerun.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md'));
     assert(task.includes('Inline instructions.') && !task.includes('OLD BRIEF'), task);
+    assert.equal(read(path.join(rerun.out, 'effective_tier.txt')).trim(), 'normal');
+    assert(task.includes('Also run focused checks'), task);
     const calls = read(rerun.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l));
     assert(calls.some(c => c.method === 'POST' && /\/labels$/.test(c.endpoint)), 'successful claim sets running');
     assert(calls.some(c => c.payload?.body?.includes('claimed before checkout and model calls')), 'successful claim writes its status comment');
@@ -1176,6 +1180,8 @@ async function testClaimRules() {
     assert(fs.existsSync(path.join(fresh.repo, 'agent_started.txt')), fresh.result);
     const freshTask = read(path.join(fresh.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md'));
     assert(freshTask.includes('Finish the new fixture job.') && !freshTask.includes('THIS IS THE JOB NOW'), freshTask);
+    assert.equal(read(path.join(fresh.out, 'effective_tier.txt')).trim(), 'light');
+    assert.doesNotMatch(freshTask, /run focused checks|checks are node|parity\.bat/);
     assert(!JSON.parse(read(fresh.env.PC_TEST_GH_DB)).running, 'finished new job releases its claim');
     pass(arm + ': a new job with one fixed block and no run history runs its whole body without a marker');
   });

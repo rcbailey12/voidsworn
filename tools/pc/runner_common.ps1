@@ -23,6 +23,7 @@
 # model <out> <resolved> <default>: stamp the resolved model into status.json and result.txt, and warn when it
 #   differs from the arm default, whatever the provider.
 # base <repo> <out> <issue body file>: parse the optional Base line, fetch and commit its merge before the agent.
+# tier-brief <repo> <out> <issue body file>: record the pre-agent tier and print its check instructions.
 # check-conflicts <repo> <out>: keep unfinished merges or conflict markers out of both delivery and checkpoint pushes.
 # announce <out> <issue> <seat> <repo> <ceiling seconds> <resume command> <push mode> [assignment branch]: validate and claim.
 # board-dryrun <out>: list ACCEPT or REFUSE for every open codex, muse or opus issue, without claims or agent calls.
@@ -2648,6 +2649,33 @@ try {
       # Keep the continuation note written above (issue 1739).
       $earlierNote = Read (Join-Path $out 'resume.txt')
       Put (Join-Path $out 'resume.txt') ("$earlierNote`n$resume".Trim())
+    }
+  }
+  elseif ($mode -eq 'tier-brief') {
+    $repo = $args[1]; $script:out = $args[2]; $bodyFile = $args[3]
+    # Codex installs the whole tools tree. Workhorse installs tools/pc alone, so use its prepared checkout there.
+    $classifier = Join-Path $PSScriptRoot '../ci/tier_floor.js'
+    if (-not (Test-Path -LiteralPath $classifier -PathType Leaf)) {
+      $classifier = Join-Path $repo 'tools/ci/tier_floor.js'
+    }
+    # The runner has fetched main and handled Base. Include carried changes from earlier runs.
+    $pathsFile = Join-Path $out 'tier_paths.z'
+    Must-Git @('-C', $repo, 'diff', '--name-only', '--no-renames', '-z', "--output=$pathsFile", 'refs/remotes/origin/main...HEAD', '--')
+    $plan = @(& node $classifier $pathsFile $bodyFile)
+    if ($LASTEXITCODE -ne 0 -or $plan.Count -ne 2 -or
+        $plan[0] -cnotmatch '\Afloor=(light|normal|heavy)\z' -or $plan[1] -cnotmatch '\Atier=(light|normal|heavy)\z') {
+      throw 'could not determine the pre-agent tier; no agent started'
+    }
+    $tier = $plan[1].Substring(5)
+    Put (Join-Path $out 'effective_tier.txt') ($tier + "`n")
+    Log "pre-agent tier: $tier ($($plan[0]))"
+    Write-Output "- Effective tier before your edits: $tier. CI determines the final tier from the delivered diff."
+    Write-Output '- Run the check on the job''s "Done when" line.'
+    if ($tier -eq 'normal') {
+      Write-Output '- Also run focused checks for the files you change.'
+    } elseif ($tier -eq 'heavy') {
+      Write-Output '- Also run focused checks for the files you change. If full local coverage is needed, the standing'
+      Write-Output '  checks are node contrib/opus/tools/run_all_checks.js. For parity, run tools\pc\parity.bat nopause from cmd.exe.'
     }
   }
   elseif ($mode -eq 'base') {
