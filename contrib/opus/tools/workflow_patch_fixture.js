@@ -68,4 +68,19 @@ function runBlock(yaml, stepName, indent) {
   return body.join('\n') + '\n';
 }
 
-module.exports = { workflowTexts, trustTexts, runBlock };
+function planTexts() {
+  const live = workflowTexts();
+  let body;
+  for (const [name, command] of [['checks.yml', 'run: node tools/ci/plan.js'], ['auto_pr.yml', 'run: node tools/ci/plan.js --auto-pr']]) {
+    const text = live.get(name);
+    if (text.includes(command)) continue;
+    body ??= read(path.join(root, 'docs/ci'), 'plan_2787_pr_body.md');
+    const start = `### .github/workflows/${name}\n\n\x60\x60\x60\x60yaml\n`;
+    const block = body.split(start)[1]?.split('\n\x60\x60\x60\x60\n')[0];
+    assert.ok(block?.includes(command), `The Board handoff needs a full ${name}`);
+    live.set(name, block + '\n');
+  }
+  return live;
+}
+
+module.exports = { workflowTexts, trustTexts, runBlock, planTexts };

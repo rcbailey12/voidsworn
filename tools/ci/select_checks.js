@@ -1,6 +1,6 @@
 'use strict';
 // Issue 2383: decides which slow checks a pull request needs, from the files it changes against its merge base with main.
-// checks.yml's "What changed" job is the only caller that decides; it runs this after tools/ci/docs_only.js.
+// tools/ci/plan.js uses this for the workflow plan. The direct CLI is also useful for replays and fixtures.
 // Usage: node tools/ci/select_checks.js <file with one changed path per line>
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
 //   Also prints game_mode=full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
@@ -9,7 +9,7 @@
 //   --group-checks <shard number> prints the named arguments for run_checks.sh with SHARD=1/1 in area mode.
 //   --replay [main ref] prints a 30-PR replay from local main history, with the area flag forced on.
 // Self-test: node tools/ci/select_checks.js --self-test
-// Main, a hand dispatch without a base and a non-main base never reach this file: checks.yml runs everything there.
+// plan.js requests the full selection for main code pushes, a hand dispatch without a base and a non-main base.
 // Kept narrow on purpose: an empty or unreadable list, a workflow change or a change to this selection runs everything.
 // Never weakens what a check tests; it only chooses when a check runs. A path ending in '/' covers that whole folder.
 const fs = require('fs');
@@ -122,6 +122,8 @@ function groupChecks(list, shard, readSource = readGodotSource) {
   if (!selected.length) throw new Error(`no named checks for Godot shard ${shard}`);
   return selected;
 }
+
+const checksForShard = shard => groupChecks(fs.readFileSync(CHECK_LIST, 'utf8'), shard);
 
 function replay(ref) {
   const git = (...args) => execFileSync('git', args, {
@@ -349,7 +351,7 @@ if (require.main === module) {
   if (mode === '--self-test') process.exit(selfTest());
   try {
     if (mode === '--replay') console.log(replay(arg ?? 'origin/main'));
-    else if (mode === '--group-checks') console.log(groupChecks(fs.readFileSync(CHECK_LIST, 'utf8'), Number(arg)).join(' '));
+    else if (mode === '--group-checks') console.log(checksForShard(Number(arg)).join(' '));
     else {
       const r = select(fs.readFileSync(mode, 'utf8').split('\n'), process.env.GODOT_CHANGED_AREA_CHECKS === '1');
       console.log(`rules=${r.rules}`);
@@ -365,4 +367,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS };
+module.exports = { select, checksForShard, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS };
