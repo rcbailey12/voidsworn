@@ -5,6 +5,8 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
+const BOOK := preload("res://fx/layers/book.gd")
 const SV := preload("res://render/ship_view.gd")
 const Weight := preload("res://fx/weapon_weight.gd")
 const MATERIAL_CUES := {"ithar": "hit_glass", "chorus": "hit_wet", "deathless": "hit_obsidian"}
@@ -160,6 +162,31 @@ func _check_faction(faction: String) -> void:
 	_check(sfx.impact_weapons == ["", ""], faction + " no-id heavy and kill use the impact route")
 	_check(sfx.played == [[hull_cue, "", heavy_force], [hull_cue, "", kill_force]],
 		faction + " no-id heavy and kill keep their material and distinct 1.50 and 2.10 weights (got %s)" % [sfx.played])
+	_check_kill_weight(battle, fx, sfx, hull_hit, faction)
 	fx.release()
 	battle.queue_free()
 	await process_frame
+
+
+func _check_kill_weight(battle: BattleFixture, fx, sfx: RecordingSfx, hull_hit: Dictionary, faction: String) -> void:
+	var old_layers := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "impact")
+	LAYERS.reset()
+	# A small stamped kill still takes the kill tier, and an ion look is not a weapon ID.
+	battle._fatal_hit_stamps[2695] = true
+	for hit in [hull_hit.merged({"killed": true, "regenLock": true}),
+			hull_hit.merged({"weapon": "gauss", "hit_stamp": 2695})]:
+		var wid := str(hit.get("weapon", ""))
+		var label := "%s %s killing hit" % [faction, wid if not wid.is_empty() else "no-id ion"]
+		sfx.played.clear()
+		fx.dstate.erase("impact_layer_ctx")
+		battle._standalone_hit_impact(hit, false)
+		var context: Dictionary = fx.dstate.get("impact_layer_ctx", {})
+		var sound := float(sfx.played[0][2]) if not sfx.played.is_empty() else 0.0
+		_check(is_equal_approx(sound, Weight.hit(Weight.fire(wid), Weight.Severity.KILL)), label + " uses the kill sound weight")
+		var picture := BOOK.size(fx, context.get("hd", {}))
+		var expected := clampf(pow(sound / BOOK.REF, 0.3), 0.5, 2.4)
+		_check(not context.is_empty() and is_equal_approx(picture, expected),
+			"%s shares one weight for picture and sound (picture size %.3f, expected %.3f from sound weight %.3f)" % [label, picture, expected, sound])
+	OS.set_environment("VS_LAYER_SPLIT", old_layers)
+	LAYERS.reset()

@@ -74,6 +74,7 @@ function batchProof(after, before) {
   fs.mkdirSync(jobs, { recursive: true });
   fs.copyFileSync(path.join(pc, 'runner_common.ps1'), path.join(tools, 'runner_common.ps1'));
   fs.copyFileSync(path.join(pc, 'run_timeout.ps1'), path.join(tools, 'run_timeout.ps1'));
+  fs.copyFileSync(path.join(pc, 'look_bench_compat.ps1'), path.join(tools, 'look_bench_compat.ps1'));
   fs.copyFileSync(path.join(pc, 'jobs/look_bench.bat'), path.join(jobs, 'look_bench.bat'));
   // Run the real cmd launcher and all its Git steps, with no Godot, Python or GPU claims.
   write(path.join(tools, 'job_wrap.bat'), [
