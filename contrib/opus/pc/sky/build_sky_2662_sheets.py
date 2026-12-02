@@ -192,11 +192,22 @@ def compare_banding_metrics(before_doc: dict, after_doc: dict) -> dict:
     out = {"views": {}, "all_within_1pct": True}
     b_views = before_doc.get("views", {})
     a_views = after_doc.get("views", {})
+    planned = set(before_doc.get("planned_views", [])) | set(after_doc.get("planned_views", []))
+    all_names = set(b_views.keys()) | set(a_views.keys()) | planned
+    out["missing_views"] = sorted(n for n in all_names if n not in b_views or n not in a_views)
+    if out["missing_views"]:
+        out["all_within_1pct"] = False
     for vname in sorted(set(b_views.keys()) & set(a_views.keys())):
         bv = b_views[vname]
         av = a_views[vname]
-        b_lum = float(bv.get("baked_dark_stats", {}).get("mean_luminance", 0.0))
-        a_lum = float(av.get("baked_dark_stats", {}).get("mean_luminance", 0.0))
+        b_raw = bv.get("baked_dark_stats", {}).get("mean_luminance")
+        a_raw = av.get("baked_dark_stats", {}).get("mean_luminance")
+        if b_raw is None or a_raw is None:
+            out["all_within_1pct"] = False
+            out["views"][vname] = {"missing_luminance": True, "brightness_parity_within_1pct": False}
+            continue
+        b_lum = float(b_raw)
+        a_lum = float(a_raw)
         delta_pct = abs(a_lum - b_lum) / max(b_lum, 1e-5) * 100.0
         within_1pct = delta_pct <= 1.0
         if not within_1pct:
@@ -548,7 +559,12 @@ def main() -> None:
         f"- #1502 true BEFORE_SHA vs AFTER_SHA banding comparison (all within 1% brightness parity=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
         "",
     ])
+    gate_ok = bool(b207.get("present")) and bool(b207.get("passes_rulebook_3_9")) and bool(band_cmp.get("all_within_1pct"))
+    summary_lines.append(f"- Required gates (#207 and 1% parity): `{'PASS' if gate_ok else 'FAIL'}`")
     (a.review_dir / "summary_2662.md").write_text("\n".join(summary_lines), encoding="utf-8")
+    if not gate_ok:
+        print("FAIL: a required gate failed (#207 12.5 ms or 1% brightness parity); sheets and summary kept, no PASS marker")
+        sys.exit(1)
     (a.review_dir / "PASS.txt").write_text(
         f"PASS: {len(outputs)} labelled <=720px look-dev sheets + provenance sidecars + #207 scene gate (12.5 ms ceiling) + true base/candidate #1502 A/B\n",
         encoding="utf-8",
