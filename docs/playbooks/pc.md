@@ -185,6 +185,10 @@ never deletes an upstream branch.
 
 ### Codex lanes
 
+On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
+
+Neon works in the `t3_neon` clone. The Board starts its issue branch in T3 Code with the Antigravity provider (R428, issue 1847). Gemini reviews the work, with Claude Opus as the quota fallback (RULEBOOK 2.6, issues 2652 and 2653).
+
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
 | A | `build_b` | `board` | `repo-mirror.git` | Main, including GPU |

@@ -150,6 +150,16 @@ if ($mode -eq 'prep') {
   $effort = 'high'
   if ($body -match '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium)\b') { $effort = $Matches[1].ToLower() }
   $godot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'
+  $evidence = if ($i.review) { $i.review.rules } else { @"
+- Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
+- Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
+  runner can copy them into docs/shots/issue-$n-codex and rewrite the links before publishing.
+- Link pictures already in the checkout by repo-relative path, and keep every picture link relative.
+"@ }
+  $report = if ($i.review) { '- Finish with a short report naming the PR comment and the checks you ran.' } else { @"
+- Finish with a short report: what you changed (files), the checks you ran and their result, anything you skipped and why.
+  That report becomes the pull request description, so write it for a reviewer.
+"@ }
   $task = @"
 # Codex job: issue #$n, "$($i.title)"
 
@@ -169,22 +179,18 @@ Rules:
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
   gpu_go.txt must say GPU cleared. Lanes C to L are code only. Never launch GPU executables directly.
-- Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
-- Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
-  runner can copy them into docs/shots/issue-$n-codex and rewrite the links before publishing.
-- Link pictures already in the checkout by repo-relative path, and keep every picture link relative.
-- Finish with a short report: what you changed (files), the checks you ran and their result, anything you skipped and why.
-  That report becomes the pull request description, so write it for a reviewer.
+$evidence
+$report
 
 ## The job
 
 $body
 "@
-  [IO.File]::WriteAllText((Join-Path $repo 'CODEX_TASK.md'), $task, $utf8)
   [IO.File]::WriteAllText((Join-Path $out 'effort.txt'), $effort, [Text.Encoding]::ASCII)
   [IO.File]::WriteAllText((Join-Path $out 'title.txt'), [string]$i.title, $utf8)
   $dl = ''; if ($body -match '(?im)^\s*Deliver to:\s*(.+?)\s*$') { $dl = $Matches[1] }
   [IO.File]::WriteAllText((Join-Path $out 'deliver_to.txt'), $dl, $utf8)
+  [IO.File]::WriteAllText((Join-Path $repo 'CODEX_TASK.md'), $task, $utf8)
   Write-Host "issue #$n prepared, effort $effort"
 } elseif ($mode -eq 'msg') {
   # Keep Codex's scratch folders out of the commit (it sometimes leaves .codex-* check output in the repo).

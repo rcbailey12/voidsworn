@@ -183,8 +183,13 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
   Both task files name the partial branch and commit and tell the agent to finish that work. A merge conflict stops before
   preflight, preserving the checkout for the Board. Existing Codex checkouts are renamed and kept instead of reset or cleaned.
   Already committed resumed work can still reach a checked push when the agent needs no further edits.
-- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves the pre-agent file tree
-  unchanged, the runner skips its own checks, commit and push. A review that edits files follows normal delivery.
+- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves HEAD and the file tree
+  unchanged, the runner skips its own checks, commit and push. Save screenshots and logs needed after finish in the
+  `review-evidence-<run id>` folder named in the brief. It stays in the run output outside the checkout. Use the run's
+  TEMP folder for disposable scratch only.
+  The runner reports `review_delivered` only after reading back one new comment on the named PR with this run's marker.
+  A review that changes the checkout stops with exit 16. The runner keeps the edits locally and records any verified PR
+  comment separately. It does not run checks, create a commit, or push a delivery or checkpoint branch.
 
 Deploy work_issue.bat/.ps1, codex_issue.bat/.ps1, runner_common.ps1, review_evidence.ps1, run_timeout.ps1, tmo.bat, gpu_slots.js,
 chain_issue.bat and work/mock_llm.js together to each runner tools folder only when EVERY lane is idle (issue 847),
@@ -201,7 +206,7 @@ the launchers. The lock file stays on disk and Windows releases its handle when 
 
 Before claiming, the runner checks the fixed block's Owner and Branch against the launch. A workhorse branch must include
 the exact arm. Board-assigned workhorse jobs can use `Owner: codex` or name the arm. Dry-run push overrides still validate
-the assigned branch. GitHub's runner comment says `finished` only after `checked_push`.
+the assigned branch. GitHub's runner comment says `finished` after `checked_push` or `review_delivered`.
 
 Lane tools refresh (issue 1018). Before each job, after any predecessor has finished, run
 `powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c` followed by `if errorlevel 1 exit /b 1`.
