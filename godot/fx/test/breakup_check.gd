@@ -119,7 +119,7 @@ func _crack_near_hit() -> void:
 func _outline(nd: Node3D) -> PackedVector2Array:
 	var pts := PackedVector2Array()
 	for c in nd.get_children():
-		if c is MeshInstance3D:
+		if c is MeshInstance3D and not c.has_meta("fx_picture_kind"):
 			var am: Mesh = (c as MeshInstance3D).mesh
 			for si in am.get_surface_count():
 				var vs: PackedVector3Array = am.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
@@ -243,7 +243,7 @@ func _breakup(quality: String, kind: String, joints := [-4.0, 4.0], hit_x := INF
 	var turn_hi := -INF
 	for nd in nodes:
 		for c in nd.get_children():
-			if c is MeshInstance3D and not (c as MeshInstance3D).transform.basis.get_scale().is_equal_approx(Vector3.ONE): scale_ok = false
+			if c is MeshInstance3D and not c.has_meta("fx_picture_kind") and not (c as MeshInstance3D).transform.basis.get_scale().is_equal_approx(Vector3.ONE): scale_ok = false
 		far = maxf(far, Vector2((nd as Node3D).global_position.x, (nd as Node3D).global_position.z).length() / 20.0)
 		var dy: float = wrapf(_yaw(nd) - float(yaw0.get(nd.get_instance_id(), _yaw(nd))), -PI, PI)
 		turn_lo = minf(turn_lo, dy)

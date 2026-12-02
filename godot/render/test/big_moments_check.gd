@@ -6,7 +6,6 @@ const API := preload("res://rules/battle_api.gd")
 const SHIP := preload("res://render/ship_view.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
-const SH := preload("res://fx/fx_shaders.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 var failures := 0
 
@@ -116,9 +115,16 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	var bands := ["small", "small", "capital", "capital"]
 	for i in bands.size():
 		fx.now = 0.20 * i
+		var lev0 := fx._lev.size()
 		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, bands[i])
+		var added := fx._lev.size() - lev0
+		var ev: Array = fx._lev.back() if added > 0 else []
+		var want_bright := i < 3
+		_check(added == 1 and is_equal_approx(float(ev[6]), float(DEATH.CORE_LIGHT_REACH[bands[i]]))
+			and (int(ev[5]) == 0 and bool(ev[7]) if want_bright else int(ev[5]) == 3),
+			"core %d (%s) emits its own %s core light at tier reach" % [i, bands[i], "bright" if want_bright else "soft"])
 	_check(fx.flash_log.size() == 3, "two routine cores plus one hero core, never a fourth bright core")
-	_check(rings.emitted == 2, "only the small cores emit a circular front, even when a capital core softens")
+	_check(rings.emitted == 0, "no core of any tier emits a circular front ring (R518)")
 	var cards := _core_cards(fx)
 	_check(cards.size() == 4, "the fourth core has a soft picture")
 	for i in cards.size():
@@ -134,7 +140,11 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	for band in DEATH.CORE_READ_PX:
 		fx.now += 1.0
 		var first: int = fx.flash_area_log.size()
+		var lev0 := fx._lev.size()
 		DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, band)
+		var ev: Array = fx._lev.back() if fx._lev.size() > lev0 else []
+		_check(fx._lev.size() == lev0 + 1 and is_equal_approx(float(ev[6]), float(DEATH.CORE_LIGHT_REACH[band])) and bool(ev[7]),
+			"the %s bright core emits its own booked core light" % band)
 		var mat := _core_cards(fx).back() as ShaderMaterial
 		var px := float(mat.get_shader_parameter("min_pixels"))
 		var extent := float(mat.get_shader_parameter("extent"))
@@ -143,19 +153,19 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 		var expected: float = fx._flash_disc(p, extent, maxf(px, read_px * divisor))[2]
 		_check(fx.flash_area_log[first][6] == 1 and is_equal_approx(float(fx.flash_area_log[first][3]), expected),
 			"M1: the %s bright core books its full screen diameter, including bloom on the read floor" % band)
-	# One instance uses five packed vec4s. The smaller-tier front remains bounded with a screen floor.
-	_check(rings.pending.size() >= 20 and is_equal_approx(rings.pending[11], DEATH.CORE_RING_S)
-		and rings.pending[15] <= 0.30 and rings.pending[18] == SH.RING_DEATH_FRONT
-		and rings.pending[3] > float(DEATH.CORE_READ_PX["small"]),
-		"the small core emits a short, low-contrast screen-sized front")
+	# R518 (issue 2669): no death tier emits a circular front ring; core flash cards and lights stay.
+	_check(rings.emitted == 0 and rings.pending.is_empty(),
+		"no death tier emits a circular front ring")
 	fx.reduce_flashing = true
 	fx.now += 1.0
 	var counted := fx.flash_log.size()
 	var ring_count: int = rings.emitted
+	var lev_calm0 := fx._lev.size()
 	DEATH._core_flash(fx, p, 2.0, 70.0, tint, null, Vector3.ZERO, null, "capital")
 	cards = _core_cards(fx)
-	_check(fx.flash_log.size() == counted and rings.emitted == ring_count and cards.back().get_shader_parameter("soft_flash") == 1.0,
-		"reduce flashing keeps the soft capital core without a ring or an extra counted flash")
+	_check(fx.flash_log.size() == counted and rings.emitted == ring_count and cards.back().get_shader_parameter("soft_flash") == 1.0
+		and fx._lev.size() == lev_calm0 + 1 and int(fx._lev.back()[5]) == 3 and is_equal_approx(float(fx._lev.back()[6]), float(DEATH.CORE_LIGHT_REACH["capital"])),
+		"reduce flashing keeps the soft capital core and soft core light without a ring or an extra counted flash")
 	FX.clear_static()
 
 

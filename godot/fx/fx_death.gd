@@ -125,11 +125,10 @@ const ATLAS_DIR := "res://fx/atlases/death/"
 const STAGING_UNITS_PER_PIXEL := 2.0 * 170.0 * tan(PI / 8.0) / 1080.0
 # The one scale table's death core flash (issue 710, R247; docs/playbooks/scale.md), pixels at the staging camera.
 const CORE_FLASH_PX := {"small": 216.0, "destroyer": 255.0, "cruiser": 302.0, "capital": 423.0}
-# Minimum core card and the smaller tiers' shock-front scale on a 1080-line view. The card floor is after the
+# Minimum core card scale on a 1080-line view. The card floor is after the
 # atlas calibration, so that divisor cannot shrink the far shot below the intended read.
 const CORE_READ_PX := {"small": 112.0, "destroyer": 135.0, "cruiser": 178.0, "capital": 330.0}
 const REACTOR_FLASH_SCALE := 0.42   # R466: keep the capital's hot card small
-const CORE_RING_S := 0.64
 
 # Issue 354: where the visible gas starts inside the baked vent picture. Measured on today's pictures
 # (godot/fx/atlases/death/{small,cruiser,capital}/vent_color.png): in frame 0 the gas runs down to row 0.90 of the crop,
@@ -3183,10 +3182,10 @@ static func _death_inner(fx, s, cause: String) -> float:
 	_power_down(fx, s)
 	s.set_meta("death_start", T)
 	s.set_meta("death_hull_motion", s.hull_motion())
+	# A ship dies once per battle. Use its ID and the fatal event, not the playback clock or RNG state.
+	var kill: Dictionary = s.get_meta("death_kill", {})
+	s.set_meta("death_picture_seed", hash([fx.rng.seed, s.id, cause, kill.get("by"), kill.get("weapon")]))
 	if s.death_tier == "capital":
-		# A ship dies once per battle. Use its ID and the fatal event, not the playback clock or RNG state.
-		var kill: Dictionary = s.get_meta("death_kill", {})
-		s.set_meta("death_picture_seed", hash([fx.rng.seed, s.id, cause, kill.get("by"), kill.get("weapon")]))
 		s.set_meta("death_lean", _capital_lean(s))
 	s.engine_level = 0.0
 	if not s.death_big: s._eng_cur = 0.0
@@ -4091,8 +4090,9 @@ static func _core_gas_veil(fx, s, node_ref: WeakRef, local: Vector3, vel: Vector
 # Issue 2375: a heavy jet and a thinner wisp come from the two faces of each open joint.
 # The same wake pulls both across the gap. Each root and axis stay in its own moving piece's frame.
 static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionary, seeds: PackedVector3Array,
-		bu: Dictionary, release_at: Dictionary) -> void:
-	if nodes.size() < 2: return
+		bu: Dictionary, release_at: Dictionary) -> int:
+	if nodes.size() < 2: return 0
+	var queued := 0
 	var joints: Array = plan.get("breaks", [])
 	if plan.is_empty():
 		for i in range(1, seeds.size()):
@@ -4103,9 +4103,9 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 	var main := _first_crack(s, plan)
 	var wake: Vector3 = s.get_meta("death_grow", [Vector3.FORWARD])[0]
 	var r := RandomNumberGenerator.new()
-	r.seed = hash([s.get_meta("death_picture_seed"), "split gas"])
-	var tl: DeathTimeline = s.get_meta("death_timeline")
-	var core_at: float = fx.now + tl.core_delay
+	r.seed = hash([s.get_meta("death_picture_seed", hash(str(s.id))), "split gas"])
+	var tl: DeathTimeline = s.get_meta("death_timeline", null)
+	var core_at: float = fx.now + (tl.core_delay if tl != null else 0.0)
 	for i in joints.size():
 		if i == held and (bu.get("kind") != "late" or not bu.has("child_node")): continue
 		var joint: Dictionary = joints[i]
@@ -4116,8 +4116,10 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 		var opens_at := minf(release_at.get(a, INF), release_at.get(b, INF))
 		if i != held and opens_at == INF: continue
 		var n: Vector3 = joint["n"]
+		if n.is_zero_approx(): continue
 		var across := (wake - n * wake.dot(n)).normalized()
 		if across.is_zero_approx(): across = n.cross(Vector3.UP).normalized()
+		if across.is_zero_approx(): across = n.cross(Vector3.RIGHT).normalized()
 		var major := r.randi_range(0, 1)
 		for face in 2:
 			var piece := a if face == 0 else b
@@ -4136,6 +4138,8 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 				bu["snap_gas"].append(vent)
 			else:
 				fx.later(maxf(core_at, opens_at) + offset, vent)
+			queued += 1
+	return queued
 
 
 static func _split_gas_lip(pc: Dictionary, joint: Dictionary, bias: Vector3, L: float) -> Vector3:
@@ -4911,8 +4915,10 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 
 	if not organic and s.has_meta("death_timeline"):
 		wreck["cool"] = (s.get_meta("death_timeline") as DeathTimeline).cool
-	if s.death_tier == "capital" and not organic and dsmoke(s) >= 0.02:
-		_queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu, release_at)
+	# R518 (issue 2669): every breaking metal hull (capital, cruiser, destroyer, frigate) vents narrow wisps from torn faces.
+	var vented_wisps := 0
+	if not organic and dsmoke(s) >= 0.02:
+		vented_wisps = _queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu, release_at)
 	if not bu.is_empty() and bu.has("child_node"):
 		_glue(fx, s, wreck, bu)
 	if story:
@@ -4968,9 +4974,11 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if not dstyle(s).is_empty(): _fac_pop(fx, s, flash_site, h.L)
 	fx.pend("split:pop", flash_start)
 	fx.resolve_death_core(s, true)
-	# The pop is light first, then a short body. The 384 px cells cover both small rows without a rebake.
+	# R518 (issue 2669): breaking metal hulls that vent torn-face wisps skip the broad post-flash body puff,
+	# matching capitals (issue 2375). Keep the short body only when no wisps were queued (e.g. no-pieces fallback);
+	# _smoke_one still skips zero-smoke deaths (Glasswrights, acid melt), and Chorus returns above via organic.
 	var body_px := 218.0 if s.death_tier == "destroyer" else 180.0
-	if s.death_tier != "capital":
+	if s.death_tier != "capital" and vented_wisps == 0:
 		fx.later(T + 0.12, _smoke_one.bind(fx, s, flash_site, body_px, 1.0, xf, inherited * 0.5, {"seed": 0}))
 	if pieces.is_empty():
 		# Restored by the Board (Muse opus_check_701 condition 1): a hull with no pre-cut pieces at the kill frame (a class
@@ -5159,19 +5167,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		if LY != null:
 			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
 		if shrink:
-			# No camera-facing circle or baked soot around a capital's hot core (issue 2375).
+			# No baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
-		elif src == null or src.faction != "ithar":   # R487 (Ryan, Nov 30): no grey death front ring on Glasswrights
-			var ring_px: float = read_px * 1.45
-			var ring_size := ring_px * STAGING_UNITS_PER_PIXEL
-			var ring_seed := fposmod(p.dot(Vector3(0.173, 0.371, 0.227)), 1.0)
-			var ring_col := dcol(src, "light", tint)
-			var LYR = LAYERS.mod("flash")
-			if LYR != null:
-				LYR.death_ring(fx, p, CORE_RING_S, ring_col, ring_size, ring_px, ring_seed, dsmoke(src))
-			else:
-				fx.ring(p, Vector3.UP, fx.now, CORE_RING_S, ring_col, 0.26, ring_size * 0.22, ring_size,
-				SH.RING_DEATH_FRONT, 0.0, 0.0, ring_px, ring_seed)
+		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
 		if soft:
