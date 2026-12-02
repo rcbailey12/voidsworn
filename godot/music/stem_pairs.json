@@ -1,5 +1,11 @@
 {
- "note": "Aligned mixes switch linearly from calm to full. This add-on is independent of the legacy music build. Issue 2485: boss is the sector flagship and finale pair; map_loops is the campaign map loop per sector.",
+ "note": "Aligned mixes switch linearly from calm to full. Issue 2485: boss is the sector flagship and finale pair; map_loops is the campaign map loop per sector. Issue 2659: full, maps and stings target -21 LUFS; calm starts 2.5 LU lower for room to build. Sting gain overrides keep the generated legacy manifest intact.",
+ "gain_overrides_db": {
+  "sting_victory": -5.0,
+  "sting_fanfare": -4.9,
+  "sting_champion": -5.0,
+  "sting_lose": -5.0
+ },
  "pairs": {
   "voidsworn": [
    "sunward_stemloop_calm",
@@ -33,103 +39,103 @@
  "tracks": {
   "sunward_stemloop_calm": {
    "file": "sunward_stemloop_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": -4.5,
    "loop_from": 0.0,
    "sec": 40.0
   },
   "sunward_stemloop_full": {
    "file": "sunward_stemloop_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -5.5,
    "loop_from": 0.0,
    "sec": 40.0
   },
   "chorus_loop_a_calm": {
    "file": "chorus_loop_a_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.2,
    "loop_from": 0.0,
    "sec": 75.78947916666667
   },
   "chorus_loop_a_full": {
    "file": "chorus_loop_a_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -1.1,
    "loop_from": 0.0,
    "sec": 75.78947916666667
   },
   "glasswright_combo2_calm": {
    "file": "glasswright_combo2_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.6,
    "loop_from": 0.0,
    "sec": 114.54545833333333
   },
   "glasswright_combo2_full": {
    "file": "glasswright_combo2_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.8,
    "loop_from": 0.0,
    "sec": 114.54545833333333
   },
   "directorate_2485_full": {
    "file": "directorate_2485_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -1.0,
    "loop_from": 0.0,
    "sec": 40.0
   },
   "directorate_2485_calm": {
    "file": "directorate_2485_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.9,
    "loop_from": 0.0,
    "sec": 40.0
   },
   "hullbreaker_2485_full": {
    "file": "hullbreaker_2485_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.9,
    "loop_from": 0.0,
    "sec": 69.23077083333334
   },
   "hullbreaker_2485_calm": {
    "file": "hullbreaker_2485_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.8,
    "loop_from": 0.0,
    "sec": 69.23077083333334
   },
   "eclipse_2485_full": {
    "file": "eclipse_2485_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -0.9,
    "loop_from": 0.0,
    "sec": 82.85714583333333
   },
   "eclipse_2485_calm": {
    "file": "eclipse_2485_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": 0.2,
    "loop_from": 0.0,
    "sec": 82.85714583333333
   },
   "boss_2485_full": {
    "file": "boss_2485_full.ogg",
-   "gain_db": 0.0,
+   "gain_db": -1.0,
    "loop_from": 0.0,
    "sec": 69.6
   },
   "boss_2485_calm": {
    "file": "boss_2485_calm.ogg",
-   "gain_db": 0.0,
+   "gain_db": -1.1,
    "loop_from": 0.0,
    "sec": 69.6
   },
   "map_s1_2485": {
    "file": "map_s1_2485.ogg",
-   "gain_db": 0.0,
+   "gain_db": -3.1,
    "loop_from": 0.0,
    "sec": 43.80229166666667
   },
   "map_s2_2485": {
    "file": "map_s2_2485.ogg",
-   "gain_db": 0.0,
+   "gain_db": -1.0,
    "loop_from": 0.0,
    "sec": 59.07691666666667
   },
   "map_s3_2485": {
    "file": "map_s3_2485.ogg",
-   "gain_db": 0.0,
+   "gain_db": -3.1,
    "loop_from": 0.0,
    "sec": 50.909083333333335
   }

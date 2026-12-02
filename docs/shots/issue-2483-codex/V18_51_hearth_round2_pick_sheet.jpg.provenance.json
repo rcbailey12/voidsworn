@@ -1,0 +1,108 @@
+{
+  "source_commit": "143c9d704ba648218ffa71698379893694a60b3f",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "V18_51_hearth_round2_pick_sheet.jpg",
+  "date": "2026-12-01T08:08:01Z",
+  "sources": [
+    {
+      "source_commit": "143c9d704ba648218ffa71698379893694a60b3f",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "V17_37_V18_51_sunward_pick_sheet.jpg",
+      "source_commit": "aa9eb500b93ec1e79456c338f3e2d6216b6bc8d4",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T00:49:30Z",
+      "image_sha256": "3155c1d87a471cef89e204cf87b69a9c2c6c72f46a374cc1d14f8bb18a7f1bda",
+      "sources": [
+        {
+          "source_commit": "aa9eb500b93ec1e79456c338f3e2d6216b6bc8d4",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "46b8a29cf9586cefc10d339353869d7e33889def27209f18b1af1a1f5d61b99d"
+  ],
+  "stamp_template_sha256": "903020b23b5d7d16e767ac54499ccd76f8189aa9342e32601180edfb7fcc8842",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XsQ0AIBADsYceiY79N2WLq+wFUp6yzn0DAJWdLQGA8ABQ83gASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgCm9AE71gD4J1ruogAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "fc5352a524cc5aae27f52a14e31d228281e14144ae0bab06b5ccea5d1ac11645",
+  "issue": 2483,
+  "art_kind": "Run 2 concept comparison, not an in-game capture",
+  "art_inputs": [
+    {
+      "path": "docs/shots/issue-2483-codex/V17_37_V18_51_sunward_pick_sheet.jpg",
+      "role": "Approved family and Hammer artwork reused; Gate, Vault and Bulwark used as reference for concepts",
+      "hulls": [
+        "V14_23",
+        "V15_37",
+        "V16_37",
+        "V17_37-B",
+        "V18_51-C",
+        "V18_51-A",
+        "V17_37-A"
+      ],
+      "sha256": "3155c1d87a471cef89e204cf87b69a9c2c6c72f46a374cc1d14f8bb18a7f1bda"
+    },
+    {
+      "hull": "V18_51-D",
+      "role": "Built-in Codex image generation with a targeted in-tool refinement for Hearth's two deck mounts",
+      "reference": "docs/shots/issue-2483-codex/V17_37_V18_51_sunward_pick_sheet.jpg",
+      "initial_sha256": "8596bee32a20c72f6f95dd79850063d05de5c2db1a0fb97a8efe2d574b19a138",
+      "sha256": "336fed0ec4bb69d142241f51d50261dfedbcc3c9050183a2adca45fbe193dcfe",
+      "prompt": "Use case: stylized-concept. Single asset for a comparison sheet. Edit and redesign the liked carrier concepts in the input comparison sheet into ONE new Hearth carrier concept. Use Gate V18_51-C (middle-right) and Vault V18_51-A (middle-left) as the hull donors, and Bulwark V17_37-A (bottom-left) only for armored shield bow geometry. The other ships establish Sunward V2 family finish, not shapes to copy. Output a single realistic detailed built-object spacecraft, matching their weathered neutral charcoal iron/split-level slab plating and restrained copper accents. Broad key lighting from upper left, discernible fine paneling and bevels, small orange thrusters. Orthographic three-quarter top view, slightly above the ship like Gate and Hammer, left-pointing bow just slightly down the page, aft at right, view of the near flank. No extreme perspective. One unobstructed deck line, clearly open dark hangar mouths, straight bay floors with very sparse guiding amber lights, no stacked decks, no upright tower or railings, no battleship guns, no fire or action. Spacecraft only, no text or labels, no diagrams, no stars, no border or other panels. Isolated centered full silhouette with clear margin all sides, no shadows or glow outside hull, flat uniform background near-black blue-gray #11141b for compositing. Gate-leaning. The shortest-looking and broadest footprint of the three, with wide squared shoulders framing TWO conspicuous open recessed launch bays, one on each shoulder; show both from above with the near opening fully readable and the far mouth visible as a dark opening along the deck edge. The bays have deep straight aligned floors recalled from Vault. A wide, clipped shield bow recalls Bulwark, tapering into two bevels at the tip. Replace the top orange fin stack completely with one stout low rectangular armored heat-sink block aft on centerline. Angular graphite armor cheeks around narrow recessed copper cooling slots, not exposed fins.",
+      "refinement_prompt": "Use case: precise-object-edit. Edit this exact fictional spacecraft concept without changing its layout, apparent size, orientation, lighting, material, shape, clear margin, background, open hangars, engines or the radiator design at rear. Lock the bow and entire silhouette. Keep the two empty open launch bays and the one continuous flat flight deck already present. Modify only two small patches on the upper centerline forward of the hangars. First, if there is an existing tiny low-profile dark detail on the foredeck, clarify it into one compact armored two-barrel turret, its short barrels pointing toward the left, recessed and well behind the prow. Second, slightly aft of that, add exactly one much smaller compact low-profile point-defense mount. Both sit flush on dark visible mounting rings, clear of the launch openings. They are very small parts on a large carrier, not battleship-scale guns, and should not change the silhouette. Remove any other gun-like objects on the upper deck, without changing its plating outside these tiny edits. Keep the art as one full spacecraft left-facing on same background with no text, no graphics. Preserve the original aspect and framing."
+    },
+    {
+      "hull": "V18_51-E",
+      "role": "Built-in Codex image generation with a targeted in-tool refinement for Hearth's two deck mounts",
+      "reference": "docs/shots/issue-2483-codex/V17_37_V18_51_sunward_pick_sheet.jpg",
+      "initial_sha256": "0ebf931a7c4d32bbd3f40e78fdd071a1afc9ca30523a294dd06b4d0c12e5f6ce",
+      "sha256": "cc4e8f2424273f6f2ba412f1fcdbf59cb88489bd805194dd5ac6a36e6981ad01",
+      "prompt": "Use case: stylized-concept. Single asset for a comparison sheet. Edit and redesign the liked carrier concepts in the input comparison sheet into ONE new Hearth carrier concept. Use Gate V18_51-C (middle-right) and Vault V18_51-A (middle-left) as the hull donors, and Bulwark V17_37-A (bottom-left) only for armored shield bow geometry. The other ships establish Sunward V2 family finish, not shapes to copy. Output a single realistic detailed built-object spacecraft, matching their weathered neutral charcoal iron/split-level slab plating and restrained copper accents. Broad key lighting from upper left, discernible fine paneling and bevels, small orange thrusters. Orthographic three-quarter top view, slightly above the ship like Gate and Hammer, left-pointing bow just slightly down the page, aft at right, view of the near flank. No extreme perspective. One unobstructed deck line, clearly open dark hangar mouths, straight bay floors with very sparse guiding amber lights, no stacked decks, no upright tower or railings, no battleship guns, no fire or action. Spacecraft only, no text or labels, no diagrams, no stars, no border or other panels. Isolated centered full silhouette with clear margin all sides, no shadows or glow outside hull, flat uniform background near-black blue-gray #11141b for compositing. Vault-leaning. The slenderest silhouette, with a long straight flight deck line and a very deep, long rectangular launch gallery open on the near shoulder, with its matching parallel bay mouth visible across the deck. The pair reads as a split open carrier from the Gate, although its armored shoulders are tighter. Front third bends into a broad chamfered shield bow like Bulwark, visibly wider and blunter than a spear tip. Behind the launch galleries use one low heavy iron armored heat-sink block with two inset copper vent banks. No orange fin stack or upright fins.",
+      "refinement_prompt": "Use case: precise-object-edit. Edit this exact fictional spacecraft concept without changing its layout, apparent size, orientation, lighting, material, shape, clear margin, background, open hangars, engines or the radiator design at rear. Lock the bow and entire silhouette. Keep the two empty open launch bays and the one continuous flat flight deck already present. Modify only two small patches on the upper centerline forward of the hangars. First, if there is an existing tiny low-profile dark detail on the foredeck, clarify it into one compact armored two-barrel turret, its short barrels pointing toward the left, recessed and well behind the prow. Second, slightly aft of that, add exactly one much smaller compact low-profile point-defense mount. Both sit flush on dark visible mounting rings, clear of the launch openings. They are very small parts on a large carrier, not battleship-scale guns, and should not change the silhouette. Remove any other gun-like objects on the upper deck, without changing its plating outside these tiny edits. Keep the art as one full spacecraft left-facing on same background with no text, no graphics. Preserve the original aspect and framing."
+    },
+    {
+      "hull": "V18_51-F",
+      "role": "Built-in Codex image generation with a targeted in-tool refinement for Hearth's two deck mounts",
+      "reference": "docs/shots/issue-2483-codex/V17_37_V18_51_sunward_pick_sheet.jpg",
+      "initial_sha256": "24a3f017df4da97a92d2945814a20cc20a6d9dd9c33d23aec05efa1c906cb15f",
+      "sha256": "9bfbd5034915c71a8d36981e6f524661b85bdd5eed7196773a20e8b681bba070",
+      "prompt": "Use case: stylized-concept. Single asset for a comparison sheet. Edit and redesign the liked carrier concepts in the input comparison sheet into ONE new Hearth carrier concept. Use Gate V18_51-C (middle-right) and Vault V18_51-A (middle-left) as the hull donors, and Bulwark V17_37-A (bottom-left) only for armored shield bow geometry. The other ships establish Sunward V2 family finish, not shapes to copy. Output a single realistic detailed built-object spacecraft, matching their weathered neutral charcoal iron/split-level slab plating and restrained copper accents. Broad key lighting from upper left, discernible fine paneling and bevels, small orange thrusters. Orthographic three-quarter top view, slightly above the ship like Gate and Hammer, left-pointing bow just slightly down the page, aft at right, view of the near flank. No extreme perspective. One unobstructed deck line, clearly open dark hangar mouths, straight bay floors with very sparse guiding amber lights, no stacked decks, no upright tower or railings, no battleship guns, no fire or action. Spacecraft only, no text or labels, no diagrams, no stars, no border or other panels. Isolated centered full silhouette with clear margin all sides, no shadows or glow outside hull, flat uniform background near-black blue-gray #11141b for compositing. Even mix. A wider chamfered shield bow with a short armored nose like Bulwark. Two recessed launch bays sit in medium-width flared Gate shoulders, with long straight interior floors borrowed from Vault, both visible along a single clean flight deck line. The silhouette is midway between Gate's slab and Vault's long narrow outline. Keep the original clearly visible small orange/copper upright fin stack aft on the centerline, closely matching round one, as the radiator comparison. Do not put warm fins elsewhere.",
+      "refinement_prompt": "Use case: precise-object-edit. Edit this exact fictional spacecraft concept without changing its layout, apparent size, orientation, lighting, material, shape, clear margin, background, open hangars, engines or the radiator design at rear. Lock the bow and entire silhouette. Keep the two empty open launch bays and the one continuous flat flight deck already present. Modify only two small patches on the upper centerline forward of the hangars. First, if there is an existing tiny low-profile dark detail on the foredeck, clarify it into one compact armored two-barrel turret, its short barrels pointing toward the left, recessed and well behind the prow. Second, slightly aft of that, add exactly one much smaller compact low-profile point-defense mount. Both sit flush on dark visible mounting rings, clear of the launch openings. They are very small parts on a large carrier, not battleship-scale guns, and should not change the silhouette. Remove any other gun-like objects on the upper deck, without changing its plating outside these tiny edits. Keep the art as one full spacecraft left-facing on same background with no text, no graphics. Preserve the original aspect and framing."
+    }
+  ],
+  "scale": {
+    "rule": "R491",
+    "unit": "hex lengths, flat to flat",
+    "Hearth": 1.05,
+    "Bastion": 1.15
+  }
+}

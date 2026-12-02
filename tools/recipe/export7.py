@@ -26,6 +26,7 @@
 # The export also writes manifest_entry.json for this ship: the point counts, class, band and files, ready to merge into
 # godot/assets/ships/manifest.json.
 # usage: blender -b CELL.blend -P export7.py -- SHIP_JSON OUT_DIR [maps=N] [unbaked=1]
+# Issue 2651: only the private pilot capture uses preview=1, with both paths under its preview root.
 #   maps: by default the R411 band rule (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024 strike
 #   craft, issue 1680); maps=N overrides it for a test or a hand run and the log says so.
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
@@ -43,22 +44,36 @@ import hardpoints as HP_CONTRACT
 a = sys.argv[sys.argv.index('--') + 1:]
 SHIPJ, OUT = a[0], a[1]; kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
 UNBAKED = kw.get('unbaked') == '1'
-if not UNBAKED:
-    from PIL import Image
-ship = json.load(open(SHIPJ)); CODE = ship.get('game_code') or ship['ship']; GAME = ship.get('game_ship')
+with open(SHIPJ, encoding='utf-8') as source:
+    ship = json.load(source)
+CODE = ship.get('game_code') or ship['ship']; GAME = ship.get('game_ship')
 ARC_DEG = {'F': 30, 'T': 135, 'P': 60, 'S': 60}       # as tools/blender/a4/ships.py: half-angle of the firing arc from the rest direction
 MOUNT_SIZE = dict(casemate='M', drum_rack='M', turret='S', bow_battery='M')   # a socket's "mount" key overrides
 BREACH_SECTIONS = (('prow', .215, .47), ('mid', -.10, .16), ('eng', -.44, -.14))   # x ranges
 BREACH_CLEAR = .030                                  # an anchor keeps this far from every part
 
 def status(text):      # the stage file reads this (a Blender exit code is not something to lean on)
-    os.makedirs(OUT, exist_ok=True); open(os.path.join(OUT, 'export_status.txt'), 'w').write(text + '\n')
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, 'export_status.txt'), 'w', encoding='utf-8') as out:
+        out.write(text + '\n')
 
-def die(msg):
-    print('[export7] FAILED:', msg, flush=True); status('FAILED: ' + msg); sys.exit(2)
+def die(msg, record=True):
+    print('[export7] FAILED:', msg, flush=True)
+    if record:
+        status('FAILED: ' + msg)
+    sys.exit(2)
 
-if not GAME: die('the ship json has no "game_ship" (the ship id in data.js)')
 sys.path.insert(0, HERE)
+import paint_guard
+sc = bpy.context.scene
+PREVIEW = kw.get('preview') == '1'
+try:
+    PAINT_VARIANT = paint_guard.export_variant(bpy.data.filepath, sc, OUT, preview=PREVIEW)
+except (OSError, ValueError) as e:
+    die(str(e), record=not PREVIEW)  # An invalid preview path must not get even a status file.
+if not UNBAKED:
+    from PIL import Image
+if not GAME: die('the ship json has no "game_ship" (the ship id in data.js)')
 import gamedata
 try: WEAPONS = gamedata.weapons(GAME)      # [(kind, arc), ...] in slot order, from the Godot HULLS table
 except ValueError as e: die(str(e))
@@ -75,7 +90,6 @@ if WING:
     FAC = HP_CONTRACT.faction_key(FAC)
 HANGAR = int(gamedata.ship_attr(GAME, 'hangar', default=0) or 0)
 EXPECTED_BREACH = HP_CONTRACT.expected_breach(CLS, FAC)
-sc = bpy.context.scene
 if gamedata.ship_attr(GAME, 'base') and (sc.get('r209_game_ship') != GAME or CODE != GAME):
     die('a named variant needs its own built blend and game_code equal to its data.js id')
 if sc.get('r209_game_ship') and sc['r209_game_ship'] != GAME:
@@ -685,6 +699,8 @@ if DESTRUCT_V2:
 del g['buffers'][0]['uri']; g['buffers'][0]['byteLength'] = len(blob)
 g.setdefault('asset', {}).setdefault('extras', {}).update(recipe='tools/recipe/7_export.bat', ship=ship['ship'], cell=ship.get('cell'), game_ship=GAME,
                                                          unbaked=UNBAKED, turrets_marked=TURRETS_MARKED)
+if PAINT_VARIANT:
+    g['asset']['extras']['paint_variant'] = PAINT_VARIANT
 js = json.dumps(g, separators=(',', ':')).encode('utf-8'); js += b' ' * (-len(js) % 4); blob += b'\0' * (-len(blob) % 4)
 with open(os.path.join(OUT, CODE + '.glb'), 'wb') as f:      # glb: header, the JSON chunk, the binary chunk (images by URI)
     f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(js) + 8 + len(blob)))
@@ -699,6 +715,8 @@ manifest = dict(name=ship.get('name') or CODE, faction=FAC, cls=CLS, band=HP_CON
                 breaches=counts['breach'], turrets=len(TURRET_NODES), files=files, pc_path=f'godot/assets/ships/{CODE}/')
 if WING and not UNBAKED:
     manifest['wing_role'] = GAME
+if PAINT_VARIANT:
+    manifest['paint_variant'] = PAINT_VARIANT
 json.dump(manifest, open(os.path.join(OUT, 'manifest_entry.json'), 'w'), indent=1)
 rep = dict(ship=ship['ship'], code=CODE, cell=ship.get('cell'), game_ship=GAME, faction=ship.get('faction'), cls=CLS,
            band=HP_CONTRACT.band(CLS), expected_breach=EXPECTED_BREACH, unbaked=UNBAKED, maps=0 if UNBAKED else min(MAP_SIZES.values(), default=0), maps_target=0 if UNBAKED else MAPS,

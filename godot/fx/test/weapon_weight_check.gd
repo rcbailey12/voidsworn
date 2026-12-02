@@ -11,7 +11,7 @@ func _init() -> void:
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Weight.TABLES))
 	var weapons: Dictionary = data["tables"]["W"]
 	var bands := {}
-	_check(Weight.BAND_STARTS.size() + 1 == Weight.BAND_COUNT and Mix.FIRE_LUFS.size() == Weight.BAND_COUNT
+	_check(Weight.BAND_STARTS.size() + 1 == Weight.BAND_COUNT and Mix.FIRE_RMS_DB.size() == Weight.BAND_COUNT
 		and Mix.BODY_GAIN.size() == Weight.BAND_COUNT and Mix.BODY_TIME.size() == Weight.BAND_COUNT, "bands and mix curve agree")
 	for id in weapons:
 		var row: Dictionary = weapons[id]
@@ -33,6 +33,7 @@ func _init() -> void:
 		"Corona arc outweighs Lance array, which outweighs Autocannon and Flak")
 	_check(bands.scatter == 0 and Weight.band(Weight.salvo("scatter")) > bands.scatter,
 		"five-shot Scatter stays light per shot and adds weight only to the envelope")
+	_check(bands.htorp == 4 and bands.doom == 5, "heavy torpedoes fill Band 4 below the signature capital weapons")
 	_check(Weight.severity({}, true) == Weight.Severity.GRAZE, "armor skip is a graze")
 	_check(Weight.severity({"hull": 9}) == Weight.Severity.SOLID, "ordinary hull contact is solid")
 	_check(Weight.severity({"crit": true}, true) == Weight.Severity.HEAVY, "crit stays heavy even with armor")
