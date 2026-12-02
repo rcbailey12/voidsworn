@@ -25,6 +25,7 @@ const XFADE := 3.0           # seconds for a map or title change
 const LO := 0.38             # intensity band where the calm layer hands over to the intense one
 const HI := 0.62
 const URGENCY_LIFT := 0.3    # issue 2034: most the objective's urgency adds to the battle intensity
+const ACCENTS := {"breach": [0.68, 2.0], "shield_break": [0.76, 2.5], "capital_death": [1.0, 4.5]}
 
 var man := {}
 var vol := 0.7
@@ -52,6 +53,9 @@ var _boss := false
 var _stem_pair := false
 var _stem_pairs := {}
 var _map_loops := {}
+var _gain_overrides := {}
+var _accents := {}
+var _ending := false
 var _rng := RandomNumberGenerator.new()
 
 
@@ -69,6 +73,7 @@ func _ready() -> void:
 		if stems is Dictionary:
 			_stem_pairs = stems.get("pairs", {})
 			_map_loops = stems.get("map_loops", {})
+			_gain_overrides = stems.get("gain_overrides_db", {})
 			var tracks: Dictionary = man.get("tracks", {})
 			tracks.merge(stems.get("tracks", {}))
 			man["tracks"] = tracks
@@ -86,7 +91,7 @@ func _bus() -> void:
 	var i := AudioServer.bus_count
 	AudioServer.add_bus(i)
 	AudioServer.set_bus_name(i, BUS)
-	AudioServer.set_bus_send(i, "Master")
+	AudioServer.set_bus_send(i, "music_duck" if AudioServer.get_bus_index("music_duck") >= 0 else "Master")
 
 
 func _player() -> AudioStreamPlayer:
@@ -162,7 +167,7 @@ static func _imported_ok(p: String) -> bool:
 
 
 func _gain(id: String) -> float:
-	return float(_track(id).get("gain_db", 0.0))
+	return float(_gain_overrides.get(id, _track(id).get("gain_db", 0.0)))
 
 
 func _pick(key) -> String:
@@ -256,6 +261,8 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_mode = "battle"
 	intensity = 0.0
 	_ival = 0.0
+	_accents.clear()
+	_ending = false
 	# faction flavour: the enemy's colour wins (you hear who you are fighting); your own faction is the fallback
 	var fac := enemy_fac
 	var fl := _flavour(enemy_fac)
@@ -311,15 +318,37 @@ func set_intensity(x: float) -> void:
 	intensity = clampf(x, 0.0, 1.0)
 
 
+func accent(kind: String) -> void:
+	if _mode == "battle" and ACCENTS.has(kind):
+		_accents[kind] = float(ACCENTS[kind][1])
+		if _ending:
+			intensity = maxf(intensity, float(ACCENTS[kind][0]))
+
+
+func _intensity_target() -> float:
+	var target := intensity
+	for kind in _accents:
+		target = maxf(target, float(ACCENTS[kind][0]))
+	return target
+
+
+func hold_intensity() -> void:
+	# The result can be known before the last shot or explosion has finished.
+	_ending = true
+	intensity = maxf(_ival, _intensity_target())
+
+
 # One call per activation or round with whatever the battle knows; returns the intensity it set.
 # d keys (all optional): mine, enemy (ships alive), mine0, enemy0 (ships at start), hull (your fleet hull left, 0..1),
 # flagship (your flagship hull left, 0..1), shots (hits this round), close (enemy ships within 3 hexes of yours), boss (bool),
 # urgency (0..1, objective_urgency below: a relay one tick from changing hands, a transport one move from escape)
 func feed(d: Dictionary) -> float:
+	if _ending:
+		return intensity
 	var x := 0.15
 	var close := float(d.get("close", 0))
 	x += minf(close / 6.0, 1.0) * 0.35                               # contact
-	x += minf(float(d.get("shots", 0)) / 12.0, 1.0) * 0.2            # exchange of fire
+	x += minf(float(d.get("shots", 0)) / 12.0, 1.0) * 0.52           # a heavy ranged volley can reach the full mix on its own
 	var hull := float(d.get("hull", 1.0))
 	x += (1.0 - clampf(hull, 0.0, 1.0)) * 0.25                       # damage taken
 	if float(d.get("flagship", 1.0)) < 0.5:
@@ -330,7 +359,8 @@ func feed(d: Dictionary) -> float:
 	var mine := float(d.get("mine", 1))
 	var enemy := float(d.get("enemy", 1))
 	if enemy <= 0.0 or mine <= 0.0:
-		x = 0.3                                                      # battle is ending, ease off before the sting
+		hold_intensity()
+		return intensity
 	set_intensity(x)
 	return intensity
 
@@ -431,8 +461,14 @@ func release() -> void:
 
 func _process(dt: float) -> void:
 	# intensity follower: rises faster than it falls, so a burst of fire lands quickly and the calm returns slowly
-	var k := dt / (SMOOTH if intensity > _ival else SMOOTH * 2.5)
-	_ival += (intensity - _ival) * clampf(k, 0.0, 1.0)
+	var target := _intensity_target()
+	for kind in _accents.keys():
+		_accents[kind] -= dt
+		if float(_accents[kind]) <= 0.0:
+			_accents.erase(kind)
+	var rise := SMOOTH if _accents.is_empty() else 0.55
+	var k := dt / (rise if target > _ival else SMOOTH * 2.5)
+	_ival += (target - _ival) * clampf(k, 0.0, 1.0)
 	_battle_gain = _approach(_battle_gain, _battle_target, dt / FADE_IN)
 	var hot := smoothstep(LO, HI, _ival)
 	# Paired mixes carry the same music. At full intensity, only the full mix should be audible.

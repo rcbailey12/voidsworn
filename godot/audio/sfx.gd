@@ -1,5 +1,6 @@
 extends Node
 signal cue_started(name: String, options: Dictionary)
+signal battle_accent(kind: String)
 const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _imported_ok from the light kit, not the battle HUD
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
@@ -19,6 +20,8 @@ const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves
 const SENDS := {"weapons": 0.22, "impacts": 0.2, "explosions": 0.3, "ui": 0.06}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
+const BATTLE_HPF_HZ := 35.0
+const EXPLOSION_CUES := ["boom_s", "boom_m", "boom_l", "bass_drop"]
 
 var cues := {}
 var clips := {}            # clip key -> [AudioStream]
@@ -286,17 +289,11 @@ static func _read_stream(p: String) -> AudioStream:
 func _buses() -> void:
 	if AudioServer.get_bus_index("weapons") >= 0:
 		return
-	# master chain as in the game: gentle compressor, then a brickwall limiter
-	var m := 0
-	var comp := AudioEffectCompressor.new()
-	comp.threshold = -22.0
-	comp.ratio = 2.6
-	comp.attack_us = 14000.0
-	comp.release_ms = 300.0
-	AudioServer.add_bus_effect(m, comp)
+	# Only the fast safety limiter sees the combined mix. Battle compression
+	# must not turn the score down every time a gun fires.
 	var lim := AudioEffectHardLimiter.new()
 	lim.ceiling_db = -1.0
-	AudioServer.add_bus_effect(m, lim)
+	AudioServer.add_bus_effect(0, lim)
 	# SFX volume must not change or mute the music on Master.
 	AudioServer.add_bus(1)
 	AudioServer.set_bus_name(1, "music_duck")
@@ -306,6 +303,16 @@ func _buses() -> void:
 		var i := AudioServer.bus_count - 1
 		AudioServer.set_bus_name(i, k)
 		AudioServer.set_bus_send(i, "sfx" if k in ["battle_sfx", "death"] else "Master")
+	var battle := AudioServer.get_bus_index("battle_sfx")
+	var hpf := AudioEffectHighPassFilter.new()
+	hpf.cutoff_hz = BATTLE_HPF_HZ
+	AudioServer.add_bus_effect(battle, hpf)
+	var comp := AudioEffectCompressor.new()
+	comp.threshold = -14.0
+	comp.ratio = 2.6
+	comp.attack_us = 14000.0
+	comp.release_ms = 300.0
+	AudioServer.add_bus_effect(battle, comp)
 	var music := AudioServer.get_bus_index("music")
 	if music >= 0:
 		AudioServer.set_bus_send(music, "music_duck")
@@ -313,7 +320,7 @@ func _buses() -> void:
 		var i := AudioServer.bus_count
 		AudioServer.add_bus(i)
 		AudioServer.set_bus_name(i, k)
-		AudioServer.set_bus_send(i, "sfx" if k in ["ui", "engines"] else "battle_sfx")
+		AudioServer.set_bus_send(i, "sfx" if k == "ui" else "battle_sfx")
 		AudioServer.set_bus_volume_db(i, linear_to_db(BUSES[k]))
 		if SENDS.has(k):
 			# the game's short dark reverb send
@@ -365,7 +372,7 @@ func set_tactical_volume(v: float) -> void:
 
 
 # Issue 771. The beat, the core-flash duck and the near-silence hold are layers on the same buses, so the
-# lowest one wins. Death and engines stay out of the beat and the core duck. The near-silence rides the parent
+# lowest one wins. Only death voices stay out of the beat and the core duck. The near-silence rides the parent
 # sfx bus, so it still takes all battle sounds. All values are dB; zero means no duck.
 func _apply_mix() -> void:
 	if silent:
@@ -387,12 +394,11 @@ func _apply_mix() -> void:
 			AudioServer.set_bus_volume_db(i, minf(mix, _quiet_db) if b == "music_duck" else mix + effects_db)
 			if b == "battle_sfx":
 				AudioServer.set_bus_mute(i, effects_vol <= 0.001)
-	# These buses bypass battle_sfx and take Effects directly.
-	for b in ["death", "engines"]:
-		var i := AudioServer.get_bus_index(b)
-		if i >= 0:
-			AudioServer.set_bus_volume_db(i, linear_to_db(float(BUSES.get(b, 1.0))) + effects_db)
-			AudioServer.set_bus_mute(i, effects_vol <= 0.001)
+	# The death bus bypasses battle_sfx and takes Effects directly.
+	var death := AudioServer.get_bus_index("death")
+	if death >= 0:
+		AudioServer.set_bus_volume_db(death, effects_db)
+		AudioServer.set_bus_mute(death, effects_vol <= 0.001)
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
 	var ui := AudioServer.get_bus_index("ui")
 	if ui >= 0:
@@ -640,6 +646,11 @@ func _follow_camera(now: float, elapsed: float) -> void:
 
 # o: {pos: Vector3, gain, rate, delay}
 func play(name: String, o := {}) -> void:
+	# The score follows the event, even when Effects are off or a voice cannot start.
+	if name == "dmg_breach_vent":
+		battle_accent.emit("breach")
+	elif name == "shield_break":
+		battle_accent.emit("shield_break")
 	if silent or not on or not cues.has(name):
 		return
 	var cue: Dictionary = cues[name]
@@ -657,7 +668,9 @@ func play(name: String, o := {}) -> void:
 	var t := now + float(o.get("delay", 0.0)) + 0.004
 	var gap := float(cue["gap"])
 	var lt := float(last.get(name, -99.0))
-	if gap > 0.0 and t < lt + gap:
+	# Authored muzzle times are already staggered on the FX clock. Do not
+	# defer/drop the next shot on the wall-clock gap during a slowed volley.
+	if not o.get("fx_muzzle", false) and gap > 0.0 and t < lt + gap:
 		var nt := lt + gap * (1.0 + randf() * 0.6)
 		if nt - now > float(cue["defer"]):
 			return
@@ -998,7 +1011,7 @@ func move_engine(tag: String, anchor: Callable, fac: String, size: float, jets_o
 	if jets_only:
 		play("puff", {"pos": pos, "gain": gain})
 		return
-	var variant := fac if cues.get("engine", {}).get("variants", {}).has(fac) else ("pack" if _roll(2, "engine:" + fac) == 1 else "")
+	var variant := fac if cues.get("engine", {}).get("variants", {}).has(fac) else ""
 	play("engine", {"pos": pos, "anchor": anchor, "rate": float(ENGINE_RATES.get(fac, 1.0)), "gain": gain, "tag": tag, "variant": variant})
 
 
@@ -1013,26 +1026,33 @@ func weapon_variant(name: String, fac: String, wid: String) -> String:
 	return ""
 
 
-func gun(k: String, sq: bool, style, pos = null, delay := 0.0, fac := "", wid := "") -> void:
+func _muzzle(name: String, shot: Dictionary, at: float, sched: Callable) -> void:
+	if sched.is_valid():
+		sched.call(at, play.bind(name, shot.merged({"fx_muzzle": true})))
+	else:
+		play(name, shot.merged({"delay": at}))
+
+
+func gun(k: String, sq: bool, style, pos = null, delay := 0.0, fac := "", wid := "", sched := Callable()) -> void:
 	var force := Weight.fire(wid) if wid != "" else 0.0
-	var shot := {"pos": pos, "delay": delay, "weight": force, "weapon_id": wid}
+	var shot := {"pos": pos, "weight": force, "weapon_id": wid}
 	if sq:
 		shot["variant"] = weapon_variant("gun_sq", fac, wid)
-		play("gun_sq", shot)
+		_muzzle("gun_sq", shot, delay, sched)
 		return
 	if k == "flak":
 		shot["variant"] = weapon_variant("gun_flak", fac, wid)
-		play("gun_flak", shot)
+		_muzzle("gun_flak", shot, delay, sched)
 		return
 	if style == "twin":
 		shot["variant"] = weapon_variant("gun_shell", fac, wid)
-		play("gun_shell", shot.merged({"gain": 0.8}))
-		play("gun_shell", shot.merged({"gain": 0.6, "delay": delay + 0.05}, true))
+		_muzzle("gun_shell", shot.merged({"gain": 0.8}), delay, sched)
+		_muzzle("gun_shell", shot.merged({"gain": 0.6}), delay + 0.05, sched)
 		return
 	var n := "gun_" + (str(style) if style != null else "shell")
 	n = n if cues.has(n) else "gun_shell"
 	shot["variant"] = weapon_variant(n, fac, wid)
-	play(n, shot)
+	_muzzle(n, shot, delay, sched)
 
 
 # Issue 771: the lance and the torpedo charge briefly before the shot. Guns stay dry.
@@ -1048,44 +1068,29 @@ func _charge_lead(charge: String, cv: String) -> float:
 	return float(cues.get(charge, {}).get("variants", {}).get(cv, {}).get("lead", CHARGE_LEAD.get(charge, 0.0)))
 
 
-func _charged(shot: String, charge: String, pos, fire_at := -1.0, sched := Callable(), fac := "", wid := "") -> void:
+func _charged(shot: String, charge: String, pos, fire_at: float, sched: Callable, fac: String, wid: String, fires: Array) -> void:
 	var has_charge := not legacy and cues.has(charge)
-	var sv := weapon_variant(shot, fac, wid)
-	var force := Weight.fire(wid) if wid != "" else 0.0
 	var cv := weapon_variant(charge, fac, wid)
 	var lead := _charge_lead(charge, cv)
-	if fire_at >= 0.0 and sched.is_valid():
-		if has_charge:
-			sched.call(maxf(fire_at - lead, 0.0), func() -> void: play(charge, {"pos": pos, "variant": cv}))
-		sched.call(fire_at, func() -> void: play(shot, {"pos": pos, "variant": sv, "weight": force}))
-		return
-	if not has_charge:
-		play(shot, {"pos": pos, "variant": sv, "weight": force})
-		return
-	play(charge, {"pos": pos, "variant": cv})
-	play(shot, {"pos": pos, "delay": lead, "variant": sv, "weight": force})
+	var shot_opts := {"pos": pos, "variant": weapon_variant(shot, fac, wid), "weapon_id": wid,
+		"weight": Weight.fire(wid) if wid != "" else 0.0}
+	var times := fires
+	if times.is_empty():
+		times = [fire_at if fire_at >= 0.0 and sched.is_valid() else lead if has_charge else 0.0]
+	if has_charge:
+		var charge_opts := {"pos": pos, "variant": cv}
+		var charge_at := maxf(float(times.min()) - lead, 0.0)
+		if sched.is_valid():
+			sched.call(charge_at, play.bind(charge, charge_opts))
+		else:
+			play(charge, charge_opts.merged({"delay": charge_at}))
+	for at in times:
+		_muzzle(shot, shot_opts, float(at), sched)
 
 
 func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callable(), fires := [], wid := "") -> void:
 	var shot := "lance_dark" if fac == "deathless" else "lance_choir" if fac == "ithar" else "lance_ion" if ion else "lance"
-	if fires.is_empty():
-		_charged(shot, "lance_charge", pos, fire_at, sched, fac, wid)
-		return
-	# one shot cue per fire time (the null lance), the charge leading the first; on the effect clock when sched is given
-	var sv := weapon_variant(shot, fac, wid)
-	var force := Weight.fire(wid) if wid != "" else 0.0
-	var cv := weapon_variant("lance_charge", fac, wid)
-	var lead := _charge_lead("lance_charge", cv)
-	if sched.is_valid():
-		if not legacy:
-			sched.call(maxf(float(fires.min()) - lead, 0.0), func() -> void: play("lance_charge", {"pos": pos, "variant": cv}))
-		for t in fires:
-			sched.call(float(t), func() -> void: play(shot, {"pos": pos, "variant": sv, "weight": force}))
-		return
-	if not legacy:
-		play("lance_charge", {"pos": pos, "delay": maxf(float(fires.min()) - lead, 0.0), "variant": cv})
-	for t in fires:
-		play(shot, {"pos": pos, "delay": float(t), "variant": sv, "weight": force})
+	_charged(shot, "lance_charge", pos, fire_at, sched, fac, wid, fires)
 
 
 # Issue 1752: the Eclipse null cannon's capacitor charge, once per volley, ending on its first shot (its cue's "lead"
@@ -1100,9 +1105,9 @@ func gauss_charge(pos, fire_at: float, sched := Callable()) -> void:
 		play("gauss_charge", {"pos": pos, "delay": maxf(fire_at - lead, 0.0)})
 
 
-func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable(), wid := "") -> void:
+func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable(), wid := "", fires := []) -> void:
 	var m := {"corsair": "torp_rocket", "chorus": "torp_sac", "ithar": "torp_star", "voidsworn": "torp_heavy"}
-	_charged(m.get(fac, "torp"), "torp_charge", pos, fire_at, sched, fac, wid if wid != "" else "torp")
+	_charged(m.get(fac, "torp"), "torp_charge", pos, fire_at, sched, fac, wid if wid != "" else "torp", fires)
 
 
 # The death bed: a looped low rumble held for the whole death picture. Its length comes from the death beats.
@@ -1195,6 +1200,17 @@ func boom(s := 1.0, pos = null) -> void:
 		play("bass_drop", {"pos": pos, "gain": minf(1.0, s / 1.5)})
 	if s >= 1.0:
 		play("wreck", {"pos": pos, "delay": 0.7, "gain": minf(1.0, s / 1.4)})
+
+
+func explosion_pending() -> bool:
+	var now := _now()
+	for name in EXPLOSION_CUES:
+		if not _pend.get(name, []).is_empty():
+			return true
+		for voice in by_cue.get(name, []):
+			if float(voice.end) > now:
+				return true
+	return false
 
 
 func turn(kind: String) -> void:
