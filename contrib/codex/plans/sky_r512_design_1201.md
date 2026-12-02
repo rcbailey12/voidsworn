@@ -56,6 +56,20 @@ Ryan picked **P1 spiral galaxy with ST-B stars** and said the Hollow Sun and gal
 2. **Spiral galaxy (P1).** A resolved object, not a blurred smudge: bright warm core, two or more arms with dark dust lanes, blue star knots and faint pink star-forming patches, a soft outer halo, inclined to the view. Author a high-resolution master (at least 2048 px wide) and export from it; check the mip chain at 1080p and 4K.
 3. **Look-dev first, then wiring.** Before the stage and companion wiring, deliver a hero sheet from the real game renderer (Forward+): Sun stages 1 to 3 and the galaxy, each at camera 170, camera 26 and a 4K close crop, beside one or two real space-photo references for the feel. Neon and Muse review it (R516); Ryan signs it off. Then build the wiring on the accepted look.
 
+## Fidelity upgrades (Neon 2647, Muse 2648; Board fold Dec 2 2026)
+
+Ryan asked Neon and Muse to raise the whole sky to the rest of the game's level (Dec 2 00:38 UTC). Both reviews agree on the technique; where they differ, the Board picks the cheaper route first and keeps the bigger one as the fallback if the look-dev sheet fails. Reviews: contrib/neon/reviews/sky_fidelity_1202.md (PR 2649), contrib/muse/design/sky_fidelity_1202.md (PR 2650).
+
+1. **Hollow Sun as a sky-shader layer, not plates** (both, unanimous in Muse). Port and extend the live black hole shader in godot/ui/campaign/map3d_shaders.gd into the directional cone in world_sky.gd, so battle, campaign map and podium share one Sun. HDR output so the photon ring and hot inner disc cross the bloom threshold properly; a ring that stays sharp at 4K at every stage; lensed far-side arcs; Doppler-bright limb; slow disc shear (off under Reduce Motion). One shared disc detail texture at most. Retires the three 1024 x 512 Sun plates. Neon's full geodesic lensing is the fallback if the port does not pass the sheet.
+2. **Stars first: fix the point-spread** (both). Today's stars render as soft blobs that double in width at 4K (world_sky.gd:434, 469). Tight analytic core sized in screen pixels, star_floor 0 (RULEBOOK 10.11), then ST-B's spikes and band emphasis on top.
+3. **Galaxy plate from a 2048+ master** (both): warm core, two or more arms, dark dust lanes, blue knots, faint pink patches, soft halo, premultiplied alpha; runtime export larger than 512 x 256 (prove with a 1080p and 4K A/B).
+4. **Gas detail layer, no bigger bake** (Muse, unanimous): a cheap detail and dither layer on the baked nebula so it does not read soft next to the crisp Sun at 4K.
+5. **Stages differ by more than size** (both): thin pale disc at stage 1, warmer thicker disc and separated arcs at 2, broad turbulent disc with strongest Doppler at 3.
+6. **One Sun everywhere it is seen** (Muse): the Sun and galaxy are in the battle sky's reflection capture once, so hull reflections show them.
+7. **Bloom discipline** (both): only the ring and inner disc bloom; the Sun's peak sits under the brightest weapon effect and ship rim highlights; no lens flare in v1.
+
+The look-dev sheet (Quality bar step 3) follows Muse's preview list: Sun stages at 170, 26 and a 4K close crop, a ship crossing the Sun, galaxy A/B, ST-B before and after, a hull reflection close-up, Low quality, Reduce Motion and Reduce Flashing variants, and a short motion clip.
+
 ## Authored assets and cost
 
 Put the selected assets and their Godot import settings under `godot/world/sky/`. Use r3 for shape and composition. Bake clean artwork from the core/disc/lens reference or paint from that reference. The concept sheet crops contain background pixels and labels.
