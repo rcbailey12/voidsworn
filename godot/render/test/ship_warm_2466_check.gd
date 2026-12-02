@@ -12,8 +12,20 @@ const HD := preload("res://world/hull_debris.gd")
 const ALT_BAND := preload("res://render/altitude_band.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const LOAD_BENCH := preload("res://bench/load_1434.gd")
+const BATTLE_SCRIPT := preload("res://scenes/battle/battle.gd")
 
 var fails: Array[String] = []
+
+
+class FakeHud extends Node:
+	var load_cover: ColorRect = null
+
+
+class FakeBattle extends Node:
+	signal cover_dropped(surface_mesh_pipes: int, drop_us: int)
+	var warming := true
+	var pipe_base := -1
+	var hud: FakeHud = null
 
 
 func _init() -> void:
@@ -291,7 +303,21 @@ func _run() -> void:
 	ship_a.free()
 	SHIP_VIEW.clear_look_cache()
 
-	# 6. load_1434 player-visible live frames and live-reveal 50 ms gates (issue 2655 run 3).
+	# 6. load_1434 cover-drop handoff, completed uncovered draw collector, and 50 ms gates (issue 2655 runs 3-4).
+	var battle_res: Script = BATTLE_SCRIPT
+	var has_drop_sig := false
+	for s in battle_res.get_script_signal_list():
+		if str(s.get("name", "")) == "cover_dropped":
+			has_drop_sig = true
+			break
+	var has_sm_helper := false
+	for m in battle_res.get_script_method_list():
+		if str(m.get("name", "")) == "_pipe_surface_mesh_count":
+			has_sm_helper = true
+			break
+	_check(has_drop_sig and has_sm_helper,
+		"battle.gd exposes cover_dropped signal and _pipe_surface_mesh_count helper")
+
 	var base_gate := {
 		"trace_written": true,
 		"station": true,
@@ -304,29 +330,179 @@ func _run() -> void:
 		"cover_ok": true,
 		"live_reveal_count": 9,
 		"live_reveal_worst_us": 2937,
+		"cover_dropped": true,
 		"pipe_base_set": true,
 		"visible_frames": 60,
 		"visible_worst_us": 12000,
 		"visible_surface_mesh_pipes": 0,
 	}
-	var res_ok: Dictionary = LOAD_BENCH._eval_2466_gate(base_gate)
-	_check(bool(res_ok["ok"]) and (res_ok["reasons"] as Array).is_empty(),
-		"2466 gate passes clean post-cover and live-reveal metrics (got %s)" % str(res_ok["reasons"]))
 
+	var run_handoff := func(cfg: Dictionary) -> Dictionary:
+		var fb := FakeBattle.new()
+		var fh := FakeHud.new()
+		var cover := ColorRect.new()
+		fh.load_cover = cover
+		fh.add_child(cover)
+		fb.hud = fh
+		fb.add_child(fh)
+		root.add_child(fb)
+		var pipes := {"SURFACE": 12, "MESH": 8, "DRAW": 4, "SPECIALIZATION": 2, "CANVAS": 1}
+		var pipe_reader := func() -> Dictionary:
+			return pipes.duplicate()
+		var collector := LOAD_BENCH.LiveGateCollector.new(LOAD_BENCH.LIVE_FRAMES_2466)
+		var cb: Callable = LOAD_BENCH._attach_live_gate(fb, collector, pipe_reader)
+		# Covered slow/compiling draw BEFORE cover drop must be ignored by the live gate.
+		var covered_uncovered: bool = LOAD_BENCH._is_battle_uncovered(fb)
+		collector.on_pre_draw(800000, covered_uncovered, pipes)
+		pipes["SURFACE"] += 5
+		collector.on_post_draw(920000, covered_uncovered, pipes)
+		var pre_drop_draws := collector.draws.size()
+		# Cover drop mirrors battle.gd:1383-1388 synchronously before any uncovered draw.
+		var drop_us := 1000000
+		if bool(cfg.get("emit_drop", true)):
+			fb.pipe_base = int(cfg.get("pipe_base", 10))
+			var base_sm := int(pipes["SURFACE"]) + int(pipes["MESH"])
+			fh.load_cover.queue_free()
+			fh.load_cover = null
+			fb.warming = false
+			fb.cover_dropped.emit(base_sm, drop_us)
+		else:
+			fh.load_cover.queue_free()
+			fh.load_cover = null
+			fb.warming = false
+		var t_us := drop_us
+		# Planted compile or delay in the transition gap BEFORE the first uncovered pre_draw.
+		pipes["SURFACE"] += int(cfg.get("gap_surface", 0))
+		pipes["MESH"] += int(cfg.get("gap_mesh", 0))
+		var count := int(cfg.get("draw_count", LOAD_BENCH.LIVE_FRAMES_2466))
+		for i in count:
+			var before_us: int = int(cfg.get("gap_delay_us", 2000)) if i == 0 else 8000
+			var draw_us: int = int(cfg.get("first_draw_us", 8000)) if i == 0 else 8000
+			var pre_t := t_us + before_us
+			var unc: bool = LOAD_BENCH._is_battle_uncovered(fb)
+			collector.on_pre_draw(pre_t, unc, pipes)
+			if i == 0:
+				pipes["SURFACE"] += int(cfg.get("first_draw_surface", 0))
+				pipes["MESH"] += int(cfg.get("first_draw_mesh", 0))
+			var post_t := pre_t + draw_us
+			collector.on_post_draw(post_t, unc, pipes)
+			t_us = post_t
+		if bool(cfg.get("extra_covered_draw", false)):
+			var cover2 := ColorRect.new()
+			fh.load_cover = cover2
+			fh.add_child(cover2)
+			var unc2: bool = LOAD_BENCH._is_battle_uncovered(fb)
+			collector.on_pre_draw(t_us + 8000, unc2, pipes)
+			collector.on_post_draw(t_us + 16000, unc2, pipes)
+		collector.finish(pipes)
+		if cb.is_valid() and fb.is_connected("cover_dropped", cb):
+			fb.disconnect("cover_dropped", cb)
+		fb.free()
+		var gate_in := base_gate.duplicate()
+		var lf := collector.gate_fields()
+		for k in lf:
+			gate_in[k] = lf[k]
+		return {
+			"pre_drop_draws": pre_drop_draws,
+			"collector": collector,
+			"gate": LOAD_BENCH._eval_2466_gate(gate_in),
+		}
+
+	# 6a. Clean cover-drop handoff + 60 real uncovered draws (including transition draw #1) passes.
+	var h_clean: Dictionary = run_handoff.call({})
+	_check(int(h_clean["pre_drop_draws"]) == 0
+		and (h_clean["collector"] as LOAD_BENCH.LiveGateCollector).draws.size() == 60
+		and (h_clean["collector"] as LOAD_BENCH.LiveGateCollector).surface_mesh_delta() == 0
+		and bool((h_clean["gate"] as Dictionary)["ok"]),
+		"handoff collector ignores covered draws and passes clean 60 uncovered draws (got %s)" % str((h_clean["gate"] as Dictionary)["reasons"]))
+
+	# 6b. Planted SURFACE compile in the cover-drop -> first-uncovered-draw gap must FAIL.
+	var h_gap_compile: Dictionary = run_handoff.call({"gap_surface": 1})
+	_check((h_gap_compile["collector"] as LOAD_BENCH.LiveGateCollector).surface_mesh_delta() == 1
+		and not bool((h_gap_compile["gate"] as Dictionary)["ok"]),
+		"handoff collector catches SURFACE compile in cover-drop transition gap (delta=%d reasons=%s)" % [
+			(h_gap_compile["collector"] as LOAD_BENCH.LiveGateCollector).surface_mesh_delta(),
+			str((h_gap_compile["gate"] as Dictionary)["reasons"])])
+
+	# 6c. Planted MESH compile during the first uncovered draw must FAIL.
+	var h_first_compile: Dictionary = run_handoff.call({"first_draw_mesh": 1})
+	_check((h_first_compile["collector"] as LOAD_BENCH.LiveGateCollector).surface_mesh_delta() == 1
+		and not bool((h_first_compile["gate"] as Dictionary)["ok"]),
+		"handoff collector catches MESH compile on first uncovered draw (delta=%d reasons=%s)" % [
+			(h_first_compile["collector"] as LOAD_BENCH.LiveGateCollector).surface_mesh_delta(),
+			str((h_first_compile["gate"] as Dictionary)["reasons"])])
+
+	# 6d. Planted slow delay in the cover-drop -> first-uncovered-draw gap must FAIL.
+	var h_gap_delay: Dictionary = run_handoff.call({"gap_delay_us": 62000, "first_draw_us": 2000})
+	_check((h_gap_delay["collector"] as LOAD_BENCH.LiveGateCollector).worst_frame_us() == 64000
+		and not bool((h_gap_delay["gate"] as Dictionary)["ok"]),
+		"handoff collector catches slow delay in cover-drop gap (worst=%d us reasons=%s)" % [
+			(h_gap_delay["collector"] as LOAD_BENCH.LiveGateCollector).worst_frame_us(),
+			str((h_gap_delay["gate"] as Dictionary)["reasons"])])
+
+	# 6e. Planted slow draw on the first uncovered frame itself must FAIL.
+	var h_first_slow: Dictionary = run_handoff.call({"gap_delay_us": 2000, "first_draw_us": 58000})
+	_check((h_first_slow["collector"] as LOAD_BENCH.LiveGateCollector).worst_frame_us() == 60000
+		and not bool((h_first_slow["gate"] as Dictionary)["ok"]),
+		"handoff collector catches slow first uncovered draw (worst=%d us reasons=%s)" % [
+			(h_first_slow["collector"] as LOAD_BENCH.LiveGateCollector).worst_frame_us(),
+			str((h_first_slow["gate"] as Dictionary)["reasons"])])
+
+	# 6f. 60 real process_frame ticks with ZERO uncovered draws after cover release must FAIL on timeout.
+	var fb0 := FakeBattle.new()
+	var fh0 := FakeHud.new()
+	fb0.hud = fh0
+	fb0.add_child(fh0)
+	root.add_child(fb0)
+	var pipes0 := {"SURFACE": 20, "MESH": 5}
+	var col0 := LOAD_BENCH.LiveGateCollector.new(LOAD_BENCH.LIVE_FRAMES_2466)
+	var cb0: Callable = LOAD_BENCH._attach_live_gate(fb0, col0, func() -> Dictionary: return pipes0.duplicate())
+	fb0.pipe_base = 10
+	fb0.warming = false
+	fb0.cover_dropped.emit(25, 1000000)
+	for _tick in 60:
+		await process_frame
+	pipes0["SURFACE"] += 1
+	var wait_ok: bool = await LOAD_BENCH._wait_live_draws(self, col0, 30)
+	col0.finish(pipes0)
+	if cb0.is_valid() and fb0.is_connected("cover_dropped", cb0):
+		fb0.disconnect("cover_dropped", cb0)
+	fb0.free()
+	var zero_gate_in := base_gate.duplicate()
+	var lf0 := col0.gate_fields()
+	for k in lf0:
+		zero_gate_in[k] = lf0[k]
+	var zero_res: Dictionary = LOAD_BENCH._eval_2466_gate(zero_gate_in)
+	_check(not wait_ok and col0.draws.size() == 0 and col0.surface_mesh_delta() == 1 and not bool(zero_res["ok"]),
+		"60 process ticks with 0 uncovered draws fails on timeout and keeps post-cover compile (draws=%d sm=%d reasons=%s)" % [
+			col0.draws.size(), col0.surface_mesh_delta(), str(zero_res["reasons"])])
+
+	# 6g. 59 uncovered draws + 1 covered draw (load_cover visible) must NOT reach 60 and must FAIL.
+	var h_cov59: Dictionary = run_handoff.call({"draw_count": 59, "extra_covered_draw": true})
+	_check((h_cov59["collector"] as LOAD_BENCH.LiveGateCollector).draws.size() == 59
+		and not bool((h_cov59["gate"] as Dictionary)["ok"]),
+		"covered draw does not count toward 60 uncovered draws (got %d reasons=%s)" % [
+			(h_cov59["collector"] as LOAD_BENCH.LiveGateCollector).draws.size(),
+			str((h_cov59["gate"] as Dictionary)["reasons"])])
+
+	# 6h. Missing cover_dropped hook must FAIL.
+	var h_nodrop: Dictionary = run_handoff.call({"emit_drop": false})
+	_check((h_nodrop["collector"] as LOAD_BENCH.LiveGateCollector).draws.size() == 0
+		and not bool((h_nodrop["gate"] as Dictionary)["ok"]),
+		"missing cover_dropped hook fails gate (got %s)" % str((h_nodrop["gate"] as Dictionary)["reasons"]))
+
+	# 6i. Exact 50 ms boundary passes; remaining gate predicates fail individually.
 	var res_edge: Dictionary = base_gate.duplicate()
 	res_edge["build_us"] = 50000
 	res_edge["live_reveal_worst_us"] = 50000
 	res_edge["visible_worst_us"] = 50000
 	var eval_edge: Dictionary = LOAD_BENCH._eval_2466_gate(res_edge)
 	_check(bool(eval_edge["ok"]),
-		"2466 gate accepts exact 50 ms boundary on build slice, live reveal, and live frame (got %s)" % str(eval_edge["reasons"]))
+		"2466 gate accepts exact 50 ms boundary on build slice, live reveal, and live draw (got %s)" % str(eval_edge["reasons"]))
 
 	var fail_cases := [
-		["late visible compile", {"visible_surface_mesh_pipes": 1}],
 		["slow live-layer reveal draw", {"live_reveal_worst_us": 50001}],
 		["missing live-layer reveal draws", {"live_reveal_count": 0}],
-		["slow visible live frame", {"visible_worst_us": 50001}],
-		["fewer than 60 live frames", {"visible_frames": 59}],
 		["pipe_base unset", {"pipe_base_set": false}],
 		["slow CPU build slice", {"build_us": 50001}],
 		["cover check failed", {"cover_ok": false}],
@@ -344,5 +520,5 @@ func _run() -> void:
 			"2466 gate fails on %s (got ok=%s reasons=%s)" % [label, str(r["ok"]), str(r["reasons"])])
 
 	if fails.is_empty():
-		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition (lods %s), sliced debris, 2466 player-visible gate" % lod_summary)
+		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition (lods %s), sliced debris, 2466 cover-drop handoff and live-draw gate" % lod_summary)
 	quit(0 if fails.is_empty() else 1)

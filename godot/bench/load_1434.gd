@@ -41,6 +41,7 @@ func _stage_name(w: int) -> String:
 const LIMIT_MS := 500
 const LIMIT_2466_US := 50000
 const LIVE_FRAMES_2466 := 60
+const LIVE_TIMEOUT_MS_2466 := 15000
 var out_dir := ""
 var lines: Array = []
 var pass_all := true
@@ -124,6 +125,153 @@ var _live_this_draw: Array = []
 var _live_draw_phase := ""
 var _live_ship_draw_worst_us := 0
 var _live_ship_draw_count := 0
+var _live_gate: LiveGateCollector = null
+
+
+# Captures the exact cover-drop baseline and the first 60 completed uncovered battle draws
+# (via RenderingServer frame_pre_draw/frame_post_draw, not process_frame ticks) so a compile
+# or slow draw on the first uncovered transition frame cannot slip past the gate.
+class LiveGateCollector:
+	var target_draws: int = LIVE_FRAMES_2466
+	var active := false
+	var dropped := false
+	var pipe_base_set := false
+	var base_surface_mesh := -1
+	var last_surface_mesh := -1
+	var end_surface_mesh := -1
+	var cover_drop_us := -1
+	var prev_us := -1
+	var draws: Array = []
+	var worst_wall_us := 0
+	var worst_draw_us := 0
+	var _in_uncovered_draw := false
+	var _pre_draw_us := 0
+	var _pre_draw_pipes := {}
+	var _prev_post_pipes := {}
+
+	func _init(target := LIVE_FRAMES_2466) -> void:
+		target_draws = target
+
+	func is_complete() -> bool:
+		return dropped and draws.size() >= target_draws
+
+	func on_cover_drop(surface_mesh_pipes: int, drop_us: int, pipe_base_val: int, base_pipes: Dictionary = {}) -> void:
+		if dropped:
+			return
+		dropped = true
+		active = true
+		pipe_base_set = pipe_base_val >= 0
+		base_surface_mesh = surface_mesh_pipes
+		last_surface_mesh = surface_mesh_pipes
+		end_surface_mesh = surface_mesh_pipes
+		cover_drop_us = drop_us
+		prev_us = drop_us
+		_prev_post_pipes = base_pipes.duplicate()
+
+	func will_record(is_uncovered: bool) -> bool:
+		return active and _in_uncovered_draw and is_uncovered and draws.size() < target_draws
+
+	func on_pre_draw(now_us: int, is_uncovered: bool, pipes: Dictionary) -> void:
+		if active and is_uncovered and draws.size() < target_draws:
+			_in_uncovered_draw = true
+			_pre_draw_us = now_us
+			_pre_draw_pipes = pipes.duplicate()
+		else:
+			_in_uncovered_draw = false
+
+	func on_post_draw(now_us: int, is_uncovered: bool, pipes: Dictionary, meta: Dictionary = {}) -> bool:
+		var rec := will_record(is_uncovered)
+		_in_uncovered_draw = false
+		if not rec:
+			return false
+		var start_us := prev_us if prev_us >= 0 else _pre_draw_us
+		var wall_us := maxi(0, now_us - start_us)
+		var draw_us := maxi(0, now_us - _pre_draw_us)
+		var cur_sm := int(pipes.get("SURFACE", 0)) + int(pipes.get("MESH", 0))
+		var delta_sm := cur_sm - last_surface_mesh
+		var in_draw := {}
+		var before_draw := {}
+		for k in pipes:
+			in_draw[k] = int(pipes[k]) - int(_pre_draw_pipes.get(k, pipes[k]))
+			if not _prev_post_pipes.is_empty():
+				before_draw[k] = int(_pre_draw_pipes.get(k, pipes[k])) - int(_prev_post_pipes.get(k, pipes[k]))
+		last_surface_mesh = cur_sm
+		end_surface_mesh = cur_sm
+		prev_us = now_us
+		_prev_post_pipes = pipes.duplicate()
+		worst_wall_us = maxi(worst_wall_us, wall_us)
+		worst_draw_us = maxi(worst_draw_us, draw_us)
+		draws.append({
+			"index": draws.size() + 1,
+			"start_ms": start_us / 1000,
+			"wall_us": wall_us,
+			"draw_us": draw_us,
+			"before_us": maxi(0, wall_us - draw_us),
+			"delta_sm": delta_sm,
+			"in_draw": in_draw,
+			"before_draw": before_draw,
+			"meta": meta,
+		})
+		if draws.size() >= target_draws:
+			active = false
+		return true
+
+	func finish(current_pipes: Dictionary = {}) -> void:
+		active = false
+		_in_uncovered_draw = false
+		if dropped and draws.size() < target_draws and not current_pipes.is_empty():
+			end_surface_mesh = int(current_pipes.get("SURFACE", 0)) + int(current_pipes.get("MESH", 0))
+
+	func worst_frame_us() -> int:
+		return maxi(worst_wall_us, worst_draw_us)
+
+	func surface_mesh_delta() -> int:
+		if not dropped or base_surface_mesh < 0:
+			return 0
+		return end_surface_mesh - base_surface_mesh
+
+	func gate_fields() -> Dictionary:
+		return {
+			"cover_dropped": dropped,
+			"pipe_base_set": pipe_base_set,
+			"visible_frames": draws.size(),
+			"visible_worst_us": worst_frame_us(),
+			"visible_surface_mesh_pipes": surface_mesh_delta(),
+		}
+
+
+static func _is_battle_uncovered(node) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	if node is Node and not (node as Node).is_inside_tree():
+		return false
+	if bool(node.get("warming")):
+		return false
+	var hud = node.get("hud")
+	if hud != null and is_instance_valid(hud):
+		var cv = hud.get("load_cover")
+		if cv is CanvasItem and is_instance_valid(cv) and (cv as CanvasItem).is_visible_in_tree():
+			return false
+	return true
+
+
+static func _attach_live_gate(battle: Node, collector: LiveGateCollector, pipe_reader := Callable(), on_drop := Callable()) -> Callable:
+	var cb := func(surface_mesh_pipes: int, drop_us: int) -> void:
+		var pb = battle.get("pipe_base") if is_instance_valid(battle) else -1
+		var base_pipes: Dictionary = pipe_reader.call() if pipe_reader.is_valid() else {}
+		collector.on_cover_drop(surface_mesh_pipes, drop_us, int(pb) if pb != null else -1, base_pipes)
+		if on_drop.is_valid():
+			on_drop.call(drop_us)
+	if battle != null and battle.has_signal("cover_dropped"):
+		battle.connect("cover_dropped", cb)
+	return cb
+
+
+static func _wait_live_draws(tree: SceneTree, collector: LiveGateCollector, timeout_ms: int) -> bool:
+	var start := Time.get_ticks_msec()
+	while not collector.is_complete() and Time.get_ticks_msec() - start < timeout_ms:
+		await tree.process_frame
+	return collector.is_complete()
 
 
 static func _ship_tracked_meshes(sv: Node) -> Array:
@@ -217,11 +365,29 @@ func _on_pre_draw() -> void:
 	# Start the draw-only timer after the pre-draw scan so scan time stays in "before the draw" (Artoo, PR 2665).
 	_pipe_at_pre = _pipe_counts()
 	_pre_us = Time.get_ticks_usec()
+	if _live_gate != null:
+		_live_gate.on_pre_draw(_pre_us, _is_battle_uncovered(_watch), _pipe_at_pre)
+
+
+func _live_draw_meta(node) -> Dictionary:
+	var vp_rid := root.get_viewport_rid()
+	var bakes := -1
+	if node != null and is_instance_valid(node):
+		var w = node.get("world")
+		if w != null and is_instance_valid(w):
+			bakes = int(w.pending_bakes)
+	return {
+		"render_cpu": RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu(),
+		"render_gpu": RenderingServer.viewport_get_measured_render_time_gpu(vp_rid),
+		"process_ms": Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		"bakes": bakes,
+	}
 
 
 func _on_post_draw() -> void:
 	if _pre_us > 0:
-		var draw_us := Time.get_ticks_usec() - _pre_us
+		var post_us := Time.get_ticks_usec()
+		var draw_us := post_us - _pre_us
 		_draw_us += draw_us
 		# the pipelines counted from this draw's start to its end, by source
 		var now := _pipe_counts()
@@ -248,6 +414,12 @@ func _on_post_draw() -> void:
 				_first_ship_draws.append("[load2466] %s %s (%d/%d visible meshes live, attach+%d frames, phase %s), %.3f ms in draw, pipelines before draw %s, in draw %s" %
 					[str(entry["code"]), kind, int(reveal["live_count"]), int(reveal["visible_total"]), int(reveal["delay"]),
 					_live_draw_phase, draw_us / 1000.0, _format_pipes(before, "0"), _format_pipes(delta, "0")])
+		if _live_gate != null:
+			var uncovered := _is_battle_uncovered(_watch)
+			if _live_gate.will_record(uncovered):
+				_live_gate.on_post_draw(post_us, uncovered, now, _live_draw_meta(_watch))
+			else:
+				_live_gate.on_post_draw(post_us, uncovered, now)
 		_live_this_draw = []
 		_pipe_at_last_post = now
 	_pre_us = 0
@@ -401,9 +573,6 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	b.tips_off = true
 	b.external = not scenario.is_empty()
 	var t0 := Time.get_ticks_usec()
-	root.add_child(b)
-	if b.external:
-		b.start_scenario(scenario)
 	_watch = b
 	_trace_ship_draws = tag == "eclipse2466"
 	_first_ship_draws.clear()
@@ -414,6 +583,18 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	_live_ship_draw_worst_us = 0
 	_live_ship_draw_count = 0
 	_draw_step = ""
+	var drop_msec := [-1]
+	var live_cb := Callable()
+	if tag == "eclipse2466":
+		_live_gate = LiveGateCollector.new(LIVE_FRAMES_2466)
+		live_cb = _attach_live_gate(b, _live_gate, _pipe_counts, func(_drop_us: int) -> void:
+			if drop_msec[0] < 0:
+				drop_msec[0] = Time.get_ticks_msec())
+	else:
+		_live_gate = null
+	root.add_child(b)
+	if b.external:
+		b.start_scenario(scenario)
 	var ready_ms := (Time.get_ticks_usec() - t0) / 1000
 	var worst := 0
 	# [ms, phase before -> phase after, render cpu ms, gpu ms, pipelines compiled, world bakes pending] per frame under
@@ -456,43 +637,21 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 			_take_draw(), _fx_work(b), _pipes_by(), _made_take(), _nodes_take(), _mem_take(), code0, now - last])
 		pipes0 = pipes
 		last = now
-	var to_play_ms := Time.get_ticks_msec() - w0
+	var to_play_ms: int = (drop_msec[0] - w0) if drop_msec[0] >= 0 else (Time.get_ticks_msec() - w0)
 	_shift_process(frames)
-	var live_frames: Array = []
-	var live_surface_mesh := 0
-	if tag == "eclipse2466" and not b.warming:
-		# Board ruling (issue 2655 run 3): sample 60 live player-visible frames after the
-		# cover drops (warming false, pipe_base set) and gate at <= 50 ms with 0 surface/mesh compiles.
-		var base_counts := _pipe_counts()
-		var base_sm := int(base_counts.get("SURFACE", 0)) + int(base_counts.get("MESH", 0))
-		_take_draw()
-		_pipes_by()
-		SKEEP.made.clear()
-		_draw_made = []
-		_draw_ins = {}
-		_nodes_now = {}
-		_draw_nodes = {}
-		var live_last := Time.get_ticks_usec()
-		var live_pipes0 := _pipes()
-		for _li in LIVE_FRAMES_2466:
-			var ws0: int = BAKER.work_stage
-			await process_frame
-			var now := Time.get_ticks_usec()
-			var pipes := _pipes()
-			var bakes: int = int(b.world.pending_bakes) if b.world != null and is_instance_valid(b.world) else -1
-			live_frames.append([(now - live_last) / 1000, "live",
-				RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu(),
-				RenderingServer.viewport_get_measured_render_time_gpu(vp_rid), pipes - live_pipes0, bakes,
-				Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, live_last / 1000, _stage_name(ws0) + " -> " + _stage_name(BAKER.work_stage),
-				_take_draw(), _fx_work(b), _pipes_by(), _made_take(), _nodes_take(), _mem_take(), "", now - live_last])
-			live_pipes0 = pipes
-			live_last = now
-		var end_counts := _pipe_counts()
-		live_surface_mesh = (int(end_counts.get("SURFACE", 0)) + int(end_counts.get("MESH", 0))) - base_sm
-		_shift_process(live_frames)
+	if tag == "eclipse2466" and _live_gate != null:
+		# Board ruling (issue 2655 runs 3-4): _live_gate armed synchronously at battle.cover_dropped
+		# (capturing surface/mesh pipelines and wall time before the first uncovered draw). Wait for
+		# 60 completed uncovered battle draws (frame_pre_draw -> frame_post_draw), not process ticks.
+		if _live_gate.dropped:
+			await _wait_live_draws(self, _live_gate, LIVE_TIMEOUT_MS_2466)
+		_live_gate.finish(_pipe_counts())
 	_trace_ship_draws = false
 	if tag == "eclipse2466":
-		_issue2466_trace(b, frames, live_frames, live_surface_mesh, gaps == 0 and stalls == 0)
+		_issue2466_trace(b, frames, _live_gate, gaps == 0 and stalls == 0)
+	if live_cb.is_valid() and is_instance_valid(b) and b.has_signal("cover_dropped") and b.is_connected("cover_dropped", live_cb):
+		b.disconnect("cover_dropped", live_cb)
+	_live_gate = null
 	if OS.has_environment("VS_LOAD_ALL_ROWS"):   # a cloud trial: every row from the hull prep on, in order
 		var from := -1
 		for i in frames.size():
@@ -568,20 +727,22 @@ static func _eval_2466_gate(m: Dictionary) -> Dictionary:
 	var visible_count := int(m.get("visible_frames", 0))
 	var visible_worst_us := int(m.get("visible_worst_us", 0))
 	var visible_sm := int(m.get("visible_surface_mesh_pipes", 0))
+	if not bool(m.get("cover_dropped", false)):
+		reasons.append("cover_dropped hook never fired")
 	if not bool(m.get("pipe_base_set", false)):
 		reasons.append("pipe_base unset")
 	if visible_count < LIVE_FRAMES_2466:
-		reasons.append("live frames %d < %d" % [visible_count, LIVE_FRAMES_2466])
+		reasons.append("live uncovered draws %d < %d" % [visible_count, LIVE_FRAMES_2466])
 	if visible_worst_us > LIMIT_2466_US:
-		reasons.append("visible live frame %.3f ms > 50 ms" % [visible_worst_us / 1000.0])
+		reasons.append("visible live draw %.3f ms > 50 ms" % [visible_worst_us / 1000.0])
 	if visible_sm != 0:
 		reasons.append("post-cover surface/mesh pipelines %d != 0" % visible_sm)
 	return {"ok": reasons.is_empty(), "reasons": reasons}
 
 
-func _issue2466_trace(b, frames: Array, live_frames: Array, live_surface_mesh: int, cover_ok: bool) -> void:
+func _issue2466_trace(b, frames: Array, collector: LiveGateCollector, cover_ok: bool) -> void:
 	# One cold fight with both the Eclipse station and the Glasswright outlier.
-	# Write all covered rows in order, followed by the 60 post-cover live rows.
+	# Write all covered rows in order, followed by the 60 post-cover uncovered draw rows.
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var f := FileAccess.open(out_dir.path_join("frames_2466.txt"), FileAccess.WRITE)
 	var covered_ship_frame := 0
@@ -599,11 +760,16 @@ func _issue2466_trace(b, frames: Array, live_frames: Array, live_surface_mesh: i
 				outlier_rows += 1
 		if f != null:
 			f.store_line("%.3f ms | %s | %s" % [float(row[16]) / 1000.0, row[15], _split([row])[0]])
-	var visible_worst_us := 0
-	for row in live_frames:
-		visible_worst_us = maxi(visible_worst_us, int(row[16]))
+	var live_draws: Array = collector.draws if collector != null else []
+	for d in live_draws:
 		if f != null:
-			f.store_line("%.3f ms | %s | %s" % [float(row[16]) / 1000.0, row[15], _split([row])[0]])
+			var meta: Dictionary = d.get("meta", {})
+			f.store_line("%.3f ms | live#%d | %d ms live (began at %d ms): draw %.3f ms, before the draw %.3f ms (process step %.0f ms), render cpu %.0f ms, gpu %.0f ms, surface/mesh delta %d (before draw: %s; in draw: %s), %d world bakes pending" % [
+				float(d["wall_us"]) / 1000.0, int(d["index"]), int(d["wall_us"]) / 1000, int(d["start_ms"]),
+				float(d["draw_us"]) / 1000.0, float(d["before_us"]) / 1000.0,
+				float(meta.get("process_ms", 0.0)), float(meta.get("render_cpu", 0.0)), float(meta.get("render_gpu", 0.0)),
+				int(d["delta_sm"]), _format_pipes(d["before_draw"], "0"), _format_pipes(d["in_draw"], "0"),
+				int(meta.get("bakes", -1))])
 	if f != null:
 		f.close()
 	var station := false
@@ -621,7 +787,7 @@ func _issue2466_trace(b, frames: Array, live_frames: Array, live_surface_mesh: i
 		[build_us / 1000.0, b.load_stats.get("worst_stretch_ship", "-"), str(b.load_stats.get("worst_stretch_steps", {}))])
 	for line in _first_ship_draws:
 		_say(line)
-	var gate := _eval_2466_gate({
+	var gate_in := {
 		"trace_written": f != null,
 		"station": station,
 		"outlier": outlier,
@@ -633,18 +799,25 @@ func _issue2466_trace(b, frames: Array, live_frames: Array, live_surface_mesh: i
 		"cover_ok": cover_ok,
 		"live_reveal_count": _live_ship_draw_count,
 		"live_reveal_worst_us": _live_ship_draw_worst_us,
-		"pipe_base_set": b.get("pipe_base") != null and int(b.get("pipe_base")) >= 0,
-		"visible_frames": live_frames.size(),
-		"visible_worst_us": visible_worst_us,
-		"visible_surface_mesh_pipes": live_surface_mesh,
-	})
+		"cover_dropped": false,
+		"pipe_base_set": false,
+		"visible_frames": 0,
+		"visible_worst_us": 0,
+		"visible_surface_mesh_pipes": 0,
+	}
+	if collector != null:
+		var lf := collector.gate_fields()
+		for k in lf:
+			gate_in[k] = lf[k]
+	var gate := _eval_2466_gate(gate_in)
 	var ok := bool(gate["ok"])
 	pass_all = pass_all and ok
 	var why := "" if ok else " (%s)" % ", ".join(PackedStringArray(gate["reasons"]))
-	_say("[load2466] %s: station %s, installed I15_11 %s, ship warm frames %d (I15_11: %d), longest CPU build stretch %.3f ms, live reveals %d (worst %.3f ms), live frames %d (worst %.3f ms, surface/mesh pipelines %d), covered ship frame %.3f ms%s" %
+	_say("[load2466] %s: station %s, installed I15_11 %s, ship warm frames %d (I15_11: %d), longest CPU build stretch %.3f ms, live reveals %d (worst %.3f ms), live draws %d (worst %.3f ms, surface/mesh pipelines %d), covered ship frame %.3f ms%s" %
 		["PASS" if ok else "FAIL", station, outlier, warm_rows, outlier_rows, build_us / 1000.0,
 		_live_ship_draw_count, _live_ship_draw_worst_us / 1000.0,
-		live_frames.size(), visible_worst_us / 1000.0, live_surface_mesh, covered_ship_frame / 1000.0, why])
+		int(gate_in["visible_frames"]), float(gate_in["visible_worst_us"]) / 1000.0,
+		int(gate_in["visible_surface_mesh_pipes"]), covered_ship_frame / 1000.0, why])
 
 
 func _cover_note(tag: String, gaps: int, stalls: int, worst_ms: int) -> void:

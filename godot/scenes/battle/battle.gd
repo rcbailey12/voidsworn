@@ -18,6 +18,7 @@ signal storm_drained(pos: Vector3)
 signal arrival(units: Array)   # F1: reinforcements are arriving (the acceptance trace films it)
 signal wings_together(n: int)   # F1: your strike craft just started their moves together (the trace films it)
 signal recording_cue(kind: String, text: String)
+signal cover_dropped(surface_mesh_pipes: int, drop_us: int)
 
 const API := preload("res://rules/battle_api.gd")
 const JSM := preload("res://rules/jsm.gd")
@@ -1230,11 +1231,21 @@ func _fleet_midpoint() -> Vector3:
 # board), then G4's fx.warmup draws each effect material once in this battle's own environment. The pipeline
 # compilations that still happen during play are counted (Performance PIPELINE_COMPILATIONS_DRAW) and reported.
 var pipe_base := -1
+var pipe_base_surface_mesh := -1
+var cover_drop_us := -1
 
 
 func _pipe_count() -> int:
 	var n := 0
 	for m in ["PIPELINE_COMPILATIONS_DRAW", "PIPELINE_COMPILATIONS_SPECIALIZATION"]:
+		if ClassDB.class_has_integer_constant("Performance", m):
+			n += int(Performance.get_monitor(ClassDB.class_get_integer_constant("Performance", m)))
+	return n
+
+
+func _pipe_surface_mesh_count() -> int:
+	var n := 0
+	for m in ["PIPELINE_COMPILATIONS_SURFACE", "PIPELINE_COMPILATIONS_MESH"]:
 		if ClassDB.class_has_integer_constant("Performance", m):
 			n += int(Performance.get_monitor(ClassDB.class_get_integer_constant("Performance", m)))
 	return n
@@ -1275,6 +1286,9 @@ var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process ste
 
 
 func _warmup(gen: int) -> void:
+	pipe_base = -1
+	pipe_base_surface_mesh = -1
+	cover_drop_us = -1
 	warming = true
 	hud.loading(true)
 	load_phase = "world"
@@ -1367,9 +1381,12 @@ func _warmup(gen: int) -> void:
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = ""
 	pipe_base = _pipe_count()
+	pipe_base_surface_mesh = _pipe_surface_mesh_count()
+	cover_drop_us = Time.get_ticks_usec()
 	hud.loading(false)
 	warming = false
 	remove_from_group("battle_loading")
+	cover_dropped.emit(pipe_base_surface_mesh, cover_drop_us)
 
 
 func _enemy_fac_of(v: Dictionary) -> String:
