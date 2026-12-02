@@ -39,7 +39,8 @@ const DEBRIS_VARIANTS := 4
 const WRECK_COOL := 14.0
 const HULK_VENT_TICK := 0.1
 const SPLIT_GAS_MOUNT := ^"SplitGasMount"
-const SPLIT_GAS_MAX_LIFE := 1.85
+const SPLIT_GAS_MAX_LIFE := 1.62
+const SPLIT_GAS_FADE_S := 0.46
 const SPLIT_GAS_FLASH_S := 0.20
 const SEAM_COOL := 3.0        # effect-clock seconds from each section's release, not from the killing blow
 const CAP_METAL := 0
@@ -4100,8 +4101,13 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 	var core_at: float = fx.now + (tl.core_delay if tl != null else 0.0)
 	# The first face that actually vents gets the flash. A staged or glued joint can open out of plan order.
 	var flash := [_split_flash_power(s)]
+	# Cruiser pairs have a combined reach of at most half a hull length, including the card width.
+	# Smaller ships need longer jets in proportion to their hull to read at the battle camera.
+	var reach := Vector2(0.38, 0.26)
+	if s.death_tier == "cruiser": reach = Vector2(0.27, 0.19)
+	elif not s.death_big: reach = Vector2(0.56, 0.42)
 	for i in joints.size():
-		# The Chorus already sheds spores at each piece. Give its rupture one pair of strong directional vents.
+		# The Chorus already sheds spores at each piece. Give its rupture at most two narrow vents.
 		if organic and queued >= 2: break
 		if i == held and (bu.get("kind") != "late" or not bu.has("child_node")): continue
 		var joint: Dictionary = joints[i]
@@ -4118,15 +4124,16 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 		if across.is_zero_approx(): across = n.cross(Vector3.RIGHT).normalized()
 		var major := r.randi_range(0, 1)
 		for face in 2:
+			if organic and queued >= 2: break
 			var piece := a if face == 0 else b
 			var node: Node3D = by_piece[piece]
 			var thick := face == major
 			var bias := (Vector3.UP + across * (0.65 if thick else -0.30)).normalized()
 			var p := _split_gas_lip(pieces[piece], joint, bias, s.hull.L)
 			if not p.is_finite(): continue
-			var flow := (n * (0.64 if face == 0 else -0.64) + across * (0.92 if thick else 0.48)
-				+ Vector3.UP * (0.55 if thick else 0.77)).normalized()
-			var length: float = s.hull.L * (0.38 if thick else 0.26) * (1.0 if i == main else 0.82)
+			var flow := (n * (0.90 if face == 0 else -0.90) + across * (0.79 if thick else 0.45)
+				+ Vector3.UP * (0.53 if thick else 0.68)).normalized()
+			var length: float = s.hull.L * (reach.x if thick else reach.y) * (1.0 if i == main else 0.82)
 			# Stagger the roots so two faces never look like a symmetrical puff over the core.
 			var offset := 0.075 if thick else 0.15
 			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf(), thick, flash)
@@ -4195,30 +4202,36 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	plume.set_meta("fx_picture_kind", "split_gas")
 	var mat := plume.material_override as ShaderMaterial
 	# The prewarmed vent shader composites the baked Mantaflow heat and density on one card per face.
-	# Glass vents stored light without soot, and Chorus vents luminous mist rather than fire or smoke.
-	var life := SPLIT_GAS_MAX_LIFE if thick else 1.40
+	# Glass vents stored light without soot. Chorus vents umber tissue haze with an ichor wisp inside it.
+	var life := SPLIT_GAS_MAX_LIFE if thick else 1.30
 	var glow := dcol(s, "fire_mid", s.fac.damage_glow)
-	var sheath := Color(0.29, 0.30, 0.32).lerp(glow, 0.46)
+	var sheath := Color(0.22, 0.23, 0.25).lerp(glow, 0.62)
 	if s.faction == "deathless": sheath = glow * 0.68
-	if s.faction == "chorus":
-		glow = Color(1.0, 0.48, 0.20)
-		sheath = Color(0.29, 0.23, 0.12)
 	var prism := float(dstyle(s).get("prism", 0.0))
-	if prism > 0.0:
-		sheath = dcol(s, "fire", glow) * 0.78
+	if prism > 0.0: sheath = glow * 0.63
+	var wisp := sheath.lerp(glow, 0.28)
+	# Smoke share still orders the metal factions. Clean vapour has a floor, not soot.
+	var density := lerpf(0.23, 0.31, clampf(dsmoke(s), 0.0, 1.0))
+	if s.faction == "chorus":
+		sheath = Color(0.39, 0.22, 0.13)
+		var ichor: Color = s.fac.damage_glow
+		wisp = ichor * 0.82
+		glow = Color(1.0, 0.48, 0.20)
+		density = 0.30
+	if not s.death_big: density += 0.09
 	mat.set_shader_parameter("split_stream", true)
 	mat.set_shader_parameter("sheath_prism", prism)
 	mat.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))
 	mat.set_shader_parameter("colour_sheath", Vector3(sheath.r, sheath.g, sheath.b))
+	mat.set_shader_parameter("split_wisp_tint", Vector3(wisp.r, wisp.g, wisp.b))
 	mat.set_shader_parameter("core_power", core_power)
 	mat.set_shader_parameter("core_clip", SPLIT_GAS_FLASH_S)
-	mat.set_shader_parameter("dimensions", Vector2(length * (0.48 if thick else 0.42), length))
+	mat.set_shader_parameter("dimensions", Vector2(length * (0.33 if thick else 0.29), length))
 	mat.set_shader_parameter("axis_local", axis)
 	mat.set_shader_parameter("phase", phase)
 	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
-	# The 0.16 floor is clean vapour for Glasswrights, not soot. Only the thickness varies across the faces.
-	var density := clampf(dsmoke(s) * 1.6, 0.16, 0.8)
+	mat.set_shader_parameter("split_fade_start_s", SPLIT_GAS_FADE_S)
 	mat.set_shader_parameter("density", density * (1.0 if thick else 0.76))
 	fx.record_spawn(s, plume.global_position, false, node.global_transform * Transform3D(Basis.IDENTITY, -cen))
 	fx.later(fx.now + life, _return_split_gas.bind(fx, weakref(plume), int(plume.get_meta("pic_gen"))))
@@ -4294,7 +4307,7 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var p: Vector3 = node.to_global(local)
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var capital := tl.tier == "capital"
-	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame)
+	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, not capital and gas_vents > 0)
 	fx.resolve_death_core(s, true)
 	# light first, then matter: the body is born as the core's full heat ends, so its smoke never covers the flash
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
@@ -5159,13 +5172,15 @@ static func _organic_spill(fx, p: Vector3, L: float, tint: Color) -> void:
 const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "capital": 52.0}
 
 
-static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO, src = null, band_override := "", frame = null) -> void:
+static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
+		src = null, band_override := "", frame = null, vented_cruiser := false) -> void:
 	_boom += 1
-	_core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame)
+	_core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, vented_cruiser)
 	_boom -= 1
 
 
-static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO, src = null, band_override := "", frame = null) -> void:
+static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
+		src = null, band_override := "", frame = null, vented_cruiser := false) -> void:
 	if is_instance_valid(node): p = node.to_global(local_p)
 	if not p.is_finite() or R <= 0.0: return
 	# Main core flashes use the approved row. Issue 462: a cruiser or capital death uses its class's row
@@ -5206,6 +5221,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var LY = LAYERS.mod("flash")
 		if LY != null:
 			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
+		if vented_cruiser:
+			# Keep the booked flash and hull light, but do not let the baked cloud swallow both torn faces.
+			mat.set_shader_parameter("pic_shape", Vector2(0.52, 0.68))
 		if shrink:
 			# No baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)

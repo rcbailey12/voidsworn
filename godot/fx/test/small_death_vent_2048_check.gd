@@ -79,7 +79,7 @@ func _beat_streaks() -> void:
 
 # Issue 2698: run real kills and look at the live cards attached to the pieces, not the queue's return count.
 func _split_check(faction: String, cls: String, length: float, cause := "blast", weapon := "htorp",
-		quality := "high", calm := false, no_lip := false, story := "strain") -> Vector2:
+		quality := "high", calm := false, no_lip := false, story := "strain", arch := BEATS.ARCH_POP) -> Vector2:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx = FX.new()
@@ -88,7 +88,7 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 	fx.setup({"quality": quality, "shake": 0.0, "death_story": story, "reduce_flashing": calm})
 	fx.kill_slowmo = false
 	var s = _ship(world, fx, "split", faction, cls, length)
-	if no_lip: s.set_meta("death_arch_force", BEATS.ARCH_POP)
+	if no_lip: s.set_meta("death_arch_force", arch)
 	DEATH.precompute(fx, s, cause, true)
 	while not DEATH.finish_precompute(fx, s):
 		await process_frame
@@ -114,15 +114,20 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 	var flash_born := INF
 	var late_power := 0.0
 	var watched_tail := false
+	var watched_fade := false
+	var tail_alpha := 0.0
 	var max_length := 0.0
-	var max_density := clampf(DEATH.dsmoke(s) * 1.6, 0.16, 0.8)
+	var face_extent := Vector2.ZERO
+	var small_hull: bool = cls in ["Frigate", "Destroyer"]
+	var chorus_palette := true
 	var warm := true
 	var cooldown := false
 	var short_puff := false
+	var core_shape := Vector2.ZERO
 	for tick in 400:
 		fx.step(1.0 / 60.0)
 		if tick % 8 == 0: await process_frame
-		if no_lip:
+		if no_lip or (cls == "Cruiser" and faction != "chorus"):
 			for pic in fx.get_children():
 				if not pic is MeshInstance3D or not pic.get_meta("pic_live", false): continue
 				var kind: String = pic.get_meta("fx_picture_kind", "")
@@ -130,6 +135,9 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 				if kind == "cool": cooldown = true
 				if (kind == "impact" and m.get_shader_parameter("min_pixels") == 180.0
 						and m.get_shader_parameter("lifetime") == 1.0): short_puff = true
+				if kind == "flash" and m.get_shader_parameter("read_pixels") == DEATH.CORE_READ_PX["cruiser"]:
+					var shape = m.get_shader_parameter("pic_shape")
+					core_shape = shape if shape is Vector2 else Vector2.ONE
 		live = 0
 		for w: Dictionary in fx.dstate["wrecks"]:
 			split_age = minf(split_age, w["t0"])
@@ -141,10 +149,18 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 					var born: float = mat.get_shader_parameter("born")
 					var power: float = mat.get_shader_parameter("core_power")
 					var age: float = fx.now - born
+					var life: float = mat.get_shader_parameter("life_s")
+					var density: float = mat.get_shader_parameter("density")
 					# The split shader uses this same one-shot gate, with no phase or modulo.
-					if age >= 0.24 and age < 0.8:
+					if age >= 0.20 and age < 0.8:
 						watched_tail = true
 						if age < float(mat.get_shader_parameter("core_clip")): late_power = maxf(late_power, power)
+					if age >= 1.5:
+						watched_fade = true
+						var start = mat.get_shader_parameter("split_fade_start_s")
+						# After the flash, all factors except density and the fade are at most 1.
+						tail_alpha = maxf(tail_alpha, density * (1.0 - smoothstep(
+							life * 0.42 if start == null else float(start), life, age)))
 					var id := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
 					if seen.has(id): continue
 					seen[id] = true
@@ -160,19 +176,30 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 							warm = warm and col.x > col.y and col.y > col.z and power <= 0.25
 					var dims: Vector2 = mat.get_shader_parameter("dimensions")
 					max_length = maxf(max_length, dims.y)
+					# The tip is 0.94 of a card length from the root. Allow for the shader's
+					# minimum projected length of 0.52 even when viewed along the jet axis.
+					var reach := Vector2(dims.x * 0.5, dims.y * 1.06).length()
+					if life > 1.5: face_extent.x = maxf(face_extent.x, reach)
+					else: face_extent.y = maxf(face_extent.y, reach)
 					var axis: Vector3 = mat.get_shader_parameter("axis_local")
 					if mat.get_shader_parameter("split_stream") != true:
 						unrooted += 1
 					var prism = mat.get_shader_parameter("sheath_prism")
 					if (faction == "ithar" and prism != 1.0) or (faction != "ithar" and prism != null and prism != 0.0):
 						bad_prism += 1
-					var life: float = mat.get_shader_parameter("life_s")
-					var density: float = mat.get_shader_parameter("density")
-					if not (dims.y >= s.hull.L * (0.15 if quality == "low" else 0.20)
-							and dims.y <= s.hull.L * (0.30 if quality == "low" else 0.40)
-							and dims.x >= dims.y * 0.40 and dims.x <= dims.y * 0.50 and axis.is_normalized()
-							and life >= 1.1 and life <= 1.9
-							and density > 0.10 and density <= max_density + 0.001
+					if faction == "chorus":
+						var haze: Vector3 = mat.get_shader_parameter("colour_sheath")
+						var ichor = mat.get_shader_parameter("split_wisp_tint")
+						chorus_palette = chorus_palette and haze.x > haze.y and haze.y > haze.z and ichor is Vector3
+						if ichor is Vector3:
+							chorus_palette = chorus_palette and ichor.y > ichor.x and ichor.x > ichor.z and ichor.y < 1.0
+					var budget := 0.57 if small_hull else 0.39
+					if quality == "low": budget *= 0.75
+					if not (dims.y >= s.hull.L * (0.13 if quality == "low" else 0.15)
+							and dims.y <= s.hull.L * budget
+							and dims.x >= dims.y * 0.25 and dims.x <= dims.y * 0.34 and axis.is_normalized()
+							and life >= 1.25 and life <= 1.65
+							and density >= 0.17 and density <= (0.401 if small_hull else 0.311)
 							and mat.get_shader_parameter("colour_atlas") is Texture2D
 							and mat.get_shader_parameter("heat_atlas") is Texture2D):
 						bad_cards += 1
@@ -183,7 +210,8 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 		var is_big: bool = s.death_big
 		_check(seen.is_empty(), "%s cannot find a vent without a lip" % label)
 		_check(cooldown == (not is_big or story == "off"), "%s cooldown puff obeys the strained big-hull guard" % label)
-		if not is_big: _check(short_puff, "%s keeps a short body puff even with pieces" % label)
+		if not is_big:
+			_check(short_puff == (arch != BEATS.ARCH_ROLL), "%s keeps a short body puff except on a roll (%s)" % [label, arch])
 	elif cause == "melt":
 		_check(seen.is_empty(), "%s stays dry (R398)" % label)
 	else:
@@ -192,7 +220,20 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 		_check(bad_cards == 0 and live == 0, "%s has hull-sized tinted gas and heat layers that retire (%d bad, %d left)" % [label, bad_cards, live])
 		_check(unrooted == 0, "%s uses rooted gas playback independent of the heat pulse (%d unrooted)" % [label, unrooted])
 		_check(bad_prism == 0, "%s uses a prism edge only for Glasswright stored light (%d wrong)" % [label, bad_prism])
-		_check(watched_tail and late_power <= 0.001, "%s has gas and no active core after 0.24 s" % label)
+		_check(watched_tail and late_power <= 0.001, "%s has gas and no active vent core after 0.20 s" % label)
+		if cls == "Cruiser":
+			var pair_reach: float = (face_extent.x + face_extent.y) / s.hull.L
+			_check(face_extent.x > 0.0 and face_extent.y > 0.0 and pair_reach <= 0.50,
+				"%s caps each opposed pair at half a hull length (%.3f L)" % [label, pair_reach])
+			_check(watched_fade and tail_alpha <= 0.02,
+				"%s gas alpha is faint at 1.5 s (upper bound %.3f)" % [label, tail_alpha])
+			if faction != "chorus":
+				_check(core_shape.x > 0.0 and core_shape.x <= 0.6 and core_shape.y > 0.0 and core_shape.y <= 0.7,
+					"%s keeps a compact core flash separate from the jets (%s)" % [label, core_shape])
+		if small_hull:
+			_check(max_length >= s.hull.L * 0.53, "%s main jet has extra reach for the battle camera" % label)
+		if faction == "chorus":
+			_check(chorus_palette and peak <= 2, "%s rupture vents umber haze and yellow-green ichor" % label)
 		_check(flash_count == (0 if calm else 1) and (calm or is_equal_approx(flash_born, first_gas)),
 			"%s flashes only on the first vent, never with Reduced Flashing (%d flashes)" % [label, flash_count])
 		_check(warm, "%s keeps any Chorus flash warm and dim" % label)
@@ -221,6 +262,9 @@ func _run() -> void:
 	_check(SH.SPRITE.contains("q = dx * (VERTEX.x + 0.45) * 2.3 + dy * VERTEX.y * 0.50;"), "kind 40 roots on breach and stretches outward")
 	_check(SH.DAMAGE_PLUME.contains("float t = split_stream ? age : mod(") and SH.DAMAGE_PLUME.contains("if (t < core_clip)"),
 		"split vent heat uses a one-shot gate, separate from the looping gas")
+	_check(SH.DAMAGE_PLUME.contains("split_stream ? split_fade_start_s : life_s * 0.42")
+		and SH.DAMAGE_PLUME.contains("smoothstep(fade_start, life_s, age)")
+		and SH.DAMAGE_PLUME.contains("ALPHA = cover * live *"), "the gas fade scales the final opacity")
 
 	# 2. Kill small hulls across factions in normal and reduce-flashing modes.
 	var factions := ["voidsworn", "hegemony", "corsair", "ithar", "deathless"]
@@ -302,6 +346,7 @@ func _run() -> void:
 	_check(low.y <= heavy.y * 0.77, "low-quality cards are smaller than the same high-quality kill")
 	await _split_check("voidsworn", "Cruiser", 23.0, "blast", "htorp", "high", true)
 	await _split_check("corsair", "Frigate", 12.0, "blast", "htorp", "high", false, true)
+	await _split_check("corsair", "Frigate", 12.0, "blast", "htorp", "high", false, true, "strain", BEATS.ARCH_ROLL)
 	await _split_check("corsair", "Cruiser", 23.0, "blast", "htorp", "high", false, true)
 	await _split_check("corsair", "Cruiser", 23.0, "blast", "htorp", "high", false, true, "off")
 	FX.clear_static()
