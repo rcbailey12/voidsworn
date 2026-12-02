@@ -155,6 +155,81 @@ func _stroke(d: float, px: float, fw: float) -> float:
 	return maxf(core, gl)
 
 
+# Issue 2545: probe just to either side of each join, inside and outside the centreline. The old butt-ended bands
+# leave a wedge with no coverage on one side of the bend and a wedge with double coverage on the other.
+func _join_probes(center: Vector2, r: float, start: float, step: float, count: int) -> PackedVector2Array:
+	var probes := PackedVector2Array()
+	for i in count:
+		var normal := Vector2.from_angle(start + i * step)
+		var tangent := normal.orthogonal()
+		for offset in [-0.18, 0.07, 0.18]:
+			for along in [-0.002, 0.002]:
+				probes.append(center + normal * (r + offset) + tangent * along)
+	return probes
+
+
+func _core_count(p: Vector2, verts: PackedVector2Array, uvs: PackedVector2Array) -> int:
+	var count := 0
+	for i in range(0, verts.size(), 3):
+		var ab := verts[i + 1] - verts[i]
+		var ac := verts[i + 2] - verts[i]
+		var ap := p - verts[i]
+		var area := ab.cross(ac)
+		if is_zero_approx(area):
+			continue
+		var b := ap.cross(ac) / area
+		var c := ab.cross(ap) / area
+		var a := 1.0 - b - c
+		if minf(a, minf(b, c)) >= 0.0:
+			var u := a * uvs[i].x + b * uvs[i + 1].x + c * uvs[i + 2].x
+			if absf(u - 0.5) * LS.MARK_QW < LS.MARK_W * 0.5:
+				count += 1
+	return count
+
+
+func _check_join_coverage(label: String, mesh: Mesh, probes: PackedVector2Array) -> void:
+	if mesh == null or mesh.get_surface_count() != 1:
+		check(false, label + " has no single band surface")
+		return
+	var arrays := mesh.surface_get_arrays(0)
+	var verts := PackedVector2Array()
+	for v: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
+		verts.append(Vector2(v.x, v.z))
+	var gaps := 0
+	var overlaps := 0
+	for p in probes:
+		var count := _core_count(p, verts, arrays[Mesh.ARRAY_TEX_UV])
+		gaps += int(count == 0)
+		overlaps += int(count > 1)
+	check(gaps == 0 and overlaps == 0, "%s: each of %d join probes hits one core triangle (%d gaps, %d overlaps)" % [
+		label, probes.size(), gaps, overlaps])
+
+
+func _capsule_joins() -> void:
+	const RADIUS := 7.15
+	var regular := _join_probes(Vector2.ZERO, RADIUS, 0.0, TAU / 48.0, 48)
+	_check_join_coverage("regular ring", LS.mark_ring(RADIUS, 48), regular)
+	# Include both arc ends, so the four joins with the straight runs are tested too.
+	var across: float = SV.HT.HEX_ACROSS
+	# The two-hex marker is centred between its two hexes (stern at -half, bow at +half), as on main since R497.
+	var capsule := _join_probes(Vector2(-across * 0.5, 0), RADIUS, PI * 0.5, PI / 24.0, 25)
+	capsule.append_array(_join_probes(Vector2(across * 0.5, 0), RADIUS, -PI * 0.5, PI / 24.0, 25))
+	# Drive the real marker and ghost builders without starting a battle or loading any hulls.
+	var battle: Node3D = load("res://scenes/battle/battle.gd").new()
+	battle.board = battle.Board.new()
+	battle.add_child(battle.board)
+	var ship := SV.new()
+	battle.add_child(ship)
+	ship.foot_shift.x = across * 0.5
+	ship.set_marker(true)
+	_check_join_coverage("ally capsule", ship.marker.mesh, capsule)
+	battle.views["ally"] = ship
+	battle._ghost_show({"id": "ally"}, {"q": 1, "r": 0, "f": 0}, {})
+	var ring := battle.ghost.get_node_or_null("fx_ghost_ring") as MeshInstance3D
+	_check_join_coverage("plan ghost capsule", ring.mesh if ring != null else null, capsule)
+	battle.free()
+
+
 # Codex sol round 4: at the pixel floor the core keeps full strength at its centre, straight or diagonal, and fades into
 # the glow without a dark seam between them
 func _seam() -> void:
@@ -202,6 +277,7 @@ func _run() -> void:
 	_words()
 	_marks()
 	_drop()
+	_capsule_joins()
 	if fails == 0:
 		print("plan ghost 2464: PASS (%d checks)" % checks)
 	else:

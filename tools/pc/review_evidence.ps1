@@ -3,7 +3,12 @@
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]; $repo = $args[1]; $inputPath = $args[2]
 $body = $inputPath
-if ($mode -eq 'prepare') { $body = Join-Path $inputPath 'last.md' }
+if ($mode -eq 'prepare') {
+  $snapshot = Join-Path $inputPath 'validated_issue.json'
+  # A PR-comment review must never copy its local pictures into the checkout.
+  if ((Test-Path -LiteralPath $snapshot) -and (Get-Content -LiteralPath $snapshot -Raw | ConvertFrom-Json).review) { exit 0 }
+  $body = Join-Path $inputPath 'last.md'
+}
 if (-not (Test-Path -LiteralPath $body)) { exit 0 }
 # Code-only reports need neither Pillow nor an evidence directory.
 if ([IO.File]::ReadAllText($body) -notmatch '(?i)\.(png|jpe?g|webp|gif)\b') { exit 0 }

@@ -202,6 +202,10 @@ powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 
 if errorlevel 9 if not errorlevel 10 goto :limit
 :publishwork
 move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
+%PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if "%ERRORLEVEL%"=="16" goto :reviewedits
+if "%ERRORLEVEL%"=="0" goto :reviewonly
+if not "%ERRORLEVEL%"=="7" goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%"
 if errorlevel 1 goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
@@ -225,9 +229,6 @@ if errorlevel 1 goto :guardfail
 if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
-%PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
-if errorlevel 8 goto :guardfail
-if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined USAGE_LIMIT goto :limitunchanged
@@ -310,11 +311,14 @@ if defined PARTIAL (
 )
 %PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :brieffail
-call :scratch_handoff -RemoveScratch
 %COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "%R%" review-only
 if errorlevel 1 (popd & exit /b 14)
 popd
 exit /b 0
+:reviewedits
+%COMMON% finish "%O%" 16 "" "%PUSHMODE%" 0 "%R%" review-edits
+popd
+exit /b 16
 :prepfail
 echo could not read the issue >> "%O%\result.txt"
 %COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0 "%R%"
@@ -324,6 +328,7 @@ exit /b 6
 echo game profile check failed: nothing committed or pushed by the runner >> "%O%\result.txt"
 :probefail
 if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
+if exist "%R%\CODEX_TASK.md" move /y "%R%\CODEX_TASK.md" "%O%\CODEX_TASK.md" >> "%O%\result.txt" 2>&1
 %COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 14
@@ -350,8 +355,13 @@ rem This child is launched by agent-run with private APPDATA and LOCALAPPDATA.
 if not defined PC_RUN_SCRATCH exit /b 125
 if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
 if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+rem Give comment reviews write access to their evidence folder, not the whole runner output.
+set "REVIEW_EVIDENCE="
+set "REVIEW_DIR_ARG="
+set /p REVIEW_EVIDENCE=<"%O%\review_evidence_path.txt"
+if defined REVIEW_EVIDENCE set REVIEW_DIR_ARG=--add-dir "%REVIEW_EVIDENCE%"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 exit /b %ERRORLEVEL%
 :testagent
 call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1

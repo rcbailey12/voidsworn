@@ -1,0 +1,689 @@
+{
+ "made_for": "issue 2612, Sound Wave I",
+ "stage": "Staging only. Index four approved takes per route before replacing any live sound. Re-roll any shortfall. The next_hooks list has no generation or wiring rows.",
+ "verified_main": "c1070ec6e1d97a16d1a1c508a56ecdc25c2f6244",
+ "wires": [
+  {
+   "id": "boom_s_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "gunGlob",
+     "hitWet",
+     "boomLow"
+    ],
+    "synth": []
+   },
+   "note": "Replace this faction branch only. Keep the base and all other variants."
+  },
+  {
+   "id": "death_tail_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "puff",
+     "hitWet",
+     "boomLow"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 4
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "death_vent_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "puff",
+     "hitWet"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 0.5
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "death_run_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_run",
+   "cue": "death_run",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "grappleWet",
+     "hitWet"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 0.72
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "chunk_cool_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "hitWet",
+     "puff"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 1.5
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "hulk_vent_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "puff",
+     "hitWet"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 1.15
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "death_crack_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_crack",
+   "cue": "death_crack",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "grappleWet",
+     "gunGlob",
+     "hitWet"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 0.6
+   },
+   "note": "Preserve the 0.6 s variant duration, not the base 0.4 s duration."
+  },
+  {
+   "id": "death_powerdown_chorus_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "puff",
+     "torpSac"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 1.2
+   },
+   "note": "Preserve the 1.2 s variant duration. The pitch-down is in the mastered take, not the old layers' rate ramp."
+  },
+  {
+   "id": "boom_s_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "boom_s",
+   "cue": "boom_s",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "shieldShatter",
+     "hitGlass",
+     "boomLow"
+    ],
+    "synth": []
+   },
+   "note": "Replace this faction branch only. Keep the base and all other variants."
+  },
+  {
+   "id": "boom_l_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "boom_l",
+   "cue": "boom_l",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "shieldShatter",
+     "crackGlass",
+     "boomLow",
+     "starShimmer"
+    ],
+    "synth": []
+   },
+   "note": "Stage the capital-hull break only. Keep the separate tail and wreck beats."
+  },
+  {
+   "id": "death_tail_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_tail",
+   "cue": "death_tail",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "starShimmer",
+     "choirBell",
+     "boomLow"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 4
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "death_vent_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_vent",
+   "cue": "death_vent",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "whoosh",
+     "starShimmer"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 0.5
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "death_run_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_run",
+   "cue": "death_run",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "shieldShimmer",
+     "hitGlass"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 0.72
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "chunk_cool_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "hitGlass",
+     "starShimmer"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 1.5
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "hulk_vent_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "hulk_vent",
+   "cue": "hulk_vent",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "whoosh",
+     "crackGlass"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 1.15
+   },
+   "note": "Replace this faction branch only and keep the current playback duration."
+  },
+  {
+   "id": "death_powerdown_ithar_wavei",
+   "group": "Wave I death",
+   "takes": 4,
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "ithar"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "shieldShimmer",
+     "choirBell"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "duration": 1
+   },
+   "note": "Preserve the 1 s variant duration. The pitch-down is in the mastered take, not the old layers' rate ramp."
+  },
+  {
+   "id": "board_grapple_chorus_wavei",
+   "group": "Wave I replacements",
+   "takes": 4,
+   "today": "board_grapple",
+   "cue": "board_grapple",
+   "variants": [
+    "chorus"
+   ],
+   "mode": "replace_additive_overlay",
+   "replaces": {
+    "layers": [
+     "grappleWet"
+    ],
+    "synth": [
+     "hit_wet_0.ogg",
+     "hit_wet_1.ogg",
+     "hit_wet_2.ogg"
+    ]
+   },
+   "timing": {
+    "duration": 0.7
+   },
+   "note": "Replace only the Chorus overlay. Keep it additive over ord_board_grapple and clear the old variant synth array. Level-match the overlay, not the combined cue."
+  },
+  {
+   "id": "hit_heavy_debris_wavei",
+   "group": "Wave I replacements",
+   "takes": 4,
+   "today": "hit_heavy",
+   "cue": "hit_heavy",
+   "mode": "replace_layer",
+   "replaces": {
+    "layers": [
+     "debris"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "delay": 0.35
+   },
+   "note": "Replace only the delayed debris layer. Keep imp_metal_heavy, the 0.35 s delay, the layer jitter and all faction variants. Level-match the old debris in isolation and remeasure the base take_gain_db."
+  },
+  {
+   "id": "lance_charge_deathless_nlance_wavei",
+   "group": "Wave I replacements",
+   "takes": 4,
+   "today": "lance_charge",
+   "cue": "lance_charge",
+   "variants": [
+    "deathless.nlance"
+   ],
+   "mode": "add_variant",
+   "replaces": {
+    "layers": [
+     "ionCharge",
+     "arc"
+    ],
+    "synth": [],
+    "variant": "base fallback"
+   },
+   "timing": {
+    "duration": 0.32,
+    "lead": 0.26
+   },
+   "note": "Add this weapon variant over the ionCharge and arc base fallback. Keep the inherited 0.26 s lead and 0.32 s duration. Master the ready beat before the first shot and keep deathless.doom untouched."
+  },
+  {
+   "id": "wreck_deathless_wavei",
+   "group": "Wave I replacements",
+   "takes": 4,
+   "today": "wreck",
+   "cue": "wreck",
+   "variants": [
+    "deathless"
+   ],
+   "mode": "add_variant",
+   "replaces": {
+    "layers": [
+     "scrape",
+     "wreckSettle"
+    ],
+    "synth": [
+     "wreck_0.ogg"
+    ],
+    "variant": "base fallback"
+   },
+   "note": "Add an Eclipse-only variant. It currently inherits the scrape, wreckSettle and wreck_0.ogg base, or the steel keeper once Wave H is wired. Match the wreck cue's level without changing other factions or the wreck beat."
+  },
+  {
+   "id": "sting_win_wavei",
+   "group": "Wave I replacements",
+   "takes": 4,
+   "today": "sting_win",
+   "cue": "sting_win",
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "victory"
+    ],
+    "synth": [
+     "sting_win_0.ogg"
+    ]
+   },
+   "note": "Replace the entire base sting and clear its synth array. It remains a fallback when the victory music cannot play."
+  },
+  {
+   "id": "sting_loss_wavei",
+   "group": "Wave I replacements",
+   "takes": 4,
+   "today": "sting_loss",
+   "cue": "sting_loss",
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "enemyTurn"
+    ],
+    "synth": [
+     "sting_loss_0.ogg"
+    ]
+   },
+   "note": "Replace the entire base sting and clear its synth array. It remains a fallback when the defeat music cannot play."
+  },
+  {
+   "id": "engine_pack_wavei",
+   "group": "Wave I engines",
+   "takes": 4,
+   "today": "engine",
+   "cue": "engine",
+   "variants": [
+    "pack"
+   ],
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "engineLoop"
+    ],
+    "synth": []
+   },
+   "timing": {
+    "loop": true
+   },
+   "note": "Replace the engineLoop layer in the pack variant with a seamless mono loop at the same playback level. Keep the base engine and Wave H faction routes. The new pack content is only for the current alternate fallback branch."
+  }
+ ],
+ "runtime_wiring": [
+  {
+   "cue": "board_grapple",
+   "variants": [
+    "chorus"
+   ],
+   "hook": "godot/scenes/battle/battle.gd:_play_event (board)",
+   "action": "Keep replace false. Swap only the overlay clip set and clear its synth array. Do not pass this row through the whole-variant writer unchanged.",
+   "check": "A Chorus board plays the recorded base plus a new bio overlay, never grappleWet or hit_wet synth. Non-Chorus boards are unchanged."
+  },
+  {
+   "cue": "hit_heavy",
+   "hook": "godot/audio/sfx.gd:play",
+   "action": "Swap only the base layer whose s is debris. Keep its 0.35 s delay and existing pitch jitter, and check its level against the old rendered layer. The new master may use rate 1 if its texture is already pitched to match. Rebuild the base measured take gains with the new tail.",
+   "check": "The metal primary impact still plays at contact and the new debris lands after it. Run the same mix test on every weight band and confirm the faction variants are untouched."
+  },
+  {
+   "cue": "lance_charge",
+   "variants": [
+    "deathless.nlance"
+   ],
+   "hook": "godot/audio/sfx.gd:lance",
+   "action": "The existing weapon_variant lookup selects the new branch. Keep the default lead and duration and do not change the shot scheduler.",
+   "check": "Only the Null Lance uses the new charge. It starts once before the first of its shots. Doom and the other charges are unchanged."
+  },
+  {
+   "cue": "wreck",
+   "variants": [
+    "deathless"
+   ],
+   "hook": "godot/audio/death_audio.gd",
+   "action": "The existing faction argument selects the new branch. Keep the same cue slot after the core split.",
+   "check": "Eclipse wrecks settle as stone. Base, Chorus and Glasswright wrecks keep their own sounds."
+  },
+  {
+   "cue": "sting_win",
+   "related_cue": "sting_loss",
+   "hook": "godot/scenes/battle/battle.gd:_end_sound",
+   "action": "Replace only the fallback stings. Keep music first and preserve the existing single outcome sound.",
+   "check": "With music unavailable each outcome plays its matching recorded sting and no synth. With music available neither sting plays."
+  },
+  {
+   "cue": "engine",
+   "variants": [
+    "pack"
+   ],
+   "hook": "godot/audio/sfx.gd:move_engine",
+   "action": "Master the four takes as mono full-length loops. Keep the fallback branch, its tag and anchor, and Wave H ship and craft selection where present.",
+   "check": "A missing faction route can use the new loop without a seam or a repeated adjacent take. Known faction routes, jets-only puff and stop_tag behave as before."
+  }
+ ],
+ "next_hooks": [
+  {
+   "event": "risen",
+   "cue": "evt_risen",
+   "note": "Eclipse reassembly. Dry obsidian plates reseat over a low note. Never play on ordinary deaths."
+  },
+  {
+   "event": "burning",
+   "cue": "evt_fire_start",
+   "note": "Short internal ignition on the first fire-on-deck event."
+  },
+  {
+   "event": "tick.fire",
+   "cue": "evt_fire_tick",
+   "note": "Quiet heat crackle on an actual fire damage tick, distinct from ignition."
+  },
+  {
+   "event": "tick.acid",
+   "cue": "evt_acid_tick",
+   "note": "Brief corrosive contact on a damage tick, distinct from the initial hit_acid."
+  },
+  {
+   "event": "tick.tidal",
+   "cue": "evt_tidal_tick",
+   "note": "Low hull strain for tidal damage, distinct from the movement pull."
+  },
+  {
+   "event": "tick.storm",
+   "cue": "evt_ion_storm_tick",
+   "note": "A short electrical drain cue on the affected ship, separate from the terrain bed."
+  },
+  {
+   "event": "pulled",
+   "cue": "evt_gravity_pull",
+   "note": "A short directional hull strain on forced movement. Do not restart the existing evt_gravity_well loop."
+  },
+  {
+   "event": "section_down",
+   "cue": "dmg_section_down",
+   "note": "A weighty structural failure by section and hull material. One cue when the section actually falls, whether inside a volley or outside it."
+  },
+  {
+   "event": "system",
+   "cue": "dmg_breach_vent / dmg_breach_shear / dmg_turret_knockout / dmg_engine_fail / dmg_shield_burnout",
+   "note": "Use the existing appropriate cue for a system loss. Avoid doubling any damage cue already played by FX."
+  },
+  {
+   "event": "stance",
+   "cue": "evt_wing_stance",
+   "note": "A restrained mechanical confirmation when a wing stance changes."
+  },
+  {
+   "event": "activation",
+   "cue": "ui_ship_activation",
+   "note": "A quiet turn handoff, distinct from the side-change sound."
+  },
+  {
+   "event": "fled",
+   "cue": "evt_ship_fled",
+   "note": "Brief drive withdrawal for a departing ship, distinct from phase travel."
+  },
+  {
+   "event": "terrain.ion_storm",
+   "cue": "evt_ion_storm_bed",
+   "note": "A low loop for the storm field, separate from each ship's drain tick."
+  },
+  {
+   "event": "ability.evasive",
+   "cue": "ab_evasive",
+   "note": "Short lateral thrust pulse."
+  },
+  {
+   "event": "ability.reload",
+   "cue": "ab_reload",
+   "note": "Mechanical feed and seat, no launch."
+  },
+  {
+   "event": "ability.focus",
+   "cue": "ab_focus",
+   "note": "Controlled fire-control lock, no weapon shot."
+  },
+  {
+   "event": "ability.surge",
+   "cue": "ab_surge",
+   "note": "Shield pool recovery swell, distinct from a shield hit or break."
+  },
+  {
+   "event": "ability.nova",
+   "cue": "ab_nova_charge",
+   "note": "A dedicated spinal cannon charge in place of generic charge, keeping the existing impact beat."
+  },
+  {
+   "event": "ability.ionpulse",
+   "cue": "ab_ionpulse",
+   "note": "One short, smooth electrical drain pulse."
+  },
+  {
+   "event": "ability.overburn",
+   "cue": "ab_overburn",
+   "note": "A coarse Hullbreaker engine surge, no ram impact."
+  },
+  {
+   "event": "ability.frenzy",
+   "cue": "ab_frenzy",
+   "note": "A rising Chorus muscular pulse, distinct from repair."
+  },
+  {
+   "event": "ability.regrow",
+   "cue": "ab_regrow",
+   "note": "A quiet fibrous stitch of Chorus tissue."
+  },
+  {
+   "event": "ability.reclaim",
+   "cue": "ab_reclaim",
+   "note": "A restrained repair-swarm pulse on the repaired hull."
+  },
+  {
+   "event": "ability.blink",
+   "cue": "phase",
+   "note": "Already has a cue on the authoritative blink event. Do not double it."
+  },
+  {
+   "event": "ability.phase",
+   "cue": "phase",
+   "note": "Already has a cue on fold skip. No new route proposed."
+  },
+  {
+   "event": "ability.launch",
+   "cue": "launch",
+   "note": "Already has a cue on wing spawn. No new route proposed."
+  },
+  {
+   "event": "asteroid_scrape",
+   "cue": "evt_asteroid_scrape",
+   "note": "Existing banked cue only. The current movement path clears rocks and provides no contact event."
+  }
+ ]
+}

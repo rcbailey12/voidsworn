@@ -154,7 +154,8 @@ if (process.platform !== 'win32') {
 }
 // The lane can write to its own TEMP. Keep the fixture path short for PowerShell's Add-Type compiler.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'r-'));
-const concurrency = 10;
+// Issue 2657: cap concurrent runner entry trees at 8 so 11 busy PC lanes do not thrash warm PowerShell hosts or timeouts.
+const concurrency = 8;
 // Issue 1739: a loaded lane hit the 180 s entry limit during an OpenAI fixture's final reporting.
 const entryTimeout = 360000;
 // The held agent stays parked while another full fixture run reaches its final status.
@@ -329,6 +330,25 @@ if (probe) {
   if (process.env.ARM === 'openai') fs.writeFileSync(process.env.PC_TEST_TRACE + '.agent', JSON.stringify(a));
   const task = fs.existsSync('CODEX_TASK.md') ? 'CODEX_TASK.md' : 'WORK_TASK.md';
   const brief = fs.readFileSync(task, 'utf8');
+  if (process.env.STUB_REVIEW) {
+    const marker = /<!-- voidsworn-review-run: [0-9a-f]{32} -->/.exec(brief)?.[0];
+    const evidence = /needed after the run in "([^"]+)" outside the checkout/.exec(brief)?.[1];
+    if (!marker || !evidence || brief.includes('Link them as shots/')) process.exit(38);
+    const scratch = process.env.TEMP;
+    const out = process.env.O;
+    if (!out || !path.isAbsolute(evidence) || path.dirname(evidence) !== out ||
+        evidence.toLowerCase().startsWith(process.cwd().toLowerCase() + path.sep)) process.exit(38);
+    if (task === 'CODEX_TASK.md' && process.env.REVIEW_DIR_ARG !== '--add-dir "' + evidence + '"') process.exit(38);
+    fs.writeFileSync(path.join(evidence, 'review.png'), 'fixture screenshot');
+    fs.writeFileSync(path.join(evidence, 'review.log'), 'fixture evidence');
+    const receipt = path.join(scratch, 'comment.json');
+    fs.writeFileSync(receipt, JSON.stringify({body: 'APPROVE at fixture tip' + (process.env.STUB_REVIEW === 'stale' ? '' : '\\n' + marker)}));
+    const target = process.env.STUB_REVIEW === 'wrong-pr' ? 2503 : 2502;
+    const reply = require('child_process').spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      process.env.PC_TEST_GH, 'api', '--method', 'POST', 'repos/rcbailey12/voidsworn/issues/' + target + '/comments', '--input', receipt], {encoding:'utf8'});
+    if (reply.status !== 0) { console.error(reply.error || reply.stdout + reply.stderr); process.exit(38); }
+    fs.writeFileSync(path.join(out, 'last.md'), 'Local evidence: review.png\\n');
+  }
   const expectResume = process.env.STUB_EXPECT_FRESH !== '1';
   if (brief.includes('OLD BRIEF MUST NOT REACH AGENT')) process.exit(35);
   if (brief.includes('Resumed by merging') !== expectResume) process.exit(31);
@@ -395,7 +415,7 @@ if (probe) {
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
   if (fault === 'busy') {
     fs.writeFileSync(process.env.PC_TEST_TRACE + '.lock-request', 'lock now');
-    const end = Date.now() + 10000;
+    const end = Date.now() + 30000;
     while (!fs.existsSync(process.env.PC_TEST_TRACE + '.locked')) {
       if (Date.now() > end) process.exit(37);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);
@@ -404,7 +424,7 @@ if (probe) {
   const tokens = {input:1000,output:100,reasoning:30,cache:{read:200,write:0}};
   if (fault === 'missing') delete tokens.output;
   console.log(JSON.stringify({type:'step_finish',part:{tokens}}));
-  console.log(JSON.stringify({type:'text',part:{text:'Stub completed from partial'}}));
+  console.log(JSON.stringify({type:'text',part:{text:process.env.STUB_REVIEW ? 'Local evidence: review.png' : 'Stub completed from partial'}}));
 }
 `);
 write(gitStub, '@echo off\r\n"' + process.execPath + '" "' + path.join(root, 'git.js') + '" %*\r\nexit /b %ERRORLEVEL%\r\n');
@@ -431,7 +451,7 @@ if (op === 'fetch' && process.env.STUB_FETCH_TRACE) {
 const hold = process.env.STUB_FETCH_HOLD;
 if (op === 'fetch' && hold) {
   fs.writeFileSync(hold + '.ready', 'fetch holds the mirror');
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 60000;
   while (!fs.existsSync(hold + '.release')) {
     if (Date.now() >= deadline) { console.error('fixture mirror fetch was not released'); process.exit(56); }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);
@@ -545,7 +565,7 @@ if (exe.toLowerCase() === COMSPEC.toLowerCase()) {
   cmd = '""' + exe + '" ' + args + '"';
 }
 const result = spawnSync(COMSPEC, ['/d', '/s', '/c', cmd], { windowsVerbatimArguments: true, windowsHide: true, stdio: 'inherit',
-  timeout: process.env.STUB_AGENT_HOLD ? ${agentHoldTimeout + 10000} : 10000 });
+  timeout: process.env.STUB_AGENT_HOLD ? ${agentHoldTimeout + 10000} : 45000 });
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 125;
 `);
@@ -602,9 +622,12 @@ async function job(arm, label, extra = {}) {
       if (label !== 'other-branch') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
       if (label === 'other-pr') db.pulls = [{ number: 700, head: { ref: branch } }];
     }
-    if (label.startsWith('pr-comment-')) db.issue.body = db.issue.body
-      .replace(/^Deliver to:.*$/m, 'Deliver to: a review comment on PR 2502 (no record PR)')
-      .replace('Done when:', 'Base: opus/issue-687\nDone when:');
+    if (label.startsWith('pr-comment-')) {
+      db.issue.body = db.issue.body
+        .replace(/^Deliver to:.*$/m, 'Deliver to: a review comment on PR 2502 (no record PR)')
+        .replace('Done when:', 'Base: opus/issue-687\nDone when:');
+      db.pulls = [2502, 2503].map(number => ({ number, state: 'open', head: { ref: 'opus/issue-' + number } }));
+    }
     if (label === 'no-effort') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '');
     if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0] + '\n\nFinish the new fixture job.\n';
     if (label === 'two-fixed') {
@@ -740,27 +763,32 @@ try {
     const source = fixtureSource('accounting-' + fault);
     const extra = { STUB_RUNNER_TOOLS: faultTools, STUB_ACCOUNT_FAULT: fault,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', PC_TEST_SOURCE: source };
+    const busyTrace = fault === 'busy' ? path.join(root, 'openai-account-busy', 'probe_args.txt') : '';
     if (fault === 'busy') {
       const home = path.join(root, 'openai-account-busy');
       const child = spawn('powershell.exe', ['-NoProfile', '-File', ledgerHolder], { stdio: 'ignore', windowsHide: true,
-        env: { ...process.env, WORK_ROOT: home, PC_TEST_TRACE: path.join(home, 'probe_args.txt') } });
+        env: { ...process.env, WORK_ROOT: home, PC_TEST_TRACE: busyTrace } });
       testChildren.push(child);
     }
-    const r = await job('openai', 'account-' + fault, extra);
-    assert.strictEqual(r.code, 14, `OpenAI ${fault} accounting must exit 14, got ${r.code}\n${r.text}${r.result}`);
-    assert.equal(r.state.status, 'partial', r.result);
-    assert.equal(r.state.reason, 'spend accounting unknown');
-    assert.equal(read(path.join(r.out, 'checks.txt')).trim(), 'runner checks skipped: partial run');
-    assert(fs.existsSync(path.join(r.out, 'guard_dir.txt')), 'the preservation guard ran');
-    const branch = 'work/issue-687-openai-partial';
-    const tip = run('git', ['--git-dir', source, 'rev-parse', branch]); assert.equal(tip.code, 0, tip.text);
-    assert.equal(run('git', ['--git-dir', source, 'show', tip.text.trim() + ':agent_started.txt']).text.trim(), 'resumed work verified');
-    assert.equal(read(path.join(r.out, 'confirmed_commit.txt')).trim(), tip.text.trim());
-    assert.equal(run('git', ['--git-dir', source, 'show-ref', '--verify', 'refs/heads/work/issue-687-openai']).code, 128, 'no delivery branch or PR');
-    const journal = path.join(r.env.WORK_ROOT, 'openai_spend_unknown');
-    const entries = fs.readdirSync(journal).map(name => JSON.parse(read(path.join(journal, name))));
-    assert.equal(entries.length, 1); assert.equal(entries[0].status, 'unknown'); assert.equal(entries[0].run.toLowerCase(), r.out.toLowerCase());
-    if (fault === 'busy') write(r.env.PC_TEST_TRACE + '.release', 'release');
+    let r;
+    try {
+      r = await job('openai', 'account-' + fault, extra);
+      assert.strictEqual(r.code, 14, `OpenAI ${fault} accounting must exit 14, got ${r.code}\n${r.text}${r.result}`);
+      assert.equal(r.state.status, 'partial', r.result);
+      assert.equal(r.state.reason, 'spend accounting unknown');
+      assert.equal(read(path.join(r.out, 'checks.txt')).trim(), 'runner checks skipped: partial run');
+      assert(fs.existsSync(path.join(r.out, 'guard_dir.txt')), 'the preservation guard ran');
+      const branch = 'work/issue-687-openai-partial';
+      const tip = run('git', ['--git-dir', source, 'rev-parse', branch]); assert.equal(tip.code, 0, tip.text);
+      assert.equal(run('git', ['--git-dir', source, 'show', tip.text.trim() + ':agent_started.txt']).text.trim(), 'resumed work verified');
+      assert.equal(read(path.join(r.out, 'confirmed_commit.txt')).trim(), tip.text.trim());
+      assert.equal(run('git', ['--git-dir', source, 'show-ref', '--verify', 'refs/heads/work/issue-687-openai']).code, 128, 'no delivery branch or PR');
+      const journal = path.join(r.env.WORK_ROOT, 'openai_spend_unknown');
+      const entries = fs.readdirSync(journal).map(name => JSON.parse(read(path.join(journal, name))));
+      assert.equal(entries.length, 1); assert.equal(entries[0].status, 'unknown'); assert.equal(entries[0].run.toLowerCase(), r.out.toLowerCase());
+    } finally {
+      if (busyTrace) write(busyTrace + '.release', 'release');
+    }
     // Repairing the ledger and releasing its lock cannot erase the separate unknown entry.
     if (fault !== 'busy') write(path.join(r.env.WORK_ROOT, 'openai_spend.txt'), '');
     const probeBefore = read(r.env.PC_TEST_TRACE);
@@ -1353,7 +1381,8 @@ async function testLaneOwnership() {
     const trace = path.join(home, 'contender-gh.jsonl');
     write(db, JSON.stringify(gh.database(issue, base, { running: issue === 687 }))); write(trace, '');
     const r = await runEntryPoint('""' + path.join(tools, 'codex_issue.bat') + '" ' + issue + '"', {
-      ...defaults, ...commonEnv, PC_TEST_MIRROR: path.join(home, 'mirror.git'), PC_TEST_GH_DB: db, PC_TEST_GH_TRACE: trace,
+      ...defaults, ...commonEnv, TEMP: home, TMP: home, TMPDIR: home,
+      PC_TEST_MIRROR: path.join(home, 'mirror.git'), PC_TEST_GH_DB: db, PC_TEST_GH_TRACE: trace,
       PC_TEST_TRACE: path.join(home, 'contender-probe.txt')
     });
     assert.equal(r.code, 14, r.text);
@@ -1504,31 +1533,74 @@ async function testNoEditRerun() {
 }
 async function testPRCommentDelivery() {
   await parallel(['codex', 'deepseek'], async arm => {
-    const branch = arm === 'codex' ? 'codex/issue-687' : 'work/issue-687-deepseek';
-    for (const edited of [false, true]) {
-      const label = `pr-comment-${arm}-${edited}`;
+    // These fake lanes claim the same issue independently, so give their scratch cleanup separate roots.
+    const temp = path.join(root, 'rv-' + arm);
+    fs.mkdirSync(temp);
+    for (const scenario of ['confirmed', 'stale', 'wrong-pr', 'missing', 'read-failed', 'edited', 'edited-partial']) {
+      const edited = scenario.startsWith('edited');
+      const hasReceipt = ['confirmed', 'edited-partial'].includes(scenario);
+      const delivered = hasReceipt && !edited;
+      const label = `pr-comment-${arm}-${scenario}`;
       const remote = fixtureSource(label);
-      const run = await job(arm, label, { STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
-        WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: remote, STUB_AGENT_NO_CHANGE: edited ? '0' : '1' });
-      assert.equal(run.code, 0, run.text + run.result);
+      const refs = () => {
+        const result = spawnSync('git', ['--git-dir', remote, 'show-ref'], { encoding: 'utf8', windowsHide: true });
+        assert.equal(result.status, 0, result.error || result.stderr);
+        return result.stdout;
+      };
+      const before = refs();
+      const run = await job(arm, label, { TEMP: temp, TMP: temp, TMPDIR: temp,
+        STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
+        WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: remote, STUB_AGENT_NO_CHANGE: edited ? '0' : '1',
+        STUB_AGENT_EXIT: scenario === 'edited-partial' ? '37' : '',
+        STUB_REVIEW: ['edited', 'missing'].includes(scenario) ? '' : scenario,
+        PC_TEST_GH_FAIL: scenario === 'read-failed' ? 'GET repos/rcbailey12/voidsworn/issues/2502/comments?per_page=100' : '' });
+      assert.equal(run.code, edited ? 16 : delivered ? 0 : 14, run.text + run.result);
       assert.match(read(path.join(run.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')), /Base already merged by the runner: origin\/opus\/issue-687/);
       assert(fs.existsSync(path.join(run.repo, 'other-seat.txt')), 'the runner really merged a Base before the agent');
       const exists = file => fs.existsSync(path.join(run.out, file));
-      const tip = spawnSync('git', ['--git-dir', remote, 'rev-parse', '--verify', branch], { windowsHide: true });
-      if (edited) {
-        assert.equal(run.state.status, 'checked_push', run.result);
-        assert.match(run.result, /checks: node exit 0, parity exit 0/);
-        assert.equal(tip.status, 0, run.result);
-        assert(exists('confirmed_commit.txt'));
+      assert.equal(run.state.status, delivered ? 'review_delivered' : 'failed', run.result);
+      const db = JSON.parse(read(run.env.PC_TEST_GH_DB));
+      const status = db.comments.find(c => c.issue === '687');
+      assert(!db.running, 'review verification must release the job claim');
+      assert(status.body.includes('Runner status: ' + (delivered ? 'finished' : 'failed')));
+      if (hasReceipt) {
+        const comment = db.comments.find(c => c.issue === '2502');
+        assert(comment?.body.includes('voidsworn-review-run: ' + run.state.run));
+        assert.equal(run.state.review_comment, 'https://github.com/rcbailey12/voidsworn/pull/2502#issuecomment-' + comment.id);
+        assert(status.body.includes(run.state.review_comment));
       } else {
-        assert.equal(run.state.status, 'no_changes', run.result);
-        assert.match(run.result, /No runner checks, commit, or push/);
-        for (const file of ['checks_node.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
-        assert(!exists('push.txt'));
-        assert.notEqual(tip.status, 0, 'never publish a review branch containing only the runner merges');
+        assert(!run.state.review_comment);
+        assert.match(run.result, /PR comment delivery not verified/);
       }
+      const evidence = path.join(run.out, 'review-evidence-' + run.state.run);
+      assert.equal(run.state.review_evidence, evidence, 'local status identifies this run evidence');
+      if (delivered || scenario === 'edited-partial') {
+        assert.equal(read(path.join(evidence, 'review.png')), 'fixture screenshot');
+        assert.equal(read(path.join(evidence, 'review.log')), 'fixture evidence');
+      }
+      if (delivered) {
+        assert(!fs.existsSync(run.state.scratch.path), 'confirmed reviews still clean up transient scratch');
+      }
+      const checkoutStatus = spawnSync('git', ['-C', run.repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout.trim();
+      if (edited) {
+        assert.match(run.state.reason, /review changed the checkout; edits kept locally/);
+        assert.equal(checkoutStatus, '?? agent_started.txt');
+        assert.equal(read(path.join(run.repo, 'agent_started.txt')), 'resumed work verified');
+        assert.equal(read(path.join(run.out, 'partial.txt')).trim(), '');
+      } else {
+        if (!delivered) assert.equal(run.state.reason, 'PR comment delivery not verified');
+        assert.equal(checkoutStatus, '');
+      }
+      // An interrupted Workhorse run may not have a final report.
+      if (!['edited-partial', 'missing', 'edited'].includes(scenario)) {
+        assert.match(read(path.join(run.out, 'last.md')), /Local evidence: review\.png/);
+      }
+      assert.match(run.result, /no runner checks, commit, or push/i);
+      for (const file of ['checks_node.txt', 'checks_parity.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
+      assert(!exists('push.txt'));
+      assert.equal(refs(), before, 'never publish a delivery branch or change a checkpoint ref for a review');
     }
-    pass(arm + ': comment-only review with a real Base merge skips checks and push, but edited review runs both');
+    pass(arm + ': confirmed PR review keeps captures and logs after TEMP cleanup, without checks, commits, or pushes');
   });
 }
 async function testCodexPushExits() {
@@ -1698,7 +1770,8 @@ async function testWorkhorseSlots() {
     await waitForFixtureReady(hold, running, 'mock DeepSeek did not reach the slot');
     const repoHead = read(path.join(first.repo, '.git', 'HEAD'));
     const refused = await runEntryPoint('""' + path.join(tools, 'work_issue.bat') + '" 688 deepseek dryrun"', {
-      ...defaults, WORK_ROOT: workRoot
+      ...defaults, TEMP: workRoot, TMP: workRoot, TMPDIR: workRoot, WORK_ROOT: workRoot,
+      PC_TEST_GH_DB: path.join(workRoot, 'contender-688-gh.json')
     });
     assert.equal(refused.code, 14, refused.text);
     assert.match(refused.text, /workhorse slot busy/);
@@ -1746,7 +1819,8 @@ async function testWorkhorseSlots() {
     assert(!fs.existsSync(orphanHold + '.release'));
     assert(!lockFree(), 'slot lock released while the batch still runs');
     const contender = await runEntryPoint('""' + path.join(tools, 'work_issue.bat') + '" 689 deepseek dryrun"', {
-      ...defaults, WORK_ROOT: workRoot
+      ...defaults, TEMP: workRoot, TMP: workRoot, TMPDIR: workRoot, WORK_ROOT: workRoot,
+      PC_TEST_GH_DB: path.join(workRoot, 'contender-689-gh.json')
     });
     assert.equal(contender.code, 14, contender.text);
     assert.match(contender.text, /workhorse slot busy/);
@@ -1883,16 +1957,17 @@ async function testHeldCheckout() {
     await new Promise((resolve, reject) => { child.once('error', reject); child.stdout.once('data', resolve); child.once('exit', code => reject(new Error('holder exited: ' + code))); });
     return child;
   }
+  const heldMirror = path.join(root, 'held-checkout mirror.git');
   async function startCheckout(home, env = {}, cwd = root) {
     const out = path.join(home, 'out'); write(path.join(out, 'result.txt'), '');
     assert.equal((await ps(['init', out, 'fixture/held'], defaults)).code, 0);
     const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_common.ps1'), 'checkout', path.join(home, 'repo'), out, 'fixture/held', ''], {
-      cwd, windowsHide: true, env: { ...process.env, ...defaults, PC_TEST_KEEP_SECONDS: '30', PC_TEST_KEEP_POLL_MS: '100', ...env }
+      cwd, windowsHide: true, env: { ...process.env, ...defaults, TEMP: home, TMP: home, TMPDIR: home, PC_TEST_MIRROR: heldMirror, PC_TEST_KEEP_SECONDS: '30', PC_TEST_KEEP_POLL_MS: '100', ...env }
     });
     testChildren.push(child);
     const state = { text: '', out, child };
     state.done = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { child.kill(); reject(new Error('checkout test timed out: ' + state.text)); }, 45000);
+      const timer = setTimeout(() => { child.kill(); reject(new Error('checkout test timed out: ' + state.text)); }, 90000);
       child.stdout.on('data', b => state.text += b); child.stderr.on('data', b => state.text += b);
       child.once('error', e => { clearTimeout(timer); reject(e); });
       child.once('close', code => { clearTimeout(timer); write(path.join(out, 'console.txt'), state.text); resolve(code); });
@@ -1920,7 +1995,7 @@ async function testHeldCheckout() {
   pass('checkout releases its own current-directory lock, aborts a leftover merge and saves the prior work without waiting');
   const pinnedHome = path.join(root, 'held-checkout'), pin = await holder(pinnedHome);
   const waiting = await startCheckout(pinnedHome);
-  assert(await waitFor(() => waiting.text.includes('checkout rename held'), 20000), waiting.text);
+  assert(await waitFor(() => waiting.text.includes('checkout rename held'), 45000), waiting.text);
   const other = await startCheckout(path.join(root, 'other-lane'));
   assert.equal(await other.done, 0, other.text);
   assert.equal(pin.exitCode, null, 'test holder must still pin the first lane');
@@ -2080,13 +2155,18 @@ async function testChainRelease() {
 }
 async function testProbeTimeout() {
   const deniedKiller = path.join(root, 'denied taskkill.bat'); write(deniedKiller, '@echo off\r\necho Access denied\r\nexit /b 5\r\n');
-  const slow = await job('codex', 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
-  assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
-  assert(read(path.join(slow.out, 'preflight_kill_log.txt')).includes('kill verified:'), slow.result);
-  const slowPid = Number(read(slow.env.PC_TEST_TRACE + '.pid'));
-  assert.throws(() => process.kill(slowPid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
-  testPidFiles.splice(testPidFiles.indexOf(slow.env.PC_TEST_TRACE + '.pid'), 1);
-  pass('preflight timeout kills the probe tree and stops the job');
+  await parallel(['codex', 'deepseek'], async arm => {
+    const slow = await job(arm, 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
+    assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
+    assert(read(path.join(slow.out, 'preflight_kill_log.txt')).includes('kill verified:'), slow.result);
+    const slowPid = Number(read(slow.env.PC_TEST_TRACE + '.pid'));
+    assert.throws(() => process.kill(slowPid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
+    testPidFiles.splice(testPidFiles.indexOf(slow.env.PC_TEST_TRACE + '.pid'), 1);
+    assert.equal(run('git', ['-C', slow.repo, 'status', '--porcelain']).text.trim(), '', slow.result);
+    for (const task of ['CODEX_TASK.md', 'WORK_TASK.md']) assert(!fs.existsSync(path.join(slow.repo, task)), task);
+    assert(fs.existsSync(path.join(slow.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')));
+    pass(arm + ': preflight timeout kills the probe tree, archives the task and leaves the lane clean');
+  });
 }
 async function testMirrorAndConfirmation() {
   const source = fixtureSource('confirmation-source');
@@ -2097,7 +2177,7 @@ async function testMirrorAndConfirmation() {
     assert.equal((await ps(['init', out, 'fixture/concurrent-' + n], defaults)).code, 0);
     const env = { ...process.env, ...gitEnvironment({ ...defaults, PC_TEST_SOURCE: source, PC_TEST_MIRROR: mirror, STUB_FETCH_HOLD: hold }) };
     const args = ['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(here,'runner_common.ps1'),'checkout',path.join(home,'repo'),out,'fixture/concurrent-' + n,''];
-    const p = spawn('powershell.exe', args, { cwd: root, env, windowsHide: true, timeout: 45000 });
+    const p = spawn('powershell.exe', args, { cwd: root, env, windowsHide: true, timeout: 90000 });
     testChildren.push(p);
     const state = { text: '' };
     p.stdout.on('data', b => state.text += b);
@@ -2115,9 +2195,9 @@ async function testMirrorAndConfirmation() {
   const first = await concurrentCheckout(1, hold);
   let second, concurrent;
   try {
-    assert(await waitFor(() => fs.existsSync(hold + '.ready'), 20000), first.text);
+    assert(await waitFor(() => fs.existsSync(hold + '.ready'), 45000), first.text);
     second = await concurrentCheckout(2);
-    assert(await waitFor(() => second.text.includes('waiting for the shared repo copy'), 20000), second.text);
+    assert(await waitFor(() => second.text.includes('waiting for the shared repo copy'), 45000), second.text);
   } finally {
     write(hold + '.release', 'contender saw the lock');
     concurrent = await Promise.all([first.done, second?.done]);
@@ -2246,6 +2326,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);
   console.log(profileTest.text.trim());

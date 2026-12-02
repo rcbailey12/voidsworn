@@ -523,6 +523,35 @@ Finish '8'
 Assert ((Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json).running) 'cannot clear a newer claim'
 Assert (@(Calls | Where-Object { $_.method -eq 'DELETE' }).Count -eq 0) 'newer claim preserved'
 Pass 'finish cannot edit or clear a status comment now owned by another run'
+foreach ($scenario in @('confirmed','old','different-author','duplicate','ambiguous')) {
+  Init ('review-' + $scenario)
+  $db = Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
+  $delivery = 'a review comment on https://github.com/rcbailey12/voidsworn/pull/900'
+  if ($scenario -eq 'ambiguous') { $delivery += ' or PR #901' }
+  $db.issue.body = $db.issue.body.Replace('Deliver to: tools/pc/', "Deliver to: $delivery")
+  $db.pulls = @(@{ number = 900; head = @{ ref = 'opus/issue-899' } })
+  Put $env:PC_TEST_GH_DB ($db | ConvertTo-Json -Depth 12)
+  Announce
+  $state = Get-Content (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+  $db = Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json
+  $comment = @{ id = 345; issue = '900'; body = "APPROVE at fixture tip\n<!-- voidsworn-review-run: $($state.run) -->"
+    user = @{ login = $(if ($scenario -eq 'different-author') { 'someone-else' } else { $db.login }) }
+    created_at = $(if ($scenario -eq 'old') { '2020-01-01T00:00:00Z' } else { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }) }
+  $db.comments += $comment
+  if ($scenario -eq 'duplicate') { $other = $comment.Clone(); $other.id = 346; $db.comments += $other }
+  Put $env:PC_TEST_GH_DB ($db | ConvertTo-Json -Depth 12)
+  & $common finish $out '0' '' 'real' '0' '' 'review-only'
+  $code = $LASTEXITCODE
+  $state = Get-Content (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+  if ($scenario -eq 'confirmed') {
+    Assert ($code -eq 0 -and $state.status -eq 'review_delivered') 'a new matching comment delivers the review'
+    Assert ($state.review_comment -eq 'https://github.com/rcbailey12/voidsworn/pull/900#issuecomment-345') 'the receipt identifies the verified PR comment'
+  } else {
+    Assert ($code -eq 14 -and $state.status -eq 'failed' -and -not $state.review_comment) "must not report $scenario as delivered"
+  }
+  Assert (-not (Get-Content $env:PC_TEST_GH_DB -Raw | ConvertFrom-Json).running) 'review finish releases its claim'
+}
+Pass 'review finish verifies one new run-marked comment on the right PR by the runner account'
 foreach ($form in @('## Run 2: THIS IS THE JOB NOW','**Run 2: THIS IS THE JOB NOW.** Inline current instructions.',
   'THIS IS THE JOB NOW (run 2). Inline current instructions.')) {
   Init ('marker-' + [guid]::NewGuid().ToString('N'))
@@ -534,6 +563,7 @@ foreach ($form in @('## Run 2: THIS IS THE JOB NOW','**Run 2: THIS IS THE JOB NO
   Announce
   $snapshot = Get-Content (Join-Path $out 'validated_issue.json') -Raw | ConvertFrom-Json
   Assert ($snapshot.body.Contains($form) -and -not $snapshot.body.Contains('OLD BRIEF')) 'any-form marker selects only its current block'
+  Assert (-not $snapshot.review) 'an ordinary delivery has no PR-comment review metadata'
   Finish '8'
 }
 Pass 'heading, bold and plain current lines allow same-prefix branches and open PR reruns'
