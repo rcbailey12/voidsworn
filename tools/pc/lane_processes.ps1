@@ -64,7 +64,7 @@ function Get-LaneHandleRows([string]$PcRoot, [string]$Path, [object[]]$Processes
 }
 
 function Find-UnownedLaneProcess([string]$PcRoot, [object[]]$Processes, [object[]]$Directories, [DateTime]$Now) {
-  $lane = '(?:board(?:_[b-j])?|work217[\\/](?:dryrun_slots[\\/])?slot_(?:deepseek(?:pro)?|kimi(?:code)?|sonnet|opus|openai))[\\/]repo(?:-kept-[a-z0-9-]+|-clone-failed-[a-z0-9-]+)?'
+  $lane = '(?:board(?:_[b-l])?|work217[\\/](?:dryrun_slots[\\/])?slot_(?:deepseek(?:pro)?|kimi(?:code)?|sonnet|opus|openai))[\\/]repo(?:-kept-[a-z0-9-]+|-clone-failed-[a-z0-9-]+)?'
   $rootPattern = [regex]::Escape($PcRoot.TrimEnd('\', '/').Replace('/', '\')).Replace('\\', '[\\/]')
   $pathPattern = "(?i)$rootPattern[\\/]$lane(?=[\\/\x22\x27\s]|$)"
   $byId = @{}

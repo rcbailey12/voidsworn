@@ -54,7 +54,7 @@ function Install-JanitorTask([bool]$preview) {
 }
 function Get-CleanupRuns($root) {
   # Runner status records supply the exact scratch path and its issue.
-  foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','work217')) {
+  foreach ($lane in @('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','board_k','board_l','work217')) {
     $base = Join-Path $root $lane
     if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
     $laneDir = Get-Item -LiteralPath $base -Force
@@ -766,7 +766,7 @@ function Read-DeepFile($path) {
   return [IO.File]::ReadAllText($file.FullName).Trim()
 }
 function Get-DeepLiveLanes {
-  $all = @('board') + @(foreach ($letter in 'b','c','d','e','f','g','h','i','j') { "board_$letter" })
+  $all = @('board') + @(foreach ($letter in 'b','c','d','e','f','g','h','i','j','k','l') { "board_$letter" })
   # Use the Board's explicit list if published. Without it, only take a list from the running PC queue,
   # never from an old dispatch script or a guessed lane letter. The shared A/B watches stay live.
   try {
@@ -788,7 +788,7 @@ function Get-DeepLiveLanes {
     ) | Select-Object -Unique
     if (-not $queues) { throw 'no published live lane list or active Board queue inventory' }
     $live = @('board','board_b')
-    $tuple = '\s*@\(''[A-J]'',''build_[a-z]'',''(board(?:_[b-j])?)''\)\s*'
+    $tuple = '\s*@\(''[A-L]'',''build_[a-z]'',''(board(?:_[b-l])?)''\)\s*'
     foreach ($queue in $queues) {
       $scriptText = Read-DeepFile $queue
       $declaration = @($scriptText -split '\r?\n' | Where-Object { $_ -match '^\s*\$lanes\s*=' })
@@ -799,7 +799,7 @@ function Get-DeepLiveLanes {
       # The running Board queue can leave a lane off its dispatch rotation while it is only held, not retired.
       # Only its explicit "G, H, J out of service" notice can retire lanes in this older inventory format.
       $retired = @(
-        foreach ($mark in [regex]::Matches($scriptText, '(?m)^\s*#[^\r\n]*?\b([A-J](?:,\s*[A-J])*)\s+out of service\b')) {
+        foreach ($mark in [regex]::Matches($scriptText, '(?m)^\s*#[^\r\n]*?\b([A-L](?:,\s*[A-L])*)\s+out of service\b')) {
           foreach ($letter in ($mark.Groups[1].Value -split ',\s*')) { "board_$($letter.ToLowerInvariant())" }
         }
       )
@@ -813,7 +813,7 @@ function New-DeepCandidate($kind, $dir, $guard, $lane = '', $issue = '', $hours 
 }
 function Get-DeepCandidates {
   $live = @(Get-DeepLiveLanes)
-  foreach ($lane in (Get-DeepChildren $root '\Aboard(?:_[b-j])?\z')) {
+  foreach ($lane in (Get-DeepChildren $root '\Aboard(?:_[b-l])?\z')) {
     foreach ($copy in (Get-DeepChildren $lane.FullName '\Arepo-kept-[0-9a-z-]+\z')) {
       New-DeepCandidate 'kept checkout' $copy $lane $lane.Name
     }
@@ -833,7 +833,7 @@ function Get-DeepCandidates {
       }
     }
   }
-  foreach ($dir in (Get-DeepChildren $root '\Arepo-mirror-[b-j]\.git\z')) {
+  foreach ($dir in (Get-DeepChildren $root '\Arepo-mirror-[b-l]\.git\z')) {
     $lane = 'board_' + $dir.Name.Substring(12, 1)
     if ($lane -notin $live) { New-DeepCandidate 'retired mirror' $dir $dir.Parent $lane }
   }
@@ -1334,7 +1334,7 @@ try {
   }
   # The board lanes and the recorded Workhorse runs share the first quarter of the budget, one lane at a time, in turn
   # from where the last capped run stopped (review of PR 1592: they ran before any cap check).
-  $lanes = @(@('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j') + $slots + @('work217-runs'))
+  $lanes = @(@('board','board_b','board_c','board_d','board_e','board_f','board_g','board_h','board_i','board_j','board_k','board_l') + $slots + @('work217-runs'))
   foreach ($lane in (Get-Rotated $lanes $lanes $resumeAt.lane)) {
     if (Test-DeepTarget) { break }
     if (Test-JanitorCap 'lane' $lane ([int]($capSeconds / 4))) { break }

@@ -1,0 +1,382 @@
+{
+ "source": "Ryan, Dec 1 2026 20:18 to 20:47 UTC, listening page https://claude.ai/artifact/FVGZtcgSmwoeWZwjK8jYWj (rev 22bad8b2)",
+ "picks": {
+  "battle_ambient_bed_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "boom_l_directorate_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "boom_l_eclipse_waveh": {
+   "pick": "t4",
+   "note": "t4 then t2"
+  },
+  "boom_l_hullbreaker_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "boom_l_sunward_waveh": {
+   "pick": "t1",
+   "note": ""
+  },
+  "boom_medium_metal_waveh_more": {
+   "pick": "t3",
+   "note": ""
+  },
+  "boom_pop_metal_waveh_more": {
+   "pick": "t2",
+   "note": ""
+  },
+  "boom_s_directorate_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "boom_s_eclipse_waveh": {
+   "pick": "t1",
+   "note": ""
+  },
+  "boom_s_hullbreaker_waveh": {
+   "pick": "t1",
+   "note": ""
+  },
+  "boom_s_sunward_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "boom_small_metal_waveh_more": {
+   "pick": "t1",
+   "note": ""
+  },
+  "chunk_cool_directorate_waveh": {
+   "pick": "none",
+   "note": "just static sounds again"
+  },
+  "chunk_cool_eclipse_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "chunk_cool_hullbreaker_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "chunk_cool_sunward_waveh": {
+   "pick": "t1",
+   "note": ""
+  },
+  "craft_engine_chorus_waveh": {
+   "pick": "none",
+   "note": "t4 is closest bnut this sounds like motorcycles"
+  },
+  "craft_engine_directorate_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "craft_engine_eclipse_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "craft_engine_glasswright_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "craft_engine_hullbreaker_waveh": {
+   "pick": "none",
+   "note": "these hurt my ears with the static sputter"
+  },
+  "craft_engine_sunward_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "death_bed_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "death_crack_directorate_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "death_crack_sunward_waveh": {
+   "pick": "t4",
+   "note": "rest are not usable"
+  },
+  "death_metal_break_waveh_more": {
+   "pick": "t1",
+   "note": ""
+  },
+  "death_metal_crack_f3_waveh_more": {
+   "pick": "none",
+   "note": "t1 is best of the bunch"
+  },
+  "death_powerdown_eclipse_waveh": {
+   "pick": "t1",
+   "note": ""
+  },
+  "death_powerdown_hullbreaker_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "death_powerdown_sunward_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "death_run_directorate_waveh": {
+   "pick": "t4",
+   "note": "others sound staticky"
+  },
+  "death_run_eclipse_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "death_run_hullbreaker_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "death_run_sunward_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "death_sunward_magazine_waveh_more": {
+   "pick": "t2",
+   "note": ""
+  },
+  "death_tail_directorate_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "death_tail_eclipse_waveh": {
+   "pick": "none",
+   "note": "i dont understand why we'd have stone gridning here?"
+  },
+  "death_tail_hullbreaker_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "death_tail_sunward_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "death_vent_directorate_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "death_vent_eclipse_waveh": {
+   "pick": "none",
+   "note": "t3 is close"
+  },
+  "death_vent_hullbreaker_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "death_vent_sunward_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "hit_glance_bio_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "hit_glance_glass_waveh": {
+   "pick": "t1",
+   "note": "t1 is better, rest sound static"
+  },
+  "hit_glance_metal_waveh": {
+   "pick": "none",
+   "note": "sounds are all kind of sharp and hurt ears as static"
+  },
+  "hit_glance_obsidian_waveh": {
+   "pick": "none",
+   "note": "yeah gfetting static again"
+  },
+  "hit_heavy_bio_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "hit_heavy_glass_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "hulk_vent_directorate_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "hulk_vent_eclipse_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "hulk_vent_hullbreaker_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "hulk_vent_sunward_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "imp_gauss_slug_waveh_more": {
+   "pick": "t4",
+   "note": ""
+  },
+  "imp_patter_hull_waveh_more": {
+   "pick": "none",
+   "note": ""
+  },
+  "lance_charge_directorate_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "lance_charge_glasswright_waveh": {
+   "pick": "t1",
+   "note": "agree with rest usable too"
+  },
+  "lance_charge_sunward_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "salvo_tail_waveh": {
+   "pick": "none",
+   "note": "t4 and t1 are better but agree"
+  },
+  "shd_break_energy_waveh_more": {
+   "pick": "t4",
+   "note": ""
+  },
+  "shield_hit_chorus_waveh": {
+   "pick": "t1",
+   "note": "do chorus have shield? i like using this for eclipse if not"
+  },
+  "shield_hit_directorate_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "shield_hit_eclipse_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "shield_hit_glasswright_waveh": {
+   "pick": "none",
+   "note": "sound very plain"
+  },
+  "shield_hit_hullbreaker_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "shield_hit_sunward_waveh": {
+   "pick": "none",
+   "note": "these are all bad and sound like one little kid hitting a drum"
+  },
+  "ship_engine_chorus_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "ship_engine_directorate_waveh": {
+   "pick": "t2",
+   "note": ""
+  },
+  "ship_engine_eclipse_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "ship_engine_glasswright_waveh": {
+   "pick": "none",
+   "note": "t2 and 3 are closer "
+  },
+  "ship_engine_hullbreaker_waveh": {
+   "pick": "none",
+   "note": "it sounds like driving a car on a rocky road right now, not a ship engine. "
+  },
+  "ship_engine_sunward_waveh": {
+   "pick": "t1",
+   "note": ""
+  },
+  "torp_charge_heavy_rocket_waveh": {
+   "pick": "t4",
+   "note": ""
+  },
+  "torp_charge_rocket_waveh": {
+   "pick": "none",
+   "note": "t3 is really sharp and hurts my ears"
+  },
+  "torp_charge_star_waveh": {
+   "pick": "t3",
+   "note": ""
+  },
+  "weapon_body_crystal_waveh": {
+   "pick": "none",
+   "note": "t4 is goodish but redo"
+  },
+  "weapon_body_obsidian_waveh": {
+   "pick": "none",
+   "note": "t1 and t2 are close"
+  },
+  "weapon_body_organic_waveh": {
+   "pick": "none",
+   "note": ""
+  },
+  "wep_chorus_thorn_waveh_more": {
+   "pick": "t1",
+   "note": ""
+  },
+  "wep_craft_bombs_waveh_more": {
+   "pick": "t2",
+   "note": "t1 too shrill"
+  },
+  "wep_directorate_ion_beam_waveh_more": {
+   "pick": "t3",
+   "note": ""
+  },
+  "wep_eclipse_doom_charge_waveh_more": {
+   "pick": "t4",
+   "note": ""
+  },
+  "wep_eclipse_doom_waveh_more": {
+   "pick": "t4",
+   "note": ""
+  },
+  "wep_eclipse_nlance_waveh_more": {
+   "pick": "t2",
+   "note": ""
+  },
+  "wep_hullbreaker_rockets_b_waveh_more": {
+   "pick": "t1",
+   "note": ""
+  },
+  "wep_ithar_pulsar_waveh_more": {
+   "pick": "none",
+   "note": ""
+  },
+  "wep_ithar_startorp_waveh_more": {
+   "pick": "t4",
+   "note": "t1 hurts my ears"
+  },
+  "wep_sunward_battery_waveh_more": {
+   "pick": "t1",
+   "note": ""
+  },
+  "wep_sunward_lance_beam_waveh_more": {
+   "pick": "t4",
+   "note": ""
+  },
+  "wep_sunward_torp_launch_waveh_more": {
+   "pick": "t2",
+   "note": ""
+  },
+  "wreck_bio_waveh": {
+   "pick": "t4",
+   "note": "t4 and then t2, t4 sounds the most organic"
+  },
+  "wreck_glass_waveh": {
+   "pick": "none",
+   "note": "t3 sounds like the same clicking sound we use for our menu. t2 is the closest but still not perfect"
+  },
+  "wreck_metal_waveh": {
+   "pick": "t4",
+   "note": "agree with t3 and t2 as usable but t4 best"
+  }
+ },
+ "shield_rule": "Chorus and Eclipse have no shields (tables.json ion lessons), so shield_hit_chorus and shield_hit_eclipse are not wired for them. Ryan (Dec 1 20:51 UTC): \"t4 from chorus shield should be glasswright shield and t1 should be sunward shield\". So shield_hit_chorus t1 is the Sunward shield hit and shield_hit_chorus t4 is the Glasswright shield hit; both leave the redo list. shield_hit_eclipse is dropped.",
+ "reassign": {
+  "shield_hit_sunward_waveh": "shield_hit_chorus_waveh t1",
+  "shield_hit_glasswright_waveh": "shield_hit_chorus_waveh t4"
+ }
+}

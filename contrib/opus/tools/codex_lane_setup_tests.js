@@ -55,7 +55,7 @@ function node.exe {
   return $script:solo.Dequeue()
 }
 function Start-Sleep { param([int]$Seconds) $script:sleeps += $Seconds }
-foreach ($lane in 'G','H','I','J') {
+foreach ($lane in 'G','H','I','J','K','L') {
   $script:ram = [Collections.Queue]::new(@(5GB, (6GB - 1), 6GB, 6GB, 6GB))
   $script:solo = [Collections.Queue]::new(@('busy','busy','clear'))
   $script:reads = @(); $script:sleeps = @()
@@ -116,7 +116,7 @@ Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, PC paus
     write(refusal, definition(runner, 'Assert-CodexGpuRefusal') + `
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
-foreach ($lane in 'G','H','I','J') {
+foreach ($lane in 'G','H','I','J','K','L') {
   try { Assert-CodexGpuRefusal $lane $root } catch {
     if ($_.Exception.Message -match 'Refresh tools_live from main') { continue }
     throw
@@ -125,8 +125,16 @@ foreach ($lane in 'G','H','I','J') {
 }
 $helper = Join-Path $root 'tools_live/aaaaaaaaaaaa/pc/gpu_slots.js'
 [IO.File]::WriteAllText($helper, "exports.codeOnlyLane = lane => /^[C-J]$/.test(lane) ? lane : '';")
-foreach ($lane in 'G','H','I','J') { Assert-CodexGpuRefusal $lane $root }
-Write-Output 'PASS G to J refuse an older canonical watchdog and accept a code-only watchdog'
+foreach ($lane in 'K','L') {
+  try { Assert-CodexGpuRefusal $lane $root } catch {
+    if ($_.Exception.Message -match 'Refresh tools_live from main') { continue }
+    throw
+  }
+  throw "a ten-lane tools_live copy allowed lane $lane"
+}
+[IO.File]::WriteAllText($helper, "exports.codeOnlyLane = lane => /^[C-L]$/.test(lane) ? lane : '';")
+foreach ($lane in 'G','H','I','J','K','L') { Assert-CodexGpuRefusal $lane $root }
+Write-Output 'PASS G to L refuse an older canonical watchdog and accept a code-only watchdog'
 `);
     console.log(ps(refusal));
 
