@@ -24,6 +24,8 @@ check((stage5.match(/RENDER DONE/g) || []).length >= 3, '5_paint_bake.bat must c
 check(stage5.includes('render pass 1') && stage5.includes('render pass 2') && stage5.includes('render pass 3'),
   '5_paint_bake.bat FAILED lines must name each render pass');
 check(stage5.includes('exit /b 1'), '5_paint_bake.bat must exit non-zero on a failed step');
+check(stage5.includes('stack_cover_selftest.py') && stage5.includes('log_stack_cover.txt'),
+  '5_paint_bake.bat must run the issue 2431 stack cover selftest before a paint-stack bake');
 const bench = read(path.join(ROOT, 'tools/pc/jobs/bench207_scene_gate.bat'));
 check(bench.includes('bench207_settings.txt'), 'bench207_scene_gate.bat must read its hi and env folders from settings');
 check(bench.includes('FAILED: %FAILMSG%') && bench.includes(':fail') && bench.includes('exit /b 1'),
@@ -216,7 +218,8 @@ console.log('Evidence: ' + root);
 const fixtureRepo = path.join(root, 'scripts');
 for (const file of ['tools/recipe/5_paint_bake.bat', 'tools/recipe/env.bat', 'tools/pc/jobs/bench207_scene_gate.bat',
   'tools/blender/r209/bakeAb6.py', 'tools/blender/r209/bake_sheet.py', 'tools/blender/r209/render.py',
-  'tools/blender/r209/close6.py', 'tools/recipe/surface_check.py', 'tools/recipe/detail_check.py']) {
+  'tools/blender/r209/close6.py', 'tools/recipe/surface_check.py', 'tools/recipe/detail_check.py',
+  'tools/recipe/stack_cover_selftest.py']) {
   const dest = path.join(fixtureRepo, file);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(path.join(ROOT, file), dest);

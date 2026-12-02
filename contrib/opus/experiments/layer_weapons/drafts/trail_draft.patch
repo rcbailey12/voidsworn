@@ -1,0 +1,519 @@
+diff --git a/godot/fx/fx_weapons.gd b/godot/fx/fx_weapons.gd
+index d83557f7..7fc64be7 100644
+--- a/godot/fx/fx_weapons.gd
++++ b/godot/fx/fx_weapons.gd
+@@ -479,6 +479,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
+ 			var ft: float = dist / spd + hull_delay
+ 			ti = tf + ft
+ 			fx.flight_streak(from, tf, ft, col, 8.0 * power, 3.2 * ka, 0.60 * ka * (1.2 if w >= 3 else 1.0), BOLT_SHELL, dv / ft, 0.0, 0.0, (4.0 if w >= 3 else 3.4) * size, 26.0 * size, ti if contact else 0.0)
++			var LYT = LAYERS.mod("trail")   # issue 2436 trail layer: the shell's hot wake
++			if LYT != null:
++				LYT.shell_wake(fx, from, dv / ft, tf, ti if contact else tf + ft, col, ka, w >= 3)
+ 			fx.light(from + mn * 1.5 * ka, tf, 0.22, 7.8, col.lerp(Color.WHITE, 0.4), 0)
+ 			fx.shake(tf, 0.03, from)
+ 		"auto":
+@@ -597,6 +600,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
+ 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
+ 			_burst(fx, from, dir, tf, 4.5 * ka, "flash", 0.28, col, 3.6, 22.0)
+ 			fx.rib(from, dir, dist, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.85, rk)
++			var LYT = LAYERS.mod("trail")   # issue 2436 trail layer: the beam's heat channel
++			if LYT != null:
++				LYT.beam_wake(fx, from, to, tf, dur, col, ka, wd)
+ 			_beam_ends(fx, from, to, tf, dur, col, beam_end_col, ka, lk == "doom")
+ 			fx.light(from + dir * 1.5 + mn * ka, tf, dur, 6.0, col, 1)
+ 			if lk == "doom":
+@@ -746,6 +752,10 @@ static func _gauss_wake(fx, from: Vector3, to: Vector3, t: float, col: Color, k:
+ 	var dist := maxf(dv.length(), 0.01)
+ 	var flight: float = flight_override if flight_override > 0.0 else dist / (650.0 * fx.unit)
+ 	fx.null_trace(from, to, t, flight, col, k, contact_at)
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer: the displaced-gas wake (keeps main's lenses)
++	if LYT != null:
++		LYT.gauss_wake(fx, from, to, t, flight, col, k, contact_at)
++		return
+ 	if fx.quality == "max":
+ 		for j in 4:
+ 			var u := (float(j) + 0.5) / 4.0
+@@ -1607,6 +1617,10 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
+ 				var axis: Vector3 = p["axis"]
+ 				tail -= axis * maxf((tail - (p["c"] as Vector3)).dot(axis) + 2.0 * k * fx.unit, 0.0)
+ 				smoke_vel -= axis * maxf(smoke_vel.dot(axis), 0.0)
++			var LYT = LAYERS.mod("trail")   # issue 2436 trail layer: rolling soot
++			if LYT != null:
++				LYT.projectile_exhaust_rocket_smoke(fx, p, tail, tt, smoke, smoke_vel, ROCKET_SMOKE_LIFE)
++				continue
+ 			# Premultiplied smoke, not light or flame. Stretch along the real nozzle path.
+ 			fx.spr(tail, tt, ROCKET_SMOKE_LIFE, smoke, 0.62, k * 1.6, k * 4.0, SH.ROCKET_SMOKE,
+ 				smoke_vel, 0.8, 0.0, 0.0, 13.0)
+@@ -1641,6 +1655,10 @@ static var _kit_trail_code := ""
+ 
+ 
+ static func _kit_trail_start(fx, p: Dictionary, fac: Dictionary) -> void:
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer: the drive plume
++	if LYT != null:
++		LYT.kit_trail_start(fx, p, fac)
++		return
+ 	var mi := MeshInstance3D.new()
+ 	mi.name = "fx_kit_trail"
+ 	mi.top_level = true
+@@ -1670,6 +1688,9 @@ static func _kit_trail_start(fx, p: Dictionary, fac: Dictionary) -> void:
+ 
+ 
+ static func kit_trail_shader_code() -> String:
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer
++	if LYT != null:
++		return LYT.kit_trail_code()
+ 	if _kit_trail_code.is_empty():
+ 		_kit_trail_code = SH.kit_trail_code(KIT_TRAIL_PTS)
+ 	return _kit_trail_code
+@@ -1677,6 +1698,9 @@ static func kit_trail_shader_code() -> String:
+ 
+ # One strip for every kit trail, built once: point i at VERTEX.x = i, its two sides at UV.y -0.5 and +0.5.
+ static func kit_trail_strip(fx) -> ArrayMesh:
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer
++	if LYT != null:
++		return LYT.kit_trail_strip(fx)
+ 	if fx.dstate.has("kit_trail_strip"):
+ 		return fx.dstate["kit_trail_strip"]
+ 	var verts := PackedVector3Array(); var uv := PackedVector2Array(); var idx := PackedInt32Array()
+@@ -1697,6 +1721,10 @@ static func kit_trail_strip(fx) -> ArrayMesh:
+ 
+ 
+ static func _kit_trail_push(fx, p: Dictionary) -> void:
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer
++	if LYT != null:
++		LYT.kit_trail_push(fx, p)
++		return
+ 	var node = p["mesh"]
+ 	if not is_instance_valid(node) or not (node as Node3D).visible:
+ 		return
+@@ -1709,6 +1737,10 @@ static func _kit_trail_push(fx, p: Dictionary) -> void:
+ 
+ 
+ static func _kit_trails_update(fx) -> void:
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer (also steps the shell, gauss and beam wakes)
++	if LYT != null:
++		LYT.kit_trails_update(fx)
++		return
+ 	var all: Array = []
+ 	for p in fx.dstate.get("proj", []):
+ 		if p.has("trail"):
+@@ -1743,6 +1775,10 @@ static func _kit_trails_update(fx) -> void:
+ 
+ # The samples go to the material as a small uniform array; the strip mesh never changes (issue 1558 item 8).
+ static func _kit_trail_upload(t: Dictionary) -> void:
++	var LYT = LAYERS.mod("trail")   # issue 2436 trail layer
++	if LYT != null:
++		LYT.kit_trail_upload(t)
++		return
+ 	var hist: Array = t["hist"]
+ 	var pts := PackedVector4Array()
+ 	pts.resize(KIT_TRAIL_PTS)
+diff --git a/godot/fx/layers/trail.gd b/godot/fx/layers/trail.gd
+index 002005fd..e54c9445 100644
+--- a/godot/fx/layers/trail.gd
++++ b/godot/fx/layers/trail.gd
+@@ -1,3 +1,404 @@
+ # Issue 2436, the trail layer of the layered weapon effects. Loaded only when VS_LAYER_SPLIT names "trail" or "all"
+ # (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
++#
++# What a round leaves behind in flight, drawn as one "wake" ribbon per round (one draw call, a shared fixed strip mesh,
++# the samples in a uniform array; the same route as the kit trail of issue 1558 item 8):
++#   torpedo plume   the kit torpedo's drive exhaust: a hot core for its first 0.2 s, then faction colour that widens,
++#                   deepens and breaks into wisps (Sunward ember gold); a few slow embers drop off it.
++#   rocket plume    Ashfall rockets: a shorter coughing flame tongue on the sooty smoke (the smoke keeps main's colour
++#                   and life; it grows a little wider and drifts apart).
++#   shell wake      the macro shell's hot line: white-gold right behind the shell, cooling to deep ember red in 0.45 s.
++#   gas wake        the gauss slug's displaced gas: a faint rim-lit tube that widens around the path and thins out.
++#   heat channel    a lance, ion, pulsar or doom beam: a heat sheath along the beam that lingers and cools after it.
++# The sampling is by time, not by frame, so the wake has the same length at 60 or 144 frames a second.
++# Flame rules: the hot core stays under 0.25 s and every luminous wake ends by 0.60 s. No flame or smoke is added on
++# Glasswright, Eclipse or Chorus rounds (their wakes are light only; Eclipse gauss is a gas tube, never smoke).
+ extends RefCounted
++
++const SH := preload("res://fx/fx_shaders.gd")
++const POOLS := preload("res://fx/fx_pool.gd")
++
++const PTS := 40   # samples a wake can hold (the strip has this many point pairs)
++enum Wake { TORP, ROCKET, SHELL, GAS, BEAM }
++# seconds a wake sample lives, per kind (all under the 0.70 s flame cap; the torpedo one also clears the
++# weapon_layers_check rule that a round's flight layers are gone 0.55 s after contact)
++const LIFE := {Wake.TORP: 0.50, Wake.ROCKET: 0.36, Wake.SHELL: 0.45, Wake.GAS: 0.60, Wake.BEAM: 0.50}
++# brightness (eng.a), and the on-screen width floor in 1080-line pixels (a floored wake dims as it grows)
++const GAIN := {Wake.TORP: 1.0, Wake.ROCKET: 0.9, Wake.SHELL: 0.85, Wake.GAS: 0.55, Wake.BEAM: 0.55}
++const FLOOR_PX := {Wake.TORP: 5.0, Wake.ROCKET: 4.0, Wake.SHELL: 3.0, Wake.GAS: 4.0, Wake.BEAM: 5.0}
++const EMBER_RATE := 9.0   # torpedo embers a second (high and max quality only)
++
++static var _code := ""
++
++
++static func clear_static() -> void:
++	_code = ""
++
++
++# ---------------------------------------------------------------- shader
++
++static func wake_code() -> String:
++	if not _code.is_empty():
++		return _code
++	_code = """
++shader_type spatial;
++render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled, skip_vertex_transform;
++""" + SH.COMMON + """
++uniform vec4 pts[%d];
++uniform int count = 0;
++uniform float life = 0.5;
++uniform vec4 eng = vec4(1.0);
++uniform vec3 widths = vec3(0.1, 0.3, 0.0);
++uniform float trail_style = 0.0;
++uniform int wake = 0;
++uniform float floor_px = 4.0;
++uniform vec4 contact_plane = vec4(0.0);
++varying vec4 vInfo;
++varying float vBoost;
++void vertex() {
++	int n = max(count, 1);
++	int i = int(VERTEX.x + 0.5);
++	int k = min(i, n - 1);
++	vec3 wp = pts[k].xyz;
++	vec3 wd = snorm(pts[max(k - 1, 0)].xyz - pts[min(k + 1, n - 1)].xyz);
++	float age = scene_t - pts[k].w;
++	float s = clamp(age / max(life, 0.001), 0.0, 1.0);
++	float w = mix(widths.x, widths.y, spow(s, 0.55));
++	wp -= contact_plane.xyz * max(dot(wp, contact_plane.xyz) - contact_plane.w, 0.0);
++	vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - wp));
++	float depth = max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01);
++	float flo = px_world(floor_px, depth, PROJECTION_MATRIX);
++	float boost = 1.0;
++	if (w < flo) {
++		boost = clamp(spow(flo / max(w, 1e-5), -0.6), 0.12, 1.0);
++		w = flo;
++	}
++	w = i < n ? w : 0.0;
++	wp += side * UV.y * w;
++	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
++	vInfo = vec4(age, UV.y * 2.0, float(k) / max(float(n - 1), 1.0), s);
++	vBoost = boost;
++}
++void fragment() {
++	float age = vInfo.x; float xs = vInfo.y; float x = abs(xs); float along = vInfo.z; float s = vInfo.w;
++	float seed = widths.z;
++	// noise keyed to the moment a piece of the wake was laid down, so the gas keeps its shape and churns slowly
++	float born = scene_t - age;
++	float drift = scene_t * mix(1.0, 0.35, fx_calm);
++	float n1 = fbm(vec2(born * 11.0 + seed * 7.0, xs * 1.4 + drift * 0.8));
++	float n2 = fbm(vec2(born * 29.0 - seed * 3.0, xs * 2.8 - drift * 1.3));
++	float n = 0.6 * n1 + 0.4 * n2;
++	vec3 hot = mix(eng.rgb, vec3(1.0, 0.97, 0.9), 0.62);
++	vec3 deep = eng.rgb * eng.rgb;
++	vec3 c = vec3(0.0);
++	float fade = spow(1.0 - s, 1.5);
++	if (wake == 0 || wake == 1) {
++		// drive plume: hot core first (under 0.25 s), then the faction colour widens, deepens and frays into wisps
++		float heat = 1.0 - smoothstep(0.0, wake == 1 ? 0.10 : 0.20, age);
++		float core = exp(-x * x * 16.0) * (0.25 + 0.75 * heat);
++		float body = exp(-x * x * 2.3);
++		float wisp = smoothstep(0.18, 0.72, n + 0.38 - s * 0.62);
++		vec3 col = mix(eng.rgb, deep, smoothstep(0.05, 0.75, s));
++		c = col * body * wisp * 1.15 + hot * core * (1.0 + 1.2 * heat);
++		if (int(trail_style + 0.5) == 1) {
++			c *= 0.55 + 0.45 * mix(cough(scene_t - s * 3.0, seed), 0.75, fx_calm);
++		}
++		c *= smoothstep(0.0, 0.03, along + age * 4.0);
++	} else if (wake == 2) {
++		// shell wake: white-gold right behind the shell, cooling to deep ember red, its edge rippled by the wake
++		float heat = 1.0 - smoothstep(0.0, 0.16, age);
++		float core = exp(-x * x * 22.0);
++		float body = exp(-x * x * 3.2) * smoothstep(0.2, 0.8, n + 0.32 - s * 0.6);
++		vec3 col = mix(hot, eng.rgb, smoothstep(0.0, 0.10, age));
++		col = mix(col, deep * 0.8, smoothstep(0.15, 0.7, s));
++		c = col * (core * (0.55 + 1.6 * heat) + body * 0.55);
++		fade = spow(1.0 - s, 1.35);
++	} else if (wake == 3) {
++		// displaced gas: a faint tube, bright at its rim, that opens out and thins
++		float rim = exp(-spow(abs(x - 0.72) / 0.17, 2.0));
++		float fill = 0.22 * exp(-x * x * 3.0);
++		float br = smoothstep(0.12, 0.7, n + 0.22);
++		vec3 col = mix(vec3(1.0), eng.rgb, 0.5 + 0.35 * s);
++		c = col * (rim * 0.95 + fill) * br;
++		fade = spow(1.0 - s, 1.25) * smoothstep(0.0, 0.025, age);
++		c *= smoothstep(0.0, 0.05, along) * smoothstep(1.0, 0.95, along);
++	} else {
++		// beam heat channel: a sheath while the beam holds, then a lingering channel that cools and frays
++		float on = age < 0.0 ? 1.0 : 0.0;
++		float heat = on > 0.5 ? 0.3 : 1.0 - smoothstep(0.0, 0.22, age);
++		float body = exp(-x * x * 2.2) * smoothstep(0.15, 0.75, n + 0.3 - s * 0.45);
++		float core = exp(-x * x * 12.0) * heat;
++		vec3 col = mix(mix(eng.rgb, vec3(1.0), 0.35), deep, smoothstep(0.0, 0.8, s));
++		c = col * body * (0.35 + 0.8 * heat) + hot * core * 0.6;
++		fade = on > 0.5 ? 0.55 : spow(1.0 - s, 1.3);
++		c *= smoothstep(0.0, 0.04, along) * smoothstep(1.0, 0.96, along);
++	}
++	ALBEDO = clamp(c * fade * eng.a * vBoost * fx_gain, 0.0, 512.0);
++}
++""" % PTS
++	return _code
++
++
++# One strip for every wake, built once: point i at VERTEX.x = i, its two sides at UV.y -0.5 and +0.5.
++static func wake_strip(fx) -> ArrayMesh:
++	if fx.dstate.has("lw_wake_strip"):
++		return fx.dstate["lw_wake_strip"]
++	var verts := PackedVector3Array(); var uv := PackedVector2Array(); var idx := PackedInt32Array()
++	for i in PTS:
++		for sd in [-0.5, 0.5]:
++			verts.append(Vector3(float(i), 0.0, 0.0)); uv.append(Vector2(0.0, sd))
++	for i in PTS - 1:
++		var q := i * 2
++		idx.append_array(PackedInt32Array([q, q + 1, q + 3, q, q + 3, q + 2]))
++	var arr := []
++	arr.resize(Mesh.ARRAY_MAX)
++	arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_TEX_UV] = uv; arr[Mesh.ARRAY_INDEX] = idx
++	var mesh := ArrayMesh.new()
++	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
++	mesh.custom_aabb = POOLS.BIG
++	fx.dstate["lw_wake_strip"] = mesh
++	return mesh
++
++
++static func _wake_mi(fx, kind: int, col: Color, w0: float, w1: float, seed: float, style := 0) -> MeshInstance3D:
++	if not fx.dstate.has("lw_wake_mat"):
++		fx.dstate["lw_wake_mat"] = fx.mat(wake_code(), 1, "", "trail layer wake")
++	var mat := (fx.dstate["lw_wake_mat"] as ShaderMaterial).duplicate() as ShaderMaterial
++	mat.set_shader_parameter("wake", kind)
++	mat.set_shader_parameter("life", float(LIFE[kind]))
++	mat.set_shader_parameter("trail_style", float(style))
++	mat.set_shader_parameter("floor_px", float(FLOOR_PX[kind]))
++	mat.set_shader_parameter("eng", Vector4(col.r, col.g, col.b, float(GAIN[kind])))
++	mat.set_shader_parameter("widths", Vector3(w0, w1, seed))
++	mat.set_shader_parameter("count", 0)
++	var mi := MeshInstance3D.new()
++	mi.name = "fx_trail_wake"
++	mi.top_level = true
++	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	mi.material_override = mat
++	mi.mesh = wake_strip(fx)
++	mi.extra_cull_margin = 16384.0
++	mi.visible = false
++	fx.add_child(mi)
++	mi.global_transform = Transform3D.IDENTITY
++	return mi
++
++
++static func _upload(mi: MeshInstance3D, pts: PackedVector4Array, n: int) -> void:
++	var m := mi.material_override as ShaderMaterial
++	m.set_shader_parameter("pts", pts)
++	m.set_shader_parameter("count", n)
++
++
++# ---------------------------------------------------------------- torpedo and rocket plumes (the kit trail route)
++
++static func kit_trail_code() -> String:
++	return wake_code()
++
++
++static func kit_trail_strip(fx) -> ArrayMesh:
++	return wake_strip(fx)
++
++
++static func kit_trail_start(fx, p: Dictionary, fac: Dictionary) -> void:
++	var rockets := String(p["lk"]) == "rockets"
++	var kind: int = Wake.ROCKET if rockets else Wake.TORP
++	var style: int = 1 if String(fac.get("engine_extra", "")) == "soot" else int(fac.get("trail", 0))
++	var r: float = 0.17 * float(p["k"]) * fx.unit * (0.55 if rockets else 1.0)
++	var eng: Color = p["eng"]
++	var w0 := r * (1.6 if rockets else 2.0)
++	var w1 := r * (4.8 if rockets else 7.0)
++	var mi := _wake_mi(fx, kind, eng, w0, w1, float(p["seed"]), style)
++	var mat := mi.material_override as ShaderMaterial
++	if p.has("axis"):
++		var axis: Vector3 = p["axis"]
++		mat.set_shader_parameter("contact_plane", Vector4(axis.x, axis.y, axis.z, axis.dot(p["c"])))
++	p["trail"] = {"mi": mi, "hist": [], "r": r, "eng": eng, "seed": float(p["seed"]), "fading": false,
++		"life": float(LIFE[kind]), "ember": 0.0, "torp": not rockets}
++
++
++static func kit_trail_push(fx, p: Dictionary) -> void:
++	var node = p["mesh"]
++	if not is_instance_valid(node) or not (node as Node3D).visible:
++		return
++	var t: Dictionary = p["trail"]
++	var hist: Array = t["hist"]
++	var at: Vector3 = (node as Node3D).global_transform * Vector3(float(node.get_meta("wake_nozzle", -1.3)), 0, 0)
++	var life: float = t.get("life", 0.5)
++	var step := life / float(PTS - 3)
++	# the head sample rides the nozzle; a new fixed sample is laid down every `step` seconds, whatever the frame rate
++	if hist.size() < 2 or fx.now - float(hist[1][1]) >= step:
++		if hist.is_empty() or (hist[0][0] as Vector3).distance_to(at) > 0.005 * fx.unit:
++			hist.push_front([at, fx.now])
++	else:
++		hist[0] = [at, fx.now]
++	t["dirty"] = true
++	if bool(t.get("torp", false)) and fx.quality != "low" and hist.size() >= 2:
++		_embers(fx, p, t, at, hist)
++
++
++# A few slow embers drop off the plume: round motes that drift back and cool, never straight-line sparks.
++static func _embers(fx, p: Dictionary, t: Dictionary, at: Vector3, hist: Array) -> void:
++	var last: float = t.get("ember_t", fx.now)
++	t["ember_t"] = fx.now
++	var due: float = float(t["ember"]) + clampf(fx.now - last, 0.0, 0.1) * EMBER_RATE
++	var back: Vector3 = (hist[1][0] as Vector3) - at
++	if back.length() < 1e-4:
++		t["ember"] = minf(due, 1.0)
++		return
++	back = back.normalized()
++	var k: float = p["k"]
++	var eng: Color = t["eng"]
++	while due >= 1.0:
++		due -= 1.0
++		var off: Vector3 = back * (0.6 + fx.rng.randf() * 1.6) * k * fx.unit
++		var vel: Vector3 = back * (1.2 + fx.rng.randf()) * k * fx.unit + fx.rdir() * 0.9 * k * fx.unit
++		fx.spr(at + off, fx.now, 0.45 + fx.rng.randf() * 0.35, eng, 1.1, 0.10 * k, 0.04 * k, 19, vel, 1.6)
++	t["ember"] = due
++
++
++static func kit_trails_update(fx) -> void:
++	var all: Array = []
++	for p in fx.dstate.get("proj", []):
++		if p.has("trail"):
++			all.append(p["trail"])
++	var fading: Array = fx.dstate.get("ptrails", [])
++	for t in fading:
++		t["fading"] = true
++	all.append_array(fading)
++	var keep: Array = []
++	for t in all:
++		var hist: Array = t["hist"]
++		var life: float = t.get("life", 0.5)
++		while not hist.is_empty() and (hist.size() > PTS or fx.now - float(hist.back()[1]) >= life):
++			hist.pop_back()
++			t["dirty"] = true
++		var mi: MeshInstance3D = t["mi"]
++		if not is_instance_valid(mi):
++			continue
++		var is_fading: bool = t.get("fading", false)
++		if is_fading and hist.size() < 2:
++			mi.queue_free()
++			continue
++		if is_fading:
++			keep.append(t)
++		mi.visible = hist.size() >= 2
++		if not mi.visible:
++			continue
++		if t.get("dirty", false):
++			t["dirty"] = false
++			kit_trail_upload(t)
++	fx.dstate["ptrails"] = keep
++	_wakes_update(fx)
++
++
++static func kit_trail_upload(t: Dictionary) -> void:
++	var hist: Array = t["hist"]
++	var pts := PackedVector4Array()
++	pts.resize(PTS)
++	var n := mini(hist.size(), PTS)
++	for i in PTS:
++		var h: Array = hist[mini(i, n - 1)]
++		var at: Vector3 = h[0]
++		pts[i] = Vector4(at.x, at.y, at.z, float(h[1]))
++	_upload(t["mi"], pts, n)
++
++
++# Rockets: main's sooty smoke (same colour and life, the weapon_layers_check rule), a little wider as it spreads and
++# drifting apart, so the plume reads as rolling soot, not a row of equal puffs. Other rounds keep main's puffs.
++static func projectile_exhaust_rocket_smoke(fx, p: Dictionary, tail: Vector3, tt: float, smoke: Color, smoke_vel: Vector3,
++		life: float) -> void:
++	var k: float = p["k"]
++	var u: float = fx.rng.randf()
++	var spread: Vector3 = fx.rdir() * (0.7 + 0.6 * u) * k * fx.unit
++	if p.has("axis"):
++		var axis: Vector3 = p["axis"]
++		spread -= axis * maxf(spread.dot(axis), 0.0)
++	fx.spr(tail, tt, life, smoke, 0.58 + 0.12 * u, k * 1.3, k * (4.4 + 1.4 * u), SH.ROCKET_SMOKE,
++		smoke_vel + spread, 1.1, 0.0, 0.0, 13.0)
++
++
++# ---------------------------------------------------------------- analytic wakes (shell, gauss, beam)
++# A round drawn by the particle pools has no node to follow, so its wake is computed from the shot's own straight
++# path each frame: the head sits where the round is, the samples behind it where it was.
++
++static func _add_wake(fx, w: Dictionary) -> void:
++	var list: Array = fx.dstate.get("lw_wakes", [])
++	list.append(w)
++	fx.dstate["lw_wakes"] = list
++
++
++# Macro (and every shell that calls it): from the muzzle, at `vel`, fired at tf, stopping at `stop`.
++static func shell_wake(fx, from: Vector3, vel: Vector3, tf: float, stop: float, col: Color, k: float, heavy: bool) -> void:
++	var w0: float = (0.30 if heavy else 0.24) * k * fx.unit
++	var mi := _wake_mi(fx, Wake.SHELL, col, w0, w0 * 3.4, fx.rng.randf())
++	_add_wake(fx, {"mi": mi, "from": from, "vel": vel, "t0": tf, "t1": stop, "life": float(LIFE[Wake.SHELL])})
++
++
++# Gauss: the slug's displaced-gas tube, plus main's max-quality heat lenses along the path.
++static func gauss_wake(fx, from: Vector3, to: Vector3, t: float, flight: float, col: Color, k: float, contact_at: float) -> void:
++	var dv := to - from
++	if fx.quality == "max":
++		for j in 4:
++			var u := (float(j) + 0.5) / 4.0
++			fx.dst(from + dv * u, t + flight * u, 0.18, 0.45 * k, 1.8 * k, 1, 0.18)
++	if flight < 0.04 or fx.quality == "low":
++		return   # gauss flak pellets: the burst owns the look
++	var stop: float = contact_at if contact_at > 0.0 else t + flight
++	var w0: float = 0.35 * k * fx.unit
++	var mi := _wake_mi(fx, Wake.GAS, col.lerp(Color.WHITE, 0.25), w0, w0 * 7.0, fx.rng.randf())
++	_add_wake(fx, {"mi": mi, "from": from, "vel": dv / maxf(flight, 0.001), "t0": t, "t1": stop, "life": float(LIFE[Wake.GAS])})
++
++
++# Beams: the channel sits on the beam's line from fire to off, then cools for LIFE[BEAM].
++static func beam_wake(fx, from: Vector3, to: Vector3, tf: float, dur: float, col: Color, k: float, wd: float) -> void:
++	if fx.quality == "low":
++		return
++	var mi := _wake_mi(fx, Wake.BEAM, col, wd * 1.1 * fx.unit, wd * 3.2 * fx.unit, fx.rng.randf())
++	_add_wake(fx, {"mi": mi, "from": from, "to": to, "t0": tf, "t1": tf + dur, "life": float(LIFE[Wake.BEAM]), "beam": true})
++
++
++static func _wakes_update(fx) -> void:
++	var list: Array = fx.dstate.get("lw_wakes", [])
++	if list.is_empty():
++		return
++	var keep: Array = []
++	var now: float = fx.now
++	for w in list:
++		var mi: MeshInstance3D = w["mi"]
++		if not is_instance_valid(mi):
++			continue
++		var t0: float = w["t0"]
++		var t1: float = w["t1"]
++		var life: float = w["life"]
++		if now >= t1 + life:
++			mi.queue_free()
++			continue
++		keep.append(w)
++		if now < t0:
++			mi.visible = false
++			continue
++		var from: Vector3 = w["from"]
++		var pts := PackedVector4Array()
++		pts.resize(PTS)
++		var n := PTS
++		if w.has("beam"):
++			var to: Vector3 = w["to"]
++			for i in PTS:
++				var p := to.lerp(from, float(i) / float(PTS - 1))
++				pts[i] = Vector4(p.x, p.y, p.z, t1)
++		else:
++			var vel: Vector3 = w["vel"]
++			var head := minf(now, t1)
++			var oldest := maxf(t0, now - life + 0.001)
++			if head <= oldest:
++				mi.visible = false
++				continue
++			n = clampi(int(ceil((head - oldest) / (life / float(PTS - 3)))) + 1, 2, PTS)
++			for i in PTS:
++				var tb := lerpf(head, oldest, float(mini(i, n - 1)) / float(n - 1))
++				var p := from + vel * (tb - t0)
++				pts[i] = Vector4(p.x, p.y, p.z, tb)
++		_upload(mi, pts, n)
++		mi.visible = true
++	fx.dstate["lw_wakes"] = keep

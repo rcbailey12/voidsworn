@@ -185,6 +185,10 @@ never deletes an upstream branch.
 
 ### Codex lanes
 
+On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
+
+Neon works in the `t3_neon` clone. The Board starts its issue branch in T3 Code with the Antigravity provider (R428, issue 1847). Gemini reviews the work, with Claude Opus as the quota fallback (RULEBOOK 2.6, issues 2652 and 2653).
+
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
 | A | `build_b` | `board` | `repo-mirror.git` | Main, including GPU |
@@ -197,6 +201,8 @@ never deletes an upstream branch.
 | H | `build_i` | `board_h` | `repo-mirror-h.git` | Code only |
 | I | `build_j` | `board_i` | `repo-mirror-i.git` | Code only |
 | J | `build_k` | `board_j` | `repo-mirror-j.git` | Code only |
+| K | `build_l` | `board_k` | `repo-mirror-k.git` | Code only |
+| L | `build_m` | `board_l` | `repo-mirror-l.git` | Code only |
 
 After issue 2389 merges, double-click `tools\pc\lane_setup_g_to_j.bat` from the updated checkout.
 It needs at least 150 GB free on C:, reports free RAM, and seeds the new
@@ -204,9 +210,12 @@ mirrors and sparse checkouts from the local `repo-mirror.git`. It keeps
 existing lane folders, mirrors and checkouts in place. Refresh `tools_live`
 from main with `lane_tools_refresh.ps1 -Build tools_live -NoRotate` before
 dispatching G to J so the canonical watchdog refuses GPU work there too.
+Before dispatching K or L, refresh `tools_live` for the same reason. If the
+Board publishes `board/live_lanes.txt`, list `board_k` and `board_l` before
+using those lanes so the janitor treats them as live.
 
 Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
-G to J also wait while a solo GPU claim is active or pending. A lane that
+G to L also wait while a solo GPU claim is active or pending. A lane that
 waits logs once and checks again every 60 seconds.
 
 Refresh each Codex lane's tools before the next job. The launcher refuses to

@@ -17,20 +17,12 @@ OUT = a[0]; kw = dict(x.split('=', 1) for x in a[1:] if '=' in x); RES = int(kw.
 os.makedirs(OUT, exist_ok=True)
 sc = bpy.context.scene
 CLS = dict(stack=(0, 1, 0), glow=(0, 0, 1), liner=(.5, .5, .5), room=(1, 0, 0), bare=(1, 0, 1))
-GLOW = ('p3_glow', 'p3_ember', 'p3_light', 'p3_lamp')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import surface_rule      # noqa: E402  (issue 2431: the one rule, shared with stack_cover_selftest.py)
 
 
 def cls_of(o):
-    names = [s.material.name if s.material else '' for s in o.material_slots] or ['']
-    if o.get('role') == 'interior':
-        return 'liner' if all(bpy.data.materials.get(n) is not None and bpy.data.materials[n].get('ps_inside') for n in names if n) and any(names) else 'room'
-    worst = 'stack'
-    for n in names:
-        m = bpy.data.materials.get(n)
-        if m is not None and m.get('p3_textured'): continue
-        if n.startswith(GLOW) or (m is not None and m.get('ps_glow')): worst = 'glow' if worst == 'stack' else worst; continue     # issue 642: a stack's own glow zones (the Eclipse corona, core, lens) say so
-        return 'bare'
-    return worst
+    return surface_rule.cls_of(o, bpy.data.materials)
 
 
 counts_obj = {}; bad_objs = []

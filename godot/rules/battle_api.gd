@@ -696,7 +696,7 @@ func _ui_info_raw(id: String) -> Dictionary:
 	for k in R.ORDERS: o["orders"][k] = R.canOrder(u, k)
 	var ri = R.ramInfo(u)
 	if ri != null:
-		var e = R.ramEstimate(u, ri.t, ri.path.size())
+		var e = R.ramRunEstimate(u, ri)
 		o["ram"] = {"target": ri.t["id"], "path": ri.path.duplicate(true), "dmg": e.dmg, "recoil": e.recoil, "soak": e.soak, "section": e.sec}
 	else: o["ram"] = null
 	var bl := []

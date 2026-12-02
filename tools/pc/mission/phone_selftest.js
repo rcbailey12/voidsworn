@@ -158,7 +158,7 @@ async function test(check, base, root) {
   await new Promise(resolve=>probeServer.listen(0,'127.0.0.1',resolve));
   try {
     for(schema of [1,2])assert.equal((await phone.probe({},'http://127.0.0.1:'+probeServer.address().port)).schemaVersion,schema);
-    for (laneCount of [8,12]) assert.equal((await phone.probe({},'http://127.0.0.1:'+probeServer.address().port)).lanes.length,laneCount);
+    for (laneCount of [8,12,14]) assert.equal((await phone.probe({},'http://127.0.0.1:'+probeServer.address().port)).lanes.length,laneCount);
     laneCount=11;
     await assert.rejects(phone.probe({},'http://127.0.0.1:'+probeServer.address().port),/another page/);
     laneCount=5;

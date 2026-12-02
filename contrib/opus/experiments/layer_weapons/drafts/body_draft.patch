@@ -1,0 +1,357 @@
+diff --git a/godot/fx/fx_shaders.gd b/godot/fx/fx_shaders.gd
+index 1c7fbd1e..c933d108 100644
+--- a/godot/fx/fx_shaders.gd
++++ b/godot/fx/fx_shaders.gd
+@@ -965,7 +965,8 @@ void vertex() {
+ 		// Cap projected head-to-tail distance, including perspective. The cap is in 1080-line pixels like the width
+ 		// and length floors (issue 1211: it was raw pixels, so 4K streaks were half length), it never clips the streak's
+ 		// own length floor (the macro shell asks 26), and it holds with fx_px disabled.
+-		float cap_px = max(k == 4 || k == 10 || k == 11 ? 32.0 : (k == 5 ? 26.0 : (k == 0 || k == 9 || k == 12 ? 22.0 : 16.0)), lf) * (VIEWPORT_SIZE.y / 1080.0);
++		// Issue 2436: kind 13 (the body layer's slug, set only when that layer is on) keeps more of its real length up close.
++		float cap_px = max(k == 13 ? 80.0 : (k == 4 || k == 10 || k == 11 ? 32.0 : (k == 5 ? 26.0 : (k == 0 || k == 9 || k == 12 ? 22.0 : 16.0))), lf) * (VIEWPORT_SIZE.y / 1080.0);
+ 		vec4 hc = PROJECTION_MATRIX * VIEW_MATRIX * vec4(head, 1.0);
+ 		vec4 tc = PROJECTION_MATRIX * VIEW_MATRIX * vec4(tail, 1.0);
+ 		float projected = length((hc.xy / max(hc.w, 0.0001) - tc.xy / max(tc.w, 0.0001)) * VIEWPORT_SIZE * 0.5);
+@@ -982,7 +983,7 @@ void vertex() {
+ 		vK = a3.w;
+ 		vU = u;
+ 		vCol = a2.rgb * a2.a * fade * bw * clamp(gate, 0.0, 1.0);
+-		if (k >= 9 && k <= 12) {
++		if (k >= 9 && k <= 13) {
+ 			vec3 h = (VIEW_MATRIX * vec4(head, 1.0)).xyz;
+ 			vec3 t = (VIEW_MATRIX * vec4(tail, 1.0)).xyz;
+ 			float pixel = frame_world(1.0, dv, PROJECTION_MATRIX, VIEWPORT_SIZE.y);
+@@ -1046,6 +1047,25 @@ void fragment() {
+ 		vec3 hot = mix(vCol, vec3(peak), 0.84);
+ 		vec3 sheath = k == 11 ? vCol * vec3(0.72, 0.90, 1.0) : vCol;
+ 		ALBEDO = clamp((hot * bolt.x * 0.27 + sheath * bolt.y * 0.16) * fx_gain, 0.0, 512.0);
++	} else if (k == 13) {
++		// Issue 2436 body layer: a hot slug. A white core inside a faction-coloured ellipsoid at the nose, a thin
++		// thread behind it that cools to a deeper, more saturated tint, and a faint halo hugging the head.
++		float x = vUv.x;
++		float y = abs(vUv.y) * 2.0;
++		float peak = max(vCol.r, max(vCol.g, vCol.b));
++		vec3 deep = vCol * (vCol / max(peak, 1e-4));
++		float hx = (x - 0.84) / (x > 0.84 ? 0.07 : 0.15);
++		float slug = exp(-(hx * hx + (y / 0.36) * (y / 0.36)));
++		float core = exp(-(hx * hx * 1.8 + (y / 0.16) * (y / 0.16)));
++		float tx = clamp(x / 0.84, 0.0, 1.0);
++		float tw = mix(0.04, 0.24, tx * tx);
++		float thread = exp(-(y * y) / (tw * tw)) * smoothstep(0.0, 0.55, tx) * (1.0 - smoothstep(0.84, 0.95, x));
++		float ripple = 0.86 + 0.14 * sin(x * 27.0 - scene_t * 31.0) * (1.0 - fx_calm);
++		float halo = exp(-(hx * hx * 0.25 + (y / 0.70) * (y / 0.70))) * (1.0 - smoothstep(0.93, 1.0, x));
++		vec3 tail = mix(deep * 0.55, vCol, tx * tx) * ripple;
++		vec3 c = vec3(peak) * mix(vec3(1.0), vCol / max(peak, 1e-4), 0.12) * core * 0.34
++			+ vCol * slug * 0.20 + tail * thread * 0.13 + vCol * halo * 0.035;
++		ALBEDO = clamp(c * fx_gain, 0.0, 512.0);
+ 	} else {
+ 		// The baked tail is displaced across its quad to curve the cooling
+ 		// history. The hot head stays on the true ballistic position.
+@@ -1288,6 +1308,7 @@ varying vec3 vInfo;
+ varying vec2 vInfo2;
+ varying float vSide;
+ varying vec2 vAge;
++varying vec2 vBody; // issue 2436: (body layer flag from a3.w, profile growth up close)
+ bool layered_beam(int k) {
+ 	return k == 2 || k == 5 || k == 7 || k == 8 || k == 11;
+ }
+@@ -1298,7 +1319,7 @@ void vertex() {
+ 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
+ 	float a = scene_t - a4.x;
+ 	float age = pAge(a, a4.z);
+-	vPixels = 1.0; vCol = vec4(0.0); vInfo = vec3(0.0); vInfo2 = vec2(0.0); vSide = 0.0; vAge = vec2(0.0);
++	vPixels = 1.0; vCol = vec4(0.0); vInfo = vec3(0.0); vInfo2 = vec2(0.0); vSide = 0.0; vAge = vec2(0.0); vBody = vec2(0.0, 1.0);
+ 	if (a < 0.0 || age >= a4.y || gate <= 0.001) {
+ 		""" + HIDE + """
+ 	} else {
+@@ -1350,7 +1371,9 @@ void vertex() {
+ 		}
+ 		float bw = 1.0;
+ 		float pixel_unit = frame_world(1.0, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX, VIEWPORT_SIZE.y);
+-		w = max(w, max(px_world(rf, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX), pixel_unit * rf));
++		float wfloor = max(px_world(rf, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX), pixel_unit * rf);
++		vBody = vec2(a3.w, max(w / max(wfloor, 1e-6), 1.0));
++		w = max(w, wfloor);
+ 		vPixels = w / max(pixel_unit, 0.00001);
+ 		wp += side * VERTEX.y * w;
+ 		vInfo2 = vec2(L, w);
+@@ -1447,7 +1470,26 @@ void fragment() {
+ 		float anchor = smoothstep(0.0, 0.015, s) * (1.0 - smoothstep(0.982, 1.0, s));
+ 		float cover;
+ 		float beam_y = vSide * vPixels * 0.5 / fr;
++		float body_add = 0.0;
++		if (vBody.x > 0.5) {
++			// Issue 2436 body layer: the profile grows with the beam's world width up close, the column strikes out to
++			// the target in its first 0.03 s, and at the end it thins to its core instead of only dimming.
++			float thin = mix(1.0, 0.30, smoothstep(life * 0.45, life, age));
++			beam_y /= vBody.y * thin;
++			float reach = clamp(age / 0.03, 0.0, 1.0);
++			anchor *= 1.0 - smoothstep(reach, reach + 0.02, s);
++			fade = smoothstep(0.0, mix(0.02, 0.13, fx_calm), age) * (1.0 - smoothstep(life * 0.80, life, age));
++			body_add = 1.0;
++		}
+ 		vec3 layers = beam_layers(k, s, beam_y, age, seed, cover);
++		if (body_add > 0.0) {
++			// Energy knots run muzzle to target along the core; a wide soft halo keeps the column legible at range.
++			float along_b = s * clamp(vInfo2.x / 55.0, 0.35, 2.0);
++			float knots = spow(0.5 + 0.5 * sin(along_b * 22.0 - age * 70.0 + seed * 6.283185), 6.0) * mix(1.0, 0.3, fx_calm);
++			vec3 tint_b = vCol.rgb;
++			vec3 hot_b = mix(vec3(1.0, 0.97, 0.92), tint_b, 0.20);
++			layers += hot_b * beam_line(beam_y, 2.6) * knots * 0.55 + tint_b * beam_line(beam_y, 15.0) * 0.07;
++		}
+ 		float power = fade * anchor * vCol.a;
+ 		ALBEDO = clamp(layers * power * fx_gain, 0.0, 512.0);
+ #ifdef NULL_LANCE
+@@ -3808,11 +3850,12 @@ uniform float gate = 1.0;
+ varying vec4 vTrace;
+ varying vec4 vTint;
+ varying vec3 vShape;
++varying vec2 vBody; // issue 2436: (body layer flag from a4.y, profile growth up close)
+ void vertex() {
+ 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
+ 	float age = scene_t - a0.w;
+ 	if (age > -0.0001) { age = max(age, 0.0); }
+-	vTrace = vec4(0.0); vTint = vec4(0.0); vShape = vec3(0.0);
++	vTrace = vec4(0.0); vTint = vec4(0.0); vShape = vec3(0.0); vBody = vec2(0.0, 1.0);
+ 	if (age < 0.0 || age >= a1.w || gate <= 0.0) {
+ 		""" + HIDE + """
+ 	} else {
+@@ -3823,14 +3866,18 @@ void vertex() {
+ 		vec3 head = (MODEL_MATRIX * vec4(a0.xyz + dir * a3.x * head_s, 1.0)).xyz;
+ 		vec3 wd = snorm((MODEL_MATRIX * vec4(dir, 0.0)).xyz);
+ 		float du = frame_world(1.0, max(-(VIEW_MATRIX * vec4(head,1)).z, 0.01), PROJECTION_MATRIX, 1080.0);
++		// Issue 2436: the body layer (a4.y = 1) grows its pixel profile with the world width up close.
++		float grow = a4.y > 0.5 ? max(a3.y / (du * 20.0), 1.0) : 1.0;
++		vBody = vec2(a4.y, grow);
++		float pad = du * 12.0 * grow;
+ 		// A tiny head quad exists even at t=0, rooted at the muzzle.
+-		tail -= wd * du * 12.0;
+-		vec3 front = head + wd * du * 12.0;
++		tail -= wd * pad;
++		vec3 front = head + wd * pad;
+ 		vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - head));
+ 		float width = max(a3.y, du * 20.0);
+ 		vec3 p = mix(tail, front, VERTEX.x) + side * VERTEX.y * width;
+ 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
+-		float along = mix(-du * 12.0, a3.x * head_s + du * 12.0, VERTEX.x) / max(a3.x, 0.001);
++		float along = mix(-pad, a3.x * head_s + pad, VERTEX.x) / max(a3.x, 0.001);
+ 		vTrace = vec4(along, VERTEX.y * width / du, age, flight);
+ 		vShape = vec3(head_s, a3.x / du, -a4.x);
+ 		vTint = vec4(a2.rgb, a2.a * gate);
+@@ -3849,6 +3896,38 @@ void fragment() {
+ 	streak *= passed;
+ 	streak *= exp(-lag * 4.8) * (1.0 - smoothstep(0.32, 0.52, end_age));
+ 	float head_x = (vShape.x - s) * vShape.y;
++	if (vBody.x > 0.5) {
++		// Issue 2436 body layer: a needle slug with a violet-white core and a white-gold tip, a white-gold hot thread
++		// right behind it that cools to violet within a few frames, and a rifled ion wake whose two strands drift
++		// apart as the channel cools. Profile units are 1080-line pixels times the close-up growth.
++		float g = vBody.y;
++		float yy = y / g;
++		float bx = head_x / g;
++		float nose = bx < 0.0 ? bx / 2.6 : bx / 10.0;
++		float slug = exp(-(nose * nose) - (yy / 2.4) * (yy / 2.4));
++		float tip = exp(-(bx / (bx < 0.0 ? 1.6 : 4.0)) * (bx / (bx < 0.0 ? 1.6 : 4.0)) - (yy / 1.1) * (yy / 1.1));
++		float live = vShape.z > 0.0 ? (scene_t < vShape.z ? 1.0 : 0.0) : 1.0 - smoothstep(flight, flight + 0.018, age);
++		slug *= live;
++		tip *= live;
++		float passed_b = 1.0 - smoothstep(vShape.x, vShape.x + 0.003, s);
++		float rear_b = smoothstep(0.0, 0.14, s) * passed_b;
++		float cooled = 1.0 - exp(-lag * 6.0);
++		float core_w = 1.3 + 1.6 * cooled;
++		float thread = exp(-(yy / core_w) * (yy / core_w)) * rear_b * exp(-lag * 4.8) * (1.0 - smoothstep(0.32, 0.52, end_age));
++		float fresh = exp(-lag * 20.0);
++		float spread_y = 1.0 + 4.0 * (1.0 - exp(-lag * 3.0));
++		float twist = sin(s * vShape.y / g * 0.32 - age * 3.0);
++		float strand_fade = rear_b * exp(-lag * 2.6) * (1.0 - smoothstep(0.45, 0.70, end_age)) * smoothstep(0.01, 0.06, lag);
++		float strands = (exp(-(yy - twist * spread_y) * (yy - twist * spread_y)) + 0.7 * exp(-(yy + twist * spread_y) * (yy + twist * spread_y))) * strand_fade;
++		float wake_w = 3.0 + 1.5 * cooled;
++		float wake_b = exp(-(yy / wake_w) * (yy / wake_w)) * strand_fade;
++		vec3 violet_b = vTint.rgb;
++		vec3 gold = vec3(1.0, 0.90, 0.70);
++		vec3 colour_b = violet_b * (thread * 2.6 + strands * 0.55 + wake_b * 0.16)
++			+ gold * thread * fresh * 1.8 + vec3(0.92, 0.86, 1.0) * slug * 4.2 + gold * tip * 2.4;
++		ALBEDO = colour_b * fx_gain * min(vTint.a / 3.0, 1.0);
++		ALPHA = clamp(max(slug, max(thread, max(strands * 0.5, wake_b * 0.15))), 0.0, 1.0);
++	} else {
+ 	float hx = head_x / 5.0;
+ 	float hy = y / 3.5;
+ 	float head = exp(-(hx * hx) - (hy * hy));
+@@ -3862,5 +3941,6 @@ void fragment() {
+ 	colour += vec3(0.92, 0.86, 1.0) * (head * 5.5 + streak * 1.3);
+ 	ALBEDO = colour * fx_gain * min(vTint.a / 3.0, 1.0);
+ 	ALPHA = clamp(max(head, max(streak, wake * 0.15)), 0.0, 1.0);
++	}
+ }
+ """
+diff --git a/godot/fx/fx_weapons.gd b/godot/fx/fx_weapons.gd
+index d83557f7..ef8df5ef 100644
+--- a/godot/fx/fx_weapons.gd
++++ b/godot/fx/fx_weapons.gd
+@@ -478,7 +478,11 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
+ 			var spd = float(fx.timing.get("shell_speed", SHELL_SPEED)) * fx.unit
+ 			var ft: float = dist / spd + hull_delay
+ 			ti = tf + ft
+-			fx.flight_streak(from, tf, ft, col, 8.0 * power, 3.2 * ka, 0.60 * ka * (1.2 if w >= 3 else 1.0), BOLT_SHELL, dv / ft, 0.0, 0.0, (4.0 if w >= 3 else 3.4) * size, 26.0 * size, ti if contact else 0.0)
++			var LYb = LAYERS.mod("body")   # issue 2436: the body layer's slug
++			if LYb != null:
++				LYb.shell(fx, from, tf, ft, col, power, ka, w, size, dv / ft, ti if contact else 0.0)
++			else:
++				fx.flight_streak(from, tf, ft, col, 8.0 * power, 3.2 * ka, 0.60 * ka * (1.2 if w >= 3 else 1.0), BOLT_SHELL, dv / ft, 0.0, 0.0, (4.0 if w >= 3 else 3.4) * size, 26.0 * size, ti if contact else 0.0)
+ 			fx.light(from + mn * 1.5 * ka, tf, 0.22, 7.8, col.lerp(Color.WHITE, 0.4), 0)
+ 			fx.shake(tf, 0.03, from)
+ 		"auto":
+@@ -596,7 +600,11 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
+ 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
+ 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
+ 			_burst(fx, from, dir, tf, 4.5 * ka, "flash", 0.28, col, 3.6, 22.0)
+-			fx.rib(from, dir, dist, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.85, rk)
++			var LYb = LAYERS.mod("body") if lk != "doom" else null   # issue 2436: the body layer's beam column
++			if LYb != null:
++				LYb.rib(fx, from, dir, dist, tf, dur, col, 1.65, wd, wd * 0.85, rk)
++			else:
++				fx.rib(from, dir, dist, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.85, rk)
+ 			_beam_ends(fx, from, to, tf, dur, col, beam_end_col, ka, lk == "doom")
+ 			fx.light(from + dir * 1.5 + mn * ka, tf, dur, 6.0, col, 1)
+ 			if lk == "doom":
+@@ -745,7 +753,11 @@ static func _gauss_wake(fx, from: Vector3, to: Vector3, t: float, col: Color, k:
+ 	var dv := to - from
+ 	var dist := maxf(dv.length(), 0.01)
+ 	var flight: float = flight_override if flight_override > 0.0 else dist / (650.0 * fx.unit)
+-	fx.null_trace(from, to, t, flight, col, k, contact_at)
++	var LYb = LAYERS.mod("body")   # issue 2436: the body layer's slug
++	if LYb != null:
++		LYb.null_trace(fx, from, to, t, flight, col, k, contact_at)
++	else:
++		fx.null_trace(from, to, t, flight, col, k, contact_at)
+ 	if fx.quality == "max":
+ 		for j in 4:
+ 			var u := (float(j) + 0.5) / 4.0
+@@ -1172,6 +1184,9 @@ static func _ordnance_layers(node, enabled: bool) -> void:
+ 		var layer := (node as Node3D).get_node_or_null(name) as MeshInstance3D
+ 		if layer != null:
+ 			layer.visible = enabled
++	var LYb = LAYERS.mod("body")   # issue 2436
++	if LYb != null:
++		LYb.ordnance_layers(node, enabled)
+ 
+ 
+ # Compact, lit casings with a closed nose, a recessed motor and rear fins.
+@@ -1418,6 +1433,9 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
+ 	drive.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+ 	drive.extra_cull_margin = 3.0
+ 	node.add_child(drive)
++	var LYb = LAYERS.mod("body")   # issue 2436: the body layer's warhead glow
++	if LYb != null:
++		LYb.projectile_body(fx, node, lk, faction)
+ 	if kit != null:
+ 		node.scale = Vector3.ONE * k * fx.unit * (0.55 if lk == "rockets" else 1.0)
+ 		node.visible = false
+diff --git a/godot/fx/layers/body.gd b/godot/fx/layers/body.gd
+index 60dca00d..a33270ca 100644
+--- a/godot/fx/layers/body.gd
++++ b/godot/fx/layers/body.gd
+@@ -1,3 +1,103 @@
+ # Issue 2436, the body layer of the layered weapon effects. Loaded only when VS_LAYER_SPLIT names "body" or "all"
+ # (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
++#
++# The body is the round, slug or beam itself in flight. What it changes (each from one gated call in fx_weapons.gd):
++# - macro shell: streak kind 13 (fx_shaders.gd STREAK), a white core in a coloured slug with a thread that cools behind it,
++#   kept nearer its real length up close (80 px cap instead of 26).
++# - gauss: the null slug shader's body mode (a4.y = 1): a needle head with a white-gold tip, a hot thread that cools to
++#   violet, a rifled two-strand ion wake; the profile grows with the world width up close.
++# - lance family beams (lance, ion, pulsar): the ribbon shader's body mode (a3.w = 1): the profile grows with the world
++#   width up close, the column strikes out in 0.03 s and thins to its core at the end, energy knots run down the core.
++# - torpedoes and rockets on a kit body: a small warhead glow at the nose in the faction's weapon colour, lit with the drive.
++# No extra lights, no flash bookings; one extra billboard a torpedo or rocket, nothing extra a shell, slug or beam.
+ extends RefCounted
++
++const SH := preload("res://fx/fx_shaders.gd")
++const POOLS := preload("res://fx/fx_pool.gd")
++const FLOOK := preload("res://fx/faction_look.gd")
++
++const SLUG := 13   # streak kind 13: the body layer's shell slug (fx_shaders.gd STREAK)
++
++
++# The macro shell's round: same timing, path and contact stop as today's BOLT_SHELL streak.
++static func shell(fx, from: Vector3, tf: float, ft: float, col: Color, power: float, ka: float, w: int, size: float,
++		vel: Vector3, contact_at: float) -> void:
++	var heavy := 1.2 if w >= 3 else 1.0
++	fx.flight_streak(from, tf, ft, col, 8.5 * power, 4.2 * ka, 1.05 * ka * heavy, SLUG, vel, 0.0, 0.0,
++		(5.0 if w >= 3 else 4.4) * size, 30.0 * size, contact_at)
++
++
++# fx.null_trace with the body flag (a4.y = 1) so the NULL_SLUG shader draws the body look.
++static func null_trace(fx, from: Vector3, to: Vector3, t: float, flight: float, col: Color, k: float, contact_at := 0.0) -> void:
++	var dv := to - from
++	var axis := dv.normalized()
++	(fx.pools["null"] as POOLS.Pool).emit(POOLS.pack(Vector4(from.x, from.y, from.z, t),
++		Vector4(axis.x, axis.y, axis.z, flight + 0.70), Vector4(col.r, col.g, col.b, 5.0),
++		Vector4(dv.length(), 0.5 * k * fx.unit, flight, 5.0), Vector4(-contact_at, 1.0, 0.0, 0.0)))
++
++
++# fx.rib with the body flag (a3.w = 1); the same single random draw for the seed, so the shared stream stays in step.
++static func rib(fx, p: Vector3, dir: Vector3, length: float, t: float, life: float, col: Color, i: float, w0: float,
++		w1: float, kind: int) -> void:
++	if fx.rib_log != null:
++		fx.rib_log.append([t, col])
++	var pool_key := "arc" if kind == 10 else ("nlance" if kind == SH.RIB_NULL_LANCE else "rib")
++	(fx.pools[pool_key] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, kind), Vector4(dir.x, dir.y, dir.z, length),
++		Vector4(col.r, col.g, col.b, i), Vector4(w0 * fx.unit, w1 * fx.unit, fx.rng.randf(), 1.0), Vector4(t, life, 0.0, 0.0)))
++
++
++# Warhead glow: a small billboard at the nose of a kit torpedo or rocket, hidden until ignition (ordnance_layers).
++const NOSE := """
++shader_type spatial;
++render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
++global uniform float scene_t;
++global uniform float fx_gain;
++global uniform float fx_calm;
++uniform vec3 tint = vec3(1.0, 0.7, 0.3);
++uniform float extent = 1.0;
++uniform float seed = 0.0;
++void vertex() {
++	vec3 centre = (VIEW_MATRIX * MODEL_MATRIX[3]).xyz;
++	float size = extent * length(MODEL_MATRIX[0].xyz);
++	float pixel = 2.0 * max(-centre.z, 0.01) / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * 1080.0);
++	size = max(size, pixel * 9.0);
++	POSITION = PROJECTION_MATRIX * vec4(centre + vec3(VERTEX.xy * size, 0.0), 1.0);
++}
++void fragment() {
++	float r = length(UV * 2.0 - 1.0);
++	float beat = 0.80 + 0.20 * sin(scene_t * 9.0 + seed) * (1.0 - fx_calm);
++	float core = exp(-r * r * 22.0);
++	float halo = exp(-r * r * 5.0) * (1.0 - smoothstep(0.7, 1.0, r));
++	ALBEDO = (mix(tint, vec3(1.0), 0.65) * core * 1.6 + tint * halo * 0.45) * beat * fx_gain;
++}
++"""
++
++
++static func projectile_body(fx, node: Node3D, lk: String, faction: String) -> void:
++	if lk != "torp" and lk != "rockets":
++		return
++	var glow := MeshInstance3D.new()
++	glow.name = "body_glow"
++	if not fx.dstate.has("body_nose_quad"):
++		var q := QuadMesh.new(); q.size = Vector2.ONE
++		fx.dstate["body_nose_quad"] = q
++	glow.mesh = fx.dstate["body_nose_quad"]
++	if not fx.dstate.has("body_nose_mat"):
++		fx.dstate["body_nose_mat"] = fx.mat(NOSE, 1, "", "body nose")
++	var mat := (fx.dstate["body_nose_mat"] as ShaderMaterial).duplicate() as ShaderMaterial
++	var c := FLOOK.weapon(faction if not faction.is_empty() else "voidsworn")
++	mat.set_shader_parameter("tint", Vector3(c.r, c.g, c.b))
++	mat.set_shader_parameter("extent", 0.55 if lk == "torp" else 0.45)
++	mat.set_shader_parameter("seed", float(node.get_instance_id() % 997) * 0.37)
++	glow.material_override = mat
++	glow.position.x = 1.05 if lk == "torp" else 1.0
++	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	glow.extra_cull_margin = 2.0
++	glow.visible = false
++	node.add_child(glow)
++
++
++static func ordnance_layers(node, enabled: bool) -> void:
++	var glow := (node as Node3D).get_node_or_null("body_glow") as MeshInstance3D
++	if glow != null:
++		glow.visible = enabled

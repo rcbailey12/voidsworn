@@ -354,10 +354,10 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '') {
   return resources.some(measures) ? 'solo' : 'shared';
 }
 
-// Lanes C to J are code only (R268, R301, issues 2057 and 2389). The runner flag or the working folder is enough (issue 947).
+// Lanes C to L are code only (R268, R301, issues 2057 and 2389). The runner flag or the working folder is enough (issue 947).
 function codeOnlyLane(flag, cwd) {
-  if (/^[C-J]$/.test(flag)) return flag;
-  const m = /(?:^|[\\/])board_([c-j])(?:[\\/]|$)/i.exec(cwd || '');
+  if (/^[C-L]$/.test(flag)) return flag;
+  const m = /(?:^|[\\/])board_([c-l])(?:[\\/]|$)/i.exec(cwd || '');
   return m ? m[1].toUpperCase() : '';
 }
 

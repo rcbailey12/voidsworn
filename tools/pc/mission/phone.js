@@ -49,7 +49,7 @@ function probe(headers = {}, target = TARGET) {
           const starting = data.schemaVersion===2 && data.state==='starting' && data.generatedAt===null && data.build?.id &&
             Array.isArray(data.lanes) && data.lanes.length===0;
           // Recognize earlier feeds so they can still offer a restart.
-          const laneCounts = [5, 8, require('./publisher').SEATS.length];
+          const laneCounts = [5, 8, 12, require('./publisher').SEATS.length];
           if (!starting && (![1,2].includes(data.schemaVersion) || !Array.isArray(data.lanes) || !laneCounts.includes(data.lanes.length))) throw Error();
           resolve(data);
         } catch (_) { reject(Error('Port 8918 is being used by another page.')); }

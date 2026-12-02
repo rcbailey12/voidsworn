@@ -74,7 +74,7 @@ follow the Board's current seat assignments (RULEBOOK 2.6).
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. See RULEBOOK 2.6. |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse on the PC |
-| Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to ten local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to J code only, no GPU (RULEBOOK 2.7, issues 2057 and 2389) |
+| Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
 | Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
 | Research, design ideas and recommendations, design text, outside checks | Muse (R451) |
 | Picks, looks, money | Ryan |
@@ -165,7 +165,10 @@ docs/playbooks/sound.md; routing done (issue 506); sound weight, the listening p
 
 A playbook is done when a model that has never seen this repo ships the next item from it and the Board changes nothing.
 
-## Pick Sheets (Ryan, Nov 22 2026; RULEBOOK 1.8, R408)
+## Pick Sheets (Ryan, Nov 22 2026; RULEBOOK 1.8, R408). SUPERSEDED by R521
+
+Since Dec 2 2026 (R521, Ryan: "Cards in chat are better.") non-urgent picks go to Ryan as batched decision cards in chat,
+each with the Board's pick and one labelled picture; the sheet rules below are history.
 
 Ryan's non-urgent product and visual calls wait for one of two sheets a day. The Board compiles each one in its own
 thread and the coordinator carries it to the project chat with the pictures attached.

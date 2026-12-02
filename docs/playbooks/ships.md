@@ -126,10 +126,12 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
    value, with `PEARL_LIFT` 1.0; the two are the dials the pilot tunes in the game light, never per ship; rev 1's 0.86 greyed
    I8_37's warm white; silver and lead 1.0) and the stones, drive gems and smoked lining genuinely not
-   (0.0). The scale cue is fine prism etching cut into the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
-   triangular prism facets round every ribbon at a fixed pitch along the ship, each band framed by a bevelled groove, in the
-   normal relief with a hair of colour and roughness, so it reads as cut nacre at camera 26 and stays below a pixel, with no
-   sparkle, at camera 170. The lance stays smooth.
+   (0.0). The scale cue is fine prism etching on the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
+   triangular prism facets round every ribbon at a fixed pitch along the ship, as frost only (a hair of colour and
+   roughness, no relief), so it reads at camera 26 and stays below a pixel, with no sparkle, at camera 170. The lance stays
+   smooth. The pearl shell is smooth poured nacre (issue 2440, Ryan Nov 30 2026: the V2 pilot read lumpy and rippled): no
+   raised etching, strand ridges or silver lines in the normal relief, only a gentle one-octave ripple (`stack.RELIEF`
+   pearl_*); the strands and silver lines live in the colour and metal.
    **The Eclipse paint** (issue 642, set in `tools/blender/kits/eclipse/stack.py` for every Eclipse sheet ship, never on one
    ship; factions.md Eclipse and Ryan's rulings): a black shade with a thin ring of violet-white fire at its edge; all violet, no green on the hull (Ryan, Nov 20 2026,
    issue 1419, replacing the green corona of Nov 10 and R237; the installed E11 to E14 keep the green until the stack is

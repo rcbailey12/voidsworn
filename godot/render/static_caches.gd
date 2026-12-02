@@ -12,12 +12,14 @@ const SCRIPTS := [
 	"res://render/board.gd",
 	"res://render/look.gd",
 	"res://render/shader_cache.gd",
+	"res://render/sky_read.gd",
 	"res://scenes/battle/fx_stub.gd",
 	"res://fx/fx.gd",
 	"res://fx/fx_hull.gd",
 	"res://fx/terrain_scorch.gd",
 	"res://fx/fx_layers.gd",   # issue 2419: layer-split switch (its loaded layer scripts)
 	"res://fx/layers/debris.gd",   # issue 2419: the debris layer plate material (loaded only when the layer is on)
+	"res://fx/layers/muzzle.gd",   # issue 2436: the muzzle layer's cached fx_weapons script (loaded only when the layer is on)
 	"res://portraits/portraits.gd",
 	"res://ui/captain_face.gd",
 	"res://world/world.gd",

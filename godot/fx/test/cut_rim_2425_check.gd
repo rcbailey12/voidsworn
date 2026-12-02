@@ -14,7 +14,7 @@ var failures := 0
 
 func _init() -> void:
 	GUARD.arm(self, "cut_rim_2425_check")
-	_run()
+	_run.call_deferred()
 
 
 func _check(ok: bool, message: String) -> void:
@@ -104,8 +104,14 @@ func _run() -> void:
 	# the worker lanes: a parallel cut hands back exactly what it reserved (Artoo on PR 2427: the two seal passes once
 	# returned one reservation twice, leaving the shared count below zero)
 	var before := DEATH._lanes_in_use
-	var par := DEATH._cut(_job(true, two))
-	var c2 := _count(par)
+	var job := _job(true, two)
+	var out := [[]]
+	preload("res://fx/fx.gd")._watch_retired()
+	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = DEATH._cut(job))
+	while not WorkerThreadPool.is_task_completed(tid):
+		await process_frame
+	WorkerThreadPool.wait_for_task_completion(tid)
+	var c2 := _count(out[0])
 	_check(DEATH.cut_lanes(2) == 0 or DEATH._lanes_in_use == before,
 		"a parallel cut leaves the lane count where it was (%d, budget %d)" % [DEATH._lanes_in_use, DEATH.cut_lanes(2)])
 	_check(c2["loops"] == 18 and c2["rims"] == 312, "the parallel cut caps the same loops as the serial one (%d, %d rims)" % [c2["loops"], c2["rims"]])

@@ -100,9 +100,8 @@ static func manifest() -> Dictionary:
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
-	drain_build()   # issue 1434: retired hull loads and worker instances end before the rendering server goes
-	_retired_loads.clear()
-	_retired_insts.clear()
+	if not _retired_loads.is_empty() or not _retired_insts.is_empty():
+		drain_build()
 	_manifest = null
 	_look_cache.clear()
 	_shader_keep.clear()
@@ -118,7 +117,7 @@ static func clear_static() -> void:
 # Issue 1434 (Artoo on PR 1445): a battle that leaves mid-build (the title backdrop when the player clicks) must not wait
 # on the main thread for its hull loads and worker instances still running. It hands them here: each frame the finished
 # ones are collected (a threaded load is got, a worker task is waited for, which is instant once it is complete, and its
-# instance is freed), and a quit drains the rest before the rendering server goes (clear_static, and the root's exit).
+# instance is freed). Quit gives the remaining work a bounded drain before the rendering server goes.
 static var _retired_loads: Array = []   # resource paths whose threaded load still runs
 static var _retired_insts: Array = []   # {"tid", "out": [instance]}
 static var _reaping := false
@@ -139,7 +138,7 @@ static func retire_build(paths: Array, insts: Array) -> void:
 		tree.process_frame.connect(reap_build)
 	if not _exit_hooked and tree.root != null:
 		_exit_hooked = true
-		tree.root.tree_exiting.connect(drain_build)
+		tree.root.tree_exiting.connect(_exit_build)
 
 
 static func _free_inst(e: Dictionary) -> void:
@@ -165,31 +164,31 @@ static func reap_build() -> void:
 			tree.process_frame.disconnect(reap_build)
 
 
-# everything retired, now (quit)
 static func drain_build() -> void:
+	var n := retired_build_count()
+	if n == 0:
+		return
 	var t0 := Time.get_ticks_usec()
-	var loads := _retired_loads.size()
-	var jobs := _retired_insts.size()
-	for p in _retired_loads:
-		ResourceLoader.load_threaded_get(p)
-	_retired_loads.clear()
-	var t1 := Time.get_ticks_usec()
-	for e in _retired_insts:
-		WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
-		_free_inst(e)
-	_retired_insts.clear()
-	if loads + jobs > 0:
-		print("[load] quit joined %d reads in %.1f ms and %d build tasks in %.1f ms" % [
-			loads, (t1 - t0) / 1000.0, jobs, (Time.get_ticks_usec() - t1) / 1000.0])
-	if _reaping:
-		_reaping = false
-		var tree := Engine.get_main_loop() as SceneTree
-		if tree != null and tree.process_frame.is_connected(reap_build):
-			tree.process_frame.disconnect(reap_build)
+	var deadline := Time.get_ticks_msec() + 2000
+	while true:
+		reap_build()
+		if retired_build_count() == 0 or Time.get_ticks_msec() >= deadline:
+			break
+		OS.delay_usec(1000)
+	print("[load] quit joined %d of %d retired build jobs in %.1f ms" % [
+		n - retired_build_count(), n, (Time.get_ticks_usec() - t0) / 1000.0])
+	if retired_build_count() > 0:
+		push_warning("[load] %d hull build jobs still running at the drain deadline" % retired_build_count())
 
 
 static func retired_build_count() -> int:
 	return _retired_loads.size() + _retired_insts.size()
+
+
+static func _exit_build() -> void:
+	drain_build()
+	_retired_loads.clear()
+	_retired_insts.clear()
 
 
 # issue 1204: battle.gd drops the per-hull look copies when a battle leaves the tree (keys are that battle's materials)
@@ -423,6 +422,8 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = am
 		hull.add_child(mi)
+	if made and hull_source != "hulls":
+		ATTACH.separate_imported_rooms(hull)
 	_collect(hull)
 	stage_us["inst"] = Time.get_ticks_usec() - t0
 	_end_pos = world_pos
@@ -691,16 +692,21 @@ func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
-# Issue 2499: where this view's root settles: its hex centre at rest, or the end of the glide it is flying (in world
-# space). A brisk or segment move has no solved end here: INF, so nothing guards across it.
-func settled_hex_position() -> Vector3:
+# Issue 2499: the footprint centre at rest, or at the end of the current glide, in world space. A brisk or segment move
+# has no solved end here and returns INF, so nothing guards across it.
+func _settled_footprint() -> Vector3:
 	if not busy():
-		return global_position
+		return footprint_position()
 	if not glide:
 		return Vector3.INF
 	var par := get_parent_node_3d()
-	var at: Vector3 = _gl_pose(1.0)[0]
+	var pose := _gl_pose(1.0)
+	var at: Vector3 = pose[0] + Basis(Vector3.UP, float(pose[1])) * foot_shift
 	return par.global_transform * at if par != null else at
+
+
+func footprint_position() -> Vector3:
+	return to_global(foot_shift)
 
 
 # Issue 2499: the wing's hex sits next to its carrier's, both where the views are now and on the hexes they settle on (the
@@ -709,12 +715,14 @@ func settled_hex_position() -> Vector3:
 func guarding_carrier() -> bool:
 	if not is_instance_valid(guard_carrier):
 		return false
-	var mine := settled_hex_position()
-	var theirs: Vector3 = guard_carrier.settled_hex_position()
+	var mine := _settled_footprint()
+	var theirs: Vector3 = guard_carrier._settled_footprint()
 	if mine == Vector3.INF or theirs == Vector3.INF:
 		return false
-	var now: Vector3 = guard_carrier.global_position - global_position
-	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() < GUARD_REACH and Vector2(now.x, now.z).length() < GUARD_REACH
+	var now: Vector3 = guard_carrier.footprint_position() - global_position
+	# A wing one hex past the bow is exactly 1.5 hexes from the carrier midpoint.
+	var reach := GUARD_REACH + 0.01
+	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() <= reach and Vector2(now.x, now.z).length() <= reach
 
 
 func _step_guard_orbit(dt: float) -> void:
@@ -737,7 +745,7 @@ func _step_guard_orbit(dt: float) -> void:
 		_guard_mix = move_toward(_guard_mix, 1.0, dt * 1.6)
 		var angle := _guard_phase + float(fx_clock.now) * TAU / GUARD_ORBIT_PERIOD
 		var radius := float(guard_carrier.L) * 0.55 + GUARD_ORBIT_CLEARANCE
-		var center := guard_carrier.global_position - global_position
+		var center: Vector3 = guard_carrier.footprint_position() - global_position
 		center.y = 0.0
 		_guard_world_offset = (center + Vector3(cos(angle), 0.0, sin(angle)) * radius) * smoothstep(0.0, 1.0, _guard_mix)
 	else:
@@ -901,7 +909,7 @@ func _engines() -> void:
 		s.no_depth_test = false
 		s.render_priority = 1
 		var zoff := (float(i) - (n - 1) * 0.5) * L * 0.09
-		s.position = Vector3(-L * 0.52, hull_lift, zoff)
+		s.position = Vector3(-L * 0.52, hull_lift, zoff) + foot_shift
 		hull_pivot.add_child(s)
 		engines.append(s)
 	set_fallback_drive(0.0)
@@ -940,11 +948,15 @@ func _footprint_radius() -> float:
 	return maxf(7.4, L * 0.5)
 
 
+const TWO_HEX_MARK_R := 7.15
+const TWO_HEX_HIGHLIGHT_R := 7.4
+
+
 func _ring() -> void:
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
 	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
-	ring.mesh = LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
+	ring.mesh = _two_hex_marker(true, TWO_HEX_HIGHLIGHT_R) if foot_shift.x > 0.0 else LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
 	ring.material_override = LINE_STYLE.mark_material(EMBER)
 	ring.position = Vector3(foot_shift.x, hull_lift - 0.3, 0.0)   # R497: centred on a two-hex ship's whole footprint
 	ring.visible = false
@@ -979,31 +991,28 @@ func set_marker(friend: bool) -> void:
 	_color_marker(m)
 	marker.material_override = m
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	marker.position.y = hull_lift - 0.25
+	marker.position = Vector3(foot_shift.x, hull_lift - 0.25, 0.0)
 	add_child(marker)
 
 
 # R497 (issue 2501): a two-hex ship's footprint covers its stern hex (the root) and its bow hex (one hex along +x): yours is
 # a capsule around both hex centres, an enemy's the two hexes' outline with each side broken in the middle (the shared
 # side left out). The same marker law as every other ship (issue 2464): band pieces, width and colour from line_style.gd.
-func _two_hex_marker(friend: bool) -> ArrayMesh:
-	var len := HT.HEX_ACROSS
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+func _two_hex_marker(friend: bool, radius := TWO_HEX_MARK_R) -> ArrayMesh:
+	var half := HT.HEX_ACROSS * 0.5
 	if friend:
-		var r := 7.15
-		var pts: Array = []
+		var pts := PackedVector3Array()
 		for i in 25:   # stern half circle, then bow half circle
 			var a := PI * 0.5 + PI * i / 24.0
-			pts.append(Vector3(cos(a), 0, sin(a)) * r)
+			pts.append(Vector3(-half, 0, 0) + Vector3(cos(a), 0, sin(a)) * radius)
 		for i in 25:
 			var a := -PI * 0.5 + PI * i / 24.0
-			pts.append(Vector3(len, 0, 0) + Vector3(cos(a), 0, sin(a)) * r)
-		for i in pts.size():
-			LINE_STYLE.mark_band_into(st, pts[i], pts[(i + 1) % pts.size()])
-		return st.commit()
+			pts.append(Vector3(half, 0, 0) + Vector3(cos(a), 0, sin(a)) * radius)
+		return LINE_STYLE.mark_closed_band(pts)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r0 := _footprint_radius_one() + 0.35
-	for hex in [[Vector3.ZERO, 5], [Vector3(len, 0, 0), 2]]:
+	for hex in [[Vector3(-half, 0, 0), 5], [Vector3(half, 0, 0), 2]]:
 		for i in 6:
 			if i == int(hex[1]):
 				continue
@@ -1168,7 +1177,7 @@ func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: embe
 	ring.visible = on and not dead and _board_mark_alpha > 0.0
 	_ring_col = col
 	_color_ring(ring.material_override)
-	ring.rotation.y = -rotation.y
+	ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
 
 
 func has_highlight() -> bool:
@@ -1187,6 +1196,16 @@ func mark_radius(highlight: bool) -> float:
 	var radius := _highlight_inner_radius() + 0.6 if highlight else _footprint_radius()   # the ring band's outer edge (issue 2464)
 	var basis := mark.global_basis
 	return radius * maxf(basis.x.length(), basis.z.length())
+
+
+# Use the rules cells for a two-hex mark's keepout, not a wide circle centred on its stern or across its beam.
+func mark_cells() -> PackedVector2Array:
+	var stern := global_position
+	var cells := PackedVector2Array([Vector2(stern.x, stern.z)])
+	if foot_shift.x > 0.0:
+		var bow := to_global(foot_shift * 2.0)
+		cells.append(Vector2(bow.x, bow.z))
+	return cells
 
 
 # One continuous burn along a path (fx3d.js animPath): position keys on a Hermite curve over the path length, facing keys
@@ -2492,7 +2511,11 @@ func _side_puffs(sgn: float, k: float) -> void:
 
 func _jets(kind: String, sgn: float, k: float) -> void:
 	for j in jet_aims(kind, sgn, L, half_w, half_h):
-		_puff((j[0] as Vector3) + Vector3.UP * hull_lift, j[1], k * float(j[3]), j[2])
+		_puff(_jet_aim_in_view(j[0]), j[1], k * float(j[3]), j[2])
+
+
+func _jet_aim_in_view(aim: Vector3) -> Vector3:
+	return aim + foot_shift + Vector3.UP * hull_lift
 
 
 # Every movement jet, one row each: [aim, gas direction, the side it vents from, strength], in this node's frame.
@@ -2894,4 +2917,4 @@ func _step_motion(dt: float) -> void:
 	if drop != null:
 		_drop_step(dt)
 	if ring.visible:
-		ring.rotation.y = -rotation.y
+		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y

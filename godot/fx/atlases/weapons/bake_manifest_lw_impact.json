@@ -1,0 +1,215 @@
+{
+  "lw_impact_threads_torp": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_impact_threads_rockets": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_impact_threads_macro": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 14
+  },
+  "lw_impact_threads_lance": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 15
+  },
+  "lw_impact_threads_gauss": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 249,
+    "nonempty_frames": 12
+  },
+  "lw_impact_glints": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_impact_embers": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_impact_debris": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_impact_shards": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_impact_wound": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 250,
+    "nonempty_frames": 16
+  },
+  "lw_impact_gauss_jet": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 12
+  },
+  "source": {
+    "records": [
+      {
+        "kind": "lw_impact_threads_torp",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "threads",
+        "threads": 44,
+        "hang": 9
+      },
+      {
+        "kind": "lw_impact_threads_rockets",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "threads",
+        "threads": 28,
+        "hang": 4
+      },
+      {
+        "kind": "lw_impact_threads_macro",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "threads",
+        "threads": 30,
+        "hang": 0
+      },
+      {
+        "kind": "lw_impact_threads_lance",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "threads",
+        "threads": 16,
+        "hang": 5
+      },
+      {
+        "kind": "lw_impact_threads_gauss",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "threads",
+        "threads": 20,
+        "hang": 0
+      },
+      {
+        "kind": "lw_impact_glints",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "glints",
+        "points": 22,
+        "glints": true
+      },
+      {
+        "kind": "lw_impact_embers",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "embers",
+        "points": 16,
+        "glints": false
+      },
+      {
+        "kind": "lw_impact_debris",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "debris",
+        "pieces": 19,
+        "glass": false
+      },
+      {
+        "kind": "lw_impact_shards",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "debris",
+        "pieces": 16,
+        "glass": true
+      },
+      {
+        "kind": "lw_impact_wound",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "wound",
+        "discs": 2
+      },
+      {
+        "kind": "lw_impact_gauss_jet",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "jet",
+        "threads": 10
+      }
+    ],
+    "seconds": 229.48900246620178
+  },
+  "size_class": 1024
+}

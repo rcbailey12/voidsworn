@@ -1,0 +1,267 @@
+{
+  "lw_muzzle_tongue_macro": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 232,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_kick_torp": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 230,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_kick_rockets": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 224,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_puff_torp": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 226,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_backblast_torp": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 232,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_embers_macro": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 14
+  },
+  "lw_muzzle_heat": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_pop": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_core_lance": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_ring": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_coil_gauss": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_flash_gauss": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_gather_lance": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "source": {
+    "records": [
+      {
+        "kind": "lw_muzzle_tongue_macro",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "buoyancy": 0,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ]
+      },
+      {
+        "kind": "lw_muzzle_kick_torp",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "buoyancy": 0,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ]
+      },
+      {
+        "kind": "lw_muzzle_kick_rockets",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "buoyancy": 0,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ]
+      },
+      {
+        "kind": "lw_muzzle_puff_torp",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "buoyancy": 0,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ]
+      },
+      {
+        "kind": "lw_muzzle_backblast_torp",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "buoyancy": 0,
+        "gravity": [
+          0,
+          0,
+          0
+        ],
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ]
+      },
+      {
+        "kind": "lw_muzzle_embers_macro",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "embers_macro"
+      },
+      {
+        "kind": "lw_muzzle_heat",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "heat"
+      },
+      {
+        "kind": "lw_muzzle_pop",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "pop"
+      },
+      {
+        "kind": "lw_muzzle_core_lance",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "core_lance"
+      },
+      {
+        "kind": "lw_muzzle_ring",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "ring"
+      },
+      {
+        "kind": "lw_muzzle_coil_gauss",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "coil_gauss"
+      },
+      {
+        "kind": "lw_muzzle_flash_gauss",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "flash_gauss"
+      },
+      {
+        "kind": "lw_muzzle_gather_lance",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "recipe": "muzzle",
+        "piece": "gather_lance"
+      }
+    ],
+    "seconds": 325.1164801120758
+  },
+  "size_class": 1024
+}

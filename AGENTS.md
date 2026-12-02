@@ -40,11 +40,11 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   opens it by hand. A branch with any other name gets no automatic checks: open its pull request by hand, then start them by hand
   (Actions tab, "checks", "Run workflow"; or `gh workflow run checks.yml --ref <branch>`). The Board reviews and merges;
   nobody merges their own pull request except the Board (R452; RULEBOOK 2.2).
-- Codex runs locally on the PC only, in up to ten lanes, with C to J code only (RULEBOOK 2.7, issues 2057 and 2389). Cloud tasks cannot
+- Codex runs locally on the PC only, in up to twelve lanes, with C to L code only (RULEBOOK 2.7, R514). Cloud tasks cannot
   pin the model (R268). The Board launches Codex jobs through the PC queue. See LOOP.md "The seats" for live lane assignments.
 - Every issue opens with this fixed block, so any agent can pick it up without asking:
   ```
-  Owner: codex | muse | opus
+  Owner: codex | muse | opus | neon
   Brief: <path to the brief, or "below">
   Deliver to: <folder or files>
   Branch: <agent>/issue-<number>
@@ -103,11 +103,11 @@ Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, nev
 - Anything Ryan runs himself is a double-click `.bat` file (Windows 10, PowerShell 5.1, no Python of his own).
 - Before anything bigger than a quick fix, ask 3 to 5 plain multiple-choice scope questions in one batch.
 - Questions for Ryan go to him in your own chat, never as GitHub tags or comments; message him only when something lands or
-  needs him. Non-urgent picks wait for the Morning or Evening Pick Sheet (RULEBOOK 1.8, R408).
+  needs him. Non-urgent picks go to him as batched decision cards in chat (RULEBOOK 1.8, R521).
 - No paid OpenAI API review where Artoo or Claude code review covers the PR (2.18, R406); no heavy GPU capture on a PR before green
   checks and a passed review; quick look_bench captures run once checks are green (3.12, R407, R476).
 - Heavy work (AI models, Blender, Godot captures) runs on Ryan's PC through the queue. GPU work is sized to the job and to
-  what the RTX 5080 can hold, not a fixed job count (R293, RULEBOOK 3.4); frame-time measurements claim the GPU solo, lanes C to J
+  what the RTX 5080 can hold, not a fixed job count (R293, RULEBOOK 3.4); frame-time measurements claim the GPU solo, lanes C to L
   stay code only, and gpu_go.txt still wins.
   Keep your PC folder lean. Deleting on his PC follows RULEBOOK 3.3: jobs and the cleanup janitor may remove their own
   rebuildable leftovers under its safe rules; nothing else is deleted without Ryan's yes.

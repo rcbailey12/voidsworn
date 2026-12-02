@@ -358,6 +358,7 @@ async function test(){
   check('old logs and checks cannot revive a new run',()=>{const j=info();assert.equal(j.activity,NOW-50000);assert(j.evidence.filter(e=>['log.txt','checks_node.txt'].includes(e.source)).every(e=>e.association==='from an earlier run'));});
   check('events after the run start count as activity',()=>{write(path.join(out,'events.jsonl'),'{"type":"step_start"}',NOW-1000);assert.equal(info().activity,NOW-1000);});
   check('checked push remains status evidence, never text alone',()=>{status({status:'checked_push'});assert.equal(p.classify(info()).state,'finished');status({status:'unverified'});assert.equal(p.classify(info()).state,'blocked');});
+  check('confirmed PR comment finishes a review without a push',()=>{status({status:'review_delivered'});assert.equal(p.classify(info()).state,'finished');status({status:'no_changes'});assert.equal(p.classify(info()).state,'blocked');});
   check('a confirmed non-partial real push with unverified checks is delivered, not blocked',()=>{
     const pushed='e'.repeat(40);
     status({status:'unverified',commit:pushed,confirmed_commit:pushed});assert.equal(p.classify(info()).state,'finished');
@@ -510,12 +511,12 @@ async function test(){
     assert(!JSON.stringify(failed).includes('private-folder'));
   });
   check('output paths refuse job roots and junctions',()=>{
-    for(const folder of ['board','board_c/issue-1','board_e','board_f/issue-1','board_g','board_h/issue-1','board_i','board_j/issue-1','queue','build_b/tools','work217'])assert.throws(()=>p.options(['--root',base,'--out',path.join(base,folder)]));const link=path.join(base,'link');fs.symlinkSync(root,link,process.platform==='win32'?'junction':'dir');assert.throws(()=>p.writeSnapshot(link,real.snapshot));
+    for(const folder of ['board','board_c/issue-1','board_e','board_f/issue-1','board_g','board_h/issue-1','board_i','board_j/issue-1','board_k','board_l/issue-1','queue','build_b/tools','work217'])assert.throws(()=>p.options(['--root',base,'--out',path.join(base,folder)]));const link=path.join(base,'link');fs.symlinkSync(root,link,process.platform==='win32'?'junction':'dir');assert.throws(()=>p.writeSnapshot(link,real.snapshot));
   });
-  check('Codex E to J publish separate jobs and chain logs',()=>{
+  check('Codex E to L publish separate jobs and chain logs',()=>{
     const r = path.join(base,'extra-lanes');
     const at = NOW-60000;
-    const jobs = [...'efghij'].map((id,i)=>[id,2057+i*2,2058+i*2]);
+    const jobs = [...'efghijkl'].map((id,i)=>[id,2057+i*2,2058+i*2]);
     for (const [id,issue,next] of jobs) {
       const stem = path.join(r,`codex_lane_${id}1`);
       write(stem+'.bat',`for %%N in (${issue} ${next}) do call :one %%N`,at);

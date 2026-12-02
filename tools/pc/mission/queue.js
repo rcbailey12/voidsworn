@@ -1,9 +1,11 @@
 'use strict';
 // Board chains wait for text, independently of the runner's checked-push wait.
 const STARTING_GRACE_MS = 3 * 60000;
-const fileStem = '(?:codex_chain_[a-z0-9_]+|codex_lane_[b-j][a-z0-9_]*|ds_[a-z0-9_]+|oa_[a-z0-9_]+)';
+const codexLaneLetters = 'bcdefghijkl';
+const fileStem = `(?:codex_chain_[a-z0-9_]+|codex_lane_[${codexLaneLetters}][a-z0-9_]*|ds_[a-z0-9_]+|oa_[a-z0-9_]+)`;
 const filePattern = new RegExp('^'+fileStem+'\\.txt$', 'i');
-const laneId = name => /^oa_/i.test(name) ? 'openai' : /^ds_/i.test(name) ? 'deepseek' : (name.match(/^codex_lane_([b-j])/i) || [0, 'main'])[1].toLowerCase();
+const codexLanePrefix = new RegExp(`^codex_lane_([${codexLaneLetters}])`, 'i');
+const laneId = name => /^oa_/i.test(name) ? 'openai' : /^ds_/i.test(name) ? 'deepseek' : (name.match(codexLanePrefix) || [0, 'main'])[1].toLowerCase();
 function normalise(value) {
   const s = String(value || '').trim().toLowerCase();
   const name = s.split(/[\\/]/).at(-1);
@@ -143,4 +145,4 @@ function resolveQueue(input, now, jobsEnded = () => false) {
   }
   return chains;
 }
-module.exports = {filePattern, laneId, normalise, parseIssues, eventTime, parseChain, resolveQueue, supersededExplicitly, STARTING_GRACE_MS};
+module.exports = {codexLaneLetters, filePattern, laneId, normalise, parseIssues, eventTime, parseChain, resolveQueue, supersededExplicitly, STARTING_GRACE_MS};

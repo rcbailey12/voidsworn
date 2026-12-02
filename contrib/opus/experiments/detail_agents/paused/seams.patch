@@ -1,0 +1,179 @@
+diff --git a/tools/blender/kits/voidsworn/parts.py b/tools/blender/kits/voidsworn/parts.py
+index 552328ed..6fb9af64 100644
+--- a/tools/blender/kits/voidsworn/parts.py
++++ b/tools/blender/kits/voidsworn/parts.py
+@@ -83,11 +83,13 @@ def _zrev(profile, n, phase=0.0, **kw):
+ 
+ 
+ def _stud(c, nrm, r):
+-    """one rivet head: a low four-sided dome (a square base and an apex) at c on a face with normal nrm"""
++    """one rivet head: a low four-sided dome (a square base and an apex) at c on a face with normal nrm. Four triangles: the
++    base lies on the face it is driven into and is never seen, so it carries no face (issue 2437: rivets were half the
++    plating's triangles); the head stands half its radius high, a domed rivet, not a tooth"""
+     c = Vector(c); n = Vector(nrm).normalized()
+     u = n.orthogonal().normalized() * r; w = n.cross(u).normalized() * r
+-    V = [c - u, c - w, c + u, c + w, c + n * r * 0.7]
+-    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
++    V = [c - u, c - w, c + u, c + w, c + n * r * 0.5]
++    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]
+     return [tuple(v) for v in V], F
+ 
+ 
+@@ -119,7 +121,9 @@ def _x_studs(x, r, n, rr, phase=0.0):
+ 
+ 
+ # ---------------------------------------------------------------------------------------------------- plate courses
+-PANEL = (0.36, 0.62)   # world units across and along: the hull's own forged plate size (the sheet lays the hull at about 0.5 by 0.9)
++PANEL = (0.36, 0.62)
++EDGE = 0.012   # issue 2437: the forged plate's top chamfer in world units (times unit), a thin lit line, never a sloped pillow
++SEAM = 0.75    # issue 2437: the seam gap between forged plates, a share of the old 0.035 (times unit) on each side   # world units across and along: the hull's own forged plate size (the sheet lays the hull at about 0.5 by 0.9)
+ 
+ 
+ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.024, size=PANEL, seed=0, rivets=True):
+@@ -140,7 +144,7 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.024, size=PANE
+             for j in range(across):
+                 ta = -fw / 2 + fw * j / across + g; tb = -fw / 2 + fw * (j + 1) / across - g
+                 h = th * (0.8 + 0.4 * (((k * 7 + i * 13 + j * 5 + seed) * 2654435761) % 1000) / 1000.0)
+-                e = min(h * 0.8, (xb - xa) * 0.2, (tb - ta) * 0.2)
++                e = min(h * 0.45, (xb - xa) * 0.12, (tb - ta) * 0.12)   # issue 2437: a steep forged edge, not a sloped pillow
+                 base = [(xa, ta), (xb, ta), (xb, tb), (xa, tb)]
+                 top = [(xa + e, ta + e), (xb - e, ta + e), (xb - e, tb - e), (xa + e, tb - e)]
+                 V = [Vector((x, 0, 0)) + nv * (ap - 0.004) + tv * t for x, t in base] + [Vector((x, 0, 0)) + nv * (ap + h) + tv * t for x, t in top]
+@@ -157,23 +161,37 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.024, size=PANE
+         p.add('%s_rivet' % tag, role, 'sworn', _join(RV))
+ 
+ 
+-def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02, inmax=0.07):
++def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02, inmax=0.07, edge=None, bottom=True, redge=None):
+     """one forged plate on a hull face: bot = three or four corners on the surface (world), nrm = outward normal. A slab of
+     thickness t with a chamfer on its top edges (bevel, a share of t) and a rivet line along its long edge (two studs on a
+-    triangle, three on a quad). Returns ((verts, faces) of the slab, (verts, faces) of the rivets)."""
++    triangle, three on a quad). Returns ((verts, faces) of the slab, (verts, faces) of the rivets).
++    edge (issue 2437, the forged plating): the crisp forged edge instead of the sloped one: straight walls up to the chamfer,
++    then a narrow chamfer of this width (world units) to the top face, so the seam between two plates stays a narrow dark
++    trench and the plate's lit edge is one thin line. bottom=False leaves off the face under the surface nobody sees. redge:
++    the edge index the rivet line follows (default the longest edge), so a whole course carries its line on the same side.
++    The defaults build the plate exactly as before."""
+     bot = [Vector(q) for q in bot]; nrm = Vector(nrm); k = len(bot)
+     mid = sum(bot, Vector()) / k
+-    top = []
++    top = []; wall = []
+     for i, q in enumerate(bot):
+-        sh = (mid - q).normalized() * min(t * (1 + bevel * 2), (mid - q).length * 0.3)
+-        top.append(q + nrm * (t + (lift if i == 2 else 0.0)) + sh)
++        up = nrm * (t + (lift if i == 2 else 0.0))
++        if edge is None:
++            sh = (mid - q).normalized() * min(t * (1 + bevel * 2), (mid - q).length * 0.3)
++        else:
++            sh = (mid - q).normalized() * min(edge * 1.41, (mid - q).length * 0.25)
++            wall.append(q + up - nrm * min(edge, t * 0.45))
++        top.append(q + up + sh)
+     base = [q - nrm * sink for q in bot]
+-    V = [tuple(q) for q in base + top]
+-    F = [tuple(range(k))[::-1], tuple(range(k, 2 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)]
++    rings = [base] + ([wall] if wall else []) + [top]
++    V = [tuple(q) for r_ in rings for q in r_]
++    F = ([tuple(range(k))[::-1]] if bottom else []) + [tuple(range(k * (len(rings) - 1), k * len(rings)))]
++    for ri in range(len(rings) - 1):
++        o = ri * k
++        F += [(o + i, o + (i + 1) % k, o + k + (i + 1) % k, o + k + i) for i in range(k)]
+     RV = []
+     if rivets:
+-        # the rivet line runs along the plate's longest edge, set in from it
+-        ei = max(range(k), key=lambda i: (top[(i + 1) % k] - top[i]).length)
++        # the rivet line runs along the plate's longest edge (or the edge named), set in from it
++        ei = redge if redge is not None else max(range(k), key=lambda i: (top[(i + 1) % k] - top[i]).length)
+         a, b = top[ei], top[(ei + 1) % k]
+         inward = (mid + nrm * t - (a + b) / 2)
+         inward = inward.normalized() * min(inmax, inward.length * 0.35)
+@@ -225,7 +243,7 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
+                 return A.lerp(Dq, u).lerp(B.lerp(C, u), v)
+             nv = max(1, int(round(fw / lo)))
+             nu = max(1, int(round(flen / hi)))
+-            g = 0.035 * unit
++            g = 0.035 * unit * SEAM
+             for b in range(nv):
+                 v0, v1 = b / nv + g / fw, (b + 1) / nv - g / fw
+                 sh = (0.5 / nu) if (offset and b % 2) else 0.0
+@@ -241,31 +259,42 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
+                         continue
+                     count += 1
+                     t = tlo + (thi - tlo) * (((count * 2654435761 + seed * 97) % 1000) / 1000.0)
+-                    k_ = names[(i * 3 + j * 5 + b + int(a0 * 7)) % len(names)] if len(names) > 1 and rnd.random() < 0.85 else rnd.choices(names, wts)[0]
++                    # issue 2437: the material follows the course (the row across the face), with every seventh plate of the
++                    # other iron, an ordered rhythm; per plate picks made a salt and pepper checker at the battle camera
++                    k_ = names[(j * 5 + b + (1 if count % 7 == 0 else 0)) % len(names)]
++                    pw = min((u1 - u0) * flen, (v1 - v0) * fw)
++                    ch = min(EDGE * unit, pw * 0.08, t * 0.6); rr_ = min(rr, pw * 0.065)
++                    re_ = 0 if (u1 - u0) * flen >= (v1 - v0) * fw else 1
+                     if tri and (u1 - u0) * flen > 0.3 * unit:
+                         # two sleek triangles per cell, split on the one diagonal so the rows run straight (point forward)
+                         gu, gv = 0.03 * unit / flen, 0.03 * unit / fw
+                         cells = [([Pq(u0 + gu, v0), Pq(u1, v0), Pq(u1, v1 - gv)], k_),
+                                  ([Pq(u0, v0 + gv), Pq(u1 - gu, v1), Pq(u0, v1)], names[(count + 1) % len(names)])]
+                         for bot, mk in cells:
+-                            (V, F), (rv, rf) = plate_slab(bot, nrm, t, rivets=True, rr=rr, sink=0.02 * unit, inmax=0.07 * unit)
++                            (V, F), (rv, rf) = plate_slab(bot, nrm, t, rivets=True, rr=rr_, sink=0.02 * unit, inmax=0.07 * unit, edge=ch, bottom=False)
+                             bv, bf = acc[mk]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
+                             if rv:
+                                 RV.append((rv, rf))
+                             laid += 1
+                     else:
+                         bot = [Pq(u0, v0), Pq(u1, v0), Pq(u1, v1), Pq(u0, v1)]
+-                        (V, F), (rv, rf) = plate_slab(bot, nrm, t, rivets=True, rr=rr, sink=0.02 * unit, inmax=0.07 * unit)
++                        (V, F), (rv, rf) = plate_slab(bot, nrm, t, rivets=True, rr=rr_, sink=0.02 * unit, inmax=0.05 * unit, edge=ch, bottom=False,
++                                                      redge=re_)
+                         bv, bf = acc[k_]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
+                         if rv:
+                             RV.append((rv, rf))
+                         laid += 1
+                         if step_every and count % step_every == 0:
+-                            # the thickness step: a narrower reinforcing strip along the plate's middle
+-                            cv = (v0 + v1) / 2; hv = (v1 - v0) * 0.22
+-                            b2 = [Pq(u0 + (u1 - u0) * 0.12, cv - hv) + nrm * t, Pq(u1 - (u1 - u0) * 0.12, cv - hv) + nrm * t,
+-                                  Pq(u1 - (u1 - u0) * 0.12, cv + hv) + nrm * t, Pq(u0 + (u1 - u0) * 0.12, cv + hv) + nrm * t]
+-                            (V, F), _ = plate_slab(b2, nrm, t * 0.7, rivets=False, sink=0.02 * unit)
++                            # the thickness step: a reinforcing strap down the plate's long axis, nearly its whole length,
++                            # on the side away from the rivet line (issue 2437: the old inset box read as a tray)
++                            if re_ == 0:
++                                cv = v0 + (v1 - v0) * 0.62; hv = (v1 - v0) * 0.13; ua, ub = u0 + (u1 - u0) * 0.05, u1 - (u1 - u0) * 0.05
++                                b2 = [Pq(ua, cv - hv), Pq(ub, cv - hv), Pq(ub, cv + hv), Pq(ua, cv + hv)]
++                            else:
++                                cu = u0 + (u1 - u0) * 0.38; hu = (u1 - u0) * 0.13; va, vb = v0 + (v1 - v0) * 0.05, v1 - (v1 - v0) * 0.05
++                                b2 = [Pq(cu - hu, va), Pq(cu + hu, va), Pq(cu + hu, vb), Pq(cu - hu, vb)]
++                            b2 = [q + nrm * t for q in b2]
++                            (V, F), _ = plate_slab(b2, nrm, t * 0.55, rivets=False, sink=0.0, edge=ch * 0.7, bottom=False)
+                             o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
+     return acc, _join(RV) if RV else ([], []), laid
+ 
+@@ -971,18 +1000,23 @@ def hatchbox(w, l, h, fins=0):
+ 
+ 
+ def vent(w, h, slats=5, depth=0.1, fr=0.05):
+-    """a heat louvre (local +Z out): a forged frame and slanted slats over a recess lit dull ember from inside"""
++    """a heat louvre (local +Z out): a forged frame and slanted slats over a recess lit dull ember from inside. Issue 2437: the
++    frame width is held to a share of the louvre (a 0.05 frame on a 0.16 louvre left no opening), the slats are thinner than
++    their pitch so ember shows between them, the slat tops sit well down inside the frame, and the ember floor stays inside the
++    frame walls, so the louvre reads as a recess, never a solid block with a lit edge on a raised housing"""
+     p = Part('vent')
+-    p.add('back', 'mount', 'ember', block(-0.03, min(0.01, depth * 0.1), w / 2, h / 2, 0))   # behind the slats on a small louvre too (issue 769)
++    fr = min(fr, h * 0.16, w * 0.16)
++    p.add('back', 'mount', 'ember', block(-0.02, min(0.01, depth * 0.1), w / 2 - fr * 0.5, h / 2 - fr * 0.5, 0))   # behind the slats on a small louvre too (issue 769)
+     for (yo, zo, hw, hh) in ((0, h / 2 - fr / 2, w / 2, fr / 2), (0, -h / 2 + fr / 2, w / 2, fr / 2), (w / 2 - fr / 2, 0, fr / 2, h / 2), (-w / 2 + fr / 2, 0, fr / 2, h / 2)):
+         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
++    pitch = (h - 2 * fr) / slats
+     for i in range(slats):
+-        z = -h / 2 + fr + (h - 2 * fr) * (i + 0.5) / slats
+-        dz = (h - 2 * fr) / slats * 0.3
+-        st_ = min(0.016, fr * 0.32)   # the slat's half thickness (fr: the frame width; 0.016 on the capital ships)
++        z = -h / 2 + fr + pitch * (i + 0.5)
++        dz = pitch * 0.3
++        st_ = min(0.016, fr * 0.32, pitch * 0.2)   # the slat's half thickness: under half the pitch, so the ember shows between
+         p.add('slat%d' % i, 'body', 'siron', prism([(depth * 0.2, [(w / 2 - fr, z - st_), (-w / 2 + fr, z - st_), (-w / 2 + fr, z + st_), (w / 2 - fr, z + st_)]),
+-                                                    (depth * 0.8, [(w / 2 - fr, z + dz - st_), (-w / 2 + fr, z + dz - st_), (-w / 2 + fr, z + dz + st_),
+-                                                                   (w / 2 - fr, z + dz + st_)])]))
++                                                    (depth * 0.62, [(w / 2 - fr, z + dz - st_), (-w / 2 + fr, z + dz - st_), (-w / 2 + fr, z + dz + st_),
++                                                                    (w / 2 - fr, z + dz + st_)])]))
+     for c in p.comps:
+         c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
+     return p

@@ -176,7 +176,7 @@ func _pulses_and_bay() -> void:
 		_fixture(id, f, Vector3.ZERO)
 		var row: Dictionary = FX.FLOOK.of(f)
 		var shape: int = SPECIAL.RIFT_SHAPES.get(row.get("rift_shape"), -1)
-		_check(shape >= 0 and shape not in [SH.RING_DEATH_FRONT, SH.RING_HARMONIC] and not seen.has(shape), str(f) + " has its own named shape")
+		_check(shape >= 0 and shape not in [FX.RingKind.DEATH_FRONT, SH.RING_HARMONIC] and not seen.has(shape), str(f) + " has its own named shape")
 		seen[shape] = true
 		var ring := _count("rng")
 		fx.ability(id)

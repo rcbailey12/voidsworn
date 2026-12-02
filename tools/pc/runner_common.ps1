@@ -5,12 +5,12 @@
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
-# finish <out> <exit> <partial> <push mode> <checks ok> [repo].
+# finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
-# space <out> <settings file> <target path>: refuse to start when the target's drive has less than min_free_gb
-#   (default 60) free; one line in result.txt, status failed. Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB.
+# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
+#   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
 # capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
 # hashcheck <out> <tools dir> <hash file> [strict|strict-runner]: warn in result.txt when the running copies differ. With strict
@@ -28,10 +28,12 @@
 # Public runner diagnostics are built from fixed text. Keep exceptions, reports from interrupted agents,
 # raw check details, and resume tails in the local run folder. Never interpolate an arbitrary log line.
 $mergeFailure = 'merge unresolved or conflict markers remain; nothing pushed'
+$reviewEditsFailure = 'PR-comment review changed the checkout; edits kept locally, no runner checks, commit, or push'
 function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
     'checked_push' { return 'non-partial push confirmed and runner checks passed' }
+    'review_delivered' { return 'PR comment confirmed on GitHub; no runner checks or push' }
     'unverified' {
       if ($reason -eq 'non-partial push confirmed but local checks did not pass') { return 'non-partial push confirmed but local checks did not pass' }
       return 'dry/test push or checks did not pass; chain stays stopped'
@@ -39,6 +41,8 @@ function Public-RunnerText($status, $reason, $code, $folder) {
     'no_changes' { return 'no changes pushed' }
     'failed' {
       if ($reason -eq $mergeFailure) { return $mergeFailure }
+      if ($reason -eq $reviewEditsFailure) { return $reviewEditsFailure }
+      if ($reason -eq 'PR comment delivery not verified') { return $reason }
       if ($code -match '\A-?[0-9]{1,10}\z') { return "runner exit $code; see the local run folder" }
       return 'runner failed; see the local run folder'
     }
@@ -140,13 +144,14 @@ function Log($line) {
   try { Add-Content -LiteralPath (Join-Path $script:out 'result.txt') -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
   Write-Host $line
 }
-function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '') {
+function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '', $reviewComment = '') {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
   $s.status = $status; $s.reason = $reason
   $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
   $s.commit = Read (Join-Path $script:out 'run_commit.txt')
   $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
+  if ($reviewComment) { $s | Add-Member -NotePropertyName review_comment -NotePropertyValue $reviewComment -Force }
   if ($failure) { $s | Add-Member -NotePropertyName failure_detail -NotePropertyValue $failure -Force }
   if ($checkpoint) {
     $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue $checkpoint -Force
@@ -650,6 +655,8 @@ function Repo-Mirror($lane = '') {
     'board_h' { 'repo-mirror-h.git' }
     'board_i' { 'repo-mirror-i.git' }
     'board_j' { 'repo-mirror-j.git' }
+    'board_k' { 'repo-mirror-k.git' }
+    'board_l' { 'repo-mirror-l.git' }
     default { 'repo-mirror.git' }
   }
   Join-Path (Join-Path $env:USERPROFILE 'Downloads\voidsworn_test') $name
@@ -662,6 +669,108 @@ function Cleanup-Paused($pcRoot = '') {
   $flag = Join-Path $pcRoot 'gpu_go.txt'
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
+}
+function Get-PcDiskSettings($file) {
+  $floor = 60; $target = 400
+  if (Test-Path -LiteralPath $file) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
+        $target = [int]$Matches[1]
+        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
+      }
+    }
+  }
+  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+}
+function Read-PcFreeBytes($drive) {
+  if ($test -and $script:spaceSequence) {
+    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
+    return [long]$mb * 1MB
+  }
+  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
+  return [long]$drive.AvailableFreeSpace
+}
+function Update-PcDiskAlert($pcRoot, $free, $floor, [string[]]$reasons = @(), [switch]$Fallback) {
+  $board = Join-Path $pcRoot 'board'
+  $path = Join-Path $board 'ALERT_disk.txt'
+  $pending = $null
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
+    $alertLock = Open-CleanupLock (Join-Path $board 'ALERT_disk.lock')
+    $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($existing -and ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw 'disk alert is not a plain file'
+    }
+    # Do not clear an alert on a stale reading from before another lane started a cleanup.
+    if (-not $test) { $free = (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))).AvailableFreeSpace }
+    if ($free -ge $floor * 1GB) {
+      if ($existing) { [IO.File]::Delete($path) }
+      return
+    }
+    if ($Fallback -and $existing) { return }
+    $line = 'ALERT_disk: {0:N1} GB free, below the {1} GB floor. See board/ALERT_disk.txt.' -f ($free / 1GB), $floor
+    $pending = Join-Path $board ("ALERT_disk." + [guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllLines($pending, [string[]]@($line; [DateTime]::UtcNow.ToString('o'); $reasons), $utf8)
+    if ($existing) { [IO.File]::Replace($pending, $path, [NullString]::Value) } else { [IO.File]::Move($pending, $path) }
+    Log $line
+  } catch { Log "disk alert could not be updated: $($_.Exception.Message)" }
+  finally {
+    if ($pending -and [IO.File]::Exists($pending)) {
+      try { [IO.File]::Delete($pending) } catch { Log 'could not remove the disk alert staging file' }
+    }
+    if ($alertLock) { $alertLock.Dispose() }
+  }
+}
+function Invoke-RunnerDiskJanitor($pcRoot, [switch]$Background) {
+  $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
+  try {
+    $live = Join-Path $pcRoot 'tools_live'
+    $pointer = Get-Item -LiteralPath (Join-Path $live 'current.txt') -Force
+    Assert-PlainDirectory $pointer.Directory
+    if ($pointer -isnot [IO.FileInfo] -or ($pointer.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'current.txt is not a plain file' }
+    $version = [IO.File]::ReadAllText($pointer.FullName).Trim()
+    if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'current.txt does not name a tools version' }
+    $scriptFile = Get-Item -LiteralPath (Join-Path $live "$version/pc/janitor.ps1") -Force
+    Assert-PlainDirectory $scriptFile.Directory
+    if ($scriptFile -isnot [IO.FileInfo] -or ($scriptFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'janitor.ps1 is not a plain file' }
+    $janitorScript = $scriptFile.FullName
+  } catch { Log "WARNING: tools_live janitor unavailable ($($_.Exception.Message)); using lane copy $janitorScript" }
+  try {
+    if ($Background) {
+      # PR 2551: above the floor, the cleanup never holds the job's startup path.
+      $psExe = (Get-Process -Id $PID).Path
+      $options = @{ WorkingDirectory = $PSHOME }
+      if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $options.WindowStyle = 'Hidden' }
+      Start-Process @options -FilePath $psExe -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Quote $janitorScript),'--low-space')
+    } else {
+      & $janitorScript --low-space | Out-Host
+      if ($LASTEXITCODE) { Log "janitor exited with code $LASTEXITCODE" }
+    }
+  } catch { Log "janitor could not start: $($_.Exception.Message)" }
+}
+function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
+  if ($free -ge $floor * 1GB) { return $free }
+  Log "drive $($drive.Name.TrimEnd('\')) is below the $floor GB floor; running blocking cleanup"
+  while ($free -lt $floor * 1GB) {
+    Invoke-RunnerDiskJanitor $pcRoot
+    $free = Read-PcFreeBytes $drive
+    if ($free -ge $floor * 1GB) { break }
+    Update-PcDiskAlert $pcRoot $free $floor @('Cleanup did not restore space. Check the queue log for a lock, pause, GPU deferral or janitor error.') -Fallback
+    Log 'waiting for disk space; rechecking in 10 minutes'
+    if (-not $script:spaceSequence) { Start-Sleep -Seconds 600 }
+    elseif ($script:spaceRead -ge $script:spaceSequence.Count) { throw 'fixture disk never recovered' }
+    $free = Read-PcFreeBytes $drive
+  }
+  Update-PcDiskAlert $pcRoot $free $floor
+  Log 'disk space recovered; starting the waiting job'
+  return $free
+}
+function Wait-PcDiskBeforeCheckout($pcRoot, $settings) {
+  $limits = Get-PcDiskSettings $settings
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))
+  # A waiting launcher is not a running job. Leave its lane and issue locks available to cleanup.
+  $null = Wait-PcDiskFloor $pcRoot $drive (Read-PcFreeBytes $drive) $limits.Floor
 }
 function Assert-PlainDirectory($directory) {
   for ($dir = $directory; $dir; $dir = $dir.Parent) {
@@ -718,7 +827,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -1182,7 +1291,6 @@ function Clear-KeptCheckout($copy, $mirror, $dryRun, $now, $salvageRoot, $salvag
     if ($salvageRoot -and ($state.Local.Count -or $state.Status.Count -ne $state.Caches.Count)) {
       if ($stats.WorktreeLatest -gt $now.AddDays(-1)) { throw 'holds local work and was touched in the last day' }
       $backup = Join-Path $salvageRoot $salvageName
-      if (Test-Path -LiteralPath $backup) { throw "salvage destination already exists: $backup" }
       $reason = 'after checked salvage of local work'
       if (-not $dryRun) { Save-CheckoutSalvage $candidate $mirror $state $backup }
     }
@@ -1586,6 +1694,9 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
     }
     else { $branch += '-partial' }
   }
+  if ($s.review_comment -cmatch '\Ahttps://github\.com/rcbailey12/voidsworn/pull/[1-9][0-9]*#issuecomment-[1-9][0-9]*\z') {
+    $checkpoint = "`n- Review: $($s.review_comment)"
+  }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
   $failure = ''
@@ -1632,6 +1743,48 @@ function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
 function Gh-Pages($endpoint) {
   $pages = Require-Gh 'GET' $endpoint $null $true
   foreach ($page in $pages) { foreach ($item in $page) { $item } }
+}
+function Review-Delivery($body, $run, $folder) {
+  $line = [regex]::Match($body, '(?im)^[ \t]*Deliver to:[ \t]*([^\r\n]+)').Groups[1].Value
+  if ($line -notmatch '\bcomment\b' -or $line -notmatch '\b(?:PR|pull request)\b|/pulls?/\d+') { return }
+  $prs = @([regex]::Matches($line, '(?i)(?:\b(?:PR|pull request)\s*#?\s*|https://github\.com/rcbailey12/voidsworn/pulls?/)([1-9][0-9]*)\b') |
+    ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+  $pr = if ($prs.Count -eq 1) { $prs[0] }
+  $evidence = Join-Path ([IO.Path]::GetFullPath($folder)) "review-evidence-$run"
+  $marker = "<!-- voidsworn-review-run: $run -->"
+  $post = if ($pr) { "- Use the runner's gh login and REST API to post one new top-level review comment on PR #$pr. Keep the requested verdict and add this exact line at the end: $marker" }
+    else { '- The runner cannot verify a review without one target PR number or URL in the Deliver to line.' }
+  @{
+    pr = $pr
+    evidence = $evidence
+    rules = @"
+- Save review screenshots, logs and any other evidence needed after the run in "$evidence" outside the checkout. Point capture output there explicitly.
+- Keep temporary scripts and disposable output in the per-run TEMP folder. The runner can clean up TEMP when the review is delivered.
+- Do not edit or commit files in the checkout. Do not ask the runner to copy review pictures into it or link local evidence files in the PR comment.
+$post
+"@
+  }
+}
+function Confirm-ReviewComment($s) {
+  $snapshot = (Read (Join-Path $out 'validated_issue.json')) | ConvertFrom-Json
+  $pr = $snapshot.review.pr
+  if ($snapshot.run -cne $s.run -or $s.run -cnotmatch '\A[0-9a-f]{32}\z' -or
+      $pr -notmatch '\A[1-9][0-9]*\z' -or -not $s.github.claimed -or -not $s.github.author) {
+    throw 'no claimed review run with a single validated target PR'
+  }
+  $target = Require-Gh 'GET' "pulls/$pr"
+  if ($target.number -ne $pr) { throw 'target pull request not confirmed' }
+  $marker = "<!-- voidsworn-review-run: $($s.run) -->"
+  # GitHub creation times have second precision. An edit of a comment from an earlier run does not count.
+  $since = ([DateTimeOffset]$s.github.started).ToUnixTimeSeconds()
+  $matchesForRun = @(Gh-Pages "issues/$pr/comments?per_page=100" | Where-Object {
+    $_.id -match '\A[1-9][0-9]*\z' -and $_.id -ne $s.github.comment -and
+      $_.user.login -ieq $s.github.author -and $_.created_at -and
+      ([DateTimeOffset]$_.created_at).ToUnixTimeSeconds() -ge $since -and
+      ($_.body -csplit '\r?\n') -ccontains $marker
+  })
+  if ($matchesForRun.Count -ne 1) { throw 'expected one new PR comment by this run' }
+  "https://github.com/rcbailey12/voidsworn/pull/$pr#issuecomment-$($matchesForRun[0].id)"
 }
 function Usage-Draft($branch, $commit = '') {
   if ($branch -cnotmatch '\Acodex/issue-([1-9][0-9]*)-partial\z') { throw 'invalid Codex checkpoint branch' }
@@ -1908,7 +2061,7 @@ function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switc
     $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
     if (-not (Test-ClaimComment $comment $receipt $g.author)) { Log 'GitHub finish skipped: status comment belongs to another author or run'; return }
     $label = 'failed'
-    if ($s.status -eq 'checked_push') { $label = 'finished' }
+    if ($s.status -in @('checked_push','review_delivered')) { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
     if ($s.status -eq 'partial') { $label = 'partial' }
     if ($g.comment -and -not $KeepComment) { $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = (Status-Body $s $label $code $diagnostic) } }
@@ -2039,7 +2192,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -2058,6 +2211,18 @@ try {
       path = $dir.FullName; token = $token; created = [string]$dir.CreationTimeUtc.Ticks
     }
     Save-State $s
+    if ($s.instruction_run -eq $s.run) {
+      $snapshot = (Read (Join-Path $out 'validated_issue.json')) | ConvertFrom-Json
+      if ($snapshot.run -eq $s.run -and $snapshot.review) {
+        $evidence = $snapshot.review.evidence
+        if ($repo -and (Test-PathInsideRepo $evidence $repo)) { throw 'review evidence is inside the checkout' }
+        Assert-PlainDirectory (Get-Item -LiteralPath $out -Force)
+        $evidenceDir = New-Item -ItemType Directory -Path $evidence
+        $s | Add-Member -NotePropertyName review_evidence -NotePropertyValue $evidenceDir.FullName
+        Save-State $s
+        Put (Join-Path $out 'review_evidence_path.txt') ($evidenceDir.FullName + [Environment]::NewLine)
+      }
+    }
     Put (Join-Path $out 'scratch_path.txt') ($dir.FullName + [Environment]::NewLine)
     Log "run scratch created: $($dir.FullName)"
     if ($repo) { Write-RunProfileRedirects $repo $dir.FullName }
@@ -2163,7 +2328,7 @@ try {
     $jobBranches = $required + @($br, "$br-partial")
     $jobBranches = @($jobBranches | Select-Object -Unique)
     if ($args[4]) { $patterns = @($args[4] -split '\s+') }
-    elseif ($slot -match '\A(board_[c-j]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
+    elseif ($slot -match '\A(board_[c-l]|slot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai))\z') {
       # Only the opening fixed block can opt a folder back in. Later prose and older runs never change the profile.
       $fixed = [regex]::Match($body, $fixedBlockPattern).Value
       $excluded = @(Code-CheckoutExclusions $fixed)
@@ -2412,7 +2577,10 @@ try {
       $body = Validate-Job $i $issue $args[3] $pulls $branches $launchBranch
       if ($null -eq $comments) { $comments = @(Gh-Pages "issues/$issue/comments?per_page=100") }
       # Snapshot exactly what was validated. Prep must never re-fetch a possibly changed or older brief.
-      Put (Join-Path $out 'validated_issue.json') (@{ number = $issue; title = $i.title; body = $body; run = $s.run } | ConvertTo-Json)
+      $snapshot = @{ number = $issue; title = $i.title; body = $body; run = $s.run }
+      $review = Review-Delivery $body $s.run $out
+      if ($review) { $snapshot.review = $review }
+      Put (Join-Path $out 'validated_issue.json') ($snapshot | ConvertTo-Json)
       $s | Add-Member -NotePropertyName instruction_run -NotePropertyValue $s.run -Force
       Save-State $s
       # Dry runs validate read-only. Only fixture tests may write to their fake GitHub.
@@ -2422,7 +2590,7 @@ try {
       $board = Split-Path -Leaf (Split-Path -Parent $repo)
       $lane = switch -Regex ($board) {
         '^board$' { 'main' }
-        '^board_[b-j]$' { $board.Substring(6).ToUpperInvariant() }
+        '^board_[b-l]$' { $board.Substring(6).ToUpperInvariant() }
         default { 'other' }
       }
       $g = @{ issue = $issue; seat = $args[3]; folder = $repo; lane = $lane;
@@ -2559,37 +2727,27 @@ try {
     Log "preflight passed: $kind $model"
   }
   elseif ($mode -in @('space', 'capture-space')) {
-    # Issue 722 (audit 706 finding 7): never start a run the disk cannot hold. Runs before the chain wait, so a
-    # low disk also fails a chained child closed instead of burning a wait.
+    # Run before the chain wait, fetch, claim or agent start.
     $script:out = $args[1]; $setf = $args[2]; $target = $args[3]
     if ($test -and $env:PC_TEST_SETTINGS) { $setf = $env:PC_TEST_SETTINGS }
-    $floor = 60; $janitorFloor = 400   # R505 (Ryan, Dec 1 2026): clean toward about 400 GB free
-    if (Test-Path -LiteralPath $setf) {
-      foreach ($l in [IO.File]::ReadAllLines($setf)) {
-        $m = [regex]::Match($l, '^\s*min_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $floor = [int]$m.Groups[1].Value }
-        $m = [regex]::Match($l, '^\s*janitor_free_gb\s*=\s*(\d+)\s*$')
-        if ($m.Success) { $janitorFloor = [int]$m.Groups[1].Value; if ($janitorFloor -eq 150) { $janitorFloor = 400 } }   # R505: 150 was the old generated value
-      }
+    $limits = Get-PcDiskSettings $setf
+    $floor = $limits.Floor
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)))
+    $root = $drive.Name.TrimEnd('\')
+    $script:spaceSequence = if ($test -and $env:PC_TEST_SPACE_SEQUENCE_MB -match '^\d+(,\d+)+$') {
+      ,($env:PC_TEST_SPACE_SEQUENCE_MB -split ',')
     }
-    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($target)).TrimEnd('\')
-    $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
-    if ($test -and $env:PC_TEST_SPACE_FREE_MB) { $free = [int64]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-    if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $free -lt ($janitorFloor * 1GB)) {
-      $janitorScript = Join-Path $PSScriptRoot 'janitor.ps1'
-      if ($free -ge ($floor * 1GB)) {
-        # R505 (Codex sol, PR 2551): above the job floor the cleanup runs beside the job, never on its startup path.
-        Log "drive $root is below janitor_free_gb=$janitorFloor but above the $floor GB floor; starting cleanup in the background"
-        try {
-          $psExe = Join-Path $PSHOME 'powershell.exe'
-          Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $janitorScript), '--low-space') -WindowStyle Hidden | Out-Null
-        } catch { Log "janitor could not start: $($_.Exception.Message)" }
-      } else {
-        Log "drive $root is below janitor_free_gb=$janitorFloor; checking for automatic cleanup"
-        try { & $janitorScript --low-space }
-        catch { Log "janitor could not start: $($_.Exception.Message)" }
-        $free = (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+    $script:spaceRead = 0
+    $free = Read-PcFreeBytes $drive
+    if ($mode -eq 'space' -and $args[4] -eq 'real' -and (-not $test -or $script:spaceSequence)) {
+      if ($free -lt $floor * 1GB) {
+        $free = Wait-PcDiskFloor $pcRoot $drive $free $floor
+      } elseif ($free -lt $limits.Target * 1GB) {
+        Log "drive $root is below janitor_free_gb=$($limits.Target) but meets the $floor GB job floor; starting cleanup in the background"
+        Invoke-RunnerDiskJanitor $pcRoot -Background
       }
+      Update-PcDiskAlert $pcRoot $free $floor
     }
     $freeGB = [math]::Round($free / 1GB, 1)
     if ($mode -eq 'capture-space') {
@@ -2962,14 +3120,27 @@ try {
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
+    $reviewComment = ''; $reviewExit = 0
     $checkpoint = ''; $draftPr = $null
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
     if ($old.status -eq 'failed' -and $reason -eq $mergeFailure) {
       # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
       Put (Join-Path $out 'partial.txt') ''
     }
-    elseif ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only') {
-      $status = 'no_changes'; $reason = 'PR-comment review: no runner checks or push'
+    elseif ($args[7] -eq 'review-edits' -or ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only')) {
+      $reviewEdits = $args[7] -eq 'review-edits'
+      if ($reviewEdits) {
+        $reason = $reviewEditsFailure
+        Put (Join-Path $out 'partial.txt') ''
+      }
+      try {
+        $reviewComment = Confirm-ReviewComment $old
+        if (-not $reviewEdits) { $status = 'review_delivered'; $reason = Public-RunnerText $status }
+        Log "review confirmed: $reviewComment"
+      } catch {
+        if (-not $reviewEdits) { $reason = 'PR comment delivery not verified'; $code = '15'; $reviewExit = 14 }
+        Log "PR comment delivery not verified: $($_.Exception.Message)"
+      }
     }
     elseif ($code -eq '0' -and -not $partial) {
       $commit = Read (Join-Path $out 'run_commit.txt')
@@ -2998,7 +3169,7 @@ try {
     Log "runner status: $status ($reason)"
     $alreadyReported = $old.status -eq 'failed' -and $old.failure_detail
     $failure = if (-not $alreadyReported -and $status -in @('failed','partial','unverified')) { Finished-RunFailure $status $partial $code $old.branch }
-    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail })
+    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail }) $reviewComment
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     # Preflight can record and announce a failure before the batch reaches finish. Do not replace that comment
@@ -3008,12 +3179,12 @@ try {
       try {
         if (Cleanup-Paused) { Log 'run cleanup skipped during the PC pause' }
         else {
-          Complete-RunScratch $old.scratch ($status -notin @('checked_push','no_changes'))
+          Complete-RunScratch $old.scratch ($status -notin @('checked_push','no_changes','review_delivered'))
           if ($args[6]) {
             $repo = [IO.Path]::GetFullPath($args[6])
             $board = Split-Path -Parent $repo
             $lane = Split-Path -Leaf $board
-            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-j])?\z' -and
+            if ($test -or ((Split-Path -Leaf $repo) -eq 'repo' -and $lane -match '\Aboard(?:_[b-l])?\z' -and
                 (Split-Path -Parent $board) -eq (Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'))) {
               Remove-OlderKeptRepos $board (Repo-Mirror $lane) -ownLane
             }
@@ -3021,7 +3192,7 @@ try {
         }
       } catch { Log "run cleanup stopped: $($_.Exception.Message)" }
     }
-    exit 0
+    exit $reviewExit
   }
   else { throw "unknown runner step $mode" }
 } catch {

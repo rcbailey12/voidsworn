@@ -43,7 +43,10 @@ float vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+	// Issue 2455 (same RTX 5080 seam as world_shaders.gd issue 1939): add lattice offsets in whole numbers before
+	// converting to float so the GPU compiler cannot CSE-distribute (i + offset) * c into (i * c) + c.
+	ivec2 ic = ivec2(i);
+	return mix(mix(h21(vec2(ic)), h21(vec2(ic + ivec2(1, 0))), f.x), mix(h21(vec2(ic + ivec2(0, 1))), h21(vec2(ic + ivec2(1, 1))), f.x), f.y);
 }
 float fbm(vec2 p) {
 	float a = 0.5;
@@ -1089,13 +1092,12 @@ void fragment() {
 
 # Oriented rings. a1 = (normal, life); a3 = (size0, size1, kind, seed); a4 = (period, speed, drag, 0).
 # See RingKind in fx.gd.
-const RING_DEATH_FRONT := 5
 const RING_RIFT_ARCH := 11
 const RING_RIFT_SCAN := 12
 const RING := """
 shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + COMMON + ("\nconst int RING_DEATH_FRONT = %d;\nconst int RING_RIFT_ARCH = %d;\nconst int RING_RIFT_SCAN = %d;\n" % [RING_DEATH_FRONT, RING_RIFT_ARCH, RING_RIFT_SCAN]) + """
+""" + COMMON + ("\nconst int RING_RIFT_ARCH = %d;\nconst int RING_RIFT_SCAN = %d;\n" % [RING_RIFT_ARCH, RING_RIFT_SCAN]) + """
 varying vec2 vUv;
 varying vec4 vCol;
 varying vec4 vInfo;
@@ -1143,15 +1145,8 @@ void vertex() {
 				size = mn;
 			}
 		}
-		if (rk == RING_DEATH_FRONT) {
-			// Read at a low angle too. The noise breaks the front up instead of drawing a clean circle.
-			vec3 centre_view = (VIEW_MATRIX * (MODEL_MATRIX * vec4(c, 1.0))).xyz;
-			size = max(size, px_world(a4.w, -centre_view.z, PROJECTION_MATRIX) * mix(0.24, 1.0, g));
-			POSITION = PROJECTION_MATRIX * vec4(centre_view + vec3(VERTEX.xy * size, 0.0), 1.0);
-		} else {
-			vec3 p = c + (t1 * VERTEX.x + t2 * VERTEX.y) * size;
-			POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(p, 1.0)));
-		}
+		vec3 p = c + (t1 * VERTEX.x + t2 * VERTEX.y) * size;
+		POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(p, 1.0)));
 		vUv = VERTEX.xy * 2.0;
 		vCol = vec4(a2.rgb, a2.a * rb);
 		vInfo = vec4(t, a3.z, a3.w, age);
@@ -1197,13 +1192,6 @@ void fragment() {
 	} else if (k == 3) {
 		float d1 = (r - 0.93) / 0.03;
 		add = vCol.rgb * exp(-d1 * d1) * spow(1.0 - t, 2.0) * vCol.a;
-	} else if (k == RING_DEATH_FRONT) {
-		float n = fbm(p * 4.5 + vec2(seed * 8.0, t * 1.8));
-		float ragged = (r - mix(0.77, 0.94, n)) / mix(0.07, 0.13, t);
-		float envelope = smoothstep(0.03, 0.38, t) * (1.0 - smoothstep(0.45, 1.0, t));
-		// A slow, bounded colour wash, not a second flash. Premultiplied so the front cannot go HDR.
-		alpha = min(0.18, exp(-ragged * ragged) * smoothstep(0.28, 0.70, n) * vCol.a * envelope);
-		base = clamp(vCol.rgb, 0.0, 1.0);
 	} else if (is_rift_ring(k)) {
 		// Shared rift/pulse edge: contour, soft membrane and a slow moving filament on the same plane.
 		float d = r;
@@ -1255,7 +1243,7 @@ void fragment() {
 }
 """
 
-const RING_HARMONIC := 6   # crystalline pulse (5 reserved for the death front)
+const RING_HARMONIC := 6   # crystalline pulse (5 retired, issue 2669)
 
 # Ribbons along a straight line: plumes, beams, arcs. VERTEX = (s along 0..1, side -0.5..0.5).
 # a0 = (origin, kind); a1 = (dir, length); a2 = (colour, intensity); a3 = (width0, width1, seed, 0);
@@ -1755,6 +1743,27 @@ void fragment() {
 	ALBEDO = clamp((col * across * m * col_gain + hot) * root * fade * vCol.a * fx_gain, 0.0, 512.0);
 }
 """
+
+# Ship exhaust keeps TRAIL's nozzle anchor, age, taper, tint and opacity.
+# Only the vertex inputs change: a fixed index strip reads world-space history.
+static func ship_trail_code(points: int) -> String:
+	var c: String = TRAIL.replace("uniform float trail_elapsed = 0.0;",
+		"uniform vec4 pts[%d];\nuniform float levels[%d];\nuniform int count = 0;\nuniform float life = 2.6;\nuniform float trail_clock = 0.0;\nuniform vec3 eng;\nuniform vec3 widths;" % [points, points])
+	c = c.replace("""	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wd = snorm((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float s = clamp(UV.x + trail_elapsed, 0.0, 1.0);
+	float w = mix(CUSTOM1.x, CUSTOM1.y, s);
+	float along = use_strip_taper > 0.5 ? CUSTOM1.w : s;""", """	int n = max(count, 2);
+	int k = min(int(VERTEX.x + 0.5), n - 1);
+	vec3 wp = pts[k].xyz;
+	vec3 wd = snorm(pts[min(k + 1, n - 1)].xyz - pts[max(k - 1, 0)].xyz);
+	float s = clamp((trail_clock - pts[k].w) / life, 0.0, 1.0);
+	float w = mix(widths.x, widths.y, s);
+	float along = float(k) / float(n - 1);""")
+	c = c.replace("CUSTOM1.x", "widths.x").replace("CUSTOM1.z", "widths.z").replace("vCol = CUSTOM0;", "vCol = vec4(eng, levels[k]);")
+	assert(c.contains("vCol = vec4(eng, levels[k]);") and not c.contains("CUSTOM1") and not c.contains("trail_elapsed"))
+	return c
+
 
 # Issue 1558 item 8: a kit torpedo/rocket trail. Same look as TRAIL, but the strip is one shared fixed mesh (point i
 # in VERTEX.x, side in UV.y) and its samples come in the `pts` array (xyz world position, w birth time), so a moving

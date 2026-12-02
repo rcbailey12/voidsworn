@@ -1,0 +1,74 @@
+{
+  "lw_shield_arc_torp": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_shield_arc_shell": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 12
+  },
+  "lw_shield_arc_gauss": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 7
+  },
+  "source": {
+    "records": [
+      {
+        "kind": "lw_shield_arc_torp",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "paths": 19,
+        "arms": 7,
+        "grow": 7,
+        "hold": 3,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_shield_arc_shell",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "paths": 10,
+        "arms": 5,
+        "grow": 4,
+        "hold": 2,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_shield_arc_gauss",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "paths": 5,
+        "arms": 4,
+        "grow": 2,
+        "hold": 1,
+        "tile": 512,
+        "samples": 64
+      }
+    ],
+    "seconds": 19.253552436828613
+  },
+  "size_class": 1024
+}

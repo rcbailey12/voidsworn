@@ -1,104 +1,62 @@
-Saved manifest before: 9d7d7b708e461817f45c73bca55a72ebce2e1134404dc1b50fc33479f18e45ac
-Saved manifest after: 6c15fa7ae5d850b09c82d9964f5f14f618396bf0a584798d15b266ee699663b0
+Saved manifest before: 6c15fa7ae5d850b09c82d9964f5f14f618396bf0a584798d15b266ee699663b0
+Saved manifest after: ba5712a82931b58bcb823c125c347bf1f4a2e5442957313087f531737934a2bf
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
-FAIL battle s2
-  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
-  state.units[4].q: 15 -> 14
-  later changed records: 170; total records: 171 -> 167
 FAIL battle s9
-  turn 0, round 1, after tick player; unit x06 (player penitent)
-  state.units[1].r: 2 -> 5
-  later changed records: 441; total records: 382 -> 442
+  turn 325, round 7, after death x05; unit none (battle state)
+  state.b.terrain.8,19: <missing> -> "hulk"
+  later changed records: 116; total records: 442 -> 442
 FAIL battle s24
-  turn 0, round 1, after tick player; unit x015 (enemy h_picket)
-  state.units[8].q: 19 -> 17
-  later changed records: 563; total records: 564 -> 534
+  turn 510, round 10, after death x013; unit none (battle state)
+  state.b.terrain.13,10: <missing> -> "hulk"
+  later changed records: 1; total records: 512 -> 512
 FAIL battle t_casttwice
-  turn 24, round 2, after fire x03; unit x03 (player i_carrier)
-  state.units[0].q: 10 -> 9
-  later changed records: 92; total records: 117 -> 94
+  turn 91, round 5, after death x05; unit none (battle state)
+  state.b.terrain.13,9: <missing> -> "hulk"
+  later changed records: 2; total records: 94 -> 94
 FAIL battle t_flakskip
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].r: 11 -> 10
-  later changed records: 110; total records: 111 -> 92
+  turn 89, round 5, after death x05; unit none (battle state)
+  state.b.terrain.13,12: "debris" -> "hulk"
+  later changed records: 2; total records: 92 -> 92
 FAIL battle t_angles
   turn 0, round 1, after tick player; unit none (battle state)
-  record.rng: 2192515305 -> 360949492
-  later changed records: 79; total records: 79 -> 80
-FAIL battle t_glasscorrected
-  turn 16, round 1, after fire x04; unit x04 (player i_wisp)
-  state.units[1].activated: true -> false
-  later changed records: 89; total records: 106 -> 68
-FAIL battle t_heg_secondvolley
-  turn 26, round 2, after fire x07; unit x07 (enemy h_boss)
-  state.units[3].hexMoved: 2 -> 1
-  later changed records: 119; total records: 138 -> 146
+  state.b.map.wrecks[2].q: 4 -> 15
+  later changed records: 79; total records: 80 -> 80
 FAIL battle t_heg_totalinterdiction
-  turn 0, round 1, after tick player; unit none (battle state)
-  record.rng: 1368858051 -> 2000693721
-  later changed records: 140; total records: 124 -> 141
+  turn 117, round 6, after death x09; unit none (battle state)
+  state.b.terrain.11,11: <missing> -> "hulk"
+  later changed records: 1; total records: 119 -> 119
 FAIL battle t_heg_sevenbreach
-  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
-  state.units[4].q: 17 -> 18
-  later changed records: 109; total records: 110 -> 105
-FAIL battle t_heg_fullgroup
-  turn 34, round 3, after fire x03; unit x05 (player bomber)
-  state.units[3].hexMoved: 4 -> 5
-  later changed records: 93; total records: 119 -> 128
+  turn 89, round 4, after rotate x08; unit x08 (player h_picket)
+  state.units[3].hexMoved: 0 -> 2
+  later changed records: 28; total records: 105 -> 118
 FAIL battle t7a_flightpaths
-  turn 10, round 1, after death x08; unit x03 (player i_carrier)
-  state.units[0].crew: 36 -> 35
-  later changed records: 85; total records: 93 -> 96
+  turn 93, round 5, after death x05; unit none (battle state)
+  state.b.terrain.13,9: <missing> -> "hulk"
+  later changed records: 2; total records: 96 -> 96
 FAIL battle t7a_replay
-  turn 24, round 2, after fire x03; unit x03 (player i_carrier)
-  state.units[0].hexMoved: 4 -> 5
-  later changed records: 79; total records: 104 -> 73
+  turn 71, round 4, after death x05; unit none (battle state)
+  state.b.terrain.13,10: <missing> -> "hulk"
+  later changed records: 1; total records: 73 -> 73
 FAIL battle t7a_starlings
-  turn 16, round 1, after end activation; unit x04 (player i_wisp)
-  state.units[1].dealt: 4 -> 8
-  later changed records: 86; total records: 103 -> 87
+  turn 85, round 5, after death x05; unit none (battle state)
+  state.b.terrain.15,9: <missing> -> "hulk"
+  later changed records: 1; total records: 87 -> 87
 FAIL battle t7a_flightcast
-  turn 0, round 1, after tick player; unit none (battle state)
-  record.rng: 1335855985 -> 3799257468
-  later changed records: 98; total records: 99 -> 90
+  turn 84, round 5, after death x05; unit none (battle state)
+  state.b.terrain.14,12: <missing> -> "hulk"
+  later changed records: 2; total records: 87 -> 87
 FAIL battle t7a_forgeahead
-  turn 0, round 1, after tick player; unit none (battle state)
-  record.rng: 2535586129 -> 704020316
-  later changed records: 120; total records: 121 -> 104
-FAIL battle s1480
-  turn 0, round 1, after tick player; unit x012 (enemy h_vanguard)
-  state.units[6].q: 17 -> 16
-  later changed records: 236; total records: 237 -> 216
-FAIL battle r1653_mirror
-  turn 0, round 1, after tick player; unit x011 (enemy h_picket)
-  state.units[6].q: 17 -> 18
-  later changed records: 162; total records: 163 -> 155
+  turn 101, round 6, after death x05; unit none (battle state)
+  state.b.terrain.13,10: "debris" -> "hulk"
+  later changed records: 2; total records: 104 -> 104
 FAIL battle t7a_flightcast_m3
-  turn 0, round 1, after tick player; unit none (battle state)
-  record.rng: 1335855985 -> 3799257468
-  later changed records: 92; total records: 75 -> 93
+  turn 91, round 5, after death x05; unit none (battle state)
+  state.b.terrain.13,10: <missing> -> "hulk"
+  later changed records: 1; total records: 93 -> 93
 FAIL battle t7a_forgeahead_m3
-  turn 0, round 1, after tick player; unit none (battle state)
-  record.rng: 2535586129 -> 704020316
-  later changed records: 116; total records: 117 -> 99
-FAIL: saved Godot results; 379 battles checked, 20 changed, 0 other files changed, 20 failures; 25.153 s
-
-Second step (t_heg_totalinterdiction reseeded from 33217 to 33218 so Total Interdiction still fires with a two-hex target; manifest dfa1977c... -> 51fd9e4d...):
-FAIL battle t_heg_totalinterdiction
-  turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].name: "MDV Optimal" -> "MDV Precedent"
-  later changed records: 140; total records: 141 -> 119
-FAIL: saved Godot results; 379 battles checked, 1 changed, 0 other files changed, 1 failures; 22.671 s
-
-Third step (Codex sol review fixes: bow-clear turns, ram scoring from the bow, launch beside either hex, threat cache keys; only top-tier battles):
-FAIL battle s24
-  turn 361, round 6, after board x013; unit x013 (enemy h_boss)
-  state.units[6].facing: 4 -> 3
-  later changed records: 172; total records: 534 -> 512
-FAIL battle t7a_flightcast
-  turn 75, round 4, after fire x05; unit x05 (enemy d_boss)
-  state.units[2].q: 13 -> 14
-  later changed records: 14; total records: 90 -> 87
-FAIL: saved Godot results; 379 battles checked, 2 changed, 0 other files changed, 2 failures; 22.825 s
+  turn 97, round 6, after death x05; unit none (battle state)
+  state.b.terrain.13,10: "debris" -> "hulk"
+  later changed records: 1; total records: 99 -> 99
+FAIL: saved Godot results; 379 battles checked, 14 changed, 0 other files changed, 14 failures; 58.979 s

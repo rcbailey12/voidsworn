@@ -27,7 +27,7 @@ const STORM_TICK_LIFE := 0.45
 
 const HD := preload("res://world/hull_debris.gd")
 const DEATH := preload("res://fx/fx_death.gd")
-const SV := preload("res://render/ship_view.gd")
+const FX := preload("res://fx/fx.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 var _chunk_task := -1
 var _chunk_job := {}
@@ -1998,6 +1998,7 @@ func use_ship_debris(ships: Array) -> void:
 	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
 	var sources := HD.gather(ships)
 	if sources.is_empty(): return  # keep current debris when assets are absent
+	FX._watch_retired()   # the debris cut uses the same seal helpers as fresh wrecks
 	_chunk_job = {"sources": sources, "chunks": [], "abort": DEATH.CutAbort.new()}
 	_chunk_task = WorkerThreadPool.add_task(_cut_chunks.bind(_chunk_job), false, "board debris cut")
 	_install_chunks()
@@ -2117,8 +2118,8 @@ func _exit_tree() -> void:
 		mat.set_shader_parameter("living_terrain", false)
 	if _chunk_task >= 0:
 		_chunk_job.abort.cancel()
-		# The worker only owns data. Reap it after leaving the tree, not on the first title frame.
-		SV.retire_build([], [{"tid": _chunk_task, "keep": _chunk_job}])
+		# The FX reaper must see the parent too, since it can still hand off seal helpers before it finishes.
+		FX._retire([_chunk_task], [_chunk_job])
 		_chunk_task = -1
 		_chunk_job = {}
 

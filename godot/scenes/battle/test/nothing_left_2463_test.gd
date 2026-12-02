@@ -314,8 +314,8 @@ func _lane_fixture(mpv: int, dd: int, block_t, scen := "") -> String:
 	return str(foe["id"])
 
 
-# What the ship can really reach, played with the real actions on fresh fixtures: the hexes it can end on, plus every ram
-# target after each run of up to three turns in place (rotateUnit), with Overburn used first (useAbility) when ob is set.
+# What the ship can really reach, played with the real actions on fresh fixtures: destinations, bearing guns and each
+# ram's impact after up to three turns in place (rotateUnit), with Overburn used first (useAbility) when ob is set.
 # The oracle the query (abilityUseful, _moveOptions) is held to (Codex round 7).
 var mirror_seen := false
 var swap_seen := false
@@ -338,8 +338,16 @@ func _real_options(mpv: int, dd: int, block_t, scen: String, ob: bool) -> Dictio
 		for d in sq: R.rotateUnit(ship, d)
 		if R.jt(ship.get("treeMirrorUsed")): mirror_seen = true
 		if at != [int(ship["q"]), int(ship["r"])]: swap_seen = true
+		for i in ship["weapons"].size():
+			for t in R.alive("enemy"):
+				if R.canFire(ship, ship["weapons"][i], t): opts["fire:%d:%s" % [i, t["id"]]] = true
 		var ri = R.ramInfo(ship)
-		if ri != null: opts["ram:" + str(ri.t["id"])] = true
+		if ri != null:
+			var key := "ram:" + str(ri.t["id"])
+			R.events.clear()
+			R.ramUnit(ship)
+			for e in R.events:
+				if e["t"] == "ram": opts[key] = maxf(opts.get(key, 0.0), float(e.dmg) + float(e.soak))
 	return opts
 
 
@@ -638,7 +646,7 @@ func _run() -> void:
 				var after := _real_options(mpv, dd, block_t, scen, true)
 				var gain := false
 				for k in after:
-					if not before.has(k): gain = true
+					if not before.has(k) or (str(k).begins_with("ram:") and after[k] > before[k]): gain = true
 				_lane_fixture(mpv, dd, block_t, scen)
 				var said: bool = R.abilityUseful(ship)
 				total += 1

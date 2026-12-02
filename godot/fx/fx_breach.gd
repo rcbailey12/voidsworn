@@ -632,7 +632,8 @@ const REFINE_PASSES := 6
 # Split the candidate triangles near marks until their edges are short enough (red-green templates on the edges that
 # need it, so neighbours stay conforming). New vertices interpolate every attribute of the surface, so the vertex format
 # and the materials stay as they were. Returns {} when nothing needed splitting.
-static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, cand: PackedInt32Array, ents: Array, tess_min: float) -> Dictionary:
+static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, cand: PackedInt32Array, ents: Array,
+		tess_min: float, cancel: HULL.GeometryCancel) -> Dictionary:
 	var any := false
 	for x in ents:
 		if (x as Ent).tess > 0.0:
@@ -679,6 +680,8 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 		queue.append(t)
 	var added := 0
 	for pass_i in REFINE_PASSES:
+		if _cancelled(cancel):
+			return {}
 		if queue.is_empty() or added > REFINE_MAX_TRIS:
 			break
 		var nxt: Array = []
@@ -858,16 +861,24 @@ class RebuildWork extends RefCounted:
 	# The worker owns these until the ship joins the task. It never writes into the inputs.
 	var surface_cache: Dictionary
 	var out: Dictionary
+	var cancel := HULL.GeometryCancel.new()
 
 
 static func rebuild(work: RebuildWork, job: Dictionary) -> void:
-	work.out = compute(job, work.surface_cache)
+	work.out = compute(job, work.surface_cache, work.cancel)
+
+
+static func _cancelled(cancel: HULL.GeometryCancel) -> bool:
+	return cancel != null and cancel.stopped()
 
 
 # Hash only the surfaces this job touches, on copies owned by the worker and reusable for the next rebuild.
-static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dictionary) -> PackedInt32Array:
+static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dictionary,
+		cancel: HULL.GeometryCancel) -> PackedInt32Array:
 	var active := PackedInt32Array()
 	for k in surfs.size():
+		if _cancelled(cancel):
+			return active
 		var sd: Dictionary = surfs[k]
 		if bool(sd.get("interior", false)):
 			continue
@@ -885,7 +896,9 @@ static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dic
 
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
-static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictionary:
+static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
+	if _cancelled(cancel):
+		return {}
 	var t_ms := Time.get_ticks_msec()
 	var ents: Array = job["ents"]
 	var q: float = job["q"]
@@ -894,12 +907,16 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictiona
 		parts.append(Part.new())
 	var surfs: Array = job["surfs"]
 	var cell := float(job.get("cell", 1.0))
-	var active := _prepare_surfaces(surfs, ents, cell, surface_cache)
+	var active := _prepare_surfaces(surfs, ents, cell, surface_cache, cancel)
 	var out_s: Array = []
 	out_s.resize(surfs.size())
 	var edges := {}
 	for k in active:
-		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0)
+		if _cancelled(cancel):
+			return {}
+		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel)
+	if _cancelled(cancel):
+		return {}
 	var t_surf := Time.get_ticks_msec() - t_ms
 	# the cut edge: the skin's thickness along every edge between a kept and a removed triangle
 	for key in edges:
@@ -936,6 +953,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictiona
 	var ends_by: Array = []
 	var r := RandomNumberGenerator.new()
 	for i in ents.size():
+		if _cancelled(cancel):
+			return {}
 		var E: Ent = ents[i]
 		r.seed = int(E.seed_v * 1000.0) + 5
 		var ends: Array = []
@@ -949,12 +968,16 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictiona
 	var t_parts := Time.get_ticks_msec() - t_ms
 	var mesh_src := {}
 	var groups := {}
+	if _cancelled(cancel):
+		return {}
 	for k in surfs.size():
 		var key: int = int(surfs[k]["mid"])
 		if not groups.has(key):
 			groups[key] = []
 		(groups[key] as Array).append(k)
 	for key in groups:
+		if _cancelled(cancel):
+			return {}
 		var ks: Array = groups[key]
 		var any := false
 		for k in ks:
@@ -974,7 +997,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictiona
 	# cost a long frame); a headless run makes them in apply instead (G2: the headless renderer cannot build meshes on a
 	# worker thread, which errored bot runs)
 	if bool(job.get("mesh_on_worker", true)):
-		build_meshes(res)
+		build_meshes(res, cancel)
 	# where the time went (ms from the start): surfaces, cut edges and walls, conduits and spines, then the meshes
 	res["ms"] = Time.get_ticks_msec() - t_ms
 	res["phases"] = [t_surf, t_edges, t_parts]
@@ -982,17 +1005,23 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}) -> Dictiona
 
 
 # Turn a rebuild's arrays into meshes (once: on the worker, or in apply on the main thread).
-static func build_meshes(res: Dictionary) -> void:
+static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) -> void:
 	if res.has("meshes"):
 		return
 	var meshes := {}
 	var mesh_src: Dictionary = res.get("mesh_src", {})
 	for key in mesh_src:
+		if _cancelled(cancel):
+			return
 		var am := ArrayMesh.new()
 		for e in mesh_src[key]:
+			if _cancelled(cancel):
+				return
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], {}, int(e[1]))
 			am.surface_set_material(am.get_surface_count() - 1, e[2])
 		meshes[key] = am
+	if _cancelled(cancel):
+		return
 	res["meshes"] = meshes
 	res["inside"] = _mesh_of(res.get("inside_a"))
 	res["skin"] = _mesh_of(res.get("skin_a"))
@@ -1046,7 +1075,8 @@ static func _prepare_surface(sd: Dictionary, cell: float) -> void:
 
 
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
-static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float, ovl: float, tess_min := 0.0):
+static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
+		ovl: float, tess_min: float, cancel: HULL.GeometryCancel):
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
 	var P: PackedVector3Array = sd["P"]
@@ -1110,7 +1140,9 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	if cand.is_empty():
 		return null
 	# split the big triangles near cutting and denting marks first, so a hole smaller than a plate can still be cut
-	var rf: Dictionary = _refine(arr, P, idx, cand, ents, tess_min)
+	var rf: Dictionary = _refine(arr, P, idx, cand, ents, tess_min, cancel)
+	if _cancelled(cancel):
+		return null
 	if not rf.is_empty():
 		arr = rf["arr"]
 		P = rf["P"]

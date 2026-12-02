@@ -46,13 +46,25 @@ try {
   fs.mkdirSync(path.dirname(gitDir), { recursive: true });
   run('git', 'clone', '-q', seed, path.dirname(gitDir));
   run('git', '--git-dir', gitDir, 'update-ref', 'refs/remotes/origin/board/pc-out-cached', tip);
+  const newLaneStores = ['k', 'l'].flatMap(id => {
+    const laneMirror = path.join(root, `repo-mirror-${id}.git`);
+    const repo = path.join(root, `board_${id}`, 'repo');
+    run('git', 'clone', '-q', '--mirror', seed, laneMirror);
+    fs.mkdirSync(path.dirname(repo), { recursive: true });
+    run('git', 'clone', '-q', seed, repo);
+    return [laneMirror, path.join(repo, '.git')];
+  });
   const refs = dir => run('git', '--git-dir', dir, 'show-ref');
-  const originalRefs = [refs(mirror), refs(gitDir)];
+  const originalRefs = [mirror, gitDir, ...newLaneStores].map(refs);
   const before = ps('compact_repos.ps1', '-Root', root);
   assert.match(before, /DRY RUN: nothing will change/);
   assert.match(before, /1 cached PR refs to drop, 1 legacy heads \(live drops only upstream-pruned, proven copies\)/);
   assert.match(before, /board_f\/repo : 1 copied legacy refs/);
-  assert.deepEqual([refs(mirror), refs(gitDir)], originalRefs);
+  for (const id of ['k', 'l']) {
+    assert(before.includes(`repo-mirror-${id}.git : 0 cached PR refs`), before);
+    assert(before.includes(`board_${id}/repo : 0 copied legacy refs`), before);
+  }
+  assert.deepEqual([mirror, gitDir, ...newLaneStores].map(refs), originalRefs);
 
   const old = 'janitor_20261001-0330.txt', kept = 'janitor_20261002-0330.txt';
   const fresh = 'janitor_20261120-0330.txt', unrelated = 'janitor_notes.txt';
@@ -68,7 +80,7 @@ try {
   assert.match(log, /would run nightly git gc under the mirror lock: .*repo-mirror\.git/);
   for (const name of [old, kept, fresh, unrelated]) assert.equal(fs.readFileSync(path.join(root, name), 'utf8'), name);
   assert(!fs.existsSync(mirror + '.lock'), 'previews never take the mirror lock');
-  assert.deepEqual([refs(mirror), refs(gitDir)], originalRefs);
+  assert.deepEqual([mirror, gitDir, ...newLaneStores].map(refs), originalRefs);
 
   // Use the seed as the confirmed origin. The relay ref exists in both temp repos, with no push.
   const ref = 'refs/heads/board/pc-out-fixture';

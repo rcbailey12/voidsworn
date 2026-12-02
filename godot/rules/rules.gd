@@ -394,6 +394,14 @@ func cubeRound(x: float, z: float) -> Dictionary:
 	elif dy <= dz: rz = -rx - ry
 	return {"q": rx, "r": rz}
 func hexLine(a, b) -> Array:
+	# Choose endpoints before counting steps. Measuring from the bows and walking from the pivots skips cells.
+	if _fp2(a) or _fp2(b):
+		var near := INF
+		var end_foot := footOf(b)
+		for x in footOf(a):
+			for y in end_foot:
+				var d := _hd(x.q, x.r, y.q, y.r)
+				if d < near: near = d; a = x; b = y
 	var N = hdist(a, b); var out = []
 	var i = 0
 	while i <= N:
@@ -2103,21 +2111,23 @@ func _sk(s) -> String:
 		base += "|" + pk
 	if z0(s.get("dv")) > 0: base += "|d"
 	return base
-func _passAdd(s, nq, nr) -> Array:
+func _passAdd(u, s, nq, nr) -> Array:
 	var out = (s.get("passed") if s.get("passed") != null else []).duplicate()
+	var pose := posView(u, nq, nr, s.f)
 	for e in alive("enemy"):
 		if jt(e.get("isSq")): continue
-		if hdist({"q": nq, "r": nr}, e) == 1 and not out.has(e["id"]): out.append(e["id"])
+		if hdist(pose, e) == 1 and not out.has(e["id"]): out.append(e["id"])
 	out.sort()
 	return out
-func _friendlyNear2(u, q, r) -> bool:
+func _friendlyNear2(u, q, r, f = null) -> bool:
+	var pose := posView(u, q, r, f)
 	for x in alive("player"):
-		if x["id"] != u["id"] and not jt(x.get("isSq")) and hdist({"q": q, "r": r}, x) <= 2: return true
+		if x["id"] != u["id"] and not jt(x.get("isSq")) and hdist(pose, x) <= 2: return true
 	return false
 func _reachAllowed(s, u, baseMP, mb, scar, loose, toward_flag) -> bool:
 	var lim = baseMP + mb
 	if scar: lim += min(2, (s.get("passed") if s.get("passed") != null else []).size())
-	if loose and not _friendlyNear2(u, s.q, s.r): lim += 1.0
+	if loose and not _friendlyNear2(u, s.q, s.r, s.f): lim += 1.0
 	if toward_flag: lim += 1.0
 	return s.cost <= lim
 
@@ -2287,7 +2297,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 			if not allowed and (not within or not _reachAllowed(s, u, baseMP, mb, scar, loose, true)): continue
 			if fwd and routes != null:
 				if not allowed: routes.flag_limits[parent] = ReachFlag.WITHIN
-				elif hdist(s, flag) > flag_distance: routes.flag_limits[parent] = ReachFlag.OUTSIDE
+				elif hdist(posView(u, s.q, s.r, s.f), flag) > flag_distance: routes.flag_limits[parent] = ReachFlag.OUTSIDE
 		states.append(parent)
 		if s.cost >= MP and not (pivotFree and not noOver and int(s.t) == 0 and can_turn and s.t < turns): continue   # issue 1560: the free pivot is still offered with no movement left (not after firing, R396)
 		if sq:
@@ -2324,7 +2334,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 					else: c += R["over"]
 				var cost = s.cost + c
 				if cost > MP: continue
-				var passed = _passAdd(s, nq, nr) if scar else null
+				var passed = _passAdd(u, s, nq, nr) if scar else null
 				var dv := 1 if dive and (z0(s.get("dived")) > 0 or dived) else 0   # issue 1560: a state that has used its free dive is not the same as one that still has it
 				var k = _sk({"q": nq, "r": nr, "f": s.f, "t": s.t, "passed": passed, "dv": dv}) if scar else Vector4i(int(nq), int(nr), sf, int(s.t) + 64 * dv)
 				var slot := _reach_route_slot(seen, queue, k, cost)
@@ -2341,7 +2351,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 				var next := {"q": nq, "r": nr, "f": s.f, "t": s.t, "cost": cost, "move_hexes": s.move_hexes + 1,
 					"slips": z0(s.get("slips")) + int(kind == "slip"), "revs": z0(s.get("revs")) + int(kind == "rev"),
 					"overs": z0(s.get("overs")) + int(over != 0), "dived": dv, "passed": passed}
-				if fwd: next.toward_flag = s.toward_flag and hdist(next, flag) <= flag_distance
+				if fwd: next.toward_flag = s.toward_flag and hdist(posView(u, nq, nr, s.f), flag) <= flag_distance
 				queue.append(next)
 		if can_turn and s.t < turns:
 			var tc = 0 if (pivotFree and s.t == 0) else 1
@@ -2368,7 +2378,7 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 	if routes != null: reach.routes = routes
 	for i in states:
 		var s := queue[i]
-		if seen[keys[i]] != i or not (footFits(u, s.q, s.r, s.f, occ) if two else canEnd(u, s.q, s.r, occ)) or (prey != null and s.cost > baseMP and hdist(s, prey) >= hdist(u, prey)): continue
+		if seen[keys[i]] != i or not (footFits(u, s.q, s.r, s.f, occ) if two else canEnd(u, s.q, s.r, occ)) or (prey != null and s.cost > baseMP and hdist(posView(u, s.q, s.r, s.f), prey) >= hdist(u, prey)): continue
 		# The FIFO's first path at this cost and turn count has the fewest
 		# travel steps. Keep that count even if an equal-cost route flies farther.
 		if routes != null: s.route_index = i
@@ -2445,6 +2455,34 @@ func faceOk(u, f) -> bool: return not _fp2(u) or footFits(u, u["q"], u["r"], f) 
 func turnRoom(u, dir) -> bool:
 	if not _fp2(u): return true
 	return footFits(u, u["q"], u["r"], (int(u["facing"]) + int(dir) + 6) % 6)
+
+enum TurnPlan { OK, STOPPED, NO_ROOM }
+
+func _turnPlanStep(u, dir: int) -> TurnPlan:
+	if not canRotate(u): return TurnPlan.STOPPED
+	return TurnPlan.OK if turnRoom(u, dir) else TurnPlan.NO_ROOM
+
+# A single turn may finish an activation. For a longer plan, each middle heading must keep it open under the same
+# rule as the human handoff, including actions a further pivot could unlock. Play the turns on a copy so a tree swap
+# or mirror turn changes the next bow check just as it would on commit.
+func turnPlan(u, rot: int) -> TurnPlan:
+	if rot == 0: return TurnPlan.OK
+	var dir := signi(rot)
+	var problem := _turnPlanStep(u, dir)
+	if problem != TurnPlan.OK or absi(rot) == 1: return problem
+	var live_b = B; var ev_on := events_on; var hk = hook_cb; var seed := rng.rng_s; var uid = UID
+	B = live_b.duplicate(true); events_on = false; hook_cb = null
+	var ship = _unitById(u["id"])
+	for k in absi(rot) - 1:
+		_rotateUnit_raw(ship, dir)
+		if not canStillAct(ship):
+			problem = TurnPlan.STOPPED
+			break
+		problem = _turnPlanStep(ship, dir)
+		if problem != TurnPlan.OK: break
+	B = live_b; events_on = ev_on; hook_cb = hk; rng.rng_s = seed; UID = uid
+	return problem
+
 func rotateUnit(u, dir) -> void:
 	var um = undoMark(u); _rotateUnit_raw(u, dir); undoSeal(u, um)
 func _rotateUnit_raw(u, dir) -> void:
@@ -4597,6 +4635,15 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 	var soak: float = min(raw * 0.5, float(z0(t["sh"][quad])) if t.get("sh") != null else 0.0)
 	return {"dmg": JSM.jsround(min(raw - soak, t["maxHp"] * (0.4 + (0.1 if rch > 0 else 0.0) + min(0.3, z0(f.get("ramCap")))))), "soak": JSM.jsround(soak),
 		"recoil": 0 if rch > 0 else JSM.jsround(base * (0.35 if jt(RAM_FAC.get(u["fac"])) else 0.5) * clamp_(float(t["size"]) / u["size"], 0.5, 1.6) * (1.0 - u["armor"] * 0.5) * (1.0 - min(1, z0(f.get("ramGuard")))) * (riderN("grax") if (u["side"] == "player" and riderOn("grax")) else 1.0)), "sec": SEC_OF_QUAD[quad]}   # issue 1651 Grax rider: half recoil
+func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
+	var at: Dictionary = u.duplicate()
+	at["q"] = q; at["r"] = r; at["facing"] = f
+	# Match live damage: ramUnit consumes The Maw Opens before calculating the hit.
+	at["treeMawUsed"] = 1
+	return ramEstimate(at, t, run)
+func ramRunEstimate(u, info) -> Dictionary:
+	var end: Dictionary = info.path[-1]
+	return ramContactEstimate(u, info.t, end.q, end.r, end.f, info.path.size())
 func ramUnit(u) -> bool:
 	var mawPre = treeSkill("mawOpens") != null and u["side"] == "player" and cmdActive(u["side"], "surge") and not jt(u.get("treeMawUsed"))   # Grax T3b
 	var info = ramInfo(u)
@@ -4748,7 +4795,7 @@ func boardUnit(u, t) -> bool:
 func tacticRam(u) -> bool:
 	var info = ramInfo(u)
 	if info == null or info.path.size() < 2: return false
-	var e = ramEstimate(u, info.t, info.path.size()); var bold: bool = jt(RAM_FAC.get(u["fac"]))
+	var e = ramRunEstimate(u, info); var bold: bool = jt(RAM_FAC.get(u["fac"]))
 	if e.dmg >= info.t["hp"] or e.dmg >= info.t["hp"] * (0.3 if bold else 0.45):
 		ramUnit(u); return true
 	return false
@@ -4852,10 +4899,8 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 				if x["id"] == by.get("parent"): k = x; break
 		if k != null and not jt(k.get("dead")):
 			k["bloodied"] = min(3, z0(k.get("bloodied")) + 1); flt(k, "Bloodied +" + ns(JSM.jsround(15 * k["bloodied"])) + "%", "#ff9f3a", -36)
-	if not jt(t.get("isSq")) and t["size"] >= 0.7 and not legion and not blocks(B["terrain"].get(hkey(t["q"], t["r"]))):
-		B["terrain"][hkey(t["q"], t["r"])] = "hulk"; t["hulk"] = true; emit({"t": "wreck", "unit": t["id"], "q": t["q"], "r": t["r"]})
-		# issue 2464 (RC10): the recorded log keeps its words (parity); the line shown takes the terrain words table's
-		logm("The wreck of " + String(t["name"]) + " breaks into tumbling wreckage, blocking movement and line of fire.", "x", null, TERRAIN_WORDS.wreck_line(TB, String(t["name"])))
+	if not jt(t.get("isSq")) and t["size"] >= 0.7 and not legion:
+		_layDeathWreck(t)
 	if by != null and not jt(t.get("isSq")): gainResolve(by["side"], 1)
 	if by != null:
 		by["kills"] = by["kills"] + 1
@@ -4896,6 +4941,19 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 		checkEnd()
 	if defer_tail: deferred.append(tail)
 	else: tail.call()
+func _layDeathWreck(t) -> void:
+	var cells := []
+	for h in footOf(t):
+		var k = hkey(h.q, h.r)
+		if not onBoard(h.q, h.r) or blocks(B["terrain"].get(k)): continue
+		B["terrain"][k] = "hulk"
+		cells.append(h)
+	if cells.is_empty(): return
+	t["hulk"] = true
+	var e := {"t": "wreck", "unit": t["id"], "q": cells[0].q, "r": cells[0].r}
+	if cells.size() > 1: e["bow"] = cells[1]
+	emit(e)
+	logm("The wreck of " + String(t["name"]) + " breaks into tumbling wreckage, blocking movement and line of fire.", "x", null, TERRAIN_WORDS.wreck_line(TB, String(t["name"])))
 func sideCP(side) -> float:
 	var s = 0.0
 	for u in B["units"]:
@@ -5695,7 +5753,7 @@ func treePathTowardFlag(u, s) -> bool:
 	var d0 = hdist(u, fg)
 	for p in (s["path"] if s.get("path") != null else []):
 		if jt(p.get("rot")): continue
-		if hdist({"q": p.q, "r": p.r}, fg) > d0: return false
+		if hdist(posView(u, p.q, p.r, p.f), fg) > d0: return false
 	return true
 func treeMoveTowardFlag(u, path, d0) -> bool:
 	if treeSkill("standardForward") == null or u == null or jt(u.get("isSq")) or u["side"] != "player": return false
@@ -5704,7 +5762,7 @@ func treeMoveTowardFlag(u, path, d0) -> bool:
 	var steps = 0
 	for p in path:
 		if jt(p.get("rot")): continue
-		if hdist({"q": p.q, "r": p.r}, fg) > float(d0): return false
+		if hdist(posView(u, p.q, p.r, p.f), fg) > float(d0): return false
 		steps += 1
 	if steps > 0: treeFx(u, "standardForward", "the standard carries the line")
 	return steps > 0
@@ -6129,12 +6187,14 @@ func _deploy_move_skill() -> String:
 	if treeSkill("swornDeploy") != null: return "swornDeploy"
 	return ""
 
-func _deploy_choices() -> Array:
+func _deploy_choices(who: Dictionary = {}) -> Array:
 	var occ: Dictionary = occMap()
 	var choices := []
 	for h in B.get("skillDeployZone", []):
 		var q := int(h.q); var r := int(h.r)
-		choices.append({"q": q, "r": r, "open": not blocks(terr(q, r)) and not occ.has(hkey(q, r))})
+		var open := not blocks(terr(q, r)) and not occ.has(hkey(q, r))
+		if _fp2(who): open = footFits(who, q, r, who["facing"], occ)
+		choices.append({"q": q, "r": r, "open": open})
 	return choices
 
 func _deploy_move(who: Dictionary, kind: String, q: int, r: int) -> void:
@@ -6207,16 +6267,18 @@ func skillTargetView() -> Dictionary:
 	var first: String = pending["first"]
 	var targets: Array = []
 	var picked: Dictionary = {}
+	var who: Dictionary = {}
 	for ship in caps("player"):
 		var target := {"id": ship["id"], "q": ship["q"], "r": ship["r"], "name": ship["name"]}
 		if ship["id"] == first:
 			picked = target
+			who = ship
 		else:
 			targets.append(target)
 	var key: String = treeSkill(pending["kind"])["key"]
 	if pending.get("move", false):
 		var move_prompt := "Pick a fleet ship below. Rings mark enemy ships." if picked.is_empty() else "Place %s on a lit hex." % picked["name"]
-		return {"key": key, "n": treeName(key), "q": move_prompt, "targets": targets, "picked": picked, "hexes": _deploy_choices()}
+		return {"key": key, "n": treeName(key), "q": move_prompt, "targets": targets, "picked": picked, "hexes": _deploy_choices(who)}
 	var prompt := "Pick the first ship to swap." if picked.is_empty() else "Pick a second ship to swap with %s." % picked["name"]
 	return {"key": key, "n": treeName(key), "q": prompt, "targets": targets, "picked": picked}
 
@@ -6242,9 +6304,9 @@ func pickSkillTarget(id: String) -> bool:
 func pickSkillHex(q: int, r: int) -> bool:
 	var pending = B.get("skillTarget")
 	if pending == null or not pending.get("move", false) or pending["first"] == "": return false
-	if not _deploy_choices().any(func(h): return h.q == q and h.r == r and h.open): return false
 	for ship in caps("player"):
 		if ship["id"] == pending["first"]:
+			if not _deploy_choices(ship).any(func(h): return h.q == q and h.r == r and h.open): return false
 			_deploy_move(ship, pending["kind"], q, r)
 			B.erase("skillTarget")
 			_finishBattleSetup(int(pending["enemyCount"]))
@@ -8041,8 +8103,8 @@ func ramSetup(v, u, left = null) -> float:
 		var o = unitAt(nq, nr)
 		if o != null and not is_same(o, u):
 			if o["side"] != u["side"] and not jt(o.get("isSq")) and i >= 1:
-				var vv = dup(u); vv["q"] = v["q"]; vv["r"] = v["r"]; vv["facing"] = v["facing"]
-				return ramEstimate(vv, o)["dmg"]
+				# This look-ahead scores a standard run. Correct the contact bearing without retuning its run weight.
+				return ramContactEstimate(u, o, q, r, v["facing"])["dmg"]
 			return 0.0
 		q += d[0]; r += d[1]
 		i += 1
@@ -8312,23 +8374,20 @@ func abilityUseful(u) -> bool:
 	if ab == "overburn": return _overburnOpens(u)
 	return true
 
-# Overburn only adds movement and ram weight: useful when the extra three points reach a different hex or a ram target
-# (Astra round 3: in a rock box it raised movement from 2 to 5 with nowhere to go). A query: the unit is restored.
+# Overburn only adds movement and ram weight. Count a new destination, a shot unlocked by turning, or a new or stronger
+# ram. In a rock box with no such gain, adding movement still does nothing. A query: the unit is restored.
 func _overburnOpens(u) -> bool:
 	var before := _moveOptions(u)
 	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
 	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
 	u["mp"] = u["mp"] + 3; u["ramBoost"] = 1.5
-	# Astra round 4: a gain only when the set grows (a new destination or a new ram target), so a ship that can already
-	# reach everything the bonus would give never spends its cooldown for nothing. The search stops at the first new one.
 	var grows := _moveOptions(u, before)
 	for k in keep:
 		if keep[k] == null: u.erase(k)
 		else: u[k] = keep[k]
 	return grows.has("_new")
 
-# the different hexes a ship can end on, plus "ram:<id>" for each ship it can ram from any heading its turns reach. Given
-# known options, it stops at the first option not among them and marks it with "_new" (Codex round 9: cost).
+# Destinations, ram impact, and shots the ship can reach by turning. Stop at the first gain when comparing to known options.
 func _moveOptions(u, known = null) -> Dictionary:
 	var o := {}
 	for st in computeReach(u, true).states:
@@ -8336,13 +8395,21 @@ func _moveOptions(u, known = null) -> Dictionary:
 			var hk = hkey(st.q, st.r)
 			o[hk] = true
 			if known != null and not known.has(hk): o["_new"] = true; return o
-	# a ram from every heading a legal run of turns reaches, with the movement left after those turns (Codex round 5)
 	_pivotStates(u, func(x) -> bool:
 		var ri = ramInfo(x)
-		if ri == null: return false
-		var rk := "ram:" + str(ri.t["id"])
-		o[rk] = true
-		if known != null and not known.has(rk): o["_new"] = true; return true
+		if ri != null:
+			var rk := "ram:" + str(ri.t["id"])
+			var e := ramRunEstimate(x, ri)
+			var impact := float(e.dmg) + float(e.soak)
+			o[rk] = maxf(impact, o.get(rk, 0.0))
+			if known != null and (not known.has(rk) or impact > known[rk]): o["_new"] = true; return true
+		var foes := alive("enemy" if x["side"] == "player" else "player")
+		for i in x["weapons"].size():
+			for t in foes:
+				if not canFire(x, x["weapons"][i], t): continue
+				var fk := "fire:%d:%s" % [i, t["id"]]
+				o[fk] = true
+				if known != null and not known.has(fk): o["_new"] = true; return true
 		return false)
 	return o
 
@@ -8356,36 +8423,39 @@ func novaHex(u) -> Variant:
 
 # Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
 # and the admiral tree's move bonuses counted: computeReach is the one source), a gun that can hit an enemy, a useful
-# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place counts only when it brings a ready gun to
-# bear (Astra round 3); a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only
+# ability (abilityUseful), a boarding, a ram or an order (Brace). A turn in place counts only when it opens an action;
+# a ship with only an idle turn left hands over (vetoable, docs/shots/f1 README). A query only
 # (_pivotStates). The enemy asks it after its volley (aiAfterFire), so both sides share one answer (R490).
 # Not the same as battle_api _done_raw, which is the rules' own end of an alternating activation (the browser twin's
 # isDoneRaw, tied to the saved results): that one ends it with no move and no gun, before abilities or Brace are counted.
 func canStillAct(u) -> bool:
 	if u == null or jt(u.get("dead")): return false
-	# a reachable other hex, whatever the budget: a boxed-in ship with movement left has no move (Astra on PR 2470), and at
-	# 0 movement only a tree bonus (loosePack, standardForward, razorPrey, allScars) moves it
-	for st in computeReach(u, true).states:
-		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
-	# a ready gun that bears now, or after a legal run of turns in place, played for real on a copy of the battle (Astra
-	# rounds 3 and 4, Codex round 6: a turn's tree effects, such as a swap or a mirror turn, move the ship too)
-	var foes0 := alive("enemy" if u["side"] == "player" else "player")
-	for w in u["weapons"]:
-		for t in foes0:
-			if canFire(u, w, t): return true   # a gun that bears now needs no search of turns
-	var bears := [false]
+	var origin := Vector2i(int(u.q), int(u.r))
+	if _can_act_here(u, origin): return true
+	if not canRotate(u): return false
+	var found := [false]
+	var first := [true]
 	_pivotStates(u, func(x) -> bool:
-		var foes := alive("enemy" if x["side"] == "player" else "player")
-		for w in x["weapons"]:
-			for t in foes:
-				if canFire(x, w, t): bears[0] = true; return true
-		return false)
-	if bears[0]: return true
-	if abilityUseful(u): return true
+		if first[0]: first[0] = false; return false  # the start was checked above
+		found[0] = _can_act_here(x, origin)
+		return found[0])
+	return found[0]
+
+func _can_act_here(u, origin: Vector2i) -> bool:
+	if jt(u.get("dead")) or jt(u.get("treeOff")): return false
+	# A tree swap can move the ship as part of the turn itself.
+	if Vector2i(int(u.q), int(u.r)) != origin: return true
+	var foes := alive("enemy" if u["side"] == "player" else "player")
+	for w in u["weapons"]:
+		for t in foes:
+			if canFire(u, w, t): return true
 	if boardTargets(u).size() > 0 or ramInfo(u) != null: return true
 	for o in ORDERS:
 		if canOrder(u, o): return true
-	return false
+	# A reachable other hex, even with zero movement if a tree bonus pays for it.
+	for st in computeReach(u, true).states:
+		if int(st.q) != int(u["q"]) or int(st.r) != int(u["r"]): return true
+	return abilityUseful(u)
 
 # Calls visit(x) once for each state the ship can reach by turning in place, the start included. With no admiral tree in
 # play a turn only spends (spendTurn) and faces, so the search runs on the ship's own move fields and puts them back. With a
@@ -8462,7 +8532,7 @@ func _pivotStatesPlayed(u, visit: Callable) -> void:
 	var queue: Array = [[live_b.duplicate(true), seed, uid, 0]]
 	while not queue.is_empty():
 		var node: Array = queue.pop_back()
-		B = node[0]
+		B = node[0]; rng.rng_s = node[1]; UID = node[2]
 		var x = _unitById(u["id"])
 		if x == null: continue
 		# Two runs are the same state only when the whole battle matches, every field of every unit and the battle's own

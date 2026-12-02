@@ -25,7 +25,7 @@ if ($Plan) {
 
 $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-if ($repo -match '[\\/]board_[c-j][\\/]') { throw 'Use a GPU lane checkout for the comparison.' }
+if ($repo -match '[\\/]board_[c-l][\\/]') { throw 'Use a GPU lane checkout for the comparison.' }
 if ((Get-Content -LiteralPath (Join-Path $pc 'gpu_go.txt') -TotalCount 1) -notmatch '^GPU cleared(?:\s*:.*)?$') {
     throw 'gpu_go.txt must say GPU cleared.'
 }

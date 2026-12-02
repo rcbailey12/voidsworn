@@ -1,0 +1,62 @@
+diff --git a/contrib/opus/experiments/detail_agents/tools/drender.py b/contrib/opus/experiments/detail_agents/tools/drender.py
+index ba787768..1381bb91 100644
+--- a/contrib/opus/experiments/detail_agents/tools/drender.py
++++ b/contrib/opus/experiments/detail_agents/tools/drender.py
+@@ -171,15 +171,55 @@ def seams():
+     return out
+ 
+ 
++INSIDE_EXTRA = r"""
++# the insides family's own cuts (issue 2437, insides agent): cutaway.py's machinery (its cut shader, lights, liner and camera),
++# run with no views of its own, then two cuts it does not make:
++#   plan      from above at the gun deck's height (cutaway.py cuts at the middle of the whole bounding box, which on a spired
++#             Sunward hull sits above the deck and showed only the outside of the top deck)
++#   gallery   along the starboard gun gallery's inboard wall, looking outboard from port and above: the room shells of the
++#             centreline rooms hide the galleries in every cutaway.py view
++import sys, json
++from mathutils import Vector
++cutpy, blend, out, zc, yc, xc, yspan = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6]), float(sys.argv[7])
++sys.argv = [cutpy, blend, out, 'insides', 'views=none', 'sheet=0', 'samples=' + sys.argv[8]]
++g = dict(__name__='__main__', __file__=cutpy)
++try:
++    exec(compile(open(cutpy).read(), cutpy, 'exec'), g)
++except SystemExit:
++    pass
++C, D, L, code = g['C'], g['D'], g['L'], g['code']
++g['cut']((0, 0, 1), Vector((C.x, C.y, zc)))
++g['camera']('plan', (0, 0, -1), 1.06 * L, (1600, max(240, int(1600 * D.y / L * 1.15))), Vector((C.x, C.y, zc)), up=(0, 1, 0))
++g['shot'](out + '/' + code + '_cut_plan.png')
++g['cut']((0, 1, 0), Vector((C.x, yc, C.z)))
++tgt = Vector((xc, yc - 0.5 * yspan, zc))
++g['camera']('gallery', (-0.35, -1.0, -0.42), None, (1280, 800), tgt, dist=0.2 * L, lens=30)
++g['shot'](out + '/' + code + '_cut_gallery.png')
++"""
++
++
+ def insides():
+     import subprocess
+     here = os.path.dirname(os.path.abspath(__file__))
+     cut = os.path.join(here, '..', '..', '..', '..', '..', 'tools', 'blender', 'build_sheets', 'cutaway.py')
+     tmp = os.path.join(OUT, '_cut_' + CODE); os.makedirs(tmp, exist_ok=True)
+-    subprocess.run([sys.executable, cut, BLEND, tmp, CODE + ' insides ' + REV, 'views=section,plan,close', 'sheet=0', 'samples=%d' % SAMPLES], check=True)
++    subprocess.run([sys.executable, cut, BLEND, tmp, CODE + ' insides ' + REV, 'views=section,close', 'sheet=0', 'samples=%d' % SAMPLES], check=True)
++    # where the extra cuts go: the gun deck's height and the starboard gallery's inboard wall (else the starboard-most room)
++    rooms = [s for s in MODEL['inside'] if s.get('kind') == 'space']
++    gal = [s for s in rooms if s.get('mat') == 'gallery' and max(s['y']) < 0]
++    pick = gal[0] if gal else (min(rooms, key=lambda s: min(s['y'])) if rooms else None)
++    if pick:
++        y0, y1 = sorted(pick['y']); z0, z1 = sorted(pick['z']); x0, x1 = sorted(pick['x'])
++        span = y1 - y0
++        yc = y1 - 0.03 * span if gal else (y0 + y1) / 2
++        zc = (z0 + z1) / 2; xc = (x0 + x1) / 2
++    else:
++        yc, zc, xc, span = 0.0, 0.0, 0.0, 0.1 * L
++    ex = os.path.join(tmp, '_extra.py'); open(ex, 'w').write(INSIDE_EXTRA)
++    subprocess.run([sys.executable, ex, cut, BLEND, tmp, str(zc), str(yc), str(xc), str(span), str(SAMPLES)], check=True)
+     out = []
+     from PIL import Image
+-    for v in ('close', 'section', 'plan'):
++    for v in ('close', 'section', 'plan', 'gallery'):
+         p = os.path.join(tmp, '%s_cut_%s.png' % (CODE, v))
+         if os.path.exists(p):
+             im = Image.open(p).convert('RGB'); im.thumbnail((1280, 680)); raw = os.path.join(OUT, '_raw_cut_%s.png' % v); im.save(raw)

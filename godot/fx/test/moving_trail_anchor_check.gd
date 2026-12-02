@@ -2,7 +2,7 @@ extends SceneTree
 # Issue 2042 item 2: moving engine trail nozzle anchoring and taper check (headless).
 # Verifies that fx_ship._update_trails anchors samples and live shader head_world directly to the
 # nozzle (zero detached stern offset), tapers width from nozzle root to slender tip, encodes strip
-# progress along CUSTOM1.w, detaches cleanly with feathered edges when the drive cuts cold, and
+# progress from the fixed strip index, detaches cleanly when the drive cuts cold, and
 # gates ship taper/tail fade behind use_strip_taper while keeping style 3's orange sparkle.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -51,6 +51,7 @@ func _run() -> void:
 	var ship = fx.ships["cruiser"]
 	ship._eng_cur = 1.6
 	ship.engine_level = 1.6
+	var strip: Mesh = (ship._trails[0]["mi"] as MeshInstance3D).mesh
 
 	# Step forward so samples are recorded along the path.
 	for i in 10:
@@ -70,13 +71,19 @@ func _run() -> void:
 			"active burn anchors shader head to live nozzle")
 		_check((mat.get_shader_parameter("head_world") as Vector3).distance_to(nozzle_w) < 0.001,
 			"shader head_world matches live nozzle position")
-		var arrays: Array = (tr["mi"] as MeshInstance3D).mesh.surface_get_arrays(0)
-		var c1: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM1]
-		var w0 := c1[0]
-		var w1 := c1[1]
+		_check((tr["mi"] as MeshInstance3D).mesh == strip and strip.get_surface_count() == 1,
+			"every nozzle keeps the same strip as samples change")
+		var widths: Vector3 = mat.get_shader_parameter("widths")
+		var w0 := widths.x
+		var w1 := widths.y
 		_check(w0 > w1 and w1 > 0.0, "trail tapers from nozzle width (%.3f) to narrower tail (%.3f)" % [w0, w1])
-		_check(is_equal_approx(c1[3], 0.0) and is_equal_approx(c1[c1.size() - 1], 1.0),
-			"CUSTOM1.w carries strip progress 0.0 at nozzle to 1.0 at tail")
+		var pts: PackedVector4Array = mat.get_shader_parameter("pts")
+		var levels: PackedFloat32Array = mat.get_shader_parameter("levels")
+		_check(int(mat.get_shader_parameter("count")) == hist.size() and Vector3(pts[0].x, pts[0].y, pts[0].z).is_equal_approx(nozzle_w)
+			and is_equal_approx(pts[0].w, float(hist[0][1])) and is_equal_approx(levels[0], 0.34 * 1.5),
+			"the strip reads the recorded world position, birth time and drive level")
+		_check(mat.shader.code.contains("float along = float(k) / float(n - 1);"),
+			"strip progress goes from 0 at the nozzle to 1 at the tail")
 
 	# Move a tiny distance between sample ticks: shader head_world tracks live nozzle even without pushing a new sample.
 	body.position.x += 0.4
