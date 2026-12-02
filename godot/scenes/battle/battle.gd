@@ -35,6 +35,7 @@ const HUD := preload("res://ui/battle/hud.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Fx := preload("res://scenes/battle/fx_stub.gd")
 const Sfx := preload("res://audio/sfx.gd")
+const WeaponWeight := preload("res://fx/weapon_weight.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
 const Backdrop := preload("res://render/backdrop.gd")
 const PG := preload("res://render/placeholder_guard.gd")
@@ -2312,6 +2313,7 @@ var _deaths_left := 0         # issue 1238: death events still to play in this b
 const DEATH_GROUP_BOUNDARIES := ["fire", "round", "side", "activation", "move", "ram", "board", "ability",
 	"blink", "command", "command_warning", "order", "risen", "fled"]
 var _death_hits := {}        # this batch only: exact hit by int stamp, or last hull hit by String target id
+var _fatal_hit_stamps := {}  # exact killing contacts, not every hit on a ship that eventually dies this batch
 
 
 func _play_batch(bt: Dictionary) -> void:
@@ -2321,6 +2323,7 @@ func _play_batch(bt: Dictionary) -> void:
 	var enemy := false
 	dying.clear()
 	_death_hits.clear()
+	_fatal_hit_stamps.clear()
 	_deaths_left = 0
 	var death_group_ends := {}
 	var last_death := -1
@@ -2334,6 +2337,8 @@ func _play_batch(bt: Dictionary) -> void:
 			enemy = true
 		if e["t"] == "death" and e.get("unit") != null:
 			dying[str(e["unit"])] = true
+			if e.get("hit_stamp") != null:
+				_fatal_hit_stamps[e["hit_stamp"]] = true
 			_deaths_left += 1
 			last_death = index
 		if e["t"] == "wing":
@@ -2843,7 +2848,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var target_fx = gfx.ship(target_id) if dying.has(target_id) and gfx.has_method("ship") else null
 				var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 				var rr: Dictionary = gfx.volley(str(e["unit"]), "torp", str(e["target"]), {"weapon_id": "ram", "shots": [true],
-					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false}]})
+					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false,
+						"fatal": _fatal_hit_stamps.has(e.get("hit_stamp"))}]})   # issue 2436 (Artoo on PR 2461): a killing ram is the KILL tier
 				rammed = not (rr.get("impacts", []) as Array).is_empty()
 				if rammed:
 					var points: Array = rr.get("points", [])
@@ -3110,7 +3116,6 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	# escort 0, battleship 1, and on past it at half the slope (issue 505: a dreadnought about 1.25, a titan or an ark up
 	# to 1.4): speed, spin and ramps by size, so the biggest hulls are the slowest to start, turn and stop, while their
 	# moves grow by about a second rather than two (the first strips' full slope made a dreadnought's move 40% longer)
-	var has_ship_sound := size > 0.3
 	var plan_data := _glide_plan_data(sv, u, path, charge, ram_target)
 	var gopts: Dictionary = plan_data["opts"]
 	var jets_only := bool(gopts["thrusters"])
@@ -3138,13 +3143,9 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		for st in path:
 			n_rot += 1 if _jt(st.get("rot")) else 0
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
-	if has_ship_sound:
-		# A slide or a turn in place uses the maneuvering jets, not a sustained drive burn.
-		if jets_only or turns_only:
-			sfx.play("puff", {"pos": sv.visual_position()})
-		else:
-			sfx.play("engine", {"pos": sv.visual_position(), "gain": minf(1.0, 0.55 + size * 0.6),
-				"duration": dur, "tag": "engine_%s" % str(id)})
+	var engine_tag := "engine_%s_%s" % [gen, str(id)]
+	var move_sfx := sfx
+	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
 	# while it brakes, so the opening volley leaves on the beat the hull stops (the fire still follows the move: RULEBOOK
@@ -3187,9 +3188,10 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 			await get_tree().process_frame
 	if move_camera and is_instance_valid(cam) and is_instance_valid(sv):
 		cam.end_move_follow(sv)
+	if is_instance_valid(move_sfx) and move_sfx.is_inside_tree():
+		move_sfx.stop_tag(engine_tag, false)
 	if _stale(gen) or not is_instance_valid(sv):
 		return
-	sfx.stop_tag("engine_%s" % str(id), false)
 	if eng_on:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
 	burns_live -= 1
@@ -3908,6 +3910,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		"downs": [], "section_downs": {}, "tsv": tsv, "L": L, "shield_col": shield_col, "left": hits.size(), "ended": false,
 		"regen_unlocks": int(regen_unlocks.get(t_id, 0)), "display": disp.get(t_id)}
 	land["break_k"] = section_break_hit(grp, int(land["break_k"]))
+	land["break_weight"] = WeaponWeight.hit(WeaponWeight.fire(wid), WeaponWeight.Severity.HEAVY)
 	var hit_index := -1
 	for g in grp:
 		if g["t"] == "hit" and not g.get("shield_short", false):
@@ -3953,7 +3956,10 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		for h in hits:
 			hl.append({"shield": h["shield"], "hull": h["hull"], "section": h.get("section", ""), "crit": h["crit"],
 				"shieldFraction": h.get("shieldFraction", -1.0), "armorFraction": h.get("armorFraction", 0.0),
-				"killed": h.get("killed", false)})
+				"killed": h.get("killed", false),
+				# issue 2436 (Codex on PR 2461): the exact killing contact, as the sound resolves it (_sound_hit_tier), so the
+				# weapon layers size a killing blow at the KILL tier (R493); today's effects never read it
+				"fatal": _fatal_hit_stamps.has(h.get("hit_stamp"))})
 		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
 		if target_dies:
@@ -4000,14 +4006,15 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		for k in hits.size():
 			var at: float = float(arr[k])
 			var h: Dictionary = hits[k]
+			var tier := _sound_hit_tier(h)
 			var kk := k
 			_at_fx(at, func() -> void:
 				_land_hit(t_id, h, kk, land)
-				if WEAPON_FX.armor_glance(h):
+				if tier == WeaponWeight.Severity.GRAZE:
 					sfx.armor_glance(fam, tfac, _pos(t_id), _at_fx, fac, wid)
 				else:
-					var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0 and not bool(h.get("killed", false))
-					sfx.impact(fam, tfac, _pos(t_id), bool(h["crit"]), _at_fx, fac, wid, shield_only))
+					var shield_only := float(h["shield"]) > 0 and float(h["hull"]) <= 0 and tier != WeaponWeight.Severity.KILL
+					sfx.impact(fam, tfac, _pos(t_id), tier, _at_fx, fac, wid, shield_only))
 		total = _fx_wait(float(r.get("done", 0.6)), imp, sp, dying.has(str(t_id)), btot)
 	elif fam in ["lance", "ion"]:
 		sfx.lance(fam == "ion", fac, from, -1.0, Callable(), [], wid)
@@ -4276,7 +4283,7 @@ func _shield_downs(land: Dictionary) -> void:
 			land["sh_f"] = _float_tally(sf, g["unit"], _shield_text(land), Color("#9fe2ff"), FLOAT_LANE_SHIELD)
 		else:
 			_float(g["unit"], "Shields down", Color("#9fe2ff"), FLOAT_LANE_SHIELD)
-		sfx.shield(_pos(g["unit"]), true, str(VU.get(g["unit"], {}).get("fac", "")))
+		sfx.shield(_pos(g["unit"]), true, str(VU.get(g["unit"], {}).get("fac", "")), float(land.get("break_weight", 0.0)))
 		if gfx != null and gfx.has_method("shield_break"):
 			# issue 1239 (F2.1): the failure closes where the breaking shot struck (the quadrant's middle without one)
 			var pts: Array = land.get("pts", [])
@@ -4313,6 +4320,7 @@ func _aim_off(land: Dictionary) -> void:
 
 func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}, afac := "", wid := "") -> void:
 	var tfac := str(VU.get(t_id, {}).get("fac", ""))
+	var tier := _sound_hit_tier(h)
 	get_tree().create_timer(maxf(delay, 0.001)).timeout.connect(func() -> void:
 		if land.is_empty():
 			_apply_hit(h)
@@ -4322,18 +4330,15 @@ func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: C
 		if sv == null:
 			return
 		var p: Vector3 = sv.visual_position() + Vector3(randf_range(-0.3, 0.3) * L, 1.0, randf_range(-0.12, 0.12) * L)
-		if WEAPON_FX.armor_glance(h):
+		if tier == WeaponWeight.Severity.GRAZE:
 			sfx.armor_glance(fam, tfac, p, _at_fx, afac, wid)
-		elif float(h["shield"]) > 0 and float(h["hull"]) <= 0:
+		elif float(h["shield"]) > 0 and float(h["hull"]) <= 0 and tier != WeaponWeight.Severity.KILL:
 			fx.shield(sv, L, int(h["quad"]), shield_col)
 			_flash(p, 4.0 + L * 0.25, shield_col, 0.25, 0.0, false)
-			sfx.impact(fam, tfac, p, false, _at_fx, afac, wid, true)
+			sfx.impact(fam, tfac, p, tier, _at_fx, afac, wid, true)
 		else:
 			_flash(p, 5.0 + L * 0.3 + (8.0 if fam == "torp" else 0.0), Color(1.0, 0.62, 0.3), 0.3)
-			if fam == "torp":
-				sfx.boom(0.8, p)
-			else:
-				sfx.impact(fam, tfac, p, bool(h["crit"]), _at_fx, afac, wid))
+			sfx.impact(fam, tfac, p, tier, _at_fx, afac, wid))
 
 
 func _apply_hit(h: Dictionary, show_regen_lock := true) -> void:
@@ -4407,6 +4412,10 @@ static func _standalone_hit_breaks_shield(events: Array, i: int) -> bool:
 	return false
 
 
+func _sound_hit_tier(h: Dictionary) -> WeaponWeight.Severity:
+	return WeaponWeight.severity(h, WEAPON_FX.armor_glance(h), _fatal_hit_stamps.has(h.get("hit_stamp")))
+
+
 func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 	var t_id = h["target"]
 	var sv = views.get(t_id)
@@ -4417,17 +4426,20 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 	var hull_hit := float(h["hull"]) > 0.0 or bool(h.get("killed", false))
 	if gfx != null and gfx.has_method("standalone_hit"):
 		var from := _pos(h.get("unit")) if is_instance_valid(views.get(h.get("unit"))) else Vector3.INF
-		var contact = gfx.standalone_hit(str(t_id), h, from, breaking)
+		var hit_fx := h.duplicate()
+		hit_fx["fatal"] = _fatal_hit_stamps.has(h.get("hit_stamp"))   # issue 2436: the same KILL tier as the sound
+		var contact = gfx.standalone_hit(str(t_id), hit_fx, from, breaking)
 		if hull_hit and dying.has(str(t_id)):
 			_remember_death_hit(h, str(h.get("weapon", "")), contact)
 	elif hull_hit:
 		_flash(p + Vector3(0, 1.5, 0), 6.0 + sv.L * 0.3, FLOOK.of(fac).damage_glow, 0.3)
-	if WEAPON_FX.armor_glance(h):
-		sfx.armor_glance("ion" if bool(h.get("regenLock", false)) else "shell", fac, p, _at_fx)
-	elif not hull_hit and float(h["shield"]) > 0.0:
-		sfx.shield(p, false, fac)
-	elif hull_hit:
-		sfx.hit(p, bool(h["crit"]))
+	var tier := _sound_hit_tier(h)
+	var wid := str(h.get("weapon", ""))
+	var fam := "ion" if bool(h.get("regenLock", false)) else "shell"
+	if tier == WeaponWeight.Severity.GRAZE:
+		sfx.armor_glance(fam, fac, p, _at_fx, "", wid)
+	elif hull_hit or float(h["shield"]) > 0.0:
+		sfx.impact(fam, fac, p, tier, _at_fx, "", wid, not hull_hit)
 
 
 # Issue 521 (audit item 7; R193, Ryan's pick "Hold and slow", which replaces the Board's R123): the cut-in for a kill

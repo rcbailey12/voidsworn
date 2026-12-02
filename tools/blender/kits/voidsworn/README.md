@@ -45,6 +45,29 @@ line snaps off as one piece along its own peel seam.
 Materials (this kit's own `MATS`, merged into the sheet kit's table by the ship file, so the shared kit.py is untouched): `siron` black iron, `siron2` darker recessed iron, `sworn` worked bright
 iron, `embar` ember glow, `frost` frost-white lamps, plus the shared `dark`, `glow`, `ember`; insides add `gallery`.
 
+## Per-detail pass (issue 2437, R486, Nov 30 2026)
+
+Four detail agents each changed one family of this kit, so every Sunward hull takes the change at its next rebake
+(contrib/opus/experiments/detail_agents/ holds each family's NOTES.md and before and after pictures):
+- Guns (`_barrel`, `_cband`, `_broadside`, `_sear_turret`, `_spark_flak`, `spinal`): grooved heat jackets under chamfered
+  cooling rings, barrels stepping down in forged bands to a flared muzzle with a stepped face, bores up to 3.2 calibres deep
+  with the ember only at the back; a 24-sided casemate collar and a bolted mantlet flange; the lance's capacitor bands are two
+  riveted straps on the point's collar (no floating rivets) and its bore is stepped; turret face plates, an open square flak brake.
+- Engines (`_bell_inside`, `engine_bell`, `thruster`, `craft_drive`): one bell inside for every engine from its own radius
+  (R308): a dark scorched lip band, ember lining crossed by dark cooling ribs, a dark throat collar, a hot throat and a stepped
+  plug cone that glows hottest, held by four thin vanes; a rolled dark lip with a riveted hoop; thrusters are forged nozzles with
+  a foot flange, rolled lip, narrowing bore and an ember glint.
+- Windows (`slit`, `lamp`, `hatch`, `hatchbox`): slits are deep armoured vision slits, the lit panes set back behind the
+  mullions and one armour bar, under a half-raised shutter leaf on hinge knuckles (main's hood on top and `panes=` kept);
+  lamps are domed frost lenses in an iron bezel under a low cowl; hatches are two-step doors with dog bars and clamp dogs; lift
+  heads have a two-leaf lid with lugs.
+- Fittings (`radiator`): chamfered eight-sided posts with forged straps, thinner fins tapering to a crisp edge with tie rods
+  through the tips, a bolted root socket on gusset foot pads, a coursed cap (riveted skirt, ember waist vent with louvre bars,
+  crown band) with an ember grille across the whole top; the column ends inside the cap, so the blade and raked spires show the
+  cap's designed sweep from the side (outline from above and every box unchanged). `craft_spire` is unchanged.
+Seams, insides and wrecks wait (plan section 13: Wave 0 item 5 and the 11.6 proof slice); their first rounds are patches in
+contrib/opus/experiments/detail_agents/paused/.
+
 ## Squadron craft (issue 769: voidsworn_SF3 fighter, voidsworn_SB4 bomber)
 
 A craft is about a twelfth of the flagship's length, so its parts take every size from their arguments (no fixed world sizes)

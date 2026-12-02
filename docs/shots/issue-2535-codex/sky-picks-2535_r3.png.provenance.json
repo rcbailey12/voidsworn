@@ -1,0 +1,158 @@
+{
+  "source_commit": "bb4af460c97cec4486e49abb5d1a29dd1788866f",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "sky-picks-2535_r3.png",
+  "date": "2026-12-01T16:42:17Z",
+  "sources": [
+    {
+      "source_commit": "bb4af460c97cec4486e49abb5d1a29dd1788866f",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "picture_name": "BC7PAIR_storm_c170_off.png",
+      "date": "2026-12-01T04:38:47Z",
+      "image_sha256": "eba0f78fd93cac43a54725cc9abe37db41e31131baea6c2218c52cc8440a4d94",
+      "sources": [
+        {
+          "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "pre-merge capture"
+        }
+      ],
+      "relay_path": "out_20261130_223118_9382/out_new/storm_off_warm/BC7PAIR_storm_c170_off.png",
+      "relay_commit": "df02db0b",
+      "dimensions": [
+        3840,
+        2160
+      ],
+      "graphics": "RTX 5080, full graphics, BC7 off, camera 170"
+    },
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "picture_name": "BC7PAIR_planet_c170_off.png",
+      "date": "2026-12-01T04:35:28Z",
+      "image_sha256": "b831481eece72053e6d0c94018cbed21d98a7edb96306393282928d99f3983b7",
+      "sources": [
+        {
+          "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "pre-merge capture"
+        }
+      ],
+      "relay_path": "out_20261130_223118_9382/out_new/planet_off_warm/BC7PAIR_planet_c170_off.png",
+      "relay_commit": "df02db0b",
+      "dimensions": [
+        3840,
+        2160
+      ],
+      "graphics": "RTX 5080, full graphics, BC7 off, camera 170"
+    }
+  ],
+  "stamp_box": [
+    0,
+    658,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    62
+  ],
+  "strip_sha256": [
+    "e248af49354abdf1bab89a3a6814511938f3f9587329439c2734a9327a3b8fb8"
+  ],
+  "stamp_template_sha256": "e248af49354abdf1bab89a3a6814511938f3f9587329439c2734a9327a3b8fb8",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAA+CAIAAABlUnPKAAAAw0lEQVR4nO3VoREAIAADMWAADJL992QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oHRPHw9ALgNV5YIAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "cbcddd37d129056f279a7de615e1ff6b5e51df683cbd7263954b571e67587120",
+  "issue": 2535,
+  "revision": "r3",
+  "editorial_stage": "concept",
+  "r2_reference": "docs/shots/issue-2535-codex/sky-picks-2535_r2.png",
+  "r2_image_sha256": "cf20c58350bead473543be0cbd89e54847d85d58c68080956d8a7e445e4b4dcf",
+  "crop_xywh_at_4k": {
+    "storm": [
+      863,
+      8,
+      688,
+      452
+    ]
+  },
+  "panel_dimensions": {
+    "storm": [
+      250,
+      164
+    ]
+  },
+  "sheet_dimensions": [
+    951,
+    720
+  ],
+  "compositing": "Same HUD-free 4K source rectangle as r2. Generated black-matte light plates are composited over source sky only. The dark core and moon occlude captured stars. Angular foreground pixels are restored exactly. No added ambient gas, cloud or storm plate. Sun apparent width and light gain increase across the stage rows. Companion identity and placement are held for each column.",
+  "artwork": {
+    "sun": {
+      "method": "Built-in Codex image generation",
+      "prompt": "Use case: stylized-concept. Create a studio VFX isolated game sky asset, one Hollow Sun black hole, no layout or text. The attached actual Godot campaign map screen is a visual design reference only: copy the black hole at screen right, ignore everything else. Center the isolated object face-on in a landscape composition, ample wide black margin all around. Exactly like the reference, a circular pitch black shadow, very narrow incandescent photon ring, a mostly horizontal mildly tilted (rises to the right by 4 degrees) very flat elliptical golden-amber accretion disc extending roughly three times the shadow diameter, bright in the near band which crosses the bottom third of the hole, and the lensed orange-gold disc arcs vaulted over and peeking beneath the shadow. Far arc behind the shadow. Slightly hotter on the right like the reference, fine concentric filament texture, restrained falloff, crisp readable silhouette even at thumbnail scale. Mostly charcoal black and detailed burnt orange / pale gold to ivory. Object on perfectly neutral pure black field for additive compositing. Do not draw any stars, ambient wash, space clouds, gaseous background, debris, ships, hexes, screen UI, letters, horizon, giant vertical jet, or diagonal camera-flare line. Keep the entire disc and falloff inside the frame. Realistic restrained optical rendering.",
+      "plate_sha256": "7578f2f5f481bc5e46545a1f063f1a5b03ce0bcd83078a60288e292511b057e4",
+      "reference_files": [
+        "godot/world/world.gd",
+        "godot/ui/campaign/map3d_system.gd",
+        "godot/ui/campaign/map3d_shaders.gd",
+        "docs/shots/ui_redesign/briefing/rail_r2_1080/sector_3_background.png"
+      ],
+      "visual_reference_sha256": "edcd8bd82fa8d1f0305076459d8c27bd8753ff77e4fcfb1a9c7a63db9dd1ff82"
+    },
+    "pairs": {
+      "method": "Built-in Codex image generation",
+      "prompt": "Use case: stylized-concept. Make one VFX insert atlas for game sky compositing, wide exactly three evenly spaced cells left to right with NO separators, words, labels or gallery framing. All empty area is neutral pure black. Center one isolated small astronomical object in each cell, lots of clear black padding around it so they never overlap. Left cell: a distant cool pearl-grey and slightly blue tightly wound spiral galaxy at a three-quarter angle, plainly readable arms and a modest cream core, clean tapered boundary, realistic subtle fine texture within the galaxy only, no external clouds or sparkles. Middle cell: exactly TWO small star points forming a compact binary, blue-white primary high left, amber secondary lower right, intensity soft falloff from both cores, no other points and no diffraction spikes. Right cell: a round dark rocky moon tilted slightly, mostly unlit, thin muted golden crescent on its LEFT edge only, light coming from the left. No glow around the dark edge, no reflected blue light. Everything conservatively lit, small at useful thumbnail scales. No background stars, gas, storm, nebula, logos, UI, ships, planets other than the single moon, or duplicate objects.",
+      "plate_sha256": "4ae9038f64ce714cbfdf09fe6a7390941efcaea53fcaeae646dc147947d0599e"
+    }
+  },
+  "options": {
+    "rows": [
+      "SKY-HS1",
+      "SKY-HS2",
+      "SKY-HS3"
+    ],
+    "columns": [
+      "P1",
+      "P2",
+      "P3"
+    ]
+  },
+  "sun_plate_width_ratio_by_stage": [
+    0.155,
+    0.3,
+    0.547
+  ],
+  "sun_light_gain_by_stage": [
+    0.47,
+    0.67,
+    0.87
+  ]
+}

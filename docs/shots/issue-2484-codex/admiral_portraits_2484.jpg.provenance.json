@@ -1,0 +1,50 @@
+{
+  "source_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+  "source_dirty": true,
+  "source_diff_sha256": "576e1c333d25b688600b24badcbe13dfd2522b79afa5ae151b59cc9117b51270",
+  "source_dirty_files": {
+    "godot/portraits/index.json": "7092f80fe797fc7407f5f4976833825f67ba4328",
+    "godot/portraits/painted/mirelle.webp": "cf29e923b00a5f908cb17c6e66548b1bacdc2b29",
+    "godot/portraits/painted/mott.webp": "27e75dcda8f3a1cb4c6bce1f011fc4c8924e64f5",
+    "godot/portraits/painted/thorne.webp": "2aadb9f8a7f1a3072ca5fe0edc16d7e4ce5a1920",
+    "godot/portraits/painted/vesh.webp": "11b289a7a58128cf7e9d59538d27763623732401"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "admiral_portraits_2484.jpg",
+  "date": "2026-12-01T08:12:42Z",
+  "sources": [
+    {
+      "source_commit": "84feafed1d4c92d129baa65fdd6760fae899b101",
+      "source_dirty": true,
+      "source_diff_sha256": "576e1c333d25b688600b24badcbe13dfd2522b79afa5ae151b59cc9117b51270",
+      "source_dirty_files": {
+        "godot/portraits/index.json": "7092f80fe797fc7407f5f4976833825f67ba4328",
+        "godot/portraits/painted/mirelle.webp": "cf29e923b00a5f908cb17c6e66548b1bacdc2b29",
+        "godot/portraits/painted/mott.webp": "27e75dcda8f3a1cb4c6bce1f011fc4c8924e64f5",
+        "godot/portraits/painted/thorne.webp": "2aadb9f8a7f1a3072ca5fe0edc16d7e4ce5a1920",
+        "godot/portraits/painted/vesh.webp": "11b289a7a58128cf7e9d59538d27763623732401"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    282,
+    720
+  ],
+  "strip_size": [
+    282,
+    49
+  ],
+  "strip_sha256": [
+    "4b69ea36132b040b6b002cb72cd40d91212b30394775fa350506360957dad331"
+  ],
+  "stamp_template_sha256": "7c5920957bc702528451896fe785b6f8c9a98be253596585c7b3670034c656e5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAAxCAIAAACKzfGsAAAAqElEQVR4nO3VMREAIBADwQcPFNT494iJK3cFpLvJOvcNUNjJCiAnKHknyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICabyAfn7ALOY1nQrAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "f1d1bf16e96254b1c1a85cfa4726e0f1d13473f120c81695871f87d03aa341c4"
+}
