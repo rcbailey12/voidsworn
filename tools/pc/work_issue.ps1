@@ -14,7 +14,7 @@
 #   work_issue.ps1 guard   <n> <tag> <repo> <out>                 the refuse list and the Deliver to warning, on the staged change;
 #                                                                 its files go to <out>\runs\<date_time>\ (one folder per run)
 #   work_issue.ps1 head-changed <repo> <out> [pre-agent]        0 when HEAD moved since checkout or agent start, 7 when unchanged
-#   work_issue.ps1 review-no-change <repo> <out>              0 for comment-only delivery with no agent file changes, 7 otherwise
+#   work_issue.ps1 review-no-change <repo> <out>              0 for a clean PR-comment review, 7 for a build, 16 for a review with edits
 #   work_issue.ps1 commit  <repo> <out> <branch> <real|dry|test>  one commit that keeps the branch's earlier tip, checked before push
 #   work_issue.ps1 confirm <repo> <out> <branch> <real|dry|test>  after the push: GitHub's branch must carry exactly out\diffstat.txt
 #   work_issue.ps1 disk    <run folder> <repo>                 separately reports the run and reusable checkout sizes
@@ -791,11 +791,13 @@ elseif ($mode -eq 'review-no-change') {
     if (-not ($snapshot | ConvertFrom-Json).review) { exit 7 }
     $tip = Read-Txt (Join-Path $out 'pre_agent_head.txt')
     if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'missing pre-agent HEAD' }
-    # Compare the staged tree to agent start, not to checkout start (which predates the runner's own merges).
-    $null = Git-Lines -C $repo diff --cached --quiet $tip --
-    if ($gx -eq 0) { exit 0 }
-    if ($gx -eq 1) { exit 7 }
-    throw 'could not compare staged files to pre-agent HEAD'
+    # Check before staging or restoring files. Runner merges before agent start do not count as edits.
+    $head = Git-One -C $repo rev-parse HEAD
+    if ($gx -ne 0 -or $head -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'could not read current HEAD' }
+    $changes = @(Git-Lines -C $repo --no-optional-locks status --porcelain --untracked-files=all)
+    if ($gx -ne 0) { throw 'could not read review checkout status' }
+    if ($head -cne $tip -or $changes.Count) { exit 16 }
+    exit 0
   } catch { Write-Host "review delivery check failed: $($_.Exception.Message)"; exit 14 }
 }
 elseif ($mode -eq 'commit') {

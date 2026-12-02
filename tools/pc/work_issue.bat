@@ -410,7 +410,11 @@ if /i "%ARM%"=="openai" (
   )
 )
 %PS% stats %N% %ARM% "%O%" > nul
-move /y WORK_TASK.md "%O%\WORK_TASK.md" > nul
+move /y WORK_TASK.md "%O%\WORK_TASK.md" > nul || goto :guardfail
+%PS% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if "%ERRORLEVEL%"=="16" goto :reviewedits
+if "%ERRORLEVEL%"=="0" goto :reviewonly
+if not "%ERRORLEVEL%"=="7" goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
 rem Issue 889: validate and copy linked pictures with sidecars, including JPG, WebP and GIF.
 if not defined PARTIAL (
@@ -426,9 +430,6 @@ if errorlevel 1 goto :guardfail
 rem (b) The refuse list and the Deliver to warning (issue 377).
 %PS% guard %N% %ARM% "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
-%PS% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
-if errorlevel 8 goto :guardfail
-if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined PARTIAL goto :haschange
@@ -529,6 +530,11 @@ goto :finish
 echo PR-comment review made no file changes. No runner checks, commit, or push. >> "%O%\result.txt"
 set "REVIEW_ONLY=review-only"
 if defined PARTIAL if "%RC%"=="0" set "RC=%OCX%"
+goto :finish
+:reviewedits
+set "REVIEW_ONLY=review-edits"
+set "PARTIAL="
+set "RC=16"
 goto :finish
 :prepfail
 echo could not read the issue from GitHub >> "%O%\result.txt"

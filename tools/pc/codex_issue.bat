@@ -204,6 +204,10 @@ powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 
 if errorlevel 9 if not errorlevel 10 goto :limit
 :publishwork
 move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
+%PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if "%ERRORLEVEL%"=="16" goto :reviewedits
+if "%ERRORLEVEL%"=="0" goto :reviewonly
+if not "%ERRORLEVEL%"=="7" goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%"
 if errorlevel 1 goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
@@ -227,9 +231,6 @@ if errorlevel 1 goto :guardfail
 if errorlevel 1 goto :guardfail
 %PSW% guard %N% codex "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
-%PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
-if errorlevel 8 goto :guardfail
-if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined USAGE_LIMIT goto :limitunchanged
@@ -315,6 +316,10 @@ if errorlevel 1 goto :brieffail
 if errorlevel 1 (popd & exit /b 14)
 popd
 exit /b 0
+:reviewedits
+%COMMON% finish "%O%" 16 "" "%PUSHMODE%" 0 "%R%" review-edits
+popd
+exit /b 16
 :prepfail
 echo could not read the issue >> "%O%\result.txt"
 %COMMON% finish "%O%" 6 "" "%PUSHMODE%" 0 "%R%"

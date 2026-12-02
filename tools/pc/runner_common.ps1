@@ -5,7 +5,7 @@
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
-# finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only].
+# finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
@@ -28,6 +28,7 @@
 # Public runner diagnostics are built from fixed text. Keep exceptions, reports from interrupted agents,
 # raw check details, and resume tails in the local run folder. Never interpolate an arbitrary log line.
 $mergeFailure = 'merge unresolved or conflict markers remain; nothing pushed'
+$reviewEditsFailure = 'PR-comment review changed the checkout; edits kept locally, no runner checks, commit, or push'
 function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
@@ -40,6 +41,7 @@ function Public-RunnerText($status, $reason, $code, $folder) {
     'no_changes' { return 'no changes pushed' }
     'failed' {
       if ($reason -eq $mergeFailure) { return $mergeFailure }
+      if ($reason -eq $reviewEditsFailure) { return $reviewEditsFailure }
       if ($reason -eq 'PR comment delivery not verified') { return $reason }
       if ($code -match '\A-?[0-9]{1,10}\z') { return "runner exit $code; see the local run folder" }
       return 'runner failed; see the local run folder'
@@ -1679,7 +1681,9 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
     }
     else { $branch += '-partial' }
   }
-  if ($s.status -eq 'review_delivered') { $checkpoint = "`n- Review: $($s.review_comment)" }
+  if ($s.review_comment -cmatch '\Ahttps://github\.com/rcbailey12/voidsworn/pull/[1-9][0-9]*#issuecomment-[1-9][0-9]*\z') {
+    $checkpoint = "`n- Review: $($s.review_comment)"
+  }
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
   $failure = ''
@@ -1740,7 +1744,7 @@ function Review-Delivery($body, $run) {
     pr = $pr
     rules = @"
 - For this PR-comment review, put screenshots, logs and temporary scripts in the per-run TEMP folder, never in the checkout. Point any capture output there explicitly.
-- Do not create a review file or ask the runner to copy review pictures into the checkout. Do not link local scratch files in the PR comment.
+- Do not edit or commit files in the checkout. Do not ask the runner to copy review pictures into it or link local scratch files in the PR comment.
 $post
 "@
   }
@@ -3095,14 +3099,19 @@ try {
       # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
       Put (Join-Path $out 'partial.txt') ''
     }
-    elseif ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only') {
+    elseif ($args[7] -eq 'review-edits' -or ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only')) {
+      $reviewEdits = $args[7] -eq 'review-edits'
+      if ($reviewEdits) {
+        $reason = $reviewEditsFailure
+        Put (Join-Path $out 'partial.txt') ''
+      }
       try {
         $reviewComment = Confirm-ReviewComment $old
-        $status = 'review_delivered'; $reason = Public-RunnerText $status
+        if (-not $reviewEdits) { $status = 'review_delivered'; $reason = Public-RunnerText $status }
         Log "review confirmed: $reviewComment"
       } catch {
-        $reason = 'PR comment delivery not verified'; $code = '15'; $reviewExit = 14
-        Log "${reason}: $($_.Exception.Message)"
+        if (-not $reviewEdits) { $reason = 'PR comment delivery not verified'; $code = '15'; $reviewExit = 14 }
+        Log "PR comment delivery not verified: $($_.Exception.Message)"
       }
     }
     elseif ($code -eq '0' -and -not $partial) {

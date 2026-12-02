@@ -183,10 +183,11 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
   Both task files name the partial branch and commit and tell the agent to finish that work. A merge conflict stops before
   preflight, preserving the checkout for the Board. Existing Codex checkouts are renamed and kept instead of reset or cleaned.
   Already committed resumed work can still reach a checked push when the agent needs no further edits.
-- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves the pre-agent file tree
+- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves HEAD and the file tree
   unchanged, the runner skips its own checks, commit and push. Screenshots and logs stay in the run's TEMP folder.
   The runner reports `review_delivered` only after reading back one new comment on the named PR with this run's marker.
-  A review that edits files follows normal delivery.
+  A review that changes the checkout stops with exit 16. The runner keeps the edits locally and records any verified PR
+  comment separately. It does not run checks, create a commit, or push a delivery or checkpoint branch.
 
 Deploy work_issue.bat/.ps1, codex_issue.bat/.ps1, runner_common.ps1, review_evidence.ps1, run_timeout.ps1, tmo.bat, gpu_slots.js,
 chain_issue.bat and work/mock_llm.js together to each runner tools folder only when EVERY lane is idle (issue 847),

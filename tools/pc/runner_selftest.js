@@ -1464,50 +1464,68 @@ async function testNoEditRerun() {
 }
 async function testPRCommentDelivery() {
   await parallel(['codex', 'deepseek'], async arm => {
-    const branch = arm === 'codex' ? 'codex/issue-687' : 'work/issue-687-deepseek';
-    for (const scenario of ['confirmed', 'stale', 'wrong-pr', 'missing', 'read-failed', 'edited']) {
-      const edited = scenario === 'edited';
-      const delivered = scenario === 'confirmed';
+    // These fake lanes claim the same issue independently, so give their scratch cleanup separate roots.
+    const temp = path.join(root, 'rv-' + arm);
+    fs.mkdirSync(temp);
+    for (const scenario of ['confirmed', 'stale', 'wrong-pr', 'missing', 'read-failed', 'edited', 'edited-partial']) {
+      const edited = scenario.startsWith('edited');
+      const hasReceipt = ['confirmed', 'edited-partial'].includes(scenario);
+      const delivered = hasReceipt && !edited;
       const label = `pr-comment-${arm}-${scenario}`;
       const remote = fixtureSource(label);
-      const run = await job(arm, label, { STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
+      const refs = () => {
+        const result = spawnSync('git', ['--git-dir', remote, 'show-ref'], { encoding: 'utf8', windowsHide: true });
+        assert.equal(result.status, 0, result.error || result.stderr);
+        return result.stdout;
+      };
+      const before = refs();
+      const run = await job(arm, label, { TEMP: temp, TMP: temp, TMPDIR: temp,
+        STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
         WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: remote, STUB_AGENT_NO_CHANGE: edited ? '0' : '1',
+        STUB_AGENT_EXIT: scenario === 'edited-partial' ? '37' : '',
         STUB_REVIEW: ['edited', 'missing'].includes(scenario) ? '' : scenario,
         PC_TEST_GH_FAIL: scenario === 'read-failed' ? 'GET repos/rcbailey12/voidsworn/issues/2502/comments?per_page=100' : '' });
-      assert.equal(run.code, edited || delivered ? 0 : 14, run.text + run.result);
+      assert.equal(run.code, edited ? 16 : delivered ? 0 : 14, run.text + run.result);
       assert.match(read(path.join(run.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')), /Base already merged by the runner: origin\/opus\/issue-687/);
       assert(fs.existsSync(path.join(run.repo, 'other-seat.txt')), 'the runner really merged a Base before the agent');
       const exists = file => fs.existsSync(path.join(run.out, file));
-      const tip = spawnSync('git', ['--git-dir', remote, 'rev-parse', '--verify', branch], { windowsHide: true });
-      if (edited) {
-        assert.equal(run.state.status, 'checked_push', run.result);
-        assert.match(run.result, /checks: node exit 0, parity exit 0/);
-        assert.equal(tip.status, 0, run.result);
-        assert(exists('confirmed_commit.txt'));
+      assert.equal(run.state.status, delivered ? 'review_delivered' : 'failed', run.result);
+      const db = JSON.parse(read(run.env.PC_TEST_GH_DB));
+      const status = db.comments.find(c => c.issue === '687');
+      assert(!db.running, 'review verification must release the job claim');
+      assert(status.body.includes('Runner status: ' + (delivered ? 'finished' : 'failed')));
+      if (hasReceipt) {
+        const comment = db.comments.find(c => c.issue === '2502');
+        assert(comment?.body.includes('voidsworn-review-run: ' + run.state.run));
+        assert.equal(run.state.review_comment, 'https://github.com/rcbailey12/voidsworn/pull/2502#issuecomment-' + comment.id);
+        assert(status.body.includes(run.state.review_comment));
       } else {
-        assert.equal(run.state.status, delivered ? 'review_delivered' : 'failed', run.result);
-        const db = JSON.parse(read(run.env.PC_TEST_GH_DB));
-        const status = db.comments.find(c => c.issue === '687');
-        assert(!db.running, 'review verification must release the job claim');
-        if (delivered) {
-          const comment = db.comments.find(c => c.issue === '2502');
-          assert(comment?.body.includes('voidsworn-review-run: ' + run.state.run));
-          assert.equal(run.state.review_comment, 'https://github.com/rcbailey12/voidsworn/pull/2502#issuecomment-' + comment.id);
-          assert(status.body.includes('Runner status: finished') && status.body.includes(run.state.review_comment));
-        } else {
-          assert.equal(run.state.reason, 'PR comment delivery not verified');
-          assert(!run.state.review_comment);
-          assert(status.body.includes('Runner status: failed'));
-        }
-        assert.equal(spawnSync('git', ['-C', run.repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout.trim(), '');
-        if (scenario !== 'missing') assert.match(read(path.join(run.out, 'last.md')), /Scratch evidence: review\.png/);
-        assert.match(run.result, /No runner checks, commit, or push/);
-        for (const file of ['checks_node.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
-        assert(!exists('push.txt'));
-        assert.notEqual(tip.status, 0, 'never publish a review branch containing only the runner merges');
+        assert(!run.state.review_comment);
+        assert.match(run.result, /PR comment delivery not verified/);
       }
+      const checkoutStatus = spawnSync('git', ['-C', run.repo, 'status', '--porcelain'], { encoding: 'utf8' }).stdout.trim();
+      if (edited) {
+        assert.match(run.state.reason, /review changed the checkout; edits kept locally/);
+        assert.equal(checkoutStatus, '?? agent_started.txt');
+        assert.equal(read(path.join(run.repo, 'agent_started.txt')), 'resumed work verified');
+        assert.equal(read(path.join(run.out, 'partial.txt')).trim(), '');
+      } else {
+        if (!delivered) assert.equal(run.state.reason, 'PR comment delivery not verified');
+        assert.equal(checkoutStatus, '');
+      }
+      if (scenario === 'edited-partial') {
+        // An interrupted Workhorse run may not have a final report. Verify the evidence itself survived.
+        assert.equal(read(path.join(run.state.scratch.path, 'review.png')), 'fixture screenshot');
+        assert.equal(read(path.join(run.state.scratch.path, 'review.log')), 'fixture evidence');
+      } else if (!['missing', 'edited'].includes(scenario)) {
+        assert.match(read(path.join(run.out, 'last.md')), /Scratch evidence: review\.png/);
+      }
+      assert.match(run.result, /no runner checks, commit, or push/i);
+      for (const file of ['checks_node.txt', 'checks_parity.txt', 'run_commit.txt']) assert(!exists(file) || !read(path.join(run.out, file)).trim(), file);
+      assert(!exists('push.txt'));
+      assert.equal(refs(), before, 'never publish a delivery branch or change a checkpoint ref for a review');
     }
-    pass(arm + ': scratch review needs a new confirmed PR comment and skips checks and push; edited review runs both');
+    pass(arm + ': scratch review needs a confirmed PR comment; review edits stay local without checks, commits, or checkpoint pushes');
   });
 }
 async function testCodexPushExits() {
