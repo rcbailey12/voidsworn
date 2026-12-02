@@ -131,8 +131,8 @@ No death draws a grey front ring or core shock ring, at any size, in any faction
 | | 0.0 to 0.3 | The ship dies inside: engines flare once, about a third brighter for two frames, then go black; running lights go out bow to stern. This must be plain at camera 170. |
 | | 0.3 to 1.38 | A glowing tear opens along the break line, growing from the side that was hit, white-hot at its tip and ember behind. Three chain blasts walk along it at about 0.5, 0.8 and 1.1 s, each at least 75 px, each a flash with a hot core that is gone in a quarter second. Narrow jets of fire, then gas, vent from the breach anchors. |
 | 2. The break | 1.38 | The hull is blown apart along the tear into uneven pieces with ragged scorched rims and a bite missing where the core went (R186), each starting a slow tumble. |
-| | 1.66 | The core flash: 302 px for 0.20 s, at the lip of the torn face, and it lights every hull within about two hexes. |
-| | 1.66 to about 5 | The body: 260 px. Fire shows through the gas for at most 0.70 s, then gas alone thins and drifts. Shrapnel streamers leave along the plane of the break. |
+| | 1.66 | The core flash: 302 px for 0.20 s, at the lip of the torn face, and it lights every hull within about two hexes. No grey death front ring at any size or faction (R518, issue 2669). |
+| | 1.66 to about 5 | Narrow wisps vent from the torn faces like capitals (issue 2375, R518), following their own sections as they move; no grey front ring. Shrapnel streamers leave along the plane of the break. |
 | 3. The wreck | 2.1 to 4.9 | Five secondaries on each half, each at least 75 px, staggered, each lighting its own half. |
 | | after release | The thin torn seam cools in about 3 s. Sooted decks stay visible, and the outer scorch and gas fade separately. The halves stay on the board as wreckage. |
 
@@ -179,7 +179,8 @@ Fast, because they die often and must not clutter the board:
 - 0.0: lights cut at once. One hot jet from the hit point.
 - 0.0 to 0.72: the hull spins, trailing a curling ribbon of fire, then gas.
 - 0.72: the pop. Frigate: 216 px flash for 0.18 s, 180 px body for about a second. A destroyer sits between frigate and
-  cruiser: about 255 px (the same 1.4 step taken half way).
+  cruiser: about 255 px (the same 1.4 step taken half way). No grey death front ring (R518, issue 2669); metal pieces
+  vent narrow torn-face wisps like capitals, while Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
 - Two to four chunks part with their streamers; one surviving chunk keeps coals for about six seconds. With the strained
   death on (the default), the chunks part as calmly as a big hull's: slow, turning gently, at rest about half a length
   apart (Ryan, Nov 21 2026, in game: they "spin off super far"). Check: fx/test/small_wreck_calm_check.gd.
