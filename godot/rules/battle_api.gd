@@ -1242,7 +1242,7 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	var u := Snap.unpack(bytes, size)
 	if u.has("error"): return str(u["error"])
 	var S = u["root"]
-	if not (S is Dictionary and int(S.get("v", 0)) == SNAP_V and S.get("B") is Dictionary and S.get("run") is Dictionary): return "the snapshot has the wrong shape"
+	if not _round_snapshot_has_shape(S): return "the snapshot has the wrong shape"
 	# Settle against the decoded board with fresh caches before touching the live battle.
 	var board := RulesScript.new()
 	board.BW = R.BW; board.BH = R.BH; board.DIRS = R.DIRS; board.BLOCKING = R.BLOCKING
@@ -1263,6 +1263,32 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
 	R.emit({"t": "round", "round": int(R.B["round"])}); R.emit({"t": "side", "side": "player"})
 	return ""
+
+func _round_snapshot_has_shape(s: Variant) -> bool:
+	# Check what restore reads or installs, including the fields used to settle footprints on the decoded board.
+	# A script error even on that scratch board would make _leave halt the live battle.
+	if not (s is Dictionary and s.get("v") is int and s["v"] == SNAP_V): return false
+	for key in ["B", "run", "arena", "tmeta", "meta"]:
+		if not s.get(key) is Dictionary: return false
+	for key in ["cut", "solid"]:
+		if not s.has(key) or not (s[key] == null or s[key] is Dictionary): return false
+	if not (s.get("uid") is int and s.get("rng") is int and s.get("ai") is String): return false
+	if not (s.get("phase") is String and s.get("alt") is bool): return false
+	if not (s.get("queue") is Array and s.get("hexes") is Array and s.get("c") is Array): return false
+	var c: Array = s["c"]
+	if not (c.size() == 4 and c[0] is Array and c[1] is int and c[2] is int and c[3] is Array): return false
+	var b: Dictionary = s["B"]
+	if not (b.get("units") is Array and b.get("terrain") is Dictionary and b.get("round") is int): return false
+	for u in b["units"]:
+		if not u is Dictionary: return false
+		if R.jt(u.get("dead")) or R.jt(u.get("treeOff")): continue
+		if not u.get("id") is String: return false
+		for axis in ["q", "r"]:
+			if not (u.get(axis) is int or u.get(axis) is float): return false
+		if R.hx2(u):
+			var f = u.get("facing")
+			if not (f == null or f is int or f is float): return false
+	return true
 
 # Presentation queries use the same hex line and blocker predicates as combat.
 # They return copies and never consume random numbers or change battle state.

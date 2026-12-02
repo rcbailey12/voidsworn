@@ -40,6 +40,7 @@ func _init() -> void:
 	_overburn_pivot_shot()
 	_pivot_swap()
 	_restore_footprint()
+	_restore_malformed_round()
 	print("two_hex_2501 failures: ", failures)
 	quit(int(failures > 0))
 
@@ -407,6 +408,36 @@ func _restore_footprint() -> void:
 	_check(is_same(R.B, live_battle) and is_same(R.RUN, live_run) and R.rng.rng_s == live_rng
 		and R.events == live_events and R.onBoard(0, 0) == live_origin_open and api.phase == "player" and api.version == live_version
 		and api.take_round_snapshot() == ordinary, "2664: refusal leaves the live battle, round save and events untouched")
+
+
+func _restore_malformed_round() -> void:
+	api.round_saves = true
+	_start(["harrow"])
+	var ordinary := api.take_round_snapshot()
+	var cases := {
+		"missing B.units": func(s): s.B.erase("units"),
+		"missing cut": func(s): s.erase("cut"),
+		"wrong cut type": func(s): s.cut = true,
+		"missing B.terrain": func(s): s.B.erase("terrain"),
+		"missing unit coordinate": func(s): s.B.units[0].erase("q"),
+		"missing B.round": func(s): s.B.erase("round"),
+		"short Classic turn state": func(s): s.c = [[], 0, 0],
+	}
+	for label in cases:
+		var state: Dictionary = SNAP.unpack(ordinary.bytes, ordinary.size)["root"]
+		cases[label].call(state)
+		var malformed := SNAP.pack(state)
+		_start(["harrow"])
+		api.end_activation(R.caps("player")[0]["id"])
+		var queue := api._queue.duplicate()
+		_check(api.phase == "enemy" and not queue.is_empty(), "2664: live enemy queue before " + label)
+		var version := api.version
+		var board: Dictionary = R.B
+		var run: Dictionary = R.RUN
+		var why := api.restore_round(malformed.bytes, malformed.size, ordinary.fp)
+		_check(why.contains("wrong shape"), "2664: refuses " + label + " as malformed")
+		_check(api.phase == "enemy" and api.version == version and api._queue == queue and api.halted.is_empty()
+			and is_same(R.B, board) and is_same(R.RUN, run), "2664: " + label + " leaves the live battle running")
 
 
 # Codex sol review on PR 2508 (452ca4a4): one check per finding.
