@@ -248,7 +248,7 @@ Before dispatching K or L, refresh `tools_live` for the same reason. If the
 Board publishes `board/live_lanes.txt`, list `board_k` and `board_l` before
 using those lanes so the janitor treats them as live.
 
-Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
+Every Codex lane waits before claiming an issue if free RAM is under 8 GB (Ryan, Dec 2 2026 23:23 UTC, R539).
 G to L also wait while a solo GPU claim is active or pending. A lane that
 waits logs once and checks again every 60 seconds.
 
