@@ -668,9 +668,11 @@ func play(name: String, o := {}) -> void:
 	var t := now + float(o.get("delay", 0.0)) + 0.004
 	var gap := float(cue["gap"])
 	var lt := float(last.get(name, -99.0))
-	# Authored muzzle times are already staggered on the FX clock. Do not
-	# defer/drop the next shot on the wall-clock gap during a slowed volley.
-	if not o.get("fx_muzzle", false) and gap > 0.0 and t < lt + gap:
+	# A prior shot in this volley can keep its authored timing. A different volley, including a pending reservation,
+	# still gets the normal per-cue gap.
+	var volley: RefCounted = o.get("muzzle_volley")
+	var same_volley: bool = volley != null and _played_muzzle.get(name) == volley and lt == float(_played.get(name, -INF))
+	if not same_volley and gap > 0.0 and t < lt + gap:
 		var nt := lt + gap * (1.0 + randf() * 0.6)
 		if nt - now > float(cue["defer"]):
 			return
@@ -682,7 +684,7 @@ func play(name: String, o := {}) -> void:
 	if not _pend.has(name):
 		_pend[name] = []
 	_pend[name].append(t)
-	var slot := {"t": t}
+	var slot := {"t": t, "muzzle_volley": volley}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
 	var generation := _pending_generation
@@ -715,6 +717,7 @@ func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 # Issue 2034 (Artoo, PR 2071): open reservations per cue (not yet started or refused) and the newest time a cue really played.
 var _pend := {}
 var _played := {}
+var _played_muzzle := {}  # cue -> volley of the newest start, if it was on the FX clock
 
 
 # A started sound commits its reservation. A refused one is retired by identity, and the cooldown drops back to the newest of
@@ -727,7 +730,12 @@ func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
 	if pend.is_empty():
 		_pend.erase(name)
 	if started:
-		_played[name] = maxf(float(_played.get(name, -INF)), float(slot.t))
+		if float(slot.t) >= float(_played.get(name, -INF)):
+			_played[name] = float(slot.t)
+			if slot.get("muzzle_volley") == null:
+				_played_muzzle.erase(name)
+			else:
+				_played_muzzle[name] = slot.muzzle_volley
 		return
 	if not last.has(name):
 		return
@@ -999,6 +1007,8 @@ func stop_all() -> void:
 	last.clear()
 	_pend.clear()
 	_played.clear()
+	_played_muzzle.clear()
+	_gun_volleys.clear()
 	_duck_db = 0.0
 	_duck_until = 0.0
 	_quiet_db = 0.0
@@ -1039,14 +1049,32 @@ func weapon_variant(name: String, fac: String, wid: String) -> String:
 
 func _muzzle(name: String, shot: Dictionary, at: float, sched: Callable) -> void:
 	if sched.is_valid():
-		sched.call(at, play.bind(name, shot.merged({"fx_muzzle": true})))
+		sched.call(at, play.bind(name, shot))
 	else:
 		play(name, shot.merged({"delay": at}))
+
+
+var _gun_frame := -1
+var _gun_volleys := {}
+
+
+# Battle submits every shot of a gun volley from the same position in one frame, then waits on that volley.
+# Keep the token on the callbacks, even when the FX clock releases the shots across several frames.
+func _gun_volley(source: Array) -> RefCounted:
+	var frame := Engine.get_process_frames()
+	if _gun_frame != frame:
+		_gun_frame = frame
+		_gun_volleys.clear()
+	if not _gun_volleys.has(source):
+		_gun_volleys[source] = RefCounted.new()
+	return _gun_volleys[source]
 
 
 func gun(k: String, sq: bool, style, pos = null, delay := 0.0, fac := "", wid := "", sched := Callable()) -> void:
 	var force := Weight.fire(wid) if wid != "" else 0.0
 	var shot := {"pos": pos, "weight": force, "weapon_id": wid}
+	if sched.is_valid():
+		shot["muzzle_volley"] = _gun_volley([sched, pos, fac, wid, k, sq, style]) if pos is Vector3 else RefCounted.new()
 	if sq:
 		shot["variant"] = weapon_variant("gun_sq", fac, wid)
 		_muzzle("gun_sq", shot, delay, sched)
@@ -1085,6 +1113,8 @@ func _charged(shot: String, charge: String, pos, fire_at: float, sched: Callable
 	var lead := _charge_lead(charge, cv)
 	var shot_opts := {"pos": pos, "variant": weapon_variant(shot, fac, wid), "weapon_id": wid,
 		"weight": Weight.fire(wid) if wid != "" else 0.0}
+	if sched.is_valid():
+		shot_opts["muzzle_volley"] = RefCounted.new()
 	var times := fires
 	if times.is_empty():
 		times = [fire_at if fire_at >= 0.0 and sched.is_valid() else lead if has_charge else 0.0]

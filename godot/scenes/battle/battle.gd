@@ -4905,6 +4905,7 @@ static func end_tally(view: Dictionary) -> Array:
 	return [lost, killed]
 
 var _result_sound_gen := -1
+const FINAL_EXPLOSION_WAIT_MS := 3000
 
 
 # One end sound (issue 1448): the music's fanfare, or the synth sting only when the music cannot play one (music off,
@@ -4930,7 +4931,9 @@ func _final_explosion_pending() -> bool:
 
 
 func _end_sound_after_explosion(win: bool, gen: int) -> void:
-	while not _stale(gen) and _final_explosion_pending():
+	# The fracture worker or FX clock may never report a split. The result sound still gets its turn.
+	var deadline := Time.get_ticks_msec() + FINAL_EXPLOSION_WAIT_MS
+	while not _stale(gen) and Time.get_ticks_msec() < deadline and _final_explosion_pending():
 		await get_tree().process_frame
 	_play_result_sound(win, gen)
 
