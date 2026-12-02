@@ -46,6 +46,9 @@ rem WORK_SKIP_CHECKS=1 skips the runner checks; WORK_DRY_SPARSE lists the only f
 rem WORK_TEST_FAULT=skipcommit leaves the change uncommitted, as the issue 541 run did. WORK_ROOT moves the run folders and slots.
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
+if /i "%~1"=="agent-profile" goto :agent_profile
+if /i "%~1"=="agent-checks" goto :agent_checks
+set "SPEND_RESULT="
 rem Do not pass keys from the watcher's environment to the lock holder, probes or agent.
 for %%K in (DEEPSEEK_API_KEY MOONSHOT_API_KEY KIMI_CODE_API_KEY VOIDSWORN_CLAUDE_API_KEY VOIDSWORN_OPENAI_API_KEY) do set "%%K="
 set "N=%~1"
@@ -335,44 +338,8 @@ set "TMO_REPO=%R%"
 set "TMO_OUT=%O%"
 set "TMO_LOG=%O%\log.txt"
 set "TMO_ERR_LOG=%O%\stderr.txt"
-if /i "%ARM%"=="openai" goto :agent_openai
-if "%PC_RUNNER_TEST%"=="1" goto :testagent
-if /i "%MODE%"=="dryrun" goto :agent_oc
-rem The kimicode arm uses Kimi Code CLI and the PC user's plan login, matching its preflight.
-if /i not "%ARM%"=="kimicode" goto :agent_oc
-set "KIMIEXE="
-call :findkimi
-goto :kimiagent
-:findkimi
-set "KIMIEXE="
-for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
-rem the queue watcher may have been started before Kimi Code was installed, so its PATH is old: add the user PATH from the registry
-set "UPATH="
-for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v Path 2^>nul ^| find /i "Path"') do set "UPATH=%%b"
-if defined UPATH call set "PATH=%PATH%;%UPATH%"
-if not defined KIMIEXE for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
-for %%c in ("%APPDATA%\npm\kimi.cmd" "%USERPROFILE%\.local\bin\kimi.exe" "%USERPROFILE%\.kimi-code\bin\kimi.exe" "%LOCALAPPDATA%\Programs\kimi-code\kimi.exe") do if not defined KIMIEXE if exist %%c set "KIMIEXE=%%~c"
-set "KMODEL=kimi-code/kimi-for-coding"
-if defined WORK_KIMI_MODEL set "KMODEL=%WORK_KIMI_MODEL%"
-exit /b 0
-:kimiagent
-echo harness: Kimi Code CLI %KIMIEXE% -m %KMODEL% >> "%O%\result.txt"
-echo kimi-cli %KMODEL%> "%O%\model.txt"
-call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
-> "%O%\exit.txt" echo %ERRORLEVEL%
-goto :agent_end
-:testagent
-call "%T%tmo.bat" %WORK_CAP% "%COMSPEC%" /d /s /c ""%WORK_TEST_AGENT%"" > "%O%\log.txt" 2> "%O%\stderr.txt"
-> "%O%\exit.txt" echo %ERRORLEVEL%
-goto :agent_end
-:agent_openai
-%PS% openai-agent "%O%" "%R%" "%OC%" "%MODEL%" "%VARIANT%" %WORK_CAP%
-> "%O%\exit.txt" echo %ERRORLEVEL%
-goto :agent_end
-:agent_oc
-call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
-> "%O%\exit.txt" echo %ERRORLEVEL%
-:agent_end
+%COMMON% agent-run "%O%" work_issue.bat
+set "AGENT_GUARD_EXIT=%ERRORLEVEL%"
 set "REVIEW_ONLY="
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
@@ -380,9 +347,10 @@ set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_ERR_LOG="
 rem Keep the event reader's existing input as well as the watchdog's log.txt.
-copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
+if exist "%O%\log.txt" copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_agent_end.txt"
-set /p OCX=<"%O%\exit.txt"
+if not "%AGENT_GUARD_EXIT%"=="0" goto :probefail
+set /p OCX=<"%O%\exit.txt" || goto :probefail
 echo opencode exit %OCX% at %time% >> "%O%\result.txt"
 rem Restore missing scratch before post-agent Git steps can create a spool there.
 if "%OCX%"=="0" if not exist "%PC_RUN_SCRATCH%\" call :prepare_check_scratch
@@ -399,15 +367,13 @@ if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which ope
 rem give the provider a minute to book the charge before reading the balance again
 if /i not "%MODE%"=="dryrun" timeout /t 60 /nobreak > nul
 if /i "%MODE%"=="dryrun" (echo dry> "%O%\balance_after.txt") else (%PS% balance %ARM% "%O%\balance_after.txt" > nul)
-if /i "%ARM%"=="openai" (
-  %PS% openai-spend "%N%" "%O%" "%WORK_ROOT%" "%SETF%" "%RESOLVED%" "%DRY%"
-  if errorlevel 1 (
-    set "PARTIAL=spend accounting unknown"
-    set "PB=%BR%-partial"
-    set "RC=14"
-    > "%O%\partial.txt" echo spend accounting unknown
-    echo PARTIAL RUN, spend accounting unknown: the work goes to %BR%-partial, which opens no pull request >> "%O%\result.txt"
-  )
+call :record_spend
+if errorlevel 1 (
+  set "PARTIAL=spend accounting unknown"
+  set "PB=%BR%-partial"
+  set "RC=14"
+  > "%O%\partial.txt" echo spend accounting unknown
+  echo PARTIAL RUN, spend accounting unknown: the work goes to %BR%-partial, which opens no pull request >> "%O%\result.txt"
 )
 %PS% stats %N% %ARM% "%O%" > nul
 move /y WORK_TASK.md "%O%\WORK_TASK.md" > nul || goto :guardfail
@@ -453,10 +419,12 @@ if errorlevel 1 (
 set "TEMP=%PC_RUN_SCRATCH%"
 set "TMP=%PC_RUN_SCRATCH%"
 set "TMPDIR=%PC_RUN_SCRATCH%"
-call "%T%tmo.bat" %CHECK_CAP% "%NODE%" contrib\opus\tools\run_all_checks.js >> "%O%\checks_node.txt" 2>&1
-set "NODE_EXIT=%ERRORLEVEL%"
-call "%T%tmo.bat" %PARITY_CAP% "%COMSPEC%" /c tools\pc\parity.bat nopause > "%O%\checks_parity.txt" 2>&1
-set "PARITY_EXIT=%ERRORLEVEL%"
+%COMMON% checks-run "%O%" work_issue.bat
+if errorlevel 1 goto :profilefail
+for /f "usebackq tokens=1,2" %%I in ("%O%\check_exits.txt") do (
+  set "NODE_EXIT=%%I"
+  set "PARITY_EXIT=%%J"
+)
 :check_receipt
 > "%O%\checks.txt" echo ## node contrib/opus/tools/run_all_checks.js ^(limit %CHECK_CAP% s^)
 if "%NODE_EXIT%"=="124" (echo TIMEOUT: node contrib/opus/tools/run_all_checks.js hit its %CHECK_CAP% s limit >> "%O%\checks.txt") else (echo exit %NODE_EXIT% >> "%O%\checks.txt")
@@ -484,6 +452,28 @@ powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_pushed.txt
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 goto :finish
 
+:record_spend
+rem Include paid probes, profile failures and partial runs. Preserve the first accounting verdict.
+if /i not "%ARM%"=="openai" exit /b 0
+if defined SPEND_RESULT exit /b %SPEND_RESULT%
+setlocal
+if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
+if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
+if defined PC_RUN_TEMP set "TMPDIR=%PC_RUN_TEMP%"
+%PS% openai-spend "%N%" "%O%" "%WORK_ROOT%" "%SETF%" "%RESOLVED%" "%DRY%"
+endlocal & set "SPEND_RESULT=%ERRORLEVEL%" & exit /b %ERRORLEVEL%
+
+:agent_checks
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+call "%T%tmo.bat" %CHECK_CAP% "%NODE%" contrib\opus\tools\run_all_checks.js >> "%O%\checks_node.txt" 2>&1
+set "NODE_EXIT=%ERRORLEVEL%"
+call "%T%tmo.bat" %PARITY_CAP% "%COMSPEC%" /c tools\pc\parity.bat nopause > "%O%\checks_parity.txt" 2>&1
+set "PARITY_EXIT=%ERRORLEVEL%"
+> "%O%\check_exits.txt" echo %NODE_EXIT% %PARITY_EXIT%
+exit /b 0
+
 :prepare_check_scratch
 setlocal
 rem Windows PowerShell can create its TEMP on startup. Give the helper the existing parent instead.
@@ -492,6 +482,41 @@ set "TMP=%PC_RUN_TEMP%"
 set "TMPDIR=%PC_RUN_TEMP%"
 %COMMON% checks-scratch "%O%"
 endlocal & exit /b %ERRORLEVEL%
+
+:findkimi
+set "KIMIEXE="
+for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
+rem The queue watcher may have been started before Kimi Code was installed, so also check the user PATH.
+set "UPATH="
+for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v Path 2^>nul ^| find /i "Path"') do set "UPATH=%%b"
+if defined UPATH call set "PATH=%PATH%;%UPATH%"
+if not defined KIMIEXE for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
+for %%c in ("%APPDATA%\npm\kimi.cmd" "%USERPROFILE%\.local\bin\kimi.exe" "%USERPROFILE%\.kimi-code\bin\kimi.exe" "%LOCALAPPDATA%\Programs\kimi-code\kimi.exe") do if not defined KIMIEXE if exist %%c set "KIMIEXE=%%~c"
+set "KMODEL=kimi-code/kimi-for-coding"
+if defined WORK_KIMI_MODEL set "KMODEL=%WORK_KIMI_MODEL%"
+exit /b 0
+:agent_profile
+rem Every arm, including OpenAI resumes, inherits these redirects for the full agent process tree.
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+if /i "%ARM%"=="openai" goto :agent_openai
+if "%PC_RUNNER_TEST%"=="1" goto :testagent
+if /i "%MODE%"=="dryrun" goto :agent_oc
+if /i not "%ARM%"=="kimicode" goto :agent_oc
+echo harness: Kimi Code CLI %KIMIEXE% -m %KMODEL% >> "%O%\result.txt"
+echo kimi-cli %KMODEL%> "%O%\model.txt"
+call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+exit /b %ERRORLEVEL%
+:testagent
+call "%T%tmo.bat" %WORK_CAP% "%COMSPEC%" /d /s /c ""%WORK_TEST_AGENT%"" > "%O%\log.txt" 2> "%O%\stderr.txt"
+exit /b %ERRORLEVEL%
+:agent_openai
+%PS% openai-agent "%O%" "%R%" "%OC%" "%MODEL%" "%VARIANT%" %WORK_CAP%
+exit /b %ERRORLEVEL%
+:agent_oc
+call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+exit /b %ERRORLEVEL%
 
 :getkey
 for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v %1 2^>nul ^| findstr /c:"REG_"') do set "%1=%%b"
@@ -540,19 +565,19 @@ goto :finish
 echo could not read the issue from GitHub >> "%O%\result.txt"
 set "RC=6"
 goto :finish
+:profilefail
+echo game profile check failed: nothing committed or pushed by the runner >> "%O%\result.txt"
 :probefail
 if exist "%R%\WORK_TASK.md" move /y "%R%\WORK_TASK.md" "%O%\WORK_TASK.md" >> "%O%\result.txt" 2>&1
+set "PARTIAL="
 set "RC=14"
 goto :finish
 :setupfail
 %COMMON% finish "%O%" 3 "" "%PUSHMODE%" 0
 exit /b 3
 :finish
-rem Include failed probes and partial runs too. The ledger uses the run folder as an id, so this cannot charge twice.
-if /i "%ARM%"=="openai" (
-  %PS% openai-spend "%N%" "%O%" "%WORK_ROOT%" "%SETF%" "%RESOLVED%" "%DRY%"
-  if errorlevel 1 set "RC=14"
-)
+call :record_spend
+if errorlevel 1 set "RC=14"
 popd
 %COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%" "%REVIEW_ONLY%"
 if errorlevel 1 set "RC=14"
