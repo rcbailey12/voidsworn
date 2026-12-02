@@ -44,7 +44,7 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   pin the model (R268). The Board launches Codex jobs through the PC queue. See LOOP.md "The seats" for live lane assignments.
 - Every issue opens with this fixed block, so any agent can pick it up without asking:
   ```
-  Owner: codex | muse | opus
+  Owner: codex | muse | opus | neon
   Brief: <path to the brief, or "below">
   Deliver to: <folder or files>
   Branch: <agent>/issue-<number>

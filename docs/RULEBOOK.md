@@ -128,7 +128,10 @@ asks Ryan only for design, key decisions, reviews of what he will see, and confl
 whenever new work arrived ("The station is a good example of something we already aligned on but is still sitting there",
 R194); and "you own the codebase and github. you are my orchestrator and control the building" (R202). Set: Ryan, Nov 8 to 11
 (R119: "sure merge, you're the owner now"; R167, R194, R202). Duties: contrib/opus/LOOP.md "The Board's standing duties". The Board swaps itself for a fresh Board thread at each milestone (the playtest exe first) or after about 12 hours, without asking: it writes HANDOFF.md section 0 as a start page under 4 KB that names main's sha, the open PRs and lanes, and what waits on Ryan, then the new Board starts from that page plus only the rule sections its work needs (R480, R481; Ryan, Nov 30 2026 00:10 UTC (project chat), "Yes except for 3, those other models are quick"). Why: a 24-hour Board rereads a huge history every step, and new threads read about 45,000 tokens before any work.
-Before the playtest exe, post-playtest plan work that can land in about 12 hours (by about Nov 30 2026 16:00 UTC) lands first and goes into the exe, narrowing R465 for that window. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, work that would be half done at the cutoff waits for after the playtest (no partial feature ships in the exe), a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
+The next full playtest build follows roadmap phases 0 to 3 and all finite content, including the engine loops and Wave H redo wired in (2366)
+and the admiral portraits in game (2484, Glasswrights 2621). Standing reviews, runner fixes and cleanup sit outside this gate.
+A separate bug-only smoke build may follow phase 0 (R515, `contrib/opus/plans/backlog_path.md` section 0).
+R484 allowed post-playtest work into the Nov 30 build window through about 16:00 UTC. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, only finished features go into the exe, a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
 independent outside check by another seat before or straight after merge (effects and exteriors PRs follow the narrower
@@ -198,8 +201,8 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
-| Visual, audio and VFX or effects review and support; monitoring the ongoing work at big milestones | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), plus Muse as an additional reviewer on the same work (different models), not only when Neon is down | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
-| Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation | better image gen (R451, R444) |
+| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), plus Muse as an additional reviewer on the same work (different models), not only when Neon is down | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
+| Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation. Keep admiral portraits in the approved Codex style across factions (issues 2484 and 2621). Neon reviews the sheet before Ryan sees it (2653). | better image gen (R451, R444) |
 | Ideation and legs | Grok and Google Flash, through Muse: a leg in every Muse action, beside DeepSeek and Qwen (R231) | free and broad; Qwen's daily cap emptied three seats on Nov 12 |
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
@@ -277,8 +280,11 @@ status lines in HANDOFF and LOOP were hand-fixed again and again until GitHub it
 work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
-(2.17). The issue body carries that trace before any build run; Astra and Muse review each such fix against it (Neon
-dropped: Ryan, Nov 30 2026, "we'll have to go back to just Astra and muse"). No model family reviews its own build: a Claude or Opus build gets a Codex review (sol for code, Astra for plans, R502), a Codex build gets a Claude review thread; Muse and Artoo read either (R501; Ryan, Nov 30 2026 22:36 UTC: "assuming codex reviews Claude work and vice versa?"). Why: "the
+(2.17). The issue body carries that trace before any build run. A reviewer from a different model family checks the fix against the trace (R501).
+Codex reviews Claude or Opus work with gpt-6.2-sol for code and gpt-6.2-astra for big plans and roadmap reviews (R502).
+A Codex build gets a Claude review thread. Muse and Artoo can read either.
+For visuals, audio and effects, Neon and Muse also review under 2.6 (R516). Use the independent-audit checks for the work listed in 3.13.
+Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
 2026, playtest batch 2). Set: Ryan (R490).
@@ -568,7 +574,7 @@ R216).
 (now, or at a time): it withdraws the GPU go, closes only chain windows still waiting to start, and ends the Board's own AI
 processes (only those whose command line names the voidsworn_test job folders; never Ryan's own apps), so
 each running job's runner commits and pushes its work to the issue's -partial branch; job windows mid-run are never closed and
-nothing is deleted. The pause waits for each lane's runner (main, B to F and DeepSeek work217) to leave running, then checks
+nothing is deleted. The pause waits for each runner listed in `tools/pc/pause_all.ps1` to leave running, then checks
 its status.json, run_commit.txt and confirmed_commit.txt against GitHub with git ls-remote. pc_pause.txt reports each job as
 done (finished and its delivery branch holds its confirmed commit), checkpoint verified (its -partial branch holds the
 runner's confirmed commit), or unresolved (anything else, including checks still running, a failed verification or a timeout).
@@ -710,6 +716,9 @@ Set: Ryan, Oct 24 (R216).
 pinpoints in a 45-degree battle frame (about 96% fewer than the Nov 22 sky; Ryan picked 400 over 1,200, R421), faint stars gathered along a tilted galactic band,
 a steep brightness curve so only a few hero stars gleam, and opaque dark dust lanes (`star_floor = 0.0`; the `VS_STAR_FLOOR`
 override stays for tuning sheets) that black out the stars behind them. No mustard fog and no purple Eclipse nebula (10.9).
+Every battle sky shows the distant Hollow Sun changing across campaign stages 1 to 3, paired with the P1 spiral galaxy and ST-B stars (R512, R517).
+Keep nebula and storm layers on the board. Build the Sun from the live core, disc and lens look and the galaxy from a high-resolution master.
+Before stage wiring, Neon and Muse review a Forward+ sheet at camera 170, camera 26 and in a 4K close crop. Ryan signs off on both hero assets (`contrib/codex/plans/sky_r512_design_1201.md`, Quality bar).
 Planets, rocks, comets, stations and hulks are lifted to one bar across every region: the 8K rocky planet maps (godot/world/rocks/r01) and all
 five foreground planet types on the high-relief planet pipeline, five asteroid biomes that read apart (the ice belt pale with frost, the nebula slot's
 ice comets dark with a few dirty ice patches, dim vents and faint anti-sun tails beyond the far edge; free-floating crystal
