@@ -104,7 +104,7 @@
    ],
    "reference": true,
    "reroll_of": "hit_glance_obsidian_waveh",
-   "review": "Ryan heard static again. Neon found nearly all the energy above 2 kHz. Use a damped matte basalt tap with audible hollow low-mid weight in place of a bright mineral scrape, still light enough to read as a glance."
+   "review": "Ryan heard static again. Neon found nearly all the energy above 2 kHz. Use a damped matte dark-alloy monolith tap with audible hollow low-mid weight in place of a bright mineral scrape, still light enough to read as a glance."
   },
   {
    "id": "death_bed_waveh_reroll",
@@ -153,7 +153,7 @@
    "append": "wep_ithar_pulsar",
    "match_rms": true,
    "reroll_of": "wep_ithar_pulsar_waveh_more",
-   "review": "Wave H split into sub drones, a bassless late swell or an out-of-phase hum. Sound the keeper's prism chord and warm low drone together from onset."
+   "review": "Wave H split into sub drones, a bassless late swell or an out-of-phase hum. Sound the keeper's prism chord and warm low drone together from onset. Mastering note: check the 8 kHz LPF against existing wep_ithar_pulsar_0.ogg so appended takes match its prism brightness in round-robin."
   },
   {
    "id": "death_tail_directorate_waveh_topup",
@@ -248,7 +248,7 @@
     "deathless"
    ],
    "reroll_of": "chunk_cool_eclipse_waveh",
-   "review": "Wave H made shrill glass and ice crackles. Specify matte basalt and slate and keep the ticks and creak in the low mids."
+   "review": "Wave H made shrill glass and ice crackles. Specify matte dark-alloy hull plating and keep the knocks and creak in the low mids."
   },
   {
    "id": "hulk_vent_hullbreaker_waveh_topup",
@@ -278,7 +278,7 @@
     "deathless"
    ],
    "reroll_of": "hulk_vent_eclipse_waveh",
-   "review": "Wave H made high gravel and paper crinkles. Use one low-mid hollow cavity draft without dry mineral grit."
+   "review": "Wave H made high gravel and paper crinkles. Use one low-mid hollow dark-alloy chamber draft without dry mineral grit."
   },
   {
    "id": "boom_s_eclipse_waveh_topup",
@@ -291,7 +291,7 @@
     "deathless"
    ],
    "topup_of": "boom_s_eclipse_waveh",
-   "review": "Keep the compact cold basalt of t1 and t3. Avoid the slow rejected takes and add just a trace of blunt stone fragments.",
+   "review": "Keep the compact cold hollow dark-alloy blast of t1 and t3 without stone or basalt drift. Avoid the slow rejected takes and settle two faint muted structural knocks close behind the hit.",
    "waveh_pool": [
     "t1",
     "t3"
@@ -324,8 +324,9 @@
    "variants": [
     "corsair"
    ],
+   "duration": 1.0,
    "reroll_of": "death_powerdown_hullbreaker_waveh",
-   "review": "Wave H produced saw-buzz static and ended at peak level. Give the flywheel a full second to slow smoothly, clunk and settle."
+   "review": "Wave H produced saw-buzz static and ended at peak level. Give the flywheel a full second to slow smoothly, clunk and settle. Variant duration set to 1.0 s so cues.json base 0.6 s does not clip the iron clunk."
   },
   {
    "id": "ship_engine_hullbreaker_waveh_reroll",
@@ -429,7 +430,7 @@
    "note": "Preview against the old metal body. Keep only the indexed clip set at wiring; never ship the scratch preview cue.",
    "cue": "preview_weapon_body_obsidian",
    "reroll_of": "weapon_body_obsidian_waveh",
-   "review": "Ryan picked t1 and t2 as closest. Use their low weight with the intended hollow stone color. Neon measured the row down at 20 to 31 Hz, so target 90 to 240 Hz at normal speed for audible 45 to 120 Hz at half speed."
+   "review": "Ryan picked t1 and t2 as closest. Use their low weight with the intended matte dark-alloy chamber color. Neon measured the row down at 20 to 31 Hz, so target 90 to 240 Hz at normal speed for audible 45 to 120 Hz at half speed."
   }
  ],
  "runtime_wiring": [

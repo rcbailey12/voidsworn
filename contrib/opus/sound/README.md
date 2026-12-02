@@ -131,7 +131,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - The [generation plan](elevenlabs_waveh_reroll.json) stages four takes each for Neon's 17 failed rows and the
   10 added by [Ryan's Dec 1 picks](waveh_picks_ryan_1201.json). Rocket charge and Glasswright ship drive move from
   top-ups to full redos. The four remaining top-ups get three takes each. The full batch is 120 takes, estimated
-  at 10,036 credits, with the same hard stop in `max_credits`. No paid calls in this job.
+  at 10,052 credits, with the same hard stop in `max_credits`. No paid calls in this job.
 - From the repo root, dry-run the re-roll list just like `sound_waveh.bat --dry`. The existing launcher still
   points at the first Wave H batch.
 
