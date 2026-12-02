@@ -43,7 +43,10 @@ float vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+	// Issue 2455 (same RTX 5080 seam as world_shaders.gd issue 1939): add lattice offsets in whole numbers before
+	// converting to float so the GPU compiler cannot CSE-distribute (i + offset) * c into (i * c) + c.
+	ivec2 ic = ivec2(i);
+	return mix(mix(h21(vec2(ic)), h21(vec2(ic + ivec2(1, 0))), f.x), mix(h21(vec2(ic + ivec2(0, 1))), h21(vec2(ic + ivec2(1, 1))), f.x), f.y);
 }
 float fbm(vec2 p) {
 	float a = 0.5;

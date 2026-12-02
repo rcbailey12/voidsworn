@@ -70,6 +70,10 @@ func _run() -> void:
 	# R487 (Ryan, Nov 30, issue 2438): no grey death front ring round a dying Glasswright; a Sunward death keeps its one
 	# (the flash layer drops it below camera radius 100, as here)
 	check(int(glass["rings"]) == 0 and (int(sun["rings"]) >= 1 or LAYERS.on("flash")), "ithar: no death front ring (%d), voidsworn keeps it (%d)" % [glass["rings"], sun["rings"]])
+	# Issue 2455: shared FX vnoise sums lattice corners in ivec2 before hashing so the RTX 5080 compiler cannot
+	# CSE-distribute (i + offset) * c into (i * c) + c and cut square tiles into RING_DEATH_FRONT
+	var fx_common: String = preload("res://fx/fx_shaders.gd").COMMON
+	check(fx_common.contains("ivec2 ic = ivec2(i);") and not fx_common.contains("h21(i + vec2("), "fx vnoise hashes lattice corners from whole-number ivec2 sums (issue 2455)")
 	check(int(glass["streaks"]) > int(today["streaks"]) + 30, "ithar: glittering dust after the core (%d streaks against plain %d)" % [glass["streaks"], today["streaks"]])
 	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
 	# Eclipse
