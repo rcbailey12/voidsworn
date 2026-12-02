@@ -1,5 +1,5 @@
 # Issue 1451 (R378, RULEBOOK 9.18): round-start saves give the same battle as no save at all.
-#   godot --headless --path godot --script res://campaign/test/round_save_stress.gd -- [first_seed] [last_seed] [reload_percent]
+#   godot --headless --path godot --script res://campaign/test/round_save_stress.gd -- [first_seed] [last_seed] [reload_percent] [extra_seed]
 # Defaults: seeds 1 to 120, a reload at 50% of round starts. Exit 0 when every seed passes.
 #
 # Each seed sets up a campaign run (faction, sector, extra ships, battle, elite, boss or an event fight, and in Sector III the
@@ -18,6 +18,8 @@ extends SceneTree
 const API = preload("res://rules/battle_api.gd")
 const JSM = API.JSM
 const Campaign = preload("res://campaign/campaign.gd")
+const BOSS_FOOTPRINT_SEED := 180  # Sector I Sunward boss with a shipyard-bought Ascendant and a Reliquary wing.
+const BOSS_FOOTPRINT_ROUND := 2  # The wing and the Ascendant are adjacent after their normal first round.
 
 var api = null
 var reload_pct := 50
@@ -52,15 +54,17 @@ func _init() -> void:
 	var s0 := int(a[0]) if a.size() > 0 else 1
 	var s1 := int(a[1]) if a.size() > 1 else 120
 	reload_pct = int(a[2]) if a.size() > 2 else 50
+	var seeds := range(s0, s1 + 1)
+	if a.size() > 3 and not seeds.has(int(a[3])): seeds.append(int(a[3]))
 	var bad := 0; var battles := 0; var rounds := 0; var t0 := Time.get_ticks_msec()
-	for s in range(s0, s1 + 1):
+	for s in seeds:
 		var r := _seed(s)
 		if r.has("fail"):
 			bad += 1; print("seed %d: FAIL %s" % [s, r["fail"]])
 		else:
 			battles += 1; rounds += int(r["rounds"])
 			print("seed %d: PASS %s, %d rounds, %d reloads, %s" % [s, r["what"], r["rounds"], r["reloads"], r["result"]])
-	print("round_save_stress: %d of %d seeds identical, %d rounds, %d reloads, worst pack %.1f ms, biggest snapshot %d KB (packed), %.0f s" % [battles, s1 - s0 + 1, rounds, reloads, pack_ms_max, bytes_max / 1024, (Time.get_ticks_msec() - t0) / 1000.0])
+	print("round_save_stress: %d of %d seeds identical, %d rounds, %d reloads, worst pack %.1f ms, biggest snapshot %d KB (packed), %.0f s" % [battles, seeds.size(), rounds, reloads, pack_ms_max, bytes_max / 1024, (Time.get_ticks_msec() - t0) / 1000.0])
 	quit(1 if bad > 0 else 0)
 
 # The save text a seed starts from: the run set up and saved at the fight's stop (as entering the stop saves it).
@@ -76,6 +80,17 @@ func _start_text(s: int) -> Dictionary:
 	if C.RUN == null: return {"fail": "no run for " + fac}
 	var sector := 1 + (s % 3)
 	C.RUN["sector"] = sector; C.RUN["map"] = C.genSector(sector); C.RUN["pos"] = null
+	if s == BOSS_FOOTPRINT_SEED:
+		# Pin the yard's stock and budget, but use the actual Buy hull action.
+		C.RUN["fleet"] = [C.newShip("reliquary")]
+		C.ensureFlagship()
+		C.RUN["credits"] = 1000
+		C.RUN["cpCap"] = 12
+		C.shipyardScreen({"stock": {"hulls": ["ascendant"], "mods": [], "sold": [], "cap": []}})
+		C.act("buyHull", "ascendant")
+		if C.RUN["fleet"].size() != 2 or C.RUN["fleet"][1]["tpl"] != "ascendant" or C.RUN["credits"] >= 1000:
+			return {"fail": "the yard did not sell the Ascendant"}
+		C.act("leaveYard")
 	for i in range((sector - 1) * 2 + (s % 2)):
 		var sh = C.newShip(C.cheapHull(fac)); C.RUN["fleet"].append(sh)
 	var want := "battle"
@@ -142,6 +157,30 @@ func _seed(s: int) -> Dictionary:
 		return {"fail": "records differ in length"}
 	return {"what": st["what"], "rounds": ra["rounds"], "reloads": rb["reloads"], "result": ra["result"]}
 
+# Require the exact cells and occupant ids on the saved and restored boss board, not just the final battle result.
+func _boss_footprints() -> Dictionary:
+	if api.R.B["cfg"].get("kind") != "boss" or not api.R.caps("enemy").any(func(u): return api.R.jt(u.get("boss"))):
+		return {}
+	var view: Dictionary = api.view()
+	var ascendant := {}
+	for u: Dictionary in view["units"]:
+		if u["side"] == "player" and not u["dead"] and u["tpl"] == "ascendant" and u["foot"].size() == 2:
+			ascendant = u
+			break
+	if ascendant.is_empty(): return {}
+	var occ: Dictionary = api.R.occMap()
+	for u: Dictionary in view["units"]:
+		if u["side"] != "player" or u["dead"] or not u["squadron"] or u["foot"].size() != 1: continue
+		if not ascendant["foot"].any(func(h): return api.R.hdist(h, u) == 1): continue
+		var footprints := {}
+		for unit: Dictionary in [ascendant, u]:
+			for h: Dictionary in unit["foot"]:
+				var key: String = api.R.hkey(h.q, h.r)
+				if occ.get(key, {}).get("id") != unit["id"]: return {}
+			footprints[unit["id"]] = unit["foot"]
+		return footprints
+	return {}
+
 # Plays the seed's fight from its start text; with reload, saves and resumes at random round starts.
 func _play(text: String, reload: bool, s: int) -> Dictionary:
 	lcg = s * 2654435761 % 2147483648
@@ -151,6 +190,8 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 	if C.pending_battle == null or api == null: return {"fail": "Continue did not start the fight (page %s)" % str(C.page.get("kind"))}
 	var mods = C.B["cfg"].get("storyMods")
 	var n_rel := 0; var seen := 0; var guard := 0
+	var boss_case := s == BOSS_FOOTPRINT_SEED
+	var boss_footprints_checked := false
 	if OS.get_environment("RS_DEBUG") == "1": print("  start: alt %s kind %s" % [str(api._alt), str(C.B["cfg"].get("kind"))])
 	while api.phase != "over" and guard < 20000:
 		guard += 1
@@ -161,8 +202,11 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 				var snap: Dictionary = api.take_round_snapshot()
 				if snap.is_empty(): return {"fail": "round %d has no snapshot: %s" % [seen, api.round_snap_error]}
 				pack_ms_max = maxf(pack_ms_max, float(snap["ms"])); bytes_max = maxi(bytes_max, snap["bytes"].size())
-				C.save_battle_round(snap)   # both runs save: only run B reloads
-				if reload and _rand(100) < reload_pct:
+				if not C.save_battle_round(snap): return {"fail": "could not save round %d" % seen}
+				var check_boss := boss_case and seen == BOSS_FOOTPRINT_ROUND
+				if reload and (check_boss if boss_case else _rand(100) < reload_pct):
+					var feet := _boss_footprints() if check_boss else {}
+					if check_boss and feet.is_empty(): return {"fail": "boss round %d needs the Ascendant next to a squadron" % seen}
 					C.leave_battle_saved()
 					if C.page.get("kind") != "title": return {"fail": "Save and quit did not reach the title"}
 					var t2: String = C.save_text()
@@ -171,6 +215,11 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 					D.load_save_text(t2); D.titleScreen(); D.act("continueRun")
 					if D.pending_battle == null or api == null: return {"fail": "Continue did not resume round %d (page %s)" % [seen, str(D.page.get("kind"))]}
 					if int(api.R.B["round"]) != seen: return {"fail": "resumed round %d, saved %d" % [int(api.R.B["round"]), seen]}
+					if check_boss:
+						var after := _boss_footprints()
+						if after != feet: return {"fail": "boss footprints changed: %s vs %s" % [str(feet), str(after)]}
+						boss_footprints_checked = true
+						print("boss round %d: Ascendant and adjacent squadron footprints unchanged after Continue: " % seen, after)
 					C = D; n_rel += 1; reloads += 1
 					api.take_events()
 					continue
@@ -191,6 +240,7 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 		else:
 			api.step()
 	if api.phase != "over": return {"fail": "no end after %d steps" % guard}
+	if reload and boss_case and not boss_footprints_checked: return {"fail": "the boss footprint round was never reloaded"}
 	var B = api.R.B
 	var rec := {"round": B["round"], "over": B["over"], "rng_battle": api.R.rng.rng_s, "log": str(B.get("log", [])).md5_text(), "units": []}
 	for u in B["units"]:
