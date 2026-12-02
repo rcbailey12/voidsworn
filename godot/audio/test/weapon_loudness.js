@@ -18,7 +18,7 @@ const reprise = JSON.parse(sfx.match(/^const TAKE_REPRISE_RATES := (.+)$/m)[1]);
 const busGain = JSON.parse(sfx.match(/^const BUSES := (.+)$/m)[1]);
 const sfxGain = 0.62 * 0.8 ** 1.6 * 10 ** (2 / 20); // set_volume(0.8), Effects 1.0, no duck
 const sr = 48000;
-const minFrames = sr * 0.4; // one full BS.1770 integration window
+const windowFrames = sr * 0.25;
 const peakCeiling = -1;
 const ffmpeg = process.env.FFMPEG_EXE || "ffmpeg";
 const bundle = path.join(os.homedir(), "Downloads", "voidsworn_test", "godot", "Godot_v4.7.2-stable_win64_console.exe");
@@ -59,12 +59,12 @@ function ff(args, input) {
   const stdio = [fs.openSync(rawIn, "r"), fs.openSync(rawOut, "w"), fs.openSync(meterLog, "w")];
   let p;
   try {
-    p = spawnSync(ffmpeg, ["-hide_banner", "-nostats", ...args], { stdio, windowsHide: true });
+    p = spawnSync(ffmpeg, ["-hide_banner", "-nostats", "-filter_threads", "1", "-threads", "1", ...args], { stdio, windowsHide: true });
   } finally {
     stdio.forEach(fd => fs.closeSync(fd));
   }
   const stderr = fs.readFileSync(meterLog, "utf8");
-  if (p.error || p.status !== 0) throw new Error(p.error || stderr);
+  if (p.error || p.status !== 0) throw new Error(p.error || stderr || `FFmpeg exited with ${p.signal ?? p.status}`);
   return { stdout: fs.readFileSync(rawOut), stderr };
 }
 
@@ -126,7 +126,7 @@ function writeMix() {
   fs.writeFileSync(cuePath, text);
 }
 
-function spec(job, take, pitch, trim) {
+function spec(job, take, pitch) {
   const { gain, duration, shape, bodySet } = job;
   let { layers } = job;
   if (shape.body > 0) {
@@ -137,14 +137,14 @@ function spec(job, take, pitch, trim) {
   const plan = layers.map(l => {
     const file = l.files[take % l.files.length];
     const rate = Math.max(0.25, l.r * reprise[Math.floor(take / l.files.length) % reprise.length] * (1 + pitch * l.pj));
-    return { file, rate, at: Math.round(l.d * sr), g: l.g * gain * 10 ** (trim / 20), span: l.span ?? 0 };
+    return { file, rate, at: Math.round(l.d * sr), g: l.g * gain, span: l.span ?? 0 };
   });
   return { duration, plan, key: JSON.stringify([duration, plan]) };
 }
 
-function render({ duration, plan }) {
+function render({ duration, plan, key }) {
   plan = plan.map(layer => ({ ...layer, pcm: decodeCache.get(layer.file) }));
-  const frames = Math.max(minFrames, duration ? Math.ceil(sr * duration) :
+  const frames = Math.max(windowFrames, duration ? Math.ceil(sr * duration) :
     Math.max(...plan.map(l => l.at + Math.ceil(l.span ? l.span * sr : l.pcm.length / l.rate))));
   const mix = new Float32Array(frames);
   const end = duration ? Math.round(duration * sr) : frames;
@@ -161,45 +161,48 @@ function render({ duration, plan }) {
       mix[i] += (a + (b - a) * (x - k)) * l.g * envelope;
     }
   }
-  return Buffer.from(mix.buffer);
+  // Scan every 250 ms window, including the attack. Zero-pad short transients,
+  // but do not average in long release tails or charge/attack lead-ins.
+  let energy = 0, maxEnergy = 0;
+  for (let i = 0; i < mix.length; i++) {
+    energy += mix[i] ** 2;
+    if (i >= windowFrames) energy -= mix[i - windowFrames] ** 2;
+    maxEnergy = Math.max(maxEnergy, energy);
+  }
+  const loudness = 10 * Math.log10(maxEnergy / windowFrames);
+  if (!Number.isFinite(loudness) || loudness <= -70) throw new Error("Silent mix: " + key);
+  const levels = { loudness, pcm: Buffer.from(mix.buffer) };
+  return levels;
 }
 
-function measure(specs) {
-  const pending = [...new Map(specs.filter(x => !meterCache.has(x.key)).map(x => [x.key, x])).values()];
-  decodeFiles(pending.flatMap(x => x.plan.map(l => l.file)));
-  for (let offset = 0; offset < pending.length; offset += 64) {
-    const batch = pending.slice(offset, offset + 64);
-    const buffers = batch.map(render);
-    let at = 0;
-    const graph = ["asplit=" + batch.length + batch.map((_, i) => "[s" + i + "]").join("")];
-    const maps = [];
-    for (const [i, buf] of buffers.entries()) {
-      const end = at + buf.length / 4;
-      // One independent meter per render. Reset timestamps and keep the same
-      // 400 ms minimum and true-peak filter as an individual FFmpeg invocation.
-      graph.push("[s" + i + "]atrim=start_sample=" + at + ":end_sample=" + end +
-        ",asetpts=PTS-STARTPTS,ebur128@meter" + i + "=peak=true:framelog=verbose[o" + i + "]");
-      maps.push("-map", "[o" + i + "]");
-      at = end;
-    }
-    const log = ff(["-f", "f32le", "-ar", String(sr), "-ac", "1", "-i", "pipe:0",
-      "-filter_complex_threads", "1", "-filter_complex", graph.join(";"), ...maps, "-f", "null", "-"],
-      Buffer.concat(buffers)).stderr;
-    const matches = [...log.matchAll(/\[ebur128@meter(\d+) @ [^\]]+\] Summary:\s+Integrated loudness:\s+I:\s+(-?[\d.]+) LUFS[\s\S]*?True peak:\s+Peak:\s+(-?[\d.]+) dBFS/g)];
-    if (matches.length !== batch.length) throw new Error("Incomplete FFmpeg meter batch: " + log.slice(-3000));
-    for (const [, i, lv, pk] of matches) {
-      const loudness = Number(lv), peak = Number(pk);
-      if (!Number.isFinite(loudness) || loudness <= -70 || !Number.isFinite(peak)) {
-        throw new Error("Silent or invalid render: " + batch[Number(i)].key);
-      }
-      meterCache.set(batch[Number(i)].key, { loudness, peak });
-    }
+function meterPeaks(takes) {
+  // FFmpeg's four-times oversampling catches between-sample peaks. Batch the
+  // dry takes in one process and leave silence for the filter between takes.
+  if (!takes.length) return;
+  const factor = 4;
+  const pad = Buffer.alloc(480 * Float32Array.BYTES_PER_ELEMENT);
+  const input = Buffer.concat(takes.flatMap(take => [take.pcm, pad]));
+  const { stdout } = ff(["-v", "error", "-f", "f32le", "-ar", String(sr), "-ac", "1", "-i", "pipe:0",
+    "-af", `aresample=${sr * factor}`, "-f", "f32le", "-"], input);
+  if (stdout.length !== input.length * factor) throw new Error("Oversampled peak meter lost frames");
+  const up = new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
+  let at = 0;
+  for (const take of takes) {
+    const end = at + (take.pcm.length + pad.length) * factor / 4;
+    let peak = 0;
+    while (at < end) peak = Math.max(peak, Math.abs(up[at++]));
+    take.peak = 20 * Math.log10(peak);
+    if (!Number.isFinite(take.peak)) throw new Error("No true peak for a dry take");
+    delete take.pcm;
   }
 }
 
 const rows = [];
 const comparison = {};
 const jobs = [];
+const fireBands = Array.from({ length: 6 }, () => []);
+const shieldBreaks = [];
+const shieldHits = [];
 let failures = 0, total = 0, authoredTakes = 0, routes = 0, profiles = 0, worst = 0, topPeak = -Infinity;
 const fmt = x => x.toFixed(1);
 const rounded = db => Math.round(db * 100) / 100;
@@ -248,37 +251,31 @@ for (const [name, plan] of Object.entries(mixPlan.routes)) {
 }
 
 const allTakes = jobs.flatMap(job => job.takes.map(t => [job, t]));
-if (write) {
-  const nominal = allTakes.map(([job, t]) => spec(job, t.take, 0, 0));
-  measure(nominal);
-  for (const [i, [job, t]] of allTakes.entries()) {
-    const first = meterCache.get(nominal[i].key);
-    t.trim = rounded(Math.min(job.shape.target - first.loudness, peakCeiling - 0.2 - first.peak));
-  }
+const requests = allTakes.map(([job, t]) => [-1, 0, 1].map(pitch => spec(job, t.take, pitch)));
+const unique = [...new Map(requests.flat().map(x => [x.key, x])).values()];
+decodeFiles(unique.flatMap(x => x.plan.map(layer => layer.file)));
+for (let offset = 0; offset < unique.length; offset += 64) {
+  const batch = unique.slice(offset, offset + 64);
+  const dry = batch.map(render);
+  meterPeaks(dry);
+  for (const [i, x] of batch.entries()) meterCache.set(x.key, dry[i]);
 }
-
-function measureTakes(pairs) {
-  const specs = pairs.flatMap(([job, t]) => [-1, 0, 1].map(p => spec(job, t.take, p, t.trim)));
-  measure(specs);
-  for (const [i, [, t]] of pairs.entries()) {
-    t.measured = specs.slice(i * 3, i * 3 + 3).map(x => meterCache.get(x.key));
+for (const [i, [job, t]] of allTakes.entries()) {
+  const dry = requests[i].map(x => meterCache.get(x.key));
+  const { target } = job.shape;
+  if (write) {
+    const nominal = dry[1];
+    t.trim = rounded(Math.min(target - nominal.loudness, peakCeiling - 0.2 - nominal.peak));
   }
-}
-
-measureTakes(allTakes);
-if (write) {
-  const shifted = [];
-  for (const [job, t] of allTakes) {
-    const { target } = job.shape;
-    if (t.measured.some(x => Math.abs(x.loudness - target) > 3 || x.peak > peakCeiling)) {
-      const lv = t.measured.map(x => x.loudness);
-      const shift = Math.min(target - (Math.min(...lv) + Math.max(...lv)) / 2,
-        peakCeiling - 0.1 - Math.max(...t.measured.map(x => x.peak)));
-      t.trim = rounded(t.trim + shift);
-      shifted.push([job, t]);
-    }
+  const measureTake = () => dry.map(x => ({ loudness: x.loudness + t.trim, peak: x.peak + t.trim }));
+  t.measured = measureTake();
+  if (write && t.measured.some(x => Math.abs(x.loudness - target) > 3 || x.peak > peakCeiling)) {
+    const levels = t.measured.map(x => x.loudness);
+    const shift = Math.min(target - (Math.min(...levels) + Math.max(...levels)) / 2,
+      peakCeiling - 0.1 - Math.max(...t.measured.map(x => x.peak)));
+    t.trim = rounded(t.trim + shift);
+    t.measured = measureTake();
   }
-  measureTakes(shifted);
 }
 
 for (const job of jobs) {
@@ -288,8 +285,8 @@ for (const job of jobs) {
   for (const { take, trim, measured } of job.takes) {
     const err = Math.max(...measured.map(x => Math.abs(x.loudness - shape.target)));
     const peak = Math.max(...measured.map(x => x.peak));
-    if (err > 3.00001 || peak > peakCeiling) {
-      console.error("FAIL %s/%s band %s %s take %d: %s LU off, %s dBTP", name, id || "base", band,
+    if (!Number.isFinite(err) || !Number.isFinite(peak) || err > 3.00001 || peak > peakCeiling) {
+      console.error("FAIL %s/%s band %s %s take %d: %s dB off, %s dBTP", name, id || "base", band,
         bodySet || "no body", take + 1, fmt(err), fmt(peak));
       failures++;
     }
@@ -300,6 +297,10 @@ for (const job of jobs) {
     after.push(measured[1].loudness);
   }
   if (reference) reference.after = after;
+  const group = mixPlan.routes[name].group;
+  if (group === "fire") fireBands[band].push(...after);
+  if (group === "break") shieldBreaks.push(...after);
+  if (group === "block") shieldHits.push(...after);
   profiles++;
   worst = Math.max(worst, error);
   topPeak = Math.max(topPeak, highPeak);
@@ -312,37 +313,48 @@ const lance = comparison["voidsworn.lance"].lance;
 const flak = comparison["voidsworn.flak"].gun_flak;
 const scatter = comparison["corsair.scatter"].gun_tracer;
 const separation = Math.min(...arc.after) - Math.max(...lance.after);
-if (separation < 3) {
-  failures++;
-  console.error("FAIL Corona arc needs at least 3 LU over Lance array, measured " + fmt(separation) + " LU");
+function above(label, upper, lower, margin = 0) {
+  const gap = Math.min(...upper) - Math.max(...lower);
+  if (!upper.length || !lower.length || !Number.isFinite(gap) || gap <= margin) {
+    failures++;
+    console.error(`FAIL ${label}: ${fmt(gap)} dB of separation, needs more than ${margin} dB`);
+  }
 }
+above("Corona arc over Lance array", arc.after, lance.after, 3);
+for (let band = 1; band < fireBands.length; band++) {
+  above(`fire band ${band} over ${band - 1}`, fireBands[band], fireBands[band - 1]);
+}
+above("weakest shield break over loudest capital shot", shieldBreaks, fireBands.at(-1));
+above("weakest shield break over loudest shield hit", shieldBreaks, shieldHits);
 const summary = "Weapon loudness " + (failures ? "FAIL" : "PASS") + ". " + authoredTakes + " takes across " + routes +
   " cue routes, " + total + " take/profile pairs across " + profiles + " profiles. " + failures +
-  " failures, worst error " + fmt(worst) + " LU, highest peak " + fmt(topPeak) + " dBTP.";
-const range = xs => fmt(Math.min(...xs)) + " to " + fmt(Math.max(...xs));
+  " failures, worst error " + fmt(worst) + " dB, highest peak " + fmt(topPeak) + " dBTP.";
+const range = xs => xs.length ? fmt(Math.min(...xs)) + " to " + fmt(Math.max(...xs)) : "empty";
 const lines = [
-  "# Issue 2465 weapon loudness",
+  "# Weapon and shield loudness",
   "",
   "Corona arc reads as the heavier shot on the meter. Every nominal arc take is at least **" + fmt(separation) +
-    " LU** above every nominal Lance array take. Run 1 gave both the same -26.5 LUFS target. The arc now adds a stronger and longer low body from a recorded keeper.",
+    " dB** above every nominal Lance array take. The arc adds a stronger and longer low body from a recorded keeper.",
   "",
-  "| Shot | Target LUFS | Measured LUFS | Low layer relative to strongest source layer | Low layer window |",
+  "| Shot | Target dBFS | Measured 250 ms RMS (dBFS) | Low layer relative to strongest source layer | Low layer window |",
   "| --- | ---: | --- | ---: | ---: |",
   ...[["Corona arc", arc], ["Lance array", lance], ["Flak battery", flak], ["Scatter gun (per shot)", scatter]].map(([name, r]) =>
     "| " + [name, fmt(r.shape.target), range(r.after), Math.round(r.shape.body * 100) + "%", (r.shape.body ? r.shape.duration : 0) + " s"].join(" | ") + " |"),
   "",
   summary,
   "",
+  ...fireBands.map((levels, band) => "Fire band " + band + ": " + range(levels) + " dBFS."),
+  "Shield hits: " + range(shieldHits) + " dBFS. Shield breaks: " + range(shieldBreaks) + " dBFS.",
+  "",
   "Per-shot weight reads kind, damage and role from Godot's weapon data. Contact weight also uses graze, solid, heavy or kill. " +
     "Rated shot count only adds weight to the shared salvo tail. The heaviest rated salvo among the first four shots that actually start sets the tail weight and gain. " +
     "Ties keep the higher tail gain. Different weapons still share the overlap count and thinning when they are in the same cue group. " +
-    "Six mix bands keep the lightest fire target at -30 LUFS and let the top tier reach -22 LUFS. Shields and follow-through sit lower. " +
-    "Named fire routes use the actual weapon band. Shared routes are checked at every supported band and body material. " +
-    "Visual consumers are deferred to PR 2461 after PR 2357. No visual FX changed here.",
+    "The check requires non-overlapping nominal fire bands and shield breaks above both capital fire and normal shield hits. " +
+    "Named fire routes use the actual weapon band. Shared fire and contact routes are checked at each supported band and body material.",
   "",
   "Dry mono renders use the runtime cue profiles, per-take trims, layer delays, pitch rates and low body, at Volume 0.8 and Effects 1.0. " +
-    "The meter pads clips shorter than 400 ms to one integration window. FFmpeg EBU R128 checks nominal pitch and both jitter extremes against " +
-    "3 LU and -1 dBTP limits. Reverb, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. " +
+    "The rolling meter pads clips shorter than 250 ms with zeros. It checks nominal pitch and both jitter extremes against " +
+    "3 dB and FFmpeg's -1 dBTP limit (dry, before bus effects). Reverb, the bus chain, camera distance, twin-barrel gains, grazes, salvo thinning and deliberately quiet companion hits still apply in battle. " +
     "Charges, interceptions, death, UI and ambience are outside the fire and contact pass. Four choices stay, with pitch reprises for short sets and no immediate repeat.",
   "",
   "Main-drive burns use a dedicated engines bus and a separate 24-voice allowance. Hit ducking and one-shot voice limits do not reach the loops. " +
@@ -355,7 +367,7 @@ const lines = [
   "`node godot/audio/test/weapon_loudness.js --report contrib/codex/issue-2465/loudness.md`. FFmpeg must be on PATH or in `FFMPEG_EXE`. " +
     "Set `GODOT_EXE` if the console executable is not in the PC bundle or on PATH. `--write-mix` rebuilds trims after cue or rules changes.",
   "",
-  "| Cue | Weight band | Target LUFS | Nominal LUFS per take | Worst error LU | Highest dBTP |",
+  "| Cue | Weight band | Target dBFS | Nominal 250 ms RMS per take | Worst error dB | Highest dBTP |",
   "| --- | ---: | ---: | --- | ---: | ---: |",
   ...rows,
 ];

@@ -2,6 +2,7 @@ extends SceneTree
 
 const Main := preload("res://main/main.gd")
 const Campaign := preload("res://campaign/campaign.gd")
+const API := preload("res://rules/battle_api.gd")
 
 class TestMain extends Main:
 	func _ready() -> void:
@@ -64,10 +65,72 @@ func _run() -> void:
 	_check(resumed != null and resumed.page.get("kind") == "map" and resumed.RUN["v"] == 2
 		and resumed.RUN["fleet"].size() == old["run"]["fleet"].size() and resumed.META["renown"] == 22,
 		"the actual Continue button resumes the migrated fleet and profile")
+	if main.campaign != null:
+		main.campaign.free()
+		main.campaign = null
+	await _check_round_continue_undo(main, c)
 	if main.campaign != null: main.campaign.free()
 	main.free()
 	if failures == 0: print("PASS: title offers Continue only for a resumable run, and loads an old run")
 	quit(0 if failures == 0 else 1)
+
+
+func _check_round_continue_undo(main: TestMain, c: Campaign) -> void:
+	# Issue 2718: write a real round save, then start a new host through the title's Continue button.
+	var source := API.new()
+	var error := source.load_rules()
+	if error != "":
+		_check(false, "round save fixture could not load battle rules: " + error)
+		return
+	source.round_saves = true
+	c.battle_mode = "external"
+	c.battle_setup = func(run: Dictionary, cfg: Dictionary) -> Dictionary:
+		source.new_battle(run, cfg)
+		return source.R.B
+	c.act("continueRun")
+	if c.page.get("kind") != "map":
+		_check(false, "the round save fixture reached the campaign map")
+		return
+	for id in c.availableNodes():
+		if c.findNode(id).get("type") in ["battle", "elite", "boss"]:
+			c.act("enterNode", id)
+			break
+	if not c.save_battle_round(source.take_round_snapshot()):
+		_check(false, "the battle fixture produced a round save")
+		return
+	c.leave_battle_saved()
+	_write(c.save_path, c.save_text())
+	await _check_title(main, "Continue run", "saved battle round")
+	(main.title.menu.get_child(0) as Button).pressed.emit()
+	var a := main.campaign.api_now as API if main.campaign != null else null
+	if a == null or a.round_snap_round != source.round_snap_round:
+		_check(false, "Continue restored the saved battle round")
+		return
+	_check_undo(a)
+
+
+func _check_undo(a: API) -> void:
+	for u: Dictionary in a.view()["units"]:
+		if u["side"] != "player" or u["dead"] or u["activated"] or u["squadron"]: continue
+		var id: String = u["id"]
+		for step: Dictionary in a.reach(id):
+			# Take a one-hex step that leaves movement, so the activation stays open.
+			if step.path.size() != 1 or step.cost >= u["mp"] or (step.q == u["q"] and step.r == u["r"]): continue
+			var ship: Dictionary = a.unit(id)
+			var before := [ship["q"], ship["r"], ship["facing"], ship["mp"]]
+			_check(not a.can_undo(id) and not a.undo(id), "Continue starts with no Undo history")
+			if not a.move(id, step):
+				_check(false, "the ship can take a legal step after Continue")
+				return
+			_check(a.can_undo(id), "a move after Continue can be undone")
+			if not a.undo(id):
+				_check(false, "Undo takes back the move made after Continue")
+				return
+			var back: Dictionary = a.unit(id)
+			_check([back["q"], back["r"], back["facing"], back["mp"]] == before, "Undo returns the ship to its saved state")
+			_check(not a.can_undo(id) and not a.undo(id), "Undo cannot go back past the saved round")
+			return
+	_check(false, "the saved round has a ship with a legal short move")
 
 
 func _check_title(main: TestMain, first: String, case_name: String) -> void:

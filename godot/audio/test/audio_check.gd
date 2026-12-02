@@ -63,6 +63,10 @@ class QuietBattle extends "res://scenes/battle/battle.gd":
 		if gfx != null:
 			await super._play_fire(e, grp)
 
+class AudioBattle extends QuietBattle:
+	func _enemy_phase(_id: String) -> void:
+		pass
+
 # issue 1448: the ui cue sink (OrdersKit.sound) and a music player that records what the battle asked of it
 class UiEar extends Node:
 	var heard: Array = []
@@ -84,10 +88,34 @@ class MusicEar extends Node:
 		return plays
 
 class HudEar extends CanvasLayer:
+	signal end_shown
 	func set_phase(_a, _b) -> void:
 		pass
 	func banner(_t, _c = null, _d = 0.0) -> void:
 		pass
+	func set_panel(_data: Dictionary) -> void:
+		pass
+	func set_target(_data: Dictionary) -> void:
+		pass
+	func show_end(_heading: String, _body: String, _win: bool, _external: bool, _label: String) -> void:
+		end_shown.emit()
+	func hide_end() -> void:
+		pass
+	func hide_menu() -> void:
+		pass
+
+class ResultApi extends RefCounted:
+	var outcome := "win"
+	func battle_result() -> String:
+		return outcome
+
+class ResultMusic extends "res://music/music_player.gd":
+	var starts := 0
+	func _sting_play(kind: String, slot := "") -> bool:
+		if not super._sting_play(kind, slot):
+			return false
+		starts += 1
+		return true
 
 class QuietHost extends "res://main/campaign_host.gd":
 	func _play_battle() -> void:
@@ -348,8 +376,8 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	s.move_engine("fallback_a", wing.get_position, "", 0.6, false)
 	s.move_engine("fallback_b", wing.get_position, "", 0.6, false)
 	var fallback: Array = s.by_cue.get("engine", [])
-	_ok(fallback.size() == 2 and fallback[0].players[0].stream != fallback[1].players[0].stream,
-		"unlisted engines still alternate their original loop files")
+	_ok(fallback.size() == 2 and fallback[0].players[0].stream == fallback[1].players[0].stream,
+		"unlisted engines keep the recorded loop without switching to the old pack")
 	s.stop_all()
 	# Fill the same pool used by real volleys, with the engine already running.
 	# Then start a second drive during saturation to cover both directions.
@@ -369,19 +397,19 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	_ok(s.active.size() == s.max_voices and s.active.all(func(v): return v.name != "engine"), "engines do not take one-shot slots")
 	var engine_bus := AudioServer.get_bus_index("engines")
 	var battle_bus := AudioServer.get_bus_index("battle_sfx")
-	_ok(engine_bus >= 0 and AudioServer.get_bus_send(engine_bus) == &"sfx"
-		and running.all(func(v): return v.players[0].bus == &"engines"), "moving engines bypass the impacts and battle buses")
+	_ok(engine_bus >= 0 and AudioServer.get_bus_send(engine_bus) == &"battle_sfx"
+		and running.all(func(v): return v.players[0].bus == &"engines"), "moving engines keep their own voices and share battle ducking")
 	if engine_bus >= 0:
 		var engine_db := AudioServer.get_bus_volume_db(engine_bus)
 		var battle_db := AudioServer.get_bus_volume_db(battle_bus)
 		s.mix_duck(-10.0, 1.0)
 		_ok(AudioServer.get_bus_volume_db(battle_bus) < battle_db
 			and is_equal_approx(AudioServer.get_bus_volume_db(engine_bus), engine_db)
-			and running.all(func(v): return v.players[0].playing), "hit ducking leaves playing engines at their original level")
+			and running.all(func(v): return v.players[0].playing), "hit ducking lowers engines via the parent without stopping them")
 		s.set_effects_volume(0.0)
-		_ok(AudioServer.is_bus_mute(engine_bus), "Effects still mutes engines")
+		_ok(AudioServer.is_bus_mute(battle_bus), "Effects still mutes engines via the parent bus")
 		s.set_effects_volume(1.0)
-		_ok(not AudioServer.is_bus_mute(engine_bus), "Effects restores engines")
+		_ok(not AudioServer.is_bus_mute(battle_bus), "Effects restores engines via the parent bus")
 	for i in 24:
 		s.move_engine("cap_%d" % i, wing.get_position, "voidsworn", 0.34, false)
 	_ok((s.by_cue.get("engine", []) as Array).size() == 24, "engine overlap stops at its own 24-voice cap")
@@ -671,12 +699,130 @@ func _run() -> void:
 	d.free()
 	fx.free()
 	await _issue_1448(s, m)
+	await _issue_2659(s, m)
+	await _result_exit_2659(true, true)
+	await _result_exit_2659(true, false)
+	await _result_exit_2659(false, true)
+	await _result_exit_2659(true, false, "to_title")
+	await _result_exit_2659(false, false, "to_title")
 	s.free()
 	m.free()
 	# Let the audio server release the playback objects before shutdown.
 	await create_timer(0.15).timeout
 	print("AUDIO CHECK ", "PASS" if fails.is_empty() else "FAIL (%d)" % fails.size())
 	quit(0 if fails.is_empty() else 1)
+
+
+func _issue_2659(s: Node, m: Node) -> void:
+	s.stop_all()
+	heard.clear()
+	var b := AudioBattle.new()
+	root.add_child(b)
+	b.sfx = s
+	b.music = m
+	b.death_audio = DeathAudio.new()
+	b.add_child(b.death_audio)
+	s.battle_accent.connect(b._music_accent)
+	await b._play_event({"t": "side", "side": "enemy"})
+	_ok(heard.count("ui_enemy") == 1 and s.cues["ui_enemy"].bus == "ui", "2659: the enemy side transition plays once on the UI bus")
+	_ok(s.cues["ui_map_fleet_jump"].bus == "ui" and s.cues["ui_map_fleet_arrive"].bus == "ui", "2659: map UI cues use the Tactical cues bus")
+	_ok(s.cues["engine"].layers[0].s == "ship_engine_loop" and not s.cues["engine"].get("variants", {}).has("pack"),
+		"2659: engines no longer switch between the recorded loop and old pack")
+	var pending: Array = []
+	var fx_clock := func(at: float, callback: Callable) -> void: pending.append([at, callback])
+	heard.clear()
+	var fires := [0.34, 0.52]
+	s.lance(false, "ithar", null, fires[0], fx_clock, fires, "pulsar")
+	s.torp("corsair", null, fires[0], fx_clock, "htorp", fires)
+	s.gun("battery", false, "las", null, fires[1], "voidsworn", "autocannon", fx_clock)
+	_ok(heard.is_empty() and pending.size() == 7, "2659: charges, both of each heavy muzzle, and the gun wait for the FX clock")
+	if pending.size() == 7:
+		_ok([pending[1][0], pending[2][0], pending[4][0], pending[5][0], pending[6][0]] ==
+			[fires[0], fires[1], fires[0], fires[1], fires[1]], "2659: each muzzle uses its own authored fire time")
+	for cue in pending:
+		cue[1].call()
+	_ok(heard.count("lance_charge") == 1 and heard.count("lance_choir") == 2 and heard.count("torp_charge") == 1
+		and heard.count("torp_rocket") == 2 and heard.count("gun_las") == 1, "2659: both heavy shots actually play even when the clock flushes them close together")
+	m.play_battle("voidsworn", "ithar")
+	s.set_on(false)
+	s.play("dmg_breach_vent")
+	_ok(m._intensity_target() == 0.68, "2659: a breach lifts the score even with SFX disabled")
+	s.play("shield_break")
+	_ok(m._intensity_target() == 0.76, "2659: a shield break lifts the score above a breach")
+	m.hold_intensity()
+	b._music_accent("capital_death")
+	m._process(8.0)
+	_ok(m._intensity_target() == 1.0, "2659: a late capital death keeps the held score up after the accent expires")
+	s.set_on(true)
+	b.death_audio.deaths.append({"split": -1.0, "bass": false})
+	_ok(b._final_explosion_pending(), "2659: final sound also waits for a fracture that has not split yet")
+	b.death_audio.deaths.clear()
+	s.play("boom_l", {"delay": 0.15, "death": true})
+	b._end_sound_after_explosion(true, b._gen)
+	await create_timer(0.05).timeout
+	_ok(m.state().mode == "battle" and b._final_explosion_pending(), "2659: the sting waits for a scheduled final explosion")
+	await create_timer(0.15).timeout
+	_ok(m.state().mode == "battle" and b._final_explosion_pending() and heard.has("boom_l"), "2659: the score stays up with the final explosion playing")
+	s.stop_all()
+	await _frames(3)
+	_ok(m.state().mode == "sting", "2659: the result sting takes over once the final explosion stops")
+	s.battle_accent.disconnect(b._music_accent)
+	b.free()
+
+
+func _result_exit_2659(music_on: bool, long_death: bool, action := "continue") -> void:
+	var m := ResultMusic.new()
+	root.add_child(m)
+	m.set_on(music_on)
+	var b := QuietBattle.new()
+	root.add_child(b)
+	b.music = m
+	b.external = true
+	b.showcase = true # No play log file for this fixture.
+	b.V = {"round": 1, "units": []}
+	var api := ResultApi.new()
+	api.outcome = "win" if music_on else "loss"
+	b.api = api
+	var card := HudEar.new()
+	b.hud = card
+	b.add_child(card)
+	var s := Sfx.new()
+	b.sfx = s
+	b.add_child(s)
+	var death := DeathAudio.new()
+	b.death_audio = death
+	b.add_child(death)
+	if long_death:
+		death.deaths.append({"split": -1.0, "bass": false})
+	var fallback: Array = []
+	s.cue_started.connect(func(cue: String, _options: Dictionary) -> void:
+		if cue.begins_with("sting_"): fallback.append(cue))
+	var at_finish: Array = []
+	var music_players := m.get_child_count()
+	b.finished.connect(func(_result: Dictionary) -> void:
+		at_finish.append(m.starts + fallback.size())
+		m.play_title()
+		b.queue_free(), CONNECT_ONE_SHOT)
+	b._end_flow()
+	await card.end_shown
+	_ok(b._final_explosion_pending() == long_death and m.starts + fallback.size() == (0 if long_death else 1),
+		"2659: the end card is ready without interrupting a pending death or replaying a settled result")
+	b._on_action(action, null)
+	await _frames(3)
+	_ok(at_finish == [1] and not is_instance_valid(b) and m.starts == (1 if music_on else 0)
+		and fallback == ([] if music_on else ["sting_loss"]),
+		"2659: %s finishes with one result start (long death=%s, music=%s, at finish=%s)" % [action, long_death, music_on, at_finish])
+	var carried := m._sting.playing
+	if not music_on:
+		# The extra player is the fallback on the tactical bus, not a muted copy of the fanfare.
+		carried = false
+		for player in m.get_children().slice(music_players):
+			if player is AudioStreamPlayer and player.bus == "ui" and player.playing:
+				carried = true
+	_ok(carried == (action == "continue"),
+		"2659: only Continue keeps the result playing on the title (action=%s, music=%s)" % [action, music_on])
+	m.release()
+	m.free()
 
 
 func _shield_recovery_2366(s: Node) -> void:

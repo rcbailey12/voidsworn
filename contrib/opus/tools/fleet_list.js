@@ -5,7 +5,7 @@
 // ship, what Ryan picked and how far the build has got. docs/ship_pipeline/fleet.json holds the hand-kept part (approved
 // concept, ruling, job, note). This file reads the rest from the repo and joins them:
 //   hull code        godot/render/hull_table.gd AI_HULLS (what the game draws for that faction and class)
-//   build sheet      tools/recipe/ships/*.json, the recipe whose game_code is that hull
+//   build sheet      tools/recipe/ships/*.json by game_code, or the written design_sheet before a recipe exists
 //   build format     godot/assets/ships/manifest.json: a new build has *_parts_* maps, a Nov 1 hull does not. That is
 //                    the file layout only. Whether the approved look is in those files is the hand-kept 'accepted' and
 //                    'pending' text; proving the model the game renders is issue 1410's guard, not this list.
@@ -22,6 +22,7 @@ const PAGE = 'docs/ship_pipeline/FLEET.md';
 const HULL_TABLE = 'godot/render/hull_table.gd';
 const MANIFEST = 'godot/assets/ships/manifest.json';
 const RECIPES = 'tools/recipe/ships';
+const SHEETS = 'docs/ship_pipeline/build_sheets';
 
 const FACTION_NAMES = { voidsworn: 'Sunward Crusade', hegemony: 'Meridian Directorate', corsair: 'Ashfall Hullbreakers',
   chorus: 'The Chorus', ithar: 'The Glasswrights', deathless: 'Eclipse', craft: 'Strike craft (old shared hulls)',
@@ -83,7 +84,12 @@ function build(root = ROOT) {
     const hull = hulls[slot];
     const row = { slot, faction: slot.split('|')[0], cls: slot.split('|')[1], hull, ship: r.ship || '', concept: r.concept || null,
       ruling: r.ruling || '', job: r.job || null, note: r.note || '', keep: r.keep || '', picked: !!r.picked, accepted: r.accepted || '', pending: r.pending || '',
-      sheets: recipes[hull] || [], installed: isNewBuild(manifest[hull]), inManifest: !!manifest[hull] };
+      designSheet: r.design_sheet || '', sheets: recipes[hull] || [], installed: isNewBuild(manifest[hull]), inManifest: !!manifest[hull] };
+    if (row.designSheet) {
+      if (!/^[a-z0-9_]+$/i.test(row.designSheet) || !inputs.exists(path.join(root, SHEETS, row.designSheet, 'feature_table.md')))
+        problems.push(slot + ': written build sheet is missing or invalid: ' + row.designSheet);
+      row.sheets = [...new Set([...row.sheets, row.designSheet])];
+    }
     row.stage = stageOf(row);
     if (!row.ship) problems.push(slot + ': the row has no ship name');
     if (row.concept && !inputs.exists(path.join(root, row.concept))) problems.push(slot + ': concept file is missing: ' + row.concept);
@@ -149,7 +155,8 @@ function render(data) {
       out.push('| Ship | Class | Hull code | Stage | Approved look in game | Approved concept | Ruling | Build sheet | Job | Note |');
       out.push('|---|---|---|---|---|---|---|---|---|---|');
     }
-    out.push('| ' + [cell(r.ship), cell(r.cls), '`' + r.hull + '`', r.stage, cell(lookOf(r)), link(r.concept), cell(r.ruling) || '', r.sheets.join(', '),
+    const sheets = r.sheets.map(s => s === r.designSheet ? '[' + s + '](build_sheets/' + s + '/feature_table.md)' : s);
+    out.push('| ' + [cell(r.ship), cell(r.cls), '`' + r.hull + '`', r.stage, cell(lookOf(r)), link(r.concept), cell(r.ruling) || '', sheets.join(', '),
       r.job ? '#' + r.job : '', cell(r.keep || r.note)].join(' | ') + ' |');
   }
   if (other.length) {

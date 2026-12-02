@@ -12,7 +12,7 @@ const HIT_FORCE := {Severity.GRAZE: 0.32, Severity.SOLID: 1.0, Severity.HEAVY: 1
 const HEAVY_DAMAGE := 26.0
 const FALLBACK_FORCE := 11.0
 const SALVO_STEP := 1.25
-const BAND_STARTS := [6.0, 10.0, 15.0, 23.0, 40.0]
+const BAND_STARTS := [6.0, 10.0, 15.0, 23.0, 42.0]  # heavy batteries and rockets stay below the next tier
 const BAND_COUNT := 6
 
 static var _weapons: Dictionary = {}

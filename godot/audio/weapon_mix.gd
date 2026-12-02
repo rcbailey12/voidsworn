@@ -11,7 +11,7 @@ const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_ob
 const BODY_RATE := 0.50
 const BODY_DELAY := 0.035
 const BODY_FADE := 0.08
-const FIRE_LUFS := [-30.0, -29.0, -28.0, -27.0, -26.0, -22.0]
+const FIRE_RMS_DB := [-30.0, -29.0, -28.0, -27.0, -26.0, -22.0]
 const BODY_GAIN := [0.0, 0.0, 0.06, 0.14, 0.26, 0.44]
 const BODY_TIME := [0.0, 0.0, 0.14, 0.22, 0.36, 0.56]
 const REFERENCE := {"gun_shell": "battery", "gun_flak": "flak", "gun_sq": "guns", "gun_las": "autocannon",
@@ -78,18 +78,24 @@ static func body_sets(cue: String, variant: String) -> Array:
 
 
 static func profile(cue: String, band: int) -> Dictionary:
-	var target := float(FIRE_LUFS[band])
+	var target := float(FIRE_RMS_DB[band])
 	var body := float(BODY_GAIN[band])
+	if cue in ["gun_glob", "gun_tracer"] and band == 2:
+		# Some base takes run out of true-peak headroom before reaching this
+		# band. Add weight underneath the transient, not more gain to its peak.
+		body = 0.55
 	match group(cue):
 		"block":
 			target -= 3.0
 			body *= 0.45
+		"break":
+			# Even a light shot can collapse a shield. The break needs to read
+			# above the firing ladder regardless of the attack that triggered it.
+			target = -20.0 + float(band) * 0.3
 		"follow":
 			target -= 6.0
 			body = 0.0
 	# These have a brief, high crest. Preserve the attack and leave peak headroom.
 	if cue == "hit_glance":
 		target -= 2.0
-	elif cue == "torp_sac":
-		target -= 4.0
 	return {"target": target, "body": body, "duration": BODY_TIME[band]}
