@@ -733,6 +733,37 @@ static func separate_imported_rooms(root: Node3D) -> void:
 				_partition_rooms(part)
 
 
+static func _surface_lods(src: ArrayMesh, si: int) -> Dictionary:
+	var surf := RenderingServer.mesh_get_surface(src.get_rid(), si)
+	var raw_lods: Array = surf.get("lods", [])
+	if raw_lods.is_empty():
+		return {"ok": true, "lods": {}}
+	var index_count := int(surf.get("index_count", 0))
+	var index_bytes: PackedByteArray = surf.get("index_data", PackedByteArray())
+	var stride := (index_bytes.size() / index_count) if index_count > 0 else 0
+	if stride != 2 and stride != 4:
+		var vertex_count := int(surf.get("vertex_count", 0))
+		stride = 2 if vertex_count <= 65535 else 4
+	var out := {}
+	for lod in raw_lods:
+		if not (lod is Dictionary):
+			return {"ok": false, "lods": {}}
+		var data: PackedByteArray = lod.get("index_data", PackedByteArray())
+		if data.is_empty() or data.size() % stride != 0:
+			return {"ok": false, "lods": {}}
+		var n := data.size() / stride
+		var indices := PackedInt32Array()
+		indices.resize(n)
+		if stride == 2:
+			for k in n:
+				indices[k] = data.decode_u16(k * 2)
+		else:
+			for k in n:
+				indices[k] = data.decode_u32(k * 4)
+		out[float(lod.get("edge_length", 0.0))] = indices
+	return {"ok": out.size() == raw_lods.size(), "lods": out}
+
+
 static func _partition_rooms(mi: MeshInstance3D) -> void:
 	var src := mi.mesh as ArrayMesh
 	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
@@ -748,15 +779,18 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 		return
 	if not _render_partitions.has(src):
 		var skin := src.duplicate() as ArrayMesh
-		# Build rooms from only the interior surfaces instead of duplicating the full
-		# exterior mesh and removing every exterior surface one by one.
+		# Build rooms from only the interior surfaces (preserving their LODs) instead of
+		# duplicating the full exterior mesh and removing every exterior surface one by one.
 		var rooms := ArrayMesh.new()
 		for si in inside:
 			var arrays := src.surface_get_arrays(si)
 			if arrays.is_empty():
 				break
+			var lod_info := _surface_lods(src, si)
+			if not bool(lod_info["ok"]):
+				break
 			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
-			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], {}, flags)
+			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], lod_info["lods"], flags)
 			var dst := rooms.get_surface_count() - 1
 			rooms.surface_set_material(dst, src.surface_get_material(si))
 			rooms.surface_set_name(dst, src.surface_get_name(si))

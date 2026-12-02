@@ -96,7 +96,7 @@ func _run() -> void:
 		_check(om != null and om.disable_fog, "surface %d override has disable_fog = true" % si)
 	sv.free()
 
-	# 4. separate_imported_rooms builds interior_rooms from interior surfaces only and preserves paired shadow_mesh.
+	# 4. separate_imported_rooms builds interior_rooms from interior surfaces only, preserves LODs and paired shadow_mesh.
 	var hull_root := Node3D.new()
 	hull_root.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
 	var ext_mat := StandardMaterial3D.new()
@@ -105,18 +105,24 @@ func _run() -> void:
 	in0.resource_name = "room_mat_0"
 	var in1 := StandardMaterial3D.new()
 	in1.resource_name = "room_mat_1"
-	var mixed_mi := MeshInstance3D.new()
-	var mixed := _box_mesh([
-		{"name": "ext0", "mat": ext_mat},
-		{"name": "in0", "mat": in0},
-		{"name": "in1", "mat": in1},
-	])
-	var shadow := _box_mesh([
-		{"name": "ext0", "mat": ext_mat},
-		{"name": "in0", "mat": in0},
-		{"name": "in1", "mat": in1},
-	])
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 24
+	sphere.rings = 12
+	var sphere_arr := sphere.get_mesh_arrays()
+	var imp := ImporterMesh.new()
+	imp.add_surface(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays(), [], {}, ext_mat, "ext0")
+	imp.add_surface(Mesh.PRIMITIVE_TRIANGLES, sphere_arr, [], {}, in0, "in0")
+	imp.add_surface(Mesh.PRIMITIVE_TRIANGLES, sphere_arr, [], {}, in1, "in1")
+	imp.generate_lods(60.0, 25.0, [])
+	var mixed := imp.get_mesh()
+	var src_lod0: Array = RenderingServer.mesh_get_surface(mixed.get_rid(), 1).get("lods", [])
+	var src_lod1: Array = RenderingServer.mesh_get_surface(mixed.get_rid(), 2).get("lods", [])
+	var shadow := ArrayMesh.new()
+	shadow.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mixed.surface_get_arrays(0))
+	shadow.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mixed.surface_get_arrays(1))
+	shadow.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mixed.surface_get_arrays(2))
 	mixed.shadow_mesh = shadow
+	var mixed_mi := MeshInstance3D.new()
 	mixed_mi.mesh = mixed
 	hull_root.add_child(mixed_mi)
 	HULL.separate_imported_rooms(hull_root)
@@ -127,6 +133,22 @@ func _run() -> void:
 		"interior_rooms disables shadow casting")
 	_check(mixed_mi.mesh.get_surface_count() == 1 and mixed_mi.mesh.shadow_mesh != null and mixed_mi.mesh.shadow_mesh.get_surface_count() == 1,
 		"exterior skin keeps 1 surface and paired 1-surface shadow_mesh")
+	var lod_summary := "0/0"
+	if rooms_node != null and rooms_node.mesh != null:
+		var got_lod0: Array = RenderingServer.mesh_get_surface(rooms_node.mesh.get_rid(), 0).get("lods", [])
+		var got_lod1: Array = RenderingServer.mesh_get_surface(rooms_node.mesh.get_rid(), 1).get("lods", [])
+		lod_summary = "%d/%d" % [got_lod0.size(), got_lod1.size()]
+		_check(src_lod0.size() > 0 and src_lod1.size() > 0,
+			"LOD fixture generated interior LODs (got %d, %d)" % [src_lod0.size(), src_lod1.size()])
+		_check(got_lod0.size() == src_lod0.size() and got_lod1.size() == src_lod1.size(),
+			"interior_rooms keeps source LOD counts (got %d/%d, want %d/%d)" % [got_lod0.size(), got_lod1.size(), src_lod0.size(), src_lod1.size()])
+		if got_lod0.size() == src_lod0.size():
+			for k in src_lod0.size():
+				var a: Dictionary = src_lod0[k]
+				var b: Dictionary = got_lod0[k]
+				_check(is_equal_approx(float(a.get("edge_length", -1.0)), float(b.get("edge_length", -2.0)))
+					and a.get("index_data", PackedByteArray()) == b.get("index_data", PackedByteArray()),
+					"interior_rooms LOD %d matches source edge_length and index_data" % k)
 	hull_root.free()
 
 	# 5. HullDebris.gather_sliced matches HullDebris.gather and yields at checkpoint.
@@ -151,5 +173,5 @@ func _run() -> void:
 	SHIP_VIEW.clear_look_cache()
 
 	if fails.is_empty():
-		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition, sliced debris")
+		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition (lods %s), sliced debris" % lod_summary)
 	quit(0 if fails.is_empty() else 1)
