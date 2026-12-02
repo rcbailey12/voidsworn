@@ -49,18 +49,31 @@ battle_lift = partial(battle_lift, FACTION)
 # the game still lifts them, and its colours keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    mode='scale',
     armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
     part_armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
     recess=('dark', 'bell', 'gunv', 'iron'),
-    shadow=.45,
-    steps=((-.24, -.18), (.02, .08), (.18, .24)),
-    # Scale existing shade/violet/mauve/lilac steps so patchwork and bare-edge contrast stay above the 0.40 floor.
-    gains=((.30, .25, .36), (3.4, 2.5, 4.8), (.30, .25, .36), (8.5, 6.4, 11.2)),
-    # Saturated Eclipse amethyst band (faction_looks.json deathless.engine / weapon_core); no green or orange.
-    accent_zones=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
-    belt=(-.15, -.10, .06, .11),
-    mark_gain=(6.8, 1.6, 15.0),
+    shadow=.35,
+    # Supportive prow-to-stern value flow keeping obsidian-violet palette and >= 0.40 detail floor.
+    steps=((-.24, -.10), (.12, .26)),
+    gains=((.52, .52, .56), (1.16, 1.16, 1.22), (1.92, 1.92, 2.04)),
+    # Monolith slab finish: high slab value & sheen contrast, sharp hairline relief, tight cool violet-metal bevels.
+    plate_val=.60,
+    module_val=.22,
+    plate_rough=.18,
+    plate_metal=.16,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.04,
+    seam_rough_add=.20,
+    seam_lip_glint=.22,
+    seam_lip_rough=.10,
+    seam_lip_height=.16,
+    wear_boost=1.45,
+    edge_glint=.50,
+    macro_edge_radius=.0028,
+    macro_edge_gain=22.0,
+    grime_boost=1.0,
+    ao_boost=1.18,
+    recess_rough_add=.18,
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
@@ -205,20 +218,33 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     """R243: one aligned panel lattice across the hull and crescent, with shallow recessed joints.
     Small panels occupy every fourth column. The sheet places the lilac and metal bands.
     The shared stack bakes the joints' relief into the normal map as well as its albedo and roughness."""
-    from paint_stack import node, math_, _seams
+    from paint_stack import node, math_, ramp, _seams
     from types import SimpleNamespace
     nt = c.nt; cell = cells[0] if cells else LAYERS['patch_big']
     q = node(nt, 'ShaderNodeVectorMath', operation='DIVIDE'); nt.links.new(c.pos, q.inputs[0]); q.inputs[1].default_value = cell
     xyz = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(q.outputs[0], xyz.inputs[0])
     column = math_(nt, 'FLOOR', xyz.outputs[0])
     small = math_(nt, 'LESS_THAN', math_(nt, 'PINGPONG', column, 2.0), .5)
+    div = math_(nt, 'ADD', 1.0, small)
+    nrm = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(c.geo.outputs['Normal'], nrm.inputs[0])
+    cid = node(nt, 'ShaderNodeCombineXYZ')
     lines = []
+    lip = None
+    sw = LAYERS['patch_seam']
     for k, (axis, size) in enumerate(zip(xyz.outputs, cell)):
         # A fixed half pitch inside periodic columns. Every joint remains on the same half-cell lattice.
-        div = math_(nt, 'ADD', 1.0, small)
         v = math_(nt, 'MULTIPLY', axis, div)
+        nt.links.new(math_(nt, 'FLOOR', v), cid.inputs[k])
         f = math_(nt, 'FRACT', v)
-        lines.append((math_(nt, 'DIVIDE', math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size), div), k))
+        d = math_(nt, 'DIVIDE', math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size), div)
+        lines.append((d, k))
+        of = ramp(nt, math_(nt, 'SUBTRACT', 1, math_(nt, 'ABSOLUTE', nrm.outputs[k])), .35, .65)
+        lp = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ramp(nt, d, sw * .85, sw * 1.65),
+                                         math_(nt, 'SUBTRACT', 1, ramp(nt, d, sw * 1.65, sw * 3.1))), of)
+        lip = lp if lip is None else math_(nt, 'MAXIMUM', lip, lp)
+    wn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(cid.outputs[0], wn.inputs['Vector'])
+    c.plate_rand = wn.outputs['Value']
+    c.seam_lip = math_(nt, 'MULTIPLY', lip, amount, clamp=True)
     seam = _seams(c, SimpleNamespace(LAYERS=LAYERS), lines)
     # Wave 1 step 2, the Eclipse scale cue (issue 2408; plan section 8 item 1, the alien versions: "Eclipse hairline seams";
     # cue 5, a smaller panel tier between the big plates): each monolith plate is cut by hairline joints, much finer than the

@@ -17,7 +17,7 @@ from picture_provenance import open_picture, stamp_file  # noqa: E402
 
 
 def measure_diffs(frames, pilots):
-    """Measure non-background ship silhouette RGB diffs (0..255) for today vs A, today vs B, and A vs B."""
+    """Measure non-background ship silhouette RGB diffs (0..255) for Option A vs Control."""
     import numpy as np
     summary = {}
     for code in pilots:
@@ -26,33 +26,30 @@ def measure_diffs(frames, pilots):
             imgs = {s: np.asarray(open_picture(frames / code / s / f'{view}.png').convert('RGB'), dtype=np.float32)
                     for s in SIDES}
             # Corner median approximates the uniform Cycles sky backdrop; ship pixels differ from it.
-            bg = imgs['today'][0, 0]
-            mask = np.zeros(imgs['today'].shape[:2], dtype=bool)
+            bg = imgs['control'][0, 0]
+            mask = np.zeros(imgs['control'].shape[:2], dtype=bool)
             for arr in imgs.values():
                 mask |= np.abs(arr - bg).max(axis=2) > 6.0
             if not mask.any():
                 mask[:] = True
-            view_stats = {}
-            for label, s1, s2 in (('a_vs_today', 'contrast_a', 'today'),
-                                  ('b_vs_today', 'contrast_b', 'today'),
-                                  ('b_vs_a', 'contrast_b', 'contrast_a')):
-                d = np.abs(imgs[s1][mask] - imgs[s2][mask])
-                view_stats[label] = dict(
+            d = np.abs(imgs['contrast_a'][mask] - imgs['control'][mask])
+            rows[view] = dict(
+                a_vs_control=dict(
                     mean_abs=round(float(d.mean()), 2),
                     p90=round(float(np.percentile(d, 90)), 1),
                     max=round(float(d.max()), 1),
                     ship_px=int(mask.sum()),
-                )
-            rows[view] = view_stats
+                ),
+            )
         summary[code] = rows
-        c26 = rows['26']
-        c170 = rows['170']
+        c170 = rows['170']['a_vs_control']
+        c26 = rows['26']['a_vs_control']
+        hero = rows['hero']['a_vs_control']
         print(
-            f'{code} diffs (ship px c170={c170["a_vs_today"]["ship_px"]}, c26={c26["a_vs_today"]["ship_px"]}): '
-            f'c170 mean A/B/BA={c170["a_vs_today"]["mean_abs"]}/{c170["b_vs_today"]["mean_abs"]}/{c170["b_vs_a"]["mean_abs"]} '
-            f'(p90 {c170["a_vs_today"]["p90"]}/{c170["b_vs_today"]["p90"]}/{c170["b_vs_a"]["p90"]}); '
-            f'c26 mean A/B/BA={c26["a_vs_today"]["mean_abs"]}/{c26["b_vs_today"]["mean_abs"]}/{c26["b_vs_a"]["mean_abs"]} '
-            f'(p90 {c26["a_vs_today"]["p90"]}/{c26["b_vs_today"]["p90"]}/{c26["b_vs_a"]["p90"]})',
+            f'{code} A vs Control (ship px c170={c170["ship_px"]}, c26={c26["ship_px"]}): '
+            f'c170 mean={c170["mean_abs"]} (p90 {c170["p90"]}); '
+            f'c26 mean={c26["mean_abs"]} (p90 {c26["p90"]}); '
+            f'hero mean={hero["mean_abs"]} (p90 {hero["p90"]})',
             flush=True,
         )
     return summary
@@ -75,15 +72,15 @@ def child(work, frames, config):
     sys.argv = [str(r209 / 'bake_sheet.py'), '--', str(work), 'none', 'none', config['cell'], '1024', '8']
     runpy.run_path(sys.argv[0], run_name='__main__')
     result = json.loads((work / (config['cell'] + '.json')).read_text())
-    want = os.environ.get('R209_PAINT_VARIANT', '')
+    want = os.environ.get('R209_EXPECT_VARIANT', os.environ.get('R209_PAINT_VARIANT', ''))
     if (result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU'
             or (result['res'], result['parts_res']) != (1024, 1024)):
-        raise RuntimeError('Bake report does not match the requested proof')
+        raise RuntimeError(f'Bake report mismatch: got paint_variant={result["paint"].get("paint_variant")!r}, expected {want!r}')
     if os.environ.get('R209_CHECK_DETAIL') == '1':
         import detail_check
         rc = detail_check.main(str(work), config['cell'], os.environ['R209_SHIP'])
         if rc != 0:
-            raise RuntimeError(f'{config["cell"]} {want or "today"} failed detail_check')
+            raise RuntimeError(f'{config["cell"]} {want or "control"} failed detail_check')
 
     sc = bpy.context.scene
     sun_code = (ROOT / 'godot' / 'render' / 'look.gd').read_text(encoding='utf-8')
@@ -192,7 +189,12 @@ def main():
             env.pop('GW_MIX', None)
             env.pop('R209_TUNE_JSON', None)
             for side in SIDES:
-                env['R209_PAINT_VARIANT'] = '' if side == 'today' else side
+                if side == 'control':
+                    env['R209_PAINT_VARIANT'] = 'control'
+                else:
+                    # Leave unset to prove Option A is default-on for the six pilot hulls.
+                    env.pop('R209_PAINT_VARIANT', None)
+                env['R209_EXPECT_VARIANT'] = side
                 path = temp / code / side
                 with tempfile.TemporaryDirectory(prefix='r509-bake-', dir=temp) as work:
                     log = Path(work) / 'cycles.log'

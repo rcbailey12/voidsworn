@@ -211,7 +211,7 @@ class RibbonField:
         u = ((a - self.start - self.twist(x)) % TAU) / step
         g = int(math.floor(u))
         f = u - g
-        skew = 0.0 if gw_kit('parts').CONTRAST_LEAVES else 0.45 * (f - 0.5)
+        skew = 0.0 if gw_kit('parts').contrast_leaves() else 0.45 * (f - 0.5)
         along = (self.leaf_f * x + g * math.pi - math.pi / 2) / math.pi + skew
         return g, along, f
 

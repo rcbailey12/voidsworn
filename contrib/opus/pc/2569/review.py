@@ -1,4 +1,4 @@
-"""R509 pilot review sheets and a check against stale Godot cache entries."""
+"""R523 pilot review sheets (Control vs default Option A finish detail) and cache check."""
 
 import hashlib
 import json
@@ -17,9 +17,10 @@ PILOTS = {
     'V16_37': 'voidsworn_S10', 'H10_23': 'hegemony_H10', 'D21_23': 'deathless_E12',
     'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
 }
-SIDES = {'today': 'Today', 'contrast_a': 'A | Value layout', 'contrast_b': 'B | Faction colour'}
-# PC only: today's stack through the same rebuild as A and B, so a geometry change is not read as paint (Artoo on PR 2582).
-PC_SIDES = {**SIDES, 'control': 'Control | today paint, same rebuild'}
+SIDES = {'control': 'Control | old finish', 'contrast_a': 'A | Finish detail (default)'}
+# PC only: installed baseline beside Control (same rebuild) and default Option A finish detail.
+PC_SIDES = {'today': 'Today | installed', 'control': 'Control | old finish, same rebuild',
+            'contrast_a': 'A | Finish detail (default)'}
 CLOUD = 'cloud direction check'
 PC = 'pre-merge capture'
 
@@ -87,17 +88,17 @@ def close_size(length, fov=45.0):
 def sheet(out, code, images, stage, pin=None, close=None):
     cols = tuple(images)
     rows = tuple(images[cols[0]])
-    cell_w, cell_h = (352, 166) if stage == CLOUD else (520, 252)
+    cell_w, cell_h = (520, 166) if stage == CLOUD else (520, 252)
     grid_top = 59
     grid_bottom = grid_top + len(rows) * cell_h
     # Reserve a clean footer below the pictures so the provenance strip never covers a frame (<= 720 px tall).
     board = Image.new('RGB', (len(cols) * cell_w, grid_bottom + 150), '#191e27')
     draw = ImageDraw.Draw(board)
-    draw.text((14, 10), f'{code} | R509 contrast pilot | {stage}', fill='#eeeee9')
+    draw.text((14, 10), f'{code} | R523 finish detail (Option A) | {stage}', fill='#eeeee9')
     review = Review(stage)
     for col, side in enumerate(cols):
         x = col * cell_w + 8
-        label = 'Today | Default stack rebuild' if side == 'today' and stage == CLOUD else PC_SIDES[side]
+        label = SIDES[side] if stage == CLOUD else PC_SIDES[side]
         draw.text((x, 34), label, fill='#f5d18c')
         for row, view in enumerate(rows):
             y = grid_top + row * cell_h
@@ -128,11 +129,10 @@ def pc_sheets(out):
     pin = (out / 'commit.txt').read_text().strip()
     frames = {side: read_bench(out / (side + '_bench'), pin) for side in PC_SIDES}
     for code in PILOTS:
-        for side in ('contrast_a', 'contrast_b'):
-            images = {s: {'170 | true pixels': frames[s][0][code, 170], '26 | fitted for sheet': frames[s][0][code, 26]}
-                      for s in ('today', 'control', side)}
-            close = close_size(max(frames[s][1][code] for s in images))
-            sheet(out / 'sheets' / f'{code}_{side}.png', code, images, PC, pin, close)
+        images = {s: {'170 | true pixels': frames[s][0][code, 170], '26 | fitted for sheet': frames[s][0][code, 26]}
+                  for s in ('today', 'control', 'contrast_a')}
+        close = close_size(max(frames[s][1][code] for s in images))
+        sheet(out / 'sheets' / f'{code}_contrast_a.png', code, images, PC, pin, close)
 
 
 def cloud_sheets(frames, out, pilots=PILOTS):

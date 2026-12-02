@@ -37,12 +37,12 @@ set "JW_STEP=check installed baseline before baking"
 call "%JW%" run 600 "%JW_PIL%" -B "%C%\contrib\opus\pc\2569\review.py" verify-cache "%INSTALLED%" > "%OUT%\installed_preflight.txt" 2>&1
 if errorlevel 1 goto failed
 
-for %%V in (control contrast_a contrast_b) do (
+for %%V in (control contrast_a) do (
   call :paint_set %%V
   if errorlevel 1 goto failed
 )
 
-rem The actual installed cache is the reference. Rebuild only the six preview rows for A and then B, in this clone.
+rem The actual installed cache is the reference. Rebuild only the six preview rows for Control and default A, in this clone.
 call "%JW%" copy "%INSTALLED%\gen" "%GAME%\gen" "%OUT%\copy_gen.txt"
 if errorlevel 1 goto failed
 if not exist "%GAME%\gen\manifest.json" goto failed
@@ -55,7 +55,7 @@ set "JW_STEP=bench project import"
 call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%GAME%" --import > "%OUT%\import.txt" 2>&1
 if errorlevel 1 goto failed
 call :capture today || goto failed
-for %%V in (control contrast_a contrast_b) do (
+for %%V in (control contrast_a) do (
   call :refresh %%V
   if errorlevel 1 goto failed
   call :capture %%V
@@ -78,9 +78,9 @@ exit /b 0
 
 :paint
 setlocal
-rem control = today's paint stack through the same rebuild and export as A and B (Artoo on PR 2582), so geometry changes show up in control too.
-set "R209_PAINT_VARIANT=%~1"
-if "%~1"=="control" set "R209_PAINT_VARIANT="
+rem R523: Option A is default-on for the six pilots (leave R209_PAINT_VARIANT unset); pass control for the pre-R523 baseline.
+set "R209_PAINT_VARIANT="
+if "%~1"=="control" set "R209_PAINT_VARIANT=control"
 set "R209_PAINT_ROOT=%OUT%\paint\%~1"
 set "R209_PARTS_RES="
 set "SHIP=%~2"

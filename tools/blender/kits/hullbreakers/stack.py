@@ -32,18 +32,30 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 # light, not paint, and keep the plain conversion (_lin). Insides are not authored (they keep the game's lift and R420 roles).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the repaint.
+    # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the value flow.
     armour=('soot', 'iron', 'rust', 'blood'),
     part_armour=('soot', 'iron', 'rust', 'blood', 'slit_frame'),
     recess=('soot2', 'dark', 'bell'),
-    shadow=.42,
+    shadow=.46,
     warp=.045,
-    steps=((-.24, -.17), (-.02, .05), (.17, .23)),
-    tones=((22, 22, 26), (138, 122, 112), (24, 21, 22), (218, 146, 96)),
-    # Ragged dried-blood red warband behind the prow (faction_looks.json corsair fragment_paint / accent).
-    accent_zones=('soot', 'iron', 'rust', 'blood'),
-    belt=(.02, .07, .24, .29),
-    mark=(242, 54, 34),
+    # Supportive prow-to-stern value flow preserving brick red, dried blood, soot, and trophy colours.
+    steps=((-.22, -.10), (.12, .26)),
+    gains=((.66, .66, .66), (1.10, 1.10, 1.10), (1.60, 1.60, 1.60)),
+    # Salvaged quilt finish: per-plate value & matte-vs-oily roughness contrast, heavy seams, chipped metal edges.
+    plate_val=.42,
+    module_val=.18,
+    plate_rough=.20,
+    plate_metal=.16,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.10,
+    seam_rough_add=.20,
+    wear_boost=1.68,
+    edge_glint=.68,
+    macro_edge_radius=.0050,
+    macro_edge_gain=22.0,
+    grime_boost=1.34,
+    ao_boost=1.09,
+    recess_rough_add=.16,
 )
 LIFT = battle_lift('corsair')
 
@@ -416,6 +428,9 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     dirt = ramp(nt, c.noise(T['dirt_scale'], 4, .6), .40, .75)
     tcol = mulc(nt, tcol, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', dirt, T['dirt'])))
     col = mixc(nt, col, tcol, on)
+    if getattr(c, 'plate_rand', None) is not None:
+        c.plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', c.plate_rand, math_(nt, 'SUBTRACT', 1, on)),
+                             math_(nt, 'MULTIPLY', wn.outputs['Value'], on))
     tseam = _seams(c, SimpleNamespace(LAYERS=LT), tco)
     tseam = math_(nt, 'MULTIPLY', tseam, on)
     seam = tseam if seam is None else math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, on)), tseam, clamp=True)
