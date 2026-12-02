@@ -1,5 +1,5 @@
 # Test main itself after each merge (no checks ran on main before: 72 percent of merges landed after other code had
-# reached main since the PR's last push). Board log pushes skip it; a newer merge cancels an older run.
+# reached main since the PR's last push). Board log pushes skip it; every run finishes and only the newest waits (R536).
 name: main checks
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   pull-requests: read
 concurrency:
   group: main-checks
-  cancel-in-progress: true
+  cancel-in-progress: false   # R536: every main run finishes; GitHub keeps only the newest waiting
 jobs:
   checks:
     uses: ./.github/workflows/checks.yml
