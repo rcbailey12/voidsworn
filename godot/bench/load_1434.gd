@@ -719,7 +719,7 @@ func _battle(tag: String, args: Dictionary, scenario := {}) -> void:
 	finished.append(tag)
 
 
-# Pure evaluator for the issue 2466/2655 player-visible gate (tested directly headless).
+# Pure evaluator for the issue 2466/2655 covered ship and live-draw gate (tested directly headless).
 static func _eval_2466_gate(m: Dictionary) -> Dictionary:
 	var reasons: Array[String] = []
 	if not bool(m.get("trace_written", false)):
@@ -739,6 +739,11 @@ static func _eval_2466_gate(m: Dictionary) -> Dictionary:
 	var build_us := int(m.get("build_us", 0))
 	if build_us <= 0 or build_us > LIMIT_2466_US:
 		reasons.append("build slice %.3f ms > 50 ms" % [build_us / 1000.0])
+	var covered_ship_frame := int(m.get("covered_ship_frame", 0))
+	if covered_ship_frame <= 0:
+		reasons.append("no timed covered ship frames")
+	elif covered_ship_frame > LIMIT_2466_US:
+		reasons.append("covered ship frame %.3f ms > 50 ms" % [covered_ship_frame / 1000.0])
 	if not bool(m.get("cover_ok", false)):
 		reasons.append("cover check failed")
 	var reveal_count := int(m.get("live_reveal_count", 0))
@@ -811,6 +816,10 @@ func _issue2466_trace(b, frames: Array, collector: LiveGateCollector, cover_ok: 
 	var build_us := int(b.load_stats.get("worst_stretch", 0))
 	_say("[load2466] longest main-thread build slice %.3f ms (%s), steps in us %s, excludes frame draw" %
 		[build_us / 1000.0, b.load_stats.get("worst_stretch_ship", "-"), str(b.load_stats.get("worst_stretch_steps", {}))])
+	var room_steps: Dictionary = b.load_stats.get("room_worst_steps", {})
+	for code in room_steps:
+		var step: Array = room_steps[code]
+		_say("[load2466] %s longest room partition step %s: %.3f ms main thread" % [code, step[0], float(step[1]) / 1000.0])
 	for line in _first_ship_draws:
 		_say(line)
 	if not worst_live.is_empty():
@@ -826,6 +835,7 @@ func _issue2466_trace(b, frames: Array, collector: LiveGateCollector, cover_ok: 
 		"outlier_rows": outlier_rows,
 		"ship_warm_frames": int(b.load_stats.get("ship_warm_frames", 0)),
 		"build_us": build_us,
+		"covered_ship_frame": covered_ship_frame,
 		"cover_ok": cover_ok,
 		"live_reveal_count": _live_ship_draw_count,
 		"live_reveal_worst_us": _live_ship_draw_worst_us,

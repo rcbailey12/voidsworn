@@ -1642,7 +1642,7 @@ func _make_views_sliced(gen: int) -> bool:
 	_ls_steps.clear()
 	load_ship_install = 0
 	_ls = {"worst_stretch": 0, "frames": 0, "wait": 0, "setup": 0, "fx": 0, "worst_setup": 0, "worst_fx": 0, "worst_code": "",
-		"ship_warm_us": 0, "ship_warm_frames": 0,
+		"ship_warm_us": 0, "ship_warm_frames": 0, "room_worst_steps": {},
 		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
 	var ok := true
 	var look_shader_sigs := {}
@@ -1697,14 +1697,23 @@ func _make_views_sliced(gen: int) -> bool:
 		if not ok:
 			return false
 		var room_time := [Time.get_ticks_usec(), 0]
+		var room_code: String = sv.code
+		var room_worst_steps: Dictionary = _ls["room_worst_steps"]
+		var record_room_step := func(step: String) -> void:
+			var elapsed := Time.get_ticks_usec() - int(room_time[0])
+			room_time[1] += elapsed
+			if not room_worst_steps.has(room_code) or elapsed > int(room_worst_steps[room_code][1]):
+				room_worst_steps[room_code] = [step, elapsed]
 		_ls_mark("split rooms", room_time[0])
 		var room_deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-		var room_checkpoint := func(force_yield := false) -> bool:
-			room_time[1] += Time.get_ticks_usec() - int(room_time[0])
+		var room_checkpoint := func(force_yield: bool, step: String) -> bool:
+			if gen != _build_gen:
+				return false
+			record_room_step.call(step)
 			var keep := true
 			if force_yield:
 				if Time.get_ticks_msec() >= room_deadline:
-					_load_worker_timeout("room partition " + sv.code)
+					_load_worker_timeout("room partition " + room_code)
 					return false
 				keep = await _ls_yield(gen, true)
 			elif Time.get_ticks_usec() - _ls_t >= LOAD_ROOM_SLICE_US:
@@ -1713,12 +1722,13 @@ func _make_views_sliced(gen: int) -> bool:
 			return keep
 		var room_worker := func(tid: int) -> void:
 			_room_tid = tid
-		ok = await sv.setup_rooms(room_checkpoint, room_worker)
+		ok = await ShipView.setup_rooms(sv, room_checkpoint, room_worker)
 		if not ok:
 			_retire_room_task()
 			return false
 		_room_tid = -1
-		var room_us := int(room_time[1]) + Time.get_ticks_usec() - int(room_time[0])
+		record_room_step.call("apply room partition and collect hull meshes")
+		var room_us := int(room_time[1])
 		used += room_us
 		if room_us > 0:
 			sv.stage_us["rooms"] = room_us

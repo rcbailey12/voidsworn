@@ -735,8 +735,8 @@ static func separate_imported_rooms(root: Node3D) -> void:
 
 # Issue 2466 / 2655 run 6: sliced room partition for battle loads. Reads raw surface
 # dicts on the main thread, decodes interior LOD index buffers on a worker thread,
-# and yields via checkpoint(force_yield) between surfaces so no main-thread slice
-# exceeds the 50 ms frame budget. Returns false if cancelled via checkpoint.
+# and checks the slice budget between surfaces via checkpoint(force_yield, last_step).
+# Returns false if cancelled via checkpoint.
 static func separate_imported_rooms_sliced(root: Node3D, checkpoint := Callable(), on_worker := Callable()) -> bool:
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
@@ -930,6 +930,9 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 			raw_surfs.append(raw)
 			if not (raw.get("lods", []) as Array).is_empty():
 				any_lods = true
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "read interior surface"):
+					return false
 		var decoded_lods: Array = []
 		if any_lods:
 			var out: Array = []
@@ -941,7 +944,7 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 				on_worker.call(tid)
 			while not WorkerThreadPool.is_task_completed(tid):
 				if checkpoint.is_valid():
-					if not await checkpoint.call(true):
+					if not await checkpoint.call(true, "poll room LOD worker"):
 						return false
 				else:
 					OS.delay_msec(1)
@@ -952,11 +955,11 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 		else:
 			for _k in raw_surfs.size():
 				decoded_lods.append({"ok": true, "lods": {}})
+		if checkpoint.is_valid():
+			if not await checkpoint.call(false, "prepare room surface copies"):
+				return false
 		var rooms := ArrayMesh.new()
 		for k in inside.size():
-			if checkpoint.is_valid():
-				if not await checkpoint.call(false):
-					return false
 			var si := inside[k]
 			var arrays := src.surface_get_arrays(si)
 			if arrays.is_empty():
@@ -969,21 +972,24 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 			var dst := rooms.get_surface_count() - 1
 			rooms.surface_set_material(dst, src.surface_get_material(si))
 			rooms.surface_set_name(dst, src.surface_get_name(si))
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "copy interior surface"):
+					return false
 		if rooms.get_surface_count() != inside.size():
 			if checkpoint.is_valid():
-				if not await checkpoint.call(false):
+				if not await checkpoint.call(false, "read fallback room surface"):
 					return false
 			rooms = src.duplicate() as ArrayMesh
 			rooms.shadow_mesh = null
 			for j in range(outside.size() - 1, -1, -1):
 				rooms.surface_remove(outside[j])
-		if checkpoint.is_valid():
-			if not await checkpoint.call(false):
-				return false
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "build fallback room mesh"):
+					return false
 		var skin := src.duplicate() as ArrayMesh
 		var skin_shadow := _paired_shadow_mesh(src)
 		if checkpoint.is_valid():
-			if not await checkpoint.call(false):
+			if not await checkpoint.call(false, "duplicate skin and shadow mesh"):
 				return false
 		skin.shadow_mesh = null
 		for j in range(inside.size() - 1, -1, -1):

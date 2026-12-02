@@ -4,6 +4,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const ASSETS := preload("res://render/build_assets.gd")
 const KIT := preload("res://assets/ships/a4_props.gd")
+const REAL_HULL := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 
 var failures := 0
 var raw := 0
@@ -19,6 +20,15 @@ func _init() -> void:
 func _run() -> void:
 	_scan("res://world/wreckage", ["glb"])
 	shipped = raw
+	var bytes := FileAccess.get_file_as_bytes(REAL_HULL).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
+	if bytes.is_empty() or doc.append_from_buffer(bytes, REAL_HULL.get_base_dir(), state) != OK:
+		_fail("could not import required real hull fixture " + REAL_HULL)
+	else:
+		_check_glb(doc, state, REAL_HULL)
+		print("asset materials real hull fixture: " + REAL_HULL)
 	for directory in ["res://assets/ships", "res://assets/hi"]:
 		_scan(directory, ["glb"])
 	for directory in ["ships", "hi", "hulls", "wreck", "damage"]:
@@ -38,8 +48,8 @@ func _run() -> void:
 			_fail("no GLB or directory at " + path)
 	if shipped == 0:
 		_fail("no shipped wreck kit GLBs found")
-	if failures == 0 and cached == 0 and raw == shipped:
-		print("CI_CHECK_SKIPPED: installed hulls and backlog exports absent; checked %d tracked wreck kit GLBs" % shipped)
+	if cached == 0:
+		print("NOTE: installed ship and station caches absent; the tracked real hull is an unbaked export")
 	print("%s asset materials: %d GLBs, %d cached assets, %d failures" % ["PASS" if failures == 0 else "FAIL", raw, cached, failures])
 	quit(0 if failures == 0 else 1)
 
@@ -60,13 +70,17 @@ func _scan(path: String, extensions: Array) -> void:
 
 
 func _glb(path: String) -> void:
-	raw += 1
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
 	if ASSETS.append_ship_glb(doc, path, state) != OK:
 		_fail("could not import " + path)
 		return
+	_check_glb(doc, state, path)
+
+
+func _check_glb(doc: GLTFDocument, state: GLTFState, path: String) -> void:
+	raw += 1
 	# glTF permits an omitted material. Godot may fill it with a default, so
 	# catch missing authored slots before validating what the renderer receives.
 	# The six world wreck shapes deliberately get their paint from WorldLiving.

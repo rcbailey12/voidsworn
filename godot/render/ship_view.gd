@@ -440,18 +440,26 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 
 
 # Issue 2466 / 2655 run 6: sliced room partition after setup_begin so LOD decoding runs on
-# a worker thread and surface copies yield within the 50 ms frame budget.
-func setup_rooms(checkpoint := Callable(), on_worker := Callable()) -> bool:
-	if not _end_pending:
+# a worker thread and surface copies yield within the 50 ms frame budget. Keep the coroutine
+# off the view itself: stop_build can free the staged view while a checkpoint is suspended.
+static func setup_rooms(sv, checkpoint := Callable(), on_worker := Callable()) -> bool:
+	if not is_instance_valid(sv) or sv.is_queued_for_deletion():
+		return false
+	if not sv._end_pending:
 		return true
-	if _rooms_pending:
-		_rooms_pending = false
-		if hull != null:
-			var ok: bool = await ATTACH.separate_imported_rooms_sliced(hull, checkpoint, on_worker)
-			if not ok:
+	if sv._rooms_pending:
+		sv._rooms_pending = false
+		if sv.hull != null:
+			var guarded := Callable()
+			if checkpoint.is_valid():
+				guarded = func(force: bool, step: String) -> bool:
+					var keep: bool = await checkpoint.call(force, step)
+					return keep and is_instance_valid(sv) and not sv.is_queued_for_deletion()
+			var ok: bool = await ATTACH.separate_imported_rooms_sliced(sv.hull, guarded, on_worker)
+			if not ok or not is_instance_valid(sv) or sv.is_queued_for_deletion():
 				return false
-	if meshes.is_empty() and hull != null:
-		_collect(hull)
+	if sv.meshes.is_empty() and sv.hull != null:
+		sv._collect(sv.hull)
 	return true
 
 

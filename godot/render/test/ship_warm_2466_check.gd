@@ -7,6 +7,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const LOOK := preload("res://render/look.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
+const HT := preload("res://render/hull_table.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const HD := preload("res://world/hull_debris.gd")
 const ALT_BAND := preload("res://render/altitude_band.gd")
@@ -26,6 +27,19 @@ class FakeBattle extends Node:
 	var warming := true
 	var pipe_base := -1
 	var hud: Node = null
+
+
+class GlideProbe extends SHIP_VIEW:
+	var full_probes := 0
+	var fast_probes := 0
+
+	func _gl_clear_pose(t: float) -> Array:
+		full_probes += 1
+		return super._gl_clear_pose(t)
+
+	func _gl_clear_pos(t: float) -> Array:
+		fast_probes += 1
+		return super._gl_clear_pos(t)
 
 
 func _init() -> void:
@@ -48,6 +62,64 @@ func _box_mesh(surfaces: Array) -> ArrayMesh:
 		mesh.surface_set_material(si, entry["mat"])
 		mesh.surface_set_name(si, entry["name"])
 	return mesh
+
+
+func _check_two_hex_sliced(mesh: ArrayMesh) -> void:
+	var original_manifest = SHIP_VIEW._manifest
+	SHIP_VIEW._manifest = {"ships": {"sliced_two_hex": {"res": "fixture"}}}
+	var kit := Node3D.new()
+	kit.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
+	var skin := MeshInstance3D.new()
+	skin.mesh = mesh
+	kit.add_child(skin)
+	var sv := SHIP_VIEW.new()
+	sv.pre_inst = kit  # Use the same handoff as the battle's worker-made kit.
+	var stern := Vector3(14.0, 0.0, 32.0)
+	var unit := {"id": "sliced_two_hex", "code": "sliced_two_hex", "fac": "corsair",
+		"cls": "Battle-barge", "two_hex": true, "facing": 1}
+	sv.setup_begin(unit, stern, true, true)
+	SHIP_VIEW._manifest = original_manifest
+	_check(sv._rooms_pending and skin.get_node_or_null("interior_rooms") == null,
+		"two-hex setup defers its kit room split")
+	var ok: bool = await SHIP_VIEW.setup_rooms(sv, func(_force: bool, _step: String) -> bool:
+		await process_frame
+		return true)
+	_check(ok and skin.get_node_or_null("interior_rooms") in sv.meshes,
+		"two-hex sliced setup collects the split kit rooms")
+	var seen_sigs := {}
+	while not sv.setup_look(1, seen_sigs):
+		await process_frame
+	sv.setup_end()
+	sv.set_marker(true)
+	root.add_child(sv)
+	var half_hex := HT.HEX_ACROSS * 0.5
+	var centre := stern + Basis(Vector3.UP, SHIP_VIEW.yaw_of(1)) * Vector3(half_hex, 0.0, 0.0)
+	_check(sv.position == stern and sv.footprint_position().is_equal_approx(centre)
+		and is_equal_approx(sv.marker.position.x, half_hex)
+		and sv.marker.mesh.get_aabb().size.x > HT.HEX_ACROSS,
+		"sliced two-hex hull and marker keep main's offset from the stern")
+	sv.free()
+
+
+func _check_room_teardown(mesh: ArrayMesh) -> void:
+	var sv := SHIP_VIEW.new()
+	var kit := Node3D.new()
+	kit.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
+	sv.add_child(kit)
+	var skin := MeshInstance3D.new()
+	skin.mesh = mesh
+	kit.add_child(skin)
+	sv.hull = kit
+	sv._end_pending = true
+	sv._rooms_pending = true
+	var tid := [-1]
+	var ok: bool = await SHIP_VIEW.setup_rooms(sv, func(_force: bool, _step: String) -> bool:
+		await process_frame
+		sv.free()
+		return true, func(worker: int) -> void: tid[0] = worker)
+	if tid[0] >= 0:
+		WorkerThreadPool.wait_for_task_completion(tid[0])
+	_check(not ok and not is_instance_valid(sv), "sliced room setup cancels if its ship is freed during a checkpoint")
 
 
 func _check_offscreen_overlay() -> void:
@@ -446,46 +518,53 @@ func _run() -> void:
 	for si in mixed_s.get_surface_count():
 		shadow_s.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mixed_s.surface_get_arrays(si))
 	mixed_s.shadow_mesh = shadow_s
-	var cancel_root := Node3D.new()
-	cancel_root.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
-	var cancel_mi := MeshInstance3D.new()
-	cancel_mi.mesh = mixed_s
-	cancel_root.add_child(cancel_mi)
-	var cancel_tid := [-1]
-	var cancel_ok: bool = await HULL.separate_imported_rooms_sliced(cancel_root, func(_force := false) -> bool:
-		return false, func(tid: int) -> void:
-		if tid >= 0:
-			cancel_tid[0] = tid)
-	if cancel_tid[0] >= 0:
-		WorkerThreadPool.wait_for_task_completion(cancel_tid[0])
-	_check(not cancel_ok and cancel_mi.get_node_or_null("interior_rooms") == null,
-		"separate_imported_rooms_sliced aborts cleanly without attaching interior_rooms on cancel")
-	cancel_root.free()
+	for before_worker in [true, false]:
+		var cancel_root := Node3D.new()
+		cancel_root.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
+		var cancel_mi := MeshInstance3D.new()
+		cancel_mi.mesh = mixed_s
+		cancel_root.add_child(cancel_mi)
+		var worker := [-1, false]  # active task, ever started
+		var cancel_ok: bool = await HULL.separate_imported_rooms_sliced(cancel_root, func(_force: bool, step: String) -> bool:
+			return not before_worker and step == "read interior surface", func(tid: int) -> void:
+			worker[0] = tid
+			if tid >= 0:
+				worker[1] = true)
+		if worker[0] >= 0:
+			WorkerThreadPool.wait_for_task_completion(worker[0])
+		_check(not cancel_ok and cancel_mi.get_node_or_null("interior_rooms") == null
+			and bool(worker[1]) != before_worker,
+			"sliced room setup cancels without attaching rooms %s the LOD worker starts" % ["before" if before_worker else "after"])
+		cancel_root.free()
+
+	await _check_room_teardown(mixed_s.duplicate() as ArrayMesh)
+	await _check_two_hex_sliced(mixed_s.duplicate() as ArrayMesh)
 
 	var sliced_root := Node3D.new()
 	sliced_root.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["room_mat_0", "room_mat_1"]})
 	var sliced_mi := MeshInstance3D.new()
 	sliced_mi.mesh = mixed_s
 	sliced_root.add_child(sliced_mi)
-	var room_yields := [0]
+	var room_steps: Array[String] = []
 	var worker_tids: Array[int] = []
-	var sliced_ok: bool = await HULL.separate_imported_rooms_sliced(sliced_root, func(_force := false) -> bool:
-		room_yields[0] += 1
+	var sliced_ok: bool = await HULL.separate_imported_rooms_sliced(sliced_root, func(_force: bool, step: String) -> bool:
+		room_steps.append(step)
 		await process_frame
 		return true, func(tid: int) -> void:
 		worker_tids.append(tid))
 	var sliced_room := sliced_mi.get_node_or_null("interior_rooms") as MeshInstance3D
 	var got_s_lod0: Array = RenderingServer.mesh_get_surface(sliced_room.mesh.get_rid(), 0).get("lods", []) if sliced_room != null and sliced_room.mesh != null else []
-	_check(sliced_ok and room_yields[0] >= 2 and worker_tids.size() == 2 and worker_tids[0] >= 0 and worker_tids[1] == -1,
-		"separate_imported_rooms_sliced runs LOD worker and yields across checkpoints (yields=%d tids=%s)" % [room_yields[0], str(worker_tids)])
+	_check(sliced_ok and room_steps.slice(0, 2) == ["read interior surface", "read interior surface"]
+		and worker_tids.size() == 2 and worker_tids[0] >= 0 and worker_tids[1] == -1,
+		"sliced room setup checkpoints both raw reads and runs its LOD worker (steps=%s tids=%s)" % [str(room_steps), str(worker_tids)])
 	_check(sliced_room != null and sliced_room.mesh.get_surface_count() == 2 and sliced_mi.mesh.get_surface_count() == 1
 		and sliced_mi.mesh.shadow_mesh != null and sliced_mi.mesh.shadow_mesh.get_surface_count() == 1
 		and got_s_lod0.size() == src_s_lod0.size(),
 		"separate_imported_rooms_sliced preserves interior surfaces, LODs, and paired shadow_mesh")
 	sliced_root.free()
 
-	# 4c. play_glide + AltitudeBand broadphase fast path matches exact clearance profile and stays
-	# well under the 50 ms frame budget (issue 2655 run 6 live#23 fix + Artoo comment 7347461706).
+	# 4c. play_glide + AltitudeBand broadphase skips full poses when clear and matches exact
+	# clearance when blocked (issue 2655 run 6 live#23 fix + Artoo comment 7347461706).
 	var compare_clearance := func(pose_at: Callable, pos_only_at: Callable, dur: float, half: Vector3, obs: Array, ram_at: float, label: String, require_nonempty := true) -> void:
 		var fast_records: Array = []
 		var tracked_fast := func(t: float) -> Array:
@@ -513,7 +592,7 @@ func _run() -> void:
 			"%s matches old full sweep (n=%d/%d, lead=%.2f/%.2f, max_diff=%.6f)" % [
 				label, fast_h.size(), exact_h.size(), float(fast_sol["lead"]), float(exact_sol["lead"]), max_diff])
 
-	var glide_sv := SHIP_VIEW.new()
+	var glide_sv := GlideProbe.new()
 	glide_sv.process_mode = Node.PROCESS_MODE_DISABLED
 	glide_sv.fac = "ithar"
 	glide_sv.L = 22.0
@@ -531,18 +610,21 @@ func _run() -> void:
 		{"kind": "move", "p": Vector3(86.60, 0.0, 0.0), "w": 1.0, "slide": false},
 		{"kind": "turn", "yaw": 0.0, "w": 0.9},
 	]
-	var clear_obs: Array = [{"pos": Vector3(45.0, 0.0, 40.0), "yaw": 0.0, "half": Vector3(8.0, 4.0, 8.0), "ram_target": false}]
+	var clear_obs: Array = [{"pos": Vector3(45.0, 0.0, 120.0), "yaw": 0.0, "half": Vector3(8.0, 4.0, 8.0), "ram_target": false}]
 	var block_obs: Array = [{"pos": Vector3(43.3, 0.0, 0.0), "yaw": 0.0, "half": Vector3(8.0, 4.0, 8.0), "ram_target": false}]
 	var g_opts := {
 		"mass": 0.7, "cap": 7.0, "thrusters": false, "nose_first": true,
 		"corner_pace": 0.28, "bank_degrees": 1.5, "end_band": 0.0,
 		"clear_half": Vector3(11.2, 3.3, 5.2), "obstacles": clear_obs, "charge": false, "wing": false,
 	}
-	var tg0 := Time.get_ticks_usec()
 	glide_sv.play_glide(g_steps, 0.55, g_opts)
-	var glide_ms := (Time.get_ticks_usec() - tg0) / 1000.0
-	_check(glide_ms < 35.0 and glide_sv.gl_vpk > 0.0 and glide_sv.gl_apk > 0.0 and glide_sv.gl_clearance.is_empty(),
-		"6-hex play_glide with clear obstacle stays well below 50 ms (got %.2f ms, vpk=%.2f)" % [glide_ms, glide_sv.gl_vpk])
+	var expected_probes := maxi(ceili(glide_sv.gl_T * 45.0), 3) + 1
+	var fast_probes := glide_sv.fast_probes
+	var full_probes := glide_sv.full_probes
+	_check(fast_probes == expected_probes and full_probes == 0
+		and glide_sv.gl_vpk > 0.0 and glide_sv.gl_apk > 0.0 and glide_sv.gl_clearance.is_empty(),
+		"6-hex play_glide with a clear obstacle uses only %d fast endpoint probes (got %d fast / %d full)"
+			% [expected_probes, fast_probes, full_probes])
 	compare_clearance.call(glide_sv._gl_clear_pose, glide_sv._gl_clear_pos, glide_sv.gl_T, g_opts["clear_half"], block_obs, INF,
 		"6-hex blocked obstacle broadphase")
 	glide_sv.free()
@@ -717,6 +799,7 @@ func _run() -> void:
 		"outlier_rows": 9,
 		"ship_warm_frames": 14,
 		"build_us": 37077,
+		"covered_ship_frame": 43000,
 		"cover_ok": true,
 		"live_reveal_count": 9,
 		"live_reveal_worst_us": 2937,
@@ -899,17 +982,26 @@ func _run() -> void:
 	# 6i. Exact 50 ms boundary passes; remaining gate predicates fail individually.
 	var res_edge: Dictionary = base_gate.duplicate()
 	res_edge["build_us"] = 50000
+	res_edge["covered_ship_frame"] = 50000
 	res_edge["live_reveal_worst_us"] = 50000
 	res_edge["visible_worst_us"] = 50000
 	var eval_edge: Dictionary = LOAD_BENCH._eval_2466_gate(res_edge)
 	_check(bool(eval_edge["ok"]),
-		"2466 gate accepts exact 50 ms boundary on build slice, live reveal, and live draw (got %s)" % str(eval_edge["reasons"]))
+		"2466 gate accepts exact 50 ms on the build slice, covered frame, live reveal, and live draw (got %s)" % str(eval_edge["reasons"]))
+
+	var slow_covered := base_gate.duplicate()
+	slow_covered["covered_ship_frame"] = 89000
+	var covered_result := LOAD_BENCH._eval_2466_gate(slow_covered)
+	_check(not bool(covered_result["ok"]) and covered_result["reasons"] == ["covered ship frame 89.000 ms > 50 ms"],
+		"2466 gate rejects an 89 ms covered frame on its own (got %s)" % str(covered_result["reasons"]))
 
 	var fail_cases := [
 		["slow live-layer reveal draw", {"live_reveal_worst_us": 50001}],
 		["missing live-layer reveal draws", {"live_reveal_count": 0}],
 		["pipe_base unset", {"pipe_base_set": false}],
 		["slow CPU build slice", {"build_us": 50001}],
+		["covered ship frame one microsecond over", {"covered_ship_frame": 50001}],
+		["missing timed covered ship frames", {"covered_ship_frame": 0}],
 		["cover check failed", {"cover_ok": false}],
 		["missing warm rows", {"warm_rows": 0}],
 		["missing I15_11 warm rows", {"outlier_rows": 0}],
@@ -925,5 +1017,6 @@ func _run() -> void:
 			"2466 gate fails on %s (got ok=%s reasons=%s)" % [label, str(r["ok"]), str(r["reasons"])])
 
 	if fails.is_empty():
-		print("PASS ship_warm_2466_check: fog-disabled look, shader pacing, shadow proxy, room partition (lods %s), sliced debris, 2466 cover-drop handoff and live-draw gate" % lod_summary)
+		print("PASS ship_warm_2466_check: sliced two-hex setup, room checkpoints and teardown (LODs %s), %d fast / %d full glide probes, covered and live gates, warm-up and debris"
+			% [lod_summary, fast_probes, full_probes])
 	quit(0 if fails.is_empty() else 1)

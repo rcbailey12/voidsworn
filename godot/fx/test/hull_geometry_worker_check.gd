@@ -159,9 +159,8 @@ func _run() -> void:
 	bad_vb["vertex_data"] = (good_raw["vertex_data"] as PackedByteArray).slice(0, 8)
 	ok = ok and HULL._pack_raw_geometry_surface(bad_vb).is_empty()
 
-	# Real imported game hull check (build_assets.gd GLTFDocument + generate_lods path on committed
-	# T560_fx.glb, plus installed I15_11.scn when present): match every surface against surface_get_arrays
-	# and verify one decoded LOD against surface_get_arrays.
+	# Import the turret test ship and the tracked C19_51 game-hull export with generated LODs.
+	# Also check installed I15_11 when present. Match surface arrays and round-trip one LOD per surface.
 	var checked_hulls: Array[String] = []
 	var checked_counts := [0, 0]   # [surfaces, lod_surfaces]
 	var check_hull_node := func(label: String, hull_node: Node) -> bool:
@@ -238,6 +237,21 @@ func _run() -> void:
 		var t560_scene := doc.generate_scene(st)
 		ok = ok and bool(check_hull_node.call("T560_fx", t560_scene))
 		t560_scene.free()
+	else:
+		ok = false
+	const C19_FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
+	var c19_bytes := FileAccess.get_file_as_bytes(C19_FIXTURE).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var c19_doc := GLTFDocument.new()
+	var c19_st := GLTFState.new()
+	if not c19_bytes.is_empty() and c19_doc.append_from_buffer(c19_bytes, C19_FIXTURE.get_base_dir(), c19_st) == OK:
+		for m in c19_st.get_meshes():
+			m.get_mesh().generate_lods(60.0, 25.0, [])
+		var c19_scene := c19_doc.generate_scene(c19_st)
+		if c19_scene != null:
+			ok = bool(check_hull_node.call("C19_51", c19_scene)) and ok
+			c19_scene.free()
+		else:
+			ok = false
 	else:
 		ok = false
 	if ResourceLoader.exists("res://gen/ships/I15_11.scn"):
