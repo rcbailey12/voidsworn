@@ -1,0 +1,353 @@
+extends RefCounted
+# Shared Hollow Sun shader library (issue #2662, R512 / R517, Fidelity upgrades 1, 5, 7).
+# One palette, Doppler law, and photon-ring profile shared by the battle sky-shader layer
+# (world_sky.gd) and the campaign map 3D Hollow Sun (ui/campaign/map3d_shaders.gd).
+
+const STAGE_SPECS := {
+	1: {
+		"id": "SKY-HS1",
+		"width_deg": 1.5,
+		"gain": 0.45,
+		"r_out": 2.55,
+		"turb": 0.36,
+		"doppler": 0.38,
+		"tilt": 0.22,
+		"spin_speed": 0.018,
+		"ring_peak": 1.9,
+	},
+	2: {
+		"id": "SKY-HS2",
+		"width_deg": 3.5,
+		"gain": 0.70,
+		"r_out": 3.15,
+		"turb": 0.72,
+		"doppler": 0.56,
+		"tilt": 0.24,
+		"spin_speed": 0.026,
+		"ring_peak": 2.7,
+	},
+	3: {
+		"id": "SKY-HS3",
+		"width_deg": 6.5,
+		"gain": 1.00,
+		"r_out": 3.75,
+		"turb": 1.00,
+		"doppler": 0.72,
+		"tilt": 0.25,
+		"spin_speed": 0.032,
+		"ring_peak": 3.6,
+	},
+}
+
+static func stage_spec(stage: int) -> Dictionary:
+	return STAGE_SPECS[clampi(stage, 1, 3)]
+
+
+# Shared GLSL helpers used verbatim in both world_sky.gd and map3d_shaders.gd.
+const SHARED_COLOR_LIB := """
+// Shared Hollow Sun 3-zone ember blackbody ramp (ivory ISCO -> solar ember -> smoked crimson).
+vec3 hs_blackbody_color(float u) {
+	vec3 hot = vec3(1.0, 0.93, 0.80);
+	vec3 warm = vec3(1.0, 0.54, 0.18);
+	vec3 cool = vec3(0.55, 0.12, 0.04);
+	vec3 c = mix(hot, warm, smoothstep(0.0, 0.30, u));
+	return mix(c, cool, smoothstep(0.30, 1.0, u));
+}
+
+// Shared relativistic Doppler beaming: approaching limb brightens and shifts hotter/whiter;
+// receding limb dims and reddens while staying on Voidsworn's warm ember brand.
+vec3 hs_apply_doppler(vec3 c, float dop, float strength) {
+	float beam = pow(clamp(1.0 + 0.55 * strength * dop, 0.34, 1.82), 2.1);
+	c *= beam;
+	c = mix(c, c * vec3(0.84, 0.96, 1.20), clamp(dop, 0.0, 1.0) * 0.35 * strength);
+	c = mix(c, c * vec3(1.12, 0.78, 0.62), clamp(-dop, 0.0, 1.0) * 0.35 * strength);
+	return c;
+}
+
+// Shared razor photon-ring profile: tight pixel-aware core plus restrained inner optical halo.
+float hs_photon_ring_profile(float dr, float rw_core, float rw_halo) {
+	float x1 = dr / max(rw_core, 1e-5);
+	float x2 = (dr - rw_halo * 0.35) / max(rw_halo, 1e-5);
+	return exp(-x1 * x1) + exp(-x2 * x2) * 0.16;
+}
+"""
+
+
+# Cone-culled Schwarzschild geodesic Hollow Sun layer for world_sky.gd (SKY).
+const SKY_HOLLOW_SUN := SHARED_COLOR_LIB + """
+uniform float hs_enabled = 0.0;
+uniform int hs_stage = 0;
+uniform vec3 hs_dir = vec3(0.35, -0.18, -0.92);
+uniform vec3 hs_right = vec3(0.93, 0.0, 0.36);
+uniform vec3 hs_up = vec3(0.06, 0.98, -0.18);
+uniform float hs_ang = 0.0567;
+uniform float hs_cos_cone = 0.985;
+uniform float hs_gain = 1.0;
+uniform float hs_tilt = 0.25;
+uniform float hs_r_out = 3.75;
+uniform float hs_turb = 1.0;
+uniform float hs_doppler = 0.72;
+uniform float hs_ring_peak = 3.6;
+uniform float hs_spin_speed = 0.0;
+uniform float hs_spin_offset = 0.0;
+uniform int hs_quality = 2;
+uniform sampler2D hs_disc_tex : filter_linear_mipmap, repeat_enable;
+
+float hs_h2(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float hs_n2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hs_h2(i), hs_h2(i + vec2(1.0, 0.0)), f.x),
+		mix(hs_h2(i + vec2(0.0, 1.0)), hs_h2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
+void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
+		float dop, float grazing, float disc_t, bool use_tex,
+		out vec3 emit_out, out float alpha_out) {
+	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
+	float inner_edge = smoothstep(0.0, 0.055, u);
+	float outer_edge = 1.0 - smoothstep(0.56, 1.0, u);
+	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
+	float radial_env = inner_edge * outer_edge * outer_edge;
+	if (radial_env < 1e-4) {
+		emit_out = vec3(0.0);
+		alpha_out = 0.0;
+		return;
+	}
+	// Keplerian differential shear: inner orbits advance faster than outer orbits
+	float omega = 1.0 / pow(max(r_hit / r_in, 1.0), 1.45);
+	float phi_s = phi_hit + disc_t * omega;
+	float log_r = log(max(r_hit / r_in, 1.0));
+	float fil = 0.65;
+	float eddy = 0.55;
+	float lane = 0.0;
+	float micro = 0.5;
+	if (use_tex) {
+		// Periodic polar UVs: integer wrap in azimuth avoids any seam at atan(-pi/+pi)
+		vec2 uv1 = vec2(phi_s * (1.0 / 6.28318530718) * 2.0 + log_r * 0.42, u * 1.15);
+		vec2 uv2 = vec2(phi_s * (1.0 / 6.28318530718) * 4.0 - log_r * 0.65 + 0.31, u * 2.35 + 0.17);
+		vec4 t1 = texture(hs_disc_tex, uv1);
+		vec4 t2 = texture(hs_disc_tex, uv2);
+		fil = mix(t1.r, t2.r, 0.42);
+		eddy = mix(t1.g, t2.g, 0.35);
+		lane = smoothstep(0.38, 0.88, mix(t1.b, t2.b, 0.45));
+		micro = t2.a;
+	} else {
+		float p1 = hs_n2(vec2(phi_s * 3.0 + log_r * 5.0, u * 6.0));
+		float p2 = hs_n2(vec2(phi_s * 6.0 - log_r * 4.0, u * 12.0 + 3.1));
+		fil = 0.5 * p1 + 0.5 * p2;
+		eddy = p1;
+		lane = smoothstep(0.62, 0.88, p2);
+		micro = p2;
+	}
+	float turb_k = clamp(hs_turb, 0.25, 1.15);
+	float streak = mix(0.85, 0.42 + 0.95 * fil + 0.30 * micro, turb_k);
+	float clump = mix(0.90, 0.55 + 0.72 * eddy, turb_k);
+	float dust_cut = 1.0 - lane * (0.48 * turb_k) * smoothstep(0.10, 0.45, u);
+	float dens = radial_env * streak * clump * dust_cut;
+
+	// Blackbody temperature ramp with subtle hot filament highlight
+	float temp_u = clamp(u * 1.05 - 0.10 * fil * (1.0 - u), 0.0, 1.0);
+	vec3 c = hs_blackbody_color(temp_u);
+	// Bloom discipline: inner ISCO hot (only approaching inner rim crosses 0.8 glow threshold),
+	// outer 60% of disc sits calmly at 0.10-0.55 linear so filaments stay razor sharp.
+	float radial_lum = mix(1.42, 0.14, pow(u, 0.68));
+	c *= radial_lum;
+	// Slight optical thickening when disc is viewed near edge-on
+	c *= 1.0 + 0.42 * grazing * grazing;
+	c = hs_apply_doppler(c, dop, hs_doppler);
+	// Stage 1 is cooler and paler so it reads as a distant dark eye with a pale ember rim
+	if (hs_stage == 1) {
+		c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.04, 0.92, 0.80), 0.28);
+	}
+	emit_out = c * dens * hs_gain;
+	alpha_out = clamp(dens * (1.35 + 0.65 * grazing), 0.0, 0.96);
+}
+
+// Fast analytic Hollow Sun for Low quality and the static cubemap reflection pass.
+void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool for_cubemap,
+		out vec3 sun_col_out, out float bg_trans_out) {
+	float b_norm = length(q) / max(theta_shadow, 1e-5);
+	float ang = atan(q.y, q.x);
+	float px_norm = spx / max(theta_shadow, 1e-5);
+	float dop_x = q.x / max(length(q), 1e-5);
+	float sh_mask = 1.0 - smoothstep(0.985 - px_norm, 1.015 + px_norm, b_norm);
+	float r_outer_norm = hs_r_out;
+
+	// Tilted equatorial disc intersection (analytical ellipse in screen plane)
+	float sin_t = max(sin(hs_tilt), 0.12);
+	vec2 eq = vec2(q.x, q.y / sin_t) / max(theta_shadow, 1e-5);
+	float r_eq = length(eq);
+	vec3 acc = vec3(0.0);
+	float trans = 1.0;
+
+	// Front half of disc (y < 0 passes in front of shadow)
+	bool is_front = q.y < 0.0;
+	if (is_front && r_eq > 1.05 && r_eq < r_outer_norm) {
+		vec3 de; float da;
+		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, de, da);
+		acc += trans * de;
+		trans *= (1.0 - da);
+	}
+	// Shadow blocks everything behind front disc
+	trans *= (1.0 - sh_mask);
+
+	// Lensed upper & lower arches hugging the shadow (from campaign map BH_LENSED geometry)
+	float across = abs(sin(ang));
+	float up = step(0.0, sin(ang));
+	float w_out = mix(1.28, 1.46, up);
+	if (b_norm > 1.01 && b_norm < w_out + 0.15) {
+		float arc_env = smoothstep(1.01, 1.05, b_norm) * (1.0 - smoothstep(w_out - 0.10, w_out + 0.04, b_norm));
+		float u_arc = clamp((b_norm - 1.02) / max(w_out - 1.02, 0.05), 0.0, 1.0);
+		vec3 ac = hs_blackbody_color(u_arc) * mix(1.15, 0.18, u_arc);
+		ac = hs_apply_doppler(ac, dop_x, hs_doppler);
+		float arc_w = arc_env * pow(across, 0.72) * mix(0.75, 1.0, up) * 0.78 * hs_gain;
+		acc += trans * ac * arc_w;
+		trans *= (1.0 - clamp(arc_w * 0.65, 0.0, 0.85));
+	}
+
+	// Back half of equatorial disc
+	if (!is_front && r_eq > 1.05 && r_eq < r_outer_norm) {
+		vec3 de; float da;
+		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, de, da);
+		acc += trans * de;
+		trans *= (1.0 - da);
+	}
+
+	// Razor photon ring
+	float rw = max(px_norm * 1.2, 0.014);
+	float ring = hs_photon_ring_profile(b_norm - 1.015, rw, max(rw * 4.0, 0.06));
+	float ring_dop = 1.0 + 0.34 * hs_doppler * dop_x;
+	vec3 ring_col = mix(vec3(1.0, 0.88, 0.66), vec3(1.0, 0.96, 0.90), clamp(dop_x * 0.5 + 0.5, 0.0, 1.0));
+	// Front disc naturally occludes the ring where dense; shadow never hides the ring outside 1.0
+	float ring_vis = mix(1.0, trans, step(0.0, -q.y) * smoothstep(1.15, 1.02, r_eq));
+	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * clamp(ring_vis + (1.0 - sh_mask) * 0.45, 0.0, 1.0);
+
+	// Restrained cubemap cap so V2 hull reflections get a crisp warm glint without browning Eclipse hulls
+	if (for_cubemap) {
+		acc = min(acc * 0.48, vec3(2.2));
+	}
+	sun_col_out = acc;
+	bg_trans_out = clamp(trans, 0.0, 1.0);
+}
+
+// High/Max cone-culled Schwarzschild null geodesic march (r_s = 1.0, b_crit = 2.59807621).
+void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_t,
+		out vec3 sun_col_out, out float bg_trans_out, out vec3 d_deflected) {
+	const float B_CRIT = 2.59807621;
+	vec2 b_vec = (q / max(theta_shadow, 1e-5)) * B_CRIT;
+	float b = length(b_vec);
+	float px_b = (spx / max(theta_shadow, 1e-5)) * B_CRIT;
+	float dop_dir_x = b_vec.x / max(b, 1e-5);
+
+	// Disc geometry in Schwarzschild units (r_s = 1.0):
+	// Inner edge hugs tightly outside photon sphere; outer edge scales by stage hs_r_out.
+	float r_isco = 1.85;
+	float r_disc_outer = B_CRIT * hs_r_out * 0.96;
+
+	// Start parallel ray from far behind at z = -18.0 toward +z
+	float r_cam = max(18.0, r_disc_outer * 1.45);
+	vec3 pos = vec3(b_vec.x, b_vec.y, -r_cam);
+	vec3 vel = vec3(0.0, 0.0, 1.0);
+	float h2 = b * b;
+
+	// Tilted equatorial plane normal (tilted around +x so near side drops slightly and upper arch shines)
+	float ct = cos(hs_tilt);
+	float st = sin(hs_tilt);
+	vec3 disc_n = vec3(0.0, ct, st);
+	vec3 disc_u = vec3(1.0, 0.0, 0.0);
+	vec3 disc_v = vec3(0.0, -st, ct);
+
+	vec3 acc = vec3(0.0);
+	float trans = 1.0;
+	bool captured = false;
+	float y_prev = dot(pos, disc_n);
+	float front_occlude = 1.0;
+
+	// 28 adaptive velocity-Verlet / midpoint steps through the gravitational potential
+	for (int step_i = 0; step_i < 28; step_i++) {
+		float r2 = dot(pos, pos);
+		float r = sqrt(r2);
+		if (r < 1.06) {
+			captured = true;
+			break;
+		}
+		if (step_i > 6 && r > r_cam * 1.15 && dot(pos, vel) > 0.0) {
+			break;
+		}
+		// Adaptive step: fine near photon sphere (r ~ 1.5..4), fast far out
+		float ds = clamp(r * 0.18, 0.09, 2.35);
+		// Exact Schwarzschild null geodesic acceleration: a = -1.5 * h^2 * pos / r^5
+		vec3 a0 = -1.5 * h2 * pos / (r2 * r2 * r);
+		vec3 vel_mid = normalize(vel + a0 * (0.5 * ds));
+		vec3 pos_next = pos + vel_mid * ds;
+		float r2_n = dot(pos_next, pos_next);
+		float r_n = sqrt(r2_n);
+		vec3 a1 = -1.5 * h2 * pos_next / max(r2_n * r2_n * r_n, 1e-4);
+		vec3 vel_next = normalize(vel + 0.5 * (a0 + a1) * ds);
+
+		float y_curr = dot(pos_next, disc_n);
+		// Exact plane crossing test: detects front disc, upper lensed far-side arch, and lower secondary arch
+		if (y_prev * y_curr <= 0.0 && trans > 0.01) {
+			float frac = abs(y_prev) / max(abs(y_prev) + abs(y_curr), 1e-6);
+			vec3 p_hit = mix(pos, pos_next, frac);
+			float r_hit = length(p_hit);
+			if (r_hit >= r_isco && r_hit <= r_disc_outer) {
+				float u_h = dot(p_hit, disc_u);
+				float v_h = dot(p_hit, disc_v);
+				float phi_h = atan(v_h, u_h);
+				// Orbital velocity tangent in disc plane (prograde: right side approaching camera -> matches campaign map!)
+				vec3 tang = normalize(v_h * disc_u - u_h * disc_v);
+				float dop = dot(tang, -vel_mid);
+				float graz = 1.0 - abs(dot(disc_n, vel_mid));
+				vec3 de; float da;
+				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality >= 2, de, da);
+				// Slightly sharpen secondary/lensed crossings (which pass over/under the hole)
+				acc += trans * de;
+				trans *= (1.0 - da);
+				if (p_hit.z < 0.0) {
+					front_occlude *= (1.0 - da);
+				}
+			}
+		}
+
+		pos = pos_next;
+		vel = vel_next;
+		y_prev = y_curr;
+	}
+
+	// Crisp pixel-antialiased shadow boundary right at B_CRIT
+	float shadow_aa = smoothstep(B_CRIT - px_b * 1.1, B_CRIT + px_b * 0.9, b);
+	float bg_t = captured ? 0.0 : (trans * shadow_aa);
+
+	// Razor-sharp viewport-pixel-antialiased photon ring hugging B_CRIT (behind the front equatorial disc!)
+	float rw = max(px_b * 1.15, B_CRIT * 0.011);
+	float rh = max(px_b * 4.5, B_CRIT * 0.055);
+	float ring = hs_photon_ring_profile(b - B_CRIT * 1.008, rw, rh);
+	float ring_dop = 1.0 + 0.36 * hs_doppler * dop_dir_x;
+	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
+	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash
+	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * front_occlude;
+
+	// Subtle sub-threshold atmospheric corona fading smoothly to zero well inside the cone
+	float r_cone_norm = length(q) / max(hs_ang * 1.95, 1e-4);
+	float corona_fade = 1.0 - smoothstep(0.45, 0.96, r_cone_norm);
+	float b_norm = b / B_CRIT;
+	float corona = exp(-max(b_norm - 1.0, 0.0) * 1.15) * corona_fade * shadow_aa * (0.042 * hs_gain);
+	acc += vec3(0.95, 0.44, 0.16) * corona * (1.0 + 0.28 * hs_doppler * dop_dir_x);
+
+	// Smoothly blend deflected exit ray back to undeflected ray near cone edge so there is zero seam
+	vec3 d_out = normalize(vel.x * hs_right + vel.y * hs_up + vel.z * hs_dir);
+	float lens_blend = (1.0 - smoothstep(0.55, 0.95, r_cone_norm)) * (captured ? 0.0 : 1.0);
+	d_deflected = normalize(mix(d, d_out, lens_blend));
+	sun_col_out = acc;
+	bg_trans_out = clamp(bg_t, 0.0, 1.0);
+}
+"""

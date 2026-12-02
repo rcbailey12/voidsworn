@@ -58,6 +58,7 @@ var write_failed := 0
 const SAVE_JOB := "#save"
 const BOARD_SUFFIX := ".bake"
 const BC7_SUFFIX := ".bc7"
+const HALF_SUFFIX := ".bake16"
 const BOARD_FORMATS := [Image.FORMAT_RGBA8, Image.FORMAT_RGBA8, Image.FORMAT_RF]
 
 # Issue 1765: a battle opened as the main scene builds its world and board inside its own _ready, while the root is
@@ -402,27 +403,29 @@ func _wake_locked() -> void:
 		_wake.post()
 
 
-func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips: int, half_mips := false, urgent := false) -> Image:
-	return await result(request_bake(key, code, params, size, strips, half_mips, urgent))
+func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips: int, half_mips := false, urgent := false, half_float := false) -> Image:
+	return await result(request_bake(key, code, params, size, strips, half_mips, urgent, half_float))
 
 
-func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false) -> String:
+func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false, half_float := false) -> String:
 	var owner := _owner()
 	# World._load_planet names the backdrop albedo pass planet|...|a. Leave packed data and all sky keys alone.
-	var bc7: bool = owner._use_bc7(not half_mips and key.begins_with("planet|") and key.ends_with("|a"), size)
-	key = _format_key(cache_key(key, code, params, size), bc7)
-	var work: Dictionary = owner._bake_job(code, params, size, false)   # the owner holds the recovery state
+	var bc7: bool = owner._use_bc7(not half_mips and not half_float and key.begins_with("planet|") and key.ends_with("|a"), size)
+	# Issue 1502 / 2662: sky panoramas bake to RGBA16F (FORMAT_RGBAH) on Forward+/Mobile to eliminate 8-bit banding.
+	var use_half: bool = half_float and not half_mips and not bc7 and owner._display_renderer() != "gl_compatibility"
+	key = _half_key(_format_key(cache_key(key, code, params, size), bc7), use_half)
+	var work: Dictionary = owner._bake_job(code, params, size, false, use_half)   # the owner holds the recovery state
 	work["half_mips"] = half_mips
 	work["bc7"] = bc7
 	owner._request(key, work, urgent)
 	return key
 
 
-func _bake_job(code: String, params: Dictionary, size: Vector2i, board: bool) -> Dictionary:
+func _bake_job(code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
 	var renderer := _display_renderer()
 	var visible := renderer != ""
 	var work := {"code": code, "params": params.duplicate(true), "size": size, "board": board,
-		"folder": _folder(), "canvas": visible}
+		"half_float": half_float, "folder": _folder(), "canvas": visible}
 	work["compute"] = visible and renderer != "gl_compatibility" and not _device_unavailable \
 		and not _failed_shaders.has(_shader_variant(work))
 	return work
@@ -434,6 +437,10 @@ func _display_renderer() -> String:
 
 static func _format_key(key: String, bc7: bool) -> String:
 	return (key + "|bc7").sha256_text() if bc7 else key
+
+
+static func _half_key(key: String, half_float: bool) -> String:
+	return (key + "|rgba16f").sha256_text() if half_float else key
 
 
 func _use_bc7(colour: bool, size: Vector2i) -> bool:
@@ -473,7 +480,7 @@ func _create_local_device() -> RenderingDevice:
 
 static func _shader_variant(work: Dictionary) -> String:
 	# Seed and parameters change the uniform data, not which shader is compiled.
-	return str(work.get("board", false)) + ":" + str(work.get("code", "")).sha256_text()
+	return "%s:%s:%s" % [str(work.get("board", false)), str(work.get("half_float", false)), str(work.get("code", "")).sha256_text()]
 
 
 # Main thread: remember a compute failure the worker reported, and warn once per device or shader variant.
@@ -617,6 +624,7 @@ func _should_stop() -> bool:
 
 func _raster(work: Dictionary, job: Dictionary) -> void:
 	var params: Dictionary = work.params.duplicate()
+	job["half_float"] = work.get("half_float", false)
 	var images: Array[Image] = []
 	for pass_id in (3 if work.board else 1):
 		if work.board: params["pass_id"] = pass_id
@@ -641,6 +649,7 @@ func _work(work: Dictionary) -> Dictionary:
 	var bc7: bool = work.get("bc7", false)
 	var board: bool = work.get("board", false)
 	var half_mips: bool = work.get("half_mips", false)
+	var half_float: bool = work.get("half_float", false) and not board
 	if bc7 and not work.has("raster_maps"):
 		work_stage = 1
 		var path: String = work.folder.path_join(work.key + BC7_SUFFIX)
@@ -649,6 +658,14 @@ func _work(work: Dictionary) -> Dictionary:
 			if hit != null:
 				touch(work.folder, work.key)
 				return {"maps": hit, "source": "loaded BC7"}
+	if half_float and not work.has("raster_maps"):
+		work_stage = 1
+		var hpath: String = work.folder.path_join(work.key + HALF_SUFFIX)
+		if FileAccess.file_exists(hpath):
+			var hhit: Image = _load_half(hpath, work.size)
+			if hhit != null:
+				touch(work.folder, work.key)
+				return {"maps": hhit, "source": "loaded RGBA16F"}
 	if work.has("path"):
 		work_stage = 1
 		var img: Image
@@ -669,7 +686,7 @@ func _work(work: Dictionary) -> Dictionary:
 		return _mip_result(maps, "baked", {}, half_mips, bc7)
 	# Capture the folder at enqueue, so later VS_WORLD_CACHE changes cannot move a deferred write.
 	work_stage = 1
-	if not bc7:
+	if not bc7 and not half_float:
 		var path: String = work.folder.path_join(work.key + (BOARD_SUFFIX if board else ".png"))
 		if FileAccess.file_exists(path):
 			var loaded: Variant = _load_board(path, work.size) if board else _load_png(path, work.size)
@@ -680,7 +697,7 @@ func _work(work: Dictionary) -> Dictionary:
 	var compute: bool = work.get("compute", false) and not _worker_no_device and not _worker_failed_shaders.has(_shader_variant(work))
 	if compute:
 		work_stage = 2
-		var output := _compute(work.code, work.params, work.size, board)
+		var output := _compute(work.code, work.params, work.size, board, half_float)
 		if output.has("maps"):
 			return _mip_result(output.maps, "baked", output.stages, half_mips, bc7)
 		match output.get("failure", ""):
@@ -698,7 +715,8 @@ static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_
 	work_stage = 5
 	var t := Time.get_ticks_usec()
 	var result := {"maps": maps, "source": source, "stages": stages}
-	if source == "baked" and not bc7:
+	var is_half := (not (maps is Array)) and maps is Image and (maps as Image).get_format() == Image.FORMAT_RGBAH
+	if source == "baked" and not bc7 and not is_half:
 		# PNG encodes the base level. Only the legacy packed-height map needs an unconverted copy.
 		result["save"] = maps.duplicate() if half_mips else maps
 	if half_mips:
@@ -707,6 +725,9 @@ static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_
 	for img in (maps if maps is Array else [maps]):
 		if not img.has_mipmaps(): img.generate_mipmaps()
 	stages["mips"] = (Time.get_ticks_usec() - t) / 1000
+	if source == "baked" and is_half:
+		# Save half-float sky maps with their generated mip chain so warm loads skip mip rebuild.
+		result["save"] = result.maps
 	if bc7:
 		# Only board albedo + ocean alpha. Board B packs relief and masks, and H is float height.
 		var colour := _compress_bc7(maps[0] if maps is Array else maps, stages)
@@ -775,16 +796,34 @@ static func _board_map_bytes(size: Vector2i) -> int:
 	return bytes + 4
 
 
+static func _load_half(path: String, size: Vector2i) -> Image:
+	var bytes := _half_map_bytes(size)
+	if FileAccess.get_size(path) != bytes: return null
+	var data := FileAccess.get_file_as_bytes(path)
+	if data.size() != bytes: return null
+	return Image.create_from_data(size.x, size.y, true, Image.FORMAT_RGBAH, data)
+
+
+static func _half_map_bytes(size: Vector2i) -> int:
+	var bytes := 0
+	while size != Vector2i.ONE:
+		bytes += 8 * size.x * size.y
+		size = (size / 2).max(Vector2i.ONE)
+	return bytes + 8
+
+
 static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictionary, folder: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(folder) != OK: return false
 	var first: Image = maps[0] if maps is Array else maps
 	var bc7 := first.get_format() == Image.FORMAT_BPTC_RGBA
-	var path := folder.path_join(key + (BC7_SUFFIX if bc7 else (BOARD_SUFFIX if maps is Array else ".png")))
+	var is_half := (not (maps is Array)) and first.get_format() == Image.FORMAT_RGBAH
+	var suffix := BC7_SUFFIX if bc7 else (HALF_SUFFIX if is_half else (BOARD_SUFFIX if maps is Array else ".png"))
+	var path := folder.path_join(key + suffix)
 	work_stage = 3
 	var t := Time.get_ticks_usec()
 	stages["save_began"] = Time.get_ticks_msec()
 	var tmp := path + ".tmp"
-	var stored: bool = _store_maps(tmp, maps if maps is Array else [maps]) if maps is Array or bc7 else maps.save_png(tmp) == OK
+	var stored: bool = _store_maps(tmp, maps if maps is Array else [maps]) if maps is Array or bc7 or is_half else maps.save_png(tmp) == OK
 	var ok := stored and DirAccess.rename_absolute(tmp, path) == OK
 	stages["save"] = (Time.get_ticks_usec() - t) / 1000
 	if ok:
@@ -951,7 +990,7 @@ static var _old_swept := false
 static func _bake_name(f: String) -> bool:
 	if f == USED_INDEX or f == USED_INDEX + ".tmp": return true
 	var name := f.trim_suffix(".tmp")
-	if not (name.ends_with(".png") or name.ends_with(BOARD_SUFFIX) or name.ends_with(BC7_SUFFIX)): return false
+	if not (name.ends_with(".png") or name.ends_with(BOARD_SUFFIX) or name.ends_with(BC7_SUFFIX) or name.ends_with(HALF_SUFFIX)): return false
 	var key := name.get_basename()
 	if key.length() != 64: return false
 	for c in key:
@@ -969,7 +1008,7 @@ static func _sweep_old_versions(folder: String, owned: bool) -> Array:
 		if not DirAccess.dir_exists_absolute(old): continue
 		for f in DirAccess.get_files_at(old):
 			var name_on_disk := f.trim_suffix(".tmp")
-			if n < 3 and (name_on_disk.ends_with(BOARD_SUFFIX) or name_on_disk.ends_with(BC7_SUFFIX)): continue
+			if n < 3 and (name_on_disk.ends_with(BOARD_SUFFIX) or name_on_disk.ends_with(BC7_SUFFIX) or name_on_disk.ends_with(HALF_SUFFIX)): continue
 			if _bake_name(f) and DirAccess.remove_absolute(old.path_join(f)) == OK: removed.append("v%d/%s" % [n, f])
 		if DirAccess.get_files_at(old).is_empty() and DirAccess.get_directories_at(old).is_empty():
 			DirAccess.remove_absolute(old)
@@ -992,7 +1031,7 @@ const BOARD_OUTPUTS := """
 """
 
 # Reuse the canvas shader's GLSL-compatible math with a storage buffer for its uniforms.
-static func _compute_source(code: String, params: Dictionary, size: Vector2i, board := false) -> Dictionary:
+static func _compute_source(code: String, params: Dictionary, size: Vector2i, board := false, half_float := false) -> Dictionary:
 	if board:
 		var at := code.rfind(PASS_SELECTOR)
 		if at == -1: return {"error": "Board bake: missing pass selector"}
@@ -1039,6 +1078,8 @@ static func _compute_source(code: String, params: Dictionary, size: Vector2i, bo
 		header += "layout(set=0,binding=0,rgba8) uniform writeonly image2D out_a;\n"
 		header += "layout(set=0,binding=2,rgba8) uniform writeonly image2D out_b;\n"
 		header += "layout(set=0,binding=3,r32f) uniform writeonly image2D out_h;\n"
+	elif half_float:
+		header += "layout(set=0,binding=0,rgba16f) uniform writeonly image2D output_image;\n"
 	else:
 		header += "layout(set=0,binding=0,rgba8) uniform writeonly image2D output_image;\n"
 	header += "layout(set=0,binding=1,std430) readonly buffer BakeData { vec4 values[]; } bake_data;\n"
@@ -1049,8 +1090,9 @@ static func _compute_source(code: String, params: Dictionary, size: Vector2i, bo
 	return {"code": header + defines + code + entry, "data": values.to_byte_array()}
 
 
-func _compute(code: String, params: Dictionary, size: Vector2i, board: bool) -> Dictionary:
-	var source := _compute_source(code, params, size, board)
+func _compute(code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
+	var use_half := half_float and not board
+	var source := _compute_source(code, params, size, board, use_half)
 	if source.has("error"): return {"error": source.error, "failure": "shader"}
 	var stages := {"began": Time.get_ticks_msec()}
 	var t := Time.get_ticks_usec()
@@ -1062,7 +1104,7 @@ func _compute(code: String, params: Dictionary, size: Vector2i, board: bool) -> 
 	if compiled.has("error"): return {"error": compiled.error, "failure": "shader"}
 	if _should_stop(): return {}
 
-	var formats := [RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM]
+	var formats := [RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT if use_half else RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM]
 	if board: formats.append_array([RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R32_SFLOAT])
 	var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	for format in formats:
@@ -1098,10 +1140,12 @@ func _compute(code: String, params: Dictionary, size: Vector2i, board: bool) -> 
 
 	t = Time.get_ticks_usec()
 	var maps: Array[Image] = []
+	var px_bytes := 8 if use_half else 4
 	for i in outputs.size():
 		var bytes := _rd.texture_get_data(outputs[i], 0)
-		if bytes.size() != size.x * size.y * 4: break
-		maps.append(Image.create_from_data(size.x, size.y, false, BOARD_FORMATS[i], bytes))
+		if bytes.size() != size.x * size.y * px_bytes: break
+		var img_fmt: Image.Format = Image.FORMAT_RGBAH if use_half else BOARD_FORMATS[i]
+		maps.append(Image.create_from_data(size.x, size.y, false, img_fmt, bytes))
 	_free_bake_rids(uniforms, buffer, outputs)
 	stages["readback"] = (Time.get_ticks_usec() - t) / 1000
 	if maps.size() != formats.size(): return {"error": "Incomplete bake readback"}
@@ -1189,9 +1233,11 @@ func _free_device() -> void:
 	_rd = null
 
 
-# Compatibility and failed compute bakes (issue 1436) use raster under the loading cover; mipmaps and PNG work still
+# Compatibility and failed compute bakes (issue 1436) use raster under the loading cover; mipmaps and disk work still
 # go through the worker.
 func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary = {}) -> Image:
+	var use_hdr: bool = bool(job.get("half_float", false)) and _display_renderer() != "gl_compatibility"
+	var out_fmt: Image.Format = Image.FORMAT_RGBAH if use_hdr else Image.FORMAT_RGBA8
 	var strips := maxi(2, ceili(size.y / 32.0))
 	var sh := Shader.new()
 	sh.code = code
@@ -1204,7 +1250,7 @@ func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary =
 	vp.size = Vector2i(size.x, sh_h)
 	vp.disable_3d = true
 	vp.transparent_bg = true   # keeps the shader's alpha (the sky stores starlight transmittance there)
-	vp.use_hdr_2d = false
+	vp.use_hdr_2d = use_hdr
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	var rect := ColorRect.new()
@@ -1214,7 +1260,7 @@ func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary =
 	add_child(vp)
 	mat.set_shader_parameter("full_size", Vector2(size))
 	mat.set_shader_parameter("strip_h", float(sh_h))
-	var full := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	var full := Image.create_empty(size.x, size.y, false, out_fmt)
 	for i in strips:
 		mat.set_shader_parameter("strip_y0", float(i * sh_h))
 		var img: Image = null
@@ -1235,7 +1281,7 @@ func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary =
 				return null
 			if not _blank(img):
 				break
-		img.convert(Image.FORMAT_RGBA8)
+		img.convert(out_fmt)
 		var h := mini(sh_h, size.y - i * sh_h)
 		full.blit_rect(img, Rect2i(0, 0, size.x, h), Vector2i(0, i * sh_h))
 	vp.queue_free()

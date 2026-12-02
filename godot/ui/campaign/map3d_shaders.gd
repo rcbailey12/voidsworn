@@ -3,20 +3,11 @@ extends RefCounted
 # Every shader uses only TIME and its own uniforms (no global uniforms), so the map never depends on the battle world's
 # globals. HDR colours above 1 feed the map's glow (bloom).
 
+const HS_SHARED := preload("res://world/sky/hollow_sun_shader.gd")
+
 static func map_sky() -> String:
-	return preload("res://world/world_sky.gd").SKY.replace("uniform float neb_gain = 1.0;", """
-uniform float neb_gain = 1.0;
-uniform vec3 map_sun_dir = vec3(0.0, 0.0, -1.0);
-uniform float map_saturation = 1.0;
-uniform float map_heat = 0.0;
-uniform float map_star_void = 0.0;
-""").replace("if (!AT_CUBEMAP_PASS) {", """
-float near_sun = pow(max(dot(EYEDIR, map_sun_dir), 0.0), 20.0);
-col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, map_saturation);
-col *= mix(1.0, near_sun, map_heat);
-col += vec3(0.018, 0.004, 0.001) * near_sun * map_heat;
-if (!AT_CUBEMAP_PASS) {
-""").replace("col += st * star_k", "col += st * (1.0 - map_star_void * near_sun) * star_k")
+	# Issue 2662: map_sun_dir, map_saturation, map_heat and map_star_void are native uniforms on world_sky.gd SKY.
+	return preload("res://world/world_sky.gd").SKY
 
 const INFALL := """
 shader_type spatial;
@@ -451,7 +442,7 @@ void fragment() {
 const BH_DISC := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, shadows_disabled, fog_disabled;
-""" + NOISE + """
+""" + NOISE + HS_SHARED.SHARED_COLOR_LIB + """
 uniform float r_in = 1.0;
 uniform float r_out = 3.0;
 uniform float spin = 0.3;
@@ -472,13 +463,11 @@ void fragment() {
 	float sp = mfbm2(vec2(a2 * 3.0 + log(r) * 6.0, r * 1.5), 5);
 	float sp2 = mfbm2(vec2(a2 * 7.0 - log(r) * 4.0, r * 4.0 + 3.0), 5);
 	float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
-	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.3, u));
-	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.3, 1.0, u)) * (2.6 - 2.0 * u);
+	vec3 c = hs_blackbody_color(u) * (2.6 - 2.0 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
 	float dop = dot(tang, V);
-	c *= 1.0 + 0.85 * dop;
-	c = mix(c, c * vec3(0.8, 0.95, 1.25), clamp(dop, 0.0, 1.0) * 0.4);
+	c = hs_apply_doppler(c, dop, 0.75);
 	if (dens < 0.035) { discard; }
 	ALBEDO = c * dens * gain;
 	ALBEDO *= exposure_gain;
@@ -489,7 +478,7 @@ void fragment() {
 const BH_FRONT := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + NOISE + """
+""" + NOISE + HS_SHARED.SHARED_COLOR_LIB + """
 uniform float r_in = 1.0;
 uniform float r_out = 3.0;
 uniform float spin = 0.3;
@@ -509,11 +498,10 @@ void fragment() {
 	float sp = mfbm2(vec2(a2 * 3.0 + log(r) * 6.0, r * 1.5), 5);
 	float sp2 = mfbm2(vec2(a2 * 7.0 - log(r) * 4.0, r * 4.0 + 3.0), 5);
 	float dens = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.75, 1.0, u)) * (0.45 + 0.75 * sp) * (0.7 + 0.5 * sp2);
-	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
-	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.4 - 1.8 * u);
+	vec3 c = hs_blackbody_color(u) * (2.4 - 1.8 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
-	c *= 1.0 + 0.85 * dot(tang, V);
+	c = hs_apply_doppler(c, dot(tang, V), 0.75);
 	vec3 toHole = hole_center - CAMERA_POSITION_WORLD;
 	vec3 toFrag = vW - CAMERA_POSITION_WORLD;
 	float front = smoothstep(0.0, 0.08 * length(toHole), length(toHole) - length(toFrag));
@@ -783,7 +771,7 @@ void fragment() {
 const BH_LENSED := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + NOISE + """
+""" + NOISE + HS_SHARED.SHARED_COLOR_LIB + """
 uniform float r_shadow = 0.25;
 uniform float gain = 1.0;
 uniform float exposure_gain = 1.0;
@@ -806,20 +794,15 @@ void fragment() {
 	float u = clamp((th - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float a2 = ang * 3.0 + TIME * spin * 2.0;
 	float sp = mfbm2(vec2(a2 * 4.0 + log(max(th, 1.0)) * 8.0, th * 7.0), 4);   // streaks along the arc, like the disc's own
-	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
-	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);
+	vec3 c = hs_blackbody_color(u) * (2.2 - 1.6 * u);
 	// the lower arc (the far side seen under the shadow) is thinner and a little fainter than the upper one
 	float arc = band * pow(across, 0.8) * (0.45 + 0.8 * sp) * mix(1.0, 1.0, up) * 0.95;   // the lower arc as strong as the upper, so it reads at full-map zoom
-	// Doppler beaming: the side of the disc turning toward the camera (screen right) brighter and whiter-blue, the
-	// receding side dimmer and redder; kept subtle so the look stays on brand
+	// Doppler beaming: shared law with the battle sky Hollow Sun
 	float beam = cos(ang + tilt_dir);
-	c *= 1.0 + 0.45 * beam;
-	c = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);
-	c = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);
-	// the photon ring: thin, sharp, hugging the shadow, a little brighter on the approaching side
-	float rb1 = (th - 1.02) / 0.011;
-	float rb2 = (th - 1.06) / 0.05;
-	float ring = exp(-(rb1 * rb1)) * 3.2 * (1.0 + 0.25 * beam) + exp(-(rb2 * rb2)) * 0.35;
+	c = hs_apply_doppler(c, beam, 0.52);
+	// the photon ring: thin, sharp, hugging the shadow, pixel-aware via fwidth so it stays crisp at 4K
+	float rw = max(fwidth(th) * 1.1, 0.011);
+	float ring = hs_photon_ring_profile(th - 1.02, rw, max(rw * 4.5, 0.05)) * 3.2 * (1.0 + 0.25 * beam);
 	ALBEDO = (c * arc + vec3(1.0, 0.88, 0.68) * ring) * gain;
 	ALBEDO *= exposure_gain;
 }
