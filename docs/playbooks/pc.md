@@ -252,15 +252,16 @@ Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `
 Codex and Workhorse run local smoke after a clean agent exit. The delivery guard checks `Deliver to` (scope warnings
 stay warnings). Smoke checks changed text for em dashes and runs Godot's headless load-all check when a script or scene
 changes. It runs changed or named Node test files and headless Godot checks with no extra setup or arguments. Name a
-check's file on the issue's `Done when` line to include it. GPU checks, checks that need hosted setup, and the full
-standing suite and parity are not part of smoke. Each launched check has a short ceiling, with a shared nine-minute
-budget. The watchdog's existing pause while the game is open still applies. See `checks.txt` for timings and `result.txt` for the verdict.
+check's file on the issue's `Done when` line to include it. Smoke runs rules and campaign parity only when the job changes
+`godot/rules/` or a rules table. GPU checks, checks that need hosted setup, and the full standing suite are not part of
+smoke. Checks have individual ceilings and share a nine-minute budget. The watchdog's existing pause while the game is
+open still applies. See `checks.txt` for timings and `result.txt` for the verdict.
 
-Failed smoke does not stop the push itself, but a chain needs passing smoke and a confirmed real, non-partial push.
+A confirmed real, non-partial push releases the next job even if failed or timed-out smoke marks the push `unverified`.
 From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
 parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
-standing checks run memory lint when the change against pinned main touches FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE
-or the rulebook. Main pushes still run it.
+standing checks run the bookkeeping group (memory lint, doc check, seat facts and retired names) when the change touches
+FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE or the rulebook. Main pushes still run the group.
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 

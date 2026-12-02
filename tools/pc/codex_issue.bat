@@ -241,7 +241,7 @@ if errorlevel 1 goto :brieffail
 if "%ERRORLEVEL%"=="7" goto :nochange
 if errorlevel 1 goto :guardfail
 :haschange
-rem A chain needs passing local smoke and a confirmed non-partial push.
+rem A chain needs a confirmed real, non-partial push, even if local smoke fails.
 if defined PARTIAL goto :afterchecks
 if "%PC_RUNNER_TEST%"=="1" goto :afterchecks
 call :smoke
