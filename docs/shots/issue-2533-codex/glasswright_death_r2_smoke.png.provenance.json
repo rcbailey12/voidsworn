@@ -1,0 +1,271 @@
+{
+  "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+  "source_dirty": true,
+  "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+  "source_dirty_files": {
+    "tools/blender/vfx/pilot/bake_pilots.bat": "ff6e9581270cb53a99445b635cfdf0801e5a7964",
+    "tools/blender/vfx/pilot/bake_pilots.py": "dc2cebcc845a7d2c2d3ab88d924e0ef6bdebb1df",
+    "tools/blender/vfx/pilot/fracture_pilots.py": "1d6140a4f8d7992488dd276e45b34d166d4e299b",
+    "tools/blender/vfx/pilot/pack_pilots.py": "d914e4e3443468e7d6f88c07bb1df4413d15a5ee"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "glasswright_death_r2_smoke.png",
+  "date": "2026-12-01T14:59:01Z",
+  "sources": [
+    {
+      "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+      "source_dirty": true,
+      "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+      "source_dirty_files": {
+        "tools/blender/vfx/pilot/bake_pilots.bat": "ff6e9581270cb53a99445b635cfdf0801e5a7964",
+        "tools/blender/vfx/pilot/bake_pilots.py": "dc2cebcc845a7d2c2d3ab88d924e0ef6bdebb1df",
+        "tools/blender/vfx/pilot/fracture_pilots.py": "1d6140a4f8d7992488dd276e45b34d166d4e299b",
+        "tools/blender/vfx/pilot/pack_pilots.py": "d914e4e3443468e7d6f88c07bb1df4413d15a5ee"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+      "source_dirty": true,
+      "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+      "source_dirty_files": {
+        "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+        "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+        "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+        "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+        "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "r2_composite_source.png",
+      "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+      "source_dirty": true,
+      "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+      "stage": "paint proof",
+      "date": "2026-12-01T14:59:01Z",
+      "image_sha256": "570a9545689d85325d0eb34cd2bdec1c4c529d26e17bd6663e8c372d5f562405",
+      "sources": [
+        {
+          "source_commit": "713ff4712a598f316afca56317116d70c3d11659",
+          "source_dirty": true,
+          "source_diff_sha256": "fb186016efd21d598c72390d735b1fb6a0e7ca7953a4b16079f478bdedf84994",
+          "source_dirty_files": {
+            "tools/blender/vfx/pilot/bake_pilots.bat": "ff6e9581270cb53a99445b635cfdf0801e5a7964",
+            "tools/blender/vfx/pilot/bake_pilots.py": "dc2cebcc845a7d2c2d3ab88d924e0ef6bdebb1df",
+            "tools/blender/vfx/pilot/fracture_pilots.py": "1d6140a4f8d7992488dd276e45b34d166d4e299b",
+            "tools/blender/vfx/pilot/pack_pilots.py": "d914e4e3443468e7d6f88c07bb1df4413d15a5ee"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "glasswright_death_smoke.png",
+      "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+      "source_dirty": true,
+      "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+      "stage": "paint proof",
+      "date": "2026-12-01T05:32:26Z",
+      "image_sha256": "7aae82a80310055262f43265a376560cc555571b74c460a8f711726ab96503e0",
+      "sources": [
+        {
+          "source_commit": "c913a08d9fbac5faffe7778ca89ab35b506b027c",
+          "source_dirty": true,
+          "source_diff_sha256": "73836cf7316b5402adbf0226c1c2a93acbd670ddc9379dad4a79db3331c02787",
+          "source_dirty_files": {
+            "tools/blender/vfx/pack_death.py": "71503b56c3b90df8ca3e0ca92b98115571c0c717",
+            "tools/blender/vfx/pilot/bake_pilots.bat": "9243685ac29e5d344594c1e36d84b0abea93f632",
+            "tools/blender/vfx/pilot/bake_pilots.py": "67dd59fc1f40674abf568d0a53f8a3b2e733a2ff",
+            "tools/blender/vfx/pilot/pack_pilots.py": "402e52552ef1d86a5b06f443e964aec45d273fdf",
+            "tools/blender/vfx/route_common.py": "902e6244f934eff17805e742467c133af6dc8d87"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    499,
+    282,
+    561
+  ],
+  "strip_size": [
+    282,
+    62
+  ],
+  "strip_sha256": [
+    "9ece587a7872bef09bd6f35420f9c0462e816a7f55bcbee61b3486531abd230c"
+  ],
+  "stamp_template_sha256": "9ece587a7872bef09bd6f35420f9c0462e816a7f55bcbee61b3486531abd230c",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAA+CAIAAAB7m0N5AAAAy0lEQVR4nO3VMREAIBADwYeWCgP4l4mJK3cFpLvJOvcNUNjJCiAnKHknyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygql8+isAtmDdHvEAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "c8dbb379717c0bb7a1dec27b1a8379df23038a7685ef3709edc40e548cc4a283",
+  "bake_stage": "bake",
+  "bake_mode": "smoke bake, not final",
+  "pilot": "glasswright_death",
+  "revision": "r2",
+  "palette_sha256": "707b7fa3aa0061859712a6b2d8996f58aee939dd138cc05f1fca0696ed76e5c6",
+  "hull": {
+    "hull": "I15_11",
+    "sha256": "23b77a6cccc4368b189157d07595f8e8ce27c7dfe0f8f9641b729a84614caa1c",
+    "length_world": 14.5,
+    "source_material": "I15_11_hull"
+  },
+  "atlas_files": {
+    "flash": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 216,
+      "nonempty_frames": 2,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "glasswright_death/flash_color.png",
+          "bytes": 90420,
+          "sha256": "a3bddeba0262ec4e57f3e9b88f31fea1588dd3bca9ae556ff7415321508e6dda"
+        },
+        "flow": {
+          "name": "glasswright_death/flash_flow.png",
+          "bytes": 79741,
+          "sha256": "ca333401565236c717463772ccdc959c57eeeca0f6b0e51c53b503fe1ed8e3de"
+        },
+        "thickness": {
+          "name": "glasswright_death/flash_thickness.png",
+          "bytes": 88250,
+          "sha256": "21389817c8cb1f149b103c8666db008f6c17b82c3800bc375c00f570967aba68"
+        }
+      },
+      "max_alpha_per_frame": [
+        0,
+        216,
+        81,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "total_bytes": 258411,
+      "consumer": "flash.gd",
+      "use": "Camera-facing light, short life"
+    },
+    "core": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 194,
+      "nonempty_frames": 4,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "glasswright_death/core_color.png",
+          "bytes": 95245,
+          "sha256": "7a8ae816a31fa399903ad6625c99e4c7fbad858e683973e8288a51bf59c5979f"
+        },
+        "flow": {
+          "name": "glasswright_death/core_flow.png",
+          "bytes": 87493,
+          "sha256": "5e3264145e943d617b44d8464cfc4e068598a1d4c64f64463a5f2f32c8c23cce"
+        },
+        "thickness": {
+          "name": "glasswright_death/core_thickness.png",
+          "bytes": 96903,
+          "sha256": "6d93ae59bcd439f63805d4e39a98ab6d0cd4050912497e6b2792e2892730bef3"
+        }
+      },
+      "max_alpha_per_frame": [
+        0,
+        194,
+        161,
+        103,
+        53,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "total_bytes": 279641,
+      "consumer": "core.gd",
+      "use": "Camera-facing cooling light"
+    },
+    "sparks": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "flow_range_uv": 0.125,
+      "max_alpha": 255,
+      "nonempty_frames": 10,
+      "pixels": 1024,
+      "files": {
+        "color": {
+          "name": "glasswright_death/sparks_color.png",
+          "bytes": 77904,
+          "sha256": "edb720706a69a45b1f350c28754fa06336110211a13813f797a262b3a77cc081"
+        },
+        "flow": {
+          "name": "glasswright_death/sparks_flow.png",
+          "bytes": 90831,
+          "sha256": "407adda731e22348a571a7e34ff5074a220d1a93bfcbe986a4238851cc3bc4f1"
+        },
+        "thickness": {
+          "name": "glasswright_death/sparks_thickness.png",
+          "bytes": 78703,
+          "sha256": "e5ad8e5d280d371bae44c50243eb995a0b452eb8c70745bd5b3f954bf4e8164a"
+        }
+      },
+      "max_alpha_per_frame": [
+        0,
+        206,
+        255,
+        255,
+        255,
+        255,
+        234,
+        234,
+        147,
+        102,
+        31,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "total_bytes": 247438,
+      "consumer": "sparks.gd",
+      "use": "Compact moving motes"
+    }
+  },
+  "comparison": {
+    "frame": 3,
+    "camera_radius": 170,
+    "width_px": 153,
+    "fov": 45,
+    "viewport_height": 1080,
+    "offline": true
+  }
+}

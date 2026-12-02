@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/smoke_flow.png-a99f15b2609c3f0b9617ad8d2f003e78.ctex"
+
+[deps]
+source_file="res://fx/atlases/pilot/smoke_r2/sunward_heavy_hit/smoke_flow.png"
+dest_files=["res://.godot/imported/smoke_flow.png-a99f15b2609c3f0b9617ad8d2f003e78.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0
