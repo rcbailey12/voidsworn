@@ -231,7 +231,9 @@ function selectionSkips(checks, list) {
   for (const name of names) {
     const row = checks.find(c => c.name === name);
     const why = skipReason(name);
-    if (!row) throw new Error('--skip-rows names an unknown row: ' + name);
+    // PR 2754: a row this runner already left out (memory_lint_tests on a branch push with no doc changes, #2731) is
+    // not an error when select_checks.js may skip it; anything else unknown still fails.
+    if (!row) { if (why) continue; throw new Error('--skip-rows names an unknown row: ' + name); }
     if (!why || row.gate) throw new Error('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + name);
     skips.set(name, 'SKIP: ' + why);
   }
