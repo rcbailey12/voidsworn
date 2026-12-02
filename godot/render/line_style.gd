@@ -303,7 +303,28 @@ static func mark_col(m: Material) -> Color:
 # one band segment from a to b (the line's middle, in the board plane) into a SurfaceTool, MARK_QW wide, UV.x across it
 static func mark_band_into(st: SurfaceTool, a: Vector3, b: Vector3) -> void:
 	var side := (b - a).cross(Vector3.UP).normalized() * (MARK_QW * 0.5)
-	var p := [a - side, b - side, b + side, a + side]
+	_mark_band_quad(st, a, b, side, side)
+
+
+# A closed band around a flat loop with distinct neighbours and no reversals. Both pieces at a join use the same
+# cross-section. Its offset projects to half the band width along either edge normal, so the UV slope stays the same.
+static func mark_closed_band(pts: PackedVector3Array) -> ArrayMesh:
+	var joins := PackedVector3Array()
+	var prev := (pts[0] - pts[-1]).cross(Vector3.UP).normalized()
+	for i in pts.size():
+		var next := (pts[(i + 1) % pts.size()] - pts[i]).cross(Vector3.UP).normalized()
+		joins.append((prev + next) * (MARK_QW * 0.5 / (1.0 + prev.dot(next))))
+		prev = next
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in pts.size():
+		var j := (i + 1) % pts.size()
+		_mark_band_quad(st, pts[i], pts[j], joins[i], joins[j])
+	return st.commit()
+
+
+static func _mark_band_quad(st: SurfaceTool, a: Vector3, b: Vector3, side_a: Vector3, side_b: Vector3) -> void:
+	var p := [a - side_a, b - side_b, b + side_b, a + side_a]
 	var u := [0.0, 0.0, 1.0, 1.0]
 	for i in [0, 1, 2, 0, 2, 3]:
 		st.set_uv(Vector2(u[i], 0.0))
