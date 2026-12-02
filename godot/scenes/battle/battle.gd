@@ -1665,6 +1665,16 @@ func _make_views_sliced(gen: int) -> bool:
 			ok = await _ls_yield(gen, true)
 			if not ok:
 				return false
+			# Build real drop-line visuals on off-plane hulls before warm-up so line_style
+			# quad/dot shaders compile and specialize inside ship_warm instead of on attach.
+			if not title_backdrop and gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship") \
+					and absf(ALT_BAND.height(u)) >= ShipView.DROP_MIN:
+				sv.prepare_drop()
+				if sv.drop != null and not look_shader_sigs.has(&"fx_drop"):
+					look_shader_sigs[&"fx_drop"] = true
+					ok = await _ls_yield(gen, true)
+					if not ok:
+						return false
 			# Use the existing title/battle pipeline warm-up before attaching the
 			# painted kit. Combat also needs its lit and shadow variants.
 			var label: String = ("title ship " if title_backdrop else "battle ship ") + sv.code
@@ -1677,6 +1687,10 @@ func _make_views_sliced(gen: int) -> bool:
 				warm_nodes.append(sv.ring)
 			if sv.marker != null:
 				warm_nodes.append(sv.marker)
+			if sv.drop != null:
+				warm_nodes.append(sv.drop)
+			if sv.drop_dot != null:
+				warm_nodes.append(sv.drop_dot)
 			ok = await stage.warm_meshes(self, warm_nodes, label, func() -> bool: return gen == _build_gen,
 				not title_backdrop, _ls_yield.bind(gen, true), key_light, sv)
 			if not ok or gen != _build_gen or not is_inside_tree():

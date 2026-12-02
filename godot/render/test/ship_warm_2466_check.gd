@@ -63,6 +63,54 @@ func _run() -> void:
 	var g1 := StandardMaterial3D.new()
 	g1.grow = true
 	_check(STAGE_IN.shader_sig(g0) != STAGE_IN.shader_sig(g1), "shader_sig distinguishes grow")
+	var ch0 := StandardMaterial3D.new()
+	var ch1 := StandardMaterial3D.new()
+	ch1.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	var ch2 := StandardMaterial3D.new()
+	ch2.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	var ch3 := StandardMaterial3D.new()
+	ch3.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_ALPHA
+	_check(STAGE_IN.shader_sig(ch0) != STAGE_IN.shader_sig(ch1)
+		and STAGE_IN.shader_sig(ch0) != STAGE_IN.shader_sig(ch2)
+		and STAGE_IN.shader_sig(ch0) != STAGE_IN.shader_sig(ch3),
+		"shader_sig distinguishes metallic/roughness/ao texture channels")
+
+	# 2b. _warm_viewport keeps the proxy triangle inside [near, far] even when battle_cam.near is 15.0.
+	var vp_host := Node3D.new()
+	root.add_child(vp_host)
+	var fake_cam := Camera3D.new()
+	fake_cam.near = 15.0
+	fake_cam.far = 2500.0
+	fake_cam.fov = 45.0
+	var fake_env := Environment.new()
+	fake_cam.environment = fake_env
+	vp_host.add_child(fake_cam)
+	var warm_vp := STAGE_IN._warm_viewport(vp_host, null, fake_cam)
+	var warm_cam: Camera3D = null
+	for child in warm_vp.get_children():
+		if child is Camera3D:
+			warm_cam = child as Camera3D
+			break
+	_check(warm_cam != null and warm_cam.near <= 1.0 and warm_cam.near < warm_cam.position.z and warm_cam.far > warm_cam.position.z,
+		"_warm_viewport keeps proxy at z=0 inside camera [near, far] even when battle_cam.near=15")
+	_check(warm_vp.world_3d != null and warm_vp.world_3d.environment == fake_env,
+		"_warm_viewport copies battle environment to world_3d")
+	vp_host.free()
+
+	# 2c. ShipView.prepare_drop builds real QuadMesh/PlaneMesh drop visuals that StageIn can warm.
+	var drop_sv := SHIP_VIEW.new()
+	drop_sv.process_mode = Node.PROCESS_MODE_DISABLED
+	drop_sv.prepare_drop()
+	_check(drop_sv.drop != null and drop_sv.drop_dot != null and not drop_sv.drop.visible and not drop_sv.drop_dot.visible,
+		"prepare_drop creates hidden fx_drop and fx_drop_dot when band_y is 0")
+	if drop_sv.drop != null and drop_sv.drop_dot != null:
+		for pm_mi: MeshInstance3D in [drop_sv.drop, drop_sv.drop_dot]:
+			var raw := RenderingServer.mesh_get_surface(pm_mi.mesh.get_rid(), 0)
+			var p_fmt := int(raw.get("format", 0))
+			var p_tri := STAGE_IN._triangle(p_fmt, 0)
+			_check(int(raw.get("primitive", -1)) == Mesh.PRIMITIVE_TRIANGLES and p_tri != null and p_tri.get_surface_count() == 1,
+				"StageIn._triangle supports PrimitiveMesh %s" % pm_mi.name)
+	drop_sv.free()
 
 	# 3. ShipView.setup_look paces unseen shader signatures to one per call.
 	var m_a1 := StandardMaterial3D.new()

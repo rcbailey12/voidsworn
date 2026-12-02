@@ -1148,10 +1148,104 @@ static func _read_geometry_surface(read: Array) -> void:
 	if read[2] == -1:
 		surfaces.append([-1, mesh.get_faces(), PackedInt32Array(), false, false])
 		return
+	var array_mesh := mesh as ArrayMesh
+	if array_mesh != null and array_mesh.get_blend_shape_count() == 0:
+		var raw := RenderingServer.mesh_get_surface(array_mesh.get_rid(), read[2])
+		var packed := _pack_raw_geometry_surface(raw)
+		if not packed.is_empty():
+			surfaces.append([read[3], packed, PackedInt32Array(), read[4], read[5]])
+			return
 	var arrays := mesh.surface_get_arrays(read[2])
 	if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 		surfaces.append([read[3], arrays[Mesh.ARRAY_VERTEX], indices, read[4], read[5]])
+
+
+# Pull only packed position and index bytes on the main thread so large hulls
+# decode vertices on the worker thread instead of unpacking unused attributes.
+static func _pack_raw_geometry_surface(raw: Dictionary) -> Dictionary:
+	if raw.is_empty():
+		return {}
+	var fmt := int(raw.get("format", 0))
+	if (fmt & Mesh.ARRAY_FORMAT_VERTEX) == 0 or (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES) != 0:
+		return {}
+	if (fmt & Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE) != 0:
+		return {}
+	var ver_mask := RenderingServer.ARRAY_FLAG_FORMAT_VERSION_MASK << RenderingServer.ARRAY_FLAG_FORMAT_VERSION_SHIFT
+	if (fmt & ver_mask) != RenderingServer.ARRAY_FLAG_FORMAT_CURRENT_VERSION:
+		return {}
+	var vcnt := int(raw.get("vertex_count", 0))
+	if vcnt <= 0:
+		return {}
+	var compressed := (fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0
+	if compressed and (fmt & Mesh.ARRAY_FORMAT_NORMAL) == 0:
+		return {}
+	var vb = raw.get("vertex_data")
+	var pos_stride := 8 if compressed else 12
+	if not (vb is PackedByteArray) or (vb as PackedByteArray).size() < vcnt * pos_stride:
+		return {}
+	var icnt := int(raw.get("index_count", 0))
+	var ib: PackedByteArray = raw.get("index_data", PackedByteArray()) if raw.get("index_data") is PackedByteArray else PackedByteArray()
+	if icnt > 0 and ib.size() != icnt * 2 and ib.size() != icnt * 4:
+		return {}
+	var aabb = raw.get("aabb")
+	if compressed and not (aabb is AABB):
+		return {}
+	return {
+		"vertex_data": vb,
+		"index_data": ib if icnt > 0 else PackedByteArray(),
+		"vertex_count": vcnt,
+		"index_count": icnt,
+		"compressed": compressed,
+		"aabb": aabb if aabb is AABB else AABB(),
+	}
+
+
+static func _decode_raw_vertices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedVector3Array:
+	var vb: PackedByteArray = packed["vertex_data"]
+	var vcnt: int = packed["vertex_count"]
+	var out := PackedVector3Array()
+	out.resize(vcnt)
+	if bool(packed["compressed"]):
+		var aabb: AABB = packed["aabb"]
+		var px := aabb.position.x
+		var py := aabb.position.y
+		var pz := aabb.position.z
+		var sx := aabb.size.x / 65535.0
+		var sy := aabb.size.y / 65535.0
+		var sz := aabb.size.z / 65535.0
+		for i in vcnt:
+			if cancel != null and (i & 4095) == 0 and cancel.stopped():
+				return PackedVector3Array()
+			var o := i * 8
+			out[i] = Vector3(float(vb.decode_u16(o)) * sx + px, float(vb.decode_u16(o + 2)) * sy + py, float(vb.decode_u16(o + 4)) * sz + pz)
+	else:
+		for i in vcnt:
+			if cancel != null and (i & 4095) == 0 and cancel.stopped():
+				return PackedVector3Array()
+			var o := i * 12
+			out[i] = Vector3(vb.decode_float(o), vb.decode_float(o + 4), vb.decode_float(o + 8))
+	return out
+
+
+static func _decode_raw_indices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedInt32Array:
+	var icnt: int = packed["index_count"]
+	if icnt <= 0:
+		return PackedInt32Array()
+	var ib: PackedByteArray = packed["index_data"]
+	var out := PackedInt32Array()
+	out.resize(icnt)
+	if ib.size() == icnt * 2:
+		for i in icnt:
+			if cancel != null and (i & 8191) == 0 and cancel.stopped():
+				return PackedInt32Array()
+			out[i] = ib.decode_u16(i * 2)
+	elif ib.size() == icnt * 4:
+		for i in icnt:
+			if cancel != null and (i & 8191) == 0 and cancel.stopped():
+				return PackedInt32Array()
+			out[i] = ib.decode_u32(i * 4)
+	return out
 
 
 static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
@@ -1180,8 +1274,19 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 			if cancel != null and cancel.stopped():
 				return {}
 			var start: int = (faces.size() + part_faces.size()) / 3
-			var v: PackedVector3Array = surf[1]
-			var idx: PackedInt32Array = surf[2]
+			var v: PackedVector3Array
+			var idx: PackedInt32Array
+			if surf[1] is Dictionary:
+				var packed: Dictionary = surf[1]
+				v = _decode_raw_vertices(packed, cancel)
+				if cancel != null and cancel.stopped():
+					return {}
+				idx = _decode_raw_indices(packed, cancel)
+				if cancel != null and cancel.stopped():
+					return {}
+			else:
+				v = surf[1]
+				idx = surf[2]
 			var strip: bool = surf[3]
 			# Mesh.get_faces() goes through a native TriangleMesh, which snaps in
 			# mesh space first. The authored-interior path used raw outside arrays.

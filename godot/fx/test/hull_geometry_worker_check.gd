@@ -72,5 +72,56 @@ func _run() -> void:
 		ok = ok and worker._contact_rng.state == fresh_contact.state
 	ok = ok and checks[0] == 4   # only the cancelled attempt and the geometry miss checkpoint the surfaces
 	ship.free()
+
+	# Issue 2466: raw mesh_get_surface byte decode on the worker matches surface_get_arrays
+	# for compressed u16, uncompressed u16, non-indexed, and >65535-vertex u32 surfaces.
+	for cfg in [
+		[0, true, 16],
+		[Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES, true, 16],
+		[Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES, false, 18],
+		[Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES, true, 70000],
+	]:
+		var flags: int = cfg[0]
+		var indexed: bool = cfg[1]
+		var n: int = cfg[2]
+		var verts := PackedVector3Array()
+		var norms := PackedVector3Array()
+		var tangs := PackedFloat32Array()
+		var uvs := PackedVector2Array()
+		verts.resize(n)
+		norms.resize(n)
+		tangs.resize(n * 4)
+		uvs.resize(n)
+		for i in n:
+			verts[i] = Vector3(float(i % 97) * 0.13 - 5.0, float((i / 97) % 83) * 0.17 - 3.0, float(i / 8000) * 0.21 - 1.0)
+			norms[i] = Vector3.UP
+			tangs[i * 4] = 1.0
+			tangs[i * 4 + 3] = 1.0
+			uvs[i] = Vector2(0.25, 0.75)
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = verts
+		arr[Mesh.ARRAY_NORMAL] = norms
+		arr[Mesh.ARRAY_TANGENT] = tangs
+		arr[Mesh.ARRAY_TEX_UV] = uvs
+		if indexed:
+			arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, n - 1])
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+		var raw := RenderingServer.mesh_get_surface(am.get_rid(), 0)
+		var packed := HULL._pack_raw_geometry_surface(raw)
+		if packed.is_empty():
+			ok = false
+			continue
+		var ref_arr := am.surface_get_arrays(0)
+		var ref_v: PackedVector3Array = ref_arr[Mesh.ARRAY_VERTEX]
+		var ref_i: PackedInt32Array = ref_arr[Mesh.ARRAY_INDEX] if ref_arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var dec_v := HULL._decode_raw_vertices(packed)
+		var dec_i := HULL._decode_raw_indices(packed)
+		ok = ok and not packed.is_empty() and dec_v.size() == ref_v.size() and dec_i == ref_i
+		for j in [0, 1, 2, n / 2, n - 1]:
+			if j < dec_v.size():
+				ok = ok and dec_v[j].distance_to(ref_v[j]) < 1e-4
+
 	print("PASS sliced geometry and seeded samples match inline" if ok else "FAIL sliced geometry or seeded samples differ")
 	quit(0 if ok else 1)

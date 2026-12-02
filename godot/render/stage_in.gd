@@ -59,21 +59,33 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 	var tree := host.get_tree()
 	for source in nodes:
 		var mi := source as MeshInstance3D
-		var mesh := (mi.mesh if mi != null else source) as ArrayMesh
-		if mesh == null or (mi != null and mi.skin != null) or mesh.get_blend_shape_count() > 0:
+		var mesh := (mi.mesh if mi != null else source) as Mesh
+		var array_mesh := mesh as ArrayMesh
+		var prim_mesh := mesh as PrimitiveMesh
+		if (array_mesh == null and prim_mesh == null) or (mi != null and mi.skin != null):
+			continue
+		if array_mesh != null and array_mesh.get_blend_shape_count() > 0:
 			continue
 		var cast_shadow := (mi.cast_shadow if mi != null else GeometryInstance3D.SHADOW_CASTING_SETTING_ON) if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var gi_mode := mi.gi_mode if mi != null else GeometryInstance3D.GI_MODE_STATIC
 		var overlay := mi.material_overlay if mi != null else null
 		var mirrored := _is_mirrored(mi, root_node)
-		for surface in mesh.get_surface_count():
-			var fmt := mesh.surface_get_format(surface)
-			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
-				continue
+		var surf_count := array_mesh.get_surface_count() if array_mesh != null else 1
+		for surface in surf_count:
+			var fmt := 0
+			if array_mesh != null:
+				if array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = array_mesh.surface_get_format(surface)
+			else:
+				var raw := RenderingServer.mesh_get_surface(prim_mesh.get_rid(), 0)
+				if int(raw.get("primitive", -1)) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = int(raw.get("format", 0))
 			var mat := mi.get_active_material(surface) if mi != null else mesh.surface_get_material(surface)
 			if mat == null:
 				continue
-			var shadow_fmt := _shadow_format(mesh, surface) if cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF else 0
+			var shadow_fmt := _shadow_format(array_mesh, surface) if array_mesh != null and cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF else 0
 			var key := "%s:%s:%d:%d:%d:%d:%s:%s" % [_warm_material_key(mat), _warm_material_key(overlay), fmt, shadow_fmt,
 				cast_shadow, gi_mode, mirrored, lit]
 			if _warmed.has(key):
@@ -95,7 +107,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 					var parent: Node = viewport if viewport != null else host
 					parent.add_child(warm)
 					cleanup = viewport if viewport != null else warm
-			var s := 0.3 if lit else 0.001
+			var s := 0.5 if lit else 0.001
 			warm.scale = Vector3(s, s, -s if mirrored else s)
 			warm.cast_shadow = cast_shadow
 			warm.gi_mode = gi_mode
@@ -105,7 +117,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 			if viewport != null:
 				viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 			SKEEP.event("%s warm %s surface %d/%d (%s fmt %x shadow %x cast %d)" % [
-				label, mi.name if mi != null else mesh.resource_name, surface, mesh.get_surface_count(),
+				label, mi.name if mi != null else mesh.resource_name, surface, surf_count,
 				_warm_shader_name(mat), fmt, shadow_fmt, cast_shadow])
 			var continued := true
 			if step_frame.is_valid():
@@ -169,9 +181,11 @@ static func _warm_viewport_key(host: Node3D, key_light: DirectionalLight3D, batt
 
 static func _warm_viewport(host: Node3D, key_light: DirectionalLight3D = null, battle_cam: Camera3D = null) -> SubViewport:
 	var source := host.get_viewport()
+	var env := battle_cam.environment if (battle_cam != null and battle_cam.environment != null) else host.get_world_3d().environment
 	var vp := SubViewport.new()
 	vp.size = Vector2i(64, 64)
 	vp.world_3d = World3D.new()
+	vp.world_3d.environment = env
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	vp.msaa_3d = source.msaa_3d
 	vp.screen_space_aa = source.screen_space_aa
@@ -183,12 +197,14 @@ static func _warm_viewport(host: Node3D, key_light: DirectionalLight3D = null, b
 	host.add_child(vp)
 	var camera := Camera3D.new()
 	camera.cull_mask = BIT
-	camera.environment = battle_cam.environment if (battle_cam != null and battle_cam.environment != null) else host.get_world_3d().environment
+	camera.environment = env
 	camera.position = Vector3(0, 0, 2)
+	# Keep the warm triangle inside the clip range: battle_cam.near reaches 15 m at orbit distance,
+	# which clipped the proxy at z = 0 behind the near plane and skipped all specialization compiles.
+	camera.near = 0.5
+	camera.far = 100.0
 	if battle_cam != null:
 		camera.fov = battle_cam.fov
-		camera.near = battle_cam.near
-		camera.far = battle_cam.far
 	vp.add_child(camera)
 	camera.make_current()
 	var light := DirectionalLight3D.new() if key_light == null else key_light.duplicate(0) as DirectionalLight3D
@@ -286,6 +302,7 @@ static func shader_sig(bm: BaseMaterial3D) -> String:
 		str(bm.depth_draw_mode), str(bm.shading_mode), str(bm.diffuse_mode), str(bm.specular_mode), str(bm.texture_filter),
 		str(bm.billboard_mode), str(bm.detail_blend_mode), str(bm.detail_uv_layer), str(bm.distance_fade_mode),
 		str(bm.alpha_antialiasing_mode), str(bm.emission_operator), str(bm.texture_repeat),
+		str(bm.metallic_texture_channel), str(bm.roughness_texture_channel), str(bm.ao_texture_channel),
 		str(bm.stencil_mode), str(bm.stencil_flags), str(bm.stencil_compare),
 		str(bm.grow), str(bm.proximity_fade_enabled)])
 	var bits := ""

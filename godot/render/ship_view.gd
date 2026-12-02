@@ -791,6 +791,14 @@ func set_band(y: float) -> void:
 	_drop_step(0.0)
 
 
+# Issue 2466: build the real drop-line and anchor-dot meshes before warm-up on off-plane
+# hulls so their shaders warm in ship_warm instead of on the first post-attach frame.
+func prepare_drop() -> void:
+	if drop == null:
+		_make_drop()
+	_draw_drop()
+
+
 func set_hot(on: bool) -> void:
 	_drop_hover = on
 	drop_hot_target = 1.0 if (_drop_hover or _drop_sel) else 0.0
