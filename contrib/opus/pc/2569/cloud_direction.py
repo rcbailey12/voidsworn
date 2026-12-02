@@ -189,11 +189,8 @@ def main():
             env.pop('GW_MIX', None)
             env.pop('R209_TUNE_JSON', None)
             for side in SIDES:
-                if side == 'control':
-                    env['R209_PAINT_VARIANT'] = 'control'
-                else:
-                    # Leave unset to prove Option A is default-on for the six pilot hulls.
-                    env.pop('R209_PAINT_VARIANT', None)
+                # R526: Option A is opt-in for the six pilots (unset keeps the old finish on every recipe).
+                env['R209_PAINT_VARIANT'] = side
                 env['R209_EXPECT_VARIANT'] = side
                 path = temp / code / side
                 with tempfile.TemporaryDirectory(prefix='r509-bake-', dir=temp) as work:

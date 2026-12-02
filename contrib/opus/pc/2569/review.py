@@ -1,4 +1,4 @@
-"""R523 pilot review sheets (Control vs default Option A finish detail) and cache check."""
+"""R523/R526 pilot review sheets (Control vs opt-in Option A finish detail) and cache check."""
 
 import hashlib
 import json
@@ -17,10 +17,10 @@ PILOTS = {
     'V16_37': 'voidsworn_S10', 'H10_23': 'hegemony_H10', 'D21_23': 'deathless_E12',
     'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
 }
-SIDES = {'control': 'Control | old finish', 'contrast_a': 'A | Finish detail (default)'}
-# PC only: installed baseline beside Control (same rebuild) and default Option A finish detail.
+SIDES = {'control': 'Control | old finish', 'contrast_a': 'A | Finish detail'}
+# PC only: installed baseline beside Control (same rebuild) and opt-in Option A finish detail.
 PC_SIDES = {'today': 'Today | installed', 'control': 'Control | old finish, same rebuild',
-            'contrast_a': 'A | Finish detail (default)'}
+            'contrast_a': 'A | Finish detail'}
 CLOUD = 'cloud direction check'
 PC = 'pre-merge capture'
 

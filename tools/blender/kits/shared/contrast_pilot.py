@@ -1,8 +1,10 @@
-"""R523, finish-detail layout (Option A) active by default for the six pilot hulls.
+"""R523/R526, opt-in finish-detail layout (Option A) for the six pilot hulls.
 
-Distances are in ship lengths. Option A is gated strictly on the six pilot recipes in
-R209_SHIP. Set R209_PAINT_VARIANT=control to compare against the pre-R523 baseline;
-any other value is rejected during the six-pilot run.
+Distances are in ship lengths. R526 keeps the old finish on ordinary bakes until a whole
+faction is ready: leaving R209_PAINT_VARIANT unset keeps the old finish on every recipe,
+including the six pilots. Set R209_PAINT_VARIANT=contrast_a to enable Option A on the six
+pilot recipes in R209_SHIP (rejected on non-pilots), or R209_PAINT_VARIANT=control for an
+explicit baseline capture.
 """
 
 import json
@@ -20,7 +22,7 @@ PILOT_RECIPES = {
 }
 PILOT_CELLS = frozenset(PILOT_RECIPES.values())
 PILOT_SHIPS = frozenset(PILOT_RECIPES)
-VARIANTS = ('control',)
+VARIANTS = ('contrast_a', 'control')
 ENV = 'R209_PAINT_VARIANT'
 _CURRENT_CELL = None
 
@@ -114,12 +116,15 @@ def is_pilot(cell=None):
 
 
 def variant(cell=None):
-    """Return 'contrast_a' when Option A finish detail is active for a pilot recipe, else ''."""
+    """Return 'contrast_a' only when explicitly opted in on one of the six pilot recipes."""
     env = _env_variant()
     pilot = is_pilot(cell)
-    if env == 'control':
-        return ''
-    return 'contrast_a' if pilot else ''
+    if env == 'contrast_a':
+        if not pilot:
+            ship = os.environ.get('R209_SHIP', '').strip() or '<unset>'
+            raise ValueError(f'{ENV}=contrast_a is restricted to the six pilot recipes (got {ship!r})')
+        return 'contrast_a'
+    return ''
 
 
 def active(cell=None):
@@ -127,12 +132,12 @@ def active(cell=None):
 
 
 def report_variant(cell=None):
-    """Label recorded in bake JSON: 'contrast_a', 'control', or '' for untouched non-pilots."""
+    """Label recorded in bake JSON: 'contrast_a', 'control', or '' for ordinary default bakes."""
     env = _env_variant()
-    pilot = is_pilot(cell)
+    active_variant = variant(cell)
     if env == 'control':
         return 'control'
-    return 'contrast_a' if pilot else ''
+    return active_variant
 
 
 def prepare(stack, cell=None):

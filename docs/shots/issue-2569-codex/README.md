@@ -1,8 +1,8 @@
-# R523 finish detail pilots (Option A only)
+# R523/R526 finish detail pilots (Option A, opt-in)
 
-Option B (faction colour bands) is removed. Option A (finish detail that makes existing paneling, materials, seams, edge wear, and recesses pop while preserving each faction's colour scheme) is now **default-on for the six pilot hulls only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Every other hull is untouched when `R209_PAINT_VARIANT` is unset.
+Option B (faction colour bands) is removed. Under R526, the new finish ships only once a whole faction has it, so Option A (finish detail that makes existing paneling, materials, seams, edge wear, and recesses pop while preserving each faction's colour scheme) is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
 
-Pass `R209_PAINT_VARIANT=control` to compare against the pre-R523 baseline. Option A is gated strictly on the six pilot recipes in `R209_SHIP` (with mismatched CLI cell labels rejected); any other `R209_PAINT_VARIANT` value is rejected during the six-pilot run.
+Set `R209_PAINT_VARIANT=contrast_a` to enable Option A on one of the six pilot recipes in `R209_SHIP` (rejected on non-pilots and on mismatched CLI cell labels), or `R209_PAINT_VARIANT=control` for an explicit baseline comparison. `contrast_b` is rejected.
 
 | Hull | Faction | Option A finish detail (preserves existing colour scheme) |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Pass `R209_PAINT_VARIANT=control` to compare against the pre-R523 baseline. Opti
 
 ## Measured 1024 Cycles CPU proof (all 12 bakes passed `detail_check.py`)
 
-Non-background ship silhouette mean absolute RGB difference (0 to 255, with p90 in parentheses) for default Option A (`R209_PAINT_VARIANT` unset) vs Control (`R209_PAINT_VARIANT=control`):
+Non-background ship silhouette mean absolute RGB difference (0 to 255, with p90 in parentheses) for opt-in Option A (`R209_PAINT_VARIANT=contrast_a`) vs Control (`R209_PAINT_VARIANT=control`):
 
 | Hull | Cam 170 A vs Control | Cam 26 A vs Control | Close hero A vs Control | `detail_check` (Control + A) |
 | --- | ---: | ---: | ---: | --- |
@@ -34,8 +34,8 @@ On a cloud or CPU Blender 4.5 worker with Pillow and SciPy, run from a clean che
 python contrib/opus/pc/2569/cloud_direction.py /path/to/blender docs/shots/issue-2569-codex --pilot V16_37 --check-detail
 ```
 
-Omit `--pilot` to render all six hulls. Each sheet stamps the camera 170 true-pixel crop, camera 26 fitted view, and close hero view for Control beside default Option A above a reserved provenance footer (`1040 x 707`, `<= 720 px`).
+Omit `--pilot` to render all six hulls. Each sheet stamps the camera 170 true-pixel crop, camera 26 fitted view, and close hero view for Control beside opt-in Option A above a reserved provenance footer (`1040 x 707`, `<= 720 px`).
 
 ## Board pick on the PC
 
-After review and GPU clearance, double-click `contrib/opus/pc/2569/contrast_pilots.bat` from the reviewed checkout. It runs only `ship_job`'s paint stage for `control` (`R209_PAINT_VARIANT=control`) and default Option A (`R209_PAINT_VARIANT` unset), converts the result to review-only GLBs, and builds six stamped `look_bench` comparisons (`Today | installed`, `Control | old finish, same rebuild`, and `A | Finish detail (default)` at cameras 170 and 26, `1560 x 713`). Nothing is installed or published.
+After review and GPU clearance, double-click `contrib/opus/pc/2569/contrast_pilots.bat` from the reviewed checkout. It runs only `ship_job`'s paint stage for `control` (`R209_PAINT_VARIANT=control`) and opt-in Option A (`R209_PAINT_VARIANT=contrast_a`), converts the result to review-only GLBs, and builds six stamped `look_bench` comparisons (`Today | installed`, `Control | old finish, same rebuild`, and `A | Finish detail` at cameras 170 and 26, `1560 x 713`). Nothing is installed or published.

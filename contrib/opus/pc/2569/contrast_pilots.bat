@@ -78,9 +78,8 @@ exit /b 0
 
 :paint
 setlocal
-rem R523: Option A is default-on for the six pilots (leave R209_PAINT_VARIANT unset); pass control for the pre-R523 baseline.
-set "R209_PAINT_VARIANT="
-if "%~1"=="control" set "R209_PAINT_VARIANT=control"
+rem R526: Option A is opt-in for the six pilot recipes only; ordinary bakes keep the old finish when unset.
+set "R209_PAINT_VARIANT=%~1"
 set "R209_PAINT_ROOT=%OUT%\paint\%~1"
 set "R209_PARTS_RES="
 set "SHIP=%~2"

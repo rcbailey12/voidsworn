@@ -102,69 +102,120 @@ class TestContrastPilotGains(unittest.TestCase):
                 gains=((.52, .52, .56), (1.92, 1.92, 2.04)),
             )
 
-        with EnvGuard(ship=SHIPS / 'voidsworn_S10.json'):
+        with EnvGuard(ship=SHIPS / 'voidsworn_S10.json', variant='contrast_a'):
             with self.assertRaises(ValueError):
                 cp.prepare(BadStack, 'S10')
 
 
 class TestContrastPilotGating(unittest.TestCase):
-    """Point 2: Gate on actual recipe, reject mismatched cell, keep Control as only switch."""
+    """R526: Option A is opt-in for the six pilot recipes; unset keeps the old finish."""
 
-    def test_all_46_recipes_default_gating(self):
+    def test_unset_flag_keeps_old_finish_on_all_46_recipes_including_pilots(self):
         recipes = sorted(p for p in SHIPS.glob('*.json') if not p.name.startswith('_'))
         self.assertGreaterEqual(len(recipes), 40)
         for p in recipes:
             data = json.loads(p.read_text(encoding='utf-8'))
             cell = data.get('cell')
             want_pilot = p.stem in PILOTS
-            with EnvGuard(ship=p):
+            with EnvGuard(ship=p, variant=None):
                 self.assertEqual(cp.is_pilot(cell), want_pilot, f'{p.stem} ({cell})')
-                self.assertEqual(cp.variant(cell), 'contrast_a' if want_pilot else '', f'{p.stem} ({cell})')
-                self.assertEqual(cp.report_variant(cell), 'contrast_a' if want_pilot else '', f'{p.stem} ({cell})')
+                self.assertEqual(cp.variant(cell), '', f'{p.stem} ({cell}): unset must keep old finish')
+                self.assertFalse(cp.active(cell), f'{p.stem} ({cell}): unset must not activate A')
+                self.assertEqual(cp.report_variant(cell), '', f'{p.stem} ({cell}): unset report_variant')
+
+    def test_explicit_contrast_a_activates_six_pilots_and_rejects_non_pilots(self):
+        recipes = sorted(p for p in SHIPS.glob('*.json') if not p.name.startswith('_'))
+        for p in recipes:
+            data = json.loads(p.read_text(encoding='utf-8'))
+            cell = data.get('cell')
+            with EnvGuard(ship=p, variant='contrast_a'):
+                if p.stem in PILOTS:
+                    self.assertEqual(cp.variant(cell), 'contrast_a', f'{p.stem} ({cell})')
+                    self.assertTrue(cp.active(cell), f'{p.stem} ({cell})')
+                    self.assertEqual(cp.report_variant(cell), 'contrast_a', f'{p.stem} ({cell})')
+                else:
+                    with self.assertRaises(ValueError, msg=f'non-pilot {p.stem} with contrast_a must raise'):
+                        cp.variant(cell)
 
     def test_non_pilot_recipe_with_pilot_cli_cell_is_rejected(self):
         for ship_name, bad_cell in (('corsair_A16.json', 'S10'), ('deathless_E12_turreted.json', 'E12')):
-            with EnvGuard(ship=SHIPS / ship_name):
-                with self.assertRaises(ValueError, msg=f'{ship_name} with cell={bad_cell!r} must raise'):
-                    cp.is_pilot(bad_cell)
-                with self.assertRaises(ValueError, msg=f'{ship_name} prepare cell={bad_cell!r} must raise'):
-                    cp.prepare(load_stack('hullbreakers'), bad_cell)
+            for var in (None, 'control', 'contrast_a'):
+                with EnvGuard(ship=SHIPS / ship_name, variant=var):
+                    with self.assertRaises(ValueError, msg=f'{ship_name} cell={bad_cell!r} var={var!r} must raise'):
+                        cp.is_pilot(bad_cell)
+                    with self.assertRaises(ValueError, msg=f'{ship_name} prepare cell={bad_cell!r} var={var!r} must raise'):
+                        cp.prepare(load_stack('hullbreakers'), bad_cell)
 
     def test_pilot_recipe_with_mismatched_cli_cell_is_rejected(self):
-        with EnvGuard(ship=SHIPS / 'voidsworn_S10.json'):
-            with self.assertRaises(ValueError):
-                cp.is_pilot('A16')
-            with self.assertRaises(ValueError):
-                cp.prepare(load_stack('voidsworn'), 'H10')
+        for var in (None, 'control', 'contrast_a'):
+            with EnvGuard(ship=SHIPS / 'voidsworn_S10.json', variant=var):
+                with self.assertRaises(ValueError):
+                    cp.is_pilot('A16')
+                with self.assertRaises(ValueError):
+                    cp.prepare(load_stack('voidsworn'), 'H10')
 
     def test_bare_pilot_cell_without_recipe_does_not_activate(self):
-        with EnvGuard(ship=None):
+        with EnvGuard(ship=None, variant=None):
             self.assertFalse(cp.is_pilot('S10'))
             self.assertEqual(cp.variant('S10'), '')
             self.assertFalse(cp.active('S10'))
+        with EnvGuard(ship=None, variant='contrast_a'):
+            with self.assertRaises(ValueError):
+                cp.variant('S10')
 
-    def test_control_is_only_comparison_switch(self):
-        with EnvGuard(ship=SHIPS / 'voidsworn_S10.json', variant='control'):
-            self.assertFalse(cp.active('S10'))
-            self.assertEqual(cp.variant('S10'), '')
-            self.assertEqual(cp.report_variant('S10'), 'control')
+    def test_control_accepted_and_contrast_b_rejected(self):
+        for ship_name, cell in (('voidsworn_S10.json', 'S10'), ('corsair_A16.json', 'A16')):
+            with EnvGuard(ship=SHIPS / ship_name, variant='control'):
+                self.assertFalse(cp.active(cell))
+                self.assertEqual(cp.variant(cell), '')
+                self.assertEqual(cp.report_variant(cell), 'control')
+            with EnvGuard(ship=SHIPS / ship_name, variant='contrast_b'):
+                with self.assertRaises(ValueError, msg=f'{ship_name} contrast_b must raise'):
+                    cp.variant(cell)
 
-        for ship_name, cell in (('corsair_A16.json', 'A16'), ('voidsworn_S10.json', 'S10')):
-            for bad in ('contrast_a', 'contrast_b'):
-                with EnvGuard(ship=SHIPS / ship_name, variant=bad):
-                    with self.assertRaises(ValueError, msg=f'{ship_name} variant={bad!r} must raise'):
-                        cp.variant(cell)
+    def test_recipe_cache_reads_once_per_path(self):
+        """Board 1289ac32 cache: repeated calls for one recipe path do not reopen the JSON."""
+        reads = 0
+        orig = cp._read_recipe
+
+        def counting_read(ship):
+            nonlocal reads
+            reads += 1
+            return orig(ship)
+
+        cp._RECIPE_CACHE.clear()
+        cp._read_recipe = counting_read
+        try:
+            with EnvGuard(ship=SHIPS / 'ithar_GP1.json', variant='contrast_a'):
+                for _ in range(10):
+                    self.assertTrue(cp.active())
+            self.assertEqual(reads, 1, f'expected 1 recipe JSON read, got {reads}')
+        finally:
+            cp._read_recipe = orig
+            cp._RECIPE_CACHE.clear()
 
     def test_ithar_contrast_leaves_follows_recipe_gating(self):
         spec = importlib.util.spec_from_file_location('_test_ithar_parts', KITS / 'ithar' / 'parts.py')
         parts = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(parts)
-        with EnvGuard(ship=SHIPS / 'ithar_GP1.json'):
+        with EnvGuard(ship=SHIPS / 'ithar_GP1.json', variant=None):
+            self.assertFalse(parts.contrast_leaves())
+        with EnvGuard(ship=SHIPS / 'ithar_GP1.json', variant='contrast_a'):
             self.assertTrue(parts.contrast_leaves())
         with EnvGuard(ship=SHIPS / 'ithar_GP1.json', variant='control'):
             self.assertFalse(parts.contrast_leaves())
-        with EnvGuard(ship=SHIPS / 'ithar_CD5.json'):
+        with EnvGuard(ship=SHIPS / 'ithar_CD5.json', variant=None):
             self.assertFalse(parts.contrast_leaves())
+        with EnvGuard(ship=SHIPS / 'ithar_CD5.json', variant='contrast_a'):
+            with self.assertRaises(ValueError):
+                parts.contrast_leaves()
+
+    def test_review_labels_do_not_call_option_a_default(self):
+        spec = importlib.util.spec_from_file_location('_test_review', ROOT / 'contrib/opus/pc/2569/review.py')
+        review = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(review)
+        for label in (review.SIDES['contrast_a'], review.PC_SIDES['contrast_a']):
+            self.assertNotIn('default', label.lower(), f'R526: label must not claim A is default: {label!r}')
 
 
 class TestBlenderSurfaceAndSeams(unittest.TestCase):
@@ -240,7 +291,7 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
             ('ithar', 'ithar_GP1.json', 'GP1', 'gw_pearl'),
         ):
             S = load_stack(fac)
-            with EnvGuard(ship=SHIPS / ship_file):
+            with EnvGuard(ship=SHIPS / ship_file, variant='contrast_a'):
                 cp.prepare(S, cell)
                 bpy.ops.wm.read_factory_settings(use_empty=True)
                 m = bpy.data.materials.new(f'ps_{zone}_H')
@@ -282,7 +333,7 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
             'hpanel': (0.10, 0.16),
             'htrim': (0.85, 0.92),
         }
-        with EnvGuard(ship=SHIPS / 'hegemony_H10.json'):
+        with EnvGuard(ship=SHIPS / 'hegemony_H10.json', variant='contrast_a'):
             cp.prepare(H, 'H10')
             for zone, (lo, hi) in bounds.items():
                 base_m = H.ZONES[zone]['metal']
@@ -328,7 +379,7 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
         ]
         for fac, ship_file, cell, zone_bounds in checks:
             S = load_stack(fac)
-            with EnvGuard(ship=SHIPS / ship_file):
+            with EnvGuard(ship=SHIPS / ship_file, variant='contrast_a'):
                 cp.prepare(S, cell)
                 for zone, (lo, hi) in zone_bounds.items():
                     base_m = S.ZONES[zone]['metal']
