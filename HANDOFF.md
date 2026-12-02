@@ -32,7 +32,7 @@ Merge on a passing receipt: timing plus a clean Eclipse and station Forward+ log
    V16_37 and D20_23.
 3. Muse 2632 (deaths, weapon waves, sky plan review) runs from its own side.
 
-**Waits on Ryan:** Sky pick on PR 2555 (companion P1/P2/P3 plus star style; sheets sent Dec 2, Board pick P1 + ST-B).
+**Sky picked (R517, Dec 2):** P1 galaxy + ST-B stars, hero quality bar; build run 1 is a look-dev preview Ryan signs off before wiring.
 **Waiting on work:** Glasswright species look: Ryan liked GW-C's direction but said the faces read human; run 2 (8 clearly non-human, lore-led looks, issue 2621 body) queued Dec 2 00:20 UTC, sheet updates PR 2638; his pick
 redraws the four Glasswright admirals (issue 2621, then wired in game) (the other 20 portraits merged in PR 2557).
 **Approved, waiting on work:** Wave H redo (Ryan typed "go wave h redo", Dec 1 22:19 UTC; receipt on the PC). 2611 run 2

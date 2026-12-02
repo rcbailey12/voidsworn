@@ -87,7 +87,7 @@ These are design estimates. Extend `godot/world/stop_sky_timing.gd:45` with fixe
 
 ## Fixed-block build brief
 
-The Board fills the new issue number and Ryan's r3 selection when filing. Use the main revision that contains the accepted #1502 result, and record its SHA beside the before pictures.
+The Board fills the new issue number when filing. The build runs in two deliveries (R517): run 1 is the look-dev preview only; run 2, the production wiring, is briefed only after Ryan accepts run 1's sheet. Use the main revision that contains the accepted #1502 result, and record its SHA beside the before pictures.
 
 ```text
 Owner: codex
@@ -96,6 +96,7 @@ Deliver to: godot/rules/{battle_api.gd,API.md}, godot/scenes/battle/battle.gd, g
 Branch: codex/issue-<new build issue number>
 Base: main
 Effort (Codex): xhigh
-Done when: Ryan sees SKY-HS1, HS2 and HS3 approach across the three sectors, one approved companion per battlefield and his selected stars, at camera 170 and 26. Replay keeps the same sky. Banding, readability, rules parity, game checks and the #207 gate pass. Attach before/after sheets, provenance and measured costs at both radii.
-Approved r3 pick: <Ryan's P ID(s) and one ST ID from #2535, recorded by the Board>
+Done when (run 1, look-dev preview): a Forward+ preview that forces stages 1, 2 and 3 and the P1 galaxy with ST-B stars without campaign wiring delivers the Quality bar sheet (each stage and the galaxy at camera 170, camera 26 and a 4K close crop, beside real space-photo references) with provenance; Neon and Muse review it on the PR; no production wiring, rules or campaign changes in this run.
+Done when (run 2, after Ryan accepts run 1): Ryan sees SKY-HS1, HS2 and HS3 approach across the three sectors, the P1 galaxy per battlefield and ST-B stars, at camera 170 and 26. Replay keeps the same sky. Banding, readability, rules parity, game checks and the #207 gate pass. Attach before/after sheets, provenance and measured costs at both radii.
+Approved r3 pick: P1 spiral galaxy + ST-B stars (R517, Ryan Dec 2 2026 00:35 UTC, #2535)
 ```
