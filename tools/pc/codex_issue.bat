@@ -18,11 +18,12 @@ rem (CODEX_MODEL, default gpt-6.2-sol since Nov 17 2026) into out\status.json an
 rem Test mode (for the Board's dry runs): CODEX_TEST_ROOT moves repo and out folders there, CODEX_TEST_AGENT is a .bat run
 rem in place of Codex (no Codex usage), CODEX_TEST_BRANCH is the branch pushed to (it must not start with codex/, muse/,
 rem work/ or opus/), CODEX_TEST_SPARSE lists the only folders a lean test clone checks out.
-rem From a lane checkout, "checks <existing output folder>" runs just the production check step.
+rem From a lane checkout, "checks <existing output folder>" runs the full local suite on demand.
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
 if /i "%~1"=="agent-profile" goto :agent_profile
 if /i "%~1"=="agent-checks" goto :agent_checks
+if /i "%~1"=="agent-smoke" goto :agent_smoke
 rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
 if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
 set "N=%~1"
@@ -102,6 +103,7 @@ set "PS=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%codex_issue.ps1
 set "PSW=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%work_issue.ps1""
 set "COMMON=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%runner_common.ps1""
 set "CHECKS_OK=0"
+set "PC_RUNNER_HANDOFF_EXIT="
 rem The run's commit carries Ryan's git identity, as before.
 set "GIT_AUTHOR_NAME=Ryan Bailey"
 set "GIT_AUTHOR_EMAIL=rcbailey12@users.noreply.github.com"
@@ -239,10 +241,10 @@ if errorlevel 1 goto :brieffail
 if "%ERRORLEVEL%"=="7" goto :nochange
 if errorlevel 1 goto :guardfail
 :haschange
-rem A chain needs green runner checks as well as a confirmed non-partial push.
+rem A chain needs passing local smoke and a confirmed non-partial push.
 if defined PARTIAL goto :afterchecks
 if "%PC_RUNNER_TEST%"=="1" goto :afterchecks
-call :checks "%O%"
+call :smoke
 if errorlevel 14 goto :profilefail
 :afterchecks
 %PS% msg %N% "%R%" "%O%"
@@ -375,9 +377,12 @@ if not exist "%PC_RUN_SCRATCH%\" exit /b 0
 setlocal
 rem The watchdog must not hold logs open inside the scratch its child is removing.
 if "%~1"=="-RemoveScratch" set "PC_STEP_SCRATCH_PARENT=%PC_RUN_TEMP%"
-call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox windows -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
-if errorlevel 1 echo sandbox cleanup or ACL handoff incomplete, read the lines above >> "%O%\result.txt"
-endlocal
+call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
+set "HANDOFF_EXIT=%ERRORLEVEL%"
+echo sandbox handoff exit %HANDOFF_EXIT% >> "%O%\result.txt"
+if not "%HANDOFF_EXIT%"=="0" echo WARNING: sandbox cleanup or ACL handoff incomplete, read the lines above >> "%O%\result.txt"
+rem Keep the first failure for the status comment, even if the second handoff succeeds.
+endlocal & if not "%HANDOFF_EXIT%"=="0" if not defined PC_RUNNER_HANDOFF_EXIT set "PC_RUNNER_HANDOFF_EXIT=%HANDOFF_EXIT%"
 if not exist "%PC_RUN_SCRATCH%\" (
   set "TEMP=%PC_RUN_TEMP%"
   set "TMP=%PC_RUN_TEMP%"
@@ -405,35 +410,39 @@ endlocal & exit /b %ERRORLEVEL%
 if "%~2"=="" exit /b 2
 set "COMMON=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%runner_common.ps1""
 set "O=%~f2"
-call :checks "%O%" manual
-exit /b %ERRORLEVEL%
-
-:checks
-set "CHECKS_OK=0"
 set "NODE_EXIT=14"
 set "PARITY_EXIT=14"
-> "%~1\check_exits.txt" echo.
-if /i "%~2"=="manual" (
-  > "%~1\checks_node.txt" echo.
-  goto :checks_run
-)
-call :prepare_check_scratch "%~1" > "%~1\checks_node.txt" 2>&1
-if errorlevel 1 (
-  > "%~1\checks_parity.txt" echo parity not started: TEMP scratch is not usable
-  goto :checks_done
-)
-:checks_run
-%COMMON% checks-run "%~1" codex_issue.bat %~2
+> "%O%\check_exits.txt" echo.
+> "%O%\checks_node.txt" echo.
+%COMMON% checks-run "%O%" codex_issue.bat manual
 if errorlevel 1 exit /b 14
-for /f "usebackq tokens=1,2" %%I in ("%~1\check_exits.txt") do (
+for /f "usebackq tokens=1,2" %%I in ("%O%\check_exits.txt") do (
   set "NODE_EXIT=%%I"
   set "PARITY_EXIT=%%J"
 )
-:checks_done
-echo checks: node exit %NODE_EXIT%, parity exit %PARITY_EXIT% >> "%~1\result.txt"
-if "%NODE_EXIT%"=="0" if "%PARITY_EXIT%"=="0" set "CHECKS_OK=1"
-if "%CHECKS_OK%"=="1" exit /b 0
+echo checks: node exit %NODE_EXIT%, parity exit %PARITY_EXIT% >> "%O%\result.txt"
+if "%NODE_EXIT%"=="0" if "%PARITY_EXIT%"=="0" exit /b 0
 exit /b 1
+
+:smoke
+call :prepare_check_scratch "%O%" > "%O%\checks.txt" 2>&1
+if errorlevel 1 (
+  > "%O%\smoke_exit.txt" echo 1
+  >> "%O%\result.txt" echo local smoke FAIL; full suite runs on GitHub
+  exit /b 1
+)
+%COMMON% checks-run "%O%" codex_issue.bat
+if errorlevel 1 exit /b 14
+set /p SMOKE_EXIT=<"%O%\smoke_exit.txt"
+if "%SMOKE_EXIT%"=="0" set "CHECKS_OK=1"
+exit /b 0
+
+:agent_smoke
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0runner_common.ps1" smoke-checks "%O%"
+exit /b %ERRORLEVEL%
 
 :agent_checks
 if not defined PC_RUN_SCRATCH exit /b 125

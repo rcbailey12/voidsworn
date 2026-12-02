@@ -662,8 +662,8 @@ func on_board(q: int, r: int) -> bool:
 
 # ---------------------------------------------------------------- board look trial (world/board_look.gd)
 # Ryan, Nov 1 16:12: "it almost ends up just looking like a board game on top of a cool background with the gray and 2d
-# plane aspect". Four looks, switchable while playing: F8 cycles them, Z (or the Grid button) brings up the tactical grid
-# in look C. Default stays today's board until Ryan picks. None of this changes the rules or which hexes a ship can reach.
+# plane aspect". The player look is cine. Z or the Grid button brings up the tactical grid.
+# F8 cycles the four looks only in developer mode.
 
 # the plain grid's colour per look (alpha is its strength where it shows)
 const LOOK_RING := {"today": BASE_RING, "holo": LS.ROLE["grid_holo"], "ghost": LS.ROLE["grid_ghost"], "tactical": LS.ROLE["grid_tactical"]}
@@ -1008,7 +1008,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		var k := (e as InputEventKey).keycode
-		if k == KEY_F8:
+		if k == KEY_F8 and BL.developer_enabled():
 			BL.next()
 			apply_look(true)
 			get_viewport().set_input_as_handled()

@@ -80,14 +80,14 @@ try {
   }
   Write-Fixture (Join-Path $fixture 'codex_issue.bat') @'
 @echo off
-if "%~1"=="agent-checks" goto :checks
+if "%~1"=="agent-smoke" goto :checks
 if not "%~1"=="agent-profile" exit /b 98
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent.ps1" agent
 exit /b %ERRORLEVEL%
 :checks
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent.ps1" checks
 if not "%ERRORLEVEL%"=="23" exit /b 99
-> "%O%\check_exits.txt" echo 0 0
+> "%O%\smoke_exit.txt" echo 0
 exit /b 0
 '@
   Write-Fixture (Join-Path $fixture 'agent.ps1') @'

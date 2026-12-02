@@ -7,8 +7,7 @@ seats". Rulings: search contrib/opus/FINDINGS.md for the R number or issue numbe
 newest row. Nothing under docs/archive/ is followed. **Order of all open work and who owns what:
 contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).** Check 0a before queuing any job. **Board:** one Opus thread
 merges (2.1), swaps at milestones or ~12 h (R480). Reviews: no model family reviews its own build (R501); Codex code
-reviews run gpt-6.2-sol (R502); every review is a PR comment (R499). Neon reviews visuals, audio and effects and runs a
-state-of-work check at big milestones; Muse reviews the same work as a second set of models (R516).
+reviews run gpt-6.2-sol (R502); every review is a PR comment (R499). One reviewer per PR, two rounds at most, routing in RULEBOOK 2.10 (R532); Muse does not review actual work (R528).
 
 **This page does not copy the queue.** Live state is the open PRs (https://github.com/rcbailey12/voidsworn/pulls), each
 PR's newest Board comment, and the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda, phases 0 to 4; full playtest
