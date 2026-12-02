@@ -187,8 +187,6 @@ never deletes an upstream branch.
 
 On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
 
-Neon works in the `t3_neon` clone. The Board starts its issue branch in T3 Code with the Antigravity provider (R428, issue 1847). Gemini reviews the work, with Claude Opus as the quota fallback (RULEBOOK 2.6, issues 2652 and 2653).
-
 | Lane | Tools folder | Board folder | Git mirror | Work |
 |---|---|---|---|---|
 | A | `build_b` | `board` | `repo-mirror.git` | Main, including GPU |
@@ -234,12 +232,35 @@ Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run
 Dry runs also print `legacy job repo (inventory only)` for the older `<job>\repo` and `<job>\out\run_*\repo` layouts in helper and playtest jobs. Any new removal for these layouts needs Ryan's yes (RULEBOOK 3.3).
 Nothing else is deleted (RULEBOOK 3.3, R326).
 
+### Neon on the PC
+
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Run at most one build thread and one review thread at a time.
+
+If Gemini runs out of quota, use Claude Opus only while its quota is available. If it is not, wait for the Gemini quota reset and resume the same T3 thread. Do not switch builds to a lower-tier model.
+
+The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
+
 ## What the Board checks
 
 Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hulls, `tail`) and runs every Godot start
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
 
 Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
+
+### Runner checks (issue 2731)
+
+Codex and Workhorse run local smoke after a clean agent exit. The delivery guard checks `Deliver to` (scope warnings
+stay warnings). Smoke checks changed text for em dashes and runs Godot's headless load-all check when a script or scene
+changes. It runs changed or named Node test files and headless Godot checks with no extra setup or arguments. Name a
+check's file on the issue's `Done when` line to include it. GPU checks, checks that need hosted setup, and the full
+standing suite and parity are not part of smoke. Each launched check has a short ceiling, with a shared nine-minute
+budget. The watchdog's existing pause while the game is open still applies. See `checks.txt` for timings and `result.txt` for the verdict.
+
+Failed smoke does not stop the push itself, but a chain needs passing smoke and a confirmed real, non-partial push.
+From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
+parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
+standing checks run memory lint when the change against pinned main touches FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE
+or the rulebook. Main pushes still run it.
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 

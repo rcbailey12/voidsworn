@@ -1,0 +1,1631 @@
+{
+ "made_for": "issue 2366, Sound Wave H keeper pass",
+ "receipts": {
+  "pc-out-sound2366waveh": "22bad8b263c4c843a91738ca23213aed5a4e2f2f",
+  "pc-out-waveh-redo": "3fec2890d7fd117aeb887a5a95a5074e5139b5d8",
+  "pc-out-waveh-reroll3": "4bba9118c8f145834031b10292af0c212cfa53da",
+  "pc-out-waveh-reroll4": "551b02ff2c310e19ed0f4ea86ca2e07b8b3708ac"
+ },
+ "runtime_wiring": [
+  {
+   "id": "battle_ambient_bed",
+   "cue": "ambient_bed",
+   "hook": "godot/audio/sfx.gd:ambient_start",
+   "action": "ambient_start calls terrain_bed(\"ambient_bed\", true) for the indexed stereo wrap with the old rumble level, while keeping the separate recorded bridge overlay.",
+   "old_gain": 0.0411,
+   "check": "Gate 3 checks one full-length looping ambient_bed on the ambient bus, the bridge player, no old synth load and stop_all cleanup.",
+   "mastering": "Invert right-channel polarity on the original mastered t4. Preserve the stereo level, the 120 ms wrap and its 23.88 s length.",
+   "mono_fold_db": {
+    "before": -3.6,
+    "after": -2.49
+   }
+  },
+  {
+   "id": "strike_craft_engine",
+   "cue": "engine",
+   "hook": "godot/scenes/battle/battle.gd:_play_move -> godot/audio/sfx.gd:move_engine",
+   "action": "Pass the existing squadron flag explicitly for the size-0 movement class. Raw squadron hull size is 0.34 and numeric size alone does not identify it. For a squadron burn select the craft.<faction> engine variant when present, else keep the current engine fallback. Keep jets-only puff, anchor, tag, loop and the shared engine voice budget and lifecycle.",
+   "check": "Gate 3 and audio_check exercise all six craft and ship loops, the shared engine voice budget, jets-only puff, no immediate repeat where multiple files exist, and tag cleanup."
+  },
+  {
+   "id": "shared_weight_bands_and_bodies",
+   "weight_table": "godot/fx/weapon_weight.gd",
+   "band_starts": [
+    6,
+    10,
+    15,
+    23,
+    42
+   ],
+   "heavy_battery_role": {
+    "kind": "battery",
+    "min_damage": 7,
+    "min_range": 5,
+    "min_crit": 6,
+    "force_add": 3
+   },
+   "body_sets": {
+    "voidsworn": "boom_small_metal",
+    "hegemony": "boom_small_metal",
+    "corsair": "boom_small_metal",
+    "chorus": "weapon_body_organic_waveh",
+    "ithar": "weapon_body_crystal_waveh",
+    "deathless": "weapon_body_obsidian_waveh"
+   },
+   "action": "Keep force and band in WeaponWeight for both FX and audio. Derive the heavy battery role from damage, range and critical rating, never shot count or display name. Keep the existing Weight.salvo call for the tail. Select body set from shooter faction on fire and struck faction on hits and shields, with the metal set only for unknown or metallic factions. Keep the original attacks and body windows. The new fire targets keep a 4 dB RMS target gap between the Lance array and Corona arc. Pass the selected body set per route to weapon_loudness.js and rebuild take_gain_db after picks. If a cue and variant can use more than one body set, measure and select trims by body set as well as band and take.",
+   "check": "weapon_weight_check proves all six bands are occupied and the heavy salvos rank above their light counterparts. Gate 3 checks the source of each new body on actual fire, contact and shield voices. weapon_loudness verifies trims by route, body set, band and take.",
+   "fire_rms_db": [
+    -30,
+    -29,
+    -28,
+    -27,
+    -26,
+    -22
+   ]
+  }
+ ],
+ "wires": [
+  {
+   "id": "wreck_metal_waveh",
+   "cue": "wreck",
+   "set": "wreck_metal_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "wreck_metal_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "839b8217133c85d0a88063d83a063248ffd98d0a14442aebef0d2b1eededa9e4",
+     "file": "wreck_metal_waveh_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "wreck_glass_waveh",
+   "cue": "wreck",
+   "set": "wreck_glass_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "wreck_glass_waveh_reroll",
+     "take": "t1",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "6548ec2eba4efb625d0103472a9e7d1964700e7ec1fd436b9d6ad57eddd70563",
+     "file": "wreck_glass_waveh_reroll_t1.ogg"
+    }
+   ],
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "wreck_bio_waveh",
+   "cue": "wreck",
+   "set": "wreck_bio_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "wreck_bio_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "2068b079906a8dac1c517f12b85eb18db6068932b60d16e95568f76f7bb3c7c8",
+     "file": "wreck_bio_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "salvo_tail_waveh",
+   "cue": "salvo_tail",
+   "set": "salvo_tail_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "salvo_tail_waveh_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "8b4b887bd0ef08d6950e5c610d5c8848027a7186c3ab86a44f085d9bfce15ad1",
+     "file": "salvo_tail_waveh_reroll_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "lance_charge_directorate_waveh",
+   "cue": "lance_charge",
+   "set": "lance_charge_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "lance_charge_directorate_waveh_reroll3",
+     "take": "t4",
+     "relay": "pc-out-waveh-reroll3",
+     "sha256": "3e119056c2ce227a9e209286e422d539a713b4fd55a0d8089321992a4e6c793a",
+     "file": "lance_charge_directorate_waveh_reroll3_t4.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony.ion"
+   ]
+  },
+  {
+   "id": "lance_charge_glasswright_waveh",
+   "cue": "lance_charge",
+   "set": "lance_charge_glasswright_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "lance_charge_glasswright_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "0e669ca60e46b6777ba75a05b8b7a6f2e1f94df129091cab6817689909762b19",
+     "file": "lance_charge_glasswright_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "ithar.pulsar"
+   ]
+  },
+  {
+   "id": "torp_charge_rocket_waveh",
+   "cue": "torp_charge",
+   "set": "torp_charge_rocket_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "torp_charge_rocket_waveh_reroll3",
+     "take": "t4",
+     "relay": "pc-out-waveh-reroll3",
+     "sha256": "6adfacbf12935600b95afb6f92263315de4a496bb0eeea44245b0f3aba6abf55",
+     "file": "torp_charge_rocket_waveh_reroll3_t4.ogg"
+    }
+   ],
+   "variants": [
+    "corsair.torp"
+   ]
+  },
+  {
+   "id": "torp_charge_heavy_rocket_waveh",
+   "cue": "torp_charge",
+   "set": "torp_charge_heavy_rocket_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "torp_charge_heavy_rocket_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "89da9c2282526240752f2722fe554f8c0370812f5cb2b3cabe090d04da502468",
+     "file": "torp_charge_heavy_rocket_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "corsair.htorp"
+   ]
+  },
+  {
+   "id": "torp_charge_star_waveh",
+   "cue": "torp_charge",
+   "set": "torp_charge_star_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "torp_charge_star_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "3ef1e43a5ad9f96d52dfeb4840b69f54e0a50d9aaa6818ace71aaf9d362ea31b",
+     "file": "torp_charge_star_waveh_t3.ogg"
+    }
+   ],
+   "variants": [
+    "ithar.startorp"
+   ]
+  },
+  {
+   "id": "hit_heavy_bio_waveh",
+   "cue": "hit_heavy",
+   "set": "hit_heavy_bio_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hit_heavy_bio_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "9c08bebf9fa1a0718a4d519c57b6792a213311ca47c81ff500ad053684eca037",
+     "file": "hit_heavy_bio_waveh_t3.ogg"
+    }
+   ],
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "hit_heavy_glass_waveh",
+   "cue": "hit_heavy",
+   "set": "hit_heavy_glass_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hit_heavy_glass_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "45d6654473489e87b17540c9cb2e6b8c3fb135cd83f22db35196a6c6f7096af6",
+     "file": "hit_heavy_glass_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "shd_break_energy_waveh_more",
+   "cue": "shield_break",
+   "set": "shd_break_energy",
+   "action": "append",
+   "sources": [
+    {
+     "id": "shd_break_energy_waveh_more",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "7f7cf638f2b1554aba7470f508c77dbc96e6627b8cb57c4cc8af3ed44671df70",
+     "file": "shd_break_energy_waveh_more_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "death_bed_waveh",
+   "cue": "death_bed",
+   "set": "death_bed_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_bed_waveh_reroll",
+     "take": "t3",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "e142944cece4bc229d3260d718806f699c5e4c0a3088377d5166c114a5016836",
+     "file": "death_bed_waveh_reroll_t3.ogg"
+    }
+   ]
+  },
+  {
+   "id": "hit_glance_metal_waveh",
+   "cue": "hit_glance",
+   "set": "hit_glance_metal_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hit_glance_metal_waveh_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "0a07cacbac906bd516372317ba127791d2164a49f16dcc39ed791db006adb342",
+     "file": "hit_glance_metal_waveh_reroll_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "hit_glance_glass_waveh",
+   "cue": "hit_glance",
+   "set": "hit_glance_glass_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hit_glance_glass_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "01360a2c3c896a90fdc2f50cad6c90a0e0141050f61dab80c3e16f8422a6fd50",
+     "file": "hit_glance_glass_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "hit_glance_bio_waveh",
+   "cue": "hit_glance",
+   "set": "hit_glance_bio_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hit_glance_bio_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "c7e55641953a2d2fb58cc9020c8b5a574cb1db52eb3f5c0142cb0e578a0b3959",
+     "file": "hit_glance_bio_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "hit_glance_obsidian_waveh",
+   "cue": "hit_glance",
+   "set": "hit_glance_obsidian_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hit_glance_obsidian_waveh_reroll",
+     "take": "t2",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "6224efbae25244947286bb48275213489515ff09d1ee4e07fb25173df68a65d3",
+     "file": "hit_glance_obsidian_waveh_reroll_t2.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "boom_small_metal_waveh_more",
+   "cue": "boom_s",
+   "set": "boom_small_metal",
+   "action": "append",
+   "sources": [
+    {
+     "id": "boom_small_metal_waveh_more",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "c8d1cbb9662acaa93c98b61079aca70ccc900017cdf40c267bc745f8f69ddcf8",
+     "file": "boom_small_metal_waveh_more_t1.ogg"
+    }
+   ]
+  },
+  {
+   "id": "boom_medium_metal_waveh_more",
+   "cue": "boom_m",
+   "set": "boom_medium_metal",
+   "action": "append",
+   "sources": [
+    {
+     "id": "boom_medium_metal_waveh_more",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "41e61663af535495fc2c9e51018c36fe387cb7d87a23e78cce432730fca336ae",
+     "file": "boom_medium_metal_waveh_more_t3.ogg"
+    }
+   ]
+  },
+  {
+   "id": "death_metal_break_waveh_more",
+   "cue": "boom_l",
+   "set": "death_metal_break",
+   "action": "append",
+   "sources": [
+    {
+     "id": "death_metal_break_waveh_more",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "19371df5210b775cbb87fc2aea0228356175f733322ec49477b40e63bb944cdb",
+     "file": "death_metal_break_waveh_more_t1.ogg"
+    }
+   ]
+  },
+  {
+   "id": "boom_pop_metal_waveh_more",
+   "cue": "pop",
+   "set": "boom_pop_metal",
+   "action": "append",
+   "sources": [
+    {
+     "id": "boom_pop_metal_waveh_more",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "ed3586b6bd202635117c20607a1c89f8ae64481f1219bc8768a943cfe20fa4a6",
+     "file": "boom_pop_metal_waveh_more_t2.ogg"
+    }
+   ]
+  },
+  {
+   "id": "death_metal_crack_f3_waveh_more",
+   "cue": "death_crack",
+   "set": "death_metal_crack_f3",
+   "action": "append",
+   "sources": [
+    {
+     "id": "death_metal_crack_f3_waveh_more_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "0d73de221809ab717ad5f802a5df6b749664b75164876a3a8ec862a529f16d88",
+     "file": "death_metal_crack_f3_waveh_more_reroll_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "death_sunward_magazine_waveh_more",
+   "cue": "death_magazine",
+   "set": "death_sunward_magazine",
+   "action": "append",
+   "sources": [
+    {
+     "id": "death_sunward_magazine_waveh_more",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "c4a837f7f24357e0409e9a08f3910a2e4ba8ad624287fac49d189feb0e49128b",
+     "file": "death_sunward_magazine_waveh_more_t2.ogg"
+    }
+   ]
+  },
+  {
+   "id": "imp_gauss_slug_waveh_more",
+   "cue": "hit_rail",
+   "set": "imp_gauss_slug",
+   "action": "append",
+   "sources": [
+    {
+     "id": "imp_gauss_slug_waveh_more",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "0152c4f01aee283eaabea0afd645bb355d13f6784be23fb6ecdde3319f55c71f",
+     "file": "imp_gauss_slug_waveh_more_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "wep_sunward_battery_waveh_more",
+   "cue": "gun_shell",
+   "set": "wep_sunward_battery",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_sunward_battery_waveh_more",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "f871d2dc0b711c5d32aab7a6099c7fc899e2b740c8d3cc0fb164cf22ce0e815d",
+     "file": "wep_sunward_battery_waveh_more_t1.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn.battery"
+   ]
+  },
+  {
+   "id": "wep_sunward_lance_beam_waveh_more",
+   "cue": "lance",
+   "set": "wep_sunward_lance_beam",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_sunward_lance_beam_waveh_more",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "0d92e41f926bce092ebc95e074664904cb583b36f82eb83f84442714bffe77fe",
+     "file": "wep_sunward_lance_beam_waveh_more_t4.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn.lance"
+   ]
+  },
+  {
+   "id": "wep_sunward_torp_launch_waveh_more",
+   "cue": "torp_heavy",
+   "set": "wep_sunward_torp_launch",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_sunward_torp_launch_waveh_more",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "c2554a0835eb6b2d53032167759f41b2021fd701be8eadc440cb3477df098d7c",
+     "file": "wep_sunward_torp_launch_waveh_more_t2.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn.torp"
+   ]
+  },
+  {
+   "id": "wep_hullbreaker_rockets_b_waveh_more",
+   "cue": "torp_rocket",
+   "set": "wep_hullbreaker_rockets_b",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_hullbreaker_rockets_b_waveh_more",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "9e8e1b88ddf1b4912acd6c07114c0eb6cbd44d66d65667507df70dd9718e20cb",
+     "file": "wep_hullbreaker_rockets_b_waveh_more_t1.ogg"
+    }
+   ],
+   "variants": [
+    "corsair.torp",
+    "corsair.htorp"
+   ],
+   "also_base": true
+  },
+  {
+   "id": "wep_ithar_startorp_waveh_more",
+   "cue": "torp_star",
+   "set": "wep_ithar_startorp",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_ithar_startorp_waveh_more",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "a69f4aa7a14edd19149b072798a37e276ba4b004f55fdabe7ebd968548b77c02",
+     "file": "wep_ithar_startorp_waveh_more_t4.ogg"
+    }
+   ],
+   "variants": [
+    "ithar.startorp"
+   ]
+  },
+  {
+   "id": "wep_ithar_pulsar_waveh_more",
+   "cue": "lance_choir",
+   "set": "wep_ithar_pulsar_waveh_more",
+   "action": "swap",
+   "sources": [
+    {
+     "id": "wep_ithar_pulsar_waveh_more_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "998abfb16bf757718592536f3b6b5e7744813dc58a39565da9a2620768b7e5e6",
+     "file": "wep_ithar_pulsar_waveh_more_reroll_t4.ogg"
+    }
+   ],
+   "variants": [
+    "ithar.pulsar"
+   ]
+  },
+  {
+   "id": "wep_eclipse_nlance_waveh_more",
+   "cue": "lance_dark",
+   "set": "wep_eclipse_nlance",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_eclipse_nlance_waveh_more",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "5af7645d39c2c52be91e8f25f2115750074c146b02ca158cb9de7b5973655c07",
+     "file": "wep_eclipse_nlance_waveh_more_t2.ogg"
+    }
+   ],
+   "variants": [
+    "deathless.nlance"
+   ]
+  },
+  {
+   "id": "wep_eclipse_doom_waveh_more",
+   "cue": "lance_dark",
+   "set": "wep_eclipse_doom",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_eclipse_doom_waveh_more",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "6883243afbd047efded82257c930389f8a2cbe541fad168c1745be04f33c451d",
+     "file": "wep_eclipse_doom_waveh_more_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless.doom"
+   ]
+  },
+  {
+   "id": "wep_eclipse_doom_charge_waveh_more",
+   "cue": "lance_charge",
+   "set": "wep_eclipse_doom_charge",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_eclipse_doom_charge_waveh_more",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "001c885a1957a9b078981ba71b0379c9ead89f562433c0e673494e3b182d3d25",
+     "file": "wep_eclipse_doom_charge_waveh_more_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless.doom"
+   ]
+  },
+  {
+   "id": "wep_chorus_thorn_waveh_more",
+   "cue": "gun_spine",
+   "set": "wep_chorus_thorn",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_chorus_thorn_waveh_more",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "cd279482c271233531e34ec1e69de1798a32ad562fea62b1d0461e83663e10da",
+     "file": "wep_chorus_thorn_waveh_more_t1.ogg"
+    }
+   ],
+   "variants": [
+    "chorus.tendril"
+   ]
+  },
+  {
+   "id": "wep_directorate_ion_beam_waveh_more",
+   "cue": "lance_ion",
+   "set": "wep_directorate_ion_beam",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_directorate_ion_beam_waveh_more",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "aafe62158cf63875fabfc09fdcf55d1d0d0085381d83940f6bfe7699e3edfbe4",
+     "file": "wep_directorate_ion_beam_waveh_more_t3.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony.ion"
+   ]
+  },
+  {
+   "id": "wep_craft_bombs_waveh_more",
+   "cue": "gun_sq",
+   "set": "wep_craft_bombs",
+   "action": "append",
+   "sources": [
+    {
+     "id": "wep_craft_bombs_waveh_more",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "2780124611e4bdf0c753c9e2c17e85b2828ea89477de9b6270f098b57a255116",
+     "file": "wep_craft_bombs_waveh_more_t2.ogg"
+    }
+   ],
+   "variants": [
+    "bombs"
+   ]
+  },
+  {
+   "id": "death_tail_sunward_waveh",
+   "cue": "death_tail",
+   "set": "death_tail_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_tail_sunward_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "378fbf7617ec82d4454063f4846b4e822d69d23d457771ee373898f252912c7b",
+     "file": "death_tail_sunward_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_tail_directorate_waveh",
+   "cue": "death_tail",
+   "set": "death_tail_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_tail_directorate_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "dcb1ea97ab2793a600935f49b76ade9e07910b4a073a26b20fcb389a4dbf7dca",
+     "file": "death_tail_directorate_waveh_t3.ogg"
+    },
+    {
+     "id": "death_tail_directorate_waveh_topup",
+     "take": "t3",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "fe0134a43bdc5ed0a2e62d554800ae97d1f16d2e69e5d748b7b3a8ab898dd58f",
+     "file": "death_tail_directorate_waveh_topup_t3.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_tail_hullbreaker_waveh",
+   "cue": "death_tail",
+   "set": "death_tail_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_tail_hullbreaker_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "b7fdb787ad3dcea90bc6e375ac73d97706e680cc68cd2d1db117b5ac5941cf93",
+     "file": "death_tail_hullbreaker_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "death_tail_eclipse_waveh",
+   "cue": "death_tail",
+   "set": "death_tail_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_tail_eclipse_waveh_reroll",
+     "take": "t3",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "4c4c88669c4bf6e7f534affdf3331219ee61a8dc2f6691cb4cf39acc4061e366",
+     "file": "death_tail_eclipse_waveh_reroll_t3.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_vent_sunward_waveh",
+   "cue": "death_vent",
+   "set": "death_vent_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_vent_sunward_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "f4c622373bcc2a0d8fd63da6a280a123dc1d4e14da4866253888cea5143f4d20",
+     "file": "death_vent_sunward_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_vent_directorate_waveh",
+   "cue": "death_vent",
+   "set": "death_vent_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_vent_directorate_waveh_reroll",
+     "take": "t1",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "987de34824983a04eeb674b46b970c5ad874b53f3ab8460f8a54555e98497141",
+     "file": "death_vent_directorate_waveh_reroll_t1.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_vent_eclipse_waveh",
+   "cue": "death_vent",
+   "set": "death_vent_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_vent_eclipse_waveh_reroll3",
+     "take": "t1",
+     "relay": "pc-out-waveh-reroll3",
+     "sha256": "06d9dfa99ae09d4c819dac4c9e649cf31221c9089cc64041b057dac95afdc700",
+     "file": "death_vent_eclipse_waveh_reroll3_t1.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_run_sunward_waveh",
+   "cue": "death_run",
+   "set": "death_run_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_run_sunward_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "0f4cadf2b8de3fb34d5af9f01386c046dbe7efd51462adac62ce527ab28010f8",
+     "file": "death_run_sunward_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_run_directorate_waveh",
+   "cue": "death_run",
+   "set": "death_run_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_run_directorate_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "f512f080ff198d7ef8862327f9cb3aade41819a86683b5c7196e1d000363d6b5",
+     "file": "death_run_directorate_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_run_hullbreaker_waveh",
+   "cue": "death_run",
+   "set": "death_run_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_run_hullbreaker_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "cf5d5c25e2f2933820a3154277fe04da1e92b9427be59270b94baa543cd3ef4c",
+     "file": "death_run_hullbreaker_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "death_run_eclipse_waveh",
+   "cue": "death_run",
+   "set": "death_run_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_run_eclipse_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "60e163369d17e72b123b938ca7b81a26942e03e28701d4baf0c5ecd7cde4eeff",
+     "file": "death_run_eclipse_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "chunk_cool_sunward_waveh",
+   "cue": "chunk_cool",
+   "set": "chunk_cool_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "chunk_cool_sunward_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "9d7526e2dafad7a75f98a6f3d583433e3972e61d7bbfcd3227738cdb6d4ab92e",
+     "file": "chunk_cool_sunward_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "chunk_cool_directorate_waveh",
+   "cue": "chunk_cool",
+   "set": "chunk_cool_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "chunk_cool_directorate_waveh_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "f5e67db5d1adf6d1b91785a7eb4122e5d50affdee8a93ccc5169d31e28980771",
+     "file": "chunk_cool_directorate_waveh_reroll_t4.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "chunk_cool_hullbreaker_waveh",
+   "cue": "chunk_cool",
+   "set": "chunk_cool_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "chunk_cool_hullbreaker_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "010ef7930a2cbce2b9408f0cc306835cd091435faa5cff33e67bf63ca6ed7de7",
+     "file": "chunk_cool_hullbreaker_waveh_t3.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "chunk_cool_eclipse_waveh",
+   "cue": "chunk_cool",
+   "set": "chunk_cool_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "chunk_cool_eclipse_waveh_reroll4",
+     "take": "t4",
+     "relay": "pc-out-waveh-reroll4",
+     "sha256": "b22a427b1851bf033d6aa8408a309540552e5973920703f118171c93a9dbbcb9",
+     "file": "chunk_cool_eclipse_waveh_reroll4_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "hulk_vent_sunward_waveh",
+   "cue": "hulk_vent",
+   "set": "hulk_vent_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hulk_vent_sunward_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "9859df38e536f60e80808279dbe55923fba306aa32d9362ca6f1bbdcfc92da13",
+     "file": "hulk_vent_sunward_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "hulk_vent_directorate_waveh",
+   "cue": "hulk_vent",
+   "set": "hulk_vent_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hulk_vent_directorate_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "f3c8bd4a3960e93a3f4e7818df7093a50464de129190bd9d50cf9af790f490d8",
+     "file": "hulk_vent_directorate_waveh_t3.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "hulk_vent_hullbreaker_waveh",
+   "cue": "hulk_vent",
+   "set": "hulk_vent_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hulk_vent_hullbreaker_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "35ba57eac0a0dbdb1906279474300f042229eb1eb52b81a73d2ee64cb59f4ea9",
+     "file": "hulk_vent_hullbreaker_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "hulk_vent_eclipse_waveh",
+   "cue": "hulk_vent",
+   "set": "hulk_vent_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "hulk_vent_eclipse_waveh_reroll3",
+     "take": "t2",
+     "relay": "pc-out-waveh-reroll3",
+     "sha256": "000f99db3e4bee7a031ace76e8b9d245379813d0e5d53cb5159ba929eb760375",
+     "file": "hulk_vent_eclipse_waveh_reroll3_t2.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "boom_s_sunward_waveh",
+   "cue": "boom_s",
+   "set": "boom_s_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_s_sunward_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "bf17c7f77afbe68ea0d5fee91e1dbacb39805251ca15d3379403fd4d29904949",
+     "file": "boom_s_sunward_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "boom_s_directorate_waveh",
+   "cue": "boom_s",
+   "set": "boom_s_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_s_directorate_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "dd057b24343bbdc8141627f7ddd085dd90f35b68c7990056705d981a60662355",
+     "file": "boom_s_directorate_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "boom_s_hullbreaker_waveh",
+   "cue": "boom_s",
+   "set": "boom_s_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_s_hullbreaker_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "a1b52e00e64a090ba1449cb45260bd93a8c94a77b6b69bcd65c31c679dfbde3d",
+     "file": "boom_s_hullbreaker_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "boom_s_eclipse_waveh",
+   "cue": "boom_s",
+   "set": "boom_s_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_s_eclipse_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "f4748a16bd9cfad193dcf7f07f9f723ef0ff940ed8f4a082f15a553ad16a9bb2",
+     "file": "boom_s_eclipse_waveh_t1.ogg"
+    },
+    {
+     "id": "boom_s_eclipse_waveh_topup",
+     "take": "t3",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "62ab58d14cb4c41330aab0413414bd786aed0a8cc6e61bbeed5aca2fe2bb98db",
+     "file": "boom_s_eclipse_waveh_topup_t3.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "boom_l_sunward_waveh",
+   "cue": "boom_l",
+   "set": "boom_l_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_l_sunward_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "a373797bdcdd52c89a6e619bcc5f877da1901d2285b2dbfd6abef04689e174b0",
+     "file": "boom_l_sunward_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "boom_l_directorate_waveh",
+   "cue": "boom_l",
+   "set": "boom_l_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_l_directorate_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "3274665625f2cb9b32dbf74d602c559e981c6075db27c00a8e66d54b49a7d022",
+     "file": "boom_l_directorate_waveh_t2.ogg"
+    },
+    {
+     "id": "boom_l_directorate_waveh_topup",
+     "take": "t1",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "266dd23416e8d6bf2922ea0e1667c7fdc438799fb3b7a565af2f646e1694df87",
+     "file": "boom_l_directorate_waveh_topup_t1.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "boom_l_hullbreaker_waveh",
+   "cue": "boom_l",
+   "set": "boom_l_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_l_hullbreaker_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "8956b9ecc74c6d6a7e7a18d59d7c466c67ad0d6ecd9877cd62896323409e4309",
+     "file": "boom_l_hullbreaker_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "boom_l_eclipse_waveh",
+   "cue": "boom_l",
+   "set": "boom_l_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "boom_l_eclipse_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "bf322fd3e37eaccd01c1b25632e3ccc8f0f6db1a954e7a53d0c0f43272e9addc",
+     "file": "boom_l_eclipse_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_crack_sunward_waveh",
+   "cue": "death_crack",
+   "set": "death_crack_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_crack_sunward_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "af2ff9d8ca8aaa43c1eeb9f4be9c12c49378af453b13c79490c386e5c47296ca",
+     "file": "death_crack_sunward_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_crack_directorate_waveh",
+   "cue": "death_crack",
+   "set": "death_crack_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_crack_directorate_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "feb065c4bc185cbab5db3b0f5bada31ebeffeb2d6f4540d601c7b3e2079c5168",
+     "file": "death_crack_directorate_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "death_powerdown_sunward_waveh",
+   "cue": "death_powerdown",
+   "set": "death_powerdown_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_powerdown_sunward_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "6be02ceb4e5b13169c9e6d1c9349d1b4262a65166d966327e63ea63d46319d96",
+     "file": "death_powerdown_sunward_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "death_powerdown_eclipse_waveh",
+   "cue": "death_powerdown",
+   "set": "death_powerdown_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_powerdown_eclipse_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "a7ddffdeff9988404ac2409e43e1588fa1deb29fd4ceb5b55859b112dcf28900",
+     "file": "death_powerdown_eclipse_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh",
+   "cue": "death_powerdown",
+   "set": "death_powerdown_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "death_powerdown_hullbreaker_waveh_reroll4",
+     "take": "t3",
+     "relay": "pc-out-waveh-reroll4",
+     "sha256": "9e121f666960505634f1025390fe081a32f2a898afd997abe8974dfc2265411d",
+     "file": "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "shield_hit_sunward_waveh",
+   "cue": "shield",
+   "set": "shield_hit_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "shield_hit_chorus_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "ff1e541cd71428df0c99473d65aed3ccd9b1932ccceb24003aeff23b01d4960e",
+     "file": "shield_hit_chorus_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "shield_hit_directorate_waveh",
+   "cue": "shield",
+   "set": "shield_hit_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "shield_hit_directorate_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "dd663e8719b01107602c129c72d5fd4b4a9a5a9a5e53621ac522ee01a2341d60",
+     "file": "shield_hit_directorate_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "shield_hit_hullbreaker_waveh",
+   "cue": "shield",
+   "set": "shield_hit_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "shield_hit_hullbreaker_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "e9c1196e45736b90f6892c3b8694338a1906a87e7f921d9d4516150e827cd469",
+     "file": "shield_hit_hullbreaker_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "shield_hit_glasswright_waveh",
+   "cue": "shield",
+   "set": "shield_hit_glasswright_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "shield_hit_chorus_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "cd95fa33b01f776816c23fe2b21fdf30129ee69e2077d58b88838573ad7efbef",
+     "file": "shield_hit_chorus_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "ship_engine_sunward_waveh",
+   "cue": "engine",
+   "set": "ship_engine_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "ship_engine_sunward_waveh",
+     "take": "t1",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "1ccd24df1a1a8a58b1452514cef6ea45eac0e804a9c57f15d80abdd8b1d2a444",
+     "file": "ship_engine_sunward_waveh_t1.ogg"
+    }
+   ],
+   "variants": [
+    "voidsworn"
+   ]
+  },
+  {
+   "id": "ship_engine_hullbreaker_waveh",
+   "cue": "engine",
+   "set": "ship_engine_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "ship_engine_hullbreaker_waveh_reroll",
+     "take": "t2",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "003012ed4e9c1c310179c2fdd6a9c5032c87730a260fcc2a80543edb6f00ca8f",
+     "file": "ship_engine_hullbreaker_waveh_reroll_t2.ogg"
+    }
+   ],
+   "variants": [
+    "corsair"
+   ]
+  },
+  {
+   "id": "ship_engine_glasswright_waveh",
+   "cue": "engine",
+   "set": "ship_engine_glasswright_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "ship_engine_glasswright_waveh_reroll",
+     "take": "t1",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "e42a792e6f9e8c34f79c138f723e2d9561dff6b839d7f5f83fd9271e9cefc992",
+     "file": "ship_engine_glasswright_waveh_reroll_t1.ogg"
+    }
+   ],
+   "variants": [
+    "ithar"
+   ]
+  },
+  {
+   "id": "ship_engine_eclipse_waveh",
+   "cue": "engine",
+   "set": "ship_engine_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "ship_engine_eclipse_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "bd05eedd32baae00585c73c4c0ab6d4abefc0c8291ef64fe1ff2533ae18d8bfb",
+     "file": "ship_engine_eclipse_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "deathless"
+   ]
+  },
+  {
+   "id": "ship_engine_chorus_waveh",
+   "cue": "engine",
+   "set": "ship_engine_chorus_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "ship_engine_chorus_waveh_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "6a374b685e2a79faa1559712c92ed09cef08fb33fed55281c81a08d4c90708cc",
+     "file": "ship_engine_chorus_waveh_reroll_t4.ogg"
+    }
+   ],
+   "variants": [
+    "chorus"
+   ]
+  },
+  {
+   "id": "ship_engine_directorate_waveh",
+   "cue": "engine",
+   "set": "ship_engine_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "ship_engine_directorate_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "65784e0058709713a6fcc6c8f6dd27337dd30932fb3774fdd91d8d1ec33d1844",
+     "file": "ship_engine_directorate_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "hegemony"
+   ]
+  },
+  {
+   "id": "battle_ambient_bed_waveh",
+   "cue": "ambient_bed",
+   "set": "battle_ambient_bed_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "battle_ambient_bed_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "4da368c226d7a4e1508138f2827815864a741628e95854e168f75a8f6641acec",
+     "file": "battle_ambient_bed_waveh_t4.ogg"
+    }
+   ]
+  },
+  {
+   "id": "craft_engine_sunward_waveh",
+   "cue": "engine",
+   "set": "craft_engine_sunward_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "craft_engine_sunward_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "07046cf70ab0e61f10a2f63e538c7c579d9deba768b443bb88d3e99798e04124",
+     "file": "craft_engine_sunward_waveh_t3.ogg"
+    }
+   ],
+   "variants": [
+    "craft.voidsworn"
+   ]
+  },
+  {
+   "id": "craft_engine_directorate_waveh",
+   "cue": "engine",
+   "set": "craft_engine_directorate_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "craft_engine_directorate_waveh",
+     "take": "t3",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "9b7d649cb6ae3968cbbc2c52494af7f6a5f425c6b9b2cdec24d0b2e75ff789aa",
+     "file": "craft_engine_directorate_waveh_t3.ogg"
+    }
+   ],
+   "variants": [
+    "craft.hegemony"
+   ]
+  },
+  {
+   "id": "craft_engine_hullbreaker_waveh",
+   "cue": "engine",
+   "set": "craft_engine_hullbreaker_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "craft_engine_hullbreaker_waveh_reroll",
+     "take": "t2",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "a0ed6ca22ff6a3229700625fa7f3289df35e0a28084d9f078cd07468838ae721",
+     "file": "craft_engine_hullbreaker_waveh_reroll_t2.ogg"
+    }
+   ],
+   "variants": [
+    "craft.corsair"
+   ]
+  },
+  {
+   "id": "craft_engine_glasswright_waveh",
+   "cue": "engine",
+   "set": "craft_engine_glasswright_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "craft_engine_glasswright_waveh",
+     "take": "t4",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "12e3d4501d627decd4ae775ca9e2a414d745e9c068badfadc80678ffde411e7a",
+     "file": "craft_engine_glasswright_waveh_t4.ogg"
+    }
+   ],
+   "variants": [
+    "craft.ithar"
+   ]
+  },
+  {
+   "id": "craft_engine_chorus_waveh",
+   "cue": "engine",
+   "set": "craft_engine_chorus_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "craft_engine_chorus_waveh_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "e4212e5af2c0ae41c6b65fa1c77a8a41ef62805015c5a75f8de6fd6acb239c3d",
+     "file": "craft_engine_chorus_waveh_reroll_t4.ogg"
+    }
+   ],
+   "variants": [
+    "craft.chorus"
+   ]
+  },
+  {
+   "id": "craft_engine_eclipse_waveh",
+   "cue": "engine",
+   "set": "craft_engine_eclipse_waveh",
+   "action": "replace",
+   "sources": [
+    {
+     "id": "craft_engine_eclipse_waveh",
+     "take": "t2",
+     "relay": "pc-out-sound2366waveh",
+     "sha256": "142b9b3d18c97c8ec7200e659c9e08e6810ebd0b1893880be40668a4b9e4cb0f",
+     "file": "craft_engine_eclipse_waveh_t2.ogg"
+    }
+   ],
+   "variants": [
+    "craft.deathless"
+   ]
+  },
+  {
+   "id": "weapon_body_organic_waveh",
+   "cue": "weapon_body",
+   "set": "weapon_body_organic_waveh",
+   "action": "body",
+   "sources": [
+    {
+     "id": "weapon_body_organic_waveh_reroll",
+     "take": "t3",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "3b9c9534cebaf94ede159f11c857c41bf5c73e0a15406d0b3fbd8770b41d8e71",
+     "file": "weapon_body_organic_waveh_reroll_t3.ogg"
+    }
+   ],
+   "faction": "chorus"
+  },
+  {
+   "id": "weapon_body_crystal_waveh",
+   "cue": "weapon_body",
+   "set": "weapon_body_crystal_waveh",
+   "action": "body",
+   "sources": [
+    {
+     "id": "weapon_body_crystal_waveh_reroll",
+     "take": "t1",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "062192323dc2bdaa24277dee520e97a3af4614a5720a5943f15bf3c405430474",
+     "file": "weapon_body_crystal_waveh_reroll_t1.ogg"
+    }
+   ],
+   "faction": "ithar"
+  },
+  {
+   "id": "weapon_body_obsidian_waveh",
+   "cue": "weapon_body",
+   "set": "weapon_body_obsidian_waveh",
+   "action": "body",
+   "sources": [
+    {
+     "id": "weapon_body_obsidian_waveh_reroll",
+     "take": "t4",
+     "relay": "pc-out-waveh-redo",
+     "sha256": "25c7af2423388a229811e2bcebee25dcbd9d451d01e0707950908f0bc08b943a",
+     "file": "weapon_body_obsidian_waveh_reroll_t4.ogg"
+    }
+   ],
+   "faction": "deathless"
+  }
+ ]
+}
