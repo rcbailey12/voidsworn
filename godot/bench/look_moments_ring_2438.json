@@ -13,7 +13,7 @@
    1080
   ]
  },
- "about": "Issue 2438 (Artoo on PR 2444): the death front ring with a nearer ship in front. The bench camera sits on the +z side of the target (azimuth -90 degrees, pitch 0.98), so a cruiser parked 20 units toward it covers the lower part of the dying Sunward cruiser's ring at camera 170. Pass: the ring's lower edge has no stepped cut, and the near hull still covers the ring where it is in front. Rows: the occluded death, plus the plain Sunward and Glasswright deaths for comparison.",
+ "about": "Issue 2669 (R518, superseding issue 2438): Sunward cruiser death at camera 170 with and without a nearer Directorate cruiser parked 20 units toward the camera (+z side, azimuth -90 degrees, pitch 0.98). Pass: no grey death front ring appears on any row; Sunward keeps its core flash, light and narrow torn-face wisps, and the near Directorate hull cleanly occludes the death behind it. Glasswright stays smoke-free with glitter dust.",
  "cameras": [
   170
  ],
@@ -21,7 +21,7 @@
   {
    "id": "ls_sunward_death_occluded",
    "group": "layer split",
-   "label": "Sunward cruiser death behind a nearer Directorate cruiser (issue 2438: the ring edge stays clean, the near hull still hides it)",
+   "label": "Sunward cruiser death behind a nearer Directorate cruiser (issue 2669: no grey death front ring; core flash and torn-face wisps cleanly occluded by the near hull)",
    "att": [
     "deathless",
     "Cruiser"
