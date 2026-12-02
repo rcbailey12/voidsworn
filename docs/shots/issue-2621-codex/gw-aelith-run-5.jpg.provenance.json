@@ -1,0 +1,89 @@
+{
+  "source_commit": "05e223fca2174fb2945a84632c11b6e770eb3fc9",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "gw-aelith-run-5.jpg",
+  "date": "2026-12-02T12:45:25Z",
+  "sources": [
+    {
+      "source_commit": "05e223fca2174fb2945a84632c11b6e770eb3fc9",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "d6099068debd405f3e150dd022ac456ce0fc3f4736ea610efa937d713e3d827f"
+  ],
+  "stamp_template_sha256": "82bf53cf55324d60737371372670879d2791af1683febb75c2ea2f6b2be5c298",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWAGDIr9t2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgeHRUArkbAvyoAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "b116602acfb1e7548c9c887a5fe8dd7f04124c3f6c38027b4b7f1fdf1944ec45",
+  "issue": 2621,
+  "run": 5,
+  "character": "Aelith",
+  "lore_name": "Tamsa of the Clear Aperture",
+  "species": "GW-10 Ribbon visor",
+  "medium": "Codex built-in imagegen",
+  "prompt": "Use case: stylized-concept. Deliver one new full-bleed 1:1 square painterly portrait for Embers of the Hollow Sun, absolutely no text, UI frame, card border or watermark. Ref 1 left is exact GW-10 Glasswright species and eye shape; middle is GW-12 frosted skin surface only, do not copy its eye layout; right is the actual cracked-lens faction crest in monochrome. Ref 2 shows Sable / Vex / Maren for the approved painted realism, strong bust crop, believable directional light, deep shadows and tiny tactile texture only; do not inherit their anatomy, clothing, armor or colors. \nPreserve the distinctive GW-10 elongated swept wedge with overlapping organic pearl layers that continue behind the brow and tuck into the hood, no human nose, ears, lips, teeth or eyes. One continuous broad smoothly curved layered translucent opalescent silver-blue glass ribbon across the upper face from temple to temple; thick enough to see translucent layers, grown flush into living tissue without a housing or fasteners. It is pale refracting glass with surface depth, not a bright LED, cyberpunk stripe, slit, goggles or eyewear. No pairs, pupils, pinpoints, dark eye sockets, or red or amber in optics. Mask-shaped cheeks and jaw are living frost-milk-glass tissue like GW-12, gently translucent at thin edges and threaded with faint pearl subsurface sinew and age-dependent crazing, never dry bone, ceramic helmet, wood, shiny robot, full clear crystal or human. A distinctly long elegant exposed tendon neck is an invariant and occupies a visible gap under the jaw before the cloth begins. This is an organic four-armed species, but in a tight head/shoulders/upper-chest shot forearms and hands are simply outside the frame.\nThe hood is fully WORN up, over the entire crown then back and down on BOTH sides, visible around the sides of the head from crown to the shoulders, with its opening actually traced by a soft continuous sewn fabric edge, a deep attached fabric back with volume, gravity, substantial finished seams and weighted folds flowing into a full cowl. The hood is loose and held well away from the long neck, so it purposefully frames rather than chokes or obscures it. Never a pointed fantasy hood, torn sheet, detached collar, half hanging flap, apron, burlap, armor or brass. Dark finely woven mourning robes with subtle pale pearl/silver piping. At the upper chest, render ref 1's cracked-lens crest in small but legible silver embroidery integrated into the fabric on a nearly flat patch of cloth: vertical pointed oval lens, dark branching zigzag crack, one horizontal light ray entering from left and fine rays exiting right. No hardwear, no dangling objects. A couple of tiny one-color mosaic glass slivers in a seam pick up the faction ship glass, subdued and very limited, no pink/gold or rainbow. Visor and skin read pearl/silver first. Ground the picture in a dim photonic ship interior softly out of focus. Well-defined head, hood edge and shoulders, meaningful gloom but readable at thumbnail. Classic painterly sci-fi cast portrait, material-rich nuanced painted realism and atmospheric black levels, not a glossy 3D render. Hood crown fully within the square with about 5% headroom. Shoulders fill foreground width. Head and neck dominate, lower chest and hands crop out.\n\nAELITH / Tamsa of the Clear Aperture. The mature, composed carrier wing commander. Elegant narrow build, long graceful S-shaped exposed neck, slightly upswept and tapering GW-10 face taking after the reference, chin elevated a little. Body angled a little toward image LEFT while the head turns decisively three-quarters toward image RIGHT, a poised clear alert diagonal. Her optic is a wide arc of two softly overlapping nacre laminae that sweep back like the bow of an optical ship, rich silvery white toward the front with cool pearl-blue at edges. Fine hairline traces, smooth high cheekplanes in the light. A round deep midnight charcoal hood with a neat double seam and a low formal draped shoulder wrap, one exposed shoulder folded lower than the other. Two tiny subdued AMBER mosaic inlays beside (not replacing) a pearly stitched trim. Pale window key from upper right, dark warm-grey bridge behind. Gravitas without heaviness.",
+  "generated_image_sha256": "d8190e0cbe196c7d319704973386945c12e84d0b3d9e34d8541fd2c6ebef7120",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-10-ribbon-visor.jpg",
+      "sha256": "8f53d3b70c5d900665163d73a395d6e445df42e76638f6938234fb221081f092",
+      "role": "Approved GW-10 species and anatomy"
+    },
+    {
+      "path": "docs/shots/issue-2621-codex/gw-12-veiled-focus.jpg",
+      "sha256": "75dd03cd0e9a223542c49f139729a7aa42b4bb0d49d809f167e2d42275ad1af4",
+      "role": "Frosted milk-glass cheek and jaw material"
+    },
+    {
+      "path": "godot/portraits/crests/faction_ithar.svg",
+      "sha256": "bab93929a6484446896d4ea221c1273a5a12d57b9fce636c5d6a5201b57243b3",
+      "role": "Cracked-lens faction crest, redrawn in monochrome for the input panel"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "Approved painted portrait style and crop, not anatomy"
+    },
+    {
+      "path": "godot/portraits/painted/vex.webp",
+      "sha256": "5a15d7317fce0d12c364899b1f6891a94d937dcb38352fc4a8f09527558a8a2a",
+      "role": "Approved painted portrait style and crop, not anatomy"
+    },
+    {
+      "path": "godot/portraits/painted/maren.webp",
+      "sha256": "14e568079e6b5380c255f976ec61990b3b3f3cb18b3fc02ba05c5542b2f58538",
+      "role": "Approved painted portrait style and crop, not anatomy"
+    }
+  ],
+  "reference_panels": [
+    {
+      "name": "gw-run5-species-reference.png",
+      "sha256": "3a2f2c3fa96209742995425d58d16d66f23af6384df7bc05aedab76af0f5a763"
+    },
+    {
+      "name": "gw-run5-style-reference.png",
+      "sha256": "d1e35579f15430f953059b4ea52b4a3c4836c16244de5066dee68d5dff2fd740"
+    }
+  ],
+  "finishing": "Resampled the whole square painting and added a deterministic review caption and provenance footer. No painted elements altered in the layout pass."
+}

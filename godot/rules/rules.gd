@@ -280,11 +280,12 @@ func footFits(u, q, r, f, occ = null) -> bool:
 # The shared placement fix for a two-hex ship whose bow does not fit where it was put (deployment, a restored older save, a
 # rule that moved it): keep the pivot and facing if both hexes fit, else the nearest pivot (ring by ring, board order) where it
 # fits with the same facing, else the nearest fit with any facing. Draws no dice.
+# Returns false only if an active two-hex ship has no legal placement.
 func settleFoot(u, occ = null) -> bool:
-	if not _fp2(u) or jt(u.get("dead")) or jt(u.get("treeOff")): return false
+	if not _fp2(u) or jt(u.get("dead")) or jt(u.get("treeOff")): return true
 	if occ == null: occ = occMap()
 	var f0 := posmod(int(z0(u.get("facing"))), 6)
-	if footFits(u, u["q"], u["r"], f0, occ): return false
+	if footFits(u, u["q"], u["r"], f0, occ): return true
 	var hs = boardHexes()
 	for pass_ in range(2):
 		var best = null; var bd = 1e9
@@ -301,10 +302,13 @@ func settleFoot(u, occ = null) -> bool:
 			u["q"] = best[0].q; u["r"] = best[0].r; u["facing"] = best[1]
 			return true
 	return false
-func settleAllFeet() -> void:
-	if B == null: return
+# Return the first ship that could not fit, but still attempt each ship as at deployment.
+func settleAllFeet() -> Dictionary:
+	var blocked := {}
+	if B == null: return blocked
 	for u in B["units"]:
-		if _fp2(u): settleFoot(u)
+		if _fp2(u) and not settleFoot(u) and blocked.is_empty(): blocked = u
+	return blocked
 func axPx(q, r) -> Dictionary: return {"x": SQRT3 * (float(q) + float(r) / 2.0), "y": 1.5 * float(r)}
 # Speed (A3 timing, Oct 25): caches that cannot change a result.
 #  - angTo is a pure function of the two hexes, so it is memoised for the whole run.
@@ -713,6 +717,20 @@ func terr(q, r):
 		if _tc.has(k): return _tc[k]
 		var v = B["terrain"].get(hkey(q, r)); _tc[k] = v; return v
 	return B["terrain"].get(hkey(q, r))
+# R525: use the live or proposed ship pose. A hazard is present once even if both cells contain it.
+func _foot_has_terrain(u, kind: String) -> bool:
+	if terr(u["q"], u["r"]) == kind: return true
+	if not _fp2(u): return false
+	var bow = footOf(u)[1]
+	return terr(bow.q, bow.r) == kind
+func _cover_at(q, r) -> int:
+	var kind = terr(q, r)
+	return 15 if kind == "neb" else (10 if kind == "debris" else 0)
+func _cover_penalty(u) -> int:
+	var stern := _cover_at(u["q"], u["r"])
+	if stern == 15 or not _fp2(u): return stern
+	var bow = footOf(u)[1]
+	return maxi(stern, _cover_at(bow.q, bow.r))
 func _cpOf(id) -> float: return float(HULLS[id]["cp"]) if jt(HULLS[id].get("cp")) else 1.0
 func _cmpCheap(a, b) -> float:
 	var d = _cpOf(a) - _cpOf(b)
@@ -2048,7 +2066,7 @@ func startSideTurn(side) -> int:
 			u["shp"] = min(u["shMax"], float(z0(u.get("shp"))) + JSM.jsround(u["shMax"] * u["fx"]["stormRegen"])); syncShields(u)
 		u["intercepts"] = max(0, 2 - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
 		u["boarded"] = false; u.erase("treeWarlord"); u.erase("warlordBoard"); u["rammed"] = false; u["emerg"] = false; u["repel"] = false
-		if terr(u["q"], u["r"]) == "storm" and not jt(u.get("isSq")) and u["shMax"] > 0:
+		if not jt(u.get("isSq")) and u["shMax"] > 0 and _foot_has_terrain(u, "storm"):
 			var shS = float(z0(u.get("shp"))); u["shp"] = max(0, shS - 10); syncShields(u)
 			emit({"t": "tick", "unit": u["id"], "kind": "storm", "hull": 0}); flt(u, "Ion storm", "#9fb8ff", -24)
 			shieldDrained(u, shS)   # issue 1481
@@ -2495,6 +2513,8 @@ func _rotateUnit_raw(u, dir) -> void:
 	if not live.call(): return
 	u["facing"] = f
 	treeAfterMove(u)
+	# R525: a turn in place can move a capital's bow into the exit band.
+	if _fp2(u) and u["side"] == "player" and g(B.get("obj"), "type") == "break": objAfterMove(u)
 # ---------------- issue 1450 (Ryan, Nov 21 2026, R376): undo a move before firing (battle.js undoMark ... undoMove) ----------------
 # A player ship's moves and turns can be taken back, one at a time, while nothing else has happened since: no shot, ram,
 # boarding, ability, order or Command (undoSpend), no dice drawn (the PRNG state is compared), and no other change anywhere in
@@ -3342,9 +3362,8 @@ func _hitChance_raw(u, w, t) -> float:
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": c -= 15
 	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
 	if not noShadow:
-		if terr(t["q"], t["r"]) == "neb": c -= 15
-		if terr(t["q"], t["r"]) == "debris": c -= 10
-		if terr(u["q"], u["r"]) == "storm": c -= 10
+		c -= _cover_penalty(t)
+		if _foot_has_terrain(u, "storm"): c -= 10
 	if jt(u.get("crewMax")):
 		if u["crew"] < u["crewMax"] * 0.5: c -= 10
 		if u["crew"] < u["crewMax"] * 0.25: c -= 10
@@ -4638,8 +4657,6 @@ func ramEstimate(u, t, run = null) -> Dictionary:
 func ramContactEstimate(u, t, q, r, f, run = null) -> Dictionary:
 	var at: Dictionary = u.duplicate()
 	at["q"] = q; at["r"] = r; at["facing"] = f
-	# Match live damage: ramUnit consumes The Maw Opens before calculating the hit.
-	at["treeMawUsed"] = 1
 	return ramEstimate(at, t, run)
 func ramRunEstimate(u, info) -> Dictionary:
 	var end: Dictionary = info.path[-1]
@@ -4656,6 +4673,7 @@ func ramUnit(u) -> bool:
 		u["q"] = p.q; u["r"] = p.r
 	u["facing"] = info.path[info.path.size() - 1].f
 	u["mp"] = 0; u["turnsLeft"] = 0; u["rammed"] = true
+	var e = ramEstimate(u, t, info.path.size())   # price the first ram before spending The Maw Opens
 	if mawPre: u["treeMawUsed"] = 1; treeFx(u, "mawOpens", "the maw opens")   # Grax T3b: the first ram of the burn
 	if u["side"] == "player" and u.get("burnCarry") != null and capM3("burnCarry"): m3Fx(u, "burnCarry", "the carried burn rams 25% harder")
 	if jt(B.get("usage")) and u["side"] == "player":
@@ -4664,7 +4682,6 @@ func ramUnit(u) -> bool:
 			if hasBoon(id):
 				if B.get("boonStats") == null: B["boonStats"] = {}
 				B["boonStats"][id] = z0(B["boonStats"].get(id)) + 1
-	var e = ramEstimate(u, t, info.path.size())
 	if u["side"] == "player" and riderOn("grax"): riderFx(u, "Half recoil")   # issue 1651
 	var ramEv = {"t": "ram", "unit": u["id"], "target": t["id"], "path": info.path.duplicate(true), "dmg": e.dmg, "recoil": e.recoil, "soak": e.soak, "section": e.sec}
 	emit(ramEv); hook("ram", u)
@@ -5028,6 +5045,10 @@ func objZone(q, r):
 	if o.type == "intercept" and r >= o.exitR: return "texit"
 	if o.type == "defend" and hdist({"q": q, "r": r}, o.hex) == stationRad() + 1: return "guard"
 	return null
+func _in_breakthrough_exit(u) -> bool:
+	for h in footOf(u):
+		if objZone(h.q, h.r) == "exit": return true
+	return false
 func stationFire(dq) -> void:
 	var o = B.get("obj")
 	if o == null or o.type != "defend": return
@@ -5047,7 +5068,7 @@ func stationFire(dq) -> void:
 func objAfterMove(u) -> void:
 	var o = B.get("obj") if B != null else null
 	if o == null or u == null or jt(u.get("dead")) or jt(u.get("isSq")): return
-	if o.type == "break" and u["side"] == "player" and objZone(u["q"], u["r"]) == "exit":
+	if o.type == "break" and u["side"] == "player" and _in_breakthrough_exit(u):
 		u["exited"] = true; u["dead"] = true; u["fled"] = true
 		emit({"t": "fled", "unit": u["id"], "why": "exit"}); logm(String(u["name"]) + " breaks through and jumps clear.", "s"); checkEnd()
 	elif o.type == "intercept" and jt(u.get("transport")) and objZone(u["q"], u["r"]) == "texit":
@@ -5741,7 +5762,8 @@ func treeDrillMove() -> void:
 	if wl.size() == 0: return
 	var who = wl[0]; var occ = occMap(); var best = {"q": who["q"], "r": who["r"]}; var bs = -1e18
 	for h in boardHexes():
-		if hdist(h, who) > 2 or blocks(terr(h.q, h.r)) or (not footFits(who, h.q, h.r, who["facing"], occ) if _fp2(who) else occ.has(hkey(h.q, h.r))): continue
+		# Travel is pivot to pivot. The bow still matters for clearance and distance from enemies.
+		if _hd(h.q, h.r, who["q"], who["r"]) > 2 or blocks(terr(h.q, h.r)) or (not footFits(who, h.q, h.r, who["facing"], occ) if _fp2(who) else occ.has(hkey(h.q, h.r))): continue
 		var md = 99.0
 		for e in alive("enemy"):
 			if not jt(e.get("isSq")): md = min(md, hdist(posView(who, h.q, h.r), e))
@@ -7941,7 +7963,7 @@ class AiThreatArc:
 
 class AiThreatCell:
 	var arcs: Array[AiThreatArc] = []
-	var terrain: int
+	var cover_penalty: int
 	var brace_factor: float
 	var storm: float
 	var guard_factor: float
@@ -7967,7 +7989,7 @@ func _ai_threat_guns(foes: Array, target: Dictionary) -> Array[AiThreatSource]:
 
 # issue 1160 (Veteran tuning): a gun that can move into range and fire before this ship acts again counts 0.8 of a gun already bearing (was 0.2)
 const AI_REACH_W := 0.8
-# Whether a foe's gun can reach depends on the candidate hex, independent of its facing and path.
+# Whether a foe's gun can reach depends on the candidate footprint, independent of its path.
 func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell:
 	var cell := AiThreatCell.new()
 	for foe in foes:
@@ -8000,10 +8022,9 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 				cell.arcs.append(arc)
 			arc.guns.append(gun)
 			arc.weights.append(weight)
-	cell.storm = aiStormCost(v)   # issue 1160: the ion storm drain, the same for every pose in this hex
+	cell.storm = aiStormCost(v)   # issue 1160: the ion storm drain for this footprint
 	if not cell.arcs.is_empty():
-		var terrain = terr(v["q"], v["r"])
-		cell.terrain = 1 if terrain == "neb" else (2 if terrain == "debris" else 0)
+		cell.cover_penalty = _cover_penalty(v)
 		cell.brace_factor = braceMul(v)
 		cell.guard_factor = cmdTaken(v) * guardMul(v)
 	return cell
@@ -8035,7 +8056,7 @@ func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary
 			var damage_key := arc.distance * 2 + int(rear)
 			var swivel := jt(g(arc.attacker.get("fx"), "chaser"))   # issue 1653: Swivel Arc Mounts' damage depends on the bearing, so it keys by hex
 			if swivel: damage_key = ((hex.x + 512) * 1024 + hex.y + 512) * 64 + damage_key
-			var aim_key := Vector4i(hex.x, hex.y, motion, 1) if line_evade else Vector4i(arc.distance, cell.terrain, motion, 0)
+			var aim_key := Vector4i(hex.x, hex.y, motion, 1) if line_evade else Vector4i(arc.distance, cell.cover_penalty, motion, 0)
 			if _fp2(v):   # R497 (sol review on PR 2508): a two-hex target's facing moves its bow, so the shared per-gun keys carry it
 				damage_key = damage_key * 8 + 1 + int(v["facing"])
 				aim_key.w += 2 * (1 + int(v["facing"]))
@@ -8068,7 +8089,7 @@ func aiGunLive(p, w) -> bool:
 # that reads them) count that cover as lost when a ship would end its move in one
 func aiStormCost(v) -> float:
 	var sm := float(z0(v.get("shMax")))   # priced like shield damage in the threat models (0.2 a point), and only the shield the ship still has
-	return min(10.0, float(z0(v.get("shp")))) * 0.2 if not jt(v.get("isSq")) and sm > 0 and terr(v["q"], v["r"]) == "storm" else 0.0
+	return min(10.0, float(z0(v.get("shp")))) * 0.2 if not jt(v.get("isSq")) and sm > 0 and _foot_has_terrain(v, "storm") else 0.0
 # issue 1160 (Cunning Nemesis, rear flag): a hex behind a ship (or on its flank) that a ready gun reaches from there; the best one counts
 func aiRearScore(v, ready: Array, foes: Array) -> float:
 	var best := 0.0

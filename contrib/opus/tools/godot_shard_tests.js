@@ -116,6 +116,9 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
   const step = runBlock(wf, '- name: Docs only, or code too?', 10);
   fixtureGit(0, 'read-tree', '--reset', '-u', base);
   const docs = treeCommit(['Docs.md'], 'docs only', base);
+  fixtureGit(0, 'read-tree', '--reset', '-u', base);
+  fs.mkdirSync(path.join(mergeFixture, 'contrib/opus'), { recursive: true });
+  const findings = treeCommit(['contrib/opus/FINDINGS.md'], 'bookkeeping docs only', base);
   fixtureGit(0, 'remote', 'add', 'origin', '.');
   fixtureGit(0, 'update-ref', 'refs/heads/main', conflictRight);
   fs.mkdirSync(path.join(mergeFixture, 'tools/ci'), { recursive: true });
@@ -151,9 +154,12 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
   classify(conflictRight, 'refs/heads/main', 0, '', 'true', /Running on main/);
   // Issue 2383: the plan lines come from tools/ci/select_checks.js on the merge-base diff.
   const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+  const bookkeeping = ',memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
+  const docsPlan = 'rules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game';
   classify(base, branchRef, 0, base, 'false', /Nothing ahead/, 'rules=false\nskip_rows=');
-  classify(docs, branchRef, 0, docs, 'false', /Docs-only change/, 'rules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game');
-  classify(left, branchRef, 0, left, 'true', /rules jobs skipped[^]*Code changed/, 'rules=false\nskip_rows=' + tools + ',r1_tests');
+  classify(docs, branchRef, 0, docs, 'false', /Docs-only change/, docsPlan + bookkeeping);
+  classify(findings, branchRef, 0, findings, 'false', /bookkeeping checks run: contrib\/opus\/FINDINGS\.md[^]*Docs-only change/, docsPlan);
+  classify(left, branchRef, 0, left, 'true', /rules jobs skipped[^]*Code changed/, 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping);
   classify(conflictLeft, branchRef, 1, '', '', /CONFLICT.*ordinary\.txt/);
 }
 // No recorded times at all (a fresh check, or the file gone): still every check exactly once.

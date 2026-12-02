@@ -1,0 +1,31 @@
+{
+ "made_for": "issue 2366, Wave H fourth re-roll",
+ "stage": "Candidates only. Both routes keep their current sound until Ryan approves a take.",
+ "mastering": "Apply the same 8 kHz low-pass at 12 dB per octave as the previous re-roll. Reject static or shrill highs by ear.",
+ "wires": [
+  {
+   "id": "chunk_cool_eclipse_waveh_reroll4",
+   "group": "Wave H faction deaths",
+   "takes": 4,
+   "note": "Replace the Eclipse cooling variant only after a pick. Keep its existing playback window.",
+   "today": "chunk_cool",
+   "cue": "chunk_cool",
+   "variants": [
+    "deathless"
+   ],
+   "reroll_of": "chunk_cool_eclipse_waveh_reroll"
+  },
+  {
+   "id": "death_powerdown_hullbreaker_waveh_reroll4",
+   "group": "Wave H faction deaths",
+   "takes": 4,
+   "note": "Replace the Hullbreaker power-down variant only after a pick. Keep its existing playback window.",
+   "today": "death_powerdown",
+   "cue": "death_powerdown",
+   "variants": [
+    "corsair"
+   ],
+   "reroll_of": "death_powerdown_hullbreaker_waveh_reroll3"
+  }
+ ]
+}

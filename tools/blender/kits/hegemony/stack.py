@@ -39,6 +39,33 @@ battle_lift = partial(battle_lift, FACTION)
 # row's lift: the legacy A4 recoat (bake_existing_atlas) writes images into hulls that are NOT authored, so the game still lifts
 # them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
+CONTRAST_PILOT = dict(
+    armour=('hgrey', 'hpanel', 'htrim'),
+    part_armour=('hgrey', 'hpanel', 'htrim'),
+    recess=('hgrey2', 'dark', 'nozzle_hgrey2'),
+    shadow=.44,
+    # Gentle neutral prow-to-stern value support keeping the pale steel-blue palette intact.
+    steps=((-.22, -.10), (.12, .26)),
+    gains=(.85, 1.00, 1.18),
+    # Machined module finish: symmetric panel roughness & value steps (keep satin .10-.16 and titanium .85-.92).
+    plate_val=.34,
+    module_val=.18,
+    plate_rough=.18,
+    plate_metal=0.0,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.03,
+    seam_rough_add=.20,
+    seam_lip_glint=.34,
+    seam_lip_rough=.12,
+    seam_lip_height=.16,
+    wear_boost=1.55,
+    edge_glint=.64,
+    macro_edge_radius=.0046,
+    macro_edge_gain=22.0,
+    grime_boost=1.0,
+    ao_boost=1.09,
+    recess_rough_add=.16,
+)
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # The game values the READ row used to set, written into the authored materials' glTF extras (look.gd reads rim, rim_tint and
@@ -300,33 +327,44 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         return ramp(nt, math_(nt, 'SUBTRACT', 1, nrm[k]), .35, .65)
 
     def grid(size, seed):
-        """the plain even grid: cell id vector and seam mask"""
+        """the plain even grid: cell id vector, seam mask, and narrow seam lip"""
         q = [math_(nt, 'DIVIDE', v, s) for v, s in zip((c.x, ay, c.z), size)]
         cid = node(nt, 'ShaderNodeCombineXYZ')
         for k in range(3): nt.links.new(math_(nt, 'ADD', math_(nt, 'FLOOR', q[k]), seed * (k + 1)), cid.inputs[k])
         seam = None
+        lip = None
+        sw = L['patch_seam']
         for k in range(3):
             f = math_(nt, 'FRACT', q[k]); d = math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size[k])
-            e = math_(nt, 'MULTIPLY', line(d, L['patch_seam']), on_face(k))
+            of = on_face(k)
+            e = math_(nt, 'MULTIPLY', line(d, sw), of)
             seam = e if seam is None else math_(nt, 'MAXIMUM', seam, e)
-        return cid.outputs[0], seam
+            lp = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ramp(nt, d, sw * .85, sw * 1.65),
+                                             math_(nt, 'SUBTRACT', 1, ramp(nt, d, sw * 1.65, sw * 3.1))), of)
+            lip = lp if lip is None else math_(nt, 'MAXIMUM', lip, lp)
+        return cid.outputs[0], seam, lip
 
     kind = z.get('grid', 'small')
     if kind is not None and any(m.node_tree == nt and m.name.endswith('_P') for m in bpy.data.materials):
         kind = L.get('parts_grid', kind)   # issue 1413 round 4: fittings are small, so their plates are the small module
     seam = None
+    lip = None
     panels = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_authored_panels').outputs['Fac']
     unplated = math_(nt, 'SUBTRACT', 1, panels)
     if kind is not None:
         size = L['patch_big'] if kind == 'big' else L['patch_small']
-        _, gseam = grid(size, 11.0 if kind == 'big' else 37.0)
+        gcid, gseam, glip = grid(size, 11.0 if kind == 'big' else 37.0)
+        gwn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(gcid, gwn.inputs['Vector'])
         # issue 1413 round 4 (Ryan, Nov 21: "so they don't look like clay"): the authored panel slabs carry the same straight
         # grid's seams (panel_seam of the plating's strength), so a slab bigger than one module reads as plates (R243's order)
         cover = math_(nt, 'ADD', unplated, math_(nt, 'MULTIPLY', panels, L.get('panel_seam', 0.0)))
         seam = math_(nt, 'MULTIPLY', gseam, math_(nt, 'MULTIPLY', cover, z.get('grid_seam', 1.0)))
+        lip = math_(nt, 'MULTIPLY', glip, math_(nt, 'MULTIPLY', cover, z.get('grid_seam', 1.0)))
         island = c.geo.outputs['Random Per Island']
         shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), L['plate_tone_range'])
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', shade, panels)))
+        c.plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', gwn.outputs['Value'], unplated),
+                             math_(nt, 'MULTIPLY', island, panels))
     # the module bands: the box of each band (a little wider, so the joint reaches the plating on both sides of the rings), the
     # seams at its edges and at its own seam, and a wider neighbourhood where the over-plates may sit
     pad, near = .003, .022
@@ -353,23 +391,30 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         bseam = e if bseam is None else math_(nt, 'MAXIMUM', bseam, e)
     # over-plates at the joints only (plate zones), on their own grid, with their own seam
     if kind is not None and zone in ('hgrey', 'hpanel'):
-        oid, oseam = grid(L['patch_over'], 71.0)
+        oid, oseam, olip = grid(L['patch_over'], 71.0)
         ow = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(oid, ow.inputs['Vector'])
         on = math_(nt, 'MULTIPLY', math_(nt, 'LESS_THAN', ow.outputs['Value'], L['patch_over_share']), math_(nt, 'MULTIPLY', W, math_(nt, 'SUBTRACT', 1, B)))
         on = math_(nt, 'MULTIPLY', on, unplated)
         seam = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, on)), math_(nt, 'MULTIPLY', oseam, on))
+        lip = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', lip, math_(nt, 'SUBTRACT', 1, on)), math_(nt, 'MULTIPLY', olip, on))
     # inside a band: the grid's own seams give way to the band's (the band is one machined ring), the recess darkens with the
     # short occlusion, a little more grime gathers in it, and the band seam reaches band_dark (the shared stack darkens every seam
     # by seam_dark; the extra third here takes .94 to .96 where the band seam is full)
     if seam is not None:
         seam = math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, B))
+    if lip is not None:
+        lip = math_(nt, 'MULTIPLY', lip, math_(nt, 'SUBTRACT', 1, B))
     seam = bseam if seam is None else math_(nt, 'MAXIMUM', seam, bseam)
     k = 1 - (1 - L['band_dark']) / (1 - L['seam_dark'])
     col = mixc(nt, col, (0, 0, 0), math_(nt, 'MULTIPLY', bseam, k))
     col = mixc(nt, col, (0, 0, 0), math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', B, math_(nt, 'SUBTRACT', 1, c.ao)), L['band_ao']))
     g = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', B, math_(nt, 'SUBTRACT', 1, c.aol)), 1.4, clamp=True)
     col = mixc(nt, col, GRIME, math_(nt, 'MULTIPLY', g, max(0.0, L['band_grime'] - z.get('grime', L['grime'])) * .8))
-    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    final_seam = math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    if lip is not None:
+        # Derive c.seam_lip after band and over-plate masking so removed joints never draw a lip.
+        c.seam_lip = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', lip, math_(nt, 'SUBTRACT', 1, final_seam)), amount, clamp=True)
+    return col, final_seam
 
 
 # ------------------------------------------------------------------------------------------------------------ the light

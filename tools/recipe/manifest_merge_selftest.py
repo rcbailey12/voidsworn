@@ -17,8 +17,11 @@ OLD_MAP = CODE + '_old.jpg'
 OLD_PNG = CODE + '_old_normal.png'
 
 
-def write_glb(path, *maps):
-    doc = json.dumps({'images': [{'uri': name} for name in maps]}).encode('utf-8')
+def write_glb(path, *maps, paint_variant=''):
+    data = {'images': [{'uri': name} for name in maps]}
+    if paint_variant:
+        data['asset'] = {'extras': {'paint_variant': paint_variant}}
+    doc = json.dumps(data).encode('utf-8')
     doc += b' ' * (-len(doc) % 4)
     glb = struct.pack('<4sIII4s', b'glTF', 2, 20 + len(doc), len(doc), b'JSON') + doc
     path.write_bytes(glb)
@@ -47,6 +50,24 @@ def check_stray_maps(root):
         else:
             raise AssertionError(f'accepted stray texture name {stray}')
     print('PASS stray texture paths rejected')
+
+
+def check_preview_rejected(root):
+    for marker in ('glb', 'manifest'):
+        export, snapshot = root / marker / 'export', root / marker / 'checked'
+        make_export(export)
+        snapshot.mkdir()
+        if marker == 'glb':
+            write_glb(export / GLB, JPG, NORMAL, ORM, paint_variant='contrast_a')
+        else:
+            (export / stage.ENTRY).write_text('{"paint_variant":"contrast_a"}', encoding='utf-8')
+        try:
+            stage.export_snapshot(export, snapshot, CODE)
+        except ValueError as exc:
+            assert 'contrast_a is preview-only' in str(exc), exc
+        else:
+            raise AssertionError(f'accepted a contrast_a preview marked in the {marker}')
+    print('PASS preview markings rejected without the source bake report')
 
 
 def setup(root):
@@ -164,6 +185,8 @@ def exercise_scratch(root, failed):
     project, _, _, _, _, _ = setup(root)
     job = root / 'job'
     job.mkdir()
+    ship = job / 'ship.json'
+    ship.write_text('{"cell":"TEST"}', encoding='utf-8')
     export = root / 'export'
     snapshots = []
 
@@ -179,7 +202,7 @@ def exercise_scratch(root, failed):
 
     with patch.object(stage.tempfile, 'tempdir', str(root)), patch.object(stage, 'run_check', run_check), patch.object(stage, 'install', install):
         try:
-            assert stage.install_export(export, project, CODE, 'godot', job, 'ship.json') == 0
+            assert stage.install_export(export, project, CODE, 'godot', job, ship) == 0
         except RuntimeError as exc:
             assert failed and 'injected install failure' in str(exc)
         else:
@@ -192,6 +215,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='stage7-selftest-') as temp:
         root = Path(temp)
         check_stray_maps(root / 'stray')
+        check_preview_rejected(root / 'preview')
         for fault in (None, 'changed_checked_glb', 'stage_copy', 'backup_copy', 'backup_move',
                       'refresh', 'readback', 'changed_installed_map'):
             exercise(root / (fault or 'success'), fault)

@@ -1,0 +1,223 @@
+{
+  "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "glasswright-heads-run-2.jpg",
+  "date": "2026-12-02T00:29:13Z",
+  "sources": [
+    {
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "gw-1-many-eyed-optician.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:11Z",
+      "image_sha256": "2e0122523a464645ee84da3192ef1334e638a5e854de819b788a9ffc414e8743",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-2-milk-glass-skin.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:11Z",
+      "image_sha256": "3864ec300c368a291596db64bca397cd301ccbd3324ff41fca4b8421d991775d",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-3-eyeless-light-reader.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:11Z",
+      "image_sha256": "14962a94641bb7d25d2c42e3ee5e739c8bc8456fe6a7519420e7632633723aff",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-4-mourner-of-ardent.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:11Z",
+      "image_sha256": "eeabcf743dc8824571f4853253f5315c11550296a6807682517cc4794ca351a5",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-5-ancient-grown-lenses.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:12Z",
+      "image_sha256": "ba5277ad9d951540bf5cb8a501234d2b0d45005f2f91b3e0a38a885838815855",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-6-dark-adapted-survivor.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:12Z",
+      "image_sha256": "16ecbd9615af4f2635640142a39db19b9e9887aa863cd9b9b786f0165126c5b6",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-7-long-necked-artisan.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:12Z",
+      "image_sha256": "3e8fe5df79499bf299a0e19209e1ff00092779d140e85811cb276e607db01af1",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-8-death-mask.jpg",
+      "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-02T00:29:12Z",
+      "image_sha256": "03b864f333eb53506f028f8ef4feb2e16f6396635fc04576fdaffedc80b8d604",
+      "sources": [
+        {
+          "source_commit": "9f38e0f65d5f98d7ebe6cdddf4c9b5821ce3141d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "gw-c-hooded-optician.jpg",
+      "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-01T21:16:33Z",
+      "image_sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+      "sources": [
+        {
+          "source_commit": "3205bcc6df55bceab2e7bf9c60c1190d0bb5dc58",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    456,
+    720
+  ],
+  "strip_size": [
+    456,
+    124
+  ],
+  "strip_sha256": [
+    "140402307557b76214213fdf2ef277af0b76a2bb4a8d0fdece8fd8815547133d"
+  ],
+  "stamp_template_sha256": "abbb6813465b6c85bf0f9e7a46f2276a3c2d3122c7f6736960a2ea47ad582fba",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAcgAAAB8CAIAAABi77dqAAABw0lEQVR4nO3WMREAIBADwQcPNHT4N4mJK3cFpLzJOvcNAJ0dbgEgrAA9jxUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBUgJqwAMWEFiAkrQExYAWLCChATVoCYsALEhBVgWh8f3QFIhU15oAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "1cb1dbbf5f49c585110a8ebbc9782d7ccd2ad9cc6c92674b3f0491aa00a2b1f2",
+  "issue": 2621,
+  "run": 2,
+  "medium": "Contact sheet of Codex built-in imagegen concepts",
+  "visual_references": [
+    {
+      "path": "docs/shots/issue-2621-codex/gw-c-hooded-optician.jpg",
+      "sha256": "c1e5595c00f2667d4906a7de68c7f31040baac39156f6d1e1000708dadfc8e78",
+      "role": "composition and costume"
+    },
+    {
+      "path": "godot/portraits/painted/sable.webp",
+      "sha256": "63f0a0fea75b3c6e2c20931c0721b1264abc506b6df6fcaf1b94f049475b2365",
+      "role": "tone only"
+    }
+  ]
+}

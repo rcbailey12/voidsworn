@@ -7,12 +7,12 @@ enum Severity { GRAZE, SOLID, HEAVY, KILL }
 
 const TABLES := "res://rules/data/tables.json"
 const TYPE_FORCE := {"flak": -1.0, "sq": 0.0, "battery": 0.0, "bio": 1.0, "gauss": 2.0, "lance": 3.0, "torp": 4.0}
-const ROLE_FORCE := {"defense": -1.5, "interceptor": -1.0, "bomber": 2.0, "disruptor": 1.0, "ordnance": 2.0, "signature": 3.0, "line": 0.0}
+const ROLE_FORCE := {"defense": -1.5, "interceptor": -1.0, "bomber": 2.0, "disruptor": 1.0, "ordnance": 2.0, "signature": 3.0, "heavy_battery": 3.0, "line": 0.0}
 const HIT_FORCE := {Severity.GRAZE: 0.32, Severity.SOLID: 1.0, Severity.HEAVY: 1.50, Severity.KILL: 2.10}
 const HEAVY_DAMAGE := 26.0
 const FALLBACK_FORCE := 11.0
 const SALVO_STEP := 1.25
-const BAND_STARTS := [6.0, 11.0, 17.0, 25.0, 34.0]
+const BAND_STARTS := [6.0, 10.0, 15.0, 23.0, 42.0]  # heavy batteries and rockets stay below the next tier
 const BAND_COUNT := 6
 
 static var _weapons: Dictionary = {}
@@ -26,6 +26,9 @@ static func role(w: Dictionary) -> String:
 		"flak": return "defense"
 		"sq": return "bomber" if w.has("pierce") else "interceptor"
 		"torp": return "ordnance"
+		"battery":
+			if float(w["dmg"]) >= 7.0 and int(w["r"]) >= 5 and int(w.get("crit", 0)) >= 6:
+				return "heavy_battery"
 		"lance":
 			if w.has("ion"):
 				return "disruptor"
