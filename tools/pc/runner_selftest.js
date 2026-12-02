@@ -318,7 +318,8 @@ if (probe) {
     console.log(JSON.stringify({type:'error',error:{message:process.env.STUB_REASON}})); process.exit(0);
   }
   const retry = a[0] === 'exec' && path.basename(a[a.indexOf('-C') + 1]) === 'preflight-retry';
-  if (process.env.STUB_PROBE_TIMEOUT === '1' || (process.env.STUB_PROBE_TIMEOUT === 'first' && !retry)) {
+  if (process.env.STUB_PROBE_TIMEOUT === '1' || (process.env.STUB_PROBE_TIMEOUT === 'first' && !retry) ||
+      (process.env.STUB_PROBE_TIMEOUT === 'first-run' && process.env.PC_CODEX_ATTEMPT === '1')) {
     fs.writeFileSync(process.env.PC_TEST_TRACE + (retry ? '.retry.pid' : '.pid'), String(process.pid));
     console.log('fixture probe hung');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15000);
@@ -500,7 +501,7 @@ const defaults = {
   APPDATA: path.join(root, 'player-profile-fixture'), PC_TEST_PROFILE_PLAYING: '',
   PC_RUNNER_TEST: '1', PC_TEST_SOURCE: source, PC_TEST_MIRROR: mirror,
   PC_TEST_PREFLIGHT: agent, PC_TEST_GIT: gitPath, PC_REAL_GIT: gitPath, PC_TEST_RETRY_SECONDS: '0',
-  PC_TEST_STOP_BEFORE_PUBLISH: '1', WORK_TEST_AGENT: agent, CODEX_TEST_AGENT: agent, WORK_SKIP_CHECKS: '1',
+  PC_TEST_STOP_BEFORE_PUBLISH: '1', WORK_TEST_AGENT: agent, CODEX_TEST_AGENT: agent, CODEX_QUEUE_RUN: '', WORK_SKIP_CHECKS: '1',
   PC_WAIT_FOR: '', PC_WAIT_RUN: '', PC_WAIT_SECONDS: '2', STUB_GIT_FAULT: '', STUB_AUTH_FAIL: '',
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
@@ -762,8 +763,9 @@ async function testSmokeDryRun() {
       USERPROFILE: profile, STUB_RUNNER_TOOLS: smokeTools, PC_TEST_SOURCE: remote,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_SMOKE_FIXTURE: area, STUB_SMOKE_TIMEOUT: timeout,
     });
-    assert.equal(dry.code, 0, dry.text + dry.result);
-    assert.equal(dry.state.status, 'unverified', 'a dry push never releases the chain');
+    assert.equal(dry.code, 17, dry.text + dry.result);
+    assert.equal(dry.state.status, 'failed', 'a dry push never releases the chain');
+    assert.equal(dry.state.failure_kind, 'unverified');
     assert.equal(read(path.join(dry.out, 'confirmed_commit.txt')).trim(), '');
     assert.match(dry.result, timeout ? /local smoke FAIL; full suite runs on GitHub/ : /local smoke PASS; full suite runs on GitHub/);
     const checks = read(path.join(dry.out, 'checks.txt'));
@@ -1567,7 +1569,7 @@ async function testLaneOwnership() {
     assert(!fs.existsSync(path.join(home, 'issue-688')), 'a different issue cannot create its output folder on this lane');
     write(agentHold + '.release', 'agent may finish');
     await waitForFixtureReady(finishHold, waiting, 'runner never reached final reporting');
-    assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'unverified', 'local state was already finalized');
+    assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'fixture_complete', 'local state was already finalized');
     await refuse(687);
     const refresh = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       path.join(here, 'lane_tools_refresh.ps1'), '-Build', 'build_e'], { USERPROFILE: profile });
@@ -1587,7 +1589,7 @@ async function testLaneOwnership() {
 }
 async function testDeliveryCleanup(only = '') {
   await parallel([
-    ['failed-checks', 'unverified', { STUB_CHECKS_EXIT: '1' }],
+    ['failed-checks', 'failed', { STUB_CHECKS_EXIT: '1' }],
     ['partial', 'partial', { STUB_AGENT_EXIT: '1' }],
     ['ignored-work', 'checked_push', { STUB_IGNORED_WORK: '1' }],
     ['local-history', 'checked_push', {}],
@@ -1607,7 +1609,7 @@ async function testDeliveryCleanup(only = '') {
     write(path.join(workRoot, 'runner_settings.txt'), 'remove_repo_copy_after_push=yes\n');
     const r = await job('deepseek', label, { ...extra, STUB_RUNNER_TOOLS: deliveryTools, WORK_ROOT: workRoot,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: source });
-    assert.equal(r.code, 0, r.text + r.result);
+    assert.equal(r.code, scenario === 'failed-checks' ? 17 : 0, r.text + r.result);
     const branch = 'work/issue-687-deepseek' + (scenario === 'partial' ? '-partial' : '');
     const tip = run('git', ['--git-dir', source, 'rev-parse', branch]);
     assert.equal(tip.code, 0, tip.text + r.result);
@@ -2035,7 +2037,7 @@ async function testResumeAndFailures() {
     assert(!fs.existsSync(path.join(r.repo, '.git/objects/info/alternates')));
     const probe = JSON.parse(read(r.env.PC_TEST_TRACE).trim());
     assert.equal(probe[0], arm === 'codex' ? 'exec' : arm === 'kimicode' ? '-m' : 'run');
-    assert.equal(r.state.status, 'unverified');
+    assert.equal(r.state.status, 'fixture_complete');
     assert.equal(path.dirname(r.state.scratch.path), r.env.TEMP);
     assert.equal(read(path.join(r.state.scratch.path, 'agent-scratch.txt')), 'owned by the fixture');
     const expectModel = {
@@ -2317,26 +2319,27 @@ async function testChainRelease() {
   const consumerOut = path.join(root, 'consumer'); fs.mkdirSync(consumerOut); write(path.join(consumerOut, 'result.txt'), '');
   assert.equal((await ps(['init', consumerOut, 'fixture/consumer'], defaults)).code, 0);
   for (const [code, partialReason, push, checks, expected, releases] of [
-    ['0', '', 'real', '1', 'checked_push', true], ['0', '', 'real', '0', 'unverified', true],
-    ['0', '', 'dry', '1', 'unverified', false], ['0', '', 'test', '0', 'unverified', false],
+    ['0', '', 'real', '1', 'checked_push', true], ['0', '', 'real', '0', 'failed', false],
+    ['0', '', 'dry', '1', 'failed', false], ['0', '', 'test', '0', 'failed', false],
     ['0', 'agent exit 124', 'real', '1', 'partial', false], ['7', '', 'real', '1', 'no_changes', false],
     ['8', '', 'real', '1', 'failed', false], ['10', '', 'real', '1', 'failed', false]
   ]) {
     assert.equal((await ps(['init', stateOut, 'fixture/issue-687'], defaults)).code, 0);
     write(path.join(stateOut, 'run_commit.txt'), partial);
     write(path.join(stateOut, 'confirmed_commit.txt'), partial);
-    assert.equal((await ps(['finish', stateOut, code, partialReason, push, checks], defaults)).code, 0);
+    assert.equal((await ps(['finish', stateOut, code, partialReason, push, checks], defaults)).code,
+      code === '0' && !partialReason && !releases ? 17 : 0);
     assert.equal(JSON.parse(read(path.join(stateOut, 'status.json'))).status, expected);
     const wait = await ps(['wait', consumerOut], { ...defaults, PC_WAIT_FOR: path.join(stateOut, 'status.json') });
     assert.equal(wait.code, releases ? 0 : 14, wait.text);
   }
-  pass('a confirmed real non-partial push releases the chain even when smoke fails');
+  pass('only a confirmed real non-partial push with passing smoke releases the chain');
   for (const receipt of ['', base]) {
     assert.equal((await ps(['init', stateOut, 'fixture/issue-687'], defaults)).code, 0);
     write(path.join(stateOut, 'run_commit.txt'), partial);
     write(path.join(stateOut, 'confirmed_commit.txt'), receipt);
-    assert.equal((await ps(['finish', stateOut, '0', '', 'real', '1'], defaults)).code, 0);
-    assert.equal(JSON.parse(read(path.join(stateOut, 'status.json'))).status, 'unverified');
+    assert.equal((await ps(['finish', stateOut, '0', '', 'real', '1'], defaults)).code, 17);
+    assert.equal(JSON.parse(read(path.join(stateOut, 'status.json'))).status, 'failed');
     assert.equal((await ps(['wait', consumerOut], { ...defaults, PC_WAIT_FOR: path.join(stateOut, 'status.json') })).code, 14);
   }
   pass('a success exit with a missing or mismatched confirmation cannot release a chain');
@@ -2356,7 +2359,29 @@ async function testProbeTimeout() {
     assert.throws(() => process.kill(pid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
     testPidFiles.splice(testPidFiles.indexOf(file), 1);
   };
-  await parallel(['codex', 'deepseek', 'codex-recover'], async scenario => {
+  await parallel(['codex', 'deepseek', 'codex-recover', 'codex-requeue'], async scenario => {
+    if (scenario === 'codex-requeue') {
+      const run = await job('codex', 'preflight-requeue', { STUB_PROBE_TIMEOUT: 'first-run',
+        PC_TEST_PREFLIGHT_SECONDS: '2', CODEX_QUEUE_RUN: '1' });
+      assert.equal(run.code, 0, run.text + run.result);
+      assert.equal(run.state.status, 'fixture_complete');
+      assert.equal(run.state.attempt, 2);
+      assert.match(run.text, /requeued Codex issue #687 after preflight_timeout \(retry 1 of 2\)/);
+      const previous = fs.readdirSync(path.join(run.out, 'runs'));
+      assert.equal(previous.length, 1);
+      const record = JSON.parse(read(path.join(run.out, 'runs', previous[0], 'status.json')));
+      assert.equal(record.failure_kind, 'preflight_timeout');
+      assert.equal(record.github.claimed, false);
+      assert.equal(record.queue_run, '1');
+      assert(fs.existsSync(path.join(run.repo, 'agent_started.txt')));
+      assertProbeKilled(run, '.pid');
+      assertProbeKilled(run, '.retry.pid');
+      const duplicate = await runEntryPoint('""' + path.join(tools, 'codex_issue.bat') + '" 687 1"', run.env);
+      assert.equal(duplicate.code, 14, duplicate.text);
+      assert.match(duplicate.text, /run 1 was already used; no job started/);
+      pass('Codex: forced preflight timeout releases the claim, requeues and finishes, then rejects the reused Board number');
+      return;
+    }
     if (scenario === 'codex-recover') {
       const recovered = await job('codex', 'preflight-recover', {
         STUB_PROBE_TIMEOUT: 'first', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller
@@ -2378,9 +2403,12 @@ async function testProbeTimeout() {
     const arm = scenario;
     const slow = await job(arm, 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
     assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
-    const attempts = arm === 'codex' ? 2 : 1;
+    const attempts = arm === 'codex' ? 6 : 1;
     assert.equal(read(slow.env.PC_TEST_TRACE).trim().split(/\r?\n/).length, attempts);
-    assert.equal((read(path.join(slow.out, 'preflight_kill_log.txt')).match(/kill verified:/g) || []).length, attempts);
+    if (arm === 'codex') {
+      assert.equal(slow.state.attempt, 3);
+      assert.match(slow.text, /automatic retry limit reached: preflight_timeout/);
+    }
     assertProbeKilled(slow, '.pid');
     if (arm === 'codex') assertProbeKilled(slow, '.retry.pid');
     assert.match(slow.state.failure_detail, /Failed step: preflight \(exit 124\)/);
@@ -2559,6 +2587,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2786')) { await testPublishedLaneReuse(); await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2791')) { await testProbeTimeout(); await testChainRelease(); shell.assertHealthy(); return; }
   if (smokeOnly) { await testSmokeDryRun(); await testChainRelease(); await testProfileGuard(); shell.assertHealthy(); return; }
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);

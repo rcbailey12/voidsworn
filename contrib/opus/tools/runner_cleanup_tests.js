@@ -25,21 +25,21 @@ function write(file, value) {
   fs.writeFileSync(file, value);
 }
 function read(file) { return fs.readFileSync(file, 'utf8'); }
-function execute(exe, args, input, extra = {}, timeout = childTimeout) {
+function execute(exe, args, input, extra = {}, timeout = childTimeout, expected = 0) {
   const merged = { ...env, ...extra };
   for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
   // Janitor can start another PowerShell. Its working directory must survive fixture cleanup if its parent times out.
   const r = spawnSync(exe, args, {
     input, cwd: path.dirname(root), env: merged, encoding: 'utf8', windowsHide: true, timeout
   });
-  assert.equal(r.status, 0, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
+  assert.equal(r.status, expected, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
   return r.stdout.trim();
 }
 const git = (args, input) => execute('git', args, input);
-function shared(args, scratch = '', issue = '', extra = {}) {
+function shared(args, scratch = '', issue = '', extra = {}, expected = 0) {
   const scratchEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
   execute(windows ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', common, ...args], undefined,
-    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra });
+    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra }, childTimeout, expected);
 }
 function start(name, issue = '') {
   const out = path.join(root, name);
@@ -91,7 +91,8 @@ function proveChecksScratch() {
 function finish(run, { code = '0', partial = '', push = 'real', checks = '1', confirmed = true, selected = run.scratch, checkout = '' } = {}) {
   write(path.join(run.out, 'run_commit.txt'), 'a'.repeat(40));
   if (confirmed) write(path.join(run.out, 'confirmed_commit.txt'), 'a'.repeat(40));
-  shared(['finish', run.out, code, partial, push, checks, checkout], selected, run.issue);
+  const unverified = code === '0' && !partial && (!confirmed || push !== 'real' || checks !== '1');
+  shared(['finish', run.out, code, partial, push, checks, checkout], selected, run.issue, {}, unverified ? 17 : 0);
   return read(path.join(run.out, 'result.txt'));
 }
 const keep = run => assert(fs.existsSync(path.join(run.scratch, 'nested', 'proof.txt')), run.out);

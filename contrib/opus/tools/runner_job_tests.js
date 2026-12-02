@@ -199,9 +199,10 @@ foreach ($case in @('first','existing-draft','ready-checkpoint')) {
   Pass ("usage-limit draft: " + $case)
 }
 $queue = Join-Path $root 'queue'
-foreach ($dir in @('running','failed','logs')) { $null = New-Item -ItemType Directory -Path (Join-Path $queue $dir) -Force }
+foreach ($dir in @('running','done','failed','logs')) { $null = New-Item -ItemType Directory -Path (Join-Path $queue $dir) -Force }
 $kept = Join-Path $root 'not-a-queue-job.bat'
 Put $kept 'outside'; Put (Join-Path $queue 'failed/dead.bat') 'old failure'; Put (Join-Path $queue 'running/dead.bat') 'interrupted'
+Put (Join-Path $queue 'dead.bat') 'other queued job'
 Put (Join-Path $queue 'running/keep.txt') 'not a job'
 Shared @('queue-recover',$queue)
 $moved = @(Get-ChildItem -LiteralPath (Join-Path $queue 'failed') -Filter 'dead.interrupted-*.bat')
@@ -217,12 +218,13 @@ Wait-After 14
 Pass 'failed publish still edits status and clears the label, but stops the chain'
 Init 'failed-checks'; Announce
 Put (Join-Path $out 'run_commit.txt') ('a' * 40); Put (Join-Path $out 'confirmed_commit.txt') ('a' * 40)
-Shared @('finish',$out,'0','','real','0')
+& $common finish $out '0' '' real '0'
+Assert ($LASTEXITCODE -eq 17) 'unverified finish must fail'
 $end = @(Calls | Where-Object { $_.method -eq 'PATCH' })[-1]
-Assert ($end.payload.body.Contains('Runner status: unverified') -and $end.payload.body.Contains('checks did not pass')) 'confirmed push with failed checks stays unverified publicly'
+Assert ($end.payload.body.Contains('Runner status: failed') -and $end.payload.body.Contains('checks did not pass')) 'confirmed push with failed checks fails publicly'
 Assert ((Calls)[-1].method -eq 'DELETE') 'unverified finish still clears the running label'
-Wait-After 0
-Pass 'a confirmed push with failed smoke stays unverified and releases the next job'
+Wait-After 14
+Pass 'a confirmed push with failed smoke is filed as failed and stops the next job'
 foreach ($case in @(
   @{ name = 'dry-push'; mode = 'dry'; confirmed = ('a' * 40) },
   @{ name = 'test-push'; mode = 'test'; confirmed = ('a' * 40) },
@@ -232,8 +234,10 @@ foreach ($case in @(
   Init $case.name
   Put (Join-Path $out 'run_commit.txt') ('a' * 40)
   Put (Join-Path $out 'confirmed_commit.txt') $case.confirmed
-  Shared @('finish',$out,'0','',$case.mode,'0')
-  Assert ((Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json).status -eq 'unverified') "expected unverified: $($case.name)"
+  & $common finish $out '0' '' $case.mode '0'
+  Assert ($LASTEXITCODE -eq 17) 'unverified finish must fail'
+  $record = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+  Assert ($record.status -eq 'failed' -and $record.failure_kind -eq 'unverified') "expected failed/unverified: $($case.name)"
   Wait-After 14
 }
 Pass 'dry, test, missing and mismatched push confirmations do not release the next job'
