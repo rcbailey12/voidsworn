@@ -705,6 +705,8 @@ func _run() -> void:
 	await _result_exit_2659(false, true)
 	await _result_exit_2659(true, false, "to_title")
 	await _result_exit_2659(false, false, "to_title")
+	await _result_exit_2659(true, true, "continue", true)
+	await _result_exit_2659(false, true, "continue", true)
 	s.free()
 	m.free()
 	# Let the audio server release the playback objects before shutdown.
@@ -721,6 +723,7 @@ func _issue_2659(s: Node, m: Node) -> void:
 	b.sfx = s
 	b.music = m
 	b.death_audio = DeathAudio.new()
+	b.death_audio.sfx = s
 	b.add_child(b.death_audio)
 	s.battle_accent.connect(b._music_accent)
 	await b._play_event({"t": "side", "side": "enemy"})
@@ -766,11 +769,15 @@ func _issue_2659(s: Node, m: Node) -> void:
 	s.stop_all()
 	await _frames(3)
 	_ok(m.state().mode == "sting", "2659: the result sting takes over once the final explosion stops")
+	b.death_audio.deaths.append({"split": -1.0, "bass": false, "tag": "stale_death"})
+	b.death_audio._process(0.0)
+	_ok(b.death_audio.deaths.is_empty() and s._cancelled_tags.has("stale_death"),
+		"2734: losing the FX clock drops unfinishable death-audio entries and stops their tagged cues")
 	s.battle_accent.disconnect(b._music_accent)
 	b.free()
 
 
-func _result_exit_2659(music_on: bool, long_death: bool, action := "continue") -> void:
+func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", wait_out := false) -> void:
 	var m := ResultMusic.new()
 	root.add_child(m)
 	m.set_on(music_on)
@@ -793,6 +800,7 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue") -
 	b.death_audio = death
 	b.add_child(death)
 	if long_death:
+		death.set_process(false) # Simulate a fracture that never reports completion.
 		death.deaths.append({"split": -1.0, "bass": false})
 	var fallback: Array = []
 	s.cue_started.connect(func(cue: String, _options: Dictionary) -> void:
@@ -807,6 +815,11 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue") -
 	await card.end_shown
 	_ok(b._final_explosion_pending() == long_death and m.starts + fallback.size() == (0 if long_death else 1),
 		"2659: the end card is ready without interrupting a pending death or replaying a settled result")
+	if wait_out:
+		# The card appears 1.2 s into the wait. Do not Continue until the real-time cap has passed.
+		await create_timer(2.0, true, false, true).timeout
+		_ok(b._final_explosion_pending() and m.starts + fallback.size() == 1,
+			"2734: a stuck explosion cannot block the automatic result sound (music=%s)" % music_on)
 	b._on_action(action, null)
 	await _frames(3)
 	_ok(at_finish == [1] and not is_instance_valid(b) and m.starts == (1 if music_on else 0)

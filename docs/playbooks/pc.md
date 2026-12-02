@@ -234,9 +234,9 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Run at most one build thread and one review thread at a time.
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
-If Gemini runs out of quota, use Claude Opus only while its quota is available. If it is not, wait for the Gemini quota reset and resume the same T3 thread. Do not switch builds to a lower-tier model.
+If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 
