@@ -62,6 +62,13 @@ func albedo(res: String) -> Color:
 	return (mat as StandardMaterial3D).albedo_color
 
 
+func material(res: String) -> StandardMaterial3D:
+	var mesh = ResourceLoader.load(res, "Mesh", ResourceLoader.CACHE_MODE_IGNORE)
+	if not (mesh is Mesh) or (mesh as Mesh).get_surface_count() == 0:
+		return null
+	return (mesh as Mesh).surface_get_material(0) as StandardMaterial3D
+
+
 func _run() -> void:
 	run = "user://fallback_finish_cache_check/%d" % int(Time.get_unix_time_from_system())
 	var hull_dir := run.path_join("repo/hulls")
@@ -77,6 +84,10 @@ func _run() -> void:
 	# same hull hex, so a drift in any one of the three files fails here.
 	var want_hex := "#574a38"
 	check(str(HT.FINISH["chorus"][0]) == want_hex, "the Chorus fallback finish is the weathered horn %s" % want_hex)
+	# Neon (review at 12e53fe0): Chorus is a non-metal matte hard shell, so the finish and the baked material must both
+	# carry metallic 0.0 and roughness 0.58.
+	check(is_equal_approx(float(HT.FINISH["chorus"][1]), 0.0), "the Chorus fallback finish is non-metal (metallic 0.0)")
+	check(is_equal_approx(float(HT.FINISH["chorus"][2]), 0.58), "the Chorus fallback finish is matte (roughness 0.58)")
 	for path in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
 		var doc = JSON.parse_string(FileAccess.get_file_as_string(path))
 		check(doc is Dictionary, "reads %s" % path)
@@ -91,6 +102,11 @@ func _run() -> void:
 	check(e1.has("res"), "the fresh build cached %s" % CODE)
 	check(str(e1.get("finish", "")) == key, "the cache entry records the finish it was baked with")
 	check(albedo(str(e1.get("res", ""))).is_equal_approx(want), "the fresh fallback hull is the weathered horn finish %s" % want.to_html(false))
+	var mat1 := material(str(e1.get("res", "")))
+	check(mat1 != null, "the fresh fallback hull holds a StandardMaterial3D")
+	if mat1 != null:
+		check(is_equal_approx(mat1.metallic, float(HT.FINISH["chorus"][1])), "the fresh fallback hull metallic is %s" % HT.FINISH["chorus"][1])
+		check(is_equal_approx(mat1.roughness, float(HT.FINISH["chorus"][2])), "the fresh fallback hull roughness is %s" % HT.FINISH["chorus"][2])
 	# 2. a reused entry from another finish is rebuilt, restoring the current colour
 	var m := manifest()
 	var hulls: Dictionary = m.get("hulls", {})

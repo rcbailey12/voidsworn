@@ -87,7 +87,7 @@ FAC = {  # weapon, shield, engine (linear, ships3d.js FAC3D)
     "ithar": [(0.75, 1.0, 0.88), (0.72, 1.0, 0.86), (0.62, 1.0, 0.84)],
     "deathless": [(0.20, 1.0, 0.38), None, (0.15, 1.0, 0.35)],
 }
-HULL = dict(voidsworn='#4a4440', hegemony='#c4ccd5', corsair='#6a2c22', chorus='#57364c', ithar='#e4ebe7', deathless='#2c3431')
+HULL = dict(voidsworn='#4a4440', hegemony='#c4ccd5', corsair='#6a2c22', chorus='#574a38', ithar='#e4ebe7', deathless='#2c3431')
 
 
 def lin(h):
