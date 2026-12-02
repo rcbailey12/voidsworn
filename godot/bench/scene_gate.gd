@@ -90,6 +90,8 @@ var args := {}
 var out := ""
 var b = null
 var report := {}
+# Timing runs load the player preference. Direct fixture builds keep their wake-off default.
+var _timing_nebula_wake := false
 var rng := RandomNumberGenerator.new()
 var volley_t := 0.0
 var volleys_on := false
@@ -188,7 +190,7 @@ func _run() -> void:
 	var modes: Array = MODES.duplicate()
 	if args.has("modes"):
 		modes = Array(str(args["modes"]).split(",", false))
-	var wake := PlayerSettings.nebula_wake(PlayerSettings.read_saved(), args)
+	_timing_nebula_wake = PlayerSettings.nebula_wake(PlayerSettings.read_saved(), args)
 	report = {"adapter": RenderingServer.get_video_adapter_name(), "vendor": RenderingServer.get_video_adapter_vendor(),
 		"api_version": RenderingServer.get_video_adapter_api_version(), "godot": Engine.get_version_info(),
 		"renderer": RenderingServer.get_current_rendering_method(), "driver": OS.get_video_adapter_driver_info(),
@@ -204,7 +206,7 @@ func _run() -> void:
 		if s % 2 == 1:
 			order.reverse()
 		for m in order:
-			var row: Dictionary = await _mode(str(m), s, wake)
+			var row: Dictionary = await _mode(str(m), s)
 			if row.is_empty() or PG.stop_if_any():
 				return
 			row["session"] = s + 1
@@ -660,7 +662,7 @@ func _save() -> void:
 	f.close()
 
 
-func _build(mode: String, seed: int, wake := false) -> bool:
+func _build(mode: String, seed: int) -> bool:
 	HULL.reset_late()   # issue 376: count only the shaders this battle first builds after its warm-up
 	b = BattleScene.instantiate()
 	b.external = true
@@ -670,7 +672,7 @@ func _build(mode: String, seed: int, wake := false) -> bool:
 	b.args["no-tips"] = true
 	if mode in ["fx_off", "floor"]:
 		b.args["nofx"] = true
-	b.args["nebula_wake"] = str(wake or mode.begins_with("wake_"))
+	b.args["nebula_wake"] = str(_timing_nebula_wake or mode.begins_with("wake_"))
 	var sc := {"seed": seed, "sector": 3, "admiral": "vex", "fleet": FLEET.duplicate(), "enemies": ENEMIES.duplicate(),
 		"fac": "corsair", "obj": "rout", "shape": "open", "map": str(args.get("map", "storm")), "dep": "line", "kind": "battle"}
 	var api = API.new()
@@ -824,11 +826,11 @@ func _apply(mode: String) -> void:
 				sv.visible = false
 
 
-func _mode(mode: String, s: int, wake: bool) -> Dictionary:
+func _mode(mode: String, s: int) -> Dictionary:
 	rng.seed = 2070 + s
 	volleys_on = false
 	volley_t = 0.0
-	if not await _build(mode, 4207, wake) or PG.stop_if_any():
+	if not await _build(mode, 4207) or PG.stop_if_any():
 		return {}
 	_apply(mode)
 	if mode == "caps":
