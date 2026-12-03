@@ -95,9 +95,9 @@ async function test(name, fixture) {
 async function main() {
   if (!base) await test('2812 clearance lost during the final claim leaves the same retry pending', async () => {
     await withWatchers('GPU claim pause', false, async (dir, queue) => {
+      copy(dir, 'facts.json');
       const { Slots } = require(copy(dir, 'gpu_slots.js'));
       const { runNext, launchBatch } = require(copy(dir, 'gpu_queue.js'));
-      copy(dir, 'facts.json');
       for (const folder of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(queue, folder));
       const name = 'last-retry.bat', pending = path.join(queue, name);
       const flag = path.join(dir, 'gpu_go.txt'), proof = path.join(dir, 'ran.txt');
@@ -159,7 +159,7 @@ async function main() {
         await controls.get('look-1').wait();
         enqueue('look-2', 'shared');
         await controls.get('look-2').wait();
-        resources({ ram: 14.99 });
+        resources({ ram: 10.99 }); // 8 GiB floor plus 1 GiB each for the two reservations and the new job.
         enqueue('look-3', 'shared');
         for (const [key, override] of [['RAM', null], ['VRAM', { vram: 11.99 }], ['disk', { disk: 72 }]]) {
           if (override) resources(override);

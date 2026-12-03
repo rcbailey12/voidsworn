@@ -219,12 +219,13 @@ first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not repla
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
 
-`tools/pc/gpu_slots.js` checks RAM after the declared need (at least 8 GiB must remain, the RAM floor every PC script uses, R539), free VRAM from
-`nvidia-smi` (at least the job's declared need), and C: space (strictly above `min_free_gb` from
-`work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from 11.41 GiB unique on the PC).
+`tools/pc/gpu_slots.js` checks RAM, free VRAM from `nvidia-smi` (at least the job's declared need), and C: space
+(strictly above `min_free_gb` from `work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from
+11.41 GiB unique on the PC).
+The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its declared
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
-The ceiling is four in `tools/pc/facts.json`; the old `gpu_slots.json` count is no longer read. Slots 3 and 4 are
+The four-job ceiling is set in `tools/pc/facts.json`. The old `gpu_slots.json` count is no longer read. Slots 3 and 4 are
 seeded only when first needed and disk clears the same threshold. The janitor follows the same list and hold rules
 for all four. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
