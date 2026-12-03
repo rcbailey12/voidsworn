@@ -8,7 +8,8 @@ const net = require('net');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const facts = require('./facts.json');
+const factsPath = path.join(__dirname, 'facts.json');
+const facts = readFacts();
 const queryProcess = promisify(execFile);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const slotName = index => 'gpu_slot_' + index;
@@ -16,6 +17,16 @@ const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
 const RELEASE_WAIT_MS = 30000;
 const MAX_WAIT_SECONDS = positiveInteger(facts.gpu.maxWaitSeconds, 'facts.json GPU wait limit');
+function readFacts() {
+  try {
+    return JSON.parse(fs.readFileSync(factsPath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    const message = `cannot read PC facts at "${factsPath}": ${err.code || err.message}`;
+    if (require.main !== module) throw new Error(message, { cause: err });
+    console.error(message);
+    process.exit(1);
+  }
+}
 function positiveInteger(value, label) {
   const number = Number(value);
   if (!/^[0-9]+$/.test(String(value)) || !Number.isSafeInteger(number) || number < 1) {
@@ -382,7 +393,8 @@ async function main() {
   }
   if (action === 'codex-lane') {
     const lane = laneForBuild(root);
-    if (lane) console.log(lane.board, lane.lane, lane.codeOnly || '-');
+    // The batch reader distinguishes an unknown folder from a failed lookup (no stdout).
+    console.log(lane ? [lane.board, lane.lane, lane.codeOnly || '-'].join(' ') : '-');
     return;
   }
   if (action === 'classify') {

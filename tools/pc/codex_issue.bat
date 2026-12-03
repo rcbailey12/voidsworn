@@ -54,6 +54,8 @@ for /f "tokens=1-3" %%I in ('node.exe "%TP%gpu_slots.js" codex-lane "%LANEDIR%"'
   set "CODEX_LANE=%%J"
   if not "%%K"=="-" set "PC_GPU_LANE=%%K"
 )
+if not defined BOARD (echo job refused: cannot load lane settings from "%TP%facts.json"; no agent started & exit /b 14)
+if "%BOARD%"=="-" set "BOARD="
 if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: %LANEDIR% is not a lane tools folder in facts.json; no agent started & exit /b 2)
 set "R=%ROOT%\%BOARD%\repo"
 set "O=%ROOT%\%BOARD%\issue-%N%"

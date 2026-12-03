@@ -8,6 +8,7 @@ process.env.TMO_OWN_COPY = '1';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawnSync, spawn } = require('child_process');
@@ -425,7 +426,6 @@ if (probe) {
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
   if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
   if (process.env.STUB_PROFILE_LEAK === 'agent') fs.appendFileSync(process.env.STUB_PLAYER_FILE, 'fixture agent write');
-  if (process.env.STUB_PARK_SCRATCH === '1') fs.renameSync(process.env.TEMP, process.env.TEMP + '.parked');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
   const fault = process.env.STUB_ACCOUNT_FAULT;
   if (fault === 'invalid') fs.writeFileSync(path.join(process.env.WORK_ROOT, 'openai_spend.txt'), 'invalid ledger\\n');
@@ -520,7 +520,7 @@ function gitEnvironment(env) {
 // Copy the launchers and run their real helpers through the warm fixture shell.
 // Only the agent watchdog is replaced. Its preflight kill path and the separate
 // runner_stall_tests row still exercise the real timeout code.
-const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 'work_issue.bat', 'work_issue.ps1', 'review_evidence.ps1', 'run_timeout.ps1', 'tmo.bat', 'gpu_slots.js', 'disk_space.ps1', 'janitor.ps1', 'janitor_salvage.ps1',
+const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 'work_issue.bat', 'work_issue.ps1', 'review_evidence.ps1', 'run_timeout.ps1', 'tmo.bat', 'gpu_slots.js', 'facts.json', 'disk_space.ps1', 'janitor.ps1', 'janitor_salvage.ps1',
     'janitor_neon.ps1', 'janitor_relay.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
 function fixtureTools(name, scenario = '') {
   const dir = path.join(root, name);
@@ -536,7 +536,14 @@ function fixtureTools(name, scenario = '') {
       }
       if (scenario === 'delivery') {
         // Keep dryrun's mock agent and fake GitHub. Exercise real delivery logic against a bare TEMP remote.
-        body = body.replace('set "PUSHMODE=dry"', 'set "PUSHMODE=real"');
+        body = body.replace('set "PUSHMODE=dry"', 'set "PUSHMODE=real"')
+          // Codex holds its agent stdout/stderr open until this step returns. Park scratch only after the tree closes.
+          .replace('set "AGENT_GUARD_EXIT=%ERRORLEVEL%"\r\n', '$&' + [
+            'if "%STUB_PARK_SCRATCH%"=="1" (',
+            `  node "${path.join(root, 'park-scratch.js')}"`,
+            '  if errorlevel 1 exit /b 125',
+            ')', ''
+          ].join('\r\n'));
       }
       if (['delivery', 'smoke-dry'].includes(scenario) && file === 'codex_issue.bat')
         body = body.replace('if "%PC_RUNNER_TEST%"=="1" goto :afterchecks\r\n', '');
@@ -553,6 +560,13 @@ function fixtureTools(name, scenario = '') {
   ].join('\r\n') + '\r\n');
   return dir;
 }
+write(path.join(root, 'park-scratch.js'), `
+const fs = require('fs'), path = require('path'), assert = require('assert/strict');
+const scratch = fs.realpathSync(process.env.PC_RUN_SCRATCH);
+assert.equal(path.dirname(scratch), fs.realpathSync(__dirname));
+assert.match(path.basename(scratch), /^voidsworn-run-687-/);
+fs.renameSync(scratch, scratch + '.parked');
+`);
 write(path.join(root, 'watchdog.js'), `
 const assert = require('assert');
 const fs = require('fs');
@@ -1335,8 +1349,9 @@ async function testFailureReports() {
     assert.equal(db.comments.length, 1);
     const body = db.comments[0].body.replace(/\r\n/g, '\n');
     assert.doesNotMatch(body, new RegExp(marker));
+    const cleanupReceipt = arm === 'codex' ? '\n- Agent process tree: verified empty. See result.txt for cleanup.' : '';
     assert.equal(body.split('- Result: ')[1].trimEnd(),
-      'agent exit 37\n- Failed step: agent (exit 37)\n- Log: log.txt');
+      'agent exit 37\n- Failed step: agent (exit 37)\n- Log: log.txt' + cleanupReceipt);
   }
   const clean = await job('codex', 'success-with-log');
   assert.equal(clean.code, 0, clean.text + clean.result);
@@ -1363,7 +1378,7 @@ async function testSandboxHandoff() {
       PC_TEST_GH_TRACE: path.join(home, 'gh.jsonl'), PC_TEST_TRACE: path.join(home, 'probe.txt'),
       TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_FATAL_PATTERN: '' };
     for (const dir of [out, scratch, repo]) fs.mkdirSync(dir, { recursive: true });
-    for (const file of ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js']) write(path.join(watchdog, file), read(path.join(here, file)));
+    for (const file of ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'facts.json']) write(path.join(watchdog, file), read(path.join(here, file)));
     const script = path.join(watchdog, 'sandbox_handoff.ps1');
     write(script, `Write-Output 'handoff child ran'\r\nexit ${childExit}\r\n`);
     write(path.join(npm, 'codex.cmd'), '@node "%~dp0sandbox-stub.js" %*\r\n@exit /b %ERRORLEVEL%\r\n');
@@ -1494,38 +1509,76 @@ async function testAssignedBranch() {
 function testLaneRouting() {
   const profile = path.join(root, 'lane-route');
   const pc = path.join(profile, 'Downloads', 'voidsworn_test');
-  const env = { USERPROFILE: profile, CODEX_TEST_ROOT: '', CODEX_LOCKED_REPO: '', FIX_COMMON: path.join(here, 'runner_common.ps1') };
-  for (const [lane, build, board] of [...newLanes, ['', 'build_n', '']]) {
-    const launchers = path.join(pc, build, 'tools', 'pc');
-    const bat = path.join(launchers, 'codex_issue.bat');
-    write(bat, codexBat.replace(/\r?\n/g, '\r\n'));
-    // Stop at the real batch launcher's handoff. This stand-in neither claims nor starts an issue.
-    write(path.join(launchers, 'codex_issue.ps1'), `
-      . $env:FIX_COMMON cleanup-library
-      $mirror = Repo-Mirror (Split-Path -Leaf (Split-Path -Parent $env:R))
-      @{ repo = $env:R; out = $env:O; lane = $env:PC_GPU_LANE; mirror = $mirror } | ConvertTo-Json -Compress
-    `);
-    const result = run(process.env.COMSPEC, ['/d', '/s', '/c', `""${bat}" 687"`], env);
+  const env = { USERPROFILE: profile, CODEX_TEST_ROOT: '', CODEX_LOCKED_REPO: '', PC_RUNNER_TEST: '0', PC_GPU_WAIT_SECONDS: '' };
+  const upstream = fixtureSource('lane-refresh-upstream');
+  const files = Object.fromEntries(['codex_issue.bat', 'gpu_slots.js', 'facts.json', 'runner_common.ps1']
+    .map(file => ['tools/pc/' + file, read(path.join(here, file)).replace(/\r\n/g, '\n')]));
+  // Stop at the batch handoff, with the real lookup and no issue claim or agent launch.
+  files['tools/pc/codex_issue.ps1'] = `
+    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $mirror = Repo-Mirror (Split-Path -Leaf (Split-Path -Parent $env:R))
+    @{ repo = $env:R; out = $env:O; lane = $env:CODEX_LANE; gpu = [string]$env:PC_GPU_LANE; mirror = $mirror } | ConvertTo-Json -Compress
+  `;
+  write(path.join(upstream, 'refs/heads/main'), fixtureCommit(files, base, '', upstream) + '\n');
+  // Only a local remote is allowed. Run the actual archive, CRLF conversion and lane install.
+  const refreshed = path.join(pc, 'build_f', 'tools');
+  write(path.join(refreshed, 'old.txt'), 'old tools');
+  const refresh = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    path.join(here, 'lane_tools_refresh.ps1'), '-Build', 'build_f', '-NoRotate'], {
+    ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(upstream).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/rcbailey12/voidsworn.git'
+  });
+  assert.equal(refresh.code, 0, refresh.text);
+  assert.match(refresh.text, /installed origin\/main/, refresh.text);
+  const launch = build => {
+    const bat = path.join(pc, build, 'tools', 'pc', 'codex_issue.bat');
+    return run(process.env.COMSPEC, ['/d', '/s', '/c', `""${bat}" 687"`], env);
+  };
+  const lanes = [['A', 'build_b', 'board'], ['B', 'build_c', 'board_b'], ['C', 'build_d', 'board_c'],
+    ['D', 'build_e', 'board_d'], ...newLanes, ['', 'build_n', '']];
+  for (const [lane, build, board] of lanes) {
+    if (build !== 'build_f') fs.cpSync(refreshed, path.join(pc, build, 'tools'), { recursive: true });
+    const result = launch(build);
     if (!lane) {
       assert.equal(result.code, 2, result.text);
-      assert.match(result.text, /build_n, which is not a lane tools folder/);
+      assert.match(result.text, /build_n is not a lane tools folder/);
       continue;
     }
     assert.equal(result.code, 0, result.text);
     const route = JSON.parse(result.text);
+    const gpuLane = lane >= 'C' ? lane : '';
+    const mirrorName = lane >= 'E' ? `repo-mirror-${lane.toLowerCase()}.git` : 'repo-mirror.git';
     assert.deepEqual(route, {
-      repo: path.join(pc, board, 'repo'), out: path.join(pc, board, 'issue-687'), lane,
-      mirror: path.join(pc, `repo-mirror-${lane.toLowerCase()}.git`)
+      repo: path.join(pc, board, 'repo'), out: path.join(pc, board, 'issue-687'), lane, gpu: gpuLane,
+      mirror: path.join(pc, mirrorName)
     });
+    if (!gpuLane) continue;
     fs.mkdirSync(route.repo, { recursive: true });
-    for (const [flag, cwd] of [[route.lane, root], ['', route.repo]]) {
-      const gpu = run(process.execPath, [path.join(here, 'gpu_slots.js'), 'acquire', pc, '687', String(process.pid), 'shared'],
+    for (const [flag, cwd] of [[route.gpu, root], ['', route.repo]]) {
+      const gpu = run(process.execPath, [path.join(pc, build, 'tools', 'pc', 'gpu_slots.js'), 'acquire', pc, '687', String(process.pid), 'shared'],
         { PC_GPU_LANE: flag, PC_GPU_WAIT_SECONDS: '1' }, cwd);
       assert.notEqual(gpu.code, 0, gpu.text);
       assert(gpu.text.includes(`Lane ${lane} is code only; GPU work refused`), gpu.text);
     }
   }
-  pass('Windows launcher routes E to L to separate repos, outputs and mirrors, refuses GPU claims by flag or folder, and rejects an unknown tools folder');
+  pass('refreshed Windows launcher routes all twelve lanes, refuses code-only GPU claims by flag or folder, and rejects an unknown tools folder');
+
+  const facts = path.join(refreshed, 'pc', 'facts.json');
+  const assertFactsRefusal = () => {
+    const result = launch('build_f');
+    assert.equal(result.code, 14, result.text);
+    assert(result.text.includes(`cannot read PC facts at "${facts}"`), result.text);
+    assert.doesNotMatch(result.text, /not a lane tools folder/);
+  };
+  fs.renameSync(facts, facts + '.saved');
+  assertFactsRefusal();
+  fs.mkdirSync(facts);
+  assertFactsRefusal();
+  fs.renameSync(facts, facts + '.directory');
+  write(facts, '{');
+  assertFactsRefusal();
+  pass('Windows launcher stops before handoff and names the missing, unreadable or invalid facts file');
 }
 async function testLaneOwnership() {
   const fixture = fs.mkdtempSync(path.join(root, 'lane-lock-'));
