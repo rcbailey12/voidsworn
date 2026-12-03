@@ -1,6 +1,6 @@
 # LOOP log
 
-Older LATEST lines rolled out of LOOP.md by contrib/opus/tools/loop_roll.js, newest first. History only: no seat needs to read this file.
+LATEST lines archived before the move to per-entry files in [loop/](loop/). History only.
 
 - LATEST Nov 25 13:00 UTC (Board): merged 2141 (2095 r2 legionRise clears splashKill), closed 2095. 2105 (2078 r3) green but conflicted with 2141 in legionRise; combined at 0f9a3bae, CI rerunning. Ryan typed go cleanup 12:57; RC running janitor safe sweep plus job folders older than a day (C: 111 GB before). Waiting on Ryan: pagefile, janitor idle flag, codex/issue-1519 delete, six picks.
 - LATEST Nov 25 11:58 UTC (Board): merged 2127 (2091 janitor safety). Codex: C 2125 r2 (Chorus interior), D 2078 r3 (CI fix: placeholder hulls, hit_timing), 1693 r6 (acid mist, splat specks), 2018 r3 (capture path onto 2088). Thorns 1904 clean, sheets ready for Ryan. PROOF_A failed on bat (baseline profile); PROOF_B queued. MM_TRIAL4 failed (pre-existing terran c26 band miss). GPU parked: C: 107 GB under the 120 GB solo floor (PROOF_B, H7P); waits for Ryan cleanup OK.

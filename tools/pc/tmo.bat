@@ -1,9 +1,12 @@
 @echo off
 rem Run a program with a time limit: tmo.bat <seconds> <exe> [args ...]
 rem Kills the whole process tree on ceiling, idle, or a fatal step log line (exit 124, reason and child logs in timeouts.log).
-rem Otherwise returns the program's exit code. Stdout and stderr still go to the caller, so > log.txt 2>&1 captures both.
+rem Missing, empty or stale declared output returns 3. Otherwise returns the program's exit code.
+rem Stdout and stderr still go to the caller, so > log.txt 2>&1 captures both.
 rem TMO_STEP names this step in timeouts.log. TMO_STEP_OUT watches for new files (defaults to --out, if supplied).
 rem The Jolt job-system line is fatal. TMO_FATAL_PATTERN adds a case-insensitive regex for this step only.
+rem Godot and Voidsworn steps also reject SCRIPT ERROR and Parse Error diagnostics on either stream.
+rem TMO_GODOT_PROOF=1 requires that policy explicitly. TMO_EXPECT lists fresh nonempty outputs, separated by semicolons.
 rem The step idle limit is 300 s for Godot and 600 s for other tools. TMO_IDLE_S may raise it for a single step.
 rem For agent runs set TMO_REPO, TMO_OUT and TMO_LOG. The seconds argument is then the hard ceiling (runners default
 rem to 21600), and STALL_MIN (default 30) stops a run only after no file, commit or log progress. TMO_ERR_LOG is optional.
@@ -34,6 +37,15 @@ if /i "%~dp0"=="%TMO_LIVE%\%TMO_VER%\pc\" goto run
 if not exist "%TMO_LIVE%\%TMO_VER%\pc\run_timeout.ps1" goto broken
 set "TMO_PS=%TMO_LIVE%\%TMO_VER%\pc\run_timeout.ps1"
 :run
+if "%TMO_GODOT_PROOF%"=="1" goto proof
+if not defined TMO_EXPECT goto start
+:proof
+findstr /l /b /c:"# godot-proof-settings: 1 " "%TMO_PS%" > nul
+if errorlevel 1 (
+  echo tmo: watchdog does not support Godot proof settings ^(%TMO_PS%^); step not started
+  exit /b 125
+)
+:start
 if "%TMO_SAY_WATCHDOG%"=="1" echo tmo: watchdog %TMO_PS%
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TMO_PS%"
 exit /b %ERRORLEVEL%

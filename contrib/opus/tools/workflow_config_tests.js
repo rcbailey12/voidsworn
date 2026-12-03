@@ -183,4 +183,9 @@ if (duet) {
   }
 }
 
+// Issue 2755 (Artoo on PR 2783): the late-PR gate step runs only when the changes job passed, so a failed planner is
+// never taken for a late PR; auto_pr.yml's late-pr job runs the helper.
+assert.match(checks, /- name: Require exact PR head\n(?: +#.*\n)* +if: \$\{\{ github\.ref != 'refs\/heads\/main' && needs\.changes\.result == 'success' \}\}/,
+  'checks.yml: Require exact PR head must skip on main and when the changes job failed');
+assert.match(autoPr, /node tools\/ci\/late_pr_retry\.js "\$REPO" "\$BRANCH" "\$SHA" "\$PR"/, 'auto_pr.yml must call late_pr_retry.js');
 console.log('PASS workflow_config_tests: auto_pr and checks branch lists agree, read-only checks token, REST only, 5 min auto_pr timeout, rules job inputs all listed for the PR check selection');

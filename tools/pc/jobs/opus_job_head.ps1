@@ -72,7 +72,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotrehabilitate')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
@@ -1149,9 +1149,11 @@ function Reset-SlotInner($dir, $attempt, $name, $pin) {
       catch { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)); the slot is kept as it is" $u }
     }
     Invoke-WithPinnedMirror $pin { Run-Git -C $repo fetch -q --prune origin | Out-Null }
+    Write-Output "slot repo reused: $repo"
   } else {
     Invoke-WithPinnedMirror $pin { Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null }
     Run-Git -C $repo config gc.auto 0 | Out-Null
+    Write-Output "slot repo seeded: $repo"
   }
   Run-Git -C $repo cat-file -e "$pin^{commit}" | Out-Null
   [IO.File]::WriteAllLines($last, [string[]]@("attempt $attempt", "name $name", "pin $pin", "at $([DateTime]::UtcNow.ToString('o'))"))
@@ -1339,6 +1341,20 @@ switch ($Action) {
     # passes the lease it was given as OJ_SLOT_EXPECT (<slot>|<token>); a receipt that no longer matches keeps the slot.
     $expect = $env:OJ_SLOT_EXPECT; $env:OJ_SLOT_EXPECT = $null
     Exit-Slot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $expect
+  }
+  'slotdropcache' {
+    $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))
+    if (-not $held -or (Join-Path $held.Dir 'repo') -ne $B -or
+        (Split-Path -Leaf $held.Dir) -notin (Get-SlotNames gpu)) { throw 'no matching GPU slot lease for import cache removal' }
+    Assert-SlotDir $held.Dir
+    if (Test-SlotHold $held.Dir) { throw 'slot held: import cache kept' }
+    $cache = Join-Path $B 'godot/.godot'
+    if (Test-Path -LiteralPath $cache) {
+      if (-not (Test-PlainDir (Get-Item -LiteralPath $cache -Force))) { throw "$cache is not a plain folder" }
+      Assert-NoLinks $cache
+      $gone = Remove-Owned $cache -InPlace
+      Write-Output ("import cache removed below the disk floor ({0:N1} GB): {1}" -f ($gone / 1GB), $cache)
+    }
   }
   'slotcheck' {
     # Read only (issue 1662, the PC daemon): the live proof that this attempt still holds its slot (Test-SlotHeld: the

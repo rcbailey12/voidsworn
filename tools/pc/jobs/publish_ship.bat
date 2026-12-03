@@ -1,6 +1,6 @@
 @echo off
 rem Issue 1311: publish one accepted ship build into the shared game build (build\godot), which every capture job and the
-rem playtest exe read. ship_job.bat installs a new build only into its own job clone; nothing reached build\godot until this.
+rem playtest exe read. A warm-slot ship job saved its checked install in out\installed and left the shared game alone.
 rem Run it only after Ryan says yes to the ship's pictures (the Board queues it then; docs/playbooks/ships.md rule 15).
 rem
 rem   publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA
@@ -17,7 +17,7 @@ rem   2. copies that export into its own publish folder, so the job's evidence i
 rem   3. publish_ship.py backup: never deletes; copies the old ship folder and its cache scenes to
 rem      build\godot\_replaced\CODE_<stamp>\ (a .gdignore keeps Godot out), records CODE's own manifest rows, and writes
 rem      UNDO_CODE.bat there
-rem   4. manifest_merge.py --install from the job's own clone (the tools that built it): the export checks, the install with
+rem   4. manifest_merge.py --install from the build pin (the tools that built it): the export checks, the install with
 rem      its own rollback, the ship's cache rebuilt and the installed readback; then publish_ship.py seal (below), so the
 rem      undo works from here on. If the install fails, publish_ship.py restore puts back every kept file (the damage and wreck
 rem      scenes too, which manifest_merge's rollback leaves rewritten) and the result names anything that still differs
@@ -28,8 +28,7 @@ rem      after the cache rebuild)
 rem   7. in-game shots of CODE from build\godot (battle and close), so the picture names the hull code
 rem Every step runs through tools_live's tmo.bat, and publish_ship.py is tools_live's own copy (fail closed if either is
 rem missing). Writes only build\godot (the ship, its cache, the two manifests, _replaced\) and voidsworn_test\publish\.
-rem   8. after a PASS, the job's own clone JOB_DIR\repo goes (issue 1497, RULEBOOK 3.3), through tools_live's head
-rem      (opus_job_head.ps1 droprepo); nothing else is deleted
+rem   8. release the publish slot. For an older clone job, try to remove JOB_DIR\repo on PASS under the existing relay proof.
 setlocal EnableExtensions
 set "V=%USERPROFILE%\Downloads\voidsworn_test"
 set "JOB_DIR=%~1"
@@ -54,6 +53,7 @@ mkdir "%P%" || exit /b 1
 set "RES=%P%\result.txt"
 echo start publish %JOB_DIR% %CODE% %COMMIT% %GLB_SHA% %DATE% %TIME% > "%RES%"
 set "FAILED="
+set "PUBLISH_SLOT="
 rem Ryan's real game options are never touched (Fable, PR 1312; the 1078 pattern): his battle_opts.json and board_look.cfg
 rem are hashed now and at the end, into result.txt, and every program this job starts (the Godot cache build under python
 rem too) sees APPDATA and LOCALAPPDATA in the publish folder's throwaway profile. A change fails the job.
@@ -100,8 +100,10 @@ set "SHIP="
 for /f "usebackq tokens=1,* delims==" %%a in ("%P%\log_receipt.txt") do if "%%a"=="SHIP" set "SHIP=%%b"
 if not defined SHIP set "FAILED=the receipt check named no ship"
 if defined FAILED goto finish
-if not exist "%J%\repo\tools\recipe\manifest_merge.py" set "FAILED=refused: no manifest_merge.py in the job's clone"
-if not exist "%J%\repo\tools\recipe\ships\%SHIP%.json" set "FAILED=refused: no ships\%SHIP%.json in the job's clone"
+set "SHIP_REPO=%J%\repo"
+if exist "%J%\out\slot_checkout.txt" call :publish_slot
+if not exist "%SHIP_REPO%\tools\recipe\manifest_merge.py" if not defined FAILED set "FAILED=refused: no manifest_merge.py at the build pin"
+if not exist "%SHIP_REPO%\tools\recipe\ships\%SHIP%.json" if not defined FAILED set "FAILED=refused: no ships\%SHIP%.json at the build pin"
 if defined FAILED goto finish
 
 rem 2. our own copy of the export
@@ -135,7 +137,7 @@ echo undo: %B%\UNDO_%CODE%.bat (after a failed install manifest_merge has alread
 
 rem 4. the install, from the job's own tools
 set "TMO_STEP=publish install %CODE%"
-call "%TMO%" 3600 "%BPY%" -B "%J%\repo\tools\recipe\manifest_merge.py" --install "%P%\export\%CODE%" "%GAME%" %CODE% "%GD%" "%P%" "%J%\repo\tools\recipe\ships\%SHIP%.json" > "%P%\log_install.txt" 2>&1
+call "%TMO%" 3600 "%BPY%" -B "%SHIP_REPO%\tools\recipe\manifest_merge.py" --install "%P%\export\%CODE%" "%GAME%" %CODE% "%GD%" "%P%" "%SHIP_REPO%\tools\recipe\ships\%SHIP%.json" > "%P%\log_install.txt" 2>&1
 set EL=%ERRORLEVEL%
 echo install exit %EL% >> "%RES%"
 findstr /c:"INSTALL READBACK PASS" "%P%\log_install.txt" >> "%RES%"
@@ -187,8 +189,8 @@ for /f "delims=_" %%F in ("%SHIP%") do set "FACS=%%F"
 rem build\godot has no tools folder beside it, so the stamp tool is tools_live's own copy, run by the Blender python
 set "PICTURE_STAMP_TOOL=%V%\tools_live\%TLV%\picture_provenance.py"
 set "PICTURE_PYTHON=%BPY%"
-rem build\ is not a git checkout; the picture names the commit the ship was built at, from the job's own clone
-set "PICTURE_SOURCE_REPO=%J%\repo"
+rem build\ is not a git checkout; stamp the picture with the ship's exact build pin.
+set "PICTURE_SOURCE_REPO=%SHIP_REPO%"
 if not exist "%PICTURE_STAMP_TOOL%" set "FAILED=no %PICTURE_STAMP_TOOL% (the ship is published, read back and sealed; only the picture could not run)"
 if defined FAILED goto finish
 set "TMO_STEP=publish shots %CODE%"
@@ -223,7 +225,9 @@ fc /b "%P%\real_opts_before.txt" "%P%\real_opts_after.txt" > nul || set "OPTSBAD
 if defined OPTSBAD if defined FAILED set "FAILED=%FAILED%; %OPTSBAD%"
 if defined OPTSBAD if not defined FAILED set "FAILED=%OPTSBAD%"
 :ending
+if defined PUBLISH_SLOT if exist "%P%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotrelease "%P%" >> "%RES%" 2>&1
 if defined FAILED goto failed
+if defined PUBLISH_SLOT goto published
 rem (1497) The ship is live, sealed and pictured, so the job's own clone (14 to 16 GB) has done its work: tools_live's head
 rem removes JOB_DIR\repo only when HEAD is COMMIT, every file in JOB_DIR\out is relayed, every local commit is in the
 rem shared mirror, nothing is staged or stashed, and its files are rebuildable
@@ -232,12 +236,25 @@ rem A refusal is logged and never fails the publish. A later publish from the sa
 set "OJH=%V%\tools_live\%TLV%\pc\jobs\opus_job_head.ps1"
 if exist "%OJH%" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJH%" droprepo "%J%" %COMMIT% %CODE% >> "%RES%" 2>&1
 if not exist "%OJH%" echo ship clone kept: no opus_job_head.ps1 in tools_live >> "%RES%"
+:published
 echo published %CODE% from %JOB_DIR% at %COMMIT% into %GAME% >> "%RES%"
 echo all done PASS %DATE% %TIME% >> "%RES%"
 exit /b 0
 :failed
 echo all done FAILED: %FAILED% %DATE% %TIME% >> "%RES%"
 exit /b 1
+
+:publish_slot
+set "PUBLISH_SLOT=1"
+set "OJ_SLOTS=1"
+set "OJ_SLOT_KIND=gpu"
+set "OJ_HEAD=%V%\tools_live\%TLV%\pc\jobs\opus_job_head.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slot "%P%" publish "%COMMIT%" >> "%RES%" 2>&1
+if errorlevel 1 (set "FAILED=could not lease a GPU slot at the reviewed build pin" & exit /b 1)
+set "SHIP_REPO="
+set /p SHIP_REPO=<"%P%\slot_repo.txt"
+if not defined SHIP_REPO (set "FAILED=the publish slot wrote no repo receipt" & exit /b 1)
+exit /b 0
 
 :undo
 rem writes UNDO_CODE.bat. publish_ship.py undo, under the install lock, refuses if CODE changed since the seal, then moves

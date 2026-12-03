@@ -52,6 +52,21 @@ const CLS_LEN := {"Squadron": 1.6, "Transport": 11.0, "Frigate": 6.5, "Destroyer
 # scale_check checks these hull lengths against the exports; other hulls keep their class length.
 const HULL_LEN := {"C15s_23": 14.6}
 
+# Hit sizes and death atlases use the hull's class, not its fitted or measured length.
+const FX_CAPITAL_CLASSES := ["Carrier", "Battleship", "Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
+
+
+static func fx_band(cls: String, length := 0.0) -> String:
+	match cls:
+		"Squadron", "Transport", "Frigate", "Destroyer":
+			return "small"
+		"Cruiser":
+			return "cruiser"
+	if cls in FX_CAPITAL_CLASSES:
+		return "capital"
+	# Classless hulls and standalone effect pictures keep the old length bands.
+	return "small" if length < 18.0 else ("cruiser" if length < 30.0 else "capital")
+
 
 static func length_for(code: String, cls: String) -> float:
 	return float(HULL_LEN.get(code, CLS_LEN.get(cls, 10.0)))

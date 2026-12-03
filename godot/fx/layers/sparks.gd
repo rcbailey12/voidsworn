@@ -1,4 +1,6 @@
 extends RefCounted
+
+const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the SPARKS layer (thrown hot points, embers, glints).
 #
 # Loaded only when VS_LAYER_SPLIT includes "sparks" (fx/fx_layers.gd). Every call site in fx_weapons.gd and fx_death.gd is a
@@ -370,6 +372,10 @@ static func tear(fx, p: Vector3, n: Vector3, L: float, inherited: Vector3, facti
 # fx_death._big_core: the core's shrapnel sparks. A torn burst: a cone away from a big or ram kill, otherwise a ring in the
 # plane of the break. Returns nothing; the caller burns today's draws.
 static func core_sparks(fx, s, p: Vector3, capital: bool, cause: String, away: Vector3, axis_w: Vector3) -> void:
+	var key := PILOT.death_key(s)
+	if not key.is_empty() and PILOT.draw(fx, key, "sparks", p, away, fx.now, s.hull.L * 0.85, 1.2, 1.5,
+			0.0, false, s, null, s.get_meta("death_velocity", Vector3.ZERO) * 0.5) != null:
+		return
 	var tint: Color = fx.spark_colour(s.faction, fx.SparkRole.DEATH)
 	if tint.a <= 0.0:
 		return

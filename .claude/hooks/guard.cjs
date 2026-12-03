@@ -5,13 +5,11 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { isBoardLog, RULINGS, LATEST, LOOP } = require('../../contrib/opus/tools/board_logs');
 
 const fileEdits = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const shells = new Set(['Bash', 'PowerShell', 'Monitor']);
 const directWrites = /^(?:mcp__.*__)(?:push_files|create_or_update_file|create_file|update_file|delete_file|create_branch|create_ref|update_ref|delete_ref)$/;
-const boardLogs = new Set(['contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md']);
-// F9 rollout switch. Turn on only after F6 and the LOOP.md roll have landed.
-const BOARD_LOG_TIP_LINTS_ENABLED = false;
 const godotCode = /^godot\/(?:.*\.(?:gd|tscn)|project\.godot)$/;
 const secretName = /^(?:\.env.*|\.?secrets?(?:\.(?:json|ya?ml|toml|txt))?|\.ssh|\.aws|\.netrc|\.npmrc|\.git-credentials|hosts\.yml|credentials\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub$).*|.*\.(?:pem|p12|pfx|key))$/i;
 
@@ -131,7 +129,7 @@ const isMain = name => /^(?:refs\/heads\/)?(?:main|master)$/i.test(name || '');
 const branchName = ref => String(ref || '').replace(/^\+/, '').replace(/^refs\/heads\//, '');
 
 function checkMainPush(cwd, remote, source, alone) {
-  // A push that lands on main must be a fast-forward whose commits each change only the two Board logs (R102).
+  // A push that lands on main must be a fast-forward of Board bookkeeping commits (R102).
   if (fenced()) return 'Only a main seat can push the Board logs to main. Push your issue branch.';
   // The check reads commits that exist now; a commit made earlier in the same command would slip past it.
   if (!alone) return 'Push to main in a Bash call of its own (cd is fine), after the commit, so the hook can check every commit.';
@@ -151,24 +149,30 @@ function checkMainPush(cwd, remote, source, alone) {
     const parents = git(cwd, ['rev-list', '--parents', '-n', '1', commit]).trim().split(' ');
     const changed = git(cwd, ['diff-tree', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', commit])
       .split('\0').filter(Boolean);
-    if (parents.length !== 2 || !changed.length || changed.some(file => !boardLogs.has(file))) {
-      return 'Each commit pushed to main must change only contrib/opus/LOOP.md or contrib/opus/FINDINGS.md. ' +
+    if (parents.length !== 2 || !changed.length || changed.some(file => !isBoardLog(file))) {
+      return 'Each commit pushed to main must change only ruling files, LATEST files or contrib/opus/LOOP.md. ' +
         'Everything else goes through an issue branch and a pull request.';
     }
   }
-  if (!BOARD_LOG_TIP_LINTS_ENABLED || base === tip) return;
+  if (base === tip) return;
   const top = git(cwd, ['rev-parse', '--show-toplevel']).trim();
-  // Both lints read other tracked documents too. Check the tip, not an unstaged fix or another branch's docs.
+  // Lints read other docs too. Do not let worktree edits or uncommitted log notes stand in for the tip.
   if (git(top, ['diff', '--name-only', tip, '--']).trim() ||
       git(top, ['diff', '--cached', '--name-only', tip, '--']).trim()) {
     return 'Check out the Board log tip with no tracked changes before pushing it to main.';
   }
-  for (const lint of ['memory_lint_tests.js', 'doc_check_tests.js']) {
+  if (git(top, ['ls-files', '--others', '-z', '--', RULINGS, LATEST, LOOP])) {
+    return 'Commit or move untracked Board log files before pushing the tip to main.';
+  }
+  for (const lint of ['memory_lint_tests.js', 'doc_check_tests.js', 'seat_facts_tests.js']) {
     const run = spawnSync(process.execPath, [path.join(top, 'contrib/opus/tools', lint)], {
-      cwd: top, env: { ...process.env, VS_ROOT: top }, encoding: 'utf8', timeout: 10000, windowsHide: true
+      cwd: top, env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', VS_ROOT: top, VS_BOARD_TIP: tip, VS_TODAY: '' },
+      encoding: 'utf8', timeout: 10000, windowsHide: true
     });
     if (run.status !== 0) {
-      const detail = (run.stderr || run.stdout || run.error?.message || 'No output').trim().split(/\r?\n/).slice(0, 5);
+      const lines = (run.stderr || run.stdout || run.error?.message || 'No output').trim().split(/\r?\n/);
+      const failures = lines.filter(line => /^FAIL\b/.test(line));
+      const detail = (failures.length ? failures : lines).slice(0, 5);
       return 'The Board log tip did not pass ' + lint + ':\n' + detail.join('\n');
     }
   }
