@@ -160,7 +160,7 @@ const SCREEN_TEXT_CAPS := {
 	"Help": {"heading": [34, 2], "action": [16, 1], "disclosure": [24, 1], "body": [220, 5], "label": [42, 2], "detail": [144, 4]},
 	"Modals": {
 		"body": [180, 5], "story": [260, 6], "choice": [48, 2], "consequence": [110, 3],
-		"requirement": [56, 2], "detail": [200, 5], "action": [28, 2],
+		"requirement": [56, 2], "detail": [200, 5], "fleet fit": [180, 5], "action": [28, 2],
 		"field": [28, 1], "rename prompt": [132, 3], "settings": [38, 2], "status": [64, 2],
 	},
 }

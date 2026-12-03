@@ -372,7 +372,7 @@ func foot(buttons: Array) -> HBoxContainer:
 # A choice (the browser's .choice): a bold line and a small line under it on a well. The selected one is lit; an accent
 # (a core's colour, BLUE for a requirement you meet) is the well's left bar; in a dialog its number key shows on the right.
 # Disabled (MN12): the words dim and a LOCKED tag says so; the backing keeps its alpha (ui_style.md 3), no 50% fade.
-func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false) -> Control:
+func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false, fleet_fit := "") -> Control:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var off = found[2] == 0
@@ -389,8 +389,13 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	var screen := "Prizes" if act == "prizeSet" else "Modals"
 	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, font_caps, "hint"))
 	v.add_child(_plain(title, screen, "choice", BONE3 if off else BONE, font_semi))
-	if small != "":
-		Kit.append_text(v, small, screen, ("reason" if off else "quote") if screen == "Prizes" else "consequence", k, BONE3 if off else BONE2)
+	var detail_col := BONE3 if off else BONE2
+	if act == "takeBoon":
+		# Keep the complete effect and the read-only fleet fit in separate roles.
+		v.add_child(_plain(small, screen, "detail", detail_col, null, "body"))
+		if not fleet_fit.is_empty(): v.add_child(_plain(fleet_fit, screen, "fleet fit", detail_col, null, "body"))
+	elif small != "":
+		Kit.append_text(v, small, screen, ("reason" if off else "quote") if screen == "Prizes" else "consequence", k, detail_col)
 	for l in v.get_children():
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(v)
@@ -2852,8 +2857,8 @@ func _modal(md: Dictionary) -> void:
 				var tag = ("Duo: " + " + ".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["short"]))))) if C.jt(duo) else str(R0["n"])
 				var detail: String = C.BOON_D[o["id"]][r]
 				var fleet_line := _boon_fleet_line(o["id"], r)
-				if fleet_line != "": detail += "\n" + fleet_line
-				add(v, choice(b["n"], detail, "takeBoon", i, acts, Color(C.PATRONS[duo[0]]["col"]) if C.jt(duo) else pc, tag, EMBER if C.jt(duo) else Color(R0["col"])))
+				add(v, choice(b["n"], detail, "takeBoon", i, acts, Color(C.PATRONS[duo[0]]["col"]) if C.jt(duo) else pc,
+					tag, EMBER if C.jt(duo) else Color(R0["col"]), false, fleet_line))
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts),
 				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " credits", "boonDecline", "", false, false, acts)]))
 		"eatCore":
