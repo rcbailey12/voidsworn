@@ -103,8 +103,12 @@ static func blast(fx, pic: MeshInstance3D, p: Vector3, n: Vector3, px: float, di
 # fx_weapons._staged_hit, the flash picture (not the fire body): a torpedo or heavy hit. The card floated up to 1.1 k off
 # the plate (the fire body's lift); the tight card sits at a third of that, so it starts on the ship.
 static func hit(fx, mi: MeshInstance3D, p: Vector3, n: Vector3, centre: Vector3, t: float, px: float, divisor: float,
-		soft: bool, col: Color, surface := false) -> void:
+		soft: bool, col: Color, surface := false, star_cap := false) -> void:
 	var mat := mi.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
 	mi.global_position = p + (centre - p) * 0.35
+	if star_cap:
+		# Keep the tight card but don't stack a white pinpoint and a second light over the translucent glass hit.
+		mat.set_shader_parameter("extent", extent * CLOSE_SHARE)
+		return
 	_dress(fx, mat, p, n, extent, divisor, px, t, col, not soft, Vector3.ZERO, surface)

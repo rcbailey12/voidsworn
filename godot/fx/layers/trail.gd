@@ -1,7 +1,8 @@
-# Wave 2 (2822): each nozzle sample leaves a detached, one-shot wake. Tile +Y faces forward.
+# Wave 2 (2822): torpedoes and rockets leave detached samples. The star carries a short prismatic wake.
 extends RefCounted
 
 const BOOK := preload("res://fx/layers/book.gd")
+const BODY := preload("res://fx/layers/body.gd")
 const KINDS := {"torp": "lw_trail_exhaust_torp", "rockets": "lw_trail_exhaust_rockets", "star": "lw_trail_wake_star"}
 const LIFE := 0.28
 
@@ -9,6 +10,19 @@ const LIFE := 0.28
 static func kind_for(look: String) -> String:
 	var kind: String = KINDS.get(look, "")
 	return kind if not kind.is_empty() and BOOK.has(kind) else ""
+
+
+static func build_star(fx, node: Node3D) -> void:
+	var kind := kind_for("star")
+	if kind.is_empty():
+		return
+	var tail := BODY.card(fx, node, kind, 2, Vector2(0.85, 0.85), 0.80)
+	tail.hide()
+	node.set_meta("baked_star_tail", tail)
+
+
+static func arm_star(fx, shot: Dictionary, node: Node3D) -> void:
+	BODY.arm_card(fx, node.get_meta("baked_star_tail"), shot, float(shot["t0"]))
 
 
 static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float) -> void:

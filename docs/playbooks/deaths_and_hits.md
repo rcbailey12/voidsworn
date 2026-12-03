@@ -566,8 +566,10 @@ jobs 1690 (Wave 1A), 1691 (1B), 1692 (2A), 1693 (2B); the combat sound targets r
 8. **Status shows on the board.** Acid leaves a light caustic mist while it burns, an ion lock flickers pale-blue arcs on the
    shield, and a hit on a shield quadrant under 25% strains and crackles. Healthy shields stay hidden at rest.
 9. **Layered ordnance (issue 2822).** With `VS_LAYER_SPLIT=all`, torpedoes and rockets keep their kit casings and leave
-   detached baked wakes. The Glasswright star loops its baked core and glints and uses its own wake, release, hull fracture
-   and shield arc. The baked flight layers use the round's carried weapon force on the shared curve. Torpedoes still fly flat
+   detached baked wakes. The Glasswright star uses its baked facets and glints for a pointed seam-glass core, with a short
+   attached prismatic wake after ignition. Its hull flash lets the plating show through by the second 60 Hz frame, before
+   the baked fracture. Its release and shield arc are unchanged. The baked flight layers use the round's carried weapon
+   force on the shared curve. Torpedoes still fly flat
    and cap the drawn accent at `min(pulse, 1.12)` for the small casemate (R503, R504). With the impact layer on, torpedo
    and rocket hull bursts and debris start at the live hull contact. A shield block still starts on the shield. One
    small puff stays by the wound and clears within about two seconds, without sheets of drifting haze. The switch

@@ -271,7 +271,11 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var cpx: float = (22.0 * rk if torp else 12.0) * float(tg.get("tk", 1.0))
 		var origin := p if surface else p + n * LIFT * k
 		if surface: fx.record_surface_origin(Tg, "hit contact core", origin, tg["surface_frame"])
-		_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg, surface)
+		if lk == "star":
+			_draw(fx, "impact", origin, n, T + 0.01, s * 0.7, 0.10, col.lerp(glow, 0.35),
+				0.64 * calm, Vector3.ZERO, 0.23, 0.0, cpx * 0.65, Tg)
+		else:
+			_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg, surface)
 	if lk == "star":
 		_wash(fx, W, Tg, p, n, T, k * rk * wk)
 	elif lk == "gauss":

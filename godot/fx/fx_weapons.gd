@@ -923,18 +923,50 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 	return fx.dstate["weapon_flipbook_shader"]
 
 
-# Wave 2 body atlases share a phase, play all cells and wrap without the gas shader's terminal fade.
+# The star's baked facets need their own glass shading. The gas shader's hot pulse clips the dark faces and seams
+# alike. Reframe the baked nucleus into a point-first crystal and let the atlas, not a white glow, carry the detail.
 static func _weapon_body_shader(fx) -> Shader:
 	if not fx.dstate.has("weapon_body_shader"):
 		_weapon_shader(fx)
 		var code: String = fx.dstate["weapon_flipbook_code"]
-		code = SH.patch(code, "float a = floor(frame); float b = min(a + 1.0, 15.0);",
-			"frame = fract(elapsed * mix(1.4, 0.5, fx_calm)) * 16.0;\n\tfloat a = floor(frame); float b = mod(a + 1.0, 16.0);")
+		code = SH.patch(code, "varying float elapsed;", """
+uniform float star_piece = 0.0; // etched core, glints, attached wake
+uniform vec3 seam_glass = vec3(0.0);
+varying float elapsed;""")
+		code = SH.patch(code, "vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);", """
+	vec2 forward = (VIEW_MATRIX * vec4(normalize(MODEL_MATRIX[0].xyz), 0.0)).xy;
+	vec2 up = length(forward) > 0.01 ? normalize(forward) : vec2(0.0, 1.0);""")
+		code = SH.patch(code, "vec2 offset = ", """
+	if (star_piece > 1.5) { local.y -= 0.18; } // tuck the baked wake's tip into the back of the core
+	vec2 offset = """)
+		code = SH.patch(code, "float a = floor(frame); float b = min(a + 1.0, 15.0);", """
+	float phase = elapsed * mix(1.4, 0.5, fx_calm);
+	frame = star_piece > 1.5 ? 2.5 - 2.5 * cos(phase * 6.2831853) : fract(phase) * 16.0;
+	float a = floor(frame); float b = mod(a + 1.0, 16.0);""")
+		code = SH.patch(code, "vec2 fa = (texture(motion", """
+	if (star_piece < 0.5) {
+		// Warp the baked round contour into a diamond, keeping the etched faces and motion maps aligned.
+		float y = clamp(abs(uv.y - 0.5) / 0.16, 0.0, 1.0);
+		float taper = max(0.25, sqrt((1.0 - y) / (1.0 + y)));
+		uv.x = 0.5 + (uv.x - 0.5) / taper;
+	}
+	vec2 fa = (texture(motion""")
 		code = SH.patch(code, "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);",
 			"float fade = 1.0;")
-		code = SH.patch(code, "float pulse = plasma * (1.0 - smoothstep(0.12, 0.85, age)) + ignition * exp(-elapsed / 0.055);",
-			"float pulse = 1.0;")
 		code = SH.patch(code, "(elapsed < lifetime || looping > 0.5 ? 1.0 : 0.0)", "1.0")
+		code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);", """
+	float etch = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));
+	vec3 prism = mix(seam_glass * vec3(2.0, 5.0, 4.5), weapon_tint, smoothstep(0.43, 0.57, UV.x));
+	vec3 glass = mix(seam_glass * 0.65, prism, smoothstep(0.04, 0.56, etch));
+	if (star_piece < 0.5) {
+		glass *= mix(0.62, 1.2, smoothstep(0.48, 0.53, UV.x)) * mix(0.85, 1.08, lit);
+		ALPHA = smoothstep(0.22, 0.85, gas.a) * soft;
+	} else {
+		glass = prism * (0.45 + 0.65 * etch);
+		ALPHA = gas.a * soft * opacity;
+	}
+	// Bound even the bright seams after the scene gain, so exposure doesn't turn them into a white disc.
+	ALBEDO = min(glass * fx_gain, prism * 0.92);""")
 		fx.dstate["weapon_body_shader"] = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "").shader
 	return fx.dstate["weapon_body_shader"]
 
@@ -1264,6 +1296,8 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 				p["baked_wake"] = wake
 			if node.has_meta("baked_body"):
 				LAYERS.mod("body").arm_star(fx, p, node)
+			if node.has_meta("baked_star_tail"):
+				trail_layer.arm_star(fx, p, node)
 		if contact:
 			var axis := (to - mid).normalized()
 			p["axis"] = axis if axis.length_squared() > 0.5 else (to - from).normalized()
@@ -1328,6 +1362,8 @@ static func _ordnance_layers(node, enabled: bool, baked_wake := false) -> void:
 	if node.has_meta("baked_body"):
 		# The core is the solid-looking round. Its halo stays dark until ignition and goes out at interception.
 		node.get_meta("baked_body")[1].visible = enabled
+	if node.has_meta("baked_star_tail"):
+		node.get_meta("baked_star_tail").visible = enabled
 
 
 # Compact, lit casings with a closed nose, a recessed motor and rear fins.
@@ -1564,7 +1600,12 @@ const PROJECTILE_IDLE_CAP := 16   # per body style, enough to keep a four-by-fou
 
 static func _projectile_key(lk: String, faction: String) -> String:
 	var key := "%s|%s|%s" % [lk, faction, str(_old_casing)]
-	return key + "|baked_body" if lk == "star" and not _old_launch and LAYERS.on("body") else key
+	if lk == "star" and not _old_launch:
+		if LAYERS.on("body"):
+			key += "|baked_body"
+		if LAYERS.on("trail"):
+			key += "|baked_star_tail"
+	return key
 
 
 static func _make_projectile_body(fx, lk: String, faction: String, key: String) -> Node3D:
@@ -1602,6 +1643,9 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		var body_layer = LAYERS.mod("body")
 		if body_layer != null and body_layer.build_star(fx, node):
 			body.hide()
+		var trail_layer = LAYERS.mod("trail")
+		if trail_layer != null:
+			trail_layer.build_star(fx, node)
 	# Only the solid casing determines contact. Lights and exhaust are attached behind it.
 	var bounds: AABB
 	if kit == null:
@@ -1626,7 +1670,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		mat.set_shader_parameter("extent", KIT_CORE)
 		node.set_meta("kit", true)
 	drive.material_override = mat
-	drive.visible = not node.has_meta("baked_body")
+	drive.visible = not (node.has_meta("baked_body") or node.has_meta("baked_star_tail"))
 	node.set_meta("motor", mat)
 	node.set_meta("wake_nozzle", drive.position.x - 0.02)
 	drive.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1805,7 +1849,8 @@ static func update(fx, dt: float) -> void:
 			(node.get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", fade)
 		if p.has("trail"):
 			_kit_trail_push(fx, p)
-		if not p.has("trail") or p["lk"] == "rockets":
+		var attached_wake: bool = is_instance_valid(p["mesh"]) and p["mesh"].has_meta("baked_star_tail")
+		if (not p.has("trail") or p["lk"] == "rockets") and not attached_wake:
 			_projectile_exhaust(fx, p, d)
 	fx.dstate["proj"] = keep
 	_kit_trails_update(fx)
@@ -3547,6 +3592,7 @@ uniform float impact_body = 0.0;
 uniform float impact_tinted = 0.0;
 uniform float impact_clean = 0.0;
 uniform float impact_prism = 0.0;
+uniform bool impact_star = false;
 uniform vec3 impact_tint = vec3(1.0);""")
 	code = SH.patch(code, "float a = floor(frame);", """// The first hot cells unfold before the cool cells. Full white heat ends well before 0.25 s.
 	float body_frame = age < 0.68 ? age * (3.5 / 0.68) : 3.5 + (age - 0.68) * (11.5 / 0.32);
@@ -3571,6 +3617,14 @@ uniform vec3 impact_tint = vec3(1.0);""")
 	# Keep the lit body only. Its dark ejecta is drawn separately, in the smoke pool behind the sparks.
 	code = SH.patch(code, "ALPHA = gas.a * fade * soft",
 		"ALPHA = gas.a * mix(smoothstep(0.035, 0.18, thick.b), smoothstep(0.12, 0.55, thick.b) * smoothstep(0.12, 0.45, luminance), impact_body) * mix(1.0, smoothstep(0.1, 0.4, luminance), impact_clean) * fade * soft * soft_envelope")
+	code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);", """
+	ALPHA *= mix(fac_smoke, 1.0, keep);
+	if (impact_star) {
+		// Even the first flash leaves the plating visible. By the next 60 Hz frame the baked core is translucent.
+		float cap = mix(0.72, 0.24, smoothstep(0.0, 1.0 / 60.0, elapsed));
+		ALPHA *= min(cap, mix(1.0, 0.28, impact_body));
+		ALBEDO = vec3(0.62, 0.51, 0.85) * min(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722)), 1.0);
+	}""")
 	fx.dstate["hull_impact_code"] = code
 	return DEATH.route_material(fx, code, rel, true, 0)
 
@@ -3580,7 +3634,7 @@ uniform vec3 impact_tint = vec3(1.0);""")
 # the "flower" of equal puffs Ryan called "too even and weird" on the deaths (issue 484), and they did the same here.
 static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0, n := Vector3.UP, rung := 0.0,
 		tint := Color(1, 0.55, 0.15), energy := false, flash_life := 0.0, flash_lift := 0.0,
-		use_contact_tint := false, hero := false, flash_light := Callable(), surface_hit := {}) -> void:
+		use_contact_tint := false, hero := false, flash_light := Callable(), surface_hit := {}, star_cap := false) -> void:
 	var response := _impact_response(src)
 	var contact := tint if use_contact_tint else _impact_color(response, src, tint)
 	var clean: bool = not response.get("hot_plate", false)
@@ -3627,6 +3681,8 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var soft: bool = permit.soft or fx.reduce_flashing
 			var lift: bool = permit.lift
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
+			if body and star_cap:
+				duration = 0.14
 			if not surface_hit.is_empty():
 				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, frame)
 			if not surface_hit.is_empty() and surface_hit.get("pilot_cards", true):
@@ -3634,7 +3690,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				var pic := PILOT.draw(fx, PILOT.HIT, "core" if body else "flash", origin, normal, at, width,
 					duration, (1.4 if body else 2.8), 0.0, soft, src, anchor, Vector3.ZERO, frame, true)
 				if pic != null: return
-			if body:
+			if body and not star_cap:
 				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)
 				if LYC != null:
 					LYC.hit_body(fx, src, origin, normal, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px, frame)
@@ -3656,6 +3712,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("impact_clean", 1.0 if clean else 0.0)
 			mat.set_shader_parameter("impact_prism", response.get("prism", 0.0))
 			mat.set_shader_parameter("impact_tint", Vector3(contact.r, contact.g, contact.b))
+			mat.set_shader_parameter("impact_star", star_cap)
 			# Include the bloom in the flash booking; the body stays inside that footprint.
 			mat.set_shader_parameter("size_divisor", 1.0 if body else (0.98 if soft else 1.35))
 			# Crop to the baked fireball, rather than stretching its three outer smoke lobes over the ship.
@@ -3671,7 +3728,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				var LY = LAYERS.mod("flash")
 				if LY != null:
 					LY.hit(fx, mi, p if surface_hit.is_empty() else origin, normal, origin, at, flash_px, 0.98 if soft else 1.35,
-						soft, contact, surface_hit.get("ordnance_surface_hit", false))
+						soft, contact, surface_hit.get("ordnance_surface_hit", false), star_cap)
 			fx.record_spawn(src, p if surface_hit.is_empty() else origin, false, frame)
 			fx.later(at + duration + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		)
@@ -3690,10 +3747,12 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	var gk: float = float(tg.get("gk", 1.0))
 	var rk: float = 0.65 if lk == "rockets" else 1.0
 	var m: float = gk * rk
+	var star_cap := star and LAYERS.on("impact")
 	var light := func(booked: bool) -> void:
-		fx.light(p if surface else p + n * 0.9 * k, T, 0.42, HULL_LIGHT, tint, 0, TORP_LIGHT_REACH * m, booked)
+		fx.light(p if surface else p + n * 0.9 * k, T, 0.12 if star_cap else 0.42, 2.0 if star_cap else HULL_LIGHT,
+			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked)
 	_staged_hit(fx, Tg, p, T, true, m, n, 0.0, tint, star, 0.0, 0.0, false, hero_torp, light if hero_torp else Callable(),
-		tg if surface else {})
+		tg if surface else {}, star_cap)
 	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.16, ladder_px(lk, 3, tg))
 	if response.debris != "drop":
 		_throw_sparks(fx, p if surface else p + n * 0.2 * k, n, n, T, k, _spark_faction(Tg), int(round(28.0 * m)), 38.0, 0.75, "torp")
