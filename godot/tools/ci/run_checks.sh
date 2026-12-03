@@ -154,6 +154,14 @@ cd "$(dirname "$0")/../.." || exit 1
 P=$(pwd)            # godot/
 ROOT=$(cd .. && pwd)
 G="${GODOT:-godot}"
+# Hosted shards must use the import for the tree picked by the trusted plan. Local runs need no receipt.
+if [ -n "${GODOT_CI_TREE:-}" ]; then
+  if [ ! -d "$P/.godot/imported" ] || [ ! -r "$RUNNER_TEMP/ci-godot-tree" ] ||
+    [ "$(cat "$RUNNER_TEMP/ci-godot-tree")" != "$GODOT_CI_TREE" ]; then
+    echo "FAIL: missing Godot import for the planned tree $GODOT_CI_TREE."
+    exit 1
+  fi
+fi
 LIST="$P/tools/ci/godot_checks.txt"
 BUDGET="${GODOT_CHECKS_BUDGET:-1080}"
 case "$BUDGET" in ""|0*|*[!0-9]*) echo "FAIL: GODOT_CHECKS_BUDGET must be a positive whole number of seconds."; exit 2 ;; esac

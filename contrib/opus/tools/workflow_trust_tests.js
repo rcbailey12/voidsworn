@@ -82,7 +82,12 @@ try {
   assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
   for (const ext of ['wav', 'ogg', 'mp3']) assert.ok(cache.includes("      - 'godot/**/*." + ext + "'"), 'missing cache trigger for ' + ext);
-  assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
+  if (checks.includes('  prepare:\n')) {
+    assert.match(checks, /PINNED_MAIN: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/);
+    assert.doesNotMatch(checks, /uses: \.\/\.github\/actions\/merge-main/);
+  } else {
+    assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
+  }
   assert.match(checks, /id: parity\n/);
   assert.match(checks, /name: Campaign, 30 seeded runs[^\n]*\n +if: [^\n]*steps\.parity\.outcome == 'success'/);
   assert.ok(checks.includes('args=(-- --a16-fixture)'));
