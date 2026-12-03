@@ -1,0 +1,12 @@
+{
+  "about": "Issue 2861. At game size, one anchor and live collision sheet per exterior pilot. Use --part anchors.",
+  "cameras": [26, 60, 170],
+  "rows": [
+    {"code": "V16_37"},
+    {"code": "H10_23"},
+    {"code": "C14s_23"},
+    {"code": "I15_11"},
+    {"code": "D21_23"},
+    {"code": "B20_11"}
+  ]
+}
