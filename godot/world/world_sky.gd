@@ -900,9 +900,9 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		bank_world = _dir_from_az_el(feature_bearing + bank_offset, bank_elevation)
 	var bank_bearing := feature_bearing + bank_offset
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
-	# Reserve a band above the far edge of the board for the Sun's full glow.
-	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(7.0, 9.0))
-	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(11.0, 13.0))
+	# The full halos must fit above the far board edge at the player's drag pitch, below the old look-dev band.
+	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(-7.0, -5.0))
+	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(-4.0, -2.0))
 	var forced_sun: Vector3 = preview["hs_dir_world"] if preview.get("hs_dir_world") is Vector3 else Vector3.ZERO
 	var forced_gal: Vector3 = preview["gal_dir_world"] if preview.get("gal_dir_world") is Vector3 else Vector3.ZERO
 	if not forced_sun.is_zero_approx():

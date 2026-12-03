@@ -15,6 +15,7 @@ const SKY := preload("res://world/world_sky.gd")
 const BAKER := preload("res://world/world_bake.gd")
 const MAIN := preload("res://main/main.gd")
 const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
+const CAMERA_RIG := preload("res://render/camera_rig.gd")
 
 var out := "user://stop_sky"
 var stop := "plain"
@@ -157,16 +158,23 @@ func _aim_free(b, eye: Vector3, target: Vector3, fov_deg := 45.0) -> Dictionary:
 	return {"eye": b.cam.global_position, "fwd": fwd}
 
 
-static func _aim_rig(b, cam_r: float, focus: Vector3) -> void:
+static func _aim_default(b, cam_r: float) -> void:
 	b.cam.set_process(true)
-	b.cam.r = cam_r
-	var close := cam_r <= 26.0
-	# From the opposite side of this fixture the wide view sees past the board behind the fleet,
-	# without tilting above the player's home pitch. Keep the original close-up pose.
-	b.cam.a = -PI / 2.0 if close else PI / 2.0
-	b.cam.b = 1.38 if close else b.cam.home_b
-	b.cam.t = focus + Vector3.UP * 3.0 if close else focus
+	b.cam.reset_view()
+	b.cam.r = b.cam.clamp_zoom_radius(cam_r)
 	b.cam.snap()
+
+
+static func _player_pose(cam, pose: Dictionary) -> bool:
+	var target: Vector3 = pose["t"]
+	return (pose["b"] >= CAMERA_RIG.MIN_ORBIT_PITCH and pose["b"] <= CAMERA_RIG.MAX_ORBIT_PITCH
+		and pose["r"] == cam.clamp_zoom_radius(pose["r"]) and is_equal_approx(target.y, cam.home.y)
+		and target == cam.clamp_pan_target(target))
+
+
+static func _pose_receipt(pose: Dictionary) -> Dictionary:
+	var target: Vector3 = pose["t"]
+	return {"yaw": pose["a"], "pitch": pose["b"], "zoom": pose["r"], "target": [target.x, target.y, target.z]}
 
 
 func _assert_free_pose(b, expected: Dictionary, tag: String) -> void:
@@ -840,45 +848,54 @@ static func _battle_hud_clear(b, footprint: Rect2) -> bool:
 
 static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: float,
 		first_clear := false, board_outline := PackedVector3Array()) -> Rect2:
-	# Orbit the camera, never move the landmark. Pick the HUD-safe pose closest to the
-	# normal pitch, favoring sky above the board. The close shot stays at the real min radius.
-	_aim_rig(b, cam_r, focus)
+	# Search only manual orbit, wheel and planar pan poses from Home.
+	_aim_default(b, cam_r)
+	if b.cam.r != cam_r:
+		return Rect2()
 	var safe: Dictionary = b.hud.battle_frame(true)
 	var cam: Camera3D = b.cam
 	var size := cam.get_viewport().get_visible_rect().size
 	var a0 := atan2(dir.z, -dir.x)
-	var start_pitch: float = b.cam.b
+	var start_pitch: float = b.cam.home_b
 	var fit_pitch := PI * 0.5 + asin(dir.y) - deg_to_rad(8.0)
-	# A shallow look-dev orbit can include the whole glow without looking up from below the board.
-	var max_pitch := 1.54 if radius < SKY.NEBULA_HERO_RADIUS_DEG else 1.36
+	var pitches: Array[float] = []
+	for pitch: float in [start_pitch, fit_pitch, fit_pitch + 0.055, fit_pitch - 0.055, fit_pitch + 0.11,
+			fit_pitch - 0.11, fit_pitch - 0.17, CAMERA_RIG.MAX_ORBIT_PITCH]:
+		var clamped := clampf(pitch, CAMERA_RIG.MIN_ORBIT_PITCH, CAMERA_RIG.MAX_ORBIT_PITCH)
+		if clamped not in pitches:
+			pitches.append(clamped)
 	var is_hero := radius < SKY.NEBULA_HERO_RADIUS_DEG
 	var outline := board_outline
 	if is_hero and outline.is_empty():
 		outline = _board_outline(b.board)
-	var home: Vector3 = b.cam.t
-	var targets: Array[Vector3] = [home]
-	if is_hero and cam_r >= 100.0:
+	focus.y = b.cam.home.y
+	focus = b.cam.clamp_pan_target(focus)
+	var targets: Array[Vector3] = [focus]
+	if is_hero:
+		var home: Vector3 = b.cam.home
+		var forward := Vector3(dir.x, 0.0, dir.z).normalized()
 		var right := dir.cross(Vector3.UP).normalized()
-		for slide: float in [0.0, -28.0, 28.0, -40.0, 40.0]:
-			for lift: float in [10.0, 20.0, 30.0]:
-				targets.append(home + right * slide + Vector3.UP * lift)
-	elif is_hero:
-		for lift: float in [-6.0, 6.0, -10.0, 10.0, 16.0, 22.0, 30.0]:
-			targets.append(home + Vector3.UP * lift)
-		for ship in b.views.values():
-			targets.append(ship.position + Vector3.UP * 3.0)
-		var right := dir.cross(Vector3.UP).normalized()
-		for slide: float in [-14.0, 14.0]:
-			targets.append(home + right * slide)
+		var reach: float = b.cam.bounds.length()
+		# Panning toward the landmark lowers the projected board edge without lifting the target.
+		for advance: float in [0.0, 0.25, 0.50, 0.75, 1.0]:
+			for slide: float in [0.0, -0.22, 0.22, -0.44, 0.44]:
+				var target: Vector3 = b.cam.clamp_pan_target(home + (forward * advance + right * slide) * reach)
+				if target not in targets:
+					targets.append(target)
+		# Clamping a diagonal pan can miss a corner of a long board. Try the corners too.
+		for x: float in [-b.cam.bounds.x, b.cam.bounds.x]:
+			for z: float in [-b.cam.bounds.y, b.cam.bounds.y]:
+				var target := Vector3(x, home.y, z)
+				if target not in targets:
+					targets.append(target)
 	var best := Rect2()
 	var best_pose := Vector2.ZERO
-	var best_target := home
+	var best_target := focus
 	var best_score := INF
 	for target in targets:
 		b.cam.t = target
-		for pitch: float in [start_pitch, fit_pitch, fit_pitch + 0.055, fit_pitch - 0.055, fit_pitch + 0.11,
-				fit_pitch - 0.11, fit_pitch - 0.17, 1.36]:
-			b.cam.b = clampf(pitch, 0.05, max_pitch)
+		for pitch in pitches:
+			b.cam.b = pitch
 			for turn: float in [0.0, -0.13, 0.13, -0.25, 0.25, -0.36, 0.36, -0.43, 0.43, -0.50, 0.50]:
 				b.cam.a = a0 + turn
 				b.cam.snap()
@@ -893,7 +910,7 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 				if planet_angle > 0.0 and dir.angle_to(planet_delta) < planet_angle + deg_to_rad(radius + 2.0):
 					continue
 				var score := absf(footprint.get_center().y / size.y - 0.24) + absf(turn) * 0.2
-				score += absf(b.cam.b - start_pitch) * 0.35 + target.distance_to(home) * 0.006
+				score += absf(b.cam.b - start_pitch) * 0.35 + target.distance_to(focus) * 0.006
 				if score < best_score:
 					if is_hero:
 						b._ship_plates(size, Vector2(-1000.0, -1000.0), true)
@@ -1062,6 +1079,22 @@ func _part_spread_1080(context := false) -> void:
 			"quality": quality, "gas_detail": true, "animate_disc": false, "viewport_height": float(res.y)})
 		var records := {}
 		var frames := {}
+		if context:
+			# The control is the Home view with only the radius set to 170. No framing search.
+			_aim_default(b, 170.0)
+			var home_pose: Dictionary = b.cam.cut_pose()
+			var img := await _capture_img(18)
+			var pose: Dictionary = b.cam.applied_pose()
+			if pose != home_pose or pose["r"] != 170.0 or not _player_pose(b.cam, pose) or not b.hud.visible:
+				printerr("r512_lookdev: fixed default camera or HUD changed at seed ", battle_seed)
+				_capture_failed = true
+				return
+			var fname := "spread_%d_default_c170.png" % battle_seed
+			_save_shot(img, fname, true)
+			if _capture_failed:
+				return
+			frames["default_c170"] = {"view": {"file": fname, "camera": 170, "searched": false,
+				"pose": _pose_receipt(pose)}, "size": [img.get_width(), img.get_height()]}
 		var outline := _board_outline(b.board)
 		var near_focus := close_focus if found_flagship else focus
 		var views := [["hs", 170.0, focus, SKY.SUN_HERO_RADIUS_DEG],
@@ -1078,6 +1111,11 @@ func _part_spread_1080(context := false) -> void:
 			var footprint := _hero_footprint(b.cam, dir, view[3])
 			var camera := int(view[1])
 			var board_clear := hero != "bank" and _board_clear(b.cam, footprint, outline)
+			var pose: Dictionary = b.cam.applied_pose()
+			if not _player_pose(b.cam, pose) or pose["r"] != view[1]:
+				printerr("r512_lookdev: unreachable ", hero, " pose at camera ", camera, " seed ", battle_seed, ": ", pose)
+				_capture_failed = true
+				return
 			if not _hud_clear(footprint, b.hud.battle_frame(true)) or (hero != "bank"
 					and (not board_clear or not _battle_hud_clear(b, footprint))):
 				printerr("r512_lookdev: HUD or board crossed ", hero, " at camera ", camera, " seed ", battle_seed)
@@ -1085,7 +1123,10 @@ func _part_spread_1080(context := false) -> void:
 				return
 			var fname := "spread_%d_%s_c%d.png" % [battle_seed, hero, camera]
 			_save_shot(img, fname, true)
-			var record := {"file": fname, "camera": camera, "dir": [dir.x, dir.y, dir.z], "hud_clear": true}
+			if _capture_failed:
+				return
+			var record := {"file": fname, "camera": camera, "dir": [dir.x, dir.y, dir.z], "hud_clear": true,
+				"searched": true, "pose": _pose_receipt(pose)}
 			if not records.has(hero):
 				records[hero] = record
 			if context and hero != "bank":

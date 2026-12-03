@@ -740,6 +740,8 @@ func _check_seeded_hud() -> void:
 	fixture.board.ox = -board_bounds.get_center().x
 	fixture.board.oz = -board_bounds.get_center().z
 	var outline := SHOTS._board_outline(fixture.board)
+	var pan_bounds: Vector2 = fixture.board.bounds()
+	var home_view: Dictionary = fixture.board.home_view(api.view()["units"])
 	fixture.board.free()
 	var tested := 0
 	var first_failure := ""
@@ -749,6 +751,9 @@ func _check_seeded_hud() -> void:
 		root.add_child(vp)
 		fixture.cam = CAMERA_RIG.new()
 		fixture.cam.input_enabled = false
+		fixture.cam.bounds = pan_bounds
+		fixture.cam.home = home_view["target"]
+		fixture.cam.home_r = home_view["r"]
 		vp.add_child(fixture.cam)
 		fixture.hud = HUD.new()
 		vp.add_child(fixture.hud)
@@ -773,14 +778,16 @@ func _check_seeded_hud() -> void:
 				for hero in [["hs_world", SKY.SUN_HERO_RADIUS_DEG], ["gal_world", SKY.GALAXY_HERO_RADIUS_DEG]]:
 					var ray: Vector3 = dome[hero[0]]
 					var frame := SHOTS._aim_preview_hero(fixture, radius, focus, ray, hero[1], true, outline)
-					var clear := SHOTS._hud_clear(frame, safe) and SHOTS._board_clear(fixture.cam, frame, outline)
+					var pose: Dictionary = fixture.cam.applied_pose()
+					var clear: bool = (SHOTS._hud_clear(frame, safe) and SHOTS._board_clear(fixture.cam, frame, outline)
+						and SHOTS._player_pose(fixture.cam, pose) and pose["r"] == radius)
 					if clear:
 						tested += 1
 					elif first_failure.is_empty():
 						first_failure = " first failure at %dp, seed %d, cam %d, %s" % [size.y, sd, int(radius), hero[0]]
 		vp.free()
 	_check(tested == 2400 and deg_to_rad(SKY.SUN_HERO_RADIUS_DEG) >= HS.sky_support_radius(3),
-		"Sun including full glow and P1 clear the HUD and board at both radii (%d/2400 poses)%s" % [tested, first_failure])
+		"Sun including full glow and P1 clear the HUD and board at both radii (%d/2400 player-reachable poses)%s" % [tested, first_failure])
 
 
 func _check_lens_profile() -> void:
@@ -941,12 +948,27 @@ func _check_capture_pitch() -> void:
 	var camera := CAMERA_RIG.new()
 	root.add_child(camera)
 	var fixture := {"cam": camera}
-	SHOTS._aim_rig(fixture, 26.0, Vector3.ZERO)
-	_check(is_equal_approx(camera.b, 1.38), "Cam 26 keeps the close-up orbit")
-	SHOTS._aim_rig(fixture, 170.0, Vector3.ZERO)
-	_check(is_equal_approx(camera.b, camera.home_b)
-		and is_equal_approx((-camera.global_basis.z).y, -cos(camera.home_b)),
-		"Cam 170 snaps back to gameplay home pitch after the close-up")
+	camera.home = Vector3(7.0, 0.0, -6.0)
+	camera.reset_view()
+	var home := camera.cut_pose()
+	home["r"] = 170.0
+	camera.orbit(200.0, -1e4)
+	camera.zoom_at(Vector2.ZERO, 0.001)
+	camera.pan_by(1e4, -1e4)
+	camera.snap()
+	_check(camera.b == CAMERA_RIG.MAX_ORBIT_PITCH and camera.r == camera.min_r
+		and SHOTS._player_pose(camera, camera.applied_pose()), "real orbit, wheel and pan at their limits qualify")
+	for invalid in [{"b": CAMERA_RIG.MAX_ORBIT_PITCH + 0.01}, {"r": camera.min_r - 1.0},
+			{"r": CAMERA_RIG.MAX_ZOOM_RADIUS + 1.0}, {"t": camera.home + Vector3.UP},
+			{"t": Vector3(camera.bounds.x + 1.0, camera.home.y, 0.0)}]:
+		var pose := home.duplicate()
+		pose.merge(invalid, true)
+		_check(not SHOTS._player_pose(camera, pose), "capture rejects unreachable camera pose %s" % invalid)
+	SHOTS._aim_default(fixture, 170.0)
+	var applied := camera.applied_pose()
+	_check(applied == home and SHOTS._pose_receipt(applied) == {"yaw": home["a"], "pitch": home["b"],
+		"zoom": 170.0, "target": [camera.home.x, camera.home.y, camera.home.z]},
+		"the fixed Cam 170 frame resets yaw, pitch and target to Home and records that pose")
 	var footprint := SHOTS._hero_footprint(camera, -camera.global_basis.z, 6.0)
 	var area := camera.get_viewport().get_visible_rect()
 	var edge_overlap := Rect2(footprint.end - Vector2.ONE, Vector2(10, 10))

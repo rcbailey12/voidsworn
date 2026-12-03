@@ -291,29 +291,51 @@ def spread_layouts(receipt: dict) -> list:
     return layouts
 
 
-def context_frames(receipt: dict, spread: list, require_close_board: bool = False) -> list:
+def context_pose(view: dict, camera: int, searched: bool, expected: str) -> dict:
+    pose = _as_dict(view.get("pose"))
+    target = pose.get("target")
+    if (view.get("searched") is not searched or pose.get("zoom") != camera
+            or not isinstance(target, list) or len(target) != 3
+            or not all(type(x) in (int, float) and math.isfinite(x)
+                       for x in (pose.get("yaw"), pose.get("pitch"), pose.get("zoom"), *target))):
+        raise ValueError(f"Sheet H has no valid camera pose receipt for {expected}")
+    return dict(pose, searched=searched)
+
+
+def context_frames(receipt: dict, spread: list, require_close_board: bool = False,
+                   require_default: bool = False) -> list:
     layouts = receipt.get("layouts")
     if not isinstance(layouts, list) or tuple(_as_dict(row).get("seed") for row in layouts) != SPREAD_SEEDS:
         raise ValueError("Sheet H requires all three battle seeds")
     results = []
     for row, dome in zip(layouts, spread):
         seed = row["seed"]
+        frames = _as_dict(row.get("frames"))
+        if require_default:
+            entry = _as_dict(frames.get("default_c170"))
+            view = _as_dict(entry.get("view"))
+            expected = f"spread_{seed}_default_c170.png"
+            if (view.get("file") != expected or view.get("camera") != 170 or entry.get("size") != list(CONTEXT_SIZE)):
+                raise ValueError(f"Sheet H requires the native default battle frame: {expected}")
+            pose = context_pose(view, 170, False, expected)
+            results.append((seed, "Default view", 170, expected, f"sheet_H_{seed}_default_c170.png", pose))
         for camera in (170, 26):
             for tag, label in CONTEXT_VIEWS:
                 key = f"{tag}_c{camera}"
-                entry = _as_dict(_as_dict(row.get("frames")).get(key))
+                entry = _as_dict(frames.get(key))
                 expected = f"spread_{seed}_{key}.png"
                 view = _as_dict(entry.get("view"))
                 if (view.get("file") != expected or view.get("camera") != camera or view.get("hud_clear") is not True
                         or ((camera == 170 or require_close_board) and entry.get("board_clear") is not True)
                         or entry.get("size") != list(CONTEXT_SIZE) or view.get("dir") != dome["views"][tag]["dir"]):
                     raise ValueError(f"Sheet H requires an unobstructed, native battle frame: {expected}")
-                results.append((seed, label, camera, view["file"], f"sheet_H_{seed}_{key}.png"))
+                pose = context_pose(view, camera, True, expected) if require_default else None
+                results.append((seed, label, camera, view["file"], f"sheet_H_{seed}_{key}.png", pose))
     return results
 
 
 def save_context_frame(pictures, verify, raw_dir: Path, review_dir: Path, candidate: str, run_label: str, frame: tuple) -> Path:
-    seed, label, camera, source, name = frame
+    seed, label, camera, source, name, pose = frame
     img, records = open_clean(pictures, raw_dir / source)
     if img.size != CONTEXT_SIZE or not records or any(rec["source_commit"] != candidate for rec in records):
         raise ValueError(f"Sheet H frame has the wrong size or revision: {source}")
@@ -323,7 +345,10 @@ def save_context_frame(pictures, verify, raw_dir: Path, review_dir: Path, candid
     ImageDraw.Draw(panel).text((12, 8), f"{run_label} | Sheet H | Seed {seed} | {label} | Cam {camera} | HUD on",
                                font=font(18), fill="white")
     out = review_dir / name
-    pictures.save(panel, out, sources=records)
+    record = pictures.save(panel, out, sources=records)
+    if pose is not None:
+        record["camera_pose"] = pose
+        out.with_name(out.name + ".provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if verify(out)["stamp_box"][1] < img.height + 36:
         raise ValueError(f"Sheet H provenance covers battle pixels: {out.name}")
     return out
@@ -571,6 +596,26 @@ def run_self_test() -> None:
         pass
     else:
         raise AssertionError("Run 11 Sheet H accepted a board crossing at Cam 26")
+    for row in context["layouts"]:
+        for entry in row["frames"].values():
+            view = entry["view"]
+            view.update(searched=True, pose={"yaw": 1.0, "pitch": 1.2, "zoom": view["camera"], "target": [2, 0, 4]})
+        row["frames"]["default_c170"] = {"size": list(CONTEXT_SIZE), "view": {
+            "file": f"spread_{row['seed']}_default_c170.png", "camera": 170, "searched": False,
+            "pose": {"yaw": -1.0, "pitch": 1.0, "zoom": 170, "target": [0, 0, 2]}}}
+    frames = context_frames(context, spread, require_close_board=True, require_default=True)
+    assert len(frames) == 15 and all(frames[i][1] == "Default view" for i in (0, 5, 10))
+    assert frames[0][0] == 2662 and frames[0][-1]["searched"] is False
+    for tag, key, value in (("default_c170", "file", ""), ("default_c170", "searched", True),
+                            ("hs_c170", "pose", {}), ("gal_c26", "pose", {"zoom": 170})):
+        broken = json.loads(json.dumps(context))
+        broken["layouts"][0]["frames"][tag]["view"][key] = value
+        try:
+            context_frames(broken, spread, require_close_board=True, require_default=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Run 12 Sheet H accepted bad {key} for {tag}")
     assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (70, 70, 70))) < RUN7_HS3_MEAN_LINEAR_LUMA
     assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (80, 80, 80))) > RUN7_HS3_MEAN_LINEAR_LUMA
 
@@ -764,7 +809,8 @@ def main() -> None:
     candidate = verify(a.raw_dir / "hs3_crop_4k.png")["source_commit"]
     run_label = f"RUN {a.run} / LOOK-DEV | {candidate[:12]}"
     layouts = spread_layouts(read_receipt(a.raw_dir / "spread_1080.json")) if a.run >= 8 else []
-    context = context_frames(read_receipt(a.raw_dir / "context_1080.json"), layouts, a.run >= 11) if a.run >= 9 else []
+    context = context_frames(read_receipt(a.raw_dir / "context_1080.json"), layouts,
+                             require_close_board=a.run >= 11, require_default=a.run >= 12) if a.run >= 9 else []
 
     meta4k = json.loads((a.raw_dir / "heroes_4k_meta.json").read_text(encoding="utf-8"))
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
@@ -1066,9 +1112,12 @@ def main() -> None:
         summary_lines.append("- Sheet G: all nine views HUD-clear, with hero bearings over 101 degrees apart in each of three neighbouring seeds.")
     if full_frames:
         summary_lines.extend(["", "## Sheet H | Full battle frames", "",
-                              "All 12 battle frames use native 1920x1080 pixels with the HUD on. The 4K hero crops are extras."])
+                              f"All {len(full_frames)} battle frames use native 1920x1080 pixels with the HUD on. "
+                              "The 4K hero crops are extras."])
+        if a.run >= 12:
+            summary_lines.append("Each seed opens with the unsearched Home view at Cam 170. Every sidecar records the applied pose.")
         for seed in SPREAD_SEEDS:
-            links = [f"[{label} Cam {camera}]({name})" for row_seed, label, camera, _, name in context if row_seed == seed]
+            links = [f"[{label} Cam {camera}]({name})" for row_seed, label, camera, _, name, _ in context if row_seed == seed]
             summary_lines.append(f"- Seed {seed} | " + " | ".join(links))
     gate_ok = all((b207.get("passes_rulebook_3_9"), band_ok, rad_check.get("passes_radiance_proof"),
                    preview_4k_ok, max(hs3_patch) < 12.0, p1_changed_pct > 0.0,
