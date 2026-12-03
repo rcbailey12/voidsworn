@@ -170,6 +170,7 @@ if (smokeRange !== null) {
   smokeCases = [
     [sharedFixture || launcher, testSmokeDryRun],
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSmokePreflight],
+    [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSandboxHandoff],
     [sharedFixture || launcher || has('chain_issue.bat'), testChainRelease],
   ].filter(([selected]) => selected).map(([, check]) => check);
   if (changed.includes('godot/rules/tools/table_layout.js')) testTableLayout();
@@ -1407,7 +1408,8 @@ async function testSandboxHandoff() {
     const npm = path.join(home, 'appdata', 'npm');
     const sid = 'S-1-5-21-1-2-3-1001';
     const env = { ...defaults, USERPROFILE: home, APPDATA: path.dirname(npm), PC_RUN_TEMP: home, PC_RUN_SCRATCH: scratch,
-      TEMP: scratch, TMP: scratch, TMPDIR: scratch, PC_HANDOFF_SID: sid, PC_RUNNER_HANDOFF_EXIT: '',
+      // A real Codex run has already done its own handoff before it starts smoke.
+      TEMP: scratch, TMP: scratch, TMPDIR: scratch, PC_HANDOFF_SID: sid, PC_HANDOFF_DONE: '', PC_RUNNER_HANDOFF_EXIT: '',
       PC_TEST_GH_DB: path.join(home, 'gh-db.json'),
       PC_TEST_GH_TRACE: path.join(home, 'gh.jsonl'), PC_TEST_TRACE: path.join(home, 'probe.txt'),
       TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_FATAL_PATTERN: '' };
