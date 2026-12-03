@@ -177,7 +177,11 @@ function buildChecks() {
     'runner_job_tests.js': 900,
   };
   fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
-    if (f === 'memory_lint_tests.js' && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== 'refs/heads/main' && spawnSync('git', ['diff', '--quiet', '--no-ext-diff', 'origin/main', 'HEAD', '--', 'contrib/opus/FINDINGS.md', 'HANDOFF.md', 'contrib/opus/LOOP.md', 'AGENTS.md', 'CLAUDE.md', 'docs/RULEBOOK.md', '.claude/rules/'], { cwd: ROOT }).status === 0) return; // #2731: origin/main is pinned before the standing checks.
+    // #2731: the old workflow pins origin/main. With a plan, only its --skip-rows decides what to skip.
+    if (f === 'memory_lint_tests.js' && !process.env.CI_PLAN_MAIN && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== 'refs/heads/main') {
+      const { BOOKKEEPING_INPUTS } = require('../../../tools/ci/select_checks');
+      if (spawnSync('git', ['diff', '--quiet', '--no-ext-diff', 'origin/main', 'HEAD', '--', ...BOOKKEEPING_INPUTS], { cwd: ROOT }).status === 0) return;
+    }
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : 300;
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });

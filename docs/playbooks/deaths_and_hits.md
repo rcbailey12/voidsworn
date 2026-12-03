@@ -121,7 +121,14 @@ pigments and seam cooling on the actual wreck pieces.
 
 Times are seconds from the killing blow. Sizes are at 1080 at the battle camera.
 
-No death draws a grey front ring or core shock ring, at any size, in any faction (R518, Ryan Dec 2 2026; capitals since issue 2375, Glasswrights since R487). The core flash is followed only by narrow wisps venting from the torn faces along the break (as for capitals below). Chorus keep their rupture, Glasswrights their glittering dust, acid kills no vapour.
+No death draws a grey front ring or core shock ring, at any size, in any faction (R518, Ryan Dec 2 2026). Layered gas
+vents along the torn faces, not around the hull. If no torn face can vent, keep one short local puff where the faction
+has smoke. Acid kills stay dry.
+
+R529 (Ryan, Dec 2 2026, issue 2698) allows a brief flame at the blast or first vent after an explosive kill. A heavy
+torpedo flashes more than a light gun. Vent heat fades within 0.20 s and never repeats. Reduced Flashing removes the
+vent flash. Glasswright vapour stays clean and prismatic after the flash. Chorus mist stays muted, and any flash is warm
+and dim, never a lime ball (R506).
 
 ### Cruiser (and any flagship of cruiser size)
 
@@ -132,7 +139,7 @@ No death draws a grey front ring or core shock ring, at any size, in any faction
 | | 0.3 to 1.38 | A glowing tear opens along the break line, growing from the side that was hit, white-hot at its tip and ember behind. Three chain blasts walk along it at about 0.5, 0.8 and 1.1 s, each at least 75 px, each a flash with a hot core that is gone in a quarter second. Narrow jets of fire, then gas, vent from the breach anchors. |
 | 2. The break | 1.38 | The hull is blown apart along the tear into uneven pieces with ragged scorched rims and a bite missing where the core went (R186), each starting a slow tumble. |
 | | 1.66 | The core flash: 302 px for 0.20 s, at the lip of the torn face, and it lights every hull within about two hexes. No grey death front ring at any size or faction (R518, issue 2669). |
-| | 1.66 to about 5 | Narrow wisps vent from the torn faces like capitals (issue 2375, R518), following their own sections as they move; no grey front ring. Shrapnel streamers leave along the plane of the break. |
+| | From about 1.66 | Layered gas vents from the torn faces and follows them as they move. Each wisp lasts up to 1.85 s. Chips and plates give the breakup weight without straight-line sparks. |
 | 3. The wreck | 2.1 to 4.9 | Five secondaries on each half, each at least 75 px, staggered, each lighting its own half. |
 | | after release | The thin torn seam cools in about 3 s. Sooted decks stay visible, and the outer scorch and gas fade separately. The halves stay on the board as wreckage. |
 
@@ -142,11 +149,10 @@ The cruiser's death, longer and heavier:
 - The tell runs to about 2.0 s. Lights die deck by deck. Five chain blasts walk the break line as the hull lists, dips
   and lurches. The camera does not shake with the hull.
 - The core flash stages for 0.22 s, with a card at 42 percent of the original 423 px target. It lights hulls within
-  about three hexes. There is no ship-wide smoke body or core shock ring (issue 2375). Unequal, narrow wisps vent from the
-  torn faces into and along the break, following their own sections as they move. A staged joint waits for its own
-  section release, and a glued joint vents only if it snaps. Each wisp returns to the shared picture pool when it fades
-  or its wreck is cleared. Glasswrights have no smoke, Chorus keep their rupture, and acid kills carry no vapour or soot.
-  Eclipse gas stays violet.
+  about three hexes. Layered wisps of different sizes and flow phases follow their own sections into and along the
+  break. A staged joint waits for its own release, and a glued joint vents only if it snaps. Each wisp returns to the
+  shared pool when it fades or its wreck is cleared. A faction's smoke share sets the density, and Low quality uses
+  smaller cards. Eclipse gas stays violet. There is no ship-wide smoke ring.
 - It breaks into three pieces along its authored lines: two halves and one more (a spire line, a module, a shade band: the
   faction's sheet says which).
 - Ten secondaries. Coals cool for about 14 s. The pieces part and settle where they broke.
@@ -157,9 +163,9 @@ Installed (issue 1077, on by default since Ryan's yes on pass 6, Nov 20 2026; `r
 `VS_DEATH_STORY=off` turns it off for comparisons) adds strain to every cruiser and capital death before the split above, in the shared death code
 (fx_death.gd `_strain_begin`), on the fracture plan's break lines (the authored seams on a new build): the plating along
 each line bulges and ripples, hairline cracks light along a ragged line that steps across the plates (never a straight
-cut, Ryan on pass 4B), and the hull groans between the chain blasts (sparks, a small plate, a jolt). Smoke is light: one
-small puff per blast, no smoke body or gas veil at the core (Ryan on pass 4B: "way too much smoke"; pass 5: no haze at
-the split). The capital's narrow wisps are tied to open faces instead of covering the wreck. A strained death breaks on
+cut, Ryan on pass 4B), and the hull groans between the chain blasts (a small plate and a jolt). Smoke is light, with one
+small puff per blast and no broad gas veil at the core (Ryan on pass 4B: "way too much smoke"; pass 5: no haze at the
+split). The narrow wisps stay tied to open faces. Big strained wrecks skip the separate cooldown puff. A strained death breaks on
 one crack: a capital splits in two like a cruiser,
 and on an authored hull only the crosswise joint nearest the core breaks, with no lengthwise joints (fx_death.gd
 `fracture_plan`, Ryan on pass 5; a lengthwise joint's plane would cut its now longer parent where no joint was built, S8 and S9). After the split the pieces part by about a fifth of the length and settle, fragments slow,
@@ -179,10 +185,10 @@ Fast, because they die often and must not clutter the board:
 - 0.0: lights cut at once. One hot jet from the hit point.
 - 0.0 to 0.72: the hull spins, trailing a curling ribbon of fire, then gas.
 - 0.72: the pop. Frigate: 216 px flash for 0.18 s; destroyer sits between frigate and cruiser at about 255 px (the same
-  1.4 step taken half way). No grey death front ring and no broad post-flash smoke body when the hull breaks into pieces
-  (R518, issue 2669): metal pieces vent narrow torn-face wisps like capitals, while the no-pieces fallback keeps a short
+  1.4 step taken half way). No grey death front ring (R518, issue 2669). Pieces vent narrow torn-face wisps like capitals.
+  If no vent can be placed, the fallback keeps a short
   body (180 px frigate, 218 px destroyer) and Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
-- Two to four chunks part with their streamers; one surviving chunk keeps coals for about six seconds. With the strained
+- Two to four chunks part; one surviving chunk keeps coals for about six seconds. With the strained
   death on (the default), the chunks part as calmly as a big hull's: slow, turning gently, at rest about half a length
   apart (Ryan, Nov 21 2026, in game: they "spin off super far"). Check: fx/test/small_wreck_calm_check.gd.
 
@@ -306,11 +312,11 @@ keeps the shared orange fire (since round 2 every metal faction has one; the Cho
 - Glasswrights (shatter): the death's fire pictures keep their baked shape and take white light with a rainbow edge; no
   smoke is drawn; the fracture plan gives more, smaller fragments (bite 7 or 9, four chips per break); glittering dust
   drifts from the core; torn faces, plate rims and scorch glow its stored light.
-- Eclipse (peel): the fire takes its violet-white, sparks a pale violet (the white-gold stays on its engines); shade plates lift off the hull band by band from
+- Eclipse (peel): the fire takes its violet-white (the white-gold stays on its engines). Shade plates lift off the hull band by band from
   the stern during the tell (two, four or six bands by class); the scene dims for an instant at its core flash; torn faces
   glow violet; smoke is kept at a sixth.
 - Every styled faction, small hulls (frigates and destroyers): the pop gets its own short flash in the faction's light
-  colour with a white star, and a ring of sparks (fx_death.gd _fac_pop; it books the flash budget itself and turns into a
+  colour with a white star (fx_death.gd _fac_pop; it books the flash budget itself and turns into a
   soft lift with reduce flashing or a full budget). Ryan's look 2 pick for round 1, "more punch and more violet".
   The smoke a styled death keeps loses the baked fire's warm cast (grey soot, not rose).
 Built (issue 1399, round 2), at the same punch level:

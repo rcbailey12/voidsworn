@@ -2,8 +2,8 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1586 (Neon's Nov 21-22 death audit): death variety from beats, on box stand-ins with the strained death on.
 # 1. faction beats on a big hull: Sunward ember ticks, Navy blackout on one frame at the split, Hullbreaker tether snap and
-#    cook-offs, Glasswright fracture web and light shafts, Eclipse inward snap, Chorus twitches; the scene dim stays Eclipse
-#    only (R389)
+#    cook-offs, Glasswright fracture web without long rays (issue 2814), Eclipse inward snap, Chorus twitches;
+#    the scene dim stays Eclipse only (R389)
 # 2. kill causes: flay (jets along the shot and extra shreds), ram (crush sparks and an off-centre spin on the pieces),
 #    tidal (with a star), dark (corridor lights, beacon) and board (a dark hulk with airlock vents, no breaking blast)
 # 3. small hulls: four seeded archetypes, the same pick for the same ship and death count, all four in use
@@ -17,7 +17,16 @@ const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
+const CAM_RIG := preload("res://render/camera_rig.gd")
 var failures := 0
+
+
+class RibSpy extends FX:
+	var longest_rib := 0.0
+
+	func rib(p: Vector3, dir: Vector3, length: float, t: float, life: float, col: Color, i: float, w0: float, w1: float, kind: int) -> void:
+		longest_rib = maxf(longest_rib, length)
+		super.rib(p, dir, length, t, life, col, i, w0, w1, kind)
 
 
 func _init() -> void:
@@ -48,23 +57,26 @@ func _run() -> void:
 	# 1. faction beats
 	var res := {}
 	for fac in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
-		res[fac] = await _kill(fac, "Cruiser", 1.0, "blast", 12.0)
+		if fac != "ithar":
+			res[fac] = await _kill(fac, "Cruiser", 1.0, "blast", 12.0)
+			continue
+		for radius in [170.0, 60.0, 26.0]:
+			var glass := await _kill(fac, "Cruiser", 1.0, "blast", 12.0, false, Vector3.INF, "k", false, false, -1, false, radius)
+			check(glass.overlay_on and glass.overlay_off, "ithar c%d: tear overlays attach to both hull meshes, then detach at the split" % radius)
+			check(int(glass.web_ribs) >= 5, "ithar c%d: %d white fracture lines before the split" % [radius, glass.web_ribs])
+			# Hull-bound fracture lines reach 0.18 L. The removed rays reached 0.50 L.
+			check(float(glass.longest_rib_fraction) <= 0.20,
+				"ithar c%d: longest death rib is %.3f hull lengths (limit 0.20)" % [radius, glass.longest_rib_fraction])
+			if radius == 170.0:
+				res[fac] = glass
 	check(_has(res["voidsworn"]["beats"], "embers"), "voidsworn: ember ticks on the hot seams")
 	check(_has(res["hegemony"]["beats"], "blackout"), "hegemony: blackout")
 	check(res["hegemony"]["lit_before"] and res["hegemony"]["dark_after"] and int(res["hegemony"]["power_mats"]) >= 2, "hegemony: every light on through the tell, all %d surfaces off on one frame (%s, %s)" % [int(res["hegemony"]["power_mats"]), res["hegemony"]["lit_before"], res["hegemony"]["dark_after"]])
 	check(_has(res["corsair"]["beats"], "tether") and _has(res["corsair"]["beats"], "tether_snap"), "corsair: the tether holds, then snaps")
 	check(_count(res["corsair"]["beats"], "cookoff") == 2, "corsair: two late cook-offs (%d)" % _count(res["corsair"]["beats"], "cookoff"))
 	check(res["hegemony"]["strain_runs"], "hegemony: the plating strain keeps its clock through the blackout tell (Neon on PR 1666)")
-	check(_has(res["ithar"]["beats"], "web") and _has(res["ithar"]["beats"], "shafts"), "ithar: fracture web in the tell and light shafts at the split")
-	check(res["ithar"]["overlay_on"] and res["ithar"]["overlay_off"], "ithar: tear overlays attach to both hull meshes, then detach at the split")
-	# Codex on PR 1666: the ribbons themselves, not only the markers: the white web lines before the split, the prism
-	# shafts just after it
-	check(int(res["ithar"]["web_ribs"]) >= 5, "ithar: %d white fracture lines drawn before the split" % int(res["ithar"]["web_ribs"]))
-	if preload("res://fx/fx_layers.gd").on("flash"):   # issue 2419: the flash layer drops the straight shafts (Ryan dislikes straight lines)
-		check(int(res["ithar"]["shaft_ribs"]) == 0, "ithar: flash layer on, %d straight prism shafts at the split" % int(res["ithar"]["shaft_ribs"]))
-	else:
-		check(int(res["ithar"]["shaft_ribs"]) >= 4, "ithar: %d prism shafts drawn at the split" % int(res["ithar"]["shaft_ribs"]))
-	check(int(res["voidsworn"]["web_ribs"]) == 0 and int(res["voidsworn"]["shaft_ribs"]) == 0, "voidsworn: no Glasswright web or shafts")
+	check(_has(res["ithar"]["beats"], "web"), "ithar: fracture web in the tell")
+	check(int(res["voidsworn"]["web_ribs"]) == 0, "voidsworn: no Glasswright web")
 	check(_has(res["deathless"]["beats"], "implode"), "deathless: the core snaps inward")
 	check(_count(res["chorus"]["beats"], "twitch") >= 1 and _count(res["chorus"]["beats"], "twitch_step") >= 16, "chorus: two or three eased twitches really turn the pieces (%d steps)" % _count(res["chorus"]["beats"], "twitch_step"))
 	check(int(res["ithar"]["smoke"]) == 0, "ithar: no smoke or vapour from the beats (clean collapse; %d)" % int(res["ithar"]["smoke"]))
@@ -261,12 +273,22 @@ class _Probe:
 		id = i
 
 
-func _kill(fac: String, cls: String, size: float, cause: String, secs: float, shot := false, well := Vector3.INF, sid := "k", wing := false, calm := false, arch := -1, prow := false) -> Dictionary:
+func _kill(fac: String, cls: String, size: float, cause: String, secs: float, shot := false, well := Vector3.INF,
+		sid := "k", wing := false, calm := false, arch := -1, prow := false, cam_dist := 0.0) -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
-	var cam := Camera3D.new()
-	world.add_child(cam)
-	cam.position = Vector3(0, 30, 40)
+	var cam: Camera3D
+	if cam_dist > 0.0:
+		var rig := CAM_RIG.new()
+		rig.r = cam_dist
+		world.add_child(rig)
+		rig.set_process(false)
+		rig.snap()
+		cam = rig
+	else:
+		cam = Camera3D.new()
+		world.add_child(cam)
+		cam.position = Vector3(0, 30, 40)
 	var holder := Node3D.new()
 	world.add_child(holder)
 	var mi := MeshInstance3D.new()
@@ -284,7 +306,7 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	mi2.scale = Vector3(0.5, 0.5, 0.5)
 	mi2.set_surface_override_material(0, StandardMaterial3D.new())
 	holder.add_child(mi2)
-	var fx = FX.new()
+	var fx := RibSpy.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": calm})
@@ -303,7 +325,8 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 		if (s.get_meta("cut_job", {}) as Dictionary).get("built", false) or not s.death_big: break
 	if shot:
 		s.set_meta("last_hit", [s.hull.c + Vector3(0, 0, s.hull.W * 0.5), Vector3(0, 0, -1), fx.now])
-	var rib0: int = fx.pools["rib"].emitted
+	fx.rib_log.clear()
+	fx.longest_rib = 0.0
 	var spr0 := _kinds(fx)
 	var shard_start: int = fx.pools["shd"].pending.size()
 	var smoke_start: int = fx.pools["smk"].pending.size()
@@ -358,13 +381,11 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	res["beats"] = BEATS.beats(s)
 	res["overlay_off"] = mi.material_overlay == null and mi2.material_overlay == null
 	var web_c := Color(0.95, 0.97, 1.0)
-	var shaft_c := [Color(1.0, 0.75, 0.8), Color(0.75, 1.0, 0.85), Color(0.75, 0.82, 1.0), Color(1.0, 0.95, 0.75)]
 	res["web_ribs"] = 0
-	res["shaft_ribs"] = 0
 	for r in fx.rib_log:
 		var rt: float = float(r[0])
 		if (r[1] as Color).is_equal_approx(web_c) and rt < split_t: res["web_ribs"] += 1
-		if shaft_c.any(func(c): return (r[1] as Color).is_equal_approx(c)) and rt >= split_t - 0.05: res["shaft_ribs"] += 1
+	res["longest_rib_fraction"] = fx.longest_rib / s.hull.L
 	var spr1 := _kinds(fx)
 	res["smoke"] = int(spr1.get(3, 0)) - int(spr0.get(3, 0)) + int(spr1.get(7, 0)) - int(spr0.get(7, 0))
 	res["corridor_sprites"] = int(spr1.get(18, 0)) - int(spr0.get(18, 0))
@@ -374,7 +395,6 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	for b in res["beats"]:
 		if String(b).begins_with("flay_jets_"): jets = int(String(b).substr(10))
 	res["jets"] = jets
-	res["ribs"] = fx.pools["rib"].emitted - rib0
 	print("DEATH_VARIETY ", fac, " ", cause, " ", JSON.stringify(res["beats"]))
 	world.queue_free()
 	await process_frame

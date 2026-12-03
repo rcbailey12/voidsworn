@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { workflowTexts } = require('./workflow_patch_fixture');
+const { planTexts } = require('./workflow_patch_fixture');
+const { routes } = require('../../../tools/ci/plan');
 
-const workflow = workflowTexts().get('auto_pr.yml');
+const workflow = planTexts().get('auto_pr.yml');
 const duet = /^  workflow_dispatch:/m.test(workflow);
 const run = /^        run: \|\r?\n((?: {10}[^\n]*\n|\r?\n)*)/m.exec(workflow);
 assert.ok(run, 'auto_pr.yml is missing its Bash step');
@@ -85,6 +86,7 @@ function launch(action, head, existingBody, extra = {}) {
 
 function send(action, message, head = branch, existingBody = '', dispatch = false) {
   fs.rmSync(path.join(tmp, 'created'), { force: true });
+  fs.writeFileSync(path.join(tmp, 'github_output.txt'), '');
   const payload = JSON.stringify(dispatch ? { inputs: { branch: head } } : { head_commit: { message } });
   fs.writeFileSync(event, payload);
   if (dispatch) fs.writeFileSync(path.join(tmp, 'dispatch-message.txt'), message);
@@ -218,10 +220,7 @@ if (duet) {
   const dispatched = send('create', refreshMessage, 'codex/issue-1098', '', true);
   assert.match(dispatched, /Summary of the job/);
   assert.match(dispatched, /Opened automatically from branch codex\/issue-1098/);
-  const wrong = launch('create', 'muse/folder/branch', '', { GITHUB_EVENT_NAME: 'workflow_dispatch' });
-  assert.equal(wrong.status, 0, wrong.stderr);
-  assert.match(wrong.stdout, /not a job branch/);
-  assert.doesNotMatch(wrong.stdout, /sent create/);
+  assert.equal(routes('muse/folder/branch').auto_pr, false, 'the route job rejects a nested branch even on dispatch');
   fs.writeFileSync(event, JSON.stringify({ head_commit: { message: refreshMessage } }));
   const zero = launch('create', branch, '', { AHEAD: '0' });
   assert.equal(zero.status, 0, zero.stderr);

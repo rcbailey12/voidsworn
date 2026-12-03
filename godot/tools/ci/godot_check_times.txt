@@ -111,6 +111,7 @@ faction_death_style_check 29
 faction_fx_1991_check 2
 faction_fx_2248_check 16
 faction_name_check 1
+fallback_finish_cache_check 12
 fan_range_test 3
 finale_check 3
 finale_runs_check 4

@@ -1,10 +1,11 @@
-# Issue 209 round 6: a quick sandbox preview (CPU Cycles, no bake): build a cell, paint it with the procedural materials directly
+# Issue 209 round 6: a quick Cycles preview (no bake): build a cell, paint it with the procedural materials directly
 # (no texture bake), render the concept camera and weapon close-ups. For iterating geometry and paint before the PC run.
 # usage: python3.11 preview6.py OUT_DIR MODULE [res=512] [samples=16] [views=concept,cas,bow,drums,aft] [clay=0|1]
 import os, sys, math, json, importlib, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import bpy
 from mathutils import Vector, Matrix
+from cycles_devices import configure_cycles_device
 a = sys.argv[1:]; OUT, MOD = a[0], a[1]
 kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
 RES = int(kw.get('res', 512)); SAMP = int(kw.get('samples', 16)); VIEWS = kw.get('views', 'concept').split(','); CLAY = kw.get('clay', '0') == '1'
@@ -18,7 +19,11 @@ if kw.get('albedo') == '1':      # debug: show the baked albedo as emission (no 
     import paint3 as P3
     for m in bpy.data.materials:
         if m.name.startswith('p3_') and m.node_tree and any(n.label == 'ALBEDO' for n in m.node_tree.nodes): P3._emit_switch(m, 'ALBEDO')
-sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SAMP; sc.cycles.use_denoising = True
+sc = bpy.context.scene; sc.render.engine = 'CYCLES'
+sc.cycles.device = os.environ.get('SHEET_DEVICE', 'GPU' if os.name == 'nt' else 'CPU').upper()
+if sc.cycles.device == 'GPU':
+    configure_cycles_device(sc)
+sc.cycles.samples = SAMP; sc.cycles.use_denoising = True
 sc.view_settings.view_transform = 'AgX'; sc.view_settings.exposure = 1.6
 w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; bg = w.node_tree.nodes['Background']
 bg.inputs['Color'].default_value = (.035, .037, .042, 1)

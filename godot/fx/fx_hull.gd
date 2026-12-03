@@ -2,6 +2,7 @@ extends RefCounted
 const SHD := preload("res://fx/fx_shaders.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const HT := preload("res://render/hull_table.gd")
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -24,6 +25,7 @@ const SEC_NAMES := {"eng": 0, "mid": 1, "prow": 2}
 var tm: TriangleMesh
 var box = AABB()
 var L = 1.0
+var fx_class := ""
 var W = 1.0
 var H = 1.0
 var c = Vector3.ZERO
@@ -41,6 +43,9 @@ var bvh_ranges: Array = []         # The BVH's face ranges, with original geomet
 var authored := false
 var seams: Array = []             # version 1, transformed into this hull analysis frame
 var machines: Array = []          # issue 600: {name, kind, box (AABB)} from the export, in this hull analysis frame
+var destruct_v2 := {}             # nested stage 7 label contract, empty on legacy or unreadable hulls
+var destruct_node: Node3D         # the origin of the segment extents and authored joint faces
+var destruct_faces := {}          # exported node name -> hidden MeshInstance3D, resolved during analysis
 var _rng := RandomNumberGenerator.new()
 var _contact_rng := RandomNumberGenerator.new()  # secondary contacts do not advance the weapon aim stream
 var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is port
@@ -1006,6 +1011,9 @@ func _authored(root: Node3D) -> void:
 	authored = false
 	seams.clear()
 	machines.clear()
+	destruct_v2 = {}
+	destruct_node = null
+	destruct_faces.clear()
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
 	for nd in nodes:
@@ -1047,6 +1055,15 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
+		var labels := preload("res://fx/fx_destruct_labels.gd")
+		destruct_v2 = labels.read(contract, seams.size())
+		if not destruct_v2.is_empty():
+			destruct_node = nd
+			for part in parts:
+				if not part is MeshInstance3D: continue
+				var part_extras = part.get_meta("extras", {})
+				if part_extras is Dictionary and part_extras.get("kind") == "joint_face":
+					destruct_faces[String(part.name)] = part
 		return
 
 
@@ -1157,6 +1174,10 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	_find_core(geo["faces"], geo)
 	for k in turrets.size():
 		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)
+
+
+func fx_band(fallback_length := -1.0) -> String:
+	return HT.fx_band(fx_class, float(L) if fallback_length < 0.0 else fallback_length)
 
 
 # Only the main thread sees the ship or its resources. On a cache miss, read

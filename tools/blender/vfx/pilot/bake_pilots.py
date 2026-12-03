@@ -1,5 +1,6 @@
 """Three offline effect recipes. Run bake_pilots.bat, or bake_pilots.bat --smoke for CPU proof."""
 import argparse
+from contextlib import chdir
 import hashlib
 import json
 import math
@@ -15,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import route_common as route
+import gas_cache
 import fracture_pilots as fracture
 
 LOOK_FILE = ROOT / 'godot/fx/faction_looks.json'
@@ -240,13 +242,17 @@ def scorch_pass(point, surface, look, rng, hit):
     return objects, pose
 
 
-def gas_pass(sc, origin, look, rng, folder, smoke, hit):
+def gas_pass(sc, origin, look, rng, folder, smoke, hit, phase, inputs):
     res = 32 if smoke else 64
-    dom, ds = route.domain('Impact vapour' if hit else 'Gas vented from the split', res, folder / 'gas',
-                           dissolve=9 if smoke else 16, vorticity=.53, noise=not smoke)
+    cache = folder / 'gas'
     sc.use_gravity = False
     offsets = (-.10, -.035, .062) if hit else (-.32, -.12, .03, .20, .36)
     pulse_frames = 3 if smoke else 5
+    if phase == 'sim':
+        gas_cache.begin(cache)
+    if phase != 'render':
+        dom, ds = route.domain('Impact vapour' if hit else 'Gas vented from the split', res, cache,
+                               dissolve=9 if smoke else 16, vorticity=.53, noise=not smoke)
     for i, dy in enumerate(offsets):
         pos = (origin[0] + .026*i, origin[1] + dy, origin[2] + .02)
         src = route.lumpy(rng.uniform(.088, .141), pos, rng, amount=.33)
@@ -261,10 +267,18 @@ def gas_pass(sc, origin, look, rng, folder, smoke, hit):
         flow.subframes = 4
         flow.velocity_factor = .35
         src.hide_render = True
-    sc.frame_set(1)
-    elapsed = route.bake(dom)
-    if not ds.has_cache_baked_data:
-        raise RuntimeError('Mantaflow data did not bake')
+    if phase == 'render':
+        dom, elapsed = gas_cache.load(folder, cache, inputs)
+    else:
+        sc.frame_set(1)
+        # Mantaflow writes its wavelet noise tile in the working directory.
+        with chdir(folder):
+            elapsed = route.bake(dom)
+        if not ds.has_cache_baked_data:
+            raise RuntimeError('Mantaflow data did not bake')
+        if phase == 'sim':
+            gas_cache.save(folder, cache, dom, ds, inputs, elapsed)
+            return None, None
     tint = mix(look['accent'], look['fragment_paint'], .40)
     density = look['death']['smoke'] * (6.9 if hit else 7.5)
     route.smoke_material(dom, colour=scale(tint, .83), density=density, soft_bounds=True, glow=.78)
@@ -300,7 +314,7 @@ def contact_on_skin(surface, anchor):
 def bake_one(args, name, recipe):
     start = time.monotonic()
     folder = args.out / name
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     smoke = args.cpu
     samples = 12 if smoke else 48
     tile = 256 if smoke else recipe['pixels'] // 4
@@ -319,14 +333,19 @@ def bake_one(args, name, recipe):
 
     pieces, solid_pose, records = [], None, []
     if not hit:
-        movers, records, solid_pose = fracture.pieces(hull, source, point, look, rng, folder / 'pieces', glass)
+        pieces_out = None if args.phase == 'sim' else folder / 'pieces'
+        movers, records, solid_pose = fracture.pieces(hull, source, point, look, rng, pieces_out, glass)
         pieces = [row[0] for row in movers]
     for obj in original + pieces:
         obj.hide_render = True
     for obj in original:
         obj.hide_set(True)
     if not glass:
-        gas, sim = gas_pass(sc, point, look, rng, folder, smoke, hit)
+        inputs = gas_cache.fingerprint(dict(name=name, recipe=recipe, smoke=smoke, source=source),
+                                       [__file__, gas_cache.__file__, route.__file__, fracture.__file__, LOOK_FILE])
+        gas, sim = gas_pass(sc, point, look, rng, folder, smoke, hit, args.phase, inputs)
+        if args.phase == 'sim':
+            return None
     else:
         gas, sim = None, dict(solver=None, smoke_share=0, flame=False)
 
@@ -393,8 +412,15 @@ def main():
     p.add_argument('out', type=Path)
     p.add_argument('--cpu', action='store_true', help='256 px renders, short CPU sim')
     p.add_argument('--ship-root', type=Path, required=True)
+    p.add_argument('--phase', choices=('all', 'sim', 'render'), default='all')
     a = p.parse_args(sys.argv[sys.argv.index('--')+1:])
+    a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.phase == 'sim':
+        for name, recipe in PILOTS.items():
+            if recipe['faction'] != 'ithar':
+                bake_one(a, name, recipe)
+        return
     records = {name: bake_one(a, name, recipe) for name, recipe in PILOTS.items()}
     manifest = dict(revision='r2', mode='cpu-smoke' if a.cpu else 'optix-full', blender=bpy.app.version_string,
                     palette_sha256=hashlib.sha256(LOOK_FILE.read_bytes()).hexdigest(),

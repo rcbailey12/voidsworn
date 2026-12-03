@@ -29,12 +29,20 @@ if ($endpoint -eq 'user' -and $method -eq 'GET') {
 } elseif ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
   $db.issue.labels = if ($db.running) { @(@{ name = 'running' }) } else { @() }
   $db.issue | ConvertTo-Json -Depth 12 -Compress
+} elseif ($endpoint -match '/git/ref/heads/main$' -and $method -eq 'GET') {
+  @{ ref = 'refs/heads/main'; object = @{ sha = @($db.branches | Where-Object name -CEQ 'main')[0].commit.sha } } | ConvertTo-Json -Compress
+} elseif ($endpoint -match '/git/matching-refs/heads/(.+)$' -and $method -eq 'GET') {
+  $prefix = $Matches[1]
+  $refs = @($db.branches | Where-Object { $_.name.StartsWith($prefix, [StringComparison]::Ordinal) } | ForEach-Object {
+    @{ ref = 'refs/heads/' + $_.name; object = @{ sha = $_.commit.sha } }
+  })
+  ConvertTo-Json -InputObject $refs -Depth 8 -Compress
 } elseif ($endpoint -match '/(pulls|branches|issues)\\?') {
   if (-not ($words -contains '--paginate') -or -not ($words -contains '--slurp')) { throw 'Must read every page' }
   $items = if ($endpoint -match '/pulls\\?') { @($db.pulls) } elseif ($endpoint -match '/branches\\?') { @($db.branches) } else { @($db.issues) }
   if ($endpoint -match '[?&]head=([^&]+)') {
     $ref = [uri]::UnescapeDataString($Matches[1]).Split(':')[1]
-    $items = @($items | Where-Object { $_.head.ref -ceq $ref -and $_.state -eq 'open' })
+    $items = @($items | Where-Object { $_.head.ref -ceq $ref -and $_.state -ne 'closed' })
     foreach ($item in $items) {
       $tip = Checkpoint-Tip $ref
       if ($tip) { $item.head.sha = $tip }
