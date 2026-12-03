@@ -419,6 +419,37 @@ func _default_atlas_fallback(root: Node) -> void:
 	world.free()
 
 
+func _hit_surface_fallback(root: Node, has_mesh: bool) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	var s = _ship(world, fx, "hit_surface_fallback", "voidsworn")
+	s.root.position = Vector3(8.0, 2.0, -12.0)
+	var lp := Vector3(0.0, 1.5, 0.0)
+	var label := "probe miss" if has_mesh else "no mesh"
+	if has_mesh:
+		_check(s.hull.tm != null, label + " keeps a real mesh to probe")
+		# Miss the plates and leave no sampled panel for the wider probe to use.
+		lp.x = s.hull.box.end.x + 1.0
+		s.hull.sp = PackedVector3Array()
+		s.hull.sn = PackedVector3Array()
+	else:
+		s.hull.tm = null
+	_check(s.hull.contact_surface(lp, Vector3.UP, true).is_empty(), label + " gives no surface answer")
+	var p: Vector3 = s.to_world(lp)
+	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP, "lp": lp, "ln": Vector3.UP},
+		fx.now + 0.05, Color.WHITE, Vector3.DOWN, {"hull": 30.0}, 1.0, 0.15)
+	fx.step(0.075)
+	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
+	_check(flash != null and flash.is_visible_in_tree() and flash.get_meta("gas_root") == p,
+		label + " plays the stock flash at the resolved contact")
+	_check(_drawn(world, "pilot_kind").is_empty(), label + " never draws a pilot card")
+	world.free()
+
+
 func _hit_survives_shield_break_kill(root: Node) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -440,6 +471,70 @@ func _hit_survives_shield_break_kill(root: Node) -> void:
 		_check(cards.has("lw_%s_sunward_heavy_hit" % kind), "heavy hit still draws its %s on the dying hull" % kind)
 	_check(not fx.pools["plate"].particles.is_empty(), "heavy hit still throws plate debris when the target dies during the beat")
 	print("PILOT_SHIELD_BREAK checked heavy flash, fireball, scorch and debris after a kill during the beat")
+	world.free()
+
+
+func _hit_survives_target_removal(root: Node, before_impact: bool) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.check_radius = true
+	fx.surface_origins = []
+	var s = _ship(world, fx, "removed_hit", "voidsworn")
+	var hull_root: Node3D = s.root
+	hull_root.transform = Transform3D(Basis(Vector3.FORWARD, 0.3), Vector3(8.0, 2.0, -12.0))
+	var lp := Vector3(0.5, 1.5, 0.0)
+	var frame: Transform3D = s.xf()
+	var hint: Vector3 = s.to_world(lp + Vector3.UP * 0.15)
+	var n: Vector3 = s.dir_world(Vector3.UP)
+	var at: float = fx.now + WEAP.BREAK_HULL_BEAT
+	WEAP._impact(fx, "macro", 3, s, {"p": hint, "n": n, "through": {}, "breaking": true},
+		fx.now, Color.WHITE, -n, {"hull": 30.0, "crit": true}, 1.0, 0.15)
+	if before_impact:
+		fx.step(0.04)
+		_check(_drawn(world, "pilot_kind").is_empty(), "removed target fixture still waits for the shield-break beat")
+	else:
+		hull_root.position.x += 4.0
+		var saw_core := false
+		while fx.now < at + 0.03:
+			# Scheduled beats read the pose before this step applies the ship's reaction.
+			var pre_step: Transform3D = s.xf()
+			fx.step(0.01)
+			if not saw_core and s._dmg_root.has_node("lw_core_sunward_heavy_hit"):
+				frame = pre_step
+				saw_core = true
+		_check(saw_core, "the fireball lands on the moved hull before it is removed")
+	var p := frame * lp
+	var normal := (frame.basis * Vector3.UP).normalized()
+	var label := "removed before impact" if before_impact else "removed before crit"
+	hull_root.position.x += 10.0 # This pose was never seen by the hit.
+	fx.remove_ship(s.id)
+	hull_root.free()
+	while fx.now < at + 0.03: fx.step(0.01)
+	if before_impact:
+		var cards := _drawn(fx, "pilot_kind")
+		for kind in ["flash", "core"]:
+			var card: MeshInstance3D = cards.get("lw_%s_sunward_heavy_hit" % kind)
+			_check(card != null and card.global_position.is_equal_approx(p), label + " keeps the detached " + kind + " at the hull contact")
+		_check(not cards.has("lw_scorch_sunward_heavy_hit"), label + " does not stamp scorch without a hull")
+	while fx.now < at + WEAP.CRIT_BEAT + 0.03: fx.step(0.01)
+	var crit_found := false
+	for card in fx.get_children():
+		if card.get_meta("pilot_kind", "") != "lw_flash_sunward_heavy_hit": continue
+		var mat := (card as MeshInstance3D).material_override as ShaderMaterial
+		if not is_equal_approx(float(mat.get_shader_parameter("born")), at + WEAP.CRIT_BEAT): continue
+		crit_found = card.global_position.is_equal_approx(p) and (mat.get_shader_parameter("tear_normal") as Vector3).is_equal_approx(normal)
+	_check(crit_found, label + " keeps the crit's original contact point and normal")
+	var counts := {}
+	for origin in fx.surface_origins:
+		_check((origin[2] as Vector3).is_equal_approx(lp), label + " keeps the local origin for " + origin[1])
+		counts[origin[1]] = counts.get(origin[1], 0) + 1
+	_check(counts.get("hit flash", 0) == 2 and counts.get("hit fireball", 0) == 1
+		and counts.get("hit puff", 0) >= 2 and counts.get("hit debris", 0) > 0,
+		label + " records both beats on the saved hull frame")
 	world.free()
 
 
@@ -845,7 +940,13 @@ func run(root: Node, unbound: bool) -> int:
 	_hit(root, "all", {"hull": 30.0}, "ithar", false)
 	_hit(root, "all", {"hull": 30.0, "fatal": true}, "voidsworn", false)
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", true)
+	_hit_surface_fallback(root, false)
+	_hit_surface_fallback(root, true)
 	_hit_survives_shield_break_kill(root)
+	_hit_survives_target_removal(root, true)
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	_hit_survives_target_removal(root, false)
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "torp")
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "star")
 	_missing_hit_droplets(root)
