@@ -1,66 +1,41 @@
 {
-  "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
+  "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
   "source_dirty": true,
-  "source_diff_sha256": "74b18a84517df1c25e8efb7e3f5cc7b3b6583f017d88ce15fc040137bb5b12d2",
+  "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
   "source_dirty_files": {
-    "contrib/opus/pc/2569/cloud_direction.py": "f73d706b101c1c0cbe665850af2779faf19ea197",
-    "contrib/opus/pc/2569/review.py": "58c8bdc755dc9dfbd5e78b3951f5fe2d495e5880",
-    "contrib/opus/pc/2569/test_contrast_pilot.py": "a5f1af3a38c800aa0826a16b343c9bc19aabaf75",
-    "docs/shots/issue-2569-codex/README.md": "8cfd880c8c4a9831035188bf76f019f0c3c6fa40",
-    "tools/blender/kits/chorus/stack.py": "8fb71d1cf18a2651e967d4e9d8b03ad4936938a6",
-    "tools/blender/kits/eclipse/stack.py": "197743db428a622aa6ecb3e6f241e82651eb5190",
-    "tools/blender/kits/hegemony/stack.py": "2b74a719c19df716c777c9ba485ee39f0acd3752",
-    "tools/blender/kits/hullbreakers/stack.py": "2a870a3c8559387ebb4c476af01a443d247ad340",
-    "tools/blender/kits/ithar/stack.py": "e26295a08893ee1584076fead7e881ea13def651",
-    "tools/blender/kits/shared/contrast_pilot.py": "8e22834d76e97f6da4fc295db14b7b72caa878bc",
-    "tools/blender/kits/shared/paint_stack.py": "73d24635665d12b0f495c3e93c8d2b85d528608c",
-    "tools/blender/kits/voidsworn/stack.py": "e098ef872ff4707427f6479e79fcafe207ace6e6",
-    "tools/picture_provenance.py": "9f2a8f7a31c83ee4d3c49ba3028f1a91cfd28936"
+    "contrib/opus/pc/2569/cloud_direction.py": "faf32133d74a07f06bc4ab4e4f0766571d60876d",
+    "contrib/opus/pc/2569/review.py": "fd601a6b2c0c78e82beec1b32d0cef3991afdec5",
+    "contrib/opus/pc/2569/test_contrast_pilot.py": "4f9667a0283a055fb9dacbeab3d14d4e67ccc722",
+    "tools/blender/kits/chorus/stack.py": "4fd707bc86912b1d23eb92d58be31940cddf0629",
+    "tools/blender/kits/eclipse/stack.py": "b26e9b427e328088cddb47cf6ff846bb5f8d41b7",
+    "tools/blender/kits/hegemony/stack.py": "8dcfe9369a318a1aa18c4fcd327b634c45f2ad29",
+    "tools/blender/kits/hullbreakers/stack.py": "fe09e4204dbf3ad69c5bac8ab455ff9e445f5fa6",
+    "tools/blender/kits/ithar/stack.py": "25b37eddb027806ef5a9a979ca3540680ab92831",
+    "tools/blender/kits/shared/contrast_pilot.py": "0fe594eb0275921cccaa9488f1562767dcf506f6",
+    "tools/blender/kits/shared/paint_stack.py": "8acd651858c43c61cdbd4517f0221492d49fb38e",
+    "tools/blender/kits/voidsworn/stack.py": "c0f627ec0a39663902f258b91d394b1570d1858f"
   },
   "stage": "cloud direction check",
   "schema": 1,
   "picture_name": "D21_23_cloud_direction.png",
-  "date": "2026-12-03T12:16:04Z",
+  "date": "2026-12-03T15:24:03Z",
   "sources": [
     {
-      "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
       "source_dirty": true,
-      "source_diff_sha256": "74b18a84517df1c25e8efb7e3f5cc7b3b6583f017d88ce15fc040137bb5b12d2",
+      "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
       "source_dirty_files": {
-        "contrib/opus/pc/2569/cloud_direction.py": "f73d706b101c1c0cbe665850af2779faf19ea197",
-        "contrib/opus/pc/2569/review.py": "58c8bdc755dc9dfbd5e78b3951f5fe2d495e5880",
-        "contrib/opus/pc/2569/test_contrast_pilot.py": "a5f1af3a38c800aa0826a16b343c9bc19aabaf75",
-        "docs/shots/issue-2569-codex/README.md": "8cfd880c8c4a9831035188bf76f019f0c3c6fa40",
-        "tools/blender/kits/chorus/stack.py": "8fb71d1cf18a2651e967d4e9d8b03ad4936938a6",
-        "tools/blender/kits/eclipse/stack.py": "197743db428a622aa6ecb3e6f241e82651eb5190",
-        "tools/blender/kits/hegemony/stack.py": "2b74a719c19df716c777c9ba485ee39f0acd3752",
-        "tools/blender/kits/hullbreakers/stack.py": "2a870a3c8559387ebb4c476af01a443d247ad340",
-        "tools/blender/kits/ithar/stack.py": "e26295a08893ee1584076fead7e881ea13def651",
-        "tools/blender/kits/shared/contrast_pilot.py": "8e22834d76e97f6da4fc295db14b7b72caa878bc",
-        "tools/blender/kits/shared/paint_stack.py": "73d24635665d12b0f495c3e93c8d2b85d528608c",
-        "tools/blender/kits/voidsworn/stack.py": "e098ef872ff4707427f6479e79fcafe207ace6e6",
-        "tools/picture_provenance.py": "9f2a8f7a31c83ee4d3c49ba3028f1a91cfd28936"
-      },
-      "stage": "cloud direction check"
-    },
-    {
-      "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
-      "source_dirty": true,
-      "source_diff_sha256": "39a705a2d36b0e88834fb6b1ed9bc662798392cb27669e72c2a8c09758e5b0de",
-      "source_dirty_files": {
-        "contrib/opus/pc/2569/cloud_direction.py": "3af09f122c999d56c034c41f3582f9b95717bb46",
-        "contrib/opus/pc/2569/review.py": "58c8bdc755dc9dfbd5e78b3951f5fe2d495e5880",
-        "contrib/opus/pc/2569/test_contrast_pilot.py": "25d0837e629195cd11970ae65cb1d24b7757115c",
-        "docs/shots/issue-2569-codex/README.md": "64e5f080bcf762510939583ed935961147729050",
-        "tools/blender/kits/chorus/stack.py": "63f0a1ae3a2546378d2a47f45e2c4c37ad2bd83a",
-        "tools/blender/kits/eclipse/stack.py": "a4384f4642cb8bdae9d0765ef41b1904cf9f1351",
-        "tools/blender/kits/hegemony/stack.py": "2b74a719c19df716c777c9ba485ee39f0acd3752",
-        "tools/blender/kits/hullbreakers/stack.py": "eedfcc5de2f05cb10a09d2f88b72d4639a34dc89",
-        "tools/blender/kits/ithar/stack.py": "9330372ca650a973199c9339a7f94b21ce0d6b11",
-        "tools/blender/kits/shared/contrast_pilot.py": "b2786ac136c18f132bdb39b718602032f1c744e2",
-        "tools/blender/kits/shared/paint_stack.py": "73d24635665d12b0f495c3e93c8d2b85d528608c",
-        "tools/blender/kits/voidsworn/stack.py": "e098ef872ff4707427f6479e79fcafe207ace6e6",
-        "tools/picture_provenance.py": "9f2a8f7a31c83ee4d3c49ba3028f1a91cfd28936"
+        "contrib/opus/pc/2569/cloud_direction.py": "faf32133d74a07f06bc4ab4e4f0766571d60876d",
+        "contrib/opus/pc/2569/review.py": "fd601a6b2c0c78e82beec1b32d0cef3991afdec5",
+        "contrib/opus/pc/2569/test_contrast_pilot.py": "4f9667a0283a055fb9dacbeab3d14d4e67ccc722",
+        "tools/blender/kits/chorus/stack.py": "4fd707bc86912b1d23eb92d58be31940cddf0629",
+        "tools/blender/kits/eclipse/stack.py": "b26e9b427e328088cddb47cf6ff846bb5f8d41b7",
+        "tools/blender/kits/hegemony/stack.py": "8dcfe9369a318a1aa18c4fcd327b634c45f2ad29",
+        "tools/blender/kits/hullbreakers/stack.py": "fe09e4204dbf3ad69c5bac8ab455ff9e445f5fa6",
+        "tools/blender/kits/ithar/stack.py": "25b37eddb027806ef5a9a979ca3540680ab92831",
+        "tools/blender/kits/shared/contrast_pilot.py": "0fe594eb0275921cccaa9488f1562767dcf506f6",
+        "tools/blender/kits/shared/paint_stack.py": "8acd651858c43c61cdbd4517f0221492d49fb38e",
+        "tools/blender/kits/voidsworn/stack.py": "c0f627ec0a39663902f258b91d394b1570d1858f"
       },
       "stage": "cloud direction check"
     }
@@ -68,31 +43,29 @@
   "inputs": [
     {
       "picture_name": "170.png",
-      "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
       "source_dirty": true,
-      "source_diff_sha256": "74b18a84517df1c25e8efb7e3f5cc7b3b6583f017d88ce15fc040137bb5b12d2",
+      "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
       "stage": "cloud direction check",
-      "date": "2026-12-03T11:57:02Z",
-      "image_sha256": "c7edc89463aa954836c2536ec5291445c1593dc474caf8edfdb4ba8614b841bd",
+      "date": "2026-12-03T15:21:06Z",
+      "image_sha256": "584f7900c304df27771ecb2e6ccc833c7f30c2f0279e504d341002c8dd0e8220",
       "sources": [
         {
-          "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
           "source_dirty": true,
-          "source_diff_sha256": "74b18a84517df1c25e8efb7e3f5cc7b3b6583f017d88ce15fc040137bb5b12d2",
+          "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
           "source_dirty_files": {
-            "contrib/opus/pc/2569/cloud_direction.py": "f73d706b101c1c0cbe665850af2779faf19ea197",
-            "contrib/opus/pc/2569/review.py": "58c8bdc755dc9dfbd5e78b3951f5fe2d495e5880",
-            "contrib/opus/pc/2569/test_contrast_pilot.py": "a5f1af3a38c800aa0826a16b343c9bc19aabaf75",
-            "docs/shots/issue-2569-codex/README.md": "8cfd880c8c4a9831035188bf76f019f0c3c6fa40",
-            "tools/blender/kits/chorus/stack.py": "8fb71d1cf18a2651e967d4e9d8b03ad4936938a6",
-            "tools/blender/kits/eclipse/stack.py": "197743db428a622aa6ecb3e6f241e82651eb5190",
-            "tools/blender/kits/hegemony/stack.py": "2b74a719c19df716c777c9ba485ee39f0acd3752",
-            "tools/blender/kits/hullbreakers/stack.py": "2a870a3c8559387ebb4c476af01a443d247ad340",
-            "tools/blender/kits/ithar/stack.py": "e26295a08893ee1584076fead7e881ea13def651",
-            "tools/blender/kits/shared/contrast_pilot.py": "8e22834d76e97f6da4fc295db14b7b72caa878bc",
-            "tools/blender/kits/shared/paint_stack.py": "73d24635665d12b0f495c3e93c8d2b85d528608c",
-            "tools/blender/kits/voidsworn/stack.py": "e098ef872ff4707427f6479e79fcafe207ace6e6",
-            "tools/picture_provenance.py": "9f2a8f7a31c83ee4d3c49ba3028f1a91cfd28936"
+            "contrib/opus/pc/2569/cloud_direction.py": "faf32133d74a07f06bc4ab4e4f0766571d60876d",
+            "contrib/opus/pc/2569/review.py": "fd601a6b2c0c78e82beec1b32d0cef3991afdec5",
+            "contrib/opus/pc/2569/test_contrast_pilot.py": "4f9667a0283a055fb9dacbeab3d14d4e67ccc722",
+            "tools/blender/kits/chorus/stack.py": "4fd707bc86912b1d23eb92d58be31940cddf0629",
+            "tools/blender/kits/eclipse/stack.py": "b26e9b427e328088cddb47cf6ff846bb5f8d41b7",
+            "tools/blender/kits/hegemony/stack.py": "8dcfe9369a318a1aa18c4fcd327b634c45f2ad29",
+            "tools/blender/kits/hullbreakers/stack.py": "fe09e4204dbf3ad69c5bac8ab455ff9e445f5fa6",
+            "tools/blender/kits/ithar/stack.py": "25b37eddb027806ef5a9a979ca3540680ab92831",
+            "tools/blender/kits/shared/contrast_pilot.py": "0fe594eb0275921cccaa9488f1562767dcf506f6",
+            "tools/blender/kits/shared/paint_stack.py": "8acd651858c43c61cdbd4517f0221492d49fb38e",
+            "tools/blender/kits/voidsworn/stack.py": "c0f627ec0a39663902f258b91d394b1570d1858f"
           },
           "stage": "cloud direction check"
         }
@@ -100,31 +73,89 @@
     },
     {
       "picture_name": "170.png",
-      "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
       "source_dirty": true,
-      "source_diff_sha256": "39a705a2d36b0e88834fb6b1ed9bc662798392cb27669e72c2a8c09758e5b0de",
+      "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
       "stage": "cloud direction check",
-      "date": "2026-12-03T12:12:51Z",
-      "image_sha256": "e2554506110840756e7159859873918c9089ab3fa62b9dd605d2fa0ed9a63ec2",
+      "date": "2026-12-03T15:23:32Z",
+      "image_sha256": "d8cc2cfbe094191f456a7653e5dc3efe7bd295cd04d477d886968bc608def1de",
       "sources": [
         {
-          "source_commit": "f14cd86044ed1fb52450e6ca83ba22e0b4afd1e2",
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
           "source_dirty": true,
-          "source_diff_sha256": "39a705a2d36b0e88834fb6b1ed9bc662798392cb27669e72c2a8c09758e5b0de",
+          "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
           "source_dirty_files": {
-            "contrib/opus/pc/2569/cloud_direction.py": "3af09f122c999d56c034c41f3582f9b95717bb46",
-            "contrib/opus/pc/2569/review.py": "58c8bdc755dc9dfbd5e78b3951f5fe2d495e5880",
-            "contrib/opus/pc/2569/test_contrast_pilot.py": "25d0837e629195cd11970ae65cb1d24b7757115c",
-            "docs/shots/issue-2569-codex/README.md": "64e5f080bcf762510939583ed935961147729050",
-            "tools/blender/kits/chorus/stack.py": "63f0a1ae3a2546378d2a47f45e2c4c37ad2bd83a",
-            "tools/blender/kits/eclipse/stack.py": "a4384f4642cb8bdae9d0765ef41b1904cf9f1351",
-            "tools/blender/kits/hegemony/stack.py": "2b74a719c19df716c777c9ba485ee39f0acd3752",
-            "tools/blender/kits/hullbreakers/stack.py": "eedfcc5de2f05cb10a09d2f88b72d4639a34dc89",
-            "tools/blender/kits/ithar/stack.py": "9330372ca650a973199c9339a7f94b21ce0d6b11",
-            "tools/blender/kits/shared/contrast_pilot.py": "b2786ac136c18f132bdb39b718602032f1c744e2",
-            "tools/blender/kits/shared/paint_stack.py": "73d24635665d12b0f495c3e93c8d2b85d528608c",
-            "tools/blender/kits/voidsworn/stack.py": "e098ef872ff4707427f6479e79fcafe207ace6e6",
-            "tools/picture_provenance.py": "9f2a8f7a31c83ee4d3c49ba3028f1a91cfd28936"
+            "contrib/opus/pc/2569/cloud_direction.py": "faf32133d74a07f06bc4ab4e4f0766571d60876d",
+            "contrib/opus/pc/2569/review.py": "fd601a6b2c0c78e82beec1b32d0cef3991afdec5",
+            "contrib/opus/pc/2569/test_contrast_pilot.py": "4f9667a0283a055fb9dacbeab3d14d4e67ccc722",
+            "tools/blender/kits/chorus/stack.py": "4fd707bc86912b1d23eb92d58be31940cddf0629",
+            "tools/blender/kits/eclipse/stack.py": "b26e9b427e328088cddb47cf6ff846bb5f8d41b7",
+            "tools/blender/kits/hegemony/stack.py": "8dcfe9369a318a1aa18c4fcd327b634c45f2ad29",
+            "tools/blender/kits/hullbreakers/stack.py": "fe09e4204dbf3ad69c5bac8ab455ff9e445f5fa6",
+            "tools/blender/kits/ithar/stack.py": "25b37eddb027806ef5a9a979ca3540680ab92831",
+            "tools/blender/kits/shared/contrast_pilot.py": "0fe594eb0275921cccaa9488f1562767dcf506f6",
+            "tools/blender/kits/shared/paint_stack.py": "8acd651858c43c61cdbd4517f0221492d49fb38e",
+            "tools/blender/kits/voidsworn/stack.py": "c0f627ec0a39663902f258b91d394b1570d1858f"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "170.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T15:21:07Z",
+      "image_sha256": "b093058d4d4137bc0d5970c32d9b5993c751cdf574c3ee5b72c17af1d6baaf92",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_dirty": true,
+          "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
+          "source_dirty_files": {
+            "contrib/opus/pc/2569/cloud_direction.py": "faf32133d74a07f06bc4ab4e4f0766571d60876d",
+            "contrib/opus/pc/2569/review.py": "fd601a6b2c0c78e82beec1b32d0cef3991afdec5",
+            "contrib/opus/pc/2569/test_contrast_pilot.py": "4f9667a0283a055fb9dacbeab3d14d4e67ccc722",
+            "tools/blender/kits/chorus/stack.py": "4fd707bc86912b1d23eb92d58be31940cddf0629",
+            "tools/blender/kits/eclipse/stack.py": "b26e9b427e328088cddb47cf6ff846bb5f8d41b7",
+            "tools/blender/kits/hegemony/stack.py": "8dcfe9369a318a1aa18c4fcd327b634c45f2ad29",
+            "tools/blender/kits/hullbreakers/stack.py": "fe09e4204dbf3ad69c5bac8ab455ff9e445f5fa6",
+            "tools/blender/kits/ithar/stack.py": "25b37eddb027806ef5a9a979ca3540680ab92831",
+            "tools/blender/kits/shared/contrast_pilot.py": "0fe594eb0275921cccaa9488f1562767dcf506f6",
+            "tools/blender/kits/shared/paint_stack.py": "8acd651858c43c61cdbd4517f0221492d49fb38e",
+            "tools/blender/kits/voidsworn/stack.py": "c0f627ec0a39663902f258b91d394b1570d1858f"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "170.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T15:23:35Z",
+      "image_sha256": "3c7bc5e34c392ec458a262003f75138b67ac6c646e5678148af8bd143059c50b",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_dirty": true,
+          "source_diff_sha256": "71cd8e663ec8394e194c808beda20b95c23902ce67bedeaf5b26274b3272a65c",
+          "source_dirty_files": {
+            "contrib/opus/pc/2569/cloud_direction.py": "faf32133d74a07f06bc4ab4e4f0766571d60876d",
+            "contrib/opus/pc/2569/review.py": "fd601a6b2c0c78e82beec1b32d0cef3991afdec5",
+            "contrib/opus/pc/2569/test_contrast_pilot.py": "4f9667a0283a055fb9dacbeab3d14d4e67ccc722",
+            "tools/blender/kits/chorus/stack.py": "4fd707bc86912b1d23eb92d58be31940cddf0629",
+            "tools/blender/kits/eclipse/stack.py": "b26e9b427e328088cddb47cf6ff846bb5f8d41b7",
+            "tools/blender/kits/hegemony/stack.py": "8dcfe9369a318a1aa18c4fcd327b634c45f2ad29",
+            "tools/blender/kits/hullbreakers/stack.py": "fe09e4204dbf3ad69c5bac8ab455ff9e445f5fa6",
+            "tools/blender/kits/ithar/stack.py": "25b37eddb027806ef5a9a979ca3540680ab92831",
+            "tools/blender/kits/shared/contrast_pilot.py": "0fe594eb0275921cccaa9488f1562767dcf506f6",
+            "tools/blender/kits/shared/paint_stack.py": "8acd651858c43c61cdbd4517f0221492d49fb38e",
+            "tools/blender/kits/voidsworn/stack.py": "c0f627ec0a39663902f258b91d394b1570d1858f"
           },
           "stage": "cloud direction check"
         }
@@ -134,20 +165,20 @@
   "commit_label_only": true,
   "stamp_box": [
     0,
-    286,
+    449,
     312,
-    335
+    498
   ],
   "strip_size": [
     312,
     49
   ],
   "strip_sha256": [
-    "3f0292016ebba09a3a03d85f395281f9e1c8fef5d046767df98e9240b3a83a2f"
+    "a53bb127b9b20c263f65ec55ec82f8a6d034e5e8f602a80b7459ce1f830dc7ce"
   ],
-  "stamp_template_sha256": "3f0292016ebba09a3a03d85f395281f9e1c8fef5d046767df98e9240b3a83a2f",
+  "stamp_template_sha256": "a53bb127b9b20c263f65ec55ec82f8a6d034e5e8f602a80b7459ce1f830dc7ce",
   "covered_pixels": [
     "iVBORw0KGgoAAAANSUhEUgAAATgAAAAxCAIAAADBZSJBAAAAsUlEQVR4nO3TMRHAIADAQIqLLl3r3yESGCF3/wqy5Hm/fwB3m6cDgD2jQoBRIcCoEGBUCDAqBBgVAowKAUaFAKNCgFEhwKgQYFQIMCoEGBUCjAoBRoUAo0KAUSHAqBBgVAgwKgQYFQKMCgFGhQCjQoBRIcCoEGBUCDAqBBgVAowKAUaFAKNCgFEhwKgQYFQIMCoEGBUCjAoBRoUAo0KAUSHAqBBgVAgwKgQYFQKMCuN+C+ciAMCaQLl9AAAAAElFTkSuQmCC"
   ],
-  "image_sha256": "a29297ba2addcf7c41d301f1dc8f9ea19bb4827398d45d0b6a80726b7e25bd11"
+  "image_sha256": "608214eb04947258d3af7b032bcf7927cfd70c87e7f082467b8da9d6f89520f5"
 }

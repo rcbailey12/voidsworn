@@ -17,10 +17,11 @@ PILOTS = {
     'V16_37': 'voidsworn_S10', 'H10_23': 'hegemony_H10', 'D21_23': 'deathless_E12',
     'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
 }
-SIDES = {'control': 'Control | today, same rebuild', 'contrast_a': 'A | Value layout'}
+SIDES = {'control': 'Control | same rebuild', 'contrast_a': 'A | Light-driven finish'}
+SUNS = ('bench', 'moved')
 # PC only: installed baseline beside Control (same rebuild) and opt-in Option A finish detail.
 PC_SIDES = {'today': 'Today | installed', 'control': 'Control | old finish, same rebuild',
-            'contrast_a': 'A | Value layout'}
+            'contrast_a': 'A | Light-driven finish'}
 CLOUD = 'cloud direction check'
 PC = 'pre-merge capture'
 
@@ -104,7 +105,7 @@ def sheet(out, code, images, stage, pin=None, close=None):
     # Reserve a clean footer below the pictures so the provenance strip never covers a frame (<= 720 px tall).
     board = Image.new('RGB', (len(cols) * cell_w, grid_bottom + 150), '#191e27')
     draw = ImageDraw.Draw(board)
-    draw.text((14, 10), f'{code} | R523 value layout (Option A) | {stage}', fill='#eeeee9')
+    draw.text((14, 10), f'{code} | Option A light-driven finish | PC bake', fill='#eeeee9')
     review = Review(stage)
     for col, side in enumerate(cols):
         x = col * cell_w + 8
@@ -120,7 +121,7 @@ def sheet(out, code, images, stage, pin=None, close=None):
                 raise ValueError(f'{path}: wrong capture revision')
             rev = rec['source_commit'][:12]
             if rec.get('source_dirty'):
-                rev += '+' + rec['source_diff_sha256'][:8]
+                rev += ' + local edits'
             draw.text((x, y), f'{view} | {rev}', fill='#e1e4e9')
             im = review.open(path)
             if stage == CLOUD:
@@ -135,7 +136,7 @@ def sheet(out, code, images, stage, pin=None, close=None):
                     im = center_crop(im, *close)
                 im.thumbnail((cell_w - 16, cell_h - 28), Image.Resampling.LANCZOS)
             board.paste(im, (col * cell_w + (cell_w - im.width) // 2, y + 18))
-    record = review.save(board, out)
+    record = review.save(board, out, commit_label_only=True)
     if record['stamp_box'][1] < grid_bottom:
         raise ValueError(f'{out}: provenance strip y={record["stamp_box"][1]} overlapped grid_bottom={grid_bottom}')
 
@@ -151,8 +152,13 @@ def pc_sheets(out):
 
 
 def cloud_sheets(frames, out, pilots=PILOTS):
-    views = {'170': 'Camera 170 | 3x nearest-neighbour', '26': 'Camera 26 | native pixels',
-             'hero': 'Close hero | native pixels'}
+    views = (
+        ('bench', '170', 'Camera 170 | bench key | 3x nearest-neighbour'),
+        ('bench', '26', 'Camera 26 | bench key | native pixels'),
+        ('moved', '170', 'Camera 170 | moved key | 3x nearest-neighbour'),
+        ('moved', '26', 'Camera 26 | moved key | native pixels'),
+        ('bench', 'hero', 'Close hero | bench key | native pixels'),
+    )
     top, row_title, footer, gap = 64, 23, 108, 8
 
     def height(rows):
@@ -160,9 +166,9 @@ def cloud_sheets(frames, out, pilots=PILOTS):
 
     for code in pilots:
         rows = []
-        for view, label in views.items():
+        for sun, view, label in views:
             review = Review(CLOUD)
-            imgs = tuple(review.open(frames / code / side / f'{view}.png').convert('RGBA') for side in SIDES)
+            imgs = tuple(review.open(frames / code / side / sun / f'{view}.png').convert('RGBA') for side in SIDES)
             sources = review.take_sources()
             if any(rec['stage'] != CLOUD for rec in sources) or len({rec['source_commit'] for rec in sources}) != 1:
                 raise ValueError(f'{code} camera {view}: mismatched stage or source commit')
@@ -183,21 +189,28 @@ def cloud_sheets(frames, out, pilots=PILOTS):
                 fitted.append(im)
             rows.append((label, fitted, sources))
 
-        if height(rows) <= 720:
-            pages = [rows]
-        else:
-            splits = [(rows[:1], rows[1:]), (rows[:2], rows[2:]), (rows[::2], rows[1:2])]
-            pages = next((split for split in splits if all(height(page) <= 720 for page in split)), None)
-            if pages is None:
-                raise ValueError(f'{code}: native crops exceed two 720px sheets')
+        # Keep the two directions together at each camera. Split natively-sized
+        # rows across extra pages if the ship does not fit under the 720px cap.
+        pages = []
+        for indices in ((0, 2), (1, 3), (4,)):
+            page = [rows[i] for i in indices]
+            if height(page) <= 720:
+                pages.append(page)
+            else:
+                if any(height([row]) > 720 for row in page):
+                    raise ValueError(f'{code}: a native crop exceeds 720px')
+                pages.extend([row] for row in page)
 
         for index, page in enumerate(pages, 1):
             cell_w = max(285, max(imgs[0].width for _, imgs, _ in page))
             board = Image.new('RGB', (2 * cell_w + 3 * gap, height(page)), '#191e27')
             draw = ImageDraw.Draw(board)
             font = ImageFont.load_default(size=14)
-            source = page[0][2][0]['source_commit']
-            draw.text((gap, 8), f'{code} | {CLOUD} | {source[:12]} | {index}/{len(pages)}',
+            records = [rec for _, _, sources in page for rec in sources]
+            source = records[0]['source_commit'][:12]
+            if any(rec['source_dirty'] for rec in records):
+                source += ' + local edits'
+            draw.text((gap, 8), f'{code} | {CLOUD} | {source} | {index}/{len(pages)}',
                       fill='#eeeee9', font=font)
             for col, side in enumerate(SIDES):
                 x = gap + col * (cell_w + gap)

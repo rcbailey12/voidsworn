@@ -1,19 +1,17 @@
-# R523/R526 value layout pilots (Option A, opt-in)
+# R523/R526 light-driven contrast pilots
 
-Option B (faction colour bands) is removed. Option A moves value from the aft and recessed surfaces to exposed armour and the bow. The neutral value layout acts on the finished hull and fittings, after their own texture and wear layers, so it survives at camera 170. It leaves the authored material colours in place. Under R526, the new finish ships only once a whole faction has it, so A is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
+Run 5 replaces the painted bow and stern blocks with one shallow, neutral gradient from stern to bow. Roughness, metallic response and the cavity channel of the ORM map do the larger work. None of the maps encodes where the key light is. The stage 5 atlases, GLB layout, geometry, build sheets and install path stay the same.
 
-Use the capture scripts below to preview Option A. They set `R209_PAINT_VARIANT=contrast_a` and an isolated `R209_CONTRAST_PREVIEW_ROOT`. A requires a readable pilot recipe in `R209_SHIP` with the exact pilot `cell` and `sheet`. An inherited variant flag alone fails. `R209_PAINT_VARIANT=control` still selects the old finish for comparison, and `contrast_b` is rejected.
+Option A (`contrast_a`) remains opt-in for the six pilot recipes. It requires an isolated `R209_CONTRAST_PREVIEW_ROOT` and an exact pilot cell and sheet in `R209_SHIP`. Unset keeps the old finish for every hull. `control` explicitly selects the old finish. Option B is still rejected. Stage 7 and the installer reject the A bake mark even after the environment flag is unset. The PC launcher converts A to a private review GLB only.
 
-Stage 7 and the installer refuse artifacts marked `contrast_a`, even after the flag is unset. The PC capture uses private GLB conversion and refreshes only its review clone. For game export, rebake with the flag unset.
-
-| Hull | Faction | Option A finish detail (preserves existing colour scheme) |
+| Pilot | Build sheet and manifest | Finish |
 | --- | --- | --- |
-| V16_37 | Sunward Crusade (`voidsworn`) | Neutral forged-iron plate value and roughness/metal steps across triangular plates and islands, chamfered seam lips catching light, bright forged-iron prow and deeper carbon-soot recesses |
-| H10_23 | Meridian Directorate (`hegemony`) | Symmetric machined panel value and satin-vs-brushed roughness variation on the straight grid and authored slabs, crisper seam relief and chamfers, clean titanium bevel catchlights under the `#626d7d` cap, and deeper recessed module channels |
-| D21_23 | Eclipse (`deathless`) | Mirrored obsidian-to-dusk-violet monolith slabs with more exposed finish on their crowns and forward arcs, deeper overlaps, and the same fine seams and corona |
-| C14s_23 | Ashfall Hullbreakers (`corsair`) | Keeps brick-red, dried-blood, soot, and salvaged grey/violet trophy plates intact while boosting per-plate matte-vs-oily roughness and value steps, heavier riveted seam relief, chipped bare-steel bevel catchlights, and deeper oil-soot recesses |
-| I15_11 | Glasswrights (`ithar`) | Keeps warm-white I8_37 pearl and single-colour jewel leaves (R431, `hull.py` skew removed); adds glossier unetched pearl vs crisper frosted prism-etching bands (`depth=0, groove=0`), clean cool-pearl optical overlap depth between ribbons, and crisper raised dark leading and hammered glass facets (no wear, no grime) |
-| B20_11 | The Chorus (`chorus`) | Keeps olive-umber hide and weathered bone-to-horn carapace with `metal=0.0` everywhere (no metallic wear); strengthens wet crevice gloss vs dry chalky horn, per-scute tone separation, dry sun-bleached bone lips and keratin ridge relief, and deeper wet hide folds |
+| V16_37 | [S10](../../ship_pipeline/build_sheets/voidsworn_S10/), [manifest](../../ship_pipeline/build_sheets/voidsworn_S10/manifest.json) | Satin forged iron, soft bow reflection and deeper occluded recesses |
+| H10_23 | [H10](../../ship_pipeline/build_sheets/hegemony_H10/), [manifest](../../ship_pipeline/build_sheets/hegemony_H10/manifest.json) | Machined satin grading into a smoother fore finish, with the existing titanium palette cap |
+| D21_23 | [E12](../../ship_pipeline/build_sheets/deathless_E12/), [manifest](../../ship_pipeline/build_sheets/deathless_E12/manifest.json) | Smooth dark monoliths, lighter where their faces catch the key |
+| C14s_23 | [A19](../../ship_pipeline/build_sheets/corsair_A19/), [manifest](../../ship_pipeline/build_sheets/corsair_A19/manifest.json) | Oily exposed steel and dirt in cavities, with the salvaged trophy palette intact |
+| I15_11 | [GP1](../../ship_pipeline/build_sheets/ithar_GP1/), [manifest](../../ship_pipeline/build_sheets/ithar_GP1/manifest.json) | Smooth nacre without added dark overlap lines, etching in sheen only, coloured glass kept to gaps |
+| B20_11 | [C13](../../ship_pipeline/build_sheets/chorus_C13/), [manifest](../../ship_pipeline/build_sheets/chorus_C13/manifest.json) | Dark non-metallic chitin, umber hide and wet sheen, with no cream exterior plates |
 
 ## Why the first bake looked unchanged
 
@@ -49,9 +47,28 @@ On a cloud or CPU Blender 4.5 worker with Pillow and SciPy, run from a clean che
 python contrib/opus/pc/2569/cloud_direction.py /path/to/blender /path/to/review/shots --metrics /path/to/metrics.json --check-detail
 ```
 
-Use `--pilot V16_37` to try one hull first. The camera 170 check uses shared opaque ship pixels before any crop enlargement. The bow, midship and stern are equal thirds along the ship's horizontal extent. A second geometry pass marks exterior atlas coverage, baked occlusion and the face's angle to the key light. Sunlit armour uses AO of at least 0.90 and key incidence of at least 0.65. Recess shadows use AO of at most 0.65 and key incidence of at most 0.55 to leave out lit shoulders. Both colours are sampled over the same masks using Rec. 709 display luma. The mean absolute RGB difference uses every shared opaque ship pixel. The command returns nonzero if any of the four camera 170 gates fails.
+Use `--pilot V16_37` to try one hull first. Use `--draft` only for local proof before commit. Draft headers name the base commit and say "local edits", and provenance sidecars keep the exact source file hashes. For keeper evidence, render again without `--draft` from the pushed commit. The existing pictures in this directory are from the earlier painted-layout run, not Run 5 evidence.
 
-Cycles approximates the game lights and does not reproduce Forward+ reflections or post-processing. The sheets pair Control (today's finish on the same rebuild, not the live install) and A. Camera 170 is shown at 3x nearest-neighbour from the 1920x1080 game framing. Camera 26 and the hero view are tight native-pixel crops. The renderer splits a sheet in two if it would exceed 720 px. The footer names the source commit and stage. If rendered before the runner's commit, the footer says local edits and the sidecar retains the exact source file hashes.
+The two rigs use the same camera, bakes, key energy, fill and camera-relative soft rim (no rim on the Glasswrights). Only the key's fore/aft component changes sign. Cycles approximates the game lights and the direct-light AO response, not Forward+ reflections or post-processing. Control and A are both rebuilt against the same recipe. Camera 170 is cropped at game framing, then enlarged 3x nearest-neighbour on the sheets. Camera 26 and the close hero stay at native pixels. Every page is at most 720 pixels tall.
+
+The check measures shared opaque ship pixels before enlargement. Camera 170 bow, midship and stern are equal horizontal thirds. The lit armour and recess samples use Control's baked AO and face-to-key angle for both paints. The tool reports the bow versus midship, sunlit armour versus recess, whole-ship mean shift and the A-versus-Control RGB difference in both rigs. It also checks that surfaces gaining key incidence get lighter and surfaces losing it get darker, and counts near-white bow pixels at camera 26.
+
+The bench-key bow target is +25/255 over midship. The armour target is +30/255 over recesses, with whole-ship mean shift within 10/255 of Control under each key. A moved key can legitimately move the focus away from the bow. The old RGB-difference floor tracked how much paint had changed, so it is reported but does not gate the light-driven finish. A missed check still returns nonzero.
+
+## Run 5 local CPU results
+
+All values are in display luma levels out of 255, except the RGB delta, which is the mean absolute per-channel difference versus Control. The six pilots were baked at 1024 for both paints. These measurements and sheets are local draft evidence, not a replacement for the PC bake.
+
+| Pilot | Bench bow / mid / armour / recess | Moved bow / mid / armour / recess | A-Control RGB delta, bench / moved | Luma gain / loss when key moves |
+| --- | ---: | ---: | ---: | ---: |
+| V16_37 | 46.1 / 38.5 / 47.0 / 22.9 | 35.2 / 36.5 / 43.7 / 24.7 | 1.41 / 1.33 | +4.4 / -13.0 |
+| H10_23 | 57.3 / 46.0 / 60.0 / 25.2 | 48.2 / 46.5 / 55.9 / 23.8 | 1.57 / 1.12 | +9.0 / -17.4 |
+| D21_23 | 25.9 / 31.2 / 30.8 / 11.4 | 25.4 / 30.8 / 30.4 / 11.4 | 1.19 / 1.17 | +2.8 / -4.8 |
+| C14s_23 | 40.6 / 35.7 / 47.1 / 26.4 | 35.2 / 36.6 / 45.6 / 26.6 | 1.03 / 0.97 | +7.6 / -9.6 |
+| I15_11 | 122.8 / 129.0 / 122.7 / 110.8 | 112.0 / 129.4 / 127.5 / 112.1 | 6.56 / 6.85 | +10.9 / -13.6 |
+| B20_11 | 60.3 / 56.5 / 67.5 / 38.5 | 48.2 / 54.5 / 59.0 / 40.6 | 7.13 / 5.74 | +14.9 / -15.4 |
+
+6/6 pilots passed the key-movement check. 0/6 met all of the retained camera 170 targets. Sunward camera 26 near-white bow pixels were 0 / 0 under the two keys. The RTX 5080 bake and hosted checks were not run.
 
 ## Board pick on the PC
 
