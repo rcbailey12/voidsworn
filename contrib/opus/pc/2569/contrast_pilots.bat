@@ -84,11 +84,14 @@ for %%V in (control contrast_a) do (
   if errorlevel 1 goto failed
 )
 
-rem The actual installed cache is the reference. Keep the slot's own generated assets outside the temporary overlay.
+rem Use the fleet already synced in this slot. Keep the original outside the temporary preview overlay.
 set "OVERLAY=1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0slot_overlay.ps1" save "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1 || goto failed
-call "%JW%" copy "%INSTALLED%\gen" "%GAME%\gen" "%OUT%\copy_gen.txt"
-if errorlevel 1 goto failed
+>> "%JW_ST%" echo [%date% %time%] ships copy preview overlay start gpu=none
+call "%JW%" copy "%OUT%\slot_restore\gen" "%GAME%\gen" "%OUT%\copy_gen.txt"
+set "COPY_RC=%ERRORLEVEL%"
+>> "%JW_ST%" echo [%date% %time%] ships copy preview overlay end gpu=none exit=%COPY_RC%
+if not "%COPY_RC%"=="0" goto failed
 if not exist "%GAME%\gen\manifest.json" goto failed
 copy /y "%GAME%\gen\manifest.json" "%OUT%\today_gen_manifest.json" > nul || goto failed
 copy /y "%INSTALLED%\assets\ships\manifest.json" "%GAME%\assets\ships\manifest.json" > nul || goto failed
@@ -182,7 +185,7 @@ call "%JW%" run 3600 "%JW_GODOT%" --path "%GAME%" --rendering-method forward_plu
 set "RENDER_RC=%ERRORLEVEL%"
 findstr /b /c:"GPU: acquired " /c:"GPU: released " /c:"GPU: release failed" "%OUT%\%~1_bench.txt" >> "%JW_ST%"
 set "PC_GPU_MODE=none"
->> "%JW_ST%" echo [%date% %time%] render %~1 end exit=%RENDER_RC%
+>> "%JW_ST%" echo [%date% %time%] render %~1 end gpu=watchdog exit=%RENDER_RC%
 if not "%RENDER_RC%"=="0" exit /b %RENDER_RC%
 findstr /c:"SCRIPT ERROR" /c:"LOOK_BENCH placeholder hull" /c:"LOOK_BENCH CODE MISMATCH" "%OUT%\%~1_bench.txt" > nul
 if not errorlevel 1 exit /b 1

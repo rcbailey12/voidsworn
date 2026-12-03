@@ -15,6 +15,7 @@ const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const head = read(path.join(jobs, 'opus_job_head.bat'));
 const tpl = read(path.join(jobs, 'opus_job_template.bat'));
+const sky = read(path.join(root, 'contrib/opus/pc/sky/capture_sky_2662.bat'));
 
 // ---------------------------------------------------------------- static contract
 const co = head.slice(head.indexOf('\n:oj_checkout\n'), head.indexOf('\n:oj_ships\n'));
@@ -30,6 +31,11 @@ assert(tail.indexOf('slotrelease "%OJ_OUT%"') > tail.indexOf('call "%JW%" end'),
 assert(/\nset "OJ_SLOTS=1"\n/.test(tpl) && /\nset "OJ_SLOT_KIND=gpu"\n/.test(tpl), 'the template turns the slot switch on since the Windows slot proofs passed (Board, Nov 23)');
 assert(tpl.includes('set "OJ_SHARED_WORLD=1"') && tpl.includes('set "OJ_LEAN_SLOT=1"'));
 assert(head.includes('if not defined OJ_COLD_SLOT_REASON') && head.includes('if not defined OJ_COLD_WORLD_REASON'));
+assert(sky.includes('set "OJ_SLOTS=1"') && !sky.includes('OJ_KEEP_CHECKOUTS'));
+assert(sky.indexOf(' slotcompare ') < sky.indexOf('call :shot'));
+assert.match(sky, /if \/i "%BEFORE%"=="%AFTER%" goto sky_old_ready[\s\S]+call :release_slot[\s\S]+checkout old/);
+assert.match(sky, /look_bench_import\.bat" "%OLD_REPO%\\godot"/);
+assert(sky.indexOf('call :release_slot', sky.indexOf('rem ---- Phase 3')) < sky.indexOf('compose look-dev sheets'));
 console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, side files in the attempt, release after the result');
 
 // ---------------------------------------------------------------- live fixtures (pwsh)
@@ -63,8 +69,8 @@ function runScript(script, extra, ...args) {
 const run = (extra, ...args) => runScript(path.join(jobs, 'opus_job_head.ps1'), extra, ...args);
 const waitFor = (test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; spawnSync('sleep', ['0.2']); } return test(); };
 const gone = pid => { try { process.kill(pid, 0); } catch { return true; } return !windows && /^State:\s+Z/m.test((() => { try { return fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return 'State: Z'; } })()); };
-const attempt = (job, n) => {
-  const a = path.join(vt, job, `out_20261122_18000${n}_1`);
+const attempt = (job, n, testRoot = vt) => {
+  const a = path.join(testRoot, job, `out_20261122_18000${n}_1`);
   fs.mkdirSync(a, { recursive: true }); attempts.push(a); return a;
 };
 const slot = n => path.join(vt, 'slots', n);
@@ -75,14 +81,16 @@ const holders = n => fs.existsSync(slot(n)) ? fs.readdirSync(slot(n)).filter(f =
 try {
   const work = path.join(tmp, 'work');
   git(['init', '-q', '-b', 'main', work]);
-  write(path.join(work, 'godot', 'project.godot'), 'one\n');
+  const projectFile = name => `config_version=5\n\n[application]\nconfig/name="${name}"\n`;
+  write(path.join(work, 'godot', 'project.godot'), projectFile('one'));
+  write(path.join(work, 'godot', '.gitignore'), 'gen/\nassets/ships/*/\n*.import\n*.uid\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'a4_props.gd'), 'extends Node\n');
   const largeRelative = path.join('godot', 'large.bin');
   if (windows) write(path.join(work, largeRelative), Buffer.alloc(2 ** 20, 5));
   git(['add', '-A'], work);
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '-m', 'one'], work);
   const one = git(['rev-parse', 'HEAD'], work);
-  write(path.join(work, 'godot', 'project.godot'), 'two\n');
+  write(path.join(work, 'godot', 'project.godot'), projectFile('two'));
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qam', 'two'], work);
   const two = git(['rev-parse', 'HEAD'], work);
   let changed;
@@ -92,6 +100,101 @@ try {
     changed = git(['rev-parse', 'HEAD'], work);
   }
   git(['clone', '-q', '--bare', work, source]);
+
+  // 2777: a sky comparison plans both pins up front, and differently named jobs keep the same local import inputs.
+  const codeOnly = 'godot/probe.gd';
+  write(path.join(work, codeOnly), 'extends Node\n');
+  git(['add', codeOnly], work);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'code only'], work);
+  const scriptPin = git(['rev-parse', 'HEAD'], work);
+  git(['--git-dir', source, 'fetch', '-q', work, 'HEAD:refs/heads/fixture-code']);
+  const fleetVt = path.join(tmp, 'fleet-vt');
+  fs.mkdirSync(fleetVt);
+  const fleet = (...args) => run({ PC_TEST_HELPER_VT: fleetVt }, ...args);
+  const pinPlan = path.join(tmp, 'sky-pins.txt');
+  const clipPin = changed || two;
+  for (const [after, before, layout] of [[one, one, 'same'], [scriptPin, clipPin, 'same'], [two, one, 'split']]) {
+    const result = fleet('slotcompare', pinPlan, after, before);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(fs.readFileSync(pinPlan, 'utf8').trim(), `${after} ${before} ${layout}`);
+  }
+  assert.equal(fleet('slotcompare', pinPlan, scriptPin).status, 0);
+  assert.equal(fs.readFileSync(pinPlan, 'utf8').trim(), `${scriptPin} ${clipPin} same`, 'default BEFORE comes from the mirror main');
+  assert.notEqual(fleet('slotcompare', pinPlan, one, 'f'.repeat(40)).status, 0, 'a missing BEFORE pin fails before render');
+  const clip = attempt('fleetClip', 1, fleetVt), bench = attempt('fleetBench', 1, fleetVt), newer = attempt('fleetSky', 1, fleetVt);
+  const installed = path.join(fleetVt, 'build', 'godot');
+  const hullPath = 'assets/ships/fixture/hull[1].png';
+  const installedHull = path.join(installed, hullPath);
+  write(path.join(installed, 'gen', 'manifest.json'), '{}\n');
+  write(path.join(installed, 'assets/ships/a4_props.gd'), 'not the pin\n');
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAANSURBVBhXY/jPwPAfAAUAAf+mXJtdAAAAAElFTkSuQmCC', 'base64');
+  write(installedHull, image);
+  fs.utimesSync(installedHull, 1650000000, 1650000000);
+  let fleetRun = fleet('slot', clip, 'clip', clipPin);
+  assert.equal(fleetRun.status, 0, fleetRun.out);
+  const fleetRepo = fs.readFileSync(path.join(clip, 'slot_repo.txt'), 'utf8').trim();
+  const hull = path.join(fleetRepo, 'godot', hullPath);
+  const imported = path.join(fleetRepo, 'godot/.godot/imported/hull.ctex');
+  assert.equal(fs.statSync(hull).mtimeMs, fs.statSync(installedHull).mtimeMs);
+  assert.equal(fs.readFileSync(path.join(fleetRepo, 'godot/assets/ships/a4_props.gd'), 'utf8'), 'extends Node\n');
+  const engine = process.env.PC_TEST_WARM_GODOT;
+  const runImport = (attemptDir, count) => {
+    const status = path.join(attemptDir, 'status.txt');
+    write(status, '');
+    const start = performance.now();
+    const result = spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `"tools\\pc\\tmo.bat 120 "${engine}" --headless --path "${path.join(fleetRepo, 'godot')}" --import"`],
+      { cwd: root, env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none', TMO_OWN_COPY: '1', TMO_STEP: 'fixture import', JW_ST: status }, encoding: 'utf8', windowsVerbatimArguments: true, timeout: 150000 });
+    assert.equal(result.status, 0, `${result.error || ''} ${result.stdout} ${result.stderr}`);
+    assert.doesNotMatch(result.stdout + result.stderr, /(?:SCRIPT ERROR|^ERROR:|GPU: acquired)/m);
+    assert.match(read(status), new RegExp(`gpu=none booking=no exit=0 reimported=${count}\\b`));
+    const elapsed = (performance.now() - start) / 1000;
+    assert(elapsed < 120, `import took ${elapsed}s`);
+    console.log(`PASS Godot headless ${path.basename(path.dirname(attemptDir))}: reimported=${count} gpu=none in ${elapsed.toFixed(1)}s`);
+  };
+  if (engine) runImport(clip, 1);
+  else write(hull + '.import', 'local import settings\n');
+  const importSettings = fs.readFileSync(hull + '.import', 'utf8');
+  write(installedHull + '.import', importSettings + '\n; settings from the installed fleet\n');
+  write(hull + '.uid', 'local uid\n');
+  write(imported, 'import cache\n');
+  const mtime = fs.statSync(hull).mtimeMs;
+  fs.utimesSync(installedHull, 1660000000, 1660000000); // a publish can touch a byte-identical asset
+  assert.equal(fleet('slotrelease', clip).status, 0);
+  fleetRun = fleet('slot', bench, 'bench', scriptPin);
+  assert.equal(fleetRun.status, 0, fleetRun.out);
+  assert.match(fleetRun.out, /slot repo reused.*ships copy end gpu=none exit=0 copied=0 unchanged=2 retained_sidecars=\d+/);
+  assert.equal(fs.readFileSync(path.join(bench, 'slot_repo.txt'), 'utf8').trim(), fleetRepo);
+  assert.equal(fs.statSync(hull).mtimeMs, mtime);
+  assert.equal(fs.readFileSync(hull + '.import', 'utf8'), importSettings);
+  assert.equal(fs.readFileSync(hull + '.uid', 'utf8'), 'local uid\n');
+  assert.equal(fs.readFileSync(imported, 'utf8'), 'import cache\n');
+  assert(!fs.existsSync(path.join(clip, 'out_clip/slot_leftovers')), 'generated sidecars were not set aside');
+  if (engine) runImport(bench, 0);
+  const surprise = path.join(fleetRepo, 'godot/assets/ships/fixture/unique.scn');
+  write(surprise, 'one-off job output\n');
+  const modified = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAANSURBVBhXY2Bg+P8fAAMCAf/Jsq3uAAAAAElFTkSuQmCC', 'base64');
+  assert.equal(modified.length, image.length);
+  write(installedHull, modified);
+  fs.utimesSync(installedHull, 1650000000, 1650000000);
+  assert.equal(fleet('slotrelease', bench).status, 0);
+  fleetRun = fleet('slot', newer, 'sky', scriptPin);
+  assert.equal(fleetRun.status, 0, fleetRun.out);
+  assert.deepEqual(fs.readFileSync(hull), modified);
+  assert.equal(read(hull + '.import'), importSettings.replace(/\r\n/g, '\n'), 'replacing the source keeps the local settings and UID');
+  assert.equal(read(hull + '.uid'), 'local uid\n');
+  if (engine) runImport(newer, 1); // Same timestamp and length, but the editor must see new bytes.
+  assert.equal(fs.readFileSync(path.join(bench, 'out_bench/slot_leftovers/files/godot/assets/ships/fixture/unique.scn'), 'utf8'), 'one-off job output\n');
+  const split = attempt('fleetSplitSky', 1, fleetVt);
+  assert.equal(fleet('slotrelease', newer).status, 0);
+  fleetRun = run({ PC_TEST_HELPER_VT: fleetVt, OJ_SLOT_AVOID: path.basename(path.dirname(fleetRepo)) }, 'slot', split, 'sky_old', one);
+  assert.equal(fleetRun.status, 0, fleetRun.out);
+  const splitRepo = fs.readFileSync(path.join(split, 'slot_repo.txt'), 'utf8').trim();
+  assert.notEqual(splitRepo, fleetRepo);
+  assert.equal(read(path.join(splitRepo, 'godot', hullPath + '.import')), read(installedHull + '.import'), 'a cold slot starts from the installed import settings');
+  assert(!fs.existsSync(path.join(split, 'checkouts.txt')), 'the split sky does not make a private clone');
+  assert.equal(fleet('slotrelease', split).status, 0);
+  console.log('PASS 2777 warm fleet: clip to bench retained exact mtimes, sidecars and cache across code-only pins; changed bytes updated and unique work saved; sky same/split pins and second lease verified');
+  if (process.argv.includes('--warm-fleet-only')) return;
 
   // two gpu jobs take the two gpu slots; a third waits (here: no wait) and is refused
   const a1 = attempt('opus1659a', 1), a2 = attempt('opus1659b', 2), a3 = attempt('opus1659c', 3);
@@ -289,7 +392,7 @@ try {
   assert(!fs.existsSync(path.join(first, 'hold.txt')));
   assert(!fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
   assert.equal(git(['status', '--porcelain', '--untracked-files=no'], conflictRepo), '');
-  assert.equal(read(path.join(conflictRepo, relative)), 'one\n');
+  assert.equal(read(path.join(conflictRepo, relative)), projectFile('one'));
   assert(fs.existsSync(path.join(conflictRepo, 'untracked-result.bin')), 'release leaves untracked files for the normal reset');
   r = claim();
   assert.equal(r.status, 0, r.out);
@@ -521,7 +624,7 @@ try {
   console.log('PASS slots live: two gpu slots then none, leftovers saved before a reset, warm import cache, release by tail and by process end, held and linked slots refused, a hold set under the lease kept, a release only for its own lease');
 } finally {
   if (windows) {
-    for (const a of attempts) if (fs.existsSync(path.join(a, 'slot.txt'))) run({}, 'slotrelease', a);
+    for (const a of attempts) if (fs.existsSync(path.join(a, 'slot.txt'))) run({ PC_TEST_HELPER_VT: path.dirname(path.dirname(a)) }, 'slotrelease', a);
   } else spawnSync('sleep', ['1']);
   removeTestDir(tmp);
 }

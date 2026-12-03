@@ -65,25 +65,32 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   normal reset. For other holds, the Board can review the verified ZIP and remove `hold.txt`.
   If the regular reset still refuses the old work, the next lease keeps the original checkout beside
   the ZIP and seeds a new one. Nothing is deleted from the original checkout by that recovery step.
-  The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
-  and non-ship `*.import` sidecars warm; it deletes only inside `slots`. A generated ship scene or resource can be
-  cleared only when its bytes match the installed file at that path or the last copy receipt. Otherwise it is saved or
-  the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
-  not erase the proof. The ships step then copies into the slot as below (its
-  side files go to `<attempt>\<name>_ships_*.txt`), so a publish during a job changes nothing under it. A slot job has no
+  The reset checks out the pin, keeps `godot\.godot` and syncs the fleet from `build\godot` under the same lease.
+  Every slot job uses this fleet. The pin owns tracked files. A byte-identical ship file and its local `.import`
+  and `.uid` stay in place without changing their times. New copies retain install times and inherit missing import
+  settings from the build. Changed assets keep their sidecars but invalidate their individual import stamps.
+  Non-ship `.import` sidecars stay warm too. A superseded scene or resource is only cleared after it is proved
+  rebuildable by the previous receipt or saved as a leftover. The receipt lives with the slot, so relaying an attempt
+  does not erase the proof. A publish after checkout changes nothing in that slot. A slot job has no
   checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
   their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
   pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
   at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
   to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
   checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
-- `ships`: built hulls from `build\godot`: `gen` whole with plain `/E`, no skip flags, so the source wins (its
+- `ships`: verify the slot fleet from checkout and record its identity. For a private checkout only, copy built hulls
+  from `LB_SHIPS` (default `build\godot`): `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
   manifest.json README.md a4_props.gd *.uid /XD test previews`; robocopy 8 or more fails; then any tracked file that
   differs from the pin fails the job (a stale `a4_props.gd` broke 1236 RUN3), and so does any copied ship whose glb time
   and size differ from its cache's `src` stamp (a publish between the two copies). The measured hulls are listed in
   `<checkout>_ships_identity.txt`, and every later checkout in the job must list the same hulls as the first (so OLD and
   NEW arms measure one fleet). Set `OJ_NEED_HULLS` to the codes your fixtures draw and each must be a matching ship.
+- Status lines show checkout, ships copy and relay with `gpu=none`. The watchdog reports the actual GPU mode and
+  whether a booking was released for each command. Successful Godot imports report `reimported=N` from the editor
+  scan, and a same-pin reuse reports zero. Sky 2662 verifies both pins first, uses one slot for a shared asset tree,
+  and releases it before taking a different slot when asset inputs differ. Run the updated sky bat with the new
+  slot tools and a #2662 candidate pin, which supplies the capture and sheet scripts. Its two world bake caches are private.
 - `tail`: hashes Ryan's options again (a change fails the job), then `job_wrap end`: `done PASS` or `done FAILED`,
   then `all done`, and exit 0 only on PASS. Then the checkout step (`opus_job_head.ps1 dropcheckouts <attempt>`) runs
   for this attempt only (earlier attempts go through their own waiter or the janitor; review of PR 1644). An attempt's pinned checkouts (rebuildable from their pins, up to

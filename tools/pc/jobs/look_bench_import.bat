@@ -14,7 +14,7 @@ if not exist "%~1\.godot\global_script_class_cache.cfg" goto import
 set /p "LB_IMPORTED="<"%LB_IMPORT_STATE%"
 if not "%LB_IMPORTED%"=="%LB_IMPORT_EXPECTED%" goto import
 > "%~2" echo reused import for %LB_IMPORT_KEY%
->> "%JW_ST%" echo [%date% %time%] import end gpu=none reused %LB_IMPORT_KEY%
+>> "%JW_ST%" echo [%date% %time%] import end gpu=none reused %LB_IMPORT_KEY% reimported=0
 endlocal & exit /b 0
 :import
 if defined LB_IMPORT_STATE if exist "%LB_IMPORT_STATE%" del /q "%LB_IMPORT_STATE%"

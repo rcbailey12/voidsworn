@@ -72,7 +72,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
@@ -150,7 +150,7 @@ function Test-Paused {
   if (-not (Test-Path -LiteralPath $flag -PathType Leaf)) { return $false }
   return [string](Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
 }
-function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
+function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot, $Warm) {
   # Every tracked change (staged or not) and every untracked or ignored path that is not proven rebuildable:
   #  - godot/.godot/ (Godot's import cache and editor state);
   #  - a file under godot/gen/ or godot/assets/ships/ whose sha256 matches the ships step's copy-time record ($rec,
@@ -159,8 +159,8 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
   #  - a file under $codeDir (godot/assets/ships/<code>/, ship clones only) byte for byte the same as the file of that
   #    name in the job's collected export ($export), tracked or not;
   #  - a byte copy of a file the pin tracks (the probe copies in godot/bench);
-  #  - outside slot resets, a .import or .uid sidecar whose own file is tracked or proven above.
-  # Slot resets require proof for each ship scene, resource and sidecar they can remove, not proof for a sibling GLB.
+  #  - a generated .import or .uid sidecar whose own file is tracked or proven above.
+  # A warm reset also retains a ship sidecar when its owner survives or is updated from the installed fleet.
   # Anything else, such as a new or changed ship file a job wrote, is listed (Artoo, PR 1326); the caller saves it
   # before any removal (Save-Leftovers) or keeps the checkout.
   $ErrorActionPreference = 'Continue'
@@ -197,6 +197,10 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
         if ($src) { $from = Join-Path $src ($rel.Substring(6).Replace('/', $sep)) }
       }
     }
+    if ($Warm -and $shipCopy) {
+      $Warm.Old.Add($rel)
+      if ($rel -cmatch '\.(?:import|uid)\z' -and (& $mineFile)) { $sidecars += $rel; continue }
+    }
     if ($shipCopy) {
       $mine = & $mineFile
       if ($mine) {
@@ -204,6 +208,12 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
         # cannot be read proves nothing.
         $h = $null
         try { $h = Hash $mine.FullName } catch { $h = $null }
+        if ($h -and $Warm -and $Warm.Source.ContainsKey($rel)) {
+          $installed = $Warm.Source[$rel]
+          if ($mine.Length -eq $installed.Length -and $h -eq (Hash $installed.FullName)) {
+            $Warm.Keep[$rel] = $h; $proven[$rel] = $true; continue
+          }
+        }
         if ($h -and $rec.ContainsKey($rel) -and $rec[$rel] -eq $h) { $proven[$rel] = $true; continue }
         if ($h -and $from) {
           $theirs = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
@@ -232,6 +242,10 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
   }
   foreach ($rel in $sidecars) {
     $own = $rel -replace '\.(import|uid)\z', ''
+    if ($Warm -and $Warm.Old.Contains($rel) -and
+        ($paths.ContainsKey($own) -or ($Warm.Source.ContainsKey($own) -and $proven.ContainsKey($own)))) {
+      $Warm.Sidecars[$rel] = $own
+    }
     if (-not ($paths.ContainsKey($own) -or $proven.ContainsKey($own))) { $keep += "new: $rel" }
   }
   return $keep
@@ -906,8 +920,8 @@ function Invoke-WithPinnedMirror($pin, [scriptblock]$then) {
 # hidden holder process for the whole job; it lets go when the job's cmd exits or the tail asks (slotrelease). Before a
 # reset, anything the last job left in the slot that is not proven rebuildable is saved into that job's attempt
 # (Get-KeptWork and Save-Leftovers, as dropcheckouts does); when that cannot be done the slot is set aside with hold.txt
-# for the Board and another slot is used. The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only
-# godot\.godot (the warm import cache) and non-ship *.import sidecars; it deletes only inside voidsworn_test\slots.
+# for the Board and another slot is used. The reset keeps the import cache, non-ship *.import sidecars and the
+# unchanged fleet with its local sidecars. It deletes only inside voidsworn_test\slots.
 $slotsRoot = Join-Path $vt 'slots'
 function Get-SlotNames($kind) {
   if ($kind -eq 'gpu') { return (Get-PcGpuFacts).warmSlots }
@@ -1112,6 +1126,11 @@ function Enter-Slot($attempt) {
   # attempt's slot.txt: "<slot folder>|<token>". Returns the slot folder.
   $kind = if ($env:OJ_SLOT_KIND) { $env:OJ_SLOT_KIND } else { 'gpu' }
   $names = Get-SlotNames $kind
+  if ($env:OJ_SLOT_AVOID) {
+    if ($env:OJ_SLOT_AVOID -notin $names) { throw 'slot to avoid is not in this slot group' }
+    $names = @($names | Where-Object { $_ -ne $env:OJ_SLOT_AVOID })
+    if (-not $names.Count) { throw 'comparison needs another slot in this group' }
+  }
   $facts = if ($kind -eq 'gpu') { Get-PcGpuFacts }
   if (-not (Test-Path -LiteralPath $slotsRoot)) { $null = New-Item -ItemType Directory -Path $slotsRoot }
   $owner = Get-OwnerProcess; $ownerStart = Get-ProcStart $owner
@@ -1387,7 +1406,7 @@ function Get-SlotLastUse($dir) {
   }
   return $u
 }
-function Get-SlotWork($repo, $u) {
+function Get-SlotWork($repo, $u, $warm = $null) {
   $ri = Get-Item -LiteralPath $repo -Force
   if (-not ($ri -is [IO.DirectoryInfo]) -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "the slot repo is not a plain folder: $repo" }
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot .git is not a plain directory' }
@@ -1417,8 +1436,127 @@ function Get-SlotWork($repo, $u) {
     if (-not (Test-InMirror $parts[0])) { $own += "$($parts[1]) at $($parts[0]), which no mirror branch holds" }
   }
   if ($own.Count) { throw "the last job left $($own -join '; ') in $repo; the slot is kept as it is" }
-  $work = @(Get-KeptWork $repo $src $rec $null $null -Slot)
+  $work = @(Get-KeptWork $repo $src $rec $null $null -Slot -Warm $warm)
   return $work
+}
+function Get-WarmFleet($source) {
+  $fleet = @{ Source = @{}; Imports = @{}; Keep = @{}; Sidecars = @{}; Old = New-Object 'Collections.Generic.List[string]' }
+  $manifest = Join-Path $source 'gen/manifest.json'
+  if (-not [IO.File]::Exists($manifest)) {
+    # Code-only fixtures do not install a fleet. On the PC an unavailable build must not clear the last good copies.
+    if (-not $test -and $env:PC_RUNNER_TEST -ne '1') { throw "installed fleet not available: $manifest" }
+    return $fleet
+  }
+  Assert-NoLinks $manifest
+  $fleet.ManifestHash = Hash $manifest
+  # Use one installed fleet. The pin always owns tracked files and the slot owns Godot's generated sidecars.
+  foreach ($sub in 'gen', 'assets/ships') {
+    $dir = Join-Path $source $sub
+    Assert-NoLinks $dir
+    if (-not [IO.Directory]::Exists($dir)) { continue }
+    $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+    $pending.Push([IO.DirectoryInfo]::new($dir))
+    while ($pending.Count) {
+      foreach ($item in $pending.Pop().EnumerateFileSystemInfos()) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "installed fleet has a link: $($item.FullName)" }
+        if ($item.Name -eq '.git') { throw "installed fleet contains a nested repo: $($item.FullName)" }
+        $rel = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
+        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($item -is [IO.DirectoryInfo]) { $pending.Push($item); continue }
+        if ($rel -match '\.import$') { $fleet.Imports["godot/$rel"] = $item; continue }
+        if ($rel -match '\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
+        $fleet.Source["godot/$rel"] = $item
+      }
+    }
+  }
+  return $fleet
+}
+function Clear-SlotShipPaths($repo, [string[]]$paths) {
+  # Exact Git pathspecs in small batches keep the Windows command line short and never clean a kept sibling.
+  $batch = New-Object 'Collections.Generic.List[string]'
+  $chars = 0
+  foreach ($rel in $paths) {
+    if ($rel.EndsWith('/')) { throw "expected a file in the slot ships tree: $rel" }
+    if ($chars + $rel.Length -gt 6000 -and $batch.Count) {
+      Run-Git --literal-pathspecs -C $repo clean -q -ffx -- @batch | Out-Null
+      $batch.Clear(); $chars = 0
+    }
+    $batch.Add($rel); $chars += $rel.Length + 3
+  }
+  if ($batch.Count) { Run-Git --literal-pathspecs -C $repo clean -q -ffx -- @batch | Out-Null }
+}
+function Reset-SlotImportFingerprint($repo, $rel) {
+  # Godot names the stamp by resource path, not file content. If a publish changes bytes without changing mtime,
+  # dropping just this generated stamp makes the editor reimport without losing the sidecar's options or UID.
+  $md5 = [Security.Cryptography.MD5]::Create()
+  try { $digest = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes('res://' + $rel.Substring(6))) }
+  finally { $md5.Dispose() }
+  $hex = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+  $leaf = [IO.Path]::GetFileName($rel)
+  $stamp = Assert-PayloadPath $repo "godot/.godot/imported/$leaf-$hex.md5"
+  if ([IO.File]::Exists($stamp)) { [IO.File]::Delete($stamp) }
+  # The editor uses whole-second source and sidecar times to decide whether to look at the stamp.
+  $sidecar = Assert-PayloadPath $repo "$rel.import"
+  $now = [DateTime]::UtcNow
+  $next = [IO.File]::GetLastWriteTimeUtc($sidecar).AddSeconds(1)
+  [IO.File]::SetLastWriteTimeUtc($sidecar, $(if ($next -gt $now) { $next } else { $now }))
+}
+function Sync-SlotFleet($repo, $dir, $last, $warm, $installed) {
+  Write-Output "[$([DateTime]::UtcNow.ToString('o'))] ships copy start gpu=none source=$installed"
+  $copied = 0; $kept = 0; $rc = 1
+  try {
+    $tracked = @{}
+    foreach ($rel in (Run-Git -C $repo -c core.quotepath=false ls-files -- godot/gen godot/assets/ships)) { $tracked[$rel] = $true }
+    $orphaned = @(foreach ($rel in $warm.Sidecars.Keys) {
+      $owner = $warm.Sidecars[$rel]
+      if (-not $warm.Source.ContainsKey($owner) -and -not [IO.File]::Exists((Join-Path $repo $owner))) { $rel }
+    })
+    Clear-SlotShipPaths $repo $orphaned
+    if (-not $unix -and $env:OJ_LEAN_SLOT -eq '1' -and $warm.Source.Count) {
+      Seed-SlotShipPayloads $dir $repo $installed $warm.Source
+    }
+    $lines = New-Object 'Collections.Generic.List[string]'
+    foreach ($rel in $warm.Source.Keys) {
+      if ($tracked.ContainsKey($rel)) { continue }
+      $src = $warm.Source[$rel]
+      $dst = Assert-PayloadPath $repo $rel
+      $sha = $warm.Keep[$rel]
+      $unchanged = $sha -and [IO.File]::Exists($dst)
+      if ($unchanged) { $kept++ }
+      else {
+        if (-not [IO.File]::Exists($dst)) {
+          [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+          # Never overwrite. Only the reset may remove a saved/proven old file, and the pin may own this path.
+          [IO.File]::Copy($src.FullName, $dst)
+          [IO.File]::SetLastWriteTimeUtc($dst, $src.LastWriteTimeUtc)
+          $copied++
+        }
+        $sha = Hash $dst
+        if ($sha -ne (Hash $src.FullName)) { throw "installed fleet changed while copying $rel" }
+      }
+      $seededImport = $false
+      if (-not $tracked.ContainsKey("$rel.import") -and $warm.Imports.ContainsKey("$rel.import") -and
+          -not [IO.File]::Exists("$dst.import")) {
+        $importSrc = $warm.Imports["$rel.import"]
+        $importDst = Assert-PayloadPath $repo "$rel.import"
+        [IO.File]::Copy($importSrc.FullName, $importDst)
+        [IO.File]::SetLastWriteTimeUtc($importDst, $importSrc.LastWriteTimeUtc)
+        $seededImport = $true
+      }
+      if ((-not $unchanged -or $seededImport) -and [IO.File]::Exists("$dst.import")) {
+        Reset-SlotImportFingerprint $repo $rel
+      }
+      $lines.Add(('{0} {1} {2}' -f $sha, $src.Length, $rel))
+    }
+    if ($warm.ManifestHash -and $warm.ManifestHash -ne (Hash (Join-Path $installed 'gen/manifest.json'))) {
+      throw 'installed fleet manifest changed during checkout; retry with one published fleet'
+    }
+    $receipt = Assert-PayloadPath $dir 'ships_copied.txt'
+    [IO.File]::WriteAllLines($receipt, [string[]](@("last use $(Hash $last)") + $lines.ToArray()))
+    $rc = 0
+  } finally {
+    Write-Output "[$([DateTime]::UtcNow.ToString('o'))] ships copy end gpu=none exit=$rc copied=$copied unchanged=$kept retained_sidecars=$($warm.Sidecars.Count - $orphaned.Count)"
+  }
 }
 function Save-SlotShipRecord($repo, $out, [string[]]$lines) {
   $dir = Split-Path -Parent $repo
@@ -1443,10 +1581,12 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   Assert-SlotDir $dir
   $repo = Join-Path $dir 'repo'
   $last = Join-Path $dir 'last_use.txt'
+  $installed = Join-Path $vt 'build/godot'
+  $warm = Get-WarmFleet $installed
   $exists = Test-Path -LiteralPath $repo
   if ($exists) {
     $u = @{}; $work = @()
-    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u) }
+    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u $warm) }
     catch {
       if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir $_.Exception.Message $u $attempt }
       $exists = $false
@@ -1489,9 +1629,16 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
     }
   }
   Run-Git -C $repo cat-file -e "$pin^{commit}" | Out-Null
+  if ($exists) {
+    $remove = @(foreach ($rel in $warm.Old) {
+      if (-not $warm.Keep.ContainsKey($rel) -and -not $warm.Sidecars.ContainsKey($rel)) { $rel }
+    })
+    Clear-SlotShipPaths $repo $remove
+  } else { $warm.Keep.Clear(); $warm.Sidecars.Clear() }
   [IO.File]::WriteAllLines($last, [string[]]@("attempt $attempt", "name $name", "pin $pin", "at $([DateTime]::UtcNow.ToString('o'))"))
   Run-Git -C $repo -c core.autocrlf=false -c advice.detachedHead=false checkout -q -f --detach $pin | Out-Null
-  Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
+  Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e /godot/gen/ -e /godot/assets/ships/ | Out-Null
+  Sync-SlotFleet $repo $dir $last $warm $installed
   if ($env:OJ_LEAN_SLOT -ne '1' -and (Test-Path -LiteralPath (Join-Path $dir 'shared_payloads.txt'))) {
     Materialize-SlotPayloads $dir $repo
   }
@@ -1646,27 +1793,49 @@ switch ($Action) {
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     if (-not (Test-Path -LiteralPath $attempt -PathType Container)) { throw "no attempt folder $attempt" }
-    $held = Get-HeldSlot $attempt
-    if ($held) { Reset-Slot $held.Dir $attempt $B ([ref]$C) $PrepareSlot; $dir = $held.Dir }
-    else {
-      # A slot that turns out to need the Board's look (Reset-Slot sets hold.txt) is let go, and the next free one is
-      # taken (Artoo on PR 1728). The job's own second checkout never moves: its slot holds its first arm's state.
-      while ($true) {
-        Enter-Slot $attempt
-        $dir = (Get-HeldSlot $attempt).Dir
-        try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
-        catch {
-          if ($_.Exception.Message -notlike 'slot held:*') { throw }
-          Write-Output $_.Exception.Message
-          Exit-Slot $attempt
-          [IO.File]::Delete((Join-Path $attempt 'slot.txt'))
+    $checkoutRc = 1
+    Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B start gpu=none"
+    try {
+      $held = Get-HeldSlot $attempt
+      if ($held) { Reset-Slot $held.Dir $attempt $B ([ref]$C) $PrepareSlot; $dir = $held.Dir }
+      else {
+        # Skip slots held for the Board. An already-held slot cannot move to another path during checkout.
+        while ($true) {
+          Enter-Slot $attempt
+          $dir = (Get-HeldSlot $attempt).Dir
+          try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
+          catch {
+            if ($_.Exception.Message -notlike 'slot held:*') { throw }
+            Write-Output $_.Exception.Message
+            Exit-Slot $attempt
+            [IO.File]::Delete((Join-Path $attempt 'slot.txt'))
+          }
         }
       }
+      $repo = Join-Path $dir 'repo'
+      [IO.File]::WriteAllText((Join-Path $attempt 'slot_repo.txt'), "$repo`r`n")
+      [IO.File]::AppendAllText((Join-Path $attempt 'slots.txt'), "$B $C $repo`r`n")
+      Write-Output "slot checkout $B $C $repo"
+      $checkoutRc = 0
+    } finally { Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B end gpu=none exit=$checkoutRc" }
+  }
+  'slotcompare' {
+    # Preflight both sky legs before the first render. Reuse a slot for code-only changes, but do not flip
+    # the imported assets in place for unrelated asset trees. The second lease never overlaps the first.
+    if ($B -notmatch '\A[0-9a-f]{40}\z' -or ($C -and $C -notmatch '\A[0-9a-f]{40}\z')) { throw 'comparison needs full commit pins' }
+    $B = $B.ToLowerInvariant(); $C = $C.ToLowerInvariant()
+    Invoke-WithPinnedMirror $B {}
+    if (-not $C) { $C = Run-Git --git-dir $mirror merge-base $B refs/heads/main }
+    Invoke-WithPinnedMirror $C {}
+    foreach ($pin in $B, $C) {
+      if ((Run-Git --git-dir $mirror rev-parse "$pin^{commit}") -cne $pin) { throw "not an exact commit pin: $pin" }
     }
-    $repo = Join-Path $dir 'repo'
-    [IO.File]::WriteAllText((Join-Path $attempt 'slot_repo.txt'), "$repo`r`n")
-    [IO.File]::AppendAllText((Join-Path $attempt 'slots.txt'), "$B $C $repo`r`n")
-    Write-Output "slot checkout $B $C $repo"
+    $delta = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'diff', '--quiet', $B, $C, '--', 'godot',
+      ':(exclude,glob)godot/**/*.gd', ':(exclude,glob)godot/**/*.md')
+    if ($delta.Code -notin 0,1) { throw "cannot compare Godot input trees for $B and $C" }
+    $layout = if ($delta.Code -eq 0) { 'same' } else { 'split' }
+    [IO.File]::WriteAllLines($A, [string[]]@("$B $C $layout"))
+    Write-Output "comparison pins: after=$B before=$C slots=$layout"
   }
   'slothold' {
     # Internal (Start-SlotHolder): hold one slot's lease while the job's process lives, until slotrelease or 48 hours.
