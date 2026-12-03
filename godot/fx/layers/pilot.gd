@@ -180,11 +180,14 @@ static func _shader() -> String:
 	return SH.DEATH_FLIPBOOK.replace("varying float elapsed;", """
 uniform vec2 pilot_origin = vec2(0.5);
 uniform bool pilot_surface = false;
+uniform bool pilot_attached = false;
 uniform bool pilot_death_scorch = false;
 uniform bool metal_hit_vapour = false;
 uniform vec4 metal_mote_tint : source_color = vec4(0.0);
 varying float elapsed;
-""").replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
+""").replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
+		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
+		.replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
 		"""local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
@@ -215,6 +218,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	var surface := layer == "scorch"
 	if surface and (not is_instance_valid(parent) or not parent.is_inside_tree()):
 		return null
+	var attached := is_instance_valid(parent) and parent.is_inside_tree()
 	var maps := bindings(key, layer)
 	if maps.is_empty():
 		return null
@@ -227,7 +231,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		return m
 	var pic: MeshInstance3D
 	var axis := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
-	if surface:
+	if attached:
 		pic = MeshInstance3D.new()
 		pic.name = kind
 		pic.mesh = fx.pictures().quad
@@ -257,8 +261,11 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		pic.global_transform = Transform3D(Basis(x, axis.cross(x), axis), p + axis * 0.02)
 	var m := pic.material_override as ShaderMaterial
 	var uv: Array = e["origin_uv"]
+	var tear_jet := key == SUNWARD and layer in ["core", "smoke"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
+	m.set_shader_parameter("pic_shape", Vector2(1.0, 0.48 if layer == "core" else 0.36) if tear_jet else Vector2.ONE)
 	m.set_shader_parameter("pilot_surface", surface)
+	m.set_shader_parameter("pilot_attached", attached and not surface)
 	m.set_shader_parameter("pilot_death_scorch", surface and key == SUNWARD)
 	m.set_shader_parameter("metal_hit_vapour", shared_metal_hit and layer == "smoke")
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
@@ -266,8 +273,8 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
 	m.set_shader_parameter("min_pixels", pixels)
-	m.set_shader_parameter("tear_normal", axis)
-	m.set_shader_parameter("directional", 1.0 if layer in ["smoke", "sparks"] else 0.0)
+	m.set_shader_parameter("tear_normal", pic.global_basis.inverse() * axis if attached and not surface else axis)
+	m.set_shader_parameter("directional", 1.0 if tear_jet or layer in ["smoke", "sparks"] else 0.0)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("intensity", minf(power, 1.0) if calm else power)
 	if layer in ["flash", "core"]:

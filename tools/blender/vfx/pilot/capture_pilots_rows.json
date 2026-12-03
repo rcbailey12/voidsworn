@@ -49,7 +49,7 @@
       "clip": true,
       "review_times": [0, 0.1, 0.16, 0.35, 0.5, 0.88, 1.7, 3],
       "group": "layered pilot",
-      "label": "V16_37 | Sunward heavy macro hit on metal (run 9)",
+      "label": "V16_37 | Sunward heavy macro hit on metal",
       "att": ["hegemony", "Cruiser"],
       "tgt": ["voidsworn", "Cruiser"],
       "expect_code": "V16_37",
@@ -59,6 +59,7 @@
       "on": "hull",
       "shield_left": 0,
       "crit": true,
+      "check_hit_origins": true,
       "shots": 1,
       "focus": "target",
       "windows": [

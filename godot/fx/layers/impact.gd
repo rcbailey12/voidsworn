@@ -246,7 +246,8 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var response: Dictionary = W._impact_response(Tg)
 	if response.debris == "drop":
 		return
-	if PILOT.heavy_hit(lk, Tg.faction, hd) and _pilot_contact(fx, Tg, p, n, T, k * BOOK.size(fx, hd)):
+	if tg.get("pilot_surface_hit", false):
+		_pilot_scorch(fx, Tg, p, n, T, k * BOOK.size(fx, hd))
 		return
 	var fam: String = W.family_of(lk)
 	var glow: Color = Color(1.0, 0.62, 0.26) if response.get("hot_plate", false) else Tg.fac.damage_glow
@@ -267,26 +268,10 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	fx.rng.state = st
 
 
-# This contact already owns the secondary hull response. The shell's staged flash keeps its original booking.
-# The pilot flash is a soft layer here, not another full-heat flash or another booking.
-static func _pilot_contact(fx, target, p: Vector3, n: Vector3, at: float, scale: float) -> bool:
-	var key: String = PILOT.HIT
-	if not PILOT.SWITCH.on("core") or PILOT.bindings(key, "core").is_empty():
-		return false
-	var parent: Node3D = target.get("_dmg_root")
-	var xf: Transform3D = target.xf()
-	var local_p: Vector3 = xf.affine_inverse() * p
-	var local_n: Vector3 = xf.basis.inverse() * n
-	fx.later(at, func l_pilot_hit() -> void:
-		var calm: bool = fx.reduce_flashing
-		PILOT.draw(fx, key, "flash", p + n * 0.18 * scale, n, at, scale, 0.4, 0.8, 0.0, true, target)
-		PILOT.draw(fx, key, "core", p + n * 0.18 * scale, n, at, scale, 0.42, 1.4, 0.0, calm, target)
-		if is_instance_valid(parent) and not target.dead and not target.gone:
-			var now_xf: Transform3D = target.xf()
-			PILOT.draw(fx, key, "scorch", now_xf * local_p, (now_xf.basis * local_n).normalized(), at,
-				scale * 0.75, 1.28, 1.0, 0.0, false, target, parent)
-	)
-	return true
+# The flash and fireball use the shell's staged booking. Only the surface finish is added here.
+static func _pilot_scorch(fx, target, p: Vector3, n: Vector3, at: float, scale: float) -> void:
+	if not target.dead and not target.gone:
+		PILOT.draw(fx, PILOT.HIT, "scorch", p, n, at, scale * 0.75, 1.28, 1.0, 0.0, false, target, target._dmg_root)
 
 
 # A torpedo's blast washes over the plate: the baked impact gas laid along the hull in thin sheets that run out from

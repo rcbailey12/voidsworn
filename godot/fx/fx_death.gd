@@ -652,6 +652,18 @@ static func _glass_shard_death(s) -> bool:
 	return s.faction == "ithar" and s.death_big and not melting(s) and LAYERS.on("debris")
 
 
+static func _glass_tell_origin(fx, s) -> Vector3:
+	var last: Array = s.get_meta("last_hit", [])
+	if not last.is_empty() and last[0] is Vector3 and last[0].is_finite(): return last[0]
+	# A kill without a recorded impact starts on visible plating.
+	var h = s.hull
+	var view := Vector3(0.0, 1.0, 1.0).normalized()
+	if is_instance_valid(fx.camera): view = (s.xf().affine_inverse() * fx.camera.global_position - h.c).normalized()
+	var out := (view + Vector3.RIGHT * 0.30).normalized()
+	var hit: Dictionary = h.ray(h.c + out * h.L, -out)
+	return hit.get("p", h.core)
+
+
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
 		s.set_meta("death_debris", {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction})
@@ -3616,6 +3628,8 @@ static func _death_inner(fx, s, cause: String) -> float:
 		return _wing_death(fx, s)
 	# a metal acid kill's break and cook-off spark in its faction's colours (Neon on PR 1646); a Chorus acid kill stays green
 	var tint := dcol(s, "spark", Color(0.95, 0.34, 0.08)) if cause != "melt" else (boom_col(s, "spark", Color(0.95, 0.34, 0.08)) if melting(s) else Color(0.55, 0.65, 0.12))
+	if _glass_shard_death(s) and cause not in ["dark", "hulk", "board"]:
+		s.set_meta("glass_tell_origin", _glass_tell_origin(fx, s))
 	_power_down(fx, s)
 	s.set_meta("death_start", T)
 	var motion: Transform3D = s.hull_motion()
@@ -3805,6 +3819,9 @@ const DEATH_GLASS_PIGMENT := """if (death_glass_pigment && !fx_back_face) {
 const GLASS_WEB_FN := """
 uniform vec2 glass_web_span;
 uniform float glass_web_gain = 1.0;
+uniform vec3 glass_web_hit;
+uniform float glass_web_time;
+uniform float glass_web_reach;
 
 float glass_pane_weight(vec3 dye) {
 	float peak = max(dye.r, max(dye.g, dye.b));
@@ -3831,18 +3848,27 @@ const GLASS_WEB_APPLY := """
 		float pane = glass_pane_weight(dye);
 		if (pane > 0.02 && !fx_back_face) {
 			vec2 texel = 1.0 / vec2(textureSize(hull_emission, 0));
-			vec2 d = max(texel * 1.35, (abs(dx) + abs(dy)) * 0.80);
+			bool staged = glass_web_time > 0.0;
+			vec2 d = max(texel * (staged ? 1.6 : 1.35), (abs(dx) + abs(dy)) * (staged ? 1.05 : 0.80));
 			float edge = pane * (1.0 - smoothstep(0.20, 0.86, glass_pane_border(UV, d, dx, dy)));
 			float reach = pane * (1.0 - smoothstep(0.06, 0.85, glass_pane_border(UV, d * 3.4, dx, dy)));
 			float prong = (1.0 - smoothstep(0.05, 0.05 + fork_aa, abs(fork))) * reach * reach;
-			float sweep = death_age - (0.16 + clamp(1.0 - p.x + p.z * 0.28, 0.0, 1.0) * 0.98);
-			float reveal = smoothstep(-0.07, 0.13, sweep);
-			float catch_light = 1.0 - smoothstep(0.04, 0.34, abs(sweep - 0.11));
+			// First the hit pane, then nearby seams, then the far end. Each catch leaves
+			// a dim edge so the next one reads without a hull-wide white band.
+			vec3 delta = (fx_hull_p - glass_web_hit) / glass_web_span.y;
+			float walk = length(delta * vec3(1.0, 1.5, 1.4)) / max(glass_web_reach, 0.001);
+			float ripple = 0.06 * sin(dot(p, vec3(29.0, 21.0, -41.0))) * smoothstep(0.0, 0.2, walk);
+			float sweep = death_age - (staged ? glass_web_time * (0.12 + clamp(walk + ripple, 0.0, 1.0) * 0.68)
+				: 0.16 + clamp(1.0 - p.x + p.z * 0.28, 0.0, 1.0) * 0.98);
+			float reveal = staged ? smoothstep(0.0, 0.08, sweep) : smoothstep(-0.07, 0.13, sweep);
+			float catch_light = staged ? 1.0 - smoothstep(0.02, 0.19, abs(sweep - 0.075))
+				: 1.0 - smoothstep(0.04, 0.34, abs(sweep - 0.11));
 			float broken = smoothstep(-0.65, 0.56, sin(dot(p, vec3(71.0, -46.0, 97.0))));
 			float grazing = 1.0 - abs(dot(NORMAL, VIEW));
 			vec3 tint = mix(vec3(0.48, 0.71, 0.93), normalize(dye + vec3(0.001)), 0.42);
-			EMISSION += tint * (edge * mix(0.23, 0.75, broken) + 0.44 * prong)
-				* reveal * (0.38 + 0.62 * catch_light) * (0.75 + 0.25 * grazing) * glass_web_gain;
+			float seam = staged ? edge * mix(0.32, 0.93, broken) + 0.58 * prong : edge * mix(0.23, 0.75, broken) + 0.44 * prong;
+			EMISSION += tint * seam * reveal * (staged ? 0.31 + 0.93 * catch_light : 0.38 + 0.62 * catch_light)
+				* (0.75 + 0.25 * grazing) * glass_web_gain;
 		}
 	}
 """
@@ -3976,6 +4002,12 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	if s.faction == "ithar" and s.death_big and not melting(s) and s.get_meta("death_cause", "") not in ["dark", "hulk", "board"]:
 		mat.set_shader_parameter("glass_web_span", Vector2(box.position.x, maxf(box.size.x, 0.01)))
 		mat.set_shader_parameter("glass_web_gain", 0.55 if fx.reduce_flashing else 1.0)
+		if s.has_meta("glass_tell_origin"):
+			var origin: Vector3 = s.get_meta("glass_tell_origin")
+			var far := (origin - box.position).abs().max((box.end - origin).abs()) * Vector3(1.0, 1.5, 1.4)
+			mat.set_shader_parameter("glass_web_hit", origin)
+			mat.set_shader_parameter("glass_web_reach", far.length() / maxf(box.size.x, 0.01))
+			mat.set_shader_parameter("glass_web_time", 2.0 if s.death_tier == "capital" else 1.38)
 	if s.death_tier == "capital":
 		# deck by deck, top to bottom
 		mat.set_shader_parameter("death_axis", Vector3.DOWN)
@@ -4508,6 +4540,8 @@ static func _tear_point(s, s_frac: float, line_b: bool) -> Dictionary:
 
 
 static func _queue_chain_blasts(fx, s, T: float, tl: DeathTimeline, cause: String) -> void:
+	# The successive pane catches are the tell. A generic blast reads as one white crack.
+	if s.has_meta("glass_tell_origin"): return
 	for i in tl.chain.size():
 		fx.later(T + float(tl.chain[i]), _chain_blast.bind(fx, s, i, tl, cause, T))
 
@@ -4630,20 +4664,27 @@ static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, fram
 
 static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
 	if not p.is_finite(): return
+	var compact := _sunward_tear(src)
+	if compact: px *= 0.48
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
 	var LY = LAYERS.mod("flash")
 	if LY != null:
 		LY.blast(fx, flash_pic, p, n, px, 0.97 if soft else 3.0, soft, tint)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
-	if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
-	else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
+	if not compact:
+		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
+		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
 	fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 5, 4)  # life, cone, speed
 
 
 const CORE_VEIL_DELAY := 0.45
+
+
+static func _sunward_tear(s) -> bool:
+	return PILOT.SWITCH.on("smoke") and PILOT.death_key(s) == PILOT.SUNWARD and not melting(s)
 
 
 # Issue 1558 item 2: the unstrained cruiser's gas veil, born after the core's full-heat window.
@@ -4805,7 +4846,8 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	var mat := plume.material_override as ShaderMaterial
 	# The prewarmed vent shader composites the baked Mantaflow heat and density on one card per face.
 	# Glass vents stored light without soot. Chorus vents umber tissue haze with an ichor wisp inside it.
-	var life := SPLIT_GAS_MAX_LIFE if thick else 1.30
+	var compact := _sunward_tear(s)
+	var life := (0.62 if thick else 0.44) if compact else (SPLIT_GAS_MAX_LIFE if thick else 1.30)
 	var glow := dcol(s, "fire_mid", s.fac.damage_glow)
 	var sheath := Color(0.22, 0.23, 0.25).lerp(glow, 0.62)
 	if s.faction == "deathless": sheath = glow * 0.68
@@ -4828,12 +4870,13 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	mat.set_shader_parameter("split_wisp_tint", Vector3(wisp.r, wisp.g, wisp.b))
 	mat.set_shader_parameter("core_power", core_power)
 	mat.set_shader_parameter("core_clip", SPLIT_GAS_FLASH_S)
-	mat.set_shader_parameter("dimensions", Vector2(length * (0.33 if thick else 0.29), length))
+	if compact: length *= 0.68
+	mat.set_shader_parameter("dimensions", Vector2(length * (0.21 if compact else (0.33 if thick else 0.29)), length))
 	mat.set_shader_parameter("axis_local", axis)
 	mat.set_shader_parameter("phase", phase)
 	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
-	mat.set_shader_parameter("split_fade_start_s", SPLIT_GAS_FADE_S)
+	mat.set_shader_parameter("split_fade_start_s", 0.14 if compact else SPLIT_GAS_FADE_S)
 	mat.set_shader_parameter("density", density * (1.0 if thick else 0.76))
 	fx.record_spawn(s, plume.global_position, false, node.global_transform * Transform3D(Basis.IDENTITY, -cen))
 	fx.later(fx.now + life, _return_split_gas.bind(fx, weakref(plume), int(plume.get_meta("pic_gen"))))
@@ -4916,12 +4959,12 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
 	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
 	if LYC != null:
-		LYC.big_core(fx, s, p, frame, tl.tier, away_w)
+		LYC.big_core(fx, s, p, frame, tl.tier, away_w, node)
 	var LSC = LAYERS.mod("scorch")
 	if LSC != null:
 		LSC.death_lip(fx, s, node, p, away_w, frame)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
-	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty()
+	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
 		_queue_body_puff(fx, s, p, frame, 180.0)
 	# Strained and capital wrecks do not get the old broad gas veil.
@@ -5417,6 +5460,15 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var phys = bool(fx.dstate.get("physics_on", false))
 	# issue 1236 round 4: how this wreck breaks up (two, three or a late snap) and where each piece comes to rest
 	var bu := _breakup_layout(fx, s, plan, pieces, n_main, xf, cause, inherited) if story else {}
+	var pane_order: Array[int] = []
+	if s.has_meta("glass_tell_origin"):
+		for i in n_main:
+			if not (pieces[i]["surfs"] as Array).is_empty() and i != int(bu.get("child", -1)): pane_order.append(i)
+		var hit: Vector3 = s.get_meta("glass_tell_origin")
+		pane_order.sort_custom(func(a: int, b: int) -> bool:
+			var da := hit.distance_squared_to(pieces[a].get("cen", h.c))
+			var db := hit.distance_squared_to(pieces[b].get("cen", h.c))
+			return a < b if is_equal_approx(da, db) else da < db)
 	var release_at := {}
 	wreck["frags"] = []
 	wreck["scorch_mats"] = []
@@ -5569,6 +5621,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				bu["child_node"] = node
 				bu["child_mats"] = piece_mats
 				continue
+		if not pane_order.is_empty():
+			# Install at the original pose, then let the section nearest the hit move first.
+			release_delay = pane_order.find(i) * 0.22
 		var release_t := T + release_delay
 		release_at[i] = release_t
 		if node is RigidBody3D:
@@ -5703,10 +5758,21 @@ static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array
 			if fx.quality != "low":
 				wreck["mats"].append(cm)
 			# Glass needs its short rim catch as it breaks. Metal chips still start past white heat.
-			wreck["heat_births"][cm] = fx.now if pc.get("cap_kind") == CAP_GLASS else T - _seam_cool(wreck) * 0.35
+			if glass_shards:
+				node.set_meta("glass_cap", cm)
+			else:
+				wreck["heat_births"][cm] = fx.now if pc.get("cap_kind") == CAP_GLASS else T - _seam_cool(wreck) * 0.35
 		wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
 		wreck["frags"].append(node)
 		wreck["fires"].append({"node": node, "vel": inherited, "ang": Vector3.ZERO, "until": hold_until})
+
+
+static func _release_glass_shard(fx, wreck: Dictionary, ref: WeakRef, vel: Vector3, ang: Vector3) -> void:
+	var node := ref.get_ref() as Node3D
+	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
+	if node.has_meta("glass_cap"): wreck["heat_births"][node.get_meta("glass_cap")] = fx.now
+	wreck["fires"].append({"node": node, "vel": vel, "ang": ang, "until": fx.now + 8.0, "frag": true,
+		"damp": 0.62, "adamp": 0.48})
 
 
 static func _hold_chip(fx, wreck: Dictionary, nd: Node3D) -> void:
@@ -5739,7 +5805,13 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	var held := int(s.get_meta("death_glued_break", -1))
 	var glass_shards := _glass_shard_death(s)
-	for nd in (wreck["frags"] as Array).duplicate():
+	var frags: Array = (wreck["frags"] as Array).duplicate()
+	if glass_shards:
+		var hit: Vector3 = s.get_meta("glass_tell_origin", bc)
+		frags = frags.filter(func(nd): return is_instance_valid(nd) and not nd.is_queued_for_deletion())
+		frags.sort_custom(func(a: Node3D, b: Node3D) -> bool:
+			return hit.distance_squared_to(a.get_meta("piece_cen")) < hit.distance_squared_to(b.get_meta("piece_cen")))
+	for nd in frags:
 		if not is_instance_valid(nd): continue
 		if held >= 0 and int(nd.get_meta("chip_break", -1)) == held:
 			# issue 1236 round 4 (audit): a chip on the joint that held stays in its notch, riding on the nearest main piece
@@ -5753,9 +5825,11 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 			dir.y *= 0.24
 			var ease := 0.55 if fx.reduce_motion else 1.0
 			var speed := L * (0.21 + absf(fan) * 0.04) * ease
-			wreck["fires"].append({"node": nd, "vel": inherited + dir * speed,
-				"ang": Vector3(0.16, fan * 0.38, -0.12) * ease, "until": fx.now + 8.0, "frag": true,
-				"damp": 0.62, "adamp": 0.48})
+			var at: float = fx.now + frags.find(nd) * 0.14
+			for fire in wreck["fires"]:
+				if fire["node"] == nd: fire["until"] = at
+			fx.later(at, _release_glass_shard.bind(fx, wreck, weakref(nd), inherited + dir * speed,
+				Vector3(0.16, fan * 0.38, -0.12) * ease))
 			continue
 		var cen: Vector3 = nd.get_meta("piece_cen", Vector3.ZERO)
 		var chip: bool = nd.get_meta("chip", false)
@@ -6239,7 +6313,7 @@ static func _release_section(fx, wreck: Dictionary, node: Node3D, vel: Vector3, 
 
 
 static func _section_cooldown(fx, wreck: Dictionary, ref: WeakRef, vel: Vector3, L: float, src) -> void:
-	if wreck.get("gas_vents", 0) > 0 or wreck.get("cooldown_puff", false): return
+	if wreck.get("gas_vents", 0) > 0 or wreck.get("cooldown_puff", false) or _sunward_tear(src): return
 	var node := ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
 	wreck["cooldown_puff"] = true

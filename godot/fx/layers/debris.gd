@@ -153,7 +153,7 @@ static func _profile(r: RandomNumberGenerator, glass: bool, rib: bool) -> int:
 # Replaces the body of fx_weapons.gd _throw_debris for plate and glass targets (the Chorus "drop" branch stays today's).
 # Same contract: everything leaves the struck face, outward of the plate; heat only on hot-plate metal; logged as "debris".
 static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
-		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary) -> void:
+		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary, surface_origin := false) -> void:
 	var r := _rng(p, T)
 	var glass: bool = response.debris == "glass"
 	var hot: bool = response.get("hot_plate", false)
@@ -177,7 +177,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		var a := r.randf() * TAU
 		var tang := t1 * cos(a) + t2 * sin(a)
 		var v := _out(n, axis_n * 0.35 + tang * 0.75 + n * 0.45, 0.35) * speed * k * r.randf_range(0.12, 0.22)
-		var o := p + (n * 0.12 + tang * 0.22) * k
+		var o := p if surface_origin else p + (n * 0.12 + tang * 0.22) * k
 		var sz := size * k * (r.randf_range(4.3, 5.0) if j == 0 else r.randf_range(3.4, 4.0))
 		var spin := r.randf_range(0.7, 1.8) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + 0.03 + r.randf() * 0.05, r.randf_range(5.0, 6.5), v, sz, heat * 0.45 if hot else 0.0,
@@ -186,7 +186,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	# 2) mid plates and ribs: thrown out of the hole in a wide cone, tumbling
 	for j in n_mid:
 		var v := _out(n, axis_n + _rdir(r) * 0.75, 0.3) * speed * k * r.randf_range(0.3, 0.6)
-		var o := p + (n * 0.14 + _rdir(r).slide(n) * 0.12) * k
+		var spread := _rdir(r).slide(n)
+		var o := p if surface_origin else p + (n * 0.14 + spread * 0.12) * k
 		var sz := size * k * r.randf_range(2.2, 3.2)
 		var spin := r.randf_range(2.5, 5.5) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + 0.01 + r.randf() * 0.04, r.randf_range(3.2, 5.0), v, sz, heat * 0.75 if hot else 0.0,
@@ -195,7 +196,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	# 3) chips: small, fast, hot first and cooling, spinning hard, in a tighter cone along the blow
 	for j in n_chip:
 		var v := _out(n, axis_n + _rdir(r) * 0.5, 0.25) * speed * k * r.randf_range(0.6, 1.15)
-		var o := p + n * 0.16 * k
+		var o := p if surface_origin else p + n * 0.16 * k
 		var sz := size * k * r.randf_range(0.9, 1.7) * (0.8 if glass else 1.0)
 		var spin := r.randf_range(7.0, 14.0) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + r.randf() * 0.03, r.randf_range(1.4, 2.8), v, sz, heat if hot else 0.0,

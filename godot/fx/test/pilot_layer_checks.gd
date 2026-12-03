@@ -14,12 +14,63 @@ const LUMA := Vector3(0.2126, 0.7152, 0.0722)
 
 var fails := 0
 var _fault := false
+var _hit_origins := {}
 
 
 func _check(ok: bool, label: String) -> void:
 	if not ok:
 		print("  FAIL pilot " + label)
 		fails += 1
+
+
+# The headless look bench uses this on the real V16_37 capture row. A ray through
+# the projected point must touch a hull triangle, not just its box or convex outline.
+func _inside_silhouette(cam: Camera3D, ship, p: Vector3) -> bool:
+	if cam.is_position_behind(p): return false
+	var screen := cam.unproject_position(p)
+	var inv: Transform3D = ship.xf().affine_inverse()
+	var origin := inv * cam.project_ray_origin(screen)
+	var axis := (inv.basis * cam.project_ray_normal(screen)).normalized()
+	return not ship.hull.ray(origin, axis).is_empty()
+
+
+func _sample_origin(cam: Camera3D, ship, kind: String, key, p: Vector3, follow := false) -> void:
+	if not _hit_origins.has(kind): _hit_origins[kind] = {}
+	var seen: Dictionary = _hit_origins[kind]
+	if seen.has(key) and (not follow or not seen[key]): return
+	var inside := _inside_silhouette(cam, ship, p)
+	seen[key] = inside
+	_check(inside, "%s origin %s projects outside V16_37 at camera %d" % [kind, p, int(cam.r)])
+
+
+func sample_hit_origins(cam: Camera3D, fx: FX, ship) -> void:
+	for pic in ship._dmg_root.get_children():
+		if not pic is MeshInstance3D or not pic.has_meta("pilot_kind") or pic.is_queued_for_deletion(): continue
+		var layer := str(pic.get_meta("fx_picture_kind"))
+		if layer not in ["flash", "core"]: continue
+		_sample_origin(cam, ship, layer, pic.get_instance_id(), pic.global_position, true)
+	for pic in fx.get_children():
+		if not pic is MeshInstance3D or pic.get_meta("metal_hit_ejecta", "") != "droplets" or not pic.visible: continue
+		_sample_origin(cam, ship, "droplets", Vector2i(pic.get_instance_id(), pic.get_meta("pic_gen")), pic.global_position)
+	for row in fx.pools["plate"].particles:
+		# POOLS.pack stores tint/heat first, then birth position and time (a0).
+		_sample_origin(cam, ship, "plate", Vector2(row[7], row[17]), Vector3(row[4], row[5], row[6]))
+
+
+func finish_hit_origins(cam: Camera3D, ship) -> bool:
+	_check(not _inside_silhouette(cam, ship, ship.to_world(ship.hull.c) + cam.global_basis.x * ship.hull.L * 2.0),
+		"off-hull control fails the silhouette check")
+	for kind in ["flash", "core", "droplets", "plate"]:
+		var n: int = _hit_origins.get(kind, {}).size()
+		var minimum: int = {"flash": 2, "core": 1, "droplets": 2, "plate": 2}[kind]
+		_check(n >= minimum, "camera %d saw only %d %s origins, expected at least %d" % [int(cam.r), n, kind, minimum])
+	var plate_times: Array = _hit_origins.get("plate", {}).keys().map(func(key: Vector2): return key.x)
+	if plate_times.size() >= 2:
+		_check(plate_times.max() - plate_times.min() > 0.10, "camera %d checked plate births from both hit beats" % int(cam.r))
+	print("PILOT_HIT_SILHOUETTE %s %s camera %d: %d flashes, %d cores, %d droplets, %d plates" %
+		["PASS" if fails == 0 else "FAIL", ship.hull.code, int(cam.r), _hit_origins.get("flash", {}).size(),
+			_hit_origins.get("core", {}).size(), _hit_origins.get("droplets", {}).size(), _hit_origins.get("plate", {}).size()])
+	return fails == 0
 
 
 func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material = null, pose := Transform3D.IDENTITY):
@@ -103,12 +154,24 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	m.set_shader_parameter("soft_flash", 0.0)
 	LAYERS.mod("flash").death_core(fx, stock, p, 30.0, 1.0, false, Color.WHITE, s)
 	_check(not stock.visible, key + " replaces booked stock flash")
-	LAYERS.mod("core").big_core(fx, s, p, frame, "cruiser", Vector3.RIGHT)
+	LAYERS.mod("core").big_core(fx, s, p, frame, "cruiser", Vector3.RIGHT, s._dmg_root)
 	LAYERS.mod("sparks").core_sparks(fx, s, p, false, "big", Vector3.RIGHT, Vector3.FORWARD)
 	LAYERS.mod("scorch").death_lip(fx, s, s._dmg_root, p, Vector3.UP, frame)
 	LAYERS.mod("debris").death_cloud(fx, DEATH, s, p, Vector3.RIGHT, Vector3.ZERO, false)
 	fx.step(0.15)
 	_bound_maps(world, key)
+	if key == PILOT.SUNWARD:
+		var live := _drawn(world, "pilot_kind")
+		for layer in ["core", "smoke"]:
+			var plume := live.get("lw_%s_%s" % [layer, key]) as MeshInstance3D
+			if plume == null: continue
+			var gas := plume.material_override as ShaderMaterial
+			var shape: Vector2 = gas.get_shader_parameter("pic_shape")
+			_check(plume.get_parent() == s._dmg_root and gas.get_shader_parameter("pilot_attached") and shape.y < 0.5
+				and float(gas.get_shader_parameter("lifetime")) < 0.5, "Sunward " + layer + " stays small and rides the torn face")
+		DEATH._blast(fx, s, p, Vector3.UP, 100.0, Color.WHITE, frame)
+		fx.step(0.25)
+		_check(not is_instance_valid(fx.get_node_or_null("fx_beat_impact")), "Sunward chain blast leaves no broad haze card")
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
 		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright has no second hull or generic plates")
@@ -223,7 +286,7 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	var curved: int = fx.pools["lsp"].emitted if fx.pools.has("lsp") else 0
 	WEAP._impact(fx, look, 3, s, {"p": p, "n": Vector3.UP}, fx.now + 0.05, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.15)
 	_check(_drawn(world, "pilot_kind").is_empty(), "hit waits for its own contact time")
-	fx.step(0.06)
+	fx.step(0.075)
 	for row in fx.pools["plate"].particles:
 		_check(is_zero_approx(row[-1]), "hits never use a death finish")
 	if expected:
@@ -322,6 +385,7 @@ func _swap(root: Node, faction: String) -> void:
 		paint.clearcoat_roughness = 0.08
 	var pose := Transform3D(Basis(Vector3.UP, 0.09), Vector3(0.2, 0.0, 0.0))
 	var s = _ship(world, fx, "swap_" + faction, faction, paint, pose)
+	var last_hit := pose * Vector3(-3.0, 1.5, 0.8)
 	var live: MeshInstance3D = s.meshes[0]
 	if faction == "ithar":
 		DEATH.precompute(fx, s)
@@ -330,6 +394,7 @@ func _swap(root: Node, faction: String) -> void:
 		DEATH.finish_precompute(fx, s)
 		fx.finish_death_pieces_now(s, s.get_meta("cut_job", {}))
 		_check(bool(s.get_meta("cut_job", {}).get("built", false)), "Glasswright fixture has a cut built before death")
+		s.set_meta("last_hit", [last_hit, Vector3.DOWN, fx.now])
 	fx.death(s.id, "big")
 	# A different live material value from the template makes resetting the paint at the swap a real test failure.
 	var powered := live.get_active_material(0) as ShaderMaterial
@@ -372,6 +437,10 @@ func _swap(root: Node, faction: String) -> void:
 			_check(uniforms.any(func(u): return str(u["name"]) == "glass_web_span") and
 				span is Vector2 and span.y > 0.0 and before.get_shader_parameter("hull_emission") == texture,
 				"Glasswright cracks sample the pane dye on the intact hull")
+			_check(before.get_shader_parameter("glass_web_hit") == last_hit and
+				is_equal_approx(float(before.get_shader_parameter("glass_web_time")), 1.38) and
+				float(before.get_shader_parameter("glass_web_reach")) > 0.5,
+				"Glasswright seam glints travel away from the recorded hit through the tell")
 		for geo: ArrayMesh in job["meshes"]:
 			for si in geo.get_surface_count():
 				var finish := geo.surface_get_material(si) as ShaderMaterial
@@ -408,6 +477,23 @@ func _swap(root: Node, faction: String) -> void:
 	else:
 		var plan: Dictionary = job.get("plan", {})
 		_check(int(plan.get("n_frag", -1)) == 3 and plan.get("chips", {}).is_empty(), "Glasswright cuts three broad panes instead of chip sheets")
+		_check(not fx.dstate["wrecks"].is_empty(), "Glasswright installs a wreck")
+		if not fx.dstate["wrecks"].is_empty():
+			var wreck: Dictionary = fx.dstate["wrecks"][0]
+			var releases: Array = wreck["cut_events"]
+			_check(releases.size() == 1, "only one Glasswright section releases on the breakup frame")
+			for i in 70: fx.step(1.0 / 60.0)
+			_check(releases.size() >= 2 and float(releases[1]["t"]) - float(releases[0]["t"]) >= 0.20,
+				"the next Glasswright section follows at least 0.20 s later")
+			var births := []
+			for frag in wreck["frags"]:
+				if frag.has_meta("glass_cap"):
+					var cap: ShaderMaterial = frag.get_meta("glass_cap")
+					if wreck["heat_births"].has(cap): births.append(wreck["heat_births"][cap])
+			births.sort()
+			_check(births.size() >= 2 and float(births[1]) - float(births[0]) >= 0.12,
+				"Glasswright shard rim glints start as the shards leave in steps")
+			print("PILOT_GLASS_STAGING section releases %s, shard glints %s" % [releases, births])
 	world.free()
 
 

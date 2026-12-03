@@ -1128,6 +1128,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var track_hulk := bool(row.get("seek_hulk", false))
 	var start_pos: Vector3 = T.global_position
 	var travel: Vector3 = T.global_basis.x.normalized() * 12.0 if what == "drive" else Vector3.ZERO
+	var hit_probe = null
+	if headless and keep and row.get("check_hit_origins", false):
+		hit_probe = load("res://fx/test/pilot_layer_checks.gd").new()
+	var hit_ship = fx.ship("T") if hit_probe != null else null
 	while wi < wins.size() and guard < 900:
 		var w: Dictionary = wins[wi]
 		if step_jets and is_instance_valid(A):
@@ -1231,7 +1235,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			T.global_position = start_pos + offset
 			_cam(focus + offset, r)
 		await _step()
+		if hit_probe != null: hit_probe.sample_hit_origins(cam, fx, hit_ship)
 		guard += 1
+	if hit_probe != null and not hit_probe.finish_hit_origins(cam, hit_ship):
+		return _fail_moment(id, r, "flash, fireball or ejecta did not stay on the hull silhouette")
 	if wi < wins.size():
 		_warn("%s at %d: only %d of %d cells (a window never opened)" % [id, int(r), ci, total])
 		if strict and not keep:
