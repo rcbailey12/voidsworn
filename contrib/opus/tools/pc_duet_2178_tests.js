@@ -203,6 +203,13 @@ if (Test-Path -LiteralPath '${requested}') {
     const wrong = cmdRun(entry, { env: { ...env, ...rows, CAPTURE_ISSUE: '2533', USERPROFILE: profile, LB_HOME: home } });
     assert.equal(wrong.status, 2, detail(wrong));
     assert.match(wrong.stdout, /does not belong to issue 2533/);
+    // The real issue 2533 rows say "Refs #2533 run 9." and must pass the issue check.
+    const pilotRows = path.join(dir, 'rows_2533.json');
+    write(pilotRows, '{"about": "Refs #2533 run 9. Glasswright breakup rows.", "rows": []}\n');
+    const right = cmdRun(entry, { env: { ...env, CAPTURE_ROWS: pilotRows, CAPTURE_ISSUE: '2533', USERPROFILE: profile, LB_HOME: home } });
+    assert.doesNotMatch(right.stdout, /does not belong/, detail(right));
+    const prefix = cmdRun(entry, { env: { ...env, CAPTURE_ROWS: pilotRows, CAPTURE_ISSUE: '253', USERPROFILE: profile, LB_HOME: home } });
+    assert.match(prefix.stdout, /does not belong to issue 253/);
     const unnamed = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home, CAPTURE_ROWS: '', CAPTURE_ISSUE: '' } });
     assert.equal(unnamed.status, 2, detail(unnamed));
     assert.match(unnamed.stdout, /Usage: set CAPTURE_ROWS/);

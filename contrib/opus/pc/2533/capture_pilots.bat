@@ -25,7 +25,7 @@ if not exist "%LB_MOMENTS%" (
   echo FAILED: CAPTURE_ROWS file not found: "%LB_MOMENTS%".
   exit /b 2
 )
-findstr /l /c:"Refs #%CAPTURE_ISSUE%." "%LB_MOMENTS%" >nul || (
+findstr /r /c:"Refs #%CAPTURE_ISSUE%[^0-9]" "%LB_MOMENTS%" >nul || (
   echo FAILED: CAPTURE_ROWS does not belong to issue %CAPTURE_ISSUE%.
   exit /b 2
 )
