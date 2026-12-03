@@ -99,7 +99,8 @@ const common = read(path.join(PC, 'runner_common.ps1'));
 for (const [name, q, dir] of [['watcher.bat', 'queue', 'build'], ['watcher_b.bat', 'queue_b', 'build_b']]) {
   const w = read(path.join(PC, name)).replace(/\r\n/g, '\n');
   assert(w.includes(`if not exist ${q}\\failed mkdir ${q}\\failed`), name + ' makes the failed folder');
-  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"\nif errorlevel 1 goto claim_failed`;
+  const gate = q === 'queue' ? ' gpu-warm\nif "%ERRORLEVEL%"=="3" goto idle_wait' : '';
+  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"${gate}\nif errorlevel 1 goto claim_failed`;
   assert(w.includes(claim) && w.indexOf(claim) < w.indexOf(`pushd ${dir}`), name + ' claims the job before running it');
   assert(w.includes(`"%ComSpec%" /d /c call "%~dp0${q}\\running\\%J%" >> "%~dp0${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
   assert(w.includes(`-File "%RC_HELPER%" queue-finish "%~dp0${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');

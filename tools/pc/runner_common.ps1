@@ -3027,11 +3027,18 @@ try {
     if (Recover-Queue $args[1]) { exit 0 }
     exit 14
   }
-  elseif ($mode -in @('queue-start','queue-defer','queue-finish')) {
+  elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-finish')) {
     $root = Get-QueueRoot $args[1]
     $name = $args[2]
     if ($name -cnotmatch '\A[^\\/:]+\.[bB][aA][tT]\z') { throw 'invalid queue job filename' }
-    if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+    if ($mode -in @('queue-start','queue-slot-check')) {
+      if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
+        $job = Get-QueueJob (Join-Path $root $name)
+        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      }
+      if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+    }
     else {
       $code = if ($mode -eq 'queue-finish') { [int]$args[3] }
       $kind = if ($mode -eq 'queue-defer') { 'gpu_launch_deferred' }

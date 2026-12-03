@@ -94,6 +94,8 @@ if not exist "%GPU_JS%" (
   goto idle_wait
 )
 call :queue_helper
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-slot-check "%~dp0queue" "%J%"
+if errorlevel 1 goto idle_wait
 "%GPU_NODE%" "%GPU_JS%" dispatch "%WATCH_ROOT%" "%J%"
 if errorlevel 4 if not errorlevel 5 goto legacy_candidate
 if errorlevel 1 goto idle_wait
@@ -133,11 +135,12 @@ if not exist "build\tools\pc\tmo.bat" exit /b 1
 exit /b 0
 :claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
-set "TOOLS_READY_JOB="
 if exist "queue\running\%J%" goto idle
 call :queue_helper
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%" gpu-warm
+if "%ERRORLEVEL%"=="3" goto idle_wait
 if errorlevel 1 goto claim_failed
+set "TOOLS_READY_JOB="
 echo [%date% %time%] queue: %J% started
 set "TOOLS_COMMIT="
 set "TLV="
