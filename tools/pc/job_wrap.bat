@@ -39,6 +39,7 @@ rem ------------------------------------------------------------------ init <out
 :jw_init
 set "JW_OUT=%~2"
 set "JW_FAILED="
+set "JW_FAILURE_EXIT="
 set "JW_STOP="
 set "JW_VER="
 set "JW_STEP="
@@ -127,6 +128,7 @@ set "JW_RAW=%*"
 set "JW_F=%JW_FAILED%"
 set "JW_S=%JW_STOP%"
 set "JW_RC=0"
+set "JW_RETRY_EXIT="
 set "JW_NAME=%JW_STEP%"
 if not defined JW_NAME set "JW_NAME=unnamed step"
 if not defined JW_ST goto jw_run_noinit
@@ -158,6 +160,7 @@ if errorlevel 1 (
   goto jw_run_bad
 )
 :jw_run_start
+if "%JW_OPTIONAL%"=="1" set "PC_CODEX_GPU_FAILURE="
 call "%JW_TOOLS%\tmo.bat" %JW_RAW:~4%
 set "JW_RC=%ERRORLEVEL%"
 if not "%JW_RC%"=="0" goto jw_run_bad
@@ -169,12 +172,17 @@ if not "%JW_OPTIONAL%"=="1" goto jw_run_fail
 >> "%JW_ST%" echo optional step %JW_NAME% failed; the job goes on
 goto jw_run_out
 :jw_run_fail
+if not defined JW_FAILED for %%C in (126 127 128) do if "%JW_RC%"=="%%C" set "JW_RETRY_EXIT=%%C"
 >> "%JW_ST%" echo FAILED: %JW_NAME%
 if defined JW_F set "JW_F=%JW_F%, %JW_NAME%"
 if not defined JW_F set "JW_F=%JW_NAME%"
 if not "%JW_CONTINUE%"=="1" set "JW_S=1"
 :jw_run_out
+if defined JW_RETRY_EXIT goto jw_run_retry_out
 endlocal & set "JW_FAILED=%JW_F%" & set "JW_STOP=%JW_S%" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b %JW_RC%
+:jw_run_retry_out
+rem Keep only the first required failure's retry exit. Clear the same per-step settings as on a normal return.
+endlocal & set "JW_FAILURE_EXIT=%JW_RETRY_EXIT%" & set "JW_FAILED=%JW_F%" & set "JW_STOP=%JW_S%" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b %JW_RC%
 
 rem ------------------------------------------------------------------ copy <src> <dst> <log> [new]
 :jw_copy
@@ -229,6 +237,7 @@ if not defined JW_FAILED goto jw_pass
 >> "%JW_ST%" echo done FAILED: %JW_FAILED%
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo FAILED: %JW_FAILED%
+if defined JW_FAILURE_EXIT exit /b %JW_FAILURE_EXIT%
 exit /b 1
 :jw_pass
 >> "%JW_ST%" echo done PASS

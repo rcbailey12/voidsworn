@@ -25,6 +25,9 @@ const GiB = 2 ** 30;
 const MiB = 2 ** 20;
 const START_RESERVE_MS = 15000;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// These codes apply to acquire only. A refusal or invalid config is not retryable.
+class AdmissionTimeout extends Error {}
+class LockTimeout extends Error {}
 const slotName = index => 'gpu_slot_' + index;
 const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
@@ -200,7 +203,7 @@ async function transaction(fn, check = () => {}, deadline, clock = realClock) {
   if (deadline === undefined) deadline = clock.now() + 5000;
   for (;;) {
     check();
-    if (clock.now() >= deadline) { check(); throw new Error('GPU slot lock timed out'); }
+    if (clock.now() >= deadline) { check(); throw new LockTimeout('GPU slot lock timed out'); }
     const server = net.createServer(socket => socket.destroy());
     const bound = await new Promise((resolve, reject) => {
       server.once('error', e => e.code === 'EADDRINUSE' ? resolve(false) : reject(e));
@@ -509,14 +512,16 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
-    if (clock.now() >= deadline) throw new Error(`GPU admission timed out after ${waitSeconds} seconds`);
+    if (clock.now() >= deadline) throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds`);
   };
+  // Capacity can take the full admission wait. A slot-lock transaction should take at most five seconds.
+  const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline, clock.now() + 5000), clock);
   let heartbeat = clock.now();
   let lastReport = -Infinity;
   try {
     for (;;) {
       check();
-      const claim = await slots.step(holder, waiter, { check, deadline, clock, tx, report: line => {
+      const claim = await slots.step(holder, waiter, { check, deadline, clock, tx: acquireLock, report: line => {
         if (line.startsWith('GPU admit ') || clock.now() - lastReport >= 60000) {
           report(line); lastReport = clock.now();
         }
@@ -532,5 +537,8 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
     } catch (e) { console.error('GPU claim cleanup: ' + e.message); }
   }
 }
-if (require.main === module) main().catch(e => { console.error('GPU claim: ' + e.message); process.exitCode = 1; });
+if (require.main === module) main().catch(e => {
+  console.error('GPU claim: ' + e.message);
+  process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+});
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, admit, needsFor, diskFloor, MAX_WAIT_SECONDS };

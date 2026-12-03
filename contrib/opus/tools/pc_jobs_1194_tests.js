@@ -95,17 +95,23 @@ pass('the five job bats and run_smoke run through job_wrap: preflight first, no 
 }
 pass('look bench: the marker stays open for every step, and a failed bench ends FAILED with a non-zero exit');
 
+const common = read(path.join(PC, 'runner_common.ps1'));
 for (const [name, q, dir] of [['watcher.bat', 'queue', 'build'], ['watcher_b.bat', 'queue_b', 'build_b']]) {
   const w = read(path.join(PC, name)).replace(/\r\n/g, '\n');
   assert(w.includes(`if not exist ${q}\\failed mkdir ${q}\\failed`), name + ' makes the failed folder');
+  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"\nif errorlevel 1 goto claim_failed`;
+  assert(w.includes(claim) && w.indexOf(claim) < w.indexOf(`pushd ${dir}`), name + ' claims the job before running it');
   assert(w.includes(`"%ComSpec%" /d /c call "%~dp0${q}\\running\\%J%" >> "%~dp0${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
-  assert(w.includes(`echo [%date% %time%] finished, exit %JX% >> "${q}\\logs\\%J%.log"`), name + ' logs the exit code');
-  assert(w.includes(`if "%JX%"=="0" (move /y "${q}\\running\\%J%" "${q}\\done\\%J%" >nul) else (move /y "${q}\\running\\%J%" "${q}\\failed\\%J%" >nul)`), name + ' files failed jobs apart');
-  assert(w.includes(`pushd ${dir}`));
+  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%~dp0${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
 }
 const watcher = read(path.join(PC, 'watcher.bat'));
-assert(watcher.indexOf('-Build tools_live') > 0 && watcher.indexOf('-Build tools_live') < watcher.indexOf('move /y "queue\\%J%" "queue\\running\\%J%"'), 'the main watcher refreshes tools_live before a job');
-assert(watcher.indexOf('-Build build') > 0 && watcher.indexOf('-Build build') < watcher.indexOf('move /y "queue\\%J%" "queue\\running\\%J%"'), 'the main watcher refreshes build\\tools between jobs');
+assert.match(watcher, /call :refresh_tools\nif errorlevel 1 goto tools_blocked[\s\S]*?goto claim_job/, 'the main watcher requires usable tools before claiming');
+assert.match(watcher, /\n:refresh_tools\n[\s\S]*?-Build tools_live[\s\S]*?-Build build[\s\S]*?exit \/b 0\n:claim_job/, 'the main watcher refreshes tools_live and build tools between jobs');
+const queueFinish = common.slice(common.indexOf('function Complete-QueueJob('), common.indexOf('function Recover-Queue('));
+assert.match(common, /\$code = \[int\]\$args\[3\][\s\S]*?Complete-QueueJob \$root \$job \$stream \$code \$kind/, 'queue-finish sends the real exit to the filing code');
+assert.match(queueFinish, /\$destination = if \(\$code -eq 0\) \{ 'done' \}\s+elseif \(\(Test-RetryKind \$kind\) -and \$attempt -lt 3 -and [^\n]+\{ 'queued' \}\s+else \{ 'failed' \}/, 'only known failures below the retry limit can avoid the failed folder');
+assert.match(queueFinish, /Save-State \$state \$record -NoBackup[\s\S]*?\[IO\.File\]::Move\(\$job\.FullName, \(Join-Path \$root \$state\.target\)\)/, 'the helper records the verdict before moving to the chosen folder');
+assert.match(queueFinish, /"finished, exit \$code"[\s\S]*?\$line = "[^\n]+\$prefix[^\n]+"[\s\S]*?\$bytes = \$utf8\.GetBytes\(\$line \+ \[Environment\]::NewLine\)\n  \$stream\.Write/, 'the helper writes the exit code to the queue log');
 pass('watchers log the exit code and move failed jobs to the failed folder; the main one refreshes tools between jobs');
 
 const tmo = read(path.join(PC, 'tmo.bat'));
@@ -124,7 +130,6 @@ assert(ship.includes('if exist "%V%\\tools_live\\" if not defined TMO_OK set "FA
 assert(read(path.join(ROOT, 'contrib/opus/tools/run_all_checks.js')).includes("TMO_OWN_COPY: '1'"), 'the standing checks test this checkout');
 pass('every tmo.bat outside tools_live hands its step to the canonical watchdog');
 
-const common = read(path.join(PC, 'runner_common.ps1'));
 const pre = common.slice(common.indexOf("elseif ($mode -eq 'preflight-tools')"), common.indexOf("elseif ($mode -eq 'model')"));
 for (const tool of ['godot', 'blender', 'ffmpeg', 'node', 'pil']) assert(pre.includes(`'${tool}'`), 'preflight knows ' + tool);
 assert(/if \(\$missing\.Count\) \{ exit 2 \}/.test(pre), 'preflight exits 2 on a missing tool');

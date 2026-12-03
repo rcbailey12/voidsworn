@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
 const { assess } = require('./pr_checks');
-const { select, checksForShard } = require('./select_checks');
+const { select, checksForShard, a16InputChanged } = require('./select_checks');
 
 // One routing table. The YAML push triggers are just envelopes. A manual checks dispatch may still test any branch.
 const BRANCHES = [
@@ -42,11 +42,13 @@ function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = 
   const selection = select(forceFull ? [] : paths, area && !forceFull);
   const docs = classify(paths);
   const trusted = main || Boolean(prHead);
-  const game = eligible && trusted && ahead && (forceFull || !docs.docsOnly);
+  const canRun = eligible && trusted && ahead;
+  const game = canRun && (forceFull || !docs.docsOnly);
+  const a16 = canRun && (main || forceFull || a16InputChanged(paths));
   const rules = game && selection.rules;
   const outputs = {
     eligible, main_sha: pin, pr_head_sha: prHead,
-    run_standing: eligible, run_parity: rules, run_rules_safety: rules, run_game: game, run_a16: game,
+    run_standing: eligible, run_parity: rules, run_rules_safety: rules, run_game: game, run_a16: a16,
     run_campaign_reads: game && !rules,
     game_mode: game ? selection.gameMode : 'none',
     game_shards: JSON.stringify(game ? selection.gameShards : []),
@@ -59,7 +61,7 @@ function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = 
     !trusted ? 'No open PR was verified for this exact commit. All Godot jobs skipped.' :
       !ahead ? 'Nothing ahead of pinned main. All Godot jobs skipped.' :
         forceFull ? 'Full checks requested, or the comparison could not be proved.' :
-          docs.docsOnly ? 'Docs-only change: the Godot jobs are skipped. ' + docs.reason :
+          docs.docsOnly ? 'Docs-only change: game and rules jobs are skipped. ' + docs.reason :
             'Code changed: the Godot game checks run. ' + docs.reason,
     ...(game ? selection.why : []),
     ...(outputs.skip_rows ? ['Standing rows skipped: ' + outputs.skip_rows] : []),
@@ -116,7 +118,7 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   const area = areaEnabled(env);
   if (main) {
     const paths = compareMain(env);
-    // Main never skips standing rows or area shards. Only a proved docs-only push waives Godot at all.
+    // Main always runs A16. Only a proved docs-only push waives the game and rules jobs.
     return makePlan({ paths: paths ?? [], main, pin, forceFull: !paths || !classify(paths).docsOnly, area: false });
   }
 

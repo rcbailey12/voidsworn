@@ -7,6 +7,8 @@
 //   - the CLI agrees: --fast --only on an unmarked row prints "SKIP: fast".
 // A plain run still runs every row; that is proven by the delivery run of the
 // suite itself, not inside this test (a nested full run would take minutes).
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { buildChecks, fastSelected, selectionSkips, ROOT } = require('./run_all_checks.js');
@@ -51,14 +53,8 @@ const slowProbe = cliProbe('r1_tests');
 check('CLI: --fast --only r1_tests prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
 
 // Issue 2383: the changes job's --skip-rows list names only real, non-gate rows from tools/ci/select_checks.js.
-// The full row list, as a run on main builds it: a branch push leaves memory_lint_tests out (#2731), which is not a
-// missing selection row.
-const savedEvent = process.env.GITHUB_EVENT_NAME;
-delete process.env.GITHUB_EVENT_NAME;
-const allChecks = buildChecks();
-if (savedEvent !== undefined) process.env.GITHUB_EVENT_NAME = savedEvent;
 for (const name of ROW_GROUPS.flatMap(g => g.rows)) {
-  const row = allChecks.find(c => c.name === name);
+  const row = checks.find(c => c.name === name);
   check('selection row exists and is not a gate: ' + name, Boolean(row) && !row.gate);
 }
 const skips = selectionSkips(checks, 'naming_lint_game, r1_tests');
@@ -67,22 +63,48 @@ check('an empty --skip-rows list skips nothing', selectionSkips(checks, '').size
 const refused = name => { try { selectionSkips(checks, name); return false; } catch (e) { return true; } };
 check('a row the selection never skips is refused', refused('b1_tests'));
 check('an unknown row is refused', refused('no_such_row'));
-// PR 2775: a skippable row the runner already left out (memory_lint_tests on a code-only branch push) is not an error.
-const withoutMemoryLint = allChecks.filter(c => c.name !== 'memory_lint_tests');
-check('a skippable row already left out is ignored, not refused',
-  (() => { try { return selectionSkips(withoutMemoryLint, 'memory_lint_tests, naming_lint_game').size === 1; } catch (e) { return false; } })());
-check('an unknown row is still refused when a left-out row is listed',
-  (() => { try { selectionSkips(withoutMemoryLint, 'memory_lint_tests, no_such_row'); return false; } catch (e) { return true; } })());
+check('a selector row missing from the runner is refused',
+  (() => { try { selectionSkips(checks.filter(c => c.name !== 'memory_lint_tests'), 'memory_lint_tests'); return false; } catch (e) { return true; } })());
 check('a gate row is refused', (() => { try { selectionSkips([{ name: 'naming_lint_game', gate: true }], 'naming_lint_game'); return false; } catch (e) { return true; } })());
-function cliRun(args) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), ...args],
-    { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
+function cliRun(args, env = process.env, script = path.join(__dirname, 'run_all_checks.js')) {
+  const r = spawnSync(process.execPath, [script, ...args],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 120000 });
   return { status: r.status, output: (r.stdout || '') + (r.stderr || '') };
 }
 const skipProbe = cliRun(['--only', 'naming_lint_game', '--skip-rows', 'naming_lint_game']);
 check('CLI: a selection skip prints its reason and passes', skipProbe.status === 0 && /^SKIP: naming_lint_game .*naming lint not needed/m.test(skipProbe.output));
 const badProbe = cliRun(['--only', 'b1_tests', '--skip-rows', 'b1_tests']);
 check('CLI: a skip outside the selection fails before any row runs', badProbe.status === 1 && !/Running b1_tests/.test(badProbe.output));
+
+// Issue 2788: use the same two CLIs as the workflow, under the branch-push environment of #2765.
+// This always runs in the standing suite, including when either the selector or the runner changes.
+const branch = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/codex/issue-2788' };
+const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
+  'janitor_r455_tests', 'runner_job_tests'];
+const bookkeepingRows = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'];
+const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skip-row-plan-'));
+const changedFile = path.join(fixtureDir, 'changed.txt');
+try {
+  for (const [label, changed, expected] of [
+    ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...bookkeepingRows]],
+    ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, 'r1_tests', ...bookkeepingRows]],
+    ['tools only', 'tools/pc/runner.ps1', ['naming_lint_game', ...bookkeepingRows]],
+  ]) {
+    fs.writeFileSync(changedFile, changed + '\n');
+    const plan = cliRun([changedFile], branch, path.join(ROOT, 'tools/ci/select_checks.js'));
+    const skipRows = /^skip_rows=(.*)$/m.exec(plan.output)?.[1];
+    check('selector CLI: ' + label + ' outputs the fixed skip list', plan.status === 0 && skipRows === expected.join(','));
+    if (skipRows === undefined) continue;
+    const dry = cliRun(['--dry-run', '--skip-rows', skipRows], branch);
+    const skipped = [...dry.output.matchAll(/^([^\r\n]+) \| SKIP \| SKIP: /gm)].map(m => m[1]);
+    check('standing CLI: ' + label + ' dry-run skips exactly those rows and starts none',
+      dry.status === 0 && skipped.sort().join(',') === expected.sort().join(',') &&
+      /^b1_tests \| RUN$/m.test(dry.output) && !/^Running /m.test(dry.output));
+  }
+} finally {
+  fs.rmSync(changedFile, { force: true });
+  fs.rmdirSync(fixtureDir);
+}
 
 if (failures.length) {
   console.log('FAIL: fast selection broken: ' + failures.join('; '));

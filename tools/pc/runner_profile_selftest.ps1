@@ -55,7 +55,8 @@ function Run-GuardCase($name, $expectedExit, $expectedLog, [switch]$Checks) {
   }
 }
 $saved = @{}
-foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING', 'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT')) {
+foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING',
+    'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT', 'PC_TEST_AGENT_SETUP_FAIL_FILE')) {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $passed = $false
@@ -66,6 +67,7 @@ try {
   $env:PC_RUNNER_TEST = '1'
   $env:PC_TEST_PROFILE_PLAYING = '1'
   $env:FIX_GODOT = $Godot
+  $env:PC_TEST_AGENT_SETUP_FAIL_FILE = Join-Path $fixture 'orphan-pids.txt'
   $null = [IO.Directory]::CreateDirectory($env:PC_RUN_TEMP)
   $env:FIX_PROFILE_PLAYER = Join-Path $env:APPDATA 'Godot\app_userdata\Voidsworn'
   $log = Join-Path $env:FIX_PROFILE_PLAYER 'logs\godot.log'
@@ -93,9 +95,18 @@ exit /b 0
   Write-Fixture (Join-Path $fixture 'agent.ps1') @'
 param([string]$Phase)
 $ErrorActionPreference = 'Stop'
+if ($env:FIX_PROFILE_ACTION -eq 'orphan') {
+  $child = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 30"' -WindowStyle Hidden -PassThru
+  [IO.File]::WriteAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE, "$PID $($child.Id)")
+  $null = $child.WaitForExit(30000)
+  exit 23
+}
 $expected = Join-Path $env:PC_RUN_SCRATCH 'agent-profile'
 if ($env:APPDATA -ne $expected -or $env:LOCALAPPDATA -ne $expected) { throw 'agent inherited the wrong profile' }
 if ($env:TEMP -ne $env:PC_RUN_SCRATCH -or $env:TMP -ne $env:TEMP -or $env:TMPDIR -ne $env:TEMP) { throw 'agent inherited the wrong TEMP' }
+if ($Phase -eq 'agent' -and $env:PC_CODEX_GPU_FAILURE -ne (Join-Path $env:PC_RUN_SCRATCH 'gpu_failure_kind.txt')) {
+  throw 'agent did not inherit the GPU timeout receipt path for this attempt'
+}
 if ($Phase -eq 'agent' -and (Test-Path -LiteralPath (Join-Path $expected 'Godot\app_userdata'))) { throw 'player data was copied into the profile' }
 foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_console.exe')) {
   if ([IO.File]::ReadAllText((Join-Path $expected "Godot\export_templates\4.7.2.stable\$name")) -ne $name) { throw 'missing export template' }
@@ -162,6 +173,14 @@ func _initialize() -> void:
 
   $ownedChange = 'guard FAILED, changed: logs\\godot\.log'
   Run-GuardCase quiet-leak 14 $ownedChange
+  Run-GuardCase orphan 14 'fixture setup failed after the agent and its grandchild started'
+  foreach ($processId in ([IO.File]::ReadAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE) -split ' ')) {
+    Assert-Test (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) "orphan process $processId survived failure"
+  }
+  $treeLog = [IO.File]::ReadAllText((Join-Path $fixture 'out-orphan\result.txt'))
+  Assert-Test ($treeLog -match '(?s)agent tree verified empty .* [3-9] processes accounted for.*Failed step: agent-run') "agent tree cleanup was not verified before reporting failure: $treeLog"
+  $env:PC_TEST_AGENT_SETUP_FAIL_FILE = ''
+  Write-Output 'PASS failed setup kills the agent batch, its child and grandchild before recording failed'
   Write-Fixture $log $oldLog
   Write-Fixture $save 'player save'
   Write-Fixture $bake 'player cache'
