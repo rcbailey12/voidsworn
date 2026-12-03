@@ -9,21 +9,7 @@
 name: auto-pr
 on:
   push:
-    branches:
-      - 'codex/issue-*'
-      - 'muse/*'         # every one-level Muse branch (muse/<name>; a nested muse/a/b gets none) (Nov 17 audit fix D: muse/look-pass-726 and
-                         # muse/glasswright-family sat with no PR); a scratch branch named muse/wip-<anything> opts out
-      - 'work/issue-*'
-      - 'opus/issue-*'   # Claude worker branches (issue 359); '*' also matches the arm shape opus/issue-<n>-<arm>
-      - 'neon/issue-*'   # Neon (Google AI Pro, GitHub account rcbailey12fortnite-stack, Nov 20 2026, R363): outside reviews into contrib/neon/
-      # A run the PC runner marks partial (the agent stopped at the time cap or exited with an error, issue 377) pushes to
-      # <branch>-partial and must open no pull request. A '!' pattern after the patterns above takes those branches back out.
-      - '!codex/issue-*-partial'
-      - '!work/issue-*-partial'
-      - '!opus/issue-*-partial'
-      - '!neon/issue-*-partial'
-      - '!muse/wip-*'
-      # Keep these '!' lines in step with checks.yml (issue 1488); contrib/opus/tools/workflow_config_tests.js checks both.
+    branches-ignore: [main]  # Static push envelope; plan.js owns branch policy.
   # stale_work.yml starts this for a job branch whose push opened no PR (a GitHub outage, Nov 25: 2148 and 2149).
   # Dispatch on main so older orphan branches need not contain this workflow.
   workflow_dispatch:
@@ -39,11 +25,31 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
-  pull-requests: write
 jobs:
-  open-pr:
-    # A merged PR's branch is deleted (delete_branch_on_merge), and a deletion is a push with no head commit.
+  route:
     if: ${{ !cancelled() && !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      open_pr: ${{ steps.route.outputs.open_pr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - id: route
+        env:
+          BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
+        run: node trusted-main/tools/ci/plan.js --auto-pr "$BRANCH"
+  open-pr:
+    needs: route
+    if: needs.route.outputs.open_pr == 'true'
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ubuntu-latest
     # A hung gh call used to hold a runner for the default 360 minutes (issue 1488, audit GH-06).
     timeout-minutes: 5
@@ -62,8 +68,6 @@ jobs:
           # 1488). One list for both paths below (opus_check_594) and for main_commit_lint.yml.
           STANDING: '256 906'
         run: |
-          # Second line of defence for partial runs (issue 377): never open a pull request for a -partial branch.
-          case "$BRANCH" in *-partial) echo "partial run branch $BRANCH: no pull request (issue 377)"; exit 0 ;; esac
           # Any closing word before ANY standing issue becomes "Refs", whichever branch or issue the PR is for (opus_check_594
           # condition 1: a runner commit saying "Closes #256" on another issue's branch would close 256 on merge).
           guard_standing() {
@@ -159,11 +163,9 @@ jobs:
             cat body-end.md >> body-short.md
             mv body-short.md body.md
           }
-          # A dispatch can name any branch. Use the push allowlist before any lookup.
+          # The route job has already checked the branch, including manual dispatch.
           HEAD_SHA="$GITHUB_SHA"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            case "$BRANCH" in codex/issue-*|work/issue-*|opus/issue-*|neon/issue-*|muse/*) ;; *) echo "not a job branch: $BRANCH"; exit 0 ;; esac
-            case "$BRANCH" in muse/wip-*|*/*/*) echo "not a job branch: $BRANCH"; exit 0 ;; esac
             HEAD_SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
             TITLE=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq .commit.message)
           else

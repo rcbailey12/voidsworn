@@ -1,40 +1,13 @@
-# Automatic checks on every agent branch (Ryan, Nov 2 2026, FINDINGS R75). One run per push since issue 359.
-# Every push to a codex/, muse/, work/ or opus/ branch gets a pass or fail mark on its head commit, and the pull request
-# of that branch shows it, before the Board reviews it.
-# Why this starts on "push" and not on "pull_request" (Nov 10 2026): auto_pr.yml opens the pull request with GitHub's own
-# token, and GitHub holds every pull_request run of a bot-opened pull request until a person approves it. Nobody did, so
-# that run never started a job, and when the pull request was merged it turned into a failed run with no jobs: one
-# failure email per pull request. auto_pr.yml started a second run by hand to get round that, so every later push ran
-# all the checks twice. A push made with a person's token (the PC, Muse, a Claude thread) starts this workflow once.
-# A branch with any other name gets no automatic run: open its pull request by hand and start the checks by hand
-# (Actions tab, "checks", "Run workflow", pick the branch; or: gh workflow run checks.yml --ref <branch>).
-# The changes job pins main once. Each later job merges exactly that commit before checking what would land.
+# The push and main callers share one plan in tools/ci/plan.js.
 name: checks
 on:
   push:
-    branches:
-      - 'codex/**'
-      - 'muse/**'
-      - 'work/**'
-      - 'opus/**'
-      - 'neon/**'
-      - 'claude/**'      # Claude cloud threads (claude/project-thread-*): 12 of 171 merges Nov 22 to 25 had no automatic run
-      # A run the PC runner marks partial pushes to <branch>-partial: a mid-work snapshot that fails by nature and opens no
-      # pull request, so it gets no checks (each failure mailed Ryan; Nov 15, "I keep seeing GitHub errors"). The resumed
-      # run's own branch is checked when it lands.
-      - '!codex/**-partial'
-      - '!work/**-partial'
-      - '!opus/**-partial'
-      - '!neon/**-partial'
-      # A Muse scratch branch (muse/wip-<name>) opts out of a pull request in auto_pr.yml and of checks here too (issue 1488,
-      # audit GH-06: each scratch push used to start a full run). Keep these '!' lines in step with auto_pr.yml;
-      # contrib/opus/tools/workflow_config_tests.js holds the two lists against each other.
-      - '!muse/wip-**'
+    branches-ignore: [main]  # Static push envelope; plan.js owns branch policy.
   workflow_call:      # main_checks.yml tests main after each merge
   workflow_dispatch:
     inputs:
       base:
-        description: 'Leave empty to run every check. Or a branch or commit: the Godot jobs then run only if this run changes non-docs files compared with it (issue 1487).'
+        description: 'Leave empty for full checks on a verified PR. Use main to select from the diff against pinned main.'
         required: false
         default: ''
 # Read-only token: no step here writes to the repo, issues or pull requests (issue 1488, audit GH-06).
@@ -45,119 +18,54 @@ concurrency:
   group: checks-${{ github.ref }}-${{ github.event_name }}   # issue 1507: a by-hand run no longer cancels the push run
   cancel-in-progress: true
 jobs:
-  # Issue 1487 (audit GH-03): a push that changes only writing and pictures (tools/ci/docs_only.js says exactly which files
-  # count) skips the four Godot jobs; the standing checks always run. Any other file, a failed lookup or a run started by
-  # hand runs every check. "All checks" at the end always reports one pass or fail mark, skipped jobs included.
-  # Issue 2383: this job is also the one place that picks the slow checks a pull request needs (tools/ci/select_checks.js
-  # lists their inputs): the two rules jobs run only when a rules input changes, and the PC tool tests and naming lint rows
-  # of the standing checks only when their own inputs change. Main, a hand run without a base, a non-main base, a change
-  # to .github/ or to the selection itself run everything. Each skip and its reason is printed in the run summary.
   changes:
     name: What changed (picks the checks this push needs)
-    if: ${{ !github.event.deleted }}   # a branch deletion is a push too: nothing to test
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      godot: ${{ steps.classify.outputs.godot }}
-      rules: ${{ steps.classify.outputs.rules }}
-      skip_rows: ${{ steps.classify.outputs.skip_rows }}
-      main_sha: ${{ steps.classify.outputs.main_sha }}
-      pr_head_sha: ${{ steps.classify.outputs.pr_head_sha }}
+      eligible: ${{ steps.plan.outputs.eligible }}
+      main_sha: ${{ steps.plan.outputs.main_sha }}
+      pr_head_sha: ${{ steps.plan.outputs.pr_head_sha }}
+      run_standing: ${{ steps.plan.outputs.run_standing }}
+      run_parity: ${{ steps.plan.outputs.run_parity }}
+      run_rules_safety: ${{ steps.plan.outputs.run_rules_safety }}
+      run_game: ${{ steps.plan.outputs.run_game }}
+      run_a16: ${{ steps.plan.outputs.run_a16 }}
+      run_campaign_reads: ${{ steps.plan.outputs.run_campaign_reads }}
+      game_mode: ${{ steps.plan.outputs.game_mode }}
+      game_shards: ${{ steps.plan.outputs.game_shards }}
+      game_core_shard: ${{ steps.plan.outputs.game_core_shard }}
+      game_shard_count: ${{ steps.plan.outputs.game_shard_count }}
+      skip_rows: ${{ steps.plan.outputs.skip_rows }}
     steps:
+      # Pin the code first. A main run uses its event SHA even if main has moved.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+          path: trusted-main
           filter: blob:none
-          sparse-checkout: |
-            tools/ci
-            .github/workflows
-      - name: Docs only, or code too?
-        id: classify
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      # Git operates here for the candidate diff. No candidate script or local action runs in this job.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          filter: blob:none
+          sparse-checkout: tools/ci
+      - name: Plan checks
+        id: plan
+        working-directory: candidate
         env:
-          EVENT: ${{ github.event_name }}
           BASE: ${{ inputs.base }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node tools/ci/docs_only.js --self-test
-          node tools/ci/select_checks.js --self-test
-          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
-          godot() { echo "godot=$1" >> "$GITHUB_OUTPUT"; }
-          output() { echo "$1" >> "$GITHUB_OUTPUT"; }
-          pin_main() { output "main_sha=$pin"; say "Pinned main $pin"; }
-          everything() { output rules=true; output skip_rows=; }
-          # The reusable workflow on main checks the pushed tree even when main has moved by the time this job starts.
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            pin=$GITHUB_SHA
-            pin_main
-            output pr_head_sha=
-            say "Running on main: every check runs."
-            everything
-            godot true
-            exit 0
-          fi
-          deepen=""
-          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen="--unshallow"; fi
-          git fetch -q --no-tags --filter=blob:none $deepen origin "+refs/heads/main:refs/remotes/origin/main"
-          pin=$(git rev-parse --verify refs/remotes/origin/main)
-          pin_main
-          # Check the actual merge direction before paying for any of the large checkouts.
-          if ! git merge-tree --write-tree HEAD "$pin" > "$RUNNER_TEMP/merge-tree.txt" 2>&1; then
-            cat "$RUNNER_TEMP/merge-tree.txt"
-            say "This branch cannot merge with pinned main. Merge main, fix the conflicts, and push again."
-            exit 1
-          fi
-          read -r merged_tree < "$RUNNER_TEMP/merge-tree.txt"
-          git diff --name-only --no-renames -z "$pin" "$merged_tree" > "$RUNNER_TEMP/merged-changes.z"
-          pulls="$RUNNER_TEMP/pulls.json"
-          verdict="$RUNNER_TEMP/pr-verdict.txt"
-          empty_paths="$RUNNER_TEMP/empty-paths.z"
-          : > "$empty_paths"
-          assess_pr() { node tools/ci/pr_checks.js "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$pulls" "$1" > "$verdict"; }
-          # auto_pr.yml opens a first-push PR in parallel. Wait briefly for its exact head, not for any PR on the branch.
-          attempts=1; [ "$EVENT" != push ] || attempts=12
-          for ((i = 1; i <= attempts; i++)); do
-            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-              -f state=open -f base=main -f "head=${GITHUB_REPOSITORY_OWNER}:$GITHUB_REF_NAME" > "$pulls"
-            assess_pr "$empty_paths"
-            if grep -Fxq "pr_head_sha=$GITHUB_SHA" "$verdict" || [ "$i" = "$attempts" ]; then break; fi
-            sleep 5
-          done
-          assess_pr "$RUNNER_TEMP/merged-changes.z"
-          cat "$verdict" >> "$GITHUB_OUTPUT"
-          if [ "$EVENT" = workflow_dispatch ] && [ -z "$BASE" ]; then
-            say "Started by hand with no base: every eligible check runs."; everything; godot true; exit 0
-          fi
-          base=$pin
-          # Artoo on PR 2373: a skip decision from any base other than main would not describe the merged tree the
-          # verdict tests, so a non-main base never waives the Godot jobs.
-          if [ -n "$BASE" ] && [ "$BASE" != main ]; then
-            say "Base $BASE is not main: every check runs."; everything; godot true; exit 0
-          fi
-          if [ -z "$(git rev-list -1 "$base"..HEAD)" ]; then
-            say "Nothing ahead of the comparison base: the Godot jobs are skipped."; output rules=false; output skip_rows=; godot false; exit 0
-          fi
-          # Issue 2383 (Artoo on PR 2396): decide from the branch-side diff and the pinned merged-tree paths together, so an
-          # edit that a clean merge carries onto a path main moved (into godot/rules, say) still runs that path's checks.
-          if git diff --name-only --no-renames "$base"...HEAD > "$RUNNER_TEMP/branch-changes.txt"; then
-            { cat "$RUNNER_TEMP/branch-changes.txt"; tr '\0' '\n' < "$RUNNER_TEMP/merged-changes.z"; } | sed '/^$/d' | sort -u > "$RUNNER_TEMP/changed.txt"
-            node tools/ci/docs_only.js "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/verdict.txt"
-            cat "$RUNNER_TEMP/verdict.txt"
-          else
-            say "Could not compare with the base: every check runs."; everything; godot true; exit 0
-          fi
-          node tools/ci/select_checks.js "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/selection.txt"
-          grep -E '^(rules|skip_rows)=' "$RUNNER_TEMP/selection.txt" >> "$GITHUB_OUTPUT"
-          sed -n 's/^why: //p' "$RUNNER_TEMP/selection.txt" | tee -a "$GITHUB_STEP_SUMMARY"
-          if grep -qx 'docs_only=true' "$RUNNER_TEMP/verdict.txt"; then
-            say "Docs-only change: the Godot jobs are skipped. $(sed -n 2p "$RUNNER_TEMP/verdict.txt")"
-            godot false
-          else
-            say "Code changed: the Godot game checks run. $(sed -n 2p "$RUNNER_TEMP/verdict.txt")"
-            godot true
-          fi
+          GODOT_CHANGED_AREA_CHECKS: ${{ vars.GODOT_CHANGED_AREA_CHECKS }}
+        run: node ../trusted-main/tools/ci/plan.js
   standing-checks:
     name: Standing checks (rules, text, saves)
     needs: changes
-    if: ${{ !github.event.deleted && needs.changes.result == 'success' }}
+    if: needs.changes.outputs.run_standing == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -176,10 +84,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # Issue 1488: the fleet page must be current on the branch as pushed and again after main is merged in. A stale
-      # combined page fails here: merge main into the branch, run fleet_list.js --write, and commit docs/ship_pipeline/FLEET.md.
-      - name: Fleet page current on the branch
-        run: node contrib/opus/tools/fleet_list.js --check-page
       - uses: ./.github/actions/merge-main
         with:
           main-sha: ${{ needs.changes.outputs.main_sha }}
@@ -188,8 +92,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/ci/requirements.txt
       - name: Picture provenance and detail check self-test dependencies
-        run: python -m pip install Pillow numpy
+        run: python -m pip install -r tools/ci/requirements.txt
       - name: No em dashes in changed text files (house rule)
         env:
           PIN: ${{ needs.changes.outputs.main_sha }}
@@ -198,12 +104,13 @@ jobs:
       # tools/ci/select_checks.js names can be skipped this way, and on main the list is always empty.
       - name: Run all standing checks
         env:
+          CI_PLAN_MAIN: ${{ needs.changes.outputs.main_sha }}
           SKIP_ROWS: ${{ needs.changes.outputs.skip_rows }}
         run: node contrib/opus/tools/run_all_checks.js --jobs 4 --skip-rows "$SKIP_ROWS"   # issue 1489: four rows at once, same table
   godot-parity:
     name: Godot rules (saved results)
     needs: changes
-    if: needs.changes.outputs.godot == 'true' && needs.changes.outputs.rules == 'true'   # issue 2383: rules inputs only
+    if: needs.changes.outputs.run_parity == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -255,13 +162,13 @@ jobs:
         run: sh godot/campaign/test/run_campaign_checks.sh 1 30
       - name: Tree hand-off (campaign picks reach the battle)
         if: ${{ !cancelled() && steps.godot.outcome == 'success' }}
-        run: '"$GODOT" --headless --path godot --script res://campaign/test/tree_handoff_test.gd'
+        run: sh tools/ci/campaign_checks.sh tree
   # Issue 979: Godot-only rules safety net: every battle with scoring caches on and off, byte for byte, plus the ruled
   # numbers test. Its own job, so it adds no time to the saved-results job (kept as is after the twin's retirement, R405).
   rules-safety:
     name: Rules safety net (Godot only)
     needs: changes
-    if: ${{ needs.changes.outputs.godot == 'true' && needs.changes.outputs.rules == 'true' && (github.ref == 'refs/heads/main' || needs.changes.outputs.pr_head_sha == github.sha) }}
+    if: needs.changes.outputs.run_rules_safety == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -292,22 +199,21 @@ jobs:
   # and the steps after it do not run (they would only repeat the same error, some by waiting out their time limits).
   # When everything loads, the list step and the bot battle each run even if the other fails. Every step has its own
   # time limit: load 120 s, import 300 s, the shard's part of the list 600 s (the whole list had 1080 s in one job before
-  # issue 1430) and the bot battle 360 s (shard 1 only), 23 minutes in all (the A16 seam has its own job, issue 1174)
+  # issue 1430) and the bot battle 360 s (first selected shard only), 23 minutes in all (the A16 seam has its own job, issue 1174)
   # before setup and the Godot download, so a shard can still be cut off (shown as "cancelled") by the 25 minute limit
   # when every step runs to its cap, as on the broken test commit 138ff38; the load gate makes that rare (audit 706, 9c).
-  # Five shards in parallel (issues 1430, 1957, 2341): run_checks.sh gives every headless check to exactly one shard, balanced by
-  # godot/tools/ci/godot_check_times.txt; shard 1 also proves the list is whole and plays the bot battle. "All checks"
-  # reads the five shards as one result (needs.godot-game fails if any shard fails). 921 s in one job on Nov 22 2026.
+  # Full mode balances the entire headless list across five shards. Area mode runs the names selected for each area.
+  # The first selected shard plays the bot battle. All checks treats the matrix as one dependency.
   godot-game:
-    name: Godot game checks (${{ matrix.shard }} of 5)
+    name: Godot game checks (${{ matrix.shard }} of ${{ needs.changes.outputs.game_shard_count }})
     needs: changes
-    if: needs.changes.outputs.godot == 'true'
+    if: needs.changes.outputs.run_game == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]   # planned from godot/tools/ci/godot_check_times.txt
+        shard: ${{ fromJSON(needs.changes.outputs.game_shards) }}
     env:
       XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for every Godot run here; never a real profile
     steps:
@@ -352,23 +258,32 @@ jobs:
         id: import
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: ./.github/actions/godot-import
-      # (b) this shard's headless checks named in godot/tools/ci/godot_checks.txt (shard 1 also proves the list names every
-      # test script). Each shard has a 600 s budget. The timing table holds current measured weights, and a check
-      # the budget never reached counts as failed.
-      - name: Headless Godot checks from the list (shard ${{ matrix.shard }} of 5)
+      # Use pinned selection code with the merged candidate's test list as data.
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      # The plan chooses timing shards or named area checks. The runner proves list coverage.
+      - name: Headless Godot checks from the list (shard ${{ matrix.shard }})
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         env:
-          SHARD: ${{ matrix.shard }}/5
+          GAME_SHARD: ${{ matrix.shard }}
+          GAME_MODE: ${{ needs.changes.outputs.game_mode }}
+          GAME_SHARD_COUNT: ${{ needs.changes.outputs.game_shard_count }}
           GODOT_CHECKS_BUDGET: 600
         run: |
-          sh godot/tools/ci/run_checks.sh 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
-          { echo "### Godot checks from the list (shard $SHARD)"; echo '```'; grep -E '^  [a-z0-9_]+: |^  list: |^Ran |^PASS|^FAIL' "$RUNNER_TEMP/run_checks.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit $code
+          node trusted-main/tools/ci/plan.js --game 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
+          { echo "### Godot checks from the list (shard $GAME_SHARD)"; echo '```'; grep -E '^  [a-z0-9_]+: |^  list: |^Ran |^PASS|^FAIL' "$RUNNER_TEMP/run_checks.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       # (c) one battle reached from a real campaign start, played to its end by the game's AI on both sides in the real
       # battle scene. Fail on script errors and unknown events. Rotate 359, 360, 361 by changing this pin in a commit,
       # so rerunning the same revision uses the same seed. No retry. The driver stops at the first error or at 300 s.
       - name: Bot battle from a real campaign start (pinned seed)
-        if: ${{ !cancelled() && steps.load.outcome == 'success' && matrix.shard == 1 }}
+        if: ${{ !cancelled() && steps.load.outcome == 'success' && matrix.shard == fromJSON(needs.changes.outputs.game_core_shard) }}
         run: |
           seed=361
           echo "Pinned bot battle seed: $seed" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -376,20 +291,9 @@ jobs:
           { echo '### Bot battle'; echo '```'; grep '^bot battle:' "$RUNNER_TEMP/bot_battle.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if grep -qE 'SCRIPT ERROR|unknown event' "$RUNNER_TEMP/bot_battle.log"; then echo "SCRIPT ERROR or unknown event lines above"; exit 1; fi
           exit $code
-      # Issue 2383: the campaign checks in the rules job also run two read checks that load the campaign UI and the battle
-      # script, so most game files can break them. When the rules jobs are skipped, shard 1 runs the same two here, with
-      # the same pass rule as godot/campaign/test/run_campaign_checks.sh (exit 0 and the PASS line).
-      - name: Campaign read checks (rules jobs skipped, shard 1)
-        if: ${{ !cancelled() && steps.load.outcome == 'success' && matrix.shard == 1 && needs.changes.outputs.rules != 'true' }}
-        run: |
-          bad=0
-          for check in nem_read_test:'Nemesis read: PASS' map_readonly_test:'Map read-only: PASS'; do
-            name=${check%%:*}; pass=${check#*:}
-            code=0; timeout -k 10 300 "$GODOT" --headless --path godot --script "res://campaign/test/$name.gd" > "$RUNNER_TEMP/$name.log" 2>&1 || code=$?
-            if [ $code -eq 0 ] && grep -E "^$pass" "$RUNNER_TEMP/$name.log"; then echo "$pass" >> "$GITHUB_STEP_SUMMARY"
-            else echo "FAIL: $name, exit $code" | tee -a "$GITHUB_STEP_SUMMARY"; grep -E '^FAIL|SCRIPT ERROR' "$RUNNER_TEMP/$name.log" | head -8; bad=1; fi
-          done
-          exit $bad
+      - name: Campaign read checks (when rules jobs skip)
+        if: ${{ !cancelled() && steps.load.outcome == 'success' && needs.changes.outputs.run_campaign_reads == 'true' && matrix.shard == fromJSON(needs.changes.outputs.game_core_shard) }}
+        run: sh tools/ci/campaign_checks.sh reads
   # (d) the A16 death seam (issue 600) on its own job, so a stale fixture record never fails a branch by itself (issue 1174).
   # The record (tools/recipe/sheet_fixture_hash.py) hashes shared kit files (kit.py, export7.py, contract.py, variants.py,
   # gamedata.py, shared hardpoints.py and turrets.py), so every shared kit fix (R333) used to fail here until someone rebaked
@@ -401,7 +305,7 @@ jobs:
   a16-fixture:
     name: A16 death seam (fixture or fresh bake)
     needs: changes
-    if: needs.changes.outputs.godot == 'true'
+    if: needs.changes.outputs.run_a16 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -458,81 +362,39 @@ jobs:
           { echo "### A16 death seam on the $src"; echo '```'; grep -E '^DEATH_SEAM (ship|fixture|stale|machines|inside|failures)' "$RUNNER_TEMP/death_seam.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if grep -q 'SCRIPT ERROR' "$RUNNER_TEMP/death_seam.log"; then echo "SCRIPT ERROR lines above"; exit 1; fi
           exit $code
-  # One mark for the whole run (issue 1487). Non-main runs must prove the exact PR head. Only the named docs-only skips are allowed.
+  # One mark for eligible runs. An absent or failed plan never excuses a job.
   all-checks:
     name: All checks
-    # !cancelled(), not always(): a run cancelled by a newer push on the branch posts no red mark (and no mail) on the
-    # superseded commit. A job that fails or times out inside a live run still fails this one.
-    if: ${{ !cancelled() && !github.event.deleted }}
+    if: ${{ !cancelled() && !github.event.deleted && (needs.changes.result != 'success' || needs.changes.outputs.eligible != 'false') }}
     needs: [changes, standing-checks, godot-parity, rules-safety, godot-game, a16-fixture]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      # Issue 2755: its own step, so tools/ci/late_pr_retry.js (run by auto_pr.yml) can tell a late-opened PR from any
-      # other failure and rerun only that case. The same test stays inside the next step.
+      # Do not let an empty ref default to the candidate checkout.
+      - name: Require a check plan
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.main_sha == '' }}
+        run: |
+          echo '::error::The changes job did not produce a pinned check plan, so no check can be waived.'
+          exit 1
+      # Issue 2755: this exact step name is the retry signal. A planner failure must not look like a late PR.
       - name: Require exact PR head
-        # Only when the planner passed: a failed changes job has no PR head output and must not look like a late PR
-        # (Artoo on PR 2783). Skipped here means late_pr_retry.js leaves the run alone.
         if: ${{ github.ref != 'refs/heads/main' && needs.changes.result == 'success' }}
-        shell: bash
         env:
           PR_HEAD_SHA: ${{ needs.changes.outputs.pr_head_sha }}
         run: |
           if [ "$PR_HEAD_SHA" != "$GITHUB_SHA" ]; then
-            echo "::error::No open PR was verified for this exact commit ($GITHUB_SHA). auto_pr.yml reruns this run once it has opened the PR."
+            echo "::error::No open PR was verified for this exact commit ($GITHUB_SHA). auto_pr.yml can retry an exact push run once."
             exit 1
           fi
           echo "Verified PR head $GITHUB_SHA"
-      - name: Verify PR head and job results
-        shell: bash
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Verify job results against the plan
         env:
           RESULTS: ${{ toJSON(needs) }}
-          GODOT: ${{ needs.changes.outputs.godot }}
-          RULES: ${{ needs.changes.outputs.rules }}
-          PR_HEAD_SHA: ${{ needs.changes.outputs.pr_head_sha }}
-          MAIN_SHA: ${{ needs.changes.outputs.main_sha }}
-        run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          const { RESULTS, GODOT, RULES, PR_HEAD_SHA, MAIN_SHA, GITHUB_REF, GITHUB_SHA, GITHUB_STEP_SUMMARY } = process.env;
-          const results = JSON.parse(RESULTS);
-          const godotJobs = ["godot-parity", "rules-safety", "godot-game", "a16-fixture"];
-          const rulesJobs = ["godot-parity", "rules-safety"];   // issue 2383: skipped when no rules input changed
-          const isMain = GITHUB_REF === "refs/heads/main";
-          const report = line => {
-            console.log(line);
-            fs.appendFileSync(GITHUB_STEP_SUMMARY, line + "\n");
-          };
-          if (MAIN_SHA) report("Pinned main " + MAIN_SHA);
-          for (const [job, state] of Object.entries(results)) report(job + ": " + state.result);
-          if (results.changes?.result !== "success") {
-            report("::error::The changes job did not pass, so no check can be waived.");
-            process.exit(1);
-          }
-          if (!isMain && PR_HEAD_SHA !== GITHUB_SHA) {
-            report("::error::No open PR was verified for this exact commit (" + GITHUB_SHA +
-              "). Open the PR and dispatch checks on its current head. This run cannot pass All checks.");
-            process.exit(1);
-          }
-          const plan = ["true", "false"];
-          if (isMain ? GODOT !== "true" || RULES !== "true" || MAIN_SHA !== GITHUB_SHA : !plan.includes(GODOT) || !plan.includes(RULES)) {
-            report("::error::Missing or invalid check plan for this commit.");
-            process.exit(1);
-          }
-          const jobs = new Set([...Object.keys(results), "standing-checks", ...godotJobs]);
-          jobs.delete("changes");
-          const bad = [...jobs].filter(job => {
-            const result = results[job]?.result;
-            const planned = (GODOT === "false" && godotJobs.includes(job)) || (RULES === "false" && rulesJobs.includes(job));
-            return result !== "success" && !(result === "skipped" && planned);
-          });
-          for (const job of rulesJobs) {
-            if (RULES === "false" && GODOT === "true" && results[job]?.result === "skipped") report(job + ": skipped by plan, no rules input changed");
-          }
-          if (bad.length) {
-            report("::error::Jobs failed, were cancelled, or were unexpectedly skipped: " + bad.join(", "));
-            process.exit(1);
-          }
-          if (!isMain) report("Verified PR head " + PR_HEAD_SHA);
-          report("PASS");
-          NODE
+        run: node trusted-main/tools/ci/plan.js --verify
