@@ -1071,8 +1071,7 @@ function Get-QueueDispatchHold($root, $job) {
         (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
   }
 }
-function Test-QueueWorker($root, $name) {
-  $state = Get-QueueState (Join-Path $root "logs/$name.status.json")
+function Test-QueueWorker($state) {
   if ($state.status -ne 'running' -or -not $state.worker) { return $false }
   $worker = Get-Process -Id ([int]$state.worker.pid) -ErrorAction SilentlyContinue
   if (-not $worker) { return $false }
@@ -1095,10 +1094,20 @@ function Recover-Queue($queue, [switch]$AllowOverlap) {
       continue
     }
     $gpuMode = if ($AllowOverlap) { Get-QueueGpuMode $job }
-    if ($gpuMode -and (Test-QueueWorker $root $job.Name)) {
-      Write-Host "queue recovery kept $($job.Name): GPU worker is active"
-      $result = [Math]::Max($result, 3)
-      continue
+    if ($gpuMode) {
+      $state = Get-QueueState (Join-Path $root "logs/$($job.Name).status.json")
+      if ($state.status -eq 'running' -and -not $state.worker) {
+        # Older detached workers close their log before a separate queue-finish call.
+        # Without a saved identity we cannot distinguish that gap from a dead worker.
+        Write-Host "queue recovery kept $($job.Name): letting legacy GPU worker file its verdict"
+        $result = [Math]::Max($result, 3)
+        continue
+      }
+      if (Test-QueueWorker $state) {
+        Write-Host "queue recovery kept $($job.Name): GPU worker is active"
+        $result = [Math]::Max($result, 3)
+        continue
+      }
     }
     try { $logStream = Open-QueueLog $root $job.Name }
     catch {
