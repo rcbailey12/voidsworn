@@ -248,7 +248,7 @@ Before dispatching K or L, refresh `tools_live` for the same reason. If the
 Board publishes `board/live_lanes.txt`, list `board_k` and `board_l` before
 using those lanes so the janitor treats them as live.
 
-Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
+Every Codex lane waits before claiming an issue if free RAM is under 8 GB (Ryan, Dec 2 2026 23:23 UTC, R539).
 G to L also wait while a solo GPU claim is active or pending. A lane that
 waits logs once and checks again every 60 seconds.
 
@@ -273,6 +273,10 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
+
+Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "MERGE" no-ryan-signoff NOTES_FILE` (R537). Use the full SHA you reviewed and a UTF-8 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The Board and Codex can use the same command with `board` or `codex` in place of `neon`.
+
+Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 

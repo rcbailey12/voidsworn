@@ -15,7 +15,9 @@ the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda). Full playtest a
 (R515). Rough size left (Dec 2): about 60 to 75 agent runs, mostly GPU-bound ship and effects work.
 
 **Runner checks.** Local checks are now a quick smoke (2731, merged); GitHub runs the full suite.
-A job takes about 25 minutes.
+A job takes about 25 minutes. A PR that opens after the push's checks started (All checks fails "No open PR was
+verified") is rerun by auto_pr.yml's late-pr job (Board PR, Dec 3). Keep dispatching checks.yml by hand until one
+late-opened PR goes green without it, then close 2755.
 
 **Phase 0 (last checks, all on the PC GPU, in order):** contrast pilots 2569 (rendering; then one labelled picture per
 hull to Ryan), the 2698 death-vent sheet on PR 2703 at ee3ae0b7 (cameras 170, 60, 26; then Ryan), the 2655 cold-load
@@ -37,7 +39,7 @@ use the PC GPU when it is free or the cloud would be too slow for that item; whe
 hours of heavy work) and an item is quick on cloud CPU (ship geometry, exports, checks, plain bakes), do it in a cloud
 thread. Pair light GPU jobs when memory allows; timing runs stay solo. No rented cloud GPU.
 
-**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB; the queue waits under 8 GB free), and after the Dec 2 Codex reset
+**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB). The PC free-RAM floor is a Board setting, not his ruling, and the scripts disagree today (queue and watcher 8 GB, ramp and runner 6 GB); one number waits on his pick, and after the Dec 2 Codex reset
 cut lane usage and keep the GPU queue full first. Disk about 100 GB free; the janitor aims for about 400 GB (R505).
 Defender skips Downloads\voidsworn_test. OneDrive, NZXT CAM, ChatGPT and Discord were closed Dec 2 to free memory
 (Desktop has ONEDRIVE_NZXT_ON.bat). Stopping processes or changing settings needs Ryan's own typed words. The new Board

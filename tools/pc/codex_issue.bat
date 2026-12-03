@@ -188,8 +188,9 @@ set "TMO_FATAL_PATTERN="
 set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_COMPLETE_FILE="
-if not "%AGENT_GUARD_EXIT%"=="0" goto :probefail
-set /p CX=<"%O%\exit.txt" || goto :probefail
+if not "%AGENT_GUARD_EXIT%"=="0" goto :agentfail
+set "CX="
+set /p CX=<"%O%\exit.txt" || goto :agentfail
 echo codex exit %CX% >> "%O%\result.txt"
 if not "%CX%"=="0" if exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" goto :probefail
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
@@ -331,6 +332,15 @@ popd
 exit /b 6
 :profilefail
 echo game profile check failed: nothing committed or pushed by the runner >> "%O%\result.txt"
+goto :probefail
+:agentfail
+echo agent phase did not return a verified exit receipt ^(supervisor exit %AGENT_GUARD_EXIT%^) >> "%O%\result.txt"
+%COMMON% agent-stop "%O%"
+if errorlevel 1 (
+  echo agent tree could not be verified empty, leaving the run open >> "%O%\result.txt"
+  popd
+  exit /b 14
+)
 :probefail
 if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 if exist "%R%\CODEX_TASK.md" move /y "%R%\CODEX_TASK.md" "%O%\CODEX_TASK.md" >> "%O%\result.txt" 2>&1

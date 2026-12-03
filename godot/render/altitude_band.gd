@@ -98,10 +98,10 @@ static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, p
 # One altitude solve for the whole set of neighbours. Each time slice has a set
 # of open lanes cut out by the swept boxes. Walk connected lanes, then ease the
 # altitude knots inside the intersections so blending can't reintroduce a clip.
-static func clearance_profile(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float) -> Dictionary:
+static func clearance_profile(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, pos_only_at := Callable()) -> Dictionary:
 	var none := {"height": PackedFloat32Array(), "lead": 0.0}
 	var count := maxi(ceili(duration * 45.0), 3)
-	var slices := _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, 0.0)
+	var slices := _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, 0.0, INF, pos_only_at)
 	var wanted: PackedFloat32Array = slices["wanted"]
 	var lanes: Array = slices["lanes"]
 	var clear := true
@@ -123,14 +123,14 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	if bounds.is_empty():
 		lead = 0.8
 		count = maxi(ceili((duration + 2.0 * lead) * 45.0), 3)
-		slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead)
+		slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, INF, pos_only_at)
 		wanted = slices["wanted"]
 		bounds = _choose_lanes(slices["lanes"], wanted)
 		if bounds.is_empty() and not is_inf(ram_at):
 			# Keep the earlier sweep even when an obstacle borders the impact leg.
 			# Give the hull room to settle onto the original approach before contact.
 			for pin_at: float in [lerpf(ram_at, duration, 0.55), duration]:
-				slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, pin_at)
+				slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, pin_at, pos_only_at)
 				wanted = slices["wanted"]
 				bounds = _choose_lanes(slices["lanes"], wanted)
 				if not bounds.is_empty():
@@ -160,33 +160,138 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	return {"height": height, "lead": lead}
 
 
-static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF) -> Dictionary:
-	var poses: Array = []
+static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF, pos_only_at := Callable()) -> Dictionary:
+	var full_poses: Array = []
+	full_poses.resize(count + 1)
 	var wanted := PackedFloat32Array()
+	wanted.resize(count + 1)
 	var lanes: Array = []
+	lanes.resize(count)
 	var dt := (duration + 2.0 * lead) / count
-	var approach_obstacles := obstacles.filter(func(box: Dictionary) -> bool: return not box.get("ram_target", false)) if not is_inf(ram_at) else obstacles
+	var has_ram := not is_inf(ram_at)
+	var approach_obstacles := obstacles.filter(func(box: Dictionary) -> bool: return not box.get("ram_target", false)) if has_ram else obstacles
+	var radius := Vector2(half.x, half.z).length()
+	var use_fast := pos_only_at.is_valid()
+	var fast_pos := PackedVector3Array()
+	var fast_shift := PackedFloat32Array()
+	var fast_scale := PackedFloat32Array()
+	var fast_turn := PackedFloat32Array()
+	var obs_count := 0
+	var obs_x := PackedFloat32Array()
+	var obs_z := PackedFloat32Array()
+	var obs_r := PackedFloat32Array()
+	var obs_cut := PackedFloat32Array()
+	var obs_reach := PackedFloat32Array()
+	var half_sum := half.x + half.z
+	if use_fast:
+		fast_pos.resize(count + 1)
+		fast_shift.resize(count + 1)
+		fast_scale.resize(count + 1)
+		fast_turn.resize(count + 1)
+		obs_count = obstacles.size()
+		obs_x.resize(obs_count)
+		obs_z.resize(obs_count)
+		obs_r.resize(obs_count)
+		obs_cut.resize(obs_count)
+		obs_reach.resize(obs_count)
+		for oi in obs_count:
+			var box: Dictionary = obstacles[oi]
+			var op: Vector3 = box["pos"]
+			var ext: Vector3 = box["half"]
+			var r_obs := Vector2(ext.x, ext.z).length()
+			obs_x[oi] = op.x
+			obs_z[oi] = op.z
+			obs_r[oi] = r_obs
+			obs_cut[oi] = ext.x + ext.z + 8.0
+			# flat_gap(A, B) <= S implies |delta| <= rA + rB + (sqrt(2) - 1) * min(rA, rB) + sqrt(2) * S.
+			obs_reach[oi] = r_obs + radius + 0.415 * minf(r_obs, radius) + 1.415 * SIDE_MARGIN
 	for i in count + 1:
 		var at := clampf(i * dt - lead, 0.0, duration)
-		var pose: Array = pose_at.call(at)
-		poses.append(pose)
-		wanted.append((pose[0] as Vector3).y)
-	var radius := Vector2(half.x, half.z).length()
+		if use_fast:
+			# Immutable fast endpoint data: [unshifted_pos, non-negative shift_bound, scale, optional max_turn_rate].
+			var fast: Array = pos_only_at.call(at)
+			var fp: Vector3 = fast[0]
+			fast_pos[i] = fp
+			fast_shift[i] = maxf(0.0, float(fast[1]))
+			fast_scale[i] = _pose_scale(fast)
+			fast_turn[i] = maxf(0.0, float(fast[3])) if fast.size() > 3 else INF
+			wanted[i] = fp.y
+		else:
+			var pose: Array = pose_at.call(at)
+			full_poses[i] = pose
+			wanted[i] = (pose[0] as Vector3).y
+	var empty_free: Array[Vector2] = [Vector2(-LIMIT, LIMIT)]
 	for i in count:
 		var start := clampf(i * dt - lead, 0.0, duration)
 		var approach := start >= ram_at
-		var mid: Array = pose_at.call(clampf((i + 0.5) * dt - lead, 0.0, duration))
-		var p: Vector3 = mid[0]
-		var yaw: float = mid[1]
-		# issue 2471: a pose may carry the drawn scale third; the slice sweeps the largest of its ends and middle
-		var k := maxf(_pose_scale(mid), maxf(_pose_scale(poses[i]), _pose_scale(poses[i + 1])))
-		var sweep := 0.0
-		for edge in [poses[i], poses[i + 1]]:
-			var step: Vector3 = edge[0] - p
-			var travel := Vector2(step.x, step.z).length()
-			var turn := absf(angle_difference(yaw, float(edge[1])))
-			sweep = maxf(sweep, travel + turn * radius * k)
-		var free := _free_ranges(p, yaw, half * k, centre_y, approach_obstacles if approach else obstacles, sweep)
+		var free: Array[Vector2]
+		var need_exact := true
+		if use_fast:
+			var p0 := fast_pos[i]
+			var p1 := fast_pos[i + 1]
+			var s_max := maxf(fast_shift[i], fast_shift[i + 1])
+			var k_est := maxf(maxf(fast_scale[i], fast_scale[i + 1]), 1.0)
+			var turn_est := PI
+			if dt <= 0.03:
+				var tr := maxf(fast_turn[i], fast_turn[i + 1])
+				if not is_inf(tr):
+					turn_est = minf(PI, tr * (dt * 0.5))
+			var mx := (p0.x + p1.x) * 0.5
+			var mz := (p0.z + p1.z) * 0.5
+			var chord := Vector2(p1.x - p0.x, p1.z - p0.z).length()
+			# Conservative broadphase bound from immutable fast endpoints:
+			# |Pm - M_fast| <= 0.5 * chord + s_max, and sweep <= chord + 2 * s_max + turn_est * radius * k_est.
+			var sweep_est := chord + 2.0 * s_max + turn_est * radius * k_est
+			var r_a := radius * k_est
+			var a_cut := half_sum * k_est
+			var mid_off := 0.5 * chord + s_max
+			var k_extra := 1.415 * radius * maxf(k_est - 1.0, 0.0)
+			need_exact = false
+			for oi in obs_count:
+				var dx := mx - obs_x[oi]
+				var dz := mz - obs_z[oi]
+				# flat_gap switches to radial distance - rA - rB past obs_cut + a_cut, capping the sqrt(2) SAT factor.
+				var rr_sat := minf(obs_cut[oi] + a_cut, obs_reach[oi] + k_extra + 1.415 * sweep_est)
+				var rr := maxf(obs_r[oi] + r_a + SIDE_MARGIN + sweep_est, rr_sat) + mid_off
+				if dx * dx + dz * dz <= rr * rr:
+					need_exact = true
+					break
+		if not need_exact:
+			free = empty_free
+		else:
+			if use_fast:
+				if full_poses[i] == null:
+					full_poses[i] = pose_at.call(clampf(i * dt - lead, 0.0, duration))
+					wanted[i] = (full_poses[i][0] as Vector3).y
+				if full_poses[i + 1] == null:
+					full_poses[i + 1] = pose_at.call(clampf((i + 1) * dt - lead, 0.0, duration))
+					wanted[i + 1] = (full_poses[i + 1][0] as Vector3).y
+			var end0: Array = full_poses[i]
+			var end1: Array = full_poses[i + 1]
+			var mid: Array = pose_at.call(clampf((i + 0.5) * dt - lead, 0.0, duration))
+			var p: Vector3 = mid[0]
+			var yaw: float = mid[1]
+			# issue 2471: a pose may carry the drawn scale third; the slice sweeps the largest of its ends and middle
+			var k := maxf(_pose_scale(mid), maxf(_pose_scale(end0), _pose_scale(end1)))
+			var e0p: Vector3 = end0[0]
+			var e1p: Vector3 = end1[0]
+			var rk := radius * k
+			var sw0 := Vector2(e0p.x - p.x, e0p.z - p.z).length() + absf(angle_difference(yaw, float(end0[1]))) * rk
+			var sw1 := Vector2(e1p.x - p.x, e1p.z - p.z).length() + absf(angle_difference(yaw, float(end1[1]))) * rk
+			var sweep := maxf(sw0, sw1)
+			var run_sat := true
+			if use_fast:
+				# Exact Stage-2 circle reject using the real sweep (100% conservative for flat_gap <= SIDE_MARGIN + sweep).
+				var pad_exact := 1.415 * (sweep + radius * maxf(k - 1.0, 0.0))
+				run_sat = false
+				for oi in obs_count:
+					var dx := p.x - obs_x[oi]
+					var dz := p.z - obs_z[oi]
+					var rr := obs_reach[oi] + pad_exact
+					if dx * dx + dz * dz <= rr * rr:
+						run_sat = true
+						break
+			free = _free_ranges(p, yaw, half * k, centre_y, approach_obstacles if approach else obstacles, sweep) if run_sat else empty_free
 		if approach and (is_inf(pin_at) or start >= pin_at):
 			# Only the target may be touched. Pin the altitude in the remaining free space.
 			var pinned: Array[Vector2] = []
@@ -196,7 +301,7 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 				if low <= high:
 					pinned.append(Vector2(low, high))
 			free = pinned
-		lanes.append(free)
+		lanes[i] = free
 	return {"lanes": lanes, "wanted": wanted}
 
 

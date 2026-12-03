@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
-  if ([long]$bytes -lt 6GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 6 GB)" }
+  if ([long]$bytes -lt 8GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 8 GB; Ryan R539)" }
   if ($Lane -match '^[G-L]$') {
     $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
     if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
