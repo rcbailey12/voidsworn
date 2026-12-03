@@ -116,9 +116,10 @@ function Get-ToolFiles([string]$Directory) {
   }
 }
 
-function Test-ToolsMatch([string]$Target, [string]$Source, $SourceFiles) {
+function Test-ToolsMatch([string]$Target, [string]$Source, $SourceFiles, [switch]$Exact) {
   $targetByPath = @{}
   foreach ($file in Get-ToolFiles $Target) { $targetByPath[$file.FullName.Substring($Target.Length + 1)] = $file }
+  if ($Exact -and $targetByPath.Count -ne $SourceFiles.Count) { return $false }
   foreach ($file in $SourceFiles) {
     $current = $targetByPath[$file.FullName.Substring($Source.Length + 1)]
     if (-not $current -or $current.Length -ne $file.Length -or
@@ -279,13 +280,13 @@ function Remove-OldBackups {
   }
 }
 
-function Switch-LivePointer([string]$Pointer, [string]$Version) {
+function Switch-LivePointer([string]$Pointer, [string]$Version, [switch]$Rewrite) {
   # current.txt flips in one rename, so a reader sees the old version or the new one, never half of either. Returns the
   # version it named before. File.Replace needs a real null for "no backup": PowerShell turns $null into "" for a .NET
   # string parameter, which Windows rejects ("The path is not of a legal form"; the Nov 20 1180 install), so pass
   # [NullString]::Value. A .tmp left by an interrupted flip is harmless: each flip writes its own new name.
   $previous = if (Test-Path -LiteralPath $Pointer) { ([IO.File]::ReadAllText($Pointer)).Trim() } else { '' }
-  if ($previous -eq $Version) { return $previous }
+  if ($previous -eq $Version -and -not $Rewrite) { return $previous }
   $temp = "$Pointer.$([guid]::NewGuid().ToString('N')).tmp"
   [IO.File]::WriteAllText($temp, $Version + "`r`n")
   if (Test-Path -LiteralPath $Pointer) { [IO.File]::Replace($temp, $Pointer, [NullString]::Value) } else { [IO.File]::Move($temp, $Pointer) }
@@ -322,7 +323,7 @@ function Lock-WorkhorseSlots([string]$WorkRoot) {
   }
 }
 
-function Write-RunnerHashes {
+function Write-RunnerHashes([string]$StagedTools, [string]$StagedHashFile) {
   # Issue 1739: a refreshed lane's runner checks itself against the hash file this writes, so the hashes always name the
   # copy just installed. One shared work217 file served every lane before, and went stale on each refresh (lane D,
   # Nov 23: codex_issue.bat and six others "differ from the Board-copied hashes" after the c9596825 refresh).
@@ -330,10 +331,16 @@ function Write-RunnerHashes {
   if ($seat -notlike 'board*' -and $seat -ne 'work217') { return }
   $runnerDir = if ($Build -eq 'work217') { $liveTools } else { Join-Path $liveTools 'pc' }
   $hashFile = Join-Path $root "$Build\runner_hashes.txt"
+  if ($StagedTools) { $runnerDir = Join-Path $StagedTools 'pc'; $hashFile = $StagedHashFile }
   $shell = (Get-Process -Id $PID).Path
   $ErrorActionPreference = 'Continue'
   $output = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $runnerDir 'runner_common.ps1') hashwrite $runnerDir $hashFile 2>&1
-  if ($LASTEXITCODE -ne 0) { Write-Step "WARNING: runner hashes not written to ${hashFile}: $(@($output) -join ' ')"; return }
+  if ($LASTEXITCODE -ne 0) {
+    $message = "runner hashes not written to ${hashFile}: $(@($output) -join ' ')"
+    if ($StagedTools) { throw $message }
+    Write-Step "WARNING: $message"
+    return
+  }
   Write-Step "wrote runner hashes of the installed tools to $hashFile"
 }
 
@@ -346,6 +353,62 @@ function Copy-Tools([string]$From, [string]$To, [string]$Step) {
 function Move-LaneTools([string]$From, [string]$To) {
   # Rename only. Never merge into an existing folder or fall back to a copy.
   [IO.Directory]::Move($From, $To)
+}
+
+function Save-CodexToolsBackup([string]$Previous) {
+  if (-not (Test-Path -LiteralPath $Previous)) { return }
+  Assert-PlainPath (Get-Item -LiteralPath $Previous -Force)
+  $date = Get-Date
+  do {
+    $backup = Join-Path $backupRoot ('{0}_{1:yyyyMMdd_HHmmss}' -f $Build, $date)
+    $date = $date.AddSeconds(1)
+  } while (Test-Path -LiteralPath $backup)
+  $null = New-Item -ItemType Directory -Path $backup
+  Move-LaneTools $Previous (Join-Path $backup 'tools')
+  Write-Step "backed up tools to $backup"
+}
+
+function Install-CodexLaneTools([string]$Snapshot, $SourceFiles, [string]$Version, [string]$Previous) {
+  $staged = $null
+  try {
+    $staged = (New-Item -ItemType Directory -Path "$liveTools.stage-$([guid]::NewGuid().ToString('N'))").FullName
+    Copy-Tools $Snapshot $staged 'copied main tools to the Codex lane stage'
+    if (-not (Test-ToolsMatch $staged $Snapshot $SourceFiles -Exact)) { throw 'staged Codex tools failed verification' }
+    $stamp = Join-Path $staged 'tools_version.json'
+    if (Test-Path -LiteralPath $stamp) { throw 'tools_version.json is reserved for the Codex lane stamp' }
+    Write-RunnerHashes $staged $stamp
+    $legacyHashes = [IO.File]::ReadAllText($stamp).Trim()
+    $files = Get-FileKeys $Snapshot
+    # Sort the stamp so an unchanged version compares byte for byte across refresh processes.
+    $orderedFiles = [ordered]@{}
+    foreach ($key in $files.Keys | Sort-Object) { $orderedFiles[$key] = $files[$key] }
+    $record = [ordered]@{ version = $Version; files = $orderedFiles; runnerHashes = $legacyHashes }
+    [IO.File]::WriteAllText($stamp, ($record | ConvertTo-Json -Depth 4 -Compress))
+    Assert-IdleLane
+    Save-CodexToolsBackup $Previous
+    $legacyPath = Join-Path (Split-Path -Parent $liveTools) 'runner_hashes.txt'
+    if (Test-Path -LiteralPath $legacyPath) { Assert-PlainPath (Get-Item -LiteralPath $legacyPath -Force) }
+
+    if ((Test-Path -LiteralPath $liveTools) -and (Test-ToolsMatch $liveTools $staged @(Get-ToolFiles $staged) -Exact)) {
+      Write-Step "Codex lane tools already match tools_live/$Version"
+    } else {
+      # Windows cannot exchange two nonempty directories in one rename. Under the checkout lock no job can see
+      # the gap. If the process dies in that gap, the next refresh restores the whole directory at $Previous.
+      if (Test-Path -LiteralPath $liveTools) { Move-LaneTools $liveTools $Previous }
+      try { Move-LaneTools $staged $liveTools }
+      catch {
+        if (Test-Path -LiteralPath $Previous) { Move-LaneTools $Previous $liveTools }
+        throw
+      }
+      Write-Step "installed Codex lane tools from tools_live/$Version"
+    }
+    # The batch and dispatcher still use this adjacent manifest. The runner checks it against the installed stamp.
+    $null = Switch-LivePointer $legacyPath $legacyHashes -Rewrite
+    Save-CodexToolsBackup $Previous
+  } finally {
+    $cleanup = @(Remove-FailedLaneSwap $staged $null)
+    if ($cleanup.Count) { Write-Step ($cleanup -join '; ') }
+  }
 }
 
 $lock = $null
@@ -436,6 +499,14 @@ try {
   Assert-IdleLane
   if ($seat -ne 'tools_live') {
     Assert-PlainPath (Get-Item -LiteralPath (Split-Path -Parent $liveTools) -Force)
+    if ($seat -like 'board*') {
+      $previousTools = "$liveTools.previous"
+      if ((Test-Path -LiteralPath $previousTools) -and -not (Test-Path -LiteralPath $liveTools)) {
+        Assert-PlainPath (Get-Item -LiteralPath $previousTools -Force)
+        Move-LaneTools $previousTools $liveTools
+        Write-Step 'restored Codex lane tools after an interrupted swap'
+      }
+    }
     if ($seat -eq 'build' -and -not (Test-Path -LiteralPath $liveTools)) {
       # A failed restore may have left the old tools in a backup. Leave it there and recover offline.
       Assert-PlainPath (Get-Item -LiteralPath $liveRoot -Force)
@@ -468,7 +539,7 @@ try {
       }
       exit 0
     }
-    if (-not (Test-Path -LiteralPath $liveTools -PathType Container)) { throw 'lane tools folder is missing' }
+    if ($seat -notlike 'board*' -and -not (Test-Path -LiteralPath $liveTools -PathType Container)) { throw 'lane tools folder is missing' }
     try { $holders = @(Get-LaneToolsHolders $liveTools) }
     catch { throw "cannot check process paths under ${liveTools}: $($_.Exception.Message)" }
     if ($holders.Count) { throw "tools folder is in use: $($holders -join ' | ')" }
@@ -512,6 +583,12 @@ try {
     Install-LiveTools $tree $snapshot $sourceFiles
   }
   if ($seat -eq 'tools_live') { exit 0 }
+  if ($seat -like 'board*') {
+    Install-CodexLaneTools $snapshot $sourceFiles $tree.Substring(0, 12) $previousTools
+    if ($NoRotate) { Write-Step 'kept old backups: -NoRotate (R417)' }
+    else { try { Remove-OldBackups } catch { Write-Step "kept old backups: $($_.Exception.Message)" } }
+    exit 0
+  }
   if (Test-ToolsMatch $liveTools $snapshot $sourceFiles) {
     Assert-IdleLane
     Write-Step "tools already match origin/main $commit"

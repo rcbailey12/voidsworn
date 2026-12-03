@@ -295,6 +295,10 @@ function Copy-Tools([string]$From, [string]$To, [string]$Step) {
     $target = Join-Path $To $file.FullName.Substring($From.Length + 1)
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
     [IO.File]::Copy($file.FullName, $target, $true)
+    if ($env:FIX_CASE -eq 'codex-copy-interrupted') { [Environment]::Exit(99) }
+  }
+  if ($env:FIX_CASE -eq 'codex-corrupt-stage') {
+    [IO.File]::WriteAllText((Join-Path $To 'pc/runner_common.ps1'), 'corrupt stage')
   }
 }
 function Move-LaneTools([string]$From, [string]$To) {
@@ -302,12 +306,13 @@ function Move-LaneTools([string]$From, [string]$To) {
   if ($env:FIX_CASE -in @('activate', 'restore') -and $From -eq $staged) { throw 'fixture: activation move denied' }
   if ($env:FIX_CASE -eq 'restore' -and $From -eq $original) { throw 'fixture: restore move denied' }
   [IO.Directory]::Move($From, $To)
+  if ($env:FIX_CASE -eq 'codex-swap-interrupted' -and $From -eq $liveTools) { [Environment]::Exit(99) }
 }
 `;
     const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); };
     const read = file => fs.readFileSync(file, 'utf8');
-    const run = (scenario, profile, sha = commit) => spawnSync(shell,
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fixture, '-Build', 'build', '-NoRotate'],
+    const run = (scenario, profile, sha = commit, build = 'build') => spawnSync(shell,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fixture, '-Build', build, '-NoRotate'],
       { encoding: 'utf8', timeout: 60000, env: { ...process.env, USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: sha, FIX_TREE: tree } });
     try {
       assert.match(script, /^\$lock = \$null$/m, 'fixture overrides functions before the refresh body');
@@ -435,6 +440,136 @@ function Move-LaneTools([string]$From, [string]$To) {
           assert.equal(read(oldStage), 'old stage');
         }
       }
+
+      // Refs #2832. Exercise both production entry points in an isolated lane. The fixture's only helper modes
+      // write the legacy runner hashes or throw at startup before any real job runs.
+      const profile = path.join(dir, 'codex');
+      const root = path.join(profile, 'Downloads', 'voidsworn_test');
+      const lane = path.join(root, 'build_g');
+      const active = path.join(lane, 'tools');
+      const old = path.join(lane, 'tools.previous');
+      const repo = path.join(root, 'board_f', 'repo');
+      const source = path.join(root, 'lane_tools_source', tree + '-crlf2');
+      const version = tree.slice(0, 12);
+      const stamp = path.join(active, 'tools_version.json');
+      const request = path.join(root, 'queue', 'REFRESH_CODEX_build_g.bat');
+      const runnerPs = path.join('pc', 'codex_issue.ps1');
+      const common = path.join('pc', 'runner_common.ps1');
+      const runnerBat = path.join('pc', 'codex_issue.bat');
+      const removedInMain = path.join('pc', 'retired-helper.ps1');
+      const writeSource = (f, content) => write(path.join(source, f), content);
+      const refresh = scenario => run(scenario, profile, commit, 'build_g');
+      const launch = (early = '') => spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(active, runnerPs),
+        'run', '2832', repo], { encoding: 'utf8', timeout: 30000,
+        env: { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '', CODEX_TEST_ROOT: '', FIX_EARLY: early, FIX_REPO: repo } });
+      write(path.join(root, 'lane_tools_source', 'main.git', 'sentinel'), 'no fetch needed');
+      writeSource(runnerPs, read(path.join(__dirname, runnerPs.slice(3))));
+      writeSource(common, `if ($args[0] -eq 'hashwrite') {
+  [IO.File]::WriteAllText($args[2], 'fixture legacy manifest')
+  exit 0
+}
+if (-not $env:FIX_EARLY) { throw 'fixture cleanup-library exception' }
+function Start-RunnerTiming { if ($env:FIX_EARLY -eq 'timing') { throw 'fixture timing exception' } }
+function Stop-RunnerTiming { }
+function Wait-PcDiskBeforeCheckout {
+  $probe = [IO.File]::Open(($env:FIX_REPO + '.checkout.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  $probe.Dispose()
+  throw 'fixture disk exception with checkout guard available'
+}
+`);
+      writeSource(runnerBat, 'new runner');
+      write(path.join(active, runnerBat), 'old runner');
+      write(path.join(active, common), 'old common');
+      write(path.join(active, removedInMain), 'only in old tools');
+      const assertOld = directory => {
+        assert.equal(read(path.join(directory, runnerBat)), 'old runner');
+        assert.equal(read(path.join(directory, common)), 'old common');
+        assert.equal(read(path.join(directory, removedInMain)), 'only in old tools');
+        assert.ok(!fs.existsSync(path.join(directory, 'tools_version.json')));
+      };
+      const copyInterrupted = refresh('codex-copy-interrupted');
+      assert.equal(copyInterrupted.status, 99, copyInterrupted.stdout + copyInterrupted.stderr);
+      assertOld(active);
+      const corruptStage = refresh('codex-corrupt-stage');
+      assert.equal(corruptStage.status, 1, corruptStage.stdout + corruptStage.stderr);
+      assert.match(corruptStage.stdout, /staged Codex tools failed verification/);
+      assertOld(active);
+      const interruptedSwap = refresh('codex-swap-interrupted');
+      assert.equal(interruptedSwap.status, 99, interruptedSwap.stdout + interruptedSwap.stderr);
+      assertOld(old);
+      const recovered = refresh('recover');
+      assert.equal(recovered.status, 1, recovered.stdout + recovered.stderr);
+      assert.match(recovered.stdout, /restored Codex lane tools after an interrupted swap/);
+      assertOld(active);
+      assert.ok(!fs.existsSync(old));
+
+      const installed = refresh('codex-install');
+      assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+      assert.equal(JSON.parse(read(stamp)).version, version);
+      assert.equal(read(path.join(active, runnerBat)), 'new runner');
+      assert.ok(!fs.existsSync(path.join(active, removedInMain)), 'a removed main file is not carried forward');
+      const unchanged = refresh('codex-install');
+      assert.equal(unchanged.status, 0, unchanged.stdout + unchanged.stderr);
+      assert.match(unchanged.stdout, /Codex lane tools already match/);
+      const early = launch();
+      assert.equal(early.status, 14, early.stdout + early.stderr);
+      assert.match(early.stdout, /loading runner_common\.ps1: fixture cleanup-library exception/);
+      assert.doesNotMatch(early.stdout, /checkout lock/);
+      for (const [scenario, diagnostic] of [['timing', /starting runner timing: fixture timing exception/],
+        ['disk', /checking launch disk space: fixture disk exception with checkout guard available/]]) {
+        const failure = launch(scenario);
+        assert.equal(failure.status, 14, failure.stdout + failure.stderr);
+        assert.match(failure.stdout, diagnostic);
+        assert.doesNotMatch(failure.stdout, /checkout lock/);
+      }
+      assert.ok(!fs.existsSync(request), 'an early exception in a matching copy is not a refresh request');
+      if (process.platform === 'win32') {
+        const busy = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+          `$lock = [IO.File]::Open(($env:FIX_REPO + '.checkout.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+  & $env:FIX_REFRESH -Build build_g -NoRotate
+  if ($LASTEXITCODE -ne 1) { exit 123 }
+  & $env:FIX_RUNNER run 2832 $env:FIX_REPO
+  exit $LASTEXITCODE
+} finally { $lock.Dispose() }`],
+          { encoding: 'utf8', timeout: 30000, env: { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '',
+            FIX_REPO: repo, FIX_REFRESH: fixture, FIX_RUNNER: path.join(active, runnerPs) } });
+        assert.equal(busy.status, 14, busy.stdout + busy.stderr);
+        assert.match(busy.stdout, /refused: Codex checkout lock is busy/);
+        assert.match(busy.stdout, /cannot take the Codex checkout lock \(lane busy\)/);
+        assert.doesNotMatch(busy.stdout, /fixture cleanup-library exception|queued tools refresh/);
+      }
+
+      write(path.join(active, common), 'old common');
+      fs.unlinkSync(path.join(active, runnerBat));
+      write(path.join(active, removedInMain), 'only in old tools');
+      const mixed = launch();
+      assert.equal(mixed.status, 14, mixed.stdout + mixed.stderr);
+      assert.match(mixed.stdout, /checking the lane tools version: tools differ from tools_live/);
+      assert.match(mixed.stdout, /codex_issue\.bat \(missing\)/);
+      assert.match(mixed.stdout, /runner_common\.ps1 \(changed\)/);
+      assert.match(mixed.stdout, /retired-helper\.ps1 \(unexpected\)/);
+      assert.doesNotMatch(mixed.stdout, /checkout lock|fixture cleanup-library exception/);
+      assert.match(mixed.stdout, /queued tools refresh for build_g/);
+      const queued = read(request);
+      assert.match(queued, /call "%TL%\\tmo\.bat" 300 .+lane_tools_refresh\.ps1.+-Build build_g -WithToolsLive -NoRotate/);
+      assert.equal(launch().status, 14);
+      assert.deepEqual(fs.readdirSync(path.dirname(request)), [path.basename(request)], 'repeated refusal leaves one request');
+      assert.equal(read(request), queued);
+      if (process.platform === 'win32') {
+        const canonical = path.join(root, 'tools_live', version, 'pc', 'lane_tools_refresh.ps1');
+        const receipt = path.join(root, 'refresh-receipt');
+        write(path.join(path.dirname(canonical), 'tmo.bat'), '@echo off\r\nshift\r\nshift\r\n' +
+          'powershell.exe %1 %2 %3 %4 %5 %6 %7 %8 %9\r\nexit /b %ERRORLEVEL%\r\n');
+        write(canonical, 'param($Build,[switch]$WithToolsLive,[switch]$NoRotate)\n' +
+          '[IO.File]::WriteAllText($env:FIX_RECEIPT, "$Build $WithToolsLive $NoRotate")\nexit 0\n');
+        const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.basename(request)],
+          { cwd: path.dirname(request), encoding: 'utf8', timeout: 30000, env: { ...process.env, USERPROFILE: profile,
+            PC_PREPARED_TOOLS_VERSION: version, FIX_RECEIPT: receipt } });
+        assert.equal(watched.status, 0, watched.stdout + watched.stderr);
+        assert.equal(read(receipt), 'build_g True True');
+      }
+      console.log('PASS: Codex lane refresh verifies the whole staged tree, keeps the old copy on interruption, and reports mixed files before loading helpers');
     } finally { removeTestDir(dir); }
   }
 }

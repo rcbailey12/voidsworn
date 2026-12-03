@@ -5,6 +5,88 @@
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+function Get-CodexToolFiles([string]$Directory) {
+  foreach ($file in Get-ChildItem -LiteralPath $Directory -Force) {
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked tools path: $($file.FullName)" }
+    if ($file.PSIsContainer) { Get-CodexToolFiles $file.FullName } else { $file }
+  }
+}
+function Assert-CodexToolsVersion([string]$Tools) {
+  $stamp = Join-Path $Tools 'tools_version.json'
+  $item = Get-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'missing or invalid tools_version.json'
+  }
+  try { $record = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json }
+  catch { throw "invalid tools_version.json: $($_.Exception.Message)" }
+  if ($record.version -cnotmatch '\A[0-9a-f]{12}\z' -or $record.files -isnot [pscustomobject] -or -not $record.runnerHashes) {
+    throw 'invalid tools_version.json (expected a tools_live version and file hashes)'
+  }
+  $expected = @{}
+  foreach ($entry in $record.files.PSObject.Properties) {
+    if ($entry.Value -notmatch '\A[0-9a-f]{64}\z') { throw "invalid hash in tools_version.json for $($entry.Name)" }
+    $expected[$entry.Name] = $entry.Value
+  }
+  if (-not $expected.Count) { throw 'tools_version.json has no file hashes' }
+
+  $bad = @(foreach ($file in Get-CodexToolFiles $Tools) {
+    $relative = $file.FullName.Substring($Tools.Length + 1)
+    if ($relative -eq 'tools_version.json') { continue }
+    if (-not $expected.ContainsKey($relative)) { "$relative (unexpected)"; continue }
+    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $expected[$relative]) { "$relative (changed)" }
+    $expected.Remove($relative)
+  })
+  foreach ($name in $expected.Keys) { $bad += "$name (missing)" }
+  $legacy = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $Tools) 'runner_hashes.txt') -Force -ErrorAction SilentlyContinue
+  if ($legacy -isnot [IO.FileInfo] -or ($legacy.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      [IO.File]::ReadAllText($legacy.FullName).Trim() -cne $record.runnerHashes) { $bad += '../runner_hashes.txt (missing or changed)' }
+  if ($bad.Count) { throw "tools differ from tools_live/$($record.version): $(($bad | Sort-Object) -join ', ')" }
+  return $record.version
+}
+function Request-CodexToolsRefresh([string]$PcRoot, [string]$Build) {
+  # Hand off to the PC watcher, which runs the refresh from tools_live, never from the refused copy.
+  if ($Build -cnotmatch '\Abuild_[b-m]\z') { throw 'refresh request must name a Codex lane' }
+  $queue = Join-Path $PcRoot 'queue'
+  $null = [IO.Directory]::CreateDirectory($queue)
+  $name = "REFRESH_CODEX_$Build.bat"
+  $request = Join-Path $queue $name
+  $running = Join-Path $queue "running/$name"
+  if ([IO.File]::Exists($request) -or [IO.File]::Exists($running)) { return }
+  $batch = @(
+    '@echo off',
+    'setlocal EnableExtensions DisableDelayedExpansion',
+    'if not defined PC_PREPARED_TOOLS_VERSION (echo watcher did not prepare tools_live & exit /b 2)',
+    'set "TL=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc"',
+    ('call "%TL%\tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TL%\lane_tools_refresh.ps1" -Build ' + $Build + ' -WithToolsLive -NoRotate'),
+    'exit /b %ERRORLEVEL%'
+  )
+  $temp = "$request.$([guid]::NewGuid().ToString('N')).tmp"
+  try {
+    [IO.File]::WriteAllText($temp, (($batch -join "`r`n") + "`r`n"))
+    try { [IO.File]::Move($temp, $request) }
+    catch [IO.IOException] { if (-not ([IO.File]::Exists($request) -or [IO.File]::Exists($running))) { throw } }
+  } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
+function Confirm-CodexLaneTools([string]$PcRoot, [string]$Build) {
+  try { Assert-CodexToolsVersion (Split-Path -Parent $PSScriptRoot) }
+  catch {
+    $mismatch = $_
+    try {
+      Request-CodexToolsRefresh $PcRoot $Build
+      Write-Host "queued tools refresh for $Build"
+    } catch { Write-Host "could not queue tools refresh for ${Build}: $($_.Exception.Message)" }
+    throw $mismatch
+  }
+}
+function Open-CodexCheckoutGuard([string]$RepoPath) {
+  # Child processes inherit the handle so it outlives this PowerShell while the batch still runs (PR 1250).
+  try { [IO.File]::Open("$RepoPath.checkout.lock", 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable) }
+  catch [IO.IOException] {
+    if (($_.Exception.HResult -band 0xFFFF) -notin @(32, 33)) { throw }
+    Write-Host "job refused: cannot take the Codex checkout lock (lane busy): $($_.Exception.Message); no agent started"
+    exit 14
+  }
+}
 function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
@@ -122,24 +204,54 @@ if ($mode -eq 'run') {
   $timingDir = $null
   $timingScope = if ($env:PC_RUNNER_TEST -eq '1' -or $env:CODEX_TEST_ROOT) { 'fixture' } else { 'live' }
   $attempt = $null
+  $step = 'resolving the lane checkout'
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    $laneRoot = [IO.Path]::GetDirectoryName($repo)
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $buildRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+      $build = (Split-Path -Leaf $buildRoot).ToLowerInvariant()
+      if ((Split-Path -Parent $buildRoot) -ne $pcRoot -or $build -cnotmatch '\Abuild_[b-m]\z') {
+        throw 'this runner is not in a Codex lane tools folder'
+      }
+      $offset = 'bcdefghijklm'.IndexOf($build[-1])
+      $board = if ($offset -eq 0) { 'board' } else { 'board_' + 'abcdefghijkl'[$offset] }
+      if ($repo -ne (Join-Path $pcRoot "$board/repo")) { throw "this runner belongs to the $board checkout" }
+    }
+    $step = 'preparing the lane checkout directory'
+    $null = [IO.Directory]::CreateDirectory($laneRoot)
+    # The refresh uses this same exclusive handle. Verify before loading anything from the lane.
+    $step = 'opening the lane checkout guard'
+    $lock = Open-CodexCheckoutGuard $repo
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $step = 'checking the lane tools version'
+      $toolsVersion = Confirm-CodexLaneTools $pcRoot $build
+    }
+    $step = 'loading runner_common.ps1'
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $step = 'starting runner timing'
     $env:PC_RUN_TIMING_FILE = ''
     $script:pendingRunnerTimings = [Collections.Generic.List[string]]::new()
     $jobSpan = Start-RunnerTiming 'job' 'job'
-    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    $step = 'checking launch disk space'
     $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
+      # The janitor needs the checkout guard during a low-space wait. Recheck before using the lane again.
+      $lock.Dispose()
+      $lock = $null
       $diskSpan = Start-RunnerTiming 'launch disk check'
       try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
       finally { Stop-RunnerTiming $diskSpan }
     }
-    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
+    if (-not $lock) {
+      $step = 'reopening the lane checkout guard'
+      $lock = Open-CodexCheckoutGuard $repo
+      $step = 'rechecking the lane tools after the disk check'
+      if ((Confirm-CodexLaneTools $pcRoot $build) -ne $toolsVersion) { throw 'tools changed during startup; launch the job again' }
+    }
+    $step = 'leaving the checkout directory'
     Release-RunnerCheckoutDirectory $repo
-    # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
-    # lane_tools_refresh.ps1 opens the same file, also without sharing.
-    # Child processes inherit this handle, so the lock outlives this PowerShell while the batch still runs (Artoo, PR 1250).
-    $lock = [IO.File]::Open("$repo.checkout.lock", 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+    $step = 'preparing the batch runner'
     $resultDir = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n"
     $timingDir = Open-JobTiming $resultDir
     $runner = Join-Path $PSScriptRoot 'codex_issue.bat'
@@ -155,18 +267,20 @@ if ($mode -eq 'run') {
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
+      $step = 'waiting for lane admission'
       $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
       Wait-CodexLaneStart $lane $pcRoot
+      $step = 'checking the lane GPU guard'
       Assert-CodexGpuRefusal $lane $pcRoot
       if ($lane -in @('A','B')) {
         $attempt = Join-Path (Split-Path -Parent $repo) "issue-$n/slot-$([guid]::NewGuid().ToString('N'))"
         $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $attempt
       }
     }
+    $step = 'running codex_issue.bat'
     exit (Invoke-LockedRunnerWithRetry $start $n $lane $pcRoot $repo ([ref]$attempt))
   } catch {
-    if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
-    else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
+    Write-Host "job stopped during ${step}: $($_.Exception.Message)"
     exit 14
   } finally {
     try {
