@@ -104,7 +104,7 @@ func _run() -> void:
 	check(_has(rp["beats"], "ram_prow"), "ram recoil: the rammer's crush is at its prow (%s)" % str(rp["beats"]))
 	# Glasswright flay: no vapour from the jets
 	var gf := await _kill("ithar", "Cruiser", 1.0, "flay", 4.0, true)
-	check(_has(gf["beats"], "flay") and int(gf["smoke"]) == 0, "ithar flay: glass glints, no vapour (%d smoke)" % int(gf["smoke"]))
+	check(_has(gf["beats"], "flay") and int(gf["smoke"]) == 0, "ithar flay: no vapour (%d smoke)" % int(gf["smoke"]))
 	# acid melt (R398, Neon on PR 1666): no faction beat, archetype, smoke or vapour on top of the melt
 	for fac in ["corsair", "voidsworn", "hegemony", "ithar"]:
 		var ml := await _kill(fac, "Cruiser", 1.0, "melt", 12.0)
@@ -247,6 +247,8 @@ func _debris_check() -> void:
 		BEATS._ram(fx, s, fx.now)
 		if fac == "chorus":
 			check(sparks.emitted == spark_before, "Chorus ram throws wet flecks, no sparks")
+		elif fac == "ithar":
+			check(sparks.emitted == spark_before, "Glasswright ram death does not throw free glints")
 		else:
 			var last: PackedFloat32Array = sparks.pending.slice(sparks.pending.size() - 20)
 			var expected: Color = fx.spark_colour(fac, fx.SparkRole.DEATH)

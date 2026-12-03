@@ -242,7 +242,8 @@ static func _colours(src, fallback_hot: Color, fallback_mid: Color) -> Array:
 
 static func has_pilot_vent(fx, src) -> bool:
 	return fx.quality != "low" and PILOT.death_key(src) == PILOT.SUNWARD \
-		and not DEATH.melting(src) and not PILOT.bindings(PILOT.SUNWARD, "smoke").is_empty()
+		and not DEATH.melting(src) and not PILOT.bindings(PILOT.HIT, "core").is_empty() \
+		and not PILOT.bindings(PILOT.HIT, "smoke").is_empty()
 
 
 # The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above
@@ -254,24 +255,13 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 		var soft_pilot: bool = fx.reduce_flashing or bool(s.get_meta("ls_core_refused", false))
 		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
 		var sunward := key == PILOT.SUNWARD
-		var width: float = s.hull.L * (0.28 if sunward else 0.72)
-		var anchor := wreck if sunward else null
-		var pic := PILOT.draw(fx, key, "core", p, away_w, fx.now, width, 0.38 if sunward else 0.65,
-			2.1, 20.0 if sunward else 38.0, soft_pilot, s, anchor, Vector3.ZERO if sunward else inherited, frame, true)
-		if has_pilot_vent(fx, s):
-			var local := wreck.to_local(p) if is_instance_valid(wreck) else p
-			var flow := wreck.global_basis.inverse() * away_w if is_instance_valid(wreck) else away_w
-			var anchored := is_instance_valid(wreck)
-			fx.later(fx.now + 0.14, func l_pilot_vent() -> void:
-				if anchored and (not is_instance_valid(wreck) or wreck.is_queued_for_deletion()): return
-				var site := wreck.to_global(local) if anchored else p
-				var axis := (wreck.global_basis * flow).normalized() if anchored else away_w
-				var spawn_frame = wreck.global_transform * Transform3D(Basis.IDENTITY,
-					-(wreck.get_meta("piece_cen", Vector3.ZERO) as Vector3)) if anchored else frame
-				PILOT.draw(fx, key, "smoke", site, axis, fx.now, width * 0.82, 0.47, 0.53, 0.0, false,
-					s, wreck, Vector3.ZERO, spawn_frame, true))
-		if pic != null:
-			return
+		if sunward:
+			var capital := tier == "capital"
+			var force := lerpf(0.84, 1.16, clampf(DEATH._split_flash_power(s) / 0.60, 0.0, 1.0))
+			if PILOT.death_fireball(fx, s, p, away_w, s.hull.L * (0.45 if capital else 0.36) * force,
+					(32.0 if capital else 24.0) * force, soft_pilot, frame, wreck): return
+		elif PILOT.draw(fx, key, "core", p, away_w, fx.now, s.hull.L * 0.72, 0.65,
+				2.1, 38.0, soft_pilot, s, null, inherited, frame, true) != null: return
 	if pilot_only: return
 	var mode := _mode(s)
 	var cols := _colours(s, Color(1.0, 0.85, 0.6), Color(1.0, 0.45, 0.12))

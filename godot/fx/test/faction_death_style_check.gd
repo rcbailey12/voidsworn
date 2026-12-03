@@ -128,8 +128,7 @@ func _run() -> void:
 	var fx_common: String = SH.COMMON
 	check(fx_common.contains("ivec2 ic = ivec2(i);") and not fx_common.contains("h21(i + vec2("), "fx vnoise hashes lattice corners from whole-number ivec2 sums (issue 2455)")
 	var dust_key := "streaks" if LAYERS.on("sparks") else "dust"
-	check(int(glass[dust_key]) > int(today[dust_key]) + 30,
-		"ithar: glittering dust after the core (%d glints against plain %d)" % [glass[dust_key], today[dust_key]])
+	check(int(glass[dust_key]) == 0, "ithar: no floating glints after the core (%d)" % int(glass[dust_key]))
 	check(glass.get("pane_web", false) and glass.get("ember") == null, "ithar: cracks use the pane material, not the shared tear overlay")
 	# Eclipse
 	check(not ecl["prism"], "deathless: no rainbow edge")

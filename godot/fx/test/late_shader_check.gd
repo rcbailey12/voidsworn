@@ -151,11 +151,11 @@ func _check_pilot_warmup(fx: FX) -> void:
 		var warmed: bool = mat != null and mat in kept and mat.shader == row[2].shader
 		check(warmed, label + " was drawn and shares its live shader")
 		if warmed: print("  warmed " + label)
-	for row in [["PilotWarmPane", "Glasswright pane finish"], ["PilotWarmRib", "Glasswright pearl finish"]]:
-		var mat := _stage_material(stage, row[0], 0) as StandardMaterial3D
-		var warmed := mat != null and mat in kept and mat.disable_fog and not mat.emission_enabled
-		check(warmed, row[1] + " was drawn on authored debris and kept")
-		if warmed: print("  warmed " + row[1])
+	var edge := _stage_material(stage, "PilotWarmPane", 1) as ShaderMaterial
+	var rib_edge := _stage_material(stage, "PilotWarmRib", 1) as ShaderMaterial
+	var glass_warmed := edge != null and rib_edge == edge and edge in kept and edge.shader == PILOT._piece_finish(fx, true, true).shader
+	check(glass_warmed, "the cut finish was drawn on both pane and rib debris and kept")
+	if glass_warmed: print("  warmed Glasswright debris edge")
 	var cap := _stage_material(stage, "DeathWarmCap") as ShaderMaterial
 	var backing := DEATH._slag_material({"cap_kind": DEATH.CAP_GLASS})
 	var cap_warmed := cap != null and cap.shader == backing.shader

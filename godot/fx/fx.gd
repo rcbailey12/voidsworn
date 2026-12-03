@@ -1040,6 +1040,7 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 		vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
 	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
 		return
+	if role == SparkRole.DEATH and faction == "ithar": return
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
 		(pools["stk"] as POOLS.Pool).emit(data)

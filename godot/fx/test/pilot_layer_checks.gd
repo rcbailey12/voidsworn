@@ -5,10 +5,11 @@ const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
-const LOOK := preload("res://render/look.gd")
+const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const SV := preload("res://render/ship_view.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks", "scorch"],
-	"glasswright_death": ["flash", "core", "sparks"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
+	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const LUMA := Vector3(0.2126, 0.7152, 0.0722)
@@ -18,6 +19,38 @@ var hit_contact := Vector3.INF  # Hull-local point from the volley, independent 
 var _fault := false
 var _hit_origins := {}
 var _max_hit_distance := 0.0
+
+
+class GlintProbe extends POOLS.Pool:
+	var route: String
+	var sprites: Array[PackedFloat32Array] = []
+
+	func emit(p: PackedFloat32Array) -> void:
+		var sprite := route == "spr" and int(p[18]) in [0, FX.HOT_FLECK_SPRITE, SH.TICK_EMBER]
+		var streak := route == "stk" and int(p[19]) == FX.SPARK_KIND and is_equal_approx(p[1], 1.0)
+		var layer := route == "lsp" and int(p[3]) == 2
+		if sprite or streak or layer: sprites.append(p)
+		super.emit(p)
+
+
+func _watch_glints(fx) -> Array[GlintProbe]:
+	var probes: Array[GlintProbe] = []
+	var sparks = load("res://fx/layers/sparks.gd")
+	if LAYERS.on("sparks"): sparks.pool(fx)
+	for route in ["spr", "stk", "lsp"]:
+		if not fx.pools.has(route): continue
+		var probe := GlintProbe.new(512, null, fx, "glint_probe_" + route, POOLS.quad_shape())
+		probe.route = route
+		fx.pools[route] = probe
+		probes.append(probe)
+	return probes
+
+
+func _glint_near_shard(p: Vector3, solid: MeshInstance3D) -> bool:
+	if not solid.is_visible_in_tree() or solid.is_queued_for_deletion(): return false
+	var size := solid.mesh.get_aabb().size
+	var width := minf(size.x, size.z)
+	return _distance_to_hull(solid.mesh.get_faces(), solid.to_local(p)) <= width
 
 
 func _check(ok: bool, label: String) -> void:
@@ -101,7 +134,13 @@ func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material
 	mesh.size = Vector3(12, 3, 4)
 	mesh.subdivide_width = 14
 	mesh.material = paint
-	hull.mesh = mesh
+	if paint != null:
+		var baked := ArrayMesh.new()
+		baked.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.get_mesh_arrays())
+		baked.surface_set_material(0, paint)
+		hull.mesh = baked
+	else:
+		hull.mesh = mesh
 	hull.transform = pose
 	ship.add_child(hull)
 	var core := Marker3D.new()
@@ -136,7 +175,8 @@ func _bound_maps(world: Node3D, key: String) -> void:
 	var live := _drawn(world, "pilot_kind")
 	_check(live.size() == MAPS[key].size(), "%s drew exactly its authored layers" % key)
 	for layer in MAPS[key]:
-		var kind := "lw_%s_%s" % [layer, key]
+		var pack := PILOT.HIT if key == PILOT.SUNWARD and layer in ["core", "smoke"] else key
+		var kind := "lw_%s_%s" % [layer, pack]
 		var node := live.get(kind) as MeshInstance3D
 		var m := node.material_override as ShaderMaterial if node != null else null
 		_check(m != null and node.mesh != null and m.shader != null, kind + " has a drawn quad and shader")
@@ -162,7 +202,10 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
 	fx.now = 5.0
-	var s = _ship(world, fx, code, faction)
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.20, 0.36, 0.12)
+	paint.albedo_texture = GradientTexture2D.new()
+	var s = _ship(world, fx, code, faction, paint)
 	var p := Vector3(0.0, 1.5, 0.0)
 	var frame: Transform3D = s.xf()
 	# Exercise the exact Board hook after booking, with the same stock picture type.
@@ -182,16 +225,21 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	_bound_maps(world, key)
 	if key == PILOT.SUNWARD:
 		var live := _drawn(world, "pilot_kind")
-		for layer in ["core", "smoke"]:
-			var plume := live.get("lw_%s_%s" % [layer, key]) as MeshInstance3D
-			if plume == null: continue
-			var gas := plume.material_override as ShaderMaterial
-			var shape: Vector2 = gas.get_shader_parameter("pic_shape")
-			_check(plume.get_parent() == s._dmg_root and gas.get_shader_parameter("pilot_attached") and shape.y < 0.5
-				and float(gas.get_shader_parameter("lifetime")) < 0.5, "Sunward " + layer + " stays small and rides the torn face")
+		var core := live.get("lw_core_sunward_heavy_hit") as MeshInstance3D
+		var smoke := live.get("lw_smoke_sunward_heavy_hit") as MeshInstance3D
+		_check(core != null and smoke != null and core.get_parent() == s._dmg_root and smoke.get_parent() == s._dmg_root,
+			"Sunward core and cooled vapour ride the torn face")
+		if core != null and smoke != null:
+			var hot := core.material_override as ShaderMaterial
+			var gas := smoke.material_override as ShaderMaterial
+			_check(float(hot.get_shader_parameter("lifetime")) <= 0.30 and hot.get_shader_parameter("pic_shape") == Vector2.ONE
+				and gas.get_shader_parameter("metal_death_vapour") and not gas.get_shader_parameter("metal_hit_vapour")
+				and float(gas.get_shader_parameter("born")) > float(hot.get_shader_parameter("born")),
+				"Sunward draws a short round fireball before dark vapour, not an orange jet")
 		DEATH._blast(fx, s, p, Vector3.UP, 100.0, Color.WHITE, frame)
-		fx.step(0.25)
-		_check(not is_instance_valid(fx.get_node_or_null("fx_beat_impact")), "Sunward chain blast leaves no broad haze card")
+		var chain := fx.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
+		_check(chain != null and chain.global_position == p and not is_instance_valid(fx.get_node_or_null("fx_beat_impact")),
+			"Sunward chain blast shares the weapon core at its contact, with no broad haze card")
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
 		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright makes no whole-hull debris outside its actual break")
@@ -200,56 +248,47 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0)
 		_check(fx.dstate["debris"].is_empty(), "Glasswright plate call with a cut throws nothing generic")
 		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0, true)
-		_check(not fx.dstate["debris"].is_empty(), "Glasswright empty-cut fallback still throws one physical shard")
+		var fallback := _drawn(world, "pilot_fallback_scrap")
+		_check(fallback.size() == 1 and fx.dstate["debris"].is_empty(), "Glasswright empty-cut fallback still throws one painted physical shard")
+		if fallback.has(PILOT.GLASS): _scrap_paint(fallback[PILOT.GLASS], "Glasswright empty-cut fallback")
 		world.free()
 		return
 	_check(pieces.size() == SUNWARD_PLATES, key + " drew every authored piece")
-	var mean := Vector3.ZERO
-	var old_mean := Vector3.ZERO
-	var measured := 0
-	for spec in PILOT.event(key)["pieces"]:
-		var path: String = spec["path"]
-		var live: Node3D = pieces.get(path)
-		var packed := load(PILOT.DIR + path) as PackedScene
-		var reference := packed.instantiate() if packed != null else null
-		var expected := _mesh(reference) if reference != null else null
-		var actual := _mesh(live) if live != null else null
-		var valid := expected != null and actual != null and actual.mesh == expected.mesh \
-			and actual.mesh.get_surface_count() == 2 and actual.get_active_material(0) != null \
-			and actual.get_active_material(1) != null
-		_check(valid, path + " binds its authored mesh, skin and rim")
-		if valid:
-			var edge := actual.get_active_material(1) as ShaderMaterial
-			_check(edge != null and edge.get_shader_parameter("cut_edge") == true, path + " uses a separate cut finish")
-			if edge != null:
-				var cool: float = edge.get_shader_parameter("cool_seconds")
-				_check(is_equal_approx(cool, 3.0), path + " uses the short heat clock")
-				_check(edge.get_shader_parameter("born") == 5.0 and edge.shader.code.contains("life * life"),
-					path + " takes heat from the effect clock and reaches zero")
-			if edge != null:
-				var pigment: Vector3 = edge.get_shader_parameter("pigment")
-				_check(pigment.dot(LUMA) < 0.045 and edge.get_shader_parameter("rough") >= 0.78,
-					path + " has dark, matte cut metal")
-				_check(actual.get_active_material(0) == expected.get_active_material(0), path + " keeps its hull skin")
-				mean += pigment
-				old_mean += _linear_pigment(expected.get_active_material(1))
-				measured += 1
-		if reference != null:
-			reference.free()
-	_check(measured == SUNWARD_PLATES, key + " measured every authored material")
-	if measured > 0:
-		mean /= measured
-		old_mean /= measured
-		print("PILOT_FINISH Sunward cut linear luma %.3f -> %.3f, ember to zero at 3.0 s" %
-			[old_mean.dot(LUMA), mean.dot(LUMA)])
+	for path in pieces: _scrap_paint(pieces[path], path)
 	world.free()
 
 
-func _linear_pigment(mat: Material) -> Vector3:
-	if mat is BaseMaterial3D:
-		var c: Color = mat.albedo_color.srgb_to_linear()
-		return Vector3(c.r, c.g, c.b)
-	return Vector3.ZERO
+func _scrap_paint(node: Node3D, path: String) -> void:
+	var actual := _mesh(node)
+	var src := node.get_meta("pilot_paint_source", null) as Material
+	var chart: PackedVector2Array = node.get_meta("pilot_paint_uv", PackedVector2Array())
+	_check(actual != null and actual.mesh.get_surface_count() >= 2 and src != null and chart.size() == 3,
+		path + " has a real source paint patch and a separate cut")
+	if actual == null or src == null or chart.size() != 3: return
+	var shell := actual.get_active_material(0)
+	var edge := actual.get_active_material(1) as ShaderMaterial
+	_check(edge != null and edge.get_shader_parameter("cut_edge") == true and
+		(edge.get_shader_parameter("pigment") as Vector3).dot(LUMA) < 0.045,
+		path + " cut and inside take the dark finish")
+	for i in range(2, actual.mesh.get_surface_count()):
+		_check(actual.get_active_material(i) == edge, path + " has no paint on the underside")
+	if shell is ShaderMaterial and src is ShaderMaterial:
+		_check(shell.shader == src.shader and shell.get_shader_parameter("hull_color") == src.get_shader_parameter("hull_color")
+			and shell.get_shader_parameter("hull_albedo") == src.get_shader_parameter("hull_albedo")
+			and shell.get_shader_parameter("fx_power") == 0.0, path + " copies the hull's actual albedo, texture and fog shader")
+	elif shell is BaseMaterial3D and src is BaseMaterial3D:
+		_check(shell.albedo_color == src.albedo_color and shell.albedo_texture == src.albedo_texture
+			and shell.disable_fog == src.disable_fog and not shell.emission_enabled,
+			path + " copies the hull's actual albedo, texture and fog settings")
+	else:
+		_check(false, path + " does not use the source paint family")
+	var uv: PackedVector2Array = actual.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	var area := absf((chart[1] - chart[0]).cross(chart[2] - chart[0]))
+	var inside := not uv.is_empty()
+	for p in uv:
+		var sum := absf((chart[0] - p).cross(chart[1] - p)) + absf((chart[1] - p).cross(chart[2] - p)) + absf((chart[2] - p).cross(chart[0] - p))
+		inside = inside and sum <= area + 0.000002
+	_check(inside, path + " samples only the source triangle's albedo chart")
 
 
 func _cut_finishes() -> void:
@@ -699,6 +738,8 @@ func _swap(root: Node, faction: String) -> void:
 		paint.clearcoat_roughness = 0.08
 	var pose := Transform3D(Basis(Vector3.UP, 0.09), Vector3(0.2, 0.0, 0.0))
 	var s = _ship(world, fx, "swap_" + faction, faction, paint, pose)
+	var probes: Array[GlintProbe] = []
+	if faction == "ithar": probes = _watch_glints(fx)
 	var last_hit := pose * Vector3(-3.0, 1.5, 0.8)
 	var kill_contact := pose * Vector3(3.0, 1.5, -0.8)
 	var live: MeshInstance3D = s.meshes[0]
@@ -820,6 +861,12 @@ func _swap(root: Node, faction: String) -> void:
 			print("PILOT_GLASS_STAGING section releases %s, shard glints %s" % [releases, births])
 			while fx.now < 7.0: fx.step(1.0 / 60.0)
 			_glass_cut_overlaps(world, wreck, false)
+			var count := 0
+			for probe in probes: count += probe.sprites.size()
+			# No independent draws to track at any point in the 7 s window. The visible glints
+			# live in the shard and cut material, so they follow that moving geometry exactly.
+			_check(count == 0, "Glasswright death through +7 s emits no free glint sprites (%d)" % count)
+			print("PILOT_GLASS_GLINTS free sprites through +7 s: %d" % count)
 	world.free()
 
 
@@ -906,8 +953,6 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 	var origin := parent.global_position
 	var scale := parent.global_basis.x.length()
 	var card_length: float = PILOT.event(PILOT.GLASS)["card_length"]
-	var hull_paint := LOOK.hull(StandardMaterial3D.new(), "ithar") as BaseMaterial3D
-	_check(hull_paint.disable_fog, "the intact Glasswright hull paint opts out of volumetric fog")
 	_check(is_equal_approx(scale * card_length / ship.hull.L, PILOT.SCRAP_LENGTH),
 		"Glasswright scrap uses the same hull-relative scale as Sunward")
 	var ribs := 0
@@ -916,31 +961,13 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 	for row: Dictionary in cast.rows:
 		var node: Node3D = row["node"]
 		var path: String = node.get_meta("pilot_piece")
-		var scene := load(PILOT.DIR + path) as PackedScene
-		var reference := scene.instantiate()
-		var actual := _mesh(node)
-		var finish := actual.get_active_material(0) as StandardMaterial3D
-		_check(actual != null and actual.mesh == _mesh(reference).mesh and
-			finish != null and actual.get_active_material(1) == finish and not finish.emission_enabled and not finish.clearcoat_enabled,
-			"Glasswright scrap uses the bound authored mesh without emission or clearcoat: " + path)
-		_check(finish != null and finish.disable_fog == hull_paint.disable_fog,
-			"Glasswright scrap uses the same fog policy as the intact hull: " + path)
-		var pigment := _linear_pigment(finish)
+		_scrap_paint(node, path)
 		_check(node.global_position.is_equal_approx(origin), "Glasswright scraps start at the same break contact")
 		if path in PILOT.GLASS_RIBS:
 			ribs += 1
-			_check(pigment.is_equal_approx(PILOT.PEARL_SHELL * 0.84)
-				and is_equal_approx(finish.roughness, PILOT.PEARL_SCRAP_ROUGH) and is_equal_approx(finish.metallic_specular, 0.18),
-				"Glasswright lattice keeps a matte pearl finish below the intact shell value")
 		else:
 			panes += 1
 			sizes[row["scale"]] = true
-			var authored := _linear_pigment(_mesh(reference).get_active_material(1))
-			_check(pigment.normalized().is_equal_approx(authored.normalized())
-				and is_equal_approx(maxf(pigment.x, maxf(pigment.y, pigment.z)), PILOT.PANE_SCRAP_VALUE)
-				and is_equal_approx(finish.roughness, PILOT.PANE_SCRAP_ROUGH) and is_equal_approx(finish.metallic_specular, 0.18),
-				"Glasswright pane keeps its authored tint without exceeding hull value")
-		reference.free()
 	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and fx.dstate["debris"].is_empty(),
 		"Glasswright throws broad panes, small glass shards and three lattice ribs, not generic plates")
 	for i in 5: fx.step(1.0 / 60.0)
@@ -948,7 +975,52 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 	var visible: Array = cast.get_children().filter(func(n: Node3D): return n.visible)
 	_check(visible.size() >= 9 and visible.size() < cast.rows.size() and visible[0].global_position.distance_to(origin) > 0.01,
 		"Glasswright debris moves and releases in steps by the first close capture")
+	if not visible.is_empty():
+		var solid := _mesh(visible[0])
+		var on_edge := solid.to_global(solid.mesh.get_faces()[0])
+		var away := on_edge + Vector3.UP * float(ship.hull.L)
+		_check(_glint_near_shard(on_edge, solid) and not _glint_near_shard(away, solid),
+			"a live shard carries its edge glint and a glint more than one shard width away fails")
 	print("PILOT_GLASS_SCRAP panes=%d ribs=%d moving at +0.083 s=%d" % [panes, ribs, visible.size()])
+
+
+func _installed_paint(root: Node, code: String, faction: String, count: int) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var sv := SV.new()
+	world.add_child(sv)
+	sv.setup({"id": code, "code": code, "fac": faction, "cls": "Cruiser", "facing": 0,
+		"hp": 100, "maxHp": 100, "size": 1.0}, Vector3.ZERO, true)
+	_check(sv.a4, code + " loads the installed hull")
+	if not sv.a4:
+		world.free()
+		return
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "death_story": "strain"})
+	fx.add_ship(code, sv, {"faction": faction, "cls": "Cruiser", "code": code, "size": 1.0, "shielded": false})
+	var ship := fx.ship(code)
+	var key := PILOT.death_key(ship)
+	var hit: Dictionary = ship.hull.contact_surface(ship.hull.c, Vector3.UP, true)
+	_check(not hit.is_empty(), code + " has a real hull contact")
+	if not hit.is_empty():
+		var p: Vector3 = ship.to_world(hit.p)
+		var frame: Transform3D = ship.xf()
+		PILOT.prepare_scrap(ship, key, Time.get_ticks_usec() + 5000000)
+		if key == PILOT.GLASS:
+			PILOT.glass_scrap(fx, ship, frame, p, frame.basis * hit.n, Vector3.ZERO)
+			var cast := world.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
+			if cast != null:
+				fx.step(0.18)
+				cast._process(0.0)
+		else:
+			PILOT.fracture(fx, ship, key, frame, Vector3.ZERO, p, true)
+		var pieces := _drawn(world, "pilot_piece")
+		_check(pieces.size() == count, code + " paints every authored scrap mesh on the installed hull")
+		for path in pieces: _scrap_paint(pieces[path], path)
+		print("PILOT_INSTALLED_PAINT %s %d/%d pieces" % [code, pieces.size(), count])
+	world.free()
 
 
 func run(root: Node, unbound: bool) -> int:
@@ -987,6 +1059,9 @@ func run(root: Node, unbound: bool) -> int:
 	_late_cut_upload(root)
 	_surface_sequence(root, "V16_37", "voidsworn")
 	_surface_sequence(root, "I15_11", "ithar")
+	if "--pilot-installed" in OS.get_cmdline_user_args():
+		_installed_paint(root, "V16_37", "voidsworn", SUNWARD_PLATES)
+		_installed_paint(root, "I15_11", "ithar", 21)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PILOT_LAYER_ATLAS %s: live flipbooks, 12 Sunward plates, real glass cuts, no metal line sparks, two paint swaps, %d failures" %

@@ -219,7 +219,7 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var key := PILOT.death_key(s)
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
 	var on_surface: bool = frame is Transform3D and D._pilot_surface_death(s)
-	if not key.is_empty() and PILOT.fracture(fx, key, pose, L, inherited, p):
+	if not key.is_empty() and PILOT.fracture(fx, s, key, pose, inherited, p):
 		if on_surface: fx.record_surface_origin(s, "death debris", p, pose)
 		return
 	if fx.death_story:
@@ -240,7 +240,6 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var hot: bool = s.faction in ["voidsworn", "corsair"]
 	var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
 	if glass:
-		paint = Color(PILOT.PEARL_SHELL.x, PILOT.PEARL_SHELL.y, PILOT.PEARL_SHELL.z)
 		# whole panes shear off too: three more of the big pooled plates (dressed as glass by dress_plate)
 		D._spawn_ship_debris(fx, s, p, inherited, 3, L * 0.03, D.STORY_DEBRIS_DAMP if fx.death_story else 0.0)
 	var out := out_w
@@ -302,8 +301,6 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	var s = fx.ships.get(piece.get("leash", ""))
 	if s != null and is_instance_valid(s) and "fac" in s and s.fac is Dictionary:
 		paint = s.fac.get("fragment_paint", paint)
-	if glass:
-		paint = Color(PILOT.PEARL_SHELL.x, PILOT.PEARL_SHELL.y, PILOT.PEARL_SHELL.z)
 	mesh.set_instance_shader_parameter("spawn_t", fx.now)
 	mesh.set_instance_shader_parameter("rim_col", rim)
 	mesh.set_instance_shader_parameter("paint", paint)
