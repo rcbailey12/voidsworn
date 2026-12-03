@@ -84,8 +84,8 @@ every ship before Ryan ratified it (R244), and a summary line inverted Ryan's ca
 0.11 **Claude Code runs the no-exception checks as hooks.** The [hook setup](../.claude/hooks/README.md) covers seat
 assignment, credential protection, direct pushes, punctuation and the Godot parse check. Tool calls and turn endings give
 workers feedback before review (issue 1660).
-GitHub has no branch protection configured on main. Its ruleset blocks force-pushes and deletion, but not ordinary
-fast-forward pushes (R385). The hook and the Board's direct-push rule still apply (2.4).
+Main is guarded by the ruleset "main: All checks green" (id 28588337, read Dec 3 2026): a pull request with "All checks"
+green and one approval, stale approvals dismissed on push, an admin exemption for the Board's bookkeeping pushes (2.2, R533). The hook and the Board's direct-push rule still apply (2.4).
 
 ## 1. Working with Ryan
 

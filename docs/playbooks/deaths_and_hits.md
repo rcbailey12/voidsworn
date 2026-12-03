@@ -284,6 +284,9 @@ Every faction's break shows an inside as detailed as its outside (R544): layered
 frames, conduits and machinery on metal hulls; glass layers on the Glasswrights; muscle, membranes, sacs, vessels and ribs
 on the Chorus), colour that varies with depth and material, uneven wet or metal sheen, and occlusion so the depths read.
 Never one flat interior colour.
+One interior path serves every faction, the death break and the mid-battle heavy-hit cutout alike: the Chorus job (issue
+2827) built it, and issue 2866 owns it for every other faction, tied to the interior kit roles, each faction's hull
+surfaces and the hit contacts (Ryan, Dec 3 17:27 and 17:29 UTC). Hit and death jobs leave interior shaders to it.
 
 - **Sunward Crusade.** Splits lengthwise between its gun decks. Magazines go off as an even row down the broadside, a
   drumbeat a quarter second apart. The spire line snaps off as one piece and tumbles away still glowing ember. Inside: iron
