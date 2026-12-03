@@ -5,19 +5,20 @@
 //   A. the Codex build model named in a doc differs from the one pin (CODEX_MODEL in tools/pc/codex_issue.bat);
 //   B. a Codex lane count, or the code-only lane range, differs from the lanes codex_issue.bat knows;
 //   C. LOOP.md or a LATEST file does not follow the Board log format;
-//   D. a line in LOOP.md "The seats" holds a seat OFF or paused "until"/"reset"/"refresh" a date that has passed;
+//   D. a line in LOOP.md "The seats" holds a seat OFF or paused past a date, or a ruling or RULEBOOK expiry has passed;
 //   E. a FINDINGS row from R281 on says it overrides, replaces or supersedes R<n>, and R<n>'s status cell does
-//      not say SUPERSEDED (RULEBOOK 0.10), so the memory lint's superseded-citation check stays blind;
+//      not say SUPERSEDED (RULEBOOK 0.10). From R537 on, this also covers narrowing and qualified replacements;
 //   F. a branch prefix that auto_pr.yml opens PRs for is missing from RULEBOOK 2.4, or a seat label named in
 //      AGENTS.md is missing from the job template's Owner line.
-// Text inside double quotes is skipped (Ryan's words are history, not a claim). LATEST files are dated history
-// and not scanned by A and B. Usage: node seat_facts_tests.js   (VS_ROOT=<repo> and VS_TODAY=YYYY-MM-DD optional)
+// A, B and the LOOP date check skip double-quoted text (Ryan's words are history, not a claim).
+// A and B do not scan LATEST files. Usage: node seat_facts_tests.js   (VS_ROOT=<repo> and VS_TODAY=YYYY-MM-DD optional)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const { LOOP, readRulings, readLatest, readLoopTemplate, renderLoop } = require('./board_logs');
 const OVERRIDE_FROM = 281;
+const EXPANDED_OVERRIDE_FROM = 537; // Do not reinterpret old rulings under the new check (issue 2789).
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 
@@ -103,14 +104,34 @@ function checkLoop(root, today) {
   return fails;
 }
 
-function checkOverrides(root) {
+function checkExpiries(file, text, today) {
+  const fails = [];
+  const day = today.toISOString().slice(0, 10);
+  text.split(/\r?\n/).forEach((line, i) => {
+    for (const [, expiry] of line.matchAll(/\bExpires:[ \t]*(\d{4}-\d{2}-\d{2})(?![\w-])/gi)) {
+      if (expiry < day && new Date(expiry + 'T00:00:00Z').toJSON()?.slice(0, 10) === expiry) {
+        fails.push('D ' + file + ':' + (i + 1) + ' expiry ' + expiry + ' has passed; remove or replace the expired rule');
+      }
+    }
+  });
+  return fails;
+}
+
+const DIRECT_OVERRIDE = /\b(?:overrides|replaces|supersedes)\s+((?:R\d+[^|.;]{0,40}?(?:,\s*|\s+and\s+)?)+)/gi;
+// Examples: "narrows R465", "replaces the R463 split", "replaces the per-faction exception of R487".
+const RULING_LIST = String.raw`R\d+\b(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)R\d+\b)*`;
+const EXPANDED_OVERRIDE = new RegExp(String.raw`\b(?:overrides\s+|supersedes\s+|(?:narrows|replaces)\s+(?:the\s+)?(?:(?:[\w'-]+\s+){1,8}(?:of|in|from|by)\s+)?)(${RULING_LIST})`, 'gi');
+
+function checkRulings(root, today) {
   const fails = [];
   let rulings;
   try { rulings = readRulings(root); } catch (error) { return ['E ' + error.message]; }
   const rows = new Map(rulings.map(row => [row.number, row]));
   for (const [id, row] of rows) {
+    fails.push(...checkExpiries(row.file, row.line, today));
     if (id < OVERRIDE_FROM) continue;
-    for (const m of row.line.matchAll(/\b(?:overrides|replaces|supersedes)\s+((?:R\d+[^|.;]{0,40}?(?:,\s*|\s+and\s+)?)+)/gi)) {
+    const overrides = id < EXPANDED_OVERRIDE_FROM ? DIRECT_OVERRIDE : EXPANDED_OVERRIDE;
+    for (const m of row.line.matchAll(overrides)) {
       for (const r of m[1].matchAll(/R(\d+)/g)) {
         const target = rows.get(Number(r[1]));
         if (target && !/\bSUPERSEDED\b/i.test(target.status)) { // a partial override may say SUPERSEDED mid-cell
@@ -141,7 +162,9 @@ function checkBoardShapes(root) {
 
 function lint(root, today) {
   const facts = toolingFacts(root);
-  return [...checkModelsAndLanes(root, facts), ...checkLoop(root, today), ...checkOverrides(root), ...checkBoardShapes(root)];
+  const rulebook = 'docs/RULEBOOK.md';
+  return [...checkModelsAndLanes(root, facts), ...checkLoop(root, today),
+    ...checkExpiries(rulebook, readIf(root, rulebook) || '', today), ...checkRulings(root, today), ...checkBoardShapes(root)];
 }
 
 // ---------- self-test on planted fixtures ----------
@@ -171,12 +194,19 @@ function fixture(bad, opts = {}) {
     '.github/ISSUE_TEMPLATE/job.md': bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n',
     'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to twelve lanes, C to L code only.\n',
     'docs/RULEBOOK.md': '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
-      + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n'),
+      + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
+      + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n',
     'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and D are code only).\n' : '- **Lane**: a queue (lanes C to L are code only).\n',
     'contrib/opus/LOOP.md': '## The seats\n' + (bad ? '- **API arms: OFF** until the monthly refresh, about Nov 21.\n' : '- **API arms: on** (R446).\n')
       + '## Current state\n<!-- latest -->\n',
     'contrib/opus/findings/R300.md': '| R300 | old seat rule | ' + (bad ? 'STANDING' : 'SUPERSEDED by R449') + ' |\n',
+    'contrib/opus/findings/R301.md': '| R301 | old process rule | ' + (bad ? 'STANDING' : 'Scope SUPERSEDED by R537') + ' |\n',
+    'contrib/opus/findings/R302.md': '| R302 | old process rule | ' + (bad ? 'STANDING' : 'SUPERSEDED by R538') + ' |\n',
+    'contrib/opus/findings/R303.md': '| R303 | unrelated rule | STANDING |\n',
     'contrib/opus/findings/R449.md': '| R449 | new seat rule. Overrides R300. | Landed in docs/RULEBOOK.md |\n',
+    'contrib/opus/findings/R536.md': '| R536 | Narrows R303 under the old check. | Landed in docs/RULEBOOK.md |\n',
+    'contrib/opus/findings/R537.md': '| R537 | Narrows R301. Expires: ' + (bad ? '2026-11-24' : '2026-11-26') + ' | Landed in docs/RULEBOOK.md |\n',
+    'contrib/opus/findings/R538.md': '| R538 | Replaces the handoff step of R302. Replaces an old example (see R303). | Landed in docs/RULEBOOK.md |\n',
   });
 }
 
@@ -188,6 +218,16 @@ if (require.main === module) {
   for (const check of ['A', 'B', 'C', 'D', 'E', 'F']) {
     const fired = bad.some(f => f.startsWith(check + ' '));
     console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + check + ' fires on a bad tree');
+    ok = ok && fired;
+  }
+  for (const [label, expected] of [
+    ['D reports a passed ruling expiry', /^D contrib\/opus\/findings\/R537\.md:1 expiry 2026-11-24/],
+    ['D reports a passed RULEBOOK expiry', /^D docs\/RULEBOOK\.md:\d+ expiry 2026-11-24/],
+    ['E catches a narrowing with an unmarked target', /^E contrib\/opus\/findings\/R301\.md:1 R301 is overridden by R537/],
+    ['E catches a replacement with an unmarked target', /^E contrib\/opus\/findings\/R302\.md:1 R302 is overridden by R538/],
+  ]) {
+    const fired = bad.some(f => expected.test(f));
+    console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + label);
     ok = ok && fired;
   }
   console.log((good.length ? 'FAIL' : 'PASS') + ' fixture good tree stays quiet' + (good.length ? ': ' + good.join(' / ') : ''));

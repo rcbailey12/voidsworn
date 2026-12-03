@@ -1,4 +1,4 @@
-"""CPU renders of the actual proof GLBs, one labelled 1280x720 sheet per changed variant.
+"""Cycles renders of the actual proof GLBs, one labelled 1280x720 sheet per changed variant.
 
   blender -b -t 4 --python-exit-code 1 -P variant_review.py -- PROOF_DIR SHOTS_DIR
 
@@ -13,12 +13,15 @@ PICTURES = Review('sheet built')
 
 import json
 import math
-import sys
+import os
 from pathlib import Path
 
 import bpy
 from mathutils import Vector
 from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'r209'))
+from cycles_devices import configure_cycles_device
 
 
 def bounds(objects):
@@ -37,7 +40,9 @@ def render(path, destination, target, scale, below=False):
     load(path)
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
-    scene.cycles.device = 'CPU'
+    scene.cycles.device = os.environ.get('SHEET_DEVICE', 'GPU' if os.name == 'nt' else 'CPU').upper()
+    if scene.cycles.device == 'GPU':
+        configure_cycles_device(scene)
     scene.cycles.samples = 16
     scene.cycles.use_denoising = True
     scene.render.resolution_x, scene.render.resolution_y = 620, 550

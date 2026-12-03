@@ -82,7 +82,7 @@ func _run() -> void:
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
 	check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: shatters into more fragments than the plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
 	# R518 (Ryan, Dec 2, issue 2669): no death of any size or faction draws the grey death front ring;
-	# cruiser and frigate metal deaths keep the core flash and light and vent narrow torn-face wisps.
+	# Cruiser and frigate metal deaths keep the core flash and light and vent at torn faces.
 	check(not SH.RING.contains("RING_DEATH_FRONT"), "RING shader no longer carries the retired death front ring arm (R518)")
 	for r in [today, glass, ecl, sun, heg, ash, flesh]:
 		check(int(r["rings"]) == 0 and int(r["death_front_rings"]) == 0,
@@ -90,12 +90,15 @@ func _run() -> void:
 	for r in [sun, ash, heg, ecl]:
 		check(int(r["core_flash"]) == 1 and bool(r["core_light"]),
 			"%s cruiser: keeps its own core flash (%d) and core light (%s)" % [r["fac"], r["core_flash"], str(r["core_light"])])
-		check(int(r["split_gas"]) >= 2 and bool(r["split_gas_narrow"]),
-			"%s cruiser: vents narrow torn-face wisps (%d wisps, narrow=%s)" % [r["fac"], r["split_gas"], str(r["split_gas_narrow"])])
+		check(int(r["split_gas"]) >= 2 and bool(r["split_gas_layered"]),
+			"%s cruiser: vents layered gas from torn faces (%d cards)" % [r["fac"], r["split_gas"]])
 	check(bool(ecl["split_gas_violet"]) and not bool(sun["split_gas_violet"]),
-		"deathless cruiser: torn-face wisps stay violet (non-Eclipse stays neutral)")
-	check(int(glass["split_gas"]) == 0, "ithar cruiser: no torn-face smoke wisps (%d)" % glass["split_gas"])
-	check(int(flesh["split_gas"]) == 0, "chorus cruiser: rupture keeps no torn-face wisps (%d)" % flesh["split_gas"])
+		"deathless cruiser: torn-face wisps stay violet (Sunward stays warm)")
+	check(int(glass["split_gas"]) >= 2 and bool(glass["split_gas_layered"]), "ithar cruiser: clean stored light vents from both faces")
+	check(int(flesh["split_gas"]) >= 2 and bool(flesh["split_gas_layered"]), "chorus cruiser: luminous mist vents from the rupture")
+	for r in [today, sun, ash, heg, ecl, glass, flesh]:
+		check(r["split_gas_tail"] and float(r["split_gas_late_core"]) <= 0.001,
+			"%s cruiser: the vent keeps its gas after the initial heat is gone" % r["fac"])
 	for fac in ["voidsworn", "corsair", "hegemony", "deathless", "ithar"]:
 		var fr := await _kill(fac, false, false, "Frigate", 170.0)
 		check(int(fr["rings"]) == 0 and int(fr["death_front_rings"]) == 0,
@@ -104,13 +107,10 @@ func _run() -> void:
 			"%s frigate: keeps its own core flash (%d) and core light (%s)" % [fac, fr["core_flash"], str(fr["core_light"])])
 		check(int(fr["body_smoke"]) == 0,
 			"%s frigate: no broad post-flash smoke body when pieces break (%d)" % [fac, fr["body_smoke"]])
-		if fac == "ithar":
-			check(int(fr["split_gas"]) == 0, "ithar frigate: no torn-face smoke wisps (%d)" % fr["split_gas"])
-		else:
-			check(int(fr["split_gas"]) >= 2 and bool(fr["split_gas_narrow"]),
-				"%s frigate: vents narrow torn-face wisps (%d wisps, narrow=%s)" % [fac, fr["split_gas"], str(fr["split_gas_narrow"])])
-			if fac == "deathless":
-				check(bool(fr["split_gas_violet"]), "deathless frigate: torn-face wisps stay violet")
+		check(int(fr["split_gas"]) >= 2 and bool(fr["split_gas_layered"]),
+			"%s frigate: vents layered gas from torn faces (%d cards)" % [fac, fr["split_gas"]])
+		if fac == "deathless":
+			check(bool(fr["split_gas_violet"]), "deathless frigate: torn-face wisps stay violet")
 	# Unforced frigate row (Codex / Board review on PR 2671): natural small-hull archetype selection without forcing ARCH_POP.
 	var fr_nat := await _kill("voidsworn", false, false, "Frigate", 170.0, false, "fr_unforced_0")
 	check(not bool(fr_nat["arch_forced"]) and int(fr_nat["arch"]) in [BEATS.ARCH_TORCH, BEATS.ARCH_SNAP, BEATS.ARCH_POP],
@@ -119,13 +119,15 @@ func _run() -> void:
 		"unforced frigate (cam 170): no death front ring spawned (%d rings, %d DEATH_FRONT)" % [fr_nat["rings"], fr_nat["death_front_rings"]])
 	check(int(fr_nat["core_flash"]) == 1 and bool(fr_nat["core_light"]),
 		"unforced frigate (arch %d): keeps its own core flash (%d) and core light (%s)" % [fr_nat["arch"], fr_nat["core_flash"], str(fr_nat["core_light"])])
-	check(int(fr_nat["body_smoke"]) == 0 and int(fr_nat["split_gas"]) >= 2 and bool(fr_nat["split_gas_narrow"]),
-		"unforced frigate: vents narrow torn-face wisps (%d) with no broad body puff (%d)" % [fr_nat["split_gas"], fr_nat["body_smoke"]])
+	check(int(fr_nat["body_smoke"]) == 0 and int(fr_nat["split_gas"]) >= 2 and bool(fr_nat["split_gas_layered"]),
+		"unforced frigate: vents layered gas (%d cards) with no broad body puff (%d)" % [fr_nat["split_gas"], fr_nat["body_smoke"]])
 	# Issue 2455: shared FX vnoise sums lattice corners in ivec2 before hashing so the RTX 5080 compiler cannot
 	# CSE-distribute (i + offset) * c into (i * c) + c and cut square tiles into shader noise
 	var fx_common: String = SH.COMMON
 	check(fx_common.contains("ivec2 ic = ivec2(i);") and not fx_common.contains("h21(i + vec2("), "fx vnoise hashes lattice corners from whole-number ivec2 sums (issue 2455)")
-	check(int(glass["streaks"]) > int(today["streaks"]) + 30, "ithar: glittering dust after the core (%d streaks against plain %d)" % [glass["streaks"], today["streaks"]])
+	var dust_key := "streaks" if LAYERS.on("sparks") else "dust"
+	check(int(glass[dust_key]) > int(today[dust_key]) + 30,
+		"ithar: glittering dust after the core (%d glints against plain %d)" % [glass[dust_key], today[dust_key]])
 	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
 	# Eclipse
 	check(not ecl["prism"], "deathless: no rainbow edge")
@@ -177,6 +179,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.spr_kinds = {}
 	var old_rng = fx.pools.get("rng")
 	if old_rng != null and old_rng.mi != null: old_rng.mi.queue_free()
 	var spy_rng := SpyRingPool.new(2048, StandardMaterial3D.new(), fx, "spy_rng", POOLS.quad_shape())
@@ -220,7 +223,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		"pics": 0, "styled": 0, "prism": false, "smoke": 0, "body_smoke": 0, "n_frag": int(plan.get("n_frag", 0)),
 		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0,
 		"seam_hot": false, "seam_cold": false, "seam_overrun": false, "scorch_after_seam": false,
-		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_narrow": true, "split_gas_violet": true}
+		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_layered": true,
+		"split_gas_violet": true, "split_gas_tail": false, "split_gas_late_core": 0.0}
 	var split_seen := false
 	var arcs_seen := 0
 	var arcs_pinned := 0
@@ -260,17 +264,22 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			_read_seam_clock(res, w, fx.now)
 			for nd in w["nodes"]:
 				if not is_instance_valid(nd): continue
-				for child in (nd as Node).get_children():
+				for child in DEATH._split_gas_cards(nd):
 					if not (child is MeshInstance3D) or str(child.get_meta("fx_picture_kind", "")) != "split_gas": continue
+					var gm := (child as MeshInstance3D).material_override as ShaderMaterial
+					var age: float = fx.now - float(gm.get_shader_parameter("born"))
+					if age >= 0.24 and age < 0.8:
+						res["split_gas_tail"] = true
+						if age < float(gm.get_shader_parameter("core_clip")):
+							res["split_gas_late_core"] = maxf(res["split_gas_late_core"], gm.get_shader_parameter("core_power"))
 					var gk := "%d|%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
 					if gas_seen.has(gk): continue
 					gas_seen[gk] = true
 					res["split_gas"] += 1
-					var gm := (child as MeshInstance3D).material_override as ShaderMaterial
 					var dims: Vector2 = gm.get_shader_parameter("dimensions")
 					var sheath: Vector3 = gm.get_shader_parameter("colour_sheath")
-					if not (dims.y > dims.x * 2.0 and float(gm.get_shader_parameter("core_power")) == 0.0):
-						res["split_gas_narrow"] = false
+					if not (dims.y > dims.x and gm.get_shader_parameter("split_stream") == true and float(gm.get_shader_parameter("density")) > 0.0):
+						res["split_gas_layered"] = false
 					if not (sheath.z > sheath.x and sheath.x > sheath.y):
 						res["split_gas_violet"] = false
 		# each new arc's two ends sit on two different pieces' torn faces in the frame it strikes (within 5 percent of the length)
@@ -305,10 +314,11 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if float(m.get_shader_parameter("min_pixels")) >= 100.0:
 					res["body_smoke"] += 1
 	res["streaks"] = _emitted(fx, "stk") - streaks0
+	res["dust"] = fx.spr_kinds.get(SH.TICK_EMBER, 0)
 	res["rings"] = _emitted(fx, "rng") - rings0
 	res["death_front_rings"] = spy_rng.death_front
 	res["core_seen"] = core_seen
-	res["core_refused"] = s.get_meta("ls_core_refused", null)
+	res["core_refused"] = s.get_meta("ls_core_refused") if s.has_meta("ls_core_refused") else null
 	res["ribbons"] = _emitted(fx, "rib") - rib0
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()

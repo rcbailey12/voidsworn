@@ -69,17 +69,22 @@ function Assert-IdleLane {
       throw "refused: cannot verify runner status at $file"
     }
     if ($state.status -eq 'running') {
-      # A record that still says running but was last written over a day ago, with no live process naming its issue
-      # number, is a run that died without closing its record (board_c issue-1194 and board_d issue-1180, Nov 19).
-      # It is skipped and left as it is. Unknown process list or any doubt still refuses. The number must stand alone
-      # (not inside a hex hash or a longer word), or a random process path refuses the swap (build_e, Nov 22).
-      $age = [DateTime]::UtcNow - (Get-Item -LiteralPath $file).LastWriteTimeUtc
+      # We hold the lane/slot lock. Fail closed when the process list is unavailable or still names the job.
+      # The issue number must stand alone, not inside a hex hash or longer word.
       $issueNo = [regex]::Match($file, 'issue-(\d+)').Groups[1].Value
-      if ($age.TotalHours -ge 24 -and $issueNo) {
+      if ($issueNo) {
         $commands = Get-RunningCommandLines
         if ($null -ne $commands -and
             -not @($commands | Where-Object { $_ -and $_ -match "(?<![0-9A-Za-z])$issueNo(?![0-9A-Za-z])" }).Count) {
-          Write-Step "skipped stale record (running, last written $([int]$age.TotalHours) h ago, no live process): $file"
+          Assert-PlainPath (Get-Item -LiteralPath $file -Force)
+          $state.status = 'failed'
+          $state | Add-Member reason 'runner ended without closing its status; no live process found' -Force
+          $state | Add-Member finished ([DateTime]::UtcNow.ToString('o')) -Force
+          # Keep the claim receipt for the next runner to reconcile. Never change GitHub from a tools refresh.
+          $tempStatus = "$file.$([guid]::NewGuid().ToString('N')).tmp"
+          [IO.File]::WriteAllText($tempStatus, ($state | ConvertTo-Json -Depth 12))
+          [IO.File]::Replace($tempStatus, $file, [NullString]::Value)
+          Write-Step "cleared stale running record (no live process): $file"
           continue
         }
       }
@@ -160,7 +165,7 @@ function Test-Hashes([string]$Version) {
 
 function Get-RunningCommandLines {
   # $null means unknown: then nothing is treated as unused.
-  try { return @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { [string]$_.CommandLine }) }
+  try { return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { [string]$_.CommandLine }) }
   catch { return $null }
 }
 

@@ -266,6 +266,7 @@ if errorlevel 1 goto :guardfail
 set "SX=%ERRORLEVEL%"
 if "%SX%"=="7" goto :nochange
 if not "%SX%"=="0" goto :stopped
+if not defined PARTIAL copy /y "%O%\run_commit.txt" "%O%\rescue_commit.txt" >nul
 if defined USAGE_LIMIT if "%PUSHMODE%"=="real" (
   %COMMON% usage-draft-check "%O%" "%PB%"
   if errorlevel 1 goto :limitfinish
@@ -384,7 +385,7 @@ set "REVIEW_DIR_ARG="
 set /p REVIEW_EVIDENCE=<"%O%\review_evidence_path.txt"
 if defined REVIEW_EVIDENCE set REVIEW_DIR_ARG=--add-dir "%REVIEW_EVIDENCE%"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -c "shell_environment_policy.set.APPDATA='%APPDATA%'" -c "shell_environment_policy.set.LOCALAPPDATA='%LOCALAPPDATA%'" -c "shell_environment_policy.set.XDG_DATA_HOME='%APPDATA%'" -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 exit /b %ERRORLEVEL%
 :testagent
 call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1

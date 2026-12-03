@@ -47,8 +47,9 @@ assert.match(live, /\[IO\.Directory\]::Move\(\$target, \$aside\)/, 'an incomplet
 assert.doesNotMatch(live, /Copy-Tools \$liveTools|Move\(\$liveTools/, 'tools_live never edits a version in place');
 assert.match(script, /fetch origin\/main[^\n]+--depth=1/, 'fetch main into a shallow source');
 assert.match(script, /\$state\.status -eq 'running'\) \{[\s\S]*?throw "refused: job still running/, 'refuse a running job');
-assert.match(script, /TotalHours -ge 24[\s\S]*?\$null -ne \$commands[\s\S]*?skipped stale record[\s\S]*?continue/, 'a running record over a day old with no live process is skipped, never edited');
-assert.doesNotMatch(script.match(/function Assert-IdleLane[\s\S]*?\n\}/)[0], /Set-Content|WriteAllText|Remove-Item|Move-Item/, 'Assert-IdleLane never changes a record');
+const idle = script.match(/function Assert-IdleLane[\s\S]*?\n\}/)[0];
+assert.match(idle, /\$null -ne \$commands[\s\S]*?\$state.status = 'failed'[\s\S]*?::Replace[\s\S]*?cleared stale running record/, 'a running record with no live process is cleared immediately');
+assert.doesNotMatch(idle, /TotalHours|LastWriteTime/, 'job recovery does not wait for record age');
 assert.match(script, /work217\b[\s\S]*?Join-Path \$run\.FullName 'out\\status\.json'/, 'check workhorse run status');
 assert.match(script, /runner_backups/);
 assert.match(script, /yyyyMMdd_HHmmss/);

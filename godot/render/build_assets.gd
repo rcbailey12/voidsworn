@@ -95,13 +95,17 @@ func _init() -> void:
 	quit(0)
 
 
-func _cached(table: Dictionary, code: String, out: String) -> bool:
-	return not force and table.has(code) and FileAccess.file_exists(out) and int(table[code].get("v", 0)) >= GEN_VERSION
+# Artoo (PR 2689): a plain fallback hull bakes hull_table FINISH into its material, so a finish-only change must refresh
+# that hull even while GEN_VERSION stays current. The finish key is checked for the hull cache only; other caches pass "".
+func _cached(table: Dictionary, code: String, out: String, finish := "") -> bool:
+	if force or not table.has(code) or not FileAccess.file_exists(out) or int(table[code].get("v", 0)) < GEN_VERSION:
+		return false
+	return finish == "" or str(table[code].get("finish", "")) == finish
 
 
 # Defer uncached items past the deadline and leave the version marker unset for the next run.
-func _current(table: Dictionary, code: String, out: String) -> bool:
-	if _cached(table, code, out):
+func _current(table: Dictionary, code: String, out: String, finish := "") -> bool:
+	if _cached(table, code, out, finish):
 		return true
 	if max_s > 0.0 and (Time.get_ticks_msec() - t_start) / 1000.0 > max_s:
 		out_of_time = true
@@ -249,7 +253,9 @@ func _fac_of(code: String) -> String:
 
 func _build_hull(code: String) -> void:
 	var out := "res://gen/hulls/%s.res" % code
-	if _current(manifest["hulls"], code, out):
+	var fac := _fac_of(code)
+	var fin: Array = HT.FINISH[fac]
+	if _current(manifest["hulls"], code, out, HT.finish_key(fin)):
 		return
 	var jp := _find(code + ".json")
 	if jp == "":
@@ -257,8 +263,6 @@ func _build_hull(code: String) -> void:
 		return
 	var j: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(jp))
 	var d := _decode(j)
-	var fac := _fac_of(code)
-	var fin: Array = HT.FINISH[fac]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(fin[0])
 	m.metallic = fin[1]
@@ -279,7 +283,7 @@ func _build_hull(code: String) -> void:
 	var mesh := _mesh(d, m)
 	ResourceSaver.save(mesh, out, ResourceSaver.FLAG_COMPRESS)
 	var aabb := mesh.get_aabb()
-	manifest["hulls"][code] = {"v": GEN_VERSION, "res": out, "fac": fac, "tris": idx_tris(d), "aabb": [aabb.position.x, aabb.position.y, aabb.position.z, aabb.size.x, aabb.size.y, aabb.size.z]}
+	manifest["hulls"][code] = {"v": GEN_VERSION, "res": out, "fac": fac, "finish": HT.finish_key(fin), "tris": idx_tris(d), "aabb": [aabb.position.x, aabb.position.y, aabb.position.z, aabb.size.x, aabb.size.y, aabb.size.z]}
 	print("[assets] hull %s (%s) %d tris" % [code, jp.get_base_dir().get_file(), idx_tris(d)])
 
 

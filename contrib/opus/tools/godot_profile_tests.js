@@ -111,9 +111,11 @@ console.log('LOCALAPPDATA=' + process.env.LOCALAPPDATA);
   checkIsolated(pausedLaunch, true);
   assert.ok(pausedLaunch.output.includes('Godot profile kept for the janitor') && pausedLaunch.output.includes('PC pause is active'), pausedLaunch.output);
 
+  fs.mkdirSync(callerAppData);
   const inherited = launch('batch', { PC_REAL_PROFILE: '1' });
   assert.equal(inherited.appData, callerAppData);
   assert.equal(inherited.localAppData, callerLocalAppData);
+  checkIsolated(launch('batch', { PC_REAL_PROFILE: '1', APPDATA: path.join(home, 'missing appdata') }));
 
   const templates = path.join(home, 'templates', '4.7.2.stable');
   const names = ['windows_release_x86_64.exe', 'windows_release_x86_64_console.exe'];

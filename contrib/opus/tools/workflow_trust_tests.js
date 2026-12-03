@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { trustTexts, runBlock } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture');
 
 const root = path.resolve(__dirname, '../../..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'checks-trust-2341-'));
@@ -85,18 +85,20 @@ try {
   assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
   assert.match(checks, /id: parity\n/);
   assert.match(checks, /name: Campaign, 30 seeded runs[^\n]*\n +if: [^\n]*steps\.parity\.outcome == 'success'/);
-  assert.match(checks, /if: [^\n]*github\.ref == 'refs\/heads\/main' \|\| needs\.changes\.outputs\.pr_head_sha == github\.sha/);
   assert.ok(checks.includes('args=(-- --a16-fixture)'));
 
+  let r;
+  // On the rollout checkout the old shell still runs. After rollout, ci_plan_tests.js tests its replacement.
+  if (!checks.includes(PLAN_COMMAND)) {
+  assert.match(checks, /if: [^\n]*github\.ref == 'refs\/heads\/main' \|\| needs\.changes\.outputs\.pr_head_sha == github\.sha/);
   const classify = runBlock(checks, '- name: Docs only, or code too?', 10);
   fs.writeFileSync(at('paths.z'), 'godot/rules/test/saved/results.json\0');
   fs.writeFileSync(at('prs.json'), JSON.stringify([pr]));
   fs.writeFileSync(at('stale-prs.json'), JSON.stringify([{ ...pr, head: { ...pr.head, sha: pin } }]));
-  let r = run(classify);
+  r = run(classify);
   assert.equal(r.status, 1, r.log);
   assert.match(r.log, /Add a nonempty "Rules change:" line/);
-  assert.match(r.log, /PASS: 10 cases, 2 checks.yml wiring checks/);
-  console.log('Patched changes: ' + r.log.split(/\r?\n/).find(l => l.includes('checks.yml wiring checks')));
+  assert.match(r.log, /PASS: 10 docs-only cases/);
   fs.writeFileSync(at('prs.json'), JSON.stringify([{ ...pr, body: 'Rules change: one changed battle is explained' }]));
   r = run(classify);
   assert.equal(r.status, 0, r.log);
@@ -154,8 +156,7 @@ try {
   fs.writeFileSync(workflow, checks.replace(/\n/g, '\r\n'));
   r = exec(process.execPath, [at('repo/tools/ci/docs_only.js'), '--self-test'], { cwd: at('repo') });
   assert.equal(r.status, 0, r.log);
-  assert.match(r.log, /PASS: 10 cases, 2 checks.yml wiring checks/);
-  console.log('Patched changes: docs-only wiring checks pass with CRLF');
+  assert.match(r.log, /PASS: 10 docs-only cases/);
 
   const gate = runBlock(checks, '- name: Verify PR head and job results', 10);
   const godot = ['godot-parity', 'rules-safety', 'godot-game', 'a16-fixture'];
@@ -194,6 +195,7 @@ try {
   verdict('game skipped on a rules-skip plan', { ...rules, 'godot-game': 'skipped' }, { RULES: 'false' }, 1, /unexpectedly skipped: godot-game/);
   verdict('failed parity on a rules-skip plan', { 'godot-parity': 'failure' }, { RULES: 'false' }, 1, /unexpectedly skipped: godot-parity/);
   console.log('Patched All checks: 21 verdict cases pass, including a failed new dependency, orphan, wrong-head and rules-plan failures');
+  }
 
   const merge = runBlock(texts.get('merge-main/action.yml'), '- name: Merge main in', 8);
   r = run(merge, { PINNED_MAIN: '' });
