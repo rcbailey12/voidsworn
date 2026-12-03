@@ -280,6 +280,11 @@ ship broke at the same spot, and "we want variety". Since Nov 23:
 The flash core stays white or near white for everyone, so a death always reads as a death. The faction colours the rim, the
 body and the wreck.
 
+Every faction's break shows an inside as detailed as its outside (R544): layered structure at different depths (decks,
+frames, conduits and machinery on metal hulls; glass layers on the Glasswrights; muscle, membranes, sacs, vessels and ribs
+on the Chorus), colour that varies with depth and material, uneven wet or metal sheen, and occlusion so the depths read.
+Never one flat interior colour.
+
 - **Sunward Crusade.** Splits lengthwise between its gun decks. Magazines go off as an even row down the broadside, a
   drumbeat a quarter second apart. The spire line snaps off as one piece and tumbles away still glowing ember. Inside: iron
   decks lit orange.
