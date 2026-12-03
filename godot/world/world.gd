@@ -100,6 +100,7 @@ var _sky_lamps: Array = []
 var _sky_seed := 0
 var _sky_refl_logged := false
 var _sky_vp: Viewport = null
+var _sky_env: Environment = null
 
 
 # A sector's map and battles use the same inputs, including rival encounters and
@@ -574,6 +575,7 @@ func _make_sky(env: Environment, bake := true) -> void:
 	SKEEP.event("world sky made")
 	env.background_mode = Environment.BG_SKY
 	_sky_mat = m
+	_sky_env = env
 	if bake:
 		_bake_sky(lamps)
 
@@ -705,6 +707,11 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		_sky_mat.shader = SKEEP.of(SKY.SKY_PREVIEW)
 		for name in carried:
 			_sky_mat.set_shader_parameter(name, carried[name])
+	# The sky already models its own foreground gas. Don't add the board's froxel haze to
+	# the infinite backdrop too: it lifts even a zero-light horizon to gray in the capture.
+	# This leaves volumetric fog on the ships and terrain, and never touches the ordinary sky.
+	if _sky_env != null:
+		_sky_env.volumetric_fog_sky_affect = 0.0
 	_sky_preview_cfg = cfg.duplicate(true)
 	var q := String(cfg.get("quality", quality))
 	var low := q == "low"
@@ -716,7 +723,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 	var deadstar := bool(setting.get("deadstar", false))
 	var show_sun := stage >= 1 and (not deadstar or bool(cfg.get("force_on_deadstar", false)))
 	var seed_val := int(cfg.get("seed", _sky_seed))
-	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang, _sky_lamps)
+	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang)
 	var turn_inv := Basis(Vector3.UP, -_yaw)
 	if cfg.get("hs_dir_world") is Vector3:
 		var hw := (cfg["hs_dir_world"] as Vector3).normalized()
@@ -774,6 +781,9 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		lm["hs_cone"] = 0.0
 		lm["hs_ang"] = 0.0
 
+	# The foreground gas remains at the same bearing with or without the P1 emission.
+	_sky_mat.set_shader_parameter("gal_dir", lm["gal_dir"])
+	_sky_mat.set_shader_parameter("nebula_bank_dir", lm["bank_dir"])
 	var gal_res := int(cfg.get("galaxy_res", 2048))
 	if gal_res not in [512, 1024, 2048]: gal_res = 2048
 	if companion == "P1":
@@ -784,13 +794,12 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("gal_enabled", 1.0 if gtex != null else 0.0)
 		if gtex != null:
 			_sky_mat.set_shader_parameter("gal_tex", gtex)
-		_sky_mat.set_shader_parameter("gal_dir", lm["gal_dir"])
 		_sky_mat.set_shader_parameter("gal_right", lm["gal_right"])
 		_sky_mat.set_shader_parameter("gal_up", lm["gal_up"])
 		_sky_mat.set_shader_parameter("gal_half_w", gw_half)
 		_sky_mat.set_shader_parameter("gal_half_h", gh_half)
 		_sky_mat.set_shader_parameter("gal_cos_cone", cos(gcone))
-		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 1.50)))
+		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 0.82)))
 		lm["gal_cone"] = gcone
 		lm["galaxy_res"] = gal_res
 	else:

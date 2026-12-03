@@ -470,8 +470,9 @@ uniform vec3 gal_up = vec3(0.01, 0.99, -0.15);
 uniform float gal_half_w = 0.036;
 uniform float gal_half_h = 0.018;
 uniform float gal_cos_cone = 0.995;
-uniform float gal_gain = 0.85;
+uniform float gal_gain = 0.82;
 uniform sampler2D gal_tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform vec3 nebula_bank_dir = vec3(0.0, -0.4, -0.916515);
 // Probe-only cubemap refresh instrumentation (0.0 in production; enables live AT_CUBEMAP_PASS refresh counting).
 uniform float cubemap_probe_encode = 0.0;
 uniform float cubemap_probe_rev = 0.0;
@@ -500,6 +501,23 @@ float gas_vn3(vec3 x) {
 		mix(mix(sh31(vec3(ic + ivec3(0, 0, 1))), sh31(vec3(ic + ivec3(1, 0, 1))), f.x),
 			mix(sh31(vec3(ic + ivec3(0, 1, 1))), sh31(vec3(ic + ivec3(1, 1, 1))), f.x), f.y),
 		f.z);
+}
+
+// Two angular layers: rippled blue gas behind rosier knots and cold, foreground dust pillars.
+// The seed is constant for the whole sky. Both lobes feather to zero outside their cones.
+void preview_veil(vec3 d, float bank, float veil, out vec3 gas, out float trans, out float cluster) {
+	vec3 p = d * vec3(22.0, 11.0, 19.0) + vec3(seed * 0.13, 8.7, 4.3);
+	float fold = gas_vn3(p);
+	float lace = gas_vn3(p * 2.32 + vec3(3.5, fold * 2.3, 7.1));
+	float pillars = gas_vn3(p * vec3(2.6, 0.86, 2.1) + vec3(lace * 1.2, 1.1, -4.6));
+	float gas_folds = smoothstep(0.29, 0.78, fold * 0.74 + lace * 0.26);
+	float blue = gas_folds * (0.25 + 0.75 * (1.0 - abs(lace * 2.0 - 1.0)));
+	float rose = smoothstep(0.31, 0.77, lace) * smoothstep(0.36, 0.74, 1.0 - fold);
+	float dust = smoothstep(0.46, 0.76, pillars * 0.76 + (1.0 - fold) * 0.24);
+	float body = bank + veil;
+	trans = exp(-dust * (1.18 * bank + 1.32 * veil));
+	gas = (blue * vec3(0.044, 0.081, 0.16) + rose * vec3(0.145, 0.052, 0.085)) * body * mix(0.56, 1.0, trans);
+	cluster = clamp((gas_folds + rose) * (bank + 0.40 * veil), 0.0, 1.0);
 }
 
 #endif
@@ -625,11 +643,12 @@ void sky() {
 		vec2 guv = vec2(dot(d_sample, gal_right) / max(gal_half_w, 1e-4), -dot(d_sample, gal_up) / max(gal_half_h, 1e-4)) * 0.5 + 0.5;
 		if (guv.x >= 0.0 && guv.x <= 1.0 && guv.y >= 0.0 && guv.y <= 1.0) {
 			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
-			float gc = length((guv - 0.5) * vec2(2.0, 4.0));
-			// Subtle analytic bulge core lift so nucleus kisses AgX softly while staying dimmer than Hollow Sun
-			float core_lift = 1.0 + 0.42 * exp(-gc * gc * 24.0);
-			gal_col = gs.rgb * gal_gain * core_lift;
-			gal_alpha = gs.a;
+			// Fade in the tangent plane, before the texture boundary, without bleaching the dust lanes.
+			vec2 edge = abs(guv * 2.0 - 1.0);
+			float feather = (1.0 - smoothstep(0.64, 1.0, edge.x)) * (1.0 - smoothstep(0.67, 1.0, edge.y));
+			vec3 gal_tint = mix(vec3(dot(gs.rgb, vec3(0.2126, 0.7152, 0.0722))), gs.rgb, 0.77);
+			gal_col = gal_tint * vec3(0.95, 0.93, 1.02) * gal_gain * feather;
+			gal_alpha = gs.a * feather * 0.58;
 		}
 	}
 
@@ -671,9 +690,20 @@ void sky() {
 	col += vec3(0.018, 0.004, 0.001) * near_sun * map_heat;
 
 #ifdef SKY_LOOKDEV
-	// Premultiplied P1 over background gas. Dust and the core absorb, while the plate still picks up some foreground gas.
+	// P1 is behind the baked dust and the near veil, not pasted over the baked gas.
+	vec3 near_gas = vec3(0.0);
+	float near_trans = 1.0;
+	float embedded = 0.0;
+	if (has_neb > 0.5) {
+		float bank = smoothstep(0.970296, 0.996195, dot(d_sample, nebula_bank_dir)); // 14..5 degrees
+		float veil = smoothstep(0.978148, 0.999391, dot(d_sample, gal_dir)) * 0.37; // 12..2 degrees
+		if (bank + veil > 0.0) {
+			preview_veil(d_sample, bank, veil, near_gas, near_trans, embedded);
+		}
+	}
 	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
-	col = col * (1.0 - gal_alpha * gal_pass) + gal_col * mix(1.0, T, 0.35) * gal_pass;
+	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
+	col = (col * (1.0 - 0.16 * gal_alpha * T * gal_pass) + gal_col * through_bake * gal_pass) * near_trans + near_gas;
 #endif
 
 	if (!AT_CUBEMAP_PASS) {
@@ -685,17 +715,25 @@ void sky() {
 			+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004, false);
 		float gal_star_trans = 1.0;
 #ifdef SKY_LOOKDEV
-		gal_star_trans -= gal_alpha;
+		gal_star_trans = (1.0 - gal_alpha) * near_trans;
 		if (star_style >= 0.5) {
 			// Emphasise the tilted galactic band through brightness and gated micro star-dust
 			st *= 1.0 + 0.38 * bd;
 			if (bd > 0.14) {
 				st += star_layer(d_sample, 1080.0, 0.9955, 0.12, bd * 0.003, false) * smoothstep(0.14, 0.45, bd);
 			}
+			if (embedded > 0.08) {
+				col += star_layer(d_sample, 410.0, 0.994, 0.36, 0.0, false) * embedded * mix(near_trans, 1.0, 0.5) * star_k;
+			}
 		}
 #endif
 		// Mask background stars behind galaxy bulge/dust lanes AND dark sky dust lanes
 		col += st * (1.0 - map_star_void * near_sun) * gal_star_trans * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
+#ifdef SKY_LOOKDEV
+		// Re-use a fraction of the sharp stars in front of the galaxy and foreground dust.
+		// Weight them by the occlusion we just took away, so the clear star field is unchanged.
+		col += st * (1.0 - gal_star_trans) * 0.24 * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
+#endif
 		// the stars inside the gas, with halos (precision-fixed safe_ang; tightened PSF under ST-B)
 		for (int k = 0; k < 6; k++) {
 			if (lamp[k].w <= 0.0) continue;
@@ -791,21 +829,12 @@ static func galaxies(s: Dictionary) -> Array:
 
 
 # Deterministic sky landmark placement (issue #2662, R512 / R517).
-# Places the Hollow Sun and P1 spiral galaxy in separated open margins of the standard camera 170 view
-# (camera looks down ~34 deg toward -z), avoiding the anchor planet and board centre.
-# Spends zero campaign dice: seeded strictly from battle_seed and a fixed salt.
+# Three bearings around the dome, not three screen positions. The bright 14-degree bank and both
+# hero silhouettes have room between them even across the 45-degree camera's 16:9 diagonal.
 const SKY_SALT := 5122662
-const LANDMARK_CANDIDATES := [
-	# [hs_az_deg, hs_el_deg, gal_az_deg, gal_el_deg] in world view space before turn
-	[24.0, -14.0, -28.0, -18.0],
-	[-24.0, -14.0, 28.0, -18.0],
-	[31.0, -19.0, -22.0, -13.0],
-	[-31.0, -19.0, 22.0, -13.0],
-	[19.0, -12.0, -33.0, -21.0],
-	[-19.0, -12.0, 33.0, -21.0],
-	[34.0, -13.0, -30.0, -23.0],
-	[-34.0, -13.0, 30.0, -23.0],
-]
+const SUN_HERO_RADIUS_DEG := 6.0
+const GALAXY_HERO_RADIUS_DEG := 5.0
+const NEBULA_HERO_RADIUS_DEG := 14.0
 
 
 static func _dir_from_az_el(az_deg: float, el_deg: float) -> Vector3:
@@ -824,52 +853,31 @@ static func _tangent_basis(dir: Vector3, roll_rad: float) -> Array:
 
 
 static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
-		planet_dir := Vector3.ZERO, planet_ang := 0.0, lamps_arr: Array = []) -> Dictionary:
+		planet_dir := Vector3.ZERO, planet_ang := 0.0) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d|%d|r512" % [battle_seed, SKY_SALT])
-	var turn_inv := Basis(Vector3.UP, -yaw)
-	var planet_sky := (turn_inv * planet_dir).normalized() if planet_dir != Vector3.ZERO else Vector3.ZERO
+	rng.seed = hash("%d|%d|r512-dome" % [battle_seed, SKY_SALT])
+	var sky_to_world := Basis(Vector3.UP, yaw)
+	var turn_inv := sky_to_world.inverse()
 	var feature_dir: Vector3 = (setting.get("feature", Vector3(0.0, -0.4, -0.9)) as Vector3).normalized()
-	var order: Array = []
-	for i in LANDMARK_CANDIDATES.size(): order.append(i)
-	# Deterministic seeded shuffle for variety across battlefields
-	for i in range(order.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp = order[i]
-		order[i] = order[j]
-		order[j] = tmp
-	var scored: Array = []
-	for idx in order:
-		var cand: Array = LANDMARK_CANDIDATES[idx]
-		var hs_d := (turn_inv * _dir_from_az_el(float(cand[0]), float(cand[1]))).normalized()
-		var gal_d := (turn_inv * _dir_from_az_el(float(cand[2]), float(cand[3]))).normalized()
-		if planet_sky != Vector3.ZERO:
-			var pad_hs := planet_ang + deg_to_rad(9.0)
-			var pad_gal := planet_ang + deg_to_rad(9.0)
-			if acos(clampf(hs_d.dot(planet_sky), -1.0, 1.0)) < pad_hs: continue
-			if acos(clampf(gal_d.dot(planet_sky), -1.0, 1.0)) < pad_gal: continue
-		# Rank collision-free pairs by angular distance from nebula core and lamps
-		var score := acos(clampf(hs_d.dot(feature_dir), -1.0, 1.0)) + 0.7 * acos(clampf(gal_d.dot(feature_dir), -1.0, 1.0))
-		for lp in lamps_arr:
-			if lp is Vector4 and lp.w > 0.0:
-				var ld := Vector3(lp.x, lp.y, lp.z).normalized()
-				score += 0.12 * minf(acos(clampf(hs_d.dot(ld), -1.0, 1.0)), 0.5)
-		scored.append({"idx": idx, "score": score})
-	var best_idx := int(order[0])
-	if not scored.is_empty():
-		scored.sort_custom(func(a, b): return float(a["score"]) > float(b["score"]))
-		var top_n := mini(4, scored.size())
-		best_idx = int(scored[rng.randi_range(0, top_n - 1)]["idx"])
-	var chosen: Array = LANDMARK_CANDIDATES[best_idx]
-	var hs_world := _dir_from_az_el(float(chosen[0]), float(chosen[1]))
-	var gal_world := _dir_from_az_el(float(chosen[2]), float(chosen[3]))
+	var feature_world := sky_to_world * feature_dir
+	var feature_bearing := rad_to_deg(atan2(feature_world.x, -feature_world.z))
+	var bank_offset := rng.randf_range(29.0, 38.0) * (-1.0 if rng.randf() < 0.5 else 1.0)
+	var bank_elevation := rng.randf_range(-22.0, -17.0)
+	var bank_world := _dir_from_az_el(feature_bearing + bank_offset, bank_elevation)
+	if planet_dir != Vector3.ZERO and bank_world.angle_to(planet_dir) < planet_ang + deg_to_rad(NEBULA_HERO_RADIUS_DEG + 3.0):
+		bank_offset = -bank_offset
+		bank_world = _dir_from_az_el(feature_bearing + bank_offset, bank_elevation)
+	var bank_bearing := feature_bearing + bank_offset
+	var side := -1.0 if rng.randf() < 0.5 else 1.0
+	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(-19.0, -15.0))
+	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(-12.0, -8.0))
 	var hs_sky := (turn_inv * hs_world).normalized()
 	var gal_sky := (turn_inv * gal_world).normalized()
 	# Slight 11-degree roll on Hollow Sun (matches campaign map and podium silhouette); seeded roll & width on P1
 	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(-11.0))
 	var gal_roll := deg_to_rad(rng.randf_range(-28.0, 28.0))
 	var gal_basis := _tangent_basis(gal_sky, gal_roll)
-	var gal_width_deg := rng.randf_range(10.8, 12.0)   # 9-10 degrees of visible spiral inside the feathered plate
+	var gal_width_deg := rng.randf_range(7.8, 8.8)   # Most of the spiral lives well inside the soft edge.
 	return {
 		"hs_world": hs_world,
 		"hs_dir": hs_sky,
@@ -882,5 +890,6 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		"gal_half_w": deg_to_rad(gal_width_deg * 0.5),
 		"gal_half_h": deg_to_rad(gal_width_deg * 0.25),
 		"gal_roll_deg": rad_to_deg(gal_roll),
-		"pair_index": best_idx,
+		"bank_world": bank_world,
+		"bank_dir": (turn_inv * bank_world).normalized(),
 	}

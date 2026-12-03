@@ -106,6 +106,10 @@ rem 2. 1080p full in-battle cohesion + isolated Sun/Galaxy radiance probes + liv
 call :shot "battle_1080" 1920x1080 "%RAW%\battle_hs3_c170.png;%RAW%\ship_transit_c26.png;%RAW%\ship_transit_entry_c26.png;%RAW%\ship_transit_exit_c26.png;%RAW%\hull_reflection_before_c26.png;%RAW%\hull_reflection_after_c26.png;%RAW%\radiance_probe.json;%RAW%\radiance_probe_sun_only.png;%RAW%\radiance_probe_gal_only.png" ""
 if errorlevel 1 goto tail
 
+rem Three neighbouring seeds with real Cam 170/26 views of their seeded Sun, P1 and nebula bearings.
+call :shot "spread_1080" 1920x1080 "%RAW%\spread_1080.json" ""
+if errorlevel 1 goto tail
+
 rem 3. Folded #1502 candidate (AFTER_SHA) banding capture (actual safe_ang + use_debanding + RGBA16F bake)
 set "VS_SKY_HDR_BAKE=1"
 call :banding_ab "%NEW_REPO%" "after" "%RAW%\banding_nebula_storm_gas_after.png;%RAW%\banding_nebula_storm_sun_after.png;%RAW%\banding_deep_storm_gas_after.png;%RAW%\banding_deep_storm_sun_after.png;%RAW%\banding_after_metrics.json"
@@ -152,8 +156,8 @@ if errorlevel 1 goto tail
 rem ---- Phase 3: Compose labelled <=720 px look-dev contact sheets strictly inside %OJ_OUT%\sheets
 set "PICTURE_SOURCE_REPO=%NEW_REPO%"
 set "JW_STEP=compose look-dev sheets"
-set "JW_EXPECT=%REVIEW%\PASS.txt;%REVIEW%\summary_2662.md"
-call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207%" "%REVIEW%" --run 7 > "%OJ_OUT%\sheets.txt" 2>&1
+set "JW_EXPECT=%REVIEW%\PASS.txt;%REVIEW%\summary_2662.md;%REVIEW%\sheet_G_seed_spread.jpg;%REVIEW%\sheet_G_seed_spread.jpg.provenance.json"
+call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207%" "%REVIEW%" --run 8 > "%OJ_OUT%\sheets.txt" 2>&1
 if errorlevel 1 goto tail
 
 :tail

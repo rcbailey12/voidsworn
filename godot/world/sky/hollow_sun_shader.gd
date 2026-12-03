@@ -164,7 +164,7 @@ float hs_n2(vec2 p) {
 
 // Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
 void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
-		float dop, float grazing, float disc_t, bool use_tex,
+		float dop, float grazing, float disc_t, bool use_tex, float pixel_footprint,
 		out vec3 emit_out, out float alpha_out) {
 	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
 	float inner_edge = smoothstep(0.0, 0.055, u);
@@ -184,16 +184,25 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	float eddy = 0.55;
 	float lane = 0.0;
 	float micro = 0.5;
+	float fine_structure = 1.0;
 	if (use_tex) {
-		// Periodic polar UVs: integer wrap in azimuth avoids any seam at atan(-pi/+pi)
-		vec2 uv1 = vec2(phi_s * (1.0 / 6.28318530718) * 2.0 + log_r * 0.42, u * 1.15);
-		vec2 uv2 = vec2(phi_s * (1.0 / 6.28318530718) * 4.0 - log_r * 0.65 + 0.31, u * 2.35 + 0.17);
-		vec4 t1 = texture(hs_disc_tex, uv1);
-		vec4 t2 = texture(hs_disc_tex, uv2);
+		// All plane crossings use the same shearing plasma, so the far-side arches carry the same
+		// orbiting filaments as the front disc. Sample two radial scales with long azimuthal strokes.
+		// Use the ray's footprint for mip selection. Screen derivatives are not valid inside
+		// divergent geodesic crossings and would produce seams at the wrapped azimuth.
+		float orbit = phi_s * (1.0 / 6.28318530718);
+		vec2 uv1 = vec2(orbit + log_r * 0.51, u * 1.55);
+		vec2 uv2 = vec2(orbit * 2.0 + log_r * 0.96 + 0.31, u * 4.1 + 0.17);
+		float footprint = pixel_footprint * 512.0 / (max(r_outer - r_in, 0.1) * max(1.0 - grazing, 0.38));
+		float mip = log2(max(footprint, 1e-4));
+		vec4 t1 = textureLod(hs_disc_tex, uv1, max(mip + 0.63, 0.0));
+		vec4 t2 = textureLod(hs_disc_tex, uv2, max(mip + 2.04, 0.0));
 		fil = mix(t1.r, t2.r, 0.42);
 		eddy = mix(t1.g, t2.g, 0.35);
-		lane = smoothstep(0.38, 0.88, mix(t1.b, t2.b, 0.45));
+		lane = smoothstep(0.23, 0.69, max(t1.b, t2.b * 0.76));
 		micro = t2.a;
+		float braid = smoothstep(0.16, 0.63, t1.a * 0.32 + t2.a * 0.68);
+		fine_structure = mix(0.61, 1.0, braid);
 	} else {
 		float p1 = hs_n2(vec2(phi_s * 3.0 + log_r * 5.0, u * 6.0));
 		float p2 = hs_n2(vec2(phi_s * 6.0 - log_r * 4.0, u * 12.0 + 3.1));
@@ -210,6 +219,9 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 
 	// Blackbody temperature ramp with subtle hot filament highlight
 	float temp_u = clamp(u * 1.05 - 0.10 * fil * (1.0 - u), 0.0, 1.0);
+	if (use_tex) {
+		temp_u = clamp(temp_u + lane * u * 0.12 - micro * 0.09 * (1.0 - u), 0.0, 1.0);
+	}
 	vec3 c = hs_blackbody_color(temp_u);
 	// Bloom discipline: inner ISCO hot (only approaching inner rim crosses 0.8 glow threshold),
 	// outer 60% of disc sits calmly at 0.10-0.55 linear so filaments stay razor sharp.
@@ -225,7 +237,7 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	if (hs_stage == 1) {
 		c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.04, 0.92, 0.80), 0.28);
 	}
-	emit_out = c * dens * hs_gain;
+	emit_out = c * dens * hs_gain * fine_structure;
 	alpha_out = clamp(dens * (1.35 + 0.65 * grazing), 0.0, 0.96);
 }
 
@@ -250,7 +262,7 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	bool is_front = q.y < 0.0;
 	if (is_front && r_eq > 1.05 && r_eq < r_outer_norm) {
 		vec3 de; float da;
-		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, de, da);
+		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, 0.0, de, da);
 		acc += trans * de;
 		trans *= (1.0 - da);
 	}
@@ -274,7 +286,7 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	// Back half of equatorial disc
 	if (!is_front && r_eq > 1.05 && r_eq < r_outer_norm) {
 		vec3 de; float da;
-		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, de, da);
+		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, 0.0, de, da);
 		acc += trans * de;
 		trans *= (1.0 - da);
 	}
@@ -367,7 +379,7 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 				float dop = dot(tang, -vel_mid);
 				float graz = 1.0 - abs(dot(disc_n, vel_mid));
 				vec3 de; float da;
-				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality >= 2, de, da);
+				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality >= 2, px_b, de, da);
 				// Slightly sharpen secondary/lensed crossings (which pass over/under the hole)
 				acc += trans * de;
 				trans *= (1.0 - da);
@@ -387,10 +399,11 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 	float bg_t = captured ? 0.0 : (trans * shadow_aa);
 
 	// Razor-sharp viewport-pixel-antialiased photon ring hugging B_CRIT (behind the front equatorial disc!)
-	float rw = max(px_b * 1.15, B_CRIT * 0.011);
-	float rh = max(px_b * 4.5, B_CRIT * 0.055);
+	float rw_old = max(px_b * 1.15, B_CRIT * 0.011);
+	float rw = max(px_b * 0.90, B_CRIT * 0.0065);
+	float rh = max(px_b * 3.5, B_CRIT * 0.039);
 	float ring = hs_photon_ring_profile(b - B_CRIT * 1.008, rw, rh);
-	ring *= smoothstep(B_CRIT, B_CRIT + px_b * 0.5, b);
+	ring *= smoothstep(B_CRIT, B_CRIT + px_b * 0.38, b) * min(1.17, rw_old / max(rw, 1e-5));
 	float ring_dop = 1.0 + 0.36 * hs_doppler * dop_dir_x;
 	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
 	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash
@@ -400,7 +413,9 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 	float r_cone_norm = length(q) / hs_cone_extent();
 	float corona_fade = 1.0 - smoothstep(0.25, 0.78, r_cone_norm);
 	float b_norm = b / B_CRIT;
-	float corona = exp(-max(b_norm - 1.0, 0.0) * 1.15) * corona_fade * shadow_aa * (0.016 * hs_gain);
+	float glow_r = max(b_norm - 1.0, 0.0);
+	float corona = (0.68 * exp(-glow_r * 2.0) + 0.32 * exp(-glow_r * glow_r * 1.4))
+		* corona_fade * shadow_aa * (0.014 * hs_gain);
 	acc += vec3(0.95, 0.44, 0.16) * corona * (1.0 + 0.28 * hs_doppler * dop_dir_x);
 
 	// Smoothly blend deflected exit ray back to undeflected ray near cone edge so there is zero seam

@@ -363,7 +363,7 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(SKY.SKY_PREVIEW), "SKY_LOOKDEV variant compiles with 0 shader errors")
 	var prod_uniforms := _shader_uniforms(SKY.SKY)
 	var preview_uniforms := _shader_uniforms(SKY.SKY_PREVIEW)
-	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
+	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
 		_check(not prod_uniforms.has(pname) and preview_uniforms.has(pname), pname + " is preview-only")
 	_check(SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_encode = 0.0;")
 		and SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_rev = 0.0;")
@@ -491,6 +491,8 @@ func _pf(mat: ShaderMaterial, pname: String, default_val := 0.0) -> float:
 
 func _check_world_preview() -> void:
 	var env := Environment.new()
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_sky_affect = 1.0
 	var w = WORLD.new()
 	root.add_child(w)
 	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
@@ -514,6 +516,7 @@ func _check_world_preview() -> void:
 		and is_equal_approx(_pf(mat, "gas_detail_k", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "cubemap_probe_encode", 0.0), 0.0)
 		and is_equal_approx(_pf(mat, "star_floor", 0.15), 0.15)
+		and is_equal_approx(env.volumetric_fog_sky_affect, 1.0)
 		and not w._sky_hdr_enabled(),
 		"production build without sky_preview keeps all run-1 defaults and RGBA8 sky bake untouched")
 
@@ -552,8 +555,10 @@ func _check_world_preview() -> void:
 			"stage %d enables 2-octave Max gas detail layer" % stage)
 		_check(float(mat.get_shader_parameter("hs_spin_speed")) > 0.0 and int(mat.get_shader_parameter("hs_quality")) == 2,
 			"stage %d enables slow disc shear and High/Max geodesic quality" % stage)
-		var sep := acos(clampf((lm["hs_dir"] as Vector3).dot(lm["gal_dir"] as Vector3), -1.0, 1.0))
-		_check(sep > deg_to_rad(25.0), "stage %d separates Hollow Sun and P1 galaxy (%.1f deg)" % [stage, rad_to_deg(sep)])
+		_check(mat.get_shader_parameter("nebula_bank_dir") == lm["bank_dir"]
+			and mat.get_shader_parameter("gal_dir") == lm["gal_dir"]
+			and rad_to_deg(_pf(mat, "gal_half_w")) <= 4.4 and _pf(mat, "gal_gain") < 1.0,
+			"stage %d binds the seeded bank and the smaller, dimmer P1" % stage)
 		var bs: Dictionary = SKY.bake_view(w.setting)
 		bake_keys[BAKE.cache_key("sky|%d|%s|4096" % [int(w.setting["seed"]), w.setting["region"]], SKY.bake_code(),
 			{"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
@@ -561,6 +566,8 @@ func _check_world_preview() -> void:
 			"band_n": bs["band_n"], "feature": bs["feature"], "steps": 48,
 			"lamp": PackedVector4Array(SKY.lamps(bs)), "gal": PackedVector4Array(SKY.galaxies(bs))}, Vector2i(4096, 2048))] = true
 	_check(bake_keys.size() == 1, "sector sky bake key is identical across all stages (zero per-stage rebakes)")
+	_check(env.volumetric_fog_enabled and is_zero_approx(env.volumetric_fog_sky_affect),
+		"preview preserves local battle fog without putting it over the ink-black sky shadow")
 
 	# 3. Static & material-dirty invariants for sky radiance cubemap (live GPU reflection verified by stop_sky_shots.gd mirror probe).
 	_check(not SKY.SKY_PREVIEW.contains("TIME"), "SKY shader never references built-in TIME (avoids automatic per-frame cubemap invalidation)")
@@ -606,21 +613,42 @@ func _check_world_preview() -> void:
 	w.apply_sky_preview({"stage": 0, "legacy_sun": false, "star_style": "STB"})
 	_check(is_equal_approx(_pf(mat, "sun_k", 1.0), 0.0), "stage 0 can explicitly turn the legacy sun off")
 
-	# 5. Deterministic placement and variety across battle seeds.
-	var p_a := SKY.place_landmarks(101, w.setting, 0.1, w._planet_dir, w._planet_ang, w._sky_lamps)
-	var p_a2 := SKY.place_landmarks(101, w.setting, 0.1, w._planet_dir, w._planet_ang, w._sky_lamps)
-	_check(p_a["hs_dir"] == p_a2["hs_dir"] and p_a["gal_dir"] == p_a2["gal_dir"] and is_equal_approx(float(p_a["gal_roll_deg"]), float(p_a2["gal_roll_deg"])),
-		"landmark placement is strictly deterministic for a fixed battle seed")
-	var pairs := {}
-	for sd in range(100, 140):
-		var pm := SKY.place_landmarks(sd, w.setting, 0.0, Vector3.ZERO, 0.0, [])
-		pairs[int(pm["pair_index"])] = true
-	_check(pairs.size() >= 4, "placement varies across battle seeds (%d distinct margin pairs)" % pairs.size())
-
 	w.queue_free()
 	await process_frame
 	WORLD.clear_static()
 	BAKE.clear_static()
+
+
+func _check_seeded_dome() -> void:
+	var smallest := INF
+	var distinct := {}
+	var stable := true
+	var yaw_matches := true
+	var within_bands := true
+	var previous := Vector3.ZERO
+	var diagonal := 2.0 * atan(tan(deg_to_rad(45.0) * 0.5) * Vector2(16.0 / 9.0, 1.0).length())
+	var shadow_sizes := [SKY.SUN_HERO_RADIUS_DEG, SKY.GALAXY_HERO_RADIUS_DEG, SKY.NEBULA_HERO_RADIUS_DEG]
+	for sd in range(2500, 2800):
+		var setting := SKY.setting({"rock": "stone", "planet": sd % 8}, "deathless", "storm", false, sd)
+		var turn := Basis(Vector3.UP, setting["yaw"])
+		var planet := turn * SKY._dir_from_az_el(-27.0 if sd % 2 == 0 else 27.0, -11.0)
+		var p := SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.18)
+		stable = stable and p == SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.18)
+		var dirs: Array[Vector3] = [p["hs_world"], p["gal_world"], p["bank_world"]]
+		for i in dirs.size():
+			for j in range(i + 1, dirs.size()):
+				var sep := dirs[i].angle_to(dirs[j])
+				smallest = minf(sep, smallest)
+				within_bands = within_bands and sep > diagonal + deg_to_rad(shadow_sizes[i] + shadow_sizes[j])
+		for hero in ["hs", "gal", "bank"]:
+			yaw_matches = yaw_matches and (turn * p[hero + "_dir"]).is_equal_approx(p[hero + "_world"])
+		within_bands = within_bands and dirs[0].y < dirs[2].y + 0.13 and dirs[0].y < dirs[1].y
+		within_bands = within_bands and dirs[0] != previous
+		previous = dirs[0]
+		distinct[roundi(rad_to_deg(atan2(previous.x, -previous.z)) / 5.0)] = true
+	_check(stable and yaw_matches, "300 battle seeds replay exactly in world and shader space")
+	_check(within_bands and smallest > deg_to_rad(101.0) and distinct.size() > 12,
+		"300 seeded domes vary without sharing a 45-degree 16:9 frame (closest centres %.1f deg)" % rad_to_deg(smallest))
 
 
 func _check_capture_negatives() -> void:
@@ -653,6 +681,12 @@ func _check_capture_pitch() -> void:
 	_check(is_equal_approx(camera.b, camera.home_b)
 		and is_equal_approx((-camera.global_basis.z).y, -cos(camera.home_b)),
 		"Cam 170 snaps back to gameplay home pitch after the close-up")
+	var footprint := SHOTS._hero_footprint(camera, -camera.global_basis.z, 6.0)
+	var area := camera.get_viewport().get_visible_rect()
+	var edge_overlap := Rect2(footprint.end - Vector2.ONE, Vector2(10, 10))
+	_check(footprint.has_area() and SHOTS._hud_clear(footprint, {"area": area, "covers": []})
+		and not SHOTS._hud_clear(footprint, {"area": area, "covers": [edge_overlap]}),
+		"HUD gate rejects a panel that clips only the rim of the projected Sun")
 	camera.queue_free()
 
 
@@ -667,6 +701,7 @@ func _run() -> void:
 		return
 	_check_capture_negatives()
 	_check_capture_pitch()
+	_check_seeded_dome()
 	_check_banding_1502()
 	_check_shaders_and_assets()
 	await _check_world_preview()

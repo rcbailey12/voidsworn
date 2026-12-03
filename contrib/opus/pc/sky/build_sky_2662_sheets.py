@@ -18,8 +18,14 @@ MIN_RADIANCE_SHEAR_FRAMES = 60
 MIN_RADIANCE_HOLD_FRAMES = 24
 PREVIEW_4K_GPU_CEILING_MS = 12.5
 PREVIEW_4K_ROWS = tuple(f"hs3_p1_stb_{motion}_c{camera}" for motion in ("static", "anim") for camera in (170, 26))
+PREVIEW_4K_SPREAD_ROWS = ("p1_veil_c26", "nebula_bank_c170")
 GODOT_FORMAT_RGBA8 = 5
 GODOT_FORMAT_RGBAH = 15
+SPREAD_SEEDS = (2662, 2663, 2664)
+SPREAD_VIEWS = (("hs", "Hollow Sun", 170), ("gal", "P1 in dust", 26), ("bank", "Nebula bank", 170))
+# Verified run 7 HS3 native 420x420 crop, capture rev 73052af01c7ab88a5c24e88f59981f8d9935a2b3.
+# This includes the bloom and dark shadow, not just an average of the lit ring pixels.
+RUN7_HS3_MEAN_LINEAR_LUMA = 0.0685051013
 
 
 def font(size: int):
@@ -79,6 +85,14 @@ def shadow_patch_rgb(img: Image.Image) -> list[float]:
                for y in range(-24, 9, 2) for x in range(-24, 9, 2)
                if (x + 8) ** 2 + (y + 8) ** 2 <= 16 ** 2]
     return min(patches, key=lambda rgb: float(max(rgb))).round(2).tolist()
+
+
+def hs3_mean_linear_luma(img: Image.Image) -> float:
+    if img.size != (420, 420):
+        raise ValueError("HS3 brightness check requires the native 420x420 4K crop")
+    s = np.asarray(img, dtype=np.float64) / 255.0
+    lin = np.where(s <= 0.04045, s / 12.92, ((s + 0.055) / 1.055) ** 2.4)
+    return float((lin @ np.array([0.2126, 0.7152, 0.0722])).mean())
 
 
 def fit_tile(img: Image.Image, tw: int, th: int, native_crop: bool = False) -> Image.Image:
@@ -249,11 +263,37 @@ def read_receipt(path: Path) -> dict:
         return {}
 
 
-def check_preview_4k(doc: dict) -> bool:
+def spread_layouts(receipt: dict) -> list:
+    layouts = receipt.get("layouts")
+    if not isinstance(layouts, list) or tuple(_as_dict(row).get("seed") for row in layouts) != SPREAD_SEEDS:
+        raise ValueError("Sheet G requires all three consecutive battle seeds")
+    previous = None
+    for row in layouts:
+        views = _as_dict(row.get("views"))
+        directions = []
+        for tag, _, camera in SPREAD_VIEWS:
+            view = _as_dict(views.get(tag))
+            expected = f"spread_{row['seed']}_{tag}_c{camera}.png"
+            if view.get("file") != expected or view.get("camera") != camera or view.get("hud_clear") is not True:
+                raise ValueError(f"Missing HUD-clear frame {expected}")
+            d = view.get("dir")
+            if (not isinstance(d, list) or len(d) != 3 or not all(type(x) in (int, float) for x in d)
+                    or not math.isclose(math.hypot(*d), 1, abs_tol=1e-5)):
+                raise ValueError(f"Invalid dome direction for {expected}")
+            if any(sum(x * y for x, y in zip(d, other)) >= math.cos(math.radians(101)) for other in directions):
+                raise ValueError(f"Hero bearings too close in seed {row['seed']}")
+            directions.append(d)
+        if previous == directions:
+            raise ValueError("Neighbouring seeds have the same sky layout")
+        previous = directions
+    return layouts
+
+
+def check_preview_4k(doc: dict, spread=False) -> bool:
     rows = _as_dict(doc.get("rows"))
     if doc.get("resolution") != "3840x2160":
         return False
-    for name in PREVIEW_4K_ROWS:
+    for name in PREVIEW_4K_ROWS + (PREVIEW_4K_SPREAD_ROWS if spread else ()):
         row = _as_dict(rows.get(name))
         ms = _valid_pos_float(row.get("gpu_median_ms"))
         if ms is None or ms > PREVIEW_4K_GPU_CEILING_MS or _valid_samples(row.get("samples")) < MIN_VALID_BENCH_SAMPLES:
@@ -441,6 +481,35 @@ def _make_view_fixture(is_after: bool, baked_lum=0.00781, gas_lum=0.28948, halo_
 
 
 def run_self_test() -> None:
+    fixture = {"layouts": [
+        {"seed": seed, "views": {
+            tag: {"file": f"spread_{seed}_{tag}_c{camera}.png", "camera": camera, "hud_clear": True,
+                  "dir": [math.sin(i * math.tau / 3 + k / 10), 0.0, -math.cos(i * math.tau / 3 + k / 10)]}
+            for i, (tag, _, camera) in enumerate(SPREAD_VIEWS)
+        }} for k, seed in enumerate(SPREAD_SEEDS)
+    ]}
+    assert len(spread_layouts(fixture)) == 3
+    for fault in ("missing_seed", "hud", "overlap", "same_layout"):
+        broken = json.loads(json.dumps(fixture))
+        views = broken["layouts"][1]["views"]
+        if fault == "missing_seed":
+            broken["layouts"].pop()
+        elif fault == "hud":
+            views["bank"]["hud_clear"] = False
+        elif fault == "overlap":
+            views["gal"]["dir"] = views["hs"]["dir"]
+        else:
+            for tag in views:
+                views[tag]["dir"] = broken["layouts"][0]["views"][tag]["dir"]
+        try:
+            spread_layouts(broken)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Sheet G accepted {fault}")
+    assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (70, 70, 70))) < RUN7_HS3_MEAN_LINEAR_LUMA
+    assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (80, 80, 80))) > RUN7_HS3_MEAN_LINEAR_LUMA
+
     """Verify RULEBOOK 3.9 #207 gate, #1502 format + 3-control 1% parity, and isolated radiance proof checks."""
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -510,6 +579,12 @@ def run_self_test() -> None:
         preview = {"resolution": "3840x2160", "rows": {
             name: {"gpu_median_ms": 12.5, "samples": 60} for name in PREVIEW_4K_ROWS}}
         assert check_preview_4k(preview)
+        assert not check_preview_4k(preview, spread=True)
+        for name in PREVIEW_4K_SPREAD_ROWS:
+            preview["rows"][name] = {"gpu_median_ms": 12.5, "samples": 60}
+        assert check_preview_4k(preview, spread=True)
+        preview["rows"]["nebula_bank_c170"]["gpu_median_ms"] = 12.51
+        assert not check_preview_4k(preview, spread=True) and check_preview_4k(preview)
         for bad_row in ({"gpu_median_ms": 12.51, "samples": 60},
                         {"gpu_median_ms": 8, "samples": 59},
                         {"gpu_median_ms": 0, "samples": 60}, {}):
@@ -601,7 +676,7 @@ def run_self_test() -> None:
         missed_late_event["late_dirty_negative"]["cubemap_refreshes"] = 0
         assert not check_radiance_probe(missed_late_event)["passes_radiance_proof"]
 
-    print("PASS: build_sky_2662_sheets self-test (production and preview timing, RGBA8/RGBAH parity, dark tail, shadow and late-dirty rejection)")
+    print("PASS: build_sky_2662_sheets self-test (spread and HUD receipts, GPU ceilings, banding, luma, shadow and late-dirty)")
 
 
 def main() -> None:
@@ -616,13 +691,15 @@ def main() -> None:
     parser.add_argument("review_dir", type=Path)
     parser.add_argument("--run", type=int, default=1, help="Run number shown on every sheet")
     a = parser.parse_args()
-    run_label = f"RUN {a.run} / LOOK-DEV"
 
     sys.path.insert(0, str(a.tools))
     from picture_provenance import Review, verify
 
     a.review_dir.mkdir(parents=True, exist_ok=True)
     pictures = Review("pre-merge capture")
+    candidate = verify(a.raw_dir / "hs3_crop_4k.png")["source_commit"]
+    run_label = f"RUN {a.run} / LOOK-DEV | {candidate[:12]}"
+    layouts = spread_layouts(read_receipt(a.raw_dir / "spread_1080.json")) if a.run >= 8 else []
 
     meta4k = json.loads((a.raw_dir / "heroes_4k_meta.json").read_text(encoding="utf-8"))
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
@@ -636,7 +713,7 @@ def main() -> None:
     band8_cmp = compare_banding_metrics(
         band_base, read_receipt(a.raw_dir / "banding_after_8bit_metrics.json"), GODOT_FORMAT_RGBA8)
     band_ok = band_cmp["all_within_1pct"] and band8_cmp["all_within_1pct"]
-    preview_4k_ok = check_preview_4k(t4k)
+    preview_4k_ok = check_preview_4k(t4k, spread=a.run >= 8)
 
     f_title = font(18)
     f_lbl = font(13)
@@ -650,6 +727,7 @@ def main() -> None:
     da.text((12, 8), f"{run_label} | Sheet A: 4K Native 1:1 Hero Close-Ups (HS1, HS2, HS3, P1 2048, x12 Corona Audit)", font=f_title, fill="white")
     src_a = []
     hs3_patch = [math.inf] * 3
+    hs3_luma = math.inf
     a_items = [
         ("HS1 (1.5 deg, 4K 1:1)", "hs1_crop_4k.png", False),
         ("HS2 (3.5 deg, 4K 1:1)", "hs2_crop_4k.png", False),
@@ -662,6 +740,7 @@ def main() -> None:
         src_a.extend(recs)
         if fname == "hs3_crop_4k.png":
             hs3_patch = shadow_patch_rgb(im)
+            hs3_luma = hs3_mean_linear_luma(im)
         tile = (contain_tile(im, tw, th) if fname.startswith("p1_") else
                 fit_tile(contrast_x12(im) if x12 else im, tw, th, native_crop=not x12))
         x = 12 + i * (tw + 8)
@@ -837,6 +916,29 @@ def main() -> None:
     df.text((12 + 3 * (fw + 8) + 4, 276), "Real Cubemap Refresh Counts", font=f_lbl, fill="#dce7f2")
     outputs.append(save_sheet(pictures, verify, sheet_f, a.review_dir / "sheet_F_map_podium_and_radiance.jpg", src_f, 535))
 
+    if layouts:
+        gw, gh = 320, 180
+        sheet_g = Image.new("RGB", (16 + 3 * (gw + 8), 720), (12, 15, 22))
+        dg = ImageDraw.Draw(sheet_g)
+        dg.text((12, 8), f"{run_label} | Sheet G: Three Battles, Three Bearings", font=f_title, fill="white")
+        src_g = []
+        for c_i, row in enumerate(layouts):
+            x = 12 + c_i * (gw + 8)
+            for r_i, (tag, label, camera) in enumerate(SPREAD_VIEWS):
+                y = 56 + r_i * (gh + 24)
+                view = row["views"][tag]
+                vx, vy, vz = view["dir"]
+                az = math.degrees(math.atan2(vx, -vz)) % 360
+                el = math.degrees(math.asin(max(-1, min(1, vy))))
+                im, recs = open_clean(pictures, a.raw_dir / view["file"])
+                if not recs or any(rec["source_commit"] != candidate for rec in recs):
+                    raise ValueError(f"Sheet G frame from a different revision: {view['file']}")
+                src_g.extend(recs)
+                sheet_g.paste(contain_tile(im, gw, gh), (x, y))
+                dg.text((x, y - 17), f"{row['seed']} | {label} | Cam {camera} | {az:.0f} / {el:+.0f} deg",
+                        font=f_lbl, fill="#dce7f2")
+        outputs.append(save_sheet(pictures, verify, sheet_g, a.review_dir / "sheet_G_seed_spread.jpg", src_g, 645))
+
     # Write markdown metrics receipt strictly inside review_dir (inside %OJ_OUT%)
     bake_ab = t4k.get("sky_bake_ab", {})
     b8 = bake_ab.get("rgba8", {})
@@ -889,9 +991,16 @@ def main() -> None:
         f"- #1502 true BEFORE_SHA vs AFTER_SHA banding comparison (real bake formats + 1% parity on baked dark, gas, and halo=`{band_cmp['all_within_1pct']}`): `{json.dumps(band_cmp.get('views', {}))}`",
         "",
     ])
+    if layouts:
+        spread_timings = [_as_dict(t4k.get("rows")).get(name, {}) for name in PREVIEW_4K_SPREAD_ROWS]
+        summary_lines.append(f"- Extra 4K preview timing in the separate P1 veil and nebula bank views (same 12.5 ms ceiling): `{spread_timings}`.")
+        summary_lines.append(f"- HS3 matched 4K crop mean linear luminance `{hs3_luma:.6f}`, run 7 ceiling `{RUN7_HS3_MEAN_LINEAR_LUMA:.6f}`.")
+        summary_lines.append("- Sheet G: all nine views HUD-clear, with hero bearings over 101 degrees apart in each of three neighbouring seeds.")
     gate_ok = all((b207.get("passes_rulebook_3_9"), band_ok, rad_check.get("passes_radiance_proof"),
                    preview_4k_ok, max(hs3_patch) < 12.0, p1_changed_pct > 0.0,
                    rm_ok is True, _valid_samples(m_px) > 0))
+    if a.run >= 8:
+        gate_ok = gate_ok and 0.0 < hs3_luma <= RUN7_HS3_MEAN_LINEAR_LUMA
     summary_lines.append(f"- Required gates: `{'PASS' if gate_ok else 'FAIL'}`")
     (a.review_dir / "summary_2662.md").write_text("\n".join(summary_lines), encoding="utf-8")
     if not gate_ok:
