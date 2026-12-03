@@ -183,8 +183,13 @@ cost several runs. Both entry points, `work_issue.bat` and `codex_issue.bat`, us
   Both task files name the partial branch and commit and tell the agent to finish that work. A merge conflict stops before
   preflight, preserving the checkout for the Board. Existing Codex checkouts are renamed and kept instead of reset or cleaned.
   Already committed resumed work can still reach a checked push when the agent needs no further edits.
-- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves the pre-agent file tree
-  unchanged, the runner skips its own checks, commit and push. A review that edits files follows normal delivery.
+- **PR-comment reviews.** When the validated `Deliver to` names a PR comment and the agent leaves HEAD and the file tree
+  unchanged, the runner skips its own checks, commit and push. Save screenshots and logs needed after finish in the
+  `review-evidence-<run id>` folder named in the brief. It stays in the run output outside the checkout. Use the run's
+  TEMP folder for disposable scratch only.
+  The runner reports `review_delivered` only after reading back one new comment on the named PR with this run's marker.
+  A review that changes the checkout stops with exit 16. The runner keeps the edits locally and records any verified PR
+  comment separately. It does not run checks, create a commit, or push a delivery or checkpoint branch.
 
 Deploy work_issue.bat/.ps1, codex_issue.bat/.ps1, runner_common.ps1, review_evidence.ps1, run_timeout.ps1, tmo.bat, gpu_slots.js,
 chain_issue.bat and work/mock_llm.js together to each runner tools folder only when EVERY lane is idle (issue 847),
@@ -201,21 +206,20 @@ the launchers. The lock file stays on disk and Windows releases its handle when 
 
 Before claiming, the runner checks the fixed block's Owner and Branch against the launch. A workhorse branch must include
 the exact arm. Board-assigned workhorse jobs can use `Owner: codex` or name the arm. Dry-run push overrides still validate
-the assigned branch. GitHub's runner comment says `finished` only after `checked_push`.
+the assigned branch. GitHub's runner comment says `finished` after `checked_push` or `review_delivered`.
 
 Lane tools refresh (issue 1018). Before each job, after any predecessor has finished, run
-`powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c` followed by `if errorlevel 1 exit /b 1`.
+`powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c -WithToolsLive` followed by `if errorlevel 1 exit /b 1`.
 Here `%V%` is `%USERPROFILE%\Downloads\voidsworn_test` and `lane_tools_refresh.ps1` is the Board's launcher copy
 outside the folder being refreshed. Use `build_b` through `build_m` or `work217` for the runner being called.
 Lane E uses `build_f\tools`, `board_e\repo`, `repo-mirror-e.git` and `codex_lane_e*.txt`. Lane F uses
 `build_g\tools`, `board_f\repo`, `repo-mirror-f.git` and `codex_lane_f*.txt`. See the [PC playbook lane table](../../../docs/playbooks/pc.md#codex-lanes) for the full mapping and the G to J setup.
-Refresh `tools_live` before starting either lane so the shared watchdog enforces the code-only rule there.
 The command checks that seat's issue status, fetches public `origin/main` through `lane_tools_source`, and keeps the previous
 tools in `runner_backups\<build>_<yyyyMMdd_HHmmss>\tools` when it installs a change. Matching tools use no backup slot.
 A running job stops the refresh. Older backups rotate instead of stopping it (issue 1194): the newest three stay, and an
 older one is removed only when every file in it is kept in the live tools, a newer backup or a saved main snapshot.
-`-Build build` refreshes the main queue's `build\tools` (the watcher runs it between jobs), and `-Build tools_live`
-installs the canonical copy every `tmo.bat` hands its steps to (RULEBOOK 3.5). The installed commit or failure is recorded
+`-Build build -WithToolsLive` is the main watcher's single refresh for `build\tools` and the canonical watchdog.
+`-Build tools_live` alone is for installation or recovery (RULEBOOK 3.5). The installed commit or failure is recorded
 in `lane_tools_refresh.txt`. After a failed restore, the watcher leaves the job queued and waits five minutes before retrying.
 If `build\tools` is missing, the build refresh reinstalls from the verified local `tools_live` version without touching backups.
 

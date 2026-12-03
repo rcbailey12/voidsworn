@@ -21,6 +21,7 @@ const pass = msg => { groups++; console.log('PASS ' + msg); };
 const wrap = read(path.join(PC, 'job_wrap.bat'));
 for (const label of ['jw_init', 'jw_run', 'jw_copy', 'jw_fail', 'jw_note', 'jw_end']) assert(wrap.includes(':' + label + '\r\n') || wrap.includes(':' + label + '\n'), 'job_wrap has ' + label);
 assert(wrap.includes('call "%JW_TOOLS%\\tmo.bat" %JW_RAW:~4%'), 'every step runs under the watchdog');
+assert(wrap.includes('set "TMO_EXPECT=%JW_EXPECT%"'), 'declared outputs are checked by the watchdog');
 assert(/if not defined PC_GPU_ISSUE[^\n]*\n[^\n]*goto jw_run_fail/.test(wrap), 'a step without a GPU label fails');
 assert(wrap.includes('set "PC_GPU_ISSUE=%~3"'), 'init sets the GPU label');
 assert(wrap.includes('>> "%JW_ST%" echo done FAILED: %JW_FAILED%') && wrap.includes('>> "%JW_ST%" echo done PASS'), 'done PASS or done FAILED');
@@ -94,17 +95,23 @@ pass('the five job bats and run_smoke run through job_wrap: preflight first, no 
 }
 pass('look bench: the marker stays open for every step, and a failed bench ends FAILED with a non-zero exit');
 
+const common = read(path.join(PC, 'runner_common.ps1'));
 for (const [name, q, dir] of [['watcher.bat', 'queue', 'build'], ['watcher_b.bat', 'queue_b', 'build_b']]) {
   const w = read(path.join(PC, name)).replace(/\r\n/g, '\n');
   assert(w.includes(`if not exist ${q}\\failed mkdir ${q}\\failed`), name + ' makes the failed folder');
+  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"\nif errorlevel 1 goto claim_failed`;
+  assert(w.includes(claim) && w.indexOf(claim) < w.indexOf(`pushd ${dir}`), name + ' claims the job before running it');
   assert(w.includes(`"%ComSpec%" /d /c call "%~dp0${q}\\running\\%J%" >> "%~dp0${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
-  assert(w.includes(`echo [%date% %time%] finished, exit %JX% >> "${q}\\logs\\%J%.log"`), name + ' logs the exit code');
-  assert(w.includes(`if "%JX%"=="0" (move /y "${q}\\running\\%J%" "${q}\\done\\%J%" >nul) else (move /y "${q}\\running\\%J%" "${q}\\failed\\%J%" >nul)`), name + ' files failed jobs apart');
-  assert(w.includes(`pushd ${dir}`));
+  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%~dp0${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
 }
 const watcher = read(path.join(PC, 'watcher.bat'));
-assert(watcher.indexOf('-Build tools_live') > 0 && watcher.indexOf('-Build tools_live') < watcher.indexOf('move /y "queue\\%J%" "queue\\running\\%J%"'), 'the main watcher refreshes tools_live before a job');
-assert(watcher.indexOf('-Build build') > 0 && watcher.indexOf('-Build build') < watcher.indexOf('move /y "queue\\%J%" "queue\\running\\%J%"'), 'the main watcher refreshes build\\tools between jobs');
+assert.match(watcher, /call :refresh_tools\nif errorlevel 1 goto tools_blocked[\s\S]*?goto claim_job/, 'the main watcher requires usable tools before claiming');
+assert.match(watcher, /\n:refresh_tools\n[\s\S]*?-Build tools_live[\s\S]*?-Build build[\s\S]*?exit \/b 0\n:claim_job/, 'the main watcher refreshes tools_live and build tools between jobs');
+const queueFinish = common.slice(common.indexOf('function Complete-QueueJob('), common.indexOf('function Recover-Queue('));
+assert.match(common, /\$code = \[int\]\$args\[3\][\s\S]*?Complete-QueueJob \$root \$job \$stream \$code \$kind/, 'queue-finish sends the real exit to the filing code');
+assert.match(queueFinish, /\$destination = if \(\$code -eq 0\) \{ 'done' \}\s+elseif \(\(Test-RetryKind \$kind\) -and \$attempt -lt 3 -and [^\n]+\{ 'queued' \}\s+else \{ 'failed' \}/, 'only known failures below the retry limit can avoid the failed folder');
+assert.match(queueFinish, /Save-State \$state \$record -NoBackup[\s\S]*?\[IO\.File\]::Move\(\$job\.FullName, \(Join-Path \$root \$state\.target\)\)/, 'the helper records the verdict before moving to the chosen folder');
+assert.match(queueFinish, /"finished, exit \$code"[\s\S]*?\$line = "[^\n]+\$prefix[^\n]+"[\s\S]*?\$bytes = \$utf8\.GetBytes\(\$line \+ \[Environment\]::NewLine\)\n  \$stream\.Write/, 'the helper writes the exit code to the queue log');
 pass('watchers log the exit code and move failed jobs to the failed folder; the main one refreshes tools between jobs');
 
 const tmo = read(path.join(PC, 'tmo.bat'));
@@ -123,7 +130,6 @@ assert(ship.includes('if exist "%V%\\tools_live\\" if not defined TMO_OK set "FA
 assert(read(path.join(ROOT, 'contrib/opus/tools/run_all_checks.js')).includes("TMO_OWN_COPY: '1'"), 'the standing checks test this checkout');
 pass('every tmo.bat outside tools_live hands its step to the canonical watchdog');
 
-const common = read(path.join(PC, 'runner_common.ps1'));
 const pre = common.slice(common.indexOf("elseif ($mode -eq 'preflight-tools')"), common.indexOf("elseif ($mode -eq 'model')"));
 for (const tool of ['godot', 'blender', 'ffmpeg', 'node', 'pil']) assert(pre.includes(`'${tool}'`), 'preflight knows ' + tool);
 assert(/if \(\$missing\.Count\) \{ exit 2 \}/.test(pre), 'preflight exits 2 on a missing tool');
@@ -451,17 +457,25 @@ const mixed = job('mixed', [
   'set "JW_STEP=two" & set "JW_OPTIONAL=1" & call "%JW%" run 10 "%STEP%" 5',
   'if defined JW_OPTIONAL (echo leak & exit /b 9)',
   'set "JW_STEP=three" & set "JW_CONTINUE=1" & call "%JW%" run 10 "%STEP%" 4',
+  'set "JW_STEP=stale" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OUT%\\a.txt" & call "%JW%" run 10 "%STEP%" 0',
+  'set "JW_STEP=missing" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OUT%\\not-made.txt" & call "%JW%" run 10 "%STEP%" 0',
   'set "JW_STEP=four" & set "JW_EXPECT=%OUT%\\empty.txt" & call "%JW%" run 10 "%STEP%" 0 "%OUT%\\empty.txt" empty',
   'set "JW_STEP=five" & call "%JW%" run 10 "%STEP%" 0 "%OUT%\\five.txt"',
   'call "%JW%" end',
-  'exit /b %ERRORLEVEL%'].join('\n'));
+  'exit /b %ERRORLEVEL%'].join('\n'), {
+  JW_TOOLS: PC, JW_HASHES: '', JW_NO_JANITOR: '1', PC_RUNNER_TEST: '1',
+  PC_TEST_TIMEOUT_LOG: path.join(temp, 'mixed-timeouts.txt'), TMO_REPO: '', TMO_OUT: '', TMO_LOG: ''
+});
 assert.equal(mixed.code, 1, mixed.text + mixed.st);
-assert.equal(mixed.done, 'FAILED: three, four', mixed.st);
+assert.equal(mixed.done, 'FAILED: three, stale, missing, four', mixed.st);
 assert(/step one ok/.test(mixed.st) && /optional step two failed; the job goes on/.test(mixed.st), mixed.st);
-assert(/empty or missing output .*empty\.txt/.test(mixed.st) && /skipped five: an earlier step failed/.test(mixed.st), mixed.st);
+for (const file of ['a.txt', 'not-made.txt', 'empty.txt']) {
+  assert(mixed.text.includes(`missing, empty or stale output: ${path.join(mixed.out, file)}`), mixed.text);
+}
+assert(/skipped five: an earlier step failed/.test(mixed.st), mixed.st);
 assert(!fs.existsSync(path.join(mixed.out, 'five.txt')), 'a skipped step never runs');
-assert(/done FAILED: three, four\r?\nall done/.test(mixed.st), mixed.st);
-pass('Windows: a required failure stops later steps, continue and optional behave, empty outputs fail, exit 1');
+assert(/done FAILED: three, stale, missing, four\r?\nall done/.test(mixed.st), mixed.st);
+pass('Windows: a required failure stops later steps, optional failure continues, stale, missing and empty outputs fail');
 
 put(path.join(temp, 'clean', 'done.txt'), 'old');
 const clean = job('clean', ['call "%JW%" init "%OUT%" "test1194" ""', 'if errorlevel 1 exit /b %ERRORLEVEL%',
@@ -536,6 +550,12 @@ const handoff = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call',
   { env: { ...process.env, USERPROFILE: profile, TMO_OWN_COPY: '', PC_RUNNER_TEST: '' }, encoding: 'utf8', windowsHide: true, timeout: 60000 });
 assert.equal(handoff.status, 7, handoff.stdout + handoff.stderr);
 assert(read(marker).includes('5 fake.exe --x'), 'the arguments reach the canonical watchdog');
+const staleProof = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.join(PC, 'tmo.bat'), '5', 'fake.exe', '--proof'],
+  { env: { ...process.env, USERPROFILE: profile, TMO_OWN_COPY: '', PC_RUNNER_TEST: '', TMO_GODOT_PROOF: '1' },
+    encoding: 'utf8', windowsHide: true, timeout: 60000 });
+assert.equal(staleProof.status, 125, staleProof.stdout + staleProof.stderr);
+assert(staleProof.stdout.includes('watchdog does not support Godot proof settings'), staleProof.stdout);
+assert(read(marker).includes('5 fake.exe --x'), 'a stale watchdog does not attempt the required proof');
 // Fail closed: a copy of tmo.bat with its own (marker) watchdog must never run it once tools_live exists.
 const local = path.join(temp, 'local pc');
 fs.mkdirSync(local, { recursive: true });

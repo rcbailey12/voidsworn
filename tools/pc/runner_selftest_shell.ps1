@@ -18,6 +18,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     foreach ($item in $req.env.PSObject.Properties) {
       [Environment]::SetEnvironmentVariable($item.Name, [string]$item.Value)
     }
+    $depth = 0
+    if ($req.env.PSObject.Properties['RUNNER_FIXTURE_SHELL_DEPTH']) {
+      [void][int]::TryParse([string]$req.env.RUNNER_FIXTURE_SHELL_DEPTH, [ref]$depth)
+    }
+    [Environment]::SetEnvironmentVariable('RUNNER_FIXTURE_SHELL_DEPTH', [string]($depth + 1))
     Set-Location -LiteralPath $req.cwd
     [Environment]::CurrentDirectory = $req.cwd
     $global:LASTEXITCODE = 0
@@ -37,6 +42,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     foreach ($item in $req.env.PSObject.Properties) {
       [Environment]::SetEnvironmentVariable($item.Name, $initialEnv[$item.Name])
     }
+    [Environment]::SetEnvironmentVariable('RUNNER_FIXTURE_SHELL_DEPTH', $initialEnv['RUNNER_FIXTURE_SHELL_DEPTH'])
     foreach ($key in $initialEnv.Keys) {
       [Environment]::SetEnvironmentVariable($key, $initialEnv[$key])
     }
@@ -46,5 +52,12 @@ while ($null -ne ($line = [Console]::ReadLine())) {
   $stdout = @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
   $stderr = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
   $reply = @{ code = $code; stdout = $stdout; stderr = $stderr } | ConvertTo-Json -Compress
-  [Console]::WriteLine($reply)
+  if ($req.replyFile) {
+    $tmp = $req.replyFile + '.tmp'
+    [IO.File]::WriteAllText($tmp, $reply, $utf8)
+    [IO.File]::Move($tmp, $req.replyFile)
+    [Console]::WriteLine("RUNNER_FIXTURE_DONE $($req.id)")
+  } else {
+    [Console]::WriteLine($reply)
+  }
 }

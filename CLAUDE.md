@@ -11,9 +11,9 @@ to Claude.
 **Claude-specific notes:**
 - The plan is `docs/playbooks/PROGRAM.md`; the order of open work is `contrib/opus/plans/backlog_path.md`. contrib/opus/LOOP.md
   "The seats" holds the live seat state when you dispatch.
-- The findings registry `contrib/opus/FINDINGS.md` is the dated history of rulings (look rows up by R number); a new ruling lands with its rulebook or
+- Look up rulings by R number in `contrib/opus/findings/`. A new ruling lands with its rulebook or
   playbook edit in the same PR (R214). Nothing under `docs/archive/` is followed.
 - Skills: edit `.agents/skills/`, then run `node contrib/opus/tools/sync_skills.js`; never edit `.claude/skills/` by hand.
 - Rules changes go into Godot only (R405, RULEBOOK 3.1). The root JS rules files are frozen history.
 - The Board thread in the Claude Code Project owns the board and its merges (R119, RULEBOOK 2.1); worker threads never merge
-  their own PRs. The Board starts Codex jobs through the PC queue as described in AGENTS.md. LOOP.md holds the live seat state.
+  their own PRs. To start a Codex job, use the Board's lane queue described in `docs/playbooks/pc.md` under "Codex lanes".

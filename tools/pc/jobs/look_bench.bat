@@ -9,14 +9,14 @@ rem folder opens when it is done. Finished results at the default home are relay
 rem claim for each capture run and obeys gpu_go.txt. Frame-time measurements take solo.
 rem Settings a job may set first (all optional):
 rem   LB_HOME      the bench folder (default Downloads\voidsworn_test\look_bench)
-rem   LB_TOOL_REF  where the bench script itself comes from (default origin/main): the bench runs from that version on
-rem                every commit, so commits made before the bench existed can be benched too
+rem   LB_TOOL_REF  where the bench script comes from (default origin/main). Game commits that need a capture must have
+rem                the hull table functions it calls. Completed runs can still be reused.
 rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/look_moments_acid_thorn.json (issue 1877)
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
 rem   LB_SHIPS     a godot folder that has the PC-built hulls (gen, assets\ships, .godot) to copy from (copy only)
 rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
-rem   LB_RUN_NAME  the run folder name for AFTER instead of its commit (use with LB_PRE_RUN)
+rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A different cached pin adds a revision suffix.
 rem   LB_QUIET     1: do not open the sheets folder at the end
 rem   LB_SHEETS    optional parent folder for the revision-labelled sheets
 rem Issue 1194: every step runs through job_wrap.bat (the installed main watchdog in tools_live, a GPU label on each claim,
@@ -90,16 +90,21 @@ exit /b %ERRORLEVEL%
 :run_locked
 if /i not "%GOWAIT%"=="go" goto gook
 echo waiting for %VT%\look_bench\go.txt >> "%ST%"
-:gowait
-if exist "%VT%\look_bench\go.txt" goto gook
-timeout /t 60 /nobreak > nul
-goto gowait
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" wait-file "%VT%\look_bench\go.txt" 28800 >> "%ST%" 2>&1
+if not errorlevel 1 goto gook
+call "%JW%" fail "bench go approval not received within 8 hours"
+goto finish
 :gook
 
 rem ---- seed local checkouts once under the mirror lock, then fetch just the requested pins without it
 set "TOOL=%LB_HOME%\tool"
 set "R=%LB_HOME%\repo"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" look-bench-checkout "%TEMP%\look_bench_pins.txt" > "%LB_HOME%\git_tool.txt" 2>&1
+if "%ERRORLEVEL%"=="128" (
+  call "%JW%" fail "shared repo copy lock timed out"
+  set "JW_FAILURE_EXIT=128"
+  goto finish
+)
 if errorlevel 1 (
   echo FAILED: bench pin setup, see git_tool.txt >> "%ST%"
   call "%JW%" fail "bench pin setup"
@@ -115,7 +120,21 @@ for /f "usebackq tokens=1,2" %%A in ("%TEMP%\look_bench_pins.txt") do (
   set "AFTER_PIN=%%A"
   set "BEFORE_PIN=%%B"
 )
+rem Check all uncached pins before either one can start the Godot hull probe, import or capture.
+call :uncached_pin "%AFTER_PIN%" "%LB_RUN_NAME%" COMPAT_AFTER
+if errorlevel 1 goto finish
+call :uncached_pin "%BEFORE_PIN%" "" COMPAT_BEFORE
+if errorlevel 1 goto finish
+if /i "%COMPAT_AFTER% %COMPAT_BEFORE%"=="none none" goto compat_done
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\look_bench_compat.ps1" -ToolScript "%TOOL%\godot\bench\look_bench.gd" -Repo "%R%" -After "%COMPAT_AFTER%" -Before "%COMPAT_BEFORE%" > "%TEMP%\look_bench_compat.txt" 2>&1
+if errorlevel 1 (
+  type "%TEMP%\look_bench_compat.txt"
+  type "%TEMP%\look_bench_compat.txt" >> "%ST%"
+  call "%JW%" fail "bench tool compatibility"
+  goto finish
+)
 
+:compat_done
 set "RUN_A="
 set "RUN_B="
 rem Check both pins before either one can start Godot import or take a GPU slot.
@@ -171,19 +190,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" 
 if errorlevel 1 echo relay failed, kept locally: %~2 >> "%ST%"
 exit /b 0
 
-rem ---------------------------------------------------------------- one bench run: :bench REF [RUNNAME] [PRE_RUN]
-:bench
-set "REF=%~1"
+rem Use the same run name and completion marker for compatibility checks and captures.
+:uncached_pin
+set "%~3=none"
+if /i "%~1"=="none" exit /b 0
+call :run_path "%~1" "%~2"
+if errorlevel 1 exit /b 1
+if not defined RUN_CACHED set "%~3=%~1"
+exit /b 0
+
+:run_path
 set "RUNNAME=%~2"
-set "PRE=%~3"
-call :checkout "%R%" "%REF%" >> "%LB_HOME%\git_repo.txt" 2>&1
-if errorlevel 1 (
-  echo FAILED: cannot check out %REF% >> "%ST%"
-  echo FAILED: cannot check out %REF%
-  call "%JW%" fail "checkout %REF%"
+set "SHA="
+for /f %%H in ('git -C "%R%" rev-parse --short^=8 "%~1"') do set "SHA=%%H"
+if not defined SHA (
+  call "%JW%" fail "cannot read bench game revision %~1"
   exit /b 1
 )
-for /f %%H in ('git -C "%R%" rev-parse --short^=8 HEAD') do set "SHA=%%H"
 if "%RUNNAME%"=="" set "RUNNAME=%SHA%"
 if defined LB_MOMENTS (
   set "LB_ROWS_KEY="
@@ -201,9 +224,44 @@ if defined LB_MOMENTS (
   set "RUNNAME=!RUNNAME!_!LB_TOOL_SHA!_!LB_ROWS_KEY:~0,8!"
 )
 set "RUNDIR=%LB_HOME%\runs\%RUNNAME%"
-if exist "%RUNDIR%\DONE.txt" (
+call :run_marker
+if not errorlevel 1 exit /b 0
+rem Keep the other pin's finished pictures intact and never mix them with a fresh capture.
+set "RUNNAME=%RUNNAME%_%SHA%"
+set "RUNDIR=%LB_HOME%\runs\%RUNNAME%"
+call :run_marker
+if not errorlevel 1 exit /b 0
+echo FAILED: cache marker in "%RUNDIR%\DONE.txt" does not match %SHA%. Choose a different LB_RUN_NAME.
+call "%JW%" fail "cache marker mismatch for %SHA%"
+exit /b 1
+
+:run_marker
+set "RUN_CACHED="
+if not exist "%RUNDIR%\DONE.txt" exit /b 0
+set "RUN_MARKER="
+set /p "RUN_MARKER="<"%RUNDIR%\DONE.txt"
+rem The existing echo redirection leaves a trailing space.
+if /i "!RUN_MARKER!"=="%SHA% " set "RUN_CACHED=1"
+if /i "!RUN_MARKER!"=="%SHA%" set "RUN_CACHED=1"
+if not defined RUN_CACHED exit /b 1
+exit /b 0
+
+rem ---------------------------------------------------------------- one bench run: :bench REF [RUNNAME] [PRE_RUN] [check]
+:bench
+set "REF=%~1"
+set "PRE=%~3"
+call :run_path "%REF%" "%~2"
+if errorlevel 1 exit /b 1
+if defined RUN_CACHED (
   echo reuse %RUNDIR% >> "%ST%"
   exit /b 0
+)
+call :checkout "%R%" "%REF%" >> "%LB_HOME%\git_repo.txt" 2>&1
+if errorlevel 1 (
+  echo FAILED: cannot check out %REF% >> "%ST%"
+  echo FAILED: cannot check out %REF%
+  call "%JW%" fail "checkout %REF%"
+  exit /b 1
 )
 if not exist "%RUNDIR%" mkdir "%RUNDIR%"
 if /i "%~4"=="check" (
@@ -225,7 +283,7 @@ rem the PC-built hulls and the import cache a fresh clone lacks (copy only, neve
 if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%R%\godot\gen" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_gen.txt" 2>&1
 if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%R%\godot\assets\ships" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_ships.txt" 2>&1
 if not exist "%R%\godot\.godot" if exist "%LB_SHIPS%\.godot" robocopy "%LB_SHIPS%\.godot" "%R%\godot\.godot" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_cache.txt" 2>&1
-rem the bench itself comes from the tool checkout, so any commit can be benched
+rem the bench itself comes from the tool checkout, so compatible game commits use the same tool
 if not exist "%R%\godot\bench" mkdir "%R%\godot\bench"
 copy /y "%TOOL%\godot\bench\look_bench.gd" "%R%\godot\bench\look_bench.gd" > nul
 copy /y "%TOOL%\godot\bench\look_bench.tscn" "%R%\godot\bench\look_bench.tscn" > nul
@@ -237,12 +295,13 @@ copy /y "%TOOL%\godot\tools\picture_provenance.gd" "%R%\godot\tools\picture_prov
 set "PICTURE_STAMP_TOOL=%TOOL%\tools\picture_provenance.py"
 set "PICTURE_SOURCE_REPO=%R%"
 if not "%PRE%"=="" call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
-set "JW_STEP=import %SHA%" & call "%JW%" run 1800 "%G%" --headless --path "%R%\godot" --import > "%RUNDIR%\import.txt" 2>&1
-if errorlevel 1 exit /b 1
-echo imported %REF% %SHA% %date% %time% >> "%ST%"
-rem R276: tmo claims a shared slot for these stills; timing scripts claim solo automatically.
-set "JW_STEP=bench %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
+rem Godot can log a parse error and stay open. Let the installed watchdog stop the tree and keep the error in the log.
+set "LB_SAVED_FATAL_PATTERN=!TMO_FATAL_PATTERN!"
+set "TMO_FATAL_PATTERN=Parse Error|SCRIPT ERROR"
+if defined LB_SAVED_FATAL_PATTERN set "TMO_FATAL_PATTERN=!TMO_FATAL_PATTERN!|!LB_SAVED_FATAL_PATTERN!"
+call :run_bench_godot
 set "BX=%ERRORLEVEL%"
+set "TMO_FATAL_PATTERN=!LB_SAVED_FATAL_PATTERN!"
 if not "%BX%"=="0" exit /b 1
 echo bench exit %BX% %REF% %date% %time% >> "%ST%"
 rem put the checkout back as the commit has it (the bench files copied in are not part of it)
@@ -271,6 +330,14 @@ if defined LB_MOMENTS (
 )
 echo %SHA% > "%RUNDIR%\DONE.txt"
 exit /b 0
+
+:run_bench_godot
+set "JW_STEP=import %SHA%" & call "%JW%" run 1800 "%G%" --headless --path "%R%\godot" --import > "%RUNDIR%\import.txt" 2>&1
+if errorlevel 1 exit /b %ERRORLEVEL%
+echo imported %REF% %SHA% %date% %time% >> "%ST%"
+rem R276: tmo claims a shared slot for these stills; timing scripts claim solo automatically.
+set "JW_STEP=bench %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
+exit /b %ERRORLEVEL%
 
 :checkout
 git -C "%~1" checkout -f --detach "%~2"

@@ -105,6 +105,9 @@ write(failFile, "console.log('PASS: fixture repaired');\n");
 if (process.platform === 'win32') {
   const bat = path.join(root, 'tools/pc/codex_issue.bat');
   write(bat, codex);
+  for (const file of ['runner_common.ps1', 'run_timeout.ps1']) {
+    fs.copyFileSync(path.join(ROOT, 'tools/pc', file), path.join(path.dirname(bat), file));
+  }
   write(path.join(path.dirname(bat), 'tmo.bat'), [
     '@echo off',
     'if /i "%~2"=="%COMSPEC%" exit /b 0',
@@ -112,7 +115,9 @@ if (process.platform === 'win32') {
     'exit /b %ERRORLEVEL%',
   ].join('\r\n') + '\r\n');
   const checked = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `call "${bat}" checks "${root}"`], {
-    cwd: root, env: { ...process.env, CHECKS962_NODE: process.execPath }, windowsVerbatimArguments: true,
+    cwd: root, env: { ...process.env, CHECKS962_NODE: process.execPath,
+      PC_RUNNER_TEST: '1', PC_TEST_PROFILE_PLAYING: '', APPDATA: path.join(root, 'player-profile'),
+      TEMP: root, TMP: root, TMPDIR: root }, windowsVerbatimArguments: true,
     encoding: 'utf8', windowsHide: true, timeout: launchTimeout,
   });
   assert.ifError(checked.error);
@@ -154,12 +159,12 @@ assert.equal(windowsSkipAllowed(windowsOnly, windowsMessage, 'linux'), true);
 assert.equal(windowsSkipAllowed(windowsOnly, windowsMessage + '\nSKIP no pwsh', 'linux'), false);
 
 const work = fs.readFileSync(path.join(ROOT, 'tools/pc/work_issue.bat'), 'utf8');
-assert(/call :checks "%O%"/.test(codex));
+assert(/call :smoke/.test(codex));
+assert(/checks-run "%O%" codex_issue\.bat\s+manual/.test(codex));
+assert(/checks-run "%O%" work_issue\.bat/.test(work));
 assert(/call "%TP%tmo\.bat" 5400 node contrib\\opus\\tools\\run_all_checks\.js/.test(codex));
-assert(/if not defined CHECK_CAP set "CHECK_CAP=3600"/.test(work));
-assert(/call "%T%tmo\.bat" %CHECK_CAP% "%NODE%" contrib\\opus\\tools\\run_all_checks\.js/.test(work));
 assert(/call "%TP%tmo\.bat" 1500 "%COMSPEC%" \/c tools\\pc\\parity\.bat/.test(codex));
-assert(/if not defined PARITY_CAP set "PARITY_CAP=1500"/.test(work));
+assert(!/run_all_checks\.js|parity\.bat/.test(work), 'Workhorse must not run the full suite after jobs');
 // Issue 1739: rows never inherit the lane runner's job variables, but keep PATH, TEMP and the GPU lane.
 const { rowEnv, usesPcFixtures, fixtureEnv, fixtureParent, buildChecks } = require(path.join(__dirname, 'run_all_checks.js'));
 const leaked = rowEnv({ PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C', PC_RUN_TEMP: 'x', PC_RUN_SCRATCH: 'x', PC_RUNNER_LOCKED_ISSUE: '1693',
@@ -181,5 +186,5 @@ assert.equal(first.PC_GPU_LANE, 'C');
 assert(!['O', 'BOARD', 'GIT_DIR', 'PC_RUN_SCRATCH', 'PC_TEST_GH_DB', 'temp'].some(name => name in first));
 assert.notEqual(first.USERPROFILE, second.USERPROFILE);
 assert.notEqual(first.TEMP, second.TEMP);
-console.log('PASS: live failures precede the next row; table and JSON agree; PASS with reasoned KNOWN rows exits 0; FAIL exits 1; Codex runs the same check step in the lane and proof');
+console.log('PASS: live failures precede the next row; table and JSON agree; PASS with reasoned KNOWN rows exits 0; FAIL exits 1; Codex keeps the manual full-suite entry point');
 console.log('Evidence: ' + root);

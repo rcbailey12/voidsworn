@@ -2,15 +2,14 @@
 rem Workhorse (#217, Opus, Nov 7 2026): one job-board issue, one model, OpenCode headless on Ryan's PC. Nobody watches the run.
 rem Usage: work_issue.bat <issue number> <arm: deepseek, deepseekpro, kimi, kimicode, sonnet, opus or openai> [dryrun]
 rem WORK_MODEL overrides an OpenCode model within its provider. kimicode uses Kimi CLI and WORK_KIMI_MODEL.
-rem PC_WAIT_FOR names the predecessor's status.json; only a checked non-partial push with passing checks releases it.
+rem PC_WAIT_FOR names the predecessor's status.json; a confirmed real, non-partial push releases it even if smoke fails.
 rem Each arm shares work217\slot_<arm>\repo, with one run owning the slot at a time.
 rem Each run keeps its own work217\issue-<n>-<arm>\<date_time>\out\ (events, report, stats, balances, shots).
 rem latest.txt in issue-<n>-<arm>\ names the newest run folder.
 rem After the agent finishes, its shots are copied into docs\shots\issue-<n>-<arm>\ so the evidence rides the PR, the change is
 rem committed and pushed, and GitHub opens the PR (auto_pr) and runs the checks. If the push fails: out\change.patch.
 rem dryrun: a free stand-in model (work\mock_llm.js) instead of the real one, and "git push --dry-run" instead of a push.
-rem After the agent stops the runner runs the standing checks and parity itself and pastes their rows into the commit text
-rem (#356): each check has its own time limit, a timeout is printed as a timeout, and a failed check never stops the push.
+rem After the agent stops the runner runs short local smoke (issue 2731). A failed check does not stop the push itself.
 rem Read only the chosen arm's key from the registry, so a watcher opened before key setup still finds it.
 rem
 rem Runner 2 (issue 377, Opus, Nov 12 2026):
@@ -46,6 +45,9 @@ rem WORK_SKIP_CHECKS=1 skips the runner checks; WORK_DRY_SPARSE lists the only f
 rem WORK_TEST_FAULT=skipcommit leaves the change uncommitted, as the issue 541 run did. WORK_ROOT moves the run folders and slots.
 setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
+if /i "%~1"=="agent-profile" goto :agent_profile
+if /i "%~1"=="agent-smoke" goto :agent_smoke
+set "SPEND_RESULT="
 rem Do not pass keys from the watcher's environment to the lock holder, probes or agent.
 for %%K in (DEEPSEEK_API_KEY MOONSHOT_API_KEY KIMI_CODE_API_KEY VOIDSWORN_CLAUDE_API_KEY VOIDSWORN_OPENAI_API_KEY) do set "%%K="
 set "N=%~1"
@@ -86,16 +88,8 @@ set "VARIANT="
 if defined EFFORT set "VARIANT=--variant %EFFORT%"
 rem The repo's bundled Node 22 first: the shell's Node 24 gives a false 4,048 pow differences in the parity math sweep (#217 trial)
 set "PATH=%USERPROFILE%\Downloads\voidsworn_test\node;C:\Program Files\nodejs;C:\Program Files\Git\cmd;%APPDATA%\npm;%PATH%"
-rem The same bundled Node 22 for the runner's own check step (a quoted full path survives the time-limit wrapper)
-set "NODE=node"
-if exist "%USERPROFILE%\Downloads\voidsworn_test\node\node.exe" set "NODE=%USERPROFILE%\Downloads\voidsworn_test\node\node.exe"
 rem WORK_CAP: hard ceiling in seconds (default six hours). STALL_MIN defaults to 30 in the watchdog.
 if not defined WORK_CAP set "WORK_CAP=21600"
-rem CHECK_CAP and PARITY_CAP: each runner check gets its own time limit (#356). A check that hangs is killed and its
-rem timeout is written into the commit text instead of eating the run.
-rem Issue 1739: the node suite cap is 3600 s; a loaded PC ran it past 1800 s with no row hung (1801, 1803).
-if not defined CHECK_CAP set "CHECK_CAP=3600"
-if not defined PARITY_CAP set "PARITY_CAP=1500"
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "SLOT_ROOT=%WORK_ROOT%"
 if not defined SLOT_ROOT set "SLOT_ROOT=%VT%\work217"
@@ -204,9 +198,11 @@ rem (1194) Every tmo.bat step runs the canonical watchdog in tools_live: stop wh
 set "TLV="
 if not "%PC_RUNNER_TEST%"=="1" if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
 if not "%PC_RUNNER_TEST%"=="1" if exist "%VT%\tools_live\" if not defined TLV (echo tools_live is installed but current.txt is blank; stopped >> "%O%\result.txt" & exit /b 14)
+set "PC_PREPARED_TOOLS_VERSION="
 if defined TLV (
   %COMMON% hashcheck "%O%" "%VT%\tools_live\%TLV%\pc" "%VT%\tools_live\%TLV%\hashes.txt" strict
   if errorlevel 1 exit /b 14
+  set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 )
 rem (722) Stamp the resolved model before the wait so every later state of the run names it.
 %COMMON% model "%O%" "%RESOLVED%" "%DEFAULT_MODEL%"
@@ -327,7 +323,7 @@ if errorlevel 1 goto :probefail
 rem Only capture jobs copy the ship files: the launcher sets WORK_SHIPS=1 (Board, Nov 10).
 if defined WORK_SHIPS call "%T%get_ship_files.bat" "%VT%\build\godot" "%R%" "%R%\WORK_TASK.md" >> "%O%\ship_files.txt" 2>&1
 %PS% mark-pre-agent "%R%" "%O%" >> "%O%\result.txt" 2>&1
-if errorlevel 1 goto :guardfail
+if errorlevel 1 goto :probefail
 if /i "%MODE%"=="dryrun" (echo dry> "%O%\balance_before.txt") else (%PS% balance %ARM% "%O%\balance_before.txt" > nul)
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_start.txt"
 echo agent running %time% >> "%O%\result.txt"
@@ -335,44 +331,8 @@ set "TMO_REPO=%R%"
 set "TMO_OUT=%O%"
 set "TMO_LOG=%O%\log.txt"
 set "TMO_ERR_LOG=%O%\stderr.txt"
-if /i "%ARM%"=="openai" goto :agent_openai
-if "%PC_RUNNER_TEST%"=="1" goto :testagent
-if /i "%MODE%"=="dryrun" goto :agent_oc
-rem The kimicode arm uses Kimi Code CLI and the PC user's plan login, matching its preflight.
-if /i not "%ARM%"=="kimicode" goto :agent_oc
-set "KIMIEXE="
-call :findkimi
-goto :kimiagent
-:findkimi
-set "KIMIEXE="
-for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
-rem the queue watcher may have been started before Kimi Code was installed, so its PATH is old: add the user PATH from the registry
-set "UPATH="
-for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v Path 2^>nul ^| find /i "Path"') do set "UPATH=%%b"
-if defined UPATH call set "PATH=%PATH%;%UPATH%"
-if not defined KIMIEXE for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
-for %%c in ("%APPDATA%\npm\kimi.cmd" "%USERPROFILE%\.local\bin\kimi.exe" "%USERPROFILE%\.kimi-code\bin\kimi.exe" "%LOCALAPPDATA%\Programs\kimi-code\kimi.exe") do if not defined KIMIEXE if exist %%c set "KIMIEXE=%%~c"
-set "KMODEL=kimi-code/kimi-for-coding"
-if defined WORK_KIMI_MODEL set "KMODEL=%WORK_KIMI_MODEL%"
-exit /b 0
-:kimiagent
-echo harness: Kimi Code CLI %KIMIEXE% -m %KMODEL% >> "%O%\result.txt"
-echo kimi-cli %KMODEL%> "%O%\model.txt"
-call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
-> "%O%\exit.txt" echo %ERRORLEVEL%
-goto :agent_end
-:testagent
-call "%T%tmo.bat" %WORK_CAP% "%COMSPEC%" /d /s /c ""%WORK_TEST_AGENT%"" > "%O%\log.txt" 2> "%O%\stderr.txt"
-> "%O%\exit.txt" echo %ERRORLEVEL%
-goto :agent_end
-:agent_openai
-%PS% openai-agent "%O%" "%R%" "%OC%" "%MODEL%" "%VARIANT%" %WORK_CAP%
-> "%O%\exit.txt" echo %ERRORLEVEL%
-goto :agent_end
-:agent_oc
-call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
-> "%O%\exit.txt" echo %ERRORLEVEL%
-:agent_end
+%COMMON% agent-run "%O%" work_issue.bat
+set "AGENT_GUARD_EXIT=%ERRORLEVEL%"
 set "REVIEW_ONLY="
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
@@ -380,9 +340,10 @@ set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_ERR_LOG="
 rem Keep the event reader's existing input as well as the watchdog's log.txt.
-copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
+if exist "%O%\log.txt" copy /y "%O%\log.txt" "%O%\events.jsonl" >nul
 powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_agent_end.txt"
-set /p OCX=<"%O%\exit.txt"
+if not "%AGENT_GUARD_EXIT%"=="0" goto :probefail
+set /p OCX=<"%O%\exit.txt" || goto :probefail
 echo opencode exit %OCX% at %time% >> "%O%\result.txt"
 rem Restore missing scratch before post-agent Git steps can create a spool there.
 if "%OCX%"=="0" if not exist "%PC_RUN_SCRATCH%\" call :prepare_check_scratch
@@ -399,18 +360,20 @@ if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which ope
 rem give the provider a minute to book the charge before reading the balance again
 if /i not "%MODE%"=="dryrun" timeout /t 60 /nobreak > nul
 if /i "%MODE%"=="dryrun" (echo dry> "%O%\balance_after.txt") else (%PS% balance %ARM% "%O%\balance_after.txt" > nul)
-if /i "%ARM%"=="openai" (
-  %PS% openai-spend "%N%" "%O%" "%WORK_ROOT%" "%SETF%" "%RESOLVED%" "%DRY%"
-  if errorlevel 1 (
-    set "PARTIAL=spend accounting unknown"
-    set "PB=%BR%-partial"
-    set "RC=14"
-    > "%O%\partial.txt" echo spend accounting unknown
-    echo PARTIAL RUN, spend accounting unknown: the work goes to %BR%-partial, which opens no pull request >> "%O%\result.txt"
-  )
+call :record_spend
+if errorlevel 1 (
+  set "PARTIAL=spend accounting unknown"
+  set "PB=%BR%-partial"
+  set "RC=14"
+  > "%O%\partial.txt" echo spend accounting unknown
+  echo PARTIAL RUN, spend accounting unknown: the work goes to %BR%-partial, which opens no pull request >> "%O%\result.txt"
 )
 %PS% stats %N% %ARM% "%O%" > nul
-move /y WORK_TASK.md "%O%\WORK_TASK.md" > nul
+move /y WORK_TASK.md "%O%\WORK_TASK.md" > nul || goto :guardfail
+%PS% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
+if "%ERRORLEVEL%"=="16" goto :reviewedits
+if "%ERRORLEVEL%"=="0" goto :reviewonly
+if not "%ERRORLEVEL%"=="7" goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
 rem Issue 889: validate and copy linked pictures with sidecars, including JPG, WebP and GIF.
 if not defined PARTIAL (
@@ -426,9 +389,6 @@ if errorlevel 1 goto :guardfail
 rem (b) The refuse list and the Deliver to warning (issue 377).
 %PS% guard %N% %ARM% "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :guardfail
-%PS% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
-if errorlevel 8 goto :guardfail
-if not errorlevel 1 goto :reviewonly
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
 if defined PARTIAL goto :haschange
@@ -439,33 +399,19 @@ if errorlevel 1 goto :guardfail
 git diff --cached --stat > "%O%\diffstat.txt"
 if defined PARTIAL (> "%O%\checks.txt" echo runner checks skipped: partial run & goto :afterchecks)
 if /i "%MODE%"=="dryrun" if "%WORK_SKIP_CHECKS%"=="1" (> "%O%\checks.txt" echo runner checks skipped: dry run with WORK_SKIP_CHECKS=1 & goto :afterchecks)
-rem Runner checks (#356): after the agent stops, run the checks ourselves and keep their rows for the commit text.
-rem Each check has its own time limit through tmo.bat. A timeout is written as a timeout, and a failed check never
-rem stops the push: the FAIL rows ride in the text and every byte of the run is kept.
-call :prepare_check_scratch > "%O%\checks_node.txt" 2>&1
+call :prepare_check_scratch > "%O%\checks.txt" 2>&1
 if errorlevel 1 (
-  set "NODE_EXIT=14"
-  set "PARITY_EXIT=14"
-  > "%O%\checks_parity.txt" echo parity not started: TEMP scratch is not usable
-  goto :check_receipt
+  > "%O%\smoke_exit.txt" echo 1
+  >> "%O%\result.txt" echo local smoke FAIL; full suite runs on GitHub
+  goto :afterchecks
 )
 set "TEMP=%PC_RUN_SCRATCH%"
 set "TMP=%PC_RUN_SCRATCH%"
 set "TMPDIR=%PC_RUN_SCRATCH%"
-call "%T%tmo.bat" %CHECK_CAP% "%NODE%" contrib\opus\tools\run_all_checks.js >> "%O%\checks_node.txt" 2>&1
-set "NODE_EXIT=%ERRORLEVEL%"
-call "%T%tmo.bat" %PARITY_CAP% "%COMSPEC%" /c tools\pc\parity.bat nopause > "%O%\checks_parity.txt" 2>&1
-set "PARITY_EXIT=%ERRORLEVEL%"
-:check_receipt
-> "%O%\checks.txt" echo ## node contrib/opus/tools/run_all_checks.js ^(limit %CHECK_CAP% s^)
-if "%NODE_EXIT%"=="124" (echo TIMEOUT: node contrib/opus/tools/run_all_checks.js hit its %CHECK_CAP% s limit >> "%O%\checks.txt") else (echo exit %NODE_EXIT% >> "%O%\checks.txt")
-type "%O%\checks_node.txt" >> "%O%\checks.txt"
->> "%O%\checks.txt" echo.
->> "%O%\checks.txt" echo ## tools\pc\parity.bat nopause ^(limit %PARITY_CAP% s^)
-if "%PARITY_EXIT%"=="124" (echo TIMEOUT: tools\pc\parity.bat nopause hit its %PARITY_CAP% s limit >> "%O%\checks.txt") else (echo exit %PARITY_EXIT% >> "%O%\checks.txt")
-type "%O%\checks_parity.txt" >> "%O%\checks.txt"
-echo checks: node exit %NODE_EXIT%, parity exit %PARITY_EXIT% at %time% >> "%O%\result.txt"
-if "%NODE_EXIT%"=="0" if "%PARITY_EXIT%"=="0" set "CHECKS_OK=1"
+%COMMON% checks-run "%O%" work_issue.bat
+if errorlevel 1 goto :profilefail
+set /p SMOKE_EXIT=<"%O%\smoke_exit.txt"
+if "%SMOKE_EXIT%"=="0" set "CHECKS_OK=1"
 :afterchecks
 %PS% msg %N% %ARM% "%O%"
 rem (c) and the issue 541 check: one checked commit that keeps the branch's earlier tip, then a push with no force.
@@ -483,6 +429,24 @@ powershell -NoProfile -Command "(Get-Date).ToString('s')" > "%O%\time_pushed.txt
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 goto :finish
 
+:record_spend
+rem Include paid probes, profile failures and partial runs. Preserve the first accounting verdict.
+if /i not "%ARM%"=="openai" exit /b 0
+if defined SPEND_RESULT exit /b %SPEND_RESULT%
+setlocal
+if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
+if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
+if defined PC_RUN_TEMP set "TMPDIR=%PC_RUN_TEMP%"
+%PS% openai-spend "%N%" "%O%" "%WORK_ROOT%" "%SETF%" "%RESOLVED%" "%DRY%"
+endlocal & set "SPEND_RESULT=%ERRORLEVEL%" & exit /b %ERRORLEVEL%
+
+:agent_smoke
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0runner_common.ps1" smoke-checks "%O%"
+exit /b %ERRORLEVEL%
+
 :prepare_check_scratch
 setlocal
 rem Windows PowerShell can create its TEMP on startup. Give the helper the existing parent instead.
@@ -491,6 +455,41 @@ set "TMP=%PC_RUN_TEMP%"
 set "TMPDIR=%PC_RUN_TEMP%"
 %COMMON% checks-scratch "%O%"
 endlocal & exit /b %ERRORLEVEL%
+
+:findkimi
+set "KIMIEXE="
+for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
+rem The queue watcher may have been started before Kimi Code was installed, so also check the user PATH.
+set "UPATH="
+for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v Path 2^>nul ^| find /i "Path"') do set "UPATH=%%b"
+if defined UPATH call set "PATH=%PATH%;%UPATH%"
+if not defined KIMIEXE for /f "delims=" %%k in ('where kimi 2^>nul') do if not defined KIMIEXE set "KIMIEXE=%%k"
+for %%c in ("%APPDATA%\npm\kimi.cmd" "%USERPROFILE%\.local\bin\kimi.exe" "%USERPROFILE%\.kimi-code\bin\kimi.exe" "%LOCALAPPDATA%\Programs\kimi-code\kimi.exe") do if not defined KIMIEXE if exist %%c set "KIMIEXE=%%~c"
+set "KMODEL=kimi-code/kimi-for-coding"
+if defined WORK_KIMI_MODEL set "KMODEL=%WORK_KIMI_MODEL%"
+exit /b 0
+:agent_profile
+rem Every arm, including OpenAI resumes, inherits these redirects for the full agent process tree.
+if not defined PC_RUN_SCRATCH exit /b 125
+if /i not "%APPDATA%"=="%PC_RUN_SCRATCH%\agent-profile" exit /b 125
+if /i not "%LOCALAPPDATA%"=="%APPDATA%" exit /b 125
+if /i "%ARM%"=="openai" goto :agent_openai
+if "%PC_RUNNER_TEST%"=="1" goto :testagent
+if /i "%MODE%"=="dryrun" goto :agent_oc
+if /i not "%ARM%"=="kimicode" goto :agent_oc
+echo harness: Kimi Code CLI %KIMIEXE% -m %KMODEL% >> "%O%\result.txt"
+echo kimi-cli %KMODEL%> "%O%\model.txt"
+call "%T%tmo.bat" %WORK_CAP% "%KIMIEXE%" -m %KMODEL% --output-format stream-json -p "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+exit /b %ERRORLEVEL%
+:testagent
+call "%T%tmo.bat" %WORK_CAP% "%COMSPEC%" /d /s /c ""%WORK_TEST_AGENT%"" > "%O%\log.txt" 2> "%O%\stderr.txt"
+exit /b %ERRORLEVEL%
+:agent_openai
+%PS% openai-agent "%O%" "%R%" "%OC%" "%MODEL%" "%VARIANT%" %WORK_CAP%
+exit /b %ERRORLEVEL%
+:agent_oc
+call "%T%tmo.bat" %WORK_CAP% "%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir "%R%" "Read WORK_TASK.md in this folder and do exactly what it says. Do not push." > "%O%\log.txt" 2> "%O%\stderr.txt"
+exit /b %ERRORLEVEL%
 
 :getkey
 for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v %1 2^>nul ^| findstr /c:"REG_"') do set "%1=%%b"
@@ -506,6 +505,7 @@ exit /b 0
 :testfinish
 rem Free integration proof: keep the agent's files but never create a commit or push.
 set "RC=0"
+set "REVIEW_ONLY=fixture-complete"
 goto :finish
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
@@ -530,26 +530,31 @@ echo PR-comment review made no file changes. No runner checks, commit, or push. 
 set "REVIEW_ONLY=review-only"
 if defined PARTIAL if "%RC%"=="0" set "RC=%OCX%"
 goto :finish
+:reviewedits
+set "REVIEW_ONLY=review-edits"
+set "PARTIAL="
+set "RC=16"
+goto :finish
 :prepfail
 echo could not read the issue from GitHub >> "%O%\result.txt"
 set "RC=6"
 goto :finish
+:profilefail
+echo game profile check failed: nothing committed or pushed by the runner >> "%O%\result.txt"
 :probefail
-if exist "%R%\WORK_TASK.md" move /y "%R%\WORK_TASK.md" "%O%\WORK_TASK.md" > nul
+if exist "%R%\WORK_TASK.md" move /y "%R%\WORK_TASK.md" "%O%\WORK_TASK.md" >> "%O%\result.txt" 2>&1
+set "PARTIAL="
 set "RC=14"
 goto :finish
 :setupfail
 %COMMON% finish "%O%" 3 "" "%PUSHMODE%" 0
 exit /b 3
 :finish
-rem Include failed probes and partial runs too. The ledger uses the run folder as an id, so this cannot charge twice.
-if /i "%ARM%"=="openai" (
-  %PS% openai-spend "%N%" "%O%" "%WORK_ROOT%" "%SETF%" "%RESOLVED%" "%DRY%"
-  if errorlevel 1 set "RC=14"
-)
+call :record_spend
+if errorlevel 1 set "RC=14"
 popd
 %COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%" "%REVIEW_ONLY%"
-if errorlevel 1 set "RC=14"
+if errorlevel 1 set "RC=%ERRORLEVEL%"
 if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMPDIR=%PC_RUN_TEMP%"

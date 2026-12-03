@@ -355,12 +355,18 @@ def patchwork(c, S, col, amount, families=None, cells=None):
         w = region if k else math_(nt, 'SUBTRACT', 1, region)
         ids.append((cid, w)); sm = math_(nt, 'MULTIPLY', sm, w)
         seam = sm if seam is None else math_(nt, 'ADD', seam, sm)
+    plate_rand = None
     def pick(cid, w, col, small=False):
+        nonlocal plate_rand
         wn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(cid, wn.inputs['Vector'])
         cluster, _, _, _ = repair_cluster(c, cid)
         sp2 = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(wn.outputs['Color'], sp2.inputs[0]); tone = sp2.outputs[1]
         grouped = math_(nt, 'LESS_THAN', sp2.outputs[2], .55)
         r = math_(nt, 'ADD', wn.outputs['Value'], math_(nt, 'MULTIPLY', grouped, math_(nt, 'SUBTRACT', cluster, wn.outputs['Value'])))
+        if plate_rand is None:
+            plate_rand = math_(nt, 'MULTIPLY', sp2.outputs[0], w)
+        else:
+            plate_rand = math_(nt, 'ADD', plate_rand, math_(nt, 'MULTIPLY', sp2.outputs[0], w))
         lo = 0.0
         for fam_ in families:
             share, (flo, fhi) = fam_[0], fam_[1]
@@ -377,6 +383,9 @@ def patchwork(c, S, col, amount, families=None, cells=None):
     pw = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(pid, pw.inputs['Vector'])
     on = math_(nt, 'LESS_THAN', pw.outputs['Value'], L['patch_over_share'])
     col = pick(pid, on, col)
+    if plate_rand is not None:
+        c.plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', plate_rand, math_(nt, 'SUBTRACT', 1, on)),
+                             math_(nt, 'MULTIPLY', pw.outputs['Value'], on))
     seam = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, on)), math_(nt, 'MULTIPLY', _seams(c, S, pco), on))
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
@@ -437,7 +446,9 @@ def module_finish(c, S, zone, group, joints):
 
 def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, base_image=None, normal_image=None):
     """the procedural material of one zone in one atlas (group 'H' hull, 'P' parts), from the faction stack S"""
-    from contrast_pilot import colour as contrast_colour
+    from contrast_pilot import (colour as contrast_colour, edge_wear as contrast_edge_wear,
+                                seam_lip as contrast_seam_lip, setting as contrast_setting,
+                                surface as contrast_surface)
     z = S.ZONES[zone]
     if base_image is not None:
         z = {**z, **getattr(S, 'LEGACY_COAT', {})}
@@ -470,6 +481,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     pw = z.get('patchwork', 0) * (1.0 if group == 'H' else S.LAYERS.get('parts_patchwork', 0.0))
     if base_image is None and pw > 0:
         col, seam = patchwork(c, S, col, pw)
+    if base_image is None:
+        col = contrast_colour(c, S, zone, group, col)
     mottle = c.noise(L['mottle_scale'], 2)
     tone_range = z.get('mottle_range', L.get('mottle_range', .03))
     col = mulc(nt, col, math_(nt, 'ADD', 1 - tone_range / 2, math_(nt, 'MULTIPLY', mottle, tone_range)))
@@ -488,7 +501,9 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         coat = ramp(nt, mottle, .34, .66)
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', coat, L['coat_roughness']))
     metal = z.get('metal', L['metal'])
-    wear_amt = z.get('wear', L['wear'])
+    if base_image is None:
+        rough, metal = contrast_surface(c, S, zone, group, rough, metal)
+    wear_amt = z.get('wear', L['wear']) * (contrast_setting(S, 'wear_boost', 1.0) if base_image is None else 1.0)
     # 2. the trim sheet: scuffs everywhere, rivet rows set back from plate edges, the zone's own rows (grille, tread, stripes)
     sc_c, sc_a = c.tile(tiles['scuffs'], L['scuff_size'])
     scuff = math_(nt, 'MULTIPLY', sc_a, z.get('scuff', L['scuff']))
@@ -522,13 +537,14 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         metal = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, r), metal)
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', r, .06))
     # 4. grime and soot: long-reach occlusion, the lower hull, downward faces, soot toward the engines (the faction runs dark)
+    grime_amt = z.get('grime', L['grime']) * (contrast_setting(S, 'grime_boost', 1.0) if base_image is None else 1.0)
     g = math_(nt, 'ADD', math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, c.aol), 1.4), math_(nt, 'MULTIPLY', c.down, .35))
     g = math_(nt, 'ADD', g, math_(nt, 'MULTIPLY', ramp(nt, c.z, L['grime_z'][1], L['grime_z'][0]), .35))
     g = math_(nt, 'ADD', g, math_(nt, 'MULTIPLY', ramp(nt, c.x, L['soot_x'][1], L['soot_x'][0]), L['soot_aft']))
-    g = math_(nt, 'MULTIPLY', g, z.get('grime', L['grime']), clamp=True)
+    g = math_(nt, 'MULTIPLY', g, grime_amt, clamp=True)
     col = mixc(nt, col, S.GRIME, math_(nt, 'MULTIPLY', g, .8))
     streaks = c.noise(L['streak_scale'] * .7, 2, .5, stretch=(30, 30, 1.6))
-    run = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ramp(nt, streaks, .55, .74), c.side), z.get('grime', L['grime']) * .5)
+    run = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ramp(nt, streaks, .55, .74), c.side), grime_amt * .5)
     if L.get('recess_streaks'):
         # Vertical tracks show strongly below overhangs and around vents.
         shelter = ramp(nt, c.aol, .97, .58)
@@ -538,17 +554,28 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, run))
     cav = math_(nt, 'POWER', c.ao, L.get('cavity_pow', 1.0))
     ao_dark = L.get('parts_ao_dark', L['ao_dark']) if group == 'P' else L['ao_dark']
+    if base_image is None:
+        ao_dark = min(.96, ao_dark * contrast_setting(S, 'ao_boost', 1.0))
     col = mulc(nt, col, math_(nt, 'ADD', 1 - ao_dark, math_(nt, 'MULTIPLY', cav, ao_dark)))
-    if L.get('cavity_roughness'):
+    cav_rough = L.get('cavity_roughness', 0.0) + (contrast_setting(S, 'recess_rough_add', 0.0) if base_image is None else 0.0)
+    if cav_rough:
         sheltered = math_(nt, 'SUBTRACT', 1, cav)
-        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', sheltered, L['cavity_roughness']))
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', sheltered, cav_rough))
     if seam is not None:       # black seams between the panels
         seam_dark = L.get('seam_dark', .8)
+        panel_relief = L.get('panel_relief', .5)
+        seam_rough = L.get('seam_roughness', .1)
+        if base_image is None:
+            seam_dark = min(.97, seam_dark * contrast_setting(S, 'seam_dark_boost', 1.0))
+            panel_relief = panel_relief * contrast_setting(S, 'seam_relief_boost', 1.0)
+            seam_rough = seam_rough + contrast_setting(S, 'seam_rough_add', 0.0)
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', seam, seam_dark)))
-        panel_height = math_(nt, 'MULTIPLY', seam, L.get('panel_relief', .5))
+        panel_height = math_(nt, 'MULTIPLY', seam, panel_relief)
         panel_height.node.label = 'NORMAL_PATCHWORK_HEIGHT'
         height = math_(nt, 'SUBTRACT', height, panel_height)
-        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', seam, L.get('seam_roughness', .1)))   # issue 1413: a faction may set it
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', seam, seam_rough))   # issue 1413: a faction may set it
+        if base_image is None:
+            col, height, rough = contrast_seam_lip(c, S, zone, group, col, height, rough, cav)
     # 5. decals (hull atlas): before the wear, so the wear eats into them
     wear = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', c.edge, ramp(nt, c.noise(L['wear_scale'], 6, .6), L.get('wear_lo', .38), L.get('wear_hi', .62))), wear_amt)
     wear = math_(nt, 'MULTIPLY', wear, ramp(nt, c.noise(L['wear_patch'], 2), .30, .66), clamp=True)
@@ -560,7 +587,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         handling = math_(nt, 'MULTIPLY', scuff, math_(nt, 'MULTIPLY', cav, z['handling_wear']))
         wear = math_(nt, 'MAXIMUM', wear, handling)
     if base_image is None:
-        col = contrast_colour(c, S, zone, group, col)
+        wear = contrast_edge_wear(c, S, zone, group, wear, wear_amt, cav)
     if decals and decal_atlas is not None:
         col, height, rough = decal_layer(c, col, height, rough, decals, decal_atlas, S.DECAL_CELLS, math_(nt, 'ADD', math_(nt, 'MULTIPLY', scuff, .7), wear))
     # 6. edge wear to bare metal: broken up, only in some areas
@@ -1117,10 +1144,19 @@ def use(S):
 
 def run(S, out, cell, res, parts_res, samples, textures_dir=None):
     """paint the ship in the current scene with the faction stack S; returns the report dict"""
-    from contrast_pilot import prepare, variant
-    prepare(S)
-    if variant():
-        INFO['paint_variant'] = variant()
+    from contrast_pilot import prepare, report_variant, reset
+    prepare(S, cell)
+    INFO.pop('paint_variant', None)
+    pv = report_variant(cell)
+    if pv:
+        INFO['paint_variant'] = pv
+    try:
+        return _run_impl(S, out, cell, res, parts_res, samples, textures_dir)
+    finally:
+        reset()
+
+
+def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
     t0 = time.time(); use(S)
     H, P, G, I = split()
     INFO.update(hull_objects=len(H), part_objects=len(P), glow_objects=len(G), interior_objects=len(I), device=gpu(samples), samples=samples)

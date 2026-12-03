@@ -302,6 +302,7 @@ static func wing_res(unit: Dictionary) -> String:
 var pre_inst: Node3D = null
 var stage_us := {}
 var _end_pending := false
+var _rooms_pending := false
 var _end_pos := Vector3.ZERO
 var _proc_was := true
 
@@ -312,7 +313,7 @@ func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 	setup_end()
 
 
-func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
+func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_rooms := false) -> void:
 	var t0 := Time.get_ticks_usec()
 	stage_us = {}
 	u = unit
@@ -422,14 +423,44 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = am
 		hull.add_child(mi)
-	if made and hull_source != "hulls":
-		ATTACH.separate_imported_rooms(hull)
-	_collect(hull)
+	_rooms_pending = false
+	if defer_rooms:
+		_rooms_pending = made and hull_source != "hulls"
+		if not _rooms_pending:
+			_collect(hull)
+	else:
+		if made and hull_source != "hulls":
+			ATTACH.separate_imported_rooms(hull)
+		_collect(hull)
 	stage_us["inst"] = Time.get_ticks_usec() - t0
 	_end_pos = world_pos
 	_end_pending = true
 	_proc_was = is_processing()
 	set_process(false)   # no ring, engines or fit yet: _process waits for setup_end
+
+
+# Issue 2466 / 2655 run 6: sliced room partition after setup_begin so LOD decoding runs on
+# a worker thread and surface copies yield within the 50 ms frame budget. Keep the coroutine
+# off the view itself: stop_build can free the staged view while a checkpoint is suspended.
+static func setup_rooms(sv, checkpoint := Callable(), on_worker := Callable()) -> bool:
+	if not is_instance_valid(sv) or sv.is_queued_for_deletion():
+		return false
+	if not sv._end_pending:
+		return true
+	if sv._rooms_pending:
+		sv._rooms_pending = false
+		if sv.hull != null:
+			var guarded := Callable()
+			if checkpoint.is_valid():
+				guarded = func(force: bool, step: String) -> bool:
+					var keep: bool = await checkpoint.call(force, step)
+					return keep and is_instance_valid(sv) and not sv.is_queued_for_deletion()
+			var ok: bool = await ATTACH.separate_imported_rooms_sliced(sv.hull, guarded, on_worker)
+			if not ok or not is_instance_valid(sv) or sv.is_queued_for_deletion():
+				return false
+	if sv.meshes.is_empty() and sv.hull != null:
+		sv._collect(sv.hull)
+	return true
 
 
 # the rest of setup: the faction look on every surface, the fit to the hex, the engines and the ring
@@ -438,11 +469,16 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
 var _looked := false
 
 
-func setup_look(budget_us := -1) -> bool:
+func setup_look(budget_us := -1, seen_shader_sigs = null, paint_ready := Callable()) -> bool:
 	if not _end_pending or _looked:
 		return true
+	if _rooms_pending:
+		_rooms_pending = false
+		if hull != null:
+			ATTACH.separate_imported_rooms(hull)
+			_collect(hull)
 	var t0 := Time.get_ticks_usec()
-	var done := _look_some(budget_us)
+	var done := _look_some(budget_us, seen_shader_sigs, paint_ready)
 	stage_us["look"] = int(stage_us.get("look", 0)) + Time.get_ticks_usec() - t0
 	_looked = done
 	return done
@@ -452,6 +488,11 @@ func setup_end() -> void:
 	if not _end_pending:
 		return
 	_end_pending = false
+	if _rooms_pending:
+		_rooms_pending = false
+		if hull != null:
+			ATTACH.separate_imported_rooms(hull)
+			_collect(hull)
 	set_process(_proc_was)
 	var t0 := Time.get_ticks_usec()
 	if not _looked:
@@ -486,13 +527,14 @@ func _look() -> void:
 var _look_at := 0   # surfaces done so far, in the order meshes and surfaces are walked
 
 
-func _look_some(budget_us: int) -> bool:
+func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable()) -> bool:
 	if not ResourceLoader.exists("res://render/look.gd"):
 		return true
 	var LOOK = load("res://render/look.gd")
 	var start := Time.get_ticks_usec()
 	var idx := 0
 	var did := 0
+	var new_sig := false
 	for m in meshes:
 		var mi := m as MeshInstance3D
 		if mi.mesh == null:
@@ -501,13 +543,13 @@ func _look_some(budget_us: int) -> bool:
 			if idx < _look_at:
 				idx += 1
 				continue
-			if budget_us >= 0 and did > 0 and Time.get_ticks_usec() - start >= budget_us:
+			if budget_us >= 0 and did > 0 and (new_sig or Time.get_ticks_usec() - start >= budget_us):
 				return false
 			did += 1
 			idx += 1
-			_look_at = idx
 			var src: Material = mi.get_active_material(i)
 			if src == null:
+				_look_at = idx
 				continue
 			var k := "%d|%s" % [src.get_instance_id(), fac]
 			var t0 := Time.get_ticks_usec()
@@ -516,16 +558,28 @@ func _look_some(budget_us: int) -> bool:
 				_look_cache[k] = LOOK.hull(src, fac, true)
 				made = true
 			var t1 := Time.get_ticks_usec()
-			mi.set_surface_override_material(i, _look_cache[k])
-			var t2 := Time.get_ticks_usec()
+			var mat: Material = _look_cache[k]
 			stage_us["look_new_mats"] = int(stage_us.get("look_new_mats", 0)) + t1 - t0
-			stage_us["look_assign"] = int(stage_us.get("look_assign", 0)) + t2 - t1
-			stage_us["look_worst_assign"] = maxi(int(stage_us.get("look_worst_assign", 0)), t2 - t1)
+			if made:
+				stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + 1000
+			if paint_ready.is_valid() and not paint_ready.call(mi, i, mat):
+				return false   # retry this surface after the pending shader/layout is primed
+			_look_at = idx
+			var assign_at := Time.get_ticks_usec()
+			mi.set_surface_override_material(i, mat)
+			var assign_us := Time.get_ticks_usec() - assign_at
+			if seen_shader_sigs is Dictionary:
+				var sig := STAGE_IN._warm_material_key(mat)
+				if not seen_shader_sigs.has(sig):
+					seen_shader_sigs[sig] = true
+					new_sig = true
+			stage_us["look_assign"] = int(stage_us.get("look_assign", 0)) + assign_us
+			stage_us["look_worst_assign"] = maxi(int(stage_us.get("look_worst_assign", 0)), assign_us)
 			# issue 1434 (LOAD32): a repeat build of C16s_23 spent 864 ms assigning, its first build 111 ms; split the
 			# assign time by a material made now or reused from an earlier hull, and by the hull being in the tree or not
-			if not made: stage_us["look_assign_reused"] = int(stage_us.get("look_assign_reused", 0)) + t2 - t1
-			if mi.is_inside_tree(): stage_us["look_assign_in_tree"] = int(stage_us.get("look_assign_in_tree", 0)) + t2 - t1
-			stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + (1001 if made else 1)   # new * 1000 + surfaces
+			if not made: stage_us["look_assign_reused"] = int(stage_us.get("look_assign_reused", 0)) + assign_us
+			if mi.is_inside_tree(): stage_us["look_assign_in_tree"] = int(stage_us.get("look_assign_in_tree", 0)) + assign_us
+			stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + 1   # new * 1000 + surfaces
 	# issue 1204: a hull already in the scene gets its rim and fog guard from the shared watcher this frame (a mesh
 	# just added is queued once already; touch does not queue it twice)
 	var t3 := Time.get_ticks_usec()
@@ -692,16 +746,21 @@ func hold_wing_orbit(until: float) -> void:
 	_guard_attack_until = maxf(_guard_attack_until, until)
 
 
-# Issue 2499: where this view's root settles: its hex centre at rest, or the end of the glide it is flying (in world
-# space). A brisk or segment move has no solved end here: INF, so nothing guards across it.
-func settled_hex_position() -> Vector3:
+# Issue 2499: the footprint centre at rest, or at the end of the current glide, in world space. A brisk or segment move
+# has no solved end here and returns INF, so nothing guards across it.
+func _settled_footprint() -> Vector3:
 	if not busy():
-		return global_position
+		return footprint_position()
 	if not glide:
 		return Vector3.INF
 	var par := get_parent_node_3d()
-	var at: Vector3 = _gl_pose(1.0)[0]
+	var pose := _gl_pose(1.0)
+	var at: Vector3 = pose[0] + Basis(Vector3.UP, float(pose[1])) * foot_shift
 	return par.global_transform * at if par != null else at
+
+
+func footprint_position() -> Vector3:
+	return to_global(foot_shift)
 
 
 # Issue 2499: the wing's hex sits next to its carrier's, both where the views are now and on the hexes they settle on (the
@@ -710,12 +769,14 @@ func settled_hex_position() -> Vector3:
 func guarding_carrier() -> bool:
 	if not is_instance_valid(guard_carrier):
 		return false
-	var mine := settled_hex_position()
-	var theirs: Vector3 = guard_carrier.settled_hex_position()
+	var mine := _settled_footprint()
+	var theirs: Vector3 = guard_carrier._settled_footprint()
 	if mine == Vector3.INF or theirs == Vector3.INF:
 		return false
-	var now: Vector3 = guard_carrier.global_position - global_position
-	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() < GUARD_REACH and Vector2(now.x, now.z).length() < GUARD_REACH
+	var now: Vector3 = guard_carrier.footprint_position() - global_position
+	# A wing one hex past the bow is exactly 1.5 hexes from the carrier midpoint.
+	var reach := GUARD_REACH + 0.01
+	return Vector2(theirs.x - mine.x, theirs.z - mine.z).length() <= reach and Vector2(now.x, now.z).length() <= reach
 
 
 func _step_guard_orbit(dt: float) -> void:
@@ -738,7 +799,7 @@ func _step_guard_orbit(dt: float) -> void:
 		_guard_mix = move_toward(_guard_mix, 1.0, dt * 1.6)
 		var angle := _guard_phase + float(fx_clock.now) * TAU / GUARD_ORBIT_PERIOD
 		var radius := float(guard_carrier.L) * 0.55 + GUARD_ORBIT_CLEARANCE
-		var center := guard_carrier.global_position - global_position
+		var center: Vector3 = guard_carrier.footprint_position() - global_position
 		center.y = 0.0
 		_guard_world_offset = (center + Vector3(cos(angle), 0.0, sin(angle)) * radius) * smoothstep(0.0, 1.0, _guard_mix)
 	else:
@@ -782,6 +843,31 @@ func set_band(y: float) -> void:
 	if absf(band_y) >= DROP_MIN and drop == null:   # wings too: they sit highest (Fable, PR 1874 item 2)
 		_make_drop()
 	_drop_step(0.0)
+
+
+# Issue 2466: build the real drop-line and anchor-dot meshes before warm-up so their
+# shaders warm in ship_warm instead of on the first post-attach altitude band frame.
+func prepare_drop() -> void:
+	if drop == null:
+		_make_drop()
+	_draw_drop()
+
+
+# Drop temporary off-tree warm-up nodes on a capital that prefers y = 0 so an unlifted
+# capital still enters the scene with drop == null while keeping the warmed shaders cached.
+func release_drop() -> void:
+	if drop != null:
+		if drop.is_inside_tree():
+			drop.queue_free()
+		else:
+			drop.free()
+		drop = null
+	if drop_dot != null:
+		if drop_dot.is_inside_tree():
+			drop_dot.queue_free()
+		else:
+			drop_dot.free()
+		drop_dot = null
 
 
 func set_hot(on: bool) -> void:
@@ -902,7 +988,7 @@ func _engines() -> void:
 		s.no_depth_test = false
 		s.render_priority = 1
 		var zoff := (float(i) - (n - 1) * 0.5) * L * 0.09
-		s.position = Vector3(-L * 0.52, hull_lift, zoff)
+		s.position = Vector3(-L * 0.52, hull_lift, zoff) + foot_shift
 		hull_pivot.add_child(s)
 		engines.append(s)
 	set_fallback_drive(0.0)
@@ -941,11 +1027,15 @@ func _footprint_radius() -> float:
 	return maxf(7.4, L * 0.5)
 
 
+const TWO_HEX_MARK_R := 7.15
+const TWO_HEX_HIGHLIGHT_R := 7.4
+
+
 func _ring() -> void:
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
 	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
-	ring.mesh = LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
+	ring.mesh = _two_hex_marker(true, TWO_HEX_HIGHLIGHT_R) if foot_shift.x > 0.0 else LINE_STYLE.mark_ring(_highlight_inner_radius() + 0.3)
 	ring.material_override = LINE_STYLE.mark_material(EMBER)
 	ring.position = Vector3(foot_shift.x, hull_lift - 0.3, 0.0)   # R497: centred on a two-hex ship's whole footprint
 	ring.visible = false
@@ -980,31 +1070,28 @@ func set_marker(friend: bool) -> void:
 	_color_marker(m)
 	marker.material_override = m
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	marker.position.y = hull_lift - 0.25
+	marker.position = Vector3(foot_shift.x, hull_lift - 0.25, 0.0)
 	add_child(marker)
 
 
 # R497 (issue 2501): a two-hex ship's footprint covers its stern hex (the root) and its bow hex (one hex along +x): yours is
 # a capsule around both hex centres, an enemy's the two hexes' outline with each side broken in the middle (the shared
 # side left out). The same marker law as every other ship (issue 2464): band pieces, width and colour from line_style.gd.
-func _two_hex_marker(friend: bool) -> ArrayMesh:
-	var len := HT.HEX_ACROSS
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+func _two_hex_marker(friend: bool, radius := TWO_HEX_MARK_R) -> ArrayMesh:
+	var half := HT.HEX_ACROSS * 0.5
 	if friend:
-		var r := 7.15
-		var pts: Array = []
+		var pts := PackedVector3Array()
 		for i in 25:   # stern half circle, then bow half circle
 			var a := PI * 0.5 + PI * i / 24.0
-			pts.append(Vector3(cos(a), 0, sin(a)) * r)
+			pts.append(Vector3(-half, 0, 0) + Vector3(cos(a), 0, sin(a)) * radius)
 		for i in 25:
 			var a := -PI * 0.5 + PI * i / 24.0
-			pts.append(Vector3(len, 0, 0) + Vector3(cos(a), 0, sin(a)) * r)
-		for i in pts.size():
-			LINE_STYLE.mark_band_into(st, pts[i], pts[(i + 1) % pts.size()])
-		return st.commit()
+			pts.append(Vector3(half, 0, 0) + Vector3(cos(a), 0, sin(a)) * radius)
+		return LINE_STYLE.mark_closed_band(pts)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var r0 := _footprint_radius_one() + 0.35
-	for hex in [[Vector3.ZERO, 5], [Vector3(len, 0, 0), 2]]:
+	for hex in [[Vector3(-half, 0, 0), 5], [Vector3(half, 0, 0), 2]]:
 		for i in 6:
 			if i == int(hex[1]):
 				continue
@@ -1169,7 +1256,7 @@ func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: embe
 	ring.visible = on and not dead and _board_mark_alpha > 0.0
 	_ring_col = col
 	_color_ring(ring.material_override)
-	ring.rotation.y = -rotation.y
+	ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
 
 
 func has_highlight() -> bool:
@@ -1188,6 +1275,16 @@ func mark_radius(highlight: bool) -> float:
 	var radius := _highlight_inner_radius() + 0.6 if highlight else _footprint_radius()   # the ring band's outer edge (issue 2464)
 	var basis := mark.global_basis
 	return radius * maxf(basis.x.length(), basis.z.length())
+
+
+# Use the rules cells for a two-hex mark's keepout, not a wide circle centred on its stern or across its beam.
+func mark_cells() -> PackedVector2Array:
+	var stern := global_position
+	var cells := PackedVector2Array([Vector2(stern.x, stern.z)])
+	if foot_shift.x > 0.0:
+		var bow := to_global(foot_shift * 2.0)
+		cells.append(Vector2(bow.x, bow.z))
+	return cells
 
 
 # One continuous burn along a path (fx3d.js animPath): position keys on a Hermite curve over the path length, facing keys
@@ -1354,20 +1451,129 @@ func play_moves(segments: Array, dur: float, opts := {}) -> void:
 # a run's curve: Catmull-Rom through its hexes, sampled by arc length
 func _prep_run(g: Dictionary) -> void:
 	var pts: Array = g["pts"]
-	var smp: Array = [pts[0]]
-	var cum: Array = [0.0]
-	for i in pts.size() - 1:
+	var n_seg := maxi(pts.size() - 1, 0)
+	var is_round := g.has("round")
+	var segs_pre: Array = []
+	segs_pre.resize(n_seg)
+	var has_y := false
+	for p in pts:
+		if not is_zero_approx((p as Vector3).y):
+			has_y = true
+			break
+	if is_round:
+		var rounds: Dictionary = g["round"]
+		var weave: Dictionary = g.get("weave", {})
+		var ends: Dictionary = g.get("weave_ends", {})
+		for i in n_seg:
+			var p0: Vector3 = pts[maxi(i - 1, 0)]
+			var p1: Vector3 = pts[i]
+			var p2: Vector3 = pts[i + 1]
+			var p3: Vector3 = pts[mini(i + 2, pts.size() - 1)]
+			var first := 0.42 if rounds.has(i) else 0.0
+			var last := 0.58 if rounds.has(i + 1) else 1.0
+			var a := p1.lerp(p2, first)
+			var b := p1.lerp(p2, last)
+			var has_weave := weave.has(i) or weave.has(i + 1)
+			var w_c0 := Vector3.ZERO
+			var w_c1 := Vector3.ZERO
+			if has_weave:
+				var enter := (p2 - p0) * (0.5 * (last - first)) if weave.has(i) else b - a
+				var leave := (p3 - p1) * (0.5 * (last - first)) if weave.has(i + 1) else b - a
+				var chord := Vector2(b.x - a.x, b.z - a.z).length()
+				if ends.has(i):
+					enter = (ends[i] as Vector3) * chord
+				if ends.has(i + 1):
+					leave = (ends[i + 1] as Vector3) * chord
+				w_c0 = b - 2.0 * enter
+				w_c1 = a + 2.0 * leave
+			var flat_y := p1.y == p2.y
+			var yc0 := 0.0
+			var yc1 := 0.0
+			if not flat_y:
+				var chord_y := Vector2(p2.x - p1.x, p2.z - p1.z).length()
+				yc0 = p2.y - 2.0 * chord_y * _height_slope(pts, i)
+				yc1 = p1.y + 2.0 * chord_y * _height_slope(pts, i + 1)
+			segs_pre[i] = [first, last, 1.0 / maxf(last - first, 1e-6), a, b, has_weave, w_c0, w_c1,
+				p1.lerp(p0, 0.42), p1, p2, p2.lerp(p3, 0.42), flat_y, p1.y, p2.y, yc0, yc1]
+	else:
+		var sharp: Dictionary = g.get("sharp", {})
+		var drift: Vector3 = g.get("drift", Vector3.ZERO)
+		for i in n_seg:
+			var p0: Vector3 = pts[maxi(i - 1, 0)]
+			var p1: Vector3 = pts[i]
+			var p2: Vector3 = pts[i + 1]
+			var p3: Vector3 = pts[mini(i + 2, pts.size() - 1)]
+			if sharp.has(i):
+				p0 = p1
+			if sharp.has(i + 1):
+				p3 = p2
+			if i == 0:
+				p0 -= drift * 2.0
+			if i == pts.size() - 2:
+				p3 -= drift * 2.0
+			segs_pre[i] = [p0, p1, p2, p3]
+	g["is_round"] = is_round
+	g["seg"] = segs_pre
+	g["has_y"] = has_y
+	var total_pts := n_seg * 16 + 1
+	var smp := PackedVector3Array()
+	var cum := PackedFloat32Array()
+	smp.resize(total_pts)
+	cum.resize(total_pts)
+	var prev: Vector3 = pts[0]
+	smp[0] = prev
+	cum[0] = 0.0
+	var acc := 0.0
+	var idx := 1
+	for i in n_seg:
+		var seg: Array = segs_pre[i]
 		for k in range(1, 17):
-			var t := k / 16.0
-			var q := _run_point(g, i, t)
-			cum.append(float(cum[-1]) + q.distance_to(smp[-1]))
-			smp.append(q)
+			var q := _run_point_pre(is_round, seg, k / 16.0)
+			acc += q.distance_to(prev)
+			cum[idx] = acc
+			smp[idx] = q
+			prev = q
+			idx += 1
 	g["smp"] = smp
 	g["cum"] = cum
-	g["len"] = maxf(float(cum[-1]), 1e-4)
+	g["len"] = maxf(acc, 1e-4)
+
+
+static func _run_point_pre(is_round: bool, seg: Array, t: float) -> Vector3:
+	if is_round:
+		var first: float = seg[0]
+		var last: float = seg[1]
+		var q: Vector3
+		if t < first:
+			var e := 0.5 + t / 0.84
+			var p1: Vector3 = seg[9]
+			var a: Vector3 = seg[3]
+			q = (seg[8] as Vector3).lerp(p1, e).lerp(p1.lerp(a, e), e)
+		elif t > last:
+			var e := (t - last) / 0.84
+			var p2: Vector3 = seg[10]
+			q = (seg[4] as Vector3).lerp(p2, e).lerp(p2.lerp(seg[11] as Vector3, e), e)
+		else:
+			var u: float = (t - first) * float(seg[2])
+			var a: Vector3 = seg[3]
+			var b: Vector3 = seg[4]
+			if bool(seg[5]):
+				q = a.cubic_interpolate(b, seg[6] as Vector3, seg[7] as Vector3, u)
+			else:
+				q = a.lerp(b, u)
+		q.y = float(seg[13]) if bool(seg[12]) else cubic_interpolate(float(seg[13]), float(seg[14]), float(seg[15]), float(seg[16]), t)
+		return q
+	var p0: Vector3 = seg[0]
+	var p1: Vector3 = seg[1]
+	var p2: Vector3 = seg[2]
+	var p3: Vector3 = seg[3]
+	var t2 := t * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t2 * t)
 
 
 static func _run_point(g: Dictionary, i: int, t: float) -> Vector3:
+	if g.has("seg"):
+		return _run_point_pre(bool(g["is_round"]), (g["seg"] as Array)[i], t)
 	var pts: Array = g["pts"]
 	var p0: Vector3 = pts[maxi(i - 1, 0)]
 	var p1: Vector3 = pts[i]
@@ -1441,23 +1647,25 @@ static func _run_height(pts: Array, i: int, t: float) -> float:
 
 
 static func _curve_at(g: Dictionary, d: float) -> Vector3:
-	var cum: Array = g["cum"]
-	var smp: Array = g["smp"]
+	var cum: PackedFloat32Array = g["cum"]
+	var smp: PackedVector3Array = g["smp"]
 	if d <= 0.0:
 		return smp[0]
 	var lo := 0
 	var hi := cum.size() - 1
+	if d >= cum[hi]:
+		return smp[hi]
 	while hi - lo > 1:
 		var mid := (lo + hi) >> 1
-		if float(cum[mid]) < d:
+		if cum[mid] < d:
 			lo = mid
 		else:
 			hi = mid
-	var span := maxf(float(cum[hi]) - float(cum[lo]), 1e-5)
-	var f := clampf((d - float(cum[lo])) / span, 0.0, 1.0)
-	if g.get("smooth", false):
-		return _run_point(g, lo / 16, (lo % 16 + f) / 16.0)
-	return (smp[lo] as Vector3).lerp(smp[hi], f)
+	var span := maxf(cum[hi] - cum[lo], 1e-5)
+	var f := clampf((d - cum[lo]) / span, 0.0, 1.0)
+	if bool(g.get("smooth", false)):
+		return _run_point_pre(bool(g["is_round"]), (g["seg"] as Array)[lo >> 4], (float(lo & 15) + f) * 0.0625)
+	return smp[lo].lerp(smp[hi], f)
 
 
 # Easing (Ryan, R55: "the stop is kind of sudden"): every segment thrusts up, coasts, then brakes for as long as it
@@ -1690,6 +1898,15 @@ var gl_apk := 0.0
 var gl_yapk := 0.0
 var gl_hexd := 1.0
 var _gl_run := {}
+var _gl_cum := PackedFloat32Array()
+var _gl_cum_idx := 0
+var _gl_smp := PackedVector3Array()
+var _gl_seg: Array = []
+var _gl_sharp_d := PackedFloat32Array()
+var _gl_powered := PackedByteArray()
+var _gl_len := 1e-4
+var _gl_is_round := false
+var _gl_has_y := false
 # what the drive and the jets are doing now (0..1; side and turn signed), for captures and the speed trace
 var jet_retro := 0.0
 var jet_side := 0.0
@@ -1763,17 +1980,21 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	jet_lift = 0.0
 	drive_cold = false
 	_ign_t = -1.0
-	# Only playback needs the peaks for drive and jet intensity.
+	# Only playback needs these peaks. Keep the 241-point calibration: narrow lift
+	# peaks on a ram fit between the points of a coarser grid and change puff timing.
 	gl_vpk = 0.0
 	gl_apk = 0.0
 	gl_yapk = 0.0
 	gl_vypk = 0.0
-	for k in range(0, 241):
-		var fo := _gl_force(k / 240.0)
+	var scan_vacc := not gl_clearance.is_empty() or _gl_has_y
+	for k in 241:
+		var pk := k / 240.0
+		var fo := _gl_force(pk)
 		gl_vpk = maxf(gl_vpk, (fo[0] as Vector3).length())
 		gl_apk = maxf(gl_apk, (fo[1] as Vector3).length())
-		gl_yapk = maxf(gl_yapk, absf(_gl_yaw_acc(k / 240.0)))
-		gl_vypk = maxf(gl_vypk, absf(_gl_vacc(k / 240.0)))
+		gl_yapk = maxf(gl_yapk, absf(_gl_yaw_acc(pk)))
+		if scan_vacc:
+			gl_vypk = maxf(gl_vypk, absf(_gl_vacc(pk)))
 
 
 # Build the same timed geometry on a detached view for preview and on the live view for playback.
@@ -1896,13 +2117,22 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		dir.y = 0.0
 		run["weave_ends"][n_pts - 1] = dir.normalized()
 	_prep_run(run)
-	var cum: Array = run["cum"]
+	var cum: PackedFloat32Array = run["cum"]
 	for k in run["round"]:
 		run["bank_ranges"].append(Vector2(cum[int(k) * 16 - 7], cum[int(k) * 16 + 7]))
-	var sharp_d: Array = []
+	var sharp_d := PackedFloat32Array()
 	for k in sharp:
-		sharp_d.append(float(cum[int(k) * 16]))
+		sharp_d.append(cum[int(k) * 16])
 	run["sharp_d"] = sharp_d
+	_gl_cum = cum
+	_gl_cum_idx = 0
+	_gl_smp = run["smp"]
+	_gl_seg = run["seg"]
+	_gl_sharp_d = sharp_d
+	_gl_powered = powered
+	_gl_len = float(run["len"])
+	_gl_is_round = bool(run["is_round"])
+	_gl_has_y = bool(run["has_y"]) or not is_zero_approx(gl_end_band - band_y)
 	# 3. the speed profile, leg by leg (a reversal of course or a big turn splits the move: the hull comes to rest there)
 	gl_ds = PackedFloat32Array()
 	var cuts: Array = [0]
@@ -2002,7 +2232,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		var ram_at := gl_tm0 + _gl_time_at(float(cum[maxi(0, ns - 17)])) if opts.get("charge", false) else INF
 		var half: Vector3 = opts.get("clear_half", Vector3.ZERO)
 		var centre := band_y + hull_lift
-		var clearance := ALT_BAND.clearance_profile(_gl_clear_pose, gl_T, half, centre, obstacles, ram_at)
+		var clearance := ALT_BAND.clearance_profile(_gl_clear_pose, gl_T, half, centre, obstacles, ram_at, _gl_clear_pos)
 		gl_clearance = clearance["height"]
 		gl_clear_lead = float(clearance["lead"])
 		if not gl_clearance.is_empty():
@@ -2012,7 +2242,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 # one leg's distance along the curve on the time grid (from rest to rest between samples i0 and i1): cruise one hex a
 # unit under the limits vl, accel-limited both ways (forward and backward passes), then the speed through a box filter
 # twice over zero padding (the total distance is kept), so every push builds and fades instead of switching on and off
-func _gl_leg(cum: Array, vl: PackedFloat32Array, i0: int, i1: int, amax: float, tr: float) -> PackedFloat32Array:
+func _gl_leg(cum: PackedFloat32Array, vl: PackedFloat32Array, i0: int, i1: int, amax: float, tr: float) -> PackedFloat32Array:
 	var n := i1 - i0 + 1
 	var v := PackedFloat32Array()
 	v.resize(n)
@@ -2154,17 +2384,167 @@ func _gl_rest_at(t: float) -> Array:
 # The pose the clearance solver sweeps: the glide's rules pose plus the drawn rest pose at that moment, and the drawn
 # scale (below 1 only while a hull drawn smaller to clear a solid hex eases in or out).
 func _gl_clear_pose(t: float) -> Array:
-	var pose := _gl_base_pose(t)
-	var rest := _gl_rest_at(t)
-	var pos: Vector3 = pose[0]
-	pos += Basis(Vector3.UP, float(pose[1])) * ((rest[1] as Vector3) + foot_shift)   # R497: a two-hex hull is drawn half a hex ahead of its stern
-	return [pos, float(pose[1]) + float(rest[0]), float(rest[2])]
+	var tm := t - gl_tm0
+	var distance := _gl_dist(tm)
+	var pos: Vector3 = _gl_curve_at(distance) if gl_ds.size() > 0 else (_gl_smp[0] if not _gl_smp.is_empty() else (_gl_run["pts"][0] as Vector3))
+	if gl_ds.is_empty():
+		pos.y = lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
+	var byaw := gl_yaw0
+	for tn in gl_turns:
+		byaw += float(tn["d"]) * _spin((t - float(tn["t0"])) / maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4))
+	if gl_nose_first and gl_ds.size() > 1:
+		byaw = _gl_nose(byaw, distance, tm)
+	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
+	var out := 1.0 - smoothstep(0.0, 0.25, u)
+	var into := smoothstep(0.75, 1.0, u)
+	var shift := gl_start_rest_shift * out + gl_end_rest_shift * into + foot_shift   # R497: a two-hex hull is drawn half a hex ahead of its stern
+	if shift.x != 0.0 or shift.z != 0.0:
+		var cy := cos(byaw)
+		var sy := sin(byaw)
+		pos.x += cy * shift.x + sy * shift.z
+		pos.z += -sy * shift.x + cy * shift.z
+	pos.y += shift.y
+	return [pos, byaw + gl_start_rest_yaw * out + gl_end_rest_yaw * into,
+		1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into]
+
+
+# Fast position-only query for AltitudeBand broadphase (skips _gl_turns and _gl_nose when far from obstacles).
+# Returns [unshifted_pos, shift_bound, scale, max_turn_rate] where shift_bound >= |(rest_shift(t) + foot_shift)_xz|
+# and max_turn_rate (rad/s, or INF to fall back to PI) bounds |d(yaw)/dt| across any 45 Hz slice touching t.
+func _gl_clear_pos(t: float) -> Array:
+	var tm := t - gl_tm0
+	var has_motion := gl_ds.size() > 0
+	var dist := _gl_dist(tm) if has_motion else 0.0
+	var pos: Vector3 = _gl_curve_at(dist) if has_motion else (_gl_smp[0] if not _gl_smp.is_empty() else (_gl_run["pts"][0] as Vector3))
+	if not has_motion:
+		pos.y = lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
+	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
+	var out := 1.0 - smoothstep(0.0, 0.25, u)
+	var into := smoothstep(0.75, 1.0, u)
+	var rshift := gl_start_rest_shift * out + gl_end_rest_shift * into
+	pos.y += rshift.y + foot_shift.y
+	var shift_bound := Vector2(rshift.x, rshift.z).length() + Vector2(foot_shift.x, foot_shift.z).length()
+	var scale := 1.0 + (gl_start_rest_scale - 1.0) * out + (gl_end_rest_scale - 1.0) * into
+	return [pos, shift_bound, scale, _gl_turn_rate_bound(t, tm)]
+
+
+# Conservative upper bound on |d(yaw)/dt| (rad/s) across [t - 0.03, t + 0.03] (wider than any 45 Hz slice dt <= 0.0223).
+# Returns INF (clamped to PI in AltitudeBand) whenever _gl_nose could bend the heading.
+func _gl_turn_rate_bound(t: float, tm: float) -> float:
+	const PAD_T := 0.03
+	var rate := 0.0
+	var vmax := 1.0 / maxf(1.0 - gl_ta, 0.1)
+	for tn in gl_turns:
+		var t0 := float(tn["t0"])
+		var t1 := float(tn["t1"])
+		if t >= t0 - PAD_T and t <= t1 + PAD_T:
+			rate += absf(float(tn["d"])) * vmax / maxf(t1 - t0, 1e-4)
+	if gl_start_rest_yaw != 0.0 or gl_end_rest_yaw != 0.0:
+		rate += maxf(absf(gl_start_rest_yaw), absf(gl_end_rest_yaw)) * 6.0 / maxf(gl_T, 1e-3)
+	if not gl_nose_first or gl_ds.size() <= 1:
+		return rate
+	if not _gl_is_round:
+		return INF
+	var e := gl_hexd * 0.012
+	var d_lo := _gl_dist(tm - PAD_T) - e
+	var d_hi := _gl_dist(tm + PAD_T) + e
+	if d_lo <= 0.0 or d_hi >= _gl_len:
+		return INF
+	for sd in _gl_sharp_d:
+		if sd >= d_lo and sd <= d_hi:
+			return INF
+	var s_lo := _gl_seg_at(d_lo)
+	var s_hi := _gl_seg_at(d_hi)
+	if s_lo != s_hi or s_lo < 0 or s_lo >= _gl_seg.size():
+		return INF
+	if _gl_powered[s_lo] == 0:
+		return rate
+	var seg: Array = _gl_seg[s_lo]
+	if bool(seg[5]):
+		return INF
+	var seg_base := s_lo * 16
+	var first_idx := seg_base + ceili(float(seg[0]) * 16.0)
+	var last_idx := seg_base + floori(float(seg[1]) * 16.0)
+	if first_idx >= last_idx or d_lo <= _gl_cum[first_idx] or d_hi >= _gl_cum[last_idx]:
+		return INF
+	var h := 2.0 * gl_dtg
+	var inv := 1.0 / (2.0 * h * maxf(gl_hexd, 1e-4))
+	if (_gl_dist(tm - PAD_T + h) - _gl_dist(tm - PAD_T - h)) * inv < 0.40:
+		return INF
+	if (_gl_dist(tm + h) - _gl_dist(tm - h)) * inv < 0.40:
+		return INF
+	if (_gl_dist(tm + PAD_T + h) - _gl_dist(tm + PAD_T - h)) * inv < 0.40:
+		return INF
+	return rate + deg_to_rad(4.0) / PAD_T
+
+
+func _gl_seg_at(d: float) -> int:
+	var last := _gl_cum.size() - 1
+	if last < 16 or d < 0.0 or d > _gl_cum[last]:
+		return -1
+	var lo := _gl_cum_idx
+	if lo >= last:
+		lo = last - 1
+	if _gl_cum[lo] > d:
+		if lo > 0 and _gl_cum[lo - 1] <= d:
+			lo -= 1
+		else:
+			lo = 0
+	var hi: int
+	if lo + 1 <= last and _gl_cum[lo + 1] >= d:
+		hi = lo + 1
+	elif lo + 2 <= last and _gl_cum[lo + 2] >= d:
+		lo += 1
+		hi = lo + 1
+	else:
+		hi = last
+		while hi - lo > 1:
+			var mid := (lo + hi) >> 1
+			if _gl_cum[mid] < d:
+				lo = mid
+			else:
+				hi = mid
+	return lo >> 4
+
+
+func _gl_curve_at(d: float) -> Vector3:
+	if d <= 0.0:
+		return _gl_smp[0]
+	var last := _gl_cum.size() - 1
+	if d >= _gl_cum[last]:
+		return _gl_smp[last]
+	var lo := _gl_cum_idx
+	if lo >= last:
+		lo = last - 1
+	if _gl_cum[lo] > d:
+		if lo > 0 and _gl_cum[lo - 1] <= d:
+			lo -= 1
+		else:
+			lo = 0
+	var hi: int
+	if lo + 1 <= last and _gl_cum[lo + 1] >= d:
+		hi = lo + 1
+	elif lo + 2 <= last and _gl_cum[lo + 2] >= d:
+		lo += 1
+		hi = lo + 1
+	else:
+		hi = last
+		while hi - lo > 1:
+			var mid := (lo + hi) >> 1
+			if _gl_cum[mid] < d:
+				lo = mid
+			else:
+				hi = mid
+	_gl_cum_idx = lo
+	var span := maxf(_gl_cum[hi] - _gl_cum[lo], 1e-5)
+	var f := clampf((d - _gl_cum[lo]) / span, 0.0, 1.0)
+	return _run_point_pre(_gl_is_round, _gl_seg[lo >> 4], (float(lo & 15) + f) * 0.0625)
 
 
 func _gl_base_pose(t: float) -> Array:
 	# the travel runs on its own clock from gl_tm0 (it is not stretched over the spins: a turn first, then the burn)
 	var distance := _gl_dist(t - gl_tm0)
-	var pos: Vector3 = _curve_at(_gl_run, distance) if gl_ds.size() > 0 else (_gl_run["pts"][0] as Vector3)
+	var pos: Vector3 = _gl_curve_at(distance) if gl_ds.size() > 0 else (_gl_smp[0] if not _gl_smp.is_empty() else (_gl_run["pts"][0] as Vector3))
 	if gl_ds.is_empty():
 		pos.y = lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t))
 	var yaw := gl_yaw0
@@ -2178,7 +2558,6 @@ func _gl_base_pose(t: float) -> Array:
 # Keep the nose on the flown tangent at speed. Near rest the authored turn takes over.
 # Side and retro legs keep their authored heading all the way through.
 func _gl_nose(yaw: float, dist: float, tm: float) -> float:
-	var len: float = _gl_run["len"]
 	var h := 2.0 * gl_dtg
 	var sp := (_gl_dist(tm + h) - _gl_dist(tm - h)) / (2.0 * h) / maxf(gl_hexd, 1e-4)
 	# Blend the final facing into the slow end of the brake, not just the last few frames.
@@ -2188,14 +2567,14 @@ func _gl_nose(yaw: float, dist: float, tm: float) -> float:
 	if not _gl_powered_at(dist):
 		return yaw
 	var lo := 0.0
-	var hi := len
-	for sd in _gl_run.get("sharp_d", []):
-		if float(sd) <= dist:
-			lo = maxf(lo, float(sd))
+	var hi := _gl_len
+	for sd in _gl_sharp_d:
+		if sd <= dist:
+			lo = maxf(lo, sd)
 		else:
-			hi = minf(hi, float(sd))
+			hi = minf(hi, sd)
 	var e := gl_hexd * 0.012
-	var tg := _curve_at(_gl_run, minf(dist + e, hi)) - _curve_at(_gl_run, maxf(dist - e, lo))
+	var tg := _gl_curve_at(minf(dist + e, hi)) - _gl_curve_at(maxf(dist - e, lo))
 	if Vector2(tg.x, tg.z).length_squared() < 1e-8:
 		return yaw
 	var a := angle_difference(yaw, atan2(-tg.z, tg.x))
@@ -2203,12 +2582,11 @@ func _gl_nose(yaw: float, dist: float, tm: float) -> float:
 
 
 func _gl_powered_at(dist: float) -> bool:
-	var cum: Array = _gl_run["cum"]
-	var powered: PackedByteArray = _gl_run["powered"]
 	var k := 0
-	while k + 1 < powered.size() and dist > float(cum[(k + 1) * 16]):
+	var n := _gl_powered.size()
+	while k + 1 < n and dist > _gl_cum[(k + 1) * 16]:
 		k += 1
-	return k < powered.size() and powered[k] == 1
+	return k < n and _gl_powered[k] == 1
 
 
 # a spin over its window: the couple builds the spin over gl_ta of it (a heavier hull longer), it coasts, the
@@ -2255,19 +2633,19 @@ func _gl_force(p: float) -> Array:
 	var s2 := _gl_dist(tm + h)
 	var sp := (s2 - s0) / (2.0 * h)
 	var spp := (s2 - 2.0 * s1 + s0) / (h * h)
-	var len: float = _gl_run["len"]
+	if sp == 0.0 and spp == 0.0:
+		return [Vector3.ZERO, Vector3.ZERO]
 	var dl := gl_hexd * 0.12
-	var t0 := _gl_tan(clampf(s1 - dl, 0.0, len))
-	var t1 := _gl_tan(clampf(s1, 0.0, len))
-	var t2 := _gl_tan(clampf(s1 + dl, 0.0, len))
+	var t0 := _gl_tan(clampf(s1 - dl, 0.0, _gl_len))
+	var t1 := _gl_tan(clampf(s1, 0.0, _gl_len))
+	var t2 := _gl_tan(clampf(s1 + dl, 0.0, _gl_len))
 	var bend := (t2 - t0) / (2.0 * dl)
 	return [t1 * sp, t1 * spp + bend * sp * sp]
 
 
 func _gl_tan(d: float) -> Vector3:
-	var len: float = _gl_run["len"]
 	var e := gl_hexd * 0.05
-	var v := _curve_at(_gl_run, minf(d + e, len)) - _curve_at(_gl_run, maxf(d - e, 0.0))
+	var v := _gl_curve_at(minf(d + e, _gl_len)) - _gl_curve_at(maxf(d - e, 0.0))
 	v.y = 0.0
 	return v.normalized() if v.length() > 1e-6 else Vector3.ZERO
 
@@ -2289,12 +2667,28 @@ func _gl_yaw_acc(p: float) -> float:
 	return a
 
 
+func _gl_height(p: float) -> float:
+	if not gl_clearance.is_empty():
+		var x := clampf(p, 0.0, 1.0) * float(gl_clearance.size() - 1)
+		var i := mini(int(x), gl_clearance.size() - 2)
+		# Match the precision of the old full pose's Vector3.y before differencing.
+		return Vector3(0.0, lerpf(gl_clearance[i], gl_clearance[i + 1], x - i), 0.0).y
+	if not _gl_has_y:
+		return 0.0
+	var t := _gl_base_time(p)
+	if gl_ds.is_empty():
+		return Vector3(0.0, lerpf(0.0, gl_end_band - band_y, smoothstep(0.0, gl_T, t)), 0.0).y
+	return _gl_curve_at(_gl_dist(t - gl_tm0)).y
+
+
 # the hull's vertical acceleration (timeline units) at p: what the dorsal and ventral jets push against over an obstacle
 func _gl_vacc(p: float) -> float:
+	if gl_clearance.is_empty() and not _gl_has_y:
+		return 0.0
 	var e := 1.0 / 240.0
-	var y0 := (_gl_pose(maxf(p - e, 0.0))[0] as Vector3).y
-	var y1 := (_gl_pose(p)[0] as Vector3).y
-	var y2 := (_gl_pose(minf(p + e, 1.0))[0] as Vector3).y
+	var y0 := _gl_height(maxf(p - e, 0.0))
+	var y1 := _gl_height(p)
+	var y2 := _gl_height(minf(p + e, 1.0))
 	return (y2 - 2.0 * y1 + y0) / (e * e)
 
 
@@ -2493,7 +2887,11 @@ func _side_puffs(sgn: float, k: float) -> void:
 
 func _jets(kind: String, sgn: float, k: float) -> void:
 	for j in jet_aims(kind, sgn, L, half_w, half_h):
-		_puff((j[0] as Vector3) + Vector3.UP * hull_lift, j[1], k * float(j[3]), j[2])
+		_puff(_jet_aim_in_view(j[0]), j[1], k * float(j[3]), j[2])
+
+
+func _jet_aim_in_view(aim: Vector3) -> Vector3:
+	return aim + foot_shift + Vector3.UP * hull_lift
 
 
 # Every movement jet, one row each: [aim, gas direction, the side it vents from, strength], in this node's frame.
@@ -2779,9 +3177,16 @@ func _puffs_step(dt: float) -> void:
 			puffs.remove_at(i)
 
 
+var live_cpu_trace := Callable()   # set only during the cold-load bench's uncovered draw window
+
+
 func _process(dt: float) -> void:
+	var trace_us := Time.get_ticks_usec() if live_cpu_trace.is_valid() else -1
+	var flying := path_dur > 0.0
 	if not is_instance_valid(fx_clock):
 		_step_motion(dt)
+		if trace_us >= 0:
+			_trace_motion_cpu(trace_us, flying)
 		return
 	var frame: int = fx_clock.step_count
 	if frame == _motion_fx_step:
@@ -2795,6 +3200,13 @@ func _process(dt: float) -> void:
 		_step_motion(h)
 	if not squad_kind.is_empty():
 		hull.step(elapsed)
+	if trace_us >= 0:
+		_trace_motion_cpu(trace_us, flying)
+
+
+func _trace_motion_cpu(start_us: int, flying: bool) -> void:
+	var end_us := Time.get_ticks_usec()
+	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
 
 
 func _step_motion(dt: float) -> void:
@@ -2895,4 +3307,4 @@ func _step_motion(dt: float) -> void:
 	if drop != null:
 		_drop_step(dt)
 	if ring.visible:
-		ring.rotation.y = -rotation.y
+		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y

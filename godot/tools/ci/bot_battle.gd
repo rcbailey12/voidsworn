@@ -1,6 +1,8 @@
-# One bot battle, reached from a real campaign start, played to its end headless (issue 359 part c).
+# Shared headless bot harness. By default it plays one battle from a real campaign start (issue 359 part c).
 #   godot --headless --path godot --script res://tools/ci/bot_battle.gd [-- --seed N]
-# Nothing here types a run, a fleet or a battle: the campaign makes them with its own functions and buttons
+# Issue 2739: add --unlocked FACTION ADMIRAL HULL after -- to buy and field that hull in two rules fights.
+# Issue 2769: scenes/battle/test/enemy_boss_bot_test.gd reuses the scene playback and watchdog for fixed boss scenarios.
+# For campaign runs, the campaign makes the run, fleet and battle with its own functions and buttons
 # (titleScreen, newRunScreen, pickFaction, startRun, pickAspect, enterNode), exactly as godot/main/campaign_host.gd
 # wires it: external battle mode, battle_setup builds the rules battle through rules/battle_api.gd, and the real battle
 # scene (scenes/battle/battle.tscn, HUD, effects, world, sound) plays it with both sides on the game's AI (its --bot
@@ -20,7 +22,8 @@ const JSM = preload("res://rules/jsm.gd")
 const World = preload("res://world/world.gd")
 const PG = preload("res://render/placeholder_guard.gd")
 
-const LIMIT_S := 300.0   # real seconds for the whole check (it takes a few seconds); GitHub's job limit is 30 minutes
+const LIMIT_S := 290.0   # real seconds, leaving time for the headless runner's 300 s limit
+const LEGACY_HULLS := {"reliquary": "u_carrier", "cathedral": "u_battleship", "ascendant": "u_dread"}
 
 
 class ErrLog extends Logger:
@@ -64,6 +67,8 @@ func _process(_delta: float) -> bool:
 		return false
 	if log.script_errors > 0:
 		_fail("%d script error(s); the check stops at the first one" % log.script_errors)
+	elif log.unknown > 0:
+		_fail("%d unknown event line(s)" % log.unknown)
 	elif (Time.get_ticks_msec() - t0) / 1000.0 > LIMIT_S + 5.0:
 		_fail("the check did not end in %d s" % int(LIMIT_S))
 	return false
@@ -84,7 +89,8 @@ func _setup(run: Dictionary, cfg: Dictionary) -> Dictionary:
 	api = BattleAPI.new()
 	var e: String = api.load_rules()
 	if e != "":
-		printerr("bot battle: rules: " + e)
+		_fail("rules: " + e)
+		return {}
 	api.new_battle(run, cfg)
 	return api.R.B
 
@@ -111,20 +117,15 @@ func _run() -> void:
 	var seed := 359
 	var i := a.find("--seed")
 	if i >= 0 and i + 1 < a.size(): seed = int(a[i + 1])
-	C = Campaign.new()
-	var err: String = C.load_tables()
-	if err != "":
-		_fail("campaign tables: " + err); return
-	C.persist_on = false
-	C.fixed_clock = true
-	C.META = C.defaultMeta()
-	C.battle_mode = "external"
-	C.battle_setup = _setup
-	C.battle_requested.connect(func(): requested = true)
-	C.rng.rnd_seed(seed & 0xFFFFFFFF)   # as campaign_host.gd _seed_campaign for bot runs
-	# a real campaign start, through the campaign's own buttons
-	C.titleScreen()
-	C.act("newRunScreen")
+	i = a.find("--unlocked")
+	if i >= 0:
+		if i + 3 >= a.size():
+			_fail("--unlocked needs FACTION ADMIRAL HULL")
+			return
+		if await _run_unlocked(seed, a[i + 1], a[i + 2], a[i + 3]):
+			_pass()
+		return
+	if not _start(seed): return
 	var clicks := 0
 	while not requested and clicks < 200:
 		clicks += 1
@@ -134,17 +135,215 @@ func _run() -> void:
 		C.act(str(x[0]), str(x[1]))
 	if not requested or api == null:
 		_fail("the campaign did not reach a battle in %d clicks" % clicks); return
-	var cfg: Dictionary = C.pending_battle if C.pending_battle is Dictionary else {}
+	var cfg: Dictionary = C.pending_battle
 	print("bot battle: seed %d, %s run as %s, %d clicks to the first battle (%s against %s, node %s)" % [seed, str(C.RUN["fac"]), str(C.RUN["admiral"]), clicks, str(cfg.get("kind")), str(cfg.get("fac")), str(C.RUN.get("curNode"))])
-	# the real battle scene, as godot/main/main.gd play_api builds it, with both sides on the game's AI
+	if await _play_battle() != "":
+		_pass()
+
+
+func _start(seed: int, unlocked := false) -> bool:
+	requested = false
+	api = null
+	C = Campaign.new()
+	var err: String = C.load_tables()
+	if err != "":
+		_fail("campaign tables: " + err)
+		return false
+	C.persist_on = false
+	C.fixed_clock = true
+	C.META = C.defaultMeta()
+	if unlocked:
+		C.set_playtest_all(true)
+	C.battle_mode = "external"
+	C.battle_setup = _setup
+	C.battle_requested.connect(func(): requested = true)
+	C.rng.rnd_seed(seed & 0xFFFFFFFF)   # as campaign_host.gd _seed_campaign for bot runs
+	# a real campaign start, through the campaign's own buttons
+	C.titleScreen()
+	C.act("newRunScreen")
+	return true
+
+
+func _click(name: String, arg := "") -> bool:
+	if not C.screen_acts().has([name, arg, 1]): return false
+	C.act(name, arg)
+	return true
+
+
+func _unlocked_pick(have_hull: bool) -> Variant:
+	var acts: Array = C.screen_acts().filter(func(x): return int(x[2]) == 1)
+	var kinds := ["battle", "elite", "shipyard"] if have_hull else ["shipyard", "battle", "elite"]
+	for kind in kinds:
+		for x in acts:
+			if x[0] == "enterNode" and C.findNode(x[1]).get("type") == kind: return x
+	# Use normal rewards to pay for the hull. Scrap a wreck and decline a boon for credits when offered.
+	for x in acts:
+		if x[0] == "takeSalvage" and str(x[1]).ends_with(":cred"): return x
+	for name in ["prizeConfirm", "rewardNext", "boonDecline", "takeRelic", "leaveYard", "repairStop", "refuseCoreEat"]:
+		for x in acts:
+			if x[0] == name: return x
+	return _pick(acts)
+
+
+func _make_room(tpl: String) -> void:
+	if not C.yard_node["stock"]["hulls"].has(tpl) or C.screen_acts().has(["buyHull", tpl, 1]):
+		return
+	# Sell real ships only if the proceeds and freed CP make this purchase possible. Keep at least one ship.
+	var ships: Array = C.RUN["fleet"].duplicate()
+	ships.sort_custom(func(a, b): return float(C.HULLS[a["tpl"]]["cp"]) > float(C.HULLS[b["tpl"]]["cp"]))
+	var funds: float = C.hullFunds()
+	var price := float(C.preview_op("buyHull", tpl)[0]["cost"])
+	var cp: float = C.fleetCP() + float(C.HULLS[tpl]["cp"])
+	var sales: Array[String] = []
+	for ship in ships.slice(0, ships.size() - 1):
+		sales.append(ship["uid"])
+		funds += C.sellValue(ship)
+		cp -= float(C.HULLS[ship["tpl"]]["cp"])
+		if funds >= price and cp <= float(C.RUN["cpCap"]):
+			for uid in sales:
+				if not _click("sellShip", uid) or not _click("sellConfirm", uid):
+					_fail("could not sell ship %s to make room for %s" % [uid, tpl])
+					return
+			return
+
+
+func _run_unlocked(seed: int, fac: String, admiral: String, tpl: String) -> bool:
+	print("bot battle: unlocked seed %d, %s as %s, buying %s" % [seed, fac, admiral, tpl])
+	if not _start(seed, true): return false
+	var hull_unlocked: bool = C.legacyHullOn(LEGACY_HULLS[tpl]) if LEGACY_HULLS.has(tpl) else C.HULL_VARIANTS.has(tpl) and C.variantOwned(tpl)
+	if not C.playtestAll() or not hull_unlocked or C.factionOfTpl(tpl) != fac or C.factionGate(fac, tpl) != null:
+		_fail("expected a legal unlocked hull for %s, got %s" % [fac, tpl])
+		return false
+	if (not _click("pickFaction", fac) or C.picked_admiral == admiral
+			or not _click("pickAdmiral", admiral) or not _click("startRun")
+			or C.RUN == null or C.RUN["fac"] != fac or C.RUN["admiral"] != admiral):
+		_fail("could not launch %s with non-default admiral %s" % [fac, admiral])
+		return false
+	var uid := ""
+	var deployed_fights := 0
+	for _step in 200:
+		if ended: return false
+		if requested:
+			var result := await _play_rules_battle(uid, tpl)
+			if result == "": return false
+			if uid != "":
+				deployed_fights += 1
+				if deployed_fights == 2:
+					print("bot battle: %s %s settled two fights with purchased ship %s" % [fac, tpl, uid])
+					return true
+			if result == "loss":
+				_fail("the run ended before two fights with %s" % tpl)
+				return false
+			continue
+		if uid == "" and C.modal_d == null and C.page.get("kind") == "shipyard":
+			_make_room(tpl)
+			if ended: return false
+			var before: Array = C.RUN["fleet"].map(func(s): return s["uid"])
+			var funds: float = C.hullFunds()
+			if _click("buyHull", tpl):
+				var bought: Array = C.RUN["fleet"].filter(func(s): return not before.has(s["uid"]))
+				if (bought.size() != 1 or bought[0]["tpl"] != tpl or str(bought[0]["uid"]).is_empty()
+						or C.hullFunds() >= funds or C.fleetCP() > float(C.RUN["cpCap"])):
+					_fail("purchase did not add one affordable %s to the fleet" % tpl)
+					return false
+				uid = bought[0]["uid"]
+				print("bot battle: bought %s as %s at node %s, paid %.0f %s" % [tpl, uid, C.RUN["curNode"], funds - C.hullFunds(), C.hullKey()])
+		var x: Variant = _unlocked_pick(uid != "")
+		if x == null:
+			_fail("no campaign action on page %s (modal %s, node %s)" % [C.page.get("kind"), C.modal_d.get("kind") if C.modal_d != null else "none", C.RUN.get("curNode")])
+			return false
+		C.act(x[0], x[1])
+	_fail("did not settle two fights with %s within 200 campaign actions" % tpl)
+	return false
+
+
+func _deployed(uid: String, tpl: String) -> String:
+	for u in api.R.B["units"]:
+		var ship = u.get("ship")
+		if u.get("side") != "player" or ship == null or ship.get("uid") != uid: continue
+		var cells: Array = api.R.footOf(u)
+		if u.get("tpl") != tpl or u.get("dead") or str(u.get("id", "")).is_empty(): return ""
+		if tpl == "ascendant" and cells.size() != 2: return ""
+		for h in cells:
+			var occupant = api.R.unitAt(h.q, h.r)
+			if not api.R.onBoard(h.q, h.r) or occupant == null or occupant.get("id") != u["id"]: return ""
+		return u["id"]
+	return ""
+
+
+func _battle_ready() -> bool:
+	requested = false
+	if ended: return false
+	if api == null or api.phase == "halted":
+		_fail("battle setup failed: %s" % (str(api.halted) if api != null else "no battle API"))
+		return false
+	return true
+
+
+func _play_rules_battle(uid: String, tpl: String) -> String:
+	if not _battle_ready(): return ""
+	if uid != "":
+		var battle_id := _deployed(uid, tpl)
+		if battle_id == "":
+			_fail("purchased %s (%s) did not deploy at node %s" % [tpl, uid, C.RUN["curNode"]])
+			return ""
+		print("bot battle: deployed %s (%s) as unit %s at node %s, battle seed %s" % [tpl, uid, battle_id, C.RUN["curNode"], api.R.B["seed"]])
+	# Use the same battle API and ship AI as the scene, without playing the animation queue for every campaign stop.
+	for step in 2000:
+		if step % 8 == 0:
+			await process_frame
+			if ended: return ""
+		match api.phase:
+			"over":
+				var result: String = api.battle_result()
+				print("bot battle: result %s after %d rounds at node %s" % [result, int(api.R.B["round"]), C.RUN["curNode"]])
+				return _settle_battle(result)
+			"player":
+				var id := ""
+				for u in api.view()["units"]:
+					if u["side"] == "player" and not u["dead"] and not u["activated"] and not u["squadron"]:
+						id = u["id"]
+						break
+				if id == "":
+					if api._alt: api.end_activation()
+					else: api.end_turn()
+				else:
+					var round_before := int(api.R.B["round"])
+					api.ai_activate(id)
+					var unit = api.unit(id)
+					if api.phase == "player" and int(api.R.B["round"]) == round_before and unit != null and not C.jt(unit.get("activated")):
+						api.end_activation(id)
+				api.take_events()
+			"enemy":
+				api.step()
+			_:
+				_fail("unexpected rules phase %s at node %s" % [api.phase, C.RUN["curNode"]])
+				return ""
+	_fail("rules battle at node %s did not end in 2000 steps" % C.RUN["curNode"])
+	return ""
+
+
+func _play_battle() -> String:
+	if not _battle_ready(): return ""
+	var b = BattleScene.instantiate()
+	b.in_campaign = true
+	b.args["sector_setting"] = World.sector_setting(C.RUN)
+	var out := await _play_scene(b)
+	if ended: return ""
+	var res := str(out.get("result", ""))
+	print("bot battle: result %s after %d rounds, %d enemy ships destroyed, %d of ours lost, %.1f s real time" % [res, int(out.get("rounds", 0)), int(out.get("killed", 0)), int(out.get("lost", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
+	var settled := _settle_battle(res, out.get("errors", []))
+	await _close_scene(b)
+	return settled
+
+
+func _play_scene(b, label := "the battle") -> Dictionary:
+	# The real battle scene, with both sides on the game's AI and the normal playback queue.
 	Engine.time_scale = 40.0   # as main.gd --bot-runs (--fast default)
 	Engine.max_fps = 0
-	var b = BattleScene.instantiate()
 	b.external = true
 	b.bot = true
-	b.in_campaign = true
 	b.can_retreat = false
-	b.args["sector_setting"] = World.sector_setting(C.RUN)
 	root.add_child(b)
 	var out := {}
 	var done := [false]
@@ -152,30 +351,51 @@ func _run() -> void:
 	b.begin_with(api)
 	while not done[0]:
 		await process_frame
-		if ended: return   # the watchdog has already failed the check
+		if ended: return {}   # the watchdog has already failed the check
 		if (Time.get_ticks_msec() - t0) / 1000.0 > LIMIT_S:
-			_fail("the battle did not end in %d s (phase %s, round %s)" % [int(LIMIT_S), str(api.phase), str(b.V.get("round") if b.V is Dictionary else "?")]); return
+			_fail("%s did not end within the check's %d s limit (phase %s, round %s)" % [label, int(LIMIT_S), str(api.phase), str(b.V.get("round") if b.V is Dictionary else "?")])
+			return {}
 	Engine.time_scale = 1.0
-	var res := str(out.get("result", ""))
-	print("bot battle: result %s after %d rounds, %d enemy ships destroyed, %d of ours lost, %.1f s real time" % [res, int(out.get("rounds", 0)), int(out.get("killed", 0)), int(out.get("lost", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
-	print("bot battle: placeholder hulls drawn: %d (allowed here: GitHub has no ship files; the capture stop is not called)" % PG.count)
-	# the campaign takes the result through its own function, as campaign_host.gd _play_battle does
-	if res in ["win", "loss"]:
-		C.finish_battle(res, api.R.B)
-		print("bot battle: campaign page after the battle: %s" % str(C.page.get("kind")))
+	return out
+
+
+func _close_scene(b) -> void:
 	b.queue_free()
 	await process_frame
 	await process_frame
 	load("res://render/static_caches.gd").clear_all()   # issue 1204: the game's one list of GPU-holding statics
+
+
+func _settle_battle(res: String, errors := []) -> String:
 	var bad: Array = []
 	if not (res in ["win", "loss"]): bad.append("the battle ended as \"%s\", not a win or a loss" % res)
-	for e in out.get("errors", []): bad.append("battle error: " + str(e))
+	for e in errors: bad.append("battle error: " + str(e))
 	if log.script_errors > 0: bad.append("%d script error(s)" % log.script_errors)
 	if log.unknown > 0: bad.append("%d unknown event line(s)" % log.unknown)
-	if not C.jt(api.R.B.get("finished")) and res in ["win", "loss"]: bad.append("the campaign did not finish the battle")
+	if res in ["win", "loss"]:
+		# As in campaign_host.gd. A defeat moves RUN to the end page and clears the live pointer.
+		var run: Dictionary = C.RUN
+		var previous_wins := int(run["stats"]["battles"])
+		C.finish_battle(res, api.R.B)
+		print("bot battle: campaign page after the battle: %s" % str(C.page.get("kind")))
+		var report: Dictionary = run.get("last_battle_report", {})
+		if not C.jt(api.R.B.get("finished")) or C.pending_battle != null or C.B != null or report.get("result") != res:
+			bad.append("the campaign did not finish the battle")
+		if res == "win" and int(run["stats"]["battles"]) != previous_wins + 1:
+			bad.append("the campaign did not record the win")
 	if not bad.is_empty():
-		_fail("; ".join(PackedStringArray(bad))); return
+		_fail("; ".join(PackedStringArray(bad))); return ""
+	return res
+
+
+func _pass() -> void:
+	if ended: return
+	if log.script_errors > 0 or log.unknown > 0:
+		_fail("%d script error(s), %d unknown event line(s)" % [log.script_errors, log.unknown])
+		return
 	ended = true
 	OS.remove_logger(log)
+	print("bot battle: placeholder hulls drawn: %d (allowed here: GitHub has no ship files; the capture stop is not called)" % PG.count)
+	print("bot battle: 0 script errors, 0 unhandled events")
 	print("bot battle: PASS")
 	quit(0)

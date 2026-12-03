@@ -4,7 +4,9 @@ What the skills in `.agents/skills/` (to-spec, to-tickets, pocock-code-review an
 lives (issue 1658). The job board rules win: AGENTS.md "The job board" and RULEBOOK 2.4.
 
 - Every job is an open issue on rcbailey12/voidsworn that opens with the fixed block (Owner, Brief, Deliver to, Branch,
-  Base, Effort or Models, Done when). A skill that "publishes to the tracker" writes that block first.
+  Base, Effort or Models, Tier, Done when). A skill that "publishes to the tracker" writes that block first.
+  Use `Tier: light`, `Tier: normal` or `Tier: heavy`. The diff sets the floor, the line can only raise it, and older
+  issues without the line default to normal.
 - The label says which seat owns it: `opus`, `codex`, `muse`, `neon`, `ryan`, plus `running` while a seat
   works it. There is no `ready-for-agent`, `needs-triage` or other triage label here; never create one.
 - Use `gh api` REST, never GraphQL (RULEBOOK 2.5):

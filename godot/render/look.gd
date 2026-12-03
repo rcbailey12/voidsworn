@@ -465,6 +465,9 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if copy:
 		m = m.duplicate()
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# R82 and issue 2466: volumetric fog never shades hulls. Set disable_fog here so
+	# staged hulls warm their final shader key instead of NebulaHulls mutating it on attach.
+	m.disable_fog = true
 	# the rim light (look_rim.gd) finds hull surfaces by this mark; death pieces and damaged hulls carry it on
 	m.set_meta("look_hull", faction)
 	# issue 601: a surface the paint stack painted says so in its glTF extras; it takes the soft rim light (RIM soft)

@@ -135,10 +135,10 @@ func _drop(world: Node3D) -> void:
 	battle.views = {"hi": sv, "cap": cap}
 	battle.VU = {"hi": {"id": "hi", "q": 3, "r": 4, "squadron": false}, "cap": {"id": "cap", "q": 0, "r": 0, "squadron": false}}
 	var p: Vector2 = cam.unproject_position(sv.visual_position())
-	check(battle._lifted_hull_hex(p) == Vector2i(3, 4), "the pointer on a lifted hull picks its hex")
-	check(battle._lifted_hull_hex(p + Vector2(400, 0)).x == 99999, "a pointer away from it picks nothing special")
+	check(battle._drawn_hull_hex(p) == Vector2i(3, 4), "the pointer on a lifted hull picks its hex")
+	check(battle._drawn_hull_hex(p + Vector2(400, 0)).x == 99999, "a pointer away from it picks nothing special")
 	var cp: Vector2 = cam.unproject_position(cap.visual_position())
-	check(battle._lifted_hull_hex(cp).x == 99999, "a hull on the plane is left to the plane pick")
+	check(battle._drawn_hull_hex(cp) == Vector2i.ZERO, "a hull on the plane also picks its own hex")
 	# Artoo on PR 1874: a low orbit where a lower escort sits right behind a foreground capital on screen
 	var oc := Vector3(0, 0, -200)
 	cam.global_position = oc + Vector3(0, 14, 120)
@@ -159,9 +159,9 @@ func _drop(world: Node3D) -> void:
 		"front": {"id": "front", "q": 2, "r": 2, "squadron": false}}
 	var op: Vector2 = cam.unproject_position(oc)
 	check(cam.unproject_position(behind.visual_position()).distance_to(op) < 2.0, "the escort projects onto the capital's middle")
-	check(battle._lifted_hull_hex(op).x == 99999, "a lower escort behind a foreground capital does not steal its click")
+	check(battle._drawn_hull_hex(op) == Vector2i.ZERO, "a lower escort behind a foreground capital does not steal its click")
 	front.visible = true
-	check(battle._lifted_hull_hex(op) == Vector2i(2, 2), "a raised escort in front of the capital takes the click")
+	check(battle._drawn_hull_hex(op) == Vector2i(2, 2), "a raised escort in front of the capital takes the click when aligned")
 	front.visible = false
 	# the band is set in the shared registration every view path calls (opening roster, reinforcement, revive)
 	var fresh := SV.new()

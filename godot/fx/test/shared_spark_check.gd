@@ -4,6 +4,7 @@ extends SceneTree
 const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer throws hull sparks into its own pool
 
 var failures := 0
 var checks := 0
@@ -95,17 +96,40 @@ func _run() -> void:
 	var heavy := _shell_burst(fx, streaks, p, 1.75)
 	_check(heavy.x > small.x and heavy.y > small.y and heavy.z > small.z,
 		"heavier hits throw more sparks with more width and a longer life")
-	var before: int = streaks.emitted
-	var contact := {"p": p, "n": Vector3.UP, "shield": true}
-	WEAP._impact(fx, "ion", 3, null, contact, 2.0, Color.WHITE, Vector3.RIGHT, {"shield": 8, "crit": true}, 1.0, 0.15)
-	_check(streaks.emitted == before, "a fully absorbed ion crit has no spark spray")
-	contact["breaking"] = true
-	WEAP._impact(fx, "ion", 3, null, contact, 3.0, Color.WHITE, Vector3.RIGHT, {"shield": 8}, 1.0, 0.15)
-	_check(streaks.emitted > before, "a shield break still throws sparks")
+	_check_shield_sparks(fx, streaks, p)
 	fx.free()
 	FX.clear_static()
 	print("SHARED_SPARK %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
 	quit(0 if failures == 0 else 1)
+
+
+func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:
+	var old_layers := OS.get_environment("VS_LAYER_SPLIT")
+	for mode in ["off", "all"]:
+		OS.set_environment("VS_LAYER_SPLIT", mode)
+		LAYERS.reset()
+		# Ion keeps the original shield recipe. Gauss uses the layered shield recipe with all layers on.
+		for look in ["ion", "gauss"]:
+			var label := "%s with layers %s" % [look, mode]
+			var before: int = streaks.emitted
+			var curved_before := _curved_spark_count(fx)
+			var contact := {"p": p, "n": Vector3.UP, "shield": true}
+			WEAP._impact(fx, look, 3, null, contact, 2.0, Color.WHITE, Vector3.RIGHT, {"shield": 8, "crit": true}, 1.0, 0.15)
+			_check(streaks.emitted == before and _curved_spark_count(fx) == curved_before,
+				label + ": a fully absorbed crit has no spark spray")
+			contact["breaking"] = true
+			WEAP._impact(fx, look, 3, null, contact, 3.0, Color.WHITE, Vector3.RIGHT, {"shield": 8}, 1.0, 0.15)
+			var shared: int = streaks.emitted - before
+			var curved := _curved_spark_count(fx) - curved_before
+			_check(shared > 0 and curved == 0,
+				"%s: a shield break throws only shared sparks (shared %d, curved %d)" % [label, shared, curved])
+	OS.set_environment("VS_LAYER_SPLIT", old_layers)
+	LAYERS.reset()
+
+
+func _curved_spark_count(fx) -> int:
+	var pool: POOLS.Pool = fx.pools.get("lsp")
+	return pool.emitted if pool != null else 0
 
 
 func _check_compatibility(fx, pool: POOLS.Pool, p: Vector3, v: Vector3) -> void:
@@ -165,5 +189,14 @@ func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	fx.rng.seed = 2018
 	var before: int = pool.emitted
 	var start: int = pool.pending.size()
+	if LAYERS.on("impact"):
+		# issue 2436 run 2: hull sparks are baked thread sprays drawn through fx/layers/book.gd and logged in
+		# fx.dstate["impact_layer_log"] as [kind, size, life, colour]: count the sprays, read the first one's size and life
+		fx.dstate["impact_layer_log"] = []
+		WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
+		var log: Array = fx.dstate.get("impact_layer_log", [])
+		if log.is_empty():
+			return Vector3.ZERO
+		return Vector3(log.size(), float(log[0][1]), float(log[0][2]))
 	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
 	return Vector3(pool.emitted - before, pool.pending[start + 17], pool.pending[start + 11])

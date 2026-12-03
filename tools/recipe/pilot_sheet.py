@@ -26,6 +26,7 @@ Exit 0 with "pilot sheet written: N pages in DIR", or exit 1 with "pilot sheet R
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 sys.dont_write_bytecode = True
@@ -39,7 +40,7 @@ LABEL2 = 40               # the two-line label over a camera 170 tile (400 px wi
 GAP = 6
 STAGES = ('sheet built', 'paint proof', 'installed', 'accepted')   # the four stages the ship exteriors plan keeps apart
 STAMP_STAGE = {'installed in game': 'installed', 'pre-merge capture': 'pre-merge capture'}   # what a bench still can be
-FINDINGS = HERE.parents[1] / 'contrib' / 'opus' / 'FINDINGS.md'
+RULINGS = HERE.parents[1] / 'contrib' / 'opus' / 'findings'
 FACTIONS = {'voidsworn': 'Sunward Crusade', 'corsair': 'Ashfall Hullbreakers', 'ithar': 'Glasswrights',
             'deathless': 'Eclipse', 'chorus': 'Chorus', 'hegemony': 'Meridian Directorate'}
 BG = (14, 15, 18)
@@ -98,14 +99,15 @@ def accepted_row(rnum, side):
     if not rnum:
         return ''
     r = rnum.strip().upper()
-    if not (r.startswith('R') and r[1:].isdigit()):
+    if not re.fullmatch(r'R[1-9][0-9]*', r):
         raise Refused(f'--{side}-accepted takes a FINDINGS row like R480, not {rnum!r}')
+    file = RULINGS / (r + '.md')
     try:
-        rows = FINDINGS.read_text(encoding='utf-8')
+        row = file.read_text(encoding='utf-8').removesuffix('\n')
     except OSError:
-        raise Refused(f'--{side}-accepted {r}: cannot read {FINDINGS} to check the acceptance row') from None
-    if ('| %s |' % r) not in rows:
-        raise Refused(f'--{side}-accepted {r}: no such row in contrib/opus/FINDINGS.md')
+        raise Refused(f'--{side}-accepted {r}: cannot read {file} to check the acceptance row') from None
+    if not re.fullmatch(r'\|[ \t]*' + r + r'[ \t]*\|.+\|[ \t]*', row):
+        raise Refused(f'--{side}-accepted {r}: no matching ruling row in {file}')
     return r
 
 

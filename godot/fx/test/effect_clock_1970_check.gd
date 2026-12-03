@@ -19,16 +19,23 @@ class Playback extends "res://scenes/battle/battle.gd":
 
 class Effects extends "res://fx/fx.gd":
 	var booked_end := 0.0
+	var muzzle_times: Array[float] = []
 
 	func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
 		var result := super.volley(attacker_id, kind, target_id, opts)
 		booked_end = now + float(result.done)
+		for at in result.fires:
+			muzzle_times.append(now + float(at))
 		return result
 
 
 class Sound extends Node:
-	func gun(_kind: String, _wing: bool, _style, _pos: Vector3, _delay: float, _fac: String, _weapon: String) -> void:
-		pass
+	var fx: Effects
+	var heard: Array[float] = []
+
+	func gun(_kind: String, _wing: bool, _style, _pos: Vector3, delay: float, _fac: String, _weapon: String, sched: Callable) -> void:
+		if sched.is_valid():
+			sched.call(delay, func() -> void: heard.append(fx.now))
 
 	func play(_cue: String, _opts: Dictionary) -> void:
 		pass
@@ -89,8 +96,10 @@ func _run() -> void:
 	var camera := Camera3D.new()
 	battle.add_child(camera)
 	fx.setup({"camera": camera, "quality": "low"})
-	battle.sfx = Sound.new()
-	battle.add_child(battle.sfx)
+	var sound := Sound.new()
+	sound.fx = fx
+	battle.sfx = sound
+	battle.add_child(sound)
 	_ship(fx, "gun", Vector3.ZERO)
 	_ship(fx, "late", Vector3(36, 0, 12))
 
@@ -140,6 +149,10 @@ func _run() -> void:
 		await process_frame
 	_check(battle.volley_log_at >= fx.booked_end and battle.volley_log_at <= fx.booked_end + STEP,
 		"the volley ends on its booked effect frame")
+	_check(sound.heard.size() == 3 and sound.heard.size() == fx.muzzle_times.size(), "all three shots use the FX sound clock")
+	for i in mini(sound.heard.size(), fx.muzzle_times.size()):
+		var late := sound.heard[i] - fx.muzzle_times[i]
+		_check(late >= -0.0001 and late <= STEP, "muzzle %d sounds on its booked effect frame" % (i + 1))
 	while fx.now < check_at + 0.1:
 		fx.step(STEP)
 		await process_frame

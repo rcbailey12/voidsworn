@@ -137,12 +137,13 @@ func _round_three(b) -> void:
 	# Freeze only the camera and inspect the same 3D views. Neither ships nor rules are repositioned.
 	var lo := Vector3.INF
 	var hi := -Vector3.INF
-	var ships := 0
-	for sv: ShipView in b.views.values():
+	var ids: Array[String] = []
+	for id: String in b.views:
+		var sv: ShipView = b.views[id]
 		if not sv.dead and sv.visible:
 			lo = lo.min(sv.global_position)
 			hi = hi.max(sv.global_position)
-			ships += 1
+			ids.append(id)
 	var center := (lo + hi) * 0.5
 	b.cam.t = center
 	b.cam.r = 170.0
@@ -151,15 +152,26 @@ func _round_three(b) -> void:
 	b._ship_plates(vs, Vector2(-10, -10), true)
 	b._board_marks(true)
 	var layer: PlateLayer = b.hud.plates_root
-	var shown := 0
-	for id in layer.plates:
-		shown += int(layer.plates[id].visible)
-	_check(shown == ships and layer.hidden_count == 0, "packed fleet places all %d recorded ships' plates" % shown)
-	_check(layer.overlap_count() == 0 and b.hud.plate_names_under_panels() == 0, "camera 170 has no plate or HUD intersections")
+	_check_readouts(b, ids, [b.sel], "camera 170, selected only")
+	var other: Array[String] = ids.filter(func(id: String) -> bool: return id != b.sel)
+	var hovering: ShipView = b.views[other[0]]
+	var pointer: Vector2 = b.cam.unproject_position(hovering.visual_position())
+	b._ship_plates(vs, pointer, true)
+	_check_readouts(b, ids, [b.sel, other[0]], "select and hover promote only those two")
+	b.target = other[1]
+	b._ship_plates(vs, pointer, true)
+	_check_readouts(b, ids, [b.sel, other[0], other[1]], "the active target gets a full plate")
+	b.aims = [{"tid": other[2], "guns": [0]}]
+	b._ship_plates(vs, pointer, true)
+	_check_readouts(b, ids, ids, "the planned aim promotes the last marker")
+	b.aims.clear()
+	b.target = ""
+	b._ship_plates(vs, Vector2(-10, -10), true)
+	_check_readouts(b, ids, [b.sel], "clearing aim, target and hover restores the same pips")
 	_check(_visible_crossings(b) == 0, "adjacent ships %s no longer have crossing visible marks" % str(pair))
 	var selected: Plate = layer.plates.get(b.sel)
 	if selected != null and selected.visible:
-		_check(selected.expanded, "the selected plate is expanded")
+		_check(selected.full, "the selected plate is full")
 		_check((b.views[b.sel] as ShipView).ring.visible, "the selected ship keeps its highlight")
 		var normal_width := selected.size.x
 		b.cam.t = (b.views[b.sel] as ShipView).visual_position()
@@ -171,19 +183,7 @@ func _round_three(b) -> void:
 		b.cam.r = 235.0
 		b.cam.snap()
 		b._ship_plates(vs, Vector2(-10, -10), true)
-		_check(not selected.collapsed and selected.expanded, "the selected plate stays expanded past camera 220")
-		var standing: Plate
-		for id in layer.plates:
-			var p: Plate = layer.plates[id]
-			if p != selected and p.visible and p.collapsed:
-				standing = p
-				break
-		_check(standing != null, "a standing plate folds its cells into the hull strip past camera 220")
-		if standing != null:
-			var point := standing.get_rect().get_center()
-			b._ship_plates(vs, point, true)
-			_check(standing.expanded and not standing.collapsed and layer.overlap_count() == 0,
-				"pointing at the actual plate expands it without overlap")
+		_check_readouts(b, ids, [b.sel], "camera 235 keeps the selected full plate and the rest as pips")
 	else:
 		_check(false, "round 3 has a visible selected plate")
 	for id in b.views:
@@ -198,10 +198,27 @@ func _round_three(b) -> void:
 			b.target = ""
 			break
 	_check_forced_crossing(b, pair)
-	_check_rail(layer, vs)
 	_check_losses(b)
 	await _check_playback(b, vs)
 	quit(1 if fails else 0)
+
+
+func _check_readouts(b, ids: Array[String], full: Array, label: String) -> void:
+	var layer: PlateLayer = b.hud.plates_root
+	var shown_full: Array[String] = []
+	var shown_pips: Array[String] = []
+	for id: String in layer.plates:
+		var p: Plate = layer.plates[id]
+		if p.visible:
+			(shown_full if p.full else shown_pips).append(id)
+	var expected_full := full.duplicate()
+	var expected_pips := ids.filter(func(id: String) -> bool: return id not in full)
+	for list in [shown_full, shown_pips, expected_full, expected_pips]:
+		list.sort()
+	_check(shown_full == expected_full and shown_pips == expected_pips,
+		"%s, exact full/pip sets %s / %s" % [label, str(shown_full), str(shown_pips)])
+	_check(layer.overlap_count() == 0 and b.hud.plate_names_under_panels() == 0,
+		"%s, no readout or HUD intersections" % label)
 
 
 func _check_forced_crossing(b, pair: Array[String]) -> void:
@@ -234,18 +251,6 @@ func _check_forced_crossing(b, pair: Array[String]) -> void:
 	b.select(keep_sel)
 	b.target = keep_target
 	b._board_marks(true)
-
-
-func _check_rail(layer: PlateLayer, vs: Vector2) -> void:
-	# Fence off the center's entire local search area to force the rail in the real placement pass.
-	var blocker := Rect2(vs.x * 0.22, 0, vs.x * 0.56, vs.y)
-	var data: Dictionary = layer.plates.values()[0].state
-	var anchor := vs * 0.5
-	layer.set_ship("rail-probe", anchor, data, false, 170.0, 1.0, 3)
-	layer.place([blocker], vs, 1.0)
-	var p: Plate = layer.plates["rail-probe"]
-	_check(p.visible and p.on_rail and not p.get_rect().intersects(blocker), "a plate with no local room takes an edge slot")
-	layer.remove_ship("rail-probe")
 
 
 func _check_losses(b) -> void:
@@ -321,8 +326,8 @@ func _check_playback(b, vs: Vector2) -> void:
 		b._ship_plates(vs, Vector2(-10, -10), false)
 		var meter := Vector3(float(kept.state["hull_fraction"]) * max_hp,
 			float(kept.state["shield"]), float(kept.state["sections"][0]["fraction"]))
-		_check(meter.is_equal_approx(want) and float(b.VU[target]["hp"]) == full_hull,
-			"impact %d updates the actual plate before the next impact or final sync (got %s, wanted %s)" % [i + 1, meter, want])
+		_check(kept.visible and not kept.full and meter.is_equal_approx(want) and float(b.VU[target]["hp"]) == full_hull,
+			"impact %d updates the standing pips before the next impact or final sync (got %s, wanted %s)" % [i + 1, meter, want])
 
 	b.api.R.damageSection(unit, "mid", unit["sec"]["mid"]["max"], null)
 	for event in b.api.take_events():
@@ -342,13 +347,17 @@ func _check_playback(b, vs: Vector2) -> void:
 	b._step_cut_overlays(1.0)
 	b._ship_plates(vs, Vector2(-10, -10), false)
 	var visible_ids := []
+	var marker_count := 0
 	for id in layer.plates:
 		var p: Plate = layer.plates[id]
 		if p.is_visible_in_tree() and p.modulate.a > 0.99 and layer.modulate.a > 0.99:
-			visible_ids.append(id)
+			if p.full:
+				visible_ids.append(id)
+			else:
+				marker_count += 1
 	_check(sv.dead and not b.cine_saved.is_empty() and b._cut_overlay_alpha == 0.0,
 		"the real death handler runs with a fully faded board overlay")
-	_check(visible_ids.size() == 2 and attacker in visible_ids and target in visible_ids
+	_check(marker_count == 0 and visible_ids.size() == 2 and attacker in visible_ids and target in visible_ids
 		and layer.plates[target] == kept and kept.state["hull_fraction"] == 0.0
 		and b.hud.plate_names_under_panels() == 0,
 		"only the attacker and killed target plates remain readable through the cut-in")
@@ -364,7 +373,8 @@ func _check_playback(b, vs: Vector2) -> void:
 			b._ship_plates(vs, Vector2(-10, -10), false)
 			var source: Plate = layer.plates.get(attacker)
 			readable_throughout = readable_throughout and layer.modulate.a == 1.0 \
-				and kept.visible and source != null and source.visible
+				and kept.visible and kept.full and source != null and source.visible and source.full \
+				and layer.overlap_count() == 0
 			hold_frames += 1
 	_check(hold_frames > 0 and readable_throughout, "both plates stay visible as the kill camera settles and holds")
 	_check(not layer.plates.has(target) and sv.has_meta("plate_off"),
@@ -386,11 +396,11 @@ func _check_playback(b, vs: Vector2) -> void:
 	b._step_cut_overlays(1.0)
 	b._ship_plates(vs, Vector2(-10, -10), false)
 	var new_plate: Plate = layer.plates.get(target)
-	_check(new_plate != null and new_plate.visible and not sv.has_meta("plate_off")
+	_check(new_plate != null and new_plate.visible and not new_plate.full and not sv.has_meta("plate_off")
 		and is_equal_approx(float(new_plate.state["hull_fraction"]), float(unit["hp"]) / max_hp)
 		and is_equal_approx(float(new_plate.state["sections"][1]["fraction"]), float(unit["sec"]["mid"]["hp"]) / float(unit["sec"]["mid"]["max"]))
 		and not new_plate.state["generator_lost"] and new_plate.state["shield"] == 0.0,
-		"Eclipse reassembly recreates the plate with restored hull and sections before sync")
+		"Eclipse reassembly recreates the marker with restored hull and sections before sync")
 	if new_plate == null:
 		return
 	var old_display: Dictionary = b.disp[target]

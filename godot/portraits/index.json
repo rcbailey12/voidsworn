@@ -73,11 +73,12 @@
     "alts/aelith_pre68.webp",
     "alts/aelith_r8alt1.webp",
     "alts/aelith_r7.webp",
-    "alts/aelith_pre1897.webp"
+    "alts/aelith_pre1897.webp",
+    "alts/aelith_pre2621.webp"
    ],
-   "source": "contrib/codex/portraits_v1/aelith.png",
+   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-d4e52045-e0aa-4dbb-8d5c-42115d48b520.png",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
   },
   "nekhet": {
    "faction": "deathless",
@@ -130,38 +131,39 @@
   },
   "thorne": {
    "faction": "ithar",
-   "pick": "alts/thorne_pre2484.webp",
+   "pick": "painted/thorne.webp",
    "alts": [
     "alts/thorne_r68.webp",
     "alts/thorne_pre2484.webp",
-    "painted/thorne.webp"
+    "alts/thorne_pre2621.webp"
    ],
-   "source": "Codex ImageGen (issue 2484)",
+   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-57c3d7f2-560a-48aa-8723-c8624dc95a75.png",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Vell of the Third Mirror using the Nov 19 Loom identity; the Loom crop is kept as an alternate. Held (Ryan Dec 1 21:09 UTC, Glasswright heads look like cheesy aliens): the 2484 redraw stays as an alternate; the pick waits on the species look in issue 2621."
+   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
   },
   "mirelle": {
    "faction": "ithar",
-   "pick": "alts/mirelle_pre2484.webp",
+   "pick": "painted/mirelle.webp",
    "alts": [
     "alts/mirelle_r68.webp",
     "alts/mirelle_pre2484.webp",
-    "painted/mirelle.webp"
+    "alts/mirelle_pre2621.webp"
    ],
-   "source": "Codex ImageGen (issue 2484)",
+   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-277b8309-4c33-4efb-b6b0-4693db823cd0.png",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Brin of the Fourth Lens using the Nov 19 Loom identity; the Loom crop is kept as an alternate. Held (Ryan Dec 1 21:09 UTC, Glasswright heads look like cheesy aliens): the 2484 redraw stays as an alternate; the pick waits on the species look in issue 2621."
+   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
   },
   "vaelen": {
    "faction": "ithar",
    "pick": "painted/vaelen.webp",
    "alts": [
     "alts/vaelen_r68.webp",
-    "alts/vaelen_pre1897.webp"
+    "alts/vaelen_pre1897.webp",
+    "alts/vaelen_pre2621.webp"
    ],
-   "source": "contrib/codex/portraits_v1/vaelen.png",
+   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-9d73b5a9-0007-4ae0-8764-d00f17651817.png",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
   },
   "ashgrove": {
    "faction": "voidsworn",

@@ -18,7 +18,9 @@ from mathutils.bvhtree import BVHTree
 
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[3]
+sys.path.insert(0,str(REPO/'tools/blender/r209'))
 sys.path.insert(0,str(HERE))
+from cycles_devices import configure_cycles_device
 import design as D
 from parts import Parts
 import stack
@@ -490,7 +492,11 @@ def camera(scene,name,position,target,ortho=None):
 
 
 def lighting(scene):
-    scene.render.engine='CYCLES'; scene.cycles.device='CPU'; scene.cycles.samples=16
+    scene.render.engine='CYCLES'
+    scene.cycles.device=os.environ.get('SHEET_DEVICE', 'GPU' if os.name == 'nt' else 'CPU').upper()
+    if scene.cycles.device == 'GPU':
+        configure_cycles_device(scene)
+    scene.cycles.samples=16
     scene.cycles.use_denoising=True
     scene.render.threads_mode='FIXED'; scene.render.threads=8
     scene.render.resolution_x=1280; scene.render.resolution_y=720

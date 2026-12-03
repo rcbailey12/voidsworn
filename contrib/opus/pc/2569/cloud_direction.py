@@ -13,7 +13,46 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review import CLOUD, PILOTS, ROOT, SIDES, close_size, cloud_sheets  # noqa: E402
-from picture_provenance import stamp_file  # noqa: E402
+from picture_provenance import open_picture, stamp_file  # noqa: E402
+
+
+def measure_diffs(frames, pilots):
+    """Measure non-background ship silhouette RGB diffs (0..255) for Option A vs Control."""
+    import numpy as np
+    summary = {}
+    for code in pilots:
+        rows = {}
+        for view in ('170', '26', 'hero'):
+            imgs = {s: np.asarray(open_picture(frames / code / s / f'{view}.png').convert('RGB'), dtype=np.float32)
+                    for s in SIDES}
+            # Corner median approximates the uniform Cycles sky backdrop; ship pixels differ from it.
+            bg = imgs['control'][0, 0]
+            mask = np.zeros(imgs['control'].shape[:2], dtype=bool)
+            for arr in imgs.values():
+                mask |= np.abs(arr - bg).max(axis=2) > 6.0
+            if not mask.any():
+                mask[:] = True
+            d = np.abs(imgs['contrast_a'][mask] - imgs['control'][mask])
+            rows[view] = dict(
+                a_vs_control=dict(
+                    mean_abs=round(float(d.mean()), 2),
+                    p90=round(float(np.percentile(d, 90)), 1),
+                    max=round(float(d.max()), 1),
+                    ship_px=int(mask.sum()),
+                ),
+            )
+        summary[code] = rows
+        c170 = rows['170']['a_vs_control']
+        c26 = rows['26']['a_vs_control']
+        hero = rows['hero']['a_vs_control']
+        print(
+            f'{code} A vs Control (ship px c170={c170["ship_px"]}, c26={c26["ship_px"]}): '
+            f'c170 mean={c170["mean_abs"]} (p90 {c170["p90"]}); '
+            f'c26 mean={c26["mean_abs"]} (p90 {c26["p90"]}); '
+            f'hero mean={hero["mean_abs"]} (p90 {hero["p90"]})',
+            flush=True,
+        )
+    return summary
 
 
 def child(work, frames, config):
@@ -33,9 +72,15 @@ def child(work, frames, config):
     sys.argv = [str(r209 / 'bake_sheet.py'), '--', str(work), 'none', 'none', config['cell'], '1024', '8']
     runpy.run_path(sys.argv[0], run_name='__main__')
     result = json.loads((work / (config['cell'] + '.json')).read_text())
-    want = os.environ.get('R209_PAINT_VARIANT', '')
-    if result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU':
-        raise RuntimeError('Bake report does not match the requested proof')
+    want = os.environ.get('R209_EXPECT_VARIANT', os.environ.get('R209_PAINT_VARIANT', ''))
+    if (result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU'
+            or (result['res'], result['parts_res']) != (1024, 1024)):
+        raise RuntimeError(f'Bake report mismatch: got paint_variant={result["paint"].get("paint_variant")!r}, expected {want!r}')
+    if os.environ.get('R209_CHECK_DETAIL') == '1':
+        import detail_check
+        rc = detail_check.main(str(work), config['cell'], os.environ['R209_SHIP'])
+        if rc != 0:
+            raise RuntimeError(f'{config["cell"]} {want or "control"} failed detail_check')
 
     sc = bpy.context.scene
     sun_code = (ROOT / 'godot' / 'render' / 'look.gd').read_text(encoding='utf-8')
@@ -127,18 +172,29 @@ def main():
     parser.add_argument('blender', help='Blender 4.5 executable with SciPy and Pillow available')
     parser.add_argument('out', type=Path)
     parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--pilot', action='append', choices=PILOTS, help='render only this pilot (repeat for more)')
+    parser.add_argument('--metrics', type=Path, help='optional path to write measured pixel deltas JSON')
+    parser.add_argument('--check-detail', action='store_true', help='run detail_check on every baked variant')
     args = parser.parse_args()
+    pilots = tuple(dict.fromkeys(args.pilot or PILOTS))
     with tempfile.TemporaryDirectory(prefix='r509-cloud-') as temporary:
         temp = Path(temporary)
-        for code, recipe in PILOTS.items():
+        summary = {}
+        for code in pilots:
+            recipe = PILOTS[code]
             env = dict(os.environ, R209_SHIP=str(ROOT / 'tools' / 'recipe' / 'ships' / f'{recipe}.json'),
                        R209_PARTS_RES='1024', PYTHONDONTWRITEBYTECODE='1')
+            if args.check_detail:
+                env['R209_CHECK_DETAIL'] = '1'
             env.pop('GW_MIX', None)
             env.pop('R209_TUNE_JSON', None)
             for side in SIDES:
-                env['R209_PAINT_VARIANT'] = '' if side == 'today' else side
+                # R526: only the private capture may bake Option A.
+                env['R209_PAINT_VARIANT'] = side
+                env['R209_EXPECT_VARIANT'] = side
                 path = temp / code / side
                 with tempfile.TemporaryDirectory(prefix='r509-bake-', dir=temp) as work:
+                    env['R209_CONTRAST_PREVIEW_ROOT'] = str(Path(work).resolve())
                     log = Path(work) / 'cycles.log'
                     with log.open('wb') as handle:
                         proc = subprocess.run([args.blender, '-b', '-t', str(args.threads), '--python-exit-code', '1',
@@ -149,7 +205,11 @@ def main():
                     if proc.returncode or re.search(guards, output, re.I):
                         raise RuntimeError(f'{code} {side} render failed\n' + '\n'.join(output.splitlines()[-40:]))
                 print(f'{code} {side}: 1024 Cycles CPU proof rendered', flush=True)
-        cloud_sheets(temp, args.out)
+            summary.update(measure_diffs(temp, (code,)))
+            cloud_sheets(temp, args.out, (code,))
+        if args.metrics:
+            args.metrics.parent.mkdir(parents=True, exist_ok=True)
+            args.metrics.write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':

@@ -3,7 +3,7 @@ extends RefCounted
 # heat round a wound). Loaded only when VS_LAYER_SPLIT includes "scorch" (fx/fx_layers.gd); with it off nothing here
 # is parsed and the game is unchanged.
 #
-# Everything is a shader patch: the existing shaders keep their own uniforms, vertex data and timing, and this file
+# The existing scorch paths are shader patches: the shaders keep their own uniforms, vertex data and timing, and this file
 # rewrites only the lines that draw the scorch and heat. No new nodes, particles, lights or random draws.
 #   - wreck cut faces (fx_death SLAG): the lip glows across its whole bent strip, white at the outer edge and the
 #     faction rim colour behind; it cools from its thin runs first, so the glow breaks up and retreats along the edge
@@ -16,7 +16,16 @@ extends RefCounted
 #     cools in its faction's heat (ember ramp on steel, blue-white on Directorate), and the plating round the mouth
 #     carries ragged heat tongues that shrink back to the edge over about two seconds.
 
+const PILOT := preload("res://fx/layers/pilot.gd")
+
 static var _patched := {}   # not GPU: patched shader text by source hash
+
+
+# A Sunward lip is only safe to paint when the caller has its moving wreck node and contact.
+static func death_lip(fx, src, wreck: Node3D, p: Vector3, normal: Vector3, frame: Transform3D) -> void:
+	if PILOT.death_key(src) == PILOT.SUNWARD and is_instance_valid(wreck):
+		PILOT.draw(fx, PILOT.SUNWARD, "scorch", p, normal, fx.now, src.hull.L * 0.45, 1.2, 1.0,
+			0.0, false, src, wreck, Vector3.ZERO, frame)
 
 
 static func _swap(code: String, old: String, new: String, what: String) -> String:

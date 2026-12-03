@@ -28,7 +28,7 @@ if not defined BALANCE_COUNT (
     set "BALANCE_COUNT=10"
     if /i "%BALANCE_MODE%"=="fmatrix" set "BALANCE_COUNT=6"
 )
-"%BALANCE_GODOT%" --headless --log-file "%TEMP%\voidsworn-balance-%RANDOM%-%RANDOM%.log" --path "%BALANCE_REPO%\godot" --script res://rules/sim/balance_sim.gd -- "%BALANCE_MODE%" "%BALANCE_COUNT%"
+call "%~dp0tmo.bat" 1800 "%BALANCE_GODOT%" --headless --log-file "%TEMP%\voidsworn-balance-%RANDOM%-%RANDOM%.log" --path "%BALANCE_REPO%\godot" --script res://rules/sim/balance_sim.gd -- "%BALANCE_MODE%" "%BALANCE_COUNT%"
 set "BALANCE_RESULT=%ERRORLEVEL%"
 if /i not "%~3"=="nopause" pause
 endlocal & exit /b %BALANCE_RESULT%

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { trustTexts, runBlock } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture');
 
 const root = path.resolve(__dirname, '../../..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'checks-trust-2341-'));
@@ -82,21 +82,28 @@ try {
   assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
   for (const ext of ['wav', 'ogg', 'mp3']) assert.ok(cache.includes("      - 'godot/**/*." + ext + "'"), 'missing cache trigger for ' + ext);
-  assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
+  if (checks.includes('  prepare:\n')) {
+    assert.match(checks, /PINNED_MAIN: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/);
+    assert.doesNotMatch(checks, /uses: \.\/\.github\/actions\/merge-main/);
+  } else {
+    assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
+  }
   assert.match(checks, /id: parity\n/);
   assert.match(checks, /name: Campaign, 30 seeded runs[^\n]*\n +if: [^\n]*steps\.parity\.outcome == 'success'/);
-  assert.match(checks, /if: [^\n]*github\.ref == 'refs\/heads\/main' \|\| needs\.changes\.outputs\.pr_head_sha == github\.sha/);
   assert.ok(checks.includes('args=(-- --a16-fixture)'));
 
+  let r;
+  // On the rollout checkout the old shell still runs. After rollout, ci_plan_tests.js tests its replacement.
+  if (!checks.includes(PLAN_COMMAND)) {
+  assert.match(checks, /if: [^\n]*github\.ref == 'refs\/heads\/main' \|\| needs\.changes\.outputs\.pr_head_sha == github\.sha/);
   const classify = runBlock(checks, '- name: Docs only, or code too?', 10);
   fs.writeFileSync(at('paths.z'), 'godot/rules/test/saved/results.json\0');
   fs.writeFileSync(at('prs.json'), JSON.stringify([pr]));
   fs.writeFileSync(at('stale-prs.json'), JSON.stringify([{ ...pr, head: { ...pr.head, sha: pin } }]));
-  let r = run(classify);
+  r = run(classify);
   assert.equal(r.status, 1, r.log);
   assert.match(r.log, /Add a nonempty "Rules change:" line/);
-  assert.match(r.log, /PASS: 10 cases, 2 checks.yml wiring checks/);
-  console.log('Patched changes: ' + r.log.split(/\r?\n/).find(l => l.includes('checks.yml wiring checks')));
+  assert.match(r.log, /PASS: 10 docs-only cases/);
   fs.writeFileSync(at('prs.json'), JSON.stringify([{ ...pr, body: 'Rules change: one changed battle is explained' }]));
   r = run(classify);
   assert.equal(r.status, 0, r.log);
@@ -132,12 +139,14 @@ try {
   // Issue 2383 (Artoo on PR 2396): the skip plan reads the branch-side diff and the merged-tree paths together.
   fs.writeFileSync(at('prs.json'), JSON.stringify([pr]));
   const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+  const bookkeeping = ',memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
   const plans = [
-    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests'],
-    ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools],
-    ['main moved an edited path out of rules', 'godot/rules/old.gd', 'godot/fx/new.gd', 'rules=true\nskip_rows=' + tools],
-    ['a tables PR', 'godot/rules/data/tables.json', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools],
-    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=naming_lint_game'],
+    ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping],
+    ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
+    ['main moved an edited path out of rules', 'godot/rules/old.gd', 'godot/fx/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
+    ['a tables PR', 'godot/rules/data/tables.json', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools + bookkeeping],
+    ['a tools/pc PR', 'tools/pc/runner_common.ps1', 'tools/pc/runner_common.ps1', 'rules=false\nskip_rows=naming_lint_game' + bookkeeping],
+    ['bookkeeping and rules', 'HANDOFF.md', 'godot/rules/data/tables.json', 'rules=true\nskip_rows=' + tools],
     ['a workflow PR', '.github/workflows/checks.yml', '.github/workflows/checks.yml', 'rules=true\nskip_rows='],
   ];
   for (const [label, branchPath, mergedPath, plan] of plans) {
@@ -152,8 +161,7 @@ try {
   fs.writeFileSync(workflow, checks.replace(/\n/g, '\r\n'));
   r = exec(process.execPath, [at('repo/tools/ci/docs_only.js'), '--self-test'], { cwd: at('repo') });
   assert.equal(r.status, 0, r.log);
-  assert.match(r.log, /PASS: 10 cases, 2 checks.yml wiring checks/);
-  console.log('Patched changes: docs-only wiring checks pass with CRLF');
+  assert.match(r.log, /PASS: 10 docs-only cases/);
 
   const gate = runBlock(checks, '- name: Verify PR head and job results', 10);
   const godot = ['godot-parity', 'rules-safety', 'godot-game', 'a16-fixture'];
@@ -192,6 +200,7 @@ try {
   verdict('game skipped on a rules-skip plan', { ...rules, 'godot-game': 'skipped' }, { RULES: 'false' }, 1, /unexpectedly skipped: godot-game/);
   verdict('failed parity on a rules-skip plan', { 'godot-parity': 'failure' }, { RULES: 'false' }, 1, /unexpectedly skipped: godot-parity/);
   console.log('Patched All checks: 21 verdict cases pass, including a failed new dependency, orphan, wrong-head and rules-plan failures');
+  }
 
   const merge = runBlock(texts.get('merge-main/action.yml'), '- name: Merge main in', 8);
   r = run(merge, { PINNED_MAIN: '' });

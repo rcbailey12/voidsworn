@@ -133,9 +133,15 @@ func _run() -> void:
 		check(remains[0].nodes.size() >= 4, "Chorus ruptures into several membrane pieces")
 		check(remains[0].lights.is_empty(), "organic spill has no metal fire lights")
 		var body: Node3D = remains[0].nodes[0]
-		var piece := body.get_child(body.get_child_count() - 1) as MeshInstance3D
-		check(piece != null and piece.mesh.get_surface_count() > 1, "organic wreck retains painted skin and sealed torn faces")
+		var piece := body.get_node_or_null(^"WreckHull") as MeshInstance3D
+		check(piece != null and piece.mesh != null and piece.mesh.get_surface_count() > 1, "organic wreck retains painted skin and sealed torn faces")
+		var cards := body.find_children("*", "MeshInstance3D", true, false)
+		var venting := cards.any(func(card: Node) -> bool:
+			return (card.get_meta("fx_picture_kind", "") == "split_gas" and card.get_meta("pic_live", false)
+				and card.get_parent().get_parent() == body))
+		check(venting, "organic wreck vents on a separate mount while its hull is inspectable")
 		fx.remove_ship("organic")
+		await process_frame
 		check(is_instance_valid(body) and is_instance_valid(piece), "organic pieces survive removing the live ship")
 	print("PLAYTEST_BATCH1 failures=%d chunks=%d" % [failures, meshes.size()])
 	fx.queue_free(); await process_frame

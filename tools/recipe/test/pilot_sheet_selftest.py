@@ -75,8 +75,7 @@ def main():
     try:
         before = fake_run(tmp, 'before', (120, 60, 40), 'a')
         after = fake_run(tmp, 'after', (40, 90, 140), 'b', new_codes=True, stage='pre-merge capture')
-        acc_row = next(ln.split('|')[1].strip() for ln in PS.FINDINGS.read_text(encoding='utf-8').splitlines()
-                       if ln.startswith('| R'))
+        acc_row = PS.accepted_row('R480', 'before')
         out = tmp / 'sheets'
         rc = PS.main(['--before', str(before), '--after', str(after), '--out', str(out), '--before-rev', 'rev 0',
                       '--after-rev', 'rev 1', '--before-accepted', acc_row])

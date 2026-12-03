@@ -14,7 +14,7 @@
 #   work_issue.ps1 guard   <n> <tag> <repo> <out>                 the refuse list and the Deliver to warning, on the staged change;
 #                                                                 its files go to <out>\runs\<date_time>\ (one folder per run)
 #   work_issue.ps1 head-changed <repo> <out> [pre-agent]        0 when HEAD moved since checkout or agent start, 7 when unchanged
-#   work_issue.ps1 review-no-change <repo> <out>              0 for comment-only delivery with no agent file changes, 7 otherwise
+#   work_issue.ps1 review-no-change <repo> <out>              0 for a clean PR-comment review, 7 for a build, 16 for a review with edits
 #   work_issue.ps1 commit  <repo> <out> <branch> <real|dry|test>  one commit that keeps the branch's earlier tip, checked before push
 #   work_issue.ps1 confirm <repo> <out> <branch> <real|dry|test>  after the push: GitHub's branch must carry exactly out\diffstat.txt
 #   work_issue.ps1 disk    <run folder> <repo>                 separately reports the run and reusable checkout sizes
@@ -44,11 +44,12 @@ if ($mode -eq 'run') {
   $slotLock = $null
   try {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
-    if ($runMode -ne 'dryrun' -and -not $test) {
+    $diskProof = if ($runMode -ne 'dryrun' -and -not $test) {
       $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
       $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
       Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt')
     }
+    $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
     Release-RunnerCheckoutDirectory $full
@@ -530,7 +531,20 @@ if ($mode -eq 'prep') {
   [IO.File]::WriteAllText($bodyFile, [string]$i.body, $utf8)
   & (Join-Path $PSScriptRoot 'runner_common.ps1') base $repo $out $bodyFile
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $tierBrief = (& (Join-Path $PSScriptRoot 'runner_common.ps1') tier-brief $repo $out $bodyFile) -join "`n"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = Read-Txt (Join-Path $out 'resume.txt')
+  $evidence = if ($i.review) { $i.review.rules } else { @"
+- Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
+- Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
+  runner can copy them into docs/shots/issue-$n-$arm and rewrite the links before publishing.
+- Link pictures already in the checkout by repo-relative path, and keep every picture link relative.
+"@ }
+  $report = if ($i.review) { '- Finish with a short report naming the PR comment and the checks you ran.' } else { @"
+- Finish with a short report: what you changed (files), each check you ran and its result (paste the PASS or FAIL lines),
+  anything you skipped and why. Your report goes at the top of the pull request description. The runner adds its local
+  smoke result after you stop, so write it for a reviewer.
+"@ }
   $task = @"
 # Workhorse job: issue #$n, "$($i.title)"
 
@@ -542,6 +556,7 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
+$tierBrief
 - No em dashes in anything you write. Plain words, plain ASCII.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
@@ -549,13 +564,8 @@ Rules:
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
   gpu_go.txt must say GPU cleared. Codex lanes C to L are code only. Never launch GPU executables directly.
-- Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
-- Save review pictures and their .provenance.json sidecars in $out\shots (create it). Link them as shots/<file> so the
-  runner can copy them into docs/shots/issue-$n-$arm and rewrite the links before publishing.
-- Link pictures already in the checkout by repo-relative path, and keep every picture link relative.
-- Finish with a short report: what you changed (files), each check you ran and its result (paste the PASS or FAIL lines),
-  anything you skipped and why. Your report goes at the top of the pull request description; the runner runs the standing
-  checks and parity itself after you stop and adds their real rows under it, so write it for a reviewer.
+$evidence
+$report
 
 Before you finish, check how your change reaches the rest of the game (the reviewer checks all five, so do it first):
 - Callers: search the whole repo for every function, constant and save field you changed or added, and check or fix each use.
@@ -566,10 +576,6 @@ Before you finish, check how your change reaches the rest of the game (the revie
 Put one line per item in your report with what you found.
 
 How to run things on this PC (Windows 10; your shell is Git Bash):
-- Standing checks: node contrib/opus/tools/run_all_checks.js
-- Rules parity and campaign parity (needs Godot, a few minutes): cmd.exe //c "tools\\pc\\parity.bat nopause"
-  It prints PASS or FAIL per check; campaign parity runs at the end. Both must PASS. One shell command may run up to
-  30 minutes, so run parity in the foreground and wait for it.
 - Godot 4 console exe: $godot
   Before any Godot run that loads scenes, UI or textures, import once: "$godot" --headless --path godot --import
 - Screenshots of the campaign UI: godot/campaign/test/r1_ui_shots.gd is a worked example of a script that builds a campaign
@@ -579,12 +585,12 @@ How to run things on this PC (Windows 10; your shell is Git Bash):
 
 $($i.body)
 "@
-  [IO.File]::WriteAllText((Join-Path $repo 'WORK_TASK.md'), $task, $utf8)
   [IO.File]::WriteAllText((Join-Path $out 'title.txt'), [string]$i.title, $utf8)
   # The issue's "Deliver to" line: the guard step warns about changed files outside it (issue 377).
   $dl = ''
   if ([string]$i.body -match '(?im)^\s*Deliver to:\s*(.+?)\s*$') { $dl = $Matches[1] }
   [IO.File]::WriteAllText((Join-Path $out 'deliver_to.txt'), $dl, $utf8)
+  [IO.File]::WriteAllText((Join-Path $repo 'WORK_TASK.md'), $task, $utf8)
   Write-Host "issue #$n prepared for the $arm arm"
 }
 elseif ($mode -eq 'balance') {
@@ -782,17 +788,16 @@ elseif ($mode -eq 'review-no-change') {
     $repo = $args[1]; $out = $args[2]
     $snapshot = Read-Txt (Join-Path $out 'validated_issue.json')
     if (-not $snapshot) { throw 'missing validated issue' }
-    $body = ($snapshot | ConvertFrom-Json).body
-    if ($body -notmatch '(?im)^[ \t]*Deliver to:[ \t]*([^\r\n]+)') { exit 7 }
-    $delivery = $Matches[1]
-    if ($delivery -notmatch '(?i)\bcomment\b' -or $delivery -notmatch '(?i)\b(?:PR|pull request)\b|/pulls?/\d+') { exit 7 }
+    if (-not ($snapshot | ConvertFrom-Json).review) { exit 7 }
     $tip = Read-Txt (Join-Path $out 'pre_agent_head.txt')
     if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'missing pre-agent HEAD' }
-    # Compare the staged tree to agent start, not to checkout start (which predates the runner's own merges).
-    $null = Git-Lines -C $repo diff --cached --quiet $tip --
-    if ($gx -eq 0) { exit 0 }
-    if ($gx -eq 1) { exit 7 }
-    throw 'could not compare staged files to pre-agent HEAD'
+    # Check before staging or restoring files. Runner merges before agent start do not count as edits.
+    $head = Git-One -C $repo rev-parse HEAD
+    if ($gx -ne 0 -or $head -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'could not read current HEAD' }
+    $changes = @(Git-Lines -C $repo --no-optional-locks status --porcelain --untracked-files=all)
+    if ($gx -ne 0) { throw 'could not read review checkout status' }
+    if ($head -cne $tip -or $changes.Count) { exit 16 }
+    exit 0
   } catch { Write-Host "review delivery check failed: $($_.Exception.Message)"; exit 14 }
 }
 elseif ($mode -eq 'commit') {
@@ -811,10 +816,8 @@ elseif ($mode -eq 'commit') {
   # Issue 889: check the exact PR body and the full report before truncation can hide a bad link.
   # Partial branches preserve interrupted work. A usage-limit draft uses fixed runner text, not this report.
   if (-not (Read-Txt (Join-Path $out 'partial.txt'))) {
-    foreach ($bodyName in @('last.md', 'commit.txt')) {
-      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out $bodyName)
-      if ($LASTEXITCODE -ne 0) { Write-Host 'PR body refused: review picture evidence failed; work kept, nothing committed or pushed'; Pop-Location; exit 13 }
-    }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out 'last.md') (Join-Path $out 'commit.txt')
+    if ($LASTEXITCODE -ne 0) { Write-Host 'PR body refused: review picture evidence failed; work kept, nothing committed or pushed'; Pop-Location; exit 13 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'pre_commit.txt'), $pre, [Text.Encoding]::ASCII)
   & git diff --cached --quiet 2>$null
@@ -842,9 +845,9 @@ elseif ($mode -eq 'commit') {
   if ($gx -ne 0) { Write-Host "push stopped: could not read branch $br on GitHub, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   if ($ls.Count) {
     $want = ($ls[0] -split '\s+')[0]
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'runner_common.ps1') fetch $repo $out "+refs/heads/${br}:refs/remotes/origin/runner-prev"
-    if ($LASTEXITCODE -ne 0) { Write-Host 'push stopped: earlier tip fetch failed after retries'; Save-Patch $out $pre; Pop-Location; exit 12 }
-    $old = Git-One rev-parse -q --verify 'refs/remotes/origin/runner-prev^{commit}'
+    # The preparation already copied the earlier tip. An origin move still cannot overwrite someone else's work.
+    # Check the exact object locally and fail closed on a cache miss. The next prepare will fetch the latest tip.
+    $old = if ($want -cmatch '\A[0-9a-f]{40,64}\z') { Git-One rev-parse -q --verify "${want}^{commit}" }
     if (-not $old) { Write-Host "push stopped: could not fetch the earlier tip $want of $br, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'prev_tip.txt'), $old, [Text.Encoding]::ASCII)
@@ -958,6 +961,16 @@ elseif ($mode -eq 'confirm') {
   }
   Write-Host "pushed diff checked: GitHub's $br ($($remote.Substring(0, 9))) carries exactly out\diffstat.txt ($($num.Count) files)"
   [IO.File]::WriteAllText((Join-Path $out 'confirmed_commit.txt'), $remote, [Text.Encoding]::ASCII)
+  if ($env:PC_RUNNER_LOCKED_ISSUE -and [IO.Path]::GetFileName($repo) -ceq 'repo') {
+    # Save the externally confirmed object for the next prepare, even if GitHub drops the branch after a merge.
+    try {
+      $receipt = Join-Path (Split-Path -Parent $repo) 'repo.published-tip.txt'
+      $file = Get-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue
+      if ($file -and ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint))) { throw 'publication receipt is not a plain file' }
+      [IO.File]::WriteAllText($receipt, $remote, [Text.Encoding]::ASCII)
+    }
+    catch { Write-Host "WARNING: next prepare may keep this checkout: $($_.Exception.Message)" }
+  }
   Pop-Location; exit 0
 }
 elseif ($mode -eq 'disk') {

@@ -3,7 +3,8 @@
 # Linux checkout with Godot 4.7.2:   GODOT=/path/to/godot sh godot/tools/ci/run_checks.sh [name ...]
 # First it proves the list is whole: every .gd file under godot/**/test/ is listed once, and every listed file exists.
 # Then two headless checks run at a time, each with its own user dir, log and time limit. A check fails on a non-zero
-# exit, on the time limit, or on any SCRIPT ERROR line in its log. Prints results in list order and exits 1 on any failure.
+# exit, on the time limit, or on any SCRIPT ERROR line in its log. A reported skip also fails on refs/heads/main.
+# Prints results in list order and exits 1 on any failure.
 # Passing and plan-only shards remove their own scratch. Failed shards keep full logs and profiles alongside the excerpts.
 # The list (or the shard's part of it) also has a time budget (GODOT_CHECKS_BUDGET, 1080 s; GitHub sets 600 s per
 # shard. One job took 921 s for 155 checks on Nov 22 2026, up from about 200 s; the budget went from 780 s to 1080 s when
@@ -15,7 +16,11 @@
 # far, so every headless check lands in exactly one shard. Shard 1 also runs the list proof. GitHub runs the shard matrix
 # in parallel, each with its own budget. GODOT_CHECKS_PLAN=1 prints the plan and stops (no Godot needed).
 run_godot() {
-  XDG_DATA_HOME="$xdg" APPDATA="$xdg" timeout -k 10 "$@"
+  godot_limit=$1 godot_engine=$2
+  shift 2
+  # Give the engine an absolute log path as well as a private user directory.
+  XDG_DATA_HOME="$xdg" APPDATA="$xdg" LOCALAPPDATA="$xdg" timeout -k 10 "$godot_limit" "$godot_engine" \
+    --log-file "$xdg/godot.log" "$@"
 }
 
 scratch() {
@@ -122,11 +127,19 @@ run_check() {
   se=$(grep -c 'SCRIPT ERROR' "$log")
   s=$(( $(date +%s) - t0 ))
   if [ "$code" -eq 0 ] && [ "$se" -eq 0 ]; then
-    skip_reason=$(tr -d '\r' < "$log" | sed -n 's/^CI_CHECK_SKIPPED: //p' | head -1)
-    if [ -n "$skip_reason" ]; then
-      echo "  $name: SKIPPED (${s} s): $skip_reason"
+    skip_notice=$(tr -d '\r' < "$log" | sed -n '/^CI_CHECK_SKIPPED:/{p;q;}')
+    if [ -n "$skip_notice" ]; then
+      skip_reason=${skip_notice#CI_CHECK_SKIPPED:}
+      skip_reason=${skip_reason# }
+      if [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+        echo "  $name: FAIL (skipped on main, ${s} s): ${skip_reason:-no reason reported}"
+        return 1
+      fi
+      echo "  $name: SKIPPED (${s} s): ${skip_reason:-no reason reported}"
     else
       echo "  $name: PASS (${s} s)"
+      # Keep report-only findings visible in CI without counting them as skips.
+      tr -d '\r' < "$log" | sed -n "s/^CI_CHECK_REPORT: /  $name: REPORT /p"
     fi
   else
     why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"
@@ -150,6 +163,14 @@ cd "$(dirname "$0")/../.." || exit 1
 P=$(pwd)            # godot/
 ROOT=$(cd .. && pwd)
 G="${GODOT:-godot}"
+# Hosted shards must use the import for the tree picked by the trusted plan. Local runs need no receipt.
+if [ -n "${GODOT_CI_TREE:-}" ]; then
+  if [ ! -d "$P/.godot/imported" ] || [ ! -r "$RUNNER_TEMP/ci-godot-tree" ] ||
+    [ "$(cat "$RUNNER_TEMP/ci-godot-tree")" != "$GODOT_CI_TREE" ]; then
+    echo "FAIL: missing Godot import for the planned tree $GODOT_CI_TREE."
+    exit 1
+  fi
+fi
 LIST="$P/tools/ci/godot_checks.txt"
 BUDGET="${GODOT_CHECKS_BUDGET:-1080}"
 case "$BUDGET" in ""|0*|*[!0-9]*) echo "FAIL: GODOT_CHECKS_BUDGET must be a positive whole number of seconds."; exit 2 ;; esac

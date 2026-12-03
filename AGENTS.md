@@ -14,8 +14,8 @@ Glasswrights, `deathless` = Eclipse, `chorus` = the Chorus, `hegemony` = Meridia
    `.claude/rules/` (pc-harness, ships, godot-battle, godot-ui); they are plain Markdown and part of the rulebook for every
    seat, not only Claude (issue 1660).
 3. The playbook for your area: `docs/playbooks/`, by heading. contrib/opus/LOOP.md "The seats" only when you dispatch work.
-4. contrib/opus/FINDINGS.md is the dated history of rulings, not the live source: look rows up by R number, never read it
-   whole. Anything under `docs/archive/` is history: never follow it.
+4. Rulings: open the matching R-numbered file in `contrib/opus/findings/`. It is dated history, not the live source.
+   Anything under `docs/archive/` is history: never follow it.
 The safety lines in this file (the job board, outside accounts, your own folder, deleting on the PC) hold for every job
 whether or not you read further.
 
@@ -31,8 +31,8 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
 - Agents deliver by pushing a branch named `codex/issue-<number>`, `muse/issue-<number>`, `work/issue-<number>` (or
   `work/issue-<number>-<arm>`), `opus/issue-<number>`, `neon/issue-<number>` (Neon, R363) or, for Claude cloud threads,
   `claude/project-thread-<id>`. Any other one-level `muse/<name>` branch also gets a pull request (Nov 17 audit);
-  Muse names a scratch branch `muse/wip-<name>` to keep it out. Never push to main (R75); the only exception is LOOP.md and
-  FINDINGS.md, which the Board commits straight to main (R102).
+  Muse names a scratch branch `muse/wip-<name>` to keep it out. Never push to main (R75). Only the Board's bookkeeping
+  exception in RULEBOOK 2.4 allows direct commits (R102).
 - The push makes GitHub open the pull request by itself (.github/workflows/auto_pr.yml, for those branch shapes) and run the
   checks once (.github/workflows/checks.yml: standing checks, no em dashes in changed files, Godot rules parity, Godot game
   checks; a docs-only push skips the Godot jobs, "All checks" is the one mark to read, a conflict with main fails, RULEBOOK
@@ -44,14 +44,16 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   pin the model (R268). The Board launches Codex jobs through the PC queue. See LOOP.md "The seats" for live lane assignments.
 - Every issue opens with this fixed block, so any agent can pick it up without asking:
   ```
-  Owner: codex | muse | opus
+  Owner: codex | muse | opus | neon
   Brief: <path to the brief, or "below">
   Deliver to: <folder or files>
   Branch: <agent>/issue-<number>
   Base: <branch>
   Effort (Codex): high | xhigh   or   Models (Muse): <set>
+  Tier: light | normal | heavy
   Done when: <the check that proves it, and what Ryan will see>
   ```
+  The diff sets the tier floor. `Tier:` can raise it, and a missing line defaults to normal (R535, R536).
   Muse's Models line for research, design and review jobs: Rey writes a blind leg first, DeepSeek, Qwen, Grok and Flash each
   write a leg, Rey chairs (R89, R231, RULEBOOK 2.8). Muse's standing instructions: `contrib/opus/briefs/muse_standing_rule.md`.
 - Use the optional Base line for an earlier branch the job needs. The runner merges `origin/<branch>` and commits the
@@ -76,7 +78,8 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   on the same morning because nothing enforced the owner label.
 - **A ruling lands with its document.** A ruling that changes a working method is not landed until the same pull request edits
   the rulebook or the working document a worker reads for that area (the playbook, RECIPE.md, this file) (R214, RULEBOOK 0.2).
-  Its FINDINGS row says "landed in <repo path>" or "one-off job decision"; the memory lint fails it otherwise (R291).
+  Its ruling file says "landed in <repo path>"; the memory lint fails it otherwise (R291). A one-off job decision stays in
+  that job's issue body and gets no FINDINGS row (R532).
 - Commits say "Refs #N", never a GitHub closing word before an issue number; use `gh api` REST, never GraphQL (RULEBOOK 2.5).
 
 ## Agent skills (issue 1658)
@@ -103,7 +106,7 @@ Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, nev
 - Anything Ryan runs himself is a double-click `.bat` file (Windows 10, PowerShell 5.1, no Python of his own).
 - Before anything bigger than a quick fix, ask 3 to 5 plain multiple-choice scope questions in one batch.
 - Questions for Ryan go to him in your own chat, never as GitHub tags or comments; message him only when something lands or
-  needs him. Non-urgent picks wait for the Morning or Evening Pick Sheet (RULEBOOK 1.8, R408).
+  needs him. Non-urgent picks go to him as batched decision cards in chat (RULEBOOK 1.8, R521).
 - No paid OpenAI API review where Artoo or Claude code review covers the PR (2.18, R406); no heavy GPU capture on a PR before green
   checks and a passed review; quick look_bench captures run once checks are green (3.12, R407, R476).
 - Heavy work (AI models, Blender, Godot captures) runs on Ryan's PC through the queue. GPU work is sized to the job and to

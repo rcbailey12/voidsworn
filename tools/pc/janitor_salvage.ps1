@@ -57,7 +57,7 @@ function Set-SalvageObjects($gitDir, $objects) {
   Assert-PlainDirectory $objects
   Put (Join-Path $gitDir 'objects/info/alternates') ($objects.FullName.Replace('\','/') + "`n")
 }
-function Save-SalvageBundle($scratch, $backup, $mirror, $state, $objectFormat) {
+function Save-SalvageBundle($scratch, $backup, $mirror, $state, $objectFormat, [switch]$Existing) {
   $updates = @(); $refs = @(); $parents = New-Object 'Collections.Generic.HashSet[string]'
   foreach ($line in $state.Local) {
     $id, $ancestry = $line -split ' ', 2
@@ -68,17 +68,19 @@ function Save-SalvageBundle($scratch, $backup, $mirror, $state, $objectFormat) {
       if ($state.MirrorCommits.Contains($parent)) { $null = $parents.Add("^$parent") }
     }
   }
-  $null = Salvage-Git @('-C',$scratch,'update-ref','--stdin') $updates
   $bundle = Join-Path $backup 'salvage.bundle'
-  $command = @('-C',$scratch,'bundle','create',$bundle,'--glob=refs/salvage/*')
-  if ($parents.Count) { $command += '--stdin' }
-  $null = Salvage-Git $command @($parents)
+  if (-not $Existing) {
+    $null = Salvage-Git @('-C',$scratch,'update-ref','--stdin') $updates
+    $command = @('-C',$scratch,'bundle','create',$bundle,'--glob=refs/salvage/*')
+    if ($parents.Count) { $command += '--stdin' }
+    $null = Salvage-Git $command @($parents)
+  }
   $null = Salvage-Git @('--git-dir',$mirror,'bundle','verify',$bundle)
   $found = @(Salvage-Git @('-C',$scratch,'bundle','list-heads',$bundle))
   if (Compare-Object $refs $found) { throw 'salvage bundle refs differ from local history' }
 
   # Unpack without the source objects, then check that every advertised commit is recoverable.
-  $verify = Join-Path $scratch 'verify.git'
+  $verify = Join-Path $scratch ('v-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.git')
   $null = Salvage-Git @('init','--quiet','--bare',"--object-format=$objectFormat",$verify)
   Set-SalvageObjects $verify (Join-Path $mirror 'objects')
   # Windows Git can reject a long explicit GIT_DIR even with core.longpaths. Enter the bare verifier instead.
@@ -86,26 +88,35 @@ function Save-SalvageBundle($scratch, $backup, $mirror, $state, $objectFormat) {
   $null = Salvage-Git @('-C',$verify,'update-ref','--stdin') $updates
   $null = Salvage-Git @('-C',$verify,'fsck','--connectivity-only','--no-reflogs')
 }
-function Save-SalvageZip($repo, $backup, $state) {
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $paths = @(foreach ($line in $state.Status) {
+function Get-SalvageUntrackedPaths($state) {
+  foreach ($line in $state.Status) {
     if (-not $line.StartsWith('?? ')) { continue }
     if ($line -notmatch '^\?\? ("?)([^"\\:\r\n]+)(?<!/)\1$') { throw "untracked path cannot be verified: $line" }
     $entry = $Matches[2]
     if ($entry -notin $state.Caches) { $entry }
-  })
+  }
+}
+function Get-SalvageFile($path) {
+  $file = Get-Item -LiteralPath $path -Force
+  if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "not a plain salvage file: $path" }
+  Assert-PlainDirectory $file.Directory
+  return $file
+}
+function Save-SalvageZip($repo, $backup, $paths) {
   $zip = Join-Path $backup 'untracked.zip'
   $archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
   try {
     foreach ($path in $paths) {
-      $file = Get-Item -LiteralPath (Join-Path $repo $path) -Force
-      if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "untracked file could not be read: $path" }
-      Assert-PlainDirectory $file.Directory
+      $file = Get-SalvageFile (Join-Path $repo $path)
       $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $path)
     }
   } finally { $archive.Dispose() }
 
-  $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+  Assert-SalvageZip $repo $backup $paths
+}
+function Assert-SalvageZip($repo, $backup, $paths) {
+  $zip = Get-SalvageFile (Join-Path $backup 'untracked.zip')
+  $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
   $sha = [Security.Cryptography.SHA256]::Create()
   try {
     if ($archive.Entries.Count -ne $paths.Count) { throw 'salvage zip file count differs' }
@@ -115,9 +126,28 @@ function Save-SalvageZip($repo, $backup, $state) {
       $stream = $entry.Open()
       try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
       finally { $stream.Dispose() }
-      if ($digest -ne (Get-FileHash -LiteralPath (Join-Path $repo $path) -Algorithm SHA256).Hash) { throw "salvage zip differs for $path" }
+      $file = Get-SalvageFile (Join-Path $repo $path)
+      if ($digest -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) { throw "salvage zip differs for $path" }
     }
   } finally { $sha.Dispose(); $archive.Dispose() }
+}
+function Test-ExistingCheckoutSalvage($dest, $repo, $mirror, $state, $scratch, $backup, $head, $objectFormat, $paths) {
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath $dest -Force)
+    $savedHead = Get-SalvageFile (Join-Path $dest 'HEAD.txt')
+    if ([IO.File]::ReadAllText($savedHead.FullName).Trim() -cne $head) { return $false }
+    foreach ($name in @('salvage.patch','salvage-index.patch')) {
+      $old = Get-SalvageFile (Join-Path $dest $name)
+      $new = Join-Path $backup $name
+      if ((Get-FileHash -LiteralPath $old.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash) { return $false }
+    }
+    Assert-SalvageZip $repo $dest $paths
+    if ($state.Local.Count) {
+      $null = Get-SalvageFile (Join-Path $dest 'salvage.bundle')
+      Save-SalvageBundle $scratch $dest $mirror $state $objectFormat -Existing
+    } elseif (Test-Path -LiteralPath (Join-Path $dest 'salvage.bundle')) { return $false }
+    return $true
+  } catch { return $false }
 }
 function Save-CheckoutSalvage($repo, $mirror, $state, $dest) {
   $root = Split-Path -Parent $dest
@@ -128,6 +158,8 @@ function Save-CheckoutSalvage($repo, $mirror, $state, $dest) {
   $backup = Join-Path $staging 'backup'
   $null = [IO.Directory]::CreateDirectory($backup)
   try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $paths = @(Get-SalvageUntrackedPaths $state)
     $index = @(Salvage-Git @('-C',$repo,'ls-files','--stage'))
     if ($index -match '^(?:160000 |[0-9]+ [0-9a-f]+ [123]\t)') { throw 'salvage cannot verify submodules or an unmerged index' }
     $head = @(Salvage-Git @('-C',$repo,'rev-parse','--verify','HEAD'))[0]
@@ -146,8 +178,20 @@ function Save-CheckoutSalvage($repo, $mirror, $state, $dest) {
         $null = Salvage-Git @('-C',$scratch,'apply','--check','--cached',$file)
       }
     }
+    if (Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue) {
+      $leaf = Split-Path -Leaf $dest
+      $pattern = '^' + [regex]::Escape($leaf) + '-[0-9a-f]{12}$'
+      $previous = @($dest) + @($dir.EnumerateDirectories("$leaf-*") | Where-Object { $_.Name -cmatch $pattern } | ForEach-Object { $_.FullName })
+      foreach ($prior in $previous) {
+        if (Test-ExistingCheckoutSalvage $prior $repo $mirror $state $scratch $backup $head $objectFormat $paths) {
+          Log "salvage already verified: $prior"
+          return
+        }
+      }
+      $dest += '-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    }
     if ($state.Local.Count) { Save-SalvageBundle $scratch $backup $mirror $state $objectFormat }
-    Save-SalvageZip $repo $backup $state
+    Save-SalvageZip $repo $backup $paths
     Put (Join-Path $backup 'HEAD.txt') ($head + "`n")
     if (Cleanup-Paused) { throw 'PC pause is active' }
     # Directory.Move fails if a prior backup already exists. Never overwrite checked salvage.

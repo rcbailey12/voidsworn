@@ -307,8 +307,7 @@ func _run() -> void:
 	ru = b.api.unit(ship)
 	_check(int(ru["facing"]) == f0, "with no plan open, Backspace takes the played turn back (R376)")
 	ru["treeFreeTurn"] = 0
-	# a two-step turn whose middle heading leaves no movement and no shot is refused before commit: the rules would end the
-	# activation after the first step (Codex run 2, Artoo on PR 1643: a free first step included)
+	# A two-step turn through a heading with nothing left to do is refused before commit, even when both turns are free.
 	var keep := {"mp": ru["mp"], "turnsLeft": ru["turnsLeft"], "pivotUsed": ru.get("pivotUsed"), "fac": ru["fac"]}
 	var fired_keep: Array = []
 	for w in ru["weapons"]:
@@ -319,9 +318,16 @@ func _run() -> void:
 	ru["treeFreeTurn"] = 1
 	ru["fac"] = "chorus"   # the Chorus' free pivot makes the second step legal on its own, as in Codex's fixture
 	ru["pivotUsed"] = false
+	# Marking the torpedo fired makes Reload useful. First check that a live ability keeps the plan open, then put it
+	# on cooldown so the fixture really has nothing left to do under the human handoff rule.
+	var ab_cd = ru["abCd"]
+	_check(R.abilityUseful(ru) and b._turns_ok(2), "ready Reload keeps a two-step free turn plan open with no movement or gun")
+	ru["abCd"] = 1
+	_check(not R.canStillAct(ru), "dead-heading fixture has no useful action at any reachable heading")
 	var one: bool = b._turns_ok(1)
 	var two: bool = b._turns_ok(2)
 	_check(one and not two, "a free first turn is allowed, a second step through a dead middle heading is refused (%s, %s)" % [one, two])
+	ru["abCd"] = ab_cd
 	# issue 1651 (Artoo on PR 1876): Thorne's rider makes every turn in place free this round, so a two-step Q/E plan at one
 	# movement point with no shot at the middle heading is allowed; the same plan without the rider is refused
 	ru["treeFreeTurn"] = 0

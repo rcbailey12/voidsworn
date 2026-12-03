@@ -1,0 +1,161 @@
+{
+  "source_commit": "bb4af460c97cec4486e49abb5d1a29dd1788866f",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "sky-stars-2535_r3.png",
+  "date": "2026-12-01T16:42:18Z",
+  "sources": [
+    {
+      "source_commit": "bb4af460c97cec4486e49abb5d1a29dd1788866f",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "picture_name": "BC7PAIR_storm_c170_off.png",
+      "date": "2026-12-01T04:38:47Z",
+      "image_sha256": "eba0f78fd93cac43a54725cc9abe37db41e31131baea6c2218c52cc8440a4d94",
+      "sources": [
+        {
+          "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "pre-merge capture"
+        }
+      ],
+      "relay_path": "out_20261130_223118_9382/out_new/storm_off_warm/BC7PAIR_storm_c170_off.png",
+      "relay_commit": "df02db0b",
+      "dimensions": [
+        3840,
+        2160
+      ],
+      "graphics": "RTX 5080, full graphics, BC7 off, camera 170"
+    },
+    {
+      "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "picture_name": "BC7PAIR_planet_c170_off.png",
+      "date": "2026-12-01T04:35:28Z",
+      "image_sha256": "b831481eece72053e6d0c94018cbed21d98a7edb96306393282928d99f3983b7",
+      "sources": [
+        {
+          "source_commit": "9668af3e9e16cdc57329fa89e878a0c2d5e9cb0e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "pre-merge capture"
+        }
+      ],
+      "relay_path": "out_20261130_223118_9382/out_new/planet_off_warm/BC7PAIR_planet_c170_off.png",
+      "relay_commit": "df02db0b",
+      "dimensions": [
+        3840,
+        2160
+      ],
+      "graphics": "RTX 5080, full graphics, BC7 off, camera 170"
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    124
+  ],
+  "strip_sha256": [
+    "b81bc94736f2d9ffde2f3f2a650ed38f17a14be4ea0da4f904aa2f80b5bf6501"
+  ],
+  "stamp_template_sha256": "b81bc94736f2d9ffde2f3f2a650ed38f17a14be4ea0da4f904aa2f80b5bf6501",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAAB8CAIAAADM79waAAAB4klEQVR4nO3XMREAIBADwQcBNJT494mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBYEofJDMBNJIMF/cAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "59a4e79c1e84bf8fd411a282e6e25141a702269741e0643ad624ea62388003f7",
+  "issue": 2535,
+  "revision": "r3",
+  "editorial_stage": "concept",
+  "r2_reference": "docs/shots/issue-2535-codex/sky-picks-2535_r2.png",
+  "r2_image_sha256": "cf20c58350bead473543be0cbd89e54847d85d58c68080956d8a7e445e4b4dcf",
+  "crop_xywh_at_4k": {
+    "planet": [
+      609,
+      522,
+      360,
+      180
+    ],
+    "storm": [
+      863,
+      8,
+      688,
+      452
+    ]
+  },
+  "panel_dimensions": {
+    "planet": [
+      320,
+      160
+    ],
+    "storm": [
+      320,
+      210
+    ]
+  },
+  "sheet_dimensions": [
+    1368,
+    720
+  ],
+  "compositing": "Identical r2 crop rectangles. Today is crop and resize only. A, B and C are one-for-one retunes of a shared, capture-derived point list. Unclassified features, boundary pixels and captured atmosphere are not re-drawn. B/C gently shift a subset toward a loose diagonal band without sourcing any new point emitters. The layering inset puts ST-B behind the stage 2 Hollow Sun. ST-C is a still, with proposed slow 20-40 second individual brightness cycles.",
+  "star_counts_by_crop": {
+    "storm": {
+      "captured_points_retuned": 218,
+      "star_points_reused_A_B_C": [
+        218,
+        218,
+        218
+      ],
+      "points_shifted_toward_band_B_C": 55,
+      "unclassified_marks_and_boundary_stars": "unchanged"
+    },
+    "planet": {
+      "captured_points_retuned": 41,
+      "star_points_reused_A_B_C": [
+        41,
+        41,
+        41
+      ],
+      "points_shifted_toward_band_B_C": 12,
+      "unclassified_marks_and_boundary_stars": "unchanged"
+    }
+  },
+  "layering_inset_artwork": {
+    "method": "Built-in Codex image generation",
+    "prompt": "Use case: stylized-concept. Create a studio VFX isolated game sky asset, one Hollow Sun black hole, no layout or text. The attached actual Godot campaign map screen is a visual design reference only: copy the black hole at screen right, ignore everything else. Center the isolated object face-on in a landscape composition, ample wide black margin all around. Exactly like the reference, a circular pitch black shadow, very narrow incandescent photon ring, a mostly horizontal mildly tilted (rises to the right by 4 degrees) very flat elliptical golden-amber accretion disc extending roughly three times the shadow diameter, bright in the near band which crosses the bottom third of the hole, and the lensed orange-gold disc arcs vaulted over and peeking beneath the shadow. Far arc behind the shadow. Slightly hotter on the right like the reference, fine concentric filament texture, restrained falloff, crisp readable silhouette even at thumbnail scale. Mostly charcoal black and detailed burnt orange / pale gold to ivory. Object on perfectly neutral pure black field for additive compositing. Do not draw any stars, ambient wash, space clouds, gaseous background, debris, ships, hexes, screen UI, letters, horizon, giant vertical jet, or diagonal camera-flare line. Keep the entire disc and falloff inside the frame. Realistic restrained optical rendering.",
+    "plate_sha256": "7578f2f5f481bc5e46545a1f063f1a5b03ce0bcd83078a60288e292511b057e4",
+    "reference_files": [
+      "godot/world/world.gd",
+      "godot/ui/campaign/map3d_system.gd",
+      "godot/ui/campaign/map3d_shaders.gd",
+      "docs/shots/ui_redesign/briefing/rail_r2_1080/sector_3_background.png"
+    ],
+    "visual_reference_sha256": "edcd8bd82fa8d1f0305076459d8c27bd8753ff77e4fcfb1a9c7a63db9dd1ff82"
+  }
+}

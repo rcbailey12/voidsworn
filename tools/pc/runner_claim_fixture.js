@@ -29,18 +29,30 @@ if ($endpoint -eq 'user' -and $method -eq 'GET') {
 } elseif ($endpoint -match '/issues/[0-9]+$' -and $method -eq 'GET') {
   $db.issue.labels = if ($db.running) { @(@{ name = 'running' }) } else { @() }
   $db.issue | ConvertTo-Json -Depth 12 -Compress
+} elseif ($endpoint -match '/git/ref/heads/main$' -and $method -eq 'GET') {
+  @{ ref = 'refs/heads/main'; object = @{ sha = @($db.branches | Where-Object name -CEQ 'main')[0].commit.sha } } | ConvertTo-Json -Compress
+} elseif ($endpoint -match '/git/matching-refs/heads/(.+)$' -and $method -eq 'GET') {
+  $prefix = $Matches[1]
+  $refs = @($db.branches | Where-Object { $_.name.StartsWith($prefix, [StringComparison]::Ordinal) } | ForEach-Object {
+    @{ ref = 'refs/heads/' + $_.name; object = @{ sha = $_.commit.sha } }
+  })
+  ConvertTo-Json -InputObject $refs -Depth 8 -Compress
 } elseif ($endpoint -match '/(pulls|branches|issues)\\?') {
   if (-not ($words -contains '--paginate') -or -not ($words -contains '--slurp')) { throw 'Must read every page' }
   $items = if ($endpoint -match '/pulls\\?') { @($db.pulls) } elseif ($endpoint -match '/branches\\?') { @($db.branches) } else { @($db.issues) }
   if ($endpoint -match '[?&]head=([^&]+)') {
     $ref = [uri]::UnescapeDataString($Matches[1]).Split(':')[1]
-    $items = @($items | Where-Object { $_.head.ref -ceq $ref -and $_.state -eq 'open' })
+    $items = @($items | Where-Object { $_.head.ref -ceq $ref -and $_.state -ne 'closed' })
     foreach ($item in $items) {
       $tip = Checkpoint-Tip $ref
       if ($tip) { $item.head.sha = $tip }
     }
   }
   Write-Output ('[[],' + (ConvertTo-Json -InputObject @($items) -Depth 12 -Compress) + ']')
+} elseif ($endpoint -match '/pulls/([0-9]+)$' -and $method -eq 'GET') {
+  $pr = @($db.pulls | Where-Object { $_.number -eq $Matches[1] })[0]
+  if (-not $pr) { throw 'Unknown pull request' }
+  $pr | ConvertTo-Json -Depth 12 -Compress
 } elseif ($endpoint -eq 'repos/rcbailey12/voidsworn/pulls' -and $method -eq 'POST') {
   if ($payload.draft -ne $true -or $payload.head -notmatch '^codex/issue-[0-9]+-partial$') { throw 'Expected a draft on a checkpoint ref' }
   $tip = Checkpoint-Tip $payload.head
@@ -63,12 +75,15 @@ if ($endpoint -eq 'user' -and $method -eq 'GET') {
   $db.label = $true; Write-Output '{}'
 } elseif ($endpoint -match '/labels/running$' -and $method -eq 'DELETE') {
   $db.running = $false; Write-Output '{}'
-} elseif ($endpoint -match '/comments\\?') {
+} elseif ($endpoint -match '/issues/([0-9]+)/comments\\?') {
   if (-not ($words -contains '--paginate') -or -not ($words -contains '--slurp')) { throw 'Must find status beyond the first page' }
-  Write-Output ('[[{"id":1,"body":"unrelated"}],' + (ConvertTo-Json -InputObject @($db.comments) -Depth 12 -Compress) + ']')
-} elseif ($endpoint -match '/comments$' -and $method -eq 'POST') {
+  $issue = $Matches[1]
+  $comments = @($db.comments | Where-Object { $_.issue -eq $issue -or (-not $_.issue -and $issue -eq $db.issue.number) })
+  Write-Output ('[[{"id":1,"body":"unrelated"}],' + (ConvertTo-Json -InputObject $comments -Depth 12 -Compress) + ']')
+} elseif ($endpoint -match '/issues/([0-9]+)/comments$' -and $method -eq 'POST') {
   $id = 77 + @($db.comments).Count
-  $comment = @{ id = $id; user = @{ login = $db.login }; body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
+  $comment = @{ id = $id; issue = $Matches[1]; user = @{ login = $db.login }; created_at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    body = $(if ($env:PC_TEST_GH_DROP -eq 'comment') { 'wrong body' } else { $payload.body }) }
   $db.comments = @($db.comments) + @($comment)
   $comment | ConvertTo-Json -Compress
 } elseif ($endpoint -match '/issues/comments/([0-9]+)$') {

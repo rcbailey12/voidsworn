@@ -34,101 +34,344 @@ var _seen := {}               # material and format key -> true, already given b
 var _pre_us := 0
 var _draw_ms := 0.0
 var _warmed := {}            # shader variant, vertex layout and pass, local to this build
+var _warmed_instances := {}  # instance id -> layout/material key, consumed on release
+var _warm_vp: SubViewport = null
+var _warm_mi: MeshInstance3D = null
+var _warm_vp_key := ""
+var _primed_paint := {}      # shader and vertex layout -> worker completed
+var _pending_paint := {}     # one cold shader/layout job, before its first override bind
+
+
+static func ship_warm_enabled() -> bool:
+	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+# An off-tree MeshInstance3D still has renderer geometry. Binding an unseen override there can
+# queue Forward+'s whole Surface pipeline batch in the next draw (cold run 6, I15_11 skin 0).
+# Hold that bind until a tiny material-bearing mesh has run the engine's Mesh precompile on a
+# worker. Shader alone is not a budget key: I15_11's turret reuses the gem shader in a new layout.
+func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material) -> bool:
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null or mi.skin != null or mesh.get_blend_shape_count() > 0 \
+			or not mat is BaseMaterial3D or mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+		return true
+	var fmt := mesh.surface_get_format(surface)
+	var key := "%s:%d" % [_warm_material_key(mat), fmt]
+	if _primed_paint.has(key):
+		return true
+	if not _pending_paint.is_empty():
+		return false
+	var proxy := _triangle(fmt)
+	if proxy == null:
+		return true
+	_pending_paint = {"key": key, "mat": mat, "surface": RenderingServer.mesh_get_surface(proxy.get_rid(), 0)}
+	SKEEP.event("hold ship paint %s surface %d (%s fmt %x)" % [mi.name, surface, _warm_shader_name(mat), fmt])
+	return false
+
+
+func take_paint_prime() -> Dictionary:
+	var work := _pending_paint
+	_pending_paint = {}
+	return work
+
+
+func finish_paint_prime(key: String) -> void:
+	_primed_paint[key] = true
+
+
+# Called on a worker after a frame let BaseMaterial3D publish its final shader. No scene nodes
+# or live geometry on this thread. Godot's Forward+ mesh creation waits for its pipelines when
+# called from a worker, so a later proxy draw does not race this compile.
+static func bake_paint_prime(work: Dictionary) -> void:
+	var mat: Material = work["mat"]
+	var raw: Dictionary = work["surface"]
+	raw["material"] = mat.get_rid()
+	var rid := RenderingServer.mesh_create_from_surfaces([raw])
+	RenderingServer.free_rid(rid)
 
 
 # Forward+ prepares surface pipelines even outside a camera's layers. Present a tiny triangle with
-# the real vertex layout and material before the real mesh enters the scenario.
-func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callable(), lit := false) -> bool:
-	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() != "forward_plus":
+# the real vertex layout, shadow mesh layout and material before the real mesh enters the scenario.
+func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callable(), lit := false,
+		step_frame := Callable(), key_light: DirectionalLight3D = null, root_node: Node3D = null) -> bool:
+	if not ship_warm_enabled():
 		return true
 	# Directional shadow culling also checks the drawing camera's mask in Godot 4.7. Use
 	# a private viewport whose camera and light both see layer 20. The live camera and
 	# shadow atlas never see these triangles, and regular stage-in stays untouched.
-	var viewport: SubViewport = _warm_viewport(host) if lit else null
-	var warm := MeshInstance3D.new()
-	warm.name = "PipelineWarm"
-	warm.layers = BIT
-	warm.scale = Vector3.ONE * (0.3 if lit else 0.001)
-	warm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	warm.set_meta(&"pipeline_warm", true)
-	if viewport != null:
-		viewport.add_child(warm)
-	else:
-		host.add_child(warm)
-	var cleanup: Node = viewport if viewport != null else warm
+	var reuse_vp := lit and active
+	var viewport: SubViewport
+	var warm: MeshInstance3D
+	var cleanup: Node
 	var tree := host.get_tree()
 	for source in nodes:
 		var mi := source as MeshInstance3D
-		var mesh := (mi.mesh if mi != null else source) as ArrayMesh
-		if mesh == null or (mi != null and mi.skin != null) or mesh.get_blend_shape_count() > 0:
+		var mesh := (mi.mesh if mi != null else source) as Mesh
+		var array_mesh := mesh as ArrayMesh
+		var prim_mesh := mesh as PrimitiveMesh
+		if (array_mesh == null and prim_mesh == null) or (mi != null and mi.skin != null):
 			continue
-		for surface in mesh.get_surface_count():
-			var fmt := mesh.surface_get_format(surface)
-			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
-				continue
+		if array_mesh != null and array_mesh.get_blend_shape_count() > 0:
+			continue
+		var cast_shadow := (mi.cast_shadow if mi != null else GeometryInstance3D.SHADOW_CASTING_SETTING_ON) if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var gi_mode := mi.gi_mode if mi != null else GeometryInstance3D.GI_MODE_STATIC
+		var overlay := mi.material_overlay if mi != null else null
+		var mirrored := _is_mirrored(mi, root_node)
+		var surf_count := array_mesh.get_surface_count() if array_mesh != null else 1
+		var mi_warmed := 0
+		for surface in surf_count:
+			var fmt := 0
+			if array_mesh != null:
+				if array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = array_mesh.surface_get_format(surface)
+			else:
+				var raw := RenderingServer.mesh_get_surface(prim_mesh.get_rid(), 0)
+				if int(raw.get("primitive", -1)) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = int(raw.get("format", 0))
 			var mat := mi.get_active_material(surface) if mi != null else mesh.surface_get_material(surface)
 			if mat == null:
 				continue
-			var key := "%s:%d:%s" % [_warm_material_key(mat), fmt, lit]
+			var shadow_fmt := _shadow_format(array_mesh, surface) if array_mesh != null and cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF else 0
+			var key := "%s:%s:%d:%d:%d:%d:%s:%s" % [_warm_material_key(mat), _warm_material_key(overlay), fmt, shadow_fmt,
+				cast_shadow, gi_mode, mirrored, lit]
 			if _warmed.has(key):
+				mi_warmed += 1
 				continue
-			var proxy := _triangle(fmt)
+			var proxy := _triangle(fmt, shadow_fmt)
 			if proxy == null:
 				continue
+			if warm == null:
+				if reuse_vp:
+					viewport = _ensure_warm_viewport(host, key_light)
+					warm = _warm_mi
+				else:
+					# The next ship can share every pipeline with a previous one.
+					viewport = _warm_viewport(host, key_light, cam) if lit else null
+					warm = MeshInstance3D.new()
+					warm.name = "PipelineWarm"
+					warm.layers = BIT
+					warm.set_meta(&"pipeline_warm", true)
+					var parent: Node = viewport if viewport != null else host
+					parent.add_child(warm)
+					cleanup = viewport if viewport != null else warm
+			var s := 0.5 if lit else 0.001
+			warm.scale = Vector3(s, s, -s if mirrored else s)
+			warm.cast_shadow = cast_shadow
+			warm.gi_mode = gi_mode
 			warm.mesh = proxy
 			warm.material_override = mat
+			warm.material_overlay = overlay
 			if viewport != null:
 				viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-			SKEEP.event("%s warm %s surface %d/%d (%s fmt %x)" % [
-				label, mi.name if mi != null else mesh.resource_name, surface, mesh.get_surface_count(), _warm_shader_name(mat), fmt])
-			await tree.process_frame
-			if (not is_instance_valid(warm) or not is_instance_valid(host) or not host.is_inside_tree() or not host.can_process()
+			SKEEP.event("%s warm %s surface %d/%d (%s fmt %x shadow %x cast %d)" % [
+				label, mi.name if mi != null else mesh.resource_name, surface, surf_count,
+				_warm_shader_name(mat), fmt, shadow_fmt, cast_shadow])
+			var continued := true
+			if step_frame.is_valid():
+				continued = await step_frame.call()
+			else:
+				await tree.process_frame
+			if (not continued or not is_instance_valid(warm) or not is_instance_valid(host) or not host.is_inside_tree() or not host.can_process()
 					or host.is_queued_for_deletion() or (keep_going.is_valid() and not keep_going.call())):
 				if is_instance_valid(cleanup):
 					cleanup.queue_free()
+				elif reuse_vp:
+					_drop_warm_viewport()
 				return false
 			_warmed[key] = true
-	cleanup.queue_free()
+			mi_warmed += 1
+		# Issue 2655 run 6: once every surface of a staged ship mesh is warmed in _warm_viewport,
+		# mark that instance so off-screen ships (such as D20_23) release immediately
+		# on attach+1 instead of staying held on layer 20 until pull_back.
+		if mi != null and surf_count > 0 and mi_warmed == surf_count:
+			_mark_warmed_mesh(mi)
+	if cleanup != null:
+		cleanup.queue_free()
+	elif reuse_vp and is_instance_valid(_warm_mi):
+		_warm_mi.mesh = null
+		_warm_mi.material_override = null
+		_warm_mi.material_overlay = null
 	return true
 
 
-static func _warm_viewport(host: Node3D) -> SubViewport:
+func _ensure_warm_viewport(host: Node3D, key_light: DirectionalLight3D) -> SubViewport:
+	var vp_key := _warm_viewport_key(host, key_light, cam)
+	if is_instance_valid(_warm_vp) and is_instance_valid(_warm_mi) and _warm_vp.get_parent() == host and _warm_vp_key == vp_key:
+		return _warm_vp
+	_drop_warm_viewport()
+	_warm_vp = _warm_viewport(host, key_light, cam)
+	_warm_vp_key = vp_key
+	_warm_mi = MeshInstance3D.new()
+	_warm_mi.name = "PipelineWarm"
+	_warm_mi.layers = BIT
+	_warm_mi.set_meta(&"pipeline_warm", true)
+	_warm_vp.add_child(_warm_mi)
+	return _warm_vp
+
+
+func _drop_warm_viewport() -> void:
+	if is_instance_valid(_warm_mi):
+		_warm_mi.mesh = null
+		_warm_mi.material_override = null
+		_warm_mi.material_overlay = null
+	if is_instance_valid(_warm_vp):
+		_warm_vp.queue_free()
+	_warm_vp = null
+	_warm_mi = null
+	_warm_vp_key = ""
+
+
+func _mark_warmed_mesh(mi: MeshInstance3D) -> void:
+	if mi != null and is_instance_valid(mi):
+		_warmed_instances[mi.get_instance_id()] = _key(mi)
+
+
+static func _warm_decals_enabled() -> bool:
+	if not ResourceLoader.exists("res://render/look.gd"):
+		return false
+	var look = load("res://render/look.gd")
+	return look != null and look.has_method("post_fx_enabled") and bool(look.post_fx_enabled("DECALS"))
+
+
+static func _host_has_spot_light(host: Node3D) -> bool:
+	return host != null and is_instance_valid(host) and not host.find_children("*", "SpotLight3D", true, false).is_empty()
+
+
+static func _warm_viewport_key(host: Node3D, key_light: DirectionalLight3D, battle_cam: Camera3D) -> String:
 	var source := host.get_viewport()
+	var env := battle_cam.environment if (battle_cam != null and battle_cam.environment != null) else host.get_world_3d().environment
+	return "%d:%d:%d:%s:%d:%.3f:%s:%s:%d:%d:%s:%d:%s:%s" % [
+		host.get_instance_id(), source.msaa_3d, source.screen_space_aa, source.use_taa,
+		source.scaling_3d_mode, source.scaling_3d_scale, source.transparent_bg, source.use_debanding,
+		source.positional_shadow_atlas_size,
+		env.get_instance_id() if env != null else 0,
+		key_light.shadow_enabled if key_light != null else true,
+		key_light.directional_shadow_mode if key_light != null else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+		_warm_decals_enabled(), _host_has_spot_light(host)]
+
+
+static func _warm_viewport(host: Node3D, key_light: DirectionalLight3D = null, battle_cam: Camera3D = null) -> SubViewport:
+	var source := host.get_viewport()
+	var env := battle_cam.environment if (battle_cam != null and battle_cam.environment != null) else host.get_world_3d().environment
 	var vp := SubViewport.new()
 	vp.size = Vector2i(64, 64)
 	vp.world_3d = World3D.new()
+	vp.world_3d.environment = env
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	vp.msaa_3d = source.msaa_3d
 	vp.screen_space_aa = source.screen_space_aa
 	vp.use_taa = source.use_taa
 	vp.scaling_3d_mode = source.scaling_3d_mode
 	vp.scaling_3d_scale = source.scaling_3d_scale
+	vp.transparent_bg = source.transparent_bg
+	vp.use_debanding = source.use_debanding
+	vp.positional_shadow_atlas_size = source.positional_shadow_atlas_size
+	vp.positional_shadow_atlas_16_bits = source.positional_shadow_atlas_16_bits
+	vp.positional_shadow_atlas_quad_0 = source.positional_shadow_atlas_quad_0
+	vp.positional_shadow_atlas_quad_1 = source.positional_shadow_atlas_quad_1
+	vp.positional_shadow_atlas_quad_2 = source.positional_shadow_atlas_quad_2
+	vp.positional_shadow_atlas_quad_3 = source.positional_shadow_atlas_quad_3
+	vp.mesh_lod_threshold = source.mesh_lod_threshold
+	vp.use_hdr_2d = source.use_hdr_2d
+	vp.vrs_mode = source.vrs_mode
 	host.add_child(vp)
 	var camera := Camera3D.new()
 	camera.cull_mask = BIT
-	camera.environment = host.get_world_3d().environment
+	camera.environment = env
 	camera.position = Vector3(0, 0, 2)
+	# Keep the warm triangle inside the clip range: battle_cam.near reaches 15 m at orbit distance,
+	# which clipped the proxy at z = 0 behind the near plane and skipped all specialization compiles.
+	camera.near = 0.5
+	camera.far = 100.0
+	if battle_cam != null:
+		camera.fov = battle_cam.fov
 	vp.add_child(camera)
 	camera.make_current()
-	var light := DirectionalLight3D.new()
+	var light := DirectionalLight3D.new() if key_light == null else key_light.duplicate(0) as DirectionalLight3D
 	light.set_meta(&"pipeline_warm", true)
 	light.light_cull_mask = BIT
 	light.shadow_caster_mask = BIT
-	light.shadow_enabled = true
+	if key_light == null:
+		light.shadow_enabled = true
 	vp.add_child(light)
+	# Issue 2655 run 6: mirror the battle scene's Forward+ clustered specialization inputs
+	# (secondary fill directional light, omni lights from world/fx, decals, and finale spot light)
+	# on layer BIT so warmed hulls do not compile extra specializations on first main-camera draw.
+	var fill := DirectionalLight3D.new()
+	fill.name = "WarmFillLight"
+	fill.set_meta(&"pipeline_warm", true)
+	fill.light_energy = 0.25
+	fill.shadow_enabled = false
+	fill.light_cull_mask = BIT
+	fill.shadow_caster_mask = BIT
+	vp.add_child(fill)
+	var omni := OmniLight3D.new()
+	omni.name = "WarmOmniLight"
+	omni.set_meta(&"pipeline_warm", true)
+	omni.light_energy = 0.01
+	omni.omni_range = 10.0
+	omni.shadow_enabled = false
+	omni.light_cull_mask = BIT
+	omni.shadow_caster_mask = BIT
+	omni.position = Vector3(0, 0, 2)
+	vp.add_child(omni)
+	if _warm_decals_enabled():
+		var decal := Decal.new()
+		decal.name = "WarmDecal"
+		decal.set_meta(&"pipeline_warm", true)
+		decal.cull_mask = BIT
+		decal.size = Vector3(2, 2, 2)
+		decal.modulate = Color(1, 1, 1, 0.01)
+		vp.add_child(decal)
+	if _host_has_spot_light(host):
+		var spot := SpotLight3D.new()
+		spot.name = "WarmSpotLight"
+		spot.set_meta(&"pipeline_warm", true)
+		spot.light_energy = 0.01
+		spot.spot_range = 10.0
+		spot.shadow_enabled = false
+		spot.light_cull_mask = BIT
+		spot.shadow_caster_mask = BIT
+		spot.position = Vector3(0, 0, 2)
+		vp.add_child(spot)
 	return vp
+
+
+static func _is_mirrored(mi: MeshInstance3D, root_node: Node3D) -> bool:
+	if mi == null:
+		return false
+	var pose := mi.transform
+	var parent := mi.get_parent_node_3d()
+	while parent != null and parent != root_node:
+		pose = parent.transform * pose
+		parent = parent.get_parent_node_3d()
+	if root_node != null:
+		pose = root_node.transform * pose
+	return pose.basis.determinant() < 0.0
+
+
+static func _shadow_format(mesh: ArrayMesh, surface: int) -> int:
+	var shadow := mesh.shadow_mesh as ArrayMesh
+	if shadow == null or surface >= shadow.get_surface_count():
+		return 0
+	if shadow.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+		return 0
+	return shadow.surface_get_format(surface)
 
 
 # The PSO needs the vertex layout, not the authored data. Skip unusual formats instead of
 # guessing at skin, custom attribute or 2D layouts. Those meshes still go through stage-in.
-static func _triangle(fmt: int) -> ArrayMesh:
+static func _triangle(fmt: int, shadow_fmt := 0) -> ArrayMesh:
 	var supported := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
 		| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX)
 	if (fmt & ((1 << Mesh.ARRAY_MAX) - 1) & ~supported) or (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES):
 		return null
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
-	a[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3(0, 1, 0.1)])
+	# CW winding facing +Z (camera at (0, 0, 2) looking -Z) so CULL_BACK rasterizes front faces.
+	a[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3(0, 1, 0.1), Vector3.RIGHT])
 	if fmt & Mesh.ARRAY_FORMAT_NORMAL:
 		a[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
 	if fmt & Mesh.ARRAY_FORMAT_TANGENT:
@@ -137,15 +380,23 @@ static func _triangle(fmt: int) -> ArrayMesh:
 		a[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
 	for slot in [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
 		if fmt & (1 << slot):
-			a[slot] = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN])
+			a[slot] = PackedVector2Array([Vector2.ZERO, Vector2.DOWN, Vector2.RIGHT])
 	if fmt & Mesh.ARRAY_FORMAT_INDEX:
 		a[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
-	return mesh if mesh.get_surface_count() == 1 else null
+	if mesh.get_surface_count() != 1:
+		return null
+	if shadow_fmt != 0:
+		var sm := _triangle(shadow_fmt, 0)
+		if sm != null:
+			mesh.shadow_mesh = sm
+	return mesh
 
 
 static func _warm_material_key(m: Material) -> String:
+	if m == null:
+		return "-"
 	var key := shader_sig(m) if m is BaseMaterial3D else _mat_key(m)
 	if m is BaseMaterial3D and m.next_pass != null:
 		key += "+" + _warm_material_key(m.next_pass)
@@ -153,6 +404,8 @@ static func _warm_material_key(m: Material) -> String:
 
 
 static func _warm_shader_name(m: Material) -> String:
+	if m == null:
+		return "default"
 	if m is ShaderMaterial and m.shader != null:
 		return "%s %08x" % [m.resource_name, m.shader.code.hash() & 0xffffffff]
 	if not m is BaseMaterial3D:
@@ -161,7 +414,7 @@ static func _warm_shader_name(m: Material) -> String:
 	for f in ["normal", "ao", "emission", "rim", "detail", "anisotropy", "clearcoat", "subsurf_scatter", "backlight"]:
 		if m.get(f + "_enabled") == true:
 			bits.append(f)
-	return "%s [%s] alpha %d" % [m.resource_name, ",".join(bits), m.transparency]
+	return "%s [%s] alpha %d fog %d" % [m.resource_name, ",".join(bits), m.transparency, 0 if m.disable_fog else 1]
 
 
 # Material parameters (including fitted UV scale) don't make pipelines. The modes, features,
@@ -171,7 +424,9 @@ static func shader_sig(bm: BaseMaterial3D) -> String:
 		str(bm.depth_draw_mode), str(bm.shading_mode), str(bm.diffuse_mode), str(bm.specular_mode), str(bm.texture_filter),
 		str(bm.billboard_mode), str(bm.detail_blend_mode), str(bm.detail_uv_layer), str(bm.distance_fade_mode),
 		str(bm.alpha_antialiasing_mode), str(bm.emission_operator), str(bm.texture_repeat),
-		str(bm.stencil_mode), str(bm.stencil_flags), str(bm.stencil_compare)])
+		str(bm.metallic_texture_channel), str(bm.roughness_texture_channel), str(bm.ao_texture_channel),
+		str(bm.stencil_mode), str(bm.stencil_flags), str(bm.stencil_compare),
+		str(bm.grow), str(bm.proximity_fade_enabled)])
 	var bits := ""
 	for f in BaseMaterial3D.FEATURE_MAX:
 		bits += "1" if bm.get_feature(f) else "0"
@@ -222,10 +477,14 @@ static func add_visible_layer(g: GeometryInstance3D, mask: int) -> void:
 
 # stop watching new meshes and give every waiting one back now (a load that ends or is stopped)
 func stop() -> void:
+	_drop_warm_viewport()
 	_unhook()
 	for id in _queue:
 		_give(instance_from_id(id))
 	_queue.clear()
+	_warmed_instances.clear()
+	_pending_paint.clear()
+	_primed_paint.clear()
 	active = false
 
 
@@ -305,10 +564,13 @@ func _on_post() -> void:
 	for id in _queue:
 		var n = instance_from_id(id)
 		if n == null or not is_instance_valid(n):
+			_warmed_instances.erase(id)
 			continue
 		var g := n as GeometryInstance3D
 		var key := _key(g)
-		if _seen.has(key):
+		var warmed: bool = _warmed_instances.get(id, "") == key
+		_warmed_instances.erase(id)
+		if warmed or _seen.has(key):
 			_give(g)
 		elif fresh < step and (draining or _in_view(g)):
 			fresh += 1
@@ -335,7 +597,7 @@ func _give(n) -> void:
 
 # what makes a mesh's pipelines: its node type, its materials and its surfaces' vertex formats
 static func _key(g: GeometryInstance3D) -> String:
-	var parts := PackedStringArray([g.get_class()])
+	var parts := PackedStringArray([g.get_class(), _mat_key(g.material_overlay)])
 	if g.material_override != null:
 		parts.append(_mat_key(g.material_override))
 	var mesh: Mesh = null

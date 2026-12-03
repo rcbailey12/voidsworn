@@ -74,6 +74,7 @@ function batchProof(after, before) {
   fs.mkdirSync(jobs, { recursive: true });
   fs.copyFileSync(path.join(pc, 'runner_common.ps1'), path.join(tools, 'runner_common.ps1'));
   fs.copyFileSync(path.join(pc, 'run_timeout.ps1'), path.join(tools, 'run_timeout.ps1'));
+  fs.copyFileSync(path.join(pc, 'look_bench_compat.ps1'), path.join(tools, 'look_bench_compat.ps1'));
   fs.copyFileSync(path.join(pc, 'jobs/look_bench.bat'), path.join(jobs, 'look_bench.bat'));
   // Run the real cmd launcher and all its Git steps, with no Godot, Python or GPU claims.
   write(path.join(tools, 'job_wrap.bat'), [
@@ -270,6 +271,56 @@ process.exit(result.status ?? 99);
   assert.equal(read(mirror + '.lock.owner'), '', 'a released lock does not leave a live owner record');
   pass(await helper('after-capped-helper').done);
   console.log('PASS both waiters name the actual lock holder, and a capped fetch stops before another helper takes the lock');
+
+  const warmBranch = 'codex/issue-1';
+  const warmBase = 'fixture/warm-base';
+  const laneRepo = path.join(tmp, 'board', 'repo');
+  const out = path.join(tmp, 'board', 'issue-1');
+  const slotEnv = { PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: tmp, PC_TEST_SLOT_OWNER_PID: String(process.pid),
+    OJ_SLOTS: '1', OJ_SLOT_KIND: 'gpu', OJ_SLOT_WAIT_MINUTES: '0' };
+  fs.mkdirSync(out, { recursive: true });
+  git('--git-dir', source, 'update-ref', 'refs/heads/' + warmBase, after);
+  write(path.join(out, 'validated_issue.json'), JSON.stringify({ body: 'Base: ' + warmBase }));
+  async function prepareWarm(n, pin, basePin) {
+    const attempt = path.join(out, 'slot-' + String(n).padStart(32, '0'));
+    write(path.join(out, 'status.json'), JSON.stringify({ run: 'fixture-' + n }));
+    const previousLog = fs.existsSync(path.join(out, 'result.txt')) ? read(path.join(out, 'result.txt')).length : 0;
+    try {
+      pass(await ps('runner_common.ps1', ['checkout', laneRepo, out, warmBranch],
+        { ...slotEnv, CODEX_SLOT_ATTEMPT: attempt }).done);
+      const resultLog = read(path.join(out, 'result.txt')).slice(previousLog);
+      assert.equal((resultLog.match(/prepare mirror lock acquired/g) || []).length, 1, resultLog);
+      assert.equal((resultLog.match(/prepare exact-ref fetch 1\/3/g) || []).length, 1, resultLog);
+      assert.equal((resultLog.match(/prepare checkout ready/g) || []).length, 1, resultLog);
+      const prepared = JSON.parse(read(path.join(out, 'prepare.json')));
+      assert.equal(prepared.run, 'fixture-' + n);
+      assert.equal(prepared.checkout, pin);
+      assert.equal(prepared.refs[warmBase], basePin);
+      assert.equal(prepared.mirrorLocks, 1);
+      assert.equal(prepared.exactFetchAttempts, 1);
+      assert(!fs.existsSync(laneRepo), 'the job uses the leased slot, not a second lane checkout');
+      assert.equal(prepared.repo, read(path.join(attempt, 'slot_repo.txt')));
+      assert.equal(git('-C', prepared.repo, 'symbolic-ref', 'HEAD'), 'refs/heads/' + warmBranch);
+      assert.equal(git('-C', prepared.repo, 'rev-parse', 'HEAD'), pin);
+      assert.equal(git('-C', prepared.repo, 'rev-parse', 'refs/remotes/origin/' + warmBase), basePin);
+      return prepared.repo;
+    } finally {
+      if (fs.existsSync(path.join(attempt, 'slot.txt'))) {
+        pass(await ps('jobs/opus_job_head.ps1', ['slotrelease', attempt], slotEnv).done);
+      }
+    }
+  }
+  const warmRepo = await prepareWarm(1, after, after);
+  const cache = path.join(warmRepo, 'godot', '.godot', 'warm-test');
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  write(cache, 'keep me');
+  git('-C', seed, 'checkout', '-q', 'main');
+  git('-C', seed, 'commit', '-q', '--allow-empty', '-m', 'warm later tip');
+  const later = git('-C', seed, 'rev-parse', 'HEAD');
+  git('-C', seed, 'push', '-q', source, 'HEAD:refs/heads/' + warmBranch, 'HEAD:refs/heads/' + warmBase);
+  assert.equal(await prepareWarm(2, later, later), warmRepo);
+  assert.equal(read(cache), 'keep me');
+  console.log('PASS Codex cold and reused GPU slots each prepare one mirror lock, exact fetch and checkout');
 }
 
 main().then(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 4 }))

@@ -25,21 +25,21 @@ function write(file, value) {
   fs.writeFileSync(file, value);
 }
 function read(file) { return fs.readFileSync(file, 'utf8'); }
-function execute(exe, args, input, extra = {}, timeout = childTimeout) {
+function execute(exe, args, input, extra = {}, timeout = childTimeout, expected = 0) {
   const merged = { ...env, ...extra };
   for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
   // Janitor can start another PowerShell. Its working directory must survive fixture cleanup if its parent times out.
   const r = spawnSync(exe, args, {
     input, cwd: path.dirname(root), env: merged, encoding: 'utf8', windowsHide: true, timeout
   });
-  assert.equal(r.status, 0, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
+  assert.equal(r.status, expected, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
   return r.stdout.trim();
 }
 const git = (args, input) => execute('git', args, input);
-function shared(args, scratch = '', issue = '', extra = {}) {
+function shared(args, scratch = '', issue = '', extra = {}, expected = 0) {
   const scratchEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
   execute(windows ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', common, ...args], undefined,
-    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra });
+    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra }, childTimeout, expected);
 }
 function start(name, issue = '') {
   const out = path.join(root, name);
@@ -82,15 +82,17 @@ function proveChecksScratch() {
 
   for (const runner of ['codex_issue.bat', 'work_issue.bat']) {
     const bat = read(path.join(path.dirname(common), runner));
-    const checks = bat.indexOf('contrib\\opus\\tools\\run_all_checks.js');
-    assert(checks >= 0 && /call :prepare_check_scratch[^\r\n]+checks_node\.txt/.test(bat.slice(0, checks)), runner);
+    // Issue 2731: the default step is the local smoke (checks-run without "manual"); it must prove scratch first.
+    const checks = bat.search(/checks-run "%O%" \w+\.bat\r?\n/);
+    assert(checks >= 0 && /call :prepare_check_scratch[^\r\n]+checks\.txt/.test(bat.slice(0, checks)), runner);
   }
   console.log('PASS runner checks scratch: restores a missing owned TEMP, proves writes, and refuses foreign paths');
 }
 function finish(run, { code = '0', partial = '', push = 'real', checks = '1', confirmed = true, selected = run.scratch, checkout = '' } = {}) {
   write(path.join(run.out, 'run_commit.txt'), 'a'.repeat(40));
   if (confirmed) write(path.join(run.out, 'confirmed_commit.txt'), 'a'.repeat(40));
-  shared(['finish', run.out, code, partial, push, checks, checkout], selected, run.issue);
+  const unverified = code === '0' && !partial && (!confirmed || push !== 'real' || checks !== '1');
+  shared(['finish', run.out, code, partial, push, checks, checkout], selected, run.issue, {}, unverified ? 17 : 0);
   return read(path.join(run.out, 'result.txt'));
 }
 const keep = run => assert(fs.existsSync(path.join(run.scratch, 'nested', 'proof.txt')), run.out);
@@ -193,6 +195,27 @@ function checkSandboxHandoffTargets() {
     Expect-Rejection { Get-SandboxHandoffTargets $out $repo $sandboxRoot $scratchRoot $scratch '2144' } 'active checkout'
     Expect-Rejection { Get-SandboxHandoffTargets $out $repo $hostRoot $env:PC_RUN_TEMP $scratch '2144' } 'TEMP directory'
     Expect-Rejection { Get-SandboxHandoffTargets $out $repo $hostRoot $scratchRoot $scratch '2145' } 'this issue in the same lane'
+    $warmRoot = Join-Path (Split-Path -Parent $hostRoot) 'warm-fixture/voidsworn_test'
+    $warmRepo = Join-Path $warmRoot 'slots/slot_gpu_2/repo'
+    $warmOut = Join-Path $warmRoot 'board_b/issue-2144'
+    $codeOut = Join-Path $warmRoot 'board_j/issue-2144'
+    $attempt = Join-Path $warmOut ('slot-' + ('1' * 32))
+    $null = [IO.Directory]::CreateDirectory($warmRepo)
+    $null = [IO.Directory]::CreateDirectory($attempt)
+    $null = [IO.Directory]::CreateDirectory($codeOut)
+    [IO.File]::Copy((Join-Path $out 'status.json'), (Join-Path $warmOut 'status.json'))
+    $env:CODEX_SLOT_ATTEMPT = $null
+    Expect-Rejection { Get-SandboxHandoffTargets $warmOut $warmRepo $warmRoot $scratchRoot $scratch '2144' } 'active checkout'
+    $env:CODEX_SLOT_ATTEMPT = $attempt
+    Expect-Rejection { Get-SandboxHandoffTargets $codeOut $warmRepo $warmRoot $scratchRoot $scratch '2144' } 'active checkout'
+    $receipt = Join-Path $attempt 'slot_repo.txt'
+    [IO.File]::WriteAllText($receipt, $repo)
+    Expect-Rejection { Get-SandboxHandoffTargets $warmOut $warmRepo $warmRoot $scratchRoot $scratch '2144' } 'did not match its receipt'
+    [IO.File]::WriteAllText($receipt, $warmRepo)
+    $warm = Get-SandboxHandoffTargets $warmOut $warmRepo $warmRoot $scratchRoot $scratch '2144'
+    if ($warm.PcRoot -ne $warmRoot -or $warm.Repo.FullName -ne $warmRepo -or $warm.Scratch.FullName -ne $scratch) {
+      throw 'did not resolve the warm checkout for the locked host run'
+    }
     if ((Cleanup-Paused) -or -not (Cleanup-Paused $hostRoot)) { throw 'did not read the host pause flag' }
     Expect-Rejection { Remove-CleanupDirectory $targets.Scratch $hostRoot } 'PC pause is active'
     'host handoff targets and pause verified'
@@ -205,7 +228,7 @@ function checkSandboxHandoffTargets() {
   }), /host handoff targets and pause verified/);
   fs.unlinkSync(flag);
   assert(fs.existsSync(scratchPath), 'host pause must preserve scratch');
-  console.log('PASS runner handoff: distinct host and sandbox roots, locked issue, owned scratch, and host pause');
+  console.log('PASS runner handoff: distinct host and sandbox roots, locked issue, owned scratch, warm slot receipt, and host pause');
 }
 function checkProfileCache() {
   const slot = path.join(root, 'work217', 'slot_sonnet', 'repo');
@@ -936,7 +959,8 @@ try {
   fs.rmSync(resumeFile);
   const live = runJanitor('--low-space');
   assert(!fs.existsSync(resumeFile), 'a run that reached every folder leaves no resume file');
-  const reportFile = fs.readdirSync(pc).find(name => /^janitor_\d{8}-\d{4}\.txt$/.test(name));
+  const janitorLogName = /^janitor_\d{8}-\d{4}-[0-9a-f]{32}\.txt$/;
+  const reportFile = fs.readdirSync(pc).find(name => janitorLogName.test(name));
   assert(reportFile && read(path.join(pc, reportFile)).includes('all done'));
   for (const dir of remove) {
     decision(live, dir, 'removed');
@@ -1015,7 +1039,7 @@ try {
     /^unfinished\.txt\r?\nlocal workhorse note$/);
   const nightly = scratch(temp, 'issue-308-rate-limit', 4);
   markOwned(nightly, 4);
-  assert.equal(runJanitor('--low-space'), '');
+  assert.match(runJanitor('--low-space'), /janitor skipped: hourly allowance already used/);
   assert(fs.existsSync(nightly));
   const nightTemp = path.join(root, 'night-temp');
   const nightVt = path.join(root, 'night-profile', 'Downloads', 'voidsworn_test');
@@ -1024,12 +1048,12 @@ try {
     PC_TEST_JANITOR_NOW: now, PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   fs.mkdirSync(nightVt, { recursive: true });
-  assert.equal(nightRun('2026-11-19T08:59:59Z'), '');
-  assert.equal(nightRun('2026-11-19T12:00:00Z'), '');
-  assert.equal(nightRun('2026-07-19T19:00:00Z'), '');
+  for (const now of ['2026-11-19T08:59:59Z', '2026-11-19T12:00:00Z', '2026-07-19T19:00:00Z']) {
+    assert.match(nightRun(now), /janitor skipped: outside the nightly window/);
+  }
   assert.match(nightRun('2026-11-19T09:00:00Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor --nightly/);
-  assert.equal(nightRun('2026-07-19T10:59:59Z'), '');
+  assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor skipped: nightly allowance already used/);
   // Issue 1907: a solo timing leaves the nightly date and the hourly allowance available for a retry.
   const nightLock = path.join(nightVt, 'janitor.lock');
   const previousAdmission = read(nightLock);
@@ -1039,20 +1063,20 @@ try {
   const sharedClaim = '{"token":"u","issue":"render","pid":2,"mode":"shared"}\n';
   const deferral = 'deferred nightly: a GPU solo claim is active';
   write(soloPath, soloClaim);
-  assert.equal(nightRun('2026-11-20T09:30:00Z'), deferral);
-  const janitorLogLines = () => fs.readdirSync(nightVt).filter(name => /^janitor_\d{8}-\d{4}\.txt$/.test(name))
+  assert(nightRun('2026-11-20T09:30:00Z').includes(deferral));
+  const janitorLogLines = () => fs.readdirSync(nightVt).filter(name => janitorLogName.test(name))
     .flatMap(name => read(path.join(nightVt, name)).split(/\r?\n/));
   assert.equal(janitorLogLines().filter(line => line === deferral).length, 1, 'the nightly deferral is saved once');
   assert.match(runJanitor('--low-space', lockPath, {
     PC_TEST_JANITOR_NOW: '2026-11-20T09:30:00Z', PC_RUN_TEMP: nightTemp,
     JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
-  }), /deferred low-space disk scans: a GPU solo claim is active$/);
+  }), /deferred low-space disk scans: a GPU solo claim is active/m);
   assert.equal(read(nightLock), previousAdmission, 'the solo claim spends neither allowance');
   write(soloPath, '');
   write(slotPath, sharedClaim);
-  assert.match(nightRun('2026-11-20T09:45:00Z'), /all done$/, 'a shared claim allows the same-night retry');
+  assert.match(nightRun('2026-11-20T09:45:00Z'), /^all done$/m, 'a shared claim allows the same-night retry');
   assert.match(read(nightLock), / 20261120$/);
-  assert.equal(nightRun('2026-11-20T10:00:00Z'), '');
+  assert.match(nightRun('2026-11-20T10:00:00Z'), /janitor skipped: nightly allowance already used/);
   write(slotPath, '');
   // --after-job logs GPU deferrals and still checks TEMP during shared GPU work.
   const afterTime = seconds => new Date(fixtureNow.getTime() + seconds * 1000).toISOString();
@@ -1080,15 +1104,15 @@ try {
   assert(!fs.existsSync(sharedScratch), 'shared GPU work allows TEMP cleanup');
   assert(janitorLogLines().includes('deferred after-job job-folder pass: a GPU claim is active'), 'the deferral is saved to the janitor log');
   write(slotPath, '');
-  assert.equal(afterJob(1800), '', 'once an hour');
-  assert.equal(runJanitor('--low-space', lockPath, {
+  assert.match(afterJob(1800), /janitor skipped: hourly allowance already used/, 'once an hour');
+  assert.match(runJanitor('--low-space', lockPath, {
     PC_TEST_JANITOR_NOW: afterTime(2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
-  }), '', 'the low-space trigger shares the hour');
+  }), /janitor skipped: hourly allowance already used/, 'the low-space trigger shares the hour');
   assert.match(afterJob(3602), /time: job folders done/, 'empty claim files: the next admitted run checks job folders');
   const heldLock = path.join(nightVt, 'janitor.lock');
-  assert.equal(runJanitor('--after-job', heldLock, {
+  assert.match(runJanitor('--after-job', heldLock, {
     PC_TEST_JANITOR_NOW: afterTime(10800), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
-  }), '', 'a busy janitor lock: skipped without a word');
+  }), /janitor lock in use or unavailable/, 'a busy janitor lock skips cleanup');
   if (windows) {
     const inUse = scratch(temp, 'issue-309-in-use', 4);
     markOwned(inUse, 4);

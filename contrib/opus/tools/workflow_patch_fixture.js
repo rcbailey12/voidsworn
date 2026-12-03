@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../../..');
 const read = (from, name) => fs.readFileSync(path.join(from, name), 'utf8').replace(/\r\n/g, '\n');
+const PLAN_COMMAND = 'run: node ../trusted-main/tools/ci/plan.js';
 
 function workflowTexts() {
   const dir = path.join(root, '.github/workflows');
@@ -68,4 +69,38 @@ function runBlock(yaml, stepName, indent) {
   return body.join('\n') + '\n';
 }
 
-module.exports = { workflowTexts, trustTexts, runBlock };
+function planTexts() {
+  const live = workflowTexts();
+  let body;
+  for (const [name, command] of [['checks.yml', PLAN_COMMAND], ['auto_pr.yml', 'run: node trusted-main/tools/ci/plan.js --auto-pr']]) {
+    const text = live.get(name);
+    if (text.includes(command)) continue;
+    body ??= read(path.join(root, 'docs/ci'), 'plan_2787_pr_body.md');
+    const start = `### .github/workflows/${name}\n\n\x60\x60\x60\x60yaml\n`;
+    const block = body.split(start)[1]?.split('\n\x60\x60\x60\x60\n')[0];
+    assert.ok(block?.includes(command), `The Board handoff needs a full ${name}`);
+    live.set(name, block + '\n');
+  }
+  return live;
+}
+
+function prepareTexts() {
+  const live = planTexts();
+  if (live.get('checks.yml').includes('  prepare:\n')) return live;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-2818-workflow-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'checks.yml'), live.get('checks.yml'));
+    const patch = path.join(root, 'docs/ci/checks_prepare_2818.patch');
+    const result = spawnSync('git', ['apply', '-p3', '--whitespace=error', patch], {
+      cwd: tmp, encoding: 'utf8', windowsHide: true, timeout: 20000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    live.set('checks.yml', read(tmp, 'checks.yml'));
+    return live;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+module.exports = { workflowTexts, trustTexts, runBlock, planTexts, prepareTexts, PLAN_COMMAND };
